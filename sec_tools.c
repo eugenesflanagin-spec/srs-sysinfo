@@ -11,6 +11,7 @@
 #include "bench.h"
 #include "burner.h"
 #include "gpu_tune.h"
+#include "cycler.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -487,6 +488,21 @@ static void s_burnin(srs_out *o)
     so_note(o, "Safety: never auto-starts; stops at the temperature limit (default 90 C) and the time cap.");
 }
 
+/* 3.2: the Core Cycler's last run (its record: finished, stopped, cut short by a crash, or going now) */
+static void s_core_cycler(srs_out *o)
+{
+    cc_status st;
+    cc_cfg c;
+    int crashed = 0;
+    memset(&st, 0, sizeof st);
+    if (!cc_record_get(&st, &c, &crashed)) {
+        not_run(o, "Benchmarks & Stress > Core Cycler", "sysreport-search cycle [--preset quick|standard|overnight] [--loads ...] [--cores ...]");
+        return;
+    }
+    cc_render(o, &st, &c);
+    if (crashed) so_note(o, "Resume it from Benchmarks & Stress > Core Cycler, or with sysreport-search cycle --resume.");
+}
+
 const srs_item sec_tools[] = {
     { "benchmark", "hardware", "CPU Benchmarks", B_LINUX, 0, "built-in Dhrystone 2.1 / Whetstone", s_benchmark, 0, "tools" },
     { "benchmark-ac", "hardware", "Benchmark: all CPUs concurrent", B_LINUX, 0, "built-in", s_b_ac, 0, "tools" },
@@ -524,6 +540,7 @@ const srs_item sec_tools[] = {
     { "find", "tools", "Find", B_LINUX, 0, "~/sysreports newest report", s_find, 0, "tools" },
     { "all-dev", "hardware", "ALL Devices", B_LINUX, 0, "sysfs + hwdata", s_all_dev, 0, "tools" },
     { "burnin", "tools", "Stress & Burnin", B_LINUX, 0, "built-in burner (CPU) and GPU Burnin", s_burnin, 2000, "tools" },
+    { "core-cycler", "tools", "Core Cycler", B_LINUX, 0, "built-in (one core at a time under checked loads; run record ~/.local/state/srs/core-cycler-run.json, machine-check errors from the kernel log)", s_core_cycler, 1000, "tools" },
     { "cpu-stress", "tools", "CPU Stress", B_LINUX, 0, "built-in burner", s_burnin, 2000, "tools" },
     { NULL, NULL, NULL, B_LINUX, 0, NULL, NULL, 0, NULL }
 };

@@ -106,8 +106,8 @@ GTKLIBS  := $(shell pkg-config --libs gtk+-3.0 sqlite3)
 POWER    := power.c power_src.c power_model.c power_db.c power_rates.c
 POWERHDR := power.h power_src.h power_model.h power_db.h power_rates.h power_rates_data.inc
 # the GTK GUI's own extra sources (main window: sortable tables, tab lineups, startup manager)
-GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c gpu_tune_profile_gui.c gpu_tune_quick_gui.c lact_api.c gpu_tune_live_gui.c gpu_tune_expert_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c explain_gui.c
-GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h
+GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c gpu_tune_profile_gui.c gpu_tune_quick_gui.c lact_api.c gpu_tune_live_gui.c gpu_tune_expert_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c explain_gui.c cycler_gui.c
+GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h cycler_gui.h
 $(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
 	@mkdir -p $(@D)
 	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) -s -o $@ gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
@@ -328,6 +328,11 @@ $(DIST)/test/cycler-unit: tests/cycler_unit.c cpu_topo.c cpu_topo.h mce_watch.c 
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cycler_unit.c cpu_topo.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c cycler.c sec_core.c plat_posix.c -lm -ldl
 test-cycler: $(DIST)/test/cycler-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cycler-unit
+# the Core Cycler tab (3.2) under Xvfb on a private bus: made-up cores only (2 x 2, 1 s per load, core 0, the Integer
+# load), Stop, the window closed during a run, the crash banner and Resume, a run going in another SRS (the command line);
+# the window's standard error checked for GLib / GTK CRITICAL and WARNING lines (tests/core-cycler-gui-test.sh)
+test-cycler-gui: native
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/core-cycler-gui-test.sh $(NATIVE)/srs-gui $(NATIVE)/sysreport-search
 test-vram: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/burner-search-unit $(DIST)/test/gpuburn-vram-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burner-search-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpuburn-vram-unit .
@@ -525,4 +530,4 @@ headers: win64 win32
 clean:
 	rm -rf $(DIST)
 
-.PHONY: test-cycler burnerd test-burnerd test-nvidia test-expert test-burner-try test-quick test-search test-find test-vram test-vram-load test-comfort test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean
+.PHONY: test-cycler test-cycler-gui burnerd test-burnerd test-nvidia test-expert test-burner-try test-quick test-search test-find test-vram test-vram-load test-comfort test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean

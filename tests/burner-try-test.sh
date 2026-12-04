@@ -1349,7 +1349,7 @@ EOF
     fake tuning || exit 1
     env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_TAB_DUMP="$TMP/tab.txt" timeout 60 "$GUI" --gui-new --gui-open=gputune >"$TMP/tab.out" 2>&1
     has "$TMP/tab.txt" "tab=SRS Burner (GPU Tuning)" "the tab is called SRS Burner (GPU Tuning)"
-    has "$TMP/tab.txt" "after=Stress & Burnin" "right after Stress & Burnin"
+    has "$TMP/tab.txt" "after=Core Cycler" "after Stress & Burnin and the Core Cycler (3.2: the Core Cycler sits between them)"
     has "$TMP/tab.txt" "!burner-apply" "its buttons include Apply..."
     has "$TMP/tab.txt" "MODIFIED FROM STOCK" "the report has the badge line too"
     svc_stop

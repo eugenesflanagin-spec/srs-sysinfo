@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+. "$(dirname "$0")/private-bus.sh"   # a private D-Bus session bus, never the desktop's
+# tests/core-cycler-gui-test.sh - the Core Cycler tab (SRS 3.2) under Xvfb on a private bus, on made-up cores only:
+# 2 cores x 2 threads (core 0 = CPUs 0,2; core 1 = CPUs 1,3), 1 s per load (SRS_TEST_CYCLER_SECS; longer only where a
+# run must still be going when the test acts), core 0 and the Integer load only (SRS_TEST_CYCLER_AUTOSTART=1), an empty
+# made-up kernel log (SRS_TEST_CYCLER_KMSG) and a 4 s wait for late errors (a made-up check_interval).
+#   - the tab: "Core Cycler" right after "Stress & Burnin" on Benchmarks & Stress, its controls, the columns, the CO column
+#     "unknown - shown from 3.3"; while a run goes, Start is greyed and so is every other tab's Start / Run; Skip the wait;
+#     row 0 reaches Pass; the verdict; Copy report; the window at most 1600 pixels wide at its smallest
+#   - Stop after 1 s: the window keeps answering ("Stopping..."), row 0 is kept (not tested, "stopped before the end of its
+#     turn"), the record says stopped, and the tab opened again shows no crash banner
+#   - the window closed while a run goes (the leave guard answers Stop): the record says stopped, not "running"; the tab
+#     closed while a run goes (as Ctrl+W does): the same, under G_DEBUG=fatal-criticals
+#   - SRS killed during a run: the banner in the engine's own words with Resume / Start over / Dismiss; the same record as
+#     from another boot (the PC restarted): "probably a crash", Resume -> row 0 FAIL "crash"
+#   - with SYSREPORT-SEARCH: a run going in another SRS (the command line): the banner says so, no Resume / Start over,
+#     Start says why it cannot
+# Every window's standard error is checked for GLib / GTK CRITICAL and WARNING lines (srs_glib_check).
+#
+#   tests/core-cycler-gui-test.sh SRS-GUI [SYSREPORT-SEARCH]
+#
+# SAFETY: never a real Quick / Standard run (the autostart refuses without SRS_TEST_CYCLER_SECS and a made-up root), no GPU
+# load, throw-away HOME, XDG and runtime folders, Xvfb on its own display, a private bus.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+if command -v dbus-run-session >/dev/null && [ "${XDG_RUNTIME_DIR:-}" = "/run/user/$(id -u)" ]; then echo "ABORT: the private bus has the real runtime folder"; exit 2; fi
+GUI=${1:-}; SRS=${2:-}
+[ -x "$GUI" ] || { echo "usage: $0 SRS-GUI [SYSREPORT-SEARCH]"; exit 2; }
+command -v Xvfb >/dev/null || { echo "  skip  no Xvfb"; exit 0; }
+abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+GUI=$(abs "$GUI")
+[ -n "$SRS" ] && SRS=$(abs "$SRS")
+HERE=$(cd "$(dirname "$0")" && pwd)
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/srscc.XXXXXX") || exit 2
+chmod 700 "$TMP"
+XPID= GPID= CPID=
+cleanup() {
+    [ -n "$GPID" ] && kill -9 "$GPID" 2>/dev/null
+    [ -n "$CPID" ] && kill -9 "$CPID" 2>/dev/null
+    [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
+    set -- ${GPID:-} ${CPID:-} ${XPID:-}; [ $# -gt 0 ] && wait "$@" 2>/dev/null
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+fail=0
+ok()  { printf '  ok    %s\n' "$*"; }
+bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
+
+export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+export XDG_RUNTIME_DIR=$TMP/runtime GTK_USE_PORTAL=0 GIO_USE_VFS=local
+unset WAYLAND_DISPLAY
+mkdir -p "$XDG_CONFIG_HOME/srs" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+[ "$XDG_RUNTIME_DIR" = "/run/user/$(id -u)" ] && { echo "ABORT: the runtime folder would be the real one"; exit 2; }
+. "$HERE/private-runtime.sh" "$TMP"
+printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\n[Tabs]\nLineup=Expert\n' >|"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+R=$TMP/sysfs
+for i in 0 1 2 3; do
+    c=$R/sys/devices/system/cpu/cpu$i
+    mkdir -p "$c/topology"
+    echo $((i % 2)) >|"$c/topology/core_id"; echo 0 >|"$c/topology/physical_package_id"; echo 0 >|"$c/topology/die_id"
+    echo "$((i % 2)),$((i % 2 + 2))" >|"$c/topology/thread_siblings_list"
+done
+mkdir -p "$R/sys/devices/system/machinecheck/machinecheck0"
+echo 4 >|"$R/sys/devices/system/machinecheck/machinecheck0/check_interval"   # the wait for late errors: 4 s, not 300
+: >|"$TMP/kmsg"
+export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_TEST_CYCLER_KMSG=$TMP/kmsg SRS_TEST_NOCONFIRM=1 SRS_TEST_CYCLER_SECS=1
+REC=$XDG_STATE_HOME/srs/core-cycler-run.json
+
+echo "== Xvfb and the private bus"
+Xvfb -displayfd 3 -screen 0 1600x1200x24 -nolisten tcp 3>"$TMP/xvfb.fd" >"$TMP/xvfb.log" 2>&1 & XPID=$!
+for i in $(seq 1 100); do [ -s "$TMP/xvfb.fd" ] && break; kill -0 "$XPID" 2>/dev/null || break; sleep 0.1; done
+dn=$(head -n1 "$TMP/xvfb.fd" 2>/dev/null | tr -cd '0-9')
+[ -n "$dn" ] || { bad "Xvfb did not start"; cat "$TMP/xvfb.log"; exit 1; }
+d=:$dn
+ok "Xvfb on its own free display ($d); bus: ${DBUS_SESSION_BUS_ADDRESS%%,*}"
+
+# start TAG [VAR=VALUE ...]: the window in the background with the script $TMP/script-TAG; waits until the tab's script runs
+start() {
+    local tag=$1; shift
+    rm -f "$TMP/gui-$tag.log"
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d "$@" "SRS_TEST_CYCLER_SCRIPT=$TMP/script-$tag" "SRS_TEST_CYCLER_LOG=$TMP/gui-$tag.log" \
+        timeout 120 "$GUI" --gui-new --gui-open=core-cycler >"$TMP/gui-$tag.out" 2>&1 & GPID=$!
+    for i in $(seq 1 120); do [ -s "$TMP/gui-$tag.log" ] && return 0; kill -0 "$GPID" 2>/dev/null || break; sleep 0.25; done
+    bad "$tag: the Core Cycler tab never ran its script (no tab, or the window ended: exit status below)"
+    kill -9 "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null; GPID=
+    tail -5 "$TMP/gui-$tag.out" | sed 's/^/        /'
+    echo "SOME FAILED"; exit 1
+}
+# finish TAG: wait for the window to end; it must end by itself (the script's quit, or the window closed), not a signal
+finish() {
+    local tag=$1
+    wait "$GPID" 2>/dev/null; GRC=$?; GPID=
+    [ $GRC -lt 128 ] && [ $GRC != 124 ] || bad "$tag: the window ended by a signal or the time limit (exit $GRC)"
+    srs_glib_check "$TMP/gui-$tag.out" "$tag" || fail=1
+}
+gui() { start "$@"; finish "$1"; }
+sect() { awk -v n="$2" '/^> /{k++} k==n' "$1"; }
+has() { grep -qF -- "$2" "$1" && ok "$3" || { bad "$3 (no '$2')"; sed 's/^/        /' "$1" | head -40; }; }
+hasnt() { grep -qF -- "$2" "$1" && { bad "$3 ('$2' is there)"; sed 's/^/        /' "$1" | head -40; } || ok "$3"; }
+width_ok() {   # FILE WHAT
+    local w; w=$(sed -n 's/^window width: \([0-9]*\) (smallest \([0-9]*\), natural [0-9]*)$/\1 \2/p' "$1" | tail -1)
+    [ -n "$w" ] && [ "${w% *}" -le 1600 ] && [ "${w#* }" -le 1600 ] && ok "$2: the window is ${w% *} pixels wide (smallest ${w#* }), at most 1600" || bad "$2: window width '$w'"
+}
+rec_state() { sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' "$REC" 2>/dev/null | head -1; }
+
+echo "== a run: core 0, Integer, 1 s; Skip the wait; Copy report"
+printf '%s\n' "wait-running 15" dump "wait-result 0 Pass 20" "pause 700" dump "press skip" "wait-idle 20" "pause 1500" dump "press copy" dump quit >|"$TMP/script-pass"
+gui pass SRS_TEST_CYCLER_AUTOSTART=1
+L=$TMP/gui-pass.log
+sect "$L" 1 >"$TMP/p1"
+has "$TMP/p1" "tab: Core Cycler" "the tab is called Core Cycler"
+has "$TMP/p1" "before: Stress & Burnin" "  ... right after Stress & Burnin"
+has "$TMP/p1" "in view: 1" "  ... and --gui-open=core-cycler shows it"
+has "$TMP/p1" "2 cores, 4 threads" "the CPU line names the made-up cores"
+has "$TMP/p1" "time 0: Quick (~" "Quick shows its time"
+has "$TMP/p1" "time 1: Standard (~" "Standard shows its time"
+has "$TMP/p1" "time 2: Overnight (until Stop)" "Overnight (until Stop)"
+has "$TMP/p1" "time 3: Custom:" "Custom: minutes per core"
+has "$TMP/p1" "estimate: About " "the total estimate is shown"
+has "$TMP/p1" "[Integer x]" "the Integer load is ticked (the autostart's choice)"
+has "$TMP/p1" "threads-choice: One thread" "Threads: One thread (the default)"
+has "$TMP/p1" "columns: [Core] [CPUs] [CO] [Result] [Failed load / after] [Errors (MCE)] [Top clock] [Max temp]" "the table's columns are cc_render's"
+has "$TMP/p1" "row 0: 0 | 0,2 | unknown - shown from 3.3 |" "row 0: core 0 on CPUs 0,2, CO 'unknown - shown from 3.3'"
+has "$TMP/p1" "buttons: start=0 stop=1" "while it runs: Start greyed, Stop can be pressed"
+grep -qE "^others: [1-9][0-9]* start buttons, 0 can be pressed" "$TMP/p1" && ok "while it runs: every other tab's Start / Run is greyed ($(grep '^others:' "$TMP/p1"))" \
+    || bad "other loads can start during the run: $(grep '^others:' "$TMP/p1")"
+width_ok "$TMP/p1" "during the run"
+tw=$(sed -n 's/^tab width: smallest \([0-9]*\), natural [0-9]*$/\1/p' "$TMP/p1" | tail -1)
+[ -n "$tw" ] && [ "$tw" -le 1000 ] && ok "  ... the tab itself needs only $tw pixels (it does not set the window's width)" || bad "  ... the tab's smallest width '$tw'"
+grep -q "wait-result 0 Pass 20: yes" "$L" && ok "row 0 reached Pass ($(grep 'wait-result 0 Pass' "$L"))" || bad "row 0 never showed Pass: $(grep 'wait-result' "$L")"
+sect "$L" 2 >"$TMP/p2"
+has "$TMP/p2" "skip=1" "while it waits for late errors: Skip the wait can be pressed"
+has "$TMP/p2" "Waiting" "  ... and the status says it waits"
+has "$L" "press skip: pressed" "  ... Skip the wait pressed"
+grep -q "wait-idle 20: yes" "$L" && ok "the run ended" || bad "the run did not end"
+sect "$L" 4 >"$TMP/p4"
+has "$TMP/p4" "row 0: 0 | 0,2 | unknown - shown from 3.3 | Pass |" "the finished table: row 0 Pass"
+has "$TMP/p4" "status: Finished: 0 of 1 core failed." "the status: finished, 0 of 1 core failed"
+has "$TMP/p4" "Summary saved to" "  ... and where the summary was saved"
+has "$TMP/p4" "verdict: Verdict  every tested core passed at its present CO." "the verdict"
+has "$TMP/p4" "The wait for late errors was cut short" "  ... says the wait for late errors was skipped"
+has "$TMP/p4" "buttons: start=1 stop=0 skip=0 copy=1" "after the run: Start again, Stop greyed"
+grep -qE "^others: [1-9][0-9]* start buttons, [1-9][0-9]* can be pressed" "$TMP/p4" && ok "after the run the other tabs' Start / Run work again ($(grep '^others:' "$TMP/p4"))" \
+    || bad "the other tabs stayed greyed: $(grep '^others:' "$TMP/p4")"
+width_ok "$TMP/p4" "after the run"
+[ "$(rec_state)" = done ] && ok "the run record says done" || bad "the run record: $(cat "$REC" 2>/dev/null | head -c 300)"
+ls "$XDG_CACHE_HOME"/srs/core-cycler-*.txt >/dev/null 2>&1 && ok "a summary file in ~/.cache/srs" || bad "no summary file"
+sect "$L" 6 >"$TMP/p6"
+grep -qE "^copied: [1-9][0-9]* bytes \(with the verdict\)" "$TMP/p6" && ok "Copy report copied the report ($(grep '^copied:' "$TMP/p6"))" || bad "Copy report: $(grep '^copied:' "$TMP/p6")"
+
+echo "== Stop after 1 s: the window keeps answering, row 0 is kept, the record says stopped"
+printf '%s\n' "wait-running 15" "pause 1000" "press stop" dump "wait-idle 20" dump quit >|"$TMP/script-stop"
+gui stop SRS_TEST_CYCLER_AUTOSTART=1 SRS_TEST_CYCLER_SECS=20
+L=$TMP/gui-stop.log
+has "$L" "press stop: pressed" "Stop pressed during the load"
+sect "$L" 2 >"$TMP/s2"
+has "$TMP/s2" "status: Stopping..." "right after Stop the tab says Stopping... (the window still answers: the script went on)"
+has "$TMP/s2" "buttons: start=0 stop=0" "  ... Start and Stop greyed while it stops"
+grep -q "wait-idle 20: yes" "$L" && ok "the run ended after Stop" || bad "the run did not end after Stop"
+sect "$L" 3 >"$TMP/s3"
+has "$TMP/s3" "rows: 1" "row 0 is still there"
+has "$TMP/s3" "row 0: 0 | 0,2 | unknown - shown from 3.3 | not tested | stopped before the end of its turn |" "  ... not tested, stopped before the end of its turn"
+has "$TMP/s3" "status: Stopped: 0 of 1 core failed." "the status: stopped"
+[ "$(rec_state)" = stopped ] && ok "the run record says stopped" || bad "the run record: $(head -c 300 "$REC" 2>/dev/null)"
+printf '%s\n' dump quit >|"$TMP/script-reopen"
+gui reopen
+sect "$TMP/gui-reopen.log" 1 >"$TMP/r1"
+has "$TMP/r1" "banner: hidden" "opened again: no crash banner (a stopped run is not a crash)"
+has "$TMP/r1" "status: The last Core Cycler run was stopped." "  ... the status says the last run was stopped"
+has "$TMP/r1" "row 0: 0 | 0,2 | unknown - shown from 3.3 | not tested |" "  ... and its table is shown"
+
+echo "== the window closed while a run goes: Stop through the leave guard, the record says stopped"
+printf '%s\n' "wait-running 15" "pause 500" close-window "pause 30000" >|"$TMP/script-close"
+gui close SRS_TEST_CYCLER_AUTOSTART=1 SRS_TEST_CYCLER_SECS=20 SRS_TEST_LEAVE_ANSWER=stop
+has "$TMP/gui-close.log" "close-window: sent" "the window's close button was pressed during the load"
+has "$TMP/gui-close.out" "SRS-TEST: leave guard: Core Cycler is still running -> stop" "  ... the leave guard asked (Stop it)"
+[ "$GRC" = 0 ] && ok "  ... SRS ended normally" || bad "  ... SRS exit status $GRC"
+[ "$(rec_state)" = stopped ] && ok "  ... the run record says stopped (not 'running', not an abort)" || bad "  ... the run record: $(head -c 300 "$REC" 2>/dev/null)"
+
+echo "== the tab closed while a run goes (Ctrl+W, its x, the tab menu): the run stops, the window keeps answering"
+printf '%s\n' "wait-running 15" "pause 500" close-tab "wait-idle 20" quit >|"$TMP/script-closetab"
+gui closetab SRS_TEST_CYCLER_AUTOSTART=1 SRS_TEST_CYCLER_SECS=20 G_DEBUG=fatal-criticals
+has "$TMP/gui-closetab.log" "close-tab: closed" "the tab was closed during the load (G_DEBUG=fatal-criticals)"
+has "$TMP/gui-closetab.log" "wait-idle 20: yes" "  ... the run stopped after the tab had gone"
+[ "$(rec_state)" = stopped ] && ok "  ... the run record says stopped" || bad "  ... the run record: $(head -c 300 "$REC" 2>/dev/null)"
+
+echo "== SRS killed during a run: the banner (same boot), then the same record from another boot (a crash) and Resume"
+printf '%s\n' "wait-running 15" dump "pause 60000" >|"$TMP/script-kill"
+start kill SRS_TEST_CYCLER_AUTOSTART=1 SRS_TEST_CYCLER_SECS=30
+for i in $(seq 1 80); do grep -q "^end dump" "$TMP/gui-kill.log" 2>/dev/null && break; sleep 0.25; done
+kill -9 "$GPID"; wait "$GPID" 2>/dev/null; GPID=
+[ "$(rec_state)" = running ] && ok "killed during the load: the record still says running" || bad "the record after kill -9: $(head -c 300 "$REC" 2>/dev/null)"
+printf '%s\n' dump quit >|"$TMP/script-aborted"
+gui aborted
+sect "$TMP/gui-aborted.log" 1 >"$TMP/a1"
+has "$TMP/a1" "banner: shown" "the tab opens with a banner"
+has "$TMP/a1" "banner-text: SRS stopped without Stop while core 0 was running Integer (the PC did not restart)." "  ... in the engine's words (same boot: SRS stopped without Stop)"
+has "$TMP/a1" "banner-buttons: resume=shown start-over=shown dismiss=shown" "  ... with Resume, Start over and Dismiss"
+has "$TMP/a1" "row 0: 0 | 0,2 | unknown - shown from 3.3 |" "  ... and the run's table"
+sed -i 's/"boot_id":"[^"]*"/"boot_id":"00000000-other-boot"/; s/"btime":"[^"]*"/"btime":"1"/' "$REC"
+printf '%s\n' dump "press resume" "wait-idle 30" "pause 1200" dump quit >|"$TMP/script-crash"
+gui crash
+L=$TMP/gui-crash.log
+sect "$L" 1 >"$TMP/c1"
+has "$TMP/c1" "banner-text: The last Core Cycler run ended while core 0 was running Integer - probably a crash: that core is not stable at its CO." \
+    "another boot: the banner says probably a crash, naming core 0 and the load"
+has "$TMP/c1" "banner-buttons: resume=shown start-over=shown dismiss=shown" "  ... with Resume, Start over and Dismiss"
+has "$L" "press resume: pressed" "Resume pressed"
+grep -q "wait-idle 30: yes" "$L" && ok "  ... the resumed run ended" || bad "  ... the resumed run did not end"
+sect "$L" 3 >"$TMP/c3"
+has "$TMP/c3" "banner: hidden" "  ... the banner is gone"
+has "$TMP/c3" "row 0: 0 | 0,2 | unknown - shown from 3.3 | FAIL | Integer - crash |" "  ... row 0: FAIL, Integer - crash"
+has "$TMP/c3" "verdict: Verdict  core 0 failed under Integer (crash)" "  ... the verdict names core 0"
+[ "$(rec_state)" = done ] && ok "  ... the record says done" || bad "  ... the record: $(head -c 300 "$REC" 2>/dev/null)"
+
+if [ -n "$SRS" ] && [ -x "$SRS" ]; then
+    echo "== a run going in another SRS (the command line): the banner says so, no Resume, Start cannot"
+    SRS_TEST_CYCLER_SECS=30 "$SRS" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/cli.out" 2>&1 & CPID=$!
+    for i in $(seq 1 40); do [ "$(rec_state)" = running ] && grep -q '"cur_core":0' "$REC" 2>/dev/null && break; sleep 0.25; done
+    printf '%s\n' dump "press start" dump quit >|"$TMP/script-live"
+    gui live SRS_TEST_LOCK_ANSWER=yes
+    L=$TMP/gui-live.log
+    sect "$L" 1 >"$TMP/l1"
+    has "$TMP/l1" "banner-text: A Core Cycler run is going in another SRS window. Stop it there first" "the banner: a run is going in another SRS window"
+    has "$TMP/l1" "banner-buttons: resume=hidden start-over=hidden dismiss=shown" "  ... no Resume, no Start over (it is not a crash)"
+    sect "$L" 3 >"$TMP/l3"
+    has "$TMP/l3" "status: Not started - A Core Cycler run is going in another SRS window." "Start: not started, says why"
+    kill -INT "$CPID"; wait "$CPID" 2>/dev/null; CPID=
+else echo "  skip  the run in another SRS (no SYSREPORT-SEARCH given)"; fi
+
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
+[ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
+exit $fail

@@ -570,7 +570,12 @@ static void page_fill(int cat)
             if (g_toolitems[k].on && !g_hash_table_contains(seen, g_toolitems[k].id)) {
                 g_hash_table_add(seen, (gpointer)g_toolitems[k].id);
                 g_ptr_array_add(want, g_strdup(g_toolitems[k].id));
-                /* 2.6.0: GPU Tuning (3.0: SRS Burner, its report and Try a setting page) sits right after Stress & Burnin */
+                /* 3.2: the Core Cycler right after Stress & Burnin, then SRS Burner */
+                if (!strcmp(g_toolitems[k].id, "burnin") && tool_item("core-cycler") && !g_hash_table_contains(seen, "core-cycler")) {
+                    g_hash_table_add(seen, (gpointer)"core-cycler");
+                    g_ptr_array_add(want, g_strdup("core-cycler"));
+                }
+                /* 2.6.0: GPU Tuning (3.0: SRS Burner, its report and Try a setting page) sits right after Stress & Burnin (3.2: and the Core Cycler) */
                 if (!strcmp(g_toolitems[k].id, "burnin") && srs_section_find("gpu-tuning") && !g_hash_table_contains(seen, "gpu-tuning") &&
                     (g_opt_showhidden || !item_hidden("gpu-tuning"))) {
                     g_hash_table_add(seen, (gpointer)"gpu-tuning");

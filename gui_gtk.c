@@ -33,6 +33,8 @@
 #include "gpu_tune_gui.h"
 #include "gpu_tune_quick_gui.h"
 #include "explain_gui.h"
+#include "cycler_gui.h"
+#include "cycler.h"   /* cc_active: one load at a time */
 #include "explain.h"
 #include "burner_search.h"
 #include "gui_ir.h"
@@ -111,7 +113,7 @@ static int g_classic_session;  /* this run started in the classic (SIV-style) ma
 #define TS_MAXBLK 16
 static int g_opt_sort = 1;     /* Options > Sortable tables (SRSDEF.ini "Sortable Tables") */
 
-typedef enum { W_SECTION, W_IDLOOKUP, W_FIND, W_BURN, W_BENCH, W_HOME } wkind;
+typedef enum { W_SECTION, W_IDLOOKUP, W_FIND, W_BURN, W_BENCH, W_HOME, W_CYCLER } wkind;   /* W_CYCLER: the Core Cycler tab (cycler_gui.c) */
 enum { BK_BENCH, BK_IPI, BK_LAT, BK_PI, BK_CRYPTO, BK_PRIME, BK_CACHEMEM, BK_STORAGE, BK_OSLAT, BK_COMPUTE, BK_WORK, BK_NET, BK_GPU, BK_GPUBURN, BK_GPUCOMPARE, BK_LAST = BK_GPUCOMPARE };
 /* BK_GPUBURN stays for its result file and guide item: since 2.3.1 GPU Burnin is part of the Stress & Burnin window (W_BURN) */
 /* --gui-open / menu / launcher names of the 2.2 benchmark windows (the older ones are listed where they are used) */
@@ -1250,6 +1252,7 @@ static void on_destroy(GtkWidget *wid, gpointer data)
     if (w->hot_id) g_source_remove(w->hot_id);
     if (w->scratch) g_object_unref(w->scratch);
     if (w->kind == W_BURN && burn_active()) { burn_stop(); burn_tick(&w->st); burn_saved(w); }
+    if (w->kind == W_CYCLER) cycler_tab_stop();   /* 3.2: closing the tab stops its run (in a thread: the window keeps answering) */
     if (w->kind == W_BURN && w->gb_live[0]) g_unlink(w->gb_live);   /* GPU Burnin's live-status file (the run is over) */
     if (w->kind == W_BENCH && w->running && w->cancelp) *w->cancelp = 1;   /* closing the window stops the run */
     if (w->jobw) *w->jobw = NULL;
@@ -2436,7 +2439,7 @@ static gboolean burn_timer(gpointer data)
     w->hist[3][w->nhist] = w->st.cur.gpu_temp;
     w->nhist++;
     render_burn(w);
-    gtk_widget_set_sensitive(w->b_start, !burn_active() && !g_bench_busy);
+    gtk_widget_set_sensitive(w->b_start, !burn_active() && !g_bench_busy && !cc_active());
     gtk_widget_set_sensitive(w->b_stop, burn_active());
     burn_sens(w);
     gtk_widget_queue_draw(w->plot);
@@ -2771,6 +2774,12 @@ static void on_burn_start(GtkWidget *x, gpointer data)
     char gpuask[1600] = "";
     (void)x;
     if (g_bench_busy) { gtk_widget_error_bell(w->win); return; }
+    if (cc_active()) {   /* 3.2: the Core Cycler needs the other cores idle */
+        gtk_widget_error_bell(w->win);
+        snprintf(w->st.status, sizeof w->st.status, "Not started: the Core Cycler is running - wait for it or press Stop on its tab");
+        render_burn(w);
+        return;
+    }
     if (!terms_ok(GTK_WINDOW(w->win))) {
         snprintf(w->st.status, sizeof w->st.status, "Not started: the load test terms were not agreed (Terms... below the controls)");
         render_burn(w);
@@ -3336,6 +3345,7 @@ static const char *load_running(void)
 {
     if (g_bench_busy) return g_load_name ? g_load_name : "A benchmark";
     if (burn_active()) return "Stress & Burnin";
+    if (cc_active()) return "Core Cycler";   /* 3.2 */
     return NULL;
 }
 
@@ -3353,8 +3363,8 @@ static void load_ui_update(void)
             gtk_widget_set_tooltip_text(w->bm_run, busy ? tip : NULL);
             if (w->bm_runall) { gtk_widget_set_sensitive(w->bm_runall, !busy); gtk_widget_set_tooltip_text(w->bm_runall, busy ? tip : NULL); }
         } else if (w->kind == W_BURN && w->b_start && !burn_active()) {
-            gtk_widget_set_sensitive(w->b_start, !g_bench_busy);
-            gtk_widget_set_tooltip_text(w->b_start, g_bench_busy ? tip : NULL);
+            gtk_widget_set_sensitive(w->b_start, !g_bench_busy && !cc_active());
+            gtk_widget_set_tooltip_text(w->b_start, g_bench_busy || cc_active() ? tip : NULL);
         }
     }
     if (!busy) bench_lock_release();   /* this process's bench.lock, when its run is over (Stress & Burnin ends on its own) */
@@ -3868,9 +3878,10 @@ static void on_bench_run(GtkWidget *x, gpointer data)
     benchjob *j;
     GThread *th;
     (void)x;
-    if (w->running || g_bench_busy || burn_active() || burn_gpu_running()) {
+    if (w->running || g_bench_busy || burn_active() || burn_gpu_running() || cc_active()) {
         gtk_widget_error_bell(w->win);
-        gtk_label_set_text(GTK_LABEL(w->bm_status), burn_active() ? "Not started - Stress & Burnin is running"
+        gtk_label_set_text(GTK_LABEL(w->bm_status), cc_active() ? "Not started - the Core Cycler is running; wait for it or press Stop on its tab"
+                           : burn_active() ? "Not started - Stress & Burnin is running"
                            : burn_gpu_running() ? "Not started - the GPU part of Stress & Burnin is still ending; try again in a moment"
                                                                   : "Not started - another benchmark is running; wait for it to finish");
         return;
@@ -5504,7 +5515,7 @@ static void ctk_install(GtkWindow *parent)
     const char *t;
     GtkWidget *d;
     int ok, rc;
-    if (g_bench_busy || burn_active()) {
+    if (g_bench_busy || burn_active() || cc_active()) {
         ctk_msg(parent, GTK_MESSAGE_WARNING, "Not now: a benchmark or burn-in is running.",
                 "Let it finish (or stop it), then install the toolkit. A package install while the GPU is under test can change the results or the libraries in use.");
         return;
@@ -5552,7 +5563,7 @@ static void ctk_install(GtkWindow *parent)
         gtk_widget_destroy(d);
     }
     if (!ok) { ctk_msg(parent, GTK_MESSAGE_INFO, "Nothing was installed.", ctk_later_hint()); return; }
-    if (g_bench_busy || burn_active()) { ctk_msg(parent, GTK_MESSAGE_WARNING, "Not started: a benchmark or burn-in started meanwhile.", NULL); return; }
+    if (g_bench_busy || burn_active() || cc_active()) { ctk_msg(parent, GTK_MESSAGE_WARNING, "Not started: a benchmark or burn-in started meanwhile.", NULL); return; }
     if (ctk_dry_run()) {
         snprintf(res, sizeof res, "SRS_CTK_DRY_RUN is set, so nothing ran. It would run: %s %s%s%s", t ? (ctk_root_tool() ? ctk_root_tool() : "sudo") : "pkexec", pl.cmd,
                  t ? " in " : "", t ? t : "");
@@ -7030,7 +7041,7 @@ static int cat_of_id(const char *id)
                                 !strcmp(base, "bench-history") || !strcmp(base, "cache-memory") || !strcmp(base, "storage-bench") ||
                                 !strcmp(base, "os-latency") || !strcmp(base, "cpu-compute") || !strcmp(base, "everyday-work") ||
                                 !strcmp(base, "net-bench") || !strcmp(base, "gpu-bench") || !strcmp(base, "gpu-burnin") || !strcmp(base, "gpu-compare") ||
-                                !strcmp(base, "burnin") || !strcmp(base, "cpu-stress"))) return CAT_BENCH;
+                                !strcmp(base, "burnin") || !strcmp(base, "cpu-stress") || !strcmp(base, "core-cycler"))) return CAT_BENCH;
     return CAT_TOOLS;
 }
 
@@ -7134,7 +7145,7 @@ static swin *tab_find(int cat, const char *id, int *index)
    build_bench), into the tab's box. "on" = converted; the others still open their window. ---- */
 typedef struct { const char *id; wkind k; int sub, on; } toolitem;
 static const toolitem g_toolitems[] = {
-    { "burnin", W_BURN, 3, 1 },             { "benchmark", W_BENCH, BK_BENCH, 1 },        { "cache-memory", W_BENCH, BK_CACHEMEM, 1 },
+    { "burnin", W_BURN, 3, 1 },             { "core-cycler", W_CYCLER, 0, 1 },           { "benchmark", W_BENCH, BK_BENCH, 1 },        { "cache-memory", W_BENCH, BK_CACHEMEM, 1 },
     { "storage-bench", W_BENCH, BK_STORAGE, 1 }, { "os-latency", W_BENCH, BK_OSLAT, 1 },   { "cpu-compute", W_BENCH, BK_COMPUTE, 1 },
     { "everyday-work", W_BENCH, BK_WORK, 1 }, { "net-bench", W_BENCH, BK_NET, 1 },         { "gpu-bench", W_BENCH, BK_GPU, 1 },
     { "gpu-compare", W_BENCH, BK_GPUCOMPARE, 1 }, { "srs-pi", W_BENCH, BK_PI, 1 },          { "crypto-bench", W_BENCH, BK_CRYPTO, 1 },
@@ -7162,11 +7173,13 @@ static int tool_busy(const swin *t)
     if (!t) return 0;
     if (t->kind == W_BURN) return burn_active() || burn_gpu_running();
     if (t->kind == W_BENCH) return t->running && t->cancelp;
+    if (t->kind == W_CYCLER) return cycler_tab_busy();
     return 0;
 }
 static void tool_stop(swin *t)
 {
-    if (t->kind == W_BURN) { burn_stop(); burn_tick(&t->st); burn_saved(t); }
+    if (t->kind == W_CYCLER) cycler_tab_stop();   /* 3.2: never blocks; SRS waits for it after the main loop (cycler_tab_shutdown) */
+    else if (t->kind == W_BURN) { burn_stop(); burn_tick(&t->st); burn_saved(t); }
     else if (t->kind == W_BENCH && t->running && t->cancelp) *t->cancelp = 1;
 }
 /* leaving a tool tab (another tab, another page, closing the window) while it runs: stop it, or stay. 1 = stay */
@@ -7177,6 +7190,13 @@ static int tool_leave_guard(swin *t, const char *where)
     int r;
     if (!tool_busy(t)) return 0;
     item_title(t->id, title, sizeof title);
+    if (getenv("SRS_TEST_LEAVE_ANSWER") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1")) {   /* tests: stop / keep without a click */
+        int stop = !strcmp(getenv("SRS_TEST_LEAVE_ANSWER"), "stop");
+        fprintf(stderr, "SRS-TEST: leave guard: %s is still running -> %s\n", title, stop ? "stop" : "keep");
+        if (!stop) return 1;
+        tool_stop(t);
+        return 0;
+    }
     d = gtk_message_dialog_new(GTK_WINDOW(g_home->w->win), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
                                "%s is still running", title);
     gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Stop it and %s, or keep it running and stay here?", where);
@@ -7237,6 +7257,25 @@ static void tool_tail(swin *t, GtkWidget *row)
     }
 }
 
+/* 3.2: what the Core Cycler tab needs of this window (cycler_gui.h) */
+static int cycler_may_start(GtkWindow *parent, char *why, size_t n)
+{
+    if (g_bench_busy || burn_active() || burn_gpu_running()) {
+        snprintf(why, n, "%s is running; wait for it or press Stop on its page.",
+                 burn_active() || burn_gpu_running() ? "Stress & Burnin" : g_load_name ? g_load_name : "A benchmark");
+        return 0;
+    }
+    if (!terms_ok(parent)) { snprintf(why, n, "the load test terms were not agreed (Terms... below the controls)."); return 0; }
+    if (!load_lock_ok(parent)) { snprintf(why, n, "another SRS benchmark is running (see bench.lock); wait for it."); return 0; }
+    return 1;
+}
+static void cycler_changed(int running)
+{
+    if (running) bench_lock_take("Core Cycler");   /* released by load_ui_update once nothing runs */
+    load_ui_update();
+}
+static void cycler_guide(void) { open_guide(g_home ? tab_find(CAT_BENCH, "core-cycler", NULL) : NULL); }
+
 static gboolean burn_autostart(gpointer data);
 static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
 {
@@ -7255,35 +7294,44 @@ static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
     gtk_style_context_add_class(gtk_widget_get_style_context(page), "srs-compact");
     g_object_set_data(G_OBJECT(page), "swin", t);
     t->page = page;
-    {   /* the controls scroll sideways in a narrow window instead of widening it; the results below get the rest */
-        GtkWidget *ctl = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2), *sc = gtk_scrolled_window_new(NULL, NULL);
-        if (t->kind == W_BURN) build_burn(t, ctl); else build_bench(t, ctl);
-        if (t->kind == W_BENCH && t->bm_status && gtk_widget_get_parent(t->bm_status) == gtk_widget_get_parent(t->bm_run)) {
-            g_object_ref(t->bm_status);   /* the status on its own line, so Run and Stop always show */
-            gtk_container_remove(GTK_CONTAINER(gtk_widget_get_parent(t->bm_status)), t->bm_status);
-            gtk_label_set_xalign(GTK_LABEL(t->bm_status), 0);
-            gtk_box_pack_start(GTK_BOX(ctl), t->bm_status, FALSE, FALSE, 0);
-            g_object_unref(t->bm_status);
+    if (t->kind == W_CYCLER) {   /* 3.2: the Core Cycler: its own controls, table and buttons (cycler_gui.c) */
+        static const cycler_hooks h = { cycler_may_start, cycler_changed, load_running, cycler_guide };
+        GtkWidget *cy, *ctl;
+        cycler_tab_hooks(&h);
+        cy = cycler_tab_build();
+        if ((ctl = g_object_get_data(G_OBJECT(cy), "srs-controls"))) terms_notice(ctl);
+        gtk_box_pack_start(GTK_BOX(page), cy, TRUE, TRUE, 0);
+    } else {
+        {   /* the controls scroll sideways in a narrow window instead of widening it; the results below get the rest */
+            GtkWidget *ctl = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2), *sc = gtk_scrolled_window_new(NULL, NULL);
+            if (t->kind == W_BURN) build_burn(t, ctl); else build_bench(t, ctl);
+            if (t->kind == W_BENCH && t->bm_status && gtk_widget_get_parent(t->bm_status) == gtk_widget_get_parent(t->bm_run)) {
+                g_object_ref(t->bm_status);   /* the status on its own line, so Run and Stop always show */
+                gtk_container_remove(GTK_CONTAINER(gtk_widget_get_parent(t->bm_status)), t->bm_status);
+                gtk_label_set_xalign(GTK_LABEL(t->bm_status), 0);
+                gtk_box_pack_start(GTK_BOX(ctl), t->bm_status, FALSE, FALSE, 0);
+                g_object_unref(t->bm_status);
+            }
+            terms_notice(ctl);
+            if (t->kind == W_BENCH && t->bm_mode) {   /* the long mode names end in "..." */
+                GList *cells = gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(t->bm_mode)), *c;
+                for (c = cells; c; c = c->next) if (GTK_IS_CELL_RENDERER_TEXT(c->data)) g_object_set(c->data, "ellipsize", PANGO_ELLIPSIZE_END, "width-chars", 36, NULL);
+                g_list_free(cells);
+            }
+            gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
+            gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sc), TRUE);
+            gtk_container_add(GTK_CONTAINER(sc), ctl);
+            gtk_box_pack_start(GTK_BOX(page), sc, FALSE, FALSE, 0);
         }
-        terms_notice(ctl);
-        if (t->kind == W_BENCH && t->bm_mode) {   /* the long mode names end in "..." */
-            GList *cells = gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(t->bm_mode)), *c;
-            for (c = cells; c; c = c->next) if (GTK_IS_CELL_RENDERER_TEXT(c->data)) g_object_set(c->data, "ellipsize", PANGO_ELLIPSIZE_END, "width-chars", 36, NULL);
-            g_list_free(cells);
+        gtk_box_pack_start(GTK_BOX(page), make_view(t), TRUE, TRUE, 0);
+        if (t->kind == W_BURN || (t->kind == W_BENCH && (t->sub == BK_IPI || t->sub == BK_LAT))) {
+            t->plot = gtk_drawing_area_new();
+            gtk_widget_set_size_request(t->plot, -1, t->kind == W_BURN ? 110 : 150);
+            g_signal_connect(t->plot, "draw", G_CALLBACK(draw_plot), t);
+            gtk_box_pack_start(GTK_BOX(page), t->plot, FALSE, FALSE, 0);
         }
-        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
-        gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sc), TRUE);
-        gtk_container_add(GTK_CONTAINER(sc), ctl);
-        gtk_box_pack_start(GTK_BOX(page), sc, FALSE, FALSE, 0);
+        tool_tail(t, gtk_widget_get_parent(t->kind == W_BURN ? t->b_start : t->bm_run));
     }
-    gtk_box_pack_start(GTK_BOX(page), make_view(t), TRUE, TRUE, 0);
-    if (t->kind == W_BURN || (t->kind == W_BENCH && (t->sub == BK_IPI || t->sub == BK_LAT))) {
-        t->plot = gtk_drawing_area_new();
-        gtk_widget_set_size_request(t->plot, -1, t->kind == W_BURN ? 110 : 150);
-        g_signal_connect(t->plot, "draw", G_CALLBACK(draw_plot), t);
-        gtk_box_pack_start(GTK_BOX(page), t->plot, FALSE, FALSE, 0);
-    }
-    tool_tail(t, gtk_widget_get_parent(t->kind == W_BURN ? t->b_start : t->bm_run));
     g_signal_connect(page, "destroy", G_CALLBACK(on_destroy), t);   /* closing the tab stops its run, like closing the window */
     g_ptr_array_add(g_wins, t);
     gtk_widget_show_all(page);
@@ -7295,7 +7343,7 @@ static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
         burn_timer(t);
         t->timer = g_timeout_add(1000, burn_timer, t);
         if (getenv("SRS_TEST_BURN_AUTOSTART")) g_timeout_add(1500, burn_autostart, t);
-    } else {
+    } else if (t->kind == W_BENCH) {
         srs_out o;
         gctx g;
         out_begin(t, &o, &g, NULL);
@@ -8999,6 +9047,7 @@ int main(int argc, char **argv)
         }
     }
     gtk_main();
+    cycler_tab_shutdown();   /* 3.2: a Core Cycler Stop under way ends first, so its record says "stopped" */
     perf_tray_shutdown();   /* take the meter icons off the tray */
     return 0;
 }
