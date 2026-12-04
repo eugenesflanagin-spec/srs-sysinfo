@@ -90,7 +90,8 @@
         <p>Also: Synthetic sensors setup says "chip not present" for chips the PC does not have; the GPU Compute
         comparison's "how it ran" line reads the right way round, and notes say why the vendor library rows stay
         below the card's peak (small matrices) and when an OpenCL runtime is built with extra checks (.dbg);
-        one item count (561) everywhere.</p>
+        one item count (561) everywhere; in a side list of tabs, a name longer than about 24 characters ends in
+        "..." so the window fits 1600 pixels with the standard GTK 3.</p>
         <p>Tested on one PC with made-up cards and a made-up GPU runtime; no GPU load was run for this update.</p>
       </description>
     </release>

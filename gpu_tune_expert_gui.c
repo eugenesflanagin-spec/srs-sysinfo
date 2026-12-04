@@ -895,6 +895,24 @@ static gboolean script_tick(gpointer d)
             else if (n < 2) fprintf(g_tlog, "tab-away: no other tab\n");
             else gtk_notebook_set_current_page(nb, me ? 0 : 1);
         }
+    } else if (!strcmp(cmd, "tab-go")) {   /* 3.1.1: the tab whose name begins with the words after tab-go (the window's width with a long name in view) */
+        GtkWidget *w = E->stack;
+        while (w && !GTK_IS_NOTEBOOK(gtk_widget_get_parent(w))) w = gtk_widget_get_parent(w);
+        if (!w) fprintf(g_tlog, "tab-go: no notebook\n");
+        else {
+            GtkNotebook *nb = GTK_NOTEBOOK(gtk_widget_get_parent(w));
+            int j, n = gtk_notebook_get_n_pages(nb), at = -1;
+            char want[620];
+            snprintf(want, sizeof want, "%s%s%s", a1, *a2 ? " " : "", a2);
+            for (j = 0; j < n && at < 0; j++) {
+                GtkWidget *eb = gtk_notebook_get_tab_label(nb, gtk_notebook_get_nth_page(nb, j)), *bx = eb && GTK_IS_BIN(eb) ? gtk_bin_get_child(GTK_BIN(eb)) : NULL;
+                GList *l = bx && GTK_IS_CONTAINER(bx) ? gtk_container_get_children(GTK_CONTAINER(bx)) : NULL;
+                if (l && GTK_IS_LABEL(l->data) && g_str_has_prefix(gtk_label_get_text(GTK_LABEL(l->data)), want)) at = j;
+                g_list_free(l);
+            }
+            if (at < 0) fprintf(g_tlog, "tab-go: no tab %s\n", want);
+            else { gtk_notebook_set_current_page(nb, at); fprintf(g_tlog, "tab-go: %s\n", want); }
+        }
     } else if (!strcmp(cmd, "hide-window") || !strcmp(cmd, "show-window")) {
         GtkWidget *t = gtk_widget_get_toplevel(E->stack);
         if (!strcmp(cmd, "hide-window")) gtk_widget_hide(t); else gtk_widget_show(t);

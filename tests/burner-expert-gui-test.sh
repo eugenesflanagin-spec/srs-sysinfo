@@ -195,6 +195,7 @@ ini_on
     echo "go tune"; echo "row vrm"; echo wait-dialog; echo dump; echo escape; echo dump                           # 67-71 Escape: not shown
     echo "go profiles"; echo "row vrm"; echo wait-dialog; echo close-dialog; echo dump                            # 72-75 the close button: not shown
     for p in tune search overclock efficiency vram profiles report clock-limits power-details; do echo "go $p"; echo dump; done   # 76-93
+    echo "tab-go GPU Compute: Vulkan vs HIP"; echo "pause 1000"; echo dump; echo "tab-back"   # 94-96 (3.1.1) the longest tab name in view
     echo quit
 } >"$TMP/script-visits"
 gui visits gputune
@@ -210,6 +211,13 @@ w=$(sed -n 's/^window width: \([0-9]*\) (smallest \([0-9]*\), natural [0-9]*)$/\
 w0=$(sed -n 's/^window width: [0-9]* (smallest \([0-9]*\), natural [0-9]*)$/\1/p' "$TMP/gui-off.log" | head -1)
 [ -n "$w0" ] && [ "${w#* }" = "$w0" ] && ok "  ... the second row makes the window no wider (smallest $w0 pixels with and without it)" || echo "        (smallest width without the row: ${w0:-?}, with it: ${w#* })"
 [ -n "$w" ] && [ "${w% *}" -le 1600 ] && [ "${w#* }" -le 1600 ] && ok "the window with the second row is ${w% *} pixels wide (smallest ${w#* }), at most 1600" || bad "window width '$w'"
+# 3.1.1: under stock GTK 3 the side tab "GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL" (351 pixels, more with its close
+# button when it is the tab in view) made the window 1672 pixels wide at its smallest (this lineup: tabs in a side list);
+# in a side list a name longer than 24 characters now gets the room of about 24 and ends in "..." when it does not fit
+sect "$L" 95 >"$TMP/v95"
+has "$L" "tab-go: GPU Compute: Vulkan vs HIP" "the GPU Compute tab (the longest name of the page) in view"
+w=$(sed -n 's/^window width: \([0-9]*\) (smallest \([0-9]*\), natural [0-9]*)$/\1 \2/p' "$TMP/v95" | tail -1)
+[ -n "$w" ] && [ "${w% *}" -le 1600 ] && [ "${w#* }" -le 1600 ] && ok "  ... the window is ${w% *} pixels wide (smallest ${w#* }), at most 1600" || bad "  ... window width with the long tab in view '$w'"
 sect "$L" 3 >"$TMP/v3"; has "$TMP/v3" "  warnings: 0" "the Report page: no warning"
 sect "$L" 5 >"$TMP/v5"
 has "$TMP/v5" "dialog: Power stages (VRM): read this first" "the row: the large warning comes first"

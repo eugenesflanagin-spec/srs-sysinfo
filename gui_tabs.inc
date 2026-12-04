@@ -752,6 +752,24 @@ static void strip_rebuild(int cat)
     g_tabs_busy--;
 }
 
+/* 3.1.1: in a side list, a name longer than TAB_CHARS characters gets the room of about TAB_CHARS characters and ends
+   in "..." when it does not fit (the tab's tooltip has it whole); shorter names are untouched. The side list is as wide
+   as its widest name, and "GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL" made the window 1672 pixels wide at its
+   smallest under stock GTK 3 (owner's limit: 1600). One row that scrolls and wrapped rows set no width this way: their
+   names stay whole. */
+#define TAB_CHARS 24
+static void tab_fit(swin *t)
+{
+    char title[200];
+    int cut;
+    if (!t || !t->tabtxt) return;
+    item_title(t->id, title, sizeof title);
+    cut = g_cur.layout == LAY_SIDE && g_utf8_strlen(title, -1) > TAB_CHARS;
+    gtk_label_set_ellipsize(GTK_LABEL(t->tabtxt), cut ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_NONE);
+    gtk_label_set_width_chars(GTK_LABEL(t->tabtxt), cut ? TAB_CHARS : -1);
+    gtk_label_set_max_width_chars(GTK_LABEL(t->tabtxt), cut ? TAB_CHARS : -1);
+}
+
 static void layout_apply(void)
 {
     int c;
@@ -763,6 +781,10 @@ static void layout_apply(void)
         gtk_notebook_set_tab_pos(nb, g_cur.layout == LAY_SIDE ? GTK_POS_LEFT : GTK_POS_TOP);
         gtk_notebook_set_show_tabs(nb, g_cur.layout != LAY_WRAP);
         gtk_widget_set_visible(g_home->strip[c], g_cur.layout == LAY_WRAP);
+        {
+            int i, np = gtk_notebook_get_n_pages(nb);
+            for (i = 0; i < np; i++) tab_fit(g_object_get_data(G_OBJECT(gtk_notebook_get_nth_page(nb, i)), "swin"));
+        }
         if (g_cur.layout != LAY_WRAP && ctl && gtk_widget_get_parent(ctl) != GTK_WIDGET(nb)) {
             if (gtk_widget_get_parent(ctl)) {
                 GtkWidget *par = gtk_widget_get_parent(ctl);
@@ -994,6 +1016,7 @@ static GtkWidget *tab_label_new(swin *t)
         }
     gtk_label_set_markup(GTK_LABEL(t->tabtxt), mk);
     g_free(mk);
+    tab_fit(t);
     gtk_box_pack_start(GTK_BOX(tl), t->tabtxt, FALSE, FALSE, 0);
     tab_dim(t);
     snprintf(s, sizeof s, "%s  [%s]%s%s%s\nRight-click: Keep, Replace with..., Move, Close. Drag to move.", title, t->id,

@@ -828,6 +828,10 @@ the tab bar can take three shapes (**Options -> Tab bar**):
 | **Wrapped rows** | Every tab visible, on as many rows as needed |
 | **Side list** | The tabs in a column on the left of the page, with a scroll bar when needed |
 
+In a side list, a tab has room for about 24 characters of an item's name: a longer name ends in "..." when it
+does not fit (3.1.1, so the window stays narrow), and holding the mouse over the tab shows the whole name. One row
+and wrapped rows show every name whole.
+
 ![Wrapped tab rows](images/tabs-wrapped.png)
 
 *The Processor page with wrapped tab rows: every tab visible, + and All N items at the end.*

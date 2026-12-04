@@ -56,6 +56,19 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
   says: "this OpenCL runtime is built with extra checks (".dbg" in its version; Arch's normal ROCm OpenCL package is
   built this way); builds without them may be a little faster". No speed difference was measured. Test:
   tests/gpu-stub-test.sh (a fake OpenCL platform with that version text, and one without it; no GPU).
+- **The window could not be made narrower than 1672 pixels with stock GTK 3 and the tabs in a side list** (the
+  owner's limit is 1600). With GTK 3 as most distributions ship it (Arch's gtk3 1:3.24.52-2.1 replaced gtk3-classic on
+  the test PC) the window's smallest width went from 1591 to 1672 pixels in the tests (3.1.0 the same; its natural
+  width grew about twice as much, which points at wider text rather than more padding - not checked further). What
+  set it, measured: with Tab bar: Side list, the Benchmarks & Stress page's tab column, as wide as its widest tab
+  name, "GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL" (351 pixels; 26 more with its close button when it is the tab
+  in view), beside SRS Burner's row of page buttons (1061 pixels). In a side list, a name longer than 24 characters
+  now gets the room of about 24 characters and ends in "..." when it does not fit (the tab's tooltip still has the
+  whole name); shorter names are as before. One row that scrolls (the default; 1301 pixels at its smallest, before
+  and after) and wrapped rows set no width this way and keep every name whole. The smallest width with a side list
+  is now 1537 pixels, 1563 with the GPU Compute tab in view (1698 before). Test: tests/burner-expert-gui-test.sh (at
+  most 1600 pixels as before, now also with the GPU Compute tab in view; its window script has a new command, tab-go
+  NAME, that brings a tab into view by its name).
 - **One item count everywhere** (review F8). The docs and the package descriptions said 558, 560 and 561 items at
   the same time; SRS has 561 (`sysreport-search --list`: 387 for Linux, 136 that this PC does not have, 38 for
   Windows only). All now say 561, and the new `make check-items` (also part of `make test-reports`) compares every
