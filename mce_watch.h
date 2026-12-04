@@ -1,0 +1,31 @@
+/* mce_watch.h - machine-check reports from the kernel log, tied to CPUs (for the Core Cycler).
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef SRS_MCE_WATCH_H
+#define SRS_MCE_WATCH_H
+
+#include <stddef.h>
+
+typedef struct {
+    int cpu;            /* the CPU number the report names (-1 = none) */
+    int bank;           /* machine-check bank (MCn), -1 = none */
+    int corrected;      /* 1 = corrected, 0 = uncorrected / deferred */
+    int shared;         /* 1 = the block names L3 Cache / Unified Memory Controller / Data Fabric / Coherent Slave:
+                           shared by several cores, so not one core's fault */
+    char what[64];      /* the unit named by the extended error code, e.g. "Decode Unit" ("" = none) */
+    long long t_us;     /* kernel time of the block's first line in microseconds (0 = plain text, no time) */
+} mce_event;
+
+typedef struct mce_watch mce_watch;
+
+/* Starts reading the kernel log from now on. NULL + a plain sentence in why when it cannot be read
+   ("errors not checked: ..."). Tests: SRS_TESTING=1 + SRS_TEST_CYCLER_KMSG=<file> reads that file from its start and
+   follows what is appended to it. */
+mce_watch *mce_open(char *why, size_t n);
+/* The reports completed since the last call (a block is complete at the next block's start or after 1 s of quiet). */
+int mce_poll(mce_watch *w, mce_event *ev, int max);
+void mce_close(mce_watch *w);
+/* The same from text: raw /dev/kmsg records ("6,1234,5678,-;...") or plain lines; lines starting "#" are ignored.
+   Everything in the text is complete. Returns the events stored in ev (at most max). */
+int mce_parse_text(const char *text, mce_event *ev, int max);
+
+#endif

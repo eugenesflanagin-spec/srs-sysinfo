@@ -1,17 +1,20 @@
 /* tests/cycler_unit.c - the Core Cycler's pure parts, on made-up sysfs trees (no CPU load):
  *   - cpu_topo: physical cores in package/die/core order, CPU -> core lookup, offline CPUs left out.
+ *   - mce_watch: machine-check reports from the kernel log (fixtures in tests/fixtures/), tied to CPUs.
  *
  *   tests/cycler_unit      (make test-cycler builds and runs it)
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "cpu_topo.h"
+#include "mce_watch.h"
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static int fails, checks;
@@ -177,12 +180,158 @@ static void t_topo_two_die(void)
     untree();
 }
 
+/* ---- mce_watch ---- */
+static char *slurp(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    char *b;
+    long n;
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    b = malloc((size_t)n + 1);
+    if (b && fread(b, 1, (size_t)n, f) != (size_t)n) { free(b); b = NULL; }
+    if (b) b[n] = 0;
+    fclose(f);
+    return b;
+}
+
+/* every line of text with a kmsg record prefix */
+static char *as_records(const char *text)
+{
+    size_t n = strlen(text), o = 0;
+    char *out = malloc(n * 12 + 16);
+    const char *p = text;
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        size_t l = nl ? (size_t)(nl - p) : strlen(p);
+        o += (size_t)sprintf(out + o, "6,%zu,%zu,-;", o / 40 + 1, o + 1000);
+        memcpy(out + o, p, l);
+        o += l;
+        out[o++] = '\n';
+        p += l + (nl ? 1 : 0);
+    }
+    out[o] = 0;
+    return out;
+}
+
+static void t_mce_zen4(void)
+{
+    t_cpu c[16];
+    char sib[16][16];
+    ct_core k[CT_MAX_CORES];
+    mce_event ev[8];
+    char *t = slurp("tests/fixtures/mce-amd-zen4-decode.txt");
+    int n;
+    puts("== t_mce_zen4");
+    CHECK(t != NULL, "fixture read");
+    n = t ? mce_parse_text(t, ev, 8) : 0;
+    CHECK(n == 3, "3 events (a comment and an unrelated line in between are skipped)");
+    CHECK(ev[0].cpu == 3 && ev[0].bank == 3 && ev[0].corrected == 1 && ev[0].shared == 0 && !strcmp(ev[0].what, "Decode Unit"),
+          "event 0 = CPU 3, bank 3, corrected, not shared, Decode Unit");
+    CHECK(ev[1].cpu == 2 && ev[1].bank == 3, "event 1 = CPU 2");
+    CHECK(ev[2].cpu == 11 && ev[2].corrected == 1, "event 2 = CPU 11 (the Over block still counts once)");
+    smt2(8, c, sib);
+    tree(16, c);
+    CHECK(ct_cores(k, CT_MAX_CORES) == 8 && ct_core_of_cpu(k, 8, 11) == 3, "CPU 11 is in core 3 of the 7800X3D tree");
+    untree();
+    CHECK(mce_parse_text("", ev, 8) == 0 && mce_parse_text(NULL, ev, 8) == 0, "empty text = no events");
+    CHECK(mce_parse_text(t ? t : "", ev, 2) == 2, "max is honoured");
+    free(t);
+}
+
+static void t_mce_shared(void)
+{
+    mce_event ev[8];
+    char *t = slurp("tests/fixtures/mce-amd-shared.txt");
+    int n;
+    puts("== t_mce_shared");
+    n = t ? mce_parse_text(t, ev, 8) : 0;
+    CHECK(n == 3, "3 events");
+    CHECK(ev[0].cpu == 5 && ev[0].bank == 16 && ev[0].shared == 1 && ev[0].corrected == 1 && !strcmp(ev[0].what, "Unified Memory Controller"),
+          "UMC block is shared");
+    CHECK(ev[1].shared == 1 && !strcmp(ev[1].what, "L3 Cache"), "L3 block is shared");
+    CHECK(ev[2].corrected == 0 && ev[2].shared == 0 && ev[2].cpu == 4, "uncorrected block: not corrected, CPU 4");
+    free(t);
+}
+
+static void t_mce_kmsg_records(void)
+{
+    mce_event a[8], b[8];
+    char *t = slurp("tests/fixtures/mce-amd-zen4-decode.txt");
+    char *r = t ? as_records(t) : NULL;
+    int n;
+    puts("== t_mce_kmsg_records");
+    n = r ? mce_parse_text(r, b, 8) : 0;
+    CHECK(n == 3 && b[0].cpu == 3 && b[2].cpu == 11 && !strcmp(b[0].what, "Decode Unit"), "records give the same 3 events");
+    CHECK(n == 3 && b[0].t_us > 0, "records carry the kernel time");
+    CHECK(t && mce_parse_text(t, a, 8) == 3 && a[1].cpu == b[1].cpu, "plain lines agree");
+    free(t);
+    free(r);
+}
+
+static void t_mce_eperm(void)
+{
+    char why[200];
+    mce_watch *w;
+    puts("== t_mce_eperm");
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_CYCLER_KMSG", "/nonexistent/x", 1);
+    w = mce_open(why, sizeof why);
+    CHECK(w == NULL, "unreadable log = NULL");
+    CHECK(strstr(why, "not checked") != NULL, "a plain sentence says errors are not checked");
+    unsetenv("SRS_TEST_CYCLER_KMSG");
+    unsetenv("SRS_TESTING");
+}
+
+static void t_mce_follow(void)
+{
+    char path[160], why[200], *t = slurp("tests/fixtures/mce-amd-zen4-decode.txt");
+    char one[600];
+    mce_event ev[4];
+    mce_watch *w;
+    FILE *f;
+    struct timespec ts = { 1, 100000000 };
+    puts("== t_mce_follow");
+    snprintf(path, sizeof path, "/tmp/srs-cycler-follow-%d.log", (int)getpid());
+    f = fopen(path, "w");
+    fputs("# start\nusb 1-1: something unrelated\n", f);
+    fclose(f);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_CYCLER_KMSG", path, 1);
+    w = mce_open(why, sizeof why);
+    CHECK(w != NULL, "opens the test file");
+    if (w && t) {
+        const char *p = strstr(t, "mce: [Hardware Error]");
+        const char *q = p ? strstr(p + 10, "usb 1-1") : NULL;   /* the first block only */
+        snprintf(one, sizeof one, "%.*s", (int)(q ? q - p : 0), p ? p : "");
+        f = fopen(path, "a");
+        fputs(one, f);
+        fclose(f);
+        CHECK(mce_poll(w, ev, 4) == 0, "a block just written is not complete yet");
+        nanosleep(&ts, NULL);
+        CHECK(mce_poll(w, ev, 4) == 1 && ev[0].cpu == 3, "after 1 s of quiet: 1 event, CPU 3");
+        CHECK(mce_poll(w, ev, 4) == 0, "and not again");
+        mce_close(w);
+    }
+    unsetenv("SRS_TEST_CYCLER_KMSG");
+    unsetenv("SRS_TESTING");
+    unlink(path);
+    free(t);
+}
+
 int main(void)
 {
     t_topo_7800x3d();
     t_topo_gaps();
     t_topo_offline();
     t_topo_two_die();
+    t_mce_zen4();
+    t_mce_shared();
+    t_mce_kmsg_records();
+    t_mce_eperm();
+    t_mce_follow();
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

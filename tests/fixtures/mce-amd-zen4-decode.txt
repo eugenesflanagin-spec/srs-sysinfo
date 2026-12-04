@@ -1,0 +1,23 @@
+# Real corrected machine checks from a Ryzen 7 7800X3D (Zen 4), kernel log of 2026-12-03 (MC3 / Decode Unit); no timestamps or host name.
+mce: [Hardware Error]: Machine check events logged
+[Hardware Error]: Corrected error, no action required.
+[Hardware Error]: CPU:3 (19:61:2) MC3_STATUS[-|CE|MiscV|-|-|-|SyndV|-|-|-]: 0x9820000000010150
+[Hardware Error]: IPID: 0x000300b020069600, Syndrome: 0x000000001a00023a
+
+[Hardware Error]: Decode Unit Ext. Error Code: 1
+[Hardware Error]: cache level: RESV, tx: INSN, mem-tx: IRD
+usb 1-1: new full-speed USB device number 118 using xhci_hcd
+mce: [Hardware Error]: Machine check events logged
+[Hardware Error]: Corrected error, no action required.
+[Hardware Error]: CPU:2 (19:61:2) MC3_STATUS[-|CE|MiscV|-|-|-|SyndV|-|-|-]: 0x9820000000010150
+[Hardware Error]: IPID: 0x000300b020049600, Syndrome: 0x000000001a000224
+
+[Hardware Error]: Decode Unit Ext. Error Code: 1
+[Hardware Error]: cache level: RESV, tx: INSN, mem-tx: IRD
+mce: [Hardware Error]: Machine check events logged
+[Hardware Error]: Corrected error, no action required.
+[Hardware Error]: CPU:11 (19:61:2) MC3_STATUS[Over|CE|MiscV|-|-|-|SyndV|-|-|-]: 0xd820000000010150
+[Hardware Error]: IPID: 0x000300b020069700, Syndrome: 0x000000001a00022c
+
+[Hardware Error]: Decode Unit Ext. Error Code: 1
+[Hardware Error]: cache level: RESV, tx: INSN, mem-tx: IRD

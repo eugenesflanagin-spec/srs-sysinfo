@@ -1,0 +1,19 @@
+# SYNTHETIC: written from the kernel's mce_amd.c decoder format (none of these shared-bank or uncorrected errors was logged on the PC this was made on).
+mce: [Hardware Error]: Machine check events logged
+[Hardware Error]: Corrected error, no action required.
+[Hardware Error]: CPU:5 (19:61:2) MC16_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9c20000000000001
+[Hardware Error]: IPID: 0x0000009600350f00
+[Hardware Error]: Unified Memory Controller Ext. Error Code: 0
+[Hardware Error]: cache level: RESV, tx: GEN, mem-tx: RESV
+mce: [Hardware Error]: Machine check events logged
+[Hardware Error]: Corrected error, no action required.
+[Hardware Error]: CPU:6 (19:61:2) MC4_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9820000000000005
+[Hardware Error]: IPID: 0x000400b020010000
+[Hardware Error]: L3 Cache Ext. Error Code: 5
+[Hardware Error]: cache level: L3, tx: GEN, mem-tx: RESV
+mce: [Hardware Error]: Machine check events logged
+[Hardware Error]: Uncorrected, software containable error.
+[Hardware Error]: CPU:4 (19:61:2) MC3_STATUS[-|UE|MiscV|-|PCC|-|SyndV|-|-|-]: 0xb820000000010150
+[Hardware Error]: IPID: 0x000300b020049600, Syndrome: 0x000000001a000224
+[Hardware Error]: Decode Unit Ext. Error Code: 1
+[Hardware Error]: cache level: RESV, tx: INSN, mem-tx: IRD
