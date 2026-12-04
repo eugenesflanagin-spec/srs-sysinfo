@@ -843,21 +843,32 @@ static int crash_child(const cc_cfg *c)
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+/* set one string field of the run record on the disk ("key":"...") */
+static void rec_field(const char *key, const char *val)
+{
+    char path[300], pat[64], *t, *p, *q, *out;
+    FILE *f;
+    snprintf(path, sizeof path, "%s/state/srs/core-cycler-run.json", root);
+    snprintf(pat, sizeof pat, "\"%s\":\"", key);
+    t = slurp(path);
+    p = t ? strstr(t, pat) : NULL;
+    q = p ? strchr(p + strlen(pat), '"') : NULL;
+    if (q && (out = malloc(strlen(t) + strlen(val) + 1))) {
+        size_t a = (size_t)(p - t) + strlen(pat);
+        memcpy(out, t, a);
+        strcpy(out + a, val);
+        strcat(out, q);
+        f = fopen(path, "w");
+        if (f) { fputs(out, f); fclose(f); }
+        free(out);
+    }
+    free(t);
+}
+
 /* the record's boot_id made another one: as after a restart of the PC */
 static void other_boot(void)
 {
-    char path[300], *t, *p;
-    FILE *f;
-    snprintf(path, sizeof path, "%s/state/srs/core-cycler-run.json", root);
-    t = slurp(path);
-    p = t ? strstr(t, "\"boot_id\":\"") : NULL;
-    if (p) {
-        p += 11;
-        while (*p && *p != '"') { *p = *p == '-' ? '-' : '0'; p++; }
-        f = fopen(path, "w");
-        if (f) { fputs(t, f); fclose(f); }
-    }
-    free(t);
+    rec_field("boot_id", "00000000-0000-0000-0000-000000000000");
 }
 
 /* case 3: SRS ended without Stop, same boot, lock free -> abnormal end; Resume tests that core again */
@@ -964,9 +975,10 @@ static void unwritable_case(int how)
     t0 = mono();
     while (cc_tick(&st) && mono() - t0 < 15) {
         if (!done && st.cur_core == 0 && st.row[0].state == CC_RUN) {
+            if (how == 3) mkdir(blk, 0700);   /* first: no step write can slip in before the record is read-only */
             if (how == 2 || how == 3) chmod(rec, 0400);
-            if (how == 3) mkdir(blk, 0700);
-            else chmod(dir, 0500);
+            if (how != 3) chmod(dir, 0500);
+            if (how == 2) chmod(rec, 0400);   /* again: a rename just before the folder went read-only made a new 0600 file */
             done = 1;
         }
         nap(0.05);
@@ -1020,10 +1032,28 @@ static void t_cc_boot_unknown(void)
     CHECK(crash_child(&c), "the child (boot_id not readable) went down");
     snprintf(path, sizeof path, "%s/state/srs/core-cycler-run.json", root);
     t = slurp(path);
-    CHECK(t && strstr(t, "\"boot_id\":\"btime:"), "the record carries btime from /proc/stat instead");
+    CHECK(t && strstr(t, "\"boot_id\":\"\"") && strstr(t, "\"btime\":\"") && !strstr(t, "\"btime\":\"\""),
+          "the record carries no boot_id, but the boot time from /proc/stat");
     free(t);
     CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_ABORTED, "same btime: an abnormal end on the same boot");
+    unsetenv("SRS_TEST_CYCLER_BOOT");   /* a reader with a boot_id: no boot_id in common, btime equal -> still the same boot */
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_ABORTED, "btime-only record, reader with boot_id: same btime = same boot");
+    rec_field("btime", "1");   /* the clock was stepped (or another boot): only a hint, so not a crash */
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_UNSURE && crashed == 1,
+          "btime-only record whose btime differs, reader with boot_id: UNSURE, not CRASH");
     unsetenv("SRS_TEST_CYCLER_BOOT");
+    CHECK(crash_child(&c), "a child with boot_id and btime went down");
+    t = slurp(path);
+    CHECK(t && !strstr(t, "\"boot_id\":\"\"") && !strstr(t, "\"btime\":\"\""), "a normal record carries both");
+    free(t);
+    setenv("SRS_TEST_CYCLER_BOOT", "btime", 1);
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_ABORTED, "read without boot_id: same btime = same boot");
+    rec_field("btime", "");   /* a boot_id-only record read by a reader without boot_id: nothing in common */
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_UNSURE, "boot_id-only record, reader without boot_id: UNSURE, not CRASH");
+    unsetenv("SRS_TEST_CYCLER_BOOT");
+    other_boot();
+    rec_field("btime", "1");
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_CRASH, "boot_ids both known and different: CRASH");
     cc_record_clear();
     cc_untree();
 }
@@ -1056,6 +1086,8 @@ static void t_cc_abort_twice(void)
     waitpid(pid, &status, 0);
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "second: the resumed run went down on core 0 too");
     CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_ABORTED && st.row[0].aborts == 1, "the record counts 1 abort on core 0");
+    CHECK(strstr(st.status, "SRS stopped on this core once before: if you Resume, that core is marked failed.") != NULL,
+          "the wording says the next Resume marks core 0 failed");
     CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "resume runs to the end");
     CHECK(st.row[0].state == CC_FAIL && !strcmp(st.row[0].why, "SRS itself stopped twice while this core was tested") &&
           st.row[0].failed_load == CL_INT, "core 0 FAIL: SRS itself stopped twice while this core was tested");

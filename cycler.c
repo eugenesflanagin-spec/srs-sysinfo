@@ -22,7 +22,8 @@
  * wrong result: a wrong result found just before Stop).
  *
  * One run at a time on the PC: a run holds flock(LOCK_EX) on core-cycler.lock in the state folder for as long as it goes
- * (the lock = "its owner is alive", whatever happens to pid numbers). The record carries the pid and the boot_id, so a
+ * (the lock = "its owner is alive", whatever happens to pid numbers). The record carries the pid, the boot_id and the
+ * boot time (see boot_kind), so a
  * record still saying "running" tells apart a run going in another SRS window (lock held), a crash of the PC (another
  * boot_id) and SRS ending without Stop on the same boot (lock free).
  *
@@ -176,27 +177,39 @@ static const char *lock_path(char *b, size_t n, int mk)
     return b;
 }
 
-/* this boot's identity: /proc/sys/kernel/random/boot_id, else "btime:<s>" (boot time from /proc/stat), "" = cannot tell.
+/* this boot's identity, two kinds kept apart: uuid = /proc/sys/kernel/random/boot_id (exact), btime = the boot time
+   from /proc/stat (only a hint: it moves when the clock is stepped); "" = not readable.
    Test hook (SRS_TESTING=1): SRS_TEST_CYCLER_BOOT=none (neither readable) or btime (boot_id not readable) */
-static void boot_id(char *b, size_t n)
+static void boot_ident(char *uuid, size_t un, char *bt, size_t bn)
 {
     const char *h = testing() ? getenv("SRS_TEST_CYCLER_BOOT") : NULL;
     char line[128];
     FILE *f;
-    b[0] = 0;
+    uuid[0] = bt[0] = 0;
     if (h && !strcmp(h, "none")) return;
     if (!(h && !strcmp(h, "btime")) && (f = fopen("/proc/sys/kernel/random/boot_id", "r"))) {
-        if (!fgets(b, (int)n, f)) b[0] = 0;
+        if (!fgets(uuid, (int)un, f)) uuid[0] = 0;
         fclose(f);
-        b[strcspn(b, "\n")] = 0;
-        if (b[0]) return;
+        uuid[strcspn(uuid, "\n")] = 0;
     }
     if (!(f = fopen("/proc/stat", "r"))) return;
     while (fgets(line, sizeof line, f)) {
         long long t;
-        if (sscanf(line, "btime %lld", &t) == 1 && t > 0) { snprintf(b, n, "btime:%lld", t); break; }
+        if (sscanf(line, "btime %lld", &t) == 1 && t > 0) { snprintf(bt, bn, "%lld", t); break; }
     }
     fclose(f);
+}
+
+/* the record's boot against this one: like kinds only. Both boot_ids known: equal = same boot (ABORTED), different = the
+   PC restarted (CRASH). Otherwise both btimes known: equal = same boot, different = cannot tell (UNSURE: the clock may
+   have been stepped). No kind in common: UNSURE */
+static int boot_kind(const char *ruuid, const char *rbt)
+{
+    char uuid[64], bt[32];
+    boot_ident(uuid, sizeof uuid, bt, sizeof bt);
+    if (ruuid[0] && uuid[0]) return strcmp(ruuid, uuid) ? CC_REC_CRASH : CC_REC_ABORTED;
+    if (rbt[0] && bt[0]) return strcmp(rbt, bt) ? CC_REC_UNSURE : CC_REC_ABORTED;
+    return CC_REC_UNSURE;
 }
 
 /* the run lock: an fd holding flock(LOCK_EX), or -1 (errno EWOULDBLOCK: another process holds it) */
@@ -272,16 +285,18 @@ static void j_str(FILE *f, const char *s)
 /* the record's text (malloc'd, NULL = out of memory) from a copy of the status */
 static char *record_body(const cc_status *st, const cc_cfg *c, const char *state)
 {
-    char *buf = NULL, boot[64];
+    char *buf = NULL, uuid[64], bt[32];
     size_t len = 0;
     FILE *f = open_memstream(&buf, &len);
     int i;
     if (!f) return NULL;
-    boot_id(boot, sizeof boot);
+    boot_ident(uuid, sizeof uuid, bt, sizeof bt);
     fprintf(f, "{\"srs_core_cycler\":1,\"state\":");
     j_str(f, state);
     fprintf(f, ",\"pid\":%d,\"boot_id\":", (int)getpid());
-    j_str(f, boot);
+    j_str(f, uuid);
+    fprintf(f, ",\"btime\":");
+    j_str(f, bt);
     fprintf(f, ",\"end_why\":");
     j_str(f, st->end_why);
     fprintf(f, ",\"preset\":%d,\"minutes\":%d,\"loads\":%u,\"threads\":%d,\"ncores\":%d,\"cores\":[", c->preset, c->minutes,
@@ -371,7 +386,15 @@ static int record_fallback(const char *state)
     }
     free(buf);
     if (ok) return 0;
-    if (!unlink(path) || errno == ENOENT) return 0;
+    if (!unlink(path) || errno == ENOENT) {   /* the removal on the disk too, or a crash could bring back "running" */
+        char dir[600], *sl;
+        snprintf(dir, sizeof dir, "%s", path);
+        if ((sl = strrchr(dir, '/'))) {
+            *sl = 0;
+            if ((fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) { if (fsync(fd)) { /* best effort */ } close(fd); }
+        }
+        return 0;
+    }
     e = errno;
     pthread_mutex_lock(&g_mu);
     snprintf(g.st.end_why, sizeof g.st.end_why, "the run record could not be written, and the old one could not be cleared either "
@@ -384,6 +407,15 @@ static int jnum(const char *obj, const char *key, int dflt)
 {
     int v;
     return tj_num(tj_key(obj, key), &v) ? v : dflt;
+}
+
+#define AGAIN_WHY "SRS stopped on this core once before: if you Resume, that core is marked failed."
+
+static int row_of_core_in(const cc_status *st, int core)
+{
+    int i;
+    for (i = 0; core >= 0 && i < st->nrows; i++) if (st->row[i].core == core) return i;
+    return -1;
 }
 
 static char *slurp_record(void)
@@ -406,9 +438,9 @@ static char *slurp_record(void)
    so no run can start between "nobody holds the lock" and the reading */
 static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int run_locked)
 {
-    char state[32], rboot[64], boot[64], *buf;
+    char state[32], ruuid[64], rbt[32], *buf;
     const char *rows, *cores;
-    int i, k = CC_REC_DONE, own, live = 0, sfd = -1;
+    int i, k = CC_REC_DONE, own, live = 0, sfd = -1, again = 0;
     pthread_mutex_lock(&g_mu);
     own = g.have_lock;
     pthread_mutex_unlock(&g_mu);
@@ -422,13 +454,10 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
     if (!tj_text(tj_key(buf, "state"), state, sizeof state)) { free(buf); return 0; }
     if (!strcmp(state, "stopped")) k = CC_REC_STOPPED;
     else if (!strcmp(state, "running")) {
-        rboot[0] = 0;
-        tj_text(tj_key(buf, "boot_id"), rboot, sizeof rboot);
-        boot_id(boot, sizeof boot);
-        if (live) k = CC_REC_LIVE;                                  /* its owner is alive: not a crash */
-        else if (!rboot[0] || !boot[0]) k = CC_REC_UNSURE;          /* cannot tell whether the PC restarted */
-        else if (strcmp(rboot, boot)) k = CC_REC_CRASH;             /* the PC restarted */
-        else k = CC_REC_ABORTED;                                    /* same boot, owner gone: SRS ended without Stop */
+        ruuid[0] = rbt[0] = 0;
+        tj_text(tj_key(buf, "boot_id"), ruuid, sizeof ruuid);
+        tj_text(tj_key(buf, "btime"), rbt, sizeof rbt);
+        k = live ? CC_REC_LIVE : boot_kind(ruuid, rbt);   /* live: its owner is alive, not a crash */
     }
     if (kind) *kind = k;
     if (phase) *phase = jnum(buf, "phase", 0);
@@ -482,6 +511,10 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
             tj_text(tj_key(r, "why"), w->why, sizeof w->why);
         }
         st->nrows = i;
+        {
+            int r = row_of_core_in(st, st->cur_core);
+            again = r >= 0 && st->row[r].state == CC_RUN && st->row[r].aborts >= 1;
+        }
         switch (k) {
         case CC_REC_LIVE:
             snprintf(st->status, sizeof st->status, own ? "A Core Cycler run is going." : "A Core Cycler run is going in another SRS window.");
@@ -499,15 +532,15 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
         case CC_REC_ABORTED:
             if (st->cur_core >= 0)
                 snprintf(st->status, sizeof st->status, "SRS stopped without Stop while core %d was running %s (the PC did not restart). "
-                         "If you did not close SRS, that core may be unstable.", st->cur_core, load_name(st->cur_load));
+                         "%s", st->cur_core, load_name(st->cur_load), again ? AGAIN_WHY : "If you did not close SRS, that core may be unstable.");
             else
                 snprintf(st->status, sizeof st->status, "The last Core Cycler run ended early: SRS stopped without Stop (the PC did not "
                          "restart).");
             break;
         case CC_REC_UNSURE:
             if (st->cur_core >= 0)
-                snprintf(st->status, sizeof st->status, "The last Core Cycler run ended while core %d was running %s; SRS cannot tell "
-                         "whether the PC restarted. Resume tests that core again.", st->cur_core, load_name(st->cur_load));
+                snprintf(st->status, sizeof st->status, "The run ended while core %d was running %s; SRS cannot tell whether the PC "
+                         "restarted. %s", st->cur_core, load_name(st->cur_load), again ? AGAIN_WHY : "Resume tests that core again.");
             else
                 snprintf(st->status, sizeof st->status, "The last Core Cycler run ended early; SRS cannot tell whether the PC restarted.");
             break;

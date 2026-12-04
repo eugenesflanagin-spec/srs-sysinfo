@@ -78,8 +78,9 @@ enum {
     CC_REC_CRASH,               /* "running" from another boot (the PC restarted): the running core is "not stable at its CO" */
     CC_REC_ABORTED,             /* "running", same boot, owner gone: SRS stopped without Stop; Resume tests that core again
                                    (a second time on the same core: that core FAILs "SRS itself stopped twice ...") */
-    CC_REC_UNSURE               /* "running", owner gone, the boot cannot be identified (no boot_id, no btime): handled as
-                                   ABORTED, with "cannot tell whether the PC restarted" */
+    CC_REC_UNSURE               /* "running", owner gone, and no boot_id on both sides with only a btime to go by that differs
+                                   (the clock may have been stepped) or no identity in common: handled as ABORTED, with
+                                   "cannot tell whether the PC restarted" */
 };
 
 /* 0 = started; -1 + a plain sentence in why: another SRS load runs (Stress & Burnin, a GPU test), a run is already
@@ -87,10 +88,12 @@ enum {
    1 to 120, no load or core to run, or the run record cannot be written. A before-step record write that fails later
    ends the run as stopped (end_why), so a crash is never tied to the wrong core. */
 int cc_start(const cc_cfg *c, char *why, size_t n);
-/* continue the run whose record says it was still running: finished rows kept; after a crash of the PC (CC_REC_CRASH)
-   the running core is FAIL "crash" and the run goes on with the next core; after SRS ended without Stop on the same
-   boot (CC_REC_ABORTED) that core is tested again. -1 + why when there is nothing to resume, the run is still going in
-   another SRS window, or another load runs */
+/* continue the run whose record says it was still running: finished rows kept. After a crash of the PC (CC_REC_CRASH)
+   the running core is FAIL "crash" and the run goes on with the next core. After SRS ended without Stop on the same boot
+   (CC_REC_ABORTED) or when SRS cannot tell whether the PC restarted (CC_REC_UNSURE), that core is tested again - unless
+   SRS already went down once on it (cc_row.aborts == 1): then it is FAIL "SRS itself stopped twice while this core was
+   tested" and the run goes on with the next core. Takes the run lock first, then reads the record. -1 + why when there
+   is nothing to resume, the run is still going in another SRS window, or another load runs */
 int cc_resume(char *why, size_t n);
 void cc_stop(void);             /* waits until the workers have stopped; the record says "stopped" */
 void cc_skip_late_wait(void);   /* end the wait for late errors (after at least 1 s, so the last report completes) */
