@@ -35,6 +35,7 @@
 #include "explain_gui.h"
 #include "cycler_gui.h"
 #include "cycler.h"   /* cc_active: one load at a time */
+#include "gpu_tune_run.h"   /* gtr_running: an SRS Burner search (the Core Cycler waits for it) */
 #include "explain.h"
 #include "burner_search.h"
 #include "gui_ir.h"
@@ -1297,20 +1298,26 @@ static char *text_full(GtkTextBuffer *b, const GtkTextIter *s, const GtkTextIter
     return g_string_free(o, FALSE);
 }
 
-static void copy_all(swin *w)
+/* text to the clipboard as Copy gives it: masked like a saved report (Options > Redact), and kept after SRS quits */
+static void clip_redacted(const char *txt)
 {
-    GtkTextIter s, e;
-    char *txt, *r;
-    if (!w->buf) return;
-    gtk_text_buffer_get_bounds(w->buf, &s, &e);
-    /* a sorted tab copies the item's own order: the same text as before sorting existed */
-    txt = w->plain ? g_strdup(w->plain) : text_full(w->buf, &s, &e);
+    char *r;
     srs_redact = g_opt_redact;   /* the copied text is masked like a saved report; the panel is not */
     r = srs_redact_text(txt);
     srs_redact = 0;
     gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), r ? r : txt, -1);
     free(r);
     gtk_clipboard_store(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+}
+static void copy_all(swin *w)
+{
+    GtkTextIter s, e;
+    char *txt;
+    if (!w->buf) return;
+    gtk_text_buffer_get_bounds(w->buf, &s, &e);
+    /* a sorted tab copies the item's own order: the same text as before sorting existed */
+    txt = w->plain ? g_strdup(w->plain) : text_full(w->buf, &s, &e);
+    clip_redacted(txt);
     g_free(txt);
 }
 
@@ -7265,6 +7272,7 @@ static int cycler_may_start(GtkWindow *parent, char *why, size_t n)
                  burn_active() || burn_gpu_running() ? "Stress & Burnin" : g_load_name ? g_load_name : "A benchmark");
         return 0;
     }
+    if (gtr_running(NULL, NULL, 0)) { snprintf(why, n, "An SRS Burner search is running - wait for it or press Stop on its page."); return 0; }
     if (!terms_ok(parent)) { snprintf(why, n, "the load test terms were not agreed (Terms... below the controls)."); return 0; }
     if (!load_lock_ok(parent)) { snprintf(why, n, "another SRS benchmark is running (see bench.lock); wait for it."); return 0; }
     return 1;
@@ -7275,6 +7283,22 @@ static void cycler_changed(int running)
     load_ui_update();
 }
 static void cycler_guide(void) { open_guide(g_home ? tab_find(CAT_BENCH, "core-cycler", NULL) : NULL); }
+static GtkWidget *header_menu_new(void);
+/* tests: Menu > Copy This Tab, as its click does (the header menu built and its entry activated) */
+static int cycler_menu_copy(void)
+{
+    GtkWidget *menu = header_menu_new(), *found = NULL;
+    GList *l, *kids;
+    g_object_ref_sink(menu);
+    kids = gtk_container_get_children(GTK_CONTAINER(menu));
+    for (l = kids; l; l = l->next)
+        if (GTK_IS_MENU_ITEM(l->data) && gtk_menu_item_get_label(l->data) && !strcmp(gtk_menu_item_get_label(l->data), "_Copy This Tab")) found = l->data;
+    g_list_free(kids);
+    if (found) gtk_menu_item_activate(GTK_MENU_ITEM(found));
+    gtk_widget_destroy(menu);
+    g_object_unref(menu);
+    return found != NULL;
+}
 
 static gboolean burn_autostart(gpointer data);
 static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
@@ -7295,7 +7319,7 @@ static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
     g_object_set_data(G_OBJECT(page), "swin", t);
     t->page = page;
     if (t->kind == W_CYCLER) {   /* 3.2: the Core Cycler: its own controls, table and buttons (cycler_gui.c) */
-        static const cycler_hooks h = { cycler_may_start, cycler_changed, load_running, cycler_guide };
+        static const cycler_hooks h = { cycler_may_start, cycler_changed, load_running, cycler_guide, clip_redacted, cycler_menu_copy };
         GtkWidget *cy, *ctl;
         cycler_tab_hooks(&h);
         cy = cycler_tab_build();
@@ -8350,7 +8374,7 @@ static void on_hmenu(GtkMenuItem *mi, gpointer d)
     const char *t = d;
     swin *tab = home_cur_tab();
     (void)mi;
-    if (!strcmp(t, "copy")) { if (tab && pr_is(tab)) tab_copy(tab); else if (tab) copy_all(tab); }
+    if (!strcmp(t, "copy")) { if (tab && tab->kind == W_CYCLER) cycler_tab_copy(); else if (tab && pr_is(tab)) tab_copy(tab); else if (tab) copy_all(tab); }
     else if (!strcmp(t, "quit")) { if (g_main && srs_quit_ok()) gtk_widget_destroy(g_main->win); }
     else if (!strcmp(t, "about")) open_item("about");
     else if (!strcmp(t, "guide")) open_guide(tab);

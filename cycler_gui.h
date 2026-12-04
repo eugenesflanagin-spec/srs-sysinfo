@@ -26,6 +26,10 @@ typedef struct {
     const char *(*other_load)(void);
     /* the user guide at the Core Cycler */
     void (*guide)(void);
+    /* text to the clipboard as the window's Copy does it (Options > Redact masking, kept after SRS quits) */
+    void (*copy_text)(const char *text);
+    /* tests only: Menu > Copy This Tab activated as its click does; 1 = the entry was there */
+    int (*menu_copy)(void);
 } cycler_hooks;
 
 void cycler_tab_hooks(const cycler_hooks *h);
@@ -36,6 +40,8 @@ GtkWidget *cycler_tab_build(void);
 int cycler_tab_busy(void);
 /* Stop without blocking: the run ends in a thread, the tab shows "Stopping..." (nothing to do when no run is going) */
 void cycler_tab_stop(void);
+/* Copy report (also Menu > Copy This Tab on this tab): the report as text to the clipboard */
+void cycler_tab_copy(void);
 /* after the main loop: wait for a Stop under way (or stop a run still going), so the record is final */
 void cycler_tab_shutdown(void);
 

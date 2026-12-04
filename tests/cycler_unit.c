@@ -554,6 +554,9 @@ static void t_load_known_answers(void)
 static int g_fake_burn;
 int burn_active(void) { return g_fake_burn; }
 int gpu_busy(void) { return 0; }
+/* ... and while an SRS Burner search runs (gpu_tune_run.c: its run lock) */
+static int g_fake_search;
+int gtr_running(int *pid, char *run, size_t rn) { if (pid) *pid = 0; if (rn) run[0] = 0; return g_fake_search; }
 /* the report goes through sec_core.c's text output; its section registry is not part of this test (ASan keeps every
    global, so --gc-sections cannot drop the reference) */
 const srs_item sec_tools[1], sec_cpu[1], sec_machine[1], sec_sensors[1], sec_storage[1], sec_network[1], sec_os[1], sec_gpu[1],
@@ -687,6 +690,13 @@ static void t_cc_timing(void)
     why[0] = 0;
     CHECK(cc_start(&c, why, sizeof why) == -1 && strstr(why, "Stress & Burnin"), "refused while Stress & Burnin runs");
     g_fake_burn = 0;
+    g_fake_search = 1;
+    why[0] = 0;
+    CHECK(cc_start(&c, why, sizeof why) == -1 && !strcmp(why, "An SRS Burner search is running - wait for it or press Stop on its page."),
+          "refused while an SRS Burner search runs");
+    why[0] = 0;
+    CHECK(cc_resume(why, sizeof why) == -1 && strstr(why, "SRS Burner search"), "Resume refused too while an SRS Burner search runs");
+    g_fake_search = 0;
     c.loads = 0;
     why[0] = 0;
     CHECK(cc_start(&c, why, sizeof why) == -1 && why[0], "no load ticked: refused");

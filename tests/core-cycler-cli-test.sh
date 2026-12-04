@@ -58,6 +58,15 @@ out=$(run --cores 0 --loads int --skip-late-wait); rc=$?
 [ $rc = 2 ] && ok "refused with a live other load" || bad "rc=$rc: $out"
 kill -9 $K; wait $K 2>/dev/null; K=; rm -f "$SRS_TEST_BENCH_LOCK"
 
+echo "== an SRS Burner search running (its run lock held): not started, exit 2"
+mkdir -p "$XDG_STATE_HOME/srs"
+python3 -I -c 'import fcntl, os, sys, time
+f = open(sys.argv[1], "w"); f.write("%d voltage-test-run voltage\n" % os.getpid()); f.flush()
+fcntl.lockf(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(60)' "$XDG_STATE_HOME/srs/burner-search.lock" "$TMP/lock.ready" & K=$!
+for _ in $(seq 1 40); do [ -e "$TMP/lock.ready" ] && break; sleep 0.1; done
+want 2 "An SRS Burner search is running - wait for it or press Stop on its page." -- --cores 0 --loads int --skip-late-wait
+kill $K; wait $K 2>/dev/null; K=; rm -f "$XDG_STATE_HOME/srs/burner-search.lock"
+
 echo "== Ctrl+C is a stop, not a crash"
 SRS_TEST_CYCLER_SECS=20 "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o1" 2>&1 &
 P=$!

@@ -36,6 +36,7 @@
 #include "sec.h"
 #include "burner.h"      /* burn_active */
 #include "bench_gpu.h"   /* gpu_busy */
+#include "gpu_tune_run.h"   /* gtr_running: an SRS Burner search (its child process or srs-burnerd) */
 
 #include <dirent.h>
 #include <errno.h>
@@ -1089,6 +1090,9 @@ static int others_running(char *why, size_t n)
     }
     if (burn_active()) { snprintf(why, n, "Stress & Burnin is running: stop it first, the Core Cycler needs the other CPUs idle."); return 1; }
     if (gpu_busy()) { snprintf(why, n, "A GPU test is running: stop it first, the Core Cycler needs the PC otherwise idle."); return 1; }
+    /* an SRS Burner search runs in a child process or through srs-burnerd (no GPU claim here, no bench.lock): a crash
+       during it must never be blamed on the core the Core Cycler was testing */
+    if (gtr_running(NULL, NULL, 0)) { snprintf(why, n, "An SRS Burner search is running - wait for it or press Stop on its page."); return 1; }
     return 0;
 }
 

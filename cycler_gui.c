@@ -8,7 +8,7 @@
  * Tests (SRS_TESTING=1 only): SRS_TEST_CYCLER_AUTOSTART=1 starts a run once the tab is built (core 0, the Integer load;
  * only with SRS_TEST_CYCLER_SECS and a made-up SRS_TEST_SYSFS_ROOT, so it can never start a real Quick run);
  * SRS_TEST_CYCLER_SCRIPT=FILE + SRS_TEST_CYCLER_LOG=FILE drive the tab and write what it shows (commands: dump, press
- * NAME, wait-running S, wait-idle S, wait-result ROW TEXT S, pause MS, close-tab, close-window, quit).
+ * NAME, wait-running S, wait-idle S, wait-result ROW TEXT S, pause MS, gpu-gate, menu-copy, close-tab, close-window, quit).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
@@ -172,6 +172,12 @@ static void row_cells(const cc_row *r, char cc[8][160], const char **color)
     case CC_RUN: {
         static const char *const step[3] = { "first thread, ", "second thread, ", "both threads, " };
         int ts = G.st.cur_thread_step;
+        if (!G.st.running) {   /* a record cut short (crash, SRS ended without Stop): the core it was on, as the banner says */
+            snprintf(cc[3], sizeof cc[3], "interrupted");
+            *color = G.st.rec_kind == CC_REC_CRASH ? col_fail : col_dim;
+            snprintf(cc[4], sizeof cc[4], "%s - the run ended while this core was tested", ln);
+            break;
+        }
         snprintf(cc[3], sizeof cc[3], "testing...");
         *color = col_run;
         snprintf(cc[4], sizeof cc[4], "%s, %s%.0f s left", ln, G.cfg.threads == CC_T_CYCLE && ts >= 0 && ts <= 2 ? step[ts] : "", G.st.step_left_s);
@@ -407,15 +413,19 @@ static void on_stop(GtkWidget *b, gpointer d) { (void)b; (void)d; cycler_tab_sto
 static void on_skip(GtkWidget *b, gpointer d) { (void)b; (void)d; if (G.mine && !G.sth) cc_skip_late_wait(); }
 static void on_dismiss(GtkWidget *b, gpointer d) { (void)b; (void)d; gtk_widget_hide(G.banner); }
 static void on_guide(GtkWidget *b, gpointer d) { (void)b; (void)d; if (H.guide) H.guide(); }
-static void on_copy(GtkWidget *b, gpointer d)
+void cycler_tab_copy(void)
 {
-    char *t = report_text();
-    (void)b; (void)d;
+    char *t = G.page ? report_text() : NULL;
     if (!t) return;
-    gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), t, -1);
+    if (H.copy_text) H.copy_text(t);   /* the window's own Copy: Options > Redact masking, kept after SRS quits */
+    else {
+        gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), t, -1);
+        gtk_clipboard_store(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+    }
     g_free(G.copied);
     G.copied = t;
 }
+static void on_copy(GtkWidget *b, gpointer d) { (void)b; (void)d; cycler_tab_copy(); }
 
 /* ---- the last run, when the tab opens ---- */
 static void record_show(void)
@@ -571,6 +581,11 @@ static void tdump(void)
         if (gtk_notebook_get_nth_page(nb, i) != pg) count_starts(gtk_notebook_get_nth_page(nb, i), cnt);
     fprintf(g_tlog, "others: %d start buttons, %d can be pressed\n", cnt[0], cnt[1]);
     fprintf(g_tlog, "copied: %zu bytes%s\n", G.copied ? strlen(G.copied) : (size_t)0, G.copied && strstr(G.copied, "Verdict") ? " (with the verdict)" : "");
+    if (G.copied) {
+        char *c = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+        fprintf(g_tlog, "clipboard: %zu bytes%s\n", c ? strlen(c) : (size_t)0, c && strstr(c, "Core Cycler") && strstr(c, "Verdict") ? " (the Core Cycler report)" : "");
+        g_free(c);
+    }
     if (GTK_IS_WINDOW(top)) {
         int w = 0, h = 0, mn = 0, nat = 0;
         gtk_window_get_size(GTK_WINDOW(top), &w, &h);
@@ -630,6 +645,10 @@ static gboolean script_tick(gpointer d)
         else if (!gtk_widget_is_visible(bt[i])) fprintf(g_tlog, "press %s: hidden\n", a1);
         else if (!gtk_widget_is_sensitive(bt[i])) fprintf(g_tlog, "press %s: greyed\n", a1);
         else { gtk_button_clicked(GTK_BUTTON(bt[i])); fprintf(g_tlog, "press %s: pressed\n", a1); }
+    } else if (!strcmp(cmd, "menu-copy")) {   /* Menu > Copy This Tab while this tab is in view */
+        g_free(G.copied);
+        G.copied = NULL;
+        fprintf(g_tlog, "menu-copy: %s\n", H.menu_copy && H.menu_copy() ? "activated" : "no Copy This Tab entry");
     } else if (!strcmp(cmd, "gpu-gate")) gpu_gate();
     else if (!strcmp(cmd, "close-tab")) {   /* the tab closed as Ctrl+W, its x and the tab menu's Close do: its page destroyed */
         GtkNotebook *nb = NULL;
@@ -752,7 +771,8 @@ GtkWidget *cycler_tab_build(void)
     gtk_box_pack_start(GTK_BOX(row), hb, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ctl), row, FALSE, FALSE, 0);
 
-    /* MNEMONIC-MENU: core-cycler (the tab's own buttons; the page's launchers and the tool tabs' Start / Stop share the window) */
+    /* MNEMONIC-MENU: core-cycler, benchmarks-page (the page's launchers and SRS Burner share the window and take every letter
+       of these buttons' names: they have no Alt+letter rather than one that would only move the focus) */
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_pack_start(GTK_BOX(row), lbl("Time:", NULL), FALSE, FALSE, 0);
     G.radio[CC_QUICK] = gtk_radio_button_new_with_label(NULL, "Quick");
@@ -798,11 +818,11 @@ GtkWidget *cycler_tab_build(void)
                                            "its own; the core fails if any step fails (three times as long).");
     g_signal_connect(G.threads, "changed", G_CALLBACK(on_setting), NULL);
     gtk_box_pack_start(GTK_BOX(row), G.threads, FALSE, FALSE, 0);
-    G.b_start = btn("_Start", NULL, G_CALLBACK(on_start));
-    G.b_stop = btn("St_op", "Stop the run: the results so far are kept (the core being tested shows as not tested)", G_CALLBACK(on_stop));
-    G.b_skip = btn("S_kip the wait", "After the last core SRS waits up to 5 minutes for errors the kernel reports late; this ends the wait now",
+    G.b_start = btn("Start", NULL, G_CALLBACK(on_start));
+    G.b_stop = btn("Stop", "Stop the run: the results so far are kept (the core being tested shows as not tested)", G_CALLBACK(on_stop));
+    G.b_skip = btn("Skip the wait", "After the last core SRS waits up to 5 minutes for errors the kernel reports late; this ends the wait now",
                    G_CALLBACK(on_skip));
-    G.b_copy = btn("_Copy report", "Copy the table, the status and the verdict as text", G_CALLBACK(on_copy));
+    G.b_copy = btn("Copy report", "Copy the table, the status and the verdict as text", G_CALLBACK(on_copy));
     G.b_guide = btn("Guide", "Open the user guide at the Core Cycler (F1)", G_CALLBACK(on_guide));
     gtk_box_pack_start(GTK_BOX(row), G.b_start, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), G.b_stop, FALSE, FALSE, 0);
@@ -828,9 +848,9 @@ GtkWidget *cycler_tab_build(void)
     gtk_box_pack_start(GTK_BOX(hb), gtk_image_new_from_icon_name("dialog-warning-symbolic", GTK_ICON_SIZE_LARGE_TOOLBAR), FALSE, FALSE, 0);
     G.ban_text = wrap_lbl("", NULL);
     gtk_box_pack_start(GTK_BOX(hb), G.ban_text, TRUE, TRUE, 0);
-    G.b_resume = btn("_Resume", "Go on with that run: the cores it finished keep their results", G_CALLBACK(on_resume));
-    G.b_over = btn("Start o_ver", "Forget that run and start a new one with the settings above (asks first)", G_CALLBACK(on_start));
-    G.b_dismiss = btn("_Dismiss", "Hide this message (it comes back the next time the tab opens, until a new run starts)", G_CALLBACK(on_dismiss));
+    G.b_resume = btn("Resume", "Go on with that run: the cores it finished keep their results", G_CALLBACK(on_resume));
+    G.b_over = btn("Start over", "Forget that run and start a new one with the settings above (asks first)", G_CALLBACK(on_start));
+    G.b_dismiss = btn("Dismiss", "Hide this message (it comes back the next time the tab opens, until a new run starts)", G_CALLBACK(on_dismiss));
     for (i = 0; i < 3; i++) {
         GtkWidget *b = i == 0 ? G.b_resume : i == 1 ? G.b_over : G.b_dismiss;
         gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
