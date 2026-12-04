@@ -1991,7 +1991,7 @@ not be written), **0** = the run finished and no core failed, **2** = not starte
 
 Files: the run record `~/.local/state/srs/core-cycler-run.json` and the lock `core-cycler.lock` beside it
 (`$XDG_STATE_HOME/srs` when that is set); the summary of each run `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt`.
-`sysreport-search -save=[core-cycler]` shows the last run as a report item; it never starts one.
+`sysreport-search '-save=[core-cycler]'` shows the last run as a report item; it never starts one.
 
 Examples:
 

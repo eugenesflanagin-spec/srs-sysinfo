@@ -10501,8 +10501,9 @@ tools (see <code>CREDITS.md</code>).</p>
 <p>Open: <strong>Benchmarks &amp; Stress -&gt; Core Cycler</strong> (the
 tab right after SRS Burner (GPU Tuning)), or
 <code>srs-gui --gui-open=core-cycler</code>. <strong>Guide</strong> on
-the tab (and F1) opens this section. Command line:
-<code>sysreport-search cycle</code> (<a
+the tab (and F1) opens the Core Cycler's entry in the Section Reference
+(<a href="#sections-tools--core-cycler">tools.md</a>), which links back
+here. Command line: <code>sysreport-search cycle</code> (<a
 href="#user-guide--on-the-command-line">below</a>, <a href="#cli-reference">CLI
 reference</a>). In the classic view the Core Cycler is only an item
 (Menu -&gt; Tools -&gt; Core Cycler [core-cycler]): it shows the last
@@ -10579,8 +10580,8 @@ href="#user-guide--late-error-reports">below</a>).</td>
 </tr>
 <tr>
 <td><strong>Copy report</strong> / <strong>Guide</strong></td>
-<td>Copy the table, the status and the verdict as text / open this
-section.</td>
+<td>Copy the table, the status and the verdict as text / open the user
+guide at the Core Cycler (its Section Reference entry).</td>
 <td></td>
 </tr>
 </tbody>
@@ -10603,17 +10604,21 @@ every result; a single wrong answer fails the core.</p>
 </tr>
 <tr>
 <td><strong>Floating point</strong></td>
-<td>Decimal-number (floating-point) arithmetic (SSE2).</td>
-<td>Every pass must give the same answer as the first.</td>
+<td>Decimal-number (floating-point) arithmetic: a 288 x 288 matrix
+multiply in double precision (SSE2).</td>
+<td>Every element against the exact answer, worked out in whole numbers
+when the load starts (the inputs are chosen so every result is
+exact).</td>
 </tr>
 <tr>
 <td><strong>AVX2</strong></td>
-<td>256-bit vector multiply-add (AVX2 and FMA).</td>
+<td>The same matrix multiply with 256-bit vector multiply-add (AVX2 and
+FMA).</td>
 <td>The same.</td>
 </tr>
 <tr>
 <td><strong>AVX-512</strong></td>
-<td>512-bit vector multiply-add.</td>
+<td>The same with 512-bit vectors (AVX-512).</td>
 <td>The same.</td>
 </tr>
 <tr>
@@ -10630,10 +10635,10 @@ time, where some cores fail that pass a steady load.</td>
 </tr>
 </tbody>
 </table>
-<p>The answers "known when SRS was built" matter: a core that computes
-the same wrong answer every time still fails Integer, SHA-256 and the
-idle-to-load steps, because they never compare a core only with
-itself.</p>
+<p>No load compares a core only with itself: Integer, SHA-256 and the
+idle-to-load steps use answers known when SRS was built, the matrix
+loads an exact answer worked out in whole numbers. So a core that
+computes the same wrong answer every time still fails.</p>
 <p><strong>What fails a core.</strong> A <strong>wrong result</strong>;
 a load that <strong>stops responding</strong> (no finished pass for 10
 seconds); a <strong>machine-check error</strong> the kernel logs for one
@@ -10803,10 +10808,10 @@ SRS benchmark runs it asks first, as the other load commands do
 (<code>--yes</code> warns and starts).</li>
 <li><strong>Stop</strong> keeps the results so far; the core being
 tested then shows "not tested" ("stopped before the end of its turn"),
-and the record says stopped (no banner next time). Leaving the tab while
-a run goes asks <strong>Stop it</strong> or <strong>Keep
-running</strong>, as on Stress &amp; Burnin; closing the tab, the window
-or SRS counts as Stop.</li>
+and the record says stopped (no banner next time). Leaving the tab, the
+page or the window while a run goes asks <strong>Stop it</strong> or
+<strong>Keep running</strong> (and stay), as on Stress &amp; Burnin;
+closing the tab, or SRS ending in another way, counts as Stop.</li>
 <li><strong>Copy report</strong> and <strong>Menu -&gt; Copy This
 Tab</strong> copy the report with private text masked, like every other
 tab (<strong>Options -&gt; Redact</strong>). Every run that ends is also
@@ -10858,6 +10863,8 @@ there, but every Intel machine-check error is listed as not tied to a
 core, since the kernel names no part for it), and how the late-error
 wait fits real kernels. If you see something odd, please open an issue
 with the report text.</p>
+<p>Full details of every column: <a
+href="#sections-tools--core-cycler">tools.md</a>.</p>
 <h2 id="user-guide--10-options">10. Options</h2>
 <p><strong>Menu -&gt; Options</strong> (in the main window's menu, the
 classic Menu and the tray's SRS Menu). All are saved in
@@ -41056,7 +41063,8 @@ clock, which an all-core load never reaches. The Core Cycler only tests
 - it changes no CPU setting (finding each core's CO comes in 3.3). Use
 at your own risk: the first Start asks you to agree to the load test
 terms (user guide 9.0). The saved item shows the last run's table. It
-never starts a run.</p>
+never starts a run. How to use it, step by step: <a
+href="#user-guide--924-core-cycler">User Guide 9.24</a>.</p>
 <p><strong>What you see in a report.</strong> Not run yet:
 <code>Status Not run yet</code>, where to run it
 (<code>Benchmarks &amp; Stress &gt; Core Cycler</code>) and the command
@@ -47368,8 +47376,8 @@ ended early - for example when its run record could not be written),
 <code>core-cycler.lock</code> beside it
 (<code>$XDG_STATE_HOME/srs</code> when that is set); the summary of each
 run <code>~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt</code>.
-<code>sysreport-search -save=[core-cycler]</code> shows the last run as
-a report item; it never starts one.</p>
+<code>sysreport-search '-save=[core-cycler]'</code> shows the last run
+as a report item; it never starts one.</p>
 <p>Examples:</p>
 <pre><code>sysreport-search cycle                                   # Quick: every core, every load, one thread
 sysreport-search cycle --preset standard --threads cycle # the longer test, each thread on its own and then both

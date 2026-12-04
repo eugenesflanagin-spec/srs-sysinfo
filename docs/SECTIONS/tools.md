@@ -1949,7 +1949,7 @@ rest of the CPU stays idle, and the table says which core passed and which faile
 usually fails when it runs alone at its highest boost clock, which an all-core load never reaches. The Core Cycler
 only tests - it changes no CPU setting (finding each core's CO comes in 3.3). Use at your own risk: the first Start
 asks you to agree to the load test terms (user guide 9.0). The saved item shows the last run's table. It never
-starts a run.
+starts a run. How to use it, step by step: [User Guide 9.24](../USER-GUIDE.md#924-core-cycler).
 
 **What you see in a report.** Not run yet: `Status Not run yet`, where to run it
 (`Benchmarks & Stress > Core Cycler`) and the command line. After a run, the same text as the tab's **Copy

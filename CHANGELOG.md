@@ -24,8 +24,9 @@ error.
     threads, or Cycle A -> B -> both (each a step of its own; the core fails if any step fails).
   - Loads, SRS's own code, each checking every result: Integer, Floating point, AVX2, AVX-512 (both hidden when the
     CPU lacks them), SHA-256 and Idle-to-load steps (bursts of a quarter second with half-second idle gaps, so the
-    clock jumps up and down). Integer, SHA-256 and the steps compare against answers known when SRS is built, so a
-    core that is wrong the same way every time still fails.
+    clock jumps up and down). Integer, SHA-256 and the steps compare against answers known when SRS is built; Floating
+    point, AVX2 and AVX-512 are a double-precision matrix multiply checked element by element against an exact answer
+    worked out in whole numbers. So a core that is wrong the same way every time still fails.
   - The table: Core (the physical cores counted in package, die and core order), CPUs (the Linux CPU numbers of
     its threads - on an 8-core CPU with SMT core 3 is usually CPUs 3 and 11; both are shown because the kernel's
     errors name CPUs and the BIOS's CO list names cores), CO ("unknown - shown from 3.3"), Result, Failed load /
@@ -48,8 +49,9 @@ error.
     (make test-cycler-gui).
   - One load at a time, both ways: the Core Cycler does not start while Stress & Burnin, a benchmark, the GPU
     Compute comparison or an SRS Burner search runs, and while it runs the other pages' Start / Run and SRS Burner's
-    searches (also Quick tune's Test... and Find best...) wait. Stop keeps the results so far; leaving the tab asks
-    first, as on Stress & Burnin; closing the tab, the window or SRS counts as Stop. Copy report and Menu > Copy This
+    searches (also Quick tune's Test... and Find best...) wait. Stop keeps the results so far; leaving the tab or
+    closing the window asks first (Stop it / Keep running), as on Stress & Burnin; closing the tab, or SRS ending in
+    another way, counts as Stop. Copy report and Menu > Copy This
     Tab mask private text like the other tabs. In the classic view it is the report item only. Test:
     tests/core-cycler-gui-test.sh.
 - **New: `sysreport-search cycle`** - the Core Cycler on the command line: `--preset quick|standard|overnight`,

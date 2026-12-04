@@ -5645,7 +5645,8 @@ starts, or on an idle desktop. A load on one core at a time puts each core there
 stable shows up by its number. The idea comes from CoreCycler by sp00n and similar tools (see `CREDITS.md`).
 
 Open: **Benchmarks & Stress -> Core Cycler** (the tab right after SRS Burner (GPU Tuning)), or `srs-gui
---gui-open=core-cycler`. **Guide** on the tab (and F1) opens this section. Command line: `sysreport-search cycle`
+--gui-open=core-cycler`. **Guide** on the tab (and F1) opens the Core Cycler's entry in the Section Reference
+([tools.md](SECTIONS/tools.md#core-cycler)), which links back here. Command line: `sysreport-search cycle`
 ([below](#on-the-command-line), [CLI reference](CLI-REFERENCE.md)). In the classic view the Core Cycler is only an
 item (Menu -> Tools -> Core Cycler [core-cycler]): it shows the last run's report text; to run it, use the main
 window or the command line.
@@ -5666,21 +5667,22 @@ The controls, top to bottom:
 | **Estimate line** | For example "About 16 min in all for 8 cores (2 min per core), then up to 5 min waiting for errors the kernel reports late." | |
 | **Start / Stop** | Start (asks first) / stop the run; the results so far are kept. | |
 | **Skip the wait** | Ends the wait for late error reports at the end of a run ([below](#late-error-reports)). | |
-| **Copy report** / **Guide** | Copy the table, the status and the verdict as text / open this section. | |
+| **Copy report** / **Guide** | Copy the table, the status and the verdict as text / open the user guide at the Core Cycler (its Section Reference entry). | |
 
 **The loads.** Each one is SRS's own code and checks every result; a single wrong answer fails the core.
 
 | Load | What it does | How it is checked |
 |---|---|---|
 | **Integer** | Whole-number arithmetic over a 64 KB buffer. | Every sweep against an answer known when SRS was built. |
-| **Floating point** | Decimal-number (floating-point) arithmetic (SSE2). | Every pass must give the same answer as the first. |
-| **AVX2** | 256-bit vector multiply-add (AVX2 and FMA). | The same. |
-| **AVX-512** | 512-bit vector multiply-add. | The same. |
+| **Floating point** | Decimal-number (floating-point) arithmetic: a 288 x 288 matrix multiply in double precision (SSE2). | Every element against the exact answer, worked out in whole numbers when the load starts (the inputs are chosen so every result is exact). |
+| **AVX2** | The same matrix multiply with 256-bit vector multiply-add (AVX2 and FMA). | The same. |
+| **AVX-512** | The same with 512-bit vectors (AVX-512). | The same. |
 | **SHA-256** | Hashing a 64 KB block. | Every digest against an answer known when SRS was built. |
 | **Idle-to-load steps** | Short bursts of integer work (about a quarter of a second) with idle gaps (half a second) in between: the clock jumps up and down all the time, where some cores fail that pass a steady load. | As Integer. |
 
-The answers "known when SRS was built" matter: a core that computes the same wrong answer every time still fails
-Integer, SHA-256 and the idle-to-load steps, because they never compare a core only with itself.
+No load compares a core only with itself: Integer, SHA-256 and the idle-to-load steps use answers known when SRS
+was built, the matrix loads an exact answer worked out in whole numbers. So a core that computes the same wrong
+answer every time still fails.
 
 **What fails a core.** A **wrong result**; a load that **stops responding** (no finished pass for 10 seconds); a
 **machine-check error** the kernel logs for one of its CPUs ([below](#machine-check-errors)); or a **crash** of the
@@ -5776,8 +5778,9 @@ there first: one Core Cycler run at a time per PC"), without Resume. Command lin
   search is going; when another SRS benchmark runs it asks first, as the other load commands do (`--yes` warns and
   starts).
 - **Stop** keeps the results so far; the core being tested then shows "not tested" ("stopped before the end of its
-  turn"), and the record says stopped (no banner next time). Leaving the tab while a run goes asks **Stop it** or
-  **Keep running**, as on Stress & Burnin; closing the tab, the window or SRS counts as Stop.
+  turn"), and the record says stopped (no banner next time). Leaving the tab, the page or the window while a run
+  goes asks **Stop it** or **Keep running** (and stay), as on Stress & Burnin; closing the tab, or SRS ending in
+  another way, counts as Stop.
 - **Copy report** and **Menu -> Copy This Tab** copy the report with private text masked, like every other tab
   (**Options -> Redact**). Every run that ends is also saved to `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt`; the
   status line says where. SRS never deletes these files.
@@ -5814,6 +5817,8 @@ Quick, Standard or Overnight run on a real PC was made for these tests, and a re
 seen by it yet.** Still to be checked on real PCs: the order of the core numbers against the BIOS's CO list on CPUs
 with two CCDs or disabled cores, Intel CPUs (the loads run there, but every Intel machine-check error is listed as not
 tied to a core, since the kernel names no part for it), and how the late-error wait fits real kernels. If you see something odd, please open an issue with the report text.
+
+Full details of every column: [tools.md](SECTIONS/tools.md#core-cycler).
 
 ## 10. Options
 
