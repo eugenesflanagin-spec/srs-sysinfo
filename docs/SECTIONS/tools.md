@@ -2,7 +2,7 @@
 
 [Back to the section index](README.md) - [Glossary](../GLOSSARY.md)
 
-**Where to find these items (SRS 2.2).** In the main window they are on two pages. **Benchmarks & Stress** (Alt+=) has (2.3.1) one tab per tool - Stress & Burnin (CPU and GPU), (2.6, 3.0) the SRS Burner (GPU Tuning) tab, CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute, Everyday work, Network, GPU Benchmark, GPU Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and Memory latency - with its controls and live results, compact sections at the top that jump to them, and the benchmark history tab. **Tools** (Alt+Backspace) has buttons for Device ID Lookup, Find in a system report, Save Report, Run as root, the Classic view, (2.4) Update hardware lists and ACPI method evaluation (User Guide 9.21 and 9.22), and (2.5) **The Big Top**, the live window for the whole PC and each graphics card (also Ctrl+G; it is a window, not a report item: see [User Guide 6.13](../USER-GUIDE.md#613-the-big-top-live-pc-and-gpu-activity) and [6.14](../USER-GUIDE.md#614-the-performance-tab-a-task-manager)); its **All N items** lists the other items of this group. Since 2.5 the pages with a **Threads** setting (SRS Pi, Prime Sieve, CPU Compute, Everyday Work, Cache & Memory, Crypto) and Stress & Burnin have an **All Cores (Max)** toggle (Alt+X): every logical CPU for this run, without changing a saved setting ([User Guide 9.0](../USER-GUIDE.md#90-use-at-your-own-risk)). In the main window **Ctrl+F** is the search box and **Ctrl+Shift+F** opens Find. You can also type an item's name or id into the search box (Ctrl+F). The rest of this introduction describes the classic view (Menu -> Classic View), with its Menu and panel buttons.
+**Where to find these items (SRS 2.2).** In the main window they are on two pages. **Benchmarks & Stress** (Alt+=) has (2.3.1) one tab per tool - Stress & Burnin (CPU and GPU), (2.6, 3.0) the SRS Burner (GPU Tuning) tab, (3.2) the Core Cycler tab, CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute, Everyday work, Network, GPU Benchmark, GPU Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and Memory latency - with its controls and live results, compact sections at the top that jump to them, and the benchmark history tab. **Tools** (Alt+Backspace) has buttons for Device ID Lookup, Find in a system report, Save Report, Run as root, the Classic view, (2.4) Update hardware lists and ACPI method evaluation (User Guide 9.21 and 9.22), and (2.5) **The Big Top**, the live window for the whole PC and each graphics card (also Ctrl+G; it is a window, not a report item: see [User Guide 6.13](../USER-GUIDE.md#613-the-big-top-live-pc-and-gpu-activity) and [6.14](../USER-GUIDE.md#614-the-performance-tab-a-task-manager)); its **All N items** lists the other items of this group. Since 2.5 the pages with a **Threads** setting (SRS Pi, Prime Sieve, CPU Compute, Everyday Work, Cache & Memory, Crypto) and Stress & Burnin have an **All Cores (Max)** toggle (Alt+X): every logical CPU for this run, without changing a saved setting ([User Guide 9.0](../USER-GUIDE.md#90-use-at-your-own-risk)). In the main window **Ctrl+F** is the search box and **Ctrl+Shift+F** opens Find. You can also type an item's name or id into the search box (Ctrl+F). The rest of this introduction describes the classic view (Menu -> Classic View), with its Menu and panel buttons.
 
 This group holds the things you *do* with SRS rather than the things it simply reads: CPU benchmarks,
 the Stress & Burnin load test (CPU and GPU), a core-to-core delay test, a memory latency test, and the
@@ -61,6 +61,7 @@ memory it needs). Saving a report (`-save`) only shows the last stored result.
 - [Find](#find) `find`
 - [ALL Devices](#all-devices) `all-dev`
 - [Stress & Burnin (CPU and GPU)](#stress--burnin-cpu-and-gpu) `burnin`
+- [Core Cycler](#core-cycler) `core-cycler`
 - [CPU Stress](#cpu-stress) `cpu-stress`
 
 ---
@@ -1937,6 +1938,80 @@ Finished runs are saved to `~/.cache/srs/burnin-YYYYMMDD-HHMMSS.txt`.
 throttling. A Super I/O (SIO) chip is the motherboard chip that reads fan speeds, voltages and board
 temperatures. A burn-in finds weak cooling and unstable settings now, at your desk, instead of in the
 middle of a game or a long job.
+
+---
+## Core Cycler  
+`core-cycler` - Linux data
+
+**In plain words.** A test for one CPU core at a time (new in 3.2). Each core in turn runs checked loads while the
+rest of the CPU stays idle, and the table says which core passed and which failed. Use it after changing AMD's
+**Curve Optimizer** (CO) per core, or any other per-core voltage setting: a core that is not stable at its setting
+usually fails when it runs alone at its highest boost clock, which an all-core load never reaches. The Core Cycler
+only tests - it changes no CPU setting (finding each core's CO comes in 3.3). Use at your own risk: the first Start
+asks you to agree to the load test terms (user guide 9.0). The saved item shows the last run's table. It never
+starts a run.
+
+**What you see in a report.** Not run yet: `Status Not run yet`, where to run it
+(`Benchmarks & Stress > Core Cycler`) and the command line. After a run, the same text as the tab's **Copy
+report**: the preset with its seconds per load, the Threads choice and the loads, the status line, the table,
+the machine-check lines and the verdict. When the run was cut short (a crash, or SRS stopped without Stop) a note
+says how to resume it.
+
+| Column | Meaning |
+|---|---|
+| Core | The core's number: the physical cores counted from 0 in package, die and core order. |
+| CPUs | The Linux CPU numbers of that core's threads (for example `3,11` on an 8-core CPU with SMT). |
+| CO | `unknown - shown from 3.3` (reading the CO needs the CPU's SMU, which SRS 3.3 adds). |
+| Result | `Pass` (green), `FAIL` (red), `testing...`, `waiting`, `not tested`, `Skipped`, or `interrupted` (the tab, after a crash). |
+| Failed load / after | The load and the time into it when the core failed, and why: `wrong result`, `load stopped responding`, `machine-check error`, `machine-check error before its turn`, `error reported after its turn`, `crash` or `SRS itself stopped twice while this core was tested`. While a core runs: the load and the seconds left. |
+| Errors (MCE) | Machine-check errors the kernel logged for that core's CPUs during the run; `(late)` when one came after its turn; `not checked` when the kernel log could not be read (never 0 then). |
+| Top clock | The highest clock (`scaling_cur_freq`) of its loaded CPUs during its turns. |
+| Max temp | The highest CPU temperature (k10temp Tctl / Tccd) during its turns; `-` when it cannot be read. |
+
+Under the table: `Errors not tied to a core (shared parts such as the L3 cache or the memory controller): N`,
+`Errors on cores not in this run: N` when there are any, or `Machine-check errors not checked: ...` with the reason
+(for example `the kernel log cannot be read by this user (dmesg_restrict)`). Then the **Verdict**: `every tested
+core passed at its present CO.`, or `core 2 failed under AVX-512 (wrong result) - raise its CO (less negative),
+e.g. by 3, and test again.`, with a note when the errors were not checked or the wait for late errors was cut short.
+
+**What you see in the tab** (Benchmarks & Stress, after SRS Burner). The CPU's name with its cores and threads, the
+CO line, **Time** (Quick, about 2 minutes per core; Standard, about 6; Overnight (until Stop), Standard's time round
+after round; Custom, 1 to 120 minutes per core - always split evenly over the loads chosen; the radio buttons show
+the total for this CPU), **Loads** (Integer, Floating point, AVX2, AVX-512, SHA-256, Idle-to-load steps; AVX2 and
+AVX-512 are hidden when the CPU lacks them), **Threads** (One thread, Both threads, Cycle A -> B -> both), the
+estimate line, **Start** (asks first), **Stop**, **Skip the wait**, **Copy report** and **Guide**, the table, the
+status line and the verdict. A banner shows when the last run was cut short (Resume / Start over / Dismiss) or is
+going in another SRS window.
+
+**Healthy / typical values.** Every row `Pass`, `Errors (MCE)` 0 and 0 errors not tied to a core. The top clock of
+each core near the CPU's highest boost clock (the best cores often a little higher than the rest), and the max
+temperature well below the CPU's limit - one loaded core heats the chip much less than an all-core load.
+
+**Unusual values and what they suggest.**
+- `FAIL` with `wrong result` or `machine-check error`: that core is not stable at its setting. Make its CO less
+  negative (for example by 3) and test it again (`--cores N` on the command line).
+- `FAIL` with `crash` (the PC restarted during that core's turn): the same, usually more so.
+- `error reported after its turn`: the kernel reported a corrected error late (it checks for them only every few
+  minutes); the core is treated as failed, because its error came in after its turn.
+- Errors not tied to a core: they come from parts the cores share (L3 cache, memory controller, data fabric). They
+  fail no core; look at the memory and fabric settings (EXPO / XMP, FCLK, SoC voltage) instead.
+- A top clock far below the others: that core does not boost (a power, heat or BIOS limit), so its test says less.
+- `not checked` in Errors: the kernel log is closed to normal users (`kernel.dmesg_restrict = 1`); a pass is then
+  less certain.
+
+**Where Linux gets it.** The cores: `/sys/devices/system/cpu/cpuN/topology` (`physical_package_id`, `die_id`,
+`core_id`, `thread_siblings_list`). The loads: SRS's own code, one thread pinned to each tested CPU. Clocks:
+`cpufreq/scaling_cur_freq`. Temperature: the k10temp hwmon. Machine-check errors: the kernel log (`/dev/kmsg`,
+read only), the AMD decoder's lines ("Corrected error", the CPU, the bank and its unit); the wait for late errors
+follows `/sys/devices/system/machinecheck/machinecheck0/check_interval` (at most 5 minutes). The run record:
+`~/.local/state/srs/core-cycler-run.json`; the summary of each run: `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt`.
+
+**Background.** Curve Optimizer lowers each core's voltage at every clock. A core with too little voltage often
+holds up under an all-core load (the clocks are lower then) but fails when it boosts alone, at its highest clock -
+in a game, or when a light job starts. That is why the Core Cycler loads one core at a time. The **Core** number and
+the **CPUs** are shown together because they differ: Linux usually numbers the first thread of every core first and
+the second threads after them, so core 3 of an 8-core CPU with SMT is CPUs 3 and 11. The kernel's error messages name
+the CPU; the BIOS's per-core CO list goes by core.
 
 ---
 ## CPU Stress  

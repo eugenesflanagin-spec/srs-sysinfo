@@ -94,6 +94,7 @@
 { "codevice", "sections-buses-1--co-device-installers" },
 { "compatible", "sections-buses-1--compatible-ids" },
 { "cooling", "sections-sensors--cooling-status-fans" },
+{ "core-cycler", "sections-tools--core-cycler" },
 { "counters", "sections-network--tcpip-counters" },
 { "country", "sections-linux-os--tapi-country-list" },
 { "cpu", "sections-processors--cpu-table" },

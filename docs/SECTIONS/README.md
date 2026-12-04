@@ -3,7 +3,7 @@
 I wanted a Linux version of SIV (System Information Viewer) for myself, so I built one and set out to improve on it along the way. SRS is free and open source for the Linux and open-source community. (SRS is an independent project, not affiliated with SIV or its author.) SIV is the work of Ray Hinchliffe, RH Software (rh-software.com).
 ## How to use this reference
 
-This reference explains **every item SRS can show** - all 561 of them - one by one. For each item it
+This reference explains **every item SRS can show** - all 562 of them - one by one. For each item it
 says, in this order:
 
 1. **In plain words** - what it is, in one to three short sentences.
@@ -54,11 +54,11 @@ The groups are in the same order as SRS's Menu.
 | Sensors / Cooling / Power | 34 | [sensors.md](sensors.md) | Sensors |
 | Volumes / Drives | 28 | [storage.md](storage.md) | Storage |
 | Network | 36 | [network.md](network.md) | Network |
-| Linux (SIV's Windows items) | 78 | [linux-os.md](linux-os.md) | Operating system |
+| Linux (SIV's Windows items) | 79 | [linux-os.md](linux-os.md) | Operating system |
 | Graphics / Monitors / Audio | 52 | [graphics.md](graphics.md) | Graphics & Audio |
 | Buses / Devices (part 1) | 65 | [buses-1.md](buses-1.md) | USB & PCI devices |
 | Buses / Devices (part 2) | 63 | [buses-2.md](buses-2.md) | USB & PCI devices |
-| Tools | 42 | [tools.md](tools.md) | Benchmarks & Stress; Tools |
+| Tools | 43 | [tools.md](tools.md) | Benchmarks & Stress; Tools |
 | SRS (SIV items) | 60 | [srs-items.md](srs-items.md) | Tools |
 
 ## Every item
@@ -611,6 +611,7 @@ The groups are in the same order as SRS's Menu.
 | [Find](tools.md#find) | `find` | Linux data |
 | [ALL Devices](tools.md#all-devices) | `all-dev` | Linux data |
 | [Stress & Burnin (CPU and GPU)](tools.md#stress--burnin-cpu-and-gpu) | `burnin` | Linux data |
+| [Core Cycler](tools.md#core-cycler) | `core-cycler` | Linux data |
 | [CPU Stress](tools.md#cpu-stress) | `cpu-stress` | Linux data |
 
 ### SRS (SIV items)

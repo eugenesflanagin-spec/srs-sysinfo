@@ -39,8 +39,8 @@ Every one of SIV64X 5.87's **538 report items** has a counterpart in SRS
 as "not present" on a typical PC (Itanium, Xeon PIRs, RAID cards, IPMI, ...) and **38**
 Windows-only items, most of which show their Linux equivalent instead (services -> systemd,
 drivers -> kernel modules, registry find -> `/etc` and `~/.config`, WER -> coredumpctl, ...).
-SRS adds 23 items of its own (its benchmarks and their history, Stress & Burnin, SRS Burner (GPU Tuning), Find, ID Lookup, IR Blaster,
-Problems and errors and a few more), so `sysreport-search --list` shows **561** in all.
+SRS adds 24 items of its own (its benchmarks and their history, Stress & Burnin, SRS Burner (GPU Tuning), the Core Cycler, Find,
+ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search --list` shows **562** in all.
 
 | Program | What |
 |---|---|
