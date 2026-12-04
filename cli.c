@@ -66,6 +66,10 @@ static const char *HELP =
     "  burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load whetstone|matmul|sha256|sqrt] [--limit C]\n"
     "       [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]\n"
     "        CPU burn-in with a temperature limit (default 10 s, limit 90 C); optional memory, sync and disk-write loads\n"
+    "  cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle]\n"
+    "        [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]\n"
+    "        Core Cycler: tests one physical core at a time under checked loads (the rest of the CPU idles) and says which\n"
+    "        core is not stable at its Curve Optimizer setting; Ctrl+C stops it; --resume continues a run a crash cut short\n"
     "  bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]\n"
     "        Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);\n"
     "        asks first, --yes starts at once\n"
@@ -594,6 +598,191 @@ static int ask_start(const char *cmd, const char *what)
     fflush(stderr);
     if (!fgets(ans, sizeof ans, stdin) || (ans[0] != 'y' && ans[0] != 'Y')) { fprintf(stderr, "%s: not started\n", cmd); return 0; }
     return 1;
+}
+
+/* ---- cycle (3.2): the Core Cycler, one physical core at a time under checked loads. Taking bench.lock here (not in the
+   generic list below) so that "--resume" can say "going in another SRS window" before the lock question. ---- */
+#include "cycler.h"
+#include "cpu_loads.h"
+#include "cpu_topo.h"
+
+static int cycle_usage(const char *msg)
+{
+    char b[300];
+    snprintf(b, sizeof b, "cycle: %s", msg);
+    return usage_error(b);
+}
+
+static void cycle_line(const cc_status *st, const cc_cfg *c, const ct_core *k, int nk)
+{
+    static const char *const step[3] = { "first thread", "second thread", "both threads" };
+    char cpus[64] = "";
+    int i, j;
+    for (i = 0; i < nk; i++)
+        if (k[i].index == st->cur_core)
+            for (j = 0; j < k[i].ncpu; j++) snprintf(cpus + strlen(cpus), sizeof cpus - strlen(cpus), "%s%d", j ? "," : "", k[i].cpu[j]);
+    if (st->phase == 1) { printf("Waiting for late errors, %.0f s left\n", ceil(st->late_left_s)); return; }
+    if (st->cur_core < 0 || st->cur_load < 0) { printf("%s\n", st->status); return; }
+    printf("Core %d (CPUs %s)  %s  %s  %.0f s left\n", st->cur_core, cpus, cl_name[st->cur_load],
+           c->threads == CC_T_BOTH ? "both threads" : step[st->cur_thread_step < 0 || st->cur_thread_step > 2 ? 0 : st->cur_thread_step],
+           ceil(st->step_left_s));
+}
+
+static int cycle_go(int resume, const cc_status *old, const cc_cfg *want, const cc_cfg *rec, int skip, const ct_core *all, int nall)
+{
+    cc_status st;
+    srs_out o;
+    char why[300], path[1100];
+    const cc_cfg *c = resume ? rec : want;
+    int last_core = -2, last_load = -2, last_step = -2, last_phase = -2, by_signal = 0, running, i;
+    if (resume) {
+        printf("%s\nResuming.\n", old->status);
+        if (cc_resume(why, sizeof why)) { fprintf(stderr, "cycle: not started - %s\n", why); return 2; }
+    } else {
+        if (old) printf("Note: %s\n      Starting a new run replaces that record; \"sysreport-search cycle --resume\" continues it instead.\n", old->status);
+        if (cc_start(want, why, sizeof why)) { fprintf(stderr, "cycle: not started - %s\n", why); return 2; }
+    }
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGINT, on_int);
+    signal(SIGTERM, on_int);
+    signal(SIGHUP, on_int);
+    fprintf(stderr, "%s\n", g_risk);
+    for (;;) {
+        running = cc_tick(&st);
+        if (g_int && !by_signal) { by_signal = 1; cc_stop(); running = cc_tick(&st); }   /* never from the handler */
+        if (running && (st.cur_core != last_core || st.cur_load != last_load || st.cur_thread_step != last_step || st.phase != last_phase)) {
+            cycle_line(&st, c, all, nall);
+            last_core = st.cur_core; last_load = st.cur_load; last_step = st.cur_thread_step; last_phase = st.phase;
+            fflush(stdout);
+        }
+        if (!running) break;
+        if (skip) cc_skip_late_wait();
+        sleep(1);
+    }
+    putchar('\n');
+    so_text_init(&o, stdout);
+    cc_render(&o, &st, c);
+    if (o.col) putchar('\n');
+    if (st.end_why[0]) printf("The run ended early: %s\n", st.end_why);
+    if (cc_save_summary(&st, c, path, sizeof path) == 0) printf("Summary saved to %s\n", path);
+    fflush(stdout);
+    if (by_signal) return 130;
+    for (i = 0; i < st.nrows; i++) if (st.row[i].state == CC_FAIL) return 1;
+    return st.stopped || st.end_why[0] ? 130 : 0;
+}
+
+static int cmd_cycle(int argc, char **argv)
+{
+    cc_cfg c, rec;
+    cc_status old;
+    ct_core all[CT_MAX_CORES];
+    char why[300], who[100], what[300];
+    int i, j, nall, resume = 0, skip = 0, yes = 0, rc, have, crashed = 0, preset_set = 0, minutes = 0, pid = 0;
+    unsigned loads = 0;
+    const char *cores = NULL, *loadlist = NULL;
+    cc_cfg_default(&c);
+    nall = ct_cores(all, CT_MAX_CORES);
+    for (i = 2; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
+            puts("usage: sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps]\n"
+                 "                             [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]\n"
+                 "  Core Cycler: tests one physical core at a time under checked single-thread loads (the rest of the CPU idles),\n"
+                 "  and says which core is not stable at its Curve Optimizer / voltage setting. A wrong result, a load that\n"
+                 "  stops responding, a machine-check error the kernel logs or a crash fails that core.\n"
+                 "  --preset    quick (default, 2 min per core), standard (6 min per core) or overnight (rounds until Ctrl+C)\n"
+                 "  --minutes   N minutes per core, 1 to 120 (a custom run; not with --preset)\n"
+                 "  --loads     which loads to run (default: every one this CPU can run)\n"
+                 "  --threads   one (the first thread of each core), both (all its threads at once) or cycle (first, second, both)\n"
+                 "  --cores     only these cores, in this order (\"Core N\" as the report names them; default every core)\n"
+                 "  --resume    continue a run that a crash or a closed SRS cut short\n"
+                 "  --skip-late-wait  do not wait at the end for late errors\n"
+                 "  Starts at once when no other SRS load runs (--yes starts anyway). Ctrl+C stops it and keeps the results so far.\n"
+                 "  Exit codes: 0 every core passed, 1 a core failed, 130 stopped, 2 not started / usage error.");
+            puts(g_risk);
+            puts("Starting it counts as agreeing to that.");
+            return 0;
+        }
+        if (!strcmp(a, "--resume")) resume = 1;
+        else if (!strcmp(a, "--skip-late-wait")) skip = 1;
+        else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
+        else if (!strcmp(a, "--preset") && v) {
+            if (!strcmp(v, "quick")) c.preset = CC_QUICK;
+            else if (!strcmp(v, "standard")) c.preset = CC_STANDARD;
+            else if (!strcmp(v, "overnight")) c.preset = CC_OVERNIGHT;
+            else return cycle_usage("--preset must be quick, standard or overnight");
+            preset_set = 1; i++;
+        }
+        else if (!strcmp(a, "--minutes") && v) {
+            char *e;
+            long m = strtol(v, &e, 10);
+            if (*e || m < 1 || m > 120) return cycle_usage("--minutes must be a whole number from 1 to 120");
+            minutes = (int)m; i++;
+        }
+        else if (!strcmp(a, "--threads") && v) {
+            if (!strcmp(v, "one")) c.threads = CC_T_ONE;
+            else if (!strcmp(v, "both")) c.threads = CC_T_BOTH;
+            else if (!strcmp(v, "cycle")) c.threads = CC_T_CYCLE;
+            else return cycle_usage("--threads must be one, both or cycle");
+            i++;
+        }
+        else if (!strcmp(a, "--loads") && v) { loadlist = v; i++; }
+        else if (!strcmp(a, "--cores") && v) { cores = v; i++; }
+        else return cycle_usage("[--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] "
+                                "[--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]");
+    }
+    if (minutes && preset_set) return cycle_usage("use either --preset or --minutes, not both");
+    if (minutes) { c.preset = CC_CUSTOM; c.minutes = minutes; }
+    if (resume && (minutes || preset_set || loadlist || cores))
+        return cycle_usage("--resume continues the run as it was set up; it takes no --preset, --minutes, --loads or --cores");
+    if (loadlist) {
+        char tmp[200], *t, *sv = NULL;
+        snprintf(tmp, sizeof tmp, "%s", loadlist);
+        for (t = strtok_r(tmp, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) {
+            for (j = 0; j < CL_N && strcmp(t, cl_id[j]); j++) ;
+            if (j == CL_N) { snprintf(why, sizeof why, "unknown load \"%s\" (int, fp, avx2, avx512, sha, steps)", t); return cycle_usage(why); }
+            if (!cl_available(j)) { snprintf(why, sizeof why, "%s: this CPU does not have it", cl_name[j]); return cycle_usage(why); }
+            loads |= 1u << j;
+        }
+        if (!loads) return cycle_usage("--loads names no load");
+        c.loads = loads;
+    }
+    if (cores) {
+        char tmp[200], *t, *sv = NULL;
+        snprintf(tmp, sizeof tmp, "%s", cores);
+        c.ncores = 0;
+        for (t = strtok_r(tmp, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) {
+            char *e;
+            long n = strtol(t, &e, 10);
+            int found = 0, dup = 0;
+            for (j = 0; j < nall; j++) if (all[j].index == n) found = 1;
+            if (*e || !found) { snprintf(why, sizeof why, "core \"%s\" does not exist on this CPU", t); return cycle_usage(why); }
+            for (j = 0; j < c.ncores; j++) if (c.cores[j] == n) dup = 1;
+            if (!dup && c.ncores < CT_MAX_CORES) c.cores[c.ncores++] = (int)n;
+        }
+        if (!c.ncores) return cycle_usage("--cores names no core");
+    }
+
+    memset(&old, 0, sizeof old);
+    memset(&rec, 0, sizeof rec);
+    have = cc_record_get(&old, &rec, &crashed);
+    if (have && old.rec_kind == CC_REC_LIVE) {
+        fprintf(stderr, "cycle: not started - A Core Cycler run is going in another SRS window. Stop it there first (one run per PC).\n");
+        return 2;
+    }
+    if (resume && !(have && crashed)) {
+        fprintf(stderr, "cycle: nothing to resume - there is no interrupted Core Cycler run (the last one finished or was stopped).\n");
+        return 2;
+    }
+    if (bench_lock_other(who, sizeof who, &pid)) {
+        snprintf(what, sizeof what, "another SRS benchmark (%s, PID %d) is running; two loads at once skew each other's results.", who, pid);
+        if (yes) fprintf(stderr, "cycle: warning - %s Starting anyway (--yes).\n", what);
+        else if (!ask_start("cycle", what)) return 2;
+    }
+    bench_lock_take("cycle");
+    rc = cycle_go(resume, have && crashed ? &old : NULL, &c, &rec, skip, all, nall);
+    bench_lock_release();
+    return rc;
 }
 
 /* ask with the shared benchmark question (bench_ask_text), wrapped for a terminal: 1 = start */
@@ -5853,6 +6042,7 @@ int srs_cli_main(int argc, char **argv)
         }
     }
     if (!strcmp(cmd, "burn")) return cmd_burn(argc, argv);
+    if (!strcmp(cmd, "cycle")) return cmd_cycle(argc, argv);
     if (!strcmp(cmd, "bench") || !strcmp(cmd, "ipi") || !strcmp(cmd, "latency")) return cmd_bench(argc, argv);
     if (!strcmp(cmd, "pi") || !strcmp(cmd, "crypto") || !strcmp(cmd, "prime")) return cmd_bench2(argc, argv);
     if (!strcmp(cmd, "cachemem")) return cmd_cachemem(argc, argv);

@@ -237,7 +237,7 @@ fuzz-burnerd: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR) $(SEARCHLIB) $(SE
 BENCHTESTS := tests/bench-test.sh tests/bench-os-test.sh tests/bench-compute-test.sh tests/bench-work-test.sh tests/bench-net-test.sh \
               tests/bench-gpu-test.sh tests/gpu-stub-test.sh tests/gpu-burn-json-test.sh tests/gpucompare-child-test.sh tests/cuda-toolkit-test.sh tests/cuda-libs-test.sh \
               tests/mem-timings-test.sh tests/pm-cpu-test.sh tests/lists-test.sh tests/root-pages-test.sh tests/srs-root-args-test.sh \
-              tests/gpu-top-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/autostart-test.sh tests/perf-tray-test.sh tests/perf-view-test.sh tests/ir-test.sh tests/all-threads-only-test.sh tests/bench-lock-test.sh tests/runenv-test.sh
+              tests/gpu-top-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/autostart-test.sh tests/perf-tray-test.sh tests/perf-view-test.sh tests/ir-test.sh tests/all-threads-only-test.sh tests/bench-lock-test.sh tests/runenv-test.sh tests/core-cycler-cli-test.sh
 # no test may reach the real GPU service socket (GPU Tuning reads srs-burnerd's): every test gets a socket path that does
 # not exist; tests/gpu-tune-test.sh names its own service (srs-burnerd's test build, or a fake one)
 NO_BD_SOCKET := /nonexistent/srs-test-no-srs-burnerd.sock
