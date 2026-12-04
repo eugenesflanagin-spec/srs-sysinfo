@@ -19,7 +19,7 @@ error.
   too negative usually fails when it boosts alone, at its highest clock, which an all-core load never reaches.
   Test: tests/cycler_unit.c (make test-cycler).
   - Time: Quick (about 2 minutes per core), Standard (about 6), Overnight (Standard's time round after round until
-    Stop; a failed core is not tested again) or Custom (1 to 120 minutes per core), always split evenly over the
+    Stop; a failed core is not tested again, and the run ends by itself when every core failed or was skipped) or Custom (1 to 120 minutes per core), always split evenly over the
     loads chosen; the tab shows the total for the CPU. Threads: one thread (its sibling idle; the default), both
     threads, or Cycle A -> B -> both (each a step of its own; the core fails if any step fails).
   - Loads, SRS's own code, each checking every result: Integer, Floating point, AVX2, AVX-512 (both hidden when the
@@ -29,7 +29,8 @@ error.
     worked out in whole numbers. So a core that is wrong the same way every time still fails.
   - The table: Core (the physical cores counted in package, die and core order), CPUs (the Linux CPU numbers of
     its threads - on an 8-core CPU with SMT core 3 is usually CPUs 3 and 11; both are shown because the kernel's
-    errors name CPUs and the BIOS's CO list names cores), CO ("unknown - shown from 3.3"), Result, Failed load /
+    errors name CPUs and the BIOS's CO list names cores; on CPUs with two CCDs or disabled cores the BIOS may number
+    them differently - not checked, made-up cores only), CO ("unknown - shown from 3.3"), Result, Failed load /
     after, Errors (MCE), Top clock, Max temp; then the verdict ("core 2 failed under AVX-512 (wrong result) - raise
     its CO (less negative), e.g. by 3, and test again.").
   - Machine-check errors from the kernel log (`/dev/kmsg`, read only), tied to the core whose CPU the kernel names,
@@ -50,15 +51,15 @@ error.
   - One load at a time, both ways: the Core Cycler does not start while Stress & Burnin, a benchmark, the GPU
     Compute comparison or an SRS Burner search runs, and while it runs the other pages' Start / Run and SRS Burner's
     searches (also Quick tune's Test... and Find best...) wait. Stop keeps the results so far; leaving the tab or
-    closing the window asks first (Stop it / Keep running), as on Stress & Burnin; closing the tab, or SRS ending in
-    another way, counts as Stop. Copy report and Menu > Copy This
+    closing the window asks first (Stop it / Keep running), as on Stress & Burnin; closing SRS normally (or the tab)
+    counts as Stop; if SRS is killed or crashes, the next start shows "SRS stopped without Stop". Copy report and Menu > Copy This
     Tab mask private text like the other tabs. In the classic view it is the report item only. Test:
     tests/core-cycler-gui-test.sh.
 - **New: `sysreport-search cycle`** - the Core Cycler on the command line: `--preset quick|standard|overnight`,
   `--minutes N`, `--loads int,fp,avx2,avx512,sha,steps`, `--threads one|both|cycle`, `--cores 0,2,3`, `--resume`,
   `--skip-late-wait`, `--yes`. It starts at once (like `burn`), prints one line per step, then the same table and
   verdict as the tab, and saves the summary. Ctrl+C (SIGTERM, SIGHUP) stops it. Exit codes: 1 a core failed (also
-  after a stop), else 130 stopped or ended early, 0 every tested core passed, 2 not started or a usage error. Test:
+  after a stop), else 130 stopped or ended early, 0 no core failed, 2 not started or a usage error. Test:
   tests/core-cycler-cli-test.sh.
 - **Stress & Burnin: unchanged.** Its SHA-256 and Square root loads moved into the file the Core Cycler shares
   (`cpu_loads.c`), unchanged. Test: tests/cycler_unit.c.

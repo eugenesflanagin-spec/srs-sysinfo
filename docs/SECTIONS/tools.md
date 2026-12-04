@@ -1959,10 +1959,10 @@ says how to resume it.
 
 | Column | Meaning |
 |---|---|
-| Core | The core's number: the physical cores counted from 0 in package, die and core order. |
+| Core | The core's number: the physical cores counted from 0 in package, die and core order. On a CPU with two CCDs or with disabled cores, compare the numbering with your BIOS's per-core list before you change a value (SRS was tested on made-up cores only). |
 | CPUs | The Linux CPU numbers of that core's threads (for example `3,11` on an 8-core CPU with SMT). |
 | CO | `unknown - shown from 3.3` (reading the CO needs the CPU's SMU, which SRS 3.3 adds). |
-| Result | `Pass` (green), `FAIL` (red), `testing...`, `waiting`, `not tested`, `Skipped`; in the tab also `interrupted` for the core a cut-short run was on (the saved item shows it as `testing...`). |
+| Result | `Pass` (green), `FAIL` (red), `testing...`, `waiting`, `not tested` (also the core being tested when Stop was pressed during its first pass; in a later Overnight round it keeps its Pass), `Skipped`; in the tab also `interrupted` for the core a cut-short run was on (the saved item shows it as `testing...`). |
 | Failed load / after | The load and the time into it when the core failed, and why: `wrong result`, `load stopped responding`, `machine-check error`, `machine-check error before its turn`, `error reported after its turn`, `crash` or `SRS itself stopped twice while this core was tested`. While a core runs: the load and the seconds left. |
 | Errors (MCE) | Machine-check errors the kernel logged for that core's CPUs during the run; `(late)` when one came after its turn; `not checked` when the kernel log could not be read (never 0 then). |
 | Top clock | The highest clock (`scaling_cur_freq`) of its loaded CPUs during its turns. |
@@ -1976,8 +1976,8 @@ e.g. by 3, and test again.`, with a note when the errors were not checked or the
 
 **What you see in the tab** (Benchmarks & Stress, after SRS Burner). The CPU's name with its cores and threads, the
 CO line, **Time** (Quick, about 2 minutes per core; Standard, about 6; Overnight (until Stop), Standard's time round
-after round; Custom, 1 to 120 minutes per core - always split evenly over the loads chosen; the radio buttons show
-the total for this CPU), **Loads** (Integer, Floating point, AVX2, AVX-512, SHA-256, Idle-to-load steps; AVX2 and
+after round; Custom, 1 to 120 minutes per core - always split evenly over the loads chosen; the Quick and Standard
+buttons show the total for this CPU), **Loads** (Integer, Floating point, AVX2, AVX-512, SHA-256, Idle-to-load steps; AVX2 and
 AVX-512 are hidden when the CPU lacks them), **Threads** (One thread, Both threads, Cycle A -> B -> both), the
 estimate line, **Start** (asks first), **Stop**, **Skip the wait**, **Copy report** and **Guide**, the table, the
 status line and the verdict. A banner shows when the last run was cut short (Resume / Start over / Dismiss) or is
@@ -2000,7 +2000,7 @@ temperature well below the CPU's limit - one loaded core heats the chip much les
   less certain.
 
 **Where Linux gets it.** The cores: `/sys/devices/system/cpu/cpuN/topology` (`physical_package_id`, `die_id`,
-`core_id`, `thread_siblings_list`). The loads: SRS's own code, one thread pinned to each tested CPU. Clocks:
+`core_id`) and `cpuN/online`. The loads: SRS's own code, one thread pinned to each tested CPU. Clocks:
 `cpufreq/scaling_cur_freq`. Temperature: the k10temp hwmon. Machine-check errors: the kernel log (`/dev/kmsg`,
 read only), the AMD decoder's lines ("Corrected error", the CPU, the bank and its unit); the wait for late errors
 follows `/sys/devices/system/machinecheck/machinecheck0/check_interval` (at most 5 minutes). The run record:
@@ -2011,7 +2011,7 @@ holds up under an all-core load (the clocks are lower then) but fails when it bo
 in a game, or when a light job starts. That is why the Core Cycler loads one core at a time. The **Core** number and
 the **CPUs** are shown together because they differ: Linux usually numbers the first thread of every core first and
 the second threads after them, so core 3 of an 8-core CPU with SMT is CPUs 3 and 11. The kernel's error messages name
-the CPU; the BIOS's per-core CO list goes by core.
+the CPU; the BIOS's per-core CO list goes by core. On a CPU with two CCDs or with disabled cores, compare the numbering with your BIOS's per-core list before you change a value (SRS was tested on made-up cores only).
 
 ---
 ## CPU Stress  

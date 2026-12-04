@@ -10647,7 +10647,7 @@ of its CPUs (<a href="#user-guide--machine-check-errors">below</a>); or a
 marked at once and the run moves on to the next core - one weak core
 does not end the run. Overnight tests the cores that passed again in
 every round; a failed core stays failed, and the run ends by itself when
-every core has failed.</p>
+no core is left to test (every core failed or was skipped).</p>
 <h4 id="user-guide--reading-the-table">Reading the table</h4>
 <table>
 <thead>
@@ -10675,8 +10675,9 @@ die and core order.</td>
 <td><strong>Pass</strong> (green), <strong>FAIL</strong> (red),
 <strong>testing...</strong>, <strong>waiting</strong>, <strong>not
 tested</strong> (the run ended before its turn, or it was being tested
-when you pressed Stop), <strong>Skipped</strong> (for example "CPU 5 is
-not available": that CPU was taken offline) or
+when you pressed Stop - in an Overnight round after the first, a core
+that passed before keeps its Pass), <strong>Skipped</strong> (for
+example "CPU 5 is not available": that CPU was taken offline) or
 <strong>interrupted</strong> (after a crash or after SRS ended without
 Stop, until you resume).</td>
 </tr>
@@ -10740,9 +10741,7 @@ turn yet fails it too ("machine-check error before its turn").</p>
 users (<code>kernel.dmesg_restrict = 1</code>) - the Errors column says
 <strong>not checked</strong>, the line under the table says why, and the
 verdict adds that a pass is less certain. SRS does not change that
-setting; if you want the check, you can open the log yourself, for
-example with <code>sudo sysctl kernel.dmesg_restrict=0</code> (until the
-next restart).</p>
+setting.</p>
 <h4 id="user-guide--late-error-reports">Late error reports</h4>
 <p>The kernel looks for corrected errors only every few minutes (its
 <code>check_interval</code>, often 300 seconds), so an error can be
@@ -10763,8 +10762,8 @@ Resume</h4>
 <p>Before every step SRS writes a small <strong>run record</strong>
 (<code>~/.local/state/srs/core-cycler-run.json</code>): which core,
 which load, and the results so far. When a run ends without Stop, the
-next time you open the tab (or run <code>sysreport-search cycle</code>)
-a banner says what happened, in one of these ways:</p>
+next time you open the tab a banner says what happened, in one of these
+ways:</p>
 <ul>
 <li><strong>The PC restarted</strong> (a crash): "The last Core Cycler
 run ended while core 2 was running AVX-512 - probably a crash: that core
@@ -10788,8 +10787,14 @@ the settings shown (it asks first). <strong>Dismiss</strong> hides the
 banner until the tab opens again. A run that is still <strong>going in
 another SRS window</strong> (or in <code>sysreport-search cycle</code>)
 is recognised too: the banner says so ("Stop it there first: one Core
-Cycler run at a time per PC"), without Resume. Command line:
-<code>sysreport-search cycle --resume</code>.</p>
+Cycler run at a time per PC"), without Resume.</p>
+<p>On the command line, <code>sysreport-search cycle --resume</code>
+continues the cut-short run. <strong>Plain
+<code>sysreport-search cycle</code> does not</strong>: it prints one
+<code>Note:</code> line about the cut-short run and then starts a
+<strong>new</strong> run, which replaces the record (the crash verdict
+is lost) and loads the CPU again right away. To only look at the last
+run, use <code>sysreport-search '-save=[core-cycler]'</code>.</p>
 <h4 id="user-guide--one-test-at-a-time">One test at a time</h4>
 <ul>
 <li><strong>One Core Cycler run per PC</strong>, held by a lock in the
@@ -10807,11 +10812,14 @@ another Core Cycler run or an SRS Burner search is going; when another
 SRS benchmark runs it asks first, as the other load commands do
 (<code>--yes</code> warns and starts).</li>
 <li><strong>Stop</strong> keeps the results so far; the core being
-tested then shows "not tested" ("stopped before the end of its turn"),
-and the record says stopped (no banner next time). Leaving the tab, the
-page or the window while a run goes asks <strong>Stop it</strong> or
-<strong>Keep running</strong> (and stay), as on Stress &amp; Burnin;
-closing the tab, or SRS ending in another way, counts as Stop.</li>
+tested then shows "not tested" ("stopped before the end of its turn") -
+in an Overnight round after the first, a core that passed an earlier
+round keeps its Pass - and the record says stopped (no banner next
+time). Leaving the tab, the page or the window while a run goes asks
+<strong>Stop it</strong> or <strong>Keep running</strong> (and stay), as
+on Stress &amp; Burnin; closing SRS normally (or the tab) counts as
+Stop. If SRS is killed or crashes, the next start shows "SRS stopped
+without Stop".</li>
 <li><strong>Copy report</strong> and <strong>Menu -&gt; Copy This
 Tab</strong> copy the report with private text masked, like every other
 tab (<strong>Options -&gt; Redact</strong>). Every run that ends is also
@@ -10844,7 +10852,7 @@ table and verdict as the tab, and the file it saved.
 codes: <strong>1</strong> when a core failed (also when the run was then
 stopped: a failed core is never hidden), else <strong>130</strong> when
 it was stopped (Ctrl+C, or the run ended early), <strong>0</strong> when
-every core passed, <strong>2</strong> when it did not start or an option
+no core failed, <strong>2</strong> when it did not start or an option
 was wrong. All options: <a
 href="#cli-reference--cycle---core-cycler-one-core-at-a-time">CLI
 reference</a>.</p>
@@ -41084,7 +41092,9 @@ stopped without Stop) a note says how to resume it.</p>
 <tr>
 <td>Core</td>
 <td>The core's number: the physical cores counted from 0 in package, die
-and core order.</td>
+and core order. On a CPU with two CCDs or with disabled cores, compare
+the numbering with your BIOS's per-core list before you change a value
+(SRS was tested on made-up cores only).</td>
 </tr>
 <tr>
 <td>CPUs</td>
@@ -41099,10 +41109,11 @@ CPU's SMU, which SRS 3.3 adds).</td>
 <tr>
 <td>Result</td>
 <td><code>Pass</code> (green), <code>FAIL</code> (red),
-<code>testing...</code>, <code>waiting</code>, <code>not tested</code>,
-<code>Skipped</code>; in the tab also <code>interrupted</code> for the
-core a cut-short run was on (the saved item shows it as
-<code>testing...</code>).</td>
+<code>testing...</code>, <code>waiting</code>, <code>not tested</code>
+(also the core being tested when Stop was pressed during its first pass;
+in a later Overnight round it keeps its Pass), <code>Skipped</code>; in
+the tab also <code>interrupted</code> for the core a cut-short run was
+on (the saved item shows it as <code>testing...</code>).</td>
 </tr>
 <tr>
 <td>Failed load / after</td>
@@ -41149,7 +41160,7 @@ after SRS Burner). The CPU's name with its cores and threads, the CO
 line, <strong>Time</strong> (Quick, about 2 minutes per core; Standard,
 about 6; Overnight (until Stop), Standard's time round after round;
 Custom, 1 to 120 minutes per core - always split evenly over the loads
-chosen; the radio buttons show the total for this CPU),
+chosen; the Quick and Standard buttons show the total for this CPU),
 <strong>Loads</strong> (Integer, Floating point, AVX2, AVX-512, SHA-256,
 Idle-to-load steps; AVX2 and AVX-512 are hidden when the CPU lacks
 them), <strong>Threads</strong> (One thread, Both threads, Cycle A -&gt;
@@ -41188,8 +41199,8 @@ less certain.</li>
 <p><strong>Where Linux gets it.</strong> The cores:
 <code>/sys/devices/system/cpu/cpuN/topology</code>
 (<code>physical_package_id</code>, <code>die_id</code>,
-<code>core_id</code>, <code>thread_siblings_list</code>). The loads:
-SRS's own code, one thread pinned to each tested CPU. Clocks:
+<code>core_id</code>) and <code>cpuN/online</code>. The loads: SRS's own
+code, one thread pinned to each tested CPU. Clocks:
 <code>cpufreq/scaling_cur_freq</code>. Temperature: the k10temp hwmon.
 Machine-check errors: the kernel log (<code>/dev/kmsg</code>, read
 only), the AMD decoder's lines ("Corrected error", the CPU, the bank and
@@ -41207,7 +41218,10 @@ starts. That is why the Core Cycler loads one core at a time. The
 together because they differ: Linux usually numbers the first thread of
 every core first and the second threads after them, so core 3 of an
 8-core CPU with SMT is CPUs 3 and 11. The kernel's error messages name
-the CPU; the BIOS's per-core CO list goes by core.</p>
+the CPU; the BIOS's per-core CO list goes by core. On a CPU with two
+CCDs or with disabled cores, compare the numbering with your BIOS's
+per-core list before you change a value (SRS was tested on made-up cores
+only).</p>
 <hr />
 <h2 id="sections-tools--cpu-stress">CPU Stress</h2>
 <p><code>cpu-stress</code> - Linux data</p>
@@ -47265,8 +47279,8 @@ setting</strong> (finding each core's CO comes in 3.3).</p>
 <tr>
 <td><code>--preset overnight</code></td>
 <td>Standard's time per core, round after round, until Ctrl+C; a failed
-core is not tested again, and the run ends by itself when every core has
-failed</td>
+core is not tested again, and the run ends by itself when every core
+failed or was skipped</td>
 <td></td>
 </tr>
 <tr>
@@ -47335,9 +47349,12 @@ holds <code>bench.lock</code> it asks first (<code>--yes</code> warns
 and starts). It does <strong>not</strong> start (exit 2) while a Core
 Cycler run is going in another SRS window or command ("one run per PC"),
 while an SRS Burner search runs, or with <code>--resume</code> when
-there is no interrupted run. When the last run was cut short and you
-start a new one without <code>--resume</code>, it says so first
-("Starting a new run replaces that record").</p>
+there is no interrupted run. When the last run was cut short and you run
+<code>cycle</code> without <code>--resume</code>, it prints one
+<code>Note:</code> line and then starts a <strong>new</strong> run,
+which replaces the record (the crash verdict is lost) and loads the CPU
+again: use <code>--resume</code> to continue, or
+<code>sysreport-search '-save=[core-cycler]'</code> to only look.</p>
 <p>Output: one line each time the step changes (example values), then
 the same text as the window's <strong>Copy report</strong> - the preset
 with the seconds per load, Threads, Loads, the status, the table (Core,

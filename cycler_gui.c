@@ -875,7 +875,8 @@ GtkWidget *cycler_tab_build(void)
         gtk_tree_view_column_set_resizable(c, TRUE);
         gtk_tree_view_append_column(GTK_TREE_VIEW(tv), c);
     }
-    gtk_widget_set_tooltip_text(tv, "Core: the number the BIOS and AMD use. CPUs: the Linux CPU numbers of its threads. Result: Pass, FAIL, "
+    gtk_widget_set_tooltip_text(tv, "Core: the physical cores counted in package, die and core order (on CPUs with two CCDs or disabled cores the BIOS list "
+                                    "may number them differently). CPUs: the Linux CPU numbers of its threads. Result: Pass, FAIL, "
                                     "testing... or waiting. Errors (MCE): machine-check errors the kernel logged for that core's CPUs. "
                                     "Top clock and Max temp: the highest seen during its turns.");
     G.view = tv;

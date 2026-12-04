@@ -5688,7 +5688,7 @@ answer every time still fails.
 **machine-check error** the kernel logs for one of its CPUs ([below](#machine-check-errors)); or a **crash** of the
 PC during its turn. A core that fails is marked at once and the run moves on to the next core - one weak core does not
 end the run. Overnight tests the cores that passed again in every round; a failed core stays failed, and the run ends
-by itself when every core has failed.
+by itself when no core is left to test (every core failed or was skipped).
 
 #### Reading the table
 
@@ -5697,7 +5697,7 @@ by itself when every core has failed.
 | **Core** | The core's number: SRS counts the physical cores from 0 in package, die and core order. |
 | **CPUs** | The Linux CPU numbers of that core's threads. |
 | **CO** | "unknown - shown from 3.3". |
-| **Result** | **Pass** (green), **FAIL** (red), **testing...**, **waiting**, **not tested** (the run ended before its turn, or it was being tested when you pressed Stop), **Skipped** (for example "CPU 5 is not available": that CPU was taken offline) or **interrupted** (after a crash or after SRS ended without Stop, until you resume). |
+| **Result** | **Pass** (green), **FAIL** (red), **testing...**, **waiting**, **not tested** (the run ended before its turn, or it was being tested when you pressed Stop - in an Overnight round after the first, a core that passed before keeps its Pass), **Skipped** (for example "CPU 5 is not available": that CPU was taken offline) or **interrupted** (after a crash or after SRS ended without Stop, until you resume). |
 | **Failed load / after** | The load, how far into it, and why: for example "AVX-512 / 3 m 12 s - wrong result". While a core is tested: the load and the seconds left. |
 | **Errors (MCE)** | Machine-check errors the kernel logged for that core's CPUs during the run; "(late)" when one came after its turn; **not checked** when SRS could not read the kernel log - never a 0 it did not see. |
 | **Top clock** / **Max temp** | The highest clock of its loaded CPUs, and the highest CPU temperature (k10temp Tctl / Tccd), during its turns. |
@@ -5731,8 +5731,7 @@ cannot tell which part it came from. An error for a core that has not had its tu
 
 If the kernel log cannot be read - many systems close it to normal users (`kernel.dmesg_restrict = 1`) - the
 Errors column says **not checked**, the line under the table says why, and the verdict adds that a pass is less
-certain. SRS does not change that setting; if you want the check, you can open the log yourself, for example with
-`sudo sysctl kernel.dmesg_restrict=0` (until the next restart).
+certain. SRS does not change that setting.
 
 #### Late error reports
 
@@ -5748,8 +5747,8 @@ readable kernel log there is nothing to wait for.
 #### When a run is cut short: Resume
 
 Before every step SRS writes a small **run record** (`~/.local/state/srs/core-cycler-run.json`): which core, which
-load, and the results so far. When a run ends without Stop, the next time you open the tab (or run `sysreport-search
-cycle`) a banner says what happened, in one of these ways:
+load, and the results so far. When a run ends without Stop, the next time you open the tab a banner says what
+happened, in one of these ways:
 
 - **The PC restarted** (a crash): "The last Core Cycler run ended while core 2 was running AVX-512 - probably a
   crash: that core is not stable at its CO." **Resume** marks that core **FAIL** ("crash") and goes on with the next.
@@ -5763,8 +5762,12 @@ cycle`) a banner says what happened, in one of these ways:
 **Resume** keeps the results of the cores that finished. **Start over** forgets that run and starts a new one with
 the settings shown (it asks first). **Dismiss** hides the banner until the tab opens again. A run that is still
 **going in another SRS window** (or in `sysreport-search cycle`) is recognised too: the banner says so ("Stop it
-there first: one Core Cycler run at a time per PC"), without Resume. Command line: `sysreport-search cycle
---resume`.
+there first: one Core Cycler run at a time per PC"), without Resume.
+
+On the command line, `sysreport-search cycle --resume` continues the cut-short run. **Plain `sysreport-search cycle`
+does not**: it prints one `Note:` line about the cut-short run and then starts a **new** run, which replaces the
+record (the crash verdict is lost) and loads the CPU again right away. To only look at the last run, use
+`sysreport-search '-save=[core-cycler]'`.
 
 #### One test at a time
 
@@ -5778,9 +5781,10 @@ there first: one Core Cycler run at a time per PC"), without Resume. Command lin
   search is going; when another SRS benchmark runs it asks first, as the other load commands do (`--yes` warns and
   starts).
 - **Stop** keeps the results so far; the core being tested then shows "not tested" ("stopped before the end of its
-  turn"), and the record says stopped (no banner next time). Leaving the tab, the page or the window while a run
-  goes asks **Stop it** or **Keep running** (and stay), as on Stress & Burnin; closing the tab, or SRS ending in
-  another way, counts as Stop.
+  turn") - in an Overnight round after the first, a core that passed an earlier round keeps its Pass - and the
+  record says stopped (no banner next time). Leaving the tab, the page or the window while a run goes asks **Stop
+  it** or **Keep running** (and stay), as on Stress & Burnin; closing SRS normally (or the tab) counts as Stop. If
+  SRS is killed or crashes, the next start shows "SRS stopped without Stop".
 - **Copy report** and **Menu -> Copy This Tab** copy the report with private text masked, like every other tab
   (**Options -> Redact**). Every run that ends is also saved to `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt`; the
   status line says where. SRS never deletes these files.
@@ -5806,7 +5810,7 @@ sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--load
 It starts at once (like `burn`), prints a line for every step ("Core 3 (CPUs 3,11)  AVX2  first thread  20 s left"),
 then the same table and verdict as the tab, and the file it saved. **Ctrl+C** stops it and keeps the results so far.
 Exit codes: **1** when a core failed (also when the run was then stopped: a failed core is never hidden), else
-**130** when it was stopped (Ctrl+C, or the run ended early), **0** when every core passed, **2** when it did not
+**130** when it was stopped (Ctrl+C, or the run ended early), **0** when no core failed, **2** when it did not
 start or an option was wrong. All options: [CLI reference](CLI-REFERENCE.md#cycle---core-cycler-one-core-at-a-time).
 
 **Tested on made-up cores only, with short loads.** The Core Cycler was built and tested with made-up CPU layouts

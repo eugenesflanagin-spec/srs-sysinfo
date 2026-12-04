@@ -1944,7 +1944,7 @@ sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--load
 |---|---|---|
 | `--preset quick` | About 2 minutes per core | quick |
 | `--preset standard` | About 6 minutes per core | |
-| `--preset overnight` | Standard's time per core, round after round, until Ctrl+C; a failed core is not tested again, and the run ends by itself when every core has failed | |
+| `--preset overnight` | Standard's time per core, round after round, until Ctrl+C; a failed core is not tested again, and the run ends by itself when every core failed or was skipped | |
 | `--minutes N` | A custom run: N minutes per core, a whole number from 1 to 120 (not together with `--preset`) | |
 | `--loads LIST` | Which loads to run, comma-separated: `int` (Integer), `fp` (Floating point), `avx2` (AVX2), `avx512` (AVX-512), `sha` (SHA-256), `steps` (Idle-to-load steps). A load this CPU does not have is refused (exit 2). The time per core is split evenly over them. | every load this CPU can run |
 | `--threads one` | The first thread of each core; its second thread idle | one |
@@ -1958,8 +1958,9 @@ sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--load
 It **starts at once** when no other SRS load runs, and prints the "Use at your own risk" notice. When another SRS
 benchmark holds `bench.lock` it asks first (`--yes` warns and starts). It does **not** start (exit 2) while a Core
 Cycler run is going in another SRS window or command ("one run per PC"), while an SRS Burner search runs, or with
-`--resume` when there is no interrupted run. When the last run was cut short and you start a new one without
-`--resume`, it says so first ("Starting a new run replaces that record").
+`--resume` when there is no interrupted run. When the last run was cut short and you run `cycle` without
+`--resume`, it prints one `Note:` line and then starts a **new** run, which replaces the record (the crash verdict is
+lost) and loads the CPU again: use `--resume` to continue, or `sysreport-search '-save=[core-cycler]'` to only look.
 
 Output: one line each time the step changes (example values), then the same text as the window's **Copy report** -
 the preset with the seconds per load, Threads, Loads, the status, the table (Core, CPUs, CO, Result, Failed load /

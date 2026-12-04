@@ -348,7 +348,7 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     rest of the CPU idles, and says which core is not stable at its **Curve Optimizer** (CO) setting: a wrong result,
     a load that stops responding, a machine-check error the kernel logs for that core, or a crash fails it, and the
     run goes on with the next core. Quick (about 2 min per core), Standard (about 6), Overnight (until Stop) or Custom
-    (1-120 min per core); one thread, both threads or each thread in turn. The table shows each core's number and
+    (1-120 min per core); one thread, both threads, or each thread in turn, then both. The table shows each core's number and
     its Linux CPU numbers side by side, the failed load and when, machine-check errors (or "not checked" when the
     kernel log cannot be read), top clock and max temperature; errors from shared parts (L3 cache, memory
     controller, data fabric) are listed apart, and a late wait catches errors the kernel reports minutes later. A
