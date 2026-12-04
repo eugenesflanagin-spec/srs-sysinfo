@@ -22,6 +22,15 @@ void cl_free(cl_state *s);
    SRS_TEST_CYCLER_FAULT=<load id> makes that load's next pass report exactly 1 bad result. */
 double cl_pass(cl_state *s, volatile int *run, long *bad);
 
+/* the Core Cycler's loads: a fixed seed (CL_CHECKED_SEED) and answers known when SRS is built, so a core that computes
+   the SAME wrong result every time still fails (cl_new takes its reference from the first result, which that core
+   computed itself). Integer and Idle-to-load steps compare every sweep, SHA-256 every digest, with the known answer
+   from the very first pass; the floating-point and vector loads check themselves as with cl_new. Stress & Burnin keeps
+   cl_new. Test hook: SRS_TESTING=1 and SRS_TEST_CYCLER_KAT=wrong makes the known answers wrong (a core that is always
+   wrong the same way). */
+#define CL_CHECKED_SEED 1
+cl_state *cl_new_checked(int load);
+
 /* the integer load's checksum for one sweep of its 64 KiB buffer (what every later sweep must equal; used by the tests) */
 uint64_t cl_int_checksum(uint64_t seed);
 

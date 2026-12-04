@@ -221,3 +221,29 @@ double cl_pass(cl_state *s, volatile int *run, long *bad)
     *bad += b;
     return secs;
 }
+
+/* ----------------------------------------------------------------------
+ * the Core Cycler's loads: answers known when SRS is built (see cpu_loads.h)
+ * ---------------------------------------------------------------------- */
+/* cl_int_checksum(1): the same value tests/cycler_unit.c t_load_int_known checks against an independent Python version */
+#define INT_KNOWN_SEED1 0xac9fcfeacb97bf03ULL
+/* SHA-256 of the SHA load's 64 KiB block (byte i = (i * 131 + (i >> 8) * 7 + 0x5A) mod 256; the block does not depend on
+   the seed), worked out with Python: hashlib.sha256(bytes((i*131+(i>>8)*7+0x5A)&0xFF for i in range(65536))).hexdigest()
+   (tests/cycler_unit.c t_load_known_answers checks that sha256_hex gives the same) */
+static const char sha_known[65] = "e4b122d6ffb1110d8870e7702c56e2e43ab94e537691864b565451df7b30d2d7";
+
+cl_state *cl_new_checked(int load)
+{
+    const char *t = getenv("SRS_TESTING"), *k = getenv("SRS_TEST_CYCLER_KAT");
+    int wrong = t && !strcmp(t, "1") && k && !strcmp(k, "wrong");
+    cl_state *s = cl_new(load, CL_CHECKED_SEED);
+    if (!s) return NULL;
+    if (load == CL_INT || load == CL_STEPS) {
+        s->ref = INT_KNOWN_SEED1 ^ (wrong ? 1u : 0u);   /* every sweep, the first one too, must give the known answer */
+        s->have_ref = 1;
+    } else if (load == CL_SHA) {
+        memcpy(s->want, sha_known, sizeof s->want);   /* not the digest this core worked out in cl_new */
+        if (wrong) s->want[0] = s->want[0] == '0' ? '1' : '0';
+    }
+    return s;
+}

@@ -1,6 +1,10 @@
-/* tests/cycler_unit.c - the Core Cycler's pure parts, on made-up sysfs trees (no CPU load):
+/* tests/cycler_unit.c - the Core Cycler, on made-up sysfs trees:
  *   - cpu_topo: physical cores in package/die/core order, CPU -> core lookup, offline CPUs left out.
  *   - mce_watch: machine-check reports from the kernel log (fixtures in tests/fixtures/), tied to CPUs.
+ *   - cpu_loads: the checked loads (a pass or two of ~0.25 s each), known answers for the Core Cycler.
+ *   - cycler: whole runs of the engine on a made-up 2-core / 4-CPU tree (core 0 = CPUs 0,2, core 1 = CPUs 1,3), 1 s per
+ *     load (SRS_TEST_CYCLER_SECS=1), a made-up kernel log, the run record in a scratch $XDG_STATE_HOME. One CPU loaded
+ *     at a time (two for the "both threads" step), never more than ~5 s per test.
  *
  *   tests/cycler_unit      (make test-cycler builds and runs it)
  *
@@ -10,12 +14,15 @@
 #include "mce_watch.h"
 #include "cpu_loads.h"
 #include "bench_compute.h"
+#include "cycler.h"
+#include "sec.h"
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -508,6 +515,501 @@ static void t_load_steps_time(void)
     cl_free(s);
 }
 
+/* R4: the Core Cycler's loads compare with answers known at build time, so a core that is wrong the same way every
+   time fails too (cl_new takes its reference from that core's own first result) */
+static long checked_pass(int load, int n)
+{
+    cl_state *s = cl_new_checked(load);
+    volatile int run = 1;
+    long bad = 0;
+    int i;
+    if (!s) return -1;
+    for (i = 0; i < n; i++) cl_pass(s, &run, &bad);
+    cl_free(s);
+    return bad;
+}
+
+static void t_load_known_answers(void)
+{
+    cl_state *s;
+    volatile int run = 1;
+    long bad = 0;
+    puts("== t_load_known_answers");
+    CHECK(checked_pass(CL_INT, 1) == 0, "checked integer load: the first pass matches the known answer (seed 1)");
+    CHECK(checked_pass(CL_SHA, 1) == 0, "checked SHA-256 load: sha256_hex of the block equals the recorded digest");
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_CYCLER_KAT", "wrong", 1);   /* a core that is always wrong the same way */
+    CHECK(checked_pass(CL_INT, 1) > 0, "checked integer load: a consistently wrong first result is caught");
+    CHECK(checked_pass(CL_SHA, 1) > 0, "checked SHA-256 load: a consistently wrong first digest is caught");
+    s = cl_new(CL_INT, 1);   /* Stress & Burnin's load is unchanged: its own first result is the reference */
+    cl_pass(s, &run, &bad);
+    cl_free(s);
+    CHECK(bad == 0, "cl_new (Stress & Burnin) is not affected by the known-answer hook");
+    unsetenv("SRS_TEST_CYCLER_KAT");
+    unsetenv("SRS_TESTING");
+}
+
+/* ---- the run engine (cycler.c) ---- */
+/* cycler.c refuses to start while Stress & Burnin or a GPU test runs: stand-ins for burner.c / gpu_vk.c */
+static int g_fake_burn;
+int burn_active(void) { return g_fake_burn; }
+int gpu_busy(void) { return 0; }
+/* the report goes through sec_core.c's text output; its section registry is not part of this test (ASan keeps every
+   global, so --gc-sections cannot drop the reference) */
+const srs_item sec_tools[1], sec_cpu[1], sec_machine[1], sec_sensors[1], sec_storage[1], sec_network[1], sec_os[1], sec_gpu[1],
+               sec_bus[1], sec_siv[1];
+
+static char kmsg[200];
+
+static void nap(double s)
+{
+    struct timespec ts = { (time_t)s, (long)((s - (double)(time_t)s) * 1e9) };
+    nanosleep(&ts, NULL);
+}
+
+/* 2 cores x 2 threads (core 0 = CPUs 0,2; core 1 = CPUs 1,3) with clocks, k10temp, check_interval 1, an empty kernel log
+   and scratch HOME / XDG_STATE_HOME; extra_cpu > 0 adds that CPU as a third core (core_id 7) */
+static void cc_tree(int extra_cpu)
+{
+    t_cpu c[4];
+    char sib[4][16], b[32];
+    int i;
+    FILE *f;
+    smt2(2, c, sib);
+    tree(4, c);
+    for (i = 0; i < 4; i++) {
+        mk("/sys/devices/system/cpu/cpu%d/cpufreq", i);
+        /* CPU 0 (core 0's first thread) 5250 MHz; its idle sibling CPU 2 reads more, which must not count */
+        put(i == 0 ? "5250000" : i == 2 ? "5900000" : "4800000", "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", i);
+    }
+    if (extra_cpu > 0) {
+        snprintf(b, sizeof b, "%d", extra_cpu);
+        mk("/sys/devices/system/cpu/cpu%d", extra_cpu);
+        mk("/sys/devices/system/cpu/cpu%d/topology", extra_cpu);
+        put("7", "/sys/devices/system/cpu/cpu%d/topology/core_id", extra_cpu);
+        put(b, "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", extra_cpu);
+    }
+    mk("/sys/devices/system/machinecheck");
+    mk("/sys/devices/system/machinecheck/machinecheck0");
+    put("1", "/sys/devices/system/machinecheck/machinecheck0/check_interval");
+    mk("/sys/class");
+    mk("/sys/class/hwmon");
+    mk("/sys/class/hwmon/hwmon0");
+    put("nvme", "/sys/class/hwmon/hwmon0/name");
+    put("99000", "/sys/class/hwmon/hwmon0/temp1_input");
+    mk("/sys/class/hwmon/hwmon3");
+    put("k10temp", "/sys/class/hwmon/hwmon3/name");
+    put("65500", "/sys/class/hwmon/hwmon3/temp1_input");
+    put("71250", "/sys/class/hwmon/hwmon3/temp3_input");
+    mk("/home");
+    mk("/state");
+    snprintf(kmsg, sizeof kmsg, "%s/kmsg", root);
+    f = fopen(kmsg, "w");
+    if (f) fclose(f);
+    {
+        char h[200];
+        snprintf(h, sizeof h, "%s/home", root);
+        setenv("HOME", h, 1);
+        snprintf(h, sizeof h, "%s/state", root);
+        setenv("XDG_STATE_HOME", h, 1);
+    }
+    setenv("SRS_TEST_CYCLER_KMSG", kmsg, 1);
+    setenv("SRS_TEST_CYCLER_SECS", "1", 1);
+}
+
+static void cc_untree(void)
+{
+    unsetenv("SRS_TEST_CYCLER_KMSG");
+    unsetenv("SRS_TEST_CYCLER_SECS");
+    unsetenv("XDG_STATE_HOME");
+    untree();
+    unsetenv("SRS_TESTING");
+}
+
+static void klog(const char *text)
+{
+    FILE *f = fopen(kmsg, "a");
+    if (f) { fputs(text, f); fclose(f); }
+}
+
+static void cfg_of(cc_cfg *c, unsigned loads, int threads, int ncores, int c0, int c1)
+{
+    cc_cfg_default(c);
+    c->loads = loads;
+    c->threads = threads;
+    c->ncores = ncores;
+    c->cores[0] = c0;
+    c->cores[1] = c1;
+}
+
+/* tick until the run ends (at most max_s); 1 = ended */
+static int run_to_end(cc_status *st, double max_s)
+{
+    double t0 = mono();
+    while (cc_tick(st)) {
+        if (mono() - t0 > max_s) return 0;
+        nap(0.1);
+    }
+    return 1;
+}
+
+#define L(x) (1u << (x))
+
+static void t_cc_timing(void)
+{
+    cc_cfg c;
+    char why[200] = "";
+    puts("== t_cc_timing");
+    cc_tree(0);   /* a made-up tree even here: a refusal that failed must not start a run on the real CPU */
+    unsetenv("SRS_TEST_CYCLER_SECS");   /* SRS_TESTING stays: the made-up tree is used */
+    cc_cfg_default(&c);
+    CHECK(c.preset == CC_QUICK && c.threads == CC_T_ONE && c.ncores == 0 && (c.loads & L(CL_INT)) && (c.loads & L(CL_SHA)),
+          "default: Quick, one thread, every core, integer and SHA-256 among the loads");
+    CHECK(cc_step_seconds(&c, 6) == 20, "Quick, 6 loads: 20 s each");
+    c.preset = CC_STANDARD;
+    CHECK(cc_step_seconds(&c, 6) == 60, "Standard, 6 loads: 60 s each");
+    c.preset = CC_OVERNIGHT;
+    CHECK(cc_step_seconds(&c, 6) == 60, "Overnight, 6 loads: 60 s each per round");
+    c.preset = CC_CUSTOM;
+    c.minutes = 1;
+    CHECK(cc_step_seconds(&c, 4) == 15, "Custom 1 minute, 4 loads: 15 s each");
+    c.minutes = 0;
+    CHECK(cc_start(&c, why, sizeof why) == -1 && strstr(why, "1 to 120 minutes"), "Custom 0 minutes refused: 1 to 120 minutes");
+    c.minutes = 121;
+    why[0] = 0;
+    CHECK(cc_start(&c, why, sizeof why) == -1 && strstr(why, "1 to 120 minutes"), "Custom 121 minutes refused");
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_CYCLER_SECS", "1", 1);
+    CHECK(cc_step_seconds(&c, 4) == 1, "SRS_TEST_CYCLER_SECS=1 overrides");
+    unsetenv("SRS_TEST_CYCLER_SECS");
+    cc_cfg_default(&c);
+    g_fake_burn = 1;
+    why[0] = 0;
+    CHECK(cc_start(&c, why, sizeof why) == -1 && strstr(why, "Stress & Burnin"), "refused while Stress & Burnin runs");
+    g_fake_burn = 0;
+    c.loads = 0;
+    why[0] = 0;
+    CHECK(cc_start(&c, why, sizeof why) == -1 && why[0], "no load ticked: refused");
+    cc_stop();
+    cc_untree();
+}
+
+static void t_cc_pass_one_core(void)
+{
+    cc_cfg c;
+    cc_status st, rs;
+    char why[200] = "";
+    int crashed = -1, saw_run = 0;
+    double t0;
+    puts("== t_cc_pass_one_core");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT) | L(CL_FP), CC_T_ONE, 1, 0, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    CHECK(cc_active(), "active while running");
+    CHECK(cc_start(&c, why, sizeof why) == -1, "a second start is refused");
+    t0 = mono();
+    while (cc_tick(&st) && mono() - t0 < 15) {
+        if (st.phase == 0 && st.nrows == 1 && st.row[0].state == CC_RUN && st.cur_core == 0) saw_run = 1;
+        nap(0.1);
+    }
+    CHECK(!cc_tick(&st) && st.phase == 2 && !st.running && !cc_active(), "ends by itself");
+    CHECK(saw_run, "core 0 seen running");
+    CHECK(st.nrows == 1 && st.row[0].core == 0 && st.row[0].state == CC_PASS, "row 0 PASS");
+    CHECK(st.row[0].top_mhz == 5250, "top clock 5250 MHz (the loaded CPU 0, not its idle sibling)");
+    CHECK(st.row[0].max_temp_c == 71, "max temp 71 C (k10temp Tccd 71.25, not the NVMe's 99)");
+    CHECK(st.errors_checked == 1 && st.shared_mce == 0, "errors checked, none");
+    CHECK(cc_record_get(&rs, NULL, &crashed) == 1 && crashed == 0 && rs.row[0].state == CC_PASS, "record says done, row PASS");
+    {
+        char *buf = NULL;
+        size_t len = 0;
+        FILE *f = open_memstream(&buf, &len);
+        srs_out o;
+        so_text_init(&o, f);
+        cc_render(&o, &st, &c);
+        fclose(f);
+        CHECK(buf && strstr(buf, "Core") && strstr(buf, "Pass") && strstr(buf, "5250 MHz") && strstr(buf, "unknown - shown from 3.3"),
+              "report: table with Pass, 5250 MHz, CO cell \"unknown - shown from 3.3\"");
+        free(buf);
+    }
+    {
+        char path[600];
+        struct stat sb;
+        CHECK(cc_save_summary(&st, &c, path, sizeof path) == 0 && strstr(path, "/.cache/srs/core-cycler-") && stat(path, &sb) == 0 && sb.st_size > 0,
+              "summary saved to ~/.cache/srs/core-cycler-*.txt");
+    }
+    cc_record_clear();
+    CHECK(cc_record_get(&rs, NULL, &crashed) == 0, "record cleared");
+    cc_untree();
+}
+
+static void t_cc_fault(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    puts("== t_cc_fault");
+    cc_tree(0);
+    setenv("SRS_TEST_CYCLER_FAULT", "fp", 1);
+    cfg_of(&c, L(CL_INT) | L(CL_FP) | L(CL_SHA), CC_T_ONE, 1, 0, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    CHECK(run_to_end(&st, 15), "ends");
+    unsetenv("SRS_TEST_CYCLER_FAULT");
+    CHECK(st.row[0].state == CC_FAIL && st.row[0].failed_load == CL_FP && !strcmp(st.row[0].why, "wrong result"),
+          "row 0 FAIL, Floating point, wrong result");
+    CHECK(st.row[0].failed_after_s >= 0 && st.row[0].failed_after_s < 1.5, "failed within its first second");
+    cc_untree();
+}
+
+static void t_cc_mce_during(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    puts("== t_cc_mce_during");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT) | L(CL_FP) | L(CL_SHA), CC_T_ONE, 1, 0, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    nap(0.3);
+    klog(HDR BLK(0, "Decode Unit"));
+    CHECK(run_to_end(&st, 15), "ends");
+    CHECK(st.row[0].state == CC_FAIL && !strcmp(st.row[0].why, "machine-check error") && st.row[0].mce == 1 && !st.row[0].late,
+          "row 0 FAIL, machine-check error, 1 error, not late");
+    cc_untree();
+}
+
+static void t_cc_mce_late(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    double t0;
+    int wrote = 0;
+    puts("== t_cc_mce_late");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT) | L(CL_FP), CC_T_ONE, 2, 0, 1);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    t0 = mono();
+    while (cc_tick(&st) && mono() - t0 < 15) {
+        if (!wrote && st.cur_core == 1) {
+            klog(HDR BLK(2, "Load Store Unit"));   /* CPU 2 = the second thread of core 0, which already passed */
+            wrote = 1;
+        }
+        nap(0.1);
+    }
+    CHECK(wrote, "the error was written while core 1 ran");
+    CHECK(st.nrows == 2 && st.row[0].state == CC_FAIL && !strcmp(st.row[0].why, "error reported after its turn") && st.row[0].late == 1 &&
+          st.row[0].mce == 1, "row 0 FAIL, error reported after its turn, late");
+    CHECK(st.row[1].state == CC_PASS && st.row[1].mce == 0, "row 1 PASS");
+    cc_untree();
+}
+
+static void t_cc_shared(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    puts("== t_cc_shared");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT) | L(CL_FP), CC_T_ONE, 1, 0, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    nap(0.2);
+    klog(HDR BLK(0, "Unified Memory Controller"));
+    CHECK(run_to_end(&st, 15), "ends");
+    CHECK(st.shared_mce == 1 && st.row[0].state == CC_PASS && st.row[0].mce == 0, "shared_mce 1, row 0 still PASS");
+    cc_untree();
+}
+
+static void t_cc_record_crash(void)
+{
+    cc_cfg c, rc;
+    cc_status st;
+    char why[200] = "";
+    int crashed = -1, status = 0;
+    pid_t pid;
+    puts("== t_cc_record_crash");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    fflush(stdout);
+    pid = fork();
+    if (pid == 0) {   /* the "PC" that goes down during core 0's integer load */
+        cc_status cs;
+        char w[200];
+        if (cc_start(&c, w, sizeof w)) _exit(3);
+        cc_tick(&cs);
+        nap(0.2);
+        _exit(0);
+    }
+    waitpid(pid, &status, 0);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "the child started a run and went down");
+    CHECK(cc_record_get(&st, &rc, &crashed) == 1 && crashed == 1, "the record says it was still running (a crash)");
+    CHECK(st.cur_core == 0 && st.cur_load == CL_INT && rc.ncores == 2 && rc.loads == L(CL_INT), "crashed on core 0, Integer; cfg kept");
+    CHECK(strstr(st.status, "core 0") && strstr(st.status, "Integer"), "status names core 0 and Integer");
+    CHECK(cc_resume(why, sizeof why) == 0, "resume starts");
+    CHECK(run_to_end(&st, 15), "ends");
+    CHECK(st.nrows == 2 && st.row[0].state == CC_FAIL && !strcmp(st.row[0].why, "crash") && st.row[0].failed_load == CL_INT,
+          "row 0 FAIL crash, Integer");
+    CHECK(st.row[1].state == CC_PASS, "core 1 ran and passed");
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && crashed == 0, "record now done");
+    CHECK(cc_resume(why, sizeof why) == -1, "nothing left to resume");
+    cc_untree();
+}
+
+static void t_cc_stop_not_crash(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    int crashed = -1;
+    puts("== t_cc_stop_not_crash");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT) | L(CL_FP), CC_T_ONE, 1, 0, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    nap(0.3);
+    cc_stop();
+    CHECK(!cc_tick(&st) && st.stopped && st.row[0].state == CC_WAIT, "stopped: not running, row 0 not finished");
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && crashed == 0, "record says stopped, not a crash");
+    cc_untree();
+}
+
+static void t_cc_errors_unchecked(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "", *buf = NULL;
+    size_t len = 0;
+    FILE *f;
+    srs_out o;
+    puts("== t_cc_errors_unchecked");
+    cc_tree(0);
+    setenv("SRS_TEST_CYCLER_KMSG", "/nonexistent", 1);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts without the kernel log");
+    CHECK(run_to_end(&st, 10), "ends");
+    CHECK(st.row[0].state == CC_PASS && st.errors_checked == 0 && strstr(st.errors_why, "not checked"), "PASS, errors not checked");
+    f = open_memstream(&buf, &len);
+    so_text_init(&o, f);
+    cc_render(&o, &st, &c);
+    fclose(f);
+    CHECK(buf && strstr(buf, "not checked"), "the report says errors were not checked");
+    free(buf);
+    cc_untree();
+}
+
+static void t_cc_threads_cycle(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    int seen[3] = { 0, 0, 0 }, order_ok = 1, last = -1;
+    double t0;
+    puts("== t_cc_threads_cycle");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_CYCLE, 1, 0, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    t0 = mono();
+    while (cc_tick(&st) && mono() - t0 < 15) {
+        if (st.phase == 0 && st.cur_thread_step >= 0 && st.cur_thread_step < 3) {
+            if (st.cur_thread_step < last) order_ok = 0;
+            last = st.cur_thread_step;
+            seen[st.cur_thread_step] = 1;
+        }
+        nap(0.1);
+    }
+    CHECK(seen[0] && seen[1] && seen[2] && order_ok, "thread steps 0 (CPU 0), 1 (CPU 2), 2 (both) in order");
+    CHECK(st.row[0].state == CC_PASS, "row 0 PASS");
+    cc_untree();
+}
+
+static void t_cc_pin_skip(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    puts("== t_cc_pin_skip");
+    cc_tree(1000);   /* core 2 = CPU 1000, which this PC does not have */
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 2, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    CHECK(run_to_end(&st, 10), "ends");
+    CHECK(st.row[0].core == 2 && st.row[0].state == CC_SKIP && !strcmp(st.row[0].why, "CPU 1000 is not available"),
+          "core 2 SKIP: CPU 1000 is not available");
+    CHECK(st.row[1].core == 0 && st.row[1].state == CC_PASS, "core 0 still runs and passes");
+    cc_untree();
+}
+
+static void t_cc_overnight(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    double t0;
+    int round2 = 0;
+    puts("== t_cc_overnight");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+    c.preset = CC_OVERNIGHT;
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    t0 = mono();
+    while (cc_tick(&st) && mono() - t0 < 10) {
+        if (st.round == 2 && st.row[0].state == CC_RUN) { round2 = 1; break; }
+        nap(0.1);
+    }
+    CHECK(round2 && strstr(st.status, "Round 2"), "core 0 passed round 1 and runs again in round 2");
+    cc_stop();
+    cc_tick(&st);
+    CHECK(st.stopped && st.row[0].state == CC_PASS, "Stop in round 2 keeps round 1's Pass");
+    cc_untree();
+}
+
+static void t_cc_skip_late(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    double t0, t1 = 0;
+    int skipped = 0;
+    puts("== t_cc_skip_late");
+    cc_tree(0);
+    put("300", "/sys/devices/system/machinecheck/machinecheck0/check_interval");
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    t0 = mono();
+    while (cc_tick(&st) && mono() - t0 < 10) {
+        if (st.phase == 1 && !skipped) {
+            CHECK(st.late_left_s > 290, "waits up to check_interval (300 s) for late errors");
+            cc_skip_late_wait();
+            skipped = 1;
+            t1 = mono();
+        }
+        nap(0.1);
+    }
+    CHECK(skipped && !st.running && mono() - t1 < 2.0 && st.late_skipped && st.row[0].state == CC_PASS,
+          "Skip ends the wait within about 1 s; the run is done, the wait marked as cut short");
+    cc_untree();
+}
+
+/* the watchdog: a load that stops responding fails its core; the abandoned thread later frees its own memory (ASan) */
+static void t_cc_watchdog(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    puts("== t_cc_watchdog");
+    cc_tree(0);
+    setenv("SRS_TEST_CYCLER_HANG", "int", 1);       /* the integer worker sleeps 2 s without a pass, deaf to Stop */
+    setenv("SRS_TEST_CYCLER_WATCHDOG", "0.5", 1);   /* instead of 10 s */
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    CHECK(run_to_end(&st, 10), "ends");
+    CHECK(st.row[0].state == CC_FAIL && !strcmp(st.row[0].why, "load stopped responding") && st.row[0].failed_load == CL_INT,
+          "row 0 FAIL, load stopped responding, Integer");
+    CHECK(st.row[0].failed_after_s >= 0.4 && st.row[0].failed_after_s < 1.2,
+          "failed by the watchdog at ~0.5 s (not by the 2 s stop-wait after the step's end)");
+    nap(2.5);   /* the abandoned worker wakes up, finds itself abandoned and frees its own state */
+    unsetenv("SRS_TEST_CYCLER_HANG");
+    unsetenv("SRS_TEST_CYCLER_WATCHDOG");
+    cc_untree();
+}
+
 int main(void)
 {
     t_topo_7800x3d();
@@ -528,6 +1030,21 @@ int main(void)
     t_load_fault();
     t_load_isa_force();
     t_load_steps_time();
+    t_load_known_answers();
+    t_cc_timing();
+    t_cc_pass_one_core();
+    t_cc_fault();
+    t_cc_mce_during();
+    t_cc_mce_late();
+    t_cc_shared();
+    t_cc_record_crash();
+    t_cc_stop_not_crash();
+    t_cc_errors_unchecked();
+    t_cc_threads_cycle();
+    t_cc_pin_skip();
+    t_cc_overnight();
+    t_cc_skip_late();
+    t_cc_watchdog();   /* last: its abandoned thread is gone before the leak check */
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
