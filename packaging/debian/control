@@ -27,7 +27,8 @@ Description: Linux system information viewer inspired by SIV64X
  .
  It provides a GTK 3 GUI (srs-gui) with 562 report items covering CPU,
  memory, sensors, storage, buses, GPU, network and the operating system, a
- CPU burn-in / stress tester, a GPU burn-in, Dhrystone/Whetstone,
+ CPU burn-in / stress tester, a per-core CPU test (Core Cycler), a GPU
+ burn-in, Dhrystone/Whetstone,
  memory-latency, CPU, GPU and other benchmarks, a command-line report
  search (sysreport-search), a full text system report (srs-sysreport) and
  an optional root-only data collector

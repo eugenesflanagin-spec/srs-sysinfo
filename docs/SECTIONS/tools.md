@@ -1962,7 +1962,7 @@ says how to resume it.
 | Core | The core's number: the physical cores counted from 0 in package, die and core order. |
 | CPUs | The Linux CPU numbers of that core's threads (for example `3,11` on an 8-core CPU with SMT). |
 | CO | `unknown - shown from 3.3` (reading the CO needs the CPU's SMU, which SRS 3.3 adds). |
-| Result | `Pass` (green), `FAIL` (red), `testing...`, `waiting`, `not tested`, `Skipped`, or `interrupted` (the tab, after a crash). |
+| Result | `Pass` (green), `FAIL` (red), `testing...`, `waiting`, `not tested`, `Skipped`; in the tab also `interrupted` for the core a cut-short run was on (the saved item shows it as `testing...`). |
 | Failed load / after | The load and the time into it when the core failed, and why: `wrong result`, `load stopped responding`, `machine-check error`, `machine-check error before its turn`, `error reported after its turn`, `crash` or `SRS itself stopped twice while this core was tested`. While a core runs: the load and the seconds left. |
 | Errors (MCE) | Machine-check errors the kernel logged for that core's CPUs during the run; `(late)` when one came after its turn; `not checked` when the kernel log could not be read (never 0 then). |
 | Top clock | The highest clock (`scaling_cur_freq`) of its loaded CPUs during its turns. |

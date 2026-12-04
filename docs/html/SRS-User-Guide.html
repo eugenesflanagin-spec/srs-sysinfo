@@ -66,7 +66,7 @@ Software's product, used here only to say what SRS is modelled on.</p>
 <p>Other pages:</p>
 <ul>
 <li><a href="#sections-readme">SECTIONS/README.md</a> -
-<strong>Section Reference</strong>: every one of the 561 items, field by
+<strong>Section Reference</strong>: every one of the 562 items, field by
 field, what each value means, what is normal and what is not. Start here
 to <em>learn</em>.</li>
 <li><a href="#cli-reference">CLI-REFERENCE.md</a> - every command-line
@@ -139,13 +139,16 @@ badge, and whether SRS's own GPU service (3.0) and LACT are there. From
 3.0 you can <strong>try a setting</strong> - at your own risk, after a
 one-time agreement and a warning for every change - through SRS's GPU
 service (<a href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>).</li>
+<li><strong>Core Cycler</strong> (3.2) - test one CPU core at a time
+under checked loads, to find the core that is not stable at its Curve
+Optimizer (CO) setting (<a href="#user-guide--924-core-cycler">9.24</a>).</li>
 </ul>
 <p>Its main window puts everything in one place: an
 <strong>Overview</strong> that answers "Is my PC OK?", and one page per
 topic (processor, memory, sensors ...). For SIV users, the
 <strong>classic view</strong> looks and behaves like SIV, the
 long-running Windows tool, so they feel at home. It has all 538 of SIV
-5.87's report items (561 in total with SRS's own extras):</p>
+5.87's report items (562 in total with SRS's own extras):</p>
 <ul>
 <li><strong>364</strong> show real Linux data.</li>
 <li><strong>136</strong> are hardware most PCs do not have (Itanium,
@@ -994,7 +997,7 @@ href="#user-guide--10-options">10</a>).</p>
 on them</h3>
 <p>Every page groups the items of one topic. "Item" is SRS's word for
 one table of information, such as <strong>Sensor status</strong> or
-<strong>SMART drives</strong>; there are 561 of them.</p>
+<strong>SMART drives</strong>; there are 562 of them.</p>
 <table>
 <thead>
 <tr>
@@ -1331,17 +1334,19 @@ href="#user-guide--67-arranging-the-tabs-and-lineups">6.7</a>).</p>
 <p>The <strong>Benchmarks &amp; Stress</strong> page has one tab per
 tool (2.3.1): Stress &amp; Burnin (CPU and GPU), (2.6, 3.0) the
 <strong>SRS Burner (GPU Tuning)</strong> tab (<a
-href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>), CPU Benchmarks, Cache &amp;
-Memory, Storage, OS latency, CPU compute, Everyday work, Network, GPU
-Benchmark, GPU Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and
-Memory latency, each with its controls and live results, and compact
-sections at the top that jump to them (<a href="#user-guide--9-tools">9</a>);
-nothing runs until you press <strong>Run</strong> or
-<strong>Start</strong> there. The <strong>Tools</strong> page opens
-Device ID Lookup, Find in a system report, Save Report, Run as root, the
-Classic view and (2.4) Update hardware lists (<a
-href="#user-guide--921-update-hardware-lists">9.21</a>) and ACPI method evaluation
-(<a href="#user-guide--922-acpi-method-evaluation-experts">9.22</a>).</p>
+href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>), (3.2) the <strong>Core
+Cycler</strong> tab (<a href="#user-guide--924-core-cycler">9.24</a>), CPU
+Benchmarks, Cache &amp; Memory, Storage, OS latency, CPU compute,
+Everyday work, Network, GPU Benchmark, GPU Compare, SRS Pi, Crypto,
+Prime Sieve, IPI delay and Memory latency, each with its controls and
+live results, and compact sections at the top that jump to them (<a
+href="#user-guide--9-tools">9</a>); nothing runs until you press
+<strong>Run</strong> or <strong>Start</strong> there. The
+<strong>Tools</strong> page opens Device ID Lookup, Find in a system
+report, Save Report, Run as root, the Classic view and (2.4) Update
+hardware lists (<a href="#user-guide--921-update-hardware-lists">9.21</a>) and ACPI
+method evaluation (<a
+href="#user-guide--922-acpi-method-evaluation-experts">9.22</a>).</p>
 <p><img src="../images/benchmarks-page.png"
 alt="Benchmarks &amp; Stress page" /></p>
 <p><em>The Benchmarks &amp; Stress page (light theme): a button for each
@@ -3911,6 +3916,13 @@ LACT importing an entry SRS saved for it (<em>Save for LACT</em>; what
 LACT does with it was read in LACT 0.10.1's source, not tried), and
 SRS's fan and LACT rules beside a real LACT or CoolerControl, were not
 tried.</li>
+<li><strong>Core Cycler</strong> (3.2, <a
+href="#user-guide--924-core-cycler">9.24</a>): tested only on made-up cores (2 cores
+x 2 threads) with made-up kernel logs and 1 second per load; no full
+Quick, Standard or Overnight run on a real PC was part of the tests, and
+it has not yet seen a real machine-check error. The core numbering
+against the BIOS's list on CPUs with two CCDs or disabled cores, and
+Intel CPUs, are untested.</li>
 <li><strong>Installing and removing the packages</strong> (3.0): the
 removal steps that switch SRS's GPU service off and delete its list of
 allowed users were tried with copies of the hooks on made-up folders,
@@ -3995,29 +4007,31 @@ earlier agreement.</li>
 <li><strong>Command line:</strong> the start question
 (<code>Start now (and agree)? [y/N]</code>) and <code>--help</code> of
 every load command carry the same notice. <code>--yes</code> starts
-without asking and counts as agreeing; <code>burn</code> starts at once
-(as before) and prints the notice.</li>
+without asking and counts as agreeing; <code>burn</code> and (3.2)
+<code>cycle</code> start at once and print the notice.</li>
 </ul>
 <p><strong>Tools as tabs (new main window, 2.3.1).</strong> On the
 <strong>Benchmarks &amp; Stress</strong> page every tool is a tab of its
-own - Stress &amp; Burnin, CPU Benchmarks, Cache &amp; Memory, Storage,
-OS latency, CPU compute, Everyday work, Network, GPU Benchmark, GPU
-Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and Memory latency -
-with its controls and live results in the page itself, no pop-up window.
-The small sections at the top of the page (one line each) jump to a
-tool's tab. The controls are compact and scroll sideways in a narrow
-window, so the results get most of the height. Only one test runs at a
-time. Leaving a tab, the page or the window while a test runs asks:
-<strong>Stop it</strong> or <strong>Keep running</strong> (and stay).
-Classic View keeps every tool in its own window.</p>
+own - Stress &amp; Burnin, SRS Burner (GPU Tuning), (3.2) Core Cycler,
+CPU Benchmarks, Cache &amp; Memory, Storage, OS latency, CPU compute,
+Everyday work, Network, GPU Benchmark, GPU Compare, SRS Pi, Crypto,
+Prime Sieve, IPI delay and Memory latency - with its controls and live
+results in the page itself, no pop-up window. The small sections at the
+top of the page (one line each) jump to a tool's tab. The controls are
+compact and scroll sideways in a narrow window, so the results get most
+of the height. Only one test runs at a time. Leaving a tab, the page or
+the window while a test runs asks: <strong>Stop it</strong> or
+<strong>Keep running</strong> (and stay). Classic View keeps every tool
+in its own window.</p>
 <p><strong>One load at a time (2.5).</strong> Two loads at once skew
-each other's results, so while any benchmark or Stress &amp; Burnin
-runs, the <strong>Run</strong> / <strong>Start</strong> (and <strong>Run
-All</strong>) button of every other page is greyed; its tooltip names
-the running test ("Crypto Benchmark is running - wait for it or press
-Stop on its page"). Browsing the other pages, The Big Top, reports and
-the tools that put no load on the PC stay usable. Across programs SRS
-keeps a small lock file with the process number and the test:
+each other's results, so while any benchmark, Stress &amp; Burnin or
+(3.2) the Core Cycler runs, the <strong>Run</strong> /
+<strong>Start</strong> (and <strong>Run All</strong>) button of every
+other page is greyed; its tooltip names the running test ("Crypto
+Benchmark is running - wait for it or press Stop on its page"). Browsing
+the other pages, The Big Top, reports and the tools that put no load on
+the PC stay usable. Across programs SRS keeps a small lock file with the
+process number and the test:
 <code>$XDG_RUNTIME_DIR/srs/bench.lock</code>, or
 <code>~/.cache/srs/bench.lock</code> when there is no runtime folder -
 never in <code>/tmp</code>, only in a folder that belongs to you and
@@ -10465,6 +10479,385 @@ LACT runs (or CoolerControl) neither <em>Fans back to automatic</em> nor
 and the second leaves the fan alone then and is refused on a marked
 card. Quit that program first, or reset the fan in it (SRS rather
 refuses than sends a curve it cannot check).</p>
+<h3 id="user-guide--924-core-cycler">9.24 Core Cycler</h3>
+<p><strong>In plain words:</strong> a test for <strong>one CPU core at a
+time</strong> (new in 3.2). Each core in turn runs a set of loads that
+check their own answers, while every other core stays idle; then the
+next core has its turn. At the end a table says which cores passed and
+which failed. Use it after you change AMD's <strong>Curve
+Optimizer</strong> (CO) for each core in the BIOS, or any other per-core
+voltage or clock setting, to find out which core is not stable at its
+value. The Core Cycler only tests: <strong>it changes no CPU
+setting</strong> (letting SRS find each core's CO comes in 3.3).</p>
+<p><strong>Why one core at a time.</strong> Curve Optimizer takes
+voltage away from a core at every clock. Under an all-core load (Stress
+&amp; Burnin, a long compile) every core runs at a lower clock, where it
+usually still has enough voltage. A core alone boosts to its highest
+clock, and that is where a CO that is too negative fails - in a game,
+when a light job starts, or on an idle desktop. A load on one core at a
+time puts each core there in turn, so the core that is not stable shows
+up by its number. The idea comes from CoreCycler by sp00n and similar
+tools (see <code>CREDITS.md</code>).</p>
+<p>Open: <strong>Benchmarks &amp; Stress -&gt; Core Cycler</strong> (the
+tab right after SRS Burner (GPU Tuning)), or
+<code>srs-gui --gui-open=core-cycler</code>. <strong>Guide</strong> on
+the tab (and F1) opens this section. Command line:
+<code>sysreport-search cycle</code> (<a
+href="#user-guide--on-the-command-line">below</a>, <a href="#cli-reference">CLI
+reference</a>). In the classic view the Core Cycler is only an item
+(Menu -&gt; Tools -&gt; Core Cycler [core-cycler]): it shows the last
+run's report text; to run it, use the main window or the command
+line.</p>
+<p><strong>Before the first run SRS asks once</strong> whether you agree
+to use its stress tests and benchmarks at your own risk (<a
+href="#user-guide--90-use-at-your-own-risk">9.0</a>). Then <strong>Start</strong>
+asks every time ("Start the Core Cycler?"): how many cores, about how
+long, and that a core that is not stable at its setting can freeze or
+restart the PC - <strong>save your work and close other programs
+first.</strong> If the PC does restart, open the Core Cycler again: it
+says which core it was and can resume.</p>
+<p>The controls, top to bottom:</p>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>Meaning</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>CPU line</strong></td>
+<td>The CPU's name with its cores and threads, and <strong>CO: unknown -
+shown from 3.3</strong> (reading each core's CO needs the CPU's SMU,
+which needs root; SRS 3.3 adds that).</td>
+<td></td>
+</tr>
+<tr>
+<td><strong>Time</strong></td>
+<td><strong>Quick</strong> (about 2 minutes per core),
+<strong>Standard</strong> (about 6 minutes per core), <strong>Overnight
+(until Stop)</strong> (Standard's time per core, then every core again,
+round after round, until you press Stop) or <strong>Custom</strong> (1
+to 120 minutes per core). The time of each core is split evenly over the
+loads you tick. Quick and Standard show the total for this CPU in
+brackets.</td>
+<td>Quick</td>
+</tr>
+<tr>
+<td><strong>Loads</strong></td>
+<td>Which checked loads each core runs (below). AVX2 and AVX-512 are
+hidden when the CPU does not have them.</td>
+<td>every load the CPU can run</td>
+</tr>
+<tr>
+<td><strong>Threads</strong></td>
+<td><strong>One thread</strong> (the first thread of each core; its
+second thread stays idle - the usual way), <strong>Both threads</strong>
+(both at once) or <strong>Cycle A -&gt; B -&gt; both</strong> (the first
+thread, then the second, then both, each a step of its own with the full
+time per core - three times as long; the core fails if any step fails).
+A core without a second thread runs one step.</td>
+<td>One thread</td>
+</tr>
+<tr>
+<td><strong>Estimate line</strong></td>
+<td>For example "About 16 min in all for 8 cores (2 min per core), then
+up to 5 min waiting for errors the kernel reports late."</td>
+<td></td>
+</tr>
+<tr>
+<td><strong>Start / Stop</strong></td>
+<td>Start (asks first) / stop the run; the results so far are kept.</td>
+<td></td>
+</tr>
+<tr>
+<td><strong>Skip the wait</strong></td>
+<td>Ends the wait for late error reports at the end of a run (<a
+href="#user-guide--late-error-reports">below</a>).</td>
+<td></td>
+</tr>
+<tr>
+<td><strong>Copy report</strong> / <strong>Guide</strong></td>
+<td>Copy the table, the status and the verdict as text / open this
+section.</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p><strong>The loads.</strong> Each one is SRS's own code and checks
+every result; a single wrong answer fails the core.</p>
+<table>
+<thead>
+<tr>
+<th>Load</th>
+<th>What it does</th>
+<th>How it is checked</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Integer</strong></td>
+<td>Whole-number arithmetic over a 64 KB buffer.</td>
+<td>Every sweep against an answer known when SRS was built.</td>
+</tr>
+<tr>
+<td><strong>Floating point</strong></td>
+<td>Decimal-number (floating-point) arithmetic (SSE2).</td>
+<td>Every pass must give the same answer as the first.</td>
+</tr>
+<tr>
+<td><strong>AVX2</strong></td>
+<td>256-bit vector multiply-add (AVX2 and FMA).</td>
+<td>The same.</td>
+</tr>
+<tr>
+<td><strong>AVX-512</strong></td>
+<td>512-bit vector multiply-add.</td>
+<td>The same.</td>
+</tr>
+<tr>
+<td><strong>SHA-256</strong></td>
+<td>Hashing a 64 KB block.</td>
+<td>Every digest against an answer known when SRS was built.</td>
+</tr>
+<tr>
+<td><strong>Idle-to-load steps</strong></td>
+<td>Short bursts of integer work (about a quarter of a second) with idle
+gaps (half a second) in between: the clock jumps up and down all the
+time, where some cores fail that pass a steady load.</td>
+<td>As Integer.</td>
+</tr>
+</tbody>
+</table>
+<p>The answers "known when SRS was built" matter: a core that computes
+the same wrong answer every time still fails Integer, SHA-256 and the
+idle-to-load steps, because they never compare a core only with
+itself.</p>
+<p><strong>What fails a core.</strong> A <strong>wrong result</strong>;
+a load that <strong>stops responding</strong> (no finished pass for 10
+seconds); a <strong>machine-check error</strong> the kernel logs for one
+of its CPUs (<a href="#user-guide--machine-check-errors">below</a>); or a
+<strong>crash</strong> of the PC during its turn. A core that fails is
+marked at once and the run moves on to the next core - one weak core
+does not end the run. Overnight tests the cores that passed again in
+every round; a failed core stays failed, and the run ends by itself when
+every core has failed.</p>
+<h4 id="user-guide--reading-the-table">Reading the table</h4>
+<table>
+<thead>
+<tr>
+<th>Column</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Core</strong></td>
+<td>The core's number: SRS counts the physical cores from 0 in package,
+die and core order.</td>
+</tr>
+<tr>
+<td><strong>CPUs</strong></td>
+<td>The Linux CPU numbers of that core's threads.</td>
+</tr>
+<tr>
+<td><strong>CO</strong></td>
+<td>"unknown - shown from 3.3".</td>
+</tr>
+<tr>
+<td><strong>Result</strong></td>
+<td><strong>Pass</strong> (green), <strong>FAIL</strong> (red),
+<strong>testing...</strong>, <strong>waiting</strong>, <strong>not
+tested</strong> (the run ended before its turn, or it was being tested
+when you pressed Stop), <strong>Skipped</strong> (for example "CPU 5 is
+not available": that CPU was taken offline) or
+<strong>interrupted</strong> (after a crash or after SRS ended without
+Stop, until you resume).</td>
+</tr>
+<tr>
+<td><strong>Failed load / after</strong></td>
+<td>The load, how far into it, and why: for example "AVX-512 / 3 m 12 s
+- wrong result". While a core is tested: the load and the seconds
+left.</td>
+</tr>
+<tr>
+<td><strong>Errors (MCE)</strong></td>
+<td>Machine-check errors the kernel logged for that core's CPUs during
+the run; "(late)" when one came after its turn; <strong>not
+checked</strong> when SRS could not read the kernel log - never a 0 it
+did not see.</td>
+</tr>
+<tr>
+<td><strong>Top clock</strong> / <strong>Max temp</strong></td>
+<td>The highest clock of its loaded CPUs, and the highest CPU
+temperature (k10temp Tctl / Tccd), during its turns.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Why both "Core" and "CPUs".</strong> They are different
+numbers. Linux usually gives the first thread of every core the numbers
+0 to N-1 and the second threads N and up, so on an 8-core CPU with SMT,
+<strong>core 3 is CPUs 3 and 11</strong>. The kernel's error messages
+and most Linux tools name the CPU; the BIOS's per-core CO list goes by
+core. The table shows both, so you can match an error line to the right
+core and the right BIOS value. On a CPU with two CCDs or with disabled
+cores, compare the numbering with your BIOS's list before you change a
+value (SRS could not check those layouts).</p>
+<p>Under the table: the errors not tied to a core, the errors on cores
+not in this run (when there are any), and the <strong>Verdict</strong>,
+for example "core 2 failed under AVX-512 (wrong result) - raise its CO
+(less negative), e.g. by 3, and test again." or "every tested core
+passed at its present CO.". A pass means that no error was found in this
+time; a longer preset finds more. Test a changed core again on its own
+with the command line's <code>--cores</code> (for example
+<code>--cores 2</code>).</p>
+<h4 id="user-guide--machine-check-errors">Machine-check errors</h4>
+<p>A <strong>machine-check error</strong> (MCE) is the CPU reporting a
+hardware fault it found itself - most are <strong>corrected</strong>, so
+nothing crashes, but on a tuned core they are often the first sign that
+its voltage is too low. SRS reads them from the kernel log
+(<code>/dev/kmsg</code>, read only, from the start of the run) and ties
+each one to the core whose CPU the kernel names, but only when the error
+comes from a part of that core (its load-store, instruction-fetch,
+decode, execution or floating-point unit or its L2 cache). Errors from
+parts the cores <strong>share</strong> - the L3 cache, the memory
+controller, the data fabric ("Coherent Station") and the rest - are
+listed separately as <strong>Errors not tied to a core</strong>: the CPU
+the kernel names there is only the one that happened to look, so they
+fail no core. They point at the memory or fabric settings (EXPO / XMP,
+FCLK, SoC voltage) rather than at a core's CO. An error the kernel
+prints without naming the part (Intel CPUs, or AMD without the kernel's
+<code>edac_mce_amd</code> decoder) is listed there too, as SRS cannot
+tell which part it came from. An error for a core that has not had its
+turn yet fails it too ("machine-check error before its turn").</p>
+<p>If the kernel log cannot be read - many systems close it to normal
+users (<code>kernel.dmesg_restrict = 1</code>) - the Errors column says
+<strong>not checked</strong>, the line under the table says why, and the
+verdict adds that a pass is less certain. SRS does not change that
+setting; if you want the check, you can open the log yourself, for
+example with <code>sudo sysctl kernel.dmesg_restrict=0</code> (until the
+next restart).</p>
+<h4 id="user-guide--late-error-reports">Late error reports</h4>
+<p>The kernel looks for corrected errors only every few minutes (its
+<code>check_interval</code>, often 300 seconds), so an error can be
+reported <strong>after</strong> the core that caused it has finished its
+turn. Such an error still names that core's CPU: the core then turns
+from Pass to <strong>FAIL</strong> with "error reported after its turn"
+and "(late)" in the Errors column. For the same reason SRS <strong>waits
+at the end</strong> of a run, after the last core: "Every core has had
+its turn. Waiting N s more for errors the kernel reports late (Skip ends
+the wait)." The wait is as long as the kernel's interval, at most 5
+minutes. <strong>Skip the wait</strong> (or
+<code>--skip-late-wait</code>) ends it; the verdict then says the wait
+was cut short and a core may still fail later. An Overnight run you end
+with Stop has no such wait (nor has any stopped run). Without a readable
+kernel log there is nothing to wait for.</p>
+<h4 id="user-guide--when-a-run-is-cut-short-resume">When a run is cut short:
+Resume</h4>
+<p>Before every step SRS writes a small <strong>run record</strong>
+(<code>~/.local/state/srs/core-cycler-run.json</code>): which core,
+which load, and the results so far. When a run ends without Stop, the
+next time you open the tab (or run <code>sysreport-search cycle</code>)
+a banner says what happened, in one of these ways:</p>
+<ul>
+<li><strong>The PC restarted</strong> (a crash): "The last Core Cycler
+run ended while core 2 was running AVX-512 - probably a crash: that core
+is not stable at its CO." <strong>Resume</strong> marks that core
+<strong>FAIL</strong> ("crash") and goes on with the next.</li>
+<li><strong>SRS stopped without Stop</strong> (closed by force or
+crashed itself; the PC did not restart): "SRS stopped without Stop while
+core 2 was running AVX-512 (the PC did not restart). If you did not
+close SRS, that core may be unstable." <strong>Resume</strong> tests
+that core again. If SRS goes down a second time on the same core, that
+core is marked failed ("SRS itself stopped twice while this core was
+tested") and the run goes on with the next.</li>
+<li><strong>SRS cannot tell whether the PC restarted</strong> (for
+example the clock was changed): "... SRS cannot tell whether the PC
+restarted. Resume tests that core again." It is handled like the case
+above.</li>
+</ul>
+<p><strong>Resume</strong> keeps the results of the cores that finished.
+<strong>Start over</strong> forgets that run and starts a new one with
+the settings shown (it asks first). <strong>Dismiss</strong> hides the
+banner until the tab opens again. A run that is still <strong>going in
+another SRS window</strong> (or in <code>sysreport-search cycle</code>)
+is recognised too: the banner says so ("Stop it there first: one Core
+Cycler run at a time per PC"), without Resume. Command line:
+<code>sysreport-search cycle --resume</code>.</p>
+<h4 id="user-guide--one-test-at-a-time">One test at a time</h4>
+<ul>
+<li><strong>One Core Cycler run per PC</strong>, held by a lock in the
+same folder as the run record; a second window or a second
+<code>sysreport-search cycle</code> does not start.</li>
+<li><strong>Not beside other SRS loads, either way.</strong> The Core
+Cycler needs the rest of the PC idle. While Stress &amp; Burnin, a
+benchmark, the GPU Compute comparison or an SRS Burner search runs, the
+Core Cycler's Start is greyed and its tooltip names the test. While a
+Core Cycler run goes, every other page's Start / Run is greyed, and SRS
+Burner's searches (also Quick tune's Test... and Find best...) do not
+start: "the Core Cycler is running; wait for it or press Stop on its
+tab". On the command line <code>cycle</code> refuses (exit 2) while
+another Core Cycler run or an SRS Burner search is going; when another
+SRS benchmark runs it asks first, as the other load commands do
+(<code>--yes</code> warns and starts).</li>
+<li><strong>Stop</strong> keeps the results so far; the core being
+tested then shows "not tested" ("stopped before the end of its turn"),
+and the record says stopped (no banner next time). Leaving the tab while
+a run goes asks <strong>Stop it</strong> or <strong>Keep
+running</strong>, as on Stress &amp; Burnin; closing the tab, the window
+or SRS counts as Stop.</li>
+<li><strong>Copy report</strong> and <strong>Menu -&gt; Copy This
+Tab</strong> copy the report with private text masked, like every other
+tab (<strong>Options -&gt; Redact</strong>). Every run that ends is also
+saved to <code>~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt</code>; the
+status line says where. SRS never deletes these files.</li>
+</ul>
+<h4 id="user-guide--what-it-does-not-do">What it does not do</h4>
+<ul>
+<li>It <strong>changes no CPU setting</strong>: not the CO, not a
+voltage, clock or power limit. In 3.2 it only tests the values your BIOS
+has. Reading each core's CO and searching for the best value per core
+come in <strong>3.3</strong>.</li>
+<li>It has <strong>no temperature stop</strong>: one loaded core heats
+the CPU far less than an all-core load, and the CPU's own protection
+stays on. The Max temp column shows what it reached.</li>
+<li>It does not change how often the kernel checks for errors or who may
+read the kernel log.</li>
+<li>It does not test the memory or the data fabric; their errors are
+only listed (not tied to a core).</li>
+<li>A pass is not a promise: it means no error was found while each core
+had its turn. Longer runs (Standard, Overnight, Custom) find more.</li>
+</ul>
+<h4 id="user-guide--on-the-command-line">On the command line</h4>
+<pre><code>sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps]
+                       [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]</code></pre>
+<p>It starts at once (like <code>burn</code>), prints a line for every
+step ("Core 3 (CPUs 3,11) AVX2 first thread 20 s left"), then the same
+table and verdict as the tab, and the file it saved.
+<strong>Ctrl+C</strong> stops it and keeps the results so far. Exit
+codes: <strong>1</strong> when a core failed (also when the run was then
+stopped: a failed core is never hidden), else <strong>130</strong> when
+it was stopped (Ctrl+C, or the run ended early), <strong>0</strong> when
+every core passed, <strong>2</strong> when it did not start or an option
+was wrong. All options: <a
+href="#cli-reference--cycle---core-cycler-one-core-at-a-time">CLI
+reference</a>.</p>
+<p><strong>Tested on made-up cores only, with short loads.</strong> The
+Core Cycler was built and tested with made-up CPU layouts (2 cores x 2
+threads), made-up kernel logs with machine-check reports in the kernel's
+own wording (also errors from shared parts and reports that arrive
+late), and 1 second per load in the tests - its loads, the run record,
+Resume after a made-up restart or a killed SRS, Stop, the window under a
+virtual display, and the command line. <strong>No full Quick, Standard
+or Overnight run on a real PC was made for these tests, and a real
+machine-check error has not been seen by it yet.</strong> Still to be
+checked on real PCs: the order of the core numbers against the BIOS's CO
+list on CPUs with two CCDs or disabled cores, Intel CPUs (the loads run
+there, but every Intel machine-check error is listed as not tied to a
+core, since the kernel names no part for it), and how the late-error
+wait fits real kernels. If you see something odd, please open an issue
+with the report text.</p>
 <h2 id="user-guide--10-options">10. Options</h2>
 <p><strong>Menu -&gt; Options</strong> (in the main window's menu, the
 classic Menu and the tray's SRS Menu). All are saved in
@@ -11186,7 +11579,7 @@ Default file name: <code>srs-report.txt</code> while <strong>Options
 since 3.0), <code>srs-&lt;hostname&gt;.txt</code> when you untick
 it.</li>
 <li><strong>Menu -&gt; Save All Items...</strong> saves every one of the
-561 items. Default name: <code>srs-report-all.txt</code>
+562 items. Default name: <code>srs-report-all.txt</code>
 (<code>srs-&lt;hostname&gt;-all.txt</code> with Redact off). Since 3.1
 every item includes <strong>Problems and errors</strong>
 (<code>[problems]</code>): this start-up's warnings and errors from the
@@ -11467,6 +11860,20 @@ uses each only while it is newer than the system's.</td>
 <td><code>~/.cache/srs/burnin-YYYYMMDD-HHMMSS.txt</code></td>
 <td>The summary of each finished Burnin / Stress run (one file per
 run).</td>
+</tr>
+<tr>
+<td><code>~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt</code></td>
+<td>The summary of each Core Cycler run that ended (3.2, <a
+href="#user-guide--924-core-cycler">9.24</a>): the same text as <strong>Copy
+report</strong>.</td>
+</tr>
+<tr>
+<td><code>~/.local/state/srs/core-cycler-run.json</code>,
+<code>core-cycler.lock</code></td>
+<td>The Core Cycler's run record, written before every step, which tells
+a crash from a finished or stopped run and lets <strong>Resume</strong>
+go on; and the lock that allows one run per PC (3.2, <a
+href="#user-guide--924-core-cycler">9.24</a>).</td>
 </tr>
 <tr>
 <td><code>~/.cache/srs/bench-&lt;mode&gt;.txt</code></td>
@@ -11916,7 +12323,7 @@ href="#sections-readme">SECTIONS/README.md</a>.</p>
 differences from SIV</h2>
 <ul>
 <li><strong>Two views, same data.</strong> The main window and the
-classic view show the same 561 items with the same text. The classic
+classic view show the same 562 items with the same text. The classic
 panels' extra buttons (for example Features, ARP, PnP Dev) are items in
 their own right: in the main window find them under <strong>All N
 items</strong> on the page, or with the search box. <strong>Open in
@@ -12416,7 +12823,7 @@ affiliated with SIV or its author.) SIV is the work of Ray Hinchliffe,
 RH Software (rh-software.com).</p>
 <h2 id="sections-readme--how-to-use-this-reference">How to use this reference</h2>
 <p>This reference explains <strong>every item SRS can show</strong> -
-all 561 of them - one by one. For each item it says, in this order:</p>
+all 562 of them - one by one. For each item it says, in this order:</p>
 <ol type="1">
 <li><strong>In plain words</strong> - what it is, in one to three short
 sentences.</li>
@@ -12514,7 +12921,7 @@ href="#user-guide--111-live-tray-meters-and-the-task-manager-settings">11.1</a>.
 </tr>
 <tr>
 <td>Linux (SIV's Windows items)</td>
-<td>78</td>
+<td>79</td>
 <td><a href="#sections-linux-os">linux-os.md</a></td>
 <td>Operating system</td>
 </tr>
@@ -12538,7 +12945,7 @@ href="#user-guide--111-live-tray-meters-and-the-task-manager-settings">11.1</a>.
 </tr>
 <tr>
 <td>Tools</td>
-<td>42</td>
+<td>43</td>
 <td><a href="#sections-tools">tools.md</a></td>
 <td>Benchmarks &amp; Stress; Tools</td>
 </tr>
@@ -15257,6 +15664,11 @@ Compute: Vulkan vs HIP vs CUDA vs OpenCL</a></td>
 <td><a href="#sections-tools--stress--burnin-cpu-and-gpu">Stress &amp; Burnin
 (CPU and GPU)</a></td>
 <td><code>burnin</code></td>
+<td>Linux data</td>
+</tr>
+<tr>
+<td><a href="#sections-tools--core-cycler">Core Cycler</a></td>
+<td><code>core-cycler</code></td>
 <td>Linux data</td>
 </tr>
 <tr>
@@ -36814,17 +37226,17 @@ href="#glossary">Glossary</a></p>
 <p><strong>Where to find these items (SRS 2.2).</strong> In the main
 window they are on two pages. <strong>Benchmarks &amp; Stress</strong>
 (Alt+=) has (2.3.1) one tab per tool - Stress &amp; Burnin (CPU and
-GPU), (2.6, 3.0) the SRS Burner (GPU Tuning) tab, CPU Benchmarks, Cache
-&amp; Memory, Storage, OS latency, CPU compute, Everyday work, Network,
-GPU Benchmark, GPU Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and
-Memory latency - with its controls and live results, compact sections at
-the top that jump to them, and the benchmark history tab.
-<strong>Tools</strong> (Alt+Backspace) has buttons for Device ID Lookup,
-Find in a system report, Save Report, Run as root, the Classic view,
-(2.4) Update hardware lists and ACPI method evaluation (User Guide 9.21
-and 9.22), and (2.5) <strong>The Big Top</strong>, the live window for
-the whole PC and each graphics card (also Ctrl+G; it is a window, not a
-report item: see <a
+GPU), (2.6, 3.0) the SRS Burner (GPU Tuning) tab, (3.2) the Core Cycler
+tab, CPU Benchmarks, Cache &amp; Memory, Storage, OS latency, CPU
+compute, Everyday work, Network, GPU Benchmark, GPU Compare, SRS Pi,
+Crypto, Prime Sieve, IPI delay and Memory latency - with its controls
+and live results, compact sections at the top that jump to them, and the
+benchmark history tab. <strong>Tools</strong> (Alt+Backspace) has
+buttons for Device ID Lookup, Find in a system report, Save Report, Run
+as root, the Classic view, (2.4) Update hardware lists and ACPI method
+evaluation (User Guide 9.21 and 9.22), and (2.5) <strong>The Big
+Top</strong>, the live window for the whole PC and each graphics card
+(also Ctrl+G; it is a window, not a report item: see <a
 href="#user-guide--613-the-big-top-live-pc-and-gpu-activity">User
 Guide 6.13</a> and <a
 href="#user-guide--614-the-performance-tab-a-task-manager">6.14</a>);
@@ -36932,6 +37344,7 @@ Vulkan vs HIP vs CUDA vs OpenCL</a> <code>gpu-compare</code></li>
 <li><a href="#sections-tools--all-devices">ALL Devices</a> <code>all-dev</code></li>
 <li><a href="#sections-tools--stress--burnin-cpu-and-gpu">Stress &amp; Burnin (CPU and
 GPU)</a> <code>burnin</code></li>
+<li><a href="#sections-tools--core-cycler">Core Cycler</a> <code>core-cycler</code></li>
 <li><a href="#sections-tools--cpu-stress">CPU Stress</a> <code>cpu-stress</code></li>
 </ul>
 <hr />
@@ -40631,6 +41044,163 @@ is the value the CPU uses for fan control and throttling. A Super I/O
 board temperatures. A burn-in finds weak cooling and unstable settings
 now, at your desk, instead of in the middle of a game or a long job.</p>
 <hr />
+<h2 id="sections-tools--core-cycler">Core Cycler</h2>
+<p><code>core-cycler</code> - Linux data</p>
+<p><strong>In plain words.</strong> A test for one CPU core at a time
+(new in 3.2). Each core in turn runs checked loads while the rest of the
+CPU stays idle, and the table says which core passed and which failed.
+Use it after changing AMD's <strong>Curve Optimizer</strong> (CO) per
+core, or any other per-core voltage setting: a core that is not stable
+at its setting usually fails when it runs alone at its highest boost
+clock, which an all-core load never reaches. The Core Cycler only tests
+- it changes no CPU setting (finding each core's CO comes in 3.3). Use
+at your own risk: the first Start asks you to agree to the load test
+terms (user guide 9.0). The saved item shows the last run's table. It
+never starts a run.</p>
+<p><strong>What you see in a report.</strong> Not run yet:
+<code>Status Not run yet</code>, where to run it
+(<code>Benchmarks &amp; Stress &gt; Core Cycler</code>) and the command
+line. After a run, the same text as the tab's <strong>Copy
+report</strong>: the preset with its seconds per load, the Threads
+choice and the loads, the status line, the table, the machine-check
+lines and the verdict. When the run was cut short (a crash, or SRS
+stopped without Stop) a note says how to resume it.</p>
+<table>
+<thead>
+<tr>
+<th>Column</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Core</td>
+<td>The core's number: the physical cores counted from 0 in package, die
+and core order.</td>
+</tr>
+<tr>
+<td>CPUs</td>
+<td>The Linux CPU numbers of that core's threads (for example
+<code>3,11</code> on an 8-core CPU with SMT).</td>
+</tr>
+<tr>
+<td>CO</td>
+<td><code>unknown - shown from 3.3</code> (reading the CO needs the
+CPU's SMU, which SRS 3.3 adds).</td>
+</tr>
+<tr>
+<td>Result</td>
+<td><code>Pass</code> (green), <code>FAIL</code> (red),
+<code>testing...</code>, <code>waiting</code>, <code>not tested</code>,
+<code>Skipped</code>; in the tab also <code>interrupted</code> for the
+core a cut-short run was on (the saved item shows it as
+<code>testing...</code>).</td>
+</tr>
+<tr>
+<td>Failed load / after</td>
+<td>The load and the time into it when the core failed, and why:
+<code>wrong result</code>, <code>load stopped responding</code>,
+<code>machine-check error</code>,
+<code>machine-check error before its turn</code>,
+<code>error reported after its turn</code>, <code>crash</code> or
+<code>SRS itself stopped twice while this core was tested</code>. While
+a core runs: the load and the seconds left.</td>
+</tr>
+<tr>
+<td>Errors (MCE)</td>
+<td>Machine-check errors the kernel logged for that core's CPUs during
+the run; <code>(late)</code> when one came after its turn;
+<code>not checked</code> when the kernel log could not be read (never 0
+then).</td>
+</tr>
+<tr>
+<td>Top clock</td>
+<td>The highest clock (<code>scaling_cur_freq</code>) of its loaded CPUs
+during its turns.</td>
+</tr>
+<tr>
+<td>Max temp</td>
+<td>The highest CPU temperature (k10temp Tctl / Tccd) during its turns;
+<code>-</code> when it cannot be read.</td>
+</tr>
+</tbody>
+</table>
+<p>Under the table:
+<code>Errors not tied to a core (shared parts such as the L3 cache or the memory controller): N</code>,
+<code>Errors on cores not in this run: N</code> when there are any, or
+<code>Machine-check errors not checked: ...</code> with the reason (for
+example
+<code>the kernel log cannot be read by this user (dmesg_restrict)</code>).
+Then the <strong>Verdict</strong>:
+<code>every tested core passed at its present CO.</code>, or
+<code>core 2 failed under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and test again.</code>,
+with a note when the errors were not checked or the wait for late errors
+was cut short.</p>
+<p><strong>What you see in the tab</strong> (Benchmarks &amp; Stress,
+after SRS Burner). The CPU's name with its cores and threads, the CO
+line, <strong>Time</strong> (Quick, about 2 minutes per core; Standard,
+about 6; Overnight (until Stop), Standard's time round after round;
+Custom, 1 to 120 minutes per core - always split evenly over the loads
+chosen; the radio buttons show the total for this CPU),
+<strong>Loads</strong> (Integer, Floating point, AVX2, AVX-512, SHA-256,
+Idle-to-load steps; AVX2 and AVX-512 are hidden when the CPU lacks
+them), <strong>Threads</strong> (One thread, Both threads, Cycle A -&gt;
+B -&gt; both), the estimate line, <strong>Start</strong> (asks first),
+<strong>Stop</strong>, <strong>Skip the wait</strong>, <strong>Copy
+report</strong> and <strong>Guide</strong>, the table, the status line
+and the verdict. A banner shows when the last run was cut short (Resume
+/ Start over / Dismiss) or is going in another SRS window.</p>
+<p><strong>Healthy / typical values.</strong> Every row
+<code>Pass</code>, <code>Errors (MCE)</code> 0 and 0 errors not tied to
+a core. The top clock of each core near the CPU's highest boost clock
+(the best cores often a little higher than the rest), and the max
+temperature well below the CPU's limit - one loaded core heats the chip
+much less than an all-core load.</p>
+<p><strong>Unusual values and what they suggest.</strong></p>
+<ul>
+<li><code>FAIL</code> with <code>wrong result</code> or
+<code>machine-check error</code>: that core is not stable at its
+setting. Make its CO less negative (for example by 3) and test it again
+(<code>--cores N</code> on the command line).</li>
+<li><code>FAIL</code> with <code>crash</code> (the PC restarted during
+that core's turn): the same, usually more so.</li>
+<li><code>error reported after its turn</code>: the kernel reported a
+corrected error late (it checks for them only every few minutes); the
+core is treated as failed, because its error came in after its
+turn.</li>
+<li>Errors not tied to a core: they come from parts the cores share (L3
+cache, memory controller, data fabric). They fail no core; look at the
+memory and fabric settings (EXPO / XMP, FCLK, SoC voltage) instead.</li>
+<li>A top clock far below the others: that core does not boost (a power,
+heat or BIOS limit), so its test says less.</li>
+<li><code>not checked</code> in Errors: the kernel log is closed to
+normal users (<code>kernel.dmesg_restrict = 1</code>); a pass is then
+less certain.</li>
+</ul>
+<p><strong>Where Linux gets it.</strong> The cores:
+<code>/sys/devices/system/cpu/cpuN/topology</code>
+(<code>physical_package_id</code>, <code>die_id</code>,
+<code>core_id</code>, <code>thread_siblings_list</code>). The loads:
+SRS's own code, one thread pinned to each tested CPU. Clocks:
+<code>cpufreq/scaling_cur_freq</code>. Temperature: the k10temp hwmon.
+Machine-check errors: the kernel log (<code>/dev/kmsg</code>, read
+only), the AMD decoder's lines ("Corrected error", the CPU, the bank and
+its unit); the wait for late errors follows
+<code>/sys/devices/system/machinecheck/machinecheck0/check_interval</code>
+(at most 5 minutes). The run record:
+<code>~/.local/state/srs/core-cycler-run.json</code>; the summary of
+each run: <code>~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt</code>.</p>
+<p><strong>Background.</strong> Curve Optimizer lowers each core's
+voltage at every clock. A core with too little voltage often holds up
+under an all-core load (the clocks are lower then) but fails when it
+boosts alone, at its highest clock - in a game, or when a light job
+starts. That is why the Core Cycler loads one core at a time. The
+<strong>Core</strong> number and the <strong>CPUs</strong> are shown
+together because they differ: Linux usually numbers the first thread of
+every core first and the second threads after them, so core 3 of an
+8-core CPU with SMT is CPUs 3 and 11. The kernel's error messages name
+the CPU; the BIOS's per-core CO list goes by core.</p>
+<hr />
 <h2 id="sections-tools--cpu-stress">CPU Stress</h2>
 <p><code>cpu-stress</code> - Linux data</p>
 <p><strong>In plain words.</strong> Since 2.3.1 this is the
@@ -41332,7 +41902,7 @@ how much CPU time it used so far.</p>
 tables, close panels).</li>
 </ul>
 <p><strong>Healthy / typical values.</strong> On the author's PC, during
-a full <code>[all]</code> save: Elapsed 3.140 s, CPU time 0.160 s, 561
+a full <code>[all]</code> save: Elapsed 3.140 s, CPU time 0.160 s, 562
 items. Elapsed is much larger than CPU time because most of the time is
 spent waiting on files and helper tools, not computing.</p>
 <p><strong>Unusual values and what they suggest.</strong> In a full
@@ -42289,7 +42859,7 @@ srs_item (one item), srs_out (output sink), srs_db (a loaded
 (how many registered) and Page size.</p>
 <p><strong>Healthy / typical values.</strong> On a 64-bit PC: pointer,
 long and size_t are 8 bytes; page size 4096. The author's build:
-srs_item 64 bytes, 561 items.</p>
+srs_item 64 bytes, 562 items.</p>
 <p><strong>Unusual values and what they suggest.</strong> Page size
 16384 or 65536: normal on some ARM systems.</p>
 <p><strong>Where Linux gets it.</strong> Compile-time sizes and
@@ -42849,15 +43419,15 @@ do the same thing.</p>
 <blockquote>
 <p><strong>Note:</strong> <code>sysreport-search --help</code> lists
 every command, including <code>-save</code>, <code>--list</code>,
-<code>burn</code>, <code>bench</code>, <code>ipi</code>,
-<code>latency</code>, <code>pi</code>, <code>crypto</code>,
-<code>prime</code>, <code>cachemem</code>, <code>storage</code>,
-<code>os-latency</code>, <code>compute</code>, <code>work</code>,
-<code>net</code>, <code>gpu</code>, <code>gpu-burn</code>,
-<code>gpu-compare</code>, <code>gpu-tune</code> (also
-<code>burner</code>), <code>cuda-toolkit</code>, <code>gpu-top</code>
-(also <code>big-top</code>), <code>ir</code>, <code>update-lists</code>
-and <code>explain</code>.</p>
+<code>burn</code>, <code>cycle</code>, <code>bench</code>,
+<code>ipi</code>, <code>latency</code>, <code>pi</code>,
+<code>crypto</code>, <code>prime</code>, <code>cachemem</code>,
+<code>storage</code>, <code>os-latency</code>, <code>compute</code>,
+<code>work</code>, <code>net</code>, <code>gpu</code>,
+<code>gpu-burn</code>, <code>gpu-compare</code>, <code>gpu-tune</code>
+(also <code>burner</code>), <code>cuda-toolkit</code>,
+<code>gpu-top</code> (also <code>big-top</code>), <code>ir</code>,
+<code>update-lists</code> and <code>explain</code>.</p>
 </blockquote>
 <blockquote>
 <p><strong>zsh users:</strong> quote anything with square brackets:
@@ -42888,6 +43458,7 @@ sysreport-search id VVVV[:DDDD[:SSSS:ssss]][:RR] [--bus pci|usb] [--mode tree|sc
 sysreport-search find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|always|never]
 sysreport-search devices [--bus pci|usb|all]
 sysreport-search burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load NAME] [--limit C] [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
+sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
 sysreport-search bench ac|as|dd|dw|ec|ep|lc|lp|pc|pp [--seconds S] [--yes]
 sysreport-search ipi [--cpus N] [--rounds R] [--yes]
 sysreport-search latency [--max MB] [--yes]
@@ -42947,7 +43518,7 @@ read-only)</h2>
 <p>Prints the usage text: every command, <code>-save</code>,
 <code>--list</code>, <code>guide</code>, the load commands and the
 <code>srs-gui</code> start options. Exit code 0.</p>
-<pre><code>usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
+<pre><code>usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -42973,6 +43544,10 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load whetstone|matmul|sha256|sqrt] [--limit C]
        [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
         CPU burn-in with a temperature limit (default 10 s, limit 90 C); optional memory, sync and disk-write loads
+  cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle]
+        [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
+        Core Cycler: tests one physical core at a time under checked loads (the rest of the CPU idles) and says which
+        core is not stable at its Curve Optimizer setting; Ctrl+C stops it; --resume continues a run a crash cut short
   bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]
         Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);
         asks first, --yes starts at once
@@ -43075,10 +43650,9 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Find a safe overclock: the core clock offset up in 25 MHz steps, ONLY the clock (never the power limit,
         never the voltage); ends at the first failure or when a step is slower than the one before; PAUSES at
         the suggested cap (+500 MHz) until its last value is typed then (search continue). CAN CRASH THE PC
-  burner search efficiency [--start W [--confirm start=W]] [--step W] [--to W] [--keep PCT] [...]
+  burner search efficiency [--start W] [--step W] [--to W] [--keep PCT] [...]
         Find best efficiency: a table of LOWER power limits (never above the limit now or the factory limit),
-        the best work per watt that keeps 90 % of the speed; SRS never suggests more power. 3.1.0: on a card
-        whose limit now is above factory, a start above factory (at most the limit now) with --confirm start=W
+        the best work per watt that keeps 90 % of the speed; SRS never suggests more power
   burner search vram [--start MHZ] [--step MHZ] [--to MHZ] [...]
         Find best VRAM speed: the highest memory clock up in 25 MHz steps (1 % of the start above 2500 MHz),
         ONLY the memory clock; GPU Burnin&#39;s checked VRAM pattern load and a bandwidth probe at every step;
@@ -43124,6 +43698,11 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
      --probe|--reset|--export FILE|--import FILE [--replace]] [--dry-run] [--yes]
         IR Blaster: ELK Smart / OCRUSTAR USB infrared dongles - learn and send remote-control codes, kept in IR
         Remote&#39;s remotes.json (shared with that app); --send and --learn ask first, --yes starts at once
+  explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]
+  explain --line TEXT [--line TEXT ...] [--json]      (--line - reads lines from standard input)
+        Problems and errors (3.1): the PC&#39;s warnings and errors from the kernel log and the journal, repeats
+        grouped, each explained in plain words or marked unknown; --line explains one line from any PC;
+        --entries lists the explanations. Read only; identifiers removed unless --no-redact
   update-lists [--list] [--yes]
         download fresh pci.ids, usb.ids and pnp.ids from their official sources into
         ~/.local/share/srs/lists (no root); SRS then uses the newer of these and the system&#39;s copies.
@@ -43150,7 +43729,7 @@ SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Pub
 Home page: https://github.com/eugenesflanagin-spec/srs-sysinfo</code></pre>
 <p>The part in brackets describes how your copy was built.</p>
 <h3 id="cli-reference----list"><code>--list</code></h3>
-<p>Lists every item SRS knows (561 lines), one per line:</p>
+<p>Lists every item SRS knows (562 lines), one per line:</p>
 <pre><code>about                tuning    linux         siv      About SRS
 acpi-buses           hardware  linux         machine  ACPI PCI root buses
 acpi-ipf             hardware  absent        machine  ACPI IPF (Intel Platform Framework) methods</code></pre>
@@ -46469,29 +47048,31 @@ must be one number. Text such as <code>nan</code>, <code>inf</code> or
 3.0 <code>--limit nan</code> was taken and switched the temperature stop
 off, and <code>--seconds nan</code> never ended.</p>
 <p><code>burn</code> starts at once: it is the burn-in itself, and you
-choose its threads, time and temperature limit on the command line.
-<strong>Every benchmark asks first</strong> - <code>bench</code>,
-<code>ipi</code>, <code>latency</code>, <code>pi</code>,
-<code>crypto</code>, <code>prime</code> and the ones below - on the
-terminal (stderr): what it runs, about how long, how many CPU threads it
-keeps busy and (SRS Pi) how much memory it needs, then
-<code>Start now? [y/N]</code>. Only <code>y</code> starts it.
-<code>--yes</code> (or <code>-y</code>) starts it without the question,
-for scripts. Without a terminal and without <code>--yes</code> it does
-not start and exits with 2. <code>--help</code> (<code>-h</code>) prints
-the command's usage and exits 0; an unknown option or a missing value
-exits 2 - neither starts anything. The windows ask the same question.
-Close other heavy programs first. Press <strong>Ctrl+C</strong> to stop.
-Never run them on a PC you are not allowed to load.</p>
+choose its threads, time and temperature limit on the command line. So
+does <code>cycle</code> (3.2, the Core Cycler): you choose its time,
+loads and cores on the command line. <strong>Every benchmark asks
+first</strong> - <code>bench</code>, <code>ipi</code>,
+<code>latency</code>, <code>pi</code>, <code>crypto</code>,
+<code>prime</code> and the ones below - on the terminal (stderr): what
+it runs, about how long, how many CPU threads it keeps busy and (SRS Pi)
+how much memory it needs, then <code>Start now? [y/N]</code>. Only
+<code>y</code> starts it. <code>--yes</code> (or <code>-y</code>) starts
+it without the question, for scripts. Without a terminal and without
+<code>--yes</code> it does not start and exits with 2.
+<code>--help</code> (<code>-h</code>) prints the command's usage and
+exits 0; an unknown option or a missing value exits 2 - neither starts
+anything. The windows ask the same question. Close other heavy programs
+first. Press <strong>Ctrl+C</strong> to stop. Never run them on a PC you
+are not allowed to load.</p>
 <p><strong>Use at your own risk (2.3.1).</strong> These commands push
 the CPU, GPU, memory, drives and power supply to their limits; SRS comes
 without any warranty, and its authors are not responsible for any damage
 (see the licence, GNU GPL v3). The question
 (<code>Start now (and agree)? [y/N]</code>), every load command's
-<code>--help</code> and <code>burn</code> print that notice.
-<strong><code>--yes</code> counts as agreeing to it</strong> (so do
-answering <code>y</code> and starting <code>burn</code>). The window
-asks once with I Agree / I Disagree.</p>
+<code>--help</code>, <code>burn</code> and <code>cycle</code> print that
+notice. <strong><code>--yes</code> counts as agreeing to it</strong> (so
+do answering <code>y</code> and starting <code>burn</code> or
+<code>cycle</code>). The window asks once with I Agree / I Disagree.</p>
 <pre><code>$ sysreport-search crypto --threads 1
 It checks the official AES and SHA-256 test vectors, then measures AES-128 encryption and SHA-256
 speed with the CPU&#39;s crypto instructions and in plain C, 1.0 s per measurement: about 8 seconds.
@@ -46641,6 +47222,159 @@ sysreport-search: error: burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode
 refused the same way (exit 2, nothing started):</p>
 <pre><code>$ sysreport-search burn --limit 105
 burn: a --limit over 100 C needs --accept-high-limit (above 100 C many CPUs and GPUs are already at or near their own maximum; using it means you accept that risk)</code></pre>
+<h3 id="cli-reference--cycle---core-cycler-one-core-at-a-time"><code>cycle</code> -
+Core Cycler: one core at a time</h3>
+<p>New in 3.2. In the window this is the <strong>Core Cycler</strong>
+tab (<a href="#user-guide--924-core-cycler">User Guide 9.24</a>). It
+tests one physical core at a time under checked single-thread loads
+while the rest of the CPU idles, and says which core is not stable at
+its Curve Optimizer (CO) or voltage setting. A wrong result, a load that
+stops responding (no finished pass for 10 s), a machine-check error the
+kernel logs for one of the core's CPUs, or a crash fails that core; the
+run then goes on with the next core. <strong>It changes no CPU
+setting</strong> (finding each core's CO comes in 3.3).</p>
+<pre><code>sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps]
+                       [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]</code></pre>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Meaning</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--preset quick</code></td>
+<td>About 2 minutes per core</td>
+<td>quick</td>
+</tr>
+<tr>
+<td><code>--preset standard</code></td>
+<td>About 6 minutes per core</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--preset overnight</code></td>
+<td>Standard's time per core, round after round, until Ctrl+C; a failed
+core is not tested again, and the run ends by itself when every core has
+failed</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--minutes N</code></td>
+<td>A custom run: N minutes per core, a whole number from 1 to 120 (not
+together with <code>--preset</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--loads LIST</code></td>
+<td>Which loads to run, comma-separated: <code>int</code> (Integer),
+<code>fp</code> (Floating point), <code>avx2</code> (AVX2),
+<code>avx512</code> (AVX-512), <code>sha</code> (SHA-256),
+<code>steps</code> (Idle-to-load steps). A load this CPU does not have
+is refused (exit 2). The time per core is split evenly over them.</td>
+<td>every load this CPU can run</td>
+</tr>
+<tr>
+<td><code>--threads one</code></td>
+<td>The first thread of each core; its second thread idle</td>
+<td>one</td>
+</tr>
+<tr>
+<td><code>--threads both</code></td>
+<td>All the core's threads at once</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--threads cycle</code></td>
+<td>The first thread, then the second, then both - three steps, each
+with the full time per core (three times as long); the core fails if any
+step fails</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--cores LIST</code></td>
+<td>Only these cores, in this order: the <strong>Core</strong> numbers
+of the report (not Linux CPU numbers); a core this CPU does not have is
+refused (exit 2)</td>
+<td>every core</td>
+</tr>
+<tr>
+<td><code>--resume</code></td>
+<td>Continue a run that a crash or a closed SRS cut short (it takes no
+other run options: the run goes on as it was set up). After a restart of
+the PC the core that was running is marked FAIL ("crash"); after SRS
+ended without Stop it is tested again (a second time on the same core:
+FAIL)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--skip-late-wait</code></td>
+<td>Do not wait at the end for errors the kernel reports late</td>
+<td>wait</td>
+</tr>
+<tr>
+<td><code>--yes</code> (<code>-y</code>)</td>
+<td>Start even when another SRS benchmark runs (it warns)</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>It <strong>starts at once</strong> when no other SRS load runs, and
+prints the "Use at your own risk" notice. When another SRS benchmark
+holds <code>bench.lock</code> it asks first (<code>--yes</code> warns
+and starts). It does <strong>not</strong> start (exit 2) while a Core
+Cycler run is going in another SRS window or command ("one run per PC"),
+while an SRS Burner search runs, or with <code>--resume</code> when
+there is no interrupted run. When the last run was cut short and you
+start a new one without <code>--resume</code>, it says so first
+("Starting a new run replaces that record").</p>
+<p>Output: one line each time the step changes (example values), then
+the same text as the window's <strong>Copy report</strong> - the preset
+with the seconds per load, Threads, Loads, the status, the table (Core,
+CPUs, CO, Result, Failed load / after, Errors (MCE), Top clock, Max
+temp), the machine-check lines and the verdict - and the file it
+saved:</p>
+<pre><code>Core 0 (CPUs 0,8)  Integer  first thread  20 s left
+Core 0 (CPUs 0,8)  Floating point  first thread  20 s left
+...
+Core 7 (CPUs 7,15)  Idle-to-load steps  first thread  20 s left
+Waiting for late errors, 300 s left
+...
+Verdict  core 2 failed under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and test again.
+Summary saved to ~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt</code></pre>
+<p>(The real line names your home folder in full.) <strong>Core</strong>
+and <strong>CPUs</strong> are different numbers: the core's number (the
+physical cores counted from 0 in package, die and core order) and the
+Linux CPU numbers of its threads - on an 8-core CPU with SMT, core 3 is
+usually CPUs 3 and 11. When the kernel log cannot be read (for example
+<code>kernel.dmesg_restrict = 1</code>), the Errors column says
+<code>not checked</code>, never 0, and the line under the table says
+why. After the last core it waits up to 5 minutes (the kernel's
+<code>check_interval</code>) for errors reported late; a late error for
+a core that passed turns it into FAIL ("error reported after its
+turn").</p>
+<p><strong>Ctrl+C</strong> (also SIGTERM or SIGHUP) stops the run and
+keeps the results so far.</p>
+<p>Exit codes, checked in this order: <strong>1</strong> = a core failed
+(also when the run was then stopped: a failed core is never hidden),
+<strong>130</strong> = stopped (Ctrl+C, SIGTERM, SIGHUP, or the run
+ended early - for example when its run record could not be written),
+<strong>0</strong> = the run finished and no core failed,
+<strong>2</strong> = not started or a usage error.</p>
+<p>Files: the run record
+<code>~/.local/state/srs/core-cycler-run.json</code> and the lock
+<code>core-cycler.lock</code> beside it
+(<code>$XDG_STATE_HOME/srs</code> when that is set); the summary of each
+run <code>~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt</code>.
+<code>sysreport-search -save=[core-cycler]</code> shows the last run as
+a report item; it never starts one.</p>
+<p>Examples:</p>
+<pre><code>sysreport-search cycle                                   # Quick: every core, every load, one thread
+sysreport-search cycle --preset standard --threads cycle # the longer test, each thread on its own and then both
+sysreport-search cycle --minutes 10 --cores 2 --loads avx512,steps   # core 2 again, after its CO was changed
+sysreport-search cycle --resume                          # go on after the PC restarted during a run</code></pre>
 <h3 id="cli-reference--bench---dhrystone-and-whetstone"><code>bench</code> - Dhrystone
 and Whetstone</h3>
 <pre><code>sysreport-search bench MODE [--seconds S] [--yes]</code></pre>
@@ -47442,19 +48176,19 @@ anything else gives 14. A process killed by a signal it cannot catch has
 no exit code of its own: treat that as a crash of the test.</p>
 <p>The result object (one line; shown wrapped here, with example values
 from an older version, SRS 2.6.0):</p>
-<div class="sourceCode" id="cli-reference--cb58"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb58-1"><a href="#cli-reference--cb58-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
-<span id="cli-reference--cb58-2"><a href="#cli-reference--cb58-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb58-3"><a href="#cli-reference--cb58-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb58-4"><a href="#cli-reference--cb58-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
-<span id="cli-reference--cb58-5"><a href="#cli-reference--cb58-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
-<span id="cli-reference--cb58-6"><a href="#cli-reference--cb58-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
-<span id="cli-reference--cb58-7"><a href="#cli-reference--cb58-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
-<span id="cli-reference--cb58-8"><a href="#cli-reference--cb58-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb58-9"><a href="#cli-reference--cb58-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb58-10"><a href="#cli-reference--cb58-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
-<span id="cli-reference--cb58-11"><a href="#cli-reference--cb58-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb58-12"><a href="#cli-reference--cb58-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_records_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cli-reference--cb61"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb61-1"><a href="#cli-reference--cb61-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
+<span id="cli-reference--cb61-2"><a href="#cli-reference--cb61-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb61-3"><a href="#cli-reference--cb61-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb61-4"><a href="#cli-reference--cb61-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
+<span id="cli-reference--cb61-5"><a href="#cli-reference--cb61-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
+<span id="cli-reference--cb61-6"><a href="#cli-reference--cb61-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
+<span id="cli-reference--cb61-7"><a href="#cli-reference--cb61-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
+<span id="cli-reference--cb61-8"><a href="#cli-reference--cb61-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb61-9"><a href="#cli-reference--cb61-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb61-10"><a href="#cli-reference--cb61-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
+<span id="cli-reference--cb61-11"><a href="#cli-reference--cb61-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb61-12"><a href="#cli-reference--cb61-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_records_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -49820,6 +50554,15 @@ off. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
+<li><strong>Core Cycler</strong> - SRS's per-core stability test (3.2;
+<code>sysreport-search cycle</code>): one physical core at a time runs
+checked loads while the rest of the CPU idles, and a wrong result, a
+load that stops responding, a <em>machine-check error</em> for that core
+or a crash fails it. It finds the core that is not stable at its
+<em>Curve Optimizer</em> value; it changes no setting. The idea comes
+from CoreCycler (sp00n). <em>See: <a
+href="#sections-tools--core-cycler">tools</a>, <a
+href="#user-guide--924-core-cycler">User Guide 9.24</a>.</em></li>
 <li><strong>Core clock offset</strong> - how many MHz are added to (or
 taken off) a graphics chip's top speed. <code>+300 MHz</code> is an
 overclock of 300 MHz. <em>See: <a
@@ -50027,10 +50770,14 @@ Install it later from Options &gt; NVIDIA CUDA toolkit for GPU tests...
 <em>See: <a
 href="#user-guide--920-the-nvidia-cuda-toolkit-optional">User Guide
 9.20</a>, <a href="#sections-tools">tools</a>.</em></li>
-<li><strong>Curve Optimizer</strong> - an AMD Ryzen BIOS setting that
-lowers (or raises) the voltage curve of each core. Too negative a value
-makes a core unstable or slow. <em>See: <a
-href="#sections-tools">tools</a>.</em></li>
+<li><strong>Curve Optimizer (CO)</strong> - an AMD Ryzen BIOS setting
+(part of PBO) that lowers (or raises) the voltage curve of each core, in
+steps (for example -25). Too negative a value makes a core unstable or
+slow - most often when it boosts alone to its highest clock, which is
+what the <em>Core Cycler</em> tests. SRS 3.2 does not read or change it
+(the Core Cycler's CO column says "unknown - shown from 3.3"). <em>See:
+<a href="#sections-tools--core-cycler">tools</a>, <a
+href="#user-guide--924-core-cycler">User Guide 9.24</a>.</em></li>
 <li><strong>Curve shaped by another program (NVIDIA)</strong> - an
 NVIDIA card's voltage / clock curve whose points carry offsets of their
 own (another tool set them point by point). SRS's GPU service then
@@ -51048,6 +51795,14 @@ href="#sections-network">network</a>.</em></li>
 <li><strong>Lane (PCIe)</strong> - One pair of signal wires in each
 direction. A link has 1, 2, 4, 8 or 16 lanes. <em>See: <a
 href="#sections-buses-1">buses-1</a>.</em></li>
+<li><strong>Late error report</strong> - a <em>machine-check error</em>
+the kernel reports after the moment it happened, because it looks for
+corrected errors only every few minutes. In the Core Cycler such an
+error still names the core's CPU: a core that already passed turns to
+FAIL ("error reported after its turn"), and the run waits at the end (up
+to 5 minutes, skippable) for these reports. <em>See: <a
+href="#sections-tools--core-cycler">tools</a>, <a
+href="#user-guide--924-core-cycler">User Guide 9.24</a>.</em></li>
 <li><strong>Latency</strong> - waiting time: how long it takes for a
 request (a memory load, a ping) to be answered. <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
@@ -51228,9 +51983,19 @@ href="#sections-storage">storage</a>.</em></li>
 <li><strong>MCA (Micro Channel Architecture)</strong> - IBM's PS/2
 expansion bus from 1987. <em>See: <a
 href="#sections-buses-1">buses-1</a>.</em></li>
-<li><strong>MCE (Machine Check Exception)</strong> - the CPU reporting a
-hardware error it detected, for example in cache or memory. <em>See: <a
-href="#sections-buses-2">buses-2</a>.</em></li>
+<li><strong>MCE (Machine Check Exception), machine-check error</strong>
+- the CPU reporting a hardware error it detected, for example in a
+cache, a core's execution units or the memory. Most are
+<em>corrected</em> (nothing crashes), but on a tuned CPU they are often
+the first sign of too little voltage. The kernel writes them to its log
+("[Hardware Error]", with the CPU and the bank); it checks for corrected
+errors only every few minutes (<code>check_interval</code>), so a report
+can come late. The Core Cycler counts them per core, lists errors from
+shared parts as <em>not tied to a core</em>, and says "not checked" when
+it cannot read the log. <em>See: <a
+href="#sections-buses-2">buses-2</a>, <a
+href="#sections-tools--core-cycler">tools</a>, <a
+href="#user-guide--924-core-cycler">User Guide 9.24</a>.</em></li>
 <li><strong>MCFG</strong> - The ACPI table that gives the ECAM base
 address. <em>See: <a href="#sections-buses-1">buses-1</a>.</em></li>
 <li><strong>MCH (Memory Controller Hub)</strong> - The old Intel
@@ -51395,6 +52160,15 @@ href="#sections-tools">tools</a>.</em></li>
 </ul>
 <h2 id="glossary--n">N</h2>
 <ul>
+<li><strong>Not tied to a core (shared errors)</strong> -
+<em>machine-check errors</em> from parts of the CPU that the cores share
+- the L3 cache, the memory controller, the data fabric ("Coherent
+Station") and others - or with no part named. The CPU the kernel names
+for them is only the one that looked, so the Core Cycler lists them on
+their own line and fails no core for them; they point at the memory or
+fabric settings rather than at a core's CO. <em>See: <a
+href="#sections-tools--core-cycler">tools</a>, <a
+href="#user-guide--924-core-cycler">User Guide 9.24</a>.</em></li>
 <li><strong>N-body simulation</strong> - working out the gravity between
 every pair of a group of bodies (stars, planets); a classic
 floating-point workload. <em>See: <a
@@ -52215,9 +52989,13 @@ Hyper-Threading); one physical core runs two threads, shown as two CPUs.
 <em>See: <a href="#sections-processors">processors</a>, <a
 href="#sections-srs-items">srs-items</a>, <a
 href="#sections-tools">tools</a>.</em></li>
-<li><strong>SMT sibling</strong> - the other logical CPU that shares the
-same physical core. <em>See: <a
-href="#sections-tools">tools</a>.</em></li>
+<li><strong>SMT sibling</strong> - the other logical CPU (thread) that
+shares the same physical core. Linux usually numbers it N above the
+first one (on an 8-core CPU, CPU 3's sibling is CPU 11); the Core
+Cycler's <strong>CPUs</strong> column lists both, and its <em>One
+thread</em> setting keeps the sibling idle. <em>See: <a
+href="#sections-tools">tools</a>, <a
+href="#user-guide--924-core-cycler">User Guide 9.24</a>.</em></li>
 <li><strong>SMU (System Management Unit)</strong> - System Management
 Unit; a small processor inside a Ryzen CPU that controls boost, voltage
 and power limits. <em>See: <a href="#sections-graphics">graphics</a>,

@@ -35,6 +35,7 @@
     <ul>
       <li>Stress tests and benchmarks are used at your own risk: SRS is provided without warranty and asks you to agree once before the first one</li>
       <li>CPU and GPU burn-in and stress tests in one Stress &amp; Burnin window, with checked CPU loads (matrix multiply, SHA-256, square root) and memory, sync and disk loads; Dhrystone, Whetstone, Cache &amp; Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU, GPU Compute comparison (Vulkan, ROCm/HIP, CUDA, OpenCL), SRS Pi, Crypto and Prime Sieve benchmarks and a memory latency test</li>
+      <li>Core Cycler: tests one CPU core at a time under checked loads, to find the core that is not stable at its Curve Optimizer setting; machine-check errors from the kernel log tied to each core, and Resume after a crash (it changes no CPU setting)</li>
       <li>The Big Top: a live task manager for the whole PC (processes, startup apps, users, services) and a read-only view of each graphics card</li>
       <li>SRS Burner (GPU Tuning): what each graphics card is set to right now (voltage offset, clock offset, power limit), its limits, a "Modified from stock" badge and whether LACT runs; with SRS's GPU service (in the distribution packages, not in the AppImage) also Try a setting, at your own risk, with a warning for every change</li>
       <li>Memory Timings: the live DDR5 timings, memory clocks and SoC voltages of AMD Ryzen 7000 / 9000 desktop processors (read only), and the JEDEC / EXPO / XMP profiles of each module</li>

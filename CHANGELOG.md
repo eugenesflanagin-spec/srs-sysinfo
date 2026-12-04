@@ -4,6 +4,67 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## 3.2.0 - unreleased
+
+The Core Cycler: a test for one CPU core at a time, to find the core that is not stable at its Curve Optimizer (CO)
+setting. It only tests; it changes no CPU setting (letting SRS find each core's CO is planned for 3.3). Everything
+below was tested on made-up CPU layouts (2 cores x 2 threads) and made-up kernel logs with 1 second per load; no full
+Quick, Standard or Overnight run on a real PC was part of the tests, and it has not yet seen a real machine-check
+error.
+
+- **New: Core Cycler** (Benchmarks & Stress, the tab after SRS Burner; report item `[core-cycler]`, the 562nd item).
+  Each physical core in turn runs checked single-thread loads while the rest of the CPU idles; a wrong result, a load
+  that stops responding (no finished pass for 10 s), a machine-check error the kernel logs for one of its CPUs, or a
+  crash of the PC fails that core, and the run goes on with the next core. Why one core at a time: a core whose CO is
+  too negative usually fails when it boosts alone, at its highest clock, which an all-core load never reaches.
+  Test: tests/cycler_unit.c (make test-cycler).
+  - Time: Quick (about 2 minutes per core), Standard (about 6), Overnight (Standard's time round after round until
+    Stop; a failed core is not tested again) or Custom (1 to 120 minutes per core), always split evenly over the
+    loads chosen; the tab shows the total for the CPU. Threads: one thread (its sibling idle; the default), both
+    threads, or Cycle A -> B -> both (each a step of its own; the core fails if any step fails).
+  - Loads, SRS's own code, each checking every result: Integer, Floating point, AVX2, AVX-512 (both hidden when the
+    CPU lacks them), SHA-256 and Idle-to-load steps (bursts of a quarter second with half-second idle gaps, so the
+    clock jumps up and down). Integer, SHA-256 and the steps compare against answers known when SRS is built, so a
+    core that is wrong the same way every time still fails.
+  - The table: Core (the physical cores counted in package, die and core order), CPUs (the Linux CPU numbers of
+    its threads - on an 8-core CPU with SMT core 3 is usually CPUs 3 and 11; both are shown because the kernel's
+    errors name CPUs and the BIOS's CO list names cores), CO ("unknown - shown from 3.3"), Result, Failed load /
+    after, Errors (MCE), Top clock, Max temp; then the verdict ("core 2 failed under AVX-512 (wrong result) - raise
+    its CO (less negative), e.g. by 3, and test again.").
+  - Machine-check errors from the kernel log (`/dev/kmsg`, read only), tied to the core whose CPU the kernel names,
+    and only for a unit of that core; errors from parts the cores share (L3 cache, memory controller, data fabric,
+    or no part named) are listed apart as "not tied to a core" and fail no core. When the log cannot be read the
+    column says "not checked" with the reason, never 0. Test: tests/cycler_unit.c (fixtures
+    tests/fixtures/mce-amd-zen4-decode.txt, tests/fixtures/mce-amd-shared.txt).
+  - Late errors: the kernel looks for corrected errors only every few minutes, so an error reported after a core's
+    turn turns that core to FAIL ("error reported after its turn"), and after the last core the run waits up to 5
+    minutes (the kernel's check_interval) for such reports - **Skip the wait** ends it, and the verdict then says so.
+  - A run record (`~/.local/state/srs/core-cycler-run.json`) is written before every step. At the next start a
+    banner says whether the PC restarted during the run ("probably a crash: that core is not stable at its CO"), SRS
+    stopped without Stop, or SRS cannot tell, with **Resume** (a crashed core is marked FAIL "crash" and the run goes
+    on; after SRS stopped without Stop the core is tested again, and a second time on the same core fails it),
+    **Start over** and **Dismiss**. A run going in another SRS window is recognised too; one run per PC. Every run
+    that ends is saved to `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt`. Test: tests/core-cycler-gui-test.sh
+    (make test-cycler-gui).
+  - One load at a time, both ways: the Core Cycler does not start while Stress & Burnin, a benchmark, the GPU
+    Compute comparison or an SRS Burner search runs, and while it runs the other pages' Start / Run and SRS Burner's
+    searches (also Quick tune's Test... and Find best...) wait. Stop keeps the results so far; leaving the tab asks
+    first, as on Stress & Burnin; closing the tab, the window or SRS counts as Stop. Copy report and Menu > Copy This
+    Tab mask private text like the other tabs. In the classic view it is the report item only. Test:
+    tests/core-cycler-gui-test.sh.
+- **New: `sysreport-search cycle`** - the Core Cycler on the command line: `--preset quick|standard|overnight`,
+  `--minutes N`, `--loads int,fp,avx2,avx512,sha,steps`, `--threads one|both|cycle`, `--cores 0,2,3`, `--resume`,
+  `--skip-late-wait`, `--yes`. It starts at once (like `burn`), prints one line per step, then the same table and
+  verdict as the tab, and saves the summary. Ctrl+C (SIGTERM, SIGHUP) stops it. Exit codes: 1 a core failed (also
+  after a stop), else 130 stopped or ended early, 0 every tested core passed, 2 not started or a usage error. Test:
+  tests/core-cycler-cli-test.sh.
+- **Stress & Burnin: unchanged.** Its SHA-256 and Square root loads moved into the file the Core Cycler shares
+  (`cpu_loads.c`), unchanged. Test: tests/cycler_unit.c.
+- **Paperwork:** User Guide 9.24, the section reference (Tools: Core Cycler), the CLI reference (`cycle`, and the
+  `--help` copy brought up to date), the man pages, the glossary (Core Cycler, Curve Optimizer (CO), machine-check
+  error, late error report, not tied to a core, SMT sibling), README, CREDITS (the ideas of CoreCycler by sp00n,
+  ZenSMU's core cycler and a community Bash Curve Optimizer test script; no code), 562 items everywhere.
+
 ## 3.1.1 - 2026-12-03
 
 Fixes from the independent review of 3.1.0 (F2, F3, F4, F8 and one note on the fix round) and the owner's notes.

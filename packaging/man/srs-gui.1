@@ -200,12 +200,26 @@ facts about the RX 9070 series' GPU firmware being reported to close the path to
 floor / ceiling\fR says whether the kernel has fpsflow's debugfs.patch (two root-only debug files, by name only).
 \fBDriver power details\fR shows what limits the card, its power limits, temperatures and the full gpu_metrics. None
 of the three changes anything. Tested on made-up system files only.
+.PP
+\fBCore Cycler\fR (new in 3.2; the Benchmarks & Stress tab after SRS Burner, \fB\-\-gui\-open=core\-cycler\fR) tests
+one physical core at a time under checked loads (Integer, Floating point, AVX2, AVX\-512, SHA\-256, Idle\-to\-load
+steps; AVX2 and AVX\-512 hidden when the CPU lacks them) while the rest of the CPU idles, and says which core is not
+stable at its Curve Optimizer (CO) setting. Time: Quick (about 2 min per core), Standard (about 6), Overnight (until
+Stop) or Custom (1 to 120 min per core), split evenly over the loads; Threads: One thread, Both threads or Cycle A
+\(-> B \(-> both. The table: Core (counted in package, die and core order), CPUs (the Linux CPU numbers of its
+threads), CO ("unknown \- shown from 3.3"), Result, Failed load / after, Errors (MCE) ("not checked" when the kernel
+log cannot be read, never 0), Top clock, Max temp; errors from shared parts are listed as not tied to a core. After
+the last core it waits up to 5 min for errors the kernel reports late (Skip the wait). A crash or an SRS that ended
+without Stop is recognised at the next start (Resume / Start over / Dismiss), and so is a run in another SRS
+window. One run per PC, never beside another SRS load; Stop, leaving the tab (it asks) and closing SRS keep the
+results so far. It changes no CPU setting. In the classic view it is only the report item. Tested on made\-up cores
+only (see the User Guide, 9.24).
 .SH OPTIONS
 .TP
 .BI \-\-gui\-open= PANEL
 Open the named items or tools at start: in the main window an item opens on its page, in the
 classic view as its own panel. For example
-.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab, which opens on Quick tune (NVIDIA cards: on Try a setting): Quick tune, Try a setting with its Fan box, the searches, Profiles with Launch options..., the report, and the live strip under every page), " gputune\-vrm " (3.0: that tab on its expert page Power stages (VRM), after its large warning with one button, OK - only while Options > Show expert GPU pages in SRS Burner is on), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " explain " (3.1: Operating system > Problems and errors with the keyboard in its Explain a line box, in the main window also from the classic view; the menus' Explain an Error...), " gputop " (The Big Top), " traysettings " (Task Manager Settings).
+.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab, which opens on Quick tune (NVIDIA cards: on Try a setting): Quick tune, Try a setting with its Fan box, the searches, Profiles with Launch options..., the report, and the live strip under every page), " gputune\-vrm " (3.0: that tab on its expert page Power stages (VRM), after its large warning with one button, OK - only while Options > Show expert GPU pages in SRS Burner is on), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " explain " (3.1: Operating system > Problems and errors with the keyboard in its Explain a line box, in the main window also from the classic view; the menus' Explain an Error...), " gputop " (The Big Top), " traysettings " (Task Manager Settings), " core\-cycler " (3.2: the Core Cycler tab; an item id, so in the classic view its report text).
 .TP
 .B \-\-gui\-tray
 start in the system tray.
@@ -317,6 +331,10 @@ entries removed in Startup Apps (Restore Removed brings them back; those of SRS 
 change to one keeps \fIname\fR.desktop.srs\-bak there once, for Restore Default; those of SRS 2.7 and older,
 beside the entry in ~/.config/autostart, are moved there) and Startup Apps' Undo history (the last 50
 changes).
+.TP
+.I ~/.local/state/srs/core\-cycler\-run.json, core\-cycler.lock, ~/.cache/srs/core\-cycler\-YYYYMMDD\-HHMMSS.txt
+the Core Cycler (3.2): its run record (written before every step; a crash is told apart from a finished or stopped
+run, and Resume goes on from it), the lock that allows one run per PC, and the summary of each run that ended.
 .TP
 .I ~/.local/state/srs/burner\-runs/, ~/.local/state/srs/burner\-step\-*.json, burner\-crash\-undervolt\-*.json, burner\-crash\-overclock\-*.json, burner\-crash\-efficiency\-*.json, burner\-crash\-vram\-*.json, burner\-search.lock
 SRS Burner's search pages (3.0: Find a safe undervolt, Find a safe overclock, Find best efficiency, Find best VRAM

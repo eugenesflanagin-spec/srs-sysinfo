@@ -80,6 +80,8 @@ It also has tools:
   (undervolt, overclock, power limit), its limits, an orange "Modified from stock" badge, and whether SRS's own GPU
   service (3.0) and LACT are there. From 3.0 you can **try a setting** - at your own risk, after a one-time
   agreement and a warning for every change - through SRS's GPU service ([9.23](#923-srs-burner-gpu-tuning)).
+- **Core Cycler** (3.2) - test one CPU core at a time under checked loads, to find the core that is not stable at its
+  Curve Optimizer (CO) setting ([9.24](#924-core-cycler)).
 
 Its main window puts everything in one place: an **Overview** that answers "Is my PC OK?", and
 one page per topic (processor, memory, sensors ...). For SIV users, the **classic view** looks and
@@ -669,8 +671,8 @@ heading in a table to sort it ([6.8](#68-sortable-tables)); right-click a tab fo
 with..., Move and Close ([6.7](#67-arranging-the-tabs-and-lineups)).
 
 The **Benchmarks & Stress** page has one tab per tool (2.3.1): Stress & Burnin (CPU and GPU), (2.6, 3.0) the
-**SRS Burner (GPU Tuning)** tab ([9.23](#923-srs-burner-gpu-tuning)), CPU
-Benchmarks, Cache & Memory, Storage, OS latency, CPU compute, Everyday work, Network, GPU Benchmark,
+**SRS Burner (GPU Tuning)** tab ([9.23](#923-srs-burner-gpu-tuning)), (3.2) the **Core Cycler** tab
+([9.24](#924-core-cycler)), CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute, Everyday work, Network, GPU Benchmark,
 GPU Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and Memory latency, each with its controls and
 live results, and compact sections at the top that jump to them ([9](#9-tools)); nothing runs until you press **Run** or
 **Start** there. The **Tools** page opens Device ID Lookup, Find in
@@ -2090,6 +2092,10 @@ what was tried; in short, not tried on real hardware so far:
 - **LACT and CoolerControl in real use** (3.0): a real LACT importing an entry SRS saved for it (*Save for LACT*;
   what LACT does with it was read in LACT 0.10.1's source, not tried), and SRS's fan and LACT rules beside a real
   LACT or CoolerControl, were not tried.
+- **Core Cycler** (3.2, [9.24](#924-core-cycler)): tested only on made-up cores (2 cores x 2 threads) with made-up
+  kernel logs and 1 second per load; no full Quick, Standard or Overnight run on a real PC was part of the tests, and
+  it has not yet seen a real machine-check error. The core numbering against the BIOS's list on CPUs with two CCDs
+  or disabled cores, and Intel CPUs, are untested.
 - **Installing and removing the packages** (3.0): the removal steps that switch SRS's GPU service off and delete its
   list of allowed users were tried with copies of the hooks on made-up folders, not on a real system.
 
@@ -2150,11 +2156,11 @@ these tools. This is a plain-English summary, not legal advice; the licence text
 - **Menu > Options > Load test terms (warranty)...** shows them again; I Disagree there withdraws an
   earlier agreement.
 - **Command line:** the start question (`Start now (and agree)? [y/N]`) and `--help` of every load
-  command carry the same notice. `--yes` starts without asking and counts as agreeing; `burn` starts
-  at once (as before) and prints the notice.
+  command carry the same notice. `--yes` starts without asking and counts as agreeing; `burn` and (3.2) `cycle`
+  start at once and print the notice.
 
 **Tools as tabs (new main window, 2.3.1).** On the **Benchmarks & Stress** page every tool is a tab
-of its own - Stress & Burnin, CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute,
+of its own - Stress & Burnin, SRS Burner (GPU Tuning), (3.2) Core Cycler, CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute,
 Everyday work, Network, GPU Benchmark, GPU Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and
 Memory latency - with its controls and live results in the page itself, no pop-up window. The small
 sections at the top of the page (one line each) jump to a tool's tab. The controls are compact and
@@ -2162,8 +2168,8 @@ scroll sideways in a narrow window, so the results get most of the height. Only 
 time. Leaving a tab, the page or the window while a test runs asks: **Stop it** or **Keep running**
 (and stay). Classic View keeps every tool in its own window.
 
-**One load at a time (2.5).** Two loads at once skew each other's results, so while any benchmark or
-Stress & Burnin runs, the **Run** / **Start** (and **Run All**) button of every other page is greyed;
+**One load at a time (2.5).** Two loads at once skew each other's results, so while any benchmark,
+Stress & Burnin or (3.2) the Core Cycler runs, the **Run** / **Start** (and **Run All**) button of every other page is greyed;
 its tooltip names the running test ("Crypto Benchmark is running - wait for it or press Stop on its
 page"). Browsing the other pages, The Big Top, reports and the tools that put no load on the PC stay
 usable. Across programs SRS keeps a small lock file with the process number and the test:
@@ -5624,6 +5630,191 @@ while LACT runs (or CoolerControl) neither *Fans back to automatic* nor *Go back
 first is refused, and the second leaves the fan alone then and is refused on a marked card. Quit that program first,
 or reset the fan in it (SRS rather refuses than sends a curve it cannot check).
 
+### 9.24 Core Cycler
+
+**In plain words:** a test for **one CPU core at a time** (new in 3.2). Each core in turn runs a set of loads that
+check their own answers, while every other core stays idle; then the next core has its turn. At the end a table says
+which cores passed and which failed. Use it after you change AMD's **Curve Optimizer** (CO) for each core in the
+BIOS, or any other per-core voltage or clock setting, to find out which core is not stable at its value. The Core
+Cycler only tests: **it changes no CPU setting** (letting SRS find each core's CO comes in 3.3).
+
+**Why one core at a time.** Curve Optimizer takes voltage away from a core at every clock. Under an all-core load
+(Stress & Burnin, a long compile) every core runs at a lower clock, where it usually still has enough voltage. A core
+alone boosts to its highest clock, and that is where a CO that is too negative fails - in a game, when a light job
+starts, or on an idle desktop. A load on one core at a time puts each core there in turn, so the core that is not
+stable shows up by its number. The idea comes from CoreCycler by sp00n and similar tools (see `CREDITS.md`).
+
+Open: **Benchmarks & Stress -> Core Cycler** (the tab right after SRS Burner (GPU Tuning)), or `srs-gui
+--gui-open=core-cycler`. **Guide** on the tab (and F1) opens this section. Command line: `sysreport-search cycle`
+([below](#on-the-command-line), [CLI reference](CLI-REFERENCE.md)). In the classic view the Core Cycler is only an
+item (Menu -> Tools -> Core Cycler [core-cycler]): it shows the last run's report text; to run it, use the main
+window or the command line.
+
+**Before the first run SRS asks once** whether you agree to use its stress tests and benchmarks at your own risk
+([9.0](#90-use-at-your-own-risk)). Then **Start** asks every time ("Start the Core Cycler?"): how many cores, about
+how long, and that a core that is not stable at its setting can freeze or restart the PC - **save your work and close
+other programs first.** If the PC does restart, open the Core Cycler again: it says which core it was and can resume.
+
+The controls, top to bottom:
+
+| Control | Meaning | Default |
+|---|---|---|
+| **CPU line** | The CPU's name with its cores and threads, and **CO: unknown - shown from 3.3** (reading each core's CO needs the CPU's SMU, which needs root; SRS 3.3 adds that). | |
+| **Time** | **Quick** (about 2 minutes per core), **Standard** (about 6 minutes per core), **Overnight (until Stop)** (Standard's time per core, then every core again, round after round, until you press Stop) or **Custom** (1 to 120 minutes per core). The time of each core is split evenly over the loads you tick. Quick and Standard show the total for this CPU in brackets. | Quick |
+| **Loads** | Which checked loads each core runs (below). AVX2 and AVX-512 are hidden when the CPU does not have them. | every load the CPU can run |
+| **Threads** | **One thread** (the first thread of each core; its second thread stays idle - the usual way), **Both threads** (both at once) or **Cycle A -> B -> both** (the first thread, then the second, then both, each a step of its own with the full time per core - three times as long; the core fails if any step fails). A core without a second thread runs one step. | One thread |
+| **Estimate line** | For example "About 16 min in all for 8 cores (2 min per core), then up to 5 min waiting for errors the kernel reports late." | |
+| **Start / Stop** | Start (asks first) / stop the run; the results so far are kept. | |
+| **Skip the wait** | Ends the wait for late error reports at the end of a run ([below](#late-error-reports)). | |
+| **Copy report** / **Guide** | Copy the table, the status and the verdict as text / open this section. | |
+
+**The loads.** Each one is SRS's own code and checks every result; a single wrong answer fails the core.
+
+| Load | What it does | How it is checked |
+|---|---|---|
+| **Integer** | Whole-number arithmetic over a 64 KB buffer. | Every sweep against an answer known when SRS was built. |
+| **Floating point** | Decimal-number (floating-point) arithmetic (SSE2). | Every pass must give the same answer as the first. |
+| **AVX2** | 256-bit vector multiply-add (AVX2 and FMA). | The same. |
+| **AVX-512** | 512-bit vector multiply-add. | The same. |
+| **SHA-256** | Hashing a 64 KB block. | Every digest against an answer known when SRS was built. |
+| **Idle-to-load steps** | Short bursts of integer work (about a quarter of a second) with idle gaps (half a second) in between: the clock jumps up and down all the time, where some cores fail that pass a steady load. | As Integer. |
+
+The answers "known when SRS was built" matter: a core that computes the same wrong answer every time still fails
+Integer, SHA-256 and the idle-to-load steps, because they never compare a core only with itself.
+
+**What fails a core.** A **wrong result**; a load that **stops responding** (no finished pass for 10 seconds); a
+**machine-check error** the kernel logs for one of its CPUs ([below](#machine-check-errors)); or a **crash** of the
+PC during its turn. A core that fails is marked at once and the run moves on to the next core - one weak core does not
+end the run. Overnight tests the cores that passed again in every round; a failed core stays failed, and the run ends
+by itself when every core has failed.
+
+#### Reading the table
+
+| Column | Meaning |
+|---|---|
+| **Core** | The core's number: SRS counts the physical cores from 0 in package, die and core order. |
+| **CPUs** | The Linux CPU numbers of that core's threads. |
+| **CO** | "unknown - shown from 3.3". |
+| **Result** | **Pass** (green), **FAIL** (red), **testing...**, **waiting**, **not tested** (the run ended before its turn, or it was being tested when you pressed Stop), **Skipped** (for example "CPU 5 is not available": that CPU was taken offline) or **interrupted** (after a crash or after SRS ended without Stop, until you resume). |
+| **Failed load / after** | The load, how far into it, and why: for example "AVX-512 / 3 m 12 s - wrong result". While a core is tested: the load and the seconds left. |
+| **Errors (MCE)** | Machine-check errors the kernel logged for that core's CPUs during the run; "(late)" when one came after its turn; **not checked** when SRS could not read the kernel log - never a 0 it did not see. |
+| **Top clock** / **Max temp** | The highest clock of its loaded CPUs, and the highest CPU temperature (k10temp Tctl / Tccd), during its turns. |
+
+**Why both "Core" and "CPUs".** They are different numbers. Linux usually gives the first thread of every core the
+numbers 0 to N-1 and the second threads N and up, so on an 8-core CPU with SMT, **core 3 is CPUs 3 and 11**. The
+kernel's error messages and most Linux tools name the CPU; the BIOS's per-core CO list goes by core. The table shows
+both, so you can match an error line to the right core and the right BIOS value. On a CPU with two CCDs or with
+disabled cores, compare the numbering with your BIOS's list before you change a value (SRS could not check those
+layouts).
+
+Under the table: the errors not tied to a core, the errors on cores not in this run (when there are any), and the
+**Verdict**, for example "core 2 failed under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and
+test again." or "every tested core passed at its present CO.". A pass means that no error was found in this time; a
+longer preset finds more. Test a changed core again on its own with the command line's `--cores` (for example
+`--cores 2`).
+
+#### Machine-check errors
+
+A **machine-check error** (MCE) is the CPU reporting a hardware fault it found itself - most are **corrected**, so
+nothing crashes, but on a tuned core they are often the first sign that its voltage is too low. SRS reads them from
+the kernel log (`/dev/kmsg`, read only, from the start of the run) and ties each one to the core whose CPU the kernel
+names, but only when the error comes from a part of that core (its load-store, instruction-fetch, decode, execution
+or floating-point unit or its L2 cache). Errors from parts the cores **share** - the L3 cache, the memory
+controller, the data fabric ("Coherent Station") and the rest - are listed separately as **Errors not tied to a
+core**: the CPU the kernel names there is only the one that happened to look, so they fail no core. They point at
+the memory or fabric settings (EXPO / XMP, FCLK, SoC voltage) rather than at a core's CO. An error the kernel prints
+without naming the part (Intel CPUs, or AMD without the kernel's `edac_mce_amd` decoder) is listed there too, as SRS
+cannot tell which part it came from. An error for a core that has not had its turn yet fails it too
+("machine-check error before its turn").
+
+If the kernel log cannot be read - many systems close it to normal users (`kernel.dmesg_restrict = 1`) - the
+Errors column says **not checked**, the line under the table says why, and the verdict adds that a pass is less
+certain. SRS does not change that setting; if you want the check, you can open the log yourself, for example with
+`sudo sysctl kernel.dmesg_restrict=0` (until the next restart).
+
+#### Late error reports
+
+The kernel looks for corrected errors only every few minutes (its `check_interval`, often 300 seconds), so an
+error can be reported **after** the core that caused it has finished its turn. Such an error still names that core's
+CPU: the core then turns from Pass to **FAIL** with "error reported after its turn" and "(late)" in the Errors
+column. For the same reason SRS **waits at the end** of a run, after the last core: "Every core has had its turn.
+Waiting N s more for errors the kernel reports late (Skip ends the wait)." The wait is as long as the kernel's
+interval, at most 5 minutes. **Skip the wait** (or `--skip-late-wait`) ends it; the verdict then says the wait was
+cut short and a core may still fail later. An Overnight run you end with Stop has no such wait (nor has any stopped run). Without a
+readable kernel log there is nothing to wait for.
+
+#### When a run is cut short: Resume
+
+Before every step SRS writes a small **run record** (`~/.local/state/srs/core-cycler-run.json`): which core, which
+load, and the results so far. When a run ends without Stop, the next time you open the tab (or run `sysreport-search
+cycle`) a banner says what happened, in one of these ways:
+
+- **The PC restarted** (a crash): "The last Core Cycler run ended while core 2 was running AVX-512 - probably a
+  crash: that core is not stable at its CO." **Resume** marks that core **FAIL** ("crash") and goes on with the next.
+- **SRS stopped without Stop** (closed by force or crashed itself; the PC did not restart): "SRS stopped without Stop
+  while core 2 was running AVX-512 (the PC did not restart). If you did not close SRS, that core may be unstable."
+  **Resume** tests that core again. If SRS goes down a second time on the same core, that core is marked failed
+  ("SRS itself stopped twice while this core was tested") and the run goes on with the next.
+- **SRS cannot tell whether the PC restarted** (for example the clock was changed): "... SRS cannot tell whether the
+  PC restarted. Resume tests that core again." It is handled like the case above.
+
+**Resume** keeps the results of the cores that finished. **Start over** forgets that run and starts a new one with
+the settings shown (it asks first). **Dismiss** hides the banner until the tab opens again. A run that is still
+**going in another SRS window** (or in `sysreport-search cycle`) is recognised too: the banner says so ("Stop it
+there first: one Core Cycler run at a time per PC"), without Resume. Command line: `sysreport-search cycle
+--resume`.
+
+#### One test at a time
+
+- **One Core Cycler run per PC**, held by a lock in the same folder as the run record; a second window or a second
+  `sysreport-search cycle` does not start.
+- **Not beside other SRS loads, either way.** The Core Cycler needs the rest of the PC idle. While Stress & Burnin, a
+  benchmark, the GPU Compute comparison or an SRS Burner search runs, the Core Cycler's Start is greyed and its
+  tooltip names the test. While a Core Cycler run goes, every other page's Start / Run is greyed, and SRS Burner's
+  searches (also Quick tune's Test... and Find best...) do not start: "the Core Cycler is running; wait for it or
+  press Stop on its tab". On the command line `cycle` refuses (exit 2) while another Core Cycler run or an SRS Burner
+  search is going; when another SRS benchmark runs it asks first, as the other load commands do (`--yes` warns and
+  starts).
+- **Stop** keeps the results so far; the core being tested then shows "not tested" ("stopped before the end of its
+  turn"), and the record says stopped (no banner next time). Leaving the tab while a run goes asks **Stop it** or
+  **Keep running**, as on Stress & Burnin; closing the tab, the window or SRS counts as Stop.
+- **Copy report** and **Menu -> Copy This Tab** copy the report with private text masked, like every other tab
+  (**Options -> Redact**). Every run that ends is also saved to `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt`; the
+  status line says where. SRS never deletes these files.
+
+#### What it does not do
+
+- It **changes no CPU setting**: not the CO, not a voltage, clock or power limit. In 3.2 it only tests the values
+  your BIOS has. Reading each core's CO and searching for the best value per core come in **3.3**.
+- It has **no temperature stop**: one loaded core heats the CPU far less than an all-core load, and the CPU's own
+  protection stays on. The Max temp column shows what it reached.
+- It does not change how often the kernel checks for errors or who may read the kernel log.
+- It does not test the memory or the data fabric; their errors are only listed (not tied to a core).
+- A pass is not a promise: it means no error was found while each core had its turn. Longer runs (Standard,
+  Overnight, Custom) find more.
+
+#### On the command line
+
+```
+sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps]
+                       [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
+```
+
+It starts at once (like `burn`), prints a line for every step ("Core 3 (CPUs 3,11)  AVX2  first thread  20 s left"),
+then the same table and verdict as the tab, and the file it saved. **Ctrl+C** stops it and keeps the results so far.
+Exit codes: **1** when a core failed (also when the run was then stopped: a failed core is never hidden), else
+**130** when it was stopped (Ctrl+C, or the run ended early), **0** when every core passed, **2** when it did not
+start or an option was wrong. All options: [CLI reference](CLI-REFERENCE.md#cycle---core-cycler-one-core-at-a-time).
+
+**Tested on made-up cores only, with short loads.** The Core Cycler was built and tested with made-up CPU layouts
+(2 cores x 2 threads), made-up kernel logs with machine-check reports in the kernel's own wording (also errors from
+shared parts and reports that arrive late), and 1 second per load in the tests - its loads, the run record, Resume
+after a made-up restart or a killed SRS, Stop, the window under a virtual display, and the command line. **No full
+Quick, Standard or Overnight run on a real PC was made for these tests, and a real machine-check error has not been
+seen by it yet.** Still to be checked on real PCs: the order of the core numbers against the BIOS's CO list on CPUs
+with two CCDs or disabled cores, Intel CPUs (the loads run there, but every Intel machine-check error is listed as not
+tied to a core, since the kernel names no part for it), and how the late-error wait fits real kernels. If you see something odd, please open an issue with the report text.
+
 ## 10. Options
 
 **Menu -> Options** (in the main window's menu, the classic Menu and the tray's SRS Menu). All are
@@ -5927,6 +6118,8 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.local/share/srs/lists/` | `pci.ids`, `usb.ids`, `pnp.ids` downloaded by Update hardware lists, and the previous copies as `.old` ([9.21](#921-update-hardware-lists)). SRS uses each only while it is newer than the system's. |
 | `~/.cache/srs/gpu-load.log` | Output of the last GPU Load command (Burnin / Stress). |
 | `~/.cache/srs/burnin-YYYYMMDD-HHMMSS.txt` | The summary of each finished Burnin / Stress run (one file per run). |
+| `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt` | The summary of each Core Cycler run that ended (3.2, [9.24](#924-core-cycler)): the same text as **Copy report**. |
+| `~/.local/state/srs/core-cycler-run.json`, `core-cycler.lock` | The Core Cycler's run record, written before every step, which tells a crash from a finished or stopped run and lets **Resume** go on; and the lock that allows one run per PC (3.2, [9.24](#924-core-cycler)). |
 | `~/.cache/srs/bench-<mode>.txt` | The last result of each benchmark mode, IPI Delay and Latency. |
 | `~/.cache/srs/bench-pi.txt`, `bench-crypto.txt`, `bench-prime.txt`, `bench-cachemem.txt`, `bench-storage.txt`, `bench-os-latency.txt`, `bench-compute.txt`, `bench-work.txt`, `bench-net.txt`, `bench-gpu.txt`, `bench-gpuburn.txt`, `bench-gpucompare.txt` | The last result of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison. |
 | `~/.cache/srs/bench-history.tsv` | One line per run of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage, OS Latency, CPU Compute, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison, and one per test group of Everyday Work (time, test, settings, result, build). |

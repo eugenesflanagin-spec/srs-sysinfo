@@ -343,6 +343,17 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     no regulator write code. **Exact clock floor / ceiling** says whether the kernel has fpsflow's `debugfs.patch` (by the
     two files' names only); **Driver power details** shows what limits the card, its power limits, temperatures and
     the full `gpu_metrics`. Tested on made-up system files only.
+  - **Core Cycler** (3.2, Benchmarks & Stress tab after SRS Burner; `sysreport-search cycle`) - tests **one CPU core
+    at a time** under checked loads (Integer, Floating point, AVX2, AVX-512, SHA-256, Idle-to-load steps) while the
+    rest of the CPU idles, and says which core is not stable at its **Curve Optimizer** (CO) setting: a wrong result,
+    a load that stops responding, a machine-check error the kernel logs for that core, or a crash fails it, and the
+    run goes on with the next core. Quick (about 2 min per core), Standard (about 6), Overnight (until Stop) or Custom
+    (1-120 min per core); one thread, both threads or each thread in turn. The table shows each core's number and
+    its Linux CPU numbers side by side, the failed load and when, machine-check errors (or "not checked" when the
+    kernel log cannot be read), top clock and max temperature; errors from shared parts (L3 cache, memory
+    controller, data fabric) are listed apart, and a late wait catches errors the kernel reports minutes later. A
+    run record written before every step tells a crash from a stopped run, and **Resume** goes on after a restart.
+    It changes no CPU setting (finding each core's CO comes in 3.3). Tested on made-up cores only.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for and, on a PC with an NVIDIA graphics card (without one
     it is not offered), asks once before the first CUDA run when its runtime compiler (NVRTC) is missing
     (Install / Not now / Don't ask again), and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
@@ -580,6 +591,8 @@ you see.
     srs-gui id 1002:7550 | find PATTERN | devices
     srs-gui burn --threads N --seconds S [--mode same|swap] [--load NAME] [--limit C] [--accept-high-limit] [--cool S] [--cycles N]
                  [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
+    srs-gui cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps]
+                  [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]   Core Cycler (3.2)
     srs-gui bench ac|as|dd|dw|ec|ep|lc|lp|pc|pp [--seconds S] [--yes]
     srs-gui ipi [--cpus N] [--rounds R] [--yes]    srs-gui latency [--max MB] [--yes]
     srs-gui pi [--digits 1m] [--threads N] [--yes]    srs-gui crypto [--yes]    srs-gui prime [--limit 1e9] [--yes]
@@ -730,6 +743,9 @@ window page has two entries with the same Alt+letter.
 | `sec_cpu.c` ... `sec_siv.c` | one file per group (cpu, machine, sensors, storage, network, os, gpu, bus, tools, siv) |
 | `sec_stubs.c` | generated from `CHECKLIST.tsv` by `gen_stubs.py`: every SIV item is registered |
 | `burner.c`, `bench.c` | Stress & Burnin engine (CPU load, the GPU part's process); Dhrystone, Whetstone, IPI, memory latency, run history |
+| `cycler.c`, `cycler.h`, `cycler_gui.c`, `cycler_gui.h` | the Core Cycler (3.2): the run engine (one core at a time, the watchdog, the verdict per core, the run record, the run lock and Resume, the report text) and its tab; `sysreport-search cycle` |
+| `cpu_loads.c`, `cpu_topo.c`, `mce_watch.c` | (3.2) the checked single-core loads shared by Stress & Burnin and the Core Cycler; the physical cores and their CPUs from `/sys`; machine-check reports read from the kernel log and tied to a core (shared parts kept apart) |
+| `tests/cycler_unit.c`, `tests/core-cycler-cli-test.sh`, `tests/core-cycler-gui-test.sh` | `make test-cycler`, `make test-cycler-gui`: the Core Cycler on made-up cores, kernel logs and records (1 s per load) |
 | `bench_storage.c` | Storage Benchmark (temporary unlinked test file, O_DIRECT, Linux AIO) |
 | `bench_cachemem.c` | Cache & Memory Benchmark (engine from Linux System Audit 0.2.0) |
 | `bench_compute.c` | CPU Compute benchmark (SGEMM / DGEMM, multiply-add, FFT, N-body, Mandelbrot, ray tracer; SSE2 / AVX2 / AVX-512) |
@@ -836,6 +852,13 @@ were tested on Mesa's lavapipe software renderer (MIT). GPU Burnin's way of find
 matrix libraries (hipBLAS, cuBLAS, CLBlast) are opened at run time when installed and are not
 shipped. SRS Pi's reference checksums were computed once
 with [mpmath](https://mpmath.org) (BSD licence); mpmath is not part of SRS.
+
+The Core Cycler (3.2) is SRS's own C code. Its idea - one core at a time under single-thread loads, to find the core
+that is not stable at its Curve Optimizer value - comes from CoreCycler by sp00n
+(<https://github.com/sp00n/corecycler>) and the core cycler of ZenSMU; the thread modes, the custom time, Resume
+after a crash and the temperature column come from a community Bash "Ryzen Curve Optimizer Stability Tester"
+script (author unknown). Ideas only, no code. The machine-check message wording it reads is the Linux kernel's
+(`drivers/edac/mce_amd.c`). Details: [CREDITS.md](CREDITS.md).
 
 The Big Top (2.5) is SRS's own C code. Its GPU tabs and `sysreport-search gpu-top` reimplement
 amdgpu_top and the parts of libdrm_amdgpu_sys it uses, both by Umio Yasuno (MIT,

@@ -181,6 +181,18 @@ below; they gave the idea of which loads to offer.
 | s-tui by Alex Manuskin and Gil Tsuker (<https://github.com/amanusk/s-tui>) | the choice of loads: its built-in matrix-multiply and SHA-256 burn, and its options for the `stress` tool (square-root, sync, memory and disk-write workers, bytes per worker) | GPL-2.0-or-later |
 | stress by Amos Waterland (<https://github.com/resurrecting-open-source-projects/stress>) | the meaning of its `-c` (sqrt), `-i` (sync), `--vm` (memory) and `--hdd` (disk write) workers, which the side loads follow | GPL-2.0-or-later |
 
+## Core Cycler (3.2)
+
+The Core Cycler (`cycler.c`, `cycler_gui.c`, its loads in `cpu_loads.c`, the cores in `cpu_topo.c`, the machine-check
+reader in `mce_watch.c`) is SRS's own C code. No code is copied from the programs below; they gave the ideas.
+
+| What | Used for | Licence / terms |
+|---|---|---|
+| CoreCycler by sp00n (<https://github.com/sp00n/corecycler>) | the idea: test one core at a time with single-thread loads, so a core that is not stable at its Curve Optimizer value fails at its own highest boost clock, and move on to the next core when one fails | idea only, no code (CoreCycler is PowerShell driving Prime95 / y-cruncher; SRS's loads are its own) |
+| ZenSMU's core cycler | the idea of a per-core cycler for Ryzen Curve Optimizer testing | idea only, no code |
+| A community Bash "Ryzen Curve Optimizer Stability Tester" script (author unknown, no licence stated) | the ideas of the thread modes (one thread, both, each in turn), a custom time per core, resuming after a crash, and a temperature column | ideas only, no code |
+| The Linux kernel source (<https://github.com/torvalds/linux>): its AMD machine-check decoder, `drivers/edac/mce_amd.c` | the wording of the kernel log lines SRS reads ("Corrected error", the CPU and bank line, the unit names such as "Load Store Unit" or "L3 Cache") to tie an error to a core or to a shared part | GPL-2.0 (source); facts only (message wording) |
+
 ## Memory Timings, hardware lists and ACPI (2.4)
 
 SRS's code for these is its own. The register layouts below are facts taken from the projects named;

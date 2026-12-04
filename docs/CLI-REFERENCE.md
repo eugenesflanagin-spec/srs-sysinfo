@@ -20,7 +20,7 @@ SRS has four programs:
 
 So `srs-gui -save` and `sysreport-search -save` do the same thing.
 
-> **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`,
+> **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`, `cycle`,
 > `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists` and `explain`.
 
 > **zsh users:** quote anything with square brackets: `sysreport-search '-save=[cpuid]'`.
@@ -46,6 +46,7 @@ sysreport-search id VVVV[:DDDD[:SSSS:ssss]][:RR] [--bus pci|usb] [--mode tree|sc
 sysreport-search find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|always|never]
 sysreport-search devices [--bus pci|usb|all]
 sysreport-search burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load NAME] [--limit C] [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
+sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
 sysreport-search bench ac|as|dd|dw|ec|ep|lc|lp|pc|pp [--seconds S] [--yes]
 sysreport-search ipi [--cpus N] [--rounds R] [--yes]
 sysreport-search latency [--max MB] [--yes]
@@ -110,7 +111,7 @@ Prints the usage text: every command, `-save`, `--list`, `guide`, the load comma
 `srs-gui` start options. Exit code 0.
 
 ```
-usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
+usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -136,6 +137,10 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load whetstone|matmul|sha256|sqrt] [--limit C]
        [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
         CPU burn-in with a temperature limit (default 10 s, limit 90 C); optional memory, sync and disk-write loads
+  cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle]
+        [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
+        Core Cycler: tests one physical core at a time under checked loads (the rest of the CPU idles) and says which
+        core is not stable at its Curve Optimizer setting; Ctrl+C stops it; --resume continues a run a crash cut short
   bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]
         Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);
         asks first, --yes starts at once
@@ -238,10 +243,9 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Find a safe overclock: the core clock offset up in 25 MHz steps, ONLY the clock (never the power limit,
         never the voltage); ends at the first failure or when a step is slower than the one before; PAUSES at
         the suggested cap (+500 MHz) until its last value is typed then (search continue). CAN CRASH THE PC
-  burner search efficiency [--start W [--confirm start=W]] [--step W] [--to W] [--keep PCT] [...]
+  burner search efficiency [--start W] [--step W] [--to W] [--keep PCT] [...]
         Find best efficiency: a table of LOWER power limits (never above the limit now or the factory limit),
-        the best work per watt that keeps 90 % of the speed; SRS never suggests more power. 3.1.0: on a card
-        whose limit now is above factory, a start above factory (at most the limit now) with --confirm start=W
+        the best work per watt that keeps 90 % of the speed; SRS never suggests more power
   burner search vram [--start MHZ] [--step MHZ] [--to MHZ] [...]
         Find best VRAM speed: the highest memory clock up in 25 MHz steps (1 % of the start above 2500 MHz),
         ONLY the memory clock; GPU Burnin's checked VRAM pattern load and a bandwidth probe at every step;
@@ -287,6 +291,11 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
      --probe|--reset|--export FILE|--import FILE [--replace]] [--dry-run] [--yes]
         IR Blaster: ELK Smart / OCRUSTAR USB infrared dongles - learn and send remote-control codes, kept in IR
         Remote's remotes.json (shared with that app); --send and --learn ask first, --yes starts at once
+  explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]
+  explain --line TEXT [--line TEXT ...] [--json]      (--line - reads lines from standard input)
+        Problems and errors (3.1): the PC's warnings and errors from the kernel log and the journal, repeats
+        grouped, each explained in plain words or marked unknown; --line explains one line from any PC;
+        --entries lists the explanations. Read only; identifiers removed unless --no-redact
   update-lists [--list] [--yes]
         download fresh pci.ids, usb.ids and pnp.ids from their official sources into
         ~/.local/share/srs/lists (no root); SRS then uses the newer of these and the system's copies.
@@ -1825,7 +1834,8 @@ dongle, not confirmed (or no terminal and no `--yes`), nothing learned, or the d
 the temperature stop off, and `--seconds nan` never ended.
 
 `burn` starts at once: it is the burn-in itself, and you choose its threads, time and temperature
-limit on the command line. **Every benchmark asks first** - `bench`, `ipi`, `latency`, `pi`,
+limit on the command line. So does `cycle` (3.2, the Core Cycler): you choose its time, loads and cores on the
+command line. **Every benchmark asks first** - `bench`, `ipi`, `latency`, `pi`,
 `crypto`, `prime` and the ones below - on the terminal (stderr): what it runs, about how long, how
 many CPU threads it keeps busy and (SRS Pi) how much memory it needs, then `Start now? [y/N]`.
 Only `y` starts it. `--yes` (or `-y`) starts it without the question, for scripts. Without a
@@ -1837,8 +1847,8 @@ stop. Never run them on a PC you are not allowed to load.
 **Use at your own risk (2.3.1).** These commands push the CPU, GPU, memory, drives and power supply to
 their limits; SRS comes without any warranty, and its authors are not responsible for any damage (see
 the licence, GNU GPL v3). The question (`Start now (and agree)? [y/N]`), every load command's
-`--help` and `burn` print that notice. **`--yes` counts as agreeing to it** (so do answering `y` and
-starting `burn`). The window asks once with I Agree / I Disagree.
+`--help`, `burn` and `cycle` print that notice. **`--yes` counts as agreeing to it** (so do answering `y` and
+starting `burn` or `cycle`). The window asks once with I Agree / I Disagree.
 
 ```
 $ sysreport-search crypto --threads 1
@@ -1915,6 +1925,81 @@ A limit over 100 °C without `--accept-high-limit` is refused the same way (exit
 ```
 $ sysreport-search burn --limit 105
 burn: a --limit over 100 C needs --accept-high-limit (above 100 C many CPUs and GPUs are already at or near their own maximum; using it means you accept that risk)
+```
+
+### `cycle` - Core Cycler: one core at a time
+
+New in 3.2. In the window this is the **Core Cycler** tab ([User Guide 9.24](USER-GUIDE.md#924-core-cycler)). It
+tests one physical core at a time under checked single-thread loads while the rest of the CPU idles, and says which
+core is not stable at its Curve Optimizer (CO) or voltage setting. A wrong result, a load that stops responding (no
+finished pass for 10 s), a machine-check error the kernel logs for one of the core's CPUs, or a crash fails that core;
+the run then goes on with the next core. **It changes no CPU setting** (finding each core's CO comes in 3.3).
+
+```
+sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps]
+                       [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--preset quick` | About 2 minutes per core | quick |
+| `--preset standard` | About 6 minutes per core | |
+| `--preset overnight` | Standard's time per core, round after round, until Ctrl+C; a failed core is not tested again, and the run ends by itself when every core has failed | |
+| `--minutes N` | A custom run: N minutes per core, a whole number from 1 to 120 (not together with `--preset`) | |
+| `--loads LIST` | Which loads to run, comma-separated: `int` (Integer), `fp` (Floating point), `avx2` (AVX2), `avx512` (AVX-512), `sha` (SHA-256), `steps` (Idle-to-load steps). A load this CPU does not have is refused (exit 2). The time per core is split evenly over them. | every load this CPU can run |
+| `--threads one` | The first thread of each core; its second thread idle | one |
+| `--threads both` | All the core's threads at once | |
+| `--threads cycle` | The first thread, then the second, then both - three steps, each with the full time per core (three times as long); the core fails if any step fails | |
+| `--cores LIST` | Only these cores, in this order: the **Core** numbers of the report (not Linux CPU numbers); a core this CPU does not have is refused (exit 2) | every core |
+| `--resume` | Continue a run that a crash or a closed SRS cut short (it takes no other run options: the run goes on as it was set up). After a restart of the PC the core that was running is marked FAIL ("crash"); after SRS ended without Stop it is tested again (a second time on the same core: FAIL) | |
+| `--skip-late-wait` | Do not wait at the end for errors the kernel reports late | wait |
+| `--yes` (`-y`) | Start even when another SRS benchmark runs (it warns) | |
+
+It **starts at once** when no other SRS load runs, and prints the "Use at your own risk" notice. When another SRS
+benchmark holds `bench.lock` it asks first (`--yes` warns and starts). It does **not** start (exit 2) while a Core
+Cycler run is going in another SRS window or command ("one run per PC"), while an SRS Burner search runs, or with
+`--resume` when there is no interrupted run. When the last run was cut short and you start a new one without
+`--resume`, it says so first ("Starting a new run replaces that record").
+
+Output: one line each time the step changes (example values), then the same text as the window's **Copy report** -
+the preset with the seconds per load, Threads, Loads, the status, the table (Core, CPUs, CO, Result, Failed load /
+after, Errors (MCE), Top clock, Max temp), the machine-check lines and the verdict - and the file it saved:
+
+```
+Core 0 (CPUs 0,8)  Integer  first thread  20 s left
+Core 0 (CPUs 0,8)  Floating point  first thread  20 s left
+...
+Core 7 (CPUs 7,15)  Idle-to-load steps  first thread  20 s left
+Waiting for late errors, 300 s left
+...
+Verdict  core 2 failed under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and test again.
+Summary saved to ~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt
+```
+
+(The real line names your home folder in full.) **Core** and **CPUs** are different numbers: the core's number (the
+physical cores counted from 0 in package, die and core order) and the Linux CPU numbers of its threads - on an
+8-core CPU with SMT, core 3 is usually CPUs 3 and 11. When the kernel log cannot be read (for example
+`kernel.dmesg_restrict = 1`), the Errors column says `not checked`, never 0, and the line under the table says why.
+After the last core it waits up to 5 minutes (the kernel's `check_interval`) for errors reported late; a late error
+for a core that passed turns it into FAIL ("error reported after its turn").
+
+**Ctrl+C** (also SIGTERM or SIGHUP) stops the run and keeps the results so far.
+
+Exit codes, checked in this order: **1** = a core failed (also when the run was then stopped: a failed core is never
+hidden), **130** = stopped (Ctrl+C, SIGTERM, SIGHUP, or the run ended early - for example when its run record could
+not be written), **0** = the run finished and no core failed, **2** = not started or a usage error.
+
+Files: the run record `~/.local/state/srs/core-cycler-run.json` and the lock `core-cycler.lock` beside it
+(`$XDG_STATE_HOME/srs` when that is set); the summary of each run `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt`.
+`sysreport-search -save=[core-cycler]` shows the last run as a report item; it never starts one.
+
+Examples:
+
+```
+sysreport-search cycle                                   # Quick: every core, every load, one thread
+sysreport-search cycle --preset standard --threads cycle # the longer test, each thread on its own and then both
+sysreport-search cycle --minutes 10 --cores 2 --loads avx512,steps   # core 2 again, after its CO was changed
+sysreport-search cycle --resume                          # go on after the PC restarted during a run
 ```
 
 ### `bench` - Dhrystone and Whetstone
