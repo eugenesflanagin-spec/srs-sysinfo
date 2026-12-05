@@ -33,7 +33,7 @@ community. (SRS is an independent project, not affiliated with SIV or its author
 <section class="doc" id="user-guide">
 <h1 id="user-guide--srs-system-information---user-guide">SRS System Information -
 User Guide</h1>
-<p>Version 3.1.1. Package <code>srs-sysinfo</code>. Programs:
+<p>Version 3.2.0. Package <code>srs-sysinfo</code>. Programs:
 <code>srs-gui</code>, <code>sysreport-search</code>,
 <code>srs-root</code>, <code>srs-sysreport</code>, and the GPU service
 <code>/usr/lib/srs/srs-burnerd</code>.</p>
@@ -3917,16 +3917,21 @@ LACT does with it was read in LACT 0.10.1's source, not tried), and
 SRS's fan and LACT rules beside a real LACT or CoolerControl, were not
 tried.</li>
 <li><strong>Core Cycler</strong> (3.2, <a
-href="#user-guide--924-core-cycler">9.24</a>): tested only on made-up cores (2 cores
-x 2 threads) with made-up kernel logs and 1 second per load; no full
-Quick, Standard or Overnight run on a real PC was part of the tests, and
-it has not yet seen a real machine-check error. The core numbering
-against the BIOS's list on CPUs with two CCDs or disabled cores, and
-Intel CPUs, are untested. Its CO read (3.2): the automated tests run
-against a made-up ryzen_smu driver; on real hardware it was checked on a
-Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) on 2026-12-05 - all 8 cores
-read -25, the BIOS's all-core -25. It is read only on Zen 4 Raphael;
-every other family shows "CO: not read on this CPU yet".</li>
+href="#user-guide--924-core-cycler">9.24</a>): the automated tests use made-up cores
+(2 cores x 2 threads) with made-up kernel logs and 1 second per load. On
+real hardware: Quick runs (one thread per core, all six loads) on a
+Ryzen 7 7800X3D, all 8 cores passed with 0 machine-check errors;
+Standard, Overnight and Custom runs, the other thread choices, a real
+failing core, a real machine-check error and a real crash with Resume
+were not tried. The core numbering against the BIOS's list on CPUs with
+two CCDs or disabled cores, and Intel CPUs, are untested. Its CO read
+(3.2): the automated tests run against a made-up ryzen_smu driver; on
+real hardware it was checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one
+CCD) on 2026-12-05 against two real values - it read -25 while -25 was
+applied (by a boot-time SMU tool) and -10 after the BIOS was set to -10
+(raw words 0xFFFFFFE7 / 0xFFFFFFF6). Both were all-core values, so a
+per-core setting was not tried. It is read only on Zen 4 Raphael; every
+other family shows "CO: not read on this CPU yet".</li>
 <li><strong>Installing and removing the packages</strong> (3.0): the
 removal steps that switch SRS's GPU service off and delete its list of
 allowed users were tried with copies of the hooks on made-up folders,
@@ -10752,9 +10757,12 @@ for late errors was cut short (Skip the wait,
 <strong>orange</strong>; green only for a pass with none of these.</p>
 <h4 id="user-guide--the-co-read-from-the-cpu">The CO read from the CPU</h4>
 <p><strong>In plain words:</strong> SRS asks the CPU itself which Curve
-Optimizer value each core has - the value your BIOS set - so the table
-and the verdict can say "core 2 failed at CO -25". It only
-<strong>reads</strong>: nothing about the CPU is changed.</p>
+Optimizer value each core has - usually the value your BIOS set - so the
+table and the verdict can say "core 2 failed at CO -25". It only
+<strong>reads</strong>: nothing about the CPU is changed. The CO line
+and column show the value <strong>in effect</strong>, which can differ
+from the BIOS when a boot-time tool (ZenSMU, ZenTune, ryzenadj) changes
+it - so they are also a way to see such a mismatch.</p>
 <p><strong>How.</strong> The CO lives in the CPU's own management chip
 (the SMU). Linux has no standard way to ask it; SRS uses the
 <strong>ryzen_smu</strong> kernel driver (an extra driver, packaged for
@@ -10799,8 +10807,8 @@ by itself: the line says "CO: not read automatically while ZenTune runs
 report then add "- read while ZenTune runs (it shares the SMU buffer;
 two passes agreed)". To be safe, stop that program before you start (for
 ZenTune's daemon: <code>sudo systemctl stop zentune.service</code>).</p>
-<p><strong>For the first real check.</strong> The tooltip of the CO line
-ends with the raw answers, one 32-bit word per core ("core 0 0xFFFFFFE7,
+<p><strong>To check it by hand.</strong> The tooltip of the CO line ends
+with the raw answers, one 32-bit word per core ("core 0 0xFFFFFFE7,
 ..."; the SMU answers the CO as a signed number sign-extended to 32
 bits, -25 here); <code>SRS_DEBUG_CO=1 sysreport-search cycle ...</code>
 prints the same line. A word whose upper 16 bits are not the sign
@@ -10849,11 +10857,12 @@ SRS (it is replaced at its next start).</td>
 <td><strong>CO: not read on this CPU yet</strong></td>
 <td>SRS reads the CO only on <strong>Zen 4 Raphael</strong> (Ryzen 7000
 desktop; Dragon Range laptops report as Raphael) - checked on a Ryzen 7
-7800X3D (Zen 4 Raphael, one CCD) against its BIOS value (all 8 cores
-read -25, the BIOS's all-core -25). On Zen 3 Vermeer and Cezanne, Zen 4
-Phoenix / Hawk Point and Zen 5 Granite Ridge the message is known from
-public sources too, but SRS does not send it yet; other CPUs have no
-known read.</td>
+7800X3D (Zen 4 Raphael, one CCD) against two real values: it read -25
+while -25 was applied (by a boot-time SMU tool) and -10 after the BIOS
+was set to -10 (raw words 0xFFFFFFE7 / 0xFFFFFFF6). On Zen 3 Vermeer and
+Cezanne, Zen 4 Phoenix / Hawk Point and Zen 5 Granite Ridge the message
+is known from public sources too, but SRS does not send it yet; other
+CPUs have no known read.</td>
 </tr>
 <tr>
 <td><strong>CO: could not be read reliably (another SMU program is busy:
@@ -11056,21 +11065,25 @@ the run ended early), <strong>0</strong> when no core failed,
 options: <a
 href="#cli-reference--cycle---core-cycler-one-core-at-a-time">CLI
 reference</a>.</p>
-<p><strong>Tested on made-up cores only, with short loads.</strong> The
-Core Cycler was built and tested with made-up CPU layouts (2 cores x 2
-threads), made-up kernel logs with machine-check reports in the kernel's
-own wording (also errors from shared parts and reports that arrive
-late), and 1 second per load in the tests - its loads, the run record,
-Resume after a made-up restart or a killed SRS, Stop, the window under a
-virtual display, and the command line. <strong>No full Quick, Standard
-or Overnight run on a real PC was made for these tests, and a real
-machine-check error has not been seen by it yet.</strong> Still to be
-checked on real PCs: the order of the core numbers against the BIOS's CO
-list on CPUs with two CCDs or disabled cores, Intel CPUs (the loads run
-there, but every Intel machine-check error is listed as not tied to a
-core, since the kernel names no part for it), and how the late-error
-wait fits real kernels. If you see something odd, please open an issue
-with the report text.</p>
+<p><strong>Tested on made-up cores, and with Quick runs on one real
+PC.</strong> The Core Cycler was built and tested with made-up CPU
+layouts (2 cores x 2 threads), made-up kernel logs with machine-check
+reports in the kernel's own wording (also errors from shared parts and
+reports that arrive late), and 1 second per load in the tests - its
+loads, the run record, Resume after a made-up restart or a killed SRS,
+Stop, the window under a virtual display, and the command line. On real
+hardware, Quick runs (one thread per core, all six loads) on a Ryzen 7
+7800X3D passed on all 8 cores with 0 machine-check errors, the last one
+with the CO read live and the full wait for late errors. <strong>No
+Standard, Overnight or Custom run on a real PC was made, and a real
+failing core, a real machine-check error and a real crash with Resume
+have not been seen by it yet.</strong> Still to be checked on real PCs:
+the order of the core numbers against the BIOS's CO list on CPUs with
+two CCDs or disabled cores, Intel CPUs (the loads run there, but every
+Intel machine-check error is listed as not tied to a core, since the
+kernel names no part for it), and how the late-error wait fits real
+kernels. If you see something odd, please open an issue with the report
+text.</p>
 <p>Full details of every column: <a
 href="#sections-tools--core-cycler">tools.md</a>.</p>
 <h2 id="user-guide--10-options">10. Options</h2>
@@ -39503,7 +39516,7 @@ same line is in the GPU Information item and on the Try a setting page
 <td><strong>GPU Service</strong></td>
 <td>SRS's GPU service (<code>srs-burnerd</code>): <em>not installed</em>
 / <em>installed, not set up (or not running)</em> / <em>srs-burnerd
-3.1.1 running (changes allowed, inside its limits)</em> / <em>...
+3.2.0 running (changes allowed, inside its limits)</em> / <em>...
 (changes locked: the agreement is not accepted)</em> / <em>... (changes
 locked: its limits file cannot be used)</em> / <em>running, but it does
 not serve this user</em> / <em>running, but not set up for any user</em>
@@ -41318,11 +41331,13 @@ the numbering with your BIOS's per-core list before you change a value
 <td>CO</td>
 <td>The core's Curve Optimizer value its result was tested at (the run's
 start, or the reading at Resume for a turn after it), read from the CPU
-(for example <code>-25</code>), or why not:
-<code>needs the ryzen_smu driver</code>,
+(for example <code>-25</code>; the value in effect, which a tool that
+sets the CO at boot - ZenSMU, ZenTune, ryzenadj - can make differ from
+the BIOS's), or why not: <code>needs the ryzen_smu driver</code>,
 <code>needs the SRS GPU service</code>,
 <code>not read on this CPU yet</code> (SRS reads it only on Zen 4
-Raphael, checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD)),
+Raphael, checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD): it read
+-25 while -25 was applied and -10 after the BIOS was set to -10),
 <code>could not be read reliably</code> (another SMU program, such as
 ZenTune, was busy: two passes did not agree in 3 tries),
 <code>not read</code> (anything else - for example
@@ -41425,7 +41440,10 @@ Start over / Dismiss) or is going in another SRS window.</p>
 a core. The top clock of each core near the CPU's highest boost clock
 (the best cores often a little higher than the rest), and the max
 temperature well below the CPU's limit - one loaded core heats the chip
-much less than an all-core load.</p>
+much less than an all-core load. On the author's Ryzen 7 7800X3D (Quick,
+one thread, all six loads, CO -10 read from the CPU): every core
+<code>Pass</code>, 0 errors, top clock about 5250 MHz (a raised
+reference clock), max temperature 65-75 °C.</p>
 <p><strong>Unusual values and what they suggest.</strong></p>
 <ul>
 <li><code>FAIL</code> with <code>wrong result</code> or
@@ -44002,7 +44020,7 @@ window runs it in a child process to find the items that have nothing to
 show on this PC, only on Options &gt; Check now or Check daily; it never
 runs the network items or Ping.</p>
 <h3 id="cli-reference----version"><code>--version</code></h3>
-<pre><code>sysreport-search 3.1.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+<pre><code>sysreport-search 3.2.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
 Independent project, not affiliated with SIV or its author.
@@ -44127,7 +44145,7 @@ sysreport-search &#39;-save=[all]=full-report.txt&#39;
 sysreport-search &#39;-save=[all]=for-forum.txt&#39;               # identifiers masked (the default)
 sysreport-search &#39;-save=[all]=my-own-copy.txt&#39; --no-redact   # everything, for yourself</code></pre>
 <p>Output starts with a header and then each item:</p>
-<pre><code>srs-gui - System Report Search V3.1.1 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
+<pre><code>srs-gui - System Report Search V3.2.0 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
 Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and machine IDs. To keep them: add --no-redact to the -save command, or untick Menu &gt; Options &gt; Redact identifiers in the window.
 
 [cpuid]  [hardware]
@@ -44637,7 +44655,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--c
 <span id="cli-reference--cb16-7"><a href="#cli-reference--cb16-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-8"><a href="#cli-reference--cb16-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-9"><a href="#cli-reference--cb16-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;nvidia&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;3.1.1&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;3.1.1&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;3.2.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;3.2.0&quot;</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-11"><a href="#cli-reference--cb16-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.2&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-12"><a href="#cli-reference--cb16-12" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-13"><a href="#cli-reference--cb16-13" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
@@ -49712,15 +49730,18 @@ cores), <code>tries</code>, <code>busy</code>, <code>why</code>,
 <code>cores</code> (<code>core</code>, <code>co</code>; only for
 <code>ok</code>), <code>raw</code> (<code>core</code>,
 <code>word</code>: each core's answer word of the last pass in hex, for
-the first real-CPU check; <code>failed</code> with <code>why</code> "the
-SMU did not answer this read message (0xD5)" when every try was refused
-with an echo by every core). Only Raphael is read: checked on a Ryzen 7
-7800X3D (Zen 4 Raphael, one CCD) (all 8 cores -25, the BIOS's all-core
--25; raw word 0xFFFFFFE7, the CO sign-extended; a word that is not
-sign-extended is not believed). The service picks the SMU message from
-its own table (RSMU 0xD5 on Raphael, one core's mask at a time, through
-the ryzen_smu driver's <code>smu_args</code> and <code>rsmu_cmd</code>);
-a message ID, a core or a value in the request is refused as an unknown
+a check by hand; <code>failed</code> with <code>why</code> "the SMU did
+not answer this read message (0xD5)" when every try was refused with an
+echo by every core). Only Raphael is read: checked on a Ryzen 7 7800X3D
+(Zen 4 Raphael, one CCD) against two real values - all 8 cores read -25
+while -25 was applied (by a boot-time SMU tool) and -10 after the BIOS
+was set to -10 (raw words 0xFFFFFFE7 / 0xFFFFFFF6, the CO sign-extended;
+a word that is not sign-extended is not believed). It is the value in
+effect, which a boot-time tool (ZenSMU, ZenTune, ryzenadj) can make
+differ from the BIOS's. The service picks the SMU message from its own
+table (RSMU 0xD5 on Raphael, one core's mask at a time, through the
+ryzen_smu driver's <code>smu_args</code> and <code>rsmu_cmd</code>); a
+message ID, a core or a value in the request is refused as an unknown
 field, and there is no CO write</td>
 </tr>
 <tr>
