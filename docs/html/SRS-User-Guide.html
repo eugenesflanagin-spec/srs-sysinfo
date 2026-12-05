@@ -12531,7 +12531,11 @@ ACPI method evaluation runs BIOS code you type (<a
 href="#user-guide--922-acpi-method-evaluation-experts">9.22</a>). Memory Timings
 reads the AMD memory controller through the <code>ryzen_smu</code>
 driver (an address written to its <code>smn</code> file only selects
-what is read).</li>
+what is read). Since 3.2 the Core Cycler reads each core's Curve
+Optimizer value through SRS's GPU service, which sends the SMU one
+<strong>read</strong> message per core through the same driver (Zen 4
+Raphael only; no SMU write; <a
+href="#user-guide--the-co-read-from-the-cpu">9.24</a>).</li>
 <li><strong>136 "not present" items</strong> are for hardware most PCs
 do not have. <strong>38 Windows-only items</strong> show a Linux
 equivalent or explain why there is none.</li>

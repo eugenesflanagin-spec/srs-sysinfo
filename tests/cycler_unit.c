@@ -892,7 +892,7 @@ static void t_cc_co(void)
     cc_tree(0);
     setenv("SRS_TEST_CYCLER_FAULT", "fp", 1);
     r = co_of(COS_OK, -25, -20);
-    cc_set_co(&r);
+    cc_co_reading(&r);
     cfg_of(&c, L(CL_FP), CC_T_ONE, 1, 0, 0);
     CHECK(cc_start(&c, why, sizeof why) == 0 && run_to_end(&st, 15), "core 0 alone, a wrong result: runs and ends");
     CHECK(st.row[0].state == CC_FAIL && st.row[0].co == -25 && st.co_state == COS_OK, "row 0: FAIL, its CO -25 kept with the row");
@@ -908,7 +908,7 @@ static void t_cc_co(void)
     free(t);
     CHECK(cc_record_get(&rs, &rc, NULL) == 1 && rs.row[0].co == -25 && rs.co_state == COS_OK && strstr(rs.co_line, "-25 to -20"), "... and reads it back");
     r = co_of(COS_OK, -25, -25);
-    cc_set_co(&r);
+    cc_co_reading(&r);
     cfg_of(&c, L(CL_FP), CC_T_ONE, 2, 0, 1);
     CHECK(cc_start(&c, why, sizeof why) == 0 && run_to_end(&st, 20), "both cores, both fail");
     rep = render(&st, &c);
@@ -916,7 +916,7 @@ static void t_cc_co(void)
     CHECK(rep && strstr(rep, "CO (read from the CPU): all-core -25\n"), "report: all-core -25");
     free(rep);
     r = co_of(COS_OK, -25, -20);
-    cc_set_co(&r);
+    cc_co_reading(&r);
     CHECK(cc_start(&c, why, sizeof why) == 0 && run_to_end(&st, 20), "again, cores at -25 and -20");
     rep = render(&st, &c);
     CHECK(strstr(verdict_of(rep), "cores 0 (at CO -25), 1 (at CO -20) failed"), "verdict: each core with its own CO");
@@ -925,7 +925,7 @@ static void t_cc_co(void)
     for (k = 0; k < sizeof na / sizeof na[0]; k++) {
         char m[200];
         r = co_of(na[k].state, 0, 0);
-        cc_set_co(&r);
+        cc_co_reading(&r);
         cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
         CHECK(cc_start(&c, why, sizeof why) == 0 && run_to_end(&st, 15), "a run");
         rep = render(&st, &c);
@@ -935,12 +935,12 @@ static void t_cc_co(void)
     }
     /* Resume after a crash: the rows keep the CO of the run's start; a value that differs now is noted */
     r = co_of(COS_OK, -25, -25);
-    cc_set_co(&r);
+    cc_co_reading(&r);
     cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
     CHECK(crash_child(&c), "the child started a run (CO -25) and went down");
     other_boot();
     r = co_of(COS_OK, -22, -25);
-    cc_set_co(&r);
+    cc_co_reading(&r);
     CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "resume, CO read again: core 0 now -22");
     CHECK(st.row[0].co == -25 && st.row[1].co == -25, "the rows keep the CO of the run's start");
     CHECK(!strcmp(st.co_changed, "CO changed since the run began: core 0 -25 -> -22."), "the change is noted");
@@ -948,7 +948,7 @@ static void t_cc_co(void)
     CHECK(rep && strstr(rep, "CO changed since the run began: core 0 -25 -> -22.\n") && strstr(verdict_of(rep), "core 0 failed at CO -25 under Integer (crash)"),
           "report: the change, and \"core 0 failed at CO -25 under Integer (crash)\"");
     free(rep);
-    cc_set_co(NULL);
+    cc_co_reading(NULL);
     cc_record_clear();
     CHECK(cc_record_get(&rs, NULL, &crashed) == 0, "record cleared");
     cc_untree();

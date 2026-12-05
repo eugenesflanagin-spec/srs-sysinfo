@@ -6327,7 +6327,10 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   modules' power chips over SMBus, the embedded controller opt-in loads `ec_sys` read-only
   ([5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins)), and ACPI method evaluation runs BIOS code
   you type ([9.22](#922-acpi-method-evaluation-experts)). Memory Timings reads the AMD memory controller
-  through the `ryzen_smu` driver (an address written to its `smn` file only selects what is read).
+  through the `ryzen_smu` driver (an address written to its `smn` file only selects what is read). Since 3.2 the
+  Core Cycler reads each core's Curve Optimizer value through SRS's GPU service, which sends the SMU one **read**
+  message per core through the same driver (Zen 4 Raphael only; no SMU write;
+  [9.24](#the-co-read-from-the-cpu)).
 - **136 "not present" items** are for hardware most PCs do not have. **38 Windows-only items**
   show a Linux equivalent or explain why there is none.
 - **Benchmarks** are SRS's own implementations of Dhrystone 2.1 and Whetstone. Scores are for

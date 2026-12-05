@@ -98,11 +98,11 @@ jsok "$TMP/a.json" '[(c["core"], c["co"]) for c in d["result"]["cores"]] == [(0,
 [ "$(ncmd)" = 16 ] && grep -q '0xD5 arg 0x00700000	status 0x01 result 0x0000FFE7' "$LOG" && ! grep -q 'mp1_smu_cmd' "$LOG" \
     && ok "16 RSMU commands (message 0xD5, each core's mask, two passes); no MP1 command" || { bad "the commands"; cat "$LOG"; }
 grep -v -e 'rsmu_cmd	0xD5 arg' -e 'smu_args	arg0' "$LOG" | grep -q . && { bad "something else was written"; cat "$LOG"; } || ok "nothing else written (only smu_args and rsmu_cmd)"
-for q in '{"method":"cpu_co_read","msg":6}' '{"method":"cpu_co_read","core":2,"co":-30}' '{"method":"cpu_co_read","message_id":"0x06"}'; do
+for q in '{"method":"cpu_co_read","msg":213}' '{"method":"cpu_co_read","core":2,"co":-30}' '{"method":"cpu_co_read","message_id":"0xD5"}'; do
     ask "$q" >"$TMP/r.json"
     js "$TMP/r.json" 'd["ok"] is False and d["code"] == "bad-request" and d["error"].startswith("unknown request field")' || { bad "$q accepted"; cat "$TMP/r.json"; }
 done
-for q in '{"method":"cpu_co_write","core":2,"co":-30}' '{"method":"cpu_set_co"}' '{"method":"smu_command","msg":6}'; do
+for q in '{"method":"cpu_co_write","core":2,"co":-30}' '{"method":"cpu_co_apply"}' '{"method":"smu_command","msg":213}'; do
     ask "$q" >"$TMP/r.json"
     js "$TMP/r.json" 'd["ok"] is False and d["code"] == "bad-request" and d["error"].startswith("unknown method")' || { bad "$q accepted"; cat "$TMP/r.json"; }
 done

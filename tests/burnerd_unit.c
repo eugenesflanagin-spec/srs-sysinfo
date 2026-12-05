@@ -575,8 +575,8 @@ int main(void)
     req("{\"method\":\"cpu_co_read\",\"pci\":\"0000:01:00.0\"}", "unknown request field: pci", 0, NULL, 0);
     req("{\"method\":\"cpu-co-read\"}", "unknown method", 0, NULL, 0);
     req("{\"method\":\"cpu_co_write\",\"core\":2,\"co\":-30}", "unknown method", 0, NULL, 0);
-    req("{\"method\":\"cpu_set_co\"}", "unknown method", 0, NULL, 0);
-    req("{\"method\":\"smu_command\",\"msg\":6}", "unknown method", 0, NULL, 0);
+    req("{\"method\":\"cpu_co_apply\"}", "unknown method", 0, NULL, 0);
+    req("{\"method\":\"smu_command\",\"msg\":213}", "unknown method", 0, NULL, 0);
     checks++;
     if (strcmp(bd_method_name(BDM_CPU_CO_READ), "cpu_co_read")) { printf("  FAIL  bd_method_name(BDM_CPU_CO_READ)\n"); fails++; }
     else printf("  ok    cpu_co_read: no fields; msg / message_id / core / pci refused; cpu-co-read, CO writes and SMU commands are unknown methods\n");

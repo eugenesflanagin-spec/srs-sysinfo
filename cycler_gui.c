@@ -4,9 +4,10 @@
  * Threads: all cc_* calls come from the GTK main thread, except cc_stop, which runs in a thread of its own (it waits for
  * the workers, 1-3 s). While that thread runs, the main thread calls only cc_active(); the thread's end is handled in an
  * idle callback on the main thread (or by cycler_tab_shutdown when the main loop has already ended).
- * 3.2 (design 13): each core's CO is read when the tab opens, at Start and at Resume, in a thread of its own
+ * 3.2 (design 13): each core's CO is read when the tab is shown (its "map": not when the window builds it), at Start and
+ * at Resume, in a thread of its own
  * (gpu_tune.c gtune_cpu_co asks SRS's GPU service, up to ~3 s); its end comes back in an idle callback, which shows the
- * line above the table and, for Start / Resume, hands the reading to the engine (cc_set_co) and starts the run.
+ * line above the table and, for Start / Resume, hands the reading to the engine (cc_co_reading) and starts the run.
  *
  * Tests (SRS_TESTING=1 only): SRS_TEST_CYCLER_AUTOSTART=1 starts a run once the tab is built (core 0, the Integer load;
  * only with SRS_TEST_CYCLER_SECS and a made-up SRS_TEST_SYSFS_ROOT, so it can never start a real Quick run);
@@ -427,7 +428,7 @@ static gboolean co_done(gpointer d)
         if (j->go || G.co_busy != 2) G.co_busy = 0;   /* the tab-open reading never ends the wait of a Start */
         co_show();
         if (j->go) {
-            cc_set_co(&j->r);
+            cc_co_reading(&j->r);
             finish_start(j->go == 2, &j->cfg);
         }
         if (G.page) refresh();
@@ -822,6 +823,12 @@ static gboolean autostart(gpointer d)
 }
 
 /* ---- the tab ---- */
+/* the tab is shown (opened, or switched to): read the CO again - not during a run, nor while a reading is under way */
+static void on_page_map(GtkWidget *w, gpointer d)
+{
+    (void)d;
+    if (w == G.page && !G.co_busy && !G.mine && !G.sth) co_read(0, NULL);
+}
 static void on_page_destroy(GtkWidget *w, gpointer d)
 {
     (void)d;
@@ -1025,7 +1032,7 @@ GtkWidget *cycler_tab_build(void)
     g_signal_connect(page, "destroy", G_CALLBACK(on_page_destroy), NULL);
     est_update();
     if (!G.mine && !G.sth) record_show();
-    co_read(0, NULL);
+    g_signal_connect(page, "map", G_CALLBACK(on_page_map), NULL);   /* the CO is read when the tab is shown, not when it is built */
     refresh();
     G.timer = g_timeout_add(500, tick, NULL);
     if (testing()) {

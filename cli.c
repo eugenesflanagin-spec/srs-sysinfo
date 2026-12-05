@@ -641,7 +641,7 @@ static int cycle_go(int resume, const cc_status *old, const cc_cfg *want, const 
         static cs_read co;
         char line[300];
         gtune_cpu_co(&co);
-        cc_set_co(&co);
+        cc_co_reading(&co);
         cs_line(&co, line, sizeof line);
         printf("%s\n", line);
         if (co.state != COS_OK && co.state != COS_NOT_YET && co.why[0]) printf("      (%s)\n", co.why);

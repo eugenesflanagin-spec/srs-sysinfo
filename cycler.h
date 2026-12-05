@@ -99,7 +99,7 @@ int cc_start(const cc_cfg *c, char *why, size_t n);
    SRS's GPU service: gpu_tune.c gtune_cpu_co); the next cc_start / cc_resume takes it (and forgets it). A start without
    one says "CO: not read". At Resume the rows keep the CO of the run's start, and a value that differs now is noted
    (cc_status.co_changed). The engine itself never reads the SMU */
-void cc_set_co(const cs_read *r);
+void cc_co_reading(const cs_read *r);
 /* continue the run whose record says it was still running: finished rows kept. After a crash of the PC (CC_REC_CRASH)
    the running core is FAIL "crash" and the run goes on with the next core. After SRS ended without Stop on the same boot
    (CC_REC_ABORTED) or when SRS cannot tell whether the PC restarted (CC_REC_UNSURE), that core is tested again - unless

@@ -140,7 +140,7 @@ static struct {
     int lock_fd, have_lock;     /* g_mu: the run lock (held from begin to the end of finish) */
     pthread_t th;               /* caller thread only */
     int have_th;
-    cs_read co;                 /* caller thread only: the CO reading for the next start / resume (cc_set_co) */
+    cs_read co;                 /* caller thread only: the CO reading for the next start / resume (cc_co_reading) */
     int have_co;
 } g;
 
@@ -1184,7 +1184,7 @@ fail:
     return -1;
 }
 
-void cc_set_co(const cs_read *r)
+void cc_co_reading(const cs_read *r)
 {
     if (!r) { g.have_co = 0; return; }
     g.co = *r;
