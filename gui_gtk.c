@@ -9017,9 +9017,15 @@ int main(int argc, char **argv)
     if (getenv("GTK_THEME")) snprintf(g_env_theme, sizeof g_env_theme, "%s", getenv("GTK_THEME"));
     g_unsetenv("GTK_THEME");
     gtk_init(&argc, &argv);
-    g_unix_signal_add_full(G_PRIORITY_HIGH, SIGTERM, on_quit_signal, GINT_TO_POINTER(SIGTERM), NULL);   /* 3.2: see on_quit_signal */
-    g_unix_signal_add_full(G_PRIORITY_HIGH, SIGHUP, on_quit_signal, GINT_TO_POINTER(SIGHUP), NULL);
-    g_unix_signal_add_full(G_PRIORITY_HIGH, SIGINT, on_quit_signal, GINT_TO_POINTER(SIGINT), NULL);
+    {   /* 3.2: see on_quit_signal. A signal SRS was started with ignored (nohup, a backgrounded script) stays ignored */
+        static const int qs[3] = { SIGTERM, SIGHUP, SIGINT };
+        int i;
+        for (i = 0; i < 3; i++) {
+            struct sigaction old;
+            if (sigaction(qs[i], NULL, &old) == 0 && old.sa_handler == SIG_IGN) continue;
+            g_unix_signal_add_full(G_PRIORITY_HIGH, qs[i], on_quit_signal, GINT_TO_POINTER(qs[i]), NULL);
+        }
+    }
     gpu_quiet_layers();   /* before any thread: no Vulkan overlay layers (MangoHud ...) in the GPU benchmarks */
     g_gpu_software_only = getenv("SRS_GPU_SOFTWARE_ONLY") && !strcmp(getenv("SRS_GPU_SOFTWARE_ONLY"), "1");
     settings_load();

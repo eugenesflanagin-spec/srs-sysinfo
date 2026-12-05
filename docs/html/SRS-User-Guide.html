@@ -10842,10 +10842,11 @@ time). Leaving the tab, the page or the window while a run goes asks
 on Stress &amp; Burnin; closing SRS normally (or the tab) counts as
 Stop, and so do a shutdown, a restart or a logout and Ctrl+C in the
 terminal SRS was started from (SIGTERM, SIGHUP, SIGINT): SRS stops the
-run first (a few seconds), then ends. If SRS is killed or crashes, the
-next start shows "SRS stopped without Stop". If the desktop itself goes
-away before SRS is told to end, SRS cannot stop the run either: press
-Stop before you log out or shut down.</li>
+run first (a few seconds), then ends (a signal SRS was started with
+ignored, as under <code>nohup</code>, stays ignored). If SRS is killed
+or crashes, the next start shows "SRS stopped without Stop". If the
+desktop itself goes away before SRS is told to end, SRS cannot stop the
+run either: press Stop before you log out or shut down.</li>
 <li><strong>Copy report</strong> and <strong>Menu -&gt; Copy This
 Tab</strong> copy the report with private text masked, like every other
 tab (<strong>Options -&gt; Redact</strong>). Every run that ends is also

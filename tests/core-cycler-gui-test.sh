@@ -84,10 +84,12 @@ d=:$dn
 ok "Xvfb on its own free display ($d); bus: ${DBUS_SESSION_BUS_ADDRESS%%,*}"
 
 # start TAG [VAR=VALUE ...]: the window in the background with the script $TMP/script-TAG; waits until the tab's script runs
+# (SIGINT, SIGHUP, SIGTERM back to their default: a background job of a script inherits SIGINT ignored, nohup SIGHUP,
+# and SRS keeps an ignored signal ignored)
 start() {
     local tag=$1; shift
     rm -f "$TMP/gui-$tag.log"
-    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d "$@" "SRS_TEST_CYCLER_SCRIPT=$TMP/script-$tag" "SRS_TEST_CYCLER_LOG=$TMP/gui-$tag.log" \
+    env --default-signal=INT,HUP,TERM -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d "$@" "SRS_TEST_CYCLER_SCRIPT=$TMP/script-$tag" "SRS_TEST_CYCLER_LOG=$TMP/gui-$tag.log" \
         timeout 120 "$GUI" --gui-new --gui-open=core-cycler >"$TMP/gui-$tag.out" 2>&1 & GPID=$!
     for i in $(seq 1 120); do [ -s "$TMP/gui-$tag.log" ] && return 0; kill -0 "$GPID" 2>/dev/null || break; sleep 0.25; done
     bad "$tag: the Core Cycler tab never ran its script (no tab, or the window ended: exit status below)"

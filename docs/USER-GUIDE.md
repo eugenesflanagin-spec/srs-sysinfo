@@ -5795,7 +5795,8 @@ record (the crash verdict is lost) and loads the CPU again right away. To only l
   record says stopped (no banner next time). Leaving the tab, the page or the window while a run goes asks **Stop
   it** or **Keep running** (and stay), as on Stress & Burnin; closing SRS normally (or the tab) counts as Stop, and so
   do a shutdown, a restart or a logout and Ctrl+C in the terminal SRS was started from (SIGTERM, SIGHUP, SIGINT): SRS
-  stops the run first (a few seconds), then ends. If SRS is killed or crashes, the next start shows "SRS stopped
+  stops the run first (a few seconds), then ends (a signal SRS was started with ignored, as under `nohup`, stays
+  ignored). If SRS is killed or crashes, the next start shows "SRS stopped
   without Stop". If the desktop itself goes away before SRS is told to end, SRS cannot stop the run either: press
   Stop before you log out or shut down.
 - **Copy report** and **Menu -> Copy This Tab** copy the report with private text masked, like every other tab

@@ -784,6 +784,7 @@ static void t_cc_pass_one_core(void)
         }
         nap(0.1);
     }
+    CHECK(crashed == 0, "the own run's record was read while it waited for late errors (the check above ran)");
     crashed = -1;
     CHECK(!cc_tick(&st) && st.phase == 2 && !st.running && !cc_active(), "ends by itself");
     CHECK(!cc_running_anywhere(), "cc_running_anywhere: 0 once the run is over");
