@@ -2,9 +2,9 @@
  * (its codename number) and each core's Curve Optimizer (CO) value, as the BIOS set it.
  *
  * There is NO write here: no "set CO" message ID is compiled into SRS 3.2. The one SMU message this file sends is the
- * per-family "read the CO of one core" message (GetDldoPsmMargin), and only for a family whose reading was checked on a
- * real CPU against its BIOS value (cs_family.verified). Every other family is named, sends nothing and shows
- * "CO: not read on this CPU yet".
+ * per-family "read the CO of one core" message (GetDldoPsmMargin), and only for the one family SRS reads (cs_family.verified:
+ * Zen 4 Raphael, from public sources; the first real-CPU check against a BIOS value is pending). Every other family is
+ * named, sends nothing and shows "CO: not read on this CPU yet".
  *
  * Message IDs (facts, credited in CREDITS.md and the guide; no code copied): RSMU 0xD5 for Zen 4 Raphael / Dragon Range
  * and Zen 5 Granite Ridge, 0x7C Zen 3 Vermeer, 0xC3 Zen 3 Cezanne, 0xE1 Zen 4 Phoenix / Hawk Point - from ZenSMU
@@ -25,8 +25,10 @@
  * when the refusal comes at once (smu.c step 6), leaving the arguments as they were. So a reading is accepted only when:
  * every command's status is OK, no core with a non-zero argument got its own argument back (an echo = not answered),
  * every value is within -50 .. 50, and two passes over all cores in a row give the same values; up to 3 tries, else
- * "could not be read reliably" (naming the other SMU program when one is seen running). One reading at a time in a
- * process (a lock).
+ * "could not be read reliably" (naming the other SMU program when one is seen running) - or, when every try was refused
+ * with an echo by every core (the SMU does not know the message), "the SMU did not answer this read message (0xD5)"
+ * (COS_FAILED). One reading at a time in a process (a lock). The raw answer words of the last pass are kept (nraw / raw)
+ * for the first real-CPU check; their upper 16 bits are shown, not judged.
  *
  * Tests (SRS_TESTING=1): the root is a made-up tree (tests/fake_sysfs.c makes its ryzen_smu files behave like the
  * driver); with SRS_TESTING=1 and no made-up root nothing is read at all - never the real /sys/kernel/ryzen_smu_drv.
@@ -62,7 +64,8 @@ typedef struct {
     const char *zen;                /* "Zen 4" */
     unsigned msg;                   /* the RSMU message that reads one core's CO; 0 = none known */
     int arg;                        /* CS_ARG_* */
-    int verified;                   /* 1 = read on a real CPU against its BIOS value: only then is the message sent */
+    int verified;                   /* 1 = the one family SRS reads (Raphael: from public sources; the first real-CPU check
+                                       against a BIOS value is pending); 0 = known, but no message is sent */
 } cs_family;
 
 typedef struct cs_read_s {
@@ -76,6 +79,9 @@ typedef struct cs_read_s {
     int co[CT_MAX_CORES];           /* its CO */
     int tries;                      /* passes pairs used, 1 .. CS_TRIES (0 = none) */
     char busy[64];                  /* another SMU program seen running ("ZenTune"), "" = none seen */
+    int nraw;                       /* the raw answers of the last pass sent (the first real-CPU check needs them): */
+    int raw_core[CT_MAX_CORES];     /*   "Core N" */
+    unsigned raw[CT_MAX_CORES];     /*   the answer's first 32-bit word as the SMU gave it (the upper 16 bits not judged yet) */
     char why[240];                  /* the details, a plain sentence ("" = nothing to add) */
 } cs_read;
 
@@ -88,8 +94,9 @@ unsigned cs_core_arg(const cs_family *f, int ccd, int core_in_ccd, int index);
 /* the answer's first word -> a CO value: 0 = believable (CS_CO_MIN .. CS_CO_MAX), -1 = not */
 int cs_decode(unsigned raw, int *co);
 /* the CCD and core-in-CCD of each core (c[0..n-1] as ct_cores gives them, sorted): the CCDs numbered by their L3 cache in
-   order, the cores of a CCD in core_id order. Returns 1 when the layout is the tested one (one package, one CCD, every L3
-   known, core ids 0 .. n-1), 0 otherwise */
+   order; a core's position in its CCD is its core_id % 8 (not its place in the list, so an offline core does not shift the
+   others). Returns 1 when the layout is the tested one (one package, one CCD, every L3 known, core ids 0 .. n-1), 0
+   otherwise, -1 when two cores of one CCD would get the same position (the CO cannot be read then) */
 int cs_layout(const ct_core *c, int n, int *ccd, int *core_in_ccd);
 
 /* the driver's folder and its codename (no root needed, sends nothing). Returns 1 when a reading is worth asking for
@@ -111,6 +118,9 @@ const char *cs_state_word(int state);
 const char *cs_short(int state);
 /* the line above the table: "CO (read from the CPU): all-core -25", "... per core, -25 to -18", "CO: needs ..." */
 void cs_line(const cs_read *r, char *b, size_t n);
+/* the raw answer words of the last pass, "core 0 0x0000FFE7, core 1 0x0000FFE7" ("" = none): for the tooltip's details
+   and SRS_DEBUG_CO=1 on the command line (the first real-CPU check) */
+void cs_raw_text(const cs_read *r, char *b, size_t n);
 /* the CO of core (ct_core.index) in r: 1 = found */
 int cs_co_of(const cs_read *r, int core, int *co);
 

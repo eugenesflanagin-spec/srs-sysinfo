@@ -949,13 +949,18 @@ and reads through the ryzen_smu driver (\fI/sys/kernel/ryzen_smu_drv\fR): for ea
 .I smu_args
 and the read message to
 .IR rsmu_cmd ,
-then reads the status and the answer back (RSMU 0xD5 on Zen 4 Raphael, the one family it reads; a family whose read is
-not verified on a real CPU, or unknown, gets state not-yet and no SMU command at all). Every core is read twice and
-only two passes that agree, each with status OK, no echoed request and a value from \-50 to 50, are believed, up to 3
-tries (the driver has one argument buffer for every program and no lock): else state unreliable, naming another SMU
-program seen running (ZenTune, ZenSMU, ryzen_monitor, RyzenAdj, ...). The answer: state (ok, no-driver, not-yet,
-unreliable, failed, not-asked), codename (the driver's number), family, layout_verified (one CCD, no disabled
-cores), tries, busy, why, cores (core, co). A message ID, a core or a value in the request is an unknown field;
+then reads the status and the answer back (RSMU 0xD5 on Zen 4 Raphael, the one family it reads - from public sources;
+the first real-CPU check against a BIOS value is pending; every other family, or an unknown one, gets state not-yet
+and no SMU command at all). A core's position in its CCD is its core_id % 8, the CCD its L3 cache. Every core is read
+twice and only two passes that agree, each with status OK, no echoed request and a value from \-50 to 50, are
+believed, up to 3 tries (the driver has one argument buffer for every program and no lock): else state unreliable,
+naming another SMU program seen running (ZenTune, ZenSMU, ryzen_monitor, RyzenAdj, ...) - or state failed with "the
+SMU did not answer this read message (0xD5)" when every try was refused with an echo by every core. The answer: state
+(ok, no-driver, not-yet, unreliable, failed, not-asked), codename (the driver's number), family, layout_verified (one
+CCD, no disabled or offline cores), tries, busy, why, cores (core, co), raw (core, word: each core's answer of the last
+pass as a 32-bit hex word, for the first real-CPU check; its upper 16 bits are not judged). The service does not
+refuse because another SMU program runs (warn, don't refuse); the Core Cycler window leaves out its own automatic
+read while one runs and reads at Start / Resume with a warning. A message ID, a core or a value in the request is an unknown field;
 there is no CO write (an unknown method).
 .TP
 .B gpu_apply_locked_core_clock

@@ -71,6 +71,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <pthread.h>
 #include <pwd.h>
@@ -183,6 +184,10 @@ static int paths_init(char *why, size_t n)
             return -1;
         }
         if (!strcmp(sock, BD_SOCKET) || !strcmp(conf, BD_CONFIG)) { snprintf(why, n, "the test build never uses the real socket or settings file"); return -1; }
+        {   /* 3.2 review: a made-up root that resolves to the real one ("//", "/tmp/..", a link to /) is refused too */
+            char rp[PATH_MAX];
+            if (!realpath(root, rp) || !strcmp(rp, "/")) { snprintf(why, n, "the test build's SRS_TEST_SYSFS_ROOT must be an existing made-up folder, not the real root"); return -1; }
+        }
         P.test = 1;
         snprintf(P.root, sizeof P.root, "%s", root);
         snprintf(P.socket, sizeof P.socket, "%s", sock);

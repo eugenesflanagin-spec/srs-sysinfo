@@ -82,20 +82,28 @@ error.
     (new file `cpu_smu.c`). Its systemd unit makes those two driver files writable (nothing else of the driver). When
     SRS runs as root it reads directly. Test: tests/cpu_smu_unit.c, tests/burnerd-co-test.sh, tests/burnerd_unit.c.
   - **Only Zen 4 Raphael** (Ryzen 7000 desktop; Dragon Range reports as Raphael) is read: RSMU 0xD5, argument
-    `(CCD << 28) | (core << 20)`, the answer's low 16 bits as a signed number. Zen 3 Vermeer (0x7C) and Cezanne (0xC3),
-    Zen 4 Phoenix / Hawk Point (0xE1) and Zen 5 Granite Ridge (0xD5) are in the table from public sources but not
-    checked on a real CPU, so they send nothing and show "CO: not read on this CPU yet" (as do CPUs with no known read).
+    `(CCD << 28) | (core << 20)` with the core's position from its `core_id % 8` (an offline core does not shift the
+    others), the answer's low 16 bits as a signed number - from public sources; the first real-CPU check against a BIOS
+    value is pending. Zen 3 Vermeer (0x7C) and Cezanne (0xC3), Zen 4 Phoenix / Hawk Point (0xE1) and Zen 5 Granite
+    Ridge (0xD5) are in the table from public sources too, but send nothing and show "CO: not read on this CPU yet" (as
+    do CPUs with no known read). When every try is refused with an echo by every core, the line says "CO: not read -
+    the SMU did not answer this read message (0xD5)" (not "another program is busy"). Each core's raw 32-bit answer
+    word is shown in the CO line's tooltip and with `SRS_DEBUG_CO=1` on the command line (for the first real check).
     Sources: ZenSMU (MIT) and ZenStates-Core (GPL-3.0); facts only, no code (CREDITS.md).
   - **The driver has one argument buffer for every program and no lock** (ZenTune's daemon, ZenSMU, ryzen_monitor ...
     can send commands at the same moment), and it answers "OK" for a command the SMU refused at once, with the request
     left in the buffer. So every core is read twice and only two passes that agree are believed, each with status OK,
     no echoed request and a value from -50 to 50, up to 3 tries; else "CO: could not be read reliably (another SMU
     program is busy: ZenTune)" (named when SRS sees one running). Warn, don't refuse: the test runs either way.
-  - Read when the tab opens (the CO line next to the CPU's name: "CO (read from the CPU): all-core -25" or "... per
-    core, -25 to -18"), at Start and at Resume. The run keeps the CO it started with: the CO column, the run record,
-    Copy report, the summary, `cycle`'s report, and the FAIL verdict "core 2 failed at CO -25 ...". At Resume a CO
-    that changed since the run began is noted ("CO changed since the run began: core 2 -25 -> -22."). Two CCDs or
-    disabled cores: read, with "core numbering not verified on this CPU's layout" (the CCD of a core from its L3 cache).
+  - Read when the tab is shown (the CO line next to the CPU's name: "CO (read from the CPU): all-core -25" or "... per
+    core, -25 to -18"; at most once a minute, never during a Core Cycler run, and not while a known SMU writer such as
+    ZenTune runs: "CO: not read automatically while ZenTune runs (it shares the SMU buffer) - read at Start"), at Start
+    and at Resume (always; with "- read while ZenTune runs ..." when one runs: warn, don't refuse). Each core keeps the
+    CO it ran at: the CO column, the run record, Copy report, the summary, `cycle`'s report, and the FAIL verdict
+    "core 2 failed at CO -25 ...". At Resume the finished cores keep their recorded CO (or none), the cores still to
+    run take the CO read then ("At Resume: CO (read from the CPU): ..."), and a recorded value that changed is noted
+    ("CO changed since the run began: core 2 -25 -> -22."). Two CCDs, disabled or offline cores: read, with "core
+    numbering not verified on this CPU's layout" (the CCD of a core from its L3 cache).
   - Without the driver or the service the line says why - "CO: needs the ryzen_smu driver", "CO: needs the SRS GPU
     service (Setup on the SRS Burner page)" - and nothing else changes. `sysreport-search cycle` prints the CO line
     before the run. Test: tests/cycler_unit.c, tests/core-cycler-gui-test.sh, tests/core-cycler-cli-test.sh (with

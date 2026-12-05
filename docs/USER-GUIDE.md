@@ -5738,11 +5738,28 @@ request, "read the CO of every core": the window cannot name an SMU command, a c
 agreement is not needed for it (it changes nothing). For each core the service sends the one read message of its own
 table and reads the answer back. When SRS itself runs as root it reads the same way without the service.
 
-**When.** When the tab opens (the CO line), at **Start** and at **Resume** (Start waits the moment it takes, at most
-about 3 seconds). The run keeps the CO **it started with**: it is saved in the run record, the summary file, **Copy
-report** and `sysreport-search cycle`'s report. At **Resume** SRS reads again; if a core's CO changed since the run
-began (you changed the BIOS after a crash), the report says so - "CO changed since the run began: core 2 -25 -> -22." -
-and the table keeps the values the run started with.
+**When.** When the tab is shown (the CO line), at **Start** and at **Resume** (Start waits the moment it takes, at
+most about 3 seconds). The tab reads it by itself at most once a minute, never while a Core Cycler run is going (here or
+in another SRS window: "CO: not read while a Core Cycler run is going - read at Start"), and **not while another SMU
+program runs** - see the next paragraph. The run keeps the CO each core runs at: it is saved in the run record, the
+summary file, **Copy report** and `sysreport-search cycle`'s report, and a failed core is named with it ("core 2 failed at
+CO -25"). At **Resume** SRS reads again: the cores that had finished (Pass or FAIL - also the core a crash just failed)
+keep the CO recorded for them, or none; the cores still to run - also a core tested again after SRS stopped without
+Stop - take the CO read now, because that is the value they run at. The report then has two lines: the run's start
+("CO (read from the CPU): all-core -25") and "At Resume: CO (read from the CPU): ...", and, when a recorded value
+differs now (you changed the BIOS after a crash), "CO changed since the run began: core 2 -25 -> -22.".
+
+**Another SMU program running (ZenTune, ZenSMU, RyzenAdj, ryzen_monitor ...).** The ryzen_smu driver has **one**
+command buffer for every program and no lock between them, so two programs talking to the SMU at the same moment can
+mix up each other's commands. SRS does not refuse anything because of that - it warns. While such a program runs, the
+tab does not read the CO by itself: the line says "CO: not read automatically while ZenTune runs (it shares the SMU
+buffer) - read at Start". **Start** and **Resume** still read it; the line, its tooltip and the report then add "- read
+while ZenTune runs (it shares the SMU buffer; two passes agreed)". To be safe, stop that program before you start
+(for ZenTune's daemon: `sudo systemctl stop zentune.service`).
+
+**For the first real check.** The tooltip of the CO line ends with the raw answers, one 32-bit word per core
+("core 0 0x0000FFE7, ..."; the CO is the lower 16 bits as a signed number, -25 here); `SRS_DEBUG_CO=1 sysreport-search
+cycle ...` prints the same line. The upper 16 bits are shown, not judged yet.
 
 **What the CO line can say:**
 
@@ -5750,11 +5767,12 @@ and the table keeps the values the run started with.
 |---|---|
 | **CO (read from the CPU): all-core -25** | Every core has the same value. |
 | **CO (read from the CPU): per core, -25 to -18** | The lowest and the highest value; the CO column has each core's. |
-| ... **- core numbering not verified on this CPU's layout** | Read, but the CPU has two CCDs or disabled cores: compare the cores with your BIOS's list (SRS was checked on one CCD with every core enabled). |
+| ... **- core numbering not verified on this CPU's layout** | Read, but the CPU has two CCDs, disabled cores or a core switched off in Linux: compare the cores with your BIOS's list (SRS was made for one CCD with every core enabled). Each core is read at its own position in its CCD (its `core_id`), so an offline core does not shift the others. |
 | **CO: needs the ryzen_smu driver** | The driver is not loaded. Nothing else changes: the Core Cycler works without it. |
 | **CO: needs the SRS GPU service (Setup on the SRS Burner page)** | The service is not set up, not running for you, or older than this SRS (it is replaced at its next start). |
-| **CO: not read on this CPU yet** | SRS reads the CO only on CPU families where its reading was checked against a real BIOS value: **Zen 4 Raphael** (Ryzen 7000 desktop; Dragon Range laptops report as Raphael). On Zen 3 Vermeer and Cezanne, Zen 4 Phoenix / Hawk Point and Zen 5 Granite Ridge the message is known from public sources but not yet checked on a real CPU, so SRS does not guess; other CPUs have no known read. |
+| **CO: not read on this CPU yet** | SRS reads the CO only on **Zen 4 Raphael** (Ryzen 7000 desktop; Dragon Range laptops report as Raphael) - from public sources; the first real-CPU check against a BIOS value is pending. On Zen 3 Vermeer and Cezanne, Zen 4 Phoenix / Hawk Point and Zen 5 Granite Ridge the message is known from public sources too, but SRS does not send it yet; other CPUs have no known read. |
 | **CO: could not be read reliably (another SMU program is busy: ZenTune)** | The ryzen_smu driver has **one** command buffer for every program and no lock between them. Programs such as ZenTune, ZenSMU, ryzen_monitor or RyzenAdj may send their own commands at the same moment and mix up the answer. SRS therefore reads every core twice and only believes two passes that agree, with a good status, no echoed request and a value between -50 and +50 - up to 3 tries. If that fails, it says so and names the program it sees running (when it sees one); it does not refuse anything: the test runs, the CO column says **could not be read reliably**. Close that program and open the tab again to read it. |
+| **CO: not read - the SMU did not answer this read message (0xD5)** | Every try was refused by every core: the driver gave each core's request back unchanged (its "OK" for a command the SMU does not take). This is not another program being busy - this CPU or its firmware does not answer the message. |
 | **CO: not read - ...** | Anything else (no answer from the service in time, SRS in a Flatpak / Snap sandbox, ...), with the reason. |
 
 **Sources.** The SMU message that reads one core's CO (RSMU 0xD5 on Zen 4 / Zen 5, 0x7C Zen 3 Vermeer, 0xC3 Cezanne,

@@ -74,7 +74,9 @@
  * (only the first command), smu-echo (every command: the false OK), smu-unstable (the core with mask 0x00100000 answers
  * 5 more every other time: two passes never agree), smu-unstable-once (only its first answer is 5 more), smu-out-of-range
  * (every answer 0x00001234). A changed FAKE_SYSFS_FAULT starts the counts again (the unit test changes it between cases).
- * Any open of the REAL /sys/kernel/ryzen_smu_drv (also for reading) is refused and logged as BLOCKED.
+ * Any open of the REAL /sys/kernel/ryzen_smu_drv (also for reading) is refused and logged as BLOCKED, and so is a write-open
+ * of any guarded real path however it is spelled ("///sys/...", "/tmp/../sys/...", relative to an open folder): the path is
+ * folded first (norm_path).
  *
  * Test code only (built by make test-burnerd into DIST/test); never installed, never shipped.
  *
@@ -684,6 +686,35 @@ static ssize_t smu_write(const char *path, int kind, const unsigned char *buf, s
     return (ssize_t)n;
 }
 
+/* a path made plain without touching the disk: "//", "/./" and "x/../" folded ("///sys/./kernel//ryzen_smu_drv" ->
+   "/sys/kernel/ryzen_smu_drv"); relative paths are first put after the folder they are relative to */
+static void norm_path(int dirfd, const char *in, char *out, size_t n)
+{
+    char full[1100], *seg, *sv = NULL;
+    size_t o = 0;
+    if (in[0] != '/') {
+        char lk2[64], dir[900] = "";
+        ssize_t l;
+        if (dirfd == AT_FDCWD) { if (!getcwd(dir, sizeof dir)) dir[0] = 0; }
+        else {
+            snprintf(lk2, sizeof lk2, "/proc/self/fd/%d", dirfd);
+            if ((l = readlink(lk2, dir, sizeof dir - 1)) > 0) dir[l] = 0;
+        }
+        snprintf(full, sizeof full, "%s/%s", dir, in);
+    } else snprintf(full, sizeof full, "%s", in);
+    out[0] = 0;
+    for (seg = strtok_r(full, "/", &sv); seg; seg = strtok_r(NULL, "/", &sv)) {
+        if (!strcmp(seg, ".")) continue;
+        if (!strcmp(seg, "..")) { while (o > 0 && out[o - 1] != '/') o--; if (o > 0) o--; out[o] = 0; continue; }
+        if (o + strlen(seg) + 2 >= n) break;
+        out[o++] = '/';
+        memcpy(out + o, seg, strlen(seg));
+        o += strlen(seg);
+        out[o] = 0;
+    }
+    if (!o && n > 1) { out[0] = '/'; out[1] = 0; }
+}
+
 static int is_real_guarded(const char *p)
 {
     return !strncmp(p, "/sys/", 5) || !strcmp(p, "/sys") || !strncmp(p, "/proc/sys", 9) || (!strncmp(p, "/dev/", 5) && strcmp(p, "/dev/null"));
@@ -698,11 +729,16 @@ static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
     int i, fd, fan = 0;
     *handled = 0;
     if (inside || !rpath) return 0;
-    if (!strncmp(rpath, "/sys/kernel/ryzen_smu_drv", 25)) {   /* 3.2: the REAL driver, read or write: never from a test */
-        *handled = 1;
-        logline(rpath, "(open)", 6, "BLOCKED");
-        errno = EACCES;
-        return -1;
+    {   /* 3.2: the REAL driver, read or write, however the path is spelled ("///sys/kernel/./ryzen_smu_drv", relative to an
+           open folder, "x/../"): never from a test */
+        char np[1100];
+        norm_path(dirfd, rpath, np, sizeof np);
+        if (!strncmp(np, "/sys/kernel/ryzen_smu_drv", 25) && (!np[25] || np[25] == '/')) {
+            *handled = 1;
+            logline(np, "(open)", 6, "BLOCKED");
+            errno = EACCES;
+            return -1;
+        }
     }
     if ((flags & O_ACCMODE) == O_RDONLY) {   /* reads go to the plain files - except od-read-fails-on-N (RTM fix F1 L5) */
         const char *f = getenv("FAKE_SYSFS_FAULT"), *at = f ? strstr(f, "od-read-fails-on-") : NULL;
@@ -765,6 +801,16 @@ static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
         if (i < MAXT) { tracked[i].fd = fd; tracked[i].kind = fan ? 3 : strcmp(base, "power1_cap") ? 1 : 2; snprintf(tracked[i].path, sizeof tracked[i].path, "%s", path); }
         pthread_mutex_unlock(&lk);
         return fd;
+    }
+    {   /* the guarded real paths, however spelled */
+        char np[1100];
+        norm_path(AT_FDCWD, path, np, sizeof np);
+        if (is_real_guarded(np) && !(r && !strncmp(np, r, strlen(r)))) {
+            *handled = 1;
+            logline(np, "(open for writing)", 18, "BLOCKED");
+            errno = EACCES;
+            return -1;
+        }
     }
     if (is_real_guarded(path)) {
         *handled = 1;

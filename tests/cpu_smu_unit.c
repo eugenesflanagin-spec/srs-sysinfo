@@ -14,6 +14,7 @@
 #include "cpu_smu.h"
 #include "cpu_topo.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -61,6 +62,7 @@ static void putb(const void *b, size_t n, const char *fmt, ...)
 #define PUTS(text, ...) putb(text, strlen(text), __VA_ARGS__)
 
 /* a made-up machine: ncore cores (CPUs i and i + ncore), L3 id l3[i]; the driver with codename cn (NULL = no driver) */
+static int offline[64];   /* machine(): CPUs to mark offline (online = 0) */
 static void machine(const char *name, int ncore, const int *l3, const int *core_id, const char *cn)
 {
     int i, t;
@@ -79,6 +81,7 @@ static void machine(const char *name, int ncore, const int *l3, const int *core_
             PUTS("0\n", "/sys/devices/system/cpu/cpu%d/topology/die_id", cpu);
             snprintf(v, sizeof v, "%d\n", l3 ? l3[i] : 0);
             PUTS(v, "/sys/devices/system/cpu/cpu%d/cache/index3/id", cpu);
+            if (cpu < 64 && offline[cpu]) PUTS("0\n", "/sys/devices/system/cpu/cpu%d/online", cpu);
         }
     if (cn) {
         static const unsigned char z[24];
@@ -152,10 +155,13 @@ static void t_layout(void)
     for (i = 0; i < 4; i++) { c[i].index = i; c[i].core_id = i; c[i].l3 = 0; }
     CHECK(cs_layout(c, 4, ccd, cin) == 1 && ccd[3] == 0 && cin[3] == 3, "one L3, core ids 0..3: the tested layout");
     c[2].l3 = c[3].l3 = 8;
-    CHECK(cs_layout(c, 4, ccd, cin) == 0 && ccd[2] == 1 && cin[2] == 0 && cin[3] == 1, "two L3: CCD 1 starts again at core 0, not verified");
-    for (i = 0; i < 4; i++) c[i].l3 = 0;
+    c[2].core_id = 8; c[3].core_id = 9;
+    CHECK(cs_layout(c, 4, ccd, cin) == 0 && ccd[2] == 1 && cin[2] == 0 && cin[3] == 1, "two L3 (core ids 8, 9): CCD 1, positions 0 and 1 (core_id % 8), not verified");
+    for (i = 0; i < 4; i++) { c[i].l3 = 0; c[i].core_id = i; }
     c[3].core_id = 5;
-    CHECK(cs_layout(c, 4, ccd, cin) == 0 && cin[3] == 3, "a gap in core ids: not verified");
+    CHECK(cs_layout(c, 4, ccd, cin) == 0 && cin[3] == 5, "a gap in core ids (core 3 is core_id 5): position 5 from its core_id, not its place in the list; not verified");
+    c[3].core_id = 1;
+    CHECK(cs_layout(c, 4, ccd, cin) == -1, "two cores of one CCD on one position: -1 (cannot be read)");
     c[3].core_id = 3;
     c[1].l3 = -1;
     CHECK(cs_layout(c, 4, ccd, cin) == 0, "an L3 not known: not verified");
@@ -177,6 +183,12 @@ static void t_good(void)
     CHECK(r.co[0] == -25 && r.co[2] == -20 && r.co[7] == -25 && r.core[7] == 7, "each core's value");
     CHECK(cs_co_of(&r, 2, &co) && co == -20 && !cs_co_of(&r, 9, &co), "cs_co_of");
     CHECK(cmds_logged() == 16, "16 commands: every core twice");
+    {
+        char rt[600];
+        cs_raw_text(&r, rt, sizeof rt);
+        CHECK(r.nraw == 8 && r.raw[1] == 0x0000FFE7u && r.raw_core[7] == 7 && strstr(rt, "core 1 0x0000FFE7, core 2 0x0000FFEC"),
+              "the raw answer words of the last pass are kept (core 1 0x0000FFE7, core 2 0x0000FFEC)");
+    }
     l = slurp(logf_);
     CHECK(strstr(l, "0xD5 arg 0x00100000\tstatus 0x01 result 0x0000FFE7") != NULL, "core 1: message 0xD5, its mask, -25 back");
     CHECK(!strstr(l, "BLOCKED") && !strstr(l, "mp1_smu_cmd"), "nothing real opened, no MP1 command");
@@ -193,6 +205,11 @@ static void t_good(void)
         CHECK(j && strstr(j, "\"state\":\"ok\"") && strstr(j, "\"codename\":20") && strstr(j, "{\"core\":7,\"co\":-25}"), "JSON answer");
         CHECK(j && !cs_from_json(j, &b) && b.state == COS_OK && b.n == 8 && b.co[7] == -25 && b.codename == 20 && b.layout_ok &&
               !strcmp(b.family, "Raphael"), "JSON back to the same reading");
+        CHECK(j && strstr(j, "\"raw\":[{\"core\":0,\"word\":\"0x0000FFE7\"}") && b.nraw == 8 && b.raw[7] == 0x0000FFE7u, "JSON: the raw words both ways");
+        free(j);
+        r.raw[0] = 0xABCD0003u;   /* upper 16 bits: shown, not judged */
+        j = cs_json(&r);
+        CHECK(j && !cs_from_json(j, &b) && b.raw[0] == 0xABCD0003u, "JSON: a raw word with its upper 16 bits set goes through unchanged");
         free(j);
         CHECK(cs_from_json("{\"state\":\"ok\",\"cores\":[{\"core\":0,\"co\":-77}]}", &b) && b.state == COS_FAILED, "JSON: an impossible value is refused");
         CHECK(cs_from_json("{\"state\":\"ok\",\"cores\":[]}", &b) && b.state == COS_FAILED, "JSON: ok without cores is refused");
@@ -248,12 +265,15 @@ static void t_faults(void)
     setenv("FAKE_SYSFS_FAULT", "smu-unstable-once", 1);
     CHECK(cs_smu_read(root, &r) == 0 && r.state == COS_OK && r.tries == 2 && r.co[1] == -25, "passes disagree once: read on the second try");
     setenv("FAKE_SYSFS_FAULT", "smu-echo", 1);
-    CHECK(cs_smu_read(root, &r) && r.state == COS_UNRELIABLE && strstr(r.why, "came back unchanged"), "the false OK (echo) is caught");
+    CHECK(cs_smu_read(root, &r) && r.state == COS_FAILED && !strcmp(r.why, "the SMU did not answer this read message (0xD5)") && !r.busy[0],
+          "every try refused with an echo by every core: failed, \"the SMU did not answer this read message (0xD5)\" (not \"another program is busy\")");
+    cs_line(&r, line, sizeof line);
+    CHECK(!strcmp(line, "CO: not read - the SMU did not answer this read message (0xD5)"), "  ... its line");
     setenv("FAKE_SYSFS_FAULT", "smu-out-of-range", 1);
     CHECK(cs_smu_read(root, &r) && r.state == COS_UNRELIABLE && strstr(r.why, "impossible value"), "an impossible value is caught");
     unsetenv("FAKE_SYSFS_FAULT");
     fake_co("0x00000000 -25\n0x00100000 -25\n");   /* cores 2..7 not answered: the false OK */
-    CHECK(cs_smu_read(root, &r) && r.state == COS_UNRELIABLE, "cores the SMU does not answer: not reliable");
+    CHECK(cs_smu_read(root, &r) && r.state == COS_UNRELIABLE && strstr(r.why, "came back unchanged"), "some cores echo, others answer (mixed): could not be read reliably");
     {   /* the driver takes exactly 24 / 4 bytes, else 0 */
         char p[600];
         int fd;
@@ -264,6 +284,31 @@ static void t_faults(void)
         if (fd >= 0) close(fd);
         CHECK(w == 0, "made-up driver: 23 bytes to smu_args -> 0 (nothing kept)");
     }
+}
+
+static void t_offline(void)
+{
+    cs_read r;
+    char line[300], *l;
+    printf("== a core offline: positions from core_id, not from the list\n");
+    memset(offline, 0, sizeof offline);
+    offline[3] = offline[11] = 1;   /* core 3: both its CPUs offline */
+    machine("offline", 8, NULL, NULL, "20\n");
+    memset(offline, 0, sizeof offline);
+    fake_co("0x00000000 -20\n0x00100000 -21\n0x00200000 -22\n0x00300000 -23\n0x00400000 -24\n0x00500000 -25\n0x00600000 -26\n0x00700000 -27\n");
+    log_reset();
+    CHECK(cs_smu_read(root, &r) == 0 && r.state == COS_OK && r.n == 7 && !r.layout_ok, "7 cores read, numbering not verified");
+    CHECK(r.core[3] == 3 && r.co[3] == -24 && r.co[6] == -27, "Core 3 of the list is core_id 4: mask 0x00400000 (-24), not 0x00300000 (-23)");
+    l = slurp(logf_);
+    CHECK(!strstr(l, "arg 0x00300000") && strstr(l, "arg 0x00700000"), "the offline core's mask is never sent");
+    free(l);
+    cs_line(&r, line, sizeof line);
+    CHECK(strstr(line, "core numbering not verified") != NULL, "  ... the line says so");
+    offline[11] = 1;   /* only the second thread of core 3 offline: every core still there */
+    machine("onethread", 8, NULL, NULL, "20\n");
+    memset(offline, 0, sizeof offline);
+    fake_co("0x00000000 -20\n0x00100000 -21\n0x00200000 -22\n0x00300000 -23\n0x00400000 -24\n0x00500000 -25\n0x00600000 -26\n0x00700000 -27\n");
+    CHECK(cs_smu_read(root, &r) == 0 && r.n == 8 && r.layout_ok && r.co[3] == -23, "one thread offline: 8 cores, the tested layout, core 3 = -23");
 }
 
 static void t_not_read(void)
@@ -293,6 +338,8 @@ static void t_not_read(void)
     CHECK(cs_precheck(root, &r) == 1, "precheck: Raphael is worth asking");
     CHECK(cs_precheck(z, &r) == 0 && r.state == COS_NOT_ASKED, "SRS_TESTING=1 with no made-up root: not asked (the real driver is never read)");
     CHECK(cs_smu_read("/", &r) && r.state == COS_NOT_ASKED, "  ... nor with \"/\"");
+    CHECK(cs_smu_read("//", &r) && r.state == COS_NOT_ASKED && cs_smu_read("/tmp/..", &r) && r.state == COS_NOT_ASKED &&
+          cs_smu_read("/./", &r) && r.state == COS_NOT_ASKED, "  ... nor with \"//\", \"/tmp/..\" or \"/./\" (they resolve to /)");
     cs_line(&r, line, sizeof line);
     CHECK(!strncmp(line, "CO: not read - test mode", 24), "line: not read - test mode");
     r.state = COS_NO_SERVICE;
@@ -320,10 +367,20 @@ int main(void)
     t_layout();
     t_good();
     t_two_ccd();
+    t_offline();
     t_faults();
     t_not_read();
     log_reset();
     CHECK(!blocked, "the shim never saw an open of the real driver");
+    {   /* the shim's guard folds the path first: a guarded real path spelled with extra slashes, "." and ".." is still refused
+           (tried on /proc/sys with a name that does not exist: harmless even if the guard failed) */
+        int fd = open("///proc//./sys/../sys/srs-test-no-such-file", O_WRONLY | O_CREAT | O_CLOEXEC, 0600), e = errno;
+        char *l = slurp(logf_);
+        if (fd >= 0) close(fd);
+        CHECK(fd < 0 && e == EACCES && strstr(l, "/proc/sys/srs-test-no-such-file\t(open for writing)\tBLOCKED"),
+              "the shim refuses \"///proc//./sys/../sys/...\" as /proc/sys (the path folded), BLOCKED in its log");
+        free(l);
+    }
     {
         char cmd[300];
         snprintf(cmd, sizeof cmd, "rm -rf -- '%s'", base);

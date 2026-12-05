@@ -951,7 +951,8 @@ static void s_amd_smu(srs_out *o)
         so_kv(o, labels[i], C_BLACK, *v ? v : "-");
     }
     so_par(o);
-    so_note(o, "Read-only: srs-gui never sends SMU commands (rsmu_cmd / mp1_smu_cmd / smn are not touched).");
+    so_note(o, "Read-only: this page sends no SMU commands (rsmu_cmd / mp1_smu_cmd / smn are not touched here); the Core Cycler's "
+               "CO read sends one read message per core through srs-burnerd.");
 }
 
 /* ----------------------------------------------------------------------

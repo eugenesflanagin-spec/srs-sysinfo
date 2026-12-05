@@ -1955,8 +1955,9 @@ starts a run. How to use it, step by step: [User Guide 9.24](../USER-GUIDE.md#92
 **What you see in a report.** Not run yet: `Status Not run yet`, where to run it
 (`Benchmarks & Stress > Core Cycler`) and the command line. After a run, the same text as the tab's **Copy
 report**: the preset with its seconds per load, the Threads choice and the loads, the CO line of the run's start
-(for example `CO (read from the CPU): all-core -25`, or why it was not read; at Resume `CO changed since the run began:
-core 2 -25 -> -22.` when a value changed), the status line, the table,
+(for example `CO (read from the CPU): all-core -25`, or why it was not read; after Resume also `At Resume: CO (read from
+the CPU): ...` - the CO the cores still to run run at - and `CO changed since the run began: core 2 -25 -> -22.` when a
+recorded value changed), the status line, the table,
 the machine-check lines and the verdict. When the run was cut short (a crash, or SRS stopped without Stop) a note
 says how to resume it.
 
@@ -1964,7 +1965,7 @@ says how to resume it.
 |---|---|
 | Core | The core's number: the physical cores counted from 0 in package, die and core order. On a CPU with two CCDs or with disabled cores, compare the numbering with your BIOS's per-core list before you change a value (SRS was tested on made-up cores only). |
 | CPUs | The Linux CPU numbers of that core's threads (for example `3,11` on an 8-core CPU with SMT). |
-| CO | The core's Curve Optimizer value when the run started, read from the CPU (for example `-25`), or why not: `needs the ryzen_smu driver`, `needs the SRS GPU service`, `not read on this CPU yet` (SRS reads it only on Zen 4 Raphael, where its reading was checked), `could not be read reliably` (another SMU program, such as ZenTune, was busy: two passes did not agree in 3 tries), `not read` (anything else; a run recorded before 3.2's CO read). |
+| CO | The core's Curve Optimizer value when the run started, read from the CPU (for example `-25`), or why not: `needs the ryzen_smu driver`, `needs the SRS GPU service`, `not read on this CPU yet` (SRS reads it only on Zen 4 Raphael: from public sources, the first real-CPU check is pending), `could not be read reliably` (another SMU program, such as ZenTune, was busy: two passes did not agree in 3 tries), `not read` (anything else - for example `the SMU did not answer this read message (0xD5)`; a run recorded before 3.2's CO read). After Resume a core still to run shows the CO read at Resume, a finished core the one it ran at. |
 | Result | `Pass` (green), `FAIL` (red), `testing...`, `waiting`, `not tested` (also the core being tested when Stop was pressed during its first pass; in a later Overnight round it keeps its Pass), `Skipped`, `interrupted` for the core a cut-short run was on (a crash, or SRS stopped without Stop), or `testing (another SRS window)` while the run is going there. |
 | Failed load / after | The load and the time into it when the core failed, and why: `wrong result`, `load stopped responding`, `machine-check error`, `machine-check error before its turn`, `error reported after its turn`, `crash` or `SRS itself stopped twice while this core was tested`. While a core runs: the load and the seconds left. |
 | Errors (MCE) | Machine-check errors the kernel logged for that core's CPUs during the run; `(late)` when one came after its turn; `not checked` when the kernel log could not be read (never 0 then). |
@@ -1987,7 +1988,10 @@ Resume does next: `core 2: the PC went down during its turn - probably not stabl
 CO line (read when the tab opens, at Start and at Resume: `CO (read from the CPU): all-core -25` or `... per core, -25
 to -18`, `- core numbering not verified on this CPU's layout` on two CCDs or disabled cores, `CO: needs the ryzen_smu
 driver`, `CO: needs the SRS GPU service (Setup on the SRS Burner page)`, `CO: not read on this CPU yet`, `CO: could not
-be read reliably (another SMU program is busy: ZenTune)`), **Time** (Quick, about 2 minutes per core; Standard, about 6; Overnight (until Stop), Standard's time round
+be read reliably (another SMU program is busy: ZenTune)`; the tab reads by itself at most once a minute, not during a run,
+and not while a known SMU writer runs: `CO: not read automatically while ZenTune runs (it shares the SMU buffer) - read
+at Start`; Start reads it then and adds `- read while ZenTune runs ...`; the tooltip ends with the raw answer words),
+**Time** (Quick, about 2 minutes per core; Standard, about 6; Overnight (until Stop), Standard's time round
 after round; Custom, 1 to 120 minutes per core - always split evenly over the loads chosen; the Quick and Standard
 buttons show the total for this CPU), **Loads** (Integer, Floating point, AVX2, AVX-512, SHA-256, Idle-to-load steps; AVX2 and
 AVX-512 are hidden when the CPU lacks them), **Threads** (One thread, Both threads, Cycle A -> B -> both), the

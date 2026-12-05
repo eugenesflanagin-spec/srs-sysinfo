@@ -191,6 +191,9 @@ void gtune_read(gtune_status *st, int wake);
    (COS_NOT_ASKED). Blocking: the window calls it from a thread of its own */
 struct cs_read_s;
 void gtune_cpu_co(struct cs_read_s *out);
+/* 3.2 review: is a known SMU writer running (ZenTune, ZenSMU, RyzenAdj, ryzen_monitor, ...; cpu_smu.c cs_busy_program over
+   /proc, or the made-up root's in a test)? 1 = yes, name says which; 0 = none seen (or a test without a made-up root) */
+int gtune_cpu_co_writer(char *name, size_t n);
 /* 3.0 RTM final fixes (p1-F12 / p2-F15): wake applies to the card at PCI address wake_pci only (NULL or "" = every card) */
 void gtune_read_pci(gtune_status *st, int wake, const char *wake_pci);
 /* the card shown by default: the first one with tuning controls, else the first; -1 = no graphics card */

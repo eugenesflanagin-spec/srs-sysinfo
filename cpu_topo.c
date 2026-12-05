@@ -6,6 +6,7 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,9 +16,14 @@ static const char *ct_root(void)
 {
     const char *t = getenv("SRS_TESTING");
     const char *r = getenv("SRS_TEST_SYSFS_ROOT");
+    char rp[PATH_MAX];
     if (!t || strcmp(t, "1") != 0)
         return "";
-    return r && r[0] == '/' && r[1] && strlen(r) < 200 ? r : "";
+    if (!r || r[0] != '/' || !r[1] || strlen(r) >= 200)
+        return "";
+    if (realpath(r, rp) && !strcmp(rp, "/"))   /* "//", "/tmp/..": the real root, not a made-up one (3.2 review) */
+        return "";
+    return r;
 }
 
 /* one integer from a sysfs file; 0 = read, -1 = missing or not a number */

@@ -95,6 +95,8 @@ jsok "$TMP/a.json" 'd["ok"] is True and d["result"]["state"] == "ok" and d["resu
     "cpu_co_read: ok, Raphael, layout verified, first try"
 jsok "$TMP/a.json" '[(c["core"], c["co"]) for c in d["result"]["cores"]] == [(0,-25),(1,-25),(2,-20),(3,-25),(4,-25),(5,-25),(6,-25),(7,-25)]' \
     "every core's CO: -25, core 2 at -20"
+jsok "$TMP/a.json" '[(r["core"], r["word"]) for r in d["result"]["raw"]][:3] == [(0,"0x0000FFE7"),(1,"0x0000FFE7"),(2,"0x0000FFEC")] and len(d["result"]["raw"]) == 8' \
+    "the raw answer words of the last pass (0x0000FFE7 = -25, 0x0000FFEC = -20)"
 [ "$(ncmd)" = 16 ] && grep -q '0xD5 arg 0x00700000	status 0x01 result 0x0000FFE7' "$LOG" && ! grep -q 'mp1_smu_cmd' "$LOG" \
     && ok "16 RSMU commands (message 0xD5, each core's mask, two passes); no MP1 command" || { bad "the commands"; cat "$LOG"; }
 grep -v -e 'rsmu_cmd	0xD5 arg' -e 'smu_args	arg0' "$LOG" | grep -q . && { bad "something else was written"; cat "$LOG"; } || ok "nothing else written (only smu_args and rsmu_cmd)"
@@ -130,8 +132,15 @@ jsok "$TMP/a.json" 'd["result"]["state"] == "unreliable" and "different values" 
 stop
 start FAKE_SYSFS_FAULT=smu-echo || exit 1
 co
-jsok "$TMP/a.json" 'd["result"]["state"] == "unreliable" and "came back unchanged" in d["result"]["why"]' "the driver's false OK (arguments echoed) is caught"
+jsok "$TMP/a.json" 'd["result"]["state"] == "failed" and d["result"]["why"] == "the SMU did not answer this read message (0xD5)" and d["result"]["busy"] is None' \
+    "every try refused with an echo by every core (the driver's false OK): failed, \"the SMU did not answer this read message (0xD5)\""
 stop
+cp "$SMU/fake_co" "$TMP/fake_co.all"; printf '0x00000000 -25\n0x00100000 -25\n' >"$SMU/fake_co"   # cores 2..7 not answered
+start || exit 1
+co
+jsok "$TMP/a.json" 'd["result"]["state"] == "unreliable" and "came back unchanged" in d["result"]["why"]' "some cores echo, others answer: could not be read reliably"
+stop
+cp "$TMP/fake_co.all" "$SMU/fake_co"
 
 echo "== two CCDs"
 machine 16 8; driver 20

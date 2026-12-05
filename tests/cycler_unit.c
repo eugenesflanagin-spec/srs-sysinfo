@@ -948,6 +948,70 @@ static void t_cc_co(void)
     CHECK(rep && strstr(rep, "CO changed since the run began: core 0 -25 -> -22.\n") && strstr(verdict_of(rep), "core 0 failed at CO -25 under Integer (crash)"),
           "report: the change, and \"core 0 failed at CO -25 under Integer (crash)\"");
     free(rep);
+    CHECK(!strcmp(st.co_line, "CO (read from the CPU): all-core -25") && !strcmp(st.co_resume_line, "At Resume: CO (read from the CPU): per core, -25 to -22"),
+          "co_line stays the run's start; the reading at Resume is its own line");
+
+    /* (a) no CO recorded at the start, read at Resume: the crashed core keeps none, the core still to run takes it */
+    puts("  -- (a) no CO at the start, read at Resume");
+    cc_co_reading(NULL);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    CHECK(crash_child(&c), "the child started a run without a CO reading and went down");
+    other_boot();
+    r = co_of(COS_OK, -22, -20);
+    cc_co_reading(&r);
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "resume with a reading");
+    CHECK(st.row[0].state == CC_FAIL && st.row[0].co == CS_CO_NONE, "the crashed core (finished) keeps no CO: it ran without one being read");
+    CHECK(st.row[1].state == CC_PASS && st.row[1].co == -20, "the core still to run takes the CO read at Resume (-20)");
+    CHECK(!strcmp(st.co_line, "CO: not read") && !strcmp(st.co_resume_line, "At Resume: CO (read from the CPU): per core, -22 to -20") &&
+          !st.co_changed[0], "co_line stays \"CO: not read\" (the start); \"At Resume: ...\"; nothing recorded, so no change note");
+    rep = render(&st, &c);
+    CHECK(strstr(verdict_of(rep), "core 0 failed under Integer (crash)") && !strstr(verdict_of(rep), "at CO"), "verdict: no CO for the crashed core");
+    CHECK(rep && strstr(rep, "At Resume: CO (read from the CPU): per core, -22 to -20\n") && row_has(rep, "1      1,3", " -20 ", "Pass"), "report: the Resume line, core 1 at -20");
+    free(rep);
+
+    /* (b) CO recorded at the start, the BIOS changed before Resume: finished rows keep theirs, the rest take the new one */
+    puts("  -- (b) CO recorded, the BIOS changed before Resume");
+    r = co_of(COS_OK, -25, -25);
+    cc_co_reading(&r);
+    CHECK(crash_child(&c), "the child started a run (all-core -25) and went down on core 0");
+    other_boot();
+    r = co_of(COS_OK, -22, -20);
+    cc_co_reading(&r);
+    setenv("SRS_TEST_CYCLER_FAULT", "int", 1);
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "resume, core 1 then fails");
+    unsetenv("SRS_TEST_CYCLER_FAULT");
+    CHECK(st.row[0].co == -25 && st.row[1].co == -20, "core 0 (crashed at -25) keeps -25; core 1 ran at -20");
+    CHECK(!strcmp(st.co_changed, "CO changed since the run began: core 0 -25 -> -22, core 1 -25 -> -20."), "the change note names both");
+    CHECK(!strcmp(st.co_line, "CO (read from the CPU): all-core -25"), "co_line stays the run's start");
+    rep = render(&st, &c);
+    CHECK(strstr(verdict_of(rep), "cores 0 (at CO -25), 1 (at CO -20) failed"), "verdict: each core at the CO it ran at");
+    free(rep);
+    t = slurp(path);
+    CHECK(t && strstr(t, "\"co_resume_line\":\"At Resume: CO (read from the CPU): per core, -22 to -20\"") && strstr(t, "\"co\":-20"),
+          "the record keeps the Resume line and core 1's -20");
+    free(t);
+
+    /* SRS ended without Stop (same boot): the core tested again takes the CO read at Resume */
+    puts("  -- a core tested again after SRS stopped without Stop");
+    r = co_of(COS_OK, -25, -25);
+    cc_co_reading(&r);
+    CHECK(crash_child(&c), "the child (all-core -25) went down on core 0, same boot");
+    r = co_of(COS_OK, -22, -22);
+    cc_co_reading(&r);
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "resume");
+    CHECK(st.row[0].state == CC_PASS && st.row[0].co == -22 && st.row[1].co == -22, "core 0, tested again, ran at -22 (its row says so)");
+    CHECK(strstr(st.co_changed, "core 0 -25 -> -22") != NULL, "  ... and the change is noted");
+
+    /* review 6: a reading handed over for a start that did not happen is not kept for a later one */
+    r = co_of(COS_OK, -30, -30);
+    cc_co_reading(&r);
+    g_fake_burn = 1;
+    CHECK(cc_start(&c, why, sizeof why) == -1, "a start refused (Stress & Burnin runs)");
+    g_fake_burn = 0;
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0 && run_to_end(&st, 15), "the next start, without a new reading");
+    CHECK(st.row[0].co == CS_CO_NONE && !strcmp(st.co_line, "CO: not read"), "the refused start's reading was forgotten: \"CO: not read\", not -30");
+
     cc_co_reading(NULL);
     cc_record_clear();
     CHECK(cc_record_get(&rs, NULL, &crashed) == 0, "record cleared");

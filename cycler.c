@@ -313,6 +313,8 @@ static char *record_body(const cc_status *st, const cc_cfg *c, const char *state
     j_str(f, st->co_line);
     fprintf(f, ",\"co_changed\":");
     j_str(f, st->co_changed);
+    fprintf(f, ",\"co_resume_line\":");
+    j_str(f, st->co_resume_line);
     fprintf(f, ",\"rows\":[");
     for (i = 0; i < st->nrows; i++) {
         const cc_row *r = &st->row[i];
@@ -506,6 +508,7 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
             snprintf(st->co_line, sizeof st->co_line, "CO: not recorded for this run");
         }
         tj_text(tj_key(buf, "co_changed"), st->co_changed, sizeof st->co_changed);
+        tj_text(tj_key(buf, "co_resume_line"), st->co_resume_line, sizeof st->co_resume_line);
         rows = tj_key(buf, "rows");
         for (i = 0; i < CT_MAX_CORES; i++) {
             const char *r = tj_at(rows, i);
@@ -1193,39 +1196,45 @@ void cc_co_reading(const cs_read *r)
 
 static void co_text(int v, char *b, size_t n) { snprintf(b, n, v > 0 ? "+%d" : "%d", v); }
 
-/* g_mu held, g.st set up: a fresh start takes the reading for every row; a resumed run keeps the CO of its start and notes
-   a value that differs now (rows without one take it). The reading is used once */
+/* g_mu held, g.st set up. A fresh start: every row takes the reading (the run-start CO, co_state / co_line). A resumed
+   run (3.2 review): co_state / co_line stay those of the run's start; a finished row (Pass, FAIL, Skipped - also the core a
+   crash just failed) keeps the CO recorded for it, or none; a row still to run (also a core tested again after SRS
+   stopped without Stop) takes the CO read now, the CO it will run at. The reading at Resume is shown as its own line
+   (co_resume_line), and a recorded value that differs now is noted (co_changed). The reading is used once */
 static void co_apply(int resumed)
 {
-    int i, have_old = 0, co;
-    char ch[240] = "";
-    for (i = 0; resumed && i < g.st.nrows; i++) if (g.st.row[i].co != CS_CO_NONE) have_old = 1;
-    if (!g.have_co) {
-        if (!resumed) { g.st.co_state = COS_NOT_ASKED; snprintf(g.st.co_line, sizeof g.st.co_line, "CO: not read"); }
-        g.st.co_changed[0] = 0;
-        return;
-    }
-    g.have_co = 0;
+    int i, co, have;
+    char ch[240] = "", t[200];
     g.st.co_changed[0] = 0;
-    if (!have_old) {
+    if (!resumed) {
+        g.st.co_resume_line[0] = 0;
+        if (!g.have_co) { g.st.co_state = COS_NOT_ASKED; snprintf(g.st.co_line, sizeof g.st.co_line, "CO: not read"); return; }
+        g.have_co = 0;
         g.st.co_state = g.co.state;
         cs_line(&g.co, g.st.co_line, sizeof g.st.co_line);
+        for (i = 0; i < g.st.nrows; i++) if (cs_co_of(&g.co, g.st.row[i].core, &co)) g.st.row[i].co = co;
+        return;
     }
+    if (!g.have_co) return;   /* nothing read at Resume: every row keeps what was recorded */
+    g.have_co = 0;
+    cs_line(&g.co, t, sizeof t);
+    snprintf(g.st.co_resume_line, sizeof g.st.co_resume_line, "At Resume: %s", t);
     for (i = 0; i < g.st.nrows; i++) {
         cc_row *r = &g.st.row[i];
-        if (!cs_co_of(&g.co, r->core, &co)) continue;
-        if (r->co == CS_CO_NONE || !have_old) r->co = co;
-        else if (r->co != co && strlen(ch) + 40 < sizeof ch) {
+        int to_run = r->state == CC_WAIT || r->state == CC_RUN;
+        have = cs_co_of(&g.co, r->core, &co);
+        if (r->co != CS_CO_NONE && have && r->co != co && strlen(ch) + 40 < sizeof ch) {
             char a[16], b[16];
             co_text(r->co, a, sizeof a);
             co_text(co, b, sizeof b);
             snprintf(ch + strlen(ch), sizeof ch - strlen(ch), "%score %d %s -> %s", ch[0] ? ", " : "", r->core, a, b);
         }
+        if (to_run) r->co = have ? co : CS_CO_NONE;   /* the CO it will run at */
     }
     if (ch[0]) snprintf(g.st.co_changed, sizeof g.st.co_changed, "CO changed since the run began: %s.", ch);
 }
 
-int cc_start(const cc_cfg *c, char *why, size_t n)
+static int start_run(const cc_cfg *c, char *why, size_t n)
 {
     int i, j;
     if (!c) { snprintf(why, n, "No settings."); return -1; }
@@ -1256,7 +1265,7 @@ int cc_start(const cc_cfg *c, char *why, size_t n)
     return i;
 }
 
-int cc_resume(char *why, size_t n)
+static int resume_run(char *why, size_t n)
 {
     static cc_status rs;   /* caller thread only */
     cc_cfg rc;
@@ -1298,6 +1307,20 @@ int cc_resume(char *why, size_t n)
     i = begin(why, n, !rs.errors_checked, rs.errors_why, fd);
     pthread_mutex_unlock(&g_mu);
     return i;
+}
+
+/* the reading handed over by cc_co_reading is for this one start / resume: it is forgotten whatever happens (3.2 review) */
+int cc_start(const cc_cfg *c, char *why, size_t n)
+{
+    int rc = start_run(c, why, n);
+    g.have_co = 0;
+    return rc;
+}
+int cc_resume(char *why, size_t n)
+{
+    int rc = resume_run(why, n);
+    g.have_co = 0;
+    return rc;
 }
 
 void cc_stop(void)
@@ -1390,6 +1413,10 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
     }
     if (st->co_line[0]) {   /* 3.2: the CO when the run started (design 13) */
         so_t(o, st->co_state == COS_OK ? C_BLACK : C_GRAY, st->co_line);
+        so_par(o);
+    }
+    if (st->co_resume_line[0]) {   /* the CO read at Resume: what the cores still to run run at */
+        so_t(o, C_GRAY, st->co_resume_line);
         so_par(o);
     }
     if (st->co_changed[0]) {

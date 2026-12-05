@@ -50,8 +50,12 @@
 static const char *t_root(void)
 {
     const char *r = getenv("SRS_TEST_SYSFS_ROOT");
-    /* (second Fable check L3) "/" is the real root, not a made-up one: as srs-burnerd's test build, it is refused */
-    return r && r[0] == '/' && r[1] && strlen(r) < 200 ? r : "";
+    char rp[PATH_MAX];
+    /* (second Fable check L3) "/" is the real root, not a made-up one: as srs-burnerd's test build, it is refused - also
+       when it is spelled otherwise ("//", "/tmp/..", a link to /: 3.2 review) */
+    if (!r || r[0] != '/' || !r[1] || strlen(r) >= 200) return "";
+    if (realpath(r, rp) && !strcmp(rp, "/")) return "";
+    return r;
 }
 
 static char *t_path(char *out, size_t n, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
@@ -198,6 +202,31 @@ static int bd_ask_pci(const char *sock, int question, int wake, const char *wake
 }
 static int bd_ask(const char *sock, int question, int wake, char **reply) { return bd_ask_pci(sock, question, wake, NULL, reply); }
 
+/* the root for the CO read's checks: "" = the real system; NULL = a test without a made-up root (nothing real is looked at) */
+static const char *co_root(void)
+{
+    const char *t = getenv("SRS_TESTING"), *root = t_root();
+    int testing = t && !strcmp(t, "1");
+    int marker = (t && *t) || getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP") || getenv("SRS_TEST_SYSFS_ROOT") ||
+                 getenv("SRS_BURNERD_SOCKET");
+    if (marker && !(testing && root[0] == '/')) return NULL;
+    return root;
+}
+
+int gtune_cpu_co_writer(char *name, size_t n)
+{
+    const char *root = co_root();
+    name[0] = 0;
+    if (!root) return 0;
+    cs_busy_program(root, name, n);
+    return name[0] != 0;
+}
+
+static void co_add_writer(cs_read *out)
+{
+    if (!out->busy[0]) gtune_cpu_co_writer(out->busy, sizeof out->busy);   /* the warning travels with the reading */
+}
+
 /* 3.2: every CPU core's CO (gpu_tune.h). The request is fixed text: no message ID, no core, no value */
 void gtune_cpu_co(cs_read *out)
 {
@@ -215,7 +244,7 @@ void gtune_cpu_co(cs_read *out)
         return;
     }
     if (!cs_precheck(root, out)) return;                  /* no driver, a family not read yet: no root needed to say so */
-    if (!testing && geteuid() == 0) { cs_smu_read("", out); return; }   /* SRS itself runs as root */
+    if (!testing && geteuid() == 0) { cs_smu_read("", out); co_add_writer(out); return; }   /* SRS itself runs as root */
     if (srs_runenv_get()->sandbox) {
         out->state = COS_NOT_ASKED;
         snprintf(out->why, sizeof out->why, "SRS runs inside the %s sandbox, so SRS's GPU service is not asked", srs_runenv_get()->sb_name);
@@ -257,6 +286,7 @@ void gtune_cpu_co(cs_read *out)
     }
     cs_from_json(js_key(line, "result"), out);
     free(line);
+    co_add_writer(out);
 }
 
 /* the abilities that changing settings will need, which this version's service does not have yet (design 2.10) */

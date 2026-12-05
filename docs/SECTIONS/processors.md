@@ -210,7 +210,7 @@ SMU mailbox commands, which SRS never sends.
 | PM table version | Layout version of the PM table, in hex and decimal (`pm_table_version`, a binary 32-bit value) | You need this to know what each [PM table](#amd-pm-table) slot means. |
 | PM table size | Size of the PM table in bytes (`pm_table_size`, a binary 64-bit value) | Should match the table dump. |
 
-A closing note says SRS is read-only and never sends SMU commands.
+A closing note says this page is read-only and sends no SMU commands; the Core Cycler's CO read (3.2) sends one read message per core through srs-burnerd ([Core Cycler](tools.md#core-cycler)).
 
 **Healthy / typical values.** On the author's 7800X3D: drv_version 0.1.7, codename 20 (Raphael), mp1_if_version 2,
 pm_table_version 0x00540104 (5505284), pm_table_size 1704. A field shows `-` when the driver does not

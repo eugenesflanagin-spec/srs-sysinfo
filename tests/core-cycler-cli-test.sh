@@ -174,6 +174,13 @@ if [ -x "$BD" ] && [ -f "$SHIM" ]; then
     grep -qE '^0 +0,2 +-25 +FAIL' <<<"$out" && ok "  ... the CO column: -25" || bad "  ... no CO -25 in the table: $out"
     grep -q "Verdict  core 0 failed at CO -25 under Integer (wrong result)" <<<"$out" && ok "  ... \"core 0 failed at CO -25 under Integer\"" || bad "  ... the verdict: $out"
     grep -q '"co":-25' "$XDG_STATE_HOME/srs/core-cycler-run.json" && ok "  ... the run record keeps the CO" || bad "  ... the record has no CO"
+    out=$(SRS_BURNERD_SOCKET="$BSOCK" SRS_DEBUG_CO=1 run --cores 0 --loads int --skip-late-wait)
+    grep -q '^CO raw answers: core 0 0x0000FFE7, core 1 0x0000FFE7$' <<<"$out" && ok "SRS_DEBUG_CO=1: each core's raw answer word" || bad "SRS_DEBUG_CO=1: $out"
+    mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >|"$R/proc/4242/cmdline"
+    out=$(SRS_BURNERD_SOCKET="$BSOCK" run --cores 0 --loads int --skip-late-wait); rc=$?
+    [ $rc = 0 ] && grep -q '^CO (read from the CPU): all-core -25 - read while ZenTune runs (it shares the SMU buffer; two passes agreed)$' <<<"$out" \
+        && ok "ZenTune running: cycle still reads (warn, don't refuse) and says so" || bad "with ZenTune: rc=$rc: $out"
+    rm -rf "$R/proc/4242"
     SRS_BURNERD_SOCKET="$BSOCK" SRS_TEST_CYCLER_SECS=30 "$BIN" cycle --cores 0,1 --loads int --skip-late-wait </dev/null >"$TMP/o8" 2>&1 &
     P=$!
     for _ in $(seq 1 40); do grep -q '"cur_core":0' "$XDG_STATE_HOME/srs/core-cycler-run.json" 2>/dev/null && break; sleep 0.25; done

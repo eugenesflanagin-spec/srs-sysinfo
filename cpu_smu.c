@@ -10,6 +10,7 @@
 #include "tjson.h"
 
 #include <ctype.h>
+#include <limits.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -32,13 +33,14 @@ static const char *const codenames[] = {
 /* The read message per family (GetDldoPsmMargin, RSMU). Sources, each a fact with its file (no code copied):
      Raphael 0xD5  ZenStates-Core Hardware/Smu/Settings/Zen4Settings.cs (Rsmu.SMU_MSG_GetDldoPsmMargin = 0xD5; also its
                    Dragon Range, which ryzen_smu reports as Raphael: family 19h model 61h, smu.c) and ZenSMU
-                   hw/profiles/mod.rs zen4_desktop (get_co_per_core = rsmu 0xD5). VERIFIED: the one family SRS reads.
+                   hw/profiles/mod.rs zen4_desktop (get_co_per_core = rsmu 0xD5). The one family SRS reads: from public
+                   sources; the first real-CPU check (a Ryzen 7 7800X3D against its BIOS value) is pending.
      Granite Ridge 0xD5  Zen5Settings.cs inherits Zen4Settings; ZenSMU zen5_desktop = zen4_desktop. Not checked on a real CPU.
      Vermeer 0x7C  ZenStates-Core Zen2Settings.cs ("// Not sure"), inherited by Zen3Settings; ZenSMU zen3_desktop. Not checked.
      Cezanne 0xC3  ZenStates-Core APUSettings1_Cezanne.cs; ZenSMU apu1_base. Argument = the core's number. Not checked.
      Phoenix / Hawk Point 0xE1  ZenStates-Core APUSettings1_Phoenix.cs; ZenSMU apu1_phoenix. Argument = the core's number.
                    Not checked.
-   (ZenSMU cites ZenStates-Core for these, so the two are not independent.) Only verified families are read; the others
+   (ZenSMU cites ZenStates-Core for these, so the two are not independent.) Only the family marked verified (Raphael) is read; the others
    are listed so the message names the family and a later SRS can turn one on after a real owner report. */
 static const cs_family families[] = {
     { 12, "Vermeer", "Zen 3", 0x7C, CS_ARG_CCD_CORE, 0 },
@@ -85,9 +87,14 @@ int cs_layout(const ct_core *c, int n, int *ccd, int *core_in_ccd)
         for (j = 0; j < nk && key[j] != k; j++) ;
         if (j == nk) { key[nk] = k; cnt[nk] = 0; nk++; }
         ccd[i] = j;
-        core_in_ccd[i] = cnt[j]++;
+        core_in_ccd[i] = (c[i].core_id >= 0 ? c[i].core_id : i) % 8;   /* the core's own position, not its place in the list */
+        cnt[j]++;
         if (c[i].l3 < 0 || c[i].package != c[0].package || c[i].core_id != i) ok = 0;
     }
+    for (i = 0; i < n && i < CT_MAX_CORES; i++)   /* two cores of one CCD on one position: no mask can tell them apart */
+        for (j = 0; j < i; j++)
+            if (ccd[i] == ccd[j] && core_in_ccd[i] == core_in_ccd[j]) return -1;
+    for (j = 0; j < nk; j++) if (cnt[j] > 8) return -1;
     return ok && nk == 1;
 }
 
@@ -165,28 +172,32 @@ static int smu_cmd(const char *dir, unsigned msg, unsigned arg, unsigned *out, u
 }
 
 /* one pass over every core. 0 = every value read; 1 = this pass is not to be believed (why says it; try again);
-   -1 = a file error (err says it; stop) */
+   -1 = a file error (err says it; stop). raw / *nraw: the answers seen (the first real-CPU check shows them). *allecho = 1
+   when every core with a non-zero argument got its own argument back (the SMU does not answer this message at all) */
 static int one_pass(const char *dir, const cs_family *f, const ct_core *c, int n, const int *ccd, const int *cin, int *val,
-                    char *why, size_t wn)
+                    unsigned *raw, int *rawcore, int *nraw, int *allecho, char *why, size_t wn)
 {
-    int i;
+    int i, nonzero = 0, echoes = 0, bad = 0;
+    *nraw = 0;
+    *allecho = 0;
     for (i = 0; i < n; i++) {
-        unsigned arg = cs_core_arg(f, ccd[i], cin[i], c[i].index), raw = 0, st = 0;
-        if (smu_cmd(dir, f->msg, arg, &raw, &st, why, wn)) return -1;
+        unsigned arg = cs_core_arg(f, ccd[i], cin[i], c[i].index), r = 0, st = 0;
+        if (smu_cmd(dir, f->msg, arg, &r, &st, why, wn)) return -1;
+        raw[*nraw] = r;
+        rawcore[(*nraw)++] = c[i].index;
         if (st != 1) {
             snprintf(why, wn, "the SMU answered status 0x%02X for core %d (0xFC = busy; another program may have been using it)", st, c[i].index);
             return 1;
         }
-        if (arg && raw == arg) {   /* ryzen_smu's "OK" for a refused command: the arguments come back as they were */
-            snprintf(why, wn, "the SMU did not answer the read for core %d (its argument came back unchanged)", c[i].index);
-            return 1;
+        if (arg) nonzero++;
+        if (arg && r == arg) {   /* ryzen_smu's "OK" for a refused command: the arguments come back as they were */
+            if (!echoes++ && !bad) snprintf(why, wn, "the SMU did not answer the read for core %d (its argument came back unchanged)", c[i].index);
+            continue;   /* go on: an echo from EVERY core means the SMU does not know the message */
         }
-        if (cs_decode(raw, &val[i])) {
-            snprintf(why, wn, "core %d gave an impossible value (0x%08X)", c[i].index, raw);
-            return 1;
-        }
+        if (cs_decode(r, &val[i]) && !bad++ && !echoes) snprintf(why, wn, "core %d gave an impossible value (0x%08X)", c[i].index, r);
     }
-    return 0;
+    if (echoes && echoes == nonzero && !bad) *allecho = 1;
+    return echoes || bad ? 1 : 0;
 }
 
 static int read_small(const char *path, char *b, size_t n)
@@ -216,6 +227,14 @@ int cs_precheck(const char *root, cs_read *out)
         snprintf(out->why, sizeof out->why, "test mode: the real CPU's SMU is never read");
         return 0;
     }
+    if (root[0]) {   /* a made-up root that is really "/" ("//", "/tmp/..", a link to /): refused as well */
+        char rp[PATH_MAX];
+        if (!realpath(root, rp) || !strcmp(rp, "/")) {
+            out->state = COS_NOT_ASKED;
+            snprintf(out->why, sizeof out->why, "test mode: the made-up root is the real one (or cannot be resolved); the real CPU's SMU is never read");
+            return 0;
+        }
+    }
     snprintf(dir, sizeof dir, "%s/sys/kernel/ryzen_smu_drv", root);
     if (stat(dir, &sb) || !S_ISDIR(sb.st_mode)) {
         out->state = COS_NO_DRIVER;
@@ -240,8 +259,8 @@ int cs_precheck(const char *root, cs_read *out)
     }
     if (!f->verified) {
         out->state = COS_NOT_YET;
-        snprintf(out->why, sizeof out->why, "%s (%s): its CO read (SMU message 0x%02X) is known from public sources but not yet "
-                 "checked on a real CPU against its BIOS value", f->name, f->zen, f->msg);
+        snprintf(out->why, sizeof out->why, "%s (%s): its CO read (SMU message 0x%02X) is known from public sources, but SRS reads "
+                 "only Zen 4 Raphael so far", f->name, f->zen, f->msg);
         return 0;
     }
     snprintf(p, sizeof p, "%s/rsmu_cmd", dir);
@@ -261,7 +280,7 @@ int cs_smu_read(const char *root, cs_read *out)
     static int ccd[CT_MAX_CORES], cin[CT_MAX_CORES], a[CT_MAX_CORES], b[CT_MAX_CORES];
     const cs_family *f;
     char dir[600], why[240] = "";
-    int n, i, t, ok = 0, rc;
+    int n, i, t, ok = 0, rc, allecho = 1;
     if (!cs_precheck(root, out)) return -1;
     f = cs_family_of(out->codename);
     snprintf(dir, sizeof dir, "%s/sys/kernel/ryzen_smu_drv", root);
@@ -274,25 +293,28 @@ int cs_smu_read(const char *root, cs_read *out)
         return -1;
     }
     out->layout_ok = cs_layout(c, n, ccd, cin);
-    if (f->arg == CS_ARG_CCD_CORE)
-        for (i = 0; i < n; i++)
-            if (cin[i] >= 8) {
-                pthread_mutex_unlock(&read_mu);
-                out->state = COS_NOT_YET;
-                snprintf(out->why, sizeof out->why, "this CPU's layout (more than 8 cores sharing one L3 cache) is not one SRS reads yet");
-                return -1;
-            }
+    if (out->layout_ok < 0 && f->arg == CS_ARG_CCD_CORE) {
+        pthread_mutex_unlock(&read_mu);
+        out->layout_ok = 0;
+        out->state = COS_NOT_YET;
+        snprintf(out->why, sizeof out->why, "this CPU's layout (more than 8 cores sharing one L3 cache, or two cores on one "
+                 "position) is not one SRS reads yet");
+        return -1;
+    }
+    if (out->layout_ok < 0) out->layout_ok = 0;
     for (t = 1; t <= CS_TRIES && !ok; t++) {
+        int echo_a = 0, echo_b = 0;
         if (t > 1) { struct timespec ts = { 0, 20 * 1000000L }; nanosleep(&ts, NULL); }   /* let another program's command end */
         out->tries = t;
-        rc = one_pass(dir, f, c, n, ccd, cin, a, why, sizeof why);
-        if (!rc) rc = one_pass(dir, f, c, n, ccd, cin, b, why, sizeof why);
+        rc = one_pass(dir, f, c, n, ccd, cin, a, out->raw, out->raw_core, &out->nraw, &echo_a, why, sizeof why);
+        if (!rc) rc = one_pass(dir, f, c, n, ccd, cin, b, out->raw, out->raw_core, &out->nraw, &echo_b, why, sizeof why);
         if (rc < 0) {
             pthread_mutex_unlock(&read_mu);
             out->state = COS_FAILED;
             snprintf(out->why, sizeof out->why, "%s", why);
             return -1;
         }
+        if (!(echo_a || echo_b)) allecho = 0;   /* one try not refused by every core: not "the SMU does not know it" */
         if (rc) continue;
         if (memcmp(a, b, (size_t)n * sizeof a[0])) { snprintf(why, sizeof why, "two passes in a row gave different values"); continue; }
         ok = 1;
@@ -306,8 +328,13 @@ int cs_smu_read(const char *root, cs_read *out)
         out->state = COS_OK;
         if (!out->layout_ok)
             snprintf(out->why, sizeof out->why, "read, but the core numbering is not verified on this layout (more than one CCD, or "
-                     "disabled cores): SRS was checked on one CCD with every core enabled");
+                     "disabled or offline cores): SRS was made for one CCD with every core enabled");
         return 0;
+    }
+    if (allecho) {   /* every try refused by every core with the false OK: the SMU does not know this message here */
+        out->state = COS_FAILED;
+        snprintf(out->why, sizeof out->why, "the SMU did not answer this read message (0x%02X)", f->msg);
+        return -1;
     }
     out->state = COS_UNRELIABLE;
     cs_busy_program(root, out->busy, sizeof out->busy);
@@ -392,6 +419,8 @@ char *cs_json(const cs_read *r)
     j_str(f, r->why);
     fprintf(f, ",\"cores\":[");
     for (i = 0; r->state == COS_OK && i < r->n; i++) fprintf(f, "%s{\"core\":%d,\"co\":%d}", i ? "," : "", r->core[i], r->co[i]);
+    fprintf(f, "],\"raw\":[");   /* the answers of the last pass, as 32-bit words (the first real-CPU check) */
+    for (i = 0; i < r->nraw && i < CT_MAX_CORES; i++) fprintf(f, "%s{\"core\":%d,\"word\":\"0x%08X\"}", i ? "," : "", r->raw_core[i], r->raw[i]);
     fprintf(f, "]}");
     if (fclose(f) || !buf) { free(buf); return NULL; }
     return buf;
@@ -427,6 +456,21 @@ int cs_from_json(const char *obj, cs_read *out)
     }
     out->n = s == COS_OK ? i : 0;
     if (s == COS_OK && !out->n) goto bad;
+    {   /* the raw words (shown, not judged); an older service has none */
+        const char *raw = tj_key(obj, "raw");
+        for (i = 0; i < CT_MAX_CORES; i++) {
+            const char *x = tj_at(raw, i);
+            char wd[16], *e;
+            int core;
+            unsigned long u;
+            if (!x || !tj_num(tj_key(x, "core"), &core) || !tj_text(tj_key(x, "word"), wd, sizeof wd)) break;
+            u = strtoul(wd, &e, 16);
+            if (*e || core < 0 || u > 0xFFFFFFFFul) break;
+            out->raw_core[i] = core;
+            out->raw[i] = (unsigned)u;
+        }
+        out->nraw = i;
+    }
     out->state = s;
     return 0;
 bad:
@@ -463,6 +507,7 @@ void cs_line(const cs_read *r, char *b, size_t n)
         if (lo == hi) snprintf(b, n, "CO (read from the CPU): all-core %s", x);
         else snprintf(b, n, "CO (read from the CPU): per core, %s to %s", x, y);
         if (!r->layout_ok) snprintf(b + strlen(b), n - strlen(b), " - core numbering not verified on this CPU's layout");
+        if (r->busy[0]) snprintf(b + strlen(b), n - strlen(b), " - read while %s runs (it shares the SMU buffer; two passes agreed)", r->busy);
         break;
     }
     case COS_UNREAD: snprintf(b, n, "CO: reading..."); break;
@@ -475,6 +520,14 @@ void cs_line(const cs_read *r, char *b, size_t n)
         break;
     default: snprintf(b, n, "CO: not read - %s", r->why[0] ? r->why : "unknown error"); break;
     }
+}
+
+void cs_raw_text(const cs_read *r, char *b, size_t n)
+{
+    int i;
+    b[0] = 0;
+    for (i = 0; r && i < r->nraw && i < CT_MAX_CORES && strlen(b) + 24 < n; i++)
+        snprintf(b + strlen(b), n - strlen(b), "%score %d 0x%08X", i ? ", " : "", r->raw_core[i], r->raw[i]);
 }
 
 int cs_co_of(const cs_read *r, int core, int *co)

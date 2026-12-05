@@ -72,6 +72,8 @@ typedef struct {
     int co_state;               /* 3.2: the CO reading when the run started (cpu_smu.h COS_*) */
     char co_line[200];          /* ... in a sentence: "CO (read from the CPU): all-core -25", "CO: needs the ryzen_smu driver" */
     char co_changed[240];       /* Resume: "CO changed since the run began: core 2 -25 -> -22." ("" = no change seen) */
+    char co_resume_line[220];   /* Resume: "At Resume: CO (read from the CPU): all-core -22" - the CO the cores still to run
+                                   run at ("" = not resumed, or nothing read then); co_line stays the run's start */
     int rec_kind;               /* cc_record_get only: CC_REC_* */
     int rec_own;                /* cc_record_get only, CC_REC_LIVE: 1 = the run is this process's own (0 = another SRS) */
 } cc_status;
@@ -97,8 +99,9 @@ enum {
 int cc_start(const cc_cfg *c, char *why, size_t n);
 /* 3.2: the CO reading (cpu_smu.h) the caller made right before cc_start / cc_resume (the window and the command line ask
    SRS's GPU service: gpu_tune.c gtune_cpu_co); the next cc_start / cc_resume takes it (and forgets it). A start without
-   one says "CO: not read". At Resume the rows keep the CO of the run's start, and a value that differs now is noted
-   (cc_status.co_changed). The engine itself never reads the SMU */
+   one says "CO: not read". At Resume the finished rows keep the CO recorded for them (or none), the rows still to run take
+   the CO read at Resume (co_resume_line), and a recorded value that differs now is noted (cc_status.co_changed). The
+   reading is forgotten after the next cc_start / cc_resume, whether it started or not. The engine itself never reads the SMU */
 void cc_co_reading(const cs_read *r);
 /* continue the run whose record says it was still running: finished rows kept. After a crash of the PC (CC_REC_CRASH)
    the running core is FAIL "crash" and the run goes on with the next core. After SRS ended without Stop on the same boot

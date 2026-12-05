@@ -4,8 +4,10 @@
  * Threads: all cc_* calls come from the GTK main thread, except cc_stop, which runs in a thread of its own (it waits for
  * the workers, 1-3 s). While that thread runs, the main thread calls only cc_active(); the thread's end is handled in an
  * idle callback on the main thread (or by cycler_tab_shutdown when the main loop has already ended).
- * 3.2 (design 13): each core's CO is read when the tab is shown (its "map": not when the window builds it), at Start and
- * at Resume, in a thread of its own
+ * 3.2 (design 13): each core's CO is read when the tab is shown (its "map": not when the window builds it; at most once a
+ * minute; not while a Core Cycler run is going anywhere; not while a known SMU writer such as ZenTune runs - then the line
+ * says so and Start reads it), at Start and at Resume (always, with the shared-buffer warning when such a program runs),
+ * in a thread of its own
  * (gpu_tune.c gtune_cpu_co asks SRS's GPU service, up to ~3 s); its end comes back in an idle callback, which shows the
  * line above the table and, for Start / Resume, hands the reading to the engine (cc_co_reading) and starts the run.
  *
@@ -61,7 +63,9 @@ static struct {
     ct_core all[CT_MAX_CORES];    /* the cores (read once, when the tab is built: no sysfs reads on every tick) */
     int building;                 /* the controls are being set from a record: no estimate updates meanwhile */
     cs_read co_now;               /* the latest CO reading (3.2): the line above the table */
-    int co_busy;                  /* a CO reading is under way (Start / Resume wait for it) */
+    int co_busy;                  /* a CO reading is under way (1 the tab's, 2 Start / Resume wait for it) */
+    char co_note[220];            /* the line instead of co_now's when the tab's own read was skipped ("" = none) */
+    gint64 co_last;               /* when the tab last read it by itself (monotonic, us; 0 = never): at most once a minute */
 } G;
 static cycler_hooks H;
 
@@ -407,16 +411,24 @@ static int confirm(const cc_cfg *c, int resume)
 }
 
 /* ---- the CO (3.2, design 13): read in a thread; the line above the table; Start / Resume go on once it is read ---- */
-typedef struct { cs_read r; GtkWidget *page; int go; cc_cfg cfg; } co_job;   /* go: 0 = the tab opened, 1 = Start, 2 = Resume */
+typedef struct { cs_read r; GtkWidget *page; int go; cc_cfg cfg; char writer[64]; } co_job;   /* go: 0 = the tab, 1 = Start, 2 = Resume */
 static void co_show(void)
 {
-    char t[300], tip[700];
+    char t[300], tip[1600], raw[1100];
     if (!G.co) return;
-    cs_line(&G.co_now, t, sizeof t);
+    if (G.co_note[0]) snprintf(t, sizeof t, "%s", G.co_note);
+    else cs_line(&G.co_now, t, sizeof t);
     gtk_label_set_text(GTK_LABEL(G.co), t);
+    cs_raw_text(&G.co_now, raw, sizeof raw);
     snprintf(tip, sizeof tip, "Curve Optimizer (CO): the BIOS setting that moves each core's voltage curve (PBO). SRS reads it from the "
-             "CPU's SMU through the ryzen_smu driver and SRS's GPU service, read only - it never changes it. Read when the tab opens, at "
-             "Start and at Resume.%s%s", G.co_now.why[0] ? "\n" : "", G.co_now.why);
+             "CPU's SMU through the ryzen_smu driver and SRS's GPU service, read only - it never changes it. Read when the tab is shown "
+             "(at most once a minute, not while a Core Cycler run is going, and not while another SMU program runs), at Start and at "
+             "Resume.%s%s%s%s%s%s",
+             G.co_now.busy[0] ? "\nWarning: " : "", G.co_now.busy[0] ? G.co_now.busy : "",
+             G.co_now.busy[0] ? " runs and shares the ryzen_smu driver's one command buffer with SRS: a reading is believed only when "
+                                "two passes agree." : "",
+             G.co_now.why[0] ? "\n" : "", G.co_now.why, "");
+    if (raw[0]) snprintf(tip + strlen(tip), sizeof tip - strlen(tip), "\nRaw answers (the first real-CPU check): %s", raw);
     gtk_widget_set_tooltip_text(G.co, tip);
 }
 static void finish_start(int resume, const cc_cfg *c);
@@ -424,8 +436,14 @@ static gboolean co_done(gpointer d)
 {
     co_job *j = d;
     if (G.page && j->page == G.page) {
-        G.co_now = j->r;
         if (j->go || G.co_busy != 2) G.co_busy = 0;   /* the tab-open reading never ends the wait of a Start */
+        if (!j->go && j->writer[0]) {   /* warn, don't refuse: no automatic read while another SMU writer runs */
+            snprintf(G.co_note, sizeof G.co_note, "CO: not read automatically while %s runs (it shares the SMU buffer) - read at Start", j->writer);
+        } else {
+            G.co_now = j->r;
+            G.co_note[0] = 0;
+        }
+        if (!j->go) G.co_last = g_get_monotonic_time();
         co_show();
         if (j->go) {
             cc_co_reading(&j->r);
@@ -439,6 +457,10 @@ static gboolean co_done(gpointer d)
 static gpointer co_main(gpointer d)
 {
     co_job *j = d;
+    if (!j->go && gtune_cpu_co_writer(j->writer, sizeof j->writer)) {   /* the tab's own read waits for Start */
+        g_idle_add(co_done, j);
+        return NULL;
+    }
     gtune_cpu_co(&j->r);
     g_idle_add(co_done, j);
     return NULL;
@@ -451,7 +473,7 @@ static void co_read(int go, const cc_cfg *c)
     j->go = go;
     if (c) j->cfg = *c;
     G.co_busy = go ? 2 : 1;
-    if (!go) { G.co_now.state = COS_UNREAD; co_show(); }
+    if (!go && !G.co_note[0] && G.co_now.state == COS_UNREAD) co_show();
     th = g_thread_try_new("srs-cc-co", co_main, j, NULL);
     if (th) g_thread_unref(th);
     else {   /* no thread: say so, and Start / Resume go on without a CO reading */
@@ -501,7 +523,7 @@ static void finish_start(int resume, const cc_cfg *want)
     char why[300];
     cc_cfg c = *want;
     int rc;
-    if (!G.page || G.mine || G.sth) return;
+    if (!G.page || G.mine || G.sth) { cc_co_reading(NULL); return; }   /* the reading belonged to this start only (review 6) */
     rc = resume ? cc_resume(why, sizeof why) : cc_start(&c, why, sizeof why);
     if (rc) {
         snprintf(G.note, sizeof G.note, "Not started - %s", why);
@@ -826,8 +848,18 @@ static gboolean autostart(gpointer d)
 /* the tab is shown (opened, or switched to): read the CO again - not during a run, nor while a reading is under way */
 static void on_page_map(GtkWidget *w, gpointer d)
 {
+    gint64 now = g_get_monotonic_time();
     (void)d;
-    if (w == G.page && !G.co_busy && !G.mine && !G.sth) co_read(0, NULL);
+    if (w != G.page || G.co_busy || G.mine || G.sth) return;
+    if (cc_running_anywhere()) {   /* a run is going (here or in another SRS): no SMU traffic beside it */
+        if (G.co_now.state == COS_UNREAD && !G.co_note[0]) {
+            snprintf(G.co_note, sizeof G.co_note, "CO: not read while a Core Cycler run is going - read at Start");
+            co_show();
+        }
+        return;
+    }
+    if (G.co_last && now - G.co_last < 60 * G_USEC_PER_SEC) return;   /* at most once a minute */
+    co_read(0, NULL);
 }
 static void on_page_destroy(GtkWidget *w, gpointer d)
 {
@@ -900,6 +932,7 @@ GtkWidget *cycler_tab_build(void)
     G.co = lbl("CO: reading...", "dim-label");   /* 3.2: filled by co_read (the tab opens) */
     gtk_label_set_ellipsize(GTK_LABEL(G.co), PANGO_ELLIPSIZE_END);
     gtk_box_pack_start(GTK_BOX(row), G.co, FALSE, FALSE, 0);
+    if (G.co_now.state != COS_UNREAD || G.co_note[0]) co_show();   /* a reading from before (the tab rebuilt within the minute) */
     gtk_box_pack_start(GTK_BOX(ctl), row, FALSE, FALSE, 0);
 
     /* MNEMONIC-MENU: core-cycler, benchmarks-page (the page's launchers and SRS Burner share the window and take every letter

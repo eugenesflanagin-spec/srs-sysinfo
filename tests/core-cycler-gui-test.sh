@@ -347,6 +347,7 @@ if [ -n "$SRS" ] && [ -x "$SRS" ]; then
     has "$TMP/l1" "banner-text: A Core Cycler run is going in another SRS window. Stop it there first" "the banner: a run is going in another SRS window"
     has "$TMP/l1" "banner-buttons: resume=hidden start-over=hidden dismiss=shown" "  ... no Resume, no Start over (it is not a crash)"
     has "$TMP/l1" "row 0: 0 | 0,2 | needs the ryzen_smu driver | testing (another SRS window) | Integer |" "  ... its row: testing (another SRS window), not 'interrupted'"
+    has "$TMP/l1" "co-line: CO: not read while a Core Cycler run is going - read at Start" "  ... the tab does not read the CO beside a run (the line says so)"
     has "$TMP/l1" "verdict: Verdict  not yet - the run is going in another SRS window." "  ... the verdict: not yet (never 'passed')"
     has "$TMP/l1" "buttons: start=0" "  ... Start is greyed"
     has "$TMP/l1" "start-tip: A Core Cycler run is going in another SRS window - stop it there first" "  ... its tooltip says why"
@@ -401,9 +402,27 @@ if [ -x "$BD" ] && [ -f "$SHIM" ]; then
     has "$TMP/gui-na.log" "co-line: CO: not read on this CPU yet" "Granite Ridge (not verified): CO: not read on this CPU yet"
     echo 20 >|"$SMU/codename"
     mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >|"$R/proc/4242/cmdline"
-    if bd_start FAKE_SYSFS_FAULT=smu-busy; then
+    if bd_start; then   # a known SMU writer runs: the tab does not read by itself (warn, don't refuse); Start does
+        : >|"$TMP/bd/writes.log"
         gui na SRS_BURNERD_SOCKET="$BSOCK"
-        has "$TMP/gui-na.log" "co-line: CO: could not be read reliably (another SMU program is busy: ZenTune)" "the SMU busy: CO: could not be read reliably (another SMU program is busy: ZenTune)"
+        has "$TMP/gui-na.log" "co-line: CO: not read automatically while ZenTune runs (it shares the SMU buffer) - read at Start" \
+            "ZenTune runs: the tab's own read is skipped, the line says why"
+        grep -q 'rsmu_cmd' "$TMP/bd/writes.log" && { bad "  ... but an SMU command was sent"; cat "$TMP/bd/writes.log"; } || ok "  ... and no SMU command was sent"
+        rm -f "$REC"
+        printf '%s\n' "pause 1500" "wait-running 15" "wait-idle 30" "pause 500" dump quit >|"$TMP/script-zt"
+        gui zt SRS_BURNERD_SOCKET="$BSOCK" SRS_TEST_CYCLER_AUTOSTART=1
+        has "$TMP/gui-zt.log" "co-line: CO (read from the CPU): all-core -25 - read while ZenTune runs (it shares the SMU buffer; two passes agreed)" \
+            "  ... Start reads it, with the shared-buffer warning"
+        has "$TMP/gui-zt.log" "row 0: 0 | 0,2 | -25 | Pass |" "  ... and the run has the CO"
+        grep -q '"co_line":"CO (read from the CPU): all-core -25 - read while ZenTune runs' "$REC" && ok "  ... the report / record carry the warning" || bad "  ... the record: $(head -c 400 "$REC")"
+        bd_stop
+    fi
+    if bd_start FAKE_SYSFS_FAULT=smu-busy; then
+        rm -f "$REC"
+        printf '%s\n' "pause 1500" "wait-running 15" "wait-idle 30" "pause 500" dump quit >|"$TMP/script-zb"
+        gui zb SRS_BURNERD_SOCKET="$BSOCK" SRS_TEST_CYCLER_AUTOSTART=1
+        has "$TMP/gui-zb.log" "co-line: CO: could not be read reliably (another SMU program is busy: ZenTune)" "the SMU busy at Start: CO: could not be read reliably (another SMU program is busy: ZenTune)"
+        has "$TMP/gui-zb.log" "row 0: 0 | 0,2 | could not be read reliably | Pass |" "  ... the test ran all the same (warn, don't refuse)"
         bd_stop
     fi
     rm -rf "$R/proc/4242" "$SMU"
