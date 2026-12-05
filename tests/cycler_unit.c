@@ -709,6 +709,29 @@ static const char *verdict_of(const char *rep)
     return v;
 }
 
+static int crash_child(const cc_cfg *c);
+static void other_boot(void);
+/* the report's row of core N (its line starts "N " followed by its CPUs) has these cells, in this order */
+static int row_has(const char *rep, const char *row_start, const char *a, const char *b)
+{
+    const char *p = rep, *e, *x;
+    size_t l = strlen(row_start);
+    while (p && *p) {
+        e = strchr(p, '\n');
+        if (!e) e = p + strlen(p);
+        if (!strncmp(p, row_start, l)) {
+            char line[600];
+            size_t n = (size_t)(e - p) < sizeof line - 1 ? (size_t)(e - p) : sizeof line - 1;
+            memcpy(line, p, n);
+            line[n] = 0;
+            x = strstr(line, a);
+            return x && (!b || strstr(x + strlen(a), b));
+        }
+        p = *e ? e + 1 : e;
+    }
+    return 0;
+}
+
 static void t_cc_timing(void)
 {
     cc_cfg c;
@@ -802,8 +825,9 @@ static void t_cc_pass_one_core(void)
         so_text_init(&o, f);
         cc_render(&o, &st, &c);
         fclose(f);
-        CHECK(buf && strstr(buf, "Core") && strstr(buf, "Pass") && strstr(buf, "5250 MHz") && strstr(buf, "unknown - shown from 3.3"),
-              "report: table with Pass, 5250 MHz, CO cell \"unknown - shown from 3.3\"");
+        CHECK(buf && strstr(buf, "Core") && strstr(buf, "Pass") && strstr(buf, "5250 MHz") && row_has(buf, "0      0,2", " not read ", "Pass") &&
+              strstr(buf, "CO: not read\n") && !strstr(buf, "3.3"),
+              "report: table with Pass, 5250 MHz; no CO reading handed over: \"CO: not read\", CO cell \"not read\" (no \"3.3\" text)");
         free(buf);
     }
     {
@@ -832,6 +856,101 @@ static void t_cc_fault(void)
     CHECK(st.row[0].state == CC_FAIL && st.row[0].failed_load == CL_FP && !strcmp(st.row[0].why, "wrong result"),
           "row 0 FAIL, Floating point, wrong result");
     CHECK(st.row[0].failed_after_s >= 0 && st.row[0].failed_after_s < 1.5, "failed within its first second");
+    cc_untree();
+}
+
+/* 3.2 (design 13): the CO reading handed over at Start / Resume - the column, the line, the record, the FAIL wording, every
+   "not available" text, a CO changed since the run began */
+static cs_read co_of(int state, int c0, int c1)
+{
+    cs_read r;
+    memset(&r, 0, sizeof r);
+    r.state = state;
+    r.codename = 20;
+    r.layout_ok = 1;
+    snprintf(r.family, sizeof r.family, "Raphael");
+    if (state == COS_OK) { r.n = 2; r.core[0] = 0; r.co[0] = c0; r.core[1] = 1; r.co[1] = c1; r.tries = 1; }
+    if (state == COS_UNRELIABLE) snprintf(r.busy, sizeof r.busy, "ZenTune");
+    return r;
+}
+
+static void t_cc_co(void)
+{
+    cc_cfg c, rc;
+    cc_status st, rs;
+    cs_read r;
+    char why[200] = "", *rep, *t, path[300];
+    int crashed = -1;
+    static const struct { int state; const char *line, *cell; } na[] = {
+        { COS_NO_DRIVER, "CO: needs the ryzen_smu driver", "needs the ryzen_smu driver" },
+        { COS_NO_SERVICE, "CO: needs the SRS GPU service (Setup on the SRS Burner page)", "needs the SRS GPU service" },
+        { COS_NOT_YET, "CO: not read on this CPU yet", "not read on this CPU yet" },
+        { COS_UNRELIABLE, "CO: could not be read reliably (another SMU program is busy: ZenTune)", "could not be read reliably" },
+    };
+    size_t k;
+    puts("== t_cc_co");
+    cc_tree(0);
+    setenv("SRS_TEST_CYCLER_FAULT", "fp", 1);
+    r = co_of(COS_OK, -25, -20);
+    cc_set_co(&r);
+    cfg_of(&c, L(CL_FP), CC_T_ONE, 1, 0, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0 && run_to_end(&st, 15), "core 0 alone, a wrong result: runs and ends");
+    CHECK(st.row[0].state == CC_FAIL && st.row[0].co == -25 && st.co_state == COS_OK, "row 0: FAIL, its CO -25 kept with the row");
+    rep = render(&st, &c);
+    CHECK(rep && strstr(rep, "CO (read from the CPU): per core, -25 to -20\n"), "report: the CO line at the top");
+    CHECK(rep && row_has(rep, "0      0,2", " -25 ", "FAIL"), "report: CO column -25");
+    CHECK(strstr(verdict_of(rep), "core 0 failed at CO -25 under Floating point (wrong result)"), "verdict: \"core 0 failed at CO -25 under ...\"");
+    free(rep);
+    snprintf(path, sizeof path, "%s/state/srs/core-cycler-run.json", root);
+    t = slurp(path);
+    CHECK(t && strstr(t, "\"co\":-25") && strstr(t, "\"co_state\":1") && strstr(t, "\"co_line\":\"CO (read from the CPU): per core, -25 to -20\""),
+          "the run record keeps the CO at run start (row co, co_state, co_line)");
+    free(t);
+    CHECK(cc_record_get(&rs, &rc, NULL) == 1 && rs.row[0].co == -25 && rs.co_state == COS_OK && strstr(rs.co_line, "-25 to -20"), "... and reads it back");
+    r = co_of(COS_OK, -25, -25);
+    cc_set_co(&r);
+    cfg_of(&c, L(CL_FP), CC_T_ONE, 2, 0, 1);
+    CHECK(cc_start(&c, why, sizeof why) == 0 && run_to_end(&st, 20), "both cores, both fail");
+    rep = render(&st, &c);
+    CHECK(strstr(verdict_of(rep), "cores 0, 1 failed at CO -25 - raise their CO"), "verdict: \"cores 0, 1 failed at CO -25\"");
+    CHECK(rep && strstr(rep, "CO (read from the CPU): all-core -25\n"), "report: all-core -25");
+    free(rep);
+    r = co_of(COS_OK, -25, -20);
+    cc_set_co(&r);
+    CHECK(cc_start(&c, why, sizeof why) == 0 && run_to_end(&st, 20), "again, cores at -25 and -20");
+    rep = render(&st, &c);
+    CHECK(strstr(verdict_of(rep), "cores 0 (at CO -25), 1 (at CO -20) failed"), "verdict: each core with its own CO");
+    free(rep);
+    unsetenv("SRS_TEST_CYCLER_FAULT");
+    for (k = 0; k < sizeof na / sizeof na[0]; k++) {
+        char m[200];
+        r = co_of(na[k].state, 0, 0);
+        cc_set_co(&r);
+        cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+        CHECK(cc_start(&c, why, sizeof why) == 0 && run_to_end(&st, 15), "a run");
+        rep = render(&st, &c);
+        snprintf(m, sizeof m, " %s ", na[k].cell);
+        CHECK(rep && st.row[0].co == CS_CO_NONE && strstr(rep, na[k].line) && row_has(rep, "0      0,2", m, "Pass"), na[k].line);
+        free(rep);
+    }
+    /* Resume after a crash: the rows keep the CO of the run's start; a value that differs now is noted */
+    r = co_of(COS_OK, -25, -25);
+    cc_set_co(&r);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    CHECK(crash_child(&c), "the child started a run (CO -25) and went down");
+    other_boot();
+    r = co_of(COS_OK, -22, -25);
+    cc_set_co(&r);
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "resume, CO read again: core 0 now -22");
+    CHECK(st.row[0].co == -25 && st.row[1].co == -25, "the rows keep the CO of the run's start");
+    CHECK(!strcmp(st.co_changed, "CO changed since the run began: core 0 -25 -> -22."), "the change is noted");
+    rep = render(&st, &c);
+    CHECK(rep && strstr(rep, "CO changed since the run began: core 0 -25 -> -22.\n") && strstr(verdict_of(rep), "core 0 failed at CO -25 under Integer (crash)"),
+          "report: the change, and \"core 0 failed at CO -25 under Integer (crash)\"");
+    free(rep);
+    cc_set_co(NULL);
+    cc_record_clear();
+    CHECK(cc_record_get(&rs, NULL, &crashed) == 0, "record cleared");
     cc_untree();
 }
 
@@ -1599,6 +1718,7 @@ int main(void)
     t_cc_boot_unknown();
     t_cc_abort_twice();
     t_cc_fault_at_stop();
+    t_cc_co();
     t_cc_resume_unchecked();
     t_cc_stop_not_crash();
     t_cc_cut_verdict();

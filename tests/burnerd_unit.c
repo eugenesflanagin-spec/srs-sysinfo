@@ -566,6 +566,20 @@ int main(void)
     req("{\"method\":\"gpu_vf_snapshot\",\"pci\":\"0000:01:00.0\"}", NULL, BDM_VF_SNAPSHOT, "0000:01:00.0", 0);
     req("{\"method\":\"gpu_vf_snapshot\"}", "pci is required", 0, NULL, 0);
     req("{\"method\":\"gpu_vf_snapshot\",\"pci\":\"0000:01:00.0\",\"wake\":true}", "unknown request field: wake", 0, NULL, 0);
+    /* 3.2: every core's CO, read only - no fields at all: the client cannot name an SMU message, a core or a value, and a CO
+       write (any name) is an unknown method */
+    req("{\"method\":\"cpu_co_read\"}", NULL, BDM_CPU_CO_READ, NULL, 0);
+    req("{\"method\":\"cpu_co_read\",\"msg\":213}", "unknown request field: msg", 0, NULL, 0);
+    req("{\"method\":\"cpu_co_read\",\"message_id\":\"0xD5\"}", "unknown request field: message_id", 0, NULL, 0);
+    req("{\"method\":\"cpu_co_read\",\"core\":2}", "unknown request field: core", 0, NULL, 0);
+    req("{\"method\":\"cpu_co_read\",\"pci\":\"0000:01:00.0\"}", "unknown request field: pci", 0, NULL, 0);
+    req("{\"method\":\"cpu-co-read\"}", "unknown method", 0, NULL, 0);
+    req("{\"method\":\"cpu_co_write\",\"core\":2,\"co\":-30}", "unknown method", 0, NULL, 0);
+    req("{\"method\":\"cpu_set_co\"}", "unknown method", 0, NULL, 0);
+    req("{\"method\":\"smu_command\",\"msg\":6}", "unknown method", 0, NULL, 0);
+    checks++;
+    if (strcmp(bd_method_name(BDM_CPU_CO_READ), "cpu_co_read")) { printf("  FAIL  bd_method_name(BDM_CPU_CO_READ)\n"); fails++; }
+    else printf("  ok    cpu_co_read: no fields; msg / message_id / core / pci refused; cpu-co-read, CO writes and SMU commands are unknown methods\n");
     /* 3.0, the fan: the card, the curve with its typed temperature, zero RPM; never "test anyway" */
     wreq("{\"method\":\"gpu_apply_fan_curve\"," ID ",\"fan_curve\":\"35:30,47:34,60:58,72:81,85:100\",\"fan_full_c\":85}", NULL, BDM_APPLY_FAN_CURVE);
     req("{\"method\":\"gpu_apply_fan_curve\"," ID ",\"fan_curve\":\"35:30,47:34,60:58,72:81,85:100\"}", "fan_full_c is required", 0, NULL, 0);

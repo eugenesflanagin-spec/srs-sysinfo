@@ -58,15 +58,16 @@ static int cmp_core(const void *a, const void *b)
     return x->core_id < y->core_id ? -1 : x->core_id > y->core_id;
 }
 
-int ct_cores(ct_core *out, int max)
+int ct_cores(ct_core *out, int max) { return ct_cores_at(ct_root(), out, max); }
+
+int ct_cores_at(const char *root, ct_core *out, int max)
 {
     char p[512];
-    const char *root = ct_root();
     DIR *d;
     struct dirent *e;
     int *cpus = NULL, ncpus = 0, cap = 0, i, n = 0;
 
-    if (!out || max <= 0)
+    if (!out || max <= 0 || !root)
         return -1;
     snprintf(p, sizeof p, "%s/sys/devices/system/cpu", root);
     d = opendir(p);
@@ -96,7 +97,7 @@ int ct_cores(ct_core *out, int max)
     qsort(cpus, (size_t)ncpus, sizeof *cpus, cmp_cpu);
 
     for (i = 0; i < ncpus; i++) {
-        int cpu = cpus[i], on = 1, pkg = 0, die = 0, core = cpu, j;
+        int cpu = cpus[i], on = 1, pkg = 0, die = 0, core = cpu, l3 = -1, j;
         ct_core *c = NULL;
         /* no "online" file (cpu0 often has none) = online */
         if (ct_int(root, cpu, "online", &on) == 0 && !on)
@@ -107,6 +108,8 @@ int ct_cores(ct_core *out, int max)
             die = 0;
         if (ct_int(root, cpu, "topology/core_id", &core))
             core = cpu;   /* no topology (some VMs): each CPU is its own core */
+        if (ct_int(root, cpu, "cache/index3/id", &l3) || l3 < 0)
+            l3 = -1;
         for (j = 0; j < n; j++)
             if (out[j].package == pkg && out[j].die == die && out[j].core_id == core) {
                 c = &out[j];
@@ -120,6 +123,7 @@ int ct_cores(ct_core *out, int max)
             c->package = pkg;
             c->die = die;
             c->core_id = core;
+            c->l3 = l3;
         }
         if (c->ncpu < CT_MAX_SMT)
             c->cpu[c->ncpu++] = cpu;   /* cpus[] is ascending, so cpu[] stays ascending */

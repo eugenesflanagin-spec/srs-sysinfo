@@ -140,6 +140,8 @@ static struct {
     int lock_fd, have_lock;     /* g_mu: the run lock (held from begin to the end of finish) */
     pthread_t th;               /* caller thread only */
     int have_th;
+    cs_read co;                 /* caller thread only: the CO reading for the next start / resume (cc_set_co) */
+    int have_co;
 } g;
 
 /* ======================================================================
@@ -307,12 +309,16 @@ static char *record_body(const cc_status *st, const cc_cfg *c, const char *state
                "\"errors_checked\":%d,\"log_lost\":%d,\"late_skipped\":%d,\"errors_why\":", st->round, st->phase, st->cur_core,
             st->cur_load, st->cur_thread_step, st->shared_mce, st->other_mce, st->errors_checked, st->log_lost, st->late_skipped);
     j_str(f, st->errors_why);
+    fprintf(f, ",\"co_state\":%d,\"co_line\":", st->co_state);
+    j_str(f, st->co_line);
+    fprintf(f, ",\"co_changed\":");
+    j_str(f, st->co_changed);
     fprintf(f, ",\"rows\":[");
     for (i = 0; i < st->nrows; i++) {
         const cc_row *r = &st->row[i];
         fprintf(f, "%s\n{\"core\":%d,\"state\":%d,\"failed_load\":%d,\"failed_after_ms\":%d,\"mce\":%d,\"top_mhz\":%d,\"max_temp_c\":%d,"
-                   "\"late\":%d,\"aborts\":%d,\"why\":", i ? "," : "", r->core, r->state, r->failed_load,
-                r->failed_after_s < 0 ? -1 : (int)(r->failed_after_s * 1000 + 0.5), r->mce, r->top_mhz, r->max_temp_c, r->late, r->aborts);
+                   "\"late\":%d,\"aborts\":%d,\"co\":%d,\"why\":", i ? "," : "", r->core, r->state, r->failed_load,
+                r->failed_after_s < 0 ? -1 : (int)(r->failed_after_s * 1000 + 0.5), r->mce, r->top_mhz, r->max_temp_c, r->late, r->aborts, r->co);
         j_str(f, r->why);
         fputc('}', f);
     }
@@ -494,6 +500,12 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
         st->stopped = k == CC_REC_STOPPED;
         tj_text(tj_key(buf, "errors_why"), st->errors_why, sizeof st->errors_why);
         tj_text(tj_key(buf, "end_why"), st->end_why, sizeof st->end_why);
+        st->co_state = jnum(buf, "co_state", -1);
+        if (st->co_state < COS_UNREAD || st->co_state > COS_NOT_ASKED || !tj_text(tj_key(buf, "co_line"), st->co_line, sizeof st->co_line)) {
+            st->co_state = COS_FAILED;   /* a record from before the CO read */
+            snprintf(st->co_line, sizeof st->co_line, "CO: not recorded for this run");
+        }
+        tj_text(tj_key(buf, "co_changed"), st->co_changed, sizeof st->co_changed);
         rows = tj_key(buf, "rows");
         for (i = 0; i < CT_MAX_CORES; i++) {
             const char *r = tj_at(rows, i);
@@ -511,6 +523,8 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
             w->max_temp_c = jnum(r, "max_temp_c", -1);
             w->late = jnum(r, "late", 0);
             w->aborts = jnum(r, "aborts", 0);
+            w->co = jnum(r, "co", CS_CO_NONE);
+            if (w->co < CS_CO_MIN || w->co > CS_CO_MAX) w->co = CS_CO_NONE;
             tj_text(tj_key(r, "why"), w->why, sizeof w->why);
         }
         st->nrows = i;
@@ -1170,6 +1184,47 @@ fail:
     return -1;
 }
 
+void cc_set_co(const cs_read *r)
+{
+    if (!r) { g.have_co = 0; return; }
+    g.co = *r;
+    g.have_co = 1;
+}
+
+static void co_text(int v, char *b, size_t n) { snprintf(b, n, v > 0 ? "+%d" : "%d", v); }
+
+/* g_mu held, g.st set up: a fresh start takes the reading for every row; a resumed run keeps the CO of its start and notes
+   a value that differs now (rows without one take it). The reading is used once */
+static void co_apply(int resumed)
+{
+    int i, have_old = 0, co;
+    char ch[240] = "";
+    for (i = 0; resumed && i < g.st.nrows; i++) if (g.st.row[i].co != CS_CO_NONE) have_old = 1;
+    if (!g.have_co) {
+        if (!resumed) { g.st.co_state = COS_NOT_ASKED; snprintf(g.st.co_line, sizeof g.st.co_line, "CO: not read"); }
+        g.st.co_changed[0] = 0;
+        return;
+    }
+    g.have_co = 0;
+    g.st.co_changed[0] = 0;
+    if (!have_old) {
+        g.st.co_state = g.co.state;
+        cs_line(&g.co, g.st.co_line, sizeof g.st.co_line);
+    }
+    for (i = 0; i < g.st.nrows; i++) {
+        cc_row *r = &g.st.row[i];
+        if (!cs_co_of(&g.co, r->core, &co)) continue;
+        if (r->co == CS_CO_NONE || !have_old) r->co = co;
+        else if (r->co != co && strlen(ch) + 40 < sizeof ch) {
+            char a[16], b[16];
+            co_text(r->co, a, sizeof a);
+            co_text(co, b, sizeof b);
+            snprintf(ch + strlen(ch), sizeof ch - strlen(ch), "%score %d %s -> %s", ch[0] ? ", " : "", r->core, a, b);
+        }
+    }
+    if (ch[0]) snprintf(g.st.co_changed, sizeof g.st.co_changed, "CO changed since the run began: %s.", ch);
+}
+
 int cc_start(const cc_cfg *c, char *why, size_t n)
 {
     int i, j;
@@ -1191,7 +1246,9 @@ int cc_start(const cc_cfg *c, char *why, size_t n)
         r->failed_load = -1;
         r->failed_after_s = -1;
         r->max_temp_c = -1;
+        r->co = CS_CO_NONE;
     }
+    co_apply(0);
     g.st.round = 1;
     g.start_row = 0;
     i = begin(why, n, 0, NULL, -1);
@@ -1237,6 +1294,7 @@ int cc_resume(char *why, size_t n)
         g.start_row = run_row;
     } else   /* no core running: before the first load (run the rest) or in the late-error wait (only finish) */
         g.start_row = phase == 1 ? g.st.nrows : 0;
+    co_apply(1);
     i = begin(why, n, !rs.errors_checked, rs.errors_why, fd);
     pthread_mutex_unlock(&g_mu);
     return i;
@@ -1304,7 +1362,8 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
 {
     static const int tabs[7] = { 49, 140, 329, 413, 763, 882, 973 };
     static ct_core cache[CT_MAX_CORES];   /* the CPUs of each core: read once per report (caller thread only) */
-    char loads[160] = "", fails[160] = "";
+    char loads[160] = "", fails[160] = "", failco[400] = "";
+    int failco1 = CS_CO_NONE, failsame = 1, failknown = 1;
     int i, l, nl = 0, npass = 0, nfail = 0, nwait = 0, firstfail = -1, nall = ct_cores(cache, CT_MAX_CORES), ncav = 0;
     /* what the record says (cc_record_get): a run going (this process's or another SRS's), or one cut short - never "passed" */
     int live = !st->running && st->rec_kind == CC_REC_LIVE, going = st->running || (live && st->rec_own),
@@ -1329,6 +1388,14 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         so_t(o, C_BLACK, loads[0] ? loads : "-");
         so_par(o);
     }
+    if (st->co_line[0]) {   /* 3.2: the CO when the run started (design 13) */
+        so_t(o, st->co_state == COS_OK ? C_BLACK : C_GRAY, st->co_line);
+        so_par(o);
+    }
+    if (st->co_changed[0]) {
+        so_t(o, C_ORANGE, st->co_changed);
+        so_par(o);
+    }
     so_t(o, C_GRAY, st->status);
     so_par(o);
     so_par(o);
@@ -1348,7 +1415,8 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
                     snprintf(cc[1] + strlen(cc[1]), sizeof cc[1] - strlen(cc[1]), "%s%d", j ? "," : "", cache[k].cpu[j]);
             }
         if (!cc[1][0]) snprintf(cc[1], sizeof cc[1], "-");
-        snprintf(cc[2], sizeof cc[2], "unknown - shown from 3.3");
+        if (r->co != CS_CO_NONE) co_text(r->co, cc[2], sizeof cc[2]);
+        else snprintf(cc[2], sizeof cc[2], "%s", cs_short(st->co_state));
         snprintf(cc[4], sizeof cc[4], "-");
         switch (r->state) {
         case CC_PASS: snprintf(cc[3], sizeof cc[3], "Pass"); col = C_GREEN; npass++; break;
@@ -1357,6 +1425,13 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
             col = C_RED;
             if (firstfail < 0) firstfail = i;
             snprintf(fails + strlen(fails), sizeof fails - strlen(fails), "%s%d", nfail ? ", " : "", r->core);
+            if (r->co != CS_CO_NONE) {   /* "cores 2 (at CO -25), 3 (at CO -20)" when they differ */
+                char v[16];
+                co_text(r->co, v, sizeof v);
+                snprintf(failco + strlen(failco), sizeof failco - strlen(failco), "%s%d (at CO %s)", nfail ? ", " : "", r->core, v);
+                if (nfail && r->co != failco1) failsame = 0;
+                if (!nfail) failco1 = r->co;
+            } else failsame = failknown = 0;
             nfail++;
             if (r->failed_load >= 0 && r->failed_after_s >= 0) {
                 fmt_dur(r->failed_after_s, d, sizeof d);
@@ -1397,8 +1472,6 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         so_row(o, 8, (const char *const[]){ cc[0], cc[1], cc[2], cc[3], cc[4], cc[5], cc[6], cc[7] },
                (const int[]){ C_VALUE, C_GRAY, C_GRAY, col, col == C_RED ? C_RED : C_GRAY, r->mce ? C_RED : C_BLACK, C_TEAL, C_BLACK });
     }
-    so_par(o);
-    so_t(o, C_GRAY, "CO: reading it needs the SMU, which SRS 3.3 adds.");
     so_par(o);
     if (st->errors_checked) {
         so_f(o, st->shared_mce ? C_ORANGE : C_GRAY, "Errors not tied to a core (shared parts such as the L3 cache or the memory controller): %d",
@@ -1441,11 +1514,19 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         if (nfail) so_f(o, C_RED, " Failed so far: core%s %s.", nfail > 1 ? "s" : "", fails);
     } else if (nfail == 1) {
         const cc_row *r = &st->row[firstfail];
+        char at[32] = "";
+        if (r->co != CS_CO_NONE) { char v[16]; co_text(r->co, v, sizeof v); snprintf(at, sizeof at, " at CO %s", v); }
         if (r->failed_load >= 0)
-            so_f(o, C_RED, "core %d failed under %s (%s) - raise its CO (less negative), e.g. by 3, and test again.", r->core,
+            so_f(o, C_RED, "core %d failed%s under %s (%s) - raise its CO (less negative), e.g. by 3, and test again.", r->core, at,
                  load_name(r->failed_load), r->why);
-        else so_f(o, C_RED, "core %d failed (%s) - raise its CO (less negative), e.g. by 3, and test again.", r->core, r->why);
-    } else if (nfail > 1)
+        else so_f(o, C_RED, "core %d failed%s (%s) - raise its CO (less negative), e.g. by 3, and test again.", r->core, at, r->why);
+    } else if (nfail > 1 && failknown && failsame) {
+        char v[16];
+        co_text(failco1, v, sizeof v);
+        so_f(o, C_RED, "cores %s failed at CO %s - raise their CO (less negative), e.g. by 3, and test them again.", fails, v);
+    } else if (nfail > 1 && failknown)
+        so_f(o, C_RED, "cores %s failed - raise their CO (less negative), e.g. by 3, and test them again.", failco);
+    else if (nfail > 1)
         so_f(o, C_RED, "cores %s failed - raise their CO (less negative), e.g. by 3, and test them again.", fails);
     else if (!npass) so_t(o, C_BLACK, "no core was tested to the end.");
     else if (nwait) so_t(o, C_ORANGE, "the cores marked Pass passed; the run ended before the others were tested.");

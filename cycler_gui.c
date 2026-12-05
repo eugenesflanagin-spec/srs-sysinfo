@@ -4,6 +4,9 @@
  * Threads: all cc_* calls come from the GTK main thread, except cc_stop, which runs in a thread of its own (it waits for
  * the workers, 1-3 s). While that thread runs, the main thread calls only cc_active(); the thread's end is handled in an
  * idle callback on the main thread (or by cycler_tab_shutdown when the main loop has already ended).
+ * 3.2 (design 13): each core's CO is read when the tab opens, at Start and at Resume, in a thread of its own
+ * (gpu_tune.c gtune_cpu_co asks SRS's GPU service, up to ~3 s); its end comes back in an idle callback, which shows the
+ * line above the table and, for Start / Resume, hands the reading to the engine (cc_set_co) and starts the run.
  *
  * Tests (SRS_TESTING=1 only): SRS_TEST_CYCLER_AUTOSTART=1 starts a run once the tab is built (core 0, the Integer load;
  * only with SRS_TEST_CYCLER_SECS and a made-up SRS_TEST_SYSFS_ROOT, so it can never start a real Quick run);
@@ -17,6 +20,8 @@
 #include "cycler.h"
 #include "cpu_loads.h"
 #include "cpu_topo.h"
+#include "cpu_smu.h"
+#include "gpu_tune.h"       /* gtune_cpu_co: the CO read through SRS's GPU service (3.2) */
 #include "gpu_tune_gui.h"   /* tests: gtune_search_begin (the gate on SRS Burner's searches) */
 #include "gpu_tune_run.h"   /* gtr_running: Start waits for an SRS Burner search (here or in another SRS) */
 #include "sec.h"
@@ -37,7 +42,7 @@ static const char *const load_tip[CL_N] = {
 };
 
 static struct {
-    GtkWidget *page, *cpu, *radio[4], *spin, *est, *load[CL_N], *threads;
+    GtkWidget *page, *cpu, *co, *radio[4], *spin, *est, *load[CL_N], *threads;
     GtkWidget *b_start, *b_stop, *b_skip, *b_copy, *b_guide;
     GtkWidget *banner, *ban_text, *b_resume, *b_over, *b_dismiss;
     GtkWidget *view, *status, *verdict;
@@ -54,6 +59,8 @@ static struct {
     int ncores;
     ct_core all[CT_MAX_CORES];    /* the cores (read once, when the tab is built: no sysfs reads on every tick) */
     int building;                 /* the controls are being set from a record: no estimate updates meanwhile */
+    cs_read co_now;               /* the latest CO reading (3.2): the line above the table */
+    int co_busy;                  /* a CO reading is under way (Start / Resume wait for it) */
 } G;
 static cycler_hooks H;
 
@@ -154,7 +161,8 @@ static void row_cells(const cc_row *r, char cc[8][160], const char **color)
         if (all[k].index == r->core)
             for (j = 0; j < all[k].ncpu; j++) snprintf(cc[1] + strlen(cc[1]), sizeof cc[1] - strlen(cc[1]), "%s%d", j ? "," : "", all[k].cpu[j]);
     if (!cc[1][0]) snprintf(cc[1], sizeof cc[1], "-");
-    snprintf(cc[2], sizeof cc[2], "unknown - shown from 3.3");
+    if (r->co != CS_CO_NONE) snprintf(cc[2], sizeof cc[2], r->co > 0 ? "+%d" : "%d", r->co);   /* the CO when the run started */
+    else snprintf(cc[2], sizeof cc[2], "%s", cs_short(G.st.co_state));
     snprintf(cc[4], sizeof cc[4], "-");
     switch (r->state) {
     case CC_PASS: snprintf(cc[3], sizeof cc[3], "Pass"); *color = col_pass; break;
@@ -250,6 +258,7 @@ static void status_update(void)
 {
     char t[1600];
     if (G.sth) snprintf(t, sizeof t, "Stopping... (the load ends and the run record is written; this takes a few seconds)");
+    else if (G.co_busy == 2) snprintf(t, sizeof t, "Reading each core's CO from the CPU, then the run starts...");
     else if (G.note[0]) snprintf(t, sizeof t, "%s", G.note);
     else if (!G.have) snprintf(t, sizeof t, "Not run yet. Choose the time and the loads, then press Start. Nothing runs until you press Start.");
     else if (!G.mine && G.saved[0]) snprintf(t, sizeof t, "%s Summary saved to %s", G.st.status, G.saved);
@@ -274,7 +283,7 @@ static const char *blocked(char *tip, size_t n)
 
 static void sens(void)
 {
-    int stopping = G.sth != NULL, running = G.mine, idle = !running && !stopping, i;
+    int stopping = G.sth != NULL, running = G.mine, idle = !running && !stopping && G.co_busy != 2, i;
     char tip[300];
     const char *other = idle ? blocked(tip, sizeof tip) : NULL;
     gtk_widget_set_sensitive(G.b_start, idle && !other);
@@ -396,14 +405,71 @@ static int confirm(const cc_cfg *c, int resume)
     return ok;
 }
 
-/* resume = continue the run in the record; else start with want (NULL = the settings shown); ask = the question first */
+/* ---- the CO (3.2, design 13): read in a thread; the line above the table; Start / Resume go on once it is read ---- */
+typedef struct { cs_read r; GtkWidget *page; int go; cc_cfg cfg; } co_job;   /* go: 0 = the tab opened, 1 = Start, 2 = Resume */
+static void co_show(void)
+{
+    char t[300], tip[700];
+    if (!G.co) return;
+    cs_line(&G.co_now, t, sizeof t);
+    gtk_label_set_text(GTK_LABEL(G.co), t);
+    snprintf(tip, sizeof tip, "Curve Optimizer (CO): the BIOS setting that moves each core's voltage curve (PBO). SRS reads it from the "
+             "CPU's SMU through the ryzen_smu driver and SRS's GPU service, read only - it never changes it. Read when the tab opens, at "
+             "Start and at Resume.%s%s", G.co_now.why[0] ? "\n" : "", G.co_now.why);
+    gtk_widget_set_tooltip_text(G.co, tip);
+}
+static void finish_start(int resume, const cc_cfg *c);
+static gboolean co_done(gpointer d)
+{
+    co_job *j = d;
+    if (G.page && j->page == G.page) {
+        G.co_now = j->r;
+        if (j->go || G.co_busy != 2) G.co_busy = 0;   /* the tab-open reading never ends the wait of a Start */
+        co_show();
+        if (j->go) {
+            cc_set_co(&j->r);
+            finish_start(j->go == 2, &j->cfg);
+        }
+        if (G.page) refresh();
+    }
+    g_free(j);
+    return G_SOURCE_REMOVE;
+}
+static gpointer co_main(gpointer d)
+{
+    co_job *j = d;
+    gtune_cpu_co(&j->r);
+    g_idle_add(co_done, j);
+    return NULL;
+}
+static void co_read(int go, const cc_cfg *c)
+{
+    co_job *j = g_new0(co_job, 1);
+    GThread *th;
+    j->page = G.page;
+    j->go = go;
+    if (c) j->cfg = *c;
+    G.co_busy = go ? 2 : 1;
+    if (!go) { G.co_now.state = COS_UNREAD; co_show(); }
+    th = g_thread_try_new("srs-cc-co", co_main, j, NULL);
+    if (th) g_thread_unref(th);
+    else {   /* no thread: say so, and Start / Resume go on without a CO reading */
+        memset(&j->r, 0, sizeof j->r);
+        j->r.codename = -1;
+        j->r.state = COS_FAILED;
+        snprintf(j->r.why, sizeof j->r.why, "SRS could not start a thread to read it");
+        co_done(j);
+    }
+}
+
+/* resume = continue the run in the record; else start with want (NULL = the settings shown); ask = the question first.
+   The CO is read first (in a thread); finish_start then starts the run */
 static void do_start(int resume, const cc_cfg *want, int ask)
 {
     GtkWidget *top;
     char why[300];
     cc_cfg c;
-    int rc;
-    if (!G.page || G.mine || G.sth) return;
+    if (!G.page || G.mine || G.sth || G.co_busy == 2) return;
     top = gtk_widget_get_toplevel(G.page);
     G.note[0] = 0;
     if (H.may_start && !H.may_start(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : NULL, why, sizeof why)) {
@@ -421,12 +487,21 @@ static void do_start(int resume, const cc_cfg *want, int ask)
             return;
         }
         if (ask && !confirm(&c, 1)) return;   /* right after a crash too: save your work first */
-        rc = cc_resume(why, sizeof why);
     } else {
         if (want) c = *want; else cfg_from_ui(&c);
         if (ask && !confirm(&c, 0)) return;
-        rc = cc_start(&c, why, sizeof why);
     }
+    co_read(resume ? 2 : 1, &c);
+    status_update();
+    sens();
+}
+static void finish_start(int resume, const cc_cfg *want)
+{
+    char why[300];
+    cc_cfg c = *want;
+    int rc;
+    if (!G.page || G.mine || G.sth) return;
+    rc = resume ? cc_resume(why, sizeof why) : cc_start(&c, why, sizeof why);
     if (rc) {
         snprintf(G.note, sizeof G.note, "Not started - %s", why);
         status_update();
@@ -573,6 +648,7 @@ static void tdump(void)
     fprintf(g_tlog, "before: %s\n", at > 0 ? tab_name(nb, gtk_notebook_get_nth_page(nb, at - 1)) : "-");
     fprintf(g_tlog, "in view: %d\n", pg && gtk_notebook_get_current_page(nb) == at);
     fprintf(g_tlog, "cpu: %s\n", gtk_label_get_text(GTK_LABEL(G.cpu)));
+    fprintf(g_tlog, "co-line: %s\n", gtk_label_get_text(GTK_LABEL(G.co)));
     for (i = 0; i < 4; i++) fprintf(g_tlog, "time %d: %s%s\n", i, gtk_button_get_label(GTK_BUTTON(G.radio[i])),
                                     gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(G.radio[i])) ? " (chosen)" : "");
     fprintf(g_tlog, "estimate: %s\n", gtk_label_get_text(GTK_LABEL(G.est)));
@@ -750,6 +826,8 @@ static void on_page_destroy(GtkWidget *w, gpointer d)
 {
     (void)d;
     if (w != G.page) return;   /* an older tab (the newer one owns the state) */
+    G.co = NULL;
+    G.co_busy = 0;   /* a reading under way is dropped when it ends (its page is gone) */
     if (G.timer) g_source_remove(G.timer);
     G.timer = 0;
     G.page = NULL;
@@ -812,9 +890,9 @@ GtkWidget *cycler_tab_build(void)
     gtk_widget_set_tooltip_text(G.cpu, "Each core is tested on its own under checked loads while the rest of the CPU idles. A wrong result, "
                                        "a load that stops responding, a machine-check error the kernel logs, or a crash fails that core.");
     gtk_box_pack_start(GTK_BOX(row), G.cpu, FALSE, FALSE, 0);
-    hb = lbl("CO: unknown - shown from 3.3", "dim-label");
-    gtk_widget_set_tooltip_text(hb, "The Curve Optimizer value of each core is read from the CPU's SMU, which needs root; SRS 3.3 adds that.");
-    gtk_box_pack_start(GTK_BOX(row), hb, FALSE, FALSE, 0);
+    G.co = lbl("CO: reading...", "dim-label");   /* 3.2: filled by co_read (the tab opens) */
+    gtk_label_set_ellipsize(GTK_LABEL(G.co), PANGO_ELLIPSIZE_END);
+    gtk_box_pack_start(GTK_BOX(row), G.co, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ctl), row, FALSE, FALSE, 0);
 
     /* MNEMONIC-MENU: core-cycler, benchmarks-page (the page's launchers and SRS Burner share the window and take every letter
@@ -947,6 +1025,7 @@ GtkWidget *cycler_tab_build(void)
     g_signal_connect(page, "destroy", G_CALLBACK(on_page_destroy), NULL);
     est_update();
     if (!G.mine && !G.sth) record_show();
+    co_read(0, NULL);
     refresh();
     G.timer = g_timeout_add(500, tick, NULL);
     if (testing()) {

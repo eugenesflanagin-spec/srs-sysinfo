@@ -5,7 +5,7 @@
 # run must still be going when the test acts), core 0 and the Integer load only (SRS_TEST_CYCLER_AUTOSTART=1), an empty
 # made-up kernel log (SRS_TEST_CYCLER_KMSG) and a 4 s wait for late errors (a made-up check_interval).
 #   - the tab: "Core Cycler" right after "SRS Burner" (which stays right after "Stress & Burnin") on Benchmarks & Stress, its controls, the columns, the CO column
-#     "unknown - shown from 3.3"; while a run goes, Start is greyed and so is every other tab's Start / Run, and SRS Burner's
+#     and the CO line ("needs the ryzen_smu driver": the made-up tree has no driver); while a run goes, Start is greyed and so is every other tab's Start / Run, and SRS Burner's
 #     searches (Quick tune's Test / Find, the search page's Start) do not start; Skip the wait;
 #     row 0 reaches Pass; the verdict; Copy report; the window at most 1600 pixels wide at its smallest
 #   - Stop after 1 s: the window keeps answering ("Stopping..."), row 0 is kept (not tested, "stopped before the end of its
@@ -23,6 +23,11 @@
 #   - with SYSREPORT-SEARCH: a run going in another SRS (the command line): the banner says so, no Resume / Start over,
 #     its row "testing (another SRS window)", the verdict "not yet", Start greyed with the reason (and says why when
 #     pressed anyway), SRS Burner's searches do not start
+#   - 3.2, the CO (design 13), with srs-burnerd's TEST build and tests/fake_sysfs.c (a made-up ryzen_smu driver; found
+#     next to SRS-GUI in DIST/test, or BURNERD_TEST_BIN / FAKE_SYSFS_SO): the line "CO (read from the CPU): all-core -25",
+#     the CO column -25, a FAIL "core 0 failed at CO -25", the run record's CO; and each "not available" line: needs the
+#     SRS GPU service, not read on this CPU yet (Granite Ridge), could not be read reliably (another SMU program is busy:
+#     ZenTune)
 # Every window's standard error is checked for GLib / GTK CRITICAL and WARNING lines (srs_glib_check).
 #
 #   tests/core-cycler-gui-test.sh SRS-GUI [SYSREPORT-SEARCH]
@@ -44,6 +49,7 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/srscc.XXXXXX") || exit 2
 chmod 700 "$TMP"
 XPID= GPID= CPID=
 cleanup() {
+    [ -n "${DPID:-}" ] && kill "$DPID" 2>/dev/null
     [ -n "$GPID" ] && kill -9 "$GPID" 2>/dev/null
     [ -n "$CPID" ] && kill -9 "$CPID" 2>/dev/null
     [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
@@ -68,6 +74,7 @@ for i in 0 1 2 3; do
     mkdir -p "$c/topology"
     echo $((i % 2)) >|"$c/topology/core_id"; echo 0 >|"$c/topology/physical_package_id"; echo 0 >|"$c/topology/die_id"
     echo "$((i % 2)),$((i % 2 + 2))" >|"$c/topology/thread_siblings_list"
+    mkdir -p "$c/cache/index3"; echo 0 >|"$c/cache/index3/id"   # one L3 = one CCD (the CO read's tested layout)
 done
 mkdir -p "$R/sys/devices/system/machinecheck/machinecheck0"
 echo 4 >|"$R/sys/devices/system/machinecheck/machinecheck0/check_interval"   # the wait for late errors: 4 s, not 300
@@ -132,7 +139,8 @@ has "$TMP/p1" "estimate: About " "the total estimate is shown"
 has "$TMP/p1" "[Integer x]" "the Integer load is ticked (the autostart's choice)"
 has "$TMP/p1" "threads-choice: One thread" "Threads: One thread (the default)"
 has "$TMP/p1" "columns: [Core] [CPUs] [CO] [Result] [Failed load / after] [Errors (MCE)] [Top clock] [Max temp]" "the table's columns are cc_render's"
-has "$TMP/p1" "row 0: 0 | 0,2 | unknown - shown from 3.3 |" "row 0: core 0 on CPUs 0,2, CO 'unknown - shown from 3.3'"
+has "$TMP/p1" "row 0: 0 | 0,2 | needs the ryzen_smu driver |" "row 0: core 0 on CPUs 0,2, CO 'unknown - shown from 3.3'"
+has "$TMP/p1" "co-line: CO: needs the ryzen_smu driver" "the CO line: needs the ryzen_smu driver (no driver in the made-up tree)"
 has "$TMP/p1" "buttons: start=0 stop=1" "while it runs: Start greyed, Stop can be pressed"
 grep -qE "^others: [1-9][0-9]* start buttons, 0 can be pressed" "$TMP/p1" && ok "while it runs: every other tab's Start / Run is greyed ($(grep '^others:' "$TMP/p1"))" \
     || bad "other loads can start during the run: $(grep '^others:' "$TMP/p1")"
@@ -148,7 +156,7 @@ has "$TMP/p2" "Waiting" "  ... and the status says it waits"
 has "$L" "press skip: pressed" "  ... Skip the wait pressed"
 grep -q "wait-idle 20: yes" "$L" && ok "the run ended" || bad "the run did not end"
 sect "$L" 5 >"$TMP/p4"
-has "$TMP/p4" "row 0: 0 | 0,2 | unknown - shown from 3.3 | Pass |" "the finished table: row 0 Pass"
+has "$TMP/p4" "row 0: 0 | 0,2 | needs the ryzen_smu driver | Pass |" "the finished table: row 0 Pass"
 has "$TMP/p4" "status: Finished: 0 of 1 core failed." "the status: finished, 0 of 1 core failed"
 has "$TMP/p4" "Summary saved to" "  ... and where the summary was saved"
 has "$TMP/p4" "verdict: Verdict  every tested core passed at its present CO." "the verdict"
@@ -178,7 +186,7 @@ has "$TMP/s2" "buttons: start=0 stop=0" "  ... Start and Stop greyed while it st
 grep -q "wait-idle 20: yes" "$L" && ok "the run ended after Stop" || bad "the run did not end after Stop"
 sect "$L" 3 >"$TMP/s3"
 has "$TMP/s3" "rows: 1" "row 0 is still there"
-has "$TMP/s3" "row 0: 0 | 0,2 | unknown - shown from 3.3 | not tested | stopped before the end of its turn |" "  ... not tested, stopped before the end of its turn"
+has "$TMP/s3" "row 0: 0 | 0,2 | needs the ryzen_smu driver | not tested | stopped before the end of its turn |" "  ... not tested, stopped before the end of its turn"
 has "$TMP/s3" "status: Stopped: 0 of 1 core failed." "the status: stopped"
 [ "$(rec_state)" = stopped ] && ok "the run record says stopped" || bad "the run record: $(head -c 300 "$REC" 2>/dev/null)"
 printf '%s\n' dump quit >|"$TMP/script-reopen"
@@ -186,7 +194,7 @@ gui reopen
 sect "$TMP/gui-reopen.log" 1 >"$TMP/r1"
 has "$TMP/r1" "banner: hidden" "opened again: no crash banner (a stopped run is not a crash)"
 has "$TMP/r1" "status: The last Core Cycler run was stopped." "  ... the status says the last run was stopped"
-has "$TMP/r1" "row 0: 0 | 0,2 | unknown - shown from 3.3 | not tested |" "  ... and its table is shown"
+has "$TMP/r1" "row 0: 0 | 0,2 | needs the ryzen_smu driver | not tested |" "  ... and its table is shown"
 
 echo "== the window closed while a run goes: Stop through the leave guard, the record says stopped"
 printf '%s\n' "wait-running 15" "pause 500" close-window "pause 30000" >|"$TMP/script-close"
@@ -249,7 +257,7 @@ sect "$TMP/gui-aborted.log" 1 >"$TMP/a1"
 has "$TMP/a1" "banner: shown" "the tab opens with a banner"
 has "$TMP/a1" "banner-text: SRS stopped without Stop while core 0 was running Integer (the PC did not restart)." "  ... in the engine's words (same boot: SRS stopped without Stop)"
 has "$TMP/a1" "banner-buttons: resume=shown start-over=shown dismiss=shown" "  ... with Resume, Start over and Dismiss"
-has "$TMP/a1" "row 0: 0 | 0,2 | unknown - shown from 3.3 | interrupted | Integer - the run ended while this core was tested | 0 | - | -" "  ... and the run's table: row 0 interrupted (not 'testing...')"
+has "$TMP/a1" "row 0: 0 | 0,2 | needs the ryzen_smu driver | interrupted | Integer - the run ended while this core was tested | 0 | - | -" "  ... and the run's table: row 0 interrupted (not 'testing...')"
 has "$TMP/a1" "verdict: Verdict  core 0 was not finished; Resume tests it again." "  ... the verdict says what Resume does"
 has "$TMP/gui-aborted.out" "SRS-TEST: confirm: Resume the Core Cycler? -> no" "Resume asks first (save your work), as Start does"
 sect "$TMP/gui-aborted.log" 3 >"$TMP/a3"
@@ -263,14 +271,14 @@ sect "$L" 1 >"$TMP/c1"
 has "$TMP/c1" "banner-text: The last Core Cycler run ended while core 0 was running Integer - probably a crash: that core is not stable at its CO." \
     "another boot: the banner says probably a crash, naming core 0 and the load"
 has "$TMP/c1" "banner-buttons: resume=shown start-over=shown dismiss=shown" "  ... with Resume, Start over and Dismiss"
-has "$TMP/c1" "row 0: 0 | 0,2 | unknown - shown from 3.3 | interrupted | Integer - the run ended while this core was tested | 0 | - | -" "  ... row 0 interrupted"
+has "$TMP/c1" "row 0: 0 | 0,2 | needs the ryzen_smu driver | interrupted | Integer - the run ended while this core was tested | 0 | - | -" "  ... row 0 interrupted"
 has "$TMP/c1" "verdict: Verdict  core 0: the PC went down during its turn - probably not stable; Resume marks it failed." "  ... the verdict: probably not stable, Resume marks it failed"
 has "$L" "press resume: pressed" "Resume pressed"
 has "$TMP/gui-crash.out" "SRS-TEST: confirm: Resume the Core Cycler? -> yes" "  ... it asked first (answered Yes)"
 grep -q "wait-idle 30: yes" "$L" && ok "  ... the resumed run ended" || bad "  ... the resumed run did not end"
 sect "$L" 3 >"$TMP/c3"
 has "$TMP/c3" "banner: hidden" "  ... the banner is gone"
-has "$TMP/c3" "row 0: 0 | 0,2 | unknown - shown from 3.3 | FAIL | Integer - crash | 0 | - | -" "  ... row 0: FAIL, Integer - crash"
+has "$TMP/c3" "row 0: 0 | 0,2 | needs the ryzen_smu driver | FAIL | Integer - crash | 0 | - | -" "  ... row 0: FAIL, Integer - crash"
 has "$TMP/c3" "verdict: Verdict  core 0 failed under Integer (crash)" "  ... the verdict names core 0"
 [ "$(rec_state)" = done ] && ok "  ... the record says done" || bad "  ... the record: $(head -c 300 "$REC" 2>/dev/null)"
 
@@ -284,7 +292,7 @@ printf '%s\n' dump "press copy" dump quit >|"$TMP/script-last"
 gui last
 sect "$TMP/gui-last.log" 1 >"$TMP/t1"
 has "$TMP/t1" "banner-text: The last Core Cycler run ended while core 1 was running Integer - probably a crash" "the banner names core 1"
-has "$TMP/t1" "row 1: 1 | 1,3 | unknown - shown from 3.3 | interrupted |" "  ... row 1 interrupted"
+has "$TMP/t1" "row 1: 1 | 1,3 | needs the ryzen_smu driver | interrupted |" "  ... row 1 interrupted"
 has "$TMP/t1" "verdict: Verdict  core 1: the PC went down during its turn - probably not stable; Resume marks it failed." "  ... the verdict names core 1"
 hasnt "$TMP/gui-last.log" "every tested core passed" "  ... never \"every tested core passed\" (tab or Copy report)"
 sect "$TMP/gui-last.log" 3 >"$TMP/t3"
@@ -305,8 +313,8 @@ grep -q "wait-idle 30: yes" "$L" && ok "  ... the new run ended" || bad "  ... t
 sect "$L" 3 >"$TMP/o3"
 has "$TMP/o3" "banner: hidden" "  ... the banner is gone"
 has "$TMP/o3" "rows: 2" "  ... a new run over every core (the settings shown: Integer, every core)"
-has "$TMP/o3" "row 0: 0 | 0,2 | unknown - shown from 3.3 | Pass | - | 0 | - | -" "  ... row 0 Pass"
-has "$TMP/o3" "row 1: 1 | 1,3 | unknown - shown from 3.3 | Pass | - | 0 | - | -" "  ... row 1 Pass"
+has "$TMP/o3" "row 0: 0 | 0,2 | needs the ryzen_smu driver | Pass | - | 0 | - | -" "  ... row 0 Pass"
+has "$TMP/o3" "row 1: 1 | 1,3 | needs the ryzen_smu driver | Pass | - | 0 | - | -" "  ... row 1 Pass"
 [ "$(rec_state)" = done ] && ok "  ... the old record replaced: done" || bad "  ... the record: $(head -c 300 "$REC" 2>/dev/null)"
 
 echo "== an SRS Burner search running (its run lock held): Start says why and does not start"
@@ -338,7 +346,7 @@ if [ -n "$SRS" ] && [ -x "$SRS" ]; then
     sect "$L" 1 >"$TMP/l1"
     has "$TMP/l1" "banner-text: A Core Cycler run is going in another SRS window. Stop it there first" "the banner: a run is going in another SRS window"
     has "$TMP/l1" "banner-buttons: resume=hidden start-over=hidden dismiss=shown" "  ... no Resume, no Start over (it is not a crash)"
-    has "$TMP/l1" "row 0: 0 | 0,2 | unknown - shown from 3.3 | testing (another SRS window) | Integer |" "  ... its row: testing (another SRS window), not 'interrupted'"
+    has "$TMP/l1" "row 0: 0 | 0,2 | needs the ryzen_smu driver | testing (another SRS window) | Integer |" "  ... its row: testing (another SRS window), not 'interrupted'"
     has "$TMP/l1" "verdict: Verdict  not yet - the run is going in another SRS window." "  ... the verdict: not yet (never 'passed')"
     has "$TMP/l1" "buttons: start=0" "  ... Start is greyed"
     has "$TMP/l1" "start-tip: A Core Cycler run is going in another SRS window - stop it there first" "  ... its tooltip says why"
@@ -349,6 +357,57 @@ if [ -n "$SRS" ] && [ -x "$SRS" ]; then
     has "$L" "gpu-gate: search Start: Not started - the Core Cycler is running; wait for it or press Stop on its tab." "  ... nor the search page's Start"
     kill -INT "$CPID"; wait "$CPID" 2>/dev/null; CPID=
 else echo "  skip  the run in another SRS (no SYSREPORT-SEARCH given)"; fi
+
+echo "== the CO (3.2): read through srs-burnerd's test build and a made-up ryzen_smu driver"
+BD=${BURNERD_TEST_BIN:-$(dirname "$GUI")/../test/srs-burnerd-test}; SHIM=${FAKE_SYSFS_SO:-$(dirname "$GUI")/../test/fake-sysfs.so}
+if [ -x "$BD" ] && [ -f "$SHIM" ]; then
+    BD=$(abs "$BD"); SHIM=$(abs "$SHIM")
+    SMU=$R/sys/kernel/ryzen_smu_drv
+    mkdir -p "$SMU" "$R/proc" "$TMP/bd/etc"
+    echo 20 >|"$SMU/codename"; head -c 24 /dev/zero >|"$SMU/smu_args"; head -c 4 /dev/zero >|"$SMU/rsmu_cmd"
+    printf '0x00000000 -25\n0x00100000 -25\n' >|"$SMU/fake_co"
+    BSOCK=$TMP/bd/srs-burnerd.sock BCONF=$TMP/bd/etc/srs-burnerd.conf DPID=
+    printf 'allowed_uids = %s\n' "$(id -u)" >|"$BCONF"; chmod 644 "$BCONF"
+    bd_start() {   # bd_start [ENV=VALUE...]: the test service with the made-up driver preloaded
+        env "$@" SRS_BURNERD_SOCKET="$BSOCK" SRS_BURNERD_CONFIG="$BCONF" SRS_BURNERD_STATE="$TMP/bd/state" SRS_BURNERD_SYSTEMCTL="$HERE/fake-systemctl.sh" \
+            FAKE_SYSTEMCTL_LOG="$TMP/bd/systemctl.log" FAKE_SYSTEMCTL_DIR="$TMP/bd/nonexistent" ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 \
+            LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$TMP/bd/writes.log" "$BD" >>"$TMP/bd/daemon.log" 2>&1 & DPID=$!
+        for i in $(seq 1 100); do [ -S "$BSOCK" ] && grep -q "srs-burnerd: ready" "$TMP/bd/daemon.log" && return 0; sleep 0.05; done
+        bad "the test service did not start"; tail -5 "$TMP/bd/daemon.log"; return 1
+    }
+    bd_stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; rm -f "$BSOCK"; : >|"$TMP/bd/daemon.log"; }
+    rm -f "$REC"
+    if bd_start; then
+        printf '%s\n' "pause 1500" dump "wait-running 15" "wait-idle 30" "pause 500" dump "press copy" dump quit >|"$TMP/script-co"
+        gui co SRS_BURNERD_SOCKET="$BSOCK" SRS_TEST_CYCLER_AUTOSTART=1 SRS_TEST_CYCLER_FAULT=int
+        L=$TMP/gui-co.log
+        sect "$L" 1 >"$TMP/k1"
+        has "$TMP/k1" "co-line: CO (read from the CPU): all-core -25" "the CO line: CO (read from the CPU): all-core -25"
+        sect "$L" 4 >"$TMP/k2"
+        has "$TMP/k2" "row 0: 0 | 0,2 | -25 | FAIL | Integer / " "row 0: CO -25, FAIL under Integer"
+        has "$TMP/k2" "verdict: Verdict  core 0 failed at CO -25 under Integer (wrong result)" "the verdict: core 0 failed at CO -25"
+        grep -q '"co":-25' "$REC" && grep -q '"co_line":"CO (read from the CPU): all-core -25"' "$REC" && ok "the run record keeps the CO at run start" \
+            || bad "the run record has no CO: $(head -c 400 "$REC")"
+        has "$TMP/k2" "copied: " "Copy report"
+        grep -q "rsmu_cmd	0xD5 arg 0x00100000	status 0x01" "$TMP/bd/writes.log" && ! grep -q -e BLOCKED -e DENIED "$TMP/bd/writes.log" \
+            && ok "the service sent RSMU 0xD5 per core to the made-up driver only (nothing BLOCKED)" || { bad "the service's commands"; cat "$TMP/bd/writes.log"; }
+        bd_stop
+    fi
+    printf '%s\n' "pause 1500" dump quit >|"$TMP/script-na"
+    gui na SRS_BURNERD_SOCKET="$TMP/bd/none.sock"
+    has "$TMP/gui-na.log" "co-line: CO: needs the SRS GPU service (Setup on the SRS Burner page)" "no service: CO: needs the SRS GPU service (Setup on the SRS Burner page)"
+    echo 23 >|"$SMU/codename"
+    gui na SRS_BURNERD_SOCKET="$TMP/bd/none.sock"
+    has "$TMP/gui-na.log" "co-line: CO: not read on this CPU yet" "Granite Ridge (not verified): CO: not read on this CPU yet"
+    echo 20 >|"$SMU/codename"
+    mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >|"$R/proc/4242/cmdline"
+    if bd_start FAKE_SYSFS_FAULT=smu-busy; then
+        gui na SRS_BURNERD_SOCKET="$BSOCK"
+        has "$TMP/gui-na.log" "co-line: CO: could not be read reliably (another SMU program is busy: ZenTune)" "the SMU busy: CO: could not be read reliably (another SMU program is busy: ZenTune)"
+        bd_stop
+    fi
+    rm -rf "$R/proc/4242" "$SMU"
+else echo "  skip  the CO through the test service (no srs-burnerd test build / fake-sysfs.so next to SRS-GUI)"; fi
 
 srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"

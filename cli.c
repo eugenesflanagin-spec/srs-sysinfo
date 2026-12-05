@@ -605,6 +605,8 @@ static int ask_start(const char *cmd, const char *what)
 #include "cycler.h"
 #include "cpu_loads.h"
 #include "cpu_topo.h"
+#include "cpu_smu.h"
+#include "gpu_tune.h"
 
 static int cycle_usage(const char *msg)
 {
@@ -635,10 +637,22 @@ static int cycle_go(int resume, const cc_status *old, const cc_cfg *want, const 
     char why[300], path[1100];
     const cc_cfg *c = resume ? rec : want;
     int last_core = -2, last_load = -2, last_step = -2, last_phase = -2, by_signal = 0, running, i, said_lost = 0;
+    {   /* 3.2 (design 13): each core's CO, read now (through SRS's GPU service; read only) and kept with the run */
+        static cs_read co;
+        char line[300];
+        gtune_cpu_co(&co);
+        cc_set_co(&co);
+        cs_line(&co, line, sizeof line);
+        printf("%s\n", line);
+        if (co.state != COS_OK && co.state != COS_NOT_YET && co.why[0]) printf("      (%s)\n", co.why);
+        fflush(stdout);
+    }
     if (resume) {
         signal(SIGPIPE, SIG_IGN); signal(SIGINT, on_int); signal(SIGTERM, on_int); signal(SIGHUP, on_int);   /* before the run exists */
         if (cc_resume(why, sizeof why)) { fprintf(stderr, "cycle: not started - %s\n", why); return 2; }
         printf("%s\nResuming.\n", old->status);
+        cc_tick(&st);
+        if (st.co_changed[0]) printf("%s\n", st.co_changed);
     } else {
         if (old) printf("Note: %s\n      Starting a new run replaces that record; \"sysreport-search cycle --resume\" continues it instead.\n", old->status);
         signal(SIGPIPE, SIG_IGN); signal(SIGINT, on_int); signal(SIGTERM, on_int); signal(SIGHUP, on_int);

@@ -62,6 +62,20 @@
  * its parent folders too - for example "1:run/lactd.sock" or "2:proc/4251/comm=corectrl_helper". Logged with the result
  * "foreign ok", so a test's list of the service's own writes leaves it out. No sleep, no timing margin.
  *
+ * 3.2 (the Core Cycler's CO read, cpu_smu.c): ROOT/sys/kernel/ryzen_smu_drv/ behaves like the ryzen_smu driver (drv.c /
+ * smu.c, 0.1.7): a write of exactly 24 bytes to smu_args stores the six arguments (any other size: the driver answers 0
+ * and keeps nothing - write() returns 0), a write of exactly 1 or 4 bytes to rsmu_cmd (or mp1_smu_cmd) runs the command:
+ * its status (4 bytes, 1 = OK) is then what rsmu_cmd reads and the answer what smu_args reads. The made-up SMU knows
+ * RSMU 0xD5 (read one core's CO; the argument is the core's mask) from the plain file fake_co next to them, one line per
+ * core "MASK CO" (0x00100000 -25), and 0x01 (test message: argument + 1); for any other message, or a mask fake_co does not
+ * list, it does what the real driver does when the SMU refuses at once: status OK and the arguments unchanged (the "false
+ * OK" of smu.c step 6). Every command is logged: "sys/kernel/ryzen_smu_drv/rsmu_cmd<TAB>0xD5 arg 0x00100000<TAB>status 0x01
+ * result 0x0000FFE7". Faults (FAKE_SYSFS_FAULT): smu-busy (every command: status 0xFC, arguments unchanged), smu-busy-once
+ * (only the first command), smu-echo (every command: the false OK), smu-unstable (the core with mask 0x00100000 answers
+ * 5 more every other time: two passes never agree), smu-unstable-once (only its first answer is 5 more), smu-out-of-range
+ * (every answer 0x00001234). A changed FAKE_SYSFS_FAULT starts the counts again (the unit test changes it between cases).
+ * Any open of the REAL /sys/kernel/ryzen_smu_drv (also for reading) is refused and logged as BLOCKED.
+ *
  * Test code only (built by make test-burnerd into DIST/test); never installed, never shipped.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
@@ -95,7 +109,8 @@ static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
 static __thread int inside;          /* our own file work goes straight to libc */
 
 #define MAXT 64
-static struct { int fd, kind; char path[512]; } tracked[MAXT];   /* kind 1 = OD table, 2 = power1_cap, 3 = one of the three fan files SRS writes (3.0) */
+static struct { int fd, kind; char path[512]; } tracked[MAXT];   /* kind 1 = OD table, 2 = power1_cap, 3 = one of the three fan files SRS writes (3.0),
+                                                                    4 / 5 / 6 = ryzen_smu's smu_args / rsmu_cmd / mp1_smu_cmd (3.2) */
 enum { S_VO, S_SOFF, S_SMIN, S_SMAX, S_MMIN, S_MMAX };
 
 static void init(void)
@@ -567,6 +582,108 @@ static int cap_write(const char *path, const char *buf, size_t len)
     return rc;
 }
 
+/* ------------------------------------------------------------------ the made-up ryzen_smu driver (3.2) */
+static int bin_read(const char *p, unsigned char *b, size_t n)
+{
+    int fd;
+    size_t got = 0;
+    ssize_t r;
+    inside++;
+    fd = r_open(p, O_RDONLY | O_CLOEXEC);
+    inside--;
+    memset(b, 0, n);
+    if (fd < 0) return -1;
+    while (got < n && (r = read(fd, b + got, n - got)) > 0) got += (size_t)r;
+    r_close(fd);
+    return 0;
+}
+static void bin_write(const char *p, const unsigned char *b, size_t n)
+{
+    int fd;
+    inside++;
+    fd = r_open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    inside--;
+    if (fd < 0) return;
+    if (r_write(fd, b, n) < 0) { /* nothing to do */ }
+    r_close(fd);
+}
+static unsigned le32(const unsigned char *b) { return (unsigned)b[0] | (unsigned)b[1] << 8 | (unsigned)b[2] << 16 | (unsigned)b[3] << 24; }
+static void put32(unsigned char *b, unsigned v) { b[0] = (unsigned char)v; b[1] = (unsigned char)(v >> 8); b[2] = (unsigned char)(v >> 16); b[3] = (unsigned char)(v >> 24); }
+
+/* the counts of the "once" / "every other time" faults, started again when FAKE_SYSFS_FAULT changes */
+static int smu_cmds, smu_unstable_reads;
+static char smu_faults[200];
+static void smu_counts(void)
+{
+    const char *f = getenv("FAKE_SYSFS_FAULT");
+    if (strncmp(smu_faults, f ? f : "", sizeof smu_faults - 1)) {
+        snprintf(smu_faults, sizeof smu_faults, "%s", f ? f : "");
+        smu_cmds = smu_unstable_reads = 0;
+    }
+}
+
+/* one command of the made-up SMU (dir = the driver's folder, op = the message, rsmu = 1 for rsmu_cmd) */
+static void smu_exec(const char *dir, const char *cmdpath, unsigned op, int rsmu)
+{
+    unsigned char a[24], st[4];
+    char p[700], note[160], res[80];
+    unsigned arg0, status = 1;
+    smu_counts();
+    smu_cmds++;
+    snprintf(p, sizeof p, "%s/smu_args", dir);
+    bin_read(p, a, sizeof a);
+    arg0 = le32(a);
+    if (fault("smu-busy") || (fault("smu-busy-once") && smu_cmds == 1)) status = 0xFC;
+    else if (fault("smu-echo")) { /* the false OK: status 1, arguments as they were */ }
+    else if (fault("smu-out-of-range") && rsmu && op == 0xD5) { memset(a, 0, sizeof a); put32(a, 0x1234); }
+    else if (rsmu && op == 0x01) put32(a, arg0 + 1);
+    else if (rsmu && op == 0xD5) {
+        char fp[700], *t, *line, *sv = NULL;
+        int found = 0;
+        long co = 0;
+        snprintf(fp, sizeof fp, "%s/fake_co", dir);
+        if ((t = slurp(fp))) {
+            for (line = strtok_r(t, "\n", &sv); line && !found; line = strtok_r(NULL, "\n", &sv)) {
+                char *e;
+                unsigned long m = strtoul(line, &e, 0);
+                if (e != line && (unsigned)m == arg0) { co = strtol(e, NULL, 10); found = 1; }
+            }
+            free(t);
+        }
+        if (found) {
+            if (arg0 == 0x00100000u && fault("smu-unstable") && (smu_unstable_reads++ % 2)) co += 5;
+            else if (arg0 == 0x00100000u && fault("smu-unstable-once") && !smu_unstable_reads++) co += 5;
+            memset(a, 0, sizeof a);
+            put32(a, (unsigned)(unsigned short)(short)co);
+        }   /* else: a core the SMU does not have - the false OK, arguments unchanged */
+    }       /* any other message: the false OK too */
+    put32(st, status);
+    bin_write(p, a, sizeof a);
+    bin_write(cmdpath, st, sizeof st);
+    snprintf(note, sizeof note, "0x%02X arg 0x%08X", op, arg0);
+    snprintf(res, sizeof res, "status 0x%02X result 0x%08X", status, le32(a));
+    logline(cmdpath, note, strlen(note), res);
+}
+
+/* a write to smu_args (kind 4), rsmu_cmd (5) or mp1_smu_cmd (6): what the driver's store function returns */
+static ssize_t smu_write(const char *path, int kind, const unsigned char *buf, size_t n)
+{
+    char dir[700], *sl;
+    snprintf(dir, sizeof dir, "%s", path);
+    if ((sl = strrchr(dir, '/'))) *sl = 0;
+    if (kind == 4) {
+        char note[64];
+        if (n != 24) { logline(path, "(wrong size)", 12, "0 - nothing kept"); return 0; }
+        bin_write(path, buf, n);
+        snprintf(note, sizeof note, "arg0 0x%08X", le32(buf));
+        logline(path, note, strlen(note), "ok");
+        return 24;
+    }
+    if (n != 4 && n != 1) { logline(path, "(wrong size)", 12, "0 - nothing sent"); return 0; }
+    smu_exec(dir, path, n == 4 ? le32(buf) : buf[0], kind == 5);
+    return (ssize_t)n;
+}
+
 static int is_real_guarded(const char *p)
 {
     return !strncmp(p, "/sys/", 5) || !strcmp(p, "/sys") || !strncmp(p, "/proc/sys", 9) || (!strncmp(p, "/dev/", 5) && strcmp(p, "/dev/null"));
@@ -581,6 +698,12 @@ static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
     int i, fd, fan = 0;
     *handled = 0;
     if (inside || !rpath) return 0;
+    if (!strncmp(rpath, "/sys/kernel/ryzen_smu_drv", 25)) {   /* 3.2: the REAL driver, read or write: never from a test */
+        *handled = 1;
+        logline(rpath, "(open)", 6, "BLOCKED");
+        errno = EACCES;
+        return -1;
+    }
     if ((flags & O_ACCMODE) == O_RDONLY) {   /* reads go to the plain files - except od-read-fails-on-N (RTM fix F1 L5) */
         const char *f = getenv("FAKE_SYSFS_FAULT"), *at = f ? strstr(f, "od-read-fails-on-") : NULL;
         static int reads;
@@ -615,6 +738,19 @@ static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
         base = strrchr(path, '/') + 1;
         fan = strstr(path, "/gpu_od/fan_ctrl/") && (!strcmp(base, "fan_curve") || !strcmp(base, "fan_zero_rpm_enable") ||
                                                      !strcmp(base, "fan_zero_rpm_stop_temperature"));
+        if (!strncmp(rel, "/sys/kernel/ryzen_smu_drv/", 26) &&
+            (!strcmp(base, "smu_args") || !strcmp(base, "rsmu_cmd") || !strcmp(base, "mp1_smu_cmd"))) {   /* 3.2 */
+            inside++;
+            fd = r_open("/dev/null", O_WRONLY | O_CLOEXEC);
+            inside--;
+            if (fd < 0) return -1;
+            pthread_mutex_lock(&lk);
+            for (i = 0; i < MAXT; i++) if (!tracked[i].kind) break;
+            if (i < MAXT) { tracked[i].fd = fd; tracked[i].kind = !strcmp(base, "smu_args") ? 4 : !strcmp(base, "rsmu_cmd") ? 5 : 6;
+                            snprintf(tracked[i].path, sizeof tracked[i].path, "%s", path); }
+            pthread_mutex_unlock(&lk);
+            return fd;
+        }
         if (strcmp(base, "pp_od_clk_voltage") && strcmp(base, "power1_cap") && !fan) {
             logline(path, "(open for writing)", 18, "DENIED");
             errno = EACCES;
@@ -720,6 +856,11 @@ ssize_t write(int fd, const void *buf, size_t n)
     k = find_tracked(fd);
     if (k < 0) { pthread_mutex_unlock(&lk); return r_write(fd, buf, n); }
     snprintf(path, sizeof path, "%s", tracked[k].path);
+    if (tracked[k].kind >= 4) {   /* 3.2: the made-up ryzen_smu driver (not counted as a card write) */
+        ssize_t r = smu_write(path, tracked[k].kind, (const unsigned char *)buf, n);
+        pthread_mutex_unlock(&lk);
+        return r;
+    }
     {
         const char *d = getenv("FAKE_SYSFS_DELAY_MS");
         if (d && atoi(d) > 0) { struct timespec ts = { atoi(d) / 1000, (long)(atoi(d) % 1000) * 1000000L }; nanosleep(&ts, NULL); }

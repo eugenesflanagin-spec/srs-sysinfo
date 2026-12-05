@@ -184,6 +184,13 @@ typedef struct {
 
 /* read everything (never writes; bounded waits). wake: also read a card that is asleep (this wakes it) */
 void gtune_read(gtune_status *st, int wake);
+/* 3.2 (the Core Cycler's CO column, design section 13): every CPU core's Curve Optimizer value, asked of SRS's GPU service
+   (its one CPU request, cpu_co_read; read only, no agreement) - or read directly when SRS itself runs as root. First the
+   checks that need no root (cpu_smu.c cs_precheck: the ryzen_smu driver, the CPU family). Bounded wait (~3 s); never
+   writes anything itself. In any test mode only a made-up tree and a test socket are used, else nothing is asked
+   (COS_NOT_ASKED). Blocking: the window calls it from a thread of its own */
+struct cs_read_s;
+void gtune_cpu_co(struct cs_read_s *out);
 /* 3.0 RTM final fixes (p1-F12 / p2-F15): wake applies to the card at PCI address wake_pci only (NULL or "" = every card) */
 void gtune_read_pci(gtune_status *st, int wake, const char *wake_pci);
 /* the card shown by default: the first one with tuning controls, else the first; -1 = no graphics card */

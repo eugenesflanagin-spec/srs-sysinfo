@@ -12,6 +12,7 @@
 
 #include <stddef.h>
 #include "cpu_topo.h"
+#include "cpu_smu.h"
 
 enum { CC_QUICK, CC_STANDARD, CC_OVERNIGHT, CC_CUSTOM };    /* presets */
 enum { CC_T_ONE, CC_T_BOTH, CC_T_CYCLE };                   /* threads: first thread only / all threads / A, B, both */
@@ -46,6 +47,7 @@ typedef struct {
     int max_temp_c;             /* highest k10temp Tctl / Tccd during its turns, -1 = not readable */
     int late;                   /* 1 = failed by an error reported after its turn */
     int aborts;                 /* times SRS itself went down (same boot) while this core ran; the 2nd = FAIL */
+    int co;                     /* 3.2 (design 13): its Curve Optimizer value when the run started, CS_CO_NONE = not read */
 } cc_row;
 
 typedef struct {
@@ -67,6 +69,9 @@ typedef struct {
     int stopped;                /* 1 = ended by Stop (results are partial) */
     int late_skipped;           /* 1 = the full wait for late errors did not happen (skipped, Stop, Overnight) */
     char end_why[180];          /* why the run ended itself early ("" = Stop or a normal end), e.g. the record not written */
+    int co_state;               /* 3.2: the CO reading when the run started (cpu_smu.h COS_*) */
+    char co_line[200];          /* ... in a sentence: "CO (read from the CPU): all-core -25", "CO: needs the ryzen_smu driver" */
+    char co_changed[240];       /* Resume: "CO changed since the run began: core 2 -25 -> -22." ("" = no change seen) */
     int rec_kind;               /* cc_record_get only: CC_REC_* */
     int rec_own;                /* cc_record_get only, CC_REC_LIVE: 1 = the run is this process's own (0 = another SRS) */
 } cc_status;
@@ -90,6 +95,11 @@ enum {
    1 to 120, no load or core to run, or the run record cannot be written. A before-step record write that fails later
    ends the run as stopped (end_why), so a crash is never tied to the wrong core. */
 int cc_start(const cc_cfg *c, char *why, size_t n);
+/* 3.2: the CO reading (cpu_smu.h) the caller made right before cc_start / cc_resume (the window and the command line ask
+   SRS's GPU service: gpu_tune.c gtune_cpu_co); the next cc_start / cc_resume takes it (and forgets it). A start without
+   one says "CO: not read". At Resume the rows keep the CO of the run's start, and a value that differs now is noted
+   (cc_status.co_changed). The engine itself never reads the SMU */
+void cc_set_co(const cs_read *r);
 /* continue the run whose record says it was still running: finished rows kept. After a crash of the PC (CC_REC_CRASH)
    the running core is FAIL "crash" and the run goes on with the next core. After SRS ended without Stop on the same boot
    (CC_REC_ABORTED) or when SRS cannot tell whether the PC restarted (CC_REC_UNSURE), that core is tested again - unless

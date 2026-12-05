@@ -3,6 +3,10 @@
 # tests/core-cycler-cli-test.sh - sysreport-search cycle (the Core Cycler on the command line, SRS 3.2).
 # Made-up topology only: 2 cores x 2 threads (core 0 = CPUs 0,2; core 1 = CPUs 1,3), 1 s per load, one load, core 0.
 # Never a real Quick / Standard run. Throw-away HOME and state folder.
+# 3.2, the CO line (design 13): "CO: needs the ryzen_smu driver" on the plain made-up tree; with srs-burnerd's TEST build
+# and tests/fake_sysfs.c (next to SYSREPORT-SEARCH in DIST/test, or BURNERD_TEST_BIN / FAKE_SYSFS_SO) a made-up ryzen_smu
+# driver: "CO (read from the CPU): all-core -25", the CO column, "core 0 failed at CO -25", and at --resume after a crash a
+# CO that changed since the run began. Never the real driver, never the installed service.
 #
 #   tests/core-cycler-cli-test.sh SYSREPORT-SEARCH
 set -u
@@ -38,6 +42,7 @@ echo "== passes"
 want 0 "Core 0" -- --cores 0 --loads int --skip-late-wait
 grep -q "Pass" <<<"$out" && ok "report says Pass" || bad "no Pass: $out"
 grep -q "Summary saved to" <<<"$out" && ok "summary path printed" || bad "no summary line"
+[ "$(grep -c '^CO: needs the ryzen_smu driver$' <<<"$out")" = 2 ] && ok "the CO line before the run and in the report: CO: needs the ryzen_smu driver" || bad "no CO line: $out"
 [ ! -e "$SRS_TEST_BENCH_LOCK" ] && ok "no bench.lock left" || bad "bench.lock left"
 
 echo "== a wrong result fails"
@@ -147,6 +152,50 @@ out=$("$BIN" '-save=[core-cycler]' 2>&1)
 grep -q "not yet - the run is going in another SRS window" <<<"$out" && grep -q "testing (another SRS window)" <<<"$out" && ! grep -q "interrupted" <<<"$out" \
     && ok "-save=[core-cycler] during that run: \"testing (another SRS window)\", verdict \"not yet\"" || bad "the item during a live run: $out"
 kill -INT $P; wait $P 2>/dev/null; K=
+
+echo "== the CO (3.2): read through srs-burnerd's test build and a made-up ryzen_smu driver"
+BD=${BURNERD_TEST_BIN:-$(dirname "$BIN")/../test/srs-burnerd-test}; SHIM=${FAKE_SYSFS_SO:-$(dirname "$BIN")/../test/fake-sysfs.so}
+if [ -x "$BD" ] && [ -f "$SHIM" ]; then
+    abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+    BD=$(abs "$BD"); SHIM=$(abs "$SHIM"); HERE=$(cd "$(dirname "$0")" && pwd)
+    SMU=$R/sys/kernel/ryzen_smu_drv
+    mkdir -p "$SMU" "$TMP/bd/etc"
+    for i in 0 1 2 3; do mkdir -p "$R/sys/devices/system/cpu/cpu$i/cache/index3"; echo 0 >|"$R/sys/devices/system/cpu/cpu$i/cache/index3/id"; done
+    echo 20 >|"$SMU/codename"; head -c 24 /dev/zero >|"$SMU/smu_args"; head -c 4 /dev/zero >|"$SMU/rsmu_cmd"
+    printf '0x00000000 -25\n0x00100000 -25\n' >|"$SMU/fake_co"
+    BSOCK=$TMP/bd/srs-burnerd.sock BCONF=$TMP/bd/etc/srs-burnerd.conf
+    printf 'allowed_uids = %s\n' "$(id -u)" >|"$BCONF"; chmod 644 "$BCONF"
+    env SRS_BURNERD_SOCKET="$BSOCK" SRS_BURNERD_CONFIG="$BCONF" SRS_BURNERD_STATE="$TMP/bd/state" SRS_BURNERD_SYSTEMCTL="$HERE/fake-systemctl.sh" \
+        FAKE_SYSTEMCTL_LOG="$TMP/bd/systemctl.log" FAKE_SYSTEMCTL_DIR="$TMP/bd/nonexistent" ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 \
+        LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$TMP/bd/writes.log" "$BD" >"$TMP/bd/daemon.log" 2>&1 & K=$!
+    for _ in $(seq 1 100); do [ -S "$BSOCK" ] && grep -q "srs-burnerd: ready" "$TMP/bd/daemon.log" && break; sleep 0.05; done
+    out=$(SRS_BURNERD_SOCKET="$BSOCK" SRS_TEST_CYCLER_FAULT=int run --cores 0 --loads int --skip-late-wait); rc=$?
+    [ $rc = 1 ] && grep -q '^CO (read from the CPU): all-core -25$' <<<"$out" && ok "a failed core: exit 1, \"CO (read from the CPU): all-core -25\"" || bad "rc=$rc: $out"
+    grep -qE '^0 +0,2 +-25 +FAIL' <<<"$out" && ok "  ... the CO column: -25" || bad "  ... no CO -25 in the table: $out"
+    grep -q "Verdict  core 0 failed at CO -25 under Integer (wrong result)" <<<"$out" && ok "  ... \"core 0 failed at CO -25 under Integer\"" || bad "  ... the verdict: $out"
+    grep -q '"co":-25' "$XDG_STATE_HOME/srs/core-cycler-run.json" && ok "  ... the run record keeps the CO" || bad "  ... the record has no CO"
+    SRS_BURNERD_SOCKET="$BSOCK" SRS_TEST_CYCLER_SECS=30 "$BIN" cycle --cores 0,1 --loads int --skip-late-wait </dev/null >"$TMP/o8" 2>&1 &
+    P=$!
+    for _ in $(seq 1 40); do grep -q '"cur_core":0' "$XDG_STATE_HOME/srs/core-cycler-run.json" 2>/dev/null && break; sleep 0.25; done
+    sleep 0.5; kill -9 $P; wait $P 2>/dev/null
+    sed -i 's/"boot_id":"[^"]*"/"boot_id":"00000000-other-boot"/; s/"btime":"[^"]*"/"btime":"1"/' "$XDG_STATE_HOME/srs/core-cycler-run.json"
+    printf '0x00000000 -22\n0x00100000 -25\n' >|"$SMU/fake_co"
+    out=$(SRS_BURNERD_SOCKET="$BSOCK" run --resume --skip-late-wait); rc=$?
+    [ $rc = 1 ] && grep -q '^CO changed since the run began: core 0 -25 -> -22\.$' <<<"$out" && grep -q "core 0 failed at CO -25 under Integer (crash)" <<<"$out" \
+        && ok "--resume after a crash, the BIOS CO changed meanwhile: \"CO changed since the run began: core 0 -25 -> -22.\", core 0 failed at CO -25 (its CO at run start)" \
+        || bad "resume with a changed CO: rc=$rc: $out"
+    out=$(SRS_BURNERD_SOCKET="$TMP/bd/none.sock" run --cores 0 --loads int --skip-late-wait)
+    grep -q '^CO: needs the SRS GPU service (Setup on the SRS Burner page)$' <<<"$out" && grep -qE '^0 +0,2 +needs the SRS GPU service +Pass' <<<"$out" \
+        && ok "no service: \"CO: needs the SRS GPU service (Setup on the SRS Burner page)\", the column says so" || bad "no service: $out"
+    echo 21 >|"$SMU/codename"
+    out=$(SRS_BURNERD_SOCKET="$BSOCK" run --cores 0 --loads int --skip-late-wait)
+    grep -q '^CO: not read on this CPU yet$' <<<"$out" && ok "Phoenix (not verified): \"CO: not read on this CPU yet\"" || bad "Phoenix: $out"
+    kill $K; wait $K 2>/dev/null; K=
+    grep -q . "$TMP/bd/writes.log" && ! grep -q -e BLOCKED -e DENIED "$TMP/bd/writes.log" && ok "the service wrote only to the made-up driver (nothing BLOCKED)" \
+        || bad "the service's writes: $(cat "$TMP/bd/writes.log")"
+    ! grep -q 'arg.*status' <(grep -v '0xD5' "$TMP/bd/writes.log" | grep rsmu_cmd) && ok "  ... and sent no message but 0xD5" || bad "another message was sent"
+    rm -rf "$SMU"
+else echo "  skip  the CO through the test service (no srs-burnerd test build / fake-sysfs.so next to SYSREPORT-SEARCH)"; fi
 
 [ $fail = 0 ] && echo "ALL OK" || echo "FAILED"
 exit $fail

@@ -683,6 +683,9 @@ cat "$LOG" >>"$TMP/all-writes.log"
 grep -q . "$TMP/all-writes.log" && ! grep -q -e BLOCKED -e DENIED "$TMP/all-writes.log" && ok "no write was ever tried on a real /sys, /proc/sys or /dev path, nor on another file of the made-up card" || { bad "a BLOCKED / DENIED write"; grep -h -e BLOCKED -e DENIED "$TMP/all-writes.log"; }
 stop
 
+echo "== the CPU's Curve Optimizer read (3.2: tests/burnerd-co-test.sh)"
+"$HERE/burnerd-co-test.sh" "$BIN" "$SHIM" || fail=1
+
 rows=$(echo $rows | tr ' ' '\n' | sort -n | uniq | paste -sd' ')
 echo "table 2.9 rows (service) tried here: $rows"
 srs_rt_check || fail=1   # the real runtime folder of SRS was not touched

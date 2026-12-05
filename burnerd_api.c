@@ -21,6 +21,7 @@
 #include "burnerd_req.h"
 #include "burnerd_session.h"
 #include "burnerd_watch.h"
+#include "cpu_smu.h"
 #include "srs.h"
 
 #include <pthread.h>
@@ -35,10 +36,12 @@
 /* what this service can do (the same words as Tux Burner where the behaviour is the same). fan-curve-v1 (3.0):
    gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan. nvidia-tuning-v1 (3.0, protocol 1.5; untested on real hardware):
    an NVIDIA card's offsets, power limit (never above factory) and clock lock through NVML, and its curve READ
-   (gpu_vf_snapshot). The profiles themselves are the user's files; the service keeps only the start-up one */
+   (gpu_vf_snapshot). The profiles themselves are the user's files; the service keeps only the start-up one. cpu-co-read-v1
+   (3.2, protocol 1.6): cpu_co_read, every CPU core's Curve Optimizer value (cpu_smu.c; read only, no agreement) */
 static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1",
                                     "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1",
-                                    "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1" };
+                                    "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1",
+                                    "cpu-co-read-v1" };
 
 /* ------------------------------------------------------------------ the answer buffer */
 static void put(bd_buf *o, const char *s, size_t l)
@@ -442,6 +445,19 @@ static void a_telemetry(bd_buf *o, const bc_card *cards, int n, const bd_request
     }
 }
 
+/* cpu_co_read (3.2): every core's CO through cpu_smu.c, under the service's own root ("" = the real system) */
+static void a_cpu_co(bd_buf *o, bd_ctx *ctx)
+{
+    cs_read r;
+    char *j;
+    cs_smu_read(ctx->root ? ctx->root : "", &r);
+    if (!(j = cs_json(&r))) { bd_error(o, "out-of-memory", "out of memory"); return; }
+    puts_(o, "{\"ok\":true,\"result\":");
+    puts_(o, j);
+    puts_(o, "}\n");
+    free(j);
+}
+
 void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
 {
     bd_request rq;
@@ -457,6 +473,7 @@ void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
     else if (BDM_IS_SESSION(rq.method)) bs_answer(ctx, &rq, o);
     else if (BDM_IS_BOOT(rq.method)) bb_answer(ctx, &rq, o);
     else if (rq.method == BDM_VF_SNAPSHOT) bd_nv_snapshot(ctx, &rq, o);
+    else if (rq.method == BDM_CPU_CO_READ) a_cpu_co(o, ctx);
     else {
         bc_card cards[BC_MAXGPU];
         /* 3.0 RTM final fixes (p1-F12 / p2-F15): "wake" with a "pci" wakes that card only (NVML included), never the others */

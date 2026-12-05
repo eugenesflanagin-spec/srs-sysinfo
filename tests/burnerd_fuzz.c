@@ -144,7 +144,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t i;
     if (size > BD_MAX_LINE + 16) return 0;
     if (!bd_parse((const char *)data, size, &rq, err, sizeof err)) {
-        if (rq.method < BDM_STATUS || rq.method > BDM_RESET_LOCK) abort();   /* (3.0: the NVIDIA requests are the last) */
+        if (rq.method < BDM_STATUS || rq.method > BDM_CPU_CO_READ) abort();   /* (3.2: the CO read is the last) */
+        if (rq.method == BDM_CPU_CO_READ && (rq.has_pci || rq.wake || rq.has_session || rq.has_name)) abort();   /* no fields at all */
         if (rq.method == BDM_VF_SNAPSHOT && !rq.has_pci) abort();
         if (rq.method == BDM_APPLY_LOCK && (!rq.want.has_lock || rq.want.lock_min_mhz < 1 || rq.want.lock_max_mhz < 1 || rq.want.unlock)) abort();
         if (rq.method == BDM_RESET_LOCK && (!rq.want.unlock || rq.want.has_lock)) abort();

@@ -16,6 +16,7 @@
 #include "burner_plan.h"
 #include "burner_nvplan.h"
 #include "burner_warn.h"
+#include "cpu_smu.h"
 #include "tjson.h"
 #include "burner_profile.h"
 #include "gpu_tune_run.h"
@@ -196,6 +197,67 @@ static int bd_ask_pci(const char *sock, int question, int wake, const char *wake
     return rc == -4 ? -3 : rc;
 }
 static int bd_ask(const char *sock, int question, int wake, char **reply) { return bd_ask_pci(sock, question, wake, NULL, reply); }
+
+/* 3.2: every CPU core's CO (gpu_tune.h). The request is fixed text: no message ID, no core, no value */
+void gtune_cpu_co(cs_read *out)
+{
+    const char *t = getenv("SRS_TESTING"), *root = t_root(), *env;
+    int testing = t && !strcmp(t, "1"), rc;
+    char *line = NULL, code[48] = "", err[300] = "";
+    /* any sign of a test: only a made-up tree (and only a test socket) - never the real driver or the real service */
+    int marker = (t && *t) || getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP") || getenv("SRS_TEST_SYSFS_ROOT") ||
+                 getenv("SRS_BURNERD_SOCKET");
+    if (marker && !(testing && root[0] == '/')) {
+        memset(out, 0, sizeof *out);
+        out->codename = -1;
+        out->state = COS_NOT_ASKED;
+        snprintf(out->why, sizeof out->why, "test mode: the real CPU is never read");
+        return;
+    }
+    if (!cs_precheck(root, out)) return;                  /* no driver, a family not read yet: no root needed to say so */
+    if (!testing && geteuid() == 0) { cs_smu_read("", out); return; }   /* SRS itself runs as root */
+    if (srs_runenv_get()->sandbox) {
+        out->state = COS_NOT_ASKED;
+        snprintf(out->why, sizeof out->why, "SRS runs inside the %s sandbox, so SRS's GPU service is not asked", srs_runenv_get()->sb_name);
+        return;
+    }
+    env = testing ? getenv("SRS_BURNERD_SOCKET") : NULL;
+    if (testing && (!env || env[0] != '/' || !strcmp(env, BD_SOCKET))) {
+        out->state = COS_NOT_ASKED;
+        snprintf(out->why, sizeof out->why, "test mode: no test socket named, the real service is not asked");
+        return;
+    }
+    rc = bd_send(env ? env : BD_SOCKET, "{\"method\":\"cpu_co_read\"}\n", BD_WAIT_MS * 4, &line);
+    if (rc == -1 || rc == -2) {
+        out->state = COS_NO_SERVICE;
+        snprintf(out->why, sizeof out->why, "SRS's GPU service is not set up or not running");
+        return;
+    }
+    if (rc) {
+        out->state = COS_FAILED;
+        snprintf(out->why, sizeof out->why, "SRS's GPU service did not answer in time");
+        free(line);
+        return;
+    }
+    if (!js_true(js_key(line, "ok"))) {
+        js_text(js_key(line, "error"), err, sizeof err);
+        js_text(js_key(line, "code"), code, sizeof code);
+        if (!strcmp(code, "not-allowed") || !strcmp(code, "not-set-up") || !strcmp(code, "bad-settings")) {
+            out->state = COS_NO_SERVICE;
+            snprintf(out->why, sizeof out->why, "%s", err[0] ? err : "SRS's GPU service does not serve this user");
+        } else if (strstr(err, "unknown method")) {   /* an older service: it cannot read CO yet (it is replaced at its next start) */
+            out->state = COS_NO_SERVICE;
+            snprintf(out->why, sizeof out->why, "the SRS GPU service running is an older one that cannot read CO; it is replaced at its next start");
+        } else {
+            out->state = COS_FAILED;
+            snprintf(out->why, sizeof out->why, "%s", err[0] ? err : "SRS's GPU service refused");
+        }
+        free(line);
+        return;
+    }
+    cs_from_json(js_key(line, "result"), out);
+    free(line);
+}
 
 /* the abilities that changing settings will need, which this version's service does not have yet (design 2.10) */
 static const struct { const char *cap, *words; } svc_needs[] = {

@@ -5,7 +5,8 @@
  * every check of burner_plan.c, the agreement and the limits file (the gates, given by the service), one writer at a
  * time, the design's write order, a read-back of every value, the earlier values put back on a mismatch. From phase 5
  * on three SESSION requests (burnerd_session.c) and, before every write, the session's gate and the quiet wait. Since
- * the profiles (protocol 1.3) three START-UP PROFILE requests (burnerd_boot.c); since 1.4 (3.0) three FAN requests (bd_write_fan).
+ * the profiles (protocol 1.3) three START-UP PROFILE requests (burnerd_boot.c); since 1.4 (3.0) three FAN requests (bd_write_fan);
+ * since 1.6 (3.2) one more READ request, cpu_co_read (cpu_smu.c: the CPU's SMU through the ryzen_smu driver, read only).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNERD_API_H
@@ -17,7 +18,8 @@
 #include <stddef.h>
 
 #define BD_PROTOCOL_MAJOR 1
-#define BD_PROTOCOL_MINOR 5         /* 1.5: NVIDIA (gpu_vf_snapshot, gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, memory_offset_mhz;
+#define BD_PROTOCOL_MINOR 6         /* 1.6: cpu_co_read (every CPU core's Curve Optimizer value, read only; cpu-co-read-v1; 3.2);
+                                       1.5: NVIDIA (gpu_vf_snapshot, gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, memory_offset_mhz;
                                        nvidia-tuning-v1; 3.0, untested on real hardware); 1.4: the fan (gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan; 3.0); 1.1: the six write requests (3.0 phase 3); 1.2: the tuning session and the reset watch (phase 5);
                                        1.3: the start-up profile (set_boot_profile, clear_boot_profile, apply_boot_profile) */
 #define BD_MAX_ANSWER (256 * 1024)

@@ -162,6 +162,8 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     { BDM_VF_SNAPSHOT, "gpu_vf_snapshot", { "pci", NULL }, NULL },
     { BDM_APPLY_LOCK, "gpu_apply_locked_core_clock", { ID_FIELDS, "core_lock_min_mhz", "core_lock_max_mhz", "override_lact", "session", NULL }, "core_lock_min_mhz" },
     { BDM_RESET_LOCK, "gpu_reset_locked_core_clock", { ID_FIELDS, "override_lact", "session", NULL }, NULL },
+    /* 3.2: every CPU core's Curve Optimizer value, read only; no fields (no message ID from the client) */
+    { BDM_CPU_CO_READ, "cpu_co_read", { NULL }, NULL },
 };
 
 /* "0x1002": 0x and exactly four hex digits, as gpu_capabilities gives the ids */
@@ -268,7 +270,7 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
              "gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings, "
              "gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, tuning_session_end, set_boot_profile, "
              "clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan, gpu_vf_snapshot, "
-             "gpu_apply_locked_core_clock and gpu_reset_locked_core_clock)", w);
+             "gpu_apply_locked_core_clock, gpu_reset_locked_core_clock and cpu_co_read)", w);
     }
     rq->method = methods[m].id;
     rq->fan_full_c = rq->zero_stop_c = BF_NONE;

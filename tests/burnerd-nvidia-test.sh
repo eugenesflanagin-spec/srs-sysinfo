@@ -38,7 +38,7 @@ ask '{"method":"gpu_capabilities","pci":"0000:03:00.0"}' >"$TMP/c0.json"
 jsok "$TMP/c0.json" '"nvidia" not in d["result"]["gpus"][0]' "the AMD card has no NVIDIA block"
 grep -q "nvmlDeviceGetHandleByPciBusId_v2 0000:03:00.0" "$NVLOG" && bad "NVML was asked about the AMD card" || ok "NVML is never asked about the AMD card"
 ask '{"method":"status"}' >"$TMP/s.json"
-jsok "$TMP/s.json" '"nvidia-tuning-v1" in d["result"]["capabilities"] and d["result"]["protocol_minor"] == 5' "status: nvidia-tuning-v1, protocol 1.5"
+jsok "$TMP/s.json" '"nvidia-tuning-v1" in d["result"]["capabilities"] and d["result"]["protocol_minor"] >= 5' "status: nvidia-tuning-v1, protocol 1.5 or later"
 grep -q SERIAL-ASKED "$NVLOG" && bad "the serial number was asked for" || ok "NVML's serial number is never asked for"
 grep -q "GPU-00000000-1111" "$TMP/c.json" "$TMP/s.json" && bad "the UUID is in an answer" || ok "the card's UUID is in no answer"
 
