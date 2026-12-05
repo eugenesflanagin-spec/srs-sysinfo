@@ -141,6 +141,8 @@ static void t_table(void)
           cs_core_arg(f, 1, 3, 11) == 0x10300000u, "core mask: (ccd << 28) | (core << 20)");
     CHECK(cs_core_arg(cs_family_of(21), 0, 5, 5) == 5, "APU argument: the core's number");
     CHECK(!cs_decode(0xFFFFFFE7u, &co) && co == -25, "0xFFFFFFE7 -> -25 (sign-extended, as the real SMU answers: 7800X3D, 2026-12-05)");
+    CHECK(!cs_decode(0xFFFFFFF6u, &co) && co == -10, "0xFFFFFFF6 -> -10 (the second real value: 7800X3D after the BIOS was set to -10, 2026-12-05)");
+    CHECK(cs_decode(0x0000FFF6u, &co), "0x0000FFF6 -> rejected (zero-extended, like an echo)");
     CHECK(cs_decode(0x0000FFE7u, &co), "0x0000FFE7 -> rejected (the upper half is not the sign extension of bit 15)");
     CHECK(cs_decode(0xABCD0003u, &co), "0xABCD0003 -> rejected (upper half 0xABCD)");
     CHECK(!cs_decode(0x00000005u, &co) && co == 5, "0x00000005 -> +5");

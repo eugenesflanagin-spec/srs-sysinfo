@@ -83,6 +83,21 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.2.0" date="2026-12-05">
+      <description>
+        <p>New: the Core Cycler (Benchmarks &amp; Stress, and sysreport-search cycle) tests one CPU core at a time
+        under checked loads, to find the core that is not stable at its Curve Optimizer (CO) setting. A wrong
+        result, a load that stops responding, a machine-check error the kernel logs for that core, or a crash
+        fails the core; errors from shared parts are listed apart, a late-error wait catches reports that come
+        minutes later, and after a crash a run record lets it Resume with the next core.</p>
+        <p>It also reads each core's CO from the CPU, read only (Zen 4 Raphael, through the ryzen_smu driver and
+        SRS's GPU service): the value in effect, which can differ from the BIOS when a boot-time tool changes it.
+        SRS changes no CPU setting. Also: the AppImage's device name lists are from hwdata v0.414.</p>
+        <p>Tested on one PC: automated tests on made-up CPU layouts and a made-up ryzen_smu driver, and Quick runs
+        on a Ryzen 7 7800X3D (all 8 cores passed); the CO read was checked there against two real values (-25
+        and -10).</p>
+      </description>
+    </release>
     <release version="3.1.1" date="2026-12-03">
       <description>
         <p>Small fixes. SRS Burner: after a crash, the safe return no longer writes the memory clock again when

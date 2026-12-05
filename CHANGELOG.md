@@ -4,14 +4,15 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
-## 3.2.0 - unreleased
+## 3.2.0 - 2026-12-05
 
 The Core Cycler: a test for one CPU core at a time, to find the core that is not stable at its Curve Optimizer (CO)
 setting. It tests and reads each core's CO (read only); it changes no CPU setting (letting SRS find each core's best
-CO is planned for 3.3). Everything
-below was tested on made-up CPU layouts (2 cores x 2 threads) and made-up kernel logs with 1 second per load; no full
-Quick, Standard or Overnight run on a real PC was part of the tests, and it has not yet seen a real machine-check
-error.
+CO is planned for 3.3). Everything below was tested on made-up CPU layouts (2 cores x 2 threads) and made-up kernel
+logs with 1 second per load. On real hardware (owner's hands-on test, Ryzen 7 7800X3D): three Quick runs (one thread
+per core, all six loads), all 8 cores passed with 0 machine-check errors, the last one with the CO read live (-10)
+and the full wait for late errors. No Standard, Overnight or Custom run on a real PC, and no real failing core,
+machine-check error or crash with Resume, was part of the tests.
 
 - **New: Core Cycler** (Benchmarks & Stress, the tab after SRS Burner; report item `[core-cycler]`, the 562nd item).
   Each physical core in turn runs checked single-thread loads while the rest of the CPU idles; a wrong result, a load
@@ -83,8 +84,11 @@ error.
     SRS runs as root it reads directly. Test: tests/cpu_smu_unit.c, tests/burnerd-co-test.sh, tests/burnerd_unit.c.
   - **Only Zen 4 Raphael** (Ryzen 7000 desktop; Dragon Range reports as Raphael) is read: RSMU 0xD5, argument
     `(CCD << 28) | (core << 20)` with the core's position from its `core_id % 8` (an offline core does not shift the
-    others), the answer a signed 16-bit number that the SMU sign-extends to 32 bits - checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) on 2026-12-05:
-    all 8 cores read -25, the BIOS's all-core -25, every answer word 0xFFFFFFE7. A word whose upper 16 bits are not the
+    others), the answer a signed 16-bit number that the SMU sign-extends to 32 bits - checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) on 2026-12-05
+    against two real values: all 8 cores read -25 while -25 was applied (by a boot-time SMU tool, ZenSMU; answer words
+    0xFFFFFFE7) and -10 after the BIOS was set to all-core -10 (0xFFFFFFF6). The read shows the CO in effect, which
+    can differ from the BIOS when a boot-time tool (ZenSMU, ZenTune, ryzenadj) changes it. Both values were all-core,
+    so a per-core setting was not tried on real hardware. A word whose upper 16 bits are not the
     sign extension of bit 15 (an echoed mask, 0x0000FFE7, another program's data) is not believed (like an echo). Zen 3 Vermeer (0x7C) and Cezanne (0xC3), Zen 4 Phoenix / Hawk Point (0xE1) and Zen 5 Granite
     Ridge (0xD5) are in the table from public sources too, but send nothing and show "CO: not read on this CPU yet" (as
     do CPUs with no known read). When every try is refused with an echo by every core, the line says "CO: not read -
@@ -114,11 +118,24 @@ error.
   verdict line now takes the report's colour. Test: tests/cycler_unit.c, tests/core-cycler-gui-test.sh.
 - **Stress & Burnin: unchanged.** Its SHA-256 and Square root loads moved into the file the Core Cycler shares
   (`cpu_loads.c`), unchanged. Test: tests/cycler_unit.c.
+- **AppImage: device name lists updated to hwdata v0.414** (pci.ids 2026.12.03, usb.ids 2026.11.25; pnp.ids
+  unchanged). The distribution packages, the Flatpak and the snap use the system's lists, as before.
 - **Paperwork:** User Guide 9.24, the section reference (Tools: Core Cycler), the CLI reference (`cycle`, and the
   `--help` copy brought up to date), the man pages, the glossary (Core Cycler, Curve Optimizer (CO), machine-check
   error, late error report, not tied to a core, SMT sibling), README, CREDITS (the ideas of CoreCycler by sp00n,
   ZenSMU's core cycler and a community Bash Curve Optimizer test script; no code; and, for the CO read, the SMU
-  message IDs from ZenSMU and ZenStates-Core and the ryzen_smu driver's interface), 562 items everywhere.
+  message IDs from ZenSMU and ZenStates-Core and the ryzen_smu driver's interface), 562 items everywhere. The CO
+  read's real-hardware wording names both real values (-25 applied by a boot-time tool, -10 from the BIOS), and guide
+  9.24 says the CO shown is the value in effect, which can differ from the BIOS. Test: tests/cpu_smu_unit.c
+  (0xFFFFFFF6 -> -10).
+- **Planned for later versions** (owner's hands-on test of 3.1.99; not in 3.2.0):
+  - a warning when you leave the Core Cycler tab during a run (today leaving the tab, the page or the window asks
+    Stop it / Keep running, as on Stress & Burnin);
+  - Alt+letter shortcuts for the 7 Core Cycler buttons;
+  - an optional `srs-core-cycler.desktop` menu entry that opens SRS on the Core Cycler tab;
+  - the other pages (Stress & Burnin, the benchmarks, GPU Compute) waiting for a Core Cycler run in another SRS
+    window or on the command line too (today they wait for a run in their own window only);
+  - letting SRS find each core's best CO (3.3).
 
 ## 3.1.1 - 2026-12-03
 

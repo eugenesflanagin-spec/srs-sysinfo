@@ -1,4 +1,4 @@
-.TH SRS-BURNERD 8 "December 2026" "srs-sysinfo 3.1.1" "System Administration"
+.TH SRS-BURNERD 8 "December 2026" "srs-sysinfo 3.2.0" "System Administration"
 .\" srs-burnerd.8 - SRS Burner's GPU service.
 .\" SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 .SH NAME
@@ -950,7 +950,8 @@ and reads through the ryzen_smu driver (\fI/sys/kernel/ryzen_smu_drv\fR): for ea
 and the read message to
 .IR rsmu_cmd ,
 then reads the status and the answer back (RSMU 0xD5 on Zen 4 Raphael, the one family it reads -
-checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) against its BIOS value; every other family, or an unknown one, gets state not-yet
+checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD): it read \-25 while \-25 was applied and \-10 after the BIOS was set to
+\-10, raw words 0xFFFFFFE7 / 0xFFFFFFF6; every other family, or an unknown one, gets state not-yet
 and no SMU command at all). A core's position in its CCD is its core_id % 8, the CCD its L3 cache. Every core is read
 twice and only two passes that agree, each with status OK, no echoed request and a value from \-50 to 50, are
 believed, up to 3 tries (the driver has one argument buffer for every program and no lock): else state unreliable,

@@ -1,10 +1,11 @@
 /* cpu_smu.h - the CPU's SMU, READ ONLY (SRS 3.2, design section 13): which AMD Ryzen family the ryzen_smu driver found
- * (its codename number) and each core's Curve Optimizer (CO) value, as the BIOS set it.
+ * (its codename number) and each core's Curve Optimizer (CO) value in effect (the BIOS's, unless a boot-time SMU tool
+ * such as ZenSMU, ZenTune or ryzenadj changed it).
  *
  * There is NO write here: no "set CO" message ID is compiled into SRS 3.2. The one SMU message this file sends is the
  * per-family "read the CO of one core" message (GetDldoPsmMargin), and only for the one family SRS reads (cs_family.verified:
- * Zen 4 Raphael, checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) against its BIOS value). Every other family is
- * named, sends nothing and shows "CO: not read on this CPU yet".
+ * Zen 4 Raphael, checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD): it read -25 while -25 was applied and -10 after the
+ * BIOS was set to -10). Every other family is named, sends nothing and shows "CO: not read on this CPU yet".
  *
  * Message IDs (facts, credited in CREDITS.md and the guide; no code copied): RSMU 0xD5 for Zen 4 Raphael / Dragon Range
  * and Zen 5 Granite Ridge, 0x7C Zen 3 Vermeer, 0xC3 Zen 3 Cezanne, 0xE1 Zen 4 Phoenix / Hawk Point - from ZenSMU
@@ -66,7 +67,8 @@ typedef struct {
     unsigned msg;                   /* the RSMU message that reads one core's CO; 0 = none known */
     int arg;                        /* CS_ARG_* */
     int verified;                   /* 1 = the one family SRS reads (Raphael: checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one
-                                       CCD) against its BIOS value, 2026-12-05); 0 = known, but no message is sent */
+                                       CCD), 2026-12-05: -25 while -25 was applied, -10 after the BIOS
+                                       was set to -10); 0 = known, but no message is sent */
 } cs_family;
 
 typedef struct cs_read_s {
@@ -93,7 +95,7 @@ const char *cs_codename_name(int codename);
 /* the argument of the read message for one core */
 unsigned cs_core_arg(const cs_family *f, int ccd, int core_in_ccd, int index);
 /* is the answer's first word a sign-extended 16-bit value (upper half 0xFFFF when bit 15 is set, else 0x0000)? The real
-   SMU answers so (0xFFFFFFE7 = -25 on a Ryzen 7 7800X3D) */
+   SMU answers so (0xFFFFFFE7 = -25, 0xFFFFFFF6 = -10 on a Ryzen 7 7800X3D) */
 int cs_sign_extended(unsigned raw);
 /* the answer's first word -> a CO value: 0 = believable (sign-extended and CS_CO_MIN .. CS_CO_MAX), -1 = not */
 int cs_decode(unsigned raw, int *co);

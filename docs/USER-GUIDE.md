@@ -1,6 +1,6 @@
 # SRS System Information - User Guide
 
-Version 3.1.1. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`, and the GPU
+Version 3.2.0. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`, and the GPU
 service `/usr/lib/srs/srs-burnerd`.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later
@@ -2092,13 +2092,16 @@ what was tried; in short, not tried on real hardware so far:
 - **LACT and CoolerControl in real use** (3.0): a real LACT importing an entry SRS saved for it (*Save for LACT*;
   what LACT does with it was read in LACT 0.10.1's source, not tried), and SRS's fan and LACT rules beside a real
   LACT or CoolerControl, were not tried.
-- **Core Cycler** (3.2, [9.24](#924-core-cycler)): tested only on made-up cores (2 cores x 2 threads) with made-up
-  kernel logs and 1 second per load; no full Quick, Standard or Overnight run on a real PC was part of the tests, and
-  it has not yet seen a real machine-check error. The core numbering against the BIOS's list on CPUs with two CCDs
-  or disabled cores, and Intel CPUs, are untested. Its CO read (3.2): the automated tests run against a made-up
-  ryzen_smu driver; on real hardware it was checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) on 2026-12-05 - all 8
-  cores read -25, the BIOS's all-core -25. It is read only on Zen 4 Raphael; every other family shows "CO: not read on
-  this CPU yet".
+- **Core Cycler** (3.2, [9.24](#924-core-cycler)): the automated tests use made-up cores (2 cores x 2 threads) with
+  made-up kernel logs and 1 second per load. On real hardware: Quick runs (one thread per core, all six loads) on a
+  Ryzen 7 7800X3D, all 8 cores passed with 0 machine-check errors; Standard, Overnight and Custom runs, the other
+  thread choices, a real failing core, a real machine-check error and a real crash with Resume were not tried. The
+  core numbering against the BIOS's list on CPUs with two CCDs or disabled cores, and Intel CPUs, are untested. Its
+  CO read (3.2): the automated tests run against a made-up ryzen_smu driver; on real hardware it was checked on a
+  Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) on 2026-12-05 against two real values - it read -25 while -25 was applied
+  (by a boot-time SMU tool) and -10 after the BIOS was set to -10 (raw words 0xFFFFFFE7 / 0xFFFFFFF6). Both were
+  all-core values, so a per-core setting was not tried. It is read only on Zen 4 Raphael; every other family shows
+  "CO: not read on this CPU yet".
 - **Installing and removing the packages** (3.0): the removal steps that switch SRS's GPU service off and delete its
   list of allowed users were tried with copies of the hooks on made-up folders, not on a real system.
 
@@ -5730,8 +5733,10 @@ be tied to a core (or came from cores not in this run), or the wait for late err
 
 #### The CO read from the CPU
 
-**In plain words:** SRS asks the CPU itself which Curve Optimizer value each core has - the value your BIOS set - so
-the table and the verdict can say "core 2 failed at CO -25". It only **reads**: nothing about the CPU is changed.
+**In plain words:** SRS asks the CPU itself which Curve Optimizer value each core has - usually the value your BIOS
+set - so the table and the verdict can say "core 2 failed at CO -25". It only **reads**: nothing about the CPU is
+changed. The CO line and column show the value **in effect**, which can differ from the BIOS when a boot-time tool
+(ZenSMU, ZenTune, ryzenadj) changes it - so they are also a way to see such a mismatch.
 
 **How.** The CO lives in the CPU's own management chip (the SMU). Linux has no standard way to ask it; SRS uses the
 **ryzen_smu** kernel driver (an extra driver, packaged for example as `ryzen_smu-dkms-git`; `/sys/kernel/ryzen_smu_drv`)
@@ -5760,7 +5765,7 @@ buffer) - read at Start". **Start** and **Resume** still read it; the line, its 
 while ZenTune runs (it shares the SMU buffer; two passes agreed)". To be safe, stop that program before you start
 (for ZenTune's daemon: `sudo systemctl stop zentune.service`).
 
-**For the first real check.** The tooltip of the CO line ends with the raw answers, one 32-bit word per core
+**To check it by hand.** The tooltip of the CO line ends with the raw answers, one 32-bit word per core
 ("core 0 0xFFFFFFE7, ..."; the SMU answers the CO as a signed number sign-extended to 32 bits, -25 here); `SRS_DEBUG_CO=1
 sysreport-search cycle ...` prints the same line. A word whose upper 16 bits are not the sign extension of its bit 15
 (an echoed request, 0x0000FFE7, another program's data) is not believed: it counts like an echo, and the pass is tried
@@ -5775,7 +5780,7 @@ again.
 | ... **- core numbering not verified on this CPU's layout** | Read, but the CPU has two CCDs, disabled cores or a core switched off in Linux: compare the cores with your BIOS's list (SRS was checked on a Ryzen 7 7800X3D: one CCD, every core enabled). Each core is read at its own position in its CCD (its `core_id`), so an offline core does not shift the others. |
 | **CO: needs the ryzen_smu driver** | The driver is not loaded. Nothing else changes: the Core Cycler works without it. |
 | **CO: needs the SRS GPU service (Setup on the SRS Burner page)** | The service is not set up, not running for you, or older than this SRS (it is replaced at its next start). |
-| **CO: not read on this CPU yet** | SRS reads the CO only on **Zen 4 Raphael** (Ryzen 7000 desktop; Dragon Range laptops report as Raphael) - checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) against its BIOS value (all 8 cores read -25, the BIOS's all-core -25). On Zen 3 Vermeer and Cezanne, Zen 4 Phoenix / Hawk Point and Zen 5 Granite Ridge the message is known from public sources too, but SRS does not send it yet; other CPUs have no known read. |
+| **CO: not read on this CPU yet** | SRS reads the CO only on **Zen 4 Raphael** (Ryzen 7000 desktop; Dragon Range laptops report as Raphael) - checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) against two real values: it read -25 while -25 was applied (by a boot-time SMU tool) and -10 after the BIOS was set to -10 (raw words 0xFFFFFFE7 / 0xFFFFFFF6). On Zen 3 Vermeer and Cezanne, Zen 4 Phoenix / Hawk Point and Zen 5 Granite Ridge the message is known from public sources too, but SRS does not send it yet; other CPUs have no known read. |
 | **CO: could not be read reliably (another SMU program is busy: ZenTune)** | The ryzen_smu driver has **one** command buffer for every program and no lock between them. Programs such as ZenTune, ZenSMU, ryzen_monitor or RyzenAdj may send their own commands at the same moment and mix up the answer. SRS therefore reads every core twice and only believes two passes that agree, with a good status, no echoed request and a value between -50 and +50 - up to 3 tries. If that fails, it says so and names the program it sees running (when it sees one); it does not refuse anything: the test runs, the CO column says **could not be read reliably**. Close that program and open the tab again to read it. |
 | **CO: not read - the SMU did not answer this read message (0xD5)** | Every try was refused by every core: the driver gave each core's request back unchanged (its "OK" for a command the SMU does not take). This is not another program being busy - this CPU or its firmware does not answer the message. |
 | **CO: not read - ...** | Anything else (no answer from the service in time, SRS in a Flatpak / Snap sandbox, ...), with the reason. |
@@ -5898,12 +5903,14 @@ Exit codes: **1** when a core failed (also when the run was then stopped: a fail
 **130** when it was stopped (Ctrl+C, or the run ended early), **0** when no core failed, **2** when it did not
 start or an option was wrong. All options: [CLI reference](CLI-REFERENCE.md#cycle---core-cycler-one-core-at-a-time).
 
-**Tested on made-up cores only, with short loads.** The Core Cycler was built and tested with made-up CPU layouts
-(2 cores x 2 threads), made-up kernel logs with machine-check reports in the kernel's own wording (also errors from
-shared parts and reports that arrive late), and 1 second per load in the tests - its loads, the run record, Resume
-after a made-up restart or a killed SRS, Stop, the window under a virtual display, and the command line. **No full
-Quick, Standard or Overnight run on a real PC was made for these tests, and a real machine-check error has not been
-seen by it yet.** Still to be checked on real PCs: the order of the core numbers against the BIOS's CO list on CPUs
+**Tested on made-up cores, and with Quick runs on one real PC.** The Core Cycler was built and tested with made-up CPU
+layouts (2 cores x 2 threads), made-up kernel logs with machine-check reports in the kernel's own wording (also errors
+from shared parts and reports that arrive late), and 1 second per load in the tests - its loads, the run record, Resume
+after a made-up restart or a killed SRS, Stop, the window under a virtual display, and the command line. On real
+hardware, Quick runs (one thread per core, all six loads) on a Ryzen 7 7800X3D passed on all 8 cores with 0
+machine-check errors, the last one with the CO read live and the full wait for late errors. **No Standard, Overnight
+or Custom run on a real PC was made, and a real failing core, a real machine-check error and a real crash with Resume
+have not been seen by it yet.** Still to be checked on real PCs: the order of the core numbers against the BIOS's CO list on CPUs
 with two CCDs or disabled cores, Intel CPUs (the loads run there, but every Intel machine-check error is listed as not
 tied to a core, since the kernel names no part for it), and how the late-error wait fits real kernels. If you see something odd, please open an issue with the report text.
 

@@ -433,8 +433,9 @@ static void co_show(void)
     static const char *const base = "Curve Optimizer (CO): the BIOS setting that moves each core's voltage curve (PBO). SRS reads it "
         "from the CPU's SMU through the ryzen_smu driver and SRS's GPU service, read only - it never changes it. Read when the tab is "
         "shown (at most once a minute, not while a Core Cycler run is going, and not while another SMU program runs), at Start and "
-        "at Resume.";
-    char t[300], tip[1600], raw[1100];
+        "at Resume. It is the value in effect: a tool that sets the CO at boot (ZenSMU, ZenTune, ryzenadj) can make it differ from "
+        "the BIOS's.";
+    char t[300], tip[2000], raw[1100];
     if (!G.co) return;
     if (G.co_note[0]) {   /* the tab's read was left out: say why, and nothing of an older reading (re-review e) */
         gtk_label_set_text(GTK_LABEL(G.co), G.co_note);

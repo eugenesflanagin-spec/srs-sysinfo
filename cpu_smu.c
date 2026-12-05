@@ -34,8 +34,9 @@ static const char *const codenames[] = {
      Raphael 0xD5  ZenStates-Core Hardware/Smu/Settings/Zen4Settings.cs (Rsmu.SMU_MSG_GetDldoPsmMargin = 0xD5; also its
                    Dragon Range, which ryzen_smu reports as Raphael: family 19h model 61h, smu.c) and ZenSMU
                    hw/profiles/mod.rs zen4_desktop (get_co_per_core = rsmu 0xD5). The one family SRS reads: checked on a
-                   Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) on 2026-12-05 - all 8 cores read -25, the BIOS's all-core
-                   -25; every answer word was 0xFFFFFFE7 (the CO sign-extended to 32 bits).
+                   Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) on 2026-12-05 against two real values - all 8 cores read -25
+                   while -25 was applied (by a boot-time SMU tool, ZenSMU) and -10 after the BIOS was set to all-core -10;
+                   the answer words were 0xFFFFFFE7 / 0xFFFFFFF6 (the CO sign-extended to 32 bits).
      Granite Ridge 0xD5  Zen5Settings.cs inherits Zen4Settings; ZenSMU zen5_desktop = zen4_desktop. Not checked on a real CPU.
      Vermeer 0x7C  ZenStates-Core Zen2Settings.cs ("// Not sure"), inherited by Zen3Settings; ZenSMU zen3_desktop. Not checked.
      Cezanne 0xC3  ZenStates-Core APUSettings1_Cezanne.cs; ZenSMU apu1_base. Argument = the core's number. Not checked.
@@ -79,9 +80,10 @@ int cs_sign_extended(unsigned raw)
 int cs_decode(unsigned raw, int *co)
 {
     int v = (int)(int16_t)(uint16_t)(raw & 0xFFFFu);
-    /* the real SMU answers the CO sign-extended to 32 bits (0xFFFFFFE7 = -25 on a Ryzen 7 7800X3D, 2026-12-05); any other
-       upper half (a mask echoed back, 0x0000FFE7, another program's data) is not a CO. Note: core 0's mask is 0, so its
-       echo 0x00000000 still passes here as a real CO 0 - an echo is told by the other cores (one_pass judges the set) */
+    /* the real SMU answers the CO sign-extended to 32 bits (0xFFFFFFE7 = -25, 0xFFFFFFF6 = -10 on a Ryzen 7 7800X3D,
+       2026-12-05); any other upper half (a mask echoed back, 0x0000FFE7, another program's data) is not a CO. Note: core
+       0's mask is 0, so its echo 0x00000000 still passes here as a real CO 0 - an echo is told by the other cores (one_pass
+       judges the set) */
     if (!cs_sign_extended(raw)) return -1;
     if (v < CS_CO_MIN || v > CS_CO_MAX) return -1;
     *co = v;
