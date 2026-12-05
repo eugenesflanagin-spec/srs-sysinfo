@@ -6,7 +6,8 @@
  *
  * Stop never blocks the window: cc_stop runs in a thread of its own and the tab says "Stopping..." until it is done.
  * Quitting SRS or closing the window while a run is going stops it the same way (cycler_tab_stop from the leave guard,
- * cycler_tab_shutdown after the main loop), so the record says "stopped", not "SRS stopped without Stop".
+ * cycler_tab_shutdown after the main loop, or from gui_gtk.c's SIGTERM / SIGHUP / SIGINT handler: a shutdown or a
+ * logout), so the record says "stopped", not "SRS stopped without Stop" (or, after a restart, "probably a crash").
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_CYCLER_GUI_H

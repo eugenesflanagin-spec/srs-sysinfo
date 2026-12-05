@@ -60,6 +60,7 @@ typedef struct {
     int shared_mce;             /* errors from shared parts (L3, memory controller, ...) or not tied to any CPU */
     int other_mce;              /* errors naming a CPU of a core that is not in this run */
     int errors_checked;         /* 0 = the kernel log could not be read: machine-check errors are not checked */
+    int log_lost;               /* 1 = the kernel log overran while it was read (lines lost): errors may have been missed */
     char errors_why[160];       /* why not (a plain sentence) */
     char status[200];           /* one line: what is going on */
     int round;                  /* Overnight: the round, from 1 */
@@ -67,6 +68,7 @@ typedef struct {
     int late_skipped;           /* 1 = the full wait for late errors did not happen (skipped, Stop, Overnight) */
     char end_why[180];          /* why the run ended itself early ("" = Stop or a normal end), e.g. the record not written */
     int rec_kind;               /* cc_record_get only: CC_REC_* */
+    int rec_own;                /* cc_record_get only, CC_REC_LIVE: 1 = the run is this process's own (0 = another SRS) */
 } cc_status;
 
 /* what a run record says (cc_status.rec_kind from cc_record_get) */
@@ -99,6 +101,9 @@ void cc_stop(void);             /* waits until the workers have stopped; the rec
 void cc_skip_late_wait(void);   /* end the wait for late errors (after at least 1 s, so the last report completes) */
 int cc_tick(cc_status *st);     /* copies the status; 1 while running */
 int cc_active(void);            /* 1 while a run is going (other SRS loads can refuse to start) */
+/* 1 while a Core Cycler run is going in ANY process of this user, this one included (the run lock in the state folder
+   is held): SRS Burner's searches and the windows' gates use it, since cc_active() only knows this process */
+int cc_running_anywhere(void);
 
 /* the run record (~/.local/state/srs/core-cycler-run.json, $XDG_STATE_HOME/srs when set): 1 = there is one (st / cfg
    filled when not NULL; st->rec_kind says which kind, st->status says it in a sentence). crashed = 1 for a real crash or

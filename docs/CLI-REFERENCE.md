@@ -1128,8 +1128,9 @@ are removed at a search's start. The run record is written when the session open
 Exit codes: **0** a suggestion was found (checked or not) and the card reads its start values again, **1** the search
 ended without one (or with only a partial one) or the card is not confirmed back on its start values (the summary says
 so), **2** it did not start
-(nothing was changed: a wrong option, no agreement, cancelled, another search running, no automatic return for the
-card, LACT, no service; new in 3.0: the service's reset watch does not listen (see `--without-service-watch`), the
+(nothing was changed: a wrong option, no agreement, cancelled, another search running, (3.2) a Core Cycler run going
+in any SRS window or terminal - "the Core Cycler is running; wait for it or stop it in its window or terminal" (`--plan`
+still works) -, no automatic return for the card, LACT, no service; new in 3.0: the service's reset watch does not listen (see `--without-service-watch`), the
 service could not note the search's session in its state folder (`kept_on_disk` false: a restart of the service would
 forget it), or a folder of the search's files cannot take a file - the state folder `~/.local/state/srs`, its
 `burner-runs`, or `~/.local/share/srs/burner-results` - which is tried before the session opens). One search at a
@@ -1950,7 +1951,7 @@ sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--load
 | `--threads one` | The first thread of each core; its second thread idle | one |
 | `--threads both` | All the core's threads at once | |
 | `--threads cycle` | The first thread, then the second, then both - three steps, each with the full time per core (three times as long); the core fails if any step fails | |
-| `--cores LIST` | Only these cores, in this order: the **Core** numbers of the report (not Linux CPU numbers); a core this CPU does not have is refused (exit 2) | every core |
+| `--cores LIST` | Only these cores, in this order: the **Core** numbers of the report (not Linux CPU numbers); a core this CPU does not have is refused (exit 2). A list is read whole, however long | every core |
 | `--resume` | Continue a run that a crash or a closed SRS cut short (it takes no other run options: the run goes on as it was set up). After a restart of the PC the core that was running is marked FAIL ("crash"); after SRS ended without Stop it is tested again (a second time on the same core: FAIL) | |
 | `--skip-late-wait` | Do not wait at the end for errors the kernel reports late | wait |
 | `--yes` (`-y`) | Start even when another SRS benchmark runs (it warns) | |
@@ -1981,6 +1982,10 @@ Summary saved to ~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt
 physical cores counted from 0 in package, die and core order) and the Linux CPU numbers of its threads - on an
 8-core CPU with SMT, core 3 is usually CPUs 3 and 11. When the kernel log cannot be read (for example
 `kernel.dmesg_restrict = 1`), the Errors column says `not checked`, never 0, and the line under the table says why.
+When the kernel log overran while SRS read it (lines lost before SRS saw them), a line says "Some kernel log lines were
+lost - machine-check errors may have been missed" at once and the report says so too. The verdict never claims a pass
+for a run that is not over (a cut-short run's report says what `--resume` does next), and it adds a "less certain"
+note when the errors were not checked, log lines were lost, or machine-check errors could not be tied to a core.
 After the last core it waits up to 5 minutes (the kernel's `check_interval`) for errors reported late; a late error
 for a core that passed turns it into FAIL ("error reported after its turn").
 

@@ -304,8 +304,8 @@ static char *record_body(const cc_status *st, const cc_cfg *c, const char *state
             c->loads, c->threads, c->ncores);
     for (i = 0; i < c->ncores && i < CT_MAX_CORES; i++) fprintf(f, "%s%d", i ? "," : "", c->cores[i]);
     fprintf(f, "],\"round\":%d,\"phase\":%d,\"cur_core\":%d,\"cur_load\":%d,\"cur_thread_step\":%d,\"shared_mce\":%d,\"other_mce\":%d,"
-               "\"errors_checked\":%d,\"late_skipped\":%d,\"errors_why\":", st->round, st->phase, st->cur_core, st->cur_load,
-            st->cur_thread_step, st->shared_mce, st->other_mce, st->errors_checked, st->late_skipped);
+               "\"errors_checked\":%d,\"log_lost\":%d,\"late_skipped\":%d,\"errors_why\":", st->round, st->phase, st->cur_core,
+            st->cur_load, st->cur_thread_step, st->shared_mce, st->other_mce, st->errors_checked, st->log_lost, st->late_skipped);
     j_str(f, st->errors_why);
     fprintf(f, ",\"rows\":[");
     for (i = 0; i < st->nrows; i++) {
@@ -481,6 +481,7 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
         memset(st, 0, sizeof *st);
         st->phase = 2;
         st->rec_kind = k;
+        st->rec_own = k == CC_REC_LIVE && own;
         st->round = jnum(buf, "round", 1);
         st->cur_core = jnum(buf, "cur_core", -1);
         st->cur_load = jnum(buf, "cur_load", -1);
@@ -488,6 +489,7 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
         st->shared_mce = jnum(buf, "shared_mce", 0);
         st->other_mce = jnum(buf, "other_mce", 0);
         st->errors_checked = jnum(buf, "errors_checked", 0);
+        st->log_lost = jnum(buf, "log_lost", 0) != 0;
         st->late_skipped = jnum(buf, "late_skipped", 0);
         st->stopped = k == CC_REC_STOPPED;
         tj_text(tj_key(buf, "errors_why"), st->errors_why, sizeof st->errors_why);
@@ -671,11 +673,17 @@ static int poll_mce(int flush)
     if (!g.mw) return 0;
     do {
         n = flush ? mce_flush(g.mw, ev, 32) : mce_poll(g.mw, ev, 32);
-        if (n <= 0) break;
-        pthread_mutex_lock(&g_mu);
-        for (i = 0; i < n; i++) changed |= attribute(&ev[i]);
-        pthread_mutex_unlock(&g_mu);
+        if (n > 0) {
+            pthread_mutex_lock(&g_mu);
+            for (i = 0; i < n; i++) changed |= attribute(&ev[i]);
+            pthread_mutex_unlock(&g_mu);
+        }
     } while (n == 32);
+    if (mce_lost(g.mw)) {   /* the kernel log overran: a report may be gone - never a clean pass without saying so */
+        pthread_mutex_lock(&g_mu);
+        if (!g.st.log_lost) { g.st.log_lost = 1; changed = 1; }   /* kept in the record (and through Resume) */
+        pthread_mutex_unlock(&g_mu);
+    }
     return changed;
 }
 
@@ -1111,6 +1119,11 @@ static int begin(char *why, size_t n, int old_unchecked, const char *old_why, in
         else snprintf(why, n, "The run record cannot be written (%s), so a crash could not be told apart from a finished run.", strerror(errno));
         return -1;
     }
+    if (gtr_running(NULL, NULL, 0)) {   /* an SRS Burner search took its lock after others_running looked: it goes first */
+        close(fd);
+        snprintf(why, n, "An SRS Burner search is running - wait for it or press Stop on its page.");
+        return -1;
+    }
     g.lock_fd = fd;
     g.have_lock = 1;
     find_k10temp();
@@ -1248,6 +1261,18 @@ int cc_active(void)
     return r;
 }
 
+int cc_running_anywhere(void)
+{
+    int busy = 0, fd;
+    pthread_mutex_lock(&g_mu);
+    busy = g.have_lock;
+    pthread_mutex_unlock(&g_mu);
+    if (busy) return 1;
+    fd = lock_share(&busy);   /* a run holds the lock exclusively: the shared probe is refused */
+    if (fd >= 0) { flock(fd, LOCK_UN); close(fd); }
+    return busy;
+}
+
 int cc_tick(cc_status *st)
 {
     int running;
@@ -1280,7 +1305,10 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
     static const int tabs[7] = { 49, 140, 329, 413, 763, 882, 973 };
     static ct_core cache[CT_MAX_CORES];   /* the CPUs of each core: read once per report (caller thread only) */
     char loads[160] = "", fails[160] = "";
-    int i, l, nl = 0, npass = 0, nfail = 0, nwait = 0, firstfail = -1, nall = ct_cores(cache, CT_MAX_CORES);
+    int i, l, nl = 0, npass = 0, nfail = 0, nwait = 0, firstfail = -1, nall = ct_cores(cache, CT_MAX_CORES), ncav = 0;
+    /* what the record says (cc_record_get): a run going (this process's or another SRS's), or one cut short - never "passed" */
+    int live = !st->running && st->rec_kind == CC_REC_LIVE, going = st->running || (live && st->rec_own),
+        cut = !st->running && (st->rec_kind == CC_REC_CRASH || st->rec_kind == CC_REC_ABORTED || st->rec_kind == CC_REC_UNSURE);
     for (l = 0; l < CL_N; l++)
         if (c && (c->loads & (1u << l)) && cl_available(l)) {
             snprintf(loads + strlen(loads), sizeof loads - strlen(loads), "%s%s", nl ? ", " : "", cl_name[l]);
@@ -1339,12 +1367,22 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
             break;
         case CC_SKIP: snprintf(cc[3], sizeof cc[3], "Skipped"); col = C_GRAY; snprintf(cc[4], sizeof cc[4], "%s", r->why); break;
         case CC_RUN:
-            snprintf(cc[3], sizeof cc[3], "testing...");
             col = C_ORANGE;
-            snprintf(cc[4], sizeof cc[4], "%s, %.0f s left", load_name(st->cur_load), st->step_left_s);
+            if (st->running) {
+                snprintf(cc[3], sizeof cc[3], "testing...");
+                snprintf(cc[4], sizeof cc[4], "%s, %.0f s left", load_name(st->cur_load), st->step_left_s);
+            } else if (live) {   /* the record of a run still going: no time left to show */
+                snprintf(cc[3], sizeof cc[3], "%s", st->rec_own ? "testing..." : "testing (another SRS window)");
+                snprintf(cc[4], sizeof cc[4], "%s", load_name(st->cur_load));
+            } else {   /* a record cut short (a crash, SRS ended without Stop): the core it was on, as the status says */
+                snprintf(cc[3], sizeof cc[3], "interrupted");
+                if (st->rec_kind == CC_REC_CRASH) col = C_RED;
+                snprintf(cc[4], sizeof cc[4], "%s - the run ended while this core was tested", load_name(st->cur_load));
+                nwait++;   /* never counted as passed */
+            }
             break;
         default:
-            snprintf(cc[3], sizeof cc[3], "%s", st->running ? "waiting" : "not tested");
+            snprintf(cc[3], sizeof cc[3], "%s", st->running || live ? "waiting" : "not tested");
             col = C_GRAY;
             nwait++;
             if (r->why[0]) snprintf(cc[4], sizeof cc[4], "%s", r->why);
@@ -1371,10 +1409,28 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         so_f(o, C_ORANGE, "Machine-check %s", st->errors_why[0] ? st->errors_why : "errors not checked");
         so_par(o);
     }
+    if (st->errors_checked && st->log_lost) {
+        so_t(o, C_ORANGE, "Some kernel log lines were lost (the log overran while SRS read it): machine-check errors may have been missed.");
+        so_par(o);
+    }
     so_t(o, C_LABEL, "Verdict  ");
-    if (st->running)
-        so_t(o, C_BLACK, st->phase == 1 ? "not yet - waiting for errors the kernel reports late." : "not yet - the run is still going.");
-    else if (nfail == 1) {
+    if (going)
+        so_t(o, C_BLACK, st->running && st->phase == 1 ? "not yet - waiting for errors the kernel reports late."
+                                                       : "not yet - the run is still going.");
+    else if (live) so_t(o, C_BLACK, "not yet - the run is going in another SRS window.");
+    else if (cut) {   /* the record of a run that a crash or a closed SRS cut short: what Resume does next */
+        int again = 0;
+        for (i = 0; i < st->nrows; i++) if (st->row[i].core == st->cur_core && st->row[i].state == CC_RUN) again = st->row[i].aborts >= 1;
+        if (st->cur_core < 0)
+            so_t(o, C_ORANGE, st->rec_kind == CC_REC_CRASH ? "not finished - the PC went down between the cores' turns; Resume finishes the run."
+                                                           : "not finished - the run ended early; Resume finishes it.");
+        else if (st->rec_kind == CC_REC_CRASH)
+            so_f(o, C_RED, "core %d: the PC went down during its turn - probably not stable; Resume marks it failed.", st->cur_core);
+        else if (again)
+            so_f(o, C_RED, "core %d was not finished, and SRS stopped on it once before: Resume marks it failed.", st->cur_core);
+        else so_f(o, C_ORANGE, "core %d was not finished; Resume tests it again.", st->cur_core);
+        if (nfail) so_f(o, C_RED, " Failed before that: core%s %s.", nfail > 1 ? "s" : "", fails);
+    } else if (nfail == 1) {
         const cc_row *r = &st->row[firstfail];
         if (r->failed_load >= 0)
             so_f(o, C_RED, "core %d failed under %s (%s) - raise its CO (less negative), e.g. by 3, and test again.", r->core,
@@ -1384,10 +1440,22 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         so_f(o, C_RED, "cores %s failed - raise their CO (less negative), e.g. by 3, and test them again.", fails);
     else if (!npass) so_t(o, C_BLACK, "no core was tested to the end.");
     else if (nwait) so_t(o, C_ORANGE, "the cores marked Pass passed; the run ended before the others were tested.");
-    else so_t(o, C_GREEN, "every tested core passed at its present CO.");
-    if (!st->running) {
+    else {   /* every core passed: green only when nothing makes that pass less certain */
+        ncav = !st->errors_checked || st->log_lost || st->shared_mce || st->other_mce;
+        so_t(o, ncav ? C_ORANGE : C_GREEN, "every tested core passed at its present CO.");
+    }
+    if (!going && !live) {   /* the caveats, on the verdict's own line (the tab shows that line) */
         if (!st->errors_checked) so_t(o, C_GRAY, " Machine-check errors were not checked, so a pass is less certain.");
-        else if (st->late_skipped && npass) so_t(o, C_GRAY, " The wait for late errors was cut short: a core may still fail later.");
+        else {
+            if (st->log_lost) so_t(o, C_ORANGE, " Some kernel log lines were lost - errors may have been missed, so a pass is less certain.");
+            if (st->shared_mce)
+                so_f(o, C_ORANGE, " %d machine-check error%s could not be tied to a core - a pass is less certain.", st->shared_mce,
+                     st->shared_mce == 1 ? "" : "s");
+            if (st->other_mce)
+                so_f(o, C_ORANGE, " %d machine-check error%s came from cores not in this run - a pass is less certain.", st->other_mce,
+                     st->other_mce == 1 ? "" : "s");
+        }
+        if (st->late_skipped && npass) so_t(o, C_GRAY, " The wait for late errors was cut short: a core may still fail later.");
     }
     so_par(o);
 }

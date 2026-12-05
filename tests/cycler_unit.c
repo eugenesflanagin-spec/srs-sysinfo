@@ -430,6 +430,34 @@ static void t_mce_follow(void)
 
 
 /* ---- checked loads (cpu_loads): the only real CPU work in this file, a pass or two of ~0.25 s each ---- */
+/* M4 (final review): /dev/kmsg overran (EPIPE) - counted, never silent; the test hook stands in for the real overrun */
+static void t_mce_overrun(void)
+{
+    char path[200], why[200];
+    mce_event ev[4];
+    mce_watch *w;
+    FILE *f;
+    puts("== t_mce_overrun");
+    snprintf(path, sizeof path, "/tmp/srs-mce-overrun-%d.txt", (int)getpid());
+    f = fopen(path, "w");
+    if (f) fclose(f);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_CYCLER_KMSG", path, 1);
+    w = mce_open(why, sizeof why);
+    CHECK(w != NULL && mce_lost(w) == 0, "opens; nothing lost yet");
+    mce_close(w);
+    setenv("SRS_TEST_CYCLER_KMSG_OVERRUN", "1", 1);
+    w = mce_open(why, sizeof why);
+    CHECK(w != NULL && mce_poll(w, ev, 4) == 0 && mce_lost(w) == 1, "an overrun is counted (mce_lost = 1)");
+    CHECK(mce_poll(w, ev, 4) == 0 && mce_lost(w) == 1, "  ... once");
+    mce_close(w);
+    CHECK(mce_lost(NULL) == 0, "no watch: 0");
+    unsetenv("SRS_TEST_CYCLER_KMSG_OVERRUN");
+    unsetenv("SRS_TEST_CYCLER_KMSG");
+    unsetenv("SRS_TESTING");
+    unlink(path);
+}
+
 static double mono(void)
 {
     struct timespec ts;
@@ -658,6 +686,29 @@ static int run_to_end(cc_status *st, double max_s)
 
 #define L(x) (1u << (x))
 
+/* the report as cc_render writes it (free it) */
+static char *render(const cc_status *st, const cc_cfg *c)
+{
+    char *buf = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&buf, &len);
+    srs_out o;
+    if (!f) return NULL;
+    so_text_init(&o, f);
+    cc_render(&o, st, c);
+    fclose(f);
+    return buf;
+}
+/* the verdict line of a report (static buffer) */
+static const char *verdict_of(const char *rep)
+{
+    static char v[600];
+    const char *p = rep ? strstr(rep, "Verdict") : NULL;
+    v[0] = 0;
+    if (p) { snprintf(v, sizeof v, "%s", p); v[strcspn(v, "\n")] = 0; }
+    return v;
+}
+
 static void t_cc_timing(void)
 {
     cc_cfg c;
@@ -717,12 +768,25 @@ static void t_cc_pass_one_core(void)
     CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
     CHECK(cc_active(), "active while running");
     CHECK(cc_start(&c, why, sizeof why) == -1, "a second start is refused");
+    CHECK(cc_running_anywhere(), "cc_running_anywhere: 1 for this process's own run");
     t0 = mono();
     while (cc_tick(&st) && mono() - t0 < 15) {
         if (st.phase == 0 && st.nrows == 1 && st.row[0].state == CC_RUN && st.cur_core == 0) saw_run = 1;
+        if (st.phase == 1 && crashed == -1) {   /* C1: the record of this process's own run, read while it waits (every row Pass) */
+            cc_cfg rc;
+            char *rep;
+            crashed = 0;
+            CHECK(cc_record_get(&rs, &rc, NULL) == 1 && rs.rec_kind == CC_REC_LIVE && rs.rec_own == 1, "own run: the record is LIVE, rec_own 1");
+            rep = render(&rs, &rc);
+            CHECK(strstr(verdict_of(rep), "not yet - the run is still going") && !strstr(rep, "every tested core passed"),
+                  "own run's record: verdict \"not yet - the run is still going\", never \"passed\"");
+            free(rep);
+        }
         nap(0.1);
     }
+    crashed = -1;
     CHECK(!cc_tick(&st) && st.phase == 2 && !st.running && !cc_active(), "ends by itself");
+    CHECK(!cc_running_anywhere(), "cc_running_anywhere: 0 once the run is over");
     CHECK(saw_run, "core 0 seen running");
     CHECK(st.nrows == 1 && st.row[0].core == 0 && st.row[0].state == CC_PASS, "row 0 PASS");
     CHECK(st.row[0].top_mhz == 5250, "top clock 5250 MHz (the loaded CPU 0, not its idle sibling)");
@@ -831,6 +895,22 @@ static void t_cc_shared(void)
     klog(HDR BLK(0, "Unified Memory Controller"));
     CHECK(run_to_end(&st, 15), "ends");
     CHECK(st.shared_mce == 1 && st.row[0].state == CC_PASS && st.row[0].mce == 0, "shared_mce 1, row 0 still PASS");
+    {   /* M3: a pass with an error that could not be tied to a core is less certain - said on the verdict's line */
+        char *rep = render(&st, &c);
+        CHECK(strstr(verdict_of(rep), "every tested core passed") && strstr(verdict_of(rep), "1 machine-check error could not be tied to a core - a pass is less certain"),
+              "verdict: passed, with \"1 machine-check error could not be tied to a core - a pass is less certain\"");
+        free(rep);
+        st.shared_mce = 0;
+        st.other_mce = 2;
+        rep = render(&st, &c);
+        CHECK(strstr(verdict_of(rep), "2 machine-check errors came from cores not in this run - a pass is less certain") != NULL,
+              "errors on cores not in this run: the same caveat");
+        free(rep);
+        st.other_mce = 0;
+        rep = render(&st, &c);
+        CHECK(!strstr(verdict_of(rep), "less certain"), "no such errors: no caveat");
+        free(rep);
+    }
     cc_untree();
 }
 
@@ -952,6 +1032,21 @@ static void t_cc_live_other(void)
     CHECK(read(up[0], &b, 1) == 1, "the other process started its run");
     CHECK(cc_record_get(&st, NULL, &crashed) == 1 && crashed == 0 && st.rec_kind == CC_REC_LIVE &&
           strstr(st.status, "A Core Cycler run is going in another SRS window"), "record: going in another SRS window, not a crash");
+    CHECK(cc_running_anywhere() && !cc_active(), "cc_running_anywhere: 1 for another process's run (cc_active: 0, not this process)");
+    {   /* C1: wait until the other run's record has core 0 Pass (it then waits for late errors): still not "passed" */
+        double t0 = mono();
+        char *rep;
+        while (mono() - t0 < 10 && !(cc_record_get(&st, NULL, NULL) == 1 && st.nrows == 1 && st.row[0].state == CC_PASS)) nap(0.1);
+        CHECK(st.rec_kind == CC_REC_LIVE && st.rec_own == 0 && st.row[0].state == CC_PASS, "the other run's record: core 0 Pass, still LIVE");
+        rep = render(&st, &c);
+        CHECK(strstr(verdict_of(rep), "not yet - the run is going in another SRS window") && !strstr(rep, "every tested core passed"),
+              "verdict: \"not yet - the run is going in another SRS window\", never \"passed\"");
+        free(rep);
+        st.row[0].state = CC_RUN;   /* as the record reads while its core runs */
+        rep = render(&st, &c);
+        CHECK(strstr(rep, "testing (another SRS window)") && !strstr(rep, "interrupted"), "a row of the other run: \"testing (another SRS window)\", not \"interrupted\"");
+        free(rep);
+    }
     why[0] = 0;
     CHECK(cc_start(&c, why, sizeof why) == -1 && strstr(why, "another SRS window"), "cc_start refuses a second run");
     why[0] = 0;
@@ -960,6 +1055,7 @@ static void t_cc_live_other(void)
     if (write(down[1], &b, 1) != 1) { /* child gone */ }
     waitpid(pid, &status, 0);
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "the other run stopped");
+    CHECK(!cc_running_anywhere(), "cc_running_anywhere: 0 after it stopped");
     CHECK(cc_record_get(&st, NULL, &crashed) == 1 && crashed == 0 && st.rec_kind == CC_REC_STOPPED, "then the record says stopped");
     close(up[0]); close(up[1]); close(down[0]); close(down[1]);
     cc_untree();
@@ -1135,6 +1231,114 @@ static void t_cc_fault_at_stop(void)
     CHECK(round2 && st.row[0].state == CC_FAIL && !strcmp(st.row[0].why, "wrong result"),
           "Overnight round 2: the fresh FAIL is kept, not round 1's Pass");
     unsetenv("SRS_TEST_CYCLER_FAULT_AT_STOP");
+    cc_untree();
+}
+
+/* a child process starts a run and goes down while core `core` runs in round `round` (no Stop, no final record) */
+static int crash_child_at(const cc_cfg *c, int core, int round)
+{
+    int status = 0;
+    pid_t pid;
+    fflush(stdout);
+    pid = fork();
+    if (pid == 0) {
+        cc_status cs;
+        char w[200];
+        double t0 = mono();
+        if (cc_start(c, w, sizeof w)) _exit(3);
+        while (cc_tick(&cs) && mono() - t0 < 15) {
+            if (cs.round == round && cs.cur_core == core && cs.phase == 0) { nap(0.2); _exit(0); }
+            nap(0.05);
+        }
+        _exit(4);
+    }
+    waitpid(pid, &status, 0);
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+/* C1 (final review): a record cut short while the LAST core ran (core 0 already Pass): never "every tested core passed" */
+static void t_cc_cut_verdict(void)
+{
+    cc_cfg c, rc;
+    cc_status st;
+    char *rep;
+    int crashed = -1;
+    puts("== t_cc_cut_verdict");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    CHECK(crash_child_at(&c, 1, 1), "the child went down while core 1 (the last) ran, after core 0 passed");
+    CHECK(cc_record_get(&st, &rc, &crashed) == 1 && st.rec_kind == CC_REC_ABORTED && st.row[0].state == CC_PASS && st.row[1].state == CC_RUN,
+          "same boot: ABORTED, rows Pass + running");
+    rep = render(&st, &rc);
+    CHECK(strstr(verdict_of(rep), "core 1 was not finished; Resume tests it again") && !strstr(rep, "every tested core passed"),
+          "ABORTED: verdict \"core 1 was not finished; Resume tests it again\", never \"passed\"");
+    CHECK(strstr(rep, "interrupted") && strstr(rep, "the run ended while this core was tested"), "  ... row 1 interrupted");
+    free(rep);
+    st.row[1].aborts = 1;   /* SRS went down on that core once before */
+    rep = render(&st, &rc);
+    CHECK(strstr(verdict_of(rep), "core 1 was not finished, and SRS stopped on it once before: Resume marks it failed") != NULL,
+          "the second abort on that core: Resume marks it failed");
+    free(rep);
+    other_boot();
+    CHECK(cc_record_get(&st, &rc, &crashed) == 1 && st.rec_kind == CC_REC_CRASH, "another boot: CRASH");
+    rep = render(&st, &rc);
+    CHECK(strstr(verdict_of(rep), "core 1: the PC went down during its turn - probably not stable; Resume marks it failed") &&
+          !strstr(rep, "every tested core passed"), "CRASH: verdict \"core 1: the PC went down during its turn - probably not stable; Resume marks it failed\"");
+    free(rep);
+    rec_field("boot_id", "");
+    rec_field("btime", "1");
+    CHECK(cc_record_get(&st, &rc, &crashed) == 1 && st.rec_kind == CC_REC_UNSURE, "no common boot identity: UNSURE");
+    rep = render(&st, &rc);
+    CHECK(strstr(verdict_of(rep), "core 1 was not finished; Resume tests it again") && !strstr(rep, "every tested core passed"),
+          "UNSURE: \"core 1 was not finished; Resume tests it again\"");
+    free(rep);
+    cc_record_clear();
+    cc_untree();
+}
+
+/* C1: a crash in Overnight round 2 (core 0 runs again; core 1 kept its round-1 Pass): never "every tested core passed" */
+static void t_cc_overnight_crash(void)
+{
+    cc_cfg c, rc;
+    cc_status st;
+    char *rep;
+    int crashed = -1;
+    puts("== t_cc_overnight_crash");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    c.preset = CC_OVERNIGHT;
+    CHECK(crash_child_at(&c, 0, 2), "the child went down while core 0 ran in round 2");
+    other_boot();
+    CHECK(cc_record_get(&st, &rc, &crashed) == 1 && st.rec_kind == CC_REC_CRASH && st.round == 2 && st.row[0].state == CC_RUN &&
+          st.row[1].state == CC_PASS, "the record: round 2, core 0 running, core 1 Pass from round 1; another boot = CRASH");
+    rep = render(&st, &rc);
+    CHECK(strstr(verdict_of(rep), "core 0: the PC went down during its turn - probably not stable") && !strstr(rep, "every tested core passed"),
+          "verdict names core 0, never \"passed\"");
+    free(rep);
+    cc_record_clear();
+    cc_untree();
+}
+
+/* M4: the kernel log overran during the run: the report and the record say so, the pass is "less certain" */
+static void t_cc_log_lost(void)
+{
+    cc_cfg c, rc;
+    cc_status st, rs;
+    char why[200] = "", *rep;
+    puts("== t_cc_log_lost");
+    cc_tree(0);
+    setenv("SRS_TEST_CYCLER_KMSG_OVERRUN", "1", 1);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    CHECK(run_to_end(&st, 15), "ends");
+    unsetenv("SRS_TEST_CYCLER_KMSG_OVERRUN");
+    CHECK(st.row[0].state == CC_PASS && st.errors_checked == 1 && st.log_lost == 1, "PASS, errors checked, log_lost 1");
+    rep = render(&st, &c);
+    CHECK(rep && strstr(rep, "Some kernel log lines were lost") &&
+          strstr(verdict_of(rep), "Some kernel log lines were lost - errors may have been missed, so a pass is less certain"),
+          "the report and the verdict's line say lines were lost");
+    free(rep);
+    CHECK(cc_record_get(&rs, &rc, NULL) == 1 && rs.log_lost == 1, "the record keeps log_lost (a reopened tab says it too)");
     cc_untree();
 }
 
@@ -1328,6 +1532,7 @@ int main(void)
     t_mce_eperm();
     t_mce_follow();
     t_mce_busy_log();
+    t_mce_overrun();
     t_load_int_known();
     t_load_each_clean();
     t_load_fault();
@@ -1349,6 +1554,9 @@ int main(void)
     t_cc_fault_at_stop();
     t_cc_resume_unchecked();
     t_cc_stop_not_crash();
+    t_cc_cut_verdict();
+    t_cc_overnight_crash();
+    t_cc_log_lost();
     t_cc_errors_unchecked();
     t_cc_threads_cycle();
     t_cc_pin_skip();

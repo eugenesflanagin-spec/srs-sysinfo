@@ -32,11 +32,16 @@ error.
     errors name CPUs and the BIOS's CO list names cores; on CPUs with two CCDs or disabled cores the BIOS may number
     them differently - not checked, made-up cores only), CO ("unknown - shown from 3.3"), Result, Failed load /
     after, Errors (MCE), Top clock, Max temp; then the verdict ("core 2 failed under AVX-512 (wrong result) - raise
-    its CO (less negative), e.g. by 3, and test again.").
+    its CO (less negative), e.g. by 3, and test again."). The verdict never says "passed" for a run that is not over:
+    "not yet" while it goes (here or in another SRS window), and for a run a crash or a closed SRS cut short what
+    Resume does next ("core 2: the PC went down during its turn - probably not stable; Resume marks it failed.");
+    a pass adds "less certain" when the errors were not checked, kernel log lines were lost, or machine-check errors
+    could not be tied to a core. Test: tests/cycler_unit.c, tests/core-cycler-gui-test.sh.
   - Machine-check errors from the kernel log (`/dev/kmsg`, read only), tied to the core whose CPU the kernel names,
     and only for a unit of that core; errors from parts the cores share (L3 cache, memory controller, data fabric,
     or no part named) are listed apart as "not tied to a core" and fail no core. When the log cannot be read the
-    column says "not checked" with the reason, never 0. Test: tests/cycler_unit.c (fixtures
+    column says "not checked" with the reason, never 0; when the log overran (lines lost before SRS read them) the
+    status and the report say so. Test: tests/cycler_unit.c (fixtures
     tests/fixtures/mce-amd-zen4-decode.txt, tests/fixtures/mce-amd-shared.txt).
   - Late errors: the kernel looks for corrected errors only every few minutes, so an error reported after a core's
     turn turns that core to FAIL ("error reported after its turn"), and after the last core the run waits up to 5
@@ -45,14 +50,17 @@ error.
     banner says whether the PC restarted during the run ("probably a crash: that core is not stable at its CO"), SRS
     stopped without Stop, or SRS cannot tell, with **Resume** (a crashed core is marked FAIL "crash" and the run goes
     on; after SRS stopped without Stop the core is tested again, and a second time on the same core fails it),
-    **Start over** and **Dismiss**. A run going in another SRS window is recognised too; one run per PC. Every run
+    **Start over** and **Dismiss** (Resume asks first, as Start does). A run going in another SRS window is recognised too; one run per PC. Every run
     that ends is saved to `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt`. Test: tests/core-cycler-gui-test.sh
     (make test-cycler-gui).
   - One load at a time, both ways: the Core Cycler does not start while Stress & Burnin, a benchmark, the GPU
     Compute comparison or an SRS Burner search runs, and while it runs the other pages' Start / Run and SRS Burner's
-    searches (also Quick tune's Test... and Find best...) wait. Stop keeps the results so far; leaving the tab or
-    closing the window asks first (Stop it / Keep running), as on Stress & Burnin; closing SRS normally (or the tab)
-    counts as Stop; if SRS is killed or crashes, the next start shows "SRS stopped without Stop". Copy report and Menu > Copy This
+    searches (also Quick tune's Test... and Find best...) wait - in every SRS window and on the command line (`burner
+    search` exits 2 while a run goes; `--plan` still works); Start is greyed with the reason as its tooltip. Stop
+    keeps the results so far; leaving the tab or closing the window asks first (Stop it / Keep running), as on Stress &
+    Burnin; closing SRS normally (or the tab) counts as Stop, and so do SIGTERM, SIGHUP and SIGINT (a shutdown, a
+    restart, a logout, Ctrl+C), so a shutdown during a run is never read as a crash of the core under test; if SRS is
+    killed or crashes, the next start shows "SRS stopped without Stop". Copy report and Menu > Copy This
     Tab mask private text like the other tabs. In the classic view it is the report item only. Test:
     tests/core-cycler-gui-test.sh.
 - **New: `sysreport-search cycle`** - the Core Cycler on the command line: `--preset quick|standard|overnight`,

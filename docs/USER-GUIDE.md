@@ -5697,7 +5697,7 @@ by itself when no core is left to test (every core failed or was skipped).
 | **Core** | The core's number: SRS counts the physical cores from 0 in package, die and core order. |
 | **CPUs** | The Linux CPU numbers of that core's threads. |
 | **CO** | "unknown - shown from 3.3". |
-| **Result** | **Pass** (green), **FAIL** (red), **testing...**, **waiting**, **not tested** (the run ended before its turn, or it was being tested when you pressed Stop - in an Overnight round after the first, a core that passed before keeps its Pass), **Skipped** (for example "CPU 5 is not available": that CPU was taken offline) or **interrupted** (after a crash or after SRS ended without Stop, until you resume). |
+| **Result** | **Pass** (green), **FAIL** (red), **testing...**, **waiting**, **not tested** (the run ended before its turn, or it was being tested when you pressed Stop - in an Overnight round after the first, a core that passed before keeps its Pass), **Skipped** (for example "CPU 5 is not available": that CPU was taken offline), **interrupted** (after a crash or after SRS ended without Stop, until you resume) or **testing (another SRS window)** (the run is going in another SRS window or in `sysreport-search cycle`). |
 | **Failed load / after** | The load, how far into it, and why: for example "AVX-512 / 3 m 12 s - wrong result". While a core is tested: the load and the seconds left. |
 | **Errors (MCE)** | Machine-check errors the kernel logged for that core's CPUs during the run; "(late)" when one came after its turn; **not checked** when SRS could not read the kernel log - never a 0 it did not see. |
 | **Top clock** / **Max temp** | The highest clock of its loaded CPUs, and the highest CPU temperature (k10temp Tctl / Tccd), during its turns. |
@@ -5713,7 +5713,12 @@ Under the table: the errors not tied to a core, the errors on cores not in this 
 **Verdict**, for example "core 2 failed under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and
 test again." or "every tested core passed at its present CO.". A pass means that no error was found in this time; a
 longer preset finds more. Test a changed core again on its own with the command line's `--cores` (for example
-`--cores 2`).
+`--cores 2`). A pass is never claimed for a run that is not over: while it goes (here or in another SRS window) the
+verdict says "not yet", and for a run a crash or a closed SRS cut short it says what Resume does next - "core 2: the
+PC went down during its turn - probably not stable; Resume marks it failed." or "core 2 was not finished; Resume tests
+it again.". When every core passed but something makes that less certain, the verdict says so on the same line: the
+machine-check errors were not checked, some kernel log lines were lost, or machine-check errors came in that could not
+be tied to a core (or came from cores not in this run).
 
 #### Machine-check errors
 
@@ -5731,7 +5736,9 @@ cannot tell which part it came from. An error for a core that has not had its tu
 
 If the kernel log cannot be read - many systems close it to normal users (`kernel.dmesg_restrict = 1`) - the
 Errors column says **not checked**, the line under the table says why, and the verdict adds that a pass is less
-certain. SRS does not change that setting.
+certain. SRS does not change that setting. If the kernel writes its log faster than SRS reads it (a flood of other
+messages), the oldest lines are lost before SRS sees them: the status line and the report then say "Some kernel log
+lines were lost - errors may have been missed", and the verdict adds that a pass is less certain.
 
 #### Late error reports
 
@@ -5759,8 +5766,8 @@ happened, in one of these ways:
 - **SRS cannot tell whether the PC restarted** (for example the clock was changed): "... SRS cannot tell whether the
   PC restarted. Resume tests that core again." It is handled like the case above.
 
-**Resume** keeps the results of the cores that finished. **Start over** forgets that run and starts a new one with
-the settings shown (it asks first). **Dismiss** hides the banner until the tab opens again. A run that is still
+**Resume** keeps the results of the cores that finished; it asks first, as Start does (save your work - right after a
+crash too). **Start over** forgets that run and starts a new one with the settings shown (it asks first). **Dismiss** hides the banner until the tab opens again. A run that is still
 **going in another SRS window** (or in `sysreport-search cycle`) is recognised too: the banner says so ("Stop it
 there first: one Core Cycler run at a time per PC"), without Resume.
 
@@ -5772,19 +5779,25 @@ record (the crash verdict is lost) and loads the CPU again right away. To only l
 #### One test at a time
 
 - **One Core Cycler run per PC**, held by a lock in the same folder as the run record; a second window or a second
-  `sysreport-search cycle` does not start.
+  `sysreport-search cycle` does not start. While a run goes in another SRS window, Start, Resume and Start over are
+  greyed and their tooltip says so.
 - **Not beside other SRS loads, either way.** The Core Cycler needs the rest of the PC idle. While Stress & Burnin, a
-  benchmark, the GPU Compute comparison or an SRS Burner search runs, the Core Cycler's Start is greyed and its
-  tooltip names the test. While a Core Cycler run goes, every other page's Start / Run is greyed, and SRS Burner's
-  searches (also Quick tune's Test... and Find best...) do not start: "the Core Cycler is running; wait for it or
-  press Stop on its tab". On the command line `cycle` refuses (exit 2) while another Core Cycler run or an SRS Burner
-  search is going; when another SRS benchmark runs it asks first, as the other load commands do (`--yes` warns and
-  starts).
+  benchmark, the GPU Compute comparison or an SRS Burner search (in this window, another one or the command line)
+  runs, the Core Cycler's Start is greyed and its tooltip names the test. While a Core Cycler run goes, every other
+  page's Start / Run is greyed, and SRS Burner's searches (also Quick tune's Test... and Find best...) do not start:
+  "the Core Cycler is running; wait for it or press Stop on its tab" - in any SRS window, and on the command line
+  `burner search` does not start either (exit 2, "the Core Cycler is running; wait for it or stop it in its window or
+  terminal"; `--plan`, which changes nothing, still works). On the command line `cycle` refuses (exit 2) while another
+  Core Cycler run or an SRS Burner search is going; when another SRS benchmark runs it asks first, as the other load
+  commands do (`--yes` warns and starts).
 - **Stop** keeps the results so far; the core being tested then shows "not tested" ("stopped before the end of its
   turn") - in an Overnight round after the first, a core that passed an earlier round keeps its Pass - and the
   record says stopped (no banner next time). Leaving the tab, the page or the window while a run goes asks **Stop
-  it** or **Keep running** (and stay), as on Stress & Burnin; closing SRS normally (or the tab) counts as Stop. If
-  SRS is killed or crashes, the next start shows "SRS stopped without Stop".
+  it** or **Keep running** (and stay), as on Stress & Burnin; closing SRS normally (or the tab) counts as Stop, and so
+  do a shutdown, a restart or a logout and Ctrl+C in the terminal SRS was started from (SIGTERM, SIGHUP, SIGINT): SRS
+  stops the run first (a few seconds), then ends. If SRS is killed or crashes, the next start shows "SRS stopped
+  without Stop". If the desktop itself goes away before SRS is told to end, SRS cannot stop the run either: press
+  Stop before you log out or shut down.
 - **Copy report** and **Menu -> Copy This Tab** copy the report with private text masked, like every other tab
   (**Options -> Redact**). Every run that ends is also saved to `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt`; the
   status line says where. SRS never deletes these files.

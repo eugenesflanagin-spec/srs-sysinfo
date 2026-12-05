@@ -10677,9 +10677,11 @@ die and core order.</td>
 tested</strong> (the run ended before its turn, or it was being tested
 when you pressed Stop - in an Overnight round after the first, a core
 that passed before keeps its Pass), <strong>Skipped</strong> (for
-example "CPU 5 is not available": that CPU was taken offline) or
+example "CPU 5 is not available": that CPU was taken offline),
 <strong>interrupted</strong> (after a crash or after SRS ended without
-Stop, until you resume).</td>
+Stop, until you resume) or <strong>testing (another SRS window)</strong>
+(the run is going in another SRS window or in
+<code>sysreport-search cycle</code>).</td>
 </tr>
 <tr>
 <td><strong>Failed load / after</strong></td>
@@ -10717,7 +10719,16 @@ for example "core 2 failed under AVX-512 (wrong result) - raise its CO
 passed at its present CO.". A pass means that no error was found in this
 time; a longer preset finds more. Test a changed core again on its own
 with the command line's <code>--cores</code> (for example
-<code>--cores 2</code>).</p>
+<code>--cores 2</code>). A pass is never claimed for a run that is not
+over: while it goes (here or in another SRS window) the verdict says
+"not yet", and for a run a crash or a closed SRS cut short it says what
+Resume does next - "core 2: the PC went down during its turn - probably
+not stable; Resume marks it failed." or "core 2 was not finished; Resume
+tests it again.". When every core passed but something makes that less
+certain, the verdict says so on the same line: the machine-check errors
+were not checked, some kernel log lines were lost, or machine-check
+errors came in that could not be tied to a core (or came from cores not
+in this run).</p>
 <h4 id="user-guide--machine-check-errors">Machine-check errors</h4>
 <p>A <strong>machine-check error</strong> (MCE) is the CPU reporting a
 hardware fault it found itself - most are <strong>corrected</strong>, so
@@ -10741,7 +10752,11 @@ turn yet fails it too ("machine-check error before its turn").</p>
 users (<code>kernel.dmesg_restrict = 1</code>) - the Errors column says
 <strong>not checked</strong>, the line under the table says why, and the
 verdict adds that a pass is less certain. SRS does not change that
-setting.</p>
+setting. If the kernel writes its log faster than SRS reads it (a flood
+of other messages), the oldest lines are lost before SRS sees them: the
+status line and the report then say "Some kernel log lines were lost -
+errors may have been missed", and the verdict adds that a pass is less
+certain.</p>
 <h4 id="user-guide--late-error-reports">Late error reports</h4>
 <p>The kernel looks for corrected errors only every few minutes (its
 <code>check_interval</code>, often 300 seconds), so an error can be
@@ -10781,7 +10796,8 @@ example the clock was changed): "... SRS cannot tell whether the PC
 restarted. Resume tests that core again." It is handled like the case
 above.</li>
 </ul>
-<p><strong>Resume</strong> keeps the results of the cores that finished.
+<p><strong>Resume</strong> keeps the results of the cores that finished;
+it asks first, as Start does (save your work - right after a crash too).
 <strong>Start over</strong> forgets that run and starts a new one with
 the settings shown (it asks first). <strong>Dismiss</strong> hides the
 banner until the tab opens again. A run that is still <strong>going in
@@ -10799,18 +10815,24 @@ run, use <code>sysreport-search '-save=[core-cycler]'</code>.</p>
 <ul>
 <li><strong>One Core Cycler run per PC</strong>, held by a lock in the
 same folder as the run record; a second window or a second
-<code>sysreport-search cycle</code> does not start.</li>
+<code>sysreport-search cycle</code> does not start. While a run goes in
+another SRS window, Start, Resume and Start over are greyed and their
+tooltip says so.</li>
 <li><strong>Not beside other SRS loads, either way.</strong> The Core
 Cycler needs the rest of the PC idle. While Stress &amp; Burnin, a
-benchmark, the GPU Compute comparison or an SRS Burner search runs, the
-Core Cycler's Start is greyed and its tooltip names the test. While a
-Core Cycler run goes, every other page's Start / Run is greyed, and SRS
-Burner's searches (also Quick tune's Test... and Find best...) do not
-start: "the Core Cycler is running; wait for it or press Stop on its
-tab". On the command line <code>cycle</code> refuses (exit 2) while
-another Core Cycler run or an SRS Burner search is going; when another
-SRS benchmark runs it asks first, as the other load commands do
-(<code>--yes</code> warns and starts).</li>
+benchmark, the GPU Compute comparison or an SRS Burner search (in this
+window, another one or the command line) runs, the Core Cycler's Start
+is greyed and its tooltip names the test. While a Core Cycler run goes,
+every other page's Start / Run is greyed, and SRS Burner's searches
+(also Quick tune's Test... and Find best...) do not start: "the Core
+Cycler is running; wait for it or press Stop on its tab" - in any SRS
+window, and on the command line <code>burner search</code> does not
+start either (exit 2, "the Core Cycler is running; wait for it or stop
+it in its window or terminal"; <code>--plan</code>, which changes
+nothing, still works). On the command line <code>cycle</code> refuses
+(exit 2) while another Core Cycler run or an SRS Burner search is going;
+when another SRS benchmark runs it asks first, as the other load
+commands do (<code>--yes</code> warns and starts).</li>
 <li><strong>Stop</strong> keeps the results so far; the core being
 tested then shows "not tested" ("stopped before the end of its turn") -
 in an Overnight round after the first, a core that passed an earlier
@@ -10818,8 +10840,12 @@ round keeps its Pass - and the record says stopped (no banner next
 time). Leaving the tab, the page or the window while a run goes asks
 <strong>Stop it</strong> or <strong>Keep running</strong> (and stay), as
 on Stress &amp; Burnin; closing SRS normally (or the tab) counts as
-Stop. If SRS is killed or crashes, the next start shows "SRS stopped
-without Stop".</li>
+Stop, and so do a shutdown, a restart or a logout and Ctrl+C in the
+terminal SRS was started from (SIGTERM, SIGHUP, SIGINT): SRS stops the
+run first (a few seconds), then ends. If SRS is killed or crashes, the
+next start shows "SRS stopped without Stop". If the desktop itself goes
+away before SRS is told to end, SRS cannot stop the run either: press
+Stop before you log out or shut down.</li>
 <li><strong>Copy report</strong> and <strong>Menu -&gt; Copy This
 Tab</strong> copy the report with private text masked, like every other
 tab (<strong>Options -&gt; Redact</strong>). Every run that ends is also
@@ -41111,9 +41137,11 @@ CPU's SMU, which SRS 3.3 adds).</td>
 <td><code>Pass</code> (green), <code>FAIL</code> (red),
 <code>testing...</code>, <code>waiting</code>, <code>not tested</code>
 (also the core being tested when Stop was pressed during its first pass;
-in a later Overnight round it keeps its Pass), <code>Skipped</code>; in
-the tab also <code>interrupted</code> for the core a cut-short run was
-on (the saved item shows it as <code>testing...</code>).</td>
+in a later Overnight round it keeps its Pass), <code>Skipped</code>,
+<code>interrupted</code> for the core a cut-short run was on (a crash,
+or SRS stopped without Stop), or
+<code>testing (another SRS window)</code> while the run is going
+there.</td>
 </tr>
 <tr>
 <td>Failed load / after</td>
@@ -41149,12 +41177,20 @@ during its turns.</td>
 <code>Errors on cores not in this run: N</code> when there are any, or
 <code>Machine-check errors not checked: ...</code> with the reason (for
 example
-<code>the kernel log cannot be read by this user (dmesg_restrict)</code>).
-Then the <strong>Verdict</strong>:
+<code>the kernel log cannot be read by this user (dmesg_restrict)</code>),
+and <code>Some kernel log lines were lost ...</code> when the kernel log
+overran while SRS read it. Then the <strong>Verdict</strong>:
 <code>every tested core passed at its present CO.</code>, or
 <code>core 2 failed under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and test again.</code>,
-with a note when the errors were not checked or the wait for late errors
-was cut short.</p>
+with a note when the errors were not checked, kernel log lines were
+lost, machine-check errors could not be tied to a core (or came from
+cores not in this run), or the wait for late errors was cut short. A run
+that is not over never shows a pass:
+<code>not yet - the run is still going.</code> (or
+<code>... going in another SRS window.</code>), and for a cut-short run
+what Resume does next:
+<code>core 2: the PC went down during its turn - probably not stable; Resume marks it failed.</code>
+or <code>core 2 was not finished; Resume tests it again.</code>.</p>
 <p><strong>What you see in the tab</strong> (Benchmarks &amp; Stress,
 after SRS Burner). The CPU's name with its cores and threads, the CO
 line, <strong>Time</strong> (Quick, about 2 minutes per core; Standard,
@@ -41164,11 +41200,14 @@ chosen; the Quick and Standard buttons show the total for this CPU),
 <strong>Loads</strong> (Integer, Floating point, AVX2, AVX-512, SHA-256,
 Idle-to-load steps; AVX2 and AVX-512 are hidden when the CPU lacks
 them), <strong>Threads</strong> (One thread, Both threads, Cycle A -&gt;
-B -&gt; both), the estimate line, <strong>Start</strong> (asks first),
+B -&gt; both), the estimate line, <strong>Start</strong> (asks first;
+greyed, with the reason as its tooltip, while another SRS load, an SRS
+Burner search or a Core Cycler run in another SRS window is going),
 <strong>Stop</strong>, <strong>Skip the wait</strong>, <strong>Copy
 report</strong> and <strong>Guide</strong>, the table, the status line
-and the verdict. A banner shows when the last run was cut short (Resume
-/ Start over / Dismiss) or is going in another SRS window.</p>
+and the verdict. A banner shows when the last run was cut short (Resume,
+which asks first / Start over / Dismiss) or is going in another SRS
+window.</p>
 <p><strong>Healthy / typical values.</strong> Every row
 <code>Pass</code>, <code>Errors (MCE)</code> 0 and 0 errors not tied to
 a core. The top clock of each core near the CPU's highest boost clock
@@ -45487,13 +45526,16 @@ not) and the card reads its start values again, <strong>1</strong> the
 search ended without one (or with only a partial one) or the card is not
 confirmed back on its start values (the summary says so),
 <strong>2</strong> it did not start (nothing was changed: a wrong
-option, no agreement, cancelled, another search running, no automatic
-return for the card, LACT, no service; new in 3.0: the service's reset
-watch does not listen (see <code>--without-service-watch</code>), the
-service could not note the search's session in its state folder
-(<code>kept_on_disk</code> false: a restart of the service would forget
-it), or a folder of the search's files cannot take a file - the state
-folder <code>~/.local/state/srs</code>, its <code>burner-runs</code>, or
+option, no agreement, cancelled, another search running, (3.2) a Core
+Cycler run going in any SRS window or terminal - "the Core Cycler is
+running; wait for it or stop it in its window or terminal"
+(<code>--plan</code> still works) -, no automatic return for the card,
+LACT, no service; new in 3.0: the service's reset watch does not listen
+(see <code>--without-service-watch</code>), the service could not note
+the search's session in its state folder (<code>kept_on_disk</code>
+false: a restart of the service would forget it), or a folder of the
+search's files cannot take a file - the state folder
+<code>~/.local/state/srs</code>, its <code>burner-runs</code>, or
 <code>~/.local/share/srs/burner-results</code> - which is tried before
 the session opens). One search at a time.</p>
 <p>The event lines (<code>--events</code>, and always in
@@ -47319,7 +47361,7 @@ step fails</td>
 <td><code>--cores LIST</code></td>
 <td>Only these cores, in this order: the <strong>Core</strong> numbers
 of the report (not Linux CPU numbers); a core this CPU does not have is
-refused (exit 2)</td>
+refused (exit 2). A list is read whole, however long</td>
 <td>every core</td>
 </tr>
 <tr>
@@ -47376,7 +47418,14 @@ Linux CPU numbers of its threads - on an 8-core CPU with SMT, core 3 is
 usually CPUs 3 and 11. When the kernel log cannot be read (for example
 <code>kernel.dmesg_restrict = 1</code>), the Errors column says
 <code>not checked</code>, never 0, and the line under the table says
-why. After the last core it waits up to 5 minutes (the kernel's
+why. When the kernel log overran while SRS read it (lines lost before
+SRS saw them), a line says "Some kernel log lines were lost -
+machine-check errors may have been missed" at once and the report says
+so too. The verdict never claims a pass for a run that is not over (a
+cut-short run's report says what <code>--resume</code> does next), and
+it adds a "less certain" note when the errors were not checked, log
+lines were lost, or machine-check errors could not be tied to a core.
+After the last core it waits up to 5 minutes (the kernel's
 <code>check_interval</code>) for errors reported late; a late error for
 a core that passed turns it into FAIL ("error reported after its
 turn").</p>

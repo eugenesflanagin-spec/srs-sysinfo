@@ -37,7 +37,7 @@
 #include "gpu_tune_gui_dlg.h"
 #include "gpu_tune_run.h"
 #include "runenv.h"
-#include "cycler.h"   /* cc_active: 3.2, one load at a time */
+#include "cycler.h"   /* cc_active, cc_running_anywhere: 3.2, one load at a time */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -1320,7 +1320,7 @@ static void on_start(GtkButton *b, gpointer d)
     GError *err = NULL;
     (void)b;
     if (S->following) return;
-    if (cc_active()) {   /* 3.2: the Core Cycler needs the PC otherwise idle (the same words as the other pages' gates) */
+    if (cc_active() || cc_running_anywhere()) {   /* 3.2: the Core Cycler (here or in another SRS) needs the PC otherwise idle */
         gtk_label_set_text(GTK_LABEL(S->why), "Not started - the Core Cycler is running; wait for it or press Stop on its tab.");
         gtk_widget_set_visible(S->why, TRUE);
         return;
@@ -2058,7 +2058,10 @@ int gtune_search_begin(GtkWidget *page, int start, int to, int seconds, int fina
     if (wn) why[0] = 0;
     if (!S || S->dead) { snprintf(why, wn, "the search page is not there"); return -1; }
     if (S->following) { snprintf(why, wn, "this search is running already: its progress is shown, Stop ends it"); return -1; }
-    if (cc_active()) { snprintf(why, wn, "the Core Cycler is running; wait for it or press Stop on its tab"); return -1; }   /* 3.2 (Quick tune's Test / Find) */
+    if (cc_active() || cc_running_anywhere()) {   /* 3.2 (Quick tune's Test / Find); a run in another SRS too */
+        snprintf(why, wn, "the Core Cycler is running; wait for it or press Stop on its tab");
+        return -1;
+    }
     if (g_sdlg) { snprintf(why, wn, "a dialog of a search page is open: close it first"); return -1; }
     if (!saved) { snprintf(why, wn, "tick \"I have saved my work and closed other programs\" first"); return -1; }
     refresh(S);   /* the page's own ranges and reasons, for this card now */

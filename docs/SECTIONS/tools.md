@@ -1962,7 +1962,7 @@ says how to resume it.
 | Core | The core's number: the physical cores counted from 0 in package, die and core order. On a CPU with two CCDs or with disabled cores, compare the numbering with your BIOS's per-core list before you change a value (SRS was tested on made-up cores only). |
 | CPUs | The Linux CPU numbers of that core's threads (for example `3,11` on an 8-core CPU with SMT). |
 | CO | `unknown - shown from 3.3` (reading the CO needs the CPU's SMU, which SRS 3.3 adds). |
-| Result | `Pass` (green), `FAIL` (red), `testing...`, `waiting`, `not tested` (also the core being tested when Stop was pressed during its first pass; in a later Overnight round it keeps its Pass), `Skipped`; in the tab also `interrupted` for the core a cut-short run was on (the saved item shows it as `testing...`). |
+| Result | `Pass` (green), `FAIL` (red), `testing...`, `waiting`, `not tested` (also the core being tested when Stop was pressed during its first pass; in a later Overnight round it keeps its Pass), `Skipped`, `interrupted` for the core a cut-short run was on (a crash, or SRS stopped without Stop), or `testing (another SRS window)` while the run is going there. |
 | Failed load / after | The load and the time into it when the core failed, and why: `wrong result`, `load stopped responding`, `machine-check error`, `machine-check error before its turn`, `error reported after its turn`, `crash` or `SRS itself stopped twice while this core was tested`. While a core runs: the load and the seconds left. |
 | Errors (MCE) | Machine-check errors the kernel logged for that core's CPUs during the run; `(late)` when one came after its turn; `not checked` when the kernel log could not be read (never 0 then). |
 | Top clock | The highest clock (`scaling_cur_freq`) of its loaded CPUs during its turns. |
@@ -1970,18 +1970,24 @@ says how to resume it.
 
 Under the table: `Errors not tied to a core (shared parts such as the L3 cache or the memory controller): N`,
 `Errors on cores not in this run: N` when there are any, or `Machine-check errors not checked: ...` with the reason
-(for example `the kernel log cannot be read by this user (dmesg_restrict)`). Then the **Verdict**: `every tested
-core passed at its present CO.`, or `core 2 failed under AVX-512 (wrong result) - raise its CO (less negative),
-e.g. by 3, and test again.`, with a note when the errors were not checked or the wait for late errors was cut short.
+(for example `the kernel log cannot be read by this user (dmesg_restrict)`), and `Some kernel log lines were lost
+...` when the kernel log overran while SRS read it. Then the **Verdict**: `every tested core passed at its present
+CO.`, or `core 2 failed under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and test again.`, with
+a note when the errors were not checked, kernel log lines were lost, machine-check errors could not be tied to a core
+(or came from cores not in this run), or the wait for late errors was cut short. A run that is not over never shows
+a pass: `not yet - the run is still going.` (or `... going in another SRS window.`), and for a cut-short run what
+Resume does next: `core 2: the PC went down during its turn - probably not stable; Resume marks it failed.` or `core
+2 was not finished; Resume tests it again.`.
 
 **What you see in the tab** (Benchmarks & Stress, after SRS Burner). The CPU's name with its cores and threads, the
 CO line, **Time** (Quick, about 2 minutes per core; Standard, about 6; Overnight (until Stop), Standard's time round
 after round; Custom, 1 to 120 minutes per core - always split evenly over the loads chosen; the Quick and Standard
 buttons show the total for this CPU), **Loads** (Integer, Floating point, AVX2, AVX-512, SHA-256, Idle-to-load steps; AVX2 and
 AVX-512 are hidden when the CPU lacks them), **Threads** (One thread, Both threads, Cycle A -> B -> both), the
-estimate line, **Start** (asks first), **Stop**, **Skip the wait**, **Copy report** and **Guide**, the table, the
-status line and the verdict. A banner shows when the last run was cut short (Resume / Start over / Dismiss) or is
-going in another SRS window.
+estimate line, **Start** (asks first; greyed, with the reason as its tooltip, while another SRS load, an SRS Burner
+search or a Core Cycler run in another SRS window is going), **Stop**, **Skip the wait**, **Copy report** and
+**Guide**, the table, the status line and the verdict. A banner shows when the last run was cut short (Resume, which
+asks first / Start over / Dismiss) or is going in another SRS window.
 
 **Healthy / typical values.** Every row `Pass`, `Errors (MCE)` 0 and 0 errors not tied to a core. The top clock of
 each core near the CPU's highest boost clock (the best cores often a little higher than the rest), and the max

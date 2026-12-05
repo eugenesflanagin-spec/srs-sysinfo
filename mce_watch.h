@@ -26,6 +26,10 @@ mce_watch *mce_open(char *why, size_t n);
 int mce_poll(mce_watch *w, mce_event *ev, int max);
 /* Ends the open block now and returns what is left (at most max): call it before mce_close, or the last report is lost. */
 int mce_flush(mce_watch *w, mce_event *ev, int max);
+/* How often the kernel log overran since mce_open (it wrote faster than SRS read: lines were lost, so a machine-check
+   report may have been missed). 0 = none. Tests: SRS_TEST_CYCLER_KMSG_OVERRUN=1 (with SRS_TEST_CYCLER_KMSG) makes the
+   first mce_poll count one. */
+int mce_lost(const mce_watch *w);
 void mce_close(mce_watch *w);
 /* The same from text: raw /dev/kmsg records ("6,1234,5678,-;...") or plain lines; lines starting "#" are ignored.
    Everything in the text is complete. Returns the events stored in ev (at most max). */

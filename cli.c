@@ -634,7 +634,7 @@ static int cycle_go(int resume, const cc_status *old, const cc_cfg *want, const 
     srs_out o;
     char why[300], path[1100];
     const cc_cfg *c = resume ? rec : want;
-    int last_core = -2, last_load = -2, last_step = -2, last_phase = -2, by_signal = 0, running, i;
+    int last_core = -2, last_load = -2, last_step = -2, last_phase = -2, by_signal = 0, running, i, said_lost = 0;
     if (resume) {
         signal(SIGPIPE, SIG_IGN); signal(SIGINT, on_int); signal(SIGTERM, on_int); signal(SIGHUP, on_int);   /* before the run exists */
         if (cc_resume(why, sizeof why)) { fprintf(stderr, "cycle: not started - %s\n", why); return 2; }
@@ -652,6 +652,11 @@ static int cycle_go(int resume, const cc_status *old, const cc_cfg *want, const 
             cycle_line(&st, c, all, nall);
             last_core = st.cur_core; last_load = st.cur_load; last_step = st.cur_thread_step; last_phase = st.phase;
             fflush(stdout);
+        }
+        if (running && st.log_lost && st.errors_checked && !said_lost) {   /* the kernel log overran: said at once, and in the report */
+            printf("Some kernel log lines were lost - machine-check errors may have been missed.\n");
+            fflush(stdout);
+            said_lost = 1;
         }
         if (!running) break;
         if (skip) cc_skip_late_wait();
@@ -695,7 +700,7 @@ static int cmd_cycle(int argc, char **argv)
                  "  --resume    continue a run that a crash or a closed SRS cut short\n"
                  "  --skip-late-wait  do not wait at the end for late errors\n"
                  "  Starts at once when no other SRS load runs (--yes starts anyway). Ctrl+C stops it and keeps the results so far.\n"
-                 "  Exit codes: 0 every core passed, 1 a core failed, 130 stopped, 2 not started / usage error.");
+                 "  Exit codes: 0 no core failed, 1 a core failed, 130 stopped, 2 not started / usage error.");
             puts(g_risk);
             puts("Starting it counts as agreeing to that.");
             return 0;
@@ -733,30 +738,36 @@ static int cmd_cycle(int argc, char **argv)
     if (resume && (minutes || preset_set || threads_set || loadlist || cores))
         return cycle_usage("--resume continues the run as it was set up; it takes no --preset, --minutes, --threads, --loads or --cores");
     if (loadlist) {
-        char tmp[200], *t, *sv = NULL;
-        snprintf(tmp, sizeof tmp, "%s", loadlist);
-        for (t = strtok_r(tmp, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) {
+        char *tmp = strdup(loadlist), *t, *sv = NULL;   /* the whole list, however long (never cut short) */
+        if (!tmp) return cycle_usage("out of memory");
+        why[0] = 0;
+        for (t = strtok_r(tmp, ",", &sv); t && !why[0]; t = strtok_r(NULL, ",", &sv)) {
             for (j = 0; j < CL_N && strcmp(t, cl_id[j]); j++) ;
-            if (j == CL_N) { snprintf(why, sizeof why, "unknown load \"%s\" (int, fp, avx2, avx512, sha, steps)", t); return cycle_usage(why); }
-            if (!cl_available(j)) { snprintf(why, sizeof why, "%s: this CPU does not have it", cl_name[j]); return cycle_usage(why); }
-            loads |= 1u << j;
+            if (j == CL_N) snprintf(why, sizeof why, "unknown load \"%.40s\" (int, fp, avx2, avx512, sha, steps)", t);
+            else if (!cl_available(j)) snprintf(why, sizeof why, "%s: this CPU does not have it", cl_name[j]);
+            else loads |= 1u << j;
         }
+        free(tmp);
+        if (why[0]) return cycle_usage(why);
         if (!loads) return cycle_usage("--loads names no load");
         c.loads = loads;
     }
     if (cores) {
-        char tmp[200], *t, *sv = NULL;
-        snprintf(tmp, sizeof tmp, "%s", cores);
+        char *tmp = strdup(cores), *t, *sv = NULL;   /* the whole list, however long (never cut short) */
+        if (!tmp) return cycle_usage("out of memory");
+        why[0] = 0;
         c.ncores = 0;
-        for (t = strtok_r(tmp, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) {
+        for (t = strtok_r(tmp, ",", &sv); t && !why[0]; t = strtok_r(NULL, ",", &sv)) {
             char *e;
             long n = strtol(t, &e, 10);
             int found = 0, dup = 0;
             for (j = 0; j < nall; j++) if (all[j].index == n) found = 1;
-            if (*e || !found) { snprintf(why, sizeof why, "core \"%s\" does not exist on this CPU", t); return cycle_usage(why); }
+            if (*e || !found) { snprintf(why, sizeof why, "core \"%.40s\" does not exist on this CPU", t); break; }
             for (j = 0; j < c.ncores; j++) if (c.cores[j] == n) dup = 1;
             if (!dup && c.ncores < CT_MAX_CORES) c.cores[c.ncores++] = (int)n;
         }
+        free(tmp);
+        if (why[0]) return cycle_usage(why);
         if (!c.ncores) return cycle_usage("--cores names no core");
     }
 
@@ -3014,6 +3025,11 @@ static int cmd_burner_search(int argc, char **argv)
         return 2;
     }
     if (o.plan_only) return gtr_search(&o) == 0 ? 0 : 2;
+    if (cc_running_anywhere()) {   /* 3.2: before the warning and the question (gtr_search checks again under its lock) */
+        fprintf(stderr, "burner search: not started - the Core Cycler is running; wait for it or stop it in its window or terminal\n"
+                        "Nothing was changed.\n");
+        return 2;
+    }
     if (!o.events) {   /* the plan first, so the warning names the numbers; then the warning, then the question */
         gtr_opts p = o;
         char ppci[16] = "";

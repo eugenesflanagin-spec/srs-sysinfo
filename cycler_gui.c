@@ -8,7 +8,8 @@
  * Tests (SRS_TESTING=1 only): SRS_TEST_CYCLER_AUTOSTART=1 starts a run once the tab is built (core 0, the Integer load;
  * only with SRS_TEST_CYCLER_SECS and a made-up SRS_TEST_SYSFS_ROOT, so it can never start a real Quick run);
  * SRS_TEST_CYCLER_SCRIPT=FILE + SRS_TEST_CYCLER_LOG=FILE drive the tab and write what it shows (commands: dump, press
- * NAME, wait-running S, wait-idle S, wait-result ROW TEXT S, pause MS, gpu-gate, menu-copy, close-tab, close-window, quit).
+ * NAME, force-start, wait-running S, wait-idle S, wait-result ROW TEXT S, pause MS, gpu-gate, menu-copy, close-tab, close-window,
+ * quit); SRS_TEST_CONFIRM_ANSWER=yes|no answers the question before Start / Resume (said on standard error).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
@@ -17,6 +18,7 @@
 #include "cpu_loads.h"
 #include "cpu_topo.h"
 #include "gpu_tune_gui.h"   /* tests: gtune_search_begin (the gate on SRS Burner's searches) */
+#include "gpu_tune_run.h"   /* gtr_running: Start waits for an SRS Burner search (here or in another SRS) */
 #include "sec.h"
 
 #include <stdio.h>
@@ -172,6 +174,12 @@ static void row_cells(const cc_row *r, char cc[8][160], const char **color)
     case CC_RUN: {
         static const char *const step[3] = { "first thread, ", "second thread, ", "both threads, " };
         int ts = G.st.cur_thread_step;
+        if (!G.st.running && G.st.rec_kind == CC_REC_LIVE) {   /* the record of a run still going (another SRS window) */
+            snprintf(cc[3], sizeof cc[3], "%s", G.st.rec_own ? "testing..." : "testing (another SRS window)");
+            *color = col_run;
+            snprintf(cc[4], sizeof cc[4], "%s", ln);
+            break;
+        }
         if (!G.st.running) {   /* a record cut short (crash, SRS ended without Stop): the core it was on, as the banner says */
             snprintf(cc[3], sizeof cc[3], "interrupted");
             *color = G.st.rec_kind == CC_REC_CRASH ? col_fail : col_dim;
@@ -184,7 +192,7 @@ static void row_cells(const cc_row *r, char cc[8][160], const char **color)
         break;
     }
     default:
-        snprintf(cc[3], sizeof cc[3], "%s", G.st.running ? "waiting" : "not tested");
+        snprintf(cc[3], sizeof cc[3], "%s", G.st.running || G.st.rec_kind == CC_REC_LIVE ? "waiting" : "not tested");
         *color = col_dim;
         if (r->why[0]) snprintf(cc[4], sizeof cc[4], "%s", r->why);
         break;
@@ -246,17 +254,33 @@ static void status_update(void)
     else if (!G.have) snprintf(t, sizeof t, "Not run yet. Choose the time and the loads, then press Start. Nothing runs until you press Start.");
     else if (!G.mine && G.saved[0]) snprintf(t, sizeof t, "%s Summary saved to %s", G.st.status, G.saved);
     else snprintf(t, sizeof t, "%s", G.st.status);
+    if (G.have && G.st.errors_checked && G.st.log_lost && !G.sth && !G.note[0])
+        snprintf(t + strlen(t), sizeof t - strlen(t), " Some kernel log lines were lost - errors may have been missed.");
     gtk_label_set_text(GTK_LABEL(G.status), t);
+}
+
+/* why Start cannot start now (a load in this window, an SRS Burner search, a Core Cycler run in another SRS window); NULL = it can.
+   Start, Resume and Start over are greyed with this as their tooltip; may_start still refuses with a plain line when one
+   of them begins between the tick and the click */
+static const char *blocked(char *tip, size_t n)
+{
+    const char *other = H.other_load ? H.other_load() : NULL;
+    if (other) snprintf(tip, n, "%s is running - wait for it or press Stop on its page", other);
+    else if (gtr_running(NULL, NULL, 0)) snprintf(tip, n, "An SRS Burner search is running - wait for it or press Stop on its page");
+    else if (cc_running_anywhere()) snprintf(tip, n, "A Core Cycler run is going in another SRS window - stop it there first (one run per PC)");
+    else return NULL;
+    return tip;
 }
 
 static void sens(void)
 {
     int stopping = G.sth != NULL, running = G.mine, idle = !running && !stopping, i;
-    const char *other = idle && H.other_load ? H.other_load() : NULL;
     char tip[300];
-    if (other) snprintf(tip, sizeof tip, "%s is running - wait for it or press Stop on its page", other);
+    const char *other = idle ? blocked(tip, sizeof tip) : NULL;
     gtk_widget_set_sensitive(G.b_start, idle && !other);
     gtk_widget_set_tooltip_text(G.b_start, other ? tip : "Start testing the cores one at a time with these settings (asks first)");
+    gtk_widget_set_tooltip_text(G.b_resume, other ? tip : "Go on with that run: the cores it finished keep their results (asks first)");
+    gtk_widget_set_tooltip_text(G.b_over, other ? tip : "Forget that run and start a new one with the settings above (asks first)");
     gtk_widget_set_sensitive(G.b_stop, running && !stopping);
     gtk_widget_set_sensitive(G.b_skip, running && !stopping && G.st.phase == 1);
     gtk_widget_set_sensitive(G.b_copy, G.have);
@@ -341,23 +365,31 @@ static gboolean tick(gpointer d)
 }
 
 /* ---- Start, Resume ---- */
-static int confirm(const cc_cfg *c)
+static int confirm(const cc_cfg *c, int resume)
 {
     GtkWidget *top = gtk_widget_get_toplevel(G.page), *d;
     char a[40], msg[1200];
+    const char *title = resume ? "Resume the Core Cycler?" : "Start the Core Cycler?", *ans = testing() ? getenv("SRS_TEST_CONFIRM_ANSWER") : NULL;
     int n = G.ncores > 0 ? G.ncores : 1, ok;
+    if (ans) {   /* tests only: the question's answer, said on standard error */
+        fprintf(stderr, "SRS-TEST: confirm: %s -> %s\n", title, ans);
+        return !strcmp(ans, "yes");
+    }
     if (testing() && getenv("SRS_TEST_NOCONFIRM")) return 1;   /* tests only */
     fmt_est(core_seconds(c) * n, a, sizeof a);
-    if (c->preset == CC_OVERNIGHT)
+    if (resume)
+        snprintf(msg, sizeof msg, "It goes on with the run that was cut short: one CPU core at a time, the cores it finished keep their "
+                 "results. ");
+    else if (c->preset == CC_OVERNIGHT)
         snprintf(msg, sizeof msg, "It tests one CPU core at a time, %d core%s, round after round until you press Stop (one round: about %s). ",
                  n, n == 1 ? "" : "s", a);
     else snprintf(msg, sizeof msg, "It tests one CPU core at a time, %d core%s, for about %s in all. ", n, n == 1 ? "" : "s", a);
     snprintf(msg + strlen(msg), sizeof msg - strlen(msg),
              "The other cores stay idle. A core that is not stable at its setting can freeze or restart the PC: save your work and "
              "close other programs first. If the PC does restart, open the Core Cycler again - it says which core it was and can "
-             "resume.\n\nStart now?");
+             "resume.\n\n%s", resume ? "Resume now?" : "Start now?");
     d = gtk_message_dialog_new(GTK_IS_WINDOW(top) ? GTK_WINDOW(top) : NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK_CANCEL, "%s", msg);
-    gtk_window_set_title(GTK_WINDOW(d), "Start the Core Cycler?");
+    gtk_window_set_title(GTK_WINDOW(d), title);
     ok = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK;
     gtk_widget_destroy(d);
     return ok;
@@ -387,10 +419,11 @@ static void do_start(int resume, const cc_cfg *want, int ask)
             status_update();
             return;
         }
+        if (ask && !confirm(&c, 1)) return;   /* right after a crash too: save your work first */
         rc = cc_resume(why, sizeof why);
     } else {
         if (want) c = *want; else cfg_from_ui(&c);
-        if (ask && !confirm(&c)) return;
+        if (ask && !confirm(&c, 0)) return;
         rc = cc_start(&c, why, sizeof why);
     }
     if (rc) {
@@ -408,7 +441,7 @@ static void do_start(int resume, const cc_cfg *want, int ask)
     refresh();
 }
 static void on_start(GtkWidget *b, gpointer d) { (void)b; (void)d; do_start(0, NULL, 1); }
-static void on_resume(GtkWidget *b, gpointer d) { (void)b; (void)d; do_start(1, NULL, 0); }
+static void on_resume(GtkWidget *b, gpointer d) { (void)b; (void)d; do_start(1, NULL, 1); }
 static void on_stop(GtkWidget *b, gpointer d) { (void)b; (void)d; cycler_tab_stop(); }
 static void on_skip(GtkWidget *b, gpointer d) { (void)b; (void)d; if (G.mine && !G.sth) cc_skip_late_wait(); }
 static void on_dismiss(GtkWidget *b, gpointer d) { (void)b; (void)d; gtk_widget_hide(G.banner); }
@@ -553,6 +586,11 @@ static void tdump(void)
     }
     fprintf(g_tlog, "buttons: start=%d stop=%d skip=%d copy=%d\n", gtk_widget_is_sensitive(G.b_start), gtk_widget_is_sensitive(G.b_stop),
             gtk_widget_is_sensitive(G.b_skip), gtk_widget_is_sensitive(G.b_copy));
+    {
+        char *tip = gtk_widget_get_tooltip_text(G.b_start);
+        fprintf(g_tlog, "start-tip: %s\n", tip ? tip : "-");
+        g_free(tip);
+    }
     fprintf(g_tlog, "banner: %s\n", gtk_widget_get_visible(G.banner) ? "shown" : "hidden");
     if (gtk_widget_get_visible(G.banner))
         fprintf(g_tlog, "banner-text: %s\nbanner-buttons: resume=%s start-over=%s dismiss=%s\n", gtk_label_get_text(GTK_LABEL(G.ban_text)),
@@ -581,6 +619,10 @@ static void tdump(void)
         if (gtk_notebook_get_nth_page(nb, i) != pg) count_starts(gtk_notebook_get_nth_page(nb, i), cnt);
     fprintf(g_tlog, "others: %d start buttons, %d can be pressed\n", cnt[0], cnt[1]);
     fprintf(g_tlog, "copied: %zu bytes%s\n", G.copied ? strlen(G.copied) : (size_t)0, G.copied && strstr(G.copied, "Verdict") ? " (with the verdict)" : "");
+    if (G.copied && strstr(G.copied, "Verdict")) {
+        const char *v = strstr(G.copied, "Verdict");
+        fprintf(g_tlog, "copied-verdict: %.*s\n", (int)strcspn(v, "\n"), v);
+    }
     if (G.copied) {
         char *c = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
         fprintf(g_tlog, "clipboard: %zu bytes%s\n", c ? strlen(c) : (size_t)0, c && strstr(c, "Core Cycler") && strstr(c, "Verdict") ? " (the Core Cycler report)" : "");
@@ -645,6 +687,9 @@ static gboolean script_tick(gpointer d)
         else if (!gtk_widget_is_visible(bt[i])) fprintf(g_tlog, "press %s: hidden\n", a1);
         else if (!gtk_widget_is_sensitive(bt[i])) fprintf(g_tlog, "press %s: greyed\n", a1);
         else { gtk_button_clicked(GTK_BUTTON(bt[i])); fprintf(g_tlog, "press %s: pressed\n", a1); }
+    } else if (!strcmp(cmd, "force-start")) {   /* Start as if it were not greyed: a load that began between the tick and the click */
+        do_start(0, NULL, 1);
+        fprintf(g_tlog, "force-start: done\n");
     } else if (!strcmp(cmd, "menu-copy")) {   /* Menu > Copy This Tab while this tab is in view */
         g_free(G.copied);
         G.copied = NULL;
@@ -848,7 +893,7 @@ GtkWidget *cycler_tab_build(void)
     gtk_box_pack_start(GTK_BOX(hb), gtk_image_new_from_icon_name("dialog-warning-symbolic", GTK_ICON_SIZE_LARGE_TOOLBAR), FALSE, FALSE, 0);
     G.ban_text = wrap_lbl("", NULL);
     gtk_box_pack_start(GTK_BOX(hb), G.ban_text, TRUE, TRUE, 0);
-    G.b_resume = btn("Resume", "Go on with that run: the cores it finished keep their results", G_CALLBACK(on_resume));
+    G.b_resume = btn("Resume", "Go on with that run: the cores it finished keep their results (asks first)", G_CALLBACK(on_resume));
     G.b_over = btn("Start over", "Forget that run and start a new one with the settings above (asks first)", G_CALLBACK(on_start));
     G.b_dismiss = btn("Dismiss", "Hide this message (it comes back the next time the tab opens, until a new run starts)", G_CALLBACK(on_dismiss));
     for (i = 0; i < 3; i++) {

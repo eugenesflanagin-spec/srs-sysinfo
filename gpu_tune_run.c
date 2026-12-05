@@ -10,6 +10,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "gpu_tune_run.h"
+#include "cycler.h"   /* cc_running_anywhere: 3.2, a search waits for a Core Cycler run */
 #include "runenv.h"
 #include "burner_agree.h"
 #include "bench_gpuburn.h"
@@ -2015,6 +2016,7 @@ static void card_values(const gtune_gpu *g, int v[GTV_N])
     v[GTV_VO] = g->vo_mv; v[GTV_SCLK] = g->sclk_off_mhz; v[GTV_MCLK] = g->mclk_max_mhz; v[GTV_POWER] = g->cap_w;
 }
 
+#define CC_RUNNING_WHY "the Core Cycler is running; wait for it or stop it in its window or terminal"
 static int refuse(const char *why) { fprintf(stderr, "burner search: not started - %s\nNothing was changed.\n", why); return 2; }
 
 /* which temperature GPU Burnin's limit compares: the hotspot (junction) when the card has that sensor, else the edge;
@@ -2149,6 +2151,9 @@ int gtr_search(const gtr_opts *o)
         running = gtr_running(&rpid, rrun, sizeof rrun);
     } else if ((lockfd = lock_take(x->run, x->a->id, why, sizeof why)) < 0) return refuse(why);
 #define BAIL(w) do { if (lockfd >= 0) { lock_text_clear(lockfd); close(lockfd); } free(x->st); g_nomkdir = keep_nomkdir; return refuse(w); } while (0)
+    /* 3.2: one load at a time across SRS processes - a crash during the search must never be blamed on the core the Core
+       Cycler is testing (its run lock is checked AFTER this search's own lock is held: one of the two always sees the other) */
+    if (!o->plan_only && cc_running_anywhere()) BAIL(CC_RUNNING_WHY);
     if (!(x->st = calloc(1, sizeof *x->st))) BAIL("out of memory");
     gtune_read(x->st, 0);
     x->idx = o->pci[0] ? gtune_find_pci(x->st, o->pci) : gtune_pick(x->st);

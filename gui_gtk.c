@@ -35,6 +35,7 @@
 #include "explain_gui.h"
 #include "cycler_gui.h"
 #include "cycler.h"   /* cc_active: one load at a time */
+#include <glib-unix.h>   /* g_unix_signal_add: SIGTERM / SIGHUP / SIGINT end a Core Cycler run as Stop does */
 #include "gpu_tune_run.h"   /* gtr_running: an SRS Burner search (the Core Cycler waits for it) */
 #include "explain.h"
 #include "burner_search.h"
@@ -7300,6 +7301,24 @@ static int cycler_menu_copy(void)
     return found != NULL;
 }
 
+/* 3.2: SIGTERM / SIGHUP / SIGINT (a shutdown, a restart, a logout, Ctrl+C in the terminal): a Core Cycler run ends as
+   Stop ends it, so its record says "stopped" - never "running", which after a restart would read as a crash of the core
+   under test. Runs in the main loop (also inside a dialog's own loop); waits the 1-3 s cc_stop takes. Then SRS ends BY
+   THE SIGNAL, as before 3.2: no atexit handler runs, so an SRS Burner tuning session is not ended with "keep" - the GPU
+   service puts the card's start values back, as after any kill (gpu_tune_gui.c end_at_exit) */
+static gboolean on_quit_signal(gpointer d)
+{
+    int sig = GPOINTER_TO_INT(d);
+    if (getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1")) fprintf(stderr, "SRS-TEST: signal %d: stopping\n", sig);
+    cycler_tab_shutdown();
+    perf_tray_shutdown();   /* take the meter icons off the tray */
+    fflush(NULL);
+    signal(sig, SIG_DFL);
+    raise(sig);
+    _exit(128 + sig);   /* (not reached) */
+    return G_SOURCE_REMOVE;
+}
+
 static gboolean burn_autostart(gpointer data);
 static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
 {
@@ -8998,6 +9017,9 @@ int main(int argc, char **argv)
     if (getenv("GTK_THEME")) snprintf(g_env_theme, sizeof g_env_theme, "%s", getenv("GTK_THEME"));
     g_unsetenv("GTK_THEME");
     gtk_init(&argc, &argv);
+    g_unix_signal_add_full(G_PRIORITY_HIGH, SIGTERM, on_quit_signal, GINT_TO_POINTER(SIGTERM), NULL);   /* 3.2: see on_quit_signal */
+    g_unix_signal_add_full(G_PRIORITY_HIGH, SIGHUP, on_quit_signal, GINT_TO_POINTER(SIGHUP), NULL);
+    g_unix_signal_add_full(G_PRIORITY_HIGH, SIGINT, on_quit_signal, GINT_TO_POINTER(SIGINT), NULL);
     gpu_quiet_layers();   /* before any thread: no Vulkan overlay layers (MangoHud ...) in the GPU benchmarks */
     g_gpu_software_only = getenv("SRS_GPU_SOFTWARE_ONLY") && !strcmp(getenv("SRS_GPU_SOFTWARE_ONLY"), "1");
     settings_load();

@@ -12,12 +12,17 @@
 #     turn"), the record says stopped, and the tab opened again shows no crash banner
 #   - the window closed while a run goes (the leave guard answers Stop): the record says stopped, not "running"; the tab
 #     closed while a run goes (as Ctrl+W does): the same, under G_DEBUG=fatal-criticals
-#   - SRS killed during a run: the banner in the engine's own words with Resume / Start over / Dismiss; the same record as
-#     from another boot (the PC restarted): "probably a crash", Resume -> row 0 FAIL "crash"
+#   - SIGTERM / SIGHUP / SIGINT during a run (a shutdown, a logout, Ctrl+C): SRS ends cleanly, the record says stopped, and
+#     the tab opened again shows no crash banner
+#   - SRS killed during a run: the banner in the engine's own words with Resume / Start over / Dismiss, the verdict says
+#     what Resume does (never "passed"); Resume asks first (answered No: nothing starts); the same record as from another
+#     boot (the PC restarted): "probably a crash", Resume -> row 0 FAIL "crash"
+#   - a record cut short on the LAST core (core 0 Pass, core 1 running): the verdict and Copy report never say "passed"
 #   - Start over after an interrupted run; Menu > Copy This Tab copies the report; an SRS Burner search running (a held
-#     run lock): Start says why and does not start
+#     run lock): Start is greyed with the reason, and Start pressed anyway says why and does not start
 #   - with SYSREPORT-SEARCH: a run going in another SRS (the command line): the banner says so, no Resume / Start over,
-#     Start says why it cannot
+#     its row "testing (another SRS window)", the verdict "not yet", Start greyed with the reason (and says why when
+#     pressed anyway), SRS Burner's searches do not start
 # Every window's standard error is checked for GLib / GTK CRITICAL and WARNING lines (srs_glib_check).
 #
 #   tests/core-cycler-gui-test.sh SRS-GUI [SYSREPORT-SEARCH]
@@ -98,6 +103,7 @@ finish() {
     srs_glib_check "$TMP/gui-$tag.out" "$tag" || fail=1
 }
 gui() { start "$@"; finish "$1"; }
+srs_pid() { pgrep -P "$GPID" | head -1; }   # the window's own process (GPID is the timeout around it)
 sect() { awk -v n="$2" '/^> /{k++} k==n' "$1"; }
 has() { grep -qF -- "$2" "$1" && ok "$3" || { bad "$3 (no '$2')"; sed 's/^/        /' "$1" | head -40; }; }
 hasnt() { grep -qF -- "$2" "$1" && { bad "$3 ('$2' is there)"; sed 's/^/        /' "$1" | head -40; } || ok "$3"; }
@@ -197,29 +203,58 @@ has "$TMP/gui-closetab.log" "close-tab: closed" "the tab was closed during the l
 has "$TMP/gui-closetab.log" "wait-idle 20: yes" "  ... the run stopped after the tab had gone"
 [ "$(rec_state)" = stopped ] && ok "  ... the run record says stopped" || bad "  ... the run record: $(head -c 300 "$REC" 2>/dev/null)"
 
+for sig in TERM HUP INT; do
+    echo "== SIG$sig during a run (a shutdown, a logout, Ctrl+C): SRS ends cleanly and the record says stopped"
+    rm -f "$REC"
+    printf '%s\n' "wait-running 15" dump "pause 60000" >|"$TMP/script-sig$sig"
+    start sig$sig SRS_TEST_CYCLER_AUTOSTART=1 SRS_TEST_CYCLER_SECS=30
+    for i in $(seq 1 80); do grep -q "^end dump" "$TMP/gui-sig$sig.log" 2>/dev/null && break; sleep 0.25; done
+    [ "$(rec_state)" = running ] && ok "SIG$sig: sent during the load (the record said running)" || bad "SIG$sig: the run had not started: $(head -c 300 "$REC" 2>/dev/null)"
+    kill -$sig "$(srs_pid)"   # SRS itself (timeout, its parent, would not pass SIGINT on: a background job ignores it)
+    wait "$GPID" 2>/dev/null; GRC=$?; GPID=
+    srs_glib_check "$TMP/gui-sig$sig.out" "sig$sig" || fail=1
+    want=$((128 + $(kill -l $sig)))
+    # it ends BY the signal after the run stopped (as before 3.2): an SRS Burner session is then given back by the service
+    [ "$GRC" = "$want" ] && ok "  ... SRS then ended by SIG$sig (exit $GRC), as before" || bad "  ... exit status $GRC (want $want)"
+    has "$TMP/gui-sig$sig.out" "SRS-TEST: signal" "  ... the signal handler ran"
+    [ "$(rec_state)" = stopped ] && ok "  ... the run record says stopped (not 'running', which after a restart reads as a crash)" \
+        || bad "  ... the run record: $(head -c 300 "$REC" 2>/dev/null)"
+done
+printf '%s\n' dump quit >|"$TMP/script-sigreopen"
+gui sigreopen
+has "$TMP/gui-sigreopen.log" "banner: hidden" "opened again after the signal: no crash banner"
+
 echo "== SRS killed during a run: the banner (same boot), then the same record from another boot (a crash) and Resume"
 printf '%s\n' "wait-running 15" dump "pause 60000" >|"$TMP/script-kill"
 start kill SRS_TEST_CYCLER_AUTOSTART=1 SRS_TEST_CYCLER_SECS=30
 for i in $(seq 1 80); do grep -q "^end dump" "$TMP/gui-kill.log" 2>/dev/null && break; sleep 0.25; done
-kill -9 "$GPID"; wait "$GPID" 2>/dev/null; GPID=
+kill -9 "$(srs_pid)" "$GPID"; wait "$GPID" 2>/dev/null; GPID=   # SRS itself: timeout, killed alone, would pass SIGTERM on
 [ "$(rec_state)" = running ] && ok "killed during the load: the record still says running" || bad "the record after kill -9: $(head -c 300 "$REC" 2>/dev/null)"
-printf '%s\n' dump quit >|"$TMP/script-aborted"
-gui aborted
+cp "$REC" "$TMP/rec.killed"
+printf '%s\n' dump "press resume" "pause 1500" dump quit >|"$TMP/script-aborted"
+gui aborted SRS_TEST_CONFIRM_ANSWER=no
 sect "$TMP/gui-aborted.log" 1 >"$TMP/a1"
 has "$TMP/a1" "banner: shown" "the tab opens with a banner"
 has "$TMP/a1" "banner-text: SRS stopped without Stop while core 0 was running Integer (the PC did not restart)." "  ... in the engine's words (same boot: SRS stopped without Stop)"
 has "$TMP/a1" "banner-buttons: resume=shown start-over=shown dismiss=shown" "  ... with Resume, Start over and Dismiss"
 has "$TMP/a1" "row 0: 0 | 0,2 | unknown - shown from 3.3 | interrupted | Integer - the run ended while this core was tested | 0 | - | -" "  ... and the run's table: row 0 interrupted (not 'testing...')"
+has "$TMP/a1" "verdict: Verdict  core 0 was not finished; Resume tests it again." "  ... the verdict says what Resume does"
+has "$TMP/gui-aborted.out" "SRS-TEST: confirm: Resume the Core Cycler? -> no" "Resume asks first (save your work), as Start does"
+sect "$TMP/gui-aborted.log" 3 >"$TMP/a3"
+has "$TMP/a3" "banner: shown" "  ... answered No: nothing started, the banner stays"
+cmp -s "$REC" "$TMP/rec.killed" && ok "  ... the record unchanged" || bad "  ... the record changed: $(head -c 300 "$REC")"
 sed -i 's/"boot_id":"[^"]*"/"boot_id":"00000000-other-boot"/; s/"btime":"[^"]*"/"btime":"1"/' "$REC"
 printf '%s\n' dump "press resume" "wait-idle 30" "pause 1200" dump quit >|"$TMP/script-crash"
-gui crash
+gui crash SRS_TEST_CONFIRM_ANSWER=yes
 L=$TMP/gui-crash.log
 sect "$L" 1 >"$TMP/c1"
 has "$TMP/c1" "banner-text: The last Core Cycler run ended while core 0 was running Integer - probably a crash: that core is not stable at its CO." \
     "another boot: the banner says probably a crash, naming core 0 and the load"
 has "$TMP/c1" "banner-buttons: resume=shown start-over=shown dismiss=shown" "  ... with Resume, Start over and Dismiss"
 has "$TMP/c1" "row 0: 0 | 0,2 | unknown - shown from 3.3 | interrupted | Integer - the run ended while this core was tested | 0 | - | -" "  ... row 0 interrupted"
+has "$TMP/c1" "verdict: Verdict  core 0: the PC went down during its turn - probably not stable; Resume marks it failed." "  ... the verdict: probably not stable, Resume marks it failed"
 has "$L" "press resume: pressed" "Resume pressed"
+has "$TMP/gui-crash.out" "SRS-TEST: confirm: Resume the Core Cycler? -> yes" "  ... it asked first (answered Yes)"
 grep -q "wait-idle 30: yes" "$L" && ok "  ... the resumed run ended" || bad "  ... the resumed run did not end"
 sect "$L" 3 >"$TMP/c3"
 has "$TMP/c3" "banner: hidden" "  ... the banner is gone"
@@ -227,11 +262,27 @@ has "$TMP/c3" "row 0: 0 | 0,2 | unknown - shown from 3.3 | FAIL | Integer - cras
 has "$TMP/c3" "verdict: Verdict  core 0 failed under Integer (crash)" "  ... the verdict names core 0"
 [ "$(rec_state)" = done ] && ok "  ... the record says done" || bad "  ... the record: $(head -c 300 "$REC" 2>/dev/null)"
 
+echo "== a record cut short on the LAST core (core 0 Pass, core 1 running; another boot): never \"every tested core passed\""
+cat >|"$REC" <<'J'
+{"srs_core_cycler":1,"state":"running","pid":999999,"boot_id":"00000000-0000-0000-0000-000000000000","btime":"1","end_why":"","preset":0,"minutes":10,"loads":1,"threads":0,"ncores":0,"cores":[],"round":1,"phase":0,"cur_core":1,"cur_load":0,"cur_thread_step":0,"shared_mce":0,"other_mce":0,"errors_checked":1,"late_skipped":0,"errors_why":"","rows":[
+{"core":0,"state":2,"failed_load":-1,"failed_after_ms":-1,"mce":0,"top_mhz":5000,"max_temp_c":60,"late":0,"aborts":0,"why":""},
+{"core":1,"state":1,"failed_load":-1,"failed_after_ms":-1,"mce":0,"top_mhz":4900,"max_temp_c":61,"late":0,"aborts":0,"why":""}]}
+J
+printf '%s\n' dump "press copy" dump quit >|"$TMP/script-last"
+gui last
+sect "$TMP/gui-last.log" 1 >"$TMP/t1"
+has "$TMP/t1" "banner-text: The last Core Cycler run ended while core 1 was running Integer - probably a crash" "the banner names core 1"
+has "$TMP/t1" "row 1: 1 | 1,3 | unknown - shown from 3.3 | interrupted |" "  ... row 1 interrupted"
+has "$TMP/t1" "verdict: Verdict  core 1: the PC went down during its turn - probably not stable; Resume marks it failed." "  ... the verdict names core 1"
+hasnt "$TMP/gui-last.log" "every tested core passed" "  ... never \"every tested core passed\" (tab or Copy report)"
+sect "$TMP/gui-last.log" 3 >"$TMP/t3"
+has "$TMP/t3" "copied-verdict: Verdict  core 1: the PC went down during its turn" "  ... Copy report: the same verdict"
+
 echo "== Start over after an interrupted run: a new run with the settings shown, the old record replaced"
 printf '%s\n' "wait-running 15" dump "pause 60000" >|"$TMP/script-kill2"
 start kill2 SRS_TEST_CYCLER_AUTOSTART=1 SRS_TEST_CYCLER_SECS=30
 for i in $(seq 1 80); do grep -q "^end dump" "$TMP/gui-kill2.log" 2>/dev/null && break; sleep 0.25; done
-kill -9 "$GPID"; wait "$GPID" 2>/dev/null; GPID=
+kill -9 "$(srs_pid)" "$GPID"; wait "$GPID" 2>/dev/null; GPID=   # SRS itself: timeout, killed alone, would pass SIGTERM on
 [ "$(rec_state)" = running ] && ok "killed during the load again: the record says running" || bad "the record after kill -9: $(head -c 300 "$REC" 2>/dev/null)"
 printf '%s\n' dump "press start-over" "wait-idle 30" "pause 1200" dump quit >|"$TMP/script-over"
 gui over
@@ -253,10 +304,14 @@ f = open(sys.argv[1], "w"); f.write("%d voltage-test-run voltage\n" % os.getpid(
 fcntl.lockf(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(120)' "$XDG_STATE_HOME/srs/burner-search.lock" "$TMP/lock.ready" & CPID=$!
 for i in $(seq 1 40); do [ -e "$TMP/lock.ready" ] && break; sleep 0.1; done
 cp "$REC" "$TMP/rec.before"
-printf '%s\n' "press start" dump quit >|"$TMP/script-search"
+printf '%s\n' "pause 1200" dump "press start" force-start dump quit >|"$TMP/script-search"
 gui search
-sect "$TMP/gui-search.log" 2 >"$TMP/q2"
-has "$TMP/q2" "status: Not started - An SRS Burner search is running - wait for it or press Stop on its page." "Start: not started, an SRS Burner search runs"
+sect "$TMP/gui-search.log" 1 >"$TMP/q1"
+has "$TMP/q1" "buttons: start=0" "Start is greyed while an SRS Burner search runs"
+has "$TMP/q1" "start-tip: An SRS Burner search is running - wait for it or press Stop on its page" "  ... its tooltip says why"
+has "$TMP/gui-search.log" "press start: greyed" "  ... pressing it does nothing"
+sect "$TMP/gui-search.log" 4 >"$TMP/q2"
+has "$TMP/q2" "status: Not started - An SRS Burner search is running - wait for it or press Stop on its page." "Start pressed anyway (the search began after the last tick): not started, says why"
 cmp -s "$REC" "$TMP/rec.before" && ok "  ... no run was started (the record unchanged)" || bad "  ... the record changed"
 kill "$CPID"; wait "$CPID" 2>/dev/null; CPID=
 rm -f "$XDG_STATE_HOME/srs/burner-search.lock"
@@ -265,14 +320,21 @@ if [ -n "$SRS" ] && [ -x "$SRS" ]; then
     echo "== a run going in another SRS (the command line): the banner says so, no Resume, Start cannot"
     SRS_TEST_CYCLER_SECS=30 "$SRS" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/cli.out" 2>&1 & CPID=$!
     for i in $(seq 1 40); do [ "$(rec_state)" = running ] && grep -q '"cur_core":0' "$REC" 2>/dev/null && break; sleep 0.25; done
-    printf '%s\n' dump "press start" dump quit >|"$TMP/script-live"
+    printf '%s\n' "pause 1200" dump "press start" force-start dump gpu-gate quit >|"$TMP/script-live"
     gui live SRS_TEST_LOCK_ANSWER=yes
     L=$TMP/gui-live.log
     sect "$L" 1 >"$TMP/l1"
     has "$TMP/l1" "banner-text: A Core Cycler run is going in another SRS window. Stop it there first" "the banner: a run is going in another SRS window"
     has "$TMP/l1" "banner-buttons: resume=hidden start-over=hidden dismiss=shown" "  ... no Resume, no Start over (it is not a crash)"
-    sect "$L" 3 >"$TMP/l3"
-    has "$TMP/l3" "status: Not started - A Core Cycler run is going in another SRS window." "Start: not started, says why"
+    has "$TMP/l1" "row 0: 0 | 0,2 | unknown - shown from 3.3 | testing (another SRS window) | Integer |" "  ... its row: testing (another SRS window), not 'interrupted'"
+    has "$TMP/l1" "verdict: Verdict  not yet - the run is going in another SRS window." "  ... the verdict: not yet (never 'passed')"
+    has "$TMP/l1" "buttons: start=0" "  ... Start is greyed"
+    has "$TMP/l1" "start-tip: A Core Cycler run is going in another SRS window - stop it there first" "  ... its tooltip says why"
+    has "$L" "press start: greyed" "  ... pressing it does nothing"
+    sect "$L" 4 >"$TMP/l3"
+    has "$TMP/l3" "status: Not started - A Core Cycler run is going in another SRS window." "Start pressed anyway: not started, says why"
+    has "$L" "gpu-gate: quick tune: rc=-1, the Core Cycler is running; wait for it or press Stop on its tab" "SRS Burner's Quick tune does not start during a run in another SRS"
+    has "$L" "gpu-gate: search Start: Not started - the Core Cycler is running; wait for it or press Stop on its tab." "  ... nor the search page's Start"
     kill -INT "$CPID"; wait "$CPID" 2>/dev/null; CPID=
 else echo "  skip  the run in another SRS (no SYSREPORT-SEARCH given)"; fi
 

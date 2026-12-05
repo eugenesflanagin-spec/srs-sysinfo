@@ -205,6 +205,8 @@ struct mce_watch {
     size_t bl;
     int skip;               /* the current over-long line is being dropped */
     long long last_us;      /* monotonic time of the last machine-check line (other log lines do not count) */
+    int lost;               /* times the kernel log overran (EPIPE: lines were lost before SRS read them) */
+    int fake_overrun;       /* test hook SRS_TEST_CYCLER_KMSG_OVERRUN=1: the first read counts as an overrun */
 };
 
 static long long mw_now(void)
@@ -227,7 +229,9 @@ mce_watch *mce_open(char *why, size_t n)
         return NULL;
     }
     if (t && *t) {   /* tests: a text file, read from its start and followed */
+        const char *o = getenv("SRS_TEST_CYCLER_KMSG_OVERRUN");
         w->fd = open(t, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        w->fake_overrun = o && !strcmp(o, "1");   /* a regular file never overruns: as /dev/kmsg's EPIPE */
     } else {
         w->fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         w->records = 1;
@@ -266,11 +270,13 @@ static void mw_take(mce_watch *w, const char *line)
 int mce_poll(mce_watch *w, mce_event *ev, int max)
 {
     if (!w || !ev || max <= 0) return 0;
+    if (w->fake_overrun) { w->fake_overrun = 0; w->lost++; }
     for (;;) {
         char raw[8300];
         ssize_t r = read(w->fd, raw, sizeof raw - 1);
         if (r < 0) {
-            if (errno == EPIPE || errno == EINTR) continue;   /* /dev/kmsg overrun: the next record is the oldest left */
+            if (errno == EPIPE) { w->lost++; continue; }   /* /dev/kmsg overrun: lines were lost; the next record is the oldest left */
+            if (errno == EINTR) continue;
             break;   /* EAGAIN: nothing more now */
         }
         if (r == 0) break;
@@ -323,6 +329,8 @@ static int mw_drain(mce_watch *w, mce_event *ev, int max)
     w->p.n = w->nq;
     return n;
 }
+
+int mce_lost(const mce_watch *w) { return w ? w->lost : 0; }
 
 void mce_close(mce_watch *w)
 {
