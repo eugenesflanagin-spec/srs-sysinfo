@@ -33,8 +33,9 @@ static const char *const codenames[] = {
 /* The read message per family (GetDldoPsmMargin, RSMU). Sources, each a fact with its file (no code copied):
      Raphael 0xD5  ZenStates-Core Hardware/Smu/Settings/Zen4Settings.cs (Rsmu.SMU_MSG_GetDldoPsmMargin = 0xD5; also its
                    Dragon Range, which ryzen_smu reports as Raphael: family 19h model 61h, smu.c) and ZenSMU
-                   hw/profiles/mod.rs zen4_desktop (get_co_per_core = rsmu 0xD5). The one family SRS reads: from public
-                   sources; the first real-CPU check (a Ryzen 7 7800X3D against its BIOS value) is pending.
+                   hw/profiles/mod.rs zen4_desktop (get_co_per_core = rsmu 0xD5). The one family SRS reads: checked on a
+                   Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) on 2026-12-05 - all 8 cores read -25, the BIOS's all-core
+                   -25; every answer word was 0xFFFFFFE7 (the CO sign-extended to 32 bits).
      Granite Ridge 0xD5  Zen5Settings.cs inherits Zen4Settings; ZenSMU zen5_desktop = zen4_desktop. Not checked on a real CPU.
      Vermeer 0x7C  ZenStates-Core Zen2Settings.cs ("// Not sure"), inherited by Zen3Settings; ZenSMU zen3_desktop. Not checked.
      Cezanne 0xC3  ZenStates-Core APUSettings1_Cezanne.cs; ZenSMU apu1_base. Argument = the core's number. Not checked.
@@ -70,9 +71,18 @@ unsigned cs_core_arg(const cs_family *f, int ccd, int core_in_ccd, int index)
     return ((unsigned)ccd << 28) | ((unsigned)(core_in_ccd % 8) << 20);
 }
 
+int cs_sign_extended(unsigned raw)
+{
+    return (raw >> 16) == ((raw & 0x8000u) ? 0xFFFFu : 0u);
+}
+
 int cs_decode(unsigned raw, int *co)
 {
     int v = (int)(int16_t)(uint16_t)(raw & 0xFFFFu);
+    /* the real SMU answers the CO sign-extended to 32 bits (0xFFFFFFE7 = -25 on a Ryzen 7 7800X3D, 2026-12-05); any other
+       upper half (a mask echoed back, 0x0000FFE7, another program's data) is not a CO. Note: core 0's mask is 0, so its
+       echo 0x00000000 still passes here as a real CO 0 - an echo is told by the other cores (one_pass judges the set) */
+    if (!cs_sign_extended(raw)) return -1;
     if (v < CS_CO_MIN || v > CS_CO_MAX) return -1;
     *co = v;
     return 0;
@@ -172,12 +182,13 @@ static int smu_cmd(const char *dir, unsigned msg, unsigned arg, unsigned *out, u
 }
 
 /* one pass over every core. 0 = every value read; 1 = this pass is not to be believed (why says it; try again);
-   -1 = a file error (err says it; stop). raw / *nraw: the answers seen (the first real-CPU check shows them). *allecho = 1
-   when every core with a non-zero argument got its own argument back (the SMU does not answer this message at all) */
+   -1 = a file error (err says it; stop). raw / *nraw: the answers seen. *allecho = 1 when every core with a non-zero
+   argument was refused: its own argument came back, or a word that is not a sign-extended 16-bit value (both mean the
+   SMU did not answer this message; an echoed mask is never sign-extended either) */
 static int one_pass(const char *dir, const cs_family *f, const ct_core *c, int n, const int *ccd, const int *cin, int *val,
                     unsigned *raw, int *rawcore, int *nraw, int *allecho, char *why, size_t wn)
 {
-    int i, nonzero = 0, echoes = 0, bad = 0;
+    int i, nonzero = 0, echoes = 0, bad = 0, zero_refused = 0;
     *nraw = 0;
     *allecho = 0;
     for (i = 0; i < n; i++) {
@@ -194,10 +205,15 @@ static int one_pass(const char *dir, const cs_family *f, const ct_core *c, int n
             if (!echoes++ && !bad) snprintf(why, wn, "the SMU did not answer the read for core %d (its argument came back unchanged)", c[i].index);
             continue;   /* go on: an echo from EVERY core means the SMU does not know the message */
         }
+        if (!cs_sign_extended(r)) {   /* treated like an echo: not an answer to this message */
+            if (arg) echoes++; else zero_refused++;   /* (a mask-0 core: the pass fails, but it says nothing about the set) */
+            if (echoes + zero_refused + bad == 1) snprintf(why, wn, "core %d's answer 0x%08X is not a sign-extended 16-bit value", c[i].index, r);
+            continue;
+        }
         if (cs_decode(r, &val[i]) && !bad++ && !echoes) snprintf(why, wn, "core %d gave an impossible value (0x%08X)", c[i].index, r);
     }
     if (echoes && echoes == nonzero && !bad) *allecho = 1;
-    return echoes || bad ? 1 : 0;
+    return echoes || bad || zero_refused ? 1 : 0;
 }
 
 static int read_small(const char *path, char *b, size_t n)
@@ -314,7 +330,8 @@ int cs_smu_read(const char *root, cs_read *out)
             snprintf(out->why, sizeof out->why, "%s", why);
             return -1;
         }
-        if (!(echo_a || echo_b)) allecho = 0;   /* one try not refused by every core: not "the SMU does not know it" */
+        if (!echo_a) allecho = 0;   /* pass A not refused by every core (answered, or mixed): not "the SMU does not know it".
+                                       (Pass B runs only after a fully answered pass A, so echo_b never keeps it) */
         if (rc) continue;
         if (memcmp(a, b, (size_t)n * sizeof a[0])) { snprintf(why, sizeof why, "two passes in a row gave different values"); continue; }
         ok = 1;
@@ -328,7 +345,7 @@ int cs_smu_read(const char *root, cs_read *out)
         out->state = COS_OK;
         if (!out->layout_ok)
             snprintf(out->why, sizeof out->why, "read, but the core numbering is not verified on this layout (more than one CCD, or "
-                     "disabled or offline cores): SRS was made for one CCD with every core enabled");
+                     "disabled or offline cores): SRS was checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD, every core enabled)");
         return 0;
     }
     if (allecho) {   /* every try refused by every core with the false OK: the SMU does not know this message here */
@@ -347,7 +364,7 @@ void cs_busy_program(const char *root, char *b, size_t n)
 {
     static const struct { const char *word, *name; } known[] = {
         { "zentune", "ZenTune" }, { "zensmu", "ZenSMU" }, { "ryzen_monitor", "ryzen_monitor" }, { "ryzenadj", "RyzenAdj" },
-        { "zenstates", "ZenStates" }, { "ryzen-stabilizator", "Ryzen Stabilizator" }, { "ryzen_smu", "a ryzen_smu tool" },
+        { "zenstates", "ZenStates" }, { "ryzen-stabilizator", "Ryzen Stabilizator" },   /* not a plain "ryzen_smu" (dkms, cat) */
     };
     char p[600], cl[2048];
     DIR *d;
@@ -419,7 +436,7 @@ char *cs_json(const cs_read *r)
     j_str(f, r->why);
     fprintf(f, ",\"cores\":[");
     for (i = 0; r->state == COS_OK && i < r->n; i++) fprintf(f, "%s{\"core\":%d,\"co\":%d}", i ? "," : "", r->core[i], r->co[i]);
-    fprintf(f, "],\"raw\":[");   /* the answers of the last pass, as 32-bit words (the first real-CPU check) */
+    fprintf(f, "],\"raw\":[");   /* the answers of the last pass, as 32-bit words (shown for checks; e.g. 0xFFFFFFE7 = -25) */
     for (i = 0; i < r->nraw && i < CT_MAX_CORES; i++) fprintf(f, "%s{\"core\":%d,\"word\":\"0x%08X\"}", i ? "," : "", r->raw_core[i], r->raw[i]);
     fprintf(f, "]}");
     if (fclose(f) || !buf) { free(buf); return NULL; }

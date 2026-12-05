@@ -3,7 +3,7 @@
  *
  * There is NO write here: no "set CO" message ID is compiled into SRS 3.2. The one SMU message this file sends is the
  * per-family "read the CO of one core" message (GetDldoPsmMargin), and only for the one family SRS reads (cs_family.verified:
- * Zen 4 Raphael, from public sources; the first real-CPU check against a BIOS value is pending). Every other family is
+ * Zen 4 Raphael, checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) against its BIOS value). Every other family is
  * named, sends nothing and shows "CO: not read on this CPU yet".
  *
  * Message IDs (facts, credited in CREDITS.md and the guide; no code copied): RSMU 0xD5 for Zen 4 Raphael / Dragon Range
@@ -28,7 +28,8 @@
  * "could not be read reliably" (naming the other SMU program when one is seen running) - or, when every try was refused
  * with an echo by every core (the SMU does not know the message), "the SMU did not answer this read message (0xD5)"
  * (COS_FAILED). One reading at a time in a process (a lock). The raw answer words of the last pass are kept (nraw / raw)
- * for the first real-CPU check; their upper 16 bits are shown, not judged.
+ * shown in the tooltip and with SRS_DEBUG_CO=1; a word whose upper 16 bits are not the sign extension of bit 15 is not
+ * believed (treated like an echo).
  *
  * Tests (SRS_TESTING=1): the root is a made-up tree (tests/fake_sysfs.c makes its ryzen_smu files behave like the
  * driver); with SRS_TESTING=1 and no made-up root nothing is read at all - never the real /sys/kernel/ryzen_smu_drv.
@@ -64,8 +65,8 @@ typedef struct {
     const char *zen;                /* "Zen 4" */
     unsigned msg;                   /* the RSMU message that reads one core's CO; 0 = none known */
     int arg;                        /* CS_ARG_* */
-    int verified;                   /* 1 = the one family SRS reads (Raphael: from public sources; the first real-CPU check
-                                       against a BIOS value is pending); 0 = known, but no message is sent */
+    int verified;                   /* 1 = the one family SRS reads (Raphael: checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one
+                                       CCD) against its BIOS value, 2026-12-05); 0 = known, but no message is sent */
 } cs_family;
 
 typedef struct cs_read_s {
@@ -79,9 +80,9 @@ typedef struct cs_read_s {
     int co[CT_MAX_CORES];           /* its CO */
     int tries;                      /* passes pairs used, 1 .. CS_TRIES (0 = none) */
     char busy[64];                  /* another SMU program seen running ("ZenTune"), "" = none seen */
-    int nraw;                       /* the raw answers of the last pass sent (the first real-CPU check needs them): */
+    int nraw;                       /* the raw answers of the last pass sent (shown for checks): */
     int raw_core[CT_MAX_CORES];     /*   "Core N" */
-    unsigned raw[CT_MAX_CORES];     /*   the answer's first 32-bit word as the SMU gave it (the upper 16 bits not judged yet) */
+    unsigned raw[CT_MAX_CORES];     /*   the answer's first 32-bit word as the SMU gave it (0xFFFFFFE7 = -25) */
     char why[240];                  /* the details, a plain sentence ("" = nothing to add) */
 } cs_read;
 
@@ -91,7 +92,10 @@ const cs_family *cs_family_of(int codename);
 const char *cs_codename_name(int codename);
 /* the argument of the read message for one core */
 unsigned cs_core_arg(const cs_family *f, int ccd, int core_in_ccd, int index);
-/* the answer's first word -> a CO value: 0 = believable (CS_CO_MIN .. CS_CO_MAX), -1 = not */
+/* is the answer's first word a sign-extended 16-bit value (upper half 0xFFFF when bit 15 is set, else 0x0000)? The real
+   SMU answers so (0xFFFFFFE7 = -25 on a Ryzen 7 7800X3D) */
+int cs_sign_extended(unsigned raw);
+/* the answer's first word -> a CO value: 0 = believable (sign-extended and CS_CO_MIN .. CS_CO_MAX), -1 = not */
 int cs_decode(unsigned raw, int *co);
 /* the CCD and core-in-CCD of each core (c[0..n-1] as ct_cores gives them, sorted): the CCDs numbered by their L3 cache in
    order; a core's position in its CCD is its core_id % 8 (not its place in the list, so an offline core does not shift the
@@ -118,8 +122,8 @@ const char *cs_state_word(int state);
 const char *cs_short(int state);
 /* the line above the table: "CO (read from the CPU): all-core -25", "... per core, -25 to -18", "CO: needs ..." */
 void cs_line(const cs_read *r, char *b, size_t n);
-/* the raw answer words of the last pass, "core 0 0x0000FFE7, core 1 0x0000FFE7" ("" = none): for the tooltip's details
-   and SRS_DEBUG_CO=1 on the command line (the first real-CPU check) */
+/* the raw answer words of the last pass, "core 0 0xFFFFFFE7, core 1 0xFFFFFFE7" ("" = none): for the tooltip's details
+   and SRS_DEBUG_CO=1 on the command line */
 void cs_raw_text(const cs_read *r, char *b, size_t n);
 /* the CO of core (ct_core.index) in r: 1 = found */
 int cs_co_of(const cs_read *r, int core, int *co);

@@ -140,10 +140,15 @@ static void t_table(void)
     CHECK(cs_core_arg(f, 0, 0, 0) == 0 && cs_core_arg(f, 0, 1, 1) == 0x00100000u && cs_core_arg(f, 0, 7, 7) == 0x00700000u &&
           cs_core_arg(f, 1, 3, 11) == 0x10300000u, "core mask: (ccd << 28) | (core << 20)");
     CHECK(cs_core_arg(cs_family_of(21), 0, 5, 5) == 5, "APU argument: the core's number");
-    CHECK(!cs_decode(0x0000FFE7u, &co) && co == -25, "0xFFE7 -> -25");
-    CHECK(!cs_decode(0xABCD0003u, &co) && co == 3, "the low 16 bits only: 0x...0003 -> +3");
-    CHECK(!cs_decode(0x0000FFCEu, &co) && co == -50 && !cs_decode(0x32u, &co) && co == 50, "-50 and +50 are believed");
-    CHECK(cs_decode(0x0000FFCDu, &co) && cs_decode(0x1234u, &co), "-51 and 0x1234 are not");
+    CHECK(!cs_decode(0xFFFFFFE7u, &co) && co == -25, "0xFFFFFFE7 -> -25 (sign-extended, as the real SMU answers: 7800X3D, 2026-12-05)");
+    CHECK(cs_decode(0x0000FFE7u, &co), "0x0000FFE7 -> rejected (the upper half is not the sign extension of bit 15)");
+    CHECK(cs_decode(0xABCD0003u, &co), "0xABCD0003 -> rejected (upper half 0xABCD)");
+    CHECK(!cs_decode(0x00000005u, &co) && co == 5, "0x00000005 -> +5");
+    CHECK(!cs_decode(0x00000000u, &co) && co == 0, "0x00000000 -> 0 (also core 0's echo: told apart by the other cores, not here)");
+    CHECK(!cs_decode(0xFFFFFFCEu, &co) && co == -50 && !cs_decode(0x32u, &co) && co == 50, "-50 and +50 are believed");
+    CHECK(cs_decode(0xFFFFFFCDu, &co) && cs_decode(0x1234u, &co) && cs_decode(0x00100000u, &co), "-51, 0x1234 and an echoed mask 0x00100000 are not");
+    CHECK(cs_sign_extended(0xFFFF8000u) && cs_sign_extended(0x00007FFFu) && !cs_sign_extended(0x00008000u) && !cs_sign_extended(0xFFFF7FFFu),
+          "cs_sign_extended: 0xFFFF8000 and 0x00007FFF yes, 0x00008000 and 0xFFFF7FFF no");
 }
 
 static void t_layout(void)
@@ -186,11 +191,11 @@ static void t_good(void)
     {
         char rt[600];
         cs_raw_text(&r, rt, sizeof rt);
-        CHECK(r.nraw == 8 && r.raw[1] == 0x0000FFE7u && r.raw_core[7] == 7 && strstr(rt, "core 1 0x0000FFE7, core 2 0x0000FFEC"),
-              "the raw answer words of the last pass are kept (core 1 0x0000FFE7, core 2 0x0000FFEC)");
+        CHECK(r.nraw == 8 && r.raw[1] == 0xFFFFFFE7u && r.raw_core[7] == 7 && strstr(rt, "core 1 0xFFFFFFE7, core 2 0xFFFFFFEC"),
+              "the raw answer words of the last pass are kept (core 1 0xFFFFFFE7, core 2 0xFFFFFFEC)");
     }
     l = slurp(logf_);
-    CHECK(strstr(l, "0xD5 arg 0x00100000\tstatus 0x01 result 0x0000FFE7") != NULL, "core 1: message 0xD5, its mask, -25 back");
+    CHECK(strstr(l, "0xD5 arg 0x00100000\tstatus 0x01 result 0xFFFFFFE7") != NULL, "core 1: message 0xD5, its mask, -25 back (0xFFFFFFE7)");
     CHECK(!strstr(l, "BLOCKED") && !strstr(l, "mp1_smu_cmd"), "nothing real opened, no MP1 command");
     free(l);
     cs_line(&r, line, sizeof line);
@@ -205,11 +210,11 @@ static void t_good(void)
         CHECK(j && strstr(j, "\"state\":\"ok\"") && strstr(j, "\"codename\":20") && strstr(j, "{\"core\":7,\"co\":-25}"), "JSON answer");
         CHECK(j && !cs_from_json(j, &b) && b.state == COS_OK && b.n == 8 && b.co[7] == -25 && b.codename == 20 && b.layout_ok &&
               !strcmp(b.family, "Raphael"), "JSON back to the same reading");
-        CHECK(j && strstr(j, "\"raw\":[{\"core\":0,\"word\":\"0x0000FFE7\"}") && b.nraw == 8 && b.raw[7] == 0x0000FFE7u, "JSON: the raw words both ways");
+        CHECK(j && strstr(j, "\"raw\":[{\"core\":0,\"word\":\"0xFFFFFFE7\"}") && b.nraw == 8 && b.raw[7] == 0xFFFFFFE7u, "JSON: the raw words both ways");
         free(j);
-        r.raw[0] = 0xABCD0003u;   /* upper 16 bits: shown, not judged */
+        r.raw[0] = 0xABCD0003u;   /* a word SRS does not believe is still shown as it came */
         j = cs_json(&r);
-        CHECK(j && !cs_from_json(j, &b) && b.raw[0] == 0xABCD0003u, "JSON: a raw word with its upper 16 bits set goes through unchanged");
+        CHECK(j && !cs_from_json(j, &b) && b.raw[0] == 0xABCD0003u, "JSON: a raw word that is not believed (0xABCD0003) is still carried for the details line");
         free(j);
         CHECK(cs_from_json("{\"state\":\"ok\",\"cores\":[{\"core\":0,\"co\":-77}]}", &b) && b.state == COS_FAILED, "JSON: an impossible value is refused");
         CHECK(cs_from_json("{\"state\":\"ok\",\"cores\":[]}", &b) && b.state == COS_FAILED, "JSON: ok without cores is refused");
@@ -269,6 +274,12 @@ static void t_faults(void)
           "every try refused with an echo by every core: failed, \"the SMU did not answer this read message (0xD5)\" (not \"another program is busy\")");
     cs_line(&r, line, sizeof line);
     CHECK(!strcmp(line, "CO: not read - the SMU did not answer this read message (0xD5)"), "  ... its line");
+    setenv("FAKE_SYSFS_FAULT", "smu-zero-extend", 1);   /* 0x0000FFE7: not sign-extended - treated like an echo */
+    CHECK(cs_smu_read(root, &r) && r.state == COS_FAILED && !strcmp(r.why, "the SMU did not answer this read message (0xD5)") && r.raw[1] == 0x0000FFE7u,
+          "every answer zero-extended (0x0000FFE7): not believed, like an echo from every core -> \"did not answer this read message\"");
+    setenv("FAKE_SYSFS_FAULT", "smu-echo-after-8", 1);   /* try 1: pass A answers, pass B is refused; tries 2, 3 refused */
+    CHECK(cs_smu_read(root, &r) && r.state == COS_UNRELIABLE && r.tries == 3,
+          "pass A fully answered, then every later command refused: could not be read reliably (a fully answered pass A clears \"all refused\")");
     setenv("FAKE_SYSFS_FAULT", "smu-out-of-range", 1);
     CHECK(cs_smu_read(root, &r) && r.state == COS_UNRELIABLE && strstr(r.why, "impossible value"), "an impossible value is caught");
     unsetenv("FAKE_SYSFS_FAULT");

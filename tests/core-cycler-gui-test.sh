@@ -160,6 +160,7 @@ has "$TMP/p4" "row 0: 0 | 0,2 | needs the ryzen_smu driver | Pass |" "the finish
 has "$TMP/p4" "status: Finished: 0 of 1 core failed." "the status: finished, 0 of 1 core failed"
 has "$TMP/p4" "Summary saved to" "  ... and where the summary was saved"
 has "$TMP/p4" "verdict: Verdict  every tested core passed at its present CO." "the verdict"
+has "$TMP/p4" "verdict-color: orange" "  ... orange, not green: the wait for late errors was cut short (owner, 3.1.99-2)"
 has "$TMP/p4" "The wait for late errors was cut short" "  ... says the wait for late errors was skipped"
 has "$TMP/p4" "buttons: start=1 stop=0 skip=0 copy=1" "after the run: Start again, Stop greyed"
 grep -qE "^others: [1-9][0-9]* start buttons, [1-9][0-9]* can be pressed" "$TMP/p4" && ok "after the run the other tabs' Start / Run work again ($(grep '^others:' "$TMP/p4"))" \
@@ -315,6 +316,7 @@ has "$TMP/o3" "banner: hidden" "  ... the banner is gone"
 has "$TMP/o3" "rows: 2" "  ... a new run over every core (the settings shown: Integer, every core)"
 has "$TMP/o3" "row 0: 0 | 0,2 | needs the ryzen_smu driver | Pass | - | 0 | - | -" "  ... row 0 Pass"
 has "$TMP/o3" "row 1: 1 | 1,3 | needs the ryzen_smu driver | Pass | - | 0 | - | -" "  ... row 1 Pass"
+has "$TMP/o3" "verdict-color: green" "  ... the full wait for late errors, nothing less certain: the verdict is green"
 [ "$(rec_state)" = done ] && ok "  ... the old record replaced: done" || bad "  ... the record: $(head -c 300 "$REC" 2>/dev/null)"
 
 echo "== an SRS Burner search running (its run lock held): Start says why and does not start"
@@ -402,6 +404,19 @@ if [ -x "$BD" ] && [ -f "$SHIM" ]; then
     has "$TMP/gui-na.log" "co-line: CO: not read on this CPU yet" "Granite Ridge (not verified): CO: not read on this CPU yet"
     echo 20 >|"$SMU/codename"
     mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >|"$R/proc/4242/cmdline"
+    rm -rf "$R/proc/4242"
+    if bd_start; then   # the tab read, then a writer starts: the next tab read is left out, and its tooltip shows nothing of the old one
+        printf '%s\n' "pause 1500" dump "pause 4000" co-reread "pause 1500" dump quit >|"$TMP/script-tip"
+        start tip SRS_BURNERD_SOCKET="$BSOCK"
+        mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >|"$R/proc/4242/cmdline"
+        finish tip
+        sect "$TMP/gui-tip.log" 1 >"$TMP/tp1"; sect "$TMP/gui-tip.log" 3 >"$TMP/tp3"
+        has "$TMP/tp1" "co-tip-last: Raw answers (each core's 32-bit word; 0xFFFFFFE7 = -25): core 0 0xFFFFFFE7, core 1 0xFFFFFFE7" \
+            "the tab read: the tooltip ends with the raw answer words (sign-extended)"
+        has "$TMP/tp3" "co-line: CO: not read automatically while ZenTune runs (it shares the SMU buffer) - read at Start" "  ... ZenTune starts, the next tab read is left out"
+        has "$TMP/tp3" "co-tip-last: Not read now: CO: not read automatically while ZenTune runs" "  ... and its tooltip shows nothing of the old reading (no raw words, no old why)"
+        bd_stop
+    fi
     if bd_start; then   # a known SMU writer runs: the tab does not read by itself (warn, don't refuse); Start does
         : >|"$TMP/bd/writes.log"
         gui na SRS_BURNERD_SOCKET="$BSOCK"

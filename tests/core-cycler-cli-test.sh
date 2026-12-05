@@ -42,6 +42,8 @@ echo "== passes"
 want 0 "Core 0" -- --cores 0 --loads int --skip-late-wait
 grep -q "Pass" <<<"$out" && ok "report says Pass" || bad "no Pass: $out"
 grep -q "Summary saved to" <<<"$out" && ok "summary path printed" || bad "no summary line"
+grep -q "Verdict  every tested core passed at its present CO. The wait for late errors was cut short: a core may still fail later." <<<"$out" \
+    && ok "--skip-late-wait: the pass says the wait was cut short (the window draws that verdict orange, not green)" || bad "the cut-short note: $out"
 [ "$(grep -c '^CO: needs the ryzen_smu driver$' <<<"$out")" = 2 ] && ok "the CO line before the run and in the report: CO: needs the ryzen_smu driver" || bad "no CO line: $out"
 [ ! -e "$SRS_TEST_BENCH_LOCK" ] && ok "no bench.lock left" || bad "bench.lock left"
 
@@ -175,7 +177,7 @@ if [ -x "$BD" ] && [ -f "$SHIM" ]; then
     grep -q "Verdict  core 0 failed at CO -25 under Integer (wrong result)" <<<"$out" && ok "  ... \"core 0 failed at CO -25 under Integer\"" || bad "  ... the verdict: $out"
     grep -q '"co":-25' "$XDG_STATE_HOME/srs/core-cycler-run.json" && ok "  ... the run record keeps the CO" || bad "  ... the record has no CO"
     out=$(SRS_BURNERD_SOCKET="$BSOCK" SRS_DEBUG_CO=1 run --cores 0 --loads int --skip-late-wait)
-    grep -q '^CO raw answers: core 0 0x0000FFE7, core 1 0x0000FFE7$' <<<"$out" && ok "SRS_DEBUG_CO=1: each core's raw answer word" || bad "SRS_DEBUG_CO=1: $out"
+    grep -q '^CO raw answers: core 0 0xFFFFFFE7, core 1 0xFFFFFFE7$' <<<"$out" && ok "SRS_DEBUG_CO=1: each core's raw answer word" || bad "SRS_DEBUG_CO=1: $out"
     mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >|"$R/proc/4242/cmdline"
     out=$(SRS_BURNERD_SOCKET="$BSOCK" run --cores 0 --loads int --skip-late-wait); rc=$?
     [ $rc = 0 ] && grep -q '^CO (read from the CPU): all-core -25 - read while ZenTune runs (it shares the SMU buffer; two passes agreed)$' <<<"$out" \

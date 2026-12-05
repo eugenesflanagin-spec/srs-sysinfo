@@ -358,7 +358,8 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     It also **reads each core's CO** from the CPU (read only; Zen 4 Raphael, through the ryzen_smu driver and SRS's
     GPU service; other families say "CO: not read on this CPU yet") and keeps it with the run ("core 2 failed at CO
     -25"). It changes no CPU setting (letting SRS find each core's best CO is planned for 3.3). Tested on made-up
-    cores and a made-up ryzen_smu driver only.
+    cores and a made-up ryzen_smu driver; the CO read was also checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD):
+    all 8 cores read -25, the BIOS's all-core -25.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for and, on a PC with an NVIDIA graphics card (without one
     it is not offered), asks once before the first CUDA run when its runtime compiler (NVRTC) is missing
     (Install / Not now / Don't ask again), and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or

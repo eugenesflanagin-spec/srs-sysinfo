@@ -83,12 +83,13 @@ error.
     SRS runs as root it reads directly. Test: tests/cpu_smu_unit.c, tests/burnerd-co-test.sh, tests/burnerd_unit.c.
   - **Only Zen 4 Raphael** (Ryzen 7000 desktop; Dragon Range reports as Raphael) is read: RSMU 0xD5, argument
     `(CCD << 28) | (core << 20)` with the core's position from its `core_id % 8` (an offline core does not shift the
-    others), the answer's low 16 bits as a signed number - from public sources; the first real-CPU check against a BIOS
-    value is pending. Zen 3 Vermeer (0x7C) and Cezanne (0xC3), Zen 4 Phoenix / Hawk Point (0xE1) and Zen 5 Granite
+    others), the answer a signed 16-bit number that the SMU sign-extends to 32 bits - checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) on 2026-12-05:
+    all 8 cores read -25, the BIOS's all-core -25, every answer word 0xFFFFFFE7. A word whose upper 16 bits are not the
+    sign extension of bit 15 (an echoed mask, 0x0000FFE7, another program's data) is not believed (like an echo). Zen 3 Vermeer (0x7C) and Cezanne (0xC3), Zen 4 Phoenix / Hawk Point (0xE1) and Zen 5 Granite
     Ridge (0xD5) are in the table from public sources too, but send nothing and show "CO: not read on this CPU yet" (as
     do CPUs with no known read). When every try is refused with an echo by every core, the line says "CO: not read -
     the SMU did not answer this read message (0xD5)" (not "another program is busy"). Each core's raw 32-bit answer
-    word is shown in the CO line's tooltip and with `SRS_DEBUG_CO=1` on the command line (for the first real check).
+    word is shown in the CO line's tooltip and with `SRS_DEBUG_CO=1` on the command line.
     Sources: ZenSMU (MIT) and ZenStates-Core (GPL-3.0); facts only, no code (CREDITS.md).
   - **The driver has one argument buffer for every program and no lock** (ZenTune's daemon, ZenSMU, ryzen_monitor ...
     can send commands at the same moment), and it answers "OK" for a command the SMU refused at once, with the request
@@ -108,6 +109,9 @@ error.
     service (Setup on the SRS Burner page)" - and nothing else changes. `sysreport-search cycle` prints the CO line
     before the run. Test: tests/cycler_unit.c, tests/core-cycler-gui-test.sh, tests/core-cycler-cli-test.sh (with
     srs-burnerd's test build and the made-up ryzen_smu driver of tests/fake_sysfs.c; never the real driver).
+- **Core Cycler: a pass whose wait for late errors was cut short is orange, not green** (owner's hands-on test of
+  3.1.99-2). The grey note ("The wait for late errors was cut short: a core may still fail later.") stays; the tab's
+  verdict line now takes the report's colour. Test: tests/cycler_unit.c, tests/core-cycler-gui-test.sh.
 - **Stress & Burnin: unchanged.** Its SHA-256 and Square root loads moved into the file the Core Cycler shares
   (`cpu_loads.c`), unchanged. Test: tests/cycler_unit.c.
 - **Paperwork:** User Guide 9.24, the section reference (Tools: Core Cycler), the CLI reference (`cycle`, and the

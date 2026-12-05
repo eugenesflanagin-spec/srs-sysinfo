@@ -95,9 +95,9 @@ jsok "$TMP/a.json" 'd["ok"] is True and d["result"]["state"] == "ok" and d["resu
     "cpu_co_read: ok, Raphael, layout verified, first try"
 jsok "$TMP/a.json" '[(c["core"], c["co"]) for c in d["result"]["cores"]] == [(0,-25),(1,-25),(2,-20),(3,-25),(4,-25),(5,-25),(6,-25),(7,-25)]' \
     "every core's CO: -25, core 2 at -20"
-jsok "$TMP/a.json" '[(r["core"], r["word"]) for r in d["result"]["raw"]][:3] == [(0,"0x0000FFE7"),(1,"0x0000FFE7"),(2,"0x0000FFEC")] and len(d["result"]["raw"]) == 8' \
-    "the raw answer words of the last pass (0x0000FFE7 = -25, 0x0000FFEC = -20)"
-[ "$(ncmd)" = 16 ] && grep -q '0xD5 arg 0x00700000	status 0x01 result 0x0000FFE7' "$LOG" && ! grep -q 'mp1_smu_cmd' "$LOG" \
+jsok "$TMP/a.json" '[(r["core"], r["word"]) for r in d["result"]["raw"]][:3] == [(0,"0xFFFFFFE7"),(1,"0xFFFFFFE7"),(2,"0xFFFFFFEC")] and len(d["result"]["raw"]) == 8' \
+    "the raw answer words of the last pass, sign-extended as the real SMU answers (0xFFFFFFE7 = -25, 0xFFFFFFEC = -20)"
+[ "$(ncmd)" = 16 ] && grep -q '0xD5 arg 0x00700000	status 0x01 result 0xFFFFFFE7' "$LOG" && ! grep -q 'mp1_smu_cmd' "$LOG" \
     && ok "16 RSMU commands (message 0xD5, each core's mask, two passes); no MP1 command" || { bad "the commands"; cat "$LOG"; }
 grep -v -e 'rsmu_cmd	0xD5 arg' -e 'smu_args	arg0' "$LOG" | grep -q . && { bad "something else was written"; cat "$LOG"; } || ok "nothing else written (only smu_args and rsmu_cmd)"
 for q in '{"method":"cpu_co_read","msg":213}' '{"method":"cpu_co_read","core":2,"co":-30}' '{"method":"cpu_co_read","message_id":"0xD5"}'; do

@@ -1965,7 +1965,7 @@ says how to resume it.
 |---|---|
 | Core | The core's number: the physical cores counted from 0 in package, die and core order. On a CPU with two CCDs or with disabled cores, compare the numbering with your BIOS's per-core list before you change a value (SRS was tested on made-up cores only). |
 | CPUs | The Linux CPU numbers of that core's threads (for example `3,11` on an 8-core CPU with SMT). |
-| CO | The core's Curve Optimizer value when the run started, read from the CPU (for example `-25`), or why not: `needs the ryzen_smu driver`, `needs the SRS GPU service`, `not read on this CPU yet` (SRS reads it only on Zen 4 Raphael: from public sources, the first real-CPU check is pending), `could not be read reliably` (another SMU program, such as ZenTune, was busy: two passes did not agree in 3 tries), `not read` (anything else - for example `the SMU did not answer this read message (0xD5)`; a run recorded before 3.2's CO read). After Resume a core still to run shows the CO read at Resume, a finished core the one it ran at. |
+| CO | The core's Curve Optimizer value its result was tested at (the run's start, or the reading at Resume for a turn after it), read from the CPU (for example `-25`), or why not: `needs the ryzen_smu driver`, `needs the SRS GPU service`, `not read on this CPU yet` (SRS reads it only on Zen 4 Raphael, checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD)), `could not be read reliably` (another SMU program, such as ZenTune, was busy: two passes did not agree in 3 tries), `not read` (anything else - for example `the SMU did not answer this read message (0xD5)`; a run recorded before 3.2's CO read). After Resume a core still to run shows the CO read at Resume, a finished core the one it ran at. |
 | Result | `Pass` (green), `FAIL` (red), `testing...`, `waiting`, `not tested` (also the core being tested when Stop was pressed during its first pass; in a later Overnight round it keeps its Pass), `Skipped`, `interrupted` for the core a cut-short run was on (a crash, or SRS stopped without Stop), or `testing (another SRS window)` while the run is going there. |
 | Failed load / after | The load and the time into it when the core failed, and why: `wrong result`, `load stopped responding`, `machine-check error`, `machine-check error before its turn`, `error reported after its turn`, `crash` or `SRS itself stopped twice while this core was tested`. While a core runs: the load and the seconds left. |
 | Errors (MCE) | Machine-check errors the kernel logged for that core's CPUs during the run; `(late)` when one came after its turn; `not checked` when the kernel log could not be read (never 0 then). |
@@ -1979,7 +1979,8 @@ Under the table: `Errors not tied to a core (shared parts such as the L3 cache o
 CO.`, or `core 2 failed at CO -25 under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and test
 again.` (the CO it had when the run started; `cores 2, 5 failed at CO -25` for several), with
 a note when the errors were not checked, kernel log lines were lost, machine-check errors could not be tied to a core
-(or came from cores not in this run), or the wait for late errors was cut short. A run that is not over never shows
+(or came from cores not in this run), or the wait for late errors was cut short - such a pass is orange in the tab, green
+only without any of these. A run that is not over never shows
 a pass: `not yet - the run is still going.` (or `... going in another SRS window.`), and for a cut-short run what
 Resume does next: `core 2: the PC went down during its turn - probably not stable; Resume marks it failed.` or `core
 2 was not finished; Resume tests it again.`.

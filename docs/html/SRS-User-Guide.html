@@ -3922,9 +3922,11 @@ x 2 threads) with made-up kernel logs and 1 second per load; no full
 Quick, Standard or Overnight run on a real PC was part of the tests, and
 it has not yet seen a real machine-check error. The core numbering
 against the BIOS's list on CPUs with two CCDs or disabled cores, and
-Intel CPUs, are untested. Its CO read (3.2) was tested against a made-up
-ryzen_smu driver; it is read only on Zen 4 Raphael, and every other
-family shows "CO: not read on this CPU yet".</li>
+Intel CPUs, are untested. Its CO read (3.2): the automated tests run
+against a made-up ryzen_smu driver; on real hardware it was checked on a
+Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) on 2026-12-05 - all 8 cores
+read -25, the BIOS's all-core -25. It is read only on Zen 4 Raphael;
+every other family shows "CO: not read on this CPU yet".</li>
 <li><strong>Installing and removing the packages</strong> (3.0): the
 removal steps that switch SRS's GPU service off and delete its list of
 allowed users were tried with copies of the hooks on made-up folders,
@@ -10743,8 +10745,11 @@ went down during its turn - probably not stable; Resume marks it
 failed." or "core 2 was not finished; Resume tests it again.". When
 every core passed but something makes that less certain, the verdict
 says so on the same line: the machine-check errors were not checked,
-some kernel log lines were lost, or machine-check errors came in that
-could not be tied to a core (or came from cores not in this run).</p>
+some kernel log lines were lost, machine-check errors came in that could
+not be tied to a core (or came from cores not in this run), or the wait
+for late errors was cut short (Skip the wait,
+<code>--skip-late-wait</code>). Such a pass is shown
+<strong>orange</strong>; green only for a pass with none of these.</p>
 <h4 id="user-guide--the-co-read-from-the-cpu">The CO read from the CPU</h4>
 <p><strong>In plain words:</strong> SRS asks the CPU itself which Curve
 Optimizer value each core has - the value your BIOS set - so the table
@@ -10795,10 +10800,13 @@ report then add "- read while ZenTune runs (it shares the SMU buffer;
 two passes agreed)". To be safe, stop that program before you start (for
 ZenTune's daemon: <code>sudo systemctl stop zentune.service</code>).</p>
 <p><strong>For the first real check.</strong> The tooltip of the CO line
-ends with the raw answers, one 32-bit word per core ("core 0 0x0000FFE7,
-..."; the CO is the lower 16 bits as a signed number, -25 here);
-<code>SRS_DEBUG_CO=1 sysreport-search cycle ...</code> prints the same
-line. The upper 16 bits are shown, not judged yet.</p>
+ends with the raw answers, one 32-bit word per core ("core 0 0xFFFFFFE7,
+..."; the SMU answers the CO as a signed number sign-extended to 32
+bits, -25 here); <code>SRS_DEBUG_CO=1 sysreport-search cycle ...</code>
+prints the same line. A word whose upper 16 bits are not the sign
+extension of its bit 15 (an echoed request, 0x0000FFE7, another
+program's data) is not believed: it counts like an echo, and the pass is
+tried again.</p>
 <p><strong>What the CO line can say:</strong></p>
 <table>
 <thead>
@@ -10821,10 +10829,10 @@ core's.</td>
 <td>... <strong>- core numbering not verified on this CPU's
 layout</strong></td>
 <td>Read, but the CPU has two CCDs, disabled cores or a core switched
-off in Linux: compare the cores with your BIOS's list (SRS was made for
-one CCD with every core enabled). Each core is read at its own position
-in its CCD (its <code>core_id</code>), so an offline core does not shift
-the others.</td>
+off in Linux: compare the cores with your BIOS's list (SRS was checked
+on a Ryzen 7 7800X3D: one CCD, every core enabled). Each core is read at
+its own position in its CCD (its <code>core_id</code>), so an offline
+core does not shift the others.</td>
 </tr>
 <tr>
 <td><strong>CO: needs the ryzen_smu driver</strong></td>
@@ -10840,11 +10848,12 @@ SRS (it is replaced at its next start).</td>
 <tr>
 <td><strong>CO: not read on this CPU yet</strong></td>
 <td>SRS reads the CO only on <strong>Zen 4 Raphael</strong> (Ryzen 7000
-desktop; Dragon Range laptops report as Raphael) - from public sources;
-the first real-CPU check against a BIOS value is pending. On Zen 3
-Vermeer and Cezanne, Zen 4 Phoenix / Hawk Point and Zen 5 Granite Ridge
-the message is known from public sources too, but SRS does not send it
-yet; other CPUs have no known read.</td>
+desktop; Dragon Range laptops report as Raphael) - checked on a Ryzen 7
+7800X3D (Zen 4 Raphael, one CCD) against its BIOS value (all 8 cores
+read -25, the BIOS's all-core -25). On Zen 3 Vermeer and Cezanne, Zen 4
+Phoenix / Hawk Point and Zen 5 Granite Ridge the message is known from
+public sources too, but SRS does not send it yet; other CPUs have no
+known read.</td>
 </tr>
 <tr>
 <td><strong>CO: could not be read reliably (another SMU program is busy:
@@ -12556,8 +12565,9 @@ from SIV on Windows for the same PC.</li>
 <code>~/.cache/srs/root</code> show what was true when
 <code>srs-root</code> last ran.</li>
 <li><strong>No direct hardware access by default.</strong> SRS never
-touches monitor DDC, raw HID, or the CPU's management firmware (SMU
-commands), and by default no SMBus / I2C. Some SIV readings that need
+touches monitor DDC or raw HID, its pages send no SMU commands to the
+CPU's management firmware (the one exception, the Core Cycler's CO read,
+is below), and by default no SMBus / I2C. Some SIV readings that need
 that are not available. Since 2.4 the exceptions are your choice: the
 PMIC opt-in reads the memory modules' power chips over SMBus, the
 embedded controller opt-in loads <code>ec_sys</code> read-only (<a
@@ -41306,12 +41316,13 @@ the numbering with your BIOS's per-core list before you change a value
 </tr>
 <tr>
 <td>CO</td>
-<td>The core's Curve Optimizer value when the run started, read from the
-CPU (for example <code>-25</code>), or why not:
+<td>The core's Curve Optimizer value its result was tested at (the run's
+start, or the reading at Resume for a turn after it), read from the CPU
+(for example <code>-25</code>), or why not:
 <code>needs the ryzen_smu driver</code>,
 <code>needs the SRS GPU service</code>,
 <code>not read on this CPU yet</code> (SRS reads it only on Zen 4
-Raphael: from public sources, the first real-CPU check is pending),
+Raphael, checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD)),
 <code>could not be read reliably</code> (another SMU program, such as
 ZenTune, was busy: two passes did not agree in 3 tries),
 <code>not read</code> (anything else - for example
@@ -41373,8 +41384,9 @@ overran while SRS read it. Then the <strong>Verdict</strong>:
 <code>cores 2, 5 failed at CO -25</code> for several), with a note when
 the errors were not checked, kernel log lines were lost, machine-check
 errors could not be tied to a core (or came from cores not in this run),
-or the wait for late errors was cut short. A run that is not over never
-shows a pass: <code>not yet - the run is still going.</code> (or
+or the wait for late errors was cut short - such a pass is orange in the
+tab, green only without any of these. A run that is not over never shows
+a pass: <code>not yet - the run is still going.</code> (or
 <code>... going in another SRS window.</code>), and for a cut-short run
 what Resume does next:
 <code>core 2: the PC went down during its turn - probably not stable; Resume marks it failed.</code>
@@ -47647,18 +47659,18 @@ run take the new one
 (<code>At Resume: CO (read from the CPU): ...</code>), and it prints
 <code>CO changed since the run began: core 2 -25 -&gt; -22.</code> when
 a recorded value changed. <code>SRS_DEBUG_CO=1</code> also prints
-<code>CO raw answers: core 0 0x0000FFE7, ...</code> - each core's 32-bit
-answer word (the CO is its lower 16 bits as a signed number; the upper
-16 bits are shown, not judged), for the first real-CPU check.
-<strong>Core</strong> and <strong>CPUs</strong> are different numbers:
-the core's number (the physical cores counted from 0 in package, die and
-core order) and the Linux CPU numbers of its threads - on an 8-core CPU
-with SMT, core 3 is usually CPUs 3 and 11. When the kernel log cannot be
-read (for example <code>kernel.dmesg_restrict = 1</code>), the Errors
-column says <code>not checked</code>, never 0, and the line under the
-table says why. When the kernel log overran while SRS read it (lines
-lost before SRS saw them), a line says "Some kernel log lines were lost
-- machine-check errors may have been missed" at once and the report says
+<code>CO raw answers: core 0 0xFFFFFFE7, ...</code> - each core's 32-bit
+answer word (the SMU sign-extends the CO: 0xFFFFFFE7 = -25; a word that
+is not sign-extended is not believed). <strong>Core</strong> and
+<strong>CPUs</strong> are different numbers: the core's number (the
+physical cores counted from 0 in package, die and core order) and the
+Linux CPU numbers of its threads - on an 8-core CPU with SMT, core 3 is
+usually CPUs 3 and 11. When the kernel log cannot be read (for example
+<code>kernel.dmesg_restrict = 1</code>), the Errors column says
+<code>not checked</code>, never 0, and the line under the table says
+why. When the kernel log overran while SRS read it (lines lost before
+SRS saw them), a line says "Some kernel log lines were lost -
+machine-check errors may have been missed" at once and the report says
 so too. The verdict never claims a pass for a run that is not over (a
 cut-short run's report says what <code>--resume</code> does next), and
 it adds a "less certain" note when the errors were not checked, log
@@ -49702,12 +49714,14 @@ cores), <code>tries</code>, <code>busy</code>, <code>why</code>,
 <code>word</code>: each core's answer word of the last pass in hex, for
 the first real-CPU check; <code>failed</code> with <code>why</code> "the
 SMU did not answer this read message (0xD5)" when every try was refused
-with an echo by every core). Only Raphael is read: from public sources,
-the first real-CPU check is pending. The service picks the SMU message
-from its own table (RSMU 0xD5 on Raphael, one core's mask at a time,
-through the ryzen_smu driver's <code>smu_args</code> and
-<code>rsmu_cmd</code>); a message ID, a core or a value in the request
-is refused as an unknown field, and there is no CO write</td>
+with an echo by every core). Only Raphael is read: checked on a Ryzen 7
+7800X3D (Zen 4 Raphael, one CCD) (all 8 cores -25, the BIOS's all-core
+-25; raw word 0xFFFFFFE7, the CO sign-extended; a word that is not
+sign-extended is not believed). The service picks the SMU message from
+its own table (RSMU 0xD5 on Raphael, one core's mask at a time, through
+the ryzen_smu driver's <code>smu_args</code> and <code>rsmu_cmd</code>);
+a message ID, a core or a value in the request is refused as an unknown
+field, and there is no CO write</td>
 </tr>
 <tr>
 <td><code>{"method":"gpu_vf_snapshot","pci":"..."}</code></td>

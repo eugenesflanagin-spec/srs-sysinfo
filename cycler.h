@@ -47,7 +47,10 @@ typedef struct {
     int max_temp_c;             /* highest k10temp Tctl / Tccd during its turns, -1 = not readable */
     int late;                   /* 1 = failed by an error reported after its turn */
     int aborts;                 /* times SRS itself went down (same boot) while this core ran; the 2nd = FAIL */
-    int co;                     /* 3.2 (design 13): its Curve Optimizer value when the run started, CS_CO_NONE = not read */
+    int co;                     /* 3.2 (design 13): the Curve Optimizer value its recorded result was tested at (the run's
+                                   start, or the reading at Resume for a turn after it), CS_CO_NONE = not read */
+    int co_next;                /* Overnight + Resume: the CO read at Resume, taken as co when its next turn begins (a later
+                                   round); CS_CO_NONE = none waiting */
 } cc_row;
 
 typedef struct {
@@ -126,6 +129,10 @@ void cc_record_clear(void);
 
 struct srs_out;
 void cc_render(struct srs_out *o, const cc_status *st, const cc_cfg *c);
+/* the colour (C_GREEN, C_ORANGE, C_RED, C_BLACK ...) of the verdict's sentence as cc_render draws it: green only for a pass
+   nothing makes less certain (not for unchecked errors, lost log lines, errors not tied to a core, or a cut-short wait for
+   late errors) */
+int cc_verdict_color(const cc_status *st, const cc_cfg *c);
 /* -> ~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt; 0 ok */
 int cc_save_summary(const cc_status *st, const cc_cfg *c, char *path, size_t n);
 

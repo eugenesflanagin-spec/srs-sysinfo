@@ -319,8 +319,9 @@ static char *record_body(const cc_status *st, const cc_cfg *c, const char *state
     for (i = 0; i < st->nrows; i++) {
         const cc_row *r = &st->row[i];
         fprintf(f, "%s\n{\"core\":%d,\"state\":%d,\"failed_load\":%d,\"failed_after_ms\":%d,\"mce\":%d,\"top_mhz\":%d,\"max_temp_c\":%d,"
-                   "\"late\":%d,\"aborts\":%d,\"co\":%d,\"why\":", i ? "," : "", r->core, r->state, r->failed_load,
-                r->failed_after_s < 0 ? -1 : (int)(r->failed_after_s * 1000 + 0.5), r->mce, r->top_mhz, r->max_temp_c, r->late, r->aborts, r->co);
+                   "\"late\":%d,\"aborts\":%d,\"co\":%d,\"co_next\":%d,\"why\":", i ? "," : "", r->core, r->state, r->failed_load,
+                r->failed_after_s < 0 ? -1 : (int)(r->failed_after_s * 1000 + 0.5), r->mce, r->top_mhz, r->max_temp_c, r->late, r->aborts, r->co,
+                r->co_next);
         j_str(f, r->why);
         fputc('}', f);
     }
@@ -528,6 +529,8 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
             w->aborts = jnum(r, "aborts", 0);
             w->co = jnum(r, "co", CS_CO_NONE);
             if (w->co < CS_CO_MIN || w->co > CS_CO_MAX) w->co = CS_CO_NONE;
+            w->co_next = jnum(r, "co_next", CS_CO_NONE);
+            if (w->co_next < CS_CO_MIN || w->co_next > CS_CO_MAX) w->co_next = CS_CO_NONE;
             tj_text(tj_key(r, "why"), w->why, sizeof w->why);
         }
         st->nrows = i;
@@ -913,6 +916,10 @@ static int run_core(int ri)
     c = &g.all[g.order[ri]];
     prev = g.st.row[ri].state;   /* Overnight: PASS from an earlier round */
     g.st.row[ri].state = CC_RUN;
+    if (g.st.row[ri].co_next != CS_CO_NONE) {   /* its first turn after a Resume: it runs at the CO read then */
+        g.st.row[ri].co = g.st.row[ri].co_next;
+        g.st.row[ri].co_next = CS_CO_NONE;
+    }
     g.st.row[ri].why[0] = 0;
     g.st.cur_core = c->index;
     pthread_mutex_unlock(&g_mu);
@@ -1223,6 +1230,10 @@ static void co_apply(int resumed)
         cc_row *r = &g.st.row[i];
         int to_run = r->state == CC_WAIT || r->state == CC_RUN;
         have = cs_co_of(&g.co, r->core, &co);
+        r->co_next = CS_CO_NONE;
+        /* Overnight: a Pass from an earlier round runs again in a later round - at the CO read now. Its recorded Pass keeps
+           the CO it was tested at until that turn begins (run_core) */
+        if (r->state == CC_PASS && g.cfg.preset == CC_OVERNIGHT && have) r->co_next = co;
         if (r->co != CS_CO_NONE && have && r->co != co && strlen(ch) + 40 < sizeof ch) {
             char a[16], b[16];
             co_text(r->co, a, sizeof a);
@@ -1255,7 +1266,7 @@ static int start_run(const cc_cfg *c, char *why, size_t n)
         r->failed_load = -1;
         r->failed_after_s = -1;
         r->max_temp_c = -1;
-        r->co = CS_CO_NONE;
+        r->co = r->co_next = CS_CO_NONE;
     }
     co_apply(0);
     g.st.round = 1;
@@ -1558,7 +1569,8 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
     else if (!npass) so_t(o, C_BLACK, "no core was tested to the end.");
     else if (nwait) so_t(o, C_ORANGE, "the cores marked Pass passed; the run ended before the others were tested.");
     else {   /* every core passed: green only when nothing makes that pass less certain */
-        ncav = !st->errors_checked || st->log_lost || st->shared_mce || st->other_mce;
+        /* (owner, 3.1.99-2 hands-on) a cut-short wait for late errors makes the pass less certain too: orange, not green */
+        ncav = !st->errors_checked || st->log_lost || st->shared_mce || st->other_mce || st->late_skipped;
         so_t(o, ncav ? C_ORANGE : C_GREEN, "every tested core passed at its present CO.");
     }
     if (!going && !live) {   /* the caveats, on the verdict's own line (the tab shows that line) */
@@ -1575,6 +1587,31 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         if (st->late_skipped && npass) so_t(o, C_GRAY, " The wait for late errors was cut short: a core may still fail later.");
     }
     so_par(o);
+}
+
+/* the colour of the verdict's sentence: cc_render into a sink that keeps the colour of the first piece after "Verdict  " */
+typedef struct { int seen, color; } vc_ctx;
+static void vc_text(srs_out *o, int color, int bold, int mono, const char *s)
+{
+    vc_ctx *v = o->ctx;
+    (void)bold; (void)mono;
+    if (v->seen == 1 && s && *s) { v->color = color; v->seen = 2; }
+    if (!v->seen && s && !strcmp(s, "Verdict  ")) v->seen = 1;
+}
+static void vc_none(srs_out *o) { (void)o; }
+static void vc_tabs(srs_out *o, const int *px, int n) { (void)o; (void)px; (void)n; }
+int cc_verdict_color(const cc_status *st, const cc_cfg *c)
+{
+    vc_ctx v = { 0, C_BLACK };
+    srs_out o;
+    memset(&o, 0, sizeof o);
+    o.text = vc_text;
+    o.tab = vc_none;
+    o.par = vc_none;
+    o.tabs = vc_tabs;
+    o.ctx = &v;
+    cc_render(&o, st, c);
+    return v.color;
 }
 
 int cc_save_summary(const cc_status *st, const cc_cfg *c, char *path, size_t n)

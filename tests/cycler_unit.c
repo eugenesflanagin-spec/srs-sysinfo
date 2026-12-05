@@ -710,6 +710,7 @@ static const char *verdict_of(const char *rep)
 }
 
 static int crash_child(const cc_cfg *c);
+static int crash_child_at(const cc_cfg *c, int core, int round);
 static void other_boot(void);
 /* the report's row of core N (its line starts "N " followed by its CPUs) has these cells, in this order */
 static int row_has(const char *rep, const char *row_start, const char *a, const char *b)
@@ -1002,6 +1003,26 @@ static void t_cc_co(void)
     CHECK(st.row[0].state == CC_PASS && st.row[0].co == -22 && st.row[1].co == -22, "core 0, tested again, ran at -22 (its row says so)");
     CHECK(strstr(st.co_changed, "core 0 -25 -> -22") != NULL, "  ... and the change is noted");
 
+    /* Overnight (re-review b): a Pass from before Resume runs its later rounds at the CO read at Resume; a FAIL then names it */
+    puts("  -- Overnight: a later round after Resume runs at the CO read at Resume");
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    c.preset = CC_OVERNIGHT;
+    r = co_of(COS_OK, -25, -25);
+    cc_co_reading(&r);
+    CHECK(crash_child_at(&c, 1, 1), "the child (Overnight, all-core -25) passed core 0, then went down on core 1 in round 1");
+    other_boot();
+    CHECK(cc_record_get(&rs, NULL, &crashed) == 1 && rs.row[0].state == CC_PASS && rs.row[0].co == -25, "the record: core 0 Pass at -25");
+    r = co_of(COS_OK, -22, -22);
+    cc_co_reading(&r);
+    setenv("SRS_TEST_CYCLER_FAULT", "int", 1);
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 20), "resume (BIOS now -22); core 0 fails in round 2, the run ends by itself");
+    unsetenv("SRS_TEST_CYCLER_FAULT");
+    CHECK(st.row[1].state == CC_FAIL && st.row[1].co == -25, "core 1 (crashed in round 1) keeps -25, the CO it crashed at");
+    CHECK(st.row[0].state == CC_FAIL && st.row[0].co == -22 && st.row[0].co_next == CS_CO_NONE, "core 0's round-2 FAIL names -22, the CO read at Resume");
+    rep = render(&st, &c);
+    CHECK(strstr(verdict_of(rep), "cores 0 (at CO -22), 1 (at CO -25) failed"), "verdict: each core at the CO its result was tested at");
+    free(rep);
+
     /* review 6: a reading handed over for a start that did not happen is not kept for a later one */
     r = co_of(COS_OK, -30, -30);
     cc_co_reading(&r);
@@ -1015,6 +1036,40 @@ static void t_cc_co(void)
     cc_co_reading(NULL);
     cc_record_clear();
     CHECK(cc_record_get(&rs, NULL, &crashed) == 0, "record cleared");
+    cc_untree();
+}
+
+/* owner (3.1.99-2): a cut-short wait for late errors makes the all-pass verdict orange, not green; the grey note stays */
+static void t_cc_verdict_color(void)
+{
+    static cc_status st;
+    cc_cfg c;
+    char *rep;
+    puts("== t_cc_verdict_color");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+    memset(&st, 0, sizeof st);
+    st.phase = 2;
+    st.nrows = 1;
+    st.row[0].core = 0;
+    st.row[0].state = CC_PASS;
+    st.row[0].failed_load = -1;
+    st.row[0].co = st.row[0].co_next = CS_CO_NONE;
+    st.errors_checked = 1;
+    CHECK(cc_verdict_color(&st, &c) == C_GREEN, "every core passed, the full wait, errors checked: green");
+    st.late_skipped = 1;
+    rep = render(&st, &c);
+    CHECK(cc_verdict_color(&st, &c) == C_ORANGE && strstr(verdict_of(rep), "every tested core passed at its present CO.") &&
+          strstr(verdict_of(rep), "The wait for late errors was cut short"), "the wait for late errors cut short: orange, with the grey note");
+    free(rep);
+    st.late_skipped = 0;
+    st.errors_checked = 0;
+    CHECK(cc_verdict_color(&st, &c) == C_ORANGE, "errors not checked: orange (as before)");
+    st.errors_checked = 1;
+    st.row[0].state = CC_FAIL;
+    st.row[0].why[0] = 0;
+    snprintf(st.row[0].why, sizeof st.row[0].why, "wrong result");
+    CHECK(cc_verdict_color(&st, &c) == C_RED, "a failed core: red");
     cc_untree();
 }
 
@@ -1783,6 +1838,7 @@ int main(void)
     t_cc_abort_twice();
     t_cc_fault_at_stop();
     t_cc_co();
+    t_cc_verdict_color();
     t_cc_resume_unchecked();
     t_cc_stop_not_crash();
     t_cc_cut_verdict();

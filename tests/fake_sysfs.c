@@ -67,11 +67,14 @@
  * and keeps nothing - write() returns 0), a write of exactly 1 or 4 bytes to rsmu_cmd (or mp1_smu_cmd) runs the command:
  * its status (4 bytes, 1 = OK) is then what rsmu_cmd reads and the answer what smu_args reads. The made-up SMU knows
  * RSMU 0xD5 (read one core's CO; the argument is the core's mask) from the plain file fake_co next to them, one line per
- * core "MASK CO" (0x00100000 -25), and 0x01 (test message: argument + 1); for any other message, or a mask fake_co does not
+ * core "MASK CO" (0x00100000 -25; answered sign-extended, 0xFFFFFFE7, as the real SMU does), and 0x01 (test message:
+ * argument + 1); for any other message, or a mask fake_co does not
  * list, it does what the real driver does when the SMU refuses at once: status OK and the arguments unchanged (the "false
  * OK" of smu.c step 6). Every command is logged: "sys/kernel/ryzen_smu_drv/rsmu_cmd<TAB>0xD5 arg 0x00100000<TAB>status 0x01
- * result 0x0000FFE7". Faults (FAKE_SYSFS_FAULT): smu-busy (every command: status 0xFC, arguments unchanged), smu-busy-once
- * (only the first command), smu-echo (every command: the false OK), smu-unstable (the core with mask 0x00100000 answers
+ * result 0xFFFFFFE7". Faults (FAKE_SYSFS_FAULT): smu-busy (every command: status 0xFC, arguments unchanged), smu-busy-once
+ * (only the first command), smu-echo (every command: the false OK), smu-echo-after-N (the first N commands answer, every
+ * later one is the false OK), smu-zero-extend (the CO answered as 0x0000FFE7, not sign-extended as the real SMU does:
+ * 0xFFFFFFE7 = -25), smu-unstable (the core with mask 0x00100000 answers
  * 5 more every other time: two passes never agree), smu-unstable-once (only its first answer is 5 more), smu-out-of-range
  * (every answer 0x00001234). A changed FAKE_SYSFS_FAULT starts the counts again (the unit test changes it between cases).
  * Any open of the REAL /sys/kernel/ryzen_smu_drv (also for reading) is refused and logged as BLOCKED, and so is a write-open
@@ -656,7 +659,13 @@ static void smu_exec(const char *dir, const char *cmdpath, unsigned op, int rsmu
             if (arg0 == 0x00100000u && fault("smu-unstable") && (smu_unstable_reads++ % 2)) co += 5;
             else if (arg0 == 0x00100000u && fault("smu-unstable-once") && !smu_unstable_reads++) co += 5;
             memset(a, 0, sizeof a);
-            put32(a, (unsigned)(unsigned short)(short)co);
+            /* the real SMU answers the CO sign-extended to 32 bits (0xFFFFFFE7 = -25: a Ryzen 7 7800X3D, 2026-12-05);
+               smu-zero-extend answers 0x0000FFE7 instead (not believed by SRS) */
+            put32(a, fault("smu-zero-extend") ? (unsigned)(unsigned short)(short)co : (unsigned)(int)co);
+            {   /* smu-echo-after-N: the first N commands (since the faults were set) answer, every later one is refused */
+                const char *f = getenv("FAKE_SYSFS_FAULT"), *at = f ? strstr(f, "smu-echo-after-") : NULL;
+                if (at && smu_cmds > atoi(at + 15)) put32(a, arg0);
+            }
         }   /* else: a core the SMU does not have - the false OK, arguments unchanged */
     }       /* any other message: the false OK too */
     put32(st, status);

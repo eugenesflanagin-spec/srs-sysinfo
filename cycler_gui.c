@@ -14,8 +14,8 @@
  * Tests (SRS_TESTING=1 only): SRS_TEST_CYCLER_AUTOSTART=1 starts a run once the tab is built (core 0, the Integer load;
  * only with SRS_TEST_CYCLER_SECS and a made-up SRS_TEST_SYSFS_ROOT, so it can never start a real Quick run);
  * SRS_TEST_CYCLER_SCRIPT=FILE + SRS_TEST_CYCLER_LOG=FILE drive the tab and write what it shows (commands: dump, press
- * NAME, force-start, wait-running S, wait-idle S, wait-result ROW TEXT S, pause MS, gpu-gate, menu-copy, close-tab, close-window,
- * quit); SRS_TEST_CONFIRM_ANSWER=yes|no answers the question before Start / Resume (said on standard error).
+ * NAME, force-start, wait-running S, wait-idle S, wait-result ROW TEXT S, pause MS, gpu-gate, menu-copy, co-reread (3.2: the tab's own
+ * CO read again, as when it is shown after a minute), close-tab, close-window, quit); SRS_TEST_CONFIRM_ANSWER=yes|no answers the question before Start / Resume (said on standard error).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
@@ -66,6 +66,8 @@ static struct {
     int co_busy;                  /* a CO reading is under way (1 the tab's, 2 Start / Resume wait for it) */
     char co_note[220];            /* the line instead of co_now's when the tab's own read was skipped ("" = none) */
     gint64 co_last;               /* when the tab last read it by itself (monotonic, us; 0 = never): at most once a minute */
+    int verdict_color;            /* C_* of the verdict line shown (tests read it) */
+    int co_tip_raw;               /* the CO line's tooltip shows raw answer words (tests read it) */
 } G;
 static cycler_hooks H;
 
@@ -257,6 +259,20 @@ static void table_fill(void)
     gtk_label_set_text(GTK_LABEL(G.verdict), v ? v : "");
     gtk_widget_set_visible(G.verdict, v != NULL);
     g_free(rep);
+    {   /* its colour as the report draws it (green only for a pass nothing makes less certain) */
+        int vc = cc_verdict_color(&G.st, &G.cfg);
+        const char *hex = vc == C_GREEN ? col_pass : vc == C_RED ? col_fail : vc == C_ORANGE ? col_run : NULL;
+        PangoAttrList *a = pango_attr_list_new();
+        pango_attr_list_insert(a, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
+        if (hex) {
+            GdkRGBA rgba;
+            if (gdk_rgba_parse(&rgba, hex))
+                pango_attr_list_insert(a, pango_attr_foreground_new((guint16)(rgba.red * 65535), (guint16)(rgba.green * 65535), (guint16)(rgba.blue * 65535)));
+        }
+        gtk_label_set_attributes(GTK_LABEL(G.verdict), a);
+        pango_attr_list_unref(a);
+        G.verdict_color = vc;
+    }
 }
 
 static void status_update(void)
@@ -414,21 +430,29 @@ static int confirm(const cc_cfg *c, int resume)
 typedef struct { cs_read r; GtkWidget *page; int go; cc_cfg cfg; char writer[64]; } co_job;   /* go: 0 = the tab, 1 = Start, 2 = Resume */
 static void co_show(void)
 {
+    static const char *const base = "Curve Optimizer (CO): the BIOS setting that moves each core's voltage curve (PBO). SRS reads it "
+        "from the CPU's SMU through the ryzen_smu driver and SRS's GPU service, read only - it never changes it. Read when the tab is "
+        "shown (at most once a minute, not while a Core Cycler run is going, and not while another SMU program runs), at Start and "
+        "at Resume.";
     char t[300], tip[1600], raw[1100];
     if (!G.co) return;
-    if (G.co_note[0]) snprintf(t, sizeof t, "%s", G.co_note);
-    else cs_line(&G.co_now, t, sizeof t);
+    if (G.co_note[0]) {   /* the tab's read was left out: say why, and nothing of an older reading (re-review e) */
+        gtk_label_set_text(GTK_LABEL(G.co), G.co_note);
+        snprintf(tip, sizeof tip, "%s\nNot read now: %s", base, G.co_note);
+        gtk_widget_set_tooltip_text(G.co, tip);
+        G.co_tip_raw = 0;
+        return;
+    }
+    cs_line(&G.co_now, t, sizeof t);
     gtk_label_set_text(GTK_LABEL(G.co), t);
     cs_raw_text(&G.co_now, raw, sizeof raw);
-    snprintf(tip, sizeof tip, "Curve Optimizer (CO): the BIOS setting that moves each core's voltage curve (PBO). SRS reads it from the "
-             "CPU's SMU through the ryzen_smu driver and SRS's GPU service, read only - it never changes it. Read when the tab is shown "
-             "(at most once a minute, not while a Core Cycler run is going, and not while another SMU program runs), at Start and at "
-             "Resume.%s%s%s%s%s%s",
+    snprintf(tip, sizeof tip, "%s%s%s%s%s%s", base,
              G.co_now.busy[0] ? "\nWarning: " : "", G.co_now.busy[0] ? G.co_now.busy : "",
              G.co_now.busy[0] ? " runs and shares the ryzen_smu driver's one command buffer with SRS: a reading is believed only when "
                                 "two passes agree." : "",
-             G.co_now.why[0] ? "\n" : "", G.co_now.why, "");
-    if (raw[0]) snprintf(tip + strlen(tip), sizeof tip - strlen(tip), "\nRaw answers (the first real-CPU check): %s", raw);
+             G.co_now.why[0] ? "\n" : "", G.co_now.why);
+    if (raw[0]) snprintf(tip + strlen(tip), sizeof tip - strlen(tip), "\nRaw answers (each core's 32-bit word; 0xFFFFFFE7 = -25): %s", raw);
+    G.co_tip_raw = raw[0] != 0;
     gtk_widget_set_tooltip_text(G.co, tip);
 }
 static void finish_start(int resume, const cc_cfg *c);
@@ -579,6 +603,7 @@ static void record_show(void)
 }
 
 /* ---- tests ---- */
+static void on_page_map(GtkWidget *w, gpointer d);
 static FILE *g_tlog;
 static char **g_ts;
 static int g_tl;
@@ -672,6 +697,12 @@ static void tdump(void)
     fprintf(g_tlog, "in view: %d\n", pg && gtk_notebook_get_current_page(nb) == at);
     fprintf(g_tlog, "cpu: %s\n", gtk_label_get_text(GTK_LABEL(G.cpu)));
     fprintf(g_tlog, "co-line: %s\n", gtk_label_get_text(GTK_LABEL(G.co)));
+    {
+        char *tip = gtk_widget_get_tooltip_text(G.co);
+        const char *nl = tip ? strrchr(tip, '\n') : NULL;
+        fprintf(g_tlog, "co-tip-last: %s\n", nl ? nl + 1 : "-");
+        g_free(tip);
+    }
     for (i = 0; i < 4; i++) fprintf(g_tlog, "time %d: %s%s\n", i, gtk_button_get_label(GTK_BUTTON(G.radio[i])),
                                     gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(G.radio[i])) ? " (chosen)" : "");
     fprintf(g_tlog, "estimate: %s\n", gtk_label_get_text(GTK_LABEL(G.est)));
@@ -698,6 +729,9 @@ static void tdump(void)
                 gtk_widget_get_visible(G.b_dismiss) ? "shown" : "hidden");
     fprintf(g_tlog, "status: %s\nverdict: %s\nrows: %d\n", gtk_label_get_text(GTK_LABEL(G.status)),
             gtk_widget_get_visible(G.verdict) ? gtk_label_get_text(GTK_LABEL(G.verdict)) : "-", n);
+    if (gtk_widget_get_visible(G.verdict))
+        fprintf(g_tlog, "verdict-color: %s\n", G.verdict_color == C_GREEN ? "green" : G.verdict_color == C_ORANGE ? "orange" :
+                                               G.verdict_color == C_RED ? "red" : "black");
     for (i = 0; i < n && gtk_tree_model_iter_nth_child(m, &it, NULL, i); i++) {
         int c;
         fprintf(g_tlog, "row %d:", i);
@@ -794,6 +828,10 @@ static gboolean script_tick(gpointer d)
         g_free(G.copied);
         G.copied = NULL;
         fprintf(g_tlog, "menu-copy: %s\n", H.menu_copy && H.menu_copy() ? "activated" : "no Copy This Tab entry");
+    } else if (!strcmp(cmd, "co-reread")) {   /* the tab shown again after a minute: its own CO read (or why it is left out) */
+        G.co_last = 0;
+        on_page_map(G.page, NULL);
+        fprintf(g_tlog, "co-reread: %s\n", G.co_busy ? "reading" : "not started");
     } else if (!strcmp(cmd, "gpu-gate")) gpu_gate();
     else if (!strcmp(cmd, "close-tab")) {   /* the tab closed as Ctrl+W, its x and the tab menu's Close do: its page destroyed */
         GtkNotebook *nb = NULL;
