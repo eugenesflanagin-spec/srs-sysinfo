@@ -129,8 +129,6 @@ machine-check error or crash with Resume, was part of the tests.
   9.24 says the CO shown is the value in effect, which can differ from the BIOS. Test: tests/cpu_smu_unit.c
   (0xFFFFFFF6 -> -10).
 - **Planned for later versions** (owner's hands-on test of 3.1.99; not in 3.2.0):
-  - a warning when you leave the Core Cycler tab during a run (today leaving the tab, the page or the window asks
-    Stop it / Keep running, as on Stress & Burnin);
   - Alt+letter shortcuts for the 7 Core Cycler buttons;
   - an optional `srs-core-cycler.desktop` menu entry that opens SRS on the Core Cycler tab;
   - the other pages (Stress & Burnin, the benchmarks, GPU Compute) waiting for a Core Cycler run in another SRS
