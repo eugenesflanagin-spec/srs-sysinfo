@@ -2,7 +2,7 @@
 .\" srs-burnerd.8 - SRS Burner's GPU service.
 .\" SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 .SH NAME
-srs-burnerd \- SRS Burner's GPU service: reads graphics card settings and, inside strict limits, changes them
+srs-burnerd \- SRS Burner's GPU service: reads graphics card settings and, inside strict limits, changes them; reads the CPU's Curve Optimizer values
 .SH SYNOPSIS
 .B /usr/lib/srs/srs-burnerd
 .br
@@ -801,11 +801,11 @@ a refusal has
 Read requests:
 .TP
 .B status
-version, protocol (1.5), abilities
+version, protocol (1.6), abilities
 .RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ", " amd-tuning-v1 ", "
 .BR amd-lact-gate-v1 ", " amd-sclk-ceiling-v1 ", " amd-limits-file-v1 ", " gpu-reset-defaults-v1 ", "
 .BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ", " boot-profile-v1 ", " fan-curve-v1 ", "
-.BR nvidia-tuning-v1 ),
+.BR nvidia-tuning-v1 ", " cpu-co-read-v1 ),
 the start-up profile
 .RB ( """boot_profile""" ", null when none) and " """unclean_shutdown"""
 (null, or {} when an earlier boot ended without a clean stop after a change by SRS; no boot id is given or logged;
@@ -941,6 +941,22 @@ NVAPI, and also when another NVIDIA card sits on the same PCI bus number in anot
 cards on that bus (NVAPI tells cards apart by the bus number only, so the curve could be the other card's); an offset
 change still works then, and its note says the curve could not be checked. There is no curve write:
 gpu_apply_vf_offsets is an unknown method.
+.TP
+.B cpu_co_read
+(3.2, protocol 1.6, ability cpu-co-read-v1; no fields) every CPU core's Curve Optimizer (CO) value, READ only, for
+the Core Cycler; it needs no GPU tuning agreement. The service picks the SMU message from its own per-family table
+and reads through the ryzen_smu driver (\fI/sys/kernel/ryzen_smu_drv\fR): for each core it writes the core's mask to
+.I smu_args
+and the read message to
+.IR rsmu_cmd ,
+then reads the status and the answer back (RSMU 0xD5 on Zen 4 Raphael, the one family it reads; a family whose read is
+not verified on a real CPU, or unknown, gets state not-yet and no SMU command at all). Every core is read twice and
+only two passes that agree, each with status OK, no echoed request and a value from \-50 to 50, are believed, up to 3
+tries (the driver has one argument buffer for every program and no lock): else state unreliable, naming another SMU
+program seen running (ZenTune, ZenSMU, ryzen_monitor, RyzenAdj, ...). The answer: state (ok, no-driver, not-yet,
+unreliable, failed, not-asked), codename (the driver's number), family, layout_verified (one CCD, no disabled
+cores), tries, busy, why, cores (core, co). A message ID, a core or a value in the request is an unknown field;
+there is no CO write (an unknown method).
 .TP
 .B gpu_apply_locked_core_clock
 core_lock_min_mhz, core_lock_max_mhz: lock the core clock.
@@ -1155,9 +1171,14 @@ and its
 .I hwmon
 folder (systemd resolves /sys/class/drm/cardN/device once at the start to the card's folder in the PCI tree; the
 whole hwmon folder is writable, also its fan files, because the hwmonN number cannot be named in advance; the
-service writes only power1_cap there, never pwm1). The rest of the card's folder (config, remove, reset, rom, the
+service writes only power1_cap there, never pwm1), and (3.2, cpu_co_read) the ryzen_smu driver's
+.I smu_args
+and
+.I rsmu_cmd
+(when the driver is loaded at the service's start). The rest of the card's folder (config, remove, reset, rom, the
 other files of gpu_od), the
-rest of /sys \(em the other PCI devices, the CPU, memory, ACPI, PNP, PMU, platform and virtual folders \(em and
+rest of /sys \(em the other PCI devices, the CPU (the ryzen_smu driver's other files too: mp1_smu_cmd, hsmp_smu_cmd,
+smn, pm_table), memory, ACPI, PNP, PMU, platform and virtual folders \(em and
 the kernel's tunables under /proc stay read-only (a card added later is writable only after the service starts
 again), no access to home folders, a system-call filter, and
 the address families AF_UNIX (its socket) and AF_NETLINK (the kernel's device events, the reset watch), and

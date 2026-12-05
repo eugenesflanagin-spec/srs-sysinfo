@@ -207,7 +207,10 @@ steps; AVX2 and AVX\-512 hidden when the CPU lacks them) while the rest of the C
 stable at its Curve Optimizer (CO) setting. Time: Quick (about 2 min per core), Standard (about 6), Overnight (until
 Stop) or Custom (1 to 120 min per core), split evenly over the loads; Threads: One thread, Both threads or Cycle A
 \(-> B \(-> both. The table: Core (counted in package, die and core order), CPUs (the Linux CPU numbers of its
-threads), CO ("unknown \- shown from 3.3"), Result, Failed load / after, Errors (MCE) ("not checked" when the kernel
+threads), CO (each core's Curve Optimizer value when the run started, read from the CPU through the ryzen_smu driver
+and SRS's GPU service, read only, on Zen 4 Raphael; else why not: "needs the ryzen_smu driver", "needs the SRS GPU
+service", "not read on this CPU yet", "could not be read reliably" when another SMU program such as ZenTune was busy),
+Result, Failed load / after, Errors (MCE) ("not checked" when the kernel
 log cannot be read, never 0), Top clock, Max temp; errors from shared parts are listed as not tied to a core. After
 the last core it waits up to 5 min for errors the kernel reports late (Skip the wait). A crash or an SRS that ended
 without Stop is recognised at the next start (Resume, which asks first / Start over / Dismiss), and so is a run in

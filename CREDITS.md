@@ -184,7 +184,7 @@ below; they gave the idea of which loads to offer.
 ## Core Cycler (3.2)
 
 The Core Cycler (`cycler.c`, `cycler_gui.c`, its loads in `cpu_loads.c`, the cores in `cpu_topo.c`, the machine-check
-reader in `mce_watch.c`) is SRS's own C code. No code is copied from the programs below; they gave the ideas.
+reader in `mce_watch.c`, the CO read in `cpu_smu.c`) is SRS's own C code. No code is copied from the programs below; they gave the ideas.
 
 | What | Used for | Licence / terms |
 |---|---|---|
@@ -192,6 +192,19 @@ reader in `mce_watch.c`) is SRS's own C code. No code is copied from the program
 | ZenSMU's core cycler | the idea of a per-core cycler for Ryzen Curve Optimizer testing | idea only, no code |
 | A community Bash "Ryzen Curve Optimizer Stability Tester" script (author unknown, no licence stated) | the ideas of the thread modes (one thread, both, each in turn), a custom time per core, resuming after a crash, and a temperature column | ideas only, no code |
 | The Linux kernel source (<https://github.com/torvalds/linux>): its AMD machine-check decoder, `drivers/edac/mce_amd.c` | the wording of the kernel log lines SRS reads ("Corrected error", the CPU and bank line, the unit names such as "Load Store Unit" or "L3 Cache") to tie an error to a core or to a shared part | GPL-2.0 (source); facts only (message wording) |
+
+### The CO read (3.2, `cpu_smu.c`)
+
+The Core Cycler reads each core's Curve Optimizer value through the ryzen_smu driver (read only; SRS 3.2 has no CO
+write). The code is SRS's own; the facts below come from these projects' source, read at the commits named (Dec 2026).
+No code was copied.
+
+| What | Used for | Licence / terms |
+|---|---|---|
+| ZenSMU by Braulio Oliveira (<https://github.com/brauliobo/zensmu>, commit e5ebbd4): `crates/zensmu-core/src/hw/profiles/mod.rs` (`get_co_per_core` per family), `ops/co/mod.rs` (the answer's low 16 bits as a signed number; the echoed-mask check), `types.rs` (`smu_mask`, the codename numbers), `transport/sysfs.rs` (the four steps through `smu_args` / `rsmu_cmd`) | the read message per family: RSMU 0xD5 Raphael / Granite Ridge, 0x7C Vermeer, 0xC3 Cezanne, 0xE1 Phoenix / Hawk Point; the argument `(CCD << 28) \| (core << 20)` (the core's number on an APU); the decoding; the idea of catching the driver's "false OK" by an echoed argument; the CCD by the L3 cache | MIT (facts; ZenSMU's notice: "Copyright (c) 2026 Braulio Oliveira", MIT License) |
+| ZenStates-Core by Ivan Rusanov (<https://github.com/irusanov/ZenStates-Core>, commit 869b7e8): `Hardware/Smu/Settings/Zen4Settings.cs` (`SMU_MSG_GetDldoPsmMargin = 0xD5`), `Zen5Settings.cs`, `Zen2Settings.cs` (0x7C, marked "Not sure" there), `APUSettings1_Cezanne.cs` (0xC3), `APUSettings1_Phoenix.cs` (0xE1), `Cpu.cs` (`MakeCoreMask`; an APU core by its number), `Hardware/SMU.cs` (Dragon Range uses the Zen 4 settings) | the same message IDs and core mask, as a second source (ZenSMU names ZenStates-Core as its source, so the two are not independent) | GPL-3.0 (facts only) |
+| ryzen_smu by leogx9r, maintained by amkillam (<https://github.com/amkillam/ryzen_smu>, commit d298366; the owner's fork 0.1.7.raphael2): README (the sysfs files, the codename numbers, the status codes), `drv.c` (`smu_args` takes exactly 24 bytes, `rsmu_cmd` 1 or 4, else nothing), `smu.c` (one argument buffer and no lock between programs; a command the SMU refuses at once is answered "OK" with the arguments left as they were; family 19h model 61h = Raphael) | how SRS sends one read command and reads the answer, and why it reads twice | GPL-2.0 (facts only) |
+| ryzen_monitor by hattedsquirrel (<https://github.com/hattedsquirrel/ryzen_monitor>) | checked: it reads the PM table only and has no CO read | - |
 
 ## Memory Timings, hardware lists and ACPI (2.4)
 

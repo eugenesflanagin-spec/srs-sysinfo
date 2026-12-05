@@ -7,7 +7,8 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
 ## 3.2.0 - unreleased
 
 The Core Cycler: a test for one CPU core at a time, to find the core that is not stable at its Curve Optimizer (CO)
-setting. It only tests; it changes no CPU setting (letting SRS find each core's CO is planned for 3.3). Everything
+setting. It tests and reads each core's CO (read only); it changes no CPU setting (letting SRS find each core's best
+CO is planned for 3.3). Everything
 below was tested on made-up CPU layouts (2 cores x 2 threads) and made-up kernel logs with 1 second per load; no full
 Quick, Standard or Overnight run on a real PC was part of the tests, and it has not yet seen a real machine-check
 error.
@@ -30,9 +31,9 @@ error.
   - The table: Core (the physical cores counted in package, die and core order), CPUs (the Linux CPU numbers of
     its threads - on an 8-core CPU with SMT core 3 is usually CPUs 3 and 11; both are shown because the kernel's
     errors name CPUs and the BIOS's CO list names cores; on CPUs with two CCDs or disabled cores the BIOS may number
-    them differently - not checked, made-up cores only), CO ("unknown - shown from 3.3"), Result, Failed load /
-    after, Errors (MCE), Top clock, Max temp; then the verdict ("core 2 failed under AVX-512 (wrong result) - raise
-    its CO (less negative), e.g. by 3, and test again."). The verdict never says "passed" for a run that is not over:
+    them differently - not checked, made-up cores only), CO (the core's CO when the run started, read from the
+    CPU - below), Result, Failed load / after, Errors (MCE), Top clock, Max temp; then the verdict ("core 2 failed at
+    CO -25 under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and test again."). The verdict never says "passed" for a run that is not over:
     "not yet" while it goes (here or in another SRS window), and for a run a crash or a closed SRS cut short what
     Resume does next ("core 2: the PC went down during its turn - probably not stable; Resume marks it failed.");
     a pass adds "less certain" when the errors were not checked, kernel log lines were lost, or machine-check errors
@@ -72,12 +73,40 @@ error.
   verdict as the tab, and saves the summary. Ctrl+C (SIGTERM, SIGHUP) stops it. Exit codes: 1 a core failed (also
   after a stop), else 130 stopped or ended early, 0 no core failed, 2 not started or a usage error. Test:
   tests/core-cycler-cli-test.sh.
+- **New: the Core Cycler reads each core's Curve Optimizer value from the CPU** (owner's hands-on test of 3.1.99: "the
+  core cycler section isnt reading the CO"; design section 13). Read only: there is no CO write anywhere in SRS 3.2.
+  - Through the **ryzen_smu** driver and SRS's GPU service: srs-burnerd has one new read request, `cpu_co_read`
+    (protocol 1.6, ability `cpu-co-read-v1`; no fields - the client cannot name an SMU message, a core or a value; no
+    GPU tuning agreement needed). The service picks the message from its own per-family table and, for every core,
+    writes the core's mask to `smu_args` and the message to `rsmu_cmd`, then reads the status and the answer back
+    (new file `cpu_smu.c`). Its systemd unit makes those two driver files writable (nothing else of the driver). When
+    SRS runs as root it reads directly. Test: tests/cpu_smu_unit.c, tests/burnerd-co-test.sh, tests/burnerd_unit.c.
+  - **Only Zen 4 Raphael** (Ryzen 7000 desktop; Dragon Range reports as Raphael) is read: RSMU 0xD5, argument
+    `(CCD << 28) | (core << 20)`, the answer's low 16 bits as a signed number. Zen 3 Vermeer (0x7C) and Cezanne (0xC3),
+    Zen 4 Phoenix / Hawk Point (0xE1) and Zen 5 Granite Ridge (0xD5) are in the table from public sources but not
+    checked on a real CPU, so they send nothing and show "CO: not read on this CPU yet" (as do CPUs with no known read).
+    Sources: ZenSMU (MIT) and ZenStates-Core (GPL-3.0); facts only, no code (CREDITS.md).
+  - **The driver has one argument buffer for every program and no lock** (ZenTune's daemon, ZenSMU, ryzen_monitor ...
+    can send commands at the same moment), and it answers "OK" for a command the SMU refused at once, with the request
+    left in the buffer. So every core is read twice and only two passes that agree are believed, each with status OK,
+    no echoed request and a value from -50 to 50, up to 3 tries; else "CO: could not be read reliably (another SMU
+    program is busy: ZenTune)" (named when SRS sees one running). Warn, don't refuse: the test runs either way.
+  - Read when the tab opens (the CO line next to the CPU's name: "CO (read from the CPU): all-core -25" or "... per
+    core, -25 to -18"), at Start and at Resume. The run keeps the CO it started with: the CO column, the run record,
+    Copy report, the summary, `cycle`'s report, and the FAIL verdict "core 2 failed at CO -25 ...". At Resume a CO
+    that changed since the run began is noted ("CO changed since the run began: core 2 -25 -> -22."). Two CCDs or
+    disabled cores: read, with "core numbering not verified on this CPU's layout" (the CCD of a core from its L3 cache).
+  - Without the driver or the service the line says why - "CO: needs the ryzen_smu driver", "CO: needs the SRS GPU
+    service (Setup on the SRS Burner page)" - and nothing else changes. `sysreport-search cycle` prints the CO line
+    before the run. Test: tests/cycler_unit.c, tests/core-cycler-gui-test.sh, tests/core-cycler-cli-test.sh (with
+    srs-burnerd's test build and the made-up ryzen_smu driver of tests/fake_sysfs.c; never the real driver).
 - **Stress & Burnin: unchanged.** Its SHA-256 and Square root loads moved into the file the Core Cycler shares
   (`cpu_loads.c`), unchanged. Test: tests/cycler_unit.c.
 - **Paperwork:** User Guide 9.24, the section reference (Tools: Core Cycler), the CLI reference (`cycle`, and the
   `--help` copy brought up to date), the man pages, the glossary (Core Cycler, Curve Optimizer (CO), machine-check
   error, late error report, not tied to a core, SMT sibling), README, CREDITS (the ideas of CoreCycler by sp00n,
-  ZenSMU's core cycler and a community Bash Curve Optimizer test script; no code), 562 items everywhere.
+  ZenSMU's core cycler and a community Bash Curve Optimizer test script; no code; and, for the CO read, the SMU
+  message IDs from ZenSMU and ZenStates-Core and the ryzen_smu driver's interface), 562 items everywhere.
 
 ## 3.1.1 - 2026-12-03
 

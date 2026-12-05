@@ -355,7 +355,10 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     run record written before every step tells a crash from a stopped run (a shutdown or logout during a run counts
     as Stop when SRS is told to end; a desktop that goes away first cannot be caught, so press Stop before you log
     out), and **Resume** goes on after a restart.
-    It changes no CPU setting (finding each core's CO comes in 3.3). Tested on made-up cores only.
+    It also **reads each core's CO** from the CPU (read only; Zen 4 Raphael, through the ryzen_smu driver and SRS's
+    GPU service; other families say "CO: not read on this CPU yet") and keeps it with the run ("core 2 failed at CO
+    -25"). It changes no CPU setting (letting SRS find each core's best CO is planned for 3.3). Tested on made-up
+    cores and a made-up ryzen_smu driver only.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for and, on a PC with an NVIDIA graphics card (without one
     it is not offered), asks once before the first CUDA run when its runtime compiler (NVRTC) is missing
     (Install / Not now / Don't ask again), and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
@@ -860,7 +863,10 @@ that is not stable at its Curve Optimizer value - comes from CoreCycler by sp00n
 (<https://github.com/sp00n/corecycler>) and the core cycler of ZenSMU; the thread modes, the custom time, Resume
 after a crash and the temperature column come from a community Bash "Ryzen Curve Optimizer Stability Tester"
 script (author unknown). Ideas only, no code. The machine-check message wording it reads is the Linux kernel's
-(`drivers/edac/mce_amd.c`). Details: [CREDITS.md](CREDITS.md).
+(`drivers/edac/mce_amd.c`). Its CO read (`cpu_smu.c`) uses public facts only: the SMU message IDs and their argument
+and answer from ZenSMU by Braulio Oliveira (MIT, <https://github.com/brauliobo/zensmu>) and ZenStates-Core by
+Ivan Rusanov (GPL-3.0, <https://github.com/irusanov/ZenStates-Core>), and the ryzen_smu driver's interface
+(<https://github.com/amkillam/ryzen_smu>; not shipped). Details: [CREDITS.md](CREDITS.md).
 
 The Big Top (2.5) is SRS's own C code. Its GPU tabs and `sysreport-search gpu-top` reimplement
 amdgpu_top and the parts of libdrm_amdgpu_sys it uses, both by Umio Yasuno (MIT,

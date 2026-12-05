@@ -1934,7 +1934,9 @@ New in 3.2. In the window this is the **Core Cycler** tab ([User Guide 9.24](USE
 tests one physical core at a time under checked single-thread loads while the rest of the CPU idles, and says which
 core is not stable at its Curve Optimizer (CO) or voltage setting. A wrong result, a load that stops responding (no
 finished pass for 10 s), a machine-check error the kernel logs for one of the core's CPUs, or a crash fails that core;
-the run then goes on with the next core. **It changes no CPU setting** (finding each core's CO comes in 3.3).
+the run then goes on with the next core. Before the run it reads each core's CO from the CPU (read only, through
+SRS's GPU service; [User Guide 9.24](USER-GUIDE.md#the-co-read-from-the-cpu)) and prints the CO line. **It changes no
+CPU setting** (letting SRS find each core's best CO is planned for 3.3).
 
 ```
 sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps]
@@ -1964,21 +1966,29 @@ Cycler run is going in another SRS window or command ("one run per PC"), while a
 lost) and loads the CPU again: use `--resume` to continue, or `sysreport-search '-save=[core-cycler]'` to only look.
 
 Output: one line each time the step changes (example values), then the same text as the window's **Copy report** -
-the preset with the seconds per load, Threads, Loads, the status, the table (Core, CPUs, CO, Result, Failed load /
-after, Errors (MCE), Top clock, Max temp), the machine-check lines and the verdict - and the file it saved:
+the preset with the seconds per load, Threads, Loads, the CO line of the run's start, the status, the table (Core,
+CPUs, CO, Result, Failed load / after, Errors (MCE), Top clock, Max temp), the machine-check lines and the verdict - and
+the file it saved. The CO line comes first, before the run:
 
 ```
+CO (read from the CPU): all-core -25
 Core 0 (CPUs 0,8)  Integer  first thread  20 s left
 Core 0 (CPUs 0,8)  Floating point  first thread  20 s left
 ...
 Core 7 (CPUs 7,15)  Idle-to-load steps  first thread  20 s left
 Waiting for late errors, 300 s left
 ...
-Verdict  core 2 failed under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and test again.
+Verdict  core 2 failed at CO -25 under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and test again.
 Summary saved to ~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt
 ```
 
-(The real line names your home folder in full.) **Core** and **CPUs** are different numbers: the core's number (the
+(The real line names your home folder in full.) The CO line is `CO (read from the CPU): all-core -25` or `... per core,
+-25 to -18` (with `- core numbering not verified on this CPU's layout` on two CCDs or disabled cores), or why it was not
+read: `CO: needs the ryzen_smu driver`, `CO: needs the SRS GPU service (Setup on the SRS Burner page)`, `CO: not read on
+this CPU yet` (SRS reads it only on Zen 4 Raphael), `CO: could not be read reliably (another SMU program is busy: NAME)`
+or `CO: not read - REASON`; the run goes on either way, and the CO column then says the same in short. A run keeps the
+CO it started with (run record, report); `--resume` reads again and prints `CO changed since the run began: core 2 -25
+-> -22.` when a value changed. **Core** and **CPUs** are different numbers: the core's number (the
 physical cores counted from 0 in package, die and core order) and the Linux CPU numbers of its threads - on an
 8-core CPU with SMT, core 3 is usually CPUs 3 and 11. When the kernel log cannot be read (for example
 `kernel.dmesg_restrict = 1`), the Errors column says `not checked`, never 0, and the line under the table says why.
@@ -2894,10 +2904,11 @@ unknown field or method is refused by name):
 
 | Request | Answer |
 |---|---|
-| `{"method":"status"}` | `service`, `version`, `build`, `protocol_major` 1, `protocol_minor` 5, `capabilities` (`srs-burnerd-v1`, `gpu-capabilities-v1`, `gpu-telemetry-v1`, `amd-tuning-v1`, `amd-lact-gate-v1`, `amd-sclk-ceiling-v1`, `amd-limits-file-v1`, `gpu-reset-defaults-v1`, `tuning-session-v1`, `gpu-reset-events-v1`, `start-values-v1`, `boot-profile-v1`, `fan-curve-v1`, `nvidia-tuning-v1`), `mode` (`tuning` / `read-only`), `agreement_version`, `agreement_accepted`, `writes_locked` (`null`, or `code` and `why`); `session`, `last_return`, `reset_watch` (`source`, `listening`, `why_not`, `events_seen`, `resets`, `events_lost`, `quiet_wait_s`, `writes_wait_s`, and - an added field, protocol 1.2 unchanged - `start_id`: a new random id each time the service starts, so a client sees a restart even when the counts were 0 before and after; an older service has none). Added in the same way (new in 3.0): `last_return` has `session_id`, the public id of the session that return was of (16 hex digits; `tuning_session_begin` answers it as `id`; it is never the secret session name), so a client can tell its own return's outcome from another session's. Protocol 1.3 (the start-up profile): `boot_profile` (`null`, or `name`, `pci`, the four ids, `values`, `state` `on` / `off`, `why_off`, `yours`, `done_this_boot`, `skipped_this_boot` (skipped once in this boot after an unclean shutdown), `last`) and `unclean_shutdown` (`null`, or `{}`: this start of the service found that an earlier boot ended without a clean stop while SRS had changed a card; no boot id is given) |
+| `{"method":"status"}` | `service`, `version`, `build`, `protocol_major` 1, `protocol_minor` 6, `capabilities` (`srs-burnerd-v1`, `gpu-capabilities-v1`, `gpu-telemetry-v1`, `amd-tuning-v1`, `amd-lact-gate-v1`, `amd-sclk-ceiling-v1`, `amd-limits-file-v1`, `gpu-reset-defaults-v1`, `tuning-session-v1`, `gpu-reset-events-v1`, `start-values-v1`, `boot-profile-v1`, `fan-curve-v1`, `nvidia-tuning-v1`, `cpu-co-read-v1`), `mode` (`tuning` / `read-only`), `agreement_version`, `agreement_accepted`, `writes_locked` (`null`, or `code` and `why`); `session`, `last_return`, `reset_watch` (`source`, `listening`, `why_not`, `events_seen`, `resets`, `events_lost`, `quiet_wait_s`, `writes_wait_s`, and - an added field, protocol 1.2 unchanged - `start_id`: a new random id each time the service starts, so a client sees a restart even when the counts were 0 before and after; an older service has none). Added in the same way (new in 3.0): `last_return` has `session_id`, the public id of the session that return was of (16 hex digits; `tuning_session_begin` answers it as `id`; it is never the secret session name), so a client can tell its own return's outcome from another session's. Protocol 1.3 (the start-up profile): `boot_profile` (`null`, or `name`, `pci`, the four ids, `values`, `state` `on` / `off`, `why_off`, `yours`, `done_this_boot`, `skipped_this_boot` (skipped once in this boot after an unclean shutdown), `last`) and `unclean_shutdown` (`null`, or `{}`: this start of the service found that an earlier boot ended without a clean stop while SRS had changed a card; no boot id is given) |
 | `{"method":"gpu_capabilities"}` (optional `"pci":"0000:03:00.0"`, `"wake":true`) | `gpu_count`, `lact_running`, and per card: identity (PCI address and ids), `overdrive`, `tuning` (`writable` / `read-only`), `can_change`, the values now on the card with the driver's ranges, the power limit with its range and factory value, and for AMD cards with an OverDrive table the `limits` (floor -110, suggested -110, ceiling +1000, suggested cap +500, or the limits file's values; `null` with `limits_error` when that file cannot be used) |
 | `{"method":"gpu_telemetry"}` (optional `pci`, `wake`) | per card: edge and hotspot temperature, power draw, core clock, core voltage, fan speed |
 | (NVIDIA cards in `gpu_capabilities`, protocol 1.5) | an `nvidia` block: `untested` true, `nvml` (`ok`, `unavailable` with `why`, `not-read` for a sleeping card, `not-asked`), `name`, `core_offset` and `memory_offset` (`current_mhz`, `range_mhz` from NVML), `clock_lock` (`range_mhz`: the supported clocks; `srs_min_mhz` / `srs_max_mhz`: the lock SRS set in this boot; `readable` false), `limited_by_mask` (NVML's clock event reasons), `can_change`, `limits` (`core_offset_ceiling_mhz` 300, `core_offset_suggested_cap_mhz` 150, `memory_offset_ceiling_mhz` 1000, `power_ceiling` the default limit, `curve` read only); the power limit is in `power_limit` (NVML's management limit, its constraints and its default) |
+| `{"method":"cpu_co_read"}` (no fields; protocol 1.6, `cpu-co-read-v1`, 3.2) | every CPU core's Curve Optimizer value, READ only, without the agreement: `state` (`ok`, `no-driver`, `not-yet` - a CPU family whose reading is not verified (only Zen 4 Raphael is read) or not known: no SMU command is sent -, `unreliable` - two passes did not agree in 3 tries, with `busy` naming another SMU program when one is seen -, `failed`, `not-asked`), `codename` (ryzen_smu's number, `null` = no driver), `family`, `layout_verified` (one CCD, no disabled cores), `tries`, `busy`, `why`, `cores` (`core`, `co`; only for `ok`). The service picks the SMU message from its own table (RSMU 0xD5 on Raphael, one core's mask at a time, through the ryzen_smu driver's `smu_args` and `rsmu_cmd`); a message ID, a core or a value in the request is refused as an unknown field, and there is no CO write |
 | `{"method":"gpu_vf_snapshot","pci":"..."}` | an NVIDIA card's voltage / clock curve, READ only (NVAPI): `shaped`, `points` (`index`, `type`, `voltage_based`, `voltage_mv`, `clock_mhz`, `base_clock_mhz`, `offset_mhz`). Needs the accepted GPU tuning agreement (`no-agreement`): it loads NVAPI as root and calls undocumented entry points. `curve-unavailable` without NVAPI, and when another NVIDIA card sits on the same PCI bus number in another PCI domain or NVAPI lists two cards on that bus (NVAPI tells cards apart by the bus number only); an offset change still works then, and its note says the curve could not be checked. There is no curve write: Tux Burner's `gpu_apply_vf_offsets` is an unknown method |
 | `gpu_apply_locked_core_clock` (`core_lock_min_mhz`, `core_lock_max_mhz`) | NVIDIA: lock the core clock (inside the supported clocks); SRS keeps its own record (`/var/lib/srs-burnerd/nv-lock-PCI`, this boot): NVML cannot read a lock back. The record is written first: if it cannot be, no lock is set (`write-failed`; with no state folder at all `state-unwritable`) |
 | `gpu_reset_locked_core_clock` | NVIDIA: remove the core clock lock (NVML's reset) |

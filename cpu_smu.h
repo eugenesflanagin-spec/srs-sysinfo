@@ -12,7 +12,7 @@
  * GPL-3.0; the Hardware/Smu/Settings folder); the argument (the core's mask, (ccd << 28) | (core_in_ccd << 20), or the core's
  * number on an APU) and the answer (the low 16 bits of the first argument, a signed number) from the same two. How
  * ryzen_smu's files work (smu_args = six 32-bit little-endian words, rsmu_cmd = the message ID, read back = the status,
- * 1 = OK) from its README and drv.c / smu.c (leogx9r/ryzen_smu, amkillam/ryzen_smu, GPL-2.0).
+ * 1 = OK) from its README and drv.c / smu.c (leogx9r/ryzen_smu, amkillam/ryzen_smu; the driver is not shipped).
  *
  * Who calls what:
  *   - srs-burnerd (root) answers "cpu_co_read" with cs_smu_read(its root) and cs_json; the client cannot name a message;

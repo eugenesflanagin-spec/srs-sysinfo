@@ -216,7 +216,7 @@ start || exit 1
 ask '{"method":"status"}' >"$TMP/st.json"
 # 3.0: the unit makes exactly three OverDrive fan files writable per card (fan_curve, fan_zero_rpm_enable,
 # fan_zero_rpm_stop_temperature), so a fan change can work on a real install - and nothing else of gpu_od
-python3 -I - "$HERE/../srs-burnerd.service.in" <<'PYU' && ok "the unit: the three fan files writable for cards 0 .. 15, no other file of gpu_od, all of /sys read-only first" || bad "the unit's ReadWritePaths for the fan"
+python3 -I - "$HERE/../srs-burnerd.service.in" <<'PYU' && ok "the unit: the three fan files writable for cards 0 .. 15, no other file of gpu_od, all of /sys read-only first; of the ryzen_smu driver only smu_args and rsmu_cmd (3.2)" || bad "the unit's ReadWritePaths for the fan"
 import re, sys
 t = open(sys.argv[1]).read()
 rw = [l for l in t.splitlines() if l.startswith("ReadWritePaths=")]
@@ -227,6 +227,10 @@ fan = [p for p in paths if "gpu_od" in p]
 want = {"-/sys/class/drm/card%d/device/gpu_od/fan_ctrl/%s" % (n, f) for n in range(16) for f in ("fan_curve", "fan_zero_rpm_enable", "fan_zero_rpm_stop_temperature")}
 assert set(fan) == want and len(fan) == 48, (len(fan), set(fan) ^ want)
 assert not any(re.search(r"pwm1|fan_minimum_pwm|fan_target_temperature|acoustic", p) for p in paths)
+# 3.2 (cpu_co_read): of the ryzen_smu driver only its argument buffer and its RSMU command file; nothing else outside the cards
+smu = [p for p in paths if "ryzen_smu" in p]
+assert smu == ["-/sys/kernel/ryzen_smu_drv/smu_args", "-/sys/kernel/ryzen_smu_drv/rsmu_cmd"], smu
+assert all(p.startswith("-/sys/class/drm/card") for p in paths if p not in smu)
 PYU
 jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] == 6 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.6, read-only (no agreement), test build"
 jsok "$TMP/st.json" 'd["result"]["capabilities"] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1", "cpu-co-read-v1"]' "status: the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile, the fan, NVIDIA (untested), the CPU's CO read (3.2)"

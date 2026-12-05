@@ -1947,13 +1947,16 @@ middle of a game or a long job.
 rest of the CPU stays idle, and the table says which core passed and which failed. Use it after changing AMD's
 **Curve Optimizer** (CO) per core, or any other per-core voltage setting: a core that is not stable at its setting
 usually fails when it runs alone at its highest boost clock, which an all-core load never reaches. The Core Cycler
-only tests - it changes no CPU setting (finding each core's CO comes in 3.3). Use at your own risk: the first Start
+tests and reads each core's CO from the CPU (read only) - it changes no CPU setting (letting SRS find each core's best
+CO is planned for 3.3). Use at your own risk: the first Start
 asks you to agree to the load test terms (user guide 9.0). The saved item shows the last run's table. It never
 starts a run. How to use it, step by step: [User Guide 9.24](../USER-GUIDE.md#924-core-cycler).
 
 **What you see in a report.** Not run yet: `Status Not run yet`, where to run it
 (`Benchmarks & Stress > Core Cycler`) and the command line. After a run, the same text as the tab's **Copy
-report**: the preset with its seconds per load, the Threads choice and the loads, the status line, the table,
+report**: the preset with its seconds per load, the Threads choice and the loads, the CO line of the run's start
+(for example `CO (read from the CPU): all-core -25`, or why it was not read; at Resume `CO changed since the run began:
+core 2 -25 -> -22.` when a value changed), the status line, the table,
 the machine-check lines and the verdict. When the run was cut short (a crash, or SRS stopped without Stop) a note
 says how to resume it.
 
@@ -1961,7 +1964,7 @@ says how to resume it.
 |---|---|
 | Core | The core's number: the physical cores counted from 0 in package, die and core order. On a CPU with two CCDs or with disabled cores, compare the numbering with your BIOS's per-core list before you change a value (SRS was tested on made-up cores only). |
 | CPUs | The Linux CPU numbers of that core's threads (for example `3,11` on an 8-core CPU with SMT). |
-| CO | `unknown - shown from 3.3` (reading the CO needs the CPU's SMU, which SRS 3.3 adds). |
+| CO | The core's Curve Optimizer value when the run started, read from the CPU (for example `-25`), or why not: `needs the ryzen_smu driver`, `needs the SRS GPU service`, `not read on this CPU yet` (SRS reads it only on Zen 4 Raphael, where its reading was checked), `could not be read reliably` (another SMU program, such as ZenTune, was busy: two passes did not agree in 3 tries), `not read` (anything else; a run recorded before 3.2's CO read). |
 | Result | `Pass` (green), `FAIL` (red), `testing...`, `waiting`, `not tested` (also the core being tested when Stop was pressed during its first pass; in a later Overnight round it keeps its Pass), `Skipped`, `interrupted` for the core a cut-short run was on (a crash, or SRS stopped without Stop), or `testing (another SRS window)` while the run is going there. |
 | Failed load / after | The load and the time into it when the core failed, and why: `wrong result`, `load stopped responding`, `machine-check error`, `machine-check error before its turn`, `error reported after its turn`, `crash` or `SRS itself stopped twice while this core was tested`. While a core runs: the load and the seconds left. |
 | Errors (MCE) | Machine-check errors the kernel logged for that core's CPUs during the run; `(late)` when one came after its turn; `not checked` when the kernel log could not be read (never 0 then). |
@@ -1972,7 +1975,8 @@ Under the table: `Errors not tied to a core (shared parts such as the L3 cache o
 `Errors on cores not in this run: N` when there are any, or `Machine-check errors not checked: ...` with the reason
 (for example `the kernel log cannot be read by this user (dmesg_restrict)`), and `Some kernel log lines were lost
 ...` when the kernel log overran while SRS read it. Then the **Verdict**: `every tested core passed at its present
-CO.`, or `core 2 failed under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and test again.`, with
+CO.`, or `core 2 failed at CO -25 under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and test
+again.` (the CO it had when the run started; `cores 2, 5 failed at CO -25` for several), with
 a note when the errors were not checked, kernel log lines were lost, machine-check errors could not be tied to a core
 (or came from cores not in this run), or the wait for late errors was cut short. A run that is not over never shows
 a pass: `not yet - the run is still going.` (or `... going in another SRS window.`), and for a cut-short run what
@@ -1980,7 +1984,10 @@ Resume does next: `core 2: the PC went down during its turn - probably not stabl
 2 was not finished; Resume tests it again.`.
 
 **What you see in the tab** (Benchmarks & Stress, after SRS Burner). The CPU's name with its cores and threads, the
-CO line, **Time** (Quick, about 2 minutes per core; Standard, about 6; Overnight (until Stop), Standard's time round
+CO line (read when the tab opens, at Start and at Resume: `CO (read from the CPU): all-core -25` or `... per core, -25
+to -18`, `- core numbering not verified on this CPU's layout` on two CCDs or disabled cores, `CO: needs the ryzen_smu
+driver`, `CO: needs the SRS GPU service (Setup on the SRS Burner page)`, `CO: not read on this CPU yet`, `CO: could not
+be read reliably (another SMU program is busy: ZenTune)`), **Time** (Quick, about 2 minutes per core; Standard, about 6; Overnight (until Stop), Standard's time round
 after round; Custom, 1 to 120 minutes per core - always split evenly over the loads chosen; the Quick and Standard
 buttons show the total for this CPU), **Loads** (Integer, Floating point, AVX2, AVX-512, SHA-256, Idle-to-load steps; AVX2 and
 AVX-512 are hidden when the CPU lacks them), **Threads** (One thread, Both threads, Cycle A -> B -> both), the
@@ -2009,7 +2016,11 @@ temperature well below the CPU's limit - one loaded core heats the chip much les
 `core_id`) and `cpuN/online`. The loads: SRS's own code, one thread pinned to each tested CPU. Clocks:
 `cpufreq/scaling_cur_freq`. Temperature: the k10temp hwmon. Machine-check errors: the kernel log (`/dev/kmsg`,
 read only), the AMD decoder's lines ("Corrected error", the CPU, the bank and its unit); the wait for late errors
-follows `/sys/devices/system/machinecheck/machinecheck0/check_interval` (at most 5 minutes). The run record:
+follows `/sys/devices/system/machinecheck/machinecheck0/check_interval` (at most 5 minutes). The CO (3.2): the CPU's
+SMU through the ryzen_smu driver (`/sys/kernel/ryzen_smu_drv`: its `codename`, and per core one RSMU read message -
+0xD5 on Zen 4 Raphael, argument `(CCD << 28) | (core << 20)`, the answer's low 16 bits as a signed number - written to
+`smu_args` and `rsmu_cmd` by SRS's GPU service, srs-burnerd, which is root; message IDs from ZenSMU and ZenStates-Core,
+see CREDITS.md); the CCD of a core from its L3 cache (`cpuN/cache/index3/id`). The run record:
 `~/.local/state/srs/core-cycler-run.json`; the summary of each run: `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt`.
 
 **Background.** Curve Optimizer lowers each core's voltage at every clock. A core with too little voltage often

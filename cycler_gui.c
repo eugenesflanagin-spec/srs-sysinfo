@@ -734,7 +734,7 @@ static gboolean script_tick(gpointer d)
     if (!strcmp(cmd, "wait-running") || !strcmp(cmd, "wait-idle") || !strcmp(cmd, "wait-result")) {   /* at most a1 (a3) seconds */
         int secs = atoi(!strcmp(cmd, "wait-result") ? a3 : a1), done;
         if (!strcmp(cmd, "wait-running")) done = G.mine && !G.sth && G.st.cur_core >= 0 && G.st.cur_load >= 0;
-        else if (!strcmp(cmd, "wait-idle")) done = !G.mine && !G.sth;
+        else if (!strcmp(cmd, "wait-idle")) done = !G.mine && !G.sth && G.co_busy != 2;   /* (3.2: a Start that still reads the CO is not idle) */
         else if (!G.page) done = 0;
         else {
             GtkTreeIter it;

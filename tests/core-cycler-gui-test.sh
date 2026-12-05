@@ -292,7 +292,7 @@ printf '%s\n' dump "press copy" dump quit >|"$TMP/script-last"
 gui last
 sect "$TMP/gui-last.log" 1 >"$TMP/t1"
 has "$TMP/t1" "banner-text: The last Core Cycler run ended while core 1 was running Integer - probably a crash" "the banner names core 1"
-has "$TMP/t1" "row 1: 1 | 1,3 | needs the ryzen_smu driver | interrupted |" "  ... row 1 interrupted"
+has "$TMP/t1" "row 1: 1 | 1,3 | not read | interrupted |" "  ... row 1 interrupted (a record from before the CO read: its CO column says not read)"
 has "$TMP/t1" "verdict: Verdict  core 1: the PC went down during its turn - probably not stable; Resume marks it failed." "  ... the verdict names core 1"
 hasnt "$TMP/gui-last.log" "every tested core passed" "  ... never \"every tested core passed\" (tab or Copy report)"
 sect "$TMP/gui-last.log" 3 >"$TMP/t3"

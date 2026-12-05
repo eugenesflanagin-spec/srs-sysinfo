@@ -2095,7 +2095,8 @@ what was tried; in short, not tried on real hardware so far:
 - **Core Cycler** (3.2, [9.24](#924-core-cycler)): tested only on made-up cores (2 cores x 2 threads) with made-up
   kernel logs and 1 second per load; no full Quick, Standard or Overnight run on a real PC was part of the tests, and
   it has not yet seen a real machine-check error. The core numbering against the BIOS's list on CPUs with two CCDs
-  or disabled cores, and Intel CPUs, are untested.
+  or disabled cores, and Intel CPUs, are untested. Its CO read (3.2) was tested against a made-up ryzen_smu driver; it
+  is read only on Zen 4 Raphael, and every other family shows "CO: not read on this CPU yet".
 - **Installing and removing the packages** (3.0): the removal steps that switch SRS's GPU service off and delete its
   list of allowed users were tried with copies of the hooks on made-up folders, not on a real system.
 
@@ -4803,7 +4804,8 @@ open an issue with what the page showed and which card it was.
 
 - The window **reads** the kernel's files, asks the GPU service two read questions ("what is your status?"
   and "what can these cards do?") and reads LACT's settings file. `burner plan` and *Show what would change* do
-  the same.
+  the same. (3.2: the Core Cycler asks it one more read question, each CPU core's Curve Optimizer value - read only,
+  without the agreement; [9.24](#the-co-read-from-the-cpu).)
 - The window **never writes to the card itself.** A change is **one request** to the GPU service, sent only after
   you accepted the agreement and confirmed the warning for that change; the service checks everything again.
 - SRS never contacts LACT's service and never edits LACT's file; *Go back to LACT's settings* runs LACT's own
@@ -5636,7 +5638,8 @@ or reset the fan in it (SRS rather refuses than sends a curve it cannot check).
 check their own answers, while every other core stays idle; then the next core has its turn. At the end a table says
 which cores passed and which failed. Use it after you change AMD's **Curve Optimizer** (CO) for each core in the
 BIOS, or any other per-core voltage or clock setting, to find out which core is not stable at its value. The Core
-Cycler only tests: **it changes no CPU setting** (letting SRS find each core's CO comes in 3.3).
+Cycler tests and **reads** each core's CO from the CPU (read only, [below](#the-co-read-from-the-cpu)): **it changes no
+CPU setting** (letting SRS find each core's best CO is planned for 3.3).
 
 **Why one core at a time.** Curve Optimizer takes voltage away from a core at every clock. Under an all-core load
 (Stress & Burnin, a long compile) every core runs at a lower clock, where it usually still has enough voltage. A core
@@ -5660,7 +5663,7 @@ The controls, top to bottom:
 
 | Control | Meaning | Default |
 |---|---|---|
-| **CPU line** | The CPU's name with its cores and threads, and **CO: unknown - shown from 3.3** (reading each core's CO needs the CPU's SMU, which needs root; SRS 3.3 adds that). | |
+| **CPU line** | The CPU's name with its cores and threads, and the **CO line**: what SRS read from the CPU when the tab opened, for example **CO (read from the CPU): all-core -25**, or why it could not ([below](#the-co-read-from-the-cpu)). Its tooltip has the details. | |
 | **Time** | **Quick** (about 2 minutes per core), **Standard** (about 6 minutes per core), **Overnight (until Stop)** (Standard's time per core, then every core again, round after round, until you press Stop) or **Custom** (1 to 120 minutes per core). The time of each core is split evenly over the loads you tick. Quick and Standard show the total for this CPU in brackets. | Quick |
 | **Loads** | Which checked loads each core runs (below). AVX2 and AVX-512 are hidden when the CPU does not have them. | every load the CPU can run |
 | **Threads** | **One thread** (the first thread of each core; its second thread stays idle - the usual way), **Both threads** (both at once) or **Cycle A -> B -> both** (the first thread, then the second, then both, each a step of its own with the full time per core - three times as long; the core fails if any step fails). A core without a second thread runs one step. | One thread |
@@ -5696,7 +5699,7 @@ by itself when no core is left to test (every core failed or was skipped).
 |---|---|
 | **Core** | The core's number: SRS counts the physical cores from 0 in package, die and core order. |
 | **CPUs** | The Linux CPU numbers of that core's threads. |
-| **CO** | "unknown - shown from 3.3". |
+| **CO** | The core's Curve Optimizer value **when the run started**, read from the CPU (for example **-25**), or why it is not there: **needs the ryzen_smu driver**, **needs the SRS GPU service**, **not read on this CPU yet**, **could not be read reliably** ([below](#the-co-read-from-the-cpu)). |
 | **Result** | **Pass** (green), **FAIL** (red), **testing...**, **waiting**, **not tested** (the run ended before its turn, or it was being tested when you pressed Stop - in an Overnight round after the first, a core that passed before keeps its Pass), **Skipped** (for example "CPU 5 is not available": that CPU was taken offline), **interrupted** (after a crash or after SRS ended without Stop, until you resume) or **testing (another SRS window)** (the run is going in another SRS window or in `sysreport-search cycle`). |
 | **Failed load / after** | The load, how far into it, and why: for example "AVX-512 / 3 m 12 s - wrong result". While a core is tested: the load and the seconds left. |
 | **Errors (MCE)** | Machine-check errors the kernel logged for that core's CPUs during the run; "(late)" when one came after its turn; **not checked** when SRS could not read the kernel log - never a 0 it did not see. |
@@ -5710,8 +5713,10 @@ disabled cores, compare the numbering with your BIOS's list before you change a 
 layouts).
 
 Under the table: the errors not tied to a core, the errors on cores not in this run (when there are any), and the
-**Verdict**, for example "core 2 failed under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and
-test again." or "every tested core passed at its present CO.". A pass means that no error was found in this time; a
+**Verdict**, for example "core 2 failed at CO -25 under AVX-512 (wrong result) - raise its CO (less negative), e.g. by
+3, and test again." (the CO it had when the run started; without a CO reading the "at CO -25" is left out; several
+cores: "cores 2, 5 failed at CO -25", or "cores 2 (at CO -25), 5 (at CO -20) failed") or "every tested core passed at
+its present CO.". A pass means that no error was found in this time; a
 longer preset finds more. Test a changed core again on its own with the command line's `--cores` (for example
 `--cores 2`). A pass is never claimed for a run that is not over: while it goes (here or in another SRS window) the
 verdict says "not yet", and for a run a crash or a closed SRS cut short it says what Resume does next - "core 2: the
@@ -5719,6 +5724,44 @@ PC went down during its turn - probably not stable; Resume marks it failed." or 
 it again.". When every core passed but something makes that less certain, the verdict says so on the same line: the
 machine-check errors were not checked, some kernel log lines were lost, or machine-check errors came in that could not
 be tied to a core (or came from cores not in this run).
+
+#### The CO read from the CPU
+
+**In plain words:** SRS asks the CPU itself which Curve Optimizer value each core has - the value your BIOS set - so
+the table and the verdict can say "core 2 failed at CO -25". It only **reads**: nothing about the CPU is changed.
+
+**How.** The CO lives in the CPU's own management chip (the SMU). Linux has no standard way to ask it; SRS uses the
+**ryzen_smu** kernel driver (an extra driver, packaged for example as `ryzen_smu-dkms-git`; `/sys/kernel/ryzen_smu_drv`)
+and, because the driver's command files need root, **SRS's GPU service** (srs-burnerd, the same service SRS Burner
+uses; set up once with **Setup** on the SRS Burner page - no password prompt after that). The service has one CPU
+request, "read the CO of every core": the window cannot name an SMU command, a core or a value, and the GPU tuning
+agreement is not needed for it (it changes nothing). For each core the service sends the one read message of its own
+table and reads the answer back. When SRS itself runs as root it reads the same way without the service.
+
+**When.** When the tab opens (the CO line), at **Start** and at **Resume** (Start waits the moment it takes, at most
+about 3 seconds). The run keeps the CO **it started with**: it is saved in the run record, the summary file, **Copy
+report** and `sysreport-search cycle`'s report. At **Resume** SRS reads again; if a core's CO changed since the run
+began (you changed the BIOS after a crash), the report says so - "CO changed since the run began: core 2 -25 -> -22." -
+and the table keeps the values the run started with.
+
+**What the CO line can say:**
+
+| Line | Meaning |
+|---|---|
+| **CO (read from the CPU): all-core -25** | Every core has the same value. |
+| **CO (read from the CPU): per core, -25 to -18** | The lowest and the highest value; the CO column has each core's. |
+| ... **- core numbering not verified on this CPU's layout** | Read, but the CPU has two CCDs or disabled cores: compare the cores with your BIOS's list (SRS was checked on one CCD with every core enabled). |
+| **CO: needs the ryzen_smu driver** | The driver is not loaded. Nothing else changes: the Core Cycler works without it. |
+| **CO: needs the SRS GPU service (Setup on the SRS Burner page)** | The service is not set up, not running for you, or older than this SRS (it is replaced at its next start). |
+| **CO: not read on this CPU yet** | SRS reads the CO only on CPU families where its reading was checked against a real BIOS value: **Zen 4 Raphael** (Ryzen 7000 desktop; Dragon Range laptops report as Raphael). On Zen 3 Vermeer and Cezanne, Zen 4 Phoenix / Hawk Point and Zen 5 Granite Ridge the message is known from public sources but not yet checked on a real CPU, so SRS does not guess; other CPUs have no known read. |
+| **CO: could not be read reliably (another SMU program is busy: ZenTune)** | The ryzen_smu driver has **one** command buffer for every program and no lock between them. Programs such as ZenTune, ZenSMU, ryzen_monitor or RyzenAdj may send their own commands at the same moment and mix up the answer. SRS therefore reads every core twice and only believes two passes that agree, with a good status, no echoed request and a value between -50 and +50 - up to 3 tries. If that fails, it says so and names the program it sees running (when it sees one); it does not refuse anything: the test runs, the CO column says **could not be read reliably**. Close that program and open the tab again to read it. |
+| **CO: not read - ...** | Anything else (no answer from the service in time, SRS in a Flatpak / Snap sandbox, ...), with the reason. |
+
+**Sources.** The SMU message that reads one core's CO (RSMU 0xD5 on Zen 4 / Zen 5, 0x7C Zen 3 Vermeer, 0xC3 Cezanne,
+0xE1 Phoenix / Hawk Point), its argument (the core's position: `(CCD << 28) | (core << 20)`, or the core's number on an
+APU) and its answer (a signed number in the low 16 bits) are public facts from **ZenSMU** (MIT) and **ZenStates-Core**
+(GPL-3.0); how the ryzen_smu driver's files are used comes from its own documentation. No code was copied. See
+`CREDITS.md`.
 
 #### Machine-check errors
 
@@ -5808,8 +5851,9 @@ record (the crash verdict is lost) and loads the CPU again right away. To only l
 
 #### What it does not do
 
-- It **changes no CPU setting**: not the CO, not a voltage, clock or power limit. In 3.2 it only tests the values
-  your BIOS has. Reading each core's CO and searching for the best value per core come in **3.3**.
+- It **changes no CPU setting**: not the CO, not a voltage, clock or power limit. In 3.2 it only reads and tests the
+  values your BIOS has; there is no CO write anywhere in SRS 3.2. Searching for the best value per core is planned for
+  **3.3**.
 - It has **no temperature stop**: one loaded core heats the CPU far less than an all-core load, and the CPU's own
   protection stays on. The Max temp column shows what it reached.
 - It does not change how often the kernel checks for errors or who may read the kernel log.
@@ -5824,7 +5868,8 @@ sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--load
                        [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
 ```
 
-It starts at once (like `burn`), prints a line for every step ("Core 3 (CPUs 3,11)  AVX2  first thread  20 s left"),
+It reads each core's CO first and prints the CO line ("CO (read from the CPU): all-core -25", or why not, as on the
+tab; at `--resume` also a CO that changed since the run began), then starts at once (like `burn`), prints a line for every step ("Core 3 (CPUs 3,11)  AVX2  first thread  20 s left"),
 then the same table and verdict as the tab, and the file it saved. **Ctrl+C** stops it and keeps the results so far.
 Exit codes: **1** when a core failed (also when the run was then stopped: a failed core is never hidden), else
 **130** when it was stopped (Ctrl+C, or the run ended early), **0** when no core failed, **2** when it did not
