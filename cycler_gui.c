@@ -346,6 +346,7 @@ void cycler_tab_stop(void)
     if (G.page) { status_update(); sens(); }
 }
 int cycler_tab_busy(void) { return G.mine && !G.sth; }
+int cycler_tab_running(void) { return G.mine || G.sth != NULL; }
 void cycler_tab_shutdown(void)
 {
     if (G.sth) { g_thread_join(G.sth); G.sth = NULL; finish_run(0); }

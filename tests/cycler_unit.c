@@ -1320,6 +1320,52 @@ static void t_cc_overnight_crash(void)
     cc_untree();
 }
 
+/* polish B2 / B4: the cut verdict follows the row cc_resume acts on, and the late-wait crash matches the banner (no run) */
+static void t_cc_cut_verdict_rows(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char *rep;
+    puts("== t_cc_cut_verdict_rows");
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    memset(&st, 0, sizeof st);
+    st.nrows = 2;
+    st.errors_checked = 1;
+    st.cur_load = CL_INT;
+    st.row[0].core = 0; st.row[0].state = CC_PASS; st.row[0].failed_load = -1; st.row[0].max_temp_c = -1;
+    st.row[1].core = 1; st.row[1].state = CC_FAIL; st.row[1].failed_load = CL_INT; st.row[1].failed_after_s = 0.5; st.row[1].max_temp_c = -1;
+    snprintf(st.row[1].why, sizeof st.row[1].why, "machine-check error");
+    st.cur_core = 1;   /* the record still names core 1, but a machine-check error had already failed it: no CC_RUN row */
+    st.rec_kind = CC_REC_ABORTED;
+    rep = render(&st, &c);
+    printf("        %s\n", verdict_of(rep));
+    CHECK(!strstr(rep, "Resume tests it again") && !strstr(rep, "every tested core passed") &&
+          strstr(verdict_of(rep), "not finished - the run ended after core 1 had failed; Resume goes on with the cores not yet tested") &&
+          strstr(verdict_of(rep), "Failed so far: core 1"), "ABORTED, core 1 already FAIL: not \"Resume tests it again\"; it had failed");
+    free(rep);
+    st.rec_kind = CC_REC_CRASH;
+    rep = render(&st, &c);
+    printf("        %s\n", verdict_of(rep));
+    CHECK(!strstr(rep, "Resume marks it failed") && strstr(verdict_of(rep), "not finished - the PC went down after core 1 had failed"),
+          "CRASH, core 1 already FAIL: not \"Resume marks it failed\"");
+    free(rep);
+    st.row[1].state = CC_PASS;   /* every core had its turn; the PC went down in the wait for late errors */
+    st.row[1].failed_load = -1;
+    st.row[1].why[0] = 0;
+    st.cur_core = -1;
+    st.cur_load = -1;
+    rep = render(&st, &c);
+    printf("        %s\n", verdict_of(rep));
+    CHECK(strstr(verdict_of(rep), "every core had its turn, then the PC went down while it was idle (probably a crash)") &&
+          !strstr(rep, "every tested core passed") && !strstr(rep, "between the cores"), "late-wait crash: the verdict says what the banner says (idle, after every core)");
+    free(rep);
+    st.row[0].state = st.row[1].state = CC_WAIT;   /* the first record: no load had begun */
+    rep = render(&st, &c);
+    printf("        %s\n", verdict_of(rep));
+    CHECK(strstr(verdict_of(rep), "the PC went down before a load began") != NULL, "crash before the first load: \"before a load began\", as the banner");
+    free(rep);
+}
+
 /* M4: the kernel log overran during the run: the report and the record say so, the pass is "less certain" */
 static void t_cc_log_lost(void)
 {
@@ -1556,6 +1602,7 @@ int main(void)
     t_cc_resume_unchecked();
     t_cc_stop_not_crash();
     t_cc_cut_verdict();
+    t_cc_cut_verdict_rows();
     t_cc_overnight_crash();
     t_cc_log_lost();
     t_cc_errors_unchecked();

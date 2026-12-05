@@ -353,7 +353,8 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     kernel log cannot be read), top clock and max temperature; errors from shared parts (L3 cache, memory
     controller, data fabric) are listed apart, and a late wait catches errors the kernel reports minutes later. A
     run record written before every step tells a crash from a stopped run (a shutdown or logout during a run counts
-    as Stop), and **Resume** goes on after a restart.
+    as Stop when SRS is told to end; a desktop that goes away first cannot be caught, so press Stop before you log
+    out), and **Resume** goes on after a restart.
     It changes no CPU setting (finding each core's CO comes in 3.3). Tested on made-up cores only.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for and, on a PC with an NVIDIA graphics card (without one
     it is not offered), asks once before the first CUDA run when its runtime compiler (NVRTC) is missing

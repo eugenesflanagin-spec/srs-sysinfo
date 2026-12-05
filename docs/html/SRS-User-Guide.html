@@ -10846,7 +10846,13 @@ run first (a few seconds), then ends (a signal SRS was started with
 ignored, as under <code>nohup</code>, stays ignored). If SRS is killed
 or crashes, the next start shows "SRS stopped without Stop". If the
 desktop itself goes away before SRS is told to end, SRS cannot stop the
-run either: press Stop before you log out or shut down.</li>
+run either: press Stop before you log out or shut down. Such a run then
+reads like one SRS did not stop: on the same boot the next start shows
+"SRS stopped without Stop", and after a restart it reads as a probable
+crash of the core under test - where <strong>Resume</strong> would mark
+that core failed. If you know the run was cut short by a logout or
+shutdown, use <strong>Dismiss</strong> or <strong>Start over</strong> in
+that case, not Resume.</li>
 <li><strong>Copy report</strong> and <strong>Menu -&gt; Copy This
 Tab</strong> copy the report with private text masked, like every other
 tab (<strong>Options -&gt; Redact</strong>). Every run that ends is also

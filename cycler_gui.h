@@ -39,6 +39,8 @@ void cycler_tab_hooks(const cycler_hooks *h);
 GtkWidget *cycler_tab_build(void);
 /* 1 while a run started here is going and no Stop is under way (the leave guard asks) */
 int cycler_tab_busy(void);
+/* 1 while a run started here is going or its Stop is under way (the quit-signal handler stops it before SRS ends) */
+int cycler_tab_running(void);
 /* Stop without blocking: the run ends in a thread, the tab shows "Stopping..." (nothing to do when no run is going) */
 void cycler_tab_stop(void);
 /* Copy report (also Menu > Copy This Tab on this tab): the report as text to the clipboard */

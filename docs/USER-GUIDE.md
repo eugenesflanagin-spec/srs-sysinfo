@@ -5798,7 +5798,10 @@ record (the crash verdict is lost) and loads the CPU again right away. To only l
   stops the run first (a few seconds), then ends (a signal SRS was started with ignored, as under `nohup`, stays
   ignored). If SRS is killed or crashes, the next start shows "SRS stopped
   without Stop". If the desktop itself goes away before SRS is told to end, SRS cannot stop the run either: press
-  Stop before you log out or shut down.
+  Stop before you log out or shut down. Such a run then reads like one SRS did not stop: on the same boot the next
+  start shows "SRS stopped without Stop", and after a restart it reads as a probable crash of the core under test -
+  where **Resume** would mark that core failed. If you know the run was cut short by a logout or shutdown, use
+  **Dismiss** or **Start over** in that case, not Resume.
 - **Copy report** and **Menu -> Copy This Tab** copy the report with private text masked, like every other tab
   (**Options -> Redact**). Every run that ends is also saved to `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt`; the
   status line says where. SRS never deletes these files.

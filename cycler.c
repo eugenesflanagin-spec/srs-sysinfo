@@ -1418,18 +1418,27 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         so_t(o, C_BLACK, st->running && st->phase == 1 ? "not yet - waiting for errors the kernel reports late."
                                                        : "not yet - the run is still going.");
     else if (live) so_t(o, C_BLACK, "not yet - the run is going in another SRS window.");
-    else if (cut) {   /* the record of a run that a crash or a closed SRS cut short: what Resume does next */
-        int again = 0;
-        for (i = 0; i < st->nrows; i++) if (st->row[i].core == st->cur_core && st->row[i].state == CC_RUN) again = st->row[i].aborts >= 1;
-        if (st->cur_core < 0)
-            so_t(o, C_ORANGE, st->rec_kind == CC_REC_CRASH ? "not finished - the PC went down between the cores' turns; Resume finishes the run."
-                                                           : "not finished - the run ended early; Resume finishes it.");
-        else if (st->rec_kind == CC_REC_CRASH)
+    else if (cut) {   /* the record of a run that a crash or a closed SRS cut short: what Resume does next (cc_resume acts on the
+                         CC_RUN row: the core-specific sentences only when the core it names is still that row) */
+        int run = -1, crash = st->rec_kind == CC_REC_CRASH;
+        for (i = 0; i < st->nrows; i++) if (st->row[i].core == st->cur_core && st->row[i].state == CC_RUN) run = i;
+        if (st->cur_core < 0 && !nwait)   /* every core had had its turn: it went down in the wait for late errors (as the banner says) */
+            so_t(o, C_ORANGE, crash ? "not finished - every core had its turn, then the PC went down while it was idle (probably a crash); "
+                                      "Resume finishes the wait for late errors."
+                                    : "not finished - every core had its turn, then the run ended while it waited for late errors; Resume "
+                                      "finishes the wait.");
+        else if (st->cur_core < 0)
+            so_t(o, C_ORANGE, crash ? "not finished - the PC went down before a load began (probably a crash); Resume runs the cores not yet tested."
+                                    : "not finished - the run ended before a load began; Resume runs the cores not yet tested.");
+        else if (run < 0)   /* that core had already failed (e.g. a machine-check error) when the run ended: Resume does not test it */
+            so_f(o, C_ORANGE, "not finished - the %s after core %d had failed; Resume goes on with the cores not yet tested.",
+                 crash ? "PC went down" : "run ended", st->cur_core);
+        else if (crash)
             so_f(o, C_RED, "core %d: the PC went down during its turn - probably not stable; Resume marks it failed.", st->cur_core);
-        else if (again)
+        else if (st->row[run].aborts >= 1)
             so_f(o, C_RED, "core %d was not finished, and SRS stopped on it once before: Resume marks it failed.", st->cur_core);
         else so_f(o, C_ORANGE, "core %d was not finished; Resume tests it again.", st->cur_core);
-        if (nfail) so_f(o, C_RED, " Failed before that: core%s %s.", nfail > 1 ? "s" : "", fails);
+        if (nfail) so_f(o, C_RED, " Failed so far: core%s %s.", nfail > 1 ? "s" : "", fails);
     } else if (nfail == 1) {
         const cc_row *r = &st->row[firstfail];
         if (r->failed_load >= 0)

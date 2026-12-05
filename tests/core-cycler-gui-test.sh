@@ -222,6 +222,16 @@ for sig in TERM HUP INT; do
     [ "$(rec_state)" = stopped ] && ok "  ... the run record says stopped (not 'running', which after a restart reads as a crash)" \
         || bad "  ... the run record: $(head -c 300 "$REC" 2>/dev/null)"
 done
+echo "== SIGTERM with no Core Cycler run going: the default action at once, as before 3.2 (nothing else done)"
+cp "$REC" "$TMP/rec.idle"
+printf '%s\n' dump "pause 60000" >|"$TMP/script-sigidle"
+start sigidle
+for i in $(seq 1 80); do grep -q "^end dump" "$TMP/gui-sigidle.log" 2>/dev/null && break; sleep 0.25; done
+kill -TERM "$(srs_pid)"
+wait "$GPID" 2>/dev/null; GRC=$?; GPID=
+[ "$GRC" = 143 ] && ok "idle: SRS ended by SIGTERM (exit 143)" || bad "idle: exit status $GRC"
+has "$TMP/gui-sigidle.out" "SRS-TEST: signal 15: no Core Cycler run, default action" "  ... without the Core Cycler shutdown work"
+cmp -s "$REC" "$TMP/rec.idle" && ok "  ... the run record unchanged" || bad "  ... the run record changed"
 printf '%s\n' dump quit >|"$TMP/script-sigreopen"
 gui sigreopen
 has "$TMP/gui-sigreopen.log" "banner: hidden" "opened again after the signal: no crash banner"

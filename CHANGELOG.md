@@ -55,12 +55,15 @@ error.
     (make test-cycler-gui).
   - One load at a time, both ways: the Core Cycler does not start while Stress & Burnin, a benchmark, the GPU
     Compute comparison or an SRS Burner search runs, and while it runs the other pages' Start / Run and SRS Burner's
-    searches (also Quick tune's Test... and Find best...) wait - in every SRS window and on the command line (`burner
-    search` exits 2 while a run goes; `--plan` still works); Start is greyed with the reason as its tooltip. Stop
+    searches (also Quick tune's Test... and Find best...) wait. SRS Burner's searches also wait for a run in another SRS
+    window or on the command line (`burner search` exits 2 while a run goes; `--plan` still works); the other pages'
+    Start / Run wait for a run in their own window only (across windows, `bench.lock` asks as before). The Core
+    Cycler's Start is greyed with the reason as its tooltip. Stop
     keeps the results so far; leaving the tab or closing the window asks first (Stop it / Keep running), as on Stress &
     Burnin; closing SRS normally (or the tab) counts as Stop, and so do SIGTERM, SIGHUP and SIGINT (a shutdown, a
-    restart, a logout, Ctrl+C), so a shutdown during a run is never read as a crash of the core under test; if SRS is
-    killed or crashes, the next start shows "SRS stopped without Stop". Copy report and Menu > Copy This
+    restart, a logout, Ctrl+C) when SRS gets them, so such a shutdown is not read as a crash of the core under test (a
+    desktop that goes away before SRS is told to end cannot be caught: press Stop first); if SRS is killed or crashes,
+    the next start shows "SRS stopped without Stop". Copy report and Menu > Copy This
     Tab mask private text like the other tabs. In the classic view it is the report item only. Test:
     tests/core-cycler-gui-test.sh.
 - **New: `sysreport-search cycle`** - the Core Cycler on the command line: `--preset quick|standard|overnight`,

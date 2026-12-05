@@ -7301,17 +7301,23 @@ static int cycler_menu_copy(void)
     return found != NULL;
 }
 
-/* 3.2: SIGTERM / SIGHUP / SIGINT (a shutdown, a restart, a logout, Ctrl+C in the terminal): a Core Cycler run ends as
-   Stop ends it, so its record says "stopped" - never "running", which after a restart would read as a crash of the core
-   under test. Runs in the main loop (also inside a dialog's own loop); waits the 1-3 s cc_stop takes. Then SRS ends BY
-   THE SIGNAL, as before 3.2: no atexit handler runs, so an SRS Burner tuning session is not ended with "keep" - the GPU
-   service puts the card's start values back, as after any kill (gpu_tune_gui.c end_at_exit) */
+/* 3.2: SIGTERM / SIGHUP / SIGINT (a shutdown, a restart, a logout, Ctrl+C in the terminal): a Core Cycler run of this
+   window ends as Stop ends it, so its record says "stopped" - never "running", which after a restart would read as a
+   crash of the core under test. Runs in the main loop (also inside a dialog's own loop); waits the 1-3 s cc_stop takes.
+   Then SRS ends BY THE SIGNAL, as before 3.2: no atexit handler runs, so an SRS Burner tuning session is not ended with
+   "keep" - the GPU service puts the card's start values back, as after any kill (gpu_tune_gui.c end_at_exit).
+   With no Core Cycler run going here (none, and no Stop under way) it does nothing else: the signal's default action at
+   once, exactly as before 3.2. Known edge: the handler runs from the main loop, so while a run goes a main loop that
+   hangs never sees the signal - SRS then needs SIGKILL (the record stays "running", as after any kill) */
 static gboolean on_quit_signal(gpointer d)
 {
-    int sig = GPOINTER_TO_INT(d);
-    if (getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1")) fprintf(stderr, "SRS-TEST: signal %d: stopping\n", sig);
-    cycler_tab_shutdown();
-    perf_tray_shutdown();   /* take the meter icons off the tray */
+    int sig = GPOINTER_TO_INT(d), run = cycler_tab_running();
+    if (getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1"))
+        fprintf(stderr, "SRS-TEST: signal %d: %s\n", sig, run ? "stopping the Core Cycler run" : "no Core Cycler run, default action");
+    if (run) {
+        cycler_tab_shutdown();
+        perf_tray_shutdown();   /* take the meter icons off the tray */
+    }
     fflush(NULL);
     signal(sig, SIG_DFL);
     raise(sig);
@@ -9017,7 +9023,9 @@ int main(int argc, char **argv)
     if (getenv("GTK_THEME")) snprintf(g_env_theme, sizeof g_env_theme, "%s", getenv("GTK_THEME"));
     g_unsetenv("GTK_THEME");
     gtk_init(&argc, &argv);
-    {   /* 3.2: see on_quit_signal. A signal SRS was started with ignored (nohup, a backgrounded script) stays ignored */
+    gpu_quiet_layers();   /* before any thread: no Vulkan overlay layers (MangoHud ...) in the GPU benchmarks */
+    g_gpu_software_only = getenv("SRS_GPU_SOFTWARE_ONLY") && !strcmp(getenv("SRS_GPU_SOFTWARE_ONLY"), "1");
+    {   /* 3.2: see on_quit_signal (after gpu_quiet_layers: GLib's signal watch starts a thread). A signal SRS was started with ignored (nohup, a backgrounded script) stays ignored */
         static const int qs[3] = { SIGTERM, SIGHUP, SIGINT };
         int i;
         for (i = 0; i < 3; i++) {
@@ -9026,8 +9034,6 @@ int main(int argc, char **argv)
             g_unix_signal_add_full(G_PRIORITY_HIGH, qs[i], on_quit_signal, GINT_TO_POINTER(qs[i]), NULL);
         }
     }
-    gpu_quiet_layers();   /* before any thread: no Vulkan overlay layers (MangoHud ...) in the GPU benchmarks */
-    g_gpu_software_only = getenv("SRS_GPU_SOFTWARE_ONLY") && !strcmp(getenv("SRS_GPU_SOFTWARE_ONLY"), "1");
     settings_load();
     {   /* which main window: the new one, or the classic SIV-style one (--gui-classic / Options) */
         int i;
