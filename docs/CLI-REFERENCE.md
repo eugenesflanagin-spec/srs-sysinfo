@@ -690,7 +690,7 @@ The JSON object (one line; shown wrapped here, with example values):
            "sclk_ceiling_mhz":1000,"sclk_ceiling_source":"default","sclk_suggested_cap_mhz":500},
  "nvidia":null,
  "service":{"installed":true,"program":"/usr/lib/srs/srs-burnerd","state":"running","version":"3.2.0","build":"3.2.0",
-            "mode":"read-only","protocol":"1.2","message":null,"code":null,"test_build":false,"serves_this_card":true,
+            "mode":"read-only","protocol":"1.6","message":null,"code":null,"test_build":false,"serves_this_card":true,
             "missing_capabilities":[]},
  "lact":{"running":true,"active_profile":"123",
          "active_values":{"voltage_offset_mv":-110,"sclk_offset_mhz":300,"mclk_max_mhz":1375,"power_cap_w":374},
