@@ -76,7 +76,8 @@
  * later one is the false OK), smu-zero-extend (the CO answered as 0x0000FFE7, not sign-extended as the real SMU does:
  * 0xFFFFFFE7 = -25), smu-unstable (the core with mask 0x00100000 answers
  * 5 more every other time: two passes never agree), smu-unstable-once (only its first answer is 5 more), smu-out-of-range
- * (every answer 0x00001234). A changed FAKE_SYSFS_FAULT starts the counts again (the unit test changes it between cases).
+ * (every answer 0x00001234), smu-erofs (a write to smu_args fails with EROFS, as when the driver was loaded after the
+ * service started: its unit then leaves the file read-only). A changed FAKE_SYSFS_FAULT starts the counts again (the unit test changes it between cases).
  * Any open of the REAL /sys/kernel/ryzen_smu_drv (also for reading) is refused and logged as BLOCKED, and so is a write-open
  * of any guarded real path however it is spelled ("///sys/...", "/tmp/../sys/...", relative to an open folder): the path is
  * folded first (norm_path).
@@ -684,6 +685,7 @@ static ssize_t smu_write(const char *path, int kind, const unsigned char *buf, s
     if ((sl = strrchr(dir, '/'))) *sl = 0;
     if (kind == 4) {
         char note[64];
+        if (fault("smu-erofs")) { logline(path, "(write)", 7, "EROFS"); errno = EROFS; return -1; }   /* the unit's read-only /sys */
         if (n != 24) { logline(path, "(wrong size)", 12, "0 - nothing kept"); return 0; }
         bin_write(path, buf, n);
         snprintf(note, sizeof note, "arg0 0x%08X", le32(buf));

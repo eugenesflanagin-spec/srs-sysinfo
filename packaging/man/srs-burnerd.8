@@ -962,7 +962,11 @@ CCD, no disabled or offline cores), tries, busy, why, cores (core, co), raw (cor
 pass as a 32-bit hex word: the SMU sign-extends the CO, 0xFFFFFFE7 = -25; a word whose upper 16 bits are not the sign
 extension of bit 15 is not believed and counts like an echo). The service does not
 refuse because another SMU program runs (warn, don't refuse); the Core Cycler window leaves out its own automatic
-read while one runs and reads at Start / Resume with a warning. A message ID, a core or a value in the request is an unknown field;
+read while one runs and reads at Start / Resume with a warning. The two driver files are writable only when the
+ryzen_smu driver is loaded as the service starts (ReadWritePaths= with "-"); the service keeps running, so after the
+driver is loaded later (a modprobe, a DKMS update) the read fails with "read-only here: the ryzen_smu driver was loaded
+after SRS's GPU service started - restart it once (sudo systemctl restart srs-burnerd.service)" until the service is
+restarted. A message ID, a core or a value in the request is an unknown field;
 there is no CO write (an unknown method).
 .TP
 .B gpu_apply_locked_core_clock

@@ -71,6 +71,10 @@ typedef struct {
     int round;                  /* Overnight: the round, from 1 */
     int stopped;                /* 1 = ended by Stop (results are partial) */
     int late_skipped;           /* 1 = the full wait for late errors did not happen (skipped, Stop, Overnight) */
+    int crashes_untied;         /* (3.2 release check S1) times the PC went down while no core was under test (in the wait for
+                                   late errors, or before a load began) and the run went on after Resume: a pass is less certain */
+    int stops_untied;           /* times the run was cut short without Stop (SRS ended, or SRS could not tell whether the PC
+                                   restarted) and went on after Resume with nothing failed for it: a pass is less certain */
     char end_why[180];          /* why the run ended itself early ("" = Stop or a normal end), e.g. the record not written */
     int co_state;               /* 3.2: the CO reading when the run started (cpu_smu.h COS_*) */
     char co_line[200];          /* ... in a sentence: "CO (read from the CPU): all-core -25", "CO: needs the ryzen_smu driver" */

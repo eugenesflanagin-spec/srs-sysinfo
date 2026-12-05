@@ -340,7 +340,7 @@ rm -f "$XDG_STATE_HOME/srs/burner-search.lock"
 
 if [ -n "$SRS" ] && [ -x "$SRS" ]; then
     echo "== a run going in another SRS (the command line): the banner says so, no Resume, Start cannot"
-    SRS_TEST_CYCLER_SECS=30 "$SRS" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/cli.out" 2>&1 & CPID=$!
+    SRS_TEST_CYCLER_SECS=30 env --default-signal=INT,HUP,TERM "$SRS" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/cli.out" 2>&1 & CPID=$!
     for i in $(seq 1 40); do [ "$(rec_state)" = running ] && grep -q '"cur_core":0' "$REC" 2>/dev/null && break; sleep 0.25; done
     printf '%s\n' "pause 1200" dump "press start" force-start dump gpu-gate quit >|"$TMP/script-live"
     gui live SRS_TEST_LOCK_ANSWER=yes

@@ -282,6 +282,11 @@ static void t_faults(void)
     setenv("FAKE_SYSFS_FAULT", "smu-echo-after-8", 1);   /* try 1: pass A answers, pass B is refused; tries 2, 3 refused */
     CHECK(cs_smu_read(root, &r) && r.state == COS_UNRELIABLE && r.tries == 3,
           "pass A fully answered, then every later command refused: could not be read reliably (a fully answered pass A clears \"all refused\")");
+    setenv("FAKE_SYSFS_FAULT", "smu-erofs", 1);   /* the unit's read-only /sys: the driver was loaded after the service started */
+    CHECK(cs_smu_read(root, &r) && r.state == COS_FAILED &&
+          strstr(r.why, "smu_args could not be written: read-only here: the ryzen_smu driver was loaded after SRS's GPU service started - "
+                        "restart it once (sudo systemctl restart srs-burnerd.service)"),
+          "smu_args read-only (EROFS): failed, the message names the cure (restart srs-burnerd.service once)");
     setenv("FAKE_SYSFS_FAULT", "smu-out-of-range", 1);
     CHECK(cs_smu_read(root, &r) && r.state == COS_UNRELIABLE && strstr(r.why, "impossible value"), "an impossible value is caught");
     unsetenv("FAKE_SYSFS_FAULT");

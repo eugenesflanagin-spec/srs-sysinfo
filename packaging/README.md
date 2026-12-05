@@ -257,7 +257,7 @@ How it is made:
    The boot-time unit and the extra menu entries are left out; the man pages,
    the user guide (PDF + HTML), the icon, `srs-gui.desktop` and the AppStream
    file `appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml` go in.
-2. `pci.ids`, `usb.ids` and `pnp.ids` from the hwdata project (pinned to hwdata v0.413 in
+2. `pci.ids`, `usb.ids` and `pnp.ids` from the hwdata project (pinned to hwdata v0.414 in
    `build-appimage.sh`, refreshed at every release: step 4 above) go into
    `usr/share/hwdata`. SRS uses the system's own copy first and this one only
    when the system has none.

@@ -630,6 +630,20 @@ static void cycle_line(const cc_status *st, const cc_cfg *c, const ct_core *k, i
            ceil(st->step_left_s));
 }
 
+/* (release check S4) a quit signal the command was started with ignored (nohup's SIGHUP, SIGINT in a background job of a
+   non-interactive shell) stays ignored, as in the window (gui_gtk.c): only the others stop the run */
+static void cycle_signals(void)
+{
+    static const int qs[3] = { SIGINT, SIGTERM, SIGHUP };
+    int i;
+    signal(SIGPIPE, SIG_IGN);
+    for (i = 0; i < 3; i++) {
+        struct sigaction old;
+        if (sigaction(qs[i], NULL, &old) == 0 && old.sa_handler == SIG_IGN) continue;
+        signal(qs[i], on_int);
+    }
+}
+
 static int cycle_go(int resume, const cc_status *old, const cc_cfg *want, const cc_cfg *rec, int skip, const ct_core *all, int nall)
 {
     cc_status st;
@@ -653,14 +667,14 @@ static int cycle_go(int resume, const cc_status *old, const cc_cfg *want, const 
         fflush(stdout);
     }
     if (resume) {
-        signal(SIGPIPE, SIG_IGN); signal(SIGINT, on_int); signal(SIGTERM, on_int); signal(SIGHUP, on_int);   /* before the run exists */
+        cycle_signals();   /* before the run exists */
         if (cc_resume(why, sizeof why)) { fprintf(stderr, "cycle: not started - %s\n", why); return 2; }
         printf("%s\nResuming.\n", old->status);
         cc_tick(&st);
         if (st.co_changed[0]) printf("%s\n", st.co_changed);
     } else {
         if (old) printf("Note: %s\n      Starting a new run replaces that record; \"sysreport-search cycle --resume\" continues it instead.\n", old->status);
-        signal(SIGPIPE, SIG_IGN); signal(SIGINT, on_int); signal(SIGTERM, on_int); signal(SIGHUP, on_int);
+        cycle_signals();
         if (cc_start(want, why, sizeof why)) { fprintf(stderr, "cycle: not started - %s\n", why); return 2; }
     }
     fprintf(stderr, "%s\n", g_risk);

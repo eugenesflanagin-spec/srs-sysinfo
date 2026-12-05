@@ -305,7 +305,8 @@ static char *record_body(const cc_status *st, const cc_cfg *c, const char *state
     fprintf(f, ",\"preset\":%d,\"minutes\":%d,\"loads\":%u,\"threads\":%d,\"ncores\":%d,\"cores\":[", c->preset, c->minutes,
             c->loads, c->threads, c->ncores);
     for (i = 0; i < c->ncores && i < CT_MAX_CORES; i++) fprintf(f, "%s%d", i ? "," : "", c->cores[i]);
-    fprintf(f, "],\"round\":%d,\"phase\":%d,\"cur_core\":%d,\"cur_load\":%d,\"cur_thread_step\":%d,\"shared_mce\":%d,\"other_mce\":%d,"
+    fprintf(f, "],\"crashes_untied\":%d,\"stops_untied\":%d", st->crashes_untied, st->stops_untied);
+    fprintf(f, ",\"round\":%d,\"phase\":%d,\"cur_core\":%d,\"cur_load\":%d,\"cur_thread_step\":%d,\"shared_mce\":%d,\"other_mce\":%d,"
                "\"errors_checked\":%d,\"log_lost\":%d,\"late_skipped\":%d,\"errors_why\":", st->round, st->phase, st->cur_core,
             st->cur_load, st->cur_thread_step, st->shared_mce, st->other_mce, st->errors_checked, st->log_lost, st->late_skipped);
     j_str(f, st->errors_why);
@@ -500,6 +501,10 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
         st->errors_checked = jnum(buf, "errors_checked", 0);
         st->log_lost = jnum(buf, "log_lost", 0) != 0;
         st->late_skipped = jnum(buf, "late_skipped", 0);
+        st->crashes_untied = jnum(buf, "crashes_untied", 0);
+        st->stops_untied = jnum(buf, "stops_untied", 0);
+        if (st->crashes_untied < 0) st->crashes_untied = 0;
+        if (st->stops_untied < 0) st->stops_untied = 0;
         st->stopped = k == CC_REC_STOPPED;
         tj_text(tj_key(buf, "errors_why"), st->errors_why, sizeof st->errors_why);
         tj_text(tj_key(buf, "end_why"), st->end_why, sizeof st->end_why);
@@ -1312,8 +1317,13 @@ static int resume_run(char *why, size_t n)
         g.st.row[run_row].state = CC_WAIT;
         g.st.row[run_row].why[0] = 0;
         g.start_row = run_row;
-    } else   /* no core running: before the first load (run the rest) or in the late-error wait (only finish) */
+        g.st.stops_untied++;   /* nothing failed for it: a later pass is less certain (release check S1) */
+    } else {   /* no core running: before the first load (run the rest) or in the late-error wait (only finish) */
         g.start_row = phase == 1 ? g.st.nrows : 0;
+        /* release check S1: the PC went down (or may have) while no core was under test - never a clean pass after Resume */
+        if (kind == CC_REC_CRASH || kind == CC_REC_UNSURE) g.st.crashes_untied++;
+        else g.st.stops_untied++;
+    }
     co_apply(1);
     i = begin(why, n, !rs.errors_checked, rs.errors_why, fd);
     pthread_mutex_unlock(&g_mu);
@@ -1398,7 +1408,7 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
     static ct_core cache[CT_MAX_CORES];   /* the CPUs of each core: read once per report (caller thread only) */
     char loads[160] = "", fails[160] = "", failco[400] = "";
     int failco1 = CS_CO_NONE, failsame = 1, failknown = 1;
-    int i, l, nl = 0, npass = 0, nfail = 0, nwait = 0, firstfail = -1, nall = ct_cores(cache, CT_MAX_CORES), ncav = 0;
+    int i, l, nl = 0, npass = 0, nfail = 0, nwait = 0, nskip = 0, firstfail = -1, nall = ct_cores(cache, CT_MAX_CORES), ncav = 0;
     /* what the record says (cc_record_get): a run going (this process's or another SRS's), or one cut short - never "passed" */
     int live = !st->running && st->rec_kind == CC_REC_LIVE, going = st->running || (live && st->rec_own),
         cut = !st->running && (st->rec_kind == CC_REC_CRASH || st->rec_kind == CC_REC_ABORTED || st->rec_kind == CC_REC_UNSURE);
@@ -1478,7 +1488,7 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
                 snprintf(cc[4], sizeof cc[4], "%s - %s", load_name(r->failed_load), r->why);
             else snprintf(cc[4], sizeof cc[4], "%s", r->why);
             break;
-        case CC_SKIP: snprintf(cc[3], sizeof cc[3], "Skipped"); col = C_GRAY; snprintf(cc[4], sizeof cc[4], "%s", r->why); break;
+        case CC_SKIP: snprintf(cc[3], sizeof cc[3], "Skipped"); col = C_GRAY; snprintf(cc[4], sizeof cc[4], "%s", r->why); nskip++; break;
         case CC_RUN:
             col = C_ORANGE;
             if (st->running) {
@@ -1570,7 +1580,8 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
     else if (nwait) so_t(o, C_ORANGE, "the cores marked Pass passed; the run ended before the others were tested.");
     else {   /* every core passed: green only when nothing makes that pass less certain */
         /* (owner, 3.1.99-2 hands-on) a cut-short wait for late errors makes the pass less certain too: orange, not green */
-        ncav = !st->errors_checked || st->log_lost || st->shared_mce || st->other_mce || st->late_skipped;
+        ncav = !st->errors_checked || st->log_lost || st->shared_mce || st->other_mce || st->late_skipped ||
+               st->crashes_untied || st->stops_untied || nskip;   /* (release check S1, N1) */
         so_t(o, ncav ? C_ORANGE : C_GREEN, "every tested core passed at its present CO.");
     }
     if (!going && !live) {   /* the caveats, on the verdict's own line (the tab shows that line) */
@@ -1585,6 +1596,19 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
                      st->other_mce == 1 ? "" : "s");
         }
         if (st->late_skipped && npass) so_t(o, C_GRAY, " The wait for late errors was cut short: a core may still fail later.");
+        if (st->crashes_untied && npass) {   /* release check S1 */
+            if (st->crashes_untied == 1)
+                so_t(o, C_ORANGE, " The PC went down once during this run while no core was under test - a pass is less certain (an idle "
+                                  "crash can also come from a CO that is too low).");
+            else
+                so_f(o, C_ORANGE, " The PC went down %d times during this run while no core was under test - a pass is less certain (an "
+                                  "idle crash can also come from a CO that is too low).", st->crashes_untied);
+        }
+        if (st->stops_untied && npass) {
+            if (st->stops_untied == 1) so_t(o, C_ORANGE, " The run was cut short once without Stop and went on after Resume - a pass is less certain.");
+            else so_f(o, C_ORANGE, " The run was cut short %d times without Stop and went on after Resume - a pass is less certain.", st->stops_untied);
+        }
+        if (nskip && npass) so_f(o, C_ORANGE, " %d core%s skipped.", nskip, nskip == 1 ? " was" : "s were");   /* release check N1 */
     }
     so_par(o);
 }

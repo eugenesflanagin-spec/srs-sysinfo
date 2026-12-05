@@ -118,6 +118,20 @@ machine-check error or crash with Resume, was part of the tests.
   verdict line now takes the report's colour. Test: tests/cycler_unit.c, tests/core-cycler-gui-test.sh.
 - **Stress & Burnin: unchanged.** Its SHA-256 and Square root loads moved into the file the Core Cycler shares
   (`cpu_loads.c`), unchanged. Test: tests/cycler_unit.c.
+- **Fixes from the independent release check** (S1, S3, S4, N1):
+  - A crash while no core was under test (in the wait for late errors, or before a load began) no longer ends as a
+    green pass after Resume: the run counts it (`crashes_untied` in the run record) and a pass is orange with "The PC
+    went down once during this run while no core was under test - a pass is less certain (an idle crash can also come
+    from a CO that is too low)."; an SRS stop without Stop whose core then passes its retest counts the same way ("The
+    run was cut short once without Stop and went on after Resume ..."). Test: tests/cycler_unit.c.
+  - A Skipped core makes a pass orange: "1 core was skipped.". Test: tests/cycler_unit.c.
+  - A ryzen_smu driver loaded after SRS's GPU service started: the CO line now names the cure ("read-only here: the
+    ryzen_smu driver was loaded after SRS's GPU service started - restart it once (sudo systemctl restart
+    srs-burnerd.service)"); the unit's comment no longer says the service ends itself when idle. Test:
+    tests/cpu_smu_unit.c.
+  - `sysreport-search cycle` keeps a quit signal it was started with ignored (nohup's SIGHUP; SIGINT in a background
+    job of a script), as the window does: `nohup sysreport-search cycle --preset overnight &` survives the end of an
+    SSH session. Test: tests/core-cycler-cli-test.sh (trap '' HUP).
 - **AppImage: device name lists updated to hwdata v0.414** (pci.ids 2026.12.03, usb.ids 2026.11.25; pnp.ids
   unchanged). The distribution packages, the Flatpak and the snap use the system's lists, as before.
 - **Paperwork:** User Guide 9.24, the section reference (Tools: Core Cycler), the CLI reference (`cycle`, and the

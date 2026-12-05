@@ -10751,9 +10751,12 @@ failed." or "core 2 was not finished; Resume tests it again.". When
 every core passed but something makes that less certain, the verdict
 says so on the same line: the machine-check errors were not checked,
 some kernel log lines were lost, machine-check errors came in that could
-not be tied to a core (or came from cores not in this run), or the wait
-for late errors was cut short (Skip the wait,
-<code>--skip-late-wait</code>). Such a pass is shown
+not be tied to a core (or came from cores not in this run), the wait for
+late errors was cut short (Skip the wait, <code>--skip-late-wait</code>,
+or Stop - so an Overnight run, which ends only by Stop, always ends
+orange), a core was skipped ("1 core was skipped."), or the run went on
+after Resume from a crash (or an SRS stop) that no core was blamed for
+(see <em>When a run is cut short</em> below). Such a pass is shown
 <strong>orange</strong>; green only for a pass with none of these.</p>
 <h4 id="user-guide--the-co-read-from-the-cpu">The CO read from the CPU</h4>
 <p><strong>In plain words:</strong> SRS asks the CPU itself which Curve
@@ -10887,6 +10890,16 @@ This is not another program being busy - this CPU or its firmware does
 not answer the message.</td>
 </tr>
 <tr>
+<td><strong>CO: not read - smu_args could not be written: read-only
+here: the ryzen_smu driver was loaded after SRS's GPU service started -
+restart it once (sudo systemctl restart
+srs-burnerd.service)</strong></td>
+<td>The service makes the driver's two command files writable only when
+the driver is there as it starts; it keeps running after that. After a
+<code>modprobe</code> or a DKMS update of the driver, restart the
+service once (or the PC).</td>
+</tr>
+<tr>
 <td><strong>CO: not read - ...</strong></td>
 <td>Anything else (no answer from the service in time, SRS in a Flatpak
 / Snap sandbox, ...), with the reason.</td>
@@ -10971,12 +10984,20 @@ above.</li>
 </ul>
 <p><strong>Resume</strong> keeps the results of the cores that finished;
 it asks first, as Start does (save your work - right after a crash too).
-<strong>Start over</strong> forgets that run and starts a new one with
-the settings shown (it asks first). <strong>Dismiss</strong> hides the
-banner until the tab opens again. A run that is still <strong>going in
-another SRS window</strong> (or in <code>sysreport-search cycle</code>)
-is recognised too: the banner says so ("Stop it there first: one Core
-Cycler run at a time per PC"), without Resume.</p>
+A crash while no core was under test (in the wait for late errors, or
+before a load began) - or an SRS stop without Stop whose core then
+passed its retest - fails no core, but the run remembers it: if every
+core passes after Resume, the verdict is orange and says "The PC went
+down once during this run while no core was under test - a pass is less
+certain (an idle crash can also come from a CO that is too low)." (or
+"The run was cut short once without Stop and went on after Resume - a
+pass is less certain."). <strong>Start over</strong> forgets that run
+and starts a new one with the settings shown (it asks first).
+<strong>Dismiss</strong> hides the banner until the tab opens again. A
+run that is still <strong>going in another SRS window</strong> (or in
+<code>sysreport-search cycle</code>) is recognised too: the banner says
+so ("Stop it there first: one Core Cycler run at a time per PC"),
+without Resume.</p>
 <p>On the command line, <code>sysreport-search cycle --resume</code>
 continues the cut-short run. <strong>Plain
 <code>sysreport-search cycle</code> does not</strong>: it prints one
@@ -44656,7 +44677,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--c
 <span id="cli-reference--cb16-8"><a href="#cli-reference--cb16-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-9"><a href="#cli-reference--cb16-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;nvidia&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;3.2.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;3.2.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-11"><a href="#cli-reference--cb16-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.2&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-11"><a href="#cli-reference--cb16-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.6&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-12"><a href="#cli-reference--cb16-12" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-13"><a href="#cli-reference--cb16-13" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-14"><a href="#cli-reference--cb16-14" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;active_values&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
@@ -47698,7 +47719,11 @@ After the last core it waits up to 5 minutes (the kernel's
 a core that passed turns it into FAIL ("error reported after its
 turn").</p>
 <p><strong>Ctrl+C</strong> (also SIGTERM or SIGHUP) stops the run and
-keeps the results so far.</p>
+keeps the results so far. A signal <code>cycle</code> was started with
+ignored stays ignored:
+<code>nohup sysreport-search cycle --preset overnight &amp;</code> goes
+on when the terminal or SSH session closes (stop it then with
+<code>kill -TERM</code>).</p>
 <p>Exit codes, checked in this order: <strong>1</strong> = a core failed
 (also when the run was then stopped: a failed core is never hidden),
 <strong>130</strong> = stopped (Ctrl+C, SIGTERM, SIGHUP, or the run

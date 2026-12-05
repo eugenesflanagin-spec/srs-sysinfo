@@ -2004,7 +2004,9 @@ note when the errors were not checked, log lines were lost, or machine-check err
 After the last core it waits up to 5 minutes (the kernel's `check_interval`) for errors reported late; a late error
 for a core that passed turns it into FAIL ("error reported after its turn").
 
-**Ctrl+C** (also SIGTERM or SIGHUP) stops the run and keeps the results so far.
+**Ctrl+C** (also SIGTERM or SIGHUP) stops the run and keeps the results so far. A signal `cycle` was started with
+ignored stays ignored: `nohup sysreport-search cycle --preset overnight &` goes on when the terminal or SSH session
+closes (stop it then with `kill -TERM`).
 
 Exit codes, checked in this order: **1** = a core failed (also when the run was then stopped: a failed core is never
 hidden), **130** = stopped (Ctrl+C, SIGTERM, SIGHUP, or the run ended early - for example when its run record could

@@ -1495,6 +1495,112 @@ static int crash_child_at(const cc_cfg *c, int core, int round)
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+/* replace the first text old by new in the run record on the disk */
+static void rec_replace(const char *old, const char *new_)
+{
+    char path[300], *t, *p, *out;
+    FILE *f;
+    snprintf(path, sizeof path, "%s/state/srs/core-cycler-run.json", root);
+    t = slurp(path);
+    p = t ? strstr(t, old) : NULL;
+    if (p && (out = malloc(strlen(t) + strlen(new_) + 1))) {
+        size_t a = (size_t)(p - t);
+        memcpy(out, t, a);
+        strcpy(out + a, new_);
+        strcat(out, p + strlen(old));
+        f = fopen(path, "w");
+        if (f) { fputs(out, f); fclose(f); }
+        free(out);
+    }
+    free(t);
+}
+
+/* the child starts a run, waits until every core had its turn (the wait for late errors), and goes down */
+static int crash_child_late(const cc_cfg *c)
+{
+    int status = 0;
+    pid_t pid;
+    fflush(stdout);
+    pid = fork();
+    if (pid == 0) {
+        cc_status cs;
+        char w[200];
+        double t0 = mono();
+        if (cc_start(c, w, sizeof w)) _exit(3);
+        while (cc_tick(&cs) && mono() - t0 < 15) {
+            if (cs.phase == 1) { nap(0.1); _exit(0); }
+            nap(0.05);
+        }
+        _exit(4);
+    }
+    waitpid(pid, &status, 0);
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+/* Fable release check S1: a crash while no core was under test (in the wait for late errors, or before the first load),
+   then Resume, never ends as a green pass; one "SRS stopped without Stop" then a pass is orange too. N1: a Skipped core
+   makes the pass orange */
+static void t_cc_untied_crash(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "", *rep;
+    int crashed = -1;
+    puts("== t_cc_untied_crash");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    CHECK(crash_child_late(&c), "the child: both cores passed, then it went down in the wait for late errors");
+    other_boot();
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_CRASH && st.cur_core < 0, "another boot: a crash while no core was under test");
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "Resume finishes the wait");
+    CHECK(st.row[0].state == CC_PASS && st.row[1].state == CC_PASS && st.crashes_untied == 1, "both rows Pass, one crash not tied to a core counted");
+    rep = render(&st, &c);
+    CHECK(cc_verdict_color(&st, &c) == C_ORANGE && strstr(verdict_of(rep), "every tested core passed at its present CO.") &&
+          strstr(verdict_of(rep), "The PC went down once during this run while no core was under test - a pass is less certain (an idle "
+                                   "crash can also come from a CO that is too low)."),
+          "the verdict: orange, with the crash caveat (not a clean green pass)");
+    free(rep);
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.crashes_untied == 1, "the record keeps the count");
+
+    /* a crash before the first load (the record names no core, nothing ran yet) */
+    CHECK(crash_child(&c), "the child went down while core 0 ran");
+    rec_replace("\"cur_core\":0", "\"cur_core\":-1");
+    rec_replace("{\"core\":0,\"state\":1,", "{\"core\":0,\"state\":0,");
+    other_boot();
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_CRASH && st.cur_core < 0 && st.row[0].state == CC_WAIT,
+          "made into a crash before the first load (no core running)");
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "Resume runs every core");
+    CHECK(st.row[0].state == CC_PASS && st.row[1].state == CC_PASS && st.crashes_untied == 1 && cc_verdict_color(&st, &c) == C_ORANGE,
+          "both Pass, the verdict orange (one crash not tied to a core)");
+
+    /* SRS stopped without Stop once (same boot), that core passes its retest: orange too */
+    CHECK(crash_child(&c), "the child (same boot) went down while core 0 ran");
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "Resume tests core 0 again");
+    rep = render(&st, &c);
+    CHECK(st.row[0].state == CC_PASS && st.stops_untied == 1 && cc_verdict_color(&st, &c) == C_ORANGE &&
+          strstr(verdict_of(rep), "The run was cut short once without Stop and went on after Resume - a pass is less certain."),
+          "one SRS stop without Stop, then a pass: orange with its caveat");
+    free(rep);
+
+    /* N1: a Skipped core */
+    {
+        static cc_status sk;
+        memset(&sk, 0, sizeof sk);
+        sk.phase = 2;
+        sk.nrows = 2;
+        sk.errors_checked = 1;
+        sk.row[0].core = 0; sk.row[0].state = CC_PASS; sk.row[0].failed_load = -1; sk.row[0].co = sk.row[0].co_next = CS_CO_NONE;
+        sk.row[1].core = 1; sk.row[1].state = CC_SKIP; sk.row[1].failed_load = -1; sk.row[1].co = sk.row[1].co_next = CS_CO_NONE;
+        snprintf(sk.row[1].why, sizeof sk.row[1].why, "CPU 1 is not available");
+        rep = render(&sk, &c);
+        CHECK(cc_verdict_color(&sk, &c) == C_ORANGE && strstr(verdict_of(rep), "every tested core passed at its present CO.") &&
+              strstr(verdict_of(rep), "1 core was skipped."), "a Skipped core: the pass is orange, \"1 core was skipped.\"");
+        free(rep);
+    }
+    cc_record_clear();
+    cc_untree();
+}
+
 /* C1 (final review): a record cut short while the LAST core ran (core 0 already Pass): never "every tested core passed" */
 static void t_cc_cut_verdict(void)
 {
@@ -1839,6 +1945,7 @@ int main(void)
     t_cc_fault_at_stop();
     t_cc_co();
     t_cc_verdict_color();
+    t_cc_untied_crash();
     t_cc_resume_unchecked();
     t_cc_stop_not_crash();
     t_cc_cut_verdict();

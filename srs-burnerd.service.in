@@ -88,8 +88,11 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # 3.2 (cpu_co_read, the Core Cycler's CO column): the ryzen_smu driver's two command files, smu_args and rsmu_cmd (root,
 # mode 0644, like the cards' files: no capability needed). srs-burnerd writes there ONLY the read message of its own
 # per-family table (cpu_smu.c: RSMU 0xD5 on Zen 4 Raphael), one core's mask at a time, and reads the answer back; it
-# never sends a CO write (SRS 3.2 has none). "-": skipped when the driver is not loaded (it is picked up at the service's
-# next start; the service ends itself when idle). mp1_smu_cmd, hsmp_smu_cmd, smn and pm_table stay read-only. (One
+# never sends a CO write (SRS 3.2 has none). "-": skipped when the driver is not loaded when the service starts. The
+# service keeps running once started (an idle connection is closed, the service is not), so a driver loaded later (a
+# modprobe, a DKMS update) is writable only after "sudo systemctl restart srs-burnerd.service" or a restart of the PC;
+# until then the CO read says so ("read-only here: the ryzen_smu driver was loaded after SRS's GPU service started -
+# restart it once ..."). mp1_smu_cmd, hsmp_smu_cmd, smn and pm_table stay read-only. (One
 # ReadWritePaths= line: they are its last two entries.)
 # The kernel's tunables under /proc are read-only as ProtectKernelTunables= would make them.
 ReadOnlyPaths=/sys /proc/sys /proc/sysrq-trigger -/proc/irq -/proc/acpi -/proc/fs -/proc/bus

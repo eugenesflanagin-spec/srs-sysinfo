@@ -157,7 +157,9 @@ static int rd_exact(const char *path, void *b, size_t len)
 static const char *err_words(int e)
 {
     if (e == EACCES || e == EPERM) return "permission denied - it needs root (SRS reads it through its GPU service)";
-    if (e == EROFS) return "read-only here (the service's unit does not let it write the driver's files)";
+    /* (release check S3) the unit makes the two files writable only when the driver is there as the service starts */
+    if (e == EROFS) return "read-only here: the ryzen_smu driver was loaded after SRS's GPU service started - restart it once "
+                           "(sudo systemctl restart srs-burnerd.service)";
     if (e == ENOENT) return "the file is missing";
     if (e == EIO) return "the driver gave a short answer";
     return strerror(e);

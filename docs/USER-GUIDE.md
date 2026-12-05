@@ -5728,8 +5728,10 @@ verdict says "not yet", and for a run a crash or a closed SRS cut short it says 
 PC went down during its turn - probably not stable; Resume marks it failed." or "core 2 was not finished; Resume tests
 it again.". When every core passed but something makes that less certain, the verdict says so on the same line: the
 machine-check errors were not checked, some kernel log lines were lost, machine-check errors came in that could not
-be tied to a core (or came from cores not in this run), or the wait for late errors was cut short (Skip the wait,
-`--skip-late-wait`). Such a pass is shown **orange**; green only for a pass with none of these.
+be tied to a core (or came from cores not in this run), the wait for late errors was cut short (Skip the wait,
+`--skip-late-wait`, or Stop - so an Overnight run, which ends only by Stop, always ends orange), a core was skipped
+("1 core was skipped."), or the run went on after Resume from a crash (or an SRS stop) that no core was blamed for (see
+*When a run is cut short* below). Such a pass is shown **orange**; green only for a pass with none of these.
 
 #### The CO read from the CPU
 
@@ -5783,6 +5785,7 @@ again.
 | **CO: not read on this CPU yet** | SRS reads the CO only on **Zen 4 Raphael** (Ryzen 7000 desktop; Dragon Range laptops report as Raphael) - checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) against two real values: it read -25 while -25 was applied (by a boot-time SMU tool) and -10 after the BIOS was set to -10 (raw words 0xFFFFFFE7 / 0xFFFFFFF6). On Zen 3 Vermeer and Cezanne, Zen 4 Phoenix / Hawk Point and Zen 5 Granite Ridge the message is known from public sources too, but SRS does not send it yet; other CPUs have no known read. |
 | **CO: could not be read reliably (another SMU program is busy: ZenTune)** | The ryzen_smu driver has **one** command buffer for every program and no lock between them. Programs such as ZenTune, ZenSMU, ryzen_monitor or RyzenAdj may send their own commands at the same moment and mix up the answer. SRS therefore reads every core twice and only believes two passes that agree, with a good status, no echoed request and a value between -50 and +50 - up to 3 tries. If that fails, it says so and names the program it sees running (when it sees one); it does not refuse anything: the test runs, the CO column says **could not be read reliably**. Close that program and open the tab again to read it. |
 | **CO: not read - the SMU did not answer this read message (0xD5)** | Every try was refused by every core: the driver gave each core's request back unchanged (its "OK" for a command the SMU does not take). This is not another program being busy - this CPU or its firmware does not answer the message. |
+| **CO: not read - smu_args could not be written: read-only here: the ryzen_smu driver was loaded after SRS's GPU service started - restart it once (sudo systemctl restart srs-burnerd.service)** | The service makes the driver's two command files writable only when the driver is there as it starts; it keeps running after that. After a `modprobe` or a DKMS update of the driver, restart the service once (or the PC). |
 | **CO: not read - ...** | Anything else (no answer from the service in time, SRS in a Flatpak / Snap sandbox, ...), with the reason. |
 
 **Sources.** The SMU message that reads one core's CO (RSMU 0xD5 on Zen 4 / Zen 5, 0x7C Zen 3 Vermeer, 0xC3 Cezanne,
@@ -5838,7 +5841,11 @@ happened, in one of these ways:
   PC restarted. Resume tests that core again." It is handled like the case above.
 
 **Resume** keeps the results of the cores that finished; it asks first, as Start does (save your work - right after a
-crash too). **Start over** forgets that run and starts a new one with the settings shown (it asks first). **Dismiss** hides the banner until the tab opens again. A run that is still
+crash too). A crash while no core was under test (in the wait for late errors, or before a load began) - or an SRS stop
+without Stop whose core then passed its retest - fails no core, but the run remembers it: if every core passes after
+Resume, the verdict is orange and says "The PC went down once during this run while no core was under test - a pass is
+less certain (an idle crash can also come from a CO that is too low)." (or "The run was cut short once without Stop and
+went on after Resume - a pass is less certain."). **Start over** forgets that run and starts a new one with the settings shown (it asks first). **Dismiss** hides the banner until the tab opens again. A run that is still
 **going in another SRS window** (or in `sysreport-search cycle`) is recognised too: the banner says so ("Stop it
 there first: one Core Cycler run at a time per PC"), without Resume.
 
