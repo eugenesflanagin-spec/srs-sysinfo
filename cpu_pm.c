@@ -236,6 +236,24 @@ int cpm_get(const cpm_vals *v, int id, double *out)
     return CPM_OK;
 }
 
+int cpm_field_state(unsigned version, int id)
+{
+    cpm_vals v;
+    const cpm_field *f;
+    int i, n;
+    if (id < 0 || id >= CPMF_N) return CPM_NOT_MAPPED;
+    if (!(f = cpm_fields(version, &n))) return CPM_NOT_MAPPED;
+    memset(&v, 0, sizeof v);
+    v.version = version;
+    for (i = 0; i < n; i++)
+        if (f[i].id == id) {
+            double mid = f[i].hi > f[i].lo ? (f[i].lo + f[i].hi) / 2.0 : 1.0;   /* a value in the row's range, for either candidate */
+            v.have[id] = CPM_OK; v.v[id] = mid; v.cand[id][0] = v.cand[id][1] = mid;
+            return cpm_get(&v, id, NULL);
+        }
+    return CPM_NOT_MAPPED;
+}
+
 int cpm_decode_fabric(unsigned version, int codename, const float *t, int nfloat, cpm_vals *out, char *why, size_t wn)
 {
     static const int ids[3] = { CPMF_FCLK, CPMF_UCLK, CPMF_MCLK };

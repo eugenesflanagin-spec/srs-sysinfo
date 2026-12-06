@@ -1835,6 +1835,132 @@ static void t_eff_pm_reads(void)
     cpm_read_limit_reset();
 }
 
+
+/* ---- fix round 1 ---- */
+
+static void t_vf_slope_noise(void)
+{
+    cpk_point p[6];
+    cpk_vf_core *v = calloc(2, sizeof *v);
+    int i, n;
+    if (!v) { CHECK(0, "t_vf_slope_noise: memory"); return; }
+    /* a steady load: the clock jitters by 3 MHz, the voltage by 20 mV: no line, never a firm huge slope */
+    for (i = 0; i < 6; i++) vp(&p[i], 1, CL_INT, 1, 4800 + 3 * (i % 2), 1.100 + 0.020 * (i % 2), 1.0, 0);
+    n = cpk_vf(p, 6, v, 2);
+    CHECK(n == 1 && v[0].npt == 6 && isnan(v[0].slope_mv_per_100mhz), "t_vf_slope_noise: points 3 MHz apart with 20 mV noise: no slope (NAN)");
+    for (i = 0; i < 2; i++) vp(&p[i], 1, CL_INT, 1, 4800 + 40 * i, 1.100 + 0.004 * i, 1.0, 0);
+    n = cpk_vf(p, 2, v, 2);
+    CHECK(n == 1 && isnan(v[0].slope_mv_per_100mhz), "t_vf_slope_noise: only 40 MHz of spread (under 50): no slope");
+    for (i = 0; i < 2; i++) vp(&p[i], 1, CL_INT, 1, 4800 + 60 * i, 1.100 + 0.006 * i, 1.0, 0);
+    n = cpk_vf(p, 2, v, 2);
+    CHECK(n == 1 && fabs(v[0].slope_mv_per_100mhz - 10.0) < 0.01, "t_vf_slope_noise: 60 MHz of spread gives the line (10 mV per 100 MHz)");
+    free(v);
+}
+
+static void t_eff_coverage(void)
+{
+    cpk_point *p = calloc(64, sizeof *p);
+    cpk_eff_run r;
+    int i, rc;
+    if (!p) { CHECK(0, "t_eff_coverage: memory"); return; }
+    setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt", 1);
+    unsetenv("SRS_TEST_CPUSEE_EFF_LAX");
+    /* a 60 s step (end marker at 60 s) */
+    for (i = 0; i < 2; i++) ep(&p[i], 10.0 + 40 * i, 100.0, 4800);
+    pt(&p[2], 1, -1, 0, 0, 0, 0, 60, 0); p[2].t_s = 60.0; p[2].step_t_s = 0;
+    rc = cpk_eff(p, 3, 6000, &r);
+    CHECK(rc == -1 && r.per_joule == -1 && strstr(r.why, "too few package-power readings"), "t_eff_coverage: 2 readings in a 60 s run: no score, \"too few readings\"");
+    for (i = 0; i < 3; i++) ep(&p[i], 10.0 + 1 * i, 100.0, 4800);   /* 3 readings covering 2 s */
+    pt(&p[3], 1, -1, 0, 0, 0, 0, 60, 0); p[3].t_s = 60.0; p[3].step_t_s = 0;
+    CHECK(cpk_eff(p, 4, 6000, &r) == -1 && strstr(r.why, "too few"), "t_eff_coverage: 3 readings covering 2 of 60 s: no score");
+    for (i = 0; i < 3; i++) ep(&p[i], 10.0 + 10 * i, 100.0, 4800);   /* 3 readings covering 20 s (under half) */
+    p[3].t_s = 60.0;
+    CHECK(cpk_eff(p, 4, 6000, &r) == -1, "t_eff_coverage: 3 readings covering 20 of 60 s (under half): no score");
+    for (i = 0; i < 3; i++) ep(&p[i], 10.0 + 15 * i, 100.0, 4800);   /* exactly 30 s = half */
+    CHECK(cpk_eff(p, 4, 6000, &r) == 0 && r.nsamp == 3 && NEAR(r.covered_s, 30), "t_eff_coverage: 3 readings covering exactly half the run: a score");
+    for (i = 0; i < 2; i++) ep(&p[i], 0.0 + 60 * i, 100.0, 4800);   /* wide but only 2 readings */
+    pt(&p[2], 1, -1, 0, 0, 0, 0, 60, 0); p[2].t_s = 60.0; p[2].step_t_s = 0;
+    CHECK(cpk_eff(p, 3, 6000, &r) == -1, "t_eff_coverage: 2 readings covering the whole run: still no score (needs 3)");
+    setenv("SRS_TEST_CPUSEE_EFF_LAX", "1", 1);
+    CHECK(cpk_eff(p, 3, 6000, &r) == 0, "t_eff_coverage: the test hook turns the rule off for runs under a second");
+    free(p);
+}
+
+static void t_eff_save_twice(void)
+{
+    cpk_eff_run r, h[4];
+    char rp[600];
+    memset(&r, 0, sizeof r);
+    rr_state_path(rp, sizeof rp, "cpu-check-run.json", 1);
+    rr_write_synced(rp, "{}\n");
+    r.when = 1700002000LL; r.passes = 500; r.joules = 100; r.secs = 10; r.per_joule = 5.0; r.avg_w = 10;
+    CHECK(cpk_eff_save(&r) == 0 && cpk_eff_save(&r) == 0, "t_eff_save_twice: saving the same run twice");
+    CHECK(cpk_eff_history(h, 4) == 1, "t_eff_save_twice: one entry, not two");
+    r.when++;
+    CHECK(cpk_eff_save(&r) == 0 && cpk_eff_history(h, 4) == 2, "t_eff_save_twice: a different run is added");
+}
+
+static void t_start_many_cores(void)
+{
+    char r16[300], p[400], q[400], why[300] = "";
+    char *old = strdup(getenv("SRS_TEST_SYSFS_ROOT"));
+    int i, rc, calls = g_burn_calls;
+    cpk_cfg c;
+    snprintf(r16, sizeof r16, "%s/root16", base);
+    mkdir(r16, 0755);
+    {   /* 16 cores, one thread each */
+        char save[260];
+        snprintf(save, sizeof save, "%s", root);
+        snprintf(root, sizeof root, "%s", r16);
+        for (i = 0; i < 16; i++) {
+            snprintf(p, sizeof p, "sys/devices/system/cpu/cpu%d/topology/core_id", i);              snprintf(q, sizeof q, "%d", i); put(p, q);
+            snprintf(p, sizeof p, "sys/devices/system/cpu/cpu%d/topology/physical_package_id", i);  put(p, "0");
+            snprintf(p, sizeof p, "sys/devices/system/cpu/cpu%d/topology/die_id", i);               put(p, "0");
+            snprintf(p, sizeof p, "sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", i); put(p, q);
+            snprintf(p, sizeof p, "sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", i);      put(p, "5000000");
+        }
+        snprintf(root, sizeof root, "%s", save);
+    }
+    setenv("SRS_TEST_SYSFS_ROOT", r16, 1);
+    setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt", 1);
+    memset(&c, 0, sizeof c);
+    c.kind = CPK_VF;
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == -1 && strstr(why, "V/F needs the per-core voltage") && strstr(why, "16 cores"), "t_start_many_cores: V/F on 16 cores is refused with the gate's words");
+    if (rc != -1) printf("        why: %s\n", why);
+    c.kind = CPK_EFF;
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == -1 && strstr(why, "package power") && strstr(why, "16 cores"), "t_start_many_cores: Efficiency on 16 cores is refused too");
+    CHECK(cpk_active() == 0 && lock_free() && g_burn_calls == calls, "t_start_many_cores: no check running, no lock, the gate (and any load) never reached");
+    setenv("SRS_TEST_SYSFS_ROOT", old, 1);
+    free(old);
+    unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
+}
+
+static void t_vf_no_pm_stops(void)
+{
+    char dd[300], f[400], why[300] = "";
+    char *old = strdup(getenv("SRS_RSMU_DIR"));
+    unsigned ver = 0x540104;
+    FILE *fp;
+    cpk_cfg c;
+    cpk_status st;
+    snprintf(dd, sizeof dd, "%s/rsmu-short", base);
+    mkdir(dd, 0755);
+    snprintf(f, sizeof f, "%s/pm_table_version", dd); if ((fp = fopen(f, "wb"))) { fwrite(&ver, 4, 1, fp); fclose(fp); }
+    snprintf(f, sizeof f, "%s/pm_table", dd);         if ((fp = fopen(f, "wb"))) { fwrite(&ver, 4, 1, fp); fclose(fp); }   /* far too short */
+    setenv("SRS_RSMU_DIR", dd, 1);
+    cpm_read_limit_reset();
+    cfg_vf(&c);
+    CHECK(cpk_start(&c, why, sizeof why) == 0, "t_vf_no_pm_stops: starts (the header is fine)");
+    CHECK(run_to_end(&st, 15), "t_vf_no_pm_stops: ends");
+    CHECK(st.nsteps > 1 && st.step == 1 && !st.stopped && strstr(st.end_why, "first step"), "t_vf_no_pm_stops: no PM reading in step 1: the check stops there, with a why");
+    CHECK(strstr(st.status, "could not be read") != NULL && lock_free(), "t_vf_no_pm_stops: the status says so; the lock is let go");
+    setenv("SRS_RSMU_DIR", old, 1);
+    free(old);
+    cpm_read_limit_reset();
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/cpu-checks-unit-XXXXXX", p[400];
@@ -1860,6 +1986,7 @@ int main(void)
     setenv("SRS_TEST_CPUSEE_KMSG", kmsg, 1);
     setenv("SRS_TEST_CPUSEE_QUIET_MS", "100", 1);
     setenv("SRS_TEST_CPUSEE_SECS", "0.8", 1);
+    setenv("SRS_TEST_CPUSEE_EFF_LAX", "1", 1);   /* runs under a second have one PM reading: the thin-run rule is off except in t_eff_coverage */
     setenv("SRS_TEST_CPUSEE_OTHER_PCT", "0", 1);
     setenv("SRS_TEST_CPUSEE_PM_MIN_MS", "100", 1);   /* steps under 1 s need fresh readings; the real 1 s: t_pm_hammer, t_pm_check_reads */
     setenv("SRS_TEST_BENCH_LOCK", benchlock, 1);
@@ -1922,6 +2049,11 @@ int main(void)
     t_vf_refuse();
     t_vf_run();
     t_vf_stop();
+    t_vf_slope_noise();
+    t_eff_coverage();
+    t_eff_save_twice();
+    t_start_many_cores();
+    t_vf_no_pm_stops();
     CHECK(no_blocked(), "no BLOCKED in the fake log (whole run)");
     { char c[600]; snprintf(c, sizeof c, "chmod -R u+rwX %s; rm -rf %s", d, d); if (system(c)) {} }
     printf("%d checks, %d failed\n", checks, fails);

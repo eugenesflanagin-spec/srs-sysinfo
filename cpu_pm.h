@@ -72,6 +72,10 @@ const cpm_cfield *cpm_cfield_by_key(unsigned version, const char *key);
    written only on CPM_OK). A provisional row is CPM_NOT_READ unless the test hook confirms it. */
 int cpm_get(const cpm_vals *v, int id, double *out);
 
+/* the state cpm_get would give a field of this table version once it is decoded: CPM_OK, CPM_NOT_READ (a provisional row, not yet
+   confirmed by C-1 or the test hook), CPM_NOT_MAPPED. For a caller that must know before any table is read */
+int cpm_field_state(unsigned version, int id);
+
 /* the gates, on the header alone (0 = go on; -1 = why, the words below) */
 int cpm_gate(unsigned version, int ncore, char *why, size_t wn);                 /* core fields */
 int cpm_gate_fabric(unsigned version, int codename, char *why, size_t wn);       /* fabric clocks */

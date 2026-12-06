@@ -102,9 +102,10 @@ typedef struct {
    The clock is the PM table's where read (clk_src; basis_open = it is on the unconfirmed basis, C-1) else cpufreq's.
    Fields from lim_ppt on are task 8's extras (-1 = not read): the limits seen, and the machine checks of the run (mce, -1 =
    not watched, never 0 then). The runner itself adds a finished, clean run to the history (cpk_eff_save) and writes the "eff"
-   key: a front end must NOT save the same run again. co_line: the CO line the front end gave cpk_cfg (300 = A's co_line, D3 / F18). */
+   key: a front end must NOT save the same run again (a second cpk_eff_save of the very same run is a no-op). A score needs at least 3
+   readings covering half the run, else -1 with `why` (words in out->why for -1 / -2). co_line: the CO line the front end gave cpk_cfg (300 = A's co_line, D3 / F18). */
 typedef struct { double secs, passes, joules, per_joule, avg_w, avg_mhz; long long when; char co_line[300];
-                 double lim_ppt, lim_tdc, lim_edc, lim_thm; int mce, nsamp, clk_src, basis_open; double covered_s; } cpk_eff_run;
+                 double lim_ppt, lim_tdc, lim_edc, lim_thm; int mce, nsamp, clk_src, basis_open; double covered_s; char why[200]; } cpk_eff_run;
 
 typedef struct {
     int running, kind, step, nsteps; double step_left_s;
