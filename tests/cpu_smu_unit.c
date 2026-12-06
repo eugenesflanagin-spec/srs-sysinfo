@@ -21,6 +21,7 @@
 #include "cpu_topo.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -720,7 +721,10 @@ static void t_smu_set_roundtrip(void)
     free(l);
     for (i = 0; i < 8; i++) { want_core[i] = i; want_co[i] = i == 2 ? -12 : -25; }
     CHECK(cs_vec_diff(&r, want_core, want_co, 8, diff, &unc) == 0 && unc == 0, "  ... cs_vec_diff: 0 differences, nothing unconfirmed");
-    CHECK(cs_smu_set(root, 0, 3, why, sizeof why) == 0 && cs_smu_read(root, &r) == 0 && r.co[0] == 3, "a positive value: core 0 at +3 reads +3");
+    log_reset();
+    CHECK(cs_smu_set(root, 0, 3, why, sizeof why) == CS_NOT_SENT && log_lines() == 0 && cs_smu_read(root, &r) == 0 && r.co[0] == -25,
+          "a positive value (core 0 at +3): refused by the central rule (a CO write is CS_CO_MIN..0), nothing written");
+    CHECK(cs_smu_set(root, 0, 0, why, sizeof why) == 0 && cs_smu_read(root, &r) == 0 && r.co[0] == 0, "0 is allowed: core 0 at 0 reads 0");
     CHECK(cs_smu_set(root, 9, -12, why, sizeof why) == -1 && strstr(why, "core 9"), "a core that is not there: -1");
     CHECK(cs_smu_set(root, 2, -51, why, sizeof why) == -1 && cs_smu_set(root, 2, 51, why, sizeof why) == -1, "a CO outside -50..50: -1");
     CHECK(log_count("FORBIDDEN") == 0, "  ... nothing forbidden");
@@ -1107,13 +1111,14 @@ static void t_guard_symlink(void)
 
 /* IR-8: chain D's write hook is told which file an fd is (the tracked path and its kind). This unit defines the hook (made
    visible to the preloaded library with --export-dynamic-symbol), so the made-up driver calls it; it records and passes */
-static volatile int dhook_on;
+static volatile int dhook_on, dhook_off_at_args;
 static char dhook_path[600];
 static int dhook_kind = -1, dhook_calls;
 ssize_t fake_hw_d_write(int fd, const char *path, int kind, const void *buf, size_t n);
 ssize_t fake_hw_d_write(int fd, const char *path, int kind, const void *buf, size_t n)
 {
     (void)fd; (void)buf; (void)n;
+    if (dhook_off_at_args && kind == 4) cs_smu_writes_disable();   /* (fix round 3) writes switched off between smu_args and rsmu_cmd */
     if (!dhook_on) return -2;
     dhook_calls++;
     snprintf(dhook_path, sizeof dhook_path, "%s", path ? path : "");
@@ -1140,6 +1145,123 @@ static void t_fake_d_hook_path(void)
     dhook_on = 0;
     CHECK(dhook_calls == 0 && log_count("FORBIDDEN") >= 3, "a never-list opcode, an mp1_smu_cmd write and a 1-byte opcode never reach the hook: FORBIDDEN first");
     log_reset();
+}
+
+/* ================================================================== 4.0 Task 5, fix round 3 */
+/* the central argument rule (cs_ops): the row's arg_ok and lo/hi can only add. The reviewer's three bad arguments, on a
+   good 8-core desktop Raphael with the switch on */
+static int r3_any(const void *row, unsigned a, char *w, size_t n) { (void)row; (void)a; (void)w; (void)n; return 1; }
+static int r3_off_gate(const char *r, char *w, size_t n) { (void)r; (void)w; (void)n; cs_smu_writes_disable(); return 1; }
+static void t_central_args(void)
+{
+    static const cs_msg_row wide[] = { { 20, CS_W_SET_CO, 0x06u, "CO", INT_MIN, INT_MAX, "test only: INT_MIN..INT_MAX, generic check", NULL, NULL } };
+    static const cs_msg_row anyset[] = { { 20, CS_W_SET_CO, 0x06u, "CO", -50, 50, "test only: arg_ok always yes", r3_any, NULL } };
+    static const cs_msg_row anyget[] = { { 20, CS_W_GET_CO, 0xD5u, "CO", -50, 50, "test only: read, arg_ok always yes", r3_any, NULL } };
+    static const unsigned bad[] = { 0x00208000u, 0x0FAFFFF4u, 0x7FFFFFFFu };
+    static const char *const bname[] = { "0x00208000 (CO -32768)", "0x0FAFFFF4 (reserved bits set)", "0x7FFFFFFF" };
+    const cs_msg_row *tabs[3] = { wide, anyset, cs_co_msgs };
+    const char *tname[3] = { "an INT_MIN..INT_MAX row", "an always-yes arg_ok row", "A's own table" };
+    unsigned out = 0, st = 0;
+    char why[300], what[300];
+    int k, b;
+    printf("== the central argument rule for a write (fix round 3)\n");
+    cs_smu_writes_enable();
+    for (k = 0; k < 3; k++)
+        for (b = 0; b < 3; b++) {
+            raphael8("r3args");
+            snprintf(what, sizeof what, "%s, %s: refused, nothing written", tname[k], bname[b]);
+            CHECK(cs_smu_send(root, tabs[k], k == 2 ? cs_co_nmsgs : 1, 0x06u, bad[b], &out, &st, why, sizeof why) == CS_NOT_SENT && log_lines() == 0, what);
+        }
+    raphael8("r3pos");
+    CHECK(cs_smu_send(root, anyset, 1, 0x06u, 0x00200003u, &out, &st, why, sizeof why) == CS_NOT_SENT && log_lines() == 0,
+          "an always-yes arg_ok row, CO +3: refused (a CO write is CS_CO_MIN..0), nothing written");
+    CHECK(cs_smu_send(root, anyset, 1, 0x06u, 0x0020FFF4u, &out, &st, why, sizeof why) == 0 && log_count("\tstatus 0x01 set core-mask 0x00200000 co -12") == 1,
+          "  ... a valid argument (core 2 at -12) through that row: sent (the central rule passed)");
+    raphael8("r3read");
+    CHECK(cs_smu_send(root, anyget, 1, 0xD5u, 0xFFFFFFFFu, &out, &st, why, sizeof why) == CS_NOT_SENT && log_lines() == 0,
+          "a read row with an always-yes arg_ok and a junk argument: refused by the central read rule, nothing written");
+    CHECK(cs_smu_send(root, anyget, 1, 0xD5u, 0x00200000u, &out, &st, why, sizeof why) == 0 && st == 1, "  ... a bare mask through it: sent");
+}
+
+static void t_ops_table(void)
+{
+    size_t i, j;
+    int uniq = 1, rules = 1;
+    char why[300];
+    const cs_op_class *set = cs_op_find(20, 0x06u);
+    printf("== the central list itself (fix round 3)\n");
+    for (i = 0; i < cs_nops; i++) {
+        for (j = 0; j < i; j++) if (cs_ops[i].codename == cs_ops[j].codename && cs_ops[i].opcode == cs_ops[j].opcode) uniq = 0;
+        if (!cs_ops[i].mask || !cs_ops[i].vtype) rules = 0;
+    }
+    CHECK(uniq, "cs_ops has unique (codename, opcode) pairs");
+    CHECK(rules, "every cs_ops entry has an argument rule (a message without one is never sent)");
+    CHECK(set && set->mask == 0xF070FFFFu && set->vtype == CS_V_INT16_LOW && set->lo == CS_CO_MIN && set->hi == 0,
+          "0x06: allowed bits 0xF070FFFF (CCD 31:28, slot 22:20, CO 15:0), the CO an int16 in CS_CO_MIN..0");
+    CHECK(cs_op_arg_ok(set, 0x1070FFCEu, why, sizeof why) && !cs_op_arg_ok(set, 0x0070FFCDu, why, sizeof why) &&
+          !cs_op_arg_ok(set, 0x00700001u, why, sizeof why) && !cs_op_arg_ok(set, 0x00800000u, why, sizeof why),
+          "  ... CCD 1 core 7 at -50 allowed; -51, +1 and bit 23 refused");
+    {
+        cs_op_class none = { 20, 0x06u, CS_W_SET_CO, CS_K_WRITE, CS_G_CO, 0, 0, 0, 0 };
+        CHECK(!cs_op_arg_ok(&none, 0x0020FFF4u, why, sizeof why) && strstr(why, "no argument rule"), "an entry without an argument rule refuses every argument");
+    }
+    raphael8("r3gate");
+    CHECK(cs_builtin_gate(99, root, 20, 0x06u, why, sizeof why) == 0 && strstr(why, "unknown write gate"), "builtin_gate's default: an unknown gate refuses");
+    CHECK(cs_builtin_gate(CS_G_CO, root, 20, 0x06u, why, sizeof why) == 1, "  ... CS_G_CO on an 8-core desktop Raphael: yes");
+    CHECK(log_lines() == 0, "  ... a gate sends nothing");
+}
+
+/* the write switch is read again right before smu_args and right before rsmu_cmd */
+static void t_switch_recheck(void)
+{
+    static const cs_msg_row offg[] = { { 20, CS_W_SET_CO, 0x06u, "CO", -50, 0, "test only: a row gate that switches writes off", r3_any, r3_off_gate } };
+    unsigned out = 0, st = 0;
+    char why[300];
+    printf("== the write switch is read again before the writes (fix round 3)\n");
+    raphael8("r3switch");
+    cs_smu_writes_enable();
+    CHECK(cs_smu_send(root, offg, 1, 0x06u, 0x0020FFF4u, &out, &st, why, sizeof why) == CS_NOT_SENT && strstr(why, "srs-burnerd") && log_lines() == 0,
+          "a row gate that switches writes off: its own send stops, nothing written");
+    cs_smu_writes_enable();
+    log_reset();
+    dhook_off_at_args = 1;   /* the IR-8 stub switches writes off when smu_args is written */
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, 0x06u, 0x0020FFF4u, &out, &st, why, sizeof why) == CS_NOT_SENT && strstr(why, "srs-burnerd") &&
+          log_count("smu_args\targ0") == 1 && log_count("rsmu_cmd") == 0,
+          "writes switched off between smu_args and rsmu_cmd: CS_NOT_SENT, rsmu_cmd never written");
+    dhook_off_at_args = 0;
+    cs_smu_writes_enable();
+    log_reset();
+}
+
+/* the codename file is parsed strictly: digits and an optional newline */
+static void t_codename_strict(void)
+{
+    static const char *const badc[] = { "20junk\n", "+20\n", "", "99999999999999999999\n", " 20\n", "20\n\n", "-20\n" };
+    unsigned out = 0, st = 0;
+    char why[300], what[200];
+    cs_read r;
+    size_t k;
+    printf("== the codename is read strictly (fix round 3)\n");
+    for (k = 0; k < sizeof badc / sizeof badc[0]; k++) {
+        raphael8("r3cn");
+        PUTS(badc[k], "/sys/kernel/ryzen_smu_drv/codename");
+        log_reset();
+        {
+            char shown[64];
+            size_t i, o = 0;
+            for (i = 0; badc[k][i] && o + 3 < sizeof shown; i++) {
+                if (badc[k][i] == '\n') { shown[o++] = '\\'; shown[o++] = 'n'; } else shown[o++] = badc[k][i];
+            }
+            shown[o] = 0;
+            snprintf(what, sizeof what, "codename file \"%s\": refused, nothing written; the read is not asked either", shown);
+        }
+        CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, 0xD5u, 0x00200000u, &out, &st, why, sizeof why) == CS_NOT_SENT && log_lines() == 0 &&
+              cs_precheck(root, &r) == 0 && r.state == COS_FAILED, what);
+    }
+    raphael8("r3cnok");
+    PUTS("20", "/sys/kernel/ryzen_smu_drv/codename");
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, 0xD5u, 0x00200000u, &out, &st, why, sizeof why) == 0 && cs_precheck(root, &r) == 1,
+          "codename \"20\" without a newline: allowed");
 }
 
 int main(void)
@@ -1184,6 +1306,10 @@ int main(void)
     t_sent_flag();
     t_guard_symlink();
     t_fake_d_hook_path();
+    t_central_args();
+    t_ops_table();
+    t_switch_recheck();
+    t_codename_strict();
     log_reset();
     CHECK(!blocked, "the shim never saw an open of the real driver");
     {   /* the shim's guard folds the path first: a guarded real path spelled with extra slashes, "." and ".." is still refused

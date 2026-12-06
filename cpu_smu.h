@@ -161,6 +161,12 @@ void cs_smu_writes_disable(void);   /* switch off again (always safe: only refus
 /* is the open file fd on the right file system? real = 1: it must be on sysfs (the real driver); real = 0: it must NOT
    be (test mode: a file on sysfs is a real kernel file). 1 = yes; 0 = no (why). Exported for the unit test */
 int cs_fd_fs_ok(int fd, int real, char *why, size_t n);
+/* (fix round 3) a write's built-in gate (cs_ops.gate) - CS_G_CO = the CO write gate; an unknown gate says no. 1 = this CPU
+   may receive the message; 0 = no (why). cs_smu_send runs it for every write; exported for the unit test. Chain D adds its
+   case here */
+int cs_builtin_gate(int gate, const char *root, int codename, unsigned opcode, char *why, size_t n);
+/* (fix round 3) the driver's codename file, strictly: 1 to 4 digits (0 .. 1000) and at most one newline. 0 = *v set */
+int cs_parse_codename(const char *s, long *v);
 /* the set message's argument for one core: (ccd << 28) | ((core_in_ccd % 8) << 20) | (co & 0xFFFF). 0; -1 = co outside
    CS_CO_MIN..CS_CO_MAX, f has no set_msg, ccd outside 0..15 or a negative slot, or a result with bits 27:24 / 19:16 set (V2) */
 int cs_set_arg(const cs_family *f, int ccd, int core_in_ccd, int co, unsigned *arg);
@@ -185,7 +191,9 @@ int cs_vec_diff(const cs_read *got, const int *want_core, const int *want_co, in
    refuses (CS_NOT_SENT, nothing written): any opcode on the never-list (checked FIRST); a root that is not a made-up one
    in test mode (see the top of this file); a driver codename file it cannot read (it reads it itself, every send); an
    opcode with no row in the table for THIS CPU's codename (rows match codename and opcode); an arg0 that fails that row's
-   own check (V2); a row whose `which` disagrees with the central list (cs_ops in cpu_smu_msgs.c). Whether the message
+   own check (V2); a row whose `which` disagrees with the central list (cs_ops in cpu_smu_msgs.c), or an argument that
+   fails that list's central rule (allowed bits, value range: 0x06 = mask | CO CS_CO_MIN..0) - the row's own check runs
+   after it and can only refuse more. Whether the message
    is a WRITE comes from that central list, never from the caller's row: anything not listed as a read is a write, and a
    write is refused unless it has a built-in gate there, srs-burnerd's write switch is on, the built-in gate says yes
    (0x06: the CO write gate - Raphael desktop, one CCD, all 8 cores) and the row's own extra gate, if any, says yes too

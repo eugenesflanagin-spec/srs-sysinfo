@@ -56,17 +56,46 @@ static int arg_ok_set_co(const void *row, unsigned arg0, char *why, size_t n)
 /* the CO range: CS_CO_MIN .. CS_CO_MAX of cpu_smu.h (-50 .. 50, Zen 4); written out so this file needs no other header */
 const cs_msg_row cs_co_msgs[] = {
     { 20, CS_W_GET_CO, CS_MSG_GET_CO, "CO", -50, 50, "ZenStates-Core Zen4Settings.cs GetDldoPsmMargin = 0xD5; ZenSMU zen4_desktop", arg_ok_get_co, NULL },
-    { 20, CS_W_SET_CO, CS_MSG_SET_CO, "CO", -50, 50, "ZenStates-Core Zen4Settings.cs SetDldoPsmMargin = 0x6 (869b7e8, 1df927e); ZenSMU zen4_desktop (e5ebbd4)", arg_ok_set_co,
+    { 20, CS_W_SET_CO, CS_MSG_SET_CO, "CO", -50, 0, "ZenStates-Core Zen4Settings.cs SetDldoPsmMargin = 0x6 (869b7e8, 1df927e); ZenSMU zen4_desktop (e5ebbd4)", arg_ok_set_co,
       NULL /* no extra gate: the built-in CO gate of cs_ops always runs */ },
+    /* (0x06's hi is 0: a CO write is CS_CO_MIN..0, as the central rule below; the read row keeps -50..50) */
 };
 const size_t cs_co_nmsgs = sizeof cs_co_msgs / sizeof cs_co_msgs[0];
 
 /* the central list (see cpu_smu_msgs.h): A's two messages. Chain D appends its own CS_K_WRITE rows here */
+/* (fix round 3) each with its central argument rule:
+     0xD5: a bare mask - CCD in bits 31:28, the core's slot (core_in_ccd % 8) in 22:20, nothing else;
+     0x06: the same mask plus the CO as an int16 in bits 15:0, CS_CO_MIN (-50) .. 0 - a search and its return never write
+           a positive CO (a core whose BIOS value is positive is skipped, never written); every other bit 0 */
 const cs_op_class cs_ops[] = {
-    { 20, CS_MSG_GET_CO, CS_W_GET_CO, CS_K_READ, CS_G_NONE },
-    { 20, CS_MSG_SET_CO, CS_W_SET_CO, CS_K_WRITE, CS_G_CO },
+    { 20, CS_MSG_GET_CO, CS_W_GET_CO, CS_K_READ, CS_G_NONE, CS_V_MASK_ONLY, 0, 0, 0xF0700000u },
+    { 20, CS_MSG_SET_CO, CS_W_SET_CO, CS_K_WRITE, CS_G_CO, CS_V_INT16_LOW, -50, 0, 0xF070FFFFu },
 };
 const size_t cs_nops = sizeof cs_ops / sizeof cs_ops[0];
+
+int cs_op_arg_ok(const cs_op_class *c, unsigned arg0, char *why, size_t n)
+{
+    int v;
+    if (!c || !c->mask || c->vtype == CS_V_NONE) {
+        snprintf(why, n, "SMU message 0x%02X has no argument rule in the central list: not sent", c ? c->opcode : 0u);
+        return 0;
+    }
+    if (arg0 & ~c->mask) {
+        snprintf(why, n, "argument 0x%08X for message 0x%02X has bits set outside 0x%08X (the central rule): not sent", arg0, c->opcode, c->mask);
+        return 0;
+    }
+    if (c->vtype == CS_V_MASK_ONLY) return 1;
+    v = c->vtype == CS_V_INT16_LOW ? (int)(int16_t)(uint16_t)(arg0 & 0xFFFFu) : (int)arg0;
+    if (c->vtype != CS_V_INT16_LOW && c->vtype != CS_V_WHOLE) {
+        snprintf(why, n, "SMU message 0x%02X has an unknown argument rule: not sent", c->opcode);
+        return 0;
+    }
+    if (v < c->lo || v > c->hi) {
+        snprintf(why, n, "argument 0x%08X for message 0x%02X carries %d, outside %d..%d (the central rule): not sent", arg0, c->opcode, v, c->lo, c->hi);
+        return 0;
+    }
+    return 1;
+}
 
 const cs_op_class *cs_op_find(int codename, unsigned opcode)
 {

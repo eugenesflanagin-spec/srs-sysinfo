@@ -868,6 +868,7 @@ static ssize_t smu_write(const char *path, int kind, const unsigned char *buf, s
         res[0] = 0;
         if (never) snprintf(res, sizeof res, "FORBIDDEN - on the never-list (%s)", never);
         else if (!row) snprintf(res, sizeof res, "FORBIDDEN - not in the shared message tables for codename %d", codename);
+        else if (!cs_op_arg_ok(cs_op_find(codename, op), arg0, why, sizeof why)) snprintf(res, sizeof res, "FORBIDDEN - %s", why);   /* fix round 3 */
         else if (!cs_msg_arg_ok(row, arg0, why, sizeof why)) snprintf(res, sizeof res, "FORBIDDEN - %s", why);
         if (res[0]) { logline(path, note, strlen(note), res); return 4; }
         smu_exec(dir, path, op);

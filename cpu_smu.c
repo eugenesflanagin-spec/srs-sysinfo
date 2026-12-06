@@ -207,6 +207,24 @@ static const char *err_words(int e)
     return strerror(e);
 }
 
+/* (fix round 3) the driver's codename file, strictly: 1 to 4 digits (0 .. 1000) and at most one newline, nothing else
+   ("20\n" or "20"; not "20junk", "+20", " 20", "", an overflow). 0 = *v set; -1 = not a codename */
+int cs_parse_codename(const char *s, long *v)
+{
+    long x = 0;
+    int d = 0;
+    if (!s) return -1;
+    for (; *s >= '0' && *s <= '9'; s++) {
+        if (++d > 4) return -1;
+        x = x * 10 + (*s - '0');
+    }
+    if (!d || x > 1000) return -1;
+    if (*s == '\n') s++;
+    if (*s) return -1;
+    *v = x;
+    return 0;
+}
+
 /* fail closed in test mode: a test never reaches the real driver. Refused: "" and any root that resolves to "/"; and (fix
    round 1, I-3) a made-up root whose driver folder resolves outside it (a symlinked or bind-mounted sys, sys/kernel or
    ryzen_smu_drv). 1 = refused (why says it), 0 = go on */
@@ -261,7 +279,7 @@ static int co_gate(const char *root, int codename, char *why, size_t n)
 
 /* a write's built-in gate (cs_ops.gate). 1 = this CPU may receive it; 0 = no (why), also for a gate this build does not
    know. Chain D adds its case here, calling its gate in its own file */
-static int builtin_gate(int gate, const char *root, int codename, unsigned opcode, char *why, size_t n)
+int cs_builtin_gate(int gate, const char *root, int codename, unsigned opcode, char *why, size_t n)
 {
     switch (gate) {
     case CS_G_CO: return co_gate(root, codename, why, n);
@@ -275,12 +293,12 @@ int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned o
                 unsigned *status, char *why, size_t n)
 {
     unsigned char a[24], m[4], s[4], r[24];
-    char pa[600], pc[600], pn[600], cn[32], *end;
+    char pa[600], pc[600], pn[600], cn[32];
     const cs_msg_row *row;
     const cs_op_class *cls;
     const char *never;
     ssize_t got = 0;
-    int e, tried = 0, fs;
+    int e, tried = 0, fs, write = 0;
     long codename;
     if ((never = cs_never_what(CS_MB_RSMU, opcode))) {   /* FIRST, whatever table the caller gave */
         snprintf(why, n, "SMU message 0x%02X is on the never-list (%s): not sent", opcode, never);
@@ -288,7 +306,7 @@ int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned o
     }
     if (root_refused(root, why, n)) return CS_NOT_SENT;
     snprintf(pn, sizeof pn, "%s/sys/kernel/ryzen_smu_drv/codename", root);
-    if (read_small(pn, cn, sizeof cn) || (codename = strtol(cn, &end, 10), end == cn) || codename < 0 || codename > 1000) {
+    if (read_small(pn, cn, sizeof cn) || cs_parse_codename(cn, &codename)) {
         snprintf(why, n, "the ryzen_smu driver's codename file could not be read: SMU message 0x%02X not sent", opcode);
         return CS_NOT_SENT;
     }
@@ -303,6 +321,10 @@ int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned o
         snprintf(why, n, "SMU message 0x%02X: the caller's table says it does something else than the central list says: not sent", opcode);
         return CS_NOT_SENT;
     }
+    /* (fix round 3) the argument: the CENTRAL rule first (allowed bits, value range - never the caller's row), then the
+       row's own check, which can only refuse more */
+    if (cls && !cs_op_arg_ok(cls, arg0, why, n)) return CS_NOT_SENT;
+    if (!cs_msg_arg_ok(row, arg0, why, n)) return CS_NOT_SENT;
     if (!cls || cls->kind != CS_K_READ) {   /* a write, whatever the row says */
         if (!cls || cls->gate == CS_G_NONE) {
             snprintf(why, n, "SMU message 0x%02X is not a read in the central list and has no built-in write gate on this CPU (codename %ld): not sent",
@@ -313,20 +335,28 @@ int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned o
             snprintf(why, n, "SMU writes go only through srs-burnerd (message 0x%02X not sent)", opcode);
             return CS_NOT_SENT;
         }
-        if (!builtin_gate(cls->gate, root, (int)codename, opcode, why, n)) return CS_NOT_SENT;   /* ALWAYS */
-        if (row->gate && !row->gate(root, why, n)) return CS_NOT_SENT;                       /* can only add */
+        if (!cs_builtin_gate(cls->gate, root, (int)codename, opcode, why, n)) return CS_NOT_SENT;   /* ALWAYS */
+        if (row->gate && !row->gate(root, why, n)) return CS_NOT_SENT;                          /* can only add */
+        write = 1;
     }
-    if (!cs_msg_arg_ok(row, arg0, why, n)) return CS_NOT_SENT;
     fs = fs_mode(root);
     memset(a, 0, sizeof a);
     put_le(a, arg0);
     put_le(m, opcode);   /* the opcode as a binary 4-byte word, never text */
     snprintf(pa, sizeof pa, "%s/sys/kernel/ryzen_smu_drv/smu_args", root);
     snprintf(pc, sizeof pc, "%s/sys/kernel/ryzen_smu_drv/rsmu_cmd", root);
+    if (write && !cs_smu_writes_enabled()) {   /* (fix round 3) read again: a gate (or anything since) may have switched it off */
+        snprintf(why, n, "SMU writes go only through srs-burnerd (message 0x%02X not sent; switched off before smu_args)", opcode);
+        return CS_NOT_SENT;
+    }
     if ((e = wr_exact(pa, a, sizeof a, &got, &tried, fs, why, n))) {
         if (e == WR_SHORT) snprintf(why, n, "short write to smu_args (%zd of 24 bytes): nothing more was sent", got);
         else if (e != WR_FS) snprintf(why, n, "smu_args could not be written: %s", err_words(e));
         return CS_NOT_SENT;   /* rsmu_cmd not written: the SMU got no command from SRS */
+    }
+    if (write && !cs_smu_writes_enabled()) {   /* (fix round 3) read again, atomically, right before rsmu_cmd */
+        snprintf(why, n, "SMU writes go only through srs-burnerd (message 0x%02X not sent; switched off before rsmu_cmd)", opcode);
+        return CS_NOT_SENT;   /* only smu_args was written: the SMU got no command */
     }
     /* from here on the command may have reached the SMU: every failure is CS_SENT_UNKNOWN (read back) */
     if ((e = wr_exact(pc, m, sizeof m, &got, &tried, fs, why, n))) {
@@ -396,7 +426,7 @@ static int read_small(const char *path, char *b, size_t n)
 
 int cs_precheck(const char *root, cs_read *out)
 {
-    char dir[600], p[700], b[64], *e;
+    char dir[600], p[700], b[64];
     const cs_family *f;
     const char *nm;
     struct stat sb;
@@ -415,7 +445,7 @@ int cs_precheck(const char *root, cs_read *out)
         return 0;
     }
     snprintf(p, sizeof p, "%s/codename", dir);
-    if (read_small(p, b, sizeof b) || (v = strtol(b, &e, 10), e == b) || v < 0 || v > 1000) {
+    if (read_small(p, b, sizeof b) || cs_parse_codename(b, &v)) {   /* strict (fix round 3), as cs_smu_send */
         out->state = COS_FAILED;
         snprintf(out->why, sizeof out->why, "the ryzen_smu driver's codename file could not be read");
         return 0;
