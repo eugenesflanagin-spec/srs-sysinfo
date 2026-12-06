@@ -45,6 +45,7 @@
  *   ec-slow              (task 11) each read-open of the made-up io takes 600 ms (a slow EC: 256 transactions), so asks overlap
  *   ec-tick              (task 11) each read-open of the made-up io first adds 1 to its byte 0x42 (a register that changes
  *                        between two reads)
+ *   ec-crawl             (task 11 fix round 1) each read / pread of the made-up io takes 400 ms (an EC that answers, slowly)
  *
  * Test code only (built by make test-burnerd / test-cpu-see into DIST/test); never installed, never shipped.
  *
@@ -458,6 +459,7 @@ ssize_t read(int fd, void *buf, size_t n)
 {
     int cpu;
     hc_init();
+    if (hc_fault("ec-crawl", NULL) && hc_is_ec(fd)) { struct timespec ts = { 0, 400 * 1000000L }; nanosleep(&ts, NULL); }   /* task 11 */
     if (hc_is_smn(fd)) return hc_smn_read(buf, n, 0);
     if ((cpu = hc_msr_cpu(fd)) >= 0) return hc_msr_read(cpu, buf, n, lseek(fd, 0, SEEK_CUR));
     return h_read(fd, buf, n);
@@ -467,6 +469,7 @@ ssize_t pread(int fd, void *buf, size_t n, off_t off)
 {
     int cpu;
     hc_init();
+    if (hc_fault("ec-crawl", NULL) && hc_is_ec(fd)) { struct timespec ts = { 0, 400 * 1000000L }; nanosleep(&ts, NULL); }   /* task 11 */
     if (hc_is_smn(fd)) return hc_smn_read(buf, n, off);
     if ((cpu = hc_msr_cpu(fd)) >= 0) return hc_msr_read(cpu, buf, n, off);
     return h_pread(fd, buf, n, off);
@@ -476,6 +479,7 @@ ssize_t pread64(int fd, void *buf, size_t n, off_t off)
 {
     int cpu;
     hc_init();
+    if (hc_fault("ec-crawl", NULL) && hc_is_ec(fd)) { struct timespec ts = { 0, 400 * 1000000L }; nanosleep(&ts, NULL); }   /* task 11 */
     if (hc_is_smn(fd)) return hc_smn_read(buf, n, off);
     if ((cpu = hc_msr_cpu(fd)) >= 0) return hc_msr_read(cpu, buf, n, off);
     return h_pread64(fd, buf, n, off);

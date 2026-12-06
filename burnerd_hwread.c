@@ -710,10 +710,15 @@ static void a_msr(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
    io not there) is not cached, so loading the reader works at once. While a read runs, each user may have ONE request waiting
    for it, at most BHR_LOCK_WAIT_MS (a second one, or a full table, is "busy" at once) */
 #define BHR_EC_BYTES 256
+#define BHR_EC_CHUNK 4               /* fix round 1 (review M3): io is read 4 registers at a time (4 EC transactions per pread) ... */
+#define BHR_EC_DEADLINE_MS 5000      /* ... and no new chunk is asked once a read has taken 5 s: a slow EC (each transaction may take
+                                        up to ~2.5 s in the kernel) gives a PARTIAL reading after about 5 s plus at most one chunk,
+                                        never 256 slow transactions on a service thread */
 static struct {
     pthread_mutex_t mu;
     pthread_cond_t cv;              /* a read ended (inflight went back to 0) */
     int have, inflight, err, ws;    /* ws: write_support 1 / 0, -1 = not readable */
+    int pn;                         /* err with code "partial": the registers read before the deadline (b[0 .. pn - 1]) */
     long long at;                   /* when io was last opened (a read or a failure) */
     unsigned char b[BHR_EC_BYTES];
     char code[32], why[300];        /* err: the refusal */
@@ -749,12 +754,15 @@ static int ec_write_support(const char *root)
 }
 
 /* one read: 0 = the 256 bytes in b; else the refusal in code / why: -1 after io was opened or refused, -2 = io is not there
-   (nothing was asked of the EC). io is opened read-only and closed before this returns */
-static int ec_fresh(const char *root, unsigned char *b, char *code, size_t cn, char *why, size_t wn)
+   (nothing was asked of the EC), -3 = the deadline passed: code "partial", *np registers in b (never a full reading). io is opened
+   read-only and closed before this returns */
+static int ec_fresh(const char *root, unsigned char *b, int *np, char *code, size_t cn, char *why, size_t wn)
 {
     char p[PATH_MAX];
     size_t got = 0;
+    long long end;
     int fd, e = 0;
+    *np = 0;
     snprintf(p, sizeof p, "%s/sys/kernel/debug/ec/ec0/io", root);
     if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) {
         e = errno;
@@ -773,8 +781,19 @@ static int ec_fresh(const char *root, unsigned char *b, char *code, size_t cn, c
         }
         return -1;
     }
+    end = mono_ms() + BHR_EC_DEADLINE_MS;
     while (got < BHR_EC_BYTES) {
-        ssize_t r = read(fd, b + got, BHR_EC_BYTES - got);
+        size_t want = BHR_EC_BYTES - got < BHR_EC_CHUNK ? BHR_EC_BYTES - got : BHR_EC_CHUNK;
+        ssize_t r;
+        if (got && mono_ms() >= end) {   /* the deadline: what was read so far, marked partial */
+            close(fd);
+            *np = (int)got;
+            snprintf(code, cn, "partial");
+            snprintf(why, wn, "the EC answered too slowly: only %zu of its 256 registers in %d s (a partial reading, not shown as one); "
+                     "try again later", got, BHR_EC_DEADLINE_MS / 1000);
+            return -3;
+        }
+        r = pread(fd, b + got, want, (off_t)got);
         if (r < 0 && errno == EINTR) continue;
         if (r <= 0) { e = r < 0 ? errno : 0; break; }
         got += (size_t)r;
@@ -793,7 +812,17 @@ static int ec_fresh(const char *root, unsigned char *b, char *code, size_t cn, c
 static void ec_emit(long long now, int fresh, bd_buf *o)
 {
     long long age = now - ec.at;
-    if (ec.err) { bd_error(o, ec.code, ec.why); return; }
+    if (ec.err) {
+        bd_error(o, ec.code, ec.why);
+        if (ec.pn > 0 && !o->full && o->n >= 2) {   /* a partial reading: what was read, beside the refusal (never as "result") */
+            o->n -= 2;   /* (bd_error ends with "}\n") */
+            o->b[o->n] = 0;
+            bd_putf(o, ",\"partial\":{\"n\":%d,\"bytes\":\"", ec.pn);
+            hex_bytes(o, ec.b, (size_t)ec.pn);
+            bd_puts(o, "\"}}\n");
+        }
+        return;
+    }
     if (!fresh && age < 1) age = 1;
     if (fresh) age = 0;
     bd_puts(o, "{\"ok\":true,\"result\":{\"bytes\":\"");
@@ -810,7 +839,7 @@ static void a_ec(bd_ctx *ctx, bd_buf *o)
     unsigned char b[BHR_EC_BYTES];
     struct stat st;
     long long now, keep;
-    int i, w, err, ws;
+    int i, w, err, ws, pn = 0;
     if (!root) { bd_error(o, "not-asked", why); return; }
     snprintf(p, sizeof p, "%s/sys/module/ec_sys", root);   /* (no EC transaction: not cached, so loading the reader works at once) */
     if (stat(p, &st) || !S_ISDIR(st.st_mode)) { bd_error(o, "not-here", "the EC reader (ec_sys) is not loaded"); return; }
@@ -854,7 +883,7 @@ static void a_ec(bd_ctx *ctx, bd_buf *o)
     }
     ec.inflight = 1;
     pthread_mutex_unlock(&ec.mu);
-    err = ec_fresh(root, b, code, sizeof code, why, sizeof why);   /* no lock held: 256 EC transactions */
+    err = ec_fresh(root, b, &pn, code, sizeof code, why, sizeof why);   /* no lock held: up to 256 EC transactions, about 5 s at most */
     ws = err ? -1 : ec_write_support(root);
     pthread_mutex_lock(&ec.mu);
     ec.inflight = 0;
@@ -868,8 +897,9 @@ static void a_ec(bd_ctx *ctx, bd_buf *o)
     ec.at = now = mono_ms();
     ec.err = err;
     ec.ws = ws;
+    ec.pn = err == -3 ? pn : 0;
     if (err) { snprintf(ec.code, sizeof ec.code, "%s", code); snprintf(ec.why, sizeof ec.why, "%s", why); }
-    else memcpy(ec.b, b, sizeof b);
+    if (!err || ec.pn) memcpy(ec.b, b, sizeof b);
     ec_emit(now, 1, o);
     pthread_mutex_unlock(&ec.mu);
 }

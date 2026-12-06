@@ -615,6 +615,27 @@ jsok "$TMP/w3.json" 'd["ok"] is False and d["code"] == "busy" and "already waiti
 awk -v a="$w0" -v b="$w1" 'BEGIN { exit !(b - a < 0.4) }' && ok "... at once (the lock is never held across the read)" || bad "the busy answer took $(awk -v a="$w0" -v b="$w1" 'BEGIN { print b - a }') s"
 [ "$(nec)" = 1 ] && ok "ec-wait: one open for the three asks" || bad "ec-wait: io opened $(nec) times"
 stop
+echo "-- ec-deadline (fix round 1, M3): an EC that answers each read slowly (400 ms per call): stopped after about 5 s, marked partial"
+ec_machine N
+start FAKE_SYSFS_FAULT=ec-crawl || exit 1
+: >"$LOG"
+d0=$(date +%s.%N); ask '{"method":"ec_read"}' >"$TMP/p.json"; d1=$(date +%s.%N)
+python3 -I - "$TMP/p.json" "$ECHEX" <<'PY2' && ok "ec-deadline: partial: not ok, code partial, the why counts the registers, the bytes read so far exactly (a whole number of chunks, fewer than 256), never a full reading" || { bad "ec-deadline"; head -c 600 "$TMP/p.json"; echo; }
+import json, sys
+d = json.loads(open(sys.argv[1]).read().split("\n")[0]); full = sys.argv[2]
+assert d["ok"] is False and d["code"] == "partial" and "of its 256 registers" in d["error"] and "result" not in d, d
+p = d["partial"]; n = p["n"]
+assert 0 < n < 256 and n % 4 == 0 and len(p["bytes"]) == 2 * n and p["bytes"] == full[:2 * n], p
+PY2
+awk -v a="$d0" -v b="$d1" 'BEGIN { exit !(b - a >= 4.5 && b - a < 7.0) }' && ok "... after about 5 s (the deadline), not 256 slow transactions" \
+    || bad "ec-deadline took $(awk -v a="$d0" -v b="$d1" 'BEGIN { print b - a }') s"
+[ "$(nec)" = 1 ] && ok "... one open" || bad "ec-deadline: io opened $(nec) times"
+if [ -n "$CLI" ]; then
+    O=$(SRS_BURNERD_SOCKET=$SOCK HOME=$TMP/home timeout 60 "$CLI" '-save=[ec-live]=STDOUT' --no-redact 2>&1)
+    grep -qF "of its 256 registers" <<<"$O" && ! grep -qE "^0x00  5A  5B" <<<"$O" && ok "[ec-live] on a partial reading: says why, shows no live grid" \
+        || { bad "[ec-live] on a partial reading"; head -20 <<<"$O"; }
+fi
+stop
 ec_machine -
 
 echo "== safety net"

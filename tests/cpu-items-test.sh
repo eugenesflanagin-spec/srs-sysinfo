@@ -16,7 +16,7 @@
 # [ec-live] (task 11): without a service it says why and falls back to srs-root's ec.bin ("not live: from the last Run as root");
 # through the test build on a made-up ROOT/sys/kernel/debug/ec/ec0/io: the 16 x 16 grid, a byte changed between two reads in the
 # same process listed and marked, the warning when write_support is on, and the unload line only with SRS's marker
-# ROOT/run/srs-ec-sys.loaded.
+# ROOT/run/srs-ec-sys.loaded naming the ec_sys instance loaded now (fix round 1, I1: the inode number of ROOT/sys/module/ec_sys).
 #   tests/cpu-items-test.sh SYSREPORT-SEARCH [SRS-BURNERD-TEST FAKE-SYSFS.SO]
 # SAFETY: made-up folders only; reads this PC's cpufreq / k10temp like every report (world-readable sysfs). No root, no SMU
 # command, no real MSR (only the made-up ROOT/dev/cpu/N/msr files, which fake-sysfs.so answers), no write.
@@ -285,9 +285,15 @@ if [ -n "$BDT" ] && [ -x "$BDT" ] && [ -f "$SHIM" ]; then
     has "$O" "bank register: SRS only reads it" "register 0xFF: the bank register note"
     has "$O" "Write support  off (ec_sys was loaded read-only)" "write_support N: read-only said"
     hasnt "$O" "$UNLOAD" "no marker: no unload line"
-    : >"$R/run/srs-ec-sys.loaded"
+    : >"$R/run/srs-ec-sys.loaded"   # (the first version's empty marker: names no instance)
     O=$(HOME=$TMP/home SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK run '[ec-live]')
-    [ "$(grep -v '^[[:space:]]*$' <<<"$O" | tail -1)" = "$UNLOAD" ] && ok "SRS's marker under the made-up root: [ec-live] ends with the unload line" \
+    hasnt "$O" "$UNLOAD" "fix round 1: a marker that names no instance: no unload line"
+    echo $(( $(stat -c %i "$R/sys/module") + 7 )) >"$R/run/srs-ec-sys.loaded"
+    O=$(HOME=$TMP/home SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK run '[ec-live]')
+    hasnt "$O" "$UNLOAD" "fix round 1: a marker of another ec_sys instance (loaded again by someone else): no unload line"
+    stat -c %i "$R/sys/module/ec_sys" >"$R/run/srs-ec-sys.loaded"
+    O=$(HOME=$TMP/home SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK run '[ec-live]')
+    [ "$(grep -v '^[[:space:]]*$' <<<"$O" | tail -1)" = "$UNLOAD" ] && ok "SRS's marker naming the loaded instance: [ec-live] ends with the unload line" \
         || { bad "the unload line at the end"; tail -5 <<<"$O"; }
     ecstop
     echo Y >"$R/sys/module/ec_sys/parameters/write_support"
@@ -297,14 +303,20 @@ if [ -n "$BDT" ] && [ -x "$BDT" ] && [ -f "$SHIM" ]; then
     grep -qE "^0x00  5A  5B" <<<"$O" && ok "... the grid is there" || bad "the grid with write_support Y"
     [ "$(grep -v '^[[:space:]]*$' <<<"$O" | tail -1)" = "$UNLOAD" ] && ok "... and the unload line still ends the page (the marker is there)" || bad "the unload line with Y"
     ecstop
-    rm -rf "$R/sys/module/ec_sys" "$R/sys/kernel/debug/ec"
+    mv "$R/sys/kernel/debug/ec" "$R/ec-aside"
+    ecsvc
+    O=$(HOME=$TMP/home3 SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK run '[ec-live]')
+    ecstop
+    has "$O" "the EC cannot be read from SRS's GPU service on this system" "ec_sys loaded but io not there: the fallback sentence"
+    [ "$(grep -v '^[[:space:]]*$' <<<"$O" | tail -1)" = "$UNLOAD" ] && ok "... the unload line still ends the page on a refusal while SRS's module is loaded" || bad "the unload line on a refusal"
+    rm -rf "$R/sys/module/ec_sys" "$R/ec-aside"
     ecsvc
     O=$(HOME=$TMP/home3 SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK run '[ec-live]')
     ecstop
     has "$O" "the EC reader (ec_sys) is not loaded" "ec_sys not loaded: says so"
     has "$O" "pkexec srs-root --ec-sys load" "... with the cure"
     has "$O" "not live: from the last Run as root" "... and srs-root's copy, labelled not live"
-    [ "$(grep -v '^[[:space:]]*$' <<<"$O" | tail -1)" = "$UNLOAD" ] && ok "... the unload line still ends the page while the marker exists" || bad "the unload line on a refusal"
+    hasnt "$O" "$UNLOAD" "fix round 1: the marker left behind with no module: no unload line (nothing to unload)"
     rm -f "$R/run/srs-ec-sys.loaded"
     ! grep -q -e BLOCKED -e DENIED -e FORBIDDEN -e '(write)' "$TMP/ec.log" && grep -q 'ec0/io	(read)	ok' "$TMP/ec.log" && ok "the made-up EC only, read-opened only (no BLOCKED / FORBIDDEN / write-open)" \
         || { bad "the made-up EC log"; grep -e BLOCKED -e FORBIDDEN -e '(write)' "$TMP/ec.log"; }

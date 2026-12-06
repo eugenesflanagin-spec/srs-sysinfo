@@ -14,11 +14,13 @@
 #include "runenv.h"
 #include "tjson.h"
 
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define CHR_SOCKET "/run/srs-burnerd.sock"
 #define CHR_WAIT_MS (800 * 4)       /* gpu_tune.c's BD_WAIT_MS * 4, as cpu_co_read: umc_read may wait 2 s for srs-root's lock */
@@ -333,14 +335,28 @@ bad:
 
 int chr_ec_loaded_by_srs(char *path, size_t n)
 {
-    const char *t = getenv("SRS_TESTING"), *r = getenv("SRS_TEST_SYSFS_ROOT");
-    char p[PATH_MAX], rp[PATH_MAX];
-    struct stat st;
-    int marker = (t && *t) || getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP") || r || getenv("SRS_BURNERD_SOCKET");
+    const char *t = getenv("SRS_TESTING"), *r = getenv("SRS_TEST_SYSFS_ROOT"), *root = NULL;
+    char p[PATH_MAX], m[PATH_MAX], rp[PATH_MAX], b[32];
+    struct stat st, ms;
+    int marker = (t && *t) || getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP") || r || getenv("SRS_BURNERD_SOCKET"), fd, k;
+    ssize_t got;
+    unsigned long long ino = 0;
     p[0] = 0;
     if (t && !strcmp(t, "1") && r && r[0] == '/' && r[1] && strlen(r) < 200 && realpath(r, rp) && strcmp(rp, "/"))
-        snprintf(p, sizeof p, "%s%s", r, CHR_EC_MARKER);   /* a test: the made-up root's marker only */
-    else if (!marker) snprintf(p, sizeof p, "%s", CHR_EC_MARKER);
+        root = r;   /* a test: the made-up root's marker only */
+    else if (!marker) root = "";
+    if (root) snprintf(p, sizeof p, "%s%s", root, CHR_EC_MARKER);
     if (path && n) snprintf(path, n, "%s", p);
-    return p[0] && !lstat(p, &st) && S_ISREG(st.st_mode);
+    if (!root || lstat(p, &st) || !S_ISREG(st.st_mode)) return 0;
+    /* fix round 1 (review I1): the marker holds the inode number of /sys/module/ec_sys when srs-root loaded it; it counts only
+       while it names the instance loaded now (a module removed and loaded again by someone else has a new number) */
+    if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) return 0;
+    got = read(fd, b, sizeof b - 1);
+    close(fd);
+    if (got < 1) return 0;
+    b[got] = 0;
+    for (k = 0; b[k] >= '0' && b[k] <= '9' && k < 20; k++) ino = ino * 10 + (unsigned)(b[k] - '0');
+    if (!k || (b[k] && b[k] != '\n')) return 0;
+    snprintf(m, sizeof m, "%s/sys/module/ec_sys", root);
+    return !stat(m, &ms) && S_ISDIR(ms.st_mode) && (unsigned long long)ms.st_ino == ino;
 }

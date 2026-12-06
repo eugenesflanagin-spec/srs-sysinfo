@@ -21,7 +21,9 @@
  *                                 register is not cached, but asked at most once a second per user (else "busy"); a user's
  *                                 second request waits for its first (fix round 1, review I1).
  *   ec_read      (no fields)      (task 11) the embedded controller's 256 registers, whichever bank the EC is on: ec_sys's debugfs
- *                                 file <root>/sys/kernel/debug/ec/ec0/io opened O_RDONLY, 256 bytes read, closed at once; with
+ *                                 file <root>/sys/kernel/debug/ec/ec0/io opened O_RDONLY, 256 bytes read 4 at a time (pread), closed
+ *                                 at once; a read still running after 5 s stops: "partial" (ok false, "partial":{"n","bytes"}, never
+ *                                 a full reading; fix round 1, review M3); with
  *                                 write_support from <root>/sys/module/ec_sys/parameters/write_support (true is a WARNING, not a
  *                                 refusal: "ec_sys was loaded with writing allowed by another program or setting; SRS still only
  *                                 reads"; not readable = null, never false). SRS NEVER writes the EC: no write-open of io, no bank
@@ -29,7 +31,8 @@
  *                                 PC (so also at most one a second per user), counted from each open of io, with "age_ms"; while a
  *                                 read runs each user may have one request waiting for it (at most 2 s), a second one is "busy".
  *                                 ec_sys not loaded: "not-here" "the EC reader (ec_sys) is not loaded" (srs-root --ec-sys load loads
- *                                 it, write_support=0, and unloads it again after use).
+ *                                 it, write_support=0, and unloads it again after use; its marker /run/srs-ec-sys.loaded holds the
+ *                                 inode number of /sys/module/ec_sys, the instance it loaded - fix round 1, review I1).
  * The one SMN function is burnerd_hwread.c's bhr_smn_read32: a 4-byte write (it only selects the address the driver then
  * reads; an 8-byte write would be a real SMN write, and there is no code path that makes one) and a 4-byte pread.
  *

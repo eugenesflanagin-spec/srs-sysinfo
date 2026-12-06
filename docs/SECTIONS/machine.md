@@ -1316,7 +1316,8 @@ version of the one-shot copy on [ACPI embedded controller](#acpi-embedded-contro
   second Refresh within that second shows the same reading.
 - When the EC cannot be read, one line says why, with the cure: "the EC reader (ec_sys) is not
   loaded" (**Load it: `pkexec srs-root --ec-sys load`**), SRS's GPU service not set up or older,
-  or the kernel refusing debugfs (kernel lockdown). Below it, the copy from the last **Run as
+  the kernel refusing debugfs (kernel lockdown), or an EC that answers too slowly (SRS stops after
+  about 5 seconds and shows nothing of a partial reading). Below it, the copy from the last **Run as
   root** is shown when there is one, labelled "not live: from the last Run as root".
 - **When SRS loaded the reader**, the page ends with "SRS loaded the EC reader for this view.
   Unload it now: pkexec srs-root --ec-sys unload". A reader you loaded yourself is never offered
@@ -1324,10 +1325,14 @@ version of the one-shot copy on [ACPI embedded controller](#acpi-embedded-contro
 
 **Loading and unloading the reader.** The registers are read through the kernel module `ec_sys`,
 which is not loaded normally. `pkexec srs-root --ec-sys load` loads it read-only
-(`write_support=0`) and leaves the mark `/run/srs-ec-sys.loaded`; `pkexec srs-root --ec-sys unload`
-unloads it again, but only when that mark is there (so only what SRS loaded); `srs-root --ec-sys
-status` says whether it is loaded, its write_support and whether SRS loaded it. If the module is
-already loaded (by you, or built into the kernel), srs-root changes nothing.
+(`write_support=0`) and leaves the mark `/run/srs-ec-sys.loaded`, which names that very copy of the
+module; `pkexec srs-root --ec-sys unload` unloads it again, but only when the mark names the copy
+loaded now (so only what SRS loaded: if the module was removed and loaded again by someone else,
+srs-root leaves it alone and removes the old mark). If another program turned writing on in the
+meantime, srs-root leaves the module loaded, removes the mark and tells you how to unload it by
+hand. `srs-root --ec-sys status` says whether it is loaded, its write_support and whether SRS
+loaded it. If the module is already loaded (by you, or built into the kernel), srs-root changes
+nothing.
 
 **Read only.** SRS never writes a register of the EC, not even the bank register. On a few
 machines (mostly laptops) reading certain EC registers clears a pending event such as a battery or

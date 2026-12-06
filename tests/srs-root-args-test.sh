@@ -149,10 +149,17 @@ else
 
     echo "== 4.0 (task 11): --ec-sys load|unload|status, on a made-up root (SRS_ROOT_TEST_ROOT; the dry run never runs modprobe)"
     E=$T/ecroot; MK=$E/run/srs-ec-sys.loaded; MOD=$E/sys/module/ec_sys
-    ecstate() {   # ecstate none|N|Y [marker]: the made-up ec_sys module (with its write_support) and SRS's marker
+    # ecstate none|N|Y [marker|marker-other|marker-empty]: the made-up ec_sys module (with its write_support) and SRS's marker.
+    # Fix round 1 (review I1): the marker holds the inode number of sys/module/ec_sys when SRS loaded it ("marker": this module's;
+    # "marker-other": another number, as after a reload by someone else; "marker-empty": the first version's empty marker)
+    ecstate() {
         rm -rf "$E"; mkdir -p "$E/run" "$E/sys/module"
         [ "$1" = none ] || { mkdir -p "$MOD/parameters"; printf '%s\n' "$1" >"$MOD/parameters/write_support"; }
-        [ "${2:-}" = marker ] && : >"$MK"
+        case ${2:-} in
+            marker) if [ -d "$MOD" ]; then stat -c %i "$MOD" >"$MK"; else echo 4242 >"$MK"; fi ;;
+            marker-other) echo $(( $(stat -c %i "$E/sys/module") + 7 )) >"$MK" ;;
+            marker-empty) : >"$MK" ;;
+        esac
         EFP=$(fp "$E")
     }
     EC=(SRS_ROOT_TEST_DRYRUN=1 SRS_ROOT_TEST_ROOT=$E)
@@ -183,8 +190,25 @@ else
     RE 0 "marker: $MK" "--ec-sys status: names the marker" -- --ec-sys status
     RE 0 "write_support: N" "--ec-sys status: write_support" -- --ec-sys status
     ecstate Y marker
-    RE 3 "leaves it alone and keeps the marker" "--ec-sys unload, marker but write_support=Y (changed since SRS loaded it read-only): left alone, marker kept, exit 3" -- --ec-sys unload
+    RE 3 "SRS no longer treats this module as its own" "--ec-sys unload, SRS's module but write_support=Y (turned on by another program): left alone, exit 3" -- --ec-sys unload
+    RE 3 "would remove the marker" "... the marker would be removed (ruling: never offered again)" -- --ec-sys unload
     RE 3 "sudo modprobe -r ec_sys" "... and says how to unload it by hand" -- --ec-sys unload
+    echo "-- fix round 1 (I1): the marker names the module instance SRS loaded"
+    ecstate N marker-other
+    RE 0 "ec_sys was loaded again by another program since SRS loaded it: left alone" "unload, a marker of another instance: the module is left alone" -- --ec-sys unload
+    RE 0 "would remove the marker" "... and only the stale marker would go" -- --ec-sys unload
+    RE 0 "already loaded (not by SRS); write_support=N; nothing was changed" "load, a marker of another instance: not SRS's, nothing changed" -- --ec-sys load
+    RE 0 "would remove the marker" "... the stale marker would go" -- --ec-sys load
+    RE 0 "marker: stale" "status, a marker of another instance: stale, not SRS's" -- --ec-sys status
+    ecstate N marker-empty
+    RE 0 "left alone" "unload, an empty marker (no instance recorded): left alone" -- --ec-sys unload
+    ecstate N marker
+    # removed and loaded again by someone else: a new folder, a new inode (the old one is moved aside, so its number stays in use)
+    mv "$MOD" "$E/gone-ec_sys"; mkdir -p "$MOD/parameters"; echo N >"$MOD/parameters/write_support"
+    [ "$(cat "$MK")" != "$(stat -c %i "$MOD")" ] || bad "the made-up reload kept the inode number"
+    EFP=$(fp "$E")
+    RE 0 "ec_sys was loaded again by another program since SRS loaded it: left alone" "reload: SRS's module removed by hand and loaded again by someone else: never unloaded as SRS's" -- --ec-sys unload
+    RE 0 "already loaded (not by SRS)" "reload: load does not call it SRS's" -- --ec-sys load
     ecstate none marker
     RE 0 "would remove the marker" "--ec-sys unload, a stale marker (ec_sys not loaded): only the marker would go" -- --ec-sys unload
     RE 0 "would load ec_sys write_support=0" "--ec-sys load, a stale marker: would load" -- --ec-sys load
@@ -230,6 +254,7 @@ grep -q '^  --ec-sys)' "$SCRIPT" && [ "$(grep -n '^  --ec-sys)' "$SCRIPT" | cut 
     && ok "--ec-sys's words are checked in the argument block, before the root check" || bad "--ec-sys is not checked in the argument block"
 bad_mp=$(grep -nE '(^|[;&|{( ])modprobe( +--first-time)? +ec_sys' "$SCRIPT" | grep -v '^ *[0-9]*: *#' | grep -vE 'modprobe( --first-time)? ec_sys write_support=0')
 [ -z "$bad_mp" ] && [ "$(grep -cE 'modprobe( --first-time)? ec_sys write_support=0' "$SCRIPT")" -ge 2 ] && ok "every load of ec_sys is modprobe ec_sys write_support=0" || { bad "an ec_sys load without write_support=0:"; printf '        %s\n' "$bad_mp"; }
+grep -q 'stat -c %i "$mod" > "$mark"' "$SCRIPT" && ok "fix round 1: the marker records the instance (the inode number of sys/module/ec_sys)" || bad "the marker does not record the instance"
 grep -q 'modprobe --first-time ec_sys write_support=0 ||' "$SCRIPT" && ok "--ec-sys load uses --first-time (a module another program loaded meanwhile is never marked as SRS's)" || bad "--ec-sys load without --first-time"
 ! grep -nE 'write_support=(1|Y|y|true)' "$SCRIPT" | grep -v '^ *[0-9]*: *#' | grep -q . && ok "srs-root never loads ec_sys with writing allowed" || bad "write_support=1 in srs-root.sh"
 ! grep -nE 'of=[^ ]*ec0/io|>+ *"?[^ ]*ec0/io|tee [^|]*ec0/io' "$SCRIPT" | grep -q . && ok "nothing in srs-root writes the EC's io file" || bad "a write to ec0/io"

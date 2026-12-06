@@ -156,12 +156,14 @@ fi
 
 # 4.0 (owner answer Q6): `--ec-sys load|unload|status`, the EC reader ec_sys for SRS's live EC Registers page (srs-burnerd's
 # ec_read reads /sys/kernel/debug/ec/ec0/io read-only). SRS never writes the EC (not even the bank register 0xFF, which belongs
-# to the board's own EC driver), so ec_sys is loaded ONLY with write_support=0. SRS unloads only what it loaded: load creates the
-# marker /run/srs-ec-sys.loaded (in /run, where only root creates files) after its own modprobe --first-time; unload removes the
-# module only when that marker is there AND write_support still reads N (if it reads Y, something changed or reloaded it after SRS
-# loaded it read-only: srs-root leaves it, keeps the marker and says how to unload it by hand). A marker without the module is
-# removed. A module someone else loaded is never unloaded. The collection's Read EC option keeps its own rule (it unloads only
-# what that run loaded, and sees SRS's module as already loaded).
+# to the board's own EC driver), so ec_sys is loaded ONLY with write_support=0. SRS unloads only what it loaded: after its own
+# modprobe --first-time, load writes the marker /run/srs-ec-sys.loaded (in /run, where only root creates files) holding the
+# inode number of /sys/module/ec_sys - the module INSTANCE (fix round 1, review I1: kernfs gives a module that is loaded again a
+# new number). The marker counts only while it names the instance that is loaded now. A marker of another instance (ec_sys was
+# removed and loaded again by someone else) or without the module is removed and the module left alone. unload removes SRS's
+# instance only while write_support still reads N; if it reads Y, another program turned writing on, so SRS no longer treats it
+# as its own: the module is left, the marker removed, exit 3 with how to unload it by hand. The collection's Read EC option keeps
+# its own rule (it unloads only what that run loaded, and sees SRS's module as already loaded).
 if [ "${1:-}" = "--ec-sys" ]; then
   er=""
   if [ -n "$dry" ]; then
@@ -172,23 +174,44 @@ if [ "${1:-}" = "--ec-sys" ]; then
   wsf=$mod/parameters/write_support
   mark=$er/run/srs-ec-sys.loaded
   ec_ws() { local v=""; [ -r "$wsf" ] && read -r v < "$wsf"; case $v in Y*) echo Y ;; N*) echo N ;; *) echo "not known" ;; esac; }
-  ec_mine() { [ -f "$mark" ] && [ ! -L "$mark" ]; }
+  # the marker's state: none, gone (no module), mine (it names the instance loaded now), other (another instance, or no number)
+  ec_state() {
+    local m="" i
+    [ -f "$mark" ] && [ ! -L "$mark" ] || { echo none; return; }
+    [ -d "$mod" ] || { echo gone; return; }
+    read -r m < "$mark" 2>/dev/null
+    i=$(stat -c %i "$mod" 2>/dev/null)
+    case $m in ""|*[!0-9]*) echo other; return ;; esac
+    [ "$m" = "$i" ] && echo mine || echo other
+  }
+  drop_marker() {   # drop_marker WHY [>&2]: the marker no longer names SRS's module: removed (the module is never touched)
+    if [ -n "$dry" ]; then echo "srs-root: dry run (test): $1; would remove the marker $mark"
+    else rm -f "$mark"; echo "srs-root: $1; the marker is removed"; fi
+  }
+  reloaded="ec_sys was loaded again by another program since SRS loaded it: left alone"
   warn="ec_sys was loaded with writing allowed by another program or setting; SRS still only reads"
   case $2 in
     status)
       if [ -d "$mod" ]; then echo "ec_sys: loaded"; echo "write_support: $(ec_ws)"; else echo "ec_sys: not loaded"; fi
-      if ec_mine; then echo "marker: $mark (SRS loaded it; unload it after use: pkexec srs-root --ec-sys unload)"; else echo "marker: none"; fi
+      case $(ec_state) in
+        mine)  echo "marker: $mark (SRS loaded it; unload it after use: pkexec srs-root --ec-sys unload)" ;;
+        none)  echo "marker: none" ;;
+        gone)  echo "marker: stale (ec_sys is not loaded any more)"; drop_marker "ec_sys is not loaded any more" ;;
+        other) echo "marker: stale (it names another ec_sys than the one loaded now: not SRS's)"; drop_marker "$reloaded" ;;
+      esac
       exit 0 ;;
     load)
       [ -n "$dry" ] || lock 30 || { echo "srs-root: another srs-root is still running; nothing was changed." >&2; exit 4; }
+      st=$(ec_state)
       if [ -d "$mod" ]; then
-        if ec_mine; then echo "srs-root: ec_sys is already loaded by SRS; write_support=$(ec_ws); nothing was changed"
+        [ "$st" = other ] && drop_marker "$reloaded"
+        if [ "$st" = mine ]; then echo "srs-root: ec_sys is already loaded by SRS; write_support=$(ec_ws); nothing was changed"
         else echo "srs-root: ec_sys is already loaded (not by SRS); write_support=$(ec_ws); nothing was changed"; fi
         [ "$(ec_ws)" = Y ] && echo "srs-root: $warn"
         exit 0
       fi
       if [ -n "$dry" ]; then
-        ec_mine && echo "srs-root: dry run (test): would remove the marker $mark (ec_sys is not loaded)"
+        [ "$st" = gone ] && drop_marker "ec_sys is not loaded any more"
         echo "srs-root: dry run (test): would load ec_sys write_support=0 and create $mark"
         exit 0
       fi
@@ -201,21 +224,19 @@ if [ "${1:-}" = "--ec-sys" ]; then
         echo "srs-root: ec_sys came up with write_support=$(ec_ws), not read-only; it was unloaded again" >&2
         exit 3
       fi
-      ( umask 022; : > "$mark" ) || { modprobe -r ec_sys; echo "srs-root: the marker $mark could not be made; ec_sys was unloaded again" >&2; exit 3; }
+      ( umask 022; stat -c %i "$mod" > "$mark" ) && [ -s "$mark" ] ||
+        { rm -f "$mark"; modprobe -r ec_sys; echo "srs-root: the marker $mark could not be made; ec_sys was unloaded again" >&2; exit 3; }
       echo "srs-root: ec_sys loaded read-only (write_support=N); unload it after use: pkexec srs-root --ec-sys unload"
       exit 0 ;;
     unload)
       [ -n "$dry" ] || lock 30 || { echo "srs-root: another srs-root is still running; nothing was changed." >&2; exit 4; }
-      if ! ec_mine; then echo "srs-root: ec_sys not loaded by SRS: left alone"; exit 0; fi
-      if [ ! -d "$mod" ]; then   # a marker without the module: never honoured, only removed
-        if [ -n "$dry" ]; then echo "srs-root: dry run (test): ec_sys is not loaded any more; would remove the marker $mark"; exit 0; fi
-        rm -f "$mark"
-        echo "srs-root: ec_sys is not loaded any more; the marker is removed"
-        exit 0
-      fi
-      if [ "$(ec_ws)" != N ]; then   # SRS loaded it read-only: something changed it since (write_support is 0644) or loaded it again
-        echo "srs-root: ec_sys now allows writing (write_support=$(ec_ws)), but SRS loaded it read-only: another program or setting changed it" \
-             "or loaded it again, so srs-root leaves it alone and keeps the marker. To unload it yourself: sudo modprobe -r ec_sys" >&2
+      case $(ec_state) in
+        none)  echo "srs-root: ec_sys not loaded by SRS: left alone"; exit 0 ;;
+        gone)  drop_marker "ec_sys is not loaded any more"; exit 0 ;;
+        other) drop_marker "$reloaded"; exit 0 ;;
+      esac
+      if [ "$(ec_ws)" != N ]; then   # SRS's instance, but writing was turned on since (write_support is 0644): not SRS's to remove
+        drop_marker "write_support was turned on by another program (write_support=$(ec_ws)), so SRS no longer treats this module as its own and leaves it loaded. To unload it yourself: sudo modprobe -r ec_sys" >&2
         exit 3
       fi
       [ -z "$dry" ] || { echo "srs-root: dry run (test): would unload ec_sys (SRS loaded it) and remove $mark"; exit 0; }

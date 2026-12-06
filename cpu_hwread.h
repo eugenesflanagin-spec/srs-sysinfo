@@ -119,7 +119,8 @@ int chr_ec_read(chr_ec *out, chr_status *st);
    CHR_EC_ITEM_WAIT_MS ("... try again in a second": the service finishes the read and keeps it for the next ask) */
 #define CHR_EC_ITEM_WAIT_MS 1000
 int chr_ec_read_within(int wait_ms, chr_ec *out, chr_status *st);
-/* 1 = srs-root's marker CHR_EC_MARKER is there (a regular file, not a link): SRS loaded ec_sys and should offer to unload it.
+/* 1 = srs-root's marker CHR_EC_MARKER is there (a regular file, not a link) AND names the ec_sys instance loaded now (it holds the
+   inode number of /sys/module/ec_sys; fix round 1, review I1): SRS loaded ec_sys and should offer to unload it.
    In a test (SRS_TESTING=1) only <SRS_TEST_SYSFS_ROOT>/run/srs-ec-sys.loaded of a made-up root counts; with any other test marker,
    none. path (may be NULL) gets the file looked at */
 int chr_ec_loaded_by_srs(char *path, size_t n);
