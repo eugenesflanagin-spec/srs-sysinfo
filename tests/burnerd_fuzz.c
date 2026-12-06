@@ -140,6 +140,14 @@ static void make_root(void)
         put_file("sys/kernel/ryzen_smu_drv/smn", "", 0);
         put_file("run/srs-smn.lock", "", 0);
     }
+    {   /* 4.0 chain C, task 11: a made-up EC (ec_sys loaded read-only), so ec_read reaches its reader */
+        static unsigned char io[256];
+        int k;
+        for (k = 0; k < 256; k++) io[k] = (unsigned char)(k ^ 0x5A);
+        mk("sys/kernel/debug/ec"); mk("sys/kernel/debug/ec/ec0"); mk("sys/module"); mk("sys/module/ec_sys"); mk("sys/module/ec_sys/parameters");
+        put_file("sys/kernel/debug/ec/ec0/io", io, sizeof io);
+        put_file("sys/module/ec_sys/parameters/write_support", "N\n", 2);
+    }
 }
 
 static const char od0[] = "OD_SCLK_OFFSET:\n300Mhz\nOD_MCLK:\n0: 676Mhz\n1: 1375MHz\nOD_VDDGFX_OFFSET:\n-110mV\nOD_RANGE:\n"
@@ -167,6 +175,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         /* task 10: only msr_read carries an MSR, and only one of the allow-list - never a denied one (RAPL, an address) */
         if (rq.has_msr && (rq.method != BDM_MSR_READ || !chr_msr_allowed(rq.msr) || chr_msr_denied(rq.msr) || !chr_msr_name(rq.msr))) abort();
         if (!rq.has_msr && rq.msr) abort();
+        /* task 11: ec_read carries no field at all (never a register, a bank or a value) */
+        if (rq.method == BDM_EC_READ && (rq.has_channel || rq.has_msr || rq.has_pci || rq.wake || rq.has_session || rq.has_name)) abort();
         if (rq.method == BDM_CPU_CO_READ && (rq.has_pci || rq.wake || rq.has_session || rq.has_name)) abort();   /* no fields at all */
         if (rq.method == BDM_VF_SNAPSHOT && !rq.has_pci) abort();
         if (rq.method == BDM_APPLY_LOCK && (!rq.want.has_lock || rq.want.lock_min_mhz < 1 || rq.want.lock_max_mhz < 1 || rq.want.unlock)) abort();

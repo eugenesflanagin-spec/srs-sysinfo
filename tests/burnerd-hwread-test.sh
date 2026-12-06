@@ -4,8 +4,9 @@
 # twice through the made-up ryzen_smu smn file, one SMN user at a time with srs-root), on a made-up /sys, /proc and /run.
 # Task 10: msr_read through the made-up ROOT/dev/cpu/N/msr descriptors handed over as systemd does (tests/fdpass-launch.py; the fake
 # reports them as char 202:N and answers pread from ROOT/dev/cpu/N/msr.fake): the allow-list, the descriptor checks, the socket on 3,
-# the size limit on 256 CPUs, no write. ec_read answers "not built yet". The status lists cpu-pm-read-v1, umc-read-v1 and
-# msr-read-v1, protocol 1.8 or later.
+# the size limit on 256 CPUs, no write. Task 11: ec_read on a made-up ROOT/sys/kernel/debug/ec/ec0/io and ROOT/sys/module/ec_sys
+# (the 256 bytes exactly, write_support false / true with its warning, never a write-open of io, one fresh read a second for the
+# whole PC, one waiting request per user, no field accepted). The status lists all four C words, protocol 1.8 or later.
 # With SYSREPORT-SEARCH also the client's refusal map (cpu_hwread_client.c) through the [umc-regs] item: an older service, no
 # service, a word that changed while being read, and the [cpu-monitor] fallback when pm_table cannot be read as this user.
 #
@@ -113,8 +114,8 @@ echo "== status: the two new abilities, protocol 1.8 or later"
 machine 25 97
 start || exit 1
 ask '{"method":"status"}' >"$TMP/s.json"
-jsok "$TMP/s.json" '"cpu-pm-read-v1" in d["result"]["capabilities"] and "umc-read-v1" in d["result"]["capabilities"] and d["result"]["protocol_minor"] >= 8 and "msr-read-v1" in d["result"]["capabilities"] and "ec-read-v1" not in d["result"]["capabilities"]' \
-    "status: cpu-pm-read-v1, umc-read-v1 and msr-read-v1 (task 10; not ec-read-v1 yet), protocol_minor >= 8"
+jsok "$TMP/s.json" 'all(w in d["result"]["capabilities"] for w in ("cpu-pm-read-v1", "msr-read-v1", "umc-read-v1", "ec-read-v1")) and d["result"]["protocol_minor"] >= 8' \
+    "caps: all four C words (cpu-pm-read-v1, msr-read-v1, umc-read-v1, ec-read-v1; task 11), protocol_minor >= 8"
 jsok "$TMP/s.json" 'd["result"]["hw_read"] == {"msr_cpus": 0}' "status (task 10): \"hw_read\":{\"msr_cpus\":0} when systemd passed no MSR descriptor"
 
 echo "== pm-ok / pm-rate: the made-up pm_table comes back exactly; once a second per user"
@@ -185,9 +186,7 @@ done
     || { bad "a refused request selected"; cat "$LOG"; }
 [ $f0 = 1 ] && fail=1
 
-echo "== ec_read: not built yet; msr-not-passed: msr_read with no descriptor from systemd"
-ask '{"method":"ec_read"}' >"$TMP/r.json"
-jsok "$TMP/r.json" 'd["ok"] is False and d["code"] == "not-here" and "not built yet" in d["error"]' "ec_read: not-here, not built yet"
+echo "== msr-not-passed: msr_read with no descriptor from systemd"
 for q in '{"method":"msr_read"}' '{"method":"msr_read","msr":"0xC0010015"}'; do
     ask "$q" >"$TMP/r.json"
     jsok "$TMP/r.json" 'd["ok"] is False and d["code"] == "not-here" and d["error"] == "MSR reads are not set up in SRS'"'"'s GPU service (it needs systemd 253 or newer): load the msr driver (Run as root does it, or sudo modprobe msr), then restart SRS'"'"'s GPU service"' \
@@ -538,7 +537,90 @@ if [ -n "$CLI" ]; then
     stop
 fi
 
+echo "== ec_read (task 11): the EC's 256 registers through a made-up ROOT/sys/kernel/debug/ec/ec0/io, read only"
+EC=$R/sys/kernel/debug/ec/ec0
+ec_machine() {   # ec_machine [Y|N|-]: the made-up io (byte i = i XOR 0x5A, 0xFF = the bank register) and ec_sys's write_support ("-": no module)
+    rm -rf "$R/sys/kernel/debug/ec" "$R/sys/module/ec_sys"
+    [ "${1:-N}" = - ] && return 0
+    mkdir -p "$EC" "$R/sys/module/ec_sys/parameters"
+    python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes(i ^ 0x5A for i in range(256)))' "$EC/io"
+    chmod 400 "$EC/io"
+    printf '%s\n' "${1:-N}" >"$R/sys/module/ec_sys/parameters/write_support"
+}
+nec() { grep -c 'sys/kernel/debug/ec/ec0/io	(read)	ok' "$LOG"; }
+ECHEX=$(python3 -I -c 'print(bytes(i ^ 0x5A for i in range(256)).hex().upper())')
+machine 25 97
+ec_machine -
+start || exit 1
+ask '{"method":"ec_read"}' >"$TMP/e.json"
+jsok "$TMP/e.json" 'd["ok"] is False and d["code"] == "not-here" and d["error"] == "the EC reader (ec_sys) is not loaded"' "ec-not-loaded: no ec_sys, no ec0: not-here, the sentence"
+mkdir -p "$R/sys/module/ec_sys/parameters"; echo N >"$R/sys/module/ec_sys/parameters/write_support"
+ask '{"method":"ec_read"}' >"$TMP/e.json"
+jsok "$TMP/e.json" 'd["ok"] is False and d["code"] == "not-here" and d["error"].startswith("the EC cannot be read from SRS'"'"'s GPU service on this system")' \
+    "ec-no-io: ec_sys loaded but no ec0/io visible to the service: not-here, the fallback sentence"
+ec_machine N
+ask '{"method":"ec_read"}' >"$TMP/e1.json"
+jsok "$TMP/e1.json" 'd["ok"] is True and d["result"]["bytes"] == "'"$ECHEX"'" and d["result"]["write_support"] is False and d["result"]["age_ms"] == 0 and "warning" not in d["result"]' \
+    "ec-ok: the 256 bytes exactly (512 hex digits), write_support false, age_ms 0, no warning (a not-loaded answer was not cached)"
+[ "$(nec)" = 1 ] && ok "ec-ok: one read-open of io" || { bad "ec-ok: io opened $(nec) times"; cat "$LOG"; }
+sleep 0.1
+ask '{"method":"ec_read"}' >"$TMP/e2.json"
+jsok "$TMP/e2.json" 'd["ok"] is True and d["result"]["bytes"] == "'"$ECHEX"'" and 1 <= d["result"]["age_ms"] < 1000' "ec-cache: a second ask within the second: the cached bytes, age_ms >= 1"
+[ "$(nec)" = 1 ] && ok "ec-cache: ... two asks within 1 s, one open" || bad "ec-cache: io opened $(nec) times"
+sleep 1.1
+ask '{"method":"ec_read"}' >"$TMP/e3.json"
+jsok "$TMP/e3.json" 'd["ok"] is True and d["result"]["age_ms"] == 0' "ec-cache: after a second: read again (age_ms 0)"
+[ "$(nec)" = 2 ] && ok "ec-cache: ... the second open" || bad "ec-cache: io opened $(nec) times"
+: >"$LOG"; f0=$fail; fail=0
+for q in '{"method":"ec_read","reg":"0xFF"}' '{"method":"ec_read","value":"0x01"}' '{"method":"ec_read","off":255}' '{"method":"ec_read","channel":0}' \
+         '{"method":"ec_read","msr":"0xC0010015"}' '{"method":"ec_write","reg":"0xFF","value":"0x01"}' '{"method":"ec_read","bank":1}'; do
+    ask "$q" >"$TMP/r.json"
+    js "$TMP/r.json" 'd["ok"] is False and d["code"] == "bad-request"' || { bad "$q: not bad-request"; cat "$TMP/r.json"; }
+done
+[ "$(nec)" = 0 ] && [ $fail = 0 ] && ok "ec-extra-field: a reg, a value, an offset, a channel, an msr, a bank, an ec_write: bad-request, io never opened" || bad "ec-extra-field"
+[ $f0 = 1 ] && fail=1
+stop
+ec_machine Y
+start || exit 1
+ask '{"method":"ec_read"}' >"$TMP/e.json"
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["bytes"] == "'"$ECHEX"'" and d["result"]["write_support"] is True and d["result"]["warning"] == "ec_sys was loaded with writing allowed by another program or setting; SRS still only reads"' \
+    "ec-write-support-on: Y: the bytes, write_support true, the warning (a warning, not a refusal)"
+grep -q 'sys/kernel/debug/ec/ec0/io	(write)' "$LOG" && bad "ec-write-support-on: a write-open of io" || ok "ec-write-support-on: no write-open of io in the fake log"
+stop
+ec_machine N
+python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes(100))' "$EC/io.short"; chmod 600 "$EC/io"; mv "$EC/io.short" "$EC/io"
+start || exit 1
+ask '{"method":"ec_read"}' >"$TMP/e.json"
+jsok "$TMP/e.json" 'd["ok"] is False and d["code"] == "read-failed" and "bytes" not in d.get("result", {})' "ec-short: io gives 100 bytes: read-failed (never padded with zeros)"
+stop
+if [ "$(id -u)" != 0 ]; then
+    ec_machine N; chmod 000 "$EC/io"
+    start || exit 1
+    ask '{"method":"ec_read"}' >"$TMP/e.json"
+    jsok "$TMP/e.json" 'd["ok"] is False and d["code"] == "not-here" and "Permission denied" in d["error"] and "lockdown" in d["error"]' "ec-unreadable: io not readable: not-here with the reason"
+    stop
+fi
+ec_machine N
+start FAKE_SYSFS_FAULT=ec-slow || exit 1
+: >"$LOG"
+( ask '{"method":"ec_read"}' >"$TMP/w1.json" ) & W1=$!
+sleep 0.15
+( ask '{"method":"ec_read"}' >"$TMP/w2.json" ) & W2=$!
+sleep 0.15
+w0=$(date +%s.%N); ask '{"method":"ec_read"}' >"$TMP/w3.json"; w1=$(date +%s.%N)
+wait "$W1" "$W2"
+jsok "$TMP/w1.json" 'd["ok"] is True and d["result"]["age_ms"] == 0' "ec-wait: the first ask reads (slow EC)"
+jsok "$TMP/w2.json" 'd["ok"] is True and d["result"]["bytes"] == "'"$ECHEX"'"' "ec-wait: the same user's second ask waits for that read and gets its bytes"
+jsok "$TMP/w3.json" 'd["ok"] is False and d["code"] == "busy" and "already waiting" in d["error"]' "ec-wait: a third ask while the second waits: busy (one waiting request per user)"
+awk -v a="$w0" -v b="$w1" 'BEGIN { exit !(b - a < 0.4) }' && ok "... at once (the lock is never held across the read)" || bad "the busy answer took $(awk -v a="$w0" -v b="$w1" 'BEGIN { print b - a }') s"
+[ "$(nec)" = 1 ] && ok "ec-wait: one open for the three asks" || bad "ec-wait: io opened $(nec) times"
+stop
+ec_machine -
+
 echo "== safety net"
+grep -h 'sys/kernel/debug/ec' "$TMP/all.log" 2>/dev/null | grep -q -v -E '^sys/kernel/debug/ec/ec0/io	\(read\)	(ok|ENOENT|EACCES)$' \
+    && bad "ec: an open of io that is not a read (or the real debugfs): $(grep -h 'debug/ec' "$TMP/all.log" | grep -v -E '\(read\)	(ok|ENOENT|EACCES)$' | head -3)" \
+    || ok "ec-no-write: every open of io was a read-open of the made-up one"
 grep -h FORBIDDEN "$TMP/all.log" 2>/dev/null | grep -q msr && bad "msr-no-write: a write or pwrite reached a made-up msr descriptor (FORBIDDEN)" || ok "msr-no-write: no write or pwrite on any msr descriptor of the service"
 grep -q . "$TMP/all.log" && ! grep -q -e BLOCKED -e DENIED -e FORBIDDEN "$TMP/all.log" \
     && ok "never the real /sys/kernel/ryzen_smu_drv or /run/srs-smn.lock, no other file written, no SMN write (only 4-byte selects)" \

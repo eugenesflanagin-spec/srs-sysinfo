@@ -3438,6 +3438,82 @@ static void s_umc_regs(srs_out *o)
     }
 }
 
+/* [ec-live] 4.0 (chain C, task 11): the embedded controller's 256 registers, live, read by SRS's GPU service (srs-burnerd ec_read;
+   ec_sys loaded read-only by `pkexec srs-root --ec-sys load`). SRS never writes the EC - not even the bank register 0xFF, which belongs
+   to the board's own EC driver: the page shows whichever bank the EC is on. On each Refresh in the same SRS process the registers
+   that changed since the previous reading are listed and marked (a cached reading of under a second ago keeps the last marks). It
+   renders on the GTK main thread: it waits at most CHR_EC_ITEM_WAIT_MS. When the service cannot read it, srs-root's one-shot ec.bin
+   (Options > Read the embedded controller) is shown instead, labelled not live. Whenever srs-root's marker says SRS loaded ec_sys,
+   the page ends with the line that tells how to unload it (owner answer Q6) */
+static void ec_grid(srs_out *o, const unsigned char *b, int n, const unsigned char *mark)
+{
+    char line[120];
+    int r, k, p;
+    p = snprintf(line, sizeof line, "     ");   /* fixed columns: " XX " or " XX*" (changed) */
+    for (k = 0; k < 16; k++) p += snprintf(line + p, sizeof line - (size_t)p, " %02X ", k);
+    so_m(o, C_LABEL, line); so_par(o);
+    for (r = 0; r < n; r += 16) {
+        p = snprintf(line, sizeof line, "0x%02X ", r);
+        for (k = 0; k < 16 && r + k < n; k++)
+            p += snprintf(line + p, sizeof line - (size_t)p, " %02X%c", b[r + k], mark && mark[r + k] ? '*' : ' ');
+        so_m(o, C_VALUE, line); so_par(o);
+    }
+}
+
+static void s_ec_live(srs_out *o)
+{
+    static unsigned char prev[256], was[256], changed[256];   /* was: the values before the reading that changed them */
+    static int have_prev, nchanged;
+    chr_ec e;
+    chr_status st;
+    so_head(o, "EC Registers (live)");
+    so_note(o, "The embedded controller's (EC) 256 registers as they are now (4.0): fans, temperatures, battery and keyboard state, "
+               "whatever the board maker put there. SRS's GPU service reads them through the kernel's ec_sys module, loaded read-only; "
+               "SRS never writes the EC and never switches its register bank (register 0xFF): it shows whichever bank the EC is on. "
+               "Refresh to read again: the registers that changed since the last reading are listed and marked with *.");
+    if (chr_ec_read_within(CHR_EC_ITEM_WAIT_MS, &e, &st)) {
+        const char *ef = so_root_file("ec.bin");
+        char *d = NULL;
+        int n = ef ? rd_all(ef, &d) : -1;
+        so_kv(o, "Not read", C_ORANGE, st.why);
+        if (strstr(st.why, "(ec_sys) is not loaded")) so_kv(o, "Load it", C_TEAL, CHR_EC_LOAD_CMD);
+        so_par(o);
+        if (n > 0) {
+            so_b(o, C_VALUE, "EC registers - not live: from the last Run as root");
+            so_par(o);
+            ec_grid(o, (const unsigned char *)d, n < 256 ? n : 256, NULL);
+        } else so_note(o, "There is no EC copy from Run as root either (Menu > Options > Read the embedded controller, then Run as root).");
+        free(d);
+    } else {
+        int i, fresh = e.age_ms == 0;
+        so_kv(o, "Write support", e.write_support == 1 ? C_ORANGE : e.write_support == 0 ? C_VALUE : C_GRAY,
+              e.write_support == 1 ? "ON (ec_sys allows writing)" : e.write_support == 0 ? "off (ec_sys was loaded read-only)" : "not known");
+        if (e.write_support == 1) so_kv(o, "Warning", C_ORANGE, CHR_EC_WARNING);
+        if (!fresh) so_kvf(o, "Read", C_GRAY, "%d ms ago (SRS's GPU service reads the EC at most once a second)", e.age_ms);
+        if (fresh) {   /* a new reading: compare it with the last one of this SRS process */
+            nchanged = 0;
+            for (i = 0; i < 256; i++) { changed[i] = have_prev && prev[i] != e.b[i]; nchanged += changed[i]; }
+            memcpy(was, prev, sizeof was);
+        }
+        so_par(o);
+        ec_grid(o, e.b, 256, changed);
+        so_par(o);
+        so_kv(o, "0xFF", C_GRAY, "bank register: SRS only reads it");
+        if (!have_prev) so_note(o, "Refresh to see which registers change.");
+        else if (!nchanged) so_kv(o, "Changed since the last read", C_VALUE, "none");
+        else {
+            char line[400];
+            int p = 0, shown = 0;
+            for (i = 0; i < 256 && shown < 24; i++)
+                if (changed[i]) { p += snprintf(line + p, sizeof line - (size_t)p, "%s0x%02X: %02X -> %02X", shown ? ", " : "", i, was[i], e.b[i]); shown++; }
+            if (nchanged > shown) snprintf(line + p, sizeof line - (size_t)p, ", and %d more", nchanged - shown);
+            so_kv(o, "Changed since the last read", C_ORANGE, line);
+        }
+        if (fresh) { memcpy(prev, e.b, sizeof prev); have_prev = 1; }
+    }
+    if (chr_ec_loaded_by_srs(NULL, 0)) { so_par(o); so_m(o, C_ORANGE, CHR_EC_UNLOAD_LINE); so_par(o); }
+}
+
 /* ======================================================================
  * table
  * ====================================================================== */
@@ -3476,6 +3552,7 @@ const srs_item sec_machine[] = {
     { "acpi-wmi", "hardware", "ACPI WMI (PNP0C14) methods", B_LINUX, 0, "/sys/bus/wmi/devices", s_acpi_wmi, 0, "machine" },
     { "acpi-pdx", "hardware", "ACPI extension (PDX)", B_LINUX, 0, "/sys/bus/acpi/devices (vendor HIDs)", s_acpi_pdx, 0, "machine" },
     { "acpi-ec", "hardware", "ACPI embedded controller", B_LINUX, 1, "/sys/bus/acpi/devices/PNP0C09:00; ec.bin (opt-in, srs-root with ec_sys read-only)", s_acpi_ec, 0, "machine" },
+    { "ec-live", "hardware", "EC Registers (live)", B_LINUX, 0, "srs-burnerd ec_read (ec_sys debugfs io, read only; srs-root --ec-sys load); ec.bin (srs-root) when not readable", s_ec_live, 0, "machine" },
     { "acpi-eval", "hardware", "ACPI method evaluation", B_LINUX, 1, "Tools > ACPI method evaluation (acpi_call, as root); acpi-calls.txt log", s_acpi_eval, 0, "machine" },
     { "acpi-methods", "hardware", "ACPI methods", B_LINUX, 1, "acpi-tables/DSDT, SSDT* cache (AML MethodOp scan)", s_acpi_methods, 0, "machine" },
     { "acpi-ipf", "hardware", "ACPI IPF (Intel Platform Framework) methods", B_ABSENT, 0, "/sys/bus/acpi/devices (probe INTC1040-1043)", s_acpi_ipf, 0, "machine" },

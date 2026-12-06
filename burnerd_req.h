@@ -57,11 +57,11 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_CPU_CO_READ,             /* cpu_co_read                (no fields): every core's CO, READ only (3.2, protocol 1.6) */
        /* 4.0 chain C (protocol 1.8; burnerd_hwread.c): the CPU hardware reads, READ only, no agreement needed. The client never
           names an address: umc_read takes a channel number, the others take nothing (msr_read: one MSR of the service's own
-          list from task 10 on) */
+          list from task 10 on; ec_read never a register) */
        BDM_CPU_PM_READ,             /* cpu_pm_read                (no fields): the PM table, at most one fresh read per user a second */
        BDM_MSR_READ,                /* msr_read                   [msr]: one MSR of the allow-list, or the named list (task 10) */
        BDM_UMC_READ,                /* umc_read                   channel: one memory channel's named UMC registers */
-       BDM_EC_READ };               /* ec_read                    (task 11; until then "not-here", not built yet) */
+       BDM_EC_READ };               /* ec_read                    (no fields): the EC's 256 registers, READ only (task 11) */
 #define BDM_IS_HWREAD(m) ((m) >= BDM_CPU_PM_READ && (m) <= BDM_EC_READ)
 #define BD_UMC_MAX_CHANNEL 15       /* umc_read's "channel": 0 .. 15 here; the service then checks the CPU's own count */
 #define BDM_IS_WRITE(m) (((m) >= BDM_APPLY_VOLTAGE && (m) <= BDM_RESET_DEFAULTS) || (m) == BDM_APPLY_LOCK || (m) == BDM_RESET_LOCK)

@@ -13,6 +13,10 @@
 # srs-burnerd's TEST build on a made-up root (made-up SMN, tests/fake_hw_c.c): a labelled row per named register, per channel.
 # [msr-view] (task 10): without a service it says why; through the test build, handed made-up ROOT/dev/cpu/N/msr descriptors by
 # tests/fdpass-launch.py (as systemd's OpenFile= does): the named MSRs per CPU, HWCR decoded.
+# [ec-live] (task 11): without a service it says why and falls back to srs-root's ec.bin ("not live: from the last Run as root");
+# through the test build on a made-up ROOT/sys/kernel/debug/ec/ec0/io: the 16 x 16 grid, a byte changed between two reads in the
+# same process listed and marked, the warning when write_support is on, and the unload line only with SRS's marker
+# ROOT/run/srs-ec-sys.loaded.
 #   tests/cpu-items-test.sh SYSREPORT-SEARCH [SRS-BURNERD-TEST FAKE-SYSFS.SO]
 # SAFETY: made-up folders only; reads this PC's cpufreq / k10temp like every report (world-readable sysfs). No root, no SMU
 # command, no real MSR (only the made-up ROOT/dev/cpu/N/msr files, which fake-sysfs.so answers), no write.
@@ -238,6 +242,74 @@ if [ -n "$BDT" ] && [ -x "$BDT" ] && [ -f "$SHIM" ]; then
         || { bad "the made-up MSR log"; grep -e BLOCKED -e FORBIDDEN "$TMP/msr.log"; }
 else
     echo "  skip  [msr-view] through the service (no SRS-BURNERD-TEST / FAKE-SYSFS.SO given)"
+fi
+
+echo "== [ec-live] (task 11): the EC's 256 registers, live, through SRS's GPU service"
+UNLOAD="SRS loaded the EC reader for this view. Unload it now: pkexec srs-root --ec-sys unload"
+n=$("$BIN" --list | grep -c '^ec-live\b'); [ "$n" = 1 ] && ok "--list names ec-live once" || bad "ec-live listed $n times"
+O=$(HOME=$TMP/home run '[ec-live]')
+has "$O" "EC Registers (live)" "the page has its title"
+has "$O" "test mode" "a test without a test socket: nothing asked, and it says so"
+has "$O" "no EC copy from Run as root either" "... and there is no srs-root copy to fall back on"
+hasnt "$O" "$UNLOAD" "... no marker: no unload line"
+mkdir -p "$TMP/home3/.cache/srs/root"
+python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes((i * 3) & 255 for i in range(256)))' "$TMP/home3/.cache/srs/root/ec.bin"
+O=$(HOME=$TMP/home3 run '[ec-live]')
+has "$O" "not live: from the last Run as root" "the fallback: srs-root's ec.bin, labelled not live"
+grep -qE "^0x10  30  33  36  39" <<<"$O" && ok "... in the 16 x 16 grid" || { bad "the fallback grid"; head -40 <<<"$O"; }
+if [ -n "$BDT" ] && [ -x "$BDT" ] && [ -f "$SHIM" ]; then
+    R=$TMP/root; SOCK=$TMP/run/srs-burnerd.sock; CONF=$TMP/etc/srs-burner/srs-burnerd.conf
+    EC=$R/sys/kernel/debug/ec/ec0
+    mkdir -p "$EC" "$R/sys/module/ec_sys/parameters" "$R/run"
+    python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes(i ^ 0x5A for i in range(256)))' "$EC/io"; chmod 600 "$EC/io"
+    echo N >"$R/sys/module/ec_sys/parameters/write_support"
+    ecsvc() {   # ecsvc [ENV=VALUE...]: the test service on the made-up root, with its 1 s cache off (the test build's hook) and the
+                # fake's ec-tick fault: each read-open of io adds 1 to byte 0x42
+        SRS_TEST_CPUSEE_EC_CACHE_MS=0 FAKE_SYSFS_FAULT=ec-tick SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF \
+            SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent LD_PRELOAD=$SHIM \
+            FAKE_SYSFS_ROOT=$R FAKE_SYSFS_LOG=$TMP/ec.log "$@" "$BDT" >"$TMP/daemon-ec.log" 2>&1 &
+        DPID=$!
+        for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon-ec.log" 2>/dev/null && [ -S "$SOCK" ] && break; sleep 0.05; done
+    }
+    ecstop() { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=; }
+    ecsvc
+    O=$(HOME=$TMP/home SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK run '[ec-live][ec-live]')
+    grep -qE "^      00  01  02  03  04  05  06  07  08  09  0A  0B  0C  0D  0E  0F" <<<"$O" && ok "the grid's header row (00 .. 0F)" || { bad "the grid header"; head -40 <<<"$O"; }
+    [ "$(grep -cE '^0x[0-9A-F]0  ' <<<"$O")" = 32 ] && ok "16 rows a reading, twice" || bad "grid rows: $(grep -cE '^0x[0-9A-F]0  ' <<<"$O")"
+    grep -qE "^0x00  5A  5B  58  59" <<<"$O" && ok "the made-up bytes, row 0x00" || bad "row 0x00"
+    has "$O" "Refresh to see which registers change" "the first reading: no earlier one to compare"
+    has "$O" "Changed since the last read" "the second reading in the same process: what changed"
+    grep -F "Changed since the last read" <<<"$O" | grep -qF "0x42: 19 -> 1A" && ok "... byte 0x42 listed, old -> new value" || { bad "the changed byte 0x42"; grep -F "Changed" <<<"$O"; }
+    [ "$(grep -F "Changed since the last read" <<<"$O" | grep -o '0x[0-9A-F][0-9A-F]:' | wc -l)" = 1 ] && ok "... and only that byte" || bad "other bytes listed as changed"
+    grep -qE "^0x40  1A  1B  1A\* " <<<"$O" && ok "... and marked in the grid (1A*)" || { bad "the mark in the grid"; grep -E '^0x40' <<<"$O"; }
+    has "$O" "bank register: SRS only reads it" "register 0xFF: the bank register note"
+    has "$O" "Write support  off (ec_sys was loaded read-only)" "write_support N: read-only said"
+    hasnt "$O" "$UNLOAD" "no marker: no unload line"
+    : >"$R/run/srs-ec-sys.loaded"
+    O=$(HOME=$TMP/home SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK run '[ec-live]')
+    [ "$(grep -v '^[[:space:]]*$' <<<"$O" | tail -1)" = "$UNLOAD" ] && ok "SRS's marker under the made-up root: [ec-live] ends with the unload line" \
+        || { bad "the unload line at the end"; tail -5 <<<"$O"; }
+    ecstop
+    echo Y >"$R/sys/module/ec_sys/parameters/write_support"
+    ecsvc
+    O=$(HOME=$TMP/home SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK run '[ec-live]')
+    has "$O" "ec_sys was loaded with writing allowed by another program or setting; SRS still only reads" "write_support Y: the warning, and the bytes still shown"
+    grep -qE "^0x00  5A  5B" <<<"$O" && ok "... the grid is there" || bad "the grid with write_support Y"
+    [ "$(grep -v '^[[:space:]]*$' <<<"$O" | tail -1)" = "$UNLOAD" ] && ok "... and the unload line still ends the page (the marker is there)" || bad "the unload line with Y"
+    ecstop
+    rm -rf "$R/sys/module/ec_sys" "$R/sys/kernel/debug/ec"
+    ecsvc
+    O=$(HOME=$TMP/home3 SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK run '[ec-live]')
+    ecstop
+    has "$O" "the EC reader (ec_sys) is not loaded" "ec_sys not loaded: says so"
+    has "$O" "pkexec srs-root --ec-sys load" "... with the cure"
+    has "$O" "not live: from the last Run as root" "... and srs-root's copy, labelled not live"
+    [ "$(grep -v '^[[:space:]]*$' <<<"$O" | tail -1)" = "$UNLOAD" ] && ok "... the unload line still ends the page while the marker exists" || bad "the unload line on a refusal"
+    rm -f "$R/run/srs-ec-sys.loaded"
+    ! grep -q -e BLOCKED -e DENIED -e FORBIDDEN -e '(write)' "$TMP/ec.log" && grep -q 'ec0/io	(read)	ok' "$TMP/ec.log" && ok "the made-up EC only, read-opened only (no BLOCKED / FORBIDDEN / write-open)" \
+        || { bad "the made-up EC log"; grep -e BLOCKED -e FORBIDDEN -e '(write)' "$TMP/ec.log"; }
+else
+    echo "  skip  [ec-live] through the service (no SRS-BURNERD-TEST / FAKE-SYSFS.SO given)"
 fi
 
 srs_rt_check || fail=1

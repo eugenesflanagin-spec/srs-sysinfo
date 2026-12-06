@@ -381,6 +381,11 @@ OpenFile=/dev/cpu/252/msr:msr252:read-only,graceful
 OpenFile=/dev/cpu/253/msr:msr253:read-only,graceful
 OpenFile=/dev/cpu/254/msr:msr254:read-only,graceful
 OpenFile=/dev/cpu/255/msr:msr255:read-only,graceful
+# 4.0 chain C (ec_read, the EC Registers (live) item; read only): the EC is read through debugfs, ec_sys's file
+# /sys/kernel/debug/ec/ec0/io, opened read-only, 256 bytes, closed at once. Nothing is added for it: root owns the file (mode 0400
+# with write_support=0), so no capability is needed; ReadOnlyPaths=/sys above keeps it read-only; PrivateNetwork='s private /sys
+# gets the host's debugfs mount bound back in (Task 1 research, item 9). ec_sys is loaded only by srs-root --ec-sys load
+# (write_support=0; ProtectKernelModules= keeps this service from loading it) and unloaded again after use. SRS never writes the EC.
 # its state folder (/var/lib/srs-burnerd, root's only): the open tuning session and "how it was" per card, each with the
 # boot's id, so a restart of the service keeps them (3.0 phase 5)
 StateDirectory=srs-burnerd

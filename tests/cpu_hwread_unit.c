@@ -263,8 +263,8 @@ static void t_refusals(void)
         CHECK(o.b && !strcmp(o.b, ",\"hw_read\":{\"msr_cpus\":0}"), "t_refusals (task 10): bhr_status: \"hw_read\":{\"msr_cpus\":0}");
         bd_buf_free(&o);
     }
-    a = ask("{\"method\":\"ec_read\"}", 1000);
-    CHECK(strstr(a, "\"code\":\"not-here\"") && strstr(a, "ec_read is not built yet"), "t_refusals: ec_read: not-here, not built yet");
+    a = ask("{\"method\":\"ec_read\"}", 1000);   /* (task 11) no ec_sys in the made-up root */
+    CHECK(strstr(a, "\"code\":\"not-here\"") && strstr(a, "\"error\":\"the EC reader (ec_sys) is not loaded\""), "t_refusals (task 11): ec_read without ec_sys: not-here, the sentence");
     free(a);
     a = ask("{\"method\":\"umc_read\",\"channel\":0}", 1000);   /* no /proc/cpuinfo in the made-up root */
     CHECK(strstr(a, "\"code\":\"not-here\"") && strstr(a, "Ryzen 7000 / 9000 desktop"), "t_refusals: umc_read without a known CPU: not-here");
@@ -281,11 +281,74 @@ static void t_refusals(void)
         bd_answer(&ctx, "{\"method\":\"umc_read\",\"channel\":0}", strlen("{\"method\":\"umc_read\",\"channel\":0}"), &o);
         CHECK(o.b && strstr(o.b, "\"code\":\"not-asked\""), "t_refusals: ... umc_read too");
         bd_buf_free(&o);
+        bd_answer(&ctx, "{\"method\":\"ec_read\"}", strlen("{\"method\":\"ec_read\"}"), &o);
+        CHECK(o.b && strstr(o.b, "\"code\":\"not-asked\""), "t_refusals (task 11): ... ec_read too");
+        bd_buf_free(&o);
         ctx.root = "/tmp/..";
         bd_answer(&ctx, "{\"method\":\"cpu_pm_read\"}", strlen("{\"method\":\"cpu_pm_read\"}"), &o);
         CHECK(o.b && strstr(o.b, "\"code\":\"not-asked\""), "t_refusals: a made-up root that is really / (\"/tmp/..\"): not-asked");
         bd_buf_free(&o);
     }
+}
+
+/* ------------------------------------------------------------------ task 11: ec_read */
+static void t_ec(void)
+{
+    unsigned char io[256];
+    char *a, want[600], p[600];
+    int i;
+    for (i = 0; i < 256; i++) { io[i] = (unsigned char)(i * 7 + 3); snprintf(want + 2 * i, 3, "%02X", io[i]); }
+    snprintf(p, sizeof p, "%s/sys/kernel/debug", root); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/sys/kernel/debug/ec", root); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/sys/kernel/debug/ec/ec0", root); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/sys/module", root); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/sys/module/ec_sys", root); mkdir(p, 0755);
+    put("sys/kernel/debug/ec/ec0/io", io, sizeof io);
+    a = ask("{\"method\":\"ec_read\"}", 1000);   /* no parameters folder: write_support not known (never shown as false) */
+    CHECK(strstr(a, "\"ok\":true") && strstr(a, want) && strstr(a, "\"write_support\":null") && strstr(a, "\"age_ms\":0"),
+          "t_ec: the 256 bytes as 512 hex digits; write_support not readable: null, never false");
+    free(a);
+    a = ask("{\"method\":\"ec_read\"}", 1001);
+    CHECK(strstr(a, "\"ok\":true") && strstr(a, want) && !strstr(a, "\"age_ms\":0"), "t_ec: another user within the second: the same reading (one fresh read a second for the whole PC)");
+    free(a);
+    snprintf(p, sizeof p, "%s/sys/module/ec_sys/parameters", root); mkdir(p, 0755);
+    put("sys/module/ec_sys/parameters/write_support", "Y\n", 2);
+    setenv("SRS_TEST_CPUSEE_EC_CACHE_MS", "0", 1);   /* (the test build's own hook, on a made-up root only) */
+    a = ask("{\"method\":\"ec_read\"}", 1000);
+    CHECK(strstr(a, "\"ok\":true") && strstr(a, "\"write_support\":true") &&
+          strstr(a, "\"warning\":\"ec_sys was loaded with writing allowed by another program or setting; SRS still only reads\""),
+          "t_ec: write_support Y: the bytes and the warning (not a refusal)");
+    free(a);
+    put("sys/module/ec_sys/parameters/write_support", "N\n", 2);
+    a = ask("{\"method\":\"ec_read\"}", 1000);
+    CHECK(strstr(a, "\"ok\":true") && strstr(a, "\"write_support\":false") && !strstr(a, "warning"), "t_ec: write_support N: false, no warning");
+    free(a);
+    put("sys/kernel/debug/ec/ec0/io", io, 255);
+    a = ask("{\"method\":\"ec_read\"}", 1000);
+    CHECK(strstr(a, "\"ok\":false") && strstr(a, "\"code\":\"read-failed\"") && !strstr(a, "bytes"), "t_ec: 255 bytes: read-failed, never padded");
+    free(a);
+    {   /* the cache hook is the TEST build's only: with test_build 0 the 1 s limit stays, hook or not */
+        bd_ctx ctx;
+        bd_buf o = { 0 };
+        memset(&ctx, 0, sizeof ctx);
+        ctx.root = root;
+        ctx.uid = 1000;
+        sleep_ms(1050);
+        put("sys/kernel/debug/ec/ec0/io", io, sizeof io);
+        bd_answer(&ctx, "{\"method\":\"ec_read\"}", strlen("{\"method\":\"ec_read\"}"), &o);
+        CHECK(o.b && strstr(o.b, "\"ok\":true") && strstr(o.b, "\"age_ms\":0"), "t_ec: not the test build: a fresh read");
+        bd_buf_free(&o);
+        bd_answer(&ctx, "{\"method\":\"ec_read\"}", strlen("{\"method\":\"ec_read\"}"), &o);
+        CHECK(o.b && strstr(o.b, "\"ok\":true") && !strstr(o.b, "\"age_ms\":0"),
+              "t_ec: ... SRS_TEST_CPUSEE_EC_CACHE_MS=0 ignored without the test build: the second ask is cached");
+        bd_buf_free(&o);
+    }
+    unsetenv("SRS_TEST_CPUSEE_EC_CACHE_MS");
+    sleep_ms(1050);
+    put("sys/kernel/debug/ec/ec0/io", io, sizeof io);
+    a = ask("{\"method\":\"ec_read\",\"reg\":\"0xFF\"}", 1000);
+    CHECK(strstr(a, "\"code\":\"bad-request\"") && strstr(a, "unknown request field: reg"), "t_ec: a register named in the request: bad-request");
+    free(a);
 }
 
 /* ------------------------------------------------------------------ fix round 1 (review I1): nothing waits behind a wait */
@@ -774,6 +837,7 @@ int main(int argc, char **argv)
     }
     t_pm_cache();
     t_refusals();
+    t_ec();
     printf("== burnerd_hwread: systemd's descriptors (task 10)\n");
     t_take_fds();
     t_take_pwrite(argv[0], argc > 1 ? argv[1] : NULL);

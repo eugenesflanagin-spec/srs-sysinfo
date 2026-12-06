@@ -10,6 +10,8 @@
 # with the Read DIMM PMIC option (i2cdump needs /dev/i2c-N), acpi_call only for --acpi-eval; ec_sys (Read EC, with
 # write_support=0) is unloaded again if srs-root loaded it.
 # `srs-root --user NAME` collects for NAME (used by the srs-root@NAME.service boot unit).
+# 4.0: `srs-root --ec-sys load|unload|status` loads the EC reader ec_sys (write_support=0 ONLY) for SRS's live EC Registers page,
+# unloads only what it loaded (the marker /run/srs-ec-sys.loaded), and says what is loaded. It never writes the EC.
 #
 # 2.6.0, how the data gets to the user (root writes nothing inside the user's home):
 #   1. the arguments are checked and anyone but root is refused BEFORE anything is created or changed;
@@ -19,8 +21,8 @@
 #      write somewhere else, and a failed or interrupted run leaves the earlier data as it was;
 #   4. one srs-root at a time (a lock in /run), so the boot unit and the window's Run as root cannot mix their files.
 # Exit codes: 0 done; 2 wrong arguments, not root, or no such user (nothing was changed); 3 --acpi-eval without the
-# acpi_call module; 4 another srs-root did not finish in time; 5 collected, but the cache could not be replaced (the
-# earlier data is unchanged).
+# acpi_call module, or --ec-sys could not load or unload ec_sys; 4 another srs-root did not finish in time; 5 collected, but the
+# cache could not be replaced (the earlier data is unchanged).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
@@ -28,6 +30,7 @@ usage() {
   echo "usage: pkexec srs-root                              collect root-only data for the user who asks"
   echo "       srs-root --user NAME                         the same for NAME (as root; the boot unit)"
   echo "       pkexec srs-root --acpi-eval METHOD [ARG...]  evaluate one ACPI method"
+  echo "       pkexec srs-root --ec-sys load|unload|status  the EC reader for the live EC Registers page (read only)"
   echo "       srs-root -h | --help                         this text"
 }
 # 1. the arguments, then root. Nothing above this line and nothing in this block creates, changes or deletes a file.
@@ -35,6 +38,8 @@ case "${1:-}" in
   "")          [ $# -eq 0 ] || { echo "srs-root: an empty argument" >&2; usage >&2; exit 2; } ;;
   --user)      [ $# -eq 2 ] && [ -n "$2" ] || { echo "srs-root: --user needs one name" >&2; usage >&2; exit 2; } ;;
   --acpi-eval) ;;
+  --ec-sys)    [ $# -eq 2 ] && { [ "$2" = load ] || [ "$2" = unload ] || [ "$2" = status ]; } ||
+                 { echo "srs-root: --ec-sys needs one of: load, unload, status" >&2; usage >&2; exit 2; } ;;
   -h|--help)   usage; exit 0 ;;
   *)           echo "srs-root: unknown option: $1" >&2; usage >&2; exit 2 ;;
 esac
@@ -42,9 +47,12 @@ me=$(id -u)
 # Test seams (tests/srs-root-args-test.sh), looked at ONLY when not root, where srs-root can do nothing a user could
 # not do anyway: SRS_ROOT_TEST_HOME stands in for the user's home, and with SRS_ROOT_TEST_DRYRUN=1 the checks run and
 # srs-root stops with "dry run" where the work would begin. Without the dry run, a caller who is not root is refused.
-test_home="" dry=""
+# 4.0: SRS_ROOT_TEST_ROOT stands in for / where --ec-sys looks (sys/module/ec_sys, run/srs-ec-sys.loaded); the dry run of --ec-sys
+# reads only there and says what it would do.
+test_home="" dry="" test_root=""
 if [ "$me" != 0 ]; then
   test_home=${SRS_ROOT_TEST_HOME:-}
+  test_root=${SRS_ROOT_TEST_ROOT:-}
   [ -n "$test_home" ] && [ -d "$test_home" ] && [ -n "${SRS_ROOT_TEST_DRYRUN:-}" ] && dry=1
   [ -n "$dry" ] || { echo "srs-root: needs root (use: pkexec srs-root). Nothing was changed." >&2; exit 2; }
   uid=$me
@@ -144,6 +152,78 @@ if [ "${1:-}" = "--acpi-eval" ]; then
     echo "srs-root: the call could not be logged to $out/acpi-calls.txt" >&2
   printf '%s\n' "$res"
   exit 0
+fi
+
+# 4.0 (owner answer Q6): `--ec-sys load|unload|status`, the EC reader ec_sys for SRS's live EC Registers page (srs-burnerd's
+# ec_read reads /sys/kernel/debug/ec/ec0/io read-only). SRS never writes the EC (not even the bank register 0xFF, which belongs
+# to the board's own EC driver), so ec_sys is loaded ONLY with write_support=0. SRS unloads only what it loaded: load creates the
+# marker /run/srs-ec-sys.loaded (in /run, where only root creates files) after its own modprobe --first-time; unload removes the
+# module only when that marker is there AND write_support still reads N (if it reads Y, something changed or reloaded it after SRS
+# loaded it read-only: srs-root leaves it, keeps the marker and says how to unload it by hand). A marker without the module is
+# removed. A module someone else loaded is never unloaded. The collection's Read EC option keeps its own rule (it unloads only
+# what that run loaded, and sees SRS's module as already loaded).
+if [ "${1:-}" = "--ec-sys" ]; then
+  er=""
+  if [ -n "$dry" ]; then
+    case $test_root in /?*) [ -d "$test_root" ] && er=$test_root ;; esac
+    [ -n "$er" ] || { echo "srs-root: dry run (test): --ec-sys needs SRS_ROOT_TEST_ROOT (a made-up root)" >&2; exit 2; }
+  fi
+  mod=$er/sys/module/ec_sys
+  wsf=$mod/parameters/write_support
+  mark=$er/run/srs-ec-sys.loaded
+  ec_ws() { local v=""; [ -r "$wsf" ] && read -r v < "$wsf"; case $v in Y*) echo Y ;; N*) echo N ;; *) echo "not known" ;; esac; }
+  ec_mine() { [ -f "$mark" ] && [ ! -L "$mark" ]; }
+  warn="ec_sys was loaded with writing allowed by another program or setting; SRS still only reads"
+  case $2 in
+    status)
+      if [ -d "$mod" ]; then echo "ec_sys: loaded"; echo "write_support: $(ec_ws)"; else echo "ec_sys: not loaded"; fi
+      if ec_mine; then echo "marker: $mark (SRS loaded it; unload it after use: pkexec srs-root --ec-sys unload)"; else echo "marker: none"; fi
+      exit 0 ;;
+    load)
+      [ -n "$dry" ] || lock 30 || { echo "srs-root: another srs-root is still running; nothing was changed." >&2; exit 4; }
+      if [ -d "$mod" ]; then
+        if ec_mine; then echo "srs-root: ec_sys is already loaded by SRS; write_support=$(ec_ws); nothing was changed"
+        else echo "srs-root: ec_sys is already loaded (not by SRS); write_support=$(ec_ws); nothing was changed"; fi
+        [ "$(ec_ws)" = Y ] && echo "srs-root: $warn"
+        exit 0
+      fi
+      if [ -n "$dry" ]; then
+        ec_mine && echo "srs-root: dry run (test): would remove the marker $mark (ec_sys is not loaded)"
+        echo "srs-root: dry run (test): would load ec_sys write_support=0 and create $mark"
+        exit 0
+      fi
+      rm -f "$mark"   # (left by a module that is gone: never honoured)
+      # --first-time: fails if another program loaded ec_sys since the check above, so SRS never marks (or unloads) a module it did not load
+      modprobe --first-time ec_sys write_support=0 ||
+        { echo "srs-root: ec_sys could not be loaded (is CONFIG_ACPI_EC_DEBUGFS built as a module? or another program loaded it just now)" >&2; exit 3; }
+      if [ "$(ec_ws)" != N ]; then   # it must be read-only: anything else is unloaded again at once
+        modprobe -r ec_sys
+        echo "srs-root: ec_sys came up with write_support=$(ec_ws), not read-only; it was unloaded again" >&2
+        exit 3
+      fi
+      ( umask 022; : > "$mark" ) || { modprobe -r ec_sys; echo "srs-root: the marker $mark could not be made; ec_sys was unloaded again" >&2; exit 3; }
+      echo "srs-root: ec_sys loaded read-only (write_support=N); unload it after use: pkexec srs-root --ec-sys unload"
+      exit 0 ;;
+    unload)
+      [ -n "$dry" ] || lock 30 || { echo "srs-root: another srs-root is still running; nothing was changed." >&2; exit 4; }
+      if ! ec_mine; then echo "srs-root: ec_sys not loaded by SRS: left alone"; exit 0; fi
+      if [ ! -d "$mod" ]; then   # a marker without the module: never honoured, only removed
+        if [ -n "$dry" ]; then echo "srs-root: dry run (test): ec_sys is not loaded any more; would remove the marker $mark"; exit 0; fi
+        rm -f "$mark"
+        echo "srs-root: ec_sys is not loaded any more; the marker is removed"
+        exit 0
+      fi
+      if [ "$(ec_ws)" != N ]; then   # SRS loaded it read-only: something changed it since (write_support is 0644) or loaded it again
+        echo "srs-root: ec_sys now allows writing (write_support=$(ec_ws)), but SRS loaded it read-only: another program or setting changed it" \
+             "or loaded it again, so srs-root leaves it alone and keeps the marker. To unload it yourself: sudo modprobe -r ec_sys" >&2
+        exit 3
+      fi
+      [ -z "$dry" ] || { echo "srs-root: dry run (test): would unload ec_sys (SRS loaded it) and remove $mark"; exit 0; }
+      modprobe -r ec_sys || { echo "srs-root: ec_sys could not be unloaded (in use?); the marker stays, try again later" >&2; exit 3; }
+      rm -f "$mark"
+      echo "srs-root: ec_sys unloaded (SRS had loaded it)"
+      exit 0 ;;
+  esac
 fi
 
 [ -z "$dry" ] || { echo "srs-root: dry run (test): would collect for $user into $out"; exit 0; }

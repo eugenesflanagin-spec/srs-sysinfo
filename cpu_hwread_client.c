@@ -2,7 +2,7 @@
  * cpu_hwread.h. SRS only: never linked into the service (it asks the service through gpu_tune.c's gtune_bd_send).
  *
  * The requests are fixed text: {"method":"cpu_pm_read"}, {"method":"msr_read"[,"msr":"0x.."]} (task 10; only an MSR of the
- * allow-list) and {"method":"umc_read","channel":N} with N a number - never an
+ * allow-list), {"method":"umc_read","channel":N} with N a number and {"method":"ec_read"} (task 11) - never an
  * address. The refusal map is gtune_cpu_co's (gpu_tune.c, 3.2), with the same words: test mode, a sandbox, no service, not
  * set up, an older service (replaced at its next start), the driver loaded after the service started (the service's own
  * sentence). In any test mode only a test socket is asked (SRS_TESTING=1 and SRS_BURNERD_SOCKET naming a socket that is not
@@ -14,9 +14,11 @@
 #include "runenv.h"
 #include "tjson.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define CHR_SOCKET "/run/srs-burnerd.sock"
 #define CHR_WAIT_MS (800 * 4)       /* gpu_tune.c's BD_WAIT_MS * 4, as cpu_co_read: umc_read may wait 2 s for srs-root's lock */
@@ -66,6 +68,9 @@ static int ask(const char *req, const char *what, int wait_ms, char **line, chr_
         if (!strcmp(what, "MSRs"))   /* (task 10: an MSR read waits for no lock; only a starting or busy service is slow) */
             snprintf(m, sizeof m, "SRS's GPU service did not answer within %.1f s (it may be just starting); try again in a few seconds",
                      wait_ms / 1000.0);
+        else if (!strcmp(what, "the EC"))   /* (task 11: 256 EC transactions can take a moment; the service keeps the reading) */
+            snprintf(m, sizeof m, "SRS's GPU service did not answer within %.1f s (reading the EC's 256 registers can take a moment, or the "
+                     "service is just starting); try again in a second", wait_ms / 1000.0);
         else
             snprintf(m, sizeof m, "SRS's GPU service did not answer within %.1f s (srs-root may be reading the memory controller, or the "
                      "service is just starting); try again in a few seconds", wait_ms / 1000.0);
@@ -287,4 +292,55 @@ int chr_msr_read_within(unsigned msr, int wait_ms, chr_msr *out, int max, int *n
     *n = k;
     st->age_ms = oldest;
     return 0;
+}
+
+/* ------------------------------------------------------------------ ec_read (task 11) */
+int chr_ec_read(chr_ec *out, chr_status *st) { return chr_ec_read_within(CHR_WAIT_MS, out, st); }
+
+int chr_ec_read_within(int wait_ms, chr_ec *out, chr_status *st)
+{
+    char *line = NULL;
+    const char *res, *b;
+    int i, age = -1;
+    memset(out, 0, sizeof *out);
+    out->write_support = -1;
+    if (wait_ms <= 0 || wait_ms > CHR_WAIT_MS) wait_ms = CHR_WAIT_MS;
+    if (ask("{\"method\":\"ec_read\"}\n", "the EC", wait_ms, &line, st)) return -1;
+    res = tj_key(line, "result");
+    b = res ? tj_key(res, "bytes") : NULL;
+    if (!b || *b != '"') goto bad;
+    for (i = 0; i < 256; i++) {   /* exactly 512 hex digits, then the closing quote */
+        int hi = hexv(b[1 + 2 * i]), lo = hi < 0 ? -1 : hexv(b[2 + 2 * i]);
+        if (hi < 0 || lo < 0) goto bad;
+        out->b[i] = (unsigned char)(hi << 4 | lo);
+    }
+    if (b[513] != '"') goto bad;
+    {
+        const char *w = tj_key(res, "write_support");
+        out->write_support = !w ? -1 : tj_true(w) ? 1 : !strncmp(w, "false", 5) ? 0 : -1;
+    }
+    out->age_ms = tj_num(tj_key(res, "age_ms"), &age) && age >= 0 ? age : 0;
+    st->age_ms = out->age_ms;
+    free(line);
+    return 0;
+bad:
+    st_set(st, CHR_FAILED, NULL, "SRS's GPU service gave an answer SRS does not understand");
+    free(line);
+    memset(out, 0, sizeof *out);
+    out->write_support = -1;
+    return -1;
+}
+
+int chr_ec_loaded_by_srs(char *path, size_t n)
+{
+    const char *t = getenv("SRS_TESTING"), *r = getenv("SRS_TEST_SYSFS_ROOT");
+    char p[PATH_MAX], rp[PATH_MAX];
+    struct stat st;
+    int marker = (t && *t) || getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP") || r || getenv("SRS_BURNERD_SOCKET");
+    p[0] = 0;
+    if (t && !strcmp(t, "1") && r && r[0] == '/' && r[1] && strlen(r) < 200 && realpath(r, rp) && strcmp(rp, "/"))
+        snprintf(p, sizeof p, "%s%s", r, CHR_EC_MARKER);   /* a test: the made-up root's marker only */
+    else if (!marker) snprintf(p, sizeof p, "%s", CHR_EC_MARKER);
+    if (path && n) snprintf(path, n, "%s", p);
+    return p[0] && !lstat(p, &st) && S_ISREG(st.st_mode);
 }

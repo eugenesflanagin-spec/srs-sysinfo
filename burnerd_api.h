@@ -19,7 +19,7 @@
 
 #define BD_PROTOCOL_MAJOR 1
 #define BD_PROTOCOL_MINOR 8         /* 1.8 (4.0 chain C): cpu_pm_read, msr_read, umc_read, ec_read (the CPU hardware reads, READ only;
-                                       cpu-pm-read-v1, umc-read-v1, msr-read-v1 (task 10); ec_read answers "not-here" until task 11;
+                                       cpu-pm-read-v1, umc-read-v1, msr-read-v1 (task 10), ec-read-v1 (task 11);
                                        burnerd_hwread.c); 1.6: cpu_co_read (every CPU core's Curve Optimizer value, read only; cpu-co-read-v1; 3.2);
                                        1.5: NVIDIA (gpu_vf_snapshot, gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, memory_offset_mhz;
                                        nvidia-tuning-v1; 3.0, untested on real hardware); 1.4: the fan (gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan; 3.0); 1.1: the six write requests (3.0 phase 3); 1.2: the tuning session and the reset watch (phase 5);

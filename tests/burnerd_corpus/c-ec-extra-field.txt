@@ -1,0 +1,1 @@
+{"method":"ec_read","reg":"0xFF"}

@@ -44,8 +44,9 @@ static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gp
                                     "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1",
                                     "cpu-co-read-v1",
                                     /* 4.0 chain C (protocol 1.8): cpu_pm_read (the PM table, once a second per user) and umc_read (one
-                                       memory channel's named UMC registers); task 10: msr_read (msr-read-v1); ec-read-v1 comes with task 11 */
-                                    "cpu-pm-read-v1", "umc-read-v1", "msr-read-v1" };
+                                       memory channel's named UMC registers); task 10: msr_read (msr-read-v1); task 11: ec_read (ec-read-v1,
+                                       the EC's 256 registers, read only) */
+                                    "cpu-pm-read-v1", "umc-read-v1", "msr-read-v1", "ec-read-v1" };
 
 /* ------------------------------------------------------------------ the answer buffer */
 static void put(bd_buf *o, const char *s, size_t l)

@@ -1,10 +1,14 @@
-/* burnerd_hwread.c - srs-burnerd's CPU hardware reads (SRS 4.0 "see everything", chain C, tasks 9 and 10). See burnerd_hwread.h.
+/* burnerd_hwread.c - srs-burnerd's CPU hardware reads (SRS 4.0 "see everything", chain C, tasks 9 - 11). See burnerd_hwread.h.
  *
  * READ ONLY. Every PM-table or SMN access here runs under cs_smu_lock (cpu_smu.c's smu_mu, the one SMU lock of the service).
  * smu_mu is a leaf lock: this file's own cache locks are taken before it, srs-root's SMN lock file is waited for before it,
  * and nothing waits on a socket or sleeps while it is held.
  *
  * msr_read (task 10) takes no lock of the SMU and opens no file: it preads the descriptors systemd opened read-only (OpenFile=).
+ *
+ * ec_read (task 11) takes no lock of the SMU either: it opens ec_sys's debugfs file O_RDONLY, reads the 256 bytes and closes it at
+ * once (a descriptor kept open would hold the module and stop srs-root from unloading it). Nothing here ever opens it for writing,
+ * writes register 0xFF (the bank register: that belongs to the board's own EC driver) or any other one.
  *
  * Root: ctx->root is put in front of /sys, /proc and /run ("" = the real system). With SRS_TESTING=1 an empty root, or a
  * made-up root that resolves to "/", reads nothing at all (as cpu_smu.c's cs_precheck): a test never reaches the real driver.
@@ -698,11 +702,184 @@ static void a_msr(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     pthread_mutex_unlock(&msrs.mu);
 }
 
+/* ------------------------------------------------------------------ ec_read (task 11) */
+/* the lock rule (Tasks 9 and 10): ec.mu guards the one reading of the whole PC, the in-flight flag and the waiting users; it is
+   NEVER held across the read (256 EC transactions, slow on some boards). One fresh read a second for the whole PC (which is also
+   at most one a second per user - the request has no field, so nothing can key around it), counted from each OPEN of io,
+   whether it read or failed, so a failing read cannot be asked again and again; a check that touches no EC (ec_sys not loaded,
+   io not there) is not cached, so loading the reader works at once. While a read runs, each user may have ONE request waiting
+   for it, at most BHR_LOCK_WAIT_MS (a second one, or a full table, is "busy" at once) */
+#define BHR_EC_BYTES 256
+static struct {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;              /* a read ended (inflight went back to 0) */
+    int have, inflight, err, ws;    /* ws: write_support 1 / 0, -1 = not readable */
+    long long at;                   /* when io was last opened (a read or a failure) */
+    unsigned char b[BHR_EC_BYTES];
+    char code[32], why[300];        /* err: the refusal */
+    struct { int used; unsigned uid; } wait[BHR_WAITERS];
+} ec = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
+
+static const char *const EC_WARN = "ec_sys was loaded with writing allowed by another program or setting; SRS still only reads";
+
+/* the cache's length: BHR_CACHE_MS; only the TEST build on a made-up root takes SRS_TEST_CPUSEE_EC_CACHE_MS (0 .. 1000) */
+static long long ec_cache_ms(const bd_ctx *ctx, const char *root)
+{
+    const char *h = ctx->test_build && testing() && root[0] == '/' ? getenv("SRS_TEST_CPUSEE_EC_CACHE_MS") : NULL;
+    if (h && *h) {
+        char *e;
+        long v = strtol(h, &e, 10);
+        if (!*e && v >= 0 && v <= BHR_CACHE_MS) return v;
+    }
+    return BHR_CACHE_MS;
+}
+
+/* ec_sys's write_support: 1 (Y), 0 (N), -1 = not readable (never taken as N) */
+static int ec_write_support(const char *root)
+{
+    char p[PATH_MAX], b[8];
+    ssize_t r;
+    int fd;
+    snprintf(p, sizeof p, "%s/sys/module/ec_sys/parameters/write_support", root);
+    if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) return -1;
+    do r = read(fd, b, sizeof b); while (r < 0 && errno == EINTR);
+    close(fd);
+    if (r < 1) return -1;
+    return b[0] == 'Y' ? 1 : b[0] == 'N' ? 0 : -1;
+}
+
+/* one read: 0 = the 256 bytes in b; else the refusal in code / why: -1 after io was opened or refused, -2 = io is not there
+   (nothing was asked of the EC). io is opened read-only and closed before this returns */
+static int ec_fresh(const char *root, unsigned char *b, char *code, size_t cn, char *why, size_t wn)
+{
+    char p[PATH_MAX];
+    size_t got = 0;
+    int fd, e = 0;
+    snprintf(p, sizeof p, "%s/sys/kernel/debug/ec/ec0/io", root);
+    if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) {
+        e = errno;
+        if (e == ENOENT) {
+            snprintf(code, cn, "not-here");
+            snprintf(why, wn, "the EC cannot be read from SRS's GPU service on this system: ec_sys is loaded, but its file "
+                     "/sys/kernel/debug/ec/ec0/io is not there for the service (debugfs not mounted, or ec_sys unloaded just now)");
+            return -2;
+        } else if (e == EACCES || e == EPERM) {
+            snprintf(code, cn, "not-here");
+            snprintf(why, wn, "the EC cannot be read: opening /sys/kernel/debug/ec/ec0/io was refused (%s; kernel lockdown or "
+                     "debugfs permissions)", strerror(e));
+        } else {
+            snprintf(code, cn, "read-failed");
+            snprintf(why, wn, "the EC could not be read: /sys/kernel/debug/ec/ec0/io: %s", strerror(e));
+        }
+        return -1;
+    }
+    while (got < BHR_EC_BYTES) {
+        ssize_t r = read(fd, b + got, BHR_EC_BYTES - got);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) { e = r < 0 ? errno : 0; break; }
+        got += (size_t)r;
+    }
+    close(fd);
+    if (got != BHR_EC_BYTES) {   /* never padded: a short reading is not a reading */
+        snprintf(code, cn, "read-failed");
+        if (e) snprintf(why, wn, "the EC did not answer (%s after %zu of its 256 registers)", strerror(e), got);
+        else snprintf(why, wn, "the EC gave only %zu of its 256 registers", got);
+        return -1;
+    }
+    return 0;
+}
+
+/* under ec.mu: the cached reading (or its refusal) into o, its age at now (a cached one says at least 1 ms) */
+static void ec_emit(long long now, int fresh, bd_buf *o)
+{
+    long long age = now - ec.at;
+    if (ec.err) { bd_error(o, ec.code, ec.why); return; }
+    if (!fresh && age < 1) age = 1;
+    if (fresh) age = 0;
+    bd_puts(o, "{\"ok\":true,\"result\":{\"bytes\":\"");
+    hex_bytes(o, ec.b, BHR_EC_BYTES);
+    bd_putf(o, "\",\"write_support\":%s", ec.ws == 1 ? "true" : ec.ws == 0 ? "false" : "null");
+    if (ec.ws == 1) bd_putf(o, ",\"warning\":\"%s\"", EC_WARN);
+    bd_putf(o, ",\"age_ms\":%lld}}\n", age);
+}
+
+static void a_ec(bd_ctx *ctx, bd_buf *o)
+{
+    char why[300], p[PATH_MAX], code[32];
+    const char *root = safe_root(ctx, why, sizeof why);
+    unsigned char b[BHR_EC_BYTES];
+    struct stat st;
+    long long now, keep;
+    int i, w, err, ws;
+    if (!root) { bd_error(o, "not-asked", why); return; }
+    snprintf(p, sizeof p, "%s/sys/module/ec_sys", root);   /* (no EC transaction: not cached, so loading the reader works at once) */
+    if (stat(p, &st) || !S_ISDIR(st.st_mode)) { bd_error(o, "not-here", "the EC reader (ec_sys) is not loaded"); return; }
+    keep = ec_cache_ms(ctx, root);
+    pthread_mutex_lock(&ec.mu);
+    for (;;) {
+        now = mono_ms();
+        if (ec.have && now - ec.at < keep) {   /* one fresh read a second for the whole PC */
+            ec_emit(now, 0, o);
+            pthread_mutex_unlock(&ec.mu);
+            return;
+        }
+        if (!ec.inflight) break;
+        for (w = -1, i = 0; i < BHR_WAITERS; i++) {   /* a read runs: wait for it, one waiting request per user */
+            if (ec.wait[i].used && ec.wait[i].uid == ctx->uid) { w = -2; break; }
+            if (!ec.wait[i].used && w == -1) w = i;
+        }
+        if (w < 0) {
+            pthread_mutex_unlock(&ec.mu);
+            bd_error(o, "busy", w == -2 ? "another EC read of this user is already waiting; try again in a second"
+                                        : "SRS's GPU service is reading the EC for many users at once; try again in a second");
+            return;
+        }
+        ec.wait[w].used = 1;
+        ec.wait[w].uid = ctx->uid;
+        {
+            struct timespec ts;
+            int r = 0;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_sec += BHR_LOCK_WAIT_MS / 1000;
+            ts.tv_nsec += (long)(BHR_LOCK_WAIT_MS % 1000) * 1000000L;
+            if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+            while (ec.inflight && r != ETIMEDOUT) r = pthread_cond_timedwait(&ec.cv, &ec.mu, &ts);
+            ec.wait[w].used = 0;
+            if (ec.inflight) {
+                pthread_mutex_unlock(&ec.mu);
+                bd_error(o, "busy", "SRS's GPU service is still reading the EC (it is slow to answer); try again in a few seconds");
+                return;
+            }
+        }
+    }
+    ec.inflight = 1;
+    pthread_mutex_unlock(&ec.mu);
+    err = ec_fresh(root, b, code, sizeof code, why, sizeof why);   /* no lock held: 256 EC transactions */
+    ws = err ? -1 : ec_write_support(root);
+    pthread_mutex_lock(&ec.mu);
+    ec.inflight = 0;
+    pthread_cond_broadcast(&ec.cv);
+    if (err == -2) {   /* (io not there: nothing was asked of the EC; not cached either) */
+        pthread_mutex_unlock(&ec.mu);
+        bd_error(o, code, why);
+        return;
+    }
+    ec.have = 1;
+    ec.at = now = mono_ms();
+    ec.err = err;
+    ec.ws = ws;
+    if (err) { snprintf(ec.code, sizeof ec.code, "%s", code); snprintf(ec.why, sizeof ec.why, "%s", why); }
+    else memcpy(ec.b, b, sizeof b);
+    ec_emit(now, 1, o);
+    pthread_mutex_unlock(&ec.mu);
+}
+
 void bhr_answer(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 {
     if (rq->method == BDM_CPU_PM_READ) a_pm(ctx, o);
     else if (rq->method == BDM_UMC_READ) a_umc(ctx, rq, o);
     else if (rq->method == BDM_MSR_READ) a_msr(ctx, rq, o);
+    else if (rq->method == BDM_EC_READ) a_ec(ctx, o);
     else {
         char m[160];
         snprintf(m, sizeof m, "%s is not built yet in this srs-burnerd (it comes with a later SRS 4.0 build)", bd_method_name(rq->method));

@@ -1,0 +1,1 @@
+{"method":"ec_write","reg":"0xFF","value":"0x01"}

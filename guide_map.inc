@@ -161,6 +161,7 @@
 { "dxd-sum", "sections-graphics--directx-summary" },
 { "dxd-usb", "sections-graphics--directinput-usb-root" },
 { "e-mail", "sections-linux-os--e-mail-accounts" },
+{ "ec-live", "sections-machine--ec-registers-live" },
 { "embedded", "sections-buses-1--embedded-controller-io" },
 { "emoji", "sections-srs-items--emoji-glyph-test" },
 { "enum", "sections-buses-1--system-enum-device-tree" },

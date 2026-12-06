@@ -574,12 +574,14 @@ $(DIST)/test/cpu-checks-unit: tests/cpu_checks_unit.c cpu_checks.c cpu_checks.h 
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_checks_unit.c cpu_checks.c core_test.c run_record.c load_gate.c cpu_mon.c cpu_hwread.c cpu_hwread_client.c cpu_pm.c cpu_topo.c cpu_clock.c cpu_smu.c mce_monitor.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c sec_core.c runenv.c plat_posix.c -lm -ldl -pthread
 # task 9: the CPU hardware reads - cpu_hwread.c (the allow-lists, in the service and in SRS), cpu_hwread_client.c (SRS's client),
-# burnerd_hwread.c (srs-burnerd's cpu_pm_read / umc_read; msr_read / ec_read "not built yet"). tests/cpu_hwread_unit.c: the lists,
+# burnerd_hwread.c (srs-burnerd's cpu_pm_read / umc_read; msr_read task 10, ec_read task 11). tests/cpu_hwread_unit.c: the lists,
 # the request reader's new fields, the per-user PM cache through bd_answer on a made-up root (SRS_TESTING=1, no real /sys);
 # tests/burnerd-hwread-test.sh (run by tests/burnerd-write-test.sh): the test service on made-up SMN (tests/fake_hw_c.c)
 # task 10: msr_read - the MSR allow-list, systemd's descriptors (bhr_take_open_files; the unit's child run under fake-sysfs.so checks
 # that a kept descriptor cannot write), the made-up ROOT/dev/cpu/N/msr handed over by tests/fdpass-launch.py; tests/burnerd-unit-test.sh:
 # the unit's OpenFile= / DeviceAllow= / modprobe@msr lines (systemd-analyze verify and security --offline on a scratch copy, when present)
+# task 11: ec_read - the made-up ROOT/sys/kernel/debug/ec/ec0/io (tests/fake_hw_c.c: read-opens logged, any write refused, the real
+# debugfs EC BLOCKED); the [ec-live] item in tests/cpu-items-test.sh; srs-root --ec-sys in tests/srs-root-args-test.sh (dry run only)
 $(DIST)/test/cpu-hwread-unit: tests/cpu_hwread_unit.c $(BURNERDLIB) $(BURNERDHDR) tjson.c
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/cpu_hwread_unit.c $(BURNERDLIB) tjson.c -ldl

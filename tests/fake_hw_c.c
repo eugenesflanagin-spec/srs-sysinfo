@@ -1,8 +1,8 @@
 /* tests/fake_hw_c.c - chain C's made-up hardware for srs-burnerd's tests (SRS 4.0 "see everything", task 9), built into
  * fake-sysfs.so next to tests/fake_sysfs.c (which calls fhc_open and fhc_write from one hook line at its open and write
  * dispatch points). The read side (read, pread, pread64 and their _FORTIFY_SOURCE forms), and from task 10 fstat / fstat64 and
- * pwrite / pwrite64, are this file's own interposers: they act only on the made-up smn and msr files and pass everything else
- * straight to libc.
+ * pwrite / pwrite64, are this file's own interposers: they act only on the made-up smn, msr and (task 11) EC files and pass
+ * everything else straight to libc.
  *
  *   ROOT/sys/kernel/ryzen_smu_drv/smn   the ryzen_smu driver's SMN file (drv.c 0.1.7): a write of exactly 4 bytes SELECTS an
  *                                       address (little-endian) and the next read returns the value at that address from the
@@ -24,6 +24,13 @@
  *                                       pwrite on it is logged FORBIDDEN and then handed to the kernel unchanged (so the EBADF a
  *                                       read-only descriptor gives is the kernel's).
  *   /dev/cpu/... (the REAL one)         any open is refused and logged BLOCKED: a test never reads a real MSR.
+ *   ROOT/sys/kernel/debug/ec/ec0/io (task 11)  the ec_sys module's file of the EC's 256 registers: a plain file, read as it is.
+ *                                       Every read-open is logged "sys/kernel/debug/ec/ec0/io<TAB>(read)<TAB>ok" (or ENOENT,
+ *                                       EACCES: the open's result); a write-open is
+ *                                       logged "(write)<TAB>FORBIDDEN" and refused (EACCES); a write or pwrite on a descriptor of it
+ *                                       is logged FORBIDDEN and refused (EBADF). SRS never writes the EC.
+ *   /sys/kernel/debug/ec (the REAL one) any open, however it is spelled (and by realpath), is refused and logged BLOCKED: a test
+ *                                       never reads the real EC.
  *
  * Faults (FAKE_SYSFS_FAULT, a comma list, as fake_sysfs.c reads it):
  *   smn-foreign-after-N  the read after the N-th select (from 1) returns another address's value once (as when another
@@ -35,6 +42,9 @@
  *   msr-slow             (task 10 fix round 1) each made-up msr pread takes 300 ms, so two asks overlap
  *   smn-erofs            a write to smn fails with EROFS (the driver loaded after the service started: its unit then leaves
  *                        the file read-only)
+ *   ec-slow              (task 11) each read-open of the made-up io takes 600 ms (a slow EC: 256 transactions), so asks overlap
+ *   ec-tick              (task 11) each read-open of the made-up io first adds 1 to its byte 0x42 (a register that changes
+ *                        between two reads)
  *
  * Test code only (built by make test-burnerd / test-cpu-see into DIST/test); never installed, never shipped.
  *
@@ -197,6 +207,20 @@ int fhc_open(int dirfd, const char *rpath, int flags, int *handled)
             return -1;
         }
     }
+    {   /* task 11: the REAL /sys/kernel/debug/ec (the EC through ec_sys), however it is spelled: never from a test */
+        char rp[PATH_MAX], sq[PATH_MAX];
+        size_t k = 0;
+        const char *q;
+        for (q = path; *q && k + 1 < sizeof sq; q++) if (!(*q == '/' && k && sq[k - 1] == '/')) sq[k++] = *q;
+        sq[k] = 0;
+        if ((!strncmp(sq, "/sys/kernel/debug/ec", 20) && (!sq[20] || sq[20] == '/')) ||
+            (realpath(path, rp) && !strncmp(rp, "/sys/kernel/debug/ec", 20) && (!rp[20] || rp[20] == '/'))) {
+            *handled = 1;
+            hc_log("/sys/kernel/debug/ec\t(open)", "BLOCKED");
+            errno = EACCES;
+            return -1;
+        }
+    }
     if (!strcmp(path, "/run/srs-smn.lock")) {   /* the real one: never from a test */
         *handled = 1;
         hc_log("/run/srs-smn.lock\t(open)", "BLOCKED");
@@ -204,6 +228,31 @@ int fhc_open(int dirfd, const char *rpath, int flags, int *handled)
         return -1;
     }
     if (!(r = hc_root())) return 0;
+    snprintf(p, sizeof p, "%s/sys/kernel/debug/ec/ec0/io", r);   /* task 11: the made-up EC */
+    if (!strcmp(path, p)) {
+        if ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC | O_APPEND))) {
+            *handled = 1;
+            hc_log("sys/kernel/debug/ec/ec0/io\t(write)", "FORBIDDEN");
+            errno = EACCES;
+            return -1;
+        }
+        if (hc_fault("ec-slow", NULL)) { struct timespec ts = { 0, 600 * 1000000L }; nanosleep(&ts, NULL); }
+        if (hc_fault("ec-tick", NULL)) {   /* a register that changes: byte 0x42 + 1 (the plain file, through the real calls) */
+            int fd = h_open(path, O_RDWR | O_CLOEXEC);
+            unsigned char b;
+            if (fd >= 0) {
+                if (h_pread(fd, &b, 1, 0x42) == 1) { b++; if (h_pwrite(fd, &b, 1, 0x42) != 1) { /* nothing to do */ } }
+                h_close(fd);
+            }
+        }
+        {   /* the plain file, opened as asked (read-only); logged with its result */
+            int fd = h_open(path, flags), e = errno;
+            hc_log("sys/kernel/debug/ec/ec0/io\t(read)", fd >= 0 ? "ok" : e == ENOENT ? "ENOENT" : e == EACCES ? "EACCES" : "error");
+            *handled = 1;
+            errno = e;
+            return fd;
+        }
+    }
     snprintf(p, sizeof p, "%s/sys/kernel/ryzen_smu_drv/pm_table", r);
     if (!strcmp(path, p) && (flags & O_ACCMODE) == O_RDONLY) { hc_log("sys/kernel/ryzen_smu_drv/pm_table\t(read)", "ok"); return 0; }
     snprintf(p, sizeof p, "%s/sys/kernel/ryzen_smu_drv/smn", r);
@@ -216,11 +265,19 @@ int fhc_open(int dirfd, const char *rpath, int flags, int *handled)
 static int hc_msr_cpu(int fd);
 static void hc_msr_forbid(int cpu, const char *how);
 
+static int hc_is_ec(int fd);
+
 int fhc_write(int fd, const void *buf, size_t n, ssize_t *ret)
 {
     char what[120];
     int cpu;
     hc_init();
+    if (hc_is_ec(fd)) {   /* task 11: never from SRS */
+        hc_log("sys/kernel/debug/ec/ec0/io\twrite", "FORBIDDEN");
+        errno = EBADF;
+        *ret = -1;
+        return 1;
+    }
     if ((cpu = hc_msr_cpu(fd)) >= 0) {   /* task 10: never from SRS - logged, then the kernel answers (EBADF on a read-only one) */
         hc_msr_forbid(cpu, "write");
         *ret = h_write(fd, buf, n);
@@ -275,6 +332,21 @@ static ssize_t hc_smn_read(void *buf, size_t n, off_t off)
     k = 4 - (size_t)off < n ? 4 - (size_t)off : n;
     memcpy(buf, b + off, k);
     return (ssize_t)k;
+}
+
+/* ---- task 11: the made-up EC ---- */
+/* is fd the made-up ROOT/sys/kernel/debug/ec/ec0/io? (by /proc/self/fd, so an inherited descriptor counts) */
+static int hc_is_ec(int fd)
+{
+    char lk[64], p[PATH_MAX], rr[PATH_MAX], want[PATH_MAX + 40];
+    const char *r = hc_root();
+    ssize_t l;
+    if (fd < 0 || !r || !realpath(r, rr)) return 0;
+    snprintf(lk, sizeof lk, "/proc/self/fd/%d", fd);
+    if ((l = readlink(lk, p, sizeof p - 1)) <= 0) return 0;
+    p[l] = 0;
+    snprintf(want, sizeof want, "%s/sys/kernel/debug/ec/ec0/io", rr);
+    return !strcmp(p, want);
 }
 
 /* ---- task 10: the made-up msr driver ---- */
@@ -367,6 +439,7 @@ ssize_t pwrite(int fd, const void *buf, size_t n, off_t off)
 {
     int cpu;
     hc_init();
+    if (hc_is_ec(fd)) { hc_log("sys/kernel/debug/ec/ec0/io\tpwrite", "FORBIDDEN"); errno = EBADF; return -1; }   /* task 11 */
     if ((cpu = hc_msr_cpu(fd)) >= 0) hc_msr_forbid(cpu, "pwrite");   /* logged, then the kernel answers */
     return h_pwrite(fd, buf, n, off);
 }
@@ -376,6 +449,7 @@ ssize_t pwrite64(int fd, const void *buf, size_t n, off_t off)
 {
     int cpu;
     hc_init();
+    if (hc_is_ec(fd)) { hc_log("sys/kernel/debug/ec/ec0/io\tpwrite", "FORBIDDEN"); errno = EBADF; return -1; }   /* task 11 */
     if ((cpu = hc_msr_cpu(fd)) >= 0) hc_msr_forbid(cpu, "pwrite");
     return h_pwrite64(fd, buf, n, off);
 }

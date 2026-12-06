@@ -86,6 +86,7 @@ Some ideas come up again and again in this group. Read these once and the rest i
 - [Dell BIOS](#dell-bios) `dell-bios`
 - [DIMMs](#dimms) `dimms`
 - [DIMM status/temperatures](#dimm-statustemperatures) `dimm-status`
+- [EC Registers (live)](#ec-registers-live) `ec-live`
 - [Firmware](#firmware) `firmware`
 - [Firmware interface table](#firmware-interface-table) `f-w-table`
 - [Hardware summary](#hardware-summary) `hardware`
@@ -241,7 +242,7 @@ lid events will not work. Changed `ec_*` values usually come from a kernel comma
 
 **Where Linux gets it.** `/sys/bus/acpi/devices/PNP0C09:00` and
 `/sys/module/acpi/parameters/ec_*`; the dump from `/sys/kernel/debug/ec/ec0/io` (root, `ec_sys`
-module), copied by srs-root into `ec.bin`.
+module), copied by srs-root into `ec.bin`. The live registers, read again on each Refresh: [EC Registers (live)](#ec-registers-live) (4.0).
 
 ---
 ## ACPI method evaluation  
@@ -1288,6 +1289,54 @@ alarms none. Under heavy load DDR5 typically runs 40-55 °C.
 
 **Background.** Every DDR5 stick has an **SPD hub** chip (spd5118) that holds the stick's
 description (the SPD data) and contains a temperature sensor.
+
+---
+## EC Registers (live)  
+`ec-live` - Linux data
+
+**In plain words.** The embedded controller (EC) is a small helper chip on the board that looks
+after fans, temperatures, the battery and the keyboard (what it holds depends on the board maker).
+This page (4.0) shows its 256 registers as they are now, as a 16 x 16 grid of bytes. Press
+**Refresh** to read them again: the registers that changed since the last reading are listed
+and marked with `*`, so you can watch a fan or a temperature register move. It is the live
+version of the one-shot copy on [ACPI embedded controller](#acpi-embedded-controller).
+
+**What you see.**
+- **Write support**: "off (ec_sys was loaded read-only)", the normal case. "ON" means another
+  program or setting loaded the kernel's EC reader with writing allowed: the page then warns
+  "ec_sys was loaded with writing allowed by another program or setting; SRS still only reads".
+- The grid: one row per 16 registers (`0x00` .. `0xF0`), columns `00` .. `0F`. A byte marked
+  `*` changed since the previous reading in this SRS window.
+- **0xFF**: "bank register: SRS only reads it". Some boards show a different set of registers
+  depending on this register (a "bank"). SRS never switches banks: it shows whichever bank the EC
+  is on. Switching belongs to the board's own EC driver.
+- **Changed since the last read**: each changed register with its old and new value
+  (`0x42: 19 -> 1A`), "none", or "Refresh to see which registers change" on the first reading.
+- "Read: N ms ago": SRS's GPU service reads the EC at most once a second for the whole PC; a
+  second Refresh within that second shows the same reading.
+- When the EC cannot be read, one line says why, with the cure: "the EC reader (ec_sys) is not
+  loaded" (**Load it: `pkexec srs-root --ec-sys load`**), SRS's GPU service not set up or older,
+  or the kernel refusing debugfs (kernel lockdown). Below it, the copy from the last **Run as
+  root** is shown when there is one, labelled "not live: from the last Run as root".
+- **When SRS loaded the reader**, the page ends with "SRS loaded the EC reader for this view.
+  Unload it now: pkexec srs-root --ec-sys unload". A reader you loaded yourself is never offered
+  for unloading.
+
+**Loading and unloading the reader.** The registers are read through the kernel module `ec_sys`,
+which is not loaded normally. `pkexec srs-root --ec-sys load` loads it read-only
+(`write_support=0`) and leaves the mark `/run/srs-ec-sys.loaded`; `pkexec srs-root --ec-sys unload`
+unloads it again, but only when that mark is there (so only what SRS loaded); `srs-root --ec-sys
+status` says whether it is loaded, its write_support and whether SRS loaded it. If the module is
+already loaded (by you, or built into the kernel), srs-root changes nothing.
+
+**Read only.** SRS never writes a register of the EC, not even the bank register. On a few
+machines (mostly laptops) reading certain EC registers clears a pending event such as a battery or
+key notification, which may then be missed once; that is why the page reads only when you open or
+refresh it, and at most once a second.
+
+**Where Linux gets it.** srs-burnerd's `ec_read` (SRS's GPU service; Setup on the SRS Burner page)
+reads `/sys/kernel/debug/ec/ec0/io` (debugfs, root only, the `ec_sys` module) and
+`/sys/module/ec_sys/parameters/write_support`.
 
 ---
 ## Firmware  

@@ -1,0 +1,1 @@
+{"method":"ec_read","bank":1,"value":"0x00"}

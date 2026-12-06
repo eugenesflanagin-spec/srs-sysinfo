@@ -1,5 +1,5 @@
 /* cpu_hwread.h - the CPU hardware reads that only SRS's GPU service (srs-burnerd, root) can make (SRS 4.0 "see everything",
- * chain C, tasks 9 and 10): the allow-lists the service enforces and the client asks for them, with their refusal map. READ ONLY.
+ * chain C, tasks 9 - 11): the allow-lists the service enforces and the client asks for them, with their refusal map. READ ONLY.
  *
  * Two files, one header:
  *   cpu_hwread.c         the allow-lists, linked into srs-burnerd AND into SRS: the UMC (memory controller) registers SRS
@@ -18,6 +18,8 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_CPU_HWREAD_H
 #define SRS_CPU_HWREAD_H
+
+#include <stddef.h>
 
 #define CHR_UMC_LO 0x50000u
 #define CHR_UMC_HI 0x50FFCu
@@ -99,6 +101,29 @@ int chr_msr_read(unsigned msr, chr_msr *out, int max, int *n, chr_status *st);
    "... try again in a few seconds". A read waits for no lock in the service, so an answer normally takes milliseconds */
 #define CHR_MSR_ITEM_WAIT_MS 1000
 int chr_msr_read_within(unsigned msr, int wait_ms, chr_msr *out, int max, int *n, chr_status *st);
+/* ---- task 11: the embedded controller (EC), through srs-burnerd's ec_read (READ ONLY; SRS never writes the EC, not even the
+   bank register 0xFF, which belongs to the board's own EC driver). The EC reader ec_sys is loaded by `pkexec srs-root --ec-sys load`
+   (write_support=0) and unloaded again after use (owner answer Q6): srs-root marks what it loaded with CHR_EC_MARKER, and only then
+   does SRS offer to unload it (CHR_EC_UNLOAD_LINE: the [ec-live] item, `sysreport-search cpu status`, the window's exit question) */
+#define CHR_EC_MARKER "/run/srs-ec-sys.loaded"
+#define CHR_EC_UNLOAD_LINE "SRS loaded the EC reader for this view. Unload it now: pkexec srs-root --ec-sys unload"
+#define CHR_EC_LOAD_CMD "pkexec srs-root --ec-sys load"
+#define CHR_EC_WARNING "ec_sys was loaded with writing allowed by another program or setting; SRS still only reads"
+/* write_support: 1 = ec_sys allows writing (a warning: SRS still only reads), 0 = read-only, -1 = not known. age_ms: how old the
+   service's reading is (0 = read for this ask; > 0 = its one-a-second cache for the whole PC) */
+typedef struct { unsigned char b[256]; int write_support, age_ms; } chr_ec;
+/* the EC's 256 registers. 0 = out filled (st->state CHR_OK); -1 = st says why (ec_sys not loaded: CHR_NOT_HERE, the service's
+   sentence "the EC reader (ec_sys) is not loaded"). Blocking: up to ~3 s */
+int chr_ec_read(chr_ec *out, chr_status *st);
+/* the same with the client's own deadline (ms): the [ec-live] item renders on the GTK main thread, so it waits at most
+   CHR_EC_ITEM_WAIT_MS ("... try again in a second": the service finishes the read and keeps it for the next ask) */
+#define CHR_EC_ITEM_WAIT_MS 1000
+int chr_ec_read_within(int wait_ms, chr_ec *out, chr_status *st);
+/* 1 = srs-root's marker CHR_EC_MARKER is there (a regular file, not a link): SRS loaded ec_sys and should offer to unload it.
+   In a test (SRS_TESTING=1) only <SRS_TEST_SYSFS_ROOT>/run/srs-ec-sys.loaded of a made-up root counts; with any other test marker,
+   none. path (may be NULL) gets the file looked at */
+int chr_ec_loaded_by_srs(char *path, size_t n);
+
 /* the CHR_* state as a word ("ok", "not-asked", "no-service", "old-service", "not-here", "failed") */
 const char *chr_state_word(int state);
 
