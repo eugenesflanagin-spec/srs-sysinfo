@@ -3,6 +3,15 @@
 # default action; every other signal keeps what the caller gave it (a trap '' HUP stays ignored, so nohup tests still see
 # HUP ignored). The command takes this process's place (exec), so $! of a background job is the command's own pid.
 # Needs no GNU coreutils 8.31+ option, so BusyBox and old systems work.
+# Python itself ignores SIGPIPE and SIGXFSZ at start-up and exec keeps that, so those two go back to the default here unless
+# the caller had them ignored (read from this shell's own mask before Python starts).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
-exec python3 -I -c 'import os,signal,sys; [signal.signal(getattr(signal, "SIG" + n), signal.SIG_DFL) for n in sys.argv[1].split(",")]; os.execvp(sys.argv[2], sys.argv[2:])' "$@"
+ign=$(sed -n 's/^SigIgn:[[:space:]]*//p' /proc/$$/status 2>/dev/null)
+exec python3 -I -c 'import os,signal,sys
+m = int(sys.argv[1] or "0", 16)
+for n in ("PIPE", "XFSZ"):
+    s = getattr(signal, "SIG" + n)
+    if not (m >> (s - 1)) & 1: signal.signal(s, signal.SIG_DFL)
+for n in sys.argv[2].split(","): signal.signal(getattr(signal, "SIG" + n), signal.SIG_DFL)
+os.execvp(sys.argv[3], sys.argv[3:])' "${ign:-0}" "$@"

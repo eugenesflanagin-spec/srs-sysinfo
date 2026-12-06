@@ -43,6 +43,14 @@ want() { # want RC "text" -- run args
     [ "$got" = "$rc" ] && grep -qi -- "$txt" <<<"$out" && ok "$* -> $rc, \"$txt\"" || bad "$* -> $got (want $rc, \"$txt\"): $out"
 }
 
+echo "== tests/dflsig resets only the signals it is given (and never leaves Python's SIGPIPE / SIGXFSZ ignored)"
+sig=$("$DFLSIG" INT,TERM sh -c 'grep SigIgn /proc/self/status')
+[ "${sig##*[[:space:]]}" = 0000000000000000 ] && ok "caller ignored nothing: nothing ignored in the program (no PIPE, no XFSZ)" || bad "dflsig, default caller: $sig"
+sig=$( trap '' HUP; "$DFLSIG" INT,TERM sh -c 'grep SigIgn /proc/self/status')
+[ "${sig##*[[:space:]]}" = 0000000000000001 ] && ok "caller ignored HUP: only HUP is ignored in the program" || bad "dflsig, HUP ignored: $sig"
+sig=$( trap '' HUP; "$DFLSIG" INT,HUP,TERM sh -c 'grep SigIgn /proc/self/status')
+[ "${sig##*[[:space:]]}" = 0000000000000000 ] && ok "HUP in the list: reset to the default" || bad "dflsig INT,HUP,TERM: $sig"
+
 echo "== passes"
 want 0 "Core 0" -- --cores 0 --loads int --skip-late-wait
 grep -q "Pass" <<<"$out" && ok "report says Pass" || bad "no Pass: $out"
@@ -50,6 +58,7 @@ grep -q "Summary saved to" <<<"$out" && ok "summary path printed" || bad "no sum
 grep -q "Verdict  every tested core passed at its present CO. The wait for late errors was cut short: a core may still fail later." <<<"$out" \
     && ok "--skip-late-wait: the pass says the wait was cut short (the window draws that verdict orange, not green)" || bad "the cut-short note: $out"
 [ "$(grep -c '^CO: needs the ryzen_smu driver$' <<<"$out")" = 2 ] && ok "the CO line before the run and in the report: CO: needs the ryzen_smu driver" || bad "no CO line: $out"
+[ "$(grep -c 'ryzen_smu driver is not loaded' <<<"$out")" = 1 ] && ok "the reason the CO was not read is printed once (3.2.1 D6), under the CO line" || bad "the CO reason is not printed exactly once: $out"
 [ ! -e "$SRS_TEST_BENCH_LOCK" ] && ok "no bench.lock left" || bad "bench.lock left"
 
 echo "== a wrong result fails"
