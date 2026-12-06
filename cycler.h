@@ -77,9 +77,9 @@ typedef struct {
                                    restarted) and went on after Resume with nothing failed for it: a pass is less certain */
     char end_why[180];          /* why the run ended itself early ("" = Stop or a normal end), e.g. the record not written */
     int co_state;               /* 3.2: the CO reading when the run started (cpu_smu.h COS_*) */
-    char co_line[200];          /* ... in a sentence: "CO (read from the CPU): all-core -25", "CO: needs the ryzen_smu driver" */
-    char co_changed[240];       /* Resume: "CO changed since the run began: core 2 -25 -> -22." ("" = no change seen) */
-    char co_resume_line[220];   /* Resume: "At Resume: CO (read from the CPU): all-core -22" - the CO the cores still to run
+    char co_line[300];          /* ... in a sentence: "CO (read from the CPU): all-core -25", "CO: needs the ryzen_smu driver" */
+    char co_changed[300];       /* Resume: "CO changed since the run began: core 2 -25 -> -22." ("" = no change seen) */
+    char co_resume_line[320];   /* Resume: "At Resume: CO (read from the CPU): all-core -22" - the CO the cores still to run
                                    run at ("" = not resumed, or nothing read then); co_line stays the run's start */
     int rec_kind;               /* cc_record_get only: CC_REC_* */
     int rec_own;                /* cc_record_get only, CC_REC_LIVE: 1 = the run is this process's own (0 = another SRS) */

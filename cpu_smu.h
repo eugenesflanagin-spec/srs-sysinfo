@@ -109,8 +109,16 @@ int cs_layout(const ct_core *c, int n, int *ccd, int *core_in_ccd);
    (driver there, the family's reading verified); else 0 with out->state = COS_NO_DRIVER / COS_NOT_YET / COS_FAILED / COS_NOT_ASKED.
    root: in front of /sys ("" = the real system; with SRS_TESTING=1 "" is refused: COS_NOT_ASKED) */
 int cs_precheck(const char *root, cs_read *out);
-/* the reading itself (needs root: it writes the driver's command files). 0 = out->state is COS_OK */
+/* the reading itself (needs root: it writes the driver's command files). 0 = out->state is COS_OK. It takes smu_mu
+   (cs_smu_lock) for the whole reading */
 int cs_smu_read(const char *root, cs_read *out);
+/* smu_mu, the one SMU lock of this process (4.0, contract section 2): every SMU, SMN or PM-table access in srs-burnerd
+   (the driver's smu_args, rsmu_cmd, smn and pm_table files) goes through it, so two commands never mix their arguments
+   and answers. A plain (not recursive) mutex: never call cs_smu_read, or anything else that takes it, while holding it.
+   smu_mu is a leaf lock: take any other lock (session, state) before it, never while holding it, and never wait on a
+   socket or a sleep longer than one SMU command while holding it */
+void cs_smu_lock(void);
+void cs_smu_unlock(void);
 /* another SMU program running (root's /proc), named for the message: "" = none seen */
 void cs_busy_program(const char *root, char *b, size_t n);
 

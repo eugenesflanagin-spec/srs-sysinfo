@@ -194,6 +194,13 @@ void gtune_cpu_co(struct cs_read_s *out);
 /* 3.2 review: is a known SMU writer running (ZenTune, ZenSMU, RyzenAdj, ryzen_monitor, ...; cpu_smu.c cs_busy_program over
    /proc, or the made-up root's in a test)? 1 = yes, name says which; 0 = none seen (or a test without a made-up root) */
 int gtune_cpu_co_writer(char *name, size_t n);
+/* 4.0 (A-SHARED): one request line to srs-burnerd at socket sock, one answer line back (malloc'd in *reply, without the
+   newline; free it; at most 256 KiB, BD_REPLY_MAX). req must end in "\n". It has NO test-mode guard of its own: pass
+   st->svc.socket from gtune_read, which follows SRS's test-socket rule (never the real service in a test). It blocks for
+   up to wait_ms: never call it from the GTK main thread. 0 = an answer is in *reply; -1 no socket; -2 nobody answers;
+   -3 no (whole) answer within wait_ms; -4 the request was sent, then no whole answer came in time (a change may or may
+   not have been made) */
+int  gtune_bd_send(const char *sock, const char *req, int wait_ms, char **reply);
 /* 3.0 RTM final fixes (p1-F12 / p2-F15): wake applies to the card at PCI address wake_pci only (NULL or "" = every card) */
 void gtune_read_pci(gtune_status *st, int wake, const char *wake_pci);
 /* the card shown by default: the first one with tuning controls, else the first; -1 = no graphics card */

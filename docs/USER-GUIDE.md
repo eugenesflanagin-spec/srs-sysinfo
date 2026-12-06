@@ -5905,7 +5905,9 @@ sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--load
 
 It reads each core's CO first and prints the CO line ("CO (read from the CPU): all-core -25", or why not, as on the
 tab; at `--resume` also a CO that changed since the run began), then starts at once (like `burn`), prints a line for every step ("Core 3 (CPUs 3,11)  AVX2  first thread  20 s left"),
-then the same table and verdict as the tab, and the file it saved. **Ctrl+C** stops it and keeps the results so far.
+then the same table and verdict as the tab, and the file it saved. **Ctrl+C** stops it and keeps the results so far. A
+signal `cycle` was started with ignored stays ignored: `nohup sysreport-search cycle --preset overnight &` goes on when
+the terminal or SSH session closes (stop it then with `kill -TERM`).
 Exit codes: **1** when a core failed (also when the run was then stopped: a failed core is never hidden), else
 **130** when it was stopped (Ctrl+C, or the run ended early), **0** when no core failed, **2** when it did not
 start or an option was wrong. All options: [CLI reference](CLI-REFERENCE.md#cycle---core-cycler-one-core-at-a-time).

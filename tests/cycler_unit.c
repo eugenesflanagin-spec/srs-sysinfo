@@ -15,8 +15,12 @@
 #include "cpu_loads.h"
 #include "bench_compute.h"
 #include "cycler.h"
+#include "core_test.h"
 #include "sec.h"
 
+#include <math.h>
+#include <pthread.h>
+#include <sched.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1537,6 +1541,62 @@ static int crash_child_late(const cc_cfg *c)
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+/* 3.2.1 D2: an "unsure" record (SRS cannot tell whether the PC restarted) with no core running is a cut-short run
+   (stops_untied), as cycler.h says - not a crash. Still never a green pass */
+static void t_cc_unsure_no_core(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "", *rep;
+    int crashed = -1;
+    puts("== t_cc_unsure_no_core");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    setenv("SRS_TEST_CYCLER_BOOT", "btime", 1);
+    CHECK(crash_child_late(&c), "the child (boot_id not readable): both cores passed, then it went down in the wait for late errors");
+    rec_field("btime", "1");
+    unsetenv("SRS_TEST_CYCLER_BOOT");
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_UNSURE && st.cur_core < 0,
+          "a record running, late wait, no core, boot cannot be told: UNSURE");
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "Resume finishes the wait");
+    CHECK(st.stops_untied == 1 && st.crashes_untied == 0, "counted as a cut-short run (stops_untied 1), not as a crash (crashes_untied 0)");
+    rep = render(&st, &c);
+    CHECK(cc_verdict_color(&st, &c) == C_ORANGE && strstr(verdict_of(rep), "The run was cut short once without Stop and went on after Resume - a pass is less certain."),
+          "the verdict: orange, with the cut-short sentence (never a green pass)");
+    free(rep);
+    cc_record_clear();
+}
+
+/* 3.2.1 D3 (release check F17): the longest real CO line ("CO: not read - " + a 239-character why = 254) survives whole in
+   co_line, and "At Resume: " + that in co_resume_line (265) */
+static void t_cc_co_line_long(void)
+{
+    cc_cfg c;
+    cc_status st;
+    cs_read r;
+    char why[200] = "", line[400], resume[400];
+    int i;
+    puts("== t_cc_co_line_long");
+    cc_tree(0);
+    memset(&r, 0, sizeof r);
+    r.state = COS_FAILED;
+    for (i = 0; i < 239; i++) r.why[i] = (char)('a' + i % 26);
+    r.why[239] = 0;
+    cs_line(&r, line, sizeof line);
+    CHECK(strlen(line) == 254, "the longest line cs_line can make is 254 characters");
+    snprintf(resume, sizeof resume, "At Resume: %s", line);
+    cc_co_reading(&r);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    CHECK(crash_child(&c), "the child started a run with that reading and went down");
+    other_boot();
+    cc_co_reading(&r);
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "Resume, the same long reading again");
+    CHECK(!strcmp(st.co_line, line), "co_line holds all 254 characters");
+    CHECK(!strcmp(st.co_resume_line, resume), "co_resume_line holds all 265 characters");
+    CHECK(cc_record_get(&st, NULL, NULL) == 1 && !strcmp(st.co_line, line) && !strcmp(st.co_resume_line, resume), "... and the record reads both back whole");
+    cc_record_clear();
+}
+
 /* Fable release check S1: a crash while no core was under test (in the wait for late errors, or before the first load),
    then Resume, never ends as a green pass; one "SRS stopped without Stop" then a pass is orange too. N1: a Skipped core
    makes the pass orange */
@@ -1885,6 +1945,129 @@ static void t_cc_skip_late(void)
     cc_untree();
 }
 
+/* ---- core_test.c's ctest_run on its own (4.0, Task 3a: the review's Minor items) ---- */
+/* a CPU this process may run on (the test is pinned there for a few tenths of a second) */
+static int allowed_cpu(void)
+{
+    cpu_set_t set;
+    int i;
+    if (sched_getaffinity(0, sizeof set, &set)) return 0;
+    for (i = 0; i < CPU_SETSIZE; i++) if (CPU_ISSET(i, &set)) return i;
+    return 0;
+}
+
+static int g_ct_stop;   /* static: only a fault_at_stop worker could outlive the call, and none is asked for here */
+static void *ct_stop_later(void *a) { (void)a; nap(0.3); __atomic_store_n(&g_ct_stop, 1, __ATOMIC_RELEASE); return NULL; }
+static int ct_fail_tick(void *a, double el, double left) { (void)left; ++*(int *)a; return el > 0.2; }
+
+static void ct_req(ctest_req *rq, const int *cpu, double secs)
+{
+    memset(rq, 0, sizeof *rq);
+    rq->cpus = cpu;
+    rq->ncpu = 1;
+    rq->load = CL_INT;
+    rq->secs = secs;
+    rq->watchdog_s = 10;
+}
+
+/* no Stop word and no tick (both NULL): the step runs its time and passes; a Stop word with no tick still stops it; a
+   tick with no Stop word still fails it */
+static void t_ctest_null_stop_tick(void)
+{
+    ctest_req rq;
+    ctest_out out;
+    int cpu = allowed_cpu(), ticks = 0;
+    pthread_t th;
+    double t0;
+    puts("== t_ctest_null_stop_tick");
+    ct_req(&rq, &cpu, 0.4);
+    t0 = mono();
+    memset(&out, 0x55, sizeof out);
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_PASS && out.cpu == -1 && out.after_s == 0, "stop NULL, tick NULL: PASS, no CPU named, after_s 0");
+    CHECK(mono() - t0 >= 0.35 && mono() - t0 < 3.0, "... after its 0.4 s");
+    ct_req(&rq, &cpu, 5.0);
+    g_ct_stop = 0;
+    rq.stop = &g_ct_stop;
+    t0 = mono();
+    if (pthread_create(&th, NULL, ct_stop_later, NULL)) { CHECK(0, "thread for Stop"); return; }
+    ctest_run(&rq, &out);
+    pthread_join(th, NULL);
+    CHECK(out.verdict == CTEST_STOP && mono() - t0 < 2.0, "tick NULL, a Stop word set after 0.3 s: CTEST_STOP, well before its 5 s");
+    ct_req(&rq, &cpu, 5.0);
+    rq.tick = ct_fail_tick;
+    rq.arg = &ticks;
+    t0 = mono();
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_CALLER && ticks >= 1 && mono() - t0 < 2.0, "stop NULL, a tick that fails the step after 0.2 s: CTEST_CALLER");
+}
+
+/* a wrong request is the caller's error: CTEST_BADREQ at once, never "out of memory or threads" (CTEST_NOTHREAD) */
+static void t_ctest_badreq(void)
+{
+    ctest_req rq;
+    ctest_out out;
+    int cpu = allowed_cpu(), ticks = 0;
+    double t0 = mono();
+    puts("== t_ctest_badreq");
+    ct_req(&rq, &cpu, 5.0);
+    rq.tick = ct_fail_tick;
+    rq.arg = &ticks;
+    rq.ncpu = 0;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ && out.cpu == -1 && out.after_s == 0, "ncpu 0: CTEST_BADREQ");
+    rq.ncpu = -3;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "ncpu -3: CTEST_BADREQ");
+    rq.ncpu = 1;
+    rq.cpus = NULL;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "cpus NULL: CTEST_BADREQ");
+    rq.cpus = &cpu;
+    rq.watchdog_s = 0;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "watchdog_s 0: CTEST_BADREQ");
+    rq.watchdog_s = -1;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "watchdog_s -1: CTEST_BADREQ");
+    rq.watchdog_s = NAN;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "watchdog_s NaN: CTEST_BADREQ");
+    rq.watchdog_s = 10;
+    rq.secs = 0;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "secs 0: CTEST_BADREQ (never a PASS of a step that ran no time)");
+    rq.secs = -2;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "secs -2: CTEST_BADREQ");
+    rq.secs = NAN;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "secs NaN: CTEST_BADREQ");
+    rq.secs = INFINITY;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "secs +inf: CTEST_BADREQ (a step that would never end)");
+    CHECK(ticks == 0 && mono() - t0 < 0.5, "no step ran: the tick was never called, no time spent");
+    CHECK(CTEST_BADREQ != CTEST_NOTHREAD, "kept apart from \"out of memory or threads\"");
+}
+
+/* more workers than the old fixed cap of 64 (the arrays are now allocated per call): 70 workers on the one CPU this test
+   uses. Only that the cap is gone is asserted (not BADREQ, not NOTHREAD): how fast 70 workers on one busy CPU get through
+   a pass is not this test's business */
+static void t_ctest_many(void)
+{
+    ctest_req rq;
+    ctest_out out;
+    int cpus[70], i, c = allowed_cpu();
+    puts("== t_ctest_many");
+    for (i = 0; i < 70; i++) cpus[i] = c;
+    ct_req(&rq, cpus, 0.3);
+    rq.ncpu = 70;
+    rq.watchdog_s = 60;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict != CTEST_BADREQ && out.verdict != CTEST_NOTHREAD,
+          "70 workers on one CPU (above the old fixed cap of 64): started, neither refused nor out of threads");
+}
+
 /* the watchdog: a load that stops responding fails its core; the abandoned thread later frees its own memory (ASan) */
 static void t_cc_watchdog(void)
 {
@@ -1946,6 +2129,8 @@ int main(void)
     t_cc_co();
     t_cc_verdict_color();
     t_cc_untied_crash();
+    t_cc_unsure_no_core();
+    t_cc_co_line_long();
     t_cc_resume_unchecked();
     t_cc_stop_not_crash();
     t_cc_cut_verdict();
@@ -1957,6 +2142,9 @@ int main(void)
     t_cc_pin_skip();
     t_cc_overnight();
     t_cc_skip_late();
+    t_ctest_null_stop_tick();
+    t_ctest_badreq();
+    t_ctest_many();
     t_cc_watchdog();   /* last: its abandoned thread is gone before the leak check */
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

@@ -45,6 +45,7 @@ abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 GUI=$(abs "$GUI")
 [ -n "$SRS" ] && SRS=$(abs "$SRS")
 HERE=$(cd "$(dirname "$0")" && pwd)
+DFLSIG=$HERE/dflsig   # dflsig LIST cmd...: LIST back to default for cmd only (no GNU env needed)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/srscc.XXXXXX") || exit 2
 chmod 700 "$TMP"
 XPID= GPID= CPID=
@@ -96,7 +97,7 @@ ok "Xvfb on its own free display ($d); bus: ${DBUS_SESSION_BUS_ADDRESS%%,*}"
 start() {
     local tag=$1; shift
     rm -f "$TMP/gui-$tag.log"
-    env --default-signal=INT,HUP,TERM -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d "$@" "SRS_TEST_CYCLER_SCRIPT=$TMP/script-$tag" "SRS_TEST_CYCLER_LOG=$TMP/gui-$tag.log" \
+    "$DFLSIG" INT,HUP,TERM env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d "$@" "SRS_TEST_CYCLER_SCRIPT=$TMP/script-$tag" "SRS_TEST_CYCLER_LOG=$TMP/gui-$tag.log" \
         timeout 120 "$GUI" --gui-new --gui-open=core-cycler >"$TMP/gui-$tag.out" 2>&1 & GPID=$!
     for i in $(seq 1 120); do [ -s "$TMP/gui-$tag.log" ] && return 0; kill -0 "$GPID" 2>/dev/null || break; sleep 0.25; done
     bad "$tag: the Core Cycler tab never ran its script (no tab, or the window ended: exit status below)"
@@ -340,7 +341,7 @@ rm -f "$XDG_STATE_HOME/srs/burner-search.lock"
 
 if [ -n "$SRS" ] && [ -x "$SRS" ]; then
     echo "== a run going in another SRS (the command line): the banner says so, no Resume, Start cannot"
-    SRS_TEST_CYCLER_SECS=30 env --default-signal=INT,HUP,TERM "$SRS" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/cli.out" 2>&1 & CPID=$!
+    SRS_TEST_CYCLER_SECS=30 "$DFLSIG" INT,HUP,TERM "$SRS" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/cli.out" 2>&1 & CPID=$!
     for i in $(seq 1 40); do [ "$(rec_state)" = running ] && grep -q '"cur_core":0' "$REC" 2>/dev/null && break; sleep 0.25; done
     printf '%s\n' "pause 1200" dump "press start" force-start dump gpu-gate quit >|"$TMP/script-live"
     gui live SRS_TEST_LOCK_ANSWER=yes

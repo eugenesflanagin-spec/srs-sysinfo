@@ -658,7 +658,10 @@ static int cycle_go(int resume, const cc_status *old, const cc_cfg *want, const 
         cc_co_reading(&co);
         cs_line(&co, line, sizeof line);
         printf("%s\n", line);
-        if (co.state != COS_OK && co.state != COS_NOT_YET && co.why[0]) printf("      (%s)\n", co.why);
+        /* 3.2.1 D6: the reason once. cs_line already holds it for a failed read / nothing asked ("CO: not read - WHY"); the
+           other states have a fixed sentence, so their detail (when there is one) goes under it */
+        if (co.state != COS_OK && co.state != COS_NOT_YET && co.state != COS_FAILED && co.state != COS_NOT_ASKED && co.why[0])
+            printf("      (%s)\n", co.why);
         if (getenv("SRS_DEBUG_CO") && !strcmp(getenv("SRS_DEBUG_CO"), "1")) {   /* each core's raw 32-bit answer word (0xFFFFFFE7 = -25) */
             static char raw[4400];
             cs_raw_text(&co, raw, sizeof raw);

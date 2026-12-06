@@ -8,16 +8,19 @@
  * min(check_interval, 300) s for errors the kernel reports late (skippable): an error naming a core that already passed
  * fails it ("error reported after its turn"). Overnight repeats the cores until Stop.
  *
+ * 4.0: one load on the CPUs of one thread step (the workers, the watchdog, stopping them) is core_test.c's ctest_run;
+ * the state folder, the synced write, the boot identity and the run lock are run_record.c's rr_* (both moved out of
+ * this file unchanged, for the CO search).
+ *
  * Locking: g_mu guards g.st (everything cc_tick copies) and g.step_t0. The controller is the only thread that changes
- * g.st once the run is going; it takes g_mu for each change. Each worker has its own heap block (worker) with atomics
- * that only it writes (passes, wrong results, last pass time, state) and a run flag that only the controller writes.
- * The block is reference-counted (controller + worker): a worker abandoned by the watchdog keeps its block until it
- * returns, so it never touches freed memory. cc_start / cc_resume / cc_stop / cc_tick / cc_skip_late_wait come from
- * one caller thread (the GUI's or the CLI's), which also owns g.th / g.have_th.
+ * g.st once the run is going; it takes g_mu for each change (ctest_run's workers never touch g.st). cc_start / cc_resume
+ * / cc_stop / cc_tick / cc_skip_late_wait come from one caller thread (the GUI's or the CLI's), which also owns g.th /
+ * g.have_th.
  *
  * Test hooks (SRS_TESTING=1 only): SRS_TEST_SYSFS_ROOT (topology, clocks, k10temp, check_interval), SRS_TEST_CYCLER_SECS
  * (seconds per load), SRS_TEST_CYCLER_KMSG (mce_watch), SRS_TEST_CYCLER_FAULT and SRS_TEST_CYCLER_KAT (cpu_loads),
- * SRS_TEST_CYCLER_HANG=<load id> (that load's worker sleeps 2 s without a pass and without looking at Stop) and
+ * SRS_TEST_CYCLER_HANG=<load id> (core_test.c: that load's worker sleeps 2 s without a pass and without looking at Stop),
+ * SRS_TEST_CYCLER_BOOT (run_record.c) and
  * SRS_TEST_CYCLER_WATCHDOG=<seconds> (instead of 10), SRS_TEST_CYCLER_FAULT_AT_STOP=1 (the pass cut short by Stop reports one
  * wrong result: a wrong result found just before Stop).
  *
@@ -32,6 +35,8 @@
 #include "cycler.h"
 #include "cpu_loads.h"
 #include "mce_watch.h"
+#include "core_test.h"
+#include "run_record.h"
 #include "tjson.h"
 #include "sec.h"
 #include "burner.h"      /* burn_active */
@@ -42,7 +47,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,8 +56,7 @@
 #include <unistd.h>
 
 #define WATCHDOG_S 10.0
-#define STOP_WAIT_S 2.0      /* a stopped worker ends within one sweep (milliseconds); 2 s without it = not responding */
-#define TICK_S 0.05          /* the controller's loop */
+#define TICK_S 0.05          /* the controller's loop (ctest_run ticks at the same 50 ms; its STOP_WAIT_S is 2 s) */
 #define LATE_MAX_S 300
 #define LATE_MIN_S 2         /* mce_watch completes a report after 1 s of quiet: always wait a little after the last step */
 
@@ -108,18 +111,6 @@ static const char *load_name(int l) { return l >= 0 && l < CL_N ? cl_name[l] : "
 /* ======================================================================
  * the engine's state
  * ====================================================================== */
-typedef struct worker {
-    int refs;                   /* atomic: controller + thread; the last one out frees the block */
-    int cpu, load;
-    volatile int run;           /* 1 = keep going (cl_pass polls it); written by the controller only */
-    long bad, passes;           /* atomic, written by the worker */
-    long long last_us;          /* atomic: CLOCK_MONOTONIC microseconds of the last finished pass, 0 = none yet */
-    int fail;                   /* atomic: 0, W_NOPIN, W_NOLOAD */
-    int ended;                  /* atomic: 1 = the thread is about to return */
-    pthread_t th;
-} worker;
-enum { W_NOPIN = 1, W_NOLOAD };
-
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct {
     cc_status st;               /* g_mu */
@@ -135,8 +126,9 @@ static struct {
     char rec_err[100];          /* g_mu: why the last record write failed, "" = it did not */
     mce_watch *mw;              /* the controller's (cc_start / cc_resume open it before the controller starts) */
     int start_row;              /* where the controller begins (Resume: the row after the crashed one) */
-    int stop, skip;             /* atomic: Stop (or the run ending itself early, g.st.end_why), skip the late-error wait */
-    int fault_at_stop;          /* test hook SRS_TEST_CYCLER_FAULT_AT_STOP, read-only while running */
+    int stop, skip;             /* atomic: Stop (or the run ending itself early, g.st.end_why), skip the late-error wait.
+                                   ctest_run's workers read stop (static: a worker left behind may outlive the step) */
+    int fault_at_stop;          /* test hook SRS_TEST_CYCLER_FAULT_AT_STOP, read-only while running (passed to ctest_run) */
     int lock_fd, have_lock;     /* g_mu: the run lock (held from begin to the end of finish) */
     pthread_t th;               /* caller thread only */
     int have_th;
@@ -147,130 +139,22 @@ static struct {
 /* ======================================================================
  * the run record: ~/.local/state/srs/core-cycler-run.json
  * ====================================================================== */
-static int mkdirs(const char *path, mode_t mode)   /* as gpu_tune_run.c */
-{
-    char p[512];
-    size_t i;
-    snprintf(p, sizeof p, "%s", path);
-    for (i = 1; p[i]; i++) if (p[i] == '/') { p[i] = 0; mkdir(p, 0700); p[i] = '/'; }
-    return mkdir(p, mode) && errno != EEXIST ? -1 : 0;
-}
-
-/* the gpu_tune_run.c base_dir pattern: $XDG_STATE_HOME/srs or ~/.local/state/srs, made 0700 when mk */
-static const char *base_dir(char *b, size_t n, const char *env, const char *dflt, int mk)
-{
-    const char *x = getenv(env), *h = getenv("HOME");
-    if (x && *x == '/') snprintf(b, n, "%s/srs", x);
-    else snprintf(b, n, "%s/%s/srs", h && *h ? h : ".", dflt);
-    if (mk) mkdirs(b, 0700);
-    return b;
-}
+#define LOCK_NAME "core-cycler.lock"
 
 static const char *record_path(char *b, size_t n, int mk)
 {
-    char d[480];
-    snprintf(b, n, "%s/core-cycler-run.json", base_dir(d, sizeof d, "XDG_STATE_HOME", ".local/state", mk));
-    return b;
+    return rr_state_path(b, n, "core-cycler-run.json", mk);
 }
 
-static const char *lock_path(char *b, size_t n, int mk)
-{
-    char d[480];
-    snprintf(b, n, "%s/core-cycler.lock", base_dir(d, sizeof d, "XDG_STATE_HOME", ".local/state", mk));
-    return b;
-}
-
-/* this boot's identity, two kinds kept apart: uuid = /proc/sys/kernel/random/boot_id (exact), btime = the boot time
-   from /proc/stat (only a hint: it moves when the clock is stepped); "" = not readable.
-   Test hook (SRS_TESTING=1): SRS_TEST_CYCLER_BOOT=none (neither readable) or btime (boot_id not readable) */
-static void boot_ident(char *uuid, size_t un, char *bt, size_t bn)
-{
-    const char *h = testing() ? getenv("SRS_TEST_CYCLER_BOOT") : NULL;
-    char line[128];
-    FILE *f;
-    uuid[0] = bt[0] = 0;
-    if (h && !strcmp(h, "none")) return;
-    if (!(h && !strcmp(h, "btime")) && (f = fopen("/proc/sys/kernel/random/boot_id", "r"))) {
-        if (!fgets(uuid, (int)un, f)) uuid[0] = 0;
-        fclose(f);
-        uuid[strcspn(uuid, "\n")] = 0;
-    }
-    if (!(f = fopen("/proc/stat", "r"))) return;
-    while (fgets(line, sizeof line, f)) {
-        long long t;
-        if (sscanf(line, "btime %lld", &t) == 1 && t > 0) { snprintf(bt, bn, "%lld", t); break; }
-    }
-    fclose(f);
-}
-
-/* the record's boot against this one: like kinds only. Both boot_ids known: equal = same boot (ABORTED), different = the
-   PC restarted (CRASH). Otherwise both btimes known: equal = same boot, different = cannot tell (UNSURE: the clock may
-   have been stepped). No kind in common: UNSURE */
+/* the record's boot against this one (run_record.c rr_boot_kind): the same boot = SRS ended without Stop (ABORTED),
+   another boot = the PC restarted (CRASH), cannot tell = UNSURE */
 static int boot_kind(const char *ruuid, const char *rbt)
 {
-    char uuid[64], bt[32];
-    boot_ident(uuid, sizeof uuid, bt, sizeof bt);
-    if (ruuid[0] && uuid[0]) return strcmp(ruuid, uuid) ? CC_REC_CRASH : CC_REC_ABORTED;
-    if (rbt[0] && bt[0]) return strcmp(rbt, bt) ? CC_REC_UNSURE : CC_REC_ABORTED;
-    return CC_REC_UNSURE;
-}
-
-/* the run lock: an fd holding flock(LOCK_EX), or -1 (errno EWOULDBLOCK: another process holds it) */
-static int lock_take(void)
-{
-    char p[600];
-    int fd, i, e;
-    if ((fd = open(lock_path(p, sizeof p, 1), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600)) < 0) return -1;
-    for (i = 0; i < 5; i++) {   /* a reader's short LOCK_SH probe (cc_record_get) is not a run: try a few times */
-        if (!flock(fd, LOCK_EX | LOCK_NB)) return fd;
-        if (errno != EWOULDBLOCK && errno != EINTR) break;
-        nap(0.02);
+    switch (rr_boot_kind(ruuid, rbt)) {
+    case RR_SAME: return CC_REC_ABORTED;
+    case RR_OTHER: return CC_REC_CRASH;
+    default: return CC_REC_UNSURE;
     }
-    e = errno;
-    close(fd);
-    errno = e;
-    return -1;
-}
-
-/* a shared hold on the run lock for reading the record: fd >= 0 = held (no run can start meanwhile), -1 and *busy = 1 =
-   a live run holds it (another process, or this one through its own descriptor), -1 and *busy = 0 = no lock file */
-static int lock_share(int *busy)
-{
-    char p[600];
-    int fd = open(lock_path(p, sizeof p, 0), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    *busy = 0;
-    if (fd < 0) return -1;
-    if (flock(fd, LOCK_SH | LOCK_NB)) { *busy = errno == EWOULDBLOCK; close(fd); return -1; }
-    return fd;
-}
-
-/* a whole file to a new name, synced, renamed over the old one, the folder synced (gpu_tune_run.c write_synced: a reader
-   never sees half a file, and the record is on the disk before the step begins). 0 = done; -1 = not written (errno);
-   -2 = in place, but the folder could not be synced (errno) */
-static int write_synced(const char *path, const char *body)
-{
-    char tmp[600], dir[600], *sl;
-    int fd, rc = 0, e = 0;
-    size_t l = strlen(body), o = 0;
-    snprintf(tmp, sizeof tmp, "%s.new", path);
-    if ((fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600)) < 0) return -1;
-    while (o < l) {
-        ssize_t w = write(fd, body + o, l - o);
-        if (w <= 0) { if (w < 0 && errno == EINTR) continue; e = w < 0 ? errno : ENOSPC; rc = -1; break; }
-        o += (size_t)w;
-    }
-    if (!rc && fsync(fd)) { e = errno; rc = -1; }
-    close(fd);
-    if (!rc && rename(tmp, path)) { e = errno; rc = -1; }
-    if (rc) { unlink(tmp); errno = e; return -1; }
-    snprintf(dir, sizeof dir, "%s", path);
-    if ((sl = strrchr(dir, '/'))) {
-        *sl = 0;
-        if ((fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0) return -2;
-        if (fsync(fd)) { e = errno; close(fd); errno = e; return -2; }
-        close(fd);
-    }
-    return 0;
 }
 
 static void j_str(FILE *f, const char *s)
@@ -293,7 +177,7 @@ static char *record_body(const cc_status *st, const cc_cfg *c, const char *state
     FILE *f = open_memstream(&buf, &len);
     int i;
     if (!f) return NULL;
-    boot_ident(uuid, sizeof uuid, bt, sizeof bt);
+    rr_boot_ident(uuid, sizeof uuid, bt, sizeof bt);
     fprintf(f, "{\"srs_core_cycler\":1,\"state\":");
     j_str(f, state);
     fprintf(f, ",\"pid\":%d,\"boot_id\":", (int)getpid());
@@ -336,7 +220,7 @@ static int record_write(const cc_status *st, const cc_cfg *c, const char *state,
     char path[600], *buf = record_body(st, c, state);
     int rc;
     if (!buf) { if (err) snprintf(err, en, "out of memory"); return -1; }
-    rc = write_synced(record_path(path, sizeof path, 1), buf);
+    rc = rr_write_synced(record_path(path, sizeof path, 1), buf);
     if (rc == -1 && err) snprintf(err, en, "%s", strerror(errno));   /* -2: in place, so no "not written" */
     free(buf);
     return rc == -1 ? -1 : 0;   /* -2 (folder not synced): the record is in place; the next write tries again */
@@ -457,7 +341,7 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
     pthread_mutex_unlock(&g_mu);
     if (!run_locked) {
         if (own) live = 1;
-        else sfd = lock_share(&live);
+        else sfd = rr_lock_share(LOCK_NAME, &live);
     }
     buf = slurp_record();
     if (sfd >= 0) { flock(sfd, LOCK_UN); close(sfd); }
@@ -719,64 +603,6 @@ static void poll_mce_rec(void)
 }
 
 /* ======================================================================
- * workers
- * ====================================================================== */
-static long long now_us(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
-}
-
-static void w_unref(worker *w)
-{
-    if (__atomic_sub_fetch(&w->refs, 1, __ATOMIC_ACQ_REL) == 0) free(w);
-}
-
-static int pin_self(int cpu)
-{
-    cpu_set_t *set;
-    size_t sz;
-    int rc;
-    if (cpu < 0 || cpu > 65535 || !(set = CPU_ALLOC(cpu + 1))) return -1;
-    sz = CPU_ALLOC_SIZE(cpu + 1);
-    CPU_ZERO_S(sz, set);
-    CPU_SET_S(cpu, sz, set);
-    rc = pthread_setaffinity_np(pthread_self(), sz, set);
-    CPU_FREE(set);
-    return rc ? -1 : 0;
-}
-
-static int hang_hook(int load)
-{
-    const char *h = getenv("SRS_TEST_CYCLER_HANG");
-    return testing() && h && !strcmp(h, cl_id[load]);
-}
-
-static void *w_main(void *p)
-{
-    worker *w = p;
-    cl_state *s;
-    if (pin_self(w->cpu)) __atomic_store_n(&w->fail, W_NOPIN, __ATOMIC_RELEASE);
-    else if (hang_hook(w->load)) nap(2.0);   /* a load that stops responding: no pass, deaf to Stop */
-    else if (!(s = cl_new_checked(w->load))) __atomic_store_n(&w->fail, W_NOLOAD, __ATOMIC_RELEASE);
-    else {   /* allocated after pinning: the memory is local to this core */
-        while (__atomic_load_n(&w->run, __ATOMIC_ACQUIRE) == 1) {
-            long b = 0;
-            cl_pass(s, &w->run, &b);
-            if (g.fault_at_stop && __atomic_load_n(&g.stop, __ATOMIC_ACQUIRE)) b++;   /* test hook */
-            if (b) __atomic_add_fetch(&w->bad, b, __ATOMIC_ACQ_REL);
-            __atomic_add_fetch(&w->passes, 1, __ATOMIC_ACQ_REL);
-            __atomic_store_n(&w->last_us, now_us(), __ATOMIC_RELEASE);
-        }
-        cl_free(s);
-    }
-    __atomic_store_n(&w->ended, 1, __ATOMIC_RELEASE);
-    w_unref(w);
-    return NULL;
-}
-
-/* ======================================================================
  * the controller
  * ====================================================================== */
 static int stopping(void) { return __atomic_load_n(&g.stop, __ATOMIC_ACQUIRE); }
@@ -794,14 +620,35 @@ static void set_status_step(int ri, int ts, int load, double left)
              thread_word[ts], left > 0 ? left : 0, g.rec_err[0] ? " (run record not written: " : "", g.rec_err, g.rec_err[0] ? ")" : "");
 }
 
+typedef struct { int ri, ts, load, n; const int *cpus; int ncpu; } step_ctx;
+
+/* ctest_run's tick, every 50 ms in the controller thread: the kernel log (a verdict it changes goes to the disk at
+   once), then - unless Stop - the clock and temperature every 5th tick, the status line, and 1 = a machine-check error
+   failed the row */
+static int step_tick(void *arg, double elapsed_s, double left_s)
+{
+    step_ctx *c = arg;
+    int failed;
+    (void)elapsed_s;
+    poll_mce_rec();
+    if (stopping()) return 0;   /* ctest_run sees the Stop next (also one record_fail_end just set) */
+    if (++c->n % 5 == 1) sample(c->ri, c->cpus, c->ncpu);
+    pthread_mutex_lock(&g_mu);
+    failed = g.st.row[c->ri].state != CC_RUN;
+    g.st.step_left_s = left_s;
+    set_status_step(c->ri, c->ts, c->load, g.st.step_left_s);
+    pthread_mutex_unlock(&g_mu);
+    return failed;
+}
+
 /* one load on the CPUs of one thread step. 0 = ran its time cleanly; 1 = the row failed or was skipped (by this step
    or a machine-check error); 2 = Stop */
 static int run_step(int ri, int ts, const int *cpus, int ncpu, int load)
 {
-    worker *w[CT_MAX_SMT];
-    int abandoned[CT_MAX_SMT] = { 0 };
-    int nw = 0, i, rc = 0, n = 0;
-    double t0, end, wait_end;
+    step_ctx sc;
+    ctest_req rq;
+    ctest_out out;
+    int rc;
     cc_row *r = &g.st.row[ri];
 
     pthread_mutex_lock(&g_mu);
@@ -816,90 +663,70 @@ static int run_step(int ri, int ts, const int *cpus, int ncpu, int load)
         return 2;
     }
     pthread_mutex_lock(&g_mu);
-    g.step_t0 = t0 = now_s();
+    g.step_t0 = now_s();   /* ctest_run's own start follows at once: a machine-check error's time counts from here */
     pthread_mutex_unlock(&g_mu);
-    end = t0 + g.step_s;
 
-    for (i = 0; i < ncpu; i++) {
-        worker *x = calloc(1, sizeof *x);
-        if (!x) break;
-        x->refs = 2;
-        x->cpu = cpus[i];
-        x->load = load;
-        x->run = 1;
-        if (pthread_create(&x->th, NULL, w_main, x)) { free(x); break; }
-        w[nw++] = x;
-    }
-    if (nw < ncpu) {
-        pthread_mutex_lock(&g_mu);
+    memset(&sc, 0, sizeof sc);
+    sc.ri = ri;
+    sc.ts = ts;
+    sc.load = load;
+    sc.cpus = cpus;
+    sc.ncpu = ncpu;
+    memset(&rq, 0, sizeof rq);
+    rq.cpus = cpus;
+    rq.ncpu = ncpu;
+    rq.load = load;
+    rq.secs = g.step_s;
+    rq.watchdog_s = g.wd_s;
+    rq.stop = &g.stop;
+    rq.tick = step_tick;
+    rq.arg = &sc;
+    rq.fault_at_stop = g.fault_at_stop;
+    ctest_run(&rq, &out);
+
+    pthread_mutex_lock(&g_mu);
+    switch (out.verdict) {
+    case CTEST_PASS: rc = 0; break;
+    case CTEST_STOP: rc = 2; break;
+    case CTEST_WRONG: set_fail(r, load, out.after_s, "wrong result"); rc = 1; break;
+    case CTEST_HANG: set_fail(r, load, out.after_s, "load stopped responding"); rc = 1; break;
+    case CTEST_NOPIN:
+        r->state = CC_SKIP;
+        snprintf(r->why, sizeof r->why, "CPU %d is not available", out.cpu);
+        rc = 1;
+        break;
+    case CTEST_NOLOAD:
+        r->state = CC_SKIP;
+        snprintf(r->why, sizeof r->why, "the load could not start (out of memory)");
+        rc = 1;
+        break;
+    case CTEST_NOTHREAD:
         r->state = CC_SKIP;
         snprintf(r->why, sizeof r->why, "the load could not start (out of memory or threads)");
-        pthread_mutex_unlock(&g_mu);
+        rc = 1;
+        break;
+    case CTEST_CALLER:   /* step_tick saw the row no longer running (a machine-check error): it keeps that reason */
+        if (r->state == CC_RUN) {   /* never left running (step_tick says 1 only when it is not running) */
+            r->state = CC_SKIP;
+            snprintf(r->why, sizeof r->why, "the step was ended with no reason given (an SRS fault); not tested");
+        }
+        rc = 1;
+        break;
+    case CTEST_BADREQ:   /* nothing ran: the row was not tested (a reason it already has is kept) */
+        if (r->state == CC_RUN) {
+            r->state = CC_SKIP;
+            snprintf(r->why, sizeof r->why, "the test step was set up wrongly (an SRS fault); not tested");
+        }
+        rc = 1;
+        break;
+    default:   /* a verdict this file does not know: never a pass, never left running */
+        if (r->state == CC_RUN) {
+            r->state = CC_SKIP;
+            snprintf(r->why, sizeof r->why, "the test step gave an unknown verdict (%d, an SRS fault); not tested", out.verdict);
+        }
         rc = 1;
     }
-
-    while (!rc) {
-        double t;
-        nap(TICK_S);
-        poll_mce_rec();
-        t = now_s();
-        if (stopping()) { rc = 2; break; }
-        if (++n % 5 == 1) sample(ri, cpus, ncpu);
-        pthread_mutex_lock(&g_mu);
-        if (r->state != CC_RUN) rc = 1;   /* a machine-check error failed it */
-        for (i = 0; i < nw && !rc; i++) {
-            int f = __atomic_load_n(&w[i]->fail, __ATOMIC_ACQUIRE);
-            long long last = __atomic_load_n(&w[i]->last_us, __ATOMIC_ACQUIRE);
-            double since = last ? t - last / 1e6 : t - t0;
-            if (since > t - t0) since = t - t0;
-            if (f == W_NOPIN) {
-                r->state = CC_SKIP;
-                snprintf(r->why, sizeof r->why, "CPU %d is not available", w[i]->cpu);
-                rc = 1;
-            } else if (f == W_NOLOAD) {
-                r->state = CC_SKIP;
-                snprintf(r->why, sizeof r->why, "the load could not start (out of memory)");
-                rc = 1;
-            } else if (__atomic_load_n(&w[i]->bad, __ATOMIC_ACQUIRE) > 0) {
-                set_fail(r, load, t - t0, "wrong result");
-                rc = 1;
-            } else if (since > g.wd_s) {
-                set_fail(r, load, t - t0, "load stopped responding");
-                abandoned[i] = 1;
-                rc = 1;
-            }
-        }
-        g.st.step_left_s = end - t > 0 ? end - t : 0;
-        set_status_step(ri, ts, load, g.st.step_left_s);
-        pthread_mutex_unlock(&g_mu);
-        if (!rc && t >= end) break;
-    }
-
-    /* stop the workers: each ends within one sweep; one that does not within STOP_WAIT_S is left behind (detached, its
-       block freed by itself when it returns) */
-    for (i = 0; i < nw; i++) __atomic_store_n(&w[i]->run, 0, __ATOMIC_RELEASE);
-    wait_end = now_s() + STOP_WAIT_S;
-    for (i = 0; i < nw; i++) {
-        while (!abandoned[i] && !__atomic_load_n(&w[i]->ended, __ATOMIC_ACQUIRE) && now_s() < wait_end) nap(0.005);
-        if (!abandoned[i] && __atomic_load_n(&w[i]->ended, __ATOMIC_ACQUIRE)) {
-            pthread_join(w[i]->th, NULL);
-            pthread_mutex_lock(&g_mu);
-            if (rc != 1 && __atomic_load_n(&w[i]->bad, __ATOMIC_ACQUIRE) > 0) {   /* the last, cut-short pass, also on Stop */
-                set_fail(r, load, now_s() - t0, "wrong result");
-                rc = 1;
-            }
-            pthread_mutex_unlock(&g_mu);
-        } else {
-            pthread_detach(w[i]->th);
-            if (rc != 2) {
-                pthread_mutex_lock(&g_mu);
-                if (r->state == CC_RUN) set_fail(r, load, now_s() - t0, "load stopped responding");
-                pthread_mutex_unlock(&g_mu);
-                rc = 1;
-            }
-        }
-        w_unref(w[i]);
-    }
+    pthread_mutex_unlock(&g_mu);
     return rc;
 }
 
@@ -1142,7 +969,7 @@ static int begin(char *why, size_t n, int old_unchecked, const char *old_why, in
 {
     char err[160], mwhy[160] = "";
     static cc_status snap;   /* caller thread only */
-    if (fd < 0) fd = lock_take();
+    if (fd < 0) fd = rr_lock_take(LOCK_NAME);
     if (fd < 0) {
         if (errno == EWOULDBLOCK) snprintf(why, n, LIVE_WHY);
         else snprintf(why, n, "The run record cannot be written (%s), so a crash could not be told apart from a finished run.", strerror(errno));
@@ -1216,7 +1043,7 @@ static void co_text(int v, char *b, size_t n) { snprintf(b, n, v > 0 ? "+%d" : "
 static void co_apply(int resumed)
 {
     int i, co, have;
-    char ch[240] = "", t[200];
+    char ch[300] = "", t[300];
     g.st.co_changed[0] = 0;
     if (!resumed) {
         g.st.co_resume_line[0] = 0;
@@ -1287,7 +1114,7 @@ static int resume_run(char *why, size_t n)
     cc_cfg rc;
     int kind = CC_REC_NONE, phase = 0, i, k, run_row = -1, fd;
     if (others_running(why, n)) return -1;
-    if ((fd = lock_take()) < 0) {   /* the run lock first, then the record under it: nothing can change in between */
+    if ((fd = rr_lock_take(LOCK_NAME)) < 0) {   /* the run lock first, then the record under it: nothing can change in between */
         if (errno == EWOULDBLOCK) snprintf(why, n, LIVE_WHY);
         else snprintf(why, n, "The run record cannot be written (%s), so a crash could not be told apart from a finished run.", strerror(errno));
         return -1;
@@ -1321,8 +1148,8 @@ static int resume_run(char *why, size_t n)
     } else {   /* no core running: before the first load (run the rest) or in the late-error wait (only finish) */
         g.start_row = phase == 1 ? g.st.nrows : 0;
         /* release check S1: the PC went down (or may have) while no core was under test - never a clean pass after Resume */
-        if (kind == CC_REC_CRASH || kind == CC_REC_UNSURE) g.st.crashes_untied++;
-        else g.st.stops_untied++;
+        if (kind == CC_REC_CRASH) g.st.crashes_untied++;
+        else g.st.stops_untied++;   /* 3.2.1 D2: UNSURE (SRS cannot tell) is a cut-short run, as cycler.h says; still orange */
     }
     co_apply(1);
     i = begin(why, n, !rs.errors_checked, rs.errors_why, fd);
@@ -1370,7 +1197,7 @@ int cc_running_anywhere(void)
     busy = g.have_lock;
     pthread_mutex_unlock(&g_mu);
     if (busy) return 1;
-    fd = lock_share(&busy);   /* a run holds the lock exclusively: the shared probe is refused */
+    fd = rr_lock_share(LOCK_NAME, &busy);   /* a run holds the lock exclusively: the shared probe is refused */
     if (fd >= 0) { flock(fd, LOCK_UN); close(fd); }
     return busy;
 }

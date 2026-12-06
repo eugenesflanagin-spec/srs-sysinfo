@@ -130,11 +130,13 @@ static int poll_until(struct pollfd *pf, long long end)
 }
 
 /* One request line to the service, one answer line back (malloc'd in *reply, without the newline). The request texts
-   are built only in this file: the two read questions (bd_ask), the one change request of gtune_send and the three
-   session requests (gtune_session_*).
+   of this file are built only here: the two read questions (bd_ask), the one change request of gtune_send and the three
+   session requests (gtune_session_*). 4.0: exported as gtune_bd_send for the CPU requests built in other files; inside
+   this file it keeps its 3.x name bd_send.
    0 = an answer line is in *reply; -1 no socket; -2 nobody answers the connection; -3 no (whole) answer in time;
    -4 the request was sent, then no whole answer came in time (a change may or may not have been made) */
-static int bd_send(const char *sock, const char *req, int wait_ms, char **reply)
+#define bd_send gtune_bd_send
+int gtune_bd_send(const char *sock, const char *req, int wait_ms, char **reply)
 {
     struct sockaddr_un a;
     struct stat st;
