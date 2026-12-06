@@ -136,6 +136,7 @@ static struct {
     int have_th;
     int eng_pid;                           /* g_mu: the running engine, 0 = none */
     int start_cyc, start_row, late_only;   /* Resume: where the controller begins (0, 0, 0 for a start) */
+    long long gap_from_us; int gap_kind;   /* Resume: read the kernel log from here for the time SRS was down (gap_kind MT_REC_ABORTED only) */
     mtest_err err[MTEST_MAX_ERRS]; int nerr;   /* g_mu */
     unsigned long long seen[2 * MTEST_MAX_ERRS]; int nseen;   /* g_mu: distinct (worker, offset) keys of the kept records */
     long long cyc[MTEST_MAX_ROWS][MTEST_CYCLES_KEPT];          /* g_mu: errors per row per cycle (cycle % KEPT) */
@@ -172,6 +173,9 @@ static struct {
     mtest_guard_st guard;
     double t1, t5;
     int ran;                               /* run_entry ran a step (not a skip) */
+    long long kern_seen_us;                /* the kernel log has been read up to about here (the record carries it: Resume reads on from there) */
+    int mem_unread_base;                   /* Resume: MemAvailable misses of the run before it */
+    int gap_row;                           /* Resume: the row the log lines from the time SRS was down belong to (-1 = none) */
     int err_dirty;                         /* errors arrived since the last record write */
     int err_lines, temp_warned, start_workers;
     unsigned char chunk_noted[MTP_MAX_STEPS];
@@ -320,6 +324,25 @@ static void jtxt(const char *obj, const char *key, char *out, size_t n)
     if (!tj_text(tj_key(obj, key), out, n) && n) out[0] = 0;
 }
 
+/* An identity of this PC for the record (never printed): FNV-1a of /etc/machine-id with an SRS-only salt. 0 = not readable. A
+   record on a shared or synced state folder is another PC's result, never this one's. */
+static unsigned long long machine_hash(void)
+{
+    char p[300], id[128];
+    FILE *f;
+    unsigned long long h = 1469598103934665603ULL;
+    const char *salt = "srs-memtest:", *q;
+    snprintf(p, sizeof p, "%s/etc/machine-id", mt_root());
+    if (!(f = fopen(p, "r"))) return 0;
+    if (!fgets(id, sizeof id, f)) { fclose(f); return 0; }
+    fclose(f);
+    id[strcspn(id, "\r\n")] = 0;
+    if (!id[0]) return 0;
+    for (q = salt; *q; q++) { h ^= (unsigned char)*q; h *= 1099511628211ULL; }
+    for (q = id; *q; q++) { h ^= (unsigned char)*q; h *= 1099511628211ULL; }
+    return h ? h : 1;
+}
+
 /* the record's text (malloc'd, NULL = out of memory), from g under its lock */
 static char *record_body(const char *state)
 {
@@ -342,6 +365,7 @@ static char *record_body(const char *state)
     j_str(f, bt);
     fprintf(f, ",\"engine\":");
     j_str(f, eng);
+    fprintf(f, ",\"machine\":%llu,\"uid\":%d,\"kern_us\":%lld", machine_hash(), (int)geteuid(), c.kern_seen_us > 2000000 ? c.kern_seen_us - 2000000 : 0);
     fprintf(f, ",\"ram_mib\":%ld,\"dimms\":%d,\"cpu\":", st->ram_mib, st->dimms);
     j_str(f, st->cpu);
     fprintf(f, ",\"end_why\":");
@@ -388,6 +412,7 @@ static char *record_body(const char *state)
     /* the kernel's side: machine checks by class, EDAC baseline and deltas */
     fprintf(f, ",\"mce\":[%d,%d,%d,%d],\"mce_line\":", st->mce[0], st->mce[1], st->mce[2], st->mce[3]);
     j_str(f, st->mce_line);
+    fprintf(f, ",\"gap_kern\":%d,\"gap_edac\":%d,\"uncompared\":%d", st->gap_kern, st->gap_edac, st->uncompared);
     fprintf(f, ",\"memfail\":%d,\"sigbus\":%d,\"edac_present\":%d,\"edac_rise\":%d,\"edac_lost\":%d,\"edac_unwatched\":%d,\"edac_line\":", st->memfail,
             st->sigbus, st->edac_present, st->edac_rise, st->edac_lost, st->edac_unwatched);
     j_str(f, st->edac_line);
@@ -777,6 +802,7 @@ static int tie_row(long long t_us)
     pthread_mutex_lock(&g_mu);
     cur = g.st.cur_seq;
     pthread_mutex_unlock(&g_mu);
+    if (t_us > 0 && t_us < c.run_us && c.gap_row >= 0) return c.gap_row;   /* a line from the time SRS was down: the step that was cut */
     if (t_us > 0 && t_us >= c.run_us)
         for (i = c.nwin - 1; i >= 0; i--)
             if (t_us >= c.win[i].a && (c.win[i].b == 0 || t_us <= c.win[i].b)) return c.win[i].ri;
@@ -850,6 +876,7 @@ static void poll_mce(int flush)
 {
     mtest_mce_sample s;
     if (!c.mw) return;
+    c.kern_seen_us = kern_now_us();
     if (mtest_mce_poll(c.mw, &s) == 0) take_mce(&s);
     if (flush) {
         memset(&s, 0, sizeof s);
@@ -1101,7 +1128,7 @@ static void sample_1s(void)
         if (mtest_psi_full10(&psi)) psi = 0;
         act = mtest_guard(&c.guard, avail, psi, ce.per_mib);
         pthread_mutex_lock(&g_mu);
-        g.st.mem_unreadable = c.guard.unreadable_seen;
+        g.st.mem_unreadable = c.mem_unread_base + c.guard.unreadable_seen;   /* a Resume adds to what the run had */
         pthread_mutex_unlock(&g_mu);
         if (act == MTG_SHRINK) {
             int keep = -1, w;
@@ -1593,6 +1620,60 @@ static void timings_diff(const char *old, const char *now, char *out, size_t n)
     else snprintf(out, n, "timings changed since the run began (%s -> %s)", old, now);
 }
 
+/* A Resume on the same boot: the kernel log for the time SRS was down (from the record's last read to now). Everything
+   in it is read at once; the ring must reach back to that time (its oldest line is not newer), else the lines in between
+   are gone and the run says so. Test hook (SRS_TESTING=1): SRS_TEST_MEMTEST_GAPKMSG=<file>, else SRS_TEST_CYCLER_KMSG. */
+static void gap_read(void)
+{
+    const char *h = testing() ? getenv("SRS_TEST_MEMTEST_GAPKMSG") : NULL, *t = testing() ? getenv("SRS_TEST_CYCLER_KMSG") : NULL;
+    const char *path = h ? h : t ? t : "/dev/kmsg";
+    size_t cap = 8u << 20, n = 0, fl = 0;
+    char *buf, *filt, rec[8192 + 2], *l, *save = NULL;
+    long long from = g.gap_from_us, first = -1, ts = 0;
+    int fd, keep = 0, nmf = 0, wrapped = 0;
+    mtest_mce_sample s;
+    if (from <= 0 || (fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) < 0) goto lost;
+    buf = malloc(cap + 1);
+    filt = malloc(cap + 1);
+    if (!buf || !filt) { free(buf); free(filt); close(fd); goto lost; }
+    for (;;) {
+        ssize_t k = read(fd, rec, 8192);
+        if (k < 0 && errno == EPIPE) continue;   /* a record was overwritten while we read: the next one follows */
+        if (k <= 0 || n + (size_t)k + 2 > cap) break;
+        memcpy(buf + n, rec, (size_t)k);
+        n += (size_t)k;
+        if (buf[n - 1] != '\n') buf[n++] = '\n';
+    }
+    close(fd);
+    buf[n] = 0;
+    memset(&s, 0, sizeof s);
+    for (l = strtok_r(buf, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+        if (*l >= '0' && *l <= '9') {   /* a record's first line: pri,seq,ts,flags;text */
+            const char *a = strchr(l, ','), *b = a ? strchr(a + 1, ',') : NULL;
+            if (b) { ts = strtoll(b + 1, NULL, 10); if (first < 0) first = ts; keep = ts >= from; }
+            else keep = 0;
+            if (keep && strstr(l, "Memory failure: 0x") && nmf < 32) {
+                const char *m = strstr(l, "Memory failure: 0x");
+                s.pfn[nmf] = strtoull(m + 16, NULL, 16);
+                s.t_us[nmf++] = ts;
+            }
+        }
+        if (keep && fl + strlen(l) + 2 < cap) fl += (size_t)snprintf(filt + fl, cap - fl, "%s\n", l);
+    }
+    free(buf);
+    wrapped = first < 0 || first > from;   /* an empty ring proves nothing; a ring that starts after the record lost the lines between */
+    if (fl) s.nev = mce_parse_text(filt, s.ev, (int)(sizeof s.ev / sizeof *s.ev));
+    s.nmf = nmf;
+    free(filt);
+    if (s.nev || s.nmf) take_mce(&s);
+    if (!wrapped) return;
+lost:
+    pthread_mutex_lock(&g_mu);
+    g.st.gap_kern = 1;
+    pthread_mutex_unlock(&g_mu);
+    mlog("Machine checks were not watched while SRS was down: the kernel log could not be read back to then");
+}
+
 static void *ctl_main(void *arg)
 {
     sigset_t sp, old;
@@ -1606,6 +1687,8 @@ static void *ctl_main(void *arg)
     /* 3. the kernel log and the EDAC baseline */
     c.mw = mce_open(mwhy, sizeof mwhy);
     c.run_us = kern_now_us();
+    if (g.gap_kind == MT_REC_ABORTED) gap_read();
+    c.kern_seen_us = c.run_us;
     if (!c.edac_pre) mtest_edac_read(&c.edac, 1);   /* a Resume on the same boot goes on from the run's own baseline */
     else mtest_edac_read(&c.edac, 0);
     mtest_timings_line(tl, sizeof tl);
@@ -1674,6 +1757,7 @@ typedef struct {
     mtest_status st;                       /* as written (raw: nothing applied) */
     mtest_opts opt;
     char engine[40];
+    long long kern_us;                     /* the kernel log was read up to here when the record was written */
     int kind;                              /* MT_REC_* */
     int nerr; mtest_err err[MTEST_REC_ERRS];
     int cyc_begun; long long cyc[MTEST_MAX_ROWS][MTEST_CYCLES_KEPT];   /* the ring, as g.cyc */
@@ -1683,20 +1767,41 @@ typedef struct {
 
 static void rec_free(rec_t *r) { if (r) { free(r->ptext); r->ptext = NULL; } }
 
-static char *slurp_record(void)
+/* the record's text; *owner = the file's owner (a symlink is never followed, as the writer never does) */
+static char *slurp_record(uid_t *owner)
 {
     char path[600], *buf;
     struct stat sb;
     FILE *f;
+    int fd;
     size_t n;
     rr_state_path(path, sizeof path, REC_NAME, 0);
-    if (stat(path, &sb) || sb.st_size <= 0 || sb.st_size > REC_MAX_BYTES || !(f = fopen(path, "r"))) return NULL;
+    if ((fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)) < 0) return NULL;
+    if (fstat(fd, &sb) || !S_ISREG(sb.st_mode) || sb.st_size <= 0 || sb.st_size > REC_MAX_BYTES || !(f = fdopen(fd, "r"))) { close(fd); return NULL; }
+    *owner = sb.st_uid;
     buf = malloc((size_t)sb.st_size + 1);
     n = buf ? fread(buf, 1, (size_t)sb.st_size, f) : 0;
     fclose(f);
     if (buf) buf[n] = 0;
     return buf;
 }
+
+/* a record that is not a result of this PC's: damaged, or another PC's or user's. It is shown as that, never as a pass */
+static void rec_special(rec_t *r, int kind, const char *why)
+{
+    mtest_status *st = &r->st;
+    r->kind = kind;
+    st->rec_kind = kind;
+    st->phase = 3;
+    st->running = 0;
+    st->cur_seq = -1;
+    st->last_seq = -1;
+    st->errors_checked = 1;
+    snprintf(st->status, sizeof st->status, "%s", why);
+}
+
+#define DAMAGED_WHY "The run record is damaged (it is cut off or does not match its profile): it is not shown as a result and can't be resumed. Start the test again."
+#define FOREIGN_WHY "The run record in this folder was written by another PC or user: it is not shown as this PC's result and can't be resumed."
 
 /* the record as it is on the disk. 1 = there is one (format 1), filled; 0 = none, or not one this SRS wrote. run_locked = the
    caller holds memtest.lock itself (Resume); otherwise the record is read under a shared hold on it, so no run can start
@@ -1706,6 +1811,7 @@ static int record_load(rec_t *r, int run_locked)
     char state[32], ruuid[64] = "", rbt[32] = "", *buf;
     const char *rows, *errs, *mods, *pv;
     int i, k, own, live = 0, sfd = -1;
+    uid_t owner = 0;
     mtest_status *st = &r->st;
     memset(r, 0, sizeof *r);
     pthread_mutex_lock(&g_mu);
@@ -1715,9 +1821,13 @@ static int record_load(rec_t *r, int run_locked)
         if (own) live = 1;
         else sfd = rr_lock_share(LOCK_NAME, &live);
     }
-    buf = slurp_record();
+    buf = slurp_record(&owner);
     if (sfd >= 0) { flock(sfd, LOCK_UN); close(sfd); }
     if (!buf) return 0;
+    {   /* the whole document must be well formed: a cut-off record would otherwise load with the rows it lost missing */
+        const char *e = tj_skip(tj_ws(buf), 0);
+        if (!e || *tj_ws(e)) { free(buf); rec_special(r, MT_REC_DAMAGED, DAMAGED_WHY); return 1; }
+    }
     if (jl(buf, "srs_memtest", 0) != 1 || jl(buf, "format", 0) != 1 || !tj_text(tj_key(buf, "state"), state, sizeof state)) { free(buf); return 0; }
     if (!strcmp(state, "done")) k = MT_REC_DONE;
     else if (!strcmp(state, "stopped")) k = MT_REC_STOPPED;
@@ -1731,6 +1841,15 @@ static int record_load(rec_t *r, int run_locked)
         default: k = MT_REC_UNSURE; break;
         }
     } else { free(buf); return 0; }
+    {   /* another PC's or user's record (a shared or synced state folder, a file left by sudo): never this PC's result */
+        unsigned long long mine = machine_hash(), theirs = jul(buf, "machine", 0);
+        long long ruid = jl(buf, "uid", -1);
+        if ((mine && theirs && mine != theirs) || (ruid >= 0 && ruid != (long long)geteuid()) || owner != geteuid()) {
+            free(buf);
+            rec_special(r, MT_REC_FOREIGN, FOREIGN_WHY);
+            return 1;
+        }
+    }
     r->kind = k;
     jtxt(buf, "engine", r->engine, sizeof r->engine);
     jtxt(buf, "cpu", st->cpu, sizeof st->cpu);
@@ -1832,6 +1951,10 @@ static int record_load(rec_t *r, int run_locked)
     st->crashes_untied = (int)jclamp(buf, "crashes_untied", 0, 0, 1 << 20);
     st->stops_untied = (int)jclamp(buf, "stops_untied", 0, 0, 1 << 20);
     st->mem_unreadable = (int)jl(buf, "mem_unreadable", 0);
+    st->gap_kern = jl(buf, "gap_kern", 0) != 0;
+    st->gap_edac = jl(buf, "gap_edac", 0) != 0;
+    st->uncompared = jl(buf, "uncompared", 0) != 0;
+    r->kern_us = jl(buf, "kern_us", 0);
     st->nonresident = (int)jl(buf, "nonresident", 0);
     st->dimm_temp_max_c = (int)jl(buf, "dimm_temp_max_c", -1);
     st->resumed = jl(buf, "resumed", 0) != 0;
@@ -1957,9 +2080,25 @@ int mtest_record_get(mtest_status *st, mtest_profile *p, int *crashed)
     int k, i;
     if (!r) return 0;
     if (!record_load(r, 0)) { free(r); return 0; }
+    if (r->kind != MT_REC_DAMAGED && r->kind != MT_REC_FOREIGN) {   /* its rows must be the rows of the profile saved in it */
+        mtest_profile tp;
+        if (!rec_profile(r, &tp)) {
+            int bad = r->st.nrows != tp.nseq;
+            mtp_free(&tp);
+            if (bad) rec_special(r, MT_REC_DAMAGED, DAMAGED_WHY);
+        }
+    }
     k = r->kind;
     s = &r->st;
     if (crashed) *crashed = k == MT_REC_CRASH || k == MT_REC_ABORTED || k == MT_REC_UNSURE;
+    if (k == MT_REC_DAMAGED || k == MT_REC_FOREIGN) {   /* nothing of it is shown but what it is */
+        if (p) memset(p, 0, sizeof *p);
+        if (st) *st = *s;
+        g_rep_ok = 0;
+        rec_free(r);
+        free(r);
+        return 1;
+    }
     if (p && rec_profile(r, p)) memset(p, 0, sizeof *p);
     {   /* what the report shows */
         int cur = s->cur_seq, ph = s->phase, in_step = ph == 1 && cur >= 0 && cur < s->nrows;
@@ -2191,6 +2330,15 @@ static int launch(const mtest_profile *p, const mtest_opts *o, const mtest_size_
     memset(&c, 0, sizeof c);
     memset(&ce, 0, sizeof ce);
     ce.cmd = ce.ev = -1;
+    c.gap_row = -1;
+    c.kern_seen_us = kern_now_us();
+    if (rec) {
+        c.mem_unread_base = rec->st.mem_unreadable;   /* the misses of the run before are not forgotten */
+        if (rec->st.phase == 1 && rec->st.cur_seq >= 0 && rec->st.cur_seq < rec->st.nrows) c.gap_row = rec->st.cur_seq;
+        g.gap_kind = rec->kind;
+        g.gap_from_us = rec->kern_us;
+        if (rec->kern_us > 0) c.kern_seen_us = rec->kern_us + 2000000;   /* the record written now says the same: the log is read from there */
+    } else g.gap_kind = 0;
     if (rec && rec->kind == MT_REC_ABORTED && rec->edac.n > 0) {   /* the same boot: the EDAC counts go on from the run's baseline */
         c.edac = rec->edac;
         c.edac.lost = 0;
@@ -2283,7 +2431,9 @@ int mtest_resume(char *why, size_t n)
     if ((fd = take_lock(why, n)) < 0) return -1;   /* the run lock first, then the record under it: nothing can change in between */
     if (lg_blocked(LG_MEMTEST, why, n)) { close(fd); return -1; }
     if (!(r = malloc(sizeof *r))) { close(fd); snprintf(why, n, "Out of memory."); return -1; }
-    if (!record_load(r, 1) || (r->kind != MT_REC_CRASH && r->kind != MT_REC_ABORTED && r->kind != MT_REC_UNSURE)) {
+    if (!record_load(r, 1)) { snprintf(why, n, NO_RESUME); goto refuse; }
+    if (r->kind == MT_REC_DAMAGED || r->kind == MT_REC_FOREIGN) { snprintf(why, n, "%s", r->st.status); goto refuse; }
+    if (r->kind != MT_REC_CRASH && r->kind != MT_REC_ABORTED && r->kind != MT_REC_UNSURE) {
         snprintf(why, n, NO_RESUME);
         goto refuse;
     }
@@ -2322,6 +2472,22 @@ int mtest_resume(char *why, size_t n)
         snprintf(why, n, "The record does not match the profile saved with it: Resume can't rely on it. Start the test again.");
         mtp_free(&p);
         goto refuse;
+    }
+    {   /* what cannot be compared is said (orange), never passed over; the DIMM count is compared when both sides have one */
+        char cpu[200];
+        int nd = mtest_dimm_count();
+        mtest_cpu_line(cpu, sizeof cpu);
+        if (nd > 0 && r->st.dimms > 0 && nd != r->st.dimms) {
+            snprintf(why, n, "The number of DIMMs changed since the test began (%d then, %d now): Resume would mix two memory configurations. "
+                     "Start the test again.", r->st.dimms, nd);
+            mtp_free(&p);
+            goto refuse;
+        }
+        if (ram <= 0 || r->st.ram_mib <= 0 || !cpu[0] || !r->st.cpu[0]) r->st.uncompared = 1;
+    }
+    if (r->kind != MT_REC_ABORTED) {   /* another boot (or one that can't be told): the log and the ECC counts of the time before are gone */
+        r->st.gap_kern = 1;
+        if (r->edac.present || r->edac.n > 0 || r->st.edac_present) r->st.gap_edac = 1;
     }
     o = r->opt;
     mtest_resume_plan(&r->st, r->kind, &sc, &sr, &lo);
@@ -2429,6 +2595,7 @@ int mtest_verdict(const mtest_status *st, char *sentence, size_t n)
     rs_t R = { red, sizeof red, 0 }, O = { orange, sizeof orange, 0 };
     int i, failrow = 0, notrun = 0, all_done = st->nrows > 0, other_red;
     if (n) sentence[0] = 0;
+    if (st->rec_kind == MT_REC_DAMAGED || st->rec_kind == MT_REC_FOREIGN) { if (n) snprintf(sentence, n, "no result - the record is not this PC's or is damaged"); return MTV_NONE; }
     if (st->running || st->phase != 3 || st->rec_kind == MT_REC_LIVE) { if (n) snprintf(sentence, n, "not yet - the run is still going"); return MTV_NONE; }
     /* red: any of these */
     if (st->errors > 0) {
@@ -2490,6 +2657,9 @@ int mtest_verdict(const mtest_status *st, char *sentence, size_t n)
         if (st->row[i].aborts >= 1 && st->row[i].state != MTR_FAIL && st->row[i].state != MTR_CRASH)
             rs_add(&O, "step %d (%s) ran again after SRS ended during it%s", i + 1, test_name(st->row[i].test),
                    st->row[i].unsure ? " (can't tell whether the PC restarted)" : "");
+    if (st->gap_kern) rs_add(&O, "machine checks not watched across the restart");
+    if (st->gap_edac) rs_add(&O, "EDAC not watched across the restart");
+    if (st->uncompared) rs_add(&O, "the installed memory or CPU could not be compared at Resume");
     if (st->crashes_untied) rs_add(&O, "the PC went down outside a test step (%d time%s)", st->crashes_untied, s_(st->crashes_untied));
     if (st->stops_untied) rs_add(&O, "SRS ended without Stop outside a test step (%d time%s)", st->stops_untied, s_(st->stops_untied));
     if (!O.k && !all_done) rs_add(&O, "not every step finished");
@@ -2608,7 +2778,7 @@ int mtest_verdict_color(const mtest_status *st)
 /* the facts that make a pass less certain, one per line: always printed, whatever colour the verdict has */
 static int less_certain(const mtest_status *st, char (*l)[240], int max)
 {
-    int k = 0, i;
+    int k = 0, i, finished = st->phase == 3 && !st->running && st->rec_kind != MT_REC_LIVE;
 #define L_(...) do { if (k < max) snprintf(l[k++], 240, __VA_ARGS__); } while (0)
     if (st->lock_partial || (st->locked_mib && st->locked_mib < st->total_mib))
         L_("The area was not fully locked (%ld of %ld MB): Linux may move parts of it to swap, and those parts are not tested.", st->locked_mib, st->total_mib);
@@ -2621,7 +2791,19 @@ static int less_certain(const mtest_status *st, char (*l)[240], int max)
     if (st->edac_lost) L_("The ECC (EDAC) counts could not be read during the run (or went down): a rise may have been missed.");
     if (st->edac_unwatched) L_("EDAC watched only some of the modules (%d not watched).", st->edac_unwatched);
     if (st->log_lost) L_("The kernel log overran: a machine-check report may have been missed.");
-    if (st->llc_fallback) L_("The last-level cache size could not be read: 1 GB was assumed, so the test flushed more than needed (slower, not weaker).");
+    if (st->gap_kern) L_("Machine checks were not watched across the restart: the kernel log for the time SRS was down could not be read back.");
+    if (st->gap_edac) L_("EDAC not watched across the restart: ECC counts of the time before the restart are not known.");
+    if (st->uncompared) L_("The installed memory or the CPU could not be compared with what the run began with, so Resume went on without that check.");
+    if (finished) {   /* what ended the run early, and what did not run: the same reasons as the verdict's orange list, whatever its colour */
+        int notrun = 0, i2;
+        for (i2 = 0; i2 < st->nrows; i2++) if (st->row[i2].state == MTR_WAIT || st->row[i2].state == MTR_RUN) notrun++;
+        if (st->oom_killed) L_("Linux's out-of-memory killer ended the test.");
+        if (st->end_why[0] && !st->oom_killed) L_("The run ended early: %s.", st->end_why);
+        else if (st->stopped && !st->oom_killed) L_("The run was stopped before it finished.");
+        if (notrun && !st->stopped && !st->end_why[0]) L_("Not every step ran.");
+        if (!st->stopped && !st->end_why[0] && (st->cycles <= 0 || st->cycle < st->cycles))
+            L_("Only %d of %d cycles finished.", st->cycle, st->cycles);
+    }
     if (st->mem_unreadable) L_("MemAvailable could not be read %d time%s: the desktop safety net was blind for those samples.", st->mem_unreadable, s_(st->mem_unreadable));
     if (st->skipped_steps) L_("%d step%s skipped as not available.", st->skipped_steps, s_(st->skipped_steps));
     if (st->crashes_untied) L_("The PC went down %d time%s while no step was under test (setting up, between steps or in the late wait).", st->crashes_untied, s_(st->crashes_untied));
@@ -2639,7 +2821,7 @@ void mtest_render(srs_out *o, const mtest_status *st)
 {
     static const int tabs[1] = { 133 };
     static mtest_err errs[MTEST_REC_ERRS];   /* caller thread only */
-    char vs[600], dur[40], lines[16][240];
+    char vs[600], dur[40], lines[24][240];
     struct utsname un;
     int i, ne, shown, v, nl, col;
     int cut = st->rec_kind == MT_REC_CRASH || st->rec_kind == MT_REC_ABORTED || st->rec_kind == MT_REC_UNSURE;
@@ -2677,6 +2859,8 @@ void mtest_render(srs_out *o, const mtest_status *st)
     so_kvf(o, "  CPU", C_BLACK, "%s", st->cpu[0] ? st->cpu : "not read");
     so_kvf(o, "  Workers", C_BLACK, "%d", st->workers);
     if (st->llc_bytes) so_kvf(o, "  Last-level cache", st->llc_fallback ? C_ORANGE : C_BLACK, "%llu MB%s", st->llc_bytes >> 20, st->llc_fallback ? " (assumed: not readable)" : "");
+    if (st->llc_fallback)   /* information, not a reason: the test flushed more than needed, which is slower and not weaker */
+        so_kv(o, "  Note", C_GRAY, "The last-level cache size could not be read: 1 GB was assumed, so the test flushed more than needed (slower, not weaker).");
     so_b(o, C_VALUE, "Memory");
     so_par(o);
     so_kvf(o, "  Testing", C_BLACK, "%s", st->size_line[0] ? st->size_line : "-");
@@ -2715,6 +2899,8 @@ void mtest_render(srs_out *o, const mtest_status *st)
             snprintf(c3, sizeof c3, "%lld", r->errors);
             snprintf(c4, sizeof c4, "%lld / %lld", r->read_errs, r->stored_errs);
             snprintf(c5, sizeof c5, "%s", r->why);
+            if (r->aborts > 0 && r->errors > 0)   /* both attempts are real observations: the total is not one clean pass */
+                snprintf(c5 + strlen(c5), sizeof c5 - strlen(c5), "%s(includes errors seen before SRS ended during this step)", c5[0] ? " " : "");
             cc[0] = c0; cc[1] = test_name(r->test); cc[2] = state_text(st, r, &col); cc[3] = c3; cc[4] = c4; cc[5] = c5;
             colors[2] = col;
             colors[3] = r->errors ? C_RED : C_BLACK;
@@ -2831,7 +3017,7 @@ void mtest_render(srs_out *o, const mtest_status *st)
     if (st->live_note[0]) so_kv(o, "", C_BLACK, st->live_note);   /* chain D: live CPU settings (IR-13), one line */
     so_par(o);
     /* what makes a pass less certain: always printed */
-    nl = less_certain(st, lines, 16);
+    nl = less_certain(st, lines, 24);
     if (nl) {
         so_b(o, C_VALUE, "What makes this result less certain");
         so_par(o);

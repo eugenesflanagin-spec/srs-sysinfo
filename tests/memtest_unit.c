@@ -2681,7 +2681,9 @@ static int crash_child(const mtest_profile *p, const mtest_opts *o, int resume, 
         for (;;) {
             mtest_tick(&st);
             int e = mtest_engine_pid(); if (e > 0) ep = e;
-            if ((at_phase == 1 && st.phase == 1 && st.cur_seq == at_seq && st.hold_left_s > 0) || (at_phase == 2 && st.phase == 2)) {
+            if (at_phase == 3 && st.phase == 1 && st.cur_seq == at_seq && st.errors > 0) nap_ms(150);   // the record of the first error is on the disk
+            if ((at_phase == 1 && st.phase == 1 && st.cur_seq == at_seq && st.hold_left_s > 0) || (at_phase == 2 && st.phase == 2) ||
+                (at_phase == 3 && st.phase == 1 && st.cur_seq == at_seq && st.errors > 0)) {
                 if (write(pf[1], &ep, sizeof ep) != (ssize_t)sizeof ep) _exit(5);
                 _exit(0);
             }
@@ -2702,10 +2704,12 @@ static int crash_child(const mtest_profile *p, const mtest_opts *o, int resume, 
                   "\nPattern=0x5555555555555555\n[Step3]\nTest=own-address\nTime=100\nSequence=0,1,2,3\n"
 
 /* the record of a run cut short in the hold of row 2 (own-address, march, FADE, own-address) */
+static void (*cut_hook)(void);                                              // runs after ctl_env, before the run starts
 static int cut_run(mtest_profile *p, int cycles, int skip_late)
 {
     char head[80];
     ctl_env();
+    if (cut_hook) cut_hook();
     snprintf(head, sizeof head, "Cycles=%d\nTime=1\nWorkers=0", cycles);
     if (ctl_prof(p, head, P_REC4(4))) return 0;
     mtest_opts o = ctl_opts(2, skip_late);
@@ -2928,6 +2932,7 @@ static void t_rec_edac_baseline(void)
     CHECK_EQ(mtest_resume(why, sizeof why), 0);
     ctl_finish(&st, 60);
     CHECK_EQ(st.edac_rise, 1);
+    CHECK_EQ(st.gap_edac, 0);                                               // the same boot: the baseline carried over, nothing unwatched
     CHECK_VERDICT(&st, MTV_RED, "DIMM_A1 corrected 0 -> 4");                // counted from the run's own baseline
     mtp_free(&p);
 }
@@ -3187,7 +3192,9 @@ static void t_report_notes(void)
     ctl_env();
     char *t = saved_report(&st);
     if (t) {
-        CHECK(strstr(t, "The last-level cache size could not be read") != NULL);
+        {   const char *l = strstr(t, "The last-level cache size could not be read"), *h = strstr(t, "What makes this result less certain");
+            CHECK(l != NULL); CHECK(!h || l < h);                           // printed as information, not as a reason that makes a pass less certain
+        }
         CHECK(strstr(t, "ECC (EDAC) counts could not be read") != NULL);
         CHECK(strstr(t, "watched only some of the modules (3 not watched)") != NULL);
         CHECK(strstr(t, "kernel log overran") != NULL);
@@ -3254,6 +3261,252 @@ static void t_rec_dimm_count(void)
     CHECK_EQ(mtest_dimm_count(), 2);
 }
 
+
+/* ======================================================================
+ * Task 8 fix round 1
+ * ====================================================================== */
+static long long rec_num_of(const char *key)
+{
+    char pat[64], *t = slurp(rec_path()), *p; long long v = -1;
+    snprintf(pat, sizeof pat, "\"%s\":", key);
+    p = t ? strstr(t, pat) : NULL;
+    if (p) v = atoll(p + strlen(pat));
+    free(t);
+    return v;
+}
+static char *big_file(const char *path, size_t *n)
+{
+    FILE *f = fopen(path, "r"); if (!f) return NULL;
+    char *b = calloc(1, 1 << 22); size_t k = fread(b, 1, (1 << 22) - 1, f); fclose(f); b[k] = 0; if (n) *n = k; return b;
+}
+
+/* I-1: every orange reason is printed under a red verdict too */
+static void t_report_orange_under_red(void)
+{
+    static mtest_status st;
+    ctl_env();
+    for (int v = 0; v < 4; v++) {
+        memset(&st, 0, sizeof st);
+        st.phase = 3; st.nrows = 2; st.cycles = 3; st.cycle = 1; st.errors_checked = 1; st.locked_mib = st.total_mib = 32; st.last_seq = 0;
+        st.errors = 5; st.read_errs = 5; st.row[0].state = MTR_FAIL; st.row[0].errors = 5; st.row[0].test = MT_RANDOM; st.row[1].test = MT_RANDOM; st.row[1].state = MTR_DONE;
+        const char *want;
+        if (v == 0) { st.stopped = 1; snprintf(st.end_why, sizeof st.end_why, "stopped to protect the desktop (MemAvailable below 512 MB)"); want = "stopped to protect the desktop"; }
+        else if (v == 1) { st.oom_killed = 1; st.end_why[0] = 0; st.stopped = 1; want = "out-of-memory killer ended the test"; }
+        else if (v == 2) { st.row[1].state = MTR_WAIT; want = "Not every step ran"; }
+        else { want = "cycles finished"; }
+        char *t = saved_report(&st);
+        if (!t) continue;
+        char vs[600]; int rv = mtest_verdict(&st, vs, sizeof vs);
+        CHECK_EQ(rv, MTV_RED);
+        if (!strstr(t, want)) { printf("  case %d: report lacks \"%s\"\n", v, want); fails++; }
+        free(t);
+    }
+}
+
+/* I-2: a record cut anywhere never reads cleaner than the original (and the reviewer's mutation sweep never crashes) */
+static void t_rec_truncation_sweep(void)
+{
+    mtest_profile p; mtest_status st; size_t n = 0;
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "burst:20", 1);
+    if (ctl_prof(&p, NULL, P_ONE_RANDOM "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    if (ctl_run(&p, &o, &st, 60)) { mtp_free(&p); return; }
+    unsetenv("SRS_TEST_MEMTEST_FAULT");
+    char *orig = big_file(rec_path(), &n);
+    CHECK(orig != NULL && n > 1000);
+    CHECK_EQ(mtest_record_get(&st, NULL, NULL), 1); CHECK_EQ(mtest_verdict(&st, NULL, 0), MTV_RED);
+    int bad = 0, loaded = 0;
+    for (size_t cut = 0; orig && cut < n; cut++) {                          // every byte (the full record minus its newline reads the same: well formed)
+        char *t = malloc(cut + 1); memcpy(t, orig, cut); t[cut] = 0;
+        put_file(rec_path(), t, "w"); free(t);
+        mtest_status c;
+        if (!mtest_record_get(&c, NULL, NULL)) continue;
+        loaded++;
+        if (c.rec_kind == MT_REC_DAMAGED || c.rec_kind == MT_REC_FOREIGN) continue;
+        if (mtest_verdict(&c, NULL, 0) != MTV_RED) { if (bad++ < 5) printf("  cut at %zu of %zu reads %d\n", cut, n, mtest_verdict(&c, NULL, 0)); }
+        if (cut % 97 == 0) { char path[900]; mtest_save_report(&c, path, sizeof path); }
+    }
+    CHECK_EQ(bad, 0);
+    CHECK(loaded > 100);                                                    // damaged cuts are shown as damaged, not skipped
+    unsigned long long x = 0x1234567ULL;
+    for (int it = 0; orig && it < 1500; it++) {                             // random byte mutations: no crash, no sanitizer report
+        char *t = malloc(n + 1); memcpy(t, orig, n); t[n] = 0;
+        for (int k = 0; k < 1 + (int)(prng(&x) % 3); k++) t[prng(&x) % n] = (char)(prng(&x) & 0xff);
+        put_file(rec_path(), t, "w"); free(t);
+        mtest_status c; mtest_profile pp;
+        if (mtest_record_get(&c, &pp, NULL)) { if (it % 10 == 0) { char path[900]; mtest_save_report(&c, path, sizeof path); } mtp_free(&pp); }
+    }
+    put_file(rec_path(), orig, "w"); free(orig);
+    mtp_free(&p);
+}
+
+/* I-3: the unreadable-MemAvailable count survives a Resume */
+static void t_rec_mem_unreadable_resume(void)
+{
+    mtest_profile p; mtest_status st; char why[300];
+    if (!cut_run(&p, 1, 1)) { mtp_free(&p); return; }
+    rec_set_num("mem_unreadable", "7");
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    double t0 = tnow();
+    while (tnow() - t0 < 2.5) { mtest_tick(&st); nap_ms(20); }              // past the first 1 s samples
+    CHECK_EQ(st.mem_unreadable, 7);
+    mtest_stop(); mtest_tick(&st);
+    mtp_free(&p);
+}
+
+static void hook_machine(void) { wr("etc/machine-id", "aaaabbbbccccddddeeeeffff00001111\n"); }
+/* I-4: another PC's (or user's) record is not shown as this PC's, and is never resumed */
+static void t_rec_foreign(void)
+{
+    mtest_profile p; mtest_status st; char why[300];
+    cut_hook = hook_machine;
+    int ok = cut_run(&p, 1, 1);
+    cut_hook = NULL;
+    if (!ok) { mtp_free(&p); return; }
+    CHECK_EQ(mtest_record_get(&st, NULL, NULL), 1); CHECK_EQ(st.rec_kind, MT_REC_ABORTED);   // the same PC: as before
+    wr("etc/machine-id", "99990000999900009999000099990000\n");             // the state folder now lies on another PC
+    CHECK_EQ(mtest_record_get(&st, NULL, NULL), 1); CHECK_EQ(st.rec_kind, MT_REC_FOREIGN);
+    CHECK(strstr(st.status, "another PC or user") != NULL);
+    CHECK(mtest_verdict(&st, why, sizeof why) == MTV_NONE);
+    CHECK_EQ(mtest_resume(why, sizeof why), -1); CHECK(strstr(why, "another PC or user") != NULL);
+    char *t = saved_report(&st);
+    if (t) { CHECK(strstr(t, "Verdict  PASS") == NULL); free(t); }
+    wr("etc/machine-id", "aaaabbbbccccddddeeeeffff00001111\n");
+    CHECK_EQ(mtest_record_get(&st, NULL, NULL), 1); CHECK_EQ(st.rec_kind, MT_REC_ABORTED);
+    if (geteuid() != 4242) { rec_set_num("uid", "4242"); CHECK_EQ(mtest_record_get(&st, NULL, NULL), 1); CHECK_EQ(st.rec_kind, MT_REC_FOREIGN); }   // another user
+    CHECK_EQ(mtest_resume(why, sizeof why), -1);
+    mtp_free(&p);
+}
+
+/* I-5: a same-boot Resume reads the kernel log for the time SRS was down */
+static char gap_file[700];
+static void put_gap(long long first_ts, long long mce_ts)
+{
+    char *u = fixture("memtest-umc.txt"), *out = calloc(1, 1 << 16), *l, *save = NULL;
+    char line[2000];
+    snprintf(out, 1 << 16, "6,1,%lld,-;old line\n", first_ts);
+    long long k = 0;
+    for (l = strtok_r(u, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+        char *a, *b; if (*l == '#') continue;
+        a = strchr(l, ','); b = a ? strchr(a + 1, ',') : NULL; char *c = b ? strchr(b + 1, ',') : NULL;
+        if (!c) continue;
+        snprintf(line, sizeof line, "%.*s,%lld%s\n", (int)(b - l), l, mce_ts + k++, c);
+        strncat(out, line, (1 << 16) - strlen(out) - 1);
+    }
+    put_file(gap_file, out, "w"); free(u); free(out);
+}
+static void t_rec_gap_kernel(void)
+{
+    mtest_profile p; mtest_status st; char why[300];
+    for (int c = 0; c < 4; c++) {
+        if (!cut_run(&p, 1, 1)) { mtp_free(&p); return; }
+        long long K = rec_num_of("kern_us");
+        CHECK(K > 0);
+        snprintf(gap_file, sizeof gap_file, "%s/gap-kmsg", root);
+        if (c == 0) put_gap(1000, K + 3000000);                             // the log reaches back; a memory-controller error while SRS was down
+        else if (c == 1) { char nl[100]; snprintf(nl, sizeof nl, "6,1,%lld,-;a newer line\n", K + 5000000); put_file(gap_file, nl, "w"); }   // the oldest line is newer than the record: the ring wrapped
+        else if (c == 2) put_file(gap_file, "6,1,1000,-;old line\n", "w"); // reaches back, nothing in the gap
+        else snprintf(gap_file, sizeof gap_file, "%s/does-not-exist", root); // cannot be read
+        setenv("SRS_TEST_MEMTEST_GAPKMSG", gap_file, 1);
+        CHECK_EQ(mtest_resume(why, sizeof why), 0);
+        ctl_finish(&st, 60);
+        unsetenv("SRS_TEST_MEMTEST_GAPKMSG");
+        if (c == 0) { CHECK(st.mce[MCE_C_MEM] >= 1); CHECK_EQ(st.gap_kern, 0); CHECK_VERDICT(&st, MTV_RED, "memory controller"); }
+        else if (c == 1 || c == 3) { CHECK_EQ(st.gap_kern, 1); CHECK_EQ(st.mce[MCE_C_MEM], 0); CHECK_VERDICT(&st, MTV_ORANGE, "machine checks not watched across the restart"); }
+        else { CHECK_EQ(st.gap_kern, 0); CHECK_EQ(st.mce[MCE_C_MEM], 0); }
+        mtp_free(&p);
+    }
+}
+
+/* ruling 5 + 7: what a Resume could not watch or compare is orange and named */
+static void hook_readable(void)
+{
+    wr("proc/meminfo", "MemTotal:       16384000 kB\nMemAvailable:    8388608 kB\n");
+    wr("proc/cpuinfo", "processor\t: 0\ncpu family\t: 25\nmodel\t\t: 97\nmodel name\t: AMD Made-Up 16-Core Processor\nstepping\t: 2\n");
+    wr("sys/class/hwmon/hwmon0/name", "spd5118\n"); wr("sys/class/hwmon/hwmon1/name", "spd5118\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_label", "DIMM_A1\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_ce_count", "0\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_ue_count", "0\n");
+}
+static void t_rec_resume_gaps(void)
+{
+    mtest_profile p; mtest_status st; char why[300];
+    cut_hook = hook_readable;
+    int ok = cut_run(&p, 1, 1);
+    cut_hook = NULL;
+    if (!ok) { mtp_free(&p); return; }
+    other_boot();                                                           // a PC restart: EDAC counts of another boot
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    ctl_finish(&st, 60);
+    CHECK_EQ(st.gap_edac, 1); CHECK_EQ(st.uncompared, 0);
+    CHECK_VERDICT(&st, MTV_RED, "PC restarted during this test");           // red from the crashed step; the orange reason is in the report
+    char *t = saved_report(&st);
+    if (t) { CHECK(strstr(t, "EDAC not watched across the restart") != NULL); free(t); }
+    mtp_free(&p);
+    cut_hook = hook_readable;                                               // the DIMM count changed: refused
+    ok = cut_run(&p, 1, 1);
+    cut_hook = NULL;
+    if (!ok) return;
+    char h1[700]; snprintf(h1, sizeof h1, "%s/sys/class/hwmon/hwmon1/name", root); put_file(h1, "k10temp\n", "w");
+    CHECK_EQ(mtest_resume(why, sizeof why), -1); CHECK(strstr(why, "DIMM") != NULL);
+    put_file(h1, "spd5118\n", "w");
+    char cpu[700]; snprintf(cpu, sizeof cpu, "%s/proc/cpuinfo", root); unlink(cpu);   // the CPU cannot be read now: not refused, but said
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    ctl_finish(&st, 60);
+    CHECK_EQ(st.uncompared, 1);
+    CHECK_VERDICT(&st, MTV_ORANGE, "could not be compared at Resume");
+    mtp_free(&p);
+}
+
+/* ruling 3: errors counted from a cut attempt are labelled; the total is both attempts */
+static void t_rec_cut_attempt_label(void)
+{
+    mtest_profile p; mtest_status st; char why[300];
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "burst:20", 1);
+    if (ctl_prof(&p, "Cycles=1\nTime=100\nWorkers=0", "[Step0]\nTest=random\nTime=1000\nSeed=0x1E5F00001234\nSequence=0\n")) return;   // long enough to be cut after its burst
+    mtest_opts o = ctl_opts(2, 1);
+    CHECK(crash_child(&p, &o, 0, 0, 3));
+    CHECK_EQ(mtest_record_get(&st, NULL, NULL), 1);
+    long long e0 = st.errors; CHECK(e0 >= 1);
+    if (getenv("MEMTEST_UNIT_LOG")) printf("  cut record: errors %lld phase %d cur_seq %d kind %d state %d\n", e0, st.phase, st.cur_seq, st.rec_kind, st.row[0].state);
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    ctl_finish(&st, 60);
+    CHECK_EQ(st.row[0].aborts, 1); CHECK_EQ(st.errors, e0 + 20);
+    char *t = saved_report(&st);
+    if (t) { CHECK(strstr(t, "includes errors seen before SRS ended during this step") != NULL); free(t); }
+    unsetenv("SRS_TEST_MEMTEST_FAULT");
+    mtp_free(&p);
+}
+
+/* ruling 8: a TestMem5 profile (SRS-invented fixture) is resumed from its embedded copy */
+static void t_rec_resume_tm5(void)
+{
+    mtest_profile p, rp; mtest_status st; char why[300], f[700];
+    ctl_env();
+    snprintf(f, sizeof f, "%s/synthetic-tm5.cfg", root);
+    put_file(f, "Memory Test config file v0.02\nSynthetic fixture written for SRS's own tests: not a real TestMem5 profile\n\n[Main Section]\n"
+                "Config Name=Resume Fixture\nConfig Author=srs-tests\nCores=2\nTests=3\nTime (%)=1\nCycles=1\nLanguage=English\nTest Sequence=0,1,2\n\n"
+                "[Global Memory Setup]\nTesting Window Size (Mb)=256\nLock Memory Granularity (Mb)=8\nReserved Memory for Windows (Mb)=0\n\n"
+                "[Test0]\nEnable=1\nTime (%)=100\nFunction=SimpleTest\nPattern Mode=0\nPattern Param0=0x2\nPattern Param1=0x1\nParameter=0\nTest Block Size (Mb)=0\n\n"
+                "[Test1]\nEnable=1\nTime (%)=5\nFunction=RefreshStable\nPattern Mode=0\nPattern Param0=0x55555555\nPattern Param1=0x55555555\nParameter=0\nTest Block Size (Mb)=0\n\n"
+                "[Test2]\nEnable=1\nTime (%)=100\nFunction=MirrorMove\nPattern Mode=0\nPattern Param0=0\nPattern Param1=0\nParameter=1\nTest Block Size (Mb)=0\n", "w");
+    if (mtp_load(f, &p, why, sizeof why) || p.kind != MTK_TM5) { printf("  %s\n", why); fails++; return; }
+    mtest_opts o = ctl_opts(2, 1);
+    CHECK(crash_child(&p, &o, 0, 1, 1));
+    CHECK_EQ(mtest_record_get(&st, &rp, NULL), 1);
+    CHECK_EQ(rp.kind, MTK_TM5); CHECK_EQ(rp.hash, p.hash); CHECK(rp.text && !memcmp(rp.text, p.text, p.textlen)); mtp_free(&rp);
+    unlink(f);
+    other_boot();
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    ctl_finish(&st, 60);
+    CHECK(strstr(st.profile_note, "missing") != NULL);
+    CHECK_EQ(st.row[1].state, MTR_CRASH); CHECK_EQ(st.row[2].state, MTR_DONE); CHECK_EQ(st.profile_kind, MTK_TM5);
+    CHECK_VERDICT(&st, MTV_RED, "PC restarted during this test");
+    mtp_free(&p);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--memtest-engine")) return mtk_engine_main(argc, argv);   /* the engine child (Task 6) */
@@ -3307,6 +3560,10 @@ int main(int argc, char **argv)
         { "t_rec_timings_changed", t_rec_timings_changed }, { "t_rec_write_fail", t_rec_write_fail }, { "t_rec_bounded", t_rec_bounded }, { "t_rec_burst_once", t_rec_burst_once },
         { "t_report_contents", t_report_contents }, { "t_report_record", t_report_record }, { "t_report_notes", t_report_notes },
         { "t_report_live_note", t_report_live_note },
+        { "t_report_orange_under_red", t_report_orange_under_red }, { "t_rec_truncation_sweep", t_rec_truncation_sweep },
+        { "t_rec_mem_unreadable_resume", t_rec_mem_unreadable_resume }, { "t_rec_foreign", t_rec_foreign },
+        { "t_rec_gap_kernel", t_rec_gap_kernel }, { "t_rec_resume_gaps", t_rec_resume_gaps },
+        { "t_rec_cut_attempt_label", t_rec_cut_attempt_label }, { "t_rec_resume_tm5", t_rec_resume_tm5 },
     };
     const char *only = getenv("MEMTEST_UNIT_ONLY");                       /* a debugging aid: run the named tests only */
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) {

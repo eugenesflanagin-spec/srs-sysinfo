@@ -35,7 +35,8 @@
 
 enum { MTR_WAIT, MTR_RUN, MTR_DONE, MTR_FAIL, MTR_SKIP, MTR_CRASH };
 enum { MTV_NONE, MTV_GREEN, MTV_ORANGE, MTV_RED };
-enum { MT_REC_NONE, MT_REC_DONE, MT_REC_STOPPED, MT_REC_LIVE, MT_REC_CRASH, MT_REC_ABORTED, MT_REC_UNSURE };
+enum { MT_REC_NONE, MT_REC_DONE, MT_REC_STOPPED, MT_REC_LIVE, MT_REC_CRASH, MT_REC_ABORTED, MT_REC_UNSURE,
+       MT_REC_DAMAGED, MT_REC_FOREIGN };   /* DAMAGED: not well-formed JSON or its rows do not match its profile; FOREIGN: another PC or user's */
 #define MTEST_MAX_ROWS MTP_MAX_SEQ
 #define MTEST_MAX_ERRS 4096          /* full error records kept per run (the engine sends at most 256 per step) */
 #define MTEST_CYCLES_KEPT 100        /* per row, the errors of the last 100 cycles (mtest_cycle_errors) */
@@ -81,6 +82,10 @@ typedef struct {
     long long elapsed_ms;                     /* the record's: the run's time so far */
     char cpu[200]; long ram_mib;              /* the PC the run began on (mtest_cpu_line, MemTotal; Resume refuses a change) */
     int dimms;                                /* DIMMs counted at the start (mtest_dimm_count), -1 = not known */
+    /* Task 8 fix round 1: what a Resume could not watch or compare (orange, kept in the record) */
+    int gap_kern;                             /* machine checks not watched across the restart (log wrapped, unreadable, or another boot) */
+    int gap_edac;                             /* EDAC not watched across the restart (another boot, or boot unknown) */
+    int uncompared;                           /* installed memory or CPU could not be compared at Resume */
 } mtest_status;
 /* child_sig: the signal that ended the engine (not an OOM kill), -1 = it ended without a signal (an exit, EOF) or sent a
    bad record (end_why says which), 0 = none. oom_killed: a SIGKILL SRS did not send (Linux's out-of-memory killer). */
