@@ -732,6 +732,7 @@ static int is_real_guarded(const char *p)
 }
 
 /* 0 = not ours (go on to libc); else the fd to hand back (>= 0) or -1 with errno */
+int fhc_open(int dirfd, const char *rpath, int flags, int *handled); int fhc_write(int fd, const void *buf, size_t n, ssize_t *ret);   /* 4.0 chain C: tests/fake_hw_c.c */
 static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
 {
     const char *r = root();
@@ -751,6 +752,7 @@ static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
             return -1;
         }
     }
+    { int hc = fhc_open(dirfd, rpath, flags, handled); if (*handled) return hc; }   /* 4.0 chain C: made-up SMN (tests/fake_hw_c.c) */
     if ((flags & O_ACCMODE) == O_RDONLY) {   /* reads go to the plain files - except od-read-fails-on-N (RTM fix F1 L5) */
         const char *f = getenv("FAKE_SYSFS_FAULT"), *at = f ? strstr(f, "od-read-fails-on-") : NULL;
         static int reads;
@@ -909,6 +911,7 @@ ssize_t write(int fd, const void *buf, size_t n)
     char path[512];
     init();
     if (inside) return r_write(fd, buf, n);
+    { ssize_t hr; if (fhc_write(fd, buf, n, &hr)) return hr; }   /* 4.0 chain C: made-up SMN (tests/fake_hw_c.c) */
     pthread_mutex_lock(&lk);
     k = find_tracked(fd);
     if (k < 0) { pthread_mutex_unlock(&lk); return r_write(fd, buf, n); }

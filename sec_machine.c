@@ -15,6 +15,7 @@
 #define _GNU_SOURCE
 #include "sec.h"
 #include "cpu_pm.h"   /* 4.0: the PM table reader (SRS_RSMU_DIR, never the real driver in a test) */
+#include "cpu_hwread.h"   /* 4.0 chain C: the UMC Registers item through SRS's GPU service */
 #include "srs.h"   /* plat_test_path (tests on a made-up "/") */
 #include "runenv.h"
 #include "mem_timings.h"
@@ -3398,6 +3399,45 @@ static void s_mem_tweak(srs_out *o)
     so_board_footer(o);
 }
 
+/* [umc-regs] 4.0 (chain C, task 9): the memory controller's (UMC) NAMED registers of each channel, read by SRS's GPU service
+   (srs-burnerd umc_read: SRS names a channel, never an address; cpu_hwread.c chr_umc_named is the only list read - ruling C1-5,
+   no whole-range grid). A word whose two reads disagreed three times is marked, never shown as a number. Blocking (up to ~3 s
+   per channel while srs-root holds the memory controller) */
+static void s_umc_regs(srs_out *o)
+{
+    chr_umc u;
+    chr_status st;
+    int ch, nch = 2, i, shown = 0;
+    so_head(o, "UMC Registers");
+    so_note(o, "The AMD memory controller's (UMC) registers that have a public name, per memory channel (4.0). SRS's GPU service "
+               "reads them through the ryzen_smu driver's SMN interface: it only selects a register (a 4-byte request) and reads it "
+               "back, each word twice; it never writes one. Only named registers are read (ZenStates-Core's DDR5 list and Linux's "
+               "EDAC names), never the words between them. 0x50000 .. 0x50030 are the DIMMs' address map, not an error address.");
+    so_note(o, "Channels: SRS's GPU service offers 2 on Ryzen 7000 / 9000 desktop (AM5); srs-root's Memory Timings read tries 0-3 "
+               "and keeps what answers.");
+    for (ch = 0; ch < nch && ch < CHR_UMC_MAXCH; ch++) {
+        char t[80], off[16], v[16];
+        if (chr_umc_read(ch, &u, &st)) {
+            so_kv(o, ch ? "Next channel" : "Not read", C_ORANGE, st.why);
+            break;
+        }
+        if (u.nch > 0) nch = u.nch;
+        if (shown++) so_par(o);
+        snprintf(t, sizeof t, "Channel %d", ch);
+        so_b(o, C_VALUE, t);
+        so_par(o);
+        if (u.age_ms > 0) so_note(o, "(from SRS's GPU service's reading of under a second ago)");
+        so_row(o, 4, (const char *const[]){ "Register", "Offset", "Value", "Field names (ZenStates-Core)" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL });
+        for (i = 0; i < u.n; i++) {
+            const chr_umc_reg *r = chr_umc_reg_of(u.off[i]);
+            snprintf(off, sizeof off, "0x%05X", u.off[i]);
+            if (u.ok[i]) snprintf(v, sizeof v, "0x%08X", u.v[i]);
+            so_row(o, 4, (const char *const[]){ r ? r->name : "-", off, u.ok[i] ? v : "changed while being read", r && r->fields[0] ? r->fields : "-" },
+                   (const int[]){ C_LABEL, C_GRAY, u.ok[i] ? C_VALUE : C_ORANGE, C_GRAY });
+        }
+    }
+}
+
 /* ======================================================================
  * table
  * ====================================================================== */
@@ -3412,6 +3452,7 @@ const srs_item sec_machine[] = {
     { "spd-temp", "hardware", "SPD thermal", B_LINUX, 0, "/sys/class/hwmon (spd5118) temp1_*", s_spd_temp, 2000, "machine" },
     { "memory", "hardware", "Memory", B_LINUX, 0, "/proc/meminfo; /sys/devices/system/memory; edac", s_memory, 1000, "machine" },
     { "mem-tweak", "hardware", "Memory timings", B_LINUX, 1, "umc.txt cache (srs-root, ryzen_smu SMN reads); ryzen_smu pm_table; spd5118 eeprom", s_mem_tweak, 0, "machine" },
+    { "umc-regs", "hardware", "UMC Registers", B_LINUX, 0, "srs-burnerd umc_read (ryzen_smu SMN select and read, named registers only; read-only)", s_umc_regs, 0, "machine" },
     { "physical", "hardware", "Physical memory map", B_LINUX, 0, "/sys/firmware/memmap; iomem.txt cache", s_physical, 0, "machine" },
     { "bios-make", "hardware", "BIOS maker", B_LINUX, 0, "/sys/class/dmi/id/bios_*; dmidecode.txt cache", s_bios_make, 0, "machine" },
     { "bios-tables", "hardware", "BIOS / SMBIOS tables", B_LINUX, 1, "/sys/firmware/dmi/tables (sizes); dmidecode.txt cache", s_bios_tables, 0, "machine" },

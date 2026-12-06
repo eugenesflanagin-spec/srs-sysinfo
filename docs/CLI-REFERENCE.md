@@ -335,7 +335,7 @@ The part in brackets describes how your copy was built.
 
 ### `--list`
 
-Lists every item SRS knows (564 lines), one per line:
+Lists every item SRS knows (565 lines), one per line:
 
 ```
 about                tuning    linux         siv      About SRS

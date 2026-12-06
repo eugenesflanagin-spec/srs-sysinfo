@@ -88,8 +88,8 @@ echo "== a good read (Raphael, one CCD, 8 cores), no agreement"
 machine 8; driver 20
 start || exit 1
 ask '{"method":"status"}' >"$TMP/s.json"
-jsok "$TMP/s.json" 'd["result"]["protocol_minor"] == 6 and "cpu-co-read-v1" in d["result"]["capabilities"] and d["result"]["mode"] == "read-only"' \
-    "status: protocol 1.6, cpu-co-read-v1, read-only (no agreement)"
+jsok "$TMP/s.json" 'd["result"]["protocol_minor"] >= 6 and "cpu-co-read-v1" in d["result"]["capabilities"] and d["result"]["mode"] == "read-only"' \
+    "status: protocol 1.6 or later, cpu-co-read-v1, read-only (no agreement)"
 co
 jsok "$TMP/a.json" 'd["ok"] is True and d["result"]["state"] == "ok" and d["result"]["codename"] == 20 and d["result"]["family"] == "Raphael" and d["result"]["layout_verified"] is True and d["result"]["tries"] == 1' \
     "cpu_co_read: ok, Raphael, layout verified, first try"

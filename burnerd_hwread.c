@@ -1,0 +1,332 @@
+/* burnerd_hwread.c - srs-burnerd's CPU hardware reads (SRS 4.0 "see everything", chain C, task 9). See burnerd_hwread.h.
+ *
+ * READ ONLY. Every PM-table or SMN access here runs under cs_smu_lock (cpu_smu.c's smu_mu, the one SMU lock of the service).
+ * smu_mu is a leaf lock: this file's own cache locks are taken before it, srs-root's SMN lock file is waited for before it,
+ * and nothing waits on a socket or sleeps while it is held.
+ *
+ * Root: ctx->root is put in front of /sys, /proc and /run ("" = the real system). With SRS_TESTING=1 an empty root, or a
+ * made-up root that resolves to "/", reads nothing at all (as cpu_smu.c's cs_precheck): a test never reaches the real driver.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#define _GNU_SOURCE
+#include "burnerd_hwread.h"
+#include "cpu_hwread.h"
+#include "cpu_pm.h"
+#include "cpu_smu.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#define BHR_PM_USERS 16             /* users whose last PM answer is kept (the oldest goes first) */
+#define BHR_PM_FLOATS (CPM_CACHE_BYTES / 4)
+
+static long long mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int testing(void)
+{
+    const char *t = getenv("SRS_TESTING");
+    return t && !strcmp(t, "1");
+}
+
+/* the root to read under, or NULL (why says why): fail closed in a test */
+static const char *safe_root(const bd_ctx *ctx, char *why, size_t n)
+{
+    const char *root = ctx->root ? ctx->root : "";
+    if (testing() && (root[0] != '/' || !root[1])) { snprintf(why, n, "test mode: the real CPU is never read"); return NULL; }
+    if (root[0]) {
+        char rp[PATH_MAX];
+        if (!realpath(root, rp) || !strcmp(rp, "/")) {
+            snprintf(why, n, "test mode: the made-up root is the real one (or cannot be resolved); the real CPU is never read");
+            return NULL;
+        }
+    }
+    return root;
+}
+
+/* ------------------------------------------------------------------ cpu_pm_read */
+/* the last answer per user: its result object without its end ("{...,\"floats\":\"...\""), or an error line; when it was
+   read, and how old the table already was then (cpu_pm.c's own limiter may hand out a table read up to 1 s before) */
+static struct {
+    pthread_mutex_t mu;
+    struct { int used, err; unsigned uid; long long at; int age0; char *text; } e[BHR_PM_USERS];
+} pmc = { .mu = PTHREAD_MUTEX_INITIALIZER };
+
+static void hex_bytes(bd_buf *o, const unsigned char *b, size_t n)
+{
+    static const char hx[] = "0123456789ABCDEF";
+    char chunk[513];
+    size_t i, k = 0;
+    for (i = 0; i < n; i++) {
+        chunk[k++] = hx[b[i] >> 4];
+        chunk[k++] = hx[b[i] & 15];
+        if (k == sizeof chunk - 1) { chunk[k] = 0; bd_puts(o, chunk); k = 0; }
+    }
+    chunk[k] = 0;
+    bd_puts(o, chunk);
+}
+
+/* one fresh read into o: the result object without its end (0), or an error answer (-1) */
+static int pm_fresh(const char *root, bd_buf *o, int *age_ms)
+{
+    char dir[PATH_MAX], why[300] = "";
+    unsigned ver = 0;
+    int cn = -1, n = 0, eacces = 0, r;
+    double age = 0;
+    float *t = malloc(BHR_PM_FLOATS * sizeof *t);
+    *age_ms = 0;
+    if (!t) { bd_error(o, "out-of-memory", "out of memory"); return -1; }
+    snprintf(dir, sizeof dir, "%s/sys/kernel/ryzen_smu_drv", root);
+    cs_smu_lock();
+    r = cpm_read_header(dir, &ver, &cn, why, sizeof why);               /* stat + the small header files: no SMU transfer */
+    if (!r && (r = cpm_gate_fabric(ver, cn, why, sizeof why)) == 0)     /* a layout SRS cannot decode costs no SMU transfer */
+        r = cpm_read_table_aged(dir, t, BHR_PM_FLOATS, &n, &eacces, why, sizeof why, &age) ? -2 : 0;
+    cs_smu_unlock();
+    if (r) {
+        free(t);
+        if (r == -2) bd_error(o, "read-failed", why);
+        else if (!strncmp(why, "needs the ryzen_smu driver", 26)) bd_error(o, "no-driver", "the ryzen_smu driver is not loaded (no /sys/kernel/ryzen_smu_drv)");
+        else bd_error(o, "not-here", why);
+        return -1;
+    }
+    bd_putf(o, "{\"ok\":true,\"result\":{\"version\":\"0x%08X\",\"codename\":%d,\"n\":%d,\"floats\":\"", ver, cn, n);
+    hex_bytes(o, (const unsigned char *)t, (size_t)n * sizeof *t);
+    bd_puts(o, "\"");
+    free(t);
+    *age_ms = (int)(age * 1000 + 0.5);
+    return 0;
+}
+
+static void a_pm(bd_ctx *ctx, bd_buf *o)
+{
+    char why[300];
+    const char *root = safe_root(ctx, why, sizeof why);
+    long long now;
+    int i, k = -1, oldest = 0;
+    if (!root) { bd_error(o, "not-asked", why); return; }
+    pthread_mutex_lock(&pmc.mu);
+    now = mono_ms();
+    for (i = 0; i < BHR_PM_USERS; i++) {
+        if (pmc.e[i].used && pmc.e[i].uid == ctx->uid) { k = i; break; }
+        if (!pmc.e[i].used || (pmc.e[oldest].used && pmc.e[i].at < pmc.e[oldest].at)) oldest = i;
+    }
+    if (k < 0 || now - pmc.e[k].at >= BHR_CACHE_MS) {   /* PLATYPUS: a fresh read at most once a second for this user */
+        bd_buf f = { 0 };
+        int age0 = 0, err = pm_fresh(root, &f, &age0);
+        if (k < 0) k = oldest;
+        free(pmc.e[k].text);
+        pmc.e[k].text = f.full || !f.b ? NULL : f.b;
+        if (!pmc.e[k].text) free(f.b);
+        pmc.e[k].used = 1;
+        pmc.e[k].uid = ctx->uid;
+        pmc.e[k].at = now;
+        pmc.e[k].age0 = age0;
+        pmc.e[k].err = err;
+    }
+    if (!pmc.e[k].text) bd_error(o, "out-of-memory", "out of memory");
+    else if (pmc.e[k].err) bd_puts(o, pmc.e[k].text);   /* an error answer is cached as it is (it ends in its newline) */
+    else {
+        long long age = (now - pmc.e[k].at) + pmc.e[k].age0;
+        if (now > pmc.e[k].at && age < 1) age = 1;
+        bd_puts(o, pmc.e[k].text);
+        bd_putf(o, ",\"age_ms\":%lld}}\n", age);
+    }
+    pthread_mutex_unlock(&pmc.mu);
+}
+
+/* ------------------------------------------------------------------ umc_read */
+/* THE one SMN access: select addr with a 4-byte write (the driver then reads that address into its one result), read the
+   result back. 0 = *v read; else an errno. There is no length parameter and no other writer: an 8-byte write would be a real
+   SMN write, and nothing here makes one */
+static int bhr_smn_read32(const char *dir, unsigned addr, unsigned *v)
+{
+    char p[PATH_MAX];
+    unsigned char b[4], r[4];
+    ssize_t w;
+    int fd, e = 0;
+    snprintf(p, sizeof p, "%s/smn", dir);
+    if ((fd = open(p, O_RDWR | O_CLOEXEC | O_NOFOLLOW)) < 0) return errno ? errno : EIO;
+    b[0] = (unsigned char)addr; b[1] = (unsigned char)(addr >> 8); b[2] = (unsigned char)(addr >> 16); b[3] = (unsigned char)(addr >> 24);
+    do w = write(fd, b, 4); while (w < 0 && errno == EINTR);
+    if (w != 4) e = w < 0 ? errno : EIO;
+    else {
+        do w = pread(fd, r, sizeof r, 0); while (w < 0 && errno == EINTR);
+        if (w != (ssize_t)sizeof r) e = w < 0 ? errno : EIO;
+        else *v = (unsigned)r[0] | (unsigned)r[1] << 8 | (unsigned)r[2] << 16 | (unsigned)r[3] << 24;
+    }
+    close(fd);
+    return e;
+}
+
+static struct {
+    pthread_mutex_t mu;
+    struct { int have; long long at; unsigned v[CHR_UMC_MAX]; unsigned char ok[CHR_UMC_MAX]; } ch[CHR_UMC_MAXCH];
+    int lock_warned;
+} umc = { .mu = PTHREAD_MUTEX_INITIALIZER };
+
+/* vendor, family and model of the first CPU in ROOT/proc/cpuinfo: 0 = read */
+static int cpu_ident(const char *root, char *vendor, size_t vn, int *family, int *model)
+{
+    char p[PATH_MAX], b[8192], *line, *save = NULL;
+    ssize_t got = 0, r;
+    int fd, seen = 0;
+    vendor[0] = 0;
+    *family = *model = -1;
+    snprintf(p, sizeof p, "%s/proc/cpuinfo", root);
+    if ((fd = open(p, O_RDONLY | O_CLOEXEC)) < 0) return -1;
+    while ((size_t)got < sizeof b - 1 && ((r = read(fd, b + got, sizeof b - 1 - (size_t)got)) > 0 || (r < 0 && errno == EINTR)))
+        if (r > 0) got += r;
+    close(fd);
+    b[got] = 0;
+    for (line = strtok_r(b, "\n", &save); line && seen < 3; line = strtok_r(NULL, "\n", &save)) {
+        char *c = strchr(line, ':'), *k = line, *v, *e;
+        size_t kl;
+        if (!c) { if (seen) break; continue; }   /* (an empty line ends the first CPU's block) */
+        kl = (size_t)(c - k);
+        while (kl && (k[kl - 1] == ' ' || k[kl - 1] == '\t')) kl--;
+        v = c + 1 + strspn(c + 1, " \t");
+        if (kl == 9 && !strncmp(k, "vendor_id", 9) && !vendor[0]) { snprintf(vendor, vn, "%s", v); seen++; }
+        else if (kl == 10 && !strncmp(k, "cpu family", 10) && *family < 0) { long x = strtol(v, &e, 10); if (e != v && x >= 0 && x < 4096) *family = (int)x; seen++; }
+        else if (kl == 5 && !strncmp(k, "model", 5) && *model < 0) { long x = strtol(v, &e, 10); if (e != v && x >= 0 && x < 4096) *model = (int)x; seen++; }
+    }
+    return vendor[0] && *family >= 0 && *model >= 0 ? 0 : -1;
+}
+
+/* srs-root's SMN lock (its UMC read holds it): the open descriptor, flock'ed, or -1 when the file is missing (then read
+   without it: two agreeing reads guard each word). -2 = held by another for BHR_LOCK_WAIT_MS */
+static int smn_lock_take(bd_ctx *ctx, const char *root)
+{
+    char p[PATH_MAX];
+    long long end;
+    int fd;
+    snprintf(p, sizeof p, "%s/run/srs-smn.lock", root);
+    if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) {
+        if (!umc.lock_warned) {   /* said once in the service's log */
+            int e = errno;
+            umc.lock_warned = 1;
+            if (e == ENOENT)
+                snprintf(ctx->log, sizeof ctx->log, "umc_read: %s is missing (the srs-smn.conf tmpfiles entry makes it: systemd-tmpfiles "
+                         "--create srs-smn.conf); reading the memory controller without srs-root's lock (two agreeing reads guard each word)", p);
+            else
+                snprintf(ctx->log, sizeof ctx->log, "umc_read: %s cannot be opened (%s); reading the memory controller without "
+                         "srs-root's lock (two agreeing reads guard each word)", p, strerror(e));
+        }
+        return -1;
+    }
+    end = mono_ms() + BHR_LOCK_WAIT_MS;
+    for (;;) {
+        struct timespec ts = { 0, 20 * 1000000L };
+        if (!flock(fd, LOCK_EX | LOCK_NB)) return fd;
+        if (errno != EWOULDBLOCK && errno != EINTR) { close(fd); return -1; }   /* a lock that cannot be taken at all: as missing */
+        if (mono_ms() >= end) { close(fd); return -2; }
+        nanosleep(&ts, NULL);   /* (smu_mu is not held: a CO read goes on meanwhile) */
+    }
+}
+
+static const char *smn_err_words(int e)
+{
+    if (e == EROFS) return "read-only here: the ryzen_smu driver was loaded after SRS's GPU service started - restart it once "
+                           "(sudo systemctl restart srs-burnerd.service)";
+    if (e == EACCES || e == EPERM) return "permission denied - SRS's GPU service could not open the driver's smn file";
+    if (e == ENOENT) return "the ryzen_smu driver is not loaded (no /sys/kernel/ryzen_smu_drv/smn)";
+    if (e == EIO) return "the driver gave a short answer";
+    return strerror(e);
+}
+
+static void umc_json(bd_buf *o, int ch, int nch, const unsigned *v, const unsigned char *ok, long long age)
+{
+    int n, i;
+    const chr_umc_reg *R = chr_umc_named(&n);
+    bd_putf(o, "{\"ok\":true,\"result\":{\"channel\":%d,\"channels\":%d,\"regs\":[", ch, nch);
+    for (i = 0; i < n; i++) {
+        if (ok[i]) bd_putf(o, "%s{\"off\":\"0x%05X\",\"v\":\"0x%08X\"}", i ? "," : "", R[i].off, v[i]);
+        else bd_putf(o, "%s{\"off\":\"0x%05X\",\"unstable\":true}", i ? "," : "", R[i].off);
+    }
+    bd_putf(o, "],\"age_ms\":%lld}}\n", age);
+}
+
+static void a_umc(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
+{
+    char why[300], vendor[64], dir[PATH_MAX], m[200];
+    const char *root = safe_root(ctx, why, sizeof why);
+    const chr_umc_reg *R;
+    int fam, mod, nch = 0, ch = rq->channel, n, i, e = 0, lk;
+    long long now;
+    struct stat st;
+    if (!root) { bd_error(o, "not-asked", why); return; }
+    if (cpu_ident(root, vendor, sizeof vendor, &fam, &mod) || strcmp(vendor, "AuthenticAMD") || !chr_umc_family_ok(fam, mod, &nch)) {
+        bd_error(o, "not-here", "UMC registers are read only on Ryzen 7000 / 9000 desktop so far");
+        return;
+    }
+    if (!rq->has_channel || ch < 0 || ch >= nch || ch >= CHR_UMC_MAXCH) {
+        snprintf(m, sizeof m, "the field channel must be a memory channel of this CPU: 0 .. %d", nch - 1);
+        bd_error(o, "bad-request", m);
+        return;
+    }
+    R = chr_umc_named(&n);
+    snprintf(dir, sizeof dir, "%s/sys/kernel/ryzen_smu_drv", root);
+    pthread_mutex_lock(&umc.mu);
+    now = mono_ms();
+    if (umc.ch[ch].have && now - umc.ch[ch].at < BHR_CACHE_MS) {   /* one fresh read a second per channel, for the whole PC */
+        long long age = now - umc.ch[ch].at;
+        umc_json(o, ch, nch, umc.ch[ch].v, umc.ch[ch].ok, age < 1 ? 1 : age);
+        pthread_mutex_unlock(&umc.mu);
+        return;
+    }
+    if (stat(dir, &st) || !S_ISDIR(st.st_mode)) {
+        pthread_mutex_unlock(&umc.mu);
+        bd_error(o, "no-driver", "the ryzen_smu driver is not loaded (no /sys/kernel/ryzen_smu_drv)");
+        return;
+    }
+    if ((lk = smn_lock_take(ctx, root)) == -2) {   /* srs-root first; smu_mu only after it */
+        pthread_mutex_unlock(&umc.mu);
+        bd_error(o, "busy", "srs-root is reading the memory controller; try again in a few seconds");
+        return;
+    }
+    cs_smu_lock();
+    for (i = 0; i < n && !e; i++) {
+        unsigned a = chr_umc_addr(ch, R[i].off), v1 = 0, v2 = 0;
+        int t;
+        umc.ch[ch].ok[i] = 0;
+        for (t = 0; t < BHR_TRIES; t++) {
+            if ((e = bhr_smn_read32(dir, a, &v1)) || (e = bhr_smn_read32(dir, a, &v2))) break;
+            if (v1 == v2) { umc.ch[ch].v[i] = v1; umc.ch[ch].ok[i] = 1; break; }
+        }
+    }
+    cs_smu_unlock();
+    if (lk >= 0) { flock(lk, LOCK_UN); close(lk); }
+    if (e) {
+        umc.ch[ch].have = 0;
+        pthread_mutex_unlock(&umc.mu);
+        bd_error(o, e == EROFS ? "read-only" : "read-failed", smn_err_words(e));
+        return;
+    }
+    umc.ch[ch].have = 1;
+    umc.ch[ch].at = now;
+    umc_json(o, ch, nch, umc.ch[ch].v, umc.ch[ch].ok, 0);
+    pthread_mutex_unlock(&umc.mu);
+}
+
+void bhr_answer(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
+{
+    if (rq->method == BDM_CPU_PM_READ) a_pm(ctx, o);
+    else if (rq->method == BDM_UMC_READ) a_umc(ctx, rq, o);
+    else {
+        char m[160];
+        snprintf(m, sizeof m, "%s is not built yet in this srs-burnerd (it comes with a later SRS 4.0 build)", bd_method_name(rq->method));
+        bd_error(o, "not-here", m);
+    }
+}

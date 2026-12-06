@@ -221,6 +221,9 @@ import re, sys
 t = open(sys.argv[1]).read()
 rw = [l for l in t.splitlines() if l.startswith("ReadWritePaths=")]
 ro = [l for l in t.splitlines() if l.startswith("ReadOnlyPaths=")]
+# 4.0 chain C: a second ReadWritePaths= line of its own (systemd merges them), with the ryzen_smu smn file only
+assert len(rw) == 2 and rw[1] == "ReadWritePaths=-/sys/kernel/ryzen_smu_drv/smn", rw[1:]
+rw = rw[:1]
 assert len(rw) == 1 and len(ro) == 1 and "/sys " in ro[0] + " "
 paths = rw[0].split("=", 1)[1].split()
 fan = [p for p in paths if "gpu_od" in p]
@@ -232,8 +235,8 @@ smu = [p for p in paths if "ryzen_smu" in p]
 assert smu == ["-/sys/kernel/ryzen_smu_drv/smu_args", "-/sys/kernel/ryzen_smu_drv/rsmu_cmd"], smu
 assert all(p.startswith("-/sys/class/drm/card") for p in paths if p not in smu)
 PYU
-jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] == 6 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.6, read-only (no agreement), test build"
-jsok "$TMP/st.json" 'd["result"]["capabilities"] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1", "cpu-co-read-v1"]' "status: the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile, the fan, NVIDIA (untested), the CPU's CO read (3.2)"
+jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] == 8 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.8, read-only (no agreement), test build"
+jsok "$TMP/st.json" 'd["result"]["capabilities"] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1", "cpu-co-read-v1", "cpu-pm-read-v1", "umc-read-v1"]' "status: the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile, the fan, NVIDIA (untested), the CPU's CO read (3.2), the PM table and UMC reads (4.0)"
 jsok "$TMP/st.json" 'd["result"]["writes_locked"]["code"] == "no-agreement"' "status: changes locked, no agreement"
 jsok "$TMP/st.json" 'd["result"]["session"] is None and d["result"]["profile"] is None and d["result"]["boot_profile"] is None and d["result"]["unclean_shutdown"] is None and d["result"]["version"] == d["result"]["build"]' "status: no session, no profile, no start-up profile, no unclean shutdown seen"
 ask '{"method":"gpu_capabilities"}' >"$TMP/c.json"

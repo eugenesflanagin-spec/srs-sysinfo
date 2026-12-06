@@ -15,6 +15,7 @@
  * PenguinBurner's author confirms that licence for the daemon. */
 #include "burnerd_api.h"
 #include "burnerd_boot.h"
+#include "burnerd_hwread.h"   /* 4.0 chain C: the CPU hardware reads */
 #include "burnerd_nvidia.h"
 #include "burner_nvplan.h"
 #include "burner_card.h"
@@ -41,7 +42,10 @@
 static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1",
                                     "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1",
                                     "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1",
-                                    "cpu-co-read-v1" };
+                                    "cpu-co-read-v1",
+                                    /* 4.0 chain C (protocol 1.8): cpu_pm_read (the PM table, once a second per user) and umc_read (one
+                                       memory channel's named UMC registers); msr-read-v1 and ec-read-v1 come with tasks 10 and 11 */
+                                    "cpu-pm-read-v1", "umc-read-v1" };
 
 /* ------------------------------------------------------------------ the answer buffer */
 static void put(bd_buf *o, const char *s, size_t l)
@@ -474,6 +478,7 @@ void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
     else if (BDM_IS_BOOT(rq.method)) bb_answer(ctx, &rq, o);
     else if (rq.method == BDM_VF_SNAPSHOT) bd_nv_snapshot(ctx, &rq, o);
     else if (rq.method == BDM_CPU_CO_READ) a_cpu_co(o, ctx);
+    else if (BDM_IS_HWREAD(rq.method)) bhr_answer(ctx, &rq, o);
     else {
         bc_card cards[BC_MAXGPU];
         /* 3.0 RTM final fixes (p1-F12 / p2-F15): "wake" with a "pci" wakes that card only (NVML included), never the others */

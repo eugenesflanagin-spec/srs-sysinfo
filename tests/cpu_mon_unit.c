@@ -27,6 +27,20 @@ const srs_item sec_tools[1], sec_cpu[1], sec_machine[1], sec_sensors[1], sec_sto
 
 static char root[200], pmd[260];
 
+/* task 9: cpu_mon.c asks SRS's GPU service (cpu_hwread_client.c -> gpu_tune.c's gtune_bd_send) for a pm_table this user cannot
+   open. This unit has no service and does not link gpu_tune.c: a stand-in that records the request and gives stub_reply (NULL =
+   "no socket", as gtune_bd_send's -1) */
+int gtune_bd_send(const char *sock, const char *req, int wait_ms, char **reply);
+static const char *stub_reply;
+static char stub_req[200];
+int gtune_bd_send(const char *sock, const char *req, int wait_ms, char **reply)
+{
+    (void)sock; (void)wait_ms;
+    snprintf(stub_req, sizeof stub_req, "%s", req);
+    *reply = stub_reply ? strdup(stub_reply) : NULL;
+    return stub_reply ? 0 : -1;
+}
+
 static void put(const char *rel, const char *text)   /* under root, parents created */
 {
     char p[600], *s;
@@ -282,6 +296,48 @@ static void t_cpm_not_readable(void)
     chmod(p, 0644); pm_fresh();
 }
 
+/* task 9: pm_table not readable as this user -> the table through SRS's GPU service (the stand-in above), decoded as usual */
+static void t_cpm_via_service(void)
+{
+    cpm_sample s;
+    char p[300], *r, *ans;
+    float t[1024];
+    const unsigned char *b = (const unsigned char *)t;
+    size_t i, k;
+    if (getuid() == 0) { printf("  skip  t_cpm_via_service: root can read a mode-0000 file\n"); return; }
+    mkpm(t);
+    ans = malloc(426 * 8 + 300);
+    k = (size_t)sprintf(ans, "{\"ok\":true,\"result\":{\"version\":\"0x00540104\",\"codename\":20,\"n\":426,\"floats\":\"");
+    for (i = 0; i < 426 * 4; i++) k += (size_t)sprintf(ans + k, "%02X", b[i]);
+    sprintf(ans + k, "\",\"age_ms\":250}}");
+    snprintf(p, sizeof p, "%s/pm_table", pmd);
+    chmod(p, 0); pm_fresh();
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_BURNERD_SOCKET", "/nonexistent/srs-test.sock", 1);   /* a test socket (the stand-in answers; nothing real) */
+    stub_reply = ans;
+    cpm_sample_read(pmd, root, &s);
+    CHECK(!strcmp(stub_req, "{\"method\":\"cpu_pm_read\"}\n"), "t_cpm_via_service: the request is {\"method\":\"cpu_pm_read\"}, nothing else");
+    CHECK(s.pm_ok && s.pm_via_service && !strcmp(s.pm_why, "read through SRS's GPU service"), "t_cpm_via_service: decoded, via the service");
+    CHECK(s.pm.have[CPMF_VDDCR_SOC] == CPM_OK && NEAR(s.pm.v[CPMF_VDDCR_SOC], 1.052) && NEAR(s.pm_age_s, 0.25),
+          "t_cpm_via_service: VDDCR_SOC 1.052 from the service's table, its age 0.25 s");
+    r = render(&s);
+    CHECK(strstr(r, "read through the SRS service") != NULL, "t_cpm_via_service: the page says where the table came from");
+    free(r);
+    stub_reply = "{\"ok\":false,\"error\":\"unknown method: cpu_pm_read (this srs-burnerd knows status, ... and cpu_co_read)\",\"code\":\"bad-request\"}";
+    cpm_sample_read(pmd, root, &s);
+    CHECK(!s.pm_ok && strstr(s.pm_why, "older one that cannot read the PM table; it is replaced at its next start"), "t_cpm_via_service: an older service: said, nothing shown");
+    stub_reply = "{\"ok\":true,\"result\":{\"version\":\"0x00540104\",\"codename\":20,\"n\":426,\"floats\":\"zz\",\"age_ms\":0}}";
+    cpm_sample_read(pmd, root, &s);
+    CHECK(!s.pm_ok && strstr(s.pm_why, "does not understand"), "t_cpm_via_service: a broken table text: not understood, nothing shown");
+    stub_reply = NULL;
+    unsetenv("SRS_BURNERD_SOCKET");
+    cpm_sample_read(pmd, root, &s);
+    CHECK(!s.pm_ok && strstr(s.pm_why, "test mode: no test socket named"), "t_cpm_via_service: a test without a test socket: nothing asked");
+    unsetenv("SRS_TESTING");
+    free(ans);
+    chmod(p, 0644); pm_fresh();
+}
+
 static void t_cpm_rank_fallback(void)
 {
     cpm_sample s;
@@ -341,6 +397,7 @@ int main(void)
     t_cpm_out_of_range_shown();
     t_cpm_no_driver();
     t_cpm_not_readable();
+    t_cpm_via_service();
     t_cpm_rank_fallback();
     t_cpm_json_shape();
     { char c[400]; snprintf(c, sizeof c, "chmod -R u+rwX %s; rm -rf %s", d, d); if (system(c)) {} }

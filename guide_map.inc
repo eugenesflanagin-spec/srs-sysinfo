@@ -484,6 +484,7 @@
 { "uefi-data", "sections-machine--uefi-data" },
 { "uefi-info", "sections-machine--uefi-information" },
 { "uid-info", "sections-buses-2--uid-database" },
+{ "umc-regs", "sections-machine--umc-registers" },
 { "ups-export", "sections-sensors--ups-export" },
 { "usb-all", "sections-buses-2--usb-all" },
 { "usb-bus", "sections-buses-2--usb-bus" },

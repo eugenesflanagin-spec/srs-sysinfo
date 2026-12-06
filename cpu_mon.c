@@ -9,6 +9,7 @@
 #include "cpu_mon.h"
 
 #include "cpu_clock.h"
+#include "cpu_hwread.h"   /* 4.0 task 9: the PM table through SRS's GPU service when this user cannot read it */
 #include "cpu_smu.h"
 #include "sec.h"
 
@@ -74,11 +75,18 @@ static double k10temp_tctl(const char *root)
     return tctl;
 }
 
-/* the SRS service answers for a pm_table this user cannot open (task 9's chr_pm_read). Not there yet: -1 and why */
-static int pm_ask_service(char *why, size_t wn)
+/* a pm_table this user cannot open: SRS's GPU service reads it (task 9: cpu_hwread_client.c chr_pm_read, srs-burnerd's
+   cpu_pm_read, at most one fresh read per user a second). 0 = s->pm decoded from the service's table; -1 = why says why */
+static int pm_ask_service(cpm_sample *s, float *t, int max, char *why, size_t wn)
 {
-    snprintf(why, wn, "the SRS CPU service is not asked in this version");
-    return -1;
+    chr_status st;
+    unsigned ver = 0;
+    int n = 0;
+    if (chr_pm_read(&ver, t, max, &n, &st) != 0) { snprintf(why, wn, "%s", st.why); return -1; }
+    if (cpm_gate(ver, s->ncore, why, wn) != 0 || cpm_decode(ver, t, n, s->ncore, &s->pm, why, wn) != 0) return -1;
+    cpm_decode_fabric(ver, 20, t, n, &s->pm, why, wn);   /* 0x5401xx: no codename needed; a bad clock is marked, the rest stays */
+    s->pm_age_s = st.age_ms > 0 ? st.age_ms / 1000.0 : 0;
+    return 0;
 }
 
 static void read_pm(const char *pmdir, cpm_sample *s)
@@ -99,7 +107,13 @@ static void read_pm(const char *pmdir, cpm_sample *s)
     if (cpm_read_table_aged(dir, t, 1024, &n, &eacces, why, sizeof why, &s->pm_age_s) != 0) {   /* PLATYPUS: at most once a second */
         s->pm_age_s = -1;
         if (eacces) {
-            pm_ask_service(rw, sizeof rw);
+            if (!pm_ask_service(s, t, 1024, rw, sizeof rw)) {
+                s->pm_ok = s->pm_via_service = 1;
+                snprintf(s->pm_why, sizeof s->pm_why, "read through SRS's GPU service");
+                return;
+            }
+            memset(&s->pm, 0, sizeof s->pm);
+            s->pm_age_s = -1;
             snprintf(s->pm_why, sizeof s->pm_why, "pm_table not readable as this user; %s", rw);
         } else snprintf(s->pm_why, sizeof s->pm_why, "%s", why);
         return;

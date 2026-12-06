@@ -164,6 +164,11 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     { BDM_RESET_LOCK, "gpu_reset_locked_core_clock", { ID_FIELDS, "override_lact", "session", NULL }, NULL },
     /* 3.2: every CPU core's Curve Optimizer value, read only; no fields (no message ID from the client) */
     { BDM_CPU_CO_READ, "cpu_co_read", { NULL }, NULL },
+    /* 4.0 chain C: the CPU hardware reads (burnerd_hwread.c), read only; umc_read names a channel, never an address */
+    { BDM_CPU_PM_READ, "cpu_pm_read", { NULL }, NULL },
+    { BDM_MSR_READ, "msr_read", { NULL }, NULL },
+    { BDM_UMC_READ, "umc_read", { "channel", NULL }, "channel" },
+    { BDM_EC_READ, "ec_read", { NULL }, NULL },
 };
 
 /* "0x1002": 0x and exactly four hex digits, as gpu_capabilities gives the ids */
@@ -270,7 +275,7 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
              "gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings, "
              "gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, tuning_session_end, set_boot_profile, "
              "clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan, gpu_vf_snapshot, "
-             "gpu_apply_locked_core_clock, gpu_reset_locked_core_clock and cpu_co_read)", w);
+             "gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, cpu_co_read, cpu_pm_read, msr_read, umc_read and ec_read)", w);
     }
     rq->method = methods[m].id;
     rq->fan_full_c = rq->zero_stop_c = BF_NONE;
@@ -345,6 +350,9 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
             rq->zero_rpm = x->type == JV_TRUE;
         } else if (!strcmp(x->key, "zero_rpm_stop_c")) {
             if (!int_field(x, 0, 255, &rq->zero_stop_c)) FAIL("the field zero_rpm_stop_c must be a whole number of C (0 .. 255)");
+        } else if (!strcmp(x->key, "channel")) {   /* 4.0 chain C: umc_read's memory channel, a number only (never an address) */
+            if (!int_field(x, 0, BD_UMC_MAX_CHANNEL, &rq->channel)) FAIL("the field channel must be a whole number, a memory channel (0 .. %d)", BD_UMC_MAX_CHANNEL);
+            rq->has_channel = 1;
         } else if (!strcmp(x->key, "power_limit_w")) {
             if (!int_field(x, 1, 100000, &rq->want.power_w)) FAIL("the field power_limit_w must be a whole number of watts (1 .. 100000)");
             rq->want.has_power = 1;
@@ -381,6 +389,7 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
             FAIL("the field fan_full_c is required: the temperature where the curve reaches full speed, as the user typed it to confirm the curve");
     }
     if (rq->method == BDM_VF_SNAPSHOT && !rq->has_pci) FAIL("the field pci is required: gpu_vf_snapshot reads one card's curve");
+    if (rq->method == BDM_UMC_READ && !rq->has_channel) FAIL("the field channel is required: umc_read reads one memory channel (0, 1, ...), never an address");
     if (rq->method == BDM_SESSION_END && !rq->restore) FAIL("the field restore is required: \"start\" or \"keep\"");
     if (BDM_IS_SESSION(rq->method) && rq->method != BDM_SESSION_BEGIN && !rq->has_session) FAIL("the field session is required");
     return 0;

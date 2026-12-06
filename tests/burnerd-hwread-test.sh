@@ -1,0 +1,316 @@
+#!/usr/bin/env bash
+# tests/burnerd-hwread-test.sh - srs-burnerd's CPU hardware reads (SRS 4.0 "see everything", chain C, task 9): cpu_pm_read (the
+# PM table, at most one fresh read per user a second) and umc_read (one memory channel's NAMED registers, every word read
+# twice through the made-up ryzen_smu smn file, one SMN user at a time with srs-root), on a made-up /sys, /proc and /run.
+# msr_read and ec_read answer "not built yet". The status lists cpu-pm-read-v1 and umc-read-v1, protocol 1.8 or later.
+# With SYSREPORT-SEARCH also the client's refusal map (cpu_hwread_client.c) through the [umc-regs] item: an older service, no
+# service, a word that changed while being read, and the [cpu-monitor] fallback when pm_table cannot be read as this user.
+#
+#   tests/burnerd-hwread-test.sh SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO [SYSREPORT-SEARCH]   (tests/burnerd-write-test.sh runs it)
+#
+# SAFETY: as tests/burnerd-co-test.sh. The service is its TEST build on a made-up root in a scratch folder, with FAKE-SYSFS.SO
+# preloaded: tests/fake_hw_c.c plays the driver's smn file there (a 4-byte write selects, a read returns the value of
+# ROOT/fake_smn; any other write size is logged FORBIDDEN) and refuses (BLOCKED) the REAL /sys/kernel/ryzen_smu_drv and the
+# real /run/srs-smn.lock - the test fails on either word. Never the installed service, never the real socket, never root.
+# Helper processes (the lock holder, the stand-in old service) are ended by their own recorded PID only. No load.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+BIN=${1:-}; SHIM=${2:-}; CLI=${3:-}
+[ -x "$BIN" ] && [ -f "$SHIM" ] || { echo "usage: $0 SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO [SYSREPORT-SEARCH]"; exit 2; }
+abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+BIN=$(abs "$BIN"); SHIM=$(abs "$SHIM"); [ -n "$CLI" ] && CLI=$(abs "$CLI")
+HERE=$(cd "$(dirname "$0")" && pwd)
+CL="python3 -I $HERE/burnerd-client.py"
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/srsh.XXXXXX") || exit 2
+[ ${#TMP} -le 60 ] || { rm -rf "$TMP"; TMP=$(mktemp -d /tmp/srsh.XXXXXX) || exit 2; }
+chmod 700 "$TMP"
+DPID= HPID= FPID=
+cleanup() { for p in $DPID $HPID $FPID; do kill "$p" 2>/dev/null; done; rm -rf "$TMP"; }
+trap cleanup EXIT
+. "$HERE/private-runtime.sh" "$TMP"
+fail=0
+ok()  { printf '  ok    %s\n' "$*"; }
+bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
+# js FILE EXPR: a Python expression over d (the answer); the expressions are this test's own text (as tests/burnerd-co-test.sh)
+js() { python3 -I -c 'import json,sys
+d = json.loads(open(sys.argv[1], "rb").read().decode("utf-8", "strict").split("\n")[0])
+sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
+jsok() { js "$1" "$2" && ok "$3" || { bad "$3 ($2)"; head -c 1500 "$1"; echo; }; }
+
+R=$TMP/root
+LOG=$TMP/writes.log
+SMU=$R/sys/kernel/ryzen_smu_drv
+# the named offsets, as cpu_hwread.c lists them (the test reads the list from the source, so a change shows here)
+OFFS=$(grep -oE '^    \{ 0x5[0-9A-F]{4},' "$HERE/../cpu_hwread.c" | grep -oE '0x5[0-9A-F]{4}' | paste -sd' ')
+NOFF=$(wc -w <<<"$OFFS")
+machine() {   # machine FAMILY MODEL   a made-up AMD CPU (8 cores, one L3), its ryzen_smu folder and the made-up SMN values
+    rm -rf "$R"; mkdir -p "$R/proc" "$R/run" "$SMU"
+    local i t cpu
+    printf 'processor\t: 0\nvendor_id\t: AuthenticAMD\ncpu family\t: %d\nmodel\t\t: %d\nmodel name\t: Made-up CPU\n\n' "$1" "$2" >"$R/proc/cpuinfo"
+    for i in 0 1 2 3 4 5 6 7; do
+        for t in 0 1; do
+            cpu=$((i + t * 8))
+            mkdir -p "$R/sys/devices/system/cpu/cpu$cpu/topology" "$R/sys/devices/system/cpu/cpu$cpu/cache/index3"
+            echo "$i" >"$R/sys/devices/system/cpu/cpu$cpu/topology/core_id"
+            echo 0 >"$R/sys/devices/system/cpu/cpu$cpu/topology/physical_package_id"
+            echo 0 >"$R/sys/devices/system/cpu/cpu$cpu/topology/die_id"
+            echo 0 >"$R/sys/devices/system/cpu/cpu$cpu/cache/index3/id"
+        done
+    done
+    python3 -I "$HERE/fixtures/pm-540104-sentinel.py" "$SMU" || bad "the sentinel table"
+    head -c 24 /dev/zero >"$SMU/smu_args"; head -c 4 /dev/zero >"$SMU/rsmu_cmd"; head -c 4 /dev/zero >"$SMU/mp1_smu_cmd"; : >"$SMU/smn"
+    for i in 0 1 2 3 4 5 6 7; do printf '0x00%d00000 -25\n' "$i"; done >"$SMU/fake_co"
+    python3 -I - "$OFFS" >"$R/fake_smn" <<'PY'
+import sys
+for ch in (0, 1):
+    for o in sys.argv[1].split():
+        a = (ch << 20) | int(o, 16)
+        print("0x%08X 0x%08X" % (a, (a * 2654435761 + 0x2626601E) & 0xFFFFFFFF))
+PY
+    printf '0x%08X 0x2626601E\n' $((0x50204)) >>"$R/fake_smn"   # (the brief's example word; the first listing wins)
+    : >"$R/run/srs-smn.lock"; chmod 600 "$R/run/srs-smn.lock"
+}
+
+SOCK=$TMP/run/srs-burnerd.sock
+CONF=$TMP/etc/srs-burner/srs-burnerd.conf
+mkdir -p "$TMP/run" "$TMP/etc/srs-burner"; chmod 755 "$TMP/etc/srs-burner"
+export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF
+export SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent
+ME=$(id -u)
+printf 'allowed_uids = %s\n' "$ME" >| "$CONF"; chmod 644 "$CONF"   # no agreement: a read needs none
+start() {   # start [ENV=VALUE...]
+    stop
+    : >"$LOG"
+    env "$@" LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$LOG" "$BIN" >"$TMP/daemon.log" 2>&1 &
+    DPID=$!
+    for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && [ -S "$SOCK" ] && return 0; sleep 0.05; done
+    bad "the service did not start"; cat "$TMP/daemon.log"; return 1
+}
+stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; cat "$LOG" >>"$TMP/all.log" 2>/dev/null; }
+ask() { $CL ask "$SOCK" "$@"; }
+nsel() { grep -c 'ryzen_smu_drv/smn	select 0x' "$LOG"; }
+npm() { grep -c 'ryzen_smu_drv/pm_table	(read)	ok' "$LOG"; }
+# umc_ok FILE CH: every named register of channel CH, in the list's order, exactly as fake_smn holds it
+umc_ok() { python3 -I - "$1" "$2" "$OFFS" "$R/fake_smn" <<'PY'
+import json, sys
+d = json.loads(open(sys.argv[1]).read().split("\n")[0]); ch = int(sys.argv[2]); offs = sys.argv[3].split()
+want = {}
+for line in open(sys.argv[4]):
+    a, v = line.split(); want.setdefault(int(a, 16), int(v, 16))
+r = d["result"]
+assert d["ok"] is True and r["channel"] == ch and r["channels"] == 2, r
+assert [x["off"] for x in r["regs"]] == ["0x%05X" % int(o, 16) for o in offs], "order"
+for x, o in zip(r["regs"], offs):
+    assert "unstable" not in x and int(x["v"], 16) == want[(ch << 20) | int(o, 16)], (x, o)
+PY
+}
+
+echo "== status: the two new abilities, protocol 1.8 or later"
+machine 25 97
+start || exit 1
+ask '{"method":"status"}' >"$TMP/s.json"
+jsok "$TMP/s.json" '"cpu-pm-read-v1" in d["result"]["capabilities"] and "umc-read-v1" in d["result"]["capabilities"] and d["result"]["protocol_minor"] >= 8 and "msr-read-v1" not in d["result"]["capabilities"] and "ec-read-v1" not in d["result"]["capabilities"]' \
+    "status: cpu-pm-read-v1 and umc-read-v1 (not msr-read-v1 / ec-read-v1 yet), protocol_minor >= 8"
+
+echo "== pm-ok / pm-rate: the made-up pm_table comes back exactly; once a second per user"
+ask '{"method":"cpu_pm_read"}' >"$TMP/p1.json"
+python3 -I - "$TMP/p1.json" "$SMU/pm_table" <<'PY' && ok "pm-ok: version 0x00540104, codename 20, n 426, every byte of pm_table exactly, age_ms 0" || { bad "pm-ok"; head -c 400 "$TMP/p1.json"; echo; }
+import json, sys
+d = json.loads(open(sys.argv[1]).read().split("\n")[0]); r = d["result"]; raw = open(sys.argv[2], "rb").read()
+assert d["ok"] is True and r["version"] == "0x00540104" and r["codename"] == 20 and r["n"] == len(raw) // 4 == 426, r.get("n")
+assert bytes.fromhex(r["floats"]) == raw[:426 * 4] and r["age_ms"] == 0
+PY
+[ "$(npm)" = 1 ] && ok "pm-ok: one read of pm_table" || { bad "pm_table reads: $(npm)"; cat "$LOG"; }
+sleep 0.1
+ask '{"method":"cpu_pm_read"}' >"$TMP/p2.json"
+python3 -I - "$TMP/p1.json" "$TMP/p2.json" <<'PY' && ok "pm-rate: a second ask by the same user within the second: the cached answer, age_ms > 0" || { bad "pm-rate"; head -c 300 "$TMP/p2.json"; echo; }
+import json, sys
+a, b = (json.loads(open(f).read().split("\n")[0]) for f in sys.argv[1:3])
+assert b["ok"] is True and 0 < b["result"]["age_ms"] < 1000 and b["result"]["floats"] == a["result"]["floats"]
+PY
+[ "$(npm)" = 1 ] && ok "pm-rate: ... and no second read of pm_table" || { bad "pm_table reads after the second ask: $(npm)"; cat "$LOG"; }
+sleep 1.1
+ask '{"method":"cpu_pm_read"}' >"$TMP/p3.json"
+jsok "$TMP/p3.json" 'd["ok"] is True and d["result"]["age_ms"] == 0' "pm-rate: after a second: read again (age_ms 0)"
+[ "$(npm)" = 2 ] && ok "pm-rate: ... the second real read" || bad "pm_table reads: $(npm)"
+echo "  (another user within the same second is cached separately: tests/cpu_hwread_unit.c t_pm_cache, through bd_answer with two user ids)"
+f0=$fail; fail=0
+for q in '{"method":"cpu_pm_read","dir":"/sys/kernel/ryzen_smu_drv"}' '{"method":"cpu_pm_read","index":3}'; do
+    ask "$q" >"$TMP/r.json"
+    js "$TMP/r.json" 'd["ok"] is False and d["code"] == "bad-request" and d["error"].startswith("unknown request field")' || { bad "$q accepted"; cat "$TMP/r.json"; }
+done
+[ $fail = 0 ] && ok "cpu_pm_read takes no folder and no index"; [ $f0 = 1 ] && fail=1
+
+echo "== umc-ok: channel 0, every named register, two selects each"
+ask '{"method":"umc_read","channel":0}' >"$TMP/u0.json"
+umc_ok "$TMP/u0.json" 0 && ok "umc-ok: all $NOFF named registers of channel 0, in order, exactly as fake_smn holds them" || { bad "umc-ok"; head -c 600 "$TMP/u0.json"; echo; }
+jsok "$TMP/u0.json" 'd["result"]["age_ms"] == 0' "umc-ok: age_ms 0"
+python3 -I - "$LOG" "$OFFS" 0 <<'PY' && ok "umc-ok: exactly 2 x $NOFF selects, each a named (0 << 20) | off, two in a row per word, in the list's order" || { bad "umc-ok selects"; grep smn "$LOG" | head -20; }
+import sys
+sel = [int(l.split("\t")[1].split()[1], 16) for l in open(sys.argv[1]) if "ryzen_smu_drv/smn\tselect 0x" in l]
+offs = [int(o, 16) for o in sys.argv[2].split()]; ch = int(sys.argv[3])
+assert sel == [(ch << 20) | o for o in offs for _ in (0, 1)], (len(sel), len(offs))
+PY
+grep -q FORBIDDEN "$LOG" && bad "a FORBIDDEN write (not 4 bytes) to smn" || ok "umc-ok: no FORBIDDEN write (only 4-byte selects)"
+
+echo "== umc-cache: a second ask within the second makes no select; channel 1 is its own"
+n0=$(nsel)
+ask '{"method":"umc_read","channel":0}' >"$TMP/u0b.json"
+jsok "$TMP/u0b.json" 'd["ok"] is True and 0 < d["result"]["age_ms"] < 1000' "umc-cache: the cached answer, age_ms > 0"
+[ "$(nsel)" = "$n0" ] && ok "umc-cache: ... and not one more select" || bad "umc-cache: selects $n0 -> $(nsel)"
+: >"$LOG"
+ask '{"method":"umc_read","channel":1}' >"$TMP/u1.json"
+umc_ok "$TMP/u1.json" 1 && ok "channel 1: every named register at (1 << 20) | off" || { bad "channel 1"; head -c 600 "$TMP/u1.json"; echo; }
+python3 -I - "$LOG" "$OFFS" 1 <<'PY' && ok "channel 1: 2 x $NOFF selects, each at (1 << 20) | a named offset" || bad "channel 1 selects"
+import sys
+sel = [int(l.split("\t")[1].split()[1], 16) for l in open(sys.argv[1]) if "ryzen_smu_drv/smn\tselect 0x" in l]
+offs = [int(o, 16) for o in sys.argv[2].split()]
+assert sel == [(1 << 20) | o for o in offs for _ in (0, 1)], len(sel)
+PY
+
+echo "== umc-bad-requests: a channel outside the CPU's, a string, an address or a value: bad-request, no select"
+: >"$LOG"; f0=$fail; fail=0
+for q in '{"method":"umc_read","channel":9}' '{"method":"umc_read","channel":2}' '{"method":"umc_read","channel":-1}' '{"method":"umc_read","channel":"0"}' \
+         '{"method":"umc_read","channel":0,"addr":"0x50004"}' '{"method":"umc_read","channel":0,"value":1}' '{"method":"umc_read"}' \
+         '{"method":"umc_read","channel":0,"off":"0x50002"}' '{"method":"smn_read","addr":"0x50004"}'; do
+    ask "$q" >"$TMP/r.json"
+    js "$TMP/r.json" 'd["ok"] is False and d["code"] == "bad-request"' || { bad "$q: not bad-request"; cat "$TMP/r.json"; }
+done
+[ "$(nsel)" = 0 ] && [ $fail = 0 ] && ok "umc-bad-requests: channel 9, 2 (this CPU has 2), -1, \"0\", an extra addr / value / off, none, a raw SMN read: bad-request, no select" \
+    || { bad "a refused request selected"; cat "$LOG"; }
+[ $f0 = 1 ] && fail=1
+
+echo "== msr_read and ec_read: not built yet"
+for m in msr_read ec_read; do
+    ask "{\"method\":\"$m\"}" >"$TMP/r.json"
+    jsok "$TMP/r.json" 'd["ok"] is False and d["code"] == "not-here" and "not built yet" in d["error"]' "$m: not-here, not built yet"
+done
+
+echo "== smn-lock-busy: srs-root holds /run/srs-smn.lock (made up under the root) for 3 s; a CO read is not held up meanwhile"
+sleep 1.1   # (past the 1 s cache of channel 0)
+python3 -I -c 'import fcntl, sys, time
+f = open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX); print("held", flush=True); time.sleep(3)' "$R/run/srs-smn.lock" >"$TMP/hold.out" 2>&1 &
+HPID=$!
+for i in $(seq 1 50); do grep -q held "$TMP/hold.out" && break; sleep 0.05; done
+: >"$LOG"
+t0=$(date +%s.%N)
+( ask '{"method":"umc_read","channel":0}' >"$TMP/busy.json"; date +%s.%N >"$TMP/busy.t" ) &
+BPID=$!
+sleep 0.3
+c0=$(date +%s.%N); ask '{"method":"cpu_co_read"}' >"$TMP/co.json"; c1=$(date +%s.%N)
+wait "$BPID"
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; HPID=
+jsok "$TMP/busy.json" 'd["ok"] is False and d["code"] == "busy" and d["error"] == "srs-root is reading the memory controller; try again in a few seconds"' \
+    "smn-lock-busy: busy, with the srs-root sentence"
+awk -v a="$t0" -v b="$(cat "$TMP/busy.t")" 'BEGIN { exit !(b - a >= 1.9 && b - a < 3.0) }' && ok "smn-lock-busy: ... after about 2 s (the lock's limit)" \
+    || bad "smn-lock-busy took $(awk -v a="$t0" -v b="$(cat "$TMP/busy.t")" 'BEGIN { print b - a }') s"
+jsok "$TMP/co.json" 'd["ok"] is True and d["result"]["state"] == "ok"' "a CO read during the wait: read"
+awk -v a="$c0" -v b="$c1" 'BEGIN { exit !(b - a < 1.0) }' && ok "... at once (smu_mu is not taken while the service waits for srs-root)" \
+    || bad "the CO read waited $(awk -v a="$c0" -v b="$c1" 'BEGIN { print b - a }') s"
+[ "$(nsel)" = 0 ] && ok "smn-lock-busy: no select while srs-root held the lock" || bad "selected while srs-root held the lock"
+ask '{"method":"umc_read","channel":0}' >"$TMP/after.json"
+umc_ok "$TMP/after.json" 0 && ok "once srs-root let go: read" || { bad "after the lock"; head -c 300 "$TMP/after.json"; echo; }
+stop
+
+echo "== no lock file: read anyway (two agreeing reads guard each word), said once in the log"
+rm -f "$R/run/srs-smn.lock"
+start || exit 1
+ask '{"method":"umc_read","channel":0}' >"$TMP/nl.json"
+umc_ok "$TMP/nl.json" 0 && ok "no /run/srs-smn.lock: every word read" || bad "no lock file"
+sleep 1.1; ask '{"method":"umc_read","channel":0}' >/dev/null
+[ "$(grep -c 'srs-smn.lock is missing' "$TMP/daemon.log")" = 1 ] && ok "... and the log says so once" || { bad "the missing lock file in the log"; cat "$TMP/daemon.log"; }
+stop
+: >"$R/run/srs-smn.lock"; chmod 600 "$R/run/srs-smn.lock"
+
+echo "== umc-foreign-select: another program's select between this select and its read"
+start FAKE_SYSFS_FAULT=smn-foreign-after-5 || exit 1
+ask '{"method":"umc_read","channel":0}' >"$TMP/f5.json"
+umc_ok "$TMP/f5.json" 0 && ok "smn-foreign-after-5: every word still exact (the third word was read again)" || { bad "smn-foreign-after-5"; head -c 600 "$TMP/f5.json"; echo; }
+[ "$(nsel)" = $((2 * NOFF + 2)) ] && ok "... one more pair of selects ($((2 * NOFF + 2)))" || bad "selects: $(nsel), wanted $((2 * NOFF + 2))"
+stop
+start FAKE_SYSFS_FAULT=smn-foreign-always || exit 1
+ask '{"method":"umc_read","channel":0}' >"$TMP/fa.json"
+jsok "$TMP/fa.json" 'd["ok"] is True and len(d["result"]["regs"]) > 0 and all(x.get("unstable") is True and "v" not in x for x in d["result"]["regs"])' \
+    "smn-foreign-always: every word marked unstable, no value shown"
+[ "$(nsel)" = $((6 * NOFF)) ] && ok "... after 3 tries of two reads each" || bad "selects: $(nsel), wanted $((6 * NOFF))"
+if [ -n "$CLI" ]; then
+    sleep 1.1
+    O=$(timeout 60 "$CLI" '-save=[umc-regs]=STDOUT' --no-redact 2>&1)
+    grep -qF "changed while being read" <<<"$O" && ok "the [umc-regs] item: \"changed while being read\"" || { bad "the item for an unstable word"; head -30 <<<"$O"; }
+fi
+stop
+
+echo "== smn-readonly: the driver loaded after the service started"
+start FAKE_SYSFS_FAULT=smn-erofs || exit 1
+ask '{"method":"umc_read","channel":0}' >"$TMP/ro.json"
+jsok "$TMP/ro.json" 'd["ok"] is False and d["code"] == "read-only" and d["error"].startswith("read-only here: the ryzen_smu driver was loaded after SRS'"'"'s GPU service started - restart it once")' \
+    "smn-readonly: read-only here, the 3.2 words"
+if [ -n "$CLI" ]; then
+    O=$(timeout 60 "$CLI" '-save=[umc-regs]=STDOUT' --no-redact 2>&1)
+    grep -qF "read-only here: the ryzen_smu driver was loaded after SRS's GPU service started" <<<"$O" && ok "the item says it" || { bad "the item, read-only"; head -20 <<<"$O"; }
+fi
+stop
+
+echo "== umc-not-here: a family the UMC map was not checked on"
+machine 23 113
+start || exit 1
+: >"$LOG"
+ask '{"method":"umc_read","channel":0}' >"$TMP/nh.json"
+jsok "$TMP/nh.json" 'd["ok"] is False and d["code"] == "not-here" and d["error"] == "UMC registers are read only on Ryzen 7000 / 9000 desktop so far"' \
+    "umc-not-here: family 17h: not-here"
+[ "$(nsel)" = 0 ] && ok "... and no select" || bad "a select on family 17h"
+stop
+machine 26 68
+start || exit 1
+ask '{"method":"umc_read","channel":1}' >"$TMP/gr.json"
+umc_ok "$TMP/gr.json" 1 && ok "family 1Ah model 44h (Ryzen 9000): read" || bad "family 1Ah"
+stop
+
+if [ -n "$CLI" ]; then
+    echo "== the client's refusal map, through the [umc-regs] item"
+    machine 25 97
+    start || exit 1
+    O=$(timeout 60 "$CLI" '-save=[umc-regs]=STDOUT' --no-redact 2>&1)
+    grep -qF "UMC Registers" <<<"$O" && grep -qE "^Channel 0" <<<"$O" && grep -qE "^Channel 1" <<<"$O" && grep -qF "Timings: CL, RAS, RCD" <<<"$O" \
+        && grep -qF "0x50204" <<<"$O" && grep -qF "RCDWR RCDRD RAS CL" <<<"$O" && ok "the item through the test service: both channels, labelled rows (name, offset, value, field names)" \
+        || { bad "the item through the service"; head -40 <<<"$O"; }
+    stop
+    python3 -I "$HERE/fake-srs-burnerd.py" "$TMP/run/old.sock" "$TMP/old.log" v16 >"$TMP/old.out" 2>&1 &
+    FPID=$!
+    for i in $(seq 1 100); do grep -q ready "$TMP/old.out" && break; sleep 0.05; done
+    O=$(SRS_BURNERD_SOCKET=$TMP/run/old.sock timeout 60 "$CLI" '-save=[umc-regs]=STDOUT' --no-redact 2>&1)
+    grep -qF "the SRS GPU service running is an older one that cannot read the memory controller's registers; it is replaced at its next start" <<<"$O" \
+        && ok "old-service: a 1.6 service (unknown method): CHR_OLD_SERVICE and its sentence" || { bad "old-service"; head -20 <<<"$O"; }
+    grep -q '"method": *"umc_read"' "$TMP/old.log" && ! grep -q '"addr"' "$TMP/old.log" && ok "... the request named a channel, never an address" || { bad "the request sent"; cat "$TMP/old.log"; }
+    kill "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; FPID=
+    O=$(SRS_BURNERD_SOCKET=$TMP/run/none.sock timeout 60 "$CLI" '-save=[umc-regs]=STDOUT' --no-redact 2>&1)
+    grep -qF "SRS's GPU service is not set up or not running" <<<"$O" && ok "not-set-up: no service: CHR_NO_SERVICE and its sentence" || { bad "not-set-up"; head -20 <<<"$O"; }
+    O=$(env -u SRS_TESTING SRS_BURNERD_SOCKET=$SOCK timeout 60 "$CLI" '-save=[umc-regs]=STDOUT' --no-redact 2>&1)
+    grep -qF "test mode" <<<"$O" && ok "a test marker without SRS_TESTING=1: nothing asked (test mode)" || { bad "test marker"; head -20 <<<"$O"; }
+
+    echo "== [cpu-monitor]: pm_table not readable as this user -> through SRS's GPU service"
+    NC=$(lscpu -p=CORE,SOCKET 2>/dev/null | grep -v '^#' | awk -F, '$2==0' | sort -u | wc -l)
+    if [ "$NC" -ge 1 ] && [ "$NC" -le 8 ] && [ "$(id -u)" != 0 ]; then
+        mkdir -p "$TMP/user"; cp -p "$SMU/pm_table_version" "$SMU/codename" "$SMU/pm_table" "$TMP/user/"; chmod 000 "$TMP/user/pm_table"
+        start || exit 1
+        O=$(SRS_RSMU_DIR=$TMP/user timeout 60 "$CLI" '-save=[cpu-monitor]=STDOUT' --no-redact 2>&1)
+        grep -qF "read through the SRS service" <<<"$O" && grep -qF "1.052" <<<"$O" && ok "the PM table through the service: VDDCR_SOC 1.052 shown, the page says so" \
+            || { bad "the PM fallback"; head -30 <<<"$O"; }
+        stop
+        O=$(SRS_RSMU_DIR=$TMP/user SRS_BURNERD_SOCKET=$TMP/run/none.sock timeout 60 "$CLI" '-save=[cpu-monitor]=STDOUT' --no-redact 2>&1)
+        grep -qF "not readable as this user; SRS's GPU service is not set up or not running" <<<"$O" && ! grep -qF "1.052" <<<"$O" \
+            && ok "no service: says why, no SMU number" || { bad "the PM fallback without a service"; head -30 <<<"$O"; }
+        chmod 600 "$TMP/user/pm_table"
+    else
+        echo "  skip  this PC has $NC cores (the core decode needs 1 .. 8), or runs as root"
+    fi
+fi
+
+echo "== safety net"
+grep -q . "$TMP/all.log" && ! grep -q -e BLOCKED -e DENIED -e FORBIDDEN "$TMP/all.log" \
+    && ok "never the real /sys/kernel/ryzen_smu_drv or /run/srs-smn.lock, no other file written, no SMN write (only 4-byte selects)" \
+    || { bad "a BLOCKED / DENIED / FORBIDDEN line"; grep -h -e BLOCKED -e DENIED -e FORBIDDEN "$TMP/all.log"; }
+srs_rt_check || fail=1
+[ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
+exit $fail

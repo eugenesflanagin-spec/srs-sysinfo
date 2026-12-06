@@ -34,6 +34,11 @@
 #include <time.h>
 #include <unistd.h>
 
+/* task 9: cpu_mon.c's PM-table fallback asks SRS's GPU service through gpu_tune.c's gtune_bd_send, which this unit does not
+   link; in its test mode (SRS_TESTING=1, no test socket) the client refuses before it would send anything. A stand-in: no socket */
+int gtune_bd_send(const char *sock, const char *req, int wait_ms, char **reply);
+int gtune_bd_send(const char *sock, const char *req, int wait_ms, char **reply) { (void)sock; (void)req; (void)wait_ms; *reply = NULL; return -1; }
+
 static int fails, checks;
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; printf("  FAIL  %s  (%s:%d)\n", msg, __FILE__, __LINE__); } else printf("  ok    %s\n", msg); } while (0)
 #define NEAR(a, b) (fabs((a) - (b)) < 1e-6)

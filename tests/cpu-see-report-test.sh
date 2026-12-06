@@ -40,6 +40,8 @@ open(sys.argv[1]+'/pm_table_version','wb').write(struct.pack('<I',$2))" "$1"
     return 0
 }
 run() { timeout 60 "$BIN" "-save=$1=STDOUT" --no-redact 2>&1; }
+# 4.0 task 9: an unreadable pm_table (and [umc-regs]) ask SRS's GPU service; also when run by hand, never the real one
+export SRS_BURNERD_SOCKET=${SRS_BURNERD_SOCKET:-/nonexistent/srs-test-no-srs-burnerd.sock}
 NC=$(lscpu -p=CORE,SOCKET 2>/dev/null | grep -v '^#' | awk -F, '$2==0' | sort -u | wc -l)
 
 echo "== t_cpm_provisional_hidden (report): the 3.2 report is unchanged ($NC cores here)"

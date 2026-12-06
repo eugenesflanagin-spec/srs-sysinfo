@@ -29,10 +29,10 @@ SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.
              sec_os.c sec_gpu.c sec_bus.c sec_tools.c sec_siv.c burner.c bench.c bench_pi.c bench_crypto.c \
              bench_prime.c bench_cachemem.c bench_storage.c bench_os.c bench_compute.c bench_work.c bench_net.c \
              bench_gpu.c bench_gpuburn.c bench_gpucompare.c gpu_vk.c gpu_backend.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c cuda_toolkit.c guide.c cpu_clock.c \
-             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_nvplan.c burner_fan.c burner_live.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c burner_expert.c burner_expert_out.c explain.c cpu_topo.c mce_watch.c cpu_loads.c cycler.c cpu_smu.c core_test.c run_record.c load_gate.c cpu_pm.c cpu_mon.c mce_monitor.c
+             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_nvplan.c burner_fan.c burner_live.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c burner_expert.c burner_expert_out.c explain.c cpu_topo.c mce_watch.c cpu_loads.c cycler.c cpu_smu.c core_test.c run_record.c load_gate.c cpu_pm.c cpu_mon.c mce_monitor.c cpu_hwread.c cpu_hwread_client.c
 SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h bench_compute.h bench_work.h bench_net.h \
              bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpuburn_vram.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
-             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_nvplan.h burner_fan.h burner_live.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h burner_expert.h explain.h explain_data.inc cpu_topo.h mce_watch.h cpu_loads.h cycler.h cpu_smu.h core_test.h run_record.h load_gate.h cpu_pm.h cpu_mon.h mce_monitor.h
+             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_nvplan.h burner_fan.h burner_live.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h burner_expert.h explain.h explain_data.inc cpu_topo.h mce_watch.h cpu_loads.h cycler.h cpu_smu.h core_test.h run_record.h load_gate.h cpu_pm.h cpu_mon.h mce_monitor.h cpu_hwread.h
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -160,10 +160,10 @@ $(NATIVE)/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDR
 # home folder), with srs-burnerd.socket and srs-burnerd.service; nothing switches them on but "srs-burnerd --setup".
 # (3.0: NVIDIA - burnerd_nvidia.c, burner_nvml.c, burner_nvplan.c; NVML and NVAPI are loaded at run time with dlopen, never
 # linked: -ldl for glibc older than 2.34. Untested on real NVIDIA cards)
-BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c tjson.c
+BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c tjson.c cpu_pm.c cpu_hwread.c burnerd_hwread.c
 # (3.2: cpu_smu.c, the CPU's SMU read only - cpu_co_read - over cpu_topo.c; tjson.c is in BURNERD and in each test's own list)
-BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c cpu_pm.c
-BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burnerd_session.h burnerd_boot.h burnerd_watch.h burnerd_nvidia.h burner_card.h burner_plan.h burner_nvplan.h burner_nvml.h burner_fan.h srs.h cpu_smu.h cpu_topo.h cpu_pm.h tjson.h
+BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c cpu_pm.c cpu_hwread.c burnerd_hwread.c
+BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burnerd_session.h burnerd_boot.h burnerd_watch.h burnerd_nvidia.h burner_card.h burner_plan.h burner_nvplan.h burner_nvml.h burner_fan.h srs.h cpu_smu.h cpu_topo.h cpu_pm.h tjson.h cpu_hwread.h burnerd_hwread.h
 BD_HARDEN  := -fstack-protector-strong -fstack-clash-protection -fPIE
 BD_LDHARD  := -pie -Wl,-z,relro,-z,now
 burnerd: $(NATIVE)/srs-burnerd
@@ -199,9 +199,9 @@ $(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHD
 # tests/burnerd-nvidia-scenarios-test.sh: what happens between two NVML calls of one change (3.0 phase 11 triple check);
 # part of it with the real 20 s / 15 s waits. The conformance run compares srs-burnerd with Tux Burner's service on the same requests: against the
 # recorded answers of tux-burnerd (tests/burnerd_conformance/tux-burnerd.json) here, live with make test-conformance.
-$(DIST)/test/fake-sysfs.so: tests/fake_sysfs.c
+$(DIST)/test/fake-sysfs.so: tests/fake_sysfs.c tests/fake_hw_c.c
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) -O1 -g -shared -fPIC -o $@ tests/fake_sysfs.c -ldl -pthread
+	$(CC) $(WFLAGS) -O1 -g -shared -fPIC -o $@ tests/fake_sysfs.c tests/fake_hw_c.c -ldl -pthread
 test-burnerd: $(DIST)/test/srs-burnerd-test $(DIST)/test/burnerd-unit $(DIST)/test/burnerd-fuzz-replay $(DIST)/test/fake-sysfs.so $(NATIVE)/srs-burnerd $(NATIVE)/sysreport-search
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-fuzz-replay --mutate 20000 tests/burnerd_corpus/*
@@ -454,6 +454,7 @@ install-system: native
 	install -Dm644 srs-root@.service $(DESTDIR)$(SYSPREFIX)/lib/systemd/system/srs-root@.service
 	install -Dm755 $(NATIVE)/srs-burnerd $(DESTDIR)$(SYSPREFIX)/lib/srs/srs-burnerd
 	install -Dm644 srs-burnerd.socket $(DESTDIR)$(SYSPREFIX)/lib/systemd/system/srs-burnerd.socket
+	install -Dm644 packaging/tmpfiles/srs-smn.conf $(DESTDIR)$(SYSPREFIX)/lib/tmpfiles.d/srs-smn.conf
 	@mkdir -p $(DESTDIR)$(SYSPREFIX)/lib/systemd/system
 	sed 's|@LIBDIR@|$(SYSPREFIX)/lib|g' srs-burnerd.service.in > $(DESTDIR)$(SYSPREFIX)/lib/systemd/system/srs-burnerd.service
 	chmod 644 $(DESTDIR)$(SYSPREFIX)/lib/systemd/system/srs-burnerd.service
@@ -558,9 +559,9 @@ $(DIST)/test/cpu-pm-unit: tests/cpu_pm_unit.c cpu_pm.c cpu_pm.h
 # task 4: cpu_mon.c, one CPU monitor sample and the [cpu-monitor] item (tests/cpu_mon_unit.c: made-up /sys and ryzen_smu folders;
 # tests/cpu-items-test.sh: the item through sysreport-search -save; tests/cpu-see-report-test.sh also runs the three readers
 # that used to open the real driver directly)
-$(DIST)/test/cpu-mon-unit: tests/cpu_mon_unit.c cpu_mon.c cpu_mon.h cpu_pm.c cpu_pm.h cpu_topo.c cpu_topo.h cpu_clock.c cpu_clock.h cpu_smu.c cpu_smu.h tjson.c tjson.h sec_core.c runenv.c sec.h plat_posix.c
+$(DIST)/test/cpu-mon-unit: tests/cpu_mon_unit.c cpu_mon.c cpu_mon.h cpu_hwread.c cpu_hwread_client.c cpu_hwread.h cpu_pm.c cpu_pm.h cpu_topo.c cpu_topo.h cpu_clock.c cpu_clock.h cpu_smu.c cpu_smu.h tjson.c tjson.h sec_core.c runenv.c sec.h plat_posix.c
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_mon_unit.c cpu_mon.c cpu_pm.c cpu_topo.c cpu_clock.c cpu_smu.c tjson.c sec_core.c runenv.c plat_posix.c -lm -ldl -pthread
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_mon_unit.c cpu_mon.c cpu_hwread.c cpu_hwread_client.c cpu_pm.c cpu_topo.c cpu_clock.c cpu_smu.c tjson.c sec_core.c runenv.c plat_posix.c -lm -ldl -pthread
 # task 5: mce_monitor.c, the machine-check monitor and the [machine-checks] item (tests/mce_monitor_unit.c: made-up kernel logs through
 # the SRS_TEST_CPUSEE_KMSG hook, never the real /dev/kmsg; tests/cpu-items-test.sh: the item and `cpu mce --follow`)
 $(DIST)/test/mce-monitor-unit: tests/mce_monitor_unit.c mce_monitor.c mce_monitor.h mce_watch.c mce_watch.h explain.c explain.h explain_data.inc cpu_topo.c cpu_topo.h tjson.c tjson.h sec_core.c sec.h runenv.c plat_posix.c tests/fixtures/mce-zen4-mixed.txt tests/fixtures/mce-zen4-burst.txt tests/fixtures/mce-zen4-odd.txt
@@ -569,13 +570,21 @@ $(DIST)/test/mce-monitor-unit: tests/mce_monitor_unit.c mce_monitor.c mce_monito
 # task 6: cpu_checks.c, the checks runner and Boost by core count (tests/cpu_checks_unit.c: a made-up 2 x 2 topology, PM table and
 # kernel log, loads under 1 s per step through SRS_TEST_CPUSEE_SECS; the real load_gate.c / run_record.c / core_test.c with
 # stand-ins for burn_active, gpu_busy, gtr_running and bench_lock_other; run under fake-sysfs.so, whose log must hold no BLOCKED)
-$(DIST)/test/cpu-checks-unit: tests/cpu_checks_unit.c cpu_checks.c cpu_checks.h core_test.c core_test.h run_record.c run_record.h load_gate.c load_gate.h cpu_mon.c cpu_mon.h cpu_pm.c cpu_pm.h cpu_topo.c cpu_topo.h cpu_clock.c cpu_clock.h cpu_smu.c cpu_smu.h mce_monitor.c mce_monitor.h mce_watch.c mce_watch.h explain.c explain.h explain_data.inc tjson.c tjson.h cpu_loads.c cpu_loads.h bench_compute.c bench_compute.h bench_crypto.c bench.h sec_core.c sec.h runenv.c plat_posix.c
+$(DIST)/test/cpu-checks-unit: tests/cpu_checks_unit.c cpu_checks.c cpu_checks.h core_test.c core_test.h run_record.c run_record.h load_gate.c load_gate.h cpu_mon.c cpu_mon.h cpu_hwread.c cpu_hwread_client.c cpu_hwread.h cpu_pm.c cpu_pm.h cpu_topo.c cpu_topo.h cpu_clock.c cpu_clock.h cpu_smu.c cpu_smu.h mce_monitor.c mce_monitor.h mce_watch.c mce_watch.h explain.c explain.h explain_data.inc tjson.c tjson.h cpu_loads.c cpu_loads.h bench_compute.c bench_compute.h bench_crypto.c bench.h sec_core.c sec.h runenv.c plat_posix.c
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_checks_unit.c cpu_checks.c core_test.c run_record.c load_gate.c cpu_mon.c cpu_pm.c cpu_topo.c cpu_clock.c cpu_smu.c mce_monitor.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c sec_core.c runenv.c plat_posix.c -lm -ldl -pthread
-test-cpu-see: $(DIST)/test/cpu-checks-unit $(DIST)/test/mce-monitor-unit $(DIST)/test/cpu-mon-unit $(DIST)/test/cpu-pm-unit $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_checks_unit.c cpu_checks.c core_test.c run_record.c load_gate.c cpu_mon.c cpu_hwread.c cpu_hwread_client.c cpu_pm.c cpu_topo.c cpu_clock.c cpu_smu.c mce_monitor.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c sec_core.c runenv.c plat_posix.c -lm -ldl -pthread
+# task 9: the CPU hardware reads - cpu_hwread.c (the allow-lists, in the service and in SRS), cpu_hwread_client.c (SRS's client),
+# burnerd_hwread.c (srs-burnerd's cpu_pm_read / umc_read; msr_read / ec_read "not built yet"). tests/cpu_hwread_unit.c: the lists,
+# the request reader's new fields, the per-user PM cache through bd_answer on a made-up root (SRS_TESTING=1, no real /sys);
+# tests/burnerd-hwread-test.sh (run by tests/burnerd-write-test.sh): the test service on made-up SMN (tests/fake_hw_c.c)
+$(DIST)/test/cpu-hwread-unit: tests/cpu_hwread_unit.c $(BURNERDLIB) $(BURNERDHDR) tjson.c
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/cpu_hwread_unit.c $(BURNERDLIB) tjson.c -ldl
+test-cpu-see: $(DIST)/test/cpu-checks-unit $(DIST)/test/mce-monitor-unit $(DIST)/test/cpu-mon-unit $(DIST)/test/cpu-pm-unit $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search $(DIST)/test/cpu-hwread-unit $(DIST)/test/srs-burnerd-test
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/mce-monitor-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-mon-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-pm-unit $(abspath $(DIST)/test/fake-sysfs.so) tests/fixtures/pm-540104-sentinel.py
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/cpu-see-report-test.sh $(NATIVE)/sysreport-search $(DIST)/test/fake-sysfs.so
-	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/cpu-items-test.sh $(NATIVE)/sysreport-search
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/cpu-items-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-hwread-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-checks-unit
