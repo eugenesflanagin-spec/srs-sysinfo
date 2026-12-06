@@ -638,6 +638,7 @@ static void rec_all(void *u, const mtest_err *e) { (void)u; if (nrecs < NREC) re
 
 /* a matrix row's exact-count assertion: the negative control (MTEST_VERIFY_OFF) requires it to fail in every row */
 static int row_count_failed;
+static int row_setup_failed;      /* a row's own setup broke (mf_parse / area alloc): never counted as "failed as required" */
 #define CHECK_COUNT(a, b) do { unsigned long long ca_ = (unsigned long long)(a), cb_ = (unsigned long long)(b); \
     if (ca_ != cb_) { row_count_failed = 1; } \
     CHECK_EQ(ca_, cb_); } while (0)
@@ -728,7 +729,9 @@ static void mx_coupling(int t, unsigned long long want)
     CHECK_COUNT(nrecs, want); CHECK_EQ(r.errors, want); CHECK_EQ(r.bit[MXB], want);
     for (unsigned long long i = 0; i < nrecs && i < NREC; i++) {
         CHECK_EQ(recs[i].offset, 8008); CHECK_EQ(recs[i].read ^ recs[i].expect, 1ULL << MXB);
+        CHECK(recs[i].kind == MTE_STORED);
     }
+    CHECK_EQ(r.stored_errs, want);
     free(a);
 }
 
@@ -745,7 +748,10 @@ static void mx_alias(int t, unsigned long long want)
     mf_faults *f = mf_parse("alias:4:9", why, sizeof why);
     CHECK(f != NULL); CHECK(mf_has(f, "alias")); CHECK(mf_param(f, "alias", 0) == 4); CHECK(mf_param(f, "alias", 1) == 9);
     size_t words = MIB / 8;
+    setenv("SRS_TESTING", "1", 1);
     uint64_t *a = f ? mtest_area_alloc(MIB, 0, mf_has(f, "alias"), mf_param(f, "alias", 0), mf_param(f, "alias", 1), why, sizeof why) : NULL;
+    unsetenv("SRS_TESTING");
+    if (!f || !a) row_setup_failed = 1;
     if (!a) printf("  %s: no aliased area: %s\n", tname(t), why);
     CHECK(a != NULL);
     if (t == MT_SCATTER) {
@@ -976,7 +982,11 @@ static void t_area_alloc(void)
         a[0] = 1; a[3 * MIB / 8 - 1] = 2; a[9 * 512] = 3; CHECK(a[4 * 512] == 0);
         mtest_area_free(a, 3 * MIB);
     }
+    unsetenv("SRS_TESTING");                       /* the alias path refuses outside test mode (M6) */
+    CHECK(mtest_area_alloc(MIB, 0, 1, 4, 9, why, sizeof why) == NULL); CHECK(strstr(why, "test mode") != NULL);
+    setenv("SRS_TESTING", "1", 1);
     uint64_t *m = mtest_area_alloc(MIB, 0, 1, 4, 9, why, sizeof why);
+    unsetenv("SRS_TESTING");
     CHECK(m != NULL);
     if (m) {
         CHECK(((uintptr_t)m & (2 * MIB - 1)) == 0);
@@ -1036,14 +1046,16 @@ int main(int argc, char **argv)
      * count. Any row that passes (or a missing row, or a crash) fails the build's test target. */
     (void)argc; (void)argv; (void)t; (void)nm; (void)print_kat;
     quiet = 1;
-    int nfail = 0;
+    int nfail = 0, nsetup = 0;
     for (int i = 0; i < MX_NROWS; i++) {
-        row_count_failed = 0; mx_rows[i].fn();
+        row_count_failed = 0; row_setup_failed = 0; mx_rows[i].fn();
+        if (row_setup_failed) { printf("SETUP FAILED (not a result) %s\n", mx_rows[i].name); nsetup++; continue; }
         printf("%s %s\n", row_count_failed ? "failed as required" : "PASSED (must fail)", mx_rows[i].name);
         nfail += row_count_failed;
     }
+    if (nsetup) printf("negative control: %d rows could not be set up\n", nsetup);
     printf("negative control: %d/%d rows failed as required\n", nfail, MX_NROWS);
-    return nfail == MX_NROWS && MX_NROWS == MX_WANT_ROWS ? 0 : 1;
+    return !nsetup && nfail == MX_NROWS && MX_NROWS == MX_WANT_ROWS ? 0 : 1;
 #else
     if (argc > 1 && !strcmp(argv[1], "--print-kat")) print_kat = 1;
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) { int f0 = fails; t[i](); printf("%s %s\n", fails == f0 ? "ok  " : "FAIL", nm[i]); fflush(stdout); }

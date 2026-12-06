@@ -16,6 +16,9 @@
 #include <strings.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#if defined(MTEST_VERIFY_OFF) && !defined(MTEST_COUNTERS)
+#error "MTEST_VERIFY_OFF (the negative-control build) needs MTEST_COUNTERS: it is a test build only"
+#endif
 #include "memtest_algo.h"
 #include "memtest_fault.h"
 #include "bench_cachemem.h"      /* cm_isa_best, CM_ISA_* */
@@ -792,6 +795,8 @@ uint64_t *mtest_area_alloc(size_t bytes, int huge, int memfd_alias, long pa, lon
     size_t len = (bytes + AREA_PAGE - 1) / AREA_PAGE * AREA_PAGE;
     if (len < bytes || len > (size_t)-1 - AREA_ALIGN) return area_fail(why, n, "area too large", 0);
     if (memfd_alias) {
+        const char *tst = getenv("SRS_TESTING");
+        if (!tst || strcmp(tst, "1")) return area_fail(why, n, "the alias fault runs only in test mode", 0);
         size_t pages = len / AREA_PAGE;
         if (sysconf(_SC_PAGESIZE) != (long)AREA_PAGE) return area_fail(why, n, "the alias fault needs 4 KiB pages", 0);
         if (pa < 0 || pb < 0 || pa == pb || (unsigned long)pa >= pages || (unsigned long)pb >= pages)
