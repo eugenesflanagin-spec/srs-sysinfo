@@ -1008,13 +1008,27 @@ void memtest_tab_copy(void)
     G.copied = t;
 }
 static void on_copy(GtkWidget *b, gpointer d) { (void)b; (void)d; memtest_tab_copy(); }
+/* the text for the saved file: the window's own masking (Options > Redact). With no hook the text is masked anyway with SRS's own
+   redaction - never saved unmasked - and the global srs_redact is put back as it was */
+static char *save_masked(const char *t)
+{
+    int hook = H.redacted && !(testing() && getenv("SRS_TEST_MEMTEST_NOREDACTHOOK"));
+    char *r;
+    int prev;
+    if (hook) return H.redacted(t);
+    prev = srs_redact;
+    srs_redact = 1;
+    r = srs_redact_text(t);
+    srs_redact = prev;
+    return r ? r : g_strdup(t);
+}
 static void on_save(GtkWidget *b, gpointer d)
 {
     char path[1100];
     (void)b; (void)d;
     char *t, *r;
     if (!G.have || !(t = report_text())) return;
-    r = H.redacted ? H.redacted(t) : g_strdup(t);   /* the saved file follows Options > Redact, as Copy does */
+    r = save_masked(t);   /* the saved file follows Options > Redact, as Copy does (fails closed: see save_masked) */
     g_free(t);
     if (r && mtest_save_text(r, path, sizeof path) == 0) snprintf(G.saved, sizeof G.saved, "%s", path);
     else snprintf(G.note, sizeof G.note, "The report could not be saved (no ~/.cache/srs folder to write in).");
@@ -1451,6 +1465,7 @@ static void tdump(void)
     tx = g_strdelimit(g_strdup(gtk_label_get_text(GTK_LABEL(G.map))), "\n", '|');
     fprintf(g_tlog, "mapping: %s\n", tx);
     g_free(tx);
+    fprintf(g_tlog, "srs-redact: %d\n", srs_redact);
     fprintf(g_tlog, "import-sheet: %s\n", G.imp ? "open" : "none");
     for (i = 0; nb && i < gtk_notebook_get_n_pages(nb); i++)
         if (gtk_notebook_get_nth_page(nb, i) != pg) { g_cs_page = tab_name(nb, gtk_notebook_get_nth_page(nb, i)); count_starts(gtk_notebook_get_nth_page(nb, i), cnt); }
@@ -1523,6 +1538,7 @@ static gboolean script_tick(gpointer d)
             if (!strcmp(a1, "stop")) fprintf(g_tlog, "after stop: %s\n", gtk_label_get_text(GTK_LABEL(G.status)));
         }
     } else if (!strcmp(cmd, "force-start")) { do_start(0, 1); fprintf(g_tlog, "force-start: done\n"); }
+    else if (!strcmp(cmd, "set-redact")) { srs_redact = atoi(a1); fprintf(g_tlog, "set-redact: %d\n", srs_redact); }
     else if (!strcmp(cmd, "force-over")) { do_start(2, 1); fprintf(g_tlog, "force-over: done\n"); }
     else if (!strcmp(cmd, "select")) {
         int i, hit = -1;

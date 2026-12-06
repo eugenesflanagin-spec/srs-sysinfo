@@ -7342,9 +7342,10 @@ static void memtest_save_settings(void) { settings_save(); }
 static char *memtest_redacted(const char *txt)
 {
     char *r;
+    int prev = srs_redact;   /* put back as it was, never a hard 0 */
     srs_redact = g_opt_redact;
     r = srs_redact_text(txt);
-    srs_redact = 0;
+    srs_redact = prev;
     return r ? r : g_strdup(txt);
 }
 static void cycler_changed(int running)

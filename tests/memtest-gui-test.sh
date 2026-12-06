@@ -295,6 +295,17 @@ f=$(ls "$XDG_CACHE_HOME"/srs/memtest-*.txt 2>/dev/null | head -1)
 [ -n "$f" ] && ! grep -qF "$HN" "$f" && ok "  ... the hostname-like string is not in it (masked)" || bad "  ... the saved report carries the unmasked string"
 clear_rec
 rm -f "$XDG_CACHE_HOME"/srs/memtest-*.txt
+echo "== fix round 2: Save report fails closed without the window's hook, and never changes the Redact global"
+for mode in hook nohook; do
+    clear_rec; rm -f "$XDG_CACHE_HOME"/srs/memtest-*.txt
+    printf '%s\n' "wait-running 15" "wait-idle 40" "set-redact 1" "press save" dump quit >|"$TMP/script-r2$mode"
+    if [ $mode = nohook ]; then gui r2$mode SRS_TEST_MEMTEST_AUTOSTART=1 SRS_TEST_MEMTEST_PROFILE="$TMP/hostmini.srsmt" SRS_TEST_MEMTEST_NOREDACTHOOK=1
+    else gui r2$mode SRS_TEST_MEMTEST_AUTOSTART=1 SRS_TEST_MEMTEST_PROFILE="$TMP/hostmini.srsmt"; fi
+    f=$(ls "$XDG_CACHE_HOME"/srs/memtest-*.txt 2>/dev/null | head -1)
+    [ -n "$f" ] && grep -q "^Profile" "$f" && ! grep -qF "$HN" "$f" && ok "$mode: the saved report is masked" || bad "$mode: saved report '$f' carries the string"
+    has "$TMP/gui-r2$mode.log" "srs-redact: 1" "$mode: the Redact global is as it was after Save report (1, not reset to 0)"
+done
+clear_rec; rm -f "$XDG_CACHE_HOME"/srs/memtest-*.txt
 [ "${MTG_ONLY:-}" = fix1 ] && { [ $fail = 0 ] && echo "memtest-gui-test (fix1): ALL OK" || echo "memtest-gui-test (fix1): SOME FAILED"; exit $fail; }
 
 echo "== tab-opens: the tab, the four boxes, the made-up cores"
