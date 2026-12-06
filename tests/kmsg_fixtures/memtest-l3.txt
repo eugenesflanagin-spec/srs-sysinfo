@@ -1,0 +1,7 @@
+# SYNTHETIC: one L3 cache block (shared by the cores of a CCD), /dev/kmsg records; numbers invented.
+4,3201,7100100000,-;mce: [Hardware Error]: Machine check events logged
+3,3202,7100200000,-;[Hardware Error]: Corrected error, no action required.
+3,3203,7100200100,-;[Hardware Error]: CPU:6 (19:61:2) MC4_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9820000000000005
+3,3204,7100200200,-;[Hardware Error]: IPID: 0x000400b020010000
+3,3205,7100200300,-;[Hardware Error]: L3 Cache Ext. Error Code: 5
+3,3206,7100200400,-;[Hardware Error]: cache level: L3, tx: GEN, mem-tx: RESV

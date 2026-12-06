@@ -542,8 +542,8 @@ clean:
 # (SRS 4.0 chain B. Every chain-B target lives in this block; the shared lists above are only appended to, by later tasks.)
 # Each memtest .c compiles alone with -Werror on x86-64 and, where the toolchain can build it, -m32 and aarch64: the
 # non-x86 stub paths are checked long before the files join SECS. Each later task appends its files to MEMTEST_SRCS.
-MEMTEST_SRCS := memtest_profile.c memtest_algo.c memtest_fault.c
-MEMTEST_HDRS := memtest_profile.h memtest_algo.h memtest_fault.h memtest_builtin.inc bench_cachemem.h cpu_topo.h
+MEMTEST_SRCS := memtest_profile.c memtest_algo.c memtest_fault.c memtest_sys.c
+MEMTEST_HDRS := memtest_profile.h memtest_algo.h memtest_fault.h memtest_sys.h memtest_builtin.inc bench_cachemem.h cpu_topo.h mce_watch.h mem_timings.h
 # memtest_profile.c uses memtest_algo.c (mtest_mix64, mtest_fade_wait_s, mtest_resolve_isa), which takes cm_isa_best from
 # bench_cachemem.c: the rest of that file is dropped by --gc-sections, as cycler-unit links bench_compute.c. The kernels
 # call the fault hooks (behind `if (faults)`), so memtest_fault.c goes wherever memtest_algo.c does.
@@ -574,10 +574,17 @@ $(DIST)/test/memtest-algo-unit: tests/memtest_algo_unit.c tests/memtest_oracle.h
 $(DIST)/test/memtest-algo-unit-noverify: tests/memtest_algo_unit.c tests/memtest_oracle.h memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS)
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) -DMTEST_COUNTERS -DMTEST_VERIFY_OFF $(LINUX) -I. $(MEMTEST_GC) -o $@ tests/memtest_algo_unit.c memtest_profile.c $(MEMTEST_LINK) -lm
+# Task 5: sizing, the safety-net decision, mce_class / mce_memfail in mce_watch.c, EDAC and the system readers
+# (tests/memtest_unit.c; fixtures in tests/kmsg_fixtures/memtest-*.txt). Reads only a made-up root.
+MEMTEST_SYS_LINK := memtest_sys.c mce_watch.c explain.c tjson.c cpu_topo.c mem_timings.c sec_core.c plat_posix.c
+$(DIST)/test/memtest-unit: tests/memtest_unit.c $(MEMTEST_SYS_LINK) memtest_sys.h mce_watch.h cpu_topo.h mem_timings.h sec.h explain.h tjson.h $(wildcard tests/kmsg_fixtures/memtest-*.txt)
+	@mkdir -p $(DIST)/test
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/memtest_unit.c $(MEMTEST_SYS_LINK) -lm -ldl
 # profiles: the INI reader, the .srsmt format, TM5 import, the five built-ins (tests/memtest_profile_unit.c, fixtures in
 # tests/memtest_fixtures), then the fuzz replay of tests/memtest_corpus (20000 fixed-seed mutations); then the tests
 # themselves and the fault matrix (tests/memtest_algo_unit.c), then the verify-off negative control
-test-memtest: memtest-compile-check $(DIST)/test/memtest-profile-unit $(DIST)/test/memtest-fuzz-replay $(DIST)/test/memtest-algo-unit $(DIST)/test/memtest-algo-unit-noverify $(wildcard tests/memtest_fixtures/*) $(wildcard tests/memtest_corpus/*)
+test-memtest: memtest-compile-check $(DIST)/test/memtest-unit $(DIST)/test/memtest-profile-unit $(DIST)/test/memtest-fuzz-replay $(DIST)/test/memtest-algo-unit $(DIST)/test/memtest-algo-unit-noverify $(wildcard tests/memtest_fixtures/*) $(wildcard tests/memtest_corpus/*)
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/memtest-unit tests/kmsg_fixtures
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/memtest-profile-unit tests/memtest_fixtures
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/memtest-fuzz-replay --mutate 20000 tests/memtest_corpus/*
 	tests/memtest-owner-files-check.sh $(DIST)/test/memtest-profile-unit
