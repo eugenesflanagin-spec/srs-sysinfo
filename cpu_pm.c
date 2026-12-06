@@ -105,6 +105,14 @@ const cpm_field *cpm_field_by_key(unsigned version, const char *key)
     return NULL;
 }
 
+const cpm_cfield *cpm_cfield_by_key(unsigned version, const char *key)
+{
+    int i, n;
+    const cpm_cfield *f = cpm_cfields(version, &n);
+    for (i = 0; f && key && i < n; i++) if (!strcmp(f[i].key, key)) return &f[i];
+    return NULL;
+}
+
 static int in_range(double x, double lo, double hi) { return x >= lo && x <= hi; }
 
 /* IR-17: the four limit rows are valid above lo (0 W / A / C is no limit), hi inclusive; every other row is lo..hi inclusive

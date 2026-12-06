@@ -1,5 +1,5 @@
 /* cpu_checks.h - the CPU checks runner (SRS 4.0 "see everything", chain C, task 6): user-started CPU loads that watch what
- * the CPU does under them. Task 6 builds the runner, its gate and "Boost by core count"; tasks 7 and 8 add the other three.
+ * the CPU does under them. Task 6 builds the runner, its gate and "Boost by core count"; task 7 adds "Clock stretch & frequency"; task 8 the other two.
  *
  * The gate (contract 7, A's load_gate.h, F5), all in cpk_start on the caller's thread, in this order:
  *   1. cpu-check.lock is taken FIRST with rr_lock_take: a second CPU check (this or another SRS window) fails there;
@@ -43,6 +43,10 @@
 enum { CPK_BOOST, CPK_STRETCH, CPK_VF, CPK_EFF };
 #define CPK_SAMPLE_MS 1000          /* PLATYPUS: the PM table is read at most once a second (cpu_pm.h, CPM_READ_MIN_S) */
 #define CPK_BOOST_SECS 15           /* owner Q4 */
+#define CPK_STRETCH_SECS 10         /* owner Q4: seconds per core in Clock stretch & frequency */
+#define CPK_LOAD_SPIN 99            /* cpk_point.load of a Clock stretch step (the timed chain; not a CL_* load) */
+#define CPK_TH_MAYBE 1.5            /* owner Q4: a gap below this (%) is "no stretching seen" */
+#define CPK_TH_SEEN  3.0            /* below this "possible stretching", else "stretching" */
 #define CPK_WATCHDOG_S 10.0         /* no finished pass for this long: the load stopped responding (as the Core Cycler) */
 #define CPK_OTHER_WARN_PCT 10.0     /* another program's CPU use at or above this is a warning */
 #define CPK_MCE_EDGE_S 1.0          /* machine checks that reach the log this soon after a step starts are "around the step
@@ -59,7 +63,11 @@ typedef struct {
     int step; double t_s; int nbusy;          /* t_s: seconds from the check's start */
     unsigned char busy[CT_MAX_CORES];         /* index-aligned with cpm_sample.core[] */
     cpm_sample s;
-    double work_mhz[CT_MAX_CORES];            /* Task 7's timed chain, -1 = not measured */
+    double work_mhz[CT_MAX_CORES];            /* Task 7's timed chain (real MHz), -1 = not measured; set on a stretch step's end marker */
+    double req_mhz[CT_MAX_CORES];             /* the PM table's requested clock of core index k, in real MHz on the basis cpm_core_mhz
+                                                 uses; -1 = no confirmed requested clock (the 4.0 default: cpm_cfield_by_key has no
+                                                 "clk_req" row). Never taken from anywhere else (not 317, 325 or scaling_cur_freq) */
+    double target_mhz[CT_MAX_CORES];          /* the core's boost target (cpk_target_mhz), real MHz; -1 = not known */
     int load;                                 /* CL_* running, -1 = idle step (a step's end marker) */
     int mce;                                  /* machine-check errors logged during this sample; -1 = not watched */
     int wrong;                                /* 1 = this step's load computed a wrong result or stopped responding */
@@ -100,6 +108,30 @@ typedef struct { int nbusy; double avg_mhz, min_mhz, vcore, ppt, thm; int limite
 int  cpk_boost_rows(const cpk_point *p, int n, cpk_boost_row *rows, int max);   /* pure */
 int  cpk_cppc_order(const cpm_sample *s, int *order);                           /* pure; ties by core number */
 
+/* ---- Clock stretch & frequency (design rows 13 and 14, task 7) ----
+   One core at a time (the CPPC order), one thread on its first thread, its sibling idle, secs per core (CPK_STRETCH_SECS).
+   The thread runs the timed dependency chain (cpk_spin_mhz); the sampler reads the PM table meanwhile (once a second at most:
+   the same sampler and limiter as Boost, no read at a step's end).
+   (a) gap_a = 1 - eff / req: the PM table's requested vs effective clock. (b) gap_b = 1 - work / rep: the chain's real clock vs
+   rep_mhz, the core's requested / target clock (req_mhz, F21). Both need req_mhz, which 4.0 does not have (C1-2): until the
+   owner's C-1 check maps "clk_req" both stay missing (-1) and the verdict is CPK_NOT_MEASURED, never "no stretching seen".
+   Gaps are in %, never below 0 (a clock above its request is no stretching); -1 = that measure missing.
+   The frequency pass runs either way: best_mhz (the core's best effective clock in its step) against target_mhz.
+   Effective clock: the PM table's when read (eff_src CPK_SRC_PM, as cpm_core_mhz scales it), else cpufreq's (CPK_SRC_CPUFREQ);
+   gap_a uses the PM table's only. */
+enum { CPK_NO_STRETCH, CPK_MAYBE_STRETCH, CPK_STRETCH_SEEN, CPK_NOT_MEASURED };
+enum { CPK_SRC_NONE, CPK_SRC_PM, CPK_SRC_CPUFREQ };
+typedef struct { int core; double req_mhz, eff_mhz, work_mhz, rep_mhz, gap_a, gap_b, target_mhz, best_mhz; int verdict, mce;
+                 int wrong, did_not_run, stopped_early, mce_missed, mce_boundary, eff_src; } cpk_stretch_row;
+int    cpk_stretch_verdict(double gap_a_pct, double gap_b_pct);     /* -1 = that measure missing; the larger known gap decides */
+int    cpk_stretch_rows(const cpk_point *p, int n, cpk_stretch_row *rows, int max);   /* pure; one row per step, in step order */
+/* highest_perf -> real MHz on one basis: nominal_mhz (CPPC nominal_freq, a 100 MHz-basis figure) * highest / nominal_perf *
+   ratio (cpu_clock_ratio(): eCLK / 100). -1 when an input is missing */
+double cpk_target_mhz(int highest_perf, int nominal_perf, double nominal_mhz, double ratio);
+/* one core's result in words (the 4.0 "not available" sentence, which measure was used, the frequency line, the Curve Optimizer
+   hint for a stretching core); did_not_run rows say so */
+void   cpk_stretch_words(const cpk_stretch_row *r, char *out, size_t n);
+
 /* the result as text (malloc'd; NULL = out of memory) and Save: ~/.cache/srs/cpu-check-YYYYMMDD-HHMMSS.txt (path in
    path). 0 = saved, -1 = not (errno) */
 char *cpk_report_text(const cpk_status *st);
@@ -114,7 +146,9 @@ typedef struct { double passes; long wrong; double spin_mhz[CT_MAX_CORES]; int c
                                                                  the load or a thread not started; why says which); the
                                                                  run then ends at once and its counts are not a result */
 void cpk_worker_run(const cpk_work_req *rq, cpk_work_out *out);
-/* Task 7's timed dependency chain; until then -1 (not measured) */
+/* the timed dependency chain: 64 dependent "add $1, reg" per block (1 cycle each on Zen 4), counted and timed with
+   CLOCK_MONOTONIC, until secs have passed or *run is not 1; adds / seconds in MHz. x86-64 only; -1 = not available here (or
+   under 10 ms of it ran). The asm is volatile with the register in / out, so it cannot be dropped or folded */
 double cpk_spin_mhz(volatile int *run, double secs);
 
 #endif

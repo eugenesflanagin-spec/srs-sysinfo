@@ -1,4 +1,4 @@
-/* tests/cpu_checks_unit.c - cpu_checks.c, the CPU checks runner and Boost by core count (SRS 4.0, chain C task 6), on
+/* tests/cpu_checks_unit.c - cpu_checks.c, the CPU checks runner, Boost by core count and Clock stretch & frequency (SRS 4.0, chain C tasks 6 and 7), on
  * made-up hardware only: a 2 core x 2 thread /sys under a scratch root (SRS_TEST_SYSFS_ROOT), a made-up ryzen_smu folder
  * (SRS_RSMU_DIR), a made-up kernel log (SRS_TEST_CPUSEE_KMSG) and scratch HOME / XDG_STATE_HOME / XDG_RUNTIME_DIR /
  * XDG_CACHE_HOME. Every load is short: under 1 s per step (SRS_TEST_CPUSEE_SECS=0.8), and C's own worker under 1 s.
@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <poll.h>
+#include <sched.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -106,6 +107,11 @@ static void mktree(void)
     }
     put("sys/devices/system/cpu/cpu0/cpufreq/amd_pstate_prefcore_ranking", "166");
     put("sys/devices/system/cpu/cpu1/cpufreq/amd_pstate_prefcore_ranking", "231");
+    /* the boost targets: nominal_freq 3600 MHz (a 100 MHz-basis figure) at nominal_perf 120; highest_perf 166 / 231 */
+    put("sys/devices/system/cpu/cpu0/acpi_cppc/nominal_freq", "3600");
+    put("sys/devices/system/cpu/cpu0/acpi_cppc/nominal_perf", "120");
+    put("sys/devices/system/cpu/cpu0/cpufreq/amd_pstate_highest_perf", "166");
+    put("sys/devices/system/cpu/cpu1/cpufreq/amd_pstate_highest_perf", "231");
     put("sys/class/hwmon/hwmon3/name", "k10temp");
     put("sys/class/hwmon/hwmon3/temp1_label", "Tctl");
     put("sys/class/hwmon/hwmon3/temp1_input", "63000");
@@ -581,7 +587,7 @@ static void t_cpk_not_built(void)
     cpk_cfg c;
     char why[200] = "";
     cfg_boost(&c);
-    c.kind = CPK_STRETCH;
+    c.kind = CPK_VF;
     CHECK(cpk_start(&c, why, sizeof why) == -1 && why[0], "t_cpk_not_built: a check that is not built yet is refused with words");
     c.kind = CPK_BOOST; c.ncores = 1; c.cores[0] = 9;
     CHECK(cpk_start(&c, why, sizeof why) == -1 && strstr(why, "no core to run"), "t_cpk_not_built: no such core: \"no core to run\"");
@@ -885,7 +891,11 @@ static void t_cpk_worker(void)
     rq.work = CPK_WORK_SPIN;
     rq.secs = 0.3;
     cpk_worker_run(&rq, &out);
-    CHECK(out.cpu_seen[0] == 0 && out.spin_mhz[0] == -1 && out.spin_mhz[1] == -1, "t_cpk_worker: CPK_WORK_SPIN before Task 7: -1 (not measured)");
+#if defined(__x86_64__)
+    CHECK(out.cpu_seen[0] == 0 && out.spin_mhz[0] > 500 && out.spin_mhz[1] > 500, "t_cpk_worker: CPK_WORK_SPIN: each CPU's timed chain gave a clock");
+#else
+    CHECK(out.cpu_seen[0] == 0 && out.spin_mhz[0] == -1 && out.spin_mhz[1] == -1, "t_cpk_worker: CPK_WORK_SPIN off x86-64: -1 (not measured)");
+#endif
     CHECK(out.failed == 0 && !out.why[0], "t_cpk_worker: failed 0 when every worker ran");
     {   /* M-3: a CPU that does not exist: failure said, never a quiet result */
         static const int bad[2] = { 0, NOCPU };
@@ -896,6 +906,335 @@ static void t_cpk_worker(void)
         CHECK(out.failed == 1 && strstr(out.why, "CPU 250") && out.cpu_seen[1] == -1, "t_cpk_worker: a CPU that is not there: failed 1, why names CPU 250");
         CHECK(mono() - t0 < 0.6, "t_cpk_worker: and the run ends at once");
     }
+}
+
+
+/* ---------------------------------------------------------------- Clock stretch & frequency (task 7) */
+
+/* a stretch point: step k, the core index b busy (core b), PM effective clock eff MHz of core b (0 = none), cpufreq cur, req */
+static void sp(cpk_point *p, int step, int b, double eff, int cur, double req, double ratio, int clk100)
+{
+    int i;
+    pt(p, step, CPK_LOAD_SPIN, 0, 0, b == 0, b == 1, 60, 0);
+    for (i = 0; i < 2; i++) { p->s.cur_mhz[i] = cur; p->req_mhz[i] = -1; p->target_mhz[i] = -1; }
+    p->req_mhz[b] = req;
+    p->s.ratio = ratio;
+    p->s.pm_clk_100 = clk100;
+    if (eff > 0) {
+        p->s.pm_ok = 1;
+        p->s.pm.chave[CPMC_CLK_EFF][b] = CPM_OK;
+        p->s.pm.c[CPMC_CLK_EFF][b] = eff / 1000.0 / (clk100 && ratio > 0 ? ratio : 1.0);   /* so cpm_core_mhz gives eff back */
+    }
+}
+
+static void t_stretch_verdicts(void)
+{
+    CHECK(cpk_stretch_verdict(0.5, 0.8) == CPK_NO_STRETCH, "t_stretch_verdicts: (0.5, 0.8) gives NO");
+    CHECK(cpk_stretch_verdict(2.0, -1) == CPK_MAYBE_STRETCH, "t_stretch_verdicts: (2.0, -1) gives MAYBE");
+    CHECK(cpk_stretch_verdict(-1, 3.5) == CPK_STRETCH_SEEN, "t_stretch_verdicts: (-1, 3.5) gives SEEN");
+    CHECK(cpk_stretch_verdict(-1, -1) == CPK_NOT_MEASURED, "t_stretch_verdicts: (-1, -1) gives NOT_MEASURED");
+    CHECK(cpk_stretch_verdict(1.49, -1) == CPK_NO_STRETCH && cpk_stretch_verdict(1.5, -1) == CPK_MAYBE_STRETCH, "t_stretch_verdicts: 1.5 % is the edge of MAYBE");
+    CHECK(cpk_stretch_verdict(2.99, -1) == CPK_MAYBE_STRETCH && cpk_stretch_verdict(3.0, -1) == CPK_STRETCH_SEEN, "t_stretch_verdicts: 3.0 % is the edge of SEEN");
+    CHECK(cpk_stretch_verdict(0.5, 3.5) == CPK_STRETCH_SEEN && cpk_stretch_verdict(2.0, 0.1) == CPK_MAYBE_STRETCH, "t_stretch_verdicts: the larger known gap decides");
+    CHECK(cpk_stretch_verdict(0, -1) == CPK_NO_STRETCH && cpk_stretch_verdict(-1, 0) == CPK_NO_STRETCH, "t_stretch_verdicts: a gap of 0 is a measure, not a missing one");
+}
+
+static void t_stretch_rows(void)
+{
+    cpk_point p[8];
+    cpk_stretch_row r[4];
+    int n;
+    sp(&p[0], 1, 1, 4800, 4900, 5000, 1.0, 0);   /* core 1: 4 % under its request */
+    sp(&p[1], 1, 1, 4800, 4900, 5000, 1.0, 0);
+    sp(&p[2], 1, 1, 0, 900, 5000, 1.0, 0);        /* the end marker: no PM table; its work clock is the chain's */
+    p[2].load = -1; p[2].work_mhz[1] = 4990;
+    sp(&p[3], 2, 0, 4990, 4900, 5000, 1.0, 0);    /* core 0: 0.2 % */
+    sp(&p[4], 2, 0, 4990, 4900, 5000, 1.0, 0);
+    sp(&p[5], 2, 0, 0, 900, 5000, 1.0, 0);
+    p[5].load = -1; p[5].work_mhz[0] = 4995;
+    n = cpk_stretch_rows(p, 6, r, 4);
+    CHECK(n == 2, "t_stretch_rows: 2 steps give 2 rows");
+    CHECK(r[0].core == 1 && r[0].verdict == CPK_STRETCH_SEEN && NEAR(r[0].gap_a, 4.0), "t_stretch_rows: core 1's effective clock 4 % under its request gives SEEN");
+    CHECK(NEAR(r[0].gap_b, 0.2) && NEAR(r[0].work_mhz, 4990) && NEAR(r[0].eff_mhz, 4800) && NEAR(r[0].req_mhz, 5000), "t_stretch_rows: and gap_b 0.2 from the chain (work 4990 of 5000)");
+    CHECK(r[1].core == 0 && r[1].verdict == CPK_NO_STRETCH && NEAR(r[1].gap_a, 0.2) && NEAR(r[1].gap_b, 0.1), "t_stretch_rows: core 0 gives NO (0.2 % and 0.1 %)");
+    CHECK(r[0].eff_src == CPK_SRC_PM, "t_stretch_rows: the PM table's clock is the source");
+    /* only (b): no PM effective clock */
+    sp(&p[0], 1, 1, 0, 4900, 5000, 1.0, 0); sp(&p[1], 1, 1, 0, 4900, 5000, 1.0, 0);
+    n = cpk_stretch_rows(p, 3, r, 4);
+    CHECK(n == 1 && r[0].gap_a == -1 && NEAR(r[0].gap_b, 0.2) && r[0].verdict == CPK_NO_STRETCH && r[0].eff_src == CPK_SRC_CPUFREQ,
+          "t_stretch_rows: no PM clock: gap_a -1, gap_b alone decides; the clock shown is cpufreq's (gap_a never uses it)");
+    /* a clock above its request is no stretching: the gap stops at 0 (so -1 stays "missing") */
+    sp(&p[0], 1, 1, 5100, 4900, 5000, 1.0, 0); sp(&p[1], 1, 1, 5100, 4900, 5000, 1.0, 0);
+    n = cpk_stretch_rows(p, 2, r, 4);
+    CHECK(n == 1 && NEAR(r[0].gap_a, 0) && r[0].verdict == CPK_NO_STRETCH, "t_stretch_rows: above its request: gap 0, NO");
+    /* wrong, did not run, stopped early reach the row; a step that did not run is never a clean row */
+    sp(&p[0], 1, 1, 4990, 4900, 5000, 1.0, 0);
+    sp(&p[1], 1, 1, 0, 900, 5000, 1.0, 0); p[1].load = -1; p[1].did_not_run = 1;
+    n = cpk_stretch_rows(p, 2, r, 4);
+    CHECK(n == 1 && r[0].did_not_run && r[0].verdict == CPK_NOT_MEASURED, "t_stretch_rows: did not run: NOT_MEASURED");
+    p[1].did_not_run = 0; p[1].stopped_early = 1; p[1].wrong = 1;
+    n = cpk_stretch_rows(p, 2, r, 4);
+    CHECK(n == 1 && r[0].stopped_early && r[0].wrong, "t_stretch_rows: stopped early and wrong reach the row");
+    CHECK(cpk_stretch_rows(p, 2, r, 0) == 0 && cpk_stretch_rows(NULL, 2, r, 4) == 0, "t_stretch_rows: nothing to do");
+    /* machine checks: never 0 when not watched */
+    sp(&p[0], 1, 1, 4990, 4900, 5000, 1.0, 0); p[0].mce = -1;
+    sp(&p[1], 1, 1, 4990, 4900, 5000, 1.0, 0); p[1].mce = 0;
+    n = cpk_stretch_rows(p, 2, r, 4);
+    CHECK(n == 1 && r[0].mce == -1, "t_stretch_rows: 0 and not watched is -1");
+    p[1].mce = 2;
+    n = cpk_stretch_rows(p, 2, r, 4);
+    CHECK(n == 1 && r[0].mce == 2 && r[0].mce_missed, "t_stretch_rows: seen and not watched: \"at least\"");
+}
+
+static void t_stretch_b_basis(void)
+{
+    cpk_point p[3];
+    cpk_stretch_row r[2];
+    int n;
+    /* the PM clock is 4900 (the 317 / 325 stand-in), cpufreq 4850, the requested clock 5000: rep is the request, nothing else */
+    sp(&p[0], 1, 1, 4900, 4850, 5000, 1.0, 0);
+    sp(&p[1], 1, 1, 0, 900, 5000, 1.0, 0); p[1].load = -1; p[1].work_mhz[1] = 4900;
+    n = cpk_stretch_rows(p, 2, r, 2);
+    CHECK(n == 1 && NEAR(r[0].rep_mhz, 5000) && NEAR(r[0].gap_b, 2.0), "t_stretch_b_basis: rep_mhz is the point's req_mhz (5000), not the PM clock or scaling_cur_freq");
+    CHECK(r[0].rep_mhz != 4900 && r[0].rep_mhz != 4850, "t_stretch_b_basis: never 317 / 325 / scaling_cur_freq");
+    /* no requested clock: (b) is missing even with a chain result and a busy-time clock of the same size */
+    sp(&p[0], 1, 1, 4900, 4900, -1, 1.0, 0);
+    sp(&p[1], 1, 1, 0, 900, -1, 1.0, 0); p[1].load = -1; p[1].work_mhz[1] = 4900;
+    n = cpk_stretch_rows(p, 2, r, 2);
+    CHECK(n == 1 && r[0].rep_mhz == -1 && r[0].gap_b == -1 && r[0].gap_a == -1 && r[0].verdict == CPK_NOT_MEASURED,
+          "t_stretch_b_basis: no req_mhz: rep -1, both gaps -1, NOT_MEASURED (a busy-time clock is not a request)");
+}
+
+static void t_stretch_eclk104(void)
+{
+    cpk_point p[3];
+    cpk_stretch_row r[2];
+    int n, clk100;
+    /* eCLK 104: the PM clock is on a 100 MHz basis (4.8 GHz) or on the real one (4992): the row shows 4992 either way, and a
+       request and a chain on the real basis agree with it: no stretching, on both settings of the basis */
+    for (clk100 = 0; clk100 < 2; clk100++) {
+        sp(&p[0], 1, 1, 4992, 5100, 4995, 1.04, clk100);
+        sp(&p[1], 1, 1, 4992, 5100, 4995, 1.04, clk100);
+        sp(&p[2], 1, 1, 0, 900, 4995, 1.04, clk100); p[2].load = -1; p[2].work_mhz[1] = 4990;
+        n = cpk_stretch_rows(p, 3, r, 2);
+        CHECK(n == 1 && r[0].verdict == CPK_NO_STRETCH && NEAR(r[0].eff_mhz, 4992) && r[0].gap_a < 0.1 && r[0].gap_b < 0.2,
+              clk100 ? "t_stretch_eclk104: base 104, PM clock on a 100 MHz basis: NO" : "t_stretch_eclk104: base 104, PM clock as read: NO");
+    }
+}
+
+static void t_freq_target_eclk104(void)
+{
+    cpk_point p[3];
+    cpk_stretch_row r[2];
+    char w[400];
+    int n;
+    CHECK(NEAR(cpk_target_mhz(166, 120, 4200, 1.04), 4200.0 * 166 / 120 * 1.04), "t_freq_target_eclk104: highest 166, nominal 4200 at 120, base 104: 6042.4 MHz");
+    CHECK(NEAR(cpk_target_mhz(166, 120, 4200, 1.0), 4200.0 * 166 / 120), "t_freq_target_eclk104: at 100 MHz no scaling");
+    CHECK(cpk_target_mhz(0, 120, 4200, 1.04) == -1 && cpk_target_mhz(166, 0, 4200, 1.04) == -1 && cpk_target_mhz(166, 120, 0, 1.04) == -1,
+          "t_freq_target_eclk104: a missing input gives -1");
+    CHECK(NEAR(cpk_target_mhz(166, 120, 4200, 0), 4200.0 * 166 / 120), "t_freq_target_eclk104: no ratio known = 1");
+    sp(&p[0], 1, 1, 5990, 5000, -1, 1.04, 1); p[0].target_mhz[1] = cpk_target_mhz(166, 120, 4200, 1.04);
+    sp(&p[1], 1, 1, 6000, 5000, -1, 1.04, 1); p[1].target_mhz[1] = p[0].target_mhz[1];
+    n = cpk_stretch_rows(p, 2, r, 2);
+    CHECK(n == 1 && NEAR(r[0].best_mhz, 6000) && NEAR(r[0].target_mhz, 6042.4), "t_freq_target_eclk104: best 6000 (the best of the run) against 6042.4");
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(strstr(w, "reaches 6,000 of 6,042 MHz (99.3 %)") != NULL, "t_freq_target_eclk104: \"reaches 6,000 of 6,042 MHz (99.3 %)\"");
+    if (!strstr(w, "reaches 6,000")) printf("        words: %s\n", w);
+    /* a target that is not known */
+    p[0].target_mhz[1] = p[1].target_mhz[1] = -1;
+    n = cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(n == 1 && r[0].target_mhz == -1 && strstr(w, "Frequency:") && !strstr(w, "reaches"), "t_freq_target_eclk104: no target: no \"reaches\" claim");
+}
+
+static void t_stretch_words(void)
+{
+    cpk_point p[3];
+    cpk_stretch_row r[2];
+    char w[500];
+    /* both measures */
+    sp(&p[0], 1, 1, 4800, 5000, 5000, 1.0, 0); p[0].target_mhz[1] = 5050;
+    sp(&p[1], 1, 1, 0, 900, 5000, 1.0, 0); p[1].load = -1; p[1].work_mhz[1] = 4990;
+    cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(strstr(w, "stretching") && strstr(w, "Curve Optimizer") && strstr(w, "too little voltage"), "t_stretch_words: SEEN: a sign of too little voltage, a Curve Optimizer value too far negative");
+    CHECK(strstr(w, "requested vs effective clock") && strstr(w, "timed"), "t_stretch_words: says both measures were used");
+    sp(&p[0], 1, 1, 4990, 5000, 5000, 1.0, 0);
+    cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(strstr(w, "no stretching seen") != NULL && !strstr(w, "Curve Optimizer"), "t_stretch_words: NO: \"no stretching seen\", no warning");
+    sp(&p[0], 1, 1, 0, 5000, 5000, 1.0, 0); p[0].target_mhz[1] = 5050;
+    cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(strstr(w, "timed") && !strstr(w, "requested vs effective") && strstr(w, "only"), "t_stretch_words: one measure only: it says which");
+    p[1].work_mhz[1] = 4900;   /* 2 % */
+    cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(strstr(w, "possible stretching") != NULL, "t_stretch_words: MAYBE: \"possible stretching\"");
+    /* neither: the 4.0 sentence, verbatim, and never "no stretching seen" */
+    sp(&p[0], 1, 1, 5040, 5000, -1, 1.0, 0); p[0].target_mhz[1] = 5050;
+    sp(&p[1], 1, 1, 0, 900, -1, 1.0, 0); p[1].load = -1; p[1].work_mhz[1] = 5040;
+    cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(strstr(w, "Clock stretching: not available in 4.0 (the CPU's requested clock is not confirmed yet). Frequency: reaches 5,040 of 5,050 MHz (99.8 %)") != NULL &&
+          !strstr(w, "no stretching seen"), "t_stretch_words: neither measure: the 4.0 sentence, then the frequency line; never \"no stretching seen\"");
+    if (!strstr(w, "Clock stretching: not available")) printf("        words: %s\n", w);
+    p[1].wrong = 1;
+    cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(r[0].verdict == CPK_NOT_MEASURED && strstr(w, "stopped responding") && !strstr(w, "no stretching seen"), "t_stretch_words: a chain that stopped responding is never a clean row, even with a request and a small gap");
+    p[1].wrong = 0; p[1].stopped_early = 1; p[0].req_mhz[1] = 5000; p[0].s.pm.c[CPMC_CLK_EFF][1] = 4.99;
+    cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(strstr(w, "Stopped early") != NULL, "t_stretch_words: a stopped-early row says so in the words");
+    p[1].stopped_early = 0;
+    p[1].did_not_run = 1;
+    cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(strstr(w, "did not run") && !strstr(w, "no stretching seen") && !strstr(w, "reaches"), "t_stretch_words: a step that did not run says so and claims nothing");
+}
+
+static void t_cfield_by_key(void)
+{
+    CHECK(cpm_cfield_by_key(0x540104, "clk_req") == NULL, "t_cfield_by_key: no clk_req row on 0x540104 (C1-2)");
+    CHECK(cpm_cfield_by_key(0x540104, "clk_eff") && cpm_cfield_by_key(0x540104, "clk_eff")->id == CPMC_CLK_EFF, "t_cfield_by_key: clk_eff is there");
+    CHECK(cpm_cfield_by_key(0x540104, NULL) == NULL && cpm_cfield_by_key(0x123456, "clk_eff") == NULL, "t_cfield_by_key: NULL key, unknown version: NULL");
+}
+
+static void t_spin_sane(void)
+{
+#if defined(__x86_64__)
+    cpu_set_t set, old;
+    volatile int run = 1;
+    char path[200], b[40] = "";
+    int cpu;
+    double m;
+    FILE *f;
+    CPU_ZERO(&set);
+    cpu = sched_getcpu();
+    if (cpu < 0) cpu = 0;
+    CPU_SET(cpu, &set);
+    CHECK(sched_getaffinity(0, sizeof old, &old) == 0, "t_spin_sane: the thread's CPU mask saved (put back after the chain, for later tests' threads)");
+    sched_setaffinity(0, sizeof set, &set);
+    m = cpk_spin_mhz(&run, 0.2);
+    sched_setaffinity(0, sizeof old, &old);
+    snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", cpu);
+    f = fopen(path, "r");   /* the real one, read only: the made-up root is only for the code under test */
+    if (f) { if (!fgets(b, sizeof b, f)) b[0] = 0; fclose(f); }
+    CHECK(m > 0, "t_spin_sane: the chain gave a clock over 0.2 s");
+    if (atol(b) > 0) {
+        double cur = atol(b) / 1000.0;
+        printf("        chain %.0f MHz, scaling_cur_freq of CPU %d %.0f MHz\n", m, cpu, cur);
+        CHECK(m > cur * 0.5 && m < cur * 1.5, "t_spin_sane: within 50 % .. 150 % of that CPU's scaling_cur_freq (a loose smoke bound; C-2 is the real check)");
+    } else printf("        (no scaling_cur_freq for CPU %d: the bound is skipped)\n", cpu);
+    run = 0;
+    CHECK(cpk_spin_mhz(&run, 0.2) == -1, "t_spin_sane: *run not 1: nothing measured, -1");
+    run = 1;
+    CHECK(cpk_spin_mhz(&run, 0) == -1, "t_spin_sane: secs 0: -1");
+#else
+    volatile int run = 1;
+    CHECK(cpk_spin_mhz(&run, 0.1) == -1, "t_spin_sane: off x86-64: -1");
+#endif
+}
+
+static void cfg_stretch(cpk_cfg *c) { memset(c, 0, sizeof *c); c->kind = CPK_STRETCH; }
+
+static void t_stretch_not_available_40(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    cpk_stretch_row r[4];
+    char why[200] = "", w[500], *rep, *rec, rp[600];
+    int rc, n, i, ok_words = 1, ok_freq = 1, ok_none = 1;
+    cfg_stretch(&c);
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_stretch_not_available_40: CPK_STRETCH starts");
+    if (rc) { printf("        why: %s\n", why); return; }
+    CHECK(run_to_end(&st, 15), "t_stretch_not_available_40: ends");
+    CHECK(!st.stopped && !st.wrong && strstr(st.status, "finished"), "t_stretch_not_available_40: finished");
+    n = cpk_stretch_rows(st.pts, st.npts, r, 4);
+    CHECK(n == 2, "t_stretch_not_available_40: 2 cores, 2 rows");
+    CHECK(n == 2 && r[0].core == 1 && r[1].core == 0, "t_stretch_not_available_40: in CPPC order (core 1, then core 0)");
+    for (i = 0; i < n; i++) {
+        cpk_stretch_words(&r[i], w, sizeof w);
+        if (r[i].verdict != CPK_NOT_MEASURED || r[i].gap_a != -1 || r[i].gap_b != -1 || r[i].req_mhz != -1 || r[i].rep_mhz != -1) ok_none = 0;
+        if (!strstr(w, "Clock stretching: not available in 4.0 (the CPU's requested clock is not confirmed yet)") || strstr(w, "no stretching seen")) ok_words = 0;
+        if (!strstr(w, "Frequency: reaches ") || r[i].best_mhz <= 0 || r[i].target_mhz <= 0) ok_freq = 0;
+        printf("        core %d: %s\n", r[i].core, w);
+    }
+    CHECK(ok_none, "t_stretch_not_available_40: every core NOT_MEASURED, both gaps -1, no requested clock");
+    CHECK(ok_words, "t_stretch_not_available_40: the \"not available in 4.0\" sentence, never \"no stretching seen\"");
+    CHECK(ok_freq, "t_stretch_not_available_40: and still a frequency result (best against target)");
+    CHECK(n == 2 && NEAR(r[0].target_mhz, 3600.0 * 231 / 120) && NEAR(r[1].target_mhz, 3600.0 * 166 / 120), "t_stretch_not_available_40: targets from highest_perf / nominal (100 MHz basis, ratio 1)");
+#if defined(__x86_64__)
+    CHECK(n == 2 && r[0].work_mhz > 500 && r[1].work_mhz > 500, "t_stretch_not_available_40: the timed chain ran on each core (a result, kept, not used for a verdict)");
+#endif
+    rep = cpk_report_text(&st);
+    CHECK(rep && strstr(rep, "Clock stretch & frequency") && strstr(rep, "not available in 4.0") && !strstr(rep, "no stretching seen"), "t_stretch_not_available_40: the saved text says it too");
+    free(rep);
+    rr_state_path(rp, sizeof rp, "cpu-check-run.json", 1);
+    rec = slurp(rp);
+    CHECK(rec && strstr(rec, "\"stretch\"") && strstr(rec, "\"eff_history\"") && strstr(rec, "\"not_measured\""), "t_stretch_not_available_40: the record keeps the \"stretch\" rows and the other keys");
+    free(rec);
+    CHECK(lock_free(), "t_stretch_not_available_40: the lock is let go");
+    {   /* every busy reading is of the one core of its step (the sibling and the other cores are not "busy") */
+        int bad = 0;
+        for (i = 0; i < st.npts; i++) if (st.pts[i].nbusy > 1) bad = 1;
+        CHECK(!bad, "t_stretch_not_available_40: one busy core per point");
+    }
+}
+
+static void t_stretch_stop(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    cpk_stretch_row r[4];
+    char why[200] = "";
+    int n;
+    double t0 = mono();
+    cfg_stretch(&c);
+    if (cpk_start(&c, why, sizeof why)) { CHECK(0, "t_stretch_stop: starts"); return; }
+    nap(0.3);
+    cpk_stop();
+    CHECK(run_to_end(&st, 5) && mono() - t0 < 1.5, "t_stretch_stop: Stop ends the check well before its time");
+    n = cpk_stretch_rows(st.pts, st.npts, r, 4);
+    CHECK(st.stopped && n >= 1 && r[0].stopped_early, "t_stretch_stop: stopped, and the step it cut is \"stopped early\"");
+    CHECK(lock_free(), "t_stretch_stop: the lock is let go");
+}
+
+/* the steps' ends add no read of the PM table at the real 1 s, as in Boost */
+static void t_stretch_pm_reads(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    char why[200] = "";
+    double t0, el, gap;
+    int rc, n, i, marker_pm = 0, stale = 0, busy = 0;
+    unsetenv("SRS_TEST_CPUSEE_PM_MIN_MS");
+    cpm_read_limit_reset();
+    setenv("SRS_RSMU_DIR", hdir, 1);
+    CHECK(in_start(hdir) == 0, "t_stretch_pm_reads: counting the opens of the made-up pm_table");
+    t0 = mono();
+    cfg_stretch(&c);
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_stretch_pm_reads: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 15), "t_stretch_pm_reads: ends");
+        for (i = 0; i < st.npts; i++) {
+            const cpk_point *q = &st.pts[i];
+            if (q->load < 0) { if (q->s.pm_ok) marker_pm = 1; continue; }
+            if (q->s.pm_ok) { busy++; if (q->t_s - q->s.pm_age_s < q->step_t_s - 0.01) stale = 1; }
+        }
+    }
+    el = mono() - t0;
+    n = in_stop(&gap);
+    printf("        %d real reads in %.2f s, smallest gap %.3f s\n", n, el, n > 1 ? gap : 0);
+    CHECK(n <= (int)ceil(el) + 1 && (n < 2 || gap >= CPM_READ_MIN_S - 0.05), "t_stretch_pm_reads: at most one real read a second over the check");
+    CHECK(!marker_pm, "t_stretch_pm_reads: a step's end reads no PM table");
+    CHECK(busy >= 1 && !stale, "t_stretch_pm_reads: every busy reading is of its own step");
+    setenv("SRS_RSMU_DIR", pmd, 1);
+    setenv("SRS_TEST_CPUSEE_PM_MIN_MS", "100", 1);
+    cpm_read_limit_reset();
 }
 
 int main(void)
@@ -955,6 +1294,17 @@ int main(void)
     t_pm_hammer();
     t_pm_check_reads();
     t_cpk_worker();
+    t_stretch_verdicts();
+    t_stretch_rows();
+    t_stretch_b_basis();
+    t_stretch_eclk104();
+    t_freq_target_eclk104();
+    t_stretch_words();
+    t_cfield_by_key();
+    t_spin_sane();
+    t_stretch_not_available_40();
+    t_stretch_stop();
+    t_stretch_pm_reads();
     CHECK(no_blocked(), "no BLOCKED in the fake log (whole run)");
     { char c[600]; snprintf(c, sizeof c, "chmod -R u+rwX %s; rm -rf %s", d, d); if (system(c)) {} }
     printf("%d checks, %d failed\n", checks, fails);

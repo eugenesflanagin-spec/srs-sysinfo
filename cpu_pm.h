@@ -65,6 +65,8 @@ typedef struct {
 const cpm_field  *cpm_fields(unsigned version, int *n);    /* NULL = layout not known */
 const cpm_cfield *cpm_cfields(unsigned version, int *n);
 const cpm_field  *cpm_field_by_key(unsigned version, const char *key);   /* NULL = no row for that version */
+/* the same for the per-core rows (volt, temp, clk_eff; a future "clk_req" when C-1 confirms a requested clock); NULL = no row */
+const cpm_cfield *cpm_cfield_by_key(unsigned version, const char *key);
 
 /* THE accessor for every 4.0 consumer: CPM_OK and *out, or CPM_NOT_MAPPED / CPM_OUT_OF_RANGE / CPM_NOT_READ (*out is
    written only on CPM_OK). A provisional row is CPM_NOT_READ unless the test hook confirms it. */

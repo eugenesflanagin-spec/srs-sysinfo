@@ -158,6 +158,140 @@ int cpk_boost_rows(const cpk_point *p, int n, cpk_boost_row *rows, int max)
     return nr;
 }
 
+
+/* ---- Clock stretch & frequency: the pure parts ---- */
+
+int cpk_stretch_verdict(double gap_a_pct, double gap_b_pct)
+{
+    double g;
+    if (!(gap_a_pct >= 0) && !(gap_b_pct >= 0)) return CPK_NOT_MEASURED;   /* a measure that is missing is < 0 (or not a number) */
+    g = gap_a_pct >= 0 && gap_a_pct >= gap_b_pct ? gap_a_pct : gap_b_pct;
+    if (g < CPK_TH_MAYBE) return CPK_NO_STRETCH;
+    return g < CPK_TH_SEEN ? CPK_MAYBE_STRETCH : CPK_STRETCH_SEEN;
+}
+
+double cpk_target_mhz(int highest_perf, int nominal_perf, double nominal_mhz, double ratio)
+{
+    if (highest_perf <= 0 || nominal_perf <= 0 || !(nominal_mhz > 0)) return -1;
+    return nominal_mhz * highest_perf / nominal_perf * (ratio > 0 ? ratio : 1.0);
+}
+
+/* the PM table's requested clock of core index k, real MHz on the basis cpm_core_mhz uses; -1 = none. Only a "clk_req" row of
+   the table's own version counts (C1-2: there is none in 4.0): never 317, 325 or scaling_cur_freq */
+static double req_mhz_of(const cpm_sample *s, int k)
+{
+    const cpm_cfield *cf;
+    double v;
+    if (!s->pm_ok || k < 0 || k >= CPM_MAXC) return -1;
+    cf = cpm_cfield_by_key(s->pm.version, "clk_req");
+    if (!cf || cf->id < 0 || cf->id >= CPMC_N || s->pm.chave[cf->id][k] != CPM_OK) return -1;
+    v = s->pm.c[cf->id][k];
+    if (v < 0.05) return -1;
+    return v * 1000.0 * (s->pm_clk_100 && s->ratio > 0 ? s->ratio : 1.0);
+}
+
+static double gap_pct(double got, double want)   /* 1 - got / want in %, never below 0; -1 = a side missing */
+{
+    double g;
+    if (!(got > 0) || !(want > 0)) return -1;
+    g = (1.0 - got / want) * 100.0;
+    return g > 0 ? g : 0;
+}
+
+int cpk_stretch_rows(const cpk_point *p, int n, cpk_stretch_row *rows, int max)
+{
+    int nr = 0, last = 0;
+    if (!p || n <= 0 || !rows || max <= 0) return 0;
+    while (nr < max) {
+        int i, step = 0, core = -1, k, npm = 0, ncpu = 0, nreq = 0, npair = 0, sum = 0, unwatched = 0;
+        double spm = 0, scpu = 0, sreq = 0, pe = 0, pr = 0, best = -1, work = -1, tgt = -1;
+        cpk_stretch_row *r = &rows[nr];
+        for (i = 0; i < n; i++)
+            if (p[i].step > last && (!step || p[i].step < step)) step = p[i].step;
+        if (!step) break;
+        memset(r, 0, sizeof *r);
+        r->core = -1;
+        r->req_mhz = r->eff_mhz = r->work_mhz = r->rep_mhz = r->gap_a = r->gap_b = r->target_mhz = r->best_mhz = -1;
+        r->mce = -1;
+        for (i = 0; i < n; i++)   /* the step's core: the one busy core of its points */
+            if (p[i].step == step && core < 0)
+                for (k = 0; k < p[i].s.ncore && k < CT_MAX_CORES; k++)
+                    if (p[i].busy[k]) { core = k; r->core = p[i].s.core[k]; break; }
+        for (i = 0; i < n; i++) {
+            const cpk_point *q = &p[i];
+            double e, pm, rq;
+            if (q->step != step) continue;
+            if (q->wrong) r->wrong = 1;
+            if (q->did_not_run) r->did_not_run = 1;
+            if (q->stopped_early) r->stopped_early = 1;
+            if (q->mce < 0) unwatched = 1;
+            else { sum += q->mce; if (q->mce > 0 && q->mce_boundary) r->mce_boundary = 1; }
+            if (core >= 0 && core < CT_MAX_CORES && q->work_mhz[core] > 0) work = q->work_mhz[core];   /* the chain's result rides on a marker */
+            if (q->load < 0 || core < 0 || core >= q->s.ncore) continue;   /* a marker: its readings never count */
+            pm = cpm_core_mhz(&q->s, CPMC_CLK_EFF, core);
+            rq = q->req_mhz[core];
+            if (pm > 0) { spm += pm; npm++; }
+            else if (q->s.cur_mhz[core] > 0) { scpu += q->s.cur_mhz[core]; ncpu++; }
+            if ((e = eff_mhz(&q->s, core)) > best) best = e;
+            if (rq > 0) { sreq += rq; nreq++; }
+            if (rq > 0 && pm > 0) { pe += pm; pr += rq; npair++; }   /* (a) compares each reading with its own request */
+            if (q->target_mhz[core] > 0) tgt = q->target_mhz[core];
+        }
+        r->mce = sum > 0 ? sum : unwatched ? -1 : 0;
+        r->mce_missed = sum > 0 && unwatched;
+        if (npm) { r->eff_mhz = spm / npm; r->eff_src = CPK_SRC_PM; }
+        else if (ncpu) { r->eff_mhz = scpu / ncpu; r->eff_src = CPK_SRC_CPUFREQ; }
+        if (nreq) r->req_mhz = r->rep_mhz = sreq / nreq;
+        r->work_mhz = work;
+        r->target_mhz = tgt;
+        r->best_mhz = best;
+        if (npair) r->gap_a = gap_pct(pe / npair, pr / npair);
+        r->gap_b = gap_pct(work, r->rep_mhz);   /* the chain against the REQUESTED clock only: no request, no measure */
+        /* a step that did not run, or whose chain stopped responding, is never a clean row, whatever its gaps */
+        r->verdict = r->did_not_run || r->wrong ? CPK_NOT_MEASURED : cpk_stretch_verdict(r->gap_a, r->gap_b);
+        last = step;
+        nr++;
+    }
+    return nr;
+}
+
+static void mhz_commas(char *b, size_t n, double v)   /* 5040.4 -> "5,040" */
+{
+    long m = (long)(v + 0.5);
+    if (m >= 1000) snprintf(b, n, "%ld,%03ld", m / 1000, m % 1000);
+    else snprintf(b, n, "%ld", m);
+}
+
+void cpk_stretch_words(const cpk_stretch_row *r, char *out, size_t n)
+{
+    char a[32], t[32], clause[260], fr[160], hint[160] = "", src[40] = "";
+    if (!n) return;
+    if (r->did_not_run) { snprintf(out, n, "did not run: no result for this core."); return; }
+    if (r->wrong) { snprintf(out, n, "the timed chain stopped responding: no stretching result for this core."); return; }
+    if (r->verdict == CPK_NOT_MEASURED)
+        snprintf(clause, sizeof clause, "Clock stretching: not available in 4.0 (the CPU's requested clock is not confirmed yet).");
+    else {
+        const char *v = r->verdict == CPK_NO_STRETCH ? "no stretching seen" : r->verdict == CPK_MAYBE_STRETCH ? "possible stretching" : "stretching";
+        const char *how = r->gap_a >= 0 && r->gap_b >= 0 ? "the requested vs effective clock and the timed chain"
+                          : r->gap_a >= 0 ? "the requested vs effective clock only" : "the timed dependency chain only";
+        double g = r->gap_a >= r->gap_b ? r->gap_a : r->gap_b;
+        snprintf(clause, sizeof clause, "Clock stretching: %s (largest gap %.1f %%, by %s).", v, g, how);
+        if (r->verdict == CPK_STRETCH_SEEN)
+            snprintf(hint, sizeof hint, " Stretching is a sign of too little voltage: often a Curve Optimizer value too far negative. Nothing was changed.");
+    }
+    if (r->best_mhz > 0 && r->target_mhz > 0) {
+        mhz_commas(a, sizeof a, r->best_mhz);
+        mhz_commas(t, sizeof t, r->target_mhz);
+        snprintf(fr, sizeof fr, "Frequency: reaches %s of %s MHz (%.1f %%)", a, t, r->best_mhz / r->target_mhz * 100.0);
+    } else if (r->best_mhz > 0) {
+        mhz_commas(a, sizeof a, r->best_mhz);
+        snprintf(fr, sizeof fr, "Frequency: best %s MHz (its boost target is not known)", a);
+    } else snprintf(fr, sizeof fr, "Frequency: not read");
+    if (r->eff_src == CPK_SRC_PM) snprintf(src, sizeof src, " Clock: the PM table's.");
+    else if (r->eff_src == CPK_SRC_CPUFREQ) snprintf(src, sizeof src, " Clock: cpufreq's.");
+    snprintf(out, n, "%s%s%s %s.%s", r->stopped_early ? "Stopped early (a partial step). " : "", clause, hint, fr, src);
+}
+
 /* ---------------------------------------------------------------- the runner's state */
 
 static struct {
@@ -181,12 +315,15 @@ static struct {
     pthread_mutex_t mcmu;
     mcm *mc; int mce_watched, mce_lost, lost0, pend_mce, pend_boundary;
     char sysroot[200];
+    double tgt[CT_MAX_CORES];   /* the boost target of sel_core[k] (real MHz, -1 = not known) */
+    char stretch_warn[100];
     unsigned long long cpu_busy0, cpu_tot0, self0; int have_cpu0; double other_max;
 } g = { .mu = PTHREAD_MUTEX_INITIALIZER, .mcmu = PTHREAD_MUTEX_INITIALIZER, .lock_fd = -1 };
 
 static void set_warn_locked(void)
 {
-    snprintf(g.warn, sizeof g.warn, "%s%s%s", g.mce_warn, g.mce_warn[0] && g.other_warn[0] ? "; " : "", g.other_warn);
+    snprintf(g.warn, sizeof g.warn, "%s%s%s%s%s", g.stretch_warn, g.stretch_warn[0] && (g.mce_warn[0] || g.other_warn[0]) ? "; " : "",
+             g.mce_warn, g.mce_warn[0] && g.other_warn[0] ? "; " : "", g.other_warn);
 }
 
 /* ---------------------------------------------------------------- another program's CPU use */
@@ -242,11 +379,11 @@ static void add_point_locked(const cpk_point *p)
 
 static void fill_busy(cpk_point *p, int step)
 {
-    int i, k;
+    int i, k, lo = g.kind == CPK_STRETCH ? step - 1 : 0;   /* Clock stretch: the step's one core; Boost: the first step cores */
     p->nbusy = 0;
     memset(p->busy, 0, sizeof p->busy);
     for (i = 0; i < p->s.ncore && i < CT_MAX_CORES; i++)
-        for (k = 0; k < step && k < g.nsel; k++)
+        for (k = lo; k < step && k < g.nsel; k++)
             if (p->s.core[i] == g.sel_core[k]) { p->busy[i] = 1; p->nbusy++; break; }
 }
 
@@ -262,7 +399,12 @@ static void read_point(cpk_point *p, int step, int load, double step_t0, int fla
     p->load = load;
     p->t_s = t - g.t0;
     p->step_t_s = step_t0 - g.t0;
-    for (i = 0; i < CT_MAX_CORES; i++) p->work_mhz[i] = -1;
+    for (i = 0; i < CT_MAX_CORES; i++) { p->work_mhz[i] = -1; p->req_mhz[i] = -1; p->target_mhz[i] = -1; }
+    for (i = 0; i < p->s.ncore && i < CT_MAX_CORES; i++) {
+        int k;
+        p->req_mhz[i] = req_mhz_of(&p->s, i);
+        for (k = 0; k < g.nsel; k++) if (g.sel_core[k] == p->s.core[i]) p->target_mhz[i] = g.tgt[k];
+    }
     fill_busy(p, step);
 }
 
@@ -321,6 +463,7 @@ static void *sampler(void *arg)
         pthread_mutex_lock(&g.mcmu);
         pthread_mutex_lock(&g.mu);
         step = g.step; load = g.load; t0s = g.step_t0; secs = g.secs;
+        if (g.kind == CPK_STRETCH && load >= 0) { double l = t0s + secs - now_s(); g.step_left = l > 0 ? l : 0; }   /* no ctest tick here */
         pthread_mutex_unlock(&g.mu);
         if (load >= 0) mce_take_locked(0, t0s, secs, 0);
         pthread_mutex_unlock(&g.mcmu);
@@ -425,15 +568,21 @@ damaged:
     if (rename(path, bad)) { /* written over below anyway */ }
 }
 
-static void write_record(const cpk_boost_row *r, int nr)
+static const char *verdict_key(int v)
 {
+    return v == CPK_NO_STRETCH ? "none" : v == CPK_MAYBE_STRETCH ? "maybe" : v == CPK_STRETCH_SEEN ? "seen" : "not_measured";
+}
+
+static void write_record(const cpk_boost_row *r, int nr, const cpk_stretch_row *sr, int nsr)
+{
+    const int st = g.kind == CPK_STRETCH;
     char path[600], *body = NULL;
     size_t len = 0;
     FILE *f;
     int i;
     rr_state_path(path, sizeof path, REC_NAME, 1);
     if (!(f = open_memstream(&body, &len))) return;
-    fprintf(f, "{\"boost\": {\"when\": %lld, \"secs\": ", (long long)time(NULL));
+    fprintf(f, "{\"%s\": {\"when\": %lld, \"secs\": ", st ? "stretch" : "boost", (long long)time(NULL));
     jnum(f, g.secs, 1);
     fputs(", \"cores\": [", f);
     for (i = 0; i < g.nsel; i++) fprintf(f, "%s%d", i ? ", " : "", g.sel_core[i]);
@@ -441,7 +590,23 @@ static void write_record(const cpk_boost_row *r, int nr)
             g.stopped ? "true" : "false", g.wrong ? "true" : "false", g.mce_watched && !g.mce_lost ? "true" : "false");
     jesc(f, g.end_why);
     fputs(", \"rows\": [", f);
-    for (i = 0; i < nr; i++) {
+    for (i = 0; st && i < nsr; i++) {
+        const cpk_stretch_row *q = &sr[i];
+        fprintf(f, "%s{\"core\": %d, \"verdict\": \"%s\", \"req_mhz\": ", i ? ", " : "", q->core, verdict_key(q->verdict));
+        jnum(f, q->req_mhz, 0); fputs(", \"eff_mhz\": ", f);
+        jnum(f, q->eff_mhz, 0); fputs(", \"work_mhz\": ", f);
+        jnum(f, q->work_mhz, 0); fputs(", \"rep_mhz\": ", f);
+        jnum(f, q->rep_mhz, 0); fputs(", \"gap_a\": ", f);
+        jnum(f, q->gap_a, 2); fputs(", \"gap_b\": ", f);
+        jnum(f, q->gap_b, 2); fputs(", \"target_mhz\": ", f);
+        jnum(f, q->target_mhz, 0); fputs(", \"best_mhz\": ", f);
+        jnum(f, q->best_mhz, 0);
+        fprintf(f, ", \"clock\": \"%s\", \"mce\": ", q->eff_src == CPK_SRC_PM ? "pm" : q->eff_src == CPK_SRC_CPUFREQ ? "cpufreq" : "none");
+        if (q->mce < 0) fputs("null", f); else fprintf(f, "%d", q->mce);
+        fprintf(f, ", \"wrong\": %s, \"did_not_run\": %s, \"stopped_early\": %s, \"mce_missed\": %s}",
+                q->wrong ? "true" : "false", q->did_not_run ? "true" : "false", q->stopped_early ? "true" : "false", q->mce_missed ? "true" : "false");
+    }
+    for (i = 0; !st && i < nr; i++) {
         fprintf(f, "%s{\"busy\": %d, \"avg_mhz\": ", i ? ", " : "", r[i].nbusy);
         jnum(f, r[i].avg_mhz, 0); fputs(", \"min_mhz\": ", f);
         jnum(f, r[i].min_mhz, 0); fputs(", \"vcore\": ", f);
@@ -456,7 +621,7 @@ static void write_record(const cpk_boost_row *r, int nr)
                 r[i].mce_boundary ? "true" : "false", r[i].mce_missed ? "true" : "false");
     }
     fputs("]}", f);
-    keep_other_keys(f, path, "boost");
+    keep_other_keys(f, path, st ? "stretch" : "boost");
     fputs("}\n", f);
     fclose(f);
     if (body && rr_write_synced(path, body) == -1) {
@@ -477,6 +642,46 @@ static void cell_num(char *b, size_t n, double v, int d, const char *unit)
     for (c = b; *c; c++) if (*c == ',') *c = '.';
 }
 
+static char *stretch_report_text(const cpk_status *st)
+{
+    cpk_stretch_row r[CT_MAX_CORES];
+    char *buf = NULL, w[600], req[32], eff[32], wk[32], mc[48];
+    size_t len = 0;
+    FILE *f;
+    int i, nr;
+    if (!(f = open_memstream(&buf, &len))) return NULL;
+    fprintf(f, "%s (4.0)\n%s\n", kind_name(st->kind), st->status);
+    if (st->warn[0]) fprintf(f, "Warning: %s\n", st->warn);
+    nr = cpk_stretch_rows(st->pts, st->npts, r, CT_MAX_CORES);
+    fputs("\nOne core at a time, one thread, its sibling idle. Clock stretching needs the CPU's requested clock, which is not\n"
+          "confirmed in 4.0; the frequency line (best clock against the boost target) does not.\n\n", f);
+    for (i = 0; i < nr; i++) {
+        if (r[i].did_not_run) {
+            fprintf(f, "Core %d: did not run: %s\n", r[i].core, st->end_why[0] ? st->end_why : "the step could not start");
+            continue;
+        }
+        cpk_stretch_words(&r[i], w, sizeof w);
+        cell_num(req, sizeof req, r[i].req_mhz, 0, " MHz");
+        cell_num(eff, sizeof eff, r[i].eff_mhz, 0, " MHz");
+        cell_num(wk, sizeof wk, r[i].work_mhz, 0, " MHz");
+#if !defined(__x86_64__)
+        snprintf(wk, sizeof wk, "not measured on this CPU");
+#endif
+        if (r[i].req_mhz < 0) snprintf(req, sizeof req, "not available in 4.0");
+        if (r[i].mce < 0) snprintf(mc, sizeof mc, "not watched");
+        else if (r[i].mce_missed) snprintf(mc, sizeof mc, "at least %d", r[i].mce);
+        else snprintf(mc, sizeof mc, "%d", r[i].mce);
+        fprintf(f, "Core %d: %s\n          effective %s, requested %s, timed chain %s; machine checks %s%s%s%s\n", r[i].core, w, eff, req, wk, mc,
+                r[i].mce_boundary ? " (some around the step boundary)" : "", r[i].wrong ? "; WRONG RESULT or not responding" : "",
+                r[i].stopped_early ? "; stopped early (a partial step)" : "");
+    }
+    if (!nr) fputs("(no rows)\n", f);
+    fputs("\nThe PM table's clock is shown as read: whether it includes the eCLK is not confirmed until the owner's check.\n"
+          "Machine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
+    fclose(f);
+    return buf;
+}
+
 char *cpk_report_text(const cpk_status *st)
 {
     cpk_boost_row r[CT_MAX_CORES];
@@ -484,6 +689,7 @@ char *cpk_report_text(const cpk_status *st)
     size_t len = 0;
     FILE *f;
     int i, nr;
+    if (st && st->kind == CPK_STRETCH) return stretch_report_text(st);
     if (!st || !(f = open_memstream(&buf, &len))) return NULL;
     fprintf(f, "%s (4.0)\n%s\n", kind_name(st->kind), st->status);
     if (st->warn[0]) fprintf(f, "Warning: %s\n", st->warn);
@@ -568,10 +774,13 @@ static void cores_words(char *b, size_t n, int k)
 }
 
 /* the end marker of a step (load -1: its readings never count): what the step's end found. Takes g.mcmu and g.mu itself */
-static void end_marker(int step, double step_t0, int wrong, int did_not_run, int stopped_early, int post)
+static void end_marker(int step, double step_t0, int wrong, int did_not_run, int stopped_early, int post, double work_mhz)
 {
     cpk_point p;
+    int i;
     read_point(&p, step, -1, step_t0, CPM_SAMPLE_NO_PM);   /* its readings never count: no PM table read at a step's end */
+    if (work_mhz > 0 && g.kind == CPK_STRETCH && step >= 1 && step <= g.nsel)   /* the timed chain's clock rides on the marker */
+        for (i = 0; i < p.s.ncore && i < CT_MAX_CORES; i++) if (p.s.core[i] == g.sel_core[step - 1]) p.work_mhz[i] = work_mhz;
     p.wrong = wrong; p.did_not_run = did_not_run; p.stopped_early = stopped_early;
     pthread_mutex_lock(&g.mcmu);
     mce_take_locked(1, step_t0, g.secs, post);   /* the counts rebuilt NOW: the step's row closes with every line read so far */
@@ -586,7 +795,8 @@ static void end_marker(int step, double step_t0, int wrong, int did_not_run, int
 static void *runner(void *arg)
 {
     cpk_boost_row rows[CT_MAX_CORES];
-    int k, nr, last_step = 0, sampler_ok;
+    cpk_stretch_row srows[CT_MAX_CORES];
+    int k, nr, nsr = 0, last_step = 0, sampler_ok;
     double last_t0 = 0;
     (void)arg;
     sampler_ok = !pthread_create(&g.sth, NULL, sampler, NULL);
@@ -594,22 +804,40 @@ static void *runner(void *arg)
         ctest_req rq;
         ctest_out out;
         char cw[200];
-        int wrong = 0, dnr = 0, early = 0;
-        double t0s;
+        int wrong = 0, dnr = 0, early = 0, stretch = g.kind == CPK_STRETCH;
+        double t0s, spin = -1;
+        char wk_why[160] = "";
         if (__atomic_load_n(&g.stop, __ATOMIC_SEQ_CST)) { pthread_mutex_lock(&g.mu); g.stopped = 1; pthread_mutex_unlock(&g.mu); break; }
         pthread_mutex_lock(&g.mu);
-        g.step = k; g.load = CL_INT; g.step_t0 = t0s = now_s(); g.step_left = g.secs;
-        snprintf(g.status, sizeof g.status, "%s (4.0): step %d of %d, %d busy core%s", kind_name(g.kind), k, g.nsteps, k, k > 1 ? "s" : "");
+        g.step = k; g.load = stretch ? CPK_LOAD_SPIN : CL_INT; g.step_t0 = t0s = now_s(); g.step_left = g.secs;
+        if (stretch) snprintf(g.status, sizeof g.status, "%s (4.0): core %d of %d (Core %d), one thread", kind_name(g.kind), k, g.nsteps, g.sel_core[k - 1]);
+        else snprintf(g.status, sizeof g.status, "%s (4.0): step %d of %d, %d busy core%s", kind_name(g.kind), k, g.nsteps, k, k > 1 ? "s" : "");
         pthread_mutex_unlock(&g.mu);
         last_step = k; last_t0 = t0s;
         memset(&rq, 0, sizeof rq);
-        rq.cpus = g.sel_cpu; rq.ncpu = k; rq.load = CL_INT; rq.secs = g.secs; rq.watchdog_s = CPK_WATCHDOG_S;
-        rq.stop = &g.stop; rq.tick = step_tick;
-        ctest_run(&rq, &out);
+        memset(&out, 0, sizeof out);
+        if (stretch) {   /* the timed chain on the core's first thread alone (its sibling idles); the sampler reads the PM table meanwhile */
+            cpk_work_req wr;
+            cpk_work_out wo;
+            memset(&wr, 0, sizeof wr);
+            wr.cpus = &g.sel_cpu[k - 1]; wr.ncpu = 1; wr.work = CPK_WORK_SPIN; wr.secs = g.secs; wr.stop = &g.stop;
+            cpk_worker_run(&wr, &wo);
+            out.after_s = wo.secs; out.cpu = g.sel_cpu[k - 1];
+            if (wo.failed) { out.verdict = CTEST_NOPIN; snprintf(wk_why, sizeof wk_why, "%s", wo.why); }
+            else if (wo.hung) out.verdict = CTEST_HANG;
+            else if (__atomic_load_n(&g.stop, __ATOMIC_SEQ_CST) && wo.secs < g.secs - 0.1) out.verdict = CTEST_STOP;
+            else out.verdict = CTEST_PASS;
+            if (out.verdict == CTEST_PASS || out.verdict == CTEST_STOP) spin = wo.spin_mhz[0];
+        } else {
+            rq.cpus = g.sel_cpu; rq.ncpu = k; rq.load = CL_INT; rq.secs = g.secs; rq.watchdog_s = CPK_WATCHDOG_S;
+            rq.stop = &g.stop; rq.tick = step_tick;
+            ctest_run(&rq, &out);
+        }
         pthread_mutex_lock(&g.mcmu);   /* "load = -1" under mcmu: the sampler cannot be counting this step's log meanwhile */
         pthread_mutex_lock(&g.mu);
         g.load = -1;
-        cores_words(cw, sizeof cw, k);
+        if (stretch) snprintf(cw, sizeof cw, "Core %d", g.sel_core[k - 1]);   /* one core per step: never "one of Cores ..." */
+        else cores_words(cw, sizeof cw, k);
         switch (out.verdict) {
         case CTEST_PASS: break;
         case CTEST_STOP: g.stopped = 1; early = 1; break;
@@ -623,7 +851,8 @@ static void *runner(void *arg)
             break;
         case CTEST_NOPIN:
             dnr = 1;
-            snprintf(g.end_why, sizeof g.end_why, "CPU %d is not available; the check stopped", out.cpu);
+            if (wk_why[0]) snprintf(g.end_why, sizeof g.end_why, "%s; the check stopped", wk_why);
+            else snprintf(g.end_why, sizeof g.end_why, "CPU %d is not available; the check stopped", out.cpu);
             break;
         case CTEST_NOLOAD: dnr = 1; snprintf(g.end_why, sizeof g.end_why, "the load could not start (out of memory); the check stopped"); break;
         case CTEST_NOTHREAD: dnr = 1; snprintf(g.end_why, sizeof g.end_why, "the load could not start (out of memory or threads); the check stopped"); break;
@@ -631,7 +860,7 @@ static void *runner(void *arg)
         }
         pthread_mutex_unlock(&g.mu);
         pthread_mutex_unlock(&g.mcmu);
-        end_marker(k, t0s, wrong, dnr, early, 0);   /* every step closes its row with a forced recount */
+        end_marker(k, t0s, wrong, dnr, early, 0, spin);   /* every step closes its row with a forced recount */
         if (out.verdict != CTEST_PASS) break;
     }
     __atomic_store_n(&g.quit, 1, __ATOMIC_SEQ_CST);
@@ -640,15 +869,16 @@ static void *runner(void *arg)
        recount; whatever it finds is the last step's, "around the step boundary" */
     if (g.mc && last_step) {
         if (!g.stopped) nap(mce_edge(g.secs));
-        end_marker(last_step, last_t0, 0, 0, 0, 1);
+        end_marker(last_step, last_t0, 0, 0, 0, 1, -1);
     }
     pthread_mutex_lock(&g.mu);
     if (g.stopped && !g.end_why[0]) snprintf(g.end_why, sizeof g.end_why, "stopped");
     if (g.stopped) snprintf(g.status, sizeof g.status, "%s (4.0) stopped: the rows so far are kept.", kind_name(g.kind));
     else if (g.end_why[0]) snprintf(g.status, sizeof g.status, "%s", g.end_why);
     else {
-        snprintf(g.end_why, sizeof g.end_why, "all %d steps ran", g.nsteps);
-        snprintf(g.status, sizeof g.status, "%s (4.0) finished: %d step%s.", kind_name(g.kind), g.nsteps, g.nsteps > 1 ? "s" : "");
+        snprintf(g.end_why, sizeof g.end_why, "all %d %ss ran", g.nsteps, g.kind == CPK_STRETCH ? "core" : "step");
+        snprintf(g.status, sizeof g.status, "%s (4.0) finished: %d %s%s.", kind_name(g.kind), g.nsteps, g.kind == CPK_STRETCH ? "core" : "step",
+                 g.nsteps > 1 ? "s" : "");
     }
     if (g.mce_total > 0) {
         size_t l = strlen(g.status);
@@ -660,9 +890,21 @@ static void *runner(void *arg)
         snprintf(g.status + l, sizeof g.status - l, " Machine checks were not fully watched (see the warning).");
     }
     g.step_left = 0;
-    nr = cpk_boost_rows(g.pts, g.npts, rows, CT_MAX_CORES);
+    nr = g.kind == CPK_STRETCH ? 0 : cpk_boost_rows(g.pts, g.npts, rows, CT_MAX_CORES);
+    if (g.kind == CPK_STRETCH) {
+        char who[80] = "";
+        int i;
+        nsr = cpk_stretch_rows(g.pts, g.npts, srows, CT_MAX_CORES);
+        for (i = 0; i < nsr; i++)   /* warns, changes nothing */
+            if (srows[i].verdict == CPK_STRETCH_SEEN && strlen(who) < 40)
+                snprintf(who + strlen(who), sizeof who - strlen(who), "%s%d", who[0] ? ", " : "", srows[i].core);
+        if (who[0]) {
+            snprintf(g.stretch_warn, sizeof g.stretch_warn, "stretching seen on Core %s: often a Curve Optimizer value too far negative (nothing changed)", who);
+            set_warn_locked();
+        }
+    }
     pthread_mutex_unlock(&g.mu);
-    write_record(rows, nr);
+    write_record(rows, nr, srows, nsr);
     pthread_mutex_lock(&g.mcmu);
     if (g.mc) { mcm_close(g.mc); g.mc = NULL; }
     pthread_mutex_unlock(&g.mcmu);
@@ -685,6 +927,27 @@ static void reap(void)   /* join a runner that has ended (call with g.mu not hel
     if (live) pthread_join(g.th, NULL);
 }
 
+/* one CPPC number of a CPU (sysfs, under the test root), else CPU 0's (nominal_freq / nominal_perf are one value per package);
+   -1 = not there */
+static double cpu_num(int cpu, const char *rel)
+{
+    char p[400], b[64];
+    int tries[2], i;
+    tries[0] = cpu; tries[1] = 0;
+    for (i = 0; i < (cpu == 0 ? 1 : 2); i++) {
+        FILE *f;
+        snprintf(p, sizeof p, "%s/sys/devices/system/cpu/cpu%d/%s", g.sysroot, tries[i], rel);
+        if ((f = fopen(p, "r"))) {
+            char *e;
+            double d = -1;
+            if (fgets(b, sizeof b, f)) { d = strtod(b, &e); if (e == b) d = -1; }
+            fclose(f);
+            if (d > 0) return d;
+        }
+    }
+    return -1;
+}
+
 int cpk_start(const cpk_cfg *c, char *why, size_t n)
 {
     cpm_sample *s0;
@@ -696,12 +959,12 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     if (!c) { if (n) snprintf(why, n, "no check was chosen"); return -1; }
     reap();
     if (cpk_active()) { if (n) snprintf(why, n, BUSY_WORDS); return -1; }
-    if (c->kind != CPK_BOOST) {
+    if (c->kind != CPK_BOOST && c->kind != CPK_STRETCH) {
         if (n) snprintf(why, n, "%s is not available in this build yet", kind_name(c->kind));
         return -1;
     }
     if (c->secs > CPK_MAX_SECS) { if (n) snprintf(why, n, "a step can be at most %d s", CPK_MAX_SECS); return -1; }
-    secs = c->secs > 0 ? c->secs : CPK_BOOST_SECS;
+    secs = c->secs > 0 ? c->secs : c->kind == CPK_STRETCH ? CPK_STRETCH_SECS : CPK_BOOST_SECS;
     if ((h = hook_num("SRS_TEST_CPUSEE_SECS")) > 0 && h <= CPK_MAX_SECS) secs = h;
     /* the cores and their CPPC order, from one CPU monitor sample */
     if (!(s0 = malloc(sizeof *s0))) { if (n) snprintf(why, n, "out of memory"); return -1; }
@@ -712,6 +975,11 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
         int core = s0->core[order[i]], want = c->ncores <= 0;
         for (j = 0; !want && j < c->ncores && j < CT_MAX_CORES; j++) want = c->cores[j] == core;
         if (want) { g.sel_core[nsel] = core; g.sel_cpu[nsel] = s0->cpu0[order[i]]; nsel++; }
+    }
+    for (i = 0; i < nsel; i++) {   /* each core's boost target: highest_perf -> MHz on the eCLK basis (nominal_freq is a 100 MHz-basis figure) */
+        double hp = cpu_num(g.sel_cpu[i], "cpufreq/amd_pstate_highest_perf");
+        if (hp < 0) hp = cpu_num(g.sel_cpu[i], "acpi_cppc/highest_perf");
+        g.tgt[i] = cpk_target_mhz((int)hp, (int)cpu_num(g.sel_cpu[i], "acpi_cppc/nominal_perf"), cpu_num(g.sel_cpu[i], "acpi_cppc/nominal_freq"), s0->ratio);
     }
     free(s0);
     if (!nsel) {
@@ -750,7 +1018,7 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     g.lock_fd = fd;
     g.stop = 0; g.quit = 0; g.step = 0; g.load = -1; g.step_left = 0;
     g.stopped = g.wrong = g.mce_total = 0;
-    g.status[0] = g.warn[0] = g.end_why[0] = g.mce_warn[0] = g.other_warn[0] = 0;
+    g.status[0] = g.warn[0] = g.end_why[0] = g.mce_warn[0] = g.other_warn[0] = g.stretch_warn[0] = 0;
     g.have_cpu0 = 0; g.other_max = 0;
     other_pct();   /* the baseline for another program's CPU use (before the sampler exists: it is the only other user) */
     g.mce_watched = g.mc != NULL;
@@ -815,6 +1083,8 @@ typedef struct {
     long long beat_ns;          /* __atomic: the last finished pass */
     long long pass_ns;          /* __atomic: the longest pass */
     double passes, spin;
+    double spin_sum, spin_last; int spin_n;   /* the timed chain: each 0.1 s slice after the warm-up, averaged */
+    long long t0_ns, warm_ns;
     long wrong;
 } cpk_wk;
 
@@ -855,10 +1125,14 @@ static void *wk_main(void *arg)
         } else {
             while (__atomic_load_n(&w->run, __ATOMIC_SEQ_CST) == 1) {
                 double m = cpk_spin_mhz((volatile int *)&w->run, 0.1);
-                if (m > 0) w->spin = m;
+                if (m > 0) {
+                    w->spin_last = m;
+                    if (ns_now() - w->t0_ns >= w->warm_ns) { w->spin_sum += m; w->spin_n++; }   /* the clock's ramp-up is not counted */
+                }
                 __atomic_store_n(&w->beat_ns, ns_now(), __ATOMIC_SEQ_CST);
                 if (m < 0) nap(0.05);   /* not available here: idle until the end */
             }
+            w->spin = w->spin_n ? w->spin_sum / w->spin_n : w->spin_last;
         }
     } else { w->seen = -1; w->fail = 1; }
     __atomic_store_n(&w->done, 1, __ATOMIC_SEQ_CST);
@@ -882,6 +1156,7 @@ void cpk_worker_run(const cpk_work_req *rq, cpk_work_out *out)
         w[i]->refs = 2;
         w[i]->cpu = rq->cpus[i]; w[i]->work = rq->work; w[i]->run = 1; w[i]->seen = -1;
         w[i]->beat_ns = t0;
+        w[i]->t0_ns = t0; w[i]->warm_ns = (long long)((rq->secs / 4 < 1.0 ? rq->secs / 4 : 1.0) * 1e9);
         if (pthread_create(&th[i], NULL, wk_main, w[i])) { free(w[i]); w[i] = NULL; nostart++; if (nostart_cpu < 0) nostart_cpu = rq->cpus[i]; continue; }
         live[i] = 1;
     }
@@ -946,9 +1221,39 @@ void cpk_worker_run(const cpk_work_req *rq, cpk_work_out *out)
     out->secs = (double)(ns_now() - t0) / 1e9;
 }
 
-/* Task 7 builds the timed dependency chain; until then nothing is measured */
+/* the timed dependency chain (x86-64): a block is 64 dependent "add $1, reg" on one register, 1 cycle each on Zen 4, so adds
+   per second are the core's real clock in Hz. The asm is volatile and the register an in / out operand, so the compiler can
+   neither drop the block nor fold the adds, and the final value goes to a volatile sink. The loop counter lives in another
+   register and its branch is not on the chain. The time is CLOCK_MONOTONIC, looked at every 2048 blocks (about 26 us) */
+#if defined(__x86_64__)
+static volatile unsigned long g_spin_sink;
+
+static inline unsigned long spin_block(unsigned long x)
+{
+    __asm__ volatile (".rept 64\n\tadd $1, %0\n\t.endr" : "+r"(x));
+    return x;
+}
+
+double cpk_spin_mhz(volatile int *run, double secs)
+{
+    unsigned long x = 0, blocks = 0;
+    long long t0, t1;
+    int j;
+    if (!run || !(secs > 0) || !isfinite(secs)) return -1;
+    t0 = t1 = ns_now();
+    while (__atomic_load_n(run, __ATOMIC_SEQ_CST) == 1 && (double)(t1 - t0) / 1e9 < secs) {
+        for (j = 0; j < 2048; j++) x = spin_block(x);
+        blocks += 2048;
+        t1 = ns_now();
+    }
+    g_spin_sink = x;
+    if (t1 - t0 < 10000000LL || !blocks) return -1;   /* under 10 ms of it: no result */
+    return (double)blocks * 64.0 / ((double)(t1 - t0) / 1e9) / 1e6;
+}
+#else
 double cpk_spin_mhz(volatile int *run, double secs)
 {
     (void)run; (void)secs;
-    return -1;
+    return -1;   /* not measured on this CPU */
 }
+#endif
