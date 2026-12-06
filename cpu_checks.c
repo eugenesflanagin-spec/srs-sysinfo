@@ -305,7 +305,182 @@ void cpk_stretch_words(const cpk_stretch_row *r, char *out, size_t n)
     snprintf(out, n, "%s%s%s %s.%s", r->stopped_early ? "Stopped early (a partial step). " : "", clause, hint, fr, src);
 }
 
+
+/* ---- V/F picture and Efficiency: the pure parts (task 8) ---- */
+
+static int basis_is_open(const cpm_sample *s)   /* the PM clock is not scaled by the eCLK ratio and C-1 has not settled its basis */
+{
+    return s->ratio > 0 && fabs(s->ratio - 1.0) > 1e-6 && !s->pm_clk_100;
+}
+
+typedef struct { double x0, y0, sx, sy, sxx, sxy; int n; } vf_acc;
+
+int cpk_vf(const cpk_point *p, int n, cpk_vf_core *out, int max)
+{
+    vf_acc *a;
+    int i, k, nc = 0, any_volt = 0, wrong = 0, incomplete = 0, mce = 0, unwatched = 0;
+    if (!p || n <= 0 || !out || max <= 0) return 0;
+    if (!(a = calloc((size_t)max, sizeof *a))) return 0;
+    for (i = 0; i < n; i++) {
+        const cpk_point *q = &p[i];
+        if (q->wrong) wrong = 1;
+        if (q->did_not_run || q->stopped_early) incomplete = 1;
+        if (q->mce < 0) unwatched = 1; else mce += q->mce;
+        if (q->load < 0 || !q->s.pm_ok) continue;   /* a step's end marker: its readings never count */
+        for (k = 0; k < q->s.ncore && k < CPM_MAXC && k < CT_MAX_CORES; k++) {
+            double mhz, v, x, y;
+            int j;
+            if (q->s.pm.chave[CPMC_VOLT][k] != CPM_OK) continue;
+            any_volt = 1;
+            if (!q->busy[k]) continue;   /* a core's points are its own, while it was loaded */
+            mhz = cpm_core_mhz(&q->s, CPMC_CLK_EFF, k);
+            v = q->s.pm.c[CPMC_VOLT][k];
+            if (!(mhz > 0) || !(v > 0)) continue;
+            for (j = 0; j < nc && out[j].core != q->s.core[k]; j++) { }
+            if (j == nc) {
+                if (nc == max) continue;
+                memset(&out[nc], 0, sizeof out[nc]);
+                out[nc].core = q->s.core[k];
+                out[nc].slope_mv_per_100mhz = NAN;
+                out[nc].top_mhz = out[nc].top_v = -1;
+                nc++;
+            }
+            x = mhz / 100.0; y = v * 1000.0;
+            if (!a[j].n) { a[j].x0 = x; a[j].y0 = y; }
+            a[j].n++;
+            a[j].sx += x - a[j].x0; a[j].sy += y - a[j].y0;
+            a[j].sxx += (x - a[j].x0) * (x - a[j].x0); a[j].sxy += (x - a[j].x0) * (y - a[j].y0);
+            if (out[j].npt < 256) { out[j].mhz[out[j].npt] = mhz; out[j].volt[out[j].npt] = v; out[j].npt++; }
+            out[j].nread++;
+            if (mhz > out[j].top_mhz) { out[j].top_mhz = mhz; out[j].top_v = v; }
+            if (basis_is_open(&q->s)) out[j].basis_open = 1;
+        }
+    }
+    if (!any_volt) { free(a); return -1; }
+    for (k = 0; k < nc; k++) {
+        double d = a[k].n * a[k].sxx - a[k].sx * a[k].sx;
+        if (a[k].n >= 2 && d > 1e-6 * a[k].n * a[k].n)   /* (100 MHz)^2: under 10 MHz of spread there is no line */
+            out[k].slope_mv_per_100mhz = (a[k].n * a[k].sxy - a[k].sx * a[k].sy) / d;
+        out[k].wrong = wrong; out[k].incomplete = incomplete; out[k].mce = mce; out[k].mce_unwatched = unwatched;
+    }
+    free(a);
+    return nc;
+}
+
+void cpk_vf_words(const cpk_vf_core *c, char *out, size_t n)
+{
+    char head[260], tail[400] = "", top[80];
+    if (!n) return;
+    if (c->basis_open)   /* the clock's basis is open (C-1): points, never a firm curve, no top and no slope */
+        snprintf(head, sizeof head, "Core %d: %d observed point%s, unconfirmed: the PM table's clock is not scaled by the eCLK until the owner's check (C-1) settles its basis, so no highest clock and no slope are stated.",
+                 c->core, c->nread, c->nread == 1 ? "" : "s");
+    else {
+        char a[32];
+        mhz_commas(a, sizeof a, c->top_mhz);
+        snprintf(top, sizeof top, "Highest clock %s MHz at %.3f V", a, c->top_v);
+        if (isnan(c->slope_mv_per_100mhz))
+            snprintf(head, sizeof head, "Core %d (observed, %d point%s): %s; no slope (it needs two points at different clocks).", c->core, c->nread, c->nread == 1 ? "" : "s", top);
+        else
+            snprintf(head, sizeof head, "Core %d (observed, %d point%s): %s; slope %.1f mV per 100 MHz.", c->core, c->nread, c->nread == 1 ? "" : "s", top, c->slope_mv_per_100mhz);
+    }
+    if (c->incomplete) snprintf(tail + strlen(tail), sizeof tail - strlen(tail), " This is a partial picture: a step did not run or was stopped early.");
+    if (c->wrong) snprintf(tail + strlen(tail), sizeof tail - strlen(tail), " A step's load gave a wrong result.");
+    if (c->mce_unwatched) snprintf(tail + strlen(tail), sizeof tail - strlen(tail), " Machine checks: not watched.");
+    if (c->mce > 0) snprintf(tail + strlen(tail), sizeof tail - strlen(tail), " Machine checks logged: %s%d.", c->mce_unwatched ? "at least " : "", c->mce);
+    snprintf(out, n, "%s%s", head, tail);
+}
+
+const char *cpk_eff_why(int rc)
+{
+    if (rc == -1) return CPK_EFF_NO_PPT;
+    if (rc == -2) return "the run was not a complete, clean one (stopped early, a wrong result, did not run, or no whole pass finished)";
+    return "";
+}
+
+int cpk_eff(const cpk_point *p, int n, double passes, cpk_eff_run *out)
+{
+    int i, k, nppt = 0, bad = 0, mce = 0, unwatched = 0, nclk = 0, bpm = 0, bcpu = 0, open = 0;
+    double t_first = 0, t_last = 0, t_prev = 0, w_prev = 0, area = 0, mark_secs = -1, sclk = 0, w, first_w = 0;
+    if (!out) return -1;
+    memset(out, 0, sizeof *out);
+    out->per_joule = out->joules = out->avg_w = out->avg_mhz = -1;
+    out->lim_ppt = out->lim_tdc = out->lim_edc = out->lim_thm = -1;
+    out->mce = -1; out->passes = passes; out->secs = -1;
+    if (!p || n <= 0) return -1;
+    for (i = 0; i < n; i++) {
+        const cpk_point *q = &p[i];
+        if (q->wrong || q->did_not_run || q->stopped_early) bad = 1;
+        if (q->mce < 0) unwatched = 1; else mce += q->mce;
+        if (q->load < 0) {   /* the step's end marker: the step's real length; its readings never count */
+            if (mark_secs < 0) mark_secs = q->t_s - q->step_t_s;
+            continue;
+        }
+        for (k = 0; k < q->s.ncore && k < CT_MAX_CORES; k++) {   /* the busy cores' effective clock, the PM table's where read */
+            double m = cpm_core_mhz(&q->s, CPMC_CLK_EFF, k);
+            if (!q->busy[k]) continue;
+            if (m > 0) { bpm = 1; if (basis_is_open(&q->s)) open = 1; }
+            else if (q->s.cur_mhz[k] > 0) { m = q->s.cur_mhz[k]; bcpu = 1; }
+            else continue;
+            sclk += m; nclk++;
+        }
+        if (!q->s.pm_ok || cpm_get(&q->s.pm, CPMF_PPT, &w) != CPM_OK) continue;
+        if (!nppt) {
+            double v;
+            first_w = w; t_first = q->t_s;
+            if (cpm_get(&q->s.pm, CPMF_PPT_LIMIT, &v) == CPM_OK) out->lim_ppt = v;
+            if (cpm_get(&q->s.pm, CPMF_TDC_LIMIT, &v) == CPM_OK) out->lim_tdc = v;
+            if (cpm_get(&q->s.pm, CPMF_EDC_LIMIT, &v) == CPM_OK) out->lim_edc = v;
+            if (cpm_get(&q->s.pm, CPMF_THM_LIMIT, &v) == CPM_OK) out->lim_thm = v;
+        } else if (q->t_s > t_prev) area += (w + w_prev) / 2.0 * (q->t_s - t_prev);
+        else continue;   /* time did not move forward: not a new reading */
+        t_prev = t_last = q->t_s; w_prev = w;
+        nppt++;
+    }
+    out->mce = mce > 0 ? mce : unwatched ? -1 : 0;
+    if (bad) return -2;
+    if (!nppt) return -1;
+    out->nsamp = nppt;
+    out->covered_s = t_last - t_first;
+    out->avg_w = nppt >= 2 && t_last > t_first ? area / (t_last - t_first) : first_w;
+    out->secs = mark_secs > 0 ? mark_secs : (nppt >= 2 ? t_last - t_first : -1);
+    if (!(out->secs > 0)) { out->avg_w = -1; return -1; }   /* no way to say how long the run was */
+    out->avg_mhz = nclk ? sclk / nclk : -1;
+    out->clk_src = bpm && bcpu ? CPK_SRC_MIXED : bpm ? CPK_SRC_PM : bcpu ? CPK_SRC_CPUFREQ : CPK_SRC_NONE;
+    out->basis_open = open;
+    out->when = (long long)time(NULL);
+    if (!(passes > 0)) { out->avg_w = out->avg_mhz = -1; return -2; }   /* no whole pass finished: nothing was measured */
+    out->joules = out->avg_w * out->secs;
+    if (!(out->joules > 0)) { out->joules = out->avg_w = -1; return -1; }
+    out->per_joule = passes / out->joules;
+    return 0;
+}
+
+double cpk_eff_change_pct(const cpk_eff_run *now, const cpk_eff_run *before)
+{
+    if (!now || !before || !(now->per_joule > 0) || !(before->per_joule > 0)) return NAN;
+    return (now->per_joule / before->per_joule - 1.0) * 100.0;
+}
+
+void cpk_eff_words(const cpk_eff_run *r, char *out, size_t n)
+{
+    char clk[120] = "", mc[100] = "", a[32];
+    if (!n) return;
+    if (!(r->per_joule > 0)) { snprintf(out, n, "Efficiency: no score."); return; }
+    if (r->avg_mhz > 0) {
+        mhz_commas(a, sizeof a, r->avg_mhz);
+        snprintf(clk, sizeof clk, " at %s MHz (%s)", a,
+                 r->clk_src == CPK_SRC_CPUFREQ ? "cpufreq's clock" :
+                 r->basis_open ? "the PM table's clock, unconfirmed basis: C-1" : r->clk_src == CPK_SRC_MIXED ? "mixed clock sources" : "the PM table's clock");
+    }
+    if (r->mce < 0) snprintf(mc, sizeof mc, " Machine checks: not watched.");
+    else if (r->mce > 0) snprintf(mc, sizeof mc, " WARNING: %d machine check%s logged during the run.", r->mce, r->mce > 1 ? "s were" : " was");
+    snprintf(out, n, "Efficiency: %.4g passes per joule (%.0f passes, %.0f J from the PM table's PPT, average %.1f W%s over %.0f s).%s",
+             r->per_joule, r->passes, r->joules, r->avg_w, clk, r->secs, mc);
+}
+
 /* ---------------------------------------------------------------- the runner's state */
+
+#define CPK_MAX_STEPS (2 * CT_MAX_CORES + 3)
 
 static struct {
     pthread_mutex_t mu;
@@ -329,13 +504,16 @@ static struct {
     mcm *mc; int mce_watched, mce_lost, lost0, pend_mce, pend_boundary;
     char sysroot[200];
     double tgt[CT_MAX_CORES];   /* the boost target of sel_core[k] (real MHz, -1 = not known) */
-    char stretch_warn[100];
+    char kind_warn[100];        /* a note of the check's own (a skipped load; Clock stretch's "stretching seen") */
+    /* the steps: busy cores = sel_*[st_lo .. st_hi) running st_load (a CL_* id, or CPK_LOAD_SPIN) */
+    int st_load[CPK_MAX_STEPS], st_lo[CPK_MAX_STEPS], st_hi[CPK_MAX_STEPS];
+    double passes; int eff_rc; cpk_eff_run eff; char co_line[300];   /* Efficiency */
     unsigned long long cpu_busy0, cpu_tot0, self0; int have_cpu0; double other_max;
 } g = { .mu = PTHREAD_MUTEX_INITIALIZER, .mcmu = PTHREAD_MUTEX_INITIALIZER, .lock_fd = -1 };
 
 static void set_warn_locked(void)
 {
-    snprintf(g.warn, sizeof g.warn, "%s%s%s%s%s", g.stretch_warn, g.stretch_warn[0] && (g.mce_warn[0] || g.other_warn[0]) ? "; " : "",
+    snprintf(g.warn, sizeof g.warn, "%s%s%s%s%s", g.kind_warn, g.kind_warn[0] && (g.mce_warn[0] || g.other_warn[0]) ? "; " : "",
              g.mce_warn, g.mce_warn[0] && g.other_warn[0] ? "; " : "", g.other_warn);
 }
 
@@ -392,11 +570,12 @@ static void add_point_locked(const cpk_point *p)
 
 static void fill_busy(cpk_point *p, int step)
 {
-    int i, k, lo = g.kind == CPK_STRETCH ? step - 1 : 0;   /* Clock stretch: the step's one core; Boost: the first step cores */
+    int i, k, lo = 0, hi = 0;   /* the step's busy cores: sel[lo .. hi) (Boost: the first k; stretch and V/F single threads: one) */
+    if (step >= 1 && step <= g.nsteps && step <= CPK_MAX_STEPS) { lo = g.st_lo[step - 1]; hi = g.st_hi[step - 1]; }
     p->nbusy = 0;
     memset(p->busy, 0, sizeof p->busy);
     for (i = 0; i < p->s.ncore && i < CT_MAX_CORES; i++)
-        for (k = lo; k < step && k < g.nsel; k++)
+        for (k = lo; k < hi && k < g.nsel; k++)
             if (p->s.core[i] == g.sel_core[k]) { p->busy[i] = 1; p->nbusy++; break; }
 }
 
@@ -476,7 +655,7 @@ static void *sampler(void *arg)
         pthread_mutex_lock(&g.mcmu);
         pthread_mutex_lock(&g.mu);
         step = g.step; load = g.load; t0s = g.step_t0; secs = g.secs;
-        if (g.kind == CPK_STRETCH && load >= 0) { double l = t0s + secs - now_s(); g.step_left = l > 0 ? l : 0; }   /* no ctest tick here */
+        if ((g.kind == CPK_STRETCH || g.kind == CPK_EFF) && load >= 0) { double l = t0s + secs - now_s(); g.step_left = l > 0 ? l : 0; }   /* no ctest tick here */
         pthread_mutex_unlock(&g.mu);
         if (load >= 0) mce_take_locked(0, t0s, secs, 0);
         pthread_mutex_unlock(&g.mcmu);
@@ -647,6 +826,218 @@ static void write_record(const cpk_boost_row *r, int nr, const cpk_stretch_row *
     free(body);
 }
 
+
+/* ---- task 8: the run record's "vf" and "eff" keys, and Efficiency's history ---- */
+
+static const char *src_word(int s)
+{
+    return s == CPK_SRC_PM ? "pm" : s == CPK_SRC_CPUFREQ ? "cpufreq" : s == CPK_SRC_MIXED ? "mixed" : "none";
+}
+
+static void emit_run(FILE *f, const cpk_eff_run *r)
+{
+    fprintf(f, "{\"when\": %lld, \"secs\": ", r->when);
+    jnum(f, r->secs, 2); fputs(", \"passes\": ", f);
+    jnum(f, r->passes, 0); fputs(", \"joules\": ", f);
+    jnum(f, r->joules, 1); fputs(", \"per_joule\": ", f);
+    jnum(f, r->per_joule, 6); fputs(", \"avg_w\": ", f);
+    jnum(f, r->avg_w, 2); fputs(", \"avg_mhz\": ", f);
+    jnum(f, r->avg_mhz, 0); fputs(", \"co_line\": ", f);
+    jesc(f, r->co_line);
+    fputs(", \"limits\": {\"ppt\": ", f);
+    jnum(f, r->lim_ppt, 1); fputs(", \"tdc\": ", f);
+    jnum(f, r->lim_tdc, 1); fputs(", \"edc\": ", f);
+    jnum(f, r->lim_edc, 1); fputs(", \"thm\": ", f);
+    jnum(f, r->lim_thm, 1); fputs("}, \"mce\": ", f);
+    if (r->mce < 0) fputs("null", f); else fprintf(f, "%d", r->mce);
+    fprintf(f, ", \"nsamp\": %d, \"covered_s\": ", r->nsamp);
+    jnum(f, r->covered_s, 1);
+    fprintf(f, ", \"clock\": \"%s\", \"basis_open\": %s}", src_word(r->clk_src), r->basis_open ? "true" : "false");
+}
+
+static double jd(const char *obj, const char *key, double none)   /* a number of an object, "none" when missing or null */
+{
+    const char *v = obj ? tj_key(obj, key) : NULL, *e;
+    double d;
+    if (!v) return none;
+    e = tj_decimal(v, &d);
+    return e == v || !isfinite(d) ? none : d;
+}
+
+static void parse_run(const char *o, cpk_eff_run *r)
+{
+    const char *lim = tj_key(o, "limits"), *clk = tj_key(o, "clock");
+    char w[24] = "";
+    memset(r, 0, sizeof *r);
+    r->when = (long long)jd(o, "when", 0);
+    r->secs = jd(o, "secs", -1); r->passes = jd(o, "passes", -1); r->joules = jd(o, "joules", -1);
+    r->per_joule = jd(o, "per_joule", -1); r->avg_w = jd(o, "avg_w", -1); r->avg_mhz = jd(o, "avg_mhz", -1);
+    r->lim_ppt = jd(lim, "ppt", -1); r->lim_tdc = jd(lim, "tdc", -1); r->lim_edc = jd(lim, "edc", -1); r->lim_thm = jd(lim, "thm", -1);
+    r->mce = (int)jd(o, "mce", -1); r->nsamp = (int)jd(o, "nsamp", 0); r->covered_s = jd(o, "covered_s", -1);
+    if (tj_key(o, "co_line")) tj_text(tj_key(o, "co_line"), r->co_line, sizeof r->co_line);
+    if (clk && tj_text(clk, w, sizeof w)) r->clk_src = !strcmp(w, "pm") ? CPK_SRC_PM : !strcmp(w, "cpufreq") ? CPK_SRC_CPUFREQ : !strcmp(w, "mixed") ? CPK_SRC_MIXED : CPK_SRC_NONE;
+    r->basis_open = tj_true(tj_key(o, "basis_open"));
+}
+
+static pthread_mutex_t hist_mu = PTHREAD_MUTEX_INITIALIZER;   /* one history writer in this process (the runner, a front end) */
+
+static char *rec_slurp(const char *path)   /* the record, NUL-ended; NULL = none / empty / too big */
+{
+    char *t = NULL;
+    struct stat sb;
+    FILE *f = fopen(path, "r");
+    size_t n;
+    if (!f) return NULL;
+    if (fstat(fileno(f), &sb) || sb.st_size <= 0 || sb.st_size > (4 << 20) || !(t = malloc((size_t)sb.st_size + 1))) { fclose(f); return NULL; }
+    n = fread(t, 1, (size_t)sb.st_size, f);
+    fclose(f);
+    t[n] = 0;
+    return t;
+}
+
+static int rec_ok(const char *t)   /* one JSON object and nothing after it */
+{
+    const char *p = tj_ws(t), *e;
+    return *p == '{' && (e = tj_skip(p, 0)) && !*tj_ws(e);
+}
+
+static int history_locked(cpk_eff_run *runs, int max)
+{
+    char path[600], bad[620], *t;
+    const char *h, *o;
+    int i, n = 0;
+    if (!runs || max <= 0) return 0;
+    rr_state_path(path, sizeof path, REC_NAME, 0);
+    if (!(t = rec_slurp(path))) return 0;
+    if (!rec_ok(t)) {   /* damaged: set aside, start empty */
+        snprintf(bad, sizeof bad, "%s.bad", path);
+        if (rename(path, bad)) { /* written over by the next save anyway */ }
+        free(t);
+        return 0;
+    }
+    if ((h = tj_key(t, "eff_history")))
+        for (i = 0; i < CPK_HISTORY && n < max && (o = tj_at(h, i)); i++) parse_run(o, &runs[n++]);
+    free(t);
+    return n;
+}
+
+int cpk_eff_history(cpk_eff_run *runs, int max)
+{
+    int n;
+    pthread_mutex_lock(&hist_mu);
+    n = history_locked(runs, max);
+    pthread_mutex_unlock(&hist_mu);
+    return n;
+}
+
+/* the record with key "mine" = body (a JSON value) and the other keys as they are; atomic (rr_write_synced) */
+static int save_keyed(const char *mine, const char *body_json)
+{
+    char path[600], *body = NULL;
+    size_t len = 0;
+    FILE *f;
+    int rc;
+    rr_state_path(path, sizeof path, REC_NAME, 1);
+    if (!(f = open_memstream(&body, &len))) { errno = ENOMEM; return -1; }
+    fprintf(f, "{\"%s\": %s", mine, body_json);
+    keep_other_keys(f, path, mine);
+    fputs("}\n", f);
+    fclose(f);
+    rc = body ? rr_write_synced(path, body) : -1;
+    free(body);
+    return rc == -2 ? 0 : rc;   /* -2 = in place, the folder not synced: the file is there */
+}
+
+int cpk_eff_save(const cpk_eff_run *r)
+{
+    cpk_eff_run *h;
+    char *js = NULL;
+    size_t len = 0;
+    FILE *f;
+    int n, i, rc;
+    if (!r) return -1;
+    if (!(h = calloc(CPK_HISTORY, sizeof *h))) { errno = ENOMEM; return -1; }
+    pthread_mutex_lock(&hist_mu);
+    n = history_locked(h, CPK_HISTORY - 1);   /* a damaged file is set aside here, so the rewrite starts empty */
+    if (!(f = open_memstream(&js, &len))) { pthread_mutex_unlock(&hist_mu); free(h); errno = ENOMEM; return -1; }
+    fputc('[', f);
+    emit_run(f, r);
+    for (i = 0; i < n; i++) { fputs(", ", f); emit_run(f, &h[i]); }
+    fputc(']', f);
+    fclose(f);
+    rc = js ? save_keyed("eff_history", js) : -1;
+    pthread_mutex_unlock(&hist_mu);
+    free(js);
+    free(h);
+    return rc;
+}
+
+static void note_save_failed(void)
+{
+    pthread_mutex_lock(&g.mu);
+    snprintf(g.other_warn + strlen(g.other_warn), sizeof g.other_warn - strlen(g.other_warn), "%sthe result could not be saved (%s)",
+             g.other_warn[0] ? "; " : "", strerror(errno));
+    set_warn_locked();
+    pthread_mutex_unlock(&g.mu);
+}
+
+/* the "vf" key: one row per core (the observed points' summary) */
+static void write_vf_record(const cpk_vf_core *v, int nv)
+{
+    char *js = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&js, &len);
+    int i;
+    if (!f) return;
+    fprintf(f, "{\"when\": %lld, \"secs\": ", (long long)time(NULL));
+    jnum(f, g.secs, 1);
+    fputs(", \"cores\": [", f);
+    for (i = 0; i < g.nsel; i++) fprintf(f, "%s%d", i ? ", " : "", g.sel_core[i]);
+    fprintf(f, "], \"steps\": %d, \"stopped\": %s, \"wrong\": %s, \"mce_watched\": %s, \"end_why\": ", g.nsteps,
+            g.stopped ? "true" : "false", g.wrong ? "true" : "false", g.mce_watched && !g.mce_lost ? "true" : "false");
+    jesc(f, g.end_why);
+    fputs(", \"note\": \"observed: the PM table's effective clock and core voltage while the core was loaded; the SMU's own curve is not readable\", \"rows\": [", f);
+    for (i = 0; i < nv; i++) {
+        const cpk_vf_core *q = &v[i];
+        int open = q->basis_open;
+        fprintf(f, "%s{\"core\": %d, \"points\": %d, \"slope_mv_per_100mhz\": ", i ? ", " : "", q->core, q->nread);
+        if (open || isnan(q->slope_mv_per_100mhz)) fputs("null", f); else jnum(f, q->slope_mv_per_100mhz, 2);   /* no slope on an open basis */
+        fputs(", \"top_mhz\": ", f);
+        if (open) fputs("null", f); else jnum(f, q->top_mhz, 0);
+        fputs(", \"top_v\": ", f);
+        if (open) fputs("null", f); else jnum(f, q->top_v, 3);
+        fprintf(f, ", \"unconfirmed\": %s, \"incomplete\": %s, \"wrong\": %s, \"mce\": ", open ? "true" : "false", q->incomplete ? "true" : "false", q->wrong ? "true" : "false");
+        if (q->mce_unwatched && !q->mce) fputs("null", f); else fprintf(f, "%d", q->mce);
+        fprintf(f, ", \"mce_missed\": %s}", q->mce_unwatched && q->mce > 0 ? "true" : "false");
+    }
+    fputs("]}", f);
+    fclose(f);
+    if (js && save_keyed("vf", js) == -1) note_save_failed();
+    free(js);
+}
+
+/* the "eff" key: the last result, or why there is none */
+static void write_eff_record(void)
+{
+    char *js = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&js, &len);
+    if (!f) return;
+    fprintf(f, "{\"ok\": %s, \"stopped\": %s, \"wrong\": %s, \"mce_watched\": %s, \"passes\": ", g.eff_rc == 0 ? "true" : "false",
+            g.stopped ? "true" : "false", g.wrong ? "true" : "false", g.mce_watched && !g.mce_lost ? "true" : "false");
+    jnum(f, g.passes, 0);
+    fputs(", \"why\": ", f);
+    jesc(f, g.eff_rc == 0 ? "" : cpk_eff_why(g.eff_rc));
+    fputs(", \"end_why\": ", f);
+    jesc(f, g.end_why);
+    fputs(", \"run\": ", f);
+    if (g.eff_rc == 0) emit_run(f, &g.eff); else fputs("null", f);
+    fputc('}', f);
+    fclose(f);
+    if (js && save_keyed("eff", js) == -1) note_save_failed();
+    free(js);
+}
+
 static void cell_num(char *b, size_t n, double v, int d, const char *unit)
 {
     char *c;
@@ -695,6 +1086,63 @@ static char *stretch_report_text(const cpk_status *st)
     return buf;
 }
 
+static char *vf_report_text(const cpk_status *st)
+{
+    cpk_vf_core *v = calloc(CT_MAX_CORES, sizeof *v);
+    char *buf = NULL, w[700];
+    size_t len = 0;
+    FILE *f;
+    int i, nv;
+    if (!v) return NULL;
+    if (!(f = open_memstream(&buf, &len))) { free(v); return NULL; }
+    fprintf(f, "%s (4.0)\n%s\n", kind_name(st->kind), st->status);
+    if (st->warn[0]) fprintf(f, "Warning: %s\n", st->warn);
+    nv = cpk_vf(st->pts, st->npts, v, CT_MAX_CORES);
+    fputs("\nThis is the OBSERVED voltage against clock: what the PM table reported (a core's effective clock and core voltage in one\n"
+          "reading) while that core was loaded, from light to heavy loads. The SMU's own curve cannot be read.\n\n", f);
+    if (nv < 0) fprintf(f, "%s.\n", CPK_VF_NO_VOLT);
+    else if (!nv) fputs("(no points: no core was read loaded with a clock and a voltage)\n", f);
+    for (i = 0; i < nv; i++) {
+        cpk_vf_words(&v[i], w, sizeof w);
+        fprintf(f, "%s\n", w);
+    }
+    fputs("\nMachine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
+    fclose(f);
+    free(v);
+    return buf;
+}
+
+static char *eff_report_text(const cpk_status *st)
+{
+    char *buf = NULL, w[700];
+    size_t len = 0;
+    FILE *f;
+    cpk_eff_run *h;
+    int nh;
+    if (!(f = open_memstream(&buf, &len))) return NULL;
+    fprintf(f, "%s (4.0)\n%s\n", kind_name(st->kind), st->status);
+    if (st->warn[0]) fprintf(f, "Warning: %s\n", st->warn);
+    fputs("\nA fixed workload (all-core Integer, one thread per core). The score is its whole passes; the energy is the PM table's package\n"
+          "power (PPT) over the run. A higher number of passes per joule is more work for the same energy.\n\n", f);
+    if (st->eff_rc == 0) {
+        cpk_eff_words(&st->eff, w, sizeof w);
+        fprintf(f, "%s\n", w);
+        if (st->eff.co_line[0]) fprintf(f, "Curve Optimizer when the run started: %s\n", st->eff.co_line);
+        if (st->eff.lim_ppt > 0) fprintf(f, "PPT limit %.0f W.\n", st->eff.lim_ppt);
+            if ((h = calloc(CPK_HISTORY, sizeof *h))) {
+            nh = cpk_eff_history(h, CPK_HISTORY);
+            if (nh >= 2 && llabs(h[0].when - st->eff.when) <= 5) {   /* h[0] is this run (the runner saved it); h[1] is the one before */
+                double ch = cpk_eff_change_pct(&st->eff, &h[1]);
+                if (!isnan(ch)) fprintf(f, "Compared with the run before: %+.1f %% work per joule.\n", ch);
+            }
+            free(h);
+        }
+    } else fprintf(f, "No score: %s.\n", cpk_eff_why(st->eff_rc));
+    fputs("\nMachine checks are placed by when SRS read their line from the kernel log, not by when the error happened.\n", f);
+    fclose(f);
+    return buf;
+}
+
 char *cpk_report_text(const cpk_status *st)
 {
     cpk_boost_row r[CT_MAX_CORES];
@@ -703,6 +1151,8 @@ char *cpk_report_text(const cpk_status *st)
     FILE *f;
     int i, nr;
     if (st && st->kind == CPK_STRETCH) return stretch_report_text(st);
+    if (st && st->kind == CPK_VF) return vf_report_text(st);
+    if (st && st->kind == CPK_EFF) return eff_report_text(st);
     if (!st || !(f = open_memstream(&buf, &len))) return NULL;
     fprintf(f, "%s (4.0)\n%s\n", kind_name(st->kind), st->status);
     if (st->warn[0]) fprintf(f, "Warning: %s\n", st->warn);
@@ -775,14 +1225,14 @@ static int step_tick(void *arg, double elapsed_s, double left_s)
     return 0;
 }
 
-/* "Core 1" or "one of Cores 1, 0 (this check cannot tell which; the Core Cycler can)" */
-static void cores_words(char *b, size_t n, int k)
+/* "Core 1" or "one of Cores 1, 0 (this check cannot tell which; the Core Cycler can)": the step's busy cores sel[lo .. hi) */
+static void cores_words(char *b, size_t n, int lo, int hi)
 {
     size_t l;
     int i;
-    if (k == 1) { snprintf(b, n, "Core %d", g.sel_core[0]); return; }
+    if (hi - lo == 1) { snprintf(b, n, "Core %d", g.sel_core[lo]); return; }
     l = (size_t)snprintf(b, n, "one of Cores");
-    for (i = 0; i < k && l < n; i++) l += (size_t)snprintf(b + l, n - l, "%s %d", i ? "," : "", g.sel_core[i]);
+    for (i = lo; i < hi && l < n; i++) l += (size_t)snprintf(b + l, n - l, "%s %d", i > lo ? "," : "", g.sel_core[i]);
     if (l < n) snprintf(b + l, n - l, " (this check cannot tell which; the Core Cycler can)");
 }
 
@@ -817,13 +1267,18 @@ static void *runner(void *arg)
         ctest_req rq;
         ctest_out out;
         char cw[200];
-        int wrong = 0, dnr = 0, early = 0, stretch = g.kind == CPK_STRETCH;
+        int wrong = 0, dnr = 0, early = 0, stretch = g.kind == CPK_STRETCH, eff = g.kind == CPK_EFF, lo = g.st_lo[k - 1], hi = g.st_hi[k - 1];
         double t0s, spin = -1;
         char wk_why[160] = "";
         if (__atomic_load_n(&g.stop, __ATOMIC_SEQ_CST)) { pthread_mutex_lock(&g.mu); g.stopped = 1; pthread_mutex_unlock(&g.mu); break; }
         pthread_mutex_lock(&g.mu);
-        g.step = k; g.load = stretch ? CPK_LOAD_SPIN : CL_INT; g.step_t0 = t0s = now_s(); g.step_left = g.secs;
+        g.step = k; g.load = g.st_load[k - 1]; g.step_t0 = t0s = now_s(); g.step_left = g.secs;
         if (stretch) snprintf(g.status, sizeof g.status, "%s (4.0): core %d of %d (Core %d), one thread", kind_name(g.kind), k, g.nsteps, g.sel_core[k - 1]);
+        else if (g.kind == CPK_VF)
+            snprintf(g.status, sizeof g.status, "%s (4.0): step %d of %d, %s on %s", kind_name(g.kind), k, g.nsteps, cl_name[g.load],
+                     g.st_hi[k - 1] - g.st_lo[k - 1] > 1 ? "every core" : "one thread of one core");
+        else if (g.kind == CPK_EFF)
+            snprintf(g.status, sizeof g.status, "%s (4.0): the fixed workload (Integer) on %d core%s, one thread each", kind_name(g.kind), g.nsel, g.nsel > 1 ? "s" : "");
         else snprintf(g.status, sizeof g.status, "%s (4.0): step %d of %d, %d busy core%s", kind_name(g.kind), k, g.nsteps, k, k > 1 ? "s" : "");
         pthread_mutex_unlock(&g.mu);
         last_step = k; last_t0 = t0s;
@@ -841,8 +1296,23 @@ static void *runner(void *arg)
             else if (__atomic_load_n(&g.stop, __ATOMIC_SEQ_CST) && wo.secs < g.secs - 0.1) out.verdict = CTEST_STOP;
             else out.verdict = CTEST_PASS;
             if (out.verdict == CTEST_PASS || out.verdict == CTEST_STOP) spin = wo.spin_mhz[0];
+        } else if (eff) {   /* the fixed workload: all-core CL_INT, one thread per core, counted in whole passes; the sampler reads the PM table meanwhile */
+            cpk_work_req wr;
+            cpk_work_out wo;
+            memset(&wr, 0, sizeof wr);
+            wr.cpus = g.sel_cpu; wr.ncpu = g.nsel; wr.work = CPK_WORK_INT; wr.secs = g.secs; wr.stop = &g.stop;
+            cpk_worker_run(&wr, &wo);
+            out.after_s = wo.secs; out.cpu = g.sel_cpu[0];
+            if (wo.failed) { out.verdict = CTEST_NOPIN; snprintf(wk_why, sizeof wk_why, "%s", wo.why); }
+            else if (wo.wrong > 0) out.verdict = CTEST_WRONG;
+            else if (wo.hung) out.verdict = CTEST_HANG;
+            else if (__atomic_load_n(&g.stop, __ATOMIC_SEQ_CST) && wo.secs < g.secs - 0.1) out.verdict = CTEST_STOP;
+            else out.verdict = CTEST_PASS;
+            pthread_mutex_lock(&g.mu);
+            g.passes = wo.passes;
+            pthread_mutex_unlock(&g.mu);
         } else {
-            rq.cpus = g.sel_cpu; rq.ncpu = k; rq.load = CL_INT; rq.secs = g.secs; rq.watchdog_s = CPK_WATCHDOG_S;
+            rq.cpus = &g.sel_cpu[lo]; rq.ncpu = hi - lo; rq.load = g.st_load[k - 1]; rq.secs = g.secs; rq.watchdog_s = CPK_WATCHDOG_S;
             rq.stop = &g.stop; rq.tick = step_tick;
             ctest_run(&rq, &out);
         }
@@ -850,7 +1320,7 @@ static void *runner(void *arg)
         pthread_mutex_lock(&g.mu);
         g.load = -1;
         if (stretch) snprintf(cw, sizeof cw, "Core %d", g.sel_core[k - 1]);   /* one core per step: never "one of Cores ..." */
-        else cores_words(cw, sizeof cw, k);
+        else cores_words(cw, sizeof cw, lo, hi);
         switch (out.verdict) {
         case CTEST_PASS: break;
         case CTEST_STOP: g.stopped = 1; early = 1; break;
@@ -903,7 +1373,17 @@ static void *runner(void *arg)
         snprintf(g.status + l, sizeof g.status - l, " Machine checks were not fully watched (see the warning).");
     }
     g.step_left = 0;
-    nr = g.kind == CPK_STRETCH ? 0 : cpk_boost_rows(g.pts, g.npts, rows, CT_MAX_CORES);
+    nr = g.kind == CPK_BOOST ? cpk_boost_rows(g.pts, g.npts, rows, CT_MAX_CORES) : 0;
+    if (g.kind == CPK_EFF) {   /* the score: no sample, a stopped or wrong run, a step that did not run give none */
+        g.eff_rc = cpk_eff(g.pts, g.npts, g.passes, &g.eff);
+        if ((g.stopped || g.wrong) && g.eff_rc != -2) { g.eff_rc = -2; g.eff.per_joule = -1; }
+        if (g.eff_rc == 0) snprintf(g.eff.co_line, sizeof g.eff.co_line, "%s", g.co_line);
+        {
+            size_t l = strlen(g.status);
+            if (g.eff_rc == 0) snprintf(g.status + l, sizeof g.status - l, " %.4g passes per joule.", g.eff.per_joule);
+            else if (!g.stopped && !g.wrong) snprintf(g.status + l, sizeof g.status - l, " No score: %s.", cpk_eff_why(g.eff_rc));
+        }
+    }
     if (g.kind == CPK_STRETCH) {
         char who[80] = "";
         int i;
@@ -912,12 +1392,20 @@ static void *runner(void *arg)
             if (srows[i].verdict == CPK_STRETCH_SEEN && strlen(who) < 40)
                 snprintf(who + strlen(who), sizeof who - strlen(who), "%s%d", who[0] ? ", " : "", srows[i].core);
         if (who[0]) {
-            snprintf(g.stretch_warn, sizeof g.stretch_warn, "stretching seen on Core %s: often a Curve Optimizer value too far negative (nothing changed)", who);
+            snprintf(g.kind_warn, sizeof g.kind_warn, "stretching seen on Core %s: often a Curve Optimizer value too far negative (nothing changed)", who);
             set_warn_locked();
         }
     }
     pthread_mutex_unlock(&g.mu);
-    write_record(rows, nr, srows, nsr);
+    if (g.kind == CPK_VF) {
+        cpk_vf_core *vf = calloc(CT_MAX_CORES, sizeof *vf);
+        int nv = vf ? cpk_vf(g.pts, g.npts, vf, CT_MAX_CORES) : -1;
+        write_vf_record(vf, nv > 0 ? nv : 0);
+        free(vf);
+    } else if (g.kind == CPK_EFF) {
+        if (g.eff_rc == 0 && cpk_eff_save(&g.eff) == -1) note_save_failed();   /* the history: a finished, clean run only */
+        write_eff_record();
+    } else write_record(rows, nr, srows, nsr);
     pthread_mutex_lock(&g.mcmu);
     if (g.mc) { mcm_close(g.mc); g.mc = NULL; }
     pthread_mutex_unlock(&g.mcmu);
@@ -961,23 +1449,59 @@ static double cpu_num(int cpu, const char *rel)
     return -1;
 }
 
+/* V/F and Efficiency need a PM table field: V/F the per-core voltage, Efficiency the package power. Decided from the table's
+   header alone (cpm_read_header: no pm_table read, no SMU transfer) and the field map: a table without the row, or no driver, says
+   so; a provisional PPT (cpm_get gives CPM_NOT_READ until C-1's confirmation, or the test hook) says the C-1 words. 0 = go on */
+static int pm_precheck(int kind, char *why, size_t n)
+{
+    char w[200] = "", dw[200] = "";
+    const char *dir = cpm_report_dir(dw, sizeof dw);
+    unsigned ver = 0;
+    int cn = -1;
+    const char *what = kind == CPK_VF ? CPK_VF_NO_VOLT : "Efficiency " CPK_EFF_NO_PPT;
+    if (!dir) { if (n) snprintf(why, n, "%s (%s)", what, dw); return -1; }
+    if (cpm_read_header(dir, &ver, &cn, w, sizeof w) || !ver) {
+        if (n) snprintf(why, n, "%s (%s)", what, w[0] ? w : "the PM table's layout is not known");
+        return -1;
+    }
+    if (kind == CPK_VF) {
+        if (!cpm_cfield_by_key(ver, "volt")) { if (n) snprintf(why, n, "%s (not mapped for PM table version 0x%06X)", what, ver); return -1; }
+        return 0;
+    }
+    {   /* the PPT row: a row of this table version, and readable through cpm_get (a provisional one is not until C-1) */
+        cpm_vals v;
+        double x;
+        int st;
+        if (!cpm_field_by_key(ver, "ppt")) { if (n) snprintf(why, n, "%s (not mapped for PM table version 0x%06X)", what, ver); return -1; }
+        memset(&v, 0, sizeof v);
+        v.version = ver; v.have[CPMF_PPT] = CPM_OK; v.v[CPMF_PPT] = 50.0; v.cand[CPMF_PPT][0] = v.cand[CPMF_PPT][1] = 50.0;   /* either candidate (3 or 7) confirmed counts */
+        st = cpm_get(&v, CPMF_PPT, &x);
+        if (st == CPM_NOT_READ) { if (n) snprintf(why, n, "Efficiency " CPK_EFF_PROVISIONAL); return -1; }
+        if (st != CPM_OK) { if (n) snprintf(why, n, "%s", what); return -1; }
+    }
+    return 0;
+}
+
 int cpk_start(const cpk_cfg *c, char *why, size_t n)
 {
     cpm_sample *s0;
     ct_core *cores;
     mcm_counts mk;
-    int order[CT_MAX_CORES], i, j, no, nsel = 0, fd, ncores;
+    int order[CT_MAX_CORES], i, j, no, nsel = 0, fd, ncores, nsteps = 0;
+    int sl[CPK_MAX_STEPS], slo[CPK_MAX_STEPS], shi[CPK_MAX_STEPS];
+    char knote[100] = "";
     double secs, h;
     if (n) why[0] = 0;
     if (!c) { if (n) snprintf(why, n, "no check was chosen"); return -1; }
     reap();
     if (cpk_active()) { if (n) snprintf(why, n, BUSY_WORDS); return -1; }
-    if (c->kind != CPK_BOOST && c->kind != CPK_STRETCH) {
+    if (c->kind != CPK_BOOST && c->kind != CPK_STRETCH && c->kind != CPK_VF && c->kind != CPK_EFF) {
         if (n) snprintf(why, n, "%s is not available in this build yet", kind_name(c->kind));
         return -1;
     }
     if (c->secs > CPK_MAX_SECS) { if (n) snprintf(why, n, "a step can be at most %d s", CPK_MAX_SECS); return -1; }
-    secs = c->secs > 0 ? c->secs : c->kind == CPK_STRETCH ? CPK_STRETCH_SECS : CPK_BOOST_SECS;
+    if ((c->kind == CPK_VF || c->kind == CPK_EFF) && pm_precheck(c->kind, why, n)) return -1;   /* before the lock: nothing to let go */
+    secs = c->secs > 0 ? c->secs : c->kind == CPK_STRETCH ? CPK_STRETCH_SECS : c->kind == CPK_VF ? CPK_VF_SECS : c->kind == CPK_EFF ? CPK_EFF_SECS : CPK_BOOST_SECS;
     if ((h = hook_num("SRS_TEST_CPUSEE_SECS")) > 0 && h <= CPK_MAX_SECS) secs = h;
     /* the cores and their CPPC order, from one CPU monitor sample */
     if (!(s0 = malloc(sizeof *s0))) { if (n) snprintf(why, n, "out of memory"); return -1; }
@@ -1002,6 +1526,25 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
         }
         return -1;
     }
+    {   /* the steps: which load, and which of the chosen cores (sel[lo .. hi)) it runs on */
+#define ADD_STEP(ld, a, b) do { sl[nsteps] = (ld); slo[nsteps] = (a); shi[nsteps] = (b); nsteps++; } while (0)
+        int avx2 = cl_available(CL_AVX2), avx512 = cl_available(CL_AVX512);
+        switch (c->kind) {
+        case CPK_BOOST: for (i = 1; i <= nsel; i++) ADD_STEP(CL_INT, 0, i); break;
+        case CPK_STRETCH: for (i = 0; i < nsel; i++) ADD_STEP(CPK_LOAD_SPIN, i, i + 1); break;
+        case CPK_EFF: ADD_STEP(CL_INT, 0, nsel); break;
+        default:   /* V/F: idle-to-load steps on every core, a single thread of INT (and AVX2) on each core in turn, then all-core INT (and AVX-512) */
+            ADD_STEP(CL_STEPS, 0, nsel);
+            for (i = 0; i < nsel; i++) ADD_STEP(CL_INT, i, i + 1);
+            if (avx2) for (i = 0; i < nsel; i++) ADD_STEP(CL_AVX2, i, i + 1);
+            ADD_STEP(CL_INT, 0, nsel);
+            if (avx512) ADD_STEP(CL_AVX512, 0, nsel);
+            if (!avx2 || !avx512)
+                snprintf(knote, sizeof knote, "skipped, not on this CPU: %s%s%s", avx2 ? "" : "AVX2", !avx2 && !avx512 ? ", " : "", avx512 ? "" : "AVX-512");
+            break;
+        }
+#undef ADD_STEP
+    }
     /* the gate (F5): our own lock FIRST, then lg_blocked, then lg_ask; the lock is let go on every refusal */
     if ((fd = rr_lock_take("cpu-check.lock")) < 0) {
         if (n) {
@@ -1018,7 +1561,7 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     ncores = cores ? ct_cores(cores, CT_MAX_CORES) : -1;
     pthread_mutex_lock(&g.mu);
     free(g.pts);
-    g.cap = nsel * ((int)(secs * 1000.0 / CPK_SAMPLE_MS) + 6) + 4;   /* the samples, each step's end marker, the last recount */
+    g.cap = nsteps * ((int)(secs * 1000.0 / CPK_SAMPLE_MS) + 6) + 4;   /* the samples, each step's end marker, the last recount */
     g.pts = calloc((size_t)g.cap, sizeof *g.pts);
     g.npts = 0;
     pthread_mutex_unlock(&g.mu);
@@ -1027,11 +1570,15 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     g.mc = mcm_open(cores, ncores > 0 ? ncores : 0, &mk);
     free(cores);
     pthread_mutex_lock(&g.mu);
-    g.kind = c->kind; g.nsel = nsel; g.nsteps = nsel; g.secs = secs;
+    g.kind = c->kind; g.nsel = nsel; g.nsteps = nsteps; g.secs = secs;
+    memcpy(g.st_load, sl, nsteps * sizeof sl[0]); memcpy(g.st_lo, slo, nsteps * sizeof slo[0]); memcpy(g.st_hi, shi, nsteps * sizeof shi[0]);
+    g.passes = 0; g.eff_rc = -3; memset(&g.eff, 0, sizeof g.eff); g.eff.per_joule = -1;
+    snprintf(g.co_line, sizeof g.co_line, "%s", c->co_line);
     g.lock_fd = fd;
     g.stop = 0; g.quit = 0; g.step = 0; g.load = -1; g.step_left = 0;
     g.stopped = g.wrong = g.mce_total = 0;
-    g.status[0] = g.warn[0] = g.end_why[0] = g.mce_warn[0] = g.other_warn[0] = g.stretch_warn[0] = 0;
+    g.status[0] = g.warn[0] = g.end_why[0] = g.mce_warn[0] = g.other_warn[0] = g.kind_warn[0] = 0;
+    snprintf(g.kind_warn, sizeof g.kind_warn, "%s", knote);
     g.have_cpu0 = 0; g.other_max = 0;
     other_pct();   /* the baseline for another program's CPU use (before the sampler exists: it is the only other user) */
     g.mce_watched = g.mc != NULL;
@@ -1067,6 +1614,7 @@ int cpk_tick(cpk_status *st)
     snprintf(st->warn, sizeof st->warn, "%s", g.warn);
     snprintf(st->end_why, sizeof st->end_why, "%s", g.end_why);
     st->stopped = g.stopped; st->wrong = g.wrong;
+    st->passes = g.passes; st->eff_rc = g.eff_rc; st->eff = g.eff;
     st->npts = g.npts; st->pts = g.pts;
     pthread_mutex_unlock(&g.mu);
     return st->running;
@@ -1270,3 +1818,4 @@ double cpk_spin_mhz(volatile int *run, double secs)
     return -1;   /* not measured on this CPU */
 }
 #endif
+

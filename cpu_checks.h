@@ -1,5 +1,5 @@
 /* cpu_checks.h - the CPU checks runner (SRS 4.0 "see everything", chain C, task 6): user-started CPU loads that watch what
- * the CPU does under them. Task 6 builds the runner, its gate and "Boost by core count"; task 7 adds "Clock stretch & frequency"; task 8 the other two.
+ * the CPU does under them. Task 6 builds the runner, its gate and "Boost by core count"; task 7 adds "Clock stretch & frequency"; task 8 "V/F picture" and "Efficiency".
  *
  * The gate (contract 7, A's load_gate.h, F5), all in cpk_start on the caller's thread, in this order:
  *   1. cpu-check.lock is taken FIRST with rr_lock_take: a second CPU check (this or another SRS window) fails there;
@@ -20,11 +20,15 @@
  * CPK_SAMPLE_MS (1 s). Before a sample it asks the limiter how long until a real read is allowed and waits for it (no
  * sample when that wait would reach the step's last 0.25 s, the I-1 rule); a reading whose PM table came from the
  * limiter's cache from before its step started is dropped, so a busy-core row only ever has its own step's readings.
+ * V/F and Efficiency use the same sampler and limiter; their start checks only the PM table's header and field map (cpm_read_header,
+ * no pm_table read): V/F needs the per-core voltage row (CPK_VF_NO_VOLT); Efficiency needs the package power row, which cpm_get
+ * gives only once the owner's C-1 check has confirmed it (or SRS_TEST_CPUSEE_CONFIRMED=ppt in a test): before that cpk_start
+ * refuses with CPK_EFF_PROVISIONAL, before it takes the lock. Each step's end marker reads no PM table.
  * cpk_start's topology read and each step's end marker read no PM table at all (CPM_SAMPLE_NO_PM): a marker's readings
  * never count, so a step's end adds no read.
  *
- * Files: $XDG_STATE_HOME/srs/cpu-check-run.json (the last result per check under its own key; other keys are kept as they
- * are) and, on Save, ~/.cache/srs/cpu-check-YYYYMMDD-HHMMSS.txt.
+ * Files: $XDG_STATE_HOME/srs/cpu-check-run.json (the last result per check under its own key: boost, stretch, vf, eff; other keys
+ * are kept as they are; "eff_history" holds the last CPK_HISTORY Efficiency runs, newest first) and, on Save, ~/.cache/srs/cpu-check-YYYYMMDD-HHMMSS.txt.
  *
  * Test hooks (SRS_TESTING=1 only): SRS_TEST_CPUSEE_SECS=k (k seconds per step, a decimal), SRS_TEST_CPUSEE_OTHER_PCT=n
  * (another program's CPU use, instead of /proc/stat), and A's ctest hooks (SRS_TEST_CYCLER_FAULT=int, ...). The topology
@@ -52,11 +56,19 @@ enum { CPK_BOOST, CPK_STRETCH, CPK_VF, CPK_EFF };
 #define CPK_MCE_EDGE_S 1.0          /* machine checks that reach the log this soon after a step starts are "around the step
                                        boundary" (the kernel logs them a little after they happen) */
 #define CPK_MAX_SECS 600            /* the longest step cpk_start takes (cpk_cfg.secs above it is refused) */
+#define CPK_VF_SECS 8               /* owner Q4: seconds per load in the V/F picture */
+#define CPK_EFF_SECS 60             /* owner Q4: the Efficiency run */
+#define CPK_HISTORY 20              /* Efficiency runs kept in cpu-check-run.json */
+#define CPK_VF_NO_VOLT "V/F needs the per-core voltage from the PM table"
+#define CPK_EFF_NO_PPT "needs the package power from the PM table"
+#define CPK_EFF_PROVISIONAL "needs the package power, which is confirmed at the owner's check (C-1)"
 
 typedef struct {
     int kind; int secs; int ncores; int cores[CT_MAX_CORES];   /* ncores 0 = every core; cores[] are "Core N" numbers;
                                                                   secs <= 0 = the check's own default */
     int asked;                                                  /* 1 = the user already answered lg_ask's question */
+    char co_line[300];                                          /* Efficiency's history keeps it: the Curve Optimizer line (cs_line) the front
+                                                                   end read, "" = not read. The check itself never reads or writes the CO */
 } cpk_cfg;
 
 typedef struct {
@@ -81,16 +93,32 @@ typedef struct {
                                                  ended): they cannot be placed in one step for certain */
 } cpk_point;
 
+/* ---- Efficiency (design row 15, task 8) ----
+   A fixed workload: all-core CL_INT through cpk_worker_run (CPK_WORK_INT, one thread per core), secs (60 s). Score = whole passes
+   of it; a wrong result fails the run. Energy comes from the PM table's package power (CPMF_PPT, through cpm_get, which is
+   provisional until the owner's C-1 check): joules = the time-weighted average of the PPT readings (a trapezoid over the samples,
+   one every CPK_SAMPLE_MS) times the step's real seconds, so the samples' missing first and last moments do not shorten the energy
+   while the passes cover the whole step. Result: passes per joule, with the average power and clock.
+   The clock is the PM table's where read (clk_src; basis_open = it is on the unconfirmed basis, C-1) else cpufreq's.
+   Fields from lim_ppt on are task 8's extras (-1 = not read): the limits seen, and the machine checks of the run (mce, -1 =
+   not watched, never 0 then). The runner itself adds a finished, clean run to the history (cpk_eff_save) and writes the "eff"
+   key: a front end must NOT save the same run again. co_line: the CO line the front end gave cpk_cfg (300 = A's co_line, D3 / F18). */
+typedef struct { double secs, passes, joules, per_joule, avg_w, avg_mhz; long long when; char co_line[300];
+                 double lim_ppt, lim_tdc, lim_edc, lim_thm; int mce, nsamp, clk_src, basis_open; double covered_s; } cpk_eff_run;
+
 typedef struct {
     int running, kind, step, nsteps; double step_left_s;
     char status[200], warn[160]; int stopped, wrong; char end_why[200];
     int npts; const cpk_point *pts;           /* valid until the next cpk_tick (and kept after the check ends, until the
                                                  next cpk_start) */
+    /* task 8: Efficiency. passes: whole passes of the fixed workload (all threads); eff_rc / eff: cpk_eff's answer, set when the
+       check ends (0 = a score; -1 = no power; -2 = the run was not complete: stopped, wrong result, did not run; -3 = not run) */
+    double passes; int eff_rc; cpk_eff_run eff;
 } cpk_status;
 
 #define CPK_ASK (-2)
 /* 0 = started; -1 = refused (why: another CPU check, the run lock cannot be made, lg_blocked's words, no core to run, a
-   check not built yet, secs above CPK_MAX_SECS);
+   check not built, secs above CPK_MAX_SECS, V/F without the per-core voltage, Efficiency without a confirmed package power);
    CPK_ASK = ask the user (why: lg_ask's words). Call from the thread that runs the window's other start gates */
 int  cpk_start(const cpk_cfg *c, char *why, size_t n);
 int  cpk_tick(cpk_status *st);                           /* 1 while running */
@@ -133,6 +161,30 @@ double cpk_target_mhz(int highest_perf, int nominal_perf, double nominal_mhz, do
 /* one core's result in words (the 4.0 "not available" sentence, which measure was used, the frequency line, the Curve Optimizer
    hint for a stretching core); did_not_run rows say so */
 void   cpk_stretch_words(const cpk_stretch_row *r, char *out, size_t n);
+
+/* pure: passes per joule from a finished Efficiency run's points. 0 = a score in *out; -1 = no PPT sample (the words are
+   CPK_EFF_NO_PPT); -2 = the run was not complete or clean (stopped early, a wrong result, did not run): no score, and nothing
+   for the history. out->per_joule is -1 whenever the result is not 0 */
+int    cpk_eff(const cpk_point *p, int n, double passes, cpk_eff_run *out);
+const char *cpk_eff_why(int rc);                                     /* the words of cpk_eff's -1 / -2, "" for 0 */
+int    cpk_eff_history(cpk_eff_run *runs, int max);                  /* cpu-check-run.json's "eff_history", newest first; a damaged file is renamed .bad and gives 0 */
+int    cpk_eff_save(const cpk_eff_run *r);                           /* keeps CPK_HISTORY; the whole file written aside and renamed (rr_write_synced); other keys kept */
+double cpk_eff_change_pct(const cpk_eff_run *now, const cpk_eff_run *before);   /* work per joule, % ("+6.2 %" = 6.2); NAN = no comparison (either side has no score) */
+void   cpk_eff_words(const cpk_eff_run *r, char *out, size_t n);
+
+/* ---- V/F picture (design row 9, task 8) ----
+   The OBSERVED curve: what the PM table reported (one core's effective clock and core voltage in the same reading) while that
+   core was loaded; the SMU's own curve cannot be read. Steps (secs each, 8 s): Idle-to-load steps (CL_STEPS) on every core, a
+   single thread of CL_INT on each core in the CPPC order, the same with CL_AVX2 (if the CPU has it), all-core CL_INT, all-core
+   CL_AVX512 (if it has it). A core's points come from the readings of the steps it was busy in (an end marker never counts).
+   Per core: an ordinary least-squares line (slope in mV per 100 MHz; NAN with fewer than 2 points or no clock spread) and the
+   top point. mhz[] / volt[] keep the first 256 points; nread counts them all, and the fit and top use all.
+   Never a firm curve unless it was one: basis_open (the PM clock is not scaled by the eCLK ratio and its basis is open, C-1),
+   incomplete (a step did not run or was stopped early), wrong (a step's load gave a wrong result), mce / mce_unwatched. */
+typedef struct { int core, npt; double mhz[256], volt[256]; double slope_mv_per_100mhz, top_mhz, top_v;
+                 int nread, basis_open, incomplete, wrong, mce, mce_unwatched; } cpk_vf_core;
+int    cpk_vf(const cpk_point *p, int n, cpk_vf_core *out, int max);   /* pure; cores with points, in order of first reading; -1 = no per-core voltage read (CPK_VF_NO_VOLT) */
+void   cpk_vf_words(const cpk_vf_core *c, char *out, size_t n);
 
 /* the result as text (malloc'd; NULL = out of memory) and Save: ~/.cache/srs/cpu-check-YYYYMMDD-HHMMSS.txt (path in
    path). 0 = saved, -1 = not (errno) */

@@ -587,8 +587,8 @@ static void t_cpk_not_built(void)
     cpk_cfg c;
     char why[200] = "";
     cfg_boost(&c);
-    c.kind = CPK_VF;
-    CHECK(cpk_start(&c, why, sizeof why) == -1 && why[0], "t_cpk_not_built: a check that is not built yet is refused with words");
+    c.kind = 99;
+    CHECK(cpk_start(&c, why, sizeof why) == -1 && why[0], "t_cpk_not_built: a check that is not built is refused with words");
     c.kind = CPK_BOOST; c.ncores = 1; c.cores[0] = 9;
     CHECK(cpk_start(&c, why, sizeof why) == -1 && strstr(why, "no core to run"), "t_cpk_not_built: no such core: \"no core to run\"");
     c.ncores = 0; c.secs = CPK_MAX_SECS + 1;
@@ -1282,6 +1282,559 @@ static void t_stretch_pm_reads(void)
     cpm_read_limit_reset();
 }
 
+
+/* ---------------------------------------------------------------- task 8: V/F picture and Efficiency (rows 9 and 15) */
+
+/* a V/F point: step, load, core index c (of 2) busy with PM clock mhz and voltage v (v < 0 = no per-core voltage mapped) */
+static void vp(cpk_point *p, int step, int load, int c, double mhz, double v, double ratio, int clk100)
+{
+    int i;
+    pt(p, step, load, 0, 0, c == 0, c == 1, 60, 0);
+    p->s.pm_ok = 1;
+    p->s.pm.version = 0x540104; p->s.pm.ncore = 2;
+    p->s.ratio = ratio; p->s.pm_clk_100 = clk100;
+    for (i = 0; i < 2; i++) { p->req_mhz[i] = -1; p->target_mhz[i] = -1; }
+    p->s.pm.chave[CPMC_CLK_EFF][c] = CPM_OK;
+    p->s.pm.c[CPMC_CLK_EFF][c] = mhz / 1000.0 / (clk100 && ratio > 0 ? ratio : 1.0);
+    if (v >= 0) { p->s.pm.chave[CPMC_VOLT][c] = CPM_OK; p->s.pm.c[CPMC_VOLT][c] = v; }
+}
+
+static void t_vf_fit(void)
+{
+    cpk_point p[12];
+    cpk_vf_core *v = calloc(4, sizeof *v);
+    int i, n;
+    if (!v) { CHECK(0, "t_vf_fit: memory"); return; }
+    for (i = 0; i < 6; i++) vp(&p[i], 1 + i / 3, CL_INT, 1, 3000 + 400 * i, 0.8 + 0.1 * (3.0 + 0.4 * i), 1.0, 0);   /* V = 0.8 + 0.1 x GHz */
+    n = cpk_vf(p, 6, v, 4);
+    CHECK(n == 1 && v[0].core == 1 && v[0].npt == 6 && v[0].nread == 6, "t_vf_fit: one core (Core 1) with its 6 points");
+    CHECK(n == 1 && fabs(v[0].slope_mv_per_100mhz - 10.0) < 0.01, "t_vf_fit: V = 0.8 + 0.1 x GHz gives 10 mV per 100 MHz (+-0.01)");
+    CHECK(n == 1 && NEAR(v[0].top_mhz, 5000) && fabs(v[0].top_v - 1.3) < 1e-9, "t_vf_fit: the top point is the highest-clock one (5000 MHz at 1.30 V)");
+    CHECK(n == 1 && !v[0].basis_open && !v[0].incomplete && !v[0].wrong && v[0].mce == 0 && !v[0].mce_unwatched, "t_vf_fit: a clean run is not flagged");
+    /* both cores; an end marker never counts */
+    vp(&p[6], 3, CL_INT, 0, 4000, 1.10, 1.0, 0);
+    vp(&p[7], 3, CL_INT, 0, 4400, 1.14, 1.0, 0);
+    vp(&p[8], 3, -1, 0, 5200, 1.50, 1.0, 0);   /* a marker */
+    n = cpk_vf(p, 9, v, 4);
+    CHECK(n == 2 && v[1].core == 0 && v[1].npt == 2 && NEAR(v[1].top_mhz, 4400), "t_vf_fit: Core 0 has its 2 points; an end marker's reading is not one");
+    CHECK(n == 2 && fabs(v[1].slope_mv_per_100mhz - 10.0) < 0.01, "t_vf_fit: Core 0's slope too");
+    /* a core that is idle in a reading gets no point from it */
+    vp(&p[9], 4, CL_INT, 1, 4000, 1.2, 1.0, 0); p[9].busy[1] = 0; p[9].nbusy = 0;
+    n = cpk_vf(p, 10, v, 4);
+    CHECK(n == 2 && v[0].npt == 6, "t_vf_fit: a core that was not busy in a reading gets no point from it");
+    /* one point, or no clock spread: no slope, never 0 */
+    n = cpk_vf(p, 1, v, 4);
+    CHECK(n == 1 && v[0].npt == 1 && isnan(v[0].slope_mv_per_100mhz) && NEAR(v[0].top_mhz, 3000), "t_vf_fit: one point: slope NAN (not 0), top is that point");
+    vp(&p[10], 5, CL_INT, 1, 4000, 1.1, 1.0, 0); vp(&p[11], 5, CL_INT, 1, 4000, 1.2, 1.0, 0);
+    n = cpk_vf(&p[10], 2, v, 4);
+    CHECK(n == 1 && isnan(v[0].slope_mv_per_100mhz), "t_vf_fit: no clock spread (all-core runs): slope NAN");
+    CHECK(cpk_vf(p, 6, v, 0) == 0 && cpk_vf(NULL, 6, v, 4) == 0, "t_vf_fit: max 0 / no points: 0");
+    free(v);
+}
+
+static void t_vf_many(void)
+{
+    cpk_point *p = calloc(300, sizeof *p);
+    cpk_vf_core *v = calloc(2, sizeof *v);
+    int i, n;
+    if (!p || !v) { CHECK(0, "t_vf_many: memory"); free(p); free(v); return; }
+    for (i = 0; i < 300; i++) vp(&p[i], 1, CL_INT, 0, 3000 + i * 10, 1.0 + i * 0.001, 1.0, 0);
+    n = cpk_vf(p, 300, v, 2);
+    CHECK(n == 1 && v[0].npt == 256 && v[0].nread == 300, "t_vf_many: 256 points kept, 300 read");
+    CHECK(n == 1 && NEAR(v[0].top_mhz, 5990) && fabs(v[0].slope_mv_per_100mhz - 10.0) < 0.01, "t_vf_many: the top and the fit use every reading, not only the kept ones");
+    free(p); free(v);
+}
+
+static void t_vf_no_volt(void)
+{
+    cpk_point p[3];
+    cpk_vf_core *v = calloc(2, sizeof *v);
+    char w[200] = "";
+    int n;
+    if (!v) { CHECK(0, "t_vf_no_volt: memory"); return; }
+    vp(&p[0], 1, CL_INT, 1, 4000, -1, 1.0, 0);
+    vp(&p[1], 1, CL_INT, 1, 4100, -1, 1.0, 0);
+    n = cpk_vf(p, 2, v, 2);
+    CHECK(n == -1, "t_vf_no_volt: per-core voltage not mapped: -1, no points");
+    snprintf(w, sizeof w, "%s", CPK_VF_NO_VOLT);
+    CHECK(!strcmp(w, "V/F needs the per-core voltage from the PM table"), "t_vf_no_volt: the words");
+    vp(&p[2], 1, CL_INT, 1, 4100, 1.1, 1.0, 0); p[2].s.pm_ok = 0;
+    CHECK(cpk_vf(&p[2], 1, v, 2) == -1, "t_vf_no_volt: no PM table in the reading: -1 too");
+    free(v);
+}
+
+static void t_vf_flags(void)
+{
+    cpk_point p[6];
+    cpk_vf_core *v = calloc(2, sizeof *v);
+    char w[500];
+    int n, k;
+    if (!v) { CHECK(0, "t_vf_flags: memory"); return; }
+    /* the PM clock is not scaled by the eCLK ratio until C-1: at eCLK 104 and basis unconfirmed the points are "unconfirmed" */
+    for (k = 0; k < 4; k++) vp(&p[k], 1, CL_INT, 1, 4000 + 200 * k, 1.0 + 0.02 * k, 1.04, 0);
+    n = cpk_vf(p, 4, v, 2);
+    cpk_vf_words(&v[0], w, sizeof w);
+    CHECK(n == 1 && v[0].basis_open, "t_vf_flags: eCLK 104, PM basis unconfirmed: basis_open");
+    CHECK(strstr(w, "nconfirmed") && strstr(w, "C-1") && !strstr(w, "mV per 100 MHz") && !strstr(w, "Highest clock"), "t_vf_flags: the words say unconfirmed (C-1), no firm top line, no slope as a curve");
+    if (!strstr(w, "nconfirmed")) printf("        words: %s\n", w);
+    for (k = 0; k < 4; k++) vp(&p[k], 1, CL_INT, 1, 4000 + 200 * k, 1.0 + 0.02 * k, 1.04, 1);
+    n = cpk_vf(p, 4, v, 2);
+    cpk_vf_words(&v[0], w, sizeof w);
+    CHECK(n == 1 && !v[0].basis_open && strstr(w, "Highest clock 4,600 MHz at 1.060 V") && strstr(w, "observed") && strstr(w, "mV per 100 MHz"), "t_vf_flags: basis settled: the firm line and the slope, said \"observed\"");
+    if (!strstr(w, "Highest clock 4,600")) printf("        words: %s\n", w);
+    for (k = 0; k < 4; k++) vp(&p[k], 1, CL_INT, 1, 4000 + 200 * k, 1.0 + 0.02 * k, 1.0, 0);
+    n = cpk_vf(p, 4, v, 2);
+    CHECK(n == 1 && !v[0].basis_open, "t_vf_flags: eCLK 100: the basis does not matter");
+    /* steps that did not complete are named, never a clean curve */
+    p[3].stopped_early = 1;
+    n = cpk_vf(p, 4, v, 2);
+    cpk_vf_words(&v[0], w, sizeof w);
+    CHECK(n == 1 && v[0].incomplete && strstr(w, "partial"), "t_vf_flags: a stopped-early step: incomplete, the words say partial");
+    p[3].stopped_early = 0; p[2].did_not_run = 1;
+    n = cpk_vf(p, 4, v, 2);
+    CHECK(n == 1 && v[0].incomplete, "t_vf_flags: a step that did not run: incomplete");
+    p[2].did_not_run = 0; p[1].wrong = 1;
+    n = cpk_vf(p, 4, v, 2);
+    cpk_vf_words(&v[0], w, sizeof w);
+    CHECK(n == 1 && v[0].wrong && strstr(w, "wrong result"), "t_vf_flags: a wrong result is said");
+    p[1].wrong = 0; p[0].mce = 2; p[0].mce_boundary = 0;
+    n = cpk_vf(p, 4, v, 2);
+    CHECK(n == 1 && v[0].mce == 2 && !v[0].mce_unwatched, "t_vf_flags: machine checks counted");
+    p[0].mce = -1;
+    n = cpk_vf(p, 4, v, 2);
+    cpk_vf_words(&v[0], w, sizeof w);
+    CHECK(n == 1 && v[0].mce_unwatched && v[0].mce == 0 && strstr(w, "not watched"), "t_vf_flags: machine checks not watched: said, never 0");
+    free(v);
+}
+
+/* an Efficiency point: step 1, a loaded reading at t seconds with PPT w (w < 0 = no PM table) on cores 0 and 1 at the PM clock mhz */
+static void ep(cpk_point *p, double t, double w, double mhz)
+{
+    pt(p, 1, CL_INT, 0, 0, 1, 1, 60, 0);
+    p->t_s = t; p->step_t_s = 0;
+    p->s.ratio = 1.0;
+    if (w >= 0) {
+        p->s.pm_ok = 1; p->s.pm.version = 0x540104; p->s.pm.ncore = 2;
+        p->s.pm.have[CPMF_PPT] = CPM_OK; p->s.pm.v[CPMF_PPT] = w; p->s.pm.cand[CPMF_PPT][0] = w; p->s.pm.cand[CPMF_PPT][1] = NAN;
+        p->s.pm.chave[CPMC_CLK_EFF][0] = p->s.pm.chave[CPMC_CLK_EFF][1] = CPM_OK;
+        p->s.pm.c[CPMC_CLK_EFF][0] = p->s.pm.c[CPMC_CLK_EFF][1] = mhz / 1000.0;
+    }
+}
+
+static void t_eff_integral(void)
+{
+    cpk_point *p = calloc(64, sizeof *p);
+    cpk_eff_run r;
+    char w[500];
+    int i, rc;
+    if (!p) { CHECK(0, "t_eff_integral: memory"); return; }
+    setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt", 1);
+    for (i = 0; i <= 60; i++) ep(&p[i], i, 100.0, 4800);   /* 100 W for 60 s, a reading every CPK_SAMPLE_MS (1000 ms) */
+    rc = cpk_eff(p, 61, 6000, &r);
+    CHECK(rc == 0 && fabs(r.joules - 6000.0) <= 30.0, "t_eff_integral: 100 W for 60 s at 1000 ms gives 6000 J (+-0.5 %)");
+    CHECK(rc == 0 && fabs(r.per_joule - 1.0) <= 0.005 && NEAR(r.avg_w, 100.0) && NEAR(r.secs, 60.0), "t_eff_integral: 6000 passes give 1.0 per joule, 100 W, 60 s");
+    CHECK(rc == 0 && NEAR(r.avg_mhz, 4800) && r.clk_src == CPK_SRC_PM && r.nsamp == 61, "t_eff_integral: the average clock (the PM table's), 61 readings");
+    /* a ramp is a trapezoid: 50 W to 150 W over 60 s is 100 W on average */
+    for (i = 0; i <= 60; i++) ep(&p[i], i, 50.0 + 100.0 * i / 60.0, 4800);
+    rc = cpk_eff(p, 61, 3000, &r);
+    CHECK(rc == 0 && fabs(r.joules - 6000.0) <= 30.0 && fabs(r.per_joule - 0.5) <= 0.003, "t_eff_integral: a ramp is a trapezoid (50 -> 150 W = 6000 J)");
+    /* the samples cover about 1 s .. 59.75 s of the step but the passes cover all 60 s: the energy is the average power over the whole step */
+    for (i = 0; i < 59; i++) ep(&p[i], 1.0 + i, 100.0, 4800);
+    pt(&p[59], 1, -1, 0, 0, 0, 0, 60, 0); p[59].t_s = 60.02; p[59].step_t_s = 0;   /* the step's end marker */
+    rc = cpk_eff(p, 60, 6000, &r);
+    CHECK(rc == 0 && fabs(r.joules - 6000.0) <= 30.0 && NEAR(r.secs, 60.02) && fabs(r.per_joule - 1.0) <= 0.01, "t_eff_integral: samples from 1 s to 59 s: 6000 J still (average power x the step's real seconds)");
+    /* one reading is a result; none is not */
+    for (i = 0; i < 2; i++) ep(&p[i], 0.4, 53.0, 4500);
+    pt(&p[1], 1, -1, 0, 0, 0, 0, 60, 0); p[1].t_s = 0.82; p[1].step_t_s = 0;
+    rc = cpk_eff(p, 2, 50, &r);
+    CHECK(rc == 0 && NEAR(r.avg_w, 53.0) && NEAR(r.secs, 0.82) && r.nsamp == 1, "t_eff_integral: one reading is a result (its power x the step's seconds)");
+    cpk_eff_words(&r, w, sizeof w);
+    CHECK(strstr(w, "passes per joule") && strstr(w, "PM table") && strstr(w, "PPT") && strstr(w, " W"), "t_eff_integral: the words say passes per joule and that the energy is the PM table's PPT");
+    if (!strstr(w, "passes per joule")) printf("        words: %s\n", w);
+    free(p);
+}
+
+static void t_eff_no_ppt(void)
+{
+    cpk_point p[4];
+    cpk_eff_run r;
+    int i;
+    setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt", 1);
+    for (i = 0; i < 3; i++) ep(&p[i], i, -1, 4800);   /* no PM table */
+    CHECK(cpk_eff(p, 3, 100, &r) == -1 && r.per_joule == -1, "t_eff_no_ppt: no PM table in any reading: -1, no score");
+    CHECK(strstr(cpk_eff_why(-1), "needs the package power from the PM table") != NULL, "t_eff_no_ppt: \"needs the package power from the PM table\"");
+    CHECK(cpk_eff(p, 0, 100, &r) == -1 && cpk_eff(NULL, 3, 100, &r) == -1, "t_eff_no_ppt: no points: -1");
+    unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
+    for (i = 0; i < 3; i++) ep(&p[i], i, 100.0, 4800);
+    CHECK(cpk_eff(p, 3, 100, &r) == -1, "t_eff_no_ppt: PPT not confirmed (provisional, C-1): cpm_get says not read: -1, never a number from it");
+    setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt", 1);
+}
+
+static void t_eff_incomplete(void)
+{
+    cpk_point p[5];
+    cpk_eff_run r;
+    int i;
+    setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt", 1);
+    for (i = 0; i < 4; i++) ep(&p[i], i, 100.0, 4800);
+    CHECK(cpk_eff(p, 4, 100, &r) == 0, "t_eff_incomplete: a clean run is a score");
+    p[3].wrong = 1;
+    CHECK(cpk_eff(p, 4, 100, &r) == -2 && r.per_joule == -1, "t_eff_incomplete: a wrong result fails the run: -2, no score");
+    p[3].wrong = 0; p[3].stopped_early = 1;
+    CHECK(cpk_eff(p, 4, 100, &r) == -2, "t_eff_incomplete: stopped early: -2");
+    p[3].stopped_early = 0; p[3].did_not_run = 1;
+    CHECK(cpk_eff(p, 4, 100, &r) == -2, "t_eff_incomplete: did not run: -2");
+    p[3].did_not_run = 0;
+    CHECK(cpk_eff(p, 4, 0, &r) == -2 && strstr(cpk_eff_why(-2), "not a complete"), "t_eff_incomplete: no whole pass finished: -2, no score");
+    p[0].mce = 3;
+    CHECK(cpk_eff(p, 4, 100, &r) == 0 && r.mce == 3, "t_eff_incomplete: machine checks are carried in the result");
+    p[0].mce = -1;
+    CHECK(cpk_eff(p, 4, 100, &r) == 0 && r.mce == -1, "t_eff_incomplete: not watched is -1, never 0");
+    /* the PM clock on an open basis (eCLK 104, unconfirmed) is said */
+    for (i = 0; i < 4; i++) { ep(&p[i], i, 100.0, 4800); p[i].s.ratio = 1.04; p[i].s.pm_clk_100 = 0; }
+    CHECK(cpk_eff(p, 4, 100, &r) == 0 && r.basis_open == 1, "t_eff_incomplete: the PM clock at eCLK 104, basis unconfirmed: basis_open");
+    for (i = 0; i < 4; i++) { ep(&p[i], i, 100.0, 4800); p[i].s.pm.c[CPMC_CLK_EFF][0] = p[i].s.pm.c[CPMC_CLK_EFF][1] = 0; p[i].s.cur_mhz[0] = p[i].s.cur_mhz[1] = 5000; p[i].s.ratio = 1.04; }
+    CHECK(cpk_eff(p, 4, 100, &r) == 0 && r.clk_src == CPK_SRC_CPUFREQ && !r.basis_open && NEAR(r.avg_mhz, 5000), "t_eff_incomplete: cpufreq's clock (already real): no basis question");
+    {   /* the limits seen (null when not read: provisional until C-1; here the hook confirmed only ppt) */
+        char w[400];
+        ep(&p[0], 0, 100.0, 4800); ep(&p[1], 2, 100.0, 4800);
+        CHECK(cpk_eff(p, 2, 100, &r) == 0 && r.lim_ppt == -1 && r.lim_tdc == -1, "t_eff_incomplete: limits not read stay -1");
+        cpk_eff_words(&r, w, sizeof w);
+        CHECK(strlen(w) > 0, "t_eff_incomplete: words");
+    }
+}
+
+static void t_eff_ppt_provisional(void)
+{
+    cpk_cfg c;
+    char why[300] = "";
+    int rc;
+    memset(&c, 0, sizeof c);
+    c.kind = CPK_EFF;
+    unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == -1 && strstr(why, "needs the package power, which is confirmed at the owner's check (C-1)"), "t_eff_ppt_provisional: without the confirmation hook cpk_start refuses with the C-1 words");
+    if (rc != -1 || !strstr(why, "C-1")) printf("        why: %s (rc %d)\n", why, rc);
+    CHECK(cpk_active() == 0 && lock_free(), "t_eff_ppt_provisional: nothing runs, no lock left");
+    {   /* the second candidate (index 7) confirmed by the hook also unlocks it */
+        cpk_status st;
+        setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt=7", 1);
+        rc = cpk_start(&c, why, sizeof why);
+        CHECK(rc == 0, "t_eff_ppt_provisional: SRS_TEST_CPUSEE_CONFIRMED=ppt=7 (the other candidate) starts it too");
+        if (!rc) { cpk_stop(); run_to_end(&st, 6); }
+        unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
+        CHECK(lock_free(), "t_eff_ppt_provisional: the lock is let go");
+    }
+    {   /* no driver: the other sentence */
+        char *old = strdup(getenv("SRS_RSMU_DIR")), nod[300];
+        snprintf(nod, sizeof nod, "%s/no-such-rsmu", base);
+        setenv("SRS_RSMU_DIR", nod, 1);
+        rc = cpk_start(&c, why, sizeof why);
+        CHECK(rc == -1 && strstr(why, "needs the package power from the PM table") && strstr(why, "ryzen_smu"), "t_eff_ppt_provisional: no ryzen_smu folder: \"needs the package power from the PM table\", with why");
+        CHECK(lock_free(), "t_eff_ppt_provisional: no lock left after that either");
+        setenv("SRS_RSMU_DIR", old, 1);
+        free(old);
+    }
+}
+
+static void t_eff_change(void)
+{
+    cpk_eff_run a, b;
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
+    a.per_joule = 1.062; b.per_joule = 1.0;
+    CHECK(fabs(cpk_eff_change_pct(&a, &b) - 6.2) < 1e-6, "t_eff_change: 1.062 against 1.0 is +6.2 % work per joule");
+    CHECK(fabs(cpk_eff_change_pct(&b, &a) - (1.0 / 1.062 - 1) * 100) < 1e-6 && cpk_eff_change_pct(&b, &a) < 0, "t_eff_change: the other way is negative");
+    b.per_joule = -1;
+    CHECK(isnan(cpk_eff_change_pct(&a, &b)) && isnan(cpk_eff_change_pct(&b, &a)), "t_eff_change: a side with no score: NAN, never +0.0 %");
+    b.per_joule = 0;
+    CHECK(isnan(cpk_eff_change_pct(&a, &b)) && isnan(cpk_eff_change_pct(NULL, &a)), "t_eff_change: before of 0, or NULL: NAN");
+}
+
+static void t_eff_history_20(void)
+{
+    cpk_eff_run r, h[30];
+    char rp[600], *t;
+    int i, n, ok = 1;
+    rr_state_path(rp, sizeof rp, "cpu-check-run.json", 1);
+    rr_write_synced(rp, "{\"other\": {\"keep\": 1}}\n");
+    for (i = 0; i < 25; i++) {
+        memset(&r, 0, sizeof r);
+        r.when = 1700000000LL + i; r.secs = 60; r.passes = 6000 + i; r.joules = 6000; r.per_joule = 1.0 + i / 100.0; r.avg_w = 100 + i; r.avg_mhz = 4800;
+        r.lim_ppt = 142; r.lim_tdc = -1; r.lim_edc = -1; r.lim_thm = -1; r.mce = 0; r.nsamp = 59; r.covered_s = 58.7;
+        snprintf(r.co_line, sizeof r.co_line, i % 2 ? "CO -10 all cores" : "");
+        if (cpk_eff_save(&r) != 0) ok = 0;
+    }
+    CHECK(ok, "t_eff_history_20: 25 saves all written");
+    n = cpk_eff_history(h, 30);
+    CHECK(n == 20, "t_eff_history_20: 25 saves keep 20");
+    CHECK(n == 20 && h[0].when == 1700000024LL && h[19].when == 1700000005LL, "t_eff_history_20: newest first (24 .. 5)");
+    CHECK(n == 20 && fabs(h[0].per_joule - 1.24) < 1e-9 && NEAR(h[0].passes, 6024) && NEAR(h[0].avg_w, 124) && NEAR(h[0].secs, 60), "t_eff_history_20: the numbers come back");
+    CHECK(n == 20 && !strcmp(h[0].co_line, "") && !strcmp(h[1].co_line, "CO -10 all cores"), "t_eff_history_20: the CO line (when read) comes back, \"\" when not");
+    CHECK(n == 20 && NEAR(h[0].lim_ppt, 142) && h[0].lim_tdc == -1, "t_eff_history_20: the limits come back, -1 for not read");
+    CHECK(cpk_eff_history(h, 5) == 5 && h[4].when == 1700000020LL, "t_eff_history_20: max 5 gives the 5 newest");
+    t = slurp(rp);
+    CHECK(t && strstr(t, "\"other\"") && strstr(t, "\"keep\""), "t_eff_history_20: another key of the file is kept");
+    CHECK(t && !strstr(t, "null,null") && strstr(t, "\"co_line\""), "t_eff_history_20: the file has the co_line");
+    free(t);
+    {   /* the file is written aside and renamed: no .new left, the whole file parses */
+        char nw[640];
+        snprintf(nw, sizeof nw, "%s.new", rp);
+        CHECK(access(nw, F_OK) != 0, "t_eff_history_20: no half-written .new file left behind");
+    }
+}
+
+static void t_eff_history_bad(void)
+{
+    cpk_eff_run r, h[4];
+    char rp[600], bad[640];
+    FILE *f;
+    memset(&r, 0, sizeof r);
+    r.when = 1700001000LL; r.per_joule = 2.0; r.passes = 10; r.joules = 5; r.secs = 5;
+    rr_state_path(rp, sizeof rp, "cpu-check-run.json", 1);
+    snprintf(bad, sizeof bad, "%s.bad", rp);
+    unlink(bad);
+    if ((f = fopen(rp, "w"))) { fputs("{\"eff_history\": [{\"when\": 17000", f); fclose(f); }   /* cut off in the middle */
+    CHECK(cpk_eff_history(h, 4) == 0, "t_eff_history_bad: a damaged file gives an empty history");
+    CHECK(access(bad, F_OK) == 0 && access(rp, F_OK) != 0, "t_eff_history_bad: and is renamed .bad");
+    CHECK(cpk_eff_save(&r) == 0 && cpk_eff_history(h, 4) == 1 && h[0].when == 1700001000LL, "t_eff_history_bad: a save then starts the history again");
+    /* a damaged file met by a save (no history read first) */
+    unlink(bad);
+    if ((f = fopen(rp, "w"))) { fputs("not json at all", f); fclose(f); }
+    CHECK(cpk_eff_save(&r) == 0 && access(bad, F_OK) == 0 && cpk_eff_history(h, 4) == 1, "t_eff_history_bad: a save over a damaged file renames it .bad and starts empty");
+    /* old / short entries (another build's {"secs": 60}) read with the missing numbers as not read */
+    rr_write_synced(rp, "{\"eff_history\": [{\"secs\": 60}, {\"secs\": 61}]}\n");
+    CHECK(cpk_eff_history(h, 4) == 2 && NEAR(h[0].secs, 60) && h[0].per_joule == -1 && h[0].when == 0, "t_eff_history_bad: entries with missing fields read, missing = not read");
+    /* no history key at all */
+    rr_write_synced(rp, "{\"boost\": {}}\n");
+    CHECK(cpk_eff_history(h, 4) == 0, "t_eff_history_bad: no history yet: 0");
+    CHECK(access(rp, F_OK) == 0, "t_eff_history_bad: and the file is left alone");
+}
+
+static void cfg_vf(cpk_cfg *c) { memset(c, 0, sizeof *c); c->kind = CPK_VF; }
+
+static void t_eff_run(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    cpk_eff_run h[4];
+    char why[300] = "", *rep, *rec, rp[600];
+    int rc, i, nbusy_ok = 1, nh;
+    setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt", 1);
+    memset(&c, 0, sizeof c);
+    c.kind = CPK_EFF;
+    snprintf(c.co_line, sizeof c.co_line, "CO -10 all cores");
+    rr_state_path(rp, sizeof rp, "cpu-check-run.json", 1);
+    rr_write_synced(rp, "{\"other\": 1}\n");
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_eff_run: CPK_EFF starts with the confirmation hook");
+    if (rc) { printf("        why: %s\n", why); unsetenv("SRS_TEST_CPUSEE_CONFIRMED"); return; }
+    CHECK(run_to_end(&st, 15), "t_eff_run: ends");
+    CHECK(st.kind == CPK_EFF && st.nsteps == 1 && !st.stopped && !st.wrong && strstr(st.status, "Efficiency"), "t_eff_run: one step, not stopped, no wrong result, named");
+    CHECK(st.passes > 0, "t_eff_run: whole passes were counted");
+    CHECK(st.eff_rc == 0 && st.eff.per_joule > 0 && NEAR(st.eff.passes, st.passes), "t_eff_run: a score: passes per joule > 0");
+    CHECK(st.eff_rc == 0 && NEAR(st.eff.avg_w, 53.0) && st.eff.joules > 0 && st.eff.secs > 0.6 && st.eff.secs < 1.6, "t_eff_run: the made-up PPT (53 W) is the average, joules = 53 x the step's seconds");
+    CHECK(st.eff_rc == 0 && st.eff.avg_mhz > 4000 && !strcmp(st.eff.co_line, "CO -10 all cores"), "t_eff_run: the clock and the CO line the front end gave");
+    for (i = 0; i < st.npts; i++) if (st.pts[i].load >= 0 && st.pts[i].nbusy != 2) nbusy_ok = 0;
+    CHECK(nbusy_ok && st.npts >= 2, "t_eff_run: every loaded reading has both cores busy (one thread per core)");
+    nh = cpk_eff_history(h, 4);
+    CHECK(nh == 1 && h[0].per_joule > 0 && !strcmp(h[0].co_line, "CO -10 all cores"), "t_eff_run: the finished run is in the history");
+    rec = slurp(rp);
+    CHECK(rec && strstr(rec, "\"eff\"") && strstr(rec, "\"eff_history\"") && strstr(rec, "\"other\""), "t_eff_run: the record has the last result, the history and the other keys");
+    free(rec);
+    rep = cpk_report_text(&st);
+    CHECK(rep && strstr(rep, "Efficiency") && strstr(rep, "passes per joule") && strstr(rep, "PPT"), "t_eff_run: the text says passes per joule and the PPT");
+    free(rep);
+    CHECK(lock_free(), "t_eff_run: the lock is let go");
+    CHECK(no_blocked(), "t_eff_run: no BLOCKED");
+    unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
+}
+
+static void t_eff_run_stop(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    cpk_eff_run h[4];
+    char why[300] = "", *rep;
+    int before, rc;
+    setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt", 1);
+    setenv("SRS_TEST_CPUSEE_SECS", "5", 1);
+    before = cpk_eff_history(h, 4);
+    memset(&c, 0, sizeof c);
+    c.kind = CPK_EFF;
+    rc = cpk_start(&c, why, sizeof why);
+    if (rc) { CHECK(0, "t_eff_run_stop: starts"); setenv("SRS_TEST_CPUSEE_SECS", "0.8", 1); unsetenv("SRS_TEST_CPUSEE_CONFIRMED"); return; }
+    nap(0.5);
+    cpk_stop();
+    CHECK(run_to_end(&st, 6) && st.stopped, "t_eff_run_stop: Stop ends it");
+    CHECK(st.eff_rc == -2 && st.eff.per_joule == -1, "t_eff_run_stop: a stopped run has no score");
+    CHECK(cpk_eff_history(h, 4) == before, "t_eff_run_stop: and adds nothing to the history");
+    rep = cpk_report_text(&st);
+    CHECK(rep && !strstr(rep, "per joule: ") && (strstr(rep, "no score") || strstr(rep, "No score")), "t_eff_run_stop: the text says there is no score");
+    free(rep);
+    CHECK(lock_free(), "t_eff_run_stop: the lock is let go");
+    setenv("SRS_TEST_CPUSEE_SECS", "0.8", 1);
+    unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
+}
+
+static int expect_vf_steps(int ncores)
+{
+    return 1 + ncores * (1 + (cl_available(CL_AVX2) ? 1 : 0)) + 1 + (cl_available(CL_AVX512) ? 1 : 0);
+}
+
+static void t_vf_run(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    cpk_vf_core *v = calloc(4, sizeof *v);
+    char why[300] = "", *rep, *rec, rp[600];
+    int rc, n, i, loads_ok = 1, seen_steps = 0, seen_single[2] = { 0, 0 };
+    if (!v) { CHECK(0, "t_vf_run: memory"); return; }
+    cfg_vf(&c);
+    rr_state_path(rp, sizeof rp, "cpu-check-run.json", 1);
+    rr_write_synced(rp, "{\"other\": 1}\n");
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_vf_run: CPK_VF starts (the per-core voltage is mapped in the made-up table)");
+    if (rc) { printf("        why: %s\n", why); free(v); return; }
+    CHECK(run_to_end(&st, 40), "t_vf_run: ends");
+    CHECK(st.kind == CPK_VF && st.nsteps == expect_vf_steps(2) && !st.stopped && !st.wrong && strstr(st.status, "finished"), "t_vf_run: every step ran (idle-to-load, single threads, all-core)");
+    printf("        %d steps\n", st.nsteps);
+    for (i = 0; i < st.npts; i++) {
+        const cpk_point *q = &st.pts[i];
+        if (q->load < 0) continue;
+        if (q->load == CL_STEPS && q->nbusy == 2) seen_steps = 1;
+        if (q->load == CL_INT && q->nbusy == 1) seen_single[q->busy[0] ? 0 : 1] = 1;
+        if (q->load != CL_STEPS && q->load != CL_INT && q->load != CL_AVX2 && q->load != CL_AVX512) loads_ok = 0;
+        if ((q->load == CL_STEPS || q->nbusy == 2) && q->nbusy != 2) loads_ok = 0;
+    }
+    CHECK(loads_ok && seen_steps && seen_single[0] && seen_single[1], "t_vf_run: Idle-to-load steps on both cores, a single-thread CL_INT on each core");
+    n = cpk_vf(st.pts, st.npts, v, 4);
+    CHECK(n == 2 && v[0].npt >= 1 && v[1].npt >= 1, "t_vf_run: both cores have points");
+    CHECK(n == 2 && fabs(v[0].top_mhz - 4500) < 0.01 && fabs(v[0].top_v - 1.0) < 0.001 && fabs(v[1].top_mhz - 4600) < 0.01 && fabs(v[1].top_v - 1.01) < 0.001, "t_vf_run: the made-up table's clock and voltage per core (4500 MHz at 1.00 V, 4600 at 1.01)");
+    CHECK(n == 2 && !v[0].basis_open && !v[0].incomplete && !v[0].wrong && v[0].mce == 0, "t_vf_run: a clean run, eCLK 100");
+    rep = cpk_report_text(&st);
+    CHECK(rep && strstr(rep, "V/F picture") && strstr(rep, "observed") && strstr(rep, "Core 1"), "t_vf_run: the text says observed, per core");
+    CHECK(rep && !strstr(rep, "the CPU's curve") && !strstr(rep, "SMU curve is"), "t_vf_run: never \"the CPU's curve\"");
+    free(rep);
+    rec = slurp(rp);
+    CHECK(rec && strstr(rec, "\"vf\"") && strstr(rec, "\"other\"") && !strstr(rec, "\"boost\""), "t_vf_run: the record has \"vf\" (no \"boost\" key written) and keeps the other keys");
+    free(rec);
+    CHECK(lock_free() && no_blocked(), "t_vf_run: the lock is let go, no BLOCKED");
+    free(v);
+}
+
+static void t_vf_refuse(void)
+{
+    cpk_cfg c;
+    char why[300] = "", nov[300], f[400];
+    char *old = strdup(getenv("SRS_RSMU_DIR"));
+    unsigned ver = 0x123456;
+    FILE *fp;
+    int rc;
+    cfg_vf(&c);
+    snprintf(nov, sizeof nov, "%s/rsmu-nover", base);
+    mkdir(nov, 0755);
+    snprintf(f, sizeof f, "%s/pm_table_version", nov); if ((fp = fopen(f, "wb"))) { fwrite(&ver, 4, 1, fp); fclose(fp); }
+    snprintf(f, sizeof f, "%s/pm_table", nov);         if ((fp = fopen(f, "wb"))) { fwrite(&ver, 4, 1, fp); fclose(fp); }
+    setenv("SRS_RSMU_DIR", nov, 1);
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == -1 && strstr(why, "V/F needs the per-core voltage from the PM table"), "t_vf_refuse: a table without per-core voltage: refused with the words, nothing run");
+    CHECK(cpk_active() == 0 && lock_free(), "t_vf_refuse: no lock left");
+    setenv("SRS_RSMU_DIR", old, 1);
+    free(old);
+}
+
+static void t_vf_stop(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    cpk_vf_core *v = calloc(4, sizeof *v);
+    char why[300] = "";
+    int n;
+    setenv("SRS_TEST_CPUSEE_SECS", "3", 1);
+    cfg_vf(&c);
+    if (!v || cpk_start(&c, why, sizeof why)) { CHECK(0, "t_vf_stop: starts"); free(v); setenv("SRS_TEST_CPUSEE_SECS", "0.8", 1); return; }
+    nap(1.5);   /* past the step's first reading (1 s) */
+    cpk_stop();
+    CHECK(run_to_end(&st, 6) && st.stopped, "t_vf_stop: Stop ends it");
+    n = cpk_vf(st.pts, st.npts, v, 4);
+    CHECK(n >= 1 && v[0].incomplete, "t_vf_stop: the step it cut makes the picture incomplete, never a clean one");
+    CHECK(lock_free(), "t_vf_stop: the lock is let go");
+    free(v);
+    setenv("SRS_TEST_CPUSEE_SECS", "0.8", 1);
+}
+
+
+static void t_eff_run_wrong(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    cpk_eff_run h[4];
+    char why[300] = "", *rec, rp[600];
+    int before, rc;
+    setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt", 1);
+    setenv("SRS_TEST_CYCLER_FAULT", "int", 1);
+    before = cpk_eff_history(h, 4);
+    memset(&c, 0, sizeof c);
+    c.kind = CPK_EFF;
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_eff_run_wrong: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10), "t_eff_run_wrong: ends");
+        CHECK(st.wrong == 1 && strstr(st.status, "wrong result"), "t_eff_run_wrong: a wrong result is said (the run fails)");
+        CHECK(st.eff_rc == -2 && st.eff.per_joule == -1, "t_eff_run_wrong: and there is no score");
+        CHECK(cpk_eff_history(h, 4) == before, "t_eff_run_wrong: nothing is added to the history");
+        rr_state_path(rp, sizeof rp, "cpu-check-run.json", 1);
+        rec = slurp(rp);
+        CHECK(rec && strstr(rec, "\"ok\": false") && strstr(rec, "\"wrong\": true"), "t_eff_run_wrong: the record says not ok, wrong");
+        free(rec);
+        CHECK(lock_free(), "t_eff_run_wrong: the lock is let go");
+    }
+    unsetenv("SRS_TEST_CYCLER_FAULT");
+    unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
+}
+
+/* PLATYPUS: Efficiency reads the PM table at most once a second, no read at a step's end, none at start (V/F runs on the same
+   sampler and limiter; it is not counted separately) */
+static void t_eff_pm_reads(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    char why[200] = "";
+    double t0, el, gap;
+    int rc, n, i, marker_pm = 0, stale = 0, busy = 0;
+    unsetenv("SRS_TEST_CPUSEE_PM_MIN_MS");
+    setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt", 1);
+    setenv("SRS_TEST_CPUSEE_SECS", "3", 1);
+    cpm_read_limit_reset();
+    setenv("SRS_RSMU_DIR", hdir, 1);
+    CHECK(in_start(hdir) == 0, "t_eff_pm_reads: counting the opens of the made-up pm_table");
+    t0 = mono();
+    memset(&c, 0, sizeof c);
+    c.kind = CPK_EFF;
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_eff_pm_reads: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 15), "t_eff_pm_reads: ends");
+        for (i = 0; i < st.npts; i++) {
+            const cpk_point *q = &st.pts[i];
+            if (q->load < 0) { if (q->s.pm_ok) marker_pm = 1; continue; }
+            if (q->s.pm_ok) { busy++; if (q->t_s - q->s.pm_age_s < q->step_t_s - 0.01) stale = 1; }
+        }
+        CHECK(st.eff_rc == 0 && st.eff.nsamp >= 2, "t_eff_pm_reads: a 3 s run has at least two readings (one a second)");
+    }
+    el = mono() - t0;
+    n = in_stop(&gap);
+    printf("        %d real reads in %.2f s, smallest gap %.3f s\n", n, el, n > 1 ? gap : 0);
+    CHECK(n <= (int)ceil(el) + 1 && (n < 2 || gap >= CPM_READ_MIN_S - 0.05), "t_eff_pm_reads: at most one real read a second over the run (the start's precheck reads none)");
+    CHECK(!marker_pm, "t_eff_pm_reads: the step's end reads no PM table");
+    CHECK(busy >= 1 && !stale, "t_eff_pm_reads: every loaded reading is of its own step");
+    setenv("SRS_RSMU_DIR", pmd, 1);
+    setenv("SRS_TEST_CPUSEE_PM_MIN_MS", "100", 1);
+    setenv("SRS_TEST_CPUSEE_SECS", "0.8", 1);
+    unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
+    cpm_read_limit_reset();
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/cpu-checks-unit-XXXXXX", p[400];
@@ -1351,6 +1904,24 @@ int main(void)
     t_stretch_not_available_40();
     t_stretch_stop();
     t_stretch_pm_reads();
+    t_vf_fit();
+    t_vf_many();
+    t_vf_no_volt();
+    t_vf_flags();
+    t_eff_integral();
+    t_eff_no_ppt();
+    t_eff_incomplete();
+    t_eff_ppt_provisional();
+    t_eff_change();
+    t_eff_history_20();
+    t_eff_history_bad();
+    t_eff_run();
+    t_eff_run_stop();
+    t_eff_run_wrong();
+    t_eff_pm_reads();
+    t_vf_refuse();
+    t_vf_run();
+    t_vf_stop();
     CHECK(no_blocked(), "no BLOCKED in the fake log (whole run)");
     { char c[600]; snprintf(c, sizeof c, "chmod -R u+rwX %s; rm -rf %s", d, d); if (system(c)) {} }
     printf("%d checks, %d failed\n", checks, fails);
