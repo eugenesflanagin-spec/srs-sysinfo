@@ -18,6 +18,7 @@ enum { MTM_MAPPED, MTM_APPROX, MTM_UNUSED };           /* how a TM5 setting maps
 #define MTP_MAX_NOTES 48
 #define MTP_MAX_FILE (256 * 1024)                      /* a profile file is at most 256 KiB ... */
 #define MTP_MAX_LINE 4096                              /* ... and a line at most 4096 bytes */
+#define MTEST_FADE_WAIT_DEFAULT_S 60                   /* a refresh hold's Wait when a step gives none (spec 5.2), seconds */
 
 typedef struct {                            /* plain data, no pointers: it travels in mtk_msg (Task 6) */
     int num, test, enabled, time_pct;       /* num = [StepN]/[TestN]; test MT_* or MT_NONE */

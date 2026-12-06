@@ -843,6 +843,25 @@ static void t_mtp_cut_sites(void)
     for (int i = 0; i < p->nnote; i++) { if (!utf8_ok(p->note[i])) printf("  bad UTF-8 note: %s\n", p->note[i]); CHECK(utf8_ok(p->note[i])); }
     char sum[16384]; mtp_summary(p, 4, "AVX2", sum, sizeof sum); CHECK(utf8_ok(sum));
     mtp_free(p);
+    /* the name of a test SRS does not know, kept for the round trip (63 bytes) and written back to .srsmt: 40 x é, so the
+     * 63-byte cut lands inside the 32nd é (TM5 Function= and .srsmt Test=) */
+    char ue[100] = ""; for (int i = 0; i < 40; i++) strcat(ue, "\xC3\xA9");
+    snprintf(big, sizeof big, "Memory Test config file v0.02\n[Main Section]\nTests=1\nTest Sequence=0\n[Test0]\nFunction=%s\n", ue);
+    CHECK(mtp_parse_tm5(big, strlen(big), "f.cfg", p, why, sizeof why) == 0);
+    if (!utf8_ok(p->step[0].test_id)) printf("  TM5 test_id cut inside a character (%zu bytes)\n", strlen(p->step[0].test_id));
+    CHECK(utf8_ok(p->step[0].test_id)); CHECK(strlen(p->step[0].test_id) == 62);
+    char *w = mtp_to_srs(p); CHECK(w && utf8_ok(w)); free(w);
+    mtp_free(p);
+    snprintf(big, sizeof big, "[Profile]\nFormat=srs-memtest-1\nSequence=0\n[Step0]\nTest=%s\n", ue);
+    CHECK(mtp_parse_srs(big, strlen(big), "t.srsmt", p, why, sizeof why) == 0);
+    if (!utf8_ok(p->step[0].test_id)) printf("  .srsmt test_id cut inside a character (%zu bytes)\n", strlen(p->step[0].test_id));
+    CHECK(utf8_ok(p->step[0].test_id)); CHECK(!strncmp(p->step[0].test_id, ue, strlen(p->step[0].test_id)));
+    CHECK(strlen(p->step[0].test_id) == 62);
+    w = mtp_to_srs(p); CHECK(w && utf8_ok(w));
+    mtest_profile *p2 = calloc(1, sizeof *p2);
+    if (w) { CHECK(mtp_parse_srs(w, strlen(w), "t2.srsmt", p2, why, sizeof why) == 0); CHECK(!strcmp(p2->step[0].test_id, p->step[0].test_id)); mtp_free(p2); }
+    free(p2); free(w);
+    mtp_free(p);
     /* a note cut at 160 inside a character: a long key of é's in [Main Section] */
     char uk[400] = ""; for (int i = 0; i < 100; i++) strcat(uk, "\xC3\xA9");
     snprintf(big, sizeof big, "Memory Test config file v0.02\n[Main Section]\nTests=1\nTest Sequence=0\n%s=%s\n[Test0]\nFunction=MirrorMove\n", uk, uk);
@@ -854,6 +873,8 @@ static void t_mtp_cut_sites(void)
     for (int i = 0; i < p->nnote; i++) CHECK(utf8_ok(p->note[i]));
     /* the fade Wait default is 60 (spec 5.2) */
     CHECK(p->step[0].wait_s == 60); CHECK(mtest_fade_wait_s(&p->step[0]) == 60);
+    CHECK(MTEST_FADE_WAIT_DEFAULT_S == 60);
+    p->step[0].wait_s = 0; CHECK(mtest_fade_wait_s(&p->step[0]) == MTEST_FADE_WAIT_DEFAULT_S);
     mtp_free(p); free(p);
 }
 

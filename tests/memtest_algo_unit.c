@@ -15,34 +15,21 @@
 #include "memtest_profile.h"
 #include "bench_cachemem.h"
 
-static int fails, checks;
-#define CHECK(c) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+static int fails, checks, quiet;          /* quiet: the negative control expects failures and does not list them */
+#define CHECK(c) do { checks++; if (!(c)) { fails++; if (!quiet) printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 #define CHECK_EQ(a, b) do { checks++; unsigned long long a_ = (unsigned long long)(a), b_ = (unsigned long long)(b); \
-    if (a_ != b_) { fails++; printf("FAIL %s:%d: %s = %llu (0x%llX), want %llu (0x%llX)\n", __FILE__, __LINE__, #a, a_, a_, b_, b_); } } while (0)
+    if (a_ != b_) { fails++; if (!quiet) printf("FAIL %s:%d: %s = %llu (0x%llX), want %llu (0x%llX)\n", __FILE__, __LINE__, #a, a_, a_, b_, b_); } } while (0)
 #define CHECK_HAS(h, n) do { checks++; if (!strstr((h), (n))) { fails++; \
     printf("FAIL %s:%d: \"%s\" lacks \"%s\"\n", __FILE__, __LINE__, (h), (n)); } } while (0)
 
 #define MIB (1024u * 1024u)
 #define SEED 0x1E5F0000ABCDULL
 
-/* An independent fmix64 (MurmurHash3's finaliser written out from its published constants), so the generator's known
- * answers are not checked against the code under test. */
-static uint64_t ofmix(uint64_t k)
-{
-    const uint64_t c1 = 0xff51afd7ed558ccdULL, c2 = 0xc4ceb9fe1a85ec53ULL;
-    k = (k ^ (k >> 33)) * c1;
-    k = (k ^ (k >> 33)) * c2;
-    return k ^ (k >> 33);
-}
-static uint64_t okey(uint64_t seed, int step, int seq, int cycle, int rep, int pass, int worker)
-{
-    uint64_t k = ofmix(seed ^ 0x5352534D54455354ULL);
-    k = ofmix(k ^ (uint32_t)step); k = ofmix(k ^ (uint32_t)seq); k = ofmix(k ^ (uint32_t)cycle);
-    k = ofmix(k ^ (uint32_t)rep); k = ofmix(k ^ (uint32_t)pass);
-    return ofmix(k ^ (uint32_t)worker);
-}
-static uint64_t ogen(uint64_t key, uint64_t idx) { return ofmix(key ^ (idx * 0x9E3779B97F4A7C15ULL)); }
-static uint64_t orotl(uint64_t v, int r) { r &= 63; return r ? (v << r) | (v >> (64 - r)) : v; }
+/* The oracle (tests/memtest_oracle.h): an independent fmix64 (MurmurHash3's finaliser written out from its published
+ * constants), key, generator and the 12 tests' data rules, so known answers and the fault matrix are not checked against
+ * the code under test. */
+#include "memtest_oracle.h"
+#include "memtest_fault.h"
 
 static uint64_t *aalloc(size_t words)
 {
@@ -605,13 +592,21 @@ static void t_algo_reversal_flush(void)
         mtest_step st = mkstep(want[i].test); st.reverse_verify = want[i].rv;
         mtest_job j = mkjob(&st, a, words); j.units = 2; j.chunk_words = words / 2; j.flush = 0;
         j.llc_bytes = 64 * 1024; j.nworkers = 2;                     /* share: 2 x 64 KiB / 2 = 64 KiB = 8192 words */
-        mtest_cnt.rev_flushes = mtest_cnt.rev_words = 0;
+        mtest_cnt.rev_flushes = mtest_cnt.rev_words = 0; mtest_cnt.rev_n = 0;
         mtest_jobres r = run(&j);
         CHECK(r.errors == 0);
         if (mtest_cnt.rev_flushes != 2 * want[i].per_unit)
             printf("  %s rv %d: %llu reversal flushes, want %llu\n", tname(want[i].test), want[i].rv, mtest_cnt.rev_flushes, 2 * want[i].per_unit);
         CHECK_EQ(mtest_cnt.rev_flushes, 2 * want[i].per_unit);
         CHECK_EQ(mtest_cnt.rev_words, 2 * want[i].per_unit * 8192);
+        /* every reversal starts at the top: the flushed range ends at its chunk's end (unit 0: words / 2, unit 1: words) */
+        CHECK_EQ(mtest_cnt.rev_n, 2 * want[i].per_unit);
+        for (int q = 0; q < mtest_cnt.rev_n && q < 16; q++) {
+            const uint64_t *end = a + (q < (int)want[i].per_unit ? words / 2 : words);
+            if (mtest_cnt.rev_hi[q] != end) printf("  %s rv %d: reversal flush %d ends at word %td, want %td\n", tname(want[i].test),
+                                                  want[i].rv, q, mtest_cnt.rev_hi[q] - a, end - a);
+            CHECK(mtest_cnt.rev_hi[q] == end); CHECK_EQ(mtest_cnt.rev_hi[q] - mtest_cnt.rev_lo[q], 8192);
+        }
         /* an unknown LLC flushes the whole chunk; with the flush rule on, the full flush already covers it */
         j.llc_bytes = 0; mtest_cnt.rev_flushes = mtest_cnt.rev_words = 0; run(&j);
         CHECK_EQ(mtest_cnt.rev_words, 2 * want[i].per_unit * (words / 2));
@@ -633,6 +628,371 @@ static void t_algo_reversal_flush(void)
     for (size_t t = 1; t < h - k; t++) inorder &= B[h - 1 - t] > B[h - t];
     CHECK(inorder);
     free(ord); free(b); free(a);
+}
+
+/* ---------------------------------------------------------------- fault injection (Task 4, spec 11.1-11.3) */
+
+#define NREC 8192
+static mtest_err recs[NREC]; static unsigned long long nrecs;
+static void rec_all(void *u, const mtest_err *e) { (void)u; if (nrecs < NREC) recs[nrecs] = *e; nrecs++; }
+
+/* a matrix row's exact-count assertion: the negative control (MTEST_VERIFY_OFF) requires it to fail in every row */
+static int row_count_failed;
+#define CHECK_COUNT(a, b) do { unsigned long long ca_ = (unsigned long long)(a), cb_ = (unsigned long long)(b); \
+    if (ca_ != cb_) { row_count_failed = 1; } \
+    CHECK_EQ(ca_, cb_); } while (0)
+
+#define MXW 1000                    /* the site: word 1000 (byte offset 8000), bit 46; coupling B = 1001 (8008) */
+#define MXB 46
+static int is_move(int t) { return t == MT_BLOCK_MOVE || t == MT_WIDE_MOVE; }
+static oracle_params op_of(const mtest_step *st, const mtest_job *j)
+{
+    oracle_params p; memset(&p, 0, sizeof p);
+    p.seed = st->seed; p.step = j->step; p.seq = j->seq; p.cycle = j->cycle; p.rep = 0; p.worker = j->worker;
+    p.lo = 0; p.hi = j->words; p.pattern = st->pattern; p.have_pattern = st->have_pattern; p.rot = st->rot;
+    p.reverse_verify = st->reverse_verify; p.start_bit = st->start_bit; p.rounds = st->rounds; p.stride_s = st->stride_s;
+    p.shift_k = st->shift_k; p.init = 0;
+    return p;
+}
+/* one matrix job: one repetition, 1 worker, the 1 MiB area a (zeroed by the caller), chunk = area, fixed seed SEED */
+static mtest_jobres mx_run(int t, const char *spec, uint64_t *a, size_t words, double hold_s, mf_faults **keep)
+{
+    char why[160] = "";
+    mf_faults *f = mf_parse(spec, why, sizeof why);
+    if (!f) printf("  %s: mf_parse(\"%s\") failed: %s\n", tname(t), spec, why);
+    CHECK(f != NULL);
+    mtest_step st = mkstep(t);
+    mtest_job j = mkjob(&st, a, words); j.faults = f; j.on_error = rec_all; j.hold_s = hold_s;
+    nrecs = 0;
+    mtest_jobres r = run(&j);
+    if (keep) *keep = f; else mf_free(f);
+    return r;
+}
+
+/* stuck:1000:46:v on every test. The oracle gives every expected error's offset in order: the verify reads after a write
+ * phase whose expected bit 46 differs from v (a read repairs the word until the next write phase). v is the value with
+ * more hits. Non-move tests: always word 1000 itself (8000). Move tests: odd copies verify A, so the stuck word shows
+ * where it is (8000); even copies verify B, so it shows at the mirror word it was copied to, 65536 + (65535 - 1000) =
+ * 130071 (1040568). */
+static void mx_stuck(int t)
+{
+    size_t words = MIB / 8; uint64_t *a = aalloc(words);
+    mtest_step st = mkstep(t); mtest_job j0 = mkjob(&st, a, words); oracle_params p = op_of(&st, &j0);
+    unsigned long long off[2][64]; int n[2];
+    for (int v = 0; v < 2; v++) n[v] = oracle_stuck_hits(t, &p, MXW, MXB, v, off[v], 64);
+    int v = n[1] >= n[0];
+    CHECK(n[v] >= 1 && n[v] <= 64);
+    for (int i = 0; i < n[v] && i < 64; i++) CHECK(off[v][i] == 8000 || (is_move(t) && off[v][i] == 1040568));
+    char spec[64]; snprintf(spec, sizeof spec, "stuck:%d:%d:%d", MXW, MXB, v);
+    mtest_jobres r = mx_run(t, spec, a, words, 0, NULL);
+    if (nrecs != (unsigned long long)n[v] && !quiet) printf("  %s: %llu errors, the oracle says %d\n", tname(t), nrecs, n[v]);
+    CHECK_COUNT(nrecs, n[v]); CHECK_EQ(r.errors, n[v]); CHECK_EQ(r.stored_errs, n[v]); CHECK_EQ(r.bit[MXB], n[v]);
+    for (unsigned long long i = 0; i < nrecs && i < (unsigned long long)n[v] && i < NREC; i++) {
+        CHECK_EQ(recs[i].offset, off[v][i]); CHECK_EQ(recs[i].read ^ recs[i].expect, 1ULL << MXB);
+        CHECK(recs[i].kind == MTE_STORED);
+        if (is_move(t)) CHECK_EQ(recs[i].offset, (recs[i].pass & 1) ? 8000 : 1040568);   /* the copy direction */
+    }
+    free(a);
+}
+
+/* transition:1000:46: the oracle counts the verify reads whose expected bit 46 is 1 while the word's post-fault bit was
+ * 0 (the snapshot before each write phase; repairs included) */
+static void mx_transition(int t)
+{
+    size_t words = MIB / 8; uint64_t *a = aalloc(words);
+    mtest_step st = mkstep(t); mtest_job j0 = mkjob(&st, a, words); oracle_params p = op_of(&st, &j0);
+    unsigned long long off[64]; int n = oracle_transition_hits(t, &p, MXW, MXB, off, 64);
+    CHECK(n >= 1 && n <= 64);
+    char spec[64]; snprintf(spec, sizeof spec, "transition:%d:%d", MXW, MXB);
+    mtest_jobres r = mx_run(t, spec, a, words, 0, NULL);
+    if (nrecs != (unsigned long long)n && !quiet) printf("  %s: %llu errors, the oracle says %d\n", tname(t), nrecs, n);
+    CHECK_COUNT(nrecs, n); CHECK_EQ(r.errors, n); CHECK_EQ(r.bit[MXB], n);
+    for (unsigned long long i = 0; i < nrecs && i < (unsigned long long)n && i < NREC; i++) {
+        CHECK_EQ(recs[i].offset, off[i]); CHECK_EQ(recs[i].read ^ recs[i].expect, 1ULL << MXB);
+        CHECK_EQ(recs[i].expect >> MXB & 1, 1);                     /* a 0 -> 1 that did not happen */
+        CHECK(recs[i].kind == MTE_STORED);
+    }
+    free(a);
+}
+
+/* coupling:1000:1001:46: every write phase writes the whole chunk, so word A; after each, bit 46 of word B is flipped,
+ * and the next sweep that reads B finds it (and repairs it).
+ *   march: write phases = elements 0..4 (element 5 only reads). Elements 1..5 each read B after one of them: 5.
+ *   moving-inv: per round, write phases = the up write, the up read-write, the down read-write; the up and down
+ *   read-writes read B after the first two; the third's flip is overwritten by the next round's write (and is never
+ *   read after the last round, reverse_verify off): 2 x 4 rounds = 8. */
+static void mx_coupling(int t, unsigned long long want)
+{
+    size_t words = MIB / 8; uint64_t *a = aalloc(words);
+    mtest_jobres r = mx_run(t, "coupling:1000:1001:46", a, words, 0, NULL);
+    CHECK_COUNT(nrecs, want); CHECK_EQ(r.errors, want); CHECK_EQ(r.bit[MXB], want);
+    for (unsigned long long i = 0; i < nrecs && i < NREC; i++) {
+        CHECK_EQ(recs[i].offset, 8008); CHECK_EQ(recs[i].read ^ recs[i].expect, 1ULL << MXB);
+    }
+    free(a);
+}
+
+/* alias:4:9 (real aliasing: page 9 maps page 4's memfd page). The counts, per 512-word page pair:
+ *   own-address: each pass writes ascending, so page 9's values land in page 4 too; the verify finds page 4 wrong
+ *   (512), repairs it, which spoils page 9 (512): 1024 per pass, 2 passes = 2048.
+ *   march (D = 0): elements 1 and 2 go up: page 4 reads right and writes, so page 9 reads page 4's new value: 512 each;
+ *   elements 3 and 4 go down: page 9 first, so page 4 is wrong: 512 each; element 5 only reads (both D): 0. 2048.
+ *   scatter: per pass and pair, 1 error when the word written later is verified first, else 2
+ *   (oracle_scatter_alias, from its own LCG): 1586 over the 2 passes. */
+static void mx_alias(int t, unsigned long long want)
+{
+    char why[160] = "";
+    mf_faults *f = mf_parse("alias:4:9", why, sizeof why);
+    CHECK(f != NULL); CHECK(mf_has(f, "alias")); CHECK(mf_param(f, "alias", 0) == 4); CHECK(mf_param(f, "alias", 1) == 9);
+    size_t words = MIB / 8;
+    uint64_t *a = f ? mtest_area_alloc(MIB, 0, mf_has(f, "alias"), mf_param(f, "alias", 0), mf_param(f, "alias", 1), why, sizeof why) : NULL;
+    if (!a) printf("  %s: no aliased area: %s\n", tname(t), why);
+    CHECK(a != NULL);
+    if (t == MT_SCATTER) {
+        mtest_step st = mkstep(t); mtest_job j0 = mkjob(&st, a, words); oracle_params p = op_of(&st, &j0);
+        CHECK_EQ(oracle_scatter_alias(&p, 4, 9), want);
+    }
+    nrecs = 0;
+    if (a) {
+        mtest_step st = mkstep(t);
+        mtest_job j = mkjob(&st, a, words); j.faults = f; j.on_error = rec_all;
+        mtest_jobres r = run(&j);
+        CHECK_EQ(r.errors, want);
+    }
+    CHECK_COUNT(nrecs, want);
+    for (unsigned long long i = 0; i < nrecs && i < NREC; i++) {
+        unsigned long long pg = recs[i].offset / 4096;
+        CHECK(pg == 4 || pg == 9); CHECK(recs[i].kind == MTE_STORED);
+    }
+    if (a) mtest_area_free(a, MIB);
+    mf_free(f);
+}
+
+/* retention:1000:46:1 on fade with 2 s holds (no real wait: no hold_fn): one flip per hold, each found: 2, stored */
+static void mx_retention(void)
+{
+    size_t words = MIB / 8; uint64_t *a = aalloc(words);
+    mtest_jobres r = mx_run(MT_FADE, "retention:1000:46:1", a, words, 2.0, NULL);
+    CHECK_COUNT(nrecs, 2); CHECK_EQ(r.errors, 2); CHECK_EQ(r.stored_errs, 2);
+    for (unsigned long long i = 0; i < nrecs && i < NREC; i++) {
+        CHECK_EQ(recs[i].offset, 8000); CHECK_EQ(recs[i].read ^ recs[i].expect, 1ULL << MXB); CHECK(recs[i].kind == MTE_STORED);
+        CHECK(recs[i].pass == (int)i);
+    }
+    /* a hold shorter than s: no flip */
+    r = mx_run(MT_FADE, "retention:1000:46:3", a, words, 2.0, NULL);
+    CHECK_EQ(r.errors, 0);
+    free(a);
+}
+
+/* readflip:1000:46:1 on every test: the first compare read of word 1000 sees bit 46 flipped; memory is right, so both
+ * re-reads are right: 1 read error at word 1000's first verified place (8000 in every test: the move tests verify word
+ * 1000 itself in their odd copies), expecting what the oracle expects there; the area ends as a clean run's does */
+static void mx_readflip(int t)
+{
+    size_t words = MIB / 8; uint64_t *a = aalloc(words);
+    mtest_step st = mkstep(t); mtest_job j0 = mkjob(&st, a, words); oracle_params p = op_of(&st, &j0);
+    mtest_jobres r = mx_run(t, "readflip:1000:46:1", a, words, 0, NULL);
+    CHECK_COUNT(nrecs, 1); CHECK_EQ(r.errors, 1); CHECK_EQ(r.read_errs, 1); CHECK_EQ(r.stored_errs, 0);
+    if (nrecs >= 1) {
+        CHECK_EQ(recs[0].offset, 8000); CHECK(recs[0].kind == MTE_READ);
+        CHECK_EQ(recs[0].read ^ recs[0].expect, 1ULL << MXB);
+        CHECK_EQ(recs[0].expect, oracle_expected(t, &p, 0, MXW));
+    }
+    CHECK_EQ(mtest_area_sum(a, words), kat_sum[t]);
+    free(a);
+}
+
+/* burst:7 on random (the chunk) and the move tests (copy 0 verifies half B): 7 errors, one per drawn word, exactly the
+ * injector's list, which is the independent draw over the words verified */
+static void mx_burst(int t)
+{
+    size_t words = MIB / 8; uint64_t *a = aalloc(words);
+    mf_faults *f = NULL;
+    mtest_jobres r = mx_run(t, "burst:7", a, words, 0, &f);
+    CHECK_COUNT(nrecs, 7); CHECK_EQ(r.errors, 7); CHECK_EQ(r.stored_errs, 7);
+    unsigned long long off[8]; int bit[8];
+    int n = f ? mf_burst_list(f, off, bit, 8) : 0;
+    CHECK_EQ(n, 7);
+    size_t lo = is_move(t) ? words / 2 : 0, ow[8]; int ob[8];
+    CHECK_EQ(oracle_burst(lo, words, 7, ow, ob), 7);
+    for (int i = 0; i < n && i < 7; i++) { CHECK_EQ(off[i], ow[i] * 8); CHECK_EQ(bit[i], ob[i]); }
+    for (unsigned long long i = 0; i < nrecs && i < NREC; i++) {
+        int found = 0;
+        for (int q = 0; q < n && q < 7; q++)
+            found += recs[i].offset == off[q] && (recs[i].read ^ recs[i].expect) == 1ULL << bit[q];
+        CHECK(found == 1); CHECK(recs[i].pass == 0);
+    }
+    mf_free(f);
+    free(a);
+}
+
+#define MXROW(model, name, call) static void t_mx_##model##_##name(void) { call; }
+MXROW(stuck, own_address, mx_stuck(MT_OWN_ADDRESS)) MXROW(stuck, walking, mx_stuck(MT_WALKING))
+MXROW(stuck, pattern, mx_stuck(MT_PATTERN)) MXROW(stuck, march, mx_stuck(MT_MARCH))
+MXROW(stuck, moving_inv, mx_stuck(MT_MOVING_INV)) MXROW(stuck, random, mx_stuck(MT_RANDOM))
+MXROW(stuck, random_inv, mx_stuck(MT_RANDOM_INV)) MXROW(stuck, block_move, mx_stuck(MT_BLOCK_MOVE))
+MXROW(stuck, wide_move, mx_stuck(MT_WIDE_MOVE)) MXROW(stuck, scatter, mx_stuck(MT_SCATTER))
+MXROW(stuck, stride, mx_stuck(MT_STRIDE)) MXROW(stuck, fade, mx_stuck(MT_FADE))
+MXROW(transition, walking, mx_transition(MT_WALKING)) MXROW(transition, pattern, mx_transition(MT_PATTERN))
+MXROW(transition, march, mx_transition(MT_MARCH)) MXROW(transition, moving_inv, mx_transition(MT_MOVING_INV))
+MXROW(transition, random_inv, mx_transition(MT_RANDOM_INV)) MXROW(transition, stride, mx_transition(MT_STRIDE))
+MXROW(coupling, march, mx_coupling(MT_MARCH, 5)) MXROW(coupling, moving_inv, mx_coupling(MT_MOVING_INV, 8))
+MXROW(alias, own_address, mx_alias(MT_OWN_ADDRESS, 2048)) MXROW(alias, march, mx_alias(MT_MARCH, 2048))
+MXROW(alias, scatter, mx_alias(MT_SCATTER, 1586))
+MXROW(retention, fade, mx_retention())
+MXROW(readflip, own_address, mx_readflip(MT_OWN_ADDRESS)) MXROW(readflip, walking, mx_readflip(MT_WALKING))
+MXROW(readflip, pattern, mx_readflip(MT_PATTERN)) MXROW(readflip, march, mx_readflip(MT_MARCH))
+MXROW(readflip, moving_inv, mx_readflip(MT_MOVING_INV)) MXROW(readflip, random, mx_readflip(MT_RANDOM))
+MXROW(readflip, random_inv, mx_readflip(MT_RANDOM_INV)) MXROW(readflip, block_move, mx_readflip(MT_BLOCK_MOVE))
+MXROW(readflip, wide_move, mx_readflip(MT_WIDE_MOVE)) MXROW(readflip, scatter, mx_readflip(MT_SCATTER))
+MXROW(readflip, stride, mx_readflip(MT_STRIDE)) MXROW(readflip, fade, mx_readflip(MT_FADE))
+MXROW(burst, random, mx_burst(MT_RANDOM)) MXROW(burst, block_move, mx_burst(MT_BLOCK_MOVE))
+MXROW(burst, wide_move, mx_burst(MT_WIDE_MOVE))
+#define R(model, name) { "t_mx_" #model "_" #name, t_mx_##model##_##name }
+static const struct { const char *name; void (*fn)(void); } mx_rows[] = {
+    R(stuck, own_address), R(stuck, walking), R(stuck, pattern), R(stuck, march), R(stuck, moving_inv), R(stuck, random),
+    R(stuck, random_inv), R(stuck, block_move), R(stuck, wide_move), R(stuck, scatter), R(stuck, stride), R(stuck, fade),
+    R(transition, walking), R(transition, pattern), R(transition, march), R(transition, moving_inv),
+    R(transition, random_inv), R(transition, stride),
+    R(coupling, march), R(coupling, moving_inv),
+    R(alias, own_address), R(alias, march), R(alias, scatter),
+    R(retention, fade),
+    R(readflip, own_address), R(readflip, walking), R(readflip, pattern), R(readflip, march), R(readflip, moving_inv),
+    R(readflip, random), R(readflip, random_inv), R(readflip, block_move), R(readflip, wide_move), R(readflip, scatter),
+    R(readflip, stride), R(readflip, fade),
+    R(burst, random), R(burst, block_move), R(burst, wide_move) };
+#define MX_NROWS ((int)(sizeof mx_rows / sizeof *mx_rows))
+#define MX_WANT_ROWS 39             /* spec 11.2's "x" marks: 12 + 6 + 2 + 3 + 1 + 12 + 3 */
+
+/* the spec parser: bad specs give NULL and say why */
+static void t_mf_parse_bad(void)
+{
+    static const char *const bad[] = { "stuck:x", "stuck:1:64:0", "alias:3:3", "nosuch:1", "stuck:1:2:3", "stuck:1:2",
+        "stuck:1:2:1:9", "readflip:1:2:0", "transition:-1:2", "coupling:5:5:1", "burst:0", "hang:nosuchtest", "oom:1", "",
+        ",", "stuck:1:2:1,", "burst:200000", "burst:65537", "retention:1:2:-1",
+        "stuck:1:1:1,stuck:2:1:1,stuck:3:1:1,stuck:4:1:1,stuck:5:1:1,stuck:6:1:1,stuck:7:1:1,stuck:8:1:1,stuck:9:1:1" };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        char why[160] = "";
+        mf_faults *f = mf_parse(bad[i], why, sizeof why);
+        if (f || !why[0]) printf("  \"%s\": %s, why \"%s\"\n", bad[i], f ? "parsed" : "NULL", why);
+        CHECK(f == NULL); CHECK(why[0] != 0);
+        mf_free(f);
+    }
+    char why[160] = "x";
+    mf_faults *f = mf_parse("stuck:1000:46:1,readflip:5:3:2,hang:march,oom,sigbus:7,alias:4:9,burst:65536", why, sizeof why);
+    CHECK(f != NULL);
+    if (!f) printf("  good spec: %s\n", why);
+    CHECK(mf_has(f, "stuck") && mf_has(f, "readflip") && mf_has(f, "hang") && mf_has(f, "oom") && mf_has(f, "sigbus") &&
+          mf_has(f, "alias") && mf_has(f, "burst"));
+    CHECK(!mf_has(f, "coupling") && !mf_has(f, "retention") && !mf_has(f, "nosuch") && !mf_has(NULL, "stuck"));
+    CHECK(mf_param(f, "stuck", 0) == 1000 && mf_param(f, "stuck", 1) == 46 && mf_param(f, "stuck", 2) == 1);
+    CHECK(mf_param(f, "stuck", 3) == -1 && mf_param(f, "coupling", 0) == -1);
+    CHECK(mf_param(f, "hang", 0) == MT_MARCH && mf_param(f, "sigbus", 0) == 7 && mf_param(f, "burst", 0) == 65536);
+    mf_free(f);
+    mf_free(NULL);
+}
+
+/* SRS_TEST_MEMTEST_FAULT is read only with SRS_TESTING=1 */
+static void t_mf_inert(void)
+{
+    char why[160] = "x";
+    unsetenv("SRS_TESTING"); setenv("SRS_TEST_MEMTEST_FAULT", "stuck:1000:46:1", 1);
+    mf_faults *f = mf_from_env(why, sizeof why);
+    CHECK(f == NULL); CHECK(why[0] == 0);
+    mf_free(f);
+    setenv("SRS_TESTING", "0", 1);
+    CHECK(mf_from_env(why, sizeof why) == NULL);
+    setenv("SRS_TESTING", "1", 1);
+    f = mf_from_env(why, sizeof why);
+    CHECK(f != NULL); CHECK(mf_param(f, "stuck", 0) == 1000);
+    mf_free(f);
+    setenv("SRS_TEST_MEMTEST_FAULT", "stuck:x", 1);
+    CHECK(mf_from_env(why, sizeof why) == NULL); CHECK(why[0] != 0);
+    unsetenv("SRS_TEST_MEMTEST_FAULT"); why[0] = 'x';
+    CHECK(mf_from_env(why, sizeof why) == NULL); CHECK(why[0] == 0);
+    unsetenv("SRS_TESTING");
+}
+
+/* L6: with faults == NULL no mf_* hook is ever called (the counter counts every call, NULL or not) */
+static void t_mf_null_no_calls(void)
+{
+    mtest_cnt.mf_calls = 0;
+    t_algo_clean_all();
+    CHECK_EQ(mtest_cnt.mf_calls, 0);
+    /* and the counter does count: one faulted job calls the hooks */
+    size_t words = 64 * 1024 / 8; uint64_t *a = aalloc(words);
+    char why[160];
+    mf_faults *f = mf_parse("stuck:10:3:1", why, sizeof why);
+    mtest_step st = mkstep(MT_MARCH); mtest_job j = mkjob(&st, a, words); j.faults = f;
+    run(&j);
+    CHECK(mtest_cnt.mf_calls > 0);
+    mf_free(f); free(a);
+}
+
+/* M5: a burst flips distinct words, so its errors equal its count; a count above the largest range is a parse error */
+static void t_mf_burst_distinct(void)
+{
+    size_t words = MIB / 8; uint64_t *a = aalloc(words);
+    mf_faults *f = NULL;
+    mtest_jobres r = mx_run(MT_RANDOM, "burst:600", a, words, 0, &f);
+    static unsigned long long off[700]; static int bit[700];
+    int n = f ? mf_burst_list(f, off, bit, 700) : 0;
+    CHECK_EQ(n, 600); CHECK_EQ(r.errors, 600); CHECK_EQ(nrecs, 600);
+    unsigned char *seen = calloc(words, 1); int dup = 0;
+    for (int i = 0; i < n && i < 700; i++) { size_t w = (size_t)(off[i] / 8); if (w < words) { dup += seen[w]; seen[w] = 1; } }
+    CHECK(dup == 0);
+    free(seen); mf_free(f);
+    char why[160] = "";
+    CHECK(mf_parse("burst:200000", why, sizeof why) == NULL); CHECK(why[0] != 0);
+    free(a);
+}
+
+/* coupling's word B must lie in the chunk of the write phase (the brief's "same chunk"): a B outside it is never written,
+ * so a spec cannot write outside the area. Two 64 KiB chunks, one unit: only chunk 0 runs; B = 9000 is in chunk 1. */
+static void t_mf_coupling_same_chunk(void)
+{
+    size_t words = 2 * 8192; uint64_t *a = aalloc(words);
+    char why[160] = "";
+    mf_faults *f = mf_parse("coupling:1000:9000:46", why, sizeof why);
+    CHECK(f != NULL);
+    mtest_step st = mkstep(MT_MARCH);
+    mtest_job j = mkjob(&st, a, words); j.chunk_words = 8192; j.units = 1; j.faults = f;
+    mtest_jobres r = run(&j);
+    CHECK_EQ(r.errors, 0); CHECK_EQ(a[9000], 0);
+    mf_free(f); free(a);
+}
+
+/* the area allocator: 2 MiB aligned, zero-filled; the memfd alias path maps page pb onto page pa */
+static void t_area_alloc(void)
+{
+    char why[160] = "";
+    for (int huge = 0; huge < 2; huge++) {
+        uint64_t *a = mtest_area_alloc(3 * MIB, huge, 0, 0, 0, why, sizeof why);
+        CHECK(a != NULL);
+        if (!a) { printf("  anonymous: %s\n", why); continue; }
+        CHECK(((uintptr_t)a & (2 * MIB - 1)) == 0);
+        int zero = 1; for (size_t i = 0; i < 3 * MIB / 8; i++) zero &= a[i] == 0;
+        CHECK(zero);
+        a[0] = 1; a[3 * MIB / 8 - 1] = 2; a[9 * 512] = 3; CHECK(a[4 * 512] == 0);
+        mtest_area_free(a, 3 * MIB);
+    }
+    uint64_t *m = mtest_area_alloc(MIB, 0, 1, 4, 9, why, sizeof why);
+    CHECK(m != NULL);
+    if (m) {
+        CHECK(((uintptr_t)m & (2 * MIB - 1)) == 0);
+        m[9 * 512 + 7] = 0x1234; CHECK(m[4 * 512 + 7] == 0x1234);
+        m[4 * 512 + 8] = 0x5678; CHECK(m[9 * 512 + 8] == 0x5678);
+        m[5 * 512] = 1; CHECK(m[10 * 512] == 0); CHECK(m[3 * 512] == 0);
+        mtest_area_free(m, MIB);
+    } else printf("  memfd: %s\n", why);
+    static const struct { size_t bytes; long pa, pb; } bad[] = { { MIB, 3, 3 }, { MIB, 4, 256 }, { MIB, -1, 2 }, { 0, 0, 1 } };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        why[0] = 0;
+        uint64_t *b = mtest_area_alloc(bad[i].bytes, 0, 1, bad[i].pa, bad[i].pb, why, sizeof why);
+        CHECK(b == NULL); CHECK(why[0] != 0);
+        if (b) mtest_area_free(b, bad[i].bytes);
+    }
+    why[0] = 0; CHECK(mtest_area_alloc(0, 0, 0, 0, 0, why, sizeof why) == NULL); CHECK(why[0] != 0);
 }
 
 /* ---------------------------------------------------------------- the built-ins' estimates (spec 6.2) */
@@ -657,18 +1017,40 @@ static void t_builtin_estimates(void)
 
 int main(int argc, char **argv)
 {
-    if (argc > 1 && !strcmp(argv[1], "--print-kat")) print_kat = 1;
     alarm(600);                                    /* a barrier deadlock fails the run instead of hanging it */
     void (*const t[])(void) = { t_gen_kat, t_algo_clean_all, t_algo_cross_peer, t_algo_kat_sums, t_algo_flush_rule,
                                 t_algo_units, t_algo_fade_wait, t_algo_chunk_bigger_than_area, t_algo_odd_sizes,
                                 t_algo_isa_clamp, t_algo_reverse_verify, t_algo_reverse_verify_moving_inv,
-                                t_algo_rot_random, t_algo_r_table, t_algo_stop_boundary, t_algo_detects, t_algo_rep_seq_data, t_algo_reversal_flush, t_builtin_estimates };
+                                t_algo_rot_random, t_algo_r_table, t_algo_stop_boundary, t_algo_detects, t_algo_rep_seq_data,
+                                t_algo_reversal_flush, t_builtin_estimates, t_mf_parse_bad, t_mf_inert, t_mf_null_no_calls,
+                                t_mf_burst_distinct, t_mf_coupling_same_chunk, t_area_alloc };
     static const char *const nm[] = { "t_gen_kat", "t_algo_clean_all", "t_algo_cross_peer", "t_algo_kat_sums",
                                       "t_algo_flush_rule", "t_algo_units", "t_algo_fade_wait", "t_algo_chunk_bigger_than_area",
                                       "t_algo_odd_sizes", "t_algo_isa_clamp", "t_algo_reverse_verify",
                                       "t_algo_reverse_verify_moving_inv", "t_algo_rot_random", "t_algo_r_table",
-                                      "t_algo_stop_boundary", "t_algo_detects", "t_algo_rep_seq_data", "t_algo_reversal_flush", "t_builtin_estimates" };
+                                      "t_algo_stop_boundary", "t_algo_detects", "t_algo_rep_seq_data", "t_algo_reversal_flush",
+                                      "t_builtin_estimates", "t_mf_parse_bad", "t_mf_inert", "t_mf_null_no_calls",
+                                      "t_mf_burst_distinct", "t_mf_coupling_same_chunk", "t_area_alloc" };
+#ifdef MTEST_VERIFY_OFF
+    /* The negative control (spec 11.3): built with every verify compare skipped, every matrix row must fail its exact
+     * count. Any row that passes (or a missing row, or a crash) fails the build's test target. */
+    (void)argc; (void)argv; (void)t; (void)nm; (void)print_kat;
+    quiet = 1;
+    int nfail = 0;
+    for (int i = 0; i < MX_NROWS; i++) {
+        row_count_failed = 0; mx_rows[i].fn();
+        printf("%s %s\n", row_count_failed ? "failed as required" : "PASSED (must fail)", mx_rows[i].name);
+        nfail += row_count_failed;
+    }
+    printf("negative control: %d/%d rows failed as required\n", nfail, MX_NROWS);
+    return nfail == MX_NROWS && MX_NROWS == MX_WANT_ROWS ? 0 : 1;
+#else
+    if (argc > 1 && !strcmp(argv[1], "--print-kat")) print_kat = 1;
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) { int f0 = fails; t[i](); printf("%s %s\n", fails == f0 ? "ok  " : "FAIL", nm[i]); fflush(stdout); }
-    printf("memtest-algo-unit: %d checks, %d failed\n", checks, fails);
+    /* the fault-model x test matrix (spec 11.2): one row per "x" */
+    CHECK(MX_NROWS == MX_WANT_ROWS);
+    for (int i = 0; i < MX_NROWS; i++) { int f0 = fails; mx_rows[i].fn(); printf("%s %s\n", fails == f0 ? "ok  " : "FAIL", mx_rows[i].name); fflush(stdout); }
+    printf("memtest-algo-unit: %d checks, %d failed (%d matrix rows)\n", checks, fails, MX_NROWS);
     return fails ? 1 : 0;
+#endif
 }

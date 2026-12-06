@@ -1,6 +1,6 @@
 /* memtest_algo.h - Memory Test (SRS 4.0): the generator, SRS's 12 memory tests (spec 5.2), the DRAM-not-cache rule and
- * the base rounds. The tests run in-process on a plain uint64_t buffer, one call per worker area; nothing here allocates,
- * pins or locks memory (the engine does that).
+ * the base rounds. The tests run in-process on a plain uint64_t buffer, one call per worker area. mtest_area_alloc maps a
+ * worker's area; nothing here pins or locks memory or touches it first (the engine does that).
  *
  * One job runs `units` chunk-repetitions. One unit = one full repetition of the test (spec 5.2 "One repetition") over one
  * chunk, every phase over the chunk before the next. Unit u works on chunk u % chunks, repetition u / chunks.
@@ -50,6 +50,14 @@
  * non-temporal stores.
  *
  * Stop is checked only at unit (chunk) boundaries: a chunk is never left half-checked.
+ *
+ * Fault injection (test runs only, spec 11.1, memtest_fault.h): with job.faults != NULL the kernels call the mf_* hooks at
+ * chunk boundaries (mf_pre_write / mf_post_write around every write phase, with the words it wrote: the chunk, or for the
+ * move tests the half filled, the leftover word and the half copied into; mf_before_verify before random's and the move
+ * tests' verify; mf_in_hold after each fade hold) and in the compare path: every kernel is compiled twice, and a unit
+ * whose chunk holds a readflip word (mf_read_words) runs the faulted twin, whose compare sends those words' reads through
+ * mf_on_read. With faults == NULL no mf_* function is called and the normal kernels carry no fault code. A build with
+ * -DMTEST_VERIFY_OFF skips every compare (the negative control's unit only, spec 11.3).
  *
  * Cross-check (random with st->cross, barrier != NULL): worker w's area is verified by worker (w+1) % n. So worker v
  * writes its own chunk and verifies the same chunk of its peer area: the engine passes worker (v-1+n) % n's area as peer,
@@ -107,6 +115,11 @@ int      mtest_base_reps(int test);                    /* the R table; 0 for fad
 unsigned long long mtest_units(int test, int main_pct, int step_pct, size_t area_words, size_t chunk_words, int *rounded_up);
 int      mtest_flush_needed(size_t chunk_bytes, int nworkers, unsigned long long llc_bytes);
 uint64_t mtest_area_sum(const uint64_t *a, size_t words);  /* FNV-1a 64 over the words' bytes, little-endian: known answers */
+/* A worker's area: mmap'd, 2 MiB aligned, zero-filled; madvise(MADV_HUGEPAGE) when huge. memfd_alias (test runs with the
+ * alias fault only): memfd-backed (MAP_SHARED) and 4 KiB page pb mapped onto page pa's file offset; normal runs pass 0
+ * and get anonymous memory (spec 10.2). No locking, no first touch (the engine does both). NULL + why on failure. */
+uint64_t *mtest_area_alloc(size_t bytes, int huge, int memfd_alias, long pa, long pb, char *why, size_t n);
+void     mtest_area_free(uint64_t *a, size_t bytes);
 /* Seconds for one run of p on area_bytes (all workers together) at bw bytes/s (<= 0: 67e9). Traffic step: 15 s per base
  * round x main Time % x step Time % / 10000 (at least one repetition = 1/R round) x area / 20 GB x 67e9 / bw; fade: 2 x W.
  * Cycles = 0 (until Stop) gives one cycle. Steps that cannot run count 0. */
@@ -126,6 +139,8 @@ typedef struct {
     unsigned char *cov_w, *cov_v;           /* per word: written / verified at least once */
     unsigned *cov_ord;                      /* per word (NULL = off): the order of its first verify, from 1 */
     unsigned cov_next;
+    const uint64_t *rev_lo[16], *rev_hi[16]; int rev_n;   /* the first 16 reversal flushes: the flushed range [lo, hi) */
+    unsigned long long mf_calls;            /* mf_* hook calls (memtest_fault.c), NULL or not: 0 when faults == NULL */
 } mtest_counters;
 extern mtest_counters mtest_cnt;
 #endif

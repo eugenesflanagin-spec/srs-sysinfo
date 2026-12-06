@@ -3,15 +3,21 @@
  * (spec 5.1, 5.2); memtest86(+) and stressapptest were ideas only, no code. The generator is MurmurHash3's public-domain
  * fmix64 finaliser, as burner.c's mix64.
  * x86-64 gets the vector kernels (wide-move) and the cache-line flush; other builds compile the scalar tests and stubs.
+ * Fault injection (Task 4, spec 11.1): the hooks of memtest_fault.c run only when job.faults != NULL, at chunk boundaries
+ * (around each write phase, before a burst's verify, in a hold) and in the compare path (the faulted twin of a kernel).
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include "memtest_algo.h"
+#include "memtest_fault.h"
 #include "bench_cachemem.h"      /* cm_isa_best, CM_ISA_* */
 #if defined(__x86_64__)
 #include <cpuid.h>
@@ -77,7 +83,7 @@ unsigned long long mtest_units(int test, int main_pct, int step_pct, size_t area
 
 int mtest_fade_wait_s(const mtest_step *s)
 {
-    long w = (s->wait_s > 0 ? s->wait_s : 60) * (long)s->time_pct / 100;
+    long w = (s->wait_s > 0 ? s->wait_s : MTEST_FADE_WAIT_DEFAULT_S) * (long)s->time_pct / 100;
     return (int)(w > 600 ? 600 : w < 0 ? 0 : w);
 }
 
@@ -185,6 +191,8 @@ typedef struct {
     const mtest_job *j; mtest_jobres *r;
     int test, pass, owner;                  /* owner: the worker whose area is verified */
     const uint64_t *base;                   /* that area: offsets in error records */
+    mf_faults *f;                           /* job.faults (NULL in normal runs) */
+    int nrf; size_t rf[MF_MAX];             /* this unit's readflip words (faulted twin only) */
 } ctx_t;
 
 static void reread_fence(const uint64_t *p);
@@ -209,11 +217,29 @@ static __attribute__((noinline, cold)) void bad(ctx_t *c, uint64_t *p, uint64_t 
     }
     *vp = exp;                              /* the write-back: not a write phase */
 }
-static inline void chk(ctx_t *c, uint64_t *p, uint64_t exp)
+/* A fault word's read in the faulted twin: mf_on_read may flip it (readflip); memory itself stays right, so the re-reads
+ * in bad() read the true value from DRAM. */
+static __attribute__((noinline)) uint64_t rf_read(ctx_t *c, const uint64_t *p, uint64_t g)
+{
+    size_t idx = (size_t)(p - c->base);
+    for (int q = 0; q < c->nrf; q++)
+        if (c->rf[q] == idx) return mf_on_read(c->f, c->owner, idx, g);
+    return g;
+}
+/* The compare. Every kernel is built twice (always_inline with a constant F): F = 0 is the normal kernel, with no fault
+ * code and no per-word branch; F = 1, run only for a unit whose chunk holds a readflip word, sends each read through
+ * rf_read. MTEST_VERIFY_OFF (the negative control's build, spec 11.3) skips every compare. */
+#define FINL static inline __attribute__((always_inline))
+FINL void chk(ctx_t *c, uint64_t *p, uint64_t exp, const int F)
 {
     uint64_t g = *p;
+    if (F) g = rf_read(c, p, g);
     CNT_READ(); COVV(p);
+#ifdef MTEST_VERIFY_OFF
+    (void)g; (void)exp; (void)bad;
+#else
     if (__builtin_expect(g != exp, 0)) bad(c, p, g, exp);
+#endif
 }
 
 /* ---------------------------------------------------------------- DRAM, not cache */
@@ -266,7 +292,12 @@ typedef struct {
     uint64_t *vbase; int vowner;            /* the area verified (own, or the peer's) and its owner */
 } unit_t;
 
-#define WEND(u) CBAR()                      /* the end of a write phase (fault hooks go here, Task 4) */
+/* The chunk-boundary fault hooks, only with faults. A write phase over words [lo, hi) of the worker's own area: WBEG
+ * before it (transition's snapshot), WEND after it (stuck, transition, coupling). BVER: before random's or a move test's
+ * verify, the words about to be verified (burst). */
+#define WBEG(u, lo, hi) do { if ((u)->c.f) mf_pre_write((u)->c.f, (u)->c.j->worker, (u)->a, (lo), (hi)); } while (0)
+#define WEND(u, lo, hi) do { CBAR(); if ((u)->c.f) mf_post_write((u)->c.f, (u)->c.j->worker, (u)->a, (lo), (hi)); CBAR(); } while (0)
+#define BVER(u, base, lo, hi) do { if ((u)->c.f) mf_before_verify((u)->c.f, (u)->c.owner, (u)->c.test, (base), (lo), (hi)); } while (0)
 static void pre_read(unit_t *u, const uint64_t *p, size_t n)
 {
     CBAR();
@@ -291,6 +322,8 @@ static void rev_flush(unit_t *u, const uint64_t *lo, size_t n)
 #ifdef MTEST_COUNTERS
     __atomic_fetch_add(&mtest_cnt.rev_flushes, 1, __ATOMIC_RELAXED);
     __atomic_fetch_add(&mtest_cnt.rev_words, m, __ATOMIC_RELAXED);
+    int q = __atomic_fetch_add(&mtest_cnt.rev_n, 1, __ATOMIC_RELAXED);
+    if (q < 16) { mtest_cnt.rev_lo[q] = lo + n - m; mtest_cnt.rev_hi[q] = lo + n; }
 #endif
 }
 static uint64_t K_of(const unit_t *u, int pass, int worker)
@@ -298,34 +331,36 @@ static uint64_t K_of(const unit_t *u, int pass, int worker)
     return mtest_key(u->st->seed, u->c.j->step, u->c.j->seq, u->c.j->cycle, (int)u->rep, pass, worker);
 }
 
-static void k_own(unit_t *u)
+FINL void own_(unit_t *u, const int F)
 {
     uint64_t *a = u->a, K = K_of(u, 0, u->c.j->worker);
     for (int p = 0; p < 2; p++) {
         uint64_t inv = p ? ~0ULL : 0;
         u->c.pass = p;
+        WBEG(u, u->lo, u->hi);
         for (size_t i = u->lo; i < u->hi; i++) { a[i] = ((uint64_t)i ^ K) ^ inv; COVW(a + i, 1); }
-        WEND(u);
+        WEND(u, u->lo, u->hi);
         pre_read(u, a + u->lo, u->hi - u->lo);
-        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, ((uint64_t)i ^ K) ^ inv);
+        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, ((uint64_t)i ^ K) ^ inv, F);
     }
 }
 
-static void k_walking(unit_t *u)
+FINL void walking_(unit_t *u, const int F)
 {
     uint64_t *a = u->a;
     uint64_t pb = (uint64_t)(unsigned)u->st->start_bit + 7ULL * (unsigned)u->c.j->cycle + u->rep;
     for (int p = 0; p < 2; p++) {
         uint64_t inv = p ? ~0ULL : 0;
         u->c.pass = p;
+        WBEG(u, u->lo, u->hi);
         for (size_t i = u->lo; i < u->hi; i++) { a[i] = (1ULL << ((i + pb) & 63)) ^ inv; COVW(a + i, 1); }
-        WEND(u);
+        WEND(u, u->lo, u->hi);
         pre_read(u, a + u->lo, u->hi - u->lo);
-        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, (1ULL << ((i + pb) & 63)) ^ inv);
+        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, (1ULL << ((i + pb) & 63)) ^ inv, F);
     }
 }
 
-static void k_pattern(unit_t *u)
+FINL void pattern_(unit_t *u, const int F)
 {
     uint64_t *a = u->a, P = u->st->have_pattern ? u->st->pattern : 0x5555555555555555ULL;
     size_t n = u->hi - u->lo;
@@ -333,59 +368,61 @@ static void k_pattern(unit_t *u)
         uint64_t v = rotl(P, (int)(((uint64_t)(unsigned)u->st->rot * (2 * u->rep + (uint64_t)p)) & 63));   /* advances per repetition */
         if (p) v = ~v;
         u->c.pass = p;
+        WBEG(u, u->lo, u->hi);
         for (size_t i = u->lo; i < u->hi; i++) { a[i] = v; COVW(a + i, 1); }
-        WEND(u);
+        WEND(u, u->lo, u->hi);
         pre_read(u, a + u->lo, n);
-        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, v);
+        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, v, F);
         if (u->st->reverse_verify) {
             pre_read(u, a + u->lo, n); rev_flush(u, a + u->lo, n);
-            for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, a + i, v);
+            for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, a + i, v, F);
         }
     }
 }
 
-static void k_march(unit_t *u)
+FINL void march_(unit_t *u, const int F)
 {
     uint64_t *a = u->a, D = u->st->have_pattern ? u->st->pattern : 0, N = ~D;
-    size_t n = u->hi - u->lo;
-    u->c.pass = 0;                                                   /* up(w D) */
-    for (size_t i = u->lo; i < u->hi; i++) { a[i] = D; COVW(a + i, 1); }
-    WEND(u);
-    u->c.pass = 1; pre_read(u, a + u->lo, n);                        /* up(r D, w ~D) */
-    for (size_t i = u->lo; i < u->hi; i++) { chk(&u->c, a + i, D); a[i] = N; }
-    WEND(u);
-    u->c.pass = 2; pre_read(u, a + u->lo, n);                        /* up(r ~D, w D) */
-    for (size_t i = u->lo; i < u->hi; i++) { chk(&u->c, a + i, N); a[i] = D; }
-    WEND(u);
-    u->c.pass = 3; pre_read(u, a + u->lo, n); rev_flush(u, a + u->lo, n);   /* down(r D, w ~D): a reversal */
-    for (size_t i = u->hi; i-- > u->lo; ) { chk(&u->c, a + i, D); a[i] = N; }
-    WEND(u);
-    u->c.pass = 4; pre_read(u, a + u->lo, n);                        /* down(r ~D, w D) */
-    for (size_t i = u->hi; i-- > u->lo; ) { chk(&u->c, a + i, N); a[i] = D; }
-    WEND(u);
-    u->c.pass = 5; pre_read(u, a + u->lo, n);                        /* down(r D) */
-    for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, a + i, D);
+    size_t n = u->hi - u->lo, lo = u->lo, hi = u->hi;
+    u->c.pass = 0; WBEG(u, lo, hi);                                  /* up(w D) */
+    for (size_t i = lo; i < hi; i++) { a[i] = D; COVW(a + i, 1); }
+    WEND(u, lo, hi);
+    u->c.pass = 1; pre_read(u, a + lo, n); WBEG(u, lo, hi);          /* up(r D, w ~D) */
+    for (size_t i = lo; i < hi; i++) { chk(&u->c, a + i, D, F); a[i] = N; }
+    WEND(u, lo, hi);
+    u->c.pass = 2; pre_read(u, a + lo, n); WBEG(u, lo, hi);          /* up(r ~D, w D) */
+    for (size_t i = lo; i < hi; i++) { chk(&u->c, a + i, N, F); a[i] = D; }
+    WEND(u, lo, hi);
+    u->c.pass = 3; pre_read(u, a + lo, n); rev_flush(u, a + lo, n); WBEG(u, lo, hi);   /* down(r D, w ~D): a reversal */
+    for (size_t i = hi; i-- > lo; ) { chk(&u->c, a + i, D, F); a[i] = N; }
+    WEND(u, lo, hi);
+    u->c.pass = 4; pre_read(u, a + lo, n); WBEG(u, lo, hi);          /* down(r ~D, w D) */
+    for (size_t i = hi; i-- > lo; ) { chk(&u->c, a + i, N, F); a[i] = D; }
+    WEND(u, lo, hi);
+    u->c.pass = 5; pre_read(u, a + lo, n);                           /* down(r D) */
+    for (size_t i = hi; i-- > lo; ) chk(&u->c, a + i, D, F);
 }
 
-static void k_moving_inv(unit_t *u)
+FINL void moving_inv_(unit_t *u, const int F)
 {
     uint64_t *a = u->a, P0 = rotl(u->st->have_pattern ? u->st->pattern : 1, u->st->rot);
-    size_t n = u->hi - u->lo;
+    size_t n = u->hi - u->lo, lo = u->lo, hi = u->hi;
     int rounds = u->st->rounds > 0 ? u->st->rounds : 4;
     for (int r = 0; r < rounds; r++) {
         uint64_t P = rotl(P0, (16 * r + r / 4) & 63), NP = ~P;
         u->c.pass = r;
-        for (size_t i = u->lo; i < u->hi; i++) { a[i] = P; COVW(a + i, 1); }
-        WEND(u);
-        pre_read(u, a + u->lo, n);
-        for (size_t i = u->lo; i < u->hi; i++) { chk(&u->c, a + i, P); a[i] = NP; }
-        WEND(u);
-        pre_read(u, a + u->lo, n); rev_flush(u, a + u->lo, n);       /* the down verify: a reversal */
-        for (size_t i = u->hi; i-- > u->lo; ) { chk(&u->c, a + i, NP); a[i] = P; }
-        WEND(u);
+        WBEG(u, lo, hi);
+        for (size_t i = lo; i < hi; i++) { a[i] = P; COVW(a + i, 1); }
+        WEND(u, lo, hi);
+        pre_read(u, a + lo, n); WBEG(u, lo, hi);
+        for (size_t i = lo; i < hi; i++) { chk(&u->c, a + i, P, F); a[i] = NP; }
+        WEND(u, lo, hi);
+        pre_read(u, a + lo, n); rev_flush(u, a + lo, n); WBEG(u, lo, hi);   /* the down verify: a reversal */
+        for (size_t i = hi; i-- > lo; ) { chk(&u->c, a + i, NP, F); a[i] = P; }
+        WEND(u, lo, hi);
         if (u->st->reverse_verify) {
-            pre_read(u, a + u->lo, n);
-            for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, a + i, P);
+            pre_read(u, a + lo, n);
+            for (size_t i = hi; i-- > lo; ) chk(&u->c, a + i, P, F);
         }
     }
 }
@@ -396,7 +433,7 @@ static inline uint64_t rnd_v(uint64_t K, uint64_t i, int rot)
     return rot & 63 ? g ^ rotl(g, rot) : g;
 }
 
-static void k_random(unit_t *u)
+FINL void random_(unit_t *u, const int F)
 {
     uint64_t *a = u->a, *v = u->vbase;
     size_t n = u->hi - u->lo;
@@ -404,22 +441,24 @@ static void k_random(unit_t *u)
     for (int p = 0; p < 4; p++) {
         uint64_t K = K_of(u, p, u->c.j->worker), Kv = u->vowner == u->c.j->worker ? K : K_of(u, p, u->vowner);
         u->c.pass = p;
+        WBEG(u, u->lo, u->hi);
         for (size_t i = u->lo; i < u->hi; i++) { a[i] = rnd_v(K, i, rot); COVW(a + i, 1); }
-        WEND(u);
+        WEND(u, u->lo, u->hi);
         if (u->cross) {                                  /* the writer flushes its own chunk, then the peer reads it */
             pre_read(u, a + u->lo, n);
             pthread_barrier_wait(u->c.j->barrier);
         } else pre_read(u, a + u->lo, n);
-        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, v + i, rnd_v(Kv, i, rot));
+        BVER(u, v, u->lo, u->hi);
+        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, v + i, rnd_v(Kv, i, rot), F);
         if (u->st->reverse_verify) {
             pre_read(u, v + u->lo, n); rev_flush(u, v + u->lo, n);
-            for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, v + i, rnd_v(Kv, i, rot));
+            for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, v + i, rnd_v(Kv, i, rot), F);
         }
         if (u->cross) pthread_barrier_wait(u->c.j->barrier);    /* the peer is done with this chunk before it changes */
     }
 }
 
-static void k_random_inv(unit_t *u)
+FINL void random_inv_(unit_t *u, const int F)
 {
     uint64_t *a = u->a;
     size_t n = u->hi - u->lo;
@@ -427,13 +466,14 @@ static void k_random_inv(unit_t *u)
     for (int p = 0; p < 2; p++) {
         uint64_t K = K_of(u, p, u->c.j->worker);
         u->c.pass = p;
+        WBEG(u, u->lo, u->hi);
         for (size_t i = u->lo; i < u->hi; i++) { a[i] = rnd_v(K, i, rot); COVW(a + i, 1); }
-        WEND(u);
+        WEND(u, u->lo, u->hi);
+        pre_read(u, a + u->lo, n); WBEG(u, u->lo, u->hi);
+        for (size_t i = u->lo; i < u->hi; i++) { uint64_t x = rnd_v(K, i, rot); chk(&u->c, a + i, x, F); a[i] = ~x; }
+        WEND(u, u->lo, u->hi);
         pre_read(u, a + u->lo, n);
-        for (size_t i = u->lo; i < u->hi; i++) { uint64_t x = rnd_v(K, i, rot); chk(&u->c, a + i, x); a[i] = ~x; }
-        WEND(u);
-        pre_read(u, a + u->lo, n);
-        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, ~rnd_v(K, i, rot));
+        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, ~rnd_v(K, i, rot), F);
     }
 }
 
@@ -521,7 +561,7 @@ static void fill_wide(uint64_t *x, size_t cnt, uint64_t K, int isa) { (void)isa;
 static void rcopy_wide(uint64_t *dhi, const uint64_t *s, size_t cnt, int isa) { (void)isa; rcopy_plain(dhi, s, cnt); }
 #endif
 
-static void k_move(unit_t *u, int wide)
+FINL void move_(unit_t *u, int wide, const int F)
 {
     uint64_t *a = u->a;
     size_t n = u->hi - u->lo, h = n / 2, k = 0;
@@ -529,31 +569,37 @@ static void k_move(unit_t *u, int wide)
     if (h >= 8) k = (size_t)(sk % (h / 8)) * 8;          /* k in 64-byte lines, mod the half's lines */
     else if (h > 0) k = (size_t)(sk % h);                 /* a half shorter than one line: mod its words */
     uint64_t *A = a + u->lo, *B = a + u->lo + h, *L = (n & 1) ? a + u->lo + 2 * h : NULL;
+    size_t lw = u->lo + 2 * h;                            /* the leftover word's index */
     if (wide) u->nt = 1;
     for (int c = 0; c < 8; c++) {
         uint64_t K = K_of(u, c, u->c.j->worker);
         uint64_t *X = (c & 1) ? B : A, *Y = (c & 1) ? A : B;
+        size_t xl = (size_t)(X - a), yl = (size_t)(Y - a);   /* the halves' first word indices: the hooks' ranges */
         u->c.pass = c;
+        WBEG(u, xl, xl + h); if (c == 0 && L) WBEG(u, lw, lw + 1);   /* write phase: the fill of X (copy 0: and L) */
         if (wide) fill_wide(X, h, K, u->isa); else fill_plain(X, h, K);
         if (c == 0 && L) { if (wide) st_nt(L, gen(K, 2 * h)); else *L = gen(K, 2 * h); COVW(L, 1); }
         if (wide) nt_fence();
-        WEND(u);
+        WEND(u, xl, xl + h); if (c == 0 && L) WEND(u, lw, lw + 1);
+        WBEG(u, yl, yl + h);                              /* write phase: the copy into Y */
         if (h) {                                          /* Y[(h - 1 - j + k) % h] = X[j]: two mirrored runs */
             if (k) { if (wide) rcopy_wide(Y + k - 1, X, k, u->isa); else rcopy_plain(Y + k - 1, X, k); }
             if (wide) rcopy_wide(Y + h - 1, X + k, h - k, u->isa); else rcopy_plain(Y + h - 1, X + k, h - k);
         }
-        WEND(u);
-        if (wide) { nt_fence(); CBAR(); } else pre_read(u, Y, h);
+        if (wide) nt_fence();                             /* the non-temporal copy is visible before a hook touches Y */
+        WEND(u, yl, yl + h);
+        if (wide) CBAR(); else pre_read(u, Y, h);
+        BVER(u, a, yl, yl + h);
         /* verified in the order the copy wrote: run 1 (Y[k-1] down to Y[0]), then run 2 (Y[h-1] down to Y[k]), so the
          * oldest lines come first and no reversal reads freshly cached ones */
-        for (size_t t = 0; t < k; t++) chk(&u->c, Y + (k - 1 - t), gen(K, t));
-        for (size_t t = 0; t < h - k; t++) chk(&u->c, Y + (h - 1 - t), gen(K, k + t));
-        if (c == 0 && L) { if (!wide) pre_read(u, L, 1); chk(&u->c, L, gen(K, 2 * h)); }
+        for (size_t t = 0; t < k; t++) chk(&u->c, Y + (k - 1 - t), gen(K, t), F);
+        for (size_t t = 0; t < h - k; t++) chk(&u->c, Y + (h - 1 - t), gen(K, k + t), F);
+        if (c == 0 && L) { if (!wide) pre_read(u, L, 1); chk(&u->c, L, gen(K, 2 * h), F); }
     }
 }
 
 /* scatter: x(t+1) = (a x(t) + c) mod M, a % 4 == 1, c odd: full period, every index of [0, M) once; >= n skipped */
-static void k_scatter(unit_t *u)
+FINL void scatter_(unit_t *u, const int F)
 {
     uint64_t *a = u->a;
     size_t n = u->hi - u->lo;
@@ -565,26 +611,28 @@ static void k_scatter(unit_t *u)
         uint64_t K = K_of(u, p, u->c.j->worker), K2 = mix(K ^ 2);
         uint64_t ma = (mix(K) << 2) | 1, mc = mix(K ^ 1) | 1, x = 0;
         u->c.pass = p;
+        WBEG(u, u->lo, u->hi);
         for (uint64_t t = 0; t < M; t++) {
             x = (ma * x + mc) & mask;
             if (x < n) { size_t i = u->lo + (size_t)x; a[i] = gen(K, i); COVW(a + i, 1); }
         }
-        WEND(u);
+        WEND(u, u->lo, u->hi);
         pre_read(u, a + u->lo, n);
         ma = (mix(K2) << 2) | 1; mc = mix(K2 ^ 1) | 1; x = 0;
         for (uint64_t t = 0; t < M; t++) {
             x = (ma * x + mc) & mask;
-            if (x < n) { size_t i = u->lo + (size_t)x; chk(&u->c, a + i, gen(K, i)); }
+            if (x < n) { size_t i = u->lo + (size_t)x; chk(&u->c, a + i, gen(K, i), F); }
         }
     }
 }
 
-static void k_stride(unit_t *u)
+FINL void stride_(unit_t *u, const int F)
 {
     uint64_t *a = u->a, K = K_of(u, 0, u->c.j->worker);
     size_t n = u->hi - u->lo, nl = (n + 7) / 8;
+    WBEG(u, u->lo, u->hi);
     for (size_t i = u->lo; i < u->hi; i++) { a[i] = gen(K, i); COVW(a + i, 1); }
-    WEND(u);
+    WEND(u, u->lo, u->hi);
     int s0 = u->st->stride_s > 0 ? u->st->stride_s : 0;
     for (int si = 0; si < 4; si++) {
         int s = s0 + 2 * si;
@@ -592,17 +640,24 @@ static void k_stride(unit_t *u)
         size_t S = (size_t)1 << s, starts = S < nl ? S : nl;
         uint64_t inv = (si & 1) ? ~0ULL : 0;            /* even strides find gen and leave ~gen; odd ones the reverse */
         u->c.pass = si;
-        pre_read(u, a + u->lo, n);
+        pre_read(u, a + u->lo, n); WBEG(u, u->lo, u->hi);
         for (size_t off = 0; off < starts; off++)
             for (size_t l = off; l < nl; ) {
                 size_t w0 = u->lo + l * 8, w1 = w0 + 8 < u->hi ? w0 + 8 : u->hi;
-                for (size_t i = w0; i < w1; i++) { uint64_t e = gen(K, i) ^ inv; chk(&u->c, a + i, e); a[i] = ~e; }
+                for (size_t i = w0; i < w1; i++) { uint64_t e = gen(K, i) ^ inv; chk(&u->c, a + i, e, F); a[i] = ~e; }
                 if (nl - l <= S) break;
                 l += S;
             }
-        WEND(u);
+        WEND(u, u->lo, u->hi);
     }
 }
+
+/* the twins: k_x is the normal kernel (F = 0), k_x_f the faulted one (F = 1) */
+#define TWINS(x) static void k_##x(unit_t *u) { x##_(u, 0); } static void k_##x##_f(unit_t *u) { x##_(u, 1); }
+TWINS(own) TWINS(walking) TWINS(pattern) TWINS(march) TWINS(moving_inv) TWINS(random) TWINS(random_inv) TWINS(scatter)
+TWINS(stride)
+static void k_move(unit_t *u, int wide) { move_(u, wide, 0); }
+static void k_move_f(unit_t *u, int wide) { move_(u, wide, 1); }
 
 /* fade: the whole area, two holds. The area is always flushed before a hold: the data has to sit in DRAM, not in a
  * cache, while the controller only refreshes. */
@@ -614,13 +669,20 @@ static int k_fade(const mtest_job *j, mtest_jobres *r, ctx_t *c)
         if (j->stop && __atomic_load_n(j->stop, __ATOMIC_ACQUIRE)) return MTJ_STOPPED;
         uint64_t v = h ? ~P : P;
         c->pass = h;
+        if (c->f) mf_pre_write(c->f, j->worker, a, 0, j->words);
         for (size_t i = 0; i < j->words; i++) { a[i] = v; COVW(a + i, 1); }
         CBAR();
+        if (c->f) mf_post_write(c->f, j->worker, a, 0, j->words);
         flush_range(a, j->words); r->flushes++;
         CBAR();
         if (j->hold_fn && j->hold_fn(j->u, j->hold_s)) return MTJ_STOPPED;
+        if (c->f) {                                      /* retention; this hold's readflip words */
+            mf_in_hold(c->f, j->worker, a, j->words, j->hold_s);
+            c->nrf = mf_read_words(c->f, j->worker, 0, j->words, c->rf, MF_MAX);
+        }
         CBAR();
-        for (size_t i = 0; i < j->words; i++) chk(c, a + i, v);
+        if (c->nrf) for (size_t i = 0; i < j->words; i++) chk(c, a + i, v, 1);
+        else for (size_t i = 0; i < j->words; i++) chk(c, a + i, v, 0);
         r->units_done++;
         if (j->on_chunk) j->on_chunk(j->u, r->units_done);
     }
@@ -648,7 +710,9 @@ int mtest_algo_run(const mtest_job *j, mtest_jobres *r)
     r->status = MTJ_DONE;
     if (!j || !j->st || j->st->test < 0 || j->st->test >= MT_NTESTS) return MTJ_DONE;
     const mtest_step *st = j->st;
-    ctx_t c = { j, r, st->test, 0, j->worker, j->area };
+    ctx_t c; memset(&c, 0, sizeof c);
+    c.j = j; c.r = r; c.test = st->test; c.owner = j->worker; c.base = j->area; c.f = j->faults;
+    if (c.f) mf_begin_step(c.f, j->worker);
     if (st->test == MT_FADE) {
         if (j->area && j->words) r->status = k_fade(j, r, &c);
     } else if (j->area && j->words) {
@@ -671,7 +735,9 @@ int mtest_algo_run(const mtest_job *j, mtest_jobres *r)
             if (peer_ok) {                   /* worker w's area is verified by worker (w+1) % n: this one checks w-1's */
                 u.vbase = j->peer; u.vowner = (j->worker + j->nworkers - 1) % j->nworkers; u.c.base = j->peer; u.c.owner = u.vowner;
             }
-            switch (st->test) {
+            /* a chunk boundary: the readflip words of the chunk about to be verified pick the faulted twin */
+            if (c.f) u.c.nrf = mf_read_words(c.f, u.vowner, u.lo, u.hi, u.c.rf, MF_MAX);
+            if (!u.c.nrf) switch (st->test) {
             case MT_OWN_ADDRESS: k_own(&u); break;
             case MT_WALKING: k_walking(&u); break;
             case MT_PATTERN: k_pattern(&u); break;
@@ -684,6 +750,19 @@ int mtest_algo_run(const mtest_job *j, mtest_jobres *r)
             case MT_SCATTER: k_scatter(&u); break;
             case MT_STRIDE: k_stride(&u); break;
             default: break;
+            } else switch (st->test) {
+            case MT_OWN_ADDRESS: k_own_f(&u); break;
+            case MT_WALKING: k_walking_f(&u); break;
+            case MT_PATTERN: k_pattern_f(&u); break;
+            case MT_MARCH: k_march_f(&u); break;
+            case MT_MOVING_INV: k_moving_inv_f(&u); break;
+            case MT_RANDOM: k_random_f(&u); break;
+            case MT_RANDOM_INV: k_random_inv_f(&u); break;
+            case MT_BLOCK_MOVE: k_move_f(&u, 0); break;
+            case MT_WIDE_MOVE: k_move_f(&u, 1); break;
+            case MT_SCATTER: k_scatter_f(&u); break;
+            case MT_STRIDE: k_stride_f(&u); break;
+            default: break;
             }
             if (u.flushed) r->flushes++;
             if (u.nt) r->nt_chunks++;
@@ -695,4 +774,56 @@ int mtest_algo_run(const mtest_job *j, mtest_jobres *r)
     __atomic_fetch_add(&mtest_cnt.reads, tl_reads, __ATOMIC_RELAXED); tl_reads = 0;
 #endif
     return r->status;
+}
+
+/* ---------------------------------------------------------------- the area allocator */
+
+#define AREA_ALIGN ((size_t)2 << 20)
+#define AREA_PAGE ((size_t)4096)
+static uint64_t *area_fail(char *why, size_t n, const char *what, int err)
+{
+    if (why && n) snprintf(why, n, "%s%s%s", what, err ? ": " : "", err ? strerror(err) : "");
+    return NULL;
+}
+uint64_t *mtest_area_alloc(size_t bytes, int huge, int memfd_alias, long pa, long pb, char *why, size_t n)
+{
+    if (why && n) why[0] = 0;
+    if (!bytes) return area_fail(why, n, "no memory asked for", 0);
+    size_t len = (bytes + AREA_PAGE - 1) / AREA_PAGE * AREA_PAGE;
+    if (len < bytes || len > (size_t)-1 - AREA_ALIGN) return area_fail(why, n, "area too large", 0);
+    if (memfd_alias) {
+        size_t pages = len / AREA_PAGE;
+        if (sysconf(_SC_PAGESIZE) != (long)AREA_PAGE) return area_fail(why, n, "the alias fault needs 4 KiB pages", 0);
+        if (pa < 0 || pb < 0 || pa == pb || (unsigned long)pa >= pages || (unsigned long)pb >= pages)
+            return area_fail(why, n, "alias pages must differ and lie in the area", 0);
+    }
+    /* 2 MiB aligned: map 2 MiB more, then give back the head and the tail */
+    void *r = mmap(NULL, len + AREA_ALIGN, memfd_alias ? PROT_NONE : PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | (memfd_alias ? MAP_NORESERVE : 0), -1, 0);
+    if (r == MAP_FAILED) return area_fail(why, n, "mmap", errno);
+    uintptr_t b = ((uintptr_t)r + AREA_ALIGN - 1) & ~(uintptr_t)(AREA_ALIGN - 1);
+    size_t head = b - (uintptr_t)r, tail = AREA_ALIGN - head;
+    if (head) munmap(r, head);
+    if (tail) munmap((void *)(b + len), tail);
+    uint64_t *a = (uint64_t *)b;
+#if defined(__linux__)
+    if (memfd_alias) {                       /* test runs only: one memfd, page pb mapped onto page pa's file offset */
+        int fd = memfd_create("srs-memtest-alias", MFD_CLOEXEC), err = 0;
+        if (fd < 0) err = errno;
+        else if (ftruncate(fd, (off_t)len)) err = errno;
+        else if (mmap(a, len, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED) err = errno;
+        else if (mmap((char *)a + (size_t)pb * AREA_PAGE, AREA_PAGE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd,
+                      (off_t)((size_t)pa * AREA_PAGE)) == MAP_FAILED) err = errno;
+        if (fd >= 0) close(fd);              /* the mappings keep the file */
+        if (fd < 0 || err) { munmap(a, len); return area_fail(why, n, "memfd", err); }
+    }
+#else
+    if (memfd_alias) { munmap(a, len); return area_fail(why, n, "the alias fault needs Linux", 0); }
+#endif
+    if (huge) (void)madvise(a, len, MADV_HUGEPAGE);   /* transparent huge pages where the kernel allows them */
+    return a;
+}
+void mtest_area_free(uint64_t *a, size_t bytes)
+{
+    if (a && bytes) munmap(a, (bytes + AREA_PAGE - 1) / AREA_PAGE * AREA_PAGE);
 }

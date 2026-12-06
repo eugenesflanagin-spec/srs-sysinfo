@@ -542,11 +542,12 @@ clean:
 # (SRS 4.0 chain B. Every chain-B target lives in this block; the shared lists above are only appended to, by later tasks.)
 # Each memtest .c compiles alone with -Werror on x86-64 and, where the toolchain can build it, -m32 and aarch64: the
 # non-x86 stub paths are checked long before the files join SECS. Each later task appends its files to MEMTEST_SRCS.
-MEMTEST_SRCS := memtest_profile.c memtest_algo.c
-MEMTEST_HDRS := memtest_profile.h memtest_algo.h memtest_builtin.inc bench_cachemem.h cpu_topo.h
+MEMTEST_SRCS := memtest_profile.c memtest_algo.c memtest_fault.c
+MEMTEST_HDRS := memtest_profile.h memtest_algo.h memtest_fault.h memtest_builtin.inc bench_cachemem.h cpu_topo.h
 # memtest_profile.c uses memtest_algo.c (mtest_mix64, mtest_fade_wait_s, mtest_resolve_isa), which takes cm_isa_best from
-# bench_cachemem.c: the rest of that file is dropped by --gc-sections, as cycler-unit links bench_compute.c
-MEMTEST_LINK := memtest_algo.c bench_cachemem.c
+# bench_cachemem.c: the rest of that file is dropped by --gc-sections, as cycler-unit links bench_compute.c. The kernels
+# call the fault hooks (behind `if (faults)`), so memtest_fault.c goes wherever memtest_algo.c does.
+MEMTEST_LINK := memtest_algo.c memtest_fault.c bench_cachemem.c
 MEMTEST_GC   := -ffunction-sections -fdata-sections -Wl,--gc-sections
 memtest-compile-check: $(MEMTEST_SRCS) $(MEMTEST_HDRS)
 	@set -e; for f in $(MEMTEST_SRCS); do \
@@ -563,18 +564,25 @@ $(DIST)/test/memtest-profile-unit: tests/memtest_profile_unit.c memtest_profile.
 $(DIST)/test/memtest-fuzz-replay: tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS)
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) -DMT_FUZZ_REPLAY $(LINUX) -I. $(MEMTEST_GC) -o $@ tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK) -lm
-# the 12 tests on small in-process buffers (2 x 32 MiB at most), with the test-build counters (-DMTEST_COUNTERS)
-$(DIST)/test/memtest-algo-unit: tests/memtest_algo_unit.c memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS)
+# the 12 tests on small in-process buffers (2 x 32 MiB at most), with the test-build counters (-DMTEST_COUNTERS), and the
+# fault-model x test matrix (spec 11.2) against the independent oracle in tests/memtest_oracle.h
+$(DIST)/test/memtest-algo-unit: tests/memtest_algo_unit.c tests/memtest_oracle.h memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS)
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) -DMTEST_COUNTERS $(LINUX) -I. $(MEMTEST_GC) -o $@ tests/memtest_algo_unit.c memtest_profile.c $(MEMTEST_LINK) -lm
+# the negative control (spec 11.3): the same unit with every verify compare skipped (-DMTEST_VERIFY_OFF) runs only the
+# matrix rows, and passes only when every row fails its exact count
+$(DIST)/test/memtest-algo-unit-noverify: tests/memtest_algo_unit.c tests/memtest_oracle.h memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS)
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) -DMTEST_COUNTERS -DMTEST_VERIFY_OFF $(LINUX) -I. $(MEMTEST_GC) -o $@ tests/memtest_algo_unit.c memtest_profile.c $(MEMTEST_LINK) -lm
 # profiles: the INI reader, the .srsmt format, TM5 import, the five built-ins (tests/memtest_profile_unit.c, fixtures in
 # tests/memtest_fixtures), then the fuzz replay of tests/memtest_corpus (20000 fixed-seed mutations); then the tests
-# themselves (tests/memtest_algo_unit.c)
-test-memtest: memtest-compile-check $(DIST)/test/memtest-profile-unit $(DIST)/test/memtest-fuzz-replay $(DIST)/test/memtest-algo-unit $(wildcard tests/memtest_fixtures/*) $(wildcard tests/memtest_corpus/*)
+# themselves and the fault matrix (tests/memtest_algo_unit.c), then the verify-off negative control
+test-memtest: memtest-compile-check $(DIST)/test/memtest-profile-unit $(DIST)/test/memtest-fuzz-replay $(DIST)/test/memtest-algo-unit $(DIST)/test/memtest-algo-unit-noverify $(wildcard tests/memtest_fixtures/*) $(wildcard tests/memtest_corpus/*)
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/memtest-profile-unit tests/memtest_fixtures
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/memtest-fuzz-replay --mutate 20000 tests/memtest_corpus/*
 	tests/memtest-owner-files-check.sh $(DIST)/test/memtest-profile-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/memtest-algo-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/memtest-algo-unit-noverify
 # libFuzzer on the profile readers (needs clang; not a gate): one thread, FUZZ_SECONDS, on a copy of the seeds. Sanitizer
 # coverage keeps bench_cachemem.c's unused code alive under GNU ld's --gc-sections, so lld links it when it is installed.
 fuzz-memtest: tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK) $(MEMTEST_HDRS)

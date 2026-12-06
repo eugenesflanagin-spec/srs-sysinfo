@@ -180,6 +180,13 @@ static const char *cut(char *d, size_t dn, const char *v, int max)
     return d;
 }
 static void clip(char *d, size_t dn, const char *v) { cut(d, dn, v, 60); }
+/* v copied into d[dn] whole or cut at a character boundary, without "...": test_id, written back to .srsmt as it is */
+static void u8_copy(char *d, size_t dn, const char *v)
+{
+    if (!dn) return;
+    size_t k = u8_cut(v, strlen(v), dn - 1);
+    memcpy(d, v, k); d[k] = 0;
+}
 
 /* A value error: "Step3 ChunkMB=abc: not a number" (+ " (line N)" when line > 0). */
 static int vbad(ps_t *s, int line, const char *sec, const char *key, const char *val, const char *msg)
@@ -299,7 +306,7 @@ static void step_defaults(mtest_step *t, int num)
 {
     memset(t, 0, sizeof *t);
     t->num = num; t->test = MT_NONE; t->enabled = 1; t->time_pct = 100; t->isa = CM_ISA_AUTO;
-    t->rounds = 4; t->stride_s = 3; t->wait_s = 60;          /* stride: s0 = 3 (Task 3 rule); fade Wait 60 (spec 5.2) */
+    t->rounds = 4; t->stride_s = 3; t->wait_s = MTEST_FADE_WAIT_DEFAULT_S;   /* stride: s0 = 3 (Task 3 rule); fade Wait 60 (spec 5.2) */
 }
 
 static int do_step(ps_t *s, int line, const char *key, const char *val)
@@ -317,7 +324,7 @@ static int do_step(ps_t *s, int line, const char *key, const char *val)
         while (i < MT_NTESTS && strcasecmp(val, mtest_test_id[i])) i++;
         if (i < MT_NTESTS) { t->test = i; t->unavailable[0] = 0; t->test_id[0] = 0; }
         else {
-            t->test = MT_NONE; snprintf(t->test_id, sizeof t->test_id, "%.63s", val);
+            t->test = MT_NONE; u8_copy(t->test_id, sizeof t->test_id, val);
             char c50[64]; snprintf(t->unavailable, sizeof t->unavailable, "Test '%s' is not known to this SRS version", cut(c50, sizeof c50, val, 50));
             note(s, "%s Test=%.60s: not available in this SRS version, the step is skipped", sec, val);
         }
@@ -612,7 +619,7 @@ static void describe_srs(const mtest_step *t, const char *isa, char *d, size_t d
 static void unavail(mtest_step *t, const char *id)
 {
     char c[64]; snprintf(t->unavailable, sizeof t->unavailable, "TM5 test '%s' has no SRS version - skipped", cut(c, sizeof c, id, 50));
-    snprintf(t->test_id, sizeof t->test_id, "%.63s", id);
+    u8_copy(t->test_id, sizeof t->test_id, id);
     t->test = MT_NONE;
 }
 
@@ -620,7 +627,7 @@ static void unavail(mtest_step *t, const char *id)
 static void t5_map(ps_t *s, const struct t5test *x, int num, mtest_step *t)
 {
     step_defaults(t, num);
-    t->enabled = x->enable; t->time_pct = x->time_pct; t->wait_s = 60; t->mapping = MTM_APPROX;
+    t->enabled = x->enable; t->time_pct = x->time_pct; t->wait_s = MTEST_FADE_WAIT_DEFAULT_S; t->mapping = MTM_APPROX;
     const char *fn = x->func;
     if (!strcasecmp(fn, "SimpleTest")) {
         t->chunk_mb = x->blk;
