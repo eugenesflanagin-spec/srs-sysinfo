@@ -62,6 +62,7 @@ memory it needs). Saving a report (`-save`) only shows the last stored result.
 - [ALL Devices](#all-devices) `all-dev`
 - [Stress & Burnin (CPU and GPU)](#stress--burnin-cpu-and-gpu) `burnin`
 - [Core Cycler](#core-cycler) `core-cycler`
+- [Memory Test](#memory-test) `memory-test`
 - [CPU Stress](#cpu-stress) `cpu-stress`
 
 ---
@@ -2036,6 +2037,14 @@ in a game, or when a light job starts. That is why the Core Cycler loads one cor
 the **CPUs** are shown together because they differ: Linux usually numbers the first thread of every core first and
 the second threads after them, so core 3 of an 8-core CPU with SMT is CPUs 3 and 11. The kernel's error messages name
 the CPU; the BIOS's per-core CO list goes by core. On a CPU with two CCDs or with disabled cores, compare the numbering with your BIOS's per-core list before you change a value (SRS was tested on made-up cores only).
+
+---
+## Memory Test  
+`memory-test` - Linux data
+
+**In plain words.** A test for the RAM itself (new in 4.0): it fills most of the free memory with patterns, reads
+them back and counts every wrong value. The saved item shows the last run's report and never starts a run. How to
+use it is written up in the User Guide (9.26).
 
 ---
 ## CPU Stress  

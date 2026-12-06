@@ -2170,6 +2170,59 @@ void mtest_record_clear(void)
     g_rep_ok = 0;
 }
 
+/* Task 10: the window's Discard / Start over. The same guards as the command line's --discard-record: only a regular file
+   of this user is touched (never a link, a directory or another user's file), a LIVE or FOREIGN record is refused with its
+   reason, and the run lock is held for the removal so a run that starts meanwhile never loses its fresh record.
+   0 = the record is gone (or there was none), -1 = refused or not removed, why says it as a sentence. */
+int mtest_record_discard(char *why, size_t n)
+{
+    mtest_status st;
+    struct stat sb;
+    char path[700];
+    int fd, crashed = 0, have;
+    rr_state_path(path, sizeof path, REC_NAME, 0);
+    if (lstat(path, &sb) == 0 && (!S_ISREG(sb.st_mode) || sb.st_uid != geteuid())) {
+        snprintf(why, n, "Not touched: the run record is not a plain file of this user (%s). Remove it yourself if it is not needed.",
+                 S_ISLNK(sb.st_mode) ? "a symbolic link" : !S_ISREG(sb.st_mode) ? "not a regular file" : "owned by another user");
+        return -1;
+    }
+    memset(&st, 0, sizeof st);
+    have = mtest_record_get(&st, NULL, &crashed);
+    if (!have) { why[0] = 0; return 0; }
+    if (st.rec_kind == MT_REC_FOREIGN) { snprintf(why, n, "Not touched: %s", st.status); return -1; }
+    if (st.rec_kind == MT_REC_LIVE) { snprintf(why, n, "Not removed: a memory test is going in another SRS window or terminal. Stop it there first."); return -1; }
+    if ((fd = rr_lock_take(LOCK_NAME)) < 0) {
+        snprintf(why, n, errno == EWOULDBLOCK ? "Not removed: a memory test is going (or just started) in another SRS window or terminal. Stop it there first."
+                                              : "Not removed: the run lock could not be taken (%s).", strerror(errno));
+        return -1;
+    }
+    mtest_record_clear();
+    close(fd);
+    if (access(path, F_OK) == 0) { snprintf(why, n, "The record could not be removed (%s).", path); return -1; }
+    why[0] = 0;
+    return 0;
+}
+
+/* the report item "memory-test" (sec_tools.c): the last run's record, as the Core Cycler's item does */
+void s_memory_test(srs_out *o)
+{
+    static const int tabs[] = { 160 };
+    mtest_status st;
+    int crashed = 0;
+    memset(&st, 0, sizeof st);
+    if (!mtest_record_get(&st, NULL, &crashed) || st.rec_kind == MT_REC_DAMAGED || st.rec_kind == MT_REC_FOREIGN) {
+        so_tabs(o, tabs, 1);
+        if (st.rec_kind == MT_REC_DAMAGED || st.rec_kind == MT_REC_FOREIGN) so_kv(o, "Status", C_ORANGE, st.status);
+        else so_kv(o, "Status", C_ORANGE, "Not run yet");
+        so_kv(o, "Run it", C_PURPLE, "Benchmarks & Stress > Memory Test (4.0)");
+        so_kv(o, "Command line", C_PURPLE, "sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N]");
+        so_note(o, "Benchmarks are never started by -save; this section shows the last result.");
+        return;
+    }
+    mtest_render(o, &st);
+    if (crashed) so_note(o, "Resume it from Benchmarks & Stress > Memory Test, or with sysreport-search memtest --resume.");
+}
+
 int mtest_record_errors(mtest_err *out, int from, int max)
 {
     int k = 0;

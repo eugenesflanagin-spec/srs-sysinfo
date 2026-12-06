@@ -12,6 +12,7 @@
 #include "burner.h"
 #include "gpu_tune.h"
 #include "cycler.h"
+#include "memtest.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -541,6 +542,7 @@ const srs_item sec_tools[] = {
     { "all-dev", "hardware", "ALL Devices", B_LINUX, 0, "sysfs + hwdata", s_all_dev, 0, "tools" },
     { "burnin", "tools", "Stress & Burnin", B_LINUX, 0, "built-in burner (CPU) and GPU Burnin", s_burnin, 2000, "tools" },
     { "core-cycler", "tools", "Core Cycler", B_LINUX, 0, "built-in (one core at a time under checked loads; run record ~/.local/state/srs/core-cycler-run.json, machine-check errors from the kernel log)", s_core_cycler, 1000, "tools" },
+    { "memory-test", "tools", "Memory Test", B_LINUX, 0, "built-in (RAM tested in a profile of checked steps; run record ~/.local/state/srs/memtest-run.json, machine-check errors from the kernel log)", s_memory_test, 1000, "tools" },
     { "cpu-stress", "tools", "CPU Stress", B_LINUX, 0, "built-in burner", s_burnin, 2000, "tools" },
     { NULL, NULL, NULL, B_LINUX, 0, NULL, NULL, 0, NULL }
 };

@@ -138,6 +138,8 @@ int  mtest_engine_pid(void);
    CRASH, ABORTED and UNSURE. mtest_render of such a status lists the error records and per-cycle counts this call read. */
 int  mtest_record_get(mtest_status *st, mtest_profile *p, int *crashed);
 void mtest_record_clear(void);
+/* Task 10 (the window's Discard / Start over): the guarded removal; 0 = gone, -1 = refused or not removed (why = a sentence) */
+int  mtest_record_discard(char *why, size_t n);
 /* the error records and the per-row per-cycle counts of the record mtest_record_get read last (as mtest_errors and
    mtest_cycle_errors for the run going in this process) */
 int  mtest_record_errors(mtest_err *out, int from, int max);
@@ -147,6 +149,7 @@ int  mtest_record_cycle_errors(int row, long long *out, int max);
    outside one in stops_untied. *late_only = 1: only the wait for late errors is left. 0 ok, -1 not a kind to resume */
 int  mtest_resume_plan(mtest_status *st, int kind, int *start_cyc, int *start_row, int *late_only);
 struct srs_out;
+void s_memory_test(struct srs_out *o);                          /* the report item memory-test (Task 10) */
 void mtest_render(struct srs_out *o, const mtest_status *st);
 int  mtest_verdict_color(const mtest_status *st);                  /* C_GREEN / C_ORANGE / C_RED / C_BLACK (not yet) of sec.h */
 int  mtest_save_report(const mtest_status *st, char *path, size_t n);   /* ~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt; 0 ok */

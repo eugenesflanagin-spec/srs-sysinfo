@@ -301,6 +301,7 @@
 { "mem-map", "sections-linux-os--memory-mapping" },
 { "mem-tweak", "sections-machine--memory-timings" },
 { "memory", "sections-machine--memory" },
+{ "memory-test", "sections-tools--memory-test" },
 { "menus", "sections-srs-items--menus" },
 { "metrics", "sections-linux-os--system-metrics" },
 { "microcode", "sections-processors--microcode" },

@@ -91,7 +91,7 @@ Information Viewer by Ray Hinchliffe (RH Software), built to improve on it and
 free for the Linux and open-source community. It is an independent project,
 not affiliated with SIV or its author, and contains no SIV code or data.
 
-It provides a GTK 3 GUI (srs-gui) with 562 report items, a CPU burn-in /
+It provides a GTK 3 GUI (srs-gui) with 563 report items, a CPU burn-in /
 stress tester, a per-core CPU test (Core Cycler), a GPU burn-in,
 Dhrystone/Whetstone, memory-latency, CPU,
 GPU and other benchmarks, a
