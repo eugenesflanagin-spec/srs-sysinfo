@@ -377,8 +377,9 @@ int bcp_record_ok(const char *text, char *why, size_t n)
 /* every tool lock of cs_tool_locks before end (CLOCK_MONOTONIC ms; one deadline shared by all of them - past it, each is tried
    once without waiting): 0 = taken (fds to let go), -1 = one stays held (why names the tool; none is kept). A path that is not
    a lock (cs_tool_lock 1: a FIFO, a folder, a link, another owner) is said once in the log and passed. for_return (fix round
-   1b): the return waits only for a lock whose holder is root (or cannot be known: /proc/locks unreadable); one held only by an
-   unprivileged process - or by none it can identify - is passed, said once in the log: it can never block the safety path */
+   1b, fail-closed since fix round 2): the return passes a lock ONLY when every holder is positively identified as a live
+   process whose real uid is not root (said once in the log); root, a dead pid, an unreadable or cut-short /proc/locks, any
+   doubt: the lock counts, and a return that cannot write then fails honestly */
 static int locks_take(int *fds, long long end, int for_return, char *why, size_t n)
 {
     static int warned[8], bypassed[8];
@@ -392,18 +393,14 @@ static int locks_take(int *fds, long long end, int for_return, char *why, size_t
         if (for_return && (r = cs_tool_lock(C.root, i, 0, C.lock_owner, &fds[i], why, n)) == -1) {
             long u = -1;
             int h = cs_tool_lock_holder(C.root, i, C.lock_owner, &u);
-            if (h == 0 || h == 1) {
-                if (!bypassed[i]++) {
-                    if (h == 1) slog(4, "%s: lock held by a non-root process (uid %ld): ignored for safety (the return of the start values goes on)",
-                                     cs_tool_locks[i].path, u);
-                    else slog(4, "%s: lock held by a process that cannot be identified: ignored for safety (the return of the start values goes on)",
-                              cs_tool_locks[i].path);
-                }
+            if (h == 1) {   /* (fix round 2) ONLY a holder positively identified as not root is passed; any doubt: the lock counts */
+                if (!bypassed[i]++) slog(4, "%s: lock held by a non-root process (uid %ld): ignored for safety (the return of the start values goes on)",
+                                         cs_tool_locks[i].path, u);
                 fds[i] = -1;
                 why[0] = 0;
                 continue;
             }
-            r = cs_tool_lock(C.root, i, (int)left, C.lock_owner, &fds[i], why, n);   /* root holds it (or unknown): wait as before */
+            r = cs_tool_lock(C.root, i, (int)left, C.lock_owner, &fds[i], why, n);   /* root holds it, or not known: wait as before */
         } else if (!for_return) r = cs_tool_lock(C.root, i, (int)left, C.lock_owner, &fds[i], why, n);
         if (r == 1) {
             if (!warned[i]++) slog(4, "%s", why);

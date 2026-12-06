@@ -433,11 +433,23 @@ reboot; driver 20; start || exit 1
 
 echo "== the lock's holder (fix round 1b): a return waits only for a ROOT holder; an unprivileged one never blocks it"
 # the made-up /proc/locks names the holder of the lock file (its dev:inode) as pid 4321; /proc/4321/status gives its uid
-holder() {   # holder UID: the made-up /proc/locks and /proc/4321/status say pid 4321 (uid UID) holds ZenSMU's lock
+devino() { python3 -I -c 'import os,sys; s = os.stat(sys.argv[1]); print("%02x:%02x:%d" % (os.major(s.st_dev), os.minor(s.st_dev), s.st_ino))' "$F"; }
+pidstatus() {   # pidstatus REAL-UID [EFFECTIVE-UID]: the made-up /proc/4321/status
+    local e=${2:-$1}
+    mkdir -p "$R/proc/4321"; printf 'Name:\tholder\nUid:\t%s\t%s\t%s\t%s\nGid:\t0\t0\t0\t0\n' "$1" "$e" "$e" "$e" >"$R/proc/4321/status"
+}
+holder() {   # holder REAL-UID [EFFECTIVE-UID]: the made-up /proc/locks and /proc/4321/status say pid 4321 holds ZenSMU's lock
     local di
-    di=$(python3 -I -c 'import os,sys; s = os.stat(sys.argv[1]); print("%02x:%02x:%d" % (os.major(s.st_dev), os.minor(s.st_dev), s.st_ino))' "$F")
+    di=$(devino)
     printf '1: FLOCK  ADVISORY  WRITE 4321 %s 0 EOF\n1: -> FLOCK  ADVISORY  WRITE 4400 %s 0 EOF\n2: POSIX  ADVISORY  WRITE 4401 00:00:1 0 EOF\n' "$di" "$di" >"$R/proc/locks"
-    mkdir -p "$R/proc/4321"; printf 'Name:\tholder\nUid:\t%s\t%s\t%s\t%s\nGid:\t0\t0\t0\t0\n' "$1" "$1" "$1" "$1" >"$R/proc/4321/status"
+    pidstatus "$@"
+}
+# endcase TITLE WANT-RETURNED: begin, core 3 to -28, End while the lock is held as the made-up /proc says; returned as wanted,
+# nothing written when honoured, every core -10 when passed
+endcase() {
+    jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is '"$2"' and ('"$2"' or ("ZenSMU" in d["result"]["why"] and "restart the PC" in d["result"]["why"]))' "$1"
+    if [ "$2" = False ]; then [ "$(nset)" = "$n0" ] && ok "... nothing written while the lock counts" || bad "written while the lock counted"
+    else [ "$(cos)" = "$ALL10" ] && ok "... every core -10 again" || bad "not returned: $(cos)"; fi
 }
 : >"$F"; chmod 644 "$F"
 # (a) a ROOT holder (the test build's stand-in: this user) blocks the return, as before
@@ -463,6 +475,44 @@ jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "... bu
 [ "$(cos)" = "$ALL10" ] && [ "$te" -lt 2000 ] && ok "... at once ($te ms), the made-up SMU at -10 on every core" || bad "the return with a non-root holder: $te ms, $(cos)"
 grep -q 'held by a non-root process (uid 4242): ignored for safety' "$TMP/daemon.log" && ok "... and the log says: lock held by a non-root process (uid 4242): ignored for safety" || { bad "no log line"; grep -i 'non-root' "$TMP/daemon.log"; }
 kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+# (fix round 2) the setuid case: the REAL uid decides (a user who runs su / passwd keeps their real uid)
+begin; cset 3 -28; holdlock "$F" 30; holder 4242 "$ME"; n0=$(nset); cend
+endcase "a holder with real uid 4242 and effective uid root (setuid): decided by the real uid - passed for the return" True
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+begin; cset 3 -28; holdlock "$F" 30; holder "$ME" 4242; n0=$(nset); cend
+endcase "a holder with real uid root and effective uid 4242: root - the lock counts" False
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+reboot; driver 20; start || exit 1
+# (fix round 2) a dead holder pid (no /proc/4321; its forked child may keep the lock): not identified - the lock counts
+begin; cset 3 -28; holdlock "$F" 30; holder 4242; rm -rf "$R/proc/4321"; n0=$(nset); cend
+endcase "the holder's pid is gone (not identified): the lock counts, the return fails honestly" False
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+reboot; driver 20; start || exit 1
+# (fix round 2) /proc/locks served in short reads (a seq_file): the holder's line comes after more than 4 KB
+servelocks() {   # servelocks UID: a FIFO at ROOT/proc/locks, served by a writer that sends 9 KB, waits, then the holder's line
+    rm -f "$R/proc/locks"; mkfifo "$R/proc/locks"; pidstatus "$1"
+    python3 -I -c 'import os,sys,time
+filler = "".join("%d: POSIX  ADVISORY  WRITE 999 00:1d:%d 0 EOF\n" % (i, 100000 + i) for i in range(1, 200)).encode()
+while True:
+    fd = os.open(sys.argv[1], os.O_WRONLY); os.write(fd, filler); time.sleep(0.05)
+    os.write(fd, ("200: FLOCK  ADVISORY  WRITE 4321 %s 0 EOF\n" % sys.argv[2]).encode()); os.close(fd); time.sleep(0.02)' "$R/proc/locks" "$(devino)" &
+    WP=$!; HPIDS="$HPIDS $WP"
+}
+begin; cset 3 -28; holdlock "$F" 30; servelocks 4242; n0=$(nset); cend
+kill "$WP" 2>/dev/null; wait "$WP" 2>/dev/null
+endcase "/proc/locks in short reads, a NON-root holder's line past 9 KB: read to the end, seen - passed for the return" True
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+begin; cset 3 -28; holdlock "$F" 30; servelocks "$ME"; n0=$(nset); cend
+kill "$WP" 2>/dev/null; wait "$WP" 2>/dev/null
+endcase "/proc/locks in short reads, a ROOT holder's line past 9 KB: seen - the lock counts" False
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+rm -f "$R/proc/locks"
+reboot; driver 20; start || exit 1
+# (fix round 2) a truncated /proc/locks (it does not end with a whole line): not known - the lock counts
+begin; cset 3 -28; holdlock "$F" 30; holder 4242; printf '1: FLOCK  ADVISORY  WRITE 4321 %s 0 EO' "$(devino)" >"$R/proc/locks"; n0=$(nset); cend
+endcase "a truncated /proc/locks (a non-root holder's line cut short): the lock counts" False
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+reboot; driver 20; start || exit 1
 # (d) /proc/locks cannot be read: as before (the holder is not known, so the lock counts)
 begin; cset 3 -28
 holdlock "$F" 30; holder 4242; chmod 000 "$R/proc/locks"

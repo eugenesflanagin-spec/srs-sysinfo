@@ -999,8 +999,9 @@ session: {"state":"open"}.
 .TP
 .B cpu_co_session_end
 session: always puts the start values back (each core whose read value differs, up to 3 tries, every core read back;
-it waits at most 3 s in all for other tools' locks and never writes while one is held by a root process - a lock held only
-by an unprivileged process (from /proc/locks) is ignored for the return and logged; a set still refuses it):
+it waits at most 3 s in all for other tools' locks and never writes while one is held by a root process - a lock whose every holder is
+positively identified (/proc/locks read to its end, a live pid, its REAL uid) as not root is ignored for the return and
+logged; a dead pid, an unreadable or cut-short /proc/locks, or any doubt counts as held; a set still refuses any holder):
 returned true and cores, or returned false with why ("restart the PC to get the BIOS values back"). status shows "cpu"
 (agreement, floor, floor_source, session, last_return). A CPU change never notes "tuned": the GPU start-up profile is not
 skipped because of it.

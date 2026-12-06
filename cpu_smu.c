@@ -266,6 +266,7 @@ int cs_smu_writes_enabled(void) { return __atomic_load_n(&smu_writes_on, __ATOMI
 
 static int gate_static(const char *root, const cs_family *f, ct_core *c, int *n, int *ccd, int *cin, char *why, size_t wn);
 static int read_small(const char *path, char *b, size_t n);
+static int read_whole(const char *path, char **buf, size_t *len, size_t max);
 
 /* (fix round 4) is (ccd, slot) one of the n cores as cs_layout numbered them? Returns how many cores that CCD has (0 = no
    such CCD), *found = 1 when the slot is one of them */
@@ -819,15 +820,54 @@ int cs_tool_lock(const char *root, size_t which, int wait_ms, long owner, int *f
     return -1;
 }
 
-/* the effective uid in ROOT/proc/PID/status ("Uid:\treal\teffective\t..."): 0 = read, -1 = not */
-static int pid_euid(const char *root, long pid, long *uid)
+/* (fix round 2) the REAL uid in ROOT/proc/PID/status ("Uid:\treal\teffective\tsaved\tfs"; a user who runs a setuid program
+   keeps their real uid, so they cannot make a lock look root-held): 0 = read, -1 = not (no such process, or not readable) */
+static int pid_ruid(const char *root, long pid, long *uid)
 {
-    char p[600], t[4096], *u;
-    long r, e;
+    char p[600], *t, *u;
+    size_t len;
+    long r;
+    int rc = -1;
     snprintf(p, sizeof p, "%s/proc/%ld/status", root, pid);
-    if (read_small(p, t, sizeof t) || !(u = strstr(t, "\nUid:"))) return -1;
-    if (sscanf(u + 5, "%ld %ld", &r, &e) != 2 || r < 0 || e < 0) return -1;
-    *uid = e;
+    if (read_whole(p, &t, &len, 1 << 20)) return -1;
+    if ((u = strstr(t, "\nUid:")) && sscanf(u + 5, "%ld", &r) == 1 && r >= 0) { *uid = r; rc = 0; }
+    free(t);
+    return rc;
+}
+
+/* (fix round 2) a /proc file read to its end: /proc/locks is a seq_file, and one read() gives only its first page or so. Read
+   until read() returns 0; a read error, a file larger than max, or text that does not end with a newline (cut short) is -1.
+   *buf (malloc'd, NUL-terminated) and *len on 0. The test build also takes a FIFO there (short reads served by the test) */
+static int read_whole(const char *path, char **buf, size_t *len, size_t max)
+{
+    struct stat st;
+    size_t cap = 8192, n = 0;
+    char *b, *nb;
+    ssize_t r;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
+    *buf = NULL;
+    *len = 0;
+    if (fd < 0) return -1;
+    if (fstat(fd, &st) || !(S_ISREG(st.st_mode) || (testing() && S_ISFIFO(st.st_mode)))) { close(fd); return -1; }
+    if (!(b = malloc(cap))) { close(fd); return -1; }
+    for (;;) {
+        if (n + 1 >= cap) {
+            if (cap >= max) { free(b); close(fd); return -1; }   /* larger than any /proc/locks SRS believes: not known */
+            cap = cap * 2 > max ? max : cap * 2;
+            if (!(nb = realloc(b, cap))) { free(b); close(fd); return -1; }
+            b = nb;
+        }
+        r = read(fd, b + n, cap - 1 - n);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) { free(b); close(fd); return -1; }
+        if (!r) break;
+        n += (size_t)r;
+    }
+    close(fd);
+    b[n] = 0;
+    if ((n && b[n - 1] != '\n') || memchr(b, 0, n)) { free(b); return -1; }   /* cut short (or not text): not known */
+    *buf = b;
+    *len = n;
     return 0;
 }
 
@@ -837,36 +877,40 @@ int cs_tool_lock_holder(const char *root, size_t which, long owner, long *uid)
     struct stat st;
     unsigned maj, mnr;
     unsigned long long ino;
-    int pass, found = 0;
+    size_t len;
+    int pass, matched = 0, rootseen = 0, unknown = 0, others = 0;
     *uid = -1;
     if (which >= cs_tool_nlocks || !root || (testing() && (root[0] != '/' || !root[1]))) return -1;
     snprintf(p, sizeof p, "%s%s", root, cs_tool_locks[which].path);
     if (lstat(p, &st)) return -1;
-    if (!(t = malloc(65536))) return -1;
     snprintf(p, sizeof p, "%s/proc/locks", root);
-    if (read_small(p, t, 65536)) { free(t); return -1; }   /* cannot be read: the holder is not known */
-    /* "1: FLOCK  ADVISORY  WRITE PID MAJ:MIN:INODE 0 EOF" (fs/locks.c, major and minor in hex); "N: -> ..." is a waiter, not a
-       holder. Pass 0 matches dev:inode exactly; pass 1, only when nothing matched, the inode alone (a file system whose stat
-       device differs from its superblock's) - that can only find more holders, so it never lets a root holder go unseen */
-    for (pass = 0; pass < 2 && !found; pass++) {
+    /* 64 MB: about a million lock lines - far beyond any desktop; a larger file is "not known" (the lock counts) */
+    if (read_whole(p, &t, &len, 64u << 20)) return -1;
+    /* "1: FLOCK  ADVISORY  WRITE PID MAJ:MIN:INODE 0 EOF" (fs/locks.c lock_get_status, major and minor in hex); "N: -> ..." is a
+       waiter, not a holder. Pass 0 matches dev:inode exactly. Pass 1 (only when nothing matched) the inode alone: a holder found
+       that way is never taken as identified - it can only make the lock count (root) or stay unknown */
+    for (pass = 0; pass < 2 && !matched; pass++) {
         char *copy = strdup(t);
-        if (!copy) break;
+        if (!copy) { free(t); return -1; }
         for (line = strtok_r(copy, "\n", &sv); line; line = strtok_r(NULL, "\n", &sv)) {
             char kind[16], dev[64];
             long pid, u;
             if (strstr(line, "->")) continue;
-            if (sscanf(line, "%*[^:]: %15s %*s %*s %ld %63s", kind, &pid, dev) != 3 || strcmp(kind, "FLOCK") || pid <= 0) continue;
+            if (sscanf(line, "%*[^:]: %15s %*s %*s %ld %63s", kind, &pid, dev) != 3 || strcmp(kind, "FLOCK")) continue;
             if (sscanf(dev, "%x:%x:%llu", &maj, &mnr, &ino) != 3 || ino != (unsigned long long)st.st_ino) continue;
             if (!pass && (maj != major(st.st_dev) || mnr != minor(st.st_dev))) continue;
-            if (pid_euid(root, pid, &u)) continue;   /* a holder whose uid cannot be read: not identified */
-            found = 1;
-            if (u == owner) { *uid = u; free(copy); free(t); return 2; }
-            *uid = u;
+            matched = 1;
+            if (pid <= 0 || pid_ruid(root, pid, &u)) { unknown = 1; continue; }   /* a dead pid (its child may hold it): unknown */
+            if (u == owner) rootseen = 1;
+            else if (pass) unknown = 1;   /* (found by the inode alone: never "identified") */
+            else { others = 1; *uid = u; }
         }
         free(copy);
     }
     free(t);
-    return found ? 1 : 0;
+    if (rootseen) { *uid = owner; return 2; }
+    if (!matched || unknown || !others) return 0;   /* fail closed: not positively identified */
+    return 1;
 }
 
 int cs_zensmu_lock(const char *root, int wait_ms, int *fd, char *why, size_t n)

@@ -233,11 +233,12 @@ extern const cs_tool_lock_def cs_tool_locks[];
 extern const size_t cs_tool_nlocks;
 int cs_tool_lock(const char *root, size_t which, int wait_ms, long owner, int *fd, char *why, size_t n);
 void cs_tool_unlock(int fd);
-/* (fix round 1b) who holds cs_tool_locks[which]: ROOT/proc/locks matched to the lock file's dev:inode (FLOCK holders, not
-   waiters), each holder's effective uid from ROOT/proc/PID/status. 2 = a holder is owner (root; the test build: its stand-in);
-   1 = held only by others (*uid = one of them); 0 = no holder identified; -1 = /proc/locks or the lock file cannot be read (the
-   holder is not known). srs-burnerd's return waits only for 2 or -1: an unprivileged holder can never block it (a set still
-   refuses while anyone holds the lock) */
+/* (fix round 1b, fail-closed since fix round 2) who holds cs_tool_locks[which]: ROOT/proc/locks read to its end (a seq_file;
+   a read error, a cut-short or oversized file is "not known") matched to the lock file's dev:inode (FLOCK holders, not
+   waiters), each holder's REAL uid from ROOT/proc/PID/status. 2 = a holder is owner (root; the test build: its stand-in);
+   1 = positively identified: every holder line found has a live pid whose real uid is not owner (*uid = one of them); 0 = not
+   identified (no line, a dead pid, a line found only by inode, any doubt); -1 = /proc/locks or the lock file cannot be read.
+   srs-burnerd's return passes the lock ONLY on 1; everything else counts (a set refuses any holder) */
 int cs_tool_lock_holder(const char *root, size_t which, long owner, long *uid);
 
 /* the reading as srs-burnerd's answer object {"state":...}; malloc'd, NULL = out of memory */
