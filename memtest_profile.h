@@ -1,6 +1,6 @@
 /* memtest_profile.h - Memory Test (SRS 4.0) profiles: one INI reader, the .srsmt format and the five built-in profiles.
- * Pure parsing: no memory is tested here, nothing is opened except by the caller. The TM5 import (Task 2) uses the same
- * reader (mtini_read).
+ * Pure parsing: no memory is tested here, nothing is opened except by the caller. The TM5 import uses the same
+ * reader (mtini_read_lenient).
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_MEMTEST_PROFILE_H
 #define SRS_MEMTEST_PROFILE_H
@@ -27,6 +27,7 @@ typedef struct {                            /* plain data, no pointers: it trave
     long shift_k;                           /* 64-byte lines; 0 = mirrored */
     int start_bit, rounds, stride_s, wait_s;
     char unavailable[96];                   /* "" = runnable; else why ("TM5 test 'XYZ' has no SRS version") */
+    char test_id[64];                       /* the Test= id as written when SRS does not know it ("" otherwise): round trip */
     char src_line[160], srs_line[160];      /* TM5 setting as written / what SRS runs (import sheet) */
     int mapping;                            /* MTM_* */
 } mtest_step;
@@ -58,6 +59,25 @@ void mtp_free(mtest_profile *p);
  * section "" (the caller decides). */
 enum { MTI_SECTION, MTI_KEY, MTI_NOTE };              /* MTI_NOTE: value = the note, e.g. "line 4: junk after section name" */
 typedef int (*mtini_cb)(void *ud, int what, int line, const char *section, const char *key, const char *value);
-int  mtini_read(const char *text, size_t n, mtini_cb cb, void *ud, char *why, size_t wn);
+int  mtini_read(const char *text, size_t n, mtini_cb cb, void *ud, char *why, size_t wn);   /* strict: the .srsmt path */
+/* The same reader for hand-edited third-party text (TM5): a line that is no section or Key=Value, an unclosed "[", an
+ * empty key or an empty section is not an error. It is reported to cb as MTI_NOTE ("line N: ..., skipped"; section = the
+ * section it fell in, "" before the first one; "?" for a skipped section line itself) and the reader goes on. Keys after a
+ * skipped section line arrive with section "?" (never the previous section). Hard errors stay: NUL byte, file or line too long. */
+int  mtini_read_lenient(const char *text, size_t n, mtini_cb cb, void *ud, char *why, size_t wn);
+
+/* ---- TestMem5 .cfg import (SRS's own reading of the layout; spec 6.3-6.5) ---- */
+int  mtp_parse_tm5(const char *text, size_t n, const char *path, mtest_profile *p, char *why, size_t wn);   /* 0 / -1 */
+int  mtp_load(const char *path, mtest_profile *p, char *why, size_t wn);   /* TM5 or .srsmt, chosen from the content */
+int  mtp_summary(const mtest_profile *p, int cpus_allowed, const char *isa_name, char *b, size_t n);  /* the import sheet; bytes written */
+/* Stand-ins until Task 3 (mtest_algo): it defines these two and removes the copies in memtest_profile.c. */
+unsigned long long mtest_mix64(unsigned long long x);        /* MurmurHash3 fmix64 (replace with mtest_mix64) */
+int  mtest_fade_wait_s(const mtest_step *s);                 /* min(600, wait_s * time_pct / 100) (replace with mtest_fade_wait_s) */
+
+/* The user folder and the lists around it. */
+int  mtp_user_dir(char *b, size_t n, int mk);                /* $XDG_CONFIG_HOME/srs/memtest (or ~/.config/...); mk = create, 0700; 0 / -1 */
+int  mtp_user_list(char (*paths)[512], int max);             /* *.srsmt there, sorted; the count */
+int  mtp_recent_push(char (*list)[512], int n, int max, const char *path);   /* newest first, no duplicates, <= max; the new n */
+int  mtp_recent_prune(char (*list)[512], int n);             /* drops files that no longer exist; the new n */
 
 #endif

@@ -1,0 +1,10 @@
+ Fixture Unknown @srs-tests (TM5 file tm5-unknown-fn.cfg)
+ SRS's tests, laid out like this TestMem5 profile - not the same tests as TestMem5.
+ Sequence 0,1,0  x 1 cycle, time x1 (100 %)     2 workers
+   Step 0  FooTest                                                          -> not available - skipped                                        skipped
+   Step 1  SimpleTest PM 2, P0 0x77, P1 0, Par 130, 1 MB                    -> Random and inverse, seed 0x77, rotation 2, 1 MB chunks         approximated
+   Step 0  FooTest                                                          -> not available - skipped                                        skipped
+ Mapped as-is: sequence, cycles, time scale, chunk sizes, workers (Cores=2), lock step 1024 MB.
+ Approximated: reserved memory 4096 MB (SRS keeps the larger of this and its own minimum).
+ Not used: Channels, Interleave Type, DIMM width, Operation Block, Capable, Debug Level, Language, DLL Name, window position, header lines.
+ Global Memory Setup Lock Memory Granularity (Mb)=2000: kept within 1..1024 (1024 used)

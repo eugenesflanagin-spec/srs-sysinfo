@@ -8,10 +8,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "memtest_profile.h"
+#include "bench_cachemem.h"       /* CM_ISA_* */
 
 static int fails, checks;
 static const char *fixdir = "tests/memtest_fixtures";
+static const char *golden_out;                /* --write-golden DIR: write the summaries instead of comparing */
 #define CHECK(c) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 #define CHECK_STR(a, b) do { checks++; const char *a_ = (a), *b_ = (b); if (strcmp(a_, b_)) { fails++; \
     printf("FAIL %s:%d: \"%s\" != \"%s\"\n", __FILE__, __LINE__, a_, b_); } } while (0)
@@ -46,7 +51,7 @@ static int same_step(const mtest_step *a, const mtest_step *b)
            a->chunk_mb == b->chunk_mb && a->seed == b->seed && a->pattern == b->pattern && a->have_pattern == b->have_pattern &&
            a->rot == b->rot && a->reverse_verify == b->reverse_verify && a->cross == b->cross && a->isa == b->isa &&
            a->shift_k == b->shift_k && a->start_bit == b->start_bit && a->rounds == b->rounds && a->stride_s == b->stride_s &&
-           a->wait_s == b->wait_s && !strcmp(a->unavailable, b->unavailable);
+           a->wait_s == b->wait_s && !strcmp(a->unavailable, b->unavailable) && !strcmp(a->test_id, b->test_id);
 }
 static int same_profile(const mtest_profile *a, const mtest_profile *b)
 {
@@ -279,13 +284,451 @@ static void t_mtp_crlf_nofinal(void)
     mtp_free(p); free(p);
 }
 
+
+/* ---------------------------------------------------------------- Task 2: reader strictness, TM5 import, lists */
+
+static char *rd_log; static size_t rd_n;
+static int rd_cb(void *ud, int what, int line, const char *sec, const char *key, const char *val)
+{
+    (void)ud;
+    char b[400];
+    if (what == MTI_SECTION) snprintf(b, sizeof b, "S[%s]@%d;", sec, line);
+    else if (what == MTI_KEY) snprintf(b, sizeof b, "K[%s]%s=%s@%d;", sec, key, val, line);
+    else snprintf(b, sizeof b, "N[%s]%s@%d;", sec ? sec : "-", val, line);
+    rd_log = realloc(rd_log, rd_n + strlen(b) + 1); memcpy(rd_log + rd_n, b, strlen(b) + 1); rd_n += strlen(b);
+    return 0;
+}
+static int rd_run(int lenient, const char *t, size_t n, char *why, size_t wn)
+{
+    free(rd_log); rd_log = NULL; rd_n = 0; rd_log = strdup("");
+    return lenient ? mtini_read_lenient(t, n, rd_cb, NULL, why, wn) : mtini_read(t, n, rd_cb, NULL, why, wn);
+}
+static void t_mtini_strict_lenient(void)
+{
+    char why[256];
+    struct { const char *text, *msg; } bad[] = {
+        { "[S]\nA=1\n[Bad\nB=2\n", "line 3: section name has no closing ]" },
+        { "[S]\nA=1\nbogus line\nB=2\n", "line 3: not a Key=Value line" },
+        { "[S]\nA=1\n=5\nB=2\n", "line 3: empty key before '='" },
+        { "[S]\nA=1\n[ ]\nB=2\n", "line 3: empty section name" },
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        why[0] = 0;
+        CHECK(rd_run(0, bad[i].text, strlen(bad[i].text), why, sizeof why) == -1);        /* strict: exactly today's */
+        CHECK_STR(why, bad[i].msg);
+        why[0] = 0;
+        CHECK(rd_run(1, bad[i].text, strlen(bad[i].text), why, sizeof why) == 0);         /* lenient: noted, goes on */
+        char want[200]; snprintf(want, sizeof want, "N[%s]%s, skipped@3;", i == 0 || i == 3 ? "?" : "S", bad[i].msg);
+        CHECK_HAS(rd_log, want);
+        CHECK_HAS(rd_log, "K[S]A=1@2;");
+        if (i == 0 || i == 3) CHECK_HAS(rd_log, "K[?]B=2@4;");          /* after a skipped section line: not the old section */
+        else CHECK_HAS(rd_log, "K[S]B=2@4;");
+    }
+    /* before any section the note says so (section ""); keys there still arrive */
+    const char *t = "Header line\ne-mail=x\n[S]\nA=1\n";
+    CHECK(rd_run(1, t, strlen(t), why, sizeof why) == 0);
+    CHECK_HAS(rd_log, "N[]line 1: not a Key=Value line, skipped@1;"); CHECK_HAS(rd_log, "K[]e-mail=x@2;");
+    CHECK(rd_run(0, t, strlen(t), why, sizeof why) == -1); CHECK_STR(why, "line 1: not a Key=Value line");
+    /* the hard errors stay hard in both modes */
+    static const char nul[] = "[S]\nA=1\0\n";
+    CHECK(rd_run(1, nul, sizeof nul - 1, why, sizeof why) == -1); CHECK_HAS(why, "NUL byte");
+    char *line = malloc(5100); memset(line, 'x', 5099); line[5099] = 0; memcpy(line, "[S]\nA=", 6); line[5000] = '\n';
+    CHECK(rd_run(1, line, 5001, why, sizeof why) == -1); CHECK_HAS(why, "line 2: longer than 4096");
+    free(line);
+    /* the .srsmt parser itself stays strict; the TM5 parser does not (below) */
+    mtest_profile *p = calloc(1, sizeof *p);
+    const char *srs = "[Profile]\nSequence=0\nbogus\n[Step0]\nTest=random\n";
+    CHECK(mtp_parse_srs(srs, strlen(srs), "x", p, why, sizeof why) == -1); CHECK_STR(why, "line 3: not a Key=Value line");
+    free(p); free(rd_log); rd_log = NULL;
+}
+
+static const mtest_step *stp(const mtest_profile *p, int num)
+{
+    for (int i = 0; i < p->nstep; i++) if (p->step[i].num == num) return &p->step[i];
+    return NULL;
+}
+static int parse_tm5_fix(const char *name, mtest_profile *p, char *why, size_t wn)
+{
+    size_t n; char *t = slurp(name, &n); if (!t) return -2;
+    char path[600]; snprintf(path, sizeof path, "%s/%s", fixdir, name);
+    int r = mtp_parse_tm5(t, n, path, p, why, wn); free(t); return r;
+}
+static char *tm5_text(int tests, const char *seq, const char *globals, const char *testsecs)
+{
+    char *b = malloc(20000);
+    snprintf(b, 20000, "Memory Test config file v0.02\n\n[Main Section]\nConfig Name=Inline\nConfig Author=srs-tests\nCores=2\n"
+             "Tests=%d\nTime (%%)=100\nCycles=1\nTest Sequence=%s\n\n[Global Memory Setup]\n%s\n\n%s", tests, seq, globals, testsecs);
+    return b;
+}
+static int parse_inline(const char *t, mtest_profile *p, char *why, size_t wn) { return mtp_parse_tm5(t, strlen(t), "inline.cfg", p, why, wn); }
+
+static void t_tm5_quirks(void)
+{
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "";
+    CHECK(parse_tm5_fix("tm5-quirks.cfg", p, why, sizeof why) == 0);
+    if (!p->nstep) { printf("  quirks: %s\n", why); free(p); return; }
+    CHECK(p->kind == MTK_TM5);
+    CHECK_STR(p->name, "Fixture Quirks @srs-tests (TM5 file tm5-quirks.cfg)");
+    static const int want[5] = { 2, 1, 3, 1, 0 };
+    CHECK(p->nseq == 5);
+    for (int i = 0; i < 5 && i < p->nseq; i++) CHECK(seqnum(p, i) == want[i]);
+    CHECK(has_note(p, "Sequence entries 9, 7 skipped: this profile defines tests 0-4 only"));
+    CHECK(has_note(p, "Sequence entry 4 skipped: Test4 has Enable=0"));
+    int junk = 0; for (int i = 0; i < p->nnote; i++) if (strstr(p->note[i], "junk after section name")) junk = 1;
+    CHECK(junk);
+    CHECK(p->workers == 4); CHECK(p->time_pct == 300); CHECK(p->cycles == 2);
+    CHECK(p->per_worker_max_mb == 512); CHECK(p->headroom_mb == 1024); CHECK(p->lock_gran_mb == 16);
+    for (int i = 0; i < p->nstep; i++) CHECK(p->step[i].mapping == MTM_APPROX);
+    CHECK(mtp_runnable(p) == 5);
+    CHECK(p->text && p->textlen > 0 && p->hash != 0);
+    const mtest_step *t3 = stp(p, 3);
+    CHECK(t3 && t3->test == MT_WIDE_MOVE && t3->shift_k == 7 && t3->isa == CM_ISA_AUTO);
+    const mtest_step *t4 = stp(p, 4);
+    CHECK(t4 && t4->test == MT_BLOCK_MOVE && t4->enabled == 0 && t4->shift_k == 3);
+    mtp_free(p); free(p);
+}
+
+static void t_tm5_pattern_rule(void)
+{
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "";
+    CHECK(parse_tm5_fix("tm5-quirks.cfg", p, why, sizeof why) == 0);
+    const mtest_step *t = stp(p, 2);
+    CHECK(t != NULL);
+    if (t) {
+        CHECK(t->test == MT_PATTERN); CHECK(t->pattern == 0x00FF00FF0F0F0F0FULL && t->have_pattern);
+        CHECK(t->rot == 44); CHECK(t->reverse_verify == 1); CHECK(t->chunk_mb == 2);
+    }
+    mtp_free(p); free(p);
+}
+
+static void t_tm5_random_seed(void)
+{
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "";
+    CHECK(parse_tm5_fix("tm5-quirks.cfg", p, why, sizeof why) == 0);
+    const mtest_step *t = stp(p, 1);
+    CHECK(t != NULL);
+    if (t) {
+        CHECK(t->test == MT_RANDOM); CHECK(t->seed == (mtest_mix64(0x89ABCDEFULL) ^ 0x1234ULL)); CHECK(t->chunk_mb == 8);
+        CHECK(t->rot == 0 && t->reverse_verify == 0);
+    }
+    mtp_free(p);
+    /* both params 0: the seed comes from the test number; Par 256+ = reverse verify, low 6 bits = rotation */
+    char *x = tm5_text(4, "3", "", "[Test3]\nEnable=1\nTime (%)=100\nFunction=SimpleTest\nPattern Mode=1\nPattern Param0=0\nPattern Param1=0\n"
+                                   "Parameter=257\nTest Block Size (Mb)=0\n");
+    CHECK(parse_inline(x, p, why, sizeof why) == 0);
+    t = stp(p, 3);
+    CHECK(t && t->test == MT_RANDOM && t->seed == mtest_mix64(0x544D35ULL ^ 3) && t->rot == 1 && t->reverse_verify == 1);
+    mtp_free(p); free(x);
+    /* a full 64-bit P1 is the seed input (the pattern rule's 32-bit cut does not apply) */
+    x = tm5_text(1, "0", "", "[Test0]\nFunction=SimpleTest\nPattern Mode=1\nPattern Param0=0x5\nPattern Param1=0x1F00000001\n");
+    CHECK(parse_inline(x, p, why, sizeof why) == 0);
+    t = stp(p, 0);
+    CHECK(t && t->seed == (mtest_mix64(0x1F00000001ULL) ^ 5ULL));
+    mtp_free(p); free(x); free(p);
+}
+
+static void t_tm5_wide_hex(void)
+{
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "";
+    CHECK(parse_tm5_fix("tm5-wide-hex.cfg", p, why, sizeof why) == 0);
+    const mtest_step *t = stp(p, 0);
+    CHECK(t != NULL);
+    if (t) { CHECK(t->test == MT_PATTERN); CHECK(t->pattern == 0x0000000100000002ULL); CHECK_HAS(t->src_line, "0x1F00000001"); }
+    int up = 0; for (int i = 0; i < p->nnote; i++) if (strstr(p->note[i], "upper bits not used")) up = 1;
+    CHECK(up);
+    CHECK(has_note(p, "Tests 1-3 are defined but not in the sequence.") == 0);   /* 1 is in the sequence */
+    CHECK(has_note(p, "Tests 2-3 are defined but not in the sequence."));
+    mtp_free(p); free(p);
+}
+
+static void t_tm5_zero_params(void)
+{
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "";
+    CHECK(parse_tm5_fix("tm5-zero-params.cfg", p, why, sizeof why) == 0);
+    const mtest_step *t = stp(p, 0);
+    CHECK(t != NULL);
+    if (t) { CHECK(t->test == MT_MOVING_INV); CHECK(t->rot == 2); CHECK(t->chunk_mb == 4); CHECK(t->reverse_verify == 0); }
+    mtp_free(p); free(p);
+}
+
+static void t_tm5_refresh(void)
+{
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "";
+    CHECK(parse_tm5_fix("tm5-quirks.cfg", p, why, sizeof why) == 0);
+    const mtest_step *t = stp(p, 0);
+    CHECK(t != NULL);
+    if (t) {
+        CHECK(t->test == MT_FADE); CHECK(t->wait_s == 60); CHECK(t->time_pct == 50); CHECK(mtest_fade_wait_s(t) == 30);
+        CHECK(t->have_pattern && t->pattern == 0x5555555555555555ULL);
+        mtest_step c = *t; c.time_pct = 2000; CHECK(mtest_fade_wait_s(&c) == 600);
+    }
+    char sum[8192]; int w = mtp_summary(p, 16, "AVX-512", sum, sizeof sum);
+    CHECK(w == (int)strlen(sum)); CHECK_HAS(sum, "Refresh hold, 2 x 30 s");
+    mtp_free(p); free(p);
+}
+
+static void t_tm5_unknown_fn(void)
+{
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "";
+    CHECK(parse_tm5_fix("tm5-unknown-fn.cfg", p, why, sizeof why) == 0);
+    const mtest_step *t = stp(p, 0);
+    CHECK(t != NULL);
+    if (t) { CHECK_STR(t->unavailable, "TM5 test 'FooTest' has no SRS version - skipped"); CHECK(t->test == MT_NONE); }
+    CHECK(p->nseq == 3); CHECK(mtp_runnable(p) == 1);                    /* 0,1,0: only Test1 can run */
+    const mtest_step *u = stp(p, 1);
+    CHECK(u && u->test == MT_RANDOM_INV && u->seed == (mtest_mix64(0) ^ 0x77ULL) && u->rot == 2 && u->chunk_mb == 1);
+    CHECK(p->per_worker_max_mb == 0); CHECK(p->lock_gran_mb == 1024); CHECK(p->headroom_mb == 4096);
+    int clamp = 0; for (int i = 0; i < p->nnote; i++) if (strstr(p->note[i], "Lock Memory Granularity") && strstr(p->note[i], "1024")) clamp = 1;
+    CHECK(clamp);
+    mtp_free(p); free(p);
+}
+
+static const char *const golden_fix[] = { "tm5-quirks", "tm5-wide-hex", "tm5-unknown-fn", "tm5-zero-params" };
+static void t_tm5_golden(void)
+{
+    for (size_t i = 0; i < sizeof golden_fix / sizeof *golden_fix; i++) {
+        char cfg[80], gold[80], why[256] = "", sum[16384];
+        snprintf(cfg, sizeof cfg, "%s.cfg", golden_fix[i]); snprintf(gold, sizeof gold, "%s.golden", golden_fix[i]);
+        mtest_profile *p = calloc(1, sizeof *p);
+        CHECK(parse_tm5_fix(cfg, p, why, sizeof why) == 0);
+        if (!p->nstep) { free(p); continue; }
+        int w = mtp_summary(p, 16, "AVX-512", sum, sizeof sum);
+        CHECK(w == (int)strlen(sum));
+        if (golden_out) {
+            char path[700]; snprintf(path, sizeof path, "%s/%s", golden_out, gold);
+            FILE *f = fopen(path, "wb"); if (f) { fwrite(sum, 1, strlen(sum), f); fclose(f); }
+        } else {
+            size_t gn; char *g = slurp(gold, &gn);
+            if (g) {
+                CHECK(gn == strlen(sum) && !memcmp(g, sum, gn));
+                if (gn != strlen(sum) || memcmp(g, sum, gn)) printf("--- %s expected\n%.*s\n--- got\n%s\n---\n", gold, (int)gn, g, sum);
+            }
+            free(g);
+        }
+        mtp_free(p); free(p);
+    }
+}
+
+static void expect_tm5_fail(const char *fix, const char *needle)
+{
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "";
+    int r = parse_tm5_fix(fix, p, why, sizeof why);
+    if (r != -1) { printf("FAIL %s: expected -1, got %d\n", fix, r); fails++; if (r == 0) mtp_free(p); }
+    else { printf("  %s -> %s\n", fix, why); CHECK_HAS(why, needle); }
+    free(p);
+}
+static void t_tm5_limits(void)
+{
+    expect_tm5_fail("tm5-limits-tests-100000.cfg", "Tests=100000");
+    expect_tm5_fail("tm5-limits-tests-100000.cfg", "out of range (1..64)");
+    expect_tm5_fail("tm5-limits-seq-10000.cfg", "line 13: longer than 4096 bytes");     /* 10 000 entries on one line: the line limit stops it first */
+    expect_tm5_fail("tm5-limits-nul.cfg", "not a text file");
+    expect_tm5_fail("tm5-limits-longline.cfg", "longer than 4096 bytes");
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "";
+    char *big = malloc(1 << 20); memset(big, 'x', 1 << 20); memcpy(big, "Memory Test config file v0.02\n[Main Section]\nX=", 45);
+    CHECK(mtp_parse_tm5(big, 1 << 20, "big.cfg", p, why, sizeof why) == -1); CHECK_HAS(why, "256 KiB"); free(big);
+    /* 257 entries fit in a line (and the limit is the profile's own: 256) */
+    { char seq[1200] = ""; for (int i = 0; i < 257; i++) strcat(seq, i ? ",0" : "0");
+      char *y = tm5_text(1, seq, "", "[Test0]\nFunction=MirrorMove\n");
+      CHECK(parse_inline(y, p, why, sizeof why) == -1); CHECK_HAS(why, "more than 256 entries"); free(y);
+      seq[strlen(seq) - 2] = 0;
+      y = tm5_text(1, seq, "", "[Test0]\nFunction=MirrorMove\n");
+      CHECK(parse_inline(y, p, why, sizeof why) == 0 && p->nseq == 256); mtp_free(p); free(y); }
+    /* not a TM5 file at all */
+    CHECK(mtp_parse_tm5("[Profile]\nName=x\n", 17, "x.cfg", p, why, sizeof why) == -1); CHECK_HAS(why, "Memory Test config file");
+    /* bad numbers name key, value and line; nothing to free after an error */
+    char *x = tm5_text(1, "0", "", "[Test0]\nFunction=MirrorMove\nParameter=zz\n");
+    CHECK(parse_inline(x, p, why, sizeof why) == -1); CHECK_HAS(why, "Parameter=zz"); CHECK_HAS(why, "not a number"); free(x);
+    x = tm5_text(1, "0", "", "[Test0]\nFunction=MirrorMove\nParameter=0x1FFFFFFFFFFFFFFFFF\n");
+    CHECK(parse_inline(x, p, why, sizeof why) == -1); CHECK_HAS(why, "too large"); free(x);
+    x = tm5_text(1, "0", "", "[Test0]\nFunction=MirrorMove\nParameter=-3\n");
+    CHECK(parse_inline(x, p, why, sizeof why) == -1); CHECK_HAS(why, "Parameter=-3"); free(x);
+    x = tm5_text(1, "0", "", "[Test0]\nFunction=MirrorMove\nTime (%)=0\n");
+    CHECK(parse_inline(x, p, why, sizeof why) == -1); CHECK_HAS(why, "out of range"); free(x);
+    x = tm5_text(0, "0", "", "[Test0]\nFunction=MirrorMove\n");
+    CHECK(parse_inline(x, p, why, sizeof why) == -1); CHECK_HAS(why, "Tests=0"); free(x);
+    x = tm5_text(1, "0", "", "");
+    CHECK(parse_inline(x, p, why, sizeof why) == -1); CHECK_HAS(why, "no [Test"); free(x);
+    x = tm5_text(1, "0,x", "", "[Test0]\nFunction=MirrorMove\n");
+    CHECK(parse_inline(x, p, why, sizeof why) == -1); CHECK_HAS(why, "Test Sequence"); free(x);
+    /* clamps with a note: a huge shift, a granularity of 0 */
+    x = tm5_text(1, "0", "Lock Memory Granularity (Mb)=0", "[Test0]\nFunction=MirrorMove\nParameter=0xFFFFFFFFFF\n");
+    CHECK(parse_inline(x, p, why, sizeof why) == 0);
+    CHECK(p->step[0].shift_k == (1L << 30)); CHECK(p->lock_gran_mb == 1);
+    int a = 0, b = 0;
+    for (int i = 0; i < p->nnote; i++) { if (strstr(p->note[i], "Parameter=0xFFFFFFFFFF")) a = 1; if (strstr(p->note[i], "kept within 1..1024")) b = 1; }
+    CHECK(a); CHECK(b);
+    mtp_free(p); free(x);
+    /* a missing sequence runs every enabled test once; an unsupported pattern mode is "no SRS version" */
+    x = tm5_text(2, "", "", "[Test0]\nFunction=SimpleTest\nPattern Mode=7\n[Test1]\nFunction=MirrorMove\nParameter=1\n");
+    CHECK(parse_inline(x, p, why, sizeof why) == 0);
+    CHECK(p->nseq == 2 && mtp_runnable(p) == 1); CHECK_HAS(p->step[0].unavailable, "no SRS version");
+    mtp_free(p); free(x); free(p);
+}
+
+static void t_tm5_lenient(void)
+{
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "";
+    char *x = tm5_text(2, "0,1", "Capable=0\nstray words here",
+        "[Test0]\nFunction=MirrorMove\nParameter=5\nnot a setting\n[Test1\nParameter=99\nFunction=MirrorMove\n[]\n=3\n");
+    CHECK(parse_inline(x, p, why, sizeof why) == 0);
+    if (p->nstep) {
+        const mtest_step *t0 = stp(p, 0);
+        CHECK(t0 && t0->shift_k == 5);                              /* the keys after the broken [Test1 did not leak into Test0 */
+        CHECK(stp(p, 1) == NULL);                                   /* ... and Test1 never existed */
+        int n1 = 0, n2 = 0, n3 = 0, n4 = 0;
+        for (int i = 0; i < p->nnote; i++) {
+            if (strstr(p->note[i], ": not a Key=Value line, skipped") && strstr(p->note[i], "line ")) n1++;
+            if (strstr(p->note[i], "section name has no closing ]")) n2++;
+            if (strstr(p->note[i], "empty section name")) n3++;
+            if (strstr(p->note[i], "empty key before")) n4++;
+        }
+        CHECK(n1 == 2); CHECK(n2 == 1); CHECK(n3 == 1); CHECK(n4 == 1);
+    }
+    mtp_free(p); free(x); free(p);
+}
+
+static void write_file(const char *path, const char *text) { FILE *f = fopen(path, "wb"); if (f) { fputs(text, f); fclose(f); } }
+static void t_mtp_load_detect(void)
+{
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "", path[700];
+    snprintf(path, sizeof path, "%s/detect-as-srs.cfg", fixdir);
+    CHECK(mtp_load(path, p, why, sizeof why) == 0); CHECK(p->kind == MTK_SRS); CHECK(p->nstep == 2); mtp_free(p);
+    snprintf(path, sizeof path, "%s/detect-as-tm5.srsmt", fixdir);
+    CHECK(mtp_load(path, p, why, sizeof why) == 0); CHECK(p->kind == MTK_TM5);
+    CHECK_STR(p->name, "Fixture Zero Params @srs-tests (TM5 file detect-as-tm5.srsmt)"); mtp_free(p);
+    snprintf(path, sizeof path, "%s/ok-standard-copy.srsmt", fixdir);
+    CHECK(mtp_load(path, p, why, sizeof why) == 0); CHECK(p->kind == MTK_SRS); CHECK_STR(p->source, path); mtp_free(p);
+    snprintf(path, sizeof path, "%s/no-such-file.srsmt", fixdir);
+    CHECK(mtp_load(path, p, why, sizeof why) == -1); CHECK_HAS(why, "cannot open");
+    snprintf(path, sizeof path, "%s/limits-cycles-negative.srsmt", fixdir);
+    CHECK(mtp_load(path, p, why, sizeof why) == -1); CHECK_HAS(why, "Cycles=-1");
+    /* a file over the limit is refused without reading it all */
+    char tmp[] = "/tmp/srs-mtp-load-XXXXXX"; int fd = mkstemp(tmp);
+    if (fd >= 0) {
+        close(fd); FILE *f = fopen(tmp, "wb"); char blk[4096]; memset(blk, ';', sizeof blk);
+        for (int i = 0; i < 70; i++) fwrite(blk, 1, sizeof blk, f);
+        fclose(f);
+        CHECK(mtp_load(tmp, p, why, sizeof why) == -1); CHECK_HAS(why, "256 KiB");
+        unlink(tmp);
+    }
+    free(p);
+}
+
+static void t_mtp_recent(void)
+{
+    char dir[] = "/tmp/srs-mtp-recent-XXXXXX";
+    if (!mkdtemp(dir)) { printf("FAIL mkdtemp\n"); fails++; return; }
+    char (*list)[512] = calloc(16, 512); char path[16][512]; int n = 0;
+    for (int i = 0; i < 12; i++) { snprintf(path[i], 512, "%s/p%d.cfg", dir, i); write_file(path[i], "x"); n = mtp_recent_push(list, n, 10, path[i]); }
+    CHECK(n == 10);
+    for (int i = 0; i < n; i++) { CHECK_STR(list[i], path[11 - i]); }
+    n = mtp_recent_push(list, n, 10, path[0]);                              /* not in the list: pushes the oldest out */
+    CHECK(n == 10); CHECK_STR(list[0], path[0]); CHECK_STR(list[1], path[11]); CHECK_STR(list[9], path[3]);
+    n = mtp_recent_push(list, n, 10, path[9]);                              /* in the list: moves to the front, no duplicate */
+    CHECK(n == 10); CHECK_STR(list[0], path[9]); CHECK_STR(list[1], path[0]); CHECK_STR(list[2], path[11]);
+    int dup = 0; for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) if (!strcmp(list[i], list[j])) dup = 1;
+    CHECK(!dup);
+    unlink(path[11]);                                                       /* a deleted file is dropped by prune */
+    n = mtp_recent_prune(list, n);
+    CHECK(n == 9); for (int i = 0; i < n; i++) CHECK(strcmp(list[i], path[11]) != 0);
+    CHECK_STR(list[0], path[9]); CHECK_STR(list[1], path[0]); CHECK_STR(list[2], path[10]);
+    char longp[700]; memset(longp, 'a', 600); longp[0] = '/'; longp[600] = 0;      /* too long for a slot: ignored */
+    CHECK(mtp_recent_push(list, n, 10, longp) == n); CHECK(mtp_recent_push(list, n, 10, "") == n);
+    for (int i = 0; i < 12; i++) unlink(path[i]);
+    rmdir(dir); free(list);
+}
+
+static void t_mtp_user_dir(void)
+{
+    char base[] = "/tmp/srs-mtp-user-XXXXXX";
+    if (!mkdtemp(base)) { printf("FAIL mkdtemp\n"); fails++; return; }
+    char b[512], want[600];
+    setenv("XDG_CONFIG_HOME", base, 1);
+    snprintf(want, sizeof want, "%s/srs/memtest", base);
+    CHECK(mtp_user_dir(b, sizeof b, 0) == 0); CHECK_STR(b, want);
+    struct stat st; CHECK(stat(want, &st) != 0);                           /* mk = 0 creates nothing */
+    CHECK(mtp_user_dir(b, sizeof b, 1) == 0);
+    CHECK(stat(want, &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 0777) == 0700);
+    char p1[700], p2[700], p3[700];
+    snprintf(p1, sizeof p1, "%s/b.srsmt", want); snprintf(p2, sizeof p2, "%s/a.srsmt", want); snprintf(p3, sizeof p3, "%s/notes.txt", want);
+    write_file(p1, "x"); write_file(p2, "x"); write_file(p3, "x");
+    char (*l)[512] = calloc(8, 512);
+    CHECK(mtp_user_list(l, 8) == 2); CHECK_STR(l[0], p2); CHECK_STR(l[1], p1);
+    CHECK(mtp_user_list(l, 1) == 1);
+    unlink(p1); unlink(p2); unlink(p3); rmdir(want);
+    char tmp[700]; snprintf(tmp, sizeof tmp, "%s/srs", base); rmdir(tmp);
+    CHECK(mtp_user_list(l, 8) == 0);                                        /* no folder: empty, not an error */
+    /* without XDG_CONFIG_HOME: ~/.config/srs/memtest; a relative XDG value is ignored (the spec says absolute) */
+    char *oldhome = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+    setenv("HOME", base, 1); unsetenv("XDG_CONFIG_HOME");
+    snprintf(want, sizeof want, "%s/.config/srs/memtest", base);
+    CHECK(mtp_user_dir(b, sizeof b, 0) == 0); CHECK_STR(b, want);
+    setenv("XDG_CONFIG_HOME", "relative/dir", 1);
+    CHECK(mtp_user_dir(b, sizeof b, 0) == 0); CHECK_STR(b, want);
+    char tiny[8]; CHECK(mtp_user_dir(tiny, sizeof tiny, 0) == -1);          /* too small: refuses, never cuts */
+    unsetenv("XDG_CONFIG_HOME");
+    if (oldhome) { setenv("HOME", oldhome, 1); free(oldhome); }
+    rmdir(base); free(l);
+}
+
+static void t_mtp_roundtrip_unavailable(void)
+{
+    /* Task 1 review: a step with no Test= line writes none (not "Test=none"); an unknown id comes back as written */
+    const char *t = "[Profile]\nName=RT\nSequence=0,1,2\n[Step0]\nTest=random\n[Step1]\nChunkMB=4\n[Step2]\nTest=Hammer-9\n";
+    mtest_profile *a = calloc(1, sizeof *a), *b = calloc(1, sizeof *b); char why[256] = "";
+    CHECK(mtp_parse_srs(t, strlen(t), "x", a, why, sizeof why) == 0);
+    CHECK(a->step[1].test == MT_NONE && a->step[1].test_id[0] == 0 && a->step[1].unavailable[0] != 0);
+    CHECK_STR(a->step[2].test_id, "Hammer-9");
+    char *o = mtp_to_srs(a); CHECK(o != NULL);
+    if (o) {
+        CHECK(!strstr(o, "Test=none"));
+        int lines = 0; for (const char *q = o; (q = strstr(q, "\nTest=")); q++) lines++;
+        CHECK(lines == 2);                                                  /* Step0 and Step2 only */
+        CHECK(strstr(o, "Test=Hammer-9") != NULL);
+        CHECK(mtp_parse_srs(o, strlen(o), "x", b, why, sizeof why) == 0);
+        CHECK(same_profile(a, b));
+        CHECK(b->step[1].test_id[0] == 0 && !strcmp(b->step[1].unavailable, a->step[1].unavailable));
+        char *o2 = mtp_to_srs(b); CHECK(o2 && !strcmp(o, o2)); free(o2);     /* and the text itself is stable */
+        mtp_free(b);
+    }
+    free(o); mtp_free(a); free(a); free(b);
+}
+
+static void t_mtp_oversize_srs(void)
+{
+    /* the size limit is checked before anything is allocated or hashed: nothing is left in p */
+    size_t n = MTP_MAX_FILE + 1; char *b = malloc(n); memset(b, ';', n);
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "";
+    CHECK(mtp_parse_srs(b, n, "x", p, why, sizeof why) == -1); CHECK_HAS(why, "256 KiB");
+    CHECK(p->text == NULL && p->hash == 0 && p->textlen == 0 && p->nstep == 0);
+    free(p); free(b);
+}
+
+static void t_mtp_builtin_null(void)
+{
+    mtest_profile *p = calloc(1, sizeof *p);
+    CHECK(mtp_builtin(NULL, p) == -1); CHECK(p->nstep == 0);
+    CHECK(mtp_builtin("standard", NULL) == -1);
+    CHECK(mtp_builtin("", p) == -1);
+    free(p);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1) fixdir = argv[1];
+    if (argc > 3 && !strcmp(argv[2], "--write-golden")) golden_out = argv[3];
+    if (argc > 2 && !strcmp(argv[1], "--import-check")) {          /* owner-files-check.sh: pass or fail only, no contents printed */
+        mtest_profile *p = calloc(1, sizeof *p); char why[256]; int r = mtp_load(argv[2], p, why, sizeof why);
+        if (r == 0) mtp_free(p);
+        free(p); return r ? 1 : 0;
+    }
     void (*const t[])(void) = { t_mtp_standard, t_mtp_builtins_parse, t_mtp_roundtrip, t_mtp_bad_number, t_mtp_unknown_keys,
-                                t_mtp_unknown_test, t_mtp_limits, t_mtp_crlf_nofinal };
+                                t_mtp_unknown_test, t_mtp_limits, t_mtp_crlf_nofinal,
+                                t_mtini_strict_lenient, t_tm5_quirks, t_tm5_pattern_rule, t_tm5_random_seed, t_tm5_wide_hex, t_tm5_zero_params, t_tm5_refresh, t_tm5_unknown_fn, t_tm5_golden, t_tm5_limits, t_tm5_lenient, t_mtp_load_detect, t_mtp_recent, t_mtp_user_dir, t_mtp_roundtrip_unavailable, t_mtp_oversize_srs, t_mtp_builtin_null };
     static const char *const nm[] = { "t_mtp_standard", "t_mtp_builtins_parse", "t_mtp_roundtrip", "t_mtp_bad_number",
-                                      "t_mtp_unknown_keys", "t_mtp_unknown_test", "t_mtp_limits", "t_mtp_crlf_nofinal" };
+                                      "t_mtp_unknown_keys", "t_mtp_unknown_test", "t_mtp_limits", "t_mtp_crlf_nofinal",
+                                      "t_mtini_strict_lenient", "t_tm5_quirks", "t_tm5_pattern_rule", "t_tm5_random_seed", "t_tm5_wide_hex", "t_tm5_zero_params", "t_tm5_refresh", "t_tm5_unknown_fn", "t_tm5_golden", "t_tm5_limits", "t_tm5_lenient", "t_mtp_load_detect", "t_mtp_recent", "t_mtp_user_dir", "t_mtp_roundtrip_unavailable", "t_mtp_oversize_srs", "t_mtp_builtin_null" };
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) { int f0 = fails; t[i](); printf("%s %s\n", fails == f0 ? "ok  " : "FAIL", nm[i]); }
     printf("memtest-profile-unit: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

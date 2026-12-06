@@ -5,12 +5,16 @@
 #define _DEFAULT_SOURCE
 #endif
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "memtest_profile.h"
 #include "bench_cachemem.h"      /* CM_ISA_* */
 #include "cpu_topo.h"            /* CT_MAX_CORES, CT_MAX_SMT: the Workers limit */
@@ -39,7 +43,14 @@ static char *trim(char *s)
     return s;
 }
 
-int mtini_read(const char *text, size_t n, mtini_cb cb, void *ud, char *why, size_t wn)
+/* A line the lenient reader skips: told to cb as a note, "line N: <what>, skipped". Returns cb's stop request. */
+static int lskip(mtini_cb cb, void *ud, int line, const char *sect, const char *what)
+{
+    char note[96]; snprintf(note, sizeof note, "line %d: %s, skipped", line, what);
+    return cb(ud, MTI_NOTE, line, sect, NULL, note);
+}
+
+static int rd(const char *text, size_t n, mtini_cb cb, void *ud, char *why, size_t wn, int lenient)
 {
     if (n > MTP_MAX_FILE) { put(why, wn, "not a profile: the file is larger than 256 KiB"); return -1; }
     if (n && memchr(text, 0, n)) { put(why, wn, "not a text file (it contains a NUL byte)"); return -1; }
@@ -58,10 +69,16 @@ int mtini_read(const char *text, size_t n, mtini_cb cb, void *ud, char *why, siz
         if (!*l || *l == ';' || *l == '#') continue;
         if (*l == '[') {
             char *close = strchr(l, ']');
-            if (!close) { put(why, wn, "line %d: section name has no closing ]", line); return -1; }
+            if (!close) {
+                if (lenient) { snprintf(sect, sizeof sect, "?"); if (lskip(cb, ud, line, "?", "section name has no closing ]")) return -1; continue; }
+                put(why, wn, "line %d: section name has no closing ]", line); return -1;
+            }
             *close = 0;
             char *name = trim(l + 1), *rest = trim(close + 1);
-            if (!*name) { put(why, wn, "line %d: empty section name", line); return -1; }
+            if (!*name) {
+                if (lenient) { snprintf(sect, sizeof sect, "?"); if (lskip(cb, ud, line, "?", "empty section name")) return -1; continue; }
+                put(why, wn, "line %d: empty section name", line); return -1;
+            }
             if (*rest && *rest != ';' && *rest != '#') {
                 char note[64]; snprintf(note, sizeof note, "line %d: junk after section name", line);
                 if (cb(ud, MTI_NOTE, line, NULL, NULL, note)) return -1;
@@ -71,10 +88,16 @@ int mtini_read(const char *text, size_t n, mtini_cb cb, void *ud, char *why, siz
             continue;
         }
         char *eq = strchr(l, '=');
-        if (!eq) { put(why, wn, "line %d: not a Key=Value line", line); return -1; }
+        if (!eq) {
+            if (lenient) { if (lskip(cb, ud, line, sect, "not a Key=Value line")) return -1; continue; }
+            put(why, wn, "line %d: not a Key=Value line", line); return -1;
+        }
         *eq = 0;
         char *key = trim(l);
-        if (!*key) { put(why, wn, "line %d: empty key before '='", line); return -1; }
+        if (!*key) {
+            if (lenient) { if (lskip(cb, ud, line, sect, "empty key before '='")) return -1; continue; }
+            put(why, wn, "line %d: empty key before '='", line); return -1;
+        }
         char *raw = eq + 1;
         for (char *c = raw; *c; c++)                                         /* ';' after whitespace starts a comment */
             if (*c == ';' && c > eq && isspace((unsigned char)c[-1])) { *c = 0; break; }
@@ -82,6 +105,8 @@ int mtini_read(const char *text, size_t n, mtini_cb cb, void *ud, char *why, siz
     }
     return 0;
 }
+int mtini_read(const char *text, size_t n, mtini_cb cb, void *ud, char *why, size_t wn) { return rd(text, n, cb, ud, why, wn, 0); }
+int mtini_read_lenient(const char *text, size_t n, mtini_cb cb, void *ud, char *why, size_t wn) { return rd(text, n, cb, ud, why, wn, 1); }
 
 /* ---------------------------------------------------------------- the .srsmt reader */
 
@@ -103,6 +128,12 @@ typedef struct {
     unsigned seen_prof, seen_mem, seen_step[MTP_MAX_STEPS];
     int seqnum[MTP_MAX_SEQ], nseqnum, seqline;  /* Sequence= as written: step numbers */
     int have_seq;
+    /* TM5 import (the same context type, so the value helpers are shared) */
+    int t5;                                     /* 1 = reading a TM5 file: numbers are decimal or 0x hex */
+    int t5sect, t5seen, t5tests, t5have_tests, t5maxn;
+    char t5name[96];
+    int t5seq[MTP_MAX_SEQ], t5nseq, t5have_seq, t5seqline;
+    struct t5test { int line, enable, time_pct, pm; char func[64]; unsigned long long p0, p1, par; char rp0[32], rp1[32], rpar[32]; long blk; } t5x[MTP_MAX_STEPS];
 } ps_t;
 
 static void note(ps_t *s, const char *fmt, ...)
@@ -128,21 +159,23 @@ static int vbad(ps_t *s, int line, const char *sec, const char *key, const char 
     return -1;
 }
 /* strtoull base 0, the whole value consumed. 0 ok, 1 not a number, 2 overflow. */
-static int pnum(const char *v, unsigned long long *u, int *neg)
+static int pnum_x(const char *v, unsigned long long *u, int *neg, int dec)
 {
     *neg = 0; *u = 0;
     const char *q = v;
     if (*q == '-') { *neg = 1; q++; } else if (*q == '+') q++;
     if (!isdigit((unsigned char)*q)) return 1;
+    if (dec) while (q[0] == '0' && isdigit((unsigned char)q[1])) q++;       /* TM5: 010 is ten, not octal 8 */
     char *e; errno = 0;
     unsigned long long r = strtoull(q, &e, 0);
     if (*e) return 1;
     if (errno == ERANGE) return 2;
     *u = r; return 0;
 }
+static int pnum(const char *v, unsigned long long *u, int *neg) { return pnum_x(v, u, neg, 0); }
 static int get_int(ps_t *s, int line, const char *sec, const char *key, const char *val, long long lo, long long hi, long long *out)
 {
-    unsigned long long u; int neg, r = pnum(val, &u, &neg);
+    unsigned long long u; int neg, r = pnum_x(val, &u, &neg, s->t5);
     if (r == 1) return vbad(s, 0, sec, key, val, "not a number");
     if (r == 2) return vbad(s, line, sec, key, val, "number too large (over 64 bits)");
     char rng[64]; snprintf(rng, sizeof rng, "out of range (%lld..%lld)", lo, hi);
@@ -153,7 +186,7 @@ static int get_int(ps_t *s, int line, const char *sec, const char *key, const ch
 }
 static int get_u64(ps_t *s, int line, const char *sec, const char *key, const char *val, unsigned long long *out)
 {
-    unsigned long long u; int neg, r = pnum(val, &u, &neg);
+    unsigned long long u; int neg, r = pnum_x(val, &u, &neg, s->t5);
     if (r == 1) return vbad(s, 0, sec, key, val, "not a number");
     if (r == 2) return vbad(s, line, sec, key, val, "number too large (over 64 bits)");
     if (neg && u) return vbad(s, line, sec, key, val, "out of range (0..2^64-1)");
@@ -251,9 +284,9 @@ static int do_step(ps_t *s, int line, const char *key, const char *val)
     case SK_TEST: {
         int i = 0;
         while (i < MT_NTESTS && strcasecmp(val, mtest_test_id[i])) i++;
-        if (i < MT_NTESTS) { t->test = i; t->unavailable[0] = 0; }
+        if (i < MT_NTESTS) { t->test = i; t->unavailable[0] = 0; t->test_id[0] = 0; }
         else {
-            t->test = MT_NONE;
+            t->test = MT_NONE; snprintf(t->test_id, sizeof t->test_id, "%.63s", val);
             snprintf(t->unavailable, sizeof t->unavailable, "Test '%.50s' is not known to this SRS version", val);
             note(s, "%s Test=%.60s: not available in this SRS version, the step is skipped", sec, val);
         }
@@ -326,6 +359,7 @@ int mtp_parse_srs(const char *text, size_t n, const char *source, mtest_profile 
 {
     if (why && wn) why[0] = 0;
     memset(p, 0, sizeof *p);
+    if (n > MTP_MAX_FILE) { put(why, wn, "not a profile: the file is larger than 256 KiB"); return -1; }   /* before any malloc or hash */
     ps_t *s = calloc(1, sizeof *s);
     if (!s) { put(why, wn, "out of memory"); return -1; }
     s->p = p; s->why = why; s->wn = wn;
@@ -428,12 +462,8 @@ char *mtp_to_srs(const mtest_profile *p)
         const mtest_step *t = &p->step[i];
         sb_add(&o, "\n[Step%d]\n", t->num);
         if (t->test >= 0 && t->test < MT_NTESTS) sb_add(&o, "Test=%s\n", mtest_test_id[t->test]);
-        else {                                       /* unavailable: keep the id that was named, if the text names one */
-            char id[64] = "none"; const char *q = strchr(t->unavailable, '\'');
-            if (q) { const char *e = strchr(q + 1, '\''); if (e && e > q + 1 && e - q - 1 < (long)sizeof id) {
-                memcpy(id, q + 1, (size_t)(e - q - 1)); id[e - q - 1] = 0; } }
-            sb_add(&o, "Test=%s\n", clean(id, tmp, sizeof tmp));
-        }
+        else if (t->test_id[0]) sb_add(&o, "Test=%s\n", clean(t->test_id, tmp, sizeof tmp));   /* an id SRS does not know, as written */
+        /* no Test= line at all: the step had none, and writes none */
         sb_add(&o, "Enabled=%d\nTime=%d\nChunkMB=%ld\nSeed=0x%llX\n", t->enabled, t->time_pct, t->chunk_mb, t->seed);
         if (t->have_pattern) sb_add(&o, "Pattern=0x%llX\n", t->pattern);
         sb_add(&o, "Rotate=%d\nReverseVerify=%d\nCrossCheck=%d\nISA=%s\nShift=%ld\nStartBit=%d\nRounds=%d\nStride=%d\nWait=%d\n",
@@ -457,6 +487,8 @@ int mtp_builtin_ids(const char *const **ids)
 
 int mtp_builtin(const char *id, mtest_profile *p)
 {
+    if (!p) return -1;
+    if (!id) { memset(p, 0, sizeof *p); return -1; }
     for (size_t i = 0; i < sizeof mtp_builtin_tab / sizeof *mtp_builtin_tab; i++) {
         if (strcmp(id, mtp_builtin_tab[i].id)) continue;
         char why[200];
@@ -466,4 +498,523 @@ int mtp_builtin(const char *id, mtest_profile *p)
     }
     memset(p, 0, sizeof *p);
     return -1;
+}
+
+
+/* ---------------------------------------------------------------- TestMem5 .cfg import (spec 6.3-6.5) */
+/* Only the layout of the file is used (clean-room): what a number means is SRS's own reading, written out in 6.4 and
+ * labelled "approximated" in the import sheet. */
+
+/* replace with mtest_mix64 (Task 3, mtest_algo): MurmurHash3 fmix64, public domain */
+unsigned long long mtest_mix64(unsigned long long x)
+{
+    x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ULL;
+    return x ^ (x >> 33);
+}
+/* replace with mtest_fade_wait_s (Task 3): the hold of one refresh step, scaled once by the step's own Time % */
+int mtest_fade_wait_s(const mtest_step *s)
+{
+    long w = (s->wait_s > 0 ? s->wait_s : 60) * (long)s->time_pct / 100;
+    return (int)(w > 600 ? 600 : w);
+}
+
+enum { T5_NONE, T5_MAIN, T5_GLOBAL, T5_TEST, T5_OTHER };
+#define MAX_SHIFT (1LL << 30)
+
+/* "0, 2-3, 7": runs of consecutive numbers (flag[] set) */
+static void ranges(const unsigned char *flag, int n, char *d, size_t dn)
+{
+    size_t l = 0; d[0] = 0;
+    for (int i = 0; i < n; ) {
+        if (!flag[i]) { i++; continue; }
+        int j = i; while (j + 1 < n && flag[j + 1]) j++;
+        int w = j > i ? snprintf(d + l, dn - l, "%s%d-%d", l ? ", " : "", i, j) : snprintf(d + l, dn - l, "%s%d", l ? ", " : "", i);
+        if (w < 0 || (size_t)w >= dn - l) break;
+        l += (size_t)w; i = j + 1;
+    }
+}
+
+static void t5_timesuffix(char *d, size_t dn, int time_pct)
+{
+    size_t l = strlen(d);
+    if (time_pct != 100 && l + 20 < dn) snprintf(d + l, dn - l, ", Time %d %%", time_pct);
+}
+static void chunk_text(char *d, size_t dn, long mb)
+{
+    size_t l = strlen(d);
+    if (mb > 0) snprintf(d + l, dn - l, ", %ld MB chunks", mb); else snprintf(d + l, dn - l, ", whole area");
+}
+/* What SRS runs for a step, in words ("Fixed pattern 0x..., rotation 44, ..."). isa = the name wide-move will run at. */
+static void describe_srs(const mtest_step *t, const char *isa, char *d, size_t dn)
+{
+    d[0] = 0;
+    if (t->unavailable[0]) { snprintf(d, dn, "not available - skipped"); return; }
+    if (t->test < 0 || t->test >= MT_NTESTS) { snprintf(d, dn, "no test"); return; }
+    switch (t->test) {
+    case MT_PATTERN:
+        snprintf(d, dn, "Fixed pattern 0x%016llX", t->pattern);
+        if (t->rot) { size_t l = strlen(d); snprintf(d + l, dn - l, ", rotation %d", t->rot); }
+        if (t->reverse_verify) { size_t l = strlen(d); snprintf(d + l, dn - l, ", reverse verify"); }
+        chunk_text(d, dn, t->chunk_mb); break;
+    case MT_MOVING_INV:
+        snprintf(d, dn, "Moving inversions, rotation %d", t->rot);
+        if (t->reverse_verify) { size_t l = strlen(d); snprintf(d + l, dn - l, ", reverse verify"); }
+        chunk_text(d, dn, t->chunk_mb); break;
+    case MT_RANDOM:
+        snprintf(d, dn, "Random data, seed 0x%llX", t->seed);
+        if (t->rot) { size_t l = strlen(d); snprintf(d + l, dn - l, ", rotation %d", t->rot); }
+        if (t->reverse_verify) { size_t l = strlen(d); snprintf(d + l, dn - l, ", reverse verify"); }
+        chunk_text(d, dn, t->chunk_mb); break;
+    case MT_RANDOM_INV:
+        snprintf(d, dn, "Random and inverse, seed 0x%llX, rotation %d", t->seed, t->rot);
+        chunk_text(d, dn, t->chunk_mb); break;
+    case MT_BLOCK_MOVE:
+        if (t->shift_k) snprintf(d, dn, "Block move, shift %ld line%s", t->shift_k, t->shift_k == 1 ? "" : "s"); else snprintf(d, dn, "Block move, mirrored order");
+        break;
+    case MT_WIDE_MOVE:
+        snprintf(d, dn, "Wide move (%s), ", isa && *isa ? isa : "widest ISA");
+        { size_t l = strlen(d);
+          if (t->shift_k) snprintf(d + l, dn - l, "shift %ld line%s", t->shift_k, t->shift_k == 1 ? "" : "s"); else snprintf(d + l, dn - l, "mirrored order"); }
+        break;
+    case MT_FADE: snprintf(d, dn, "Refresh hold, 2 x %d s", mtest_fade_wait_s(t)); break;
+    default:
+        snprintf(d, dn, "%s", mtest_test_name[t->test]);
+        if (t->chunk_mb > 0) chunk_text(d, dn, t->chunk_mb);
+    }
+}
+
+static void unavail(mtest_step *t, const char *id)
+{
+    snprintf(t->unavailable, sizeof t->unavailable, "TM5 test '%.50s' has no SRS version - skipped", id);
+    snprintf(t->test_id, sizeof t->test_id, "%.63s", id);
+    t->test = MT_NONE;
+}
+
+/* 6.4, rule by rule. PM = Pattern Mode, P0/P1 = Pattern Param0/1, Par = Parameter, Blk = Test Block Size. */
+static void t5_map(ps_t *s, const struct t5test *x, int num, mtest_step *t)
+{
+    step_defaults(t, num);
+    t->enabled = x->enable; t->time_pct = x->time_pct; t->wait_s = 60; t->mapping = MTM_APPROX;
+    const char *fn = x->func;
+    if (!strcasecmp(fn, "SimpleTest")) {
+        t->chunk_mb = x->blk;
+        int wide = x->p0 > 0xFFFFFFFFULL || x->p1 > 0xFFFFFFFFULL;
+        if (x->pm == 0 && (x->p0 || x->p1)) {
+            t->test = MT_PATTERN; t->have_pattern = 1;
+            t->pattern = (x->p1 & 0xFFFFFFFFULL) << 32 | (x->p0 & 0xFFFFFFFFULL);
+            t->rot = (int)(x->par & 63); t->reverse_verify = x->par >= 256;
+            if (wide) {
+                if (x->p0 > 0xFFFFFFFFULL) note(s, "Test%d Pattern Param0=%s: upper bits not used", num, x->rp0);
+                if (x->p1 > 0xFFFFFFFFULL) note(s, "Test%d Pattern Param1=%s: upper bits not used", num, x->rp1);
+            }
+        } else if (x->pm == 0) {
+            t->test = MT_MOVING_INV; t->rot = (int)(x->par & 63); t->reverse_verify = x->par >= 256;
+        } else if (x->pm == 1 || x->pm == 2) {
+            t->test = x->pm == 1 ? MT_RANDOM : MT_RANDOM_INV;
+            t->seed = (x->p0 || x->p1) ? (mtest_mix64(x->p1) ^ x->p0) : mtest_mix64(0x544D35ULL ^ (unsigned)num);
+            if (x->pm == 1) { t->rot = (int)(x->par & 63); t->reverse_verify = x->par >= 256; }
+            else t->rot = (int)(x->par % 64);
+        } else {
+            char id[40]; snprintf(id, sizeof id, "SimpleTest PM %d", x->pm); unavail(t, id);
+        }
+    } else if (!strcasecmp(fn, "MirrorMove") || !strcasecmp(fn, "MirrorMove128")) {
+        int wide = !strcasecmp(fn, "MirrorMove128");
+        t->test = wide ? MT_WIDE_MOVE : MT_BLOCK_MOVE; t->isa = CM_ISA_AUTO;
+        if (x->par > (unsigned long long)MAX_SHIFT) {
+            t->shift_k = (long)MAX_SHIFT;
+            note(s, "Test%d Parameter=%s: shift kept within 0..%lld (%lld used)", num, x->rpar, MAX_SHIFT, MAX_SHIFT);
+        } else t->shift_k = (long)x->par;
+    } else if (!strcasecmp(fn, "RefreshStable")) {
+        t->test = MT_FADE; t->have_pattern = 1;
+        if (x->p0 || x->p1) {
+            t->pattern = (x->p1 & 0xFFFFFFFFULL) << 32 | (x->p0 & 0xFFFFFFFFULL);
+            if (x->p0 > 0xFFFFFFFFULL) note(s, "Test%d Pattern Param0=%s: upper bits not used", num, x->rp0);
+            if (x->p1 > 0xFFFFFFFFULL) note(s, "Test%d Pattern Param1=%s: upper bits not used", num, x->rp1);
+        } else t->pattern = 0x5555555555555555ULL;
+    } else unavail(t, fn[0] ? fn : "(none)");
+    /* the line as written, and the line SRS runs */
+    if (!strcasecmp(fn, "SimpleTest")) {
+        char blk[24]; if (x->blk > 0) snprintf(blk, sizeof blk, "%ld MB", x->blk); else snprintf(blk, sizeof blk, "whole area");
+        snprintf(t->src_line, sizeof t->src_line, "SimpleTest PM %d, P0 %.24s, P1 %.24s, Par %.24s, %s", x->pm, x->rp0, x->rp1, x->rpar, blk);
+    } else if (!strcasecmp(fn, "MirrorMove") || !strcasecmp(fn, "MirrorMove128"))
+        snprintf(t->src_line, sizeof t->src_line, "%s, Parameter %.24s", fn, x->rpar);
+    else snprintf(t->src_line, sizeof t->src_line, "%.80s", fn[0] ? fn : "(no Function)");
+    t5_timesuffix(t->src_line, sizeof t->src_line, x->time_pct);
+    describe_srs(t, NULL, t->srs_line, sizeof t->srs_line);
+}
+
+static int t5_sequence(ps_t *s, int line, const char *val)
+{
+    char *c = strdup(val), *save = NULL; int rc = 0;
+    if (!c) { put(s->why, s->wn, "out of memory"); return -1; }
+    s->t5nseq = 0; s->t5have_seq = 1; s->t5seqline = line;
+    for (char *t = strtok_r(c, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
+        char *e = trim(t);
+        unsigned long long u; int neg;
+        if (pnum_x(e, &u, &neg, 1) || neg || u > 1000000) {
+            char v[72]; clip(v, sizeof v, e);
+            put(s->why, s->wn, "Main Section Test Sequence: '%s' is not a test number (line %d)", v, line);
+            rc = -1; break;
+        }
+        if (s->t5nseq >= MTP_MAX_SEQ) {
+            put(s->why, s->wn, "Main Section Test Sequence: more than %d entries (line %d)", MTP_MAX_SEQ, line); rc = -1; break;
+        }
+        s->t5seq[s->t5nseq++] = (int)u;
+    }
+    free(c);
+    if (!rc && !s->t5nseq) s->t5have_seq = 0;                    /* "Test Sequence=" with nothing after it = not given */
+    return rc;
+}
+
+static int t5_u64(ps_t *s, int line, const char *sec, const char *key, const char *val, unsigned long long *u, char *raw)
+{
+    snprintf(raw, 32, "%.31s", val);
+    return get_u64(s, line, sec, key, val, u);
+}
+
+static int t5_main(ps_t *s, int line, const char *key, const char *val)
+{
+    mtest_profile *p = s->p; long long v;
+    if (!strcasecmp(key, "Config Name")) { snprintf(s->t5name, sizeof s->t5name, "%.60s", val); return 0; }
+    if (!strcasecmp(key, "Config Author")) { snprintf(p->author, sizeof p->author, "%.30s", val); return 0; }
+    if (!strcasecmp(key, "Cores")) { if (get_int(s, line, "Main Section", key, val, 0, MAX_WORKERS, &v)) return -1; p->workers = (int)v; return 0; }
+    if (!strcasecmp(key, "Tests")) {
+        if (get_int(s, line, "Main Section", key, val, 1, MTP_MAX_STEPS, &v)) return -1;
+        s->t5tests = (int)v; s->t5have_tests = 1; return 0;
+    }
+    if (!strcasecmp(key, "Time (%)")) { if (get_int(s, line, "Main Section", key, val, 1, MAX_TIME_PCT, &v)) return -1; p->time_pct = (int)v; return 0; }
+    if (!strcasecmp(key, "Cycles")) { if (get_int(s, line, "Main Section", key, val, 0, 9999, &v)) return -1; p->cycles = (int)v; return 0; }
+    if (!strcasecmp(key, "Test Sequence")) return t5_sequence(s, line, val);
+    if (!strcasecmp(key, "Language")) return 0;                                     /* listed as not used */
+    note(s, "Main Section %.40s=%.60s: not used by this SRS version", key, val);
+    return 0;
+}
+
+static int t5_global(ps_t *s, int line, const char *key, const char *val)
+{
+    mtest_profile *p = s->p; long long v;
+    static const char *const unused[] = { "Channels", "Interleave Type", "Single DIMM width", "Operation Block", "Capable", "Debug Level" };
+    for (size_t i = 0; i < sizeof unused / sizeof *unused; i++) if (!strcasecmp(key, unused[i])) return 0;
+    if (!strcasecmp(key, "Testing Window Size (Mb)")) { if (get_int(s, line, "Global Memory Setup", key, val, 0, MAX_MB, &v)) return -1; p->per_worker_max_mb = (long)v; return 0; }
+    if (!strcasecmp(key, "Reserved Memory for Windows (Mb)")) { if (get_int(s, line, "Global Memory Setup", key, val, 0, MAX_MB, &v)) return -1; p->headroom_mb = (long)v; return 0; }
+    if (!strcasecmp(key, "Lock Memory Granularity (Mb)")) {
+        if (get_int(s, line, "Global Memory Setup", key, val, 0, MAX_MB, &v)) return -1;
+        long w = v < 1 ? 1 : v > 1024 ? 1024 : (long)v;
+        if (w != v) note(s, "Global Memory Setup Lock Memory Granularity (Mb)=%.30s: kept within 1..1024 (%ld used)", val, w);
+        p->lock_gran_mb = w; return 0;
+    }
+    note(s, "Global Memory Setup %.40s=%.60s: not used by this SRS version", key, val);
+    return 0;
+}
+
+static int t5_test(ps_t *s, int line, const char *key, const char *val)
+{
+    struct t5test *x = &s->t5x[s->cur]; char sec[16]; long long v;
+    snprintf(sec, sizeof sec, "Test%d", s->cur);
+    if (!strcasecmp(key, "Enable")) { if (get_int(s, line, sec, key, val, 0, 1000000, &v)) return -1; x->enable = v != 0; return 0; }
+    if (!strcasecmp(key, "Time (%)")) { if (get_int(s, line, sec, key, val, 1, MAX_TIME_PCT, &v)) return -1; x->time_pct = (int)v; return 0; }
+    if (!strcasecmp(key, "Function")) { snprintf(x->func, sizeof x->func, "%s", val); return 0; }
+    if (!strcasecmp(key, "Pattern Mode")) { if (get_int(s, line, sec, key, val, 0, 1000000, &v)) return -1; x->pm = (int)v; return 0; }
+    if (!strcasecmp(key, "Pattern Param0")) return t5_u64(s, line, sec, key, val, &x->p0, x->rp0);
+    if (!strcasecmp(key, "Pattern Param1")) return t5_u64(s, line, sec, key, val, &x->p1, x->rp1);
+    if (!strcasecmp(key, "Parameter")) return t5_u64(s, line, sec, key, val, &x->par, x->rpar);
+    if (!strcasecmp(key, "Test Block Size (Mb)")) { if (get_int(s, line, sec, key, val, 0, 65536, &v)) return -1; x->blk = (long)v; return 0; }
+    if (!strcasecmp(key, "DLL Name")) return 0;                                      /* listed as not used */
+    note(s, "%s %.40s=%.60s: not used by this SRS version", sec, key, val);
+    return 0;
+}
+
+static int t5_cb(void *ud, int what, int line, const char *section, const char *key, const char *value)
+{
+    ps_t *s = ud;
+    if (what == MTI_NOTE) {
+        if (section && !section[0]) return 0;                    /* an odd line before the first section = a header line */
+        note(s, "%s", value); return 0;
+    }
+    if (what == MTI_SECTION) {
+        s->t5seen = 1;
+        if (!strcasecmp(section, "Main Section")) { s->t5sect = T5_MAIN; return 0; }
+        if (!strcasecmp(section, "Global Memory Setup")) { s->t5sect = T5_GLOBAL; return 0; }
+        if (!strcasecmp(section, "Window Position")) { s->t5sect = T5_OTHER; return 0; }       /* listed as not used */
+        if (!strncasecmp(section, "Test", 4) && isdigit((unsigned char)section[4])) {
+            char *e; unsigned long num = strtoul(section + 4, &e, 10);
+            if (!*e && strlen(section + 4) <= 3 && num < MTP_MAX_STEPS) {
+                s->t5sect = T5_TEST; s->cur = (int)num;
+                if (s->have[num]) note(s, "line %d: [Test%lu] appears twice, its keys are merged", line, num);
+                else {
+                    s->have[num] = 1; struct t5test *x = &s->t5x[num];
+                    memset(x, 0, sizeof *x); x->line = line; x->enable = 1; x->time_pct = 100;
+                    if ((int)num > s->t5maxn) s->t5maxn = (int)num;
+                }
+                return 0;
+            }
+            if (!*e) { note(s, "line %d: %.40s: only tests 0..%d are read", line, section, MTP_MAX_STEPS - 1); s->t5sect = T5_OTHER; return 0; }
+        }
+        s->t5sect = T5_OTHER;
+        if (strcmp(section, "?")) note(s, "line %d: section [%.40s] is not used by this SRS version", line, section);
+        return 0;
+    }
+    if (!section[0] || !strcmp(section, "?")) return 0;         /* header lines (Key=Value ones too) and keys of a broken section */
+    switch (s->t5sect) {
+    case T5_MAIN: return t5_main(s, line, key, value);
+    case T5_GLOBAL: return t5_global(s, line, key, value);
+    case T5_TEST: return t5_test(s, line, key, value);
+    default: return 0;
+    }
+}
+
+static int is_tm5_header(const char *text, size_t n)
+{
+    size_t i = 0;
+    if (n >= 3 && !memcmp(text, "\xEF\xBB\xBF", 3)) i = 3;
+    while (i < n && isspace((unsigned char)text[i])) i++;
+    return n - i >= 23 && !strncasecmp(text + i, "Memory Test config file", 23);
+}
+
+int mtp_parse_tm5(const char *text, size_t n, const char *path, mtest_profile *p, char *why, size_t wn)
+{
+    if (why && wn) why[0] = 0;
+    memset(p, 0, sizeof *p);
+    if (n > MTP_MAX_FILE) { put(why, wn, "not a profile: the file is larger than 256 KiB"); return -1; }
+    if (!is_tm5_header(text, n)) {
+        put(why, wn, "not a TestMem5 config (the first line should start with \"Memory Test config file\")"); return -1;
+    }
+    ps_t *s = calloc(1, sizeof *s);
+    if (!s) { put(why, wn, "out of memory"); return -1; }
+    s->p = p; s->why = why; s->wn = wn; s->t5 = 1;
+    p->kind = MTK_TM5; p->cycles = 1; p->time_pct = 100; p->lock = 1; p->huge = 1; p->lock_gran_mb = 16;
+    snprintf(p->source, sizeof p->source, "%s", path ? path : "");
+    int bad = 0;
+    p->text = malloc(n + 1);
+    if (!p->text) { put(why, wn, "out of memory"); bad = 1; }
+    else {
+        if (n) memcpy(p->text, text, n);
+        p->text[n] = 0; p->textlen = n; p->hash = fnv1a(text, n);
+        if (mtini_read_lenient(p->text, n, t5_cb, s, why, wn)) bad = 1;
+    }
+    if (!bad) {
+        int tests = s->t5tests;
+        if (!s->t5have_tests) {
+            tests = s->t5maxn + 1;
+            if (s->t5maxn || s->have[0]) note(s, "No Tests= line: the highest [TestN] section sets the count (%d)", tests);
+        }
+        int ndef = 0; unsigned char def[MTP_MAX_STEPS] = { 0 };
+        for (int i = 0; i < tests && i < MTP_MAX_STEPS; i++) if (s->have[i]) { def[i] = 1; ndef++; }
+        if (!ndef) {
+            put(why, wn, "no [Test0]..[Test%d] section below Tests=%d (not a TestMem5 config?)", tests > 0 ? tests - 1 : 0, tests); bad = 1;
+        } else {
+            int idx[MTP_MAX_STEPS];
+            for (int i = 0; i < MTP_MAX_STEPS; i++) {
+                idx[i] = -1;
+                if (!def[i]) continue;
+                idx[i] = p->nstep; t5_map(s, &s->t5x[i], i, &p->step[p->nstep]); p->nstep++;
+            }
+            char rg[160];
+            if (s->t5have_seq) {
+                char list[120] = ""; int nskip = 0; unsigned char dis[MTP_MAX_STEPS] = { 0 }, inseq[MTP_MAX_STEPS] = { 0 };
+                size_t l = 0;
+                for (int i = 0; i < s->t5nseq; i++) {
+                    int e = s->t5seq[i];
+                    if (e < MTP_MAX_STEPS) inseq[e] = 1;
+                    if (e >= tests || e >= MTP_MAX_STEPS || !def[e]) {
+                        if (l + 12 < sizeof list) { int w = snprintf(list + l, sizeof list - l, "%s%d", nskip ? ", " : "", e); l += (size_t)w; }
+                        nskip++;
+                    }
+                }
+                if (nskip) {
+                    ranges(def, MTP_MAX_STEPS, rg, sizeof rg);
+                    note(s, "Sequence %s %s skipped: this profile defines tests %s only", nskip > 1 ? "entries" : "entry", list, rg);
+                }
+                for (int i = 0; i < s->t5nseq; i++) {
+                    int e = s->t5seq[i];
+                    if (e >= tests || e >= MTP_MAX_STEPS || !def[e]) continue;
+                    if (!s->t5x[e].enable) {
+                        if (!dis[e]) { dis[e] = 1; note(s, "Sequence entry %d skipped: Test%d has Enable=0", e, e); }
+                    } else p->seq[p->nseq++] = idx[e];
+                }
+                unsigned char rest[MTP_MAX_STEPS] = { 0 }; int nrest = 0;
+                for (int i = 0; i < MTP_MAX_STEPS; i++) if (def[i] && !inseq[i]) { rest[i] = 1; nrest++; }
+                if (nrest) {
+                    ranges(rest, MTP_MAX_STEPS, rg, sizeof rg);
+                    note(s, nrest > 1 ? "Tests %s are defined but not in the sequence." : "Test %s is defined but not in the sequence.", rg);
+                }
+            } else {
+                note(s, "No Test Sequence line: every enabled test runs once, in number order");
+                for (int i = 0; i < p->nstep; i++) if (p->step[i].enabled) p->seq[p->nseq++] = i;
+            }
+        }
+    }
+    char cname[96]; snprintf(cname, sizeof cname, "%s", s->t5name[0] ? s->t5name : "Unnamed TM5 profile");
+    free(s);
+    if (bad) { mtp_free(p); return -1; }
+    const char *b = path ? strrchr(path, '/') : NULL; b = b ? b + 1 : (path ? path : "");
+    snprintf(p->name, sizeof p->name, "%.60s%s%.30s (TM5 file %.40s)", cname, p->author[0] ? " @" : "", p->author, b);
+    snprintf(p->desc, sizeof p->desc, "Imported from a TestMem5 config. SRS's tests, laid out like it; not the same tests as TestMem5.");
+    return 0;
+}
+
+/* ---------------------------------------------------------------- loading by content */
+
+int mtp_load(const char *path, mtest_profile *p, char *why, size_t wn)
+{
+    if (why && wn) why[0] = 0;
+    memset(p, 0, sizeof *p);
+    FILE *f = fopen(path, "rb");
+    if (!f) { put(why, wn, "cannot open %s: %s", path, strerror(errno)); return -1; }
+    char *t = malloc(MTP_MAX_FILE + 1);
+    if (!t) { fclose(f); put(why, wn, "out of memory"); return -1; }
+    size_t n = fread(t, 1, MTP_MAX_FILE + 1, f);
+    int err = ferror(f); fclose(f);
+    if (err) { free(t); put(why, wn, "cannot read %s", path); return -1; }
+    int r;
+    if (n > MTP_MAX_FILE) { put(why, wn, "not a profile: the file is larger than 256 KiB"); r = -1; }
+    else if (is_tm5_header(t, n)) r = mtp_parse_tm5(t, n, path, p, why, wn);
+    else r = mtp_parse_srs(t, n, path, p, why, wn);
+    free(t);
+    return r;
+}
+
+/* ---------------------------------------------------------------- the import sheet (6.4 layout) */
+
+static void rtrim_lines(char *b)
+{
+    char *w = b, *r = b;
+    while (*r) {
+        const char *e = strchr(r, '\n'); size_t len = e ? (size_t)(e - r) : strlen(r), k = len;
+        while (k && r[k - 1] == ' ') k--;
+        memmove(w, r, k); w += k;
+        if (e) *w++ = '\n';
+        r += len + (e ? 1 : 0);
+    }
+    *w = 0;
+}
+
+int mtp_summary(const mtest_profile *p, int cpus_allowed, const char *isa_name, char *b, size_t bn)
+{
+    if (!b || !bn) return 0;
+    sb_t o = { 0 };
+    int tm5 = p->kind == MTK_TM5;
+    sb_add(&o, " %s\n", p->name);
+    if (tm5) sb_add(&o, " SRS's tests, laid out like this TestMem5 profile - not the same tests as TestMem5.\n");
+    sb_add(&o, " Sequence ");
+    for (int i = 0; i < p->nseq; i++) sb_add(&o, "%s%d", i ? "," : "", p->step[p->seq[i]].num);
+    if (!p->nseq) sb_add(&o, "(none)");
+    if (p->cycles) sb_add(&o, "  x %d cycle%s", p->cycles, p->cycles == 1 ? "" : "s"); else sb_add(&o, "  until Stop");
+    sb_add(&o, ", time x%g (%d %%)     ", p->time_pct / 100.0, p->time_pct);
+    int w = p->workers ? p->workers : cpus_allowed;
+    sb_add(&o, "%d worker%s", w, w == 1 ? "" : "s");
+    if (p->per_worker_max_mb > 0) sb_add(&o, ", up to %ld MB each", p->per_worker_max_mb);
+    sb_add(&o, "\n");
+    for (int i = 0; i < p->nseq; i++) {
+        const mtest_step *t = &p->step[p->seq[i]];
+        char srs[200]; describe_srs(t, isa_name, srs, sizeof srs);
+        const char *lab = t->unavailable[0] ? "skipped" : t->mapping == MTM_APPROX ? "approximated" : t->mapping == MTM_UNUSED ? "not used" : "";
+        if (t->src_line[0]) sb_add(&o, "   Step %-2d %-64s -> %-62s %s\n", t->num, t->src_line, srs, lab);
+        else sb_add(&o, "   Step %-2d %s\n", t->num, srs);
+    }
+    if (tm5) {
+        sb_add(&o, " Mapped as-is: sequence, cycles, time scale, chunk sizes, workers (");
+        if (p->workers) sb_add(&o, "Cores=%d", p->workers); else sb_add(&o, "Cores=0 -> %d", cpus_allowed);
+        sb_add(&o, ")");
+        if (p->per_worker_max_mb > 0) sb_add(&o, ", window %ld MB per worker (limit)", p->per_worker_max_mb);
+        sb_add(&o, ", lock step %ld MB.\n", p->lock_gran_mb);
+        if (p->headroom_mb > 0)
+            sb_add(&o, " Approximated: reserved memory %ld MB (SRS keeps the larger of this and its own minimum).\n", p->headroom_mb);
+        sb_add(&o, " Not used: Channels, Interleave Type, DIMM width, Operation Block, Capable, Debug Level, Language, DLL Name, window position, header lines.\n");
+    }
+    for (int i = 0; i < p->nnote; i++) sb_add(&o, " %s\n", p->note[i]);
+    if (tm5 && mtp_runnable(p)) {
+        int fired = 0, rnd = 0, dup = 0; unsigned char seen[MTP_MAX_STEPS] = { 0 };
+        int idx[MTP_MAX_SEQ], nidx = 0;
+        for (int i = 0; i < p->nseq; i++) {
+            int k = p->seq[i];
+            const mtest_step *t = &p->step[k];
+            if (seen[k] || !t->enabled || t->test == MT_NONE || t->unavailable[0]) continue;
+            seen[k] = 1; idx[nidx++] = k;
+            if (t->test == MT_RANDOM || t->test == MT_RANDOM_INV) rnd = 1;
+        }
+        for (int i = 0; i < nidx && !dup; i++) for (int j = i + 1; j < nidx; j++) {
+            const mtest_step *a = &p->step[idx[i]], *c = &p->step[idx[j]];
+            if (a->test == c->test && a->shift_k == c->shift_k && a->pattern == c->pattern) { dup = 1; break; }
+        }
+        if (!rnd) { sb_add(&o, " No random-data steps.\n"); fired = 1; }
+        if (dup) { sb_add(&o, " Several steps differ only in rotation or chunk size.\n"); fired = 1; }
+        if (p->per_worker_max_mb > 0) {
+            sb_add(&o, " Less memory tested: the profile's own window limits each worker to %ld MB.\n", p->per_worker_max_mb); fired = 1;
+        }
+        if (fired) sb_add(&o, " Use SRS's Heavy or Extreme for a sign-off run.\n");
+    }
+    if (o.oom || !o.b) { free(o.b); b[0] = 0; return 0; }
+    rtrim_lines(o.b);
+    snprintf(b, bn, "%s", o.b);
+    free(o.b);
+    return (int)strlen(b);
+}
+
+/* ---------------------------------------------------------------- the user folder and the lists */
+
+int mtp_user_dir(char *b, size_t n, int mk)
+{
+    const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
+    char base[400];
+    if (x && x[0] == '/') snprintf(base, sizeof base, "%s", x);
+    else if (h && h[0] == '/') snprintf(base, sizeof base, "%s/.config", h);
+    else return -1;
+    char d1[460], d2[480];
+    int r = snprintf(b, n, "%s/srs/memtest", base);
+    if (r < 0 || (size_t)r >= n) { if (n) b[0] = 0; return -1; }
+    snprintf(d1, sizeof d1, "%s/srs", base); snprintf(d2, sizeof d2, "%s", b);
+    if (mk) {
+        if (mkdir(base, 0700) && errno != EEXIST) return -1;
+        if (mkdir(d1, 0700) && errno != EEXIST) return -1;
+        if (mkdir(d2, 0700) && errno != EEXIST) return -1;
+        struct stat st;
+        if (stat(d2, &st) || !S_ISDIR(st.st_mode)) return -1;
+        if ((st.st_mode & 0777) != 0700 && chmod(d2, 0700)) return -1;
+    }
+    return 0;
+}
+
+static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+int mtp_user_list(char (*paths)[512], int max)
+{
+    char dir[512];
+    if (max <= 0 || mtp_user_dir(dir, sizeof dir, 0)) return 0;
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    char **names = NULL; int nn = 0, cap = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        size_t l = strlen(e->d_name);
+        if (l <= 6 || strcmp(e->d_name + l - 6, ".srsmt")) continue;
+        if (strlen(dir) + 1 + l >= 512) continue;
+        if (nn == cap) { cap = cap ? cap * 2 : 16; char **nb = realloc(names, (size_t)cap * sizeof *names); if (!nb) break; names = nb; }
+        names[nn] = strdup(e->d_name); if (names[nn]) nn++;
+    }
+    closedir(d);
+    if (nn) qsort(names, (size_t)nn, sizeof *names, cmp_str);
+    int out = 0;
+    for (int i = 0; i < nn; i++) { if (out < max) snprintf(paths[out++], 512, "%s/%s", dir, names[i]); free(names[i]); }
+    free(names);
+    return out;
+}
+
+int mtp_recent_push(char (*list)[512], int n, int max, const char *path)
+{
+    if (!path || !path[0] || strlen(path) >= 512 || max <= 0) return n;
+    if (n > max) n = max;
+    if (n < 0) n = 0;
+    int k = n;
+    for (int i = 0; i < n; i++) if (!strcmp(list[i], path)) { k = i; break; }
+    if (k == n) { if (n < max) n++; k = n - 1; }                   /* new: the oldest falls off when the list is full */
+    memmove(list[1], list[0], (size_t)k * 512);
+    snprintf(list[0], 512, "%s", path);
+    return n;
+}
+
+int mtp_recent_prune(char (*list)[512], int n)
+{
+    int w = 0;
+    for (int i = 0; i < n; i++) if (!access(list[i], F_OK)) { if (w != i) memcpy(list[w], list[i], 512); w++; }
+    return w;
 }

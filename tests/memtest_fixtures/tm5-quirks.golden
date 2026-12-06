@@ -1,0 +1,16 @@
+ Fixture Quirks @srs-tests (TM5 file tm5-quirks.cfg)
+ SRS's tests, laid out like this TestMem5 profile - not the same tests as TestMem5.
+ Sequence 2,1,3,1,0  x 2 cycles, time x3 (300 %)     4 workers, up to 512 MB each
+   Step 2  SimpleTest PM 0, P0 0x0F0F0F0F, P1 0x00FF00FF, Par 300, 2 MB     -> Fixed pattern 0x00FF00FF0F0F0F0F, rotation 44, reverse verify, 2 MB chunks approximated
+   Step 1  SimpleTest PM 1, P0 0x1234, P1 0x89ABCDEF, Par 0, 8 MB           -> Random data, seed 0x712A0781020C3702, 8 MB chunks              approximated
+   Step 3  MirrorMove128, Parameter 7                                       -> Wide move (AVX-512), shift 7 lines                             approximated
+   Step 1  SimpleTest PM 1, P0 0x1234, P1 0x89ABCDEF, Par 0, 8 MB           -> Random data, seed 0x712A0781020C3702, 8 MB chunks              approximated
+   Step 0  RefreshStable, Time 50 %                                         -> Refresh hold, 2 x 30 s                                         approximated
+ Mapped as-is: sequence, cycles, time scale, chunk sizes, workers (Cores=4), window 512 MB per worker (limit), lock step 16 MB.
+ Approximated: reserved memory 1024 MB (SRS keeps the larger of this and its own minimum).
+ Not used: Channels, Interleave Type, DIMM width, Operation Block, Capable, Debug Level, Language, DLL Name, window position, header lines.
+ line 52: junk after section name
+ Sequence entries 9, 7 skipped: this profile defines tests 0-4 only
+ Sequence entry 4 skipped: Test4 has Enable=0
+ Less memory tested: the profile's own window limits each worker to 512 MB.
+ Use SRS's Heavy or Extreme for a sign-off run.

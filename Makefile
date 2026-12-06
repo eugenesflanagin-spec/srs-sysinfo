@@ -556,7 +556,19 @@ memtest-compile-check: $(MEMTEST_SRCS) $(MEMTEST_HDRS)
 $(DIST)/test/memtest-profile-unit: tests/memtest_profile_unit.c memtest_profile.c memtest_profile.h memtest_builtin.inc bench_cachemem.h cpu_topo.h
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/memtest_profile_unit.c memtest_profile.c
-# profiles: the INI reader, the .srsmt format, the five built-ins (tests/memtest_profile_unit.c, fixtures in tests/memtest_fixtures)
-test-memtest: memtest-compile-check $(DIST)/test/memtest-profile-unit $(wildcard tests/memtest_fixtures/*)
+$(DIST)/test/memtest-fuzz-replay: tests/memtest_profile_fuzz.c memtest_profile.c memtest_profile.h memtest_builtin.inc bench_cachemem.h cpu_topo.h
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) -DMT_FUZZ_REPLAY $(LINUX) -I. -o $@ tests/memtest_profile_fuzz.c memtest_profile.c
+# profiles: the INI reader, the .srsmt format, TM5 import, the five built-ins (tests/memtest_profile_unit.c, fixtures in
+# tests/memtest_fixtures), then the fuzz replay of tests/memtest_corpus (20000 fixed-seed mutations)
+test-memtest: memtest-compile-check $(DIST)/test/memtest-profile-unit $(DIST)/test/memtest-fuzz-replay $(wildcard tests/memtest_fixtures/*) $(wildcard tests/memtest_corpus/*)
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/memtest-profile-unit tests/memtest_fixtures
-.PHONY: test-memtest memtest-compile-check
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/memtest-fuzz-replay --mutate 20000 tests/memtest_corpus/*
+	tests/memtest-owner-files-check.sh $(DIST)/test/memtest-profile-unit
+# libFuzzer on the profile readers (needs clang; not a gate): one thread, FUZZ_SECONDS, on a copy of the seeds
+fuzz-memtest: tests/memtest_profile_fuzz.c memtest_profile.c memtest_profile.h memtest_builtin.inc
+	@mkdir -p $(DIST)/fuzz-memtest/corpus
+	$(CLANG) -std=c11 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -D_DEFAULT_SOURCE $(LINUX) -I. -o $(DIST)/fuzz-memtest/memtest-fuzz tests/memtest_profile_fuzz.c memtest_profile.c
+	cp -n tests/memtest_corpus/* $(DIST)/fuzz-memtest/corpus/
+	cd $(DIST)/fuzz-memtest && ./memtest-fuzz -max_total_time=$(FUZZ_SECONDS) -jobs=1 -workers=1 -max_len=32768 -rss_limit_mb=1024 corpus
+.PHONY: test-memtest memtest-compile-check fuzz-memtest
