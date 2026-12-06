@@ -241,6 +241,7 @@ static int root_refused(const char *root, char *why, size_t n)
 /* (fix round 1, I-5) srs-burnerd's write switch: off in every process until srs-burnerd's main turns it on */
 static int smu_writes_on;
 void cs_smu_writes_enable(void) { __atomic_store_n(&smu_writes_on, 1, __ATOMIC_SEQ_CST); }
+void cs_smu_writes_disable(void) { __atomic_store_n(&smu_writes_on, 0, __ATOMIC_SEQ_CST); }
 int cs_smu_writes_enabled(void) { return __atomic_load_n(&smu_writes_on, __ATOMIC_SEQ_CST); }
 
 static int gate_static(const char *root, const cs_family *f, ct_core *c, int *n, int *ccd, int *cin, char *why, size_t wn);
@@ -258,12 +259,25 @@ static int co_gate(const char *root, int codename, char *why, size_t n)
     return ok;
 }
 
+/* a write's built-in gate (cs_ops.gate). 1 = this CPU may receive it; 0 = no (why), also for a gate this build does not
+   know. Chain D adds its case here, calling its gate in its own file */
+static int builtin_gate(int gate, const char *root, int codename, unsigned opcode, char *why, size_t n)
+{
+    switch (gate) {
+    case CS_G_CO: return co_gate(root, codename, why, n);
+    default:
+        snprintf(why, n, "SMU message 0x%02X: unknown write gate %d: not sent", opcode, gate);
+        return 0;
+    }
+}
+
 int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned opcode, unsigned arg0, unsigned *out,
                 unsigned *status, char *why, size_t n)
 {
     unsigned char a[24], m[4], s[4], r[24];
     char pa[600], pc[600], pn[600], cn[32], *end;
     const cs_msg_row *row;
+    const cs_op_class *cls;
     const char *never;
     ssize_t got = 0;
     int e, tried = 0, fs;
@@ -282,16 +296,27 @@ int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned o
         snprintf(why, n, "SMU message 0x%02X is not in the table of messages this caller may send for this CPU (codename %ld): not sent", opcode, codename);
         return CS_NOT_SENT;
     }
-    if (!cs_msg_arg_ok(row, arg0, why, n)) return CS_NOT_SENT;
-    if (row->write) {   /* a message that changes the CPU: srs-burnerd's switch, then the row's write gate - whoever calls */
+    /* (fix round 2) read or write, and the gate, from the CENTRAL list - never from the caller's row. Not listed as a read
+       = a write; a write needs a built-in gate */
+    cls = cs_op_find((int)codename, opcode);
+    if (cls && cls->which != row->which) {
+        snprintf(why, n, "SMU message 0x%02X: the caller's table says it does something else than the central list says: not sent", opcode);
+        return CS_NOT_SENT;
+    }
+    if (!cls || cls->kind != CS_K_READ) {   /* a write, whatever the row says */
+        if (!cls || cls->gate == CS_G_NONE) {
+            snprintf(why, n, "SMU message 0x%02X is not a read in the central list and has no built-in write gate on this CPU (codename %ld): not sent",
+                     opcode, codename);
+            return CS_NOT_SENT;
+        }
         if (!cs_smu_writes_enabled()) {
             snprintf(why, n, "SMU writes go only through srs-burnerd (message 0x%02X not sent)", opcode);
             return CS_NOT_SENT;
         }
-        if (row->gate ? !row->gate(root, why, n) : row->which == CS_W_SET_CO ? !co_gate(root, (int)codename, why, n)
-                                                                               : (snprintf(why, n, "SMU message 0x%02X has no write gate: not sent", opcode), 1))
-            return CS_NOT_SENT;
+        if (!builtin_gate(cls->gate, root, (int)codename, opcode, why, n)) return CS_NOT_SENT;   /* ALWAYS */
+        if (row->gate && !row->gate(root, why, n)) return CS_NOT_SENT;                       /* can only add */
     }
+    if (!cs_msg_arg_ok(row, arg0, why, n)) return CS_NOT_SENT;
     fs = fs_mode(root);
     memset(a, 0, sizeof a);
     put_le(a, arg0);

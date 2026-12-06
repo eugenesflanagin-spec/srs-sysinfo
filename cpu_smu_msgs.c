@@ -55,11 +55,25 @@ static int arg_ok_set_co(const void *row, unsigned arg0, char *why, size_t n)
 
 /* the CO range: CS_CO_MIN .. CS_CO_MAX of cpu_smu.h (-50 .. 50, Zen 4); written out so this file needs no other header */
 const cs_msg_row cs_co_msgs[] = {
-    { 20, CS_W_GET_CO, CS_MSG_GET_CO, "CO", -50, 50, "ZenStates-Core Zen4Settings.cs GetDldoPsmMargin = 0xD5; ZenSMU zen4_desktop", arg_ok_get_co, 0, NULL },
+    { 20, CS_W_GET_CO, CS_MSG_GET_CO, "CO", -50, 50, "ZenStates-Core Zen4Settings.cs GetDldoPsmMargin = 0xD5; ZenSMU zen4_desktop", arg_ok_get_co, NULL },
     { 20, CS_W_SET_CO, CS_MSG_SET_CO, "CO", -50, 50, "ZenStates-Core Zen4Settings.cs SetDldoPsmMargin = 0x6 (869b7e8, 1df927e); ZenSMU zen4_desktop (e5ebbd4)", arg_ok_set_co,
-      1, NULL /* cs_smu_send's CO write gate */ },
+      NULL /* no extra gate: the built-in CO gate of cs_ops always runs */ },
 };
 const size_t cs_co_nmsgs = sizeof cs_co_msgs / sizeof cs_co_msgs[0];
+
+/* the central list (see cpu_smu_msgs.h): A's two messages. Chain D appends its own CS_K_WRITE rows here */
+const cs_op_class cs_ops[] = {
+    { 20, CS_MSG_GET_CO, CS_W_GET_CO, CS_K_READ, CS_G_NONE },
+    { 20, CS_MSG_SET_CO, CS_W_SET_CO, CS_K_WRITE, CS_G_CO },
+};
+const size_t cs_nops = sizeof cs_ops / sizeof cs_ops[0];
+
+const cs_op_class *cs_op_find(int codename, unsigned opcode)
+{
+    size_t i;
+    for (i = 0; i < cs_nops; i++) if (cs_ops[i].codename == codename && cs_ops[i].opcode == opcode) return &cs_ops[i];
+    return NULL;
+}
 
 const cs_never_row cs_never[] = {
     { CS_MB_RSMU, 0x07u, "all-core CO set (SetAllDldoPsmMargin)" },

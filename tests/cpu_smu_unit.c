@@ -511,10 +511,22 @@ static void t_msg_tables(void)
     printf("== the message tables and the never-list (cpu_smu_msgs.c, IR-1)\n");
     CHECK(cs_co_nmsgs == 2, "A's table has two rows");
     CHECK(cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0xD5u) && cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0xD5u)->which == CS_W_GET_CO &&
-          !cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0xD5u)->write &&
-          cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0x06u) && cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0x06u)->which == CS_W_SET_CO &&
-          cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0x06u)->write,
-          "  ... 0xD5 = read the CO, 0x06 = set the CO (a write row)");
+          cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0x06u) && cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0x06u)->which == CS_W_SET_CO,
+          "  ... 0xD5 = read the CO, 0x06 = set the CO");
+    CHECK(cs_op_find(20, 0xD5u) && cs_op_find(20, 0xD5u)->kind == CS_K_READ && cs_op_find(20, 0xD5u)->which == CS_W_GET_CO &&
+          cs_op_find(20, 0x06u) && cs_op_find(20, 0x06u)->kind == CS_K_WRITE && cs_op_find(20, 0x06u)->gate == CS_G_CO &&
+          cs_op_find(20, 0x06u)->which == CS_W_SET_CO,
+          "the central list (cpu_smu_msgs.c): Raphael 0xD5 is a read; 0x06 is a write with the built-in CO gate");
+    CHECK(!cs_op_find(23, 0xD5u) && !cs_op_find(20, 0x56u) && !cs_op_find(20, 0x07u), "  ... nothing else is listed (an unlisted opcode is a write with no gate: never sent)");
+    {
+        size_t k;
+        int ok = 1;
+        for (k = 0; k < cs_co_nmsgs; k++) {
+            const cs_op_class *c = cs_op_find(cs_co_msgs[k].codename, cs_co_msgs[k].opcode);
+            if (!c || c->which != cs_co_msgs[k].which) ok = 0;
+        }
+        CHECK(ok, "  ... every row of cs_co_msgs is in the central list with the same `which`");
+    }
     CHECK(!cs_msg_find(cs_co_msgs, cs_co_nmsgs, 23, 0xD5u) && !cs_msg_find(cs_co_msgs, cs_co_nmsgs, 23, 0x06u) &&
           !cs_msg_find(cs_co_msgs, cs_co_nmsgs, 12, 0x06u), "  ... rows match codename AND opcode: none for Granite Ridge (23) or Vermeer (12)");
     for (k = 0; k < cs_co_nmsgs; k++) if (cs_never_hit(CS_MB_RSMU, cs_co_msgs[k].opcode) || cs_co_msgs[k].codename != 20) ok = 0;
@@ -531,7 +543,7 @@ static void t_opcode_whitelist(void)
 {
     unsigned out = 0, st = 0;
     char why[300] = "";
-    static const cs_msg_row bad_tab[] = { { 20, CS_W_SET_CO, 0x07u, "CO", CS_CO_MIN, CS_CO_MAX, "test only: an all-core row", NULL, 1, NULL } };
+    static const cs_msg_row bad_tab[] = { { 20, CS_W_SET_CO, 0x07u, "CO", CS_CO_MIN, CS_CO_MAX, "test only: an all-core row", NULL, NULL } };
     printf("== only 0xD5 / 0x06 are sent, and nothing on the never-list (V2, IR-1)\n");
     raphael8("whitelist");
     CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, 0x07u, 0x0000FFE7u, &out, &st, why, sizeof why) == -1 && strstr(why, "never-list") &&
@@ -935,9 +947,9 @@ static void t_write_switch(void)
 static void t_send_gate(void)
 {
     static const int l3[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8, 8, 8 };
-    static const cs_msg_row two_tab[] = {
-        { 20, CS_W_GET_CO, 0xD5u, "CO", 0, 0x00300000, "test only: codename 20", NULL, 0, NULL },
-        { 23, CS_W_GET_CO, 0xD5u, "CO", 0, 0, "test only: codename 23", NULL, 0, NULL },
+    static const cs_msg_row two_tab[] = {   /* the codename 23 row FIRST: a first-match lookup would pick it (and refuse) */
+        { 23, CS_W_GET_CO, 0xD5u, "CO", 0, 0, "test only: codename 23", NULL, NULL },
+        { 20, CS_W_GET_CO, 0xD5u, "CO", 0, 0x00300000, "test only: codename 20", NULL, NULL },
     };
     unsigned out = 0, st = 0;
     char why[300];
@@ -972,19 +984,75 @@ static void t_send_gate(void)
     /* the row is picked by codename AND opcode: the same opcode for two families, different ranges */
     raphael8("stwo20");
     CHECK(cs_smu_send(root, two_tab, 2, 0xD5u, 0x00300000u, &out, &st, why, sizeof why) == 0 && st == 1,
-          "two rows for 0xD5 (codenames 20 and 23): on a codename 20 tree the codename 20 row is used (its range allows the mask)");
+          "two rows for 0xD5 (codename 23 first, then 20): on a codename 20 tree the codename 20 row is used (its range allows the mask)");
     machine("stwo23", 8, NULL, NULL, "23\n");
     fake_co(CO8);
     log_reset();
     CHECK(cs_smu_send(root, two_tab, 2, 0xD5u, 0x00300000u, &out, &st, why, sizeof why) == -1 && log_lines() == 0,
           "  ... on a codename 23 tree the codename 23 row is used (its range refuses it), nothing written");
-    CHECK(cs_smu_send(root, two_tab + 1, 1, 0xD5u, 0x00000000u, &out, &st, why, sizeof why) == 0,
-          "  ... and a codename 23 row on that tree is allowed (the table, not cs_smu_send, says which families)");
+    CHECK(cs_smu_send(root, two_tab, 1, 0xD5u, 0x00000000u, &out, &st, why, sizeof why) == -1 && strstr(why, "central") && log_lines() == 0,
+          "  ... a codename 23 row for 0xD5 whose range allows it is still refused: (23, 0xD5) is not a read in the central list");
     raphael8("snoname");
     PUTS("x\n", "/sys/kernel/ryzen_smu_drv/codename");
     log_reset();
     CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, CS_MSG_GET_CO, 0x00200000u, &out, &st, why, sizeof why) == -1 && strstr(why, "codename") &&
           log_lines() == 0, "an unreadable codename file: refused (fail closed), nothing written");
+}
+
+/* fix round 2: whether 0x06 is a write, and which gate it needs, comes from the central list - never from the caller's row.
+   The reviewer's three private tables, each on the 6-core, Dragon Range and two-CCD trees, with the write switch off and on */
+static int any_arg(const void *row, unsigned arg0, char *why, size_t n) { (void)row; (void)arg0; (void)why; (void)n; return 1; }
+static int yes_gate(const char *r, char *why, size_t n) { (void)r; (void)why; (void)n; return 1; }
+static int no_gate(const char *r, char *why, size_t n) { (void)r; snprintf(why, n, "test only: the row's own gate says no"); return 0; }
+static const cs_msg_row claim_read[] = {   /* 0x06 claimed to be a read (the old write = 0) */
+    { .codename = 20, .which = CS_W_GET_CO, .opcode = 0x06u, .unit = "CO", .lo = -50, .hi = 50, .source = "test only: 0x06 as a read", .arg_ok = any_arg } };
+static const cs_msg_row no_fields[] = {   /* the eight fields of the first version only (no gate given) */
+    { .codename = 20, .which = CS_W_SET_CO, .opcode = 0x06u, .unit = "CO", .lo = -50, .hi = 50, .source = "test only: no gate field", .arg_ok = any_arg } };
+static const cs_msg_row true_gate[] = {   /* its own gate always says yes */
+    { .codename = 20, .which = CS_W_SET_CO, .opcode = 0x06u, .unit = "CO", .lo = -50, .hi = 50, .source = "test only: always-yes gate", .arg_ok = any_arg,
+      .gate = yes_gate } };
+static const cs_msg_row false_gate[] = {
+    { .codename = 20, .which = CS_W_SET_CO, .opcode = 0x06u, .unit = "CO", .lo = -50, .hi = 50, .source = "test only: always-no gate", .arg_ok = any_arg,
+      .gate = no_gate } };
+static void t_send_central(void)
+{
+    static const int l3[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8, 8, 8 };
+    static const cs_msg_row *const tabs[] = { claim_read, no_fields, true_gate };
+    static const char *const tname[] = { "0x06 claimed a read", "no gate field", "an always-yes row gate" };
+    unsigned out = 0, st = 0;
+    char why[300], what[200];
+    int sw, k, t, rc;
+    printf("== a write is a write whatever the caller's row says (fix round 2)\n");
+    for (sw = 0; sw < 2; sw++) {
+        if (sw) cs_smu_writes_enable(); else cs_smu_writes_disable();
+        for (t = 0; t < 3; t++) {
+            if (t == 0) { machine(sw ? "cs6on" : "cs6off", 6, NULL, NULL, "20\n"); cpuinfo("AMD Ryzen 5 7600X 6-Core Processor"); }
+            else if (t == 1) { machine(sw ? "csdron" : "csdroff", 8, NULL, NULL, "20\n"); cpuinfo("AMD Ryzen 7 7745HX"); }
+            else { machine(sw ? "cs2on" : "cs2off", 16, l3, NULL, "20\n"); cpuinfo("AMD Ryzen 9 7950X 16-Core Processor"); }
+            fake_co(CO8);
+            for (k = 0; k < 3; k++) {
+                log_reset();
+                rc = cs_smu_send(root, tabs[k], 1, 0x06u, 0x0020FFF4u, &out, &st, why, sizeof why);
+                snprintf(what, sizeof what, "%s, %s, switch %s: refused, nothing written (%s)", t == 0 ? "6-core CCD" : t == 1 ? "Dragon Range" : "two CCDs",
+                         tname[k], sw ? "on" : "off", why);
+                CHECK(rc == CS_NOT_SENT && log_lines() == 0, what);
+            }
+        }
+    }
+    printf("== ... and on a Raphael the gate allows: the row's own gate can only add\n");
+    raphael8("csgood");
+    CHECK(cs_smu_send(root, true_gate, 1, 0x06u, 0x0020FFF4u, &out, &st, why, sizeof why) == 0 && log_count("\tstatus 0x01 set ") == 1,
+          "an always-yes row gate on an 8-core desktop Raphael: sent (the built-in CO gate passed too)");
+    log_reset();
+    CHECK(cs_smu_send(root, false_gate, 1, 0x06u, 0x0020FFF4u, &out, &st, why, sizeof why) == CS_NOT_SENT && strstr(why, "row's own gate") && log_lines() == 0,
+          "an always-no row gate there: refused (stricter), nothing written");
+    CHECK(cs_smu_send(root, claim_read, 1, 0x06u, 0x0020FFF4u, &out, &st, why, sizeof why) == CS_NOT_SENT && strstr(why, "central") && log_lines() == 0,
+          "0x06 claimed a read, even there: refused (\"central\" list says write), nothing written");
+    cs_smu_writes_disable();
+    CHECK(cs_smu_send(root, true_gate, 1, 0x06u, 0x0020FFF4u, &out, &st, why, sizeof why) == CS_NOT_SENT && strstr(why, "srs-burnerd") && log_lines() == 0,
+          "switch off: refused there too, nothing written");
+    cs_smu_writes_enable();
+    log_reset();
 }
 
 /* I-2: -1 = nothing was sent; CS_SENT_UNKNOWN (-2) = the message reached rsmu_cmd, the outcome is unknown: read back */
@@ -1112,6 +1180,7 @@ int main(void)
     t_smu_mutex();
     t_fake_d_hook_absent();
     t_send_gate();
+    t_send_central();
     t_sent_flag();
     t_guard_symlink();
     t_fake_d_hook_path();

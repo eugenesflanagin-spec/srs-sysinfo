@@ -7,8 +7,9 @@
  * A's CO path writes only 0xD5 (read one core's CO) and 0x06 (set one core's CO), both on rsmu_cmd (cs_co_msgs). Chain D
  * later adds its own confirmed limit messages through its own table in its own file, sent by the same function. Every
  * send checks the never-list FIRST, then the table it was given (a row matches the CPU's codename AND the opcode), then
- * that row's own argument check, then - for a write row - srs-burnerd's write switch and the row's write gate, then the
- * byte counts of its writes.
+ * the CENTRAL list below (cs_ops: is this opcode a read or a write on this CPU, and which built-in gate a write needs -
+ * never the caller's row), then that row's own argument check, then for every write srs-burnerd's write switch, the
+ * built-in gate and the row's own gate (which can only add), then the byte counts of its writes.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_CPU_SMU_MSGS_H
@@ -35,16 +36,33 @@ typedef struct cs_msg_row_s {
     int (*arg_ok)(const void *row, unsigned arg0, char *why, size_t n);   /* the row's OWN check: value in lo..hi, every
                                                                              other bit 0 (NULL = the generic check: arg0
                                                                              as a whole signed number in lo..hi) */
-    /* (fix round 1, an IR-1 amendment) */
-    int write;                      /* 1 = it changes the CPU: sent only after srs-burnerd's write switch
-                                       (cs_smu_writes_enable) and the row's write gate */
-    int (*gate)(const char *root, char *why, size_t n);   /* a write row's gate: 1 = this CPU may receive it, 0 = no (why).
-                                                             NULL = cs_smu_send's own gate for its `which` (CS_W_SET_CO:
-                                                             the CO write gate); a write row with neither is refused */
+    /* (fix round 1, an IR-1 amendment; fix round 2: no `write` field - the central list cs_ops decides) */
+    int (*gate)(const char *root, char *why, size_t n);   /* an EXTRA gate for a write (NULL = none): it runs after the
+                                                             built-in gate of cs_ops and can only refuse more */
 } cs_msg_row;
 
 extern const cs_msg_row cs_co_msgs[];   /* A: 0xD5 (read, bare mask) and 0x06 (set) */
 extern const size_t cs_co_nmsgs;
+
+/* (fix round 2) THE CENTRAL LIST: for each (codename, opcode) SRS may send, whether it is a read or a write, what it does
+   (`which`, which a table row must agree with) and - for a write - its BUILT-IN gate. cs_smu_send looks every message up
+   here, whatever table the caller gave: a message that is not listed as a read is a write, and a write needs a listed
+   built-in gate (CS_G_NONE = none: never sent). The caller's row cannot make a write a read or skip the gate.
+   Chain D: append its limit opcodes here as CS_K_WRITE rows with a new CS_G_* value (after CS_G_CO), and the matching
+   case in cpu_smu.c's builtin_gate (its gate function in its own file) */
+enum { CS_K_READ = 1, CS_K_WRITE };
+enum { CS_G_NONE = 0, CS_G_CO };                  /* built-in write gates; CS_G_CO = the CO write gate (cpu_smu.c co_gate) */
+typedef struct {
+    int codename;                   /* ryzen_smu codename */
+    unsigned opcode;                /* on rsmu_cmd */
+    int which;                      /* CS_W_*: what it does (a table row for it must say the same) */
+    int kind;                       /* CS_K_READ or CS_K_WRITE */
+    int gate;                       /* a write's built-in gate: CS_G_*; CS_G_NONE for a read */
+} cs_op_class;
+extern const cs_op_class cs_ops[];
+extern const size_t cs_nops;
+/* the central entry for (codename, opcode); NULL = not listed (so: a write with no gate, never sent) */
+const cs_op_class *cs_op_find(int codename, unsigned opcode);
 
 /* the shared never-list, checked FIRST by every send and by the made-up SMU: RSMU 0x07 (all-core CO), 0x5B (PBO scalar),
    0x5D / 0x5E (OC mode on / off), 0x5F / 0x60 (OC frequency all-core / per core), 0x61 (OC voltage), 0xA6 (Curve

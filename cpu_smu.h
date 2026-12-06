@@ -157,6 +157,7 @@ void cs_busy_program(const char *root, char *b, size_t n);
    (make test-co-search greps the sources; the unit test calls it too) */
 void cs_smu_writes_enable(void);
 int cs_smu_writes_enabled(void);
+void cs_smu_writes_disable(void);   /* switch off again (always safe: only refuses more; the unit test uses it) */
 /* is the open file fd on the right file system? real = 1: it must be on sysfs (the real driver); real = 0: it must NOT
    be (test mode: a file on sysfs is a real kernel file). 1 = yes; 0 = no (why). Exported for the unit test */
 int cs_fd_fs_ok(int fd, int real, char *why, size_t n);
@@ -184,8 +185,11 @@ int cs_vec_diff(const cs_read *got, const int *want_core, const int *want_co, in
    refuses (CS_NOT_SENT, nothing written): any opcode on the never-list (checked FIRST); a root that is not a made-up one
    in test mode (see the top of this file); a driver codename file it cannot read (it reads it itself, every send); an
    opcode with no row in the table for THIS CPU's codename (rows match codename and opcode); an arg0 that fails that row's
-   own check (V2); for a write row (row.write), srs-burnerd's write switch off, or the row's write gate saying no (its
-   own gate, or for CS_W_SET_CO the CO write gate: Raphael desktop, one CCD, all 8 cores) - whoever the caller is. Then
+   own check (V2); a row whose `which` disagrees with the central list (cs_ops in cpu_smu_msgs.c). Whether the message
+   is a WRITE comes from that central list, never from the caller's row: anything not listed as a read is a write, and a
+   write is refused unless it has a built-in gate there, srs-burnerd's write switch is on, the built-in gate says yes
+   (0x06: the CO write gate - Raphael desktop, one CCD, all 8 cores) and the row's own extra gate, if any, says yes too
+   - whoever the caller is. Then
    it writes smu_args (exactly 24 bytes: arg0 and five zero words) and rsmu_cmd (exactly 4 bytes, the opcode as a
    binary word) - a short write is an error and nothing more is sent - and reads the status and the answer's first word
    back. 0 = sent: *status (1 = OK, which proves nothing for a set) and *out filled; CS_NOT_SENT (-1) = refused, or a
