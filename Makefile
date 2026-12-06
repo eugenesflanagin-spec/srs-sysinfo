@@ -29,10 +29,10 @@ SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.
              sec_os.c sec_gpu.c sec_bus.c sec_tools.c sec_siv.c burner.c bench.c bench_pi.c bench_crypto.c \
              bench_prime.c bench_cachemem.c bench_storage.c bench_os.c bench_compute.c bench_work.c bench_net.c \
              bench_gpu.c bench_gpuburn.c bench_gpucompare.c gpu_vk.c gpu_backend.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c cuda_toolkit.c guide.c cpu_clock.c \
-             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_nvplan.c burner_fan.c burner_live.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c burner_expert.c burner_expert_out.c explain.c cpu_topo.c mce_watch.c cpu_loads.c cycler.c cpu_smu.c cpu_pm.c
+             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_nvplan.c burner_fan.c burner_live.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c burner_expert.c burner_expert_out.c explain.c cpu_topo.c mce_watch.c cpu_loads.c cycler.c cpu_smu.c cpu_pm.c cpu_mon.c
 SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h bench_compute.h bench_work.h bench_net.h \
              bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpuburn_vram.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
-             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_nvplan.h burner_fan.h burner_live.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h burner_expert.h explain.h explain_data.inc cpu_topo.h mce_watch.h cpu_loads.h cycler.h cpu_smu.h cpu_pm.h
+             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_nvplan.h burner_fan.h burner_live.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h burner_expert.h explain.h explain_data.inc cpu_topo.h mce_watch.h cpu_loads.h cycler.h cpu_smu.h cpu_pm.h cpu_mon.h
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -545,6 +545,13 @@ clean:
 $(DIST)/test/cpu-pm-unit: tests/cpu_pm_unit.c cpu_pm.c cpu_pm.h
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/cpu_pm_unit.c cpu_pm.c -lm
-test-cpu-see: $(DIST)/test/cpu-pm-unit $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search
+# task 4: cpu_mon.c, one CPU monitor sample and the [cpu-monitor] item (tests/cpu_mon_unit.c: made-up /sys and ryzen_smu folders;
+# tests/cpu-items-test.sh: the item through sysreport-search -save; tests/cpu-see-report-test.sh also runs the three readers
+# that used to open the real driver directly)
+$(DIST)/test/cpu-mon-unit: tests/cpu_mon_unit.c cpu_mon.c cpu_mon.h cpu_pm.c cpu_pm.h cpu_topo.c cpu_topo.h cpu_clock.c cpu_clock.h cpu_smu.c cpu_smu.h tjson.c tjson.h sec_core.c runenv.c sec.h plat_posix.c
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_mon_unit.c cpu_mon.c cpu_pm.c cpu_topo.c cpu_clock.c cpu_smu.c tjson.c sec_core.c runenv.c plat_posix.c -lm -ldl -pthread
+test-cpu-see: $(DIST)/test/cpu-mon-unit $(DIST)/test/cpu-pm-unit $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-pm-unit $(abspath $(DIST)/test/fake-sysfs.so) tests/fixtures/pm-540104-sentinel.py
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/cpu-see-report-test.sh $(NATIVE)/sysreport-search $(DIST)/test/fake-sysfs.so
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/cpu-items-test.sh $(NATIVE)/sysreport-search

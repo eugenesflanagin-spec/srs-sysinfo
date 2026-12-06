@@ -14,6 +14,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
+#include "cpu_pm.h"   /* 4.0: the PM table reader (SRS_RSMU_DIR, never the real driver in a test) */
 #include "srs.h"   /* plat_test_path (tests on a made-up "/") */
 #include "runenv.h"
 #include "mem_timings.h"
@@ -3052,21 +3053,22 @@ static void mt_pmt_read(mt_pmt *p)
         { 0x621100, 0xFFFF00, 0x11C, 0x12C, 0x13C, 0xD8, 0x434, 0x40C, 0x414, 0xC0, 0 },   /* Ryzen 9000 (Granite Ridge), 1 CCD */
         { 0x621200, 0xFFFF00, 0x11C, 0x12C, 0x13C, 0xD8, 0x434, 0x40C, 0x414, 0xC0, 0 },   /* 2 CCDs */
     };
-    const char *dir = getenv("SRS_RSMU_DIR");
-    char path[600];
+    char why[200];
+    const char *dir = cpm_report_dir(why, sizeof why);   /* 4.0: SRS_RSMU_DIR, and never the real driver in a test */
     unsigned char *t = NULL;
     int n, i;
     unsigned ver = 0;
-    FILE *f;
+    ssize_t got;
     memset(p, 0, sizeof *p);
-    if (!dir || !*dir) dir = "/sys/kernel/ryzen_smu_drv";
-    snprintf(path, sizeof path, "%s/pm_table_version", dir);
-    if (!(f = fopen(path, "rb"))) return;
-    if (fread(&ver, 1, 4, f) != 4) ver = 0;
-    fclose(f);
+    if (!dir) return;
+    got = cpm_read_file(dir, "pm_table_version", &ver, 4);
+    if (got < 0) return;
+    if (got != 4) ver = 0;
     p->ver = ver;
-    snprintf(path, sizeof path, "%s/pm_table", dir);
-    if ((n = rd_all(path, (char **)&t)) <= 0) { free(t); return; }
+    if (!(t = malloc(65536))) return;
+    got = cpm_read_file(dir, "pm_table", t, 65536);   /* open / read, as rd_all read the whole file */
+    n = (int)got;
+    if (n <= 0) { free(t); return; }
     for (i = 0; i < (int)(sizeof L / sizeof L[0]); i++)
         if ((ver & L[i].mask) == L[i].v && n >= L[i].vddp + 4) {
 #define PF(dst, off) do { if ((off) >= 0 && (off) + 4 <= n) memcpy(&(dst), t + (off), 4); } while (0)

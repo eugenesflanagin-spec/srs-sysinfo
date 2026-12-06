@@ -92,7 +92,8 @@ int cpm_read_header(const char *dir, unsigned *ver, int *codename, char *why, si
 /* DIR/pm_table with open / read: 0 = t[0..*n-1] (floats, at most max); -1 = "needs the ryzen_smu driver (DIR)" or
    "pm_table not readable", and *eacces = 1 for a permission refusal (eacces may be NULL) */
 int cpm_read_table(const char *dir, float *t, int max, int *n, int *eacces, char *why, size_t wn);
-/* header + table (the table is read even for an unknown layout: for raw dumps, not for decoding) */
+/* TEST / RAW-DUMP ONLY: header + table, the table is read even for an unknown layout (an SMU transfer on the real driver). Report and
+   monitor code uses cpm_load / cpm_load_fabric or the gated header -> gate -> table sequence instead. */
 int cpm_read_dir(const char *dir, unsigned *ver, int *codename, float *t, int max, int *n, int *eacces, char *why, size_t wn);
 /* up to cap bytes of DIR/NAME with open / read: the byte count (a read error ends the file there, as fread did), or -1 with
    errno when it cannot be opened */

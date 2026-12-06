@@ -8,6 +8,10 @@
 #     SRS_RSMU_DIR they say "test mode: the real CPU is never read", show no SMU value and the shim logs no BLOCKED open;
 #     with SRS_RSMU_DIR they show the made-up folder (sentinel table 0x540104) and their old words for a missing folder
 #     and an unreadable pm_table.
+#   M5 (task 4, carried from task 3's review): [fak-pmts], [mem-tweak] and the Cache & Memory benchmark's Infinity Fabric line
+#     (bench_cachemem.c) read the PM table through cpu_pm.c too: in test mode, under the shim, without SRS_RSMU_DIR they say
+#     "test mode: the real CPU is never read" and the shim logs no open of the real driver; with SRS_RSMU_DIR they show the
+#     made-up folder (the benchmark runs 0.2 s on one cache level, in a private home).
 #   tests/cpu-see-report-test.sh SYSREPORT-SEARCH FAKE-SYSFS-SO
 # SAFETY: made-up folders only (SRS_RSMU_DIR); the M4 runs have the shim preloaded, which refuses and logs any open of the
 # real /sys/kernel/ryzen_smu_drv. No root, no SMU command, no MSR.
@@ -130,6 +134,37 @@ O=$(SRS_RSMU_DIR=$TMP/e run '[cpu-volts]')
 hasnt "$O" "pm_table not readable" "[cpu-volts]: ... not \"pm_table not readable\""
 O=$(SRS_TESTING=1 SRS_RSMU_DIR=$TMP/e run '[amd-pmt-0]')
 has "$O" "0 bytes, 0 values; layout depends" "[amd-pmt-0]: a read error: 0 bytes, as fread gave"
+
+chmod 644 "$TMP/s/pm_table" 2>/dev/null   # (the unreadable-pm_table runs above left it mode 000)
+echo "== M5: [fak-pmts], [mem-tweak] and the cachemem FCLK line: test mode under the shim, the real driver is never opened"
+: >| "$TMP/shim.log"
+O=$(env -u SRS_RSMU_DIR SRS_TESTING=1 LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$TMP/root" FAKE_SYSFS_LOG="$TMP/shim.log" \
+    ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 timeout 60 "$BIN" '-save=[fak-pmts][mem-tweak]=STDOUT' --no-redact 2>&1)
+has "$O" "test mode: the real CPU is never read" "[fak-pmts]: test mode words, no real folder"
+hasnt "$O" "pm_table_version" "[fak-pmts]: no PM table version shown"
+hasnt "$O" "VSOC " "[mem-tweak]: no SMU voltage shown"
+O=$(env -u SRS_RSMU_DIR SRS_TESTING=1 LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$TMP/root" FAKE_SYSFS_LOG="$TMP/shim.log" \
+    HOME="$TMP/home" XDG_CACHE_HOME="$TMP/home/.cache" ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 \
+    timeout 60 "$BIN" cachemem --only l1 --tests read --seconds 0.2 --yes 2>&1)
+has "$O" "Infinity Fabric clock" "cachemem: ran"
+has "$O" "not shown (test mode: the real CPU is never read)" "cachemem: the FCLK line says test mode"
+if [ -s "$TMP/shim.log" ] && grep -q -e BLOCKED -e ryzen_smu_drv "$TMP/shim.log"; then
+    bad "the shim logged an open of the real driver (M5)"; sed 's/^/        /' "$TMP/shim.log" | head
+else
+    ok "the shim logged no open of the real /sys/kernel/ryzen_smu_drv (M5)"
+fi
+: >| "$TMP/shim.log"
+O=$(SRS_TESTING=1 SRS_RSMU_DIR=$TMP/s LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$TMP/root" FAKE_SYSFS_LOG="$TMP/shim.log" \
+    ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 timeout 60 "$BIN" '-save=[fak-pmts][mem-tweak]=STDOUT' --no-redact 2>&1)
+has "$O" "0x540104" "[fak-pmts]: the made-up folder's table version"
+has "$O" "84.79.0" "[fak-pmts]: the made-up SMU firmware"
+has "$O" "1704 bytes" "[fak-pmts]: the made-up table size"
+has "$O" "FCLK                           2000 MHz" "[mem-tweak]: FCLK from the made-up table"
+O=$(SRS_TESTING=1 SRS_RSMU_DIR=$TMP/s LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$TMP/root" FAKE_SYSFS_LOG="$TMP/shim.log" \
+    HOME="$TMP/home" XDG_CACHE_HOME="$TMP/home/.cache" ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 \
+    timeout 60 "$BIN" cachemem --only l1 --tests read --seconds 0.2 --yes 2>&1)
+has "$O" "Infinity Fabric clock           2000 MHz" "cachemem: the FCLK line from the made-up table"
+grep -q -e BLOCKED -e 'ryzen_smu_drv' "$TMP/shim.log" 2>/dev/null && bad "the shim logged an open of the real driver (M5, made-up folder)" || ok "the shim logged no open of the real driver (M5, made-up folder)"
 
 srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "cpu-see-report-test: FAILED"

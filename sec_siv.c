@@ -13,6 +13,7 @@
 #include "sec.h"
 #include "lists.h"
 #include "srs.h"
+#include "cpu_pm.h"   /* 4.0: the PM table reader (SRS_RSMU_DIR, never the real driver in a test) */
 
 #include <ctype.h>
 #include <dirent.h>
@@ -1705,26 +1706,34 @@ static void s_fak_imcs(srs_out *o)
 static void s_fak_pmts(srs_out *o)
 {
     static const int tabs[] = { 200 };
-    char b[64];
+    char b[64], why[200], p[400];
     struct stat st;
+    const char *dir = cpm_report_dir(why, sizeof why);   /* 4.0: SRS_RSMU_DIR, and never the real driver in a test */
     so_tabs(o, tabs, 1);
     so_siv_header(o, "Fake PM tables");
     so_kv(o, "Status", C_ORANGE, "srs-gui has no fake-mode replay; the live PM table is shown in [amd-pmt-0]");
-    if (!stat("/sys/kernel/ryzen_smu_drv/pm_table", &st)) {
-        so_kv(o, "pm_table", C_GREEN, "/sys/kernel/ryzen_smu_drv/pm_table present");
+    if (!dir) { so_kv(o, "pm_table", C_GRAY, why); return; }
+    snprintf(p, sizeof p, "%s/pm_table", dir);
+    if (!stat(p, &st)) {
+        snprintf(b, sizeof b, "%s present", p);
+        so_kv(o, "pm_table", C_GREEN, b);
         {   /* binary attributes: pm_table_version is a u32, pm_table_size a u64 (bytes) */
             unsigned char raw[8] = { 0 };
-            FILE *f = fopen("/sys/kernel/ryzen_smu_drv/pm_table_version", "rb");
-            size_t n = f ? fread(raw, 1, sizeof raw, f) : 0;
-            if (f) fclose(f);
+            ssize_t n = cpm_read_file(dir, "pm_table_version", raw, sizeof raw);
             if (n >= 4) { unsigned x; memcpy(&x, raw, 4); snprintf(b, sizeof b, "0x%06X", x); so_kv(o, "pm_table_version", C_TEAL, b); }
             memset(raw, 0, sizeof raw);
-            f = fopen("/sys/kernel/ryzen_smu_drv/pm_table_size", "rb");
-            n = f ? fread(raw, 1, sizeof raw, f) : 0;
-            if (f) fclose(f);
+            n = cpm_read_file(dir, "pm_table_size", raw, sizeof raw);
             if (n == 8) { unsigned long long x; memcpy(&x, raw, 8); snprintf(b, sizeof b, "%llu bytes", x); so_kv(o, "pm_table_size", C_TEAL, b); }
         }
-        if (rd_str("/sys/kernel/ryzen_smu_drv/version", b, sizeof b)) so_kv(o, "SMU firmware", C_TEAL, b);
+        {   /* the SMU firmware: the first line of "version" */
+            char v[64] = "";
+            ssize_t n = cpm_read_file(dir, "version", v, sizeof v - 1);
+            if (n > 0) {
+                v[n] = 0;
+                v[strcspn(v, "\r\n")] = 0;
+                if (v[0]) so_kv(o, "SMU firmware", C_TEAL, v);
+            }
+        }
     } else so_kv(o, "pm_table", C_GRAY, "ryzen_smu driver not loaded");
 }
 

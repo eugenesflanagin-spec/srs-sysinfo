@@ -103,6 +103,7 @@
 { "cpu-compute", "sections-tools--cpu-compute-benchmark" },
 { "cpu-export", "sections-processors--cpu-export" },
 { "cpu-levels", "sections-processors--cpu-idle-levels" },
+{ "cpu-monitor", "sections-processors--cpu-monitor" },
 { "cpu-oc-data", "sections-processors--cpu-oc-data" },
 { "cpu-smu", "sections-processors--cpu-smu" },
 { "cpu-speeds", "sections-processors--cpu-speeds" },
