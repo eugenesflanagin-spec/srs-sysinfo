@@ -292,11 +292,16 @@ int cs_precheck(const char *root, cs_read *out)
     return 1;
 }
 
-static pthread_mutex_t read_mu = PTHREAD_MUTEX_INITIALIZER;   /* one reading at a time in this process */
+/* the one SMU lock of this process (4.0: read_mu renamed and exported, contract section 2): one SMU / SMN / PM-table
+   access at a time; cs_smu_read holds it for the whole reading, as read_mu did */
+static pthread_mutex_t smu_mu = PTHREAD_MUTEX_INITIALIZER;
+
+void cs_smu_lock(void) { pthread_mutex_lock(&smu_mu); }
+void cs_smu_unlock(void) { pthread_mutex_unlock(&smu_mu); }
 
 int cs_smu_read(const char *root, cs_read *out)
 {
-    static ct_core c[CT_MAX_CORES];   /* under read_mu */
+    static ct_core c[CT_MAX_CORES];   /* under smu_mu */
     static int ccd[CT_MAX_CORES], cin[CT_MAX_CORES], a[CT_MAX_CORES], b[CT_MAX_CORES];
     const cs_family *f;
     char dir[600], why[240] = "";
@@ -304,17 +309,17 @@ int cs_smu_read(const char *root, cs_read *out)
     if (!cs_precheck(root, out)) return -1;
     f = cs_family_of(out->codename);
     snprintf(dir, sizeof dir, "%s/sys/kernel/ryzen_smu_drv", root);
-    pthread_mutex_lock(&read_mu);
+    pthread_mutex_lock(&smu_mu);
     n = ct_cores_at(root, c, CT_MAX_CORES);
     if (n <= 0) {
-        pthread_mutex_unlock(&read_mu);
+        pthread_mutex_unlock(&smu_mu);
         out->state = COS_FAILED;
         snprintf(out->why, sizeof out->why, "the CPU's cores could not be read (/sys/devices/system/cpu)");
         return -1;
     }
     out->layout_ok = cs_layout(c, n, ccd, cin);
     if (out->layout_ok < 0 && f->arg == CS_ARG_CCD_CORE) {
-        pthread_mutex_unlock(&read_mu);
+        pthread_mutex_unlock(&smu_mu);
         out->layout_ok = 0;
         out->state = COS_NOT_YET;
         snprintf(out->why, sizeof out->why, "this CPU's layout (more than 8 cores sharing one L3 cache, or two cores on one "
@@ -329,7 +334,7 @@ int cs_smu_read(const char *root, cs_read *out)
         rc = one_pass(dir, f, c, n, ccd, cin, a, out->raw, out->raw_core, &out->nraw, &echo_a, why, sizeof why);
         if (!rc) rc = one_pass(dir, f, c, n, ccd, cin, b, out->raw, out->raw_core, &out->nraw, &echo_b, why, sizeof why);
         if (rc < 0) {
-            pthread_mutex_unlock(&read_mu);
+            pthread_mutex_unlock(&smu_mu);
             out->state = COS_FAILED;
             snprintf(out->why, sizeof out->why, "%s", why);
             return -1;
@@ -344,7 +349,7 @@ int cs_smu_read(const char *root, cs_read *out)
         out->n = n;
         for (i = 0; i < n; i++) { out->core[i] = c[i].index; out->co[i] = a[i]; }
     }
-    pthread_mutex_unlock(&read_mu);
+    pthread_mutex_unlock(&smu_mu);
     if (ok) {
         out->state = COS_OK;
         if (!out->layout_ok)

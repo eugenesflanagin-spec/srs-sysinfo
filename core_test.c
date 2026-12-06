@@ -114,15 +114,24 @@ static int stop_seen(const ctest_req *rq) { return rq->stop && __atomic_load_n(r
 
 void ctest_run(const ctest_req *rq, ctest_out *out)
 {
-    worker *w[CTEST_MAX_CPUS];
-    int abandoned[CTEST_MAX_CPUS] = { 0 };
+    worker **w;
+    int *abandoned;
     int nw = 0, i, v = CTEST_PASS;
     double t0, end, wait_end, after = 0;
 
-    out->verdict = CTEST_NOTHREAD;
+    out->verdict = CTEST_BADREQ;
     out->after_s = 0;
     out->cpu = -1;
-    if (rq->ncpu < 1 || rq->ncpu > CTEST_MAX_CPUS) return;
+    if (rq->ncpu < 1 || !rq->cpus || !(rq->watchdog_s > 0)) return;   /* the caller's error: nothing started (NaN too) */
+    /* the per-call arrays on the heap: no fixed cap on the number of CPUs */
+    w = calloc((size_t)rq->ncpu, sizeof *w);
+    abandoned = calloc((size_t)rq->ncpu, sizeof *abandoned);
+    if (!w || !abandoned) {
+        free(w);
+        free(abandoned);
+        out->verdict = CTEST_NOTHREAD;   /* out of memory */
+        return;
+    }
     t0 = now_s();
     end = t0 + rq->secs;
 
@@ -194,6 +203,8 @@ void ctest_run(const ctest_req *rq, ctest_out *out)
         }
         w_unref(w[i]);
     }
+    free(w);
+    free(abandoned);
     out->verdict = v;
     out->after_s = after;
 }

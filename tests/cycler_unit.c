@@ -15,8 +15,12 @@
 #include "cpu_loads.h"
 #include "bench_compute.h"
 #include "cycler.h"
+#include "core_test.h"
 #include "sec.h"
 
+#include <math.h>
+#include <pthread.h>
+#include <sched.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1941,6 +1945,113 @@ static void t_cc_skip_late(void)
     cc_untree();
 }
 
+/* ---- core_test.c's ctest_run on its own (4.0, Task 3a: the review's Minor items) ---- */
+/* a CPU this process may run on (the test is pinned there for a few tenths of a second) */
+static int allowed_cpu(void)
+{
+    cpu_set_t set;
+    int i;
+    if (sched_getaffinity(0, sizeof set, &set)) return 0;
+    for (i = 0; i < CPU_SETSIZE; i++) if (CPU_ISSET(i, &set)) return i;
+    return 0;
+}
+
+static int g_ct_stop;   /* static: only a fault_at_stop worker could outlive the call, and none is asked for here */
+static void *ct_stop_later(void *a) { (void)a; nap(0.3); __atomic_store_n(&g_ct_stop, 1, __ATOMIC_RELEASE); return NULL; }
+static int ct_fail_tick(void *a, double el, double left) { (void)left; ++*(int *)a; return el > 0.2; }
+
+static void ct_req(ctest_req *rq, const int *cpu, double secs)
+{
+    memset(rq, 0, sizeof *rq);
+    rq->cpus = cpu;
+    rq->ncpu = 1;
+    rq->load = CL_INT;
+    rq->secs = secs;
+    rq->watchdog_s = 10;
+}
+
+/* no Stop word and no tick (both NULL): the step runs its time and passes; a Stop word with no tick still stops it; a
+   tick with no Stop word still fails it */
+static void t_ctest_null_stop_tick(void)
+{
+    ctest_req rq;
+    ctest_out out;
+    int cpu = allowed_cpu(), ticks = 0;
+    pthread_t th;
+    double t0;
+    puts("== t_ctest_null_stop_tick");
+    ct_req(&rq, &cpu, 0.4);
+    t0 = mono();
+    memset(&out, 0x55, sizeof out);
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_PASS && out.cpu == -1 && out.after_s == 0, "stop NULL, tick NULL: PASS, no CPU named, after_s 0");
+    CHECK(mono() - t0 >= 0.35 && mono() - t0 < 3.0, "... after its 0.4 s");
+    ct_req(&rq, &cpu, 5.0);
+    g_ct_stop = 0;
+    rq.stop = &g_ct_stop;
+    t0 = mono();
+    if (pthread_create(&th, NULL, ct_stop_later, NULL)) { CHECK(0, "thread for Stop"); return; }
+    ctest_run(&rq, &out);
+    pthread_join(th, NULL);
+    CHECK(out.verdict == CTEST_STOP && mono() - t0 < 2.0, "tick NULL, a Stop word set after 0.3 s: CTEST_STOP, well before its 5 s");
+    ct_req(&rq, &cpu, 5.0);
+    rq.tick = ct_fail_tick;
+    rq.arg = &ticks;
+    t0 = mono();
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_CALLER && ticks >= 1 && mono() - t0 < 2.0, "stop NULL, a tick that fails the step after 0.2 s: CTEST_CALLER");
+}
+
+/* a wrong request is the caller's error: CTEST_BADREQ at once, never "out of memory or threads" (CTEST_NOTHREAD) */
+static void t_ctest_badreq(void)
+{
+    ctest_req rq;
+    ctest_out out;
+    int cpu = allowed_cpu(), ticks = 0;
+    double t0 = mono();
+    puts("== t_ctest_badreq");
+    ct_req(&rq, &cpu, 5.0);
+    rq.tick = ct_fail_tick;
+    rq.arg = &ticks;
+    rq.ncpu = 0;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ && out.cpu == -1 && out.after_s == 0, "ncpu 0: CTEST_BADREQ");
+    rq.ncpu = -3;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "ncpu -3: CTEST_BADREQ");
+    rq.ncpu = 1;
+    rq.cpus = NULL;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "cpus NULL: CTEST_BADREQ");
+    rq.cpus = &cpu;
+    rq.watchdog_s = 0;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "watchdog_s 0: CTEST_BADREQ");
+    rq.watchdog_s = -1;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "watchdog_s -1: CTEST_BADREQ");
+    rq.watchdog_s = NAN;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "watchdog_s NaN: CTEST_BADREQ");
+    CHECK(ticks == 0 && mono() - t0 < 0.5, "no step ran: the tick was never called, no time spent");
+    CHECK(CTEST_BADREQ != CTEST_NOTHREAD, "kept apart from \"out of memory or threads\"");
+}
+
+/* more workers than the old fixed cap of 64 (the arrays are now allocated per call): 70 workers, all pinned to the one
+   CPU this test uses (one CPU loaded, as every test here), pass their 0.3 s */
+static void t_ctest_many(void)
+{
+    ctest_req rq;
+    ctest_out out;
+    int cpus[70], i, c = allowed_cpu();
+    puts("== t_ctest_many");
+    for (i = 0; i < 70; i++) cpus[i] = c;
+    ct_req(&rq, cpus, 0.3);
+    rq.ncpu = 70;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_PASS, "70 workers on one CPU (above the old fixed cap of 64): PASS");
+}
+
 /* the watchdog: a load that stops responding fails its core; the abandoned thread later frees its own memory (ASan) */
 static void t_cc_watchdog(void)
 {
@@ -2015,6 +2126,9 @@ int main(void)
     t_cc_pin_skip();
     t_cc_overnight();
     t_cc_skip_late();
+    t_ctest_null_stop_tick();
+    t_ctest_badreq();
+    t_ctest_many();
     t_cc_watchdog();   /* last: its abandoned thread is gone before the leak check */
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

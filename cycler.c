@@ -705,7 +705,26 @@ static int run_step(int ri, int ts, const int *cpus, int ncpu, int load)
         snprintf(r->why, sizeof r->why, "the load could not start (out of memory or threads)");
         rc = 1;
         break;
-    default: rc = 1;   /* CTEST_CALLER: a machine-check error failed the row; it keeps that reason */
+    case CTEST_CALLER:   /* step_tick saw the row no longer running (a machine-check error): it keeps that reason */
+        if (r->state == CC_RUN) {   /* never left running (step_tick says 1 only when it is not running) */
+            r->state = CC_SKIP;
+            snprintf(r->why, sizeof r->why, "the step was ended with no reason given (an SRS fault); not tested");
+        }
+        rc = 1;
+        break;
+    case CTEST_BADREQ:   /* nothing ran: the row was not tested (a reason it already has is kept) */
+        if (r->state == CC_RUN) {
+            r->state = CC_SKIP;
+            snprintf(r->why, sizeof r->why, "the test step was set up wrongly (an SRS fault); not tested");
+        }
+        rc = 1;
+        break;
+    default:   /* a verdict this file does not know: never a pass, never left running */
+        if (r->state == CC_RUN) {
+            r->state = CC_SKIP;
+            snprintf(r->why, sizeof r->why, "the test step gave an unknown verdict (%d, an SRS fault); not tested", out.verdict);
+        }
+        rc = 1;
     }
     pthread_mutex_unlock(&g_mu);
     return rc;

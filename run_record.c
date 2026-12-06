@@ -108,6 +108,16 @@ int rr_lock_share(const char *name, int *busy)
     return fd;
 }
 
+int rr_lock_busy(const char *name)
+{
+    char p[600];
+    int fd = open(rr_state_path(p, sizeof p, name, 0), O_RDONLY | O_CLOEXEC | O_NOFOLLOW), busy;
+    if (fd < 0) return 0;   /* no lock file: no run ever took it */
+    busy = flock(fd, LOCK_SH | LOCK_NB) && errno == EWOULDBLOCK;
+    close(fd);   /* lets go of the probe's shared hold too */
+    return busy;
+}
+
 /* (gpu_tune_run.c write_synced) */
 int rr_write_synced(const char *path, const char *body)
 {

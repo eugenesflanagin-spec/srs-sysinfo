@@ -45,4 +45,9 @@ int rr_lock_take(const char *name);
    -1 and *busy = 0 = no lock file (no run ever took it) */
 int rr_lock_share(const char *name, int *busy);
 
+/* is the run lock NAME held? 1 = another open file description holds it (a run of another process, or of this one: the
+   probe opens the file anew), 0 = not held, or no lock file (no run ever took it). A short LOCK_SH probe as
+   rr_lock_share, let go at once; it makes no file or folder. A reader's shared hold (rr_lock_share) is not a run: 0 */
+int rr_lock_busy(const char *name);
+
 #endif
