@@ -104,6 +104,7 @@ Some ideas come up again and again in this group. Read these once and the rest i
 - [TPM device](#tpm-device) `tpm-device`
 - [UEFI data](#uefi-data) `uefi-data`
 - [UEFI information](#uefi-information) `uefi-info`
+- [UMC Registers](#umc-registers) `umc-regs`
 
 ---
 ## ACPI PCI root buses  
@@ -1987,3 +1988,47 @@ en-US, Boot Loader GRUB 2.16, BootCurrent Boot0001 ("UEFI OS", the Linux entry),
 **Where Linux gets it.** `/sys/firmware/efi/fw_platform_size` and efivars `SecureBoot`,
 `SetupMode`, `AuditMode`, `DeployedMode`, `Timeout`, `PlatformLang`, `OsIndicationsSupported`,
 `BootCurrent`, `BootOrder`, `Boot####`, and the systemd `Loader*` / `StubInfo` variables.
+
+---
+## UMC Registers  
+`umc-regs` - Linux data
+
+**In plain words.** The memory controller inside an AMD Ryzen 7000 or 9000 desktop CPU (the
+**UMC**, Unified Memory Controller) keeps its settings in registers: the memory clock ratio, the
+timings, the refresh rate, how the memory sticks are mapped. This page (4.0) shows the raw value of
+every one of those registers that has a public name, for each memory channel. It is the expert view
+behind [Memory timings](#memory-timings): that page decodes the timings into numbers; this one shows
+the words they come from.
+
+**What you see.**
+- One block per memory channel ("Channel 0", "Channel 1"): AM5 desktop CPUs have two.
+- One row per register: its **name** (Linux's EDAC name such as `UMCCH_ECC_CTRL` where Linux has
+  one, else a plain label such as "Timings: CL, RAS, RCD"), its **offset** (`0x50204`), its
+  **value** (`0x2626601E`) and the **field names** ZenStates-Core gives the parts of that word
+  (`RCDWR RCDRD RAS CL`).
+- "changed while being read" instead of a value: the two reads of that word gave different values
+  three times in a row (another program was using the same driver at that moment). It is never
+  shown as a number.
+- When the registers cannot be read, one line says why: SRS's GPU service is not set up or not
+  running, an older GPU service that is replaced at its next start, the ryzen_smu driver not
+  loaded or loaded after the service started ("restart it once"), "srs-root is reading the memory
+  controller; try again in a few seconds", or a CPU this read is not made for yet ("UMC registers
+  are read only on Ryzen 7000 / 9000 desktop so far").
+
+**Only named registers, only read.** SRS reads only the registers on its own list: the ones
+ZenStates-Core's DDR5 list names and the ones Linux's EDAC driver names, 57 in all. It never reads
+the words between them, because no public source says that reading them is harmless (some
+hardware clears a register when it is read). The service picks the addresses itself from that
+list: SRS only says which channel. `0x50000` .. `0x50030` describe how system addresses map to the
+memory sticks (an address map, not the address of an error).
+
+**How it is read (SMN).** SRS's GPU service (srs-burnerd, root) asks the ryzen_smu driver: it
+writes the register's 4-byte address to the driver's SMN file, which only **selects** the register
+the driver then reads, and reads the value back, twice per word. The 8-byte form that would write a
+register is never used. It waits for srs-root's own memory-controller read first (the lock file
+`/run/srs-smn.lock`, at most 2 s), so the two never mix. Answers are kept for one second per
+channel, so asking again at once reads nothing new.
+
+**Where Linux gets it.** srs-burnerd's `umc_read` (SRS's GPU service; Setup on the SRS Burner page),
+through `/sys/kernel/ryzen_smu_drv` (the ryzen_smu driver). Register names: ZenStates-Core
+(`Dictionaries/DDR5Dictionary.cs`) and Linux `drivers/edac/amd64_edac.h` (facts only, no code copied).

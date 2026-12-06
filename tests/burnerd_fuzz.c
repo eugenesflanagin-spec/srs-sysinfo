@@ -126,6 +126,19 @@ static void make_root(void)
     put_file("sys/class/drm/card1/device/vendor", "0x1002\n", 7);
     put_file("sys/class/drm/card1/device/power/runtime_status", "active\n", 7);
     put_file("sys/class/drm/card1/device/hwmon/hwmon1/temp1_label", "junction\n", 9);
+    {   /* 4.0 chain C: a made-up Ryzen 7000 and its ryzen_smu folder, so cpu_pm_read and umc_read reach their readers; "smn" is a
+           plain scratch file here (a select lands in it and is read back), the lock file is there */
+        static const char ci[] = "vendor_id\t: AuthenticAMD\ncpu family\t: 25\nmodel\t\t: 97\n";
+        static const unsigned char ver[4] = { 0x04, 0x01, 0x54, 0x00 };
+        static float pm[426];
+        mk("sys/kernel/ryzen_smu_drv");
+        put_file("proc/cpuinfo", ci, sizeof ci - 1);
+        put_file("sys/kernel/ryzen_smu_drv/codename", "20\n", 3);
+        put_file("sys/kernel/ryzen_smu_drv/pm_table_version", ver, 4);
+        put_file("sys/kernel/ryzen_smu_drv/pm_table", pm, sizeof pm);
+        put_file("sys/kernel/ryzen_smu_drv/smn", "", 0);
+        put_file("run/srs-smn.lock", "", 0);
+    }
 }
 
 static const char od0[] = "OD_SCLK_OFFSET:\n300Mhz\nOD_MCLK:\n0: 676Mhz\n1: 1375MHz\nOD_VDDGFX_OFFSET:\n-110mV\nOD_RANGE:\n"
@@ -144,7 +157,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t i;
     if (size > BD_MAX_LINE + 16) return 0;
     if (!bd_parse((const char *)data, size, &rq, err, sizeof err)) {
-        if (rq.method < BDM_STATUS || rq.method > BDM_CPU_CO_READ) abort();   /* (3.2: the CO read is the last) */
+        if (rq.method < BDM_STATUS || rq.method > BDM_EC_READ) abort();   /* (4.0 chain C: ec_read is the last) */
+        /* 4.0 chain C: the four hardware reads name no card, no session, nothing to wake; umc_read names a channel 0 .. 15 and
+           nothing else; no other request carries a channel */
+        if (BDM_IS_HWREAD(rq.method) && (rq.has_pci || rq.wake || rq.has_session || rq.has_name || rq.want.override_lact)) abort();
+        if (rq.method == BDM_UMC_READ && (!rq.has_channel || rq.channel < 0 || rq.channel > BD_UMC_MAX_CHANNEL)) abort();
+        if (rq.method != BDM_UMC_READ && (rq.has_channel || rq.channel)) abort();
         if (rq.method == BDM_CPU_CO_READ && (rq.has_pci || rq.wake || rq.has_session || rq.has_name)) abort();   /* no fields at all */
         if (rq.method == BDM_VF_SNAPSHOT && !rq.has_pci) abort();
         if (rq.method == BDM_APPLY_LOCK && (!rq.want.has_lock || rq.want.lock_min_mhz < 1 || rq.want.lock_max_mhz < 1 || rq.want.unlock)) abort();

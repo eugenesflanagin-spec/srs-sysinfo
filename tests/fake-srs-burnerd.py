@@ -38,8 +38,11 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
               "status" is answered only after 1.5 s (longer than SRS waits for it); FAKE_END_FAIL=CODE - an end with the start values back
               ("restore": "start") is answered with an error of that code (the session is over: no second try).
     locked    like tuning, but its changes are locked (no-agreement): every change is refused with that code
+    v16       (4.0 chain C) an older srs-burnerd, protocol 1.6 (SRS 3.2): status says 1.6 with cpu-co-read-v1, and every
+              request it does not know (cpu_pm_read, umc_read, ...) gets srs-burnerd 1.6's own refusal, "unknown method: ..."
+              (code bad-request), as a service running from before an update does until its next start
 
-In every mode but tuning and locked, any request other than "status" and "gpu_capabilities" is logged and refused: the
+In every mode but tuning, locked and v16, any request other than "status" and "gpu_capabilities" is logged and refused: the
 test then fails, because SRS may only ever send those two there. Prints "ready" when it listens; ends on SIGTERM.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -239,8 +242,9 @@ def main():
             res = {
                 "service": "something-else" if mode == "foreign" else "srs-burnerd",
                 "version": SRS_VERSION + "@CUT@" if mode == "hostile" else "2.98.0" if mode == "otherver" else SRS_VERSION, "build": SRS_VERSION,
-                "protocol_major": 2 if mode == "old" else 1, "protocol_minor": 2 if tuning else 0,
-                "capabilities": TUNE_CAPS if tuning else CAPS + ["nvidia-tuning-v1"] if mode == "nvhostile" else CAPS,
+                "protocol_major": 2 if mode == "old" else 1, "protocol_minor": 2 if tuning else 6 if mode == "v16" else 0,
+                "capabilities": TUNE_CAPS if tuning else CAPS + ["nvidia-tuning-v1"] if mode == "nvhostile" else
+                CAPS + ["cpu-co-read-v1"] if mode == "v16" else CAPS,
                 "mode": "@HOSTILE@" if mode == "hostile" else "tuning" if mode == "tuning" else "read-only",
                 "writes_locked": {"code": "no-agreement", "why": "changes are locked: the GPU tuning agreement has not been accepted for "
                                   "this service"} if mode == "locked" else None,
@@ -286,6 +290,13 @@ def main():
         if tuning:
             with lock:
                 return change(req, card, log, mode, allow_lact)
+        if mode == "v16" and method != "cpu_co_read":   # srs-burnerd 1.6's own words for a method it does not know
+            return {"ok": False, "code": "bad-request", "error": "unknown method: %s (this srs-burnerd knows status, gpu_capabilities, "
+                    "gpu_telemetry, gpu_reset_events, gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, "
+                    "gpu_apply_power_limit, gpu_apply_settings, gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, "
+                    "tuning_session_end, set_boot_profile, clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, "
+                    "gpu_apply_zero_rpm, gpu_reset_fan, gpu_vf_snapshot, gpu_apply_locked_core_clock, gpu_reset_locked_core_clock "
+                    "and cpu_co_read)" % str(method)[:40]}
         return {"ok": False, "error": f"REFUSED by the fake service: {method}", "code": "bad-request"}
 
     def serve(conn):

@@ -91,7 +91,7 @@ Information Viewer by Ray Hinchliffe (RH Software), built to improve on it and
 free for the Linux and open-source community. It is an independent project,
 not affiliated with SIV or its author, and contains no SIV code or data.
 
-It provides a GTK 3 GUI (srs-gui) with 564 report items, a CPU burn-in /
+It provides a GTK 3 GUI (srs-gui) with 565 report items, a CPU burn-in /
 stress tester, a per-core CPU test (Core Cycler), a GPU burn-in,
 Dhrystone/Whetstone, memory-latency, CPU,
 GPU and other benchmarks, a
@@ -151,6 +151,11 @@ for f in %{buildroot}%{_datadir}/applications/*.desktop; do desktop-file-validat
 # file in /etc/srs-burner, the notes in /var/lib/srs-burnerd) and how to delete it.
 # The same steps as packaging/arch/srs-sysinfo.install and
 # packaging/debian/srs-sysinfo.prerm (tests/package-hooks-test.sh).
+# 4.0: /run/srs-smn.lock (srs-root and SRS's GPU service read the memory
+# controller one at a time) is made at once, not only at the next start.
+%post
+%tmpfiles_create srs-smn.conf
+
 %preun
 if [ $1 -eq 0 ]; then
   srs_prog=%{_prefix}/lib/srs/srs-burnerd
@@ -215,6 +220,7 @@ fi
 %{_unitdir}/srs-root@.service
 %{_unitdir}/srs-burnerd.socket
 %{_unitdir}/srs-burnerd.service
+%{_tmpfilesdir}/srs-smn.conf
 %dir %{_prefix}/lib/srs
 %{_prefix}/lib/srs/srs-burnerd
 %{_datadir}/applications/srs-gui.desktop

@@ -57,3 +57,13 @@ pre_remove() {
 post_remove() {
   systemctl daemon-reload >/dev/null 2>&1 || true
 }
+
+# 4.0: /run/srs-smn.lock (srs-root and SRS's GPU service read the AMD memory controller one at a time; packaging/tmpfiles/
+# srs-smn.conf) is made at once, not only at the next start (pacman's tmpfiles hook does the same; this is harmless twice)
+post_install() {
+  systemd-tmpfiles --create srs-smn.conf >/dev/null 2>&1 || true
+}
+
+post_upgrade() {
+  post_install
+}

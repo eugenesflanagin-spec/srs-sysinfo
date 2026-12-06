@@ -54,7 +54,16 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_VF_SNAPSHOT,             /* gpu_vf_snapshot            pci: the voltage / clock curve, READ only */
        BDM_APPLY_LOCK,              /* gpu_apply_locked_core_clock core_lock_min_mhz, core_lock_max_mhz */
        BDM_RESET_LOCK,              /* gpu_reset_locked_core_clock the clock lock removed (NVML's reset) */
-       BDM_CPU_CO_READ };           /* cpu_co_read                (no fields): every core's CO, READ only (3.2, protocol 1.6) */
+       BDM_CPU_CO_READ,             /* cpu_co_read                (no fields): every core's CO, READ only (3.2, protocol 1.6) */
+       /* 4.0 chain C (protocol 1.8; burnerd_hwread.c): the CPU hardware reads, READ only, no agreement needed. The client never
+          names an address: umc_read takes a channel number, the others take nothing (msr_read: one MSR of the service's own
+          list from task 10 on) */
+       BDM_CPU_PM_READ,             /* cpu_pm_read                (no fields): the PM table, at most one fresh read per user a second */
+       BDM_MSR_READ,                /* msr_read                   (task 10; until then "not-here", not built yet) */
+       BDM_UMC_READ,                /* umc_read                   channel: one memory channel's named UMC registers */
+       BDM_EC_READ };               /* ec_read                    (task 11; until then "not-here", not built yet) */
+#define BDM_IS_HWREAD(m) ((m) >= BDM_CPU_PM_READ && (m) <= BDM_EC_READ)
+#define BD_UMC_MAX_CHANNEL 15       /* umc_read's "channel": 0 .. 15 here; the service then checks the CPU's own count */
 #define BDM_IS_WRITE(m) (((m) >= BDM_APPLY_VOLTAGE && (m) <= BDM_RESET_DEFAULTS) || (m) == BDM_APPLY_LOCK || (m) == BDM_RESET_LOCK)
 #define BDM_IS_SESSION(m) ((m) >= BDM_SESSION_BEGIN && (m) <= BDM_SESSION_END)
 #define BDM_IS_BOOT(m) ((m) >= BDM_BOOT_SET && (m) <= BDM_BOOT_APPLY)
@@ -87,6 +96,8 @@ typedef struct {
     int fan_full_c;                 /* ... "fan_full_c": the typed confirmation (BF_NONE = not given) */
     int has_zero, zero_rpm;         /* gpu_apply_zero_rpm: "zero_rpm" */
     int zero_stop_c;                /* ... "zero_rpm_stop_c" (BF_NONE = leave it) */
+    /* 4.0 chain C */
+    int has_channel, channel;       /* umc_read: "channel", 0 .. BD_UMC_MAX_CHANNEL (required) */
 } bd_request;
 enum { BD_RESTORE_NONE, BD_RESTORE_START, BD_RESTORE_KEEP };
 

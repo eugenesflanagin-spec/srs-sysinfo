@@ -9,16 +9,19 @@
 # [machine-checks] reads a made-up kernel log (SRS_TESTING=1 + SRS_TEST_CPUSEE_KMSG, raw /dev/kmsg records): the counts, one
 # plain-English line per report, "not checked" for a restricted log, "since the oldest kernel line still kept" for a wrapped
 # one, and `sysreport-search cpu mce --follow` printing a report appended while it runs. The real /dev/kmsg is never read.
-#   tests/cpu-items-test.sh SYSREPORT-SEARCH
+# [umc-regs] (task 9): without a service it says why and shows no register; with SRS-BURNERD-TEST and FAKE-SYSFS.SO given, through
+# srs-burnerd's TEST build on a made-up root (made-up SMN, tests/fake_hw_c.c): a labelled row per named register, per channel.
+#   tests/cpu-items-test.sh SYSREPORT-SEARCH [SRS-BURNERD-TEST FAKE-SYSFS.SO]
 # SAFETY: made-up folders only; reads this PC's cpufreq / k10temp like every report (world-readable sysfs). No root, no SMU
 # command, no MSR, no write.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
-BIN=${1:-}
-[ -x "$BIN" ] || { echo "usage: $0 SYSREPORT-SEARCH"; exit 2; }
+BIN=${1:-}; BDT=${2:-}; SHIM=${3:-}
+[ -x "$BIN" ] || { echo "usage: $0 SYSREPORT-SEARCH [SRS-BURNERD-TEST FAKE-SYSFS.SO]"; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd)
-TMP=$(mktemp -d); trap 'chmod -R u+rwX "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
+TMP=$(mktemp -d); DPID=
+trap '[ -n "$DPID" ] && kill "$DPID" 2>/dev/null; chmod -R u+rwX "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 . "$HERE/private-runtime.sh" "$TMP"
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
@@ -26,6 +29,8 @@ bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
 has() { grep -qF -- "$2" <<<"$1" && ok "$3" || { bad "$3"; printf '        wanted: %s\n' "$2"; }; }
 hasnt() { grep -qF -- "$2" <<<"$1" && { bad "$3"; printf '        did not want: %s\n' "$2"; } || ok "$3"; }
 run() { timeout 60 "$BIN" "-save=$1=STDOUT" --no-redact 2>&1; }
+# 4.0 task 9: an unreadable pm_table (and [umc-regs]) ask SRS's GPU service; also when run by hand, never the real one
+export SRS_BURNERD_SOCKET=${SRS_BURNERD_SOCKET:-/nonexistent/srs-test-no-srs-burnerd.sock}
 NC=$(lscpu -p=CORE,SOCKET 2>/dev/null | grep -v '^#' | awk -F, '$2==0' | sort -u | wc -l)
 NOTREAD="not read (waits for a check on a real CPU)"
 CONF=ppt_limit,ppt,tdc_limit,tdc,edc_limit,edc,thm_limit
@@ -149,6 +154,40 @@ kill -TERM "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; frc=$?
 has "$(cat "$TMP/follow.out")" "Core 7: corrected error in the Decode Unit (bank 3)" "the new report is printed"
 has "$(cat "$TMP/follow.out")" "totals now: 6 corrected, 2 uncorrected or deferred, 1 logged but not decoded" "... with the new totals"
 [ "$frc" = 0 ] && ok "--follow ends cleanly on SIGTERM (exit 0)" || bad "--follow exit $frc"
+
+echo "== [umc-regs] (task 9): the named UMC registers, through SRS's GPU service"
+n=$("$BIN" --list | grep -c '^umc-regs\b'); [ "$n" = 1 ] && ok "--list names umc-regs once" || bad "umc-regs listed $n times"
+O=$(run '[umc-regs]')
+has "$O" "UMC Registers" "the page has its title"
+has "$O" "test mode" "a test without a test socket: nothing asked, and it says so"
+hasnt "$O" "0x50204" "... and shows no register"
+if [ -n "$BDT" ] && [ -x "$BDT" ] && [ -f "$SHIM" ]; then
+    R=$TMP/root; SMU=$R/sys/kernel/ryzen_smu_drv; SOCK=$TMP/run/srs-burnerd.sock; CONF=$TMP/etc/srs-burner/srs-burnerd.conf
+    mkdir -p "$SMU" "$R/proc" "$R/run" "$TMP/run" "$TMP/etc/srs-burner"; chmod 755 "$TMP/etc/srs-burner"
+    printf 'vendor_id\t: AuthenticAMD\ncpu family\t: 25\nmodel\t\t: 97\n' >"$R/proc/cpuinfo"
+    echo 20 >"$SMU/codename"; : >"$SMU/smn"; : >"$R/run/srs-smn.lock"
+    printf '0x00050204 0x2626601E\n0x00150204 0x2828601E\n' >"$R/fake_smn"   # every other named word reads 0xFFFFFFFF
+    printf 'allowed_uids = %s\n' "$(id -u)" >| "$CONF"; chmod 644 "$CONF"
+    SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh \
+        FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent LD_PRELOAD=$SHIM FAKE_SYSFS_ROOT=$R FAKE_SYSFS_LOG=$TMP/hw.log \
+        "$BDT" >"$TMP/daemon.log" 2>&1 &
+    DPID=$!
+    for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && [ -S "$SOCK" ] && break; sleep 0.05; done
+    O=$(SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK run '[umc-regs]')
+    kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=
+    has "$O" "Channel 0" "through the test service: channel 0"
+    has "$O" "Channel 1" "... and channel 1 (two on AM5)"
+    grep -E "^Register +Offset +Value +Field names \(ZenStates-Core\)" <<<"$O" >/dev/null && ok "the grid's header row" || bad "the grid's header row"
+    grep -E "^Timings: CL, RAS, RCD +0x50204 +0x2626601E +RCDWR RCDRD RAS CL" <<<"$O" >/dev/null && ok "a labelled row: name, offset, value, ZenStates-Core's field names" \
+        || { bad "the labelled row of 0x50204"; grep -F 0x50204 <<<"$O"; }
+    has "$O" "0x2828601E" "channel 1's own value"
+    grep -E "^UMCCH_ECC_CTRL +0x5014C +0xFFFFFFFF +-" <<<"$O" >/dev/null && ok "a Linux EDAC name, no field names" || bad "the EDAC row"
+    hasnt "$O" "0x50004" "no unnamed offset"
+    ! grep -q -e BLOCKED -e DENIED -e FORBIDDEN "$TMP/hw.log" && grep -q "select 0x00050204" "$TMP/hw.log" && ok "the made-up SMN only (no BLOCKED / FORBIDDEN)" \
+        || { bad "the made-up SMN log"; grep -e BLOCKED -e FORBIDDEN "$TMP/hw.log"; }
+else
+    echo "  skip  [umc-regs] through the service (no SRS-BURNERD-TEST / FAKE-SYSFS.SO given)"
+fi
 
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "ALL OK" || echo "cpu-items-test: FAILED"
