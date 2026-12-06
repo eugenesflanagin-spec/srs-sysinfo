@@ -32,18 +32,23 @@
  *
  * The runner contract (Tasks 10 and 11):
  *   csr_next(s, &a)          what to do next (const: asking changes nothing);
- *   csr_begin(s, &a)         right before the action starts (before any CO of it is written). Refused (-1) when an
- *                            action is already in flight, at DONE, or when a is not what csr_next gives now;
+ *   csr_begin(s, &a)         right before the action starts (before any CO of it is written). It settles the state
+ *                            first (cur is then the core the action tests). Refused (-1) when an action is already in
+ *                            flight, at DONE, when a is not what csr_next gives now, or when a's core is not cur;
  *   ... the action runs; csr_late_error(s, j) for every machine-check error tied to another core ...
  *   csr_result(s, pass, why) its verdict. Refused (-1), with nothing changed, when no action was begun (a contract
  *                            error: no csr_begin, a second csr_result, or after csr_crash);
- *   csr_crash(s, k, v, why)  at Resume after the PC went down (no csr_result follows; no action is in flight after it).
+ *   csr_crash(s, k, v, why)  at Resume after the PC went down (no csr_result follows). It drops a void action as
+ *                            csr_json does and always leaves a settled state with no action in flight.
  * csr_late_error may come at any time; csr_begin is what tells the two windows apart:
  *   - in flight (begun, no verdict yet): an error that restarts the final run (PH_FINAL / PH_LATE), or that names the
  *     core under test in PH_CORES, makes the action VOID (inflight = 2): its PASS is dropped (it ran with values that
  *     no longer hold), its FAIL is still charged to the core under test as it stands now (PH_CORES: a fail of its
  *     present step; PH_FINAL: a final-run fail, without a second restart of the round). A late wait's verdict is
- *     dropped. A FAIL is never dropped.
+ *     dropped. A void FAIL is dropped in one case only: when the late error itself already ENDED the core under test
+ *     (BIOS_FAIL at its BIOS check, FOUND at its BIOS value by the back-off, CAP_FAIL in the final run). That is safe:
+ *     the core is then out of the search or sits at its BIOS value b, and the failed value was below b (a FOUND value
+ *     stays above every value that failed on its core). A FAIL of an action that was not void is never dropped.
  *   - between actions: nothing is void. The core about to be tested is charged (a fail of its step, STEPPING at its
  *     last Quick pass); a final-run error restarts the round; the next action and its verdict are real.
  * csr_json writes the state as Resume finds it, with no action in flight: an action cut short is tested again, a void
@@ -109,8 +114,10 @@ void  csr_crash(csr_state *s, int idx, int value, const char *why);
      WAIT: BIOS_FAIL "machine-check error before its turn, at your BIOS value";
      the core under test / about to be tested: a fail of its step, charged at the shallower of its step's value and
      its last Quick pass (STEPPING) - never at a value that was not on the core; in flight the action is void, and a
-     second error in the same action is not charged again (the runner reports an error tied to the test core as
-     the test's FAIL through csr_result; this path is for the rest);
+     second error in the same action is not charged again while the core is still searched. Once the first error
+     ended it FOUND at its BIOS value, a second one is the FOUND rule: CAP_FAIL "machine-check error at your BIOS
+     value" (the safe side). (The runner reports an error tied to the test core as the test's FAIL through
+     csr_result; this path is for the rest);
      a reopened core still waiting its turn: no change (one error is charged once).
    PH_FINAL / PH_LATE, a FOUND core: a final-run fail (final_round++), the rotation restarts.
    BIOS_FAIL / CAP_FAIL / SKIPPED (F26), PH_DONE, a bad idx: no change. */

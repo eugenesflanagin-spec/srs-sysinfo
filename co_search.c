@@ -334,8 +334,10 @@ int csr_begin(csr_state *s, const csr_action *a)
 {
     csr_action mine;
     if (!ok_n(s) || !a || s->inflight) return -1;
+    settle(s);   /* cur is the core the action tests (never a stale one), whatever came before */
     csr_next(s, &mine);
     if (mine.kind == CSR_ACT_DONE || !same_action(&mine, a, s->n)) return -1;
+    if (mine.kind == CSR_ACT_TEST ? s->cur != a->test_idx : s->cur != -1) return -1;
     s->inflight = 1;
     return 0;
 }
@@ -381,12 +383,10 @@ int csr_result(csr_state *s, int pass, const char *why)
     }
 }
 
-void csr_crash(csr_state *s, int idx, int value, const char *why)
+static void crash_charge(csr_state *s, int idx, int value, const char *why)
 {
     csr_core *c;
     const char *w = why && *why ? why : W_CRASH;
-    if (!ok_n(s)) return;
-    s->inflight = 0;   /* the PC went down: no action is in flight, no verdict follows */
     if (!ok_idx(s, idx)) return;
     c = &s->c[idx];
     if (s->phase == CSR_PH_DONE) return;
@@ -406,6 +406,17 @@ void csr_crash(csr_state *s, int idx, int value, const char *why)
         s->cur = -1;
         settle(s);
     }
+}
+
+void csr_crash(csr_state *s, int idx, int value, const char *why)
+{
+    if (!ok_n(s)) return;
+    /* the PC went down: no action is in flight and no verdict follows. A void one is dropped as csr_json does (a void
+       final turn restarts the round); every path below leaves a settled state, so cur is never a stale core */
+    if (s->inflight == 2 && s->phase == CSR_PH_FINAL) s->cur = -1;
+    s->inflight = 0;
+    crash_charge(s, idx, value, why);
+    settle(s);
 }
 
 void csr_late_error(csr_state *s, int idx)
