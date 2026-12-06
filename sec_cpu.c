@@ -33,6 +33,7 @@ static unsigned long long __rdtsc(void) { return 0; }
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
+#include "cpu_pm.h"   /* 4.0: the PM table map and reader */
 
 #define SYSCPU "/sys/devices/system/cpu"
 
@@ -970,40 +971,21 @@ static double base_clock_mhz(double *tsc_out, double *nom_out)
 }
 
 /* FCLK / UCLK / MCLK in MHz from the PM table: 1 if this table layout is known and the values make
-   sense. Known: Zen 4 desktop (Raphael, ryzen_smu codename 20; PM table 0x5401xx): floats 70 / 74 / 78. */
+   sense. Known: Zen 4 desktop (Raphael, ryzen_smu codename 20; PM table 0x5401xx): floats 70 / 74 / 78.
+   The map and the reader are cpu_pm.c's (4.0); the gate here is the one this function always had: any 0x5401xx table, no
+   core-count limit, so FCLK / UCLK / MCLK still show on 12- and 16-core Ryzen 7000. */
 static int smu_fabric_clocks(double *fclk, double *uclk, double *mclk, char *why, size_t wn)
 {
-    const char *dir = getenv("SRS_RSMU_DIR");
-    char p[400], cn[32] = "";
+    const char *dir = cpm_report_dir(why, wn);
     unsigned ver = 0;
-    unsigned char raw[4];
-    float t[128];
-    size_t got;
-    FILE *f;
-    if (!dir || !*dir) dir = RSMU;
-    snprintf(p, sizeof p, "%s/pm_table", dir);
-    if (!path_exists(p)) { snprintf(why, wn, "needs the ryzen_smu driver (%s)", dir); return 0; }
-    snprintf(p, sizeof p, "%s/pm_table_version", dir);
-    if ((f = fopen(p, "rb"))) { if (fread(raw, 1, 4, f) == 4) memcpy(&ver, raw, 4); fclose(f); }
-    snprintf(p, sizeof p, "%s/codename", dir);
-    rd_str(p, cn, sizeof cn);
-    if (!((ver & 0xFFFF00u) == 0x540100u || (!ver && atoi(cn) == 20))) {
-        char t[128];
-        smu_codename_text(cn, t, sizeof t);
-        snprintf(why, wn, "PM table layout not known (codename %s, version 0x%06X)", t, ver);
-        return 0;
-    }
-    snprintf(p, sizeof p, "%s/pm_table", dir);
-    if (!(f = fopen(p, "rb"))) { snprintf(why, wn, "pm_table not readable"); return 0; }
-    got = fread(t, 1, sizeof t, f);
-    fclose(f);
-    if (got < 79 * sizeof(float)) { snprintf(why, wn, "pm_table too short"); return 0; }
-    *fclk = t[70]; *uclk = t[74]; *mclk = t[78];
-    if (!(*fclk >= 400 && *fclk <= 4000 && *uclk >= 400 && *uclk <= 4000 && *mclk >= 400 && *mclk <= 4500 &&
-          (fabs(*uclk - *mclk) < 5 || fabs(*uclk * 2 - *mclk) < 5))) {
-        snprintf(why, wn, "PM table values out of range (layout differs)");
-        return 0;
-    }
+    int cn = -1, n = 0, ea = 0;
+    static float t[1024];
+    cpm_vals v;
+    if (!dir) return 0;
+    if (cpm_read_dir(dir, &ver, &cn, t, 1024, &n, &ea, why, wn) != 0) return 0;
+    memset(&v, 0, sizeof v);
+    if (cpm_decode_fabric(ver, cn, t, n, &v, why, wn) != 0) return 0;
+    *fclk = v.v[CPMF_FCLK]; *uclk = v.v[CPMF_UCLK]; *mclk = v.v[CPMF_MCLK];
     return 1;
 }
 
@@ -1013,14 +995,12 @@ static int smu_fabric_clocks(double *fclk, double *uclk, double *mclk, char *why
    271 VCORE (V, telemetry), 275 VID (V, requested), 301-308 core voltage, 309-316 core temperature, 317-324 core
    effective clock (GHz). Checked on a 7800X3D against the Super-I/O Vcore, k10temp Tctl and cpufreq; indices as
    listed by QTuxTimings / TuxTimings (facts only). Every value is range-checked: < 0 = not valid. */
-#define PMC_MAXC 8
+#define PMC_MAXC CPM_MAXC
 typedef struct {
     double ppt, ppt_lim, hotspot, vcore, vid;
     int ncore;
     double cv[PMC_MAXC], ct[PMC_MAXC], cf[PMC_MAXC];
 } pm_cpu;
-
-static double pmc_in(const float *t, int i, double lo, double hi) { return t[i] >= lo && t[i] <= hi ? t[i] : -1; }
 
 static int physical_cores(void)
 {
@@ -1032,42 +1012,33 @@ static int physical_cores(void)
     return n;
 }
 
+/* a decoded field as this file's code always had it: the value, or -1 = not valid / not mapped */
+static double pmc_v(const cpm_vals *v, int id) { return v->have[id] == CPM_OK ? v->v[id] : -1; }
+
 static int pm_cpu_read(pm_cpu *o, char *why, size_t wn)
 {
-    const char *dir = getenv("SRS_RSMU_DIR");
-    char p[400];
-    unsigned char raw[4];
+    const char *dir = cpm_report_dir(why, wn);
     unsigned ver = 0;
+    int cn = -1, n, nf = 0, ea = 0, i;
     static float t[1024];
-    size_t got;
-    FILE *f;
-    int i, n;
+    cpm_vals v;
     memset(o, 0, sizeof *o);
-    if (!dir || !*dir) dir = RSMU;
-    snprintf(p, sizeof p, "%s/pm_table", dir);
-    if (!path_exists(p)) { snprintf(why, wn, "needs the ryzen_smu driver (%s)", dir); return 0; }
-    snprintf(p, sizeof p, "%s/pm_table_version", dir);
-    if ((f = fopen(p, "rb"))) { if (fread(raw, 1, 4, f) == 4) memcpy(&ver, raw, 4); fclose(f); }
+    if (!dir) return 0;
+    if (cpm_read_dir(dir, &ver, &cn, t, 1024, &nf, &ea, why, wn) != 0) return 0;
     n = physical_cores();
-    if (ver != 0x540104u) { snprintf(why, wn, "not known for PM table version 0x%06X (only 0x540104, Zen 4 desktop, is checked)", ver); return 0; }
-    if (n < 1 || n > PMC_MAXC) { snprintf(why, wn, "not known for %d cores with this table (its per-core lists have %d places)", n, PMC_MAXC); return 0; }
-    snprintf(p, sizeof p, "%s/pm_table", dir);
-    if (!(f = fopen(p, "rb"))) { snprintf(why, wn, "pm_table not readable"); return 0; }
-    got = fread(t, 1, sizeof t, f);
-    fclose(f);
-    if (got < 325 * sizeof(float)) { snprintf(why, wn, "pm_table too short"); return 0; }
-    o->ppt_lim = pmc_in(t, 2, 10, 1000);
-    o->ppt = pmc_in(t, 3, 0, 1000);
-    o->hotspot = pmc_in(t, 11, 1, 125);
-    o->vcore = pmc_in(t, 271, 0.2, 1.7);
-    o->vid = pmc_in(t, 275, 0.2, 1.7);
+    if (cpm_decode(ver, t, nf, n, &v, why, wn) != 0) return 0;
+    o->ppt_lim = pmc_v(&v, CPMF_PPT_LIMIT);
+    o->ppt = pmc_v(&v, CPMF_PPT);
+    o->hotspot = pmc_v(&v, CPMF_HOTSPOT);
+    o->vcore = pmc_v(&v, CPMF_VCORE);
+    o->vid = pmc_v(&v, CPMF_VID);
     o->ncore = n;
     for (i = 0; i < n; i++) {
-        o->cv[i] = pmc_in(t, 301 + i, 0.2, 1.7);
-        o->ct[i] = pmc_in(t, 309 + i, 1, 125);
-        o->cf[i] = pmc_in(t, 317 + i, 0.05, 7.5);   /* 0 = the core slept the whole interval */
+        o->cv[i] = v.chave[CPMC_VOLT][i] == CPM_OK ? v.c[CPMC_VOLT][i] : -1;
+        o->ct[i] = v.chave[CPMC_TEMP][i] == CPM_OK ? v.c[CPMC_TEMP][i] : -1;
+        /* 0 = the core slept the whole interval: shown "resting (0)", as before (below 0.05 GHz was never shown as a clock) */
+        o->cf[i] = v.chave[CPMC_CLK_EFF][i] == CPM_OK && v.c[CPMC_CLK_EFF][i] >= 0.05 ? v.c[CPMC_CLK_EFF][i] : -1;
     }
-    if (o->vcore < 0 && o->ppt < 0 && o->hotspot < 0) { snprintf(why, wn, "PM table values out of range (layout differs)"); return 0; }
     return 1;
 }
 
