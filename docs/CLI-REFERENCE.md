@@ -95,9 +95,9 @@ srs-gui --power-recorder
 srs-root [--user NAME]
 srs-root --acpi-eval METHOD [ARG...]
 srs-root -h | --help
-/usr/lib/srs/srs-burnerd --setup [--user NAME] [--accept-agreement=1] | --remove [--user NAME]   (3.0; as root: pkexec)
-/usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV|sclk-ceiling=MHZ|allow-lact-override=0|1|NAME=default [--i-accept-the-risk]   (as root: pkexec)
-/usr/lib/srs/srs-burnerd --agreement | --limits | --paths | --version | --help
+/usr/lib/srs/srs-burnerd --setup [--user NAME] [--accept-agreement=1] [--accept-cpu-agreement=V] | --remove [--user NAME]   (3.0; as root: pkexec)
+/usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV|sclk-ceiling=MHZ|allow-lact-override=0|1|cpu-co-floor=N|NAME=default [--i-accept-the-risk]   (as root: pkexec)
+/usr/lib/srs/srs-burnerd --agreement | --cpu-agreement | --cpu-agreement-version | --limits | --paths | --version | --help
 srs-sysreport
 ```
 
@@ -2869,10 +2869,10 @@ Boot unit: `srs-root@NAME.service` runs `srs-root --user NAME` once per boot (Ni
 ## `srs-burnerd` - SRS Burner's GPU service (3.0)
 
 ```
-pkexec /usr/lib/srs/srs-burnerd --setup [--user NAME] [--accept-agreement=1]
+pkexec /usr/lib/srs/srs-burnerd --setup [--user NAME] [--accept-agreement=1] [--accept-cpu-agreement=V]
 pkexec /usr/lib/srs/srs-burnerd --remove [--user NAME]
-pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV | sclk-ceiling=MHZ | allow-lact-override=0|1 | NAME=default [--i-accept-the-risk]
-/usr/lib/srs/srs-burnerd --agreement | --limits | --paths | --version | --help
+pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV | sclk-ceiling=MHZ | allow-lact-override=0|1 | cpu-co-floor=N | NAME=default [--i-accept-the-risk]
+/usr/lib/srs/srs-burnerd --agreement | --cpu-agreement | --cpu-agreement-version | --limits | --paths | --version | --help
 ```
 
 A small service that runs as root in the background and that the SRS Burner (GPU Tuning) tab and `burner status` ask about
@@ -2891,10 +2891,13 @@ tuning agreement is accepted**. Full details: `man 8 srs-burnerd`.
 |---|---|
 | `--setup` | Put a user on the service's list (`/etc/srs-burner/srs-burnerd.conf`, `allowed_uids`) and switch it on (`systemctl enable --now srs-burnerd.socket`). Needs root: `pkexec` puts the user who typed it on the list. Without `--accept-agreement` it prints the agreement and leaves changes locked (an agreement accepted earlier is kept). **On a PC with an NVIDIA card** (only there) it also writes the unit's NVIDIA drop-in `/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf`: the NVIDIA device files only while the agreement is not accepted, and also `CAP_SYS_ADMIN` once it is (untested on real cards; see `man 8 srs-burnerd`, NVIDIA). It writes the file only when it changes, then runs `systemctl daemon-reload` and `systemctl try-restart srs-burnerd.service`; if either fails it prints a WARNING and the next `--setup` runs both again (a note `.srs-burnerd-reload-pending` in the drop-in's folder). On a PC without an NVIDIA card it removes a drop-in left from earlier. If the drop-in cannot be written or removed it prints a WARNING and the set-up goes on (exit 0) |
 | `--accept-agreement=1` | With `--setup`: accept the GPU tuning agreement (version 1, the one this build shows; another number is refused): writes `agreement = 1` into the settings file and unlocks changes |
+| `--accept-cpu-agreement=V` | (4.0; the text is a DRAFT until approved) With `--setup`: accept the CPU Curve Optimizer agreement for the service (V = the version `--cpu-agreement-version` prints; another number is refused). It is written into its own file, `/etc/srs-burner/cpu.conf` (`cpu_agreement = V`), never into the two older files, so SRS 3.2.0 keeps trusting them if you go back. Alone it runs the normal set-up (user, socket) without the GPU agreement text and the "changes stay locked" notice, leaves GPU tuning as it was and **switches nothing off** (not Tux Burner, not another CPU tool: you stop those yourself). The floor and every other line already in `cpu.conf` stay byte for byte. A `cpu.conf` that is not trusted is not changed |
 | `--user NAME` | With `--setup`: the user to allow (default: the one who ran pkexec or sudo). With `--remove`: take only that user off the list |
 | `--remove` | First remove the unit's NVIDIA drop-in, if there is one (and its folder when empty; then `systemctl daemon-reload`; a WARNING if it cannot), then switch the service off (`systemctl disable --now srs-burnerd.socket`, `systemctl stop srs-burnerd.service`) and delete its settings file (a limits file stays) and the start-up profile it kept (`/var/lib/srs-burnerd/boot-profile`, `tuned`). If a tuning session was open (its record `session` is there after the stop) it prints a WARNING - the card keeps the values SRS was trying, its start values are not put back, restart the PC - and removes that record, so a later `--setup` does not write to the card by itself; with `--user` only that user's start-up profile - the running service drops it too: a start-up profile of a user who is no longer on the list is nobody's, it is removed at the next request and the other users can choose their own. Removing the package (not an update) runs `--remove` too, when the service was set up: the list of allowed users and the accepted agreement are deleted, so after a reinstall `--setup` and the agreement are needed again; it says what stays (a limits file, the notes in `/var/lib/srs-burnerd`) |
 | `--set-limit NAME=VALUE` | Move a limit in `/etc/srs-burner/limits.conf`: `voltage-floor=MV` (-500 .. 0, default -110), `sclk-ceiling=MHZ` (0 .. 5000, default 1000) or `allow-lact-override=0|1` (whether "test anyway" while LACT runs is honoured; default 0), or `NAME=default`. Needs root. Stricter: done at once. Past the default: a strong warning, and nothing changes without `--i-accept-the-risk`. No power-limit setting exists |
-| `--agreement`, `--limits` | Print the agreement; print the limits in force and where they come from |
+| `--agreement`, `--limits` | Print the agreement; print the limits in force and where they come from (4.0: also the CPU floor `cpu-co-floor` and whether the CPU agreement is accepted) |
+| `--cpu-agreement`, `--cpu-agreement-version` | (4.0) Print the CPU Curve Optimizer agreement (a draft until approved); print its version number alone |
+| `cpu-co-floor=N` (of `--set-limit`) | (4.0) The CPU Curve Optimizer floor in `/etc/srs-burner/cpu.conf` (`cpu_co_floor`), the deepest value a CPU search may write: -50 .. 0, default -30. Below -30 needs `--i-accept-the-risk` and shows the strong warning; `-30` or `default` removes the line. It never goes into `limits.conf` (the window's Limits dialog has only the three GPU limits). `--remove` takes `cpu_agreement` out of `cpu.conf`, keeps the floor and every other line there as it keeps `limits.conf`, warns "a CPU session is open; restart the PC to be sure the BIOS values are back" when one was open, and drops the `cpu-co-session` / `cpu-co-prev` records |
 | `--paths` | Print the socket, settings and limits files and system folder it uses, and whether it is a release or a test build |
 | `--version`, `--help` | Version (with the protocol and agreement version); short help |
 

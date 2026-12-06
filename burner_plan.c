@@ -35,6 +35,37 @@ int bp_limit_loosens(int which, int value)
 }
 
 /* (3.0: moved here from srs_burnerd.c's --set-limit, the words unchanged, so the window shows the same text) */
+/* (3.3) the floors' strong warning, one formatter: the heading and risk lines of the kind, then the shared lines (the noun
+   "card" / "CPU" aside) and the way back. The GPU words are those 3.0 shipped, unchanged */
+void bp_floor_warning(char *b, size_t n, int kind, int value, const char *limit_name, const char *program)
+{
+    size_t l;
+    int cpu = kind == BP_FLOOR_CPU;
+    if (!n) return;
+    b[0] = 0;
+    if (cpu)
+        l = (size_t)snprintf(b, n, "MOVE THE CPU CURVE OPTIMIZER FLOOR TO %d?  (default %d)\n"
+                   "You are removing a safety limit. With too little voltage a core becomes unstable: programs can crash, the PC can\n"
+                   "restart, unsaved work can be lost, data being written during a crash can be damaged and results can be silently\n"
+                   "wrong. A core that passes one test can still fail under another load.\n",
+                   value, BP_CPU_FLOOR_DEFAULT);
+    else
+        l = (size_t)snprintf(b, n, "MOVE THE UNDERVOLT FLOOR TO %d mV?  (default %d mV)\n"
+                   "You are removing a safety limit. With too little voltage the card becomes unstable: the screen can freeze,\n"
+                   "programs and games can crash, the PC can restart, unsaved work can be lost and results can be silently\n"
+                   "wrong. A card that clocks higher at the same power limit runs its power stages and cables just as hard.\n",
+                   value, BP_DEFAULT_FLOOR_MV);
+    if (l < n)
+        snprintf(b + l, n - l, "Values beyond what the %s is rated for can damage it. Warranty: running the %s outside its factory\n"
+                 "settings may not be covered. This is your decision and your responsibility.\n"
+                 "To undo: pkexec %s --set-limit %s=default\n", cpu ? "CPU" : "card", cpu ? "CPU" : "card", program, limit_name);
+}
+
+int bp_floor_loosens(int kind, int value)
+{
+    return kind == BP_FLOOR_CPU ? value < BP_CPU_FLOOR_DEFAULT : value < BP_DEFAULT_FLOOR_MV;
+}
+
 void bp_limit_warning(char *b, size_t n, int which, int value, const char *program)
 {
     size_t l;
@@ -45,12 +76,10 @@ void bp_limit_warning(char *b, size_t n, int which, int value, const char *progr
                    "With this, a request that says \"override_lact\": true may change a card while LACT controls it. LACT puts its\n"
                    "own values back at its next apply; until then the card runs values LACT does not know about, and the two\n"
                    "programs can fight over the card. The screen can freeze, the PC can restart, unsaved work can be lost.\n");
-    else if (which == BP_LIM_FLOOR)
-        l = (size_t)snprintf(b, n, "MOVE THE UNDERVOLT FLOOR TO %d mV?  (default %d mV)\n"
-                   "You are removing a safety limit. With too little voltage the card becomes unstable: the screen can freeze,\n"
-                   "programs and games can crash, the PC can restart, unsaved work can be lost and results can be silently\n"
-                   "wrong. A card that clocks higher at the same power limit runs its power stages and cables just as hard.\n",
-                   value, BP_DEFAULT_FLOOR_MV);
+    else if (which == BP_LIM_FLOOR) {
+        bp_floor_warning(b, n, BP_FLOOR_GPU, value, bp_limit_names[BP_LIM_FLOOR], program);   /* (3.3: the one formatter) */
+        return;
+    }
     else
         l = (size_t)snprintf(b, n, "MOVE THE CORE CLOCK CEILING TO %+d MHz?  (default %+d MHz)\n"
                    "You are removing a safety limit. Clock offsets this high freeze and reset cards; the PC can restart and\n"

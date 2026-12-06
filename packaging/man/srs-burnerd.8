@@ -10,6 +10,7 @@ srs-burnerd \- SRS Burner's GPU service: reads graphics card settings and, insid
 .RB [ \-\-user
 .IR NAME ]
 .RB [ \-\-accept\-agreement=\fIV\fR ]
+.RB [ \-\-accept\-cpu\-agreement=\fIV\fR ]
 .br
 .B pkexec /usr/lib/srs/srs-burnerd \-\-remove
 .RB [ \-\-user
@@ -20,7 +21,7 @@ srs-burnerd \- SRS Burner's GPU service: reads graphics card settings and, insid
 .RB [ \-\-i\-accept\-the\-risk ]
 .br
 .B /usr/lib/srs/srs-burnerd
-.BR \-\-agreement " | " \-\-limits " | " \-\-paths " | " \-\-version " | " \-\-help
+.BR \-\-agreement " | " \-\-cpu\-agreement " | " \-\-cpu\-agreement\-version " | " \-\-limits " | " \-\-paths " | " \-\-version " | " \-\-help
 .SH DESCRIPTION
 .B srs-burnerd
 is the GPU service of SRS (srs-sysinfo). In plain words: a small program that runs as root in the
@@ -1071,6 +1072,26 @@ the user to allow (default: the user who ran pkexec or sudo). With
 take only this user off the list, and remove this user's start-up profile (the running service drops it too);
 the service stays on for the others (and the NVIDIA drop-in, if any, keeps the form the agreement calls for).
 .TP
+.B \-\-accept\-cpu\-agreement=\fIV\fR
+(4.0; the text is a DRAFT until the owner approves it) With
+.BR \-\-setup :
+accept the CPU Curve Optimizer agreement (V = the version this build shows,
+.B srs-burnerd \-\-cpu\-agreement\-version
+prints it; another number is refused). It is the administrator's acceptance for the CPU, kept in its own file
+.I /etc/srs-burner/cpu.conf
+(line
+.BR "cpu_agreement = V" ),
+never in the two older files, so a 3.2 service keeps trusting them. Given alone, the set-up is the normal one (the user,
+the socket) but it prints no GPU agreement and no "changes stay locked" notice, leaves GPU tuning as it was and
+switches NOTHING off: Tux Burner's service is neither named nor stopped, and other tools that change the CPU's settings
+are yours to stop. An existing
+.B cpu_co_floor
+line and every other line of the file stay byte for byte (chain D's
+.BR cpu_ppt_max ", " cpu_tdc_max ", " cpu_edc_max ", " cpu_tctl_max
+included). A
+.I cpu.conf
+that is not trusted (see FILES) is not changed.
+.TP
 .B \-\-remove
 Switch the service off
 .RB ( "systemctl disable \-\-now srs-burnerd.socket" ", " "systemctl stop srs-burnerd.service" )
@@ -1081,6 +1102,17 @@ When a tuning session was open (its record
 is in the state folder after the stop), it prints a WARNING: the card keeps the values SRS was trying, its start
 values are NOT put back, a restart of the PC brings back its factory settings (or LACT's); the session's record is
 removed, so a later \-\-setup does not write to the card by itself.
+(4.0) It also takes
+.B cpu_agreement
+out of
+.I cpu.conf
+and keeps everything else in it (the CPU floor, chain D's limit lines) as it keeps the limits file, and says so; the file goes
+only when nothing else is in it. When a CPU session was open (its record
+.I cpu-co-session
+is in the state folder) it prints a WARNING first: "a CPU session is open; restart the PC to be sure the BIOS values are back";
+it then removes the records
+.IR cpu-co-session " and " cpu-co-prev
+and says so.
 First of all it removes the unit's NVIDIA drop-in
 .RI ( /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf ,
 and its folder when that is empty) and runs
@@ -1096,7 +1128,20 @@ Move one of the limits:
 .B allow-lact-override=0|1
 (whether "test anyway" while LACT runs is honoured; default 0), or
 .IB NAME =default
-to put it back. There is no power-limit setting: the power limit is never above the card's own maximum.
+to put it back. (4.0)
+.BI cpu-co-floor= N
+is the CPU's Curve Optimizer floor, the deepest value a CPU search may write (\-50 .. 0, default \-30). It lives in
+.I cpu.conf
+(line
+.BR cpu_co_floor ),
+never in the limits file: the window's Limits dialog and
+.I limits.conf
+know only the three GPU limits. Below \-30 (past the default) it shows the strong warning and needs
+.BR \-\-i\-accept\-the\-risk ,
+as the GPU floor does; this is the administrator's limit, a window may only ask for a stricter floor for one search.
+A value of \-30 or
+.B cpu-co-floor=default
+removes the line. There is no power-limit setting: the power limit is never above the card's own maximum.
 Must run as root (pkexec: the administrator password is the proof that a person asked). Making a limit
 stricter needs nothing more. Moving it past its default shows a strong warning and needs
 .BR \-\-i\-accept\-the\-risk ;
@@ -1118,8 +1163,14 @@ writes the limits file itself and keeps no password.
 .B \-\-agreement
 Print the GPU tuning agreement.
 .TP
+.B \-\-cpu\-agreement
+(4.0) Print the CPU Curve Optimizer agreement (a draft until approved) and how to accept it.
+.TP
+.B \-\-cpu\-agreement\-version
+(4.0) Print the CPU agreement's version number alone (the test scripts read it; no text names the number by hand).
+.TP
 .B \-\-limits
-Print the limits in force and where each comes from (needs no root).
+Print the limits in force and where each comes from, the CPU floor (cpu-co-floor) and whether the CPU agreement is accepted (needs no root).
 .TP
 .B \-\-paths
 Print the socket, the settings and limits files and the system folder this program uses, and whether it
@@ -1216,6 +1267,24 @@ and/or
 Missing: the defaults. It must pass the same checks as the settings file; a file that is not root's alone,
 a link, an unknown name or a value out of bounds locks every change (code
 .BR bad-limits ).
+.TP
+.I /etc/srs-burner/cpu.conf
+(4.0) the CPU file, written by
+.B \-\-setup \-\-accept\-cpu\-agreement
+and
+.BR "\-\-set\-limit cpu\-co\-floor" :
+.BI "cpu_agreement = " V
+and/or
+.BI "cpu_co_floor = " N
+(\-50 .. 0), each at most once, and the four keys 4.0's chain D reserves
+.RB ( cpu_ppt_max ", " cpu_tdc_max ", " cpu_edc_max ", " cpu_tctl_max ,
+whole numbers, each at most once; this version ignores their values). It is trusted only under the same checks as the
+limits file: in a folder only root may write, a plain file (no symbolic link), owned by root, writable by root only, no
+NUL byte, at most 4096 bytes, and only the keys above. Otherwise the service refuses every CPU change,
+.B \-\-limits
+says why, and
+.BR \-\-set\-limit " and " \-\-setup
+leave it as it is. Missing: no CPU agreement, floor \-30. The two older files never hold any of these keys.
 .TP
 .I /var/lib/srs-burnerd/session
 .TQ

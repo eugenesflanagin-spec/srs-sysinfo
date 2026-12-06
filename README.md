@@ -523,6 +523,8 @@ card (the memory clock is put back as it was: a search never lowers it); then th
     pkexec /usr/lib/srs/srs-burnerd --setup                       lets you ask it (reading only) and switches it on
     pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1  accepts the GPU tuning agreement: unlocks changes
     pkexec /usr/lib/srs/srs-burnerd --remove                      switches it off again
+    pkexec /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=V   (4.0) accepts the CPU Curve Optimizer agreement (a draft text until approved;
+                                                                        V from `srs-burnerd --cpu-agreement-version`); it switches nothing off
 
 Removing the SRS package does the same `--remove` for you: it switches the service off and deletes the list of
 allowed users and the accepted agreement (and a start-up profile). If you install SRS again, run `--setup` and

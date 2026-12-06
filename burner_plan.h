@@ -131,6 +131,16 @@ int bp_limit_loosens(int which, int value);
 /* the strong warning of moving a limit past its default: ONE text, printed by srs-burnerd --set-limit and shown by the
    window's Limits and LACT... dialog (a heading line in capitals, then the risk, warranty and how to undo with program) */
 void bp_limit_warning(char *b, size_t n, int which, int value, const char *program);
+/* (3.3, the CPU's Curve Optimizer floor) the strong warning of moving a FLOOR past its default, ONE formatter for both
+   floors so the words exist once: BP_FLOOR_GPU (the undervolt floor in mV; bp_limit_warning uses it) and BP_FLOOR_CPU (the
+   CPU CO floor, in counts). limit_name is the name the undo command uses (--set-limit NAME=default): the CPU floor is NOT one
+   of bp_limit_names (the window's Limits dialog loops over those and writes limits.conf), so the service passes its name in */
+enum { BP_FLOOR_GPU, BP_FLOOR_CPU };
+#define BP_CPU_FLOOR_DEFAULT (-30)      /* the CPU CO floor's default (counts) */
+#define BP_CPU_FLOOR_LOWEST (-50)       /* the lowest it can be set (Zen 4's CO range; cpu_smu.h CS_CO_MIN) */
+void bp_floor_warning(char *b, size_t n, int kind, int value, const char *limit_name, const char *program);
+/* is this floor value past its default (deeper)? Only such a change needs --i-accept-the-risk and the strong warning */
+int bp_floor_loosens(int kind, int value);
 /* the limits file's text (lines "voltage_floor_mv = N", "sclk_ceiling_mhz = N", "allow_lact_override = 0|1", # comments). 0 = ok; -1 = a line
    that is not one of these, or a value out of bounds: why says which, and the service then refuses every write */
 int bp_limits_parse(const char *text, bp_limits *L, char *why, size_t n);

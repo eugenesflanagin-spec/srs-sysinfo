@@ -98,5 +98,19 @@ const char *bd_method_name(int method);
    "agreement = V". Returns how many users (0 = nobody), or -1 when the file must not be trusted (why says why; file
    names it). *agreement = V, or 0 */
 int bd_parse_settings(char *buf, unsigned *uids, int max, int *agreement, const char *file, char *why, size_t n);
+/* (3.3, Task 6) the CPU file /etc/srs-burner/cpu.conf: "cpu_agreement = V" and "cpu_co_floor = N" (each at most once, N from
+   -50 to 0), and four keys reserved for 4.0's chain D - cpu_ppt_max, cpu_tdc_max, cpu_edc_max, cpu_tctl_max - each at most
+   once as a whole number, their values ignored here, so this parser trusts a cpu.conf D wrote. Anything else: the file is not
+   trusted. buf is changed in place (and must not hold a NUL: the service refuses such a file before it gets here).
+   *agreement = V, or 0; *floor = N, or BP_CPU_FLOOR_DEFAULT with *floor_set = 0. 0 = trusted; -1 = not (why says which line
+   and names file). A new file, because 3.2 services refuse any key they do not know in the two old ones */
+int bd_parse_cpu_conf(char *buf, int *agreement, int *floor, int *floor_set, const char *file, char *why, size_t n);
+/* is the version read from cpu.conf the one this build needs (need = BD_CPU_AGREEMENT_VERSION)? 1 = yes; 0 = no, why =
+   "the CPU agreement is not accepted" (none) or "not accepted (version A; this build needs N)" */
+int bd_cpu_agreement_ok(int accepted, int need, char *why, size_t n);
+/* the text of cpu.conf with the line of key set to value (NULL = removed; a missing line is added last). Every other line stays
+   byte for byte - chain D's four limit lines included. Writes at most outn bytes (no NUL) to out and returns their count,
+   or -1 when out is too small. bd_cpu_conf_put in srs_burnerd.c reads the file under the trust checks, calls this, and writes */
+int bd_cpu_conf_edit(const char *in, size_t inlen, const char *key, const char *value, char *out, size_t outn);
 
 #endif
