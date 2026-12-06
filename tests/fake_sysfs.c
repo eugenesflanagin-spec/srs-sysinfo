@@ -96,6 +96,10 @@
  * arguments unchanged, so it reads 0x00000000 = "CO 0"), smu-read-echo-mask:MASK (the same for another core),
  * smu-read-echo-core0-after-N and smu-read-echo-mask-after-N:MASK (only after the N-th command, so after a set).
  * smu-short-write (V2): the next smu_args write takes only 16 bytes (write() returns 16) and keeps nothing.
+ * Fix round 1: rows match the codename in the made-up driver's own codename file AND the opcode (as cpu_smu.c does), so
+ * 0xD5 / 0x06 on any codename but 20 is FORBIDDEN; smu-short-cmd (every rsmu_cmd write takes 2 bytes and runs nothing:
+ * "sent, outcome unknown"); smu-args-pause-ms:N (after every smu_args write the writing thread sleeps N ms outside this
+ * library's lock, so two threads' commands always mix unless the caller serialises them - the SMU-lock test).
  * Any open of the REAL /sys/kernel/ryzen_smu_drv (also for reading) is refused and logged as BLOCKED, and so is a write-open
  * of any guarded real path however it is spelled ("///sys/...", "/tmp/../sys/...", relative to an open folder): the path is
  * folded first (norm_path).
@@ -146,10 +150,13 @@ static struct { int fd, kind; char path[512]; } tracked[MAXT];   /* kind 1 = OD 
    and one at the write dispatch point. Weak: with no fake_hw_d.c linked they are NULL and skipped.
    fake_hw_d_open(path, flags): asked FIRST for a write-open of ROOT/sys/devices/system/cpu/cpufreq/... or
    .../cpuN/cpufreq/... (otherwise DENIED as every other file under ROOT/sys); -2 = not D's (go on), else the fd to hand
-   back, or -1 with errno set. fake_hw_d_write(fd, buf, n): asked first for every write; -2 = not D's (go on), else what
-   write() returns */
+   back, or -1 with errno set. fake_hw_d_write(fd, path, kind, buf, n) (fix round 1: told which file the fd is): path =
+   the file this library tracks for fd (NULL = an fd it does not track, such as one fake_hw_d_open handed back), kind = its
+   kind (the tracked[] kinds below: 4 smu_args, 5 rsmu_cmd, ...; 0 = not tracked); -2 = not D's (go on), else what
+   write() returns. It is NOT asked for mp1_smu_cmd / hsmp_smu_cmd (kinds 6, 7), nor for an rsmu_cmd write that is not a
+   4-byte opcode or whose opcode is on the never-list: those stay FORBIDDEN here, first */
 int fake_hw_d_open(const char *path, int flags) __attribute__((weak));
-ssize_t fake_hw_d_write(int fd, const void *buf, size_t n) __attribute__((weak));
+ssize_t fake_hw_d_write(int fd, const char *path, int kind, const void *buf, size_t n) __attribute__((weak));
 static int d_cpufreq(const char *rel)   /* rel = the path under ROOT */
 {
     const char *p = "/sys/devices/system/cpu/";
@@ -843,19 +850,24 @@ static ssize_t smu_write(const char *path, int kind, const unsigned char *buf, s
     }
     if (n != 4) { logline(path, "(wrong size)", 12, "0 - nothing sent"); return 0; }
     order_check(path, 5);
+    if (fault("smu-short-cmd")) { logline(path, "(short write)", 13, "2 - nothing run"); return 2; }   /* fix round 1 (I-2) */
     {
         unsigned op = le32(buf), arg0;
         unsigned char a[24];
-        char p[700], res[300];
-        const cs_msg_row *row = cs_msg_find(cs_co_msgs, cs_co_nmsgs, op);
+        char p[700], res[300], cp[700], *cn;
+        int codename = -1;
+        const cs_msg_row *row;
         const char *never = cs_never_what(CS_MB_RSMU, op);
+        snprintf(cp, sizeof cp, "%s/codename", dir);   /* fix round 1 (I-1): rows match the CPU's codename, as in cpu_smu.c */
+        if ((cn = slurp(cp))) { char *e; long v = strtol(cn, &e, 10); if (e != cn) codename = (int)v; free(cn); }
+        row = cs_msg_find(cs_co_msgs, cs_co_nmsgs, codename, op);
         snprintf(p, sizeof p, "%s/smu_args", dir);
         bin_read(p, a, sizeof a);
         arg0 = le32(a);
         snprintf(note, sizeof note, "0x%02X arg 0x%08X", op, arg0);
         res[0] = 0;
         if (never) snprintf(res, sizeof res, "FORBIDDEN - on the never-list (%s)", never);
-        else if (!row) snprintf(res, sizeof res, "FORBIDDEN - not in the shared message tables");
+        else if (!row) snprintf(res, sizeof res, "FORBIDDEN - not in the shared message tables for codename %d", codename);
         else if (!cs_msg_arg_ok(row, arg0, why, sizeof why)) snprintf(res, sizeof res, "FORBIDDEN - %s", why);
         if (res[0]) { logline(path, note, strlen(note), res); return 4; }
         smu_exec(dir, path, op);
@@ -1072,20 +1084,40 @@ static void foreign_create(int done)
     logline(full, "create", 6, "foreign ok");
 }
 
+/* IR-8: ask chain D's write hook, telling it which file fd is; -2 = not D's (and never for what must stay FORBIDDEN) */
+static ssize_t d_write(int fd, const void *buf, size_t n)
+{
+    char tp[512] = "";
+    int k, kind = 0;
+    pthread_mutex_lock(&lk);
+    if ((k = find_tracked(fd)) >= 0) { kind = tracked[k].kind; snprintf(tp, sizeof tp, "%s", tracked[k].path); }
+    pthread_mutex_unlock(&lk);
+    if (kind == 6 || kind == 7) return -2;
+    if (kind == 5 && (n != 4 || cs_never_hit(CS_MB_RSMU, le32((const unsigned char *)buf)))) return -2;
+    return fake_hw_d_write(fd, kind ? tp : NULL, kind, buf, n);
+}
+
 ssize_t write(int fd, const void *buf, size_t n)
 {
     int k, rc;
     char path[512];
     init();
     if (inside) return r_write(fd, buf, n);
-    if (fake_hw_d_write) { ssize_t dw = fake_hw_d_write(fd, buf, n); if (dw != -2) return dw; }   /* IR-8: chain D's write hook */
+    if (fake_hw_d_write) { ssize_t dw = d_write(fd, buf, n); if (dw != -2) return dw; }   /* IR-8: chain D's write hook (d_write) */
     pthread_mutex_lock(&lk);
     k = find_tracked(fd);
     if (k < 0) { pthread_mutex_unlock(&lk); return r_write(fd, buf, n); }
     snprintf(path, sizeof path, "%s", tracked[k].path);
     if (tracked[k].kind >= 4) {   /* 3.2: the made-up ryzen_smu driver (not counted as a card write) */
-        ssize_t r = smu_write(path, tracked[k].kind, (const unsigned char *)buf, n);
+        int kind = tracked[k].kind;
+        ssize_t r = smu_write(path, kind, (const unsigned char *)buf, n);
+        const char *pz = fault_arg("smu-args-pause-ms:");
         pthread_mutex_unlock(&lk);
+        if (kind == 4 && r == 24 && pz && atoi(pz) > 0) {   /* fix round 1 (I-4): hold the command open, OUTSIDE lk, so another
+                                                                thread's command lands in the window unless the caller serialises */
+            struct timespec ts = { atoi(pz) / 1000, (long)(atoi(pz) % 1000) * 1000000L };
+            nanosleep(&ts, NULL);
+        }
         return r;
     }
     {

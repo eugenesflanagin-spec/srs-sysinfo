@@ -6,8 +6,9 @@
  *
  * A's CO path writes only 0xD5 (read one core's CO) and 0x06 (set one core's CO), both on rsmu_cmd (cs_co_msgs). Chain D
  * later adds its own confirmed limit messages through its own table in its own file, sent by the same function. Every
- * send checks the never-list FIRST, then the table it was given, then that row's own argument check, then the byte
- * counts of its writes.
+ * send checks the never-list FIRST, then the table it was given (a row matches the CPU's codename AND the opcode), then
+ * that row's own argument check, then - for a write row - srs-burnerd's write switch and the row's write gate, then the
+ * byte counts of its writes.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_CPU_SMU_MSGS_H
@@ -34,6 +35,12 @@ typedef struct cs_msg_row_s {
     int (*arg_ok)(const void *row, unsigned arg0, char *why, size_t n);   /* the row's OWN check: value in lo..hi, every
                                                                              other bit 0 (NULL = the generic check: arg0
                                                                              as a whole signed number in lo..hi) */
+    /* (fix round 1, an IR-1 amendment) */
+    int write;                      /* 1 = it changes the CPU: sent only after srs-burnerd's write switch
+                                       (cs_smu_writes_enable) and the row's write gate */
+    int (*gate)(const char *root, char *why, size_t n);   /* a write row's gate: 1 = this CPU may receive it, 0 = no (why).
+                                                             NULL = cs_smu_send's own gate for its `which` (CS_W_SET_CO:
+                                                             the CO write gate); a write row with neither is refused */
 } cs_msg_row;
 
 extern const cs_msg_row cs_co_msgs[];   /* A: 0xD5 (read, bare mask) and 0x06 (set) */
@@ -51,8 +58,8 @@ extern const size_t cs_nnever;
 int cs_never_hit(int mailbox, unsigned opcode);
 /* what the never-list says about it ("all-core CO set"), NULL = not on it */
 const char *cs_never_what(int mailbox, unsigned opcode);
-/* the row of tab with this opcode, NULL = not in the table */
-const cs_msg_row *cs_msg_find(const cs_msg_row *tab, size_t ntab, unsigned opcode);
+/* the row of tab for this ryzen_smu codename AND opcode, NULL = not in the table for this CPU */
+const cs_msg_row *cs_msg_find(const cs_msg_row *tab, size_t ntab, int codename, unsigned opcode);
 /* the row's own argument check (its arg_ok, or the generic one): 1 = arg0 may be sent; 0 = not (why says why) */
 int cs_msg_arg_ok(const cs_msg_row *row, unsigned arg0, char *why, size_t n);
 

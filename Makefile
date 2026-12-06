@@ -332,7 +332,7 @@ $(DIST)/test/cycler-unit: tests/cycler_unit.c cpu_smu.c cpu_smu.h cpu_smu_msgs.c
 # (3.2, design 13: cpu_smu.c - the CO read - against the made-up ryzen_smu driver of tests/fake_sysfs.c, preloaded)
 $(DIST)/test/cpu-smu-unit: tests/cpu_smu_unit.c cpu_smu.c cpu_smu.h cpu_smu_msgs.c cpu_smu_msgs.h cpu_topo.c cpu_topo.h tjson.c tjson.h
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/cpu_smu_unit.c cpu_smu.c cpu_smu_msgs.c cpu_topo.c tjson.c -pthread
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -Wl,--export-dynamic-symbol=fake_hw_d_write -o $@ tests/cpu_smu_unit.c cpu_smu.c cpu_smu_msgs.c cpu_topo.c tjson.c -pthread
 test-cycler: $(DIST)/test/cycler-unit $(DIST)/test/cpu-smu-unit $(DIST)/test/fake-sysfs.so
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-smu-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cycler-unit
@@ -555,5 +555,9 @@ $(DIST)/test/co-search-unit: tests/co_search_unit.c co_search.c co_search.h cpu_
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/co_search_unit.c co_search.c tjson.c
 test-co-search: $(DIST)/test/co-search-unit $(DIST)/test/cpu-smu-unit $(DIST)/test/fake-sysfs.so
+	@bad=$$(grep -l 'cs_smu_writes_enable *(' *.c | grep -v -x -e srs_burnerd.c -e cpu_smu.c); \
+	if [ -n "$$bad" ]; then echo "FAIL: only srs_burnerd.c may switch SMU writes on; also called in: $$bad"; exit 1; fi; \
+	grep -q 'cs_smu_writes_enable();' srs_burnerd.c || { echo "FAIL: srs_burnerd.c does not switch SMU writes on"; exit 1; }; \
+	echo "ok    only srs_burnerd.c calls cs_smu_writes_enable (the window and the command line never send an SMU write)"
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/co-search-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-smu-unit

@@ -47,8 +47,14 @@
  * believed (treated like an echo).
  *
  * Tests (SRS_TESTING=1): the root is a made-up tree (tests/fake_sysfs.c makes its ryzen_smu files behave like the
- * driver); with SRS_TESTING=1 and no made-up root nothing is read or sent at all - never the real /sys/kernel/ryzen_smu_drv
- * (cs_smu_send itself refuses "" and any root that resolves to /, so no caller can get past it).
+ * driver); with SRS_TESTING=1 and no made-up root nothing is read or sent at all - never the real /sys/kernel/ryzen_smu_drv.
+ * cs_smu_send itself refuses, in test mode: "" and any root that resolves to "/", a made-up root whose driver folder
+ * resolves outside it (a symlinked or bind-mounted component), and any driver file that is on sysfs (fstatfs on the open
+ * file); outside test mode the real driver's files (root "") must be on sysfs. Every SMU command goes through it.
+ *
+ * Writes need srs-burnerd's switch (cs_smu_writes_enable, called only in srs-burnerd's main; make test-co-search fails if
+ * any other program source calls it): the window and the command line link this file for the read but can never send a
+ * write row, not even as root.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_CPU_SMU_H
@@ -142,6 +148,18 @@ void cs_smu_unlock(void);
 void cs_busy_program(const char *root, char *b, size_t n);
 
 /* ------------------------------------------------------------------ 4.0 (chain A Task 5): the one per-core CO set */
+/* what a send or a set did (fix round 1, I-2). THE RULE: after any result other than CS_NOT_SENT, read every core back */
+#define CS_NOT_SENT (-1)            /* refused or failed before rsmu_cmd was written: the SMU got nothing from SRS */
+#define CS_SENT_UNKNOWN (-2)        /* the message was written to rsmu_cmd (or may have been), and then a file error or a
+                                       status other than OK: the outcome is unknown - read back */
+/* srs-burnerd's write switch: off until srs-burnerd's main turns it on (once, before it serves); cs_smu_send refuses every
+   write row while it is off ("SMU writes go only through srs-burnerd"). Only srs_burnerd.c may call cs_smu_writes_enable
+   (make test-co-search greps the sources; the unit test calls it too) */
+void cs_smu_writes_enable(void);
+int cs_smu_writes_enabled(void);
+/* is the open file fd on the right file system? real = 1: it must be on sysfs (the real driver); real = 0: it must NOT
+   be (test mode: a file on sysfs is a real kernel file). 1 = yes; 0 = no (why). Exported for the unit test */
+int cs_fd_fs_ok(int fd, int real, char *why, size_t n);
 /* the set message's argument for one core: (ccd << 28) | ((core_in_ccd % 8) << 20) | (co & 0xFFFF). 0; -1 = co outside
    CS_CO_MIN..CS_CO_MAX, f has no set_msg, ccd outside 0..15 or a negative slot, or a result with bits 27:24 / 19:16 set (V2) */
 int cs_set_arg(const cs_family *f, int ccd, int core_in_ccd, int co, unsigned *arg);
@@ -151,8 +169,10 @@ int cs_set_arg(const cs_family *f, int ccd, int core_in_ccd, int co, unsigned *a
    it holding smu_mu */
 int cs_write_gate(const char *root, cs_read *start, char *why, size_t n);
 /* one set command for "Core N" (index in the cs_layout order): 0 = sent and status OK (NOT proof - read back);
-   -1 = refused (the same checks as cs_write_gate but the reading, the value, the core), a file error or a status not OK
-   (why). Takes the SMU mutex (smu_mu) for the command; never call it holding smu_mu. The caller takes ZenSMU's lock
+   CS_NOT_SENT (-1) = refused before anything reached rsmu_cmd (the same checks as cs_write_gate but the reading, the
+   value, the core, srs-burnerd's write switch, a file error on smu_args); CS_SENT_UNKNOWN (-2) = it reached rsmu_cmd and
+   then a file error or a status other than OK (why) - the outcome is unknown. Read every core back after anything but
+   CS_NOT_SENT. Takes the SMU mutex (smu_mu) for the command; never call it holding smu_mu. The caller takes ZenSMU's lock
    (cs_zensmu_lock) around the set AND its read-back */
 int cs_smu_set(const char *root, int core, int co, char *why, size_t n);
 /* the cores whose value in got differs from want (same core order); returns the count, list in diff[]. V3: the core whose
@@ -161,13 +181,17 @@ int cs_smu_set(const char *root, int core, int co, char *why, size_t n);
    not COS_OK, or that lacks a wanted core, counts that core as a difference (never a match) */
 int cs_vec_diff(const cs_read *got, const int *want_core, const int *want_co, int n, int *diff, int *unconfirmed);
 /* the ONE place that writes the driver's smu_args + rsmu_cmd (IR-1: it takes a table of allowed messages). In order it
-   refuses (-1, nothing written): any opcode on the never-list (checked FIRST), any opcode not in the table it was given,
-   an arg0 that fails that row's own check (V2), a root that is not a made-up one in test mode; then it writes smu_args
-   (exactly 24 bytes: arg0 and five zero words) and rsmu_cmd (exactly 4 bytes, the opcode as a binary word) - a short
-   write is an error and nothing more is sent - and reads the status and the answer's first word back. 0 = sent:
-   *status (1 = OK, which proves nothing for a set) and *out filled; -1 = refused or a file error (why).
-   root: in front of /sys ("" = the real system). The caller holds smu_mu (cs_smu_lock). A's CO path passes cs_co_msgs
-   (0xD5 / 0x06 only); chain D passes its own table later */
+   refuses (CS_NOT_SENT, nothing written): any opcode on the never-list (checked FIRST); a root that is not a made-up one
+   in test mode (see the top of this file); a driver codename file it cannot read (it reads it itself, every send); an
+   opcode with no row in the table for THIS CPU's codename (rows match codename and opcode); an arg0 that fails that row's
+   own check (V2); for a write row (row.write), srs-burnerd's write switch off, or the row's write gate saying no (its
+   own gate, or for CS_W_SET_CO the CO write gate: Raphael desktop, one CCD, all 8 cores) - whoever the caller is. Then
+   it writes smu_args (exactly 24 bytes: arg0 and five zero words) and rsmu_cmd (exactly 4 bytes, the opcode as a
+   binary word) - a short write is an error and nothing more is sent - and reads the status and the answer's first word
+   back. 0 = sent: *status (1 = OK, which proves nothing for a set) and *out filled; CS_NOT_SENT (-1) = refused, or a
+   file error before rsmu_cmd was written; CS_SENT_UNKNOWN (-2) = rsmu_cmd was written (or may have been) and then a
+   file error (why): read back. root: in front of /sys ("" = the real system). The caller holds smu_mu (cs_smu_lock).
+   A's CO path passes cs_co_msgs (0xD5 / 0x06 only); chain D passes its own table later */
 int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned opcode, unsigned arg0, unsigned *out,
                 unsigned *status, char *why, size_t n);
 /* ZenSMU's lock file (ROOT/run/lock/zensmu.lock; ZenSMU flocks it around each command), taken as cooperation around a set

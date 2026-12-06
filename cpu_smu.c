@@ -29,6 +29,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -140,15 +141,36 @@ static unsigned get_le(const unsigned char *b)
     return (unsigned)b[0] | (unsigned)b[1] << 8 | (unsigned)b[2] << 16 | (unsigned)b[3] << 24;
 }
 
+/* (fix round 1, I-3) which file system the driver's files must be on: the real driver's files are sysfs attributes; in
+   test mode a file on sysfs is a real kernel file and is never read or written */
+#define CS_SYSFS_MAGIC 0x62656572ul   /* SYSFS_MAGIC, linux/magic.h */
+int cs_fd_fs_ok(int fd, int real, char *why, size_t n)
+{
+    struct statfs sf;
+    int sys;
+    if (fstatfs(fd, &sf)) { snprintf(why, n, "the file's file system could not be checked: %s", strerror(errno)); return 0; }
+    sys = (unsigned long)sf.f_type == CS_SYSFS_MAGIC;
+    if (real && !sys) { snprintf(why, n, "the driver's file is not on sysfs, so it is not the ryzen_smu driver's; nothing was sent"); return 0; }
+    if (!real && sys) { snprintf(why, n, "test mode: the file is on sysfs (a real kernel file); a test never reads or writes it"); return 0; }
+    return 1;
+}
+/* 1 = the real driver (sysfs required), 0 = test mode (sysfs refused), -1 = a made-up root outside test mode (no check) */
+static int fs_mode(const char *root) { return testing() ? 0 : root[0] ? -1 : 1; }
+
 /* ONE write of exactly len bytes (the driver takes all or nothing). 0 = done, WR_SHORT = fewer bytes taken (*got says
-   how many), else an errno. Never a second write: a short write means stale arguments or nothing, so it is an error */
+   how many), WR_FS = the file is on the wrong file system (not written; fsw says why), else an errno. *tried = 1 once
+   write() was called. Never a second write: a short write means stale arguments or nothing, so it is an error */
 #define WR_SHORT (-1)
-static int wr_exact(const char *path, const void *b, size_t len, ssize_t *got)
+#define WR_FS (-2)
+static int wr_exact(const char *path, const void *b, size_t len, ssize_t *got, int *tried, int fs, char *fsw, size_t fn)
 {
     int fd = open(path, O_WRONLY | O_CLOEXEC | O_NOFOLLOW), e;
     ssize_t w;
     *got = 0;
+    *tried = 0;
     if (fd < 0) return errno ? errno : EIO;
+    if (fs >= 0 && !cs_fd_fs_ok(fd, fs, fsw, fn)) { close(fd); return WR_FS; }
+    *tried = 1;
     do w = write(fd, b, len); while (w < 0 && errno == EINTR);
     e = w == (ssize_t)len ? 0 : w < 0 ? errno : WR_SHORT;
     *got = w < 0 ? 0 : w;
@@ -156,12 +178,14 @@ static int wr_exact(const char *path, const void *b, size_t len, ssize_t *got)
     return e;
 }
 
-/* read exactly len bytes from the start of path. 0 = done, else an errno (EIO = too short) */
-static int rd_exact(const char *path, void *b, size_t len)
+/* read exactly len bytes from the start of path. 0 = done, WR_FS = the wrong file system (fsw), else an errno (EIO = too
+   short) */
+static int rd_exact(const char *path, void *b, size_t len, int fs, char *fsw, size_t fn)
 {
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW), e = 0;
     size_t got = 0;
     if (fd < 0) return errno ? errno : EIO;
+    if (fs >= 0 && !cs_fd_fs_ok(fd, fs, fsw, fn)) { close(fd); return WR_FS; }
     while (got < len) {
         ssize_t r = read(fd, (char *)b + got, len - got);
         if (r < 0 && errno == EINTR) continue;
@@ -183,8 +207,9 @@ static const char *err_words(int e)
     return strerror(e);
 }
 
-/* fail closed in test mode: a test never reaches the real driver ("" and any root that resolves to "/" are refused).
-   1 = refused (why says it), 0 = go on */
+/* fail closed in test mode: a test never reaches the real driver. Refused: "" and any root that resolves to "/"; and (fix
+   round 1, I-3) a made-up root whose driver folder resolves outside it (a symlinked or bind-mounted sys, sys/kernel or
+   ryzen_smu_drv). 1 = refused (why says it), 0 = go on */
 static int root_refused(const char *root, char *why, size_t n)
 {
     if (!root || (testing() && (root[0] != '/' || !root[1]))) {
@@ -192,51 +217,106 @@ static int root_refused(const char *root, char *why, size_t n)
         return 1;
     }
     if (root[0]) {   /* a made-up root that is really "/" ("//", "/tmp/..", a link to /): refused as well */
-        char rp[PATH_MAX];
+        char rp[PATH_MAX], d[PATH_MAX + 40], dp[PATH_MAX];
+        size_t l;
         if (!realpath(root, rp) || !strcmp(rp, "/")) {
             snprintf(why, n, "test mode: the made-up root is the real one (or cannot be resolved); the real CPU's SMU is never read or written");
+            return 1;
+        }
+        snprintf(d, sizeof d, "%s/sys/kernel/ryzen_smu_drv", root);
+        if (!realpath(d, dp)) {
+            if (errno == ENOENT || errno == ENOTDIR) return 0;   /* no driver folder there: nothing can be opened */
+            snprintf(why, n, "test mode: the made-up root's driver folder cannot be resolved (%s); nothing is read or written", strerror(errno));
+            return 1;
+        }
+        l = strlen(rp);
+        if (strncmp(dp, rp, l) || dp[l] != '/') {
+            snprintf(why, n, "test mode: the made-up root's driver folder leads outside it (%s); nothing is read or written", dp);
             return 1;
         }
     }
     return 0;
 }
 
+/* (fix round 1, I-5) srs-burnerd's write switch: off in every process until srs-burnerd's main turns it on */
+static int smu_writes_on;
+void cs_smu_writes_enable(void) { __atomic_store_n(&smu_writes_on, 1, __ATOMIC_SEQ_CST); }
+int cs_smu_writes_enabled(void) { return __atomic_load_n(&smu_writes_on, __ATOMIC_SEQ_CST); }
+
+static int gate_static(const char *root, const cs_family *f, ct_core *c, int *n, int *ccd, int *cin, char *why, size_t wn);
+static int read_small(const char *path, char *b, size_t n);
+
+/* the CO write gate for a CS_W_SET_CO row (the same as cs_write_gate without the reading) */
+static int co_gate(const char *root, int codename, char *why, size_t n)
+{
+    int ccd[CT_MAX_CORES], cin[CT_MAX_CORES];
+    ct_core *c = calloc(CT_MAX_CORES, sizeof *c);
+    int nc = 0, ok;
+    if (!c) { snprintf(why, n, "out of memory"); return 0; }
+    ok = gate_static(root, cs_family_of(codename), c, &nc, ccd, cin, why, n);
+    free(c);
+    return ok;
+}
+
 int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned opcode, unsigned arg0, unsigned *out,
                 unsigned *status, char *why, size_t n)
 {
     unsigned char a[24], m[4], s[4], r[24];
-    char pa[600], pc[600];
+    char pa[600], pc[600], pn[600], cn[32], *end;
     const cs_msg_row *row;
     const char *never;
     ssize_t got = 0;
-    int e;
+    int e, tried = 0, fs;
+    long codename;
     if ((never = cs_never_what(CS_MB_RSMU, opcode))) {   /* FIRST, whatever table the caller gave */
         snprintf(why, n, "SMU message 0x%02X is on the never-list (%s): not sent", opcode, never);
-        return -1;
+        return CS_NOT_SENT;
     }
-    if (!(row = cs_msg_find(tab, ntab, opcode))) {
-        snprintf(why, n, "SMU message 0x%02X is not in the table of messages this caller may send: not sent", opcode);
-        return -1;
+    if (root_refused(root, why, n)) return CS_NOT_SENT;
+    snprintf(pn, sizeof pn, "%s/sys/kernel/ryzen_smu_drv/codename", root);
+    if (read_small(pn, cn, sizeof cn) || (codename = strtol(cn, &end, 10), end == cn) || codename < 0 || codename > 1000) {
+        snprintf(why, n, "the ryzen_smu driver's codename file could not be read: SMU message 0x%02X not sent", opcode);
+        return CS_NOT_SENT;
     }
-    if (!cs_msg_arg_ok(row, arg0, why, n)) return -1;
-    if (root_refused(root, why, n)) return -1;
+    if (!(row = cs_msg_find(tab, ntab, (int)codename, opcode))) {
+        snprintf(why, n, "SMU message 0x%02X is not in the table of messages this caller may send for this CPU (codename %ld): not sent", opcode, codename);
+        return CS_NOT_SENT;
+    }
+    if (!cs_msg_arg_ok(row, arg0, why, n)) return CS_NOT_SENT;
+    if (row->write) {   /* a message that changes the CPU: srs-burnerd's switch, then the row's write gate - whoever calls */
+        if (!cs_smu_writes_enabled()) {
+            snprintf(why, n, "SMU writes go only through srs-burnerd (message 0x%02X not sent)", opcode);
+            return CS_NOT_SENT;
+        }
+        if (row->gate ? !row->gate(root, why, n) : row->which == CS_W_SET_CO ? !co_gate(root, (int)codename, why, n)
+                                                                               : (snprintf(why, n, "SMU message 0x%02X has no write gate: not sent", opcode), 1))
+            return CS_NOT_SENT;
+    }
+    fs = fs_mode(root);
     memset(a, 0, sizeof a);
     put_le(a, arg0);
     put_le(m, opcode);   /* the opcode as a binary 4-byte word, never text */
     snprintf(pa, sizeof pa, "%s/sys/kernel/ryzen_smu_drv/smu_args", root);
     snprintf(pc, sizeof pc, "%s/sys/kernel/ryzen_smu_drv/rsmu_cmd", root);
-    if ((e = wr_exact(pa, a, sizeof a, &got))) {
+    if ((e = wr_exact(pa, a, sizeof a, &got, &tried, fs, why, n))) {
         if (e == WR_SHORT) snprintf(why, n, "short write to smu_args (%zd of 24 bytes): nothing more was sent", got);
-        else snprintf(why, n, "smu_args could not be written: %s", err_words(e));
-        return -1;
+        else if (e != WR_FS) snprintf(why, n, "smu_args could not be written: %s", err_words(e));
+        return CS_NOT_SENT;   /* rsmu_cmd not written: the SMU got no command from SRS */
     }
-    if ((e = wr_exact(pc, m, sizeof m, &got))) {
-        if (e == WR_SHORT) snprintf(why, n, "short write to rsmu_cmd (%zd of 4 bytes): the message may not have been sent", got);
-        else snprintf(why, n, "rsmu_cmd could not be written: %s", err_words(e));
-        return -1;
+    /* from here on the command may have reached the SMU: every failure is CS_SENT_UNKNOWN (read back) */
+    if ((e = wr_exact(pc, m, sizeof m, &got, &tried, fs, why, n))) {
+        if (e == WR_SHORT) snprintf(why, n, "short write to rsmu_cmd (%zd of 4 bytes): the message may or may not have been sent", got);
+        else if (e != WR_FS) snprintf(why, n, "rsmu_cmd could not be written: %s", err_words(e));
+        return tried ? CS_SENT_UNKNOWN : CS_NOT_SENT;
     }
-    if ((e = rd_exact(pc, s, sizeof s))) { snprintf(why, n, "rsmu_cmd's status could not be read: %s", err_words(e)); return -1; }
-    if ((e = rd_exact(pa, r, sizeof r))) { snprintf(why, n, "smu_args could not be read back: %s", err_words(e)); return -1; }
+    if ((e = rd_exact(pc, s, sizeof s, fs, why, n))) {
+        if (e != WR_FS) snprintf(why, n, "rsmu_cmd's status could not be read: %s", err_words(e));
+        return CS_SENT_UNKNOWN;
+    }
+    if ((e = rd_exact(pa, r, sizeof r, fs, why, n))) {
+        if (e != WR_FS) snprintf(why, n, "smu_args could not be read back: %s", err_words(e));
+        return CS_SENT_UNKNOWN;
+    }
     *status = get_le(s);
     *out = get_le(r);
     return 0;
@@ -527,10 +607,10 @@ int cs_smu_set(const char *root, int core, int co, char *why, size_t n)
     pthread_mutex_lock(&smu_mu);
     rc = cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, f->set_msg, arg, &out, &st, why, n);
     pthread_mutex_unlock(&smu_mu);
-    if (rc) return -1;
-    if (st != 1) {
+    if (rc) return rc;   /* CS_NOT_SENT, or CS_SENT_UNKNOWN: read back */
+    if (st != 1) {   /* the SMU answered, but a refusal or a late answer may still have changed something: read back */
         snprintf(why, n, "the SMU answered status 0x%02X to the set for core %d (0xFC = busy; another program may have been using it)", st, core);
-        return -1;
+        return CS_SENT_UNKNOWN;
     }
     return 0;   /* status OK: NOT proof - the caller reads every core back */
 }

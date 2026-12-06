@@ -66,6 +66,7 @@
 #include "burnerd_nvidia.h"
 #include "burner_card.h"
 #include "burner_nvml.h"
+#include "cpu_smu.h"
 #include "srs.h"
 
 #include <dirent.h>
@@ -1566,5 +1567,6 @@ int main(int argc, char **argv)
     if (setup) return do_setup(user, accept);
     if (rem) return do_remove(user);
     if (limit) return do_set_limit(limit, risk);
+    cs_smu_writes_enable();   /* 4.0: the only place SMU writes are switched on (cpu_smu.c; make test-co-search checks it) */
     return serve();
 }

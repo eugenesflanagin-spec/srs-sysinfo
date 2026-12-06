@@ -510,9 +510,13 @@ static void t_msg_tables(void)
     int ok = 1;
     printf("== the message tables and the never-list (cpu_smu_msgs.c, IR-1)\n");
     CHECK(cs_co_nmsgs == 2, "A's table has two rows");
-    CHECK(cs_msg_find(cs_co_msgs, cs_co_nmsgs, 0xD5u) && cs_msg_find(cs_co_msgs, cs_co_nmsgs, 0xD5u)->which == CS_W_GET_CO &&
-          cs_msg_find(cs_co_msgs, cs_co_nmsgs, 0x06u) && cs_msg_find(cs_co_msgs, cs_co_nmsgs, 0x06u)->which == CS_W_SET_CO,
-          "  ... 0xD5 = read the CO, 0x06 = set the CO");
+    CHECK(cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0xD5u) && cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0xD5u)->which == CS_W_GET_CO &&
+          !cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0xD5u)->write &&
+          cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0x06u) && cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0x06u)->which == CS_W_SET_CO &&
+          cs_msg_find(cs_co_msgs, cs_co_nmsgs, 20, 0x06u)->write,
+          "  ... 0xD5 = read the CO, 0x06 = set the CO (a write row)");
+    CHECK(!cs_msg_find(cs_co_msgs, cs_co_nmsgs, 23, 0xD5u) && !cs_msg_find(cs_co_msgs, cs_co_nmsgs, 23, 0x06u) &&
+          !cs_msg_find(cs_co_msgs, cs_co_nmsgs, 12, 0x06u), "  ... rows match codename AND opcode: none for Granite Ridge (23) or Vermeer (12)");
     for (k = 0; k < cs_co_nmsgs; k++) if (cs_never_hit(CS_MB_RSMU, cs_co_msgs[k].opcode) || cs_co_msgs[k].codename != 20) ok = 0;
     CHECK(ok, "t_never_vs_tables: no row of cs_co_msgs is on the never-list (and both rows are Raphael's)");
     CHECK(cs_never_hit(CS_MB_RSMU, 0x07) && cs_never_hit(CS_MB_RSMU, 0x5B) && cs_never_hit(CS_MB_RSMU, 0x5D) && cs_never_hit(CS_MB_RSMU, 0x5E) &&
@@ -527,7 +531,7 @@ static void t_opcode_whitelist(void)
 {
     unsigned out = 0, st = 0;
     char why[300] = "";
-    static const cs_msg_row bad_tab[] = { { 20, CS_W_SET_CO, 0x07u, "CO", CS_CO_MIN, CS_CO_MAX, "test only: an all-core row", NULL } };
+    static const cs_msg_row bad_tab[] = { { 20, CS_W_SET_CO, 0x07u, "CO", CS_CO_MIN, CS_CO_MAX, "test only: an all-core row", NULL, 1, NULL } };
     printf("== only 0xD5 / 0x06 are sent, and nothing on the never-list (V2, IR-1)\n");
     raphael8("whitelist");
     CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, 0x07u, 0x0000FFE7u, &out, &st, why, sizeof why) == -1 && strstr(why, "never-list") &&
@@ -735,12 +739,13 @@ static void t_smu_set_faults(void)
           cs_vec_diff(&r, want_core, want_co, 8, diff, &unc) == 1, "smu-set-off-by-one: -11 stored, 1 difference");
     raphael8("setbusy");
     setenv("FAKE_SYSFS_FAULT", "smu-set-busy", 1);
-    CHECK(cs_smu_set(root, 2, -12, why, sizeof why) == -1 && strstr(why, "0xFC"), "t_smu_set_busy: -1, why names 0xFC");
+    CHECK(cs_smu_set(root, 2, -12, why, sizeof why) == CS_SENT_UNKNOWN && strstr(why, "0xFC"),
+          "t_smu_set_busy: CS_SENT_UNKNOWN (-2: it reached rsmu_cmd - read back), why names 0xFC");
     unsetenv("FAKE_SYSFS_FAULT");
     CHECK(cs_smu_read(root, &r) == 0 && r.co[2] == -20, "  ... nothing stored");
     raphael8("setonce");
     setenv("FAKE_SYSFS_FAULT", "smu-set-busy-once", 1);
-    CHECK(cs_smu_set(root, 2, -12, why, sizeof why) == -1 && cs_smu_set(root, 2, -12, why, sizeof why) == 0 &&
+    CHECK(cs_smu_set(root, 2, -12, why, sizeof why) == CS_SENT_UNKNOWN && cs_smu_set(root, 2, -12, why, sizeof why) == 0 &&
           cs_smu_read(root, &r) == 0 && r.co[2] == -12, "smu-set-busy-once: only the first set is busy");
     raphael8("setignoreonce");
     setenv("FAKE_SYSFS_FAULT", "smu-set-ignore-once", 1);
@@ -844,15 +849,18 @@ static void t_zensmu_lock(void)
     CHECK(log_lines() == 0, "  ... and the lock sends nothing");
 }
 
-/* t_smu_mutex: two threads, 200 reads and 200 sets; the made-up driver logs INTERLEAVED when one thread's smu_args write
-   comes between another thread's smu_args write and its rsmu_cmd */
+/* t_smu_mutex: two threads, 50 reads and 50 sets; the made-up driver logs INTERLEAVED when one thread's smu_args write
+   comes between another thread's smu_args write and its rsmu_cmd. smu-args-pause-ms:2 holds every command open for 2 ms
+   after its smu_args write (outside the made-up driver's own lock), so without smu_mu the other thread's command always
+   lands in that window: the test does not depend on luck */
+#define MT_N 50
 typedef struct { int bad; } mt_t;
 static void *mt_reads(void *p)
 {
     mt_t *x = p;
     cs_read *r = malloc(sizeof *r);
     int i;
-    for (i = 0; r && i < 200; i++) if (cs_smu_read(root, r) && r->state == COS_FAILED) x->bad++;
+    for (i = 0; r && i < MT_N; i++) if (cs_smu_read(root, r) && r->state == COS_FAILED) x->bad++;
     free(r);
     return NULL;
 }
@@ -861,7 +869,7 @@ static void *mt_sets(void *p)
     mt_t *x = p;
     char why[300];
     int i;
-    for (i = 0; i < 200; i++) if (cs_smu_set(root, 2, i % 2 ? -12 : -13, why, sizeof why)) x->bad++;
+    for (i = 0; i < MT_N; i++) if (cs_smu_set(root, 2, i % 2 ? -12 : -13, why, sizeof why)) x->bad++;
     return NULL;
 }
 static void *ctl_args(void *p) { (void)p; drv_args(0x00200000u); drv_cmd("rsmu_cmd", 0xD5u); return NULL; }
@@ -875,12 +883,14 @@ static void t_smu_mutex(void)
     if (!pthread_create(&a, NULL, ctl_args, NULL)) pthread_join(a, NULL);
     CHECK(log_count("INTERLEAVED") >= 1, "control: the made-up driver catches an smu_args write between another thread's smu_args and rsmu_cmd");
     log_reset();
+    setenv("FAKE_SYSFS_FAULT", "smu-args-pause-ms:2", 1);
     if (pthread_create(&a, NULL, mt_reads, &xa)) { CHECK(0, "thread A"); return; }
     if (pthread_create(&b, NULL, mt_sets, &xb)) { pthread_join(a, NULL); CHECK(0, "thread B"); return; }
     pthread_join(a, NULL);
     pthread_join(b, NULL);
-    CHECK(xb.bad == 0 && xa.bad == 0, "200 reads and 200 sets ran (no file errors)");
-    CHECK(log_count("\tstatus 0x01 set ") == 200, "  ... 200 set lines");
+    unsetenv("FAKE_SYSFS_FAULT");
+    CHECK(xb.bad == 0 && xa.bad == 0, "50 reads and 50 sets ran, each command held open 2 ms after its smu_args (no file errors)");
+    CHECK(log_count("\tstatus 0x01 set ") == MT_N, "  ... 50 set lines");
     CHECK(log_count("INTERLEAVED") == 0 && log_count("FORBIDDEN") == 0, "  ... and no command's smu_args / rsmu_cmd pair was split by another thread");
     log_reset();
 }
@@ -898,6 +908,169 @@ static void t_fake_d_hook_absent(void)
     e = errno;
     if (fd >= 0) close(fd);
     CHECK(fd < 0 && e == EACCES && log_count("cpufreq/boost\t(open for writing)\tDENIED") == 1, "a write-open of ROOT/sys/devices/system/cpu/cpufreq/boost is DENIED");
+    log_reset();
+}
+
+/* ================================================================== 4.0 Task 5, fix round 1 */
+/* I-5: before srs-burnerd's switch is on, no SMU write is sent (the window and the command line never turn it on) */
+static void t_write_switch(void)
+{
+    cs_read r;
+    char why[300];
+    unsigned out = 0, st = 0;
+    printf("== SMU writes only after srs-burnerd's switch (cs_smu_writes_enable)\n");
+    raphael8("switch");
+    CHECK(!cs_smu_writes_enabled(), "the switch starts off");
+    CHECK(cs_smu_set(root, 2, -12, why, sizeof why) == -1 && strstr(why, "srs-burnerd") && log_lines() == 0,
+          "switch off: cs_smu_set refuses (\"SMU writes go only through srs-burnerd\"), nothing written");
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, CS_MSG_SET_CO, 0x0020FFF4u, &out, &st, why, sizeof why) == -1 && strstr(why, "srs-burnerd") &&
+          log_lines() == 0, "switch off: a direct cs_smu_send of 0x06 is refused too, nothing written");
+    CHECK(cs_smu_read(root, &r) == 0 && r.state == COS_OK, "  ... reads still work with the switch off (the window's root read)");
+    cs_smu_writes_enable();
+    CHECK(cs_smu_writes_enabled(), "the unit turns it on, as srs-burnerd's main does (the only caller outside tests: make test-co-search greps)");
+    log_reset();
+}
+
+/* I-1: cs_smu_send gates a write row itself (codename, family, Dragon Range, layout, 8 cores) - whoever calls it */
+static void t_send_gate(void)
+{
+    static const int l3[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8, 8, 8 };
+    static const cs_msg_row two_tab[] = {
+        { 20, CS_W_GET_CO, 0xD5u, "CO", 0, 0x00300000, "test only: codename 20", NULL, 0, NULL },
+        { 23, CS_W_GET_CO, 0xD5u, "CO", 0, 0, "test only: codename 23", NULL, 0, NULL },
+    };
+    unsigned out = 0, st = 0;
+    char why[300];
+    printf("== cs_smu_send gates a set by itself (I-1)\n");
+    machine("sgranite", 8, NULL, NULL, "23\n");
+    cpuinfo("AMD Ryzen 7 9700X 8-Core Processor");
+    fake_co(CO8);
+    log_reset();
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, CS_MSG_SET_CO, 0x0020FFF4u, &out, &st, why, sizeof why) == -1 && strstr(why, "codename 23") &&
+          log_lines() == 0, "Granite Ridge (23): a direct 0x06 is refused (not allowed on this CPU), nothing written");
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, CS_MSG_GET_CO, 0x00200000u, &out, &st, why, sizeof why) == -1 && log_lines() == 0,
+          "  ... and so is 0xD5 (A's rows are Raphael's only)");
+    CHECK(drv_args(0x00200000u) == 24 && drv_cmd("rsmu_cmd", 0xD5u) == 4 && log_count("FORBIDDEN") == 1,
+          "  ... the made-up SMU applies the same codename check: 0xD5 written directly on codename 23 is FORBIDDEN");
+    machine("ssix", 6, NULL, NULL, "20\n");
+    cpuinfo("AMD Ryzen 5 7600X 6-Core Processor");
+    fake_co(CO8);
+    log_reset();
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, CS_MSG_SET_CO, 0x0020FFF4u, &out, &st, why, sizeof why) == -1 && strstr(why, "fewer than 8 cores") &&
+          log_lines() == 0, "6-core CCD: a direct 0x06 is refused, nothing written");
+    machine("sdragon", 8, NULL, NULL, "20\n");
+    cpuinfo("AMD Ryzen 7 7745HX");
+    fake_co(CO8);
+    log_reset();
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, CS_MSG_SET_CO, 0x0020FFF4u, &out, &st, why, sizeof why) == -1 && strstr(why, "Dragon Range") &&
+          log_lines() == 0, "Dragon Range: a direct 0x06 is refused, nothing written");
+    machine("s2ccd", 16, l3, NULL, "20\n");
+    cpuinfo("AMD Ryzen 9 7950X 16-Core Processor");
+    log_reset();
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, CS_MSG_SET_CO, 0x0020FFF4u, &out, &st, why, sizeof why) == -1 && strstr(why, "core numbering") &&
+          log_lines() == 0, "two CCDs: a direct 0x06 is refused, nothing written");
+    /* the row is picked by codename AND opcode: the same opcode for two families, different ranges */
+    raphael8("stwo20");
+    CHECK(cs_smu_send(root, two_tab, 2, 0xD5u, 0x00300000u, &out, &st, why, sizeof why) == 0 && st == 1,
+          "two rows for 0xD5 (codenames 20 and 23): on a codename 20 tree the codename 20 row is used (its range allows the mask)");
+    machine("stwo23", 8, NULL, NULL, "23\n");
+    fake_co(CO8);
+    log_reset();
+    CHECK(cs_smu_send(root, two_tab, 2, 0xD5u, 0x00300000u, &out, &st, why, sizeof why) == -1 && log_lines() == 0,
+          "  ... on a codename 23 tree the codename 23 row is used (its range refuses it), nothing written");
+    CHECK(cs_smu_send(root, two_tab + 1, 1, 0xD5u, 0x00000000u, &out, &st, why, sizeof why) == 0,
+          "  ... and a codename 23 row on that tree is allowed (the table, not cs_smu_send, says which families)");
+    raphael8("snoname");
+    PUTS("x\n", "/sys/kernel/ryzen_smu_drv/codename");
+    log_reset();
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, CS_MSG_GET_CO, 0x00200000u, &out, &st, why, sizeof why) == -1 && strstr(why, "codename") &&
+          log_lines() == 0, "an unreadable codename file: refused (fail closed), nothing written");
+}
+
+/* I-2: -1 = nothing was sent; CS_SENT_UNKNOWN (-2) = the message reached rsmu_cmd, the outcome is unknown: read back */
+static void t_sent_flag(void)
+{
+    char why[300];
+    unsigned out = 0, st = 0;
+    printf("== \"not sent\" (-1) and \"sent, outcome unknown\" (-2) are told apart (I-2)\n");
+    raphael8("sentflag");
+    CHECK(CS_NOT_SENT == -1 && CS_SENT_UNKNOWN == -2, "CS_NOT_SENT -1, CS_SENT_UNKNOWN -2");
+    CHECK(cs_smu_set(root, 2, -51, why, sizeof why) == CS_NOT_SENT && log_lines() == 0, "a refusal (CO -51): -1, nothing written");
+    setenv("FAKE_SYSFS_FAULT", "smu-short-write", 1);
+    CHECK(cs_smu_set(root, 2, -12, why, sizeof why) == CS_NOT_SENT && log_count("rsmu_cmd") == 0, "a short smu_args write: -1 (rsmu_cmd never written)");
+    setenv("FAKE_SYSFS_FAULT", "smu-short-cmd", 1);
+    log_reset();
+    CHECK(cs_smu_set(root, 2, -12, why, sizeof why) == CS_SENT_UNKNOWN && strstr(why, "short write to rsmu_cmd"),
+          "a short rsmu_cmd write: -2 (it reached rsmu_cmd), \"short write to rsmu_cmd\"");
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, CS_MSG_GET_CO, 0x00200000u, &out, &st, why, sizeof why) == CS_SENT_UNKNOWN,
+          "  ... cs_smu_send gives -2 as well");
+    setenv("FAKE_SYSFS_FAULT", "smu-set-busy", 1);
+    CHECK(cs_smu_set(root, 2, -12, why, sizeof why) == CS_SENT_UNKNOWN && strstr(why, "0xFC"), "status 0xFC: -2 (read every core back)");
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, CS_MSG_SET_CO, 0x0020FFF4u, &out, &st, why, sizeof why) == 0 && st == 0xFC,
+          "  ... cs_smu_send: 0 with the status 0xFC (sent; the status is the caller's to judge)");
+    unsetenv("FAKE_SYSFS_FAULT");
+    CHECK(cs_smu_set(root, 2, -12, why, sizeof why) == 0, "no fault: 0 (status OK - still not proof)");
+}
+
+/* I-3: a made-up root whose driver folder leads outside it (a symlinked component) is refused; a file on sysfs is
+   refused in test mode (the check itself is tested on a scratch file only: no test opens anything under /sys) */
+static void t_guard_symlink(void)
+{
+    char sym[300], link[400], why[300];
+    unsigned out = 0, st = 0;
+    cs_read r;
+    int fd;
+    printf("== the test-mode guard follows symlinked folders (I-3)\n");
+    raphael8("symtarget");
+    snprintf(sym, sizeof sym, "%s/symroot", base);
+    mkdir(sym, 0755);
+    snprintf(link, sizeof link, "%s/sys", sym);
+    CHECK(!symlink("../symtarget/sys", link), "(a scratch root whose sys is a symlink to another scratch tree's sys)");
+    CHECK(cs_smu_send(sym, cs_co_msgs, cs_co_nmsgs, CS_MSG_GET_CO, 0x00200000u, &out, &st, why, sizeof why) == -1 && strstr(why, "leads outside") &&
+          log_lines() == 0, "cs_smu_send: refused, \"the made-up root's driver folder leads outside it\", nothing written");
+    CHECK(cs_smu_set(sym, 2, -12, why, sizeof why) == -1 && log_lines() == 0, "cs_smu_set: refused, nothing written");
+    CHECK(cs_smu_read(sym, &r) && r.state == COS_NOT_ASKED && log_lines() == 0, "cs_smu_read: not asked, nothing written");
+    snprintf(link, sizeof link, "%s/plain", base);
+    fd = open(link, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    CHECK(fd >= 0 && cs_fd_fs_ok(fd, 0, why, sizeof why) == 1, "a scratch file in test mode: not sysfs, allowed");
+    CHECK(fd >= 0 && cs_fd_fs_ok(fd, 1, why, sizeof why) == 0 && strstr(why, "sysfs"), "a scratch file where the real driver is required: refused (not sysfs)");
+    if (fd >= 0) close(fd);
+}
+
+/* IR-8: chain D's write hook is told which file an fd is (the tracked path and its kind). This unit defines the hook (made
+   visible to the preloaded library with --export-dynamic-symbol), so the made-up driver calls it; it records and passes */
+static volatile int dhook_on;
+static char dhook_path[600];
+static int dhook_kind = -1, dhook_calls;
+ssize_t fake_hw_d_write(int fd, const char *path, int kind, const void *buf, size_t n);
+ssize_t fake_hw_d_write(int fd, const char *path, int kind, const void *buf, size_t n)
+{
+    (void)fd; (void)buf; (void)n;
+    if (!dhook_on) return -2;
+    dhook_calls++;
+    snprintf(dhook_path, sizeof dhook_path, "%s", path ? path : "");
+    dhook_kind = kind;
+    return -2;   /* not D's: the made-up driver goes on */
+}
+static void t_fake_d_hook_path(void)
+{
+    size_t l;
+    printf("== IR-8: chain D's write hook gets the file's path and kind\n");
+    raphael8("dpath");
+    drv_args(0x00200000u);
+    dhook_on = 1; dhook_calls = 0;
+    drv_cmd("rsmu_cmd", 0xD5u);
+    dhook_on = 0;
+    l = strlen(dhook_path);
+    CHECK(dhook_calls == 1 && dhook_kind == 5 && l > 8 && !strcmp(dhook_path + l - 8, "rsmu_cmd"), "a 0xD5 write to rsmu_cmd: the hook sees its path and kind 5 (rsmu_cmd)");
+    CHECK(log_count("rsmu_cmd\t0xD5 arg 0x00200000\tstatus 0x01") == 1, "  ... it returned -2, so the made-up driver ran it");
+    drv_args(0x0000FFE7u);
+    dhook_on = 1; dhook_calls = 0;
+    drv_cmd("rsmu_cmd", 0x07u);
+    drv_cmd("mp1_smu_cmd", 0x36u);
+    drv_write("rsmu_cmd", "6", 1);
+    dhook_on = 0;
+    CHECK(dhook_calls == 0 && log_count("FORBIDDEN") >= 3, "a never-list opcode, an mp1_smu_cmd write and a 1-byte opcode never reach the hook: FORBIDDEN first");
     log_reset();
 }
 
@@ -922,6 +1095,7 @@ int main(void)
     t_faults();
     t_not_read();
     t_smu_lock_export();
+    t_write_switch();
     t_set_arg_raphael();
     t_msg_tables();
     t_opcode_whitelist();
@@ -937,6 +1111,10 @@ int main(void)
     t_zensmu_lock();
     t_smu_mutex();
     t_fake_d_hook_absent();
+    t_send_gate();
+    t_sent_flag();
+    t_guard_symlink();
+    t_fake_d_hook_path();
     log_reset();
     CHECK(!blocked, "the shim never saw an open of the real driver");
     {   /* the shim's guard folds the path first: a guarded real path spelled with extra slashes, "." and ".." is still refused

@@ -55,8 +55,9 @@ static int arg_ok_set_co(const void *row, unsigned arg0, char *why, size_t n)
 
 /* the CO range: CS_CO_MIN .. CS_CO_MAX of cpu_smu.h (-50 .. 50, Zen 4); written out so this file needs no other header */
 const cs_msg_row cs_co_msgs[] = {
-    { 20, CS_W_GET_CO, CS_MSG_GET_CO, "CO", -50, 50, "ZenStates-Core Zen4Settings.cs GetDldoPsmMargin = 0xD5; ZenSMU zen4_desktop", arg_ok_get_co },
-    { 20, CS_W_SET_CO, CS_MSG_SET_CO, "CO", -50, 50, "ZenStates-Core Zen4Settings.cs SetDldoPsmMargin = 0x6 (869b7e8, 1df927e); ZenSMU zen4_desktop (e5ebbd4)", arg_ok_set_co },
+    { 20, CS_W_GET_CO, CS_MSG_GET_CO, "CO", -50, 50, "ZenStates-Core Zen4Settings.cs GetDldoPsmMargin = 0xD5; ZenSMU zen4_desktop", arg_ok_get_co, 0, NULL },
+    { 20, CS_W_SET_CO, CS_MSG_SET_CO, "CO", -50, 50, "ZenStates-Core Zen4Settings.cs SetDldoPsmMargin = 0x6 (869b7e8, 1df927e); ZenSMU zen4_desktop (e5ebbd4)", arg_ok_set_co,
+      1, NULL /* cs_smu_send's CO write gate */ },
 };
 const size_t cs_co_nmsgs = sizeof cs_co_msgs / sizeof cs_co_msgs[0];
 
@@ -85,10 +86,10 @@ const char *cs_never_what(int mailbox, unsigned opcode)
 
 int cs_never_hit(int mailbox, unsigned opcode) { return cs_never_what(mailbox, opcode) != NULL; }
 
-const cs_msg_row *cs_msg_find(const cs_msg_row *tab, size_t ntab, unsigned opcode)
+const cs_msg_row *cs_msg_find(const cs_msg_row *tab, size_t ntab, int codename, unsigned opcode)
 {
     size_t i;
-    for (i = 0; tab && i < ntab; i++) if (tab[i].opcode == opcode) return &tab[i];
+    for (i = 0; tab && i < ntab; i++) if (tab[i].codename == codename && tab[i].opcode == opcode) return &tab[i];
     return NULL;
 }
 
