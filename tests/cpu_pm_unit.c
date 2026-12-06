@@ -1,6 +1,6 @@
-/* tests/cpu_pm_unit.c - cpu_pm.c, the PM table map and reader (SRS 4.0, chain C task 2), on made-up tables and folders.
+/* tests/cpu_pm_unit.c - cpu_pm.c, the PM table map and reader (SRS 4.0, chain C tasks 2 and 3), on made-up tables and folders.
  *
- *   dist/test/cpu-pm-unit PATH-TO-fake-sysfs.so      (make test-cpu-see runs it so)
+ *   dist/test/cpu-pm-unit PATH-TO-fake-sysfs.so PATH-TO-tests/fixtures/pm-540104-sentinel.py      (make test-cpu-see runs it so)
  *
  * SAFETY: every folder is a scratch folder (mkdtemp). The real-driver test runs this program again with the shim preloaded;
  * the shim refuses and logs (BLOCKED) any open of the real /sys/kernel/ryzen_smu_drv. Nothing real is read.
@@ -166,6 +166,420 @@ static void t_cpm_report_dir_test_mode(void)
     unsetenv("SRS_BURNERD_SOCKET");
 }
 
+
+/* ---- task 3: the researched rows ---- */
+
+static const char *sentinel_py;
+static char sent_dir[260];
+static float sent[CPM_NFLOAT];
+static int sent_n;
+
+/* the sentinels of tests/fixtures/pm-540104-sentinel.py, by id (the indices are the note's; the values are the fixture's) */
+static const struct { int id; double val; } want_plain[] = {   /* checked and MAPPED rows: through cpm_get */
+    { CPMF_HOTSPOT, 61.0 }, { CPMF_FCLK, 2000.0 }, { CPMF_UCLK, 1500.0 }, { CPMF_MCLK, 3000.0 }, { CPMF_VCORE, 1.271 },
+    { CPMF_VID, 1.275 }, { CPMF_VDDCR_SOC, 1.052 }, { CPMF_VDD_MISC, 1.057 }, { CPMF_CLDO_VDDP, 1.268 },
+};
+static const struct { int id; double c0, c1; } want_prov[] = {   /* provisional rows: cand[id][0] and [1] (NAN = no second candidate) */
+    { CPMF_PPT_LIMIT, 142.0, NAN }, { CPMF_PPT, 53.0, 57.0 }, { CPMF_TDC_LIMIT, 108.0, NAN }, { CPMF_TDC, 49.0, NAN },
+    { CPMF_THM_LIMIT, 90.0, NAN }, { CPMF_EDC_LIMIT, 161.0, NAN }, { CPMF_EDC, 72.0, 73.0 },
+};
+#define NWP ((int)(sizeof want_plain / sizeof want_plain[0]))
+#define NWV ((int)(sizeof want_prov / sizeof want_prov[0]))
+
+static int load_sentinel(void)
+{
+    char cmd[800], why[200];
+    unsigned ver;
+    int cn, eacc;
+    snprintf(sent_dir, sizeof sent_dir, "%s/sentinel", scratch);
+    snprintf(cmd, sizeof cmd, "python3 -I '%s' '%s'", sentinel_py ? sentinel_py : "/nonexistent", sent_dir);
+    if (!sentinel_py || system(cmd) != 0) return 0;
+    return cpm_read_dir(sent_dir, &ver, &cn, sent, CPM_NFLOAT, &sent_n, &eacc, why, sizeof why) == 0 && ver == 0x540104 && sent_n == CPM_NFLOAT;
+}
+
+/* the sentinel table decoded by both groups */
+static int decode_sentinel(cpm_vals *v)
+{
+    char why[200] = "";
+    if (cpm_decode(0x540104, sent, sent_n, 8, v, why, sizeof why) != 0) return 0;
+    return cpm_decode_fabric(0x540104, 20, sent, sent_n, v, why, sizeof why) == 0;
+}
+
+static const cpm_field *row(int id)
+{
+    int n, i;
+    const cpm_field *f = cpm_fields(0x540104, &n);
+    for (i = 0; f && i < n; i++) if (f[i].id == id) return &f[i];
+    return NULL;
+}
+
+static void hook(const char *testing, const char *confirmed)
+{
+    if (testing) setenv("SRS_TESTING", testing, 1); else unsetenv("SRS_TESTING");
+    if (confirmed) setenv("SRS_TEST_CPUSEE_CONFIRMED", confirmed, 1); else unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
+}
+
+static int is_prov(int id) { return id == CPMF_PPT_LIMIT || id == CPMF_PPT || id == CPMF_TDC_LIMIT || id == CPMF_TDC || id == CPMF_THM_LIMIT || id == CPMF_EDC_LIMIT || id == CPMF_EDC; }
+
+static void t_cpm_sentinels(void)
+{
+    cpm_vals v;
+    char msg[200];
+    int i, k, n, ok, covered = 0;
+    double x;
+    CHECK(load_sentinel(), "t_cpm_sentinels: the fixture writes a 426-float 0x540104 folder");
+    hook(NULL, NULL);
+    CHECK(decode_sentinel(&v), "t_cpm_sentinels: both groups decode the sentinel table");
+    for (i = 0; i < NWP; i++) {
+        x = -1;
+        snprintf(msg, sizeof msg, "t_cpm_sentinels: id %d decodes its own sentinel %g", want_plain[i].id, want_plain[i].val);
+        CHECK(cpm_get(&v, want_plain[i].id, &x) == CPM_OK && NEAR(x, want_plain[i].val), msg);
+    }
+    for (i = 0; i < NWV; i++) {
+        int id = want_prov[i].id;
+        snprintf(msg, sizeof msg, "t_cpm_sentinels: provisional id %d candidate 0 = %g", id, want_prov[i].c0);
+        CHECK(NEAR(v.cand[id][0], want_prov[i].c0), msg);
+        snprintf(msg, sizeof msg, "t_cpm_sentinels: provisional id %d candidate 1 = %g", id, want_prov[i].c1);
+        CHECK(isnan(want_prov[i].c1) ? isnan(v.cand[id][1]) : NEAR(v.cand[id][1], want_prov[i].c1), msg);
+    }
+    CHECK(NEAR(v.v[CPMF_PPT_LIMIT], 142.0) && v.have[CPMF_PPT_LIMIT] == CPM_OK && NEAR(v.v[CPMF_PPT], 53.0) && v.have[CPMF_PPT] == CPM_OK,
+          "t_cpm_sentinels: the legacy v[] of PPT limit (2) and PPT (3) as Task 2 decodes them");
+    for (k = 0, ok = 1; k < 8; k++)
+        ok &= v.chave[CPMC_VOLT][k] == CPM_OK && NEAR(v.c[CPMC_VOLT][k], 1.301 + k / 1000.0) &&
+              v.chave[CPMC_TEMP][k] == CPM_OK && NEAR(v.c[CPMC_TEMP][k], 40.5 + k) &&
+              v.chave[CPMC_CLK_EFF][k] == CPM_OK && NEAR(v.c[CPMC_CLK_EFF][k], 4.317 + k / 1000.0);
+    CHECK(ok, "t_cpm_sentinels: the per-core lists 301 / 309 / 317 (8 places each) decode their sentinels");
+    /* every row of the map is one of the checked ids above */
+    {
+        const cpm_field *f = cpm_fields(0x540104, &n);
+        for (i = 0; f && i < n; i++) {
+            for (k = 0; k < NWP; k++) if (want_plain[k].id == f[i].id) covered++;
+            for (k = 0; k < NWV; k++) if (want_prov[k].id == f[i].id) covered++;
+        }
+        CHECK(f && n == CPMF_N && covered == CPMF_N, "t_cpm_sentinels: every id has one row and every row is checked here");
+    }
+}
+
+static void t_cpm_mapped_rows(void)
+{
+    static const struct { int id; const char *key, *label; int index; const char *src; } m[] = {
+        { CPMF_VDDCR_SOC, "vddcr_soc", "SoC voltage (VDDCR_SOC)", 52,
+          "ZenStates-Core Hardware/PowerTable.cs:309@869b7e8 (0xD0, SVI3 SoC rail, measured); "
+          "ZenSMU crates/zensmu-core/src/ops/pm_table/layouts.rs:214@e5ebbd4 (0x0D0)" },
+        { CPMF_VDD_MISC, "vdd_misc", "VDD_MISC voltage", 57,
+          "ZenStates-Core Hardware/PowerTable.cs:309@869b7e8 (0xE4, SVI3 MISC rail, measured); "
+          "ZenSMU crates/zensmu-core/src/ops/pm_table/layouts.rs:214@e5ebbd4 (0x0E4)" },
+        { CPMF_CLDO_VDDP, "cldo_vddp", "CLDO VDDP voltage", 268,
+          "ZenStates-Core Hardware/PowerTable.cs:309@869b7e8 (0x430); ZenSMU layouts.rs:214@e5ebbd4 (0x430)" },
+    };
+    float t[1024] = { 0 };
+    cpm_vals v;
+    char why[200] = "", msg[200];
+    int i;
+    double x;
+    t[3] = 20; t[271] = 1.25f; t[52] = 1.234f; t[57] = 1.092f; t[268] = 0.9f;
+    hook(NULL, NULL);
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0, "t_cpm_mapped_rows: decodes");
+    for (i = 0; i < 3; i++) {
+        const cpm_field *f = row(m[i].id);
+        snprintf(msg, sizeof msg, "t_cpm_mapped_rows: %s row: key, label, V, index %d, 0.5..1.6, checked 0, not provisional, the sources", m[i].key, m[i].index);
+        CHECK(f && !strcmp(f->key, m[i].key) && !strcmp(f->label, m[i].label) && !strcmp(f->unit, "V") && f->index == m[i].index &&
+              f->lo == 0.5 && f->hi == 1.6 && f->checked == 0 && f->prov == 0 && f->alt_index == -1 && !strcmp(f->source, m[i].src), msg);
+        x = -1;
+        snprintf(msg, sizeof msg, "t_cpm_mapped_rows: %s is CPM_OK through cpm_get", m[i].key);
+        CHECK(cpm_get(&v, m[i].id, &x) == CPM_OK && NEAR(x, t[m[i].index]), msg);
+    }
+    t[52] = 2.5f;
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0 && cpm_get(&v, CPMF_VDDCR_SOC, &x) == CPM_OUT_OF_RANGE,
+          "t_cpm_mapped_rows: VDDCR_SOC 2.5 V is out of range, the table is not refused");
+}
+
+static void t_cpm_provisional_hidden(void)
+{
+    cpm_vals v;
+    char msg[200];
+    int i;
+    double x;
+    hook(NULL, NULL);
+    CHECK(sent_n == CPM_NFLOAT && decode_sentinel(&v), "t_cpm_provisional_hidden: the sentinel table decodes");
+    for (i = 0; i < NWV; i++) {
+        const cpm_field *f = row(want_prov[i].id);
+        x = -12345;
+        snprintf(msg, sizeof msg, "t_cpm_provisional_hidden: %s is provisional, CPM_NOT_READ and no value", f ? f->key : "?");
+        CHECK(f && f->prov == 1 && cpm_get(&v, want_prov[i].id, &x) == CPM_NOT_READ && x == -12345, msg);
+    }
+    CHECK(v.have[CPMF_TDC_LIMIT] == CPM_NOT_READ && v.have[CPMF_TDC] == CPM_NOT_READ && v.have[CPMF_THM_LIMIT] == CPM_NOT_READ &&
+          v.have[CPMF_EDC_LIMIT] == CPM_NOT_READ && v.have[CPMF_EDC] == CPM_NOT_READ && v.v[CPMF_TDC] == 0 && v.v[CPMF_EDC] == 0,
+          "t_cpm_provisional_hidden: the new provisional rows are CPM_NOT_READ in have[], no value in v[]");
+    CHECK(v.have[CPMF_PPT] == CPM_OK && NEAR(v.v[CPMF_PPT], 53) && v.have[CPMF_PPT_LIMIT] == CPM_OK && NEAR(v.v[CPMF_PPT_LIMIT], 142),
+          "t_cpm_provisional_hidden: legacy 2 / 3 stay decoded in v[] / have[] for the 3.2 report");
+    {
+        int n, k, bad = 0;
+        const cpm_field *f = cpm_fields(0x540104, &n);
+        for (k = 0; f && k < n; k++) if (f[k].prov != is_prov(f[k].id)) bad++;
+        CHECK(f && !bad, "t_cpm_provisional_hidden: exactly the seven limit rows are provisional");
+    }
+}
+
+static void t_cpm_provisional_unlock(void)
+{
+    cpm_vals v;
+    double x;
+    CHECK(sent_n == CPM_NFLOAT && decode_sentinel(&v), "t_cpm_provisional_unlock: the sentinel table decodes");
+    hook("1", "ppt=7,edc=63,tdc_limit");
+    x = -1; CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_OK && NEAR(x, 57), "t_cpm_provisional_unlock: ppt=7 gives index 7's value");
+    x = -1; CHECK(cpm_get(&v, CPMF_EDC, &x) == CPM_OK && NEAR(x, 73), "t_cpm_provisional_unlock: edc=63 gives index 63's value");
+    x = -1; CHECK(cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_OK && NEAR(x, 108), "t_cpm_provisional_unlock: tdc_limit without =index gives index 8's");
+    CHECK(cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_NOT_READ, "t_cpm_provisional_unlock: \"ppt\" does not unlock ppt_limit");
+    CHECK(cpm_get(&v, CPMF_TDC, &x) == CPM_NOT_READ, "t_cpm_provisional_unlock: \"tdc_limit\" does not unlock tdc");
+    CHECK(cpm_get(&v, CPMF_THM_LIMIT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_EDC_LIMIT, &x) == CPM_NOT_READ,
+          "t_cpm_provisional_unlock: rows not named stay CPM_NOT_READ");
+    CHECK(NEAR(v.v[CPMF_PPT], 53), "t_cpm_provisional_unlock: the legacy v[PPT] stays index 3's (the hook changes cpm_get only)");
+    hook("1", "ppt,edc");
+    x = -1; CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_OK && NEAR(x, 53), "t_cpm_provisional_unlock: ppt without =index: the first candidate (3)");
+    x = -1; CHECK(cpm_get(&v, CPMF_EDC, &x) == CPM_OK && NEAR(x, 72), "t_cpm_provisional_unlock: edc without =index: the first candidate (62)");
+    hook("1", "ppt=5,edc=64,vddcr_soc,nonsense=1");
+    CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_EDC, &x) == CPM_NOT_READ,
+          "t_cpm_provisional_unlock: an index that is not a candidate unlocks nothing");
+    x = -1; CHECK(cpm_get(&v, CPMF_VDDCR_SOC, &x) == CPM_OK && NEAR(x, 1.052), "t_cpm_provisional_unlock: a MAPPED key in the hook changes nothing");
+    hook("1", "ppt=3, edc=62");
+    x = -1; CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_OK && NEAR(x, 53), "t_cpm_provisional_unlock: ppt=3 (the first candidate named)");
+    hook(NULL, NULL);
+}
+
+static void t_cpm_no_unlock_outside_tests(void)
+{
+    cpm_vals v;
+    double x;
+    CHECK(sent_n == CPM_NFLOAT && decode_sentinel(&v), "t_cpm_no_unlock_outside_tests: the sentinel table decodes");
+    hook(NULL, "ppt=7,edc=63,tdc_limit,tdc,thm_limit,edc_limit,ppt_limit");
+    CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_EDC, &x) == CPM_NOT_READ,
+          "t_cpm_no_unlock_outside_tests: no SRS_TESTING: the hook is ignored");
+    hook("0", "ppt=7,tdc_limit");
+    CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_NOT_READ, "t_cpm_no_unlock_outside_tests: SRS_TESTING=0: ignored");
+    hook("yes", "ppt=7,tdc_limit");
+    CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_NOT_READ, "t_cpm_no_unlock_outside_tests: SRS_TESTING=yes: ignored");
+    hook(NULL, NULL);
+}
+
+static void t_cpm_unmapped_version(void)
+{
+    static const char *const none[] = { "tjmax", "fmax", "pbo_scalar", "thm", "soc_power", "soc_current", "vddio_mem", "clk_req", NULL };
+    float t[1024] = { 0 };
+    cpm_vals v;
+    char why[200] = "", msg[200];
+    int i, bad = 0;
+    double x = -12345;
+    const cpm_field *f;
+    for (i = 0; none[i]; i++) {
+        snprintf(msg, sizeof msg, "t_cpm_unmapped_version: cpm_field_by_key(\"%s\") is NULL", none[i]);
+        CHECK(cpm_field_by_key(0x540104, none[i]) == NULL, msg);
+    }
+    CHECK(cpm_field_by_key(0x540108, "ppt") == NULL && cpm_field_by_key(0, "fclk") == NULL, "t_cpm_unmapped_version: no row for another version");
+    f = cpm_field_by_key(0x540104, "edc");
+    CHECK(f && f->id == CPMF_EDC && f->index == 62 && f->alt_index == 63, "t_cpm_unmapped_version: by key: edc = 62, second candidate 63");
+    f = cpm_field_by_key(0x540104, "ppt");
+    CHECK(f && f->id == CPMF_PPT && f->index == 3 && f->alt_index == 7, "t_cpm_unmapped_version: by key: ppt = 3, second candidate 7");
+    memset(&v, 0, sizeof v);
+    hook("1", "ppt,edc,tdc_limit");
+    for (i = 0; i < CPMF_N; i++) if (cpm_get(&v, i, &x) != CPM_NOT_MAPPED) bad++;
+    CHECK(!bad && x == -12345, "t_cpm_unmapped_version: nothing decoded: every id CPM_NOT_MAPPED and no number (also with the hook)");
+    CHECK(cpm_get(&v, CPMF_N, &x) == CPM_NOT_MAPPED && cpm_get(&v, -1, &x) == CPM_NOT_MAPPED, "t_cpm_unmapped_version: ids outside the list");
+    t[70] = 2000; t[74] = 1500; t[78] = 3000; t[52] = 1.2f; t[62] = 50;
+    memset(&v, 0, sizeof v);
+    CHECK(cpm_decode_fabric(0x540108, 20, t, 1024, &v, why, sizeof why) == 0, "t_cpm_unmapped_version: fabric decodes 0x540108");
+    x = -12345;
+    CHECK(cpm_get(&v, CPMF_VDDCR_SOC, &x) == CPM_NOT_MAPPED && cpm_get(&v, CPMF_EDC, &x) == CPM_NOT_MAPPED && x == -12345,
+          "t_cpm_unmapped_version: 0x540108: VDDCR_SOC and EDC are CPM_NOT_MAPPED, never a number");
+    CHECK(cpm_get(&v, CPMF_FCLK, &x) == CPM_OK && NEAR(x, 2000), "t_cpm_unmapped_version: 0x540108: FCLK (its own gate) is read");
+    hook(NULL, NULL);
+}
+
+static void t_cpm_sources(void)
+{
+    int n, i, bad = 0;
+    const cpm_field *f = cpm_fields(0x540104, &n);
+    const cpm_cfield *c;
+    for (i = 0; f && i < n; i++)
+        if (!f[i].source || !*f[i].source || !(f[i].lo < f[i].hi) || f[i].index < 0 || f[i].index >= CPM_NFLOAT ||
+            !(f[i].alt_index == -1 || (f[i].alt_index >= 0 && f[i].alt_index < CPM_NFLOAT)) || !f[i].key || !*f[i].key) {
+            printf("        row %s\n", f[i].key ? f[i].key : "?");
+            bad++;
+        }
+    CHECK(f && n > 0 && !bad, "t_cpm_sources: every field row: a source, lo < hi, index < 426, alt_index -1 or < 426");
+    c = cpm_cfields(0x540104, &n);
+    for (i = 0, bad = 0; c && i < n; i++)
+        if (!c[i].source || !*c[i].source || !(c[i].lo < c[i].hi) || c[i].index0 < 0 || c[i].index0 + CPM_MAXC > CPM_NFLOAT ||
+            c[i].alt_index != -1 || c[i].prov != 0) bad++;
+    CHECK(c && n == CPMC_N && !bad, "t_cpm_sources: every per-core row: a source, lo < hi, its 8 places < 426, not provisional");
+}
+
+/* a valid base table: VCORE / PPT / hotspot fine */
+static void base_table(float *t)
+{
+    memset(t, 0, 1024 * sizeof *t);
+    t[3] = 55.5f; t[11] = 61.2f; t[271] = 1.25f; t[275] = 1.2f;
+}
+
+static void t_cpm_limit_ranges(void)
+{
+    static const struct { int id; double hi; } L[] = { { CPMF_PPT_LIMIT, 1000 }, { CPMF_TDC_LIMIT, 500 }, { CPMF_EDC_LIMIT, 500 }, { CPMF_THM_LIMIT, 115 } };
+    float t[1024];
+    cpm_vals v;
+    char why[200] = "", msg[200];
+    int i;
+    double x;
+    for (i = 0; i < 4; i++) {
+        const cpm_field *f = row(L[i].id);
+        snprintf(msg, sizeof msg, "t_cpm_limit_ranges: %s: lo 0 (exclusive), hi %g", f ? f->key : "?", L[i].hi);
+        CHECK(f && f->lo == 0 && f->hi == L[i].hi, msg);
+    }
+    hook("1", "ppt_limit,tdc_limit,edc_limit,thm_limit");
+    base_table(t);
+    t[2] = 1000; t[8] = 500; t[61] = 500; t[10] = 115;
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0, "t_cpm_limit_ranges: 1000 / 500 / 500 / 115 decodes");
+    for (i = 0; i < 4; i++) {
+        x = -1;
+        snprintf(msg, sizeof msg, "t_cpm_limit_ranges: id %d at its hi (inclusive) is CPM_OK", L[i].id);
+        CHECK(cpm_get(&v, L[i].id, &x) == CPM_OK && NEAR(x, L[i].hi), msg);
+    }
+    t[2] = 162; t[8] = 120; t[61] = 180; t[10] = 89;
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0, "t_cpm_limit_ranges: BIOS-style 162 W / 120 A / 180 A / 89 C decodes");
+    x = -1; CHECK(cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_OK && NEAR(x, 162), "t_cpm_limit_ranges: PPT limit 162 W");
+    x = -1; CHECK(cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_OK && NEAR(x, 120), "t_cpm_limit_ranges: TDC limit 120 A");
+    x = -1; CHECK(cpm_get(&v, CPMF_EDC_LIMIT, &x) == CPM_OK && NEAR(x, 180), "t_cpm_limit_ranges: EDC limit 180 A");
+    x = -1; CHECK(cpm_get(&v, CPMF_THM_LIMIT, &x) == CPM_OK && NEAR(x, 89), "t_cpm_limit_ranges: THM limit 89 C");
+    hook(NULL, NULL);
+}
+
+static void t_cpm_limit_one_out(void)
+{
+    float t[1024];
+    cpm_vals v;
+    char why[200] = "";
+    double x;
+    hook("1", "ppt_limit,tdc_limit,edc_limit,thm_limit");
+    base_table(t);
+    t[2] = 5000; t[8] = 120; t[61] = 180; t[10] = 89;
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0, "t_cpm_limit_one_out: PPT limit 5000: cpm_decode returns 0");
+    CHECK(cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_OUT_OF_RANGE, "t_cpm_limit_one_out: PPT limit 5000 is CPM_OUT_OF_RANGE");
+    CHECK(cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_OK && cpm_get(&v, CPMF_EDC_LIMIT, &x) == CPM_OK && cpm_get(&v, CPMF_THM_LIMIT, &x) == CPM_OK &&
+          cpm_get(&v, CPMF_VCORE, &x) == CPM_OK && cpm_get(&v, CPMF_HOTSPOT, &x) == CPM_OK, "t_cpm_limit_one_out: the others stay CPM_OK");
+    CHECK(v.have[CPMF_PPT_LIMIT] == CPM_OUT_OF_RANGE, "t_cpm_limit_one_out: the legacy have[] is out of range too (3.2 shows no limit)");
+    t[2] = 0;
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0 && cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_OUT_OF_RANGE &&
+          v.have[CPMF_PPT_LIMIT] == CPM_OUT_OF_RANGE, "t_cpm_limit_one_out: PPT limit 0 is CPM_OUT_OF_RANGE (> 0)");
+    t[2] = 5;
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0 && v.have[CPMF_PPT_LIMIT] == CPM_OK && NEAR(v.v[CPMF_PPT_LIMIT], 5),
+          "t_cpm_limit_one_out: PPT limit 5 W is valid now (lo widened from 10 to > 0)");
+    t[2] = 162; t[10] = 0;
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0 && cpm_get(&v, CPMF_THM_LIMIT, &x) == CPM_OUT_OF_RANGE &&
+          cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_OK, "t_cpm_limit_one_out: THM limit 0 alone is out of range");
+    t[10] = 89; t[3] = 0;
+    hook("1", "ppt");
+    x = -1;
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0 && cpm_get(&v, CPMF_PPT, &x) == CPM_OK && x == 0,
+          "t_cpm_limit_one_out: PPT value 0 stays valid (only the limits are > 0)");
+    hook(NULL, NULL);
+}
+
+static void t_cpm_whole_table_rule(void)
+{
+    float t[1024];
+    cpm_vals v;
+    char why[200] = "";
+    base_table(t);
+    t[3] = -5; t[11] = 900; t[271] = 9;
+    t[2] = 162; t[8] = 120; t[61] = 180; t[10] = 89; t[52] = 1.2f;
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == -1 && !strcmp(why, "PM table values out of range (layout differs)"),
+          "t_cpm_whole_table_rule: VCORE, PPT and hotspot all invalid: refused (good limits do not save it)");
+    base_table(t);
+    t[2] = 5000; t[8] = 0; t[61] = 900; t[10] = 200; t[9] = -1; t[62] = -1; t[63] = -1; t[7] = -1;
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0, "t_cpm_whole_table_rule: every limit out of range alone: not refused");
+    base_table(t);
+    t[3] = -5; t[271] = 9; t[52] = 9; t[57] = 9; t[268] = 9;
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0, "t_cpm_whole_table_rule: two of the three (and the MAPPED rows) invalid: not refused");
+}
+
+/* M1: header, gate, then the table - an unknown layout never opens pm_table (no SMU transfer) */
+static void t_cpm_load_order(void)
+{
+    char d[300], p[400], why[200] = "";
+    float t[1024] = { 0 };
+    unsigned v1 = 0x540108, v2 = 0x540104, v3 = 0x530001, ver = 1;
+    int cn = 0;
+    cpm_vals v;
+    t[3] = 20; t[271] = 1.25f; t[70] = 2000; t[74] = 1500; t[78] = 3000;
+    snprintf(d, sizeof d, "%s/order", scratch);
+    mkdir(d, 0755);
+    put(d, "pm_table", t, sizeof t);
+    put(d, "pm_table_version", &v1, 4);
+    put(d, "codename", "20\n", 3);
+    CHECK(cpm_read_header(d, &ver, &cn, why, sizeof why) == 0 && ver == 0x540108 && cn == 20, "t_cpm_load_order: the header reader: version and codename");
+    snprintf(p, sizeof p, "%s/none", scratch);
+    CHECK(cpm_read_header(p, &ver, &cn, why, sizeof why) == -1 && strstr(why, "needs the ryzen_smu driver (") == why,
+          "t_cpm_load_order: the header reader without a folder: needs the driver");
+    CHECK(cpm_load(p, 8, &v, why, sizeof why) == -1 && strstr(why, "needs the ryzen_smu driver (") == why,
+          "t_cpm_load_order: cpm_load without a folder: needs the driver");
+    if (geteuid() == 0) { printf("  skip  t_cpm_load_order: the mode-0000 cases (running as root)\n"); return; }
+    snprintf(p, sizeof p, "%s/pm_table", d);
+    chmod(p, 0);
+    CHECK(cpm_read_header(d, &ver, &cn, why, sizeof why) == 0 && ver == 0x540108, "t_cpm_load_order: the header reader does not open pm_table (mode 0000)");
+    CHECK(cpm_load(d, 8, &v, why, sizeof why) == -1 &&
+          !strcmp(why, "not known for PM table version 0x540108 (only 0x540104, Zen 4 desktop, is checked)"),
+          "t_cpm_load_order: unknown version + unreadable pm_table: \"not known\" first (pm_table never opened)");
+    put(d, "pm_table_version", &v2, 4);
+    CHECK(cpm_load(d, 9, &v, why, sizeof why) == -1 && !strcmp(why, "not known for 9 cores with this table (its per-core lists have 8 places)"),
+          "t_cpm_load_order: 9 cores + unreadable pm_table: \"not known for 9 cores\" first");
+    CHECK(cpm_load(d, 8, &v, why, sizeof why) == -1 && !strcmp(why, "pm_table not readable"),
+          "t_cpm_load_order: a known layout: then \"pm_table not readable\"");
+    put(d, "pm_table_version", &v3, 4);
+    put(d, "codename", "99\n", 3);
+    CHECK(cpm_load_fabric(d, &v, why, sizeof why) == -1 && !strcmp(why, "PM table layout not known (codename 99, version 0x530001)"),
+          "t_cpm_load_order: fabric: unknown layout + unreadable pm_table: \"layout not known\" first");
+    put(d, "pm_table_version", &v2, 4);
+    put(d, "codename", "20\n", 3);
+    CHECK(cpm_load_fabric(d, &v, why, sizeof why) == -1 && !strcmp(why, "pm_table not readable"), "t_cpm_load_order: fabric, a known layout: then not readable");
+    chmod(p, 0644);
+    CHECK(cpm_load(d, 8, &v, why, sizeof why) == 0 && v.have[CPMF_VCORE] == CPM_OK && NEAR(v.v[CPMF_VCORE], 1.25), "t_cpm_load_order: readable: cpm_load decodes");
+    memset(&v, 0, sizeof v);
+    CHECK(cpm_load_fabric(d, &v, why, sizeof why) == 0 && NEAR(v.v[CPMF_UCLK], 1500), "t_cpm_load_order: readable: cpm_load_fabric decodes");
+}
+
+static void t_cpm_read_file(void)
+{
+    char d[300], b[64] = "";
+    ssize_t n;
+    snprintf(d, sizeof d, "%s/rf", scratch);
+    mkdir(d, 0755);
+    put(d, "drv_version", "0.1.7\n", 6);
+    n = cpm_read_file(d, "drv_version", b, sizeof b - 1);
+    CHECK(n == 6 && !memcmp(b, "0.1.7\n", 6), "t_cpm_read_file: reads a ryzen_smu attribute");
+    errno = 0;
+    CHECK(cpm_read_file(d, "nope", b, sizeof b) == -1 && errno == ENOENT, "t_cpm_read_file: a missing one: -1, ENOENT");
+}
+
+/* a read error ends the file, as fread did in 3.2: a pm_table that opens but cannot be read (here a folder: EISDIR) is a short
+   table ("pm_table too short"), not an unreadable one */
+static void t_cpm_read_error(void)
+{
+    char d[300], p[400], why[200] = "";
+    unsigned v1 = 0x540104;
+    float t[16];
+    int n = -1, eacc = -1;
+    cpm_vals v;
+    snprintf(d, sizeof d, "%s/rerr", scratch);
+    mkdir(d, 0755);
+    snprintf(p, sizeof p, "%s/pm_table", d);
+    mkdir(p, 0755);
+    put(d, "pm_table_version", &v1, 4);
+    put(d, "codename", "20\n", 3);
+    CHECK(cpm_read_file(d, "pm_table", t, sizeof t) == 0, "t_cpm_read_error: a read error after the open: 0 bytes, not -1");
+    CHECK(cpm_read_table(d, t, 16, &n, &eacc, why, sizeof why) == 0 && n == 0 && eacc == 0, "t_cpm_read_error: the table reader: 0 floats");
+    CHECK(cpm_load(d, 8, &v, why, sizeof why) == -1 && !strcmp(why, "pm_table too short"), "t_cpm_read_error: cpm_load: \"pm_table too short\" (3.2's words)");
+    CHECK(cpm_load_fabric(d, &v, why, sizeof why) == -1 && !strcmp(why, "pm_table too short"), "t_cpm_read_error: cpm_load_fabric: \"pm_table too short\"");
+}
+
 /* child: runs under the shim */
 static int real_child(void)
 {
@@ -173,8 +587,13 @@ static int real_child(void)
     float t[1024];
     unsigned ver;
     int cn, n, eacc = 0, rc;
+    cpm_vals v;
     rc = cpm_read_dir("/sys/kernel/ryzen_smu_drv", &ver, &cn, t, 1024, &n, &eacc, why, sizeof why);
-    return rc == -1 ? 0 : 1;
+    if (rc != -1) return 1;
+    if (cpm_read_table("/sys/kernel/ryzen_smu_drv", t, 1024, &n, &eacc, why, sizeof why) != -1) return 1;
+    if (cpm_load("/sys/kernel/ryzen_smu_drv", 8, &v, why, sizeof why) != -1) return 1;
+    if (cpm_read_file("/sys/kernel/ryzen_smu_drv", "pm_table", t, sizeof t) != -1) return 1;
+    return 0;
 }
 
 static void t_cpm_real_blocked(void)
@@ -201,10 +620,14 @@ int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--real-child")) return real_child();
     shim_so = argc > 1 ? argv[1] : NULL;
+    sentinel_py = argc > 2 ? argv[2] : NULL;
     snprintf(scratch, sizeof scratch, "/tmp/cpu-pm-unit-XXXXXX");
     if (!mkdtemp(scratch)) { perror("mkdtemp"); return 2; }
     t_cpm_known(); t_cpm_range(); t_cpm_version(); t_cpm_cores(); t_cpm_rest_zero();
     t_cpm_read_dir(); t_cpm_fabric_gate(); t_cpm_report_dir_test_mode();
+    t_cpm_sentinels(); t_cpm_mapped_rows(); t_cpm_provisional_hidden(); t_cpm_provisional_unlock(); t_cpm_no_unlock_outside_tests();
+    t_cpm_unmapped_version(); t_cpm_sources(); t_cpm_limit_ranges(); t_cpm_limit_one_out(); t_cpm_whole_table_rule();
+    t_cpm_load_order(); t_cpm_read_file(); t_cpm_read_error();
     if (shim_so) t_cpm_real_blocked(); else CHECK(0, "t_cpm_real_blocked: needs the path of fake-sysfs.so as the argument");
     { char c[300]; snprintf(c, sizeof c, "rm -rf '%s'", scratch); if (system(c)) { /* nothing to do */ } }
     printf("%d checks, %d failed\n", checks, fails);

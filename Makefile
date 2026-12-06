@@ -540,8 +540,11 @@ clean:
 
 # ==== 4.0 chain C ====
 # cpu_pm.c, the PM table map and reader (task 2): units on made-up tables and folders; the real driver path is blocked by the shim
+# task 3: the researched rows (MAPPED / PROVISIONAL, cpm_get, the sentinel table tests/fixtures/pm-540104-sentinel.py) and the
+# report side (tests/cpu-see-report-test.sh: the 3.2 report unchanged, gates before the pm_table read, the SMU pages in test mode)
 $(DIST)/test/cpu-pm-unit: tests/cpu_pm_unit.c cpu_pm.c cpu_pm.h
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/cpu_pm_unit.c cpu_pm.c -lm
-test-cpu-see: $(DIST)/test/cpu-pm-unit $(DIST)/test/fake-sysfs.so
-	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-pm-unit $(abspath $(DIST)/test/fake-sysfs.so)
+test-cpu-see: $(DIST)/test/cpu-pm-unit $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-pm-unit $(abspath $(DIST)/test/fake-sysfs.so) tests/fixtures/pm-540104-sentinel.py
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/cpu-see-report-test.sh $(NATIVE)/sysreport-search $(DIST)/test/fake-sysfs.so

@@ -1,41 +1,82 @@
-/* cpu_pm.h - the SMU PM table map and reader (SRS 4.0 "see everything", chain C, task 2).
+/* cpu_pm.h - the SMU PM table map and reader (SRS 4.0 "see everything", chain C, tasks 2 and 3).
  *
  * Where the PM table's numbers are, which are checked on real hardware, and how to read them from a ryzen_smu folder with
- * open() / read() (never fopen). The table is the AMD SMU's own telemetry through the ryzen_smu driver (read-only). The
- * indices are facts as listed by QTuxTimings / TuxTimings.
+ * open() / read() (never fopen). The table is the AMD SMU's own telemetry through the ryzen_smu driver (read-only).
  *
  * Two decode groups, each with its own gate (as sec_cpu.c had them before this file):
  *   fabric clocks (FCLK / UCLK / MCLK): any 0x5401xx table, or version 0 with codename 20; no core-count gate;
  *   core fields: only 0x540104 with at most 8 cores.
+ * The gates run on the header (pm_table_version, codename) BEFORE pm_table is read: an unknown layout costs no SMU transfer
+ * (every pm_table read makes the driver fetch a fresh table from the SMU).
+ *
+ * Three kinds of row (task 3, research note ~/Documents/srs-40-octool/research-pm-map.md sections 2 and 10, rulings C1-1/C1-6):
+ *   checked:     the nine fields of 2.6.0 (checked on a 7800X3D); checked = 1;
+ *   MAPPED:      both named sources agree (VDDCR_SOC 52, VDD_MISC 57, CLDO_VDDP 268); shown, checked = 0 until step C-1;
+ *   PROVISIONAL: prov = 1 (PPT limit / value, TDC limit / value, THM limit, EDC limit / value). Built, but every 4.0 view
+ *                shows them "not read (waits for a check on a real CPU)": cpm_get() gives CPM_NOT_READ. A disputed index has
+ *                a second candidate (alt_index); the raw values of both are kept in cpm_vals.cand[] for C-1's raw dump only.
+ *                The 3.2 report keeps reading PPT limit (2) and PPT (3) through v[] / have[] as before (sec_cpu.c only).
+ * The unlock is a flag in the row, changed by a commit after C-1 (task 18): per field that matched, prov = 0, the kept index
+ * in index, alt_index = -1, checked = 1, and the C-1 result line (date, owner value, SRS value) in source. No configuration
+ * file and no run-time switch unlocks a field on a user's PC: the map is about the table version, not one PC. Test hook only:
+ * SRS_TEST_CPUSEE_CONFIRMED=key[=index],... with SRS_TESTING=1 treats the named provisional rows as confirmed at that
+ * candidate (the first one without "=index"), so the 4.0 views can be tested with values.
+ * Not mapped (no row, every view shows "not mapped"): THM value (it is index 11, CPMF_HOTSPOT), SoC power / current,
+ * VDDIO_MEM, per-core power / C0 / requested clock, tjmax, fmax, pbo_scalar.
+ *
+ * Every 4.0 consumer (Monitor, limiter, Per core, efficiency, cpu monitor --json, [cpu-monitor], chain D) reads fields
+ * ONLY through cpm_get(), never v[] directly.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_CPU_PM_H
 #define SRS_CPU_PM_H
 
 #include <stddef.h>
+#include <sys/types.h>
 
-#define CPM_MAXC 8   /* 0x540104's per-core lists have 8 places */
-/* have[] / chave[] states; sec_cpu.c shows both non-OK states as "-", as before */
-enum { CPM_NOT_MAPPED, CPM_OK, CPM_OUT_OF_RANGE };
-/* the enum order is the display order */
-enum { CPMF_PPT_LIMIT, CPMF_PPT, CPMF_HOTSPOT, CPMF_FCLK, CPMF_UCLK, CPMF_MCLK, CPMF_VCORE, CPMF_VID, /* Task 3: */ CPMF_N };
-enum { CPMC_VOLT, CPMC_TEMP, CPMC_CLK_EFF, /* Task 3: */ CPMC_N };
+#define CPM_MAXC 8      /* 0x540104's per-core lists have 8 places */
+#define CPM_NFLOAT 426  /* 0x540104's table: 0x6A8 bytes = 426 floats; every index of the map is below this */
+/* have[] / chave[] / cpm_get() states; sec_cpu.c shows both non-OK states of its fields as "-", as before.
+   CPM_NOT_READ = a provisional row: built, not shown until a check on a real CPU (C-1). */
+enum { CPM_NOT_MAPPED, CPM_OK, CPM_OUT_OF_RANGE, CPM_NOT_READ };
+/* the enum order is the display order; the ids after CPMF_VID are task 3's, appended */
+enum {
+    CPMF_PPT_LIMIT, CPMF_PPT, CPMF_HOTSPOT, CPMF_FCLK, CPMF_UCLK, CPMF_MCLK, CPMF_VCORE, CPMF_VID,
+    /* MAPPED */
+    CPMF_VDDCR_SOC, CPMF_VDD_MISC, CPMF_CLDO_VDDP,
+    /* PROVISIONAL (C1-1): built, read only through cpm_get, "not read" until a post-C-1 commit clears prov */
+    CPMF_TDC_LIMIT, CPMF_TDC, CPMF_THM_LIMIT, CPMF_EDC_LIMIT, CPMF_EDC,
+    CPMF_N
+};
+enum { CPMC_VOLT, CPMC_TEMP, CPMC_CLK_EFF, CPMC_N };
 
-typedef struct { int id; const char *key, *label, *unit; int index; double lo, hi; int checked; const char *source; } cpm_field;
-typedef struct { int id; const char *key, *label, *unit; int index0; double lo, hi; int checked; const char *source; } cpm_cfield;
+/* prov: 1 = provisional (CPM_NOT_READ in every 4.0 view); alt_index: a disputed index's second candidate (-1 = none).
+   lo / hi: the valid range, both inclusive - except the four limit rows (PPT / TDC / EDC / THM limit, IR-17): > lo. */
+typedef struct { int id; const char *key, *label, *unit; int index; double lo, hi; int checked; const char *source; int prov, alt_index; } cpm_field;
+typedef struct { int id; const char *key, *label, *unit; int index0; double lo, hi; int checked; const char *source; int prov, alt_index; } cpm_cfield;
 
 typedef struct {
     unsigned version; int ncore;
-    double v[CPMF_N]; unsigned char have[CPMF_N];   /* CPM_NOT_MAPPED, CPM_OK or CPM_OUT_OF_RANGE (one field out of range marks only that field) */
+    double v[CPMF_N]; unsigned char have[CPMF_N];   /* CPM_NOT_MAPPED, CPM_OK, CPM_OUT_OF_RANGE (one field out of range marks only that field) or CPM_NOT_READ */
+    double cand[CPMF_N][2];                          /* provisional rows: the raw value at index (0) and at alt_index (1; NAN = none). C-1's raw dump only */
     double c[CPMC_N][CPM_MAXC]; unsigned char chave[CPMC_N][CPM_MAXC];
 } cpm_vals;
 
 const cpm_field  *cpm_fields(unsigned version, int *n);    /* NULL = layout not known */
 const cpm_cfield *cpm_cfields(unsigned version, int *n);
+const cpm_field  *cpm_field_by_key(unsigned version, const char *key);   /* NULL = no row for that version */
+
+/* THE accessor for every 4.0 consumer: CPM_OK and *out, or CPM_NOT_MAPPED / CPM_OUT_OF_RANGE / CPM_NOT_READ (*out is
+   written only on CPM_OK). A provisional row is CPM_NOT_READ unless the test hook confirms it. */
+int cpm_get(const cpm_vals *v, int id, double *out);
+
+/* the gates, on the header alone (0 = go on; -1 = why, the words below) */
+int cpm_gate(unsigned version, int ncore, char *why, size_t wn);                 /* core fields */
+int cpm_gate_fabric(unsigned version, int codename, char *why, size_t wn);       /* fabric clocks */
 
 /* core fields: 0 = decoded (*out is cleared first); -1 = why: "not known for PM table version 0x%06X (only 0x540104, Zen 4
    desktop, is checked)", "not known for %d cores with this table (its per-core lists have 8 places)", "pm_table too short",
-   "PM table values out of range (layout differs)" */
+   "PM table values out of range (layout differs)" (VCORE, PPT and hotspot all invalid at once; nothing else refuses the table) */
 int cpm_decode(unsigned version, const float *t, int nfloat, int ncore, cpm_vals *out, char *why, size_t wn);
 
 /* fabric clocks: 0x5401xx, or version 0 with codename 20 (no core count); fills CPMF_FCLK / UCLK / MCLK of *out only. 0 / -1:
@@ -45,9 +86,22 @@ int cpm_decode_fabric(unsigned version, int codename, const float *t, int nfloat
 /* the ryzen_smu driver's codename number as a name, e.g. "20" -> "20 (Raphael: Ryzen 7000, Zen 4)"; unknown stay as they are */
 void cpm_codename_text(const char *num, char *out, size_t sz);
 
-/* read a ryzen_smu folder with open / read: 0 = *ver + *codename (-1 = none) + t[0..*n-1] (floats, at most max); -1 = why
-   ("needs the ryzen_smu driver (DIR)", "pm_table not readable") and *eacces = 1 for a permission refusal (eacces may be NULL) */
+/* the header of a ryzen_smu folder: 0 = *ver (0 = none) + *codename (-1 = none); -1 = "needs the ryzen_smu driver (DIR)" when
+   DIR/pm_table does not exist (stat only: pm_table is never opened here) */
+int cpm_read_header(const char *dir, unsigned *ver, int *codename, char *why, size_t wn);
+/* DIR/pm_table with open / read: 0 = t[0..*n-1] (floats, at most max); -1 = "needs the ryzen_smu driver (DIR)" or
+   "pm_table not readable", and *eacces = 1 for a permission refusal (eacces may be NULL) */
+int cpm_read_table(const char *dir, float *t, int max, int *n, int *eacces, char *why, size_t wn);
+/* header + table (the table is read even for an unknown layout: for raw dumps, not for decoding) */
 int cpm_read_dir(const char *dir, unsigned *ver, int *codename, float *t, int max, int *n, int *eacces, char *why, size_t wn);
+/* up to cap bytes of DIR/NAME with open / read: the byte count (a read error ends the file there, as fread did), or -1 with
+   errno when it cannot be opened */
+ssize_t cpm_read_file(const char *dir, const char *name, void *buf, size_t cap);
+
+/* header -> gate -> table -> decode: the order that sends no SMU transfer for an unknown layout (same words as above);
+   *out is cleared first */
+int cpm_load(const char *dir, int ncore, cpm_vals *out, char *why, size_t wn);
+int cpm_load_fabric(const char *dir, cpm_vals *out, char *why, size_t wn);
 
 /* SRS_RSMU_DIR when set; else /sys/kernel/ryzen_smu_drv - but NULL in test mode (SRS_TESTING or any test marker) without
    SRS_RSMU_DIR, with why = "test mode: the real CPU is never read" */

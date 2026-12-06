@@ -904,29 +904,26 @@ static void s_amd_cpu(srs_out *o)
     }
 }
 
-/* AMD SMU via the ryzen_smu driver (read-only attributes) */
-#define RSMU "/sys/kernel/ryzen_smu_drv"
+/* AMD SMU via the ryzen_smu driver (read-only attributes; the folder is cpm_report_dir's, 4.0) */
 
-/* 2.6.0: the ryzen_smu driver's codename number as a name, e.g. "20" -> "20 (Raphael: Ryzen 7000, Zen 4)".
-   The numbers are the driver's own list (enum smu_processor_codename in its smu.h, leogx9r / amkillam fork);
-   the products in brackets are the usual retail families. Unknown numbers stay as they are. */
-static void smu_codename_text(const char *num, char *out, size_t sz)
+/* the codename as a name: cpm_codename_text (cpu_pm.c, 4.0; the same list 2.6.0 had here) */
+
+/* a ryzen_smu attribute's first line, trimmed (as rd_str gives it), read with open / read through cpu_pm.c; 1 = read */
+static int rsmu_str(const char *dir, const char *name, char *buf, size_t sz)
 {
-    static const char *const names[] = {
-        NULL, "Colfax: Threadripper 1000/2000, Zen / Zen+", "Renoir: Ryzen 4000 APU, Zen 2", "Picasso: Ryzen 3000 APU, Zen+",
-        "Matisse: Ryzen 3000, Zen 2", "Threadripper", "Castle Peak: Threadripper 3000, Zen 2", "Raven Ridge: Ryzen 2000 APU, Zen",
-        "Raven Ridge 2: Zen", "Summit Ridge: Ryzen 1000, Zen", "Pinnacle Ridge: Ryzen 2000, Zen+", "Rembrandt: Ryzen 6000 mobile, Zen 3+",
-        "Vermeer: Ryzen 5000, Zen 3", "Van Gogh: Steam Deck APU, Zen 2", "Cezanne: Ryzen 5000 APU, Zen 3", "Milan: EPYC 7003, Zen 3",
-        "Dali: Zen", "Lucienne: Ryzen 5000 mobile, Zen 2", "Naples: EPYC 7001, Zen", "Chagall: Threadripper PRO 5000, Zen 3",
-        "Raphael: Ryzen 7000, Zen 4", "Phoenix: Ryzen 7040 / 8000G, Zen 4", "Strix Point: Ryzen AI 300, Zen 5",
-        "Granite Ridge: Ryzen 9000, Zen 5", "Hawk Point: Ryzen 8040, Zen 4", "Storm Peak: Threadripper 7000, Zen 4",
-        "Strix Halo: Ryzen AI Max, Zen 5" };
-    char *e;
-    long n = strtol(num, &e, 10);
-    if (*num && (*e == 0 || *e == '\n') && n > 0 && n < (long)(sizeof names / sizeof names[0]) && names[n])
-        snprintf(out, sz, "%ld (%s)", n, names[n]);
-    else snprintf(out, sz, "%s", *num ? num : "-");
+    ssize_t n = cpm_read_file(dir, name, buf, sz - 1);
+    char *nl;
+    size_t l, i = 0;
+    if (n <= 0) { buf[0] = 0; return 0; }
+    buf[n] = 0;
+    if ((nl = strchr(buf, '\n'))) nl[1] = 0;
+    l = strlen(buf);
+    while (l && isspace((unsigned char)buf[l - 1])) buf[--l] = 0;
+    while (buf[i] && isspace((unsigned char)buf[i])) i++;
+    if (i) memmove(buf, buf + i, l - i + 1);
+    return 1;
 }
+
 static void s_amd_smu(srs_out *o)
 {
     static const int tabs[] = { 220 };
@@ -934,21 +931,21 @@ static void s_amd_smu(srs_out *o)
     static const char *const attrs[] = { "drv_version", "codename", "version", "mp1_if_version", "pm_table_version", "pm_table_size", NULL };
     static const char *const labels[] = { "Driver version", "Codename", "SMU firmware version", "MP1 interface version", "PM table version", "PM table size", NULL };
     int i;
+    char why[200], msg[300];
+    const char *dir = cpm_report_dir(why, sizeof why);   /* 4.0: SRS_RSMU_DIR, and never the real driver in a test */
     so_siv_header(o, "AMD SMU");
     so_tabs(o, tabs, 1);
-    if (!path_exists(RSMU)) { so_err(o, "ryzen_smu driver not loaded (/sys/kernel/ryzen_smu_drv absent)"); return; }
+    if (!dir) { so_err(o, why); return; }
+    if (!path_exists(dir)) { snprintf(msg, sizeof msg, "ryzen_smu driver not loaded (%s absent)", dir); so_err(o, msg); return; }
     for (i = 0; attrs[i]; i++) {
-        char p[256], v[128] = "";
-        snprintf(p, sizeof p, RSMU "/%s", attrs[i]);
+        char v[128] = "";
         if (!strcmp(attrs[i], "pm_table_version") || !strcmp(attrs[i], "pm_table_size")) {
             unsigned char raw[16];
-            FILE *f = fopen(p, "rb");
-            size_t n = f ? fread(raw, 1, sizeof raw, f) : 0;
-            if (f) fclose(f);
+            ssize_t n = cpm_read_file(dir, attrs[i], raw, sizeof raw);
             if (n == 4) { unsigned x; memcpy(&x, raw, 4); snprintf(v, sizeof v, "0x%08X (%u)", x, x); }
             else if (n == 8) { unsigned long long x; memcpy(&x, raw, 8); snprintf(v, sizeof v, "%llu bytes", x); }
-        } else rd_str(p, v, sizeof v);
-        if (!strcmp(attrs[i], "codename")) { char t[128]; smu_codename_text(v, t, sizeof t); snprintf(v, sizeof v, "%s", t); }
+        } else rsmu_str(dir, attrs[i], v, sizeof v);
+        if (!strcmp(attrs[i], "codename")) { char t[128]; cpm_codename_text(v, t, sizeof t); snprintf(v, sizeof v, "%s", t); }
         so_kv(o, labels[i], C_BLACK, *v ? v : "-");
     }
     so_par(o);
@@ -973,18 +970,14 @@ static double base_clock_mhz(double *tsc_out, double *nom_out)
 /* FCLK / UCLK / MCLK in MHz from the PM table: 1 if this table layout is known and the values make
    sense. Known: Zen 4 desktop (Raphael, ryzen_smu codename 20; PM table 0x5401xx): floats 70 / 74 / 78.
    The map and the reader are cpu_pm.c's (4.0); the gate here is the one this function always had: any 0x5401xx table, no
-   core-count limit, so FCLK / UCLK / MCLK still show on 12- and 16-core Ryzen 7000. */
+   core-count limit, so FCLK / UCLK / MCLK still show on 12- and 16-core Ryzen 7000. The gate runs on the header, before
+   pm_table is read (no SMU transfer for an unknown layout), as before 4.0. */
 static int smu_fabric_clocks(double *fclk, double *uclk, double *mclk, char *why, size_t wn)
 {
     const char *dir = cpm_report_dir(why, wn);
-    unsigned ver = 0;
-    int cn = -1, n = 0, ea = 0;
-    static float t[1024];
     cpm_vals v;
     if (!dir) return 0;
-    if (cpm_read_dir(dir, &ver, &cn, t, 1024, &n, &ea, why, wn) != 0) return 0;
-    memset(&v, 0, sizeof v);
-    if (cpm_decode_fabric(ver, cn, t, n, &v, why, wn) != 0) return 0;
+    if (cpm_load_fabric(dir, &v, why, wn) != 0) return 0;   /* the layout gate runs before pm_table is read */
     *fclk = v.v[CPMF_FCLK]; *uclk = v.v[CPMF_UCLK]; *mclk = v.v[CPMF_MCLK];
     return 1;
 }
@@ -1018,15 +1011,12 @@ static double pmc_v(const cpm_vals *v, int id) { return v->have[id] == CPM_OK ? 
 static int pm_cpu_read(pm_cpu *o, char *why, size_t wn)
 {
     const char *dir = cpm_report_dir(why, wn);
-    unsigned ver = 0;
-    int cn = -1, n, nf = 0, ea = 0, i;
-    static float t[1024];
+    int n, i;
     cpm_vals v;
     memset(o, 0, sizeof *o);
     if (!dir) return 0;
-    if (cpm_read_dir(dir, &ver, &cn, t, 1024, &nf, &ea, why, wn) != 0) return 0;
     n = physical_cores();
-    if (cpm_decode(ver, t, nf, n, &v, why, wn) != 0) return 0;
+    if (cpm_load(dir, n, &v, why, wn) != 0) return 0;   /* the version / core gates run before pm_table is read */
     o->ppt_lim = pmc_v(&v, CPMF_PPT_LIMIT);
     o->ppt = pmc_v(&v, CPMF_PPT);
     o->hotspot = pmc_v(&v, CPMF_HOTSPOT);
@@ -1182,17 +1172,19 @@ static void s_amd_pmt_layout(srs_out *o)
     unsigned char raw[8] = { 0 };
     unsigned ver = 0;
     unsigned long long sz = 0;
-    FILE *f;
-    char codename[64] = "";
+    char codename[64] = "", why[200], p[400];
+    const char *dir = cpm_report_dir(why, sizeof why);   /* 4.0: SRS_RSMU_DIR, and never the real driver in a test */
     so_siv_header(o, "AMD PM Table layout");
     so_tabs(o, tabs, 1);
-    if (!path_exists(RSMU "/pm_table")) { so_err(o, "ryzen_smu pm_table not available"); return; }
-    if ((f = fopen(RSMU "/pm_table_version", "rb"))) { if (fread(raw, 1, 4, f) == 4) memcpy(&ver, raw, 4); fclose(f); }
-    if ((f = fopen(RSMU "/pm_table_size", "rb"))) { if (fread(raw, 1, 8, f) == 8) memcpy(&sz, raw, 8); fclose(f); }
-    rd_str(RSMU "/codename", codename, sizeof codename);
+    if (!dir) { so_err(o, why); return; }
+    snprintf(p, sizeof p, "%s/pm_table", dir);
+    if (!path_exists(p)) { so_err(o, "ryzen_smu pm_table not available"); return; }
+    if (cpm_read_file(dir, "pm_table_version", raw, 4) == 4) memcpy(&ver, raw, 4);   /* the header only: pm_table is not read */
+    if (cpm_read_file(dir, "pm_table_size", raw, 8) == 8) memcpy(&sz, raw, 8);
+    rsmu_str(dir, "codename", codename, sizeof codename);
     {
         char t[128];
-        smu_codename_text(codename, t, sizeof t);
+        cpm_codename_text(codename, t, sizeof t);
         so_kv(o, "ryzen_smu codename", C_VALUE, t);
     }
     so_kvf(o, "PM table version", C_BLACK, "0x%06X", ver);
@@ -1207,15 +1199,18 @@ static void s_amd_pmt(srs_out *o)
 {
     static const int tabs[] = { 80, 160, 280, 360, 440, 560, 640, 720, 840, 920, 1000 };
     unsigned char *buf;
-    FILE *f;
     size_t n, i;
+    ssize_t got;
+    char why[200], p[400];
+    const char *dir = cpm_report_dir(why, sizeof why);   /* 4.0: SRS_RSMU_DIR, and never the real driver in a test */
     so_siv_header(o, "AMD PM Table (SMU power-management table, raw floats)");
-    if (!path_exists(RSMU "/pm_table")) { so_err(o, "ryzen_smu pm_table not available"); return; }
-    f = fopen(RSMU "/pm_table", "rb");
-    if (!f) { so_err(o, "pm_table not readable as this user"); return; }
+    if (!dir) { so_err(o, why); return; }
+    snprintf(p, sizeof p, "%s/pm_table", dir);
+    if (!path_exists(p)) { so_err(o, "ryzen_smu pm_table not available"); return; }
     buf = malloc(65536);
-    n = buf ? fread(buf, 1, 65536, f) : 0;
-    fclose(f);
+    got = buf ? cpm_read_file(dir, "pm_table", buf, 65536) : 0;   /* open / read, up to 64 KiB as before */
+    if (got < 0) { free(buf); so_err(o, "pm_table not readable as this user"); return; }
+    n = (size_t)got;
     so_tabs(o, tabs, 11);
     so_f(o, C_TEAL, "%zu bytes, %zu values; layout depends on pm_table_version (see AMD SMU)", n, n / 4);
     so_par(o); so_par(o);
