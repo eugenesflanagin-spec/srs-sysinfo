@@ -106,6 +106,8 @@ start() {   # start [ENV=VALUE...]
     for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && [ -S "$SOCK" ] && return 0; sleep 0.05; done
     bad "the service did not start"; cat "$TMP/daemon.log"; return 1
 }
+# the PC restarts after a failed return: the BIOS values are back by themselves, and Task 8's start moves the kept record away
+reboot() { stop; rm -f "$ST/cpu-co-session"; }
 stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; cat "$LOG" >>"$TMP/all.log" 2>/dev/null; cat "$TMP/daemon.log" >>"$TMP/all-daemon.log" 2>/dev/null; }
 ask() { $CL ask "$SOCK" "$@"; }
 nset() { grep -c 'rsmu_cmd	0x06' "$LOG"; }
@@ -311,7 +313,7 @@ jsok "$TMP/s.json" 'd["returned"] is False and "restart the PC" in d["error"]' "
 [ "$(cos)" = "$ALL10" ] && ok "(the made-up SMU: every core is -10 really; the return wrote core 3 and core 0's start)" || bad "after the echo: $(cos)"
 ask "{\"method\":\"cpu_co_heartbeat\",\"session\":\"$TOKEN\"}" >"$TMP/h.json"
 jsok "$TMP/h.json" 'd["ok"] is False and d["code"] == "no-session"' "... the session is gone"
-start || exit 1
+reboot; start || exit 1
 
 echo "== smu-tool"
 mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
@@ -367,6 +369,91 @@ for L in "run/lock/zensmu.lock:ZenSMU" "var/run/ruv.lock:linux-ryzen-undervolt";
     rm -f "$F"
 done
 
+echo "== I1 (P1): a lock path that is not a root-owned plain file is no lock: never opened blocking, never waited on"
+F=$R/run/lock/zensmu.lock
+fastset() {   # fastset CORE CO: a set with a client timeout of 8 s; MS = how long it took
+    local t0 t1
+    t0=$(date +%s%N)
+    timeout 8 $CL ask "$SOCK" "{\"method\":\"cpu_co_set\",\"session\":\"$TOKEN\",\"core\":$1,\"co\":$2}" >"$TMP/s.json"
+    t1=$(date +%s%N); MS=$(( (t1 - t0) / 1000000 ))
+    timeout 1 sh -c "exec 3>'$F'" 2>/dev/null   # (a service stuck opening a FIFO for reading would be let go here)
+}
+begin
+mkfifo "$F"
+fastset 3 -24
+jsok "$TMP/s.json" 'd["ok"] is True' "a FIFO at ZenSMU's lock path: the set goes on (the FIFO is not a lock)"
+[ "$MS" -lt 1500 ] && ok "... at once ($MS ms): the FIFO is opened without blocking" || bad "the set with a FIFO took $MS ms"
+fastset 3 -26
+[ "$(grep -c 'zensmu.lock.*not taken as a lock' "$TMP/daemon.log")" = 1 ] && ok "... said once in the log, not at every set" || { bad "the FIFO warning"; grep 'not taken' "$TMP/daemon.log"; }
+rm -f "$F"; mkdir "$F"
+fastset 3 -20
+jsok "$TMP/s.json" 'd["ok"] is True' "a folder at the lock path: not a lock" ; [ "$MS" -lt 1500 ] || bad "the folder case took $MS ms"
+rmdir "$F"; : >"$TMP/elsewhere"; ln -s "$TMP/elsewhere" "$F"
+holdlock "$TMP/elsewhere" 8
+fastset 3 -22
+jsok "$TMP/s.json" 'd["ok"] is True' "a symbolic link at the lock path (its target held): not a lock (never followed)"; [ "$MS" -lt 1500 ] || bad "the link case took $MS ms"
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; rm -f "$F"
+cend
+stop; start SRS_BURNERD_TEST_LOCK_OWNER_UID=4242 || exit 1
+: >"$F"; chmod 644 "$F"
+begin
+holdlock "$F" 8
+fastset 3 -24
+jsok "$TMP/s.json" 'd["ok"] is True' "a held lock file NOT owned by root (the test build's stand-in owner is 4242): not a lock, the set goes on"
+[ "$MS" -lt 1500 ] && grep -q 'zensmu.lock.*not taken as a lock' "$TMP/daemon.log" && ok "... at once ($MS ms), and the log says why" || bad "the foreign-owner case: $MS ms"
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned"
+rm -f "$F"
+stop; start || exit 1
+
+echo "== I5 (P3): a return waiting on a held lock: status answers at once; the return gives up within its one deadline, honestly"
+: >"$F"; chmod 644 "$F"
+begin; cset 3 -28
+holdlock "$F" 30
+n0=$(nset)
+te0=$(date +%s%N)
+( cend; date +%s%N >"$TMP/end.t" ) &
+EP=$!
+sleep 0.5
+t0=$(date +%s%N); timeout 5 $CL ask "$SOCK" '{"method":"status"}' >"$TMP/st2.json"; t1=$(date +%s%N)
+[ $(( (t1 - t0) / 1000000 )) -lt 1000 ] && js "$TMP/st2.json" 'd["result"]["cpu"]["session"]["state"] == "returning"' \
+    && ok "status from another connection during the return: answered in $(( (t1 - t0) / 1000000 )) ms, the session shown as returning" \
+    || { bad "status during the return took $(( (t1 - t0) / 1000000 )) ms"; head -c 400 "$TMP/st2.json"; echo; }
+wait "$EP"
+te=$(( ($(cat "$TMP/end.t") - te0) / 1000000 ))
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "ZenSMU" in d["result"]["why"] and "restart the PC" in d["result"]["why"]' \
+    "End while ZenSMU's lock stays held: returned false, naming ZenSMU and \"restart the PC\""
+[ "$te" -lt 6000 ] && ok "... within the return's one lock deadline ($te ms; well under the watchdog's 10 s)" || bad "End took $te ms"
+[ "$(nset)" = "$n0" ] && [ "$(cos | cut -d' ' -f4)" = -28 ] && ok "... and nothing was written while the lock was held (core 3 still -28)" || bad "written under a held lock: $(cos)"
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; rm -f "$F"
+begin
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-return-failed"' "... a new begin is refused until the PC restarts"
+reboot; driver 20; start || exit 1
+
+echo "== I3: the record fails partway through a return try: every core is read back before the locks go"
+stop; start SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER=6 || exit 1
+begin; cset 3 -28; cset 4 -28
+l0=$(nlines)
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and [(c["core"], c["co"]) for c in d["result"]["cores"]][3:5] == [(3, -10), (4, -28)]' \
+    "returned false; the answer's cores are current (core 3 back at -10, core 4 still -28 - its record could not be written, so it was not sent)"
+tail -n +$((l0 + 1)) "$LOG" | python3 -I -c 'import sys
+l = [x for x in sys.stdin.read().split("\n") if "rsmu_cmd\t" in x]
+i = [k for k, x in enumerate(l) if "0x06 arg 0x0030FFF6" in x]
+sys.exit(0 if i and len(l) >= i[0] + 17 and all("0xD5" in x for x in l[i[0] + 1:i[0] + 17]) and not any("0x0040FFF6" in x for x in l) else 1)' \
+    && ok "ruling 1 on the return: the set of core 3 is followed by 16 reads; core 4 was never sent" || { bad "I3: the return's commands"; tail -n +$((l0 + 1)) "$LOG" | grep rsmu_cmd; }
+reboot; driver 20; start || exit 1
+
+echo "== I4 (P5): an unreliable read-back after a set: the return still writes the core whose set was in flight"
+stop; start FAKE_SYSFS_FAULT=smu-echo-after-34 || exit 1
+begin; cset 3 -28; cset 5 -26
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "readback-mismatch"' "the set of core 5 is followed by reads that are never answered: readback-mismatch"
+grep -q 'rsmu_cmd	0x06 arg 0x0050FFF6' "$LOG" && [ "$(cos)" = "$ALL10" ] \
+    && ok "the return wrote core 5 back to -10 (and core 3): the made-up SMU is at -10 on every core" || { bad "core 5 not returned: $(cos)"; grep 0x06 "$LOG"; }
+js "$TMP/s.json" 'd["returned"] is False and "restart the PC" in d["error"]' && ok "... and says truthfully that it cannot confirm it (the reads stay unanswered)" || bad "the answer claims a return it cannot see"
+reboot; driver 20; start || exit 1
+
 echo "== read-only-cpu, co-unreadable"
 stop
 machine 16 8 "AMD Ryzen 9 7950X 16-Core Processor"; driver 20
@@ -411,7 +498,17 @@ chmod 700 "$ST"
 jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "state folder" in d["result"]["why"] and "restart the PC" in d["result"]["why"]' \
     "a read-only state folder at End: returned false, naming the state folder and \"restart the PC\""
 [ "$(nset)" = "$n0" ] && [ "$(cos | cut -d' ' -f4)" = -28 ] && ok "... no SMU write without the record (core 3 still -28)" || bad "the return wrote without its record: sets $(nset) (were $n0), $(cos)"
-driver 20
+# I2 (P2): after a failed return, no new session may take the left-over values as its start, and the evidence stays
+cp "$ST/cpu-co-session" "$TMP/rec.kept"
+n0=$(ncmd)
+begin
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-return-failed" and "restart the PC" in d["error"]' "I2 (P2): a begin after a failed return: refused (cpu-return-failed, restart the PC)"
+cmp -s "$ST/cpu-co-session" "$TMP/rec.kept" && grep -q '3:-28' "$ST/cpu-co-session" && [ "$(ncmd)" = "$n0" ] \
+    && ok "... the kept record (core 3 at -28, the evidence) is not overwritten, and nothing was sent" || { bad "I2: the record changed or commands were sent"; cat "$ST/cpu-co-session"; }
+rm -f "$ST/cpu-co-session"
+begin
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-return-failed"' "... still refused with the record taken away: the failed return holds until the service (the PC) restarts"
+reboot; driver 20; start || exit 1
 
 echo "== gpu-untouched"
 begin; cset 3 -28; cend

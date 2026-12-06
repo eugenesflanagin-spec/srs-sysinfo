@@ -18,6 +18,7 @@
 #include <stddef.h>
 
 #define BD_MAX_LINE 65536           /* the longest request line, without its newline */
+#define BD_ERR_MAX 1024             /* (4.0) the refusal sentence's buffer in bd_answer: the unknown-method sentence names every method */
 
 /* the methods of this version. Four only read; six change an AMD card (design 2.10, phase 3); three hold a tuning
    session (phase 5); three keep the start-up profile (3.0 profiles); three change the card's fan (3.0: the OverDrive fan

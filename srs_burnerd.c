@@ -617,6 +617,16 @@ static void slot_busy(int k, int busy)
     pthread_mutex_unlock(&conn_lock);
 }
 
+/* (4.0, Task 7 fix round 1, I5) the CPU CO session's return at work: "still working" for the watchdog (making_progress) */
+static void svc_progress(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    pthread_mutex_lock(&conn_lock);
+    last_progress = (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    pthread_mutex_unlock(&conn_lock);
+}
+
 typedef struct { int fd, slot; unsigned uid; } conn_arg;
 
 /* one connection of a user who passed the list at the door; the list is checked again before every answer */
@@ -919,6 +929,15 @@ static int serve(void)
             cc.heartbeat_ms = P.heartbeat_ms;
             cc.test_build = P.test;
             cc.gates = svc_cpu_gates;
+            cc.progress = svc_progress;
+            cc.lock_owner_uid = P.owner_uid;   /* (the test build: the test's user stands in for root; the release build ignores it) */
+#ifdef SRS_BURNERD_TEST
+            if (P.test) {   /* the test build only: another stand-in owner of the tools' lock files, and record writes that fail */
+                const char *lo = getenv("SRS_BURNERD_TEST_LOCK_OWNER_UID"), *rf = getenv("SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER");
+                if (lo && *lo >= '0' && *lo <= '9') cc.lock_owner_uid = atol(lo);
+                if (rf && atoi(rf) > 0) cc.test_rec_fail_after = atoi(rf);
+            }
+#endif
             bcp_configure(&cc);
 #ifdef SRS_BURNERD_TEST
             {   /* the test build only: chain D's extension points with the test stub (tests/bcp_ext_stub.c) */

@@ -778,20 +778,36 @@ const cs_tool_lock_def cs_tool_locks[] = {
 };
 const size_t cs_tool_nlocks = sizeof cs_tool_locks / sizeof cs_tool_locks[0];
 
-int cs_tool_lock(const char *root, size_t which, int wait_ms, int *fd, char *why, size_t n)
+int cs_tool_lock(const char *root, size_t which, int wait_ms, long owner, int *fd, char *why, size_t n)
 {
     char p[600];
+    struct stat st;
     int f, waited = 0;
     *fd = -1;
     why[0] = 0;
     if (which >= cs_tool_nlocks) { snprintf(why, n, "no such SMU tool lock"); return -1; }
     if (root_refused(root, why, n)) return -1;
     snprintf(p, sizeof p, "%s%s", root, cs_tool_locks[which].path);
-    /* read-only, never created (O_CREAT never): flock(2) locks a file whatever mode it was opened in */
-    if ((f = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) return 0;   /* no lock file: that tool has sent no command since boot */
-    for (;;) {
+    /* (fix round 1, I1) read-only, never created, never blocking (a FIFO there would block a plain open), never followed: only a
+       plain file owned by root (owner) is that tool's lock. Anything else - a FIFO, a socket, a folder, a link, another owner, an
+       open error but "not there" - is not taken as a lock (1, why says it): it can neither hang nor hold back a write */
+    if ((f = open(p, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY)) < 0) {
+        if (errno == ENOENT) return 0;   /* no lock file: that tool has sent no command since boot */
+        snprintf(why, n, "%s cannot be opened (%s): not taken as a lock (%s's lock is a plain file owned by root)", p, strerror(errno), cs_tool_locks[which].name);
+        return 1;
+    }
+    if (fstat(f, &st) || !S_ISREG(st.st_mode) || (long)st.st_uid != owner) {
+        snprintf(why, n, "%s is not a plain file owned by root: not taken as a lock (%s's lock is one)", p, cs_tool_locks[which].name);
+        close(f);
+        return 1;
+    }
+    for (;;) {   /* never a blocking flock: a bounded poll */
         if (!flock(f, LOCK_EX | LOCK_NB)) { *fd = f; return 0; }
-        if (errno != EWOULDBLOCK && errno != EINTR) { close(f); return 0; }   /* a lock that cannot be taken at all: go on, as without one */
+        if (errno != EWOULDBLOCK && errno != EINTR) {
+            snprintf(why, n, "%s cannot be locked (%s): not taken as a lock", p, strerror(errno));
+            close(f);
+            return 1;
+        }
         if (waited >= wait_ms) break;
         { struct timespec ts = { 0, 10 * 1000000L }; nanosleep(&ts, NULL); }
         waited += 10;
@@ -804,7 +820,10 @@ int cs_tool_lock(const char *root, size_t which, int wait_ms, int *fd, char *why
 
 int cs_zensmu_lock(const char *root, int wait_ms, int *fd, char *why, size_t n)
 {
-    return cs_tool_lock(root, 0, wait_ms, fd, why, n);   /* (cs_tool_locks[0] is ZenSMU's; the same sentence as before) */
+    /* (cs_tool_locks[0] is ZenSMU's; the same sentence as before. In test mode the test's own user stands in for root) */
+    int r = cs_tool_lock(root, 0, wait_ms, testing() ? (long)geteuid() : 0, fd, why, n);
+    if (r == 1) { why[0] = 0; return 0; }   /* not a lock: go on, as without one */
+    return r;
 }
 
 void cs_tool_unlock(int fd)

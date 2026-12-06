@@ -33,10 +33,15 @@ static struct {
     long owner;
     int hb_ms, test;
     void (*gates)(bd_cpu_gates *g);
+    long lock_owner;                /* who owns another tool's real lock file (root; the test build: the test's stand-in) */
+    void (*progress)(void);         /* "still working" for the service's watchdog, during a return */
+    int rec_fail_after, rec_count;  /* the test build only: record writes after this many fail (0 = never) */
 } C;
 
 /* cpu_mu: one CPU request at a time. mu_mine: this thread holds it (bcp_return_now from ext->dispatch must not lock again) */
 static pthread_mutex_t cpu_mu = PTHREAD_MUTEX_INITIALIZER;
+/* (fix round 1, I2) a return of this boot ended without its start values confirmed back: no new session until the PC restarts */
+static int ret_failed;
 static _Thread_local int mu_mine;
 static void mu_lock(void) { pthread_mutex_lock(&cpu_mu); mu_mine = 1; }
 static void mu_unlock(void) { mu_mine = 0; pthread_mutex_unlock(&cpu_mu); }
@@ -64,6 +69,42 @@ static struct {
 } last;
 
 static const bcp_ext *ext;
+
+/* (fix round 1, I5) what status shows, copied under cpu_mu at every change and read under snap_mu alone: status never waits
+   for a CPU request or a return */
+static pthread_mutex_t snap_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+    int state, n, floor, cap;
+    unsigned uid;
+    char pub[BS_PUB_LEN + 1];
+    int core[CT_MAX_CORES], start[CT_MAX_CORES], cur[CT_MAX_CORES];
+    int have, ok, unconfirmed;
+    char lpub[BS_PUB_LEN + 1], why[1200];
+    long long at_boot_s;
+    char *kinds;
+} snap;
+static void snap_publish(void)   /* (cpu_mu held) */
+{
+    pthread_mutex_lock(&snap_mu);
+    snap.state = S.state;
+    snap.n = S.n;
+    snap.floor = S.floor;
+    snap.cap = S.cap;
+    snap.uid = S.uid;
+    memcpy(snap.pub, S.pub, sizeof snap.pub);
+    memcpy(snap.core, S.core, sizeof snap.core);
+    memcpy(snap.start, S.start, sizeof snap.start);
+    memcpy(snap.cur, S.cur, sizeof snap.cur);
+    snap.have = last.have;
+    snap.ok = last.ok;
+    snap.unconfirmed = last.unconfirmed;
+    memcpy(snap.lpub, last.pub, sizeof snap.lpub);
+    memcpy(snap.why, last.why, sizeof snap.why);
+    snap.at_boot_s = last.at_boot_s;
+    free(snap.kinds);
+    snap.kinds = last.kinds ? strdup(last.kinds) : NULL;
+    pthread_mutex_unlock(&snap_mu);
+}
 
 static long long clk_ms(clockid_t id)
 {
@@ -109,6 +150,9 @@ void bcp_configure(const bcp_conf *c)
     C.hb_ms = c->heartbeat_ms > 0 ? c->heartbeat_ms : BS_HEARTBEAT_TIMEOUT_MS;
     C.test = c->test_build;
     C.gates = c->gates;
+    C.lock_owner = c->test_build ? c->lock_owner_uid : 0;   /* (the release build: always root) */
+    C.progress = c->progress;
+    C.rec_fail_after = c->test_build ? c->test_rec_fail_after : 0;
     C.configured = 1;
 }
 
@@ -121,6 +165,8 @@ void bcp_forget_all(void)
     memset(&S, 0, sizeof S);
     free(last.kinds);
     memset(&last, 0, sizeof last);
+    ret_failed = 0;
+    snap_publish();
     if (locked) mu_unlock();
 }
 
@@ -175,7 +221,8 @@ static int rec_write(void)
             S.hb_boot_ms, S.tools[0] ? S.tools : "-");
     if (ext && ext->rec_put) ext->rec_put(&b);
     free(v);
-    if (b.b && !b.full && b.n < REC_MAX && bs_boot_id()[0]) rc = bs_state_put(REC_NAME, b.b);
+    if (C.rec_fail_after > 0 && ++C.rec_count > C.rec_fail_after) errno = EIO;   /* (the test build only) */
+    else if (b.b && !b.full && b.n < REC_MAX && bs_boot_id()[0]) rc = bs_state_put(REC_NAME, b.b);
     if (rc) slog(3, "the CPU CO session's record could not be written to the state folder (%s)", strerror(errno));
     else S.saved_hb_boot_ms = S.hb_boot_ms;
     bd_buf_free(&b);
@@ -210,7 +257,7 @@ static int vec_parse(char *s, int *core, int *v, int *n)
 {
     char *tok, *sv = NULL;
     int cnt = 0;
-    if (!*s || s[strlen(s) - 1] == ',' || strstr(s, ",,")) return 0;
+    if (!*s || s[0] == ',' || s[strlen(s) - 1] == ',' || strstr(s, ",,")) return 0;   /* (strtok_r would skip them) */
     for (tok = strtok_r(s, ",", &sv); tok; tok = strtok_r(NULL, ",", &sv)) {
         char *colon = strchr(tok, ':');
         long long c, x;
@@ -229,14 +276,13 @@ static int vec_parse(char *s, int *core, int *v, int *n)
 static int hexword(const char *s, size_t len) { return strlen(s) == len && strspn(s, "0123456789abcdef") == len; }
 
 /* the record's text -> r. 0 = trusted; -1 = not (why). ext->rec_key gets every key A does not know; ext->rec_final is called
-   once at the end of every check that reached the end of the lines (also when A refused something after them), so D can reset
-   what its rec_key kept */
+   once at the end of EVERY check (an early refusal too), so D can reset what its rec_key kept */
 static int rec_parse(const char *text, cpu_rec *r, char *why, size_t wn)
 {
     static const char *const keys[] = { "boot", "uid", "token", "pub", "floor", "cap", "start", "cur", "phase", "write_core", "write_co",
                                         "hb_boot_ms", "tools" };
     enum { NK = sizeof keys / sizeof keys[0] };
-    int seen[NK], rc = -1, k, lines_done = 0;
+    int seen[NK], rc = -1, k;
     char *buf, *line, *sv = NULL;
     long long x;
     size_t tl = text ? strlen(text) : 0;
@@ -290,7 +336,6 @@ static int rec_parse(const char *text, cpu_rec *r, char *why, size_t wn)
             break;
         }
     }
-    lines_done = 1;
     for (k = 0; k < NK; k++) if (!seen[k]) BAD("the line %s is missing", keys[k]);
     if (r->cap < r->floor) BAD("the cap is below the floor");
     if (r->nc != r->n || memcmp(r->core, r->ccore, sizeof(int) * (size_t)r->n)) BAD("the current values do not name the same cores as the start values");
@@ -309,7 +354,8 @@ static int rec_parse(const char *text, cpu_rec *r, char *why, size_t wn)
     rc = 0;
 out:
 #undef BAD
-    if (lines_done && ext && ext->rec_final) {   /* D's all-or-none check, also to reset what its rec_key kept */
+    if (ext && ext->rec_final) {   /* D's all-or-none check - at EVERY end of a check, also an early refusal: D resets what its
+                                      rec_key kept there (fix round 1, M2) */
         char w2[300] = "";
         if (ext->rec_final(w2, sizeof w2) && !rc) { snprintf(why, wn, "%s", w2[0] ? w2 : "chain D's part of the record is not complete"); rc = -1; }
     }
@@ -328,21 +374,29 @@ int bcp_record_ok(const char *text, char *why, size_t n)
 }
 
 /* ------------------------------------------------------------------ the other tools' SMU locks */
-/* every tool lock of cs_tool_locks within one shared deadline (BCP_TOOL_WAIT_MS): 0 = taken (fds to let go), -1 = one stays
-   held (why names the tool; none is kept) */
-static int locks_take(int *fds, char *why, size_t n)
+/* every tool lock of cs_tool_locks before end (CLOCK_MONOTONIC ms; one deadline shared by all of them - past it, each is tried
+   once without waiting): 0 = taken (fds to let go), -1 = one stays held (why names the tool; none is kept). A path that is not
+   a lock (cs_tool_lock 1: a FIFO, a folder, a link, another owner) is said once in the log and passed */
+static int locks_take(int *fds, long long end, char *why, size_t n)
 {
-    long long end = clk_ms(CLOCK_MONOTONIC) + BCP_TOOL_WAIT_MS;
+    static int warned[8];
     size_t i, j;
     if (cs_tool_nlocks > 8) { snprintf(why, n, "too many SMU tool locks"); return -1; }   /* (fds holds 8) */
     for (i = 0; i < cs_tool_nlocks; i++) fds[i] = -1;
     for (i = 0; i < cs_tool_nlocks; i++) {
         long long left = end - clk_ms(CLOCK_MONOTONIC);
         if (left < 0) left = 0;
-        if (cs_tool_lock(C.root, i, (int)left, &fds[i], why, n)) {
+        int r = cs_tool_lock(C.root, i, (int)left, C.lock_owner, &fds[i], why, n);
+        if (r == 1) {
+            if (!warned[i]++) slog(4, "%s", why);
+            why[0] = 0;
+            continue;
+        }
+        if (r) {
             for (j = 0; j < i; j++) cs_tool_unlock(fds[j]);
             return -1;
         }
+        if (C.progress) C.progress();
     }
     return 0;
 }
@@ -374,6 +428,8 @@ typedef struct {
 static void ret_start(const char *reason, ret_res *r)
 {
     int fds[8], diff[CT_MAX_CORES], t, k, d = 0, done = 0, do_co, co_ok = 0, d_ok = 1, recfail = 0, tries = 0;
+    int inflight = S.write_core;   /* (fix round 1, I4) the last write's core, saved before the return's own writes change it */
+    long long lock_end = clk_ms(CLOCK_MONOTONIC) + BCP_RETURN_LOCK_MS;   /* (I5) ONE lock deadline for the whole return */
     bd_buf kinds = { 0 };
     char sw[300], w[600];
     cs_read *rb = malloc(sizeof *rb);
@@ -381,6 +437,7 @@ static void ret_start(const char *reason, ret_res *r)
     r->fin.state = COS_UNREAD;
     S.state = CP_RETURNING;
     snprintf(S.phase, sizeof S.phase, "returning");
+    snap_publish();
     do_co = !(ext && !S.co_touched);   /* with an ext: no CO pass when SRS wrote no CO (D's H1); without one: always */
     if (ext) bd_puts(&kinds, "[");
     if (!rb) { snprintf(r->why, sizeof r->why, "out of memory"); do_co = 0; co_ok = 0; goto after_co; }
@@ -392,12 +449,14 @@ static void ret_start(const char *reason, ret_res *r)
     for (t = 1; do_co && t <= BCP_RETURN_TRIES && !done && !recfail; t++) {
         int nw = 0, impossible = -1, reliable;
         tries = t;
-        if (locks_take(fds, w, sizeof w)) { snprintf(r->why, sizeof r->why, "%s", w); continue; }
+        if (C.progress) C.progress();   /* (I5) the watchdog sees a return at work */
+        /* never a write while another tool's root-owned lock is held: past the deadline this try fails, honestly */
+        if (locks_take(fds, lock_end, w, sizeof w)) { snprintf(r->why, sizeof r->why, "%s", w); continue; }
         cs_smu_read(C.root, rb);
         reliable = rb->state == COS_OK;
         for (k = 0; k < S.n; k++) {
             int v = 0, have = reliable && cs_co_of(rb, S.core[k], &v), need;
-            if (!reliable) need = S.cur[k] != S.start[k] || S.core[k] == S.write_core;   /* F16: cur (and the last write's core) */
+            if (!reliable) need = S.cur[k] != S.start[k] || S.core[k] == inflight;   /* F16: cur, and the core whose set was in flight */
             else need = !have || v != S.start[k] || (S.core[k] == 0 && S.start[k] == 0 && v == 0);   /* V3: an echo reads 0 too */
             if (!need) continue;
             if (S.start[k] > 0) { impossible = S.core[k]; continue; }   /* a positive CO is never sent */
@@ -407,10 +466,10 @@ static void ret_start(const char *reason, ret_res *r)
             if (cs_smu_set(C.root, S.core[k], S.start[k], sw, sizeof sw) == CS_NOT_SENT) slog(3, "CPU CO return: Core %d was not sent: %s", S.core[k], sw);
             nw++;
         }
-        if (recfail) {
+        if (recfail) {   /* (fix round 1, I3) ruling 1: whatever this try already sent is read back, before the locks go */
+            cs_smu_read(C.root, &r->fin);
             locks_let_go(fds);
             snprintf(r->why, sizeof r->why, "the state folder could not be written before the return's write: nothing more was sent");
-            if (reliable) r->fin = *rb;
             break;
         }
         if (nw || !reliable) cs_smu_read(C.root, &r->fin);
@@ -464,7 +523,9 @@ after_co:
     bd_buf_free(&kinds);
     if (r->returned) bs_state_drop(REC_NAME);
     else if (!recfail) rec_write();   /* the evidence stays: phase "returning" */
+    if (!r->returned) ret_failed = 1;   /* (fix round 1, I2) no new session in this boot: the PC must restart */
     memset(&S, 0, sizeof S);
+    snap_publish();
     free(rb);
 }
 
@@ -503,6 +564,20 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                  S.uid, S.uid == ctx->uid ? ", this user" : "");
         bd_error(o, S.state == CP_OPEN ? "cpu-session-active" : "cpu-session-returning", msg);
         return;
+    }
+    {   /* (fix round 1, I2) after a return that failed in this boot - or with a record already there - no new session: its "start"
+           values would be the left-over ones, and the kept record (the evidence) is never overwritten */
+        char *rb = malloc(REC_MAX), rw[300];
+        int had = rb ? bs_state_get(REC_NAME, rb, REC_MAX, rw, sizeof rw) : -1;
+        free(rb);
+        if (ret_failed || had) {
+            bd_error(o, "cpu-return-failed", ret_failed
+                     ? "the start values of the last CPU CO session could not be confirmed back in this boot (its record is kept in the state "
+                       "folder), so no new session begins: restart the PC to get the BIOS values back, then begin again"
+                     : "a CPU CO session's record is still in the service's state folder (its start values may not be back): no new session "
+                       "begins over it: restart the PC to get the BIOS values back, then begin again");
+            return;
+        }
     }
     cs_busy_program(C.root, busy, sizeof busy);   /* Fable N4 of 3.2.0: the service checks by itself, not only the window */
     if (busy[0] && !rq->ignore_smu_tool) {
@@ -553,6 +628,7 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     for (k = 0; k < S.n; k++) bd_putf(o, "%s{\"core\":%d,\"co\":%d}", k ? "," : "", S.core[k], S.start[k]);
     bd_puts(o, "],\"smu_tools\":");
     if (S.tools[0]) bd_jstr(o, S.tools); else bd_puts(o, "null");
+    snap_publish();
     bd_puts(o, ",\"kept_on_disk\":true");
     if (ext && ext->begin) ext->begin(ctx, rq, o);
     bd_puts(o, "}}\n");
@@ -630,7 +706,7 @@ static void a_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         slog(4, "CPU CO session %s: %s started; the user chose to carry on", S.pub, newp);
     }
     if (!(rb = malloc(sizeof *rb))) { bd_error(o, "busy", "out of memory"); return; }
-    if (locks_take(fds, why, sizeof why)) {
+    if (locks_take(fds, clk_ms(CLOCK_MONOTONIC) + BCP_TOOL_WAIT_MS, why, sizeof why)) {
         snprintf(msg, sizeof msg, "%s. Try again when it has finished", why);
         bd_error(o, "smu-tool-locked", msg);
         free(rb);
@@ -662,6 +738,7 @@ static void a_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     if (!rc && rb->state == COS_OK && !d) {   /* a match (core 0 at 0 read as 0 is neither: "not confirmed") */
         S.cur[core_idx(core)] = co;
         snprintf(S.phase, sizeof S.phase, "applied");
+        snap_publish();
         if (rec_write()) slog(3, "CPU CO session %s: Core %d is at %d, but the record could not say so (a restart would see phase \"writing\")", S.pub, core, co);
         bd_putf(o, "{\"ok\":true,\"result\":{\"core\":%d,\"co\":%d", core, co);
         cores_json(o, "readback", rb);
@@ -781,33 +858,33 @@ void bcp_return_now(const char *reason)
 void bcp_status_json(bd_buf *o, unsigned uid)
 {
     bd_cpu_gates g;
-    int locked = !mu_mine, k;
+    int k;
     (void)uid;
     gates_get(&g);
-    if (locked) mu_lock();
+    pthread_mutex_lock(&snap_mu);   /* (fix round 1, I5) the snapshot only: never cpu_mu, so status never waits for a return */
     bd_putf(o, ",\"cpu\":{\"agreement\":%d,\"floor\":%d,\"floor_source\":", g.agreement, g.floor);
     bd_jstr(o, g.floor_source);
-    if (S.state == CP_NONE) bd_puts(o, ",\"session\":null");
+    if (snap.state == CP_NONE) bd_puts(o, ",\"session\":null");
     else {
         bd_puts(o, ",\"session\":{\"state\":");
-        bd_jstr(o, S.state == CP_OPEN ? "open" : "returning");
-        bd_putf(o, ",\"uid\":%u,\"id\":", S.uid);
-        bd_jstr(o, S.pub);
-        bd_putf(o, ",\"floor\":%d,\"cap\":%d,\"cores\":[", S.floor, S.cap);
-        for (k = 0; k < S.n; k++) bd_putf(o, "%s{\"core\":%d,\"start\":%d,\"cur\":%d}", k ? "," : "", S.core[k], S.start[k], S.cur[k]);
+        bd_jstr(o, snap.state == CP_OPEN ? "open" : "returning");
+        bd_putf(o, ",\"uid\":%u,\"id\":", snap.uid);
+        bd_jstr(o, snap.pub);
+        bd_putf(o, ",\"floor\":%d,\"cap\":%d,\"cores\":[", snap.floor, snap.cap);
+        for (k = 0; k < snap.n; k++) bd_putf(o, "%s{\"core\":%d,\"start\":%d,\"cur\":%d}", k ? "," : "", snap.core[k], snap.start[k], snap.cur[k]);
         bd_puts(o, "]}");
     }
-    if (!last.have) bd_puts(o, ",\"last_return\":null");
+    if (!snap.have) bd_puts(o, ",\"last_return\":null");
     else {
         bd_puts(o, ",\"last_return\":{\"id\":");
-        bd_jstr(o, last.pub);
-        bd_putf(o, ",\"ok\":%s,\"why\":", last.ok ? "true" : "false");
-        bd_jstr(o, last.why);
-        bd_putf(o, ",\"at_boot_s\":%lld", last.at_boot_s);
-        if (last.unconfirmed) { bd_puts(o, ",\"unconfirmed\":[0],\"note\":"); bd_jstr(o, V3_NOTE); }
-        if (last.kinds) { bd_puts(o, ",\"kinds\":"); bd_puts(o, last.kinds); }
+        bd_jstr(o, snap.lpub);
+        bd_putf(o, ",\"ok\":%s,\"why\":", snap.ok ? "true" : "false");
+        bd_jstr(o, snap.why);
+        bd_putf(o, ",\"at_boot_s\":%lld", snap.at_boot_s);
+        if (snap.unconfirmed) { bd_puts(o, ",\"unconfirmed\":[0],\"note\":"); bd_jstr(o, V3_NOTE); }
+        if (snap.kinds) { bd_puts(o, ",\"kinds\":"); bd_puts(o, snap.kinds); }
         bd_puts(o, "}");
     }
     bd_puts(o, "}");
-    if (locked) mu_unlock();
+    pthread_mutex_unlock(&snap_mu);
 }

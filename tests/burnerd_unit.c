@@ -745,15 +745,21 @@ static void t_parse_cpu_methods(void)
         BDM_IS_CPU(BDM_CPU_CO_READ) || BDM_CPU_SESSION_BEGIN != BDM_CPU_CO_READ + 1 || BDM_IS_WRITE(BDM_CPU_SET) || BDM_IS_SESSION(BDM_CPU_SET)) {
         printf("  FAIL  t_parse_cpu_methods: the BDM_* values / BDM_IS_CPU range\n"); fails++;
     }
-    /* F23: the unknown-method sentence names every method, the four CPU ones included */
-    checks++;
-    if (!bd_parse("{\"method\":\"cpu_co_nope\"}", 24, &rq, err, sizeof err) || !strstr(err, "unknown method: cpu_co_nope")) { printf("  FAIL  unknown method: %s\n", err); fails++; }
-    for (i = 0; names[i]; i++) {
+    /* F23: the unknown-method sentence names every method, the four CPU ones included - also after a long unknown name, in a
+       buffer of bd_answer's size (BD_ERR_MAX) */
+    {
+        char e2[BD_ERR_MAX];
+        const char *lng = "{\"method\":\"cpu_co_this_is_a_very_long_method_xyz\"}";   /* (a 41-letter name: shown cut at 40 + "...") */
         checks++;
-        if (!strstr(err, names[i])) { printf("  FAIL  the unknown-method sentence does not name %s: %s\n", names[i], err); fails++; }
+        if (!bd_parse(lng, strlen(lng), &rq, e2, sizeof e2) || !strstr(e2, "unknown method: cpu_co_this_is_a_very_long_method_xy")) { printf("  FAIL  unknown method: %s\n", e2); fails++; }
+        for (i = 0; names[i]; i++) {
+            checks++;
+            if (!strstr(e2, names[i])) { printf("  FAIL  the unknown-method sentence does not name %s: %s\n", names[i], e2); fails++; }
+        }
+        checks++;
+        if (strlen(e2) + 1 >= sizeof e2 || !strstr(e2, "cpu_co_session_end)")) { printf("  FAIL  the unknown-method sentence is cut (%zu bytes)\n", strlen(e2)); fails++; }
     }
-    checks++;
-    if (strlen(err) >= 600) { printf("  FAIL  the unknown-method sentence is %zu bytes: bd_answer's buffer is 600\n", strlen(err)); fails++; }
+    (void)err;
 }
 
 /* the record cpu-co-session (key = value lines): every field once, each well formed */
@@ -796,7 +802,8 @@ static void t_bcp_record_ok(void)
         { "cur", "cur = 0:-10,1:-10,2:-10,3:-28,4:-10,5:-35,6:-5,7:-10\n" }, { "cur", "cur = 0:-10,1:-10,2:-10,3:2,4:-10,5:-35,6:3,7:-10\n" },
         { "cur", "cur = 0:-10,1:-10,2:-10,3:-28,4:-10,5:-35,8:3,7:-10\n" }, { "phase", "phase = done\n" }, { "write_core", "write_core = 9\n" },
         { "write_core", "write_core = -1\n" }, { "write_co", "write_co = 5\n" }, { "write_co", "write_co = -51\n" }, { "hb_boot_ms", "hb_boot_ms = -1\n" },
-        { "hb_boot_ms", "hb_boot_ms = 12x\n" }, { "tools", "tools = a;b\n" }, { "tools", "tools = \n" }, { "uid", "uid=1000\n" },
+        { "hb_boot_ms", "hb_boot_ms = 12x\n" }, { "tools", "tools = a;b\n" },
+        { "start", "start = ,0:-10,1:-10,2:-10,3:-10,4:-10,5:-35,6:3,7:-10\n" },   /* (fix round 1, M3: a leading comma) */ { "tools", "tools = \n" }, { "uid", "uid=1000\n" },
     };
     char b[4096], why[300];
     size_t k;
@@ -832,6 +839,15 @@ static void t_bcp_record_ok(void)
     rec_want("the stub's key, ext registered", 0, -1, -1, NULL, NULL, "stub_key = 1\n");
     rec_want("the stub's key refused by it", -1, -1, -1, NULL, NULL, "stub_key = 2\n");
     rec_want("the stub's rec_final (no stub_key)", -1, -1, -1, NULL, NULL, NULL);
+    {   /* (fix round 1, M2) a record refused early, after the stub saw its key, must not leave that key counted for the next one */
+        char b2[4096];
+        rec_build(b2, sizeof b2, -1, -1, "boot", "boot = ../etc\n", NULL);
+        memmove(b2 + 13, b2, strlen(b2) + 1);
+        memcpy(b2, "stub_key = 1\n", 13);
+        checks++;
+        if (bcp_record_ok(b2, why, sizeof why) != -1) { printf("  FAIL  t_bcp_record_ok: the early-refused record was trusted\n"); fails++; }
+        rec_want("the good record WITHOUT stub_key, right after", -1, -1, -1, NULL, NULL, NULL);
+    }
     bcp_register_ext(NULL);
     rec_want("good again after the ext is gone", 0, -1, -1, NULL, NULL, NULL);
 }

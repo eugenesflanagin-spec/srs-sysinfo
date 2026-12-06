@@ -19,6 +19,9 @@
  *       phase "applied". A mismatch, an unreliable read or a set error ends the session and runs the return at once; the
  *       answer is the error "readback-mismatch" / "write-failed" with "returned" (whether every core reads its start value
  *       again) and "differs" (each core that differed: want, got).
+ *       (fix round 1, I2) After a return that failed in this boot, or with a cpu-co-session record already in the state folder,
+ *       begin is refused "cpu-return-failed" (restart the PC): the left-over values never become a new session's start, and the
+ *       kept record is never overwritten.
  *   cpu_co_heartbeat session                             {"state":"open"} (Task 8 adds the watchdog that gives a silent session up)
  *   cpu_co_session_end session                           the return; {"returned":true,"cores":[...]} or returned false + why.
  *
@@ -37,8 +40,10 @@
  * back. This file NEVER notes "tuned" (burnerd_boot.c bb_note_tuned): a CPU crash must not skip the GPU's start-up profile
  * (design 10).
  *
- * Locks: cpu_mu around each request; the other tools' locks next; smu_mu (cpu_smu.c) is taken by cs_smu_set / cs_smu_read
- * themselves and is never held here.
+ * Locks: cpu_mu around each request; the other tools' locks next (only a plain root-owned file is one; never opened blocking;
+ * the whole return waits for them at most BCP_RETURN_LOCK_MS and never writes while one is held); smu_mu (cpu_smu.c) is taken by
+ * cs_smu_set / cs_smu_read themselves and is never held here. Status never takes cpu_mu: it reads a snapshot (snap_mu) that
+ * every change updates (fix round 1, I5).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNERD_CPU_H
@@ -51,6 +56,9 @@
 
 #define BCP_TOOL_WAIT_MS 5000       /* how long a write waits for the other SMU tools' locks, all of them together */
 #define BCP_RETURN_TRIES 3          /* the return's tries (each: read, write what differs, read) */
+#define BCP_RETURN_LOCK_MS 3000     /* (fix round 1, I5) the whole return waits at most this long for the other tools' locks, all
+                                       tries together (later tries do not wait): with a set's own 5 s, cpu_mu is held well under
+                                       the service's BD_STUCK_MS (10 s) */
 
 typedef struct {
     const char *root;               /* in front of /sys, /proc, /run ("" = the real system); NULL = not configured: every CPU
@@ -59,6 +67,11 @@ typedef struct {
     int heartbeat_ms;               /* the heartbeat timeout (0 = BS_HEARTBEAT_TIMEOUT_MS; Task 8's watchdog) */
     int test_build;
     void (*gates)(bd_cpu_gates *g); /* the CPU part of the gates: cpu.conf (agreement, floor). NULL = no agreement */
+    /* (fix round 1) */
+    long lock_owner_uid;            /* the test build only: who stands in for root as the owner of another tool's lock file (the
+                                       release build always takes root) */
+    void (*progress)(void);         /* NULL, or "still working" for the service's watchdog: called at each step of a return */
+    int test_rec_fail_after;        /* the test build only: record writes after this many fail (0 = never) */
 } bcp_conf;
 
 /* once, after bs_configure (the state folder and the boot's id are burnerd_session.c's) */
@@ -85,7 +98,9 @@ typedef struct {
     void (*rec_put)(bd_buf *rec);                                         /* (c) appends D's "key = value" lines to the record */
     int  (*rec_key)(const char *key, const char *val, char *why, size_t n);   /* (c) every key A does not know: 0 = accepted,
                                                                                  -1 = the record is not to be trusted */
-    int  (*rec_final)(char *why, size_t n);                               /* (c) after the whole record: D's all-or-none check */
+    int  (*rec_final)(char *why, size_t n);                               /* (c) at the end of EVERY record check, an early refusal
+                                                                            too (reset there what rec_key kept): D's all-or-none
+                                                                            check; its result counts only when A trusted the rest */
     void (*load)(int same_boot);                                          /* (d) Task 8: restore D's part on a same-boot restart */
     int  (*ret_after_co)(const char *reason, bd_buf *kinds);              /* (e) after A's CO pass: D's return; appends its
                                                                             ,{"kind":...} entries to last_return's "kinds" */

@@ -463,7 +463,7 @@ static void a_cpu_co(bd_buf *o, bd_ctx *ctx)
 void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
 {
     bd_request rq;
-    char err[600];   /* (4.0, Task 7) the unknown-method sentence names every method: it outgrew 200 bytes */
+    char err[BD_ERR_MAX];   /* (4.0, Task 7) the unknown-method sentence names every method: it outgrew 200 bytes */
     o->n = 0;
     o->full = 0;
     ctx->log[0] = 0;

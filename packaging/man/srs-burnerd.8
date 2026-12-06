@@ -974,7 +974,8 @@ a CO write goes only through the CPU CO session below (4.0).
 (4.0, chain A) [co_floor -50..0] [ignore_smu_tool]: begins the one CPU CO session (separate from the GPU's). It needs the
 CPU agreement in
 .I cpu.conf
-(no-cpu-agreement, cpu-conf-bad; nothing touches the SMU before these), one session at a time (cpu-session-active), no
+(no-cpu-agreement, cpu-conf-bad; nothing touches the SMU before these), one session at a time (cpu-session-active), no session after a return that failed in this boot or over a kept record
+(cpu-return-failed: restart the PC; the record is never overwritten), no
 other SMU program running unless the user chose to carry on (smu-tool-running names it; ignore_smu_tool true), a CPU that
 may be written (cpu-read-only with why: only Zen 4 desktop Raphael with one CCD and all 8 cores), a reading of every core
 (co-unreadable) and its record written (state-unwritable). The session's floor is cpu.conf's, made stricter by co_floor
@@ -987,7 +988,8 @@ whose start value is positive, never), smu-tool-new, smu-tool-locked (ZenSMU's
 .I /run/lock/zensmu.lock
 or linux-ryzen-undervolt's
 .I /var/run/ruv.lock
-held for 5 s; both are opened read-only and never created), state-unwritable. The record is written and synced before
+held for 5 s; both are opened read-only, without blocking and never followed, and never created; only a plain file
+owned by root counts - anything else at that path is named once in the log and not waited for), state-unwritable. The record is written and synced before
 every SMU write; then the set, then EVERY core is read back and compared as a whole (core 0 expected at 0 and read as 0 is
 "not confirmed": an unanswered read gives 0 too). A mismatch, an unreliable read-back or a set error ends the session and
 puts the start values back at once: readback-mismatch or write-failed, with returned and differs (core, want, got).
@@ -996,7 +998,8 @@ puts the start values back at once: readback-mismatch or write-failed, with retu
 session: {"state":"open"}.
 .TP
 .B cpu_co_session_end
-session: always puts the start values back (each core whose read value differs, up to 3 tries, every core read back):
+session: always puts the start values back (each core whose read value differs, up to 3 tries, every core read back;
+it waits at most 3 s in all for other tools' locks and never writes while one is held):
 returned true and cores, or returned false with why ("restart the PC to get the BIOS values back"). status shows "cpu"
 (agreement, floor, floor_source, session, last_return). A CPU change never notes "tuned": the GPU start-up profile is not
 skipped because of it.

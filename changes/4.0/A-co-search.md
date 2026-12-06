@@ -27,6 +27,9 @@ Task 7 of the CO search (4.0 chain A): srs-burnerd's CPU CO session.
 - A positive CO is never written, nor any value to a core whose start value is positive; outside the floor .. 0 only a core's
   own start value is allowed. The request's `co_floor` can only make `cpu.conf`'s floor stricter.
 - A CPU change never notes "tuned": a CPU crash does not skip the GPU's start-up profile.
+- After a return that could not be confirmed, no new CPU session begins until the PC restarts (`cpu-return-failed`), and the
+  kept record is never overwritten. Another tool's lock counts only as a plain file owned by root, is never opened in a way that
+  can hang, and the return waits at most 3 s for it; `status` answers at once even while a return runs.
 - `cpu.conf`: an administrator's comment-only file is no longer removed, `--setup` checks it before writing anything (never half
   applied), and two writers lock the settings folder.
 - Tests: `tests/burnerd-co-write-test.sh` (run from `tests/burnerd-write-test.sh`, with goldens in `tests/burnerd_cpu_golden`),
