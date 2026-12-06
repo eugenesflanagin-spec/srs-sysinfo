@@ -553,7 +553,7 @@ test-load-gate: $(DIST)/test/load-gate-harness
 # Each memtest .c compiles alone with -Werror on x86-64 and, where the toolchain can build it, -m32 and aarch64: the
 # non-x86 stub paths are checked long before the files join SECS. Each later task appends its files to MEMTEST_SRCS.
 MEMTEST_SRCS := memtest_profile.c memtest_algo.c memtest_fault.c memtest_sys.c memtest_engine.c memtest.c
-MEMTEST_HDRS := memtest_profile.h memtest_algo.h memtest_fault.h memtest_sys.h memtest_engine.h memtest.h memtest_builtin.inc bench_cachemem.h cpu_topo.h mce_watch.h mem_timings.h run_record.h load_gate.h
+MEMTEST_HDRS := memtest_profile.h memtest_algo.h memtest_fault.h memtest_sys.h memtest_engine.h memtest.h memtest_builtin.inc bench_cachemem.h cpu_topo.h mce_watch.h mem_timings.h run_record.h load_gate.h tjson.h sec.h srs.h
 # memtest_profile.c uses memtest_algo.c (mtest_mix64, mtest_fade_wait_s, mtest_resolve_isa), which takes cm_isa_best from
 # bench_cachemem.c: the rest of that file is dropped by --gc-sections, as cycler-unit links bench_compute.c. The kernels
 # call the fault hooks (behind `if (faults)`), so memtest_fault.c goes wherever memtest_algo.c does.

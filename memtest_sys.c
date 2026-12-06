@@ -392,6 +392,18 @@ unsigned long long mtest_llc_bytes(void)
     return mtest_llc_read(NULL);
 }
 
+int mtest_dimm_count(void)
+{
+    char dir[300], p[500], b[64];
+    int idx[64], n, i, k = 0;
+    if (ms_path(dir, sizeof dir, "/sys/class/hwmon") || (n = ms_numbered(dir, "hwmon", idx, 64)) <= 0) return -1;
+    for (i = 0; i < n; i++) {
+        snprintf(p, sizeof p, "%s/hwmon%d/name", dir, idx[i]);
+        if (!ms_line(p, b, sizeof b) && !strcmp(b, "spd5118")) k++;
+    }
+    return k;
+}
+
 int mtest_dimm_temp_c(void)
 {
     char dir[300], p[500], b[64];

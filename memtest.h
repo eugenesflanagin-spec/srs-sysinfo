@@ -44,6 +44,7 @@ enum { MT_REC_NONE, MT_REC_DONE, MT_REC_STOPPED, MT_REC_LIVE, MT_REC_CRASH, MT_R
 
 typedef struct {
     int seq, step, test, state, rounded_up, aborts;   /* seq = the row's sequence index, step = index into p->step[] */
+    int unsure;                               /* Task 8: an abort of this row that could not be told from a PC restart */
     long long errors, read_errs, stored_errs;
     char why[120];
 } mtest_row;
@@ -71,6 +72,15 @@ typedef struct {
     /* fix round 1 (I2): EDAC fail-closed */
     int edac_lost;                            /* the EDAC counts could not be read (or went down) during the run: orange */
     int edac_unwatched;                       /* modules past MTEST_EDAC_MAX, not watched: orange */
+    /* Task 8: the run record, Resume and the report */
+    char live_note[200];                      /* the last non-empty ctune_live_note() (chain D), "" = none; kept in the record */
+    int resumed;                              /* this run is a Resume (or the record of one) */
+    char profile_note[200];                   /* at Resume: the profile file changed or is missing, the embedded copy is used */
+    int last_seq;                             /* the last sequence entry that ran to its end in this cycle (-1 = none) */
+    long long pass;                           /* units done by the slowest worker at the last record (information only) */
+    long long elapsed_ms;                     /* the record's: the run's time so far */
+    char cpu[200]; long ram_mib;              /* the PC the run began on (mtest_cpu_line, MemTotal; Resume refuses a change) */
+    int dimms;                                /* DIMMs counted at the start (mtest_dimm_count), -1 = not known */
 } mtest_status;
 /* child_sig: the signal that ended the engine (not an OOM kill), -1 = it ended without a signal (an exit, EOF) or sent a
    bad record (end_why says which), 0 = none. oom_killed: a SIGKILL SRS did not send (Linux's out-of-memory killer). */
@@ -88,7 +98,13 @@ void mtest_opts_default(mtest_opts *o);
    memory-heavy programs, steps not available, profile notes. -1 = refused (why); else the number of warnings (<= maxw) */
 int  mtest_precheck(const mtest_profile *p, const mtest_opts *o, mtest_size_out *sz, char (*warn)[200], int maxw, char *why, size_t n);
 int  mtest_start(const mtest_profile *p, const mtest_opts *o, char *why, size_t n);   /* takes a copy of p */
-int  mtest_resume(char *why, size_t n);       /* Task 8; until then: -1, nothing to resume */
+/* Resume the run the record describes (CRASH, ABORTED or UNSURE; the checks of mtest_start, then): refused with a reason when
+   the record is not an interrupted run, the installed RAM, the CPU, the profile saved with it or the engine version differ
+   from what the run began with. The running step restarts as a whole (never in the middle: one step = one job). CRASH: that
+   step is MTR_CRASH ("PC restarted during this test", red for good) and the run goes on with the next entry; ABORTED or
+   UNSURE: it runs again, a second abort makes it FAIL. Memory is sized again, timings read again, the embedded profile used
+   (with a note when its file changed or is gone). 0 = started, -1 + why. */
+int  mtest_resume(char *why, size_t n);
 void mtest_stop(void);                        /* returns when the child is gone (<= 3 s) */
 void mtest_skip_late_wait(void);
 int  mtest_tick(mtest_status *st);            /* copies the status; 1 = running */
@@ -104,6 +120,32 @@ int  mtest_hints(const mtest_status *st, char (*lines)[240], int max);
    it, nothing else does. */
 int  mtest_log(char (*lines)[240], int from, int max, int *total);
 int  mtest_engine_pid(void);
+
+/* ---- Task 8: the record, Resume, the report ----
+   The record (memtest-run.json in rr_state_path, rr_write_synced; the lock memtest.lock) is the memtest's own: the Core
+   Cycler's, the CO search's and SRS Burner's are other files. Written before every step, when a step ends, at the first
+   error of each step, then at most once a second while errors arrive, at the late wait and at the end. Per-cycle counts are
+   kept for the last MTEST_CYCLES_KEPT cycles, the first 256 error records are kept: the record stays bounded. */
+#define MTEST_REC_ERRS 256
+/* 1 = there is a record. st = what it says, shown as a finished or cut-short run (rec_kind MT_REC_*, status text, phase 3
+   unless the run is live; a CRASH makes the running step MTR_CRASH, an ABORTED or UNSURE record reads as stopped); p (may be
+   NULL) = the profile embedded in it, free it with mtp_free (zeroed when the copy is damaged); *crashed (may be NULL) = 1 for
+   CRASH, ABORTED and UNSURE. mtest_render of such a status lists the error records and per-cycle counts this call read. */
+int  mtest_record_get(mtest_status *st, mtest_profile *p, int *crashed);
+void mtest_record_clear(void);
+/* the error records and the per-row per-cycle counts of the record mtest_record_get read last (as mtest_errors and
+   mtest_cycle_errors for the run going in this process) */
+int  mtest_record_errors(mtest_err *out, int from, int max);
+int  mtest_record_cycle_errors(int row, long long *out, int max);
+/* the pure part of Resume (exposed for the tests' made-up records): applies kind (MT_REC_CRASH / ABORTED / UNSURE) to a
+   record's status as read, and says where the run goes on. A crash outside a step counts in crashes_untied, an abort
+   outside one in stops_untied. *late_only = 1: only the wait for late errors is left. 0 ok, -1 not a kind to resume */
+int  mtest_resume_plan(mtest_status *st, int kind, int *start_cyc, int *start_row, int *late_only);
+struct srs_out;
+void mtest_render(struct srs_out *o, const mtest_status *st);
+int  mtest_verdict_color(const mtest_status *st);                  /* C_GREEN / C_ORANGE / C_RED / C_BLACK (not yet) of sec.h */
+int  mtest_save_report(const mtest_status *st, char *path, size_t n);   /* ~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt; 0 ok */
+/* The verdict's orange reasons are also printed by the report under a red verdict (nothing less certain goes unsaid). */
 
 /* The watchdog's decision (pure; the controller's own, exposed for the tests' made-up timelines). mtest_wd_start: a
    new step, every live worker watched from now. mtest_wd_progress: a PROGRESS (done == total: its job finished, no longer

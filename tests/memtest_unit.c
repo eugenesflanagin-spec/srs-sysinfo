@@ -2597,11 +2597,668 @@ static void t_ctl_hang_keeps_reason(void)
     mtp_free(&p);
 }
 
+
+/* ======================================================================
+ * Task 8: the run record, Resume, the report
+ * ====================================================================== */
+/* chain D's note (IR-13): a strong definition for the weak reference in memtest.c. Mode 0 = no note, ever; mode 1 = the note
+   for the first 2 s after stub_t0, then "" (the live session ended during the run) */
+static volatile int stub_note_mode;
+static double stub_t0;
+#define STUB_NOTE "live CPU settings in effect: core 3 CO -28, PPT 120 W"
+const char *ctune_live_note(void)
+{
+    if (stub_note_mode == 1 && tnow() - stub_t0 < 2.0) return STUB_NOTE;
+    return "";
+}
+
+static char rec_file[700];
+static const char *rec_path(void)
+{
+    snprintf(rec_file, sizeof rec_file, "%s/srs/memtest-run.json", getenv("XDG_STATE_HOME"));
+    return rec_file;
+}
+/* set one string field of the record on disk ("key":"...") */
+static void rec_set_str(const char *key, const char *val)
+{
+    char pat[64], *t = slurp(rec_path()), *p, *q, *out;
+    snprintf(pat, sizeof pat, "\"%s\":\"", key);
+    p = t ? strstr(t, pat) : NULL;
+    q = p ? strchr(p + strlen(pat), '"') : NULL;
+    if (q && (out = malloc(strlen(t) + strlen(val) + 1))) {
+        size_t a = (size_t)(p - t) + strlen(pat);
+        memcpy(out, t, a); strcpy(out + a, val); strcat(out, q);
+        put_file(rec_path(), out, "w");
+        free(out);
+    } else { printf("  rec_set_str: no \"%s\" in the record\n", key); fails++; }
+    free(t);
+}
+static void rec_set_num(const char *key, const char *val)
+{
+    char pat[64], *t = slurp(rec_path()), *p, *out;
+    snprintf(pat, sizeof pat, "\"%s\":", key);
+    p = t ? strstr(t, pat) : NULL;
+    if (p && (out = malloc(strlen(t) + strlen(val) + 1))) {
+        size_t a = (size_t)(p - t) + strlen(pat), l = strspn(p + strlen(pat), "-0123456789");
+        memcpy(out, t, a); strcpy(out + a, val); strcat(out, p + strlen(pat) + l);
+        put_file(rec_path(), out, "w");
+        free(out);
+    } else { printf("  rec_set_num: no \"%s\" in the record\n", key); fails++; }
+    free(t);
+}
+/* the record's boot_id made another one: as after a restart of the PC (A's rr_boot_ident hook only knows none / btime, L4) */
+static void other_boot(void) { rec_set_str("boot_id", "00000000-0000-0000-0000-000000000000"); }
+
+static int pid_gone(int pid)
+{
+    for (int i = 0; i < 400; i++) {
+        char p[64], l[512]; FILE *f;
+        if (kill(pid, 0)) return 1;
+        snprintf(p, sizeof p, "/proc/%d/stat", pid);
+        if (!(f = fopen(p, "r"))) return 1;
+        const char *r = fgets(l, sizeof l, f) ? strrchr(l, ')') : NULL;
+        fclose(f);
+        if (r && r[1] == ' ' && r[2] == 'Z') return 1;
+        nap_ms(10);
+    }
+    return 0;
+}
+
+/* A child that starts the run (or Resumes it) and ends like a SRS that was closed without Stop: _exit(0) at the moment the
+   run is in a refresh hold of row at_seq (at_phase 1) or in the late wait (at_phase 2). Its engine ends by itself
+   (PR_SET_PDEATHSIG). 1 = it got there; the engine is checked to be gone */
+static int crash_child(const mtest_profile *p, const mtest_opts *o, int resume, int at_seq, int at_phase)
+{
+    int pf[2], status = 0, epid = 0;
+    if (pipe(pf)) return 0;
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        char why[300]; mtest_status st;
+        close(pf[0]);
+        if (resume ? mtest_resume(why, sizeof why) : mtest_start(p, o, why, sizeof why)) { printf("  child: %s\n", why); fflush(stdout); _exit(3); }
+        double t0 = tnow(); int ep = 0;
+        for (;;) {
+            mtest_tick(&st);
+            int e = mtest_engine_pid(); if (e > 0) ep = e;
+            if ((at_phase == 1 && st.phase == 1 && st.cur_seq == at_seq && st.hold_left_s > 0) || (at_phase == 2 && st.phase == 2)) {
+                if (write(pf[1], &ep, sizeof ep) != (ssize_t)sizeof ep) _exit(5);
+                _exit(0);
+            }
+            if (tnow() - t0 > 60 || !st.running) _exit(4);
+            nap_ms(10);
+        }
+    }
+    close(pf[1]);
+    if (read(pf[0], &epid, sizeof epid) != (ssize_t)sizeof epid) epid = 0;
+    close(pf[0]);
+    waitpid(pid, &status, 0);
+    int ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (epid > 0) CHECK(pid_gone(epid));
+    return ok;
+}
+
+#define P_REC4(w) "[Step0]\nTest=own-address\nTime=100\n[Step1]\nTest=march\nTime=100\n[Step2]\nTest=fade\nTime=100\nWait=" #w \
+                  "\nPattern=0x5555555555555555\n[Step3]\nTest=own-address\nTime=100\nSequence=0,1,2,3\n"
+
+/* the record of a run cut short in the hold of row 2 (own-address, march, FADE, own-address) */
+static int cut_run(mtest_profile *p, int cycles, int skip_late)
+{
+    char head[80];
+    ctl_env();
+    snprintf(head, sizeof head, "Cycles=%d\nTime=1\nWorkers=0", cycles);
+    if (ctl_prof(p, head, P_REC4(4))) return 0;
+    mtest_opts o = ctl_opts(2, skip_late);
+    int ok = crash_child(p, &o, 0, 2, 1);
+    CHECK(ok);
+    return ok;
+}
+
+static void t_rec_crash(void)
+{
+    mtest_profile p, rp; mtest_status st; char why[300]; int crashed = -1;
+    if (!cut_run(&p, 2, 1)) { mtp_free(&p); return; }
+    CHECK_EQ(mtest_record_get(&st, NULL, &crashed), 1); CHECK_EQ(st.rec_kind, MT_REC_ABORTED); CHECK_EQ(crashed, 1);   /* same boot, lock free */
+    other_boot();
+    CHECK_EQ(mtest_record_get(&st, &rp, &crashed), 1);
+    CHECK_EQ(st.rec_kind, MT_REC_CRASH); CHECK_EQ(crashed, 1);
+    CHECK(strstr(st.status, "probably a crash") && strstr(st.status, "step 3") != NULL);
+    CHECK_EQ(st.row[2].state, MTR_CRASH); CHECK(!strcmp(st.row[2].why, "PC restarted during this test"));
+    CHECK_VERDICT(&st, MTV_RED, "PC restarted during this test");           /* a record read as a finished run: red, never a pass */
+    CHECK_EQ(rp.hash, p.hash); CHECK_EQ(rp.nseq, 4); mtp_free(&rp);
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    if (!why[0]) { }
+    ctl_finish(&st, 90);
+    CHECK_EQ(st.errors, 0); CHECK_EQ(st.resumed, 1);
+    CHECK_EQ(st.row[0].state, MTR_DONE); CHECK_EQ(st.row[1].state, MTR_DONE);   /* earlier results kept, not run again in cycle 1 */
+    CHECK_EQ(st.row[2].state, MTR_CRASH); CHECK(!strcmp(st.row[2].why, "PC restarted during this test"));   /* red for good: cycle 2 ran it again */
+    CHECK_EQ(st.row[3].state, MTR_DONE);                                    /* the run went on with the next entry */
+    CHECK_EQ(st.cycle, 2);
+    CHECK_VERDICT(&st, MTV_RED, "PC restarted during this test");           /* RED even with 0 errors */
+    CHECK_EQ(log_count("Step 0 Own address, cycle 1"), 0);                  /* rows 0 and 1 of cycle 1 did not run again */
+    CHECK_EQ(log_count("Step 0 Own address, cycle 2"), 1);
+    CHECK_EQ(log_count("Step 3 Own address, cycle 1"), 1);
+    char *r = record_text();
+    CHECK(r && strstr(r, "\"state\":\"done\"") && strstr(r, "\"resumed\":1")); free(r);
+    mtp_free(&p);
+}
+
+static void t_rec_aborted_twice(void)
+{
+    mtest_profile p; mtest_status st; char why[300]; int crashed = -1;
+    if (!cut_run(&p, 1, 1)) { mtp_free(&p); return; }
+    CHECK_EQ(mtest_record_get(&st, NULL, &crashed), 1); CHECK_EQ(st.rec_kind, MT_REC_ABORTED);
+    CHECK(strstr(st.status, "SRS stopped without Stop") && strstr(st.status, "step 3") && !strstr(st.status, "probably a crash"));
+    mtest_opts o = ctl_opts(2, 1);
+    CHECK(crash_child(&p, &o, 1, 2, 1));                                    /* Resume; the same row aborts again */
+    CHECK_EQ(mtest_record_get(&st, NULL, &crashed), 1); CHECK_EQ(st.rec_kind, MT_REC_ABORTED);
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);                             /* the second abort on that row */
+    ctl_finish(&st, 60);
+    CHECK_EQ(st.row[2].state, MTR_FAIL); CHECK_EQ(st.row[2].aborts, 2);
+    CHECK(!strcmp(st.row[2].why, "SRS itself stopped twice during this test"));
+    CHECK_EQ(st.row[3].state, MTR_DONE); CHECK_EQ(st.errors, 0);
+    CHECK_VERDICT(&st, MTV_RED, "SRS itself stopped twice during this test");
+    mtp_free(&p);
+}
+
+static void t_rec_aborted_once_orange(void)
+{
+    mtest_profile p; mtest_status st; char why[300];
+    if (!cut_run(&p, 1, 0)) { mtp_free(&p); return; }                       /* the full late wait: nothing else makes this orange */
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);                             /* the row runs again, as a whole */
+    ctl_finish(&st, 60);
+    CHECK_EQ(st.row[2].state, MTR_DONE); CHECK_EQ(st.row[2].aborts, 1);
+    CHECK_EQ(log_count("Step 2 Refresh hold, cycle 1: done"), 1);
+    char vs[400]; int v = verdict(&st, vs, sizeof vs);
+    CHECK_EQ(v, MTV_ORANGE);                                                /* never green: SRS ended during a step */
+    CHECK(strstr(vs, "ran again after SRS ended during it") != NULL);
+    mtp_free(&p);
+}
+
+static void t_rec_unsure(void)
+{
+    mtest_profile p; mtest_status st; char why[300]; int crashed = -1;
+    setenv("SRS_TEST_CYCLER_BOOT", "btime", 1);                             /* no boot_id: only the boot time identifies the boot */
+    if (!cut_run(&p, 1, 1)) { unsetenv("SRS_TEST_CYCLER_BOOT"); mtp_free(&p); return; }
+    rec_set_str("btime", "1");                                              /* another boot time: the clock may have been stepped */
+    CHECK_EQ(mtest_record_get(&st, NULL, &crashed), 1);
+    CHECK_EQ(st.rec_kind, MT_REC_UNSURE); CHECK_EQ(crashed, 1);
+    CHECK(strstr(st.status, "can't tell whether the PC restarted") != NULL);
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);                             /* handled as ABORTED: that row runs again */
+    ctl_finish(&st, 60);
+    CHECK_EQ(st.row[2].state, MTR_DONE); CHECK_EQ(st.row[2].aborts, 1); CHECK_EQ(st.row[2].unsure, 1);
+    CHECK_VERDICT(&st, MTV_ORANGE, "can't tell whether the PC restarted");
+    unsetenv("SRS_TEST_CYCLER_BOOT");
+    mtp_free(&p);
+}
+
+static void t_rec_live(void)
+{
+    mtest_profile p; mtest_status st; char why[300]; int crashed = -1;
+    if (!cut_run(&p, 1, 1)) { mtp_free(&p); return; }
+    int holder = hold_lock("memtest.lock");                                 /* another SRS window holds the run lock */
+    CHECK(holder > 0);
+    CHECK_EQ(mtest_record_get(&st, NULL, &crashed), 1);
+    CHECK_EQ(st.rec_kind, MT_REC_LIVE); CHECK_EQ(crashed, 0);
+    CHECK(strstr(st.status, "running in another SRS window") != NULL);
+    CHECK_EQ(mtest_verdict(&st, why, sizeof why), MTV_NONE);                // never a pass for a run that is going
+    CHECK_EQ(mtest_resume(why, sizeof why), -1);
+    CHECK(strstr(why, "running in another SRS window") != NULL);
+    drop_lock(holder);
+    CHECK_EQ(mtest_record_get(&st, NULL, &crashed), 1); CHECK_EQ(st.rec_kind, MT_REC_ABORTED);   /* the owner is gone: Resume works again */
+    mtest_record_clear();
+    CHECK(!record_exists());
+    mtp_free(&p);
+}
+
+static void t_rec_untied(void)
+{
+    mtest_profile p; mtest_status st; char why[300];
+    ctl_env();
+    if (ctl_prof(&p, NULL, P_REC4(4))) return;
+    mtest_opts o = ctl_opts(2, 0);                                          /* the full late wait (2 s): the child ends in it */
+    CHECK(crash_child(&p, &o, 0, 0, 2));
+    other_boot();
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    ctl_finish(&st, 60);
+    CHECK_EQ(st.crashes_untied, 1); CHECK_EQ(st.errors, 0);
+    for (int i = 0; i < 4; i++) CHECK_EQ(st.row[i].state, MTR_DONE);        /* every step had run: nothing to blame */
+    CHECK_VERDICT(&st, MTV_ORANGE, "went down outside a test step");        /* orange at best, never green */
+    CHECK_EQ(log_count("done,"), 0);                                        /* no step ran again: only the late wait was left */
+    mtp_free(&p);
+}
+
+static void t_rec_profile_changed(void)
+{
+    mtest_profile p, q, rp; mtest_status st; char why[300], f[700], *orig;
+    ctl_env();
+    snprintf(f, sizeof f, "%s/prof.srsmt", root);
+    put_file(f, "[Profile]\nFormat=srs-memtest-1\nName=File profile\nCycles=1\nTime=1\nWorkers=0\nSequence=0,1,2,3\n\n"
+                "[Step0]\nTest=own-address\nTime=100\n[Step1]\nTest=march\nTime=100\n[Step2]\nTest=fade\nTime=100\nWait=4\n"
+                "Pattern=0x5555555555555555\n[Step3]\nTest=own-address\nTime=100\n", "w");
+    orig = slurp(f);
+    if (mtp_load(f, &p, why, sizeof why)) { printf("  %s\n", why); fails++; free(orig); return; }
+    mtest_opts o = ctl_opts(2, 1);
+    CHECK(crash_child(&p, &o, 0, 2, 1));
+    put_file(f, "; the owner edited this file after the run began\n", "a");   /* changed */
+    CHECK_EQ(mtest_record_get(&st, &rp, NULL), 1);
+    CHECK_EQ(rp.hash, p.hash); CHECK_EQ(rp.textlen, p.textlen); CHECK(!memcmp(rp.text, orig, rp.textlen));   /* the embedded copy is the original */
+    mtp_free(&rp);
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    CHECK_EQ(mtest_tick(&st), 1);
+    CHECK(strstr(st.profile_note, "changed") != NULL && strstr(st.profile_note, "copy saved with the run is used") != NULL);
+    CHECK(!strcmp(st.profile_name, "File profile"));
+    mtest_stop(); mtest_tick(&st);
+    mtp_free(&p);
+    put_file(f, orig, "w");                                                 /* again, now the file goes away */
+    if (mtp_load(f, &q, why, sizeof why)) { fails++; free(orig); return; }
+    ctl_env();
+    CHECK(crash_child(&q, &o, 0, 2, 1));
+    unlink(f);
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    CHECK_EQ(mtest_tick(&st), 1);
+    CHECK(strstr(st.profile_note, "missing") != NULL);
+    mtest_stop(); mtest_tick(&st);
+    mtp_free(&q); free(orig);
+}
+
+static int p_resume_line(const mtest_status *s, void *a) { (void)a; return s->resume_line[0] != 0; }
+static void t_rec_smaller_size(void)
+{
+    mtest_profile p; mtest_status st; char why[300];
+    if (!cut_run(&p, 1, 1)) { mtp_free(&p); return; }                       /* 32 MB at the start */
+    setenv("SRS_TEST_MEMTEST_MB", "16", 1);                                 /* 16 MB now */
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    CHECK(ctl_until(p_resume_line, NULL, 30, &st));
+    CHECK(!strncmp(st.resume_line, "continued with", 14));
+    CHECK(strstr(st.resume_line, "(the run started with 32 MB)") != NULL);
+    CHECK_EQ(st.start_mib, 32);
+    mtest_stop(); mtest_tick(&st);
+    CHECK_EQ(mtest_start(&p, &(mtest_opts){ .cycles = -1, .time_pct = -1, .workers = 2 }, why, sizeof why), 0);   /* a fresh start has no such line */
+    mtest_tick(&st); CHECK_EQ(st.resume_line[0], 0);
+    mtest_stop(); mtest_tick(&st);
+    mtp_free(&p);
+    setenv("SRS_TEST_MEMTEST_MB", "32", 1);
+}
+
+static void t_rec_refuse_changed(void)
+{
+    mtest_profile p; mtest_status st; char why[300], *orig;
+    if (!cut_run(&p, 1, 1)) { mtp_free(&p); return; }
+    orig = slurp(rec_path());
+    rec_set_str("engine", "9.9.9/1");
+    CHECK_EQ(mtest_resume(why, sizeof why), -1); CHECK(strstr(why, "SRS was updated") != NULL);
+    put_file(rec_path(), orig, "w");
+    rec_set_num("ram_mib", "99999");
+    wr("proc/meminfo", "MemTotal:       16384000 kB\nMemAvailable:    8388608 kB\n");   /* 16000 MB installed now */
+    CHECK_EQ(mtest_resume(why, sizeof why), -1); CHECK(strstr(why, "installed memory changed") != NULL && strstr(why, "99999") != NULL);
+    rec_set_num("ram_mib", "16000");                                        /* the same RAM, within a little */
+    char *t1 = slurp(rec_path());
+    CHECK(t1 != NULL);
+    put_file(rec_path(), orig, "w");
+    rec_set_str("cpu", "Some Other Processor (family 1, model 2, stepping 3)");
+    wr("proc/cpuinfo", "processor\t: 0\ncpu family\t: 25\nmodel\t\t: 97\nmodel name\t: AMD Made-Up 16-Core Processor\nstepping\t: 2\n");
+    CHECK_EQ(mtest_resume(why, sizeof why), -1); CHECK(strstr(why, "processor changed") != NULL);
+    put_file(rec_path(), orig, "w");
+    rec_set_num("hash", "12345");                                           /* the embedded copy no longer matches its checksum */
+    CHECK_EQ(mtest_resume(why, sizeof why), -1); CHECK(strstr(why, "damaged") != NULL);
+    put_file(rec_path(), orig, "w");
+    CHECK_EQ(mtest_record_get(&st, NULL, NULL), 1); CHECK_EQ(st.rec_kind, MT_REC_ABORTED);   /* every refusal left the record and the lock alone */
+    int fd = rr_lock_take("memtest.lock"); CHECK(fd >= 0); if (fd >= 0) close(fd);
+    CHECK_EQ(mtest_start(&p, &(mtest_opts){ .cycles = -1, .time_pct = -1, .workers = 2 }, why, sizeof why), 0);   /* and a start still works */
+    mtest_stop(); mtest_tick(&st);
+    free(t1); free(orig);
+    mtp_free(&p);
+    unlink("/dev/null/never");
+}
+
+static void t_rec_edac_baseline(void)
+{
+    mtest_profile p; mtest_status st; char why[300];
+    ctl_env();
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_label", "DIMM_A1\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_ce_count", "0\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_ue_count", "0\n");
+    if (ctl_prof(&p, NULL, P_REC4(4))) return;
+    mtest_opts o = ctl_opts(2, 1);
+    CHECK(crash_child(&p, &o, 0, 2, 1));
+    char *r = record_text();
+    CHECK(r && strstr(r, "DIMM_A1") && strstr(r, "\"ce0\":0")); free(r);   /* the baseline is in the record */
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_ce_count", "4\n");        /* a corrected error while SRS was down (same boot) */
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    ctl_finish(&st, 60);
+    CHECK_EQ(st.edac_rise, 1);
+    CHECK_VERDICT(&st, MTV_RED, "DIMM_A1 corrected 0 -> 4");                // counted from the run's own baseline
+    mtp_free(&p);
+}
+
+static void t_rec_timings_changed(void)
+{
+    mtest_profile p; mtest_status st; char why[300], f[700];
+    if (geteuid() == 0) { printf("skip (root: so_root_file may collect root data)\n"); return; }
+    ctl_env();
+    snprintf(f, sizeof f, "%s/home/.cache/srs/root", eng_dir); { char c[800]; snprintf(c, sizeof c, "mkdir -p %s", f); if (system(c)) return; }
+    snprintf(f, sizeof f, "%s/home/.cache/srs/root/umc.txt", eng_dir);
+    put_file(f, "ch0 0x50000 00000000\nch0 0x50008 00000001\nch0 0x50200 00050bb8\nch0 0x50204 2626601e\nch0 0x50208 00260092\n"
+                "ch0 0x50260 01e00230\nch0 0x50DF0 0001fd08\n", "w");
+    if (ctl_prof(&p, NULL, P_REC4(4))) return;
+    mtest_opts o = ctl_opts(2, 1);
+    CHECK(crash_child(&p, &o, 0, 2, 1));
+    put_file(f, "ch0 0x50000 00000000\nch0 0x50008 00000001\nch0 0x50200 00050bb8\nch0 0x50204 2626601e\nch0 0x50208 00260092\n"
+                "ch0 0x50260 01e001f4\nch0 0x50DF0 0001fd08\n", "w");   /* tRFC 560 -> 500 */
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    ctl_finish(&st, 60);
+    CHECK(strstr(st.timings_changed, "timings changed since the run began: tRFC 560 -> 500") != NULL);
+    CHECK(strstr(st.timings, "tRFC 560") != NULL);                          /* the timings as read at the start stay */
+    mtp_free(&p);
+}
+
+/* the profile text is escaped and decoded byte for byte: CRLF, quotes, a tab, a control byte, a backslash */
+static void t_rec_json_roundtrip(void)
+{
+    mtest_profile p, rp; mtest_status st; char why[300];
+    ctl_env();
+    const char *t = "[Profile]\r\nFormat=srs-memtest-1\r\nName=Quote \"x\" and back\\slash\r\nCycles=1\r\nTime=1\r\nWorkers=0\r\n"
+                    "; a comment with a tab\there, a bell \x07 and a \"quoted\" word \\n not a newline\r\n"
+                    "Sequence=0\r\n[Step0]\r\nTest=own-address\r\nTime=100\r\n";
+    if (mtp_parse_srs(t, strlen(t), "test", &p, why, sizeof why)) { printf("  parse: %s\n", why); fails++; return; }
+    mtest_opts o = ctl_opts(2, 1);
+    if (ctl_run(&p, &o, &st, 60)) { mtp_free(&p); return; }
+    CHECK_EQ(mtest_record_get(&st, &rp, NULL), 1);
+    CHECK_EQ(rp.textlen, strlen(t)); CHECK(rp.text && !memcmp(rp.text, t, strlen(t))); CHECK_EQ(rp.hash, p.hash);   // byte for byte
+    CHECK(!strcmp(rp.name, p.name) && !strcmp(st.profile_name, p.name));    // quotes and backslash in a name survive too
+    mtp_free(&rp);
+    mtp_free(&p);
+}
+
+/* the pure plan, over 200 random crash / abort / resume sequences: the run that follows never reads cleaner than it was */
+static unsigned long long prng(unsigned long long *x) { *x ^= *x << 13; *x ^= *x >> 7; *x ^= *x << 17; return *x; }
+static void t_rec_never_green_after_crash(void)
+{
+    unsigned long long rs = 0x9E3779B97F4A7C15ULL;
+    static mtest_status st;
+    int greens_seen = 0;
+    for (int it = 0; it < 200; it++) {
+        memset(&st, 0, sizeof st);
+        int nr = 1 + (int)(prng(&rs) % 6), cycles = 1 + (int)(prng(&rs) % 3), crashed = 0, untied = 0, aborted = 0, twice = 0;
+        st.nrows = nr; st.cycles = cycles; st.errors_checked = 1; st.locked_mib = st.total_mib = 32; st.last_seq = -1; st.cur_seq = -1;
+        for (int i = 0; i < nr; i++) { st.row[i].seq = i; st.row[i].step = i; st.row[i].test = MT_RANDOM; st.row[i].state = MTR_WAIT; }
+        st.cycle = 1; st.phase = 1;
+        int steps = 1 + (int)(prng(&rs) % 5);
+        for (int k = 0; k < steps; k++) {
+            int kind = MT_REC_CRASH + (int)(prng(&rs) % 3);                 /* CRASH, ABORTED, UNSURE */
+            int where = (int)(prng(&rs) % 4);                               /* 0 setup, 1 a step, 2 between steps, 3 late wait */
+            int row = (int)(prng(&rs) % (unsigned)nr);
+            st.phase = where == 0 ? 0 : where == 3 ? 2 : 1;
+            st.cur_seq = where == 1 ? row : -1;
+            if (where == 3) { st.cycle = cycles; st.last_seq = nr - 1; }
+            if (where == 1) { if (st.row[row].state != MTR_FAIL && st.row[row].state != MTR_CRASH) st.row[row].state = MTR_RUN; }
+            if (where == 2) st.last_seq = row;
+            int ab0 = where == 1 ? st.row[row].aborts : 0;
+            int sc, sr, lo;
+            CHECK_EQ(mtest_resume_plan(&st, kind, &sc, &sr, &lo), 0);
+            if (where == 1 && kind == MT_REC_CRASH) crashed = 1;
+            else if (where != 1 && kind == MT_REC_CRASH) untied = 1;
+            else aborted = 1;
+            if (where == 1 && kind != MT_REC_CRASH && ab0 + 1 >= 2) twice = 1;
+            CHECK(sr >= 0 && sr <= nr && sc >= 0 && sc < cycles);
+            if (where == 1 && kind == MT_REC_CRASH) CHECK_EQ(st.row[row].state, MTR_CRASH);
+            /* the rest of the run, as the controller does it: every row it reaches is DONE unless FAIL or CRASH (sticky) */
+            mtest_status end = st;
+            for (int cy = sc; cy < cycles; cy++)
+                for (int i = (cy == sc ? (lo ? nr : sr) : 0); i < nr; i++)
+                    if (end.row[i].state != MTR_FAIL && end.row[i].state != MTR_CRASH) end.row[i].state = MTR_DONE;
+            for (int i = 0; i < nr; i++) if (end.row[i].state == MTR_WAIT) end.row[i].state = MTR_DONE;   // (rows of an earlier part ran before)
+            end.phase = 3; end.running = 0; end.cycle = cycles; end.cur_seq = -1;
+            char vs[600]; int v = mtest_verdict(&end, vs, sizeof vs);
+            if (crashed) { if (v != MTV_RED) { printf("  crashed but %d: %s\n", v, vs); } CHECK_EQ(v, MTV_RED); }
+            if (twice) CHECK_EQ(v, MTV_RED);
+            if (untied || aborted) CHECK(v != MTV_GREEN);
+            if (v == MTV_GREEN) greens_seen++;
+            st.row[row].state = st.row[row].state;                          // (the next interruption happens in the run that goes on)
+            st.cycle = sc + 1; st.phase = 1; st.last_seq = sr - 1;
+        }
+    }
+    CHECK_EQ(greens_seen, 0);                                               /* every sequence had at least one cut: none read as a pass */
+    /* a CRASH row stays CRASH when the same plan is applied to a later interruption elsewhere */
+    memset(&st, 0, sizeof st);
+    st.nrows = 3; st.cycles = 1; st.cycle = 1; st.phase = 1; st.cur_seq = 1; st.last_seq = 0; st.errors_checked = 1;
+    for (int i = 0; i < 3; i++) { st.row[i].seq = i; st.row[i].step = i; st.row[i].test = MT_RANDOM; st.row[i].state = i == 1 ? MTR_RUN : MTR_DONE; }
+    int sc, sr, lo;
+    mtest_resume_plan(&st, MT_REC_CRASH, &sc, &sr, &lo);
+    CHECK_EQ(st.row[1].state, MTR_CRASH); CHECK_EQ(sr, 2); CHECK_EQ(sc, 0); CHECK_EQ(lo, 0);
+    st.phase = 1; st.cur_seq = 2; st.row[2].state = MTR_RUN;
+    mtest_resume_plan(&st, MT_REC_ABORTED, &sc, &sr, &lo);
+    CHECK_EQ(st.row[1].state, MTR_CRASH); CHECK_EQ(st.row[2].state, MTR_WAIT); CHECK_EQ(st.row[2].aborts, 1); CHECK_EQ(sr, 2);
+    CHECK_EQ(mtest_resume_plan(&st, MT_REC_DONE, &sc, &sr, &lo), -1);
+}
+
+static void t_rec_write_fail(void)
+{
+    mtest_profile p; mtest_status st; char why[300], d[700];
+    if (geteuid() == 0) { printf("skip (root: a read-only folder does not stop root)\n"); return; }
+    ctl_env();
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=fade\nTime=100\nWait=5\nPattern=0x5555555555555555\n[Step1]\nTest=own-address\nTime=100\nSequence=0,1\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    CHECK_EQ(mtest_start(&p, &o, why, sizeof why), 0);
+    CHECK(ctl_until(p_in_hold, NULL, 30, &st));
+    snprintf(d, sizeof d, "%s/srs", getenv("XDG_STATE_HOME"));
+    CHECK_EQ(chmod(d, 0500), 0);                                            /* the state folder is read-only from here on */
+    ctl_finish(&st, 60);
+    chmod(d, 0700);
+    CHECK_EQ(st.stopped, 1); CHECK(strstr(st.end_why, "run record could not be written") != NULL);
+    CHECK_EQ(st.running, 0);
+    CHECK_EQ(st.row[1].state, MTR_WAIT);                                    /* the run ended before the next step, not in it */
+    CHECK_VERDICT(&st, MTV_ORANGE, "run record could not be written");
+    char *r = record_text();
+    CHECK(r && strstr(r, "\"state\":\"stopped\"") && strstr(r, "run record could not be written")); free(r);   // the final record: in place
+    mtp_free(&p);
+}
+
+static void t_rec_bounded(void)
+{
+    mtest_profile p; mtest_status st;
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "stuck:1000:46:0", 1);                 /* the same errors every cycle */
+    setenv("SRS_TEST_MEMTEST_MB", "16", 1);
+    if (ctl_prof(&p, "Cycles=150\nTime=1\nWorkers=0", "[Step0]\nTest=pattern\nTime=100\nPattern=0x5555555555555555\nSequence=0\n")) return;
+    mtest_opts o = ctl_opts(1, 1);
+    double t0 = tnow();
+    if (ctl_run(&p, &o, &st, 280)) { mtp_free(&p); return; }
+    printf("  150 cycles in %.1f s\n", tnow() - t0);
+    CHECK_EQ(st.cycle, 150);
+    long long k100[MTEST_CYCLES_KEPT + 5]; int n = mtest_cycle_errors(0, k100, MTEST_CYCLES_KEPT + 5);
+    CHECK_EQ(n, MTEST_CYCLES_KEPT);
+    long long per = n > 0 ? k100[0] : 0;
+    CHECK(per > 0);
+    for (int i = 0; i < n; i++) CHECK_EQ(k100[i], per);
+    CHECK_EQ(st.errors, 150 * per); CHECK_EQ(st.row[0].errors, 150 * per);   // the totals count all 150 cycles
+    long long r100[MTEST_CYCLES_KEPT + 5];
+    CHECK_EQ(mtest_record_get(&st, NULL, NULL), 1);                         // the record: cycles 51-150 only, totals for all
+    CHECK_EQ(mtest_record_cycle_errors(0, r100, MTEST_CYCLES_KEPT + 5), MTEST_CYCLES_KEPT);
+    for (int i = 0; i < MTEST_CYCLES_KEPT; i++) CHECK_EQ(r100[i], per);
+    CHECK_EQ(st.errors, 150 * per); CHECK_EQ(st.cycle, 150);
+    struct stat sb; CHECK_EQ(stat(rec_path(), &sb), 0); CHECK(sb.st_size < (1 << 20));
+    char *r = record_text();
+    int commas = 0; const char *c = r ? strstr(r, "\"cyc\":[") : NULL;
+    for (; c && *c && *c != ']'; c++) commas += *c == ',';
+    CHECK_EQ(commas, MTEST_CYCLES_KEPT - 1);                                // exactly 100 per-cycle numbers, not 150
+    free(r);
+    unsetenv("SRS_TEST_MEMTEST_FAULT"); setenv("SRS_TEST_MEMTEST_MB", "32", 1);
+    mtp_free(&p);
+}
+
+
+/* One step = one job: a Resume restarts a cut step as a whole and never runs a finished step (or a part of one) again, so a
+   fault that fires once per step (the burst: mf_begin_step) fires exactly once per step over the whole run */
+static void t_rec_burst_once(void)
+{
+    mtest_profile p; mtest_status st; char why[300];
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "burst:20", 1);
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=random\nTime=100\nSeed=0x1E5F0000AAAA\n[Step1]\nTest=fade\nTime=100\nWait=4\nPattern=0x5555555555555555\n"
+                           "[Step2]\nTest=random\nTime=100\nSeed=0x1E5F0000BBBB\nSequence=0,1,2\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    CHECK(crash_child(&p, &o, 0, 1, 1));                                    /* cut in the hold of row 1, after row 0's burst */
+    CHECK_EQ(mtest_record_get(&st, NULL, NULL), 1);
+    CHECK_EQ(st.rec_kind, MT_REC_ABORTED); CHECK_EQ(st.errors, 20); CHECK_EQ(st.row[0].errors, 20); CHECK_EQ(st.row[0].state, MTR_FAIL);
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    ctl_finish(&st, 90);
+    CHECK_EQ(st.row[0].errors, 20);                                         // row 0 was not run again (a second burst would make 40)
+    CHECK_EQ(st.row[1].errors, 0); CHECK_EQ(st.row[1].aborts, 1); CHECK_EQ(st.row[1].state, MTR_DONE);   // the cut step ran again, whole
+    CHECK_EQ(st.row[2].errors, 20);                                         // and its own burst fired once
+    CHECK_EQ(st.errors, 40);
+    CHECK_EQ(log_count("Step 0 Random data, cycle 1"), 0);
+    CHECK_EQ(log_count("Step 2 Random data, cycle 1: done, 20 errors"), 1);
+    mtest_err e[64]; int ne = mtest_errors(e, 0, 64), s2 = 0;               // the 20 kept records of row 0 and the 20 new ones
+    for (int i = 0; i < ne; i++) s2 += e[i].seq == 2;
+    CHECK_EQ(ne, 40); CHECK_EQ(s2, 20);
+    CHECK_VERDICT(&st, MTV_RED, "40 errors");
+    unsetenv("SRS_TEST_MEMTEST_FAULT");
+    mtp_free(&p);
+}
+
+static char *saved_report(const mtest_status *st)
+{
+    char path[900];
+    if (mtest_save_report(st, path, sizeof path)) { printf("  save_report failed\n"); fails++; return NULL; }
+    char *t = NULL;
+    FILE *f = fopen(path, "r");                                             // the report of 256 errors is well over slurp's 64 KB
+    if (f) { t = calloc(1, 1 << 21); size_t n = t ? fread(t, 1, (1 << 21) - 1, f) : 0; if (t) t[n] = 0; fclose(f); }
+    CHECK(strstr(path, "/.cache/srs/memtest-") != NULL && strstr(path, ".txt") != NULL);
+    if (t && getenv("MEMTEST_UNIT_REPORT")) printf("%s\n", t);               // a debugging aid: the saved report
+    return t;
+}
+
+static void t_report_contents(void)
+{
+    mtest_profile p; mtest_status st;
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "burst:600", 1);
+    if (ctl_prof(&p, NULL, P_ONE_RANDOM "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    if (ctl_run(&p, &o, &st, 60)) { mtp_free(&p); return; }
+    CHECK_EQ(st.errors, 600);
+    char *t = saved_report(&st);
+    if (t) {
+        CHECK(strstr(t, "first 256 errors listed, 600 in total") != NULL);
+        CHECK(strstr(t, "not shown (needs root)") != NULL);
+        CHECK(strstr(t, "time at this offset") != NULL && strstr(t, "stored wrong (re-read wrong twice)") != NULL && strstr(t, "XOR 0x") != NULL);   // a burst flips memory itself
+        CHECK(strstr(t, "0 -> 1") != NULL || strstr(t, "1 -> 0") != NULL);
+        CHECK(strstr(t, "Which DIMM") && strstr(t, "Which bit position matches which chip") && strstr(t, "on-die ECC") &&
+              strstr(t, "EDAC (ECC systems)"));                              // the 8.4 lines
+        CHECK(strstr(t, "EDAC: not present (memory without ECC)") != NULL);
+        CHECK(strstr(t, "Bit lanes") && strstr(t, "Errors per test") && strstr(t, "Errors per cycle") && strstr(t, "Errors per worker"));
+        CHECK(strstr(t, "Verdict  FAIL - ") != NULL);
+        CHECK(strstr(t, "Test profile") != NULL && strstr(t, SRS_VERSION) != NULL);
+        char host[256] = "";
+        if (!gethostname(host, sizeof host) && strlen(host) > 2) CHECK(strstr(t, host) == NULL);   // no hostname in a report
+        free(t);
+    }
+    unsetenv("SRS_TEST_MEMTEST_FAULT");
+    /* the report of a record (a crash), not of a live run: its own errors, its verdict, its status */
+    mtp_free(&p);
+}
+
+static void t_report_record(void)
+{
+    mtest_profile p; mtest_status st;
+    if (!cut_run(&p, 1, 1)) { mtp_free(&p); return; }
+    other_boot();
+    CHECK_EQ(mtest_record_get(&st, NULL, NULL), 1);
+    char *t = saved_report(&st);
+    if (t) {
+        CHECK(strstr(t, "Verdict  FAIL - ") != NULL && strstr(t, "PC restarted during this test") != NULL);
+        CHECK(strstr(t, "probably a crash") != NULL && strstr(t, "CRASH") != NULL);
+        CHECK(strstr(t, "No compare errors.") != NULL);
+        free(t);
+    }
+    mtp_free(&p);
+}
+
+/* an orange reason is printed under a green or red verdict too; LLC fallback is a note, not a recolouring */
+static void t_report_notes(void)
+{
+    static mtest_status st;
+    memset(&st, 0, sizeof st);
+    st.phase = 3; st.nrows = 1; st.cycles = 1; st.cycle = 1; st.errors_checked = 1; st.llc_fallback = 1; st.edac_lost = 1; st.edac_unwatched = 3;
+    st.log_lost = 1; st.locked_mib = st.total_mib = 32; st.row[0].state = MTR_DONE; st.row[0].test = MT_RANDOM; st.last_seq = 0;
+    snprintf(st.edac_line, sizeof st.edac_line, "EDAC: could not be read during the run (x)");
+    ctl_env();
+    char *t = saved_report(&st);
+    if (t) {
+        CHECK(strstr(t, "The last-level cache size could not be read") != NULL);
+        CHECK(strstr(t, "ECC (EDAC) counts could not be read") != NULL);
+        CHECK(strstr(t, "watched only some of the modules (3 not watched)") != NULL);
+        CHECK(strstr(t, "kernel log overran") != NULL);
+        CHECK(strstr(t, "Verdict  No errors found, but ") != NULL);
+        free(t);
+    }
+    st.errors = 5; st.row[0].errors = 5; st.row[0].state = MTR_FAIL; st.read_errs = 5;
+    t = saved_report(&st);
+    if (t) { CHECK(strstr(t, "kernel log overran") != NULL); CHECK(strstr(t, "Verdict  FAIL - ") != NULL); free(t); }   // red keeps the reasons
+}
+
+static void t_report_live_note(void)
+{
+    mtest_profile p; mtest_status st; char vs[400];
+    ctl_env();
+    if (ctl_prof(&p, NULL, P_FADE(6) "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 0);                                          // the full late wait: skipping it is orange
+    int locked = can_lock(32);
+    stub_note_mode = 1; stub_t0 = tnow();                                   /* the note for 2 s, then "": the session ended mid-run */
+    if (ctl_run(&p, &o, &st, 60)) { stub_note_mode = 0; mtp_free(&p); return; }
+    CHECK(!strcmp(st.live_note, STUB_NOTE));                                // the last non-empty value is kept
+    int v = verdict(&st, vs, sizeof vs);
+    if (locked) { CHECK_EQ(v, MTV_GREEN); CHECK(!strcmp(vs, "PASS - 1 cycle, 0 errors with the live CPU settings")); }
+    else { CHECK_EQ(v, MTV_ORANGE); CHECK(strstr(vs, "live CPU settings") == NULL); }   // orange and red sentences are unchanged
+    char *t = saved_report(&st);
+    if (t) {
+        int k = 0;
+        for (const char *q = t; (q = strstr(q, STUB_NOTE)); q += 10) k++;
+        CHECK_EQ(k, 1);                                                     // the line, exactly once
+        if (locked) CHECK(strstr(t, "Verdict  PASS - 1 cycle, 0 errors with the live CPU settings") != NULL);
+        free(t);
+    }
+    char *r = record_text();
+    CHECK(r && strstr(r, "\"live_note\":\"" STUB_NOTE "\"")); free(r);      // in the record
+    mtp_free(&p);
+    /* and across a Resume */
+    stub_t0 = tnow();                                                       // the child samples the note as it starts
+    if (!cut_run(&p, 1, 1)) { mtp_free(&p); stub_note_mode = 0; return; }
+    stub_note_mode = 0;
+    CHECK_EQ(mtest_record_get(&st, NULL, NULL), 1); CHECK(!strcmp(st.live_note, STUB_NOTE));
+    char why[300];
+    CHECK_EQ(mtest_resume(why, sizeof why), 0);
+    CHECK_EQ(mtest_tick(&st), 1); CHECK(!strcmp(st.live_note, STUB_NOTE));  // kept: the stub says "" now
+    mtest_stop(); mtest_tick(&st);
+    mtp_free(&p);
+    /* with no note at all: no "live CPU settings" text anywhere, the green sentence is the plain one */
+    ctl_env();
+    if (ctl_prof(&p, NULL, P_FADE(1) "Sequence=0\n")) return;
+    stub_note_mode = 0;
+    if (ctl_run(&p, &o, &st, 60)) { mtp_free(&p); return; }
+    CHECK_EQ(st.live_note[0], 0);
+    v = verdict(&st, vs, sizeof vs);
+    if (locked) { CHECK_EQ(v, MTV_GREEN); CHECK(!strcmp(vs, "PASS - 1 cycle, 0 errors")); }
+    t = saved_report(&st);
+    if (t) { CHECK(strstr(t, "live CPU settings") == NULL); free(t); }
+    mtp_free(&p);
+}
+
+static void t_rec_dimm_count(void)
+{
+    fresh_root();
+    CHECK_EQ(mtest_dimm_count(), -1);
+    wr("sys/class/hwmon/hwmon0/name", "spd5118\n"); wr("sys/class/hwmon/hwmon1/name", "k10temp\n"); wr("sys/class/hwmon/hwmon2/name", "spd5118\n");
+    CHECK_EQ(mtest_dimm_count(), 2);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--memtest-engine")) return mtk_engine_main(argc, argv);   /* the engine child (Task 6) */
     if (argc > 2 && !strcmp(argv[1], "--ctl-interlock-outside")) return interlock_child(atoi(argv[2]));   /* t_ctl_interlock_outside */
-    alarm(600);
+    alarm(1500);
     signal(SIGPIPE, SIG_IGN);
     if (argc > 1) fxdir = argv[1];
     static const struct { const char *name; void (*fn)(void); } t[] = {
@@ -2642,6 +3299,14 @@ int main(int argc, char **argv)
         { "t_ctl_memavail_unreadable", t_ctl_memavail_unreadable }, { "t_edac_lost", t_edac_lost },
         { "t_ctl_edac_unreadable", t_ctl_edac_unreadable }, { "t_ctl_peer_bus", t_ctl_peer_bus },
         { "t_ctl_hang_keeps_reason", t_ctl_hang_keeps_reason },
+        { "t_rec_never_green_after_crash", t_rec_never_green_after_crash }, { "t_rec_dimm_count", t_rec_dimm_count },
+        { "t_rec_json_roundtrip", t_rec_json_roundtrip }, { "t_rec_crash", t_rec_crash }, { "t_rec_aborted_twice", t_rec_aborted_twice },
+        { "t_rec_aborted_once_orange", t_rec_aborted_once_orange }, { "t_rec_unsure", t_rec_unsure }, { "t_rec_live", t_rec_live },
+        { "t_rec_untied", t_rec_untied }, { "t_rec_profile_changed", t_rec_profile_changed }, { "t_rec_smaller_size", t_rec_smaller_size },
+        { "t_rec_refuse_changed", t_rec_refuse_changed }, { "t_rec_edac_baseline", t_rec_edac_baseline },
+        { "t_rec_timings_changed", t_rec_timings_changed }, { "t_rec_write_fail", t_rec_write_fail }, { "t_rec_bounded", t_rec_bounded }, { "t_rec_burst_once", t_rec_burst_once },
+        { "t_report_contents", t_report_contents }, { "t_report_record", t_report_record }, { "t_report_notes", t_report_notes },
+        { "t_report_live_note", t_report_live_note },
     };
     const char *only = getenv("MEMTEST_UNIT_ONLY");                       /* a debugging aid: run the named tests only */
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) {

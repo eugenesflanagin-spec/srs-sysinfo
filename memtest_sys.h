@@ -76,6 +76,7 @@ int  mtest_psi_full10(double *v);                          /* 0 ok, -1 not reada
    and MTEST_LLC_FALLBACK is returned (the run record says so). */
 unsigned long long mtest_llc_read(int *fallback);
 unsigned long long mtest_llc_bytes(void);                  /* the same, without the flag; never 0 */
+int  mtest_dimm_count(void);                               /* spd5118 sensors (one per DIMM), -1 = no sensor folder */
 int  mtest_dimm_temp_c(void);                              /* the hottest spd5118 sensor, -1 = no sensor */
 int  mtest_on_battery(void);
 int  mtest_heavy_programs(char (*lines)[120], int max);    /* "qemu-system-x86 (6.2 GB)" ... the top 5, biggest first */
