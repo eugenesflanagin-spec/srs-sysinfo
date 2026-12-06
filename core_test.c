@@ -13,6 +13,7 @@
 #include "cpu_loads.h"
 
 #include <errno.h>
+#include <math.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdlib.h>
@@ -122,7 +123,8 @@ void ctest_run(const ctest_req *rq, ctest_out *out)
     out->verdict = CTEST_BADREQ;
     out->after_s = 0;
     out->cpu = -1;
-    if (rq->ncpu < 1 || !rq->cpus || !(rq->watchdog_s > 0)) return;   /* the caller's error: nothing started (NaN too) */
+    /* the caller's error: nothing started (NaN too). A step of no time (or of no end) is never a PASS */
+    if (rq->ncpu < 1 || !rq->cpus || !(rq->watchdog_s > 0) || !(rq->secs > 0) || !isfinite(rq->secs)) return;
     /* the per-call arrays on the heap: no fixed cap on the number of CPUs */
     w = calloc((size_t)rq->ncpu, sizeof *w);
     abandoned = calloc((size_t)rq->ncpu, sizeof *abandoned);

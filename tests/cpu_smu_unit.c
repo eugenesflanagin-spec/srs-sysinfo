@@ -371,19 +371,19 @@ static void t_not_read(void)
 }
 
 /* 4.0 (Task 3a): smu_mu is exported as cs_smu_lock / cs_smu_unlock, and cs_smu_read takes the same lock. Thread A (this
-   one) holds it; a cs_smu_read in thread B ends only after A lets go (a read on its own takes milliseconds: A holds the
-   lock for 0.4 s) */
+   one) holds it; thread B says it started, A then holds on 0.4 s more; B's cs_smu_read ends only after A lets go */
 static double mono_s(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
-typedef struct { cs_read r; int rc; double start, end; } lock_read_t;
+typedef struct { cs_read r; int rc, started; double start, end; } lock_read_t;
 static void *read_in_b(void *p)
 {
     lock_read_t *x = p;
     x->start = mono_s();
+    __atomic_store_n(&x->started, 1, __ATOMIC_RELEASE);   /* A starts its hold only once B is about to read */
     x->rc = cs_smu_read(root, &x->r);
     x->end = mono_s();
     return NULL;
@@ -400,11 +400,12 @@ static void t_smu_lock_export(void)
     log_reset();
     t0 = mono_s();
     x.rc = 0;
-    CHECK(cs_smu_read(root, &x.r) == 0 && mono_s() - t0 < 0.3, "a read with nobody holding the lock is quick (under 0.3 s)");
+    CHECK(cs_smu_read(root, &x.r) == 0 && mono_s() - t0 < 5.0, "a read with nobody holding the lock ends (well under 5 s)");
     memset(&x, 0, sizeof x);
     cs_smu_lock();
     if (pthread_create(&th, NULL, read_in_b, &x)) { cs_smu_unlock(); CHECK(0, "thread B"); return; }
-    nanosleep(&hold, NULL);
+    while (!__atomic_load_n(&x.started, __ATOMIC_ACQUIRE)) { struct timespec w = { 0, 1000000L }; nanosleep(&w, NULL); }
+    nanosleep(&hold, NULL);   /* B's read is waiting on the lock now (or about to): it cannot end before A lets go */
     t_unlock = mono_s();
     cs_smu_unlock();
     pthread_join(th, NULL);

@@ -26,14 +26,16 @@ enum { CTEST_PASS,      /* ran its time cleanly */
        CTEST_NOTHREAD,  /* a worker thread could not be made, or its memory not allocated: "(out of memory or threads)" */
        CTEST_CALLER,    /* the tick returned 1: the caller failed the step */
        CTEST_STOP,      /* *stop became non-zero */
-       CTEST_BADREQ };  /* the request itself is wrong (a caller's error, not the machine's): ncpu < 1, cpus NULL, or
-                           watchdog_s not above 0. Nothing was started and no time spent; the CPUs were not tested */
+       CTEST_BADREQ };  /* the request itself is wrong (a caller's error, not the machine's): ncpu < 1, cpus NULL,
+                           watchdog_s not above 0, or secs not above 0 or not finite (NaN, +inf). Nothing was started and
+                           no time spent; the CPUs were not tested (never a PASS) */
 
 typedef struct {
     const int *cpus; int ncpu;      /* one pinned worker per CPU (ncpu >= 1; no upper cap: the worker list is allocated
                                        per call) */
     int load;                       /* CL_* */
-    double secs, watchdog_s;        /* the step's time; no finished pass for watchdog_s = not responding (must be > 0) */
+    double secs, watchdog_s;        /* the step's time (> 0 and finite); no finished pass for watchdog_s = not
+                                       responding (> 0) */
     const int *stop;                /* read with __atomic_load_n: non-zero = Stop. NULL = no Stop. Only when fault_at_stop
                                        is set must *stop outlive ctest_run (a worker left behind reads it); otherwise any
                                        lifetime covering the call is enough */

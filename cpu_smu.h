@@ -114,7 +114,9 @@ int cs_precheck(const char *root, cs_read *out);
 int cs_smu_read(const char *root, cs_read *out);
 /* smu_mu, the one SMU lock of this process (4.0, contract section 2): every SMU, SMN or PM-table access in srs-burnerd
    (the driver's smu_args, rsmu_cmd, smn and pm_table files) goes through it, so two commands never mix their arguments
-   and answers. A plain (not recursive) mutex: never call cs_smu_read, or anything else that takes it, while holding it */
+   and answers. A plain (not recursive) mutex: never call cs_smu_read, or anything else that takes it, while holding it.
+   smu_mu is a leaf lock: take any other lock (session, state) before it, never while holding it, and never wait on a
+   socket or a sleep longer than one SMU command while holding it */
 void cs_smu_lock(void);
 void cs_smu_unlock(void);
 /* another SMU program running (root's /proc), named for the message: "" = none seen */

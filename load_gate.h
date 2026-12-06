@@ -35,7 +35,8 @@
  * holds (another page of this window) is reported as busy like another process's. That is why why says "in this or
  * another SRS window".
  *
- * Call lg_* from one thread at a time, as 3.2's own gates (bench_lock_other and gtr_running keep static state).
+ * Call lg_* from the thread that runs the window's other start gates (the GTK main thread; the CLI's main thread), as
+ * 3.2's own gates: bench_lock_other and gtr_running keep static state.
  * srs-burnerd's one-session rule (cpu-session-active) stays the service-side net behind this gate.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */

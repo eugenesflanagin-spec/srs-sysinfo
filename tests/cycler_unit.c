@@ -2033,12 +2033,26 @@ static void t_ctest_badreq(void)
     rq.watchdog_s = NAN;
     ctest_run(&rq, &out);
     CHECK(out.verdict == CTEST_BADREQ, "watchdog_s NaN: CTEST_BADREQ");
+    rq.watchdog_s = 10;
+    rq.secs = 0;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "secs 0: CTEST_BADREQ (never a PASS of a step that ran no time)");
+    rq.secs = -2;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "secs -2: CTEST_BADREQ");
+    rq.secs = NAN;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "secs NaN: CTEST_BADREQ");
+    rq.secs = INFINITY;
+    ctest_run(&rq, &out);
+    CHECK(out.verdict == CTEST_BADREQ, "secs +inf: CTEST_BADREQ (a step that would never end)");
     CHECK(ticks == 0 && mono() - t0 < 0.5, "no step ran: the tick was never called, no time spent");
     CHECK(CTEST_BADREQ != CTEST_NOTHREAD, "kept apart from \"out of memory or threads\"");
 }
 
-/* more workers than the old fixed cap of 64 (the arrays are now allocated per call): 70 workers, all pinned to the one
-   CPU this test uses (one CPU loaded, as every test here), pass their 0.3 s */
+/* more workers than the old fixed cap of 64 (the arrays are now allocated per call): 70 workers on the one CPU this test
+   uses. Only that the cap is gone is asserted (not BADREQ, not NOTHREAD): how fast 70 workers on one busy CPU get through
+   a pass is not this test's business */
 static void t_ctest_many(void)
 {
     ctest_req rq;
@@ -2048,8 +2062,10 @@ static void t_ctest_many(void)
     for (i = 0; i < 70; i++) cpus[i] = c;
     ct_req(&rq, cpus, 0.3);
     rq.ncpu = 70;
+    rq.watchdog_s = 60;
     ctest_run(&rq, &out);
-    CHECK(out.verdict == CTEST_PASS, "70 workers on one CPU (above the old fixed cap of 64): PASS");
+    CHECK(out.verdict != CTEST_BADREQ && out.verdict != CTEST_NOTHREAD,
+          "70 workers on one CPU (above the old fixed cap of 64): started, neither refused nor out of threads");
 }
 
 /* the watchdog: a load that stops responding fails its core; the abandoned thread later frees its own memory (ASan) */

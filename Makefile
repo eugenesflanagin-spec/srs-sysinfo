@@ -542,7 +542,7 @@ clean:
 # (Task 3a, A-SHARED) load_gate.c, the one cross-chain load gate (contract section 7), with every lock-file row held by a
 # child process in a scratch state folder; the real run_record.c and bench.c's bench_lock_other, stand-ins for
 # burn_active / gpu_busy / gtr_running (tests/load_gate_harness.c). Starts no load
-$(DIST)/test/load-gate-harness: tests/load_gate_harness.c load_gate.c load_gate.h run_record.c run_record.h bench.c bench.h burner.h bench_gpu.h gpu_tune_run.h
+$(DIST)/test/load-gate-harness: tests/load_gate_harness.c load_gate.c load_gate.h run_record.c run_record.h bench.c bench.h burner.h bench_gpu.h gpu_tune_run.h sec.h burner_search.h
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/load_gate_harness.c load_gate.c run_record.c bench.c -lm -ldl
 test-load-gate: $(DIST)/test/load-gate-harness
