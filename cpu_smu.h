@@ -176,7 +176,8 @@ int cs_parse_codename(const char *s, long *v);
    bits 27:24 / 19:16 set (V2). It only encodes: whether the argument is sent is cs_smu_send's (a set: CCD 0, CO ..0) */
 int cs_set_arg(const cs_family *f, int ccd, int core_in_ccd, int co, unsigned *arg);
 /* may this CPU receive writes? 1 = yes and *start holds every core's CO (a COS_OK read); 0 = no, why says why in plain words
-   (family read-only, layout not the tested one, fewer than 8 cores in the CCD (V1), Dragon Range (Q8), the read failed).
+   (family read-only, layout not the tested one, fewer than 8 cores in the CCD (V1), Dragon Range (Q8), a CCD that may be disabled in the BIOS - the one
+   CCD's L3 cache id is not 0, or the CPU's name gives another core count than is there (fix round 4) -, the read failed).
    Never writes anything: the read-only cases send nothing at all; the last step is a reading (cs_smu_read). Do not call
    it holding smu_mu */
 int cs_write_gate(const char *root, cs_read *start, char *why, size_t n);
