@@ -1017,8 +1017,9 @@ static void t_stretch_eclk104(void)
         sp(&p[1], 1, 1, 4992, 5100, 4995, 1.04, clk100);
         sp(&p[2], 1, 1, 0, 900, 4995, 1.04, clk100); p[2].load = -1; p[2].work_mhz[1] = 4990;
         n = cpk_stretch_rows(p, 3, r, 2);
-        CHECK(n == 1 && r[0].verdict == CPK_NO_STRETCH && NEAR(r[0].eff_mhz, 4992) && r[0].gap_a < 0.1 && r[0].gap_b < 0.2,
-              clk100 ? "t_stretch_eclk104: base 104, PM clock on a 100 MHz basis: NO" : "t_stretch_eclk104: base 104, PM clock as read: NO");
+        /* basis not confirmed (pm_clk_100 = 0, ratio != 1): gap (b) waits for C-1, gap (a) (PM vs PM, one basis) stands */
+        CHECK(n == 1 && r[0].verdict == CPK_NO_STRETCH && NEAR(r[0].eff_mhz, 4992) && r[0].gap_a < 0.1 && (clk100 ? r[0].gap_b < 0.2 : r[0].gap_b == -1),
+              clk100 ? "t_stretch_eclk104: base 104, PM clock on a 100 MHz basis: NO from both gaps" : "t_stretch_eclk104: base 104, basis unconfirmed: NO from gap (a); gap (b) waits for C-1");
     }
 }
 
@@ -1045,6 +1046,50 @@ static void t_freq_target_eclk104(void)
     n = cpk_stretch_rows(p, 2, r, 2);
     cpk_stretch_words(&r[0], w, sizeof w);
     CHECK(n == 1 && r[0].target_mhz == -1 && strstr(w, "Frequency:") && !strstr(w, "reaches"), "t_freq_target_eclk104: no target: no \"reaches\" claim");
+}
+
+
+static void t_freq_basis_eclk104(void)
+{
+    cpk_point p[3];
+    cpk_stretch_row r[2];
+    char w[500];
+    int n;
+    double tg = cpk_target_mhz(166, 120, 4200, 1.04);
+    /* PM source, eCLK 104, basis unconfirmed: both numbers, no percentage, says it waits for C-1 */
+    sp(&p[0], 1, 1, 6000, 5000, -1, 1.04, 0); p[0].target_mhz[1] = tg;
+    sp(&p[1], 1, 1, 6000, 5000, -1, 1.04, 0); p[1].target_mhz[1] = tg;
+    n = cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(n == 1 && NEAR(r[0].ratio, 1.04) && r[0].pm_clk_100 == 0 && r[0].best_src == CPK_SRC_PM, "t_freq_basis_eclk104: the row carries the ratio, the basis flag and the best clock's source");
+    CHECK(strstr(w, "6,000") && strstr(w, "6,042") && !strchr(w, '%') && strstr(w, "C-1"), "t_freq_basis_eclk104: PM source at 104, basis unconfirmed: best and target, no percentage, waits for C-1");
+    if (strchr(w, '%')) printf("        words: %s\n", w);
+    CHECK(r[0].verdict == CPK_NOT_MEASURED, "t_freq_basis_eclk104: and no stretch verdict");
+    /* PM source with the basis settled (100 MHz based): the percentage is back */
+    sp(&p[0], 1, 1, 6000, 5000, -1, 1.04, 1); p[0].target_mhz[1] = tg;
+    sp(&p[1], 1, 1, 6000, 5000, -1, 1.04, 1); p[1].target_mhz[1] = tg;
+    cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(strstr(w, "(99.3 %)") != NULL, "t_freq_basis_eclk104: PM clock on a settled basis: the percentage");
+    /* cpufreq source at 104 (already real): the percentage */
+    sp(&p[0], 1, 1, 0, 6000, -1, 1.04, 0); p[0].target_mhz[1] = tg;
+    sp(&p[1], 1, 1, 0, 6000, -1, 1.04, 0); p[1].target_mhz[1] = tg;
+    n = cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(n == 1 && r[0].best_src == CPK_SRC_CPUFREQ && strstr(w, "(99.3 %)") && strstr(w, "cpufreq"), "t_freq_basis_eclk104: cpufreq source at 104: the percentage, labelled cpufreq");
+    /* both sources in one step: labelled mixed, and treated as PM (no percentage while unconfirmed) */
+    sp(&p[0], 1, 1, 6000, 5000, -1, 1.04, 0); p[0].target_mhz[1] = tg;
+    sp(&p[1], 1, 1, 0, 6000, -1, 1.04, 0); p[1].target_mhz[1] = tg;
+    n = cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(n == 1 && r[0].best_src == CPK_SRC_MIXED && strstr(w, "mixed") && !strchr(w, '%'), "t_freq_basis_eclk104: PM and cpufreq in one step: \"mixed\", no percentage while unconfirmed");
+    /* a stopped-early step keeps no verdict and no frequency claim */
+    sp(&p[0], 1, 1, 4990, 4900, 5000, 1.0, 0); p[0].target_mhz[1] = 5050;
+    sp(&p[1], 1, 1, 0, 900, 5000, 1.0, 0); p[1].load = -1; p[1].work_mhz[1] = 4995; p[1].stopped_early = 1;
+    n = cpk_stretch_rows(p, 2, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(n == 1 && r[0].stopped_early && r[0].verdict == CPK_NOT_MEASURED && strstr(w, "Stopped early") && !strstr(w, "no stretching seen") && !strstr(w, "reaches"),
+          "t_freq_basis_eclk104: stopped early: NOT_MEASURED, \"Stopped early (a partial step)\", no pass and no frequency claim");
 }
 
 static void t_stretch_words(void)
@@ -1299,6 +1344,7 @@ int main(void)
     t_stretch_b_basis();
     t_stretch_eclk104();
     t_freq_target_eclk104();
+    t_freq_basis_eclk104();
     t_stretch_words();
     t_cfield_by_key();
     t_spin_sane();

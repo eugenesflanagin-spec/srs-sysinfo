@@ -204,7 +204,8 @@ int cpk_stretch_rows(const cpk_point *p, int n, cpk_stretch_row *rows, int max)
     if (!p || n <= 0 || !rows || max <= 0) return 0;
     while (nr < max) {
         int i, step = 0, core = -1, k, npm = 0, ncpu = 0, nreq = 0, npair = 0, sum = 0, unwatched = 0;
-        double spm = 0, scpu = 0, sreq = 0, pe = 0, pr = 0, best = -1, work = -1, tgt = -1;
+        double spm = 0, scpu = 0, sreq = 0, pe = 0, pr = 0, best = -1, work = -1, tgt = -1, ratio = 1;
+        int pm100 = 0, bpm = 0, bcpu = 0;
         cpk_stretch_row *r = &rows[nr];
         for (i = 0; i < n; i++)
             if (p[i].step > last && (!step || p[i].step < step)) step = p[i].step;
@@ -233,6 +234,8 @@ int cpk_stretch_rows(const cpk_point *p, int n, cpk_stretch_row *rows, int max)
             if (pm > 0) { spm += pm; npm++; }
             else if (q->s.cur_mhz[core] > 0) { scpu += q->s.cur_mhz[core]; ncpu++; }
             if ((e = eff_mhz(&q->s, core)) > best) best = e;
+            if (pm > 0) bpm = 1; else if (q->s.cur_mhz[core] > 0) bcpu = 1;
+            ratio = q->s.ratio > 0 ? q->s.ratio : 1.0; pm100 = q->s.pm_clk_100;
             if (rq > 0) { sreq += rq; nreq++; }
             if (rq > 0 && pm > 0) { pe += pm; pr += rq; npair++; }   /* (a) compares each reading with its own request */
             if (q->target_mhz[core] > 0) tgt = q->target_mhz[core];
@@ -245,10 +248,13 @@ int cpk_stretch_rows(const cpk_point *p, int n, cpk_stretch_row *rows, int max)
         r->work_mhz = work;
         r->target_mhz = tgt;
         r->best_mhz = best;
+        r->best_src = bpm && bcpu ? CPK_SRC_MIXED : bpm ? CPK_SRC_PM : bcpu ? CPK_SRC_CPUFREQ : CPK_SRC_NONE;
+        r->ratio = ratio; r->pm_clk_100 = pm100;
         if (npair) r->gap_a = gap_pct(pe / npair, pr / npair);
         r->gap_b = gap_pct(work, r->rep_mhz);   /* the chain against the REQUESTED clock only: no request, no measure */
+        if (fabs(ratio - 1.0) > 1e-6 && !pm100) r->gap_b = -1;   /* eCLK != 100 and the PM clock's basis unconfirmed: the request is on that basis, the chain is real: waits for C-1 */
         /* a step that did not run, or whose chain stopped responding, is never a clean row, whatever its gaps */
-        r->verdict = r->did_not_run || r->wrong ? CPK_NOT_MEASURED : cpk_stretch_verdict(r->gap_a, r->gap_b);
+        r->verdict = r->did_not_run || r->wrong || r->stopped_early ? CPK_NOT_MEASURED : cpk_stretch_verdict(r->gap_a, r->gap_b);
         last = step;
         nr++;
     }
@@ -267,6 +273,7 @@ void cpk_stretch_words(const cpk_stretch_row *r, char *out, size_t n)
     char a[32], t[32], clause[260], fr[160], hint[160] = "", src[40] = "";
     if (!n) return;
     if (r->did_not_run) { snprintf(out, n, "did not run: no result for this core."); return; }
+    if (r->stopped_early) { snprintf(out, n, "Stopped early (a partial step): no result for this core."); return; }
     if (r->wrong) { snprintf(out, n, "the timed chain stopped responding: no stretching result for this core."); return; }
     if (r->verdict == CPK_NOT_MEASURED)
         snprintf(clause, sizeof clause, "Clock stretching: not available in 4.0 (the CPU's requested clock is not confirmed yet).");
@@ -279,16 +286,22 @@ void cpk_stretch_words(const cpk_stretch_row *r, char *out, size_t n)
         if (r->verdict == CPK_STRETCH_SEEN)
             snprintf(hint, sizeof hint, " Stretching is a sign of too little voltage: often a Curve Optimizer value too far negative. Nothing was changed.");
     }
-    if (r->best_mhz > 0 && r->target_mhz > 0) {
-        mhz_commas(a, sizeof a, r->best_mhz);
-        mhz_commas(t, sizeof t, r->target_mhz);
-        snprintf(fr, sizeof fr, "Frequency: reaches %s of %s MHz (%.1f %%)", a, t, r->best_mhz / r->target_mhz * 100.0);
-    } else if (r->best_mhz > 0) {
-        mhz_commas(a, sizeof a, r->best_mhz);
-        snprintf(fr, sizeof fr, "Frequency: best %s MHz (its boost target is not known)", a);
-    } else snprintf(fr, sizeof fr, "Frequency: not read");
-    if (r->eff_src == CPK_SRC_PM) snprintf(src, sizeof src, " Clock: the PM table's.");
-    else if (r->eff_src == CPK_SRC_CPUFREQ) snprintf(src, sizeof src, " Clock: cpufreq's.");
+    {   /* the percentage needs both on one basis: a PM clock (or a mix) at eCLK != 100 with the PM basis unconfirmed has none */
+        int pm_inv = r->best_src == CPK_SRC_PM || r->best_src == CPK_SRC_MIXED;
+        int open_basis = pm_inv && fabs(r->ratio - 1.0) > 1e-6 && !r->pm_clk_100;
+        if (r->best_mhz > 0 && r->target_mhz > 0) {
+            mhz_commas(a, sizeof a, r->best_mhz);
+            mhz_commas(t, sizeof t, r->target_mhz);
+            if (open_basis) snprintf(fr, sizeof fr, "Frequency: best %s MHz, boost target %s MHz (no percentage until the owner's C-1 check settles the PM clock's basis)", a, t);
+            else snprintf(fr, sizeof fr, "Frequency: reaches %s of %s MHz (%.1f %%)", a, t, r->best_mhz / r->target_mhz * 100.0);
+        } else if (r->best_mhz > 0) {
+            mhz_commas(a, sizeof a, r->best_mhz);
+            snprintf(fr, sizeof fr, "Frequency: best %s MHz (its boost target is not known)", a);
+        } else snprintf(fr, sizeof fr, "Frequency: not read");
+    }
+    if (r->best_src == CPK_SRC_PM) snprintf(src, sizeof src, " Clock: the PM table's.");
+    else if (r->best_src == CPK_SRC_CPUFREQ) snprintf(src, sizeof src, " Clock: cpufreq's.");
+    else if (r->best_src == CPK_SRC_MIXED) snprintf(src, sizeof src, " Clock: mixed (the PM table's and cpufreq's).");
     snprintf(out, n, "%s%s%s %s.%s", r->stopped_early ? "Stopped early (a partial step). " : "", clause, hint, fr, src);
 }
 
@@ -601,7 +614,7 @@ static void write_record(const cpk_boost_row *r, int nr, const cpk_stretch_row *
         jnum(f, q->gap_b, 2); fputs(", \"target_mhz\": ", f);
         jnum(f, q->target_mhz, 0); fputs(", \"best_mhz\": ", f);
         jnum(f, q->best_mhz, 0);
-        fprintf(f, ", \"clock\": \"%s\", \"mce\": ", q->eff_src == CPK_SRC_PM ? "pm" : q->eff_src == CPK_SRC_CPUFREQ ? "cpufreq" : "none");
+        fprintf(f, ", \"clock\": \"%s\", \"mce\": ", q->best_src == CPK_SRC_PM ? "pm" : q->best_src == CPK_SRC_CPUFREQ ? "cpufreq" : q->best_src == CPK_SRC_MIXED ? "mixed" : "none");
         if (q->mce < 0) fputs("null", f); else fprintf(f, "%d", q->mce);
         fprintf(f, ", \"wrong\": %s, \"did_not_run\": %s, \"stopped_early\": %s, \"mce_missed\": %s}",
                 q->wrong ? "true" : "false", q->did_not_run ? "true" : "false", q->stopped_early ? "true" : "false", q->mce_missed ? "true" : "false");

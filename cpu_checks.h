@@ -120,9 +120,11 @@ int  cpk_cppc_order(const cpm_sample *s, int *order);                           
    Effective clock: the PM table's when read (eff_src CPK_SRC_PM, as cpm_core_mhz scales it), else cpufreq's (CPK_SRC_CPUFREQ);
    gap_a uses the PM table's only. */
 enum { CPK_NO_STRETCH, CPK_MAYBE_STRETCH, CPK_STRETCH_SEEN, CPK_NOT_MEASURED };
-enum { CPK_SRC_NONE, CPK_SRC_PM, CPK_SRC_CPUFREQ };
+enum { CPK_SRC_NONE, CPK_SRC_PM, CPK_SRC_CPUFREQ, CPK_SRC_MIXED };   /* MIXED: a step with readings of both */
 typedef struct { int core; double req_mhz, eff_mhz, work_mhz, rep_mhz, gap_a, gap_b, target_mhz, best_mhz; int verdict, mce;
-                 int wrong, did_not_run, stopped_early, mce_missed, mce_boundary, eff_src; } cpk_stretch_row;
+                 int wrong, did_not_run, stopped_early, mce_missed, mce_boundary, eff_src,
+                 best_src, pm_clk_100; double ratio; } cpk_stretch_row;   /* best_src: where best_mhz came from; ratio / pm_clk_100: the eCLK
+                 ratio and whether the PM clock is known to be 100 MHz based (the basis the frequency % and gap (b) rest on) */
 int    cpk_stretch_verdict(double gap_a_pct, double gap_b_pct);     /* -1 = that measure missing; the larger known gap decides */
 int    cpk_stretch_rows(const cpk_point *p, int n, cpk_stretch_row *rows, int max);   /* pure; one row per step, in step order */
 /* highest_perf -> real MHz on one basis: nominal_mhz (CPPC nominal_freq, a 100 MHz-basis figure) * highest / nominal_perf *
