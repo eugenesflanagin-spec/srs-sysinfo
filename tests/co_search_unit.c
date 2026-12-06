@@ -39,6 +39,14 @@ static void logit(const csr_state *s, const csr_action *a)
     if (nlg < MAXLOG) nlg++;
 }
 
+/* csr_next and, as the runner does, csr_begin right before the action starts (not again while one is in flight) */
+static void next_(const csr_state *cs, csr_action *a)
+{
+    csr_state *s = (csr_state *)cs;
+    csr_next(s, a);
+    if (a->kind != CSR_ACT_DONE && !s->inflight) csr_begin(s, a);
+}
+
 static void init_or_die(csr_state *s, int n, const int *bios, int floor)
 {
     int core[CT_MAX_CORES], i;
@@ -66,7 +74,7 @@ static int drive(csr_state *s, judge_fn j, void *ctx, int max)
     int k;
     for (k = 0; k < max; k++) {
         csr_action a;
-        csr_next(s, &a);
+        next_(s, &a);
         logit(s, &a);
         if (a.kind == CSR_ACT_DONE) return k;
         csr_result(s, j(s, &a, ctx), "wrong result");
@@ -152,8 +160,8 @@ static long measure(const csr_state *s)
         }
     }
     if (s->phase == CSR_PH_LATE) return R * (N + 1) + 1;
-    if (s->phase == CSR_PH_CORES) rem = N + 1 + (s->cur < 0 ? 1 : 0);
-    else if (s->cur < 0) rem = N + 2;
+    if (s->phase == CSR_PH_CORES) rem = N + 1 + (s->inflight == 2 ? 1 : 0);
+    else if (s->inflight == 2 || s->cur < 0) rem = N + 2;
     else { rem = 1; for (i = s->cur; i < s->n; i++) if (s->c[i].state == CSR_FOUND) rem++; }
     return sum + R * (N + 1) + rem;
 }
@@ -249,7 +257,7 @@ static void t_csr_fail_backoff(void)
     printf("t_csr_fail_backoff\n");
     init_or_die(&s, 1, bios, -30);
     for (k = 0; k < 100; k++) {   /* down to -26, -28 fails, refine -27 passes */
-        csr_next(&s, &a);
+        next_(&s, &a);
         if (a.kind != CSR_ACT_TEST || s.c[0].state == CSR_BACKING_OFF) break;
         csr_result(&s, j_unstable(&s, &a, thr), "wrong result");
     }
@@ -417,13 +425,13 @@ static void t_csr_final_repeat(void)
     printf("t_csr_final_repeat\n");
     init_or_die(&s, 3, bios, -30);
     for (k = 0; k < 500 && !f.done; k++) {
-        csr_next(&s, &a);
+        next_(&s, &a);
         csr_result(&s, j_final_fail(&s, &a, &f), "wrong result");
     }
     SAY(f.done && s.c[1].state == CSR_FOUND && s.c[1].found == -18 && s.c[1].note == CSR_NOTE_RAISED_FINAL,
         "core 1 (found -20, bios -10) fails its final turn: found[1] == -18, RAISED_FINAL");
     SAY(s.final_round == 2, "final_round == 2");
-    csr_next(&s, &a);
+    next_(&s, &a);
     SAY(a.kind == CSR_ACT_TEST && s.phase == CSR_PH_FINAL && a.test_idx == 0 && a.want[0] == -30 && a.want[1] == -18 && a.want[2] == -30,
         "the rotation restarts at core 0 with every found value applied");
     nlg = 0;
@@ -442,7 +450,7 @@ static void t_csr_final_at_bios_fail(void)
     init_or_die(&s, 3, bios, -30);
     for (k = 0; k < 500 && !f.done; k++) {
         if (s.phase == CSR_PH_FINAL && s.c[1].state != CSR_FOUND) break;
-        csr_next(&s, &a);
+        next_(&s, &a);
         if (s.phase == CSR_PH_FINAL && a.test_idx == 1)
             SAY(s.c[1].note == CSR_NOTE_AT_BIOS && s.c[1].found == -10 && a.want[1] == -10, "core 1 is FOUND at its bios (AT_BIOS)");
         csr_result(&s, j_final_fail(&s, &a, &f), "wrong result");
@@ -465,7 +473,7 @@ static void t_csr_late_reopen(void)
     printf("t_csr_late_reopen\n");
     init_or_die(&s, 3, bios, -30);
     for (k = 0; k < 100; k++) {
-        csr_next(&s, &a);
+        next_(&s, &a);
         if (a.test_idx == 1) break;
         csr_result(&s, j_unstable(&s, &a, thr), "wrong result");
     }
@@ -492,7 +500,7 @@ static void t_csr_late_wait_core(void)
     int bios[3] = { -10, -10, -10 };
     printf("t_csr_late_wait_core\n");
     init_or_die(&s, 3, bios, -30);
-    csr_next(&s, &a);
+    next_(&s, &a);
     csr_late_error(&s, 2);
     SAY(s.c[2].state == CSR_BIOS_FAIL && strstr(s.c[2].why, "before its turn") &&
         !strcmp(s.c[2].why, "machine-check error before its turn, at your BIOS value"),
@@ -510,7 +518,7 @@ static void t_csr_late_skipped(void)
     int bios[3] = { 3, -10, -10 };
     printf("t_csr_late_skipped\n");
     init_or_die(&s, 3, bios, -30);
-    csr_next(&s, &a);
+    next_(&s, &a);
     csr_result(&s, 1, NULL);
     SAY(s.c[0].state == CSR_SKIPPED, "core 0 (bios +3) SKIPPED");
     before = s;
@@ -526,7 +534,7 @@ static void t_csr_crash_value(void)
     printf("t_csr_crash_value\n");
     init_or_die(&s, 1, bios, -30);
     for (k = 0; k < 100; k++) {
-        csr_next(&s, &a);
+        next_(&s, &a);
         if (a.want[0] == -28) break;
         csr_result(&s, 1, NULL);
     }
@@ -534,7 +542,7 @@ static void t_csr_crash_value(void)
     csr_crash(&s, 0, -27, "crash");
     SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -25 && !strcmp(s.c[0].why, "crash") && s.c[0].failed_at == -27,
         "csr_crash(0, -27, \"crash\"): BACKING_OFF at -25");
-    csr_next(&s, &a);
+    next_(&s, &a);
     SAY(a.set == CSR_STANDARD && a.want[0] == -25, "next: Standard -25");
     nlg = 0;
     drive(&s, j_core0_fails_cores, NULL, 100);
@@ -556,7 +564,7 @@ static void t_csr_confirm_fail(void)
         csr_action a;
         int k;
         for (k = 0; k < 100; k++) {
-            csr_next(&s, &a);
+            next_(&s, &a);
             logit(&s, &a);
             if (a.kind == CSR_ACT_DONE) break;
             csr_result(&s, !(s.phase == CSR_PH_CORES && s.c[0].state == CSR_CONFIRM), "wrong result");
@@ -591,22 +599,22 @@ static void t_csr_crash_states(void)
     printf("t_csr_crash_states\n");
     /* BIOS_CHECK */
     init_or_die(&s, 2, bios, -30);
-    csr_next(&s, &a);
+    next_(&s, &a);
     csr_crash(&s, 0, -10, "crashed the PC");
     SAY(s.c[0].state == CSR_BIOS_FAIL && !strcmp(s.c[0].why, "crashed the PC") && s.cur == 1 && s.c[1].state == CSR_BIOS_CHECK,
         "BIOS_CHECK crash: BIOS_FAIL, the next core");
     /* REFINE u = -15, charged at u */
     init_or_die(&s, 2, bios, -30);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); if (s.c[0].state == CSR_REFINE) break; csr_result(&s, j_unstable(&s, &a, thr), "x"); }
+    for (k = 0; k < 100; k++) { next_(&s, &a); if (s.c[0].state == CSR_REFINE) break; csr_result(&s, j_unstable(&s, &a, thr), "x"); }
     csr_crash(&s, 0, -15, "crash");
     SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -13, "REFINE -15 crash at -15: BACKING_OFF -13");
     /* REFINE u = -15, charged at the value before (-16, still on the core) */
     init_or_die(&s, 2, bios, -30);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); if (s.c[0].state == CSR_REFINE) break; csr_result(&s, j_unstable(&s, &a, thr), "x"); }
+    for (k = 0; k < 100; k++) { next_(&s, &a); if (s.c[0].state == CSR_REFINE) break; csr_result(&s, j_unstable(&s, &a, thr), "x"); }
     csr_crash(&s, 0, -16, "crash");
     SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -14, "REFINE -15 crash charged -16: BACKING_OFF -14");
     /* BACKING_OFF w = -14, charged at the deeper value still on the core (-16): w is tested again (Task 11 table) */
-    csr_next(&s, &a);
+    next_(&s, &a);
     csr_crash(&s, 0, -16, "crash");
     SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -14, "BACKING_OFF -14 crash charged -16 (not applied yet): retest -14");
     csr_crash(&s, 0, -14, "crash");
@@ -615,35 +623,35 @@ static void t_csr_crash_states(void)
     csr_crash(&s, 0, -50, "crash");
     SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -12, "a charge deeper than any back-off of the step: never deeper than -12");
     init_or_die(&s, 2, bios, -30);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); if (a.want[0] == -20) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 100; k++) { next_(&s, &a); if (a.want[0] == -20) break; csr_result(&s, 1, NULL); }
     csr_crash(&s, 0, CS_CO_NONE, "crash");
     SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -18, "STEPPING -20, charge CS_CO_NONE: counts as -20, BACKING_OFF -18");
     csr_crash(&s, 0, 40, "crash");
     SAY(s.c[0].state == CSR_FOUND && s.c[0].found == -10 && s.c[0].note == CSR_NOTE_AT_BIOS, "a charge of +40: back to the BIOS value, AT_BIOS");
     /* CONFIRM */
     init_or_die(&s, 2, bios, -14);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); if (s.c[0].state == CSR_CONFIRM) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 100; k++) { next_(&s, &a); if (s.c[0].state == CSR_CONFIRM) break; csr_result(&s, 1, NULL); }
     csr_crash(&s, 0, -14, "crash");
     SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -12, "CONFIRM -14 crash: BACKING_OFF -12");
     /* FOUND in PH_CORES (the idle step after its last pass) */
     init_or_die(&s, 2, bios, -14);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); if (a.test_idx == 1) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 100; k++) { next_(&s, &a); if (a.test_idx == 1) break; csr_result(&s, 1, NULL); }
     SAY(s.c[0].state == CSR_FOUND && s.c[0].found == -14, "core 0 FOUND -14");
     csr_crash(&s, 0, -14, "crashed the PC");
     SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -12 && s.cur == 1, "FOUND -14 crash at -14: reopened at -12, core 1 goes on");
     /* FINAL */
     init_or_die(&s, 2, bios, -14);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); if (s.phase == CSR_PH_FINAL) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 100; k++) { next_(&s, &a); if (s.phase == CSR_PH_FINAL) break; csr_result(&s, 1, NULL); }
     csr_crash(&s, 1, -14, "crashed the PC");
     SAY(s.c[1].found == -12 && s.c[1].note == CSR_NOTE_RAISED_FINAL && s.final_round == 2 && s.cur == 0, "FINAL crash: a final-run fail (+2), restart at core 0");
-    csr_next(&s, &a);
+    next_(&s, &a);
     SAY(a.test_idx == 0 && s.phase == CSR_PH_FINAL, "the next action is core 0's final turn (no verdict is dropped after a crash)");
     /* no change */
     {
         csr_state b2;
         int bb[2] = { 3, -10 };
         init_or_die(&s, 2, bb, -30);
-        csr_next(&s, &a);
+        next_(&s, &a);
         csr_result(&s, 1, NULL);
         b2 = s;
         csr_crash(&s, 0, -10, "crash");
@@ -663,21 +671,21 @@ static void t_csr_crash_idle_no_double(void)
     printf("t_csr_crash_idle_no_double\n");
     /* PH_CORES: Quick -12 fails, refine -11 fails -> FOUND -10 AT_BIOS; -11 still on the core */
     init_or_die(&s, 2, bios, -30);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); csr_result(&s, j_unstable(&s, &a, thr), "wrong result"); if (s.c[0].state == CSR_FOUND) break; }
+    for (k = 0; k < 100; k++) { next_(&s, &a); csr_result(&s, j_unstable(&s, &a, thr), "wrong result"); if (s.c[0].state == CSR_FOUND) break; }
     SAY(s.c[0].found == -10 && s.c[0].note == CSR_NOTE_AT_BIOS && s.phase == CSR_PH_CORES, "core 0 FOUND -10 AT_BIOS after refine -11 failed");
     b2 = s;
     csr_crash(&s, 0, -11, "crashed the PC");
     SAY(!memcmp(&b2, &s, sizeof s), "crash with -11 (already failed) on the core: no change, not CAP_FAIL");
     /* the last core: the phase is already FINAL */
     init_or_die(&s, 1, b1, -30);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); csr_result(&s, j_unstable(&s, &a, t1), "wrong result"); if (s.c[0].state == CSR_FOUND) break; }
+    for (k = 0; k < 100; k++) { next_(&s, &a); csr_result(&s, j_unstable(&s, &a, t1), "wrong result"); if (s.c[0].state == CSR_FOUND) break; }
     SAY(s.phase == CSR_PH_FINAL && s.c[0].found == -10, "the last core: FOUND -10, phase FINAL");
     b2 = s;
     csr_crash(&s, 0, -11, "crashed the PC");
     SAY(!memcmp(&b2, &s, sizeof s), "FINAL, crash with -11 on the core: no change, not CAP_FAIL");
     /* FINAL after a raise: found -20 failed its turn -> -18, -20 still on the core */
     init_or_die(&s, 2, bios, -20);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); if (s.phase == CSR_PH_FINAL) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 100; k++) { next_(&s, &a); if (s.phase == CSR_PH_FINAL) break; csr_result(&s, 1, NULL); }
     csr_result(&s, 0, "wrong result");
     SAY(s.c[0].found == -18 && s.final_round == 2, "core 0's final turn failed: -20 -> -18, round 2");
     b2 = s;
@@ -696,7 +704,7 @@ static void t_csr_late_found_at_bios_cores(void)
     int bios[3] = { -10, -35, -10 }, thr[3] = { -11, CS_CO_NONE, CS_CO_NONE }, k;
     printf("t_csr_late_found_at_bios_cores\n");
     init_or_die(&s, 3, bios, -30);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); if (a.test_idx == 2) break; csr_result(&s, j_unstable(&s, &a, thr), "x"); }
+    for (k = 0; k < 100; k++) { next_(&s, &a); if (a.test_idx == 2) break; csr_result(&s, j_unstable(&s, &a, thr), "x"); }
     SAY(s.c[0].found == -10 && s.c[0].note == CSR_NOTE_AT_BIOS && s.c[1].found == -35 && s.c[1].note == CSR_NOTE_AT_FLOOR,
         "core 0 FOUND AT_BIOS, core 1 FOUND AT_FLOOR");
     csr_late_error(&s, 0);
@@ -718,7 +726,7 @@ static void t_csr_late_reopen_waiting(void)
     int bios[2] = { -10, -10 }, thr[2] = { -22, CS_CO_NONE }, k;
     printf("t_csr_late_reopen_waiting\n");
     init_or_die(&s, 2, bios, -30);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); if (a.test_idx == 1) break; csr_result(&s, j_unstable(&s, &a, thr), "x"); }
+    for (k = 0; k < 100; k++) { next_(&s, &a); if (a.test_idx == 1) break; csr_result(&s, j_unstable(&s, &a, thr), "x"); }
     csr_late_error(&s, 0);
     SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -18, "reopened at -18");
     b2 = s;
@@ -733,15 +741,13 @@ static void t_csr_late_test_core(void)
     int bios[1] = { -10 }, k;
     printf("t_csr_late_test_core\n");
     init_or_die(&s, 1, bios, -30);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); if (a.want[0] == -16) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 100; k++) { next_(&s, &a); if (a.want[0] == -16) break; csr_result(&s, 1, NULL); }
     csr_late_error(&s, 0);
-    SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -12 && s.cur == -2,
-        "an error tied to the core under test (STEPPING -16, -14 passed): charged at -14, the last passed value, so back-off -12; void for core 0");
-    csr_next(&s, &a);
-    SAY(a.kind == CSR_ACT_TEST && a.test_idx == 0 && a.set == CSR_STANDARD && a.want[0] == -12, "csr_next at cur -2 gives core 0's next test");
-    csr_result(&s, 1, NULL);
-    SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -12 && s.cur == 0, "a PASS in the void is dropped: -12 is not FOUND untested");
-    csr_next(&s, &a);
+    SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -12 && s.cur == 0 && s.inflight == 2,
+        "an error tied to the core under test, in flight (STEPPING -16, -14 passed): charged at -14, so back-off -12; the action in flight is void");
+    SAY(csr_result(&s, 1, NULL) == 0 && s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -12 && s.cur == 0 && !s.inflight,
+        "its PASS is dropped: -12 is not FOUND untested");
+    next_(&s, &a);
     csr_result(&s, 1, NULL);
     SAY(s.c[0].state == CSR_FOUND && s.c[0].found == -12, "the real test of -12 finds it");
 }
@@ -753,21 +759,17 @@ static void t_csr_late_final(void)
     int bios[3] = { -10, -10, -10 }, k;
     printf("t_csr_late_final\n");
     init_or_die(&s, 3, bios, -20);
-    for (k = 0; k < 200; k++) { csr_next(&s, &a); if (s.phase == CSR_PH_FINAL && a.test_idx == 1) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 200; k++) { next_(&s, &a); if (s.phase == CSR_PH_FINAL && a.test_idx == 1) break; csr_result(&s, 1, NULL); }
     SAY(s.phase == CSR_PH_FINAL && s.final_round == 1 && a.test_idx == 1, "core 1's final turn in flight (round 1)");
     csr_late_error(&s, 2);
-    SAY(s.c[2].found == -18 && s.c[2].note == CSR_NOTE_RAISED_FINAL && s.final_round == 2 && s.cur == -2 - 1,
-        "a late error on core 2: +2, round 2, the verdict in flight (core 1's) void: cur -2 - 1");
-    csr_next(&s, &a);
-    SAY(a.kind == CSR_ACT_TEST && a.test_idx == 1 && a.want[2] == -18, "csr_next in the void: core 1's turn, with the new value of core 2");
+    SAY(s.c[2].found == -18 && s.c[2].note == CSR_NOTE_RAISED_FINAL && s.final_round == 2 && s.cur == 1 && s.inflight == 2,
+        "a late error on core 2: +2, round 2, core 1's turn in flight is void");
     csr_result(&s, 1, NULL);
     SAY(s.cur == 0 && s.phase == CSR_PH_FINAL && s.c[1].found == -20, "core 1's PASS is dropped; the rotation restarts at core 0");
-    for (k = 0; k < 200; k++) { csr_next(&s, &a); if (a.kind == CSR_ACT_LATE_WAIT) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 200; k++) { next_(&s, &a); if (a.kind == CSR_ACT_LATE_WAIT) break; csr_result(&s, 1, NULL); }
     SAY(a.kind == CSR_ACT_LATE_WAIT && a.want[0] == -20 && a.want[1] == -20 && a.want[2] == -18, "the late wait with every found value");
     csr_late_error(&s, 0);
-    SAY(s.phase == CSR_PH_FINAL && s.cur == -1 && s.c[0].found == -18 && s.final_round == 3, "a late error in the wait: back to the final run, round 3");
-    csr_next(&s, &a);
-    SAY(a.kind == CSR_ACT_LATE_WAIT && a.want[0] == -18, "in the void with no core: a late wait with the new values (no test verdict is ever dropped)");
+    SAY(s.phase == CSR_PH_FINAL && s.inflight == 2 && s.c[0].found == -18 && s.final_round == 3, "a late error in the wait: back to the final run, round 3, the wait void");
     csr_result(&s, 1, NULL);
     SAY(s.phase == CSR_PH_FINAL && s.cur == 0, "the wait's verdict is dropped; core 0 first");
     nlg = 0;
@@ -778,11 +780,11 @@ static void t_csr_late_final(void)
     {
         int b1[1] = { -10 }, t1[1] = { -11 };
         init_or_die(&s, 1, b1, -20);
-        for (k = 0; k < 100; k++) { csr_next(&s, &a); if (s.phase == CSR_PH_FINAL) break; csr_result(&s, j_unstable(&s, &a, t1), "x"); }
+        for (k = 0; k < 100; k++) { next_(&s, &a); if (s.phase == CSR_PH_FINAL) break; csr_result(&s, j_unstable(&s, &a, t1), "x"); }
         csr_late_error(&s, 0);
-        SAY(s.c[0].state == CSR_CAP_FAIL && s.phase == CSR_PH_FINAL && s.cur == -1, "its own core at bios: CAP_FAIL, verdict void");
+        SAY(s.c[0].state == CSR_CAP_FAIL && s.phase == CSR_PH_FINAL && s.inflight == 2, "its own core at bios: CAP_FAIL, verdict void");
         csr_result(&s, 1, NULL);
-        csr_next(&s, &a);
+        next_(&s, &a);
         SAY(s.phase == CSR_PH_LATE && a.kind == CSR_ACT_LATE_WAIT && a.want[0] == -10, "the empty rotation: one late wait at bios");
         csr_result(&s, 1, NULL);
         SAY(s.phase == CSR_PH_DONE, "then DONE");
@@ -797,9 +799,9 @@ static void t_csr_late_final_fail_kept(void)
     int bios[2] = { -10, -10 }, k;
     printf("t_csr_late_final_fail_kept\n");
     init_or_die(&s, 2, bios, -20);
-    for (k = 0; k < 200; k++) { csr_next(&s, &a); if (s.phase == CSR_PH_FINAL && a.test_idx == 1) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 200; k++) { next_(&s, &a); if (s.phase == CSR_PH_FINAL && a.test_idx == 1) break; csr_result(&s, 1, NULL); }
     csr_late_error(&s, 0);
-    SAY(s.c[0].found == -18 && s.final_round == 2 && s.cur == -3, "core 1's turn in flight, a late error on core 0: -18, round 2, void for core 1");
+    SAY(s.c[0].found == -18 && s.final_round == 2 && s.cur == 1 && s.inflight == 2, "core 1's turn in flight, a late error on core 0: -18, round 2, core 1's turn void");
     csr_result(&s, 0, "wrong result");
     SAY(s.c[1].found == -18 && s.c[1].note == CSR_NOTE_RAISED_FINAL && !strcmp(s.c[1].why, "wrong result") && s.c[1].failed_at == -20,
         "core 1's FAIL is charged to core 1: -20 -> -18, with its words");
@@ -814,22 +816,23 @@ static void t_csr_late_between_actions(void)
     int bios[2] = { -10, -10 }, k;
     printf("t_csr_late_between_actions\n");
     init_or_die(&s, 2, bios, -30);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); csr_result(&s, 1, NULL); if (a.want[0] == -14) break; }
+    for (k = 0; k < 100; k++) { next_(&s, &a); csr_result(&s, 1, NULL); if (a.want[0] == -14) break; }
     SAY(s.c[0].state == CSR_STEPPING && s.c[0].value == -16 && s.c[0].best_quick == -14, "-14 passed; -16 is next and was never on the core");
     csr_late_error(&s, 0);
-    SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -12, "the error is charged at -14 (the value on the core): back-off -12, never -14");
-    csr_next(&s, &a);
+    SAY(s.c[0].state == CSR_BACKING_OFF && s.c[0].value == -12 && !s.inflight, "the error is charged at -14 (the value on the core): back-off -12, never -14; nothing void");
+    next_(&s, &a);
     SAY(a.test_idx == 0 && a.set == CSR_STANDARD && a.want[0] == -12, "the next test is Standard -12 on core 0");
     csr_result(&s, 0, "wrong result");
     SAY(s.c[0].state == CSR_FOUND && s.c[0].found == -10 && s.c[0].note == CSR_NOTE_AT_BIOS, "its FAIL is charged, not dropped: FOUND -10 AT_BIOS");
     /* FINAL, between turns: the next turn's verdict counts */
     init_or_die(&s, 2, bios, -20);
-    for (k = 0; k < 200; k++) { csr_next(&s, &a); csr_result(&s, 1, NULL); if (s.phase == CSR_PH_FINAL && s.cur == 1) break; }
+    for (k = 0; k < 200; k++) { next_(&s, &a); csr_result(&s, 1, NULL); if (s.phase == CSR_PH_FINAL && s.cur == 1) break; }
     csr_late_error(&s, 0);
-    csr_next(&s, &a);
-    SAY(a.test_idx == 1 && a.want[0] == -18, "FINAL between turns: core 1's turn comes next, with core 0 at -18");
+    SAY(!s.inflight && s.c[0].found == -18 && s.final_round == 2 && s.cur == 0, "FINAL between turns: core 0 -18, round 2, the rotation restarts at core 0");
+    next_(&s, &a);
+    SAY(a.test_idx == 0 && a.want[0] == -18, "core 0's turn comes next, at -18");
     csr_result(&s, 0, "wrong result");
-    SAY(s.c[1].found == -18 && s.final_round == 2, "and its FAIL is charged to core 1");
+    SAY(s.c[0].found == -16 && s.final_round == 3, "and its FAIL is charged to core 0 (nothing was void)");
 }
 
 /* pinned: an error tied to the core under test, then that core's own FAIL, is charged twice (conservative) */
@@ -840,20 +843,20 @@ static void t_csr_late_own_core_double(void)
     int bios[2] = { -10, -10 }, k;
     printf("t_csr_late_own_core_double\n");
     init_or_die(&s, 2, bios, -20);
-    for (k = 0; k < 200; k++) { csr_next(&s, &a); if (s.phase == CSR_PH_FINAL && a.test_idx == 1) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 200; k++) { next_(&s, &a); if (s.phase == CSR_PH_FINAL && a.test_idx == 1) break; csr_result(&s, 1, NULL); }
     csr_late_error(&s, 1);
     csr_result(&s, 0, "wrong result");
     SAY(s.c[1].found == -16 && s.final_round == 2, "FINAL: a late error on the turn's own core, then its FAIL: -20 -> -18 -> -16 (charged twice)");
     init_or_die(&s, 1, bios, -30);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); if (a.want[0] == -16) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 100; k++) { next_(&s, &a); if (a.want[0] == -16) break; csr_result(&s, 1, NULL); }
     csr_late_error(&s, 0);
     csr_result(&s, 0, "wrong result");
     SAY(s.c[0].state == CSR_FOUND && s.c[0].found == -10 && s.c[0].note == CSR_NOTE_AT_BIOS,
         "PH_CORES: the same: back-off -12 from the error, then the FAIL backs off again to -10 (AT_BIOS)");
 }
 
-/* pinned, the one hole (report concern 1): a between-actions error that ends the core about to be tested drops the
-   next verdict once; the dropped test is repeated */
+/* the hole of fix round 1, closed by csr_begin: a between-actions error that ends the core about to be tested voids
+   nothing, so the next core's FAIL is seen */
 static void t_csr_late_hole(void)
 {
     csr_state s;
@@ -861,16 +864,25 @@ static void t_csr_late_hole(void)
     int bios[3] = { -10, -10, -10 }, k;
     printf("t_csr_late_hole\n");
     init_or_die(&s, 3, bios, -12);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); csr_result(&s, 1, NULL); if (s.cur == 1) break; }
+    for (k = 0; k < 100; k++) { next_(&s, &a); csr_result(&s, 1, NULL); if (s.cur == 1) break; }
     SAY(s.c[1].state == CSR_BIOS_CHECK && s.c[0].state == CSR_FOUND, "core 0 FOUND, core 1's BIOS check is next");
     csr_late_error(&s, 1);
-    SAY(s.c[1].state == CSR_BIOS_FAIL && s.cur == -3, "an error on core 1 between actions: BIOS_FAIL, void for core 1");
-    csr_next(&s, &a);
+    SAY(s.c[1].state == CSR_BIOS_FAIL && s.cur == 2 && !s.inflight, "an error on core 1 between actions: BIOS_FAIL, core 2 next, nothing void");
+    next_(&s, &a);
     SAY(a.test_idx == 2 && a.want[2] == -10, "csr_next: core 2's BIOS check");
-    csr_result(&s, 0, "wrong result");
-    SAY(s.c[2].state == CSR_BIOS_CHECK && s.cur == 2, "that verdict is dropped (core 1 is the void core) ...");
-    csr_next(&s, &a);
-    SAY(a.test_idx == 2 && a.set == CSR_STANDARD && a.want[2] == -10, "... and the test is repeated");
+    SAY(csr_result(&s, 0, "wrong result") == 0 && s.c[2].state == CSR_BIOS_FAIL, "its FAIL is seen: core 2 BIOS_FAIL (the hole is closed)");
+    /* the same with a back-off that reaches the BIOS value */
+    {
+        int b2[2] = { -10, -10 }, t2[2] = { -11, CS_CO_NONE };
+        init_or_die(&s, 2, b2, -30);
+        for (k = 0; k < 100; k++) { next_(&s, &a); csr_result(&s, j_unstable(&s, &a, t2), "wrong result"); if (s.c[0].state == CSR_BACKING_OFF || s.c[0].state == CSR_FOUND) break; }
+        s.c[0].state = CSR_BACKING_OFF; s.c[0].value = -12; s.c[0].found = CS_CO_NONE; s.cur = 0;   /* about to test -12 */
+        csr_late_error(&s, 0);
+        SAY(s.c[0].state == CSR_FOUND && s.c[0].found == -10 && s.c[0].note == CSR_NOTE_AT_BIOS && s.cur == 1 && !s.inflight,
+            "between actions, BACKING_OFF -12 about to be tested: FOUND -10 AT_BIOS, core 1 next, nothing void");
+        next_(&s, &a);
+        SAY(a.test_idx == 1 && csr_result(&s, 0, "wrong result") == 0 && s.c[1].state == CSR_BIOS_FAIL, "core 1's FAIL is seen");
+    }
 }
 
 /* C-1 defence in depth: whatever the state says, a core with a positive BIOS CO or an excluded core is never written */
@@ -881,27 +893,57 @@ static void t_csr_never_write_excluded(void)
     int bios[2] = { -10, -10 }, k, st;
     printf("t_csr_never_write_excluded\n");
     init_or_die(&s, 2, bios, -30);
-    for (k = 0; k < 200; k++) { csr_next(&s, &a); if (s.phase == CSR_PH_FINAL) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 200; k++) { next_(&s, &a); if (s.phase == CSR_PH_FINAL) break; csr_result(&s, 1, NULL); }
     w = s;
     w.c[1].bios = 3;
-    csr_next(&w, &a);
+    next_(&w, &a);
     SAY(a.want[1] == 3, "FINAL: a FOUND core whose BIOS CO is +3 gets want = +3, never its found value");
     w.phase = CSR_PH_LATE; w.cur = -1;
-    csr_next(&w, &a);
+    next_(&w, &a);
     SAY(a.kind == CSR_ACT_LATE_WAIT && a.want[1] == 3, "the late wait: the same");
     for (st = CSR_BIOS_FAIL; st <= CSR_SKIPPED; st++) {
         w = s;
         w.c[1].state = st;   /* found -30 left in place */
-        csr_next(&w, &a);
+        next_(&w, &a);
         SAY(a.want[1] == -10, st == CSR_BIOS_FAIL ? "a BIOS_FAIL core with a found value left: want = bios" :
                               st == CSR_CAP_FAIL ? "a CAP_FAIL core with a found value left: want = bios" : "a SKIPPED core with a found value left: want = bios");
     }
     init_or_die(&s, 2, bios, -30);
-    for (k = 0; k < 4; k++) { csr_next(&s, &a); csr_result(&s, 1, NULL); }
+    for (k = 0; k < 4; k++) { next_(&s, &a); csr_result(&s, 1, NULL); }
     w = s;
     w.c[0].bios = 3;   /* STEPPING at -16 on a +3 core */
-    csr_next(&w, &a);
+    next_(&w, &a);
     SAY(a.want[0] == 3, "PH_CORES: the test core with a +3 BIOS CO is not written");
+}
+
+/* csr_begin: the runner marks each action as started; csr_result without it is refused */
+static void t_csr_begin_contract(void)
+{
+    csr_state s, b2;
+    csr_action a, other;
+    int bios[2] = { -10, -10 }, k;
+    printf("t_csr_begin_contract\n");
+    init_or_die(&s, 2, bios, -30);
+    b2 = s;
+    SAY(csr_result(&s, 0, "wrong result") == -1 && !memcmp(&b2, &s, sizeof s), "csr_result with no action begun: refused (-1), nothing changes");
+    csr_next(&s, &a);
+    other = a;
+    other.test_idx = 1;
+    SAY(csr_begin(&s, &other) == -1 && !s.inflight, "csr_begin of an action csr_next did not give: refused");
+    other = a;
+    other.want[0] = -12;
+    SAY(csr_begin(&s, &other) == -1 && !s.inflight, "csr_begin with other values: refused");
+    SAY(csr_begin(&s, NULL) == -1 && csr_begin(NULL, &a) == -1, "NULL: refused");
+    SAY(csr_begin(&s, &a) == 0 && s.inflight == 1, "csr_begin of csr_next's action: begun");
+    SAY(csr_begin(&s, &a) == -1 && s.inflight == 1, "a second csr_begin while it is in flight: refused");
+    SAY(csr_result(&s, 1, NULL) == 0 && !s.inflight && s.c[0].state == CSR_STEPPING, "csr_result: 0, applied");
+    SAY(csr_result(&s, 1, NULL) == -1 && s.c[0].state == CSR_STEPPING && s.c[0].value == -12, "a second csr_result: refused, nothing changes");
+    csr_next(&s, &a);
+    csr_begin(&s, &a);
+    csr_crash(&s, 0, -12, "crashed the PC");
+    SAY(!s.inflight && csr_result(&s, 1, NULL) == -1, "after csr_crash no action is in flight: csr_result refused");
+    for (k = 0; k < 300; k++) { csr_next(&s, &a); if (a.kind == CSR_ACT_DONE) break; csr_begin(&s, &a); csr_result(&s, 1, NULL); }
+    SAY(a.kind == CSR_ACT_DONE && csr_begin(&s, &a) == -1 && csr_result(&s, 1, NULL) == -1, "DONE: nothing to begin, nothing to report");
 }
 
 static void t_csr_empty_rotation(void)
@@ -931,7 +973,7 @@ static void t_csr_late_wait_fail_untied(void)
     int bios[1] = { -10 }, k;
     printf("t_csr_late_wait_fail_untied\n");
     init_or_die(&s, 1, bios, -12);
-    for (k = 0; k < 100; k++) { csr_next(&s, &a); if (a.kind == CSR_ACT_LATE_WAIT) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 100; k++) { next_(&s, &a); if (a.kind == CSR_ACT_LATE_WAIT) break; csr_result(&s, 1, NULL); }
     csr_result(&s, 0, "an error not tied to a core");
     SAY(s.phase == CSR_PH_DONE && s.c[0].found == -12, "an untied error in the late wait: DONE, nothing charged (the runner marks it)");
 }
@@ -980,6 +1022,18 @@ static void t_csr_init_bad(void)
 }
 
 /* ------------------------------------------------------------------ JSON */
+/* r read back from s's record j: equal to s when no action is in flight; else no action in flight and the same record */
+static int same_resume(const csr_state *s, const csr_state *r, const char *j)
+{
+    char *j2;
+    int ok;
+    if (!s->inflight) return state_eq(s, r) && !memcmp(s, r, sizeof *s);
+    j2 = csr_json(r);
+    ok = !r->inflight && j2 && !strcmp(j, j2);
+    free(j2);
+    return ok;
+}
+
 static char *json_of(const csr_state *s) { char *j = csr_json(s); if (!j) { printf("  FAIL  csr_json NULL\n"); fails++; exit(1); } return j; }
 
 static void t_csr_json_roundtrip(void)
@@ -991,9 +1045,9 @@ static void t_csr_json_roundtrip(void)
     printf("t_csr_json_roundtrip\n");
     csr_init(&s, core, bios, 3, -30, CSR_CAP, why, sizeof why);
     for (k = 0; k < 300; k++) {   /* every state on the way, each one through JSON and back */
-        csr_next(&s, &a);
+        next_(&s, &a);
         j = json_of(&s);
-        if (csr_from_json(j, &r, why, sizeof why) || !state_eq(&s, &r) || memcmp(&s, &r, sizeof s)) { ok = 0; printf("        step %d: %s\n%s\n", k, why, j); }
+        if (csr_from_json(j, &r, why, sizeof why) || !same_resume(&s, &r, j)) { ok = 0; printf("        step %d: %s\n%s\n", k, why, j); }
         free(j);
         steps++;
         if (a.kind == CSR_ACT_DONE) break;
@@ -1005,10 +1059,11 @@ static void t_csr_json_roundtrip(void)
     {   /* the void verdict (cur -1) survives too */
         int b1[2] = { -10, -10 };
         init_or_die(&s, 2, b1, -20);
-        for (k = 0; k < 100; k++) { csr_next(&s, &a); if (s.phase == CSR_PH_FINAL) break; csr_result(&s, 1, NULL); }
-        csr_late_error(&s, 1);
+        for (k = 0; k < 100; k++) { next_(&s, &a); if (s.phase == CSR_PH_FINAL) break; csr_result(&s, 1, NULL); }
+        csr_late_error(&s, 1);   /* during core 0's turn: core 1 raised, core 0's turn void */
         j = json_of(&s);
-        SAY(!csr_from_json(j, &r, why, sizeof why) && !memcmp(&s, &r, sizeof s) && r.cur == -2, "PH_FINAL with cur -2 - 0 (void, core 0) round-trips");
+        SAY(s.inflight == 2 && !csr_from_json(j, &r, why, sizeof why) && !r.inflight && r.phase == CSR_PH_FINAL && r.cur == 0 &&
+            r.c[1].found == -18 && r.final_round == 2, "a record written mid-action resumes with no action in flight (the void dropped, the round restarted)");
         free(j);
     }
 }
@@ -1050,7 +1105,7 @@ static void t_csr_json_bad(void)
     char *j, *t, cut[4096];
     printf("t_csr_json_bad\n");
     init_or_die(&s, 2, bios, -30);
-    for (k = 0; k < 3; k++) { csr_next(&s, &a); csr_result(&s, 1, NULL); }   /* core 0 STEPPING at -16 */
+    for (k = 0; k < 3; k++) { next_(&s, &a); csr_result(&s, 1, NULL); }   /* core 0 STEPPING at -16 */
     j = json_of(&s);
     SAY(strlen(j) < sizeof cut, "the record fits the test's buffer");
     for (k = 1, ok = 1; k < (int)strlen(j); k++) {   /* every truncation */
@@ -1095,22 +1150,21 @@ static void t_csr_json_bad(void)
     t = subst(j, "\"core\":1,\"bios\":-10,\"state\":\"wait\"", "\"core\":1,\"bios\":51,\"state\":\"wait\"");
     SAY(t && bad_json(t, "wait bios 51"), "a waiting core with bios 51: -1"); free(t);
     t = subst(j, "\"cur\":0", "\"cur\":-1"); SAY(t && bad_json(t, "cores cur -1"), "PH_CORES with cur -1: -1"); free(t);
-    t = subst(j, "\"cur\":0", "\"cur\":-3"); SAY(t && bad_json(t, "cores void with open core"), "PH_CORES void while a core is stepping: -1"); free(t);
-    t = subst(j, "\"cur\":0", "\"cur\":-4"); SAY(t && bad_json(t, "cur below -1-n"), "cur below -1 - n: -1"); free(t);
+    t = subst(j, "\"cur\":0", "\"cur\":-2"); SAY(t && bad_json(t, "cur -2"), "cur -2: -1"); free(t);
     free(j);
     {   /* SKIPPED needs a positive BIOS CO (M9); BIOS_FAIL with one is fine; CAP_FAIL with one cannot be */
         int bp[2] = { 3, -10 };
         csr_state r;
         char why[160];
         init_or_die(&s, 2, bp, -30);
-        csr_next(&s, &a);
+        next_(&s, &a);
         csr_result(&s, 1, NULL);
         j = json_of(&s);
         SAY(strstr(j, "\"state\":\"skipped\"") != NULL, "core 0 (+3) SKIPPED");
         t = subst(j, "\"core\":0,\"bios\":3", "\"core\":0,\"bios\":-5"); SAY(t && bad_json(t, "skipped -5"), "SKIPPED with bios -5: -1 (M9)"); free(t);
         free(j);
         init_or_die(&s, 2, bp, -30);
-        csr_next(&s, &a);
+        next_(&s, &a);
         csr_result(&s, 0, "wrong result");
         j = json_of(&s);
         SAY(s.c[0].state == CSR_BIOS_FAIL && !csr_from_json(j, &r, why, sizeof why) && !memcmp(&s, &r, sizeof s), "BIOS_FAIL with bios +3 is accepted (a legitimate state)");
@@ -1123,7 +1177,7 @@ static void t_csr_json_bad(void)
     }
     init_or_die(&s, 2, bios, -30);
     /* found outside -50..50, and a FOUND value that cannot be */
-    for (k = 0; k < 40; k++) { csr_next(&s, &a); if (s.c[0].state == CSR_FOUND) break; csr_result(&s, 1, NULL); }
+    for (k = 0; k < 40; k++) { next_(&s, &a); if (s.c[0].state == CSR_FOUND) break; csr_result(&s, 1, NULL); }
     j = json_of(&s);
     t = subst(j, "\"found\":-30", "\"found\":-31"); SAY(t && bad_json(t, "found below floor"), "found -31 below the floor -30: -1 (M7)"); free(t);
     t = subst(j, "\"core\":0,\"bios\":-10", "\"core\":0,\"bios\":3"); SAY(t && bad_json(t, "found +3 bios"), "FOUND -30 on a core with a BIOS CO of +3: -1 (C-1)"); free(t);
@@ -1175,7 +1229,7 @@ static void t_csr_random_terminates(void)
         h = headroom(&s);
         for (k = 0;; k++) {
             long p2, h2;
-            csr_next(&s, &a);
+            next_(&s, &a);
             if (!action_ok(&s, &a, why, sizeof why)) { if (!bad_want++) snprintf(first, sizeof first, "seed %d action %d: %s", seed, k, why); break; }
             if (a.kind == CSR_ACT_DONE) break;
             if (k >= bound) { if (!bad_bound++) snprintf(first, sizeof first, "seed %d: past the bound %ld", seed, bound); break; }
@@ -1210,7 +1264,7 @@ static int rt_ok(const csr_state *s, char *why, size_t wn)
 {
     csr_state r;
     char *j = csr_json(s);
-    int ok = j && !csr_from_json(j, &r, why, wn) && !memcmp(s, &r, sizeof r);
+    int ok = j && !csr_from_json(j, &r, why, wn) && same_resume(s, &r, j);
     if (j && ok) why[0] = 0;
     else if (!j) snprintf(why, wn, "csr_json NULL");
     else if (!why[0]) snprintf(why, wn, "read back differently");
@@ -1239,7 +1293,7 @@ static void t_csr_random_events(void)
         for (k = 0; k < 20 * bound; k++) {
             long phi, h, p2, h2;
             int ev = rr(1, 100);
-            csr_next(&s, &a);
+            next_(&s, &a);
             if (!action_ok(&s, &a, why, sizeof why)) { if (!bad_want++) snprintf(first, sizeof first, "seed %d action %d: %s", seed, k, why); break; }
             if (a.kind == CSR_ACT_DONE) break;
             if (!rt_ok(&s, why, sizeof why)) { if (!bad_json++) snprintf(first, sizeof first, "seed %d json after next: %s", seed, why); }
@@ -1329,7 +1383,7 @@ static void t_csr_random_threshold(void)
         bound = bound_of(&s);
         for (k = 0; k < 20 * bound + 100; k++) {
             int pass;
-            csr_next(&s, &a);
+            next_(&s, &a);
             if (!action_ok(&s, &a, why, sizeof why)) { if (!bad_want++) snprintf(first, sizeof first, "seed %d action %d: %s", seed, k, why); break; }
             if (a.kind == CSR_ACT_DONE) break;
             if (late && rr(1, 100) <= 4) csr_late_error(&s, rr(0, n - 1));   /* mid-action */
@@ -1388,7 +1442,7 @@ static void t_csr_json_fuzz(void)
         init_or_die(&s, n, bios, F);
         steps = rr(0, 60);
         for (k = 0; k < steps; k++) {
-            csr_next(&s, &a);
+            next_(&s, &a);
             if (a.kind == CSR_ACT_DONE) break;
             if (rr(1, 10) == 1) csr_late_error(&s, rr(0, n - 1));
             csr_result(&s, rr(0, 2) != 0, "wrong result");
@@ -1411,7 +1465,7 @@ static void t_csr_json_fuzz(void)
         accepted++;
         bound = bound_of(&r);
         for (k = 0; k < 20 * bound + 200; k++) {
-            csr_next(&r, &a);
+            next_(&r, &a);
             if (!action_ok(&r, &a, why, sizeof why)) { if (!bad_want++) snprintf(first, sizeof first, "seed %d (%s) action %d: %s", seed, tok, k, why); break; }
             if (a.kind == CSR_ACT_DONE) break;
             if (rr(1, 20) == 1) csr_late_error(&r, rr(0, r.n - 1));
@@ -1458,6 +1512,7 @@ int main(void)
     t_csr_late_own_core_double();
     t_csr_late_hole();
     t_csr_never_write_excluded();
+    t_csr_begin_contract();
     t_csr_empty_rotation();
     t_csr_late_wait_fail_untied();
     t_csr_table();

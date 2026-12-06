@@ -30,22 +30,24 @@
  * [CS_CO_MIN, CSR_CAP], K applied last. A core's own BIOS value is the one exception: it is never a write (a core with a
  * positive BIOS CO keeps want = b, owner Q6). In PH_CORES only the test core's want differs from its BIOS value.
  *
- * The verdict in flight: after a csr_next of kind CSR_ACT_TEST / CSR_ACT_LATE_WAIT the runner always calls csr_result
- * (or csr_crash after a crash and Resume), also when a csr_late_error came in during the action. A csr_late_error
- * that restarts the final run (PH_FINAL / PH_LATE), or that names the core under test in PH_CORES, makes that verdict
- * VOID until the next csr_result:
- *   - cur = -2 - k: the verdict belongs to core k (the test in flight, or the next one when the error came between
- *     actions). A PASS is dropped (its test ran with values that no longer hold); a FAIL is always charged to core k
- *     as it stands now (PH_CORES: a fail of its present step; PH_FINAL: a final-run fail, no second restart of the
- *     round). csr_next gives core k's test again (its present step / its final turn) with the values that hold now.
- *   - cur = -1 in PH_FINAL: no core (a late wait was in flight, or the core whose turn it was has ended). csr_next
- *     gives a late wait with every found value, and its verdict is dropped: no test verdict is dropped this way.
- *   csr_from_json accepts both. A dropped PASS only repeats a test. A FAIL is never dropped, with one exception (the
- *   "hole", tests/co_search_unit.c t_csr_late_hole): an error between actions that ENDS the core about to be tested
- *   (BIOS_FAIL at its BIOS check, or a back-off reaching its BIOS value) while other cores are still to come leaves
- *   the void on that core, and the next core's first verdict is then dropped once and its test repeated. In flight
- *   (the case the runner uses) that verdict is the ended core's own and dropping it is right; the module cannot tell
- *   the two windows apart, because csr_next is const.
+ * The runner contract (Tasks 10 and 11):
+ *   csr_next(s, &a)          what to do next (const: asking changes nothing);
+ *   csr_begin(s, &a)         right before the action starts (before any CO of it is written). Refused (-1) when an
+ *                            action is already in flight, at DONE, or when a is not what csr_next gives now;
+ *   ... the action runs; csr_late_error(s, j) for every machine-check error tied to another core ...
+ *   csr_result(s, pass, why) its verdict. Refused (-1), with nothing changed, when no action was begun (a contract
+ *                            error: no csr_begin, a second csr_result, or after csr_crash);
+ *   csr_crash(s, k, v, why)  at Resume after the PC went down (no csr_result follows; no action is in flight after it).
+ * csr_late_error may come at any time; csr_begin is what tells the two windows apart:
+ *   - in flight (begun, no verdict yet): an error that restarts the final run (PH_FINAL / PH_LATE), or that names the
+ *     core under test in PH_CORES, makes the action VOID (inflight = 2): its PASS is dropped (it ran with values that
+ *     no longer hold), its FAIL is still charged to the core under test as it stands now (PH_CORES: a fail of its
+ *     present step; PH_FINAL: a final-run fail, without a second restart of the round). A late wait's verdict is
+ *     dropped. A FAIL is never dropped.
+ *   - between actions: nothing is void. The core about to be tested is charged (a fail of its step, STEPPING at its
+ *     last Quick pass); a final-run error restarts the round; the next action and its verdict are real.
+ * csr_json writes the state as Resume finds it, with no action in flight: an action cut short is tested again, a void
+ * one is dropped. csr_from_json gives inflight = 0.
  *
  * Indexes: test_idx, want[] and every idx argument are indexes into c[] (0 .. n - 1); "Core N" is c[i].core.
  *
@@ -77,8 +79,9 @@ typedef struct {
     int floor, cap, n;
     csr_core c[CT_MAX_CORES];
     int phase, cur, final_round;    /* cur: the index under test (PH_CORES) or whose final turn it is (PH_FINAL);
-                                       -1 in PH_LATE / PH_DONE; -2 - k or -1 while the verdict in flight is void
-                                       (see above) */
+                                       -1 in PH_LATE / PH_DONE (and in PH_FINAL while a void late wait is in flight) */
+    int inflight;                   /* 0: no action in flight; 1: begun (csr_begin); 2: begun and void (see above).
+                                       Not in the record: csr_from_json gives 0 */
 } csr_state;
 typedef struct {
     int kind, test_idx, set;        /* test_idx and set: -1 for CSR_ACT_LATE_WAIT / CSR_ACT_DONE */
@@ -89,7 +92,9 @@ typedef struct {
    0 .. CT_MAX_CORES - 1, every BIOS value in CS_CO_MIN .. CS_CO_MAX (a value outside is not believed) */
 int   csr_init(csr_state *s, const int *core, const int *bios, int n, int floor, int cap, char *why, size_t wn);
 void  csr_next(const csr_state *s, csr_action *a);
-void  csr_result(csr_state *s, int pass, const char *why);     /* verdict of the last CSR_ACT_TEST (or the late wait: pass = no error) */
+int   csr_begin(csr_state *s, const csr_action *a);            /* 0 = begun; -1 = refused (see the runner contract) */
+int   csr_result(csr_state *s, int pass, const char *why);     /* verdict of the begun CSR_ACT_TEST (or late wait: pass = no error
+                                                                   tied to no core); 0, or -1 = refused: no action begun */
 /* "value failed on core idx" (value chosen by the crash charge, Task 11), the PC went down: no verdict follows.
    BIOS_CHECK (or WAIT): BIOS_FAIL; STEPPING / REFINE / CONFIRM / BACKING_OFF: back off from value, no refine, but
    never to a CO deeper than the deepest back-off a failure of the present step could give (STEPPING v: v + 2,
@@ -98,25 +103,17 @@ void  csr_result(csr_state *s, int pass, const char *why);     /* verdict of the
    charged by that verdict - no change; else in PH_CORES CAP_FAIL at K or back off from max(value, found) (reopened),
    in PH_FINAL / PH_LATE a final-run fail. BIOS_FAIL / CAP_FAIL / SKIPPED, PH_DONE, a bad idx: no change */
 void  csr_crash(csr_state *s, int idx, int value, const char *why);
-/* a machine-check error tied to core idx (design 10: its last value + 2, capped at b).
-   WHEN it may be called:
-   - PH_CORES, idx a FOUND, WAIT, reopened or excluded core: at ANY time (in an action or between actions, and at
-     Resume: Task 11's "returning" row). It never touches the verdict in flight.
-       FOUND: CAP_FAIL "machine-check error at your BIOS value" when found >= K, else back off from found (reopened);
-       WAIT: BIOS_FAIL "machine-check error before its turn, at your BIOS value"; a reopened core still waiting its
-       turn: no change (one error is charged once).
-   - PH_CORES, idx the core under test, and PH_FINAL / PH_LATE: ONLY while an action is in flight (between a csr_next
-     and its csr_result). The runner reports an error tied to the core under test as that test's FAIL (csr_result),
-     not here. Outside that window the call is not refused - the module cannot see the window (csr_next is const) -
-     but charged so that it stays safe in both:
-       the core under test: a fail of its step charged at the shallower of its step's value and its last Quick pass
-       (STEPPING; so never at a value that was not on the core), the verdict void for it (cur = -2 - idx); a second
-       error before that verdict: no change. When it ended and was the last core, the final run starts with the
-       void late wait (cur = -1).
-       PH_FINAL / PH_LATE, a FOUND core: a final-run fail (final_round++), the verdict void for the turn's core
-       (cur = -2 - k), or for no core (cur = -1) after a late wait or when that core has ended.
-       The one case left is the hole described above.
-   - BIOS_FAIL / CAP_FAIL / SKIPPED (F26), PH_DONE, a bad idx: no change, at any time. */
+/* a machine-check error tied to core idx (design 10: its last value + 2, capped at b), at any time (see the runner
+   contract for in flight vs between actions). PH_CORES:
+     FOUND: CAP_FAIL "machine-check error at your BIOS value" when found >= K, else back off from found (reopened);
+     WAIT: BIOS_FAIL "machine-check error before its turn, at your BIOS value";
+     the core under test / about to be tested: a fail of its step, charged at the shallower of its step's value and
+     its last Quick pass (STEPPING) - never at a value that was not on the core; in flight the action is void, and a
+     second error in the same action is not charged again (the runner reports an error tied to the test core as
+     the test's FAIL through csr_result; this path is for the rest);
+     a reopened core still waiting its turn: no change (one error is charged once).
+   PH_FINAL / PH_LATE, a FOUND core: a final-run fail (final_round++), the rotation restarts.
+   BIOS_FAIL / CAP_FAIL / SKIPPED (F26), PH_DONE, a bad idx: no change. */
 void  csr_late_error(csr_state *s, int idx);
 int   csr_ceiling(const csr_state *s, int idx);                /* K = min(cap, bios) of core idx; CS_CO_NONE for a bad idx */
 int   csr_table(const csr_state *s, char *b, size_t n);        /* "Core 0: -27, Core 1: -24, ..." (FOUND cores only); returns the found count */

@@ -142,15 +142,6 @@ static void final_fail(csr_state *s, int i, const char *why, int bump)
     if (bump) s->final_round++;
 }
 
-/* the verdict in flight is VOID (co_search.h): cur = -2 - k names core k (its PASS is dropped, its FAIL is charged to
-   it), cur = -1 in PH_FINAL names no core (a late wait comes next and its verdict is dropped) */
-static int void_core(const csr_state *s) { return s->cur <= -2 && -2 - s->cur < s->n ? -2 - s->cur : -1; }
-static int is_void(const csr_state *s)
-{
-    return (s->phase == CSR_PH_CORES && s->cur <= -2) || (s->phase == CSR_PH_FINAL && s->cur < 0);
-}
-/* the core whose test is in flight (or comes next): cur, or the void core; -1 for none */
-static int test_core(const csr_state *s) { return s->cur >= 0 ? s->cur : void_core(s); }
 /* may core i be handed a CO other than its BIOS value: never a positive-BIOS core, never an excluded one */
 static int writable(const csr_state *s, int i)
 {
@@ -267,21 +258,7 @@ void csr_next(const csr_state *s, csr_action *a)
     for (j = 0; j < CT_MAX_CORES; j++) a->want[j] = CS_CO_NONE;
     if (!ok_n(s)) return;
     for (j = 0; j < s->n; j++) a->want[j] = s->c[j].bios;
-    if (is_void(s)) {   /* the void action: the void core's test again (its present step / its final turn), or a wait */
-        int k = void_core(s);
-        if (s->phase == CSR_PH_FINAL) {
-            if (k >= 0 && s->c[k].state == CSR_FOUND) {
-                a->kind = CSR_ACT_TEST;
-                a->test_idx = k;
-                a->set = CSR_STANDARD;
-            } else a->kind = CSR_ACT_LATE_WAIT;
-            want_final(s, a);
-            return;
-        }
-        /* PH_CORES: the void core's present step when it is still searched, else the next test as usual */
-    }
     resolve(s, &ph, &idx);
-    if (ph == CSR_PH_CORES && is_void(s) && void_core(s) >= 0 && searching(s->c[void_core(s)].state)) idx = void_core(s);
     if (ph == CSR_PH_CORES) {
         const csr_core *c = &s->c[idx];
         int st = c->state == CSR_WAIT ? CSR_BIOS_CHECK : c->state;
@@ -345,31 +322,46 @@ static void step(csr_state *s, int i, int pass, const char *why)
     }
 }
 
-void csr_result(csr_state *s, int pass, const char *why)
+static int same_action(const csr_action *x, const csr_action *y, int n)
 {
-    if (!ok_n(s)) return;
+    int j;
+    if (x->kind != y->kind || x->test_idx != y->test_idx || x->set != y->set) return 0;
+    for (j = 0; j < n; j++) if (x->want[j] != y->want[j]) return 0;
+    return 1;
+}
+
+int csr_begin(csr_state *s, const csr_action *a)
+{
+    csr_action mine;
+    if (!ok_n(s) || !a || s->inflight) return -1;
+    csr_next(s, &mine);
+    if (mine.kind == CSR_ACT_DONE || !same_action(&mine, a, s->n)) return -1;
+    s->inflight = 1;
+    return 0;
+}
+
+int csr_result(csr_state *s, int pass, const char *why)
+{
+    int v;
+    if (!ok_n(s) || !s->inflight) return -1;   /* no action begun: a contract error, nothing changes */
+    v = s->inflight == 2;
+    s->inflight = 0;
     switch (s->phase) {
     case CSR_PH_CORES:
-        if (is_void(s)) {   /* a PASS is dropped; a FAIL is charged to the void core as it stands now */
-            int k = void_core(s);
-            if (!pass && k >= 0 && searching(s->c[k].state)) step(s, k, 0, why);
-            s->cur = k >= 0 && searching(s->c[k].state) ? k : -1;
-            settle(s);
-            return;
-        }
-        if (s->cur < 0 || s->cur >= s->n || !searching(s->c[s->cur].state)) { settle(s); return; }
-        step(s, s->cur, pass, why);
+        if (s->cur < 0 || s->cur >= s->n || !searching(s->c[s->cur].state)) { settle(s); return 0; }   /* its core ended */
+        if (v && pass) { settle(s); return 0; }   /* void: a PASS ran with values that no longer hold - dropped */
+        step(s, s->cur, pass, why);               /* (a void FAIL is charged to the core as it stands now) */
         settle(s);
-        return;
+        return 0;
     case CSR_PH_FINAL:
-        if (is_void(s)) {   /* the round was restarted by a late error: a PASS is dropped, a FAIL charged to its core */
-            int k = void_core(s);
-            if (!pass && k >= 0 && s->c[k].state == CSR_FOUND) final_fail(s, k, why && *why ? why : "failed", 0);
+        if (v) {   /* the round was restarted by a late error: a PASS is dropped, a FAIL charged to its core */
+            if (!pass && s->cur >= 0 && s->cur < s->n && s->c[s->cur].state == CSR_FOUND)
+                final_fail(s, s->cur, why && *why ? why : "failed", 0);
             s->cur = -1;
             settle(s);
-            return;
+            return 0;
         }
-        if (s->cur >= s->n || s->c[s->cur].state != CSR_FOUND) { s->cur = -1; settle(s); return; }
+        if (s->cur < 0 || s->cur >= s->n || s->c[s->cur].state != CSR_FOUND) { s->cur = -1; settle(s); return 0; }
         if (pass) {
             int nx = first_found(s, s->cur + 1);
             if (nx >= 0) s->cur = nx;
@@ -379,13 +371,13 @@ void csr_result(csr_state *s, int pass, const char *why)
             s->cur = -1;
             settle(s);
         }
-        return;
+        return 0;
     case CSR_PH_LATE:   /* an error tied to a core came through csr_late_error; one tied to none charges nothing */
         s->phase = CSR_PH_DONE;
         s->cur = -1;
-        return;
+        return 0;
     default:
-        return;
+        return 0;
     }
 }
 
@@ -393,6 +385,8 @@ void csr_crash(csr_state *s, int idx, int value, const char *why)
 {
     csr_core *c;
     const char *w = why && *why ? why : W_CRASH;
+    if (!ok_n(s)) return;
+    s->inflight = 0;   /* the PC went down: no action is in flight, no verdict follows */
     if (!ok_idx(s, idx)) return;
     c = &s->c[idx];
     if (s->phase == CSR_PH_DONE) return;
@@ -420,35 +414,29 @@ void csr_late_error(csr_state *s, int idx)
     if (!ok_idx(s, idx)) return;
     c = &s->c[idx];
     if (s->phase == CSR_PH_CORES) {
-        if (idx == test_core(s)) {
+        if (idx == s->cur && searching(c->state)) {
             /* the core under test (in flight) or about to be tested (between actions): its step fails, charged at the
-               shallower of its step's value and the last value that passed on it (STEPPING), so never at a value that
-               was not on the core; the verdict in flight is void for it (a PASS dropped, a FAIL charged to it). Once
-               void for it, a second error in the same action is not charged again */
-            if (s->cur >= 0 && searching(c->state)) {
-                int v = c->value;
-                if (c->state == CSR_STEPPING && c->best_quick != CS_CO_NONE) v = imax(v, c->best_quick);
-                charge_step(s, idx, v, W_LATE_TEST, W_BIOS_FAIL);
-                s->cur = -2 - idx;
-                if (!searching(c->state) && first_open(s) < 0) {
-                    /* it ended and was the last core: the final run is next. Its first action is a late wait with every
-                       found value (the void with no core), so the verdict in flight - this core's - is dropped, and
-                       no test verdict is lost when the error came between actions */
-                    s->phase = CSR_PH_FINAL;
-                    s->final_round = first_found(s, 0) >= 0 ? 1 : 0;
-                    s->cur = -1;
-                }
-            }
+               shallower of its step's value and its last Quick pass (STEPPING), so never at a value that was not on
+               the core. In flight, the action is void (its PASS dropped, its FAIL still charged); a second error in
+               the same action is not charged again. Between actions nothing is void: the next verdict is real */
+            int v = c->value;
+            if (s->inflight == 2) return;
+            if (c->state == CSR_STEPPING && c->best_quick != CS_CO_NONE) v = imax(v, c->best_quick);
+            charge_step(s, idx, v, W_LATE_TEST, W_BIOS_FAIL);
+            if (s->inflight) s->inflight = 2;
+            else settle(s);
         } else if (c->state == CSR_FOUND) charge_found(s, idx, c->found, W_LATE_BIOS, W_LATE_AFTER);
         else if (c->state == CSR_WAIT) bios_fail(c, W_LATE_WAIT);
         /* a reopened core still waiting its turn: charged once already */
     } else if ((s->phase == CSR_PH_FINAL || s->phase == CSR_PH_LATE) && c->state == CSR_FOUND) {
-        /* the turn in flight (or next) keeps its core: its PASS is dropped (it ran with values that no longer hold),
-           its FAIL is charged to it; a late wait in flight names no core */
-        int k = s->phase == CSR_PH_FINAL ? test_core(s) : -1;
+        /* a final-run fail; the rotation restarts. In flight the turn (or late wait) is void: its PASS dropped, its
+           FAIL charged to its core after all. Between actions the next turn simply starts the new round */
+        int was_late = s->phase == CSR_PH_LATE;
         final_fail(s, idx, W_LATE_AFTER, 1);
         s->phase = CSR_PH_FINAL;
-        s->cur = k >= 0 && s->c[k].state == CSR_FOUND ? -2 - k : -1;
+        if (was_late) s->cur = -1;   /* (a late wait names no core) */
+        if (s->inflight) s->inflight = 2;
+        else { s->cur = -1; settle(s); }
     }
 }
 
@@ -484,13 +472,23 @@ static void j_co(FILE *f, const char *key, int v)
     else fprintf(f, ",\"%s\":%d", key, v);
 }
 
-char *csr_json(const csr_state *s)
+/* the record: the state as Resume finds it, with no action in flight. An action in flight is cut short (Resume tests
+   its step again); a void one is dropped as csr_result would drop its PASS (a final round restarts) */
+char *csr_json(const csr_state *st)
 {
     char *buf = NULL;
     size_t len = 0;
     FILE *f;
     int i, n;
-    if (!s) return NULL;
+    csr_state view;
+    const csr_state *s = &view;
+    if (!st) return NULL;
+    view = *st;
+    if (ok_n(&view) && view.inflight == 2) {
+        if (view.phase == CSR_PH_FINAL) view.cur = -1;
+        settle(&view);
+    }
+    view.inflight = 0;
     if (!(f = open_memstream(&buf, &len))) return NULL;
     n = ok_n(s) ? s->n : 0;
     fprintf(f, "{\"floor\":%d,\"cap\":%d,\"n\":%d,\"phase\":\"%s\",\"cur\":%d,\"final_round\":%d,\"cores\":[",
@@ -569,7 +567,7 @@ int csr_from_json(const char *obj, csr_state *s, char *why, size_t wn)
     what = "phase";
     if (!j_word(tj_key(obj, "phase"), ph_words, NWORDS(ph_words), &s->phase)) goto bad;
     what = "cur";
-    if (!j_int(tj_key(obj, "cur"), &s->cur, 0) || s->cur < -1 - s->n || s->cur >= s->n) goto bad;
+    if (!j_int(tj_key(obj, "cur"), &s->cur, 0) || s->cur < -1 || s->cur >= s->n) goto bad;
     what = "final_round";
     if (!j_int(tj_key(obj, "final_round"), &s->final_round, 0) || s->final_round < 0 || s->final_round > 1000000) goto bad;
     what = "cores";
@@ -636,18 +634,11 @@ int csr_from_json(const char *obj, csr_state *s, char *why, size_t wn)
     }
     what = "the core under test";
     if (s->phase == CSR_PH_CORES) {
-        if (s->final_round != 0 || s->cur == -1) goto bad;
-        if (s->cur >= 0 && !searching(s->c[s->cur].state)) goto bad;
-        /* the void core: its step was charged (back-off, AT_BIOS or BIOS_FAIL), no other core is mid-step */
-        if (s->cur <= -2) {
-            int st = s->c[-2 - s->cur].state;
-            if (open || (st != CSR_BACKING_OFF && st != CSR_FOUND && st != CSR_BIOS_FAIL)) goto bad;
-        }
+        if (s->final_round != 0 || s->cur < 0 || !searching(s->c[s->cur].state)) goto bad;
         /* one core searched at a time: a core in its BIOS check, stepping, refine or confirm is the one under test */
         if (open > 1 || (open == 1 && (s->cur < 0 || s->c[s->cur].state == CSR_BACKING_OFF))) goto bad;
     } else if (s->phase == CSR_PH_FINAL) {
-        if (s->cur >= 0 && s->c[s->cur].state != CSR_FOUND) goto bad;
-        if (s->cur <= -2 && s->c[-2 - s->cur].state != CSR_FOUND) goto bad;
+        if (s->cur < 0 || s->c[s->cur].state != CSR_FOUND) goto bad;
     } else if (s->cur != -1) goto bad;
     return 0;
 bad:
