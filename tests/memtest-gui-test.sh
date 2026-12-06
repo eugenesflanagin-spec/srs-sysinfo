@@ -306,6 +306,11 @@ for mode in hook nohook; do
     has "$TMP/gui-r2$mode.log" "srs-redact: 1" "$mode: the Redact global is as it was after Save report (1, not reset to 0)"
 done
 clear_rec; rm -f "$XDG_CACHE_HOME"/srs/memtest-*.txt
+printf '%s\n' "wait-running 15" "wait-idle 40" "press save" dump quit >|"$TMP/script-maskfail"
+gui maskfail SRS_TEST_MEMTEST_AUTOSTART=1 SRS_TEST_MEMTEST_PROFILE="$TMP/hostmini.srsmt" SRS_TEST_MEMTEST_MASKFAIL=1
+ls "$XDG_CACHE_HOME"/srs/memtest-*.txt >/dev/null 2>&1 && bad "masking failed but a report was saved" || ok "masking fails: no report file is written"
+has "$TMP/gui-maskfail.log" "Could not mask the report, so it was not saved." "  ... and the window says so"
+clear_rec; rm -f "$XDG_CACHE_HOME"/srs/memtest-*.txt
 [ "${MTG_ONLY:-}" = fix1 ] && { [ $fail = 0 ] && echo "memtest-gui-test (fix1): ALL OK" || echo "memtest-gui-test (fix1): SOME FAILED"; exit $fail; }
 
 echo "== tab-opens: the tab, the four boxes, the made-up cores"

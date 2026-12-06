@@ -1015,12 +1015,16 @@ static char *save_masked(const char *t)
     int hook = H.redacted && !(testing() && getenv("SRS_TEST_MEMTEST_NOREDACTHOOK"));
     char *r;
     int prev;
+    if (testing() && getenv("SRS_TEST_MEMTEST_MASKFAIL")) return NULL;   /* tests: the masking fails */
     if (hook) return H.redacted(t);
     prev = srs_redact;
     srs_redact = 1;
     r = srs_redact_text(t);
     srs_redact = prev;
-    return r ? r : g_strdup(t);
+    if (r) return r;
+    /* srs_redact_text gives NULL both for "nothing to mask" and when it ran out of memory: tell them apart with a copy of our own;
+       if even that fails the text is not saved (never saved unmasked on a doubt) */
+    return g_try_malloc(1) ? g_strdup(t) : NULL;
 }
 static void on_save(GtkWidget *b, gpointer d)
 {
@@ -1030,7 +1034,8 @@ static void on_save(GtkWidget *b, gpointer d)
     if (!G.have || !(t = report_text())) return;
     r = save_masked(t);   /* the saved file follows Options > Redact, as Copy does (fails closed: see save_masked) */
     g_free(t);
-    if (r && mtest_save_text(r, path, sizeof path) == 0) snprintf(G.saved, sizeof G.saved, "%s", path);
+    if (!r) snprintf(G.note, sizeof G.note, "Could not mask the report, so it was not saved.");
+    else if (mtest_save_text(r, path, sizeof path) == 0) snprintf(G.saved, sizeof G.saved, "%s", path);
     else snprintf(G.note, sizeof G.note, "The report could not be saved (no ~/.cache/srs folder to write in).");
     free(r);
     status_update();
