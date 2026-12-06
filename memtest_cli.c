@@ -31,7 +31,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+/* the controller can produce up to 13 warnings (sizing 8 at most, lock limit, battery, DIMM temperature, heavy programs, steps
+   not available, profile notes); room for all of them, none is dropped */
+#define MT_CLI_MAXW 16
+_Static_assert(MT_CLI_MAXW >= 8 + 5, "room for every warning mtest_precheck can give");
 
 static volatile sig_atomic_t g_sig;
 static void on_sig(int s) { (void)s; g_sig = 1; }
@@ -192,9 +198,18 @@ static void record_path(char *b, size_t n)
 static int discard_record(int yes)
 {
     mtest_status st;
-    int crashed = 0, have = mtest_record_get(&st, NULL, &crashed);
+    struct stat sb;
+    int crashed = 0, have, fd;
     char path[700];
     record_path(path, sizeof path);
+    /* the file itself first: only a regular file of this user is ever classified or removed (a symlink, a directory or another
+       user's file in the state folder is not SRS's record to touch) */
+    if (lstat(path, &sb) == 0 && (!S_ISREG(sb.st_mode) || sb.st_uid != geteuid())) {
+        fprintf(stderr, "memtest: not touched - %s is not a plain file of this user (%s). Remove it yourself if it is not needed.\n", path,
+                S_ISLNK(sb.st_mode) ? "a symbolic link" : !S_ISREG(sb.st_mode) ? "not a regular file" : "owned by another user");
+        return 2;
+    }
+    have = mtest_record_get(&st, NULL, &crashed);
     if (!have) { printf("There is no memory test record to remove.\n"); return 0; }
     if (st.rec_kind == MT_REC_FOREIGN) {
         fprintf(stderr, "memtest: not touched - %s\n        It is %s. Remove it yourself only if you know it is not needed.\n", st.status, path);
@@ -209,7 +224,15 @@ static int discard_record(int yes)
                         "or \"sysreport-search memtest --resume\" to continue the run.\n", st.status);
         return 2;
     }
+    /* a run that starts between the look above and the removal would lose its fresh record: the run lock is held for the removal
+       (taken after the record was read, or this process's own hold would read as a live run) */
+    if ((fd = rr_lock_take("memtest.lock")) < 0) {
+        if (errno == EWOULDBLOCK) fprintf(stderr, "memtest: not removed - a memory test is going (or just started) in another SRS window or terminal. Stop it there first.\n");
+        else fprintf(stderr, "memtest: not removed - the run lock could not be taken (%s).\n", strerror(errno));
+        return 2;
+    }
     mtest_record_clear();
+    close(fd);
     if (access(path, F_OK) == 0) { fprintf(stderr, "memtest: the record could not be removed (%s)\n", path); return 2; }
     printf("The memory test record was removed.\n");
     return 0;
@@ -334,7 +357,7 @@ int mtest_cli_main(int argc, char **argv, const char *risk, int (*ask)(const cha
     mtest_profile p;
     mtest_size_out sz;
     mtest_status rec;
-    char why[400], warn[8][200], gwhy[400], path[700];
+    char why[400], warn[MT_CLI_MAXW][200], gwhy[400], path[700];
     const char *profile = NULL, *import = NULL;
     long v;
     int i, yes = 0, resume = 0, skip = 0, print = 0, discard = 0, list = 0, run_opts = 0, nw, crashed = 0, have, rc, by_signal = 0;
@@ -426,7 +449,7 @@ int mtest_cli_main(int argc, char **argv, const char *risk, int (*ask)(const cha
     nw = 0;
     if (!resume) {
         if (load_profile(profile ? profile : "standard", &p, why, sizeof why)) { fprintf(stderr, "memtest: not started - %s\n", why); return 2; }
-        nw = mtest_precheck(&p, &o, &sz, warn, 8, why, sizeof why);
+        nw = mtest_precheck(&p, &o, &sz, warn, MT_CLI_MAXW, why, sizeof why);
         if (nw < 0) { fprintf(stderr, "memtest: not started - %s\n", why); mtp_free(&p); return 2; }
     }   /* (a Resume's refusals, the interlock among them, are mtest_resume's own) */
 

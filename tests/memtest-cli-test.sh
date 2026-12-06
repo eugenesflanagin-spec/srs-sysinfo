@@ -257,6 +257,72 @@ fi
 clear_rec
 printf 'x' >|"$ST/memtest-run.json"; rm -f "$ST/memtest-run.json"
 
+echo "== --discard-record: never races a run, never touches what is not SRS's own file"
+clear_rec
+if lock_ok; then
+    out=$(mt --profile "$TMP/mini.srsmt" --yes); rc=$?
+    cp "$ST/memtest-run.json" "$TMP/done.json"
+    rm -f "$TMP/ready"
+    python3 -I -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2],"w").close(); time.sleep(120)' "$ST/memtest.lock" "$TMP/ready" & HP=$!; PIDS+=("$HP")
+    for i in $(seq 1 50); do [ -e "$TMP/ready" ] && break; sleep 0.1; done
+    out=$(mt --discard-record); rc=$?
+    [ $rc = 2 ] && cmp -s "$ST/memtest-run.json" "$TMP/done.json" && ok "discard while the run lock is held: exit 2, the record intact" || bad "discard with the lock held: $rc $out"
+    kill "$HP" 2>/dev/null; wait "$HP" 2>/dev/null
+    out=$(mt --discard-record); rc=$?
+    [ $rc = 0 ] && [ ! -e "$ST/memtest-run.json" ] && ok "the lock free again: a finished record is removed (exit 0)" || bad "discard after release: $rc $out"
+else
+    skip "discard with the lock held (lock limit $HL KB)"
+fi
+clear_rec
+mt_run dflsig INT,HUP,TERM "$BIN" memtest --profile "$TMP/hold.srsmt" --yes </dev/null >"$TMP/d.out" 2>&1 &
+K=$!; PIDS+=("$K")
+if waitfor "$TMP/d.out" "^Step 1 of 2" 15; then
+    cp "$ST/memtest-run.json" "$TMP/live.json" 2>/dev/null
+    out=$(mt --discard-record --yes); rc=$?
+    [ $rc = 2 ] && [ -e "$ST/memtest-run.json" ] && ok "discard while a run is live: exit 2, the record still there" || bad "discard while live: $rc $out"
+    SP=$(kid "$K"); EP=$(kid "$SP"); PIDS+=("$SP" "$EP")
+    kill -INT "$SP" 2>/dev/null; wait "$K"; rc=$?
+    [ $rc = 130 ] && ok "the live run was not disturbed: it stopped on Ctrl+C (130)" || bad "live run after discard attempt: rc $rc"
+else
+    bad "discard-live: the run did not reach step 1"; kill -9 "$K" 2>/dev/null; wait "$K" 2>/dev/null
+fi
+clear_rec
+echo '{"srs_memtest":1' >|"$TMP/target.json"; ln -s "$TMP/target.json" "$ST/memtest-run.json"
+out=$(mt --discard-record --yes); rc=$?
+[ $rc = 2 ] && grep -q "not touched" <<<"$out" && [ -L "$ST/memtest-run.json" ] && [ -e "$TMP/target.json" ] && ok "a symbolic link is refused (exit 2), link and target untouched" || bad "symlink: $rc $out"
+rm -f "$ST/memtest-run.json"; mkdir "$ST/memtest-run.json"
+out=$(mt --discard-record --yes); rc=$?
+[ $rc = 2 ] && grep -q "not touched" <<<"$out" && [ -d "$ST/memtest-run.json" ] && ok "a directory in its place is refused (exit 2)" || bad "directory: $rc $out"
+rmdir "$ST/memtest-run.json"
+
+echo "== every warning is printed (7 at once in a made-up PC: none dropped)"
+W=$TMP/rootw; cp -r "$TMP/root4" "$W"
+mkdir -p "$W/sys/class/power_supply/BAT0" "$W/sys/class/hwmon/hwmon0" "$W/proc/4242"
+echo Battery >|"$W/sys/class/power_supply/BAT0/type"; echo Discharging >|"$W/sys/class/power_supply/BAT0/status"
+echo spd5118 >|"$W/sys/class/hwmon/hwmon0/name"; echo 75000 >|"$W/sys/class/hwmon/hwmon0/temp1_input"
+echo memtester >|"$W/proc/4242/comm"; printf 'Name:\tmemtester\nVmRSS:\t2000000 kB\n' >|"$W/proc/4242/status"
+cat >|"$TMP/warn.srsmt" <<'P'
+[Profile]
+Format=srs-memtest-1
+Name=Warnings
+Cycles=1
+Sequence=0,1
+Bogus=1
+
+[Step0]
+Test=random
+Time=1
+
+[Step1]
+Test=hammer
+P
+clear_rec
+out=$( (ulimit -l 1024; mt_run env SRS_TEST_SYSFS_ROOT="$W" "$BIN" memtest --profile "$TMP/warn.srsmt" --workers 8 --yes </dev/null 2>&1) ); rc=$?
+n=$(grep -c "^Warning: " <<<"$out")
+[ "$n" = 7 ] && ok "7 warnings (workers, lock limit, battery, DIMM temperature, programs, step, note) all printed" || { bad "warnings printed: $n (want 7): $(grep '^Warning' <<<"$out" | cut -c1-70)"; }
+[ $rc = 3 ] && ok "and the run is orange (3)" || bad "warnings run rc $rc"
+grep -q "MT_CLI_MAXW >= 8 + 5" "$HERE/../memtest_cli.c" && ok "room for 13 (the controller's most) is a compile-time check" || bad "no static room check"
+
 echo "== the engine argument reaches the engine in both binaries"
 env -u DISPLAY -u WAYLAND_DISPLAY timeout 3 "$BIN" --memtest-engine </dev/null >"$TMP/e.out" 2>&1; rc=$?; out=$(tr -d '\0' <"$TMP/e.out")
 { [ $rc != 0 ] && [ $rc != 124 ] && ! grep -q "invalid choice" <<<"$out"; } && ok "sysreport-search --memtest-engine with a closed stdin: exit $rc, no hang" || bad "cli engine arg: rc $rc"
