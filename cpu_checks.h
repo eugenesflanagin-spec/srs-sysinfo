@@ -1,0 +1,95 @@
+/* cpu_checks.h - the CPU checks runner (SRS 4.0 "see everything", chain C, task 6): user-started CPU loads that watch what
+ * the CPU does under them. Task 6 builds the runner, its gate and "Boost by core count"; tasks 7 and 8 add the other three.
+ *
+ * The gate (contract 7, A's load_gate.h, F5), all in cpk_start on the caller's thread, in this order:
+ *   1. cpu-check.lock is taken FIRST with rr_lock_take: a second CPU check (this or another SRS window) fails there;
+ *   2. lg_blocked(LG_CPU_CHECK) = 1: refused with its words (another heavy load is running), the lock let go;
+ *   3. lg_ask(LG_CPU_CHECK) = 1 (another process's bench.lock): CPK_ASK with its words, the lock let go; the front end asks
+ *      the user and starts again with asked = 1, which skips this step. Ask is never turned into a refusal.
+ * The lock is held for the whole check and let go by the runner itself when the check ends (done, Stop, a wrong result,
+ * a load that stopped responding). A live CPU setting session (chain D, cpu-write.lock) does not block a check. Another
+ * program loading the CPU is only a warning in the status.
+ *
+ * Boost by core count: cores are loaded in CPPC preferred order (amd_pstate rank, ties by core number), 1 .. N busy cores,
+ * one pinned thread per core (its first thread), the checked Integer load (CL_INT) through A's ctest_run, secs per step
+ * (15 s). A sampler thread reads one CPU monitor sample (cpu_mon.c) every CPK_SAMPLE_MS while a step runs; machine checks
+ * are counted from the kernel log (mce_monitor.c) opened at the start. A wrong result or a machine-check error is never a
+ * clean row: the step that had one carries wrong / mce in its row.
+ *
+ * Files: $XDG_STATE_HOME/srs/cpu-check-run.json (the last result per check under its own key; other keys are kept as they
+ * are) and, on Save, ~/.cache/srs/cpu-check-YYYYMMDD-HHMMSS.txt.
+ *
+ * Test hooks (SRS_TESTING=1 only): SRS_TEST_CPUSEE_SECS=k (k seconds per step, a decimal), SRS_TEST_CPUSEE_OTHER_PCT=n
+ * (another program's CPU use, instead of /proc/stat), and A's ctest hooks (SRS_TEST_CYCLER_FAULT=int, ...). The topology
+ * comes from SRS_TEST_SYSFS_ROOT (as cpu_topo.c), the PM table from SRS_RSMU_DIR (cpm_report_dir), the kernel log from
+ * SRS_TEST_CPUSEE_KMSG (mce_monitor.c).
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef SRS_CPU_CHECKS_H
+#define SRS_CPU_CHECKS_H
+
+#include "cpu_mon.h"
+#include "cpu_topo.h"
+
+#include <stddef.h>
+
+enum { CPK_BOOST, CPK_STRETCH, CPK_VF, CPK_EFF };
+#define CPK_SAMPLE_MS 500
+#define CPK_BOOST_SECS 15           /* owner Q4 */
+#define CPK_WATCHDOG_S 10.0         /* no finished pass for this long: the load stopped responding (as the Core Cycler) */
+#define CPK_OTHER_WARN_PCT 10.0     /* another program's CPU use at or above this is a warning */
+#define CPK_MAX_SECS 600            /* the longest step cpk_start takes (cpk_cfg.secs above it is refused) */
+
+typedef struct {
+    int kind; int secs; int ncores; int cores[CT_MAX_CORES];   /* ncores 0 = every core; cores[] are "Core N" numbers;
+                                                                  secs <= 0 = the check's own default */
+    int asked;                                                  /* 1 = the user already answered lg_ask's question */
+} cpk_cfg;
+
+typedef struct {
+    int step; double t_s; int nbusy;          /* t_s: seconds from the check's start */
+    unsigned char busy[CT_MAX_CORES];         /* index-aligned with cpm_sample.core[] */
+    cpm_sample s;
+    double work_mhz[CT_MAX_CORES];            /* Task 7's timed chain, -1 = not measured */
+    int load;                                 /* CL_* running, -1 = idle step (a step's end marker) */
+    int mce;                                  /* machine-check errors logged during this sample; -1 = not watched */
+    int wrong;                                /* 1 = this step's load computed a wrong result or stopped responding */
+} cpk_point;
+
+typedef struct {
+    int running, kind, step, nsteps; double step_left_s;
+    char status[200], warn[160]; int stopped, wrong; char end_why[200];
+    int npts; const cpk_point *pts;           /* valid until the next cpk_tick (and kept after the check ends, until the
+                                                 next cpk_start) */
+} cpk_status;
+
+#define CPK_ASK (-2)
+/* 0 = started; -1 = refused (why: another CPU check, the run lock cannot be made, lg_blocked's words, no core to run, a
+   check not built yet, secs above CPK_MAX_SECS);
+   CPK_ASK = ask the user (why: lg_ask's words). Call from the thread that runs the window's other start gates */
+int  cpk_start(const cpk_cfg *c, char *why, size_t n);
+int  cpk_tick(cpk_status *st);                           /* 1 while running */
+void cpk_stop(void);                                     /* asks the check to stop; cpk_tick shows when it has */
+int  cpk_active(void);                                   /* 1 while a check runs */
+
+/* one row per step; avg / min of the busy cores' effective clocks (the PM table's when read, else cpufreq's), vcore /
+   ppt through cpm_get, thm = k10temp Tctl; -1 = not read. limiter: the CPM_LIM_* seen most often under load. mce: the
+   step's machine-check errors (-1 = not watched). wrong: 1 = the step's load computed a wrong result or stopped responding */
+typedef struct { int nbusy; double avg_mhz, min_mhz, vcore, ppt, thm; int limiter, mce, wrong; } cpk_boost_row;
+int  cpk_boost_rows(const cpk_point *p, int n, cpk_boost_row *rows, int max);   /* pure */
+int  cpk_cppc_order(const cpm_sample *s, int *order);                           /* pure; ties by core number */
+
+/* the result as text (malloc'd; NULL = out of memory) and Save: ~/.cache/srs/cpu-check-YYYYMMDD-HHMMSS.txt (path in
+   path). 0 = saved, -1 = not (errno) */
+char *cpk_report_text(const cpk_status *st);
+int   cpk_save(const cpk_status *st, char *path, size_t pn);
+
+/* C's own pinned worker (only for what ctest_run cannot do: the timed chain, the pass count) */
+enum { CPK_WORK_INT, CPK_WORK_SPIN };
+typedef struct { const int *cpus; int ncpu; int work; double secs; const int *stop; } cpk_work_req;
+typedef struct { double passes; long wrong; double spin_mhz[CT_MAX_CORES]; int cpu_seen[CT_MAX_CORES]; int hung; double secs; } cpk_work_out;   /* per given CPU: spin_mhz, and sched_getcpu() of its worker */
+void cpk_worker_run(const cpk_work_req *rq, cpk_work_out *out);
+/* Task 7's timed dependency chain; until then -1 (not measured) */
+double cpk_spin_mhz(volatile int *run, double secs);
+
+#endif

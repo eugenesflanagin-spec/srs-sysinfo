@@ -566,8 +566,15 @@ $(DIST)/test/cpu-mon-unit: tests/cpu_mon_unit.c cpu_mon.c cpu_mon.h cpu_pm.c cpu
 $(DIST)/test/mce-monitor-unit: tests/mce_monitor_unit.c mce_monitor.c mce_monitor.h mce_watch.c mce_watch.h explain.c explain.h explain_data.inc cpu_topo.c cpu_topo.h tjson.c tjson.h sec_core.c sec.h runenv.c plat_posix.c tests/fixtures/mce-zen4-mixed.txt tests/fixtures/mce-zen4-burst.txt tests/fixtures/mce-zen4-odd.txt
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/mce_monitor_unit.c mce_monitor.c mce_watch.c explain.c cpu_topo.c tjson.c sec_core.c runenv.c plat_posix.c -lm -ldl -pthread
-test-cpu-see: $(DIST)/test/mce-monitor-unit $(DIST)/test/cpu-mon-unit $(DIST)/test/cpu-pm-unit $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search
+# task 6: cpu_checks.c, the checks runner and Boost by core count (tests/cpu_checks_unit.c: a made-up 2 x 2 topology, PM table and
+# kernel log, loads under 1 s per step through SRS_TEST_CPUSEE_SECS; the real load_gate.c / run_record.c / core_test.c with
+# stand-ins for burn_active, gpu_busy, gtr_running and bench_lock_other; run under fake-sysfs.so, whose log must hold no BLOCKED)
+$(DIST)/test/cpu-checks-unit: tests/cpu_checks_unit.c cpu_checks.c cpu_checks.h core_test.c core_test.h run_record.c run_record.h load_gate.c load_gate.h cpu_mon.c cpu_mon.h cpu_pm.c cpu_pm.h cpu_topo.c cpu_topo.h cpu_clock.c cpu_clock.h cpu_smu.c cpu_smu.h mce_monitor.c mce_monitor.h mce_watch.c mce_watch.h explain.c explain.h explain_data.inc tjson.c tjson.h cpu_loads.c cpu_loads.h bench_compute.c bench_compute.h bench_crypto.c bench.h sec_core.c sec.h runenv.c plat_posix.c
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_checks_unit.c cpu_checks.c core_test.c run_record.c load_gate.c cpu_mon.c cpu_pm.c cpu_topo.c cpu_clock.c cpu_smu.c mce_monitor.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c sec_core.c runenv.c plat_posix.c -lm -ldl -pthread
+test-cpu-see: $(DIST)/test/cpu-checks-unit $(DIST)/test/mce-monitor-unit $(DIST)/test/cpu-mon-unit $(DIST)/test/cpu-pm-unit $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/mce-monitor-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-pm-unit $(abspath $(DIST)/test/fake-sysfs.so) tests/fixtures/pm-540104-sentinel.py
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/cpu-see-report-test.sh $(NATIVE)/sysreport-search $(DIST)/test/fake-sysfs.so
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/cpu-items-test.sh $(NATIVE)/sysreport-search
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-checks-unit
