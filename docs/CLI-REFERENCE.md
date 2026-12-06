@@ -20,7 +20,7 @@ SRS has four programs:
 
 So `srs-gui -save` and `sysreport-search -save` do the same thing.
 
-> **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`, `cycle`,
+> **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`, `cycle`, `memtest`,
 > `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists` and `explain`.
 
 > **zsh users:** quote anything with square brackets: `sysreport-search '-save=[cpuid]'`.
@@ -47,6 +47,8 @@ sysreport-search find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|a
 sysreport-search devices [--bus pci|usb|all]
 sysreport-search burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load NAME] [--limit C] [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
 sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
+sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--yes]
+sysreport-search memtest --list-profiles | --import FILE.cfg --print | --discard-record [--yes]
 sysreport-search bench ac|as|dd|dw|ec|ep|lc|lp|pc|pp [--seconds S] [--yes]
 sysreport-search ipi [--cpus N] [--rounds R] [--yes]
 sysreport-search latency [--max MB] [--yes]
@@ -111,7 +113,7 @@ Prints the usage text: every command, `-save`, `--list`, `guide`, the load comma
 `srs-gui` start options. Exit code 0.
 
 ```
-usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
+usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -141,6 +143,10 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
         Core Cycler: tests one physical core at a time under checked loads (the rest of the CPU idles) and says which
         core is not stable at its Curve Optimizer setting; Ctrl+C stops it; --resume continues a run a crash cut short
+  memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB]
+          [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--yes]  |  --list-profiles  |  --import FILE.cfg --print
+        Memory Test (4.0): tests the RAM with software test patterns; Ctrl+C stops it; --resume continues a run a crash cut short;
+        exit 0 green, 1 errors found, 3 less certain, 130 stopped, 2 not started
   bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]
         Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);
         asks first, --yes starts at once
@@ -1836,7 +1842,7 @@ the temperature stop off, and `--seconds nan` never ended.
 
 `burn` starts at once: it is the burn-in itself, and you choose its threads, time and temperature
 limit on the command line. So does `cycle` (3.2, the Core Cycler): you choose its time, loads and cores on the
-command line. **Every benchmark asks first** - `bench`, `ipi`, `latency`, `pi`,
+command line. `memtest` (4.0) starts at once too unless there is a warning to answer or another benchmark runs (see its section). **Every benchmark asks first** - `bench`, `ipi`, `latency`, `pi`,
 `crypto`, `prime` and the ones below - on the terminal (stderr): what it runs, about how long, how
 many CPU threads it keeps busy and (SRS Pi) how much memory it needs, then `Start now? [y/N]`.
 Only `y` starts it. `--yes` (or `-y`) starts it without the question, for scripts. Without a
@@ -2025,6 +2031,92 @@ sysreport-search cycle --preset standard --threads cycle # the longer test, each
 sysreport-search cycle --minutes 10 --cores 2 --loads avx512,steps   # core 2 again, after its CO was changed
 sysreport-search cycle --resume                          # go on after the PC restarted during a run
 ```
+
+### `memtest` - Memory Test
+
+New in 4.0. In the window this is the **Memory Test** tab. It tests the PC's RAM with software test patterns (random
+data, March, moving inversions, wide moves, a refresh hold ...) on worker threads, checks every word it reads back, and
+watches the kernel for machine-check and ECC (EDAC) reports at the same time. It runs in a separate engine process
+(`sysreport-search --memtest-engine`, started by the command), so a crash of the test never takes SRS with it. A profile
+says which tests, in which order, how many cycles. **No real result is claimed beyond what ran**: a pass that is less
+certain (a step skipped, the area not fully locked, a Resume, the kernel log unreadable ...) is orange, and every such
+reason is printed.
+
+```
+sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE.srsmt|FILE.cfg] [--cycles N] [--time-pct P]
+                         [--workers N] [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error]
+                         [--no-lock] [--resume] [--skip-late-wait] [--yes]
+sysreport-search memtest --list-profiles
+sysreport-search memtest --import FILE.cfg --print
+sysreport-search memtest --discard-record [--yes]
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--profile P` | A built-in profile, a `.srsmt` or TestMem5 `.cfg` file, or the file name of a profile in `~/.config/srs/memtest/` | `standard` |
+| `--cycles N` | Cycles, 0 to 9999 (0 = until Ctrl+C) | the profile's |
+| `--time-pct P` | Time scale in percent, 1 to 10000 | the profile's |
+| `--workers N` | Worker threads, 0 = one per allowed CPU | the profile's |
+| `--memory-gb G` | Memory to test in total, in GB (GiB) | automatic: the free memory less the headroom |
+| `--per-worker-mb MB` | Memory per worker, in MB (MiB). Not together with `--memory-gb` (exit 2) | automatic |
+| `--headroom-mb MB` | Memory left to the desktop, at least 2048 MB, a tenth of the RAM or the profile's, whichever is largest | automatic |
+| `--stop-on-error` | Stop at the first error found | off |
+| `--no-lock` | Do not lock the area in RAM (the run is then orange: Linux may move parts of it to swap) | off |
+| `--resume` | Continue a run that a crash, a restart or a closed SRS cut short. Takes no other run option except `--skip-late-wait` and `--yes` | |
+| `--skip-late-wait` | Skip the wait for late errors (up to 5 minutes, the kernel's check interval); the result is then orange | |
+| `--yes` | Answer the warnings and the other-load question with yes. **Counts as agreeing to the "Use at your own risk" notice** | |
+| `--list-profiles` | The five built-in profiles and the `.srsmt` files in `~/.config/srs/memtest/`, then exit 0 | |
+| `--import FILE.cfg --print` | Show how a TestMem5 `.cfg` file reads in SRS (what each step becomes, what is approximated or not used) and exit 0. **Runs nothing.** Without `--print` the command exits 2 | |
+| `--discard-record` | Remove the run record when it is damaged, finished or cut short (a cut-short one needs `--yes`: the record is the evidence that a test was cut short). Never a record of another PC or user | |
+
+At Start it prints the four boxes of the window as text (Processor, Memory, Tests, Run), then one line each time a step
+begins and the controller's log lines as they come: the first 100 error lines in full ("ERROR step 2 Random data, cycle
+1, worker 0 ... bit 46 ..."), then only counts. At the end it prints the report (the same text as the window's **Copy
+report**) and saves it to `~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt`.
+
+**Before it starts.** Refusals (exit 2, "not started", with the reason): not an x86-64 CPU, an unreadable profile, no
+step SRS can run, memory or cycles out of range, a Memory Test or another heavy SRS load already running (a Core Cycler
+run, a CO search, a CPU check, Stress & Burnin, a GPU test, an SRS Burner search: the reason names it and says where to
+stop it), and test settings (`SRS_TEST_*` variables) found outside test mode. Warnings (printed; they need your OK, or
+`--yes`): less than half the RAM would be tested, the area cannot be fully locked, the PC runs on battery, the DIMMs are
+above 70 C, memory-heavy programs run, a step is not available, the profile has notes. When another SRS **benchmark**
+holds `bench.lock`, the question is "Start anyway?": without a terminal it exits 2 and starts nothing, and `--yes`
+prints a warning and starts. Without a terminal and without `--yes`, warnings also mean "not started" (exit 2).
+
+**Records.** The run record `memtest-run.json` is written before every step. Without `--resume`, a run record of a
+run that was cut short is **not** replaced: the command reports it, prints the hint `sysreport-search memtest --resume`
+and exits 2 (`--discard-record --yes` forgets it). A record that is **damaged** (cut off, or its rows do not match its
+profile) is shown as "no result", never resumed, and the command says so and exits 2; `--discard-record` removes it. A
+record written by **another PC or user** is never resumed, never run over and never removed by SRS: the command exits
+2 and names the file. `--resume` refuses when the installed RAM, the DIMM count, the CPU or SRS itself changed since the
+run began.
+
+**Stop.** Ctrl+C (also SIGTERM and SIGHUP; a signal the command was started with ignored, as by `nohup`, stays ignored)
+ends the step the engine is in and keeps the results so far. This usually takes 1 to 3 s and at most about 6.5 s; the
+command says so when it begins to stop.
+
+**Exit codes.** The exit code is never cleaner than the verdict:
+
+| Code | Meaning |
+|---|---|
+| 0 | Green: every step ran, 0 errors, nothing less certain |
+| 1 | Red: errors found, a step failed or hung, machine-check or ECC errors, a PC restart during a test, a page taken away (also after a stop) |
+| 3 | Orange: no error found, but less certain (a step skipped or cut short, not fully locked, a Resume, the late-error wait skipped, the kernel log or ECC not readable ...) |
+| 130 | Stopped by Ctrl+C, SIGTERM or SIGHUP, and not red; the record says "stopped" |
+| 2 | Not started (a refusal, no OK, no terminal), or a usage error |
+
+Examples (the first needs about 8 minutes on 20 GB):
+
+```
+sysreport-search memtest                                   # the standard profile; asks only when there are warnings
+sysreport-search memtest --profile light --workers 8       # a shorter check on 8 threads
+sysreport-search memtest --profile my-ram.srsmt --cycles 5 --yes
+sysreport-search memtest --import their-profile.cfg --print    # how a TestMem5 profile would run; nothing runs
+sysreport-search memtest --resume                          # go on after the PC restarted during a run
+```
+
+Files: the run record `~/.local/state/srs/memtest-run.json` and the lock `memtest.lock` (`$XDG_STATE_HOME/srs` when that
+is set); your profiles `~/.config/srs/memtest/*.srsmt`; the report of each run `~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt`.
 
 ### `bench` - Dhrystone and Whetstone
 
@@ -3057,11 +3149,11 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 
 | Code | Meaning |
 |---|---|
-| 0 | Success; `find` found matches; `burn` passed; `explain` read the logs or explained a line |
-| 1 | `find` found no matches; lookup or benchmark failed; `burn` failed; `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed; `burner agree`: other words typed |
-| 3 | `explain --line`: no line was explained (SRS does not know them yet) |
-| 2 | Usage error (missing or unknown argument, bad value); `find` found no report folder; `burn` had nothing to run; a benchmark was not started (answered No, or no terminal and no `--yes`); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, the service would refuse it, LACT names no profile for `restore lact`); `burner agree` without a terminal |
-| 130 | `burn` stopped with Ctrl+C |
+| 0 | Success; `find` found matches; `burn` passed; `memtest` green; `explain` read the logs or explained a line |
+| 1 | `find` found no matches; lookup or benchmark failed; `burn` failed; `memtest` red (errors found); `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed; `burner agree`: other words typed |
+| 3 | `explain --line`: no line was explained (SRS does not know them yet); `memtest`: orange (no error found, but less certain) |
+| 2 | Usage error (missing or unknown argument, bad value); `find` found no report folder; `burn` had nothing to run; a benchmark or `memtest` was not started (answered No, or no terminal and no `--yes`, or a refusal); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, the service would refuse it, LACT names no profile for `restore lact`); `burner agree` without a terminal |
+| 130 | `burn` stopped with Ctrl+C; `memtest` stopped by Ctrl+C, SIGTERM or SIGHUP and not red |
 | 10-15 | `gpu-burn --json` only: 10 stopped, 11 FAIL (compute errors, or wrong values read back from video memory), 12 could not start, 13 ended early (with `--load vram` also a run too short to read every part back), 14 a GPU reset in the kernel log (`--watch-kernel`), 15 the temperature limit - see [`gpu-burn`](#gpu-burn---gpu-burnin) |
 
 ## Environment variables

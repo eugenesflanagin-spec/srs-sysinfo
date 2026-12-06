@@ -163,4 +163,10 @@ void mtest_wd_progress(mtest_wd *w, int worker, unsigned long long done, unsigne
 void mtest_wd_gone(mtest_wd *w, int worker);
 int  mtest_wd_hung(const mtest_wd *w, double now, double limit_s);
 
+
+/* ---- Task 9: the command line (memtest_cli.c; cli.c's thin cmd_memtest) ----
+   argv[0] = the program, argv[1] = "memtest". risk = the "use at your own risk" notice, ask = cli.c's ask_start (1 = yes, and
+   it refuses without a terminal). Exit codes: 0 green, 1 red, 3 orange, 130 stopped by a signal (not red), 2 not started/usage. */
+int  mtest_cli_main(int argc, char **argv, const char *risk, int (*ask)(const char *cmd, const char *what));
+
 #endif

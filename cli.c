@@ -37,7 +37,7 @@ static double opt_num(const char *v)
 #endif
 
 static const char *USAGE =
-    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
+    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
 
 static const char *HELP =
     "SIV-style search for the native system report (srs-sysreport).\n"
@@ -70,6 +70,10 @@ static const char *HELP =
     "        [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]\n"
     "        Core Cycler: tests one physical core at a time under checked loads (the rest of the CPU idles) and says which\n"
     "        core is not stable at its Curve Optimizer setting; Ctrl+C stops it; --resume continues a run a crash cut short\n"
+    "  memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB]\n"
+    "          [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--yes]  |  --list-profiles  |  --import FILE.cfg --print\n"
+    "        Memory Test (4.0): tests the RAM with software test patterns; Ctrl+C stops it; --resume continues a run a crash cut short;\n"
+    "        exit 0 green, 1 errors found, 3 less certain, 130 stopped, 2 not started\n"
     "  bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]\n"
     "        Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);\n"
     "        asks first, --yes starts at once\n"
@@ -1007,6 +1011,11 @@ static int cmd_cachemem(int argc, char **argv)
     if (rc < 0) fprintf(stderr, "cachemem: could not allocate the test memory\n");
     return rc == 0 ? 0 : 1;
 }
+
+/* memtest (4.0): the Memory Test; memtest_cli.c holds the command, the engine child is "--memtest-engine" (below) */
+#include "memtest.h"
+#include "memtest_engine.h"
+static int cmd_memtest(int argc, char **argv) { return mtest_cli_main(argc, argv, g_risk, ask_start); }
 
 /* storage --dir FOLDER ... - explicit runs only; asks first */
 static int cmd_storage(int argc, char **argv)
@@ -6056,6 +6065,7 @@ int srs_cli_main(int argc, char **argv)
         return srs_save(items, file);
     }
 #ifdef __linux__
+    if (!strcmp(cmd, "--memtest-engine")) return mtk_engine_main(argc, argv);   /* the Memory Test's engine child (stdin/stdout pipes) */
     {   /* the commands that load the PC: one at a time across SRS processes (bench.lock, see bench.h) */
         static const char *const load[] = { "burn", "bench", "ipi", "latency", "pi", "crypto", "prime", "cachemem", "storage",
                                             "os-latency", "compute", "work", "net", "gpu", "gpu-burn", "gpu-compare", NULL };
@@ -6092,6 +6102,7 @@ int srs_cli_main(int argc, char **argv)
     }
     if (!strcmp(cmd, "burn")) return cmd_burn(argc, argv);
     if (!strcmp(cmd, "cycle")) return cmd_cycle(argc, argv);
+    if (!strcmp(cmd, "memtest")) return cmd_memtest(argc, argv);
     if (!strcmp(cmd, "bench") || !strcmp(cmd, "ipi") || !strcmp(cmd, "latency")) return cmd_bench(argc, argv);
     if (!strcmp(cmd, "pi") || !strcmp(cmd, "crypto") || !strcmp(cmd, "prime")) return cmd_bench2(argc, argv);
     if (!strcmp(cmd, "cachemem")) return cmd_cachemem(argc, argv);
