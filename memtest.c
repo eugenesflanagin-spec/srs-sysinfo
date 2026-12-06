@@ -2701,7 +2701,7 @@ int mtest_verdict(const mtest_status *st, char *sentence, size_t n)
     if (st->swapped_seen) rs_add(&O, "pages of the area were moved to swap and not tested");
     if (st->pin_failed) rs_add(&O, "%d worker%s could not be pinned to %s CPU", st->pin_failed, s_(st->pin_failed), st->pin_failed == 1 ? "its" : "their");
     if (st->shrink_line[0]) rs_add(&O, "the area was reduced while it ran (less was tested)");
-    if (st->late_skipped && !st->stopped && !st->end_why[0]) rs_add(&O, "the wait for late errors was skipped");
+    if (st->late_skipped && !st->stopped && !st->end_why[0]) rs_add(&O, "late-error wait skipped (errors the kernel logs later are not counted)");
     if (!st->errors_checked) rs_add(&O, "the kernel log could not be read, so machine-check errors were not checked");
     if (st->edac_lost) rs_add(&O, "the ECC (EDAC) counts could not be read during the run");
     if (st->edac_unwatched) rs_add(&O, "EDAC watched only some modules (%d not watched)", st->edac_unwatched);
@@ -2839,7 +2839,7 @@ static int less_certain(const mtest_status *st, char (*l)[240], int max)
         L_("Pages of the area were found moved out to swap%s: they were not tested.", st->nonresident ? " (not resident at the end of a step)" : "");
     if (st->pin_failed) L_("%d worker%s could not be pinned to %s CPU.", st->pin_failed, s_(st->pin_failed), st->pin_failed == 1 ? "its" : "their");
     if (st->shrink_line[0]) L_("%s.", st->shrink_line);
-    if (st->late_skipped) L_("The wait for late errors was cut short or skipped: an error the kernel reports later may be missing.");
+    if (st->late_skipped) L_("Late-error wait skipped or cut short (errors the kernel logs later are not counted): an error the kernel reports later may be missing.");
     if (!st->errors_checked) L_("Machine-check errors were not checked: the kernel log could not be read.");
     if (st->edac_lost) L_("The ECC (EDAC) counts could not be read during the run (or went down): a rise may have been missed.");
     if (st->edac_unwatched) L_("EDAC watched only some of the modules (%d not watched).", st->edac_unwatched);
@@ -3097,6 +3097,27 @@ void mtest_render(srs_out *o, const mtest_status *st)
     so_par(o);
     nl = mtest_hints(st, lines, 8);
     for (i = 0; i < nl; i++) { so_t(o, C_BLACK, lines[i]); so_par(o); }
+}
+
+/* Task 10 fix round 1: the saved file's text is given by the caller (the window masks it as Options > Redact says) */
+int mtest_save_text(const char *text, char *path, size_t n)
+{
+    const char *h = getenv("HOME");
+    char d[1024], name[64];
+    time_t now = time(NULL);
+    struct tm tm;
+    FILE *f;
+    if (!h || !*h || !text) return -1;
+    snprintf(d, sizeof d, "%s/.cache", h);
+    mkdir(d, 0755);
+    snprintf(d, sizeof d, "%s/.cache/srs", h);
+    mkdir(d, 0755);
+    localtime_r(&now, &tm);
+    strftime(name, sizeof name, "memtest-%Y%m%d-%H%M%S.txt", &tm);
+    snprintf(path, n, "%s/%s", d, name);
+    if (!(f = fopen(path, "w"))) return -1;
+    fputs(text, f);
+    return fclose(f) ? -1 : 0;
 }
 
 int mtest_save_report(const mtest_status *st, char *path, size_t n)

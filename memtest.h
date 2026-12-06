@@ -152,6 +152,7 @@ struct srs_out;
 void s_memory_test(struct srs_out *o);                          /* the report item memory-test (Task 10) */
 void mtest_render(struct srs_out *o, const mtest_status *st);
 int  mtest_verdict_color(const mtest_status *st);                  /* C_GREEN / C_ORANGE / C_RED / C_BLACK (not yet) of sec.h */
+int  mtest_save_text(const char *text, char *path, size_t n);        /* Task 10: the same file name and folder, text given (masked) by the caller */
 int  mtest_save_report(const mtest_status *st, char *path, size_t n);   /* ~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt; 0 ok */
 /* The verdict's orange reasons are also printed by the report under a red verdict (nothing less certain goes unsaid). */
 

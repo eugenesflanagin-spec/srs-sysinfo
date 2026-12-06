@@ -7338,6 +7338,15 @@ static void memtest_guide(void)
     open_guide(w);
 }
 static void memtest_save_settings(void) { settings_save(); }
+/* a masked copy of a report as Options > Redact masks saved reports (Save report and Copy report of Memory Test) */
+static char *memtest_redacted(const char *txt)
+{
+    char *r;
+    srs_redact = g_opt_redact;
+    r = srs_redact_text(txt);
+    srs_redact = 0;
+    return r ? r : g_strdup(txt);
+}
 static void cycler_changed(int running)
 {
     if (running) bench_lock_take("Core Cycler");   /* released by load_ui_update once nothing runs */
@@ -7412,7 +7421,7 @@ static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
         if ((ctl = g_object_get_data(G_OBJECT(cy), "srs-controls"))) terms_notice(ctl);
         gtk_box_pack_start(GTK_BOX(page), cy, TRUE, TRUE, 0);
     } else if (t->kind == W_MEMTEST) {   /* 4.0: Memory Test: its own controls, boxes, log and buttons (memtest_gui.c) */
-        static const memtest_hooks h = { memtest_may_start, memtest_changed, load_running, memtest_guide, clip_redacted, cycler_menu_copy, memtest_save_settings };
+        static const memtest_hooks h = { memtest_may_start, memtest_changed, load_running, memtest_guide, clip_redacted, cycler_menu_copy, memtest_save_settings, memtest_redacted };
         GtkWidget *mt, *ctl;
         memtest_tab_hooks(&h);
         mt = memtest_tab_build();

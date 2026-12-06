@@ -213,6 +213,90 @@ waitlog() {   # waitlog FILE TEXT SECONDS
 }
 cli() { mt_run env "$@" </dev/null 2>&1; }   # cli VAR=VALUE... PROGRAM args: a command line run, in test mode
 
+
+# ---- fix round 1: the window closed during a run and during a Stop, Skip the wait, Start over keeps the record when refused,
+# ---- Save report follows Redact, the whole verdict is shown. (MTG_ONLY=fix1 runs only these.)
+echo "== close-window mid-run (the leave guard answers Stop): the window ends, the record says stopped, no engine is left"
+clear_rec
+printf '%s\n' "wait-hold 20" dump "pause 300" close-window "pause 30000" >|"$TMP/script-closerun"
+start closerun SRS_TEST_MEMTEST_AUTOSTART=1 SRS_TEST_MEMTEST_PROFILE="$TMP/hold.srsmt" SRS_TEST_LEAVE_ANSWER=stop
+waitlog "$TMP/gui-closerun.log" "^end dump" 25 || bad "closerun: the hold never started"
+EP=$(sed -n 's/^running: .* engine-pid=\([0-9]*\)$/\1/p' "$TMP/gui-closerun.log" | head -1)
+finish closerun
+[ "$GRC" = 0 ] && ok "SRS ended normally (exit 0) after the window was closed during the run" || bad "exit status $GRC"
+has "$TMP/gui-closerun.out" "leave guard" "  ... the leave guard asked"
+[ "$(rec_state)" = stopped ] && ok "  ... the record says stopped" || bad "  ... the record: $(head -c 300 "$REC" 2>/dev/null)"
+[ -n "$EP" ] && ! kill -0 "$EP" 2>/dev/null && ok "  ... no engine is left" || bad "  ... engine '$EP' alive"
+echo "== close-window while a Stop is under way: the finishing Stop never touches the gone window"
+clear_rec
+printf '%s\n' "wait-hold 20" "pause 300" "press stop" close-window "pause 30000" >|"$TMP/script-closestop"
+start closestop SRS_TEST_MEMTEST_AUTOSTART=1 SRS_TEST_MEMTEST_PROFILE="$TMP/hold.srsmt"
+finish closestop
+[ "$GRC" = 0 ] && ok "SRS ended normally (exit 0)" || bad "exit status $GRC"
+has "$TMP/gui-closestop.log" "close-window: sent" "  ... the window was closed right after Stop"
+[ "$(rec_state)" = stopped ] && ok "  ... the record says stopped" || bad "  ... the record: $(head -c 300 "$REC" 2>/dev/null)"
+
+echo "== skip: Skip the wait ends a long wait for late errors; the result is orange, never green"
+R2=$TMP/sysfs2; mkroot "$R2"; echo 60 >|"$R2/sys/devices/system/machinecheck/machinecheck0/check_interval"
+clear_rec
+printf '%s\n' "wait-running 15" "wait-late 20" dump "press skip" "wait-idle 15" dump quit >|"$TMP/script-skip"
+gui skip SRS_TEST_SYSFS_ROOT="$R2" SRS_TEST_MEMTEST_AUTOSTART=1 SRS_TEST_MEMTEST_PROFILE="$TMP/mini.srsmt"
+L=$TMP/gui-skip.log
+dmp "$L" 1 >"$TMP/k1"; dmp "$L" 2 >"$TMP/k2"
+has "$TMP/k1" "skip=1" "during the late-error wait Skip the wait can be pressed"
+has "$TMP/k1" "Waiting for late errors: " "  ... and the Status box says it waits"
+has "$L" "wait-idle 15: yes" "  ... Skip ends the 60 s wait at once"
+has "$TMP/k2" "skip=0" "after the run Skip is greyed again"
+has "$TMP/k2" "verdict-color: orange" "the verdict is orange"
+hasnt "$TMP/k2" "verdict: Verdict: PASS" "  ... never PASS"
+has "$TMP/k2" "late-error wait skipped (errors the kernel logs later are not counted)" "  ... with the reason shown"
+
+echo "== start-over: a refused start keeps the interrupted run's record; an accepted one replaces it"
+clear_rec
+printf '%s\n' "wait-hold 20" dump "pause 60000" >|"$TMP/script-so1"
+start so1 SRS_TEST_MEMTEST_AUTOSTART=1 SRS_TEST_MEMTEST_PROFILE="$TMP/hold.srsmt"
+waitlog "$TMP/gui-so1.log" "^end dump" 25 || bad "so1: the hold never started"
+EP=$(sed -n 's/^running: .* engine-pid=\([0-9]*\)$/\1/p' "$TMP/gui-so1.log" | head -1)
+kill -9 "$(srs_pid)" "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null; GPID=
+for i in $(seq 1 50); do [ -n "$EP" ] && kill -0 "$EP" 2>/dev/null || break; sleep 0.1; done
+sed -i 's/"boot_id":"[^"]*"/"boot_id":"00000000-0000-0000-0000-000000000000"/' "$REC"
+cp "$REC" "$TMP/rec.so"
+rm -f "$TMP/ready"
+python3 -I -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2],"w").close(); time.sleep(120)' "$ST/core-cycler.lock" "$TMP/ready" & HPID=$!
+for i in $(seq 1 50); do [ -e "$TMP/ready" ] && break; sleep 0.1; done
+printf '%s\n' dump force-over dump quit >|"$TMP/script-so2"
+gui so2 SRS_TEST_CONFIRM_ANSWER=yes
+dmp "$TMP/gui-so2.log" 2 >"$TMP/so2"
+has "$TMP/so2" "Not started - " "Start over refused (a Core Cycler run is going): not started, with the reason"
+cmp -s "$REC" "$TMP/rec.so" && ok "  ... and the interrupted run's record is still there, byte for byte" || bad "  ... the record changed"
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; HPID=
+printf '%s\n' dump "select My own mini" "press start-over" "wait-running 15" "wait-idle 40" dump quit >|"$TMP/script-so3"
+gui so3 SRS_TEST_CONFIRM_ANSWER=yes SRS_TEST_MEMTEST_NOLOCK=1
+dmp "$TMP/gui-so3.log" 2 >"$TMP/so3"
+grep -q "wait-idle 40: yes" "$TMP/gui-so3.log" && ok "an accepted Start over runs and ends" || bad "start over: $(grep wait- "$TMP/gui-so3.log")"
+has "$TMP/so3" "banner: hidden" "  ... the banner is gone"
+[ "$(rec_state)" = done ] && ok "  ... and the record is the new run's (done)" || bad "  ... record: $(head -c 300 "$REC" 2>/dev/null)"
+clear_rec
+
+echo "== redact: Save report follows Options > Redact (a hostname-like string in the report is masked)"
+HN=$(uname -n)
+sed "s/^Name=CLI mini/Name=host-$HN-end/" "$TMP/mini.srsmt" >|"$TMP/hostmini.srsmt"
+if [ -n "$SRS" ]; then
+    clear_rec
+    out=$(cli "$SRS" memtest --profile "$TMP/hostmini.srsmt" --yes)
+    grep -qF "$HN" <<<"$out" && ok "control: the command line's report does carry the string ($HN is in the profile name)" || bad "control: the string is not in the report"
+fi
+clear_rec
+rm -f "$XDG_CACHE_HOME"/srs/memtest-*.txt
+printf '%s\n' "wait-running 15" "wait-idle 40" "press save" dump quit >|"$TMP/script-redact"
+gui redact SRS_TEST_MEMTEST_AUTOSTART=1 SRS_TEST_MEMTEST_PROFILE="$TMP/hostmini.srsmt"
+f=$(ls "$XDG_CACHE_HOME"/srs/memtest-*.txt 2>/dev/null | head -1)
+[ -n "$f" ] && grep -q "^Profile" "$f" && ok "Save report wrote the report ($(basename "$f"))" || bad "no saved report"
+[ -n "$f" ] && ! grep -qF "$HN" "$f" && ok "  ... the hostname-like string is not in it (masked)" || bad "  ... the saved report carries the unmasked string"
+clear_rec
+rm -f "$XDG_CACHE_HOME"/srs/memtest-*.txt
+[ "${MTG_ONLY:-}" = fix1 ] && { [ $fail = 0 ] && echo "memtest-gui-test (fix1): ALL OK" || echo "memtest-gui-test (fix1): SOME FAILED"; exit $fail; }
+
 echo "== tab-opens: the tab, the four boxes, the made-up cores"
 printf '%s\n' dump options\ open dump quit >|"$TMP/script-open"
 gui open

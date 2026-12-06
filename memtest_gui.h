@@ -32,6 +32,9 @@ typedef struct {
     int (*menu_copy)(void);
     /* the window's SRSDEF.ini written again (the [Memory Test] section is saved with it: memtest_settings_save) */
     void (*save_settings)(void);
+    /* a masked copy (malloc) of the text, as Options > Redact masks saved reports (never NULL: a plain copy when nothing matched or
+       Redact is off); Save report and Copy report both go through the window's setting */
+    char *(*redacted)(const char *text);
 } memtest_hooks;
 
 void memtest_tab_hooks(const memtest_hooks *h);

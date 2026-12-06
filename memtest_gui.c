@@ -52,7 +52,7 @@ static struct {
     GtkWidget *page, *combo, *b_info, *b_open, *b_start, *b_stop, *opts, *mem_spin, *cyc_check, *cyc_spin, *stopfirst, *leaveone;
     GtkWidget *warn, *banner, *ban_text, *b_resume, *b_over, *b_dismiss, *b_discard, *grey_note;
     GtkWidget *proc, *mem, *cells, *cells_sw, *seq, *now, *stat, *logv, *det, *errv, *cyc, *bits, *mce, *edac, *map;
-    GtkWidget *b_copy, *b_save, *b_guide, *verdict, *reasons, *hints, *status;
+    GtkWidget *b_skip, *b_copy, *b_save, *b_guide, *verdict, *reasons, *hints, *status;
     GtkListStore *estore;
     GtkTextBuffer *logbuf;
     guint timer;
@@ -522,7 +522,7 @@ static gboolean bits_tip(GtkWidget *w, gint x, gint y, gboolean kb, GtkTooltip *
 /* ---- the log ---- */
 static void log_clear(void)
 {
-    gtk_text_buffer_set_text(G.logbuf, "", -1);
+    if (G.logbuf) gtk_text_buffer_set_text(G.logbuf, "", -1);
     G.log_from = 0;
     G.log_nerr = 0;
 }
@@ -531,7 +531,7 @@ static void log_sync(void)
     char lines[16][240];
     int n, total;
     GtkTextIter it;
-    if (!G.logbuf) return;
+    if (!G.page || !G.logbuf) return;
     while ((n = mtest_log(lines, G.log_from, 16, &total)) > 0) {
         int i;
         for (i = 0; i < n; i++) {
@@ -549,6 +549,7 @@ static void log_scroll(void)
 {
     GtkTextIter it;
     GtkTextMark *m;
+    if (!G.page || !G.logbuf) return;
     gtk_text_buffer_get_end_iter(G.logbuf, &it);
     m = gtk_text_buffer_create_mark(G.logbuf, NULL, &it, FALSE);
     gtk_text_view_scroll_mark_onscreen(GTK_TEXT_VIEW(G.logv), m);
@@ -758,6 +759,7 @@ static void sens(void)
     gtk_widget_set_tooltip_text(G.b_resume, other ? tip : "Go on with that run: the steps it finished keep their results (asks first)");
     gtk_widget_set_tooltip_text(G.b_over, other ? tip : "Forget that run and start a new one with the profile above (asks first)");
     gtk_widget_set_sensitive(G.b_stop, running && !stopping);
+    gtk_widget_set_sensitive(G.b_skip, running && !stopping && G.have && G.st.phase == 2);
     gtk_widget_set_sensitive(G.b_copy, G.have);
     gtk_widget_set_sensitive(G.b_save, G.have && !running && !stopping);
     gtk_widget_set_sensitive(G.b_resume, idle && avail && !other);
@@ -957,9 +959,8 @@ static void do_start(int mode, int ask)
             snprintf(body + strlen(body), sizeof body - strlen(body), "\n\nStart now?");
             if (!confirm("Start the memory test?", body, "Start anyway")) return;
         }
-        if (mode == 2) {
-            if (mtest_record_discard(why, sizeof why)) { snprintf(G.note, sizeof G.note, "Not started - %s", why); status_update(); return; }
-        }
+        /* Start over does not touch the interrupted run's record before the new run is accepted: mtest_start replaces it, and a
+           refused start (lock, load gate, interlock) leaves it for Resume */
         log_clear();
         if (mtest_start(G.pcur, &o, why, sizeof why)) { snprintf(G.note, sizeof G.note, "Not started - %s", why); status_update(); return; }
         if (G.have_pd) { mtp_free(G.pd); G.have_pd = 0; }
@@ -981,6 +982,7 @@ static void on_start(GtkWidget *b, gpointer d) { (void)b; (void)d; do_start(0, 1
 static void on_resume(GtkWidget *b, gpointer d) { (void)b; (void)d; do_start(1, 1); }
 static void on_over(GtkWidget *b, gpointer d) { (void)b; (void)d; do_start(2, 1); }
 static void on_stop(GtkWidget *b, gpointer d) { (void)b; (void)d; memtest_tab_stop(); }
+static void on_skip(GtkWidget *b, gpointer d) { (void)b; (void)d; if (G.mine && !G.sth) mtest_skip_late_wait(); }
 static void on_dismiss(GtkWidget *b, gpointer d) { (void)b; (void)d; gtk_widget_hide(G.banner); }
 static void on_discard(GtkWidget *b, gpointer d)
 {
@@ -1010,9 +1012,13 @@ static void on_save(GtkWidget *b, gpointer d)
 {
     char path[1100];
     (void)b; (void)d;
-    if (!G.have) return;
-    if (mtest_save_report(&G.st, path, sizeof path) == 0) snprintf(G.saved, sizeof G.saved, "%s", path);
+    char *t, *r;
+    if (!G.have || !(t = report_text())) return;
+    r = H.redacted ? H.redacted(t) : g_strdup(t);   /* the saved file follows Options > Redact, as Copy does */
+    g_free(t);
+    if (r && mtest_save_text(r, path, sizeof path) == 0) snprintf(G.saved, sizeof G.saved, "%s", path);
     else snprintf(G.note, sizeof G.note, "The report could not be saved (no ~/.cache/srs folder to write in).");
+    free(r);
     status_update();
 }
 
@@ -1118,8 +1124,14 @@ static void info_response(GtkDialog *d, gint r, gpointer u)
         }
         return;
     }
-    if (p) { mtp_free(p); free(p); }
+    (void)p;
     gtk_widget_destroy(GTK_WIDGET(d));
+}
+static void on_info_destroy(GtkWidget *w, gpointer u)
+{
+    mtest_profile *p = u;
+    (void)w;
+    if (p) { mtp_free(p); free(p); }
     G.dlg_open = 0;
 }
 static void on_info(GtkWidget *b, gpointer d)
@@ -1147,6 +1159,7 @@ static void on_info(GtkWidget *b, gpointer d)
     free(txt);
     gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dlg))), sw, TRUE, TRUE, 0);
     g_signal_connect(dlg, "response", G_CALLBACK(info_response), p);
+    g_signal_connect(dlg, "destroy", G_CALLBACK(on_info_destroy), p);
     G.dlg_open = 1;
     gtk_widget_show_all(dlg);
 }
@@ -1231,6 +1244,7 @@ static void import_open(const char *path)
     sw = sheet_view(G.imp_text);
     gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(G.imp))), sw, TRUE, TRUE, 0);
     g_signal_connect(G.imp, "response", G_CALLBACK(import_response), NULL);
+    g_signal_connect(G.imp, "destroy", G_CALLBACK(gtk_widget_destroyed), &G.imp);
     gtk_widget_show_all(G.imp);
 }
 static void open_file_dialog(int tm5)
@@ -1367,8 +1381,8 @@ static void tdump(void)
             gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(G.cyc_check)) ? "on" : "off", gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(G.cyc_spin)),
             gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(G.stopfirst)), gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(G.leaveone)),
             gtk_expander_get_expanded(GTK_EXPANDER(G.opts)));
-    fprintf(g_tlog, "buttons: start=%d stop=%d copy=%d save=%d combo=%d open=%d info=%d\n", gtk_widget_is_sensitive(G.b_start), gtk_widget_is_sensitive(G.b_stop),
-            gtk_widget_is_sensitive(G.b_copy), gtk_widget_is_sensitive(G.b_save), gtk_widget_is_sensitive(G.combo), gtk_widget_is_sensitive(G.b_open), gtk_widget_is_sensitive(G.b_info));
+    fprintf(g_tlog, "buttons: start=%d stop=%d copy=%d save=%d combo=%d open=%d info=%d skip=%d\n", gtk_widget_is_sensitive(G.b_start), gtk_widget_is_sensitive(G.b_stop),
+            gtk_widget_is_sensitive(G.b_copy), gtk_widget_is_sensitive(G.b_save), gtk_widget_is_sensitive(G.combo), gtk_widget_is_sensitive(G.b_open), gtk_widget_is_sensitive(G.b_info), gtk_widget_is_sensitive(G.b_skip));
     tip = gtk_widget_get_tooltip_text(G.b_start);
     fprintf(g_tlog, "start-tip: %s\n", tip ? tip : "-");
     g_free(tip);
@@ -1478,11 +1492,12 @@ static gboolean script_tick(gpointer d)
         until = 0;
         return G_SOURCE_CONTINUE;
     }
-    if (!strcmp(cmd, "wait-running") || !strcmp(cmd, "wait-idle") || !strcmp(cmd, "wait-hold") || !strcmp(cmd, "wait-step")) {   /* at most a1 (a2) seconds */
+    if (!strcmp(cmd, "wait-running") || !strcmp(cmd, "wait-idle") || !strcmp(cmd, "wait-hold") || !strcmp(cmd, "wait-step") || !strcmp(cmd, "wait-late")) {   /* at most a1 (a2) seconds */
         int secs = atoi(!strcmp(cmd, "wait-step") ? a2 : a1), done;
         if (!strcmp(cmd, "wait-running")) done = G.mine && !G.sth && G.have && G.st.phase >= 1;
         else if (!strcmp(cmd, "wait-idle")) done = !G.mine && !G.sth;
         else if (!strcmp(cmd, "wait-hold")) done = G.mine && G.have && G.st.hold_left_s > 0;
+        else if (!strcmp(cmd, "wait-late")) done = G.mine && !G.sth && G.have && G.st.phase == 2;
         else done = G.mine && G.have && atoi(a1) >= 0 && atoi(a1) < G.st.nrows && G.st.row[atoi(a1)].state == MTR_RUN;
         if (!done && tries++ < secs * 5) { g_tl--; return G_SOURCE_CONTINUE; }
         fprintf(g_tlog, "%s: %s after %.1f s\n", l, done ? "yes" : "NO (timed out)", tries / 5.0);
@@ -1494,8 +1509,8 @@ static gboolean script_tick(gpointer d)
     if (!G.page && strcmp(cmd, "quit")) fprintf(g_tlog, "%s: the tab is gone\n", cmd);
     else if (!strcmp(cmd, "dump")) tdump();
     else if (!strcmp(cmd, "press")) {
-        static const char *const nm[] = { "start", "stop", "copy", "save", "resume", "start-over", "dismiss", "discard", "info", "open" };
-        GtkWidget *bt[] = { G.b_start, G.b_stop, G.b_copy, G.b_save, G.b_resume, G.b_over, G.b_dismiss, G.b_discard, G.b_info, G.b_open };
+        static const char *const nm[] = { "start", "stop", "copy", "save", "resume", "start-over", "dismiss", "discard", "info", "open", "skip" };
+        GtkWidget *bt[] = { G.b_start, G.b_stop, G.b_copy, G.b_save, G.b_resume, G.b_over, G.b_dismiss, G.b_discard, G.b_info, G.b_open, G.b_skip };
         size_t i;
         for (i = 0; i < sizeof nm / sizeof nm[0] && strcmp(nm[i], a1); i++) ;
         if (!strcmp(a1, "guide")) { gtk_button_clicked(GTK_BUTTON(G.b_guide)); fprintf(g_tlog, "press guide: pressed\n"); }
@@ -1508,6 +1523,7 @@ static gboolean script_tick(gpointer d)
             if (!strcmp(a1, "stop")) fprintf(g_tlog, "after stop: %s\n", gtk_label_get_text(GTK_LABEL(G.status)));
         }
     } else if (!strcmp(cmd, "force-start")) { do_start(0, 1); fprintf(g_tlog, "force-start: done\n"); }
+    else if (!strcmp(cmd, "force-over")) { do_start(2, 1); fprintf(g_tlog, "force-over: done\n"); }
     else if (!strcmp(cmd, "select")) {
         int i, hit = -1;
         const char *what = strstr(l, " ") ? strstr(l, " ") + 1 : "";
@@ -1601,6 +1617,10 @@ static void on_page_destroy(GtkWidget *w, gpointer d)
     import_close();
     if (G.estore) g_object_unref(G.estore);
     G.estore = NULL;
+    /* the widgets go with the page: the controller side (stop_done, memtest_tab_shutdown) must never touch them again */
+    G.logbuf = NULL; G.logv = NULL; G.cells = NULL; G.cells_sw = NULL; G.bits = NULL; G.errv = NULL; G.combo = NULL;
+    G.proc = G.mem = G.seq = G.now = G.stat = G.status = G.verdict = G.reasons = G.hints = G.cyc = G.mce = G.edac = G.map = NULL;
+    G.b_start = G.b_stop = G.b_skip = G.b_copy = G.b_save = G.b_guide = G.b_info = G.b_open = G.opts = G.det = NULL;
     memtest_tab_stop();   /* closing the tab ends its run, as Stop does */
 }
 static GtkWidget *frame_with(const char *title, GtkWidget *inner)
@@ -1650,6 +1670,9 @@ GtkWidget *memtest_tab_build(void)
     G.b_stop = btn("Stop", "Stop the test: the results so far are kept (the step being tested shows as stopped)", G_CALLBACK(on_stop));
     gtk_box_pack_start(GTK_BOX(row), G.b_info, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), G.b_open, FALSE, FALSE, 0);
+    G.b_skip = btn("Skip the wait", "After the last step SRS waits up to min(check interval, 5 min) for errors the kernel reports late; this ends the wait now. "
+                   "The result is then orange at best (late-error wait skipped: errors the kernel logs later are not counted)", G_CALLBACK(on_skip));
+    gtk_box_pack_end(GTK_BOX(row), G.b_skip, FALSE, FALSE, 0);
     gtk_box_pack_end(GTK_BOX(row), G.b_stop, FALSE, FALSE, 0);
     gtk_box_pack_end(GTK_BOX(row), G.b_start, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ctl), row, FALSE, FALSE, 0);
@@ -1823,11 +1846,10 @@ GtkWidget *memtest_tab_build(void)
     gtk_box_pack_start(GTK_BOX(brow), G.b_copy, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(brow), G.b_save, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(brow), G.b_guide, FALSE, FALSE, 0);
-    G.verdict = wrap_lbl("", NULL, 20);
-    gtk_label_set_ellipsize(GTK_LABEL(G.verdict), PANGO_ELLIPSIZE_END);
-    gtk_label_set_line_wrap(GTK_LABEL(G.verdict), FALSE);
+    G.verdict = wrap_lbl("", NULL, 30);   /* the whole verdict sentence, wrapped, on its own full-width row (never cut off) */
+    gtk_label_set_selectable(GTK_LABEL(G.verdict), TRUE);
     gtk_widget_set_no_show_all(G.verdict, TRUE);
-    gtk_box_pack_start(GTK_BOX(brow), G.verdict, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(page), G.verdict, FALSE, FALSE, 0);
     /* MNEMONIC-END */
     gtk_box_pack_start(GTK_BOX(page), brow, FALSE, FALSE, 0);
     G.grey_note = NULL;
