@@ -31,11 +31,12 @@ static int fails, checks, quiet;          /* quiet: the negative control expects
 #include "memtest_oracle.h"
 #include "memtest_fault.h"
 
+static int row_setup_failed;      /* a row's own setup broke (mf_parse / area alloc): never counted as "failed as required" */
 static uint64_t *aalloc(size_t words)
 {
     size_t b = (words * 8 + 63) / 64 * 64; if (!b) b = 64;
     uint64_t *p = aligned_alloc(64, b);
-    if (p) memset(p, 0, b);
+    if (p) memset(p, 0, b); else row_setup_failed = 1;
     return p;
 }
 static mtest_step mkstep(int test)
@@ -638,7 +639,6 @@ static void rec_all(void *u, const mtest_err *e) { (void)u; if (nrecs < NREC) re
 
 /* a matrix row's exact-count assertion: the negative control (MTEST_VERIFY_OFF) requires it to fail in every row */
 static int row_count_failed;
-static int row_setup_failed;      /* a row's own setup broke (mf_parse / area alloc): never counted as "failed as required" */
 #define CHECK_COUNT(a, b) do { unsigned long long ca_ = (unsigned long long)(a), cb_ = (unsigned long long)(b); \
     if (ca_ != cb_) { row_count_failed = 1; } \
     CHECK_EQ(ca_, cb_); } while (0)
@@ -660,7 +660,7 @@ static mtest_jobres mx_run(int t, const char *spec, uint64_t *a, size_t words, d
 {
     char why[160] = "";
     mf_faults *f = mf_parse(spec, why, sizeof why);
-    if (!f) printf("  %s: mf_parse(\"%s\") failed: %s\n", tname(t), spec, why);
+    if (!f) { row_setup_failed = 1; printf("  %s: mf_parse(\"%s\") failed: %s\n", tname(t), spec, why); }
     CHECK(f != NULL);
     mtest_step st = mkstep(t);
     mtest_job j = mkjob(&st, a, words); j.faults = f; j.on_error = rec_all; j.hold_s = hold_s;

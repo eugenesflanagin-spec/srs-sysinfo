@@ -555,12 +555,12 @@ int mtest_child_mem(int pid, long *swap_kb, long *lck_kb, int *huge_pct)
 int mtest_ref_bw(double *bytes_s)
 {
     char p[1100], l[2048];
-    const char *x = getenv("XDG_CACHE_HOME"), *h = getenv("HOME");
+    const char *h = getenv("HOME");
     FILE *f;
     double best = -1;
-    if (x && x[0] == '/') snprintf(p, sizeof p, "%s/srs/bench-history.tsv", x);
-    else if (h && *h) snprintf(p, sizeof p, "%s/.cache/srs/bench-history.tsv", h);
-    else return -1;
+    /* exactly where bench.c's bench_history_add writes (its cache_dir): $HOME/.cache/srs, /tmp when HOME is unset;
+       XDG_CACHE_HOME is not used there, so it is not used here */
+    snprintf(p, sizeof p, "%s/.cache/srs/bench-history.tsv", h ? h : "/tmp");
     if (!(f = fopen(p, "r"))) return -1;
     while (fgets(l, sizeof l, f)) {
         char *col[5] = { l, NULL, NULL, NULL, NULL }, *t = l;

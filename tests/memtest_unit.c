@@ -538,26 +538,30 @@ static void t_child_mem(void)
 static void t_ref_bw(void)
 {
     fresh_root();
-    char cache[700]; snprintf(cache, sizeof cache, "%s/xdg", root);
-    setenv("XDG_CACHE_HOME", cache, 1);
+    char home[700], other[700]; snprintf(home, sizeof home, "%s/xdg", root);
+    snprintf(other, sizeof other, "%s/elsewhere", root);
+    char *oh = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+    setenv("HOME", home, 1);                 /* bench.c writes $HOME/.cache/srs/bench-history.tsv */
+    setenv("XDG_CACHE_HOME", other, 1);      /* a different directory that must not matter */
     double bw = 0;
     CHECK_EQ(mtest_ref_bw(&bw), -1);                                              /* no file */
-    wr("xdg/srs/bench-history.tsv",
+    wr("xdg/.cache/srs/bench-history.tsv",
        "time\ttest\tsettings\tresult\tbuild\n"
        "2026-12-01 10:00:00\tsrspi\tthreads=16\t3.2 s\tgcc\n"
        "2026-12-02 10:00:00\tcachemem\tthreads=16 seconds=1.0 code=avx2\tmem 70069 93395 67442 72.5ns | L1 1 2 3 4.0ns | L2 1 2 3 4.0ns | L3 1 2 3 4.0ns\tgcc 15.2\n"
        "2026-12-03 10:00:00\tcachemem\tthreads=16 seconds=1.0 code=avx2\tmem 0 0 0 0.0ns | L1 0 0 0 0.0ns | L2 0 0 0 0.0ns | L3 0 0 0 0.0ns STOPPED\tgcc 15.2\n"
        "2026-12-04 10:00:00\tsrspi\tthreads=16\t3.1 s\tgcc\n");
     CHECK_EQ(mtest_ref_bw(&bw), 0); CHECK(bw == 67442e6);
-    wr("xdg/srs/bench-history.tsv",
+    wr("xdg/.cache/srs/bench-history.tsv",
        "time\ttest\tsettings\tresult\tbuild\n"
        "2026-12-02 10:00:00\tcachemem\tx\tmem 70069 93395 67442 72.5ns | L1 1 2 3 4.0ns STOPPED\tgcc\n"
        "2026-12-03 10:00:00\tcachemem\tx\tmem 71000 94000 68000 70.0ns | L1 1 2 3 4.0ns\tgcc\n"
        "2026-12-04 10:00:00\tcachemem\tx\tL1 1 2 3 4.0ns\tgcc\n");
     CHECK_EQ(mtest_ref_bw(&bw), 0); CHECK(bw == 68000e6);                         /* the newest usable row, not the newest row */
-    wr("xdg/srs/bench-history.tsv", "time\ttest\tsettings\tresult\tbuild\n2026-12-01 10:00:00\tsrspi\tx\t3.2 s\tgcc\n");
+    wr("xdg/.cache/srs/bench-history.tsv", "time\ttest\tsettings\tresult\tbuild\n2026-12-01 10:00:00\tsrspi\tx\t3.2 s\tgcc\n");
     CHECK_EQ(mtest_ref_bw(&bw), -1);                                              /* no cachemem row */
     unsetenv("XDG_CACHE_HOME");
+    if (oh) { setenv("HOME", oh, 1); free(oh); } else unsetenv("HOME");
 }
 
 int main(int argc, char **argv)
