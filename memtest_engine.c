@@ -415,7 +415,10 @@ static void on_chunk(void *u, unsigned long long done)
     if (!E.cross) gate(wk);                                  /* a cross-check group parks at the latched boundary */
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
     long ms = (long)(t.tv_sec - wk->last_prog.tv_sec) * 1000 + (t.tv_nsec - wk->last_prog.tv_nsec) / 1000000;
-    if (!wk->prog_sent || ms >= 100) {
+    /* the last unit always (Task 7): the controller's watchdog stops watching a worker only when its PROGRESS says
+       units_done == units_total, and a worker that finished early would otherwise look hung while a peer runs on */
+    unsigned long long last = E.st.test == MT_FADE ? 2 : E.units;
+    if (!wk->prog_sent || ms >= 100 || done >= last) {
         mtk_msg m; mtk_init(&m, MTK_PROGRESS);
         m.u.progress.worker = wk->idx; m.u.progress.units_done = done;
         m.u.progress.units_total = E.st.test == MT_FADE ? 2 : E.units;

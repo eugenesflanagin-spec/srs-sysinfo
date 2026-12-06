@@ -31,7 +31,8 @@
  *     READY    workers, per_mib, locked_mib (lock_partial + why when not all of it), huge_pct (-1 = not readable),
  *              pin_failed (workers left unpinned: their CPU is outside the engine's allowed CPUs at start, or pinning
  *              failed; why names the CPUs), llc_bytes + llc_fallback (mtest_llc_read: the run record keeps the flag).
- *     PROGRESS per worker: at a finished unit, at most every 100 ms (the first unit of a step always), and the
+ *     PROGRESS per worker: at a finished unit, at most every 100 ms (the first and the last unit of a step always: the
+ *              last one, units_done == units_total, tells the watchdog this worker's job is over), and the
  *              heartbeat: at most once a second for a worker whose kernels made a beat (every 2^20 words,
  *              memtest_algo.h) or that is parked at a give-back or in a refresh hold. THE WATCHDOG'S MEANING
  *              (integrator ruling, fix round 1): no PROGRESS for 10 s = no heartbeat for 10 s = a hang; one unit may

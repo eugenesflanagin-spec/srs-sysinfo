@@ -552,8 +552,8 @@ test-load-gate: $(DIST)/test/load-gate-harness
 # (SRS 4.0 chain B. Every chain-B target lives in this block; the shared lists above are only appended to, by later tasks.)
 # Each memtest .c compiles alone with -Werror on x86-64 and, where the toolchain can build it, -m32 and aarch64: the
 # non-x86 stub paths are checked long before the files join SECS. Each later task appends its files to MEMTEST_SRCS.
-MEMTEST_SRCS := memtest_profile.c memtest_algo.c memtest_fault.c memtest_sys.c memtest_engine.c
-MEMTEST_HDRS := memtest_profile.h memtest_algo.h memtest_fault.h memtest_sys.h memtest_engine.h memtest_builtin.inc bench_cachemem.h cpu_topo.h mce_watch.h mem_timings.h
+MEMTEST_SRCS := memtest_profile.c memtest_algo.c memtest_fault.c memtest_sys.c memtest_engine.c memtest.c
+MEMTEST_HDRS := memtest_profile.h memtest_algo.h memtest_fault.h memtest_sys.h memtest_engine.h memtest.h memtest_builtin.inc bench_cachemem.h cpu_topo.h mce_watch.h mem_timings.h run_record.h load_gate.h
 # memtest_profile.c uses memtest_algo.c (mtest_mix64, mtest_fade_wait_s, mtest_resolve_isa), which takes cm_isa_best from
 # bench_cachemem.c: the rest of that file is dropped by --gc-sections, as cycler-unit links bench_compute.c. The kernels
 # call the fault hooks (behind `if (faults)`), so memtest_fault.c goes wherever memtest_algo.c does.
@@ -590,9 +590,13 @@ $(DIST)/test/memtest-algo-unit-noverify: tests/memtest_algo_unit.c tests/memtest
 # child is built with the same sanitizer flags; the engine runs only in test mode, on at most SRS_TEST_MEMTEST_MB=64.
 MEMTEST_SYS_LINK := memtest_sys.c mce_watch.c explain.c tjson.c cpu_topo.c mem_timings.c sec_core.c plat_posix.c
 MEMTEST_ENG_LINK := memtest_engine.c memtest_profile.c $(MEMTEST_LINK)
-$(DIST)/test/memtest-unit: tests/memtest_unit.c tests/memtest_oracle.h $(MEMTEST_SYS_LINK) $(MEMTEST_ENG_LINK) $(MEMTEST_HDRS) sec.h explain.h tjson.h $(wildcard tests/kmsg_fixtures/memtest-*.txt)
+# Task 7: the controller (memtest.c) on A's run_record.c and load_gate.c (A-SHARED); load_gate.c's in-process probes
+# (burn_active, gpu_busy, gtr_running, bench_lock_other) are stand-ins in tests/memtest_unit.c, its lock files are real.
+# cycler.c is not linked.
+MEMTEST_CTL_LINK := memtest.c run_record.c load_gate.c
+$(DIST)/test/memtest-unit: tests/memtest_unit.c tests/memtest_oracle.h $(MEMTEST_SYS_LINK) $(MEMTEST_ENG_LINK) $(MEMTEST_CTL_LINK) $(MEMTEST_HDRS) sec.h explain.h tjson.h bench.h bench_gpu.h burner.h gpu_tune_run.h $(wildcard tests/kmsg_fixtures/memtest-*.txt)
 	@mkdir -p $(DIST)/test
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/memtest_unit.c $(MEMTEST_SYS_LINK) $(MEMTEST_ENG_LINK) -lm -ldl
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/memtest_unit.c $(MEMTEST_SYS_LINK) $(MEMTEST_ENG_LINK) $(MEMTEST_CTL_LINK) -lm -ldl
 # profiles: the INI reader, the .srsmt format, TM5 import, the five built-ins (tests/memtest_profile_unit.c, fixtures in
 # tests/memtest_fixtures), then the fuzz replay of tests/memtest_corpus (20000 fixed-seed mutations); then the tests
 # themselves and the fault matrix (tests/memtest_algo_unit.c), then the verify-off negative control

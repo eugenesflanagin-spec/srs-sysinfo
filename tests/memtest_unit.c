@@ -5,6 +5,11 @@
  * --memtest-engine, the way SRS's own binary will); the t_eng_* tests start it through mtk_spawn over real pipes, always
  * in test mode on a made-up size (SRS_TESTING=1, SRS_TEST_MEMTEST_MB=64, at most 4 workers x 16 MiB), with HOME and
  * XDG_CACHE_HOME in a temporary folder (the engine log lands there), and reap every child they start (by its PID).
+ * Task 7: the controller (memtest.c). The t_ctl_* tests run whole short runs on a made-up root (2 cores x 2 threads, an
+ * empty kernel log, check_interval 2), SRS_TEST_MEMTEST_MB=32, 1-4 workers, each run a few seconds; the state, cache,
+ * home and runtime folders are in the scratch folder (XDG_STATE_HOME too: memtest.lock and memtest-run.json never land
+ * in the real one). load_gate.c's in-process probes are stand-ins here; its lock-file rows are real lock files held by
+ * child processes (killed and reaped by PID). t_ctl_interlock_outside re-execs this binary without SRS_TESTING.
  * usage: memtest-unit <tests/kmsg_fixtures>   (MEMTEST_UNIT_ONLY="t_a t_b" runs only those tests)
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
@@ -29,9 +34,12 @@
 #include <unistd.h>
 #include "bench_cachemem.h"
 #include "mce_watch.h"
+#include "load_gate.h"
+#include "memtest.h"
 #include "memtest_engine.h"
 #include "memtest_fault.h"
 #include "memtest_sys.h"
+#include "run_record.h"
 #include "sec.h"
 #include "srs.h"
 #include "tests/memtest_oracle.h"
@@ -1495,10 +1503,979 @@ static void t_eng_alias_only_when_asked(void)
     eng_env();
 }
 
+/* ------------------------------------------------------------------ fix for Task 7: the last PROGRESS of a worker */
+
+/* a worker whose job finished must say so (units_done == units_total), even when its last unit came less than 100 ms
+   after its previous PROGRESS: the controller's watchdog stops watching a worker only then (a worker that finished
+   early would otherwise look hung while a slower peer runs on) */
+static void t_eng_last_progress(void)
+{
+    eng_env();
+    eng_t e; mtk_msg rd, s, m;
+    if (eng_start(&e) || eng_alloc(&e, 2, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    eng_stepmsg(&s, MT_OWN_ADDRESS, 0, 64, 16384, 0);                     /* 64 tiny units: many inside 100 ms */
+    eng_cmd(&e, &s);
+    unsigned long long last[2] = { 0, 0 }, total[2] = { 0, 0 }; int end = 0;
+    for (int guard = 0; guard < 5000; guard++) {
+        int g = eng_get(&e, &m, 4000);
+        if (g != 1) break;
+        if (m.type == MTK_PROGRESS && m.u.progress.worker >= 0 && m.u.progress.worker < 2) {
+            last[m.u.progress.worker] = m.u.progress.units_done; total[m.u.progress.worker] = m.u.progress.units_total;
+        }
+        if (m.type == MTK_STEP_END) { end = 1; break; }
+    }
+    CHECK_EQ(end, 1);
+    for (int w = 0; w < 2; w++) { CHECK_EQ(last[w], 64); CHECK_EQ(total[w], 64); }
+    eng_quit(&e);
+}
+
+/* ------------------------------------------------------------------ the controller (Task 7) */
+
+/* load_gate.c's in-process probes, each switchable (as tests/cycler_unit.c): no cc_running_anywhere stand-in, the lock
+   files are real (held by child processes in the scratch state folder) */
+static int fake_burn, fake_gpu, fake_search, fake_bench;
+int burn_active(void) { return fake_burn; }
+int gpu_busy(void) { return fake_gpu; }
+int gtr_running(int *pid, char *run, size_t rn) { if (pid) *pid = 0; if (run && rn) run[0] = 0; return fake_search; }
+int bench_lock_other(char *who, size_t wn, int *pid)
+{
+    if (who && wn) snprintf(who, wn, "%s", fake_bench ? "Cache & Memory" : "");
+    if (pid) *pid = fake_bench ? 4242 : 0;
+    return fake_bench;
+}
+
+static char ctl_kmsg[600], ctl_state[600];
+static void nap_ms(int ms) { struct timespec t = { ms / 1000, (long)(ms % 1000) * 1000000L }; while (nanosleep(&t, &t) && errno == EINTR) {} }
+static void put_file(const char *path, const char *txt, const char *mode)
+{
+    FILE *f = fopen(path, mode);
+    if (!f) { printf("cannot write %s\n", path); exit(2); }
+    fputs(txt, f);
+    fclose(f);
+}
+/* test mode on a made-up root with 2 cores x 2 threads (as core-cycler-gui-test.sh), check_interval 2, an empty kernel
+   log, SRS_TEST_MEMTEST_MB=32, and every folder SRS writes (state, cache, home, runtime) in the scratch folder */
+static void ctl_env(void)
+{
+    eng_env();
+    setenv("SRS_TEST_MEMTEST_MB", "32", 1);
+    unsetenv("SRS_TEST_MEMTEST_WATCHDOG"); unsetenv("SRS_TEST_CYCLER_KMSG_OVERRUN");
+    fresh_root();
+    for (int i = 0; i < 4; i++) {
+        char p[200], v[40];
+        snprintf(p, sizeof p, "sys/devices/system/cpu/cpu%d/topology/core_id", i); snprintf(v, sizeof v, "%d\n", i % 2); wr(p, v);
+        snprintf(p, sizeof p, "sys/devices/system/cpu/cpu%d/topology/physical_package_id", i); wr(p, "0\n");
+        snprintf(p, sizeof p, "sys/devices/system/cpu/cpu%d/topology/die_id", i); wr(p, "0\n");
+        snprintf(p, sizeof p, "sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", i);
+        snprintf(v, sizeof v, "%d,%d\n", i % 2, i % 2 + 2); wr(p, v);
+    }
+    wr("sys/devices/system/machinecheck/machinecheck0/check_interval", "2\n");
+    snprintf(ctl_kmsg, sizeof ctl_kmsg, "%s/kmsg", root);
+    put_file(ctl_kmsg, "", "w");
+    setenv("SRS_TEST_CYCLER_KMSG", ctl_kmsg, 1);
+    char p[600];
+    snprintf(ctl_state, sizeof ctl_state, "%s/state", eng_dir); mkdir(ctl_state, 0700); setenv("XDG_STATE_HOME", ctl_state, 1);
+    snprintf(p, sizeof p, "%s/srs/memtest-run.json", ctl_state); unlink(p);
+    snprintf(p, sizeof p, "%s/runtime", eng_dir); mkdir(p, 0700); setenv("XDG_RUNTIME_DIR", p, 1);
+    fake_burn = fake_gpu = fake_search = fake_bench = 0;
+}
+static void memavail_mib(long mib)
+{
+    char p[600], v[40];
+    snprintf(p, sizeof p, "%s/memavail", eng_dir); snprintf(v, sizeof v, "%ld\n", mib * 1024);
+    put_file(p, v, "w");
+}
+static char *record_text(void)
+{
+    char p[600]; snprintf(p, sizeof p, "%s/srs/memtest-run.json", getenv("XDG_STATE_HOME") ? getenv("XDG_STATE_HOME") : "/nonexistent");
+    FILE *f = fopen(p, "r");
+    if (!f) return NULL;
+    fclose(f);
+    return slurp(p);
+}
+static int record_exists(void)
+{
+    char p[600];
+    snprintf(p, sizeof p, "%s/srs/memtest-run.json", getenv("XDG_STATE_HOME") ? getenv("XDG_STATE_HOME") : "/nonexistent");
+    return access(p, F_OK) == 0;
+}
+
+/* a profile from its steps and sequence (Cycles 1, Time 1 %, unless the text says otherwise) */
+static int ctl_prof(mtest_profile *p, const char *head, const char *steps)
+{
+    char t[4096], why[200], st[3000], seq[200] = "";
+    const char *q = strstr(steps, "Sequence=");                            /* a Sequence= line goes to [Profile] */
+    snprintf(st, sizeof st, "%s", steps);
+    if (q) {
+        size_t a = (size_t)(q - steps), l = strcspn(q, "\n");
+        snprintf(seq, sizeof seq, "%.*s\n", (int)l, q);
+        memmove(st + a, st + a + l + (q[l] ? 1 : 0), strlen(st + a + l + (q[l] ? 1 : 0)) + 1);
+    }
+    snprintf(t, sizeof t, "[Profile]\nFormat=srs-memtest-1\nName=Test profile\n%s\n%s%s", head ? head : "Cycles=1\nTime=1\nWorkers=0",
+             seq, st);
+    if (mtp_parse_srs(t, strlen(t), "test", p, why, sizeof why)) { printf("  profile: %s\n", why); fails++; return -1; }
+    for (int i = 0; i < p->nnote; i++)                                     /* only the notes a test means to cause */
+        if (!strstr(p->note[i], "the step is skipped")) { printf("  profile note: %s\n", p->note[i]); fails++; }
+    return 0;
+}
+static int engine_seen;
+static void log_dump(void);
+/* start and tick (every 10 ms) until the run ends or limit_s: 0 = it ran, -1 = refused. The engine's PID is checked
+   to be gone afterwards (reaped by the controller) */
+static int ctl_run(const mtest_profile *p, const mtest_opts *o, mtest_status *st, double limit_s)
+{
+    char why[200];
+    if (mtest_start(p, o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; return -1; }
+    double t0 = tnow(); int pid = 0;
+    while (mtest_tick(st)) {
+        int e = mtest_engine_pid(); if (e > 0) pid = e;
+        if (tnow() - t0 > limit_s) { printf("  run did not end in %.0f s: stopped\n", limit_s); fails++; mtest_stop(); mtest_tick(st); break; }
+        nap_ms(10);
+    }
+    engine_seen = pid;
+    if (getenv("MEMTEST_UNIT_LOG")) log_dump();                            /* a debugging aid: the controller's log */
+    CHECK_EQ(mtest_engine_pid(), 0);
+    if (pid > 0) CHECK(kill(pid, 0) != 0);                                 /* no leftover engine */
+    return 0;
+}
+typedef int (*st_pred)(const mtest_status *s, void *a);
+static int ctl_until(st_pred f, void *a, double limit_s, mtest_status *st)
+{
+    double t0 = tnow();
+    for (;;) {
+        int run = mtest_tick(st);
+        if (f(st, a)) return 1;
+        if (!run || tnow() - t0 > limit_s) return 0;
+        nap_ms(10);
+    }
+}
+static int p_in_hold(const mtest_status *s, void *a) { (void)a; return s->phase == 1 && s->hold_left_s > 0; }
+static int p_workers(const mtest_status *s, void *a) { return s->workers == *(int *)a; }
+/* tick until the run ends (limit_s) */
+static void ctl_finish(mtest_status *st, double limit_s)
+{
+    double t0 = tnow();
+    while (mtest_tick(st)) {
+        if (tnow() - t0 > limit_s) { printf("  run did not end in %.0f s: stopped\n", limit_s); fails++; mtest_stop(); mtest_tick(st); break; }
+        nap_ms(10);
+    }
+    if (getenv("MEMTEST_UNIT_LOG")) log_dump();
+    CHECK_EQ(mtest_engine_pid(), 0);
+}
+static int log_count(const char *s)
+{
+    static char lines[MTEST_LOG_MAX][240];
+    int n = mtest_log(lines, 0, MTEST_LOG_MAX, NULL), k = 0;
+    for (int i = 0; i < n; i++) if (strstr(lines[i], s)) k++;
+    return k;
+}
+static void log_dump(void)
+{
+    static char lines[MTEST_LOG_MAX][240];
+    int n = mtest_log(lines, 0, MTEST_LOG_MAX, NULL);
+    printf("  --- controller log ---\n");
+    for (int i = 0; i < n; i++) printf("  | %s\n", lines[i]);
+}
+static int verdict(const mtest_status *st, char *s, size_t n)
+{
+    int v = mtest_verdict(st, s, n);
+    return v;
+}
+#define CHECK_VERDICT(st, want, sub) do { char vs_[400]; int v_ = verdict(st, vs_, sizeof vs_); CHECK_EQ(v_, want); \
+    CHECK(strstr(vs_, sub) != NULL); if (v_ != (want) || !strstr(vs_, sub)) { printf("  verdict %d: %s\n", v_, vs_); log_dump(); } } while (0)
+
+/* a child process holding the run lock NAME (rr_lock_take) until drop_lock: its PID, -1 = it could not */
+static int hold_lock(const char *name)
+{
+    int pf[2];
+    if (pipe(pf)) return -1;
+    pid_t p = fork();
+    if (p == 0) {
+        close(pf[0]);
+        int fd = rr_lock_take(name);
+        char c = fd >= 0 ? 'y' : 'n';
+        if (write(pf[1], &c, 1) != 1) _exit(1);
+        for (;;) pause();
+    }
+    close(pf[1]);
+    char c = 0;
+    if (p < 0 || read(pf[0], &c, 1) != 1 || c != 'y') { close(pf[0]); if (p > 0) { kill(p, SIGKILL); waitpid(p, NULL, 0); } return -1; }
+    close(pf[0]);
+    return p;
+}
+static void drop_lock(int pid) { if (pid > 0) { kill(pid, SIGKILL); waitpid(pid, NULL, 0); } }
+
+#define P_ONE_RANDOM "[Step0]\nTest=random\nTime=100\nSeed=0x1E5F00001234\n"
+#define P_FADE(w) "[Step0]\nTest=fade\nTime=100\nWait=" #w "\nPattern=0x5555555555555555\n"
+
+static mtest_opts ctl_opts(int workers, int skip_late)
+{
+    mtest_opts o; mtest_opts_default(&o);
+    o.workers = workers; o.skip_late = skip_late;
+    return o;
+}
+
+static void t_ctl_interlock(void)
+{
+    ctl_env();
+    unsetenv("SRS_TEST_MEMTEST_MB");
+    mtest_profile p; char why[200] = "";
+    if (ctl_prof(&p, NULL, P_ONE_RANDOM "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    CHECK_EQ(mtest_start(&p, &o, why, sizeof why), -1);
+    CHECK(strstr(why, "tests run only on a made-up size") != NULL);
+    CHECK_EQ(mtest_active(), 0); CHECK_EQ(mtest_engine_pid(), 0); CHECK_EQ(record_exists(), 0);
+    setenv("SRS_TEST_MEMTEST_MB", "4096", 1);                              /* out of 16..256: the same refusal */
+    CHECK_EQ(mtest_start(&p, &o, why, sizeof why), -1);
+    CHECK(strstr(why, "tests run only on a made-up size") != NULL);
+    mtp_free(&p);
+}
+
+/* M11, outside test mode: re-exec this binary with SRS_TESTING unset (the child refuses, or stops at once and fails) */
+static int interlock_child(int which)
+{
+    /* the child's own safety, should the interlock ever break: one worker, 16 MB, stopped at once */
+    mtest_profile p; mtest_opts o; char why[200] = "";
+    if (mtp_builtin("quick", &p)) return 5;
+    mtest_opts_default(&o); o.workers = 1; o.total_mib = 16; o.skip_late = 1;
+    int r = mtest_start(&p, &o, why, sizeof why);
+    if (r == 0) { mtest_stop(); printf("  child %d: STARTED outside test mode\n", which); return 3; }
+    if (!strstr(why, "test settings found outside test mode - not started")) { printf("  child %d: refused with \"%s\"\n", which, why); return 4; }
+    if (mtest_engine_pid() != 0 || waitpid(-1, NULL, WNOHANG) != -1 || errno != ECHILD) return 6;   /* no engine process */
+    if (record_exists()) return 7;                                         /* nothing written */
+    mtp_free(&p);
+    return 0;
+}
+static void t_ctl_interlock_outside(void)
+{
+    ctl_env();
+    for (int which = 0; which < 2; which++) {
+        pid_t c = fork();
+        if (c == 0) {
+            unsetenv("SRS_TESTING");
+            static const char *const hooks[] = { "SRS_TEST_MEMTEST_MB", "SRS_TEST_SYSFS_ROOT", "SRS_TEST_MEMTEST_MEMAVAIL",
+                "SRS_TEST_CYCLER_KMSG" };
+            for (size_t i = 0; i < sizeof hooks / sizeof *hooks; i++) unsetenv(hooks[i]);
+            if (which == 0) setenv("SRS_TEST_MEMTEST_MB", "32", 1);
+            else setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+            char *args[] = { (char *)"/proc/self/exe", (char *)"--ctl-interlock-outside", which ? (char *)"1" : (char *)"0", NULL };
+            execv("/proc/self/exe", args);
+            _exit(9);
+        }
+        int st = -1;
+        waitpid(c, &st, 0);
+        CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+        if (!(WIFEXITED(st) && WEXITSTATUS(st) == 0)) printf("  case %d: child status 0x%x\n", which, st);
+    }
+}
+
+static void t_ctl_chunk_note(void)
+{
+    ctl_env();
+    mtest_profile p; mtest_status st;
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=own-address\nTime=100\nChunkMB=512\nSequence=0,0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);                                         /* 32 MB: 2 workers x 16 MiB */
+    if (ctl_run(&p, &o, &st, 30)) { mtp_free(&p); return; }
+    CHECK_EQ(st.per_mib, 16);
+    CHECK_EQ(log_count("chunk 512 MB is larger than the area per worker: whole area used"), 1);
+    CHECK_EQ(st.row[0].state, MTR_DONE); CHECK_EQ(st.row[1].state, MTR_DONE);
+    mtp_free(&p);
+}
+
+static void t_ctl_clean_standard_mini(void)
+{
+    ctl_env();
+    mtest_profile p; mtest_status st;
+    if (ctl_prof(&p, "Cycles=1\nTime=1\nWorkers=0\nSequence=1,2,3,4,5,1,0",
+                 "[Step0]\nTest=fade\nTime=100\nWait=1\nPattern=0x5555555555555555\n"
+                 "[Step1]\nTest=random\nTime=100\nChunkMB=16\nSeed=0x1E5F0000ABCD\n"
+                 "[Step2]\nTest=random-inv\nTime=100\nChunkMB=32\nSeed=0x1E5F0000ABCE\n"
+                 "[Step3]\nTest=block-move\nTime=100\nShift=0\n"
+                 "[Step4]\nTest=wide-move\nTime=100\n"
+                 "[Step5]\nTest=block-move\nTime=100\nShift=512\n")) return;
+    mtest_opts o = ctl_opts(2, 0);
+    int locked = can_lock(32);
+    if (ctl_run(&p, &o, &st, 60)) { mtp_free(&p); return; }
+    CHECK_EQ(st.nrows, 7); CHECK_EQ(st.phase, 3); CHECK_EQ(st.running, 0);
+    for (int i = 0; i < st.nrows; i++) {
+        CHECK_EQ(st.row[i].state, MTR_DONE);
+        if (st.row[i].test != MT_FADE) CHECK_EQ(st.row[i].rounded_up, 1);
+    }
+    CHECK_EQ(st.errors, 0); CHECK_EQ(st.late_skipped, 0); CHECK_EQ(st.errors_checked, 1); CHECK_EQ(st.cycle, 1);
+    CHECK_EQ(st.llc_fallback, 1);                                          /* the made-up root has no cache folder */
+    char vs[400]; int v = verdict(&st, vs, sizeof vs);
+    if (locked) { CHECK_EQ(v, MTV_GREEN); CHECK(!strncmp(vs, "PASS - 1 cycle, 0 errors", 24)); CHECK_EQ(st.lock_partial, 0); }
+    else { CHECK_EQ(v, MTV_ORANGE); CHECK(strstr(vs, "not fully locked") != NULL); }
+    if (v != (locked ? MTV_GREEN : MTV_ORANGE)) { printf("  verdict: %s\n", vs); log_dump(); }
+    char *r = record_text();
+    CHECK(r && strstr(r, "\"state\":\"done\"") && strstr(r, "\"format\":1") && strstr(r, "\"llc_fallback\":1"));
+    free(r);
+    mtp_free(&p);
+}
+
+static void t_ctl_fault_red(void)
+{
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "stuck:1000:46:0", 1);
+    mtest_profile p; mtest_status st;
+    if (ctl_prof(&p, NULL, P_ONE_RANDOM "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    if (ctl_run(&p, &o, &st, 30)) { mtp_free(&p); return; }
+    size_t words = (size_t)16 << 17; int cl = 0, ru = 0;
+    size_t cw = mtest_chunk_words(words, 0, &cl);
+    unsigned long long units = mtest_units(MT_RANDOM, 1, 100, words, cw, &ru);
+    long long want = 0;
+    for (unsigned long long u = 0; u < units; u++) {
+        oracle_params op; memset(&op, 0, sizeof op);
+        op.seed = p.step[0].seed; op.step = 0; op.seq = 0; op.cycle = 0; op.rep = (int)u; op.worker = 0; op.lo = 0; op.hi = words;
+        op.stride_s = 3; op.rounds = 4;
+        unsigned long long off[64];
+        want += oracle_stuck_hits(MT_RANDOM, &op, 1000, 46, 0, off, 64);
+    }
+    CHECK(want > 0);
+    CHECK_EQ(st.row[0].errors, want); CHECK_EQ(st.errors, want); CHECK_EQ(st.row[0].state, MTR_FAIL);
+    CHECK_EQ(st.same_bit, 1); CHECK_EQ((long long)st.bit[46], want); CHECK_EQ(st.distinct_offsets, 1);
+    CHECK_VERDICT(&st, MTV_RED, "FAIL - ");
+    char vs[400]; verdict(&st, vs, sizeof vs); CHECK(!strncmp(vs, "FAIL - ", 7));
+    mtest_err e[4]; CHECK(mtest_errors(e, 0, 4) >= 1); CHECK_EQ(e[0].offset, 8000);
+    unsetenv("SRS_TEST_MEMTEST_FAULT");
+    mtp_free(&p);
+}
+
+static void t_ctl_skip_unavailable(void)
+{
+    ctl_env();
+    mtest_profile p; mtest_status st;
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=own-address\nTime=100\n[Step1]\nTest=hammer\nTime=100\nSequence=0,1\n")) return;
+    mtest_opts o = ctl_opts(2, 0);
+    if (ctl_run(&p, &o, &st, 30)) { mtp_free(&p); return; }
+    CHECK_EQ(st.skipped_steps, 1); CHECK_EQ(st.row[1].state, MTR_SKIP); CHECK_EQ(st.row[0].state, MTR_DONE);
+    CHECK_EQ(st.late_skipped, 0);
+    CHECK_VERDICT(&st, MTV_ORANGE, "skipped");
+    CHECK_VERDICT(&st, MTV_ORANGE, "not available");
+    mtp_free(&p);
+}
+
+static void t_ctl_watchdog(void)
+{
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "hang:random", 1);
+    setenv("SRS_TEST_MEMTEST_WATCHDOG", "2", 1);
+    mtest_profile p; mtest_status st;
+    if (ctl_prof(&p, NULL, P_ONE_RANDOM "[Step1]\nTest=own-address\nTime=100\nSequence=0,1\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    double t0 = tnow();
+    if (ctl_run(&p, &o, &st, 30)) { mtp_free(&p); return; }
+    CHECK(tnow() - t0 < 15);
+    CHECK_EQ(st.row[0].state, MTR_FAIL); CHECK(strstr(st.row[0].why, "test stopped responding") != NULL);
+    CHECK_EQ(st.row[1].state, MTR_DONE);
+    CHECK_EQ(st.hangs, 1); CHECK_EQ(st.oom_killed, 0); CHECK_EQ(st.child_sig, 0);
+    CHECK_EQ(log_count("new test process"), 1);
+    CHECK_VERDICT(&st, MTV_RED, "stopped responding");
+    unsetenv("SRS_TEST_MEMTEST_FAULT"); unsetenv("SRS_TEST_MEMTEST_WATCHDOG");
+    mtp_free(&p);
+}
+
+static void t_ctl_oom(void)
+{
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "oom", 1);
+    mtest_profile p; mtest_status st;
+    if (ctl_prof(&p, NULL, P_ONE_RANDOM "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    if (ctl_run(&p, &o, &st, 30)) { mtp_free(&p); return; }
+    CHECK_EQ(st.oom_killed, 1); CHECK_EQ(st.child_sig, 0); CHECK_EQ(st.hangs, 0);
+    CHECK(strstr(st.end_why, "Linux's out-of-memory killer ended the test") != NULL);
+    CHECK_VERDICT(&st, MTV_ORANGE, "Linux's out-of-memory killer ended the test");
+    unsetenv("SRS_TEST_MEMTEST_FAULT");
+    mtp_free(&p);
+}
+
+static void t_ctl_child_signal(void)
+{
+    ctl_env();
+    /* the child's own ASan would turn a SIGSEGV into an abort (signal 6): leave SIGSEGV to the kernel in the child */
+    const char *ao = getenv("ASAN_OPTIONS");
+    char *old = ao ? strdup(ao) : NULL, nv[600];
+    snprintf(nv, sizeof nv, "%s%shandle_segv=0", old ? old : "", old && *old ? ":" : "");
+    setenv("ASAN_OPTIONS", nv, 1);
+    mtest_profile p; mtest_status st; char why[200];
+    if (ctl_prof(&p, NULL, P_FADE(5) "Sequence=0\n")) goto out;
+    mtest_opts o = ctl_opts(1, 1);
+    if (mtest_start(&p, &o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; mtp_free(&p); goto out; }
+    /* ASAN_OPTIONS stays as it is until the run ended: the engine is forked later, on the controller thread */
+    CHECK(ctl_until(p_in_hold, NULL, 15, &st));
+    int pid = mtest_engine_pid();
+    CHECK(pid > 0);
+    if (pid > 0) kill(pid, SIGSEGV);
+    ctl_finish(&st, 15);
+    CHECK_EQ(st.child_sig, SIGSEGV); CHECK_EQ(st.oom_killed, 0);
+    CHECK_EQ(st.row[0].state, MTR_FAIL);
+    CHECK(strstr(st.end_why, "the test process ended (signal 11)") != NULL);
+    CHECK_VERDICT(&st, MTV_RED, "the test process ended (signal 11)");
+    mtp_free(&p);
+out:
+    if (old) setenv("ASAN_OPTIONS", old, 1); else unsetenv("ASAN_OPTIONS");
+    free(old);
+}
+
+static void child_proto(const char *how, const char *sub)
+{
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_PROTO", how, 1);
+    mtest_profile p; mtest_status st;
+    if (ctl_prof(&p, NULL, P_ONE_RANDOM "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(1, 1);
+    double t0 = tnow();
+    if (ctl_run(&p, &o, &st, 20)) { mtp_free(&p); return; }
+    CHECK(tnow() - t0 < 10);                                               /* no hang */
+    CHECK_EQ(st.child_sig, -1); CHECK_EQ(st.oom_killed, 0);
+    CHECK(strstr(st.end_why, sub) != NULL);
+    if (!strstr(st.end_why, sub)) printf("  end_why: %s\n", st.end_why);
+    CHECK_VERDICT(&st, MTV_RED, "FAIL - ");
+    CHECK_VERDICT(&st, MTV_RED, sub);
+    unsetenv("SRS_TEST_MEMTEST_PROTO");
+    mtp_free(&p);
+}
+static void t_ctl_child_garbage(void) { child_proto("garbage", "bad record ("); }
+static void t_ctl_child_short_record(void) { child_proto("short", "the test process ended (exit 1)"); }
+
+static void t_ctl_safety_net(void)
+{
+    ctl_env();
+    memavail_mib(4000);
+    mtest_profile p; mtest_status st; char why[200];
+    if (ctl_prof(&p, NULL, P_FADE(4) "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(4, 1);                                         /* 4 x 8 MiB */
+    setenv("SRS_TEST_MEMTEST_WATCHDOG", "2", 1);                           /* 4 s holds and give-backs: no hang */
+    if (mtest_start(&p, &o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; mtp_free(&p); return; }
+    CHECK(ctl_until(p_in_hold, NULL, 15, &st));
+    CHECK_EQ(st.workers, 4); CHECK_EQ(st.total_mib, 32);
+    int w3 = 3, w2 = 2;
+    memavail_mib(400);                                                     /* below 512: one area back */
+    CHECK(ctl_until(p_workers, &w3, 4, &st));
+    memavail_mib(900);                                                     /* still giving back: up to 1536 */
+    CHECK(ctl_until(p_workers, &w2, 4, &st));
+    memavail_mib(1600);                                                    /* above 1536: no more */
+    ctl_finish(&st, 20);
+    CHECK_EQ(st.workers, 2); CHECK_EQ(st.total_mib, 16); CHECK_EQ(st.start_mib, 32);
+    CHECK(!strncmp(st.shrink_line, "Area reduced from", 17));
+    if (strncmp(st.shrink_line, "Area reduced from", 17)) printf("  shrink_line: %s\n", st.shrink_line);
+    CHECK_EQ(log_count("Area reduced from"), 2);
+    CHECK_EQ(st.stopped, 0); CHECK_EQ(st.row[0].state, MTR_DONE); CHECK_EQ(st.hangs, 0);
+    unsetenv("SRS_TEST_MEMTEST_WATCHDOG");
+    CHECK_VERDICT(&st, MTV_ORANGE, "reduced");
+    memavail_mib(8192);
+    mtp_free(&p);
+}
+
+static void t_ctl_safety_stop(void)
+{
+    ctl_env();
+    memavail_mib(4000);
+    mtest_profile p; mtest_status st; char why[200];
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=own-address\nTime=100\n" "[Step1]\nTest=fade\nTime=100\nWait=6\n" "Sequence=0,1\n")) return;
+    mtest_opts o = ctl_opts(4, 1);
+    if (mtest_start(&p, &o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; mtp_free(&p); return; }
+    CHECK(ctl_until(p_in_hold, NULL, 15, &st));
+    memavail_mib(300);
+    ctl_finish(&st, 20);
+    CHECK(strstr(st.end_why, "stopped to protect the desktop") != NULL);
+    if (!strstr(st.end_why, "stopped to protect the desktop")) printf("  end_why: %s\n", st.end_why);
+    CHECK_EQ(st.nrows, 2); CHECK_EQ(st.row[0].state, MTR_DONE);           /* partial rows kept */
+    CHECK(st.row[1].state != MTR_DONE);
+    CHECK_VERDICT(&st, MTV_ORANGE, "stopped to protect the desktop");
+    memavail_mib(8192);
+    mtp_free(&p);
+}
+
+/* a fade step; while it holds, text is appended to the kernel log (or a file is changed): the run's status */
+static void hold_then(const char *kmsg_add, const char *file, const char *file_txt, mtest_status *st)
+{
+    mtest_profile p; char why[200];
+    if (ctl_prof(&p, NULL, P_FADE(3) "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    setenv("SRS_TEST_MEMTEST_WATCHDOG", "2", 1);                           /* each 3 s hold is longer: the heartbeat feeds it */
+    if (mtest_start(&p, &o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; mtp_free(&p); return; }
+    CHECK(ctl_until(p_in_hold, NULL, 15, st));
+    if (kmsg_add) put_file(ctl_kmsg, kmsg_add, "a");
+    if (file) put_file(file, file_txt, "w");
+    ctl_finish(st, 20);
+    unsetenv("SRS_TEST_MEMTEST_WATCHDOG");
+    CHECK_EQ(st->hangs, 0);
+    mtp_free(&p);
+}
+
+/* the lead worker (0, the one that sends HOLD) leaves its fade step by SIGBUS before the holds: no HOLD record comes,
+   but the other worker's heartbeat goes on, so a 2 s watchdog never fires during the two 3 s holds */
+static void t_ctl_sigbus_hold(void)
+{
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "sigbus:100", 1);
+    setenv("SRS_TEST_MEMTEST_WATCHDOG", "2", 1);
+    mtest_profile p; mtest_status st;
+    if (ctl_prof(&p, NULL, P_FADE(3) "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    double t0 = tnow();
+    if (ctl_run(&p, &o, &st, 30)) { mtp_free(&p); return; }
+    CHECK(tnow() - t0 > 5.0);                                              /* worker 1 really held twice */
+    CHECK_EQ(st.hangs, 0); CHECK_EQ(st.sigbus, 1); CHECK_EQ(st.workers, 1);
+    CHECK_EQ(st.row[0].state, MTR_FAIL);
+    CHECK(strstr(st.row[0].why, "took a page") != NULL);
+    CHECK_VERDICT(&st, MTV_RED, "took a page");
+    unsetenv("SRS_TEST_MEMTEST_FAULT"); unsetenv("SRS_TEST_MEMTEST_WATCHDOG");
+    mtp_free(&p);
+}
+
+static void t_ctl_mce_classes(void)
+{
+    ctl_env();
+    mtest_status st;
+    char *umc = fixture("memtest-umc.txt");
+    hold_then(umc, NULL, NULL, &st);
+    free(umc);
+    CHECK(st.mce[MCE_C_MEM] > 0);
+    CHECK_VERDICT(&st, MTV_RED, "memory controller");
+    ctl_env();
+    char *core = fixture("memtest-core.txt"), *c = strstr(core, "CPU:2 ");
+    if (c) c[4] = '1';                                                     /* the Load Store Unit block on CPU 1 */
+    hold_then(core, NULL, NULL, &st);
+    free(core);
+    CHECK(st.mce[MCE_C_CORE] > 0); CHECK_EQ(st.mce[MCE_C_MEM], 0);
+    CHECK_VERDICT(&st, MTV_RED, "the error came from CPU core 1 (Load Store Unit), not the memory - test that core with Core Cycler");
+}
+
+static void t_ctl_memfail(void)
+{
+    ctl_env();
+    mtest_status st;
+    char *mf = fixture("memtest-memfail.txt");
+    hold_then(mf, NULL, NULL, &st);
+    free(mf);
+    CHECK(st.memfail > 0);
+    CHECK_VERDICT(&st, MTV_RED, "memory-failure");
+}
+
+static void t_ctl_edac_rise(void)
+{
+    ctl_env();
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_label", "DIMM_A1\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_ce_count", "0\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_ue_count", "0\n");
+    char f[600]; snprintf(f, sizeof f, "%s/sys/devices/system/edac/mc/mc0/dimm0/dimm_ce_count", root);
+    mtest_status st;
+    hold_then(NULL, f, "1\n", &st);
+    CHECK_EQ(st.edac_present, 1); CHECK_EQ(st.edac_rise, 1);
+    CHECK(strstr(st.edac_line, "DIMM_A1") != NULL);
+    if (!strstr(st.edac_line, "DIMM_A1")) printf("  edac_line: %s\n", st.edac_line);
+    CHECK_VERDICT(&st, MTV_RED, "EDAC");
+}
+
+static void t_ctl_lost_log(void)
+{
+    ctl_env();
+    setenv("SRS_TEST_CYCLER_KMSG_OVERRUN", "1", 1);
+    mtest_profile p; mtest_status st;
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=own-address\nTime=100\nSequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 0);
+    if (ctl_run(&p, &o, &st, 30)) { mtp_free(&p); return; }
+    CHECK_EQ(st.log_lost, 1); CHECK_EQ(st.errors, 0);
+    CHECK_VERDICT(&st, MTV_ORANGE, "kernel log");
+    unsetenv("SRS_TEST_CYCLER_KMSG_OVERRUN");
+    mtp_free(&p);
+}
+
+static void t_ctl_stop_in_alloc(void)
+{
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS", "200", 1);
+    mtest_profile p; mtest_status st; char why[200];
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=own-address\nTime=100\nSequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);                                         /* 32 granules of 1 MiB, 200 ms each */
+    if (mtest_start(&p, &o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; mtp_free(&p); return; }
+    nap_ms(500);
+    mtest_tick(&st);
+    CHECK_EQ(st.phase, 0);
+    int pid = mtest_engine_pid();
+    CHECK(pid > 0);
+    double t0 = tnow();
+    mtest_stop();
+    CHECK(tnow() - t0 < 3.0);
+    CHECK_EQ(mtest_tick(&st), 0); CHECK_EQ(mtest_engine_pid(), 0);
+    if (pid > 0) CHECK(kill(pid, 0) != 0);
+    CHECK_EQ(st.stopped, 1);
+    char *r = record_text(); CHECK(r && strstr(r, "\"state\":\"stopped\"")); free(r);
+    unsetenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS");
+    mtp_free(&p);
+}
+
+static void t_ctl_stop_in_hold(void)
+{
+    ctl_env();
+    mtest_profile p; mtest_status st; char why[200];
+    if (ctl_prof(&p, NULL, P_FADE(30) "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 0);
+    if (mtest_start(&p, &o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; mtp_free(&p); return; }
+    CHECK(ctl_until(p_in_hold, NULL, 15, &st));
+    char *r = record_text(); CHECK(r && strstr(r, "\"state\":\"running\"")); free(r);
+    nap_ms(1000);
+    int pid = mtest_engine_pid();
+    double t0 = tnow();
+    mtest_stop();
+    CHECK(tnow() - t0 < 3.0);
+    mtest_tick(&st);
+    if (pid > 0) CHECK(kill(pid, 0) != 0);
+    r = record_text(); CHECK(r && strstr(r, "\"state\":\"stopped\"")); free(r);
+    CHECK_EQ(st.stopped, 1); CHECK(st.row[0].state != MTR_DONE);
+    CHECK_VERDICT(&st, MTV_ORANGE, "stopped");
+    mtp_free(&p);
+}
+
+static void t_ctl_stop_first_error(void)
+{
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "stuck:1000:46:0", 1);
+    mtest_profile p; mtest_status st;
+    if (ctl_prof(&p, NULL, P_ONE_RANDOM "[Step1]\nTest=own-address\nTime=100\nSequence=0,1\n")) return;
+    mtest_opts o = ctl_opts(2, 1); o.stop_on_error = 1;
+    if (ctl_run(&p, &o, &st, 30)) { mtp_free(&p); return; }
+    CHECK_EQ(st.stop_first_error, 1);
+    CHECK_EQ(st.row[0].state, MTR_FAIL); CHECK(st.row[0].errors > 0);
+    CHECK_EQ(st.row[1].state, MTR_WAIT); CHECK_EQ(st.row[1].errors, 0);   /* the run ended after the first step with errors */
+    CHECK(strstr(st.end_why, "stopped at the first error") != NULL);
+    CHECK_VERDICT(&st, MTV_RED, "FAIL - ");
+    CHECK_VERDICT(&st, MTV_RED, "stopped at the first error");
+    unsetenv("SRS_TEST_MEMTEST_FAULT");
+    mtp_free(&p);
+}
+
+/* refused: why = lg_blocked's own words for that load, nothing started, nothing written, memtest.lock let go */
+static void gate_refused(const char *what)
+{
+    mtest_profile p; char why[300] = "", want[300] = "";
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=own-address\nTime=100\nSequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    CHECK_EQ(lg_blocked(LG_MEMTEST, want, sizeof want), 1);
+    CHECK_EQ(mtest_start(&p, &o, why, sizeof why), -1);
+    CHECK(want[0] && strstr(why, want) != NULL);
+    if (!want[0] || !strstr(why, want)) printf("  %s: why \"%s\", lg_blocked \"%s\"\n", what, why, want);
+    CHECK_EQ(mtest_active(), 0); CHECK_EQ(mtest_engine_pid(), 0); CHECK_EQ(record_exists(), 0);
+    CHECK_EQ(rr_lock_busy("memtest.lock"), 0);
+    mtp_free(&p);
+}
+static void t_ctl_gate_refuse(void)
+{
+    ctl_env();
+    fake_burn = 1; gate_refused("burn_active"); fake_burn = 0;
+    fake_gpu = 1; gate_refused("gpu_busy"); fake_gpu = 0;
+    fake_search = 1; gate_refused("gtr_running"); fake_search = 0;
+    static const char *const locks[] = { "core-cycler.lock", "co-search.lock", "cpu-check.lock" };
+    for (int i = 0; i < 3; i++) {
+        int h = hold_lock(locks[i]);
+        CHECK(h > 0);
+        if (h > 0) { gate_refused(locks[i]); drop_lock(h); }
+    }
+}
+
+static void start_then_stop(void)
+{
+    mtest_profile p; char why[300] = ""; mtest_status st;
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=own-address\nTime=100\nSequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    CHECK_EQ(mtest_start(&p, &o, why, sizeof why), 0);
+    if (why[0]) printf("  why: %s\n", why);
+    mtest_stop();
+    CHECK_EQ(mtest_tick(&st), 0); CHECK_EQ(mtest_engine_pid(), 0);
+    mtp_free(&p);
+}
+static void t_ctl_gate_ask(void)
+{
+    ctl_env();
+    fake_bench = 1;
+    char why[300];
+    CHECK_EQ(lg_ask(LG_MEMTEST, why, sizeof why), 1);
+    CHECK(strstr(why, "benchmark") != NULL);
+    CHECK_EQ(lg_blocked(LG_MEMTEST, why, sizeof why), 0);
+    start_then_stop();                                                     /* the ask belongs to the front end */
+    fake_bench = 0;
+}
+static void t_ctl_gate_live_cpu(void)
+{
+    ctl_env();
+    int h = hold_lock("cpu-write.lock");
+    CHECK(h > 0);
+    char why[300];
+    CHECK_EQ(lg_blocked(LG_MEMTEST, why, sizeof why), 0);
+    CHECK_EQ(lg_ask(LG_MEMTEST, why, sizeof why), 0);
+    start_then_stop();
+    drop_lock(h);
+}
+static void t_ctl_own_lock(void)
+{
+    ctl_env();
+    int h = hold_lock("memtest.lock");
+    CHECK(h > 0);
+    mtest_profile p; char why[300] = "";
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=own-address\nTime=100\nSequence=0\n")) { drop_lock(h); return; }
+    mtest_opts o = ctl_opts(2, 1);
+    CHECK_EQ(mtest_start(&p, &o, why, sizeof why), -1);
+    CHECK(!strcmp(why, "A memory test is running in another SRS window."));
+    if (strcmp(why, "A memory test is running in another SRS window.")) printf("  why: %s\n", why);
+    CHECK_EQ(mtest_engine_pid(), 0); CHECK_EQ(record_exists(), 0);
+    drop_lock(h);
+    mtp_free(&p);
+}
+
+static void t_ctl_start_nonblocking(void)
+{
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS", "200", 1);
+    mtest_profile p; mtest_status st; char why[200];
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=own-address\nTime=100\nSequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    double t0 = tnow();
+    int r = mtest_start(&p, &o, why, sizeof why);
+    double took = tnow() - t0;
+    CHECK_EQ(r, 0);
+    CHECK(took < 0.5);
+    mtest_tick(&st);
+    CHECK_EQ(st.running, 1); CHECK_EQ(st.phase, 0);
+    CHECK(strstr(st.status, "locking") != NULL);
+    if (!strstr(st.status, "locking")) printf("  status: %s\n", st.status);
+    mtest_stop();
+    unsetenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS");
+    mtp_free(&p);
+}
+
+static void t_precheck_warnings(void)
+{
+    ctl_env();
+    wr("proc/meminfo", "MemTotal:       33554432 kB\nMemFree:         1000000 kB\nMemAvailable:   20971520 kB\n");
+    wr("sys/class/power_supply/BAT0/type", "Battery\n");
+    wr("sys/class/power_supply/BAT0/status", "Discharging\n");
+    wr("sys/class/hwmon/hwmon3/name", "spd5118\n");
+    wr("sys/class/hwmon/hwmon3/temp1_input", "72000\n");
+    wr("proc/4321/comm", "qemu-system-x86\n");
+    wr("proc/4321/status", "Name:\tqemu-system-x86\nVmRSS:\t 6291456 kB\n");
+    mtest_profile p; mtest_size_out sz; char warn[12][200], why[200] = "";
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=own-address\nTime=100\n[Step1]\nTest=hammer\nTime=100\nSequence=0,1\n")) return;
+    mtest_opts o = ctl_opts(2, 0);
+    int lock_ok = can_lock(32);
+    int n = mtest_precheck(&p, &o, &sz, warn, 12, why, sizeof why);
+    int k = lock_ok ? 0 : 1;                                               /* a low lock limit: its warning comes first */
+    CHECK_EQ(n, 4 + k);
+    if (n == 4 + k) {
+        CHECK(strstr(warn[k], "battery") != NULL);
+        CHECK(strstr(warn[k + 1], "72 C") != NULL);
+        CHECK(strstr(warn[k + 2], "qemu-system-x86") != NULL);
+        CHECK(strstr(warn[k + 3], "not available") != NULL);
+    }
+    if (n != 4 + k) for (int i = 0; i < n && i < 12; i++) printf("  warn %d: %s\n", i, warn[i]);
+    CHECK_EQ(sz.total_mib, 32); CHECK_EQ(sz.workers, 2);
+    o.workers = 8;                                                         /* the sizing warnings come through, first */
+    n = mtest_precheck(&p, &o, &sz, warn, 12, why, sizeof why);
+    CHECK_EQ(n, 5 + k);
+    if (n >= 1) CHECK(strstr(warn[0], "using 4 workers") != NULL);
+    o.workers = 2; o.cycles = 10000;                                       /* bad input: refused */
+    CHECK_EQ(mtest_precheck(&p, &o, &sz, warn, 12, why, sizeof why), -1);
+    CHECK(strstr(why, "ycles") != NULL);
+    mtp_free(&p);
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=hammer\nTime=100\nSequence=0\n")) return;   /* 0 runnable steps */
+    o.cycles = -1;
+    CHECK_EQ(mtest_precheck(&p, &o, &sz, warn, 12, why, sizeof why), -1);
+    mtp_free(&p);
+}
+
+/* the watchdog rule on made-up timelines (no test step under 10 s could show a worker that finishes early) */
+static void t_ctl_watchdog_rule(void)
+{
+    mtest_wd w; unsigned char live[4] = { 1, 1, 1, 0 };
+    mtest_wd_start(&w, live, 4, 100.0);
+    CHECK_EQ(mtest_wd_hung(&w, 109.9, 10), -1);
+    mtest_wd_progress(&w, 0, 3, 3, 101.0);                                 /* worker 0 finished early */
+    for (int t = 101; t <= 130; t++) { mtest_wd_progress(&w, 1, (unsigned long long)t - 100, 100, t); mtest_wd_progress(&w, 2, 1, 100, t); }
+    CHECK_EQ(mtest_wd_hung(&w, 135.0, 10), -1);                           /* 0 done, 3 not live: not watched */
+    mtest_wd_gone(&w, 2);                                                  /* SIGBUS or given back */
+    CHECK_EQ(mtest_wd_hung(&w, 139.9, 10), -1);
+    CHECK_EQ(mtest_wd_hung(&w, 140.1, 10), 1);                            /* worker 1 silent for 10 s */
+    mtest_wd_start(&w, live, 3, 200.0);                                    /* a new step: everyone watched again */
+    CHECK_EQ(mtest_wd_hung(&w, 210.1, 10), 0);
+}
+
+static mtest_status vt_green(void)
+{
+    mtest_status s; memset(&s, 0, sizeof s);
+    s.phase = 3; s.cycle = 3; s.cycles = 3; s.nrows = 2; s.errors_checked = 1; s.workers = 2; s.per_mib = 16;
+    s.total_mib = s.start_mib = s.locked_mib = 32; s.cur_seq = -1;
+    for (int i = 0; i < 2; i++) { s.row[i].seq = i; s.row[i].test = i ? MT_FADE : MT_RANDOM; s.row[i].state = MTR_DONE; }
+    return s;
+}
+static void t_verdict_table(void)
+{
+    static const struct { const char *what; int field; int want; const char *word; } rows[] = {
+        { "clean", 0, MTV_GREEN, "PASS - 3 cycles, 0 errors" },
+        { "compare errors", 1, MTV_RED, "FAIL - " },
+        { "MCE memory controller", 2, MTV_RED, "memory controller" },
+        { "MCE fabric", 3, MTV_RED, "fabric" },
+        { "MCE core", 4, MTV_RED, "Core Cycler" },
+        { "MCE untied", 5, MTV_RED, "could not be tied" },
+        { "EDAC rise", 6, MTV_RED, "EDAC" },
+        { "memory-failure line", 7, MTV_RED, "memory-failure" },
+        { "SIGBUS", 8, MTV_RED, "took a page" },
+        { "crash during a step", 9, MTV_RED, "PC restarted" },
+        { "hang", 10, MTV_RED, "stopped responding" },
+        { "child signal", 11, MTV_RED, "signal 11" },
+        { "OOM", 12, MTV_ORANGE, "out-of-memory" },
+        { "not locked", 13, MTV_ORANGE, "not fully locked" },
+        { "swapped", 14, MTV_ORANGE, "swap" },
+        { "skipped step", 15, MTV_ORANGE, "skipped" },
+        { "late wait skipped", 16, MTV_ORANGE, "late" },
+        { "log not readable", 17, MTV_ORANGE, "kernel log" },
+        { "log lost", 18, MTV_ORANGE, "kernel log" },
+        { "shrunk", 19, MTV_ORANGE, "reduced" },
+        { "stopped", 20, MTV_ORANGE, "stopped" },
+        { "cycle not finished", 21, MTV_ORANGE, "not every" },
+        { "crash outside a step", 22, MTV_ORANGE, "outside" },
+        { "pin failed", 23, MTV_ORANGE, "pinned" },
+        { "second abort", 24, MTV_RED, "twice" },
+        { "stop at first error", 25, MTV_RED, "stopped at the first error" },
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        mtest_status s = vt_green();
+        switch (rows[i].field) {
+        case 1: s.errors = s.row[0].errors = 2; s.row[0].state = MTR_FAIL; s.stored_errs = 2; break;
+        case 2: s.mce[MCE_C_MEM] = 1; break;
+        case 3: s.mce[MCE_C_FABRIC] = 1; break;
+        case 4: s.mce[MCE_C_CORE] = 1; snprintf(s.mce_line, sizeof s.mce_line, "the error came from CPU core 2 (Load Store Unit), not the memory - test that core with Core Cycler"); break;
+        case 5: s.mce[MCE_C_UNTIED] = 1; break;
+        case 6: s.edac_present = 1; s.edac_rise = 1; snprintf(s.edac_line, sizeof s.edac_line, "EDAC: DIMM_A1 corrected errors 0 -> 1"); break;
+        case 7: s.memfail = 1; break;
+        case 8: s.sigbus = 1; s.row[0].state = MTR_FAIL; break;
+        case 9: s.row[0].state = MTR_CRASH; snprintf(s.row[0].why, sizeof s.row[0].why, "PC restarted during this test"); break;
+        case 10: s.hangs = 1; s.row[0].state = MTR_FAIL; snprintf(s.row[0].why, sizeof s.row[0].why, "test stopped responding"); break;
+        case 11: s.child_sig = 11; s.row[0].state = MTR_FAIL; snprintf(s.end_why, sizeof s.end_why, "the test process ended (signal 11)"); break;
+        case 12: s.oom_killed = 1; s.row[1].state = MTR_WAIT; snprintf(s.end_why, sizeof s.end_why, "Linux's out-of-memory killer ended the test"); break;
+        case 13: s.lock_partial = 1; s.locked_mib = 20; break;
+        case 14: s.swapped_seen = 1; break;
+        case 15: s.skipped_steps = 1; s.row[1].state = MTR_SKIP; break;
+        case 16: s.late_skipped = 1; break;
+        case 17: s.errors_checked = 0; break;
+        case 18: s.log_lost = 1; break;
+        case 19: s.total_mib = 16; snprintf(s.shrink_line, sizeof s.shrink_line, "Area reduced from 32 MB to 16 MB at 20:51 (the desktop was short of memory)"); break;
+        case 20: s.stopped = 1; s.row[1].state = MTR_WAIT; s.late_skipped = 1; break;
+        case 21: s.cycle = 2; break;
+        case 22: s.crashes_untied = 1; break;
+        case 23: s.pin_failed = 1; break;
+        case 24: s.row[0].state = MTR_FAIL; s.row[0].aborts = 2; snprintf(s.row[0].why, sizeof s.row[0].why, "SRS itself stopped twice during this test"); break;
+        case 25: s.errors = s.row[0].errors = 1; s.row[0].state = MTR_FAIL; s.stop_first_error = 1; s.stopped = 1; s.row[1].state = MTR_WAIT;
+                 snprintf(s.end_why, sizeof s.end_why, "stopped at the first error"); break;
+        default: break;
+        }
+        char vs[400]; int v = mtest_verdict(&s, vs, sizeof vs);
+        checks++;
+        if (v != rows[i].want || !strstr(vs, rows[i].word)) {
+            fails++; printf("FAIL verdict row \"%s\": %d \"%s\" (want %d with \"%s\")\n", rows[i].what, v, vs, rows[i].want, rows[i].word);
+        }
+        if (rows[i].want == MTV_RED) { checks++; if (strncmp(vs, "FAIL - ", 7)) { fails++; printf("FAIL red row \"%s\" does not start \"FAIL - \"\n", rows[i].what); } }
+        if (rows[i].want == MTV_ORANGE) { checks++; if (strncmp(vs, "No errors found, but ", 21)) { fails++; printf("FAIL orange row \"%s\": %s\n", rows[i].what, vs); } }
+    }
+    mtest_status s = vt_green(); char vs[400];
+    s.running = 1; s.phase = 1;
+    CHECK_EQ(mtest_verdict(&s, vs, sizeof vs), MTV_NONE);                  /* never green while it runs */
+}
+
+static void t_hints(void)
+{
+    char h[8][240]; int n;
+    mtest_status s = vt_green();
+    s.errors = s.row[1].errors = 3; s.stored_errs = 3; s.row[1].state = MTR_FAIL; s.dimm_temp_max_c = 58;   /* only in fade */
+    s.bit[3] = 1; s.bit[9] = 1; s.bit[40] = 1; s.distinct_offsets = 3;
+    n = mtest_hints(&s, h, 8);
+    int found = 0; for (int i = 0; i < n; i++) if (strstr(h[i], "Refresh") && strstr(h[i], "58 C")) found = 1;
+    CHECK(found);
+    s = vt_green();
+    s.errors = s.row[0].errors = s.read_errs = s.row[0].read_errs = 4; s.row[0].state = MTR_FAIL;   /* read errors only */
+    s.bit[1] = 2; s.bit[7] = 2; s.distinct_offsets = 4;
+    n = mtest_hints(&s, h, 8);
+    found = 0; for (int i = 0; i < n; i++) if (strstr(h[i], "Read path")) found = 1;
+    CHECK(found);
+    s = vt_green();
+    s.errors = s.row[0].errors = s.stored_errs = 5; s.row[0].state = MTR_FAIL; s.bit[17] = 5; s.same_bit = 1; s.distinct_offsets = 1;
+    n = mtest_hints(&s, h, 8);
+    found = 0; int dimm = 0;
+    for (int i = 0; i < n; i++) { if (strstr(h[i], "one place")) found = 1; if (strstr(h[i], "DIMM_") || strstr(h[i], "A1") || strstr(h[i], "B2")) dimm = 1; }
+    CHECK(found); CHECK(!dimm);
+    s = vt_green();
+    CHECK_EQ(mtest_hints(&s, h, 8), 0);                                    /* a PASS: no hints */
+}
+
+/* two cycles: the cycle loop, a done row running again, the cycle number in STEP (the data key) and the errors per cycle */
+static void t_ctl_two_cycles(void)
+{
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "stuck:1000:46:0", 1);
+    mtest_profile p; mtest_status st;
+    if (ctl_prof(&p, "Cycles=2\nTime=1\nWorkers=0", P_ONE_RANDOM "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    if (ctl_run(&p, &o, &st, 30)) { mtp_free(&p); return; }
+    size_t words = (size_t)16 << 17; int cl = 0, ru = 0;
+    size_t cw = mtest_chunk_words(words, 0, &cl);
+    unsigned long long units = mtest_units(MT_RANDOM, 1, 100, words, cw, &ru);
+    long long want[2] = { 0, 0 }, got[4] = { -1, -1, -1, -1 };
+    for (int cy = 0; cy < 2; cy++)
+        for (unsigned long long u = 0; u < units; u++) {
+            oracle_params op; memset(&op, 0, sizeof op);
+            op.seed = p.step[0].seed; op.step = 0; op.seq = 0; op.cycle = cy; op.rep = (int)u; op.worker = 0; op.lo = 0; op.hi = words;
+            op.stride_s = 3; op.rounds = 4;
+            unsigned long long off[64];
+            want[cy] += oracle_stuck_hits(MT_RANDOM, &op, 1000, 46, 0, off, 64);
+        }
+    CHECK(want[0] > 0 && want[1] > 0);
+    CHECK_EQ(mtest_cycle_errors(0, got, 4), 2);
+    CHECK_EQ(got[0], want[0]); CHECK_EQ(got[1], want[1]);
+    CHECK_EQ(st.row[0].errors, want[0] + want[1]); CHECK_EQ(st.cycle, 2); CHECK_EQ(st.cycles, 2);
+    mtest_err e[64]; int ne = mtest_errors(e, 0, 64), c1 = 0;                /* each record carries its cycle (the data key) */
+    for (int i = 0; i < ne; i++) c1 += e[i].cycle == 1;
+    CHECK_EQ(ne, want[0] + want[1]); CHECK_EQ(c1, want[1]);
+    CHECK_VERDICT(&st, MTV_RED, "FAIL - ");
+    unsetenv("SRS_TEST_MEMTEST_FAULT");
+    mtp_free(&p);
+    ctl_env();                                                             /* clean, two cycles, the full late wait: green */
+    if (ctl_prof(&p, "Cycles=2\nTime=1\nWorkers=0", "[Step0]\nTest=own-address\nTime=100\n[Step1]\nTest=march\nTime=100\nSequence=0,1\n")) return;
+    o = ctl_opts(2, 0);
+    int locked = can_lock(32);
+    if (ctl_run(&p, &o, &st, 30)) { mtp_free(&p); return; }
+    CHECK_EQ(st.cycle, 2); CHECK_EQ(st.row[0].state, MTR_DONE); CHECK_EQ(st.row[1].state, MTR_DONE);
+    CHECK_EQ(log_count("Cycle 2"), 1);
+    if (locked) CHECK_VERDICT(&st, MTV_GREEN, "PASS - 2 cycles, 0 errors");
+    mtp_free(&p);
+}
+
+/* the safety net blind: MemAvailable unreadable for 5 samples in a row stops the run (orange, with the reason) */
+static void t_ctl_memavail_unreadable(void)
+{
+    ctl_env();
+    mtest_profile p; mtest_status st; char why[200], f[600];
+    if (ctl_prof(&p, NULL, P_FADE(8) "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    if (mtest_start(&p, &o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; mtp_free(&p); return; }
+    CHECK(ctl_until(p_in_hold, NULL, 15, &st));
+    snprintf(f, sizeof f, "%s/memavail", eng_dir);
+    unlink(f);
+    ctl_finish(&st, 20);
+    CHECK(strstr(st.end_why, "could not be read") != NULL);
+    if (!strstr(st.end_why, "could not be read")) printf("  end_why: %s\n", st.end_why);
+    CHECK(st.mem_unreadable >= 5); CHECK_EQ(st.stopped, 1);
+    CHECK_VERDICT(&st, MTV_ORANGE, "could not be read");
+    memavail_mib(8192);
+    mtp_free(&p);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--memtest-engine")) return mtk_engine_main(argc, argv);   /* the engine child (Task 6) */
-    alarm(240);
+    if (argc > 2 && !strcmp(argv[1], "--ctl-interlock-outside")) return interlock_child(atoi(argv[2]));   /* t_ctl_interlock_outside */
+    alarm(600);
     signal(SIGPIPE, SIG_IGN);
     if (argc > 1) fxdir = argv[1];
     static const struct { const char *name; void (*fn)(void); } t[] = {
@@ -1522,7 +2499,21 @@ int main(int argc, char **argv)
         { "t_eng_hooks", t_eng_hooks }, { "t_eng_alias_only_when_asked", t_eng_alias_only_when_asked },
         { "t_eng_stop_in_alloc", t_eng_stop_in_alloc }, { "t_algo_beat", t_algo_beat },
         { "t_eng_heartbeat", t_eng_heartbeat }, { "t_eng_stop_in_block", t_eng_stop_in_block },
-        { "t_eng_closed_stdio", t_eng_closed_stdio },
+        { "t_eng_closed_stdio", t_eng_closed_stdio }, { "t_eng_last_progress", t_eng_last_progress },
+        { "t_ctl_watchdog_rule", t_ctl_watchdog_rule }, { "t_verdict_table", t_verdict_table }, { "t_hints", t_hints },
+        { "t_ctl_interlock", t_ctl_interlock }, { "t_ctl_interlock_outside", t_ctl_interlock_outside },
+        { "t_precheck_warnings", t_precheck_warnings }, { "t_ctl_gate_refuse", t_ctl_gate_refuse },
+        { "t_ctl_gate_ask", t_ctl_gate_ask }, { "t_ctl_gate_live_cpu", t_ctl_gate_live_cpu }, { "t_ctl_own_lock", t_ctl_own_lock },
+        { "t_ctl_start_nonblocking", t_ctl_start_nonblocking }, { "t_ctl_stop_in_alloc", t_ctl_stop_in_alloc },
+        { "t_ctl_chunk_note", t_ctl_chunk_note }, { "t_ctl_clean_standard_mini", t_ctl_clean_standard_mini },
+        { "t_ctl_fault_red", t_ctl_fault_red }, { "t_ctl_skip_unavailable", t_ctl_skip_unavailable },
+        { "t_ctl_watchdog", t_ctl_watchdog }, { "t_ctl_oom", t_ctl_oom }, { "t_ctl_child_signal", t_ctl_child_signal },
+        { "t_ctl_child_garbage", t_ctl_child_garbage }, { "t_ctl_child_short_record", t_ctl_child_short_record },
+        { "t_ctl_safety_net", t_ctl_safety_net }, { "t_ctl_safety_stop", t_ctl_safety_stop },
+        { "t_ctl_mce_classes", t_ctl_mce_classes }, { "t_ctl_memfail", t_ctl_memfail }, { "t_ctl_edac_rise", t_ctl_edac_rise },
+        { "t_ctl_lost_log", t_ctl_lost_log }, { "t_ctl_stop_in_hold", t_ctl_stop_in_hold },
+        { "t_ctl_stop_first_error", t_ctl_stop_first_error }, { "t_ctl_sigbus_hold", t_ctl_sigbus_hold }, { "t_ctl_two_cycles", t_ctl_two_cycles },
+        { "t_ctl_memavail_unreadable", t_ctl_memavail_unreadable },
     };
     const char *only = getenv("MEMTEST_UNIT_ONLY");                       /* a debugging aid: run the named tests only */
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
