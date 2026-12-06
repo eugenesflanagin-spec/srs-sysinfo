@@ -1979,7 +1979,7 @@ Under the table: `Errors not tied to a core (shared parts such as the L3 cache o
 CO.`, or `core 2 failed at CO -25 under AVX-512 (wrong result) - raise its CO (less negative), e.g. by 3, and test
 again.` (the CO it had when the run started; `cores 2, 5 failed at CO -25` for several), with
 a note when the errors were not checked, kernel log lines were lost, machine-check errors could not be tied to a core
-(or came from cores not in this run), or the wait for late errors was cut short - such a pass is orange in the tab, green
+(or came from cores not in this run), or the wait for late errors was cut short, or a core was skipped, or the run was resumed after a crash or a stop, or ended with Stop - such a pass is orange in the tab, green
 only without any of these. A run that is not over never shows
 a pass: `not yet - the run is still going.` (or `... going in another SRS window.`), and for a cut-short run what
 Resume does next: `core 2: the PC went down during its turn - probably not stable; Resume marks it failed.` or `core

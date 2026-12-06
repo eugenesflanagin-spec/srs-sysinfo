@@ -2005,7 +2005,8 @@ physical cores counted from 0 in package, die and core order) and the Linux CPU 
 When the kernel log overran while SRS read it (lines lost before SRS saw them), a line says "Some kernel log lines were
 lost - machine-check errors may have been missed" at once and the report says so too. The verdict never claims a pass
 for a run that is not over (a cut-short run's report says what `--resume` does next), and it adds a "less certain"
-note when the errors were not checked, log lines were lost, or machine-check errors could not be tied to a core.
+note when the errors were not checked, log lines were lost, machine-check errors could not be tied to a core, a core was
+skipped, the run was resumed after a crash or a stop, or it ended with Stop.
 After the last core it waits up to 5 minutes (the kernel's `check_interval`) for errors reported late; a late error
 for a core that passed turns it into FAIL ("error reported after its turn").
 

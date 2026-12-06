@@ -16,11 +16,13 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static int fails, checks;
@@ -368,6 +370,52 @@ static void t_not_read(void)
           "the column's short texts");
 }
 
+/* 4.0 (Task 3a): smu_mu is exported as cs_smu_lock / cs_smu_unlock, and cs_smu_read takes the same lock. Thread A (this
+   one) holds it; thread B says it started, A then holds on 0.4 s more; B's cs_smu_read ends only after A lets go */
+static double mono_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+typedef struct { cs_read r; int rc, started; double start, end; } lock_read_t;
+static void *read_in_b(void *p)
+{
+    lock_read_t *x = p;
+    x->start = mono_s();
+    __atomic_store_n(&x->started, 1, __ATOMIC_RELEASE);   /* A starts its hold only once B is about to read */
+    x->rc = cs_smu_read(root, &x->r);
+    x->end = mono_s();
+    return NULL;
+}
+static void t_smu_lock_export(void)
+{
+    static lock_read_t x;
+    pthread_t th;
+    double t_unlock, t0;
+    struct timespec hold = { 0, 400 * 1000000L };
+    printf("== the shared SMU lock (cs_smu_lock / cs_smu_unlock)\n");
+    machine("lock", 8, NULL, NULL, "20\n");
+    fake_co(CO8);
+    log_reset();
+    t0 = mono_s();
+    x.rc = 0;
+    CHECK(cs_smu_read(root, &x.r) == 0 && mono_s() - t0 < 5.0, "a read with nobody holding the lock ends (well under 5 s)");
+    memset(&x, 0, sizeof x);
+    cs_smu_lock();
+    if (pthread_create(&th, NULL, read_in_b, &x)) { cs_smu_unlock(); CHECK(0, "thread B"); return; }
+    while (!__atomic_load_n(&x.started, __ATOMIC_ACQUIRE)) { struct timespec w = { 0, 1000000L }; nanosleep(&w, NULL); }
+    nanosleep(&hold, NULL);   /* B's read is waiting on the lock now (or about to): it cannot end before A lets go */
+    t_unlock = mono_s();
+    cs_smu_unlock();
+    pthread_join(th, NULL);
+    CHECK(x.rc == 0 && x.r.state == COS_OK && x.r.n == 8, "thread B's read is good");
+    CHECK(x.start < t_unlock && x.end >= t_unlock, "thread B's read started while A held the lock and ended only after A let go");
+    cs_smu_lock();   /* let go again: the lock is usable after a read */
+    cs_smu_unlock();
+    CHECK(cs_smu_read(root, &x.r) == 0, "a read after that still works (cs_smu_read let go of the lock)");
+}
+
 int main(void)
 {
     const char *pre = getenv("LD_PRELOAD");
@@ -388,6 +436,7 @@ int main(void)
     t_offline();
     t_faults();
     t_not_read();
+    t_smu_lock_export();
     log_reset();
     CHECK(!blocked, "the shim never saw an open of the real driver");
     {   /* the shim's guard folds the path first: a guarded real path spelled with extra slashes, "." and ".." is still refused
