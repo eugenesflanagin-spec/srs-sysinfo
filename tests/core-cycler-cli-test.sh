@@ -3,7 +3,7 @@
 # tests/core-cycler-cli-test.sh - sysreport-search cycle (the Core Cycler on the command line, SRS 3.2).
 # Made-up topology only: 2 cores x 2 threads (core 0 = CPUs 0,2; core 1 = CPUs 1,3), 1 s per load, one load, core 0.
 # Never a real Quick / Standard run. Throw-away HOME and state folder. Background runs start with SIGINT / SIGHUP / SIGTERM
-# back to their default (env --default-signal: a background job of a script inherits SIGINT ignored, and since the 3.2
+# back to their default (tests/dflsig INT,HUP,TERM cmd, which resets only the listed signals: a background job of a script inherits SIGINT ignored, and since the 3.2
 # release check S4 a signal cycle was started with ignored stays ignored - also tested below with trap '' HUP).
 # 3.2, the CO line (design 13): "CO: needs the ryzen_smu driver" on the plain made-up tree; with srs-burnerd's TEST build
 # and tests/fake_sysfs.c (next to SYSREPORT-SEARCH in DIST/test, or BURNERD_TEST_BIN / FAKE_SYSFS_SO) a made-up ryzen_smu
@@ -16,6 +16,7 @@
 set -u
 BIN=${1:-}
 [ -x "$BIN" ] || { echo "usage: $0 SYSREPORT-SEARCH"; exit 2; }
+DFLSIG=$(cd "$(dirname "$0")" && pwd)/dflsig   # dflsig LIST cmd...: LIST back to default for cmd only (no GNU env needed)
 TMP=$(mktemp -d)
 cleanup() { [ -n "${K:-}" ] && kill -9 "$K" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
@@ -90,7 +91,7 @@ want 2 "An SRS Burner search is running - wait for it or press Stop on its page.
 kill $K; wait $K 2>/dev/null; K=; rm -f "$XDG_STATE_HOME/srs/burner-search.lock"
 
 echo "== Ctrl+C is a stop, not a crash"
-SRS_TEST_CYCLER_SECS=20 env --default-signal=INT,HUP,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o1" 2>&1 &
+SRS_TEST_CYCLER_SECS=20 "$DFLSIG" INT,HUP,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o1" 2>&1 &
 P=$!
 sleep 2; kill -INT $P; wait $P; rc=$?
 [ $rc = 130 ] && ok "SIGINT -> 130" || bad "rc=$rc: $(cat "$TMP/o1")"
@@ -98,20 +99,24 @@ grep -q '"state":"stopped"' "$XDG_STATE_HOME/srs/core-cycler-run.json" && ok "re
 want 2 "nothing to resume" -- --resume
 
 echo "== a quit signal cycle was started with ignored stays ignored (nohup, trap '' HUP: release check S4)"
-( trap '' HUP; SRS_TEST_CYCLER_SECS=3 exec env --default-signal=INT,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o9" 2>&1 ) &
+( trap '' HUP; SRS_TEST_CYCLER_SECS=20 exec "$DFLSIG" INT,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o9" 2>&1 ) &
 P=$!
 for _ in $(seq 1 40); do grep -q "^Core 0 " "$TMP/o9" && break; sleep 0.25; done
-kill -HUP $P; wait $P; rc=$?
-[ $rc = 0 ] && grep -q "Pass" "$TMP/o9" && grep -q '"state":"done"' "$XDG_STATE_HOME/srs/core-cycler-run.json" \
-    && ok "SIGHUP while started with SIGHUP ignored: the run goes on to its end (exit 0, Pass, record done)" || bad "rc=$rc: $(cat "$TMP/o9")"
-( trap '' HUP; SRS_TEST_CYCLER_SECS=20 exec env --default-signal=INT,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o10" 2>&1 ) &
+grep -q "^Core 0 " "$TMP/o9" && ok "the run is live (its first step line is out)" || bad "no live line yet: $(cat "$TMP/o9")"
+kill -HUP $P; sleep 1.5
+kill -0 $P 2>/dev/null && grep -q '"state":"running"' "$XDG_STATE_HOME/srs/core-cycler-run.json" \
+    && ok "SIGHUP while started with SIGHUP ignored: the run is still going 1.5 s later (record running)" || bad "the run did not survive SIGHUP: $(cat "$TMP/o9")"
+kill -TERM $P; wait $P; rc=$?
+[ $rc = 130 ] && grep -q '"state":"stopped"' "$XDG_STATE_HOME/srs/core-cycler-run.json" \
+    && ok "  ... and it ended BY the signal that is not ignored (SIGTERM: exit 130, record stopped), not by finishing first" || bad "  ... rc=$rc: $(cat "$TMP/o9")"
+( trap '' HUP; SRS_TEST_CYCLER_SECS=20 exec "$DFLSIG" INT,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o10" 2>&1 ) &
 P=$!
 for _ in $(seq 1 40); do grep -q "^Core 0 " "$TMP/o10" && break; sleep 0.25; done
 kill -TERM $P; wait $P; rc=$?
 [ $rc = 130 ] && ok "  ... SIGTERM still stops it (130)" || bad "  ... SIGTERM: rc=$rc"
 
 echo "== a failed core is not hidden by Ctrl+C"
-SRS_TEST_CYCLER_FAULT=int SRS_TEST_CYCLER_SECS=6 env --default-signal=INT,HUP,TERM "$BIN" cycle --cores 0,1 --loads int --skip-late-wait </dev/null >"$TMP/o5" 2>&1 &
+SRS_TEST_CYCLER_FAULT=int SRS_TEST_CYCLER_SECS=6 "$DFLSIG" INT,HUP,TERM "$BIN" cycle --cores 0,1 --loads int --skip-late-wait </dev/null >"$TMP/o5" 2>&1 &
 P=$!
 for _ in $(seq 1 40); do grep -q "^Core 1 " "$TMP/o5" && break; sleep 0.5; done
 kill -INT $P; wait $P; rc=$?
@@ -119,13 +124,13 @@ kill -INT $P; wait $P; rc=$?
 want 2 "threads" -- --resume --threads one
 
 echo "== killed run: abort, then crash"
-SRS_TEST_CYCLER_SECS=30 env --default-signal=INT,HUP,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o2" 2>&1 &
+SRS_TEST_CYCLER_SECS=30 "$DFLSIG" INT,HUP,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o2" 2>&1 &
 P=$!
 sleep 2; kill -9 $P; wait $P 2>/dev/null
 out=$(run --cores 1 --loads int --skip-late-wait); rc=$?
 grep -qi -- "--resume" <<<"$out" && grep -qi "stopped without Stop" <<<"$out" && ok "plain cycle warns about the old record" || bad "no warning: $out"
 # killed again, then pretend the PC restarted (another boot)
-SRS_TEST_CYCLER_SECS=30 env --default-signal=INT,HUP,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o3" 2>&1 &
+SRS_TEST_CYCLER_SECS=30 "$DFLSIG" INT,HUP,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o3" 2>&1 &
 P=$!
 sleep 2; kill -9 $P; wait $P 2>/dev/null
 sed -i 's/"boot_id":"[^"]*"/"boot_id":"00000000-other-boot"/; s/"btime":"[^"]*"/"btime":"1"/' "$XDG_STATE_HOME/srs/core-cycler-run.json"
@@ -133,7 +138,7 @@ want 1 "crash" -- --resume --skip-late-wait
 grep -qi "FAIL" <<<"$out" && ok "crashed core is a FAIL row" || bad "no FAIL: $out"
 
 echo "== an SRS Burner search does not start while a Core Cycler run goes (another process; the run lock)"
-SRS_TEST_CYCLER_SECS=30 env --default-signal=INT,HUP,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o6" 2>&1 &
+SRS_TEST_CYCLER_SECS=30 "$DFLSIG" INT,HUP,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o6" 2>&1 &
 P=$!; K=$P
 for _ in $(seq 1 40); do grep -q '"state":"running"' "$XDG_STATE_HOME/srs/core-cycler-run.json" 2>/dev/null && grep -q '"cur_core":0' "$XDG_STATE_HOME/srs/core-cycler-run.json" && break; sleep 0.25; done
 for ax in undervolt overclock efficiency; do
@@ -149,7 +154,7 @@ out=$("$BIN" burner search undervolt --yes </dev/null 2>&1)
 grep -q "Core Cycler" <<<"$out" && bad "after the run: still refused for the Core Cycler: $out" || ok "  ... after the run ends, a search is no longer refused for it"
 
 echo "== the report item of a run cut short on its LAST core (core 0 Pass): never \"every tested core passed\""
-SRS_TEST_CYCLER_SECS=4 env --default-signal=INT,HUP,TERM "$BIN" cycle --cores 0,1 --loads int --skip-late-wait </dev/null >"$TMP/o7" 2>&1 &
+SRS_TEST_CYCLER_SECS=4 "$DFLSIG" INT,HUP,TERM "$BIN" cycle --cores 0,1 --loads int --skip-late-wait </dev/null >"$TMP/o7" 2>&1 &
 P=$!
 for _ in $(seq 1 60); do grep -q "^Core 1 " "$TMP/o7" && break; sleep 0.25; done
 sleep 0.5; kill -9 $P; wait $P 2>/dev/null
@@ -162,7 +167,7 @@ grep -q "core 1: the PC went down during its turn - probably not stable; Resume 
     && ok "  ... after a restart: \"core 1: the PC went down during its turn - probably not stable; Resume marks it failed\"" || bad "  ... after a restart: $out"
 
 echo "== resume while a run is live"
-SRS_TEST_CYCLER_SECS=30 env --default-signal=INT,HUP,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o4" 2>&1 &
+SRS_TEST_CYCLER_SECS=30 "$DFLSIG" INT,HUP,TERM "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o4" 2>&1 &
 P=$!; K=$P
 sleep 2
 out=$(SRS_TEST_BENCH_LOCK=$TMP/bench2.lock run --resume); rc=$?
@@ -200,7 +205,7 @@ if [ -x "$BD" ] && [ -f "$SHIM" ]; then
     [ $rc = 0 ] && grep -q '^CO (read from the CPU): all-core -25 - read while ZenTune runs (it shares the SMU buffer; two passes agreed)$' <<<"$out" \
         && ok "ZenTune running: cycle still reads (warn, don't refuse) and says so" || bad "with ZenTune: rc=$rc: $out"
     rm -rf "$R/proc/4242"
-    SRS_BURNERD_SOCKET="$BSOCK" SRS_TEST_CYCLER_SECS=30 env --default-signal=INT,HUP,TERM "$BIN" cycle --cores 0,1 --loads int --skip-late-wait </dev/null >"$TMP/o8" 2>&1 &
+    SRS_BURNERD_SOCKET="$BSOCK" SRS_TEST_CYCLER_SECS=30 "$DFLSIG" INT,HUP,TERM "$BIN" cycle --cores 0,1 --loads int --skip-late-wait </dev/null >"$TMP/o8" 2>&1 &
     P=$!
     for _ in $(seq 1 40); do grep -q '"cur_core":0' "$XDG_STATE_HOME/srs/core-cycler-run.json" 2>/dev/null && break; sleep 0.25; done
     sleep 0.5; kill -9 $P; wait $P 2>/dev/null

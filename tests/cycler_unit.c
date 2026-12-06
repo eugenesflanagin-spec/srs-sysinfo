@@ -1537,6 +1537,62 @@ static int crash_child_late(const cc_cfg *c)
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+/* 3.2.1 D2: an "unsure" record (SRS cannot tell whether the PC restarted) with no core running is a cut-short run
+   (stops_untied), as cycler.h says - not a crash. Still never a green pass */
+static void t_cc_unsure_no_core(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "", *rep;
+    int crashed = -1;
+    puts("== t_cc_unsure_no_core");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    setenv("SRS_TEST_CYCLER_BOOT", "btime", 1);
+    CHECK(crash_child_late(&c), "the child (boot_id not readable): both cores passed, then it went down in the wait for late errors");
+    rec_field("btime", "1");
+    unsetenv("SRS_TEST_CYCLER_BOOT");
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_UNSURE && st.cur_core < 0,
+          "a record running, late wait, no core, boot cannot be told: UNSURE");
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "Resume finishes the wait");
+    CHECK(st.stops_untied == 1 && st.crashes_untied == 0, "counted as a cut-short run (stops_untied 1), not as a crash (crashes_untied 0)");
+    rep = render(&st, &c);
+    CHECK(cc_verdict_color(&st, &c) == C_ORANGE && strstr(verdict_of(rep), "The run was cut short once without Stop and went on after Resume - a pass is less certain."),
+          "the verdict: orange, with the cut-short sentence (never a green pass)");
+    free(rep);
+    cc_record_clear();
+}
+
+/* 3.2.1 D3 (release check F17): the longest real CO line ("CO: not read - " + a 239-character why = 254) survives whole in
+   co_line, and "At Resume: " + that in co_resume_line (265) */
+static void t_cc_co_line_long(void)
+{
+    cc_cfg c;
+    cc_status st;
+    cs_read r;
+    char why[200] = "", line[400], resume[400];
+    int i;
+    puts("== t_cc_co_line_long");
+    cc_tree(0);
+    memset(&r, 0, sizeof r);
+    r.state = COS_FAILED;
+    for (i = 0; i < 239; i++) r.why[i] = (char)('a' + i % 26);
+    r.why[239] = 0;
+    cs_line(&r, line, sizeof line);
+    CHECK(strlen(line) == 254, "the longest line cs_line can make is 254 characters");
+    snprintf(resume, sizeof resume, "At Resume: %s", line);
+    cc_co_reading(&r);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    CHECK(crash_child(&c), "the child started a run with that reading and went down");
+    other_boot();
+    cc_co_reading(&r);
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "Resume, the same long reading again");
+    CHECK(!strcmp(st.co_line, line), "co_line holds all 254 characters");
+    CHECK(!strcmp(st.co_resume_line, resume), "co_resume_line holds all 265 characters");
+    CHECK(cc_record_get(&st, NULL, NULL) == 1 && !strcmp(st.co_line, line) && !strcmp(st.co_resume_line, resume), "... and the record reads both back whole");
+    cc_record_clear();
+}
+
 /* Fable release check S1: a crash while no core was under test (in the wait for late errors, or before the first load),
    then Resume, never ends as a green pass; one "SRS stopped without Stop" then a pass is orange too. N1: a Skipped core
    makes the pass orange */
@@ -1946,6 +2002,8 @@ int main(void)
     t_cc_co();
     t_cc_verdict_color();
     t_cc_untied_crash();
+    t_cc_unsure_no_core();
+    t_cc_co_line_long();
     t_cc_resume_unchecked();
     t_cc_stop_not_crash();
     t_cc_cut_verdict();

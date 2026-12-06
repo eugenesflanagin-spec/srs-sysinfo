@@ -1,0 +1,8 @@
+#!/bin/sh
+# tests/dflsig LIST cmd...: runs cmd with the signals in LIST (comma separated, e.g. INT,TERM or INT,HUP,TERM) back to their
+# default action; every other signal keeps what the caller gave it (a trap '' HUP stays ignored, so nohup tests still see
+# HUP ignored). The command takes this process's place (exec), so $! of a background job is the command's own pid.
+# Needs no GNU coreutils 8.31+ option, so BusyBox and old systems work.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+exec python3 -I -c 'import os,signal,sys; [signal.signal(getattr(signal, "SIG" + n), signal.SIG_DFL) for n in sys.argv[1].split(",")]; os.execvp(sys.argv[2], sys.argv[2:])' "$@"

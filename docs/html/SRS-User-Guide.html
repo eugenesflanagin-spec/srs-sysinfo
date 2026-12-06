@@ -11078,10 +11078,14 @@ the CPU): all-core -25", or why not, as on the tab; at
 starts at once (like <code>burn</code>), prints a line for every step
 ("Core 3 (CPUs 3,11) AVX2 first thread 20 s left"), then the same table
 and verdict as the tab, and the file it saved. <strong>Ctrl+C</strong>
-stops it and keeps the results so far. Exit codes: <strong>1</strong>
-when a core failed (also when the run was then stopped: a failed core is
-never hidden), else <strong>130</strong> when it was stopped (Ctrl+C, or
-the run ended early), <strong>0</strong> when no core failed,
+stops it and keeps the results so far. A signal <code>cycle</code> was
+started with ignored stays ignored:
+<code>nohup sysreport-search cycle --preset overnight &amp;</code> goes
+on when the terminal or SSH session closes (stop it then with
+<code>kill -TERM</code>). Exit codes: <strong>1</strong> when a core
+failed (also when the run was then stopped: a failed core is never
+hidden), else <strong>130</strong> when it was stopped (Ctrl+C, or the
+run ended early), <strong>0</strong> when no core failed,
 <strong>2</strong> when it did not start or an option was wrong. All
 options: <a
 href="#cli-reference--cycle---core-cycler-one-core-at-a-time">CLI
@@ -41420,9 +41424,11 @@ overran while SRS read it. Then the <strong>Verdict</strong>:
 <code>cores 2, 5 failed at CO -25</code> for several), with a note when
 the errors were not checked, kernel log lines were lost, machine-check
 errors could not be tied to a core (or came from cores not in this run),
-or the wait for late errors was cut short - such a pass is orange in the
-tab, green only without any of these. A run that is not over never shows
-a pass: <code>not yet - the run is still going.</code> (or
+or the wait for late errors was cut short, or a core was skipped, or the
+run was resumed after a crash or a stop, or ended with Stop - such a
+pass is orange in the tab, green only without any of these. A run that
+is not over never shows a pass:
+<code>not yet - the run is still going.</code> (or
 <code>... going in another SRS window.</code>), and for a cut-short run
 what Resume does next:
 <code>core 2: the PC went down during its turn - probably not stable; Resume marks it failed.</code>
@@ -47713,11 +47719,12 @@ machine-check errors may have been missed" at once and the report says
 so too. The verdict never claims a pass for a run that is not over (a
 cut-short run's report says what <code>--resume</code> does next), and
 it adds a "less certain" note when the errors were not checked, log
-lines were lost, or machine-check errors could not be tied to a core.
-After the last core it waits up to 5 minutes (the kernel's
-<code>check_interval</code>) for errors reported late; a late error for
-a core that passed turns it into FAIL ("error reported after its
-turn").</p>
+lines were lost, machine-check errors could not be tied to a core, a
+core was skipped, the run was resumed after a crash or a stop, or it
+ended with Stop. After the last core it waits up to 5 minutes (the
+kernel's <code>check_interval</code>) for errors reported late; a late
+error for a core that passed turns it into FAIL ("error reported after
+its turn").</p>
 <p><strong>Ctrl+C</strong> (also SIGTERM or SIGHUP) stops the run and
 keeps the results so far. A signal <code>cycle</code> was started with
 ignored stays ignored:

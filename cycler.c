@@ -1216,7 +1216,7 @@ static void co_text(int v, char *b, size_t n) { snprintf(b, n, v > 0 ? "+%d" : "
 static void co_apply(int resumed)
 {
     int i, co, have;
-    char ch[240] = "", t[200];
+    char ch[300] = "", t[300];
     g.st.co_changed[0] = 0;
     if (!resumed) {
         g.st.co_resume_line[0] = 0;
@@ -1321,8 +1321,8 @@ static int resume_run(char *why, size_t n)
     } else {   /* no core running: before the first load (run the rest) or in the late-error wait (only finish) */
         g.start_row = phase == 1 ? g.st.nrows : 0;
         /* release check S1: the PC went down (or may have) while no core was under test - never a clean pass after Resume */
-        if (kind == CC_REC_CRASH || kind == CC_REC_UNSURE) g.st.crashes_untied++;
-        else g.st.stops_untied++;
+        if (kind == CC_REC_CRASH) g.st.crashes_untied++;
+        else g.st.stops_untied++;   /* 3.2.1 D2: UNSURE (SRS cannot tell) is a cut-short run, as cycler.h says; still orange */
     }
     co_apply(1);
     i = begin(why, n, !rs.errors_checked, rs.errors_why, fd);
