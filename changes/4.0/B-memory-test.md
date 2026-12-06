@@ -1,0 +1,1 @@
+- Memory Test (4.0): profiles. SRS reads a Memory Test profile from a plain text `.srsmt` file (INI style) and ships five of its own: Quick, Light, Standard, Heavy and Extreme. A bad value is reported with its key and line, unknown keys are listed instead of dropped, and a test this SRS does not know makes only that step "not available".

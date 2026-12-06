@@ -537,3 +537,26 @@ clean:
 	rm -rf $(DIST)
 
 .PHONY: test-cycler test-cycler-gui burnerd test-burnerd test-nvidia test-expert test-burner-try test-quick test-search test-find test-vram test-vram-load test-comfort test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean
+
+# ==== 4.0 chain B: Memory Test ====
+# (SRS 4.0 chain B. Every chain-B target lives in this block; the shared lists above are only appended to, by later tasks.)
+# Each memtest .c compiles alone with -Werror on x86-64 and, where the toolchain can build it, -m32 and aarch64: the
+# non-x86 stub paths are checked long before the files join SECS. Each later task appends its files to MEMTEST_SRCS.
+MEMTEST_SRCS := memtest_profile.c
+MEMTEST_HDRS := memtest_profile.h memtest_builtin.inc bench_cachemem.h cpu_topo.h
+memtest-compile-check: $(MEMTEST_SRCS) $(MEMTEST_HDRS)
+	@set -e; for f in $(MEMTEST_SRCS); do \
+	  $(CC) $(WFLAGS) -Werror -O2 $(LINUX) -I. -c -o /dev/null $$f; \
+	  if printf '#include <stdlib.h>\n' | $(CC) -m32 -x c -fsyntax-only - 2>/dev/null; then \
+	    $(CC) -m32 $(WFLAGS) -Werror -O2 $(LINUX) -I. -c -o /dev/null $$f; else echo "memtest-compile-check: -m32 skipped (no 32-bit headers)"; fi; \
+	  if printf '#include <stdlib.h>\n' | $(CCA64) -x c -fsyntax-only - 2>/dev/null; then \
+	    $(CCA64) $(WFLAGS) -Werror -O2 $(LINUX) -I. -c -o /dev/null $$f; else echo "memtest-compile-check: aarch64 skipped (no cross headers)"; fi; \
+	  echo "memtest-compile-check: $$f ok"; \
+	done
+$(DIST)/test/memtest-profile-unit: tests/memtest_profile_unit.c memtest_profile.c memtest_profile.h memtest_builtin.inc bench_cachemem.h cpu_topo.h
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/memtest_profile_unit.c memtest_profile.c
+# profiles: the INI reader, the .srsmt format, the five built-ins (tests/memtest_profile_unit.c, fixtures in tests/memtest_fixtures)
+test-memtest: memtest-compile-check $(DIST)/test/memtest-profile-unit $(wildcard tests/memtest_fixtures/*)
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/memtest-profile-unit tests/memtest_fixtures
+.PHONY: test-memtest memtest-compile-check
