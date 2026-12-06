@@ -62,12 +62,13 @@
  * Cross-check (random with st->cross, barrier != NULL): worker w's area is verified by worker (w+1) % n. So worker v
  * writes its own chunk and verifies the same chunk of its peer area: the engine passes worker (v-1+n) % n's area as peer,
  * and v checks it against that worker's data. Barrier waits per unit, every worker, always the same count: 2 at the unit
- * boundary (mtest_cross_boundary: the barrier's serial thread latches the stop decision between them, so every worker of
- * the group stops at the same unit), then 2 per pass (after the write, after the verify): 10 per unit. A stand-in that
+ * boundary (mtest_cross_boundary: the barrier's serial thread latches the stop decision and the gate flag between them,
+ * so every worker of the group stops, or calls on_gate, at the same unit), then 2 per pass (after the write, after the verify): 10 per unit. A stand-in that
  * keeps arriving without work (Task 6's barrier rule) must call mtest_cross_boundary at each unit boundary (it may be the
  * serial thread that stores the latch) and then wait 8 times. The latch is one per process: one cross-check group runs
  * at a time (the engine runs one step at a time). When peer is NULL or peer_words != words the worker verifies its own
- * area but keeps the same barrier waits.
+ * area but keeps the same barrier waits. peer, peer_owner and nworkers are read again at every unit, so the engine can
+ * re-pair the ring at a chunk boundary while every worker of the group is parked (a give-back, a SIGBUS).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_MEMTEST_ALGO_H
@@ -88,11 +89,17 @@ typedef struct {
     int step, seq, cycle, worker, cpu, nworkers;
     uint64_t *area; size_t words;            /* this worker's area */
     uint64_t *peer; size_t peer_words;       /* cross-check: the area this worker verifies, worker (w-1+n) % n's (NULL = own) */
+    int peer_owner;                          /* > 0: peer belongs to worker peer_owner - 1 instead (the engine's ring over
+                                                the workers left; area, peer and peer_owner are re-read at every unit) */
     unsigned long long units;                /* chunk-repetitions */
     size_t chunk_words; int flush, isa;      /* isa: resolved, never CM_ISA_AUTO (clamped to the CPU's best anyway) */
     unsigned long long llc_bytes;            /* last-level cache (0 = unknown): the reversal flush, 2 x LLC / nworkers */
     const int *stop;                         /* __atomic_load_n, at chunk boundaries */
     pthread_barrier_t *barrier;              /* cross-check lockstep, NULL otherwise */
+    const int *gate;                         /* cross-check: latched with stop at each unit boundary; when set (and the
+                                                group does not stop) every worker calls on_gate(u) there, after the
+                                                boundary's waits and before the unit reads area/peer (the engine parks) */
+    void (*on_gate)(void *u);
     void (*on_error)(void *u, const mtest_err *e);
     void (*on_chunk)(void *u, unsigned long long units_done);
     int  (*hold_fn)(void *u, double seconds); /* fade: 0 = held fully, 1 = stopped */
@@ -111,6 +118,12 @@ uint64_t mtest_key(uint64_t seed, int step, int seq, int cycle, int rep, int pas
 uint64_t mtest_gen(uint64_t key, uint64_t idx);
 int      mtest_algo_run(const mtest_job *j, mtest_jobres *r);   /* MTJ_DONE / MTJ_STOPPED (also in r->status) */
 int      mtest_cross_boundary(const mtest_job *j);     /* cross-check unit boundary: 2 barrier waits; 1 = the group stops */
+/* The barrier rule (Task 6): this thread's cross-check barrier waits so far (it only grows; take the difference over a
+   job), and the stand-in for a worker whose job ended early (SIGBUS mid-unit, a give-back, a hang that was stopped):
+   given the waits its job already made, it makes the rest of the current unit's waits and then arrives at every later
+   unit's waits without work, until the group stops or j->units are done. No barrier is ever short of a participant. */
+unsigned long long mtest_barrier_waits(void);
+void     mtest_cross_standin(const mtest_job *j, unsigned long long waits_done);
 int      mtest_base_reps(int test);                    /* the R table; 0 for fade */
 unsigned long long mtest_units(int test, int main_pct, int step_pct, size_t area_words, size_t chunk_words, int *rounded_up);
 int      mtest_flush_needed(size_t chunk_bytes, int nworkers, unsigned long long llc_bytes);

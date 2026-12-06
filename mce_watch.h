@@ -40,7 +40,8 @@ int mce_lost(const mce_watch *w);
    of data/explain/cpu.txt's mem-hardware-memory-failure entry) read by the last mce_poll: pfn and kernel time in
    microseconds (t_us may be NULL; 0 for a plain-text line). Returns the number stored (at most max). The lines are kept in
    a side queue of 32; a line beyond it is counted in mce_memfail_lost() (running total). The queue is cleared at the start
-   of every mce_poll (mce_flush reads nothing and leaves it), so call this right after the poll. These lines never reach
+   of every mce_poll (mce_flush reads nothing and leaves it), so call this right after the poll (memtest_sys.h's
+   mtest_mce_poll does both); lines the next poll clears before they were handed out are added to mce_memfail_lost too. These lines never reach
    the machine-check parser: mce_poll / mce_flush results are the same with or without them. Only a watch (mce_open) sees
    them; mce_parse_text does not. */
 int mce_memfail(mce_watch *w, unsigned long long *pfn, long long *t_us, int max);

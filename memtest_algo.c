@@ -283,6 +283,22 @@ static inline void st_nt(uint64_t *p, uint64_t v) { *p = v; }
 static inline void nt_fence(void) { __sync_synchronize(); }
 #endif
 
+/* ---------------------------------------------------------------- the cross-check barrier */
+
+/* Every cross-check wait goes through bwait, which counts this thread's waits. The count is bumped before anything after
+ * the wait can touch memory (a compiler signal fence), so a worker whose job is cut short mid-unit by a SIGBUS (the
+ * engine's siglongjmp) knows exactly how many of the unit's waits it made, and its stand-in makes the rest. */
+static _Thread_local unsigned long long tl_bwaits;
+static int bwait(pthread_barrier_t *b)
+{
+    int r = pthread_barrier_wait(b);
+    tl_bwaits++;
+    __atomic_signal_fence(__ATOMIC_SEQ_CST);
+    return r;
+}
+unsigned long long mtest_barrier_waits(void) { return tl_bwaits; }
+#define XW_UNIT 10                                  /* waits per unit: 2 at the boundary, then 2 per pass x 4 passes */
+
 /* ---------------------------------------------------------------- one unit: one repetition over one chunk */
 
 typedef struct {
@@ -449,7 +465,7 @@ FINL void random_(unit_t *u, const int F)
         WEND(u, u->lo, u->hi);
         if (u->cross) {                                  /* the writer flushes its own chunk, then the peer reads it */
             pre_read(u, a + u->lo, n);
-            pthread_barrier_wait(u->c.j->barrier);
+            bwait(u->c.j->barrier);
         } else pre_read(u, a + u->lo, n);
         BVER(u, v, u->lo, u->hi);
         for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, v + i, rnd_v(Kv, i, rot), F);
@@ -457,7 +473,7 @@ FINL void random_(unit_t *u, const int F)
             pre_read(u, v + u->lo, n); rev_flush(u, v + u->lo, n);
             for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, v + i, rnd_v(Kv, i, rot), F);
         }
-        if (u->cross) pthread_barrier_wait(u->c.j->barrier);    /* the peer is done with this chunk before it changes */
+        if (u->cross) bwait(u->c.j->barrier);    /* the peer is done with this chunk before it changes */
     }
 }
 
@@ -696,14 +712,40 @@ static int k_fade(const mtest_job *j, mtest_jobres *r, ctx_t *c)
 
 /* cross-check: the barrier's serial thread latches the stop flag between two waits, every worker reads the latch after
  * the second one, so the whole group leaves at the same unit. One cross-check group per process at a time. */
-static int xstop_latch;
+static int xstop_latch, xgate_latch;
 int mtest_cross_boundary(const mtest_job *j)
 {
     if (!j || !j->barrier) return j && j->stop ? __atomic_load_n(j->stop, __ATOMIC_ACQUIRE) : 0;
-    if (pthread_barrier_wait(j->barrier) == PTHREAD_BARRIER_SERIAL_THREAD)
+    if (bwait(j->barrier) == PTHREAD_BARRIER_SERIAL_THREAD) {
         __atomic_store_n(&xstop_latch, j->stop ? __atomic_load_n(j->stop, __ATOMIC_ACQUIRE) : 0, __ATOMIC_RELEASE);
-    pthread_barrier_wait(j->barrier);
-    return __atomic_load_n(&xstop_latch, __ATOMIC_ACQUIRE);
+        __atomic_store_n(&xgate_latch, j->gate ? __atomic_load_n(j->gate, __ATOMIC_ACQUIRE) : 0, __ATOMIC_RELEASE);
+    }
+    bwait(j->barrier);
+    int stop = __atomic_load_n(&xstop_latch, __ATOMIC_ACQUIRE);
+    /* the gate, decided once for the whole group: nobody can be a unit ahead waiting at a barrier for a parked worker */
+    if (!stop && __atomic_load_n(&xgate_latch, __ATOMIC_ACQUIRE) && j->on_gate) j->on_gate(j->u);
+    return stop;
+}
+
+/* The barrier rule: a worker out of the job keeps arriving. waits_done = the waits its job made (0 for a worker that
+ * never started one). A unit is 2 boundary waits (the latch is stored between them) and 8 pass waits. */
+void mtest_cross_standin(const mtest_job *j, unsigned long long waits_done)
+{
+    if (!j || !j->barrier) return;
+    unsigned long long unit = waits_done / XW_UNIT, k = waits_done % XW_UNIT;
+    if (k == 1) {                                   /* between the two boundary waits: finish it, then read the latch */
+        bwait(j->barrier);
+        if (__atomic_load_n(&xstop_latch, __ATOMIC_ACQUIRE)) return;
+        k = 2;
+    }
+    if (k >= 2) {                                   /* inside a unit: the rest of its pass waits */
+        for (; k < XW_UNIT; k++) bwait(j->barrier);
+        unit++;
+    }
+    for (; unit < j->units; unit++) {
+        if (mtest_cross_boundary(j)) return;        /* the group stops here: so does the stand-in */
+        for (int w = 2; w < XW_UNIT; w++) bwait(j->barrier);
+    }
 }
 
 int mtest_algo_run(const mtest_job *j, mtest_jobres *r)
@@ -736,7 +778,9 @@ int mtest_algo_run(const mtest_job *j, mtest_jobres *r)
             u.fl = j->flush && st->test != MT_WIDE_MOVE; u.isa = isa; u.cross = cross;
             u.vbase = j->area; u.vowner = j->worker;
             if (peer_ok) {                   /* worker w's area is verified by worker (w+1) % n: this one checks w-1's */
-                u.vbase = j->peer; u.vowner = (j->worker + j->nworkers - 1) % j->nworkers; u.c.base = j->peer; u.c.owner = u.vowner;
+                u.vbase = j->peer; u.c.base = j->peer;
+                u.vowner = j->peer_owner > 0 ? j->peer_owner - 1 : (j->worker + j->nworkers - 1) % j->nworkers;
+                u.c.owner = u.vowner;
             }
             /* a chunk boundary: the readflip words of the chunk about to be verified pick the faulted twin */
             if (c.f) u.c.nrf = mf_read_words(c.f, u.vowner, u.lo, u.hi, u.c.rf, MF_MAX);

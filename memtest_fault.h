@@ -48,5 +48,13 @@ uint64_t mf_on_read(mf_faults *f, int worker, size_t idx, uint64_t v);
 void mf_before_verify(mf_faults *f, int worker, int test, uint64_t *area, size_t lo, size_t hi);   /* burst: [lo,hi) = the words to be verified */
 void mf_in_hold(mf_faults *f, int worker, uint64_t *area, size_t words, double hold_s);           /* retention */
 int  mf_burst_list(const mf_faults *f, unsigned long long *off, int *bit, int max);   /* the last burst: byte offsets in the area, bits; the count */
+/* 1 when this step's burst landed on fewer words than asked (the range verified was smaller, or its memory could not be
+   had), with why ("burst 100 landed on 50 words: only 50 words were verified"); 0 after a full burst and at every
+   mf_begin_step of worker 0. The engine refuses
+   a step whose verified words are fewer than the count before it starts (Task 6), so in SRS this stays 0. */
+int  mf_burst_short(const mf_faults *f, char *why, size_t n);
+/* sigbus:<w>: fn(u, w) is called once per mf_faults, right after the first write phase of worker 0 that touched word w
+   (outside the lock: fn may siglongjmp). The engine passes its SIGBUS handler body. */
+void mf_on_sigbus(mf_faults *f, void (*fn)(void *u, size_t word), void *u);
 
 #endif

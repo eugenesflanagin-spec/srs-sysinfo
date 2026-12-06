@@ -12,6 +12,7 @@
 #define SRS_MEMTEST_SYS_H
 
 #include <stddef.h>
+#include "mce_watch.h"
 
 #define MTEST_MAX_WORKERS 256                    /* = MTK_MAX_W (Task 6): the size of the engine's ALLOC CPU list */
 #define MTEST_LLC_FALLBACK (1ULL << 30)          /* used when the last-level cache size cannot be read: 1 GiB, so the
@@ -31,12 +32,28 @@ typedef struct {
 } mtest_size_out;
 void mtest_size(const mtest_size_in *in, mtest_size_out *out);
 
-/* the safety net, one decision per one-second sample. start_mib / now_mib = the total tested at the start / now (the
-   caller sets both to the starting total); a SHRINK gives back one worker area of per_mib, which the call subtracts from
-   now_mib. STOP when that would leave less than 25 % of start_mib; the state is then left as it was. */
+/* the safety net, one decision per one-second sample. mtest_guard_init sets start_mib = now_mib = the total tested at the
+   start (a state never set up stops at its first trigger); a SHRINK gives back one worker area of per_mib, which the call
+   subtracts from now_mib. STOP when that would leave less than 25 % of start_mib; the state is then left as it was.
+   An unreadable MemAvailable (avail_mib < 0) is not a trigger by itself (the pressure still counts), but it is recorded:
+   `unreadable` counts the misses in a row, `unreadable_seen` all of them (the record shows it), and the
+   MTEST_GUARD_UNREADABLE_MAX-th miss in a row (5 samples = 5 s) is a STOP: the desktop cannot be protected blind.
+   why holds the reason of the last STOP. */
+#define MTEST_GUARD_UNREADABLE_MAX 5
 enum { MTG_OK, MTG_SHRINK, MTG_STOP };
-typedef struct { int shrinking; long start_mib, now_mib; } mtest_guard_st;
+typedef struct { int shrinking; long start_mib, now_mib; int unreadable, unreadable_seen; char why[120]; } mtest_guard_st;
+void mtest_guard_init(mtest_guard_st *g, long start_mib);
 int  mtest_guard(mtest_guard_st *g, long avail_mib, double psi_full_avg10, long per_mib);
+
+/* One kernel-log sample: mce_poll and, right after it, mce_memfail (its queue is replaced at every poll, so it is drained
+   here, all 32 of it). log_lost = mce_lost, mf_lost = mce_memfail_lost (running totals: lines that never reached SRS).
+   0 ok, -1 no watch. */
+typedef struct {
+    int nev; mce_event ev[32];
+    int nmf; unsigned long long pfn[32]; long long t_us[32];
+    int log_lost, mf_lost;
+} mtest_mce_sample;
+int  mtest_mce_poll(mce_watch *w, mtest_mce_sample *s);
 
 typedef struct { int present, n; char label[16][64]; long ce0[16], ue0[16], ce[16], ue[16]; } mtest_edac;
 /* mc<N>/dimm<M>/{dimm_label,dimm_ce_count,dimm_ue_count}. baseline 1: reads the list and sets ce0/ue0 = ce/ue; baseline 0:
@@ -53,7 +70,10 @@ unsigned long long mtest_llc_bytes(void);                  /* the same, without 
 int  mtest_dimm_temp_c(void);                              /* the hottest spd5118 sensor, -1 = no sensor */
 int  mtest_on_battery(void);
 int  mtest_heavy_programs(char (*lines)[120], int max);    /* "qemu-system-x86 (6.2 GB)" ... the top 5, biggest first */
-int  mtest_cpus_allowed(int *cpus, int max);               /* physical core first, then siblings */
+/* physical core first, then siblings, filtered by this process's affinity. A made-up topology (test root) is never
+   filtered by the real affinity. Neither readable: CPUs 0..sysconf(_SC_NPROCESSORS_ONLN)-1; 0 = no CPU could be found
+   (the caller refuses). Test hook: SRS_TEST_MEMTEST_NOAFFINITY=1 makes the affinity read fail. */
+int  mtest_cpus_allowed(int *cpus, int max);
 void mtest_cpu_line(char *b, size_t n);
 void mtest_timings_line(char *b, size_t n);                /* "" when not read */
 int  mtest_child_mem(int pid, long *swap_kb, long *lck_kb, int *huge_pct);   /* 0 ok, -1 not readable */

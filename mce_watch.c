@@ -233,7 +233,7 @@ struct mce_watch {
     long long last_us;      /* monotonic time of the last machine-check line (other log lines do not count) */
     int lost;               /* times the kernel log overran (EPIPE: lines were lost before SRS read them) */
     struct { unsigned long long pfn; long long t_us; } mf[MW_MEMFAIL];   /* "Memory failure" lines of the last poll */
-    int nmf, mf_lost;
+    int nmf, mf_lost, mf_read;  /* mf_read: how many of them mce_memfail has handed out since the poll */
     int fake_overrun;       /* test hook SRS_TEST_CYCLER_KMSG_OVERRUN=1: the first read counts as an overrun */
 };
 
@@ -311,7 +311,8 @@ int mce_poll(mce_watch *w, mce_event *ev, int max)
 {
     if (!w || !ev || max <= 0) return 0;
     if (w->fake_overrun) { w->fake_overrun = 0; w->lost++; }
-    w->nmf = 0;
+    w->mf_lost += w->nmf - w->mf_read;   /* lines of the last poll nobody read: counted as lost, never dropped silently */
+    w->nmf = w->mf_read = 0;
     for (;;) {
         char raw[8300];
         ssize_t r = read(w->fd, raw, sizeof raw - 1);
@@ -382,6 +383,7 @@ int mce_memfail(mce_watch *w, unsigned long long *pfn, long long *t_us, int max)
         pfn[i] = w->mf[i].pfn;
         if (t_us) t_us[i] = w->mf[i].t_us;
     }
+    if (n > w->mf_read) w->mf_read = n;
     return n;
 }
 

@@ -1,7 +1,11 @@
 /* tests/memtest_unit.c - Memory Test (SRS 4.0, chain B Task 5): sizing, the safety-net decision, machine-check unit classes,
  * hwpoison lines, EDAC and the read-only system readers. Everything reads a made-up root (SRS_TEST_SYSFS_ROOT) or the
- * SRS_TEST_MEMTEST_* hooks; nothing touches the real /sys or /proc and nothing loads memory.
- * usage: memtest-unit <tests/kmsg_fixtures>
+ * SRS_TEST_MEMTEST_* hooks; nothing touches the real /sys or /proc.
+ * Task 6: the engine child and its pipe protocol. This binary is also the engine (main runs mtk_engine_main for
+ * --memtest-engine, the way SRS's own binary will); the t_eng_* tests start it through mtk_spawn over real pipes, always
+ * in test mode on a made-up size (SRS_TESTING=1, SRS_TEST_MEMTEST_MB=64, at most 4 workers x 16 MiB), with HOME and
+ * XDG_CACHE_HOME in a temporary folder (the engine log lands there), and reap every child they start (by its PID).
+ * usage: memtest-unit <tests/kmsg_fixtures>   (MEMTEST_UNIT_ONLY="t_a t_b" runs only those tests)
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -10,15 +14,27 @@
 #define _DEFAULT_SOURCE
 #endif
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
+#include "bench_cachemem.h"
 #include "mce_watch.h"
+#include "memtest_engine.h"
+#include "memtest_fault.h"
 #include "memtest_sys.h"
 #include "sec.h"
+#include "srs.h"
+#include "tests/memtest_oracle.h"
 
 /* so_root_file (sec_core.c) is linked for the timings line; its section registry is not part of this test */
 const srs_item sec_tools[1], sec_cpu[1], sec_machine[1], sec_sensors[1], sec_storage[1], sec_network[1], sec_os[1], sec_gpu[1],
@@ -495,14 +511,10 @@ static void t_cpus_allowed_and_lines(void)
         snprintf(rel, sizeof rel, "sys/devices/system/cpu/cpu%d/topology/core_id", c); snprintf(v, sizeof v, "%d\n", c / 2); wr(rel, v);
         snprintf(rel, sizeof rel, "sys/devices/system/cpu/cpu%d/topology/physical_package_id", c); wr(rel, "0\n");
     }
-    cpu_set_t set; CPU_ZERO(&set);
-    int have4 = sched_getaffinity(0, sizeof set, &set) == 0 && CPU_ISSET(0, &set) && CPU_ISSET(1, &set) && CPU_ISSET(2, &set) && CPU_ISSET(3, &set);
-    int cpus[16];
+    int cpus[16];                                       /* a made-up topology is not filtered by the real affinity */
     int n = mtest_cpus_allowed(cpus, 16);
-    if (have4) {
-        CHECK_EQ(n, 4); CHECK(cpus[0] == 0 && cpus[1] == 2 && cpus[2] == 1 && cpus[3] == 3);   /* one per core first, then siblings */
-        CHECK_EQ(mtest_cpus_allowed(cpus, 3), 3);
-    } else printf("skip (cpus 0-3 not all allowed here)\n");
+    CHECK_EQ(n, 4); CHECK(cpus[0] == 0 && cpus[1] == 2 && cpus[2] == 1 && cpus[3] == 3);   /* one per core first, then siblings */
+    CHECK_EQ(mtest_cpus_allowed(cpus, 3), 3);
     wr("proc/cpuinfo", "processor\t: 0\nvendor_id\t: AuthenticAMD\ncpu family\t: 25\nmodel\t\t: 97\nmodel name\t: AMD Made-Up 16-Core Processor\nstepping\t: 2\n\nprocessor\t: 1\ncpu family\t: 25\nmodel\t\t: 97\nmodel name\t: AMD Made-Up 16-Core Processor\nstepping\t: 2\n");
     char b[200];
     mtest_cpu_line(b, sizeof b);
@@ -564,9 +576,786 @@ static void t_ref_bw(void)
     if (oh) { setenv("HOME", oh, 1); free(oh); } else unsetenv("HOME");
 }
 
+/* ------------------------------------------------------------------ Task 6 carried items: guard, CPUs, hwpoison drain */
+
+static void t_guard_unreadable(void)
+{
+    mtest_guard_st g;
+    mtest_guard_init(&g, 4 * 1072);
+    CHECK_EQ(g.start_mib, 4 * 1072); CHECK_EQ(g.now_mib, 4 * 1072); CHECK_EQ(g.shrinking, 0);
+    for (int i = 1; i < MTEST_GUARD_UNREADABLE_MAX; i++) {
+        CHECK_EQ(mtest_guard(&g, -1, 0.0, 1072), MTG_OK);                  /* recorded, not "fine" for ever */
+        CHECK_EQ(g.unreadable, i);
+    }
+    CHECK_EQ(g.unreadable_seen, MTEST_GUARD_UNREADABLE_MAX - 1);
+    CHECK_EQ(mtest_guard(&g, 4000, 0.0, 1072), MTG_OK);                    /* readable again: the run of misses resets */
+    CHECK_EQ(g.unreadable, 0); CHECK_EQ(g.unreadable_seen, MTEST_GUARD_UNREADABLE_MAX - 1);
+    int r = MTG_OK, n = 0;
+    while ((r = mtest_guard(&g, -1, 0.0, 1072)) == MTG_OK && n < 20) n++;
+    CHECK_EQ(r, MTG_STOP); CHECK_EQ(n, MTEST_GUARD_UNREADABLE_MAX - 1);     /* the 5th miss in a row stops the run */
+    CHECK(strstr(g.why, "free memory could not be read") != NULL);
+    CHECK_EQ(g.now_mib, 4 * 1072);                                         /* nothing given back on the way */
+    mtest_guard_init(&g, 4 * 1072);
+    CHECK_EQ(mtest_guard(&g, -1, 11.0, 1072), MTG_SHRINK);                 /* pressure still counts while unreadable */
+    CHECK_EQ(g.unreadable, 1);
+    mtest_guard_init(&g, 4 * 1072);
+    CHECK_EQ(mtest_guard(&g, 300, 0.0, 1072), MTG_SHRINK);
+    CHECK_EQ(mtest_guard(&g, 300, 0.0, 1072), MTG_SHRINK);
+    CHECK_EQ(mtest_guard(&g, 300, 0.0, 1072), MTG_SHRINK);
+    CHECK_EQ(mtest_guard(&g, 300, 0.0, 1072), MTG_STOP);                   /* below 25 %: the why says so */
+    CHECK(strstr(g.why, "25 %") != NULL);
+    mtest_guard_st z; memset(&z, 0, sizeof z);                             /* never initialised: a trigger stops */
+    CHECK_EQ(mtest_guard(&z, 300, 0.0, 1072), MTG_STOP);
+}
+
+static void t_cpus_allowed_fallback(void)
+{
+    fresh_root();                                                          /* a made-up root with no topology */
+    setenv("SRS_TEST_MEMTEST_NOAFFINITY", "1", 1);                         /* and the affinity read fails */
+    int cpus[2048];
+    int n = mtest_cpus_allowed(cpus, 2048);
+    long on = sysconf(_SC_NPROCESSORS_ONLN);
+    CHECK(on > 0); CHECK_EQ(n, on);                                        /* never CPUs 0..1023 */
+    for (int i = 0; i < n && i < 2048; i++) CHECK_EQ(cpus[i], i);
+    for (int c = 0; c < 4; c++) {                                          /* a made-up topology: 2 cores x 2 threads */
+        char rel[120], v[8];
+        snprintf(rel, sizeof rel, "sys/devices/system/cpu/cpu%d/topology/core_id", c); snprintf(v, sizeof v, "%d\n", c / 2); wr(rel, v);
+        snprintf(rel, sizeof rel, "sys/devices/system/cpu/cpu%d/topology/physical_package_id", c); wr(rel, "0\n");
+    }
+    unsetenv("SRS_TEST_MEMTEST_NOAFFINITY");
+    cpu_set_t old, one; CPU_ZERO(&one); CPU_SET(0, &one);
+    int saved = sched_getaffinity(0, sizeof old, &old) == 0;
+    if (saved) sched_setaffinity(0, sizeof one, &one);                     /* the real affinity is not mixed in */
+    n = mtest_cpus_allowed(cpus, 16);
+    if (saved) sched_setaffinity(0, sizeof old, &old);
+    CHECK_EQ(n, 4); CHECK(cpus[0] == 0 && cpus[1] == 2 && cpus[2] == 1 && cpus[3] == 3);
+}
+
+static void t_memfail_drain(void)
+{
+    char p[500]; snprintf(p, sizeof p, "%s/memtest-memfail.txt", fxdir);
+    char why[200];
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_CYCLER_KMSG", p, 1);
+    mce_watch *w = mce_open(why, sizeof why);
+    CHECK(w != NULL);
+    if (!w) return;
+    mce_event ev[8];
+    mce_poll(w, ev, 8);                                                    /* three lines, never read ... */
+    mce_poll(w, ev, 8);
+    CHECK_EQ(mce_memfail_lost(w), 3);                                      /* ... are counted as lost, not dropped */
+    mce_close(w);
+    w = mce_open(why, sizeof why);
+    mtest_mce_sample s;
+    CHECK_EQ(mtest_mce_poll(w, &s), 0);                                    /* the poll and the drain in one call */
+    CHECK_EQ(s.nmf, 3); CHECK(s.pfn[0] == 0x2c4d1ULL); CHECK_EQ(s.t_us[0], 7300100000LL);
+    CHECK_EQ(mtest_mce_poll(w, &s), 0);
+    CHECK_EQ(s.nmf, 0); CHECK_EQ(s.mf_lost, 0); CHECK_EQ(s.log_lost, 0);
+    mce_close(w);
+    CHECK_EQ(mtest_mce_poll(NULL, &s), -1);
+    unsetenv("SRS_TEST_CYCLER_KMSG");
+}
+
+static void t_mf_burst_short(void)
+{
+    char why[200];
+    mf_faults *f = mf_parse("burst:100", why, sizeof why);
+    CHECK(f != NULL);
+    if (!f) return;
+    uint64_t *a = calloc(4096, 8);
+    CHECK_EQ(mf_burst_short(f, why, sizeof why), 0);
+    mf_begin_step(f, 0);
+    mf_before_verify(f, 0, MT_RANDOM, a, 0, 50);                           /* only 50 words to verify */
+    CHECK_EQ(mf_burst_list(f, NULL, NULL, 0), 50);
+    CHECK_EQ(mf_burst_short(f, why, sizeof why), 1);
+    CHECK(strstr(why, "100") != NULL && strstr(why, "50") != NULL);
+    mf_begin_step(f, 0);
+    CHECK_EQ(mf_burst_short(f, why, sizeof why), 0);                       /* the flag belongs to one step */
+    mf_before_verify(f, 0, MT_RANDOM, a, 0, 4096);
+    CHECK_EQ(mf_burst_list(f, NULL, NULL, 0), 100);
+    CHECK_EQ(mf_burst_short(f, why, sizeof why), 0);                       /* a full burst clears it */
+    CHECK_EQ(mf_param(f, "burst", 0), 100);
+    free(a); mf_free(f);
+    CHECK((1L << 20) / 8 / 2 >= MF_BURST_MAX);                             /* the 1 MiB test-mode minimum still holds it */
+}
+
+/* ------------------------------------------------------------------ the engine child (Task 6) */
+
+static char eng_dir[400];
+typedef struct { int pid, cmd, ev; unsigned char acc[MTK_LEN]; size_t accn; int n; size_t words; int dumped; } eng_t;
+
+/* the child's environment, set before each fork: test mode, a made-up size, scratch HOME / XDG_CACHE_HOME, a made-up
+   MemAvailable (8 GiB) for the lock floor; every other hook off unless a test sets it */
+static void eng_env(void)
+{
+    const char *t = getenv("TMPDIR");
+    if (!eng_dir[0]) {
+        snprintf(eng_dir, sizeof eng_dir, "%s/memtest-eng-XXXXXX", t && *t ? t : "/tmp");
+        if (!mkdtemp(eng_dir)) { printf("mkdtemp failed\n"); exit(2); }
+    }
+    char p[600];
+    static const char *const off[] = { "SRS_TEST_SYSFS_ROOT", "SRS_TEST_MEMTEST_FAULT", "SRS_TEST_MEMTEST_NOLOCK",
+        "SRS_TEST_MEMTEST_ALLOC_DELAY_MS", "SRS_TEST_MEMTEST_PROTO", "SRS_TEST_MEMTEST_NOAFFINITY", "SRS_TEST_CYCLER_KMSG",
+        "SRS_TEST_MEMTEST_PSI" };
+    for (size_t i = 0; i < sizeof off / sizeof *off; i++) unsetenv(off[i]);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_MEMTEST_MB", "64", 1);
+    snprintf(p, sizeof p, "%s/home", eng_dir); mkdir(p, 0700); setenv("HOME", p, 1);
+    snprintf(p, sizeof p, "%s/cache", eng_dir); mkdir(p, 0700); setenv("XDG_CACHE_HOME", p, 1);
+    snprintf(p, sizeof p, "%s/memavail", eng_dir);
+    FILE *f = fopen(p, "w"); if (f) { fputs("8388608\n", f); fclose(f); }
+    setenv("SRS_TEST_MEMTEST_MEMAVAIL", p, 1);
+}
+static void eng_log(eng_t *e)
+{
+    if (e->dumped) return;
+    e->dumped = 1;
+    char p[600]; snprintf(p, sizeof p, "%s/cache/srs/memtest-engine.log", eng_dir);
+    FILE *f = fopen(p, "r");
+    if (!f) { printf("  (no engine log at %s)\n", p); return; }
+    static char ring[40][400]; int n = 0;                                  /* the last 40 lines */
+    while (fgets(ring[n % 40], sizeof ring[0], f)) n++;
+    fclose(f);
+    printf("  --- engine log (last lines) ---\n");
+    for (int i = n > 40 ? n - 40 : 0; i < n; i++) printf("  | %s", ring[i % 40]);
+}
+static int eng_start(eng_t *e)
+{
+    memset(e, 0, sizeof *e); e->pid = -1; e->cmd = e->ev = -1;
+    char why[200];
+    if (mtk_spawn(&e->pid, &e->cmd, &e->ev, why, sizeof why)) { printf("mtk_spawn: %s\n", why); fails++; return -1; }
+    return 0;
+}
+/* the next event within ms milliseconds, checked: 1 got one, 0 timed out, -1 EOF / a bad record */
+static int eng_get(eng_t *e, mtk_msg *m, int ms)
+{
+    struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        int r = mtk_recv(e->ev, m, e->acc, &e->accn);
+        if (r < 0) return -1;
+        if (r == 1) {
+            char why[200];
+            if (mtk_check(m, e->n, e->words, why, sizeof why)) { printf("bad record: %s\n", why); fails++; return -1; }
+            return 1;
+        }
+        struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
+        int left = ms - (int)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+        if (left <= 0) return 0;
+        struct pollfd pf = { e->ev, POLLIN, 0 };
+        poll(&pf, 1, left);
+    }
+}
+/* skip PROGRESS / HOLD / ERROR records until one of type t (or FAIL / STEP_END / EOF / the time limit) */
+static int eng_wait(eng_t *e, int t, mtk_msg *m, int ms)
+{
+    struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
+        int left = ms - (int)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+        if (left <= 0) return 0;
+        int r = eng_get(e, m, left);
+        if (r <= 0) return r;
+        if ((int)m->type == t || m->type == MTK_FAIL) return 1;
+    }
+}
+static void eng_cmd(eng_t *e, const mtk_msg *m)
+{
+    if (mtk_send(e->cmd, m)) { printf("mtk_send failed\n"); fails++; }
+}
+static int eng_alloc(eng_t *e, int n, long per, const int *cpus, mtk_msg *ready)
+{
+    mtk_msg m; mtk_init(&m, MTK_ALLOC);
+    m.u.alloc.nworkers = n; m.u.alloc.lock = 1; m.u.alloc.huge = 1; m.u.alloc.per_mib = per; m.u.alloc.gran_mib = 1;
+    cpu_set_t set; CPU_ZERO(&set);
+    int have = sched_getaffinity(0, sizeof set, &set) == 0, c = 0;
+    for (int w = 0; w < n; w++) {
+        if (cpus) { m.u.alloc.cpu[w] = (uint16_t)cpus[w]; continue; }
+        while (have && c < CPU_SETSIZE - 1 && !CPU_ISSET(c, &set)) c++;
+        m.u.alloc.cpu[w] = (uint16_t)c++;
+    }
+    eng_cmd(e, &m);
+    e->n = n; e->words = (size_t)per * 131072;
+    int r = eng_wait(e, MTK_READY, ready, 8000);
+    if (r != 1 || ready->type != MTK_READY) {
+        printf("no READY (%d, type %u%s%s)\n", r, r == 1 ? ready->type : 0, r == 1 && ready->type == MTK_FAIL ? ": " : "",
+               r == 1 && ready->type == MTK_FAIL ? ready->u.fail.why : "");
+        fails++; eng_log(e); return -1;
+    }
+    return 0;
+}
+/* QUIT, then reap: the exit status (waitpid form); a child that does not end in 3 s is SIGKILLed (by its PID only) */
+static int eng_finish(eng_t *e, int quit)
+{
+    int st = -1;
+    if (e->pid <= 0) return -1;
+    if (quit && e->cmd >= 0) { mtk_msg m; mtk_init(&m, MTK_QUIT); mtk_send(e->cmd, &m); }
+    if (e->cmd >= 0) close(e->cmd);
+    e->cmd = -1;
+    for (int i = 0; i < 300; i++) {
+        mtk_msg m;
+        if (e->ev >= 0) while (mtk_recv(e->ev, &m, e->acc, &e->accn) == 1) {}
+        pid_t r = waitpid(e->pid, &st, WNOHANG);
+        if (r == e->pid) break;
+        if (i == 299) { printf("engine %d did not end: killed\n", e->pid); fails++; kill(e->pid, SIGKILL); waitpid(e->pid, &st, 0); }
+        struct timespec ts = { 0, 10000000 }; nanosleep(&ts, NULL);
+    }
+    if (e->ev >= 0) close(e->ev);
+    e->ev = -1; e->pid = -1;
+    return st;
+}
+/* the normal end: QUIT, exit 0 (ASan/LSan in the child report into the log and make the exit non-zero) */
+static void eng_quit(eng_t *e)
+{
+    int st = eng_finish(e, 1);
+    if (!(WIFEXITED(st) && WEXITSTATUS(st) == 0)) {
+        printf("FAIL engine exit status 0x%x (want exit 0)\n", st); fails++; checks++; eng_log(e);
+    } else checks++;
+}
+static void eng_stepmsg(mtk_msg *m, int test, int step, unsigned long long units, unsigned long long chunk_words, int cross)
+{
+    mtk_init(m, MTK_STEP);
+    mtest_step *s = &m->u.step.st;
+    s->num = step + 1; s->test = test; s->enabled = 1; s->time_pct = 100; s->seed = 0x1234ABCDULL; s->rounds = 4;
+    s->stride_s = 3; s->cross = cross; s->wait_s = 1;
+    m->u.step.step = step; m->u.step.seq = step; m->u.step.cycle = 0; m->u.step.units = units;
+    m->u.step.chunk_words = chunk_words; m->u.step.isa = CM_ISA_AUTO; m->u.step.hold_s = 0; m->u.step.main_pct = 100;
+}
+typedef struct { int nerr, nprog, nhold, nbus, prog_w[MTK_MAX_W], shrunk_before_end; mtk_msg err0, bus, end, shrunk; int got_end; } eng_run;
+/* run one step: send it, collect until STEP_END (or FAIL / EOF / ms) */
+static int eng_collect(eng_t *e, eng_run *r, int ms)
+{
+    struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
+        int left = ms - (int)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+        if (left <= 0) return 0;
+        mtk_msg m; int g = eng_get(e, &m, left);
+        if (g <= 0) return g;
+        switch (m.type) {
+        case MTK_ERROR: if (!r->nerr++) r->err0 = m; break;
+        case MTK_PROGRESS: r->nprog++; if (m.u.progress.worker >= 0 && m.u.progress.worker < MTK_MAX_W) r->prog_w[m.u.progress.worker]++; break;
+        case MTK_HOLD: r->nhold++; break;
+        case MTK_SIGBUS: if (!r->nbus++) r->bus = m; break;
+        case MTK_SHRUNK: r->shrunk = m; r->shrunk_before_end = 1; break;
+        case MTK_STEP_END: r->end = m; r->got_end = 1; return 1;
+        case MTK_FAIL: r->end = m; return 1;
+        default: break;
+        }
+    }
+}
+static int eng_step(eng_t *e, const mtk_msg *step, eng_run *r, int ms)
+{
+    memset(r, 0, sizeof *r);
+    eng_cmd(e, step);
+    int g = eng_collect(e, r, ms);
+    if (g != 1) { printf("no STEP_END (%d)\n", g); fails++; eng_log(e); }
+    return g;
+}
+static long proc_status_kb(int pid, const char *key)
+{
+    char p[64], l[200]; snprintf(p, sizeof p, "/proc/%d/status", pid);
+    FILE *f = fopen(p, "r"); long v = -1; size_t kl = strlen(key);
+    if (!f) return -1;
+    while (fgets(l, sizeof l, f)) if (!strncmp(l, key, kl) && l[kl] == ':') { v = atol(l + kl + 1); break; }
+    fclose(f);
+    return v;
+}
+/* the lock-limit rule: raise the soft limit to the hard one; 1 = mib MiB can be locked fully here */
+static int can_lock(long mib)
+{
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_MEMLOCK, &rl)) return 0;
+    if (rl.rlim_cur != rl.rlim_max) { rl.rlim_cur = rl.rlim_max; setrlimit(RLIMIT_MEMLOCK, &rl); }
+    if (rl.rlim_max == RLIM_INFINITY || rl.rlim_max >= (rlim_t)(mib + 4) << 20) return 1;
+    printf("skip (lock limit %lu KB)\n", (unsigned long)(rl.rlim_max >> 10));
+    return 0;
+}
+
+static void t_mtk_check_bad(void)
+{
+    char why[200]; mtk_msg m;
+    mtk_init(&m, MTK_PROGRESS); m.u.progress.worker = 1; m.u.progress.units_done = 1; m.u.progress.units_total = 2;
+    CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), 0);
+    m.magic = 0x12345678; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1); CHECK(strstr(why, "magic") != NULL);
+    mtk_init(&m, MTK_PROGRESS); m.ver = 2; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
+    mtk_init(&m, MTK_PROGRESS); m.len = 1000; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
+    mtk_init(&m, 99); CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1); CHECK(strstr(why, "type") != NULL);
+    mtk_init(&m, 6); CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
+    mtk_init(&m, 0); CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
+    mtk_init(&m, MTK_PROGRESS); m.u.progress.worker = 2;
+    CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1); CHECK(strstr(why, "worker") != NULL);   /* worker >= n */
+    m.u.progress.worker = -1; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
+    mtk_init(&m, MTK_PROGRESS); m.u.progress.units_done = 3; m.u.progress.units_total = 2;
+    CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
+    mtk_init(&m, MTK_ERROR); m.u.error.e.worker = 0; m.u.error.e.kind = MTE_READ; m.u.error.e.test = MT_RANDOM;
+    m.u.error.e.offset = 999 * 8; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), 0);
+    m.u.error.e.offset = 1000 * 8; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);  /* outside the area */
+    CHECK(strstr(why, "offset") != NULL);
+    m.u.error.e.offset = 12; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);        /* not a word */
+    m.u.error.e.offset = 8; m.u.error.e.worker = 5; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
+    m.u.error.e.worker = 0; m.u.error.e.kind = 7; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
+    mtk_init(&m, MTK_FAIL); memset(m.u.fail.why, 'x', sizeof m.u.fail.why);
+    CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);                                 /* no NUL */
+    mtk_init(&m, MTK_ALLOC); m.u.alloc.nworkers = 0; m.u.alloc.per_mib = 16;
+    CHECK_EQ(mtk_check(&m, 0, 0, why, sizeof why), -1);
+    m.u.alloc.nworkers = MTK_MAX_W + 1; CHECK_EQ(mtk_check(&m, 0, 0, why, sizeof why), -1);
+    m.u.alloc.nworkers = 2; m.u.alloc.per_mib = 0; CHECK_EQ(mtk_check(&m, 0, 0, why, sizeof why), -1);
+    m.u.alloc.per_mib = 16; m.u.alloc.gran_mib = 1; CHECK_EQ(mtk_check(&m, 0, 0, why, sizeof why), 0);
+    mtk_init(&m, MTK_SHRINK); m.u.shrink.keep = 0; CHECK_EQ(mtk_check(&m, 4, 0, why, sizeof why), -1);
+    m.u.shrink.keep = 5; CHECK_EQ(mtk_check(&m, 4, 0, why, sizeof why), -1);
+    m.u.shrink.keep = 2; CHECK_EQ(mtk_check(&m, 4, 0, why, sizeof why), 0);
+    eng_stepmsg(&m, MT_RANDOM, 0, 4, 0, 0); CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), 0);
+    m.u.step.st.test = MT_NTESTS; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
+    eng_stepmsg(&m, MT_RANDOM, 0, 4, 2000, 0); CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);  /* chunk > area */
+    mtk_init(&m, MTK_READY); m.u.ready.workers = 2; m.u.ready.huge_pct = 101;
+    CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
+    mtk_init(&m, MTK_SIGBUS); m.u.sigbus.worker = 2; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
+    m.u.sigbus.worker = -1; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), 0);          /* not in a test area */
+    mtk_init(&m, MTK_STEP_END); m.u.end.status = 3; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
+    /* mtk_recv: a short record at EOF is discarded */
+    int pf[2]; CHECK_EQ(pipe(pf), 0);
+    mtk_init(&m, MTK_HOLD); m.u.hold.left_s = 7;
+    CHECK_EQ(mtk_send(pf[1], &m), 0);
+    CHECK(write(pf[1], &m, 100) == 100);
+    close(pf[1]);
+    unsigned char acc[MTK_LEN]; size_t an = 0; mtk_msg g; int r, got = 0, guard = 0;
+    while ((r = mtk_recv(pf[0], &g, acc, &an)) >= 0 && guard++ < 100) if (r == 1) { got++; CHECK_EQ(g.u.hold.left_s, 7); }
+    CHECK_EQ(got, 1); CHECK_EQ(r, -1);
+    close(pf[0]);
+}
+
+static void t_eng_env_refused(void)
+{
+    eng_t e; mtk_msg m;
+    static const struct { const char *testing, *var, *val, *want; } c[] = {
+        { NULL, "SRS_TEST_MEMTEST_MB", "32", "test settings found outside test mode - not started" },
+        { "0", "SRS_TEST_SYSFS_ROOT", "/tmp", "test settings found outside test mode - not started" },
+        { NULL, "SRS_TEST_MEMTEST_FAULT", "oom", "test settings found outside test mode - not started" },
+        { "1", "SRS_TEST_MEMTEST_MB", NULL, "tests run only on a made-up size" },
+        { "1", "SRS_TEST_MEMTEST_MB", "4096", "tests run only on a made-up size" },
+    };
+    for (size_t i = 0; i < sizeof c / sizeof *c; i++) {
+        eng_env();
+        unsetenv("SRS_TEST_MEMTEST_MEMAVAIL"); unsetenv("SRS_TEST_MEMTEST_MB");
+        if (c[i].testing) setenv("SRS_TESTING", c[i].testing, 1); else unsetenv("SRS_TESTING");
+        if (c[i].val) setenv(c[i].var, c[i].val, 1);
+        if (eng_start(&e)) continue;
+        int r = eng_get(&e, &m, 3000);                                     /* no ALLOC is ever sent */
+        CHECK_EQ(r, 1);
+        CHECK_EQ(m.type, MTK_FAIL);
+        if (r == 1 && m.type == MTK_FAIL && !strstr(m.u.fail.why, c[i].want)) { printf("FAIL why '%s'\n", m.u.fail.why); fails++; }
+        int st = eng_finish(&e, 0);
+        CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 1);
+    }
+    eng_env();                                                             /* the ALLOC total must fit the made-up size */
+    setenv("SRS_TEST_MEMTEST_MB", "16", 1);
+    if (eng_start(&e)) return;
+    mtk_init(&m, MTK_ALLOC); m.u.alloc.nworkers = 2; m.u.alloc.per_mib = 16; m.u.alloc.gran_mib = 1; m.u.alloc.lock = 1;
+    eng_cmd(&e, &m); e.n = 2;
+    CHECK_EQ(eng_get(&e, &m, 3000), 1); CHECK_EQ(m.type, MTK_FAIL);
+    CHECK(strstr(m.u.fail.why, "tests run only on a made-up size") != NULL);
+    int st = eng_finish(&e, 0);
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 1);
+    eng_env();
+}
+
+static void t_eng_ready(void)
+{
+    eng_env();
+    int full = can_lock(32);
+    eng_t e; mtk_msg rd;
+    if (eng_start(&e) || eng_alloc(&e, 2, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    CHECK_EQ(rd.u.ready.workers, 2); CHECK_EQ(rd.u.ready.per_mib, 16);
+    if (full) { CHECK_EQ(rd.u.ready.locked_mib, 32); CHECK_EQ(rd.u.ready.lock_partial, 0); }
+    CHECK(rd.u.ready.huge_pct >= 0 && rd.u.ready.huge_pct <= 100);
+    CHECK(!strcmp(rd.u.ready.version, SRS_VERSION));
+    char p[64], b[32] = ""; snprintf(p, sizeof p, "/proc/%d/oom_score_adj", e.pid);
+    FILE *f = fopen(p, "r"); if (f) { if (!fgets(b, sizeof b, f)) b[0] = 0; fclose(f); }
+    CHECK_EQ(atoi(b), 1000);
+    if (full) CHECK(proc_status_kb(e.pid, "VmLck") >= 32 * 1024);
+    eng_quit(&e);
+}
+
+static void t_eng_llc(void)
+{
+    eng_env();
+    fresh_root();                                                          /* a made-up root without a cache directory */
+    eng_t e; mtk_msg rd;
+    if (eng_start(&e) || eng_alloc(&e, 1, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    CHECK_EQ(rd.u.ready.llc_fallback, 1); CHECK(rd.u.ready.llc_bytes == MTEST_LLC_FALLBACK);
+    eng_quit(&e);
+    wr("sys/devices/system/cpu/cpu0/cache/index3/size", "32768K\n");
+    if (eng_start(&e) || eng_alloc(&e, 1, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    CHECK_EQ(rd.u.ready.llc_fallback, 0); CHECK(rd.u.ready.llc_bytes == (32ULL << 20));
+    eng_quit(&e);
+    unsetenv("SRS_TEST_SYSFS_ROOT");
+}
+
+static void t_eng_step_clean(void)
+{
+    eng_env();
+    eng_t e; mtk_msg rd, s; eng_run r;
+    if (eng_start(&e) || eng_alloc(&e, 2, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    eng_stepmsg(&s, MT_RANDOM, 0, 3, 0, 0);
+    if (eng_step(&e, &s, &r, 8000) == 1) {
+        CHECK_EQ(r.end.type, MTK_STEP_END);
+        CHECK_EQ(r.end.u.end.errors, 0); CHECK_EQ(r.end.u.end.units_done, 3); CHECK_EQ(r.end.u.end.status, MTJ_DONE);
+        CHECK_EQ(r.end.u.end.jobs, 2); CHECK_EQ(r.end.u.end.worker_bus, -1); CHECK_EQ(r.nerr, 0);
+        CHECK(r.prog_w[0] > 0 && r.prog_w[1] > 0);
+    }
+    eng_stepmsg(&s, MT_MARCH, 1, 0, 0, 0);                                 /* units 0: the engine computes them */
+    s.u.step.st.time_pct = 1;
+    if (eng_step(&e, &s, &r, 8000) == 1) {
+        CHECK_EQ(r.end.u.end.errors, 0); CHECK_EQ(r.end.u.end.rounded_up, 1); CHECK_EQ(r.end.u.end.units_done, 1);
+    }
+    eng_quit(&e);
+}
+
+static void t_eng_step_fault(void)
+{
+    eng_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "stuck:1000:46:0", 1);
+    eng_t e; mtk_msg rd, s; eng_run r;
+    if (eng_start(&e) || eng_alloc(&e, 2, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    eng_stepmsg(&s, MT_RANDOM, 0, 1, 0, 0);
+    if (eng_step(&e, &s, &r, 8000) == 1) {
+        oracle_params p; memset(&p, 0, sizeof p);
+        p.seed = s.u.step.st.seed; p.step = 0; p.seq = 0; p.cycle = 0; p.rep = 0; p.worker = 0; p.lo = 0; p.hi = e.words;
+        p.stride_s = 3; p.rounds = 4;
+        unsigned long long off[64];
+        int want = oracle_stuck_hits(MT_RANDOM, &p, 1000, 46, 0, off, 64);
+        CHECK(want > 0);
+        CHECK_EQ(r.end.u.end.errors, want); CHECK_EQ(r.nerr, want);
+        CHECK(r.err0.u.error.e.offset == 8000); CHECK_EQ(r.err0.u.error.e.worker, 0);
+        CHECK((r.err0.u.error.e.read ^ r.err0.u.error.e.expect) == (1ULL << 46));
+        CHECK_EQ(r.end.u.end.bit[46], want);
+    }
+    eng_quit(&e);
+}
+
+static void t_eng_limit_256(void)
+{
+    eng_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "burst:600", 1);
+    eng_t e; mtk_msg rd, s; eng_run r;
+    if (eng_start(&e) || eng_alloc(&e, 2, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    eng_stepmsg(&s, MT_RANDOM, 0, 1, 0, 0);
+    if (eng_step(&e, &s, &r, 8000) == 1) {
+        CHECK_EQ(r.nerr, 256); CHECK_EQ(r.end.u.end.errors, 600); CHECK_EQ(r.end.u.end.burst_short, 0);
+    }
+    eng_quit(&e);
+}
+
+static void t_eng_burst_refused(void)
+{
+    eng_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "burst:5000", 1);
+    eng_t e; mtk_msg rd, s; eng_run r;
+    if (eng_start(&e) || eng_alloc(&e, 1, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    eng_stepmsg(&s, MT_RANDOM, 0, 4, 4096, 0);                             /* 4096 words verified per burst */
+    if (eng_step(&e, &s, &r, 8000) == 1) {
+        CHECK_EQ(r.end.type, MTK_FAIL);
+        CHECK(strstr(r.end.u.fail.why, "burst") != NULL && strstr(r.end.u.fail.why, "4096") != NULL);
+    }
+    eng_stepmsg(&s, MT_BLOCK_MOVE, 1, 4, 8192, 0);                         /* a move test verifies half the chunk */
+    if (eng_step(&e, &s, &r, 8000) == 1) { CHECK_EQ(r.end.type, MTK_FAIL); CHECK(strstr(r.end.u.fail.why, "4096") != NULL); }
+    eng_stepmsg(&s, MT_RANDOM, 2, 1, 0, 1);                                /* the engine goes on: a whole-area chunk */
+    if (eng_step(&e, &s, &r, 8000) == 1) {
+        CHECK_EQ(r.end.type, MTK_STEP_END); CHECK_EQ(r.end.u.end.errors, 5000);
+        CHECK(strstr(r.end.u.end.note, "cross-check off") != NULL);        /* asked for, but one worker: said so */
+    }
+    eng_quit(&e);
+}
+
+/* one step = one job: a give-back in the middle of a burst step, then a stopped step sent again (a resume) */
+static void t_eng_one_job(void)
+{
+    for (int cross = 0; cross < 2; cross++) {
+        eng_env();
+        setenv("SRS_TEST_MEMTEST_FAULT", "burst:600", 1);
+        eng_t e; mtk_msg rd, s, k; eng_run r;
+        if (eng_start(&e) || eng_alloc(&e, 4, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+        eng_stepmsg(&s, MT_RANDOM, 0, 16 * 24, 131072, cross);            /* 1 MiB chunks, 24 repetitions */
+        memset(&r, 0, sizeof r);
+        eng_cmd(&e, &s);
+        mtk_msg m; int g;
+        while ((g = eng_get(&e, &m, 8000)) == 1 && m.type != MTK_PROGRESS && m.type != MTK_STEP_END) {}
+        CHECK(g == 1 && m.type == MTK_PROGRESS);
+        mtk_init(&k, MTK_SHRINK); k.u.shrink.keep = 2; eng_cmd(&e, &k);
+        if (eng_collect(&e, &r, 15000) == 1) {
+            CHECK_EQ(r.end.type, MTK_STEP_END);
+            CHECK_EQ(r.shrunk_before_end, 1);                              /* the give-back landed mid-step */
+            CHECK_EQ(r.shrunk.u.shrunk.workers, 2); CHECK_EQ(r.shrunk.u.shrunk.mib_total, 32);
+            CHECK_EQ(r.end.u.end.errors, 600);                             /* the burst fired once, no stale-peer errors */
+            CHECK_EQ(r.end.u.end.jobs, 4); CHECK_EQ(r.end.u.end.status, MTJ_DONE);
+            CHECK_EQ(r.end.u.end.units_done, 16 * 24);
+        } else { printf("cross %d: no STEP_END\n", cross); fails++; eng_log(&e); }
+        eng_stepmsg(&s, MT_RANDOM, 1, 16 * 24, 131072, cross);            /* stopped early ... */
+        memset(&r, 0, sizeof r);
+        eng_cmd(&e, &s);
+        mtk_init(&k, MTK_STOP); eng_cmd(&e, &k);
+        if (eng_collect(&e, &r, 8000) == 1) CHECK_EQ(r.end.u.end.status, MTJ_STOPPED);
+        eng_stepmsg(&s, MT_RANDOM, 1, 16, 131072, cross);                 /* ... and sent again: one whole new job */
+        if (eng_step(&e, &s, &r, 8000) == 1) {
+            CHECK_EQ(r.end.u.end.errors, 600); CHECK_EQ(r.end.u.end.jobs, 2); CHECK_EQ(r.end.u.end.status, MTJ_DONE);
+        }
+        eng_quit(&e);
+    }
+}
+
+static void t_eng_sigbus(void)
+{
+    eng_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "sigbus:1000", 1);
+    eng_t e; mtk_msg rd, s; eng_run r;
+    if (eng_start(&e) || eng_alloc(&e, 2, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    eng_stepmsg(&s, MT_RANDOM, 0, 2, 0, 0);
+    if (eng_step(&e, &s, &r, 8000) == 1) {
+        CHECK_EQ(r.nbus, 1); CHECK_EQ(r.bus.u.sigbus.worker, 0); CHECK_EQ(r.bus.u.sigbus.code, BUS_MCEERR_AR);
+        CHECK(r.bus.u.sigbus.addr != 0 && r.bus.u.sigbus.addr % 8 == 0);
+        CHECK_EQ(r.end.u.end.status, MTJ_DONE); CHECK_EQ(r.end.u.end.worker_bus, 0);
+        CHECK_EQ(r.end.u.end.errors, 0); CHECK_EQ(r.end.u.end.units_done, 2);   /* worker 1 finished */
+    }
+    eng_stepmsg(&s, MT_RANDOM, 1, 2, 0, 0);                                /* worker 0's area is gone for the run */
+    if (eng_step(&e, &s, &r, 8000) == 1) {
+        CHECK_EQ(r.end.u.end.jobs, 1); CHECK_EQ(r.prog_w[0], 0); CHECK(r.prog_w[1] > 0); CHECK_EQ(r.end.u.end.worker_bus, -1);
+    }
+    eng_quit(&e);
+}
+
+/* the barrier rule: the hook fires mid-unit (right after worker 0's first write), worker 0 stands in at every barrier,
+   the ring is re-paired at the next chunk boundary over the workers left, and nothing read in the dropped area counts */
+static void t_eng_sigbus_cross(void)
+{
+    for (int nw = 2; nw <= 3; nw++) {
+        eng_env();
+        setenv("SRS_TEST_MEMTEST_FAULT", "sigbus:1000", 1);
+        eng_t e; mtk_msg rd, s; eng_run r;
+        if (eng_start(&e) || eng_alloc(&e, nw, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+        eng_stepmsg(&s, MT_RANDOM, 0, 6, 131072, 1);                       /* 1 MiB chunks: a stale chunk is short */
+        struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+        if (eng_step(&e, &s, &r, 5000) == 1) {
+            clock_gettime(CLOCK_MONOTONIC, &t1);
+            CHECK(t1.tv_sec - t0.tv_sec < 5);                              /* no barrier deadlock */
+            CHECK_EQ(r.end.type, MTK_STEP_END);
+            CHECK_EQ(r.nbus, 1); CHECK_EQ(r.bus.u.sigbus.worker, 0);
+            CHECK_EQ(r.end.u.end.status, MTJ_DONE); CHECK_EQ(r.end.u.end.units_done, 6);   /* worker 1 (and 2) DONE */
+            CHECK_EQ(r.end.u.end.worker_bus, 0);
+            CHECK_EQ(r.end.u.end.errors, 0);                               /* stale data in the dropped area not counted */
+            CHECK_EQ(r.nerr, 0);
+            CHECK(r.end.u.end.not_counted > 0);                            /* the rest of that unit read the stale chunk */
+            CHECK(r.end.u.end.not_counted <= 4ULL * 131072);               /* re-paired at the next chunk boundary */
+        }
+        eng_stepmsg(&s, MT_RANDOM, 1, 6, 131072, 1);                       /* the next cross step: worker 0 stands in */
+        if (eng_step(&e, &s, &r, 5000) == 1) {
+            CHECK_EQ(r.end.type, MTK_STEP_END); CHECK_EQ(r.end.u.end.errors, 0); CHECK_EQ(r.end.u.end.jobs, nw - 1);
+            CHECK_EQ(r.end.u.end.status, MTJ_DONE);
+            if (nw == 2) CHECK(strstr(r.end.u.end.note, "cross-check off") != NULL);   /* one area left: it checks itself */
+            else CHECK(r.end.u.end.note[0] == 0);                          /* workers 1 and 2 check each other */
+        }
+        eng_quit(&e);
+    }
+}
+
+static void t_eng_shrink(void)
+{
+    eng_env();
+    int full = can_lock(64);
+    eng_t e; mtk_msg rd, s, k; eng_run r;
+    if (eng_start(&e) || eng_alloc(&e, 4, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    long lck0 = proc_status_kb(e.pid, "VmLck");
+    mtk_init(&k, MTK_SHRINK); k.u.shrink.keep = 2; eng_cmd(&e, &k);
+    mtk_msg m;
+    CHECK_EQ(eng_wait(&e, MTK_SHRUNK, &m, 3000), 1);
+    CHECK_EQ(m.type, MTK_SHRUNK); CHECK_EQ(m.u.shrunk.workers, 2); CHECK_EQ(m.u.shrunk.mib_total, 32);
+    long lck1 = proc_status_kb(e.pid, "VmLck");
+    if (full) { CHECK(lck0 >= 64 * 1024); CHECK(lck0 - lck1 == 32 * 1024); }
+    eng_stepmsg(&s, MT_RANDOM, 0, 2, 0, 0);
+    if (eng_step(&e, &s, &r, 8000) == 1) {
+        CHECK(r.prog_w[0] > 0); CHECK_EQ(r.prog_w[2], 0); CHECK_EQ(r.prog_w[3], 0);   /* R-h: released workers idle */
+        CHECK_EQ(r.end.u.end.jobs, 2); CHECK_EQ(r.end.u.end.errors, 0);
+    }
+    eng_stepmsg(&s, MT_RANDOM, 1, 2, 0, 1);                                /* cross-check over the two left */
+    if (eng_step(&e, &s, &r, 8000) == 1) { CHECK_EQ(r.end.u.end.errors, 0); CHECK_EQ(r.end.u.end.status, MTJ_DONE); }
+    eng_quit(&e);
+}
+
+static void t_eng_stop_hold(void)
+{
+    eng_env();
+    eng_t e; mtk_msg rd, s, k; eng_run r;
+    if (eng_start(&e) || eng_alloc(&e, 2, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    eng_stepmsg(&s, MT_FADE, 0, 0, 0, 0); s.u.step.hold_s = 30; s.u.step.st.wait_s = 30;
+    memset(&r, 0, sizeof r);
+    eng_cmd(&e, &s);
+    struct timespec ts = { 1, 0 }; nanosleep(&ts, NULL);
+    struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+    mtk_init(&k, MTK_STOP); eng_cmd(&e, &k);
+    if (eng_collect(&e, &r, 2000) == 1) {
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        CHECK_EQ(r.end.type, MTK_STEP_END); CHECK_EQ(r.end.u.end.status, MTJ_STOPPED);
+        CHECK((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000 < 2000);
+        CHECK(r.nhold >= 1);                                               /* HOLD each second */
+    } else { printf("no STEP_END within 2 s of STOP\n"); fails++; eng_log(&e); }
+    eng_quit(&e);
+}
+
+static void t_eng_nolock(void)
+{
+    eng_env();
+    setenv("SRS_TEST_MEMTEST_NOLOCK", "1", 1);
+    eng_t e; mtk_msg rd;
+    if (eng_start(&e) || eng_alloc(&e, 2, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    CHECK_EQ(rd.u.ready.lock_partial, 1); CHECK_EQ(rd.u.ready.locked_mib, 0);
+    CHECK(strstr(rd.u.ready.why, "lock") != NULL);
+    mtk_msg s; eng_run r;
+    eng_stepmsg(&s, MT_OWN_ADDRESS, 0, 1, 0, 0);
+    if (eng_step(&e, &s, &r, 8000) == 1) CHECK(r.end.u.end.nonresident_pages == 0);   /* touched: all resident */
+    eng_quit(&e);
+    eng_env();                                                             /* the lock floor: MemAvailable unreadable */
+    char p[600]; snprintf(p, sizeof p, "%s/no-such-file", eng_dir);
+    setenv("SRS_TEST_MEMTEST_MEMAVAIL", p, 1);
+    if (eng_start(&e) || eng_alloc(&e, 1, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    CHECK_EQ(rd.u.ready.lock_partial, 1); CHECK(strstr(rd.u.ready.why, "free memory could not be read") != NULL);
+    eng_quit(&e);
+    eng_env();                                                             /* ... and below 512 MiB */
+    snprintf(p, sizeof p, "%s/memavail", eng_dir);
+    FILE *f = fopen(p, "w"); if (f) { fputs("409600\n", f); fclose(f); }
+    if (eng_start(&e) || eng_alloc(&e, 1, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    CHECK_EQ(rd.u.ready.lock_partial, 1); CHECK(strstr(rd.u.ready.why, "512") != NULL);
+    eng_quit(&e);
+}
+
+static void t_eng_affinity_subset(void)
+{
+    eng_env();
+    cpu_set_t old, two; CPU_ZERO(&two); CPU_SET(0, &two); CPU_SET(1, &two);
+    if (sched_getaffinity(0, sizeof old, &old) || !CPU_ISSET(0, &old) || !CPU_ISSET(1, &old) || !CPU_ISSET(2, &old) ||
+        !CPU_ISSET(3, &old)) { printf("skip (cpus 0-3 not all allowed here)\n"); return; }
+    eng_t e; mtk_msg rd;
+    sched_setaffinity(0, sizeof two, &two);                                /* as `taskset -c 0,1`: the child inherits it */
+    int sr = eng_start(&e);
+    sched_setaffinity(0, sizeof old, &old);
+    static const int cpus[4] = { 0, 1, 2, 3 };
+    if (sr || eng_alloc(&e, 4, 16, cpus, &rd)) { eng_finish(&e, 0); return; }
+    CHECK_EQ(rd.u.ready.pin_failed, 2);
+    CHECK(strstr(rd.u.ready.why, "CPUs 2, 3") != NULL);
+    if (!strstr(rd.u.ready.why, "CPUs 2, 3")) printf("  why: %s\n", rd.u.ready.why);
+    eng_quit(&e);
+}
+
+static void t_eng_pdeathsig(void)
+{
+    eng_env();
+    int pf[2];
+    if (pipe(pf)) { fails++; return; }
+    prctl(PR_SET_CHILD_SUBREAPER, 1);                                      /* the orphaned engine comes back to us */
+    pid_t mid = fork();
+    if (mid == 0) {                                                        /* the middle process starts the engine */
+        close(pf[0]);
+        eng_t e; mtk_msg rd;
+        int pid = -1;
+        if (!eng_start(&e) && !eng_alloc(&e, 1, 16, NULL, &rd)) pid = e.pid;
+        if (write(pf[1], &pid, sizeof pid) != sizeof pid) _exit(3);
+        for (;;) pause();
+    }
+    close(pf[1]);
+    int epid = -1;
+    if (mid < 0 || read(pf[0], &epid, sizeof epid) != sizeof epid) epid = -1;
+    close(pf[0]);
+    CHECK(epid > 0);
+    kill(mid, SIGKILL); waitpid(mid, NULL, 0);
+    int gone = 0;
+    for (int i = 0; i < 100 && epid > 0; i++) {                            /* within 1 s */
+        int st; pid_t r = waitpid(epid, &st, WNOHANG);
+        if (r == epid) { gone = 1; CHECK(WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL); break; }
+        struct timespec ts = { 0, 10000000 }; nanosleep(&ts, NULL);
+    }
+    CHECK_EQ(gone, 1);
+    if (!gone && epid > 0) { kill(epid, SIGKILL); waitpid(epid, NULL, 0); }
+    prctl(PR_SET_CHILD_SUBREAPER, 0);
+}
+
+static void t_eng_hooks(void)
+{
+    eng_env();                                                             /* oom: SIGKILL right after READY */
+    setenv("SRS_TEST_MEMTEST_FAULT", "oom", 1);
+    eng_t e; mtk_msg rd, s, k; eng_run r;
+    if (eng_start(&e) || eng_alloc(&e, 1, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    int st = eng_finish(&e, 0);
+    CHECK(WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL);
+    eng_env();                                                             /* hang:random: worker 0 never finishes a chunk */
+    setenv("SRS_TEST_MEMTEST_FAULT", "hang:random", 1);
+    if (eng_start(&e) || eng_alloc(&e, 2, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    eng_stepmsg(&s, MT_RANDOM, 0, 1000000, 131072, 0);
+    memset(&r, 0, sizeof r);
+    eng_cmd(&e, &s);
+    CHECK_EQ(eng_collect(&e, &r, 800), 0);                                 /* no STEP_END */
+    CHECK_EQ(r.prog_w[0], 0); CHECK(r.prog_w[1] > 0);
+    mtk_init(&k, MTK_STOP); eng_cmd(&e, &k);
+    if (eng_collect(&e, &r, 2000) == 1) CHECK_EQ(r.end.u.end.status, MTJ_STOPPED);
+    eng_quit(&e);
+    static const char *const proto[2] = { "garbage", "short" };
+    for (int i = 0; i < 2; i++) {                                          /* one bad record, then the end */
+        eng_env();
+        setenv("SRS_TEST_MEMTEST_PROTO", proto[i], 1);
+        if (eng_start(&e)) return;
+        mtk_msg m; mtk_init(&m, MTK_ALLOC); m.u.alloc.nworkers = 1; m.u.alloc.per_mib = 16; m.u.alloc.gran_mib = 1;
+        eng_cmd(&e, &m);
+        int got = 0, rr, guard = 0; char why[200];
+        while ((rr = mtk_recv(e.ev, &m, e.acc, &e.accn)) >= 0 && guard++ < 300) {
+            if (rr == 1) { got++; CHECK_EQ(mtk_check(&m, 1, 0, why, sizeof why), -1); }
+            else { struct pollfd pf = { e.ev, POLLIN, 0 }; poll(&pf, 1, 10); }
+        }
+        CHECK_EQ(got, i == 0 ? 1 : 0); CHECK_EQ(rr, -1);
+        eng_finish(&e, 0);
+    }
+    eng_env();
+}
+
+/* Review Focus 5: STOP during a slow allocate+lock (a 200 ms sleep per granule): the engine frees everything and ends */
+static void t_eng_stop_in_alloc(void)
+{
+    eng_env();
+    setenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS", "200", 1);
+    eng_t e; mtk_msg m;
+    if (eng_start(&e)) return;
+    mtk_init(&m, MTK_ALLOC); m.u.alloc.nworkers = 2; m.u.alloc.per_mib = 16; m.u.alloc.gran_mib = 1; m.u.alloc.lock = 1;
+    eng_cmd(&e, &m); e.n = 2;
+    struct timespec ts = { 0, 500000000 }; nanosleep(&ts, NULL);         /* 16 granules x 200 ms: still locking */
+    CHECK(proc_status_kb(e.pid, "VmLck") < 32 * 1024);
+    struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+    mtk_init(&m, MTK_STOP); eng_cmd(&e, &m);
+    int st = eng_finish(&e, 0);                                            /* no READY, no record: it ends */
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    CHECK((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000 < 2000);
+    eng_env();
+}
+
+/* alias memory only when the alias fault asks for it */
+static void t_eng_alias_only_when_asked(void)
+{
+    for (int al = 0; al < 2; al++) {
+        eng_env();
+        if (al) setenv("SRS_TEST_MEMTEST_FAULT", "alias:1:3", 1);
+        eng_t e; mtk_msg rd;
+        if (eng_start(&e) || eng_alloc(&e, 2, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+        char p[64]; snprintf(p, sizeof p, "/proc/%d/maps", e.pid);
+        FILE *f = fopen(p, "r"); char l[512]; int hits = 0;
+        while (f && fgets(l, sizeof l, f)) hits += strstr(l, "srs-memtest-alias") != NULL;
+        if (f) fclose(f);
+        if (al) CHECK(hits > 0); else CHECK_EQ(hits, 0);
+        eng_quit(&e);
+    }
+    eng_env();
+}
+
 int main(int argc, char **argv)
 {
-    alarm(120);
+    if (argc > 1 && !strcmp(argv[1], "--memtest-engine")) return mtk_engine_main(argc, argv);   /* the engine child (Task 6) */
+    alarm(240);
+    signal(SIGPIPE, SIG_IGN);
     if (argc > 1) fxdir = argv[1];
     static const struct { const char *name; void (*fn)(void); } t[] = {
         { "t_size_owner_pc", t_size_owner_pc }, { "t_size_window", t_size_window },
@@ -579,12 +1368,24 @@ int main(int argc, char **argv)
         { "t_edac_tree", t_edac_tree }, { "t_sys_readers", t_sys_readers }, { "t_llc_never_zero", t_llc_never_zero },
         { "t_readers_ignore_root_outside_test_mode", t_readers_ignore_root_outside_test_mode }, { "t_no_sensors", t_no_sensors }, { "t_meminfo_hooks", t_meminfo_hooks }, { "t_heavy_programs", t_heavy_programs },
         { "t_cpus_allowed_and_lines", t_cpus_allowed_and_lines }, { "t_child_mem", t_child_mem }, { "t_ref_bw", t_ref_bw },
+        { "t_guard_unreadable", t_guard_unreadable }, { "t_cpus_allowed_fallback", t_cpus_allowed_fallback },
+        { "t_memfail_drain", t_memfail_drain }, { "t_mf_burst_short", t_mf_burst_short }, { "t_mtk_check_bad", t_mtk_check_bad },
+        { "t_eng_env_refused", t_eng_env_refused }, { "t_eng_ready", t_eng_ready }, { "t_eng_llc", t_eng_llc },
+        { "t_eng_step_clean", t_eng_step_clean }, { "t_eng_step_fault", t_eng_step_fault }, { "t_eng_limit_256", t_eng_limit_256 },
+        { "t_eng_burst_refused", t_eng_burst_refused }, { "t_eng_one_job", t_eng_one_job }, { "t_eng_sigbus", t_eng_sigbus },
+        { "t_eng_sigbus_cross", t_eng_sigbus_cross }, { "t_eng_shrink", t_eng_shrink }, { "t_eng_stop_hold", t_eng_stop_hold },
+        { "t_eng_nolock", t_eng_nolock }, { "t_eng_affinity_subset", t_eng_affinity_subset }, { "t_eng_pdeathsig", t_eng_pdeathsig },
+        { "t_eng_hooks", t_eng_hooks }, { "t_eng_alias_only_when_asked", t_eng_alias_only_when_asked },
+        { "t_eng_stop_in_alloc", t_eng_stop_in_alloc },
     };
+    const char *only = getenv("MEMTEST_UNIT_ONLY");                       /* a debugging aid: run the named tests only */
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) {
+        if (only && *only && !strstr(only, t[i].name)) continue;
         int f0 = fails; t[i].fn();
         printf("%s %s\n", fails == f0 ? "ok  " : "FAIL", t[i].name); fflush(stdout);
     }
     if (root[0]) rmtree(root);
+    if (eng_dir[0]) rmtree(eng_dir);
     printf("memtest-unit: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

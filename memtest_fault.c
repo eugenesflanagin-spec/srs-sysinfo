@@ -34,6 +34,8 @@ struct mf_faults {
     int burst_done;             /* the burst of this step has fired */
     int nburst;
     unsigned long long *boff; int *bbit;
+    int burst_short; char burst_why[120];   /* the last burst landed on fewer words than asked, and why */
+    void (*sigbus_fn)(void *u, size_t word); void *sigbus_u; int sigbus_fired;   /* sigbus:<w> (the engine's handler) */
 };
 
 #ifdef MTEST_COUNTERS
@@ -165,6 +167,7 @@ void mf_begin_step(mf_faults *f, int worker)
     if (!f || worker) return;
     pthread_mutex_lock(&f->mu);
     f->burst_done = 0;
+    f->burst_short = 0; f->burst_why[0] = 0;                 /* the flag is this step's */
     pthread_mutex_unlock(&f->mu);
 }
 
@@ -184,6 +187,7 @@ void mf_post_write(mf_faults *f, int worker, uint64_t *area, size_t lo, size_t h
 {
     HOOK();
     if (!f || worker || !area) return;
+    long bus = -1;
     pthread_mutex_lock(&f->mu);
     for (int i = 0; i < f->n; i++) {
         mf_one *o = &f->f[i];
@@ -196,8 +200,20 @@ void mf_post_write(mf_faults *f, int worker, uint64_t *area, size_t lo, size_t h
             o->have_snap = 0;
         } else if (o->model == MFM_COUPLING && in(o->p[0], lo, hi) && in(o->p[1], lo, hi)) {
             area[o->p[1]] ^= 1ULL << o->p[2];                /* word B: only in the range just written (same chunk) */
+        } else if (o->model == MFM_SIGBUS && in(o->p[0], lo, hi) && f->sigbus_fn && !f->sigbus_fired) {
+            f->sigbus_fired = 1;
+            bus = o->p[0];
         }
     }
+    pthread_mutex_unlock(&f->mu);
+    if (bus >= 0) f->sigbus_fn(f->sigbus_u, (size_t)bus);   /* outside the lock: the engine's handler body may siglongjmp */
+}
+
+void mf_on_sigbus(mf_faults *f, void (*fn)(void *u, size_t word), void *u)
+{
+    if (!f) return;
+    pthread_mutex_lock(&f->mu);
+    f->sigbus_fn = fn; f->sigbus_u = u;
     pthread_mutex_unlock(&f->mu);
 }
 
@@ -253,6 +269,16 @@ void mf_before_verify(mf_faults *f, int worker, int test, uint64_t *area, size_t
     if (off) f->boff = off;
     if (bit) f->bbit = bit;
     f->nburst = 0;
+    f->burst_short = 0; f->burst_why[0] = 0;
+    if (want < (size_t)o->p[0]) {                            /* clamped: recorded, never silent */
+        f->burst_short = 1;
+        snprintf(f->burst_why, sizeof f->burst_why, "burst %ld landed on %zu words: only %zu words were verified",
+                 o->p[0], want, n);
+    }
+    if (!used || !off || !bit) {
+        f->burst_short = 1;
+        snprintf(f->burst_why, sizeof f->burst_why, "burst %ld not fired: out of memory for its word list", o->p[0]);
+    }
     if (used && off && bit) {
         for (uint64_t k = 0; (size_t)f->nburst < want; k++) {
             uint64_t g = mtest_gen(0xB0B5, k);
@@ -286,4 +312,16 @@ int mf_burst_list(const mf_faults *f, unsigned long long *off, int *bit, int max
     int n = f->nburst < max ? f->nburst : max;
     for (int i = 0; i < n; i++) { if (off) off[i] = f->boff[i]; if (bit) bit[i] = f->bbit[i]; }
     return f->nburst;
+}
+
+int mf_burst_short(const mf_faults *f, char *why, size_t n)
+{
+    if (why && n) why[0] = 0;
+    if (!f) return 0;
+    mf_faults *w = (mf_faults *)f;                           /* the lock only */
+    pthread_mutex_lock(&w->mu);
+    int r = f->burst_short;
+    if (r && why && n) snprintf(why, n, "%s", f->burst_why);
+    pthread_mutex_unlock(&w->mu);
+    return r;
 }

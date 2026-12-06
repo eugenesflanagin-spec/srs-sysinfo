@@ -179,18 +179,48 @@ void mtest_size(const mtest_size_in *in, mtest_size_out *out)
 
 /* ---------------------------------------------------------------- the safety net (spec 10.3) */
 
+void mtest_guard_init(mtest_guard_st *g, long start_mib)
+{
+    memset(g, 0, sizeof *g);
+    g->start_mib = g->now_mib = start_mib;
+}
+
 int mtest_guard(mtest_guard_st *g, long avail_mib, double psi_full_avg10, long per_mib)
 {
-    /* a negative avail_mib = not readable (mtest_memavail_mib): never a trigger by itself; the pressure still counts */
+    /* a negative avail_mib = not readable (mtest_memavail_mib): not a trigger by itself (the pressure still counts), but
+       recorded, and MTEST_GUARD_UNREADABLE_MAX misses in a row stop the run */
+    if (avail_mib < 0) {
+        g->unreadable++;
+        g->unreadable_seen++;
+        if (g->unreadable >= MTEST_GUARD_UNREADABLE_MAX) {
+            snprintf(g->why, sizeof g->why, "free memory could not be read for %d s - stopped to protect the desktop",
+                     g->unreadable);
+            return MTG_STOP;
+        }
+    } else g->unreadable = 0;
     int trigger = (avail_mib >= 0 && avail_mib < 512) || psi_full_avg10 > 10.0;
     if (!trigger && (!g->shrinking || avail_mib < 0 || avail_mib > 1536)) {
         g->shrinking = 0;
         return MTG_OK;
     }
     g->shrinking = 1;
-    if (per_mib <= 0 || (g->now_mib - per_mib) * 4 < g->start_mib) return MTG_STOP;
+    if (per_mib <= 0 || (g->now_mib - per_mib) * 4 < g->start_mib) {
+        snprintf(g->why, sizeof g->why, "the area would fall below 25 %% of its start size - stopped to protect the desktop");
+        return MTG_STOP;
+    }
     g->now_mib -= per_mib;
     return MTG_SHRINK;
+}
+
+int mtest_mce_poll(mce_watch *w, mtest_mce_sample *s)
+{
+    memset(s, 0, sizeof *s);
+    if (!w) return -1;
+    s->nev = mce_poll(w, s->ev, (int)(sizeof s->ev / sizeof *s->ev));
+    s->nmf = mce_memfail(w, s->pfn, s->t_us, (int)(sizeof s->pfn / sizeof *s->pfn));   /* right after the poll: all of it */
+    s->log_lost = mce_lost(w);
+    s->mf_lost = mce_memfail_lost(w);
+    return 0;
 }
 
 /* ---------------------------------------------------------------- EDAC */
@@ -451,15 +481,24 @@ int mtest_heavy_programs(char (*lines)[120], int max)
 
 int mtest_cpus_allowed(int *cpus, int max)
 {
-    static ct_core cores[CT_MAX_CORES];
+    ct_core *cores;
     cpu_set_t set;
-    int have = sched_getaffinity(0, sizeof set, &set) == 0, nc, k, i, n = 0;
+    const char *root = ms_root();
+    int have = !ms_hook("SRS_TEST_MEMTEST_NOAFFINITY") && sched_getaffinity(0, sizeof set, &set) == 0, nc, k, i, n = 0;
     if (max <= 0) return 0;
-    nc = ct_cores_at(ms_root(), cores, CT_MAX_CORES);
+    cores = calloc(CT_MAX_CORES, sizeof *cores);           /* not static: callable from any thread */
+    nc = cores ? ct_cores_at(root, cores, CT_MAX_CORES) : 0;
     if (nc <= 0) {                                         /* no topology: the allowed CPUs, ascending */
-        for (i = 0; i < CPU_SETSIZE && n < max; i++) if (!have || CPU_ISSET(i, &set)) cpus[n++] = i;
-        return n;
+        free(cores);
+        if (have) {
+            for (i = 0; i < CPU_SETSIZE && n < max; i++) if (CPU_ISSET(i, &set)) cpus[n++] = i;
+            return n;
+        }
+        long on = sysconf(_SC_NPROCESSORS_ONLN);           /* neither readable: the online count, never 0..1023 */
+        for (i = 0; on > 0 && i < on && n < max; i++) cpus[n++] = i;
+        return n;                                          /* 0: no CPU could be found, the caller refuses */
     }
+    if (root[0]) have = 0;                                 /* a made-up topology is never filtered by the real affinity */
     for (k = 0; k < CT_MAX_SMT; k++)
         for (i = 0; i < nc; i++) {
             int c;
@@ -467,6 +506,7 @@ int mtest_cpus_allowed(int *cpus, int max)
             c = cores[i].cpu[k];
             if (n < max && (!have || (c >= 0 && c < CPU_SETSIZE && CPU_ISSET(c, &set)))) cpus[n++] = c;
         }
+    free(cores);
     return n;
 }
 
@@ -578,3 +618,4 @@ int mtest_ref_bw(double *bytes_s)
     if (bytes_s) *bytes_s = best;
     return 0;
 }
+
