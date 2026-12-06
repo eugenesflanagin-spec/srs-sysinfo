@@ -305,6 +305,8 @@ static void t_umc_no_queue(void)
           "t_umc_no_queue: a cached channel answers at once while another request waits for srs-root");
     CHECK(j4.ans && strstr(j4.ans, "\"code\":\"busy\"") && j4.took < 0.5,
           "t_umc_no_queue: a second request of a user who already waits: busy at once (one waiting slot per user)");
+    CHECK(j4.ans && strstr(j4.ans, "another memory-controller read of this user is already waiting") && !strstr(j4.ans, "srs-root is reading"),
+          "t_umc_no_queue: ... and the answer says why (this user's own other request waits), not \"srs-root is reading\"");
     pthread_join(t1, NULL);
     pthread_join(t3, NULL);
     CHECK(j1.ans && strstr(j1.ans, "\"code\":\"busy\"") && strstr(j1.ans, "srs-root is reading the memory controller") && j1.took >= 1.9 && j1.took < 3.0,
@@ -329,6 +331,32 @@ static void t_umc_no_queue(void)
               (!strstr(k1.ans, "\"age_ms\":0}") || !strstr(k2.ans, "\"age_ms\":0}")), "t_umc_no_queue: two asks at once: one reads, the other gets its answer");
         free(k1.ans); free(k2.ans);
     }
+}
+
+/* fix round 2: umc.mu is not held across smu_mu either - a long CO read (smu_mu held) never holds up a cached umc_read */
+static void t_umc_smu_held(void)
+{
+    pthread_t t1, t2;
+    job j1, j2;
+    char *a;
+    sleep_ms(1050);
+    a = ask("{\"method\":\"umc_read\",\"channel\":0}", 3000);   /* channel 0 read now: cached for 1 s */
+    CHECK(strstr(a, "\"ok\":true") && strstr(a, "\"age_ms\":0"), "t_umc_smu_held: channel 0 read");
+    free(a);
+    cs_smu_lock();   /* a long CO read */
+    job_start(&t1, &j1, "{\"method\":\"umc_read\",\"channel\":1}", 3001);   /* fresh: has srs-root's lock, waits for smu_mu */
+    sleep_ms(150);
+    job_start(&t2, &j2, "{\"method\":\"umc_read\",\"channel\":0}", 3002);   /* cached */
+    sleep_ms(500);   /* (not a join: with umc.mu held across smu_mu this would never end) */
+    CHECK(j2.took >= 0 && j2.took < 0.5 && j2.ans && strstr(j2.ans, "\"ok\":true") && strstr(j2.ans, "\"channel\":0"),
+          "t_umc_smu_held: a cached channel answers at once while another channel's read waits for smu_mu");
+    CHECK(!j1.ans, "t_umc_smu_held: the fresh read waits for smu_mu");
+    cs_smu_unlock();
+    pthread_join(t1, NULL);
+    pthread_join(t2, NULL);
+    CHECK(j1.ans && strstr(j1.ans, "\"ok\":true") && strstr(j1.ans, "\"channel\":1") && strstr(j1.ans, "\"age_ms\":0}"),
+          "t_umc_smu_held: ... and is read once smu_mu is free");
+    free(j1.ans); free(j2.ans);
 }
 
 /* cpu_pm_read: a cached answer never waits for smu_mu (A's CO read holds it for its whole reading) */
@@ -400,6 +428,7 @@ int main(void)
     t_refusals();
     printf("== fix round 1: nothing queues behind srs-root's lock or smu_mu\n");
     t_umc_no_queue();
+    t_umc_smu_held();
     t_pm_no_queue();
     {
         char cmd[400];

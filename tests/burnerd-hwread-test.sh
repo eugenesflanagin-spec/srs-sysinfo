@@ -211,7 +211,8 @@ kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; HPID=
 jsok "$TMP/cached.json" 'd["ok"] is True and d["result"]["channel"] == 1 and d["result"]["age_ms"] > 0' "a cached channel during the wait: its answer (fix round 1, I1)"
 awk -v a="$k0" -v b="$k1" 'BEGIN { exit !(b - a < 0.5) }' && ok "... at once (nothing queues behind the wait for srs-root)" \
     || bad "the cached answer waited $(awk -v a="$k0" -v b="$k1" 'BEGIN { print b - a }') s"
-jsok "$TMP/second.json" 'd["ok"] is False and d["code"] == "busy"' "the same user's second fresh request during its wait: busy (one waiting slot per user)"
+jsok "$TMP/second.json" 'd["ok"] is False and d["code"] == "busy" and "another memory-controller read of this user is already waiting" in d["error"]' \
+    "the same user's second fresh request during its wait: busy (one waiting slot per user), saying its own other request waits"
 awk -v a="$q0" -v b="$q1" 'BEGIN { exit !(b - a < 0.5) }' && ok "... at once, inside the client's deadline" \
     || bad "the second request took $(awk -v a="$q0" -v b="$q1" 'BEGIN { print b - a }') s"
 if [ -n "$CLI" ]; then

@@ -202,8 +202,10 @@ static int bhr_smn_read32(const char *dir, unsigned addr, unsigned *v)
 }
 
 #define BHR_WAITERS 16              /* users that may wait for srs-root's lock at the same time */
-/* the lock rule (fix round 1, review I1): umc.mu guards the cache, the waiting users and lock_warned; it is NEVER held while
-   waiting for srs-root's lock (up to 2 s), so a cached answer or another channel never queues behind that wait. Each user may
+/* the lock rule (fix rounds 1 and 2, review I1): umc.mu guards the cache, the waiting users and lock_warned; it is NEVER held
+   while waiting for srs-root's lock (up to 2 s) nor across smu_mu (which may wait behind a whole CO read): the SMN words are
+   read into the request's own buffers and only published under umc.mu, so a cached answer or another channel never queues
+   behind either wait. Each user may
    have ONE request waiting for srs-root's lock (a second one is answered "busy" at once), so one user cannot fill the
    service's connection slots with waits */
 static struct {
@@ -304,6 +306,8 @@ static void a_umc(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     const char *root = safe_root(ctx, why, sizeof why);
     const chr_umc_reg *R;
     int fam, mod, nch = 0, ch = rq->channel, n, i, e = 0, lk, lerr = 0, w;
+    unsigned val[CHR_UMC_MAX];
+    unsigned char okv[CHR_UMC_MAX];
     long long now;
     struct stat st;
     if (!root) { bd_error(o, "not-asked", why); return; }
@@ -335,9 +339,10 @@ static void a_umc(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         if (umc.wait[i].used && umc.wait[i].uid == ctx->uid) { w = -2; break; }
         if (!umc.wait[i].used && w == -1) w = i;
     }
-    if (w < 0) {
+    if (w < 0) {   /* -2: this user's own other request already waits; -1: the table is full (everybody waits for srs-root) */
         pthread_mutex_unlock(&umc.mu);
-        bd_error(o, "busy", "srs-root is reading the memory controller; try again in a few seconds");
+        bd_error(o, "busy", w == -2 ? "another memory-controller read of this user is already waiting for srs-root's lock; try again in a "
+                                      "few seconds" : "srs-root is reading the memory controller; try again in a few seconds");
         return;
     }
     umc.wait[w].used = 1;
@@ -359,26 +364,36 @@ static void a_umc(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         pthread_mutex_unlock(&umc.mu);
         return;
     }
-    cs_smu_lock();   /* (umc.mu held for the read itself: milliseconds, no wait) */
+    /* fix round 2: the read goes into this request's own buffers with ONLY smu_mu held (smu_mu may wait behind a whole CO
+       read); umc.mu is taken again only to publish the result, so a cached answer never queues behind smu_mu */
+    pthread_mutex_unlock(&umc.mu);
+    cs_smu_lock();
     for (i = 0; i < n && !e; i++) {
         unsigned a = chr_umc_addr(ch, R[i].off), v1 = 0, v2 = 0;
         int t;
-        umc.ch[ch].ok[i] = 0;
+        okv[i] = 0;
         for (t = 0; t < BHR_TRIES; t++) {
             if ((e = bhr_smn_read32(dir, a, &v1)) || (e = bhr_smn_read32(dir, a, &v2))) break;
-            if (v1 == v2) { umc.ch[ch].v[i] = v1; umc.ch[ch].ok[i] = 1; break; }
+            if (v1 == v2) { val[i] = v1; okv[i] = 1; break; }
         }
     }
     cs_smu_unlock();
     if (lk >= 0) { flock(lk, LOCK_UN); close(lk); }
-    if (e) {
-        umc.ch[ch].have = 0;
-        pthread_mutex_unlock(&umc.mu);
+    if (e) {   /* nothing published: the cache keeps whatever it had */
         bd_error(o, e == EROFS ? "read-only" : "read-failed", smn_err_words(e));
         return;
     }
+    pthread_mutex_lock(&umc.mu);
+    now = mono_ms();
+    if (umc.ch[ch].have && now - umc.ch[ch].at < BHR_CACHE_MS) {   /* another request published a reading meanwhile: answer it */
+        umc_json(o, ch, nch, umc.ch[ch].v, umc.ch[ch].ok, now > umc.ch[ch].at ? now - umc.ch[ch].at : 1);
+        pthread_mutex_unlock(&umc.mu);
+        return;
+    }
+    memcpy(umc.ch[ch].v, val, sizeof val);
+    memcpy(umc.ch[ch].ok, okv, sizeof okv);
     umc.ch[ch].have = 1;
-    umc.ch[ch].at = mono_ms();
+    umc.ch[ch].at = now;
     umc_json(o, ch, nch, umc.ch[ch].v, umc.ch[ch].ok, 0);
     pthread_mutex_unlock(&umc.mu);
 }
