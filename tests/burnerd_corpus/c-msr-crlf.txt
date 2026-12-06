@@ -1,0 +1,1 @@
+{"method":"msr_read","msr":"0xc0011029"}

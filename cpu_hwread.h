@@ -1,5 +1,5 @@
 /* cpu_hwread.h - the CPU hardware reads that only SRS's GPU service (srs-burnerd, root) can make (SRS 4.0 "see everything",
- * chain C, task 9): the allow-lists the service enforces and the client asks for them, with their refusal map. READ ONLY.
+ * chain C, tasks 9 and 10): the allow-lists the service enforces and the client asks for them, with their refusal map. READ ONLY.
  *
  * Two files, one header:
  *   cpu_hwread.c         the allow-lists, linked into srs-burnerd AND into SRS: the UMC (memory controller) registers SRS
@@ -39,6 +39,31 @@ int      chr_umc_off_ok(unsigned off);
 /* the SMN address of one register of one channel: (ch << 20) | off */
 unsigned chr_umc_addr(int ch, unsigned off);
 
+/* ---- task 10: the MSR allow-list (msr_read; the service enforces it, the client only shows it) ----
+ * Ruling C1-3: ONLY MSRs with a public name are read, even inside the two ranges. The named rows (CHR_MSR_NAMED, sorted): the
+ * architectural TSC, PATCH_LEVEL, MPERF, APERF, MCG_CAP, MCG_STATUS, EFER; AMD's SYSCFG, HWCR, the P-state limit / control / status,
+ * PSTATE_DEF_0..7, HW_PSTATE_STATUS, CPPC_CAP1 / ENABLE / CAP2 / REQUEST; and the named core-configuration MSRs of 0xC0011020 ..
+ * 0xC001102F (LS_CFG .. BP_CFG; never the unnamed 24-26, 2B, 2D, 2F). Then one range: the 32 SMCA machine-check banks
+ * 0xC0002000 + 0x10 n, of which only CTL +0, STATUS +1, MISC0 +3, CONFIG +4, IPID +5, SYND +6, DESTAT +8, MISC1-4 +A..+D,
+ * SYND1 +E, SYND2 +F (never ADDR +2 or DEADDR +9: physical addresses; never the unnamed +7).
+ * Denied by name, even if a range ever grew over them (chr_msr_denied): the RAPL energy MSRs 0xC0010299-0xC001029B (owner rule
+ * PLATYPUS, contract AM-5); every MSR that holds a kernel address (SYSENTER, DEBUGCTL, STAR/LSTAR/CSTAR/SF_MASK, FS/GS/KERNEL_GS
+ * base, TSC_AUX, LBR, CET, LBRv2) or a physical address (APIC_BASE, MCA_ADDR / MCA_DEADDR of every bank, the IBS block
+ * 0xC0011030-0xC001103F, TOP_MEM, MMIO_CONF_BASE, TSEG, VM_HSAVE_PA, SEV_ES_GHCB, RMP); the performance counters. Names: Linux
+ * v7.4-rc5 arch/x86/include/asm/msr-index.h and mce.h (research note section 4; facts only). */
+#define CHR_MSR_NAMED 35               /* the named rows: msr_read with no "msr" reads these (the named list) */
+#define CHR_MSR_CPUS 256               /* /dev/cpu/0..255/msr: the descriptors systemd may hand over */
+typedef struct { unsigned lo, hi; const char *name, *what; } chr_msr_range;   /* a named row: lo == hi */
+/* the named rows first (sorted, each once), then the ranges; *n = how many in all */
+const chr_msr_range *chr_msr_list(int *n);
+/* 1 = msr has a public name (a named row, or a named register of a range) AND is not denied: the only MSRs ever read */
+int  chr_msr_allowed(unsigned msr);
+/* 1 = msr is on the denied list (RAPL, kernel or physical addresses, performance counters) */
+int  chr_msr_denied(unsigned msr);
+/* msr's name ("HWCR", "MCA3_STATUS", ...), NULL = it has none (never read). A denied MSR may still have a name here: allowed
+   is chr_msr_allowed */
+const char *chr_msr_name(unsigned msr);
+
 /* ---- the client (cpu_hwread_client.c; SRS, never the service) ---- */
 enum { CHR_OK, CHR_NOT_ASKED, CHR_NO_SERVICE, CHR_OLD_SERVICE, CHR_NOT_HERE, CHR_FAILED };
 /* state: CHR_*; code: the service's refusal code ("busy", "not-here", "read-only", ...; "" = none); why: one plain sentence
@@ -60,6 +85,20 @@ int chr_umc_read_within(int channel, int wait_ms, chr_umc *out, chr_status *st);
 /* the raw PM table through srs-burnerd's cpu_pm_read (the fallback when pm_table cannot be read as this user): *ver, t[0..*n-1]
    (at most max floats). 0 = read (st->age_ms: the service's cache, at most once a second per user); -1 = st says why */
 int chr_pm_read(unsigned *ver, float *t, int max, int *n, chr_status *st);
+/* task 10: one MSR on every CPU SRS's GPU service was handed a descriptor for. ok[i] 1 = v[i] read; 0 = "not readable" (the CPU
+   lacks it: never shown as 0). cpu[i] = the CPU of slot i, ncpu slots */
+typedef struct { unsigned msr; char name[40]; int ncpu; int cpu[CHR_MSR_CPUS]; unsigned long long v[CHR_MSR_CPUS]; unsigned char ok[CHR_MSR_CPUS]; } chr_msr;
+/* msr_read: msr = one MSR of the allow-list (out[0], *n = 1), or 0 = the named list (out[0..*n-1], at most max rows; the service
+   answers it whole when it fits its 256 KiB answer, else "too-long" and this asks one MSR at a time). 0 = read (st->state CHR_OK);
+   -1 = st says why (an MSR outside the list is refused here without asking). ON DEMAND ONLY (ruling C1-7): every MSR read
+   wakes its CPU (an IPI), so this is called only when the [msr-view] item is made or refreshed by the user - never from the
+   Monitor, a check, a sampler or a timer. Blocking: up to about 3 s per request */
+int chr_msr_read(unsigned msr, chr_msr *out, int max, int *n, chr_status *st);
+/* the same with the client's own deadline per request (ms). The [msr-view] item renders on the GTK main thread, so it waits at
+   most CHR_MSR_ITEM_WAIT_MS per request (Task 9's [umc-regs] rule): a slow (starting) service is then CHR_FAILED, code "timeout",
+   "... try again in a few seconds". A read waits for no lock in the service, so an answer normally takes milliseconds */
+#define CHR_MSR_ITEM_WAIT_MS 1000
+int chr_msr_read_within(unsigned msr, int wait_ms, chr_msr *out, int max, int *n, chr_status *st);
 /* the CHR_* state as a word ("ok", "not-asked", "no-service", "old-service", "not-here", "failed") */
 const char *chr_state_word(int state);
 

@@ -2,7 +2,10 @@
 # tests/burnerd-hwread-test.sh - srs-burnerd's CPU hardware reads (SRS 4.0 "see everything", chain C, task 9): cpu_pm_read (the
 # PM table, at most one fresh read per user a second) and umc_read (one memory channel's NAMED registers, every word read
 # twice through the made-up ryzen_smu smn file, one SMN user at a time with srs-root), on a made-up /sys, /proc and /run.
-# msr_read and ec_read answer "not built yet". The status lists cpu-pm-read-v1 and umc-read-v1, protocol 1.8 or later.
+# Task 10: msr_read through the made-up ROOT/dev/cpu/N/msr descriptors handed over as systemd does (tests/fdpass-launch.py; the fake
+# reports them as char 202:N and answers pread from ROOT/dev/cpu/N/msr.fake): the allow-list, the descriptor checks, the socket on 3,
+# the size limit on 256 CPUs, no write. ec_read answers "not built yet". The status lists cpu-pm-read-v1, umc-read-v1 and
+# msr-read-v1, protocol 1.8 or later.
 # With SYSREPORT-SEARCH also the client's refusal map (cpu_hwread_client.c) through the [umc-regs] item: an older service, no
 # service, a word that changed while being read, and the [cpu-monitor] fallback when pm_table cannot be read as this user.
 #
@@ -74,7 +77,7 @@ PY
 
 SOCK=$TMP/run/srs-burnerd.sock
 CONF=$TMP/etc/srs-burner/srs-burnerd.conf
-mkdir -p "$TMP/run" "$TMP/etc/srs-burner"; chmod 755 "$TMP/etc/srs-burner"
+mkdir -p "$TMP/run" "$TMP/etc/srs-burner" "$TMP/home"; chmod 755 "$TMP/etc/srs-burner"
 export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF
 export SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent
 ME=$(id -u)
@@ -110,8 +113,9 @@ echo "== status: the two new abilities, protocol 1.8 or later"
 machine 25 97
 start || exit 1
 ask '{"method":"status"}' >"$TMP/s.json"
-jsok "$TMP/s.json" '"cpu-pm-read-v1" in d["result"]["capabilities"] and "umc-read-v1" in d["result"]["capabilities"] and d["result"]["protocol_minor"] >= 8 and "msr-read-v1" not in d["result"]["capabilities"] and "ec-read-v1" not in d["result"]["capabilities"]' \
-    "status: cpu-pm-read-v1 and umc-read-v1 (not msr-read-v1 / ec-read-v1 yet), protocol_minor >= 8"
+jsok "$TMP/s.json" '"cpu-pm-read-v1" in d["result"]["capabilities"] and "umc-read-v1" in d["result"]["capabilities"] and d["result"]["protocol_minor"] >= 8 and "msr-read-v1" in d["result"]["capabilities"] and "ec-read-v1" not in d["result"]["capabilities"]' \
+    "status: cpu-pm-read-v1, umc-read-v1 and msr-read-v1 (task 10; not ec-read-v1 yet), protocol_minor >= 8"
+jsok "$TMP/s.json" 'd["result"]["hw_read"] == {"msr_cpus": 0}' "status (task 10): \"hw_read\":{\"msr_cpus\":0} when systemd passed no MSR descriptor"
 
 echo "== pm-ok / pm-rate: the made-up pm_table comes back exactly; once a second per user"
 ask '{"method":"cpu_pm_read"}' >"$TMP/p1.json"
@@ -181,10 +185,13 @@ done
     || { bad "a refused request selected"; cat "$LOG"; }
 [ $f0 = 1 ] && fail=1
 
-echo "== msr_read and ec_read: not built yet"
-for m in msr_read ec_read; do
-    ask "{\"method\":\"$m\"}" >"$TMP/r.json"
-    jsok "$TMP/r.json" 'd["ok"] is False and d["code"] == "not-here" and "not built yet" in d["error"]' "$m: not-here, not built yet"
+echo "== ec_read: not built yet; msr-not-passed: msr_read with no descriptor from systemd"
+ask '{"method":"ec_read"}' >"$TMP/r.json"
+jsok "$TMP/r.json" 'd["ok"] is False and d["code"] == "not-here" and "not built yet" in d["error"]' "ec_read: not-here, not built yet"
+for q in '{"method":"msr_read"}' '{"method":"msr_read","msr":"0xC0010015"}'; do
+    ask "$q" >"$TMP/r.json"
+    jsok "$TMP/r.json" 'd["ok"] is False and d["code"] == "not-here" and d["error"] == "MSR reads are not set up in SRS'"'"'s GPU service (it needs systemd 253 or newer): load the msr driver (Run as root does it, or sudo modprobe msr), then restart SRS'"'"'s GPU service"' \
+        "msr-not-passed: $q: not-here, the cure (F27)"
 done
 
 echo "== smn-lock-busy: srs-root holds /run/srs-smn.lock (made up under the root) for 5 s; a CO read and a cached answer are not held up meanwhile"
@@ -327,7 +334,183 @@ if [ -n "$CLI" ]; then
     fi
 fi
 
+echo "== msr_read (task 10): MSRs through read-only descriptors systemd opens (OpenFile=), handed over as tests/fdpass-launch.py does"
+# the brief's named list (cpu_hwread.c; t_chr_list_sane pins the same 35); the made-up CPU lacks DE_CFG 0xC0011029
+NAMED="0x10 0x8B 0xE7 0xE8 0x179 0x17A 0xC0000080 0xC0010010 0xC0010015 0xC0010061 0xC0010062 0xC0010063 0xC0010064 0xC0010065 0xC0010066 0xC0010067 0xC0010068 0xC0010069 0xC001006A 0xC001006B 0xC0010293 0xC00102B0 0xC00102B1 0xC00102B2 0xC00102B3 0xC0011020 0xC0011021 0xC0011022 0xC0011023 0xC0011027 0xC0011028 0xC0011029 0xC001102A 0xC001102C 0xC001102E"
+msr_machine() {   # msr_machine N: ROOT/dev/cpu/0..N-1/msr (plain files; the fake reports char 202:N) and their msr.fake values
+    rm -rf "${R:?}/dev"
+    python3 -I - "$R" "$1" "$NAMED" <<'PY'
+import os, sys
+r, n, named = sys.argv[1], int(sys.argv[2]), sys.argv[3].split()
+for c in range(n):
+    d = "%s/dev/cpu/%d" % (r, c)
+    os.makedirs(d)
+    open(d + "/msr", "w").close()
+    with open(d + "/msr.fake", "w") as f:
+        for m in named:
+            v = int(m, 16)
+            if v == 0xC0011029:
+                continue                                    # DE_CFG: this made-up CPU lacks it (EIO)
+            if v == 0xC0010015:
+                f.write("0xC0010015 0x0000000009000011\n")  # HWCR, the brief's value: CpbDis (bit 25) 0, boost on
+            elif v == 0x10:
+                f.write("0x00000010 0x%016X\n" % (0x100000000 + c))
+            else:
+                f.write("0x%08X 0x%016X\n" % (v, (v * 2654435761 + c) & 0xFFFFFFFFFFFFFFFF))
+        f.write("0xC0002031 0x9C00000000010150\n")          # MCA3_STATUS (one bank register, asked alone)
+        f.write("0xC0000082 0xFFFFFFFF81000000\n")          # LSTAR: listed only to prove it is never read
+        f.write("0xC001029B 0x0000000012345678\n")          # PKG_ENERGY_STATUS (RAPL): the same
+PY
+}
+msrfiles() { local i; for i in $(seq 0 $(($1 - 1))); do printf -- '--file\n%s/dev/cpu/%d/msr:msr%d\n' "$R" "$i" "$i"; done; }
+start_fd() {   # start_fd [LAUNCHER-ARGS...] -- [ENV=VALUE...]: the test service with the descriptors a launcher hands over
+    stop
+    : >"$LOG"
+    local la=()
+    while [ $# -gt 0 ] && [ "$1" != "--" ]; do la+=("$1"); shift; done
+    [ "${1:-}" = "--" ] && shift
+    python3 -I "$HERE/fdpass-launch.py" --socket "$SOCK" "${la[@]}" -- env "$@" LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$LOG" "$BIN" >"$TMP/daemon.log" 2>&1 &
+    DPID=$!
+    for i in $(seq 1 200); do grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && [ -S "$SOCK" ] && return 0; sleep 0.05; done
+    bad "the service did not start (fd passing)"; cat "$TMP/daemon.log"; return 1
+}
+npread() { grep -c 'dev/cpu/[0-9]*/msr	pread' "$LOG"; }
+machine 25 97
+msr_machine 4
+mapfile -t FILES4 < <(msrfiles 4)
+
+echo "-- msr-ok: msr0 .. msr3, the socket first"
+start_fd --probe-write "${FILES4[@]}" -- || exit 1
+[ "$(grep -c 'pwrite on msr[0-3] refused: EBADF' "$TMP/daemon.log")" = 4 ] && ok "msr-no-write: pwrite on each of the four descriptors as handed over: EBADF (read-only)" \
+    || { bad "the launcher's pwrite probe"; grep fdpass "$TMP/daemon.log"; }
+ask '{"method":"status"}' >"$TMP/s.json"
+jsok "$TMP/s.json" 'd["result"]["hw_read"] == {"msr_cpus": 4} and "msr-read-v1" in d["result"]["capabilities"]' "status: hw_read msr_cpus 4, msr-read-v1"
+: >"$LOG"
+ask '{"method":"msr_read","msr":"0xC0010015"}' >"$TMP/m.json"
+jsok "$TMP/m.json" 'd["ok"] is True and d["result"]["msr"] == "0xC0010015" and d["result"]["name"] == "HWCR" and d["result"]["cpus"] == [{"cpu": c, "value": "0x0000000009000011"} for c in range(4)]' \
+    "msr-ok: HWCR on 4 CPUs, the made-up value"
+[ "$(npread)" = 4 ] && [ "$(grep -c 'pread 0xC0010015	ok' "$LOG")" = 4 ] && ok "msr-ok: exactly 4 preads, each of HWCR" || { bad "msr-ok preads: $(npread)"; cat "$LOG"; }
+ask '{"method":"msr_read","msr":"0x10"}' >"$TMP/m.json"
+jsok "$TMP/m.json" 'd["ok"] is True and d["result"]["msr"] == "0x00000010" and d["result"]["name"] == "TSC" and [x["value"] for x in d["result"]["cpus"]] == ["0x%016X" % (0x100000000 + c) for c in range(4)]' \
+    "msr-ok: TSC, each CPU its own value (each CPU read through its own descriptor)"
+ask '{"method":"msr_read","msr":"0xC0002031"}' >"$TMP/m.json"
+jsok "$TMP/m.json" 'd["ok"] is True and d["result"]["name"] == "MCA3_STATUS" and all(x["value"] == "0x9C00000000010150" for x in d["result"]["cpus"])' \
+    "msr-ok: one SMCA bank register asked alone (MCA3_STATUS)"
+
+echo "-- msr-named-list: no msr gives every named row"
+: >"$LOG"
+ask '{"method":"msr_read"}' >"$TMP/nl.json"
+python3 -I - "$TMP/nl.json" "$R" "$NAMED" <<'PY' && ok "msr-named-list: {\"msrs\":[...]}: all 35 named rows in order, 4 CPUs each, every value as msr.fake holds it, DE_CFG not readable" || { bad "msr-named-list"; head -c 800 "$TMP/nl.json"; echo; }
+import json, sys
+d = json.loads(open(sys.argv[1]).read().split("\n")[0]); r = sys.argv[2]; named = [int(m, 16) for m in sys.argv[3].split()]
+fake = []
+for c in range(4):
+    fake.append({int(a, 16): v for a, v in (l.split() for l in open("%s/dev/cpu/%d/msr.fake" % (r, c)))})
+rows = d["result"]["msrs"]
+assert d["ok"] is True and [int(x["msr"], 16) for x in rows] == named, [x["msr"] for x in rows]
+for x in rows:
+    m = int(x["msr"], 16)
+    assert x["name"] and [c["cpu"] for c in x["cpus"]] == [0, 1, 2, 3], x
+    for c in x["cpus"]:
+        if m == 0xC0011029:
+            assert c == {"cpu": c["cpu"], "error": "not readable"}, c
+        else:
+            assert int(c["value"], 16) == int(fake[c["cpu"]][m], 16), (x["msr"], c)
+PY
+[ "$(npread)" = $((35 * 4)) ] && ok "msr-named-list: 35 x 4 preads" || bad "msr-named-list preads: $(npread)"
+
+echo "-- msr-lacking: an MSR the CPU lacks: not readable per CPU, never 0"
+ask '{"method":"msr_read","msr":"0xC0011029"}' >"$TMP/m.json"
+jsok "$TMP/m.json" 'd["ok"] is True and d["result"]["name"] == "DE_CFG" and d["result"]["cpus"] == [{"cpu": c, "error": "not readable"} for c in range(4)]' \
+    "msr-lacking: DE_CFG: every CPU \"not readable\", no value"
+
+echo "-- msr-denied / msr-bad-shape: refused before any descriptor is touched"
+: >"$LOG"; f0=$fail; fail=0
+for q in '{"method":"msr_read","msr":"0xC0000082"}' '{"method":"msr_read","msr":"0xC001029B"}' '{"method":"msr_read","msr":"0xC0010299"}' \
+         '{"method":"msr_read","msr":"0x1B"}' '{"method":"msr_read","msr":"0xC0002002"}' '{"method":"msr_read","msr":"0xC0011032"}'; do
+    ask "$q" >"$TMP/r.json"
+    js "$TMP/r.json" 'd["ok"] is False and d["code"] == "bad-request" and "not an MSR SRS reads" in d["error"]' || { bad "$q: not refused as not an MSR SRS reads"; cat "$TMP/r.json"; }
+done
+for q in '{"method":"msr_read","msr":49173}' '{"method":"msr_read","msr":"C0010015"}' '{"method":"msr_read","msr":"0x1C0010015"}' \
+         '{"method":"msr_read","msr":"0xC0010015","value":"0x0"}' '{"method":"msr_read","msr":"0xC0010015","cpu":0}' '{"method":"msr_write","msr":"0xC0010015","value":"0x0"}'; do
+    ask "$q" >"$TMP/r.json"
+    js "$TMP/r.json" 'd["ok"] is False and d["code"] == "bad-request"' || { bad "$q: not bad-request"; cat "$TMP/r.json"; }
+done
+[ "$(npread)" = 0 ] && [ $fail = 0 ] && ok "msr-denied: LSTAR, RAPL 0xC001029B / 0xC0010299 (AM-5), APIC_BASE, MCA_ADDR, IBS: \"not an MSR SRS reads\"; msr-bad-shape: a number, no 0x, 9 digits, an extra value or cpu, an msr_write: bad-request; not one pread" \
+    || { bad "a refused request read an MSR"; cat "$LOG"; }
+[ $f0 = 1 ] && fail=1
+stop
+grep -q -e 'pread 0xC0000082' -e 'pread 0xC001029B' -e 'pread 0xC0010299' "$TMP/all.log" && bad "LSTAR or a RAPL MSR was read" || ok "never a pread of LSTAR or RAPL"
+
+echo "-- msr-socket-last: the socket after the four descriptors (msr0 sat on 3)"
+start_fd --socket-last "${FILES4[@]}" -- || exit 1
+ask '{"method":"msr_read","msr":"0xC0010015"}' >"$TMP/m.json"
+jsok "$TMP/m.json" 'd["ok"] is True and [x["cpu"] for x in d["result"]["cpus"]] == [0, 1, 2, 3] and all("value" in x for x in d["result"]["cpus"])' \
+    "msr-socket-last: the socket answers, CPU 0 is there and read (its descriptor was moved off 3, not clobbered)"
+stop
+
+echo "-- msr-foreign-fd: descriptors that are not a CPU's msr device, or not read-only, are closed and logged, never used"
+: >"$TMP/plain"
+start_fd --file "$TMP/plain:msr0" --file "$R/dev/cpu/1/msr:msr1" --file "/dev/null:msr2" --file "$R/dev/cpu/3/msr:msr3:rw" \
+         --file "$R/dev/cpu/2/msr:msr02" --file "$R/dev/cpu/2/msr:msr1" --file "$R/dev/cpu/0/msr:msr4" --file "$R/dev/cpu/2/msr:other" -- || exit 1
+ask '{"method":"status"}' >"$TMP/s.json"
+jsok "$TMP/s.json" 'd["result"]["hw_read"] == {"msr_cpus": 1}' "msr-foreign-fd: only msr1 (cpu 1's device, read-only) kept: msr_cpus 1"
+ask '{"method":"msr_read","msr":"0xC0010015"}' >"$TMP/m.json"
+jsok "$TMP/m.json" 'd["ok"] is True and d["result"]["cpus"] == [{"cpu": 1, "value": "0x0000000009000011"}]' "msr-foreign-fd: HWCR from CPU 1 only"
+for w in '"msr0"' '"msr2"' '"msr3"' '"msr02"' '"msr1"' '"msr4"' '"other"'; do
+    grep -F "closed the descriptor systemd passed as $w" "$TMP/daemon.log" >/dev/null || { bad "no log line for $w"; cat "$TMP/daemon.log"; }
+done
+[ "$(grep -c 'closed the descriptor systemd passed as' "$TMP/daemon.log")" = 7 ] && ok "msr-foreign-fd: a regular file named msr0, /dev/null, a read-write one, msr02, a second msr1, cpu 0's device named msr4, a foreign name: 7 closed, each logged" \
+    || { bad "the closed descriptors"; grep 'closed the descriptor' "$TMP/daemon.log"; }
+stop
+
+echo "-- msr-named-list-256: 256 made-up CPUs"
+msr_machine 256
+mapfile -t FILES256 < <(msrfiles 256)
+start_fd "${FILES256[@]}" -- || exit 1
+ask '{"method":"status"}' >"$TMP/s.json"
+jsok "$TMP/s.json" 'd["result"]["hw_read"] == {"msr_cpus": 256}' "msr_cpus 256"
+: >"$LOG"
+ask '{"method":"msr_read"}' >"$TMP/big.json"
+sz=$(wc -c <"$TMP/big.json")
+python3 -I - "$TMP/big.json" <<'PY' && ok "msr-named-list-256: the named list either fits (under 256 KiB, every row and CPU) or answers too-long \"ask one MSR at a time\" ($sz bytes)" || { bad "msr-named-list-256"; head -c 400 "$TMP/big.json"; echo; }
+import json, sys
+raw = open(sys.argv[1], "rb").read(); d = json.loads(raw.split(b"\n")[0])
+assert len(raw) <= 256 * 1024
+if d["ok"]:
+    assert len(d["result"]["msrs"]) == 35 and all(len(x["cpus"]) == 256 for x in d["result"]["msrs"])
+else:
+    assert d["code"] == "too-long" and "ask one MSR at a time" in d["error"], d
+PY
+if js "$TMP/big.json" 'd["ok"] is False'; then
+    [ "$(npread)" = 0 ] && ok "... too-long is decided before any pread (no CPU is woken for an answer that is not sent)" || bad "too-long after $(npread) preads"
+fi
+ask '{"method":"msr_read","msr":"0xC0010015"}' >"$TMP/m.json"
+jsok "$TMP/m.json" 'd["ok"] is True and len(d["result"]["cpus"]) == 256 and d["result"]["cpus"][255] == {"cpu": 255, "value": "0x0000000009000011"}' "one MSR on 256 CPUs: answered"
+if [ -n "$CLI" ]; then
+    O=$(HOME=$TMP/home timeout 120 "$CLI" '-save=[msr-view]=STDOUT' --no-redact 2>&1)
+    n=0; for nm in TSC PATCH_LEVEL MPERF APERF MCG_CAP MCG_STATUS EFER SYSCFG HWCR PSTATE_CURRENT_LIMIT PSTATE_CONTROL PSTATE_STATUS PSTATE_DEF_0 PSTATE_DEF_7 \
+                   HW_PSTATE_STATUS CPPC_CAP1 CPPC_ENABLE CPPC_CAP2 CPPC_REQUEST LS_CFG IC_CFG DC_CFG TW_CFG DR0_ADDR_MASK FP_CFG DE_CFG BU_CFG2 EX_CFG BP_CFG; do
+        grep -qE "^0x[0-9A-F]{8} $nm\b" <<<"$O" && n=$((n + 1)) || printf '        missing: %s\n' "$nm"
+    done
+    [ "$n" = 29 ] && ok "chr_msr_read(0) on 256 CPUs: every named row through single asks (the [msr-view] item shows them all)" || { bad "the item on 256 CPUs ($n of 29 names)"; head -30 <<<"$O"; }
+fi
+stop
+msr_machine 4
+
+if [ -n "$CLI" ]; then
+    echo "-- the [msr-view] item through the test service: values per CPU, HWCR decoded"
+    start_fd "${FILES4[@]}" -- || exit 1
+    O=$(HOME=$TMP/home timeout 60 "$CLI" '-save=[msr-view]=STDOUT' --no-redact 2>&1)
+    grep -qF "MSR Viewer" <<<"$O" && grep -qE "^0xC0010015 HWCR +0x0000000009000011 \(all 4 CPUs\)" <<<"$O" && grep -qF "Core Performance Boost" <<<"$O" \
+        && grep -qF "on (HWCR CpbDis bit 25 = 0)" <<<"$O" && ok "[msr-view]: HWCR 0x0000000009000011 on all 4 CPUs, decoded (Core Performance Boost on)" \
+        || { bad "[msr-view] through the service"; head -40 <<<"$O"; }
+    grep -qE "^0xC0011029 DE_CFG +not readable" <<<"$O" && ok "[msr-view]: DE_CFG not readable (never 0)" || bad "[msr-view]: DE_CFG"
+    stop
+fi
+
 echo "== safety net"
+grep -h FORBIDDEN "$TMP/all.log" 2>/dev/null | grep -q msr && bad "msr-no-write: a write or pwrite reached a made-up msr descriptor (FORBIDDEN)" || ok "msr-no-write: no write or pwrite on any msr descriptor of the service"
 grep -q . "$TMP/all.log" && ! grep -q -e BLOCKED -e DENIED -e FORBIDDEN "$TMP/all.log" \
     && ok "never the real /sys/kernel/ryzen_smu_drv or /run/srs-smn.lock, no other file written, no SMN write (only 4-byte selects)" \
     || { bad "a BLOCKED / DENIED / FORBIDDEN line"; grep -h -e BLOCKED -e DENIED -e FORBIDDEN "$TMP/all.log"; }

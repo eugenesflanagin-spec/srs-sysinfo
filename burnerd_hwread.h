@@ -10,7 +10,13 @@
  *                                 through the driver's smn file; a word whose two reads disagreed 3 times is "unstable".
  *                                 One SMN user at a time with srs-root: first its lock file /run/srs-smn.lock (flock, at
  *                                 most 2 s, then "busy"), THEN cs_smu_lock. Cached 1 s per channel for the whole PC.
- *   msr_read, ec_read             not built yet (tasks 10 and 11): "not-here".
+ *   msr_read     ["msr": "0x.."]  (task 10) one MSR of cpu_hwread.c's allow-list (chr_msr_allowed; refused before any descriptor
+ *                                 is touched), or none = the named list, on every CPU whose /dev/cpu/N/msr systemd opened READ-ONLY
+ *                                 and handed over (the unit's OpenFile= lines; DeviceAllow=char-cpu/msr r). The service holds no
+ *                                 capability and never opens an msr file itself: msr_open needs CAP_SYS_RAWIO at open, and a
+ *                                 read-only descriptor cannot write (pwrite fails with EBADF). An MSR a CPU lacks is "not readable"
+ *                                 for that CPU, never 0. No cache: called only when the user makes or refreshes [msr-view].
+ *   ec_read                       not built yet (task 11): "not-here".
  * The one SMN function is burnerd_hwread.c's bhr_smn_read32: a 4-byte write (it only selects the address the driver then
  * reads; an 8-byte write would be a real SMN write, and there is no code path that makes one) and a 4-byte pread.
  *
@@ -24,8 +30,21 @@
 #define BHR_CACHE_MS 1000           /* cpu_pm_read per user, umc_read per channel: one fresh read a second */
 #define BHR_LOCK_WAIT_MS 2000       /* the longest wait for srs-root's SMN lock before "busy" */
 #define BHR_TRIES 3                 /* a UMC word whose two reads disagree this many times is "unstable" */
+#define BHR_MSR_MAJOR 202           /* /dev/cpu/N/msr: char 202:N (arch/x86/kernel/msr.c, "cpu/msr") */
+#define BHR_MAX_FDS 1024            /* the most descriptors bhr_take_open_files looks at (256 msr + a socket, with room) */
 
 /* the four reads (rq->method is BDM_CPU_PM_READ, BDM_MSR_READ, BDM_UMC_READ or BDM_EC_READ) */
 void bhr_answer(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
+
+/* task 10: srs_burnerd.c's activated_fd() calls this once, before any thread exists, with LISTEN_FDS and LISTEN_FDNAMES. Of the
+   descriptors 3 .. 3 + LISTEN_FDS - 1 it KEEPS each one named "msrN" (N 0 .. 255, plain decimal) that is a character device of
+   major 202 (cpu/msr) with minor N, opened read-only, the first of its name (FD_CLOEXEC is set on it); it CLOSES every other one
+   that is not a socket, and says so in the service's log. There is no test-mode branch: tests/fake_hw_c.c makes its made-up
+   files look like char 202:N. Then it puts the one socket on 3 (a kept descriptor on 3 is first moved to a number >= 4) and
+   returns "1"; with no socket or more than one, or a LISTEN_FDS that is not a number 1 .. 1024, it returns listen_fds as it
+   was (activated_fd's "exactly one" check then refuses as before). NULL in, NULL out */
+const char *bhr_take_open_files(const char *listen_fds, const char *fdnames);
+/* the status answer's block: ,"hw_read":{"msr_cpus":N} (N = the descriptors kept) */
+void bhr_status(bd_buf *o);
 
 #endif

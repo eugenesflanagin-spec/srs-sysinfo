@@ -1,8 +1,10 @@
-/* burnerd_hwread.c - srs-burnerd's CPU hardware reads (SRS 4.0 "see everything", chain C, task 9). See burnerd_hwread.h.
+/* burnerd_hwread.c - srs-burnerd's CPU hardware reads (SRS 4.0 "see everything", chain C, tasks 9 and 10). See burnerd_hwread.h.
  *
  * READ ONLY. Every PM-table or SMN access here runs under cs_smu_lock (cpu_smu.c's smu_mu, the one SMU lock of the service).
  * smu_mu is a leaf lock: this file's own cache locks are taken before it, srs-root's SMN lock file is waited for before it,
  * and nothing waits on a socket or sleeps while it is held.
+ *
+ * msr_read (task 10) takes no lock of the SMU and opens no file: it preads the descriptors systemd opened read-only (OpenFile=).
  *
  * Root: ctx->root is put in front of /sys, /proc and /run ("" = the real system). With SRS_TESTING=1 an empty root, or a
  * made-up root that resolves to "/", reads nothing at all (as cpu_smu.c's cs_precheck): a test never reaches the real driver.
@@ -23,6 +25,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -398,10 +401,184 @@ static void a_umc(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     pthread_mutex_unlock(&umc.mu);
 }
 
+/* ------------------------------------------------------------------ msr_read (task 10) */
+/* the descriptors systemd opened read-only and handed over, per CPU: fd + 1 (0 = none). Filled once by bhr_take_open_files
+   before any thread exists, read-only afterwards (no lock needed) */
+static int msr_fd1[CHR_MSR_CPUS];
+static int msr_ncpu;
+
+/* "msrN", N = 0 .. 255 in plain decimal (no sign, no leading zero, nothing after it): N, else -1 */
+static int msr_name_cpu(const char *n, size_t l)
+{
+    size_t i;
+    int v = 0;
+    if (l < 4 || l > 6 || strncmp(n, "msr", 3) || (n[3] == '0' && l > 4)) return -1;
+    for (i = 3; i < l; i++) { if (n[i] < '0' || n[i] > '9') return -1; v = v * 10 + (n[i] - '0'); }
+    return v < CHR_MSR_CPUS ? v : -1;
+}
+
+const char *bhr_take_open_files(const char *listen_fds, const char *fdnames)
+{
+    const char *nm = fdnames;
+    size_t ln;
+    int n, i, nsock = 0, sockfd = -1;
+    if (!listen_fds) return listen_fds;
+    ln = strlen(listen_fds);   /* a plain number 1 .. BHR_MAX_FDS (no sign, no leading zero), else nothing is touched */
+    if (!ln || ln > 4 || strspn(listen_fds, "0123456789") != ln || listen_fds[0] == '0') return listen_fds;
+    n = atoi(listen_fds);
+    if (n < 1 || n > BHR_MAX_FDS) return listen_fds;
+    /* one pass over the original range: each descriptor is judged once, under the name it came with */
+    for (i = 0; i < n; i++) {
+        int fd = 3 + i, cpu = -1, fl;
+        size_t l = 0;
+        const char *why = NULL, *name = "";
+        char nb[64];
+        struct stat st;
+        if (nm) {   /* this descriptor's name: the next field of fdnames (":"-separated, in order) */
+            const char *e = strchr(nm, ':');
+            l = e ? (size_t)(e - nm) : strlen(nm);
+            name = nm;
+            nm = e ? e + 1 : NULL;
+        }
+        snprintf(nb, sizeof nb, "%.*s", (int)(l < 40 ? l : 40), name);
+        if (fstat(fd, &st)) continue;   /* (not open: nothing to close) */
+        if (S_ISSOCK(st.st_mode)) { nsock++; sockfd = fd; continue; }
+        fl = fcntl(fd, F_GETFL);
+        if ((cpu = msr_name_cpu(name, l)) < 0) why = "not a name msr0 .. msr255";
+        else if (!S_ISCHR(st.st_mode) || major(st.st_rdev) != BHR_MSR_MAJOR) why = "not a CPU's msr device (char 202:N)";
+        else if ((int)minor(st.st_rdev) != cpu) why = "the msr device of another CPU than its name says";
+        else if (fl < 0 || (fl & O_ACCMODE) != O_RDONLY) why = "not opened read-only";
+        else if (msr_fd1[cpu]) why = "a second descriptor of the same name";
+        if (why) {
+            close(fd);
+            fprintf(stderr, "<4>srs-burnerd: closed the descriptor systemd passed as \"%s\" (fd %d): %s\n", nb, fd, why);
+            continue;
+        }
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+        msr_fd1[cpu] = fd + 1;
+        msr_ncpu++;
+    }
+    if (nsock != 1) return listen_fds;   /* the existing "exactly one" check refuses, as before */
+    if (sockfd != 3) {   /* F29: the socket goes on 3 - first move a kept msr descriptor off 3, then dup2 */
+        int c;
+        for (c = 0; c < CHR_MSR_CPUS; c++) {
+            if (msr_fd1[c] != 3 + 1) continue;
+            {
+                int nfd = fcntl(3, F_DUPFD_CLOEXEC, 4);
+                close(3);
+                if (nfd < 0) {   /* cannot happen with a free descriptor table; then CPU c is simply not read */
+                    msr_fd1[c] = 0;
+                    msr_ncpu--;
+                    fprintf(stderr, "<4>srs-burnerd: the descriptor of msr%d could not be moved off 3 (%s); CPU %d's MSRs are not read\n", c, strerror(errno), c);
+                } else msr_fd1[c] = nfd + 1;
+            }
+        }
+        if (dup2(sockfd, 3) != 3) return listen_fds;
+        close(sockfd);
+    }
+    return "1";
+}
+
+void bhr_status(bd_buf *o) { bd_putf(o, ",\"hw_read\":{\"msr_cpus\":%d}", msr_ncpu); }
+
+#define BHR_MSR_USERS 16            /* users that may have one msr_read running at the same time */
+/* the lock rule: msr.mu guards only the running users; it is never held across a pread (each wakes its CPU) */
+static struct {
+    pthread_mutex_t mu;
+    struct { int used; unsigned uid; } run[BHR_MSR_USERS];
+} msrs = { .mu = PTHREAD_MUTEX_INITIALIZER };
+
+/* one MSR on every CPU handed over: {"msr":"0x..","name":"..","cpus":[{"cpu":N,"value":"0x.."} or {"cpu":N,"error":"not readable"}]} */
+static void msr_row(bd_buf *o, unsigned msr)
+{
+    const char *nm = chr_msr_name(msr);
+    int c, first = 1;
+    bd_putf(o, "{\"msr\":\"0x%08X\",\"name\":\"%s\",\"cpus\":[", msr, nm ? nm : "");
+    for (c = 0; c < CHR_MSR_CPUS; c++) {
+        unsigned long long v = 0;
+        ssize_t r;
+        if (!msr_fd1[c]) continue;
+        do r = pread(msr_fd1[c] - 1, &v, sizeof v, (off_t)msr); while (r < 0 && errno == EINTR);   /* (an MSR the CPU lacks: EIO) */
+        if (r == (ssize_t)sizeof v) bd_putf(o, "%s{\"cpu\":%d,\"value\":\"0x%016llX\"}", first ? "" : ",", c, v);
+        else bd_putf(o, "%s{\"cpu\":%d,\"error\":\"not readable\"}", first ? "" : ",", c);
+        first = 0;
+    }
+    bd_puts(o, "]}");
+}
+
+/* the longest answer the named list can give on this many CPUs (every value read, the largest CPU number): decided from the
+   counts, BEFORE any read, so no CPU is woken for an answer that would not be sent */
+static size_t msr_list_bytes(int ncpu)
+{
+    char cell[80], head[200];
+    size_t t = strlen("{\"ok\":true,\"result\":{\"msrs\":[]}}\n");
+    int i, n = 0;
+    const chr_msr_range *L = chr_msr_list(&n);
+    snprintf(cell, sizeof cell, ",{\"cpu\":%d,\"value\":\"0x%016llX\"}", CHR_MSR_CPUS - 1, ~0ULL);
+    for (i = 0; i < n; i++) {
+        if (L[i].lo != L[i].hi) continue;
+        snprintf(head, sizeof head, ",{\"msr\":\"0x%08X\",\"name\":\"%s\",\"cpus\":[]}", L[i].lo, L[i].name);
+        t += strlen(head) + (size_t)ncpu * strlen(cell);
+    }
+    return t;
+}
+
+static void a_msr(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
+{
+    int i, k = -1, mine = 0, n = 0;
+    if (rq->has_msr && !chr_msr_allowed(rq->msr)) {   /* (the parser refused it already; checked again before any descriptor) */
+        bd_error(o, "bad-request", "the field msr is not an MSR SRS reads");
+        return;
+    }
+    if (!msr_ncpu) {
+        bd_error(o, "not-here", "MSR reads are not set up in SRS's GPU service (it needs systemd 253 or newer): load the msr driver (Run as "
+                                "root does it, or sudo modprobe msr), then restart SRS's GPU service");
+        return;
+    }
+    if (!rq->has_msr && msr_list_bytes(msr_ncpu) + 64 > BD_MAX_ANSWER) {
+        bd_error(o, "too-long", "the named MSR list on this many CPUs does not fit one answer; ask one MSR at a time");
+        return;
+    }
+    pthread_mutex_lock(&msrs.mu);   /* one msr_read per user at a time; at most BHR_MSR_USERS users */
+    for (i = 0; i < BHR_MSR_USERS; i++) {
+        if (msrs.run[i].used && msrs.run[i].uid == ctx->uid) { mine = 1; break; }
+        if (!msrs.run[i].used && k < 0) k = i;
+    }
+    if (mine || k < 0) {
+        pthread_mutex_unlock(&msrs.mu);
+        bd_error(o, "busy", mine ? "another MSR read of this user is still running; try again in a moment"
+                                 : "SRS's GPU service is reading MSRs for many users at once; try again in a moment");
+        return;
+    }
+    msrs.run[k].used = 1;
+    msrs.run[k].uid = ctx->uid;
+    pthread_mutex_unlock(&msrs.mu);
+    if (rq->has_msr) {
+        bd_puts(o, "{\"ok\":true,\"result\":");
+        msr_row(o, rq->msr);
+        bd_puts(o, "}\n");
+    } else {
+        const chr_msr_range *L = chr_msr_list(&n);
+        int first = 1;
+        bd_puts(o, "{\"ok\":true,\"result\":{\"msrs\":[");
+        for (i = 0; i < n; i++) {
+            if (L[i].lo != L[i].hi) continue;   /* the named rows only; a bank register is asked alone */
+            if (!first) bd_puts(o, ",");
+            msr_row(o, L[i].lo);
+            first = 0;
+        }
+        bd_puts(o, "]}}\n");
+    }
+    pthread_mutex_lock(&msrs.mu);
+    msrs.run[k].used = 0;
+    pthread_mutex_unlock(&msrs.mu);
+}
+
 void bhr_answer(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 {
     if (rq->method == BDM_CPU_PM_READ) a_pm(ctx, o);
     else if (rq->method == BDM_UMC_READ) a_umc(ctx, rq, o);
+    else if (rq->method == BDM_MSR_READ) a_msr(ctx, rq, o);
     else {
         char m[160];
         snprintf(m, sizeof m, "%s is not built yet in this srs-burnerd (it comes with a later SRS 4.0 build)", bd_method_name(rq->method));

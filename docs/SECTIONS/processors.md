@@ -29,6 +29,7 @@ items need the optional `ryzen_smu`, `zenergy` or `k10temp` drivers. Many pages 
 - [CPU Table](#cpu-table) `cpu`
 - [CPU Monitor](#cpu-monitor) `cpu-monitor`
 - [Machine Checks](#machine-checks) `machine-checks`
+- [MSR Viewer](#msr-viewer) `msr-view`
 - [CPU Description](#cpu-description) `cpu-bits`
 - [CPU Clocks](#cpu-clocks) `cpu-clocks`
 - [CPU Export](#cpu-export) `cpu-export`
@@ -353,6 +354,53 @@ plus the explanatory note. The page refreshes every 2 seconds in the window.
 **Live.** The page is a snapshot of the kernel log when it is shown. The same counts follow the log live in the CPU Tuning window while it is open, and on the command line with `sysreport-search cpu mce --follow`, which prints each new report as it arrives. Either rebuilds the counts from the whole kept log each time the log has been quiet for a second, so a burst of reports is never counted twice.
 
 **Where Linux gets it.** `/dev/kmsg` (the kernel log), read as your own user, read only. The lines are the kernel's machine-check decoder's own (`mce:` and `[Hardware Error]` lines, from the `edac_mce_amd` module on AMD); the plain words are the ones in Problems and errors (see its entries `mce-amd-corrected` and `mce-amd-detail`).
+
+---
+## MSR Viewer  
+`msr-view` - Linux data
+
+**In plain words.** MSRs (model-specific registers) are the CPU's own settings and counters: the
+P-state table, whether boost is on, the clock counters, the machine-check banks. This page (4.0)
+reads a fixed list of them **now**, on every CPU, through SRS's GPU service, and shows each value in
+hex, with the fields MSR Setup knows decoded in plain words. Nothing is ever written to an MSR.
+
+**What you see.**
+- **CPUs read** - how many CPUs the service could read (one per `/dev/cpu/N/msr` systemd handed it).
+- One row per register: its number and name, then **one value with "(all N CPUs)"** when every CPU
+  has the same value (`0xC0010015 HWCR  0x0000000009000011 (all 16 CPUs)`), or **one value per CPU**,
+  four to a line, when they differ (`0x00000010 TSC  CPU 0 0x..., CPU 1 0x...`).
+- Under a register MSR Setup knows: its fields in plain words, the same words as on
+  [MSR Setup](#msr-setup) - "Core Performance Boost: on (HWCR CpbDis bit 25 = 0)", a P-state's MHz,
+  SVM in EFER, CPPC switched on, the CPPC levels and request, the P-state limit and status. When the
+  CPUs have different values, each distinct value is decoded with its raw value in brackets.
+- **"not readable"** - the CPU does not have that register (the read failed). It is never shown as 0.
+- When the service cannot read MSRs, one line says why, and the list from the last
+  **Run as root** (srs-root's `msrs.txt`, see [MSRs](#msrs)) is shown instead, marked as such:
+  - SRS's GPU service is not set up or not running, or is an older one (replaced at its next start);
+  - "MSR reads are not set up in SRS's GPU service (it needs systemd 253 or newer): load the msr
+    driver (Run as root does it, or `sudo modprobe msr`), then restart SRS's GPU service" - the
+    `msr` driver was not loaded when the service started, or systemd is older than 253.
+
+**The list.** Only registers with a public name (Linux's `msr-index.h` and `mce.h`), 35 of them on
+this page: TSC, PATCH_LEVEL, MPERF, APERF, MCG_CAP, MCG_STATUS, EFER, SYSCFG, HWCR, the P-state
+limit, control and status, PSTATE_DEF_0 .. 7, HW_PSTATE_STATUS, CPPC_CAP1, CPPC_ENABLE, CPPC_CAP2,
+CPPC_REQUEST and the ten named core-configuration registers (LS_CFG, IC_CFG, DC_CFG, TW_CFG,
+DR0_ADDR_MASK, FP_CFG, DE_CFG, BU_CFG2, EX_CFG, BP_CFG). The machine-check bank registers (MCA0_CTL ..
+MCA31_SYND2, 13 named ones per bank) are on the service's list too, asked one at a time; they are
+not shown here ([Machine Checks](#machine-checks) explains what the kernel logged). **Never read:**
+any register that holds a kernel or physical address (APIC_BASE, the MCA address registers, IBS,
+the system-call entry points and others), the performance counters, and the RAPL energy counters
+(0xC0010299 - 0xC001029B).
+
+**Read only when you look.** Reading an MSR wakes its CPU for a moment (the kernel runs the read
+on that CPU), which disturbs its idle state and clock readings. So the registers are read only
+when this page is made or refreshed by you: never by the CPU Monitor, a check or a timer.
+
+**Where Linux gets it.** `/dev/cpu/N/msr` (the `msr` driver). Opening it needs root's
+CAP_SYS_RAWIO, which SRS's GPU service does not have: systemd opens each file **read-only** and
+hands it to the service (`OpenFile=`, systemd 253 or newer; `DeviceAllow=char-cpu/msr r`), and
+loads the `msr` driver first (`modprobe@msr.service`). A read-only descriptor cannot write an MSR.
+On a PC where this does not work, Run as root's list is the fallback.
 
 ---
 ## CPU Table  

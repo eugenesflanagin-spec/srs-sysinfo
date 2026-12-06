@@ -11,9 +11,11 @@
 # one, and `sysreport-search cpu mce --follow` printing a report appended while it runs. The real /dev/kmsg is never read.
 # [umc-regs] (task 9): without a service it says why and shows no register; with SRS-BURNERD-TEST and FAKE-SYSFS.SO given, through
 # srs-burnerd's TEST build on a made-up root (made-up SMN, tests/fake_hw_c.c): a labelled row per named register, per channel.
+# [msr-view] (task 10): without a service it says why; through the test build, handed made-up ROOT/dev/cpu/N/msr descriptors by
+# tests/fdpass-launch.py (as systemd's OpenFile= does): the named MSRs per CPU, HWCR decoded.
 #   tests/cpu-items-test.sh SYSREPORT-SEARCH [SRS-BURNERD-TEST FAKE-SYSFS.SO]
 # SAFETY: made-up folders only; reads this PC's cpufreq / k10temp like every report (world-readable sysfs). No root, no SMU
-# command, no MSR, no write.
+# command, no real MSR (only the made-up ROOT/dev/cpu/N/msr files, which fake-sysfs.so answers), no write.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
@@ -187,6 +189,40 @@ if [ -n "$BDT" ] && [ -x "$BDT" ] && [ -f "$SHIM" ]; then
         || { bad "the made-up SMN log"; grep -e BLOCKED -e FORBIDDEN "$TMP/hw.log"; }
 else
     echo "  skip  [umc-regs] through the service (no SRS-BURNERD-TEST / FAKE-SYSFS.SO given)"
+fi
+
+echo "== [msr-view] (task 10): the named MSRs per CPU, through SRS's GPU service (read-only descriptors systemd opens)"
+n=$("$BIN" --list | grep -c '^msr-view\b'); [ "$n" = 1 ] && ok "--list names msr-view once" || bad "msr-view listed $n times"
+mkdir -p "$TMP/home"   # (a scratch HOME: the fallback reads srs-root's cache from ~/.cache/srs/root, never the real one here)
+O=$(HOME=$TMP/home run '[msr-view]')
+has "$O" "MSR Viewer" "the page has its title"
+has "$O" "test mode" "a test without a test socket: nothing asked, and it says so"
+hasnt "$O" "0x0000000009000011" "... and shows no value"
+has "$O" "no MSR cache from Run as root either" "... and says there is no srs-root list to fall back on"
+if [ -n "$BDT" ] && [ -x "$BDT" ] && [ -f "$SHIM" ]; then
+    R=$TMP/root; SOCK=$TMP/run/srs-burnerd.sock; CONF=$TMP/etc/srs-burner/srs-burnerd.conf
+    for c in 0 1; do
+        mkdir -p "$R/dev/cpu/$c"; : >"$R/dev/cpu/$c/msr"
+        printf '0xC0010015 0x0000000009000011\n0xC0010064 0x80000000000081A8\n0x00000010 0x00000001000000%02X\n' "$c" >"$R/dev/cpu/$c/msr.fake"
+    done
+    python3 -I "$HERE/fdpass-launch.py" --socket "$SOCK" --file "$R/dev/cpu/0/msr:msr0" --file "$R/dev/cpu/1/msr:msr1" -- \
+        env SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh \
+        FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent LD_PRELOAD=$SHIM FAKE_SYSFS_ROOT=$R FAKE_SYSFS_LOG=$TMP/msr.log \
+        "$BDT" >"$TMP/daemon-msr.log" 2>&1 &
+    DPID=$!
+    for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon-msr.log" 2>/dev/null && [ -S "$SOCK" ] && break; sleep 0.05; done
+    O=$(HOME=$TMP/home SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK run '[msr-view]')
+    kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=
+    grep -qE "^0xC0010015 HWCR +0x0000000009000011 \(all 2 CPUs\)" <<<"$O" && ok "through the test service: HWCR, the same value on both CPUs" || { bad "the HWCR row"; head -30 <<<"$O"; }
+    has "$O" "Core Performance Boost" "HWCR decoded (MSR Setup's decoder)"
+    has "$O" "on (HWCR CpbDis bit 25 = 0)" "... boost on, CpbDis bit 25 = 0"
+    grep -qE "^0x00000010 TSC +CPU 0 0x0000000100000000, CPU 1 0x0000000100000001" <<<"$O" && ok "a register that differs per CPU: one value per CPU" || bad "the TSC row"
+    grep -qE "^0xC0010015 HWCR" <<<"$O" && grep -qE "^0xC0011029 DE_CFG +not readable" <<<"$O" && ok "a register the CPU lacks: not readable (never 0)" || bad "DE_CFG not readable"
+    for q in 0xC0010299 0xC001029A 0xC001029B; do hasnt "$O" "$q" "no RAPL register $q (AM-5)"; done
+    ! grep -q -e BLOCKED -e DENIED -e FORBIDDEN "$TMP/msr.log" && grep -q "pread 0xC0010015" "$TMP/msr.log" && ok "the made-up MSRs only (no BLOCKED / FORBIDDEN)" \
+        || { bad "the made-up MSR log"; grep -e BLOCKED -e FORBIDDEN "$TMP/msr.log"; }
+else
+    echo "  skip  [msr-view] through the service (no SRS-BURNERD-TEST / FAKE-SYSFS.SO given)"
 fi
 
 srs_rt_check || fail=1

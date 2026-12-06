@@ -315,6 +315,7 @@
 { "mrh", "sections-buses-1--chipset-mrh" },
 { "ms-dos", "sections-linux-os--dos-device-names" },
 { "msr-setup", "sections-processors--msr-setup" },
+{ "msr-view", "sections-processors--msr-viewer" },
 { "msrs", "sections-processors--msrs" },
 { "msrs-ibm", "sections-processors--ibmcyrix-msrs" },
 { "mutex", "sections-srs-items--mutex-info" },

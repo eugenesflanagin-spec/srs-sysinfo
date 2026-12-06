@@ -15,6 +15,7 @@
  * PenguinBurner's author confirms that licence for the daemon. */
 #include "burnerd_req.h"
 #include "burner_card.h"
+#include "cpu_hwread.h"   /* 4.0 chain C, task 10: the MSR allow-list (chr_msr_allowed) */
 
 #include <errno.h>
 #include <stdio.h>
@@ -166,7 +167,7 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     { BDM_CPU_CO_READ, "cpu_co_read", { NULL }, NULL },
     /* 4.0 chain C: the CPU hardware reads (burnerd_hwread.c), read only; umc_read names a channel, never an address */
     { BDM_CPU_PM_READ, "cpu_pm_read", { NULL }, NULL },
-    { BDM_MSR_READ, "msr_read", { NULL }, NULL },
+    { BDM_MSR_READ, "msr_read", { "msr", NULL }, NULL },
     { BDM_UMC_READ, "umc_read", { "channel", NULL }, "channel" },
     { BDM_EC_READ, "ec_read", { NULL }, NULL },
 };
@@ -350,6 +351,16 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
             rq->zero_rpm = x->type == JV_TRUE;
         } else if (!strcmp(x->key, "zero_rpm_stop_c")) {
             if (!int_field(x, 0, 255, &rq->zero_stop_c)) FAIL("the field zero_rpm_stop_c must be a whole number of C (0 .. 255)");
+        } else if (!strcmp(x->key, "msr")) {   /* 4.0 chain C, task 10: msr_read's MSR - text "0x" + 1 .. 8 hex digits, of the allow-list only */
+            size_t l = x->type == JV_STR ? strlen(x->str) : 0;
+            unsigned v = 0;
+            if (l < 3 || l > 10 || x->str[0] != '0' || x->str[1] != 'x' || strspn(x->str + 2, "0123456789abcdefABCDEF") != l - 2)
+                FAIL("the field msr must be one MSR as text: 0x and 1 to 8 hex digits, such as \"0xC0010015\"");
+            for (j = 2; x->str[j]; j++) v = v << 4 | (unsigned)hexval((unsigned char)x->str[j]);
+            if (!chr_msr_allowed(v))   /* ruling C1-3: the named list only; RAPL, kernel and physical addresses never */
+                FAIL("the field msr: 0x%08X is not an MSR SRS reads (SRS reads only its own list of named MSRs: never one that holds an address, never RAPL)", v);
+            rq->msr = v;
+            rq->has_msr = 1;
         } else if (!strcmp(x->key, "channel")) {   /* 4.0 chain C: umc_read's memory channel, a number only (never an address) */
             if (!int_field(x, 0, BD_UMC_MAX_CHANNEL, &rq->channel)) FAIL("the field channel must be a whole number, a memory channel (0 .. %d)", BD_UMC_MAX_CHANNEL);
             rq->has_channel = 1;

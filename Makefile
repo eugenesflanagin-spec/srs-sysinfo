@@ -577,6 +577,9 @@ $(DIST)/test/cpu-checks-unit: tests/cpu_checks_unit.c cpu_checks.c cpu_checks.h 
 # burnerd_hwread.c (srs-burnerd's cpu_pm_read / umc_read; msr_read / ec_read "not built yet"). tests/cpu_hwread_unit.c: the lists,
 # the request reader's new fields, the per-user PM cache through bd_answer on a made-up root (SRS_TESTING=1, no real /sys);
 # tests/burnerd-hwread-test.sh (run by tests/burnerd-write-test.sh): the test service on made-up SMN (tests/fake_hw_c.c)
+# task 10: msr_read - the MSR allow-list, systemd's descriptors (bhr_take_open_files; the unit's child run under fake-sysfs.so checks
+# that a kept descriptor cannot write), the made-up ROOT/dev/cpu/N/msr handed over by tests/fdpass-launch.py; tests/burnerd-unit-test.sh:
+# the unit's OpenFile= / DeviceAllow= / modprobe@msr lines (systemd-analyze verify and security --offline on a scratch copy, when present)
 $(DIST)/test/cpu-hwread-unit: tests/cpu_hwread_unit.c $(BURNERDLIB) $(BURNERDHDR) tjson.c
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/cpu_hwread_unit.c $(BURNERDLIB) tjson.c -ldl
@@ -586,5 +589,6 @@ test-cpu-see: $(DIST)/test/cpu-checks-unit $(DIST)/test/mce-monitor-unit $(DIST)
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-pm-unit $(abspath $(DIST)/test/fake-sysfs.so) tests/fixtures/pm-540104-sentinel.py
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/cpu-see-report-test.sh $(NATIVE)/sysreport-search $(DIST)/test/fake-sysfs.so
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/cpu-items-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
-	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-hwread-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-hwread-unit $(abspath $(DIST)/test/fake-sysfs.so)
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-checks-unit
+	tests/burnerd-unit-test.sh $(DIST)/test/srs-burnerd-test

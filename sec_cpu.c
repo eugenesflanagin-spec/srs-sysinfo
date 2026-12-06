@@ -37,6 +37,7 @@ static unsigned long long __rdtsc(void) { return 0; }
 #include "cpu_mon.h"   /* 4.0: the CPU monitor sample */
 #include "cpu_topo.h"
 #include "mce_monitor.h"   /* 4.0: the machine-check monitor */
+#include "cpu_hwread.h"   /* 4.0: the MSR Viewer through SRS's GPU service (task 10) */
 
 #define SYSCPU "/sys/devices/system/cpu"
 
@@ -1659,6 +1660,64 @@ static const msrrow *msr_find(const msrrow *r, int n, const char *name)
     for (i = 0; i < n; i++) if (!strcmp(r[i].name, name)) return &r[i];
     return NULL;
 }
+/* MSR Setup's decoders of one register (4.0, task 10: shared with the MSR Viewer, [msr-view]): b = the decoded fields of value
+   v of MSR msr in plain words; the return value is the colour to show them in, -1 = no decoder for this MSR (b is ""). family:
+   the CPU family on an AMD CPU, -1 on any other vendor (the P-state MHz layout is family 17h / 19h's; SVM in EFER is AMD's).
+   The service never decodes: only SRS does, here */
+static int msr_fields(int family, unsigned msr, unsigned long long v, char *b, size_t n)
+{
+    b[0] = 0;
+    if (msr >= 0xC0010064u && msr <= 0xC001006Bu) {   /* PSTATE_DEF_n: CpuFid[7:0], CpuDfsId[13:8], MHz = Fid / Dfs x 200 */
+        unsigned fid = (unsigned)(v & 0xff), dfs = (unsigned)((v >> 8) & 0x3f);
+        if (!(v >> 63)) { snprintf(b, n, "not used"); return C_GRAY; }
+        if (family != 0x17 && family != 0x19) { snprintf(b, n, "enabled; MHz not decoded for this CPU family yet"); return C_VALUE; }
+        if (dfs) { snprintf(b, n, "enabled, %u MHz (FID %u / DFS %u x 200)", fid * 200 / dfs, fid, dfs); return C_GREEN; }
+        snprintf(b, n, "enabled, divider 0 - not decoded");
+        return C_ORANGE;
+    }
+    switch (msr) {
+    case 0xC0010015u:   /* HWCR */
+        snprintf(b, n, "%s (HWCR CpbDis bit 25 = %llu)", (v >> 25 & 1) ? "off - boost disabled" : "on", v >> 25 & 1);
+        return (v >> 25 & 1) ? C_ORANGE : C_GREEN;
+    case 0xC0000080u:   /* EFER: SVM is AMD's; Intel's VMX is not in EFER */
+        if (family < 0) return -1;
+        snprintf(b, n, "%s (SVME bit 12 = %llu)", (v >> 12 & 1) ? "on - the kernel or a hypervisor has enabled SVM on this CPU" : "off on this CPU right now",
+                 v >> 12 & 1);
+        return C_VALUE;
+    case 0xC00102B1u:   /* CPPC_ENABLE */
+        snprintf(b, n, "%s (CPPC_ENABLE bit 0)", (v & 1) ? "enabled" : "not enabled");
+        return C_VALUE;
+    case 0xC0010061u:   /* PSTATE_CURRENT_LIMIT (the MSRs item's decimal table reads the same fields) */
+        snprintf(b, n, "highest P-state number allowed P%llu, current limit P%llu", (v >> 4) & 7, v & 7);
+        return C_VALUE;
+    case 0xC0010062u: snprintf(b, n, "P-state asked for: P%llu", v & 7); return C_VALUE;
+    case 0xC0010063u: snprintf(b, n, "current P-state: P%llu", v & 7); return C_VALUE;
+    case 0xC00102B0u:   /* CPPC_CAP1 */
+        snprintf(b, n, "highest perf %llu, nominal %llu, lowest non-linear %llu, lowest %llu", v >> 24 & 0xff, v >> 16 & 0xff, v >> 8 & 0xff, v & 0xff);
+        return C_VALUE;
+    case 0xC00102B3u:   /* CPPC_REQUEST */
+        snprintf(b, n, "max perf %llu, min %llu, desired %llu, energy preference (EPP) %llu", v & 0xff, v >> 8 & 0xff, v >> 16 & 0xff, v >> 24 & 0xff);
+        return C_VALUE;
+    default:
+        return -1;
+    }
+}
+
+/* the label MSR Setup shows msr_fields' words under */
+static const char *msr_field_label(unsigned msr, char *b, size_t n)
+{
+    if (msr >= 0xC0010064u && msr <= 0xC001006Bu) snprintf(b, n, "P-state P%u", msr - 0xC0010064u);
+    else if (msr == 0xC0010015u) snprintf(b, n, "Core Performance Boost");
+    else if (msr == 0xC0000080u) snprintf(b, n, "AMD-V (SVM) in EFER");
+    else if (msr == 0xC00102B1u) snprintf(b, n, "CPPC");
+    else if (msr == 0xC0010061u) snprintf(b, n, "P-state limits");
+    else if (msr == 0xC0010062u || msr == 0xC0010063u) snprintf(b, n, "P-state");
+    else if (msr == 0xC00102B0u) snprintf(b, n, "CPPC levels");
+    else if (msr == 0xC00102B3u) snprintf(b, n, "CPPC request");
+    else snprintf(b, n, "Decoded");
+    return b;
+}
+
 static void s_msr_setup(srs_out *o)
 {
     static const int tabs[] = { 230 };
@@ -1670,7 +1729,7 @@ static void s_msr_setup(srs_out *o)
     mf = *mfp ? mfp : NULL;
     cf = *cfp ? cfp : NULL;
     static msrrow rows[32];
-    int nrow = 0, ncpu = 0, cols[256], i, builtin = 0, amd = 0, pdec = 0;
+    int nrow = 0, ncpu = 0, cols[256], i, builtin = 0, fam = -1;
     struct utsname u;
     so_siv_header(o, "MSR Setup");
     so_tabs(o, tabs, 1);
@@ -1726,38 +1785,28 @@ static void s_msr_setup(srs_out *o)
     {
         kvp ci[40];
         int nci = cpuinfo_cpu(0, ci, 40);
-        int fam = atoi(kv_get(ci, nci, "cpu family"));
-        amd = strstr(kv_get(ci, nci, "vendor_id"), "AMD") != NULL;
         /* PStateDef with CpuFid[7:0] / CpuDfsId[13:8] x 200 MHz is the family 17h / 19h (Zen 1-4) layout, checked on
-           a 7800X3D; other families (Zen 5 = 1Ah) encode it differently, so their raw value is shown undecoded */
-        pdec = amd && (fam == 0x17 || fam == 0x19);
+           a 7800X3D; other families (Zen 5 = 1Ah) encode it differently, so their raw value is shown undecoded (msr_fields) */
+        if (strstr(kv_get(ci, nci, "vendor_id"), "AMD")) fam = atoi(kv_get(ci, nci, "cpu family"));
     }
-    for (i = 0; i < 8; i++) {   /* P-state definitions */
-        char nm[24];
+    for (i = 0; i < 8; i++) {   /* P-state definitions (msr_fields: shared with the MSR Viewer) */
+        char nm[24], lbl[40], fb[160];
         const msrrow *r;
+        int col;
         snprintf(nm, sizeof nm, "PSTATE_DEF_%d", i);
         if (!(r = msr_find(rows, nrow, nm)) || !r->have[0]) continue;
-        {
-            unsigned long long v = r->v[0];
-            unsigned fid = (unsigned)(v & 0xff), dfs = (unsigned)((v >> 8) & 0x3f);
-            char lbl[40];
-            snprintf(lbl, sizeof lbl, "P-state P%d", i);
-            if (!(v >> 63)) so_kvf(o, lbl, C_GRAY, "not used (0x%016llx)", v);
-            else if (!pdec) so_kvf(o, lbl, C_VALUE, "enabled; MHz not decoded for this CPU family yet (0x%016llx)", v);
-            else if (dfs) so_kvf(o, lbl, C_GREEN, "enabled, %u MHz (FID %u / DFS %u x 200) (0x%016llx)", fid * 200 / dfs, fid, dfs, v);
-            else so_kvf(o, lbl, C_ORANGE, "enabled, divider 0 - not decoded (0x%016llx)", v);
-        }
+        if ((col = msr_fields(fam, 0xC0010064u + (unsigned)i, r->v[0], fb, sizeof fb)) >= 0)
+            so_kvf(o, msr_field_label(0xC0010064u + (unsigned)i, lbl, sizeof lbl), col, "%s (0x%016llx)", fb, r->v[0]);
     }
     {
-        const msrrow *r = msr_find(rows, nrow, "HWCR");
-        if (r && r->have[0]) so_kvf(o, "Core Performance Boost", (r->v[0] >> 25 & 1) ? C_ORANGE : C_GREEN, "%s (HWCR CpbDis bit 25 = %llu) (0x%016llx)",
-                                     (r->v[0] >> 25 & 1) ? "off - boost disabled" : "on", r->v[0] >> 25 & 1, r->v[0]);
-        r = amd ? msr_find(rows, nrow, "EFER") : NULL;   /* SVM is AMD's; Intel's VMX is not in EFER */
-        if (r && r->have[0]) so_kvf(o, "AMD-V (SVM) in EFER", C_VALUE, "%s (SVME bit 12 = %llu) (0x%016llx)",
-                                     (r->v[0] >> 12 & 1) ? "on - the kernel or a hypervisor has enabled SVM on this CPU" : "off on this CPU right now",
-                                     r->v[0] >> 12 & 1, r->v[0]);
-        r = msr_find(rows, nrow, "CPPC_ENABLE");
-        if (r && r->have[0]) so_kvf(o, "CPPC", C_VALUE, "%s (CPPC_ENABLE bit 0) (0x%016llx)", (r->v[0] & 1) ? "enabled" : "not enabled", r->v[0]);
+        static const struct { const char *name; unsigned msr; } dec[] = { { "HWCR", 0xC0010015u }, { "EFER", 0xC0000080u }, { "CPPC_ENABLE", 0xC00102B1u } };
+        const msrrow *r;
+        char lbl[40], fb[160];
+        size_t k;
+        int col;
+        for (k = 0; k < sizeof dec / sizeof dec[0]; k++)
+            if ((r = msr_find(rows, nrow, dec[k].name)) && r->have[0] && (col = msr_fields(fam, dec[k].msr, r->v[0], fb, sizeof fb)) >= 0)
+                so_kvf(o, msr_field_label(dec[k].msr, lbl, sizeof lbl), col, "%s (0x%016llx)", fb, r->v[0]);
         r = msr_find(rows, nrow, "RAPL_PWR_UNIT");
         if (r && r->have[0]) {
             unsigned eu = (unsigned)((r->v[0] >> 8) & 0x1f), tu = (unsigned)((r->v[0] >> 16) & 0xf);
@@ -2070,6 +2119,83 @@ static void s_cpu_monitor(srs_out *o)
 
 /* [machine-checks] 4.0: machine-check reports in the kernel log since boot, per core, bank and kind, in plain words (mce_monitor.c).
    Read as this user (/dev/kmsg), once per rendering; a log this user cannot read, lost lines and a wrapped log are said, never "none" */
+/* [msr-view] 4.0 (task 10): the MSR Viewer - every named MSR of SRS's list (cpu_hwread.c) on every CPU, read NOW by SRS's GPU
+   service through the read-only descriptors systemd opened for it, in hex, with MSR Setup's decoders (msr_fields). ON DEMAND
+   ONLY (ruling C1-7): each MSR read wakes its CPU, so this item (refresh 0) is the only caller of chr_msr_read(_within) - never the
+   Monitor, a check, a sampler or a timer. When the service cannot read them, srs-root's list from the last Run as root */
+static void s_msr_view(srs_out *o)
+{
+    chr_msr *m;
+    chr_status st;
+    int n = 0, i, c, fam = -1;
+    so_head(o, "MSR Viewer");
+    so_note(o, "Model-specific registers on every CPU, read just now by SRS's GPU service (4.0): only SRS's own list of named "
+               "registers, never one that holds a kernel or physical address and never the RAPL energy counters. systemd opens the "
+               "msr files read-only for the service, so it cannot write an MSR. Each read wakes its CPU for a moment, so they are "
+               "read only when this page is made or refreshed.");
+    if (!(m = calloc(CHR_MSR_NAMED, sizeof *m))) { so_kv(o, "Not read", C_ORANGE, "out of memory"); return; }
+    if (chr_msr_read_within(0, CHR_MSR_ITEM_WAIT_MS, m, CHR_MSR_NAMED, &n, &st)) {
+        char *txt = NULL;
+        const char *mf = so_root_file("msrs.txt");
+        so_kv(o, "Not read", C_ORANGE, st.why);
+        so_par(o);
+        if (mf && rd_all(mf, &txt) > 0) {
+            so_head(o, "From the last Run as root (srs-root's MSR list)");
+            so_lines(o, C_BLACK, txt);
+            so_note(o, "Read once by srs-root (Menu > Run as root), not now. Decoded: MSR Setup (msr-setup).");
+        } else so_note(o, "There is no MSR cache from Run as root either (Menu > Run as root reads them once, read-only).");
+        free(txt);
+        free(m);
+        return;
+    }
+    {
+        kvp ci[40];
+        int nci = cpuinfo_cpu(0, ci, 40);
+        if (strstr(kv_get(ci, nci, "vendor_id"), "AMD")) fam = atoi(kv_get(ci, nci, "cpu family"));
+    }
+    so_kvf(o, "CPUs read", C_VALUE, "%d", n ? m[0].ncpu : 0);
+    so_par(o);
+    for (i = 0; i < n; i++) {
+        const chr_msr *r = &m[i];
+        char key[64], line[200], fb[200], lbl[48];
+        unsigned long long dv[4] = { 0 };
+        int nd = 0, nok = 0, same = 1, d, col;
+        snprintf(key, sizeof key, "0x%08X %s", r->msr, r->name);
+        for (c = 0; c < r->ncpu; c++) if (r->ok[c]) { if (nok++ && r->v[c] != dv[0]) same = 0; if (nok == 1) dv[0] = r->v[c]; }
+        if (r->ncpu && nok == r->ncpu && same) so_kvf(o, key, C_VALUE, "0x%016llX (all %d CPUs)", dv[0], r->ncpu);
+        else if (!nok) so_kvf(o, key, C_GRAY, "not readable (all %d CPUs: this CPU does not have it)", r->ncpu);
+        else {   /* one value per CPU, four to a line */
+            size_t l = 0;
+            int on = 0;
+            line[0] = 0;
+            for (c = 0; c < r->ncpu; c++) {
+                char cell[48];
+                if (r->ok[c]) snprintf(cell, sizeof cell, "CPU %d 0x%016llX", r->cpu[c], r->v[c]);
+                else snprintf(cell, sizeof cell, "CPU %d not readable", r->cpu[c]);
+                l = strlen(line);
+                snprintf(line + l, sizeof line - l, "%s%s", on ? ", " : "", cell);
+                if (++on == 4 || c == r->ncpu - 1) { so_kv(o, key, C_VALUE, line); key[0] = 0; line[0] = 0; on = 0; }
+            }
+        }
+        for (nd = 0, c = 0; c < r->ncpu; c++) {   /* the decoded fields of each distinct value (at most four) */
+            if (!r->ok[c]) continue;
+            for (d = 0; d < nd && dv[d] != r->v[c]; d++) {}
+            if (d == nd && nd < 4) dv[nd++] = r->v[c];
+        }
+        for (d = 0; d < nd; d++) {
+            if ((col = msr_fields(fam, r->msr, dv[d], fb, sizeof fb)) < 0) break;
+            snprintf(line, sizeof line, "  %s", msr_field_label(r->msr, lbl, sizeof lbl));
+            if (nd > 1) so_kvf(o, line, col, "%s (0x%016llX)", fb, dv[d]);
+            else so_kv(o, line, col, fb);
+        }
+    }
+    so_par(o);
+    so_note(o, "\"not readable\": the CPU does not have that register (the read failed), so no number is shown. Raw values only; "
+               "the CPU's machine-check banks (MCAn_*) are on SRS's list too, asked one register at a time, and are not shown here: "
+               "Machine Checks (machine-checks) explains the reports the kernel logged.");
+    free(m);
+}
+
 static void s_machine_checks(srs_out *o)
 {
     ct_core c[CT_MAX_CORES];
@@ -2099,6 +2225,7 @@ const srs_item sec_cpu[] = {
     { "cpu-volts", "hardware", "CPU Voltages", B_LINUX, 0, "Super-I/O hwmon in0", s_cpu_volts, 1000, "cpu" },
     { "cpu-monitor", "hardware", "CPU Monitor", B_LINUX, 0, "cpufreq, k10temp, ryzen_smu PM table (read-only)", s_cpu_monitor, 1000, "cpu" },
     { "machine-checks", "hardware", "Machine Checks", B_LINUX, 0, "/dev/kmsg (the kernel log, read-only)", s_machine_checks, 0, "cpu" },
+    { "msr-view", "hardware", "MSR Viewer", B_LINUX, 0, "srs-burnerd msr_read (/dev/cpu/*/msr, read-only descriptors)", s_msr_view, 0, "cpu" },
     { "microcode", "hardware", "Microcode", B_LINUX, 0, "/sys/devices/system/cpu/cpu*/microcode", s_microcode, 0, "cpu" },
     { "speculation", "windows", "Speculation Control", B_LINUX, 0, "/sys/devices/system/cpu/vulnerabilities", s_speculation, 0, "cpu" },
     { "turbo-boost", "hardware", "Turbo Boost", B_LINUX, 0, "cpufreq boost, amd_pstate", s_turbo, 0, "cpu" },

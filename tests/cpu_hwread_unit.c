@@ -17,9 +17,14 @@
 #include "cpu_smu.h"
 #include "tjson.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stddef.h>
 #include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/sysmacros.h>
+#include <sys/un.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -106,8 +111,35 @@ static void t_parse(void)
     req("{\"method\":\"umc_read\",\"channel\":0,\"value\":1}", "unknown request field: value", 0, "t_parse: a value refused");
     req("{\"method\":\"umc_read\",\"channel\":0,\"off\":\"0x50204\"}", "unknown request field: off", 0, "t_parse: an offset refused");
     req("{\"method\":\"umc_read\",\"channel\":0,\"channel\":1}", "appears twice", 0, "t_parse: channel twice refused");
-    req("{\"method\":\"msr_read\"}", NULL, BDM_MSR_READ, "t_parse: msr_read (no fields until task 10)");
-    req("{\"method\":\"msr_read\",\"msr\":\"0xC0010299\"}", "unknown request field: msr", 0, "t_parse: msr_read names no MSR yet");
+    req("{\"method\":\"msr_read\"}", NULL, BDM_MSR_READ, "t_parse: msr_read without msr (the named list)");
+    CHECK(!bd_parse("{\"method\":\"msr_read\"}", strlen("{\"method\":\"msr_read\"}"), &rq, err, sizeof err) && !rq.has_msr && !rq.msr,
+          "t_parse (task 10): msr_read without msr: has_msr 0");
+    CHECK(!bd_parse("{\"method\":\"msr_read\",\"msr\":\"0xC0010015\"}", strlen("{\"method\":\"msr_read\",\"msr\":\"0xC0010015\"}"), &rq, err, sizeof err) &&
+          rq.method == BDM_MSR_READ && rq.has_msr && rq.msr == 0xC0010015u, "t_parse (task 10): msr \"0xC0010015\" (HWCR)");
+    CHECK(!bd_parse("{\"method\":\"msr_read\",\"msr\":\"0xc0011029\"}", strlen("{\"method\":\"msr_read\",\"msr\":\"0xc0011029\"}"), &rq, err, sizeof err) &&
+          rq.has_msr && rq.msr == 0xC0011029u, "t_parse (task 10): lower-case hex digits (DE_CFG)");
+    CHECK(!bd_parse("{\"method\":\"msr_read\",\"msr\":\"0x00000010\"}", strlen("{\"method\":\"msr_read\",\"msr\":\"0x00000010\"}"), &rq, err, sizeof err) &&
+          rq.has_msr && rq.msr == 0x10u, "t_parse (task 10): 8 digits with leading zeros (TSC)");
+    req("{\"method\":\"msr_read\",\"msr\":49173}", "the field msr must be", 0, "t_parse (task 10): msr as a number refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"C0010015\"}", "the field msr must be", 0, "t_parse (task 10): msr without 0x refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0x1C0010015\"}", "the field msr must be", 0, "t_parse (task 10): 9 hex digits refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0x\"}", "the field msr must be", 0, "t_parse (task 10): 0x alone refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0X10\"}", "the field msr must be", 0, "t_parse (task 10): 0X (capital X) refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0xC001001G\"}", "the field msr must be", 0, "t_parse (task 10): a non-hex digit refused");
+    req("{\"method\":\"msr_read\",\"msr\":\" 0x10\"}", "the field msr must be", 0, "t_parse (task 10): a space refused");
+    req("{\"method\":\"msr_read\",\"msr\":null}", "the field msr must be", 0, "t_parse (task 10): null refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0xC0000082\"}", "not an MSR SRS reads", 0, "t_parse (task 10): LSTAR (a kernel address) refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0xC001029B\"}", "not an MSR SRS reads", 0, "t_parse (task 10): PKG_ENERGY_STATUS (RAPL, AM-5) refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0xC0010299\"}", "not an MSR SRS reads", 0, "t_parse (task 10): RAPL_POWER_UNIT refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0x1B\"}", "not an MSR SRS reads", 0, "t_parse (task 10): APIC_BASE (a physical address) refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0xC0002002\"}", "not an MSR SRS reads", 0, "t_parse (task 10): MCA_ADDR of bank 0 refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0xC0011024\"}", "not an MSR SRS reads", 0, "t_parse (task 10): the unnamed 0xC0011024 refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0x0\"}", "not an MSR SRS reads", 0, "t_parse (task 10): 0x0 refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0xC0010015\",\"value\":\"0x1\"}", "unknown request field: value", 0, "t_parse (task 10): an extra value refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0xC0010015\",\"cpu\":0}", "unknown request field: cpu", 0, "t_parse (task 10): a cpu field refused");
+    req("{\"method\":\"msr_read\",\"msr\":\"0xC0010015\",\"msr\":\"0x10\"}", "appears twice", 0, "t_parse (task 10): msr twice refused");
+    req("{\"method\":\"cpu_pm_read\",\"msr\":\"0xC0010015\"}", "unknown request field: msr", 0, "t_parse (task 10): another read takes no msr");
+    req("{\"method\":\"umc_read\",\"channel\":0,\"msr\":\"0x10\"}", "unknown request field: msr", 0, "t_parse (task 10): umc_read takes no msr");
     req("{\"method\":\"ec_read\"}", NULL, BDM_EC_READ, "t_parse: ec_read (no fields)");
     req("{\"method\":\"ec_read\",\"off\":1}", "unknown request field: off", 0, "t_parse: ec_read takes no offset");
     req("{\"method\":\"smn_read\",\"addr\":\"0x50204\"}", "unknown method", 0, "t_parse: a raw SMN read is an unknown method");
@@ -220,9 +252,17 @@ static void t_pm_cache(void)
 static void t_refusals(void)
 {
     char *a;
-    a = ask("{\"method\":\"msr_read\"}", 1000);
-    CHECK(strstr(a, "\"ok\":false") && strstr(a, "\"code\":\"not-here\"") && strstr(a, "not built yet"), "t_refusals: msr_read: not-here, not built yet");
+    a = ask("{\"method\":\"msr_read\"}", 1000);   /* (task 10) no descriptor was taken over in this process */
+    CHECK(strstr(a, "\"ok\":false") && strstr(a, "\"code\":\"not-here\"") &&
+          strstr(a, "MSR reads are not set up in SRS's GPU service (it needs systemd 253 or newer): load the msr driver (Run as root does it, "
+                    "or sudo modprobe msr), then restart SRS's GPU service"), "t_refusals (task 10): msr_read with no descriptor: not-here, the cure");
     free(a);
+    {   /* the status block: no MSR descriptor */
+        bd_buf o = { 0 };
+        bhr_status(&o);
+        CHECK(o.b && !strcmp(o.b, ",\"hw_read\":{\"msr_cpus\":0}"), "t_refusals (task 10): bhr_status: \"hw_read\":{\"msr_cpus\":0}");
+        bd_buf_free(&o);
+    }
     a = ask("{\"method\":\"ec_read\"}", 1000);
     CHECK(strstr(a, "\"code\":\"not-here\"") && strstr(a, "ec_read is not built yet"), "t_refusals: ec_read: not-here, not built yet");
     free(a);
@@ -406,13 +446,229 @@ static void t_pm_no_queue(void)
     }
 }
 
-int main(void)
+
+/* ------------------------------------------------------------------ task 10: the MSR allow-list */
+static void t_chr_denied_msrs(void)
+{
+    unsigned m, bad = 0, n;
+    static const unsigned one[] = { 0x1B, 0xC0010299, 0xC001029A, 0xC001029B, 0x174, 0x175, 0x176, 0x1D9, 0xC0000081, 0xC0000082, 0xC0000083,
+                                    0xC0000084, 0xC0000100, 0xC0000101, 0xC0000102, 0xC0000103, 0x1DB, 0x1DC, 0x1DD, 0x1DE, 0x6A0, 0x6A2, 0x6A8,
+                                    0xC001001A, 0xC001001D, 0xC0010058, 0xC0010112, 0xC0010113, 0xC0010117, 0xC0010130, 0xC0010132, 0xC0010133,
+                                    0xC0010300, 0xC0010000, 0xC0010007, 0xC0010200, 0xC001020F };
+    for (n = 0; n < sizeof one / sizeof one[0]; n++)
+        if (chr_msr_allowed(one[n]) || !chr_msr_denied(one[n])) { printf("        allowed or not denied: 0x%X\n", one[n]); bad++; }
+    CHECK(!bad, "t_chr_denied_msrs: APIC_BASE, RAPL 0xC0010299-B (AM-5), SYSENTER, DEBUGCTL, STAR..SF_MASK, FS/GS/KERNEL_GS base, TSC_AUX, LBR, CET, "
+                "TOP_MEM, MMIO_CONF_BASE, TSEG, VM_HSAVE_PA, GHCB, RMP, LBRv2, the performance counters: denied, never allowed");
+    for (bad = 0, n = 0; n < 32; n++)
+        if (chr_msr_allowed(0xC0002002u + 0x10u * n) || chr_msr_allowed(0xC0002009u + 0x10u * n) ||
+            !chr_msr_denied(0xC0002002u + 0x10u * n) || !chr_msr_denied(0xC0002009u + 0x10u * n)) bad++;
+    CHECK(!bad, "t_chr_denied_msrs: MCA_ADDR (+2) and MCA_DEADDR (+9) of all 32 SMCA banks: denied (physical addresses)");
+    for (bad = 0, m = 0xC0011030u; m <= 0xC001103Fu; m++) if (chr_msr_allowed(m) || !chr_msr_denied(m)) bad++;
+    CHECK(!bad, "t_chr_denied_msrs: the whole IBS block 0xC0011030 .. 0xC001103F denied");
+    for (bad = 0, m = 0xC0010000u; m <= 0xC0010007u; m++) if (chr_msr_allowed(m)) bad++;
+    for (m = 0xC0010200u; m <= 0xC001020Fu; m++) if (chr_msr_allowed(m) || !chr_msr_denied(m)) bad++;
+    CHECK(!bad, "t_chr_denied_msrs: the performance counters 0xC0010000-7 and 0xC0010200-F denied");
+}
+
+static void t_chr_named_only(void)
+{
+    static const unsigned unnamed[] = { 0xC0011024, 0xC0011025, 0xC0011026, 0xC001102B, 0xC001102D, 0xC001102F };
+    unsigned n, bad = 0;
+    for (n = 0; n < sizeof unnamed / sizeof unnamed[0]; n++) if (chr_msr_allowed(unnamed[n]) || chr_msr_name(unnamed[n])) bad++;
+    CHECK(!bad, "t_chr_named_only (C1-3): the unnamed 0xC0011024-26, 2B, 2D, 2F refused, no name");
+    for (bad = 0, n = 0; n < 32; n++) if (chr_msr_allowed(0xC0002007u + 0x10u * n) || chr_msr_name(0xC0002007u + 0x10u * n)) bad++;
+    CHECK(!bad, "t_chr_named_only: SMCA +7 (no name) of every bank refused");
+    CHECK(chr_msr_allowed(0xC0011029) && chr_msr_name(0xC0011029) && !strcmp(chr_msr_name(0xC0011029), "DE_CFG"), "t_chr_named_only: 0xC0011029 DE_CFG allowed");
+    for (bad = 0, n = 0; n < 32; n++) if (!chr_msr_allowed(0xC0002001u + 0x10u * n) || !chr_msr_name(0xC0002001u + 0x10u * n)) bad++;
+    CHECK(!bad, "t_chr_named_only: MCA_STATUS (+1) of every bank allowed, named");
+    CHECK(chr_msr_name(0xC0002031) && !strcmp(chr_msr_name(0xC0002031), "MCA3_STATUS") && chr_msr_name(0xC00021FF) &&
+          !strcmp(chr_msr_name(0xC00021FF), "MCA31_SYND2") && chr_msr_name(0xC0002000) && !strcmp(chr_msr_name(0xC0002000), "MCA0_CTL"),
+          "t_chr_named_only: bank names MCA3_STATUS, MCA31_SYND2, MCA0_CTL");
+    CHECK(!strcmp(chr_msr_name(0xC0010015), "HWCR") && !strcmp(chr_msr_name(0x10), "TSC") && !strcmp(chr_msr_name(0xC001006B), "PSTATE_DEF_7") &&
+          !strcmp(chr_msr_name(0xC0011027), "DR0_ADDR_MASK"), "t_chr_named_only: HWCR, TSC, PSTATE_DEF_7, DR0_ADDR_MASK");
+}
+
+/* every allowed number in 0 .. 0xFFFF and 0xC0000000 .. 0xC001FFFF (where every row and range lies): exactly the list */
+static void t_chr_sweep(void)
+{
+    int n = 0, i, named = 0, inlist, bad = 0, noname = 0, count = 0;
+    const chr_msr_range *L = chr_msr_list(&n);
+    unsigned m;
+    for (i = 0; i < n; i++) if (L[i].lo == L[i].hi) named++;
+    for (m = 0; ; m = m == 0xFFFFu ? 0xC0000000u : m + 1) {
+        if (chr_msr_allowed(m)) {
+            const char *nm = chr_msr_name(m);
+            count++;
+            if (!nm || !nm[0]) noname++;
+            for (inlist = 0, i = 0; i < n; i++) if (m >= L[i].lo && m <= L[i].hi) inlist = 1;
+            if (!inlist) { bad++; printf("        allowed, in no row or range: 0x%X\n", m); }
+        }
+        if (m == 0xC001FFFFu) break;
+    }
+    CHECK(named == CHR_MSR_NAMED && named == 35, "t_chr_sweep: 35 named rows (7 architectural, 18 AMD, 10 core configuration)");
+    CHECK(count == 35 + 32 * 13, "t_chr_sweep: exactly 35 + 32 x 13 = 451 MSRs allowed in 0 .. 0xFFFF and 0xC0000000 .. 0xC001FFFF");
+    CHECK(!bad && !noname, "t_chr_sweep: each allowed MSR is in a row or range of the list and has a name");
+    CHECK(!chr_msr_allowed(0xFFFFFFFFu) && !chr_msr_allowed(0xC0020000u) && !chr_msr_allowed(0x40000000u), "t_chr_sweep: nothing outside");
+}
+
+static void t_chr_list_sane(void)
+{
+    int n = 0, i, sorted = 1, nodeny = 1, named = 1, ranges_after = 1, seen_range = 0;
+    const chr_msr_range *L = chr_msr_list(&n);
+    static const unsigned want[35] = { 0x10, 0x8B, 0xE7, 0xE8, 0x179, 0x17A, 0xC0000080, 0xC0010010, 0xC0010015, 0xC0010061, 0xC0010062,
+                                       0xC0010063, 0xC0010064, 0xC0010065, 0xC0010066, 0xC0010067, 0xC0010068, 0xC0010069, 0xC001006A,
+                                       0xC001006B, 0xC0010293, 0xC00102B0, 0xC00102B1, 0xC00102B2, 0xC00102B3, 0xC0011020, 0xC0011021,
+                                       0xC0011022, 0xC0011023, 0xC0011027, 0xC0011028, 0xC0011029, 0xC001102A, 0xC001102C, 0xC001102E };
+    int same = n >= 35;
+    for (i = 0; i < n; i++) {
+        if (L[i].lo == L[i].hi) {
+            if (seen_range) ranges_after = 0;
+            if (i && L[i - 1].lo == L[i - 1].hi && L[i].lo <= L[i - 1].lo) sorted = 0;
+            if (chr_msr_denied(L[i].lo) || !chr_msr_allowed(L[i].lo)) nodeny = 0;
+            if (!L[i].name || !L[i].name[0] || !L[i].what || !L[i].what[0] || strcmp(L[i].name, chr_msr_name(L[i].lo))) named = 0;
+            if (i < 35 && L[i].lo != want[i]) same = 0;
+        } else seen_range = 1;
+    }
+    CHECK(sorted && ranges_after, "t_chr_list_sane: the named rows are sorted and unique, the ranges come after them");
+    CHECK(nodeny, "t_chr_list_sane: no named row is denied");
+    CHECK(named, "t_chr_list_sane: every named row has its name and a plain description");
+    CHECK(same, "t_chr_list_sane: the named rows are exactly the brief's list (Task 1 item 4)");
+    CHECK(seen_range && n == 36 && L[35].lo == 0xC0002000u && L[35].hi == 0xC00021FFu, "t_chr_list_sane: one range after them: the 32 SMCA banks");
+}
+
+/* ------------------------------------------------------------------ task 10: taking over systemd's descriptors */
+static int listening_socket(void)
+{
+    int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;   /* (an abstract name: no file) */
+    snprintf(a.sun_path + 1, sizeof a.sun_path - 1, "srs-hwread-unit-%d-%d", (int)getpid(), s);
+    if (s < 0 || bind(s, (struct sockaddr *)&a, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + strlen(a.sun_path + 1))) || listen(s, 4)) return -1;
+    return s;
+}
+
+static int fd_open(int fd) { return fcntl(fd, F_GETFD) != -1; }
+
+/* put fd on number at (closing whatever was there) */
+static void place(int fd, int at) { if (fd != at) { dup2(fd, at); close(fd); } }
+
+static void t_take_fds(void)
+{
+    char p[600];
+    const char *r;
+    int s, f, st_ok;
+    struct stat st;
+    snprintf(p, sizeof p, "%s/plain-msr0", root);
+    put("plain-msr0", "x", 1);
+    /* plain activation: one socket on 3, no names: nothing changes */
+    s = listening_socket(); place(s, 3);
+    r = bhr_take_open_files("1", NULL);
+    CHECK(r && !strcmp(r, "1") && fd_open(3) && !fstat(3, &st) && S_ISSOCK(st.st_mode), "t_take_fds: one socket, no names: \"1\", the socket stays on 3");
+    r = bhr_take_open_files("1", "srs-burnerd.socket");
+    CHECK(r && !strcmp(r, "1") && fd_open(3), "t_take_fds: one socket named: \"1\"");
+    /* a regular file named msr0 after the socket: closed, not kept; "1" */
+    f = open(p, O_RDONLY | O_CLOEXEC); place(f, 4);
+    r = bhr_take_open_files("2", "srs-burnerd.socket:msr0");
+    CHECK(r && !strcmp(r, "1") && !fd_open(4) && fd_open(3), "t_take_fds: a regular file named msr0: closed, the socket kept on 3");
+    /* the socket LAST, a regular file on 3: the socket goes to 3, its old number is closed */
+    close(3);
+    f = open(p, O_RDONLY | O_CLOEXEC); place(f, 3);
+    s = listening_socket(); place(s, 4);
+    r = bhr_take_open_files("2", "msr0:srs-burnerd.socket");
+    st_ok = !fstat(3, &st) && S_ISSOCK(st.st_mode);
+    CHECK(r && !strcmp(r, "1") && st_ok && !fd_open(4), "t_take_fds (F29): socket last: moved to 3, its old number closed");
+    /* two sockets: the original text (the existing check refuses) */
+    s = listening_socket(); place(s, 4);
+    r = bhr_take_open_files("2", "a:b");
+    CHECK(r && !strcmp(r, "2") && fd_open(3) && fd_open(4), "t_take_fds: two sockets: the original \"2\" (refused by the existing check)");
+    close(4);
+    /* garbage or a huge count: the original text, nothing touched */
+    CHECK(!strcmp(bhr_take_open_files("x", NULL), "x") && !strcmp(bhr_take_open_files("99999999", NULL), "99999999") &&
+          !strcmp(bhr_take_open_files("", NULL), "") && !strcmp(bhr_take_open_files("0", NULL), "0") && !strcmp(bhr_take_open_files("+1", NULL), "+1") && fd_open(3),
+          "t_take_fds: \"x\", \"99999999\", \"\", \"0\", \"+1\": returned as they are, nothing closed");
+    CHECK(bhr_take_open_files(NULL, NULL) == NULL, "t_take_fds: no LISTEN_FDS: NULL back");
+    close(3);
+    {   /* no descriptor kept in this process (no char 202 here): msr_cpus stays 0 */
+        bd_buf o = { 0 };
+        bhr_status(&o);
+        CHECK(o.b && !strcmp(o.b, ",\"hw_read\":{\"msr_cpus\":0}"), "t_take_fds: nothing kept: msr_cpus 0");
+        bd_buf_free(&o);
+    }
+}
+
+/* the owner's rule: a descriptor the service keeps cannot write an MSR. In a child under fake-sysfs.so (which makes the made-up
+   ROOT/dev/cpu/N/msr look like char 202:N), handed over as systemd does (read-only) and taken over by bhr_take_open_files:
+   pwrite on every kept descriptor fails with EBADF (the kernel's answer, the fake only logs the attempt FORBIDDEN) */
+static int probe_child(void)
+{
+    int fd, kept = 0, refused = 0;
+    const char *r = bhr_take_open_files(getenv("LISTEN_FDS"), getenv("LISTEN_FDNAMES"));
+    for (fd = 3; fd < 64; fd++) {
+        struct stat st;
+        unsigned long long v = 0x5A5A;
+        if (fstat(fd, &st) || !S_ISCHR(st.st_mode) || major(st.st_rdev) != 202) continue;
+        kept++;
+        errno = 0;
+        if (pwrite(fd, &v, 8, 0xC0010015) < 0 && errno == EBADF) refused++;
+    }
+    {
+        struct stat s3;
+        int sock3 = !fstat(3, &s3) && S_ISSOCK(s3.st_mode);
+        printf("probe: r=%s kept=%d refused=%d sock3=%d\n", r ? r : "(null)", kept, refused, sock3);
+    }
+    return 0;
+}
+
+static void t_take_pwrite(const char *self, const char *shim)
+{
+    char dev[600], log[600], out[700], cmd[2000], line[200] = "";
+    FILE *f;
+    int i, forb = 0;
+    if (!shim || !shim[0]) { printf("  skip  t_take_pwrite: no fake-sysfs.so given\n"); return; }
+    for (i = 0; i < 2; i++) {
+        snprintf(dev, sizeof dev, "dev/cpu/%d", i);
+        { char q[700]; snprintf(q, sizeof q, "%s/dev", root); mkdir(q, 0755); snprintf(q, sizeof q, "%s/dev/cpu", root); mkdir(q, 0755);
+          snprintf(q, sizeof q, "%s/%s", root, dev); mkdir(q, 0755); }
+        snprintf(dev, sizeof dev, "dev/cpu/%d/msr", i);
+        put(dev, "", 0);
+    }
+    snprintf(log, sizeof log, "%s/probe.log", root);
+    snprintf(out, sizeof out, "%s/probe.out", root);
+    /* socket LAST (msr0 on 3, msr1 on 4, the socket on 5), as the shell would hand them over; the child is this program */
+    snprintf(cmd, sizeof cmd,
+             "python3 -I -c 'import os, socket, sys\n"
+             "r = sys.argv[1]; s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(\"\\0srs-hwread-probe-%d\"); s.listen(2)\n"
+             "fds = [os.open(r + \"/dev/cpu/0/msr\", os.O_RDONLY), os.open(r + \"/dev/cpu/1/msr\", os.O_RDONLY), s.detach()]\n"
+             "hi = [os.dup(x) for x in fds]\n"
+             "[os.close(x) for x in fds]\n"
+             "for i, x in enumerate(hi):\n    os.dup2(x, 3 + i); os.close(x)\n"
+             "env = dict(os.environ, LISTEN_FDS=\"3\", LISTEN_FDNAMES=\"msr0:msr1:srs-burnerd.socket\", LD_PRELOAD=sys.argv[2], FAKE_SYSFS_ROOT=r, FAKE_SYSFS_LOG=sys.argv[3],"
+             " ASAN_OPTIONS=\"verify_asan_link_order=0:detect_leaks=0\")\n"
+             "os.execve(sys.argv[4], [sys.argv[4], \"--probe\"], env)' '%s' '%s' '%s' '%s' >'%s' 2>&1",
+             (int)getpid(), root, shim, log, self, out);
+    if (system(cmd)) { /* the output says */ }
+    if ((f = fopen(out, "r"))) { while (fgets(line, sizeof line, f)) if (!strncmp(line, "probe:", 6)) break; fclose(f); }
+    if ((f = fopen(log, "r"))) { char l2[400]; while (fgets(l2, sizeof l2, f)) if (strstr(l2, "FORBIDDEN") && strstr(l2, "pwrite")) forb++; fclose(f); }
+    CHECK(strstr(line, "r=1 kept=2 refused=2 sock3=1") != NULL, "t_take_pwrite: under the fake, msr0 and msr1 kept, the socket moved to 3; "
+                                                                "pwrite on each kept descriptor fails with EBADF (read-only: no MSR write possible)");
+    if (!strstr(line, "r=1 kept=2 refused=2 sock3=1")) printf("        got: %s\n", line);
+    CHECK(forb == 2, "t_take_pwrite: ... the fake saw both attempts (logged FORBIDDEN), so the EBADF is the kernel's");
+}
+
+int main(int argc, char **argv)
 {
     const char *t = getenv("TMPDIR");
+    if (argc > 1 && !strcmp(argv[1], "--probe")) return probe_child();   /* t_take_pwrite's child (under fake-sysfs.so) */
     setenv("SRS_TESTING", "1", 1);
     printf("== cpu_hwread: the allow-lists\n");
     t_umc_family();
     t_umc_off();
+    printf("== cpu_hwread: the MSR allow-list (task 10)\n");
+    t_chr_denied_msrs();
+    t_chr_named_only();
+    t_chr_sweep();
+    t_chr_list_sane();
     printf("== burnerd_req: the four reads\n");
     t_parse();
     printf("== burnerd_hwread: cpu_pm_read per user, the refusals\n");
@@ -426,6 +682,9 @@ int main(void)
     }
     t_pm_cache();
     t_refusals();
+    printf("== burnerd_hwread: systemd's descriptors (task 10)\n");
+    t_take_fds();
+    t_take_pwrite(argv[0], argc > 1 ? argv[1] : NULL);
     printf("== fix round 1: nothing queues behind srs-root's lock or smu_mu\n");
     t_umc_no_queue();
     t_umc_smu_held();

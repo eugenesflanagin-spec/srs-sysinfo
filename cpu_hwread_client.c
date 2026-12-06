@@ -1,7 +1,8 @@
 /* cpu_hwread_client.c - the client of srs-burnerd's CPU hardware reads (SRS 4.0 "see everything", chain C, task 9). See
  * cpu_hwread.h. SRS only: never linked into the service (it asks the service through gpu_tune.c's gtune_bd_send).
  *
- * The requests are fixed text: {"method":"cpu_pm_read"} and {"method":"umc_read","channel":N} with N a number - never an
+ * The requests are fixed text: {"method":"cpu_pm_read"}, {"method":"msr_read"[,"msr":"0x.."]} (task 10; only an MSR of the
+ * allow-list) and {"method":"umc_read","channel":N} with N a number - never an
  * address. The refusal map is gtune_cpu_co's (gpu_tune.c, 3.2), with the same words: test mode, a sandbox, no service, not
  * set up, an older service (replaced at its next start), the driver loaded after the service started (the service's own
  * sentence). In any test mode only a test socket is asked (SRS_TESTING=1 and SRS_BURNERD_SOCKET naming a socket that is not
@@ -62,8 +63,12 @@ static int ask(const char *req, const char *what, int wait_ms, char **line, chr_
     if (rc && wait_ms < CHR_WAIT_MS) {   /* the item's short wait: the service may still wait for srs-root's lock, or be starting */
         free(*line);
         *line = NULL;
-        snprintf(m, sizeof m, "SRS's GPU service did not answer within %.1f s (srs-root may be reading the memory controller, or the "
-                 "service is just starting); try again in a few seconds", wait_ms / 1000.0);
+        if (!strcmp(what, "MSRs"))   /* (task 10: an MSR read waits for no lock; only a starting or busy service is slow) */
+            snprintf(m, sizeof m, "SRS's GPU service did not answer within %.1f s (it may be just starting); try again in a few seconds",
+                     wait_ms / 1000.0);
+        else
+            snprintf(m, sizeof m, "SRS's GPU service did not answer within %.1f s (srs-root may be reading the memory controller, or the "
+                     "service is just starting); try again in a few seconds", wait_ms / 1000.0);
         st_set(st, CHR_FAILED, "timeout", m);
         return -1;
     }
@@ -175,5 +180,103 @@ int chr_umc_read_within(int channel, int wait_ms, chr_umc *out, chr_status *st)
     out->age_ms = age >= 0 ? age : 0;
     st->age_ms = out->age_ms;
     free(line);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ msr_read (task 10) */
+/* "0x" + 1 .. 16 hex digits -> *v; 0 = read */
+static int hex64(const char *s, unsigned long long *v)
+{
+    unsigned long long x = 0;
+    int k = 0, h;
+    if (s[0] != '0' || s[1] != 'x') return -1;
+    for (s += 2; *s && k < 17; s++, k++) { if ((h = hexv(*s)) < 0) return -1; x = x << 4 | (unsigned)h; }
+    if (!k || k > 16 || *s) return -1;
+    *v = x;
+    return 0;
+}
+
+/* one row of an answer ({"msr":..,"name":..,"cpus":[..]}) into r: 0 = taken; -1 = not understood. want: the MSR expected */
+static int msr_take(const char *e, unsigned want, chr_msr *r)
+{
+    char w[24];
+    unsigned m = 0;
+    const char *cpus = e ? tj_key(e, "cpus") : NULL;
+    int i;
+    memset(r, 0, sizeof *r);
+    if (!cpus || !tj_text(tj_key(e, "msr"), w, sizeof w) || hex32(w, &m) || m != want) return -1;
+    r->msr = m;
+    snprintf(r->name, sizeof r->name, "%s", chr_msr_name(m) ? chr_msr_name(m) : "");   /* SRS's own name, not the answer's */
+    for (i = 0; i < CHR_MSR_CPUS; i++) {
+        const char *c = tj_at(cpus, i);
+        char vs[24];
+        int cpu = -1;
+        if (!c) break;
+        if (!tj_num(tj_key(c, "cpu"), &cpu) || cpu < 0 || cpu >= CHR_MSR_CPUS) return -1;
+        r->cpu[r->ncpu] = cpu;
+        r->ok[r->ncpu] = tj_text(tj_key(c, "value"), vs, sizeof vs) && !hex64(vs, &r->v[r->ncpu]);
+        r->ncpu++;
+    }
+    return 0;
+}
+
+/* one MSR (msr != 0) into *r, waiting at most wait_ms */
+static int msr_one(unsigned msr, int wait_ms, chr_msr *r, chr_status *st)
+{
+    char req[80], *line = NULL;
+    snprintf(req, sizeof req, "{\"method\":\"msr_read\",\"msr\":\"0x%08X\"}\n", msr);
+    if (ask(req, "MSRs", wait_ms, &line, st)) return -1;
+    if (msr_take(tj_key(line, "result"), msr, r)) {
+        st_set(st, CHR_FAILED, NULL, "SRS's GPU service gave an answer SRS does not understand");
+        free(line);
+        return -1;
+    }
+    st->age_ms = 0;
+    free(line);
+    return 0;
+}
+
+int chr_msr_read(unsigned msr, chr_msr *out, int max, int *n, chr_status *st) { return chr_msr_read_within(msr, CHR_WAIT_MS, out, max, n, st); }
+
+int chr_msr_read_within(unsigned msr, int wait_ms, chr_msr *out, int max, int *n, chr_status *st)
+{
+    char *line = NULL;
+    const chr_msr_range *L;
+    const char *res, *rows;
+    int nl = 0, i, k;
+    *n = 0;
+    memset(st, 0, sizeof *st);
+    st->age_ms = -1;
+    if (max < 1) { st_set(st, CHR_FAILED, NULL, "no room for an answer"); return -1; }
+    if (wait_ms <= 0 || wait_ms > CHR_WAIT_MS) wait_ms = CHR_WAIT_MS;
+    if (msr) {   /* one MSR: refused here, without asking, when it is not on the list (the service refuses it too) */
+        if (!chr_msr_allowed(msr)) { st_set(st, CHR_FAILED, "bad-request", "not an MSR SRS reads"); return -1; }
+        if (msr_one(msr, wait_ms, &out[0], st)) return -1;
+        *n = 1;
+        return 0;
+    }
+    L = chr_msr_list(&nl);
+    if (!ask("{\"method\":\"msr_read\"}\n", "MSRs", wait_ms, &line, st)) {   /* the named list in one answer */
+        res = tj_key(line, "result");
+        rows = res ? tj_key(res, "msrs") : NULL;
+        for (i = k = 0; rows && i < nl && k < max; i++) {
+            if (L[i].lo != L[i].hi) continue;
+            if (msr_take(tj_at(rows, k), L[i].lo, &out[k])) { rows = NULL; break; }
+            k++;
+        }
+        free(line);
+        if (!rows) { st_set(st, CHR_FAILED, NULL, "SRS's GPU service gave an answer SRS does not understand"); return -1; }
+        *n = k;
+        st->age_ms = 0;
+        return 0;
+    }
+    if (strcmp(st->code, "too-long")) return -1;   /* no service, an older one, not set up here, ...: said once */
+    /* too many CPUs for one answer: one request per named MSR, stopping at the first refusal */
+    for (i = k = 0; i < nl && k < max; i++) {
+        if (L[i].lo != L[i].hi) continue;
+        if (msr_one(L[i].lo, wait_ms, &out[k], st)) { *n = 0; return -1; }
+        k++;
+    }
+    *n = k;
     return 0;
 }

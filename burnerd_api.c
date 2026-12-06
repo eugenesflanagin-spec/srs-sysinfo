@@ -44,8 +44,8 @@ static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gp
                                     "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1",
                                     "cpu-co-read-v1",
                                     /* 4.0 chain C (protocol 1.8): cpu_pm_read (the PM table, once a second per user) and umc_read (one
-                                       memory channel's named UMC registers); msr-read-v1 and ec-read-v1 come with tasks 10 and 11 */
-                                    "cpu-pm-read-v1", "umc-read-v1" };
+                                       memory channel's named UMC registers); task 10: msr_read (msr-read-v1); ec-read-v1 comes with task 11 */
+                                    "cpu-pm-read-v1", "umc-read-v1", "msr-read-v1" };
 
 /* ------------------------------------------------------------------ the answer buffer */
 static void put(bd_buf *o, const char *s, size_t l)
@@ -238,6 +238,7 @@ static void a_status(bd_buf *o, bd_ctx *ctx)
     bs_status_json(o, ctx->uid);
     bb_status_json(o, ctx->uid);
     reset_watch_json(o, NULL);
+    bhr_status(o);   /* 4.0 chain C, task 10: "hw_read":{"msr_cpus":N} (the MSR descriptors systemd handed over) */
     {   /* 3.0 RTM (owner F6): CoolerControl and the graphics cards' fans, as the service decides it (only it can read
            CoolerControl's settings file, mode 0600): "none", "reads-only" (the fan may be changed), "controls", "unknown" */
         char ccm[1200], ccg[200];

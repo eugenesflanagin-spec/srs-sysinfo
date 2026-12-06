@@ -455,6 +455,7 @@ static int activated_fd(void)
     int fd = 3, yes = 0;
     socklen_t l = sizeof yes;
     if (!pid || !fds || atol(pid) != (long)getpid()) return -1;
+    fds = bhr_take_open_files(fds, getenv("LISTEN_FDNAMES"));
     unsetenv("LISTEN_PID"); unsetenv("LISTEN_FDS"); unsetenv("LISTEN_FDNAMES");
     if (strcmp(fds, "1")) { logf_("systemd handed over %s sockets; srs-burnerd expects exactly one", fds); return -2; }
     if (fstat(fd, &st) || !S_ISSOCK(st.st_mode) || getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &yes, &l) || !yes) {

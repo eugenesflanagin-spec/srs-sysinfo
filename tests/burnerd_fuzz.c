@@ -38,6 +38,7 @@
 #include "burner_profile.h"
 #include "burner_live.h"
 #include "burner_expert.h"
+#include "cpu_hwread.h"
 #include "tjson.h"
 
 #include <ftw.h>
@@ -163,6 +164,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (BDM_IS_HWREAD(rq.method) && (rq.has_pci || rq.wake || rq.has_session || rq.has_name || rq.want.override_lact)) abort();
         if (rq.method == BDM_UMC_READ && (!rq.has_channel || rq.channel < 0 || rq.channel > BD_UMC_MAX_CHANNEL)) abort();
         if (rq.method != BDM_UMC_READ && (rq.has_channel || rq.channel)) abort();
+        /* task 10: only msr_read carries an MSR, and only one of the allow-list - never a denied one (RAPL, an address) */
+        if (rq.has_msr && (rq.method != BDM_MSR_READ || !chr_msr_allowed(rq.msr) || chr_msr_denied(rq.msr) || !chr_msr_name(rq.msr))) abort();
+        if (!rq.has_msr && rq.msr) abort();
         if (rq.method == BDM_CPU_CO_READ && (rq.has_pci || rq.wake || rq.has_session || rq.has_name)) abort();   /* no fields at all */
         if (rq.method == BDM_VF_SNAPSHOT && !rq.has_pci) abort();
         if (rq.method == BDM_APPLY_LOCK && (!rq.want.has_lock || rq.want.lock_min_mhz < 1 || rq.want.lock_max_mhz < 1 || rq.want.unlock)) abort();
