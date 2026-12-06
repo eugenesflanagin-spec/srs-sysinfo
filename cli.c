@@ -6544,7 +6544,7 @@ static int cmd_cpu_monitor(int argc, char **argv)
     }
     cpu_signals();
     co = calloc(1, sizeof *co);
-    if (co) gtune_cpu_co(co);   /* the Curve Optimizer, once (read only, through SRS's GPU service): each sample shows it */
+    if (co && !nidx) gtune_cpu_co(co);   /* the Curve Optimizer, once (read only, through SRS's GPU service): each sample shows it. Not with --pm-index: the C-1 tool sends no SMU message beyond the PM table read */
     memset(&o, 0, sizeof o);
     so_text_init(&o, stdout);
     for (n = 0; !cpu_stop && (!count || n < count); n++) {
@@ -6670,6 +6670,7 @@ static int cpu_check_result(const cpk_status *st, char *msg, size_t mn)
             if (r[i].wrong && !found) ADD(found, "a wrong result in a step\n");
             if (r[i].mce > 0 && !found) ADD(found, "machine-check errors in a step\n");
             if (!st->stopped && r[i].mce < 0 && !r[i].did_not_run) { ADD(notposs, "machine checks were not watched in a step\n"); break; }
+            if (!r[i].did_not_run && !(r[i].avg_mhz > 0) && !notposs) ADD(notposs, "no core clock could be read in a step (no PM table clock and no cpufreq clock), so the table has no result for it\n");
         }
     } else if (st->kind == CPK_STRETCH) {
         cpk_stretch_row r[CT_MAX_CORES];

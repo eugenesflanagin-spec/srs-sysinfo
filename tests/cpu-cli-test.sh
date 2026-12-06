@@ -204,6 +204,20 @@ PY
 out=$(SRS_RSMU_DIR=$TMP/pmnan cli cpu monitor --once --json --pm-index 5,6 </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && jsok "$out" 'd["raw"]["values"][0]["value"] is None and d["raw"]["values"][1]["value"] is None and d["raw"]["values"][0]["bits"] == "0x7FC00000"' "a NaN / infinity in the table: null in --json (still strict JSON), the bits kept" || bad "NaN: exit $rc: $out"
 out=$(SRS_RSMU_DIR=$TMP/pmnan cli cpu monitor --once --pm-index 5 </dev/null 2>&1); has "$out" "not a number" "  ... and in text, said"
+echo "== monitor --pm-index sends no SMU message beyond the PM table read (the CO is read only by a plain monitor)"
+for i in 0 1 2 3; do printf '0x00%d00000 -25\n' "$i"; done >"$SMU/fake_co"
+python3 -I "$HERE/fdpass-launch.py" --socket "$SOCK" --file "$R/dev/cpu/0/msr:msr0" -- \
+    env SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log \
+    FAKE_SYSTEMCTL_DIR=$TMP/nonexistent LD_PRELOAD=$SHIM FAKE_SYSFS_ROOT=$R FAKE_SYSFS_LOG=$TMP/co.log "$BDT" >"$TMP/daemon-co.log" 2>&1 &
+DPID=$!
+for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon-co.log" 2>/dev/null && [ -S "$SOCK" ] && break; sleep 0.05; done
+: >"$TMP/co.log"
+out=$(SRS_BURNERD_SOCKET=$SOCK cli cpu monitor --once --pm-index 3 </dev/null 2>&1); rc=$?
+[ $rc = 0 ] && ok "--pm-index with the service running: exit 0" || bad "--pm-index with the service: exit $rc"
+grep -q "0xD5" "$TMP/co.log" && bad "--pm-index sent an SMU CO message (0xD5)" || ok "--pm-index: no 0xD5 message in the fake's log"
+out=$(SRS_BURNERD_SOCKET=$SOCK cli cpu monitor --once </dev/null 2>&1)
+grep -q "0xD5" "$TMP/co.log" && ok "a plain monitor still reads the CO (0xD5 seen: the test can tell)" || bad "a plain monitor read no CO (the check above proves nothing)"
+kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=
 echo "== monitor: nothing to read is never a clean sample"
 out=$(SRS_RSMU_DIR=$TMP/nodir cli cpu monitor --once --pm-index 3 </dev/null 2>&1); rc=$?
 [ $rc = 3 ] && has "$out" "needs the ryzen_smu driver" "no driver, --pm-index: exit 3 with the reason" || bad "no driver --pm-index: exit $rc: $out"
@@ -284,6 +298,12 @@ out=$(cli cpu checks vf --yes </dev/null 2>&1); rc=$?
 has "$out" "unconfirmed" "  ... the PM clock basis is open (C-1): the curve says unconfirmed"
 hasnt "$out" "mV per 100 MHz" "  ... and states no slope while it is"
 
+echo "== boost where no core clock could be read is not a clean run"
+cp -r "$R" "$TMP/root-noclk" 2>/dev/null; rm -f "$TMP"/root-noclk/sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq
+out=$(SRS_TEST_SYSFS_ROOT=$TMP/root-noclk SRS_RSMU_DIR=$TMP/nodir cli cpu checks boost --yes </dev/null 2>&1); rc=$?
+[ $rc = 3 ] && has "$out" "no core clock could be read" "boost with no clock readable: exit 3 with the reason" || { bad "boost with no clock: exit $rc"; echo "$out" | tail -8; }
+hasnt "$out" "done, nothing found" "  ... never \"done, nothing found\""
+rm -rf "$TMP/root-noclk"
 echo "== the load gate: a refusal exits 3 with its words"
 holdflock() {   # holdflock NAME: a child takes flock on the run lock NAME (as run_record.c does) until killed
     rm -f "$TMP/ready"
