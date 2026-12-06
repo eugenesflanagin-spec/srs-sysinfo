@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# tests/cpu-items-test.sh - SRS 4.0 chain C, the CPU items that come with "see everything" (this one: [cpu-monitor], task 4;
-# tasks 5 and 9-11 add their own sections). make test-cpu-see runs it. Through sysreport-search -save on a made-up ryzen_smu
+# tests/cpu-items-test.sh - SRS 4.0 chain C, the CPU items that come with "see everything" ([cpu-monitor], task 4;
+# [machine-checks] and `cpu mce --follow`, task 5; tasks 9-11 add their own sections). make test-cpu-see runs it. Through sysreport-search -save on a made-up ryzen_smu
 # folder (SRS_RSMU_DIR, the sentinel table 0x540104):
 #   - the item exists (--list), the page shows each core row of this PC and its cpufreq clock;
 #   - the researched limit rows read "not read (waits for a check on a real CPU)" and "Held back by" reads "not known";
 #   - with the test hook SRS_TEST_CPUSEE_CONFIRMED the limits and "Held back by" appear;
 #   - a missing driver folder, an unreadable pm_table and test mode without SRS_RSMU_DIR say why and show no SMU number.
+# [machine-checks] reads a made-up kernel log (SRS_TESTING=1 + SRS_TEST_CPUSEE_KMSG, raw /dev/kmsg records): the counts, one
+# plain-English line per report, "not checked" for a restricted log, "since the oldest kernel line still kept" for a wrapped
+# one, and `sysreport-search cpu mce --follow` printing a report appended while it runs. The real /dev/kmsg is never read.
 #   tests/cpu-items-test.sh SYSREPORT-SEARCH
 # SAFETY: made-up folders only; reads this PC's cpufreq / k10temp like every report (world-readable sysfs). No root, no SMU
 # command, no MSR, no write.
@@ -81,6 +84,71 @@ if [ "$(id -u)" != 0 ]; then
 fi
 O=$(unset SRS_RSMU_DIR; export SRS_TESTING=1; run '[cpu-monitor]')
 has "$O" "test mode: the real CPU is never read" "test mode without SRS_RSMU_DIR: nothing real is read"
+
+echo "== [machine-checks] on a made-up kernel log (mixed fixture: 8 reports)"
+n=$("$BIN" --list | grep -c '^machine-checks\b'); [ "$n" = 1 ] && ok "--list names machine-checks once" || bad "machine-checks listed $n times"
+mkrec() {   # fixture text -> raw /dev/kmsg records, first sequence number $2
+python3 -I - "$1" "$2" <<'PY2'
+import sys
+seq = int(sys.argv[2])
+for l in open(sys.argv[1]).read().splitlines():
+    if not l or l.startswith("#"): continue
+    print("6,%d,%d,-;%s" % (seq, 1000000 + seq * 1000, l)); seq += 1
+PY2
+}
+mkrec "$HERE/fixtures/mce-zen4-mixed.txt" 0 >| "$TMP/kmsg-mixed"
+mkrec "$HERE/fixtures/mce-zen4-mixed.txt" 1234 >| "$TMP/kmsg-wrapped"
+mc() { SRS_TESTING=1 SRS_TEST_CPUSEE_KMSG=$1 run '[machine-checks]'; }
+O=$(mc "$TMP/kmsg-mixed")
+has "$O" "Machine Checks" "the page has its title"
+has "$O" "since boot" "counted since boot"
+has "$O" "5  (the hardware fixed it)" "5 corrected"
+has "$O" "Uncorrected or deferred  2" "2 uncorrected or deferred"
+has "$O" "Logged but not decoded  1" "1 logged but not decoded"
+has "$O" "(deferred errors are counted with uncorrected ones in this version)" "the deferred note"
+has "$O" "Core 3  2 corrected" "Core 3: 2 corrected"
+has "$O" "Bank 3 (Decode Unit)  2 corrected, 1 uncorrected or deferred" "Bank 3 (Decode Unit)"
+has "$O" "Core 3: corrected error in the Decode Unit (bank 3) - the part of a core that decodes instructions; the hardware fixed it" "one plain-English line"
+has "$O" "Not one core's" "shared units are not put on a core"
+echo "== a wrapped log, a restricted log, a lost-lines log, test mode without the hook"
+O=$(mc "$TMP/kmsg-wrapped")
+has "$O" "since the oldest kernel line still kept" "wrapped: since the oldest kernel line still kept"
+hasnt "$O" "since boot" "wrapped: never since boot"
+O=$(SRS_TESTING=1 SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-mixed SRS_TEST_CPUSEE_KMSG_EPERM=1 run '[machine-checks]')
+has "$O" "Not checked: the kernel log cannot be read by this user" "restricted: not checked, with the reason"
+hasnt "$O" "0 errors" "restricted: never 0 errors"
+hasnt "$O" "no machine-check errors" "restricted: never clean"
+O=$(SRS_TESTING=1 SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-mixed SRS_TEST_CPUSEE_KMSG_OVERRUN=1 run '[machine-checks]')
+has "$O" "some kernel lines were lost: errors may have been missed" "lost lines are said"
+O=$(SRS_TESTING=1 run '[machine-checks]')
+has "$O" "test mode: the real kernel log is never read" "test mode without the hook: nothing real is read"
+: >| "$TMP/kmsg-empty"
+O=$(mc "$TMP/kmsg-empty")
+has "$O" "no machine-check errors in the kernel log since boot" "a fully read log with none says so"
+
+echo "== sysreport-search cpu mce"
+SRS_TESTING=1 SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-mixed timeout 20 "$BIN" cpu mce >"$TMP/cm.out" 2>&1; rc=$?
+[ $rc = 0 ] && ok "cpu mce exits 0" || bad "cpu mce exit $rc"
+has "$(cat "$TMP/cm.out")" "Core 3  2 corrected" "cpu mce prints the same counts"
+"$BIN" cpu >/dev/null 2>&1; [ $? = 2 ] && ok "cpu without a subcommand: usage, exit 2" || bad "cpu without a subcommand"
+"$BIN" cpu mce --bogus >/dev/null 2>&1; [ $? = 2 ] && ok "cpu mce --bogus: exit 2" || bad "cpu mce --bogus"
+SRS_TESTING=1 SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-mixed SRS_TEST_CPUSEE_KMSG_EPERM=1 timeout 20 "$BIN" cpu mce >"$TMP/cm.out" 2>&1; rc=$?
+[ $rc = 1 ] && ok "cpu mce on a restricted log: exit 1" || bad "cpu mce restricted: exit $rc"
+has "$(cat "$TMP/cm.out")" "Not checked" "... and says not checked"
+echo "== cpu mce --follow prints a report appended while it runs"
+cp "$TMP/kmsg-mixed" "$TMP/kmsg-follow"
+SRS_TESTING=1 SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-follow SRS_TEST_CPUSEE_QUIET_MS=200 timeout 12 "$BIN" cpu mce --follow >"$TMP/follow.out" 2>&1 &
+FPID=$!
+for i in $(seq 1 40); do grep -q "Following the kernel log" "$TMP/follow.out" 2>/dev/null && break; sleep 0.25; done
+printf '%s\n' '6,900,9999999,-;mce: [Hardware Error]: Machine check events logged' \
+  '6,901,9999999,-;[Hardware Error]: Corrected error, no action required.' \
+  '6,902,9999999,-;[Hardware Error]: CPU:7 (19:61:2) MC3_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9820000000010150' \
+  '6,903,9999999,-;[Hardware Error]: Decode Unit Ext. Error Code: 1' >> "$TMP/kmsg-follow"
+for i in $(seq 1 40); do grep -q "Core 7: corrected" "$TMP/follow.out" 2>/dev/null && break; sleep 0.25; done
+kill -TERM "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; frc=$?
+has "$(cat "$TMP/follow.out")" "Core 7: corrected error in the Decode Unit (bank 3)" "the new report is printed"
+has "$(cat "$TMP/follow.out")" "totals now: 6 corrected, 2 uncorrected or deferred, 1 logged but not decoded" "... with the new totals"
+[ "$frc" = 0 ] && ok "--follow ends cleanly on SIGTERM (exit 0)" || bad "--follow exit $frc"
 
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "ALL OK" || echo "cpu-items-test: FAILED"

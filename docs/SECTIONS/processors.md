@@ -28,6 +28,7 @@ items need the optional `ryzen_smu`, `zenergy` or `k10temp` drivers. Many pages 
 - [AMD Temperatures](#amd-temperatures) `amd-tmp`
 - [CPU Table](#cpu-table) `cpu`
 - [CPU Monitor](#cpu-monitor) `cpu-monitor`
+- [Machine Checks](#machine-checks) `machine-checks`
 - [CPU Description](#cpu-description) `cpu-bits`
 - [CPU Clocks](#cpu-clocks) `cpu-clocks`
 - [CPU Export](#cpu-export) `cpu-export`
@@ -331,6 +332,27 @@ plus the explanatory note. The page refreshes every 2 seconds in the window.
 **The PM table.** Read as your own user through the ryzen_smu driver (read-only). When it cannot be read as you, the page says "pm_table not readable as this user" and why. In a test run without a made-up folder (`SRS_RSMU_DIR`), nothing real is read: "test mode: the real CPU is never read". If the driver is missing the page says "needs the ryzen_smu driver" and shows no SMU number.
 
 **Where Linux gets it.** `/sys/devices/system/cpu/cpuN/cpufreq/` (`scaling_cur_freq`, `amd_pstate_prefcore_ranking`, `amd_pstate_highest_perf`, `energy_performance_preference`, `scaling_driver`), k10temp `temp*_input` (Tctl), the CPPC nominal frequency and TSC for the base clock, and `/sys/kernel/ryzen_smu_drv/pm_table`.
+
+---
+## Machine Checks  
+`machine-checks` - Linux data
+
+**In plain words.** A machine check is the CPU telling the kernel that its own hardware found an error: a bit that came out wrong in a cache, the memory controller or a core's execution unit. Most are **corrected** (the hardware fixed it and nothing was lost) and are only a warning sign; a few are not. This page counts every one the kernel has logged **since boot**, per core, per bank (the CPU's error-report slot for one unit) and per kind, each in plain words. It only reads the kernel log; it never changes anything. (SRS 4.0.)
+
+**What you see.**
+- **Counted** - "since boot". If the kernel log has wrapped (its oldest line is no longer the first line of the boot) it says "since the oldest kernel line still kept" instead; if more than 20 000 machine-check lines were logged it says "counts from the newest lines only". Both mean older reports are not in the counts.
+- **Corrected errors**, **Uncorrected or deferred** and **Logged but not decoded** - the totals. *Uncorrected* means the hardware could not fix it; *deferred* means bad data was found and marked, to be dealt with when something uses it. **In this version deferred errors are counted with uncorrected ones** ("(deferred errors are counted with uncorrected ones in this version)"); the two will be counted separately when the kernel-log reader reports them separately. *Logged but not decoded* is a "Machine check events logged" line that no decoded report ever followed: the kernel noted an error but did not say which core or unit, and it may have been corrected or not, so it is never counted as harmless.
+- **Per core** - "Core 3  2 corrected" for each core that had an error. A report that is not one core's (the shared L3 cache, the memory controller, other shared units, or a report that could not be tied to a core) is counted under **Not one core's** and never against the CPU that happened to be the one to report it.
+- **Per bank (unit)** - "Bank 3 (Decode Unit)  2 corrected, 1 uncorrected or deferred - the part of a core that decodes instructions". Bank numbers differ between CPU families; the unit name is what the kernel decoded.
+- **Newest reports** - up to 16, newest first, each as one sentence: "Core 3: corrected error in the Decode Unit (bank 3) - the part of a core that decodes instructions; the hardware fixed it".
+
+**Never "no errors" when the log was not fully read.** If this user may not read the kernel log (`kernel.dmesg_restrict=1`) the page says "Not checked: the kernel log cannot be read by this user" and how to read it. If the kernel log overran, it says "some kernel lines were lost: errors may have been missed". A wrapped or trimmed log is said as above. Only a log read completely, with nothing in it, says "no machine-check errors in the kernel log since boot".
+
+**Healthy / typical values.** None at all, or a single corrected error now and then. Many corrected errors in the same bank, the same core again and again, any "uncorrected or deferred" error, or errors together with crashes or freezes point to a stability problem; on a tuned PC a Curve Optimizer value, PBO setting or memory overclock that is a little too far is a common cause. A core that shows up again and again is the core to give a milder Curve Optimizer value. Errors in the Unified Memory Controller point to the memory (try the RAM at default speed, then run a memory test).
+
+**Live.** The page is a snapshot of the kernel log when it is shown. The same counts follow the log live in the CPU Tuning window while it is open, and on the command line with `sysreport-search cpu mce --follow`, which prints each new report as it arrives. Either rebuilds the counts from the whole kept log each time the log has been quiet for a second, so a burst of reports is never counted twice.
+
+**Where Linux gets it.** `/dev/kmsg` (the kernel log), read as your own user, read only. The lines are the kernel's machine-check decoder's own (`mce:` and `[Hardware Error]` lines, from the `edac_mce_amd` module on AMD); the plain words are the ones in Problems and errors (see its entries `mce-amd-corrected` and `mce-amd-detail`).
 
 ---
 ## CPU Table  

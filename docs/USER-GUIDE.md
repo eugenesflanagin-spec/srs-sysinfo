@@ -24,7 +24,7 @@ I wanted a Linux version of SIV (System Information Viewer) for myself, so I bui
 
 Other pages:
 
-- [SECTIONS/README.md](SECTIONS/README.md) - **Section Reference**: every one of the 563 items,
+- [SECTIONS/README.md](SECTIONS/README.md) - **Section Reference**: every one of the 564 items,
   field by field, what each value means, what is normal and what is not. Start here to *learn*.
 - [CLI-REFERENCE.md](CLI-REFERENCE.md) - every command-line command and option.
 - [GLOSSARY.md](GLOSSARY.md) - every technical word, in plain English.
@@ -86,7 +86,7 @@ It also has tools:
 Its main window puts everything in one place: an **Overview** that answers "Is my PC OK?", and
 one page per topic (processor, memory, sensors ...). For SIV users, the **classic view** looks and
 behaves like SIV, the long-running Windows tool, so they feel at home.
-It has all 538 of SIV 5.87's report items (563 in total with SRS's own extras):
+It has all 538 of SIV 5.87's report items (564 in total with SRS's own extras):
 
 - **364** show real Linux data.
 - **136** are hardware most PCs do not have (Itanium, IPMI, RAID cards...). On a normal PC they
@@ -539,7 +539,7 @@ The window follows your desktop's light or dark theme (see **Options -> Theme** 
 ### 6.1 The pages and the items on them
 
 Every page groups the items of one topic. "Item" is SRS's word for one table of information, such
-as **Sensor status** or **SMART drives**; there are 563 of them.
+as **Sensor status** or **SMART drives**; there are 564 of them.
 
 | Page | What it covers | Tabs |
 |---|---|---|
@@ -6132,7 +6132,7 @@ In the classic view:
 - **Menu -> Save Report...** (or **Ctrl+S**) saves SIV's default set of items as text.
   Default file name: `srs-report.txt` while **Options -> Redact identifiers in saved reports** is on
   (the default since 3.0), `srs-<hostname>.txt` when you untick it.
-- **Menu -> Save All Items...** saves every one of the 563 items. Default name: `srs-report-all.txt`
+- **Menu -> Save All Items...** saves every one of the 564 items. Default name: `srs-report-all.txt`
   (`srs-<hostname>-all.txt` with Redact off). Since 3.1 every item includes **Problems and errors** (`[problems]`): this start-up's warnings and errors from the kernel log and the journal, with their explanations. Redacted like the rest (the default), and in this item also IP addresses and your user name.
   On the author's PC this is about 52,000 lines and takes about 12 seconds.
 
@@ -6341,7 +6341,7 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
 
 ## 16. Known limits and differences from SIV
 
-- **Two views, same data.** The main window and the classic view show the same 563 items with the
+- **Two views, same data.** The main window and the classic view show the same 564 items with the
   same text. The classic panels' extra buttons (for example Features, ARP, PnP Dev) are items in
   their own right: in the main window find them under **All N items** on the page, or with the
   search box. **Open in window** shows any tab as the classic panel with its button row.

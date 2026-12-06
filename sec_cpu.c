@@ -35,6 +35,8 @@ static unsigned long long __rdtsc(void) { return 0; }
 #include <unistd.h>
 #include "cpu_pm.h"   /* 4.0: the PM table map and reader */
 #include "cpu_mon.h"   /* 4.0: the CPU monitor sample */
+#include "cpu_topo.h"
+#include "mce_monitor.h"   /* 4.0: the machine-check monitor */
 
 #define SYSCPU "/sys/devices/system/cpu"
 
@@ -2066,6 +2068,19 @@ static void s_cpu_monitor(srs_out *o)
     cpm_render_monitor(o, &s, NULL);
 }
 
+/* [machine-checks] 4.0: machine-check reports in the kernel log since boot, per core, bank and kind, in plain words (mce_monitor.c).
+   Read as this user (/dev/kmsg), once per rendering; a log this user cannot read, lost lines and a wrapped log are said, never "none" */
+static void s_machine_checks(srs_out *o)
+{
+    ct_core c[CT_MAX_CORES];
+    mcm_counts k;
+    int n = ct_cores(c, CT_MAX_CORES);
+    mcm *m = mcm_open(c, n > 0 ? n : 0, &k);
+    so_head(o, "Machine Checks");
+    mcm_render(o, &k);
+    mcm_close(m);
+}
+
 const srs_item sec_cpu[] = {
     { "cpus", "hardware", "CPU Summary", B_LINUX, 0, "/proc/cpuinfo", s_cpus, 0, "cpu" },
     { "cpu", "xxb", "CPU Table", B_LINUX, 0, "/sys/devices/system/cpu, cpufreq, amd_pstate", s_cpu, 2000, "cpu" },
@@ -2083,6 +2098,7 @@ const srs_item sec_cpu[] = {
     { "cpu-timer", "hardware", "CPU Timers", B_LINUX, 0, "clocksource, TSC", s_cpu_timer, 0, "cpu" },
     { "cpu-volts", "hardware", "CPU Voltages", B_LINUX, 0, "Super-I/O hwmon in0", s_cpu_volts, 1000, "cpu" },
     { "cpu-monitor", "hardware", "CPU Monitor", B_LINUX, 0, "cpufreq, k10temp, ryzen_smu PM table (read-only)", s_cpu_monitor, 1000, "cpu" },
+    { "machine-checks", "hardware", "Machine Checks", B_LINUX, 0, "/dev/kmsg (the kernel log, read-only)", s_machine_checks, 0, "cpu" },
     { "microcode", "hardware", "Microcode", B_LINUX, 0, "/sys/devices/system/cpu/cpu*/microcode", s_microcode, 0, "cpu" },
     { "speculation", "windows", "Speculation Control", B_LINUX, 0, "/sys/devices/system/cpu/vulnerabilities", s_speculation, 0, "cpu" },
     { "turbo-boost", "hardware", "Turbo Boost", B_LINUX, 0, "cpufreq boost, amd_pstate", s_turbo, 0, "cpu" },

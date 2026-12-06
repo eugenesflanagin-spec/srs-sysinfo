@@ -1,0 +1,78 @@
+/* mce_monitor.h - the machine-check monitor (SRS 4.0 "see everything", chain C, task 5).
+ *
+ * Counts the machine-check reports in the kernel log per core, per bank (unit) and per kind, since boot, then live while a
+ * window or `sysreport-search cpu mce --follow` keeps it open. It reads /dev/kmsg itself (as the user, read only, from the
+ * oldest record), keeps only the machine-check lines, and every time the log has been quiet for 1 s (and at open) runs
+ * the WHOLE kept text through mce_parse_text() again: the counts are rebuilt, never added up event by event, so a burst of
+ * "Machine check events logged" headers ahead of their blocks cannot be counted twice. mce_watch.c/.h are chain B's and are
+ * used here only through that one public function.
+ *
+ * Kind (F4): pairing class lines with events is not reliable (a block can start without a class line, one class line can cover
+ * two blocks), so "corrected or not" comes from mce_event.corrected alone. Until chain B's separate "deferred" member exists
+ * (request R3, Task 19) the second count is "uncorrected or deferred"; MCM_UNCORRECTED and MCM_DEFERRED stay empty.
+ *
+ * Never "no errors" when the log was not fully read: a log this user cannot read, lost lines (overrun), a log that has
+ * wrapped (the first record's sequence number is above 0: counted "since the oldest kernel line still kept", never "since
+ * boot") and more than MCM_KEEP_LINES machine-check lines (counts from the newest lines only) are each said.
+ *
+ * Test hooks (SRS_TESTING=1 only; the real /dev/kmsg is never read in a test): SRS_TEST_CPUSEE_KMSG=<file> raw /dev/kmsg
+ * records (or plain lines), read from its start and followed; SRS_TEST_CPUSEE_KMSG_EPERM=1 as dmesg_restrict;
+ * SRS_TEST_CPUSEE_KMSG_OVERRUN=1 counts one overrun; SRS_TEST_CPUSEE_QUIET_MS=<ms> replaces the 1 s quiet time.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef SRS_MCE_MONITOR_H
+#define SRS_MCE_MONITOR_H
+
+#include "cpu_topo.h"
+#include "mce_watch.h"
+
+#include <stddef.h>
+
+/* MCM_UNCORRECTED and MCM_DEFERRED are used only once B's mce_event kind member exists (request R3, Task 19);
+   until then every not-corrected decoded event is MCM_UNCORR_OR_DEFERRED */
+enum { MCM_CORRECTED, MCM_UNCORR_OR_DEFERRED, MCM_UNCORRECTED, MCM_DEFERRED, MCM_UNDECODED };
+typedef struct { int corrected, uncorr_or_deferred, uncorrected, deferred, undecoded; } mcm_n;
+
+#define MCM_LAST 16
+#define MCM_BANKS 64
+#define MCM_KEEP_LINES 20000
+
+/* core = the "Core N" (ct_core.index) of ev.cpu, filled by mcm_count in the counts' last[] list; -1 = not known (mcm_events leaves it -1) */
+typedef struct { mce_event ev; int kind; int core; } mcm_event;
+
+typedef struct {
+    int checked;                 /* 1 = the kernel log was read; 0 = not checked, why says why (the counts are then meaningless) */
+    char why[200];
+    int lost;                    /* times the kernel log overran: lines were lost, errors may have been missed */
+    int wrapped;                 /* the first record's sequence number was > 0: "since the oldest kernel line still kept" */
+    int trimmed;                 /* more than MCM_KEEP_LINES machine-check lines: counts from the newest lines only */
+    mcm_n total, shared;         /* shared = not one core's (mce_event.shared) */
+    int ncore;                   /* cores with at least one error, ascending: core[i] >= 0 is "Core N" (ct_core.index);
+                                    a CPU that is in no core of the list is stored as -1 - cpu */
+    int core[CT_MAX_CORES];
+    mcm_n per_core[CT_MAX_CORES];
+    int nbank, bank[MCM_BANKS];  /* banks with at least one error, ascending (shared units too) */
+    char what[MCM_BANKS][64];    /* the unit the first report of that bank named ("" = none) */
+    mcm_n per_bank[MCM_BANKS];
+    int nlast;
+    mcm_event last[MCM_LAST];    /* newest first */
+} mcm_counts;
+
+typedef struct mcm mcm;
+/* Reads the kernel log from its oldest record. NULL + out->checked 0 + out->why when it cannot be read. */
+mcm *mcm_open(const ct_core *c, int n, mcm_counts *out);
+/* Reads what is new; the counts are rebuilt when the log has been quiet for 1 s. out is always filled. Returns how many
+   more events the counts hold than at the last call (0 = nothing new). */
+int  mcm_poll(mcm *m, mcm_counts *out);
+void mcm_close(mcm *m);
+/* pure: mce_parse_text(text) with each event's kind from ev.corrected (cpu -1 and no bank or unit = MCM_UNDECODED).
+   Returns the events stored (at most max). */
+int  mcm_events(const char *text, mcm_event *ev, int max);
+/* pure: counts from scratch (the checked / why / lost / wrapped / trimmed members are left as they are) */
+void mcm_count(mcm_counts *k, const ct_core *c, int n, const mcm_event *e, int nev);
+/* "Core 3: corrected error in the Decode Unit (bank 3) - ...", one event in plain English */
+void mcm_line(const mcm_event *e, char *b, size_t n);
+struct srs_out;
+void mcm_render(struct srs_out *o, const mcm_counts *k);
+
+#endif

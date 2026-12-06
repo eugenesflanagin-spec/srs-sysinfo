@@ -289,6 +289,7 @@
 { "lookup", "sections-tools--lookup" },
 { "mac-address", "sections-network--mac-addresses" },
 { "machine", "sections-machine--machine" },
+{ "machine-checks", "sections-processors--machine-checks" },
 { "machine-opt", "sections-machine--machine-options" },
 { "makers", "sections-srs-items--maker-icons" },
 { "manifest", "sections-srs-items--siv-manifest" },

@@ -37,7 +37,7 @@ static double opt_num(const char *v)
 #endif
 
 static const char *USAGE =
-    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
+    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,cpu} ...\n";
 
 static const char *HELP =
     "SIV-style search for the native system report (srs-sysreport).\n"
@@ -224,6 +224,10 @@ static const char *HELP =
     "        Problems and errors (3.1): the PC's warnings and errors from the kernel log and the journal, repeats\n"
     "        grouped, each explained in plain words or marked unknown; --line explains one line from any PC;\n"
     "        --entries lists the explanations. Read only; identifiers removed unless --no-redact\n"
+    "  cpu mce [--follow]\n"
+    "        machine checks (4.0): the kernel log's machine-check reports since boot, counted per core, bank and kind in\n"
+    "        plain words; a log this user cannot read, lost lines or a wrapped log are said, never shown as no errors.\n"
+    "        --follow keeps reading and prints each new report. Read only (/dev/kmsg as this user)\n"
     "  update-lists [--list] [--yes]\n"
     "        download fresh pci.ids, usb.ids and pnp.ids from their official sources into\n"
     "        ~/.local/share/srs/lists (no root); SRS then uses the newer of these and the system's copies.\n"
@@ -6005,6 +6009,101 @@ static int cmd_explain(int argc, char **argv)
     ex_free(&own);
     return rc;
 }
+
+/* ---- cpu (SRS 4.0 "see everything", chain C): `cpu mce [--follow]`, the machine-check monitor (mce_monitor.c). Read only.
+   The other `cpu` subcommands (monitor, checks, status) come with their own tasks. ---- */
+#include "mce_monitor.h"
+
+static const char *const cpu_usage =
+    "usage: sysreport-search cpu mce [--follow]\n"
+    "  mce      machine-check reports in the kernel log since boot (4.0): counted per core, per bank (unit) and per kind,\n"
+    "           each in plain words. A log this user cannot read, lost lines and a wrapped log are said, never shown as\n"
+    "           \"no errors\".\n"
+    "  --follow keeps reading and prints every new report as it arrives (Ctrl+C ends it)\n"
+    "  Read only (/dev/kmsg as this user). Exit status: 0 done, 1 the kernel log could not be read, 2 usage.";
+
+static volatile sig_atomic_t cpu_stop;
+static void cpu_on_sig(int sig) { (void)sig; cpu_stop = 1; }
+
+static int cmd_cpu_mce(int argc, char **argv)
+{
+    int i, follow = 0;
+    ct_core c[CT_MAX_CORES];
+    mcm_counts k;
+    mcm *m;
+    srs_out o;
+    int n;
+    for (i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--follow")) follow = 1;
+        else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { puts(cpu_usage); return 0; }
+        else { fprintf(stderr, "cpu mce: unknown option '%s'\n%s\n", argv[i], cpu_usage); return 2; }
+    }
+    n = ct_cores(c, CT_MAX_CORES);
+    m = mcm_open(c, n > 0 ? n : 0, &k);
+    memset(&o, 0, sizeof o);
+    so_text_init(&o, stdout);
+    mcm_render(&o, &k);
+    fflush(stdout);
+    if (!m) return 1;
+    if (follow) {
+        struct sigaction sa;
+        int lost = k.lost;
+        static mcm_counts prev;
+        prev = k;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = cpu_on_sig;
+        sigaction(SIGINT, &sa, NULL);
+        sigaction(SIGTERM, &sa, NULL);
+        printf("\nFollowing the kernel log for new machine-check reports (Ctrl+C ends it)...\n");
+        fflush(stdout);
+        while (!cpu_stop) {
+            int more;
+            struct timespec ts = { 0, 250 * 1000000L };
+            nanosleep(&ts, NULL);
+            more = mcm_poll(m, &k);
+            {   /* which reports are new: the newest-first list is not in time order (a header no block matched always comes last),
+                   so compare it with the previous list report by report */
+                int j, q, used[MCM_LAST] = { 0 }, isnew[MCM_LAST] = { 0 }, nnew = 0;
+                for (j = 0; j < k.nlast; j++) {
+                    int hit = 0;
+                    for (q = 0; q < prev.nlast && !hit; q++)
+                        if (!used[q] && prev.last[q].kind == k.last[j].kind && prev.last[q].ev.cpu == k.last[j].ev.cpu &&
+                            prev.last[q].ev.bank == k.last[j].ev.bank && prev.last[q].ev.t_us == k.last[j].ev.t_us &&
+                            !strcmp(prev.last[q].ev.what, k.last[j].ev.what)) { used[q] = 1; hit = 1; }
+                    if (!hit) { isnew[j] = 1; nnew++; }
+                }
+                if (more > 0 || nnew > 0) {
+                    char b[600], tm[16];
+                    time_t now = time(NULL);
+                    struct tm lt;
+                    if (localtime_r(&now, &lt)) strftime(tm, sizeof tm, "%H:%M:%S", &lt); else snprintf(tm, sizeof tm, "--:--:--");
+                    for (j = k.nlast - 1; j >= 0; j--)   /* oldest of the new ones first */
+                        if (isnew[j]) { mcm_line(&k.last[j], b, sizeof b); printf("%s  %s\n", tm, b); }
+                    if (more > nnew) printf("%s  (%d more not listed: see the totals)\n", tm, more - nnew);
+                    printf("%s  totals now: %d corrected, %d uncorrected or deferred, %d logged but not decoded\n", tm,
+                           k.total.corrected, k.total.uncorr_or_deferred + k.total.uncorrected + k.total.deferred, k.total.undecoded);
+                    fflush(stdout);
+                }
+                prev = k;
+            }
+            if (k.lost > lost) {
+                printf("Some kernel lines were lost: errors may have been missed.\n");
+                fflush(stdout);
+                lost = k.lost;
+            }
+        }
+    }
+    mcm_close(m);
+    return 0;
+}
+
+static int cmd_cpu(int argc, char **argv)
+{
+    if (argc >= 3 && (!strcmp(argv[2], "-h") || !strcmp(argv[2], "--help"))) { puts(cpu_usage); return 0; }
+    if (argc >= 3 && !strcmp(argv[2], "mce")) return cmd_cpu_mce(argc, argv);
+    fprintf(stderr, "cpu: %s\n%s\n", argc >= 3 ? "unknown subcommand" : "a subcommand is needed", cpu_usage);
+    return 2;
+}
 #endif
 
 int srs_cli_main(int argc, char **argv)
@@ -6109,6 +6208,7 @@ int srs_cli_main(int argc, char **argv)
         srs_redact = redact_opt != 0;
         return cmd_explain(argc, argv);
     }
+    if (!strcmp(cmd, "cpu")) return cmd_cpu(argc, argv);   /* 4.0: cpu mce [--follow] */
     if (!strcmp(cmd, "intel-imc-dump")) return mt_intel_dump(stdout);   /* srs-root only (root): Intel memory timings, read-only */
 #endif
     if (!strcmp(cmd, "guide")) {

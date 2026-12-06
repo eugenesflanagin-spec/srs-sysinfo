@@ -21,7 +21,7 @@ SRS has four programs:
 So `srs-gui -save` and `sysreport-search -save` do the same thing.
 
 > **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`, `cycle`,
-> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists` and `explain`.
+> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists`, `explain` and `cpu` (4.0).
 
 > **zsh users:** quote anything with square brackets: `sysreport-search '-save=[cpuid]'`.
 > Without quotes zsh treats `[...]` as a file pattern and says "no matches found".
@@ -87,6 +87,7 @@ sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]   (3.1, read only)
 sysreport-search explain --line TEXT [--line TEXT ...] [--json] | --entries [--json] [--data DIR]
+sysreport-search cpu mce [--follow]                                                (4.0, read only)
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
 sysreport-search gpu-top|big-top [--list|--dump|--gpu-metrics|--drm-info|--pp-table|--process|--xdna|--smi|--tui] [-J] [--device N [--wake]] [--pc] [--interval MS] [-n COUNT]
 
@@ -111,7 +112,7 @@ Prints the usage text: every command, `-save`, `--list`, `guide`, the load comma
 `srs-gui` start options. Exit code 0.
 
 ```
-usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
+usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,cpu} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -296,6 +297,10 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Problems and errors (3.1): the PC's warnings and errors from the kernel log and the journal, repeats
         grouped, each explained in plain words or marked unknown; --line explains one line from any PC;
         --entries lists the explanations. Read only; identifiers removed unless --no-redact
+  cpu mce [--follow]
+        machine checks (4.0): the kernel log's machine-check reports since boot, counted per core, bank and kind in
+        plain words; a log this user cannot read, lost lines or a wrapped log are said, never shown as no errors.
+        --follow keeps reading and prints each new report. Read only (/dev/kmsg as this user)
   update-lists [--list] [--yes]
         download fresh pci.ids, usb.ids and pnp.ids from their official sources into
         ~/.local/share/srs/lists (no root); SRS then uses the newer of these and the system's copies.
@@ -330,7 +335,7 @@ The part in brackets describes how your copy was built.
 
 ### `--list`
 
-Lists every item SRS knows (563 lines), one per line:
+Lists every item SRS knows (564 lines), one per line:
 
 ```
 about                tuning    linux         siv      About SRS
@@ -2679,6 +2684,52 @@ usb 1-2: device descriptor read/64, error -71
 
 Exit status: 0 the list was read, or at least one `--line` was explained; 3 no line given with `--line` was explained
 (SRS does not know them yet); 1 no log could be read, or the `--data` folder does not load; 2 usage error.
+
+### `cpu` - machine checks and (later in 4.0) the CPU views
+
+**In plain words.** `cpu mce` counts the machine-check reports in the kernel log: errors the CPU's own hardware found,
+for example in a cache or the memory controller. Read only: nothing is changed and nothing is sent anywhere. It is
+the same as the **Machine Checks** item (User Guide: [Machine Checks](SECTIONS/processors.md#machine-checks)).
+
+```
+sysreport-search cpu mce [--follow]
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| (none) | Print the counts since boot, then exit | |
+| `--follow` | Keep reading the kernel log and print each new report as it arrives, with the new totals; Ctrl+C (or SIGTERM) ends it | off |
+
+The counts are per core, per bank (the CPU's error-report slot for one unit) and per kind (corrected;
+uncorrected or deferred; logged but not decoded), each in plain words. In this version a deferred error is counted
+with the uncorrected ones. Reports that are not one core's (the shared L3 cache, the memory controller, other shared
+units) are counted under "Not one core's". The kernel log is read as your own user (`/dev/kmsg`). It never says "no
+errors" when the log was not fully read:
+
+- where only root may read the log (`kernel.dmesg_restrict=1`) it says "Not checked: the kernel log cannot be read by this user" and exits 1;
+- when the kernel log overran it says "some kernel lines were lost: errors may have been missed";
+- when the log has wrapped it says "since the oldest kernel line still kept" instead of "since boot";
+- when more than 20 000 machine-check lines were logged it says "counts from the newest lines only".
+
+```
+$ sysreport-search cpu mce
+Counted  since boot
+Corrected errors  3  (the hardware fixed it)
+Uncorrected or deferred  0
+
+Per core
+Core 3  3 corrected
+
+Per bank (unit)
+Bank 3 (Decode Unit)  3 corrected - the part of a core that decodes instructions
+
+Newest reports (newest first)
+Core 3: corrected error in the Decode Unit (bank 3) - the part of a core that decodes instructions; the hardware fixed it
+...
+```
+
+Exit code 0: shown (or followed until stopped); 1: the kernel log could not be read; 2: a bad option or no subcommand.
+The other `cpu` subcommands of 4.0 (`monitor`, `checks`, `status`) are documented with their own pages.
 
 ### `update-lists` - newer hardware name lists (2.4)
 
