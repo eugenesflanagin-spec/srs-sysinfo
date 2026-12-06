@@ -4,6 +4,8 @@
  * follows the forking thread): /proc/self/exe --memtest-engine, stdin = the command pipe, stdout = the event pipe,
  * stderr = $XDG_CACHE_HOME/srs/memtest-engine.log ($HOME/.cache when XDG_CACHE_HOME is unset). /proc/self/exe runs the
  * same inode after a package upgrade, so the two ends are always the same build.
+ * Every fd the child dups onto 0..2 is moved to 3 or above first, so an SRS started with fd 0, 1 or 2 closed cannot
+ * cross them (stderr on the event pipe).
  *
  * The protocol: fixed 1024-byte records (mtk_msg), one write() each (< PIPE_BUF: atomic, so threads never interleave).
  * Every received record goes through mtk_check before use. A partial record at EOF is discarded.
@@ -18,16 +20,22 @@
               nworkers_cross is informational (the engine pairs cross-check over the areas it still has, any two or more).
  *              Answered by PROGRESS / ERROR / HOLD / SIGBUS records and one STEP_END, or by FAIL (the step did not run;
  *              the engine waits for the next command), e.g. a burst larger than the words the step verifies.
- *     STOP     the running step ends at the next chunk boundary (a hold: within 100 ms) with status STOPPED.
- *     SHRINK   keep = k: the areas of workers >= k are unlocked and unmapped at the next chunk boundary (all workers park
- *              there; cross-check peers are re-paired over the workers left), answered by SHRUNK. The released workers
- *              stay pinned and idle for the rest of the run (ruling R-h). During a step SHRUNK comes before STEP_END.
+ *     STOP     the running step ends with status STOPPED within one heartbeat block (2^20 words inside a sweep; a hold:
+ *              within 100 ms). The unit it cut short is not counted (units_done counts whole units).
+ *     SHRINK   keep = k: the areas of workers >= k are unlocked and unmapped, answered by SHRUNK. In a plain step the
+ *              workers park at the next heartbeat block; in a cross-check step the whole group parks at its next unit
+ *              boundary (a peer still reads the area until the ring is re-paired there). The released workers stay
+ *              pinned and idle for the rest of the run (ruling R-h). During a step SHRUNK comes before STEP_END.
  *     QUIT     stop, free everything, exit 0. EOF on stdin means the same.
  *   engine -> controller
  *     READY    workers, per_mib, locked_mib (lock_partial + why when not all of it), huge_pct (-1 = not readable),
  *              pin_failed (workers left unpinned: their CPU is outside the engine's allowed CPUs at start, or pinning
  *              failed; why names the CPUs), llc_bytes + llc_fallback (mtest_llc_read: the run record keeps the flag).
- *     PROGRESS per worker, at most every 100 ms (the first chunk of a step always).
+ *     PROGRESS per worker: at a finished unit, at most every 100 ms (the first unit of a step always), and the
+ *              heartbeat: at most once a second for a worker whose kernels made a beat (every 2^20 words,
+ *              memtest_algo.h) or that is parked at a give-back or in a refresh hold. THE WATCHDOG'S MEANING
+ *              (integrator ruling, fix round 1): no PROGRESS for 10 s = no heartbeat for 10 s = a hang; one unit may
+ *              take far longer (a whole-area stride unit is about 15 s at 20 GB). units_done = the last finished unit.
  *     ERROR    full records, at most 256 per step (all workers together); STEP_END has every count.
  *     HOLD     once a second during a refresh hold: the seconds left.
  *     SIGBUS   the kernel took a page away (BUS_MCEERR_AR/AO): worker = the area's owner, code, the address. That worker's
@@ -49,7 +57,8 @@
  * the made-up address of word w of worker 0 right after worker 0 writes it; hang:<test> = worker 0 sleeps without
  * finishing chunks in that test; oom = raise(SIGKILL) after READY), SRS_TEST_MEMTEST_NOLOCK (mlock fails at once),
  * SRS_TEST_MEMTEST_ALLOC_DELAY_MS (a sleep per granule), SRS_TEST_MEMTEST_MEMAVAIL (the lock floor reads it),
- * SRS_TEST_MEMTEST_PROTO=garbage|short (one bad record instead of READY, then exit).
+ * SRS_TEST_MEMTEST_PROTO=garbage|short (one bad record instead of READY, then exit), SRS_TEST_MEMTEST_BLOCK_DELAY_MS (a
+ * sleep in every heartbeat block: a slow unit, for the heartbeat and Stop tests).
  *
  * x86-64 Linux only: elsewhere mtk_engine_main answers FAIL and returns 2, mtk_spawn refuses (mtest_available() is 0).
  *

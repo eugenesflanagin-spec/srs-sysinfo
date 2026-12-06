@@ -696,7 +696,7 @@ static void eng_env(void)
     char p[600];
     static const char *const off[] = { "SRS_TEST_SYSFS_ROOT", "SRS_TEST_MEMTEST_FAULT", "SRS_TEST_MEMTEST_NOLOCK",
         "SRS_TEST_MEMTEST_ALLOC_DELAY_MS", "SRS_TEST_MEMTEST_PROTO", "SRS_TEST_MEMTEST_NOAFFINITY", "SRS_TEST_CYCLER_KMSG",
-        "SRS_TEST_MEMTEST_PSI" };
+        "SRS_TEST_MEMTEST_PSI", "SRS_TEST_MEMTEST_BLOCK_DELAY_MS" };
     for (size_t i = 0; i < sizeof off / sizeof *off; i++) unsetenv(off[i]);
     setenv("SRS_TESTING", "1", 1);
     setenv("SRS_TEST_MEMTEST_MB", "64", 1);
@@ -1333,6 +1333,150 @@ static void t_eng_stop_in_alloc(void)
     eng_env();
 }
 
+/* ------------------------------------------------------------------ fix round 1: the heartbeat inside a unit */
+
+static unsigned long long blk_calls;
+static void count_block(void *u) { (void)u; blk_calls++; }
+static void t_algo_beat(void)
+{
+    size_t words = (5u << 20) / 2;                                         /* 2.5 Mi words: 2 beats per whole sweep */
+    uint64_t *a = calloc(words, 8);
+    CHECK(a != NULL);
+    if (!a) return;
+    for (int t = 0; t < MT_NTESTS; t++) {
+        mtest_step st; memset(&st, 0, sizeof st);
+        st.test = t; st.enabled = 1; st.time_pct = 100; st.seed = 77; st.rounds = 4; st.stride_s = 3;
+        mtest_job j; memset(&j, 0, sizeof j);
+        unsigned long long beat = 0; blk_calls = 0;
+        j.st = &st; j.area = a; j.words = words; j.units = 1; j.nworkers = 1; j.isa = CM_ISA_AUTO; j.llc_bytes = 1 << 20;
+        j.beat = &beat; j.on_block = count_block;
+        mtest_jobres r;
+        mtest_algo_run(&j, &r);
+        CHECK_EQ(r.errors, 0); CHECK_EQ(r.status, MTJ_DONE);
+        CHECK(beat >= 1); CHECK_EQ(blk_calls, beat);                       /* every test beats inside its unit */
+        if (beat < 1) printf("  no beat in %s\n", mtest_test_id[t]);
+        if (t == MT_OWN_ADDRESS) CHECK_EQ(beat, 8);                        /* 4 sweeps x (3 blocks - 1) */
+        if (t == MT_MARCH) CHECK_EQ(beat, 12);                             /* 6 sweeps x 2 */
+    }
+    mtest_job j; memset(&j, 0, sizeof j);                                 /* NULL beat and on_block: nothing called */
+    mtest_step st; memset(&st, 0, sizeof st); st.test = MT_RANDOM; st.enabled = 1; st.time_pct = 100;
+    j.st = &st; j.area = a; j.words = words; j.units = 1; j.nworkers = 1;
+    blk_calls = 0; mtest_jobres r; mtest_algo_run(&j, &r);
+    CHECK_EQ(blk_calls, 0); CHECK_EQ(r.errors, 0);
+    free(a);
+}
+
+/* a test-mode unit made slow (400 ms per block, 8 blocks): PROGRESS keeps coming at least once a second although one
+   unit takes about 3 s, longer than a shrunk watchdog window of 1.5 s */
+static double tnow(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
+static void t_eng_heartbeat(void)
+{
+    eng_env();
+    setenv("SRS_TEST_MEMTEST_BLOCK_DELAY_MS", "400", 1);
+    eng_t e; mtk_msg rd, s, m;
+    if (eng_start(&e) || eng_alloc(&e, 1, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    eng_stepmsg(&s, MT_RANDOM, 0, 1, 0, 0);                                /* one whole-area unit: 8 sweeps of 2 blocks */
+    eng_cmd(&e, &s);
+    double t0 = tnow(), last = t0, gap = 0; int nprog = 0, end = 0;
+    while (tnow() - t0 < 9) {
+        int g = eng_get(&e, &m, 2000);
+        if (g != 1) break;
+        if (m.type == MTK_PROGRESS) { double t = tnow(); if (t - last > gap) gap = t - last; last = t; nprog++; }
+        if (m.type == MTK_STEP_END) { end = 1; if (tnow() - last > gap) gap = tnow() - last; break; }
+    }
+    double took = tnow() - t0;
+    CHECK_EQ(end, 1);
+    CHECK(took > 2.5);                                                     /* the unit really was slow */
+    CHECK(gap < 1.5);                                                      /* a heartbeat at least every ~1 s */
+    CHECK(nprog >= 2);
+    if (gap >= 1.5 || took <= 2.5) printf("  unit %.2f s, longest gap without PROGRESS %.2f s, %d PROGRESS\n", took, gap, nprog);
+    CHECK_EQ(m.u.end.errors, 0); CHECK_EQ(m.u.end.units_done, 1);
+    eng_quit(&e);
+}
+
+/* Stop and give-back take effect within a block, not a unit (non-cross; Stop also in a cross-check step) */
+static void t_eng_stop_in_block(void)
+{
+    for (int cross = 0; cross < 2; cross++) {
+        eng_env();
+        setenv("SRS_TEST_MEMTEST_BLOCK_DELAY_MS", "400", 1);
+        eng_t e; mtk_msg rd, s, k; eng_run r;
+        if (eng_start(&e) || eng_alloc(&e, 2, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+        eng_stepmsg(&s, MT_RANDOM, 0, 3, 0, cross);                        /* three units of ~3 s each */
+        memset(&r, 0, sizeof r);
+        eng_cmd(&e, &s);
+        struct timespec ts = { 1, 0 }; nanosleep(&ts, NULL);
+        double t0 = tnow();
+        mtk_init(&k, MTK_STOP); eng_cmd(&e, &k);
+        if (eng_collect(&e, &r, 4000) == 1) {
+            double dt = tnow() - t0;
+            CHECK_EQ(r.end.type, MTK_STEP_END); CHECK_EQ(r.end.u.end.status, MTJ_STOPPED);
+            CHECK(dt < 1.0);                                               /* one block is 0.4 s; a unit is ~3 s */
+            if (dt >= 1.0) printf("  cross %d: STOP took %.2f s\n", cross, dt);
+            CHECK_EQ(r.end.u.end.errors, 0);                               /* the stopped unit's stale reads not counted */
+            CHECK_EQ(r.end.u.end.units_done, 0);
+        } else { printf("  cross %d: no STEP_END after STOP\n", cross); fails++; eng_log(&e); }
+        eng_quit(&e);
+    }
+    eng_env();                                                             /* a give-back inside a unit (non-cross) */
+    setenv("SRS_TEST_MEMTEST_BLOCK_DELAY_MS", "400", 1);
+    eng_t e; mtk_msg rd, s, k, m;
+    if (eng_start(&e) || eng_alloc(&e, 2, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
+    eng_stepmsg(&s, MT_RANDOM, 0, 1, 0, 0);
+    eng_cmd(&e, &s);
+    struct timespec ts = { 1, 0 }; nanosleep(&ts, NULL);
+    double t0 = tnow();
+    mtk_init(&k, MTK_SHRINK); k.u.shrink.keep = 1; eng_cmd(&e, &k);
+    CHECK_EQ(eng_wait(&e, MTK_SHRUNK, &m, 3000), 1);
+    CHECK_EQ(m.type, MTK_SHRUNK); CHECK_EQ(m.u.shrunk.workers, 1);
+    double dt = tnow() - t0;
+    CHECK(dt < 1.0);
+    if (dt >= 1.0) printf("  give-back took %.2f s\n", dt);
+    eng_run r; memset(&r, 0, sizeof r);
+    if (eng_collect(&e, &r, 6000) == 1) { CHECK_EQ(r.end.u.end.status, MTJ_DONE); CHECK_EQ(r.end.u.end.errors, 0); CHECK_EQ(r.end.u.end.units_done, 1); }
+    eng_quit(&e);
+    eng_env();
+}
+
+/* M-1: SRS started with some of fds 0..2 closed: the engine's log and pipes must never land there (events intact, and
+   the engine's own lines reach its log file) */
+static int log_has_pid(int pid)
+{
+    char p[600], l[400], want[64];
+    snprintf(p, sizeof p, "%s/cache/srs/memtest-engine.log", eng_dir);
+    snprintf(want, sizeof want, "memtest-engine[%d]: started", pid);
+    FILE *f = fopen(p, "r"); int hit = 0;
+    while (f && fgets(l, sizeof l, f)) hit |= strstr(l, want) != NULL;
+    if (f) fclose(f);
+    return hit;
+}
+static void t_eng_closed_stdio(void)
+{
+    static const int sets[3][3] = { { 1, -1, -1 }, { 0, -1, -1 }, { 0, 1, 2 } };   /* stdout; stdin; all three */
+    for (int c = 0; c < 3; c++) {
+        eng_env();
+        fflush(stdout);
+        pid_t p = fork();
+        if (p == 0) {
+            for (int k = 0; k < 3; k++) if (sets[c][k] >= 0) close(sets[c][k]);
+            int f0 = fails, epid = -1;
+            eng_t e; mtk_msg rd, s; eng_run r;
+            if (eng_start(&e) || eng_alloc(&e, 1, 16, NULL, &rd)) { eng_finish(&e, 0); _exit(2); }
+            epid = e.pid;
+            eng_stepmsg(&s, MT_OWN_ADDRESS, 0, 1, 0, 0);
+            if (eng_step(&e, &s, &r, 8000) != 1 || r.end.type != MTK_STEP_END || r.end.u.end.errors) fails++;
+            eng_quit(&e);
+            if (!log_has_pid(epid)) _exit(3);
+            _exit(fails == f0 ? 0 : 1);
+        }
+        int st = -1;
+        if (p > 0) waitpid(p, &st, 0);
+        CHECK(p > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+        if (!(WIFEXITED(st) && WEXITSTATUS(st) == 0)) printf("  closed set %d: helper exit status 0x%x (2 alloc, 1 records, 3 log)\n", c, st);
+    }
+    eng_env();
+}
+
 /* alias memory only when the alias fault asks for it */
 static void t_eng_alias_only_when_asked(void)
 {
@@ -1376,7 +1520,9 @@ int main(int argc, char **argv)
         { "t_eng_sigbus_cross", t_eng_sigbus_cross }, { "t_eng_shrink", t_eng_shrink }, { "t_eng_stop_hold", t_eng_stop_hold },
         { "t_eng_nolock", t_eng_nolock }, { "t_eng_affinity_subset", t_eng_affinity_subset }, { "t_eng_pdeathsig", t_eng_pdeathsig },
         { "t_eng_hooks", t_eng_hooks }, { "t_eng_alias_only_when_asked", t_eng_alias_only_when_asked },
-        { "t_eng_stop_in_alloc", t_eng_stop_in_alloc },
+        { "t_eng_stop_in_alloc", t_eng_stop_in_alloc }, { "t_algo_beat", t_algo_beat },
+        { "t_eng_heartbeat", t_eng_heartbeat }, { "t_eng_stop_in_block", t_eng_stop_in_block },
+        { "t_eng_closed_stdio", t_eng_closed_stdio },
     };
     const char *only = getenv("MEMTEST_UNIT_ONLY");                       /* a debugging aid: run the named tests only */
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) {

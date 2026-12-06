@@ -49,7 +49,13 @@
  * end, min(n, 2 x llc_bytes / nworkers) bytes (R3-1). res.flushes counts the units that were flushed, res.nt_chunks the units written with
  * non-temporal stores.
  *
- * Stop is checked only at unit (chunk) boundaries: a chunk is never left half-checked.
+ * Stop is checked only at unit (chunk) boundaries: a chunk is never left half-checked by the kernels themselves.
+ *
+ * The heartbeat (Task 6 fix round 1): every sweep runs in blocks of MTEST_BEAT_WORDS (2^20) words; between two blocks of
+ * a sweep the kernels bump *job.beat (relaxed) and call job.on_block(u). A unit can take many seconds on a large area
+ * (a whole-area stride unit about 15 s at 20 GB), so the engine sends PROGRESS from these beats ("no heartbeat for
+ * 10 s" is the watchdog's meaning), and its on_block is where Stop and a give-back take effect inside a unit: it may
+ * siglongjmp out of the job (the unit is then not counted). Both NULL: no beat, no call (the tests' path).
  *
  * Fault injection (test runs only, spec 11.1, memtest_fault.h): with job.faults != NULL the kernels call the mf_* hooks at
  * chunk boundaries (mf_pre_write / mf_post_write around every write phase, with the words it wrote: the chunk, or for the
@@ -79,6 +85,7 @@
 #include "memtest_profile.h"
 
 enum { MTE_READ = 1, MTE_STORED = 2 };
+#define MTEST_BEAT_WORDS (1u << 20)                  /* the heartbeat block: 2^20 words = 8 MiB */
 typedef struct {
     int step, seq, cycle, pass, worker, cpu, kind, test;     /* worker = the area's owner (cross-check: the writer) */
     unsigned long long offset, vaddr, read, expect;   /* offset in bytes in the worker's area */
@@ -100,6 +107,8 @@ typedef struct {
                                                 group does not stop) every worker calls on_gate(u) there, after the
                                                 boundary's waits and before the unit reads area/peer (the engine parks) */
     void (*on_gate)(void *u);
+    unsigned long long *beat;                /* heartbeat: +1 every MTEST_BEAT_WORDS words inside a sweep (NULL = none) */
+    void (*on_block)(void *u);               /* called at the same points; may siglongjmp out of the job (NULL = none) */
     void (*on_error)(void *u, const mtest_err *e);
     void (*on_chunk)(void *u, unsigned long long units_done);
     int  (*hold_fn)(void *u, double seconds); /* fade: 0 = held fully, 1 = stopped */

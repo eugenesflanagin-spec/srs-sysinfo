@@ -6,7 +6,9 @@
  * write() each from whichever thread has them (< PIPE_BUF: atomic).
  *
  * The rules this file keeps:
- *  - ONE mtest_algo_run per worker per STEP: a give-back parks the workers inside on_chunk / the hold, or, in a cross-check
+ *  - the heartbeat: the kernels beat every 2^20 words (memtest_algo.h); the main thread turns beats, parked workers and
+ *    holds into PROGRESS at most once a second, and on_block is where Stop (any step) and a SIGBUS leave a unit.
+ *  - ONE mtest_algo_run per worker per STEP: a give-back parks the workers at a heartbeat block / on_chunk / the hold, or, in a cross-check
  *    step, at the unit boundary the whole group latched (mtest_cross_boundary's on_gate): a gate, it never
  *    returns and re-calls, so mf_begin_step (the once-per-step burst) runs once per job.
  *  - one stop flag per step, shared by every job (the cross-check latch reads it from whichever thread is serial).
@@ -200,7 +202,7 @@ extern char **environ;
 _Static_assert(MF_BURST_MAX <= (1 << 20) / 8 / 2, "MF_BURST_MAX needs the 1 MiB minimum test-mode area");
 
 enum { T_NONE, T_ALLOC, T_STEP, T_EXIT };
-enum { LEFT_NO, LEFT_BUS, LEFT_RELEASED };
+enum { LEFT_NO, LEFT_BUS, LEFT_RELEASED, LEFT_STOP };   /* LEFT_STOP: Stop inside a unit (that unit not counted) */
 
 typedef struct {
     int idx, cpu, pin_ok;
@@ -218,6 +220,9 @@ typedef struct {
     sigjmp_buf jb; volatile int armed;
     unsigned long long errs, rerrs, serrs, ignored; unsigned bit[64];
     struct timespec last_prog; int prog_sent;
+    unsigned long long beat, beat_sent, units_now;   /* beat: the kernels' heartbeat (atomic); units_now: units done */
+    int holding;                    /* atomic: in a refresh hold */
+    double hb_t;                    /* main thread: when it last sent this worker a heartbeat PROGRESS */
     /* SIGBUS slot (the handler writes it) */
     int bus_hit, bus_code, bus_sent; uintptr_t bus_addr;
 } mtk_worker;
@@ -240,6 +245,7 @@ static struct {
     unsigned long long llc_bytes; int llc_fallback;
     cpu_set_t start_set; int have_set;
     int lock_stop; char lock_why[120];
+    int block_delay_ms;             /* test hook SRS_TEST_MEMTEST_BLOCK_DELAY_MS: a slow unit (sleep per heartbeat block) */
     int bus_other_hit, bus_other_code, bus_other_sent; uintptr_t bus_other_addr;
 } E;
 
@@ -358,6 +364,7 @@ static void bus_hook(void *u, size_t word)
 
 /* ---------------------------------------------------------------- the gate, progress, errors, holds */
 
+static int stopped(void) { return __atomic_load_n(&E.stop, __ATOMIC_ACQUIRE); }
 static void leave(mtk_worker *wk, int why)
 {
     wk->left = why;
@@ -386,9 +393,24 @@ static void bus_leave(mtk_worker *wk)
     leave(wk, LEFT_BUS);
 }
 static void on_gate(void *u) { gate(u); }                    /* cross-check: the group's latched boundary */
+/* every 2^20 words inside a sweep (memtest_algo.h's heartbeat): Stop and a SIGBUS leave the job here; a non-cross step
+   parks here for a give-back. A cross-check group parks only at its latched unit boundary (a parked worker mid-unit
+   would leave the others waiting at a barrier), so a give-back during a cross-check step completes at the next unit. */
+static void on_block(void *u)
+{
+    mtk_worker *wk = u;
+    for (int d = E.block_delay_ms; d > 0 && !stopped(); d -= 50) nap_ms(d > 50 ? 50 : d);   /* test hook only */
+    if (stopped() && wk->armed) {                            /* the group's stand-ins finish the unit's barrier waits */
+        __atomic_store_n(&wk->stale, 1, __ATOMIC_RELEASE);
+        leave(wk, LEFT_STOP);
+    }
+    bus_leave(wk);
+    if (!E.cross) gate(wk);
+}
 static void on_chunk(void *u, unsigned long long done)
 {
     mtk_worker *wk = u;
+    __atomic_store_n(&wk->units_now, done, __ATOMIC_RELAXED);
     bus_leave(wk);
     if (!E.cross) gate(wk);                                  /* a cross-check group parks at the latched boundary */
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
@@ -419,14 +441,14 @@ static void on_error(void *u, const mtest_err *e)
         out(&m);
     }
 }
-static int stopped(void) { return __atomic_load_n(&E.stop, __ATOMIC_ACQUIRE); }
 static int hold_fn(void *u, double seconds)
 {
     mtk_worker *wk = u;
     double t0 = now_s(), end = t0 + seconds, next = t0;
+    __atomic_store_n(&wk->holding, 1, __ATOMIC_RELEASE);
     for (;;) {
         double t = now_s();
-        if (stopped()) return 1;
+        if (stopped()) { __atomic_store_n(&wk->holding, 0, __ATOMIC_RELEASE); return 1; }
         bus_leave(wk);
         gate(wk);
         if (wk->idx == E.lead && t >= next) {               /* HOLD once a second, from one worker */
@@ -436,7 +458,7 @@ static int hold_fn(void *u, double seconds)
             out(&m);
             next += 1.0;
         }
-        if (t >= end) return 0;
+        if (t >= end) { __atomic_store_n(&wk->holding, 0, __ATOMIC_RELEASE); return 0; }
         double s = end - t;
         nap_ms(s > 0.1 ? 100 : (int)(s * 1000) + 1);
     }
@@ -520,8 +542,9 @@ static void worker_step(mtk_worker *wk)
             wk->armed = 0;
             __atomic_store_n(&wk->in_job, 0, __ATOMIC_RELEASE);
         }
-    } else {                                                 /* left early: a SIGBUS, or given back */
+    } else {                                                 /* left early: a SIGBUS, Stop, or given back */
         wk->armed = 0;
+        __atomic_store_n(&wk->holding, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&wk->in_job, 0, __ATOMIC_RELEASE);
         if (E.cross) mtest_cross_standin(&wk->job, mtest_barrier_waits() - wk->w0);
     }
@@ -680,6 +703,27 @@ static unsigned long long nonresident(void)
     return k;
 }
 
+/* The heartbeat (fix round 1): at most once a second per worker, PROGRESS for every worker of the step whose beat moved,
+   or that is parked at a gate or in a refresh hold, so "no PROGRESS for 10 s" means a hang, not a long unit. */
+static void heartbeat(void)
+{
+    double t = now_s();
+    for (int i = 0; i < E.n; i++) {
+        mtk_worker *x = &E.w[i];
+        if (!x->run || !__atomic_load_n(&x->in_job, __ATOMIC_ACQUIRE) || t - x->hb_t < 1.0) continue;
+        unsigned long long b = __atomic_load_n(&x->beat, __ATOMIC_RELAXED);
+        if (b == x->beat_sent && !__atomic_load_n(&x->parked, __ATOMIC_ACQUIRE) && !__atomic_load_n(&x->holding, __ATOMIC_ACQUIRE))
+            continue;
+        mtk_msg m; mtk_init(&m, MTK_PROGRESS);
+        m.u.progress.worker = i;
+        m.u.progress.units_done = __atomic_load_n(&x->units_now, __ATOMIC_RELAXED);
+        m.u.progress.units_total = E.st.test == MT_FADE ? 2 : E.units;
+        if (m.u.progress.units_done > m.u.progress.units_total) m.u.progress.units_total = m.u.progress.units_done;
+        out(&m);
+        x->beat_sent = b; x->hb_t = t;
+    }
+}
+
 /* ---------------------------------------------------------------- STEP */
 
 static void step_begin(const mtk_msg *m)
@@ -729,7 +773,8 @@ static void step_begin(const mtk_msg *m)
         x->left = LEFT_NO; x->released = 0; x->parked = 0;
         __atomic_store_n(&x->stale, 0, __ATOMIC_RELEASE);
         x->errs = x->rerrs = x->serrs = x->ignored = 0; memset(x->bit, 0, sizeof x->bit);
-        x->prog_sent = 0;
+        x->prog_sent = 0; x->beat_sent = __atomic_load_n(&x->beat, __ATOMIC_RELAXED); x->hb_t = now_s();
+        __atomic_store_n(&x->units_now, 0, __ATOMIC_RELAXED); __atomic_store_n(&x->holding, 0, __ATOMIC_RELEASE);
         memset(&x->res, 0, sizeof x->res);
         mtest_job *j = &x->job;
         memset(j, 0, sizeof *j);
@@ -739,6 +784,7 @@ static void step_begin(const mtk_msg *m)
         j->units = E.units; j->chunk_words = E.chunk_words; j->flush = E.flush; j->isa = E.isa; j->llc_bytes = E.llc;
         j->stop = &E.stop; j->barrier = E.cross ? &E.bar : NULL;
         j->gate = &E.gate; j->on_gate = on_gate;
+        j->beat = &x->beat; j->on_block = on_block;
         j->on_error = on_error; j->on_chunk = on_chunk; j->hold_fn = hold_fn; j->hold_s = E.hold_s;
         j->faults = E.faults;                                /* set only from mf_from_env, at ALLOC */
         j->u = x;
@@ -773,8 +819,8 @@ static void step_end(void)
         if (!x->run) continue;
         m.u.end.flushes += x->res.flushes; m.u.end.nt_chunks += x->res.nt_chunks;
         if (x->left == LEFT_BUS && m.u.end.worker_bus < 0) m.u.end.worker_bus = i;
-        if (x->left != LEFT_NO) continue;                    /* a SIGBUS or a give-back ended its part */
-        if (x->hang || x->res.status == MTJ_STOPPED) m.u.end.status = MTJ_STOPPED;
+        if (x->left != LEFT_NO && x->left != LEFT_STOP) continue;   /* a SIGBUS or a give-back ended its part */
+        if (x->hang || x->left == LEFT_STOP || x->res.status == MTJ_STOPPED) m.u.end.status = MTJ_STOPPED;
         unsigned long long u = x->hang ? 0 : x->res.units_done;
         if (!have || u < minu) minu = u;
         have = 1;
@@ -858,6 +904,8 @@ static int do_alloc(const mtk_msg *a)
         return -1;
     }
     if (mf_has(E.faults, "sigbus")) mf_on_sigbus(E.faults, bus_hook, NULL);
+    const char *bd = hook("SRS_TEST_MEMTEST_BLOCK_DELAY_MS");
+    E.block_delay_ms = bd ? atoi(bd) : 0;
     E.n = n; E.per_mib = per; E.gran_mib = gran; E.lock = a->u.alloc.lock; E.huge = a->u.alloc.huge;
     E.llc_bytes = mtest_llc_read(&E.llc_fallback);           /* never 0; the flag goes into READY and the record */
     E.w = calloc((size_t)n, sizeof *E.w);
@@ -985,12 +1033,26 @@ int mtk_engine_main(int argc, char **argv)
         }
         send_buses();
         try_gate();
+        if (E.stepping) heartbeat();
         if (E.stepping && task_done()) {
             if (E.keep) try_gate();                        /* a give-back that came with the last chunk */
             step_end();
             try_gate();
         }
     }
+}
+
+/* M-1: SRS may run with fd 0, 1 or 2 closed; then open() / pipe2() hand those out, and the child's dup2 onto 0..2 would
+   overwrite one with another (stderr on the event pipe), or dup2(x, x) would keep FD_CLOEXEC. Every fd the child dups
+   from is moved to 3 or above first. 0 ok, -1 (errno set) */
+static int fd_above2(int *fd)
+{
+    if (*fd < 0 || *fd > 2) return 0;
+    int nf = fcntl(*fd, F_DUPFD_CLOEXEC, 3);
+    if (nf < 0) return -1;
+    close(*fd);
+    *fd = nf;
+    return 0;
 }
 
 int mtk_spawn(int *pid, int *cmd_fd, int *ev_fd, char *why, size_t n)
@@ -1014,7 +1076,8 @@ int mtk_spawn(int *pid, int *cmd_fd, int *ev_fd, char *why, size_t n)
     }
     if (lf < 0) lf = open("/dev/null", O_WRONLY | O_CLOEXEC);
     int c[2] = { -1, -1 }, e[2] = { -1, -1 };
-    if (lf < 0 || pipe2(c, O_CLOEXEC) || pipe2(e, O_CLOEXEC)) {
+    if (lf < 0 || pipe2(c, O_CLOEXEC) || pipe2(e, O_CLOEXEC) || fd_above2(&lf) || fd_above2(&c[0]) || fd_above2(&c[1]) ||
+        fd_above2(&e[0]) || fd_above2(&e[1])) {
         if (why && n) snprintf(why, n, "could not make the engine's pipes: %s", strerror(errno));
         if (lf >= 0) close(lf);
         for (int i = 0; i < 2; i++) { if (c[i] >= 0) close(c[i]); if (e[i] >= 0) close(e[i]); }

@@ -299,6 +299,30 @@ static int bwait(pthread_barrier_t *b)
 unsigned long long mtest_barrier_waits(void) { return tl_bwaits; }
 #define XW_UNIT 10                                  /* waits per unit: 2 at the boundary, then 2 per pass x 4 passes */
 
+/* ---------------------------------------------------------------- the heartbeat: sweeps in blocks of 2^20 words
+
+ * Every sweep runs in blocks of MTEST_BEAT_WORDS words. Between two blocks of a sweep (never inside the inner loop,
+ * which keeps fixed bounds and stays vectorised) the job's beat counter is bumped and on_block is called: the engine's
+ * heartbeat, and its Stop / give-back point inside a unit. A sweep shorter than a block makes no beat (its unit is short
+ * and on_chunk reports it). UP(J, i, lo, hi) { } replaces for (i = lo; i < hi; i++), DOWN(J, i, lo, hi) { } replaces
+ * for (i = hi; i-- > lo; ). */
+#define BLK ((size_t)MTEST_BEAT_WORDS)
+static inline size_t blk_end(size_t b, size_t h) { return h - b > BLK ? b + BLK : h; }
+static inline size_t blk_lo(size_t t, size_t l) { return t - l > BLK ? t - BLK : l; }
+static __attribute__((noinline)) void blk_beat(const mtest_job *j)
+{
+    if (j->beat) __atomic_fetch_add(j->beat, 1, __ATOMIC_RELAXED);
+    if (j->on_block) j->on_block(j->u);
+}
+#define BEAT_IF(J, c) ((c) ? blk_beat(J) : (void)0)
+#define UP(J, i, LO, HI) \
+    for (size_t i = (LO), i##_h = (HI), i##_e; i < i##_h; BEAT_IF(J, i < i##_h)) \
+        for (i##_e = blk_end(i, i##_h); i < i##_e; i++)
+#define DOWN(J, i, LO, HI) \
+    for (size_t i##_t = (HI), i##_l = (LO), i##_e = blk_lo(i##_t, i##_l); i##_t > i##_l; \
+         i##_t = i##_e, i##_e = blk_lo(i##_t, i##_l), BEAT_IF(J, i##_t > i##_l)) \
+        for (size_t i = i##_t; i-- > i##_e; )
+
 /* ---------------------------------------------------------------- one unit: one repetition over one chunk */
 
 typedef struct {
@@ -357,10 +381,10 @@ FINL void own_(unit_t *u, const int F)
         uint64_t inv = p ? ~0ULL : 0;
         u->c.pass = p;
         WBEG(u, u->lo, u->hi);
-        for (size_t i = u->lo; i < u->hi; i++) { a[i] = ((uint64_t)i ^ K) ^ inv; COVW(a + i, 1); }
+        UP(u->c.j, i, u->lo, u->hi) { a[i] = ((uint64_t)i ^ K) ^ inv; COVW(a + i, 1); }
         WEND(u, u->lo, u->hi);
         pre_read(u, a + u->lo, u->hi - u->lo);
-        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, ((uint64_t)i ^ K) ^ inv, F);
+        UP(u->c.j, i, u->lo, u->hi) chk(&u->c, a + i, ((uint64_t)i ^ K) ^ inv, F);
     }
 }
 
@@ -372,10 +396,10 @@ FINL void walking_(unit_t *u, const int F)
         uint64_t inv = p ? ~0ULL : 0;
         u->c.pass = p;
         WBEG(u, u->lo, u->hi);
-        for (size_t i = u->lo; i < u->hi; i++) { a[i] = (1ULL << ((i + pb) & 63)) ^ inv; COVW(a + i, 1); }
+        UP(u->c.j, i, u->lo, u->hi) { a[i] = (1ULL << ((i + pb) & 63)) ^ inv; COVW(a + i, 1); }
         WEND(u, u->lo, u->hi);
         pre_read(u, a + u->lo, u->hi - u->lo);
-        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, (1ULL << ((i + pb) & 63)) ^ inv, F);
+        UP(u->c.j, i, u->lo, u->hi) chk(&u->c, a + i, (1ULL << ((i + pb) & 63)) ^ inv, F);
     }
 }
 
@@ -388,13 +412,13 @@ FINL void pattern_(unit_t *u, const int F)
         if (p) v = ~v;
         u->c.pass = p;
         WBEG(u, u->lo, u->hi);
-        for (size_t i = u->lo; i < u->hi; i++) { a[i] = v; COVW(a + i, 1); }
+        UP(u->c.j, i, u->lo, u->hi) { a[i] = v; COVW(a + i, 1); }
         WEND(u, u->lo, u->hi);
         pre_read(u, a + u->lo, n);
-        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, v, F);
+        UP(u->c.j, i, u->lo, u->hi) chk(&u->c, a + i, v, F);
         if (u->st->reverse_verify) {
             pre_read(u, a + u->lo, n); rev_flush(u, a + u->lo, n);
-            for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, a + i, v, F);
+            DOWN(u->c.j, i, u->lo, u->hi) chk(&u->c, a + i, v, F);
         }
     }
 }
@@ -404,22 +428,22 @@ FINL void march_(unit_t *u, const int F)
     uint64_t *a = u->a, D = u->st->have_pattern ? u->st->pattern : 0, N = ~D;
     size_t n = u->hi - u->lo, lo = u->lo, hi = u->hi;
     u->c.pass = 0; WBEG(u, lo, hi);                                  /* up(w D) */
-    for (size_t i = lo; i < hi; i++) { a[i] = D; COVW(a + i, 1); }
+    UP(u->c.j, i, lo, hi) { a[i] = D; COVW(a + i, 1); }
     WEND(u, lo, hi);
     u->c.pass = 1; pre_read(u, a + lo, n); WBEG(u, lo, hi);          /* up(r D, w ~D) */
-    for (size_t i = lo; i < hi; i++) { chk(&u->c, a + i, D, F); a[i] = N; }
+    UP(u->c.j, i, lo, hi) { chk(&u->c, a + i, D, F); a[i] = N; }
     WEND(u, lo, hi);
     u->c.pass = 2; pre_read(u, a + lo, n); WBEG(u, lo, hi);          /* up(r ~D, w D) */
-    for (size_t i = lo; i < hi; i++) { chk(&u->c, a + i, N, F); a[i] = D; }
+    UP(u->c.j, i, lo, hi) { chk(&u->c, a + i, N, F); a[i] = D; }
     WEND(u, lo, hi);
     u->c.pass = 3; pre_read(u, a + lo, n); rev_flush(u, a + lo, n); WBEG(u, lo, hi);   /* down(r D, w ~D): a reversal */
-    for (size_t i = hi; i-- > lo; ) { chk(&u->c, a + i, D, F); a[i] = N; }
+    DOWN(u->c.j, i, lo, hi) { chk(&u->c, a + i, D, F); a[i] = N; }
     WEND(u, lo, hi);
     u->c.pass = 4; pre_read(u, a + lo, n); WBEG(u, lo, hi);          /* down(r ~D, w D) */
-    for (size_t i = hi; i-- > lo; ) { chk(&u->c, a + i, N, F); a[i] = D; }
+    DOWN(u->c.j, i, lo, hi) { chk(&u->c, a + i, N, F); a[i] = D; }
     WEND(u, lo, hi);
     u->c.pass = 5; pre_read(u, a + lo, n);                           /* down(r D) */
-    for (size_t i = hi; i-- > lo; ) chk(&u->c, a + i, D, F);
+    DOWN(u->c.j, i, lo, hi) chk(&u->c, a + i, D, F);
 }
 
 FINL void moving_inv_(unit_t *u, const int F)
@@ -431,17 +455,17 @@ FINL void moving_inv_(unit_t *u, const int F)
         uint64_t P = rotl(P0, (16 * r + r / 4) & 63), NP = ~P;
         u->c.pass = r;
         WBEG(u, lo, hi);
-        for (size_t i = lo; i < hi; i++) { a[i] = P; COVW(a + i, 1); }
+        UP(u->c.j, i, lo, hi) { a[i] = P; COVW(a + i, 1); }
         WEND(u, lo, hi);
         pre_read(u, a + lo, n); WBEG(u, lo, hi);
-        for (size_t i = lo; i < hi; i++) { chk(&u->c, a + i, P, F); a[i] = NP; }
+        UP(u->c.j, i, lo, hi) { chk(&u->c, a + i, P, F); a[i] = NP; }
         WEND(u, lo, hi);
         pre_read(u, a + lo, n); rev_flush(u, a + lo, n); WBEG(u, lo, hi);   /* the down verify: a reversal */
-        for (size_t i = hi; i-- > lo; ) { chk(&u->c, a + i, NP, F); a[i] = P; }
+        DOWN(u->c.j, i, lo, hi) { chk(&u->c, a + i, NP, F); a[i] = P; }
         WEND(u, lo, hi);
         if (u->st->reverse_verify) {
             pre_read(u, a + lo, n);
-            for (size_t i = hi; i-- > lo; ) chk(&u->c, a + i, P, F);
+            DOWN(u->c.j, i, lo, hi) chk(&u->c, a + i, P, F);
         }
     }
 }
@@ -461,17 +485,17 @@ FINL void random_(unit_t *u, const int F)
         uint64_t K = K_of(u, p, u->c.j->worker), Kv = u->vowner == u->c.j->worker ? K : K_of(u, p, u->vowner);
         u->c.pass = p;
         WBEG(u, u->lo, u->hi);
-        for (size_t i = u->lo; i < u->hi; i++) { a[i] = rnd_v(K, i, rot); COVW(a + i, 1); }
+        UP(u->c.j, i, u->lo, u->hi) { a[i] = rnd_v(K, i, rot); COVW(a + i, 1); }
         WEND(u, u->lo, u->hi);
         if (u->cross) {                                  /* the writer flushes its own chunk, then the peer reads it */
             pre_read(u, a + u->lo, n);
             bwait(u->c.j->barrier);
         } else pre_read(u, a + u->lo, n);
         BVER(u, v, u->lo, u->hi);
-        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, v + i, rnd_v(Kv, i, rot), F);
+        UP(u->c.j, i, u->lo, u->hi) chk(&u->c, v + i, rnd_v(Kv, i, rot), F);
         if (u->st->reverse_verify) {
             pre_read(u, v + u->lo, n); rev_flush(u, v + u->lo, n);
-            for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, v + i, rnd_v(Kv, i, rot), F);
+            DOWN(u->c.j, i, u->lo, u->hi) chk(&u->c, v + i, rnd_v(Kv, i, rot), F);
         }
         if (u->cross) bwait(u->c.j->barrier);    /* the peer is done with this chunk before it changes */
     }
@@ -486,26 +510,27 @@ FINL void random_inv_(unit_t *u, const int F)
         uint64_t K = K_of(u, p, u->c.j->worker);
         u->c.pass = p;
         WBEG(u, u->lo, u->hi);
-        for (size_t i = u->lo; i < u->hi; i++) { a[i] = rnd_v(K, i, rot); COVW(a + i, 1); }
+        UP(u->c.j, i, u->lo, u->hi) { a[i] = rnd_v(K, i, rot); COVW(a + i, 1); }
         WEND(u, u->lo, u->hi);
         pre_read(u, a + u->lo, n); WBEG(u, u->lo, u->hi);
-        for (size_t i = u->lo; i < u->hi; i++) { uint64_t x = rnd_v(K, i, rot); chk(&u->c, a + i, x, F); a[i] = ~x; }
+        UP(u->c.j, i, u->lo, u->hi) { uint64_t x = rnd_v(K, i, rot); chk(&u->c, a + i, x, F); a[i] = ~x; }
         WEND(u, u->lo, u->hi);
         pre_read(u, a + u->lo, n);
-        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, ~rnd_v(K, i, rot), F);
+        UP(u->c.j, i, u->lo, u->hi) chk(&u->c, a + i, ~rnd_v(K, i, rot), F);
     }
 }
 
 /* ---- the move tests: fill a half from the generator, copy it mirrored (shifted by k) into the other half */
 
-static void fill_plain(uint64_t *x, size_t cnt, uint64_t K)
+/* both work on t in [t0, cnt): the caller passes one block at a time */
+static void fill_plain(uint64_t *x, size_t t0, size_t cnt, uint64_t K)
 {
-    for (size_t t = 0; t < cnt; t++) { x[t] = gen(K, t); COVW(x + t, 1); }
+    for (size_t t = t0; t < cnt; t++) { x[t] = gen(K, t); COVW(x + t, 1); }
 }
 /* dst for src[t] is dhi - t */
-static void rcopy_plain(uint64_t *dhi, const uint64_t *s, size_t cnt)
+static void rcopy_plain(uint64_t *dhi, const uint64_t *s, size_t t0, size_t cnt)
 {
-    for (size_t t = 0; t < cnt; t++) { dhi[-(ptrdiff_t)t] = s[t]; COVW(dhi - t, 1); }
+    for (size_t t = t0; t < cnt; t++) { dhi[-(ptrdiff_t)t] = s[t]; COVW(dhi - t, 1); }
 }
 
 #if defined(__x86_64__)
@@ -554,18 +579,18 @@ static size_t rc_128(uint64_t *dhi, const uint64_t *s, size_t t, size_t cnt)
 static size_t vlen(int isa) { return isa == CM_ISA_AVX512 ? 8 : isa == CM_ISA_AVX2 ? 4 : 2; }
 
 /* the non-temporal fill: scalar (MOVNTI) until the store address is vector-aligned, whole vectors, a scalar tail */
-static void fill_wide(uint64_t *x, size_t cnt, uint64_t K, int isa)
+static void fill_wide(uint64_t *x, size_t t0b, size_t cnt, uint64_t K, int isa)
 {
-    size_t V = vlen(isa), t = 0;
+    size_t V = vlen(isa), t = t0b;
     while (t < cnt && ((uintptr_t)(x + t) & (V * 8 - 1))) { st_nt(x + t, gen(K, t)); COVW(x + t, 1); t++; }
     size_t t0 = t;
     t = isa == CM_ISA_AVX512 ? fill_512(x, t, cnt, K) : isa == CM_ISA_AVX2 ? fill_256(x, t, cnt, K) : fill_128(x, t, cnt, K);
     COVW(x + t0, t - t0);
     for (; t < cnt; t++) { st_nt(x + t, gen(K, t)); COVW(x + t, 1); }
 }
-static void rcopy_wide(uint64_t *dhi, const uint64_t *s, size_t cnt, int isa)
+static void rcopy_wide(uint64_t *dhi, const uint64_t *s, size_t t0b, size_t cnt, int isa)
 {
-    size_t V = vlen(isa), t = 0;
+    size_t V = vlen(isa), t = t0b;
     while (t < cnt) {
         if (t + V <= cnt && !(((uintptr_t)(dhi - t) - 8 * (V - 1)) & (V * 8 - 1))) break;
         st_nt(dhi - t, s[t]); COVW(dhi - t, 1); t++;
@@ -576,8 +601,8 @@ static void rcopy_wide(uint64_t *dhi, const uint64_t *s, size_t cnt, int isa)
     for (; t < cnt; t++) { st_nt(dhi - t, s[t]); COVW(dhi - t, 1); }
 }
 #else
-static void fill_wide(uint64_t *x, size_t cnt, uint64_t K, int isa) { (void)isa; fill_plain(x, cnt, K); }
-static void rcopy_wide(uint64_t *dhi, const uint64_t *s, size_t cnt, int isa) { (void)isa; rcopy_plain(dhi, s, cnt); }
+static void fill_wide(uint64_t *x, size_t t0, size_t cnt, uint64_t K, int isa) { (void)isa; fill_plain(x, t0, cnt, K); }
+static void rcopy_wide(uint64_t *dhi, const uint64_t *s, size_t t0, size_t cnt, int isa) { (void)isa; rcopy_plain(dhi, s, t0, cnt); }
 #endif
 
 FINL void move_(unit_t *u, int wide, const int F)
@@ -596,14 +621,26 @@ FINL void move_(unit_t *u, int wide, const int F)
         size_t xl = (size_t)(X - a), yl = (size_t)(Y - a);   /* the halves' first word indices: the hooks' ranges */
         u->c.pass = c;
         WBEG(u, xl, xl + h); if (c == 0 && L) WBEG(u, lw, lw + 1);   /* write phase: the fill of X (copy 0: and L) */
-        if (wide) fill_wide(X, h, K, u->isa); else fill_plain(X, h, K);
+        for (size_t b = 0, e; b < h; b = e) {              /* in blocks: the heartbeat between them */
+            e = blk_end(b, h);
+            if (wide) fill_wide(X, b, e, K, u->isa); else fill_plain(X, b, e, K);
+            BEAT_IF(u->c.j, e < h);
+        }
         if (c == 0 && L) { if (wide) st_nt(L, gen(K, 2 * h)); else *L = gen(K, 2 * h); COVW(L, 1); }
         if (wide) nt_fence();
         WEND(u, xl, xl + h); if (c == 0 && L) WEND(u, lw, lw + 1);
         WBEG(u, yl, yl + h);                              /* write phase: the copy into Y */
         if (h) {                                          /* Y[(h - 1 - j + k) % h] = X[j]: two mirrored runs */
-            if (k) { if (wide) rcopy_wide(Y + k - 1, X, k, u->isa); else rcopy_plain(Y + k - 1, X, k); }
-            if (wide) rcopy_wide(Y + h - 1, X + k, h - k, u->isa); else rcopy_plain(Y + h - 1, X + k, h - k);
+            for (size_t b = 0, e; b < k; b = e) {
+                e = blk_end(b, k);
+                if (wide) rcopy_wide(Y + k - 1, X, b, e, u->isa); else rcopy_plain(Y + k - 1, X, b, e);
+                BEAT_IF(u->c.j, e < k);
+            }
+            for (size_t b = 0, e; b < h - k; b = e) {
+                e = blk_end(b, h - k);
+                if (wide) rcopy_wide(Y + h - 1, X + k, b, e, u->isa); else rcopy_plain(Y + h - 1, X + k, b, e);
+                BEAT_IF(u->c.j, e < h - k);
+            }
         }
         if (wide) nt_fence();                             /* the non-temporal copy is visible before a hook touches Y */
         WEND(u, yl, yl + h);
@@ -611,8 +648,8 @@ FINL void move_(unit_t *u, int wide, const int F)
         BVER(u, a, yl, yl + h);
         /* verified in the order the copy wrote: run 1 (Y[k-1] down to Y[0]), then run 2 (Y[h-1] down to Y[k]), so the
          * oldest lines come first and no reversal reads freshly cached ones */
-        for (size_t t = 0; t < k; t++) chk(&u->c, Y + (k - 1 - t), gen(K, t), F);
-        for (size_t t = 0; t < h - k; t++) chk(&u->c, Y + (h - 1 - t), gen(K, k + t), F);
+        UP(u->c.j, t, 0, k) chk(&u->c, Y + (k - 1 - t), gen(K, t), F);
+        UP(u->c.j, t, 0, h - k) chk(&u->c, Y + (h - 1 - t), gen(K, k + t), F);
         if (c == 0 && L) { if (!wide) pre_read(u, L, 1); chk(&u->c, L, gen(K, 2 * h), F); }
     }
 }
@@ -631,14 +668,14 @@ FINL void scatter_(unit_t *u, const int F)
         uint64_t ma = (mix(K) << 2) | 1, mc = mix(K ^ 1) | 1, x = 0;
         u->c.pass = p;
         WBEG(u, u->lo, u->hi);
-        for (uint64_t t = 0; t < M; t++) {
+        UP(u->c.j, t, 0, (size_t)M) {
             x = (ma * x + mc) & mask;
             if (x < n) { size_t i = u->lo + (size_t)x; a[i] = gen(K, i); COVW(a + i, 1); }
         }
         WEND(u, u->lo, u->hi);
         pre_read(u, a + u->lo, n);
         ma = (mix(K2) << 2) | 1; mc = mix(K2 ^ 1) | 1; x = 0;
-        for (uint64_t t = 0; t < M; t++) {
+        UP(u->c.j, t, 0, (size_t)M) {
             x = (ma * x + mc) & mask;
             if (x < n) { size_t i = u->lo + (size_t)x; chk(&u->c, a + i, gen(K, i), F); }
         }
@@ -650,7 +687,7 @@ FINL void stride_(unit_t *u, const int F)
     uint64_t *a = u->a, K = K_of(u, 0, u->c.j->worker);
     size_t n = u->hi - u->lo, nl = (n + 7) / 8;
     WBEG(u, u->lo, u->hi);
-    for (size_t i = u->lo; i < u->hi; i++) { a[i] = gen(K, i); COVW(a + i, 1); }
+    UP(u->c.j, i, u->lo, u->hi) { a[i] = gen(K, i); COVW(a + i, 1); }
     WEND(u, u->lo, u->hi);
     int s0 = u->st->stride_s > 0 ? u->st->stride_s : 0;
     for (int si = 0; si < 4; si++) {
@@ -660,10 +697,12 @@ FINL void stride_(unit_t *u, const int F)
         uint64_t inv = (si & 1) ? ~0ULL : 0;            /* even strides find gen and leave ~gen; odd ones the reverse */
         u->c.pass = si;
         pre_read(u, a + u->lo, n); WBEG(u, u->lo, u->hi);
+        size_t lines = 0;                                /* the heartbeat: every BLK / 8 lines visited */
         for (size_t off = 0; off < starts; off++)
             for (size_t l = off; l < nl; ) {
                 size_t w0 = u->lo + l * 8, w1 = w0 + 8 < u->hi ? w0 + 8 : u->hi;
                 for (size_t i = w0; i < w1; i++) { uint64_t e = gen(K, i) ^ inv; chk(&u->c, a + i, e, F); a[i] = ~e; }
+                if (++lines == BLK / 8) { lines = 0; blk_beat(u->c.j); }
                 if (nl - l <= S) break;
                 l += S;
             }
@@ -689,7 +728,7 @@ static int k_fade(const mtest_job *j, mtest_jobres *r, ctx_t *c)
         uint64_t v = h ? ~P : P;
         c->pass = h;
         if (c->f) mf_pre_write(c->f, j->worker, a, 0, j->words);
-        for (size_t i = 0; i < j->words; i++) { a[i] = v; COVW(a + i, 1); }
+        UP(j, i, 0, j->words) { a[i] = v; COVW(a + i, 1); }
         CBAR();
         if (c->f) mf_post_write(c->f, j->worker, a, 0, j->words);
         flush_range(a, j->words); r->flushes++;
@@ -700,8 +739,8 @@ static int k_fade(const mtest_job *j, mtest_jobres *r, ctx_t *c)
             c->nrf = mf_read_words(c->f, j->worker, 0, j->words, c->rf, MF_MAX);
         }
         CBAR();
-        if (c->nrf) for (size_t i = 0; i < j->words; i++) chk(c, a + i, v, 1);
-        else for (size_t i = 0; i < j->words; i++) chk(c, a + i, v, 0);
+        if (c->nrf) UP(j, i, 0, j->words) chk(c, a + i, v, 1);
+        else UP(j, i, 0, j->words) chk(c, a + i, v, 0);
         r->units_done++;
         if (j->on_chunk) j->on_chunk(j->u, r->units_done);
     }
