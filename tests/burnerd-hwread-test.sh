@@ -187,10 +187,11 @@ for m in msr_read ec_read; do
     jsok "$TMP/r.json" 'd["ok"] is False and d["code"] == "not-here" and "not built yet" in d["error"]' "$m: not-here, not built yet"
 done
 
-echo "== smn-lock-busy: srs-root holds /run/srs-smn.lock (made up under the root) for 3 s; a CO read is not held up meanwhile"
+echo "== smn-lock-busy: srs-root holds /run/srs-smn.lock (made up under the root) for 5 s; a CO read and a cached answer are not held up meanwhile"
 sleep 1.1   # (past the 1 s cache of channel 0)
+ask '{"method":"umc_read","channel":1}' >"$TMP/c1.json"   # channel 1 read now: cached for the next second
 python3 -I -c 'import fcntl, sys, time
-f = open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX); print("held", flush=True); time.sleep(3)' "$R/run/srs-smn.lock" >"$TMP/hold.out" 2>&1 &
+f = open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX); print("held", flush=True); time.sleep(5)' "$R/run/srs-smn.lock" >"$TMP/hold.out" 2>&1 &
 HPID=$!
 for i in $(seq 1 50); do grep -q held "$TMP/hold.out" && break; sleep 0.05; done
 : >"$LOG"
@@ -199,8 +200,26 @@ t0=$(date +%s.%N)
 BPID=$!
 sleep 0.3
 c0=$(date +%s.%N); ask '{"method":"cpu_co_read"}' >"$TMP/co.json"; c1=$(date +%s.%N)
+k0=$(date +%s.%N); ask '{"method":"umc_read","channel":1}' >"$TMP/cached.json"; k1=$(date +%s.%N)
+q0=$(date +%s.%N); ask '{"method":"umc_read","channel":0}' >"$TMP/second.json"; q1=$(date +%s.%N)
 wait "$BPID"
+if [ -n "$CLI" ]; then   # the [umc-regs] item while srs-root still holds the lock: a short wait, then "try again" (never a frozen window)
+    i0=$(date +%s.%N); IO=$(timeout 60 "$CLI" '-save=[umc-regs]=STDOUT' --no-redact 2>&1); i1=$(date +%s.%N)
+fi
+nheld=$(nsel)   # (the item's own request, given up by the client, still waits in the service and reads once srs-root lets go)
 kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; HPID=
+jsok "$TMP/cached.json" 'd["ok"] is True and d["result"]["channel"] == 1 and d["result"]["age_ms"] > 0' "a cached channel during the wait: its answer (fix round 1, I1)"
+awk -v a="$k0" -v b="$k1" 'BEGIN { exit !(b - a < 0.5) }' && ok "... at once (nothing queues behind the wait for srs-root)" \
+    || bad "the cached answer waited $(awk -v a="$k0" -v b="$k1" 'BEGIN { print b - a }') s"
+jsok "$TMP/second.json" 'd["ok"] is False and d["code"] == "busy"' "the same user's second fresh request during its wait: busy (one waiting slot per user)"
+awk -v a="$q0" -v b="$q1" 'BEGIN { exit !(b - a < 0.5) }' && ok "... at once, inside the client's deadline" \
+    || bad "the second request took $(awk -v a="$q0" -v b="$q1" 'BEGIN { print b - a }') s"
+if [ -n "$CLI" ]; then
+    grep -qF "try again in a few seconds" <<<"$IO" && ! grep -qE "^Channel 0" <<<"$IO" && ok "the [umc-regs] item while srs-root holds the lock: says try again, no register" \
+        || { bad "the item while srs-root holds the lock"; head -20 <<<"$IO"; }
+    awk -v a="$i0" -v b="$i1" 'BEGIN { exit !(b - a < 1.5) }' && ok "... within about half a second per channel (the window is never frozen for seconds)" \
+        || bad "the item took $(awk -v a="$i0" -v b="$i1" 'BEGIN { print b - a }') s"
+fi
 jsok "$TMP/busy.json" 'd["ok"] is False and d["code"] == "busy" and d["error"] == "srs-root is reading the memory controller; try again in a few seconds"' \
     "smn-lock-busy: busy, with the srs-root sentence"
 awk -v a="$t0" -v b="$(cat "$TMP/busy.t")" 'BEGIN { exit !(b - a >= 1.9 && b - a < 3.0) }' && ok "smn-lock-busy: ... after about 2 s (the lock's limit)" \
@@ -208,7 +227,7 @@ awk -v a="$t0" -v b="$(cat "$TMP/busy.t")" 'BEGIN { exit !(b - a >= 1.9 && b - a
 jsok "$TMP/co.json" 'd["ok"] is True and d["result"]["state"] == "ok"' "a CO read during the wait: read"
 awk -v a="$c0" -v b="$c1" 'BEGIN { exit !(b - a < 1.0) }' && ok "... at once (smu_mu is not taken while the service waits for srs-root)" \
     || bad "the CO read waited $(awk -v a="$c0" -v b="$c1" 'BEGIN { print b - a }') s"
-[ "$(nsel)" = 0 ] && ok "smn-lock-busy: no select while srs-root held the lock" || bad "selected while srs-root held the lock"
+[ "$nheld" = 0 ] && ok "smn-lock-busy: no select while srs-root held the lock" || bad "selected while srs-root held the lock"
 ask '{"method":"umc_read","channel":0}' >"$TMP/after.json"
 umc_ok "$TMP/after.json" 0 && ok "once srs-root let go: read" || { bad "after the lock"; head -c 300 "$TMP/after.json"; echo; }
 stop

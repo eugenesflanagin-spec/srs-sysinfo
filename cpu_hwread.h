@@ -49,8 +49,14 @@ typedef struct { int state; char code[32]; char why[300]; int age_ms; } chr_stat
 typedef struct { int channel, n; unsigned off[CHR_UMC_MAX], v[CHR_UMC_MAX]; unsigned char ok[CHR_UMC_MAX]; int age_ms; int nch; } chr_umc;
 
 /* every named register of one memory channel, through srs-burnerd's umc_read. 0 = out filled (st->state CHR_OK); -1 = st says
-   why. Blocking: up to ~3.2 s (the service waits up to 2 s for srs-root's SMN lock); never from the GTK main thread */
+   why. Blocking: up to ~3.2 s (the service waits up to 2 s for srs-root's SMN lock); a window that polls (Task 13) calls it
+   from a thread of its own */
 int chr_umc_read(int channel, chr_umc *out, chr_status *st);
+/* the same with the client's own deadline (ms). The [umc-regs] item renders on the GTK main thread, so it waits at most
+   CHR_ITEM_WAIT_MS per channel (fix round 1): a service that is still waiting for srs-root's lock (or still starting) is then
+   CHR_FAILED, code "timeout", "... try again in a few seconds" - the window is never frozen for seconds */
+#define CHR_ITEM_WAIT_MS 500
+int chr_umc_read_within(int channel, int wait_ms, chr_umc *out, chr_status *st);
 /* the raw PM table through srs-burnerd's cpu_pm_read (the fallback when pm_table cannot be read as this user): *ver, t[0..*n-1]
    (at most max floats). 0 = read (st->age_ms: the service's cache, at most once a second per user); -1 = st says why */
 int chr_pm_read(unsigned *ver, float *t, int max, int *n, chr_status *st);

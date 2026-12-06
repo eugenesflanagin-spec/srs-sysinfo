@@ -14,7 +14,12 @@
 #include "burnerd_req.h"
 #include "cpu_hwread.h"
 #include "cpu_pm.h"
+#include "cpu_smu.h"
 #include "tjson.h"
+
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/file.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -243,6 +248,136 @@ static void t_refusals(void)
     }
 }
 
+/* ------------------------------------------------------------------ fix round 1 (review I1): nothing waits behind a wait */
+static double now_s(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec / 1e9; }
+
+typedef struct { const char *line; unsigned uid; char *ans; double took; } job;
+static void *job_main(void *a)
+{
+    job *j = a;
+    double t0 = now_s();
+    j->ans = ask(j->line, j->uid);
+    j->took = now_s() - t0;
+    return NULL;
+}
+static void job_start(pthread_t *t, job *j, const char *line, unsigned uid)
+{
+    j->line = line; j->uid = uid; j->ans = NULL; j->took = -1;
+    if (pthread_create(t, NULL, job_main, j)) { printf("  FAIL  no thread\n"); exit(1); }
+}
+
+/* a made-up Ryzen 7000 for umc_read: its "smn" is a plain file here (a select lands in it and is read back) */
+static void umc_machine(void)
+{
+    static const char ci[] = "vendor_id\t: AuthenticAMD\ncpu family\t: 25\nmodel\t\t: 97\n";
+    char p[600];
+    snprintf(p, sizeof p, "%s/proc", root); mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/run", root); mkdir(p, 0755);
+    put("proc/cpuinfo", ci, sizeof ci - 1);
+    put("sys/kernel/ryzen_smu_drv/smn", "", 0);
+    put("run/srs-smn.lock", "", 0);
+}
+
+static void t_umc_no_queue(void)
+{
+    pthread_t t1, t2, t3, t4;
+    job j1, j2, j3, j4;
+    char p[600], *a;
+    int lk;
+    double t0;
+    umc_machine();
+    a = ask("{\"method\":\"umc_read\",\"channel\":0}", 1000);   /* channel 0 read now: cached for 1 s */
+    CHECK(strstr(a, "\"ok\":true") && strstr(a, "\"age_ms\":0"), "t_umc_no_queue: channel 0 read (made-up SMN)");
+    free(a);
+    snprintf(p, sizeof p, "%s/run/srs-smn.lock", root);
+    lk = open(p, O_RDONLY | O_CLOEXEC);
+    CHECK(lk >= 0 && !flock(lk, LOCK_EX | LOCK_NB), "t_umc_no_queue: srs-root's lock held (by this test)");
+    t0 = now_s();
+    job_start(&t1, &j1, "{\"method\":\"umc_read\",\"channel\":1}", 1000);   /* fresh: waits for the lock */
+    sleep_ms(100);
+    job_start(&t2, &j2, "{\"method\":\"umc_read\",\"channel\":0}", 1001);   /* cached: must not wait behind it */
+    job_start(&t3, &j3, "{\"method\":\"umc_read\",\"channel\":1}", 1002);   /* another user, fresh: waits in parallel */
+    sleep_ms(100);
+    job_start(&t4, &j4, "{\"method\":\"umc_read\",\"channel\":1}", 1000);   /* user 1000 already waits: busy at once */
+    pthread_join(t2, NULL);
+    pthread_join(t4, NULL);
+    CHECK(j2.ans && strstr(j2.ans, "\"ok\":true") && !strstr(j2.ans, "\"age_ms\":0,") && j2.took < 0.5,
+          "t_umc_no_queue: a cached channel answers at once while another request waits for srs-root");
+    CHECK(j4.ans && strstr(j4.ans, "\"code\":\"busy\"") && j4.took < 0.5,
+          "t_umc_no_queue: a second request of a user who already waits: busy at once (one waiting slot per user)");
+    pthread_join(t1, NULL);
+    pthread_join(t3, NULL);
+    CHECK(j1.ans && strstr(j1.ans, "\"code\":\"busy\"") && strstr(j1.ans, "srs-root is reading the memory controller") && j1.took >= 1.9 && j1.took < 3.0,
+          "t_umc_no_queue: the first waiter: busy after about 2 s (inside the client's 3.2 s)");
+    CHECK(j3.ans && strstr(j3.ans, "\"code\":\"busy\"") && now_s() - t0 < 3.0,
+          "t_umc_no_queue: another user's fresh request waits in parallel, not in turn: busy inside the client's 3.2 s");
+    free(j1.ans); free(j2.ans); free(j3.ans); free(j4.ans);
+    flock(lk, LOCK_UN);
+    close(lk);
+    a = ask("{\"method\":\"umc_read\",\"channel\":1}", 1000);
+    CHECK(strstr(a, "\"ok\":true") && strstr(a, "\"age_ms\":0"), "t_umc_no_queue: once srs-root let go: read");
+    free(a);
+    {   /* two fresh asks of one channel at once (no lock held): one set of selects - the second finds the first's answer */
+        pthread_t u1, u2;
+        job k1, k2;
+        sleep_ms(1050);
+        job_start(&u1, &k1, "{\"method\":\"umc_read\",\"channel\":0}", 1003);
+        job_start(&u2, &k2, "{\"method\":\"umc_read\",\"channel\":0}", 1004);
+        pthread_join(u1, NULL);
+        pthread_join(u2, NULL);
+        CHECK(k1.ans && k2.ans && strstr(k1.ans, "\"ok\":true") && strstr(k2.ans, "\"ok\":true") &&
+              (!strstr(k1.ans, "\"age_ms\":0}") || !strstr(k2.ans, "\"age_ms\":0}")), "t_umc_no_queue: two asks at once: one reads, the other gets its answer");
+        free(k1.ans); free(k2.ans);
+    }
+}
+
+/* cpu_pm_read: a cached answer never waits for smu_mu (A's CO read holds it for its whole reading) */
+static void t_pm_no_queue(void)
+{
+    pthread_t t1, t2;
+    job j1, j2;
+    char *a;
+    sleep_ms(1050);
+    cpm_read_limit_reset();
+    a = ask("{\"method\":\"cpu_pm_read\"}", 2000);
+    CHECK(strstr(a, "\"ok\":true") && strstr(a, "\"age_ms\":0"), "t_pm_no_queue: user 2000 read now");
+    free(a);
+    cs_smu_lock();   /* a long CO read */
+    job_start(&t2, &j2, "{\"method\":\"cpu_pm_read\"}", 2001);   /* fresh: has to wait for smu_mu */
+    sleep_ms(100);
+    job_start(&t1, &j1, "{\"method\":\"cpu_pm_read\"}", 2000);
+    sleep_ms(500);   /* (not a join: with the cache lock held across the read this would never end) */
+    CHECK(j1.took >= 0 && j1.took < 0.5 && j1.ans && strstr(j1.ans, "\"ok\":true"), "t_pm_no_queue: user 2000's cached answer while smu_mu is held: at once");
+    CHECK(!j2.ans, "t_pm_no_queue: user 2001's fresh read waits for smu_mu");
+    cs_smu_unlock();
+    pthread_join(t1, NULL);
+    pthread_join(t2, NULL);
+    CHECK(j2.ans && strstr(j2.ans, "\"ok\":true"), "t_pm_no_queue: ... and is read once smu_mu is free");
+    free(j1.ans); free(j2.ans);
+    {   /* one user asking twice at once: one fresh read; the other waits for it and gets its answer (no second read) */
+        pthread_t u1, u2;
+        job k1, k2;
+        sleep_ms(1050);
+        setenv("SRS_TEST_CPUSEE_PM_MIN_MS", "0", 1);   /* cpu_pm.c's limiter off: only this file's cache can share the read */
+        cs_smu_lock();
+        job_start(&u1, &k1, "{\"method\":\"cpu_pm_read\"}", 2002);
+        job_start(&u2, &k2, "{\"method\":\"cpu_pm_read\"}", 2002);
+        sleep_ms(100);
+        table(55.0f);
+        cs_smu_unlock();
+        pthread_join(u1, NULL);
+        pthread_join(u2, NULL);
+        {
+            float f1 = 0, f2 = 0;
+            int g1 = -1, g2 = -1;
+            CHECK(k1.ans && k2.ans && !first_float(k1.ans, &f1, &g1) && !first_float(k2.ans, &f2, &g2) && f1 == 55.0f && f2 == 55.0f &&
+                  ((g1 == 0) != (g2 == 0)), "t_pm_no_queue: one user's two asks at once: one fresh read, the other its cached answer");
+        }
+        unsetenv("SRS_TEST_CPUSEE_PM_MIN_MS");
+        free(k1.ans); free(k2.ans);
+    }
+}
+
 int main(void)
 {
     const char *t = getenv("TMPDIR");
@@ -263,6 +398,9 @@ int main(void)
     }
     t_pm_cache();
     t_refusals();
+    printf("== fix round 1: nothing queues behind srs-root's lock or smu_mu\n");
+    t_umc_no_queue();
+    t_pm_no_queue();
     {
         char cmd[400];
         snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);

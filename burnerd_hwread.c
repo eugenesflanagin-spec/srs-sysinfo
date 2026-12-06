@@ -62,8 +62,12 @@ static const char *safe_root(const bd_ctx *ctx, char *why, size_t n)
    read, and how old the table already was then (cpu_pm.c's own limiter may hand out a table read up to 1 s before) */
 static struct {
     pthread_mutex_t mu;
-    struct { int used, err; unsigned uid; long long at; int age0; char *text; } e[BHR_PM_USERS];
-} pmc = { .mu = PTHREAD_MUTEX_INITIALIZER };
+    pthread_cond_t cv;              /* a user's fresh read ended (inflight went back to 0) */
+    struct { int used, err, inflight; unsigned uid; long long at; int age0; char *text; } e[BHR_PM_USERS];
+} pmc = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
+/* the lock rule (fix round 1, review I1): pmc.mu only guards the slots; it is NEVER held across the read itself (which waits
+   for smu_mu, held by a whole CO read), so a cached answer - any user's - never waits behind a reading. One fresh read per
+   user at a time: the slot is marked inflight, and a second ask of the same user waits for it and gets its answer */
 
 static void hex_bytes(bd_buf *o, const unsigned char *b, size_t n)
 {
@@ -110,40 +114,66 @@ static int pm_fresh(const char *root, bd_buf *o, int *age_ms)
     return 0;
 }
 
-static void a_pm(bd_ctx *ctx, bd_buf *o)
+/* under pmc.mu: slot k's answer into o (the age at "now"; a cached answer - fresh = 0 - says at least 1 ms) */
+static void pm_emit(int k, long long now, int fresh, bd_buf *o)
 {
-    char why[300];
-    const char *root = safe_root(ctx, why, sizeof why);
-    long long now;
-    int i, k = -1, oldest = 0;
-    if (!root) { bd_error(o, "not-asked", why); return; }
-    pthread_mutex_lock(&pmc.mu);
-    now = mono_ms();
-    for (i = 0; i < BHR_PM_USERS; i++) {
-        if (pmc.e[i].used && pmc.e[i].uid == ctx->uid) { k = i; break; }
-        if (!pmc.e[i].used || (pmc.e[oldest].used && pmc.e[i].at < pmc.e[oldest].at)) oldest = i;
-    }
-    if (k < 0 || now - pmc.e[k].at >= BHR_CACHE_MS) {   /* PLATYPUS: a fresh read at most once a second for this user */
-        bd_buf f = { 0 };
-        int age0 = 0, err = pm_fresh(root, &f, &age0);
-        if (k < 0) k = oldest;
-        free(pmc.e[k].text);
-        pmc.e[k].text = f.full || !f.b ? NULL : f.b;
-        if (!pmc.e[k].text) free(f.b);
-        pmc.e[k].used = 1;
-        pmc.e[k].uid = ctx->uid;
-        pmc.e[k].at = now;
-        pmc.e[k].age0 = age0;
-        pmc.e[k].err = err;
-    }
     if (!pmc.e[k].text) bd_error(o, "out-of-memory", "out of memory");
     else if (pmc.e[k].err) bd_puts(o, pmc.e[k].text);   /* an error answer is cached as it is (it ends in its newline) */
     else {
         long long age = (now - pmc.e[k].at) + pmc.e[k].age0;
-        if (now > pmc.e[k].at && age < 1) age = 1;
+        if (!fresh && age < 1) age = 1;
         bd_puts(o, pmc.e[k].text);
         bd_putf(o, ",\"age_ms\":%lld}}\n", age);
     }
+}
+
+static void a_pm(bd_ctx *ctx, bd_buf *o)
+{
+    char why[300];
+    const char *root = safe_root(ctx, why, sizeof why);
+    bd_buf f = { 0 };
+    long long now;
+    int i, k, err, age0 = 0;
+    if (!root) { bd_error(o, "not-asked", why); return; }
+    pthread_mutex_lock(&pmc.mu);
+    for (;;) {   /* this user's slot; while its fresh read runs, wait for that read's answer */
+        for (k = -1, i = 0; i < BHR_PM_USERS; i++) if (pmc.e[i].used && pmc.e[i].uid == ctx->uid) { k = i; break; }
+        if (k < 0 || !pmc.e[k].inflight) break;
+        pthread_cond_wait(&pmc.cv, &pmc.mu);
+    }
+    now = mono_ms();
+    if (k >= 0 && now - pmc.e[k].at < BHR_CACHE_MS) {   /* PLATYPUS: a fresh read at most once a second for this user */
+        pm_emit(k, now, 0, o);
+        pthread_mutex_unlock(&pmc.mu);
+        return;
+    }
+    if (k < 0) {   /* a new user: a free slot, else the oldest one no reading holds */
+        for (i = 0; i < BHR_PM_USERS; i++) {
+            if (pmc.e[i].inflight) continue;
+            if (k < 0 || !pmc.e[i].used || (pmc.e[k].used && pmc.e[i].at < pmc.e[k].at)) k = i;
+            if (!pmc.e[k].used) break;
+        }
+        if (k < 0) {
+            pthread_mutex_unlock(&pmc.mu);
+            bd_error(o, "busy", "SRS's GPU service is reading the PM table for many users at once; try again in a second");
+            return;
+        }
+    }
+    free(pmc.e[k].text);
+    pmc.e[k].text = NULL;
+    pmc.e[k].used = pmc.e[k].inflight = 1;
+    pmc.e[k].uid = ctx->uid;
+    pthread_mutex_unlock(&pmc.mu);
+    err = pm_fresh(root, &f, &age0);   /* waits for smu_mu: no cache lock held */
+    pthread_mutex_lock(&pmc.mu);
+    pmc.e[k].text = f.full || !f.b ? NULL : f.b;
+    if (!pmc.e[k].text) free(f.b);
+    pmc.e[k].at = now = mono_ms();
+    pmc.e[k].age0 = age0;
+    pmc.e[k].err = err;
+    pmc.e[k].inflight = 0;
+    pthread_cond_broadcast(&pmc.cv);
+    pm_emit(k, now, 1, o);
     pthread_mutex_unlock(&pmc.mu);
 }
 
@@ -171,10 +201,16 @@ static int bhr_smn_read32(const char *dir, unsigned addr, unsigned *v)
     return e;
 }
 
+#define BHR_WAITERS 16              /* users that may wait for srs-root's lock at the same time */
+/* the lock rule (fix round 1, review I1): umc.mu guards the cache, the waiting users and lock_warned; it is NEVER held while
+   waiting for srs-root's lock (up to 2 s), so a cached answer or another channel never queues behind that wait. Each user may
+   have ONE request waiting for srs-root's lock (a second one is answered "busy" at once), so one user cannot fill the
+   service's connection slots with waits */
 static struct {
     pthread_mutex_t mu;
     struct { int have; long long at; unsigned v[CHR_UMC_MAX]; unsigned char ok[CHR_UMC_MAX]; } ch[CHR_UMC_MAXCH];
     int lock_warned;
+    struct { int used; unsigned uid; } wait[BHR_WAITERS];
 } umc = { .mu = PTHREAD_MUTEX_INITIALIZER };
 
 /* vendor, family and model of the first CPU in ROOT/proc/cpuinfo: 0 = read */
@@ -205,35 +241,39 @@ static int cpu_ident(const char *root, char *vendor, size_t vn, int *family, int
     return vendor[0] && *family >= 0 && *model >= 0 ? 0 : -1;
 }
 
-/* srs-root's SMN lock (its UMC read holds it): the open descriptor, flock'ed, or -1 when the file is missing (then read
-   without it: two agreeing reads guard each word). -2 = held by another for BHR_LOCK_WAIT_MS */
-static int smn_lock_take(bd_ctx *ctx, const char *root)
+/* srs-root's SMN lock (its UMC read holds it): the open descriptor, flock'ed; -1 when the file cannot be opened (*err = the
+   errno; then read without it: two agreeing reads guard each word); -2 = held by another for BHR_LOCK_WAIT_MS. Called with
+   NO lock of this file held */
+static int smn_lock_take(const char *root, int *err)
 {
     char p[PATH_MAX];
     long long end;
     int fd;
+    *err = 0;
     snprintf(p, sizeof p, "%s/run/srs-smn.lock", root);
-    if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) {
-        if (!umc.lock_warned) {   /* said once in the service's log */
-            int e = errno;
-            umc.lock_warned = 1;
-            if (e == ENOENT)
-                snprintf(ctx->log, sizeof ctx->log, "umc_read: %s is missing (the srs-smn.conf tmpfiles entry makes it: systemd-tmpfiles "
-                         "--create srs-smn.conf); reading the memory controller without srs-root's lock (two agreeing reads guard each word)", p);
-            else
-                snprintf(ctx->log, sizeof ctx->log, "umc_read: %s cannot be opened (%s); reading the memory controller without "
-                         "srs-root's lock (two agreeing reads guard each word)", p, strerror(e));
-        }
-        return -1;
-    }
+    if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) { *err = errno ? errno : EIO; return -1; }
     end = mono_ms() + BHR_LOCK_WAIT_MS;
     for (;;) {
         struct timespec ts = { 0, 20 * 1000000L };
         if (!flock(fd, LOCK_EX | LOCK_NB)) return fd;
-        if (errno != EWOULDBLOCK && errno != EINTR) { close(fd); return -1; }   /* a lock that cannot be taken at all: as missing */
+        if (errno != EWOULDBLOCK && errno != EINTR) { *err = errno; close(fd); return -1; }   /* cannot be taken at all: as missing */
         if (mono_ms() >= end) { close(fd); return -2; }
-        nanosleep(&ts, NULL);   /* (smu_mu is not held: a CO read goes on meanwhile) */
+        nanosleep(&ts, NULL);   /* (neither smu_mu nor umc.mu is held: a CO read and cached answers go on meanwhile) */
     }
+}
+
+/* under umc.mu: the missing lock file, said once in the service's log */
+static void smn_lock_warn(bd_ctx *ctx, const char *root, int e)
+{
+    if (umc.lock_warned) return;
+    umc.lock_warned = 1;
+    if (e == ENOENT)
+        snprintf(ctx->log, sizeof ctx->log, "umc_read: %s/run/srs-smn.lock is missing (the srs-smn.conf tmpfiles entry makes it: "
+                 "systemd-tmpfiles --create srs-smn.conf); reading the memory controller without srs-root's lock (two agreeing reads "
+                 "guard each word)", root);
+    else
+        snprintf(ctx->log, sizeof ctx->log, "umc_read: %s/run/srs-smn.lock cannot be used (%s); reading the memory controller without "
+                 "srs-root's lock (two agreeing reads guard each word)", root, strerror(e));
 }
 
 static const char *smn_err_words(int e)
@@ -263,7 +303,7 @@ static void a_umc(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     char why[300], vendor[64], dir[PATH_MAX], m[200];
     const char *root = safe_root(ctx, why, sizeof why);
     const chr_umc_reg *R;
-    int fam, mod, nch = 0, ch = rq->channel, n, i, e = 0, lk;
+    int fam, mod, nch = 0, ch = rq->channel, n, i, e = 0, lk, lerr = 0, w;
     long long now;
     struct stat st;
     if (!root) { bd_error(o, "not-asked", why); return; }
@@ -291,12 +331,35 @@ static void a_umc(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         bd_error(o, "no-driver", "the ryzen_smu driver is not loaded (no /sys/kernel/ryzen_smu_drv)");
         return;
     }
-    if ((lk = smn_lock_take(ctx, root)) == -2) {   /* srs-root first; smu_mu only after it */
+    for (w = -1, i = 0; i < BHR_WAITERS; i++) {   /* one waiting request per user */
+        if (umc.wait[i].used && umc.wait[i].uid == ctx->uid) { w = -2; break; }
+        if (!umc.wait[i].used && w == -1) w = i;
+    }
+    if (w < 0) {
         pthread_mutex_unlock(&umc.mu);
         bd_error(o, "busy", "srs-root is reading the memory controller; try again in a few seconds");
         return;
     }
-    cs_smu_lock();
+    umc.wait[w].used = 1;
+    umc.wait[w].uid = ctx->uid;
+    pthread_mutex_unlock(&umc.mu);
+    lk = smn_lock_take(root, &lerr);   /* srs-root first, with no lock of ours held; smu_mu only after it */
+    pthread_mutex_lock(&umc.mu);
+    umc.wait[w].used = 0;
+    if (lk == -1) smn_lock_warn(ctx, root, lerr);
+    if (lk == -2) {
+        pthread_mutex_unlock(&umc.mu);
+        bd_error(o, "busy", "srs-root is reading the memory controller; try again in a few seconds");
+        return;
+    }
+    now = mono_ms();
+    if (umc.ch[ch].have && now - umc.ch[ch].at < BHR_CACHE_MS) {   /* read by another request while this one waited */
+        if (lk >= 0) { flock(lk, LOCK_UN); close(lk); }
+        umc_json(o, ch, nch, umc.ch[ch].v, umc.ch[ch].ok, now > umc.ch[ch].at ? now - umc.ch[ch].at : 1);
+        pthread_mutex_unlock(&umc.mu);
+        return;
+    }
+    cs_smu_lock();   /* (umc.mu held for the read itself: milliseconds, no wait) */
     for (i = 0; i < n && !e; i++) {
         unsigned a = chr_umc_addr(ch, R[i].off), v1 = 0, v2 = 0;
         int t;
@@ -315,7 +378,7 @@ static void a_umc(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         return;
     }
     umc.ch[ch].have = 1;
-    umc.ch[ch].at = now;
+    umc.ch[ch].at = mono_ms();
     umc_json(o, ch, nch, umc.ch[ch].v, umc.ch[ch].ok, 0);
     pthread_mutex_unlock(&umc.mu);
 }

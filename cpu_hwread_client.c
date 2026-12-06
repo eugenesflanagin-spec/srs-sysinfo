@@ -35,7 +35,7 @@ static void st_set(chr_status *st, int state, const char *code, const char *why)
 
 /* one request to the service; 0 = an answer that says ok (*line, malloc'd: the caller frees it); -1 = st says why.
    what: the words for an older service ("the PM table", "the memory controller's registers") */
-static int ask(const char *req, const char *what, char **line, chr_status *st)
+static int ask(const char *req, const char *what, int wait_ms, char **line, chr_status *st)
 {
     const char *t = getenv("SRS_TESTING"), *env;
     int testing = t && !strcmp(t, "1"), rc;
@@ -57,8 +57,16 @@ static int ask(const char *req, const char *what, char **line, chr_status *st)
         st_set(st, CHR_NOT_ASKED, NULL, m);
         return -1;
     }
-    rc = gtune_bd_send(testing ? env : CHR_SOCKET, req, CHR_WAIT_MS, line);
+    rc = gtune_bd_send(testing ? env : CHR_SOCKET, req, wait_ms, line);
     if (rc == -1 || rc == -2) { st_set(st, CHR_NO_SERVICE, NULL, "SRS's GPU service is not set up or not running"); return -1; }
+    if (rc && wait_ms < CHR_WAIT_MS) {   /* the item's short wait: the service may still wait for srs-root's lock, or be starting */
+        free(*line);
+        *line = NULL;
+        snprintf(m, sizeof m, "SRS's GPU service did not answer within %.1f s (srs-root may be reading the memory controller, or the "
+                 "service is just starting); try again in a few seconds", wait_ms / 1000.0);
+        st_set(st, CHR_FAILED, "timeout", m);
+        return -1;
+    }
     if (rc) { free(*line); *line = NULL; st_set(st, CHR_FAILED, NULL, "SRS's GPU service did not answer in time"); return -1; }
     if (tj_true(tj_key(*line, "ok"))) return 0;
     tj_text(tj_key(*line, "error"), err, sizeof err);
@@ -97,7 +105,7 @@ int chr_pm_read(unsigned *ver, float *t, int max, int *n, chr_status *st)
     int nn = -1, age = -1, i;
     *n = 0;
     *ver = 0;
-    if (ask("{\"method\":\"cpu_pm_read\"}\n", "the PM table", &line, st)) return -1;
+    if (ask("{\"method\":\"cpu_pm_read\"}\n", "the PM table", CHR_WAIT_MS, &line, st)) return -1;
     res = tj_key(line, "result");
     fl = res ? tj_key(res, "floats") : NULL;
     if (!res || !tj_text(tj_key(res, "version"), vs, sizeof vs) || hex32(vs, ver) || tj_num(tj_key(res, "n"), &nn) == 0 || nn < 0 ||
@@ -124,7 +132,9 @@ int chr_pm_read(unsigned *ver, float *t, int max, int *n, chr_status *st)
     return 0;
 }
 
-int chr_umc_read(int channel, chr_umc *out, chr_status *st)
+int chr_umc_read(int channel, chr_umc *out, chr_status *st) { return chr_umc_read_within(channel, CHR_WAIT_MS, out, st); }
+
+int chr_umc_read_within(int channel, int wait_ms, chr_umc *out, chr_status *st)
 {
     char req[64], *line = NULL, w[16];
     const char *res, *regs;
@@ -139,7 +149,7 @@ int chr_umc_read(int channel, chr_umc *out, chr_status *st)
         return -1;
     }
     snprintf(req, sizeof req, "{\"method\":\"umc_read\",\"channel\":%d}\n", channel);
-    if (ask(req, "the memory controller's registers", &line, st)) return -1;
+    if (ask(req, "the memory controller's registers", wait_ms > 0 && wait_ms < CHR_WAIT_MS ? wait_ms : CHR_WAIT_MS, &line, st)) return -1;
     res = tj_key(line, "result");
     regs = res ? tj_key(res, "regs") : NULL;
     if (!regs || tj_num(tj_key(res, "channel"), &ch) == 0 || ch != channel) {

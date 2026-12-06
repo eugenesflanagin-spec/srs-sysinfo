@@ -3401,8 +3401,8 @@ static void s_mem_tweak(srs_out *o)
 
 /* [umc-regs] 4.0 (chain C, task 9): the memory controller's (UMC) NAMED registers of each channel, read by SRS's GPU service
    (srs-burnerd umc_read: SRS names a channel, never an address; cpu_hwread.c chr_umc_named is the only list read - ruling C1-5,
-   no whole-range grid). A word whose two reads disagreed three times is marked, never shown as a number. Blocking (up to ~3 s
-   per channel while srs-root holds the memory controller) */
+   no whole-range grid). A word whose two reads disagreed three times is marked, never shown as a number. It renders on the GTK
+   main thread: each channel waits at most CHR_ITEM_WAIT_MS (fix round 1), then says "try again" */
 static void s_umc_regs(srs_out *o)
 {
     chr_umc u;
@@ -3417,7 +3417,7 @@ static void s_umc_regs(srs_out *o)
                "and keeps what answers.");
     for (ch = 0; ch < nch && ch < CHR_UMC_MAXCH; ch++) {
         char t[80], off[16], v[16];
-        if (chr_umc_read(ch, &u, &st)) {
+        if (chr_umc_read_within(ch, CHR_ITEM_WAIT_MS, &u, &st)) {
             so_kv(o, ch ? "Next channel" : "Not read", C_ORANGE, st.why);
             break;
         }
