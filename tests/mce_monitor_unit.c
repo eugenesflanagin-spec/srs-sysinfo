@@ -395,6 +395,69 @@ static void t_mcm_render_clean(void)
     free(r); mcm_close(m);
 }
 
+static void t_mcm_read_error(void)   /* M1: a read() error that is not EAGAIN / EPIPE / EINTR is not "end of log" */
+{
+    mcm_counts k;
+    mcm *m;
+    char *r;
+    usehook("usb 1-1: nothing\n", 0);
+    setenv("SRS_TEST_CPUSEE_KMSG_EIO", "1", 1);
+    m = mcm_open(cores, 8, &k);
+    CHECK(m && k.checked && k.lost >= 1, "t_mcm_read_error: an EIO from read() counts as lost lines");
+    r = render(&k);
+    CHECK(has(r, "could not be read to the end") && has(r, "errors may have been missed"), "t_mcm_read_error: the render says the log was not read to the end");
+    CHECK(!has(r, "no machine-check errors") && !has(r, "none logged"), "t_mcm_read_error: and never reads as clean");
+    free(r); mcm_close(m);
+    unsetenv("SRS_TEST_CPUSEE_KMSG_EIO");
+}
+
+static void t_mcm_stale_cap(void)   /* M2: lines arriving under the quiet time apart still rebuild at the staleness cap */
+{
+    char *t = slurp("tests/fixtures/mce-zen4-burst.txt"), *rec;
+    mcm_counts k;
+    mcm *m;
+    struct timespec ts = { 0, 200000000 };
+    int i;
+    usehook("", 0);
+    setenv("SRS_TEST_CPUSEE_QUIET_MS", "100000", 1);   /* the log never goes quiet */
+    setenv("SRS_TEST_CPUSEE_STALE_MS", "500", 1);
+    m = mcm_open(cores, 8, &k);
+    rec = to_records(t, 0);
+    put(logp, rec, "a");
+    mcm_poll(m, &k);
+    CHECK(k.total.corrected == 0, "t_mcm_stale_cap: new lines, not quiet, not stale yet: counts unchanged");
+    for (i = 0; i < 5; i++) {   /* a steady trickle of lines for 1 s */
+        nanosleep(&ts, NULL);
+        put(logp, "6,9000,1,-;mce: [Hardware Error]: Machine check events logged\n", "a");
+        mcm_poll(m, &k);
+    }
+    CHECK(k.total.corrected >= 3, "t_mcm_stale_cap: after the staleness cap the counts are rebuilt although the log never went quiet");
+    mcm_close(m);
+    free(rec); free(t);
+    unsetenv("SRS_TEST_CPUSEE_QUIET_MS"); unsetenv("SRS_TEST_CPUSEE_STALE_MS");
+}
+
+static void t_mcm_zero_row(void)   /* M5: a zero count on a partial log is not shown as an all-clear */
+{
+    mcm_counts k;
+    mcm *m;
+    char *r, line[200] = "";
+    char *p;
+    usehook("[Hardware Error]: Uncorrected, software containable error.\n[Hardware Error]: CPU:4 (19:61:2) MC3_STATUS[-|UE|MiscV|-|PCC|-|SyndV|-|-|-]: 0xb820000000010150\n[Hardware Error]: Decode Unit Ext. Error Code: 1\n", 1234);
+    m = mcm_open(cores, 8, &k);
+    r = render(&k);
+    p = strstr(r, "Corrected errors");
+    if (p) snprintf(line, sizeof line, "%.*s", (int)strcspn(p, "\n"), p);
+    CHECK(p && has(line, "lines that were read") && !has(line, "the hardware fixed it"), "t_mcm_zero_row: a wrapped log's 0 corrected row carries the caveat, not \"the hardware fixed it\"");
+    free(r); mcm_close(m);
+    usehook("[Hardware Error]: Uncorrected, software containable error.\n[Hardware Error]: CPU:4 (19:61:2) MC3_STATUS[-|UE|MiscV|-|PCC|-|SyndV|-|-|-]: 0xb820000000010150\n[Hardware Error]: Decode Unit Ext. Error Code: 1\n", 0);
+    m = mcm_open(cores, 8, &k);
+    r = render(&k);
+    p = strstr(r, "Corrected errors");
+    CHECK(p && !strncmp(p, "Corrected errors  0  (the hardware fixed it)", 44), "t_mcm_zero_row: a fully read log keeps the plain 0 row");
+    free(r); mcm_close(m);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/mce-monitor-unit-XXXXXX";
@@ -415,6 +478,9 @@ int main(void)
     t_mcm_last_order();
     t_mcm_trimmed();
     t_mcm_render_clean();
+    t_mcm_read_error();
+    t_mcm_stale_cap();
+    t_mcm_zero_row();
     { char c[400]; snprintf(c, sizeof c, "rm -rf %s", d); if (system(c)) {} }
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

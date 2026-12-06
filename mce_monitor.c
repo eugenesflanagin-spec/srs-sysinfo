@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #define MCM_QUIET_MS 1000
+#define MCM_STALE_MS 5000   /* lines keep arriving under the quiet time: rebuild at least this often anyway */
 #define MCM_LINE_MAX 1000   /* a kept line is cut here (the parser reads 512 bytes of a message) */
 
 /* ---------- the pure part ---------- */
@@ -191,7 +192,7 @@ void mcm_line(const mcm_event *e, char *b, size_t n)
 /* ---------- reading the kernel log ---------- */
 
 struct mcm {
-    int fd, records, fake_overrun;
+    int fd, records, fake_overrun, fake_eio;
     ct_core c[CT_MAX_CORES];
     int n;
     char *text;                 /* the kept lines, one per line */
@@ -200,7 +201,7 @@ struct mcm {
     char part[MCM_LINE_MAX + 100];   /* the partial line of a plain file */
     size_t pl;
     int skip;
-    long long last_ms, quiet_ms;
+    long long last_ms, quiet_ms, stale_ms, dirty_since;
     int dirty, first_seen, prev_n, lost;
     mcm_counts cur;
 };
@@ -281,6 +282,7 @@ static void take_line(mcm *m, const char *line)
     if (!mcm_wanted(rec ? msg : line)) return;
     keep_line(m, line);
     m->last_ms = now_ms();
+    if (!m->dirty) m->dirty_since = m->last_ms;
     m->dirty = 1;
 }
 
@@ -290,9 +292,14 @@ static void read_log(mcm *m)
     for (;;) {
         char raw[8300];
         ssize_t r = read(m->fd, raw, sizeof raw - 1);
+        if (m->fake_eio) { m->fake_eio = 0; r = -1; errno = EIO; }   /* test hook: a read error that is not "end of log" */
         if (r < 0) {
             if (errno == EPIPE) { m->lost++; continue; }   /* the log overran: lines were lost, the next record is the oldest left */
             if (errno == EINTR) continue;
+            if (errno != EAGAIN && errno != EWOULDBLOCK) {   /* any other error: the log was NOT read to its end, never "end of log" */
+                m->lost++;
+                snprintf(m->cur.why, sizeof m->cur.why, "the kernel log could not be read to the end (%s)", strerror(errno));
+            }
             break;   /* EAGAIN: nothing more now */
         }
         if (r == 0) break;
@@ -367,9 +374,13 @@ mcm *mcm_open(const ct_core *c, int n, mcm_counts *out)
     }
     if (c && nn > 0) { memcpy(m->c, c, (size_t)nn * sizeof *c); m->n = nn; }
     m->quiet_ms = MCM_QUIET_MS;
+    m->stale_ms = MCM_STALE_MS;
     if (t) {
         const char *q = getenv("SRS_TEST_CPUSEE_QUIET_MS"), *o = getenv("SRS_TEST_CPUSEE_KMSG_OVERRUN");
         if (q && *q) m->quiet_ms = atoll(q);
+        const char *st = getenv("SRS_TEST_CPUSEE_STALE_MS"), *ei = getenv("SRS_TEST_CPUSEE_KMSG_EIO");
+        if (st && *st) m->stale_ms = atoll(st);
+        m->fake_eio = ei && !strcmp(ei, "1");
         m->fake_overrun = o && !strcmp(o, "1");   /* a regular file never overruns: as /dev/kmsg's EPIPE */
         m->fd = open(hook, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     } else {
@@ -397,7 +408,9 @@ int mcm_poll(mcm *m, mcm_counts *out)
     int more = 0;
     if (!m) return 0;
     read_log(m);
-    if (m->dirty && now_ms() - m->last_ms >= m->quiet_ms) {   /* the log has been quiet: rebuild from the whole kept text */
+    /* rebuild from the whole kept text when the log has been quiet, or - in a storm that never goes quiet - when the counts are
+       stale_ms old; never event by event */
+    if (m->dirty && (now_ms() - m->last_ms >= m->quiet_ms || now_ms() - m->dirty_since >= m->stale_ms)) {
         int n = rebuild(m);
         more = n - m->prev_n;
         m->prev_n = n;
@@ -456,16 +469,19 @@ void mcm_render(srs_out *o, const mcm_counts *k)
     else so_kv(o, "Counted", C_VALUE, "since boot");
     if (k->wrapped && k->trimmed) so_kv(o, "Note", C_ORANGE, "counts from the newest lines only (more than 20000 machine-check lines were logged)");
     if (k->lost) so_kv(o, "Warning", C_ORANGE, "some kernel lines were lost: errors may have been missed");
+    if (k->why[0]) so_kv(o, "Warning", C_ORANGE, k->why);
     if (!total) {
         if (partial) so_kv(o, "Machine checks", C_ORANGE, "none found in the lines that were read (see above: lines that are gone are not counted)");
         else so_kv(o, "Machine checks", C_GREEN, "no machine-check errors in the kernel log since boot");
         return;
     }
-    snprintf(b, sizeof b, "%d  (the hardware fixed it)", k->total.corrected);
-    so_kv(o, "Corrected errors", k->total.corrected ? C_ORANGE : C_GREEN, b);
+    if (!k->total.corrected && partial) snprintf(b, sizeof b, "0  (in the lines that were read; see the warning above)");
+    else snprintf(b, sizeof b, "%d  (the hardware fixed it)", k->total.corrected);
+    so_kv(o, "Corrected errors", k->total.corrected ? C_ORANGE : (partial ? C_VALUE : C_GREEN), b);
     if (k->total.uncorr_or_deferred || (!k->total.uncorrected && !k->total.deferred)) {
-        snprintf(b, sizeof b, "%d", k->total.uncorr_or_deferred);
-        so_kv(o, "Uncorrected or deferred", k->total.uncorr_or_deferred ? C_RED : C_GREEN, b);
+        if (!k->total.uncorr_or_deferred && partial) snprintf(b, sizeof b, "0  (in the lines that were read; see the warning above)");
+        else snprintf(b, sizeof b, "%d", k->total.uncorr_or_deferred);
+        so_kv(o, "Uncorrected or deferred", k->total.uncorr_or_deferred ? C_RED : (partial ? C_VALUE : C_GREEN), b);
     }
     if (k->total.uncorrected) { snprintf(b, sizeof b, "%d", k->total.uncorrected); so_kv(o, "Uncorrected errors", C_RED, b); }
     if (k->total.deferred) { snprintf(b, sizeof b, "%d", k->total.deferred); so_kv(o, "Deferred errors", C_RED, b); }
