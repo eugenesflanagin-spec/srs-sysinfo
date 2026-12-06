@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "memtest_profile.h"
+#include "memtest_algo.h"          /* mtest_mix64, mtest_fade_wait_s */
 #include "bench_cachemem.h"       /* CM_ISA_* */
 
 static int fails, checks;
@@ -705,6 +706,77 @@ static void t_mtp_oversize_srs(void)
     free(p); free(b);
 }
 
+/* Carried from Task 2's review (Task 3): one check per item. Item 1 (the mtest_mix64 / mtest_fade_wait_s stand-ins gone)
+ * is the link itself: this program links memtest_algo.c, and a second copy would be a duplicate symbol. */
+static int sheet(mtest_profile *p, char *sum, size_t n) { return mtp_summary(p, 16, "AVX-512", sum, n); }
+static void t_tm5_carried(void)
+{
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "", sum[16384];
+    CHECK(mtest_mix64(1) == 0xB456BCFC34C2CB2CULL);                       /* (1) the real one, from memtest_algo.c */
+    /* (2) the window note is neutral at parse time; the RAM-aware warning is the precheck's (Task 5) */
+    CHECK(parse_tm5_fix("tm5-quirks.cfg", p, why, sizeof why) == 0);
+    sheet(p, sum, sizeof sum);
+    CHECK_HAS(sum, " This profile limits memory per worker (512 MB); SRS checks against your RAM before the start.\n");
+    CHECK(!strstr(sum, "Less memory tested")); CHECK(!strstr(sum, "Heavy or Extreme"));
+    mtp_free(p);
+    /* (5) a TM5 test with no SRS version: the exact wording, once, no second "skipped" */
+    CHECK(parse_tm5_fix("tm5-unknown-fn.cfg", p, why, sizeof why) == 0);
+    sheet(p, sum, sizeof sum);
+    CHECK_HAS(sum, "-> TM5 test 'FooTest' has no SRS version - skipped\n");
+    CHECK(!strstr(sum, "not available")); CHECK(!strstr(sum, "skipped  "));
+    mtp_free(p);
+    /* (3) absent Pattern Param0 / Param1 / Parameter show 0 in the as-written column */
+    char *x = tm5_text(2, "0,1", "", "[Test0]\nFunction=SimpleTest\nPattern Mode=1\n[Test1]\nFunction=MirrorMove\n");
+    CHECK(parse_inline(x, p, why, sizeof why) == 0);
+    const mtest_step *t = stp(p, 0);
+    CHECK(t && !strcmp(t->src_line, "SimpleTest PM 1, P0 0, P1 0, Par 0, whole area"));
+    if (t) printf("  absent keys: %s\n", t->src_line);
+    t = stp(p, 1);
+    CHECK(t && !strcmp(t->src_line, "MirrorMove, Parameter 0"));
+    mtp_free(p); free(x);
+    /* (4) near-duplicate steps: random and random-inv steps with different seeds are not near-duplicates */
+    static const char *const two[] = {
+        "[Test0]\nFunction=SimpleTest\nPattern Mode=1\nPattern Param0=1\nTest Block Size (Mb)=4\n"
+        "[Test1]\nFunction=SimpleTest\nPattern Mode=1\nPattern Param0=2\nTest Block Size (Mb)=8\n",
+        "[Test0]\nFunction=SimpleTest\nPattern Mode=2\nPattern Param0=1\nTest Block Size (Mb)=4\n"
+        "[Test1]\nFunction=SimpleTest\nPattern Mode=2\nPattern Param0=2\nTest Block Size (Mb)=8\n" };
+    for (int i = 0; i < 2; i++) {
+        x = tm5_text(2, "0,1", "", two[i]);
+        CHECK(parse_inline(x, p, why, sizeof why) == 0);
+        sheet(p, sum, sizeof sum);
+        CHECK(!strstr(sum, "Several steps differ only"));
+        mtp_free(p); free(x);
+        char *same = strdup(two[i]); char *q = strstr(same, "Param0=2"); q[7] = '1';     /* the same seed: near-duplicates */
+        x = tm5_text(2, "0,1", "", same);
+        CHECK(parse_inline(x, p, why, sizeof why) == 0);
+        sheet(p, sum, sizeof sum);
+        CHECK_HAS(sum, "Several steps differ only in rotation or chunk size.");
+        mtp_free(p); free(x); free(same);
+    }
+    /* (6) lists and names cut for length end with "..." */
+    static const char *const nm = "A configuration name that is much longer than sixty characters, to be cut",
+                             *au = "an author name longer than thirty characters",
+                             *fn = "a-file-name-that-is-longer-than-forty-characters-for-sure.cfg";
+    char big[4000], seq[400], exp[200]; size_t l = 0;
+    l += (size_t)snprintf(seq + l, sizeof seq - l, "0");
+    for (int i = 10; i < 70; i++) l += (size_t)snprintf(seq + l, sizeof seq - l, ",%d", i);
+    snprintf(big, sizeof big, "Memory Test config file v0.02\n[Main Section]\nConfig Name=%s\nConfig Author=%s\nTests=1\n"
+             "Test Sequence=%s\n[Test0]\nFunction=%s\n", nm, au, seq,
+             "AnUnknownFunctionNameThatIsLongerThanFiftyCharactersSoItIsCutShort");
+    snprintf(exp, sizeof exp, "/x/%s", fn);
+    CHECK(mtp_parse_tm5(big, strlen(big), exp, p, why, sizeof why) == 0);
+    printf("  cut name: %s\n", p->name);
+    snprintf(exp, sizeof exp, "%.60s... @%.30s... (TM5 file %.40s...)", nm, au, fn);
+    CHECK(!strcmp(p->name, exp));
+    int cut = 0;
+    for (int i = 0; i < p->nnote; i++) if (strstr(p->note[i], "Sequence entries 10, 11") && strstr(p->note[i], "...")) cut = 1;
+    CHECK(cut);
+    t = stp(p, 0);
+    CHECK(t && strstr(t->unavailable, "...' has no SRS version - skipped"));
+    if (t) printf("  cut test: %s\n", t->unavailable);
+    mtp_free(p); free(p);
+}
+
 static void t_mtp_builtin_null(void)
 {
     mtest_profile *p = calloc(1, sizeof *p);
@@ -725,10 +797,10 @@ int main(int argc, char **argv)
     }
     void (*const t[])(void) = { t_mtp_standard, t_mtp_builtins_parse, t_mtp_roundtrip, t_mtp_bad_number, t_mtp_unknown_keys,
                                 t_mtp_unknown_test, t_mtp_limits, t_mtp_crlf_nofinal,
-                                t_mtini_strict_lenient, t_tm5_quirks, t_tm5_pattern_rule, t_tm5_random_seed, t_tm5_wide_hex, t_tm5_zero_params, t_tm5_refresh, t_tm5_unknown_fn, t_tm5_golden, t_tm5_limits, t_tm5_lenient, t_mtp_load_detect, t_mtp_recent, t_mtp_user_dir, t_mtp_roundtrip_unavailable, t_mtp_oversize_srs, t_mtp_builtin_null };
+                                t_mtini_strict_lenient, t_tm5_quirks, t_tm5_pattern_rule, t_tm5_random_seed, t_tm5_wide_hex, t_tm5_zero_params, t_tm5_refresh, t_tm5_unknown_fn, t_tm5_golden, t_tm5_limits, t_tm5_lenient, t_mtp_load_detect, t_mtp_recent, t_mtp_user_dir, t_mtp_roundtrip_unavailable, t_mtp_oversize_srs, t_mtp_builtin_null, t_tm5_carried };
     static const char *const nm[] = { "t_mtp_standard", "t_mtp_builtins_parse", "t_mtp_roundtrip", "t_mtp_bad_number",
                                       "t_mtp_unknown_keys", "t_mtp_unknown_test", "t_mtp_limits", "t_mtp_crlf_nofinal",
-                                      "t_mtini_strict_lenient", "t_tm5_quirks", "t_tm5_pattern_rule", "t_tm5_random_seed", "t_tm5_wide_hex", "t_tm5_zero_params", "t_tm5_refresh", "t_tm5_unknown_fn", "t_tm5_golden", "t_tm5_limits", "t_tm5_lenient", "t_mtp_load_detect", "t_mtp_recent", "t_mtp_user_dir", "t_mtp_roundtrip_unavailable", "t_mtp_oversize_srs", "t_mtp_builtin_null" };
+                                      "t_mtini_strict_lenient", "t_tm5_quirks", "t_tm5_pattern_rule", "t_tm5_random_seed", "t_tm5_wide_hex", "t_tm5_zero_params", "t_tm5_refresh", "t_tm5_unknown_fn", "t_tm5_golden", "t_tm5_limits", "t_tm5_lenient", "t_mtp_load_detect", "t_mtp_recent", "t_mtp_user_dir", "t_mtp_roundtrip_unavailable", "t_mtp_oversize_srs", "t_mtp_builtin_null", "t_tm5_carried" };
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) { int f0 = fails; t[i](); printf("%s %s\n", fails == f0 ? "ok  " : "FAIL", nm[i]); }
     printf("memtest-profile-unit: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

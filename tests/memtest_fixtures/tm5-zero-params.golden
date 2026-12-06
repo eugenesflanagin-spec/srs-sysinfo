@@ -5,7 +5,7 @@
    Step 1  SimpleTest PM 0, P0 0, P1 0, Par 2, 8 MB                         -> Moving inversions, rotation 2, 8 MB chunks                     approximated
  Mapped as-is: sequence, cycles, time scale, chunk sizes, workers (Cores=2), window 256 MB per worker (limit), lock step 16 MB.
  Not used: Channels, Interleave Type, DIMM width, Operation Block, Capable, Debug Level, Language, DLL Name, window position, header lines.
+ This profile limits memory per worker (256 MB); SRS checks against your RAM before the start.
  No random-data steps.
  Several steps differ only in rotation or chunk size.
- Less memory tested: the profile's own window limits each worker to 256 MB.
  Use SRS's Heavy or Extreme for a sign-off run.

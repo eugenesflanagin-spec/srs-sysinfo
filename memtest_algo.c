@@ -1,0 +1,669 @@
+/* memtest_algo.c - Memory Test (SRS 4.0): the generator, SRS's 12 memory tests, the DRAM-not-cache rule and the base
+ * rounds (see memtest_algo.h for every test's data rules). SRS's own algorithms, written from the spec's descriptions
+ * (spec 5.1, 5.2); memtest86(+) and stressapptest were ideas only, no code. The generator is MurmurHash3's public-domain
+ * fmix64 finaliser, as burner.c's mix64.
+ * x86-64 gets the vector kernels (wide-move) and the cache-line flush; other builds compile the scalar tests and stubs.
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include "memtest_algo.h"
+#include "bench_cachemem.h"      /* cm_isa_best, CM_ISA_* */
+#if defined(__x86_64__)
+#include <cpuid.h>
+#include <immintrin.h>
+#endif
+
+/* ---------------------------------------------------------------- the generator (pinned: Task 4's oracle restates it) */
+
+static inline uint64_t mix(uint64_t x)
+{
+    x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ULL;
+    return x ^ (x >> 33);
+}
+uint64_t mtest_mix64(uint64_t x) { return mix(x); }
+uint64_t mtest_key(uint64_t seed, int step, int cycle, int pass, int worker)
+{   /* nested, so no field can overflow into another */
+    uint64_t k = mix(seed ^ 0x5352534D54455354ULL);          /* "SRSMTEST" */
+    k = mix(k ^ (uint32_t)step); k = mix(k ^ (uint32_t)cycle);
+    k = mix(k ^ (uint32_t)pass); return mix(k ^ (uint32_t)worker);
+}
+static inline uint64_t gen(uint64_t key, uint64_t idx) { return mix(key ^ (idx * 0x9E3779B97F4A7C15ULL)); }
+uint64_t mtest_gen(uint64_t key, uint64_t idx) { return gen(key, idx); }
+static inline uint64_t rotl(uint64_t v, int r) { r &= 63; return r ? (v << r) | (v >> (64 - r)) : v; }
+
+uint64_t mtest_area_sum(const uint64_t *a, size_t words)
+{
+    uint64_t h = 1469598103934665603ULL;
+    for (size_t i = 0; i < words; i++)
+        for (int b = 0; b < 8; b++) { h ^= (a[i] >> (8 * b)) & 0xFF; h *= 1099511628211ULL; }
+    return h;
+}
+
+/* ---------------------------------------------------------------- base rounds (calibration, ruling R-c) */
+/* 100 % of a test = its base round = R repetitions over the worker's area, about 15 s of memory traffic on 20 GB at
+ * DDR5-6000. Reference: the reference PC's existing Cache & Memory result (copy about 67 GB/s, DDR5-6000, runs of
+ * 2026-12-03 and 12-04; read only, no new load): 15 s x 67 GB/s / 20 GB = about 50 bytes moved per byte tested per base round.
+ *   R = max(1, floor(50 x speed / bytes_per_rep + 0.5 - 1e-9))     (rounded half DOWN: 2.5 -> 2)
+ *   speed: 1 sequential, 1.25 wide-move (non-temporal stores), 1/8 scatter, 1/4 stride.
+ *   test            own-addr walking pattern march moving-inv random random-inv block-move wide-move scatter stride
+ *   bytes/byte/rep      4       4       4     10       20       8        8          16         16       4      9
+ *   50 x speed/bytes  12.5    12.5    12.5     5      2.5     6.25     6.25       3.13       3.91    1.56   1.39
+ *   R                  12      12      12      5        2       6        6           3          4       2      1
+ * reverse_verify and rot (imported profiles, M4) add traffic only when a profile asks for them: not in the base round.
+ * The gated Light run (B-1) checks these; a change needs the owner's OK. */
+static const int base_reps[MT_NTESTS] = { 12, 12, 12, 5, 2, 6, 6, 3, 4, 2, 1, 0 };
+#define BASE_ROUND_S 15.0
+#define REF_BYTES 20e9
+#define REF_BW 67e9
+
+int mtest_base_reps(int test) { return test >= 0 && test < MT_NTESTS ? base_reps[test] : 0; }
+
+unsigned long long mtest_units(int test, int main_pct, int step_pct, size_t area_words, size_t chunk_words, int *rounded_up)
+{
+    if (rounded_up) *rounded_up = 0;
+    if (test < 0 || test >= MT_NTESTS || test == MT_FADE || !area_words) return 0;
+    size_t cw = chunk_words && chunk_words < area_words ? chunk_words : area_words;
+    unsigned long long chunks = (area_words + cw - 1) / cw;
+    double x = (double)base_reps[test] * main_pct * step_pct / 10000.0 * (double)chunks;
+    unsigned long long prod = x > 0 ? (unsigned long long)(x + 0.5) : 0;      /* llround for x >= 0 */
+    if (prod < chunks) { if (rounded_up) *rounded_up = 1; return chunks; }
+    return prod;
+}
+
+int mtest_fade_wait_s(const mtest_step *s)
+{
+    long w = (s->wait_s > 0 ? s->wait_s : 60) * (long)s->time_pct / 100;
+    return (int)(w > 600 ? 600 : w < 0 ? 0 : w);
+}
+
+size_t mtest_chunk_words(size_t area_words, long chunk_mb, int *clamped)
+{
+    if (clamped) *clamped = 0;
+    if (chunk_mb <= 0) return area_words;
+    unsigned long long w = (unsigned long long)chunk_mb * (1024ULL * 1024 / 8);    /* 64-bit: no -m32 overflow */
+    if (w > area_words) { if (clamped) *clamped = 1; return area_words; }
+    return (size_t)w;
+}
+
+int mtest_flush_needed(size_t chunk_bytes, int nworkers, unsigned long long llc_bytes)
+{
+    unsigned long long swept = (unsigned long long)chunk_bytes * (unsigned long long)(nworkers > 0 ? nworkers : 1);
+    return swept < 2 * llc_bytes;
+}
+
+double mtest_estimate_s(const mtest_profile *p, double area_bytes, double bw)
+{
+    if (!p) return 0;
+    if (bw <= 0) bw = REF_BW;
+    double per = 0;
+    for (int i = 0; i < p->nseq; i++) {
+        const mtest_step *t = &p->step[p->seq[i]];
+        if (!t->enabled || t->test < 0 || t->test >= MT_NTESTS || t->unavailable[0]) continue;
+        if (t->test == MT_FADE) { per += 2.0 * mtest_fade_wait_s(t); continue; }
+        double rounds = p->time_pct * (double)t->time_pct / 10000.0, one = 1.0 / base_reps[t->test];
+        if (rounds < one) rounds = one;                     /* less than one repetition is rounded up to one */
+        per += BASE_ROUND_S * rounds * area_bytes / REF_BYTES * REF_BW / bw;
+    }
+    return per * (p->cycles > 0 ? p->cycles : 1);
+}
+
+/* ---------------------------------------------------------------- vector width (M6) */
+
+static const char *const isa_nm[4] = { "auto", "SSE2", "AVX2", "AVX-512" };
+const char *mtest_isa_name(int isa) { return isa >= 0 && isa < 4 ? isa_nm[isa] : "auto"; }
+
+/* the CPU's best, lowered by SRS_TEST_MEMTEST_ISA_MAX in test mode */
+static int isa_best(void)
+{
+#if defined(__x86_64__)
+    int b = cm_isa_best();
+#else
+    int b = CM_ISA_SSE2;                    /* no vector kernels here: the scalar code runs, whatever the name */
+#endif
+    const char *t = getenv("SRS_TESTING"), *m = getenv("SRS_TEST_MEMTEST_ISA_MAX");
+    if (t && !strcmp(t, "1") && m) {
+        int x = !strcasecmp(m, "sse2") ? CM_ISA_SSE2 : !strcasecmp(m, "avx2") ? CM_ISA_AVX2 :
+                !strcasecmp(m, "avx512") ? CM_ISA_AVX512 : CM_ISA_AUTO;
+        if (x != CM_ISA_AUTO && x < b) b = x;
+    }
+    return b;
+}
+
+int mtest_resolve_isa(int asked, char *note, size_t n)
+{
+    int best = isa_best();
+    if (note && n) note[0] = 0;
+    if (asked <= CM_ISA_AUTO || asked > CM_ISA_AVX512) return best;
+    if (asked > best) {
+        if (note && n) snprintf(note, n, "%s not on this CPU: run with %s", isa_nm[asked], isa_nm[best]);
+        return best;
+    }
+    return asked;
+}
+
+/* ---------------------------------------------------------------- test-build counters */
+
+#ifdef MTEST_COUNTERS
+mtest_counters mtest_cnt;
+static _Thread_local unsigned long long tl_reads;
+static void cov_mark(int verified, const uint64_t *p, size_t n)
+{
+    const uint64_t *b = mtest_cnt.cov_base;
+    if (!b || !n) return;
+    uintptr_t lo = (uintptr_t)b, hi = lo + mtest_cnt.cov_words * 8, x = (uintptr_t)p;
+    if (x < lo || x + n * 8 > hi) return;
+    unsigned char *m = verified ? mtest_cnt.cov_v : mtest_cnt.cov_w;
+    memset(m + (x - lo) / 8, 1, n);
+}
+#define CNT_READ() (tl_reads++)
+#define COVW(p, n) cov_mark(0, (p), (n))
+#define COVV(p) cov_mark(1, (p), 1)
+#else
+#define CNT_READ() ((void)0)
+#define COVW(p, n) ((void)(p), (void)(n))
+#define COVV(p) ((void)(p))
+#endif
+
+/* ---------------------------------------------------------------- compare, re-read, write back (spec 5.1) */
+
+typedef struct {
+    const mtest_job *j; mtest_jobres *r;
+    int test, pass, owner;                  /* owner: the worker whose area is verified */
+    const uint64_t *base;                   /* that area: offsets in error records */
+} ctx_t;
+
+static void reread_fence(const uint64_t *p);
+static __attribute__((noinline, cold)) void bad(ctx_t *c, uint64_t *p, uint64_t got, uint64_t exp)
+{
+    volatile uint64_t *vp = p;
+    reread_fence(p); uint64_t r1 = *vp;                 /* each re-read from DRAM, not from the line the first read cached */
+    reread_fence(p); uint64_t r2 = *vp;
+    int kind = (r1 == exp || r2 == exp) ? MTE_READ : MTE_STORED;
+    mtest_jobres *r = c->r;
+    r->errors++;
+    if (kind == MTE_READ) r->read_errs++; else r->stored_errs++;
+    for (uint64_t d = got ^ exp; d; d &= d - 1) r->bit[__builtin_ctzll(d)]++;
+    const mtest_job *j = c->j;
+    if (j->on_error) {
+        mtest_err e; memset(&e, 0, sizeof e);
+        e.step = j->step; e.seq = j->seq; e.cycle = j->cycle; e.pass = c->pass; e.worker = c->owner; e.cpu = j->cpu;
+        e.kind = kind; e.test = c->test;
+        e.offset = (unsigned long long)((uintptr_t)p - (uintptr_t)c->base);
+        e.vaddr = (unsigned long long)(uintptr_t)p; e.read = got; e.expect = exp;
+        j->on_error(j->u, &e);
+    }
+    *vp = exp;                              /* the write-back: not a write phase */
+}
+static inline void chk(ctx_t *c, uint64_t *p, uint64_t exp)
+{
+    uint64_t g = *p;
+    CNT_READ(); COVV(p);
+    if (__builtin_expect(g != exp, 0)) bad(c, p, g, exp);
+}
+
+/* ---------------------------------------------------------------- DRAM, not cache */
+
+#define CBAR() __asm__ volatile("" ::: "memory")    /* phases never merge: every verify really reads memory */
+
+#if defined(__x86_64__)
+static int have_cfo = -1;
+static int cfo(void)
+{
+    int v = __atomic_load_n(&have_cfo, __ATOMIC_RELAXED);
+    if (v < 0) {
+        unsigned a = 0, b = 0, c = 0, d = 0;
+        v = __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b & (1u << 23)) ? 1 : 0;      /* CPUID.7.0:EBX[23] CLFLUSHOPT */
+        __atomic_store_n(&have_cfo, v, __ATOMIC_RELAXED);
+    }
+    return v;
+}
+__attribute__((target("clflushopt"))) static void flush_opt(uintptr_t s, uintptr_t e)
+{
+    for (; s < e; s += 64) _mm_clflushopt((void *)s);
+}
+static void flush_old(uintptr_t s, uintptr_t e) { for (; s < e; s += 64) _mm_clflush((const void *)s); }
+static void flush_range(const uint64_t *p, size_t n)
+{
+    if (!n) return;
+    uintptr_t s = (uintptr_t)p & ~(uintptr_t)63, e = (uintptr_t)(p + n);
+    if (cfo()) flush_opt(s, e); else flush_old(s, e);
+    _mm_sfence();
+}
+static void reread_fence(const uint64_t *p) { _mm_clflush((const void *)p); _mm_mfence(); }
+static inline void st_nt(uint64_t *p, uint64_t v) { _mm_stream_si64((long long *)p, (long long)v); }
+static inline void nt_fence(void) { _mm_sfence(); }
+#else
+static void flush_range(const uint64_t *p, size_t n) { (void)p; (void)n; __sync_synchronize(); }
+static void reread_fence(const uint64_t *p) { (void)p; __sync_synchronize(); }
+static inline void st_nt(uint64_t *p, uint64_t v) { *p = v; }
+static inline void nt_fence(void) { __sync_synchronize(); }
+#endif
+
+/* ---------------------------------------------------------------- one unit: one repetition over one chunk */
+
+typedef struct {
+    ctx_t c;
+    const mtest_step *st;
+    uint64_t *a; size_t lo, hi;             /* the worker's own area, this unit's chunk [lo, hi) */
+    unsigned long long rep;
+    int fl, isa, flushed, nt;               /* fl: flush before reads; flushed / nt: what this unit did */
+    int cross;                              /* random cross-check: verify the peer, barrier waits */
+    uint64_t *vbase; int vowner;            /* the area verified (own, or the peer's) and its owner */
+} unit_t;
+
+#define WEND(u) CBAR()                      /* the end of a write phase (fault hooks go here, Task 4) */
+static void pre_read(unit_t *u, const uint64_t *p, size_t n)
+{
+    CBAR();
+    if (u->fl) { flush_range(p, n); u->flushed = 1; }
+    CBAR();
+}
+static uint64_t K_of(const unit_t *u, int pass, int worker)
+{
+    return mtest_key(u->st->seed, u->c.j->step, u->c.j->cycle, pass, worker);
+}
+
+static void k_own(unit_t *u)
+{
+    uint64_t *a = u->a, K = K_of(u, 0, u->c.j->worker);
+    for (int p = 0; p < 2; p++) {
+        uint64_t inv = p ? ~0ULL : 0;
+        u->c.pass = p;
+        for (size_t i = u->lo; i < u->hi; i++) { a[i] = ((uint64_t)i ^ K) ^ inv; COVW(a + i, 1); }
+        WEND(u);
+        pre_read(u, a + u->lo, u->hi - u->lo);
+        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, ((uint64_t)i ^ K) ^ inv);
+    }
+}
+
+static void k_walking(unit_t *u)
+{
+    uint64_t *a = u->a;
+    uint64_t pb = (uint64_t)(unsigned)u->st->start_bit + 7ULL * (unsigned)u->c.j->cycle + u->rep;
+    for (int p = 0; p < 2; p++) {
+        uint64_t inv = p ? ~0ULL : 0;
+        u->c.pass = p;
+        for (size_t i = u->lo; i < u->hi; i++) { a[i] = (1ULL << ((i + pb) & 63)) ^ inv; COVW(a + i, 1); }
+        WEND(u);
+        pre_read(u, a + u->lo, u->hi - u->lo);
+        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, (1ULL << ((i + pb) & 63)) ^ inv);
+    }
+}
+
+static void k_pattern(unit_t *u)
+{
+    uint64_t *a = u->a, P = u->st->have_pattern ? u->st->pattern : 0x5555555555555555ULL;
+    size_t n = u->hi - u->lo;
+    for (int p = 0; p < 2; p++) {
+        uint64_t v = rotl(P, u->st->rot * p);
+        if (p) v = ~v;
+        u->c.pass = p;
+        for (size_t i = u->lo; i < u->hi; i++) { a[i] = v; COVW(a + i, 1); }
+        WEND(u);
+        pre_read(u, a + u->lo, n);
+        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, v);
+        if (u->st->reverse_verify) {
+            pre_read(u, a + u->lo, n);
+            for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, a + i, v);
+        }
+    }
+}
+
+static void k_march(unit_t *u)
+{
+    uint64_t *a = u->a, D = u->st->have_pattern ? u->st->pattern : 0, N = ~D;
+    size_t n = u->hi - u->lo;
+    u->c.pass = 0;                                                   /* up(w D) */
+    for (size_t i = u->lo; i < u->hi; i++) { a[i] = D; COVW(a + i, 1); }
+    WEND(u);
+    u->c.pass = 1; pre_read(u, a + u->lo, n);                        /* up(r D, w ~D) */
+    for (size_t i = u->lo; i < u->hi; i++) { chk(&u->c, a + i, D); a[i] = N; }
+    WEND(u);
+    u->c.pass = 2; pre_read(u, a + u->lo, n);                        /* up(r ~D, w D) */
+    for (size_t i = u->lo; i < u->hi; i++) { chk(&u->c, a + i, N); a[i] = D; }
+    WEND(u);
+    u->c.pass = 3; pre_read(u, a + u->lo, n);                        /* down(r D, w ~D) */
+    for (size_t i = u->hi; i-- > u->lo; ) { chk(&u->c, a + i, D); a[i] = N; }
+    WEND(u);
+    u->c.pass = 4; pre_read(u, a + u->lo, n);                        /* down(r ~D, w D) */
+    for (size_t i = u->hi; i-- > u->lo; ) { chk(&u->c, a + i, N); a[i] = D; }
+    WEND(u);
+    u->c.pass = 5; pre_read(u, a + u->lo, n);                        /* down(r D) */
+    for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, a + i, D);
+}
+
+static void k_moving_inv(unit_t *u)
+{
+    uint64_t *a = u->a, P0 = rotl(u->st->have_pattern ? u->st->pattern : 1, u->st->rot);
+    size_t n = u->hi - u->lo;
+    int rounds = u->st->rounds > 0 ? u->st->rounds : 4;
+    for (int r = 0; r < rounds; r++) {
+        uint64_t P = rotl(P0, (16 * r + r / 4) & 63), NP = ~P;
+        u->c.pass = r;
+        for (size_t i = u->lo; i < u->hi; i++) { a[i] = P; COVW(a + i, 1); }
+        WEND(u);
+        pre_read(u, a + u->lo, n);
+        for (size_t i = u->lo; i < u->hi; i++) { chk(&u->c, a + i, P); a[i] = NP; }
+        WEND(u);
+        pre_read(u, a + u->lo, n);
+        for (size_t i = u->hi; i-- > u->lo; ) { chk(&u->c, a + i, NP); a[i] = P; }
+        WEND(u);
+        if (u->st->reverse_verify) {
+            pre_read(u, a + u->lo, n);
+            for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, a + i, P);
+        }
+    }
+}
+
+static inline uint64_t rnd_v(uint64_t K, uint64_t i, int rot)
+{
+    uint64_t g = gen(K, i);
+    return rot & 63 ? g ^ rotl(g, rot) : g;
+}
+
+static void k_random(unit_t *u)
+{
+    uint64_t *a = u->a, *v = u->vbase;
+    size_t n = u->hi - u->lo;
+    int rot = u->st->rot;
+    for (int p = 0; p < 4; p++) {
+        uint64_t K = K_of(u, p, u->c.j->worker), Kv = u->vowner == u->c.j->worker ? K : K_of(u, p, u->vowner);
+        u->c.pass = p;
+        for (size_t i = u->lo; i < u->hi; i++) { a[i] = rnd_v(K, i, rot); COVW(a + i, 1); }
+        WEND(u);
+        if (u->cross) {                                  /* the writer flushes its own chunk, then the peer reads it */
+            pre_read(u, a + u->lo, n);
+            pthread_barrier_wait(u->c.j->barrier);
+        } else pre_read(u, a + u->lo, n);
+        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, v + i, rnd_v(Kv, i, rot));
+        if (u->st->reverse_verify) {
+            pre_read(u, v + u->lo, n);
+            for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, v + i, rnd_v(Kv, i, rot));
+        }
+        if (u->cross) pthread_barrier_wait(u->c.j->barrier);    /* the peer is done with this chunk before it changes */
+    }
+}
+
+static void k_random_inv(unit_t *u)
+{
+    uint64_t *a = u->a;
+    size_t n = u->hi - u->lo;
+    int rot = u->st->rot;
+    for (int p = 0; p < 2; p++) {
+        uint64_t K = K_of(u, p, u->c.j->worker);
+        u->c.pass = p;
+        for (size_t i = u->lo; i < u->hi; i++) { a[i] = rnd_v(K, i, rot); COVW(a + i, 1); }
+        WEND(u);
+        pre_read(u, a + u->lo, n);
+        for (size_t i = u->lo; i < u->hi; i++) { uint64_t x = rnd_v(K, i, rot); chk(&u->c, a + i, x); a[i] = ~x; }
+        WEND(u);
+        pre_read(u, a + u->lo, n);
+        for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, ~rnd_v(K, i, rot));
+    }
+}
+
+/* ---- the move tests: fill a half from the generator, copy it mirrored (shifted by k) into the other half */
+
+static void fill_plain(uint64_t *x, size_t cnt, uint64_t K)
+{
+    for (size_t t = 0; t < cnt; t++) { x[t] = gen(K, t); COVW(x + t, 1); }
+}
+/* dst for src[t] is dhi - t */
+static void rcopy_plain(uint64_t *dhi, const uint64_t *s, size_t cnt)
+{
+    for (size_t t = 0; t < cnt; t++) { dhi[-(ptrdiff_t)t] = s[t]; COVW(dhi - t, 1); }
+}
+
+#if defined(__x86_64__)
+__attribute__((target("avx512f"))) static size_t fill_512(uint64_t *x, size_t t, size_t cnt, uint64_t K)
+{
+    for (; t + 8 <= cnt; t += 8)
+        _mm512_stream_si512((__m512i *)(void *)(x + t), _mm512_set_epi64((long long)gen(K, t + 7), (long long)gen(K, t + 6),
+            (long long)gen(K, t + 5), (long long)gen(K, t + 4), (long long)gen(K, t + 3), (long long)gen(K, t + 2),
+            (long long)gen(K, t + 1), (long long)gen(K, t)));
+    return t;
+}
+__attribute__((target("avx2"))) static size_t fill_256(uint64_t *x, size_t t, size_t cnt, uint64_t K)
+{
+    for (; t + 4 <= cnt; t += 4)
+        _mm256_stream_si256((__m256i *)(void *)(x + t), _mm256_set_epi64x((long long)gen(K, t + 3), (long long)gen(K, t + 2),
+            (long long)gen(K, t + 1), (long long)gen(K, t)));
+    return t;
+}
+static size_t fill_128(uint64_t *x, size_t t, size_t cnt, uint64_t K)
+{
+    for (; t + 2 <= cnt; t += 2)
+        _mm_stream_si128((__m128i *)(void *)(x + t), _mm_set_epi64x((long long)gen(K, t + 1), (long long)gen(K, t)));
+    return t;
+}
+/* reversed vector copies: lanes reversed, stored at dhi - t - (V - 1) (aligned by the caller) */
+__attribute__((target("avx512f"))) static size_t rc_512(uint64_t *dhi, const uint64_t *s, size_t t, size_t cnt)
+{
+    const __m512i rv = _mm512_set_epi64(0, 1, 2, 3, 4, 5, 6, 7);
+    for (; t + 8 <= cnt; t += 8)
+        _mm512_stream_si512((__m512i *)(void *)(dhi - t - 7), _mm512_permutexvar_epi64(rv, _mm512_loadu_si512((const void *)(s + t))));
+    return t;
+}
+__attribute__((target("avx2"))) static size_t rc_256(uint64_t *dhi, const uint64_t *s, size_t t, size_t cnt)
+{
+    for (; t + 4 <= cnt; t += 4)
+        _mm256_stream_si256((__m256i *)(void *)(dhi - t - 3),
+                            _mm256_permute4x64_epi64(_mm256_loadu_si256((const __m256i *)(const void *)(s + t)), 0x1B));
+    return t;
+}
+static size_t rc_128(uint64_t *dhi, const uint64_t *s, size_t t, size_t cnt)
+{
+    for (; t + 2 <= cnt; t += 2)
+        _mm_stream_si128((__m128i *)(void *)(dhi - t - 1), _mm_shuffle_epi32(_mm_loadu_si128((const __m128i *)(const void *)(s + t)), 0x4E));
+    return t;
+}
+static size_t vlen(int isa) { return isa == CM_ISA_AVX512 ? 8 : isa == CM_ISA_AVX2 ? 4 : 2; }
+
+/* the non-temporal fill: scalar (MOVNTI) until the store address is vector-aligned, whole vectors, a scalar tail */
+static void fill_wide(uint64_t *x, size_t cnt, uint64_t K, int isa)
+{
+    size_t V = vlen(isa), t = 0;
+    while (t < cnt && ((uintptr_t)(x + t) & (V * 8 - 1))) { st_nt(x + t, gen(K, t)); COVW(x + t, 1); t++; }
+    size_t t0 = t;
+    t = isa == CM_ISA_AVX512 ? fill_512(x, t, cnt, K) : isa == CM_ISA_AVX2 ? fill_256(x, t, cnt, K) : fill_128(x, t, cnt, K);
+    COVW(x + t0, t - t0);
+    for (; t < cnt; t++) { st_nt(x + t, gen(K, t)); COVW(x + t, 1); }
+}
+static void rcopy_wide(uint64_t *dhi, const uint64_t *s, size_t cnt, int isa)
+{
+    size_t V = vlen(isa), t = 0;
+    while (t < cnt) {
+        if (t + V <= cnt && !(((uintptr_t)(dhi - t) - 8 * (V - 1)) & (V * 8 - 1))) break;
+        st_nt(dhi - t, s[t]); COVW(dhi - t, 1); t++;
+    }
+    size_t t0 = t;
+    t = isa == CM_ISA_AVX512 ? rc_512(dhi, s, t, cnt) : isa == CM_ISA_AVX2 ? rc_256(dhi, s, t, cnt) : rc_128(dhi, s, t, cnt);
+    if (t > t0) COVW(dhi - (t - 1), t - t0);
+    for (; t < cnt; t++) { st_nt(dhi - t, s[t]); COVW(dhi - t, 1); }
+}
+#else
+static void fill_wide(uint64_t *x, size_t cnt, uint64_t K, int isa) { (void)isa; fill_plain(x, cnt, K); }
+static void rcopy_wide(uint64_t *dhi, const uint64_t *s, size_t cnt, int isa) { (void)isa; rcopy_plain(dhi, s, cnt); }
+#endif
+
+static void k_move(unit_t *u, int wide)
+{
+    uint64_t *a = u->a;
+    size_t n = u->hi - u->lo, h = n / 2, k = 0;
+    unsigned long long sk = u->st->shift_k > 0 ? (unsigned long long)u->st->shift_k : 0;
+    if (h >= 8) k = (size_t)(sk % (h / 8)) * 8;          /* k in 64-byte lines, mod the half's lines */
+    else if (h > 0) k = (size_t)(sk % h);                 /* a half shorter than one line: mod its words */
+    uint64_t *A = a + u->lo, *B = a + u->lo + h, *L = (n & 1) ? a + u->lo + 2 * h : NULL;
+    if (wide) u->nt = 1;
+    for (int c = 0; c < 8; c++) {
+        uint64_t K = K_of(u, c, u->c.j->worker);
+        uint64_t *X = (c & 1) ? B : A, *Y = (c & 1) ? A : B;
+        u->c.pass = c;
+        if (wide) fill_wide(X, h, K, u->isa); else fill_plain(X, h, K);
+        if (c == 0 && L) { if (wide) st_nt(L, gen(K, 2 * h)); else *L = gen(K, 2 * h); COVW(L, 1); }
+        if (wide) nt_fence();
+        WEND(u);
+        if (h) {                                          /* Y[(h - 1 - j + k) % h] = X[j]: two mirrored runs */
+            if (k) { if (wide) rcopy_wide(Y + k - 1, X, k, u->isa); else rcopy_plain(Y + k - 1, X, k); }
+            if (wide) rcopy_wide(Y + h - 1, X + k, h - k, u->isa); else rcopy_plain(Y + h - 1, X + k, h - k);
+        }
+        WEND(u);
+        if (wide) { nt_fence(); CBAR(); } else pre_read(u, Y, h);
+        for (size_t t = 0; t < h; t++) {
+            size_t j = h - 1 - t + k;
+            if (j >= h) j -= h;
+            chk(&u->c, Y + t, gen(K, j));
+        }
+        if (c == 0 && L) { if (!wide) pre_read(u, L, 1); chk(&u->c, L, gen(K, 2 * h)); }
+    }
+}
+
+/* scatter: x(t+1) = (a x(t) + c) mod M, a % 4 == 1, c odd: full period, every index of [0, M) once; >= n skipped */
+static void k_scatter(unit_t *u)
+{
+    uint64_t *a = u->a;
+    size_t n = u->hi - u->lo;
+    if (!n) return;
+    uint64_t M = 1;
+    while (M < n) M <<= 1;
+    uint64_t mask = M - 1;
+    for (int p = 0; p < 2; p++) {
+        uint64_t K = K_of(u, p, u->c.j->worker), K2 = mix(K ^ 2);
+        uint64_t ma = (mix(K) << 2) | 1, mc = mix(K ^ 1) | 1, x = 0;
+        u->c.pass = p;
+        for (uint64_t t = 0; t < M; t++) {
+            x = (ma * x + mc) & mask;
+            if (x < n) { size_t i = u->lo + (size_t)x; a[i] = gen(K, i); COVW(a + i, 1); }
+        }
+        WEND(u);
+        pre_read(u, a + u->lo, n);
+        ma = (mix(K2) << 2) | 1; mc = mix(K2 ^ 1) | 1; x = 0;
+        for (uint64_t t = 0; t < M; t++) {
+            x = (ma * x + mc) & mask;
+            if (x < n) { size_t i = u->lo + (size_t)x; chk(&u->c, a + i, gen(K, i)); }
+        }
+    }
+}
+
+static void k_stride(unit_t *u)
+{
+    uint64_t *a = u->a, K = K_of(u, 0, u->c.j->worker);
+    size_t n = u->hi - u->lo, nl = (n + 7) / 8;
+    for (size_t i = u->lo; i < u->hi; i++) { a[i] = gen(K, i); COVW(a + i, 1); }
+    WEND(u);
+    int s0 = u->st->stride_s > 0 ? u->st->stride_s : 0;
+    for (int si = 0; si < 4; si++) {
+        int s = s0 + 2 * si;
+        if (s > 30) s = 30;
+        size_t S = (size_t)1 << s, starts = S < nl ? S : nl;
+        uint64_t inv = (si & 1) ? ~0ULL : 0;            /* even strides find gen and leave ~gen; odd ones the reverse */
+        u->c.pass = si;
+        pre_read(u, a + u->lo, n);
+        for (size_t off = 0; off < starts; off++)
+            for (size_t l = off; l < nl; ) {
+                size_t w0 = u->lo + l * 8, w1 = w0 + 8 < u->hi ? w0 + 8 : u->hi;
+                for (size_t i = w0; i < w1; i++) { uint64_t e = gen(K, i) ^ inv; chk(&u->c, a + i, e); a[i] = ~e; }
+                if (nl - l <= S) break;
+                l += S;
+            }
+        WEND(u);
+    }
+}
+
+/* fade: the whole area, two holds. The area is always flushed before a hold: the data has to sit in DRAM, not in a
+ * cache, while the controller only refreshes. */
+static int k_fade(const mtest_job *j, mtest_jobres *r, ctx_t *c)
+{
+    const mtest_step *st = j->st;
+    uint64_t *a = j->area, P = st->have_pattern ? st->pattern : 0x5555555555555555ULL;
+    for (int h = 0; h < 2; h++) {
+        if (j->stop && __atomic_load_n(j->stop, __ATOMIC_ACQUIRE)) return MTJ_STOPPED;
+        uint64_t v = h ? ~P : P;
+        c->pass = h;
+        for (size_t i = 0; i < j->words; i++) { a[i] = v; COVW(a + i, 1); }
+        CBAR();
+        flush_range(a, j->words); r->flushes++;
+        CBAR();
+        if (j->hold_fn && j->hold_fn(j->u, j->hold_s)) return MTJ_STOPPED;
+        CBAR();
+        for (size_t i = 0; i < j->words; i++) chk(c, a + i, v);
+        r->units_done++;
+        if (j->on_chunk) j->on_chunk(j->u, r->units_done);
+    }
+    return MTJ_DONE;
+}
+
+/* ---------------------------------------------------------------- the job */
+
+/* cross-check: the barrier's serial thread latches the stop flag between two waits, every worker reads the latch after
+ * the second one, so the whole group leaves at the same unit. One cross-check group per process at a time. */
+static int xstop_latch;
+int mtest_cross_boundary(const mtest_job *j)
+{
+    if (!j || !j->barrier) return j && j->stop ? __atomic_load_n(j->stop, __ATOMIC_ACQUIRE) : 0;
+    if (pthread_barrier_wait(j->barrier) == PTHREAD_BARRIER_SERIAL_THREAD)
+        __atomic_store_n(&xstop_latch, j->stop ? __atomic_load_n(j->stop, __ATOMIC_ACQUIRE) : 0, __ATOMIC_RELEASE);
+    pthread_barrier_wait(j->barrier);
+    return __atomic_load_n(&xstop_latch, __ATOMIC_ACQUIRE);
+}
+
+int mtest_algo_run(const mtest_job *j, mtest_jobres *r)
+{
+    if (!r) return MTJ_DONE;
+    memset(r, 0, sizeof *r);
+    r->status = MTJ_DONE;
+    if (!j || !j->st || j->st->test < 0 || j->st->test >= MT_NTESTS) return MTJ_DONE;
+    const mtest_step *st = j->st;
+    ctx_t c = { j, r, st->test, 0, j->worker, j->area };
+    if (st->test == MT_FADE) {
+        if (j->area && j->words) r->status = k_fade(j, r, &c);
+    } else if (j->area && j->words) {
+        size_t words = j->words, cw = j->chunk_words && j->chunk_words < words ? j->chunk_words : words;
+        size_t nch = (words + cw - 1) / cw;
+        int best = isa_best(), isa = j->isa > CM_ISA_AUTO && j->isa <= best ? j->isa : best;   /* never above the CPU */
+#ifdef MTEST_COUNTERS
+        if (st->test == MT_WIDE_MOVE) __atomic_store_n(&mtest_cnt.isa_used, isa, __ATOMIC_RELAXED);
+#endif
+        int cross = st->test == MT_RANDOM && st->cross && j->barrier;
+        int peer_ok = cross && j->peer && j->peer_words == words && j->nworkers > 1;
+        for (unsigned long long un = 0; un < j->units; un++) {
+            int stop = cross ? mtest_cross_boundary(j) : j->stop ? __atomic_load_n(j->stop, __ATOMIC_ACQUIRE) : 0;
+            if (stop) { r->status = MTJ_STOPPED; break; }
+            unit_t u; memset(&u, 0, sizeof u);
+            u.c = c; u.st = st; u.a = j->area; u.rep = un / nch;
+            u.lo = (size_t)(un % nch) * cw; u.hi = u.lo + cw < words ? u.lo + cw : words;
+            u.fl = j->flush && st->test != MT_WIDE_MOVE; u.isa = isa; u.cross = cross;
+            u.vbase = j->area; u.vowner = j->worker;
+            if (peer_ok) {                   /* worker w's area is verified by worker (w+1) % n: this one checks w-1's */
+                u.vbase = j->peer; u.vowner = (j->worker + j->nworkers - 1) % j->nworkers; u.c.base = j->peer; u.c.owner = u.vowner;
+            }
+            switch (st->test) {
+            case MT_OWN_ADDRESS: k_own(&u); break;
+            case MT_WALKING: k_walking(&u); break;
+            case MT_PATTERN: k_pattern(&u); break;
+            case MT_MARCH: k_march(&u); break;
+            case MT_MOVING_INV: k_moving_inv(&u); break;
+            case MT_RANDOM: k_random(&u); break;
+            case MT_RANDOM_INV: k_random_inv(&u); break;
+            case MT_BLOCK_MOVE: k_move(&u, 0); break;
+            case MT_WIDE_MOVE: k_move(&u, 1); break;
+            case MT_SCATTER: k_scatter(&u); break;
+            case MT_STRIDE: k_stride(&u); break;
+            default: break;
+            }
+            if (u.flushed) r->flushes++;
+            if (u.nt) r->nt_chunks++;
+            r->units_done++;
+            if (j->on_chunk) j->on_chunk(j->u, r->units_done);
+        }
+    }
+#ifdef MTEST_COUNTERS
+    __atomic_fetch_add(&mtest_cnt.reads, tl_reads, __ATOMIC_RELAXED); tl_reads = 0;
+#endif
+    return r->status;
+}

@@ -7,6 +7,6 @@
  Not used: Channels, Interleave Type, DIMM width, Operation Block, Capable, Debug Level, Language, DLL Name, window position, header lines.
  Test0 Pattern Param1=0x1F00000001: upper bits not used
  Tests 2-3 are defined but not in the sequence.
+ This profile limits memory per worker (256 MB); SRS checks against your RAM before the start.
  No random-data steps.
- Less memory tested: the profile's own window limits each worker to 256 MB.
  Use SRS's Heavy or Extreme for a sign-off run.

@@ -12,5 +12,4 @@
  line 52: junk after section name
  Sequence entries 9, 7 skipped: this profile defines tests 0-4 only
  Sequence entry 4 skipped: Test4 has Enable=0
- Less memory tested: the profile's own window limits each worker to 512 MB.
- Use SRS's Heavy or Extreme for a sign-off run.
+ This profile limits memory per worker (512 MB); SRS checks against your RAM before the start.

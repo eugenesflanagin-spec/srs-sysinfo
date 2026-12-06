@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "memtest_profile.h"
+#include "memtest_algo.h"        /* mtest_mix64, mtest_fade_wait_s, mtest_resolve_isa */
 #include "bench_cachemem.h"      /* CM_ISA_* */
 #include "cpu_topo.h"            /* CT_MAX_CORES, CT_MAX_SMT: the Workers limit */
 
@@ -139,7 +140,8 @@ typedef struct {
 static void note(ps_t *s, const char *fmt, ...)
 {
     mtest_profile *p = s->p; char b[160];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    va_list ap; va_start(ap, fmt); int r = vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    if (r >= (int)sizeof b) memcpy(b + sizeof b - 4, "...", 4);                /* a cut note ends with "..." */
     if (p->nnote < MTP_MAX_NOTES - 1) snprintf(p->note[p->nnote++], sizeof p->note[0], "%s", b);
     else if (p->nnote == MTP_MAX_NOTES - 1) snprintf(p->note[p->nnote++], sizeof p->note[0], "(more notes are not shown)");
 }
@@ -149,6 +151,12 @@ static int keyidx(const char *const *tab, int n, const char *k)
     return -1;
 }
 static void clip(char *d, size_t dn, const char *v) { snprintf(d, dn, "%.60s%s", v, strlen(v) > 60 ? "..." : ""); }
+/* v cut to max characters; a cut one ends with "..." */
+static const char *cut(char *d, size_t dn, const char *v, int max)
+{
+    snprintf(d, dn, "%.*s%s", max, v, strlen(v) > (size_t)max ? "..." : "");
+    return d;
+}
 
 /* A value error: "Step3 ChunkMB=abc: not a number" (+ " (line N)" when line > 0). */
 static int vbad(ps_t *s, int line, const char *sec, const char *key, const char *val, const char *msg)
@@ -268,7 +276,7 @@ static void step_defaults(mtest_step *t, int num)
 {
     memset(t, 0, sizeof *t);
     t->num = num; t->test = MT_NONE; t->enabled = 1; t->time_pct = 100; t->isa = CM_ISA_AUTO;
-    t->rounds = 4; t->stride_s = 6; t->wait_s = 30;
+    t->rounds = 4; t->stride_s = 3; t->wait_s = 30;          /* stride: s0 = 3 (Task 3 rule) */
 }
 
 static int do_step(ps_t *s, int line, const char *key, const char *val)
@@ -505,33 +513,21 @@ int mtp_builtin(const char *id, mtest_profile *p)
 /* Only the layout of the file is used (clean-room): what a number means is SRS's own reading, written out in 6.4 and
  * labelled "approximated" in the import sheet. */
 
-/* replace with mtest_mix64 (Task 3, mtest_algo): MurmurHash3 fmix64, public domain */
-unsigned long long mtest_mix64(unsigned long long x)
-{
-    x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ULL;
-    return x ^ (x >> 33);
-}
-/* replace with mtest_fade_wait_s (Task 3): the hold of one refresh step, scaled once by the step's own Time % */
-int mtest_fade_wait_s(const mtest_step *s)
-{
-    long w = (s->wait_s > 0 ? s->wait_s : 60) * (long)s->time_pct / 100;
-    return (int)(w > 600 ? 600 : w);
-}
-
 enum { T5_NONE, T5_MAIN, T5_GLOBAL, T5_TEST, T5_OTHER };
 #define MAX_SHIFT (1LL << 30)
 
 /* "0, 2-3, 7": runs of consecutive numbers (flag[] set) */
 static void ranges(const unsigned char *flag, int n, char *d, size_t dn)
 {
-    size_t l = 0; d[0] = 0;
+    char all[MTP_MAX_STEPS * 8 + 8]; size_t l = 0; all[0] = 0;
     for (int i = 0; i < n; ) {
         if (!flag[i]) { i++; continue; }
         int j = i; while (j + 1 < n && flag[j + 1]) j++;
-        int w = j > i ? snprintf(d + l, dn - l, "%s%d-%d", l ? ", " : "", i, j) : snprintf(d + l, dn - l, "%s%d", l ? ", " : "", i);
-        if (w < 0 || (size_t)w >= dn - l) break;
+        int w = j > i ? snprintf(all + l, sizeof all - l, "%s%d-%d", l ? ", " : "", i, j) : snprintf(all + l, sizeof all - l, "%s%d", l ? ", " : "", i);
+        if (w < 0 || (size_t)w >= sizeof all - l) break;
         l += (size_t)w; i = j + 1;
     }
+    cut(d, dn, all, (int)dn - 4);                   /* a cut list ends with "..." */
 }
 
 static void t5_timesuffix(char *d, size_t dn, int time_pct)
@@ -548,7 +544,11 @@ static void chunk_text(char *d, size_t dn, long mb)
 static void describe_srs(const mtest_step *t, const char *isa, char *d, size_t dn)
 {
     d[0] = 0;
-    if (t->unavailable[0]) { snprintf(d, dn, "not available - skipped"); return; }
+    if (t->unavailable[0]) {                        /* "TM5 test 'X' has no SRS version - skipped", as the step says */
+        size_t l = strlen(t->unavailable);
+        snprintf(d, dn, "%s%s", t->unavailable, l >= 7 && !strcmp(t->unavailable + l - 7, "skipped") ? "" : " - skipped");
+        return;
+    }
     if (t->test < 0 || t->test >= MT_NTESTS) { snprintf(d, dn, "no test"); return; }
     switch (t->test) {
     case MT_PATTERN:
@@ -572,6 +572,7 @@ static void describe_srs(const mtest_step *t, const char *isa, char *d, size_t d
         if (t->shift_k) snprintf(d, dn, "Block move, shift %ld line%s", t->shift_k, t->shift_k == 1 ? "" : "s"); else snprintf(d, dn, "Block move, mirrored order");
         break;
     case MT_WIDE_MOVE:
+        if (t->isa != CM_ISA_AUTO) isa = mtest_isa_name(mtest_resolve_isa(t->isa, NULL, 0));   /* forced: what it runs at (M6) */
         snprintf(d, dn, "Wide move (%s), ", isa && *isa ? isa : "widest ISA");
         { size_t l = strlen(d);
           if (t->shift_k) snprintf(d + l, dn - l, "shift %ld line%s", t->shift_k, t->shift_k == 1 ? "" : "s"); else snprintf(d + l, dn - l, "mirrored order"); }
@@ -585,7 +586,7 @@ static void describe_srs(const mtest_step *t, const char *isa, char *d, size_t d
 
 static void unavail(mtest_step *t, const char *id)
 {
-    snprintf(t->unavailable, sizeof t->unavailable, "TM5 test '%.50s' has no SRS version - skipped", id);
+    char c[64]; snprintf(t->unavailable, sizeof t->unavailable, "TM5 test '%s' has no SRS version - skipped", cut(c, sizeof c, id, 50));
     snprintf(t->test_id, sizeof t->test_id, "%.63s", id);
     t->test = MT_NONE;
 }
@@ -635,10 +636,12 @@ static void t5_map(ps_t *s, const struct t5test *x, int num, mtest_step *t)
     /* the line as written, and the line SRS runs */
     if (!strcasecmp(fn, "SimpleTest")) {
         char blk[24]; if (x->blk > 0) snprintf(blk, sizeof blk, "%ld MB", x->blk); else snprintf(blk, sizeof blk, "whole area");
-        snprintf(t->src_line, sizeof t->src_line, "SimpleTest PM %d, P0 %.24s, P1 %.24s, Par %.24s, %s", x->pm, x->rp0, x->rp1, x->rpar, blk);
-    } else if (!strcasecmp(fn, "MirrorMove") || !strcasecmp(fn, "MirrorMove128"))
-        snprintf(t->src_line, sizeof t->src_line, "%s, Parameter %.24s", fn, x->rpar);
-    else snprintf(t->src_line, sizeof t->src_line, "%.80s", fn[0] ? fn : "(no Function)");
+        char c0[32], c1[32], c2[32];
+        snprintf(t->src_line, sizeof t->src_line, "SimpleTest PM %d, P0 %s, P1 %s, Par %s, %s", x->pm, cut(c0, sizeof c0, x->rp0, 24),
+                 cut(c1, sizeof c1, x->rp1, 24), cut(c2, sizeof c2, x->rpar, 24), blk);
+    } else if (!strcasecmp(fn, "MirrorMove") || !strcasecmp(fn, "MirrorMove128")) {
+        char c2[32]; snprintf(t->src_line, sizeof t->src_line, "%s, Parameter %s", fn, cut(c2, sizeof c2, x->rpar, 24));
+    } else { char cf[96]; snprintf(t->src_line, sizeof t->src_line, "%s", fn[0] ? cut(cf, sizeof cf, fn, 80) : "(no Function)"); }
     t5_timesuffix(t->src_line, sizeof t->src_line, x->time_pct);
     describe_srs(t, NULL, t->srs_line, sizeof t->srs_line);
 }
@@ -675,8 +678,8 @@ static int t5_u64(ps_t *s, int line, const char *sec, const char *key, const cha
 static int t5_main(ps_t *s, int line, const char *key, const char *val)
 {
     mtest_profile *p = s->p; long long v;
-    if (!strcasecmp(key, "Config Name")) { snprintf(s->t5name, sizeof s->t5name, "%.60s", val); return 0; }
-    if (!strcasecmp(key, "Config Author")) { snprintf(p->author, sizeof p->author, "%.30s", val); return 0; }
+    if (!strcasecmp(key, "Config Name")) { snprintf(s->t5name, sizeof s->t5name, "%s", val); return 0; }   /* cut when shown */
+    if (!strcasecmp(key, "Config Author")) { cut(p->author, sizeof p->author, val, (int)sizeof p->author - 4); return 0; }
     if (!strcasecmp(key, "Cores")) { if (get_int(s, line, "Main Section", key, val, 0, MAX_WORKERS, &v)) return -1; p->workers = (int)v; return 0; }
     if (!strcasecmp(key, "Tests")) {
         if (get_int(s, line, "Main Section", key, val, 1, MTP_MAX_STEPS, &v)) return -1;
@@ -744,6 +747,7 @@ static int t5_cb(void *ud, int what, int line, const char *section, const char *
                 else {
                     s->have[num] = 1; struct t5test *x = &s->t5x[num];
                     memset(x, 0, sizeof *x); x->line = line; x->enable = 1; x->time_pct = 100;
+                    strcpy(x->rp0, "0"); strcpy(x->rp1, "0"); strcpy(x->rpar, "0");     /* an absent key reads as 0 */
                     if ((int)num > s->t5maxn) s->t5maxn = (int)num;
                 }
                 return 0;
@@ -811,13 +815,15 @@ int mtp_parse_tm5(const char *text, size_t n, const char *path, mtest_profile *p
             }
             char rg[160];
             if (s->t5have_seq) {
-                char list[120] = ""; int nskip = 0; unsigned char dis[MTP_MAX_STEPS] = { 0 }, inseq[MTP_MAX_STEPS] = { 0 };
+                char list[120] = ""; int nskip = 0, lcut = 0; unsigned char dis[MTP_MAX_STEPS] = { 0 }, inseq[MTP_MAX_STEPS] = { 0 };
                 size_t l = 0;
                 for (int i = 0; i < s->t5nseq; i++) {
                     int e = s->t5seq[i];
                     if (e < MTP_MAX_STEPS) inseq[e] = 1;
                     if (e >= tests || e >= MTP_MAX_STEPS || !def[e]) {
-                        if (l + 12 < sizeof list) { int w = snprintf(list + l, sizeof list - l, "%s%d", nskip ? ", " : "", e); l += (size_t)w; }
+                        if (lcut) { nskip++; continue; }
+                        if (l + 16 < sizeof list) { int w = snprintf(list + l, sizeof list - l, "%s%d", nskip ? ", " : "", e); l += (size_t)w; }
+                        else { snprintf(list + l, sizeof list - l, ", ..."); lcut = 1; }     /* a cut list ends with "..." */
                         nskip++;
                     }
                 }
@@ -848,7 +854,9 @@ int mtp_parse_tm5(const char *text, size_t n, const char *path, mtest_profile *p
     free(s);
     if (bad) { mtp_free(p); return -1; }
     const char *b = path ? strrchr(path, '/') : NULL; b = b ? b + 1 : (path ? path : "");
-    snprintf(p->name, sizeof p->name, "%.60s%s%.30s (TM5 file %.40s)", cname, p->author[0] ? " @" : "", p->author, b);
+    char cn[72], ca[40], cb[48];
+    snprintf(p->name, sizeof p->name, "%s%s%s (TM5 file %s)", cut(cn, sizeof cn, cname, 60), p->author[0] ? " @" : "",
+             cut(ca, sizeof ca, p->author, 30), cut(cb, sizeof cb, b, 40));
     snprintf(p->desc, sizeof p->desc, "Imported from a TestMem5 config. SRS's tests, laid out like it; not the same tests as TestMem5.");
     return 0;
 }
@@ -908,9 +916,19 @@ int mtp_summary(const mtest_profile *p, int cpus_allowed, const char *isa_name, 
     for (int i = 0; i < p->nseq; i++) {
         const mtest_step *t = &p->step[p->seq[i]];
         char srs[200]; describe_srs(t, isa_name, srs, sizeof srs);
-        const char *lab = t->unavailable[0] ? "skipped" : t->mapping == MTM_APPROX ? "approximated" : t->mapping == MTM_UNUSED ? "not used" : "";
+        const char *lab = t->unavailable[0] ? "" : t->mapping == MTM_APPROX ? "approximated" : t->mapping == MTM_UNUSED ? "not used" : "";
         if (t->src_line[0]) sb_add(&o, "   Step %-2d %-64s -> %-62s %s\n", t->num, t->src_line, srs, lab);
         else sb_add(&o, "   Step %-2d %s\n", t->num, srs);
+    }
+    {   /* M6: a forced vector width this CPU lacks runs at its best one ("AVX-512 not on this CPU: run with AVX2") */
+        unsigned seen = 0;
+        for (int i = 0; i < p->nseq; i++) {
+            const mtest_step *t = &p->step[p->seq[i]];
+            if (t->test != MT_WIDE_MOVE || t->unavailable[0] || t->isa <= CM_ISA_AUTO || t->isa > CM_ISA_AVX512 || (seen & (1u << t->isa))) continue;
+            seen |= 1u << t->isa;
+            char isan[96]; mtest_resolve_isa(t->isa, isan, sizeof isan);
+            if (isan[0]) sb_add(&o, " %s\n", isan);
+        }
     }
     if (tm5) {
         sb_add(&o, " Mapped as-is: sequence, cycles, time scale, chunk sizes, workers (");
@@ -935,13 +953,14 @@ int mtp_summary(const mtest_profile *p, int cpus_allowed, const char *isa_name, 
         }
         for (int i = 0; i < nidx && !dup; i++) for (int j = i + 1; j < nidx; j++) {
             const mtest_step *a = &p->step[idx[i]], *c = &p->step[idx[j]];
-            if (a->test == c->test && a->shift_k == c->shift_k && a->pattern == c->pattern) { dup = 1; break; }
+            int rndt = a->test == MT_RANDOM || a->test == MT_RANDOM_INV;   /* random data: a new seed is a new test */
+            if (a->test == c->test && a->shift_k == c->shift_k && a->pattern == c->pattern && (!rndt || a->seed == c->seed)) { dup = 1; break; }
         }
+        /* the window is information here; the RAM-aware warning is the start check's (it knows MemAvailable) */
+        if (p->per_worker_max_mb > 0)
+            sb_add(&o, " This profile limits memory per worker (%ld MB); SRS checks against your RAM before the start.\n", p->per_worker_max_mb);
         if (!rnd) { sb_add(&o, " No random-data steps.\n"); fired = 1; }
         if (dup) { sb_add(&o, " Several steps differ only in rotation or chunk size.\n"); fired = 1; }
-        if (p->per_worker_max_mb > 0) {
-            sb_add(&o, " Less memory tested: the profile's own window limits each worker to %ld MB.\n", p->per_worker_max_mb); fired = 1;
-        }
         if (fired) sb_add(&o, " Use SRS's Heavy or Extreme for a sign-off run.\n");
     }
     if (o.oom || !o.b) { free(o.b); b[0] = 0; return 0; }

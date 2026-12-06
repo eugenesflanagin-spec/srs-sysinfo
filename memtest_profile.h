@@ -70,9 +70,8 @@ int  mtini_read_lenient(const char *text, size_t n, mtini_cb cb, void *ud, char 
 int  mtp_parse_tm5(const char *text, size_t n, const char *path, mtest_profile *p, char *why, size_t wn);   /* 0 / -1 */
 int  mtp_load(const char *path, mtest_profile *p, char *why, size_t wn);   /* TM5 or .srsmt, chosen from the content */
 int  mtp_summary(const mtest_profile *p, int cpus_allowed, const char *isa_name, char *b, size_t n);  /* the import sheet; bytes written */
-/* Stand-ins until Task 3 (mtest_algo): it defines these two and removes the copies in memtest_profile.c. */
-unsigned long long mtest_mix64(unsigned long long x);        /* MurmurHash3 fmix64 (replace with mtest_mix64) */
-int  mtest_fade_wait_s(const mtest_step *s);                 /* min(600, wait_s * time_pct / 100) (replace with mtest_fade_wait_s) */
+/* mtest_mix64 (TM5 seeds), mtest_fade_wait_s (the hold) and mtest_resolve_isa (the sheet's ISA note) come from
+ * memtest_algo.h: a program linking memtest_profile.c links memtest_algo.c too. */
 
 /* The user folder and the lists around it. */
 int  mtp_user_dir(char *b, size_t n, int mk);                /* $XDG_CONFIG_HOME/srs/memtest (or ~/.config/...); mk = create, 0700; 0 / -1 */
