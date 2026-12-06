@@ -31,10 +31,21 @@
  * positive BIOS CO keeps want = b, owner Q6). In PH_CORES only the test core's want differs from its BIOS value.
  *
  * The verdict in flight: after a csr_next of kind CSR_ACT_TEST / CSR_ACT_LATE_WAIT the runner always calls csr_result
- * (or csr_crash after a crash and Resume). A csr_late_error that restarts the final run (PH_FINAL / PH_LATE), or that
- * names the core under test in PH_CORES, makes that verdict VOID: cur = -1 until the next csr_result, which is then
- * dropped (its test ran with values that no longer hold, or its own core already failed). csr_next is still valid at
- * cur == -1 (it gives the test that comes next), and csr_from_json accepts it; a dropped verdict only repeats a test.
+ * (or csr_crash after a crash and Resume), also when a csr_late_error came in during the action. A csr_late_error
+ * that restarts the final run (PH_FINAL / PH_LATE), or that names the core under test in PH_CORES, makes that verdict
+ * VOID until the next csr_result:
+ *   - cur = -2 - k: the verdict belongs to core k (the test in flight, or the next one when the error came between
+ *     actions). A PASS is dropped (its test ran with values that no longer hold); a FAIL is always charged to core k
+ *     as it stands now (PH_CORES: a fail of its present step; PH_FINAL: a final-run fail, no second restart of the
+ *     round). csr_next gives core k's test again (its present step / its final turn) with the values that hold now.
+ *   - cur = -1 in PH_FINAL: no core (a late wait was in flight, or the core whose turn it was has ended). csr_next
+ *     gives a late wait with every found value, and its verdict is dropped: no test verdict is dropped this way.
+ *   csr_from_json accepts both. A dropped PASS only repeats a test. A FAIL is never dropped, with one exception (the
+ *   "hole", tests/co_search_unit.c t_csr_late_hole): an error between actions that ENDS the core about to be tested
+ *   (BIOS_FAIL at its BIOS check, or a back-off reaching its BIOS value) while other cores are still to come leaves
+ *   the void on that core, and the next core's first verdict is then dropped once and its test repeated. In flight
+ *   (the case the runner uses) that verdict is the ended core's own and dropping it is right; the module cannot tell
+ *   the two windows apart, because csr_next is const.
  *
  * Indexes: test_idx, want[] and every idx argument are indexes into c[] (0 .. n - 1); "Core N" is c[i].core.
  *
@@ -66,7 +77,8 @@ typedef struct {
     int floor, cap, n;
     csr_core c[CT_MAX_CORES];
     int phase, cur, final_round;    /* cur: the index under test (PH_CORES) or whose final turn it is (PH_FINAL);
-                                       -1 in PH_LATE / PH_DONE, or while the verdict in flight is void (see above) */
+                                       -1 in PH_LATE / PH_DONE; -2 - k or -1 while the verdict in flight is void
+                                       (see above) */
 } csr_state;
 typedef struct {
     int kind, test_idx, set;        /* test_idx and set: -1 for CSR_ACT_LATE_WAIT / CSR_ACT_DONE */
@@ -86,12 +98,25 @@ void  csr_result(csr_state *s, int pass, const char *why);     /* verdict of the
    charged by that verdict - no change; else in PH_CORES CAP_FAIL at K or back off from max(value, found) (reopened),
    in PH_FINAL / PH_LATE a final-run fail. BIOS_FAIL / CAP_FAIL / SKIPPED, PH_DONE, a bad idx: no change */
 void  csr_crash(csr_state *s, int idx, int value, const char *why);
-/* a machine-check error tied to core idx, not under test (design 10: its last value + 2, capped at b). PH_CORES:
-   FOUND: CAP_FAIL "machine-check error at your BIOS value" when found >= K, else back off from found (reopened);
-   WAIT: BIOS_FAIL "machine-check error before its turn, at your BIOS value"; the core under test: a fail of its
-   present step (as csr_crash at its value) and the verdict in flight is void; a reopened core still waiting its turn:
-   no change (one error is charged once). PH_FINAL / PH_LATE: a FOUND core: a final-run fail, the verdict in flight void.
-   BIOS_FAIL / CAP_FAIL / SKIPPED (F26), PH_DONE, a bad idx: no change */
+/* a machine-check error tied to core idx (design 10: its last value + 2, capped at b).
+   WHEN it may be called:
+   - PH_CORES, idx a FOUND, WAIT, reopened or excluded core: at ANY time (in an action or between actions, and at
+     Resume: Task 11's "returning" row). It never touches the verdict in flight.
+       FOUND: CAP_FAIL "machine-check error at your BIOS value" when found >= K, else back off from found (reopened);
+       WAIT: BIOS_FAIL "machine-check error before its turn, at your BIOS value"; a reopened core still waiting its
+       turn: no change (one error is charged once).
+   - PH_CORES, idx the core under test, and PH_FINAL / PH_LATE: ONLY while an action is in flight (between a csr_next
+     and its csr_result). The runner reports an error tied to the core under test as that test's FAIL (csr_result),
+     not here. Outside that window the call is not refused - the module cannot see the window (csr_next is const) -
+     but charged so that it stays safe in both:
+       the core under test: a fail of its step charged at the shallower of its step's value and its last Quick pass
+       (STEPPING; so never at a value that was not on the core), the verdict void for it (cur = -2 - idx); a second
+       error before that verdict: no change. When it ended and was the last core, the final run starts with the
+       void late wait (cur = -1).
+       PH_FINAL / PH_LATE, a FOUND core: a final-run fail (final_round++), the verdict void for the turn's core
+       (cur = -2 - k), or for no core (cur = -1) after a late wait or when that core has ended.
+       The one case left is the hole described above.
+   - BIOS_FAIL / CAP_FAIL / SKIPPED (F26), PH_DONE, a bad idx: no change, at any time. */
 void  csr_late_error(csr_state *s, int idx);
 int   csr_ceiling(const csr_state *s, int idx);                /* K = min(cap, bios) of core idx; CS_CO_NONE for a bad idx */
 int   csr_table(const csr_state *s, char *b, size_t n);        /* "Core 0: -27, Core 1: -24, ..." (FOUND cores only); returns the found count */
