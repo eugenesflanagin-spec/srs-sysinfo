@@ -220,6 +220,16 @@ int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned o
    ZenSMU's own 5 s wait */
 int cs_zensmu_lock(const char *root, int wait_ms, int *fd, char *why, size_t n);
 void cs_zensmu_unlock(int fd);   /* -1 = nothing to let go */
+/* (4.0, Task 7) the same for every SMU tool whose lock file SRS knows: cs_tool_locks[which] (0 = ZenSMU, its path and
+   sentence as cs_zensmu_lock's; 1 = linux-ryzen-undervolt, ROOT/var/run/ruv.lock). Opened read-only, never created; 0 = go
+   on (*fd = the held lock, or -1 when the file is not there); -1 = held by another program after wait_ms (why names the tool)
+   or test mode with a real root. srs-burnerd's CPU session takes every one of them (one shared deadline) BEFORE smu_mu,
+   around each set and its read-back, and refuses the set when one stays held ("smu-tool-locked") */
+typedef struct { const char *name, *path, *doing; } cs_tool_lock_def;
+extern const cs_tool_lock_def cs_tool_locks[];
+extern const size_t cs_tool_nlocks;
+int cs_tool_lock(const char *root, size_t which, int wait_ms, int *fd, char *why, size_t n);
+void cs_tool_unlock(int fd);
 
 /* the reading as srs-burnerd's answer object {"state":...}; malloc'd, NULL = out of memory */
 char *cs_json(const cs_read *r);

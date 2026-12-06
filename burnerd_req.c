@@ -164,6 +164,11 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     { BDM_RESET_LOCK, "gpu_reset_locked_core_clock", { ID_FIELDS, "override_lact", "session", NULL }, NULL },
     /* 3.2: every CPU core's Curve Optimizer value, read only; no fields (no message ID from the client) */
     { BDM_CPU_CO_READ, "cpu_co_read", { NULL }, NULL },
+    /* 4.0 (chain A Task 7): the CPU CO session; "Core N" and a value only - never a message ID or a core mask */
+    { BDM_CPU_SESSION_BEGIN, "cpu_co_session_begin", { "co_floor", "ignore_smu_tool", NULL }, NULL },
+    { BDM_CPU_SET, "cpu_co_set", { "session", "core", "co", "ignore_smu_tool", NULL }, "session" },
+    { BDM_CPU_HEARTBEAT, "cpu_co_heartbeat", { "session", NULL }, "session" },
+    { BDM_CPU_SESSION_END, "cpu_co_session_end", { "session", NULL }, "session" },
 };
 
 /* "0x1002": 0x and exactly four hex digits, as gpu_capabilities gives the ids */
@@ -270,7 +275,8 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
              "gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings, "
              "gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, tuning_session_end, set_boot_profile, "
              "clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan, gpu_vf_snapshot, "
-             "gpu_apply_locked_core_clock, gpu_reset_locked_core_clock and cpu_co_read)", w);
+             "gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, cpu_co_read, cpu_co_session_begin, cpu_co_set, cpu_co_heartbeat "
+             "and cpu_co_session_end)", w);
     }
     rq->method = methods[m].id;
     rq->fan_full_c = rq->zero_stop_c = BF_NONE;
@@ -345,6 +351,16 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
             rq->zero_rpm = x->type == JV_TRUE;
         } else if (!strcmp(x->key, "zero_rpm_stop_c")) {
             if (!int_field(x, 0, 255, &rq->zero_stop_c)) FAIL("the field zero_rpm_stop_c must be a whole number of C (0 .. 255)");
+        } else if (!strcmp(x->key, "core")) {   /* (4.0) the CPU session: "Core N" */
+            if (!int_field(x, 0, 255, &rq->co_core)) FAIL("the field core must be a whole number from 0 to 255 (Core N as cpu_co_read lists it)");
+        } else if (!strcmp(x->key, "co")) {
+            if (!int_field(x, -50, 50, &rq->co_value)) FAIL("the field co must be a whole number from -50 to 50 (a Curve Optimizer value)");
+        } else if (!strcmp(x->key, "co_floor")) {
+            if (!int_field(x, -50, 0, &rq->co_floor)) FAIL("the field co_floor must be a whole number from -50 to 0");
+            rq->has_co_floor = 1;
+        } else if (!strcmp(x->key, "ignore_smu_tool")) {
+            if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field ignore_smu_tool must be true or false");
+            rq->ignore_smu_tool = x->type == JV_TRUE;
         } else if (!strcmp(x->key, "power_limit_w")) {
             if (!int_field(x, 1, 100000, &rq->want.power_w)) FAIL("the field power_limit_w must be a whole number of watts (1 .. 100000)");
             rq->want.has_power = 1;
@@ -383,6 +399,15 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
     if (rq->method == BDM_VF_SNAPSHOT && !rq->has_pci) FAIL("the field pci is required: gpu_vf_snapshot reads one card's curve");
     if (rq->method == BDM_SESSION_END && !rq->restore) FAIL("the field restore is required: \"start\" or \"keep\"");
     if (BDM_IS_SESSION(rq->method) && rq->method != BDM_SESSION_BEGIN && !rq->has_session) FAIL("the field session is required");
+    if (BDM_IS_CPU(rq->method) && rq->method != BDM_CPU_SESSION_BEGIN && !rq->has_session) FAIL("the field session is required");
+    if (rq->method == BDM_CPU_SET) {   /* both, by name: a missing one is never read as 0 */
+        static const char *const need[] = { "core", "co" };
+        size_t q;
+        for (q = 0; q < 2; q++) {
+            for (i = 0; i < nf; i++) if (!strcmp(f[i].key, need[q])) break;
+            if (i == nf) FAIL("the field %s is required", need[q]);
+        }
+    }
     return 0;
 }
 

@@ -24,7 +24,8 @@
    curve and zero RPM, never while LACT runs or is set to start - they take no "test anyway"); one reads an NVIDIA card's curve and
    two lock / unlock its core clock (3.0); one reads every CPU core's Curve Optimizer value (3.2, cpu_smu.c: no fields - the
    service picks the SMU message from its own table, the client cannot name one; read only, no agreement needed). Every other
-   method of the design (a curve write, a CO write, ...) is an unknown method here and is refused like any other unknown name */
+   method of the design (a curve write, ...) is an unknown method here and is refused like any other unknown name. From 4.0
+   (chain A Task 7) four more hold a CPU CO session (burnerd_cpu.c); they take "Core N" and a value, never a message or a mask */
 enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_RESET_EVENTS,            /* gpu_reset_events           [pci] [since_boot_s]: the reset watch's events (phase 5) */
        BDM_APPLY_VOLTAGE,           /* gpu_apply_voltage_offset   voltage_offset_mv */
@@ -54,11 +55,18 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_VF_SNAPSHOT,             /* gpu_vf_snapshot            pci: the voltage / clock curve, READ only */
        BDM_APPLY_LOCK,              /* gpu_apply_locked_core_clock core_lock_min_mhz, core_lock_max_mhz */
        BDM_RESET_LOCK,              /* gpu_reset_locked_core_clock the clock lock removed (NVML's reset) */
-       BDM_CPU_CO_READ };           /* cpu_co_read                (no fields): every core's CO, READ only (3.2, protocol 1.6) */
+       BDM_CPU_CO_READ,             /* cpu_co_read                (no fields): every core's CO, READ only (3.2, protocol 1.6) */
+       /* the CPU CO session (4.0 chain A Task 7; burnerd_cpu.c): one session at a time, separate from the GPU's. The client
+          names only "Core N" and a value - never a message ID or a core mask (the service builds them from its own table) */
+       BDM_CPU_SESSION_BEGIN,       /* cpu_co_session_begin       [co_floor] [ignore_smu_tool] */
+       BDM_CPU_SET,                 /* cpu_co_set                 session, core, co [ignore_smu_tool] */
+       BDM_CPU_HEARTBEAT,           /* cpu_co_heartbeat           session */
+       BDM_CPU_SESSION_END };       /* cpu_co_session_end         session  (always puts the start values back) */
 #define BDM_IS_WRITE(m) (((m) >= BDM_APPLY_VOLTAGE && (m) <= BDM_RESET_DEFAULTS) || (m) == BDM_APPLY_LOCK || (m) == BDM_RESET_LOCK)
 #define BDM_IS_SESSION(m) ((m) >= BDM_SESSION_BEGIN && (m) <= BDM_SESSION_END)
 #define BDM_IS_BOOT(m) ((m) >= BDM_BOOT_SET && (m) <= BDM_BOOT_APPLY)
 #define BDM_IS_FAN(m) ((m) >= BDM_APPLY_FAN_CURVE && (m) <= BDM_RESET_FAN)
+#define BDM_IS_CPU(m) ((m) >= BDM_CPU_SESSION_BEGIN && (m) <= BDM_CPU_SESSION_END)
 #define BD_BOOT_NAME_MAX 48         /* a start-up profile's name: 1 to 48 of letters, digits, space and - _ . + ( ) */
 #define BD_TOKEN_LEN 32             /* a session's name: 32 lower-case hex digits, made by the service (getrandom) */
 
@@ -87,6 +95,13 @@ typedef struct {
     int fan_full_c;                 /* ... "fan_full_c": the typed confirmation (BF_NONE = not given) */
     int has_zero, zero_rpm;         /* gpu_apply_zero_rpm: "zero_rpm" */
     int zero_stop_c;                /* ... "zero_rpm_stop_c" (BF_NONE = leave it) */
+    /* the CPU CO session (4.0, Task 7): plain whole numbers only */
+    int co_core;                    /* cpu_co_set "core": "Core N" as cpu_co_read lists it, 0 .. 255 */
+    int co_value;                   /* cpu_co_set "co": -50 .. 50 here (the service refuses a positive value and anything
+                                       outside the session's floor / cap itself) */
+    int has_co_floor, co_floor;     /* cpu_co_session_begin "co_floor": -50 .. 0; it can only make cpu.conf's floor stricter */
+    int ignore_smu_tool;            /* begin / set "ignore_smu_tool": the user saw the warning that another SMU program runs and
+                                       chose to carry on (true / false) */
 } bd_request;
 enum { BD_RESTORE_NONE, BD_RESTORE_START, BD_RESTORE_KEEP };
 

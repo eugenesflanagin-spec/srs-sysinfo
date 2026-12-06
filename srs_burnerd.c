@@ -67,6 +67,7 @@
 #include "burnerd_api.h"
 #include "burnerd_req.h"
 #include "burnerd_session.h"
+#include "burnerd_cpu.h"
 #include "burnerd_boot.h"
 #include "burnerd_watch.h"
 #include "burnerd_nvidia.h"
@@ -89,6 +90,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <linux/capability.h>
+#include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -398,6 +400,14 @@ static int load_cpu_conf(int *agreement, int *floor, int *floor_set, char *why, 
     return 0;
 }
 
+/* (4.0, Task 7) the CPU part of the gates alone (the CPU CO session reads cpu.conf for every request; it never needs the GPU's) */
+static void svc_cpu_gates(bd_cpu_gates *c)
+{
+    int fs;
+    c->conf_ok = !load_cpu_conf(&c->agreement, &c->floor, &fs, c->conf_why, sizeof c->conf_why);
+    snprintf(c->floor_source, sizeof c->floor_source, "%s", fs ? "file" : "default");
+}
+
 /* the gates for one request (bd_api calls it, and again under the write lock) */
 static void svc_gates(bd_gates *g)
 {
@@ -407,11 +417,7 @@ static void svc_gates(bd_gates *g)
     if (load_allowed(uids, BD_MAX_UIDS, &agr, why, sizeof why) > 0) g->agreement = agr;
     else g->agreement = 0;
     g->limits_ok = !load_limits(&g->limits, g->limits_why, sizeof g->limits_why);
-    {   /* (3.3) the CPU part: cpu.conf. A GPU request never looks at it */
-        int fs;
-        g->cpu.conf_ok = !load_cpu_conf(&g->cpu.agreement, &g->cpu.floor, &fs, g->cpu.conf_why, sizeof g->cpu.conf_why);
-        snprintf(g->cpu.floor_source, sizeof g->cpu.floor_source, "%s", fs ? "file" : "default");
-    }
+    svc_cpu_gates(&g->cpu);   /* (3.3) the CPU part: cpu.conf. A GPU request never looks at it */
 }
 
 /* 1 = this user may use the service. code/msg: the refusal */
@@ -730,6 +736,12 @@ static void on_signal(int s) { (void)s; stop_now = 1; }
    every request, and a stop is SIGTERM's job (systemd's) */
 static volatile sig_atomic_t hup_seen;
 static void on_hup(int s) { (void)s; hup_seen = 1; }
+#ifdef SRS_BURNERD_TEST
+/* the test build only: SIGUSR2 runs bcp_return_now("test") - the CPU session's whole return, as chain D's safety stops call it
+   (tests/burnerd-co-write-test.sh ext-return-now). The release build has no such signal */
+static volatile sig_atomic_t usr2_seen;
+static void on_usr2(int s) { (void)s; usr2_seen = 1; }
+#endif
 
 /* is the pool still working? Not when every connection being served has been stuck in one answer (a sysfs read that
    hangs) for BD_STUCK_MS and nothing was answered in that time: then the watchdog is not fed, and systemd restarts us */
@@ -855,16 +867,26 @@ static int serve(void)
     sigaddset(&block, SIGTERM);
     sigaddset(&block, SIGINT);
     sigaddset(&block, SIGHUP);
+#ifdef SRS_BURNERD_TEST
+    sigaddset(&block, SIGUSR2);
+#endif
     pthread_sigmask(SIG_BLOCK, &block, &open_mask);
     sigdelset(&open_mask, SIGTERM);
     sigdelset(&open_mask, SIGINT);
     sigdelset(&open_mask, SIGHUP);
+#ifdef SRS_BURNERD_TEST
+    sigdelset(&open_mask, SIGUSR2);
+#endif
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_signal;
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
     sa.sa_handler = on_hup;
     sigaction(SIGHUP, &sa, NULL);
+#ifdef SRS_BURNERD_TEST
+    sa.sa_handler = on_usr2;
+    sigaction(SIGUSR2, &sa, NULL);
+#endif
     signal(SIGPIPE, SIG_IGN);
     pthread_attr_init(&at);
     pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
@@ -888,6 +910,23 @@ static int serve(void)
             fprintf(stderr, "<3>srs-burnerd: the reset watch is not available: %s. Writes still wait 15 s after the service starts before an "
                             "automatic return, but a GPU reset is not seen\n", why);
         bs_configure(&bc);
+        {   /* (4.0 chain A Task 7) the CPU CO session: its root, the state folder's owner, the heartbeat time and cpu.conf's gates.
+               Task 8 adds bcp_load and its thread next to bs_load / bs_start_thread */
+            bcp_conf cc;
+            memset(&cc, 0, sizeof cc);
+            cc.root = P.root;
+            cc.owner_uid = P.owner_uid;
+            cc.heartbeat_ms = P.heartbeat_ms;
+            cc.test_build = P.test;
+            cc.gates = svc_cpu_gates;
+            bcp_configure(&cc);
+#ifdef SRS_BURNERD_TEST
+            {   /* the test build only: chain D's extension points with the test stub (tests/bcp_ext_stub.c) */
+                const char *x = getenv("SRS_BURNERD_TEST_EXT");
+                if (P.test && x && !strcmp(x, "1")) bcp_register_ext(bcp_test_stub_ext());
+            }
+#endif
+        }
         /* 3.0, NVIDIA: NVML is asked only for an NVIDIA card the card reader finds (bc_nv_fill), loaded only then; the
            test build loads only its stand-in (none named: nothing) */
         bn_configure(P.test, P.test ? P.nvml_lib : NULL, P.test ? P.nvapi_lib : NULL);
@@ -922,6 +961,9 @@ static int serve(void)
         }
         if (ppoll(&pf, 1, tp, &open_mask) <= 0) {
             if (hup_seen) { hup_seen = 0; logf_("SIGHUP: ignored (nothing to reload: the settings and the limits are read again at every request; stop the service with SIGTERM)"); }
+#ifdef SRS_BURNERD_TEST
+            if (usr2_seen) { usr2_seen = 0; bcp_return_now("test (SIGUSR2)"); }
+#endif
             continue;
         }
         if ((c = accept4(lfd, NULL, NULL, SOCK_CLOEXEC)) < 0) continue;
@@ -1097,10 +1139,11 @@ static const char cpu_conf_head[] =
     "# \"srs-burnerd --set-limit cpu-co-floor=N\"; see man 8 srs-burnerd. A line srs-burnerd does not know makes it refuse every\n"
     "# CPU change. cpu_agreement: the version of the CPU agreement accepted by an administrator. cpu_co_floor: the deepest\n"
     "# Curve Optimizer value it writes, -50 .. 0 (missing: -30). The older files (srs-burnerd.conf, limits.conf) hold none of these.\n";
-int bd_cpu_conf_put(const char *key, const char *value)
+/* (the settings folder is locked: bd_cpu_conf_put) */
+static int cpu_conf_put_locked(const char *key, const char *value)
 {
     char in[4097], out[4400], chk[4400], why[300], w2[300], *l, *sv = NULL;
-    size_t got = 0;
+    size_t got = 0, hl = strlen(cpu_conf_head);
     int rc, n, a, f, fs, keys = 0;
     rc = read_trusted(P.cpu_conf, "CPU file", in, sizeof in, &got, why, sizeof why);
     if (rc < 0) {
@@ -1111,9 +1154,14 @@ int bd_cpu_conf_put(const char *key, const char *value)
         fprintf(stderr, "srs-burnerd: %s. It is not changed; fix it, or remove it\n", w2);
         return -1;
     }
-    if (rc == 1) { got = strlen(cpu_conf_head); memcpy(in, cpu_conf_head, got); }   /* (a new file starts with its comment) */
+    if (rc == 1) {
+        if (!value) return 0;   /* (Task 7, M2) no file, nothing to take out: nothing is written */
+        got = hl;
+        memcpy(in, cpu_conf_head, got);   /* (a new file starts with its comment) */
+    }
     n = bd_cpu_conf_edit(in, got, key, value, out, sizeof out - 1);
     if (n < 0 || n > 4000) { fprintf(stderr, "srs-burnerd: the CPU file would be too long; nothing was written\n"); return -1; }
+    if (!value && (size_t)n == got && !memcmp(out, in, got)) return 0;   /* (M2) no such line: the file stays as it is, byte for byte */
     memcpy(chk, out, (size_t)n);
     chk[n] = 0;
     if (bd_parse_cpu_conf(chk, &a, &f, &fs, P.cpu_conf, w2, sizeof w2)) { fprintf(stderr, "srs-burnerd: not written: %s\n", w2); return -1; }
@@ -1123,11 +1171,45 @@ int bd_cpu_conf_put(const char *key, const char *value)
         while (*l == ' ' || *l == '\t') l++;
         if (*l && *l != '#') keys++;
     }
-    if (!keys) {   /* nothing is left but the comment: no file */
+    /* nothing is left but srs-burnerd's own comment: no file. (M2) An administrator's own comments are kept: the file stays */
+    if (!keys && (!n || ((size_t)n == hl && !memcmp(out, cpu_conf_head, hl)))) {
         if (unlink(P.cpu_conf) && errno != ENOENT) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.cpu_conf, strerror(errno)); return -1; }
         return 0;
     }
     return write_atomic(P.cpu_conf, out, (size_t)n);
+}
+
+int bd_cpu_conf_put(const char *key, const char *value)
+{
+    struct stat st;
+    char why[300] = "";
+    int dfd, rc, waited = 0;
+    /* (Task 7, M4) one writer at a time: the settings folder itself is locked (flock on its open folder - cpu.conf is replaced by a
+       rename, so a lock on the file would not hold), up to 10 s, around the read, the edit and the rename */
+    if (lstat(P.confdir, &st)) {
+        if (!value) return 0;   /* no folder: nothing to take out */
+        if (mkdir(P.confdir, 0755) && errno != EEXIST) { fprintf(stderr, "srs-burnerd: cannot make %s: %s\n", P.confdir, strerror(errno)); return -1; }
+    }
+    if (dir_ok(why, sizeof why) <= 0) { fprintf(stderr, "srs-burnerd: %s\n", why[0] ? why : "the settings folder cannot be checked"); return -1; }
+    if ((dfd = open(P.confdir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) {
+        fprintf(stderr, "srs-burnerd: cannot open %s: %s\n", P.confdir, strerror(errno));
+        return -1;
+    }
+    while (flock(dfd, LOCK_EX | LOCK_NB)) {
+        struct timespec nap = { 0, 50 * 1000000L };
+        if ((errno != EWOULDBLOCK && errno != EINTR) || waited >= 10000) {
+            fprintf(stderr, "srs-burnerd: %s: another srs-burnerd is changing the settings folder %s; nothing was written. Try again in a moment\n",
+                    errno == EWOULDBLOCK || errno == EINTR ? "busy" : strerror(errno), P.confdir);
+            close(dfd);
+            return -1;
+        }
+        nanosleep(&nap, NULL);
+        waited += 50;
+    }
+    rc = cpu_conf_put_locked(key, value);
+    flock(dfd, LOCK_UN);
+    close(dfd);
+    return rc;
 }
 
 /* the agreement (design 4.3), shown by --agreement and by --setup; the window and "burner agree" show the same text
@@ -1394,6 +1476,14 @@ static int do_setup(const char *name, int accept, int cpu_accept)
     }
     if (accept == BD_AGREEMENT_VERSION) agr = accept;
     else if (agr != BD_AGREEMENT_VERSION) agr = 0;   /* an older (or unknown) version is not kept: it unlocks nothing */
+    if (cpu_accept == BD_CPU_AGREEMENT_VERSION) {   /* (Task 7, M3) the CPU file is checked BEFORE anything is written: never half applied */
+        int ca, cf, cfs;
+        char cw[300];
+        if (load_cpu_conf(&ca, &cf, &cfs, cw, sizeof cw)) {
+            fprintf(stderr, "srs-burnerd: %s. It is not changed; fix it, or remove it. Nothing was changed (the settings file neither)\n", cw);
+            return 1;
+        }
+    }
     if (write_config(uids, n, agr)) return 1;
     nv_dropin_for(agr);
     if (cpu_accept == BD_CPU_AGREEMENT_VERSION) {   /* (3.3) the CPU agreement: cpu.conf, written whole; the floor and chain D's lines stay */

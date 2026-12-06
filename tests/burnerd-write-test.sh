@@ -686,6 +686,9 @@ stop
 echo "== the CPU's Curve Optimizer read (3.2: tests/burnerd-co-test.sh)"
 "$HERE/burnerd-co-test.sh" "$BIN" "$SHIM" || fail=1
 
+echo "== the CPU's Curve Optimizer session (4.0: tests/burnerd-co-write-test.sh)"
+"$HERE/burnerd-co-write-test.sh" "$BIN" "$SHIM" || fail=1
+
 rows=$(echo $rows | tr ' ' '\n' | sort -n | uniq | paste -sd' ')
 echo "table 2.9 rows (service) tried here: $rows"
 srs_rt_check || fail=1   # the real runtime folder of SRS was not touched

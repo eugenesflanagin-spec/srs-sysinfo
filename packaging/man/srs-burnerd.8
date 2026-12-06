@@ -968,7 +968,38 @@ ryzen_smu driver is loaded as the service starts (ReadWritePaths= with "-"); the
 driver is loaded later (a modprobe, a DKMS update) the read fails with "read-only here: the ryzen_smu driver was loaded
 after SRS's GPU service started - restart it once (sudo systemctl restart srs-burnerd.service)" until the service is
 restarted. A message ID, a core or a value in the request is an unknown field;
-there is no CO write (an unknown method).
+a CO write goes only through the CPU CO session below (4.0).
+.TP
+.B cpu_co_session_begin
+(4.0, chain A) [co_floor -50..0] [ignore_smu_tool]: begins the one CPU CO session (separate from the GPU's). It needs the
+CPU agreement in
+.I cpu.conf
+(no-cpu-agreement, cpu-conf-bad; nothing touches the SMU before these), one session at a time (cpu-session-active), no
+other SMU program running unless the user chose to carry on (smu-tool-running names it; ignore_smu_tool true), a CPU that
+may be written (cpu-read-only with why: only Zen 4 desktop Raphael with one CCD and all 8 cores), a reading of every core
+(co-unreadable) and its record written (state-unwritable). The session's floor is cpu.conf's, made stricter by co_floor
+only; its cap is 0. The answer: session, id, floor, cap, start (every core's value now), smu_tools, kept_on_disk.
+.TP
+.B cpu_co_set
+session, core, co [ignore_smu_tool]: one core's Curve Optimizer value. Refused: no-session, not-yours, no-such-core,
+outside-limits (below the floor or above 0, except the core's own start value; a positive value, and any value for a core
+whose start value is positive, never), smu-tool-new, smu-tool-locked (ZenSMU's
+.I /run/lock/zensmu.lock
+or linux-ryzen-undervolt's
+.I /var/run/ruv.lock
+held for 5 s; both are opened read-only and never created), state-unwritable. The record is written and synced before
+every SMU write; then the set, then EVERY core is read back and compared as a whole (core 0 expected at 0 and read as 0 is
+"not confirmed": an unanswered read gives 0 too). A mismatch, an unreliable read-back or a set error ends the session and
+puts the start values back at once: readback-mismatch or write-failed, with returned and differs (core, want, got).
+.TP
+.B cpu_co_heartbeat
+session: {"state":"open"}.
+.TP
+.B cpu_co_session_end
+session: always puts the start values back (each core whose read value differs, up to 3 tries, every core read back):
+returned true and cores, or returned false with why ("restart the PC to get the BIOS values back"). status shows "cpu"
+(agreement, floor, floor_source, session, last_return). A CPU change never notes "tuned": the GPU start-up profile is not
+skipped because of it.
 .TP
 .B gpu_apply_locked_core_clock
 core_lock_min_mhz, core_lock_max_mhz: lock the core clock.
@@ -1107,7 +1138,9 @@ removed, so a later \-\-setup does not write to the card by itself.
 out of
 .I cpu.conf
 and keeps everything else in it (the CPU floor, chain D's limit lines) as it keeps the limits file, and says so; the file goes
-only when nothing else is in it. When a CPU session was open (its record
+only when nothing but srs-burnerd's own comment is left in it (an administrator's own comments keep it). Two writers of
+.I cpu.conf
+never mix: each holds a lock on the settings folder (flock) while it reads, edits and renames the file. When a CPU session was open (its record
 .I cpu-co-session
 is in the state folder) it prints a WARNING first: "a CPU session is open; restart the PC to be sure the BIOS values are back";
 it then removes the records

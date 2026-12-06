@@ -160,10 +160,10 @@ $(NATIVE)/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDR
 # home folder), with srs-burnerd.socket and srs-burnerd.service; nothing switches them on but "srs-burnerd --setup".
 # (3.0: NVIDIA - burnerd_nvidia.c, burner_nvml.c, burner_nvplan.c; NVML and NVAPI are loaded at run time with dlopen, never
 # linked: -ldl for glibc older than 2.34. Untested on real NVIDIA cards)
-BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c tjson.c cpu_smu_msgs.c
+BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c tjson.c cpu_smu_msgs.c burnerd_cpu.c
 # (3.2: cpu_smu.c, the CPU's SMU read only - cpu_co_read - over cpu_topo.c; tjson.c is in BURNERD and in each test's own list)
-BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c
-BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burnerd_session.h burnerd_boot.h burnerd_watch.h burnerd_nvidia.h burner_card.h burner_plan.h burner_nvplan.h burner_nvml.h burner_fan.h srs.h cpu_smu.h cpu_topo.h tjson.h cpu_agree.h cpu_smu_msgs.h
+BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c burnerd_cpu.c
+BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burnerd_session.h burnerd_boot.h burnerd_watch.h burnerd_nvidia.h burner_card.h burner_plan.h burner_nvplan.h burner_nvml.h burner_fan.h srs.h cpu_smu.h cpu_topo.h tjson.h cpu_agree.h cpu_smu_msgs.h burnerd_cpu.h
 BD_HARDEN  := -fstack-protector-strong -fstack-clash-protection -fPIE
 BD_LDHARD  := -pie -Wl,-z,relro,-z,now
 burnerd: $(NATIVE)/srs-burnerd
@@ -176,12 +176,14 @@ $(NATIVE)/srs-burnerd: $(BURNERD) $(BURNERDHDR)
 # release build is checked to ignore those switches. Never root, never the real socket, never the real systemctl.
 # Plus the request reader's own checks and a replay of the fuzz seeds (and of mutations of them) under ASan + UBSan.
 TESTSAN := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
-$(DIST)/test/srs-burnerd-test: $(BURNERD) $(BURNERDHDR)
+# (4.0 chain A Task 7) the test build and the unit test also link tests/bcp_ext_stub.c, the stand-in for chain D's use of the
+# CPU session's extension points (registered only with SRS_BURNERD_TEST_EXT=1); the release build never has it
+$(DIST)/test/srs-burnerd-test: $(BURNERD) $(BURNERDHDR) tests/bcp_ext_stub.c
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -DSRS_BURNERD_TEST -o $@ $(BURNERD) -ldl
-$(DIST)/test/burnerd-unit: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -DSRS_BURNERD_TEST -o $@ $(BURNERD) tests/bcp_ext_stub.c -ldl
+$(DIST)/test/burnerd-unit: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR) tests/bcp_ext_stub.c
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/burnerd_unit.c $(BURNERDLIB) tjson.c -ldl
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/burnerd_unit.c $(BURNERDLIB) tjson.c tests/bcp_ext_stub.c -ldl
 # (3.0 phase 6: the search runner's readers too, burner_search.c over tjson.c: they read other programs' text)
 SEARCHLIB  := burner_search.c tjson.c burner_profile.c
 SEARCHHDR  := burner_search.h tjson.h burner_profile.h
@@ -566,6 +568,6 @@ test-co-search: $(DIST)/test/co-search-unit $(DIST)/test/cpu-smu-unit $(DIST)/te
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-smu-unit
 # (Task 6) the same unit built with the CPU agreement's version at 2 (chain D bumps it): t_cpu_conf_version_param reads "cpu_agreement = 1"
 # as "not accepted (version 1; this build needs 2)". The unit never includes cpu_agree.h or srs_burnerd.c, so the macro can differ
-$(DIST)/test/burnerd-unit-cpu-v2: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR)
+$(DIST)/test/burnerd-unit-cpu-v2: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR) tests/bcp_ext_stub.c
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DBD_CPU_AGREEMENT_VERSION=2 -o $@ tests/burnerd_unit.c $(BURNERDLIB) tjson.c -ldl
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DBD_CPU_AGREEMENT_VERSION=2 -o $@ tests/burnerd_unit.c $(BURNERDLIB) tjson.c tests/bcp_ext_stub.c -ldl

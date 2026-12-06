@@ -249,6 +249,26 @@ grep -qx "cpu_co_floor = -40" "$CPUC" && ok "cpu-co-floor out of -50 .. 0, a wor
 "$BIN" --set-limit cpu-co-floor=default >"$TMP/cf4" 2>&1; rc=$?
 [ $rc = 0 ] && [ ! -e "$CPUC" ] && ok "cpu-co-floor=default with nothing else in the file: the line goes and so does the file" || { bad "floor default: exit $rc"; cat "$TMP/cf4"; ls "$CD"; }
 "$BIN" --set-limit cpu-co-floor=-30 >/dev/null 2>&1; [ ! -e "$CPUC" ] && ok "cpu-co-floor=-30 is the default: no line is kept" || bad "floor -30 left a line"
+# (Task 7, M2 of the Task 6 review) an administrator's cpu.conf that holds only comments is not removed when nothing was taken out of it
+printf '# my own note about the CPU file\n' >| "$CPUC"; chmod 644 "$CPUC"; cp "$CPUC" "$TMP/cpu.m2"
+"$BIN" --set-limit cpu-co-floor=default >"$TMP/m2" 2>&1; rc=$?
+[ $rc = 0 ] && cmp -s "$CPUC" "$TMP/cpu.m2" && ok "M2: cpu-co-floor=default on a comment-only cpu.conf: nothing to take out, the file stays byte for byte" || { bad "M2: exit $rc"; ls -l "$CD"; cat "$TMP/m2"; }
+"$BIN" --set-limit cpu-co-floor=-25 >/dev/null 2>&1; "$BIN" --set-limit cpu-co-floor=default >/dev/null 2>&1
+[ -e "$CPUC" ] && grep -q "my own note" "$CPUC" && ! grep -q cpu_co_floor "$CPUC" && ok "... a line taken out again leaves the comment (and the file) as the administrator wrote it" || { bad "M2: comment lost"; ls -l "$CD"; }
+rm -f "$CPUC"
+# (Task 7, M4) one writer of cpu.conf at a time: the settings folder is locked (flock) around the read, the edit and the rename
+python3 -I -c 'import fcntl,os,sys,time
+d = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY); fcntl.flock(d, fcntl.LOCK_EX); open(sys.argv[2], "w").write("held"); time.sleep(1.5)' "$CD" "$TMP/m4.held" &
+M4P=$!
+for i in $(seq 1 100); do [ -f "$TMP/m4.held" ] && break; sleep 0.02; done
+t0=$(date +%s%N)
+"$BIN" --set-limit cpu-co-floor=-25 >"$TMP/m4" 2>&1; rc=$?
+t1=$(date +%s%N)
+wait "$M4P" 2>/dev/null
+[ $rc = 0 ] && grep -qx "cpu_co_floor = -25" "$CPUC" && [ $(( (t1 - t0) / 1000000 )) -ge 1000 ] \
+    && ok "M4: --set-limit cpu-co-floor waits while another writer holds the settings folder's lock, then writes ($(( (t1 - t0) / 1000000 )) ms)" \
+    || { bad "M4: exit $rc after $(( (t1 - t0) / 1000000 )) ms"; cat "$TMP/m4"; }
+rm -f "$CPUC"
 cmp -s "$LIMF" "$TMP/limits.keep" && ok "... limits.conf still byte-identical" || bad "limits.conf changed"
 "$BIN" --set-limit voltage-floor=-90 >/dev/null 2>&1; [ ! -e "$CPUC" ] && grep -qx "voltage_floor_mv = -90" "$LIMF" && ok "a GPU limit still goes to limits.conf and never makes a cpu.conf" || bad "GPU --set-limit"
 rm -f "$LIMF"
@@ -276,6 +296,12 @@ printf 'cpu_co_floor = -40\ncpu_co_floor = -40\n' >| "$CPUC"; cpu_untrusted "onc
 printf 'cpu_co_floor = -60\n' >| "$CPUC"; cpu_untrusted "from -50 to 0" "a floor out of range: not trusted"
 "$BIN" --setup --user "$(id -un)" --accept-cpu-agreement=$V >/dev/null 2>&1; rc=$?
 [ $rc = 1 ] && grep -qx "cpu_co_floor = -60" "$CPUC" && ok "--setup --accept-cpu-agreement on an untrusted cpu.conf: refused (exit 1), the file not touched" || bad "setup on an untrusted cpu.conf: exit $rc"
+# (Task 7, M3 of the Task 6 review) never half applied: the CPU file is checked BEFORE srs-burnerd.conf is written
+cp "$CONF" "$TMP/conf.m3"
+"$BIN" --setup --user "$(id -un)" --accept-agreement=1 --accept-cpu-agreement=$V >"$TMP/m3" 2>&1; rc=$?
+[ $rc = 1 ] && cmp -s "$CONF" "$TMP/conf.m3" && grep -qx "cpu_co_floor = -60" "$CPUC" && grep -q "Nothing was changed" "$TMP/m3" \
+    && ok "M3: --setup --accept-agreement --accept-cpu-agreement on an untrusted cpu.conf: refused before anything is written (srs-burnerd.conf byte-identical)" \
+    || { bad "M3: setup half applied: exit $rc"; cat "$TMP/m3"; diff "$TMP/conf.m3" "$CONF"; }
 rm -f "$CPUC"
 
 # -- the version is checked against this build's, and a different one is refused at set-up

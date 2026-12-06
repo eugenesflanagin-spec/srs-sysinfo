@@ -769,16 +769,26 @@ int cs_vec_diff(const cs_read *got, const int *want_core, const int *want_co, in
     return cnt;
 }
 
-int cs_zensmu_lock(const char *root, int wait_ms, int *fd, char *why, size_t n)
+/* (4.0, Task 7) the other SMU tools whose lock file SRS takes as cooperation: ZenSMU flocks /run/lock/zensmu.lock around each
+   command (Task 2), linux-ryzen-undervolt flocks /var/run/ruv.lock (owner-approved, 2026-12-06). Both are opened read-only
+   and never created */
+const cs_tool_lock_def cs_tool_locks[] = {
+    { "ZenSMU", "/run/lock/zensmu.lock", "ZenSMU is sending SMU commands" },
+    { "linux-ryzen-undervolt", "/var/run/ruv.lock", "linux-ryzen-undervolt is sending SMU commands" },
+};
+const size_t cs_tool_nlocks = sizeof cs_tool_locks / sizeof cs_tool_locks[0];
+
+int cs_tool_lock(const char *root, size_t which, int wait_ms, int *fd, char *why, size_t n)
 {
     char p[600];
     int f, waited = 0;
     *fd = -1;
     why[0] = 0;
+    if (which >= cs_tool_nlocks) { snprintf(why, n, "no such SMU tool lock"); return -1; }
     if (root_refused(root, why, n)) return -1;
-    snprintf(p, sizeof p, "%s/run/lock/zensmu.lock", root);
+    snprintf(p, sizeof p, "%s%s", root, cs_tool_locks[which].path);
     /* read-only, never created (O_CREAT never): flock(2) locks a file whatever mode it was opened in */
-    if ((f = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) return 0;   /* no lock file: no ZenSMU command since boot */
+    if ((f = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) return 0;   /* no lock file: that tool has sent no command since boot */
     for (;;) {
         if (!flock(f, LOCK_EX | LOCK_NB)) { *fd = f; return 0; }
         if (errno != EWOULDBLOCK && errno != EINTR) { close(f); return 0; }   /* a lock that cannot be taken at all: go on, as without one */
@@ -787,8 +797,19 @@ int cs_zensmu_lock(const char *root, int wait_ms, int *fd, char *why, size_t n)
         waited += 10;
     }
     close(f);
-    snprintf(why, n, "ZenSMU's lock (/run/lock/zensmu.lock) is held by another program (ZenSMU is sending SMU commands); nothing was sent");
+    snprintf(why, n, "%s's lock (%s) is held by another program (%s); nothing was sent", cs_tool_locks[which].name, cs_tool_locks[which].path,
+             cs_tool_locks[which].doing);
     return -1;
+}
+
+int cs_zensmu_lock(const char *root, int wait_ms, int *fd, char *why, size_t n)
+{
+    return cs_tool_lock(root, 0, wait_ms, fd, why, n);   /* (cs_tool_locks[0] is ZenSMU's; the same sentence as before) */
+}
+
+void cs_tool_unlock(int fd)
+{
+    cs_zensmu_unlock(fd);
 }
 
 void cs_zensmu_unlock(int fd)

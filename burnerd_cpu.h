@@ -1,0 +1,117 @@
+/* burnerd_cpu.h - srs-burnerd's CPU CO session (4.0 chain A Task 7): one session at a time, separate from the GPU's tuning
+ * session (burnerd_session.c keeps one card; this keeps the CPU), that writes Curve Optimizer (CO) values one core at a time
+ * on request and puts the start values back.
+ *
+ * The four requests (burnerd_req.h BDM_CPU_*):
+ *   cpu_co_session_begin [co_floor] [ignore_smu_tool]   checks, in order: the CPU agreement and cpu.conf (no SMU access before
+ *       them), one session at a time, another SMU program running (cs_busy_program: refused "smu-tool-running" naming it
+ *       unless the user chose to carry on, ignore_smu_tool), the CPU's write gate (cs_write_gate: Zen 4 desktop Raphael, one
+ *       CCD, all 8 cores; it reads every core - the START values), then the record. The session's floor is the stricter of
+ *       cpu.conf's floor and co_floor (a request can only tighten it); the cap is 0.
+ *   cpu_co_set session, core, co [ignore_smu_tool]       checks the session (and its owner), the CPU agreement again, the core,
+ *       the value (outside the floor .. cap is refused, except the core's own start value - the return of a core; a positive
+ *       value, and any write to a core whose start value is positive, are always refused: such a core is excluded, SRS never
+ *       writes it), a NEW SMU program ("smu-tool-new"), then takes the other tools' SMU locks (cs_tool_lock: ZenSMU's,
+ *       linux-ryzen-undervolt's; up to 5 s in all, else "smu-tool-locked" naming the tool), writes the record (phase
+ *       "writing", synced; if that fails nothing is sent: "state-unwritable"), sends cs_smu_set, and - after any result but
+ *       CS_NOT_SENT - reads EVERY core (cs_smu_read, two agreeing passes) and compares the whole vector with the expected one
+ *       (cs_vec_diff, V3: core 0 expected at 0 and read as 0 is "not confirmed", neither a match nor a mismatch). A match:
+ *       phase "applied". A mismatch, an unreliable read or a set error ends the session and runs the return at once; the
+ *       answer is the error "readback-mismatch" / "write-failed" with "returned" (whether every core reads its start value
+ *       again) and "differs" (each core that differed: want, got).
+ *   cpu_co_heartbeat session                             {"state":"open"} (Task 8 adds the watchdog that gives a silent session up)
+ *   cpu_co_session_end session                           the return; {"returned":true,"cores":[...]} or returned false + why.
+ *
+ * The return (ret_start; End, a safety stop, bcp_return_now, and Task 8's watchdog): up to 3 tries of - the tools' locks; a read
+ * of every core; a set of each core whose READ value differs from its start value (falling back to cur and the last write's
+ * core when the read is unreliable, F16; core 0 whose start is 0 is written whenever it reads 0, since an echo reads 0 too),
+ * each set after the record was written (phase "returning"); a read of every core, compared with the start values. A core
+ * whose start value is positive cannot be written (a positive CO is never sent): if it differs, the start values are NOT back.
+ * Then chain D's part (bcp_ext.ret_after_co). The outcome goes to "last_return" (status "cpu") and the log. A failure says
+ * "restart the PC to get the BIOS values back".
+ *
+ * The record "cpu-co-session" in the service's state folder (bs_state_put: whole, synced, 0600, root's only) - "key = value"
+ * lines as the GPU session's: boot, uid, token, pub, floor, cap, start (0:-10,1:-10,...), cur, phase (open | writing | applied
+ * | returning), write_core (-1 = none yet), write_co, hb_boot_ms (the last heartbeat, CLOCK_BOOTTIME), tools ("-" = none).
+ * Chain D appends its lines (bcp_ext.rec_put). It is written before EVERY SMU write; it is dropped when the start values are
+ * back. This file NEVER notes "tuned" (burnerd_boot.c bb_note_tuned): a CPU crash must not skip the GPU's start-up profile
+ * (design 10).
+ *
+ * Locks: cpu_mu around each request; the other tools' locks next; smu_mu (cpu_smu.c) is taken by cs_smu_set / cs_smu_read
+ * themselves and is never held here.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef BURNERD_CPU_H
+#define BURNERD_CPU_H
+
+#include "burnerd_api.h"
+#include "burnerd_req.h"
+
+#include <stddef.h>
+
+#define BCP_TOOL_WAIT_MS 5000       /* how long a write waits for the other SMU tools' locks, all of them together */
+#define BCP_RETURN_TRIES 3          /* the return's tries (each: read, write what differs, read) */
+
+typedef struct {
+    const char *root;               /* in front of /sys, /proc, /run ("" = the real system); NULL = not configured: every CPU
+                                       request is refused before anything is read */
+    long owner_uid;                 /* who owns the state folder (root; the test build: the test's user) - kept for Task 8 */
+    int heartbeat_ms;               /* the heartbeat timeout (0 = BS_HEARTBEAT_TIMEOUT_MS; Task 8's watchdog) */
+    int test_build;
+    void (*gates)(bd_cpu_gates *g); /* the CPU part of the gates: cpu.conf (agreement, floor). NULL = no agreement */
+} bcp_conf;
+
+/* once, after bs_configure (the state folder and the boot's id are burnerd_session.c's) */
+void bcp_configure(const bcp_conf *c);
+/* the four requests (rq->method is BDM_IS_CPU) */
+void bcp_answer(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
+/* status: ,"cpu":{"agreement":A,"floor":F,"floor_source":"...","session":null|{...},"last_return":null|{...}} (Task 8 adds
+   write / write_why and earlier_boot) */
+void bcp_status_json(bd_buf *o, unsigned uid);
+/* the record's text: 0 = every line known (or accepted by chain D's rec_key), once, well formed, and rec_final agrees; -1 = not
+   to be trusted (why) */
+int  bcp_record_ok(const char *text, char *why, size_t n);
+/* tests only: forget the session and the last return in memory (nothing on disk is touched) */
+void bcp_forget_all(void);
+
+/* ------------------------------------------------------------------ for chain D (IR-2, accepted 2026-12-06)
+   Minimal extension points. With nothing registered, A behaves byte for byte as without them: no extra members, no "kinds",
+   the same records. D implements every body; A only calls them. Every member may be NULL (skipped). */
+typedef struct {
+    void (*begin)(const bd_ctx *ctx, const bd_request *rq, bd_buf *o);   /* (a) after A's checks: appends ,"member":... to the
+                                                                            begin answer's result */
+    void (*dispatch)(bd_ctx *ctx, const bd_request *rq, bd_buf *o);      /* (b) a D request (BDM_IS_CPU_TUNE, D's), under cpu_mu,
+                                                                            after A's session check */
+    void (*rec_put)(bd_buf *rec);                                         /* (c) appends D's "key = value" lines to the record */
+    int  (*rec_key)(const char *key, const char *val, char *why, size_t n);   /* (c) every key A does not know: 0 = accepted,
+                                                                                 -1 = the record is not to be trusted */
+    int  (*rec_final)(char *why, size_t n);                               /* (c) after the whole record: D's all-or-none check */
+    void (*load)(int same_boot);                                          /* (d) Task 8: restore D's part on a same-boot restart */
+    int  (*ret_after_co)(const char *reason, bd_buf *kinds);              /* (e) after A's CO pass: D's return; appends its
+                                                                            ,{"kind":...} entries to last_return's "kinds" */
+    void (*status)(bd_buf *o, unsigned uid);                              /* (f) Task 8: members inside "cpu" */
+    void (*earlier)(bd_buf *o, const char *rec_text);                     /* (g) Task 8: members inside "earlier_boot" */
+} bcp_ext;
+/* one D call line in srs_burnerd.c (NULL = none); the pointer is kept, so e must live as long as the service */
+void bcp_register_ext(const bcp_ext *e);
+/* A's session / owner check for a request naming a CPU session: 0 = it is the open session and the caller's (a heartbeat
+   is noted); else the refusal is in o ("no-session", "not-yours", "cpu-session-returning"). Call it with cpu_mu held - as
+   bcp_dispatch_ext does */
+int  bcp_session_check(const bd_ctx *ctx, const bd_request *rq, bd_buf *o);
+/* takes cpu_mu, runs bcp_session_check, then calls ext->dispatch (D's burnerd_api.c line calls this). No ext with a dispatch:
+   "not-supported" */
+void bcp_dispatch_ext(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
+/* (e) for D's safety stops: A's whole return of the open session (its CO pass first, then ext->ret_after_co), the session
+   ends. Callable with or without cpu_mu: from ext->dispatch (cpu_mu held by this thread) it does not lock again; from any
+   other thread it takes cpu_mu. Nothing open: nothing happens */
+void bcp_return_now(const char *reason);
+/* (e) 1 once a cpu_co_set of this session reached the SMU's step (phase "writing" recorded); with an ext registered, the
+   return skips A's CO pass while it is 0 (SRS wrote no CO: D's H1) */
+int  bcp_co_touched(void);
+
+/* the test stub of chain D's extension points (tests/bcp_ext_stub.c; linked into the test build and the unit test only,
+   registered there when SRS_BURNERD_TEST_EXT=1): its ext, and how often its dispatch was called */
+const bcp_ext *bcp_test_stub_ext(void);
+int bcp_test_stub_dispatched(void);
+
+#endif

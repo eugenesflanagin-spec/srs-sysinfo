@@ -1336,7 +1336,7 @@ void bs_stop_thread(void)
 }
 
 /* ------------------------------------------------------------------ the three requests */
-static void new_hex(char *t, size_t bytes, int *ok)   /* bytes random bytes as 2 * bytes hex digits (t holds them and a 0) */
+void bs_new_hex(char *t, size_t bytes, int *ok)   /* bytes random bytes as 2 * bytes hex digits (t holds them and a 0) */
 {
     unsigned char r[BD_TOKEN_LEN / 2];
     size_t got = 0, i;
@@ -1350,7 +1350,7 @@ static void new_hex(char *t, size_t bytes, int *ok)   /* bytes random bytes as 2
     for (i = 0; i < bytes; i++) snprintf(t + 2 * i, 3, "%02x", r[i]);
     *ok = 1;
 }
-static void new_token(char *t, int *ok) { new_hex(t, BD_TOKEN_LEN / 2, ok); }
+static void new_token(char *t, int *ok) { bs_new_hex(t, BD_TOKEN_LEN / 2, ok); }
 
 static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 {
@@ -1420,7 +1420,7 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     }
     memset(&S, 0, sizeof S);
     new_token(S.token, &tok);
-    if (tok) new_hex(S.pub, BS_PUB_LEN / 2, &tok);   /* its public id (3.0 triple check) */
+    if (tok) bs_new_hex(S.pub, BS_PUB_LEN / 2, &tok);   /* its public id (3.0 triple check) */
     if (!tok) { memset(&S, 0, sizeof S); bd_error(o, "busy", "the service could not make a session name (no random numbers); try again"); goto out; }
     S.state = BS_ACTIVE;
     S.uid = ctx->uid;

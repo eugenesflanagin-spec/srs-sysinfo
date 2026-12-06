@@ -6,7 +6,8 @@
  * time, the design's write order, a read-back of every value, the earlier values put back on a mismatch. From phase 5
  * on three SESSION requests (burnerd_session.c) and, before every write, the session's gate and the quiet wait. Since
  * the profiles (protocol 1.3) three START-UP PROFILE requests (burnerd_boot.c); since 1.4 (3.0) three FAN requests (bd_write_fan);
- * since 1.6 (3.2) one more READ request, cpu_co_read (cpu_smu.c: the CPU's SMU through the ryzen_smu driver, read only).
+ * since 1.6 (3.2) one more READ request, cpu_co_read (cpu_smu.c: the CPU's SMU through the ryzen_smu driver, read only);
+ * from 4.0 (chain A Task 7) four CPU CO SESSION requests (burnerd_cpu.c: one core's CO per write, every core read back).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNERD_API_H
