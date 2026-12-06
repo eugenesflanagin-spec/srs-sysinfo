@@ -11,9 +11,12 @@
  * table: a row for this codename AND opcode; (5) the CENTRAL list below (cs_ops): the message must be listed, the row's
  * `which` must agree, and its central ARGUMENT RULE must pass (allowed bits, value range) - never the caller's row;
  * (6) the row's own argument check (arg_ok, or lo/hi), which can only refuse more; (7) for a write: a built-in gate must
- * be listed, srs-burnerd's write switch must be on, the built-in gate must say yes and the row's own gate, if any, too;
- * (8) the writes: the switch is read again right before smu_args and right before rsmu_cmd, and every byte count is
- * checked.
+ * be listed, srs-burnerd's write switch must be on, the built-in gate must say yes - it is given the argument, and for a
+ * CO set the core the argument names must be a core of this CPU's one 8-core CCD; (8) the TARGET rule (fix round 4): an
+ * argument that names a core (CS_T_CORE_MASK: CCD in bits 31:28, slot in 22:20) must name one of the cores this CPU has
+ * now - a read too; (9) for a write: the row's own gate, if any; (10) the writes: the switch is read again right before
+ * smu_args and right before rsmu_cmd, and every byte count is checked. A message with no central entry stops at (5),
+ * before any check of the caller's row runs.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_CPU_SMU_MSGS_H
@@ -53,12 +56,17 @@ extern const size_t cs_co_nmsgs;
    here, whatever table the caller gave: a message that is not listed as a read is a write, and a write needs a listed
    built-in gate (CS_G_NONE = none: never sent). The caller's row cannot make a write a read or skip the gate.
    Chain D: append its limit opcodes here as CS_K_WRITE rows with a new CS_G_* value (after CS_G_CO), and the matching
-   case in cpu_smu.c's builtin_gate (its gate function in its own file) */
+   case in cpu_smu.c's cs_builtin_gate (its gate function in its own file) */
 enum { CS_K_READ = 1, CS_K_WRITE };
 enum { CS_G_NONE = 0, CS_G_CO };                  /* built-in write gates; CS_G_CO = the CO write gate (cpu_smu.c co_gate) */
 /* (fix round 3) the central argument rule: how the value sits in arg0. CS_V_NONE = no rule: never sent */
 enum { CS_V_NONE = 0, CS_V_MASK_ONLY, CS_V_INT16_LOW, CS_V_WHOLE };   /* no value (a bare mask) / a signed 16-bit value in bits
                                                                         15:0 / arg0 itself as a signed number */
+/* (fix round 4) what the argument is aimed at. CS_T_UNSET = no rule: never sent. CS_T_CORE_MASK = arg0 names one core
+   (CCD in bits 31:28, its slot in the CCD in 22:20): cs_smu_send sends it only when that core is one this CPU has now */
+enum { CS_T_UNSET = 0, CS_T_WHOLE_CPU, CS_T_CORE_MASK };
+#define CS_ARG_CCD(a) ((unsigned)(a) >> 28)             /* the CCD a core-mask argument names */
+#define CS_ARG_SLOT(a) (((unsigned)(a) >> 20) & 7u)     /* the core's slot in that CCD */
 typedef struct {
     int codename;                   /* ryzen_smu codename */
     unsigned opcode;                /* on rsmu_cmd */
@@ -68,12 +76,15 @@ typedef struct {
     int vtype;                      /* (fix round 3) CS_V_*: where the value is */
     int lo, hi;                     /*   the value's range (CS_V_INT16_LOW / CS_V_WHOLE) */
     unsigned mask;                  /*   the bits arg0 may have set at all (0 = no rule: never sent) */
+    int target;                     /* (fix round 4) CS_T_*: what arg0 is aimed at (CS_T_UNSET = no rule: never sent) */
 } cs_op_class;
 extern const cs_op_class cs_ops[];
 extern const size_t cs_nops;
 /* the central entry for (codename, opcode); NULL = not listed (so: a write with no gate, never sent) */
 const cs_op_class *cs_op_find(int codename, unsigned opcode);
-/* the central argument rule: 1 = arg0 may be sent; 0 = no (why), also for a NULL entry or one without a rule */
+/* the central argument rule: 1 = arg0 may be sent; 0 = no (why), also for a NULL entry or one without a rule (no mask,
+   no value type or no target). Bits only: whether the core a CS_T_CORE_MASK argument names is there is cs_smu_send's
+   target rule (it needs the CPU's layout; this file opens nothing) */
 int cs_op_arg_ok(const cs_op_class *c, unsigned arg0, char *why, size_t n);
 
 /* the shared never-list, checked FIRST by every send and by the made-up SMU: RSMU 0x07 (all-core CO), 0x5B (PBO scalar),

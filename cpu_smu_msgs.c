@@ -14,7 +14,7 @@
  *     first (rsmu_then_mp1(0x06, 0x35), e5ebbd4) and its log on a Ryzen 7 7800X3D (2026-12-04/05) shows core 3 at -25
  *     as 0x0030FFE7. UXTU (c6fa182) and RyzenAdj (44438e1, Dragon Range) use RSMU 0x06 too. Not yet checked by SRS on a
  *     real CPU: Task 16 Stage A is that proof.
- *   - The argument: (ccd << 28) | ((core_in_ccd % 8) << 20) | (co & 0xFFFF), args 1-5 = 0; bits 27:24 (the CCX, 0 on
+ *   - The argument: (ccd << 28) | (core_in_ccd << 20) | (co & 0xFFFF), core_in_ccd 0..7, args 1-5 = 0; bits 27:24 (the CCX, 0 on
  *     Zen 4), 23 and 19:16 are 0 (UXTU sets 19:16 for a negative value; ZenStates-Core, ZenSMU and the log do not).
  *   - The never-list: research-set-co-verify.md Q3 (ZenStates-Core Zen4Settings.cs at 869b7e8; ZenStates-Core issue
  *     #14: on a Ryzen 7 7800X3D an unsupported command set PPT to 0 and restarted the PC; "HSMP mailbox is now gone for
@@ -26,24 +26,26 @@
 #include <stdint.h>
 #include <stdio.h>
 
-/* 0xD5: a bare mask - the CCD (31:28) and the core's slot (22:20); every other bit 0 */
+/* 0xD5: a bare mask - the CCD (bit 28: CCD 0 or 1, all a desktop Raphael has) and the core's slot (22:20); every other
+   bit 0 */
 static int arg_ok_get_co(const void *row, unsigned arg0, char *why, size_t n)
 {
     (void)row;
-    if (arg0 & 0x0F8FFFFFu) {
-        snprintf(why, n, "argument 0x%08X for message 0x%02X is not a bare core mask (bits 27:23 and 19:0 must be 0)", arg0, CS_MSG_GET_CO);
+    if (arg0 & 0xEF8FFFFFu) {
+        snprintf(why, n, "argument 0x%08X for message 0x%02X is not a bare core mask (bits 31:29, 27:23 and 19:0 must be 0)", arg0, CS_MSG_GET_CO);
         return 0;
     }
     return 1;
 }
 
-/* 0x06: the mask (31:28, 22:20) and the CO's low 16 bits; bits 27:23 and 19:16 must be 0; the CO in the row's range */
+/* 0x06: the core's slot (22:20) and the CO's low 16 bits; bits 31:23 (a set goes to CCD 0 only: SRS writes on one-CCD
+   parts) and 19:16 must be 0; the CO in the row's range */
 static int arg_ok_set_co(const void *row, unsigned arg0, char *why, size_t n)
 {
     const cs_msg_row *r = row;
     int co = (int)(int16_t)(uint16_t)(arg0 & 0xFFFFu);
-    if (arg0 & 0x0F8F0000u) {
-        snprintf(why, n, "argument 0x%08X for message 0x%02X has bits 27:23 or 19:16 set (only the mask and a 16-bit CO may be)", arg0, CS_MSG_SET_CO);
+    if (arg0 & 0xFF8F0000u) {
+        snprintf(why, n, "argument 0x%08X for message 0x%02X has bits 31:23 or 19:16 set (only a CCD 0 core slot and a 16-bit CO may be)", arg0, CS_MSG_SET_CO);
         return 0;
     }
     if (co < r->lo || co > r->hi) {
@@ -64,12 +66,17 @@ const size_t cs_co_nmsgs = sizeof cs_co_msgs / sizeof cs_co_msgs[0];
 
 /* the central list (see cpu_smu_msgs.h): A's two messages. Chain D appends its own CS_K_WRITE rows here */
 /* (fix round 3) each with its central argument rule:
-     0xD5: a bare mask - CCD in bits 31:28, the core's slot (core_in_ccd % 8) in 22:20, nothing else;
+     0xD5: a bare mask - the CCD in bits 31:28, the core's slot (0..7) in 22:20, nothing else;
      0x06: the same mask plus the CO as an int16 in bits 15:0, CS_CO_MIN (-50) .. 0 - a search and its return never write
-           a positive CO (a core whose BIOS value is positive is skipped, never written); every other bit 0 */
+           a positive CO (a core whose BIOS value is positive is skipped, never written); every other bit 0.
+   (fix round 4) The masks allow only what a supported part can have - this is the second layer; the first is the live
+   layout (the CO write gate and cs_smu_send's target rule, both CS_T_CORE_MASK here):
+     0xD5: CCD 0 or 1 (bit 28) - a desktop Raphael has at most two CCDs, so bits 31:29 are never valid;
+     0x06: CCD 0 only (no CCD bit at all) - SRS writes CO only on a one-CCD part, whose CCD is CCD 0. If two-CCD parts
+           are ever written, this mask, A's row check above and the CO write gate change together */
 const cs_op_class cs_ops[] = {
-    { 20, CS_MSG_GET_CO, CS_W_GET_CO, CS_K_READ, CS_G_NONE, CS_V_MASK_ONLY, 0, 0, 0xF0700000u },
-    { 20, CS_MSG_SET_CO, CS_W_SET_CO, CS_K_WRITE, CS_G_CO, CS_V_INT16_LOW, -50, 0, 0xF070FFFFu },
+    { 20, CS_MSG_GET_CO, CS_W_GET_CO, CS_K_READ, CS_G_NONE, CS_V_MASK_ONLY, 0, 0, 0x10700000u, CS_T_CORE_MASK },
+    { 20, CS_MSG_SET_CO, CS_W_SET_CO, CS_K_WRITE, CS_G_CO, CS_V_INT16_LOW, -50, 0, 0x0070FFFFu, CS_T_CORE_MASK },
 };
 const size_t cs_nops = sizeof cs_ops / sizeof cs_ops[0];
 
@@ -78,6 +85,10 @@ int cs_op_arg_ok(const cs_op_class *c, unsigned arg0, char *why, size_t n)
     int v;
     if (!c || !c->mask || c->vtype == CS_V_NONE) {
         snprintf(why, n, "SMU message 0x%02X has no argument rule in the central list: not sent", c ? c->opcode : 0u);
+        return 0;
+    }
+    if (c->target != CS_T_WHOLE_CPU && c->target != CS_T_CORE_MASK) {   /* (fix round 4) fail closed, as for no mask */
+        snprintf(why, n, "SMU message 0x%02X has no target rule in the central list: not sent", c->opcode);
         return 0;
     }
     if (arg0 & ~c->mask) {

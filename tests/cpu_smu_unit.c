@@ -1196,19 +1196,162 @@ static void t_ops_table(void)
     }
     CHECK(uniq, "cs_ops has unique (codename, opcode) pairs");
     CHECK(rules, "every cs_ops entry has an argument rule (a message without one is never sent)");
-    CHECK(set && set->mask == 0xF070FFFFu && set->vtype == CS_V_INT16_LOW && set->lo == CS_CO_MIN && set->hi == 0,
-          "0x06: allowed bits 0xF070FFFF (CCD 31:28, slot 22:20, CO 15:0), the CO an int16 in CS_CO_MIN..0");
-    CHECK(cs_op_arg_ok(set, 0x1070FFCEu, why, sizeof why) && !cs_op_arg_ok(set, 0x0070FFCDu, why, sizeof why) &&
+    CHECK(set && set->mask == 0x0070FFFFu && set->vtype == CS_V_INT16_LOW && set->lo == CS_CO_MIN && set->hi == 0 && set->target == CS_T_CORE_MASK,
+          "0x06: allowed bits 0x0070FFFF (CCD 0 only, slot 22:20, CO 15:0), the CO an int16 in CS_CO_MIN..0, aimed at one core (fix round 4)");
+    CHECK(cs_op_arg_ok(set, 0x0070FFCEu, why, sizeof why) && !cs_op_arg_ok(set, 0x0070FFCDu, why, sizeof why) &&
           !cs_op_arg_ok(set, 0x00700001u, why, sizeof why) && !cs_op_arg_ok(set, 0x00800000u, why, sizeof why),
-          "  ... CCD 1 core 7 at -50 allowed; -51, +1 and bit 23 refused");
+          "  ... core 7 at -50 allowed; -51, +1 and bit 23 refused");
+    {   /* (fix round 4) the mask layer by itself: CCD bits no supported part can have */
+        const cs_op_class *get = cs_op_find(20, 0xD5u);
+        cs_op_class notarget = *set;
+        notarget.target = CS_T_UNSET;
+        CHECK(!cs_op_arg_ok(set, 0x1000FFF4u, why, sizeof why) && strstr(why, "central rule") && !cs_op_arg_ok(set, 0x8000FFF4u, why, sizeof why) &&
+              !cs_op_arg_ok(set, 0xF000FFF4u, why, sizeof why) && !cs_op_arg_ok(set, 0x1070FFCEu, why, sizeof why),
+              "  ... the mask alone refuses a set to CCD 1, CCD 8 (bit 31) and CCD 15");
+        CHECK(get && get->mask == 0x10700000u && get->target == CS_T_CORE_MASK && cs_op_arg_ok(get, 0x10700000u, why, sizeof why) &&
+              cs_op_arg_ok(get, 0x00000000u, why, sizeof why) && !cs_op_arg_ok(get, 0x20000000u, why, sizeof why) &&
+              !cs_op_arg_ok(get, 0x80000000u, why, sizeof why) && !cs_op_arg_ok(get, 0xF0000000u, why, sizeof why),
+              "0xD5: allowed bits 0x10700000 (CCD 0 or 1, slot 22:20): the mask alone refuses CCD 2, CCD 8 and CCD 15");
+        CHECK(!cs_op_arg_ok(&notarget, 0x0020FFF4u, why, sizeof why) && strstr(why, "no target rule"), "an entry without a target rule refuses every argument");
+    }
     {
-        cs_op_class none = { 20, 0x06u, CS_W_SET_CO, CS_K_WRITE, CS_G_CO, 0, 0, 0, 0 };
+        cs_op_class none = { 20, 0x06u, CS_W_SET_CO, CS_K_WRITE, CS_G_CO, 0, 0, 0, 0, CS_T_CORE_MASK };
         CHECK(!cs_op_arg_ok(&none, 0x0020FFF4u, why, sizeof why) && strstr(why, "no argument rule"), "an entry without an argument rule refuses every argument");
     }
     raphael8("r3gate");
-    CHECK(cs_builtin_gate(99, root, 20, 0x06u, why, sizeof why) == 0 && strstr(why, "unknown write gate"), "builtin_gate's default: an unknown gate refuses");
-    CHECK(cs_builtin_gate(CS_G_CO, root, 20, 0x06u, why, sizeof why) == 1, "  ... CS_G_CO on an 8-core desktop Raphael: yes");
+    CHECK(cs_builtin_gate(99, root, 20, 0x06u, 0x0020FFF4u, why, sizeof why) == 0 && strstr(why, "unknown write gate"), "cs_builtin_gate's default: an unknown gate refuses");
+    CHECK(cs_builtin_gate(CS_G_CO, root, 20, 0x06u, 0x0020FFF4u, why, sizeof why) == 1 && cs_builtin_gate(CS_G_CO, root, 20, 0x06u, 0x0070FFCEu, why, sizeof why) == 1 &&
+          cs_builtin_gate(CS_G_CO, root, 20, 0x06u, 0x00000000u, why, sizeof why) == 1, "  ... CS_G_CO on an 8-core desktop Raphael, a core of CCD 0: yes");
+    /* (fix round 4) the gate layer by itself: it compares the argument with the layout it checked (the mask is not asked here) */
+    CHECK(cs_builtin_gate(CS_G_CO, root, 20, 0x06u, 0x1000FFF4u, why, sizeof why) == 0 && strstr(why, "names CCD 1 slot 0") &&
+          cs_builtin_gate(CS_G_CO, root, 20, 0x06u, 0x8000FFF4u, why, sizeof why) == 0 && strstr(why, "names CCD 8 slot 0") &&
+          cs_builtin_gate(CS_G_CO, root, 20, 0x06u, 0xF000FFF4u, why, sizeof why) == 0 && strstr(why, "names CCD 15 slot 0") &&
+          cs_builtin_gate(CS_G_CO, root, 20, 0x06u, 0x1020FFF4u, why, sizeof why) == 0,
+          "  ... CS_G_CO there, an argument that names CCD 1, CCD 8 (bit 31) or CCD 15: no (this CPU has no such CCD)");
     CHECK(log_lines() == 0, "  ... a gate sends nothing");
+}
+
+/* fix round 4: the core an argument names (CCD in 31:28, slot in 22:20) must be one of THIS CPU's cores */
+static int r4_flag;
+static int r4_flag_arg(const void *row, unsigned a, char *w, size_t n) { (void)row; (void)a; (void)w; (void)n; r4_flag = 1; return 1; }
+static void t_topology_args(void)
+{
+    static const cs_msg_row wide[] = { { 20, CS_W_SET_CO, 0x06u, "CO", INT_MIN, INT_MAX, "test only: INT_MIN..INT_MAX, generic check", NULL, NULL } };
+    static const cs_msg_row anyset[] = { { 20, CS_W_SET_CO, 0x06u, "CO", -50, 50, "test only: arg_ok always yes", r3_any, NULL } };
+    static const cs_msg_row anyget[] = { { 20, CS_W_GET_CO, 0xD5u, "CO", -50, 50, "test only: read, arg_ok always yes", r3_any, NULL } };
+    static const cs_msg_row nocentral[] = { { 20, CS_W_SET_CO, 0x56u, "CO", -50, 50, "test only: 0x56 has no central entry", r4_flag_arg, NULL } };
+    static const unsigned badset[] = { 0x1000FFF4u, 0x8000FFF4u, 0xF000FFF4u, 0x1020FFF4u };
+    static const unsigned badget[] = { 0x10000000u, 0x80000000u, 0xF0000000u, 0x10200000u };
+    static const char *const bname[] = { "CCD 1", "CCD 8 (bit 31)", "CCD 15", "CCD 1 slot 2" };
+    static const unsigned goodset[] = { 0x0070FFCEu, 0x00000000u, 0x0020FFF4u };
+    static const char *const gname[] = { "0x0070FFCE (core 7 at -50)", "0x00000000 (core 0 at 0)", "0x0020FFF4 (core 2 at -12)" };
+    static const int l3two[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8, 8, 8 };
+    static const int l3one[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+    const cs_msg_row *stabs[3] = { wide, anyset, cs_co_msgs };
+    const char *sname[3] = { "an INT_MIN..INT_MAX row", "an always-yes arg_ok row", "A's own table" };
+    const cs_msg_row *gtabs[2] = { anyget, cs_co_msgs };
+    const char *gtname[2] = { "an always-yes read row", "A's own table" };
+    unsigned out = 0, st = 0, a = 0;
+    char why[300], what[300];
+    cs_read r;
+    int k, b;
+    printf("== the core an argument names must be one of this CPU's cores (fix round 4)\n");
+    cs_smu_writes_enable();
+    for (k = 0; k < 3; k++)
+        for (b = 0; b < 4; b++) {
+            raphael8("r4set");
+            snprintf(what, sizeof what, "one CCD, 0x06 to %s (0x%08X), %s: refused, nothing written", bname[b], badset[b], sname[k]);
+            CHECK(cs_smu_send(root, stabs[k], k == 2 ? cs_co_nmsgs : 1, 0x06u, badset[b], &out, &st, why, sizeof why) == CS_NOT_SENT && log_lines() == 0, what);
+        }
+    for (k = 0; k < 2; k++)
+        for (b = 0; b < 4; b++) {
+            raphael8("r4get");
+            snprintf(what, sizeof what, "one CCD, 0xD5 for %s (0x%08X), %s: refused, nothing written", bname[b], badget[b], gtname[k]);
+            CHECK(cs_smu_send(root, gtabs[k], k == 1 ? cs_co_nmsgs : 1, 0xD5u, badget[b], &out, &st, why, sizeof why) == CS_NOT_SENT && log_lines() == 0, what);
+        }
+    for (k = 1; k < 3; k++)
+        for (b = 0; b < 3; b++) {
+            raphael8("r4ok");
+            snprintf(what, sizeof what, "one CCD, 0x06 %s, %s: still sent", gname[b], sname[k]);
+            CHECK(cs_smu_send(root, stabs[k], k == 2 ? cs_co_nmsgs : 1, 0x06u, goodset[b], &out, &st, why, sizeof why) == 0 && st == 1 &&
+                  log_count("\tstatus 0x01 set core-mask ") == 1 && log_lines() == 2, what);
+        }
+    raphael8("r4okget");
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, 0xD5u, 0x00700000u, &out, &st, why, sizeof why) == 0 && st == 1 &&
+          cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, 0xD5u, 0x00000000u, &out, &st, why, sizeof why) == 0 && st == 1 && log_lines() == 4,
+          "one CCD, 0xD5 for core 7 and core 0: still sent");
+    CHECK(cs_smu_read(root, &r) == 0 && r.state == COS_OK && r.n == 8 && r.layout_ok, "  ... and the whole reading still works");
+
+    /* a 6-core CCD: reads of its own six slots only */
+    machine("r4six", 6, NULL, NULL, "20\n");
+    cpuinfo("AMD Ryzen 5 7600X 6-Core Processor");
+    fake_co(CO8);
+    log_reset();
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, 0xD5u, 0x00500000u, &out, &st, why, sizeof why) == 0 && st == 1 && log_lines() == 2,
+          "6-core CCD: a read of slot 5 (a core that is there) is sent");
+    log_reset();
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, 0xD5u, 0x00600000u, &out, &st, why, sizeof why) == CS_NOT_SENT &&
+          cs_smu_send(root, anyget, 1, 0xD5u, 0x00700000u, &out, &st, why, sizeof why) == CS_NOT_SENT && strstr(why, "not one of this CPU's cores") &&
+          log_lines() == 0, "  ... a read of slot 6 or 7 (no such core) is refused, nothing written");
+    CHECK(cs_smu_read(root, &r) == 0 && r.state == COS_OK && r.n == 6, "  ... the whole reading (6 cores) still works");
+
+    /* two CCDs: reads on both, no write on either (as before) */
+    machine("r4two", 16, l3two, NULL, "20\n");
+    cpuinfo("AMD Ryzen 9 7950X 16-Core Processor");
+    fake_co("0x00000000 -10\n0x00100000 -10\n0x00200000 -10\n0x00300000 -10\n0x00400000 -10\n0x00500000 -10\n0x00600000 -10\n0x00700000 -10\n"
+            "0x10000000 -15\n0x10100000 -15\n0x10200000 -15\n0x10300000 -15\n0x10400000 -15\n0x10500000 -15\n0x10600000 -15\n0x10700000 -15\n");
+    log_reset();
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, 0xD5u, 0x10200000u, &out, &st, why, sizeof why) == 0 && st == 1 && out == 0xFFFFFFF1u && log_lines() == 2,
+          "two CCDs: a read of CCD 1 slot 2 is sent (that CCD is there)");
+    log_reset();
+    CHECK(cs_smu_send(root, anyget, 1, 0xD5u, 0x20200000u, &out, &st, why, sizeof why) == CS_NOT_SENT &&
+          cs_smu_send(root, anyget, 1, 0xD5u, 0x80000000u, &out, &st, why, sizeof why) == CS_NOT_SENT && log_lines() == 0,
+          "  ... a read of CCD 2 or CCD 8 is refused, nothing written");
+    for (k = 0; k < 3; k++) {
+        snprintf(what, sizeof what, "two CCDs, 0x06 to CCD 0 and to CCD 1, %s: both refused, nothing written", sname[k]);
+        CHECK(cs_smu_send(root, stabs[k], k == 2 ? cs_co_nmsgs : 1, 0x06u, 0x0020FFF4u, &out, &st, why, sizeof why) == CS_NOT_SENT && strstr(why, "core numbering") &&
+              cs_smu_send(root, stabs[k], k == 2 ? cs_co_nmsgs : 1, 0x06u, 0x1020FFF4u, &out, &st, why, sizeof why) == CS_NOT_SENT && log_lines() == 0, what);
+    }
+    CHECK(cs_smu_read(root, &r) == 0 && r.state == COS_OK && r.n == 16 && !r.layout_ok, "  ... the whole reading (16 cores, not verified) still works");
+
+    /* a two-CCD part with one CCD disabled in the BIOS: 8 cores, core ids 0..7, one L3 - but not CCD 0 (task-5-review.md:282) */
+    for (b = 0; b < 3; b++) {
+        static const char *const dn[] = { "L3 id 1 and a 16-core name", "L3 id 1 (an 8-core name)", "a 16-core name (L3 id 0)" };
+        machine(b == 0 ? "r4dis0" : b == 1 ? "r4dis1" : "r4dis2", 8, b == 2 ? NULL : l3one, NULL, "20\n");
+        cpuinfo(b == 1 ? R7800 : "AMD Ryzen 9 7950X 16-Core Processor");
+        fake_co(CO8);
+        for (k = 0; k < 3; k++) {
+            log_reset();
+            snprintf(what, sizeof what, "a disabled CCD (%s), 0x06 to CCD 0 and to CCD 1, %s: both refused, nothing written", dn[b], sname[k]);
+            CHECK(cs_smu_send(root, stabs[k], k == 2 ? cs_co_nmsgs : 1, 0x06u, 0x0020FFF4u, &out, &st, why, sizeof why) == CS_NOT_SENT &&
+                  strstr(why, b == 2 ? "names 16 cores" : "L3 cache") &&
+                  cs_smu_send(root, stabs[k], k == 2 ? cs_co_nmsgs : 1, 0x06u, 0x1020FFF4u, &out, &st, why, sizeof why) == CS_NOT_SENT && log_lines() == 0, what);
+        }
+        log_reset();
+        snprintf(what, sizeof what, "  ... cs_smu_set and cs_write_gate say no there too, nothing written (%s)", dn[b]);
+        CHECK(cs_smu_set(root, 2, -12, why, sizeof why) == CS_NOT_SENT && cs_write_gate(root, &r, why, sizeof why) == 0 && strstr(why, "read only") &&
+              log_lines() == 0, what);
+    }
+
+    machine("r4noname", 8, NULL, NULL, "20\n");
+    cpuinfo("AMD Ryzen 7 7800X3D");
+    fake_co(CO8);
+    log_reset();
+    CHECK(cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, 0x06u, 0x0020FFF4u, &out, &st, why, sizeof why) == CS_NOT_SENT && strstr(why, "does not give its core count") &&
+          log_lines() == 0, "a name without a core count (no \"8-Core\"): a set is refused (a disabled CCD cannot be ruled out), nothing written");
+
+    /* a message with no central entry: refused before the row's own arg_ok runs */
+    raphael8("r4nocentral");
+    r4_flag = 0;
+    CHECK(cs_smu_send(root, nocentral, 1, 0x56u, 0x0020FFF4u, &out, &st, why, sizeof why) == CS_NOT_SENT && strstr(why, "central") && !r4_flag &&
+          log_lines() == 0, "a message with no central entry (0x56): refused before the row's arg_ok runs, nothing written");
+
+    /* cs_set_arg: a slot outside 0..7 is refused, never folded */
+    a = 0x12345678u;
+    CHECK(cs_set_arg(cs_family_of(20), 0, 8, -12, &a) == -1 && cs_set_arg(cs_family_of(20), 0, 15, -12, &a) == -1 && a == 0x12345678u,
+          "cs_set_arg: slot 8 and slot 15 are refused (never folded to 0 and 7)");
+    CHECK(!cs_set_arg(cs_family_of(20), 0, 7, -12, &a) && a == 0x0070FFF4u, "  ... slot 7 is encoded");
+    log_reset();
 }
 
 /* the write switch is read again right before smu_args and right before rsmu_cmd */
@@ -1236,7 +1379,8 @@ static void t_switch_recheck(void)
 /* the codename file is parsed strictly: digits and an optional newline */
 static void t_codename_strict(void)
 {
-    static const char *const badc[] = { "20junk\n", "+20\n", "", "99999999999999999999\n", " 20\n", "20\n\n", "-20\n" };
+    static const char *const badc[] = { "20junk\n", "+20\n", "", "99999999999999999999\n", " 20\n", "20\n\n", "-20\n",
+                                        "0020\n", "020\n", "00\n" };   /* (fix round 4) no leading zeros */
     unsigned out = 0, st = 0;
     char why[300], what[200];
     cs_read r;
@@ -1310,6 +1454,7 @@ int main(void)
     t_ops_table();
     t_switch_recheck();
     t_codename_strict();
+    t_topology_args();
     log_reset();
     CHECK(!blocked, "the shim never saw an open of the real driver");
     {   /* the shim's guard folds the path first: a guarded real path spelled with extra slashes, "." and ".." is still refused

@@ -162,13 +162,18 @@ void cs_smu_writes_disable(void);   /* switch off again (always safe: only refus
    be (test mode: a file on sysfs is a real kernel file). 1 = yes; 0 = no (why). Exported for the unit test */
 int cs_fd_fs_ok(int fd, int real, char *why, size_t n);
 /* (fix round 3) a write's built-in gate (cs_ops.gate) - CS_G_CO = the CO write gate; an unknown gate says no. 1 = this CPU
-   may receive the message; 0 = no (why). cs_smu_send runs it for every write; exported for the unit test. Chain D adds its
-   case here */
-int cs_builtin_gate(int gate, const char *root, int codename, unsigned opcode, char *why, size_t n);
-/* (fix round 3) the driver's codename file, strictly: 1 to 4 digits (0 .. 1000) and at most one newline. 0 = *v set */
+   may receive the message with this argument; 0 = no (why). cs_smu_send runs it for every write; exported for the unit
+   test. Chain D adds its case here.
+   (fix round 4) it is given arg0. CS_G_CO: the core arg0 names (CCD in bits 31:28, slot in 22:20) must be one of this
+   CPU's cores, on a CCD that is there with all 8 cores - the layout the gate has just checked (one CCD, core ids 0 to 7,
+   its L3 cache id 0, the CPU's name giving the same core count: a part with a disabled CCD is refused) */
+int cs_builtin_gate(int gate, const char *root, int codename, unsigned opcode, unsigned arg0, char *why, size_t n);
+/* (fix round 3) the driver's codename file, strictly: 1 to 4 digits (0 .. 1000), no leading zero, and at most one newline.
+   0 = *v set */
 int cs_parse_codename(const char *s, long *v);
-/* the set message's argument for one core: (ccd << 28) | ((core_in_ccd % 8) << 20) | (co & 0xFFFF). 0; -1 = co outside
-   CS_CO_MIN..CS_CO_MAX, f has no set_msg, ccd outside 0..15 or a negative slot, or a result with bits 27:24 / 19:16 set (V2) */
+/* the set message's argument for one core: (ccd << 28) | (core_in_ccd << 20) | (co & 0xFFFF). 0; -1 = co outside
+   CS_CO_MIN..CS_CO_MAX, f has no set_msg, ccd outside 0..15, a slot outside 0..7 (refused, never folded), or a result with
+   bits 27:24 / 19:16 set (V2). It only encodes: whether the argument is sent is cs_smu_send's (a set: CCD 0, CO ..0) */
 int cs_set_arg(const cs_family *f, int ccd, int core_in_ccd, int co, unsigned *arg);
 /* may this CPU receive writes? 1 = yes and *start holds every core's CO (a COS_OK read); 0 = no, why says why in plain words
    (family read-only, layout not the tested one, fewer than 8 cores in the CCD (V1), Dragon Range (Q8), the read failed).

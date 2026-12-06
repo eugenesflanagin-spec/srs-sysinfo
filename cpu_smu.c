@@ -1,7 +1,7 @@
 /* cpu_smu.c - the CPU's SMU: the family, each core's Curve Optimizer value and (4.0, chain A Task 5) ONE write, one
  * core's CO (see cpu_smu.h).
  *
- * The one write: RSMU 0x06 SetDldoPsmMargin on Zen 4 Raphael, arg0 = (ccd << 28) | ((core_in_ccd % 8) << 20) |
+ * The one write: RSMU 0x06 SetDldoPsmMargin on Zen 4 Raphael, arg0 = (ccd << 28) | (core_in_ccd << 20) |
  * (co & 0xFFFF), args 1-5 = 0 - from ZenStates-Core (Zen4Settings.cs, commit 1df927e "-40 is successfully set") and ZenSMU
  * (zen4_desktop, and its log on a Ryzen 7 7800X3D), the sources and the corrected history in cpu_smu_msgs.c. THE STATUS
  * OF A SET PROVES NOTHING: srs-burnerd reads every core back. Every command - the reads too - goes through cs_smu_send,
@@ -208,12 +208,13 @@ static const char *err_words(int e)
 }
 
 /* (fix round 3) the driver's codename file, strictly: 1 to 4 digits (0 .. 1000) and at most one newline, nothing else
-   ("20\n" or "20"; not "20junk", "+20", " 20", "", an overflow). 0 = *v set; -1 = not a codename */
+   ("20\n" or "20"; not "20junk", "+20", " 20", "", "0020", an overflow). 0 = *v set; -1 = not a codename */
 int cs_parse_codename(const char *s, long *v)
 {
     long x = 0;
     int d = 0;
     if (!s) return -1;
+    if (s[0] == '0' && s[1] >= '0' && s[1] <= '9') return -1;   /* (fix round 4) no leading zeros ("0020", "00") */
     for (; *s >= '0' && *s <= '9'; s++) {
         if (++d > 4) return -1;
         x = x * 10 + (*s - '0');
@@ -265,28 +266,80 @@ int cs_smu_writes_enabled(void) { return __atomic_load_n(&smu_writes_on, __ATOMI
 static int gate_static(const char *root, const cs_family *f, ct_core *c, int *n, int *ccd, int *cin, char *why, size_t wn);
 static int read_small(const char *path, char *b, size_t n);
 
-/* the CO write gate for a CS_W_SET_CO row (the same as cs_write_gate without the reading) */
-static int co_gate(const char *root, int codename, char *why, size_t n)
+/* (fix round 4) is (ccd, slot) one of the n cores as cs_layout numbered them? Returns how many cores that CCD has (0 = no
+   such CCD), *found = 1 when the slot is one of them */
+static int core_in_layout(const int *ccd, const int *cin, int n, unsigned want_ccd, unsigned want_slot, int *found)
+{
+    int i, cnt = 0;
+    *found = 0;
+    for (i = 0; i < n; i++)
+        if ((unsigned)ccd[i] == want_ccd) {
+            cnt++;
+            if ((unsigned)cin[i] == want_slot) *found = 1;
+        }
+    return cnt;
+}
+
+/* the CO write gate for a CS_W_SET_CO row (the same as cs_write_gate without the reading), and (fix round 4) the core
+   arg0 names - CCD in bits 31:28, slot in 22:20 - must be a core of the layout this gate has just checked: a CCD that is
+   there, with all 8 cores, and a slot one of them has. Anything else is refused before smu_args is written */
+static int co_gate(const char *root, int codename, unsigned arg0, char *why, size_t n)
 {
     int ccd[CT_MAX_CORES], cin[CT_MAX_CORES];
     ct_core *c = calloc(CT_MAX_CORES, sizeof *c);
-    int nc = 0, ok;
+    int nc = 0, ok, found = 0, cnt;
     if (!c) { snprintf(why, n, "out of memory"); return 0; }
     ok = gate_static(root, cs_family_of(codename), c, &nc, ccd, cin, why, n);
     free(c);
-    return ok;
+    if (!ok) return 0;
+    cnt = core_in_layout(ccd, cin, nc, CS_ARG_CCD(arg0), CS_ARG_SLOT(arg0), &found);
+    if (cnt != 8 || !found) {
+        snprintf(why, n, "argument 0x%08X names CCD %u slot %u, which is not one of this CPU's cores on a CCD with all 8 cores: not sent",
+                 arg0, CS_ARG_CCD(arg0), CS_ARG_SLOT(arg0));
+        return 0;
+    }
+    return 1;
 }
 
-/* a write's built-in gate (cs_ops.gate). 1 = this CPU may receive it; 0 = no (why), also for a gate this build does not
-   know. Chain D adds its case here, calling its gate in its own file */
-int cs_builtin_gate(int gate, const char *root, int codename, unsigned opcode, char *why, size_t n)
+/* a write's built-in gate (cs_ops.gate). 1 = this CPU may receive it with this argument; 0 = no (why), also for a gate
+   this build does not know. Chain D adds its case here, calling its gate in its own file */
+int cs_builtin_gate(int gate, const char *root, int codename, unsigned opcode, unsigned arg0, char *why, size_t n)
 {
     switch (gate) {
-    case CS_G_CO: return co_gate(root, codename, why, n);
+    case CS_G_CO: return co_gate(root, codename, arg0, why, n);
     default:
         snprintf(why, n, "SMU message 0x%02X: unknown write gate %d: not sent", opcode, gate);
         return 0;
     }
+}
+
+/* (fix round 4) the central TARGET rule, for reads and writes: an argument that names a core (CS_T_CORE_MASK) is sent only
+   when that (CCD, slot) is one of the cores this CPU has now - exactly the pairs cs_smu_read builds its own arguments
+   from (ct_cores_at + cs_layout). A read of a CCD or a slot that is not there is refused, not sent. 1 = go on; 0 = no (why) */
+static int target_ok(const char *root, const cs_op_class *cls, unsigned arg0, char *why, size_t n)
+{
+    int ccd[CT_MAX_CORES], cin[CT_MAX_CORES], nc, found = 0;
+    ct_core *c;
+    if (cls->target == CS_T_WHOLE_CPU) return 1;
+    if (cls->target != CS_T_CORE_MASK) {
+        snprintf(why, n, "SMU message 0x%02X has no target rule in the central list: not sent", cls->opcode);
+        return 0;
+    }
+    if (!(c = calloc(CT_MAX_CORES, sizeof *c))) { snprintf(why, n, "out of memory"); return 0; }
+    nc = ct_cores_at(root, c, CT_MAX_CORES);
+    if (nc <= 0 || cs_layout(c, nc, ccd, cin) < 0) {
+        free(c);
+        snprintf(why, n, "the CPU's cores could not be read, or two of them share one position: which core argument 0x%08X names is not "
+                 "known (message 0x%02X not sent)", arg0, cls->opcode);
+        return 0;
+    }
+    free(c);
+    if (!core_in_layout(ccd, cin, nc, CS_ARG_CCD(arg0), CS_ARG_SLOT(arg0), &found) || !found) {
+        snprintf(why, n, "argument 0x%08X names CCD %u slot %u, which is not one of this CPU's cores (message 0x%02X not sent)",
+                 arg0, CS_ARG_CCD(arg0), CS_ARG_SLOT(arg0), cls->opcode);
+        return 0;
+    }
+    return 1;
 }
 
 int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned opcode, unsigned arg0, unsigned *out,
@@ -316,17 +369,21 @@ int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned o
     }
     /* (fix round 2) read or write, and the gate, from the CENTRAL list - never from the caller's row. Not listed as a read
        = a write; a write needs a built-in gate */
-    cls = cs_op_find((int)codename, opcode);
-    if (cls && cls->which != row->which) {
+    if (!(cls = cs_op_find((int)codename, opcode))) {   /* (fix round 4) before any check of the caller's row runs */
+        snprintf(why, n, "SMU message 0x%02X is not a read in the central list and has no built-in write gate on this CPU (codename %ld): not sent",
+                 opcode, codename);
+        return CS_NOT_SENT;
+    }
+    if (cls->which != row->which) {
         snprintf(why, n, "SMU message 0x%02X: the caller's table says it does something else than the central list says: not sent", opcode);
         return CS_NOT_SENT;
     }
     /* (fix round 3) the argument: the CENTRAL rule first (allowed bits, value range - never the caller's row), then the
        row's own check, which can only refuse more */
-    if (cls && !cs_op_arg_ok(cls, arg0, why, n)) return CS_NOT_SENT;
+    if (!cs_op_arg_ok(cls, arg0, why, n)) return CS_NOT_SENT;
     if (!cs_msg_arg_ok(row, arg0, why, n)) return CS_NOT_SENT;
-    if (!cls || cls->kind != CS_K_READ) {   /* a write, whatever the row says */
-        if (!cls || cls->gate == CS_G_NONE) {
+    if (cls->kind != CS_K_READ) {   /* a write, whatever the row says */
+        if (cls->gate == CS_G_NONE) {
             snprintf(why, n, "SMU message 0x%02X is not a read in the central list and has no built-in write gate on this CPU (codename %ld): not sent",
                      opcode, codename);
             return CS_NOT_SENT;
@@ -335,10 +392,11 @@ int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned o
             snprintf(why, n, "SMU writes go only through srs-burnerd (message 0x%02X not sent)", opcode);
             return CS_NOT_SENT;
         }
-        if (!cs_builtin_gate(cls->gate, root, (int)codename, opcode, why, n)) return CS_NOT_SENT;   /* ALWAYS */
-        if (row->gate && !row->gate(root, why, n)) return CS_NOT_SENT;                          /* can only add */
+        if (!cs_builtin_gate(cls->gate, root, (int)codename, opcode, arg0, why, n)) return CS_NOT_SENT;   /* ALWAYS; it sees the argument */
+        if (!target_ok(root, cls, arg0, why, n)) return CS_NOT_SENT;                             /* (fix round 4) the core it names is there */
+        if (row->gate && !row->gate(root, why, n)) return CS_NOT_SENT;                           /* can only add */
         write = 1;
-    }
+    } else if (!target_ok(root, cls, arg0, why, n)) return CS_NOT_SENT;   /* (fix round 4) a read of a core that is not there: not sent */
     fs = fs_mode(root);
     memset(a, 0, sizeof a);
     put_le(a, arg0);
@@ -554,7 +612,8 @@ int cs_smu_read(const char *root, cs_read *out)
 int cs_set_arg(const cs_family *f, int ccd, int core_in_ccd, int co, unsigned *arg)
 {
     unsigned a;
-    if (!f || !f->set_msg || f->arg != CS_ARG_CCD_CORE || co < CS_CO_MIN || co > CS_CO_MAX || ccd < 0 || ccd > 15 || core_in_ccd < 0)
+    if (!f || !f->set_msg || f->arg != CS_ARG_CCD_CORE || co < CS_CO_MIN || co > CS_CO_MAX || ccd < 0 || ccd > 15 || core_in_ccd < 0 ||
+        core_in_ccd > 7)   /* (fix round 4) a slot outside 0..7 is refused, never folded with % 8 */
         return -1;
     a = cs_core_arg(f, ccd, core_in_ccd, 0) | (unsigned)(uint16_t)(int16_t)co;   /* the CO's low 16 bits, two's complement */
     if (a & 0x0F0F0000u) return -1;   /* bits 27:24 and 19:16 must be 0 (V2) */
@@ -574,6 +633,19 @@ static int model_name(const char *root, char *b, size_t n)
     if (!*m) return -1;
     snprintf(b, n, "%s", m);
     return 0;
+}
+
+/* the core count a model name gives ("AMD Ryzen 7 7800X3D 8-Core Processor" = 8): the number in front of "-Core". -1 =
+   none there */
+static int name_cores(const char *name)
+{
+    const char *p = strstr(name, "-Core"), *q;
+    int v = 0;
+    if (!p) return -1;
+    for (q = p; q > name && q[-1] >= '0' && q[-1] <= '9'; q--) ;
+    if (q == p || p - q > 3 || (q > name && q[-1] != ' ')) return -1;
+    for (; q < p; q++) v = v * 10 + (*q - '0');
+    return v;
 }
 
 /* everything cs_write_gate checks but the reading (no SMU command at all): 1 = writes allowed; 0 = no (why). The cores
@@ -608,6 +680,21 @@ static int gate_static(const char *root, const cs_family *f, ct_core *c, int *n,
     }
     if (*n != 8) {   /* V1: only with all 8 slots present is a core's slot in the mask proven to be its core_id */
         snprintf(why, wn, "fewer than 8 cores in its CCD: which core slot is which is not verified; read only");
+        return 0;
+    }
+    /* (fix round 4; task-5-review.md "a two-CCD part with one CCD disabled in the BIOS") 8 cores with core ids 0 to 7 on
+       one L3 can still be the SECOND CCD of a two-CCD part whose first is disabled: cs_layout numbers the CCDs in order,
+       so it would call that CCD 0. Two signs, both needed, fail closed: the one CCD's L3 cache id is 0 (the kernel's id
+       of the first CCD), and the CPU's name gives the same core count as is there ("8-Core") */
+    if (c[0].l3 != 0) {
+        snprintf(why, wn, "its one CCD's L3 cache has id %d, not 0: another CCD may be disabled in the BIOS, so which CCD these cores "
+                 "are on is not verified; read only", c[0].l3);
+        return 0;
+    }
+    if ((lay = name_cores(name)) != *n) {
+        if (lay < 0) snprintf(why, wn, "the CPU's name does not give its core count, so a disabled CCD cannot be ruled out; read only");
+        else snprintf(why, wn, "the CPU's name names %d cores but %d are there: a CCD or cores may be disabled in the BIOS, so which "
+                      "CCD these cores are on is not verified; read only", lay, *n);
         return 0;
     }
     return 1;
@@ -653,9 +740,9 @@ int cs_smu_set(const char *root, int core, int co, char *why, size_t n)
     if (!gate_static(root, f, c, &nc, ccd, cin, why, n)) { free(c); return -1; }   /* the write gate again, by itself */
     for (i = 0; i < nc && c[i].index != core; i++) ;
     if (i == nc) { free(c); snprintf(why, n, "core %d is not one of this CPU's %d cores", core, nc); return -1; }
-    if (cs_set_arg(f, ccd[i], cin[i], co, &arg)) {
+    if (co > 0 || cs_set_arg(f, ccd[i], cin[i], co, &arg)) {   /* a set is CS_CO_MIN..0, as the central rule (cs_ops) */
         free(c);
-        snprintf(why, n, "CO %d for core %d cannot be sent (outside %d..%d)", co, core, CS_CO_MIN, CS_CO_MAX);
+        snprintf(why, n, "CO %d for core %d cannot be sent (a set takes %d..0)", co, core, CS_CO_MIN);
         return -1;
     }
     free(c);
