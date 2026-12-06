@@ -617,6 +617,21 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             text[size] = 0;
             k = bd_parse_settings(text, uids, 16, &agr, "fuzz.conf", err, sizeof err);
             if (k > 16 || agr < 0 || (k < 0 && !err[0])) abort();
+            {   /* (3.3, Task 6) and as the CPU file: a trusted result holds only values inside their ranges; an edit keeps the other lines */
+                int ca = -1, cf = 0, cfs = -1;
+                char out[8192];
+                memcpy(text, data, size);
+                text[size] = 0;
+                if (!bd_parse_cpu_conf(text, &ca, &cf, &cfs, "fuzz-cpu.conf", err, sizeof err)) {
+                    if (ca < 0 || ca > 1000000 || cf > 0 || cf < BP_CPU_FLOOR_LOWEST || (cfs != 0 && cfs != 1) || (!cfs && cf != BP_CPU_FLOOR_DEFAULT)) abort();
+                } else if (!err[0]) abort();
+                if (size < 3000) {
+                    int en = bd_cpu_conf_edit((const char *)data, size, "cpu_co_floor", "-40", out, sizeof out);
+                    if (en < -1 || en > (int)sizeof out) abort();
+                    en = bd_cpu_conf_edit((const char *)data, size, "cpu_co_floor", NULL, out, sizeof out);
+                    if (en < -1 || en > (int)size) abort();
+                }
+            }
         }
         free(text);
     }

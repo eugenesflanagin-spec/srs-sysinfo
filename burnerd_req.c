@@ -440,3 +440,108 @@ int bd_parse_settings(char *buf, unsigned *uids, int max, int *agreement, const 
     return count;
 }
 
+/* ------------------------------------------------------------------ the CPU file (3.3, Task 6) */
+/* one whole number: an optional sign, digits, blanks around it (and a CR before the newline, as the limits file's reader takes) */
+static int cpu_whole(const char *s, long *v)
+{
+    char *e;
+    while (*s == ' ' || *s == '\t') s++;
+    if (!*s || (*s != '-' && *s != '+' && (*s < '0' || *s > '9'))) return 0;
+    errno = 0;
+    *v = strtol(s, &e, 10);
+    if (errno || e == s || (e == s + 1 && (*s == '-' || *s == '+'))) return 0;
+    while (*e == ' ' || *e == '\t' || *e == '\r') e++;
+    return !*e;
+}
+
+int bd_parse_cpu_conf(char *buf, int *agreement, int *floor, int *floor_set, const char *file, char *why, size_t n)
+{
+    static const char *const reserved[] = { "cpu_ppt_max", "cpu_tdc_max", "cpu_edc_max", "cpu_tctl_max" };   /* chain D's (contract section 10) */
+    char *line, *save = NULL;
+    int seen_res[4] = { 0, 0, 0, 0 }, seen_agr = 0;
+    *agreement = 0;
+    *floor = BP_CPU_FLOOR_DEFAULT;
+    *floor_set = 0;
+    for (line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *p = line, *e, *v;
+        long x;
+        size_t kl, i;
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p || *p == '#' || (*p == '\r' && !p[1])) continue;
+        e = p + strcspn(p, " \t=");
+        kl = (size_t)(e - p);
+        v = e + strspn(e, " \t");
+        if (*v != '=') { snprintf(why, n, "a line of %s is not \"name = value\"", file); return -1; }
+        v++;
+        if (kl == 13 && !strncmp(p, "cpu_agreement", 13)) {
+            if (seen_agr++ || !cpu_whole(v, &x) || x < 1 || x > 1000000) {
+                snprintf(why, n, "cpu_agreement in %s must appear once and be a version number", file);
+                return -1;
+            }
+            *agreement = (int)x;
+            continue;
+        }
+        if (kl == 12 && !strncmp(p, "cpu_co_floor", 12)) {
+            if (*floor_set || !cpu_whole(v, &x) || x > 0 || x < BP_CPU_FLOOR_LOWEST) {
+                snprintf(why, n, "cpu_co_floor in %s must appear once and be a whole number from %d to 0", file, BP_CPU_FLOOR_LOWEST);
+                return -1;
+            }
+            *floor = (int)x;
+            *floor_set = 1;
+            continue;
+        }
+        for (i = 0; i < 4; i++)
+            if (kl == strlen(reserved[i]) && !strncmp(p, reserved[i], kl)) break;
+        if (i < 4) {
+            if (seen_res[i]++ || !cpu_whole(v, &x)) {
+                snprintf(why, n, "%s in %s must appear once and be a whole number", reserved[i], file);
+                return -1;
+            }
+            continue;
+        }
+        snprintf(why, n, "%s has a name srs-burnerd does not know (%.*s)", file, (int)(kl < 40 ? kl : 40), p);
+        return -1;
+    }
+    *why = 0;
+    return 0;
+}
+
+int bd_cpu_agreement_ok(int accepted, int need, char *why, size_t n)
+{
+    if (accepted == need) { if (n) why[0] = 0; return 1; }
+    if (accepted <= 0) snprintf(why, n, "the CPU agreement is not accepted");
+    else snprintf(why, n, "not accepted (version %d; this build needs %d)", accepted, need);
+    return 0;
+}
+
+int bd_cpu_conf_edit(const char *in, size_t inlen, const char *key, const char *value, char *out, size_t outn)
+{
+    size_t kl = strlen(key), o = 0, i = 0;
+    int done = 0;
+#define PUT(p, l) do { if (o + (l) > outn) return -1; memcpy(out + o, (p), (l)); o += (l); } while (0)
+    while (i < inlen) {
+        const char *nl = memchr(in + i, '\n', inlen - i);
+        size_t ll = nl ? (size_t)(nl - (in + i)) + 1 : inlen - i, b = 0;
+        const char *ln = in + i;
+        while (b < ll && (ln[b] == ' ' || ln[b] == '\t')) b++;
+        if (b + kl <= ll && !memcmp(ln + b, key, kl) && (b + kl == ll || ln[b + kl] == ' ' || ln[b + kl] == '\t' || ln[b + kl] == '=' || ln[b + kl] == '\n' || ln[b + kl] == '\r')) {
+            if (value && !done) {
+                char t[120];
+                int tl = snprintf(t, sizeof t, "%s = %s\n", key, value);
+                if (tl < 0 || (size_t)tl >= sizeof t) return -1;
+                PUT(t, (size_t)tl);
+            }
+            done = 1;   /* (a repeated line goes too: the file with two of them was not trusted anyway) */
+        } else PUT(ln, ll);
+        i += ll;
+    }
+    if (value && !done) {
+        char t[120];
+        int tl = snprintf(t, sizeof t, "%s = %s\n", key, value);
+        if (tl < 0 || (size_t)tl >= sizeof t) return -1;
+        if (o && out[o - 1] != '\n') PUT("\n", 1);
+        PUT(t, (size_t)tl);
+    }
+#undef PUT
+    return (int)o;
+}

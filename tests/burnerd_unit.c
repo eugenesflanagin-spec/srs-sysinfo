@@ -479,6 +479,205 @@ static void nvplan_tests(const bc_card *base, const bp_limits *L)
 #undef NW
 }
 
+
+/* ------------------------------------------------------------------ Task 6 (3.3): cpu.conf, the CPU agreement and the CPU floor */
+#define CV BD_CPU_AGREEMENT_VERSION
+static int cpu_parse(const char *text, int *agr, int *fl, int *fset, char *why, size_t n)
+{
+    char b[1024];
+    snprintf(b, sizeof b, "%s", text);
+    why[0] = 0;
+    return bd_parse_cpu_conf(b, agr, fl, fset, "cpu.conf", why, n);
+}
+
+static void t_cpu_conf_ok(void)
+{
+    char t[200], why[300];
+    int agr = -1, fl = 7, fs = -1;
+    snprintf(t, sizeof t, "cpu_agreement = %d\ncpu_co_floor = -40\n", CV);
+    checks++;
+    if (cpu_parse(t, &agr, &fl, &fs, why, sizeof why) || agr != CV || fl != -40 || fs != 1) { printf("  FAIL  t_cpu_conf_ok: %d %d %d (%s)\n", agr, fl, fs, why); fails++; }
+    /* nothing in it: no agreement, the default floor, not set */
+    checks++;
+    if (cpu_parse("# a comment\n\n", &agr, &fl, &fs, why, sizeof why) || agr != 0 || fl != BP_CPU_FLOOR_DEFAULT || fs != 0) { printf("  FAIL  t_cpu_conf_ok: an empty file (%d %d %d)\n", agr, fl, fs); fails++; }
+    /* the limits are -50 .. 0 */
+    checks++;
+    if (cpu_parse("cpu_co_floor = -50\n", &agr, &fl, &fs, why, sizeof why) || fl != -50 || !fs ||
+        cpu_parse("cpu_co_floor = 0\n", &agr, &fl, &fs, why, sizeof why) || fl != 0 || !fs) { printf("  FAIL  t_cpu_conf_ok: the floor's ends\n"); fails++; }
+}
+
+static void t_cpu_conf_reserved(void)
+{
+    static const char *const keys[] = { "cpu_ppt_max", "cpu_tdc_max", "cpu_edc_max", "cpu_tctl_max" };
+    static const char *const vals[] = { "150", "100", "150", "85" };
+    char t[400], why[300];
+    int agr, fl, fs, i;
+    t[0] = 0;
+    for (i = 0; i < 4; i++) snprintf(t + strlen(t), sizeof t - strlen(t), "%s = %s\n", keys[i], vals[i]);
+    checks++;
+    if (cpu_parse(t, &agr, &fl, &fs, why, sizeof why) || agr != 0 || fs != 0) { printf("  FAIL  t_cpu_conf_reserved: chain D's four lines are not trusted (%s)\n", why); fails++; }
+    for (i = 0; i < 4; i++) {
+        char one[100];
+        snprintf(one, sizeof one, "%s = %s\n%s = %s\n", keys[i], vals[i], keys[i], vals[i]);
+        checks++;
+        if (!cpu_parse(one, &agr, &fl, &fs, why, sizeof why) || !why[0]) { printf("  FAIL  t_cpu_conf_reserved: a second %s is accepted\n", keys[i]); fails++; }
+        snprintf(one, sizeof one, "%s = 1x\n", keys[i]);
+        checks++;
+        if (!cpu_parse(one, &agr, &fl, &fs, why, sizeof why)) { printf("  FAIL  t_cpu_conf_reserved: %s = 1x is accepted\n", keys[i]); fails++; }
+    }
+    /* A and D's lines together, as D writes them */
+    snprintf(t, sizeof t, "cpu_agreement = %d\ncpu_co_floor = -35\ncpu_ppt_max = 150\ncpu_tctl_max = 85\n", CV);
+    checks++;
+    if (cpu_parse(t, &agr, &fl, &fs, why, sizeof why) || agr != CV || fl != -35) { printf("  FAIL  t_cpu_conf_reserved: A's lines with D's (%s)\n", why); fails++; }
+}
+
+static void t_cpu_conf_version_param(void)
+{
+    char t[100], why[300];
+    int agr, fl, fs;
+    /* the file's version is compared with the build's, never with a literal */
+    checks++;
+    if (!bd_cpu_agreement_ok(CV, CV, why, sizeof why) || why[0]) { printf("  FAIL  t_cpu_conf_version_param: the build's own version is not accepted\n"); fails++; }
+    checks++;
+    if (bd_cpu_agreement_ok(0, CV, why, sizeof why) || !strstr(why, "not accepted")) { printf("  FAIL  t_cpu_conf_version_param: none is accepted (%s)\n", why); fails++; }
+    checks++;
+    snprintf(t, sizeof t, "cpu_agreement = %d\n", CV + 1);
+    if (cpu_parse(t, &agr, &fl, &fs, why, sizeof why) || agr != CV + 1 || bd_cpu_agreement_ok(agr, CV, why, sizeof why) || !strstr(why, "not accepted (version")) {
+        printf("  FAIL  t_cpu_conf_version_param: a newer version is accepted (%s)\n", why); fails++;
+    }
+#if BD_CPU_AGREEMENT_VERSION == 2
+    /* the test build with the macro at 2: "cpu_agreement = 1" reads as not accepted, naming both numbers */
+    checks++;
+    if (cpu_parse("cpu_agreement = 1\n", &agr, &fl, &fs, why, sizeof why) || agr != 1 || bd_cpu_agreement_ok(agr, CV, why, sizeof why) ||
+        strcmp(why, "not accepted (version 1; this build needs 2)")) { printf("  FAIL  t_cpu_conf_version_param: version 1 at 2: '%s'\n", why); fails++; }
+#else
+    checks++;
+    snprintf(t, sizeof t, "cpu_agreement = %d\n", CV);
+    if (cpu_parse(t, &agr, &fl, &fs, why, sizeof why) || !bd_cpu_agreement_ok(agr, CV, why, sizeof why)) { printf("  FAIL  t_cpu_conf_version_param: the file's version at the build's\n"); fails++; }
+    checks++;
+    bd_cpu_agreement_ok(CV + 1, CV, why, sizeof why);
+    snprintf(t, sizeof t, "not accepted (version %d; this build needs %d)", CV + 1, CV);
+    if (strcmp(why, t)) { printf("  FAIL  t_cpu_conf_version_param: the sentence '%s'\n", why); fails++; }
+#endif
+}
+
+static void t_cpu_conf_bad(void)
+{
+    static const struct { const char *text, *why; } B[] = {
+        { "cpu_co_floor = -30\ncpu_co_floor = -30\n", "once" },
+        { "cpu_agreement = 1\ncpu_agreement = 1\n", "once" },
+        { "cpu_co_floor = -51\n", "-50" },
+        { "cpu_co_floor = 1\n", "-50" },
+        { "cpu_foo = 1\n", "does not know" },
+        { "cpu_agreement = 0\n", "version" },
+        { "cpu_agreement = 1 x\n", "version" },
+        { "cpu_co_floor = -30 x\n", "-50" },
+        { "cpu_co_floor =\n", "-50" },
+        { "cpu_co_floor\n", "name = value" },
+        { "agreement = 1\n", "does not know" },           /* the GPU's keys are not this file's */
+        { "voltage_floor_mv = -100\n", "does not know" },
+        { "allowed_uids = 1000\n", "does not know" },
+    };
+    size_t i;
+    char why[300];
+    int agr, fl, fs;
+    for (i = 0; i < sizeof B / sizeof B[0]; i++) {
+        checks++;
+        if (!cpu_parse(B[i].text, &agr, &fl, &fs, why, sizeof why) || !strstr(why, B[i].why) || !strstr(why, "cpu.conf")) {
+            printf("  FAIL  t_cpu_conf_bad %zu: '%s' -> '%s' (wanted '%s')\n", i, B[i].text, why, B[i].why); fails++;
+        }
+    }
+}
+
+/* 3.2 compatibility: no new key in the two old files. A 3.2 settings file and a 3.2 limits file read exactly as before,
+   and the new key of the CPU file is refused in both */
+static void t_settings_unchanged(void)
+{
+    char s32[] = "# srs-burnerd settings (SRS Burner, the GPU service of SRS). Written by \"srs-burnerd --setup\";\nallowed_uids = 1000, 1001\nagreement = 1\n";
+    char l32[] = "# srs-burnerd limits (SRS Burner).\nvoltage_floor_mv = -130\nsclk_ceiling_mhz = 1200\nallow_lact_override = 1\n";
+    char l32b[] = "voltage_floor_mv = -130\ncpu_co_floor = -40\n", s32b[] = "allowed_uids = 1000\ncpu_agreement = 1\n";
+    unsigned u[8];
+    int ag = -1, k;
+    char why[300];
+    bp_limits L;
+    checks++;
+    k = bd_parse_settings(s32, u, 8, &ag, "x", why, sizeof why);
+    if (k != 2 || u[0] != 1000 || u[1] != 1001 || ag != 1) { printf("  FAIL  t_settings_unchanged: a 3.2 settings file (%d, %d)\n", k, ag); fails++; }
+    checks++;
+    if (bp_limits_parse(l32, &L, why, sizeof why) || L.floor_mv != -130 || L.ceiling_mhz != 1200 || !L.allow_lact_override || strcmp(L.floor_source, "file")) {
+        printf("  FAIL  t_settings_unchanged: a 3.2 limits file (%s)\n", why); fails++;
+    }
+    /* the CPU keys are in neither */
+    checks++;
+    if (!bp_limits_parse(l32b, &L, why, sizeof why)) { printf("  FAIL  t_limits_rejects_cpu_key: cpu_co_floor in limits.conf is accepted\n"); fails++; }
+    checks++;
+    ag = 0;
+    if (bd_parse_settings(s32b, u, 8, &ag, "x", why, sizeof why) != -1) { printf("  FAIL  t_limits_rejects_cpu_key: cpu_agreement in srs-burnerd.conf is accepted\n"); fails++; }
+    {   /* the three limits the window's dialog loops over are the same three as in 3.2, and the CPU floor is not among them */
+        int i, bad = BP_LIM_N != 3;
+        for (i = 0; i < BP_LIM_N; i++) if (strstr(bp_limit_names[i], "cpu")) bad = 1;
+        checks++;
+        if (bad) { printf("  FAIL  t_settings_unchanged: bp_limit_names changed\n"); fails++; }
+    }
+}
+
+/* the one writer's text editing (bd_cpu_conf_put reads the file, calls this, writes): other lines stay byte for byte */
+static void t_conf_put(void)
+{
+    char out[1024], in[400], want[400];
+    int n;
+    snprintf(in, sizeof in, "# my note\ncpu_agreement = %d\ncpu_ppt_max = 150\n  cpu_tctl_max   =   85  \n", CV);
+    n = bd_cpu_conf_edit(in, strlen(in), "cpu_co_floor", "-40", out, sizeof out);
+    snprintf(want, sizeof want, "%scpu_co_floor = -40\n", in);
+    checks++;
+    if (n != (int)strlen(want) || memcmp(out, want, (size_t)n)) { printf("  FAIL  t_conf_put: a new line goes last, the others stay: '%.*s'\n", n, out); fails++; }
+    /* change it in place */
+    snprintf(in, sizeof in, "cpu_co_floor = -40\ncpu_ppt_max = 150\n");
+    n = bd_cpu_conf_edit(in, strlen(in), "cpu_co_floor", "-35", out, sizeof out);
+    checks++;
+    if (n != (int)strlen("cpu_co_floor = -35\ncpu_ppt_max = 150\n") || memcmp(out, "cpu_co_floor = -35\ncpu_ppt_max = 150\n", (size_t)n)) { printf("  FAIL  t_conf_put: change in place: '%.*s'\n", n, out); fails++; }
+    /* remove it; the other lines are untouched, also a D line with odd blanks */
+    snprintf(in, sizeof in, "a = 1\ncpu_co_floor = -40\n  cpu_tctl_max   =   85  \n");
+    n = bd_cpu_conf_edit(in, strlen(in), "cpu_co_floor", NULL, out, sizeof out);
+    checks++;
+    if (n != (int)strlen("a = 1\n  cpu_tctl_max   =   85  \n") || memcmp(out, "a = 1\n  cpu_tctl_max   =   85  \n", (size_t)n)) { printf("  FAIL  t_conf_put: remove: '%.*s'\n", n, out); fails++; }
+    /* a missing line removed: unchanged; a file with no final newline gets one before the new line */
+    n = bd_cpu_conf_edit("x = 1", 5, "cpu_co_floor", NULL, out, sizeof out);
+    checks++;
+    if (n != 5 || memcmp(out, "x = 1", 5)) { printf("  FAIL  t_conf_put: removing a missing line changed the text\n"); fails++; }
+    n = bd_cpu_conf_edit("x = 1", 5, "cpu_co_floor", "-40", out, sizeof out);
+    checks++;
+    if (n != (int)strlen("x = 1\ncpu_co_floor = -40\n") || memcmp(out, "x = 1\ncpu_co_floor = -40\n", (size_t)n)) { printf("  FAIL  t_conf_put: no final newline\n"); fails++; }
+    /* key names that only start like it are other keys */
+    n = bd_cpu_conf_edit("cpu_co_floor_x = 1\n", 19, "cpu_co_floor", NULL, out, sizeof out);
+    checks++;
+    if (n != 19) { printf("  FAIL  t_conf_put: a longer key name was removed\n"); fails++; }
+    /* too small an output buffer: refused, not cut */
+    checks++;
+    if (bd_cpu_conf_edit("x = 1\n", 6, "cpu_co_floor", "-40", out, 8) != -1) { printf("  FAIL  t_conf_put: a small buffer\n"); fails++; }
+}
+
+
+/* the one floor formatter: the GPU floor's words are 3.0's (the window's dialog shows them), the CPU's are its own, both end in
+   the way back with THEIR limit name; the CPU floor loosens only below -30 */
+static void t_floor_warning(void)
+{
+    char a[1600], b[1600], c[1600];
+    bp_limit_warning(a, sizeof a, BP_LIM_FLOOR, -130, "/usr/lib/srs/srs-burnerd");
+    bp_floor_warning(b, sizeof b, BP_FLOOR_GPU, -130, "voltage-floor", "/usr/lib/srs/srs-burnerd");
+    bp_floor_warning(c, sizeof c, BP_FLOOR_CPU, -40, "cpu-co-floor", "/usr/lib/srs/srs-burnerd");
+    checks++;
+    if (strcmp(a, b) || !strstr(a, "MOVE THE UNDERVOLT FLOOR TO -130 mV?  (default -110 mV)") || !strstr(a, "--set-limit voltage-floor=default") ||
+        !strstr(a, "outside its factory\nsettings may not be covered")) { printf("  FAIL  t_floor_warning: the GPU floor's words changed:\n%s", a); fails++; }
+    checks++;
+    if (!strstr(c, "MOVE THE CPU CURVE OPTIMIZER FLOOR TO -40?  (default -30)") || !strstr(c, "--set-limit cpu-co-floor=default") || !strstr(c, "the CPU outside its factory")) {
+        printf("  FAIL  t_floor_warning: the CPU floor's words:\n%s", c); fails++;
+    }
+    checks++;
+    if (!bp_floor_loosens(BP_FLOOR_CPU, -31) || bp_floor_loosens(BP_FLOOR_CPU, -30) || bp_floor_loosens(BP_FLOOR_CPU, -25) || !bp_floor_loosens(BP_FLOOR_GPU, -111) ||
+        bp_floor_loosens(BP_FLOOR_GPU, -110)) { printf("  FAIL  t_floor_warning: bp_floor_loosens\n"); fails++; }
+}
+
 int main(void)
 {
     static char big[BD_MAX_LINE + 10];
@@ -863,6 +1062,7 @@ int main(void)
                 { printf("  FAIL  coolercontrol config %zu: %d '%s' (%s), wanted %d '%s'\n", i, r, g, w, C[i].want, C[i].names); fails++; }
         }
     }
+    t_cpu_conf_ok(); t_cpu_conf_reserved(); t_cpu_conf_version_param(); t_cpu_conf_bad(); t_settings_unchanged(); t_conf_put(); t_floor_warning();
     printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
     return fails ? 1 : 0;
 }

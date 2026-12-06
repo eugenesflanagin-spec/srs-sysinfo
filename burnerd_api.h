@@ -26,6 +26,12 @@
 /* the version of the GPU tuning agreement this build shows and requires (design 4.3). The settings file must hold
    "agreement = <this>" (written only by srs-burnerd --setup --accept-agreement=<this>) or every write is refused */
 #define BD_AGREEMENT_VERSION 1      /* = BURNER_AGREEMENT_VERSION (burner_agree.h, checked in srs_burnerd.c): the one text the window, the CLI and the service show */
+/* (3.3, Task 6) the version of the CPU CO agreement (cpu_agree.h CPU_AGREEMENT_VERSION, checked in srs_burnerd.c as the GPU pair is):
+   /etc/srs-burner/cpu.conf must hold "cpu_agreement = <this>" (written only by srs-burnerd --setup --accept-cpu-agreement=<this>) or
+   every CPU write is refused. A parameter, never a literal: chain D bumps it to 2 (the unit test is also built with it at 2) */
+#ifndef BD_CPU_AGREEMENT_VERSION
+#define BD_CPU_AGREEMENT_VERSION 1
+#endif
 
 typedef struct {
     char *b;
@@ -35,11 +41,22 @@ typedef struct {
 
 /* what decides whether writes are allowed at all; filled by the service for every request (and again, under the
    write lock, for every write) */
+/* (3.3, Task 6) the CPU part of the gates, filled by the service for every CPU request (bd_gates.cpu): cpu.conf, which no
+   GPU request reads. A GPU request never looks at it */
+typedef struct {
+    int agreement;                  /* the version in cpu.conf; 0 = none (compare with BD_CPU_AGREEMENT_VERSION) */
+    int conf_ok;                    /* cpu.conf is absent (defaults) or present, trusted and valid */
+    char conf_why[300];             /* why not */
+    int floor;                      /* the CPU CO floor in force (BP_CPU_FLOOR_DEFAULT when not set), counts */
+    char floor_source[12];          /* "default" or "file" */
+} bd_cpu_gates;
+
 typedef struct {
     int agreement;                  /* the version in the settings file; 0 = none */
     int limits_ok;                  /* the limits file is absent (defaults) or present, trusted and valid */
     char limits_why[300];           /* why not */
     bp_limits limits;               /* valid when limits_ok */
+    bd_cpu_gates cpu;               /* (3.3) the CPU's: cpu.conf */
 } bd_gates;
 
 typedef struct {
