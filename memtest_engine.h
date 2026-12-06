@@ -32,7 +32,8 @@
  *              pin_failed (workers left unpinned: their CPU is outside the engine's allowed CPUs at start, or pinning
  *              failed; why names the CPUs), llc_bytes + llc_fallback (mtest_llc_read: the run record keeps the flag).
  *     PROGRESS per worker: at a finished unit, at most every 100 ms (the first and the last unit of a step always: the
- *              last one, units_done == units_total, tells the watchdog this worker's job is over), and the
+ *              last one, units_done == units_total, tells the watchdog this worker's job is over; a worker that
+ *              left its job early - SIGBUS, its own or a peer's, a give-back, Stop - is announced once the same way), and the
  *              heartbeat: at most once a second for a worker whose kernels made a beat (every 2^20 words,
  *              memtest_algo.h) or that is parked at a give-back or in a refresh hold. THE WATCHDOG'S MEANING
  *              (integrator ruling, fix round 1): no PROGRESS for 10 s = no heartbeat for 10 s = a hang; one unit may
@@ -59,7 +60,8 @@
  * finishing chunks in that test; oom = raise(SIGKILL) after READY), SRS_TEST_MEMTEST_NOLOCK (mlock fails at once),
  * SRS_TEST_MEMTEST_ALLOC_DELAY_MS (a sleep per granule), SRS_TEST_MEMTEST_MEMAVAIL (the lock floor reads it),
  * SRS_TEST_MEMTEST_PROTO=garbage|short (one bad record instead of READY, then exit), SRS_TEST_MEMTEST_BLOCK_DELAY_MS (a
- * sleep in every heartbeat block: a slow unit, for the heartbeat and Stop tests).
+ * sleep in every heartbeat block: a slow unit, for the heartbeat and Stop tests), SRS_TEST_MEMTEST_PEER_BUS=<w> (once, in a
+ * cross-check step, worker w takes an AR SIGBUS on a word of the peer area it verifies: the verifier's path).
  *
  * x86-64 Linux only: elsewhere mtk_engine_main answers FAIL and returns 2, mtk_spawn refuses (mtest_available() is 0).
  *

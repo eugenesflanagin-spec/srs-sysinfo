@@ -68,6 +68,9 @@ typedef struct {
     unsigned long long llc_bytes; int llc_fallback;   /* READY: the last-level cache used; 1 = not readable, 1 GiB used */
     int mem_unreadable;                       /* MemAvailable samples that could not be read (mtest_guard unreadable_seen) */
     int nonresident;                          /* pages of the area found not resident (mincore) at a step end */
+    /* fix round 1 (I2): EDAC fail-closed */
+    int edac_lost;                            /* the EDAC counts could not be read (or went down) during the run: orange */
+    int edac_unwatched;                       /* modules past MTEST_EDAC_MAX, not watched: orange */
 } mtest_status;
 /* child_sig: the signal that ended the engine (not an OOM kill), -1 = it ended without a signal (an exit, EOF) or sent a
    bad record (end_why says which), 0 = none. oom_killed: a SIGKILL SRS did not send (Linux's out-of-memory killer). */

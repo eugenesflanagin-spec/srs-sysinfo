@@ -225,24 +225,37 @@ int mtest_mce_poll(mce_watch *w, mtest_mce_sample *s)
 
 /* ---------------------------------------------------------------- EDAC */
 
+/* a counter: >= 0, or -1 = not readable (fail-closed: never read as 0) */
 static long ms_count(const char *path)
 {
     char b[64], *e;
     long v;
-    if (ms_line(path, b, sizeof b)) return 0;
+    if (ms_line(path, b, sizeof b)) return -1;
     v = strtol(b, &e, 10);
-    return e == b || v < 0 ? 0 : v;
+    return e == b || v < 0 ? -1 : v;
+}
+
+static void ms_edac_lost(mtest_edac *e, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void ms_edac_lost(mtest_edac *e, const char *fmt, ...)
+{
+    va_list ap;
+    if (e->lost) return;                                      /* the first reason is kept */
+    e->lost = 1;
+    va_start(ap, fmt);
+    vsnprintf(e->why, sizeof e->why, fmt, ap);
+    va_end(ap);
 }
 
 int mtest_edac_read(mtest_edac *e, int baseline)
 {
     char dir[400], p[500], lab[64];
-    int mcs[64], nmc, i, n = 0, rose = 0;
+    int mcs[64], nmc, i, n = 0, rose = 0, total = 0;
     if (!e->present) baseline = 1;
     if (baseline) memset(e, 0, sizeof *e);
     if (ms_path(dir, sizeof dir, "/sys/devices/system/edac/mc") ||
         (nmc = ms_numbered(dir, "mc", mcs, 64)) <= 0) {
         if (baseline) e->present = 0;
+        else ms_edac_lost(e, "the EDAC folder can no longer be read");   /* present at the start: a watch lost */
         return 0;
     }
     e->present = 1;
@@ -251,8 +264,9 @@ int mtest_edac_read(mtest_edac *e, int baseline)
         char sub[500];
         snprintf(sub, sizeof sub, "%s/mc%d", dir, mcs[i]);
         nd = ms_numbered(sub, "dimm", dims, 64);
-        for (j = 0; j < nd && n < 16; j++, n++) {
+        for (j = 0; j < nd; j++, total++) {
             long ce, ue;
+            if (n >= MTEST_EDAC_MAX) continue;                /* counted in total, not watched */
             snprintf(p, sizeof p, "%s/dimm%d/dimm_ce_count", sub, dims[j]);
             ce = ms_count(p);
             snprintf(p, sizeof p, "%s/dimm%d/dimm_ue_count", sub, dims[j]);
@@ -261,17 +275,25 @@ int mtest_edac_read(mtest_edac *e, int baseline)
                 snprintf(p, sizeof p, "%s/dimm%d/dimm_label", sub, dims[j]);
                 if (ms_line(p, lab, sizeof lab) || !lab[0]) snprintf(lab, sizeof lab, "mc%d/dimm%d", mcs[i], dims[j]);
                 snprintf(e->label[n], sizeof e->label[n], "%s", lab);
-                e->ce0[n] = ce;
-                e->ue0[n] = ue;
+                if (ce < 0 || ue < 0) ms_edac_lost(e, "the counts of %s could not be read", lab);
+                e->ce0[n] = ce < 0 ? 0 : ce;
+                e->ue0[n] = ue < 0 ? 0 : ue;
             } else if (n >= e->n) {
-                break;                                        /* a DIMM that appeared after the baseline: no baseline for it */
+                n++;
+                continue;                                     /* a DIMM that appeared after the baseline: no baseline for it */
             }
-            e->ce[n] = ce;
-            e->ue[n] = ue;
+            if (!baseline && (ce < 0 || ue < 0)) ms_edac_lost(e, "the counts of %s can no longer be read", e->label[n]);
+            else if (!baseline && (ce < e->ce0[n] || ue < e->ue0[n]))
+                ms_edac_lost(e, "the counts of %s went down (%ld -> %ld corrected, %ld -> %ld uncorrected): the counter was reset",
+                             e->label[n], e->ce0[n], ce, e->ue0[n], ue);
+            e->ce[n] = ce < 0 ? e->ce0[n] : ce;
+            e->ue[n] = ue < 0 ? e->ue0[n] : ue;
             if (ce > e->ce0[n] || ue > e->ue0[n]) rose = 1;
+            n++;
         }
     }
-    if (baseline) e->n = n;
+    if (baseline) { e->n = n; e->total = total; }
+    else if (n < e->n) ms_edac_lost(e, "%d of the %d modules watched can no longer be found", e->n - n, e->n);
     return rose;
 }
 

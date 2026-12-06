@@ -55,10 +55,19 @@ typedef struct {
 } mtest_mce_sample;
 int  mtest_mce_poll(mce_watch *w, mtest_mce_sample *s);
 
-typedef struct { int present, n; char label[16][64]; long ce0[16], ue0[16], ce[16], ue[16]; } mtest_edac;
+#define MTEST_EDAC_MAX 64                     /* modules watched; more are counted in total (the verdict names them) */
+typedef struct {
+    int present, n, total;                    /* n watched (<= MTEST_EDAC_MAX), total found at the baseline */
+    char label[MTEST_EDAC_MAX][64]; long ce0[MTEST_EDAC_MAX], ue0[MTEST_EDAC_MAX], ce[MTEST_EDAC_MAX], ue[MTEST_EDAC_MAX];
+    int lost; char why[160];                  /* fail-closed: set by a non-baseline read that could not read the folder or a
+                                                 counter, or saw a count below its baseline (why names it); kept until the
+                                                 next baseline */
+} mtest_edac;
 /* mc<N>/dimm<M>/{dimm_label,dimm_ce_count,dimm_ue_count}. baseline 1: reads the list and sets ce0/ue0 = ce/ue; baseline 0:
-   reads ce/ue again (the same DIMM order). present = 0 when no mc* directory exists. Returns 1 when a count rose since
-   the baseline. */
+   reads ce/ue again (the same DIMM order). present = 0 when no mc* directory exists at the baseline. Returns 1 when a
+   count rose since the baseline. Fail-closed (fix round 1): an unreadable counter is never read as 0; a non-baseline read
+   that cannot read the folder or a counter, finds fewer modules, or sees a count below its baseline sets lost + why.
+   Modules past MTEST_EDAC_MAX are counted in total and not watched. */
 int  mtest_edac_read(mtest_edac *e, int baseline);
 
 long mtest_memavail_mib(void); long mtest_memtotal_mib(void);   /* -1 = not readable */

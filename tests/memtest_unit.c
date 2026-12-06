@@ -1649,6 +1649,7 @@ static int ctl_until(st_pred f, void *a, double limit_s, mtest_status *st)
         nap_ms(10);
     }
 }
+static int p_in_step0(const mtest_status *s, void *a) { return s->phase == 1 && s->cur_seq == *(int *)a; }
 static int p_in_hold(const mtest_status *s, void *a) { (void)a; return s->phase == 1 && s->hold_left_s > 0; }
 static int p_workers(const mtest_status *s, void *a) { return s->workers == *(int *)a; }
 /* tick until the run ends (limit_s) */
@@ -1938,7 +1939,7 @@ static void child_proto(const char *how, const char *sub)
     mtp_free(&p);
 }
 static void t_ctl_child_garbage(void) { child_proto("garbage", "bad record ("); }
-static void t_ctl_child_short_record(void) { child_proto("short", "the test process ended (exit 1)"); }
+static void t_ctl_child_short_record(void) { child_proto("short", "bad record (a record cut short"); }
 
 static void t_ctl_safety_net(void)
 {
@@ -1947,7 +1948,7 @@ static void t_ctl_safety_net(void)
     mtest_profile p; mtest_status st; char why[200];
     if (ctl_prof(&p, NULL, P_FADE(4) "Sequence=0\n")) return;
     mtest_opts o = ctl_opts(4, 1);                                         /* 4 x 8 MiB */
-    setenv("SRS_TEST_MEMTEST_WATCHDOG", "2", 1);                           /* 4 s holds and give-backs: no hang */
+    setenv("SRS_TEST_MEMTEST_WATCHDOG", "3", 1);                           /* 4 s holds and give-backs: no hang */
     if (mtest_start(&p, &o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; mtp_free(&p); return; }
     CHECK(ctl_until(p_in_hold, NULL, 15, &st));
     CHECK_EQ(st.workers, 4); CHECK_EQ(st.total_mib, 32);
@@ -1993,9 +1994,9 @@ static void t_ctl_safety_stop(void)
 static void hold_then(const char *kmsg_add, const char *file, const char *file_txt, mtest_status *st)
 {
     mtest_profile p; char why[200];
-    if (ctl_prof(&p, NULL, P_FADE(3) "Sequence=0\n")) return;
+    if (ctl_prof(&p, NULL, P_FADE(4) "Sequence=0\n")) return;
     mtest_opts o = ctl_opts(2, 1);
-    setenv("SRS_TEST_MEMTEST_WATCHDOG", "2", 1);                           /* each 3 s hold is longer: the heartbeat feeds it */
+    setenv("SRS_TEST_MEMTEST_WATCHDOG", "3", 1);                           /* each 4 s hold is longer: the heartbeat feeds it */
     if (mtest_start(&p, &o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; mtp_free(&p); return; }
     CHECK(ctl_until(p_in_hold, NULL, 15, st));
     if (kmsg_add) put_file(ctl_kmsg, kmsg_add, "a");
@@ -2007,18 +2008,18 @@ static void hold_then(const char *kmsg_add, const char *file, const char *file_t
 }
 
 /* the lead worker (0, the one that sends HOLD) leaves its fade step by SIGBUS before the holds: no HOLD record comes,
-   but the other worker's heartbeat goes on, so a 2 s watchdog never fires during the two 3 s holds */
+   but the other worker's heartbeat goes on, so a 3 s watchdog never fires during the two 4 s holds */
 static void t_ctl_sigbus_hold(void)
 {
     ctl_env();
     setenv("SRS_TEST_MEMTEST_FAULT", "sigbus:100", 1);
-    setenv("SRS_TEST_MEMTEST_WATCHDOG", "2", 1);
+    setenv("SRS_TEST_MEMTEST_WATCHDOG", "3", 1);
     mtest_profile p; mtest_status st;
-    if (ctl_prof(&p, NULL, P_FADE(3) "Sequence=0\n")) return;
+    if (ctl_prof(&p, NULL, P_FADE(4) "Sequence=0\n")) return;
     mtest_opts o = ctl_opts(2, 1);
     double t0 = tnow();
     if (ctl_run(&p, &o, &st, 30)) { mtp_free(&p); return; }
-    CHECK(tnow() - t0 > 5.0);                                              /* worker 1 really held twice */
+    CHECK(tnow() - t0 > 7.0);                                              /* worker 1 really held twice */
     CHECK_EQ(st.hangs, 0); CHECK_EQ(st.sigbus, 1); CHECK_EQ(st.workers, 1);
     CHECK_EQ(st.row[0].state, MTR_FAIL);
     CHECK(strstr(st.row[0].why, "took a page") != NULL);
@@ -2339,6 +2340,11 @@ static void t_verdict_table(void)
         { "pin failed", 23, MTV_ORANGE, "pinned" },
         { "second abort", 24, MTV_RED, "twice" },
         { "stop at first error", 25, MTV_RED, "stopped at the first error" },
+        { "EDAC unreadable", 26, MTV_ORANGE, "EDAC" },
+        { "EDAC modules not watched", 27, MTV_ORANGE, "watched only" },
+        { "engine ended without a signal", 28, MTV_RED, "exit 1" },
+        { "SRS ended outside a step", 29, MTV_ORANGE, "outside" },
+        { "a step not run, no stop", 30, MTV_ORANGE, "not every step" },
     };
     for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
         mtest_status s = vt_green();
@@ -2369,6 +2375,11 @@ static void t_verdict_table(void)
         case 24: s.row[0].state = MTR_FAIL; s.row[0].aborts = 2; snprintf(s.row[0].why, sizeof s.row[0].why, "SRS itself stopped twice during this test"); break;
         case 25: s.errors = s.row[0].errors = 1; s.row[0].state = MTR_FAIL; s.stop_first_error = 1; s.stopped = 1; s.row[1].state = MTR_WAIT;
                  snprintf(s.end_why, sizeof s.end_why, "stopped at the first error"); break;
+        case 26: s.edac_present = 1; s.edac_lost = 1; break;
+        case 27: s.edac_present = 1; s.edac_unwatched = 6; break;
+        case 28: s.child_sig = -1; s.row[0].state = MTR_FAIL; snprintf(s.end_why, sizeof s.end_why, "the test process ended (exit 1)"); break;
+        case 29: s.stops_untied = 1; break;
+        case 30: s.row[1].state = MTR_WAIT; break;
         default: break;
         }
         char vs[400]; int v = mtest_verdict(&s, vs, sizeof vs);
@@ -2471,6 +2482,121 @@ static void t_ctl_memavail_unreadable(void)
     mtp_free(&p);
 }
 
+/* ------------------------------------------------------------------ fix round 1 */
+
+/* I2: EDAC fail-closed. A counter that cannot be read, a folder that vanished or a count below its baseline is "lost",
+   never "no change"; more DIMMs than SRS watches are counted (total) */
+static void t_edac_lost(void)
+{
+    fresh_root();
+    mtest_edac e; memset(&e, 0, sizeof e);
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_label", "DIMM_A1\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_ce_count", "0\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_ue_count", "0\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm1/dimm_label", "DIMM_B1\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm1/dimm_ce_count", "2\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm1/dimm_ue_count", "0\n");
+    CHECK_EQ(mtest_edac_read(&e, 1), 0); CHECK_EQ(e.lost, 0); CHECK_EQ(e.total, 2); CHECK_EQ(e.n, 2);
+    char p[600]; snprintf(p, sizeof p, "%s/sys/devices/system/edac/mc/mc0/dimm0/dimm_ce_count", root);
+    unlink(p);                                                             /* a counter that cannot be read */
+    mtest_edac_read(&e, 0);
+    CHECK_EQ(e.lost, 1); CHECK(strstr(e.why, "DIMM_A1") != NULL);
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_ce_count", "0\n");
+    CHECK_EQ(mtest_edac_read(&e, 1), 0); CHECK_EQ(e.lost, 0);              /* a new baseline */
+    wr("sys/devices/system/edac/mc/mc0/dimm1/dimm_ce_count", "1\n");      /* below its baseline (2): a reset counter */
+    mtest_edac_read(&e, 0);
+    CHECK_EQ(e.lost, 1); CHECK(strstr(e.why, "DIMM_B1") != NULL);
+    wr("sys/devices/system/edac/mc/mc0/dimm1/dimm_ce_count", "2\n");
+    CHECK_EQ(mtest_edac_read(&e, 1), 0); CHECK_EQ(e.lost, 0);
+    snprintf(p, sizeof p, "%s/sys/devices/system/edac", root);
+    rmtree(p);                                                             /* the whole folder vanished */
+    CHECK_EQ(mtest_edac_read(&e, 0), 0);
+    CHECK_EQ(e.lost, 1); CHECK_EQ(e.present, 1);
+    fresh_root();                                                          /* 70 modules: MTEST_EDAC_MAX watched, the rest counted */
+    for (int m = 0; m < 2; m++)
+        for (int d = 0; d < 35; d++) {
+            char q[200];
+            snprintf(q, sizeof q, "sys/devices/system/edac/mc/mc%d/dimm%d/dimm_ce_count", m, d); wr(q, "0\n");
+            snprintf(q, sizeof q, "sys/devices/system/edac/mc/mc%d/dimm%d/dimm_ue_count", m, d); wr(q, "0\n");
+        }
+    memset(&e, 0, sizeof e);
+    mtest_edac_read(&e, 1);
+    CHECK_EQ(e.n, MTEST_EDAC_MAX); CHECK_EQ(e.total, 70); CHECK_EQ(e.lost, 0);
+    CHECK_EQ(mtest_edac_read(&e, 0), 0); CHECK_EQ(e.lost, 0);
+}
+
+/* I2 through the controller: a counter that becomes unreadable mid-run is orange with the reason, never green */
+static void t_ctl_edac_unreadable(void)
+{
+    ctl_env();
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_label", "DIMM_A1\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_ce_count", "0\n");
+    wr("sys/devices/system/edac/mc/mc0/dimm0/dimm_ue_count", "0\n");
+    mtest_profile p; mtest_status st; char why[200], f[600];
+    if (ctl_prof(&p, NULL, P_FADE(3) "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 0);
+    if (mtest_start(&p, &o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; mtp_free(&p); return; }
+    CHECK(ctl_until(p_in_hold, NULL, 15, &st));
+    snprintf(f, sizeof f, "%s/sys/devices/system/edac/mc/mc0/dimm0/dimm_ce_count", root);
+    unlink(f);
+    ctl_finish(&st, 20);
+    CHECK_EQ(st.edac_lost, 1); CHECK_EQ(st.edac_rise, 0);
+    CHECK_VERDICT(&st, MTV_ORANGE, "EDAC");
+    CHECK_VERDICT(&st, MTV_ORANGE, "could not be read");
+    mtp_free(&p);
+}
+
+/* I1: a cross-check verifier (worker 1) takes a SIGBUS on its peer's (worker 0's) area and leaves its job. It must not
+   look hung: no "test stopped responding" follows the real reason, and the healthy worker 2 finishes its step */
+static void t_ctl_peer_bus(void)
+{
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_MB", "30", 1);                                /* 3 workers x 10 MiB */
+    setenv("SRS_TEST_MEMTEST_PEER_BUS", "1", 1);
+    setenv("SRS_TEST_MEMTEST_BLOCK_DELAY_MS", "400", 1);                   /* the step outlasts the watchdog */
+    setenv("SRS_TEST_MEMTEST_WATCHDOG", "3", 1);
+    mtest_profile p; mtest_status st;
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=random\nTime=100\nSeed=0x1E5F00001234\nCrossCheck=1\nSequence=0\n")) return;
+    mtest_opts o = ctl_opts(3, 1);
+    double t0 = tnow();
+    if (ctl_run(&p, &o, &st, 60)) { mtp_free(&p); return; }
+    CHECK(tnow() - t0 > 4.0);                                              /* longer than the watchdog */
+    CHECK_EQ(st.hangs, 0); CHECK_EQ(st.sigbus, 1);
+    CHECK_EQ(st.row[0].state, MTR_FAIL);
+    CHECK(strstr(st.row[0].why, "took a page") != NULL);
+    if (!strstr(st.row[0].why, "took a page")) printf("  row why: %s\n", st.row[0].why);
+    CHECK_EQ(log_count("stopped responding"), 0);
+    CHECK_VERDICT(&st, MTV_RED, "took a page");
+    unsetenv("SRS_TEST_MEMTEST_PEER_BUS"); unsetenv("SRS_TEST_MEMTEST_BLOCK_DELAY_MS"); unsetenv("SRS_TEST_MEMTEST_WATCHDOG");
+    mtp_free(&p);
+}
+
+/* I1 (b): a hang in a step that already failed adds to the row's reason, never replaces it */
+static void t_ctl_hang_keeps_reason(void)
+{
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_FAULT", "hang:random", 1);
+    setenv("SRS_TEST_MEMTEST_WATCHDOG", "4", 1);
+    mtest_profile p; mtest_status st; char why[200];
+    if (ctl_prof(&p, NULL, P_ONE_RANDOM "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    int zero = 0;
+    if (mtest_start(&p, &o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; mtp_free(&p); return; }
+    CHECK(ctl_until(p_in_step0, &zero, 15, &st));
+    char *umc = fixture("memtest-umc.txt");
+    put_file(ctl_kmsg, umc, "a");                                          /* the step fails first, then hangs */
+    free(umc);
+    ctl_finish(&st, 20);
+    CHECK_EQ(st.hangs, 1); CHECK(st.mce[MCE_C_MEM] > 0);
+    CHECK_EQ(st.row[0].state, MTR_FAIL);
+    CHECK(strstr(st.row[0].why, "memory controller") != NULL);
+    CHECK(strstr(st.row[0].why, "stopped responding") != NULL);
+    if (!strstr(st.row[0].why, "memory controller")) printf("  row why: %s\n", st.row[0].why);
+    CHECK_VERDICT(&st, MTV_RED, "memory controller");
+    unsetenv("SRS_TEST_MEMTEST_FAULT"); unsetenv("SRS_TEST_MEMTEST_WATCHDOG");
+    mtp_free(&p);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--memtest-engine")) return mtk_engine_main(argc, argv);   /* the engine child (Task 6) */
@@ -2513,7 +2639,9 @@ int main(int argc, char **argv)
         { "t_ctl_mce_classes", t_ctl_mce_classes }, { "t_ctl_memfail", t_ctl_memfail }, { "t_ctl_edac_rise", t_ctl_edac_rise },
         { "t_ctl_lost_log", t_ctl_lost_log }, { "t_ctl_stop_in_hold", t_ctl_stop_in_hold },
         { "t_ctl_stop_first_error", t_ctl_stop_first_error }, { "t_ctl_sigbus_hold", t_ctl_sigbus_hold }, { "t_ctl_two_cycles", t_ctl_two_cycles },
-        { "t_ctl_memavail_unreadable", t_ctl_memavail_unreadable },
+        { "t_ctl_memavail_unreadable", t_ctl_memavail_unreadable }, { "t_edac_lost", t_edac_lost },
+        { "t_ctl_edac_unreadable", t_ctl_edac_unreadable }, { "t_ctl_peer_bus", t_ctl_peer_bus },
+        { "t_ctl_hang_keeps_reason", t_ctl_hang_keeps_reason },
     };
     const char *only = getenv("MEMTEST_UNIT_ONLY");                       /* a debugging aid: run the named tests only */
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) {

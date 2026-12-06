@@ -214,7 +214,7 @@ typedef struct {
                                        its verifier reads there until the ring is re-paired is not counted either */
     int alloc_fail; char alloc_why[120];
     /* the step: everything changed after sigsetjmp lives here, not in locals */
-    int run, hang, left, released, parked, in_job;
+    int run, hang, left, released, parked, in_job, left_sent;
     mtest_job job; mtest_jobres res;
     unsigned long long w0;
     sigjmp_buf jb; volatile int armed;
@@ -247,6 +247,7 @@ static struct {
     int lock_stop; char lock_why[120];
     int block_delay_ms;             /* test hook SRS_TEST_MEMTEST_BLOCK_DELAY_MS: a slow unit (sleep per heartbeat block) */
     int bus_other_hit, bus_other_code, bus_other_sent; uintptr_t bus_other_addr;
+    int peer_bus, peer_bus_done;    /* test hook SRS_TEST_MEMTEST_PEER_BUS=<w>: worker w's AR SIGBUS on its peer's area */
 } E;
 
 static _Thread_local int tl_w = -1;
@@ -400,6 +401,12 @@ static void on_block(void *u)
 {
     mtk_worker *wk = u;
     for (int d = E.block_delay_ms; d > 0 && !stopped(); d -= 50) nap_ms(d > 50 ? 50 : d);   /* test hook only */
+    /* test hook (SRS_TEST_MEMTEST_PEER_BUS=<w>, test mode only): once per engine, in a cross-check step, worker w takes an
+       AR SIGBUS on a word of the peer area it verifies (the verifier's path: the page's owner is the peer) */
+    if (E.peer_bus >= 0 && wk->idx == E.peer_bus && E.cross && wk->armed && !__atomic_exchange_n(&E.peer_bus_done, 1, __ATOMIC_ACQ_REL)) {
+        int pw = wk->job.peer_owner > 0 ? wk->job.peer_owner - 1 : (wk->idx + E.n - 1) % E.n;
+        if (pw != wk->idx && E.w[pw].area && E.w[pw].words > 100) bus_body(BUS_MCEERR_AR, (uintptr_t)(E.w[pw].area + 100));
+    }
     if (stopped() && wk->armed) {                            /* the group's stand-ins finish the unit's barrier waits */
         __atomic_store_n(&wk->stale, 1, __ATOMIC_RELEASE);
         leave(wk, LEFT_STOP);
@@ -727,6 +734,24 @@ static void heartbeat(void)
     }
 }
 
+/* Fix round 1 (I1): a worker that left its job early (its own or a peer's SIGBUS, a give-back, Stop) sends no more
+   heartbeat. It is announced once with a PROGRESS whose units_done == units_total (it has nothing left to do in this
+   step), so the controller's watchdog stops watching it - a cross-check verifier that left on its peer's bad page would
+   otherwise read as "test stopped responding" 10 s later. */
+static void announce_left(void)
+{
+    for (int i = 0; i < E.n; i++) {
+        mtk_worker *x = &E.w[i];
+        if (!x->run || x->left_sent || __atomic_load_n(&x->in_job, __ATOMIC_ACQUIRE) || x->left == LEFT_NO) continue;
+        mtk_msg m; mtk_init(&m, MTK_PROGRESS);
+        m.u.progress.worker = i;
+        m.u.progress.units_total = E.st.test == MT_FADE ? 2 : E.units;
+        m.u.progress.units_done = m.u.progress.units_total;
+        out(&m);
+        x->left_sent = 1;
+    }
+}
+
 /* ---------------------------------------------------------------- STEP */
 
 static void step_begin(const mtk_msg *m)
@@ -773,7 +798,7 @@ static void step_begin(const mtk_msg *m)
         if (x->live && E.lead < 0) E.lead = i;
         x->run = x->live; x->hang = x->live && E.hang && i == 0;
         __atomic_store_n(&x->in_job, x->run, __ATOMIC_RELEASE);
-        x->left = LEFT_NO; x->released = 0; x->parked = 0;
+        x->left = LEFT_NO; x->released = 0; x->parked = 0; x->left_sent = 0;
         __atomic_store_n(&x->stale, 0, __ATOMIC_RELEASE);
         x->errs = x->rerrs = x->serrs = x->ignored = 0; memset(x->bit, 0, sizeof x->bit);
         x->prog_sent = 0; x->beat_sent = __atomic_load_n(&x->beat, __ATOMIC_RELAXED); x->hb_t = now_s();
@@ -909,6 +934,9 @@ static int do_alloc(const mtk_msg *a)
     if (mf_has(E.faults, "sigbus")) mf_on_sigbus(E.faults, bus_hook, NULL);
     const char *bd = hook("SRS_TEST_MEMTEST_BLOCK_DELAY_MS");
     E.block_delay_ms = bd ? atoi(bd) : 0;
+    const char *pb = hook("SRS_TEST_MEMTEST_PEER_BUS");
+    E.peer_bus = pb ? atoi(pb) : -1;
+    E.peer_bus_done = 0;
     E.n = n; E.per_mib = per; E.gran_mib = gran; E.lock = a->u.alloc.lock; E.huge = a->u.alloc.huge;
     E.llc_bytes = mtest_llc_read(&E.llc_fallback);           /* never 0; the flag goes into READY and the record */
     E.w = calloc((size_t)n, sizeof *E.w);
@@ -1036,7 +1064,7 @@ int mtk_engine_main(int argc, char **argv)
         }
         send_buses();
         try_gate();
-        if (E.stepping) heartbeat();
+        if (E.stepping) { heartbeat(); announce_left(); }
         if (E.stepping && task_done()) {
             if (E.keep) try_gate();                        /* a give-back that came with the last chunk */
             step_end();

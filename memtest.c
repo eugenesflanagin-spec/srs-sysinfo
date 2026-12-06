@@ -671,12 +671,27 @@ static void poll_mce(int flush)
     }
 }
 
+/* fail-closed (fix round 1, I2): counts that could not be read, or went down, are never "no change" */
+static void edac_lost_note(void)
+{
+    pthread_mutex_lock(&g_mu);
+    if (c.edac.lost && !g.st.edac_lost) {
+        g.st.edac_lost = 1;
+        if (!g.st.edac_rise) snprintf(g.st.edac_line, sizeof g.st.edac_line, "EDAC: could not be read during the run (%s)", c.edac.why);
+        pthread_mutex_unlock(&g_mu);
+        mlog("The ECC (EDAC) counts could not be read: %s", c.edac.why);
+        return;
+    }
+    pthread_mutex_unlock(&g_mu);
+}
+
 static void edac_check(void)
 {
     int i, rose;
     char line[200] = "";
     if (!c.edac.present) return;
     rose = mtest_edac_read(&c.edac, 0);
+    edac_lost_note();
     if (!rose) return;
     for (i = 0; i < c.edac.n; i++)
         if (c.edac.ce[i] > c.edac.ce0[i] || c.edac.ue[i] > c.edac.ue0[i]) {
@@ -922,8 +937,14 @@ static void pump(double wait_s)
         struct pollfd pf = { ce.ev, POLLIN, 0 };
         int r;
         poll(&pf, 1, (int)(wait_s * 1000));
-        while ((r = mtk_recv(ce.ev, &m, ce.acc, &ce.accn)) == 1) {
+        for (;;) {
             char why[200];
+            size_t before = ce.accn;   /* mtk_recv drops a part record at EOF: what it held names the cut */
+            if ((r = mtk_recv(ce.ev, &m, ce.acc, &ce.accn)) != 1) {
+                if (r < 0 && before > 0 && !ce.bad[0])
+                    snprintf(ce.bad, sizeof ce.bad, "a record cut short at %zu of %d bytes", before, MTK_LEN);
+                break;
+            }
             if (mtk_check(&m, ce.ready ? ce.n : 0, ce.ready ? ce.words : 0, why, sizeof why)) {
                 snprintf(ce.bad, sizeof ce.bad, "%s", why);
                 ce.dead = 1;
@@ -1193,8 +1214,17 @@ static int run_entry(int ri, int cyc0)
     if (hung >= 0) {   /* the watchdog (ruling R-b): FAIL, the engine killed, a new one for the remaining steps */
         pthread_mutex_lock(&g_mu);
         g.st.hangs++;
-        g.st.row[ri].state = MTR_FAIL;   /* this reason, even over an earlier cycle's */
-        snprintf(g.st.row[ri].why, sizeof g.st.row[ri].why, "test stopped responding");
+        {   /* a row that failed already keeps its reason: the hang is added to it, never put in its place */
+            mtest_row *r = &g.st.row[ri];
+            if (r->state == MTR_FAIL || r->state == MTR_CRASH) {
+                size_t l = strlen(r->why);
+                if (!strstr(r->why, "stopped responding"))
+                    snprintf(r->why + l, sizeof r->why - l, "%s", l ? "; then the test stopped responding" : "test stopped responding");
+            } else {
+                r->state = MTR_FAIL;
+                snprintf(r->why, sizeof r->why, "test stopped responding");
+            }
+        }
         pthread_mutex_unlock(&g_mu);
         mlog("Step %d %s: test stopped responding (worker %d sent nothing for %.0f s); the test process was ended", s->num,
              test_name(s->test), hung, g.wd_s);
@@ -1322,11 +1352,14 @@ static void *ctl_main(void *arg)
     pthread_mutex_lock(&g_mu);
     g.st.errors_checked = c.mw != NULL;
     g.st.edac_present = c.edac.present;
+    g.st.edac_unwatched = c.edac.total > c.edac.n ? c.edac.total - c.edac.n : 0;
     snprintf(g.st.edac_line, sizeof g.st.edac_line, "%s", c.edac.present ? "EDAC: no change" : "EDAC: not present (memory without ECC)");
     snprintf(g.st.timings, sizeof g.st.timings, "%s", tl);
     nrows = g.st.nrows;
     pthread_mutex_unlock(&g_mu);
     if (!c.mw) mlog("Machine-check errors cannot be checked: %s", mwhy[0] ? mwhy : "the kernel log cannot be read");
+    edac_lost_note();   /* a counter already unreadable at the start */
+    if (g.st.edac_unwatched) mlog("EDAC: %d of %d modules are watched; %d are not", c.edac.n, c.edac.total, g.st.edac_unwatched);
     c.t1 = c.t5 = now_s();
     sample_1s();
     if (g.st.dimm_temp_c > 70) mlog("The DIMMs are at %d C at the start (above 70 C)", g.st.dimm_temp_c);
@@ -1639,6 +1672,8 @@ int mtest_verdict(const mtest_status *st, char *sentence, size_t n)
     if (st->shrink_line[0]) rs_add(&O, "the area was reduced while it ran (less was tested)");
     if (st->late_skipped && !st->stopped && !st->end_why[0]) rs_add(&O, "the wait for late errors was skipped");
     if (!st->errors_checked) rs_add(&O, "the kernel log could not be read, so machine-check errors were not checked");
+    if (st->edac_lost) rs_add(&O, "the ECC (EDAC) counts could not be read during the run");
+    if (st->edac_unwatched) rs_add(&O, "EDAC watched only some modules (%d not watched)", st->edac_unwatched);
     if (st->log_lost) rs_add(&O, "the kernel log overran, so a machine-check report may have been missed");
     if (st->crashes_untied) rs_add(&O, "the PC went down outside a test step (%d time%s)", st->crashes_untied, s_(st->crashes_untied));
     if (st->stops_untied) rs_add(&O, "SRS ended without Stop outside a test step (%d time%s)", st->stops_untied, s_(st->stops_untied));
