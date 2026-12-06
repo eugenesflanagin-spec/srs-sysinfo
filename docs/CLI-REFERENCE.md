@@ -87,6 +87,9 @@ sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]   (3.1, read only)
 sysreport-search explain --line TEXT [--line TEXT ...] [--json] | --entries [--json] [--data DIR]
+sysreport-search cpu status [--json]                                                (4.0, read only)
+sysreport-search cpu monitor [--once|--count N] [--interval S] [--json|--csv] [--pm-index LIST]   (4.0, read only)
+sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]   (4.0, a CPU load: asks first)
 sysreport-search cpu mce [--follow]                                                (4.0, read only)
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
 sysreport-search gpu-top|big-top [--list|--dump|--gpu-metrics|--drm-info|--pp-table|--process|--xdna|--smi|--tui] [-J] [--device N [--wake]] [--pc] [--interval MS] [-n COUNT]
@@ -297,10 +300,20 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Problems and errors (3.1): the PC's warnings and errors from the kernel log and the journal, repeats
         grouped, each explained in plain words or marked unknown; --line explains one line from any PC;
         --entries lists the explanations. Read only; identifiers removed unless --no-redact
+  cpu status [--json]
+  cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]
+  cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]
   cpu mce [--follow]
-        machine checks (4.0): the kernel log's machine-check reports since boot, counted per core, bank and kind in
-        plain words; a log this user cannot read, lost lines or a wrapped log are said, never shown as no errors.
-        --follow keeps reading and prints each new report. Read only (/dev/kmsg as this user)
+        CPU views (4.0). status: what can be read on this PC and why not (driver, PM table fields, the CO read, SRS's GPU
+        service and its CPU abilities, MSR CPUs, ec_sys, the machine-check log); reads no hardware. monitor: the CPU
+        Monitor's sample every second (never faster: the PM table is read at most once a second) until Ctrl+C; --pm-index
+        adds raw PM table floats, labelled raw, not interpreted. checks: CPU loads that watch what the CPU does under
+        them; asks first, --yes starts at once; another SRS load refuses it (exit 3); Ctrl+C stops it; the table is
+        saved to ~/.cache/srs/cpu-check-*.txt. mce: the kernel log's machine-check reports since boot, counted per core,
+        bank and kind in plain words; a log this user cannot read, lost lines or a wrapped log are said, never shown as
+        no errors; --follow keeps reading and prints each new report.
+        Exit codes: 0 done, nothing found; 1 a check found something or mce saw errors; 2 usage; 3 not possible here,
+        refused by the load gate, or not read completely; 130 a check was interrupted
   update-lists [--list] [--yes]
         download fresh pci.ids, usb.ids and pnp.ids from their official sources into
         ~/.local/share/srs/lists (no root); SRS then uses the newer of these and the system's copies.
@@ -2686,28 +2699,108 @@ usb 1-2: device descriptor read/64, error -71
 Exit status: 0 the list was read, or at least one `--line` was explained; 3 no line given with `--line` was explained
 (SRS does not know them yet); 1 no log could be read, or the `--data` folder does not load; 2 usage error.
 
-### `cpu` - machine checks and (later in 4.0) the CPU views
+### `cpu` - the CPU views (4.0): status, monitor, checks and machine checks
 
-**In plain words.** `cpu mce` counts the machine-check reports in the kernel log: errors the CPU's own hardware found,
-for example in a cache or the memory controller. Read only: nothing is changed and nothing is sent anywhere. It is
-the same as the **Machine Checks** item (User Guide: [Machine Checks](SECTIONS/processors.md#machine-checks)).
+**In plain words.** `cpu` is the command-line side of the CPU Tuning views. `cpu status` says what SRS can read on this PC
+and why not. `cpu monitor` prints what holds the CPU back, every second. `cpu checks` runs a CPU load that watches what the
+CPU does under it (it asks first). `cpu mce` counts the machine-check reports in the kernel log. Everything but `checks`
+is read only: nothing is changed and nothing is sent anywhere; `checks` only loads the CPU, after you say yes.
 
 ```
+sysreport-search cpu status [--json]
+sysreport-search cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]
+sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]
 sysreport-search cpu mce [--follow]
 ```
+
+**Exit codes of `cpu`** (an exit status is never cleaner than what was read):
+
+| Code | Meaning |
+|---|---|
+| 0 | Done, nothing found (`status` and `monitor`: everything asked was read) |
+| 1 | A check found something (a wrong result, a machine-check error, clock stretching), or `mce` saw errors |
+| 2 | Usage error; also `checks` without `--yes` and without a terminal, or answering No to its question |
+| 3 | Not possible here, or refused by the load gate (the reason is printed); also a result that is not complete: machine checks that could not be watched, a step that could not run, stretching that could not be measured, no Efficiency score, a PM table or kernel log that could not be read |
+| 130 | A check was stopped with Ctrl+C (or SIGTERM) |
+
+#### `cpu status`
+
+What can be read on this PC, and why not: the ryzen_smu driver (its folder, the PM table version, whether `pm_table`
+is readable by your user, and each PM table field as "read", "read (not checked on a real CPU yet)", "not read (waits
+for a check on a real CPU)" or "not mapped"), the Curve Optimizer read, SRS's GPU service (not set up, an older one that
+cannot make every CPU read, or running, with its four CPU abilities `cpu-pm-read-v1`, `msr-read-v1`, `umc-read-v1`,
+`ec-read-v1` and "MSR CPUs passed": how many `/dev/cpu/N/msr` devices systemd handed the service), `ec_sys` (loaded or
+not, read-only or writing allowed, and whether SRS loaded it) and whether the machine-check log can be read. It opens no
+`pm_table`, reads no MSR and no EC register. When srs-root's marker says SRS loaded the EC reader, the last line is the
+unload line `SRS loaded the EC reader for this view. Unload it now: pkexec srs-root --ec-sys unload`; a module another
+program loaded, a module loaded again by someone else, or a marker left with no module never gets that line. `--json`
+prints one object (`driver`, `co`, `service`, `ec_sys`, `machine_checks`). Exit 0 whenever it printed; 2 usage error.
+
+#### `cpu monitor`
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--once` | One sample | |
+| `--count N` | N samples (not with `--once`) | until Ctrl+C |
+| `--interval S` | Seconds between samples; below 1 s it is raised to 1 s with a note (the PM table is read at most once a second: a protection against power side-channel reads) | 1 |
+| `--json` | One JSON object per line (`pm_ok`, `pm_age_s`: 0 = the table was read for this sample, `limiter`, `use`, per-`cores`, `fields` with each state `ok` / `not_read` / `not_mapped` / `out_of_range`) | text |
+| `--csv` | A header, then one row per core; an empty cell is "not read", never 0 | text |
+| `--pm-index LIST` | Add the PM table's raw floats at those indices (`2,3,61-63`; 0 up to the table's size), labelled "raw, not interpreted" | off |
+
+The sample is the CPU Monitor page's (what holds the CPU back, the measured base clock, per core the cpufreq clock, the
+SMU's effective clock, voltage, temperature, boost rank and Curve Optimizer). The Curve Optimizer is read once at the
+start, through SRS's GPU service. `--pm-index` is for the owner's check on a real CPU (step C-1): `pm_table` is readable by
+every user, so it shows nothing new; the values come from the same read as the sample (never a second one), a NaN or an
+infinity is `null` in `--json` with its bits (`"bits":"0x7FC00000"`), and the raw values never make a field that waits
+for that check appear: PPT still reads `not_read` beside a raw value at index 3. An index beyond the table is refused
+(exit 2) before anything is read. Exit 0 every sample was read, 3 the PM table (or the raw values) could not be read
+(printed with the reason), 2 usage error. Ctrl+C or SIGTERM ends it.
+
+#### `cpu checks`
+
+| Check | What it does |
+|---|---|
+| `boost` | Boost by core count: 1 to N busy cores in CPPC order, one pinned thread per core (15 s a step) |
+| `stretch` | Clock stretch & frequency: one core at a time, the timed chain (10 s a core) |
+| `vf` | The V/F picture: the observed voltage against clock under light to heavy loads (8 s a load) |
+| `efficiency` | Passes per joule of a fixed workload (60 s); waits for the owner's check of the package-power row and is refused until then (exit 3) |
+
+| Option | Meaning |
+|---|---|
+| `--cores LIST` | Only these cores ("Core N", as `cpu monitor` names them; a core that does not exist is a usage error) |
+| `--secs N` | Seconds per step, 1 to 600 (each check has its own default) |
+| `--yes` | Start without asking |
+
+It asks first: `This runs a CPU load for about N minutes. Save your work first. Start? [y/N]`. Without a terminal it
+needs `--yes` (exit 2: "needs --yes when not run in a terminal"). The load gate is looked at before anything is asked:
+
+- another SRS load running (a Core Cycler run, Stress & Burnin, a GPU test, a Burner search, a memory test, a CO search, or
+  another CPU check) refuses the check: its words are printed and the exit status is 3;
+- another program's SRS benchmark (`bench.lock`) asks `<the other load> is running. Start anyway? [y/N]` at a terminal;
+  without one it exits 3 with the words, unless `--yes` was given (then it starts and says so).
+
+While it runs, each step is printed as it starts. At the end the table is printed and saved to
+`~/.cache/srs/cpu-check-*.txt`, then a `Result:` line says why the exit status is not 0. Ctrl+C (or SIGTERM) stops it: the
+rows so far are kept and the exit status is 130 (1 if a wrong result had already been found). A clock basis that is not yet
+confirmed (step C-1) is said in the table ("unconfirmed"), never shown as a firm percentage. Exit 0 done, nothing found;
+1 a wrong result, a machine-check error or stretching; 3 not possible, refused, or not complete (machine checks not
+watched, a step that could not run, stretching that could not be measured, no score); 2 usage; 130 stopped.
+
+#### `cpu mce`
 
 | Option | Meaning | Default |
 |---|---|---|
 | (none) | Print the counts since boot, then exit | |
 | `--follow` | Keep reading the kernel log and print each new report as it arrives, with the new totals; Ctrl+C (or SIGTERM) ends it | off |
 
+It is the same as the **Machine Checks** item (User Guide: [Machine Checks](SECTIONS/processors.md#machine-checks)).
 The counts are per core, per bank (the CPU's error-report slot for one unit) and per kind (corrected;
 uncorrected or deferred; logged but not decoded), each in plain words. In this version a deferred error is counted
 with the uncorrected ones. Reports that are not one core's (the shared L3 cache, the memory controller, other shared
 units) are counted under "Not one core's". The kernel log is read as your own user (`/dev/kmsg`). It never says "no
 errors" when the log was not fully read:
 
-- where only root may read the log (`kernel.dmesg_restrict=1`) it says "Not checked: the kernel log cannot be read by this user" and exits 1;
+- where only root may read the log (`kernel.dmesg_restrict=1`) it says "Not checked: the kernel log cannot be read by this user" and exits 3;
 - when the kernel log overran it says "some kernel lines were lost: errors may have been missed";
 - when the log has wrapped it says "since the oldest kernel line still kept" instead of "since boot";
 - when more than 20 000 machine-check lines were logged it says "counts from the newest lines only".
@@ -2729,8 +2822,9 @@ Core 3: corrected error in the Decode Unit (bank 3) - the part of a core that de
 ...
 ```
 
-Exit code 0: shown (or followed until stopped); 1: the kernel log could not be read; 2: a bad option or no subcommand.
-The other `cpu` subcommands of 4.0 (`monitor`, `checks`, `status`) are documented with their own pages.
+Exit code 1: at least one machine-check error was seen (whether or not the log was read completely); 3: not checked, or
+not read completely (lost lines, a wrapped log) and no error seen; 0: the log was read completely and holds none; 2: a
+bad option or no subcommand. `--follow` ended by Ctrl+C or SIGTERM exits by the same rule (1 once errors were seen).
 
 ### `update-lists` - newer hardware name lists (2.4)
 
@@ -3113,6 +3207,7 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | 3 | `explain --line`: no line was explained (SRS does not know them yet) |
 | 2 | Usage error (missing or unknown argument, bad value); `find` found no report folder; `burn` had nothing to run; a benchmark was not started (answered No, or no terminal and no `--yes`); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, the service would refuse it, LACT names no profile for `restore lact`); `burner agree` without a terminal |
 | 130 | `burn` stopped with Ctrl+C |
+| (`cpu`) | `cpu` has its own codes: 0 done, nothing found; 1 a check found something or `mce` saw errors; 2 usage; 3 not possible here, refused by the load gate or not read completely; 130 a check was interrupted - see [`cpu`](#cpu---the-cpu-views-40-status-monitor-checks-and-machine-checks) |
 | 10-15 | `gpu-burn --json` only: 10 stopped, 11 FAIL (compute errors, or wrong values read back from video memory), 12 could not start, 13 ended early (with `--load vram` also a run too short to read every part back), 14 a GPU reset in the kernel log (`--watch-kernel`), 15 the temperature limit - see [`gpu-burn`](#gpu-burn---gpu-burnin) |
 
 ## Environment variables

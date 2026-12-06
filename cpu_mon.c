@@ -410,6 +410,7 @@ char *cpm_sample_json(const cpm_sample *s, const struct cs_read_s *co)
     j.p[0] = 0;
     jadd(&j, "{\"t_s\":%.3f,\"pm_ok\":%d,\"pm_via_service\":%d,\"pm_why\":", s->t_s, s->pm_ok, s->pm_via_service);
     jstr(&j, s->pm_why);
+    jadd(&j, ",\"pm_age_s\":"); jnum(&j, s->pm_age_s, 3);   /* 0 = read for this sample; > 0 = the limiter's cached table; null = none */
     jadd(&j, ",\"base_mhz\":"); jnum(&j, s->base_mhz, 2);
     jadd(&j, ",\"ratio\":"); jnum(&j, s->ratio, 4);
     jadd(&j, ",\"driver\":"); jstr(&j, s->driver);

@@ -139,12 +139,12 @@ has "$O" "no machine-check errors in the kernel log since boot" "a fully read lo
 
 echo "== sysreport-search cpu mce"
 SRS_TESTING=1 SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-mixed timeout 20 "$BIN" cpu mce >"$TMP/cm.out" 2>&1; rc=$?
-[ $rc = 0 ] && ok "cpu mce exits 0" || bad "cpu mce exit $rc"
+[ $rc = 1 ] && ok "cpu mce on the fixture (it has errors): exit 1 (4.0 task 12: never cleaner than the result)" || bad "cpu mce exit $rc"
 has "$(cat "$TMP/cm.out")" "Core 3  2 corrected" "cpu mce prints the same counts"
 "$BIN" cpu >/dev/null 2>&1; [ $? = 2 ] && ok "cpu without a subcommand: usage, exit 2" || bad "cpu without a subcommand"
 "$BIN" cpu mce --bogus >/dev/null 2>&1; [ $? = 2 ] && ok "cpu mce --bogus: exit 2" || bad "cpu mce --bogus"
 SRS_TESTING=1 SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-mixed SRS_TEST_CPUSEE_KMSG_EPERM=1 timeout 20 "$BIN" cpu mce >"$TMP/cm.out" 2>&1; rc=$?
-[ $rc = 1 ] && ok "cpu mce on a restricted log: exit 1" || bad "cpu mce restricted: exit $rc"
+[ $rc = 3 ] && ok "cpu mce on a restricted log: exit 3 (not checked)" || bad "cpu mce restricted: exit $rc"
 has "$(cat "$TMP/cm.out")" "Not checked" "... and says not checked"
 echo "== cpu mce --follow prints a report appended while it runs"
 cp "$TMP/kmsg-mixed" "$TMP/kmsg-follow"
@@ -159,7 +159,7 @@ for i in $(seq 1 40); do grep -q "Core 7: corrected" "$TMP/follow.out" 2>/dev/nu
 kill -TERM "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; frc=$?
 has "$(cat "$TMP/follow.out")" "Core 7: corrected error in the Decode Unit (bank 3)" "the new report is printed"
 has "$(cat "$TMP/follow.out")" "totals now: 6 corrected, 2 uncorrected or deferred, 1 logged but not decoded" "... with the new totals"
-[ "$frc" = 0 ] && ok "--follow ends cleanly on SIGTERM (exit 0)" || bad "--follow exit $frc"
+[ "$frc" = 1 ] && ok "--follow ends cleanly on SIGTERM; errors were seen: exit 1" || bad "--follow exit $frc"
 
 echo "== [umc-regs] (task 9): the named UMC registers, through SRS's GPU service"
 n=$("$BIN" --list | grep -c '^umc-regs\b'); [ "$n" = 1 ] && ok "--list names umc-regs once" || bad "umc-regs listed $n times"
