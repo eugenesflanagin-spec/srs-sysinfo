@@ -89,8 +89,8 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    heading (`3.2.0 - 2026-12-05`, was "unreleased"); the three places in `docs/CLI-REFERENCE.md`; the GPU Service row;
    the guide's "Version" line; a 3.2.0 `<release>` in the metainfo; the `.TH` lines; the issue forms; the snap comment;
    `make guide`. hwdata had a newer tag: the AppImage's lists now come from v0.414 (commit bd71208, pci.ids
-   2026.12.03, usb.ids 2026.11.25; sums computed here, 2026-12-05). The Flatpak manifest still names the v3.1.1
-   tarball and its sum until the v3.2.0 tag exists (then its url and sha256, as after 3.1.1).
+   2026.12.03, usb.ids 2026.11.25; sums computed here, 2026-12-05). After the v3.2.0 tag (2026-12-05) the Flatpak
+   manifest names the v3.2.0 tarball and its sum, and the AUR files are at 3.2.0-1.
 4. **Refresh the device lists** (the PCI, USB and PnP names; every final release ships the newest
    ones). The AppImage brings its own copies, pinned in `packaging/build-appimage.sh`; the
    distribution packages, the Flatpak (GNOME runtime) and the snap (Ubuntu's `hwdata`) use the
