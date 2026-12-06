@@ -34,10 +34,11 @@ static uint64_t ofmix(uint64_t k)
     k = (k ^ (k >> 33)) * c2;
     return k ^ (k >> 33);
 }
-static uint64_t okey(uint64_t seed, int step, int cycle, int pass, int worker)
+static uint64_t okey(uint64_t seed, int step, int seq, int cycle, int rep, int pass, int worker)
 {
     uint64_t k = ofmix(seed ^ 0x5352534D54455354ULL);
-    k = ofmix(k ^ (uint32_t)step); k = ofmix(k ^ (uint32_t)cycle); k = ofmix(k ^ (uint32_t)pass);
+    k = ofmix(k ^ (uint32_t)step); k = ofmix(k ^ (uint32_t)seq); k = ofmix(k ^ (uint32_t)cycle);
+    k = ofmix(k ^ (uint32_t)rep); k = ofmix(k ^ (uint32_t)pass);
     return ofmix(k ^ (uint32_t)worker);
 }
 static uint64_t ogen(uint64_t key, uint64_t idx) { return ofmix(key ^ (idx * 0x9E3779B97F4A7C15ULL)); }
@@ -81,19 +82,23 @@ static void t_gen_kat(void)
     /* the literals were computed once from ofmix above (a separate program) and are pinned here */
     CHECK_EQ(mtest_mix64(0), 0x0000000000000000ULL);
     CHECK_EQ(mtest_mix64(1), 0xB456BCFC34C2CB2CULL);
-    uint64_t k = mtest_key(SEED, 1, 0, 0, 0);
-    CHECK_EQ(k, 0x5CF19582C0EB5975ULL);
-    CHECK_EQ(mtest_gen(k, 0), 0x7F471837D54A65E0ULL);
-    CHECK_EQ(mtest_gen(k, 1), 0x49D061DB968AB797ULL);
-    CHECK_EQ(mtest_gen(k, 2), 0x84D6EA60723381BEULL);
-    CHECK_EQ(mtest_gen(k, 3), 0x64E37001BC370342ULL);
+    /* key order: seed, step, seq (sequence position), cycle, rep (repetition), pass, worker */
+    uint64_t k = mtest_key(SEED, 1, 0, 0, 0, 0, 0);
+    CHECK_EQ(k, 0xB30612AAAF347DDAULL);
+    CHECK_EQ(mtest_gen(k, 0), 0x9EBB970D50F0E2D2ULL);
+    CHECK_EQ(mtest_gen(k, 1), 0x4A71FB3E86B0372BULL);
+    CHECK_EQ(mtest_gen(k, 2), 0xD3B9665FF44D806BULL);
+    CHECK_EQ(mtest_gen(k, 3), 0xFEB47D214F26E27DULL);
+    CHECK_EQ(mtest_key(SEED, 1, 2, 0, 3, 0, 0), 0xCF242A617CF9BE34ULL);
     /* and the same values from the independent copy */
     CHECK_EQ(ofmix(1), mtest_mix64(1));
-    CHECK_EQ(okey(SEED, 1, 0, 0, 0), k);
+    CHECK_EQ(okey(SEED, 1, 0, 0, 0, 0, 0), k);
     for (uint64_t i = 0; i < 4; i++) CHECK_EQ(ogen(k, i), mtest_gen(k, i));
-    /* the nesting keeps fields apart: step 1 / cycle 0 differs from step 0 / cycle 1 */
-    CHECK(mtest_key(SEED, 1, 0, 0, 0) != mtest_key(SEED, 0, 1, 0, 0));
-    CHECK(mtest_key(SEED, 0, 0, 0, 1) != mtest_key(SEED, 0, 0, 1, 0));
+    /* the nesting keeps fields apart, and every field changes the key */
+    CHECK(mtest_key(SEED, 1, 0, 0, 0, 0, 0) != mtest_key(SEED, 0, 0, 1, 0, 0, 0));
+    CHECK(mtest_key(SEED, 0, 0, 0, 0, 0, 1) != mtest_key(SEED, 0, 0, 0, 0, 1, 0));
+    CHECK(mtest_key(SEED, 0, 1, 0, 0, 0, 0) != mtest_key(SEED, 0, 0, 0, 0, 0, 0));      /* seq */
+    CHECK(mtest_key(SEED, 0, 0, 0, 1, 0, 0) != mtest_key(SEED, 0, 0, 0, 0, 0, 0));      /* rep */
 }
 
 /* ---------------------------------------------------------------- multi-worker runs (threads) */
@@ -179,20 +184,21 @@ static void t_algo_cross_peer(void)
 
 /* ---------------------------------------------------------------- known answers */
 
-/* mtest_area_sum after one repetition on 1 MiB, seed SEED, step 1, cycle 0, worker 0, chunk = area. Computed once from
- * this implementation and pinned: a silent change to any test's data shows here. */
+/* mtest_area_sum after one repetition on 1 MiB, seed SEED, step 1, seq 0, cycle 0, repetition 0, worker 0, chunk = area.
+ * Computed once from this implementation and pinned (re-pinned in fix round 1: the key gained seq and rep): a silent
+ * change to any test's data shows here. */
 static const uint64_t kat_sum[MT_NTESTS] = {
-    0x007D997577BA0F83ULL, /* own-address */
+    0xD4C427BD03A97783ULL, /* own-address */
     0x356761816622C383ULL, /* walking */
     0x5C340A0E311D0383ULL, /* pattern: ends on ~0x5555... = 0xAAAA... */
     0x3965BF7A845D0383ULL, /* march */
     0x3C49BF94A93D0383ULL, /* moving-inv */
-    0x85FEDB9F856E6DFCULL, /* random */
-    0x0A5B32D2D5545272ULL, /* random-inv */
-    0x23EB230ACF97C323ULL, /* block-move */
-    0x23EB230ACF97C323ULL, /* wide-move: the same data as block-move, written by the vector kernels */
-    0x1C5669F5B2D8D6B6ULL, /* scatter */
-    0x8409AAEB87B601B6ULL, /* stride */
+    0x78EB8E18601B5A2DULL, /* random */
+    0x711A46BA52C140CEULL, /* random-inv */
+    0xB23712742008555BULL, /* block-move */
+    0xB23712742008555BULL, /* wide-move: the same data as block-move, written by the vector kernels */
+    0x869E8AC34723FDB6ULL, /* scatter */
+    0xAF30643C0FBDDEA9ULL, /* stride */
     0x5C340A0E311D0383ULL, /* fade: ends on ~0x5555..., as pattern */
 };
 static int print_kat;
@@ -240,6 +246,8 @@ static void t_algo_flush_rule(void)
     CHECK(mtest_flush_needed(64u << 20, 2, 32ULL << 20) == 0);
     CHECK(mtest_flush_needed(16u << 20, 4, 32ULL << 20) == 0);      /* exactly 2 x LLC: not below it */
     CHECK(mtest_flush_needed(16u << 20, 4, (32ULL << 20) + 1) == 1);
+    CHECK(mtest_flush_needed(64u << 20, 2, 0) == 1);               /* R3-3: an unknown LLC (0) means flush */
+    CHECK(mtest_flush_needed((size_t)-1, 64, 0) == 1);
     size_t words = 4 * MIB / 8, cw = MIB / 8;
     uint64_t *a = aalloc(words);
     mtest_step st = mkstep(MT_RANDOM);
@@ -446,14 +454,14 @@ static void t_algo_rot_random(void)
     mtest_job j = mkjob(&st, a, words);
     mtest_jobres r = run(&j);
     CHECK(r.errors == 0);
-    uint64_t g = ogen(okey(SEED, 1, 0, 3, 0), 1000);                /* the last pass (3) left its data */
+    uint64_t g = ogen(okey(SEED, 1, 0, 0, 0, 3, 0), 1000);          /* the last pass (3) left its data */
     CHECK_EQ(a[1000], g ^ orotl(g, 7));
     st.rot = 0; r = run(&j);
     CHECK_EQ(a[1000], g);
     /* random-inv with rot: the final sweep leaves ~(g ^ rotl(g, rot)) of its last pass (1) */
     mtest_step ri = mkstep(MT_RANDOM_INV); ri.rot = 5;
     j = mkjob(&ri, a, words); r = run(&j);
-    uint64_t g1 = ogen(okey(SEED, 1, 0, 1, 0), 1000);
+    uint64_t g1 = ogen(okey(SEED, 1, 0, 0, 0, 1, 0), 1000);
     CHECK(r.errors == 0); CHECK_EQ(a[1000], ~(g1 ^ orotl(g1, 5)));
     /* random with reverse_verify doubles its verify reads */
     st.rot = 0; st.reverse_verify = 0;
@@ -555,6 +563,78 @@ static void t_algo_detects(void)
     free(a);
 }
 
+/* R3-2: new data every repetition and at every sequence position (spec 5.2 "new seed every pass") */
+static void t_algo_rep_seq_data(void)
+{
+    size_t words = 64 * 1024 / 8; uint64_t *a = aalloc(words);
+    mtest_step st = mkstep(MT_RANDOM);
+    mtest_job j = mkjob(&st, a, words);
+    j.units = 2; run(&j);                                           /* one chunk: unit 1 = repetition 1 */
+    CHECK_EQ(a[1000 % words], ogen(okey(SEED, 1, 0, 0, 1, 3, 0), 1000 % words));
+    j.units = 1; j.seq = 2; run(&j);                                /* the same step at sequence position 2 */
+    CHECK_EQ(a[5], ogen(okey(SEED, 1, 2, 0, 0, 3, 0), 5));
+    CHECK(okey(SEED, 1, 2, 0, 0, 3, 0) != okey(SEED, 1, 0, 0, 0, 3, 0));
+    /* own-address / scatter / stride / random-inv / move: repetition 1 leaves other data than repetition 0 */
+    static const int keyed[] = { MT_OWN_ADDRESS, MT_RANDOM_INV, MT_BLOCK_MOVE, MT_WIDE_MOVE, MT_SCATTER, MT_STRIDE };
+    for (size_t q = 0; q < sizeof keyed / sizeof *keyed; q++) {
+        mtest_step s2 = mkstep(keyed[q]);
+        j = mkjob(&s2, a, words); j.units = 1; run(&j);
+        uint64_t s0 = mtest_area_sum(a, words);
+        j.units = 2; run(&j);
+        if (mtest_area_sum(a, words) == s0) printf("  %s: repetition 1 wrote the same data\n", tname(keyed[q]));
+        CHECK(mtest_area_sum(a, words) != s0);
+    }
+    /* pattern: the rotation advances with the repetition (pass p of repetition r: rotl(P, rot * (2r + p))) */
+    mtest_step pt = mkstep(MT_PATTERN); pt.rot = 7; pt.have_pattern = 1; pt.pattern = 0x0123456789ABCDEFULL;
+    j = mkjob(&pt, a, words); j.units = 3;
+    mtest_jobres r = run(&j);
+    CHECK(r.errors == 0);
+    CHECK_EQ(a[0], ~orotl(0x0123456789ABCDEFULL, 7 * (2 * 2 + 1)));
+    free(a);
+}
+
+/* R3-1: with flush == 0, a sweep that reverses direction first flushes its starting end, min(n, 2 x LLC / workers) */
+static void t_algo_reversal_flush(void)
+{
+    size_t words = MIB / 8; uint64_t *a = aalloc(words);
+    static const struct { int test, rv; unsigned long long per_unit; } want[] = {
+        { MT_OWN_ADDRESS, 0, 0 }, { MT_WALKING, 0, 0 }, { MT_PATTERN, 0, 0 }, { MT_PATTERN, 1, 2 }, { MT_MARCH, 0, 1 },
+        { MT_MOVING_INV, 0, 4 }, { MT_MOVING_INV, 1, 4 }, { MT_RANDOM, 0, 0 }, { MT_RANDOM, 1, 4 }, { MT_RANDOM_INV, 0, 0 },
+        { MT_BLOCK_MOVE, 0, 0 }, { MT_WIDE_MOVE, 0, 0 }, { MT_SCATTER, 0, 0 }, { MT_STRIDE, 0, 0 } };
+    for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
+        mtest_step st = mkstep(want[i].test); st.reverse_verify = want[i].rv;
+        mtest_job j = mkjob(&st, a, words); j.units = 2; j.chunk_words = words / 2; j.flush = 0;
+        j.llc_bytes = 64 * 1024; j.nworkers = 2;                     /* share: 2 x 64 KiB / 2 = 64 KiB = 8192 words */
+        mtest_cnt.rev_flushes = mtest_cnt.rev_words = 0;
+        mtest_jobres r = run(&j);
+        CHECK(r.errors == 0);
+        if (mtest_cnt.rev_flushes != 2 * want[i].per_unit)
+            printf("  %s rv %d: %llu reversal flushes, want %llu\n", tname(want[i].test), want[i].rv, mtest_cnt.rev_flushes, 2 * want[i].per_unit);
+        CHECK_EQ(mtest_cnt.rev_flushes, 2 * want[i].per_unit);
+        CHECK_EQ(mtest_cnt.rev_words, 2 * want[i].per_unit * 8192);
+        /* an unknown LLC flushes the whole chunk; with the flush rule on, the full flush already covers it */
+        j.llc_bytes = 0; mtest_cnt.rev_flushes = mtest_cnt.rev_words = 0; run(&j);
+        CHECK_EQ(mtest_cnt.rev_words, 2 * want[i].per_unit * (words / 2));
+        j.flush = 1; mtest_cnt.rev_flushes = 0; run(&j);
+        CHECK_EQ(mtest_cnt.rev_flushes, 0);
+    }
+    /* block-move verifies in the order the copy wrote: Y[k-1] down to Y[0], then Y[h-1] down to Y[k] (here copy 0: Y = B) */
+    size_t n = 64, h = 32, k = 8;
+    uint64_t *b = aalloc(n); unsigned *ord = calloc(n, sizeof *ord); unsigned char cw[64], cv[64];
+    mtest_cnt.cov_base = b; mtest_cnt.cov_words = n; mtest_cnt.cov_w = cw; mtest_cnt.cov_v = cv;
+    mtest_cnt.cov_ord = ord; mtest_cnt.cov_next = 0;
+    mtest_step bm = mkstep(MT_BLOCK_MOVE); bm.shift_k = 1;          /* 1 line = 8 words */
+    mtest_job j = mkjob(&bm, b, n); run(&j);
+    mtest_cnt.cov_ord = NULL; mtest_cnt.cov_base = NULL;
+    const unsigned *B = ord + h;
+    int inorder = B[k - 1] != 0;
+    for (size_t t = 1; t < k; t++) inorder &= B[k - 1 - t] > B[k - t];
+    inorder &= B[h - 1] > B[0];
+    for (size_t t = 1; t < h - k; t++) inorder &= B[h - 1 - t] > B[h - t];
+    CHECK(inorder);
+    free(ord); free(b); free(a);
+}
+
 /* ---------------------------------------------------------------- the built-ins' estimates (spec 6.2) */
 
 static void t_builtin_estimates(void)
@@ -582,12 +662,12 @@ int main(int argc, char **argv)
     void (*const t[])(void) = { t_gen_kat, t_algo_clean_all, t_algo_cross_peer, t_algo_kat_sums, t_algo_flush_rule,
                                 t_algo_units, t_algo_fade_wait, t_algo_chunk_bigger_than_area, t_algo_odd_sizes,
                                 t_algo_isa_clamp, t_algo_reverse_verify, t_algo_reverse_verify_moving_inv,
-                                t_algo_rot_random, t_algo_r_table, t_algo_stop_boundary, t_algo_detects, t_builtin_estimates };
+                                t_algo_rot_random, t_algo_r_table, t_algo_stop_boundary, t_algo_detects, t_algo_rep_seq_data, t_algo_reversal_flush, t_builtin_estimates };
     static const char *const nm[] = { "t_gen_kat", "t_algo_clean_all", "t_algo_cross_peer", "t_algo_kat_sums",
                                       "t_algo_flush_rule", "t_algo_units", "t_algo_fade_wait", "t_algo_chunk_bigger_than_area",
                                       "t_algo_odd_sizes", "t_algo_isa_clamp", "t_algo_reverse_verify",
                                       "t_algo_reverse_verify_moving_inv", "t_algo_rot_random", "t_algo_r_table",
-                                      "t_algo_stop_boundary", "t_algo_detects", "t_builtin_estimates" };
+                                      "t_algo_stop_boundary", "t_algo_detects", "t_algo_rep_seq_data", "t_algo_reversal_flush", "t_builtin_estimates" };
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) { int f0 = fails; t[i](); printf("%s %s\n", fails == f0 ? "ok  " : "FAIL", nm[i]); fflush(stdout); }
     printf("memtest-algo-unit: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

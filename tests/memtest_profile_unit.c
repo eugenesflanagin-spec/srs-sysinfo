@@ -777,6 +777,86 @@ static void t_tm5_carried(void)
     mtp_free(p); free(p);
 }
 
+/* Fix round 1 (Task 3): the cut sites t_tm5_carried does not reach, UTF-8 safe cuts, the fade Wait default */
+static int utf8_ok(const char *s)
+{
+    const unsigned char *u = (const unsigned char *)s;
+    while (*u) {
+        int n = *u < 0x80 ? 0 : (*u & 0xE0) == 0xC0 ? 1 : (*u & 0xF0) == 0xE0 ? 2 : (*u & 0xF8) == 0xF0 ? 3 : -1;
+        if (n < 0) return 0;
+        u++;
+        for (int i = 0; i < n; i++, u++) if ((*u & 0xC0) != 0x80) return 0;
+    }
+    return 1;
+}
+static int ends_with(const char *s, const char *e) { size_t a = strlen(s), b = strlen(e); return a >= b && !strcmp(s + a - b, e); }
+static void t_mtp_cut_sites(void)
+{
+    mtest_profile *p = calloc(1, sizeof *p); char why[256] = "", big[8000];
+    /* mtp_ranges: whole and cut */
+    unsigned char fl[MTP_MAX_STEPS] = { 0 }; char rg[160];
+    fl[0] = fl[2] = fl[3] = fl[7] = 1;
+    mtp_ranges(fl, MTP_MAX_STEPS, rg, sizeof rg); CHECK(!strcmp(rg, "0, 2-3, 7"));
+    memset(fl, 0, sizeof fl); for (int i = 0; i < MTP_MAX_STEPS; i += 2) fl[i] = 1;
+    char small[20]; mtp_ranges(fl, MTP_MAX_STEPS, small, sizeof small);
+    CHECK(!strcmp(small, "0, 2, 4, 6, 8, ...")); if (strcmp(small, "0, 2, 4, 6, 8, ...")) printf("  ranges: %s\n", small);
+    /* the raw P0 / P1 / Par columns (24) and the function column (80) */
+    const char *lng = "0x0000000000000000000000000001";                              /* 30 characters, value 1 */
+    char fn[100]; memset(fn, 'F', 90); fn[90] = 0;
+    snprintf(big, sizeof big, "Memory Test config file v0.02\n[Main Section]\nTests=3\nTest Sequence=0,1,2\n"
+             "[Test0]\nFunction=SimpleTest\nPattern Mode=1\nPattern Param0=%s\nPattern Param1=%s\nParameter=%s\n"
+             "[Test1]\nFunction=MirrorMove\nParameter=%s\n[Test2]\nFunction=%s\n", lng, lng, lng, lng, fn);
+    CHECK(mtp_parse_tm5(big, strlen(big), "cut.cfg", p, why, sizeof why) == 0);
+    const mtest_step *t = stp(p, 0);
+    CHECK(t && !strcmp(t->src_line, "SimpleTest PM 1, P0 0x0000000000000000000000..., P1 0x0000000000000000000000..., "
+                                     "Par 0x0000000000000000000000..., whole area"));
+    if (t) printf("  raw columns: %s\n", t->src_line);
+    t = stp(p, 1); CHECK(t && !strcmp(t->src_line, "MirrorMove, Parameter 0x0000000000000000000000..."));
+    char want[100]; snprintf(want, sizeof want, "%.80s...", fn);
+    t = stp(p, 2); CHECK(t && !strcmp(t->src_line, want));
+    mtp_free(p);
+    /* a note longer than 160 characters is cut to 159 and ends with "..." */
+    char seq[600]; size_t l = (size_t)snprintf(seq, sizeof seq, "0");
+    for (int i = 1; i < MTP_MAX_STEPS; i += 2) l += (size_t)snprintf(seq + l, sizeof seq - l, ",%d", i);
+    l = (size_t)snprintf(big, sizeof big, "Memory Test config file v0.02\n[Main Section]\nTests=64\nTest Sequence=%s\n", seq);
+    for (int i = 0; i < MTP_MAX_STEPS; i += 2) l += (size_t)snprintf(big + l, sizeof big - l, "[Test%d]\nFunction=MirrorMove\n", i);
+    CHECK(mtp_parse_tm5(big, strlen(big), "note.cfg", p, why, sizeof why) == 0);
+    int cut = 0;
+    for (int i = 0; i < p->nnote; i++)
+        if (!strncmp(p->note[i], "Sequence entries 1, 3", 21)) { cut = strlen(p->note[i]) == 159 && ends_with(p->note[i], "..."); printf("  note: %s\n", p->note[i]); }
+    CHECK(cut);
+    mtp_free(p);
+    /* the .srsmt unknown test name is cut with "..." (50) */
+    char tn[80]; memset(tn, 'x', 70); tn[70] = 0;
+    snprintf(big, sizeof big, "[Profile]\nFormat=srs-memtest-1\nSequence=0\n[Step0]\nTest=%s\n", tn);
+    CHECK(mtp_parse_srs(big, strlen(big), "u.srsmt", p, why, sizeof why) == 0);
+    snprintf(want, sizeof want, "Test '%.50s...' is not known to this SRS version", tn);
+    CHECK(!strcmp(p->step[0].unavailable, want));
+    mtp_free(p);
+    /* UTF-8: no cut splits a character (é = 2 bytes; "a" + 40 x é puts byte 60 inside one) */
+    char ut[200] = "a"; for (int i = 0; i < 40; i++) strcat(ut, "\xC3\xA9");
+    snprintf(big, sizeof big, "Memory Test config file v0.02\n[Main Section]\nConfig Name=%s\nConfig Author=%s\nTests=1\n"
+             "Test Sequence=0\nOdd Key=%s\n[Test0]\nFunction=%s\n", ut, ut, ut, ut);
+    CHECK(mtp_parse_tm5(big, strlen(big), ut, p, why, sizeof why) == 0);
+    CHECK(utf8_ok(p->name)); CHECK(strstr(p->name, "...") != NULL); CHECK(utf8_ok(p->author));
+    CHECK(utf8_ok(p->step[0].unavailable)); CHECK(utf8_ok(p->step[0].src_line));
+    for (int i = 0; i < p->nnote; i++) { if (!utf8_ok(p->note[i])) printf("  bad UTF-8 note: %s\n", p->note[i]); CHECK(utf8_ok(p->note[i])); }
+    char sum[16384]; mtp_summary(p, 4, "AVX2", sum, sizeof sum); CHECK(utf8_ok(sum));
+    mtp_free(p);
+    /* a note cut at 160 inside a character: a long key of é's in [Main Section] */
+    char uk[400] = ""; for (int i = 0; i < 100; i++) strcat(uk, "\xC3\xA9");
+    snprintf(big, sizeof big, "Memory Test config file v0.02\n[Main Section]\nTests=1\nTest Sequence=0\n%s=%s\n[Test0]\nFunction=MirrorMove\n", uk, uk);
+    CHECK(mtp_parse_tm5(big, strlen(big), "k.cfg", p, why, sizeof why) == 0);
+    for (int i = 0; i < p->nnote; i++) CHECK(utf8_ok(p->note[i]));
+    mtp_free(p);
+    snprintf(big, sizeof big, "[Profile]\nFormat=srs-memtest-1\nSequence=0\n[Step0]\nTest=fade\n%s=%s\n", uk, uk);
+    CHECK(mtp_parse_srs(big, strlen(big), "k.srsmt", p, why, sizeof why) == 0);
+    for (int i = 0; i < p->nnote; i++) CHECK(utf8_ok(p->note[i]));
+    /* the fade Wait default is 60 (spec 5.2) */
+    CHECK(p->step[0].wait_s == 60); CHECK(mtest_fade_wait_s(&p->step[0]) == 60);
+    mtp_free(p); free(p);
+}
+
 static void t_mtp_builtin_null(void)
 {
     mtest_profile *p = calloc(1, sizeof *p);
@@ -797,10 +877,10 @@ int main(int argc, char **argv)
     }
     void (*const t[])(void) = { t_mtp_standard, t_mtp_builtins_parse, t_mtp_roundtrip, t_mtp_bad_number, t_mtp_unknown_keys,
                                 t_mtp_unknown_test, t_mtp_limits, t_mtp_crlf_nofinal,
-                                t_mtini_strict_lenient, t_tm5_quirks, t_tm5_pattern_rule, t_tm5_random_seed, t_tm5_wide_hex, t_tm5_zero_params, t_tm5_refresh, t_tm5_unknown_fn, t_tm5_golden, t_tm5_limits, t_tm5_lenient, t_mtp_load_detect, t_mtp_recent, t_mtp_user_dir, t_mtp_roundtrip_unavailable, t_mtp_oversize_srs, t_mtp_builtin_null, t_tm5_carried };
+                                t_mtini_strict_lenient, t_tm5_quirks, t_tm5_pattern_rule, t_tm5_random_seed, t_tm5_wide_hex, t_tm5_zero_params, t_tm5_refresh, t_tm5_unknown_fn, t_tm5_golden, t_tm5_limits, t_tm5_lenient, t_mtp_load_detect, t_mtp_recent, t_mtp_user_dir, t_mtp_roundtrip_unavailable, t_mtp_oversize_srs, t_mtp_builtin_null, t_tm5_carried, t_mtp_cut_sites };
     static const char *const nm[] = { "t_mtp_standard", "t_mtp_builtins_parse", "t_mtp_roundtrip", "t_mtp_bad_number",
                                       "t_mtp_unknown_keys", "t_mtp_unknown_test", "t_mtp_limits", "t_mtp_crlf_nofinal",
-                                      "t_mtini_strict_lenient", "t_tm5_quirks", "t_tm5_pattern_rule", "t_tm5_random_seed", "t_tm5_wide_hex", "t_tm5_zero_params", "t_tm5_refresh", "t_tm5_unknown_fn", "t_tm5_golden", "t_tm5_limits", "t_tm5_lenient", "t_mtp_load_detect", "t_mtp_recent", "t_mtp_user_dir", "t_mtp_roundtrip_unavailable", "t_mtp_oversize_srs", "t_mtp_builtin_null", "t_tm5_carried" };
+                                      "t_mtini_strict_lenient", "t_tm5_quirks", "t_tm5_pattern_rule", "t_tm5_random_seed", "t_tm5_wide_hex", "t_tm5_zero_params", "t_tm5_refresh", "t_tm5_unknown_fn", "t_tm5_golden", "t_tm5_limits", "t_tm5_lenient", "t_mtp_load_detect", "t_mtp_recent", "t_mtp_user_dir", "t_mtp_roundtrip_unavailable", "t_mtp_oversize_srs", "t_mtp_builtin_null", "t_tm5_carried", "t_mtp_cut_sites" };
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) { int f0 = fails; t[i](); printf("%s %s\n", fails == f0 ? "ok  " : "FAIL", nm[i]); }
     printf("memtest-profile-unit: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

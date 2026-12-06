@@ -134,14 +134,36 @@ typedef struct {
     int t5sect, t5seen, t5tests, t5have_tests, t5maxn;
     char t5name[96];
     int t5seq[MTP_MAX_SEQ], t5nseq, t5have_seq, t5seqline;
-    struct t5test { int line, enable, time_pct, pm; char func[64]; unsigned long long p0, p1, par; char rp0[32], rp1[32], rpar[32]; long blk; } t5x[MTP_MAX_STEPS];
+    struct t5test { int line, enable, time_pct, pm; char func[128]; unsigned long long p0, p1, par; char rp0[32], rp1[32], rpar[32]; long blk; } t5x[MTP_MAX_STEPS];
 } ps_t;
 
+/* UTF-8: the length of s[0..max) moved back so it never ends inside a multi-byte character */
+static size_t u8_cut(const char *s, size_t len, size_t max)
+{
+    if (len <= max) return len;
+    while (max > 0 && ((unsigned char)s[max] & 0xC0) == 0x80) max--;
+    return max;
+}
+/* drop any multi-byte character a "%.Ns" cut has left incomplete (lead byte without all its continuation bytes) */
+static void u8_fix(char *s)
+{
+    unsigned char *r = (unsigned char *)s, *w = r;
+    while (*r) {
+        int n = *r < 0x80 ? 0 : (*r & 0xE0) == 0xC0 ? 1 : (*r & 0xF0) == 0xE0 ? 2 : (*r & 0xF8) == 0xF0 ? 3 : -1;
+        int ok = n >= 0;
+        for (int i = 1; ok && i <= n; i++) if ((r[i] & 0xC0) != 0x80) ok = 0;
+        if (n < 0 && (*r & 0xC0) == 0x80) { r++; continue; }               /* a stray continuation byte */
+        if (!ok) { r++; while ((*r & 0xC0) == 0x80) r++; continue; }    /* an incomplete character */
+        for (int i = 0; i <= n; i++) *w++ = *r++;
+    }
+    *w = 0;
+}
 static void note(ps_t *s, const char *fmt, ...)
 {
     mtest_profile *p = s->p; char b[160];
     va_list ap; va_start(ap, fmt); int r = vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
-    if (r >= (int)sizeof b) memcpy(b + sizeof b - 4, "...", 4);                /* a cut note ends with "..." */
+    if (r >= (int)sizeof b) memcpy(b + u8_cut(b, sizeof b - 1, sizeof b - 4), "...", 4);   /* a cut note ends with "..." */
+    u8_fix(b);
     if (p->nnote < MTP_MAX_NOTES - 1) snprintf(p->note[p->nnote++], sizeof p->note[0], "%s", b);
     else if (p->nnote == MTP_MAX_NOTES - 1) snprintf(p->note[p->nnote++], sizeof p->note[0], "(more notes are not shown)");
 }
@@ -150,13 +172,14 @@ static int keyidx(const char *const *tab, int n, const char *k)
     for (int i = 0; i < n; i++) if (!strcasecmp(tab[i], k)) return i;
     return -1;
 }
-static void clip(char *d, size_t dn, const char *v) { snprintf(d, dn, "%.60s%s", v, strlen(v) > 60 ? "..." : ""); }
-/* v cut to max characters; a cut one ends with "..." */
+/* v cut to max bytes, never inside a UTF-8 character; a cut one ends with "..." */
 static const char *cut(char *d, size_t dn, const char *v, int max)
 {
-    snprintf(d, dn, "%.*s%s", max, v, strlen(v) > (size_t)max ? "..." : "");
+    size_t l = strlen(v), k = u8_cut(v, l, (size_t)max);
+    snprintf(d, dn, "%.*s%s", (int)k, v, k < l ? "..." : "");
     return d;
 }
+static void clip(char *d, size_t dn, const char *v) { cut(d, dn, v, 60); }
 
 /* A value error: "Step3 ChunkMB=abc: not a number" (+ " (line N)" when line > 0). */
 static int vbad(ps_t *s, int line, const char *sec, const char *key, const char *val, const char *msg)
@@ -276,7 +299,7 @@ static void step_defaults(mtest_step *t, int num)
 {
     memset(t, 0, sizeof *t);
     t->num = num; t->test = MT_NONE; t->enabled = 1; t->time_pct = 100; t->isa = CM_ISA_AUTO;
-    t->rounds = 4; t->stride_s = 3; t->wait_s = 30;          /* stride: s0 = 3 (Task 3 rule) */
+    t->rounds = 4; t->stride_s = 3; t->wait_s = 60;          /* stride: s0 = 3 (Task 3 rule); fade Wait 60 (spec 5.2) */
 }
 
 static int do_step(ps_t *s, int line, const char *key, const char *val)
@@ -295,7 +318,7 @@ static int do_step(ps_t *s, int line, const char *key, const char *val)
         if (i < MT_NTESTS) { t->test = i; t->unavailable[0] = 0; t->test_id[0] = 0; }
         else {
             t->test = MT_NONE; snprintf(t->test_id, sizeof t->test_id, "%.63s", val);
-            snprintf(t->unavailable, sizeof t->unavailable, "Test '%.50s' is not known to this SRS version", val);
+            char c50[64]; snprintf(t->unavailable, sizeof t->unavailable, "Test '%s' is not known to this SRS version", cut(c50, sizeof c50, val, 50));
             note(s, "%s Test=%.60s: not available in this SRS version, the step is skipped", sec, val);
         }
         break; }
@@ -517,17 +540,19 @@ enum { T5_NONE, T5_MAIN, T5_GLOBAL, T5_TEST, T5_OTHER };
 #define MAX_SHIFT (1LL << 30)
 
 /* "0, 2-3, 7": runs of consecutive numbers (flag[] set) */
-static void ranges(const unsigned char *flag, int n, char *d, size_t dn)
+void mtp_ranges(const unsigned char *flag, int n, char *d, size_t dn)
 {
-    char all[MTP_MAX_STEPS * 8 + 8]; size_t l = 0; all[0] = 0;
-    for (int i = 0; i < n; ) {
+    size_t l = 0;
+    if (!d || !dn) return;
+    d[0] = 0;
+    for (int i = 0; i < n; ) {                      /* whole entries only; a cut list ends with ", ..." */
         if (!flag[i]) { i++; continue; }
         int j = i; while (j + 1 < n && flag[j + 1]) j++;
-        int w = j > i ? snprintf(all + l, sizeof all - l, "%s%d-%d", l ? ", " : "", i, j) : snprintf(all + l, sizeof all - l, "%s%d", l ? ", " : "", i);
-        if (w < 0 || (size_t)w >= sizeof all - l) break;
-        l += (size_t)w; i = j + 1;
+        char e[32]; int w = j > i ? snprintf(e, sizeof e, "%s%d-%d", l ? ", " : "", i, j) : snprintf(e, sizeof e, "%s%d", l ? ", " : "", i);
+        int more = 0; for (int q = j + 1; q < n; q++) if (flag[q]) { more = 1; break; }
+        if (l + (size_t)w + (more ? 5 : 0) >= dn) { if (l + 5 < dn) memcpy(d + l, ", ...", 6); else if (dn > 4) memcpy(d + dn - 4, "...", 4); return; }
+        memcpy(d + l, e, (size_t)w + 1); l += (size_t)w; i = j + 1;
     }
-    cut(d, dn, all, (int)dn - 4);                   /* a cut list ends with "..." */
 }
 
 static void t5_timesuffix(char *d, size_t dn, int time_pct)
@@ -828,7 +853,7 @@ int mtp_parse_tm5(const char *text, size_t n, const char *path, mtest_profile *p
                     }
                 }
                 if (nskip) {
-                    ranges(def, MTP_MAX_STEPS, rg, sizeof rg);
+                    mtp_ranges(def, MTP_MAX_STEPS, rg, sizeof rg);
                     note(s, "Sequence %s %s skipped: this profile defines tests %s only", nskip > 1 ? "entries" : "entry", list, rg);
                 }
                 for (int i = 0; i < s->t5nseq; i++) {
@@ -841,7 +866,7 @@ int mtp_parse_tm5(const char *text, size_t n, const char *path, mtest_profile *p
                 unsigned char rest[MTP_MAX_STEPS] = { 0 }; int nrest = 0;
                 for (int i = 0; i < MTP_MAX_STEPS; i++) if (def[i] && !inseq[i]) { rest[i] = 1; nrest++; }
                 if (nrest) {
-                    ranges(rest, MTP_MAX_STEPS, rg, sizeof rg);
+                    mtp_ranges(rest, MTP_MAX_STEPS, rg, sizeof rg);
                     note(s, nrest > 1 ? "Tests %s are defined but not in the sequence." : "Test %s is defined but not in the sequence.", rg);
                 }
             } else {

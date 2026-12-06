@@ -5,13 +5,14 @@
  * One job runs `units` chunk-repetitions. One unit = one full repetition of the test (spec 5.2 "One repetition") over one
  * chunk, every phase over the chunk before the next. Unit u works on chunk u % chunks, repetition u / chunks.
  *
- * The data rules (Task 4's oracle restates them). i = word index in the area, K = mtest_key(seed, step, cycle, pass,
- * worker) with the job's step/cycle/worker, rotl = rotate left (by 0 = unchanged). "pass" in an error record is the
+ * The data rules (Task 4's oracle restates them). i = word index in the area, K = mtest_key(seed, step, seq, cycle, rep,
+ * pass, worker) with the job's step/seq/cycle/worker and rep = the repetition (unit / chunks), so every repetition and
+ * every sequence position gets new data (R3-2). rotl = rotate left (by 0 = unchanged). "pass" in an error record is the
  * phase number given for each test below.
  *   own-address  K = key(.., pass 0, ..). pass 0 writes i ^ K, verifies; pass 1 writes ~(i ^ K), verifies.
  *   walking      b = start_bit + 7 * cycle + repetition. pass 0: 1 << ((i + b) & 63); pass 1: the complement.
- *   pattern      P = pattern (have_pattern) else 0x5555555555555555. pass p writes rotl(P, rot * p) (pass 1 complemented),
- *                verifies upward; reverse_verify adds a downward verify after each upward one.
+ *   pattern      P = pattern (have_pattern) else 0x5555555555555555. pass p of repetition r writes rotl(P, rot * (2r + p))
+ *                (pass 1 complemented), verifies upward; reverse_verify adds a downward verify after each upward one.
  *   march        D = pattern (have_pattern) else 0. up(w D); up(r D, w ~D); up(r ~D, w D); down(r D, w ~D);
  *                down(r ~D, w D); down(r D). pass = element 0..5.
  *   moving-inv   P0 = rotl(pattern (have_pattern) else 1, rot). Round r (0..rounds-1, default 4) uses P = rotl(P0, q),
@@ -23,12 +24,14 @@
  *   block-move / wide-move  The chunk splits into halves A = [lo, lo+h) and B = [lo+h, lo+2h), h = floor(n / 2).
  *                k = shift_k mod (h / 8) lines, times 8 words (h >= 8), or shift_k mod h words (0 < h < 8), or 0 (h == 0).
  *                Copy c = 0..7 (pass = c), K_c = key(.., c, ..): even copies fill A[j] = gen(K_c, j), copy
- *                B[(h - 1 - j + k) % h] = A[j], verify B; odd copies do the same with A and B swapped. An odd leftover
+ *                B[(h - 1 - j + k) % h] = A[j], verify B in the order the copy wrote it (B[k-1] down to B[0], then
+ *                B[h-1] down to B[k]); odd copies do the same with A and B swapped. An odd leftover
  *                word lo + 2h is written gen(K_0, 2h) with copy 0's fill and verified with copy 0's verify.
  *                wide-move: vector loads and non-temporal stores at the job's ISA (scalar for any unaligned head and tail).
  *   scatter      2 passes. n = chunk words, M = smallest power of two >= n. Order: x(t+1) = (a * x(t) + c) mod M,
- *                x(0) = 0, a = (mix64(K) << 2) | 1, c = mix64(K ^ 1) | 1 (full period: a % 4 == 1, c odd), values >= n
- *                skipped (cycle walking). Write gen(K, lo + x) in that order; verify in the order of K' = mix64(K ^ 2).
+ *                x(0) = 0, visiting x(1)..x(M) (x(M) = 0), a = (mix64(K) << 2) | 1, c = mix64(K ^ 1) | 1 (full period:
+ *                a % 4 == 1, c odd), values >= n skipped (cycle walking). Write gen(K, lo + x) in that order; verify in
+ *                the order of K' = mix64(K ^ 2).
  *   stride       K = key(.., 0, ..). Fill gen(K, i), then for s = s0, s0+2, s0+4, s0+6 (s0 = stride_s; pass = 0..3)
  *                visit every 64-byte line of the chunk once in the order 0, 2^s, 2*2^s, ..., 1, 1+2^s, ...: read, check
  *                and write the complement of each word.
@@ -39,9 +42,11 @@
  * comes from DRAM; any correct re-read = MTE_READ, both wrong = MTE_STORED; on_error is called; then the expected value is
  * written back (that write-back is not a write phase).
  *
- * DRAM, not cache: job.flush = mtest_flush_needed(chunk bytes, workers, LLC bytes). With it set, the chunk is flushed with
- * CLFLUSHOPT (CLFLUSH without it) + sfence before every verify or read-check sweep; wide-move writes with non-temporal
- * stores in every run instead. res.flushes counts the units that were flushed, res.nt_chunks the units written with
+ * DRAM, not cache: job.flush = mtest_flush_needed(chunk bytes, workers, LLC bytes; an unknown LLC = flush). With it set,
+ * the chunk is flushed with CLFLUSHOPT (CLFLUSH without it) + sfence before every verify or read-check sweep; wide-move
+ * writes with non-temporal stores in every run instead. With it clear, a sweep that reverses direction (march's first
+ * down element, moving-inv's down verify, the reverse_verify passes of pattern and random) first flushes its starting
+ * end, min(n, 2 x llc_bytes / nworkers) bytes (R3-1). res.flushes counts the units that were flushed, res.nt_chunks the units written with
  * non-temporal stores.
  *
  * Stop is checked only at unit (chunk) boundaries: a chunk is never left half-checked.
@@ -77,6 +82,7 @@ typedef struct {
     uint64_t *peer; size_t peer_words;       /* cross-check: the area this worker verifies, worker (w-1+n) % n's (NULL = own) */
     unsigned long long units;                /* chunk-repetitions */
     size_t chunk_words; int flush, isa;      /* isa: resolved, never CM_ISA_AUTO (clamped to the CPU's best anyway) */
+    unsigned long long llc_bytes;            /* last-level cache (0 = unknown): the reversal flush, 2 x LLC / nworkers */
     const int *stop;                         /* __atomic_load_n, at chunk boundaries */
     pthread_barrier_t *barrier;              /* cross-check lockstep, NULL otherwise */
     void (*on_error)(void *u, const mtest_err *e);
@@ -93,7 +99,7 @@ typedef struct {
 } mtest_jobres;
 
 uint64_t mtest_mix64(uint64_t x);                       /* MurmurHash3 fmix64 (as burner.c mix64) */
-uint64_t mtest_key(uint64_t seed, int step, int cycle, int pass, int worker);
+uint64_t mtest_key(uint64_t seed, int step, int seq, int cycle, int rep, int pass, int worker);
 uint64_t mtest_gen(uint64_t key, uint64_t idx);
 int      mtest_algo_run(const mtest_job *j, mtest_jobres *r);   /* MTJ_DONE / MTJ_STOPPED (also in r->status) */
 int      mtest_cross_boundary(const mtest_job *j);     /* cross-check unit boundary: 2 barrier waits; 1 = the group stops */
@@ -114,9 +120,12 @@ const char *mtest_isa_name(int isa);                    /* "SSE2" "AVX2" "AVX-51
 /* Test builds only (tests/memtest_algo_unit.c): what the kernels really did. Never compiled into SRS itself. */
 typedef struct {
     unsigned long long reads;               /* verify / read-check compares, all jobs since the last reset */
+    unsigned long long rev_flushes, rev_words;   /* reversal flushes (flush == 0) and the words they covered */
     int isa_used;                           /* the ISA the last wide-move job ran its kernels at */
     const uint64_t *cov_base; size_t cov_words;   /* coverage of one area (cov_base NULL = off) */
     unsigned char *cov_w, *cov_v;           /* per word: written / verified at least once */
+    unsigned *cov_ord;                      /* per word (NULL = off): the order of its first verify, from 1 */
+    unsigned cov_next;
 } mtest_counters;
 extern mtest_counters mtest_cnt;
 #endif

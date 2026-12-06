@@ -70,6 +70,7 @@ int  mtini_read_lenient(const char *text, size_t n, mtini_cb cb, void *ud, char 
 int  mtp_parse_tm5(const char *text, size_t n, const char *path, mtest_profile *p, char *why, size_t wn);   /* 0 / -1 */
 int  mtp_load(const char *path, mtest_profile *p, char *why, size_t wn);   /* TM5 or .srsmt, chosen from the content */
 int  mtp_summary(const mtest_profile *p, int cpus_allowed, const char *isa_name, char *b, size_t n);  /* the import sheet; bytes written */
+void mtp_ranges(const unsigned char *flag, int n, char *d, size_t dn);   /* "0, 2-3, 7" of the set flags; cut with "..." */
 /* mtest_mix64 (TM5 seeds), mtest_fade_wait_s (the hold) and mtest_resolve_isa (the sheet's ISA note) come from
  * memtest_algo.h: a program linking memtest_profile.c links memtest_algo.c too. */
 

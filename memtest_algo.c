@@ -26,11 +26,11 @@ static inline uint64_t mix(uint64_t x)
     return x ^ (x >> 33);
 }
 uint64_t mtest_mix64(uint64_t x) { return mix(x); }
-uint64_t mtest_key(uint64_t seed, int step, int cycle, int pass, int worker)
+uint64_t mtest_key(uint64_t seed, int step, int seq, int cycle, int rep, int pass, int worker)
 {   /* nested, so no field can overflow into another */
     uint64_t k = mix(seed ^ 0x5352534D54455354ULL);          /* "SRSMTEST" */
-    k = mix(k ^ (uint32_t)step); k = mix(k ^ (uint32_t)cycle);
-    k = mix(k ^ (uint32_t)pass); return mix(k ^ (uint32_t)worker);
+    k = mix(k ^ (uint32_t)step); k = mix(k ^ (uint32_t)seq); k = mix(k ^ (uint32_t)cycle);
+    k = mix(k ^ (uint32_t)rep); k = mix(k ^ (uint32_t)pass); return mix(k ^ (uint32_t)worker);
 }
 static inline uint64_t gen(uint64_t key, uint64_t idx) { return mix(key ^ (idx * 0x9E3779B97F4A7C15ULL)); }
 uint64_t mtest_gen(uint64_t key, uint64_t idx) { return gen(key, idx); }
@@ -92,8 +92,9 @@ size_t mtest_chunk_words(size_t area_words, long chunk_mb, int *clamped)
 
 int mtest_flush_needed(size_t chunk_bytes, int nworkers, unsigned long long llc_bytes)
 {
+    if (!llc_bytes) return 1;                               /* R3-3: an unknown cache size means flush */
     unsigned long long swept = (unsigned long long)chunk_bytes * (unsigned long long)(nworkers > 0 ? nworkers : 1);
-    return swept < 2 * llc_bytes;
+    return swept / 2 < llc_bytes;                           /* swept < 2 x LLC, without overflow */
 }
 
 double mtest_estimate_s(const mtest_profile *p, double area_bytes, double bw)
@@ -162,7 +163,16 @@ static void cov_mark(int verified, const uint64_t *p, size_t n)
 }
 #define CNT_READ() (tl_reads++)
 #define COVW(p, n) cov_mark(0, (p), (n))
-#define COVV(p) cov_mark(1, (p), 1)
+static void cov_ord(const uint64_t *p)
+{
+    const uint64_t *b = mtest_cnt.cov_base;
+    unsigned *o = mtest_cnt.cov_ord;
+    if (!b || !o) return;
+    uintptr_t lo = (uintptr_t)b, x = (uintptr_t)p;
+    if (x < lo || x + 8 > lo + mtest_cnt.cov_words * 8) return;
+    if (!o[(x - lo) / 8]) o[(x - lo) / 8] = ++mtest_cnt.cov_next;
+}
+#define COVV(p) (cov_mark(1, (p), 1), cov_ord(p))
 #else
 #define CNT_READ() ((void)0)
 #define COVW(p, n) ((void)(p), (void)(n))
@@ -263,9 +273,29 @@ static void pre_read(unit_t *u, const uint64_t *p, size_t n)
     if (u->fl) { flush_range(p, n); u->flushed = 1; }
     CBAR();
 }
+/* R3-1: with flush == 0, a sweep that starts where the last sweep ended (a reversal) would read the newest lines from the
+ * cache. Before it, the starting end is flushed: min(n, 2 x LLC / workers) words below hi (every reversal here starts at
+ * the top). An unknown LLC flushes the whole range. With flush == 1 pre_read has flushed it all already. */
+static void rev_flush(unit_t *u, const uint64_t *lo, size_t n)
+{
+    if (u->fl || !n) return;
+    const mtest_job *j = u->c.j;
+    size_t m = n;
+    if (j->llc_bytes) {
+        unsigned long long share = 2 * j->llc_bytes / (unsigned long long)(j->nworkers > 0 ? j->nworkers : 1) / 8;
+        if (share < m) m = (size_t)share;
+    }
+    CBAR();
+    flush_range(lo + n - m, m);
+    CBAR();
+#ifdef MTEST_COUNTERS
+    __atomic_fetch_add(&mtest_cnt.rev_flushes, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&mtest_cnt.rev_words, m, __ATOMIC_RELAXED);
+#endif
+}
 static uint64_t K_of(const unit_t *u, int pass, int worker)
 {
-    return mtest_key(u->st->seed, u->c.j->step, u->c.j->cycle, pass, worker);
+    return mtest_key(u->st->seed, u->c.j->step, u->c.j->seq, u->c.j->cycle, (int)u->rep, pass, worker);
 }
 
 static void k_own(unit_t *u)
@@ -300,7 +330,7 @@ static void k_pattern(unit_t *u)
     uint64_t *a = u->a, P = u->st->have_pattern ? u->st->pattern : 0x5555555555555555ULL;
     size_t n = u->hi - u->lo;
     for (int p = 0; p < 2; p++) {
-        uint64_t v = rotl(P, u->st->rot * p);
+        uint64_t v = rotl(P, (int)(((uint64_t)(unsigned)u->st->rot * (2 * u->rep + (uint64_t)p)) & 63));   /* advances per repetition */
         if (p) v = ~v;
         u->c.pass = p;
         for (size_t i = u->lo; i < u->hi; i++) { a[i] = v; COVW(a + i, 1); }
@@ -308,7 +338,7 @@ static void k_pattern(unit_t *u)
         pre_read(u, a + u->lo, n);
         for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, a + i, v);
         if (u->st->reverse_verify) {
-            pre_read(u, a + u->lo, n);
+            pre_read(u, a + u->lo, n); rev_flush(u, a + u->lo, n);
             for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, a + i, v);
         }
     }
@@ -327,7 +357,7 @@ static void k_march(unit_t *u)
     u->c.pass = 2; pre_read(u, a + u->lo, n);                        /* up(r ~D, w D) */
     for (size_t i = u->lo; i < u->hi; i++) { chk(&u->c, a + i, N); a[i] = D; }
     WEND(u);
-    u->c.pass = 3; pre_read(u, a + u->lo, n);                        /* down(r D, w ~D) */
+    u->c.pass = 3; pre_read(u, a + u->lo, n); rev_flush(u, a + u->lo, n);   /* down(r D, w ~D): a reversal */
     for (size_t i = u->hi; i-- > u->lo; ) { chk(&u->c, a + i, D); a[i] = N; }
     WEND(u);
     u->c.pass = 4; pre_read(u, a + u->lo, n);                        /* down(r ~D, w D) */
@@ -350,7 +380,7 @@ static void k_moving_inv(unit_t *u)
         pre_read(u, a + u->lo, n);
         for (size_t i = u->lo; i < u->hi; i++) { chk(&u->c, a + i, P); a[i] = NP; }
         WEND(u);
-        pre_read(u, a + u->lo, n);
+        pre_read(u, a + u->lo, n); rev_flush(u, a + u->lo, n);       /* the down verify: a reversal */
         for (size_t i = u->hi; i-- > u->lo; ) { chk(&u->c, a + i, NP); a[i] = P; }
         WEND(u);
         if (u->st->reverse_verify) {
@@ -382,7 +412,7 @@ static void k_random(unit_t *u)
         } else pre_read(u, a + u->lo, n);
         for (size_t i = u->lo; i < u->hi; i++) chk(&u->c, v + i, rnd_v(Kv, i, rot));
         if (u->st->reverse_verify) {
-            pre_read(u, v + u->lo, n);
+            pre_read(u, v + u->lo, n); rev_flush(u, v + u->lo, n);
             for (size_t i = u->hi; i-- > u->lo; ) chk(&u->c, v + i, rnd_v(Kv, i, rot));
         }
         if (u->cross) pthread_barrier_wait(u->c.j->barrier);    /* the peer is done with this chunk before it changes */
@@ -514,11 +544,10 @@ static void k_move(unit_t *u, int wide)
         }
         WEND(u);
         if (wide) { nt_fence(); CBAR(); } else pre_read(u, Y, h);
-        for (size_t t = 0; t < h; t++) {
-            size_t j = h - 1 - t + k;
-            if (j >= h) j -= h;
-            chk(&u->c, Y + t, gen(K, j));
-        }
+        /* verified in the order the copy wrote: run 1 (Y[k-1] down to Y[0]), then run 2 (Y[h-1] down to Y[k]), so the
+         * oldest lines come first and no reversal reads freshly cached ones */
+        for (size_t t = 0; t < k; t++) chk(&u->c, Y + (k - 1 - t), gen(K, t));
+        for (size_t t = 0; t < h - k; t++) chk(&u->c, Y + (h - 1 - t), gen(K, k + t));
         if (c == 0 && L) { if (!wide) pre_read(u, L, 1); chk(&u->c, L, gen(K, 2 * h)); }
     }
 }
