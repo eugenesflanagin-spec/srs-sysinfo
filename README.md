@@ -629,6 +629,7 @@ you see.
     srs-gui update-lists [--list] [--yes]   newest pci.ids / usb.ids / pnp.ids into ~/.local/share/srs/lists
     srs-gui explain [--prev-boot|--since 24h|7d] [--all] [--json]   (3.1) the PC's warnings and errors, explained in plain words
     srs-gui explain --line "<a log line>"   explain one line from any PC (read only; identifiers removed unless --no-redact)
+    srs-gui --gui-open=cputune             (4.0) the CPU Tuning window: limits, what holds the CPU back, chart, machine checks, per core (read only)
     srs-gui --gui-open=explain             (3.1) the window's Problems and errors, cursor in Explain a line (also Menu -> Explain an Error...)
     srs-gui gpu-top [--list|--dump|--gpu-metrics|--smi|--tui|--process|...] [-J] [--device N [--wake]] [--pc]   The Big Top's GPU view (also big-top; GRBM only with --pc, sleeping GPUs only with --wake)
     srs-gui --tray                         start with only the tray icons (SRS's own and / or the live meters)

@@ -676,8 +676,9 @@ The **Benchmarks & Stress** page has one tab per tool (2.3.1): Stress & Burnin (
 GPU Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and Memory latency, each with its controls and
 live results, and compact sections at the top that jump to them ([9](#9-tools)); nothing runs until you press **Run** or
 **Start** there. The **Tools** page opens Device ID Lookup, Find in
-a system report, Save Report, Run as root, the Classic view and (2.4) Update hardware lists
-([9.21](#921-update-hardware-lists)) and ACPI method evaluation ([9.22](#922-acpi-method-evaluation-experts)).
+a system report, Save Report, Run as root, the Classic view, (2.4) Update hardware lists
+([9.21](#921-update-hardware-lists)) and ACPI method evaluation ([9.22](#922-acpi-method-evaluation-experts)), and (4.0)
+CPU Tuning ([9.27](#927-cpu-tuning)).
 
 ![Benchmarks & Stress page](images/benchmarks-page.png)
 
@@ -5924,6 +5925,70 @@ with two CCDs or disabled cores, Intel CPUs (the loads run there, but every Inte
 tied to a core, since the kernel names no part for it), and how the late-error wait fits real kernels. If you see something odd, please open an issue with the report text.
 
 Full details of every column: [tools.md](SECTIONS/tools.md#core-cycler).
+
+### 9.27 CPU Tuning
+
+**In plain words:** one window (new in 4.0) that shows what the CPU is doing right now and what is holding it back: its
+power, current and temperature limits, the voltage and clock of every core, and whether the CPU has reported any machine-check
+errors. In this step it **only reads**; it changes no CPU setting.
+
+Open: the **Tools** page -> **CPU Tuning...**, or `srs-gui --gui-open=cputune`. One window at a time: opening it again brings
+it to the front. The tabs are Monitor, Per core, Checks, Limits, Curve Optimizer and Profiles. **Guide** at the bottom opens
+this section; **Copy report** copies the CPU monitor and the machine-check report as text (without your computer's name).
+The window reads once a second while it is shown, and nothing while it is hidden or closed.
+
+#### 9.27.1 Monitor
+
+- **The limits.** Package power (PPT), current (TDC, peak EDC) and temperature (THM, the CPU's Tctl), each as
+  "55.5 W of 140 W (40 %)": what the CPU uses now, its limit and how much of the limit that is. Until SRS has compared
+  these numbers with a real CPU, a limit reads **not read (waits for a check on a real CPU)** rather than a number
+  that might be wrong.
+- **Held back by.** The limit that is at 95 % or more of its value, in orange. "Not held back" in green appears only when
+  all four limits were read and checked; if some were not, the line says how many were read and is never green.
+- **Voltage, clocks.** VCORE, the SoC voltage, FCLK / UCLK / MCLK and the base clock (eCLK). A number SRS has not yet
+  compared with a real CPU is grey and carries "(not checked on a real CPU yet)".
+- **The chart.** The last 600 readings (10 minutes): the package power (left axis, watts) and the average effective clock
+  of the cores that were not resting (right axis, MHz). The SMU's clock has no checked basis yet, so no percentage of clock
+  is drawn from it. With no SMU table the cpufreq clock is drawn instead, and the chart says which.
+- **Machine checks.** "Machine checks since boot: 0 corrected, 0 uncorrected or deferred." Green only when the whole
+  kernel log was read and holds none. Any corrected error turns it orange, any uncorrected, deferred or undecoded one red;
+  click the line to list the events, newest first. A kernel log this user cannot read says **not checked**; a log that has
+  wrapped says "since the oldest kept line"; lost lines are said, and none of these is ever shown as clean.
+- **When a reading is not there** the page says why and what to do (for example: install and load the ryzen_smu driver),
+  and shows "not read", never 0.
+
+#### 9.27.2 Per core
+
+One row per core, sortable by clicking a heading: **Effective clock**, **Requested clock**, **Voltage**, **Temperature**,
+**Power**, **C0 %**, **CO** (the Curve Optimizer value read from the CPU, read in the background at most once a minute and
+never while another SMU program such as ZenTune runs; **Refresh CO** reads it again), the **CPPC rank** (the preferred core,
+the one the scheduler tries first, has a star) and the **Threads** of the core. A "-" means *not mapped for this PM table*: per-core
+power, C0 and the requested clock have no checked place in it yet. A grey cell has not been checked on a real CPU yet.
+
+#### 9.27.3 Checks
+
+Arrives with a later 4.0 step (timed checks of boost by core count and clock stretching).
+
+#### 9.27.4 Limits
+
+Arrives with a later 4.0 step.
+
+#### 9.27.5 Curve Optimizer
+
+Arrives with a later 4.0 step; today the CO values are in the Per core tab and in the Core Cycler ([9.24](#924-core-cycler)).
+
+#### 9.27.6 Profiles
+
+Arrives with a later 4.0 step.
+
+#### 9.27.7 Expert report items
+
+The CPU Monitor, Machine Checks, MSR Viewer, UMC Registers and EC Registers (live) items are in the Section Reference
+([processors.md](SECTIONS/processors.md), [machine.md](SECTIONS/machine.md)).
+
+**The EC reader.** When the EC Registers (live) item loaded the kernel's `ec_sys` module (read only), SRS asks when it quits:
+"Unload the EC reader (ec_sys) that SRS loaded?" Yes runs `pkexec srs-root --ec-sys unload`; No leaves it loaded. A module you
+loaded yourself is never offered for unloading.
 
 ## 10. Options
 
