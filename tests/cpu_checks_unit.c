@@ -278,14 +278,36 @@ static void t_cpk_boost_rows(void)
     CHECK(n == 1 && NEAR(r[0].avg_mhz, 5050) && NEAR(r[0].min_mhz, 4900), "t_cpk_boost_rows: the PM effective clock is used when read (5200 with 4900)");
     CHECK(r[0].mce == -1, "t_cpk_boost_rows: machine checks not watched stay -1, never 0");
     CHECK(cpk_boost_rows(p, 7, r, 2) == 2, "t_cpk_boost_rows: at most max rows");
+    /* fix round 1: a part of the step not watched is never 0; errors seen with a part not watched are "at least" */
+    pt(&p[0], 1, CL_INT, 4000, 5000, 0, 1, 70, 0);
+    pt(&p[1], 1, CL_INT, 4000, 5000, 0, 1, 70, -1);
+    n = cpk_boost_rows(p, 2, r, 4);
+    CHECK(n == 1 && r[0].mce == -1 && !r[0].mce_missed, "t_cpk_boost_rows: 0 then not watched: the row is -1 (not watched), never 0");
+    p[0].mce = 2;
+    n = cpk_boost_rows(p, 2, r, 4);
+    CHECK(n == 1 && r[0].mce == 2 && r[0].mce_missed, "t_cpk_boost_rows: 2 seen, then not watched: 2, marked \"at least\"");
+    p[1].mce = 1; p[1].mce_boundary = 1;
+    n = cpk_boost_rows(p, 2, r, 4);
+    CHECK(n == 1 && r[0].mce == 3 && r[0].mce_boundary && !r[0].mce_missed, "t_cpk_boost_rows: a point's boundary mark reaches its row");
+    pt(&p[0], 1, CL_INT, 4000, 5000, 0, 1, 70, 0);
+    pt(&p[1], 1, -1, 900, 900, 0, 1, 50, 0);
+    p[1].stopped_early = 1;
+    pt(&p[2], 2, -1, 900, 900, 1, 1, 50, 0);
+    p[2].did_not_run = 1;
+    n = cpk_boost_rows(p, 3, r, 4);
+    CHECK(n == 2 && r[0].stopped_early && !r[0].did_not_run && r[1].did_not_run && !r[1].stopped_early,
+          "t_cpk_boost_rows: \"stopped early\" and \"did not run\" reach their rows");
 }
 
 /* ---------------------------------------------------------------- the runner */
 
 static int no_blocked(void)
 {
-    char *t = slurp(fakelog);
+    char *t = slurp(fakelog), *l;
     int ok = !t || !strstr(t, "BLOCKED");
+    for (l = t; !ok && l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL)
+        if (!strncmp(strchr(l, '\t') ? strchr(l, '\t') : l, "\t", 1) && strstr(l, "BLOCKED") && strstr(l, "BLOCKED") < (strchr(l, '\n') ? strchr(l, '\n') : l + strlen(l)))
+            printf("        fake log: %.*s\n", (int)(strchr(l, '\n') ? strchr(l, '\n') - l : (long)strlen(l)), l);
     free(t);
     return ok;
 }
@@ -365,6 +387,23 @@ static void t_cpk_stop(void)
     CHECK(run_to_end(&st, 5) && mono() - t1 <= 1.5, "t_cpk_stop: Stop mid-step ends within 1.5 s");
     CHECK(st.stopped == 1 && st.wrong == 0, "t_cpk_stop: stopped 1");
     CHECK(cpk_boost_rows(st.pts, st.npts, r, 4) >= 1 && r[0].nbusy == 1, "t_cpk_stop: partial rows kept (step 1's row)");
+    CHECK(cpk_boost_rows(st.pts, st.npts, r, 4) == 2 && r[1].stopped_early && !r[0].stopped_early,
+          "t_cpk_stop: the stopped step's partial row is marked \"stopped early\", the whole step 1 is not");
+    {
+        char *tx = cpk_report_text(&st);
+        CHECK(tx && strstr(tx, "stopped early"), "t_cpk_stop: the text says \"stopped early\"");
+        free(tx);
+    }
+    {   /* I-1: no sample within 0.25 s of a step's end (the load may already be dropping) */
+        int i, late = 0, n1 = 0;
+        for (i = 0; i < st.npts; i++) {
+            const cpk_point *q = &st.pts[i];
+            if (q->load < 0) continue;
+            if (q->step == 1) n1++;
+            if (q->t_s - q->step_t_s > 0.95 - 0.25 + 0.03) late = 1;
+        }
+        CHECK(n1 >= 1 && !late, "t_cpk_stop: no busy-core sample within 0.25 s of a step's end");
+    }
     CHECK(lock_free(), "t_cpk_stop: cpu-check.lock let go after Stop");
     setenv("SRS_TEST_CPUSEE_SECS", "0.8", 1);
 }
@@ -561,6 +600,113 @@ static void t_cpk_not_built(void)
     }
 }
 
+#define NOCPU 250   /* a CPU number no test PC has (checked in main) */
+
+/* I-2: a kernel-log overrun in the middle of a run: warned, and every row from it on is "not watched", never 0 */
+static void t_cpk_mce_lost(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    cpk_boost_row r[4];
+    char why[200] = "", p[600], *j;
+    int rc, n;
+    setenv("SRS_TEST_CPUSEE_KMSG_OVERRUN_MS", "250", 1);
+    cfg_boost(&c);
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_mce_lost: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 15), "t_cpk_mce_lost: ends");
+        n = cpk_boost_rows(st.pts, st.npts, r, 4);
+        CHECK(n == 2 && r[0].mce == -1 && r[1].mce == -1, "t_cpk_mce_lost: the rows from the overrun on are -1 (not watched), never 0");
+        CHECK(strstr(st.warn, "may have been missed") != NULL, "t_cpk_mce_lost: warn says machine checks may have been missed");
+        rr_state_path(p, sizeof p, "cpu-check-run.json", 0);
+        j = slurp(p);
+        CHECK(j && tj_key(tj_key(j, "boost"), "mce_watched") && !tj_true(tj_key(tj_key(j, "boost"), "mce_watched")),
+              "t_cpk_mce_lost: the record says mce_watched false");
+        free(j);
+    }
+    unsetenv("SRS_TEST_CPUSEE_KMSG_OVERRUN_MS");
+}
+
+/* M-1: a step that could not run (its CPU is not there) is a "did not run" row with the reason */
+static void t_cpk_did_not_run(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    cpk_boost_row r[4];
+    char why[200] = "", d[400], *tx;
+    int rc, n;
+    put("sys/devices/system/cpu/cpu250/topology/core_id", "7");
+    put("sys/devices/system/cpu/cpu250/topology/physical_package_id", "0");
+    put("sys/devices/system/cpu/cpu250/topology/die_id", "0");
+    put("sys/devices/system/cpu/cpu250/topology/thread_siblings_list", "250");
+    cfg_boost(&c);
+    c.ncores = 1; c.cores[0] = 2;   /* core_id 7 sorts after 0 and 1: "Core 2", CPU 250 */
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_did_not_run: starts on Core 2 (CPU 250)");
+    if (!rc) {
+        CHECK(run_to_end(&st, 10), "t_cpk_did_not_run: ends");
+        CHECK(strstr(st.end_why, "CPU 250 is not available") != NULL, "t_cpk_did_not_run: end_why: CPU 250 is not available");
+        n = cpk_boost_rows(st.pts, st.npts, r, 4);
+        CHECK(n == 1 && r[0].did_not_run && !r[0].stopped_early, "t_cpk_did_not_run: its row is marked \"did not run\"");
+        tx = cpk_report_text(&st);
+        CHECK(tx && strstr(tx, "did not run: CPU 250 is not available"), "t_cpk_did_not_run: the text says \"did not run\" with the reason");
+        free(tx);
+        CHECK(lock_free(), "t_cpk_did_not_run: cpu-check.lock let go");
+    }
+    {   /* no shell (a child shell under the shim opens /dev/tty): the four files and two folders made above */
+        static const char *f[4] = { "core_id", "physical_package_id", "die_id", "thread_siblings_list" };
+        int i;
+        for (i = 0; i < 4; i++) { snprintf(d, sizeof d, "%s/sys/devices/system/cpu/cpu250/topology/%s", root, f[i]); unlink(d); }
+        snprintf(d, sizeof d, "%s/sys/devices/system/cpu/cpu250/topology", root); rmdir(d);
+        snprintf(d, sizeof d, "%s/sys/devices/system/cpu/cpu250", root); rmdir(d);
+    }
+}
+
+/* M-2: a machine check in the middle of step 1 is step 1's, even when the log never goes quiet before the step ends; one
+   that reaches the log right after a step starts is "around the step boundary" */
+static void t_cpk_mce_edge(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    cpk_boost_row r[4];
+    char why[200] = "";
+    int rc, n, a = 0, b = 0;
+    double t0;
+    static const char *mce1 = "mce: [Hardware Error]: Machine check events logged\n"
+                              "[Hardware Error]: Corrected error, no action required.\n"
+                              "[Hardware Error]: CPU:1 (19:61:2) MC3_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9820000000010150\n"
+                              "[Hardware Error]: IPID: 0x000300b020049600\n"
+                              "[Hardware Error]: Decode Unit Ext. Error Code: 1\n";
+    static const char *mce0 = "mce: [Hardware Error]: Machine check events logged\n"
+                              "[Hardware Error]: Corrected error, no action required.\n"
+                              "[Hardware Error]: CPU:0 (19:61:2) MC0_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9c20000000000001\n"
+                              "[Hardware Error]: IPID: 0x000000b000000000\n"
+                              "[Hardware Error]: Load Store Unit Ext. Error Code: 1\n";
+    setenv("SRS_TEST_CPUSEE_QUIET_MS", "3000", 1);   /* the log never goes quiet within a step */
+    cfg_boost(&c);
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_cpk_mce_edge: starts");
+    if (!rc) {
+        t0 = mono();
+        while (cpk_tick(&st) && mono() - t0 < 10) {
+            if (!a && st.step == 1 && st.step_left_s <= 0.45) { append(kmsg, mce1); a = 1; }   /* mid step 1 */
+            if (a && !b && st.step == 2) { append(kmsg, mce0); b = 1; }                       /* right as step 2 starts */
+            nap(0.01);
+        }
+        n = cpk_boost_rows(st.pts, st.npts, r, 4);
+        CHECK(a && b && n == 2, "t_cpk_mce_edge: 2 rows, both machine checks written");
+        CHECK(n == 2 && r[0].mce == 1 && !r[0].mce_boundary, "t_cpk_mce_edge: the mid-step error is step 1's (1), not around a boundary");
+        CHECK(n == 2 && r[1].mce == 1 && r[1].mce_boundary, "t_cpk_mce_edge: the one at step 2's start: step 2, \"around the step boundary\"");
+        {
+            char *tx = cpk_report_text(&st);
+            CHECK(tx && strstr(tx, "around the step boundary"), "t_cpk_mce_edge: the text says \"around the step boundary\"");
+            free(tx);
+        }
+    }
+    setenv("SRS_TEST_CPUSEE_QUIET_MS", "100", 1);
+}
+
 /* ---------------------------------------------------------------- C's own worker */
 
 static int g_wstop;
@@ -600,6 +746,16 @@ static void t_cpk_worker(void)
     rq.secs = 0.3;
     cpk_worker_run(&rq, &out);
     CHECK(out.cpu_seen[0] == 0 && out.spin_mhz[0] == -1 && out.spin_mhz[1] == -1, "t_cpk_worker: CPK_WORK_SPIN before Task 7: -1 (not measured)");
+    CHECK(out.failed == 0 && !out.why[0], "t_cpk_worker: failed 0 when every worker ran");
+    {   /* M-3: a CPU that does not exist: failure said, never a quiet result */
+        static const int bad[2] = { 0, NOCPU };
+        cpk_work_req rb = { bad, 2, CPK_WORK_INT, 0.95, &g_wstop };
+        rb.work = CPK_WORK_INT;
+        t0 = mono();
+        cpk_worker_run(&rb, &out);
+        CHECK(out.failed == 1 && strstr(out.why, "CPU 250") && out.cpu_seen[1] == -1, "t_cpk_worker: a CPU that is not there: failed 1, why names CPU 250");
+        CHECK(mono() - t0 < 0.6, "t_cpk_worker: and the run ends at once");
+    }
 }
 
 int main(void)
@@ -638,6 +794,7 @@ int main(void)
         rr_write_synced(rp, "{\"eff_history\": [{\"secs\": 60}, {\"secs\": 60}]}\n");
     }
     CHECK(pre && strstr(pre, "fake-sysfs"), "the fake-sysfs shim is preloaded (its BLOCKED net is on)");
+    CHECK(sysconf(_SC_NPROCESSORS_CONF) < NOCPU, "this PC has no CPU 250 (the not-available tests need one that is not there)");
     t_cpk_cppc_order();
     t_cpk_boost_rows();
     t_cpk_not_built();
@@ -649,6 +806,9 @@ int main(void)
     t_cpk_race();
     t_cpk_live_session();
     t_cpk_mce();
+    t_cpk_mce_lost();
+    t_cpk_did_not_run();
+    t_cpk_mce_edge();
     t_cpk_worker();
     CHECK(no_blocked(), "no BLOCKED in the fake log (whole run)");
     { char c[600]; snprintf(c, sizeof c, "chmod -R u+rwX %s; rm -rf %s", d, d); if (system(c)) {} }

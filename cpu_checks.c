@@ -112,7 +112,7 @@ int cpk_boost_rows(const cpk_point *p, int n, cpk_boost_row *rows, int max)
     int nr = 0, last = 0;
     if (!p || n <= 0 || !rows || max <= 0) return 0;
     while (nr < max) {
-        int i, k, step = 0, nclk = 0, nv = 0, np = 0, nt = 0, lim_n[8] = { 0 }, any_mce = 0;
+        int i, k, step = 0, nclk = 0, nv = 0, np = 0, nt = 0, lim_n[8] = { 0 }, sum = 0, unwatched = 0;
         double sclk = 0, sv = 0, sp = 0, st = 0, lo = -1;
         cpk_boost_row *r = &rows[nr];
         for (i = 0; i < n; i++)   /* the next step number above the last one */
@@ -128,7 +128,10 @@ int cpk_boost_rows(const cpk_point *p, int n, cpk_boost_row *rows, int max)
             if (q->step != step) continue;
             if (q->nbusy > r->nbusy) r->nbusy = q->nbusy;
             if (q->wrong) r->wrong = 1;
-            if (q->mce >= 0) { r->mce = (any_mce ? r->mce : 0) + q->mce; any_mce = 1; }
+            if (q->did_not_run) r->did_not_run = 1;
+            if (q->stopped_early) r->stopped_early = 1;
+            if (q->mce < 0) unwatched = 1;
+            else { sum += q->mce; if (q->mce > 0 && q->mce_boundary) r->mce_boundary = 1; }
             if (q->load < 0) continue;   /* a step's end marker: not under load, its readings never count */
             for (k = 0; k < q->s.ncore && k < CT_MAX_CORES; k++) {
                 double m;
@@ -141,6 +144,9 @@ int cpk_boost_rows(const cpk_point *p, int n, cpk_boost_row *rows, int max)
             if (q->s.tctl >= 0) { st += q->s.tctl; nt++; }
             if (q->s.limiter > CPM_LIM_UNKNOWN && q->s.limiter < 8) lim_n[q->s.limiter]++;
         }
+        /* machine checks: never 0 when part of the step was not watched; errors seen with a part not watched are "at least" */
+        r->mce = sum > 0 ? sum : unwatched ? -1 : 0;
+        r->mce_missed = sum > 0 && unwatched;
         if (nclk) { r->avg_mhz = sclk / nclk; r->min_mhz = lo; }
         if (nv) r->vcore = sv / nv;
         if (np) r->ppt = sp / np;
@@ -169,10 +175,14 @@ static struct {
     char status[200], warn[160], end_why[200], mce_warn[200], other_warn[100];
     int stopped, wrong, mce_total;
     cpk_point *pts; int npts, cap;
-    mcm *mc; int mce_watched; int pending_mce;
+    /* machine checks: mc is used under mcmu only (the sampler during a step, the runner at a step's end, where it holds
+       mcmu across "load = -1" and the forced rebuild, so no count of step k can slip into step k + 1). The counts found
+       wait in pend_* (under mu) for the next point of the step, or for the step's end marker */
+    pthread_mutex_t mcmu;
+    mcm *mc; int mce_watched, mce_lost, lost0, pend_mce, pend_boundary;
     char sysroot[200];
     unsigned long long cpu_busy0, cpu_tot0, self0; int have_cpu0; double other_max;
-} g = { .mu = PTHREAD_MUTEX_INITIALIZER, .lock_fd = -1 };
+} g = { .mu = PTHREAD_MUTEX_INITIALIZER, .mcmu = PTHREAD_MUTEX_INITIALIZER, .lock_fd = -1 };
 
 static void set_warn_locked(void)
 {
@@ -240,28 +250,61 @@ static void fill_busy(cpk_point *p, int step)
             if (p->s.core[i] == g.sel_core[k]) { p->busy[i] = 1; p->nbusy++; break; }
 }
 
-/* one point of step / load, read now. mce: from the machine-check monitor (-1 = not watched) */
-static void read_point(cpk_point *p, int step, int load, int mce)
+/* one point of step / load, read now (machine checks: set by the caller from the pending counts) */
+static void read_point(cpk_point *p, int step, int load, double step_t0)
 {
     int i;
+    double t = now_s();   /* stamped when it is taken, before the (slower) read */
     memset(p, 0, sizeof *p);
     cpm_sample_read(NULL, g.sysroot, &p->s);   /* NULL: cpm_report_dir() (SRS_RSMU_DIR in a test, never the real driver) */
     p->step = step;
     p->load = load;
-    p->t_s = now_s() - g.t0;
+    p->t_s = t - g.t0;
+    p->step_t_s = step_t0 - g.t0;
     for (i = 0; i < CT_MAX_CORES; i++) p->work_mhz[i] = -1;
     fill_busy(p, step);
-    p->mce = mce;
 }
 
-/* new machine-check errors since the last poll (-1 = not watched) */
-static int mce_new(void)
+/* the "around the step boundary" width: CPK_MCE_EDGE_S, or a quarter of the step when steps are shorter (tests) */
+static double mce_edge(double secs)
+{
+    return secs / 4 < CPK_MCE_EDGE_S ? secs / 4 : CPK_MCE_EDGE_S;
+}
+
+/* read the kernel log (now = 1: rebuild the counts at once) and put what is new on the pending count. Call with g.mcmu held.
+   step_t0 / secs: the step the lines arrived in; post = 1: after the last load (always around a boundary) */
+static void mce_take_locked(int now, double step_t0, double secs, int post)
 {
     mcm_counts k;
+    double first = -1, last = -1, edge = mce_edge(secs);
     int d;
-    if (!g.mc) return -1;
-    d = mcm_poll(g.mc, &k);
-    return d > 0 ? d : 0;
+    if (!g.mc) return;
+    memset(&k, 0, sizeof k);
+    d = mcm_poll_at(g.mc, now, &k, &first, &last);
+    pthread_mutex_lock(&g.mu);
+    if ((!k.checked || k.lost > g.lost0) && !g.mce_lost) {   /* never "no errors" when the log was not fully read */
+        g.mce_lost = 1;
+        snprintf(g.mce_warn, sizeof g.mce_warn, "machine checks may have been missed from step %d on: the kernel log %s", g.step,
+                 k.checked ? "overran or could not be read to the end (lines were lost)" : "could not be read");
+        set_warn_locked();
+    }
+    if (d > 0) {
+        g.pend_mce += d;
+        g.mce_total += d;
+        if (post || first < step_t0 + edge || last > step_t0 + secs - edge) g.pend_boundary = 1;
+    }
+    pthread_mutex_unlock(&g.mu);
+}
+
+/* the pending machine checks into p (under g.mu): -1 = not watched (no log, or lost and none seen) */
+static void take_pending_locked(cpk_point *p)
+{
+    if (!g.mc) p->mce = -1;
+    else if (g.pend_mce > 0) p->mce = g.pend_mce;
+    else p->mce = g.mce_lost ? -1 : 0;
+    p->mce_boundary = g.pend_mce > 0 && g.pend_boundary;
+    g.pend_mce = 0;
+    g.pend_boundary = 0;
 }
 
 static void *sampler(void *arg)
@@ -270,28 +313,36 @@ static void *sampler(void *arg)
     double next = 0;
     (void)arg;
     while (!__atomic_load_n(&g.quit, __ATOMIC_SEQ_CST)) {
-        int step, load, mce;
-        double t, o;
+        int step, load, stop;
+        double t, o, t0s, secs;
         cpk_point p;
+        /* the log first: under mcmu, with the step read under it (the runner changes "load" to -1 only holding mcmu) */
+        pthread_mutex_lock(&g.mcmu);
         pthread_mutex_lock(&g.mu);
-        step = g.step; load = g.load;
+        step = g.step; load = g.load; t0s = g.step_t0; secs = g.secs;
+        pthread_mutex_unlock(&g.mu);
+        if (load >= 0) mce_take_locked(0, t0s, secs, 0);
+        pthread_mutex_unlock(&g.mcmu);
+        stop = __atomic_load_n(&g.stop, __ATOMIC_SEQ_CST);
         if (step != last_step && load >= 0) {   /* a new step: its first sample once the load has settled a little */
             double first = (double)CPK_SAMPLE_MS / 1000.0;
-            if (first > g.secs / 2) first = g.secs / 2;
-            next = g.step_t0 + first;
+            if (first > secs / 2) first = secs / 2;
+            next = t0s + first;
             last_step = step;
         }
-        pthread_mutex_unlock(&g.mu);
         t = now_s();
-        if (load < 0 || t < next) { nap(0.02); continue; }
+        /* no sample between steps, after Stop, or within 0.25 s of the step's end: the load may already be dropping */
+        if (load < 0 || stop || t < next || t > t0s + secs - 0.25) { nap(0.02); continue; }
         next += (double)CPK_SAMPLE_MS / 1000.0;
         if (next < t) next = t + (double)CPK_SAMPLE_MS / 1000.0;
-        mce = mce_new();
-        read_point(&p, step, load, mce);
+        read_point(&p, step, load, t0s);
         o = other_pct();
         pthread_mutex_lock(&g.mu);
-        if (mce > 0) g.mce_total += mce;
-        add_point_locked(&p);   /* read during this step (a step that ended meanwhile keeps it: its busy set was this) */
+        /* kept only if its step still loads and nobody pressed Stop meanwhile (else the reading may be of a dropping load) */
+        if (g.step == step && g.load >= 0 && !__atomic_load_n(&g.stop, __ATOMIC_SEQ_CST)) {
+            take_pending_locked(&p);
+            add_point_locked(&p);
+        }
         if (o >= CPK_OTHER_WARN_PCT && o >= g.other_max) {
             g.other_max = o;
             snprintf(g.other_warn, sizeof g.other_warn, "another program is using %.0f %% CPU: results will be lower", o);
@@ -380,7 +431,7 @@ static void write_record(const cpk_boost_row *r, int nr)
     fputs(", \"cores\": [", f);
     for (i = 0; i < g.nsel; i++) fprintf(f, "%s%d", i ? ", " : "", g.sel_core[i]);
     fprintf(f, "], \"steps\": %d, \"stopped\": %s, \"wrong\": %s, \"mce_watched\": %s, \"end_why\": ", g.nsteps,
-            g.stopped ? "true" : "false", g.wrong ? "true" : "false", g.mce_watched ? "true" : "false");
+            g.stopped ? "true" : "false", g.wrong ? "true" : "false", g.mce_watched && !g.mce_lost ? "true" : "false");
     jesc(f, g.end_why);
     fputs(", \"rows\": [", f);
     for (i = 0; i < nr; i++) {
@@ -393,7 +444,9 @@ static void write_record(const cpk_boost_row *r, int nr)
         jesc(f, lim_word(r[i].limiter));
         fputs(", \"mce\": ", f);
         if (r[i].mce < 0) fputs("null", f); else fprintf(f, "%d", r[i].mce);
-        fprintf(f, ", \"wrong\": %s}", r[i].wrong ? "true" : "false");
+        fprintf(f, ", \"wrong\": %s, \"did_not_run\": %s, \"stopped_early\": %s, \"mce_boundary\": %s, \"mce_missed\": %s}",
+                r[i].wrong ? "true" : "false", r[i].did_not_run ? "true" : "false", r[i].stopped_early ? "true" : "false",
+                r[i].mce_boundary ? "true" : "false", r[i].mce_missed ? "true" : "false");
     }
     fputs("]}", f);
     keep_other_keys(f, path, "boost");
@@ -420,7 +473,7 @@ static void cell_num(char *b, size_t n, double v, int d, const char *unit)
 char *cpk_report_text(const cpk_status *st)
 {
     cpk_boost_row r[CT_MAX_CORES];
-    char *buf = NULL, a[32], m[32], v[32], p[32], t[32], e[32];
+    char *buf = NULL, a[32], m[32], v[32], p[32], t[32], e[48];
     size_t len = 0;
     FILE *f;
     int i, nr;
@@ -431,17 +484,25 @@ char *cpk_report_text(const cpk_status *st)
     fprintf(f, "\n%-10s  %-11s  %-10s  %-8s  %-8s  %-8s  %-12s  %s\n", "Busy cores", "Average MHz", "Lowest MHz", "VCORE",
             "PPT", "Tctl", "Held back by", "Machine checks");
     for (i = 0; i < nr; i++) {
+        if (r[i].did_not_run) {   /* no readings: never cells that look like a measured step */
+            fprintf(f, "%-10d  did not run: %s\n", r[i].nbusy, st->end_why[0] ? st->end_why : "the step could not start");
+            continue;
+        }
         cell_num(a, sizeof a, r[i].avg_mhz, 0, "");
         cell_num(m, sizeof m, r[i].min_mhz, 0, "");
         cell_num(v, sizeof v, r[i].vcore, 3, " V");
         cell_num(p, sizeof p, r[i].ppt, 1, " W");
         cell_num(t, sizeof t, r[i].thm, 1, " C");
         if (r[i].mce < 0) snprintf(e, sizeof e, "not watched");
+        else if (r[i].mce_missed) snprintf(e, sizeof e, "at least %d", r[i].mce);
         else snprintf(e, sizeof e, "%d", r[i].mce);
-        fprintf(f, "%-10d  %-11s  %-10s  %-8s  %-8s  %-8s  %-12s  %s%s\n", r[i].nbusy, a, m, v, p, t, lim_word(r[i].limiter), e,
-                r[i].wrong ? "  WRONG RESULT or not responding" : "");
+        fprintf(f, "%-10d  %-11s  %-10s  %-8s  %-8s  %-8s  %-12s  %s%s%s%s\n", r[i].nbusy, a, m, v, p, t, lim_word(r[i].limiter), e,
+                r[i].mce_boundary ? " (some around the step boundary)" : "", r[i].wrong ? "  WRONG RESULT or not responding" : "",
+                r[i].stopped_early ? "  stopped early (a partial step)" : "");
     }
     if (!nr) fputs("(no rows)\n", f);
+    fputs("\nMachine checks are counted when they reach the kernel log; one that reaches it just after a step starts (or after the\n"
+          "last load) cannot be placed in one step for certain and is marked \"around the step boundary\".\n", f);
     fclose(f);
     return buf;
 }
@@ -498,67 +559,80 @@ static void cores_words(char *b, size_t n, int k)
     if (l < n) snprintf(b + l, n - l, " (this check cannot tell which; the Core Cycler can)");
 }
 
+/* the end marker of a step (load -1: its readings never count): what the step's end found. Takes g.mcmu and g.mu itself */
+static void end_marker(int step, double step_t0, int wrong, int did_not_run, int stopped_early, int post)
+{
+    cpk_point p;
+    read_point(&p, step, -1, step_t0);
+    p.wrong = wrong; p.did_not_run = did_not_run; p.stopped_early = stopped_early;
+    pthread_mutex_lock(&g.mcmu);
+    mce_take_locked(1, step_t0, g.secs, post);   /* the counts rebuilt NOW: the step's row closes with every line read so far */
+    pthread_mutex_lock(&g.mu);
+    take_pending_locked(&p);
+    if (post) p.mce_boundary = p.mce > 0;
+    add_point_locked(&p);
+    pthread_mutex_unlock(&g.mu);
+    pthread_mutex_unlock(&g.mcmu);
+}
+
 static void *runner(void *arg)
 {
     cpk_boost_row rows[CT_MAX_CORES];
-    int k, nr, failed_step = 0, last_step = 0, sampler_ok, mce;
+    int k, nr, last_step = 0, sampler_ok;
+    double last_t0 = 0;
     (void)arg;
     sampler_ok = !pthread_create(&g.sth, NULL, sampler, NULL);
     for (k = 1; k <= g.nsteps; k++) {
         ctest_req rq;
         ctest_out out;
         char cw[200];
+        int wrong = 0, dnr = 0, early = 0;
+        double t0s;
         if (__atomic_load_n(&g.stop, __ATOMIC_SEQ_CST)) { pthread_mutex_lock(&g.mu); g.stopped = 1; pthread_mutex_unlock(&g.mu); break; }
         pthread_mutex_lock(&g.mu);
-        g.step = k; g.load = CL_INT; g.step_t0 = now_s(); g.step_left = g.secs;
+        g.step = k; g.load = CL_INT; g.step_t0 = t0s = now_s(); g.step_left = g.secs;
         snprintf(g.status, sizeof g.status, "%s (4.0): step %d of %d, %d busy core%s", kind_name(g.kind), k, g.nsteps, k, k > 1 ? "s" : "");
         pthread_mutex_unlock(&g.mu);
-        last_step = k;
+        last_step = k; last_t0 = t0s;
         memset(&rq, 0, sizeof rq);
         rq.cpus = g.sel_cpu; rq.ncpu = k; rq.load = CL_INT; rq.secs = g.secs; rq.watchdog_s = CPK_WATCHDOG_S;
         rq.stop = &g.stop; rq.tick = step_tick;
         ctest_run(&rq, &out);
+        pthread_mutex_lock(&g.mcmu);   /* "load = -1" under mcmu: the sampler cannot be counting this step's log meanwhile */
         pthread_mutex_lock(&g.mu);
         g.load = -1;
         cores_words(cw, sizeof cw, k);
         switch (out.verdict) {
         case CTEST_PASS: break;
-        case CTEST_STOP: g.stopped = 1; break;
+        case CTEST_STOP: g.stopped = 1; early = 1; break;
         case CTEST_WRONG:
-            g.wrong = 1;
+            g.wrong = wrong = 1;
             snprintf(g.end_why, sizeof g.end_why, "a load computed a wrong result on %s after %.1f s; the check stopped", cw, out.after_s);
             break;
         case CTEST_HANG:
-            g.wrong = 1;
+            g.wrong = wrong = 1;
             snprintf(g.end_why, sizeof g.end_why, "a load stopped responding on %s after %.1f s; the check stopped", cw, out.after_s);
             break;
         case CTEST_NOPIN:
+            dnr = 1;
             snprintf(g.end_why, sizeof g.end_why, "CPU %d is not available; the check stopped", out.cpu);
             break;
-        case CTEST_NOLOAD: snprintf(g.end_why, sizeof g.end_why, "the load could not start (out of memory); the check stopped"); break;
-        case CTEST_NOTHREAD: snprintf(g.end_why, sizeof g.end_why, "the load could not start (out of memory or threads); the check stopped"); break;
-        default: snprintf(g.end_why, sizeof g.end_why, "the step could not run (%d); the check stopped", out.verdict); break;
+        case CTEST_NOLOAD: dnr = 1; snprintf(g.end_why, sizeof g.end_why, "the load could not start (out of memory); the check stopped"); break;
+        case CTEST_NOTHREAD: dnr = 1; snprintf(g.end_why, sizeof g.end_why, "the load could not start (out of memory or threads); the check stopped"); break;
+        default: dnr = 1; snprintf(g.end_why, sizeof g.end_why, "the step could not run (%d); the check stopped", out.verdict); break;
         }
         pthread_mutex_unlock(&g.mu);
-        if (out.verdict != CTEST_PASS) { if (out.verdict != CTEST_STOP) failed_step = k; break; }
+        pthread_mutex_unlock(&g.mcmu);
+        end_marker(k, t0s, wrong, dnr, early, 0);   /* every step closes its row with a forced recount */
+        if (out.verdict != CTEST_PASS) break;
     }
     __atomic_store_n(&g.quit, 1, __ATOMIC_SEQ_CST);
     if (sampler_ok) pthread_join(g.sth, NULL);
-    /* the last machine checks: the monitor counts a burst once the log has been quiet (1 s), so wait that long unless
-       the user pressed Stop (then one look) */
-    mce = mce_new();
-    if (g.mc && !g.stopped) {
-        double q = hook_num("SRS_TEST_CPUSEE_QUIET_MS"), until = now_s() + (q >= 0 ? q / 1000.0 : 1.0) + 0.3;
-        while (now_s() < until) { int d; nap(0.05); d = mce_new(); if (d > 0) mce += d; }
-    }
-    if (last_step && (failed_step || mce > 0)) {   /* the step's end marker: carries the failure and the late machine checks */
-        cpk_point p;
-        read_point(&p, last_step, -1, g.mc ? mce : -1);
-        p.wrong = failed_step == last_step && g.wrong;
-        pthread_mutex_lock(&g.mu);
-        if (mce > 0) g.mce_total += mce;
-        add_point_locked(&p);
-        pthread_mutex_unlock(&g.mu);
+    /* machine checks the kernel logs a little after the last load: wait the boundary width (not after Stop), then one forced
+       recount; whatever it finds is the last step's, "around the step boundary" */
+    if (g.mc && last_step) {
+        if (!g.stopped) nap(mce_edge(g.secs));
+        end_marker(last_step, last_t0, 0, 0, 0, 1);
     }
     pthread_mutex_lock(&g.mu);
     if (g.stopped && !g.end_why[0]) snprintf(g.end_why, sizeof g.end_why, "stopped");
@@ -573,11 +647,17 @@ static void *runner(void *arg)
         snprintf(g.status + l, sizeof g.status - l, " %d machine-check error%s logged during the check (see the rows).", g.mce_total,
                  g.mce_total > 1 ? "s were" : " was");
     }
+    if (g.mce_lost || !g.mc) {
+        size_t l = strlen(g.status);
+        snprintf(g.status + l, sizeof g.status - l, " Machine checks were not fully watched (see the warning).");
+    }
     g.step_left = 0;
     nr = cpk_boost_rows(g.pts, g.npts, rows, CT_MAX_CORES);
     pthread_mutex_unlock(&g.mu);
     write_record(rows, nr);
+    pthread_mutex_lock(&g.mcmu);
     if (g.mc) { mcm_close(g.mc); g.mc = NULL; }
+    pthread_mutex_unlock(&g.mcmu);
     pthread_mutex_lock(&g.mu);
     if (g.lock_fd >= 0) { close(g.lock_fd); g.lock_fd = -1; }   /* let go when the check ends, not at the next tick */
     g.running = 0;
@@ -649,7 +729,7 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     ncores = cores ? ct_cores(cores, CT_MAX_CORES) : -1;
     pthread_mutex_lock(&g.mu);
     free(g.pts);
-    g.cap = nsel * ((int)(secs * 1000.0 / CPK_SAMPLE_MS) + 4) + 4;
+    g.cap = nsel * ((int)(secs * 1000.0 / CPK_SAMPLE_MS) + 6) + 4;   /* the samples, each step's end marker, the last recount */
     g.pts = calloc((size_t)g.cap, sizeof *g.pts);
     g.npts = 0;
     pthread_mutex_unlock(&g.mu);
@@ -666,6 +746,7 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     g.have_cpu0 = 0; g.other_max = 0;
     other_pct();   /* the baseline for another program's CPU use (before the sampler exists: it is the only other user) */
     g.mce_watched = g.mc != NULL;
+    g.mce_lost = 0; g.lost0 = mk.lost; g.pend_mce = 0; g.pend_boundary = 0;
     if (!g.mc) snprintf(g.mce_warn, sizeof g.mce_warn, "machine checks are not watched: %s", mk.why[0] ? mk.why : "the kernel log could not be read");
     set_warn_locked();
     snprintf(g.status, sizeof g.status, "%s (4.0): starting", kind_name(g.kind));
@@ -720,6 +801,7 @@ int cpk_active(void)
 typedef struct {
     int refs;                   /* __atomic */
     int cpu, work, seen;
+    int fail;                   /* 1 = could not be pinned (the CPU is not there), 2 = its load could not be allocated */
     int run;                    /* 1 = go on (cl_pass's run flag) */
     int done;                   /* __atomic */
     long long beat_ns;          /* __atomic: the last finished pass */
@@ -750,6 +832,7 @@ static void *wk_main(void *arg)
         w->seen = sched_getcpu();
         if (w->work == CPK_WORK_INT) {
             cl_state *s = cl_new_checked(CL_INT);   /* after pinning: its memory is local */
+            if (!s) w->fail = 2;
             while (s && __atomic_load_n(&w->run, __ATOMIC_SEQ_CST) == 1) {
                 long long t0 = ns_now(), d;
                 long bad = 0;
@@ -769,7 +852,7 @@ static void *wk_main(void *arg)
                 if (m < 0) nap(0.05);   /* not available here: idle until the end */
             }
         }
-    } else w->seen = -1;
+    } else { w->seen = -1; w->fail = 1; }
     __atomic_store_n(&w->done, 1, __ATOMIC_SEQ_CST);
     wk_put(w);
     return NULL;
@@ -779,7 +862,7 @@ void cpk_worker_run(const cpk_work_req *rq, cpk_work_out *out)
 {
     cpk_wk *w[CT_MAX_CORES] = { 0 };
     pthread_t th[CT_MAX_CORES];
-    int i, n, left, live[CT_MAX_CORES] = { 0 };
+    int i, n, left, live[CT_MAX_CORES] = { 0 }, nostart = 0, nostart_cpu = -1, failing;
     long long t0, deadline;
     memset(out, 0, sizeof *out);
     for (i = 0; i < CT_MAX_CORES; i++) { out->spin_mhz[i] = -1; out->cpu_seen[i] = -1; }
@@ -787,17 +870,21 @@ void cpk_worker_run(const cpk_work_req *rq, cpk_work_out *out)
     n = rq->ncpu < CT_MAX_CORES ? rq->ncpu : CT_MAX_CORES;
     t0 = ns_now();
     for (i = 0; i < n; i++) {
-        if (!(w[i] = calloc(1, sizeof *w[i]))) continue;
+        if (!(w[i] = calloc(1, sizeof *w[i]))) { nostart++; if (nostart_cpu < 0) nostart_cpu = rq->cpus[i]; continue; }
         w[i]->refs = 2;
         w[i]->cpu = rq->cpus[i]; w[i]->work = rq->work; w[i]->run = 1; w[i]->seen = -1;
         w[i]->beat_ns = t0;
-        if (pthread_create(&th[i], NULL, wk_main, w[i])) { free(w[i]); w[i] = NULL; continue; }
+        if (pthread_create(&th[i], NULL, wk_main, w[i])) { free(w[i]); w[i] = NULL; nostart++; if (nostart_cpu < 0) nostart_cpu = rq->cpus[i]; continue; }
         live[i] = 1;
     }
-    for (;;) {   /* every 50 ms: the time, Stop, the watchdog (3 x the longest pass, at least 1.5 s) */
+    for (failing = nostart > 0; !failing;) {   /* every 50 ms: the time, Stop, a worker that could not run, the watchdog (3 x the
+                                                  longest pass, at least 1.5 s) */
         long long now;
         nap(0.05);
         now = ns_now();
+        for (i = 0; i < n; i++)   /* one worker that could not run: the run is no result; end it at once */
+            if (live[i] && __atomic_load_n(&w[i]->done, __ATOMIC_SEQ_CST) && w[i]->fail) failing = 1;
+        if (failing) break;
         if ((double)(now - t0) / 1e9 >= rq->secs || (rq->stop && __atomic_load_n(rq->stop, __ATOMIC_SEQ_CST))) break;
         for (i = 0; i < n; i++) {
             long long pass, wd;
@@ -831,11 +918,22 @@ void cpk_worker_run(const cpk_work_req *rq, cpk_work_out *out)
             continue;
         }
         if (live[i]) pthread_join(th[i], NULL);
+        if (w[i]->fail) {
+            if (!out->failed) {
+                if (w[i]->fail == 1) snprintf(out->why, sizeof out->why, "CPU %d is not available", w[i]->cpu);
+                else snprintf(out->why, sizeof out->why, "the load could not start on CPU %d (out of memory)", w[i]->cpu);
+            }
+            out->failed++;
+        }
         out->passes += w[i]->passes;
         out->wrong += w[i]->wrong;
         out->cpu_seen[i] = w[i]->seen;
         if (w[i]->spin > 0) out->spin_mhz[i] = w[i]->spin;
         wk_put(w[i]);
+    }
+    if (nostart) {
+        if (!out->failed) snprintf(out->why, sizeof out->why, "a worker could not be started for CPU %d (out of memory or threads)", nostart_cpu);
+        out->failed += nostart;
     }
     out->secs = (double)(ns_now() - t0) / 1e9;
 }

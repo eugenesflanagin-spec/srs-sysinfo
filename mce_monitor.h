@@ -17,7 +17,8 @@
  *
  * Test hooks (SRS_TESTING=1 only; the real /dev/kmsg is never read in a test): SRS_TEST_CPUSEE_KMSG=<file> raw /dev/kmsg
  * records (or plain lines), read from its start and followed; SRS_TEST_CPUSEE_KMSG_EPERM=1 as dmesg_restrict;
- * SRS_TEST_CPUSEE_KMSG_OVERRUN=1 counts one overrun; SRS_TEST_CPUSEE_QUIET_MS=<ms> replaces the 1 s quiet time.
+ * SRS_TEST_CPUSEE_KMSG_OVERRUN=1 counts one overrun; SRS_TEST_CPUSEE_KMSG_OVERRUN_MS=<ms> counts one overrun at the first read
+ * at least ms after mcm_open (an overrun in the middle of a run); SRS_TEST_CPUSEE_QUIET_MS=<ms> replaces the 1 s quiet time.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_MCE_MONITOR_H
@@ -64,6 +65,11 @@ mcm *mcm_open(const ct_core *c, int n, mcm_counts *out);
 /* Reads what is new; the counts are rebuilt when the log has been quiet for 1 s. out is always filled. Returns how many
    more events the counts hold than at the last call (0 = nothing new). */
 int  mcm_poll(mcm *m, mcm_counts *out);
+/* mcm_poll, and also: now = 1 rebuilds the counts from the whole kept text NOW, without waiting for the log to go quiet (the CPU
+   checks close a step's row with it; still rebuild-only, never event by event). When the counts were rebuilt with more events,
+   *first_s / *last_s (CLOCK_MONOTONIC seconds; NULL = not wanted) say when the oldest and newest of the lines counted this time
+   were read from the log; otherwise they are left as they are. Returns the events more than at the last call. */
+int  mcm_poll_at(mcm *m, int now, mcm_counts *out, double *first_s, double *last_s);
 void mcm_close(mcm *m);
 /* pure: mce_parse_text(text) with each event's kind from ev.corrected (cpu -1 and no bank or unit = MCM_UNDECODED).
    Returns the events stored (at most max). */

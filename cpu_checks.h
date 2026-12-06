@@ -38,6 +38,8 @@ enum { CPK_BOOST, CPK_STRETCH, CPK_VF, CPK_EFF };
 #define CPK_BOOST_SECS 15           /* owner Q4 */
 #define CPK_WATCHDOG_S 10.0         /* no finished pass for this long: the load stopped responding (as the Core Cycler) */
 #define CPK_OTHER_WARN_PCT 10.0     /* another program's CPU use at or above this is a warning */
+#define CPK_MCE_EDGE_S 1.0          /* machine checks that reach the log this soon after a step starts are "around the step
+                                       boundary" (the kernel logs them a little after they happen) */
 #define CPK_MAX_SECS 600            /* the longest step cpk_start takes (cpk_cfg.secs above it is refused) */
 
 typedef struct {
@@ -54,6 +56,14 @@ typedef struct {
     int load;                                 /* CL_* running, -1 = idle step (a step's end marker) */
     int mce;                                  /* machine-check errors logged during this sample; -1 = not watched */
     int wrong;                                /* 1 = this step's load computed a wrong result or stopped responding */
+    /* fix round 1 */
+    double step_t_s;                          /* when this point's step started (seconds from the check's start) */
+    int did_not_run;                          /* 1 = the step could not run (a CPU not available, the load not started):
+                                                 the reason is the status's end_why */
+    int stopped_early;                        /* 1 = Stop ended this step before its time */
+    int mce_boundary;                         /* 1 = this point's machine checks reached the log around a step boundary
+                                                 (within CPK_MCE_EDGE_S of its step's start, or after the last load
+                                                 ended): they cannot be placed in one step for certain */
 } cpk_point;
 
 typedef struct {
@@ -74,8 +84,12 @@ int  cpk_active(void);                                   /* 1 while a check runs
 
 /* one row per step; avg / min of the busy cores' effective clocks (the PM table's when read, else cpufreq's), vcore /
    ppt through cpm_get, thm = k10temp Tctl; -1 = not read. limiter: the CPM_LIM_* seen most often under load. mce: the
-   step's machine-check errors (-1 = not watched). wrong: 1 = the step's load computed a wrong result or stopped responding */
-typedef struct { int nbusy; double avg_mhz, min_mhz, vcore, ppt, thm; int limiter, mce, wrong; } cpk_boost_row;
+   step's machine-check errors; -1 = not watched (or not all of the step was watched and none were seen), never 0 then.
+   wrong: 1 = the step's load computed a wrong result or stopped responding. did_not_run: the step could not run (no row
+   values; the reason is end_why). stopped_early: Stop ended the step before its time (a partial row). mce_boundary: some
+   of mce reached the log around a step boundary. mce_missed: mce > 0, but part of the step was not watched ("at least") */
+typedef struct { int nbusy; double avg_mhz, min_mhz, vcore, ppt, thm; int limiter, mce, wrong;
+                 int did_not_run, stopped_early, mce_boundary, mce_missed; } cpk_boost_row;
 int  cpk_boost_rows(const cpk_point *p, int n, cpk_boost_row *rows, int max);   /* pure */
 int  cpk_cppc_order(const cpm_sample *s, int *order);                           /* pure; ties by core number */
 
@@ -87,7 +101,11 @@ int   cpk_save(const cpk_status *st, char *path, size_t pn);
 /* C's own pinned worker (only for what ctest_run cannot do: the timed chain, the pass count) */
 enum { CPK_WORK_INT, CPK_WORK_SPIN };
 typedef struct { const int *cpus; int ncpu; int work; double secs; const int *stop; } cpk_work_req;
-typedef struct { double passes; long wrong; double spin_mhz[CT_MAX_CORES]; int cpu_seen[CT_MAX_CORES]; int hung; double secs; } cpk_work_out;   /* per given CPU: spin_mhz, and sched_getcpu() of its worker */
+typedef struct { double passes; long wrong; double spin_mhz[CT_MAX_CORES]; int cpu_seen[CT_MAX_CORES]; int hung; double secs;
+                 int failed; char why[160]; } cpk_work_out;   /* per given CPU: spin_mhz, and sched_getcpu() of its worker.
+                                                                 failed: workers that could not run (a CPU not available,
+                                                                 the load or a thread not started; why says which); the
+                                                                 run then ends at once and its counts are not a result */
 void cpk_worker_run(const cpk_work_req *rq, cpk_work_out *out);
 /* Task 7's timed dependency chain; until then -1 (not measured) */
 double cpk_spin_mhz(volatile int *run, double secs);

@@ -201,7 +201,7 @@ struct mcm {
     char part[MCM_LINE_MAX + 100];   /* the partial line of a plain file */
     size_t pl;
     int skip;
-    long long last_ms, quiet_ms, stale_ms, dirty_since;
+    long long last_ms, quiet_ms, stale_ms, dirty_since, overrun_at;
     int dirty, first_seen, prev_n, lost;
     mcm_counts cur;
 };
@@ -289,6 +289,7 @@ static void take_line(mcm *m, const char *line)
 static void read_log(mcm *m)
 {
     if (m->fake_overrun) { m->fake_overrun = 0; m->lost++; }
+    if (m->overrun_at && now_ms() >= m->overrun_at) { m->overrun_at = 0; m->lost++; }   /* test hook: an overrun in mid-run */
     for (;;) {
         char raw[8300];
         ssize_t r = read(m->fd, raw, sizeof raw - 1);
@@ -382,6 +383,10 @@ mcm *mcm_open(const ct_core *c, int n, mcm_counts *out)
         if (st && *st) m->stale_ms = atoll(st);
         m->fake_eio = ei && !strcmp(ei, "1");
         m->fake_overrun = o && !strcmp(o, "1");   /* a regular file never overruns: as /dev/kmsg's EPIPE */
+        {
+            const char *om = getenv("SRS_TEST_CPUSEE_KMSG_OVERRUN_MS");
+            if (om && *om && atoll(om) > 0) m->overrun_at = now_ms() + atoll(om);
+        }
         m->fd = open(hook, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     } else {
         m->fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);   /* a new reader starts at the oldest record */
@@ -403,18 +408,22 @@ mcm *mcm_open(const ct_core *c, int n, mcm_counts *out)
     return m;
 }
 
-int mcm_poll(mcm *m, mcm_counts *out)
+int mcm_poll(mcm *m, mcm_counts *out) { return mcm_poll_at(m, 0, out, NULL, NULL); }
+
+int mcm_poll_at(mcm *m, int now, mcm_counts *out, double *first_s, double *last_s)
 {
     int more = 0;
     if (!m) return 0;
     read_log(m);
     /* rebuild from the whole kept text when the log has been quiet, or - in a storm that never goes quiet - when the counts are
-       stale_ms old; never event by event */
-    if (m->dirty && (now_ms() - m->last_ms >= m->quiet_ms || now_ms() - m->dirty_since >= m->stale_ms)) {
+       stale_ms old, or when the caller asks for it now; never event by event */
+    if (m->dirty && (now || now_ms() - m->last_ms >= m->quiet_ms || now_ms() - m->dirty_since >= m->stale_ms)) {
         int n = rebuild(m);
         more = n - m->prev_n;
         m->prev_n = n;
         m->dirty = 0;
+        if (more > 0 && first_s) *first_s = (double)m->dirty_since / 1000.0;
+        if (more > 0 && last_s) *last_s = (double)m->last_ms / 1000.0;
     }
     m->cur.lost = m->lost;
     if (out) *out = m->cur;

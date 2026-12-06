@@ -574,6 +574,7 @@ $(DIST)/test/cpu-checks-unit: tests/cpu_checks_unit.c cpu_checks.c cpu_checks.h 
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_checks_unit.c cpu_checks.c core_test.c run_record.c load_gate.c cpu_mon.c cpu_pm.c cpu_topo.c cpu_clock.c cpu_smu.c mce_monitor.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c sec_core.c runenv.c plat_posix.c -lm -ldl -pthread
 test-cpu-see: $(DIST)/test/cpu-checks-unit $(DIST)/test/mce-monitor-unit $(DIST)/test/cpu-mon-unit $(DIST)/test/cpu-pm-unit $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/mce-monitor-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-mon-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-pm-unit $(abspath $(DIST)/test/fake-sysfs.so) tests/fixtures/pm-540104-sentinel.py
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/cpu-see-report-test.sh $(NATIVE)/sysreport-search $(DIST)/test/fake-sysfs.so
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/cpu-items-test.sh $(NATIVE)/sysreport-search
