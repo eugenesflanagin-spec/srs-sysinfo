@@ -335,7 +335,8 @@ void cpm_render_monitor(struct srs_out *o, const cpm_sample *s, const struct cs_
     so_note(o, "The Held back by line names the limit whose use is at 95 % or more: use = value / limit x 100. The temperature "
                "limit applies to k10temp Tctl. A field marked \"not checked on a real CPU yet\" has not been compared with real "
                "hardware; \"not read\" means SRS will not show it until it has been.");
-    so_note(o, "Clocks: cpufreq's current clock is measured (APERF/MPERF x the TSC rate) and already includes the base clock.");
+    so_note(o, "Clocks: cpufreq's current clock is measured (APERF/MPERF x the TSC rate) and already includes the base clock. "
+               "The SMU effective clock is shown as the table gives it and is not scaled until the check on a real CPU (C-1) decides its basis.");
 }
 
 /* ---------------------------------------------------------------- JSON */

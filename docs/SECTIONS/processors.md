@@ -326,7 +326,7 @@ plus the explanatory note. The page refreshes every 2 seconds in the window.
 
 **How to read the marks.** A field SRS has not yet compared with a real CPU of that kind carries **(not checked on a real CPU yet)**. A field SRS builds but will not show until that comparison reads **not read (waits for a check on a real CPU)**; this includes the PPT, TDC, EDC and THM limits, so on a real PC **Held back by** reads "not known" until the check is done. A value the table gives that makes no sense reads "out of range" and is never used for the limiter.
 
-**Clock rule.** The cpufreq "clock now" is measured (APERF/MPERF x the TSC rate), so it already includes a raised base clock (BCLK or eCLK) and is never scaled. A figure the kernel works out at a 100 MHz base is shown multiplied by the measured base clock.
+**Clock rule.** The cpufreq "clock now" is measured (APERF/MPERF x the TSC rate), so it already includes a raised base clock (BCLK or eCLK) and is never scaled. The SMU **effective clock** is shown as the PM table gives it and is not scaled by the base clock until the owner's check on a real CPU (C-1) decides which basis the table uses.
 
 **The PM table.** Read as your own user through the ryzen_smu driver (read-only). When it cannot be read as you, the page says "pm_table not readable as this user" and why. In a test run without a made-up folder (`SRS_RSMU_DIR`), nothing real is read: "test mode: the real CPU is never read". If the driver is missing the page says "needs the ryzen_smu driver" and shows no SMU number.
 

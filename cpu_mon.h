@@ -6,9 +6,9 @@
  * the limiter rule (R-j) names what holds the CPU back. No MSR is read here (MSRs are on demand only, never in a loop).
  *
  * Clock basis (Task 1 item 5): scaling_cur_freq is APERF/MPERF x the measured TSC rate, so it already includes the base
- * clock and is never scaled. A figure worked out at a 100 MHz basis is multiplied by cpu_clock_ratio(). Whether the PM
- * table's effective clock is on that basis is decided at C-1; until then it is shown as the table gives it (as 3.2 did):
- * cpm_sample.pm_clk_100 = 0.
+ * clock and is never scaled. The SMU (PM table) effective clock is shown as the table gives it and is NOT scaled until the
+ * owner's C-1 check decides its basis (as 3.2 did): cpm_sample.pm_clk_100 = 0. Only when C-1 sets it to 1 is that clock
+ * (a figure worked out at a 100 MHz basis) multiplied by cpu_clock_ratio().
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_CPU_MON_H
