@@ -215,26 +215,13 @@ modprobe msr 2>/dev/null
 0xC00102B0 CPPC_CAP1
 0xC00102B1 CPPC_ENABLE
 0xC00102B3 CPPC_REQUEST
-0xC0010299 RAPL_PWR_UNIT
-0xC001029A CORE_ENERGY_STAT
-0xC001029B PKG_ENERGY_STAT
 EOF
 } > msrs.txt 2>&1
 log msrs
-# 2.4: RAPL power at the moment of this run: the energy counters read twice, one second apart (AMD; read-only)
+# 4.0: the RAPL energy MSRs (power unit, core and package energy) are NOT read any more - owner rule PLATYPUS (12-06), contract
+# AM-5: SRS excludes the RAPL MSRs. The list above no longer has them, and an old rapl.txt is removed (MSR Setup then shows no
+# watts from it; live power: Power & Cost, Sensors > Power status)
 rm -f rapl.txt
-if [ -r /dev/cpu/0/msr ] && grep -q AuthenticAMD /proc/cpuinfo; then
-  rmsr() { dd if="/dev/cpu/$1/msr" bs=8 count=1 skip=$(($2)) iflag=skip_bytes 2>/dev/null | od -An -tu8 | tr -d ' '; }
-  CPUS=$(printf '%s\n' /dev/cpu/[0-9]* | sed 's|.*/||' | sort -n)
-  t1=$(date +%s.%N); p1=$(rmsr 0 0xC001029B)
-  declare -A c1; for c in $CPUS; do c1[$c]=$(rmsr "$c" 0xC001029A); done
-  sleep 1
-  t2=$(date +%s.%N); p2=$(rmsr 0 0xC001029B)
-  { echo "seconds $(awk -v a="$t1" -v b="$t2" 'BEGIN { printf "%.6f", b - a }')"
-    echo "package ${p1:-0} ${p2:-0}"
-    for c in $CPUS; do echo "cpu$c ${c1[$c]:-0} $(rmsr "$c" 0xC001029A)"; done; } > rapl.txt
-  log rapl
-fi
 # 2.4: AMD memory controller (UMC) registers for the Memory Timings page, read through the ryzen_smu driver.
 # Writing exactly 4 bytes (an SMN address) to its smn file makes the driver READ that address; never 8 bytes (= a write).
 # Only Ryzen 7000 / 9000 desktop (family 19h models 60h-7Fh, 1Ah models 40h-4Fh), whose register map was checked.

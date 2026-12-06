@@ -199,6 +199,21 @@ has "$O" "MSR Viewer" "the page has its title"
 has "$O" "test mode" "a test without a test socket: nothing asked, and it says so"
 hasnt "$O" "0x0000000009000011" "... and shows no value"
 has "$O" "no MSR cache from Run as root either" "... and says there is no srs-root list to fall back on"
+# fix round 1 (review I2): the fallback shows srs-root's list WITHOUT the rows SRS does not show (an address, RAPL)
+mkdir -p "$TMP/home2/.cache/srs/root"
+{ printf '%-12s %-34s %-18s %-18s\n' MSR Name CPU-0 CPU-1
+  printf '%-12s %-34s %-18s %-18s\n' 0x0000001B APIC_BASE 00000000fee00900 00000000fee00800
+  printf '%-12s %-34s %-18s %-18s\n' 0xC0010015 HWCR 0000000009000011 0000000009000011
+  printf '%-12s %-34s %-18s %-18s\n' 0xC0010299 RAPL_PWR_UNIT 00000000000a1003 00000000000a1003
+  printf '%-12s %-34s %-18s %-18s\n' 0xC001029A CORE_ENERGY_STAT 0000000012345678 0000000012345679
+  printf '%-12s %-34s %-18s %-18s\n' 0xC001029B PKG_ENERGY_STAT 0000000087654321 0000000087654321; } >"$TMP/home2/.cache/srs/root/msrs.txt"
+O=$(HOME=$TMP/home2 run '[msr-view]')
+has "$O" "From the last Run as root" "the fallback: srs-root's list, marked as such"
+grep -qE "^0xC0010015 +HWCR +0000000009000011" <<<"$O" && ok "... HWCR (on SRS's list) is shown" || { bad "the fallback's HWCR row"; head -30 <<<"$O"; }
+for q in 0x0000001B APIC_BASE fee00900 0xC0010299 0xC001029A 0xC001029B RAPL_PWR_UNIT ENERGY_STAT 12345678 87654321; do
+    hasnt "$O" "$q" "... $q is left out (an address or RAPL: not shown)"
+done
+has "$O" "Registers SRS does not show (an address or the RAPL energy counters) are left out." "... and the page says so"
 if [ -n "$BDT" ] && [ -x "$BDT" ] && [ -f "$SHIM" ]; then
     R=$TMP/root; SOCK=$TMP/run/srs-burnerd.sock; CONF=$TMP/etc/srs-burner/srs-burnerd.conf
     for c in 0 1; do

@@ -481,29 +481,65 @@ const char *bhr_take_open_files(const char *listen_fds, const char *fdnames)
 
 void bhr_status(bd_buf *o) { bd_putf(o, ",\"hw_read\":{\"msr_cpus\":%d}", msr_ncpu); }
 
-#define BHR_MSR_USERS 16            /* users that may have one msr_read running at the same time */
-/* the lock rule: msr.mu guards only the running users; it is never held across a pread (each wakes its CPU) */
+#define BHR_MSR_USERS 16            /* users whose last MSR reads are kept (the least recently used goes first) */
+/* fix round 1 (review I1): each read wakes its CPU, and the answers carry live per-core clock counters, so - as cpu_pm_read under
+   AM-5 - each user (peer uid) gets at most ONE FRESH READ OF EACH MSR A SECOND: per user, per named row, the time it was last read
+   and its values (on the heap, sized by the CPUs kept); a row read less than BHR_CACHE_MS ago is answered from there. Keyed by
+   (user, MSR), so asking two MSRs in turn cannot get past it, and the client's one-MSR-at-a-time fallback (> 182 CPUs) still
+   works. A machine-check bank register (not cached: 416 of them) may be asked once a second per user; a second one within the
+   second is "busy". A user's second request while the first one reads waits for it (not "busy"). The lock rule: msrs.mu guards
+   the slots only; it is never held across a pread - the stale rows are read into the request's own buffers, then published */
+typedef struct {
+    int used, inflight;
+    unsigned uid;
+    long long last_use, bank_at;    /* bank_at: the last bank ask (-1 = none) */
+    long long at[CHR_MSR_NAMED];    /* when each named row was read (-1 = never) */
+    unsigned long long *v;          /* [row * msr_ncpu + k]: CPU k of the kept ones, in CPU order */
+    unsigned char *ok;
+} msr_slot;
 static struct {
     pthread_mutex_t mu;
-    struct { int used; unsigned uid; } run[BHR_MSR_USERS];
-} msrs = { .mu = PTHREAD_MUTEX_INITIALIZER };
+    pthread_cond_t cv;              /* a user's read ended (inflight went back to 0) */
+    msr_slot s[BHR_MSR_USERS];
+} msrs = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 
-/* one MSR on every CPU handed over: {"msr":"0x..","name":"..","cpus":[{"cpu":N,"value":"0x.."} or {"cpu":N,"error":"not readable"}]} */
-static void msr_row(bd_buf *o, unsigned msr)
+/* the named row of msr (0 .. CHR_MSR_NAMED - 1), -1 = a bank register */
+static int msr_row_of(unsigned msr)
 {
-    const char *nm = chr_msr_name(msr);
-    int c, first = 1;
-    bd_putf(o, "{\"msr\":\"0x%08X\",\"name\":\"%s\",\"cpus\":[", msr, nm ? nm : "");
-    for (c = 0; c < CHR_MSR_CPUS; c++) {
-        unsigned long long v = 0;
+    int i, n = 0;
+    const chr_msr_range *L = chr_msr_list(&n);
+    for (i = 0; i < n && i < CHR_MSR_NAMED; i++) if (L[i].lo == L[i].hi && L[i].lo == msr) return i;
+    return -1;
+}
+
+/* one MSR on every kept CPU into v[0 .. msr_ncpu - 1] / ok[] (no lock held: each pread wakes its CPU; an MSR the CPU lacks: EIO) */
+static void msr_read_cpus(unsigned msr, unsigned long long *v, unsigned char *ok)
+{
+    int c, k = 0;
+    for (c = 0; c < CHR_MSR_CPUS && k < msr_ncpu; c++) {
         ssize_t r;
         if (!msr_fd1[c]) continue;
-        do r = pread(msr_fd1[c] - 1, &v, sizeof v, (off_t)msr); while (r < 0 && errno == EINTR);   /* (an MSR the CPU lacks: EIO) */
-        if (r == (ssize_t)sizeof v) bd_putf(o, "%s{\"cpu\":%d,\"value\":\"0x%016llX\"}", first ? "" : ",", c, v);
-        else bd_putf(o, "%s{\"cpu\":%d,\"error\":\"not readable\"}", first ? "" : ",", c);
-        first = 0;
+        v[k] = 0;
+        do r = pread(msr_fd1[c] - 1, &v[k], sizeof v[k], (off_t)msr); while (r < 0 && errno == EINTR);
+        ok[k] = r == (ssize_t)sizeof v[k];
+        if (!ok[k]) v[k] = 0;
+        k++;
     }
-    bd_puts(o, "]}");
+}
+
+/* the fields of one MSR's answer: "msr":"0x..","name":"..","cpus":[{"cpu":N,"value":"0x.."} or {"cpu":N,"error":"not readable"}] */
+static void msr_fields_json(bd_buf *o, unsigned msr, const unsigned long long *v, const unsigned char *ok)
+{
+    const char *nm = chr_msr_name(msr);
+    int c, k = 0;
+    bd_putf(o, "\"msr\":\"0x%08X\",\"name\":\"%s\",\"cpus\":[", msr, nm ? nm : "");
+    for (c = 0; c < CHR_MSR_CPUS && k < msr_ncpu; c++) {
+        if (!msr_fd1[c]) continue;
+        if (ok[k]) bd_putf(o, "%s{\"cpu\":%d,\"value\":\"0x%016llX\"}", k ? "," : "", c, v[k]);
+        else bd_putf(o, "%s{\"cpu\":%d,\"error\":\"not readable\"}", k ? "," : "", c);
+        k++;
+    }
+    bd_puts(o, "]");
 }
 
 /* the longest answer the named list can give on this many CPUs (every value read, the largest CPU number): decided from the
@@ -525,7 +561,13 @@ static size_t msr_list_bytes(int ncpu)
 
 static void a_msr(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 {
-    int i, k = -1, mine = 0, n = 0;
+    int i, k = -1, n = 0, row = -1, nst = 0, r;
+    long long now, oldest = 0;
+    unsigned char fresh[CHR_MSR_NAMED], want[CHR_MSR_NAMED];
+    unsigned long long *tv = NULL;
+    unsigned char *tok = NULL;
+    msr_slot *S;
+    const chr_msr_range *L = chr_msr_list(&n);
     if (rq->has_msr && !chr_msr_allowed(rq->msr)) {   /* (the parser refused it already; checked again before any descriptor) */
         bd_error(o, "bad-request", "the field msr is not an MSR SRS reads");
         return;
@@ -539,38 +581,120 @@ static void a_msr(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         bd_error(o, "too-long", "the named MSR list on this many CPUs does not fit one answer; ask one MSR at a time");
         return;
     }
-    pthread_mutex_lock(&msrs.mu);   /* one msr_read per user at a time; at most BHR_MSR_USERS users */
-    for (i = 0; i < BHR_MSR_USERS; i++) {
-        if (msrs.run[i].used && msrs.run[i].uid == ctx->uid) { mine = 1; break; }
-        if (!msrs.run[i].used && k < 0) k = i;
+    if (rq->has_msr) row = msr_row_of(rq->msr);
+    pthread_mutex_lock(&msrs.mu);
+    for (;;) {   /* this user's slot; while its read runs, wait for it */
+        for (k = -1, i = 0; i < BHR_MSR_USERS; i++) if (msrs.s[i].used && msrs.s[i].uid == ctx->uid) { k = i; break; }
+        if (k < 0 || !msrs.s[k].inflight) break;
+        pthread_cond_wait(&msrs.cv, &msrs.mu);
     }
-    if (mine || k < 0) {
+    now = mono_ms();
+    if (k < 0) {   /* a new user: a free slot, else the least recently used one no read holds */
+        for (i = 0; i < BHR_MSR_USERS; i++) {
+            if (msrs.s[i].inflight) continue;
+            if (!msrs.s[i].used) { k = i; break; }
+            if (k < 0 || msrs.s[i].last_use < msrs.s[k].last_use) k = i;
+        }
+        if (k < 0) {
+            pthread_mutex_unlock(&msrs.mu);
+            bd_error(o, "busy", "SRS's GPU service is reading MSRs for many users at once; try again in a moment");
+            return;
+        }
+        S = &msrs.s[k];
+        if (!S->v) {   /* sized by the CPUs kept, which never change after the start */
+            S->v = calloc((size_t)CHR_MSR_NAMED * (size_t)msr_ncpu, sizeof *S->v);
+            S->ok = calloc((size_t)CHR_MSR_NAMED * (size_t)msr_ncpu, 1);
+            if (!S->v || !S->ok) {
+                free(S->v); free(S->ok); S->v = NULL; S->ok = NULL;
+                pthread_mutex_unlock(&msrs.mu);
+                bd_error(o, "out-of-memory", "out of memory");
+                return;
+            }
+        }
+        S->used = 1;
+        S->uid = ctx->uid;
+        S->bank_at = -1;
+        for (i = 0; i < CHR_MSR_NAMED; i++) S->at[i] = -1;
+    }
+    S = &msrs.s[k];
+    S->last_use = now;
+    if (rq->has_msr && row < 0) {   /* a machine-check bank register: at most one ask a second for this user, never cached */
+        if (S->bank_at >= 0 && now - S->bank_at < BHR_CACHE_MS) {
+            pthread_mutex_unlock(&msrs.mu);
+            bd_error(o, "busy", "machine-check bank registers are read at most once a second per user; try again in a second");
+            return;
+        }
+        S->bank_at = now;
+        S->inflight = 1;
         pthread_mutex_unlock(&msrs.mu);
-        bd_error(o, "busy", mine ? "another MSR read of this user is still running; try again in a moment"
-                                 : "SRS's GPU service is reading MSRs for many users at once; try again in a moment");
+        tv = calloc((size_t)msr_ncpu, sizeof *tv);
+        tok = calloc((size_t)msr_ncpu, 1);
+        if (tv && tok) {
+            msr_read_cpus(rq->msr, tv, tok);
+            bd_puts(o, "{\"ok\":true,\"result\":{");
+            msr_fields_json(o, rq->msr, tv, tok);
+            bd_puts(o, ",\"age_ms\":0}}\n");
+        } else bd_error(o, "out-of-memory", "out of memory");
+        free(tv);
+        free(tok);
+        pthread_mutex_lock(&msrs.mu);
+        S->inflight = 0;
+        pthread_cond_broadcast(&msrs.cv);
+        pthread_mutex_unlock(&msrs.mu);
         return;
     }
-    msrs.run[k].used = 1;
-    msrs.run[k].uid = ctx->uid;
-    pthread_mutex_unlock(&msrs.mu);
-    if (rq->has_msr) {
-        bd_puts(o, "{\"ok\":true,\"result\":");
-        msr_row(o, rq->msr);
-        bd_puts(o, "}\n");
-    } else {
-        const chr_msr_range *L = chr_msr_list(&n);
-        int first = 1;
-        bd_puts(o, "{\"ok\":true,\"result\":{\"msrs\":[");
-        for (i = 0; i < n; i++) {
-            if (L[i].lo != L[i].hi) continue;   /* the named rows only; a bank register is asked alone */
-            if (!first) bd_puts(o, ",");
-            msr_row(o, L[i].lo);
-            first = 0;
-        }
-        bd_puts(o, "]}}\n");
+    for (r = 0; r < CHR_MSR_NAMED; r++) {   /* the rows asked for, and which of them are stale */
+        want[r] = rq->has_msr ? r == row : 1;
+        fresh[r] = want[r] && (S->at[r] < 0 || now - S->at[r] >= BHR_CACHE_MS);
+        nst += fresh[r];
     }
-    pthread_mutex_lock(&msrs.mu);
-    msrs.run[k].used = 0;
+    if (nst) {
+        S->inflight = 1;
+        pthread_mutex_unlock(&msrs.mu);
+        tv = calloc((size_t)nst * (size_t)msr_ncpu, sizeof *tv);
+        tok = calloc((size_t)nst * (size_t)msr_ncpu, 1);
+        if (tv && tok)
+            for (i = 0, r = 0; r < CHR_MSR_NAMED; r++)
+                if (fresh[r]) { msr_read_cpus(L[r].lo, tv + (size_t)i * (size_t)msr_ncpu, tok + (size_t)i * (size_t)msr_ncpu); i++; }
+        pthread_mutex_lock(&msrs.mu);
+        S->inflight = 0;
+        pthread_cond_broadcast(&msrs.cv);
+        if (!tv || !tok) {   /* nothing published */
+            pthread_mutex_unlock(&msrs.mu);
+            free(tv); free(tok);
+            bd_error(o, "out-of-memory", "out of memory");
+            return;
+        }
+        now = mono_ms();
+        for (i = 0, r = 0; r < CHR_MSR_NAMED; r++) {
+            if (!fresh[r]) continue;
+            memcpy(S->v + (size_t)r * (size_t)msr_ncpu, tv + (size_t)i * (size_t)msr_ncpu, (size_t)msr_ncpu * sizeof *tv);
+            memcpy(S->ok + (size_t)r * (size_t)msr_ncpu, tok + (size_t)i * (size_t)msr_ncpu, (size_t)msr_ncpu);
+            S->at[r] = now;
+            i++;
+        }
+        free(tv);
+        free(tok);
+    }
+    now = mono_ms();   /* the answer, from the slot: age_ms 0 for a row read for this request, else at least 1 */
+    for (r = 0; r < CHR_MSR_NAMED; r++)
+        if (want[r]) {
+            long long age = fresh[r] ? 0 : now - S->at[r] < 1 ? 1 : now - S->at[r];
+            if (age > oldest) oldest = age;
+        }
+    if (rq->has_msr) {
+        bd_puts(o, "{\"ok\":true,\"result\":{");
+        msr_fields_json(o, rq->msr, S->v + (size_t)row * (size_t)msr_ncpu, S->ok + (size_t)row * (size_t)msr_ncpu);
+        bd_putf(o, ",\"age_ms\":%lld}}\n", oldest);
+    } else {
+        bd_puts(o, "{\"ok\":true,\"result\":{\"msrs\":[");
+        for (r = 0; r < CHR_MSR_NAMED; r++) {
+            bd_puts(o, r ? ",{" : "{");
+            msr_fields_json(o, L[r].lo, S->v + (size_t)r * (size_t)msr_ncpu, S->ok + (size_t)r * (size_t)msr_ncpu);
+            bd_puts(o, "}");
+        }
+        bd_putf(o, "],\"age_ms\":%lld}}\n", oldest);
+    }
     pthread_mutex_unlock(&msrs.mu);
 }
 

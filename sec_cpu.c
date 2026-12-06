@@ -2140,9 +2140,27 @@ static void s_msr_view(srs_out *o)
         so_kv(o, "Not read", C_ORANGE, st.why);
         so_par(o);
         if (mf && rd_all(mf, &txt) > 0) {
-            so_head(o, "From the last Run as root (srs-root's MSR list)");
-            so_lines(o, C_BLACK, txt);
-            so_note(o, "Read once by srs-root (Menu > Run as root), not now. Decoded: MSR Setup (msr-setup).");
+            /* fix round 1 (review I2): only the rows SRS shows - the header line, then each row whose MSR is on SRS's list
+               (chr_msr_allowed): never APIC_BASE (an address) or the RAPL energy counters (PLATYPUS), whatever the file holds */
+            size_t L = strlen(txt), w = 0;
+            char *keep = malloc(L + 1), *line, *save = NULL;
+            int first = 1, left = 0;
+            if (keep) {
+                for (line = strtok_r(txt, "\n", &save); line; line = strtok_r(NULL, "\n", &save), first = 0) {
+                    char *e;
+                    unsigned long m = strtoul(line, &e, 16);
+                    if (!first && (strncmp(line, "0x", 2) || e == line + 2 || (*e != ' ' && *e != '\t') || m > 0xFFFFFFFFul || !chr_msr_allowed((unsigned)m))) {
+                        left++;
+                        continue;
+                    }
+                    w += (size_t)snprintf(keep + w, L + 1 - w, "%s\n", line);
+                }
+                so_head(o, "From the last Run as root (srs-root's MSR list)");
+                so_lines(o, C_BLACK, keep);
+                if (left) so_note(o, "Registers SRS does not show (an address or the RAPL energy counters) are left out.");
+                so_note(o, "Read once by srs-root (Menu > Run as root), not now. Decoded: MSR Setup (msr-setup).");
+                free(keep);
+            }
         } else so_note(o, "There is no MSR cache from Run as root either (Menu > Run as root reads them once, read-only).");
         free(txt);
         free(m);
@@ -2154,6 +2172,7 @@ static void s_msr_view(srs_out *o)
         if (strstr(kv_get(ci, nci, "vendor_id"), "AMD")) fam = atoi(kv_get(ci, nci, "cpu family"));
     }
     so_kvf(o, "CPUs read", C_VALUE, "%d", n ? m[0].ncpu : 0);
+    if (st.age_ms > 0) so_kvf(o, "Read", C_GRAY, "up to %d ms ago (SRS's GPU service reads each MSR at most once a second per user)", st.age_ms);
     so_par(o);
     for (i = 0; i < n; i++) {
         const chr_msr *r = &m[i];

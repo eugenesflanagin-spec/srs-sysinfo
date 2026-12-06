@@ -375,7 +375,9 @@ hex, with the fields MSR Setup knows decoded in plain words. Nothing is ever wri
   CPUs have different values, each distinct value is decoded with its raw value in brackets.
 - **"not readable"** - the CPU does not have that register (the read failed). It is never shown as 0.
 - When the service cannot read MSRs, one line says why, and the list from the last
-  **Run as root** (srs-root's `msrs.txt`, see [MSRs](#msrs)) is shown instead, marked as such:
+  **Run as root** (srs-root's `msrs.txt`, see [MSRs](#msrs)) is shown instead, marked as such,
+  without the rows SRS never shows (an address such as APIC_BASE, the RAPL energy counters;
+  "Registers SRS does not show (an address or the RAPL energy counters) are left out."):
   - SRS's GPU service is not set up or not running, or is an older one (replaced at its next start);
   - "MSR reads are not set up in SRS's GPU service (it needs systemd 253 or newer): load the msr
     driver (Run as root does it, or `sudo modprobe msr`), then restart SRS's GPU service" - the
@@ -394,7 +396,9 @@ the system-call entry points and others), the performance counters, and the RAPL
 
 **Read only when you look.** Reading an MSR wakes its CPU for a moment (the kernel runs the read
 on that CPU), which disturbs its idle state and clock readings. So the registers are read only
-when this page is made or refreshed by you: never by the CPU Monitor, a check or a timer.
+when this page is made or refreshed by you: never by the CPU Monitor, a check or a timer. And SRS's GPU service reads
+each register at most once a second for each user: a refresh within the second shows the values it
+read a moment ago ("Read: up to N ms ago").
 
 **Where Linux gets it.** `/dev/cpu/N/msr` (the `msr` driver). Opening it needs root's
 CAP_SYS_RAWIO, which SRS's GPU service does not have: systemd opens each file **read-only** and

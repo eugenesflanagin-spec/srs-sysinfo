@@ -15,7 +15,11 @@
  *                                 and handed over (the unit's OpenFile= lines; DeviceAllow=char-cpu/msr r). The service holds no
  *                                 capability and never opens an msr file itself: msr_open needs CAP_SYS_RAWIO at open, and a
  *                                 read-only descriptor cannot write (pwrite fails with EBADF). An MSR a CPU lacks is "not readable"
- *                                 for that CPU, never 0. No cache: called only when the user makes or refreshes [msr-view].
+ *                                 for that CPU, never 0. Called only when the user makes or refreshes [msr-view]. At most ONE
+ *                                 FRESH READ OF EACH MSR A SECOND PER USER (peer uid; 16 users kept, least recently used goes):
+ *                                 a row read within the second is answered from that user's cache, with "age_ms"; a bank
+ *                                 register is not cached, but asked at most once a second per user (else "busy"); a user's
+ *                                 second request waits for its first (fix round 1, review I1).
  *   ec_read                       not built yet (task 11): "not-here".
  * The one SMN function is burnerd_hwread.c's bhr_smn_read32: a 4-byte write (it only selects the address the driver then
  * reads; an 8-byte write would be a real SMN write, and there is no code path that makes one) and a 4-byte pread.

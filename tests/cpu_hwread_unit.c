@@ -597,6 +597,81 @@ static void t_take_fds(void)
     }
 }
 
+/* fix round 1 (review I1), in the probe child (two made-up CPUs kept): msr_read keeps one fresh read of each MSR per second per
+   user (peer uid), and one machine-check bank ask per second per user. Counts the fake's logged preads */
+static int npread_log(void)
+{
+    const char *lf = getenv("FAKE_SYSFS_LOG");
+    char l[400];
+    int n = 0;
+    FILE *f = lf ? fopen(lf, "r") : NULL;
+    if (!f) return -1;
+    while (fgets(l, sizeof l, f)) if (strstr(l, "/msr\tpread ")) n++;
+    fclose(f);
+    return n;
+}
+
+static int age_of(const char *a)
+{
+    const char *res = tj_key(a, "result");
+    int age = -1;
+    if (!res || !tj_num(tj_key(res, "age_ms"), &age)) return -1;
+    return age;
+}
+
+static void *probe_thread(void *arg)
+{
+    char **out = arg;
+    *out = ask("{\"method\":\"msr_read\",\"msr\":\"0xC0010015\"}", 1002);
+    return NULL;
+}
+
+#define PC(cond, what) do { if (cond) printf("probe-cache: ok %s\n", what); else printf("probe-cache: FAIL %s (%s)\n", what, a ? a : ""); } while (0)
+static void probe_cache(void)
+{
+    char *a = NULL, *b = NULL;
+    int n0, n;
+    pthread_t t1, t2;
+    n0 = npread_log();
+    a = ask("{\"method\":\"msr_read\",\"msr\":\"0xC0010015\"}", 1000);
+    n = npread_log();
+    PC(strstr(a, "\"value\":\"0x0000000009000011\"") && age_of(a) == 0 && n - n0 == 2, "uid 1000 HWCR: read now (2 preads, age_ms 0)");
+    free(a); n0 = n;
+    a = ask("{\"method\":\"msr_read\",\"msr\":\"0xC0010015\"}", 1000);
+    n = npread_log();
+    PC(strstr(a, "0x0000000009000011") && age_of(a) >= 1 && n == n0, "uid 1000 HWCR again within the second: cached (0 preads, age_ms >= 1)");
+    free(a); n0 = n;
+    a = ask("{\"method\":\"msr_read\",\"msr\":\"0xC0010015\"}", 1001);
+    n = npread_log();
+    PC(strstr(a, "0x0000000009000011") && age_of(a) == 0 && n - n0 == 2, "uid 1001 HWCR in the same second: its own fresh read (2 preads)");
+    free(a); n0 = n;
+    a = ask("{\"method\":\"msr_read\"}", 1000);
+    n = npread_log();
+    PC(strstr(a, "\"msrs\":[") && age_of(a) >= 1 && n - n0 == 34 * 2, "uid 1000 the named list: only the 34 stale rows read (68 preads), age_ms = the oldest row's");
+    free(a); n0 = n;
+    a = ask("{\"method\":\"msr_read\",\"msr\":\"0xC0002031\"}", 1000);
+    n = npread_log();
+    PC(strstr(a, "\"ok\":true") && n - n0 == 2, "uid 1000 a bank register (MCA3_STATUS): read");
+    free(a); n0 = n;
+    a = ask("{\"method\":\"msr_read\",\"msr\":\"0xC0002021\"}", 1000);
+    n = npread_log();
+    PC(strstr(a, "\"code\":\"busy\"") && n == n0, "uid 1000 another bank register within the second: busy, 0 preads");
+    free(a); n0 = n;
+    setenv("FAKE_SYSFS_FAULT", "msr-slow", 1);   /* each pread takes 300 ms: the two asks overlap */
+    a = b = NULL;
+    pthread_create(&t1, NULL, probe_thread, &a);
+    pthread_create(&t2, NULL, probe_thread, &b);
+    pthread_join(t1, NULL);
+    pthread_join(t2, NULL);
+    unsetenv("FAKE_SYSFS_FAULT");
+    n = npread_log();
+    PC(a && b && strstr(a, "0x0000000009000011") && strstr(b, "0x0000000009000011") && !strstr(a, "busy") && !strstr(b, "busy") && n - n0 == 2,
+       "uid 1002 two asks at once: the second waits for the first (no busy), one read (2 preads)");
+    free(a); free(b);
+    a = NULL;
+}
+#undef PC
+
 /* the owner's rule: a descriptor the service keeps cannot write an MSR. In a child under fake-sysfs.so (which makes the made-up
    ROOT/dev/cpu/N/msr look like char 202:N), handed over as systemd does (read-only) and taken over by bhr_take_open_files:
    pwrite on every kept descriptor fails with EBADF (the kernel's answer, the fake only logs the attempt FORBIDDEN) */
@@ -617,6 +692,7 @@ static int probe_child(void)
         int sock3 = !fstat(3, &s3) && S_ISSOCK(s3.st_mode);
         printf("probe: r=%s kept=%d refused=%d sock3=%d\n", r ? r : "(null)", kept, refused, sock3);
     }
+    probe_cache();
     return 0;
 }
 
@@ -632,6 +708,9 @@ static void t_take_pwrite(const char *self, const char *shim)
           snprintf(q, sizeof q, "%s/%s", root, dev); mkdir(q, 0755); }
         snprintf(dev, sizeof dev, "dev/cpu/%d/msr", i);
         put(dev, "", 0);
+        snprintf(dev, sizeof dev, "dev/cpu/%d/msr.fake", i);
+        put(dev, "0xC0010015 0x0000000009000011\n0xC0002031 0x9C00000000010150\n0xC0002021 0x0000000000000001\n",
+            strlen("0xC0010015 0x0000000009000011\n0xC0002031 0x9C00000000010150\n0xC0002021 0x0000000000000001\n"));
     }
     snprintf(log, sizeof log, "%s/probe.log", root);
     snprintf(out, sizeof out, "%s/probe.out", root);
@@ -654,6 +733,19 @@ static void t_take_pwrite(const char *self, const char *shim)
                                                                 "pwrite on each kept descriptor fails with EBADF (read-only: no MSR write possible)");
     if (!strstr(line, "r=1 kept=2 refused=2 sock3=1")) printf("        got: %s\n", line);
     CHECK(forb == 2, "t_take_pwrite: ... the fake saw both attempts (logged FORBIDDEN), so the EBADF is the kernel's");
+    {   /* fix round 1 (I1): the per-(user, MSR) limit, through bd_answer in the same child */
+        int okn = 0, bad = 0;
+        if ((f = fopen(out, "r"))) {
+            while (fgets(line, sizeof line, f)) {
+                if (!strncmp(line, "probe-cache: ok", 15)) okn++;
+                else if (!strncmp(line, "probe-cache: FAIL", 17)) { bad++; printf("        %s", line); }
+            }
+            fclose(f);
+        }
+        CHECK(okn == 7 && !bad, "t_msr_cache (I1): one fresh read of each MSR per second per user; another user reads its own; the list "
+                                "reads only stale rows; a second bank ask within the second is busy with no pread; a same-user second ask "
+                                "waits for the first (7 sub-checks)");
+    }
 }
 
 int main(int argc, char **argv)

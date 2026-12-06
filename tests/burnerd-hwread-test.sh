@@ -397,7 +397,30 @@ ask '{"method":"msr_read","msr":"0xC0002031"}' >"$TMP/m.json"
 jsok "$TMP/m.json" 'd["ok"] is True and d["result"]["name"] == "MCA3_STATUS" and all(x["value"] == "0x9C00000000010150" for x in d["result"]["cpus"])' \
     "msr-ok: one SMCA bank register asked alone (MCA3_STATUS)"
 
-echo "-- msr-named-list: no msr gives every named row"
+echo "-- msr-cache (fix round 1, I1): one fresh read of each MSR per second per user; a bank ask once a second per user"
+sleep 1.1
+: >"$LOG"
+ask '{"method":"msr_read","msr":"0xC0010015"}' >"$TMP/c1.json"
+jsok "$TMP/c1.json" 'd["ok"] is True and d["result"]["age_ms"] == 0' "after a second: HWCR read again (age_ms 0)"
+[ "$(npread)" = 4 ] && ok "... 4 preads (fresh)" || bad "fresh HWCR preads: $(npread)"
+: >"$LOG"
+ask '{"method":"msr_read","msr":"0xC0010015"}' >"$TMP/c2.json"
+jsok "$TMP/c2.json" 'd["ok"] is True and 1 <= d["result"]["age_ms"] < 1000 and d["result"]["cpus"] == [{"cpu": c, "value": "0x0000000009000011"} for c in range(4)]' \
+    "the same MSR twice within the second: the cached values, age_ms >= 1"
+[ "$(npread)" = 0 ] && ok "... and not one pread" || bad "the second HWCR ask read $(npread) times"
+ask '{"method":"msr_read","msr":"0x8B"}' >"$TMP/c3.json"
+ask '{"method":"msr_read","msr":"0xC0010015"}' >"$TMP/c4.json"
+[ "$(npread)" = 4 ] && js "$TMP/c3.json" 'd["result"]["age_ms"] == 0' && js "$TMP/c4.json" 'd["result"]["age_ms"] >= 1' \
+    && ok "A, B, A within the second: B (PATCH_LEVEL) read, A (HWCR) not read again (alternating MSRs does not get past the limit)" || bad "A, B, A: $(npread) preads"
+: >"$LOG"
+ask '{"method":"msr_read","msr":"0xC0002031"}' >"$TMP/b1.json"
+ask '{"method":"msr_read","msr":"0xC0002021"}' >"$TMP/b2.json"
+jsok "$TMP/b1.json" 'd["ok"] is True and d["result"]["age_ms"] == 0' "a bank register (MCA3_STATUS): read"
+jsok "$TMP/b2.json" 'd["ok"] is False and d["code"] == "busy" and "try again in a second" in d["error"]' "a second bank ask within the second (MCA2_STATUS): busy"
+[ "$(npread)" = 4 ] && ok "... with no pread of its own" || bad "bank asks: $(npread) preads"
+echo "  (a second user reads its own, and a same-user second ask waits instead of busy: tests/cpu_hwread_unit.c t_msr_cache, one uid here)"
+
+echo "-- msr-named-list: no msr gives every named row; right after a single HWCR ask only the other 34 rows are read"
 : >"$LOG"
 ask '{"method":"msr_read"}' >"$TMP/nl.json"
 python3 -I - "$TMP/nl.json" "$R" "$NAMED" <<'PY' && ok "msr-named-list: {\"msrs\":[...]}: all 35 named rows in order, 4 CPUs each, every value as msr.fake holds it, DE_CFG not readable" || { bad "msr-named-list"; head -c 800 "$TMP/nl.json"; echo; }
@@ -417,7 +440,13 @@ for x in rows:
         else:
             assert int(c["value"], 16) == int(fake[c["cpu"]][m], 16), (x["msr"], c)
 PY
-[ "$(npread)" = $((35 * 4)) ] && ok "msr-named-list: 35 x 4 preads" || bad "msr-named-list preads: $(npread)"
+np=$(npread); [ $((np % 4)) = 0 ] && [ "$np" -ge $((33 * 4)) ] && [ "$np" -le $((35 * 4)) ] && ok "msr-named-list: $np preads (rows read within the last second come from the cache)" || bad "msr-named-list preads: $np"
+jsok "$TMP/nl.json" 'd["result"]["age_ms"] >= 1' "msr-named-list: age_ms is the oldest row's (>= 1)"
+sleep 1.1
+ask '{"method":"msr_read","msr":"0xC0010015"}' >/dev/null
+: >"$LOG"
+ask '{"method":"msr_read"}' >"$TMP/nl2.json"
+[ "$(npread)" = $((34 * 4)) ] && ok "the named list right after a single HWCR ask: only the other 34 rows read (34 x 4 preads)" || bad "list after HWCR: $(npread) preads"
 
 echo "-- msr-lacking: an MSR the CPU lacks: not readable per CPU, never 0"
 ask '{"method":"msr_read","msr":"0xC0011029"}' >"$TMP/m.json"

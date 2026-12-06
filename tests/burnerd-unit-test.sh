@@ -65,6 +65,17 @@ check("pm_table stay read-only; smn: see chain C's block below." in t, "F14's se
 check(all(l.split("=", 1)[1].split()[1:] == ["r"] for l in keys("DeviceAllow")), "DeviceAllow= with an access other than r (no w, no m)")
 PY
 
+# fix round 1 (integrator ruling; owner rule PLATYPUS 12-06, contract AM-5): no RAPL energy MSR 0xC0010299 - 0xC001029B is read by
+# srs-root.sh or by the service. srs-root.sh may name them only in comments; the service's sources not at all; cpu_hwread.c only
+# in its denied table (the lines say RAPL)
+SRC=$HERE/..
+r=$(grep -n -i -E '0xC001029[9AB]' "$SRC/srs-root.sh" | grep -v -E '^[0-9]+:[[:space:]]*#')
+[ -z "$r" ] && ok "srs-root.sh reads no RAPL MSR (0xC0010299 .. 0xC001029B only in comments)" || { bad "srs-root.sh names a RAPL MSR outside a comment"; echo "$r"; }
+r=$(grep -n -i -E '0xC001029[9AB]' "$SRC"/srs_burnerd.c "$SRC"/burnerd_*.c "$SRC"/burnerd_*.h "$SRC"/cpu_hwread_client.c 2>/dev/null)
+[ -z "$r" ] && ok "the service and the client name no RAPL MSR" || { bad "a RAPL MSR in the service or the client"; echo "$r"; }
+r=$(grep -n -i -E '0xC001029[9AB]' "$SRC/cpu_hwread.c" "$SRC/cpu_hwread.h" | grep -v RAPL)
+[ -z "$r" ] && ok "cpu_hwread.c/.h name the RAPL MSRs only on their denied lines" || { bad "a RAPL MSR outside the denied list"; echo "$r"; }
+
 V=$(command -v systemd-analyze 2>/dev/null)
 if [ -n "$V" ]; then
     EXE=$TMP/srs-burnerd

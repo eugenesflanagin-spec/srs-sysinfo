@@ -32,6 +32,7 @@
  *   smn-foreign-always   a persistent foreign select: every read returns a value that changes from read to read (0xF00000nn).
  *                        DESIGN LIMIT (said in the report): a foreign program that keeps selecting ONE address would give two
  *                        equal wrong reads, which the two-read check cannot see; srs-root's lock (flock) is the real guard
+ *   msr-slow             (task 10 fix round 1) each made-up msr pread takes 300 ms, so two asks overlap
  *   smn-erofs            a write to smn fails with EROFS (the driver loaded after the service started: its unit then leaves
  *                        the file read-only)
  *
@@ -51,6 +52,7 @@
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 int fhc_open(int dirfd, const char *rpath, int flags, int *handled);
@@ -329,6 +331,7 @@ static ssize_t hc_msr_read(int cpu, void *buf, size_t n, off_t off)
     char what[120];
     unsigned long long v;
     if (n % 8) { errno = EINVAL; return -1; }
+    if (hc_fault("msr-slow", NULL)) { struct timespec ts = { 0, 300 * 1000000L }; nanosleep(&ts, NULL); }   /* (overlap two asks) */
     if (off < 0 || off > 0xFFFFFFFFLL || hc_msr_lookup(cpu, (unsigned)off, &v)) {
         snprintf(what, sizeof what, "dev/cpu/%d/msr\tpread 0x%08llX", cpu, (unsigned long long)off);
         hc_log(what, "EIO");

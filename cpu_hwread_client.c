@@ -231,7 +231,10 @@ static int msr_one(unsigned msr, int wait_ms, chr_msr *r, chr_status *st)
         free(line);
         return -1;
     }
-    st->age_ms = 0;
+    {   /* fix round 1: the service's one-read-a-second-per-user cache says how old the values are */
+        int age = -1;
+        st->age_ms = tj_num(tj_key(tj_key(line, "result"), "age_ms"), &age) && age >= 0 ? age : 0;
+    }
     free(line);
     return 0;
 }
@@ -243,7 +246,7 @@ int chr_msr_read_within(unsigned msr, int wait_ms, chr_msr *out, int max, int *n
     char *line = NULL;
     const chr_msr_range *L;
     const char *res, *rows;
-    int nl = 0, i, k;
+    int nl = 0, i, k, oldest;
     *n = 0;
     memset(st, 0, sizeof *st);
     st->age_ms = -1;
@@ -264,19 +267,24 @@ int chr_msr_read_within(unsigned msr, int wait_ms, chr_msr *out, int max, int *n
             if (msr_take(tj_at(rows, k), L[i].lo, &out[k])) { rows = NULL; break; }
             k++;
         }
+        {
+            int age = -1;
+            st->age_ms = res && tj_num(tj_key(res, "age_ms"), &age) && age >= 0 ? age : 0;
+        }
         free(line);
         if (!rows) { st_set(st, CHR_FAILED, NULL, "SRS's GPU service gave an answer SRS does not understand"); return -1; }
         *n = k;
-        st->age_ms = 0;
         return 0;
     }
     if (strcmp(st->code, "too-long")) return -1;   /* no service, an older one, not set up here, ...: said once */
     /* too many CPUs for one answer: one request per named MSR, stopping at the first refusal */
-    for (i = k = 0; i < nl && k < max; i++) {
+    for (i = k = 0, oldest = 0; i < nl && k < max; i++) {
         if (L[i].lo != L[i].hi) continue;
         if (msr_one(L[i].lo, wait_ms, &out[k], st)) { *n = 0; return -1; }
+        if (st->age_ms > oldest) oldest = st->age_ms;
         k++;
     }
     *n = k;
+    st->age_ms = oldest;
     return 0;
 }
