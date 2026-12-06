@@ -59,8 +59,10 @@ static const cpm_field fields_540104[] = {
     { CPMF_CLDO_VDDP,  "cldo_vddp",  "CLDO VDDP voltage",       "V", 268, 0.5, 1.6, 0,
       "ZenStates-Core Hardware/PowerTable.cs:309@869b7e8 (0x430); ZenSMU layouts.rs:214@e5ebbd4 (0x430)", 0, -1 },
     /* PROVISIONAL (C1-1, note section 2 rows 8-13): read only through cpm_get, CPM_NOT_READ until a post-C-1 commit. The
-       limit rows' ranges are IR-17's (> lo, hi inclusive); TDC / EDC values: 0 .. their limit's hi */
-    { CPMF_TDC_LIMIT, "tdc_limit", "TDC limit",           "A",   8,    0,  500, 0,
+       limit rows' ranges are IR-17's (> lo, hi inclusive). The TDC / EDC limits go to 1000 A (integrator ruling from D's
+       research: a public 7950X3D dump shows 1000.000 A for both under the BIOS "Motherboard" PBO setting); the TDC / EDC
+       values (a real current): 0 .. 500 A */
+    { CPMF_TDC_LIMIT, "tdc_limit", "TDC limit",           "A",   8,    0, 1000, 0,
       PROV "ZenSMU layouts.rs:195@e5ebbd4 (0x020); SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49; "
       "Saku SensorIndexResolver.cs:412-415@41b994e; zenthusiast chips/raphael.h:123@42d3419", 1, -1 },
     { CPMF_TDC,       "tdc",       "Current (TDC)",       "A",   9,    0,  500, 0,
@@ -68,7 +70,7 @@ static const cpm_field fields_540104[] = {
       "Saku SensorIndexResolver.cs:478-481@41b994e; zenthusiast chips/raphael.h:124@42d3419", 1, -1 },
     { CPMF_THM_LIMIT, "thm_limit", "Thermal limit (THM)", "C",  10,    0,  115, 0,
       PROV "ZenSMU layouts.rs:197@e5ebbd4 (0x028); Saku SensorIndexResolver.cs:1042-1045@41b994e; zenthusiast chips/raphael.h:125@42d3419", 1, -1 },
-    { CPMF_EDC_LIMIT, "edc_limit", "EDC limit",           "A",  61,    0,  500, 0,
+    { CPMF_EDC_LIMIT, "edc_limit", "EDC limit",           "A",  61,    0, 1000, 0,
       PROV "ZenSMU layouts.rs:198@e5ebbd4 (0x0F4); SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49; "
       "Saku SensorIndexResolver.cs:543@41b994e; zenthusiast chips/raphael.h:130@42d3419", 1, -1 },
     { CPMF_EDC,       "edc",       "Peak current (EDC)",  "A",  62,    0,  500, 0,

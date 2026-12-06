@@ -437,7 +437,7 @@ static void base_table(float *t)
 
 static void t_cpm_limit_ranges(void)
 {
-    static const struct { int id; double hi; } L[] = { { CPMF_PPT_LIMIT, 1000 }, { CPMF_TDC_LIMIT, 500 }, { CPMF_EDC_LIMIT, 500 }, { CPMF_THM_LIMIT, 115 } };
+    static const struct { int id; double hi; } L[] = { { CPMF_PPT_LIMIT, 1000 }, { CPMF_TDC_LIMIT, 1000 }, { CPMF_EDC_LIMIT, 1000 }, { CPMF_THM_LIMIT, 115 } };
     float t[1024];
     cpm_vals v;
     char why[200] = "", msg[200];
@@ -450,12 +450,21 @@ static void t_cpm_limit_ranges(void)
     }
     hook("1", "ppt_limit,tdc_limit,edc_limit,thm_limit");
     base_table(t);
-    t[2] = 1000; t[8] = 500; t[61] = 500; t[10] = 115;
-    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0, "t_cpm_limit_ranges: 1000 / 500 / 500 / 115 decodes");
+    t[2] = 1000; t[8] = 1000; t[61] = 1000; t[10] = 115;
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0, "t_cpm_limit_ranges: 1000 / 1000 / 1000 / 115 decodes");
     for (i = 0; i < 4; i++) {
         x = -1;
         snprintf(msg, sizeof msg, "t_cpm_limit_ranges: id %d at its hi (inclusive) is CPM_OK", L[i].id);
         CHECK(cpm_get(&v, L[i].id, &x) == CPM_OK && NEAR(x, L[i].hi), msg);
+    }
+    /* integrator ruling (D's research): a public 7950X3D dump shows TDC / EDC limits of 1000.000 A under the BIOS "Motherboard"
+       PBO setting, so 1000 A is in range and just above it is not; the TDC / EDC values keep 0 .. 500 A */
+    t[8] = 1000.5f; t[61] = 1000.5f;
+    CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0 && cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_OUT_OF_RANGE &&
+          cpm_get(&v, CPMF_EDC_LIMIT, &x) == CPM_OUT_OF_RANGE, "t_cpm_limit_ranges: TDC / EDC limit 1000.5 A is out of range");
+    {
+        const cpm_field *tv = row(CPMF_TDC), *ev = row(CPMF_EDC);
+        CHECK(tv && ev && tv->hi == 500 && ev->hi == 500, "t_cpm_limit_ranges: the TDC / EDC values stay 0 .. 500 A");
     }
     t[2] = 162; t[8] = 120; t[61] = 180; t[10] = 89;
     CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0, "t_cpm_limit_ranges: BIOS-style 162 W / 120 A / 180 A / 89 C decodes");
