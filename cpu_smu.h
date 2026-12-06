@@ -1,13 +1,26 @@
-/* cpu_smu.h - the CPU's SMU, READ ONLY (SRS 3.2, design section 13): which AMD Ryzen family the ryzen_smu driver found
- * (its codename number) and each core's Curve Optimizer (CO) value in effect (the BIOS's, unless a boot-time SMU tool
- * such as ZenSMU, ZenTune or ryzenadj changed it).
+/* cpu_smu.h - the CPU's SMU: which AMD Ryzen family the ryzen_smu driver found (its codename number), each core's Curve
+ * Optimizer (CO) value in effect (the BIOS's, unless a boot-time SMU tool such as ZenSMU, ZenTune or ryzenadj changed it)
+ * (SRS 3.2, design section 13) and, from 4.0 (chain A Task 5), ONE write: one core's CO.
  *
- * There is NO write here: no "set CO" message ID is compiled into SRS 3.2. The one SMU message this file sends is the
- * per-family "read the CO of one core" message (GetDldoPsmMargin), and only for the one family SRS reads (cs_family.verified:
- * Zen 4 Raphael, checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD): it read -25 while -25 was applied and -10 after the
- * BIOS was set to -10). Every other family is named, sends nothing and shows "CO: not read on this CPU yet".
+ * The messages this file sends (cpu_smu_msgs.c, the one table A's CO path uses): RSMU 0xD5 GetDldoPsmMargin (read one
+ * core's CO) and RSMU 0x06 SetDldoPsmMargin (set one core's CO), only for Zen 4 Raphael (cs_family.verified /
+ * .write_ok). Both go through cs_smu_send, the ONE place that writes the driver's smu_args and rsmu_cmd: it refuses a
+ * message on the shared never-list (checked first: RSMU 0x07, the all-core CO set, is one; every MP1 and HSMP message is
+ * another - mp1_smu_cmd and hsmp_smu_cmd are never opened), a message not in the table it was given, an argument that
+ * fails that row's own check, and a short write. The all-core set messages (RSMU 0x07, MP1 0x36) are never compiled in
+ * as a message SRS can send: they appear only on the never-list.
+ * THE STATUS OF A SET PROVES NOTHING: ryzen_smu answers OK for a command the SMU refused or did not answer in time,
+ * so srs-burnerd reads every core back (cs_smu_read, then cs_vec_diff) after every set.
  *
- * Message IDs (facts, credited in CREDITS.md and the guide; no code copied): RSMU 0xD5 for Zen 4 Raphael / Dragon Range
+ * Writes: only Zen 4 Raphael (desktop: a "HX" model name is Dragon Range, read only, Q8 interim), one CCD, core ids
+ * 0 .. 7, all 8 cores of the CCD present (ruling V1: only then is a core's slot in the mask proven to be its core_id);
+ * cs_write_gate says so and cs_smu_set checks the same again by itself. Only srs-burnerd calls cs_smu_set (never the
+ * window or the command line). Checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) for the read (-25 while -25 was
+ * applied and -10 after the BIOS was set to -10); the set is from public sources and is proven on a real CPU only by
+ * the owner's hands-on test.
+ *
+ * Message IDs (facts, credited in CREDITS.md and the guide; no code copied; the set message's sources are in
+ * cpu_smu_msgs.c): RSMU 0xD5 for Zen 4 Raphael / Dragon Range
  * and Zen 5 Granite Ridge, 0x7C Zen 3 Vermeer, 0xC3 Zen 3 Cezanne, 0xE1 Zen 4 Phoenix / Hawk Point - from ZenSMU
  * (brauliobo/zensmu, MIT; crates/zensmu-core/src/hw/profiles/mod.rs) and ZenStates-Core (irusanov/ZenStates-Core,
  * GPL-3.0; the Hardware/Smu/Settings folder); the argument (the core's mask, (ccd << 28) | (core_in_ccd << 20), or the core's
@@ -17,6 +30,7 @@
  *
  * Who calls what:
  *   - srs-burnerd (root) answers "cpu_co_read" with cs_smu_read(its root) and cs_json; the client cannot name a message;
+ *     4.0: its CPU CO session sends cs_smu_set and reads every core back (the client sends only "Core N" and a value);
  *   - the window and the command line ask srs-burnerd through gpu_tune.c (gtune_cpu_co), which first runs cs_precheck
  *     (no root needed: the driver's folder and its codename file are readable by everybody), and turn the answer back
  *     into a cs_read with cs_from_json; when SRS itself runs as root it calls cs_smu_read directly.
@@ -33,13 +47,15 @@
  * believed (treated like an echo).
  *
  * Tests (SRS_TESTING=1): the root is a made-up tree (tests/fake_sysfs.c makes its ryzen_smu files behave like the
- * driver); with SRS_TESTING=1 and no made-up root nothing is read at all - never the real /sys/kernel/ryzen_smu_drv.
+ * driver); with SRS_TESTING=1 and no made-up root nothing is read or sent at all - never the real /sys/kernel/ryzen_smu_drv
+ * (cs_smu_send itself refuses "" and any root that resolves to /, so no caller can get past it).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_CPU_SMU_H
 #define SRS_CPU_SMU_H
 
 #include <stddef.h>
+#include "cpu_smu_msgs.h"
 #include "cpu_topo.h"
 
 #define CS_CO_NONE (-1000)          /* "no CO value" (0 and -1 are real CO values) */
@@ -69,6 +85,8 @@ typedef struct {
     int verified;                   /* 1 = the one family SRS reads (Raphael: checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one
                                        CCD), 2026-12-05: -25 while -25 was applied, -10 after the BIOS
                                        was set to -10); 0 = known, but no message is sent */
+    unsigned set_msg;               /* 4.0: the RSMU message that sets one core's CO (CS_MSG_SET_CO); 0 = none */
+    int write_ok;                   /* 4.0: 1 = writes allowed (Raphael only); 0 = read only */
 } cs_family;
 
 typedef struct cs_read_s {
@@ -119,8 +137,47 @@ int cs_smu_read(const char *root, cs_read *out);
    socket or a sleep longer than one SMU command while holding it */
 void cs_smu_lock(void);
 void cs_smu_unlock(void);
-/* another SMU program running (root's /proc), named for the message: "" = none seen */
+/* another SMU program running (root's /proc), named for the message: "" = none seen. RyzenAdj is one: it drives the
+   mailbox itself over the driver's smn file, past the driver's own lock, so no lock SRS takes can keep it out */
 void cs_busy_program(const char *root, char *b, size_t n);
+
+/* ------------------------------------------------------------------ 4.0 (chain A Task 5): the one per-core CO set */
+/* the set message's argument for one core: (ccd << 28) | ((core_in_ccd % 8) << 20) | (co & 0xFFFF). 0; -1 = co outside
+   CS_CO_MIN..CS_CO_MAX, f has no set_msg, ccd outside 0..15 or a negative slot, or a result with bits 27:24 / 19:16 set (V2) */
+int cs_set_arg(const cs_family *f, int ccd, int core_in_ccd, int co, unsigned *arg);
+/* may this CPU receive writes? 1 = yes and *start holds every core's CO (a COS_OK read); 0 = no, why says why in plain words
+   (family read-only, layout not the tested one, fewer than 8 cores in the CCD (V1), Dragon Range (Q8), the read failed).
+   Never writes anything: the read-only cases send nothing at all; the last step is a reading (cs_smu_read). Do not call
+   it holding smu_mu */
+int cs_write_gate(const char *root, cs_read *start, char *why, size_t n);
+/* one set command for "Core N" (index in the cs_layout order): 0 = sent and status OK (NOT proof - read back);
+   -1 = refused (the same checks as cs_write_gate but the reading, the value, the core), a file error or a status not OK
+   (why). Takes the SMU mutex (smu_mu) for the command; never call it holding smu_mu. The caller takes ZenSMU's lock
+   (cs_zensmu_lock) around the set AND its read-back */
+int cs_smu_set(const char *root, int core, int co, char *why, size_t n);
+/* the cores whose value in got differs from want (same core order); returns the count, list in diff[]. V3: the core whose
+   mask is 0 (CCD 0, slot 0 = Core 0 on every CPU that may be written) expected at 0 and read as 0 is NOT counted as a match
+   or a difference: *unconfirmed = 1 (an echo of its zero mask reads the same); otherwise *unconfirmed = 0. A got that is
+   not COS_OK, or that lacks a wanted core, counts that core as a difference (never a match) */
+int cs_vec_diff(const cs_read *got, const int *want_core, const int *want_co, int n, int *diff, int *unconfirmed);
+/* the ONE place that writes the driver's smu_args + rsmu_cmd (IR-1: it takes a table of allowed messages). In order it
+   refuses (-1, nothing written): any opcode on the never-list (checked FIRST), any opcode not in the table it was given,
+   an arg0 that fails that row's own check (V2), a root that is not a made-up one in test mode; then it writes smu_args
+   (exactly 24 bytes: arg0 and five zero words) and rsmu_cmd (exactly 4 bytes, the opcode as a binary word) - a short
+   write is an error and nothing more is sent - and reads the status and the answer's first word back. 0 = sent:
+   *status (1 = OK, which proves nothing for a set) and *out filled; -1 = refused or a file error (why).
+   root: in front of /sys ("" = the real system). The caller holds smu_mu (cs_smu_lock). A's CO path passes cs_co_msgs
+   (0xD5 / 0x06 only); chain D passes its own table later */
+int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned opcode, unsigned arg0, unsigned *out,
+                unsigned *status, char *why, size_t n);
+/* ZenSMU's lock file (ROOT/run/lock/zensmu.lock; ZenSMU flocks it around each command), taken as cooperation around a set
+   and its read-back. Opened read-only and only when it exists (SRS never creates it: srs-burnerd's /run is read-only),
+   flock(LOCK_EX) tried every 10 ms for up to wait_ms. 0 = go on: *fd = the held lock, or -1 when there is no lock file
+   (no ZenSMU has sent a command since boot); -1 = still held by another program after wait_ms, or test mode with a real
+   root (why; *fd = -1). Take it BEFORE smu_mu (it may wait), never while holding smu_mu. Keep the hold well under
+   ZenSMU's own 5 s wait */
+int cs_zensmu_lock(const char *root, int wait_ms, int *fd, char *why, size_t n);
+void cs_zensmu_unlock(int fd);   /* -1 = nothing to let go */
 
 /* the reading as srs-burnerd's answer object {"state":...}; malloc'd, NULL = out of memory */
 char *cs_json(const cs_read *r);

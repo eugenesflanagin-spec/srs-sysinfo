@@ -1,8 +1,16 @@
-/* cpu_smu.c - the CPU's SMU, read only: the family and each core's Curve Optimizer value (see cpu_smu.h).
+/* cpu_smu.c - the CPU's SMU: the family, each core's Curve Optimizer value and (4.0, chain A Task 5) ONE write, one
+ * core's CO (see cpu_smu.h).
+ *
+ * The one write: RSMU 0x06 SetDldoPsmMargin on Zen 4 Raphael, arg0 = (ccd << 28) | ((core_in_ccd % 8) << 20) |
+ * (co & 0xFFFF), args 1-5 = 0 - from ZenStates-Core (Zen4Settings.cs, commit 1df927e "-40 is successfully set") and ZenSMU
+ * (zen4_desktop, and its log on a Ryzen 7 7800X3D), the sources and the corrected history in cpu_smu_msgs.c. THE STATUS
+ * OF A SET PROVES NOTHING: srs-burnerd reads every core back. Every command - the reads too - goes through cs_smu_send,
+ * the one function that writes smu_args and rsmu_cmd, with the table cs_co_msgs (0xD5 / 0x06 only).
  *
  * The driver's files are opened with open() / write() / read() (never stdio): one write() of exactly 24 bytes to smu_args
  * and of exactly 4 bytes to rsmu_cmd (the driver takes exactly that many or answers 0 and keeps nothing - drv.c
- * smu_args_store / rsmu_cmd_store), each file opened fresh for every step. No write loop: a short write is an error.
+ * smu_args_store / rsmu_cmd_store), each file opened fresh for every step. No write loop: a short write is an error and
+ * nothing more is sent. mp1_smu_cmd and hsmp_smu_cmd are never opened.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
@@ -19,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -43,14 +52,19 @@ static const char *const codenames[] = {
      Phoenix / Hawk Point 0xE1  ZenStates-Core APUSettings1_Phoenix.cs; ZenSMU apu1_phoenix. Argument = the core's number.
                    Not checked.
    (ZenSMU cites ZenStates-Core for these, so the two are not independent.) Only the family marked verified (Raphael) is read; the others
-   are listed so the message names the family and a later SRS can turn one on after a real owner report. */
+   are listed so the message names the family and a later SRS can turn one on after a real owner report.
+   4.0 (chain A Task 5): the set message, on the Raphael row only - RSMU 0x06 SetDldoPsmMargin (CS_MSG_SET_CO), from
+   ZenStates-Core Zen4Settings.cs (869b7e8) and its commit 1df927e (2022-11-01, "the range is different on Raphael, -40 is
+   successfully set"), ZenSMU zen4_desktop (e5ebbd4) and its log on a Ryzen 7 7800X3D; corrected history (ZenStates-Core
+   sent MP1 0x35 on Raphael in 2022-11..2024-03 and again since 2c957d7) in cpu_smu_msgs.c. write_ok = 1 there only
+   (desktop Raphael; cs_write_gate adds one CCD with all 8 cores and no Dragon Range). Every other row: 0, 0. */
 static const cs_family families[] = {
-    { 12, "Vermeer", "Zen 3", 0x7C, CS_ARG_CCD_CORE, 0 },
-    { 14, "Cezanne", "Zen 3", 0xC3, CS_ARG_INDEX, 0 },
-    { 20, "Raphael", "Zen 4", 0xD5, CS_ARG_CCD_CORE, 1 },
-    { 21, "Phoenix", "Zen 4", 0xE1, CS_ARG_INDEX, 0 },
-    { 24, "Hawk Point", "Zen 4", 0xE1, CS_ARG_INDEX, 0 },
-    { 23, "Granite Ridge", "Zen 5", 0xD5, CS_ARG_CCD_CORE, 0 },
+    { 12, "Vermeer", "Zen 3", 0x7C, CS_ARG_CCD_CORE, 0, 0, 0 },
+    { 14, "Cezanne", "Zen 3", 0xC3, CS_ARG_INDEX, 0, 0, 0 },
+    { 20, "Raphael", "Zen 4", CS_MSG_GET_CO, CS_ARG_CCD_CORE, 1, CS_MSG_SET_CO, 1 },
+    { 21, "Phoenix", "Zen 4", 0xE1, CS_ARG_INDEX, 0, 0, 0 },
+    { 24, "Hawk Point", "Zen 4", 0xE1, CS_ARG_INDEX, 0, 0, 0 },
+    { 23, "Granite Ridge", "Zen 5", 0xD5, CS_ARG_CCD_CORE, 0, 0, 0 },
 };
 
 const cs_family *cs_family_of(int codename)
@@ -126,14 +140,18 @@ static unsigned get_le(const unsigned char *b)
     return (unsigned)b[0] | (unsigned)b[1] << 8 | (unsigned)b[2] << 16 | (unsigned)b[3] << 24;
 }
 
-/* ONE write of exactly len bytes (the driver takes all or nothing). 0 = done, else an errno */
-static int wr_exact(const char *path, const void *b, size_t len)
+/* ONE write of exactly len bytes (the driver takes all or nothing). 0 = done, WR_SHORT = fewer bytes taken (*got says
+   how many), else an errno. Never a second write: a short write means stale arguments or nothing, so it is an error */
+#define WR_SHORT (-1)
+static int wr_exact(const char *path, const void *b, size_t len, ssize_t *got)
 {
     int fd = open(path, O_WRONLY | O_CLOEXEC | O_NOFOLLOW), e;
     ssize_t w;
+    *got = 0;
     if (fd < 0) return errno ? errno : EIO;
     do w = write(fd, b, len); while (w < 0 && errno == EINTR);
-    e = w == (ssize_t)len ? 0 : w < 0 ? errno : EIO;
+    e = w == (ssize_t)len ? 0 : w < 0 ? errno : WR_SHORT;
+    *got = w < 0 ? 0 : w;
     close(fd);
     return e;
 }
@@ -165,21 +183,60 @@ static const char *err_words(int e)
     return strerror(e);
 }
 
-/* one command: arguments, message, status, answer. 0 = sent (status / *out filled); -1 = a file error (err says it) */
-static int smu_cmd(const char *dir, unsigned msg, unsigned arg, unsigned *out, unsigned *status, char *err, size_t en)
+/* fail closed in test mode: a test never reaches the real driver ("" and any root that resolves to "/" are refused).
+   1 = refused (why says it), 0 = go on */
+static int root_refused(const char *root, char *why, size_t n)
+{
+    if (!root || (testing() && (root[0] != '/' || !root[1]))) {
+        snprintf(why, n, "test mode: the real CPU's SMU is never read or written");
+        return 1;
+    }
+    if (root[0]) {   /* a made-up root that is really "/" ("//", "/tmp/..", a link to /): refused as well */
+        char rp[PATH_MAX];
+        if (!realpath(root, rp) || !strcmp(rp, "/")) {
+            snprintf(why, n, "test mode: the made-up root is the real one (or cannot be resolved); the real CPU's SMU is never read or written");
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int cs_smu_send(const char *root, const cs_msg_row *tab, size_t ntab, unsigned opcode, unsigned arg0, unsigned *out,
+                unsigned *status, char *why, size_t n)
 {
     unsigned char a[24], m[4], s[4], r[24];
     char pa[600], pc[600];
+    const cs_msg_row *row;
+    const char *never;
+    ssize_t got = 0;
     int e;
+    if ((never = cs_never_what(CS_MB_RSMU, opcode))) {   /* FIRST, whatever table the caller gave */
+        snprintf(why, n, "SMU message 0x%02X is on the never-list (%s): not sent", opcode, never);
+        return -1;
+    }
+    if (!(row = cs_msg_find(tab, ntab, opcode))) {
+        snprintf(why, n, "SMU message 0x%02X is not in the table of messages this caller may send: not sent", opcode);
+        return -1;
+    }
+    if (!cs_msg_arg_ok(row, arg0, why, n)) return -1;
+    if (root_refused(root, why, n)) return -1;
     memset(a, 0, sizeof a);
-    put_le(a, arg);
-    put_le(m, msg);
-    snprintf(pa, sizeof pa, "%s/smu_args", dir);
-    snprintf(pc, sizeof pc, "%s/rsmu_cmd", dir);
-    if ((e = wr_exact(pa, a, sizeof a))) { snprintf(err, en, "smu_args could not be written: %s", err_words(e)); return -1; }
-    if ((e = wr_exact(pc, m, sizeof m))) { snprintf(err, en, "rsmu_cmd could not be written: %s", err_words(e)); return -1; }
-    if ((e = rd_exact(pc, s, sizeof s))) { snprintf(err, en, "rsmu_cmd's status could not be read: %s", err_words(e)); return -1; }
-    if ((e = rd_exact(pa, r, sizeof r))) { snprintf(err, en, "smu_args could not be read back: %s", err_words(e)); return -1; }
+    put_le(a, arg0);
+    put_le(m, opcode);   /* the opcode as a binary 4-byte word, never text */
+    snprintf(pa, sizeof pa, "%s/sys/kernel/ryzen_smu_drv/smu_args", root);
+    snprintf(pc, sizeof pc, "%s/sys/kernel/ryzen_smu_drv/rsmu_cmd", root);
+    if ((e = wr_exact(pa, a, sizeof a, &got))) {
+        if (e == WR_SHORT) snprintf(why, n, "short write to smu_args (%zd of 24 bytes): nothing more was sent", got);
+        else snprintf(why, n, "smu_args could not be written: %s", err_words(e));
+        return -1;
+    }
+    if ((e = wr_exact(pc, m, sizeof m, &got))) {
+        if (e == WR_SHORT) snprintf(why, n, "short write to rsmu_cmd (%zd of 4 bytes): the message may not have been sent", got);
+        else snprintf(why, n, "rsmu_cmd could not be written: %s", err_words(e));
+        return -1;
+    }
+    if ((e = rd_exact(pc, s, sizeof s))) { snprintf(why, n, "rsmu_cmd's status could not be read: %s", err_words(e)); return -1; }
+    if ((e = rd_exact(pa, r, sizeof r))) { snprintf(why, n, "smu_args could not be read back: %s", err_words(e)); return -1; }
     *status = get_le(s);
     *out = get_le(r);
     return 0;
@@ -189,7 +246,7 @@ static int smu_cmd(const char *dir, unsigned msg, unsigned arg, unsigned *out, u
    -1 = a file error (err says it; stop). raw / *nraw: the answers seen. *allecho = 1 when every core with a non-zero
    argument was refused: its own argument came back, or a word that is not a sign-extended 16-bit value (both mean the
    SMU did not answer this message; an echoed mask is never sign-extended either) */
-static int one_pass(const char *dir, const cs_family *f, const ct_core *c, int n, const int *ccd, const int *cin, int *val,
+static int one_pass(const char *root, const cs_family *f, const ct_core *c, int n, const int *ccd, const int *cin, int *val,
                     unsigned *raw, int *rawcore, int *nraw, int *allecho, char *why, size_t wn)
 {
     int i, nonzero = 0, echoes = 0, bad = 0, zero_refused = 0;
@@ -197,7 +254,7 @@ static int one_pass(const char *dir, const cs_family *f, const ct_core *c, int n
     *allecho = 0;
     for (i = 0; i < n; i++) {
         unsigned arg = cs_core_arg(f, ccd[i], cin[i], c[i].index), r = 0, st = 0;
-        if (smu_cmd(dir, f->msg, arg, &r, &st, why, wn)) return -1;
+        if (cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, f->msg, arg, &r, &st, why, wn)) return -1;
         raw[*nraw] = r;
         rawcore[(*nraw)++] = c[i].index;
         if (st != 1) {
@@ -242,18 +299,9 @@ int cs_precheck(const char *root, cs_read *out)
     memset(out, 0, sizeof *out);
     out->codename = -1;
     out->state = COS_UNREAD;
-    if (!root || (testing() && (root[0] != '/' || !root[1]))) {   /* fail closed: a test never reaches the real driver */
+    if (root_refused(root, out->why, sizeof out->why)) {   /* fail closed: a test never reaches the real driver */
         out->state = COS_NOT_ASKED;
-        snprintf(out->why, sizeof out->why, "test mode: the real CPU's SMU is never read");
         return 0;
-    }
-    if (root[0]) {   /* a made-up root that is really "/" ("//", "/tmp/..", a link to /): refused as well */
-        char rp[PATH_MAX];
-        if (!realpath(root, rp) || !strcmp(rp, "/")) {
-            out->state = COS_NOT_ASKED;
-            snprintf(out->why, sizeof out->why, "test mode: the made-up root is the real one (or cannot be resolved); the real CPU's SMU is never read");
-            return 0;
-        }
     }
     snprintf(dir, sizeof dir, "%s/sys/kernel/ryzen_smu_drv", root);
     if (stat(dir, &sb) || !S_ISDIR(sb.st_mode)) {
@@ -304,11 +352,10 @@ int cs_smu_read(const char *root, cs_read *out)
     static ct_core c[CT_MAX_CORES];   /* under smu_mu */
     static int ccd[CT_MAX_CORES], cin[CT_MAX_CORES], a[CT_MAX_CORES], b[CT_MAX_CORES];
     const cs_family *f;
-    char dir[600], why[240] = "";
+    char why[240] = "";
     int n, i, t, ok = 0, rc, allecho = 1;
     if (!cs_precheck(root, out)) return -1;
     f = cs_family_of(out->codename);
-    snprintf(dir, sizeof dir, "%s/sys/kernel/ryzen_smu_drv", root);
     pthread_mutex_lock(&smu_mu);
     n = ct_cores_at(root, c, CT_MAX_CORES);
     if (n <= 0) {
@@ -331,8 +378,8 @@ int cs_smu_read(const char *root, cs_read *out)
         int echo_a = 0, echo_b = 0;
         if (t > 1) { struct timespec ts = { 0, 20 * 1000000L }; nanosleep(&ts, NULL); }   /* let another program's command end */
         out->tries = t;
-        rc = one_pass(dir, f, c, n, ccd, cin, a, out->raw, out->raw_core, &out->nraw, &echo_a, why, sizeof why);
-        if (!rc) rc = one_pass(dir, f, c, n, ccd, cin, b, out->raw, out->raw_core, &out->nraw, &echo_b, why, sizeof why);
+        rc = one_pass(root, f, c, n, ccd, cin, a, out->raw, out->raw_core, &out->nraw, &echo_a, why, sizeof why);
+        if (!rc) rc = one_pass(root, f, c, n, ccd, cin, b, out->raw, out->raw_core, &out->nraw, &echo_b, why, sizeof why);
         if (rc < 0) {
             pthread_mutex_unlock(&smu_mu);
             out->state = COS_FAILED;
@@ -366,6 +413,167 @@ int cs_smu_read(const char *root, cs_read *out)
     cs_busy_program(root, out->busy, sizeof out->busy);
     snprintf(out->why, sizeof out->why, "%d tries: %s", CS_TRIES, why);
     return -1;
+}
+
+/* ------------------------------------------------------------------ 4.0 (chain A Task 5): the one per-core CO set */
+int cs_set_arg(const cs_family *f, int ccd, int core_in_ccd, int co, unsigned *arg)
+{
+    unsigned a;
+    if (!f || !f->set_msg || f->arg != CS_ARG_CCD_CORE || co < CS_CO_MIN || co > CS_CO_MAX || ccd < 0 || ccd > 15 || core_in_ccd < 0)
+        return -1;
+    a = cs_core_arg(f, ccd, core_in_ccd, 0) | (unsigned)(uint16_t)(int16_t)co;   /* the CO's low 16 bits, two's complement */
+    if (a & 0x0F0F0000u) return -1;   /* bits 27:24 and 19:16 must be 0 (V2) */
+    *arg = a;
+    return 0;
+}
+
+/* the model name of the first processor in ROOT/proc/cpuinfo. 0 = found */
+static int model_name(const char *root, char *b, size_t n)
+{
+    char p[600], t[8192], *m, *e;
+    snprintf(p, sizeof p, "%s/proc/cpuinfo", root);
+    if (read_small(p, t, sizeof t) || !(m = strstr(t, "model name"))) return -1;
+    if (!(m = strchr(m, ':'))) return -1;
+    for (m++; *m == ' ' || *m == '\t'; m++) ;
+    if ((e = strchr(m, '\n'))) *e = 0;
+    if (!*m) return -1;
+    snprintf(b, n, "%s", m);
+    return 0;
+}
+
+/* everything cs_write_gate checks but the reading (no SMU command at all): 1 = writes allowed; 0 = no (why). The cores
+   (and each one's CCD and slot) are left in c / ccd / cin, *n = their number */
+static int gate_static(const char *root, const cs_family *f, ct_core *c, int *n, int *ccd, int *cin, char *why, size_t wn)
+{
+    char name[200];
+    int lay;
+    if (!f || !f->set_msg || !f->write_ok) {
+        if (f) snprintf(why, wn, "%s (%s): read-only - SRS writes CO only on Zen 4 Raphael so far", f->name, f->zen);   /* (as precheck_why) */
+        else snprintf(why, wn, "this CPU is not one SRS writes CO on (read-only)");
+        return 0;
+    }
+    if (model_name(root, name, sizeof name)) {   /* fail closed: no model name, no way to rule out Dragon Range */
+        snprintf(why, wn, "the CPU's model name could not be read (/proc/cpuinfo), so a Dragon Range laptop cannot be ruled out; read only");
+        return 0;
+    }
+    /* Q8 interim: ryzen_smu reports every family 19h model 61h as Raphael, laptops too; their names carry "HX" (UXTU
+       Family.cs; the CPUID package-type test of ZenStates-Core Cpu.cs is not used yet) */
+    if (strstr(name, "HX")) {
+        snprintf(why, wn, "a Ryzen 7045HX laptop (Dragon Range) reports as Raphael; SRS writes CO only on desktop Raphael so far");
+        return 0;
+    }
+    if ((*n = ct_cores_at(root, c, CT_MAX_CORES)) <= 0) {
+        snprintf(why, wn, "the CPU's cores could not be read (/sys/devices/system/cpu); read only");
+        return 0;
+    }
+    if ((lay = cs_layout(c, *n, ccd, cin)) != 1) {
+        snprintf(why, wn, "the core numbering is not verified on this layout (more than one CCD, or disabled or offline cores): SRS "
+                 "writes CO only on one CCD with core ids 0 to 7; read only");
+        return 0;
+    }
+    if (*n != 8) {   /* V1: only with all 8 slots present is a core's slot in the mask proven to be its core_id */
+        snprintf(why, wn, "fewer than 8 cores in its CCD: which core slot is which is not verified; read only");
+        return 0;
+    }
+    return 1;
+}
+
+/* why a CPU whose precheck failed may not be written: a known read-only family says "read-only", else the precheck's why */
+static void precheck_why(const cs_read *pre, char *why, size_t n)
+{
+    const cs_family *f = pre->codename >= 0 ? cs_family_of(pre->codename) : NULL;
+    if (f && !f->write_ok) snprintf(why, n, "%s (%s): read-only - SRS writes CO only on Zen 4 Raphael so far", f->name, f->zen);
+    else snprintf(why, n, "%s", pre->why[0] ? pre->why : "the CO cannot be read or written on this CPU");
+}
+
+int cs_write_gate(const char *root, cs_read *start, char *why, size_t n)
+{
+    ct_core *c;
+    int ccd[CT_MAX_CORES], cin[CT_MAX_CORES], nc = 0;
+    why[0] = 0;
+    if (!cs_precheck(root, start)) { precheck_why(start, why, n); return 0; }
+    if (!(c = calloc(CT_MAX_CORES, sizeof *c))) { snprintf(why, n, "out of memory"); return 0; }
+    if (!gate_static(root, cs_family_of(start->codename), c, &nc, ccd, cin, why, n)) { free(c); return 0; }
+    free(c);
+    if (cs_smu_read(root, start) || start->state != COS_OK) {
+        char w[240];
+        snprintf(w, sizeof w, "%s", start->why);
+        snprintf(why, n, "the CO could not be read: %s", w[0] ? w : cs_short(start->state));
+        return 0;
+    }
+    return 1;
+}
+
+int cs_smu_set(const char *root, int core, int co, char *why, size_t n)
+{
+    cs_read pre;
+    const cs_family *f;
+    ct_core *c;
+    int ccd[CT_MAX_CORES], cin[CT_MAX_CORES], nc = 0, i, rc;
+    unsigned arg = 0, out = 0, st = 0;
+    why[0] = 0;
+    if (!cs_precheck(root, &pre)) { precheck_why(&pre, why, n); return -1; }
+    f = cs_family_of(pre.codename);
+    if (!(c = calloc(CT_MAX_CORES, sizeof *c))) { snprintf(why, n, "out of memory"); return -1; }
+    if (!gate_static(root, f, c, &nc, ccd, cin, why, n)) { free(c); return -1; }   /* the write gate again, by itself */
+    for (i = 0; i < nc && c[i].index != core; i++) ;
+    if (i == nc) { free(c); snprintf(why, n, "core %d is not one of this CPU's %d cores", core, nc); return -1; }
+    if (cs_set_arg(f, ccd[i], cin[i], co, &arg)) {
+        free(c);
+        snprintf(why, n, "CO %d for core %d cannot be sent (outside %d..%d)", co, core, CS_CO_MIN, CS_CO_MAX);
+        return -1;
+    }
+    free(c);
+    pthread_mutex_lock(&smu_mu);
+    rc = cs_smu_send(root, cs_co_msgs, cs_co_nmsgs, f->set_msg, arg, &out, &st, why, n);
+    pthread_mutex_unlock(&smu_mu);
+    if (rc) return -1;
+    if (st != 1) {
+        snprintf(why, n, "the SMU answered status 0x%02X to the set for core %d (0xFC = busy; another program may have been using it)", st, core);
+        return -1;
+    }
+    return 0;   /* status OK: NOT proof - the caller reads every core back */
+}
+
+int cs_vec_diff(const cs_read *got, const int *want_core, const int *want_co, int n, int *diff, int *unconfirmed)
+{
+    int k, cnt = 0, v;
+    *unconfirmed = 0;
+    for (k = 0; k < n; k++) {
+        if (!cs_co_of(got, want_core[k], &v)) { diff[cnt++] = want_core[k]; continue; }   /* not read: never a match */
+        if (want_core[k] == 0 && want_co[k] == 0 && v == 0) { *unconfirmed = 1; continue; }   /* V3: an echo of mask 0 reads the same */
+        if (v != want_co[k]) diff[cnt++] = want_core[k];
+    }
+    return cnt;
+}
+
+int cs_zensmu_lock(const char *root, int wait_ms, int *fd, char *why, size_t n)
+{
+    char p[600];
+    int f, waited = 0;
+    *fd = -1;
+    why[0] = 0;
+    if (root_refused(root, why, n)) return -1;
+    snprintf(p, sizeof p, "%s/run/lock/zensmu.lock", root);
+    /* read-only, never created (O_CREAT never): flock(2) locks a file whatever mode it was opened in */
+    if ((f = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) return 0;   /* no lock file: no ZenSMU command since boot */
+    for (;;) {
+        if (!flock(f, LOCK_EX | LOCK_NB)) { *fd = f; return 0; }
+        if (errno != EWOULDBLOCK && errno != EINTR) { close(f); return 0; }   /* a lock that cannot be taken at all: go on, as without one */
+        if (waited >= wait_ms) break;
+        { struct timespec ts = { 0, 10 * 1000000L }; nanosleep(&ts, NULL); }
+        waited += 10;
+    }
+    close(f);
+    snprintf(why, n, "ZenSMU's lock (/run/lock/zensmu.lock) is held by another program (ZenSMU is sending SMU commands); nothing was sent");
+    return -1;
+}
+
+void cs_zensmu_unlock(int fd)
+{
+    if (fd < 0) return;
+    flock(fd, LOCK_UN);
+    close(fd);
 }
 
 /* programs known to send SMU commands through ryzen_smu (or their own driver), by a word of their command line */
