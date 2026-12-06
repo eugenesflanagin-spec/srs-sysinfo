@@ -96,8 +96,26 @@ int cpm_read_table(const char *dir, float *t, int max, int *n, int *eacces, char
    monitor code uses cpm_load / cpm_load_fabric or the gated header -> gate -> table sequence instead. */
 int cpm_read_dir(const char *dir, unsigned *ver, int *codename, float *t, int max, int *n, int *eacces, char *why, size_t wn);
 /* up to cap bytes of DIR/NAME with open / read: the byte count (a read error ends the file there, as fread did), or -1 with
-   errno when it cannot be opened */
+   errno when it cannot be opened. NAME "pm_table" goes through the PLATYPUS limiter below */
 ssize_t cpm_read_file(const char *dir, const char *name, void *buf, size_t cap);
+
+/* PLATYPUS (owner rule): SRS reads the PM table at most once a second. Every pm_table read in this process goes through one
+   limiter in cpu_pm.c (cpm_read_file(dir, "pm_table", ...), so cpm_read_table, cpm_load, cpm_load_fabric, cpm_sample_read and the
+   3.2 report pages all obey it): a mutex, the time of the last real read and the raw table it gave (up to CPM_CACHE_BYTES, or its
+   error). A call less than CPM_READ_MIN_S after the last real read of the same folder gets that cached table, with its age; it
+   never reads the table again. The mutex is held across the real read, so callers in several threads make one read.
+   Test hook (SRS_TESTING=1 only, never for a folder under /sys): SRS_TEST_CPUSEE_PM_MIN_MS=<0..1000> replaces the 1 s, so the
+   CPU check tests can run steps shorter than a second on a made-up table */
+#define CPM_READ_MIN_S 1.0
+#define CPM_CACHE_BYTES 65536
+/* pm_table as cpm_read_file, and *age_s (may be NULL): 0 = read now, else the seconds since the real read it comes from */
+ssize_t cpm_read_pm(const char *dir, void *buf, size_t cap, double *age_s);
+/* cpm_read_table, and *age_s as cpm_read_pm */
+int cpm_read_table_aged(const char *dir, float *t, int max, int *n, int *eacces, char *why, size_t wn, double *age_s);
+/* seconds until the limiter allows a real read of dir's table (0 = now; dir NULL = cpm_report_dir()) */
+double cpm_read_wait_s(const char *dir);
+/* test mode only (SRS_TESTING=1): forget the cached table and the time of the last read; a no-op otherwise */
+void cpm_read_limit_reset(void);
 
 /* header -> gate -> table -> decode: the order that sends no SMU transfer for an unknown layout (same words as above);
    *out is cleared first */

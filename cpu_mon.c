@@ -89,14 +89,15 @@ static void read_pm(const char *pmdir, cpm_sample *s)
     unsigned ver;
     int cn, n, eacces = 0;
     memset(&s->pm, 0, sizeof s->pm);
-    s->pm_ok = 0; s->pm_via_service = 0; s->pm_why[0] = 0;
+    s->pm_ok = 0; s->pm_via_service = 0; s->pm_why[0] = 0; s->pm_age_s = -1;
     if (!dir) dir = cpm_report_dir(why, sizeof why);   /* SRS_RSMU_DIR; the real driver never in a test */
     if (!dir) { snprintf(s->pm_why, sizeof s->pm_why, "%s", why); return; }
     if (cpm_read_header(dir, &ver, &cn, why, sizeof why) != 0 || cpm_gate(ver, s->ncore, why, sizeof why) != 0) {   /* before pm_table is opened */
         snprintf(s->pm_why, sizeof s->pm_why, "%s", why);
         return;
     }
-    if (cpm_read_table(dir, t, 1024, &n, &eacces, why, sizeof why) != 0) {
+    if (cpm_read_table_aged(dir, t, 1024, &n, &eacces, why, sizeof why, &s->pm_age_s) != 0) {   /* PLATYPUS: at most once a second */
+        s->pm_age_s = -1;
         if (eacces) {
             pm_ask_service(rw, sizeof rw);
             snprintf(s->pm_why, sizeof s->pm_why, "pm_table not readable as this user; %s", rw);
@@ -109,7 +110,9 @@ static void read_pm(const char *pmdir, cpm_sample *s)
     snprintf(s->pm_why, sizeof s->pm_why, "read as this user");
 }
 
-int cpm_sample_read(const char *pmdir, const char *sysroot, cpm_sample *s)
+int cpm_sample_read(const char *pmdir, const char *sysroot, cpm_sample *s) { return cpm_sample_read_opts(pmdir, sysroot, s, 0); }
+
+int cpm_sample_read_opts(const char *pmdir, const char *sysroot, cpm_sample *s, int flags)
 {
     ct_core cores[CT_MAX_CORES];
     struct timespec ts;
@@ -122,6 +125,7 @@ int cpm_sample_read(const char *pmdir, const char *sysroot, cpm_sample *s)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     s->t_s = (double)ts.tv_sec + ts.tv_nsec / 1e9;
     for (i = 0; i < 4; i++) { s->use[i] = -1; s->limit_value[i] = s->limit_limit[i] = -1; }
+    s->pm_age_s = -1;
     s->base_mhz = cpu_clock_base_mhz(NULL, NULL);
     s->ratio = cpu_clock_ratio();
     s->pm_clk_100 = PM_CLOCK_100_BASED;
@@ -148,7 +152,8 @@ int cpm_sample_read(const char *pmdir, const char *sysroot, cpm_sample *s)
         snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_driver", s->cpu0[0]);
         rd(root, p, s->driver, sizeof s->driver);
     }
-    read_pm(pmdir, s);
+    if (flags & CPM_SAMPLE_NO_PM) snprintf(s->pm_why, sizeof s->pm_why, "not read for this sample");   /* no PM table read at all */
+    else read_pm(pmdir, s);
     if (s->pm_ok) got = 1;
     /* the limiter rule (R-j): use = value / limit x 100, every PM value and limit through cpm_get; THM's value is Tctl */
     for (i = 0; i < 4; i++) {

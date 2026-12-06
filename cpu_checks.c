@@ -251,12 +251,13 @@ static void fill_busy(cpk_point *p, int step)
 }
 
 /* one point of step / load, read now (machine checks: set by the caller from the pending counts) */
-static void read_point(cpk_point *p, int step, int load, double step_t0)
+static void read_point(cpk_point *p, int step, int load, double step_t0, int flags)
 {
     int i;
     double t = now_s();   /* stamped when it is taken, before the (slower) read */
     memset(p, 0, sizeof *p);
-    cpm_sample_read(NULL, g.sysroot, &p->s);   /* NULL: cpm_report_dir() (SRS_RSMU_DIR in a test, never the real driver) */
+    /* NULL: cpm_report_dir() (SRS_RSMU_DIR in a test, never the real driver); the PM table through cpu_pm.c's limiter */
+    cpm_sample_read_opts(NULL, g.sysroot, &p->s, flags);
     p->step = step;
     p->load = load;
     p->t_s = t - g.t0;
@@ -333,9 +334,15 @@ static void *sampler(void *arg)
         t = now_s();
         /* no sample between steps, after Stop, or within 0.25 s of the step's end: the load may already be dropping */
         if (load < 0 || stop || t < next || t > t0s + secs - 0.25) { nap(0.02); continue; }
+        {   /* PLATYPUS: wait for the limiter rather than take its cached table (which may be from before this step) */
+            double w = cpm_read_wait_s(NULL);
+            if (w > 0) { next = t + w; nap(0.02); continue; }   /* past the step's last 0.25 s: no more samples in it */
+        }
         next += (double)CPK_SAMPLE_MS / 1000.0;
         if (next < t) next = t + (double)CPK_SAMPLE_MS / 1000.0;
-        read_point(&p, step, load, t0s);
+        read_point(&p, step, load, t0s, 0);
+        if (p.s.pm_ok && p.t_s - p.s.pm_age_s < p.step_t_s) continue;   /* another reader's table from before this step: not
+                                                                         this step's reading (it would pull its row toward idle) */
         o = other_pct();
         pthread_mutex_lock(&g.mu);
         /* kept only if its step still loads and nobody pressed Stop meanwhile (else the reading may be of a dropping load) */
@@ -501,8 +508,9 @@ char *cpk_report_text(const cpk_status *st)
                 r[i].stopped_early ? "  stopped early (a partial step)" : "");
     }
     if (!nr) fputs("(no rows)\n", f);
-    fputs("\nMachine checks are counted when they reach the kernel log; one that reaches it just after a step starts (or after the\n"
-          "last load) cannot be placed in one step for certain and is marked \"around the step boundary\".\n", f);
+    fputs("\nMachine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n"
+          "One read just after a step starts or just before it ends (or after the last load) is marked \"around the step boundary\".\n"
+          "A machine check the kernel logs more than about 1 s late may be counted in a later step's row.\n", f);
     fclose(f);
     return buf;
 }
@@ -563,7 +571,7 @@ static void cores_words(char *b, size_t n, int k)
 static void end_marker(int step, double step_t0, int wrong, int did_not_run, int stopped_early, int post)
 {
     cpk_point p;
-    read_point(&p, step, -1, step_t0);
+    read_point(&p, step, -1, step_t0, CPM_SAMPLE_NO_PM);   /* its readings never count: no PM table read at a step's end */
     p.wrong = wrong; p.did_not_run = did_not_run; p.stopped_early = stopped_early;
     pthread_mutex_lock(&g.mcmu);
     mce_take_locked(1, step_t0, g.secs, post);   /* the counts rebuilt NOW: the step's row closes with every line read so far */
@@ -698,7 +706,7 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     /* the cores and their CPPC order, from one CPU monitor sample */
     if (!(s0 = malloc(sizeof *s0))) { if (n) snprintf(why, n, "out of memory"); return -1; }
     snprintf(g.sysroot, sizeof g.sysroot, "%s", sys_root());
-    cpm_sample_read(NULL, g.sysroot, s0);
+    cpm_sample_read_opts(NULL, g.sysroot, s0, CPM_SAMPLE_NO_PM);   /* cores, ranks and first threads only: no PM table read */
     no = cpk_cppc_order(s0, order);
     for (i = 0; i < no; i++) {
         int core = s0->core[order[i]], want = c->ncores <= 0;

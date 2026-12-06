@@ -16,6 +16,13 @@
  * are counted from the kernel log (mce_monitor.c) opened at the start. A wrong result or a machine-check error is never a
  * clean row: the step that had one carries wrong / mce in its row.
  *
+ * PLATYPUS (the PM table at most once a second; the limiter is cpu_pm.c's, for every caller): the sampler reads every
+ * CPK_SAMPLE_MS (1 s). Before a sample it asks the limiter how long until a real read is allowed and waits for it (no
+ * sample when that wait would reach the step's last 0.25 s, the I-1 rule); a reading whose PM table came from the
+ * limiter's cache from before its step started is dropped, so a busy-core row only ever has its own step's readings.
+ * cpk_start's topology read and each step's end marker read no PM table at all (CPM_SAMPLE_NO_PM): a marker's readings
+ * never count, so a step's end adds no read.
+ *
  * Files: $XDG_STATE_HOME/srs/cpu-check-run.json (the last result per check under its own key; other keys are kept as they
  * are) and, on Save, ~/.cache/srs/cpu-check-YYYYMMDD-HHMMSS.txt.
  *
@@ -34,7 +41,7 @@
 #include <stddef.h>
 
 enum { CPK_BOOST, CPK_STRETCH, CPK_VF, CPK_EFF };
-#define CPK_SAMPLE_MS 500
+#define CPK_SAMPLE_MS 1000          /* PLATYPUS: the PM table is read at most once a second (cpu_pm.h, CPM_READ_MIN_S) */
 #define CPK_BOOST_SECS 15           /* owner Q4 */
 #define CPK_WATCHDOG_S 10.0         /* no finished pass for this long: the load stopped responding (as the Core Cycler) */
 #define CPK_OTHER_WARN_PCT 10.0     /* another program's CPU use at or above this is a warning */

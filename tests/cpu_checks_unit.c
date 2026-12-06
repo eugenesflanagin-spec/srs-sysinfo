@@ -26,6 +26,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -109,7 +111,9 @@ static void mktree(void)
     put("sys/class/hwmon/hwmon3/temp1_input", "63000");
 }
 
-static void mkpm(void)   /* the made-up ryzen_smu folder: a 0x540104 table with values at the map's indexes */
+static void mkpm_at(const char *pmd);
+static void mkpm(void) { mkpm_at(pmd); }
+static void mkpm_at(const char *pmd)   /* a made-up ryzen_smu folder: a 0x540104 table with values at the map's indexes */
 {
     char p[400];
     FILE *f;
@@ -701,10 +705,146 @@ static void t_cpk_mce_edge(void)
         {
             char *tx = cpk_report_text(&st);
             CHECK(tx && strstr(tx, "around the step boundary"), "t_cpk_mce_edge: the text says \"around the step boundary\"");
+            CHECK(tx && strstr(tx, "more than about 1 s late") && strstr(tx, "later step's row") && strstr(tx, "when SRS read"),
+                  "t_cpk_mce_edge: the footer says a check logged more than about 1 s late may be in a later step's row (placed by when SRS read it)");
             free(tx);
         }
     }
     setenv("SRS_TEST_CPUSEE_QUIET_MS", "100", 1);
+}
+
+/* ---------------------------------------------------------------- PLATYPUS: the PM table at most once a second */
+
+/* real reads counted on the made-up pm_table itself: every open of it (inotify IN_OPEN), with its time */
+static struct { int fd, quit, n; double at[4096]; pthread_mutex_t mu; pthread_t th; } in_ = { -1, 0, 0, { 0 }, PTHREAD_MUTEX_INITIALIZER, 0 };
+
+static void *in_reader(void *a)
+{
+    char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+    (void)a;
+    while (!__atomic_load_n(&in_.quit, __ATOMIC_SEQ_CST)) {
+        struct pollfd pf = { in_.fd, POLLIN, 0 };
+        ssize_t len, i;
+        if (poll(&pf, 1, 20) <= 0) continue;
+        len = read(in_.fd, buf, sizeof buf);
+        for (i = 0; i < len;) {
+            const struct inotify_event *e = (const struct inotify_event *)(buf + i);
+            if (e->mask & IN_OPEN) {
+                pthread_mutex_lock(&in_.mu);
+                if (in_.n < 4096) in_.at[in_.n] = mono();
+                in_.n++;
+                pthread_mutex_unlock(&in_.mu);
+            }
+            i += (ssize_t)sizeof *e + e->len;
+        }
+    }
+    return NULL;
+}
+
+static int in_start(const char *dir)
+{
+    char f[400];
+    snprintf(f, sizeof f, "%s/pm_table", dir);
+    in_.n = 0; in_.quit = 0;
+    if ((in_.fd = inotify_init1(IN_CLOEXEC)) < 0 || inotify_add_watch(in_.fd, f, IN_OPEN) < 0) return -1;
+    return pthread_create(&in_.th, NULL, in_reader, NULL) ? -1 : 0;
+}
+
+/* stop counting: the reads and the smallest time between two of them */
+static int in_stop(double *min_gap)
+{
+    int i, n;
+    nap(0.1);   /* the last events in */
+    __atomic_store_n(&in_.quit, 1, __ATOMIC_SEQ_CST);
+    pthread_join(in_.th, NULL);
+    close(in_.fd);
+    in_.fd = -1;
+    n = in_.n;
+    *min_gap = 1e9;
+    for (i = 1; i < n && i < 4096; i++) if (in_.at[i] - in_.at[i - 1] < *min_gap) *min_gap = in_.at[i] - in_.at[i - 1];
+    return n;
+}
+
+static char hdir[300];
+static int g_hbad, g_hcached;
+static double g_hend;
+
+static void *hammer(void *a)
+{
+    long k = 0;
+    (void)a;
+    while (mono() < g_hend) {
+        if (k++ % 2) {
+            cpm_sample s;
+            cpm_sample_read(hdir, root, &s);
+            if (!s.pm_ok || s.pm_age_s < 0 || s.pm_age_s > CPM_READ_MIN_S + 0.05) __atomic_add_fetch(&g_hbad, 1, __ATOMIC_SEQ_CST);
+            if (s.pm_age_s > 0) __atomic_add_fetch(&g_hcached, 1, __ATOMIC_SEQ_CST);
+        } else {
+            cpm_vals v;
+            char why[200];
+            if (cpm_load(hdir, 2, &v, why, sizeof why) != 0) __atomic_add_fetch(&g_hbad, 1, __ATOMIC_SEQ_CST);
+        }
+    }
+    return NULL;
+}
+
+/* 4 threads read the PM table as fast as they can for about 3 s, through cpm_sample_read and cpm_load */
+static void t_pm_hammer(void)
+{
+    pthread_t th[4];
+    double t0, el, gap;
+    int i, n, nth = 0;
+    unsetenv("SRS_TEST_CPUSEE_PM_MIN_MS");   /* the real 1 s */
+    cpm_read_limit_reset();
+    CHECK(in_start(hdir) == 0, "t_pm_hammer: counting the opens of the made-up pm_table (inotify)");
+    g_hbad = g_hcached = 0;
+    t0 = mono();
+    g_hend = t0 + 3.0;
+    for (i = 0; i < 4; i++) if (!pthread_create(&th[i], NULL, hammer, NULL)) nth++; else break;
+    for (i = 0; i < nth; i++) pthread_join(th[i], NULL);
+    el = mono() - t0;
+    n = in_stop(&gap);
+    printf("        %d real reads in %.2f s by %d threads, smallest gap %.3f s\n", n, el, nth, n > 1 ? gap : 0);
+    CHECK(nth == 4 && n >= 2 && n <= (int)ceil(el) + 1, "t_pm_hammer: no more than ceil(elapsed) + 1 real reads");
+    CHECK(n < 2 || gap >= CPM_READ_MIN_S - 0.05, "t_pm_hammer: no two real reads less than 1 s apart");
+    CHECK(g_hbad == 0, "t_pm_hammer: every call got the table (fresh or cached), its age at most 1 s");
+    CHECK(g_hcached > 0, "t_pm_hammer: the cached calls say their age (> 0)");
+    setenv("SRS_TEST_CPUSEE_PM_MIN_MS", "100", 1);
+}
+
+/* a check at the real 1 s: the steps' ends add no read inside the 1 s window, and every busy reading is of its own step */
+static void t_pm_check_reads(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    char why[200] = "";
+    double t0, el, gap;
+    int rc, n, i, marker_pm = 0, stale = 0, busy = 0;
+    unsetenv("SRS_TEST_CPUSEE_PM_MIN_MS");
+    cpm_read_limit_reset();
+    setenv("SRS_RSMU_DIR", hdir, 1);
+    CHECK(in_start(hdir) == 0, "t_pm_check_reads: counting the opens of the made-up pm_table");
+    t0 = mono();
+    cfg_boost(&c);
+    rc = cpk_start(&c, why, sizeof why);
+    CHECK(rc == 0, "t_pm_check_reads: starts");
+    if (!rc) {
+        CHECK(run_to_end(&st, 15), "t_pm_check_reads: ends");
+        for (i = 0; i < st.npts; i++) {
+            const cpk_point *q = &st.pts[i];
+            if (q->load < 0) { if (q->s.pm_ok) marker_pm = 1; continue; }
+            if (q->s.pm_ok) { busy++; if (q->t_s - q->s.pm_age_s < q->step_t_s - 0.01) stale = 1; }
+        }
+    }
+    el = mono() - t0;
+    n = in_stop(&gap);
+    printf("        %d real reads in %.2f s, smallest gap %.3f s\n", n, el, n > 1 ? gap : 0);
+    CHECK(n <= (int)ceil(el) + 1 && (n < 2 || gap >= CPM_READ_MIN_S - 0.05), "t_pm_check_reads: at most one real read a second over the check");
+    CHECK(!marker_pm, "t_pm_check_reads: a step's end (its marker) reads no PM table");
+    CHECK(busy >= 1 && !stale, "t_pm_check_reads: every busy reading's PM table was read during its own step (never a cached one from before it)");
+    setenv("SRS_RSMU_DIR", pmd, 1);
+    setenv("SRS_TEST_CPUSEE_PM_MIN_MS", "100", 1);
+    cpm_read_limit_reset();
 }
 
 /* ---------------------------------------------------------------- C's own worker */
@@ -784,10 +924,13 @@ int main(void)
     setenv("SRS_TEST_CPUSEE_QUIET_MS", "100", 1);
     setenv("SRS_TEST_CPUSEE_SECS", "0.8", 1);
     setenv("SRS_TEST_CPUSEE_OTHER_PCT", "0", 1);
+    setenv("SRS_TEST_CPUSEE_PM_MIN_MS", "100", 1);   /* steps under 1 s need fresh readings; the real 1 s: t_pm_hammer, t_pm_check_reads */
     setenv("SRS_TEST_BENCH_LOCK", benchlock, 1);
     setenv("FAKE_SYSFS_LOG", fakelog, 1);
     mktree();
     mkpm();
+    snprintf(hdir, sizeof hdir, "%s/rsmu-watched", d);
+    mkpm_at(hdir);
     {   /* a record another check (task 8) already wrote: its key must survive a Boost run */
         char rp[600];
         rr_state_path(rp, sizeof rp, "cpu-check-run.json", 1);
@@ -809,6 +952,8 @@ int main(void)
     t_cpk_mce_lost();
     t_cpk_did_not_run();
     t_cpk_mce_edge();
+    t_pm_hammer();
+    t_pm_check_reads();
     t_cpk_worker();
     CHECK(no_blocked(), "no BLOCKED in the fake log (whole run)");
     { char c[600]; snprintf(c, sizeof c, "chmod -R u+rwX %s; rm -rf %s", d, d); if (system(c)) {} }

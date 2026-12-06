@@ -25,12 +25,26 @@ static int fails, checks;
 static const char *shim_so;
 static char scratch[200];
 
+/* PLATYPUS: cpu_pm.c keeps a table for 1 s (at most one real read a second). A test that changes a made-up table says so, so
+   the next read is of the new table (cpm_read_limit_reset works in test mode only) */
+static void pm_fresh(void)
+{
+    const char *o = getenv("SRS_TESTING");
+    char keep[16] = "";
+    int had = o != NULL;
+    if (o) snprintf(keep, sizeof keep, "%s", o);
+    setenv("SRS_TESTING", "1", 1);
+    cpm_read_limit_reset();
+    if (had) setenv("SRS_TESTING", keep, 1); else unsetenv("SRS_TESTING");
+}
+
 static void put(const char *dir, const char *name, const void *b, size_t n)
 {
     char p[400];
     FILE *f;
     snprintf(p, sizeof p, "%s/%s", dir, name);
     if ((f = fopen(p, "wb"))) { fwrite(b, 1, n, f); fclose(f); }
+    pm_fresh();
 }
 
 static void t_cpm_known(void)
@@ -118,10 +132,10 @@ static void t_cpm_read_dir(void)
     if (geteuid() != 0) {
         char p[300];
         snprintf(p, sizeof p, "%s/pm_table", d);
-        chmod(p, 0);
+        chmod(p, 0); pm_fresh();
         rc = cpm_read_dir(d, &ver, &cn, back, 1024, &n, &eacc, why, sizeof why);
         CHECK(rc == -1 && !strcmp(why, "pm_table not readable") && eacc == 1, "t_cpm_read_dir: mode 0000 pm_table is not readable, eacces 1");
-        chmod(p, 0644);
+        chmod(p, 0644); pm_fresh();
     }
 }
 
@@ -523,7 +537,7 @@ static void t_cpm_load_order(void)
           "t_cpm_load_order: cpm_load without a folder: needs the driver");
     if (geteuid() == 0) { printf("  skip  t_cpm_load_order: the mode-0000 cases (running as root)\n"); return; }
     snprintf(p, sizeof p, "%s/pm_table", d);
-    chmod(p, 0);
+    chmod(p, 0); pm_fresh();
     CHECK(cpm_read_header(d, &ver, &cn, why, sizeof why) == 0 && ver == 0x540108, "t_cpm_load_order: the header reader does not open pm_table (mode 0000)");
     CHECK(cpm_load(d, 8, &v, why, sizeof why) == -1 &&
           !strcmp(why, "not known for PM table version 0x540108 (only 0x540104, Zen 4 desktop, is checked)"),
@@ -540,7 +554,7 @@ static void t_cpm_load_order(void)
     put(d, "pm_table_version", &v2, 4);
     put(d, "codename", "20\n", 3);
     CHECK(cpm_load_fabric(d, &v, why, sizeof why) == -1 && !strcmp(why, "pm_table not readable"), "t_cpm_load_order: fabric, a known layout: then not readable");
-    chmod(p, 0644);
+    chmod(p, 0644); pm_fresh();
     CHECK(cpm_load(d, 8, &v, why, sizeof why) == 0 && v.have[CPMF_VCORE] == CPM_OK && NEAR(v.v[CPMF_VCORE], 1.25), "t_cpm_load_order: readable: cpm_load decodes");
     memset(&v, 0, sizeof v);
     CHECK(cpm_load_fabric(d, &v, why, sizeof why) == 0 && NEAR(v.v[CPMF_UCLK], 1500), "t_cpm_load_order: readable: cpm_load_fabric decodes");

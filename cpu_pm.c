@@ -19,11 +19,14 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <pthread.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define SRC "checked on a Ryzen 7 7800X3D (2.6.0); QTuxTimings / TuxTimings index list (facts)"
@@ -289,8 +292,102 @@ static ssize_t slurp(const char *p, void *buf, size_t cap)
 ssize_t cpm_read_file(const char *dir, const char *name, void *buf, size_t cap)
 {
     char p[400];
+    if (!strcmp(name, "pm_table")) return cpm_read_pm(dir, buf, cap, NULL);   /* every pm_table read through the limiter */
     snprintf(p, sizeof p, "%s/%s", dir, name);
     return slurp(p, buf, cap);
+}
+
+/* ---- PLATYPUS: the PM table at most once a second (see cpu_pm.h). One slot: the folder, the time of its last real read and
+   what that read gave (the raw bytes, or the error) ---- */
+static struct {
+    pthread_mutex_t mu;
+    int have, err;
+    double at;                  /* CLOCK_MONOTONIC seconds when the last real read began */
+    ssize_t got;
+    char dir[PATH_MAX];
+    unsigned char buf[CPM_CACHE_BYTES];
+} lim = { .mu = PTHREAD_MUTEX_INITIALIZER };
+
+static double mono_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+static int pm_testing(void)
+{
+    const char *t = getenv("SRS_TESTING");
+    return t && !strcmp(t, "1");
+}
+
+/* the folder as one spelling (so "/x/./y" and "/x/y/" are the same table) */
+static void canon(const char *dir, char *out, size_t n)
+{
+    char rp[PATH_MAX];
+    if (realpath(dir, rp)) snprintf(out, n, "%s", rp);
+    else snprintf(out, n, "%s", dir);
+}
+
+/* the shortest time between two real reads of folder cd */
+static double min_gap(const char *cd)
+{
+    const char *h = pm_testing() ? getenv("SRS_TEST_CPUSEE_PM_MIN_MS") : NULL;
+    if (h && *h && strncmp(cd, "/sys/", 5)) {   /* a made-up table in a test only, never the real driver */
+        char *e;
+        long ms = strtol(h, &e, 10);
+        if (!*e && ms >= 0 && ms <= 1000) return (double)ms / 1000.0;
+    }
+    return CPM_READ_MIN_S;
+}
+
+ssize_t cpm_read_pm(const char *dir, void *buf, size_t cap, double *age_s)
+{
+    char cd[PATH_MAX], p[PATH_MAX + 16];
+    double now;
+    ssize_t got;
+    int err;
+    canon(dir, cd, sizeof cd);
+    pthread_mutex_lock(&lim.mu);   /* held across the real read: callers in other threads wait and get its table */
+    now = mono_s();
+    if (!lim.have || strcmp(lim.dir, cd) || now - lim.at >= min_gap(cd)) {
+        snprintf(p, sizeof p, "%s/pm_table", dir);
+        lim.at = now;
+        lim.got = slurp(p, lim.buf, sizeof lim.buf);
+        lim.err = lim.got < 0 ? errno : 0;
+        lim.have = 1;
+        snprintf(lim.dir, sizeof lim.dir, "%s", cd);
+    }
+    if (age_s) *age_s = now - lim.at;   /* 0 = read now */
+    got = lim.got;
+    err = lim.err;
+    if (got > 0) {
+        if ((size_t)got > cap) got = (ssize_t)cap;
+        memcpy(buf, lim.buf, (size_t)got);
+    }
+    pthread_mutex_unlock(&lim.mu);
+    if (got < 0) { errno = err; return -1; }
+    return got;
+}
+
+double cpm_read_wait_s(const char *dir)
+{
+    char why[200], cd[PATH_MAX];
+    double w = 0;
+    if (!dir && !(dir = cpm_report_dir(why, sizeof why))) return 0;
+    canon(dir, cd, sizeof cd);
+    pthread_mutex_lock(&lim.mu);
+    if (lim.have && !strcmp(lim.dir, cd)) w = lim.at + min_gap(cd) - mono_s();
+    pthread_mutex_unlock(&lim.mu);
+    return w > 0 ? w : 0;
+}
+
+void cpm_read_limit_reset(void)
+{
+    if (!pm_testing()) return;
+    pthread_mutex_lock(&lim.mu);
+    lim.have = 0;
+    pthread_mutex_unlock(&lim.mu);
 }
 
 int cpm_read_header(const char *dir, unsigned *ver, int *codename, char *why, size_t wn)
@@ -315,10 +412,15 @@ int cpm_read_header(const char *dir, unsigned *ver, int *codename, char *why, si
 
 int cpm_read_table(const char *dir, float *t, int max, int *n, int *eacces, char *why, size_t wn)
 {
+    return cpm_read_table_aged(dir, t, max, n, eacces, why, wn, NULL);
+}
+
+int cpm_read_table_aged(const char *dir, float *t, int max, int *n, int *eacces, char *why, size_t wn, double *age_s)
+{
     ssize_t tbytes;
     if (eacces) *eacces = 0;
     *n = 0;
-    tbytes = cpm_read_file(dir, "pm_table", t, (size_t)max * sizeof(float));
+    tbytes = cpm_read_pm(dir, t, (size_t)max * sizeof(float), age_s);
     if (tbytes < 0) {
         if (errno == ENOENT || errno == ENOTDIR) snprintf(why, wn, "needs the ryzen_smu driver (%s)", dir);
         else { snprintf(why, wn, "pm_table not readable"); if (eacces && (errno == EACCES || errno == EPERM)) *eacces = 1; }

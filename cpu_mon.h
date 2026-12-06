@@ -37,12 +37,18 @@ typedef struct {
     double tctl;                        /* k10temp Tctl in degrees C, -1 = not found (the THM limit applies to Tctl) */
     int pm_clk_100;                     /* 1 = the PM effective clock is on a 100 MHz basis (decided at C-1; 0 until then) */
     double limit_value[4], limit_limit[4];   /* the value / limit each use came from (-1 = not read), for "142 of 142 W" */
+    double pm_age_s;                    /* PLATYPUS: the PM table's age (0 = read for this sample; > 0 = the limiter's cached table
+                                           of that many seconds ago); -1 = no table */
 } cpm_sample;
 
 /* pmdir: a ryzen_smu folder, or NULL = cpm_report_dir() (SRS_RSMU_DIR; the real driver never in a test). sysroot: in front
    of /sys ("" = the real system). 0 = something read (cores or the PM table), -1 = nothing. Never writes, no MSR, no SMU
    command; the PM table's header and gates run before pm_table is opened. */
 int    cpm_sample_read(const char *pmdir, const char *sysroot, cpm_sample *s);
+/* the same; flags CPM_SAMPLE_NO_PM = do not read the PM table at all (pm_ok 0, pm_age_s -1): for a caller that needs only the
+   cores, ranks and cpufreq (the CPU checks' topology and step-end markers), so it costs no PM table read */
+#define CPM_SAMPLE_NO_PM 1
+int    cpm_sample_read_opts(const char *pmdir, const char *sysroot, cpm_sample *s, int flags);
 /* the use % array {PPT, TDC, EDC, THM} -> CPM_LIM_*: the highest use >= CPM_LIMIT_PCT; ties go to the first; all -1 = UNKNOWN */
 int    cpm_limiter(const double use[4]);
 /* the limiter's word: "PPT", "TDC", "EDC", "THM" ("" otherwise) */

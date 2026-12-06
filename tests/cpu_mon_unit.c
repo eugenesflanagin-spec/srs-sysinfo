@@ -59,6 +59,19 @@ static void mktree(void)
     put("sys/class/hwmon/hwmon3/temp1_input", "63000");
 }
 
+/* PLATYPUS: cpu_pm.c keeps a table for 1 s (at most one real read a second). A test that changes a made-up table says so, so
+   the next read is of the new table (cpm_read_limit_reset works in test mode only) */
+static void pm_fresh(void)
+{
+    const char *o = getenv("SRS_TESTING");
+    char keep[16] = "";
+    int had = o != NULL;
+    if (o) snprintf(keep, sizeof keep, "%s", o);
+    setenv("SRS_TESTING", "1", 1);
+    cpm_read_limit_reset();
+    if (had) setenv("SRS_TESTING", keep, 1); else unsetenv("SRS_TESTING");
+}
+
 static void mkpm(float t[1024])   /* the made-up ryzen_smu folder: sentinel values at the map's indexes */
 {
     char p[400];
@@ -71,8 +84,10 @@ static void mkpm(float t[1024])   /* the made-up ryzen_smu folder: sentinel valu
     for (i = 0; i < 8; i++) { t[301 + i] = 1.0f + i / 100.0f; t[309 + i] = 40.0f + i; t[317 + i] = 4.5f + i / 10.0f; }
     mkdir(pmd, 0755);
     snprintf(p, sizeof p, "%s/pm_table", pmd);         if ((f = fopen(p, "wb"))) { fwrite(t, 4, 1024, f); fclose(f); }
+    pm_fresh();
     snprintf(p, sizeof p, "%s/pm_table_version", pmd); if ((f = fopen(p, "wb"))) { fwrite(&ver, 4, 1, f); fclose(f); }
     snprintf(p, sizeof p, "%s/codename", pmd);         if ((f = fopen(p, "w"))) { fputs("20\n", f); fclose(f); }
+    pm_fresh();
 }
 
 static char *render(const cpm_sample *s)
@@ -192,7 +207,7 @@ static void t_cpm_provisional_not_read(void)
           "t_cpm_provisional_not_read: the hooked PPT limit (checked 1 in the map) shows its value without the mark");
     free(r);
     t[3] = 142;   /* PPT at its limit */
-    mkpm(t); { FILE *f; char p[300]; snprintf(p, sizeof p, "%s/pm_table", pmd); t[3] = 142; if ((f = fopen(p, "wb"))) { fwrite(t, 4, 1024, f); fclose(f); } }
+    mkpm(t); { FILE *f; char p[300]; snprintf(p, sizeof p, "%s/pm_table", pmd); t[3] = 142; if ((f = fopen(p, "wb"))) { fwrite(t, 4, 1024, f); fclose(f); } pm_fresh(); }
     cpm_sample_read(pmd, root, &s);
     r = render(&s);
     CHECK(s.limiter == CPM_LIM_PPT && strstr(r, "Held back by") && line_has(r, "Held back by", "PPT (142 of 142 W)"),
@@ -224,6 +239,7 @@ static void t_cpm_out_of_range_shown(void)
     t[3] = 9999;   /* PPT out of its range */
     snprintf(p, sizeof p, "%s/pm_table", pmd);
     if ((f = fopen(p, "wb"))) { fwrite(t, 4, 1024, f); fclose(f); }
+    pm_fresh();
     setenv("SRS_TESTING", "1", 1);
     setenv("SRS_TEST_CPUSEE_CONFIRMED", ALLCONF, 1);
     cpm_sample_read(pmd, root, &s);
@@ -256,14 +272,14 @@ static void t_cpm_not_readable(void)
     if (getuid() == 0) { printf("  skip  t_cpm_not_readable: root can read a mode-0000 file\n"); return; }
     mkpm(t);
     snprintf(p, sizeof p, "%s/pm_table", pmd);
-    chmod(p, 0);
+    chmod(p, 0); pm_fresh();
     cpm_sample_read(pmd, root, &s);
     CHECK(!s.pm_ok && !s.pm_via_service && strstr(s.pm_why, "pm_table not readable as this user"), "t_cpm_not_readable: \"pm_table not readable as this user\"");
     CHECK(strstr(s.pm_why, "service") != NULL, "t_cpm_not_readable: ... plus the service's reason");
     r = render(&s);
     CHECK(strstr(r, "pm_table not readable as this user") != NULL, "t_cpm_not_readable: the page shows it");
     free(r);
-    chmod(p, 0644);
+    chmod(p, 0644); pm_fresh();
 }
 
 static void t_cpm_rank_fallback(void)
