@@ -6102,7 +6102,7 @@ int srs_cli_main(int argc, char **argv)
     }
     if (!strcmp(cmd, "burn")) return cmd_burn(argc, argv);
     if (!strcmp(cmd, "cycle")) return cmd_cycle(argc, argv);
-    if (!strcmp(cmd, "memtest")) return cmd_memtest(argc, argv);
+    if (!strcmp(cmd, "memtest")) { srs_redact = redact_opt != 0; return cmd_memtest(argc, argv); }   /* the saved report is redacted unless --no-redact */
     if (!strcmp(cmd, "bench") || !strcmp(cmd, "ipi") || !strcmp(cmd, "latency")) return cmd_bench(argc, argv);
     if (!strcmp(cmd, "pi") || !strcmp(cmd, "crypto") || !strcmp(cmd, "prime")) return cmd_bench2(argc, argv);
     if (!strcmp(cmd, "cachemem")) return cmd_cachemem(argc, argv);

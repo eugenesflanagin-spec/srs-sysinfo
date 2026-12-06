@@ -47,7 +47,7 @@ sysreport-search find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|a
 sysreport-search devices [--bus pci|usb|all]
 sysreport-search burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load NAME] [--limit C] [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
 sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
-sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--yes]
+sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--no-redact] [--yes]
 sysreport-search memtest --list-profiles | --import FILE.cfg --print | --discard-record [--yes]
 sysreport-search bench ac|as|dd|dw|ec|ep|lc|lp|pc|pp [--seconds S] [--yes]
 sysreport-search ipi [--cpus N] [--rounds R] [--yes]
@@ -2045,7 +2045,7 @@ reason is printed.
 ```
 sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE.srsmt|FILE.cfg] [--cycles N] [--time-pct P]
                          [--workers N] [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error]
-                         [--no-lock] [--resume] [--skip-late-wait] [--yes]
+                         [--no-lock] [--resume] [--skip-late-wait] [--no-redact] [--yes]
 sysreport-search memtest --list-profiles
 sysreport-search memtest --import FILE.cfg --print
 sysreport-search memtest --discard-record [--yes]
@@ -2064,6 +2064,7 @@ sysreport-search memtest --discard-record [--yes]
 | `--no-lock` | Do not lock the area in RAM (the run is then orange: Linux may move parts of it to swap) | off |
 | `--resume` | Continue a run that a crash, a restart or a closed SRS cut short. Takes no other run option except `--skip-late-wait` and `--yes` | |
 | `--skip-late-wait` | Skip the wait for late errors (up to 5 minutes, the kernel's check interval); the result is then orange | |
+| `--no-redact` | Keep identifiers (host name, serials, MAC and IP addresses, user name) in the saved report; without it the saved report `~/.cache/srs/memtest-DATE-TIME.txt` has them removed, like `-save` | redacted |
 | `--yes` | Answer the warnings and the other-load question with yes. **Counts as agreeing to the "Use at your own risk" notice** | |
 | `--list-profiles` | The five built-in profiles and the `.srsmt` files in `~/.config/srs/memtest/`, then exit 0 | |
 | `--import FILE.cfg --print` | Show how a TestMem5 `.cfg` file reads in SRS (what each step becomes, what is approximated or not used) and exit 0. **Runs nothing.** Without `--print` the command exits 2 | |

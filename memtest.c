@@ -3122,23 +3122,19 @@ int mtest_save_text(const char *text, char *path, size_t n)
 
 int mtest_save_report(const mtest_status *st, char *path, size_t n)
 {
-    const char *h = getenv("HOME");
-    char d[1024], name[64];
-    time_t now = time(NULL);
-    struct tm tm;
-    FILE *f;
+    char *buf = NULL, *red;
+    size_t len = 0;
+    FILE *f = open_memstream(&buf, &len);
     srs_out o;
-    if (!h || !*h) return -1;
-    snprintf(d, sizeof d, "%s/.cache", h);
-    mkdir(d, 0755);
-    snprintf(d, sizeof d, "%s/.cache/srs", h);
-    mkdir(d, 0755);
-    localtime_r(&now, &tm);
-    strftime(name, sizeof name, "memtest-%Y%m%d-%H%M%S.txt", &tm);
-    snprintf(path, n, "%s/%s", d, name);
-    if (!(f = fopen(path, "w"))) return -1;
+    int rc;
+    if (!f) return -1;
     so_text_init(&o, f);
     mtest_render(&o, st);
     if (o.col) fputc('\n', f);
-    return fclose(f) ? -1 : 0;
+    fclose(f);
+    red = srs_redact_text(buf ? buf : "");   /* masked when srs_redact (SRS's default; --no-redact turns it off), else NULL */
+    rc = mtest_save_text(red ? red : buf ? buf : "", path, n);
+    free(red);
+    free(buf);
+    return rc;
 }

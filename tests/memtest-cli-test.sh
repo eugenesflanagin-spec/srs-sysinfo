@@ -166,6 +166,20 @@ clear_rec
 out=$(mt_run env SRS_TEST_MEMTEST_FAULT=stuck:1000:46:0 "$BIN" memtest --profile "$TMP/mini.srsmt" --stop-on-error --yes </dev/null 2>&1); rc=$?
 [ $rc = 1 ] && ok "--stop-on-error with an error: exit 1 (red), never 130" || bad "stop-on-error: $rc"
 
+echo "== the saved report is redacted by default; --no-redact keeps the identifiers"
+HN=$(uname -n)
+sed "s/^Name=CLI mini/Name=host-$HN-end/" "$TMP/mini.srsmt" >|"$TMP/hostmini.srsmt"
+clear_rec; rm -f "$HOME"/.cache/srs/memtest-*.txt
+out=$(mt --profile "$TMP/hostmini.srsmt" --yes); rc=$?
+f=$(ls "$HOME"/.cache/srs/memtest-*.txt 2>/dev/null | head -1)
+[ -n "$f" ] && grep -q "^Profile" "$f" && ! grep -qF "$HN" "$f" && ok "default: the saved report has the host-name-like string masked" || bad "default save: '$f' $(grep -F "$HN" "$f" 2>/dev/null | head -1)"
+grep -qF "$HN" <<<"$out" && ok "  ... the run's own output on the terminal is unchanged" || bad "  ... terminal output lost the string"
+clear_rec; rm -f "$HOME"/.cache/srs/memtest-*.txt
+out=$(mt --profile "$TMP/hostmini.srsmt" --yes --no-redact); rc=$?
+f=$(ls "$HOME"/.cache/srs/memtest-*.txt 2>/dev/null | head -1)
+[ -n "$f" ] && grep -qF "$HN" "$f" && ok "--no-redact: the saved report keeps it" || bad "--no-redact save: '$f'"
+clear_rec; rm -f "$HOME"/.cache/srs/memtest-*.txt
+
 echo "== orange-skip and yes-gate"
 clear_rec
 out=$(mt --profile "$HERE/memtest_fixtures/unknown-test.srsmt" --yes); rc=$?
