@@ -29,6 +29,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/vfs.h>
 #include <time.h>
 #include <unistd.h>
@@ -816,6 +817,56 @@ int cs_tool_lock(const char *root, size_t which, int wait_ms, long owner, int *f
     snprintf(why, n, "%s's lock (%s) is held by another program (%s); nothing was sent", cs_tool_locks[which].name, cs_tool_locks[which].path,
              cs_tool_locks[which].doing);
     return -1;
+}
+
+/* the effective uid in ROOT/proc/PID/status ("Uid:\treal\teffective\t..."): 0 = read, -1 = not */
+static int pid_euid(const char *root, long pid, long *uid)
+{
+    char p[600], t[4096], *u;
+    long r, e;
+    snprintf(p, sizeof p, "%s/proc/%ld/status", root, pid);
+    if (read_small(p, t, sizeof t) || !(u = strstr(t, "\nUid:"))) return -1;
+    if (sscanf(u + 5, "%ld %ld", &r, &e) != 2 || r < 0 || e < 0) return -1;
+    *uid = e;
+    return 0;
+}
+
+int cs_tool_lock_holder(const char *root, size_t which, long owner, long *uid)
+{
+    char p[600], *t, *line, *sv = NULL;
+    struct stat st;
+    unsigned maj, mnr;
+    unsigned long long ino;
+    int pass, found = 0;
+    *uid = -1;
+    if (which >= cs_tool_nlocks || !root || (testing() && (root[0] != '/' || !root[1]))) return -1;
+    snprintf(p, sizeof p, "%s%s", root, cs_tool_locks[which].path);
+    if (lstat(p, &st)) return -1;
+    if (!(t = malloc(65536))) return -1;
+    snprintf(p, sizeof p, "%s/proc/locks", root);
+    if (read_small(p, t, 65536)) { free(t); return -1; }   /* cannot be read: the holder is not known */
+    /* "1: FLOCK  ADVISORY  WRITE PID MAJ:MIN:INODE 0 EOF" (fs/locks.c, major and minor in hex); "N: -> ..." is a waiter, not a
+       holder. Pass 0 matches dev:inode exactly; pass 1, only when nothing matched, the inode alone (a file system whose stat
+       device differs from its superblock's) - that can only find more holders, so it never lets a root holder go unseen */
+    for (pass = 0; pass < 2 && !found; pass++) {
+        char *copy = strdup(t);
+        if (!copy) break;
+        for (line = strtok_r(copy, "\n", &sv); line; line = strtok_r(NULL, "\n", &sv)) {
+            char kind[16], dev[64];
+            long pid, u;
+            if (strstr(line, "->")) continue;
+            if (sscanf(line, "%*[^:]: %15s %*s %*s %ld %63s", kind, &pid, dev) != 3 || strcmp(kind, "FLOCK") || pid <= 0) continue;
+            if (sscanf(dev, "%x:%x:%llu", &maj, &mnr, &ino) != 3 || ino != (unsigned long long)st.st_ino) continue;
+            if (!pass && (maj != major(st.st_dev) || mnr != minor(st.st_dev))) continue;
+            if (pid_euid(root, pid, &u)) continue;   /* a holder whose uid cannot be read: not identified */
+            found = 1;
+            if (u == owner) { *uid = u; free(copy); free(t); return 2; }
+            *uid = u;
+        }
+        free(copy);
+    }
+    free(t);
+    return found ? 1 : 0;
 }
 
 int cs_zensmu_lock(const char *root, int wait_ms, int *fd, char *why, size_t n)

@@ -376,17 +376,35 @@ int bcp_record_ok(const char *text, char *why, size_t n)
 /* ------------------------------------------------------------------ the other tools' SMU locks */
 /* every tool lock of cs_tool_locks before end (CLOCK_MONOTONIC ms; one deadline shared by all of them - past it, each is tried
    once without waiting): 0 = taken (fds to let go), -1 = one stays held (why names the tool; none is kept). A path that is not
-   a lock (cs_tool_lock 1: a FIFO, a folder, a link, another owner) is said once in the log and passed */
-static int locks_take(int *fds, long long end, char *why, size_t n)
+   a lock (cs_tool_lock 1: a FIFO, a folder, a link, another owner) is said once in the log and passed. for_return (fix round
+   1b): the return waits only for a lock whose holder is root (or cannot be known: /proc/locks unreadable); one held only by an
+   unprivileged process - or by none it can identify - is passed, said once in the log: it can never block the safety path */
+static int locks_take(int *fds, long long end, int for_return, char *why, size_t n)
 {
-    static int warned[8];
+    static int warned[8], bypassed[8];
     size_t i, j;
     if (cs_tool_nlocks > 8) { snprintf(why, n, "too many SMU tool locks"); return -1; }   /* (fds holds 8) */
     for (i = 0; i < cs_tool_nlocks; i++) fds[i] = -1;
     for (i = 0; i < cs_tool_nlocks; i++) {
         long long left = end - clk_ms(CLOCK_MONOTONIC);
+        int r = 0;
         if (left < 0) left = 0;
-        int r = cs_tool_lock(C.root, i, (int)left, C.lock_owner, &fds[i], why, n);
+        if (for_return && (r = cs_tool_lock(C.root, i, 0, C.lock_owner, &fds[i], why, n)) == -1) {
+            long u = -1;
+            int h = cs_tool_lock_holder(C.root, i, C.lock_owner, &u);
+            if (h == 0 || h == 1) {
+                if (!bypassed[i]++) {
+                    if (h == 1) slog(4, "%s: lock held by a non-root process (uid %ld): ignored for safety (the return of the start values goes on)",
+                                     cs_tool_locks[i].path, u);
+                    else slog(4, "%s: lock held by a process that cannot be identified: ignored for safety (the return of the start values goes on)",
+                              cs_tool_locks[i].path);
+                }
+                fds[i] = -1;
+                why[0] = 0;
+                continue;
+            }
+            r = cs_tool_lock(C.root, i, (int)left, C.lock_owner, &fds[i], why, n);   /* root holds it (or unknown): wait as before */
+        } else if (!for_return) r = cs_tool_lock(C.root, i, (int)left, C.lock_owner, &fds[i], why, n);
         if (r == 1) {
             if (!warned[i]++) slog(4, "%s", why);
             why[0] = 0;
@@ -451,7 +469,7 @@ static void ret_start(const char *reason, ret_res *r)
         tries = t;
         if (C.progress) C.progress();   /* (I5) the watchdog sees a return at work */
         /* never a write while another tool's root-owned lock is held: past the deadline this try fails, honestly */
-        if (locks_take(fds, lock_end, w, sizeof w)) { snprintf(r->why, sizeof r->why, "%s", w); continue; }
+        if (locks_take(fds, lock_end, 1, w, sizeof w)) { snprintf(r->why, sizeof r->why, "%s", w); continue; }
         cs_smu_read(C.root, rb);
         reliable = rb->state == COS_OK;
         for (k = 0; k < S.n; k++) {
@@ -706,7 +724,7 @@ static void a_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         slog(4, "CPU CO session %s: %s started; the user chose to carry on", S.pub, newp);
     }
     if (!(rb = malloc(sizeof *rb))) { bd_error(o, "busy", "out of memory"); return; }
-    if (locks_take(fds, clk_ms(CLOCK_MONOTONIC) + BCP_TOOL_WAIT_MS, why, sizeof why)) {
+    if (locks_take(fds, clk_ms(CLOCK_MONOTONIC) + BCP_TOOL_WAIT_MS, 0, why, sizeof why)) {
         snprintf(msg, sizeof msg, "%s. Try again when it has finished", why);
         bd_error(o, "smu-tool-locked", msg);
         free(rb);

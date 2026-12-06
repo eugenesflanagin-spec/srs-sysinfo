@@ -431,6 +431,50 @@ begin
 jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-return-failed"' "... a new begin is refused until the PC restarts"
 reboot; driver 20; start || exit 1
 
+echo "== the lock's holder (fix round 1b): a return waits only for a ROOT holder; an unprivileged one never blocks it"
+# the made-up /proc/locks names the holder of the lock file (its dev:inode) as pid 4321; /proc/4321/status gives its uid
+holder() {   # holder UID: the made-up /proc/locks and /proc/4321/status say pid 4321 (uid UID) holds ZenSMU's lock
+    local di
+    di=$(python3 -I -c 'import os,sys; s = os.stat(sys.argv[1]); print("%02x:%02x:%d" % (os.major(s.st_dev), os.minor(s.st_dev), s.st_ino))' "$F")
+    printf '1: FLOCK  ADVISORY  WRITE 4321 %s 0 EOF\n1: -> FLOCK  ADVISORY  WRITE 4400 %s 0 EOF\n2: POSIX  ADVISORY  WRITE 4401 00:00:1 0 EOF\n' "$di" "$di" >"$R/proc/locks"
+    mkdir -p "$R/proc/4321"; printf 'Name:\tholder\nUid:\t%s\t%s\t%s\t%s\nGid:\t0\t0\t0\t0\n' "$1" "$1" "$1" "$1" >"$R/proc/4321/status"
+}
+: >"$F"; chmod 644 "$F"
+# (a) a ROOT holder (the test build's stand-in: this user) blocks the return, as before
+begin; cset 3 -28
+holdlock "$F" 30; holder "$ME"
+n0=$(nset)
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "ZenSMU" in d["result"]["why"]' "a root holder of ZenSMU's lock: the return waits and fails honestly, naming ZenSMU"
+[ "$(nset)" = "$n0" ] && ok "... nothing written while root holds it" || bad "written under a root-held lock"
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+reboot; driver 20; start || exit 1
+# (b) + (c) a NON-root holder (uid 4242) still blocks a set, but never the return
+begin; cset 3 -28
+holdlock "$F" 30; holder 4242
+n0=$(nset)
+cset 4 -20
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "smu-tool-locked" and "ZenSMU" in d["error"]' "a non-root holder still blocks a SET (smu-tool-locked, naming ZenSMU)"
+[ "$(nset)" = "$n0" ] && ok "... nothing written for it" || bad "the set was written"
+te0=$(date +%s%N)
+cend
+te=$(( ($(date +%s%N) - te0) / 1000000 ))
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "... but not the RETURN: returned, every core back"
+[ "$(cos)" = "$ALL10" ] && [ "$te" -lt 2000 ] && ok "... at once ($te ms), the made-up SMU at -10 on every core" || bad "the return with a non-root holder: $te ms, $(cos)"
+grep -q 'held by a non-root process (uid 4242): ignored for safety' "$TMP/daemon.log" && ok "... and the log says: lock held by a non-root process (uid 4242): ignored for safety" || { bad "no log line"; grep -i 'non-root' "$TMP/daemon.log"; }
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+# (d) /proc/locks cannot be read: as before (the holder is not known, so the lock counts)
+begin; cset 3 -28
+holdlock "$F" 30; holder 4242; chmod 000 "$R/proc/locks"
+n0=$(nset)
+cend
+chmod 644 "$R/proc/locks"
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "ZenSMU" in d["result"]["why"]' "/proc/locks unreadable: the lock counts as before (the return fails honestly, naming ZenSMU)"
+[ "$(nset)" = "$n0" ] && ok "... nothing written" || bad "written with /proc/locks unreadable"
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
+rm -rf "$R/proc/locks" "$R/proc/4321" "$F"
+reboot; driver 20; start || exit 1
+
 echo "== I3: the record fails partway through a return try: every core is read back before the locks go"
 stop; start SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER=6 || exit 1
 begin; cset 3 -28; cset 4 -28
