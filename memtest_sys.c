@@ -444,7 +444,7 @@ int mtest_on_battery(void)
 
 /* ---------------------------------------------------------------- memory-heavy programs */
 
-typedef struct { char name[32]; long kb; int kind; } ms_prog;   /* kind: 1 other memory tester, 2 loader, 3 browser (listed only above 4 GiB) */
+typedef struct { char name[32]; long kb; int kind; } ms_prog;   /* kind: 1 other memory tester (any size), 2 loader (listed from 100 MB), 3 browser (listed only above 4 GiB) */
 
 static int ms_kind(const char *comm, char *group, size_t gn)
 {
@@ -504,6 +504,7 @@ int mtest_heavy_programs(char (*lines)[120], int max)
     for (i = 0; i < n && out < max; i++) {
         long kb = prog[i].kb;
         if (prog[i].kind == 3 && kb <= 4L * 1024 * 1024) continue;
+        if (prog[i].kind == 2 && kb < 100L * 1024) continue;     /* a name match alone is no load: an idle steamos-manager is 13 MB */
         if (kb >= 1024L * 1024) snprintf(lines[out], 120, "%s (%.1f GB)", prog[i].name, (double)kb / (1024.0 * 1024.0));
         else snprintf(lines[out], 120, "%s (%ld MB)", prog[i].name, kb / 1024);
         out++;

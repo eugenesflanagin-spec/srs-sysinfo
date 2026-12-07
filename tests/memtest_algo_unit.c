@@ -1005,23 +1005,43 @@ static void t_area_alloc(void)
     why[0] = 0; CHECK(mtest_area_alloc(0, 0, 0, 0, 0, why, sizeof why) == NULL); CHECK(why[0] != 0);
 }
 
-/* ---------------------------------------------------------------- the built-ins' estimates (spec 6.2) */
+/* ---------------------------------------------------------------- the built-ins' estimates (calibrated 2026-12-07) */
 
+/* The three real runs on the reference PC (Ryzen 7 7800X3D, DDR5-6000, 16 workers, Cache & Memory copy 67.44 GB/s), test steps
+ * only (the area set-up and the up to 300 s wait for late errors are not in an estimate):
+ *   Light 16128 MiB: 08:54:18 -> 08:58:14 = 236 s     Standard 17408 MiB, 3 cycles: 09:08:12 -> 09:17:02 = 530 s
+ *   Quick 13824 MiB: the GUI's Time said 6 m 37 s = 397 s, and that Time includes the late-error wait (Light's said 9 m 0 s for
+ *   4 m 0 s of steps + 300 s), so about 97 s of steps; its steps have no time stamps of their own, so this one is the least firm. */
 static void t_builtin_estimates(void)
 {
-    static const struct { const char *id; double lo, hi; } want[] = {
-        { "quick", 60, 120 }, { "light", 150, 210 }, { "standard", 420, 540 }, { "heavy", 2400, 3600 }, { "extreme", 14400, 18000 } };
+    static const struct { const char *id; double mib, measured; } real[] = {
+        { "quick", 13824, 97 }, { "light", 16128, 236 }, { "standard", 17408, 530 } };
     mtest_profile *p = calloc(1, sizeof *p);
-    for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
-        CHECK(mtp_builtin(want[i].id, p) == 0);
-        double e = mtest_estimate_s(p, 20e9, 67e9);
-        printf("  %-8s %.0f s (%.0f..%.0f)\n", want[i].id, e, want[i].lo, want[i].hi);
-        CHECK(e >= want[i].lo && e <= want[i].hi);
-        if (!strcmp(want[i].id, "standard")) CHECK(fabs(e - 450) < 0.5);
-        CHECK(fabs(mtest_estimate_s(p, 20e9, 0) - e) < 1e-6);       /* bw <= 0 = 67e9 */
-        CHECK(fabs(mtest_estimate_s(p, 10e9, 134e9) - (e - (e - mtest_estimate_s(p, 0, 67e9)) * 0.75)) < 1e-3);
+    for (size_t i = 0; i < sizeof real / sizeof *real; i++) {
+        CHECK(mtp_builtin(real[i].id, p) == 0);
+        double e = mtest_estimate_s(p, real[i].mib * 1048576.0, 67.442e9);
+        printf("  %-8s %.0f s against %.0f s measured (x%.2f)\n", real[i].id, e, real[i].measured, e / real[i].measured);
+        CHECK(e <= real[i].measured * 1.25 && e >= real[i].measured / 1.25);
+        CHECK(fabs(mtest_estimate_s(p, real[i].mib * 1048576.0, 0) - mtest_estimate_s(p, real[i].mib * 1048576.0, 67e9)) < 1e-6);   /* bw <= 0 = 67e9 */
         mtp_free(p);
     }
+    /* Heavy and Extreme have no measurement: they come from the calibrated step costs (an estimate), on 20 GB at 67 GB/s */
+    static const struct { const char *id; double lo, hi; } est[] = { { "heavy", 3800, 4700 }, { "extreme", 21000, 25500 } };
+    for (size_t i = 0; i < sizeof est / sizeof *est; i++) {
+        CHECK(mtp_builtin(est[i].id, p) == 0);
+        double e = mtest_estimate_s(p, 20e9, 67e9);
+        printf("  %-8s %.0f s (%.0f..%.0f)\n", est[i].id, e, est[i].lo, est[i].hi);
+        CHECK(e >= est[i].lo && e <= est[i].hi);
+        mtp_free(p);
+    }
+    /* the pieces: a refresh hold is fixed time (Wait x 2 x cycles) and does not grow with the area; the rest scales with the
+       area and with 1 / bandwidth; the cycles multiply once; random order costs about twice a plain pass */
+    CHECK(mtp_builtin("standard", p) == 0);
+    double e0 = mtest_estimate_s(p, 0, 67e9), e1 = mtest_estimate_s(p, 20e9, 67e9), e2 = mtest_estimate_s(p, 10e9, 134e9);
+    CHECK(fabs(e0 - 3 * 2 * 30) < 1e-6);                                  /* 3 cycles x 2 x 30 s, nothing else with no memory */
+    CHECK(fabs(e2 - (e0 + (e1 - e0) * 0.25)) < 1e-3);                      /* half the area on twice the speed: a quarter */
+    p->cycles = 1; CHECK(fabs(mtest_estimate_s(p, 20e9, 67e9) - (e0 / 3 + (e1 - e0) / 3)) < 1e-6);
+    mtp_free(p);
     free(p);
 }
 

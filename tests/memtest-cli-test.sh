@@ -227,6 +227,21 @@ else
     bad "ctrl-c: the run did not reach step 1: $(cat "$TMP/c.out")"; kill -9 "$K" 2>/dev/null; wait "$K" 2>/dev/null
 fi
 
+echo "== estimate (the Run line counts the cycles once)"
+for cy in 1 3; do
+    clear_rec
+    mt_run dflsig INT,HUP,TERM "$BIN" memtest --profile "$TMP/hold.srsmt" --cycles $cy --yes </dev/null >"$TMP/e.out" 2>&1 &
+    K=$!; PIDS+=("$K")
+    if waitfor "$TMP/e.out" "^Step 1 of 2" 15; then
+        SP=$(kid "$K"); EP=$(kid "$SP"); PIDS+=("$SP" "$EP")
+        kill -INT "$SP" 2>/dev/null; wait "$K" 2>/dev/null
+        want=$((cy * 2)); line=$(grep "^  Run " "$TMP/e.out")
+        grep -q "about $want min (an estimate)" <<<"$line" && ok "$cy cycle(s) of a 2 x 60 s hold: about $want min" || bad "estimate for $cy cycles: $line"
+    else
+        bad "estimate: the run did not reach step 1: $(cat "$TMP/e.out")"; kill -9 "$K" 2>/dev/null; wait "$K" 2>/dev/null
+    fi
+done
+
 echo "== resume-needed (a PC restart: the record's boot changed)"
 clear_rec
 mt_run dflsig INT,HUP,TERM "$BIN" memtest --profile "$TMP/hold.srsmt" --yes </dev/null >"$TMP/r.out" 2>&1 &

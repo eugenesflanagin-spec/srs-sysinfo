@@ -55,7 +55,7 @@ uint64_t mtest_area_sum(const uint64_t *a, size_t words)
 
 /* ---------------------------------------------------------------- base rounds (calibration, ruling R-c) */
 /* 100 % of a test = its base round = R repetitions over the worker's area, about 15 s of memory traffic on 20 GB at
- * DDR5-6000. Reference: the reference PC's existing Cache & Memory result (copy about 67 GB/s, DDR5-6000, runs of
+ * DDR5-6000 (the first real runs measured about 21 s: see base_round_s below, which the estimate uses). Reference: the reference PC's existing Cache & Memory result (copy about 67 GB/s, DDR5-6000, runs of
  * 2026-12-03 and 12-04; read only, no new load): 15 s x 67 GB/s / 20 GB = about 50 bytes moved per byte tested per base round.
  *   R = max(1, floor(50 x speed / bytes_per_rep + 0.5 - 1e-9))     (rounded half DOWN: 2.5 -> 2)
  *   speed: 1 sequential, 1.25 wide-move (non-temporal stores), 1/8 scatter, 1/4 stride.
@@ -66,7 +66,15 @@ uint64_t mtest_area_sum(const uint64_t *a, size_t words)
  * reverse_verify and rot (imported profiles, M4) add traffic only when a profile asks for them: not in the base round.
  * The gated Light run (B-1) checks these; a change needs the owner's OK. */
 static const int base_reps[MT_NTESTS] = { 12, 12, 12, 5, 2, 6, 6, 3, 4, 2, 1, 0 };
-#define BASE_ROUND_S 15.0
+/* The time estimate (mtest_estimate_s) is calibrated per TEST, from the first real runs on the reference PC (Ryzen 7 7800X3D,
+ * DDR5-6000, 16 workers, 2026-12-07; the Cache & Memory copy result 67 GB/s was the same). Seconds of one base round on 20 GB:
+ *   measured (Light 16.9 GB at 180 %, Standard 18.3 GB at 100 %):
+ *     own address 22.3 | random 21 (19.7..23.0) | random and inverse 17.5 | block move 21.5 (21.0..21.9) | wide move 20 (19.7..20.8)
+ *     random order (scatter) 41.4 | refresh hold: its Wait x 2, fixed, 41-42 s for 2 x 20 and 61-62 s for 2 x 30
+ *   not measured, so from the same traffic model (R x bytes per rep / speed against own address, see above):
+ *     walking and fixed pattern 22 (own address's code shape), March 22, moving inversions 18, row hopping (stride) 16.
+ * So a base round is about 21 s on the reference PC, not the 15 s the first design assumed, and random order is twice that. */
+static const double base_round_s[MT_NTESTS] = { 22, 22, 22, 22, 18, 21, 17.5, 21.5, 20, 41.5, 16, 0 };
 #define REF_BYTES 20e9
 #define REF_BW 67e9
 
@@ -117,7 +125,7 @@ double mtest_estimate_s(const mtest_profile *p, double area_bytes, double bw)
         if (t->test == MT_FADE) { per += 2.0 * mtest_fade_wait_s(t); continue; }
         double rounds = p->time_pct * (double)t->time_pct / 10000.0, one = 1.0 / base_reps[t->test];
         if (rounds < one) rounds = one;                     /* less than one repetition is rounded up to one */
-        per += BASE_ROUND_S * rounds * area_bytes / REF_BYTES * REF_BW / bw;
+        per += base_round_s[t->test] * rounds * area_bytes / REF_BYTES * REF_BW / bw;
     }
     return per * (p->cycles > 0 ? p->cycles : 1);
 }

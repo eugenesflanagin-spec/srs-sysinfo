@@ -244,12 +244,15 @@ static void four_boxes(mtest_profile *p, const mtest_opts *o, const mtest_size_o
 {
     char cpu[200];
     double bw = 0, est;
-    int cyc = o && o->cycles >= 0 ? o->cycles : p->cycles, tp = o && o->time_pct > 0 ? o->time_pct : p->time_pct, saved = p->time_pct;
+    int cyc = o && o->cycles >= 0 ? o->cycles : p->cycles, tp = o && o->time_pct > 0 ? o->time_pct : p->time_pct;
+    int saved = p->time_pct, saved_cyc = p->cycles;
     mtest_cpu_line(cpu, sizeof cpu);
-    p->time_pct = tp;   /* only to ask the estimate with the Time % that will run; put back at once */
+    p->time_pct = tp;   /* only to ask the estimate with the Time % and cycles that will run; put back at once */
+    p->cycles = cyc > 0 ? cyc : 1;
     mtest_ref_bw(&bw);
-    est = mtest_estimate_s(p, (double)sz->total_mib * 1048576.0, bw);
+    est = mtest_estimate_s(p, (double)sz->total_mib * 1048576.0, bw);   /* all the cycles (one cycle for "until Ctrl+C") */
     p->time_pct = saved;
+    p->cycles = saved_cyc;
     printf("Memory Test (4.0)\n");
     printf("  Processor   %s\n              %d worker%s\n", cpu[0] ? cpu : "CPU not read", sz->workers, sz->workers == 1 ? "" : "s");
     printf("  Memory      testing %ld MB: %d worker%s x %ld MB; %ld MB left to the desktop\n", sz->total_mib, sz->workers,
@@ -259,7 +262,7 @@ static void four_boxes(mtest_profile *p, const mtest_opts *o, const mtest_size_o
     if (cyc > 0) printf("  Run         %d cycle%s at %d %% time", cyc, cyc == 1 ? "" : "s", tp);
     else printf("  Run         until Ctrl+C at %d %% time", tp);
     if (est > 0) {
-        double total = est * (cyc > 0 ? cyc : 1);
+        double total = est;     /* mtest_estimate_s already counts the cycles (they used to be multiplied in twice) */
         if (total >= 90) printf(", about %.0f min%s", total / 60.0, cyc > 0 ? "" : " per cycle");
         else printf(", about %.0f s%s", total, cyc > 0 ? "" : " per cycle");
         printf(" (an estimate)");

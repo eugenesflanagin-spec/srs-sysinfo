@@ -491,7 +491,8 @@ static void t_heavy_programs(void)
         { 100, "qemu-system-x86", 6500000 }, { 101, "firefox", 3000000 }, { 102, "firefox", 2000000 },   /* 5 GB together */
         { 103, "chromium", 1000000 }, { 104, "memtester", 100000 }, { 105, "bash", 90000000 },
         { 106, "wineserver", 800000 }, { 107, "steam", 400000 }, { 108, "stressapptest", 300000 },
-        { 109, "kate", 9000000 }, { 110, "qemu-img", 50000 },
+        { 109, "kate", 9000000 }, { 110, "qemu-img", 50000 }, { 111, "steamos-manager", 13000 },   /* idle: under 100 MB */
+        { 112, "steamwebhelper", 101376 }, { 113, "qemu-ga", 102399 },   /* 99.0 MB and 99.999 MB: still below the floor */
     };
     for (size_t i = 0; i < sizeof p / sizeof *p; i++) {
         char rel[100], txt[200];
@@ -507,9 +508,18 @@ static void t_heavy_programs(void)
     CHECK(!strcmp(lines[2], "wineserver (781 MB)"));
     CHECK(strstr(lines[3], "steam") && strstr(lines[4], "stressapptest"));
     int all = mtest_heavy_programs(lines, 8);                                     /* chromium (< 4 GiB) and kate/bash are not loaders */
-    CHECK(all == 7);
-    for (int i = 0; i < all; i++) CHECK(!strstr(lines[i], "chromium") && !strstr(lines[i], "bash") && !strstr(lines[i], "kate"));
-    CHECK(strstr(lines[5], "memtester") != NULL && strstr(lines[6], "qemu-img (48 MB)") != NULL);   /* loaders at any size */
+    CHECK(all == 6);
+    for (int i = 0; i < all; i++)
+        CHECK(!strstr(lines[i], "chromium") && !strstr(lines[i], "bash") && !strstr(lines[i], "kate") &&
+              !strstr(lines[i], "steamos-manager") && !strstr(lines[i], "qemu-img") && !strstr(lines[i], "qemu-ga"));   /* idle, under 100 MB */
+    CHECK(strstr(lines[5], "memtester") != NULL);                                 /* another memory tester at any size */
+    wr("proc/112/status", "Name:\tsteamwebhelper\nVmRSS:\t102400 kB\n");           /* 100 MB exactly and 146 MB are loads again */
+    wr("proc/113/status", "Name:\tqemu-ga\nVmRSS:\t150000 kB\n");
+    all = mtest_heavy_programs(lines, 9);
+    CHECK_EQ(all, 8);
+    int sw = 0, ga = 0;
+    for (int i = 0; i < all; i++) { sw += strstr(lines[i], "steamwebhelper (100 MB)") != NULL; ga += strstr(lines[i], "qemu-ga (146 MB)") != NULL; }
+    CHECK(sw == 1 && ga == 1);
 }
 static void t_cpus_allowed_and_lines(void)
 {
