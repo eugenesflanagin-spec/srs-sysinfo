@@ -154,6 +154,9 @@ typedef struct {
     /* ---- (Task 11) ---- */
     int aborts;                     /* times SRS itself ended without Stop (same boot) or could not tell whether the PC restarted, during this
                                        search: each such step was tested again, but the result is never green (3.2 S1 / D2) */
+    int accepted_current;           /* M-10 (Task 12 fix round 1): the begin was answered with accept_current - the start values were taken as found, not
+                                       proven to be the BIOS values: never green, orange with that reason. Likewise a search that carried on
+                                       with another SMU program running (tools): orange, never green */
     char earlier_boot[400];         /* cor_earlier_text of the service's earlier-boot record of this search's session (the PC went down
                                        before SRS put the start values back): shown orange, never green; "" = none */
 } cor_status;

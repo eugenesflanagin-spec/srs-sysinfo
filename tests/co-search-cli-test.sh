@@ -234,11 +234,17 @@ out=$(co --yes --cores 0 --floor -12); rc=$?
 has "ZenTune" "the warning names ZenTune"; has "smu_args" "... and says why (the shared buffer)"
 [ "$(sets)" = 0 ] && ok "nothing written" || bad "a write"
 out=$(co --yes --cores 0 --floor -12 --ignore-smu-tool); rc=$?
-[ $rc = 1 ] || [ $rc = 0 ] && ok "with --ignore-smu-tool it runs (exit $rc)" || bad "exit $rc: $out"
+[ $rc = 1 ] && ok "with --ignore-smu-tool it runs and ends ORANGE: exit 1 (M-10: never green after carrying on)" || bad "exit $rc: $out"
 has "carried on with ZenTune running" "the report: carried on with ZenTune running"
+has "Another SMU program was running: ZenTune" "  ... with the reason visible"
+grep -n "WARNING: another program" <<<"$out" >/dev/null && ok "  ... the warning was shown (before the run)" || bad "  ... no warning shown"
+rm -rf "$R/proc/4242"
+out=$(co --yes --cores 0 --floor -12 --ignore-smu-tool); rc=$?
+[ $rc = 0 ] && hasnt "carried on" "--ignore-smu-tool with no program running: nothing carried on, exit 0 (the flag answers only a warning that was shown)" || bad "flag without a program: $rc $out"
 printf 'Type YES\tYES\nCARRY ON\tCARRY ON\n' >"$TMP/ans"
 fresh; mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
 out=$(pty "$TMP/ans" "$BIN" co-search --cores 0 --floor -12); has "carried on with ZenTune running" "a terminal: YES, then CARRY ON typed: it runs and the report says so"
+has "EXIT 1" "  ... exit 1 (orange)"
 rm -rf "$R/proc/4242"
 
 echo "== Ctrl+C stops it (exit 130, start values back, record stopped); --resume finishes it"
@@ -286,7 +292,10 @@ out=$(co --cores 0); rc=$?
 [ "$(sets)" = 0 ] && ok "  ... and starts nothing" || bad "  ... a write"
 out=$(co --resume --yes); rc=$?
 echo "        (resume after the crash: exit $rc)"
-[ $rc = 0 ] || [ $rc = 1 ] && ok "--resume runs to the end (exit $rc)" || bad "--resume: $rc $out"
+[ $rc = 0 ] && ok "--resume runs to the end: exit 0 (a tied charge changes nothing about certainty)" || bad "--resume: $rc $out"
+has "Core 0: -10" "  ... Core 0 is found at its BIOS value -10 (the charged -12 backs off to the cap)"
+has "kept at your BIOS value" "  ... noted: kept at your BIOS value"
+[ "$(setsv 0 -12)" = 0 ] && ok "  ... no write of -12 after the reboot" || bad "  ... -12 written again: $(grep 'co -12' "$LOG")"
 has "crashed the PC" "  ... and its report keeps the crash words"
 cosis "-10 -10 -10 -10 -10 -10 -10 -10" "every core reads -10 afterwards"
 fresh; out=$(SRS_TEST_CO_CRASH=0:-12 co --yes --cores 0 --floor -12); reboot_pc
@@ -311,8 +320,74 @@ out=$(co --start-over --yes --cores 0 --floor -12); rc=$?
 has "still has the last session" "the warning is shown"
 n=$(sets); [ "$n" = 0 ] && ok "no set line" || bad "writes: $n"
 out=$(co --yes --cores 0 --floor -12 --accept-current-co); rc=$?
-[ $rc = 0 ] || [ $rc = 1 ] && ok "--accept-current-co answers that run's own question (exit $rc)" || bad "exit $rc: $out"
+[ $rc = 1 ] && ok "--accept-current-co answers that run's own question; the search ends ORANGE (exit 1)" || bad "exit $rc: $out"
+has "taken as found, not proven to be the BIOS values" "  ... with the reason visible"
 has "Core 0: -12" "  ... and the search ran"
+
+echo "== a crash with no core under test (late wait) can never be green: exit 1"
+fresh; out=$(SRS_TEST_CO_CRASH=0:-12:late_wait co --yes --cores 0 --floor -12); rc=$?
+[ $rc = 77 ] && ok "the made-up crash in the late wait (77)" || bad "late_wait crash hook: $rc $out"
+reboot_pc
+out=$(co --resume --yes); rc=$?
+[ $rc = 1 ] && ok "--resume: exit 1" || bad "--resume after a late-wait crash: $rc $out"
+has "could not be tied to a core value" "  ... the report says why it is not green"
+echo "== --accept-current-co with no question: a note"
+fresh; out=$(co --yes --cores 0 --floor -12 --accept-current-co); rc=$?
+[ $rc = 0 ] && has "was not needed" "exit 0, and the flag is said to be unused" || bad "accept without a question: $rc $out"
+echo "== the start values not confirmed back: exit 3 (a stop, and a finish)"
+fresh; out=$(SRS_TEST_CO_KEEP_SESSION=1 co --yes --cores 0 --floor -12); rc=$?
+[ $rc = 3 ] && ok "a finished search whose return is not confirmed: exit 3" || bad "keep-session finish: $rc $out"
+has "NOT confirmed back" "  ... the WARNING line"
+fresh; SRS_TEST_CO_KEEP_SESSION=1 SRS_TEST_CYCLER_SECS=20 "$DFLSIG" INT,HUP,TERM "$BIN" co-search --yes --cores 0 --floor -12 </dev/null >"$TMP/o5" 2>&1 &
+P=$!
+for _ in $(seq 1 100); do grep -q "^Core 0 " "$TMP/o5" && break; sleep 0.2; done
+kill -INT $P; wait $P; rc=$?; P=
+[ $rc = 3 ] && ok "a stopped search whose return is not confirmed: exit 3 (not 130)" || bad "keep-session stop: $rc: $(cat "$TMP/o5")"
+grep -q "NOT confirmed back" "$TMP/o5" && ok "  ... the WARNING line" || bad "  ... no warning"
+
+echo "== a stop for smu-tool-new: --resume needs --ignore-smu-tool or a typed CARRY ON"
+smu_stop() {   # a run cut short because a program started mid-search
+    fresh
+    SRS_TEST_CYCLER_SECS=6 "$DFLSIG" INT,HUP,TERM "$BIN" co-search --yes --cores 0 --floor -12 </dev/null >"$TMP/o6" 2>&1 &
+    P=$!
+    for _ in $(seq 1 100); do grep -q "^Core 0 " "$TMP/o6" && break; sleep 0.2; done
+    mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+    wait $P; rc=$?; P=
+}
+smu_stop
+[ $rc = 130 ] && [ "$(recstate)" = stopped ] && ok "a program started mid-search: stopped, resumable (130)" || bad "smu stop: rc=$rc state=$(recstate): $(cat "$TMP/o6")"
+out=$(co --resume --yes); rc=$?
+[ $rc = 2 ] && has "ZenTune" "--resume --yes, the program still running: exit 2, naming it" || bad "resume with the tool: $rc $out"
+has "WARNING: another program" "  ... the warning was shown first"
+out=$(co --resume --yes --ignore-smu-tool); rc=$?
+[ $rc = 1 ] && has "carried on with ZenTune running" "--resume --ignore-smu-tool: it runs, ORANGE (exit 1), the report says so" || bad "resume --ignore-smu-tool: $rc $out"
+smu_stop
+printf 'Type YES\tYES\nCARRY ON\tCARRY ON\n' >"$TMP/ans"
+out=$(SRS_TEST_CYCLER_SECS=1 pty "$TMP/ans" "$BIN" co-search --resume); has "carried on with ZenTune running" "a terminal: YES then CARRY ON typed resumes it"
+rm -rf "$R/proc/4242"
+
+echo "== --resume asks the same start questions: the other benchmark is named"
+fresh; SRS_TEST_CYCLER_SECS=20 "$DFLSIG" INT,HUP,TERM "$BIN" co-search --yes --cores 0 --floor -12 </dev/null >"$TMP/o7" 2>&1 &
+P=$!
+for _ in $(seq 1 100); do grep -q "^Core 0 " "$TMP/o7" && break; sleep 0.2; done
+kill -INT $P; wait $P; P=
+sleep 60 & K=$!
+echo "$K Crypto Benchmark" >|"$SRS_TEST_BENCH_LOCK"
+out=$(co --resume); rc=$?
+[ $rc = 2 ] && grep -q "Crypto Benchmark" <<<"$out" && ok "--resume without --yes: exit 2, naming the benchmark" || bad "resume bench-ask: $rc $out"
+has "Tested on one PC" "  ... the limits and the honesty line are printed"
+out=$(co --resume --yes); rc=$?
+[ $rc = 0 ] && grep -q "Crypto Benchmark" <<<"$out" && ok "--resume --yes: it resumes (and still names it)" || bad "resume bench-ask --yes: $rc $out"
+kill -9 $K; wait $K 2>/dev/null; K=; rm -f "$SRS_TEST_BENCH_LOCK"
+
+echo "== --resume with a program running and the CPU not reset: both answers, in order"
+fresh; out=$(SRS_TEST_CO_CRASH=0:-12 co --yes --cores 0 --floor -12); reboot_pc kexec
+mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+out=$(co --resume --yes --ignore-smu-tool --accept-current-co); rc=$?
+[ $rc = 1 ] && ok "--resume --ignore-smu-tool --accept-current-co: it runs, ORANGE (exit 1)" || bad "both answers: $rc $out"
+has "WARNING: another program" "  ... the SMU warning was shown"
+has "taken as found" "  ... and the not-proven-BIOS reason"
+rm -rf "$R/proc/4242"
 
 echo "== --check-write CORE: one step toward 0, always ends the session"
 fresh; out=$(co --check-write 1 --yes); rc=$?
@@ -321,6 +396,9 @@ fresh; out=$(co --check-write 1 --yes); rc=$?
 [ "$(setsv 1 -9)" = 1 ] && [ "$(setsv 1 -10)" = 1 ] && ok "Core 1: -10 -> -9 -> -10" || bad "the sets: $(grep 'set core-mask' "$LOG")"
 has "0xFFFFFFF7" "the raw word of the moved core is printed (-9)"
 cosis "-10 -10 -10 -10 -10 -10 -10 -10" "every core reads -10 afterwards"
+fresh FAKE_SYSFS_FAULT=smu-set-wrong-core-once; out=$(co --check-write 1 --yes); rc=$?
+[ $rc = 3 ] && ok "a safety stop of the write: exit 3, never lowered" || bad "check-write safety stop: $rc $out"
+cosis "-10 -10 -10 -10 -10 -10 -10 -10" "  ... the start values are back"
 fresh; fakeco_core 2 0; out=$(co --check-write 2 --yes); rc=$?
 [ $rc = 2 ] && [ "$(sets)" = 0 ] && ok "a core at CO 0 is refused (only toward 0), nothing written" || bad "check-write at 0: $rc $out"
 fresh; out=$(co --check-write 9 --yes); rc=$?; [ $rc = 2 ] && [ "$(sets)" = 0 ] && ok "no such core: exit 2, nothing written" || bad "check-write 9: $rc $out"
