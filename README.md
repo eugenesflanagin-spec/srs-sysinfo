@@ -684,7 +684,7 @@ after the administrator accepted the agreement for it, never while LACT runs unl
 ryzen_smu driver it writes the per-core **read** message of its own table (RSMU 0xD5, Zen 4 Raphael only) and the
 core's mask to the driver's `rsmu_cmd` and `smu_args` and reads the answer back - no other SMU message, and no CO or
 other CPU setting is ever written. **CPU Tuning** (4.0) adds four more read questions to `srs-burnerd`
-(`cpu_pm_read`, `umc_read`, `msr_read`, `ec_read`) and only reads: the PM table (at most once a second per user), the named
+(`cpu_pm_read`, `umc_read`, `msr_read`, `ec_read`) and only reads: the PM table (at most once a second per user, across SRS's programs through a private file in `$XDG_RUNTIME_DIR/srs`), the named
 memory-controller registers (SRS names a channel, never an address; the driver's `smn` file gets only the 4-byte select), the MSRs
 on a fixed list of named registers (never a register that holds a kernel or physical address, and never the RAPL energy
 counters: PLATYPUS), and the EC's 256 registers (through `ec_sys`, loaded read only on request and offered for unloading when

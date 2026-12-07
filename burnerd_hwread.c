@@ -154,13 +154,15 @@ static void a_pm(bd_ctx *ctx, bd_buf *o)
         pthread_mutex_unlock(&pmc.mu);
         return;
     }
-    if (k < 0) {   /* a new user: a free slot, else the oldest one no reading holds */
+    if (k < 0) {   /* a new user: a free slot, else the oldest one no reading holds, and only if it is older than the second */
         for (i = 0; i < BHR_PM_USERS; i++) {
             if (pmc.e[i].inflight) continue;
             if (k < 0 || !pmc.e[i].used || (pmc.e[k].used && pmc.e[i].at < pmc.e[k].at)) k = i;
             if (!pmc.e[k].used) break;
         }
-        if (k < 0) {
+        /* review I-2 / M-10: evicting a user's slot younger than the second would reset that user's once-a-second throttle (owner
+           rule PLATYPUS), so with every slot young the answer is "busy", never an eviction */
+        if (k < 0 || (pmc.e[k].used && now - pmc.e[k].at < BHR_CACHE_MS)) {
             pthread_mutex_unlock(&pmc.mu);
             bd_error(o, "busy", "SRS's GPU service is reading the PM table for many users at once; try again in a second");
             return;
@@ -507,6 +509,15 @@ static struct {
     msr_slot s[BHR_MSR_USERS];
 } msrs = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 
+/* 1 = a read of this user (a named row or a bank register) is younger than the second: its throttle is still running */
+static int msr_slot_young(const msr_slot *S, long long now)
+{
+    int r;
+    if (S->bank_at >= 0 && now - S->bank_at < BHR_CACHE_MS) return 1;
+    for (r = 0; r < CHR_MSR_NAMED; r++) if (S->at[r] >= 0 && now - S->at[r] < BHR_CACHE_MS) return 1;
+    return 0;
+}
+
 /* the named row of msr (0 .. CHR_MSR_NAMED - 1), -1 = a bank register */
 static int msr_row_of(unsigned msr)
 {
@@ -597,6 +608,7 @@ static void a_msr(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         for (i = 0; i < BHR_MSR_USERS; i++) {
             if (msrs.s[i].inflight) continue;
             if (!msrs.s[i].used) { k = i; break; }
+            if (msr_slot_young(&msrs.s[i], now)) continue;   /* review I-2 / M-10: never evict a slot whose throttle still runs */
             if (k < 0 || msrs.s[i].last_use < msrs.s[k].last_use) k = i;
         }
         if (k < 0) {

@@ -972,7 +972,7 @@ there is no CO write (an unknown method).
 .B cpu_pm_read
 (4.0, protocol 1.8, ability cpu-pm-read-v1; no fields) the ryzen_smu driver's PM table, raw (version, codename, the number of floats, the floats, and age_ms), READ only,
 for the CPU Monitor when the table cannot be read by the asking user. At most one fresh read a second for each user (the peer's user id; the
-PLATYPUS rule: a power side\-channel needs fast reads); a second ask within the second gets the same answer and its age. It takes the one SMU lock.
+PLATYPUS rule: a power side\-channel needs fast reads); a second ask within the second gets the same answer and its age. It takes the one SMU lock. The service keeps the last answer of 16 users; a user's slot younger than a second is never given up (that would reset the user's once\-a\-second limit), so a 17th user while all 16 are that young gets the refusal code "busy" ("try again in a second"). msr_read keeps its 16 users the same way.
 Without the driver, or when it was loaded after the service started, the answer is a refusal with a sentence ("restart it once").
 .TP
 .B umc_read

@@ -105,13 +105,21 @@ int cpm_read_dir(const char *dir, unsigned *ver, int *codename, float *t, int ma
    errno when it cannot be opened. NAME "pm_table" goes through the PLATYPUS limiter below */
 ssize_t cpm_read_file(const char *dir, const char *name, void *buf, size_t cap);
 
-/* PLATYPUS (owner rule): SRS reads the PM table at most once a second. Every pm_table read in this process goes through one
-   limiter in cpu_pm.c (cpm_read_file(dir, "pm_table", ...), so cpm_read_table, cpm_load, cpm_load_fabric, cpm_sample_read and the
-   3.2 report pages all obey it): a mutex, the time of the last real read and the raw table it gave (up to CPM_CACHE_BYTES, or its
-   error). A call less than CPM_READ_MIN_S after the last real read of the same folder gets that cached table, with its age; it
-   never reads the table again. The mutex is held across the real read, so callers in several threads make one read.
-   Test hook (SRS_TESTING=1 only, never for a folder under /sys): SRS_TEST_CPUSEE_PM_MIN_MS=<0..1000> replaces the 1 s, so the
-   CPU check tests can run steps shorter than a second on a made-up table */
+/* PLATYPUS (owner rule): SRS reads the PM table at most once a second PER USER, across processes. Every pm_table read goes through
+   one limiter in cpu_pm.c (cpm_read_file(dir, "pm_table", ...), so cpm_read_table, cpm_load, cpm_load_fabric, cpm_sample_read and the
+   3.2 report pages all obey it). Two layers: (1) in the process, per folder (8 folders kept; a slot is reused only after its
+   second is over): a mutex, the time of the last real read and the raw table it gave (up to CPM_CACHE_BYTES, or its error);
+   (2) between processes: a state file per folder in $XDG_RUNTIME_DIR/srs/ (0700 folder, 0600 file, O_NOFOLLOW, held under flock
+   for the whole real read), so the CPU Tuning window, `cpu monitor`, a report and a CPU check of one user make one real read a
+   second together. A call less than CPM_READ_MIN_S after the last real read of the same folder, by any of that user's SRS
+   processes, gets that copy with its age; it never reads again. If another process holds the lock for ~3 s the call fails with
+   EBUSY (it never reads faster). If the runtime folder cannot be used (not set, not the user's, others can write, a symlink) the
+   limiter keeps layer (1) alone, says so (cpm_limiter_mode(); once on stderr with SRS_DEBUG_PM=1) and still never reads faster
+   inside the process. Not covered, by nature: a program that reads the 0444 pm_table directly (cat), and the service (srs-burnerd)
+   in another user's name: it keeps its own once-a-second cache per user.
+   Test hooks (SRS_TESTING=1 only): SRS_TEST_CPUSEE_PM_MIN_MS=<0..1000> replaces the 1 s (never for a folder under /sys), and
+   SRS_TEST_PM_LIMIT_DIR=<folder> is the runtime folder the shared state goes in (in test mode nothing else is used, so a test
+   never writes into the real $XDG_RUNTIME_DIR) */
 #define CPM_READ_MIN_S 1.0
 #define CPM_CACHE_BYTES 65536
 /* pm_table as cpm_read_file, and *age_s (may be NULL): 0 = read now, else the seconds since the real read it comes from */
@@ -120,6 +128,11 @@ ssize_t cpm_read_pm(const char *dir, void *buf, size_t cap, double *age_s);
 int cpm_read_table_aged(const char *dir, float *t, int max, int *n, int *eacces, char *why, size_t wn, double *age_s);
 /* seconds until the limiter allows a real read of dir's table (0 = now; dir NULL = cpm_report_dir()) */
 double cpm_read_wait_s(const char *dir);
+/* which limiter is in force: "" before the first read, "shared (...)" = one real read a second for the user across processes, or
+   "per process only (why)" when the user's runtime folder cannot be used (set SRS_DEBUG_PM=1 to see that said once on stderr) */
+const char *cpm_limiter_mode(void);
+/* tests: the shared state file of dir's table (0 = path given; -1 = no shared folder is in use) */
+int cpm_limit_state_path(const char *dir, char *out, size_t n);
 /* test mode only (SRS_TESTING=1): forget the cached table and the time of the last read; a no-op otherwise */
 void cpm_read_limit_reset(void);
 

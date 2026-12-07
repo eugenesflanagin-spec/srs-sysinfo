@@ -249,6 +249,38 @@ static void t_pm_cache(void)
     free(a);
 }
 
+/* review I-2 / M-10: the per-user cache holds 16 users. A user's slot younger than the second is never evicted (that would reset
+   the user's PLATYPUS throttle): with all 16 young, a 17th user is told "busy, try again" and nobody loses a cached answer */
+static void t_pm_evict(void)
+{
+    char *a;
+    float f = 0;
+    int age = -1, u;
+    table(61.0f);
+    setenv("SRS_TEST_CPUSEE_PM_MIN_MS", "0", 1);   /* cpu_pm.c's limiter off: this is the per-user cache alone */
+    cpm_read_limit_reset();
+    sleep_ms(1100);   /* every slot of the tests before this one is now older than the second */
+    for (u = 5000; u < 5016; u++) {
+        a = ask("{\"method\":\"cpu_pm_read\"}", (unsigned)u);
+        if (strstr(a, "\"ok\":true") == NULL) { CHECK(0, "t_pm_evict: one of the 16 users was refused"); free(a); break; }
+        free(a);
+    }
+    CHECK(u == 5016, "t_pm_evict: 16 users each got a fresh read (stale slots may be replaced)");
+    table(62.0f);
+    a = ask("{\"method\":\"cpu_pm_read\"}", 5016);
+    CHECK(strstr(a, "\"code\":\"busy\"") != NULL, "t_pm_evict: a 17th user while all 16 are younger than a second: busy, try again (no eviction)");
+    free(a);
+    a = ask("{\"method\":\"cpu_pm_read\"}", 5000);
+    CHECK(!first_float(a, &f, &age) && f == 61.0f && age > 0, "t_pm_evict: ... user 5000 still has its cached answer (its throttle was not reset)");
+    free(a);
+    sleep_ms(1100);
+    a = ask("{\"method\":\"cpu_pm_read\"}", 5016);
+    CHECK(!first_float(a, &f, &age) && f == 62.0f && age == 0, "t_pm_evict: a second later the 17th user is served (the oldest, now stale, slot goes)");
+    free(a);
+    unsetenv("SRS_TEST_CPUSEE_PM_MIN_MS");
+    cpm_read_limit_reset();
+}
+
 static void t_refusals(void)
 {
     char *a;
@@ -732,6 +764,30 @@ static void probe_cache(void)
        "uid 1002 two asks at once: the second waits for the first (no busy), one read (2 preads)");
     free(a); free(b);
     a = NULL;
+    {   /* review M-10: 16 users kept; a slot with a read younger than a second is never evicted (that would reset its throttle) */
+        int u, bad = 0;
+        usleep(1100000);   /* every earlier slot is stale now */
+        for (u = 4000; u < 4016; u++) {
+            a = ask("{\"method\":\"msr_read\",\"msr\":\"0xC0010015\"}", (unsigned)u);
+            if (!strstr(a, "\"ok\":true")) bad++;
+            free(a);
+        }
+        PC(bad == 0, "16 new users: each got a read (stale slots replaced)");
+        n0 = npread_log();
+        a = ask("{\"method\":\"msr_read\",\"msr\":\"0xC0010015\"}", 4016);
+        n = npread_log();
+        PC(strstr(a, "\"code\":\"busy\"") && n == n0, "a 17th user while all 16 slots are younger than a second: busy, 0 preads (no eviction)");
+        free(a);
+        a = ask("{\"method\":\"msr_read\",\"msr\":\"0xC0010015\"}", 4000);
+        n = npread_log();
+        PC(strstr(a, "\"ok\":true") && age_of(a) >= 1 && n == n0, "... user 4000 still has its cached read (its throttle was not reset)");
+        free(a);
+        usleep(1100000);
+        a = ask("{\"method\":\"msr_read\",\"msr\":\"0xC0010015\"}", 4016);
+        PC(strstr(a, "\"ok\":true") && age_of(a) == 0, "a second later the 17th user is served");
+        free(a);
+        a = NULL;
+    }
 }
 #undef PC
 
@@ -805,9 +861,9 @@ static void t_take_pwrite(const char *self, const char *shim)
             }
             fclose(f);
         }
-        CHECK(okn == 7 && !bad, "t_msr_cache (I1): one fresh read of each MSR per second per user; another user reads its own; the list "
+        CHECK(okn == 11 && !bad, "t_msr_cache (I1): one fresh read of each MSR per second per user; another user reads its own; the list "
                                 "reads only stale rows; a second bank ask within the second is busy with no pread; a same-user second ask "
-                                "waits for the first (7 sub-checks)");
+                                "waits for the first; 16 users kept, none evicted while young (11 sub-checks)");
     }
 }
 
@@ -836,6 +892,7 @@ int main(int argc, char **argv)
         snprintf(p, sizeof p, "%s/sys/kernel/ryzen_smu_drv", root); mkdir(p, 0755);
     }
     t_pm_cache();
+    t_pm_evict();
     t_refusals();
     t_ec();
     printf("== burnerd_hwread: systemd's descriptors (task 10)\n");

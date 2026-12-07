@@ -17,6 +17,7 @@
 #define _GNU_SOURCE
 #include "cpu_pm.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -25,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -325,15 +327,28 @@ ssize_t cpm_read_file(const char *dir, const char *name, void *buf, size_t cap)
     return slurp(p, buf, cap);
 }
 
-/* ---- PLATYPUS: the PM table at most once a second (see cpu_pm.h). One slot: the folder, the time of its last real read and
-   what that read gave (the raw bytes, or the error) ---- */
-static struct {
-    pthread_mutex_t mu;
+/* ---- PLATYPUS: the PM table at most once a second PER USER (see cpu_pm.h) ----
+   Two layers. (1) In this process: CPM_SLOTS folders, each the time of its last real read and what that read gave (the raw bytes,
+   or the error). (2) Across processes: a state file per folder under $XDG_RUNTIME_DIR/srs/ (mode 0600, in a 0700 folder, opened
+   O_NOFOLLOW, flock'd for the whole real read), so the CPU Tuning window, `cpu monitor`, a report and the Checks of one user share
+   one real read a second. A caller that finds a read younger than the second, in the process or in the file, gets that copy with
+   its age and never reads. Where the folder cannot be used (no XDG_RUNTIME_DIR, not ours, a symlink, not writable) the limiter
+   falls back to layer (1) and says so once on stderr when SRS_DEBUG_PM=1 (cpm_limiter_mode() says it too); it never reads faster.
+   The files are SRS's own bookkeeping in the user's runtime folder: the one place cpu_pm.c opens anything for writing, and never
+   anything of the hardware. */
+typedef struct {
     int have, err;
-    double at;                  /* CLOCK_MONOTONIC seconds when the last real read began */
+    double at;                  /* CLOCK_MONOTONIC seconds when the last real read began (the same clock in every process) */
     ssize_t got;
     char dir[PATH_MAX];
     unsigned char buf[CPM_CACHE_BYTES];
+} lim_slot;
+#define CPM_SLOTS 8
+static struct {
+    pthread_mutex_t mu;
+    lim_slot s[CPM_SLOTS];
+    int said;
+    char mode[240];
 } lim = { .mu = PTHREAD_MUTEX_INITIALIZER };
 
 static double mono_s(void)
@@ -369,29 +384,200 @@ static double min_gap(const char *cd)
     return CPM_READ_MIN_S;
 }
 
+/* where the shared state lives: the user's runtime folder. In test mode (SRS_TESTING=1) only the test's own SRS_TEST_PM_LIMIT_DIR
+   (a made-up folder), so a test never writes into the real one */
+static const char *shared_root(void)
+{
+    const char *r = pm_testing() ? getenv("SRS_TEST_PM_LIMIT_DIR") : getenv("XDG_RUNTIME_DIR");
+    return r && *r == '/' ? r : NULL;
+}
+
+static unsigned long long fnv1a(const char *s)
+{
+    unsigned long long h = 1469598103934665603ULL;
+    for (; *s; s++) { h ^= (unsigned char)*s; h *= 1099511628211ULL; }
+    return h;
+}
+
+typedef struct { char magic[8]; unsigned long long dirhash; double at; long long got; int err, pad; } lim_hdr;
+#define LIM_MAGIC "SRSPM001"
+
+static void set_mode(const char *m)
+{
+    if (strcmp(lim.mode, m)) snprintf(lim.mode, sizeof lim.mode, "%s", m);
+}
+
+/* no shared folder: the per-process limiter alone, and the one debug line */
+static void say_fallback(const char *why)
+{
+    char m[240];
+    snprintf(m, sizeof m, "per process only (%s)", why);
+    set_mode(m);
+    if (!lim.said) {
+        const char *d = getenv("SRS_DEBUG_PM");
+        lim.said = 1;
+        if (d && !strcmp(d, "1")) fprintf(stderr, "srs: PM table read limiter: %s; one real read a second still holds inside this process\n", m);
+    }
+}
+
+/* the state file of folder cd, created if needed: a descriptor (not locked yet), or -1 with why */
+static int shared_open(const char *cd, char *why, size_t wn)
+{
+    const char *root = shared_root();
+    struct stat st;
+    char name[64];
+    int rfd, dfd, fd;
+    if (!root) { snprintf(why, wn, pm_testing() ? "test mode" : "XDG_RUNTIME_DIR is not set or not absolute"); return -1; }
+    if ((rfd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0) { snprintf(why, wn, "%s: %s", root, strerror(errno)); return -1; }
+    if (fstat(rfd, &st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 022)) {
+        close(rfd);
+        snprintf(why, wn, "%s is not a folder of this user that only this user can write", root);
+        return -1;
+    }
+    if (mkdirat(rfd, "srs", 0700) && errno != EEXIST) { snprintf(why, wn, "cannot create %s/srs: %s", root, strerror(errno)); close(rfd); return -1; }
+    dfd = openat(rfd, "srs", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    close(rfd);
+    if (dfd < 0) { snprintf(why, wn, "%s/srs cannot be opened: %s", root, strerror(errno)); return -1; }
+    if (fstat(dfd, &st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 022)) {
+        close(dfd);
+        snprintf(why, wn, "%s/srs is not a folder of this user that only this user can write", root);
+        return -1;
+    }
+    snprintf(name, sizeof name, "pm-read-%016llx.state", fnv1a(cd));
+    fd = openat(dfd, name, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    close(dfd);
+    if (fd < 0) { snprintf(why, wn, "%s/srs/%s cannot be opened: %s", root, name, strerror(errno)); return -1; }
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1 || (st.st_mode & 077)) {
+        close(fd);
+        snprintf(why, wn, "%s/srs/%s is not this user's private file", root, name);
+        return -1;
+    }
+    return fd;
+}
+
+/* the state file's path for folder dir (tests: where to plant things); 0 = given */
+int cpm_limit_state_path(const char *dir, char *out, size_t n)
+{
+    const char *root = shared_root();
+    char cd[PATH_MAX];
+    if (!root) return -1;
+    canon(dir, cd, sizeof cd);
+    snprintf(out, n, "%s/srs/pm-read-%016llx.state", root, fnv1a(cd));
+    return 0;
+}
+
+const char *cpm_limiter_mode(void)
+{
+    return lim.mode;
+}
+
+/* flock for at most ~3 s; 0 = held. A reader that hangs in the kernel must not hold every other SRS process for ever */
+static int lock_wait(int fd)
+{
+    int i;
+    for (i = 0; i < 150; i++) {
+        struct timespec ts = { 0, 20 * 1000000L };
+        if (!flock(fd, LOCK_EX | LOCK_NB)) return 0;
+        if (errno != EWOULDBLOCK && errno != EINTR) return -1;
+        nanosleep(&ts, NULL);
+    }
+    errno = EBUSY;
+    return -1;
+}
+
+static int load_state(int fd, unsigned long long h, double now, double gap, lim_slot *sl)
+{
+    lim_hdr hd;
+    if (pread(fd, &hd, sizeof hd, 0) != (ssize_t)sizeof hd) return 0;
+    if (memcmp(hd.magic, LIM_MAGIC, 8) || hd.dirhash != h || !(hd.at <= now) || now - hd.at >= gap) return 0;
+    if (hd.got < 0 || hd.got > (long long)sizeof sl->buf) return 0;
+    if (hd.got > 0 && pread(fd, sl->buf, (size_t)hd.got, (off_t)sizeof hd) != (ssize_t)hd.got) return 0;
+    sl->at = hd.at;
+    sl->got = (ssize_t)hd.got;
+    sl->err = hd.err;
+    return 1;
+}
+
+static int store_state(int fd, unsigned long long h, const lim_slot *sl)
+{
+    lim_hdr hd;
+    size_t n = sl->got > 0 ? (size_t)sl->got : 0;
+    memset(&hd, 0, sizeof hd);
+    memcpy(hd.magic, LIM_MAGIC, 8);
+    hd.dirhash = h;
+    hd.at = sl->at;
+    hd.got = sl->got;
+    hd.err = sl->err;
+    if (pwrite(fd, &hd, sizeof hd, 0) != (ssize_t)sizeof hd) return -1;
+    if (n && pwrite(fd, sl->buf, n, (off_t)sizeof hd) != (ssize_t)n) return -1;
+    if (ftruncate(fd, (off_t)(sizeof hd + n))) return -1;
+    return 0;
+}
+
+static lim_slot *slot_for(const char *cd)
+{
+    int i, o = 0;
+    double w;
+    for (i = 0; i < CPM_SLOTS; i++) if (lim.s[i].have && !strcmp(lim.s[i].dir, cd)) return &lim.s[i];
+    for (i = 0; i < CPM_SLOTS; i++) if (!lim.s[i].have) return &lim.s[i];
+    for (i = 1; i < CPM_SLOTS; i++) if (lim.s[i].at < lim.s[o].at) o = i;
+    /* the oldest goes, but never before its second is over: reusing the slot early would let its folder be read twice in one second */
+    w = lim.s[o].at + min_gap(lim.s[o].dir) - mono_s();
+    if (w > 0) {
+        struct timespec ts = { (time_t)w, (long)((w - (double)(time_t)w) * 1e9) + 1000000L };
+        nanosleep(&ts, NULL);
+    }
+    lim.s[o].have = 0;
+    return &lim.s[o];
+}
+
 ssize_t cpm_read_pm(const char *dir, void *buf, size_t cap, double *age_s)
 {
-    char cd[PATH_MAX], p[PATH_MAX + 16];
-    double now;
+    char cd[PATH_MAX], p[PATH_MAX + 16], why[300];
+    double now, gap;
     ssize_t got;
-    int err;
+    int err, fd;
+    lim_slot *sl;
     canon(dir, cd, sizeof cd);
+    gap = min_gap(cd);
     pthread_mutex_lock(&lim.mu);   /* held across the real read: callers in other threads wait and get its table */
+    sl = slot_for(cd);
     now = mono_s();
-    if (!lim.have || strcmp(lim.dir, cd) || now - lim.at >= min_gap(cd)) {
-        snprintf(p, sizeof p, "%s/pm_table", dir);
-        lim.at = now;
-        lim.got = slurp(p, lim.buf, sizeof lim.buf);
-        lim.err = lim.got < 0 ? errno : 0;
-        lim.have = 1;
-        snprintf(lim.dir, sizeof lim.dir, "%s", cd);
+    if (!sl->have || strcmp(sl->dir, cd) || now - sl->at >= gap) {
+        int served = 0, shared = 0;
+        unsigned long long h = fnv1a(cd);
+        char why2[300];
+        fd = shared_open(cd, why, sizeof why);
+        if (fd >= 0) {
+            if (lock_wait(fd)) {   /* another SRS process holds the read for too long: no read from here, never a faster one */
+                int e = errno;
+                close(fd);
+                pthread_mutex_unlock(&lim.mu);
+                errno = e;
+                return -1;
+            }
+            shared = 1;
+            set_mode("shared (one real read a second for this user, across processes)");
+            now = mono_s();
+            if (load_state(fd, h, now, gap, sl)) served = 1;   /* another process read it within the second: its copy */
+        } else say_fallback(why);
+        if (!served) {
+            snprintf(p, sizeof p, "%s/pm_table", dir);
+            sl->at = now;
+            sl->got = slurp(p, sl->buf, sizeof sl->buf);
+            sl->err = sl->got < 0 ? errno : 0;
+            if (shared && store_state(fd, h, sl)) { snprintf(why2, sizeof why2, "the shared state file cannot be written"); say_fallback(why2); }
+        }
+        if (fd >= 0) close(fd);   /* closing releases the flock */
+        sl->have = 1;
+        snprintf(sl->dir, sizeof sl->dir, "%s", cd);
     }
-    if (age_s) *age_s = now - lim.at;   /* 0 = read now */
-    got = lim.got;
-    err = lim.err;
+    if (age_s) *age_s = now - sl->at > 0 ? now - sl->at : 0;   /* 0 = read now */
+    got = sl->got;
+    err = sl->err;
     if (got > 0) {
         if ((size_t)got > cap) got = (ssize_t)cap;
-        memcpy(buf, lim.buf, (size_t)got);
+        memcpy(buf, sl->buf, (size_t)got);
     }
     pthread_mutex_unlock(&lim.mu);
     if (got < 0) { errno = err; return -1; }
@@ -402,19 +588,33 @@ double cpm_read_wait_s(const char *dir)
 {
     char why[200], cd[PATH_MAX];
     double w = 0;
+    int i;
     if (!dir && !(dir = cpm_report_dir(why, sizeof why))) return 0;
     canon(dir, cd, sizeof cd);
     pthread_mutex_lock(&lim.mu);
-    if (lim.have && !strcmp(lim.dir, cd)) w = lim.at + min_gap(cd) - mono_s();
+    for (i = 0; i < CPM_SLOTS; i++) if (lim.s[i].have && !strcmp(lim.s[i].dir, cd)) w = lim.s[i].at + min_gap(cd) - mono_s();
     pthread_mutex_unlock(&lim.mu);
     return w > 0 ? w : 0;
 }
 
 void cpm_read_limit_reset(void)
 {
+    const char *root;
+    int i;
     if (!pm_testing()) return;
     pthread_mutex_lock(&lim.mu);
-    lim.have = 0;
+    for (i = 0; i < CPM_SLOTS; i++) lim.s[i].have = 0;
+    if ((root = shared_root())) {   /* the shared state of the test's own made-up folder too */
+        char d[PATH_MAX + 16], f[PATH_MAX + 64];
+        struct dirent *e;
+        DIR *dp;
+        snprintf(d, sizeof d, "%s/srs", root);
+        if ((dp = opendir(d))) {
+            while ((e = readdir(dp)))
+                if (!strncmp(e->d_name, "pm-read-", 8)) { snprintf(f, sizeof f, "%s/%s", d, e->d_name); unlink(f); }
+            closedir(dp);
+        }
+    }
     pthread_mutex_unlock(&lim.mu);
 }
 

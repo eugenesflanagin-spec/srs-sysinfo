@@ -92,10 +92,13 @@ O=$(SRS_RSMU_DIR=$TMP/none run '[cpu-monitor]')
 has "$O" "needs the ryzen_smu driver" "a missing folder: needs the ryzen_smu driver"
 hasnt "$O" "1.052" "... and no SMU number"
 if [ "$(id -u)" != 0 ]; then
-    chmod 000 "$TMP/s/pm_table"
-    O=$(SRS_RSMU_DIR=$TMP/s run '[cpu-monitor]')
+    # its own folder: a table of $TMP/s read less than a second ago would come from the user's shared PLATYPUS limiter (cpu_pm.c),
+    # as a real second read would
+    cp -r "$TMP/s" "$TMP/s-unreadable"
+    chmod 000 "$TMP/s-unreadable/pm_table"
+    O=$(SRS_RSMU_DIR=$TMP/s-unreadable run '[cpu-monitor]')
     if [ "$NC" -ge 1 ] && [ "$NC" -le 8 ]; then has "$O" "pm_table not readable as this user" "an unreadable pm_table says so"; fi
-    chmod 644 "$TMP/s/pm_table"
+    chmod 644 "$TMP/s-unreadable/pm_table"
 fi
 O=$(unset SRS_RSMU_DIR; export SRS_TESTING=1; run '[cpu-monitor]')
 has "$O" "test mode: the real CPU is never read" "test mode without SRS_RSMU_DIR: nothing real is read"

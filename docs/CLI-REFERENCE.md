@@ -2743,7 +2743,7 @@ prints one object (`driver`, `co`, `service`, `ec_sys`, `machine_checks`). Exit 
 |---|---|---|
 | `--once` | One sample | |
 | `--count N` | N samples (not with `--once`) | until Ctrl+C |
-| `--interval S` | Seconds between samples; below 1 s it is raised to 1 s with a note (the PM table is read at most once a second: a protection against power side-channel reads) | 1 |
+| `--interval S` | Seconds between samples; below 1 s it is raised to 1 s with a note (the PM table is read at most once a second per user, across SRS's programs: a protection against power side-channel reads; `SRS_DEBUG_PM=1` says when the shared limit file cannot be used and each program keeps the rule alone) | 1 |
 | `--json` | One JSON object per line (`pm_ok`, `pm_age_s`: 0 = the table was read for this sample, `limiter`, `use`, per-`cores`, `fields` with each state `ok` / `not_read` / `not_mapped` / `out_of_range`) | text |
 | `--csv` | A header, then one row per core; an empty cell is "not read", never 0 | text |
 | `--pm-index LIST` | Add the PM table's raw floats at those indices (`2,3,61-63`; 0 up to the table's size), labelled "raw, not interpreted" | off |

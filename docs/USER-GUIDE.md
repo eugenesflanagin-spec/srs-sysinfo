@@ -6058,7 +6058,11 @@ or on their page); the window has no item of its own. All of them only read. The
   register to read; an 8-byte write (a real write) has no code path.
 - It never switches the EC's register bank (register 0xFF is shown as "bank register: SRS only reads it").
 - It never reads the RAPL energy registers (0xC0010299 - 0xC001029B). A 2020 attack called PLATYPUS read energy counters
-  quickly enough to learn secrets, so SRS offers none of them and reads the PM table at most once a second per user.
+  quickly enough to learn secrets, so SRS offers none of them and reads the PM table at most once a second per user. That is across all of SRS's programs: the CPU
+  Tuning window, `cpu monitor`, the reports and the CPU checks of one user share one real read a second through a small private
+  file in `$XDG_RUNTIME_DIR/srs` (a second program within the second gets the first one's copy, with its age). If that folder cannot
+  be used, each program keeps the rule alone and never reads faster; `SRS_DEBUG_PM=1` says so. SRS cannot stop another program that
+  reads the world-readable `pm_table` itself.
 - It never shows a reading it did not make as 0 or as clean: "not read" and "not checked" say why and how to fix it.
 - Nothing is sent anywhere.
 
@@ -6546,7 +6550,7 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   "not mapped". A deferred machine-check error is counted with the uncorrected ones. Reading MSRs needs systemd 253 or newer and the
   `msr` driver; the live EC needs the `ec_sys` module (loaded read only on request, and SRS offers to unload it when it quits).
   A driver loaded after SRS's GPU service started is seen only after `sudo systemctl restart srs-burnerd.service`. The RAPL energy
-  registers are not offered (PLATYPUS) and the PM table is read at most once a second per user. Nothing in this chapter writes a
+  registers are not offered (PLATYPUS) and the PM table is read at most once a second per user (across SRS's programs). Nothing in this chapter writes a
   CPU setting.
 - The optional **Windows images** (`SRS64X.exe`, `SRS32X.exe`, source build only) have only the
   ID lookup and report search features.

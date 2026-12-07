@@ -9,11 +9,14 @@
 #define _GNU_SOURCE
 #include "cpu_pm.h"
 
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -619,6 +622,169 @@ static int real_child(void)
     return 0;
 }
 
+/* ---- review I-2 (owner's PLATYPUS rule): at most one real PM-table read a second PER USER, across processes ---- */
+static void wtable(const char *dir, float v)   /* a made-up table, written without touching the limiter */
+{
+    char p[400];
+    float t[426];
+    FILE *f;
+    int i;
+    for (i = 0; i < 426; i++) t[i] = (float)i * 0.25f;
+    t[0] = v;
+    snprintf(p, sizeof p, "%s/pm_table", dir);
+    if ((f = fopen(p, "wb"))) { fwrite(t, sizeof t[0], 426, f); fclose(f); }
+}
+
+/* child: one or two reads of DIR through the limiter, in production mode (SRS_TESTING unset) */
+static int pm_child(const char *dir, int twice)
+{
+    unsigned char b[2048];
+    float f0;
+    double age = -1;
+    ssize_t n = cpm_read_pm(dir, b, sizeof b, &age);
+    int e = errno;
+    if (n < 0) { printf("rc=-1 errno=%d mode=%s\n", e, cpm_limiter_mode()); return 0; }
+    memcpy(&f0, b, 4);
+    printf("val=%g age_ms=%d mode=%s", f0, (int)(age * 1000), cpm_limiter_mode());
+    if (twice) {   /* the table changes between the two reads; the limiter must still hand back the first */
+        float g;
+        wtable(dir, 99.0f);
+        n = cpm_read_pm(dir, b, sizeof b, &age);
+        memcpy(&g, b, 4);
+        printf(" second=%g", g);
+    }
+    printf("\n");
+    return 0;
+}
+
+/* run self --pm-child DIR [--twice] with XDG_RUNTIME_DIR=xdg (NULL = unset); the one output line */
+static void run_child(const char *xdg, const char *dir, int twice, int debug, char *out, size_t on)
+{
+    char cmd[1600], self[300];
+    ssize_t sl = readlink("/proc/self/exe", self, sizeof self - 1);
+    FILE *f;
+    out[0] = 0;
+    if (sl < 0) return;
+    self[sl] = 0;
+    snprintf(cmd, sizeof cmd, "env -u SRS_TESTING -u SRS_TEST_PM_LIMIT_DIR -u SRS_TEST_CPUSEE_PM_MIN_MS -u SRS_DEBUG_PM -u XDG_RUNTIME_DIR %s%s%s %s ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 '%s' --pm-child '%s' %s 2>&1",
+             xdg ? "XDG_RUNTIME_DIR='" : "", xdg ? xdg : "", xdg ? "'" : "", debug ? "SRS_DEBUG_PM=1" : "",
+             self, dir, twice ? "--twice" : "");
+    if ((f = popen(cmd, "r"))) {
+        char l[600];
+        while (fgets(l, sizeof l, f)) { if (strlen(out) + strlen(l) + 1 < on) strcat(out, l); }
+        pclose(f);
+    }
+}
+
+static void t_cpm_shared_limit(void)
+{
+    char xdg[300], d[300], line[1200], sp[400], tgt[400];
+    struct stat st;
+    snprintf(xdg, sizeof xdg, "%s/xdg", scratch);
+    snprintf(d, sizeof d, "%s/shared-tab", scratch);
+    mkdir(xdg, 0700); mkdir(d, 0700);
+    chmod(xdg, 0700);
+    wtable(d, 11.0f);
+    run_child(xdg, d, 0, 0, line, sizeof line);
+    CHECK(strstr(line, "val=11 age_ms=0") && strstr(line, "mode=shared"), "t_cpm_shared_limit: process 1: a real read (11), the shared limiter in force");
+    snprintf(sp, sizeof sp, "%s/srs", xdg);
+    CHECK(!stat(sp, &st) && S_ISDIR(st.st_mode) && (st.st_mode & 0777) == 0700, "t_cpm_shared_limit: the state folder $XDG_RUNTIME_DIR/srs is 0700");
+    {
+        DIR *dp = opendir(sp);
+        struct dirent *e;
+        int nf = 0, okmode = 1;
+        char fp[500];
+        while (dp && (e = readdir(dp))) if (!strncmp(e->d_name, "pm-read-", 8)) { nf++; snprintf(fp, sizeof fp, "%s/%s", sp, e->d_name); if (stat(fp, &st) || (st.st_mode & 0777) != 0600) okmode = 0; }
+        if (dp) closedir(dp);
+        CHECK(nf == 1 && okmode, "t_cpm_shared_limit: one state file for the folder, mode 0600");
+    }
+    wtable(d, 22.0f);   /* the table changes: only a real read can see it */
+    run_child(xdg, d, 0, 0, line, sizeof line);
+    CHECK(strstr(line, "val=11") && !strstr(line, "age_ms=0 "), "t_cpm_shared_limit: process 2 within the second: process 1's copy (11) with an age, not a new read");
+    usleep(1100000);
+    run_child(xdg, d, 0, 0, line, sizeof line);
+    CHECK(strstr(line, "val=22 age_ms=0"), "t_cpm_shared_limit: process 3 after the second: a real read (22)");
+    run_child(xdg, d, 1, 0, line, sizeof line);
+    CHECK(strstr(line, "val=22") && strstr(line, "second=22"), "t_cpm_shared_limit: ... and inside one process the table is not read again either");
+    /* a held lock longer than the wait: no read at all, never a faster one */
+    {
+        char fp[500];
+        int fd;
+        usleep(1100000);
+        wtable(d, 33.0f);
+        if (cpm_limit_state_path(d, fp, sizeof fp) != 0) { /* the child's state path is XDG based: build it by listing */
+            DIR *dp = opendir(sp);
+            struct dirent *e;
+            fp[0] = 0;
+            while (dp && (e = readdir(dp))) if (!strncmp(e->d_name, "pm-read-", 8)) snprintf(fp, sizeof fp, "%s/%s", sp, e->d_name);
+            if (dp) closedir(dp);
+        }
+        fd = fp[0] ? open(fp, O_RDWR) : -1;
+        CHECK(fd >= 0 && !flock(fd, LOCK_EX), "t_cpm_shared_limit: (the test holds the state lock)");
+        run_child(xdg, d, 0, 0, line, sizeof line);
+        CHECK(strstr(line, "rc=-1") && strstr(line, "errno=16"), "t_cpm_shared_limit: another process holds the lock for too long: no read, EBUSY (never a faster read)");
+        if (fd >= 0) close(fd);
+    }
+    /* the fallbacks: each says so, none reads faster than once a second in the process */
+    run_child("/nonexistent-runtime-dir", d, 1, 1, line, sizeof line);
+    CHECK(strstr(line, "per process only") && strstr(line, "srs: PM table read limiter") && strstr(line, "second=") && !strstr(line, "second=99"),
+          "t_cpm_shared_limit: XDG_RUNTIME_DIR unusable: per process only, said in a debug line, the second read in the process is the first's");
+    run_child(NULL, d, 0, 0, line, sizeof line);
+    CHECK(strstr(line, "per process only") && !strstr(line, "srs: PM table"), "t_cpm_shared_limit: no XDG_RUNTIME_DIR: per process only (the debug line only with SRS_DEBUG_PM=1)");
+    {   /* a runtime folder others can write */
+        char bad[300];
+        snprintf(bad, sizeof bad, "%s/xdg-open", scratch);
+        mkdir(bad, 0777); chmod(bad, 0777);
+        run_child(bad, d, 0, 0, line, sizeof line);
+        CHECK(strstr(line, "per process only"), "t_cpm_shared_limit: a runtime folder others can write: not used");
+    }
+    {   /* a state file that is a symlink: never followed */
+        char xdg2[300], sd[400], fp[500], base[300];
+        FILE *f;
+        char buf[64] = "";
+        snprintf(xdg2, sizeof xdg2, "%s/xdg2", scratch);
+        mkdir(xdg2, 0700); chmod(xdg2, 0700);
+        snprintf(sd, sizeof sd, "%s/srs", xdg2);
+        mkdir(sd, 0700);
+        run_child(xdg2, d, 0, 0, line, sizeof line);   /* creates the real name */
+        fp[0] = 0;
+        {
+            DIR *dp = opendir(sd);
+            struct dirent *e;
+            while (dp && (e = readdir(dp))) if (!strncmp(e->d_name, "pm-read-", 8)) { snprintf(fp, sizeof fp, "%s/%s", sd, e->d_name); snprintf(base, sizeof base, "%s", e->d_name); }
+            if (dp) closedir(dp);
+        }
+        snprintf(tgt, sizeof tgt, "%s/victim", scratch);
+        if ((f = fopen(tgt, "w"))) { fputs("keep", f); fclose(f); }
+        if (fp[0]) { unlink(fp); if (symlink(tgt, fp)) perror("symlink"); }
+        usleep(1100000);
+        run_child(xdg2, d, 0, 0, line, sizeof line);
+        if ((f = fopen(tgt, "r"))) { if (!fgets(buf, sizeof buf, f)) buf[0] = 0; fclose(f); }
+        CHECK(fp[0] && strstr(line, "per process only") && !strcmp(buf, "keep"), "t_cpm_shared_limit: a state file that is a symlink: not followed, not written, per process only");
+    }
+}
+
+/* the in-process limiter keeps every folder it reads (it kept one before): alternating folders cannot get past it */
+static void t_cpm_many_folders(void)
+{
+    char a[300], b[300];
+    unsigned char buf[2048];
+    float f0;
+    double age;
+    snprintf(a, sizeof a, "%s/fold-a", scratch);
+    snprintf(b, sizeof b, "%s/fold-b", scratch);
+    mkdir(a, 0700); mkdir(b, 0700);
+    unsetenv("XDG_RUNTIME_DIR");
+    unsetenv("SRS_TESTING");
+    wtable(a, 1.0f); wtable(b, 2.0f);
+    cpm_read_pm(a, buf, sizeof buf, &age);
+    cpm_read_pm(b, buf, sizeof buf, &age);
+    wtable(a, 7.0f);
+    cpm_read_pm(a, buf, sizeof buf, &age);
+    memcpy(&f0, buf, 4);
+    CHECK(f0 == 1.0f && age > 0, "t_cpm_many_folders: folder A, folder B, folder A again within the second: A's cached table (1), not a second real read");
+}
+
 static void t_cpm_real_blocked(void)
 {
     char log[300], cmd[1200], line[400], self[300];
@@ -642,8 +808,10 @@ static void t_cpm_real_blocked(void)
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--real-child")) return real_child();
+    if (argc > 2 && !strcmp(argv[1], "--pm-child")) return pm_child(argv[2], argc > 3 && !strcmp(argv[3], "--twice"));
     shim_so = argc > 1 ? argv[1] : NULL;
     sentinel_py = argc > 2 ? argv[2] : NULL;
+    unsetenv("XDG_RUNTIME_DIR");   /* the parent keeps to its own process limiter; the children are given a made-up runtime folder */
     snprintf(scratch, sizeof scratch, "/tmp/cpu-pm-unit-XXXXXX");
     if (!mkdtemp(scratch)) { perror("mkdtemp"); return 2; }
     t_cpm_known(); t_cpm_range(); t_cpm_version(); t_cpm_cores(); t_cpm_rest_zero();
@@ -651,6 +819,7 @@ int main(int argc, char **argv)
     t_cpm_sentinels(); t_cpm_mapped_rows(); t_cpm_provisional_hidden(); t_cpm_provisional_unlock(); t_cpm_no_unlock_outside_tests();
     t_cpm_unmapped_version(); t_cpm_sources(); t_cpm_limit_ranges(); t_cpm_limit_one_out(); t_cpm_whole_table_rule();
     t_cpm_load_order(); t_cpm_read_file(); t_cpm_read_error();
+    t_cpm_shared_limit(); t_cpm_many_folders();
     if (shim_so) t_cpm_real_blocked(); else CHECK(0, "t_cpm_real_blocked: needs the path of fake-sysfs.so as the argument");
     { char c[300]; snprintf(c, sizeof c, "rm -rf '%s'", scratch); if (system(c)) { /* nothing to do */ } }
     printf("%d checks, %d failed\n", checks, fails);
