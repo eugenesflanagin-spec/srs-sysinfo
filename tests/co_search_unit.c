@@ -3061,6 +3061,39 @@ static void t_core0_zero_searched(void)
     fake_co_all(-10);
 }
 
+/* round 3: a Core 0 set the service REFUSED (smu-tool-new: RyzenAdj starts during the pause before the write) was never written: not "unconfirmed",
+   and the client and the service agree (the service's last_return core0_unconfirmed is false) */
+static void t_core0_zero_refused_set(void)
+{
+    cor_cfg c;
+    cor_status st;
+    ctune_svc sv;
+    char why[300] = "", p[300];
+    printf("t_core0_zero_refused_set\n");
+    if (fresh(NULL, NULL)) return;
+    svc_stop();
+    fake_co_core(0, 0);
+    if (svc_start(NULL, NULL)) return;
+    setenv("SRS_TEST_CO_PAUSE_APPLY", "0:-2:2500", 1);
+    cfg2(&c, 1, 0, 0, -4);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0 (core 0 at CO 0; the runner pauses before the write of -2)");
+    SAY(wait_rec("applying", 0, -2, 30), "the record of core 0's write of -2 is synced");
+    snprintf(p, sizeof p, "%s/proc/4343", R);
+    mkp("%s", p);
+    snprintf(p, sizeof p, "%s/proc/4343/cmdline", R);
+    wr(p, "ryzenadj\0--stapm-limit=1\0", 25);   /* RyzenAdj starts before the set is sent */
+    SAY(run_end(&st, 60), "it ends");
+    unsetenv("SRS_TEST_CO_PAUSE_APPLY");
+    show_end(&st);
+    SAY(st.stopped && !st.safety_stop, "STOPPED (smu-tool-new, resumable): the service refused the set");
+    SAY(st.returned && !strstr(st.back_why, "Core 0 started at 0"), "the refused set was never written: the start values are confirmed back, no Core 0 sentence (not exit 3)");
+    memset(&sv, 0, sizeof sv);
+    SAY(ctune_status(&sv) == 0 && sv.last_have && !sv.last_core0_unconf, "the service agrees: last_return core0_unconfirmed false");
+    snprintf(p, sizeof p, "rm -rf '%s/proc/4343'", R);
+    if (system(p)) { /* best effort */ }
+    fake_co_all(-10);
+}
+
 /* round 2: a Core 0 set the SMU never confirms (ignored: nothing stored) still counts as "Core 0 written by this search" - the service may have written it */
 static void t_core0_zero_unanswered_set(void)
 {
@@ -4906,6 +4939,7 @@ static int run_main(int argc, char **argv)
     RUN(t_void_final_tick);
     RUN(t_core0_zero_searched);
     RUN(t_core0_zero_unanswered_set);
+    RUN(t_core0_zero_refused_set);
     RUN(t_retry_asks_fresh);
     svc_stop();
     {

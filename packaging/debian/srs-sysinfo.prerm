@@ -56,8 +56,11 @@ if [ "$1" = remove ]; then
   fi
   for srs_rec in cpu-co-session cpu-co-prev cpu-co-bad; do   # named, never deleted silently (cpu-co-prev / cpu-co-bad are crash evidence)
     if [ -e "$srs_state/$srs_rec" ]; then
-      rm -f "$srs_state/$srs_rec" 2>/dev/null || true
-      echo "srs-sysinfo: the CPU session record $srs_state/$srs_rec was removed."
+      if rm -f "$srs_state/$srs_rec" 2>/dev/null; then
+        echo "srs-sysinfo: the CPU session record $srs_state/$srs_rec was removed."
+      else
+        echo "srs-sysinfo: WARNING: the CPU session record $srs_state/$srs_rec could not be removed; delete it by hand if it stays."
+      fi
     fi
   done
   if [ -f "$srs_cpu" ] && grep -q '^[[:space:]]*cpu_agreement[[:space:]]*=' "$srs_cpu" 2>/dev/null; then

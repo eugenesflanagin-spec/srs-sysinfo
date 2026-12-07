@@ -1030,7 +1030,6 @@ static int write_core(int i, int v, int prev, const char *phase, int set)
     if (stopping()) return -1;
     crash_writing(core, v);   /* (test hook) */
     pthread_mutex_lock(&s_mu);
-    if (core == 0) g.wrote_core0 = 1;   /* round 2: attempted counts - a set that times out or gets no answer may have been written */
     rc = ctune_set(g_sess, core, v, 0, &rb);   /* ignore_smu_tool 0: a program that started since the begin stops the search */
     snprintf(code, sizeof code, "%s", g_sess->code);
     snprintf(msg, sizeof msg, "%s", g_sess->msg[0] ? g_sess->msg : g_sess->code);
@@ -1039,6 +1038,9 @@ static int write_core(int i, int v, int prev, const char *phase, int set)
         g.st.unconfirmed = 1;
         pthread_mutex_unlock(&g_mu);
     }
+    /* round 3: Core 0 counts as written when the set was SENT and moved it off its start value - also one that timed out or got no answer (the
+       service may have written it) - but never a set that was refused, not sent or met no session (the service did not write it either) */
+    if (core == 0 && k >= 0 && v != g_sess->start[k] && rc != CTUNE_REFUSED && rc != CTUNE_NOT_SENT && rc != CTUNE_LOST) g.wrote_core0 = 1;
     pthread_mutex_unlock(&s_mu);
     progress();
     if (rc != CTUNE_OK && lost_end()) return -1;
