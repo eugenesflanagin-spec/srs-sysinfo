@@ -2070,7 +2070,7 @@ sysreport-search memtest --discard-record [--yes]
 | `--import FILE.cfg --print` | Show how a TestMem5 `.cfg` file reads in SRS (what each step becomes, what is approximated or not used) and exit 0. **Runs nothing.** Without `--print` the command exits 2 | |
 | `--discard-record` | Remove the run record when it is damaged, finished or cut short (a cut-short one needs `--yes`: the record is the evidence that a test was cut short). Never a record of another PC or user | |
 
-At Start it prints the four boxes of the window as text (Processor, Memory, Tests, Run), then one line each time a step
+At Start it prints the four boxes of the window as text (Processor, Memory, Tests, Run; the Run line ends with "about N min (an estimate)" for all the cycles, test steps only: the wait for late errors, up to 5 minutes, comes on top), then one line each time a step
 begins and the controller's log lines as they come: the first 100 error lines in full ("ERROR step 2 Random data, cycle
 1, worker 0 ... bit 46 ..."), then only counts. At the end it prints the report (the same text as the window's **Copy
 report**) and saves it to `~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt`.
@@ -2080,7 +2080,7 @@ step SRS can run, memory or cycles out of range, a run record that cannot be wri
 run, a CO search, a CPU check, Stress & Burnin, a GPU test, an SRS Burner search: the reason names it and says where to
 stop it), and test settings (`SRS_TEST_*` variables) found outside test mode. Warnings (printed; they need your OK, or
 `--yes`): less than half the RAM would be tested, the area cannot be fully locked, the PC runs on battery, the DIMMs are
-above 70 C, memory-heavy programs run, a step is not available, the profile has notes. When another SRS **benchmark**
+above 70 C, memory-heavy programs run (a virtual machine, Steam, Wine, another memory tester, or a browser above 4 GB; a name match under 100 MB, an idle background service for example, is not listed), a step is not available, the profile has notes. When another SRS **benchmark**
 holds `bench.lock`, the question is "Start anyway?": without a terminal it exits 2 and starts nothing, and `--yes`
 prints a warning and starts. Without a terminal and without `--yes`, warnings also mean "not started" (exit 2). A size above the automatic one is a
 warning too ("this leaves only N MB for the desktop - it may freeze or close programs"). **`--resume` shows the same

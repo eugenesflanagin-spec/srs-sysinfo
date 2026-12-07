@@ -365,7 +365,7 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
   - **Memory Test** (4.0, Benchmarks & Stress tab after Core Cycler; `sysreport-search memtest`) - tests the **RAM itself**
     with SRS's own test patterns and says whether a memory setting (EXPO / XMP, a timing, VSOC, FCLK, the reference clock)
     is stable. A **profile** says which of the 12 tests run, in which order, for how many cycles: five are built in (Quick
-    about 1.5 min, Light 3, Standard 7.5, Heavy about 50 min, Extreme about 4.6 h on 20 GB), your own are plain `.srsmt`
+    about 1.5 min on 14 GB, Light about 4 min on 16 GB, Standard about 9 min on 17 GB, as measured on a Ryzen 7 7800X3D with DDR5-6000; Heavy about 70 min and Extreme about 6.5 h on 20 GB are estimates), your own are plain `.srsmt`
     files, and a TestMem5 `.cfg` file can be opened - SRS then lays **its own tests out like that profile** (its tests are
     not TestMem5's, results are not comparable, and no TestMem5 file ships). The tests run in a separate process on
     worker threads, each on its own locked, pinned area; every wrong word is re-read to tell a read error from a stored
@@ -374,8 +374,9 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     error was found but something makes the pass less certain (each reason named, for example "the area was not fully
     locked" or "late-error wait skipped"), **red** for any error. A run record written before every step lets **Resume**
     go on after a crash; the report is saved (redacted by default) to `~/.cache/srs/`. It shows no physical address and
-    cannot name a DIMM without ECC. Tested on small made-up areas and a test-only fault layer; **a first run on real
-    hardware is still pending**.
+    cannot name a DIMM without ECC. Tested on small made-up areas and a test-only fault layer, and on three real runs
+    (Quick, Light and Standard on a Ryzen 7 7800X3D: PASS, 0 errors); a real memory error, a real ECC report, a real crash
+    with Resume and the Heavy and Extreme profiles are still untried.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for and, on a PC with an NVIDIA graphics card (without one
     it is not offered), asks once before the first CUDA run when its runtime compiler (NVRTC) is missing
     (Install / Not now / Don't ask again), and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or

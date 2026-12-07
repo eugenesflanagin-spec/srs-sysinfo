@@ -2105,10 +2105,11 @@ what was tried; in short, not tried on real hardware so far:
   all-core values, so a per-core setting was not tried. It is read only on Zen 4 Raphael; every other family shows
   "CO: not read on this CPU yet".
 - **Memory Test** (4.0, [9.26](#926-memory-test)): the automated tests use small made-up areas (16 to 256 MB), made-up
-  kernel logs and a fault layer that works only in SRS's own test mode, and 1 to a few seconds per step. **A first run on
-  real hardware is still pending**: no real memory error, no real ECC (EDAC) report, no real crash with Resume and no real
-  run of a built-in or TestMem5 profile on auto-sized memory has been seen yet, and the base amount of work of each test
-  was calibrated from one PC's Cache & Memory result.
+  kernel logs and a fault layer that works only in SRS's own test mode, and 1 to a few seconds per step. On real hardware
+  (a Ryzen 7 7800X3D, DDR5-6000, 2026-12-07): Quick, Light and Standard each ran once on auto-sized memory (13.5, 15.8 and
+  17.0 GB, all locked) and ended PASS with 0 errors. **Not tried:** a real memory error, a real ECC (EDAC) report, a real
+  crash with Resume, a TestMem5 profile, the Heavy and Extreme profiles and a second PC; the base amount of work of each
+  test was calibrated on that one PC, and Heavy's and Extreme's times are estimates.
 - **Installing and removing the packages** (3.0): the removal steps that switch SRS's GPU service off and delete its
   list of allowed users were tried with copies of the hooks on made-up folders, not on a real system.
 
@@ -5986,17 +5987,21 @@ Under the buttons is the **verdict** in words, in a colour ([below](#the-verdict
 A **profile** says which tests run, in which order, how many cycles, how much time each step gets (Time %), how many
 workers, and how the memory is set aside. SRS's five:
 
-| Profile | What it runs | About (20 GB at DDR5-6000) | For |
+| Profile | What it runs | About (test steps, on a Ryzen 7 7800X3D with DDR5-6000) | For |
 |---|---|---|---|
-| **Quick** | own address, walking ones and zeros, random data, wide move | 1.5 min | "Did it boot right?" after a change |
-| **Light** | own address, random data, block move, wide move, random order, a short refresh hold (2 x 20 s) | 3 min | A screen between tuning steps |
-| **Standard** | random data, random and inverse, two block moves, a wide move, a refresh hold (2 x 30 s); 3 cycles | 7.5 min | The everyday check, the same shape as TestMem5's Default |
-| **Heavy** | all 12 tests, chunk sizes from 1 MB to the whole area, refresh hold 2 x 60 s; 3 cycles at 500 % | 50 min | Before you call a setting stable |
-| **Extreme** | all 12 tests, cross-checked, wide move at every vector width, refresh hold 2 x 120 s; 6 cycles | about 4.6 h | An overnight sign-off |
+| **Quick** | own address, walking ones and zeros, random data, wide move | 1.5 min on 14 GB (about 2 min on 20 GB) | "Did it boot right?" after a change |
+| **Light** | own address, random data, block move, wide move, random order, a short refresh hold (2 x 20 s) | 4 min on 16 GB, measured | A screen between tuning steps |
+| **Standard** | random data, random and inverse, two block moves, a wide move, a refresh hold (2 x 30 s); 3 cycles | 9 min on 17 GB, measured | The everyday check, the same shape as TestMem5's Default |
+| **Heavy** | all 12 tests, chunk sizes from 1 MB to the whole area, refresh hold 2 x 60 s; 3 cycles at 500 % | about 70 min on 20 GB, an estimate (not run yet) | Before you call a setting stable |
+| **Extreme** | all 12 tests, cross-checked, wide move at every vector width, refresh hold 2 x 120 s; 6 cycles | about 6.5 h on 20 GB, an estimate (not run yet) | An overnight sign-off |
 
-The times follow memory size and speed: **100 % of a test is a fixed amount of work** (about 15 s on 20 GB at
-DDR5-6000, calibrated from one PC's Cache & Memory result), so every PC covers every byte the same number of times, and a slower or bigger memory
-takes longer (the times above are estimates). The command line prints an estimate at the start (from your Cache & Memory result, when there is one).
+The times follow memory size and speed: **100 % of a test is a fixed amount of work** (a base round of about 21 s on
+20 GB at DDR5-6000 for most tests, about twice that for random order; measured on the first real runs), so every PC covers every byte the
+same number of times, and a slower or bigger memory takes longer. A refresh hold is fixed time (twice its wait, per cycle) and does not grow with the
+memory; everything else does. Quick, Light and Standard were timed on a real PC (the table); Heavy and Extreme were not run, so their
+times are estimates worked out from the measured step costs. The times are for the steps only: after the last step the test waits up to 5 minutes more
+for errors the kernel reports late (the window's Time and the report's Time include it). The command line prints an estimate at the
+start (from your Cache & Memory result, when there is one).
 
 **The 12 tests**, in SRS's own words: own address (each word holds its own address), walking ones and zeros, fixed
 pattern (and its inverse), March (a six-step up-and-down sweep), moving inversions, random data, random and inverse,
@@ -6239,16 +6244,22 @@ reference](CLI-REFERENCE.md#memtest---memory-test).
 - It **changes no setting** and writes nothing but its own records and reports.
 - It does not name a **DIMM** or a **chip**, and shows no **physical address** ([above](#the-verdict-green-orange-red)).
 - Its results are **not comparable with TestMem5's**, even for an opened TestMem5 profile; and the base amount of work of
-  each test was calibrated from **one PC's** Cache & Memory result, so times on yours differ.
+  each test was calibrated on **one PC** (a Ryzen 7 7800X3D with DDR5-6000), so times on yours differ.
 - It does not run **row hammer** or anything that needs root or a reboot.
 - A pass is not a promise: it means no error was found in this much testing. Longer profiles find more.
 
-**Tested on made-up memory, not yet on real hardware.** The Memory Test was built and tested with small made-up areas (16
+**Tested on made-up memory, and on three real runs.** The Memory Test was built and tested with small made-up areas (16
 to 256 MB), made-up kernel logs and a **fault layer that works only in SRS's own test mode** (stuck bits, bits that cannot
 rise, a write that flips a neighbour, two addresses sharing one page, a bit that fades during a hold, a wrong read of
 right memory, bursts of flipped bits): each test must find exactly the errors it should, and the same tests built with the
-checks switched off must all fail. **A first run on real hardware is still pending**; this section will say when it has
-been done, and what it showed.
+checks switched off must all fail. **First real runs (2026-12-07, Ryzen 7 7800X3D, DDR5-6000, two DIMMs, 31 GB, kernel 7.4.0-rc5, 16 workers,
+each right after a fresh boot with a quiet PC):** Quick in the window (13.5 GB locked in full, 1 cycle), Light on the command line (15.8 GB, 1 cycle, steps 3 min 56 s)
+and Standard on the command line (17.0 GB, 3 cycles, steps 8 min 50 s) all ended **PASS** with 0 errors and 0 machine-check
+errors, the whole area locked, the hottest DIMM at 42 to 49 C. Two starts were rightly refused first (exit 2, nothing started): one by the "programs that load memory or the CPU" warning
+(without `--yes`; it named an idle 13 MB service, which the list no longer includes) and one by a virtual machine that held 10.3 GB. The two report slips found by the
+very first (informal) run, a wrong lock figure after the area was reduced and a false swap warning, were fixed and confirmed on the real
+PC. **Still not seen on real hardware:** a real memory error, a real ECC (EDAC) report, a real crash followed by Resume, a TestMem5
+profile, the Heavy and Extreme profiles, and a second PC.
 
 Full details of every setting and what it does: [tools.md](SECTIONS/tools.md#memory-test).
 
@@ -6707,7 +6718,7 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
 - **Memory Test limits (4.0, [9.26](#926-memory-test)).** It shows **no physical address** (that would need root) and
   **cannot name a DIMM or a chip** without ECC (EDAC) reporting: only a PC whose memory reports through EDAC gets a DIMM
   label. Its results are **not comparable with TestMem5's**, even for an opened TestMem5 profile: SRS's tests are its
-  own. The base amount of work of each test (100 %) was calibrated from **one PC's** Cache & Memory result, so times differ on yours. The memory is
+  own. The base amount of work of each test (100 %) was calibrated on **one PC** (a Ryzen 7 7800X3D with DDR5-6000), so times differ on yours. The memory is
   locked in RAM so it can really be tested; a low **lock limit** (most distributions allow 8 MB; in a **Snap or Flatpak**
   sandbox SRS cannot raise it from inside) means part of the area is not locked or tested, and the result is orange. It runs only
   on **x86-64** CPUs. DDR5's on-die ECC hides errors the chip corrects by itself.

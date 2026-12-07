@@ -3940,12 +3940,14 @@ other family shows "CO: not read on this CPU yet".</li>
 <li><strong>Memory Test</strong> (4.0, <a
 href="#user-guide--926-memory-test">9.26</a>): the automated tests use small made-up
 areas (16 to 256 MB), made-up kernel logs and a fault layer that works
-only in SRS's own test mode, and 1 to a few seconds per step. <strong>A
-first run on real hardware is still pending</strong>: no real memory
-error, no real ECC (EDAC) report, no real crash with Resume and no real
-run of a built-in or TestMem5 profile on auto-sized memory has been seen
-yet, and the base amount of work of each test was calibrated from one
-PC's Cache &amp; Memory result.</li>
+only in SRS's own test mode, and 1 to a few seconds per step. On real
+hardware (a Ryzen 7 7800X3D, DDR5-6000, 2026-12-07): Quick, Light and
+Standard each ran once on auto-sized memory (13.5, 15.8 and 17.0 GB, all
+locked) and ended PASS with 0 errors. <strong>Not tried:</strong> a real
+memory error, a real ECC (EDAC) report, a real crash with Resume, a
+TestMem5 profile, the Heavy and Extreme profiles and a second PC; the
+base amount of work of each test was calibrated on that one PC, and
+Heavy's and Extreme's times are estimates.</li>
 <li><strong>Installing and removing the packages</strong> (3.0): the
 removal steps that switch SRS's GPU service off and delete its list of
 allowed users were tried with copies of the hooks on made-up folders,
@@ -11288,7 +11290,7 @@ and how the memory is set aside. SRS's five:</p>
 <tr>
 <th>Profile</th>
 <th>What it runs</th>
-<th>About (20 GB at DDR5-6000)</th>
+<th>About (test steps, on a Ryzen 7 7800X3D with DDR5-6000)</th>
 <th>For</th>
 </tr>
 </thead>
@@ -11296,46 +11298,52 @@ and how the memory is set aside. SRS's five:</p>
 <tr>
 <td><strong>Quick</strong></td>
 <td>own address, walking ones and zeros, random data, wide move</td>
-<td>1.5 min</td>
+<td>1.5 min on 14 GB (about 2 min on 20 GB)</td>
 <td>"Did it boot right?" after a change</td>
 </tr>
 <tr>
 <td><strong>Light</strong></td>
 <td>own address, random data, block move, wide move, random order, a
 short refresh hold (2 x 20 s)</td>
-<td>3 min</td>
+<td>4 min on 16 GB, measured</td>
 <td>A screen between tuning steps</td>
 </tr>
 <tr>
 <td><strong>Standard</strong></td>
 <td>random data, random and inverse, two block moves, a wide move, a
 refresh hold (2 x 30 s); 3 cycles</td>
-<td>7.5 min</td>
+<td>9 min on 17 GB, measured</td>
 <td>The everyday check, the same shape as TestMem5's Default</td>
 </tr>
 <tr>
 <td><strong>Heavy</strong></td>
 <td>all 12 tests, chunk sizes from 1 MB to the whole area, refresh hold
 2 x 60 s; 3 cycles at 500 %</td>
-<td>50 min</td>
+<td>about 70 min on 20 GB, an estimate (not run yet)</td>
 <td>Before you call a setting stable</td>
 </tr>
 <tr>
 <td><strong>Extreme</strong></td>
 <td>all 12 tests, cross-checked, wide move at every vector width,
 refresh hold 2 x 120 s; 6 cycles</td>
-<td>about 4.6 h</td>
+<td>about 6.5 h on 20 GB, an estimate (not run yet)</td>
 <td>An overnight sign-off</td>
 </tr>
 </tbody>
 </table>
 <p>The times follow memory size and speed: <strong>100 % of a test is a
-fixed amount of work</strong> (about 15 s on 20 GB at DDR5-6000,
-calibrated from one PC's Cache &amp; Memory result), so every PC covers
-every byte the same number of times, and a slower or bigger memory takes
-longer (the times above are estimates). The command line prints an
-estimate at the start (from your Cache &amp; Memory result, when there
-is one).</p>
+fixed amount of work</strong> (a base round of about 21 s on 20 GB at
+DDR5-6000 for most tests, about twice that for random order; measured on
+the first real runs), so every PC covers every byte the same number of
+times, and a slower or bigger memory takes longer. A refresh hold is
+fixed time (twice its wait, per cycle) and does not grow with the
+memory; everything else does. Quick, Light and Standard were timed on a
+real PC (the table); Heavy and Extreme were not run, so their times are
+estimates worked out from the measured step costs. The times are for the
+steps only: after the last step the test waits up to 5 minutes more for
+errors the kernel reports late (the window's Time and the report's Time
+include it). The command line prints an estimate at the start (from your
+Cache &amp; Memory result, when there is one).</p>
 <p><strong>The 12 tests</strong>, in SRS's own words: own address (each
 word holds its own address), walking ones and zeros, fixed pattern (and
 its inverse), March (a six-step up-and-down sweep), moving inversions,
@@ -11759,23 +11767,37 @@ and shows no <strong>physical address</strong> (<a
 href="#user-guide--the-verdict-green-orange-red">above</a>).</li>
 <li>Its results are <strong>not comparable with TestMem5's</strong>,
 even for an opened TestMem5 profile; and the base amount of work of each
-test was calibrated from <strong>one PC's</strong> Cache &amp; Memory
-result, so times on yours differ.</li>
+test was calibrated on <strong>one PC</strong> (a Ryzen 7 7800X3D with
+DDR5-6000), so times on yours differ.</li>
 <li>It does not run <strong>row hammer</strong> or anything that needs
 root or a reboot.</li>
 <li>A pass is not a promise: it means no error was found in this much
 testing. Longer profiles find more.</li>
 </ul>
-<p><strong>Tested on made-up memory, not yet on real hardware.</strong>
+<p><strong>Tested on made-up memory, and on three real runs.</strong>
 The Memory Test was built and tested with small made-up areas (16 to 256
 MB), made-up kernel logs and a <strong>fault layer that works only in
 SRS's own test mode</strong> (stuck bits, bits that cannot rise, a write
 that flips a neighbour, two addresses sharing one page, a bit that fades
 during a hold, a wrong read of right memory, bursts of flipped bits):
 each test must find exactly the errors it should, and the same tests
-built with the checks switched off must all fail. <strong>A first run on
-real hardware is still pending</strong>; this section will say when it
-has been done, and what it showed.</p>
+built with the checks switched off must all fail. <strong>First real
+runs (2026-12-07, Ryzen 7 7800X3D, DDR5-6000, two DIMMs, 31 GB, kernel
+7.4.0-rc5, 16 workers, each right after a fresh boot with a quiet
+PC):</strong> Quick in the window (13.5 GB locked in full, 1 cycle),
+Light on the command line (15.8 GB, 1 cycle, steps 3 min 56 s) and
+Standard on the command line (17.0 GB, 3 cycles, steps 8 min 50 s) all
+ended <strong>PASS</strong> with 0 errors and 0 machine-check errors,
+the whole area locked, the hottest DIMM at 42 to 49 C. Two starts were
+rightly refused first (exit 2, nothing started): one by the "programs
+that load memory or the CPU" warning (without <code>--yes</code>; it
+named an idle 13 MB service, which the list no longer includes) and one
+by a virtual machine that held 10.3 GB. The two report slips found by
+the very first (informal) run, a wrong lock figure after the area was
+reduced and a false swap warning, were fixed and confirmed on the real
+PC. <strong>Still not seen on real hardware:</strong> a real memory
+error, a real ECC (EDAC) report, a real crash followed by Resume, a
+TestMem5 profile, the Heavy and Extreme profiles, and a second PC.</p>
 <p>Full details of every setting and what it does: <a
 href="#sections-tools--memory-test">tools.md</a>.</p>
 <h2 id="user-guide--10-options">10. Options</h2>
@@ -13326,13 +13348,14 @@ or a chip</strong> without ECC (EDAC) reporting: only a PC whose memory
 reports through EDAC gets a DIMM label. Its results are <strong>not
 comparable with TestMem5's</strong>, even for an opened TestMem5
 profile: SRS's tests are its own. The base amount of work of each test
-(100 %) was calibrated from <strong>one PC's</strong> Cache &amp; Memory
-result, so times differ on yours. The memory is locked in RAM so it can
-really be tested; a low <strong>lock limit</strong> (most distributions
-allow 8 MB; in a <strong>Snap or Flatpak</strong> sandbox SRS cannot
-raise it from inside) means part of the area is not locked or tested,
-and the result is orange. It runs only on <strong>x86-64</strong> CPUs.
-DDR5's on-die ECC hides errors the chip corrects by itself.</li>
+(100 %) was calibrated on <strong>one PC</strong> (a Ryzen 7 7800X3D
+with DDR5-6000), so times differ on yours. The memory is locked in RAM
+so it can really be tested; a low <strong>lock limit</strong> (most
+distributions allow 8 MB; in a <strong>Snap or Flatpak</strong> sandbox
+SRS cannot raise it from inside) means part of the area is not locked or
+tested, and the result is orange. It runs only on
+<strong>x86-64</strong> CPUs. DDR5's on-die ECC hides errors the chip
+corrects by itself.</li>
 <li><strong>136 "not present" items</strong> are for hardware most PCs
 do not have. <strong>38 Windows-only items</strong> show a Linux
 equivalent or explain why there is none.</li>
@@ -48896,7 +48919,9 @@ a test was cut short). Never a record of another PC or user</td>
 </tbody>
 </table>
 <p>At Start it prints the four boxes of the window as text (Processor,
-Memory, Tests, Run), then one line each time a step begins and the
+Memory, Tests, Run; the Run line ends with "about N min (an estimate)"
+for all the cycles, test steps only: the wait for late errors, up to 5
+minutes, comes on top), then one line each time a step begins and the
 controller's log lines as they come: the first 100 error lines in full
 ("ERROR step 2 Random data, cycle 1, worker 0 ... bit 46 ..."), then
 only counts. At the end it prints the report (the same text as the
@@ -48911,22 +48936,24 @@ an SRS Burner search: the reason names it and says where to stop it),
 and test settings (<code>SRS_TEST_*</code> variables) found outside test
 mode. Warnings (printed; they need your OK, or <code>--yes</code>): less
 than half the RAM would be tested, the area cannot be fully locked, the
-PC runs on battery, the DIMMs are above 70 C, memory-heavy programs run,
-a step is not available, the profile has notes. When another SRS
-<strong>benchmark</strong> holds <code>bench.lock</code>, the question
-is "Start anyway?": without a terminal it exits 2 and starts nothing,
-and <code>--yes</code> prints a warning and starts. Without a terminal
-and without <code>--yes</code>, warnings also mean "not started" (exit
-2). A size above the automatic one is a warning too ("this leaves only N
-MB for the desktop - it may freeze or close programs").
-<strong><code>--resume</code> shows the same warnings as a
-start</strong>, worked out for the profile and sizes saved in the
-record, this PC as it is now and the free memory now; it asks, or needs
-<code>--yes</code>, and without either it prints the warnings, exits 2
-and starts nothing. While the test area is being set up SRS stops taking
-memory when less than 512 MB is free (also with <code>--no-lock</code>):
-the run ends orange, "stopped to protect the desktop (only N MB
-left)".</p>
+PC runs on battery, the DIMMs are above 70 C, memory-heavy programs run
+(a virtual machine, Steam, Wine, another memory tester, or a browser
+above 4 GB; a name match under 100 MB, an idle background service for
+example, is not listed), a step is not available, the profile has notes.
+When another SRS <strong>benchmark</strong> holds
+<code>bench.lock</code>, the question is "Start anyway?": without a
+terminal it exits 2 and starts nothing, and <code>--yes</code> prints a
+warning and starts. Without a terminal and without <code>--yes</code>,
+warnings also mean "not started" (exit 2). A size above the automatic
+one is a warning too ("this leaves only N MB for the desktop - it may
+freeze or close programs"). <strong><code>--resume</code> shows the same
+warnings as a start</strong>, worked out for the profile and sizes saved
+in the record, this PC as it is now and the free memory now; it asks, or
+needs <code>--yes</code>, and without either it prints the warnings,
+exits 2 and starts nothing. While the test area is being set up SRS
+stops taking memory when less than 512 MB is free (also with
+<code>--no-lock</code>): the run ends orange, "stopped to protect the
+desktop (only N MB left)".</p>
 <p><strong>Records.</strong> The run record
 <code>memtest-run.json</code> is written before every step, and the
 command tells these kinds of record apart:</p>
