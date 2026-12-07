@@ -80,6 +80,7 @@ static void help(const char *risk)
          "  --cycles N      cycles to run (0 = until Ctrl+C), --time-pct P the time scale in percent, --workers N threads (0 = one per CPU)\n"
          "  --memory-gb G   memory to test in total, or --per-worker-mb MB per worker; --headroom-mb MB left to the desktop\n"
          "  --stop-on-error stop at the first error; --no-lock does not lock the area in RAM; --skip-late-wait skips the wait for late errors\n"
+         "  --no-redact     keeps host name, serials, addresses and user name in the saved report (it is redacted by default)\n"
          "  --resume        continues a run that a crash, a restart or a closed SRS cut short (takes no other run option)\n"
          "  --discard-record  removes a damaged, finished or cut-short run record (the last one needs --yes); never a record of another PC or user\n"
          "  --import FILE --print  shows how a TestMem5 file reads in SRS and runs nothing\n"

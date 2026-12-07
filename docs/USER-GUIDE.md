@@ -6062,7 +6062,7 @@ with **one line** in a file in `/etc/security/limits.d/` (for example `99-memloc
 you  -  memlock  unlimited
 ```
 
-(`you` is your user name; `-` sets the soft and the hard limit.) In a **Snap or a Flatpak** sandbox SRS cannot raise the limit from
+(Replace `you` with your user name - never use `*`, which would apply to every user; `-` sets the soft and the hard limit. `unlimited` lets all that user's programs lock memory; a number in kB, for example `20000000`, also works.) In a **Snap or a Flatpak** sandbox SRS cannot raise the limit from
 inside: the warning shows the limit SRS sees there, and a run that cannot lock the area is orange. Run the Memory Test
 from a normal (not sandboxed) install for a fully locked test.
 
@@ -6155,7 +6155,7 @@ apart:
 
 **When Resume refuses.** Resume **refuses**, with the reason, when the **installed memory**, the **number of DIMMs**, the
 **CPU**, the **profile saved with the run** (it no longer matches its checksum, or the record's rows do not match
-it) or **SRS itself** (an update since the run began) are not what the run began with: a Resume across such a change
+it) or **SRS itself** (an update since the run began) are not what the run began with, when a Memory Test is already running or the load gate blocks the start, or when the position saved in the record is out of range ("Start the test again"): a Resume across such a change
 would read cleaner than the run was. It also refuses when there is no interrupted run. At Resume the memory is sized
 again ("continued with 14.0 GB (the run started with 17.6 GB)"), the timings are read again ("timings changed since the
 run began: tRFC 500 -> 560"), and a changed or missing profile file is replaced by the copy saved with the run, with a
@@ -6169,7 +6169,7 @@ note.
 - "EDAC not watched across the restart": after a PC restart the ECC counts of the time before are gone;
 - "the installed memory or CPU could not be compared at Resume": **MemTotal** or the CPU name could not be read (now
   or when the run began), so that check was skipped and said so; a changed DIMM count still stops the Resume;
-- "step N ran again after SRS ended during it", "the PC went down outside a test step" and "the run was cut short".
+- "step N ran again after SRS ended during it", "the PC went down outside a test step", "SRS ended without Stop outside a test step" and "the run was cut short".
 
 The **largest-cache size** (used to decide when to flush the cache) is shown as **information only** when SRS could not
 read it and used a fallback of 1 GB: it is not a reason a pass is less certain.
@@ -6189,8 +6189,7 @@ before you Resume: right after a crash the memory setting may still be unstable.
   every other page of the same window; on the command line they exit 2 with "not started - a Memory Test run is going
   in this or another SRS window; wait for it or press Stop on its page". Only a command that is just asking a question
   still works: `gpu --list`, `gpu-burn --list`, and `<command> --help` when `--help` is the **only** argument.
-- **The other way round**, the Memory Test does not start while another SRS load that must not run beside it is going:
-  those above, and also a Core Cycler run, a CO search, a CPU check or an SRS Burner search (the reason names it and where
+- **The other way round**, the Memory Test does not start while another SRS load that must not run beside it is going: Stress & Burnin and the GPU tests, and also a Core Cycler run, a CO search, a CPU check or an SRS Burner search (the reason names it and where
   to stop it). When another SRS **benchmark** holds its lock (`bench.lock`), it is a **question** instead: the window asks once
   ("Start anyway?"), and the command line asks (without a terminal it refuses; `--yes` warns and starts). A live CPU
   settings session does not stop a Memory Test from starting; its note is added to the report instead.
@@ -6811,7 +6810,7 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
 | Device names show "Unknown Device" | Your `hwdata` package is old. Update it (new hardware is added to `pci.ids` / `usb.ids` regularly). |
 | Panels update too often / use CPU | **Options -> Update interval** -> 2 or 5 seconds, or Paused. In the main window you can also turn off the **Live** switch of one tab. |
 | I cannot find an item | Type part of its name or its id into the search box (**Ctrl+F**), or look under **All N items** on the page. |
-| Memory Test warns "The area can't be fully locked" | Linux lets your user lock only a small amount of memory (`ulimit -l`, often 8 MB), so part of the test area could be moved to swap and is not tested; the result is orange. Raise the limit with one line in `/etc/security/limits.d/` (`you  -  memlock  unlimited`, with your user name), log in again and run it again ([9.26](#926-memory-test)). In a Snap or Flatpak SRS cannot raise the limit from inside: run SRS from a normal install for a fully locked test. |
+| Memory Test warns "The area can't be fully locked" | Linux lets your user lock only a small amount of memory (`ulimit -l`, often 8 MB), so part of the test area could be moved to swap and is not tested; the result is orange. Raise the limit with one line in `/etc/security/limits.d/` (`you  -  memlock  unlimited`: replace `you` with your user name, never use `*`; `unlimited` lets all that user's programs lock memory), log in again and run it again ([9.26](#926-memory-test)). In a Snap or Flatpak SRS cannot raise the limit from inside: run SRS from a normal install for a fully locked test. |
 | Memory Test says "Linux's out-of-memory killer ended the test", or "stopped to protect the desktop" | The PC ran short of memory while the test held most of it. Close programs (the warning at Start lists the memory-hungry ones), test less (**More options -> Memory**, or `--memory-gb`) or leave a bigger margin (`--headroom-mb`). The result is orange: less was tested, and it is not an error in the RAM. |
 | Memory Test: the safety net gave memory back ("the area was reduced") | Free memory fell below 512 MB or the memory pressure rose above 10 %: the test returned one worker's share a second to the desktop until more than 1.5 GB was free. Close programs and run again for a full test ([9.26](#926-memory-test)). |
 | `-save=[...]` gives "no matches found" in zsh | Quote it: `sysreport-search '-save=[cpuid]'` (the brackets are a pattern in zsh). |

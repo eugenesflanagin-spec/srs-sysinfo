@@ -11463,11 +11463,14 @@ limit with <strong>one line</strong> in a file in
 <code>/etc/security/limits.d/</code> (for example
 <code>99-memlock.conf</code>), then log in again:</p>
 <pre><code>you  -  memlock  unlimited</code></pre>
-<p>(<code>you</code> is your user name; <code>-</code> sets the soft and
-the hard limit.) In a <strong>Snap or a Flatpak</strong> sandbox SRS
-cannot raise the limit from inside: the warning shows the limit SRS sees
-there, and a run that cannot lock the area is orange. Run the Memory
-Test from a normal (not sandboxed) install for a fully locked test.</p>
+<p>(Replace <code>you</code> with your user name - never use
+<code>*</code>, which would apply to every user; <code>-</code> sets the
+soft and the hard limit. <code>unlimited</code> lets all that user's
+programs lock memory; a number in kB, for example <code>20000000</code>,
+also works.) In a <strong>Snap or a Flatpak</strong> sandbox SRS cannot
+raise the limit from inside: the warning shows the limit SRS sees there,
+and a run that cannot lock the area is orange. Run the Memory Test from
+a normal (not sandboxed) install for a fully locked test.</p>
 <h4 id="user-guide--during-a-run">During a run</h4>
 <p>SRS runs the memory test in a <strong>separate process</strong> (the
 same program file, started as
@@ -11612,13 +11615,15 @@ memory</strong>, the <strong>number of DIMMs</strong>, the
 <strong>CPU</strong>, the <strong>profile saved with the run</strong>
 (it no longer matches its checksum, or the record's rows do not match
 it) or <strong>SRS itself</strong> (an update since the run began) are
-not what the run began with: a Resume across such a change would read
-cleaner than the run was. It also refuses when there is no interrupted
-run. At Resume the memory is sized again ("continued with 14.0 GB (the
-run started with 17.6 GB)"), the timings are read again ("timings
-changed since the run began: tRFC 500 -&gt; 560"), and a changed or
-missing profile file is replaced by the copy saved with the run, with a
-note.</p>
+not what the run began with, when a Memory Test is already running or
+the load gate blocks the start, or when the position saved in the record
+is out of range ("Start the test again"): a Resume across such a change
+would read cleaner than the run was. It also refuses when there is no
+interrupted run. At Resume the memory is sized again ("continued with
+14.0 GB (the run started with 17.6 GB)"), the timings are read again
+("timings changed since the run began: tRFC 500 -&gt; 560"), and a
+changed or missing profile file is replaced by the copy saved with the
+run, with a note.</p>
 <p><strong>The orange reasons a run can get from a Resume</strong> (a
 pass is never green after one):</p>
 <ul>
@@ -11633,7 +11638,8 @@ counts of the time before are gone;</li>
 the run began), so that check was skipped and said so; a changed DIMM
 count still stops the Resume;</li>
 <li>"step N ran again after SRS ended during it", "the PC went down
-outside a test step" and "the run was cut short".</li>
+outside a test step", "SRS ended without Stop outside a test step" and
+"the run was cut short".</li>
 </ul>
 <p>The <strong>largest-cache size</strong> (used to decide when to flush
 the cache) is shown as <strong>information only</strong> when SRS could
@@ -11666,15 +11672,15 @@ works: <code>gpu --list</code>, <code>gpu-burn --list</code>, and
 <code>&lt;command&gt; --help</code> when <code>--help</code> is the
 <strong>only</strong> argument.</li>
 <li><strong>The other way round</strong>, the Memory Test does not start
-while another SRS load that must not run beside it is going: those
-above, and also a Core Cycler run, a CO search, a CPU check or an SRS
-Burner search (the reason names it and where to stop it). When another
-SRS <strong>benchmark</strong> holds its lock (<code>bench.lock</code>),
-it is a <strong>question</strong> instead: the window asks once ("Start
-anyway?"), and the command line asks (without a terminal it refuses;
-<code>--yes</code> warns and starts). A live CPU settings session does
-not stop a Memory Test from starting; its note is added to the report
-instead.</li>
+while another SRS load that must not run beside it is going: Stress
+&amp; Burnin and the GPU tests, and also a Core Cycler run, a CO search,
+a CPU check or an SRS Burner search (the reason names it and where to
+stop it). When another SRS <strong>benchmark</strong> holds its lock
+(<code>bench.lock</code>), it is a <strong>question</strong> instead:
+the window asks once ("Start anyway?"), and the command line asks
+(without a terminal it refuses; <code>--yes</code> warns and starts). A
+live CPU settings session does not stop a Memory Test from starting; its
+note is added to the report instead.</li>
 <li><strong>Outside programs</strong> (a game, a virtual machine,
 another memory tester) only get a warning.</li>
 </ul>
@@ -13590,10 +13596,12 @@ the page.</td>
 (<code>ulimit -l</code>, often 8 MB), so part of the test area could be
 moved to swap and is not tested; the result is orange. Raise the limit
 with one line in <code>/etc/security/limits.d/</code>
-(<code>you  -  memlock  unlimited</code>, with your user name), log in
-again and run it again (<a href="#user-guide--926-memory-test">9.26</a>). In a Snap
-or Flatpak SRS cannot raise the limit from inside: run SRS from a normal
-install for a fully locked test.</td>
+(<code>you  -  memlock  unlimited</code>: replace <code>you</code> with
+your user name, never use <code>*</code>; <code>unlimited</code> lets
+all that user's programs lock memory), log in again and run it again (<a
+href="#user-guide--926-memory-test">9.26</a>). In a Snap or Flatpak SRS cannot raise
+the limit from inside: run SRS from a normal install for a fully locked
+test.</td>
 </tr>
 <tr>
 <td>Memory Test says "Linux's out-of-memory killer ended the test", or
@@ -48865,15 +48873,15 @@ window's <strong>Copy report</strong>) and saves it to
 <code>~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt</code>.</p>
 <p><strong>Before it starts.</strong> Refusals (exit 2, "not started",
 with the reason): not an x86-64 CPU, an unreadable profile, no step SRS
-can run, memory or cycles out of range, a Memory Test or another heavy
-SRS load already running (a Core Cycler run, a CO search, a CPU check,
-Stress &amp; Burnin, a GPU test, an SRS Burner search: the reason names
-it and says where to stop it), and test settings
-(<code>SRS_TEST_*</code> variables) found outside test mode. Warnings
-(printed; they need your OK, or <code>--yes</code>): less than half the
-RAM would be tested, the area cannot be fully locked, the PC runs on
-battery, the DIMMs are above 70 C, memory-heavy programs run, a step is
-not available, the profile has notes. When another SRS
+can run, memory or cycles out of range, a run record that cannot be
+written, a Memory Test or another heavy SRS load already running (a Core
+Cycler run, a CO search, a CPU check, Stress &amp; Burnin, a GPU test,
+an SRS Burner search: the reason names it and says where to stop it),
+and test settings (<code>SRS_TEST_*</code> variables) found outside test
+mode. Warnings (printed; they need your OK, or <code>--yes</code>): less
+than half the RAM would be tested, the area cannot be fully locked, the
+PC runs on battery, the DIMMs are above 70 C, memory-heavy programs run,
+a step is not available, the profile has notes. When another SRS
 <strong>benchmark</strong> holds <code>bench.lock</code>, the question
 is "Start anyway?": without a terminal it exits 2 and starts nothing,
 and <code>--yes</code> prints a warning and starts. Without a terminal
@@ -48941,17 +48949,19 @@ file is a symbolic link, not a plain file, or owned by another user, and
 it holds the run lock while it removes, so a run that starts at that
 moment never loses its fresh record. <code>--resume</code> refuses, with
 the reason, when the installed RAM, the DIMM count, the CPU, the profile
-saved with the run or SRS itself changed since the run began. A Resume
-goes on with the next step after a crash (the step that was running is
-red for good: "PC restarted during this test") and runs a step again
-after SRS ended without Stop (a second time it fails: "SRS itself
-stopped twice during this test"). What a Resume cannot watch makes the
-result orange, with the reason: "machine checks not watched across the
-restart", "EDAC not watched across the restart", "the installed memory
-or CPU could not be compared at Resume" (MemTotal or the CPU name
-unreadable; the DIMM count is still compared). A last-level cache size
-that could not be read (1 GB assumed) is printed as information only and
-does not make a pass less certain.</p>
+saved with the run or SRS itself changed since the run began, when a
+Memory Test is already running or the load gate blocks the start, or
+when the position saved in the record is out of range. A Resume goes on
+with the next step after a crash (the step that was running is red for
+good: "PC restarted during this test") and runs a step again after SRS
+ended without Stop (a second time it fails: "SRS itself stopped twice
+during this test"). What a Resume cannot watch makes the result orange,
+with the reason: "machine checks not watched across the restart", "EDAC
+not watched across the restart", "the installed memory or CPU could not
+be compared at Resume" (MemTotal or the CPU name unreadable; the DIMM
+count is still compared). A last-level cache size that could not be read
+(1 GB assumed) is printed as information only and does not make a pass
+less certain.</p>
 <p><strong>Stop.</strong> Ctrl+C (also SIGTERM and SIGHUP; a signal the
 command was started with ignored, as by <code>nohup</code>, stays
 ignored) ends the step the engine is in and keeps the results so far.
@@ -54464,14 +54474,6 @@ limits. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
-<li><strong>Refresh hold</strong> - one of the Memory Test's 12 tests:
-fill the memory with a pattern, leave it alone for a while (all workers
-idle, so only the refresh keeps the data), then check, and repeat with
-the inverse pattern. It finds a refresh that is too slow. The wait is
-the step's <code>Wait</code> (default 60 s) times its own Time %, at
-most 600 s, and is not scaled by the profile's main Time %. <em>See: <a
-href="#sections-tools--memory-test">tools</a>, <a
-href="#user-guide--926-memory-test">User Guide 9.26</a>.</em></li>
 <li><strong>Refresh (tREFI, tRFC)</strong> - a memory cell is a tiny
 charge that leaks away, so every cell must be read and rewritten
 regularly. <strong>tREFI</strong> is the time between refresh commands
@@ -54480,6 +54482,14 @@ regularly. <strong>tREFI</strong> is the time between refresh commands
 and it is not finished). A tREFI that is too long or a tRFC that is too
 short shows up in the Memory Test's <em>refresh hold</em>. <em>See: <a
 href="#sections-machine">machine</a>, <a
+href="#user-guide--926-memory-test">User Guide 9.26</a>.</em></li>
+<li><strong>Refresh hold</strong> - one of the Memory Test's 12 tests:
+fill the memory with a pattern, leave it alone for a while (all workers
+idle, so only the refresh keeps the data), then check, and repeat with
+the inverse pattern. It finds a refresh that is too slow. The wait is
+the step's <code>Wait</code> (default 60 s) times its own Time %, at
+most 600 s, and is not scaled by the profile's main Time %. <em>See: <a
+href="#sections-tools--memory-test">tools</a>, <a
 href="#user-guide--926-memory-test">User Guide 9.26</a>.</em></li>
 <li><strong>Regex</strong> - regular expression, a text search pattern
 (for example <code>^</code> = start of line, <code>.</code> = any

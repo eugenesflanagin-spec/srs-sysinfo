@@ -2076,7 +2076,7 @@ begins and the controller's log lines as they come: the first 100 error lines in
 report**) and saves it to `~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt`.
 
 **Before it starts.** Refusals (exit 2, "not started", with the reason): not an x86-64 CPU, an unreadable profile, no
-step SRS can run, memory or cycles out of range, a Memory Test or another heavy SRS load already running (a Core Cycler
+step SRS can run, memory or cycles out of range, a run record that cannot be written, a Memory Test or another heavy SRS load already running (a Core Cycler
 run, a CO search, a CPU check, Stress & Burnin, a GPU test, an SRS Burner search: the reason names it and says where to
 stop it), and test settings (`SRS_TEST_*` variables) found outside test mode. Warnings (printed; they need your OK, or
 `--yes`): less than half the RAM would be tested, the area cannot be fully locked, the PC runs on battery, the DIMMs are
@@ -2098,7 +2098,7 @@ record apart:
 `--discard-record` also refuses (exit 2) when the record file is a symbolic link, not a plain file, or owned by another
 user, and it holds the run lock while it removes, so a run that starts at that moment never loses its fresh record.
 `--resume` refuses, with the reason, when the installed RAM, the DIMM count, the CPU, the profile saved with the run or
-SRS itself changed since the run began. A Resume goes on with the next step after a crash (the step that was running is
+SRS itself changed since the run began, when a Memory Test is already running or the load gate blocks the start, or when the position saved in the record is out of range. A Resume goes on with the next step after a crash (the step that was running is
 red for good: "PC restarted during this test") and runs a step again after SRS ended without Stop (a second time it
 fails: "SRS itself stopped twice during this test"). What a Resume cannot watch makes the result orange, with the reason:
 "machine checks not watched across the restart", "EDAC not watched across the restart", "the installed memory or CPU

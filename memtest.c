@@ -648,11 +648,11 @@ int mtest_precheck(const mtest_profile *p, const mtest_opts *o, mtest_size_out *
     if (why && n) why[0] = 0;
     if (interlock(why, n) || check_input(p, o, sz, cpus, &ncpu, why, n)) return -1;
     for (i = 0; i < sz->warn_n; i++) WARN("%s", sz->warn[i]);
-    if (p->lock && !o->no_lock && !getrlimit(RLIMIT_MEMLOCK, &rl) && rl.rlim_max != RLIM_INFINITY &&
-        rl.rlim_max < (rlim_t)sz->total_mib << 20)
+    if (p->lock && !o->no_lock && !getrlimit(RLIMIT_MEMLOCK, &rl) && rl.rlim_cur != RLIM_INFINITY &&
+        rl.rlim_cur < (rlim_t)sz->total_mib << 20)   /* mlock is limited by the soft limit (nothing here raises it) */
         WARN("The area can't be fully locked: the lock limit is %lu MB and the test needs %ld MB. Linux may move parts of it to swap; "
              "those parts aren't tested. Raise the lock limit (/etc/security/limits.d) or close programs.",
-             (unsigned long)(rl.rlim_max >> 20), sz->total_mib);
+             (unsigned long)(rl.rlim_cur >> 20), sz->total_mib);
     if (mtest_on_battery()) WARN("Running on battery power: a power cut during the test would end it like a crash. Plug in the charger first.");
     if ((t = mtest_dimm_temp_c()) > 70)
         WARN("The DIMMs are already at %d C before the test (above 70 C). They get hotter under the test: let them cool or improve the airflow.", t);

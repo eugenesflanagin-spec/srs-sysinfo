@@ -7,7 +7,7 @@
  * baseline, forking the engine (PR_SET_PDEATHSIG follows the forking thread, so the engine is always forked from the
  * controller thread, also when it is started again after a hang), the allocation (a 17 GB lock never freezes the
  * window), the sequence and the late-error wait. g_mu guards the status; mtest_tick copies it. mtest_* calls come from
- * one caller thread at a time. Only mtest_stop blocks (until the child is gone: at most about 3 s).
+ * one caller thread at a time. Only mtest_stop blocks (until the child is gone: usually 1-3 s, about 6.5 s at most).
  *
  * The STEP record's numbers: step = the index into p->step[] (0-based; the profile's own number is p->step[step].num),
  * seq = the index into the sequence p->seq[] (0-based; = the row), cycle = the cycle, 0-based. The engine's data keys
@@ -110,7 +110,7 @@ int  mtest_start(const mtest_profile *p, const mtest_opts *o, char *why, size_t 
    UNSURE: it runs again, a second abort makes it FAIL. Memory is sized again, timings read again, the embedded profile used
    (with a note when its file changed or is gone). 0 = started, -1 + why. */
 int  mtest_resume(char *why, size_t n);
-void mtest_stop(void);                        /* returns when the child is gone (<= 3 s) */
+void mtest_stop(void);                        /* returns when the child is gone (usually 1-3 s, about 6.5 s at most) */
 void mtest_skip_late_wait(void);
 int  mtest_tick(mtest_status *st);            /* copies the status; 1 = running */
 int  mtest_errors(mtest_err *out, int from, int max);             /* the kept error records */
