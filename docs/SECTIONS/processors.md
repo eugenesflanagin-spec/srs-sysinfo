@@ -1013,7 +1013,7 @@ once (`~/.cache/srs/root/msrs.txt`); SRS never writes any register.
   PStateDef: CpuFid[7:0] / CpuDfsId[13:8] x 200), **Core Performance Boost** (HWCR CpbDis, bit 25),
   **AMD-V (SVM) in EFER** (SVME bit 12: on = the kernel or a hypervisor has enabled SVM), **CPPC**
   (CPPC_ENABLE), the **RAPL** energy and time units, and (2.4) **Package power** and **Core power**:
-  srs-root reads the energy counters twice, one second apart (`rapl.txt`), so the page shows the watts
+  an older srs-root (SRS 2.4 to 3.2) read the energy counters twice, one second apart (`rapl.txt`); since 4.0 none is read, so these watts appear only from such an older file. They were the watts
   of the whole package and of each CPU while Run as root ran - a little above idle, since Run as root
   itself was busy. Live power: Power & Cost, Sensors > Power status.
 - **CPPC capabilities per CPU** - CPPC_CAP1's highest, nominal, lowest nonlinear and lowest performance
@@ -1029,8 +1029,7 @@ off. No cache: run Menu > Run as root once. `module not loaded`: srs-root loads 
 (Secure Boot) can block it.
 
 **Where Linux gets it.** `/dev/cpu/N/msr` (read by srs-root as root), `/lib/modules/<kernel>/modules.builtin`,
-the cache `~/.cache/srs/root/msrs.txt`, `rapl.txt` (AMD: PKG_ENERGY_STAT and CORE_ENERGY_STAT read twice,
-one second apart) and `collected.txt`.
+the cache `~/.cache/srs/root/msrs.txt`, `rapl.txt` (only from an older srs-root, 2.4 to 3.2; since 4.0 not made) and `collected.txt`.
 
 ---
 ## IBM/Cyrix MSRs  

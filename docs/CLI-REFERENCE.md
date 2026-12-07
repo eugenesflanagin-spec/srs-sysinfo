@@ -2722,7 +2722,7 @@ sysreport-search cpu mce [--follow]
 | 1 | A check found something (a wrong result, a machine-check error, clock stretching), or `mce` saw errors |
 | 2 | Usage error; also `checks` without `--yes` and without a terminal, or answering No to its question |
 | 3 | Not possible here, or refused by the load gate (the reason is printed); also a result that is not complete: machine checks that could not be watched, a step that could not run, stretching that could not be measured, no Efficiency score, a PM table or kernel log that could not be read |
-| 130 | A check was stopped with Ctrl+C (or SIGTERM) |
+| 130 | A check was stopped with Ctrl+C, SIGTERM or SIGHUP |
 
 #### `cpu status`
 
@@ -2781,7 +2781,7 @@ needs `--yes` (exit 2: "needs --yes when not run in a terminal"). The load gate 
   without one it exits 3 with the words, unless `--yes` was given (then it starts and says so).
 
 While it runs, each step is printed as it starts. At the end the table is printed and saved to
-`~/.cache/srs/cpu-check-*.txt`, then a `Result:` line says why the exit status is not 0. Ctrl+C (or SIGTERM) stops it: the
+`~/.cache/srs/cpu-check-*.txt`, then a `Result:` line says why the exit status is not 0. Ctrl+C, SIGTERM or SIGHUP stops it: the
 rows so far are kept and the exit status is 130 (1 if a wrong result had already been found). A clock basis that is not yet
 confirmed (step C-1) is said in the table ("unconfirmed"), never shown as a firm percentage. Exit 0 done, nothing found;
 1 a wrong result, a machine-check error or stretching; 3 not possible, refused, or not complete (machine checks not
@@ -2824,7 +2824,7 @@ Core 3: corrected error in the Decode Unit (bank 3) - the part of a core that de
 ```
 
 Exit code 1: at least one machine-check error was seen (whether or not the log was read completely); 3: not checked, or
-not read completely (lost lines, a wrapped log) and no error seen; 0: the log was read completely and holds none; 2: a
+not read completely (lost lines, a wrapped log, counts from the newest lines only) and no error seen; 0: the log was read completely and holds none; 2: a
 bad option or no subcommand. `--follow` ended by Ctrl+C or SIGTERM exits by the same rule (1 once errors were seen).
 
 ### `update-lists` - newer hardware name lists (2.4)

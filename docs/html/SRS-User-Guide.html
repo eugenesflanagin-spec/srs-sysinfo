@@ -11139,8 +11139,9 @@ window at a time: opening it again brings it to the front. The tabs are
 Monitor, Per core, Checks, Limits, Curve Optimizer and Profiles.
 <strong>Guide</strong> at the bottom opens this section; <strong>Copy
 report</strong> copies the CPU monitor and the machine-check report as
-text (without your computer's name). The window reads once a second
-while it is shown, and nothing while it is hidden or closed.</p>
+text, masked by <strong>Options &gt; Redact</strong> like every other
+copy. The window reads once a second while it is shown, and nothing
+while it is hidden or closed.</p>
 <p><strong>How far this has been checked (4.0).</strong> The reads were
 checked on one real PC (reads only): MSRs on all 16 threads, the memory
 controller's timings and clocks, the voltages, FCLK / UCLK / MCLK, and
@@ -11212,7 +11213,8 @@ been checked on a real CPU yet.</p>
 <p>Four timed CPU checks, one at a time. Pick one (each says what it
 does and how long it takes), press <strong>Start</strong>, and read the
 table. SRS asks first: "This runs a CPU load for about N minutes. Save
-your work first." Closing the window during a check asks <strong>Stop
+your work first." Closing the CPU Tuning window, or closing, hiding to
+the tray or quitting SRS's main window, during a check asks <strong>Stop
 it</strong> or <strong>Keep running</strong>, and SIGTERM, SIGHUP or
 SIGINT stop it as Stop does (the record says "stopped").</p>
 <ul>
@@ -11233,7 +11235,10 @@ and says so while the clock's basis is unconfirmed.</li>
 <li><strong>Efficiency</strong>: one fixed workload on every core for 60
 s: passes per joule, from the package power. Runs are kept;
 <strong>Compare with</strong> shows the change as a percentage against
-an earlier run.</li>
+an earlier run. <strong>Efficiency is refused on a real PC for
+now</strong>: it needs the package-power (PPT) row, which stays
+provisional ("not read (waits for a check on a real CPU)") until the
+real-hardware confirmation, and says so instead of starting.</li>
 </ul>
 <p><strong>Start</strong> is greyed, with the reason, while another SRS
 load (for example a Core Cycler run) is going. If another program's
@@ -12949,12 +12954,13 @@ has not been compared with a real CPU reads "not read (waits for a check
 on a real CPU)" or carries "(not checked on a real CPU yet)": this
 includes the PPT, TDC, EDC and THM limits, so "Held back by" says "not
 known" on a real PC for now. The four CPU checks have not yet run on a
-real CPU. Per-core power, C0 and requested clock read "not mapped". A
-deferred machine-check error is counted with the uncorrected ones.
-Reading MSRs needs systemd 253 or newer and the <code>msr</code> driver;
-the live EC needs the <code>ec_sys</code> module (loaded read only on
-request, and SRS offers to unload it when it quits). A driver loaded
-after SRS's GPU service started is seen only after
+real CPU, and Efficiency is refused on a real PC until the package-power
+(PPT) row is confirmed. Per-core power, C0 and requested clock read "not
+mapped". A deferred machine-check error is counted with the uncorrected
+ones. Reading MSRs needs systemd 253 or newer and the <code>msr</code>
+driver; the live EC needs the <code>ec_sys</code> module (loaded read
+only on request, and SRS offers to unload it when it quits). A driver
+loaded after SRS's GPU service started is seen only after
 <code>sudo systemctl restart srs-burnerd.service</code>. The RAPL energy
 registers are not offered (PLATYPUS) and the PM table is read at most
 once a second per user. Nothing in this chapter writes a CPU
@@ -18371,11 +18377,12 @@ Boost</strong> (HWCR CpbDis, bit 25), <strong>AMD-V (SVM) in
 EFER</strong> (SVME bit 12: on = the kernel or a hypervisor has enabled
 SVM), <strong>CPPC</strong> (CPPC_ENABLE), the <strong>RAPL</strong>
 energy and time units, and (2.4) <strong>Package power</strong> and
-<strong>Core power</strong>: srs-root reads the energy counters twice,
-one second apart (<code>rapl.txt</code>), so the page shows the watts of
-the whole package and of each CPU while Run as root ran - a little above
-idle, since Run as root itself was busy. Live power: Power &amp; Cost,
-Sensors &gt; Power status.</li>
+<strong>Core power</strong>: an older srs-root (SRS 2.4 to 3.2) read the
+energy counters twice, one second apart (<code>rapl.txt</code>); since
+4.0 none is read, so these watts appear only from such an older file.
+They were the watts of the whole package and of each CPU while Run as
+root ran - a little above idle, since Run as root itself was busy. Live
+power: Power &amp; Cost, Sensors &gt; Power status.</li>
 <li><strong>CPPC capabilities per CPU</strong> - CPPC_CAP1's highest,
 nominal, lowest nonlinear and lowest performance for every CPU, highest
 first with a rank: the CPUs the scheduler prefers (amd_pstate preferred
@@ -18395,8 +18402,8 @@ loads it; kernel lockdown (Secure Boot) can block it.</p>
 <p><strong>Where Linux gets it.</strong> <code>/dev/cpu/N/msr</code>
 (read by srs-root as root),
 <code>/lib/modules/&lt;kernel&gt;/modules.builtin</code>, the cache
-<code>~/.cache/srs/root/msrs.txt</code>, <code>rapl.txt</code> (AMD:
-PKG_ENERGY_STAT and CORE_ENERGY_STAT read twice, one second apart) and
+<code>~/.cache/srs/root/msrs.txt</code>, <code>rapl.txt</code> (only
+from an older srs-root, 2.4 to 3.2; since 4.0 not made) and
 <code>collected.txt</code>.</p>
 <hr />
 <h2 id="sections-processors--ibmcyrix-msrs">IBM/Cyrix MSRs</h2>
@@ -49853,7 +49860,7 @@ be read</td>
 </tr>
 <tr>
 <td>130</td>
-<td>A check was stopped with Ctrl+C (or SIGTERM)</td>
+<td>A check was stopped with Ctrl+C, SIGTERM or SIGHUP</td>
 </tr>
 </tbody>
 </table>
@@ -50017,8 +50024,8 @@ terminal; without one it exits 3 with the words, unless
 <p>While it runs, each step is printed as it starts. At the end the
 table is printed and saved to <code>~/.cache/srs/cpu-check-*.txt</code>,
 then a <code>Result:</code> line says why the exit status is not 0.
-Ctrl+C (or SIGTERM) stops it: the rows so far are kept and the exit
-status is 130 (1 if a wrong result had already been found). A clock
+Ctrl+C, SIGTERM or SIGHUP stops it: the rows so far are kept and the
+exit status is 130 (1 if a wrong result had already been found). A clock
 basis that is not yet confirmed (step C-1) is said in the table
 ("unconfirmed"), never shown as a firm percentage. Exit 0 done, nothing
 found; 1 a wrong result, a machine-check error or stretching; 3 not
@@ -50085,10 +50092,10 @@ Core 3: corrected error in the Decode Unit (bank 3) - the part of a core that de
 ...</code></pre>
 <p>Exit code 1: at least one machine-check error was seen (whether or
 not the log was read completely); 3: not checked, or not read completely
-(lost lines, a wrapped log) and no error seen; 0: the log was read
-completely and holds none; 2: a bad option or no subcommand.
-<code>--follow</code> ended by Ctrl+C or SIGTERM exits by the same rule
-(1 once errors were seen).</p>
+(lost lines, a wrapped log, counts from the newest lines only) and no
+error seen; 0: the log was read completely and holds none; 2: a bad
+option or no subcommand. <code>--follow</code> ended by Ctrl+C or
+SIGTERM exits by the same rule (1 once errors were seen).</p>
 <h3
 id="cli-reference--update-lists---newer-hardware-name-lists-24"><code>update-lists</code>
 - newer hardware name lists (2.4)</h3>
@@ -52114,6 +52121,11 @@ href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 running, deeper states (C1, C2, C3) save more power but take longer to
 wake. <em>See: <a
 href="#sections-processors">processors</a>.</em></li>
+<li><strong>C0</strong> - the share of time a core is awake and running
+instructions (not resting in a sleep state); "C0 80 %" means busy
+four-fifths of the time. <em>See: <a
+href="#sections-processors">processors</a>, <a
+href="#user-guide--927-cpu-tuning">User Guide 9.27</a>.</em></li>
 <li><strong>Cache</strong> - small fast memory on the CPU that keeps
 copies of recently used RAM; L1 is smallest and fastest, L3 largest and
 shared. <em>See: <a
@@ -52171,6 +52183,12 @@ many digits. <em>See: <a href="#sections-tools">tools</a>.</em></li>
 <li><strong>Class code</strong> - The PCI number that says what kind of
 device it is, e.g. 0300 display, 0108 NVMe, 0604 PCI bridge. <em>See: <a
 href="#sections-buses-1">buses-1</a>.</em></li>
+<li><strong>Clock source</strong> - the hardware timer Linux uses to
+keep time (tsc, hpet, acpi_pm). <em>See: <a
+href="#sections-processors">processors</a>.</em></li>
+<li><strong>Clocksource</strong> - the hardware counter the kernel reads
+to keep time (TSC, HPET, ACPI PM timer). <em>See: <a
+href="#sections-linux-os">linux-os</a>.</em></li>
 <li><strong>Clock stretching</strong> - the CPU's real clock coming out
 lower than the clock it was asked for, with no throttle flag: the usual
 sign of a Curve Optimizer value that is too far negative. SRS's Clock
@@ -52178,12 +52196,6 @@ stretch &amp; frequency check calls a gap of 1.5 % "possible" and 3 % or
 more "stretching". <em>See: <a
 href="#sections-processors">processors</a>, <a
 href="#user-guide--927-cpu-tuning">User Guide 9.27</a>.</em></li>
-<li><strong>Clock source</strong> - the hardware timer Linux uses to
-keep time (tsc, hpet, acpi_pm). <em>See: <a
-href="#sections-processors">processors</a>.</em></li>
-<li><strong>Clocksource</strong> - the hardware counter the kernel reads
-to keep time (TSC, HPET, ACPI PM timer). <em>See: <a
-href="#sections-linux-os">linux-os</a>.</em></li>
 <li><strong>Closing check</strong> - the last read of GPU Burnin's
 <em>VRAM pattern</em> load before its <em>bandwidth probe</em>: every
 part of the filled video memory is read back once more and compared with
@@ -52246,11 +52258,6 @@ href="#sections-srs-items">srs-items</a>.</em></li>
 CPU and starting another; the OS Latency benchmark times it with two
 threads or programs passing a byte back and forth through a pipe.
 <em>See: <a href="#sections-tools">tools</a>.</em></li>
-<li><strong>C0</strong> - the share of time a core is awake and running
-instructions (not resting in a sleep state); "C0 80 %" means busy
-four-fifths of the time. <em>See: <a
-href="#sections-processors">processors</a>, <a
-href="#user-guide--927-cpu-tuning">User Guide 9.27</a>.</em></li>
 <li><strong>Core dump</strong> - a snapshot of a crashed program's
 memory, saved for debugging. <em>See: <a
 href="#sections-linux-os">linux-os</a>.</em></li>
@@ -53331,12 +53338,6 @@ href="#user-guide--611-power--cost">User Guide 6.11</a>.</em></li>
 </ul>
 <h2 id="glossary--l">L</h2>
 <ul>
-<li><strong>Limiter</strong> - the limit (package power PPT, current TDC
-or EDC, or temperature THM) that is using 95 % or more of its allowance,
-so it is what holds the CPU back; the CPU Monitor shows it as "Held back
-by". It is named only when all four limits were read and checked.
-<em>See: <a href="#sections-processors">processors</a>, <a
-href="#user-guide--927-cpu-tuning">User Guide 9.27</a>.</em></li>
 <li><strong>LACT</strong> - A Linux tool for GPU overclocking,
 undervolting, power limits and fan control; its service is
 <code>lactd</code> and its settings are in
@@ -53408,6 +53409,12 @@ later. <em>See: <a href="#user-guide--615-ir-blaster">User Guide
 <li><strong>LFC (low framerate compensation)</strong> - A VRR trick that
 shows frames twice when the frame rate falls below the monitor's VRR
 minimum. <em>See: <a href="#sections-graphics">graphics</a>.</em></li>
+<li><strong>Limiter</strong> - the limit (package power PPT, current TDC
+or EDC, or temperature THM) that is using 95 % or more of its allowance,
+so it is what holds the CPU back; the CPU Monitor shows it as "Held back
+by". It is named only when all four limits were read and checked.
+<em>See: <a href="#sections-processors">processors</a>, <a
+href="#user-guide--927-cpu-tuning">User Guide 9.27</a>.</em></li>
 <li><strong>Limited by</strong> - what a graphics card's firmware says
 holds it back right now, read from its <code>gpu_metrics</code> file:
 power, current, temperature, other - or nothing. <em>Not reported</em>

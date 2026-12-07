@@ -5940,7 +5940,7 @@ errors. In this step it **only reads**; it changes no CPU setting.
 
 Open: the **Tools** page -> **CPU Tuning...**, or `srs-gui --gui-open=cputune`. One window at a time: opening it again brings
 it to the front. The tabs are Monitor, Per core, Checks, Limits, Curve Optimizer and Profiles. **Guide** at the bottom opens
-this section; **Copy report** copies the CPU monitor and the machine-check report as text (without your computer's name).
+this section; **Copy report** copies the CPU monitor and the machine-check report as text, masked by **Options > Redact** like every other copy.
 The window reads once a second while it is shown, and nothing while it is hidden or closed.
 
 **How far this has been checked (4.0).** The reads were checked on one real PC (reads only): MSRs on all 16 threads, the memory
@@ -5986,13 +5986,13 @@ power, C0 and the requested clock have no checked place in it yet. A grey cell h
 #### 9.27.3 Checks
 
 Four timed CPU checks, one at a time. Pick one (each says what it does and how long it takes), press **Start**, and read the table.
-SRS asks first: "This runs a CPU load for about N minutes. Save your work first." Closing the window during a check asks **Stop it** or
+SRS asks first: "This runs a CPU load for about N minutes. Save your work first." Closing the CPU Tuning window, or closing, hiding to the tray or quitting SRS's main window, during a check asks **Stop it** or
 **Keep running**, and SIGTERM, SIGHUP or SIGINT stop it as Stop does (the record says "stopped").
 
 - **Boost by core count**: 1, 2, 3 ... all cores loaded one after another (best core first), 15 s each; a row per step (average and lowest clock, VCORE, PPT, Tctl, what held it back, machine checks) and a plot of the clock against the busy cores.
 - **Clock stretch & frequency**: one core at a time, 10 s each; a verdict per core. A gap of 1.5 % is "possible stretching" (orange), 3 % or more is "stretching" (red, often a Curve Optimizer value too far negative; nothing is changed). While the CPU's requested clock is not confirmed (the owner's check on a real CPU) the verdict is "not measured" (orange), never "no stretching seen".
 - **V/F picture**: each core under light and heavy loads, 8 s a step; a row and a plot of the voltage the CPU used at each clock it reached. It is what the PM table reported, not the SMU's own curve, and says so while the clock's basis is unconfirmed.
-- **Efficiency**: one fixed workload on every core for 60 s: passes per joule, from the package power. Runs are kept; **Compare with** shows the change as a percentage against an earlier run.
+- **Efficiency**: one fixed workload on every core for 60 s: passes per joule, from the package power. Runs are kept; **Compare with** shows the change as a percentage against an earlier run. **Efficiency is refused on a real PC for now**: it needs the package-power (PPT) row, which stays provisional ("not read (waits for a check on a real CPU)") until the real-hardware confirmation, and says so instead of starting.
 
 **Start** is greyed, with the reason, while another SRS load (for example a Core Cycler run) is going. If another program's benchmark
 is running, SRS asks "... Start the check anyway?" and starts on Yes; it never just refuses that. **Save result** writes
@@ -6542,7 +6542,7 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   QTuxTimings' `aod_voltages` module, loaded by you (SRS never loads it).
 - **CPU Tuning (4.0):** tested on one PC. A field that has not been compared with a real CPU reads "not read (waits for a check on a
   real CPU)" or carries "(not checked on a real CPU yet)": this includes the PPT, TDC, EDC and THM limits, so "Held back by" says
-  "not known" on a real PC for now. The four CPU checks have not yet run on a real CPU. Per-core power, C0 and requested clock read
+  "not known" on a real PC for now. The four CPU checks have not yet run on a real CPU, and Efficiency is refused on a real PC until the package-power (PPT) row is confirmed. Per-core power, C0 and requested clock read
   "not mapped". A deferred machine-check error is counted with the uncorrected ones. Reading MSRs needs systemd 253 or newer and the
   `msr` driver; the live EC needs the `ec_sys` module (loaded read only on request, and SRS offers to unload it when it quits).
   A driver loaded after SRS's GPU service started is seen only after `sudo systemctl restart srs-burnerd.service`. The RAPL energy

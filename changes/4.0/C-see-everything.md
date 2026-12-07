@@ -27,7 +27,7 @@ The 4.0 "see everything" chain: a CPU Tuning window and five new report items th
 
 - Tested on one PC; other CPUs and boards may show fields as "not read".
 - Some PM table fields are not yet compared with a real CPU: they read "not read (waits for a check on a real CPU)" or carry "(not checked on a real CPU yet)". So on a real PC the power, current and temperature limits and "Held back by" read "not read" / "not known" until that check is made.
-- The four CPU checks are built and tested on made-up hardware; their first real run is still to come (see Checked on real hardware).
+- The four CPU checks are built and tested on made-up hardware; their first real run is still to come (see Checked on real hardware). Efficiency is refused on a real PC while the package-power (PPT) row is still provisional, until the real-hardware confirmation.
 - Reading MSRs needs systemd 253 or newer (`OpenFile=`) and the `msr` driver. Where either is missing the MSR Viewer says why and shows the list from the last Run as root.
 - A driver (ryzen_smu, `msr`) loaded after SRS's GPU service started is not seen until the service is restarted (`sudo systemctl restart srs-burnerd.service`); the pages say so.
 - `ec_sys` is loaded only on request (`pkexec srs-root --ec-sys load`, read only) and SRS offers to unload it when it quits; a copy you loaded yourself is never unloaded.
