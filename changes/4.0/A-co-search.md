@@ -137,7 +137,10 @@ Task 11 of the CO search (4.0 chain A): the search record, the crash charge and 
   A crash with no core under test (the wait for late errors, the end) is not tied to a core: the result can never be green.
   When every core had its new value (the final run, the wait for late errors) Resume repeats the final run, and a second such
   crash ends the search "not confirmed" (orange, the command line's exit 1); during the per-core part the cut step is tested
-  again. A crash that changes nothing (the value on the core had already failed) still counts: never green.
+  again. A crash that changes nothing (the value on the core had already failed) still counts: never green. A crash while the
+  final run writes the found values one by one is never blamed on the core being written: it is not tied to a core. A crash with
+  a core at its BIOS value (its first step not yet on it, or right after its BIOS check) keeps that core at its BIOS value and
+  makes the result orange: "a crash happened that could not be tied to a core value".
 - **A record cut short is never shown as a result.** A crash or an SRS stop read back from the record is shown "not finished -
   the search was cut short", never "every searched core has a found value".
 - **Resume.** After the PC restarted it charges the crash, then goes on; if the BIOS values changed meanwhile it warns ("CO
@@ -146,8 +149,10 @@ Task 11 of the CO search (4.0 chain A): the search record, the crash charge and 
   back and reads every core: anything else refuses ("restart the PC to get the BIOS values back, then Resume") - a session never
   begins over values that may be the search's own. That step is tested again; a second time on the same step charges it. After a
   Stop the step cut short is tested again; if the PC went down before SRS put the start values back, a note says so (no charge).
-  A stop because another SMU program started asks the user again at Resume (Continue, or close it). Resume takes the run lock
-  before it reads the record.
+  A stop because another SMU program started asks the user again at Resume (Continue, or close it). When the service asks whether
+  to keep the values the CPU still holds (after a kexec, or when its record of the last session was damaged), Resume asks the
+  same Continue / Cancel question as Start; the answer is used once. Resume takes the run lock before it reads the record. Start
+  over sets the record aside (`co-search-run.cleared.json`) rather than deleting it.
 - **For chain D:** one function builds A's sentence about an earlier boot, with a hook for D's words after A's CO words.
 - Tests: `t_charge_*`, `t_crash_*`, `t_resume_*`, `t_record_*`, `t_unsure_rules`, `t_no_resume_after_safety` and the earlier-boot
   hook tests in `tests/co_search_unit.c` (`dist/test/co-run-unit`): a crash of the PC is the 3.2 recipe (the search's process ends

@@ -77,8 +77,9 @@
  * its kernel-log poll (polling the log meanwhile, as a tick would). Task 11: SRS_TEST_CO_CRASH="CORE:VALUE[:PHASE]" (the process
  * _exit(77)s - a stand-in for the PC going down - when CORE reaches VALUE in PHASE, after that step's record: applying / returning
  * before the request, writing 0.3 s into the request (with the made-up SMU's smu-set-pause-ms the service is then inside the set, its
- * record "writing"), testing (the default) before the CO read, late_wait for any CORE:VALUE), SRS_TEST_CO_RETURN_WAIT_MS (the
- * same-boot Resume's wait for the service's last_return, 100 .. 120000; 30000 by default).
+ * record "writing"), testing (the default) before the CO read, idle after a verdict's record, late_wait for any CORE:VALUE),
+ * SRS_TEST_CO_RETURN_WAIT_MS (the same-boot Resume's wait for the service's last_return, 100 .. 120000; 30000 by default),
+ * SRS_TEST_CO_HOLD_BEGIN=/FILE (a Resume, after its checks and before its begin, creates FILE.ready and waits up to 20 s for FILE.go).
  *
  * Fix round 1 / 2: a begin refused because an earlier session of this window is still held ("session-open" / "session-held") ends
  * that session first (ctune_end, ctune_return_check) and begins once more ONLY when the service confirmed it back (the retry sends
@@ -125,8 +126,12 @@ typedef struct {
     int shared_mce, errors_checked, log_lost; char errors_why[160];
     char status[240], end_why[400], tools[160], co_changed[300], table[1200];
     int safety_stop, stopped, rec_kind, rec_own;
-    int crashes_untied;             /* times the PC went down with no core tied to it (late wait), Task 11 */
-    int not_confirmed;              /* Task 11: two untied crashes - the result is orange, exit 1 */
+    int crashes_untied;             /* Task 11: crashes of the PC not tied to a core value - no core under test (late wait, the end, between
+                                       steps, values being written in the final run), a charge that changed nothing (its value had already
+                                       failed), or a charge at a core's BIOS value. Any of them: never green */
+    int not_confirmed;              /* Task 11: two untied crashes while every core had its new value (the final run, the late wait, the end
+                                       after them; record "crashes_late") - the search ends here, orange, exit 1. Untied crashes during the
+                                       per-core part never set it */
     char crash_text[300];           /* "The search stopped: core 3 at CO -28 crashed the PC. Core 3 is marked failed at -28." */
     /* ---- (Task 10) beyond the plan's struct ---- */
     int not_started;                /* the session never began (end_why says why; ask may name a question): nothing was written */
@@ -190,7 +195,8 @@ int  cor_save_summary(const cor_status *st, const cor_cfg *c, char *path, size_t
 enum { COR_CH_CORE,                 /* csr_crash(core_idx, value): the value the crash counts against */
        COR_CH_LATE,                 /* csr_late_error(core_idx): the core was going back to its start value - its last tested value backed
                                        off 2, capped at its BIOS value (a value still on it that already failed: no change, value = it) */
-       COR_CH_UNTIED,               /* no core in flight (late_wait, ending, idle with core -1): crashes_untied++, never green */
+       COR_CH_UNTIED,               /* no core to blame (late_wait, ending, idle with core -1, and applying / returning in the final run,
+                                       where the other cores may already hold their new values): crashes_untied++, never green */
        COR_CH_BAD };                /* the in-flight step cannot be read (unknown phase, a core not in the search, values outside CO):
                                        fail-closed - never charged as a pass; Resume is refused */
 typedef struct { int core_idx, value, kind; char text[300]; } cor_charge;
@@ -199,7 +205,9 @@ typedef struct { int core_idx, value, kind; char text[300]; } cor_charge;
    cpu.earlier_boot object {id, core, co, phase, ...} ONLY when its id is the record's session (svc_id), else NULL (cor_earlier_for) - NULL
    = no service record for that session, or the service not readable. When SRS cannot be sure the new value reached the core it charges
    the less negative of the value before (prev) and the value being written, max(prev, value) (F9, R-d): never a value deeper than one
-   that may have crashed. "ending" and idle with core -1 are nothing in flight (COR_CH_UNTIED) */
+   that may have crashed. "ending" and idle with core -1 are nothing in flight (COR_CH_UNTIED); so is a write during the final run (review
+   I-1). A charge at or above the core's BIOS value (after its BIOS check) keeps it FOUND at its BIOS value, and Resume counts the crash
+   in crashes_untied (review I-2: never green) */
 void cor_charge_of(const csr_state *s, const char *inflight_json, const char *svc_earlier_json, cor_charge *out);
 /* the charge on the decisions (pure, what Resume does with it): CORE = csr_crash(core_idx, value); LATE = csr_late_error(core_idx), except
    a FOUND core whose value (the one it was leaving) is deeper than its found value - that value already failed and was charged by its
@@ -211,7 +219,8 @@ const char *cor_earlier_for(const char *svc_earlier_json, const char *svc_id);
 /* what the record says, for the window and the command line: 1 = a record (st->rec_kind, st->rec_own for LIVE, the rows, the table, the
    counters, end_why, co_changed; crash_text = the charge's words for CRASH / UNSURE-with-an-earlier-boot, the abort's words for ABORTED;
    earlier_boot for a STOPPED one the PC went down under); 0 = none; -1 = a record that cannot be used (st->status says why; *crashed 0).
-   *crashed = CRASH, ABORTED or UNSURE. It reads the service's status for CRASH / UNSURE / STOPPED: up to ~2 s (not the GTK main thread) */
+   *crashed = CRASH, ABORTED or UNSURE. It BLOCKS: it reads the service's status for CRASH / UNSURE / STOPPED (up to ~2 s). It must NOT be
+   called on the GTK main thread (Task 13: a worker thread, then show the result) */
 int  cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed);
 /* Resume a CRASH, ABORTED, UNSURE or STOPPED record; never SAFETY, DONE, LIVE or a record that cannot be used. It takes the run lock FIRST,
    runs the load gate, then reads the record under the lock (3.2 round 2 (a): check-then-act). Refused at once (-1, why): no record, a
@@ -219,18 +228,28 @@ int  cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed);
    ("another SRS window"), a stop for smu-tool-new while that program still runs and the user has not chosen (cor_resume_ignore_smu_tool).
    Otherwise 0, and the controller (as cor_start: never blocking the caller) reads the service, applies the rules below, and begins the
    session; a Resume it refuses ends at once with cor_status.not_started = 1 and end_why (nothing written, the record left as it was):
-     CRASH (and UNSURE with the service's earlier_boot for the session): the charge (cor_charge_of); a second untied crash ends the search
-       not_confirmed (orange, no session). A start that differs from the record's (the BIOS changed): warn, go on - finished and searching
+     CRASH (and UNSURE with the service's earlier_boot for the session): the charge (cor_charge_of); an untied one with every core at its new
+       value repeats the final run, and a second such one ends the search not_confirmed (orange, no session; during the per-core part
+       the cut step is tested again). A start that differs from the record's (the BIOS changed): warn, go on - finished and searching
        cores keep their results, cores still to test (WAIT / BIOS_CHECK) take the new value (co_changed).
      ABORTED (and UNSURE without it): waits up to 30 s for the service's last_return of the old session; failed, still held, or the CO
        read differing from the record's start values: not started, "... restart the PC to get the BIOS values back, then Resume" (a safety
        net, not a choice). The step is tested again; a second abort on the same core and value charges it (3.2 ruling (c)). Never green.
      STOPPED: the step cut short is tested again. A stop whose return was not confirmed, on this boot, takes the ABORTED check first;
        otherwise a different start is the co_changed path. The service's earlier_boot for the session: the note (earlier_boot), no charge.
-   accept_current is never sent by a Resume (a cpu-co-not-reset question ends it not started with ask; Start over answers it) */
+   accept_current is sent by a Resume only as the user's answer (cor_resume_accept_current): a Resume the service refuses with the
+   "the CPU still holds the last session's test values" or "the last session's record was damaged" question ends not_started with
+   ask = CTUNE_ASK_CURRENT; the front end asks Continue / Cancel exactly as for Start, and on Continue calls
+   cor_resume_accept_current(1) and cor_resume again. The cores the service names then become the start values (shown in co_changed:
+   cores still to test start from them, as a Start with Continue would). Such a not-started Resume also lets the next cor_start take
+   accept_current (the question was asked) */
 int  cor_resume(char *why, size_t n);
+/* the user's Continue on CTUNE_ASK_CURRENT at a Resume. yes = 1 is accepted (0) ONLY right after a Resume that ended not_started with that
+   question; else -1 and nothing is kept. Used by the next cor_resume only, then forgotten (never kept for a later run). yes = 0: Cancel */
+int  cor_resume_accept_current(int yes);
 int  cor_resume_ignore_smu_tool(int yes);   /* the user's Continue when the stop was smu-tool-new (R-g): used by the next cor_resume only */
-void cor_record_clear(void);                /* Start over: the record removed (not while a search runs) */
+void cor_record_clear(void);                /* Start over: the record set aside as co-search-run.cleared.json (the evidence is kept; never
+                                               while a search runs here or in another window) */
 
 /* For chain D (IR-7): A's sentence about an earlier boot (the crash text, the STOPPED note, Task 13's banner and Problems-and-errors line)
    is built in ONE function, which adds the registered hook's words after A's CO words */
