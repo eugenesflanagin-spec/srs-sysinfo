@@ -5954,6 +5954,11 @@ The window reads once a second while it is shown, and nothing while it is hidden
   kernel log was read and holds none. Any corrected error turns it orange, any uncorrected, deferred or undecoded one red;
   click the line to list the events, newest first. A kernel log this user cannot read says **not checked**; a log that has
   wrapped says "since the oldest kept line"; lost lines are said, and none of these is ever shown as clean.
+- **Pause.** **Pause** stops all reading and keeps what is on screen; the status line says "Paused at hh:mm:ss", the numbers and
+  the machine-check strip turn grey and the strip says "not watching". If the readings stop for 3 seconds or more, the
+  page says "No new reading for N s" and greys the numbers the same way. Grey never means "all clear".
+- **Copy report** is masked by **Options -> Redact** like every other copy, and "Held back by" is green only when all four
+  limits were read and checked.
 - **When a reading is not there** the page says why and what to do (for example: install and load the ryzen_smu driver),
   and shows "not read", never 0.
 

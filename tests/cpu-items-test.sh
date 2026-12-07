@@ -66,7 +66,11 @@ if [ "$NC" -ge 1 ] && [ "$NC" -le 8 ]; then
     O=$(SRS_TESTING=1 SRS_TEST_CPUSEE_CONFIRMED=$CONF SRS_RSMU_DIR=$TMP/s run '[cpu-monitor]')
     hasnt "$O" "$NOTREAD" "no \"not read\" left"
     has "$O" "Held back by" "the Held back by line"
-    has "$O" "Not held by a power, current or temperature limit" "53 of 142 W, 49 of 108 A ...: none holds it (Tctl of this PC permitting)"
+    has "$O" "Not held back by the limits that were read (4 of 4 read" "53 of 142 W, 49 of 108 A ...: none holds it, but the rows are not checked on a real CPU yet, so never the green \"Not held by\" (Tctl of this PC permitting)"
+    hasnt "$O" "Not held by a power" "  ... no green \"Not held by\" line"
+    O=$(SRS_TESTING=1 SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt SRS_RSMU_DIR=$TMP/s run '[cpu-monitor]')
+    has "$O" "Not held back by the limits that were read (1 of 4 read; TDC, EDC, THM not read" "only PPT read: one of four, the others named as not read"
+    hasnt "$O" "Not held by a power" "  ... never \"Not held by\"" 
 else
     echo "  skip  this PC has $NC cores (the core decode needs 1 .. 8)"
 fi

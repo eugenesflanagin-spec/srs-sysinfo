@@ -18,6 +18,8 @@
 #include "sec.h"
 
 #include <limits.h>
+#include <signal.h>
+#include <sys/wait.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -35,13 +37,21 @@ typedef struct {
 } ctw_msg;
 
 /* the sampler's own state: owned by its thread (which frees it); the window holds a pointer only until it asks it to quit */
+typedef struct ctw_thr ctw_thr;
 typedef struct {
     GMutex mu;
     GCond cv;
     int active, quit;
     unsigned gen;
     char root[PATH_MAX];
+    ctw_thr *thr;
 } ctw_samp;
+/* every sampler thread is kept here (not in the sampler's own struct, which the thread frees) until it has been JOINED: shutdown and
+   the next window build wait on this state, so SRS never reaches exit() while a thread is still unwinding (fix round 1, review I-1) */
+struct ctw_thr { GThread *th; int done; };
+static GMutex g_thr_mu;
+static GCond g_thr_cv;
+static GList *g_thr;
 
 static struct {
     GtkWidget *win, *nb, *box[CTW_TAB_N], *page[CTW_TAB_N], *guide, *copy;
@@ -54,7 +64,6 @@ static struct {
     char *copied;                /* tests: the last report copied */
 } G;
 static unsigned g_gen_next;
-static volatile gint g_live;     /* sampler threads still running (ctw_shutdown waits for them, bounded) */
 
 static int testing(void)
 {
@@ -120,6 +129,7 @@ static gpointer samp_main(gpointer p)
         m->k = k;
         g_idle_add(msg_apply, m);
         g_mutex_lock(&sp->mu);
+        if (testing() && getenv("SRS_TEST_CTW_STALL")) while (!sp->quit) g_cond_wait(&sp->cv, &sp->mu);   /* test: a read that never ends */
         while (!sp->quit && sp->active && g_get_monotonic_time() < next) g_cond_wait_until(&sp->cv, &sp->mu, next);
         g_mutex_unlock(&sp->mu);
     }
@@ -127,9 +137,39 @@ static gpointer samp_main(gpointer p)
     if (testing()) fprintf(stderr, "SRS-TEST: cpu tuning sampler stopped\n");
     g_mutex_clear(&sp->mu);
     g_cond_clear(&sp->cv);
-    g_free(sp);
-    g_atomic_int_dec_and_test(&g_live);
+    {
+        ctw_thr *t = sp->thr;
+        g_free(sp);
+        g_mutex_lock(&g_thr_mu);
+        t->done = 1;   /* the very last thing: nothing of the sampler is used after this */
+        g_cond_broadcast(&g_thr_cv);
+        g_mutex_unlock(&g_thr_mu);
+    }
     return NULL;
+}
+
+/* join every sampler thread that has finished (all = wait up to ms for the others first) */
+static void thr_reap(int wait_ms)
+{
+    gint64 end = g_get_monotonic_time() + (gint64)wait_ms * 1000;
+    GList *l, *next;
+    g_mutex_lock(&g_thr_mu);
+    for (;;) {
+        int pending = 0;
+        for (l = g_thr; l; l = l->next) if (!((ctw_thr *)l->data)->done) pending++;
+        if (!pending || !wait_ms || !g_cond_wait_until(&g_thr_cv, &g_thr_mu, end)) break;
+    }
+    for (l = g_thr; l; l = next) {
+        ctw_thr *t = l->data;
+        next = l->next;
+        if (!t->done) continue;
+        g_thr = g_list_delete_link(g_thr, l);
+        g_mutex_unlock(&g_thr_mu);
+        g_thread_join(t->th);   /* it has left every use of shared state */
+        g_free(t);
+        g_mutex_lock(&g_thr_mu);
+    }
+    g_mutex_unlock(&g_thr_mu);
 }
 
 static void samp_set_active(int on)
@@ -145,16 +185,19 @@ static void samp_set_active(int on)
 static void samp_start(void)
 {
     ctw_samp *sp = g_new0(ctw_samp, 1);
-    GThread *th;
+    ctw_thr *t = g_new0(ctw_thr, 1);
     g_mutex_init(&sp->mu);
     g_cond_init(&sp->cv);
     sp->gen = G.gen;
     snprintf(sp->root, sizeof sp->root, "%s", sys_root());
+    sp->thr = t;
     G.samp = sp;
-    g_atomic_int_inc(&g_live);
-    th = g_thread_try_new("srs-ctw-sampler", samp_main, sp, NULL);
-    if (th) g_thread_unref(th);
-    else { G.samp = NULL; g_atomic_int_dec_and_test(&g_live); g_mutex_clear(&sp->mu); g_cond_clear(&sp->cv); g_free(sp); }
+    thr_reap(0);   /* the threads of windows closed before are joined now */
+    g_mutex_lock(&g_thr_mu);
+    t->th = g_thread_try_new("srs-ctw-sampler", samp_main, sp, NULL);
+    if (t->th) g_thr = g_list_prepend(g_thr, t);
+    g_mutex_unlock(&g_thr_mu);
+    if (!t->th) { G.samp = NULL; g_mutex_clear(&sp->mu); g_cond_clear(&sp->cv); g_free(sp); g_free(t); }
 }
 
 static void samp_stop(void)
@@ -170,16 +213,16 @@ static void samp_stop(void)
 
 void ctw_shutdown(void)
 {
-    int i;
+    if (G.win) gtk_widget_destroy(G.win);   /* the window must not stay on screen behind the unload question (its destroy stops the sampler) */
     samp_stop();
-    for (i = 0; i < CTW_JOIN_MS / 10 && g_atomic_int_get(&g_live) > 0; i++) g_usleep(10000);   /* bounded: SRS ends anyway */
+    thr_reap(CTW_JOIN_MS);   /* bounded: a read that is stuck in the service is left (SRS ends anyway) */
 }
 
 /* ---------------------------------------------------------------- the window */
 
 static void on_map(GtkWidget *w, gpointer d) { (void)w; (void)d; G.mapped = 1; samp_set_active(!G.paused); }
 static void on_unmap(GtkWidget *w, gpointer d) { (void)w; (void)d; G.mapped = 0; samp_set_active(0); }
-void ctw_sampler_pause(int paused) { G.paused = paused != 0; samp_set_active(G.mapped && !G.paused); }
+void ctw_sampler_pause(int paused) { G.paused = paused != 0; samp_set_active(G.mapped && !G.paused); ctwm_paused(G.paused); }
 
 static void on_destroy(GtkWidget *w, gpointer d)
 {
@@ -214,13 +257,19 @@ static void on_guide(GtkButton *b, gpointer d)
     }
 }
 
+static void (*g_clip)(const char *);
+void ctw_set_copy_hook(void (*f)(const char *text)) { g_clip = f; }
+
 static void on_copy(GtkButton *b, gpointer d)
 {
     char *t = ctwm_report_text();
     (void)b; (void)d;
     if (!t) return;
-    gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), t, -1);
-    gtk_clipboard_store(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+    if (g_clip) g_clip(t);   /* Options > Redact, like every other Copy */
+    else {
+        gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), t, -1);
+        gtk_clipboard_store(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+    }
     g_free(G.copied);
     G.copied = t;
 }
@@ -337,16 +386,20 @@ static void unload_say(const char *text)
     gtk_widget_destroy(m);
 }
 
+#define CTW_UNLOAD_TIMEOUT_S 120   /* a password prompt nobody answers must not keep a closed SRS in the process list */
+
 static void unload_run(void)
 {
-    const char *pk = getenv("SRS_TEST_PKEXEC");
-    char *argv[6], *root = NULL, *err = NULL, msg[600];
-    int st = 0, ok, n = 0;
+    const char *pk = getenv("SRS_TEST_PKEXEC"), *tmo = getenv("SRS_TEST_CTW_UNLOAD_TIMEOUT_S");
+    char *argv[6], *root = NULL, msg[600];
+    int st = 0, n = 0, limit = CTW_UNLOAD_TIMEOUT_S, ok, done = 0, i;
+    GPid pid = 0;
     GError *ge = NULL;
     if (testing()) {   /* a test never runs the real pkexec: only an absolute stand-in named by the test */
         if (!pk || pk[0] != '/') { fprintf(stderr, "SRS-TEST: ec_sys unload: would run pkexec srs-root --ec-sys unload\n"); return; }
         argv[n++] = (char *)pk;
         argv[n++] = "srs-root";
+        if (tmo && atoi(tmo) > 0) limit = atoi(tmo);
     } else {
         root = srs_root_path();
         argv[n++] = !access("/usr/bin/pkexec", X_OK) ? "/usr/bin/pkexec" : "pkexec";
@@ -355,19 +408,32 @@ static void unload_run(void)
     argv[n++] = "--ec-sys";
     argv[n++] = "unload";
     argv[n] = NULL;
-    /* SRS's window is gone and the password prompt is pkexec's own, so waiting here freezes nothing */
-    ok = g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL, NULL, NULL, NULL, &err, &st, &ge);
+    /* SRS's windows are gone and the password prompt is pkexec's own, so waiting here freezes nothing; but not for ever */
+    ok = g_spawn_async_with_pipes(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+                                  NULL, NULL, &pid, NULL, NULL, NULL, &ge);
     if (!ok) { snprintf(msg, sizeof msg, "Could not start pkexec: %s. Unload it yourself: pkexec srs-root --ec-sys unload", ge ? ge->message : "unknown error"); unload_say(msg); }
-    else if (g_spawn_check_exit_status(st, NULL)) {
-        int code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
-        if (code == 126 || code == 127) { if (testing()) unload_say("not unloaded (the password prompt was cancelled)"); }
-        else {
-            snprintf(msg, sizeof msg, "The EC reader (ec_sys) was not unloaded (exit %d). Try again with: pkexec srs-root --ec-sys unload", code);
-            unload_say(msg);
+    else {
+        gint64 end = g_get_monotonic_time() + (gint64)limit * G_USEC_PER_SEC;
+        while (!done && g_get_monotonic_time() < end) {
+            if (waitpid(pid, &st, WNOHANG) == pid) done = 1; else g_usleep(50000);
         }
+        if (!done) {   /* the one process this started: ask it to end, then make it */
+            kill(pid, SIGTERM);
+            for (i = 0; i < 40 && !done; i++) { if (waitpid(pid, &st, WNOHANG) == pid) done = 1; else g_usleep(50000); }
+            if (!done) { kill(pid, SIGKILL); waitpid(pid, &st, 0); }
+            snprintf(msg, sizeof msg, "The EC reader (ec_sys) was not unloaded: no answer from the password prompt within %d s. Try again with: pkexec srs-root --ec-sys unload", limit);
+            unload_say(msg);
+        } else if (g_spawn_check_exit_status(st, NULL)) {
+            int code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+            if (code == 126 || code == 127) { if (testing()) unload_say("not unloaded (the password prompt was cancelled)"); }
+            else {
+                snprintf(msg, sizeof msg, "The EC reader (ec_sys) was not unloaded (exit %d). Try again with: pkexec srs-root --ec-sys unload", code);
+                unload_say(msg);
+            }
+        }
+        g_spawn_close_pid(pid);
     }
     if (ge) g_error_free(ge);
-    g_free(err);
     g_free(root);
 }
 
@@ -379,7 +445,7 @@ void ctw_exit_offer(void)
     if (!chr_ec_loaded_by_srs(path, sizeof path)) return;   /* only an ec_sys SRS's own marker names; a module the user loaded is never offered */
     if (testing() && ans && *ans) {
         yes = !strcmp(ans, "yes");
-        fprintf(stderr, "SRS-TEST: ec_sys unload question shown, answered %s\n", yes ? "yes" : "no");
+        fprintf(stderr, "SRS-TEST: ec_sys unload question shown, answered %s, CPU Tuning window %s\n", yes ? "yes" : "no", G.win ? "still open" : "closed");
     } else {
         GtkWidget *m = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "Unload the EC reader (ec_sys) that SRS loaded?");
         gtk_window_set_title(GTK_WINDOW(m), "EC reader");
@@ -431,6 +497,12 @@ static void dump(void)
         char *c = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
         fprintf(g_tlog, "clipboard: %zu bytes%s\n", c ? strlen(c) : (size_t)0, c && strstr(c, "[cpu-monitor]") && strstr(c, "[machine-checks]") ? " (cpu-monitor and machine-checks)" : "");
         fprintf(g_tlog, "copied-has-host: %d\n", G.copied && strstr(G.copied, "\\\\") ? 1 : 0);
+        {
+            const char *h = strstr(G.copied, "Held back by"), *probe = getenv("SRS_TEST_CTW_PROBE");
+            fprintf(g_tlog, "copied-held: %.*s\n", h ? (int)strcspn(h, "\n") : 0, h ? h : "");
+            fprintf(g_tlog, "copied-not-held-by: %d\n", strstr(G.copied, "Not held by a power") ? 1 : 0);
+            if (probe && *probe) fprintf(g_tlog, "clipboard-probe: %d\n", c && strstr(c, probe) ? 1 : 0);
+        }
         g_free(c);
     }
     gtk_window_get_size(GTK_WINDOW(G.win), &w, &h);
@@ -440,14 +512,23 @@ static void dump(void)
     fflush(g_tlog);
 }
 
+/* tests: SRS's main window closes, so the exit path runs. Destroying one window can destroy others (and gtk_window_list_toplevels does not
+   hold a reference): each window is referenced first and skipped when it is already being destroyed (fix round 1, review I-1: this
+   loop used the list after a window in it had been freed, and crashed about one run in ten) */
 static void quit_srs(void)
 {
-    GList *l, *k;
+    GList *l, *k, *keep = NULL;
     int n = 0;
     l = gtk_window_list_toplevels();
     for (k = l; k; k = k->next)
-        if (k->data != (gpointer)G.win && GTK_IS_WINDOW(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data))) { gtk_widget_destroy(GTK_WIDGET(k->data)); n++; }
+        if (k->data != (gpointer)G.win && GTK_IS_WINDOW(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data))) keep = g_list_prepend(keep, g_object_ref(k->data));
     g_list_free(l);
+    for (k = keep; k; k = k->next) {
+        GtkWidget *w = k->data;
+        if (!gtk_widget_in_destruction(w) && GTK_IS_WINDOW(w)) { gtk_widget_destroy(w); n++; }
+        g_object_unref(w);
+    }
+    g_list_free(keep);
     if (!n) gtk_main_quit();
 }
 

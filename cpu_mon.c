@@ -264,6 +264,52 @@ static void limit_line(srs_out *o, const cpm_sample *s, int i)
     so_kv(o, lim_label[i], C_BLACK, b);
 }
 
+/* the rows behind the four limits: 1 = every one is checked on a real CPU (the map's flag) */
+static int limit_rows_checked(const cpm_sample *s)
+{
+    static const int ids[7] = { CPMF_PPT_LIMIT, CPMF_PPT, CPMF_TDC_LIMIT, CPMF_TDC, CPMF_EDC_LIMIT, CPMF_EDC, CPMF_THM_LIMIT };
+    int i, k, nf;
+    const cpm_field *f = s->pm_ok ? cpm_fields(s->pm.version, &nf) : NULL;
+    if (!f) return 0;
+    for (k = 0; k < 7; k++) {
+        int found = 0;
+        for (i = 0; i < nf; i++) if (f[i].id == ids[k]) { found = 1; if (!f[i].checked) return 0; }
+        if (!found) return 0;
+    }
+    return 1;
+}
+
+int cpm_held_back_with(const cpm_sample *s, int assume_checked, char *b, size_t n)
+{
+    static const char *const nm[4] = { "PPT", "TDC", "EDC", "THM" };
+    int i, known = 0;
+    for (i = 0; i < 4; i++) known += s->use[i] >= 0;
+    if (s->limiter == CPM_LIM_UNKNOWN) { snprintf(b, n, "not known (the limits are not read)"); return CPM_HELD_UNKNOWN; }
+    if (s->limiter != CPM_LIM_NONE) {
+        int u = s->limiter - CPM_LIM_PPT;
+        snprintf(b, n, "%s (%.0f of %.0f %s)", cpm_limiter_word(s->limiter), s->limit_value[u], s->limit_limit[u], lim_unit[u]);
+        return CPM_HELD_NAMED;
+    }
+    if (known == 4 && (assume_checked || limit_rows_checked(s))) {
+        snprintf(b, n, "Not held by a power, current or temperature limit (the boost curve, Fmax or the load decides)");
+        return CPM_HELD_CLEAN;
+    }
+    snprintf(b, n, "Not held back by the limits that were read (%d of 4 read", known);
+    if (known < 4) {
+        size_t l = strlen(b);
+        int first = 1;
+        snprintf(b + l, n - l, "; ");
+        for (i = 0; i < 4; i++) if (s->use[i] < 0) { l = strlen(b); snprintf(b + l, n - l, "%s%s", first ? "" : ", ", nm[i]); first = 0; }
+        l = strlen(b);
+        snprintf(b + l, n - l, " not read");
+    }
+    if (!assume_checked && !limit_rows_checked(s)) { size_t l = strlen(b); snprintf(b + l, n - l, "; not all checked on a real CPU yet"); }
+    { size_t l = strlen(b); snprintf(b + l, n - l, ")"); }
+    return CPM_HELD_PARTIAL;
+}
+
+int cpm_held_back(const cpm_sample *s, char *b, size_t n) { return cpm_held_back_with(s, 0, b, n); }
+
 static void cell_state(const cpm_sample *s, int cpmc, int k, char *b, size_t n)
 {
     const cpm_cfield *cf = NULL;
@@ -299,13 +345,9 @@ void cpm_render_monitor(struct srs_out *o, const cpm_sample *s, const struct cs_
     so_b(o, C_VALUE, "What holds the CPU back");
     so_par(o);
     for (i = 0; i < 4; i++) limit_line(o, s, i);
-    if (s->limiter == CPM_LIM_UNKNOWN) so_kv(o, "Held back by", C_GRAY, "not known");
-    else if (s->limiter == CPM_LIM_NONE)
-        so_kv(o, "Held back by", C_GREEN, "Not held by a power, current or temperature limit (the boost curve, Fmax or the load decides)");
-    else {
-        int u = s->limiter - CPM_LIM_PPT;
-        snprintf(b, sizeof b, "%s (%.0f of %.0f %s)", cpm_limiter_word(s->limiter), s->limit_value[u], s->limit_limit[u], lim_unit[u]);
-        so_kv(o, "Held back by", C_ORANGE, b);
+    {
+        int kind = cpm_held_back(s, b, sizeof b);
+        so_kv(o, "Held back by", kind == CPM_HELD_CLEAN ? C_GREEN : kind == CPM_HELD_NAMED ? C_ORANGE : C_GRAY, b);
     }
     so_par(o);
     so_b(o, C_VALUE, "Clocks and policy");

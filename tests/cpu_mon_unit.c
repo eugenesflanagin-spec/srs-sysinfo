@@ -151,6 +151,35 @@ static void t_cpm_limiter(void)
     CHECK(cpm_limiter(f) == CPM_LIM_PPT, "t_cpm_limiter: 95 % names the limiter");
 }
 
+/* fix round 1 (review I-4): ONE rule for "Held back by": green only with all four limits read AND checked; the report, the Expert item
+   and the window's band all call cpm_held_back */
+static void t_cpm_held_back(void)
+{
+    cpm_sample s;
+    float t[1024];
+    char *r, b[300];
+    mkpm(t);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt_limit,ppt", 1);   /* only ONE of the four limits is read */
+    cpm_sample_read(pmd, root, &s);
+    r = render(&s);
+    CHECK(s.limiter == CPM_LIM_NONE && s.use[CPM_USE_PPT] >= 0 && s.use[CPM_USE_TDC] < 0, "t_cpm_held_back: one limit read: the limiter alone says none (the reason for the rule)");
+    CHECK(cpm_held_back(&s, b, sizeof b) == CPM_HELD_PARTIAL && strstr(b, "(1 of 4 read; TDC, EDC, THM not read"), "t_cpm_held_back: one of four read: PARTIAL, and it names the three not read");
+    CHECK(!strstr(r, "Not held by a power") && line_has(r, "Held back by", "Not held back by the limits that were read (1 of 4 read; TDC, EDC, THM not read"),
+          "t_cpm_held_back: the report says so and never \"Not held by a power, current or temperature limit\"");
+    free(r);
+    setenv("SRS_TEST_CPUSEE_CONFIRMED", ALLCONF, 1);   /* all four read, none near 95 %, but the rows are not checked on a real CPU yet */
+    cpm_sample_read(pmd, root, &s);
+    CHECK(s.use[0] >= 0 && s.use[1] >= 0 && s.use[2] >= 0 && s.use[3] >= 0 && s.limiter == CPM_LIM_NONE, "t_cpm_held_back: all four read and under 95 %");
+    CHECK(cpm_held_back(&s, b, sizeof b) == CPM_HELD_PARTIAL && strstr(b, "not all checked on a real CPU yet") && !strstr(b, "Not held by"),
+          "t_cpm_held_back: ... rows not checked yet: PARTIAL, not green");
+    CHECK(cpm_held_back_with(&s, 1, b, sizeof b) == CPM_HELD_CLEAN && strstr(b, "Not held by a power, current or temperature limit"),
+          "t_cpm_held_back: ... with every row checked (C-1 done): CLEAN, the one green line");
+    s.use[CPM_USE_TDC] = -1;
+    CHECK(cpm_held_back_with(&s, 1, b, sizeof b) == CPM_HELD_PARTIAL, "t_cpm_held_back: even with every row checked, one limit not read is PARTIAL");
+    unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
+}
+
 static void t_cpm_eclk(void)
 {
     cpm_sample s;
@@ -214,7 +243,8 @@ static void t_cpm_provisional_not_read(void)
     r = render(&s);
     CHECK(NEAR(s.use[CPM_USE_PPT], 53.0 / 142 * 100) && NEAR(s.use[CPM_USE_TDC], 49.0 / 108 * 100) && NEAR(s.use[CPM_USE_EDC], 72.0 / 161 * 100),
           "t_cpm_provisional_not_read: with the test hook the PPT / TDC / EDC uses appear");
-    CHECK(s.limiter == CPM_LIM_NONE && strstr(r, "Not held by a power, current or temperature limit"), "t_cpm_provisional_not_read: ... and the limiter says none holds it");
+    CHECK(s.limiter == CPM_LIM_NONE && strstr(r, "Not held back by the limits that were read (4 of 4 read") && !strstr(r, "Not held by a power"),
+          "t_cpm_provisional_not_read: ... none is at its limit, but rows are not checked on a real CPU yet: never the green \"Not held by\"");
     CHECK(line_has(r, cpm_field_by_key(0x540104, "tdc_limit")->label, "108") && line_has(r, cpm_field_by_key(0x540104, "tdc_limit")->label, UNCHK),
           "t_cpm_provisional_not_read: a hooked provisional row that was never checked shows its value and the unchecked mark");
     CHECK(line_has(r, cpm_field_by_key(0x540104, "ppt_limit")->label, "142") && !line_has(r, cpm_field_by_key(0x540104, "ppt_limit")->label, UNCHK),
@@ -390,6 +420,7 @@ int main(void)
     setenv("SRS_BASE_CLOCK_MHZ", "104", 1);
     mktree();
     t_cpm_limiter();
+    t_cpm_held_back();
     t_cpm_eclk();
     t_cpm_unchecked_mark();
     t_cpm_provisional_not_read();

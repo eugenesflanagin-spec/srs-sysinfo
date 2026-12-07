@@ -48,8 +48,14 @@ static struct {
     unsigned gen;                              /* a new number each time the window closes: a late CO answer is dropped */
     /* Monitor */
     GtkWidget *reason, *tile[T_N], *held, *status, *chart, *strip, *strip_events, *pause;
-    char tile_txt[T_N][200], held_txt[300], strip_txt[500], strip_col[12], reason_txt[400];
+    char tile_txt[T_N][200], held_txt[300], strip_txt[500], strip_txt_shown[600], strip_col[12], reason_txt[400];
     int strip_nev;
+    /* freshness (review I-3): what the band shows is live only while the sampler runs and keeps up */
+    int tile_grey[T_N], dim, paused, resuming;
+    const char *held_col, *strip_colr;
+    gint64 last_us, mapped_us;
+    char status_txt[260], live_txt[260], paused_at[16];
+    guint tick;
     double ppt[NHIST], clk[NHIST];
     int hn, hhead, clk_src;                    /* history length, next slot; clk_src: 1 = SMU effective clock, 2 = cpufreq */
     double ppt_limit;
@@ -198,50 +204,99 @@ static void fab_text(const cpm_sample *s, char *b, size_t n, int *grey)
     }
 }
 
-/* "Held back by": a limit is named only when its use is 95 % or more; "not held back" only when every limit was read and checked */
+/* "Held back by": cpu_mon.c's one rule (cpm_held_back: green only with all four limits read and checked) */
 static void held_text(const cpm_sample *s, char *b, size_t n, const char **col)
 {
-    int i, known = 0, unchecked = 0;
-    for (i = 0; i < 4; i++) known += s->use[i] >= 0;
-    if (s->pm_ok) {
-        static const int fl[4] = { CPMF_PPT_LIMIT, CPMF_TDC_LIMIT, CPMF_EDC_LIMIT, CPMF_THM_LIMIT }, fv[4] = { CPMF_PPT, CPMF_TDC, CPMF_EDC, CPMF_HOTSPOT };
-        for (i = 0; i < 4; i++) { const cpm_field *a = fld(s, fl[i]), *c = fld(s, fv[i]); if ((a && !a->checked) || (c && !c->checked && i != CPM_USE_THM)) unchecked = 1; }
+    switch (cpm_held_back(s, b, n)) {
+    case CPM_HELD_CLEAN: *col = C_OK; break;
+    case CPM_HELD_NAMED: *col = C_WARN; break;
+    default: *col = GREY; break;
     }
-    if (s->limiter == CPM_LIM_UNKNOWN) { snprintf(b, n, "not known (the limits are not read)"); *col = GREY; }
-    else if (s->limiter == CPM_LIM_NONE) {
-        if (known == 4 && !unchecked) { snprintf(b, n, "Not held back by a power, current or temperature limit (the boost curve, Fmax or the load decides)"); *col = C_OK; }
-        else {
-            snprintf(b, n, "Not held back by the limits that were read (%d of 4 read%s)", known, unchecked ? ", not all checked on a real CPU yet" : "");
-            *col = GREY;
-        }
-    } else {
-        int u = s->limiter - CPM_LIM_PPT;
-        snprintf(b, n, "%s (%.0f of %.0f %s)", cpm_limiter_word(s->limiter), s->limit_value[u], s->limit_limit[u], u == CPM_USE_PPT ? "W" : u == CPM_USE_THM ? "\xC2\xB0" "C" : "A");
-        *col = C_WARN;
+}
+
+/* the band and the strip as they should look now: dim = not live (paused, waiting for the first reading after a pause, or no reading
+   for 3 s): every tile, "Held back by" and the strip are grey, and the strip says it is not watching */
+static void render_state(void)
+{
+    int i;
+    for (i = 0; i < T_N; i++) set_markup(M.tile[i], M.tile_txt[i], (M.dim || M.tile_grey[i]) ? GREY : NULL, 0);
+    set_markup(M.held, M.held_txt, M.dim ? GREY : M.held_col, !M.dim && strcmp(M.held_col, GREY) != 0);
+    if (M.strip) {
+        char t[600];
+        const char *col = M.dim ? GREY : M.strip_colr;
+        snprintf(t, sizeof t, "%s%s", M.strip_txt, M.dim ? (M.paused ? " (paused: not watching)" : " (no new reading: not watching)") : "");
+        set_markup(gtk_expander_get_label_widget(GTK_EXPANDER(M.strip)), t, col, strcmp(col, GREY) != 0);
+        snprintf(M.strip_col, sizeof M.strip_col, "%s", !strcmp(col, C_OK) ? "green" : !strcmp(col, C_BAD) ? "red" : !strcmp(col, C_WARN) ? "orange" : "grey");
+        snprintf(M.strip_txt_shown, sizeof M.strip_txt_shown, "%s", t);
     }
+}
+
+static void status_set(const char *t)
+{
+    snprintf(M.status_txt, sizeof M.status_txt, "%s", t);
+    gtk_label_set_text(GTK_LABEL(M.status), t);
+}
+
+/* paused, resuming or stale: decided from the clock, once a second and whenever something changes */
+static void freshness(void)
+{
+    gint64 now = g_get_monotonic_time(), from = M.last_us > M.mapped_us ? M.last_us : M.mapped_us;
+    int dim, secs = from ? (int)((now - from) / G_USEC_PER_SEC) : 0;
+    char t[260];
+    if (!M.status) return;
+    if (M.paused) {
+        snprintf(t, sizeof t, "Paused at %s: the numbers below are not updating (nothing is being read).", M.paused_at);
+        dim = 1;
+    } else if (M.resuming) {
+        snprintf(t, sizeof t, "Reading again...");
+        dim = 1;
+    } else if (M.have && secs >= 3 && gtk_widget_get_mapped(M.chart)) {
+        snprintf(t, sizeof t, "No new reading for %d s: the numbers below are old.", secs);
+        dim = 1;
+    } else { dim = 0; snprintf(t, sizeof t, "%s", M.live_txt); }
+    M.dim = dim;
+    status_set(t);
+    render_state();
+}
+
+static gboolean fresh_tick(gpointer d) { (void)d; if (M.status) freshness(); return M.status ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE; }
+
+void ctwm_paused(int paused)
+{
+    if (!M.status) return;
+    if (paused && !M.paused) {
+        GDateTime *n = g_date_time_new_now_local();
+        char *f = g_date_time_format(n, "%H:%M:%S");
+        snprintf(M.paused_at, sizeof M.paused_at, "%s", f ? f : "");
+        g_free(f);
+        g_date_time_unref(n);
+    }
+    M.paused = paused;
+    M.resuming = !paused;   /* the old numbers stay grey until the first new reading */
+    freshness();
 }
 
 static void band_update(const cpm_sample *s)
 {
-    int i, grey;
+    int i;
     char b[300];
     const char *col;
-    for (i = 0; i < 4; i++) { limit_text(s, i, M.tile_txt[i], sizeof M.tile_txt[i], &grey); set_markup(M.tile[i], M.tile_txt[i], grey ? GREY : NULL, 0); }
-    volt_text(s, CPMF_VCORE, M.tile_txt[T_VCORE], sizeof M.tile_txt[T_VCORE], &grey); set_markup(M.tile[T_VCORE], M.tile_txt[T_VCORE], grey ? GREY : NULL, 0);
-    volt_text(s, CPMF_VDDCR_SOC, M.tile_txt[T_SOC], sizeof M.tile_txt[T_SOC], &grey); set_markup(M.tile[T_SOC], M.tile_txt[T_SOC], grey ? GREY : NULL, 0);
-    fab_text(s, M.tile_txt[T_FAB], sizeof M.tile_txt[T_FAB], &grey); set_markup(M.tile[T_FAB], M.tile_txt[T_FAB], grey ? GREY : NULL, 0);
-    if (s->base_mhz > 0) { snprintf(M.tile_txt[T_ECLK], sizeof M.tile_txt[T_ECLK], "%.1f MHz (x %.3f of 100 MHz)", s->base_mhz, s->ratio); grey = 0; }
-    else { snprintf(M.tile_txt[T_ECLK], sizeof M.tile_txt[T_ECLK], "not measured (needs an invariant TSC and ACPI CPPC nominal_freq)"); grey = 1; }
-    set_markup(M.tile[T_ECLK], M.tile_txt[T_ECLK], grey ? GREY : NULL, 0);
+    for (i = 0; i < 4; i++) limit_text(s, i, M.tile_txt[i], sizeof M.tile_txt[i], &M.tile_grey[i]);
+    volt_text(s, CPMF_VCORE, M.tile_txt[T_VCORE], sizeof M.tile_txt[T_VCORE], &M.tile_grey[T_VCORE]);
+    volt_text(s, CPMF_VDDCR_SOC, M.tile_txt[T_SOC], sizeof M.tile_txt[T_SOC], &M.tile_grey[T_SOC]);
+    fab_text(s, M.tile_txt[T_FAB], sizeof M.tile_txt[T_FAB], &M.tile_grey[T_FAB]);
+    if (s->base_mhz > 0) { snprintf(M.tile_txt[T_ECLK], sizeof M.tile_txt[T_ECLK], "%.1f MHz (x %.3f of 100 MHz)", s->base_mhz, s->ratio); M.tile_grey[T_ECLK] = 0; }
+    else { snprintf(M.tile_txt[T_ECLK], sizeof M.tile_txt[T_ECLK], "not measured (needs an invariant TSC and ACPI CPPC nominal_freq)"); M.tile_grey[T_ECLK] = 1; }
     held_text(s, M.held_txt, sizeof M.held_txt, &col);
-    set_markup(M.held, M.held_txt, col, strcmp(col, GREY) != 0);
+    M.held_col = col;
     pm_reason(s, M.reason_txt, sizeof M.reason_txt);
     gtk_label_set_text(GTK_LABEL(M.reason), M.reason_txt);
     gtk_widget_set_visible(M.reason, M.reason_txt[0] != 0);
     if (s->pm_ok) snprintf(b, sizeof b, "SMU PM table: %s%s. Updated once a second.", s->pm_why[0] ? s->pm_why : "read",
                            s->pm_age_s > 0.05 ? " (the limiter's copy from a moment ago)" : "");
     else snprintf(b, sizeof b, "Updated once a second.");
-    gtk_label_set_text(GTK_LABEL(M.status), b);
+    snprintf(M.live_txt, sizeof M.live_txt, "%s", b);
+    freshness();
 }
 
 /* ---------------------------------------------------------------- the machine-check strip */
@@ -264,8 +319,8 @@ static void strip_update(const mcm_counts *k, int have_k)
         col = (sev || nd) ? C_BAD : k->total.corrected ? C_WARN : (k->lost || k->wrapped || k->trimmed || k->why[0]) ? C_WARN : C_OK;
     }
     snprintf(M.strip_txt, sizeof M.strip_txt, "%s", t);
-    snprintf(M.strip_col, sizeof M.strip_col, "%s", !strcmp(col, C_OK) ? "green" : !strcmp(col, C_BAD) ? "red" : !strcmp(col, C_WARN) ? "orange" : "grey");
-    set_markup(gtk_expander_get_label_widget(GTK_EXPANDER(M.strip)), t, col, strcmp(col, GREY) != 0);
+    M.strip_colr = col;
+    render_state();
     bad = have_k && k->checked ? k->total.corrected + k->total.uncorr_or_deferred + k->total.uncorrected + k->total.deferred + k->total.undecoded : 0;
     shown = have_k && k->checked ? k->nlast : 0;
     M.strip_nev = shown;
@@ -399,6 +454,8 @@ static void on_pause(GtkToggleButton *b, gpointer d)
     ctw_sampler_pause(gtk_toggle_button_get_active(b));
 }
 
+static void on_chart_map(GtkWidget *w, gpointer d) { (void)w; (void)d; M.mapped_us = g_get_monotonic_time(); }   /* shown again: a grace second for the next reading */
+
 GtkWidget *ctwm_monitor_page(void)
 {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8), *grid, *cap, *bar;
@@ -476,6 +533,11 @@ GtkWidget *ctwm_monitor_page(void)
     gtk_box_pack_start(GTK_BOX(box), M.strip, FALSE, FALSE, 0);
     snprintf(M.strip_txt, sizeof M.strip_txt, "Machine checks: reading the kernel log...");
     snprintf(M.strip_col, sizeof M.strip_col, "grey");
+    M.strip_colr = GREY;
+    M.held_col = GREY;
+    M.mapped_us = g_get_monotonic_time();
+    g_signal_connect(M.chart, "map", G_CALLBACK(on_chart_map), NULL);
+    M.tick = g_timeout_add(1000, fresh_tick, NULL);
     return box;
 }
 
@@ -721,6 +783,9 @@ void ctwm_update(const cpm_sample *s, const mcm_counts *k, int have_k, const int
     if (!M.tile[0]) return;   /* the window is gone */
     M.s = *s;
     M.have = 1;
+    M.last_us = g_get_monotonic_time();
+    M.resuming = 0;
+    if (!M.paused && M.dim) { M.dim = 0; }
     if (have_k) { M.k = *k; M.have_k = 1; }
     for (i = 0; i < CT_MAX_CORES && i < s->ncore; i++) {
         M.ncpus[i] = ncpus[i];
@@ -735,6 +800,7 @@ void ctwm_update(const cpm_sample *s, const mcm_counts *k, int have_k, const int
 
 void ctwm_closed(void)
 {
+    if (M.tick) g_source_remove(M.tick);
     memset(&M, 0, sizeof M);
     M.gen = ++fresh_gen;   /* a CO answer that comes after the window closed is dropped */
 }
@@ -796,7 +862,8 @@ void ctwm_dump(FILE *f)
     fprintf(f, "reason: %s\n", M.reason_txt);
     for (i = 0; i < T_N; i++) fprintf(f, "tile %s: %s\n", tile_key[i], M.tile_txt[i]);
     fprintf(f, "held-back: %s\n", M.held_txt);
-    fprintf(f, "mce: %s\nmce-color: %s\nmce-events: %d\nmce-expanded: %d\n", M.strip_txt, M.strip_col, M.strip_nev,
+    { int i, g = 0; for (i = 0; i < T_N; i++) g += M.dim || M.tile_grey[i]; fprintf(f, "status: %s\ndim: %d\ntiles-grey: %d\n", M.status_txt, M.dim, g); }
+    fprintf(f, "mce: %s\nmce-color: %s\nmce-events: %d\nmce-expanded: %d\n", M.strip_txt_shown, M.strip_col, M.strip_nev,
             M.strip ? gtk_expander_get_expanded(GTK_EXPANDER(M.strip)) : 0);
     fprintf(f, "chart: n=%d ppt=%.1f clk=%.0f src=%d\n", M.hn, M.hn ? M.ppt[(M.hhead - 1 + NHIST) % NHIST] : -1.0, M.hn ? M.clk[(M.hhead - 1 + NHIST) % NHIST] : -1.0, M.clk_src);
     if (!M.store) { fprintf(f, "rows: 0\n"); return; }

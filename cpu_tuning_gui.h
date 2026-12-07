@@ -46,12 +46,17 @@ GtkWidget *ctw_tab_box(int tab);
 const cpm_sample *ctw_last_sample(void);
 /* the one documented build hook for chain D's pages (a weak symbol: C never defines it) */
 void       ctw_install_pages(void) __attribute__((weak));
+/* the one place the window's text goes to the clipboard: gui_gtk.c gives it clip_redacted (Options > Redact, kept after SRS quits), as
+   the Core Cycler's Copy report does. Without a hook the window copies the text as it is */
+void       ctw_set_copy_hook(void (*f)(const char *text));
 /* the exit question for an ec_sys SRS loaded (gui_gtk.c's exit path, after the main loop). Nothing happens without SRS's marker */
 void       ctw_exit_offer(void);
 
 /* ---- used by cpu_tuning_mon_gui.c only (the two files of one window) ---- */
 /* pause (1) or go on (0) the sampler: the Monitor's Pause button (the chart and the numbers stand still; the sampler reads nothing) */
 void       ctw_sampler_pause(int paused);
+/* the sampler was paused (1) or let go on (0): the Monitor stops showing its numbers as live (grey, "Paused at ...", the strip "not watching") */
+void       ctwm_paused(int paused);
 /* the Monitor / Per core pages' bodies; each is one box */
 GtkWidget *ctwm_monitor_page(void);
 GtkWidget *ctwm_percore_page(void);

@@ -154,6 +154,8 @@ grep -q "SRS-TEST: cpu tuning sampler stopped" "$TMP/gui-open.out" && ok "closin
 echo "== SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt: the numbers and the limiter line"
 gui conf "$GUI" "wait 1800
 dump
+copy
+dump
 quit" SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt
 sect "$TMP/gui-conf.log" 1 >"$TMP/c1"
 has "$TMP/c1" "tile PPT: 55.5 W of 140 W" "PPT with its limit: 55.5 W of 140 W"
@@ -161,6 +163,10 @@ t=$(val "$TMP/c1" held-back)
 case "$t" in "Not held back by the limits that were read (1 of 4 read"*) ok "Held back by: only one limit read, so not claimed as \"not held back\" ($t)";; *) bad "Held back by: '$t'";; esac
 t=$(val "$TMP/c1" "tile TDC"); [ "$t" = "$NOTREAD" ] && ok "the other limits are still 'not read'" || bad "TDC: $t"
 has "$TMP/c1" "chart: n=" "the chart is there"
+sect "$TMP/gui-conf.log" 2 >"$TMP/c2"
+t=$(val "$TMP/c2" "copied-held")
+case "$t" in "Held back by"*"Not held back by the limits that were read (1 of 4 read; TDC, EDC, THM not read"*) ok "Copy report: the same rule (I-4): $t";; *) bad "Copy report's Held back by line: '$t'";; esac
+has "$TMP/c2" "copied-not-held-by: 0" "  ... never \"Not held by a power, current or temperature limit\" with one of four limits read"
 grep -qE '^chart: n=[0-9]+ ppt=55\.5 ' "$TMP/c1" && ok "  ... with the confirmed PPT (55.5 W) on it" || bad "the chart's PPT: $(grep '^chart' "$TMP/c1")"
 
 echo "== t_ctw_reasons: no driver, a restricted kernel log, test mode without SRS_RSMU_DIR"
@@ -223,6 +229,55 @@ p1=$(grep '^samples:' "$TMP/gui-hide.log" | sed -n 5p | cut -d' ' -f2); p2=$(gre
 [ -n "$p3" ] && [ "$p3" -gt "$p2" ] && ok "resumed: sampling goes on ($p2 -> $p3)" || bad "samples after resume: $p2 then $p3"
 grep -q "SRS-TEST: cpu tuning sampler stopped" "$TMP/gui-hide.out" && ok "closing the window stopped the sampler" || bad "no 'sampler stopped' line after close"
 
+echo "== Pa_use and a stalled sampler: the numbers are not shown as live (I-3)"
+gui pause "$GUI" "wait 1800
+dump
+pause
+wait 300
+dump
+resume
+wait 1800
+dump
+quit"
+sect "$TMP/gui-pause.log" 1 >"$TMP/z1"; sect "$TMP/gui-pause.log" 2 >"$TMP/z2"; sect "$TMP/gui-pause.log" 3 >"$TMP/z3"
+has "$TMP/z1" "mce-color: green" "running: the strip is green (the log is being read)"
+has "$TMP/z1" "dim: 0" "  ... nothing is greyed"
+t=$(val "$TMP/z2" status); case "$t" in "Paused at "[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*"not updating"*) ok "paused: the status line says when ($t)";; *) bad "paused: status '$t'";; esac
+has "$TMP/z2" "mce-color: grey" "  ... the strip is grey, not green"
+has "$TMP/z2" "(paused: not watching)" "  ... and says it is not watching"
+has "$TMP/z2" "dim: 1" "  ... the tiles and Held back by are greyed"
+has "$TMP/z2" "tiles-grey: 8" "  ... all 8 tiles grey"
+has "$TMP/z3" "mce-color: green" "resumed: the strip is green again after the next reading"
+has "$TMP/z3" "dim: 0" "  ... and the numbers are live"
+gui stall "$GUI" "wait 5600
+dump
+quit" SRS_TEST_CTW_STALL=1
+sect "$TMP/gui-stall.log" 1 >"$TMP/y1"
+t=$(val "$TMP/y1" status); case "$t" in "No new reading for "[0-9]*" s"*) ok "a stalled sampler: the status line shows the age ($t)";; *) bad "stalled: status '$t'";; esac
+has "$TMP/y1" "mce-color: grey" "  ... the strip is grey"
+has "$TMP/y1" "(no new reading: not watching)" "  ... and says it is not watching"
+has "$TMP/y1" "dim: 1" "  ... everything is greyed"
+
+echo "== Copy report goes through Options > Redact (I-2)"
+HOST=$(hostname 2>/dev/null)
+if [ -n "$HOST" ] && [ "${#HOST}" -le 20 ]; then
+    d0=$R/sys/devices/system/cpu/cpu0/cpufreq/scaling_driver
+    echo "$HOST" >|"$d0"
+    gui redon "$GUI" "wait 1800
+copy
+dump
+quit" SRS_TEST_CTW_PROBE="$HOST"
+    has "$TMP/gui-redon.log" "clipboard-probe: 0" "Redact on (the default): the copied text holds no host name"
+    printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\nRedact Reports=0\nRedact Reports Default=3\n[Tabs]\nLineup=Expert\n' >|"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    gui redoff "$GUI" "wait 1800
+copy
+dump
+quit" SRS_TEST_CTW_PROBE="$HOST"
+    has "$TMP/gui-redoff.log" "clipboard-probe: 1" "Redact off: the copied text is as it is (proof that the first run was masked by the option)"
+    printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\n[Tabs]\nLineup=Expert\n' >|"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    echo amd-pstate-epp >|"$d0"
+else echo "  skip  the Redact test (no host name, or one longer than 20 characters)"; fi
+
 echo "== Copy report and Guide"
 gui copy "$GUI" "wait 1800
 copy
@@ -270,12 +325,20 @@ FP=$TMP/pkexec.log
 : >|"$FP"
 gui ecno "$GUI" "wait 1200
 quit" SRS_TEST_CTW_UNLOAD_ANSWER=no SRS_TEST_PKEXEC="$HERE/fake-pkexec.sh" FAKE_PKEXEC_LOG="$FP"
-grep -q "SRS-TEST: ec_sys unload question shown, answered no" "$TMP/gui-ecno.out" && ok "SRS's marker: the question is shown, answered No" || bad "No: no question line"
+grep -q "SRS-TEST: ec_sys unload question shown, answered no, CPU Tuning window closed" "$TMP/gui-ecno.out" && ok "SRS's marker: the question is shown, answered No, and the CPU Tuning window is closed first" || bad "No: $(grep 'ec_sys unload' "$TMP/gui-ecno.out")"
 [ ! -s "$FP" ] && ok "  ... No runs nothing (the stand-in was not called)" || bad "  ... No ran: $(cat "$FP")"
 gui ecyes "$GUI" "wait 1200
 quit" SRS_TEST_CTW_UNLOAD_ANSWER=yes SRS_TEST_PKEXEC="$HERE/fake-pkexec.sh" FAKE_PKEXEC_LOG="$FP"
 grep -q "SRS-TEST: ec_sys unload question shown, answered yes" "$TMP/gui-ecyes.out" && ok "the question is shown, answered Yes" || bad "Yes: no question line"
 grep -qx "srs-root --ec-sys unload" "$FP" && ok "  ... Yes runs the stand-in with srs-root --ec-sys unload" || bad "  ... the stand-in's log: $(cat "$FP")"
+printf '#!/bin/sh\necho $$ >"%s"\nexec sleep 30\n' "$TMP/slow.pid" >|"$TMP/slow-pkexec.sh"; chmod +x "$TMP/slow-pkexec.sh"
+t0=$(date +%s)
+gui ectmo "$GUI" "wait 1200
+quit" SRS_TEST_CTW_UNLOAD_ANSWER=yes SRS_TEST_PKEXEC="$TMP/slow-pkexec.sh" SRS_TEST_CTW_UNLOAD_TIMEOUT_S=1
+t1=$(date +%s)
+[ $((t1 - t0)) -lt 15 ] && ok "a password prompt nobody answers: SRS ended after the timeout ($((t1 - t0)) s)" || bad "the unload wait took $((t1 - t0)) s"
+grep -q "ec_sys unload: The EC reader (ec_sys) was not unloaded: no answer from the password prompt within 1 s" "$TMP/gui-ectmo.out" && ok "  ... and said so" || bad "  ... no timeout message: $(grep 'ec_sys unload' "$TMP/gui-ectmo.out")"
+sp=$(cat "$TMP/slow.pid" 2>/dev/null); [ -n "$sp" ] && ! kill -0 "$sp" 2>/dev/null && ok "  ... the stand-in it started (pid $sp) is gone" || bad "  ... the stand-in is still running (pid '$sp')"
 echo 999999999 >|"$R/run/srs-ec-sys.loaded"   # a marker of an older instance: ec_sys was loaded again by someone else
 : >|"$FP"
 gui ecold "$GUI" "wait 1200

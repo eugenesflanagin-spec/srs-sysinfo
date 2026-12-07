@@ -119,9 +119,10 @@ static struct { int fd, kind; char path[512]; } tracked[MAXT];   /* kind 1 = OD 
                                                                     4 / 5 / 6 = ryzen_smu's smu_args / rsmu_cmd / mp1_smu_cmd (3.2) */
 enum { S_VO, S_SOFF, S_SMIN, S_SMAX, S_MMIN, S_MMAX };
 
+static int init_ready;   /* the GTK thread and a sampler thread can both be in their first hooked call: publish the pointers once, all of them */
 static void init(void)
 {
-    if (r_write) return;
+    if (__atomic_load_n(&init_ready, __ATOMIC_ACQUIRE)) return;
     r_open = (open_fn)dlsym(RTLD_NEXT, "open");
     r_open64 = (open_fn)dlsym(RTLD_NEXT, "open64");
     r_openat = (openat_fn)dlsym(RTLD_NEXT, "openat");
@@ -129,6 +130,7 @@ static void init(void)
     r_writev = (writev_fn)dlsym(RTLD_NEXT, "writev");
     r_close = (close_fn)dlsym(RTLD_NEXT, "close");
     r_write = (write_fn)dlsym(RTLD_NEXT, "write");
+    __atomic_store_n(&init_ready, 1, __ATOMIC_RELEASE);
 }
 
 static const char *root(void) { const char *r = getenv("FAKE_SYSFS_ROOT"); return r && r[0] == '/' && strlen(r) > 1 ? r : NULL; }
@@ -755,7 +757,7 @@ static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
     { int hc = fhc_open(dirfd, rpath, flags, handled); if (*handled) return hc; }   /* 4.0 chain C: made-up SMN (tests/fake_hw_c.c) */
     if ((flags & O_ACCMODE) == O_RDONLY) {   /* reads go to the plain files - except od-read-fails-on-N (RTM fix F1 L5) */
         const char *f = getenv("FAKE_SYSFS_FAULT"), *at = f ? strstr(f, "od-read-fails-on-") : NULL;
-        static int reads;
+        static int reads;   /* (only a made-up od-read-fails-on-N test counts it, single-threaded) */
         const char *b2 = strrchr(rpath, '/');
         if (!at || strcmp(b2 ? b2 + 1 : rpath, "pp_od_clk_voltage")) return 0;
         pthread_mutex_lock(&lk);
