@@ -155,11 +155,11 @@ static int commit_err(void)
 
 static void logline(const char *path, const char *text, size_t tl, const char *result)
 {
-    const char *lf = getenv("FAKE_SYSFS_LOG"), *r = root();
+    const char *lf = getenv("FAKE_SYSFS_LOG"), *r = root(), *alert = getenv("FAKE_SYSFS_ALERT_LOG");   /* C's gate: FORBIDDEN / BLOCKED lines also go here */
     char line[1200];
     size_t n = 0, i;
     int fd;
-    if (!lf) return;
+    if (!lf && !alert) return;
     if (r && !strncmp(path, r, strlen(r))) path += strlen(r) + (path[strlen(r)] == '/');
     n = (size_t)snprintf(line, sizeof line, "%s\t", path);
     for (i = 0; i < tl && n + 4 < sizeof line; i++) {
@@ -170,8 +170,11 @@ static void logline(const char *path, const char *text, size_t tl, const char *r
     }
     n += (size_t)snprintf(line + n, sizeof line - n, "\t%s\n", result);
     inside++;
-    fd = r_open(lf, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-    if (fd >= 0) { if (r_write(fd, line, n) < 0) { /* nothing to do */ } r_close(fd); }
+    if (lf && (fd = r_open(lf, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600)) >= 0) { if (r_write(fd, line, n) < 0) { /* nothing to do */ } r_close(fd); }
+    if (alert && (!strcmp(result, "FORBIDDEN") || !strcmp(result, "BLOCKED")) && (fd = r_open(alert, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600)) >= 0) {
+        if (r_write(fd, line, n) < 0) { /* nothing to do */ }
+        r_close(fd);
+    }
     inside--;
 }
 

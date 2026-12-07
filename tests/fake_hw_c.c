@@ -130,13 +130,16 @@ static int hc_fault(const char *f, int *num)
 
 static void hc_log(const char *what, const char *result)
 {
-    const char *lf = getenv("FAKE_SYSFS_LOG");
+    const char *lf = getenv("FAKE_SYSFS_LOG"), *alert = getenv("FAKE_SYSFS_ALERT_LOG");   /* C's gate: FORBIDDEN / BLOCKED lines also go here */
     char line[300];
     int fd, n;
-    if (!lf) return;
+    if (!lf && !alert) return;
     n = snprintf(line, sizeof line, "%s\t%s\n", what, result);
-    fd = h_open(lf, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-    if (fd >= 0) { if (h_write(fd, line, (size_t)n) < 0) { /* nothing to do */ } h_close(fd); }
+    if (lf && (fd = h_open(lf, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600)) >= 0) { if (h_write(fd, line, (size_t)n) < 0) { /* nothing to do */ } h_close(fd); }
+    if (alert && (!strcmp(result, "FORBIDDEN") || !strcmp(result, "BLOCKED")) && (fd = h_open(alert, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600)) >= 0) {
+        if (h_write(fd, line, (size_t)n) < 0) { /* nothing to do */ }
+        h_close(fd);
+    }
 }
 
 static int hc_smn_path(char *out, size_t n)
