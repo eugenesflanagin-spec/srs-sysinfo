@@ -80,7 +80,8 @@
  * record "writing"), testing (the default) before the CO read, idle after a verdict's record, late_wait for any CORE:VALUE),
  * SRS_TEST_CO_RETURN_WAIT_MS (the same-boot Resume's wait for the service's last_return, 100 .. 120000; 30000 by default),
  * SRS_TEST_CO_HOLD_BEGIN=/FILE (a Resume, after its checks and before its begin, creates FILE.ready and waits up to 20 s for FILE.go),
- * SRS_TEST_CO_HOLD_READ=/FILE (cor_resume, right before it reads the record, does the same: the tests check the run lock is held there).
+ * SRS_TEST_CO_HOLD_READ=/FILE (cor_resume, right before it reads the record, does the same: the tests check the run lock is held there),
+ * SRS_TEST_CO_RESUME_WAIT_END=1 (a cor_resume that launched returns only once the controller has ended: the ordering test).
  *
  * Fix round 1 / 2: a begin refused because an earlier session of this window is still held ("session-open" / "session-held") ends
  * that session first (ctune_end, ctune_return_check) and begins once more ONLY when the service confirmed it back (the retry sends
@@ -105,8 +106,9 @@ typedef struct {
     int co_floor;                   /* the user's own tighter floor (-50 .. -1), 0 = the service's floor */
     int ignore_smu_tool;            /* the user's Continue on "another SMU program is running" - for this start's begin only */
     int accept_current;             /* the user's Continue on CTUNE_ASK_CURRENT - for this start's begin only (never kept). Only right
-                                       after a start that ended not_started with that question (ask == CTUNE_ASK_CURRENT): on any other
-                                       start cor_start REFUSES it (-1, why says so) - never dropped silently. Tasks 12 / 13: a
+                                       after a START (not a Resume) that ended not_started with that question (ask == CTUNE_ASK_CURRENT):
+                                       on any other start cor_start REFUSES it (-1, why says so) - never dropped silently. It is sent only
+                                       when the service asks exactly that question again (the same cores, values, damaged flag). Tasks 12 / 13: a
                                        --accept-current-co given up front needs one start without it first, then the question */
 } cor_cfg;
 
@@ -248,8 +250,8 @@ int  cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed);
    "the CPU still holds the last session's test values" or "the last session's record was damaged" question ends not_started with
    ask = CTUNE_ASK_CURRENT; the front end asks Continue / Cancel exactly as for Start, and on Continue calls
    cor_resume_accept_current(1) and cor_resume again. The cores the service names then become the start values (shown in co_changed:
-   cores still to test start from them, as a Start with Continue would). Such a not-started Resume also lets the next cor_start take
-   accept_current (the question was asked) */
+   cores still to test start from them, as a Start with Continue would). A Resume's question never counts for cor_start (fix round 3: a
+   Start asks fresh) */
 int  cor_resume(char *why, size_t n);
 /* the user's Continue on CTUNE_ASK_CURRENT at a Resume. yes = 1 is accepted (0) ONLY right after a Resume that ended not_started with that
    question; else -1 and nothing is kept. It is bound to that question: the record it was about (svc_id, boot_id, btime) and the service's

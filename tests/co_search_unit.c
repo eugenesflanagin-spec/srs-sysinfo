@@ -3859,7 +3859,9 @@ static void rs_accept_kexec(void)
     char why[300] = "";
     int ok;
     SAY(cor_resume_accept_current(1) == -1, "cor_resume_accept_current(1) before the question: refused (never sent unasked)");
-    SAY(cor_resume(why, sizeof why) == 0 && run_end(&st, 30), "cor_resume: it ends at once");
+    setenv("SRS_TEST_CO_RESUME_WAIT_END", "1", 1);   /* (fix round 3) the controller latches its question BEFORE cor_resume returns */
+    SAY(cor_resume(why, sizeof why) == 0 && !cor_tick(&st), "cor_resume: it ends at once (returned only after the controller ended)");
+    unsetenv("SRS_TEST_CO_RESUME_WAIT_END");
     show_end(&st);
     SAY(st.not_started && st.ask == CTUNE_ASK_CURRENT && has(st.end_why, "Continue"), "not started: the service's question (ask CURRENT), nothing decided");
     SAY(cor_resume_accept_current(1) == 0, "the user's Continue: accepted right after the question");
@@ -3956,6 +3958,50 @@ static void t_resume_consent_bound(void)
     SAY(reboot_pc(999) == 0, "(kexec)");
     g_keep_co = 0;
     in_child(rs_consent_clear);
+}
+
+/* fix round 3: a Start asks FRESH - a Resume's question and Continue never count for it; a Start's Continue only for its own question */
+static void rs_start_fresh(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "", p[300];
+    int ok;
+    SAY(cor_resume(why, sizeof why) == 0 && run_end(&st, 30) && st.not_started && st.ask == CTUNE_ASK_CURRENT, "a Resume: the question (Core 0 -12)");
+    SAY(cor_resume_accept_current(1) == 0, "... Continue (for the Resume)");
+    cfg2(&c, 2, 0, 1, -14);
+    c.accept_current = 1;
+    why[0] = 0;
+    SAY(cor_start(&c, why, sizeof why) == -1 && has(why, "start once without it"), "a Start with accept_current after the Resume's question: refused, never sent");
+    c.accept_current = 0;
+    SAY(cor_start(&c, why, sizeof why) == 0 && run_end(&st, 30) && st.not_started && st.ask == CTUNE_ASK_CURRENT && !st.began,
+        "the Start asks its own question");
+    /* the question changes before the Start's Continue: asked again */
+    fake_co_core(0, -10);
+    snprintf(p, sizeof p, "%s/cpu-co-bad", SVST);
+    wrs(p, "damaged\n");
+    chmod(p, 0600);
+    c.accept_current = 1;
+    SAY(cor_start(&c, why, sizeof why) == 0 && run_end(&st, 30) && st.not_started && st.ask == CTUNE_ASK_CURRENT && !st.began,
+        "Continue, but the service now asks another question (damaged record): not sent, asked again");
+    unlink(RECLOG);
+    SAY(cor_start(&c, why, sizeof why) == 0, "Continue on THAT question");
+    ok = wait_rec("testing", 0, -10, 40);
+    cor_stop_wait();
+    cor_tick(&st);
+    SAY(ok && st.began && access(p, F_OK) != 0, "... sent: the Start begins (the service cleared cpu-co-bad)");
+}
+static void t_start_asks_fresh(void)
+{
+    cor_cfg c;
+    printf("t_start_asks_fresh\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(crash_child(&c, "0:-12", NULL, 0) == 77, "kexec: the search went down at Core 0 -12");
+    g_keep_co = 1;
+    SAY(reboot_pc(999) == 0, "(a new boot, the CPU still holds -12 on Core 0)");
+    g_keep_co = 0;
+    in_child(rs_start_fresh);
 }
 
 /* fix round 2: check-then-act - the run lock is held when cor_resume reads the record */
@@ -4631,6 +4677,7 @@ static int run_main(int argc, char **argv)
     RUN(t_earlier_big);
     RUN(t_resume_consent_bound);
     RUN(t_resume_lock_before_read);
+    RUN(t_start_asks_fresh);
     RUN(t_resume_bios_changed);
     RUN(t_resume_same_boot_return_failed);
     RUN(t_resume_same_boot_twice);

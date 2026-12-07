@@ -173,7 +173,8 @@ static struct {
     struct consent_s {          /* (fix round 2) that question: the record it was about and what the service named */
         int have, damaged, n, core[CT_MAX_CORES], co[CT_MAX_CORES];
         char svc_id[17], boot_id[64], btime[32];
-    } q_latch, consent;         /* q_latch: the question asked; consent: the user's Continue on it, for this Resume's begin only */
+    } q_latch, q_start, consent;   /* q_latch: the question a Resume asked; q_start: the one a Start asked (fix round 3); consent: the
+                                      user's Continue on one of them, for this run's begin only. latch_*, q_* and resume_accept: g_mu */
     int resume_accept;          /* cor_resume_accept_current: the user's Continue on that question, for the next cor_resume only */
     char hold_begin[300];       /* SRS_TEST_CO_HOLD_BEGIN: a Resume waits before its begin until FILE.go exists (FILE.ready says it waits) */
     /* ---- the controller's own ---- */
@@ -1575,8 +1576,8 @@ static int session_begin(void)
     int tries;
     for (tries = 0; ; tries++) {
         pthread_mutex_lock(&s_mu);   /* (a retry never re-sends the user's answers: any question is asked afresh) */
-        rc = ctune_begin_accept(g_sess, tries ? 0 : g.cfg.ignore_smu_tool, g.cfg.co_floor, tries ? 0 : g.cfg.accept_current);
-        /* (fix round 2) a Resume's Continue on "the CPU still holds the last session's test values" / "the record was damaged": sent only
+        rc = ctune_begin_accept(g_sess, tries ? 0 : g.cfg.ignore_smu_tool, g.cfg.co_floor, 0);
+        /* (fix round 2 / 3) a Start's or a Resume's Continue on "the CPU still holds the last session's test values" / "the record was damaged": sent only
            when the service asks EXACTLY the question the user answered (same cores, same values, same damaged flag); else asked anew */
         if (rc == CTUNE_REFUSED && !tries && g.consent.have && g_sess->ask == CTUNE_ASK_CURRENT && consent_matches())
             rc = ctune_begin_accept(g_sess, g.cfg.ignore_smu_tool, g.cfg.co_floor, 1);
@@ -1774,7 +1775,15 @@ static void *ctl_main(void *arg)
         pthread_mutex_unlock(&g_mu);
     } else {
         pthread_mutex_lock(&g_mu);
-        g.latch_current = g.st.ask == CTUNE_ASK_CURRENT;   /* M-6: only the next start may answer this question (a Resume's too) */
+        g.latch_current = !g.resuming && g.st.ask == CTUNE_ASK_CURRENT;   /* M-6 (fix round 3): only a Start's own question, for the next Start */
+        memset(&g.q_start, 0, sizeof g.q_start);
+        if (g.latch_current) {   /* (fix round 3) that question: what the service named */
+            int i;
+            g.q_start.have = 1;
+            g.q_start.damaged = g_sess->record_damaged;
+            g.q_start.n = g_sess->not_reset_n < CT_MAX_CORES ? g_sess->not_reset_n : CT_MAX_CORES;
+            for (i = 0; i < g.q_start.n; i++) { g.q_start.core[i] = g_sess->not_reset_core[i]; g.q_start.co[i] = g_sess->not_reset_co[i]; }
+        }
         g.latch_resume_current = g.resuming && g.rs && g.st.ask == CTUNE_ASK_CURRENT;   /* (I-3) ... and the next Resume */
         memset(&g.q_latch, 0, sizeof g.q_latch);
         if (g.latch_resume_current) {   /* (fix round 2) the question, bound to its record and to what the service named */
@@ -1991,7 +2000,13 @@ static int launch(int fd, const cor_cfg *c, unsigned loads, rec_t *r, char *why,
     pthread_mutex_unlock(&g_mu);
     g.cfg = *c;
     g.cfg.loads = loads;
-    g.latch_current = 0;   /* (the Resume's own latch is cleared by cor_resume on every return, and by cor_start) */
+    pthread_mutex_lock(&g_mu);   /* (fix round 3) every question and answer ends here: this run's own question latches anew */
+    g.latch_current = 0;
+    g.latch_resume_current = 0;
+    g.resume_accept = 0;
+    memset(&g.q_latch, 0, sizeof g.q_latch);
+    memset(&g.q_start, 0, sizeof g.q_start);
+    pthread_mutex_unlock(&g_mu);
     {
         cc_cfg cq;
         memset(&cq, 0, sizeof cq);
@@ -2049,23 +2064,28 @@ static int launch(int fd, const cor_cfg *c, unsigned loads, rec_t *r, char *why,
 
 int cor_start(const cor_cfg *c, char *why, size_t n)
 {
-    int fd;
+    int fd, asked;
     unsigned loads = 0;
     if (n) why[0] = 0;
     if (!c) { snprintf(why, n, "No settings."); return -1; }
     if (collect(why, n) || cfg_check(c, &loads, why, n)) return -1;
-    if (c->accept_current && !g.latch_current) {   /* M-6: never dropped silently */
+    pthread_mutex_lock(&g_mu);
+    asked = g.latch_current && g.q_start.have;
+    if (c->accept_current && asked) g.consent = g.q_start;   /* (fix round 3) sent only if the service asks exactly this question again */
+    else memset(&g.consent, 0, sizeof g.consent);
+    pthread_mutex_unlock(&g_mu);
+    if (c->accept_current && !asked) {   /* M-6: never dropped silently; a Resume's question never counts for a Start (fix round 3) */
         snprintf(why, n, "\"Keep the current CO values\" answers the question \"the CPU still holds the last session's test values\": "
                  "start once without it; when that question is asked, start again with it.");
         return -1;
     }
     if (!g_sess && !(g_sess = calloc(1, sizeof *g_sess))) { snprintf(why, n, "Out of memory."); return -1; }
-    g.resume_accept = 0;   /* (fix round 2) a Start never carries a Resume's Continue, and ends its question */
-    g.latch_resume_current = 0;
-    memset(&g.q_latch, 0, sizeof g.q_latch);
-    memset(&g.consent, 0, sizeof g.consent);
-    if ((fd = lock_and_gate(why, n)) < 0) return -1;
-    return launch(fd, c, loads, NULL, why, n);   /* (cfg.accept_current: only right after that question, checked above) */
+    if ((fd = lock_and_gate(why, n)) < 0) { memset(&g.consent, 0, sizeof g.consent); return -1; }
+    {
+        cor_cfg c2 = *c;
+        c2.accept_current = 0;   /* (the Continue goes through g.consent: only on the same question) */
+        return launch(fd, &c2, loads, NULL, why, n);
+    }
 }
 
 void cor_cancel_ask(void)
@@ -2489,10 +2509,12 @@ static int resume_run(char *why, size_t n)
     if (why[0]) { free(r); close(fd); return -1; }
     ign = g.resume_ignore;
     /* (I-3, fix round 2) only right after that question at the last Resume, and only for the same record */
+    pthread_mutex_lock(&g_mu);
     acc = g.resume_accept && g.latch_resume_current && g.q_latch.have && !strcmp(g.q_latch.svc_id, r->svc_id) &&
           !strcmp(g.q_latch.boot_id, r->boot_id) && !strcmp(g.q_latch.btime, r->btime);
     memset(&g.consent, 0, sizeof g.consent);
     if (acc) g.consent = g.q_latch;   /* sent by the begin only for exactly that question (consent_matches) */
+    pthread_mutex_unlock(&g_mu);
     g.resume_ignore = 0;   /* used by this Resume only */
     {
         cor_cfg c = r->cfg;
@@ -2505,19 +2527,31 @@ static int resume_run(char *why, size_t n)
 int cor_resume(char *why, size_t n)
 {
     int rc = resume_run(why, n);
-    g.resume_accept = 0;   /* (fix round 2) every Resume clears the answer and its question, also one refused before it began */
-    g.latch_resume_current = 0;
-    memset(&g.q_latch, 0, sizeof g.q_latch);
-    if (rc) memset(&g.consent, 0, sizeof g.consent);
+    if (!rc && testing() && getenv("SRS_TEST_CO_RESUME_WAIT_END")) {   /* test hook: the controller ends before the lines below run */
+        double t0 = now_s();
+        while (cor_active() && now_s() - t0 < 60) nap(0.02);
+    }
+    if (rc) {   /* (fix round 2 / 3) a Resume refused before it began clears the answer and its question. One that launched does not touch
+                   them: launch cleared them, and the controller may latch its own question meanwhile (g_mu) */
+        pthread_mutex_lock(&g_mu);
+        g.resume_accept = 0;
+        g.latch_resume_current = 0;
+        memset(&g.q_latch, 0, sizeof g.q_latch);
+        memset(&g.consent, 0, sizeof g.consent);
+        pthread_mutex_unlock(&g_mu);
+    }
     return rc;
 }
 
 int cor_resume_accept_current(int yes)
 {
-    if (!yes) { g.resume_accept = 0; return 0; }
-    if (!g.latch_resume_current) return -1;   /* not asked: never sent (the service's question is the only way to it) */
-    g.resume_accept = 1;
-    return 0;
+    int rc = 0;
+    pthread_mutex_lock(&g_mu);
+    if (!yes) g.resume_accept = 0;
+    else if (!g.latch_resume_current) rc = -1;   /* not asked: never sent (the service's question is the only way to it) */
+    else g.resume_accept = 1;
+    pthread_mutex_unlock(&g_mu);
+    return rc;
 }
 
 int cor_resume_ignore_smu_tool(int yes)
@@ -2531,9 +2565,11 @@ void cor_record_clear(void)
 {
     char path[600];
     int fd;
+    pthread_mutex_lock(&g_mu);
     g.resume_accept = 0;   /* (fix round 2) no answer outlives its record */
     g.latch_resume_current = 0;
     memset(&g.q_latch, 0, sizeof g.q_latch);
+    pthread_mutex_unlock(&g_mu);
     if (cor_active() || (fd = rr_lock_take(LOCK_NAME)) < 0) return;   /* never another window's live record */
     {   /* (review M-3) kept aside, not removed: the only evidence of a session that may not be back */
         char aside[600];
