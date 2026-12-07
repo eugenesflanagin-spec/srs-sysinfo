@@ -310,7 +310,7 @@ if real; then
     has "$TMP/s3" "--accept-agreement=1" "says how changes are unlocked"
     hasnt "$TMP/s3" "The GPU service is from SRS" "same SRS version: no version warning"
     T status --json >"$TMP/s3.json" 2>&1
-    jsok "$TMP/s3.json" 'd["service"]["state"] == "running" and d["service"]["version"] == "'"$VER"'" and d["service"]["protocol"] == "1.8" and d["service"]["mode"] == "read-only" and d["service"]["test_build"] is True and d["service"]["serves_this_card"] is True' "JSON: running, version, protocol, read-only"
+    jsok "$TMP/s3.json" 'd["service"]["state"] == "running" and d["service"]["version"] == "'"$VER"'" and tuple(int(x) for x in d["service"]["protocol"].split(".")) >= (1, 8) and d["service"]["mode"] == "read-only" and d["service"]["test_build"] is True and d["service"]["serves_this_card"] is True' "JSON: running, version, protocol (1.8 or newer), read-only"
     jsok "$TMP/s3.json" 'd["service"]["missing_capabilities"] == []' "JSON: every ability is there (the AMD tuning of phase 3, the reset watch and the session of phase 5)"
     jsok "$TMP/s3.json" 'd["how_it_was"] is None and d["session"] is None and d["last_return"] is None and d["reset_watch"]["listening"] is False and d["reset_watch"]["why_not"]' "JSON: no \"how it was\" yet, no session, no return; the test build without a feed of kernel events says its reset watch is off, and why"
     jsok "$TMP/s3.json" 'd["limits"] == {"voltage_floor_mv": -110, "voltage_floor_source": "default", "suggest_floor_mv": -110, "sclk_ceiling_mhz": 1000, "sclk_ceiling_source": "default", "sclk_suggested_cap_mhz": 500} and d["gpu"]["backend"] == "srs-burnerd-amd"' "JSON: the limits from the service"

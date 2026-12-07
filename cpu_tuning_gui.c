@@ -347,25 +347,44 @@ static void on_guide(GtkButton *b, gpointer d)
     }
 }
 
-static void (*g_clip)(const char *);
-void ctw_set_copy_hook(void (*f)(const char *text)) { g_clip = f; }
+static int (*g_clip)(const char *);
+void ctw_set_copy_hook(int (*f)(const char *text)) { g_clip = f; }
 
 GtkWidget *ctw_window(void) { return G.win; }
 
 /* the window's one path from text to the clipboard (Copy report here, Copy result on the Checks tab) */
-void ctw_copy_text(const char *t)
+static int g_copy_failed;   /* tests: how many Copy attempts failed (nothing copied) */
+int ctw_copy_text(const char *t)
 {
-    if (g_clip) g_clip(t);   /* Options > Redact, like every other Copy */
+    int fail = 0;
+    if (g_clip) fail = g_clip(t) != 0;   /* Options > Redact, like every other Copy */
     else {   /* no hook (never expected): FAIL CLOSED - mask the text with SRS's own redaction, whatever the option, and restore srs_redact */
         int was = srs_redact;
         char *r;
         srs_redact = 1;
+        errno = 0;
         r = srs_redact_text(t);
         srs_redact = was;
-        gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), r ? r : t, -1);
-        gtk_clipboard_store(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+        if (!r && errno == ENOMEM) fail = 1;   /* not checked: nothing is copied */
+        else {
+            gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), r ? r : t, -1);
+            gtk_clipboard_store(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+        }
         free(r);
     }
+    if (fail) {   /* review M-7: say so, copy nothing */
+        const char *ts = getenv("SRS_TESTING");
+        g_copy_failed++;
+        if (ts && !strcmp(ts, "1")) fprintf(stderr, "SRS-TEST: Copy failed: out of memory while hiding identifiers; nothing was copied\n");
+        else {
+            GtkWidget *m = gtk_message_dialog_new(G.win ? GTK_WINDOW(G.win) : NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", "Copy failed");
+            gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "SRS ran out of memory while hiding identifiers, so nothing was copied.");
+            gtk_dialog_run(GTK_DIALOG(m));
+            gtk_widget_destroy(m);
+        }
+        return -1;
+    }
+    return 0;
 }
 
 static void on_copy(GtkButton *b, gpointer d)
@@ -373,7 +392,7 @@ static void on_copy(GtkButton *b, gpointer d)
     char *t = ctwm_report_text();
     (void)b; (void)d;
     if (!t) return;
-    ctw_copy_text(t);
+    if (ctw_copy_text(t)) { g_free(t); return; }   /* "Copy failed": nothing was copied, so nothing is recorded as copied */
     g_free(G.copied);
     G.copied = t;
 }
@@ -844,6 +863,7 @@ static void dump(void)
             if (GTK_IS_LABEL(k->data)) fprintf(g_tlog, "tab %d label: %s\n", i, gtk_label_get_text(GTK_LABEL(k->data)));
         g_list_free(l);
     }
+    fprintf(g_tlog, "copy-failed: %d\n", g_copy_failed);
     fprintf(g_tlog, "copied: %zu bytes\n", G.copied ? strlen(G.copied) : (size_t)0);
     if (G.copied) {
         char *c = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));

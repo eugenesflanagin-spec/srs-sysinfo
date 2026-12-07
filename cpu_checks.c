@@ -404,7 +404,8 @@ const char *cpk_eff_why(int rc)
 static int eff_lax(void)   /* test hook (SRS_TESTING=1): runs under a second have one reading, so the thin-run rule is off */
 {
     const char *t = getenv("SRS_TESTING"), *l = getenv("SRS_TEST_CPUSEE_EFF_LAX");
-    return t && !strcmp(t, "1") && l && !strcmp(l, "1");
+    char why[200];
+    return t && !strcmp(t, "1") && l && !strcmp(l, "1") && cpm_test_roots_safe(why, sizeof why) == 0;   /* review M-13: not on a real /sys path */
 }
 
 int cpk_eff(const cpk_point *p, int n, double passes, cpk_eff_run *out)
@@ -513,6 +514,7 @@ static struct {
     char status[200], warn[160], end_why[200], mce_warn[200], other_warn[100];
     int stopped, wrong, mce_total;
     cpk_point *pts; int npts, cap;
+    int stride, seen[CPK_MAX_STEPS + 2], last[CPK_MAX_STEPS + 2];   /* M-9: decimation (see cpk_plan_points) */
     /* machine checks: mc is used under mcmu only (the sampler during a step, the runner at a step's end, where it holds
        mcmu across "load = -1" and the forced rebuild, so no count of step k can slip into step k + 1). The counts found
        wait in pend_* (under mu) for the next point of the step, or for the step's end marker */
@@ -578,10 +580,51 @@ static double other_pct(void)
 
 /* ---------------------------------------------------------------- points */
 
-/* append a point (under g.mu); the array was sized at the start, never grows */
+int cpk_plan_points(int nsteps, double secs, int *stride)
+{
+    int sps = (int)(secs * 1000.0 / CPK_SAMPLE_MS) + 1, b, st, kept;
+    if (nsteps < 1) nsteps = 1;
+    b = CPK_MAX_POINTS / nsteps - 8;
+    if (b < 4) b = 4;
+    st = (sps + b - 1) / b;
+    if (st < 1) st = 1;
+    kept = (sps + st - 1) / st;
+    if (stride) *stride = st;
+    return nsteps * (kept + 6) + 4;   /* the kept samples, each step's end marker, the last recount */
+}
+
+/* a sample that is not kept still counts: its findings are folded into the point kept before it */
+void cpk_fold_point(cpk_point *k, const cpk_point *d)
+{
+    if (d->mce > 0) k->mce = (k->mce > 0 ? k->mce : 0) + d->mce;
+    if (d->wrong) k->wrong = 1;
+    if (d->mce_boundary) k->mce_boundary = 1;
+    if (d->did_not_run) k->did_not_run = 1;
+    if (d->stopped_early) k->stopped_early = 1;
+}
+
+/* append a point (under g.mu); the array was sized at the start, never grows. With a stride > 1 only every stride-th sample of a step
+   is kept (a step's end marker always is) and the others are folded into the kept one */
 static void add_point_locked(const cpk_point *p)
 {
-    if (g.npts < g.cap) g.pts[g.npts++] = *p;
+    int s = p->step;
+    if (g.stride > 1 && p->load >= 0 && s >= 1 && s <= CPK_MAX_STEPS) {
+        if (g.seen[s]++ % g.stride) {
+            if (g.last[s] >= 0 && g.last[s] < g.npts) cpk_fold_point(&g.pts[g.last[s]], p);
+            return;
+        }
+    }
+    if (g.npts < g.cap) {
+        if (p->load >= 0 && s >= 1 && s <= CPK_MAX_STEPS) g.last[s] = g.npts;
+        g.pts[g.npts++] = *p;
+    }
+}
+
+void cpk_release_points(void)
+{
+    pthread_mutex_lock(&g.mu);
+    if (!g.running) { free(g.pts); g.pts = NULL; g.npts = g.cap = 0; }
+    pthread_mutex_unlock(&g.mu);
 }
 
 static void fill_busy(cpk_point *p, int step)
@@ -1588,9 +1631,11 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     ncores = cores ? ct_cores(cores, CT_MAX_CORES) : -1;
     pthread_mutex_lock(&g.mu);
     free(g.pts);
-    g.cap = nsteps * ((int)(secs * 1000.0 / CPK_SAMPLE_MS) + 6) + 4;   /* the samples, each step's end marker, the last recount */
+    g.cap = cpk_plan_points(nsteps, secs, &g.stride);   /* the kept samples, each step's end marker, the last recount */
     g.pts = calloc((size_t)g.cap, sizeof *g.pts);
     g.npts = 0;
+    memset(g.seen, 0, sizeof g.seen);
+    memset(g.last, -1, sizeof g.last);
     pthread_mutex_unlock(&g.mu);
     if (!g.pts) { free(cores); close(fd); g.cap = 0; if (n) snprintf(why, n, "out of memory"); return -1; }
     memset(&mk, 0, sizeof mk);

@@ -37,7 +37,17 @@ hasnt() { grep -qF -- "$2" <<<"$1" && { bad "$3"; printf '        did not want: 
 run() { timeout 60 "$BIN" "-save=$1=STDOUT" --no-redact 2>&1; }
 # 4.0 task 9: an unreadable pm_table (and [umc-regs]) ask SRS's GPU service; also when run by hand, never the real one
 export SRS_BURNERD_SOCKET=${SRS_BURNERD_SOCKET:-/nonexistent/srs-test-no-srs-burnerd.sock}
-NC=$(lscpu -p=CORE,SOCKET 2>/dev/null | grep -v '^#' | awk -F, '$2==0' | sort -u | wc -l)
+# review M-6: a made-up 2 core x 2 thread /sys (as tests/cpu-cli-test.sh), so nothing here depends on this PC's core count
+MR=$TMP/madeup; NC=2
+for i in 0 1 2 3; do
+    d=$MR/sys/devices/system/cpu/cpu$i; mkdir -p "$d/topology" "$d/cpufreq"
+    echo $((i % 2)) >"$d/topology/core_id"; echo 0 >"$d/topology/physical_package_id"; echo 0 >"$d/topology/die_id"
+    echo "$((i % 2)),$((i % 2 + 2))" >"$d/topology/thread_siblings_list"
+    echo $((i % 2 ? 5100000 : 4900000)) >"$d/cpufreq/scaling_cur_freq"
+done
+echo 166 >"$MR/sys/devices/system/cpu/cpu0/cpufreq/amd_pstate_prefcore_ranking"; echo 231 >"$MR/sys/devices/system/cpu/cpu1/cpufreq/amd_pstate_prefcore_ranking"
+mkdir -p "$MR/sys/class/hwmon/hwmon3"; echo k10temp >"$MR/sys/class/hwmon/hwmon3/name"; echo Tctl >"$MR/sys/class/hwmon/hwmon3/temp1_label"; echo 63000 >"$MR/sys/class/hwmon/hwmon3/temp1_input"
+mrun() { SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$MR run "$@"; }   # the item on the made-up machine
 NOTREAD="not read (waits for a check on a real CPU)"
 CONF=ppt_limit,ppt,tdc_limit,tdc,edc_limit,edc,thm_limit
 
@@ -48,7 +58,7 @@ python3 -I "$HERE/fixtures/pm-540104-sentinel.py" "$TMP/s" || bad "the sentinel 
 
 if [ "$NC" -ge 1 ] && [ "$NC" -le 8 ]; then
     echo "== [cpu-monitor] on the made-up table ($NC cores here), no confirmation: limits not read"
-    O=$(SRS_RSMU_DIR=$TMP/s run '[cpu-monitor]')
+    O=$(SRS_RSMU_DIR=$TMP/s mrun '[cpu-monitor]')
     has "$O" "CPU Monitor" "the page has its title"
     has "$O" "Held back by" "the Held back by line"
     grep -F "Held back by" <<<"$O" | grep -qF "not known" && ok "Held back by: not known" || bad "Held back by: not known"
@@ -63,12 +73,12 @@ if [ "$NC" -ge 1 ] && [ "$NC" -le 8 ]; then
     has "$O" "Base clock (eCLK)" "the base clock line"
     has "$O" "Frequency driver" "the driver line"
     echo "== with the test hook: the limits and Held back by appear"
-    O=$(SRS_TESTING=1 SRS_TEST_CPUSEE_CONFIRMED=$CONF SRS_RSMU_DIR=$TMP/s run '[cpu-monitor]')
+    O=$(SRS_TESTING=1 SRS_TEST_CPUSEE_CONFIRMED=$CONF SRS_RSMU_DIR=$TMP/s mrun '[cpu-monitor]')
     hasnt "$O" "$NOTREAD" "no \"not read\" left"
     has "$O" "Held back by" "the Held back by line"
     has "$O" "Not held back by the limits that were read (4 of 4 read" "53 of 142 W, 49 of 108 A ...: none holds it, but the rows are not checked on a real CPU yet, so never the green \"Not held by\" (Tctl of this PC permitting)"
     hasnt "$O" "Not held by a power" "  ... no green \"Not held by\" line"
-    O=$(SRS_TESTING=1 SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt SRS_RSMU_DIR=$TMP/s run '[cpu-monitor]')
+    O=$(SRS_TESTING=1 SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt SRS_RSMU_DIR=$TMP/s mrun '[cpu-monitor]')
     has "$O" "Not held back by the limits that were read (1 of 4 read; TDC, EDC, THM not read" "only PPT read: one of four, the others named as not read"
     hasnt "$O" "Not held by a power" "  ... never \"Not held by\"" 
 else
@@ -83,12 +93,12 @@ f = open(sys.argv[2] + "/pm_table", "r+b")
 f.seek(3 * 4); f.write(struct.pack("<f", 142.0)); f.close()
 PY
 if [ "$NC" -ge 1 ] && [ "$NC" -le 8 ]; then
-    O=$(SRS_TESTING=1 SRS_TEST_CPUSEE_CONFIRMED=$CONF SRS_RSMU_DIR=$TMP/p run '[cpu-monitor]')
+    O=$(SRS_TESTING=1 SRS_TEST_CPUSEE_CONFIRMED=$CONF SRS_RSMU_DIR=$TMP/p mrun '[cpu-monitor]')
     has "$O" "PPT (142 of 142 W)" "Held back by: PPT (142 of 142 W)"
 fi
 
 echo "== no driver folder, an unreadable pm_table, test mode without a folder"
-O=$(SRS_RSMU_DIR=$TMP/none run '[cpu-monitor]')
+O=$(SRS_RSMU_DIR=$TMP/none mrun '[cpu-monitor]')
 has "$O" "needs the ryzen_smu driver" "a missing folder: needs the ryzen_smu driver"
 hasnt "$O" "1.052" "... and no SMU number"
 if [ "$(id -u)" != 0 ]; then
@@ -96,7 +106,7 @@ if [ "$(id -u)" != 0 ]; then
     # as a real second read would
     cp -r "$TMP/s" "$TMP/s-unreadable"
     chmod 000 "$TMP/s-unreadable/pm_table"
-    O=$(SRS_RSMU_DIR=$TMP/s-unreadable run '[cpu-monitor]')
+    O=$(SRS_RSMU_DIR=$TMP/s-unreadable mrun '[cpu-monitor]')
     if [ "$NC" -ge 1 ] && [ "$NC" -le 8 ]; then has "$O" "pm_table not readable as this user" "an unreadable pm_table says so"; fi
     chmod 644 "$TMP/s-unreadable/pm_table"
 fi

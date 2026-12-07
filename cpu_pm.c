@@ -183,11 +183,36 @@ int cpm_decode(unsigned version, const float *t, int nfloat, int ncore, cpm_vals
 /* the test hook (SRS_TESTING=1 only): SRS_TEST_CPUSEE_CONFIRMED=key[=index],... names provisional rows to treat as confirmed.
    Returns the candidate (0 = index, 1 = alt_index) or -1 = not confirmed. A key matches whole ("ppt" is not "ppt_limit"); an
    index that is neither candidate confirms nothing. Never read outside a test: a user's PC cannot unlock a field. */
+int cpm_test_roots_safe(char *why, size_t wn)
+{
+    static const char *const names[] = { "SRS_RSMU_DIR", "SRS_TEST_SYSFS_ROOT" };
+    size_t i;
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        const char *d = getenv(names[i]);
+        char rp[PATH_MAX];
+        if (!d || !*d) continue;
+        if (!realpath(d, rp)) snprintf(rp, sizeof rp, "%s", d);
+        if (!strncmp(rp, "/sys/", 5) || !strcmp(rp, "/sys") || !strcmp(rp, "/") || !strncmp(d, "/sys/", 5) || !strcmp(d, "/sys")) {
+            if (why) snprintf(why, wn, "test switches are off: %s names the real %s (a test never runs on real hardware)", names[i], rp);
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static int hook_candidate(const cpm_field *f)
 {
     const char *t = getenv("SRS_TESTING"), *s = getenv("SRS_TEST_CPUSEE_CONFIRMED");
     size_t kl = strlen(f->key);
     if (!t || strcmp(t, "1") || !s) return -1;
+    {   /* review M-13: never on a real /sys path; says so once */
+        static int said;
+        char why[300];
+        if (cpm_test_roots_safe(why, sizeof why)) {
+            if (!said) { said = 1; fprintf(stderr, "srs: %s\n", why); }
+            return -1;
+        }
+    }
     while (*s) {
         const char *e = strchr(s, ','), *end = e ? e : s + strlen(s);
         while (s < end && *s == ' ') s++;
@@ -428,6 +453,16 @@ static int shared_open(const char *cd, char *why, size_t wn)
     char name[64];
     int rfd, dfd, fd;
     if (!root) { snprintf(why, wn, pm_testing() ? "test mode" : "XDG_RUNTIME_DIR is not set or not absolute"); return -1; }
+    {   /* isolation guard: a test, a fake-hardware run or a made-up folder never writes into the user's REAL runtime folder */
+        char real[64];
+        struct stat rs, qs;
+        snprintf(real, sizeof real, "/run/user/%u", (unsigned)geteuid());
+        if (!stat(real, &rs) && !stat(root, &qs) && rs.st_dev == qs.st_dev && rs.st_ino == qs.st_ino &&
+            (pm_testing() || getenv("FAKE_SYSFS_ROOT") || getenv("SRS_TEST_SYSFS_ROOT") || strncmp(cd, "/sys/", 5))) {
+            snprintf(why, wn, "test mode or a made-up folder: the real %s is never used", real);
+            return -1;
+        }
+    }
     if ((rfd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0) { snprintf(why, wn, "%s: %s", root, strerror(errno)); return -1; }
     if (fstat(rfd, &st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 022)) {
         close(rfd);
@@ -693,6 +728,7 @@ int cpm_load_fabric(const char *dir, cpm_vals *out, char *why, size_t wn)
 const char *cpm_report_dir(char *why, size_t wn)
 {
     const char *d = getenv("SRS_RSMU_DIR"), *t = getenv("SRS_TESTING");
+    if (t && !strcmp(t, "1") && cpm_test_roots_safe(why, wn)) return NULL;   /* review M-13: test mode never reads a real /sys path */
     if (d && *d) return d;
     if ((t && *t) || getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP") || getenv("SRS_TEST_SYSFS_ROOT") ||
         getenv("SRS_BURNERD_SOCKET")) {

@@ -116,7 +116,7 @@ Prints the usage text: every command, `-save`, `--list`, `guide`, the load comma
 `srs-gui` start options. Exit code 0.
 
 ```
-usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,cpu} ...
+usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -2718,7 +2718,7 @@ sysreport-search cpu mce [--follow]
 
 | Code | Meaning |
 |---|---|
-| 0 | Done, nothing found (`status` and `monitor`: everything asked was read) |
+| 0 | Done, nothing found (`status`: the ryzen_smu driver's folder and the kernel log could both be read; `monitor`: everything asked was read) |
 | 1 | A check found something (a wrong result, a machine-check error, clock stretching), or `mce` saw errors |
 | 2 | Usage error; also `checks` without `--yes` and without a terminal, or answering No to its question |
 | 3 | Not possible here, or refused by the load gate (the reason is printed); also a result that is not complete: machine checks that could not be watched, a step that could not run, stretching that could not be measured, no Efficiency score, a PM table or kernel log that could not be read |
@@ -2735,7 +2735,7 @@ not, read-only or writing allowed, and whether SRS loaded it) and whether the ma
 `pm_table`, reads no MSR and no EC register. When srs-root's marker says SRS loaded the EC reader, the last line is the
 unload line `SRS loaded the EC reader for this view. Unload it now: pkexec srs-root --ec-sys unload`; a module another
 program loaded, a module loaded again by someone else, or a marker left with no module never gets that line. `--json`
-prints one object (`driver`, `co`, `service`, `ec_sys`, `machine_checks`). Exit 0 whenever it printed; 2 usage error.
+prints one object (`driver`, `co`, `service`, `ec_sys`, `machine_checks`). Exit 0 when the ryzen_smu driver's folder and the kernel log could both be read; 3 when either could not (the report is still printed in full); 2 usage error. The GPU service and `ec_sys` are optional parts, reported either way, and machine-check reports counted are not an error here (`cpu mce` gives the verdict).
 
 #### `cpu monitor`
 
@@ -2744,7 +2744,7 @@ prints one object (`driver`, `co`, `service`, `ec_sys`, `machine_checks`). Exit 
 | `--once` | One sample | |
 | `--count N` | N samples (not with `--once`) | until Ctrl+C |
 | `--interval S` | Seconds between samples; below 1 s it is raised to 1 s with a note (the PM table is read at most once a second per user, across SRS's programs: a protection against power side-channel reads; `SRS_DEBUG_PM=1` says when the shared limit file cannot be used and each program keeps the rule alone) | 1 |
-| `--json` | One JSON object per line (`pm_ok`, `pm_age_s`: 0 = the table was read for this sample, `limiter`, `use`, per-`cores`, `fields` with each state `ok` / `not_read` / `not_mapped` / `out_of_range`) | text |
+| `--json` | One JSON object per line (`pm_ok`, `pm_age_s`: 0 = the table was read for this sample, `limiter` (`unknown`, `ppt` / `tdc` / `edc` / `thm`, `none` only when all four limits were read, else `partial (N of 4 read)`; the CSV column says the same), `use`, per-`cores`, `fields` with each state `ok` / `not_read` / `not_mapped` / `out_of_range`) | text |
 | `--csv` | A header, then one row per core; an empty cell is "not read", never 0 | text |
 | `--pm-index LIST` | Add the PM table's raw floats at those indices (`2,3,61-63`; 0 up to the table's size), labelled "raw, not interpreted" | off |
 

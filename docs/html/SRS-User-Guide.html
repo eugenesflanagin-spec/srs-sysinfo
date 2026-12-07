@@ -11367,7 +11367,14 @@ read; an 8-byte write (a real write) has no code path.</li>
 <li>It never reads the RAPL energy registers (0xC0010299 - 0xC001029B).
 A 2020 attack called PLATYPUS read energy counters quickly enough to
 learn secrets, so SRS offers none of them and reads the PM table at most
-once a second per user.</li>
+once a second per user. That is across all of SRS's programs: the CPU
+Tuning window, <code>cpu monitor</code>, the reports and the CPU checks
+of one user share one real read a second through a small private file in
+<code>$XDG_RUNTIME_DIR/srs</code> (a second program within the second
+gets the first one's copy, with its age). If that folder cannot be used,
+each program keeps the rule alone and never reads faster;
+<code>SRS_DEBUG_PM=1</code> says so. SRS cannot stop another program
+that reads the world-readable <code>pm_table</code> itself.</li>
 <li>It never shows a reading it did not make as 0 or as clean: "not
 read" and "not checked" say why and how to fix it.</li>
 <li>Nothing is sent anywhere.</li>
@@ -12963,8 +12970,8 @@ only on request, and SRS offers to unload it when it quits). A driver
 loaded after SRS's GPU service started is seen only after
 <code>sudo systemctl restart srs-burnerd.service</code>. The RAPL energy
 registers are not offered (PLATYPUS) and the PM table is read at most
-once a second per user. Nothing in this chapter writes a CPU
-setting.</li>
+once a second per user (across SRS's programs). Nothing in this chapter
+writes a CPU setting.</li>
 <li>The optional <strong>Windows images</strong>
 (<code>SRS64X.exe</code>, <code>SRS32X.exe</code>, source build only)
 have only the ID lookup and report search features.</li>
@@ -18272,14 +18279,6 @@ eCLK PC), an <strong>average clock</strong> line in MHz follows; SRS
 never guesses a clock.</td>
 </tr>
 <tr>
-<td><code>CORE_ENERGY_STAT</code>, <code>PKG_ENERGY_STAT</code></td>
-<td>The energy counters also in <strong>joules</strong>, using the
-energy unit of <code>RAPL_PWR_UNIT</code> (bits 12:8, 1/2^N J; usually
-1/2^16 J = 15.3 uJ). They are 32-bit counters that wrap to 0 after 2^32
-units (65,536 J with 1/2^16 J), so one reading is the energy since the
-last wrap; MSR Setup turns two readings into watts.</td>
-</tr>
-<tr>
 <td><code>current P-state</code>, <code>P-state asked for</code>,
 <code>highest P-state number allowed</code>,
 <code>current limit</code></td>
@@ -18302,10 +18301,6 @@ the fastest one it may use right now.</td>
 <code>energy preference (EPP)</code></td>
 <td>The four byte fields of <code>CPPC_REQUEST</code>: what the OS asks
 for (EPP 0 = performance ... 255 = power saving).</td>
-</tr>
-<tr>
-<td><code>energy unit</code></td>
-<td><code>RAPL_PWR_UNIT</code>'s energy-status unit as 1/2^N J.</td>
 </tr>
 </tbody>
 </table>
@@ -18354,10 +18349,13 @@ register.</p>
 <p><strong>4.0:</strong> SRS no longer reads the RAPL energy MSRs
 (<code>RAPL_PWR_UNIT</code>, <code>CORE_ENERGY_STAT</code>,
 <code>PKG_ENERGY_STAT</code>, 0xC0010299 - 0xC001029B), the PLATYPUS
-rule, and Run as root removes an old <code>rapl.txt</code>. The energy
-rows and watts below appear only if an older SRS's <code>msrs.txt</code>
-still holds them; live power is on Power &amp; Cost and Sensors &gt;
-Power status.</p>
+rule, and Run as root removes an old <code>rapl.txt</code>. Rows an
+older srs-root cached are filtered out before anything is shown: no RAPL
+row, energy unit or watts appears in MSRs or MSR Setup, whatever the
+file holds (MSR Setup says "RAPL energy counters: not read (owner rule:
+RAPL is never read)"), and an address register (APIC_BASE) is left out
+the same way. Live power is on Power &amp; Cost and Sensors &gt; Power
+status.</p>
 <p><strong>What you see.</strong></p>
 <ul>
 <li><strong>msr driver</strong> - built into the kernel or a module, and
@@ -18375,14 +18373,11 @@ value is on the <strong>MSRs</strong> item), <strong>Refresh</strong>
 PStateDef: CpuFid[7:0] / CpuDfsId[13:8] x 200), <strong>Core Performance
 Boost</strong> (HWCR CpbDis, bit 25), <strong>AMD-V (SVM) in
 EFER</strong> (SVME bit 12: on = the kernel or a hypervisor has enabled
-SVM), <strong>CPPC</strong> (CPPC_ENABLE), the <strong>RAPL</strong>
-energy and time units, and (2.4) <strong>Package power</strong> and
-<strong>Core power</strong>: an older srs-root (SRS 2.4 to 3.2) read the
-energy counters twice, one second apart (<code>rapl.txt</code>); since
-4.0 none is read, so these watts appear only from such an older file.
-They were the watts of the whole package and of each CPU while Run as
-root ran - a little above idle, since Run as root itself was busy. Live
-power: Power &amp; Cost, Sensors &gt; Power status.</li>
+SVM), <strong>CPPC</strong> (CPPC_ENABLE), and the line <strong>RAPL
+energy counters: not read (owner rule: RAPL is never read)</strong>.
+Package power and Core power (2.4 to 3.2, from <code>rapl.txt</code>)
+are no longer shown, even from an old file. Live power: Power &amp;
+Cost, Sensors &gt; Power status.</li>
 <li><strong>CPPC capabilities per CPU</strong> - CPPC_CAP1's highest,
 nominal, lowest nonlinear and lowest performance for every CPU, highest
 first with a rank: the CPUs the scheduler prefers (amd_pstate preferred
@@ -44597,7 +44592,7 @@ read-only)</h2>
 <p>Prints the usage text: every command, <code>-save</code>,
 <code>--list</code>, <code>guide</code>, the load commands and the
 <code>srs-gui</code> start options. Exit code 0.</p>
-<pre><code>usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,cpu} ...
+<pre><code>usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -49837,7 +49832,8 @@ never cleaner than what was read):</p>
 <tbody>
 <tr>
 <td>0</td>
-<td>Done, nothing found (<code>status</code> and <code>monitor</code>:
+<td>Done, nothing found (<code>status</code>: the ryzen_smu driver's
+folder and the kernel log could both be read; <code>monitor</code>:
 everything asked was read)</td>
 </tr>
 <tr>
@@ -49884,8 +49880,12 @@ a module another program loaded, a module loaded again by someone else,
 or a marker left with no module never gets that line.
 <code>--json</code> prints one object (<code>driver</code>,
 <code>co</code>, <code>service</code>, <code>ec_sys</code>,
-<code>machine_checks</code>). Exit 0 whenever it printed; 2 usage
-error.</p>
+<code>machine_checks</code>). Exit 0 when the ryzen_smu driver's folder
+and the kernel log could both be read; 3 when either could not (the
+report is still printed in full); 2 usage error. The GPU service and
+<code>ec_sys</code> are optional parts, reported either way, and
+machine-check reports counted are not an error here
+(<code>cpu mce</code> gives the verdict).</p>
 <h4 id="cli-reference--cpu-monitor"><code>cpu monitor</code></h4>
 <table>
 <thead>
@@ -49909,17 +49909,23 @@ error.</p>
 <tr>
 <td><code>--interval S</code></td>
 <td>Seconds between samples; below 1 s it is raised to 1 s with a note
-(the PM table is read at most once a second: a protection against power
-side-channel reads)</td>
+(the PM table is read at most once a second per user, across SRS's
+programs: a protection against power side-channel reads;
+<code>SRS_DEBUG_PM=1</code> says when the shared limit file cannot be
+used and each program keeps the rule alone)</td>
 <td>1</td>
 </tr>
 <tr>
 <td><code>--json</code></td>
 <td>One JSON object per line (<code>pm_ok</code>, <code>pm_age_s</code>:
-0 = the table was read for this sample, <code>limiter</code>,
-<code>use</code>, per-<code>cores</code>, <code>fields</code> with each
-state <code>ok</code> / <code>not_read</code> / <code>not_mapped</code>
-/ <code>out_of_range</code>)</td>
+0 = the table was read for this sample, <code>limiter</code>
+(<code>unknown</code>, <code>ppt</code> / <code>tdc</code> /
+<code>edc</code> / <code>thm</code>, <code>none</code> only when all
+four limits were read, else <code>partial (N of 4 read)</code>; the CSV
+column says the same), <code>use</code>, per-<code>cores</code>,
+<code>fields</code> with each state <code>ok</code> /
+<code>not_read</code> / <code>not_mapped</code> /
+<code>out_of_range</code>)</td>
 <td>text</td>
 </tr>
 <tr>
@@ -50026,12 +50032,16 @@ table is printed and saved to <code>~/.cache/srs/cpu-check-*.txt</code>,
 then a <code>Result:</code> line says why the exit status is not 0.
 Ctrl+C, SIGTERM or SIGHUP stops it: the rows so far are kept and the
 exit status is 130 (1 if a wrong result had already been found). A clock
-basis that is not yet confirmed (step C-1) is said in the table
-("unconfirmed"), never shown as a firm percentage. Exit 0 done, nothing
-found; 1 a wrong result, a machine-check error or stretching; 3 not
-possible, refused, or not complete (machine checks not watched, a step
-that could not run, stretching that could not be measured, no score); 2
-usage; 130 stopped.</p>
+basis that is not yet confirmed (step C-1; the eCLK is not 100 MHz while
+the PM table's clock basis is open) is said in the table
+("unconfirmed"), never shown as a firm percentage, and is never exit 0:
+V/F and Efficiency exit 3 then. The Checks tab of the CPU Tuning window
+uses the same rule (one function), so its colour is never worse than the
+exit status says. Exit 0 done, nothing found; 1 a wrong result, a
+machine-check error or stretching; 3 not possible, refused, or not
+complete (machine checks not watched, a step that could not run,
+stretching that could not be measured, no score, an unconfirmed clock
+basis, a boost run with no rows); 2 usage; 130 stopped.</p>
 <h4 id="cli-reference--cpu-mce"><code>cpu mce</code></h4>
 <table>
 <thead>

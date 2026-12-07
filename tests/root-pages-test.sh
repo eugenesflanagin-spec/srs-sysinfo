@@ -109,23 +109,16 @@ else
     fi
 fi
 
-echo "== MSR Setup RAPL watts (msrs.txt, rapl.txt)"
+echo "== MSR Setup never shows RAPL (owner rule, PLATYPUS), whatever an older srs-root cached (msrs.txt, rapl.txt)"
 { printf '%-12s %-34s %-18s %-18s\n' MSR Name CPU-0 CPU-1
   printf '%-12s %-34s %-18s %-18s\n' 0xC0010299 RAPL_PWR_UNIT 00000000000a1003 00000000000a1003; } > "$ROOT/msrs.txt"
-page msr-setup
-has '^RAPL energy unit +1/2\^16 J = 15\.26 uJ, time unit 1/2\^10 s' && ok "RAPL unit 1/2^16 J" || bad "unit: $(grep 'RAPL energy' <<<"$OUT")"
-has '^Energy counters +a counter alone means nothing' && ok "no rapl.txt: says the next Run as root gives watts" || bad "no rapl: $(grep -i 'energy counters\|Package power' <<<"$OUT")"
-# 65536 units = 1 J; 6553600 in 1 s = 100 W. CPU 1 wraps around 2^32 (0xFFFFFFF0 -> 327664 + 16 = 327680 units = 5 W)
 printf 'seconds 1.000000\npackage 0 6553600\ncpu0 0 655360\ncpu1 4294967280 327664\n' > "$ROOT/rapl.txt"
 page msr-setup
-has '^Package power +100\.0 W while srs-root ran \(energy counter read twice, 1\.00 s apart\)' && ok "package 100.0 W" || bad "package: $(grep 'Package power' <<<"$OUT")"
-has '^Core power +15\.00 W in all; per CPU \(W\): CPU-0 10\.00, CPU-1 5\.00$' && ok "cores 10.00 + 5.00 W (a 32-bit counter wrap handled)" || bad "cores: $(grep 'Core power' <<<"$OUT")"
-printf 'seconds 2.000000\npackage 0 6553600\n' > "$ROOT/rapl.txt"
-page msr-setup
-has '^Package power +50\.0 W .* 2\.00 s apart' && ! has '^Core power' && ok "2 s apart: 50.0 W; no CPU lines, no core line" || bad "2 s: $(grep -E 'Package|Core' <<<"$OUT")"
-printf 'package 0 6553600\nseconds 1.0\n' > "$ROOT/rapl.txt"
-page msr-setup
-has '^Energy counters ' && ok "counters before the 'seconds' line are not used" || bad "seconds order: $(grep 'Package power' <<<"$OUT")"
+has '^RAPL energy counters +not read \(owner rule: RAPL is never read\)' && ok "RAPL: not read (owner rule: RAPL is never read)" || bad "no RAPL row: $(grep -i 'rapl\|energy' <<<"$OUT")"
+! has 'RAPL energy unit' && ! has 'Package power' && ! has 'Core power' && ! has 'Energy counters' && ! has 'reads them twice' && ok "no energy unit, no watts from an old cache, no \"Run as root reads them twice\" promise" || bad "old RAPL shown: $(grep -i 'energy\|power\|twice' <<<"$OUT")"
+page msrs
+! has 'RAPL_PWR_UNIT' && ! has '0xC0010299' && has 'RAPL energy counters +not read \(owner rule: RAPL is never read\)' && ok "[msrs]: the old RAPL row is left out and the legend says not read" || bad "[msrs] RAPL: $(grep -i 'rapl' <<<"$OUT")"
+rm -f "$ROOT/rapl.txt"
 
 echo "== System CMOS with --redact (SRS_TEST_CMOS_FILE: a made-up image, the real CMOS is not read)"
 # 114 bytes from address 0x0E: 0x0E status 00, 0x32 century 0x20, "PASSWORD" at 0x40

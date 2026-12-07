@@ -192,6 +192,16 @@ void   cpk_vf_words(const cpk_vf_core *c, char *out, size_t n);
 char *cpk_report_text(const cpk_status *st);
 int   cpk_save(const cpk_status *st, char *path, size_t pn);
 
+/* review M-9: memory of one check's points. A point is ~11 KB, so one check keeps at most CPK_MAX_POINTS of them: past that, each step keeps
+   every stride-th sample and FOLDS the others into the kept one before it (cpk_fold_point: machine-check counts add up, a wrong result,
+   a boundary mark, a step that did not run and a stop are never lost), so --secs 600 on 32 threads stays under ~64 MB.
+   cpk_plan_points: for nsteps steps of secs seconds, the stride (>= 1; 1 = every sample is kept) and the array size (points) */
+#define CPK_MAX_POINTS 4000
+int  cpk_plan_points(int nsteps, double secs, int *stride);
+void cpk_fold_point(cpk_point *keep, const cpk_point *drop);
+/* the points a finished check holds are released (the Checks tab keeps its own copy: one copy of the data, not two); no-op while running */
+void cpk_release_points(void);
+
 /* THE result rule of a finished check, shared by `sysreport-search cpu checks` (exit status) and the Checks tab (colour), so the
    exit status is never cleaner than the colour: 1 = it found something (red); 130 = stopped and nothing found (orange); 3 = not
    complete or not measurable (orange; an unconfirmed clock basis, eCLK not 100 while C-1 is open, counts); 0 = done, nothing found.

@@ -310,6 +310,18 @@ int cpm_held_back_with(const cpm_sample *s, int assume_checked, char *b, size_t 
 
 int cpm_held_back(const cpm_sample *s, char *b, size_t n) { return cpm_held_back_with(s, 0, b, n); }
 
+const char *cpm_limiter_state(const cpm_sample *s, char *b, size_t n)
+{
+    static const char *const un[4] = { "ppt", "tdc", "edc", "thm" };
+    int i, known = 0;
+    for (i = 0; i < 4; i++) known += s->use[i] >= 0;
+    if (s->limiter == CPM_LIM_UNKNOWN) snprintf(b, n, "unknown");
+    else if (s->limiter != CPM_LIM_NONE) snprintf(b, n, "%s", un[s->limiter - CPM_LIM_PPT]);
+    else if (known < 4) snprintf(b, n, "partial (%d of 4 read)", known);
+    else snprintf(b, n, "none");
+    return b;
+}
+
 static void cell_state(const cpm_sample *s, int cpmc, int k, char *b, size_t n)
 {
     const cpm_cfield *cf = NULL;
@@ -458,7 +470,7 @@ char *cpm_sample_json(const cpm_sample *s, const struct cs_read_s *co)
     jadd(&j, ",\"driver\":"); jstr(&j, s->driver);
     jadd(&j, ",\"epp\":"); jstr(&j, s->epp);
     jadd(&j, ",\"tctl\":"); jnum(&j, s->tctl, 1);
-    jadd(&j, ",\"limiter\":"); jstr(&j, s->limiter == CPM_LIM_UNKNOWN ? "unknown" : s->limiter == CPM_LIM_NONE ? "none" : un[s->limiter - CPM_LIM_PPT]);
+    { char lw[64]; jadd(&j, ",\"limiter\":"); jstr(&j, cpm_limiter_state(s, lw, sizeof lw)); }
     jadd(&j, ",\"use\":{");
     for (i = 0; i < 4; i++) { jadd(&j, "%s\"%s\":", i ? "," : "", un[i]); jnum(&j, s->use[i], 1); }
     jadd(&j, "},\"cores\":[");

@@ -165,6 +165,13 @@ static void t_cpm_held_back(void)
     r = render(&s);
     CHECK(s.limiter == CPM_LIM_NONE && s.use[CPM_USE_PPT] >= 0 && s.use[CPM_USE_TDC] < 0, "t_cpm_held_back: one limit read: the limiter alone says none (the reason for the rule)");
     CHECK(cpm_held_back(&s, b, sizeof b) == CPM_HELD_PARTIAL && strstr(b, "(1 of 4 read; TDC, EDC, THM not read"), "t_cpm_held_back: one of four read: PARTIAL, and it names the three not read");
+    {   /* review M-5: the machine-readable limiter never says "none" when only some limits were read */
+        char w[80], *js = cpm_sample_json(&s, NULL);
+        const char *v = js ? tj_key(js, "limiter") : NULL;
+        CHECK(!strcmp(cpm_limiter_state(&s, w, sizeof w), "partial (1 of 4 read)"), "t_cpm_held_back (M-5): cpm_limiter_state: \"partial (1 of 4 read)\", not \"none\"");
+        CHECK(v && tj_text(v, w, sizeof w) && !strcmp(w, "partial (1 of 4 read)"), "t_cpm_held_back (M-5): the JSON \"limiter\" says partial (1 of 4 read)");
+        free(js);
+    }
     CHECK(!strstr(r, "Not held by a power") && line_has(r, "Held back by", "Not held back by the limits that were read (1 of 4 read; TDC, EDC, THM not read"),
           "t_cpm_held_back: the report says so and never \"Not held by a power, current or temperature limit\"");
     free(r);

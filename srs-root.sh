@@ -192,6 +192,8 @@ if [ "${1:-}" = "--ec-sys" ]; then
   warn="ec_sys was loaded with writing allowed by another program or setting; SRS still only reads"
   case $2 in
     status)
+      # srs-root's own lock first, as load and unload do: a status racing a load must not remove the marker the load just wrote
+      [ -n "$dry" ] || lock 30 || { echo "srs-root: another srs-root is still running; status not taken, nothing was changed." >&2; exit 4; }
       if [ -d "$mod" ]; then echo "ec_sys: loaded"; echo "write_support: $(ec_ws)"; else echo "ec_sys: not loaded"; fi
       case $(ec_state) in
         mine)  echo "marker: $mark (SRS loaded it; unload it after use: pkexec srs-root --ec-sys unload)" ;;

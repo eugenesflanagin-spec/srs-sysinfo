@@ -128,6 +128,10 @@ ssize_t cpm_read_pm(const char *dir, void *buf, size_t cap, double *age_s);
 int cpm_read_table_aged(const char *dir, float *t, int max, int *n, int *eacces, char *why, size_t wn, double *age_s);
 /* seconds until the limiter allows a real read of dir's table (0 = now; dir NULL = cpm_report_dir()) */
 double cpm_read_wait_s(const char *dir);
+/* review M-13: the test switches (SRS_TEST_CPUSEE_CONFIRMED, SRS_TEST_CPUSEE_EFF_LAX, and a test-mode SRS_RSMU_DIR) refuse to work when
+   SRS_RSMU_DIR or SRS_TEST_SYSFS_ROOT names (or, through a link, resolves to) the REAL /sys, or when the test root is "/": 0 = safe,
+   -1 = refused, with the reason in why (and said once on stderr). They fail closed: a hook that would unlock a provisional row stays off */
+int cpm_test_roots_safe(char *why, size_t wn);
 /* which limiter is in force: "" before the first read, "shared (...)" = one real read a second for the user across processes, or
    "per process only (why)" when the user's runtime folder cannot be used (set SRS_DEBUG_PM=1 to see that said once on stderr) */
 const char *cpm_limiter_mode(void);

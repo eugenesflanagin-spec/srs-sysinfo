@@ -1301,15 +1301,35 @@ static char *text_full(GtkTextBuffer *b, const GtkTextIter *s, const GtkTextIter
 }
 
 /* text to the clipboard as Copy gives it: masked like a saved report (Options > Redact), and kept after SRS quits */
-static void clip_redacted(const char *txt)
+/* review M-7: redaction ran out of memory, so the text was not checked: NOTHING is copied, and the user is told */
+static void copy_failed_notice(void)
+{
+    const char *ts = getenv("SRS_TESTING");
+    if (ts && !strcmp(ts, "1")) { fprintf(stderr, "SRS-TEST: Copy failed: out of memory while hiding identifiers; nothing was copied\n"); return; }
+    {
+        GtkWidget *m = gtk_message_dialog_new(g_main ? GTK_WINDOW(g_main->win) : NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", "Copy failed");
+        gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "SRS ran out of memory while hiding identifiers, so nothing was copied.");
+        gtk_dialog_run(GTK_DIALOG(m));
+        gtk_widget_destroy(m);
+    }
+}
+/* 0 = on the clipboard (masked when Options > Redact is on), -1 = nothing copied (redaction ran out of memory) */
+static int clip_redacted_rc(const char *txt)
 {
     char *r;
     srs_redact = g_opt_redact;   /* the copied text is masked like a saved report; the panel is not */
+    errno = 0;
     r = srs_redact_text(txt);
     srs_redact = 0;
+    if (!r && errno == ENOMEM) return -1;
     gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), r ? r : txt, -1);
     free(r);
     gtk_clipboard_store(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+    return 0;
+}
+static void clip_redacted(const char *txt)
+{
+    if (clip_redacted_rc(txt)) copy_failed_notice();
 }
 static void copy_all(swin *w)
 {
@@ -1964,7 +1984,15 @@ static void on_copy_clip(GtkTextView *v, gpointer data)
     if (!gtk_text_buffer_get_selection_bounds(b, &s, &e)) return;
     txt = text_full(b, &s, &e);   /* cells cut with "..." are copied in full */
     srs_redact = g_opt_redact;
+    errno = 0;
     r = g_opt_redact ? srs_redact_text(txt) : strdup(txt);
+    if (!r && g_opt_redact && errno == ENOMEM) {   /* review M-7: not checked, so not copied; the default copy must not run either */
+        srs_redact = 0;
+        g_signal_stop_emission_by_name(v, "copy-clipboard");
+        copy_failed_notice();
+        g_free(txt);
+        return;
+    }
     srs_redact = 0;
     if (r) {
         gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), r, -1);
@@ -9063,7 +9091,7 @@ int main(int argc, char **argv)
         g_free(icon);
     }
     g_wins = g_ptr_array_new();
-    ctw_set_copy_hook(clip_redacted);   /* 4.0: at startup, before any window or tab: CPU Tuning's Copy report is masked by Options > Redact */
+    ctw_set_copy_hook(clip_redacted_rc);   /* 4.0: at startup, before any window or tab: CPU Tuning's Copy report is masked by Options > Redact */
     ctw_set_open_item_hook(open_item);   /* 4.0: CPU Tuning > Curve Optimizer > Open CO Search (shown only when the item exists) */
     {
         int i, start_hidden = g_opt_start_tray;

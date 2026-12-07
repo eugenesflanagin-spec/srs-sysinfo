@@ -962,11 +962,9 @@ separators (`n/a` stays `n/a`), and the registers people read as numbers get ext
 | Line | What it shows |
 |---|---|
 | `APERF / MPERF` | The two clock counters' ratio: the CPU's average clock against its nominal clock since the counters began (1.000 = at the nominal clock, above 1 = boosting). Where SRS reads the nominal clock (ACPI CPPC `nominal_freq`, taken at the measured base clock on a BCLK / eCLK PC), an **average clock** line in MHz follows; SRS never guesses a clock. |
-| `CORE_ENERGY_STAT`, `PKG_ENERGY_STAT` | The energy counters also in **joules**, using the energy unit of `RAPL_PWR_UNIT` (bits 12:8, 1/2^N J; usually 1/2^16 J = 15.3 uJ). They are 32-bit counters that wrap to 0 after 2^32 units (65,536 J with 1/2^16 J), so one reading is the energy since the last wrap; MSR Setup turns two readings into watts. |
 | `current P-state`, `P-state asked for`, `highest P-state number allowed`, `current limit` | The P-state numbers in `PSTATE_STATUS`, `PSTATE_CONTROL` and `PSTATE_CURRENT_LIMIT` (P0 is the fastest; boost clocks above P0 are not counted). *Current P-state*: the one in effect now. *P-state asked for*: the last one asked for, before any limit. *Highest P-state number allowed*: the slowest one the CPU may use. *Current limit*: the fastest one it may use right now. |
 | `highest`, `nominal`, `lowest non-linear`, `lowest perf` | The four byte fields of `CPPC_CAP1`, on the CPU's own 0-255 performance scale. |
 | `max`, `min`, `desired perf`, `energy preference (EPP)` | The four byte fields of `CPPC_REQUEST`: what the OS asks for (EPP 0 = performance ... 255 = power saving). |
-| `energy unit` | `RAPL_PWR_UNIT`'s energy-status unit as 1/2^N J. |
 
 Registers made of bit fields (APIC_BASE, EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal
 for completeness; their flags and fields are decoded in [MSR Setup](#msr-setup). Where the field positions come from:
@@ -1002,7 +1000,7 @@ WRMSR instructions. They hold settings and counters that normal programs never s
 read mean, in plain English. Everything comes from the root cache that **Menu > Run as root** writes
 once (`~/.cache/srs/root/msrs.txt`); SRS never writes any register.
 
-**4.0:** SRS no longer reads the RAPL energy MSRs (`RAPL_PWR_UNIT`, `CORE_ENERGY_STAT`, `PKG_ENERGY_STAT`, 0xC0010299 - 0xC001029B), the PLATYPUS rule, and Run as root removes an old `rapl.txt`. The energy rows and watts below appear only if an older SRS's `msrs.txt` still holds them; live power is on Power & Cost and Sensors > Power status.
+**4.0:** SRS no longer reads the RAPL energy MSRs (`RAPL_PWR_UNIT`, `CORE_ENERGY_STAT`, `PKG_ENERGY_STAT`, 0xC0010299 - 0xC001029B), the PLATYPUS rule, and Run as root removes an old `rapl.txt`. Rows an older srs-root cached are filtered out before anything is shown: no RAPL row, energy unit or watts appears in MSRs or MSR Setup, whatever the file holds (MSR Setup says "RAPL energy counters: not read (owner rule: RAPL is never read)"), and an address register (APIC_BASE) is left out the same way. Live power is on Power & Cost and Sensors > Power status.
 
 **What you see.**
 - **msr driver** - built into the kernel or a module, and whether `/dev/cpu/N/msr` is there.
@@ -1012,10 +1010,8 @@ once (`~/.cache/srs/root/msrs.txt`); SRS never writes any register.
 - **Decoded** (CPU 0, raw hex in brackets): each **P-state** (enabled or not, and its MHz from AMD's
   PStateDef: CpuFid[7:0] / CpuDfsId[13:8] x 200), **Core Performance Boost** (HWCR CpbDis, bit 25),
   **AMD-V (SVM) in EFER** (SVME bit 12: on = the kernel or a hypervisor has enabled SVM), **CPPC**
-  (CPPC_ENABLE), the **RAPL** energy and time units, and (2.4) **Package power** and **Core power**:
-  an older srs-root (SRS 2.4 to 3.2) read the energy counters twice, one second apart (`rapl.txt`); since 4.0 none is read, so these watts appear only from such an older file. They were the watts
-  of the whole package and of each CPU while Run as root ran - a little above idle, since Run as root
-  itself was busy. Live power: Power & Cost, Sensors > Power status.
+  (CPPC_ENABLE), and the line **RAPL energy counters: not read (owner rule: RAPL is never read)**. Package power and Core power
+  (2.4 to 3.2, from `rapl.txt`) are no longer shown, even from an old file. Live power: Power & Cost, Sensors > Power status.
 - **CPPC capabilities per CPU** - CPPC_CAP1's highest, nominal, lowest nonlinear and lowest performance
   for every CPU, highest first with a rank: the CPUs the scheduler prefers (amd_pstate preferred cores).
 - Voltages are not shown: the VID encoding of newer AMD CPUs (SVI3) could not be checked.

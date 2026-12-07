@@ -2007,6 +2007,23 @@ int main(void)
     }
     CHECK(pre && strstr(pre, "fake-sysfs"), "the fake-sysfs shim is preloaded (its BLOCKED net is on)");
     CHECK(sysconf(_SC_NPROCESSORS_CONF) < NOCPU, "this PC has no CPU 250 (the not-available tests need one that is not there)");
+    {   /* review M-9: the memory of one check's points is bounded, and what a dropped sample found is not lost */
+        int stride = 0, cap;
+        cpk_point k, d;
+        cap = cpk_plan_points(11, 8.0, &stride);
+        CHECK(stride == 1 && cap == 11 * ((int)(8.0 * 1000.0 / CPK_SAMPLE_MS) + 1 + 6) + 4, "t_cpk_points (M-9): a default-length check keeps every sample (stride 1)");
+        cap = cpk_plan_points(2 * 16 + 3 + 32, 600.0, &stride);   /* --secs 600 on 32 threads (67 steps) */
+        CHECK(stride > 1 && (double)cap * (double)sizeof(cpk_point) < 64.0 * 1024 * 1024, "t_cpk_points (M-9): --secs 600, 67 steps: decimated, the array under 64 MB");
+        cap = cpk_plan_points(2 * 128 + 3, 600.0, &stride);
+        CHECK((double)cap * (double)sizeof(cpk_point) < 64.0 * 1024 * 1024 * 1.5, "t_cpk_points (M-9): even 259 steps stay near the bound");
+        memset(&k, 0, sizeof k); memset(&d, 0, sizeof d);
+        k.mce = -1; d.mce = 3; d.wrong = 1; d.mce_boundary = 1; d.stopped_early = 1;
+        cpk_fold_point(&k, &d);
+        CHECK(k.mce == 3 && k.wrong && k.mce_boundary && k.stopped_early, "t_cpk_points (M-9): a dropped sample's machine checks, wrong result, boundary and stop are folded into the kept one");
+        d.mce = 2; d.wrong = 0;
+        cpk_fold_point(&k, &d);
+        CHECK(k.mce == 5, "t_cpk_points (M-9): machine-check counts add up");
+    }
     t_cpk_cppc_order();
     t_cpk_boost_rows();
     t_cpk_not_built();

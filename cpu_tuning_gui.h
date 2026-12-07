@@ -48,7 +48,7 @@ const cpm_sample *ctw_last_sample(void);
 void       ctw_install_pages(void) __attribute__((weak));
 /* the one place the window's text goes to the clipboard: gui_gtk.c gives it clip_redacted (Options > Redact, kept after SRS quits), as
    the Core Cycler's Copy report does. Without a hook the window copies the text as it is */
-void       ctw_set_copy_hook(void (*f)(const char *text));
+void       ctw_set_copy_hook(int (*f)(const char *text));   /* f: 0 = copied, -1 = nothing copied (the window then says "Copy failed") */
 /* hide (1) or show (0) C's read-only rows and its "(4.0)" line on CTW_TAB_LIMITS / CTW_TAB_PROFILES; 0 = done, -1 = other tab. The choice is
    remembered: a call made before the window exists (or after it closed) returns 0 and is applied when the tab is built; nothing clears it on close */
 int        ctw_ro_hide(int tab, int hide);
@@ -77,7 +77,7 @@ ctw_thr   *ctw_worker_start(const char *name, GThreadFunc f, gpointer arg, ctw_t
 void       ctw_worker_done(ctw_thr *t, const char *what);
 /* the window and its one copy path (the Checks tab copies its result through it: Options > Redact, fail closed without the hook) */
 GtkWidget *ctw_window(void);
-void       ctw_copy_text(const char *text);
+int        ctw_copy_text(const char *text);   /* 0 = copied; -1 = NOTHING copied and the window said "Copy failed" (redaction ran out of memory) */
 /* the Checks tab (cpu_tuning_checks_gui.c): its body, the tab was shown (look at the gate now), the window closed, the window's close button
    (1 = stay: a check runs and the user chose Keep running) */
 GtkWidget *ctwc_checks_page(void);

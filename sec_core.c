@@ -12,6 +12,7 @@
 
 #include <ctype.h>
 #include <stdarg.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -275,16 +276,25 @@ static int known_guid(const char *c)
     return 0;
 }
 
-/* masked copy of s (malloc) when redaction is on and something matched, else NULL */
+/* tests (SRS_TESTING=1 only): SRS_TEST_REDACT_OOM=1 makes redact_dup run "out of memory" */
+static int redact_oom_test(void)
+{
+    const char *t = getenv("SRS_TESTING"), *h = getenv("SRS_TEST_REDACT_OOM");
+    return t && !strcmp(t, "1") && h && !strcmp(h, "1");
+}
+
+/* masked copy of s (malloc) when redaction is on and something matched, else NULL; errno 0 = nothing matched (or redaction off),
+   ENOMEM = out of memory (the text was not checked) */
 static char *redact_dup(const char *s)
 {
     char *c;
     size_t l, i;
     int k, hit = 0;
+    errno = 0;
     if (!srs_redact || !s || !*s) return NULL;
     rx_build();
     l = strlen(s);
-    if (!(c = strdup(s))) return NULL;
+    if (redact_oom_test() || !(c = strdup(s))) { errno = ENOMEM; return NULL; }
     for (i = 0; i < l; i++) {
         if (is_mac(c, i, l)) { mask(c + i + 9, 8); i += 16; hit = 1; }
         else if (is_uuid(c, i, l)) { if (!known_guid(c + i)) { mask(c + i, 36); hit = 1; } i += 35; }
@@ -315,7 +325,8 @@ static char *redact_dup(const char *s)
             ln = e ? e + 1 : NULL;
         }
     }
-    if (!hit) { free(c); return NULL; }
+    if (!hit) { free(c); errno = 0; return NULL; }
+    errno = 0;
     return c;
 }
 

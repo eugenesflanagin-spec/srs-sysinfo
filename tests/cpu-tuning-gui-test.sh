@@ -289,6 +289,15 @@ copy
 dump
 quit" SRS_TEST_CTW_PROBE="$HOST" SRS_TEST_CTW_NO_HOOK=1
     has "$TMP/gui-redopen.log" "clipboard-probe: 0" "opened first with --gui-open=cputune, no hook yet, Redact on: masked"
+    # review M-7: redaction out of memory (test injection): nothing is copied and the window says "Copy failed"
+    gui redoom "$GUI" "wait 1800
+copy
+dump
+quit" SRS_TEST_CTW_PROBE="$HOST" SRS_TEST_REDACT_OOM=1
+    has "$TMP/gui-redoom.log" "copy-failed: 1" "redaction out of memory: the Copy was counted as failed"
+    has "$TMP/gui-redoom.log" "copied: 0 bytes" "  ... nothing is recorded as copied"
+    grep -q "^clipboard" "$TMP/gui-redoom.log" && bad "a clipboard text was read after the failed Copy" || ok "  ... and nothing went to the clipboard"
+    grep -q "SRS-TEST: Copy failed" "$TMP/gui-redoom.out" && ok "  ... \"Copy failed\" was said" || bad "no Copy failed notice: $(tail -3 "$TMP/gui-redoom.out")"
     echo amd-pstate-epp >|"$d0"
 else echo "  skip  the Redact test (no host name, or one longer than 20 characters)"; fi
 

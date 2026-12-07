@@ -76,6 +76,18 @@ r=$(grep -n -i -E '0xC001029[9AB]' "$SRC"/srs_burnerd.c "$SRC"/burnerd_*.c "$SRC
 r=$(grep -n -i -E '0xC001029[9AB]' "$SRC/cpu_hwread.c" "$SRC/cpu_hwread.h" | grep -v RAPL)
 [ -z "$r" ] && ok "cpu_hwread.c/.h name the RAPL MSRs only on their denied lines" || { bad "a RAPL MSR outside the denied list"; echo "$r"; }
 
+# review M-8: `srs-root --ec-sys status` takes srs-root's lock before it looks at (and maybe removes) a stale marker, as load / unload do
+python3 -I - "$SRC/srs-root.sh" <<'PY' && ok "srs-root --ec-sys status takes the lock before it can remove a stale marker" || bad "srs-root --ec-sys status removes a stale marker without srs-root's lock"
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"\n    status\)\n(.*?)\n      exit 0 ;;", t, re.S)
+if not m: sys.exit(1)
+b = m.group(1)
+li = b.find("lock 30")
+ls = b.find("$(ec_state)")
+sys.exit(0 if 0 <= li < ls else 1)
+PY
+
 V=$(command -v systemd-analyze 2>/dev/null)
 if [ -n "$V" ]; then
     EXE=$TMP/srs-burnerd

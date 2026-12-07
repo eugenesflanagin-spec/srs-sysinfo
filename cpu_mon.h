@@ -63,6 +63,10 @@ int    cpm_held_back(const cpm_sample *s, char *b, size_t n);
 int    cpm_held_back_with(const cpm_sample *s, int assume_checked, char *b, size_t n);
 /* the limiter's word: "PPT", "TDC", "EDC", "THM" ("" otherwise) */
 const char *cpm_limiter_word(int lim);
+/* the limiter as the machine-readable outputs (JSON "limiter", CSV) say it: "unknown" (no limit read), "ppt" / "tdc" / "edc" / "thm"
+   (held by it), "none" (all four limits read and none near), or "partial (N of 4 read)" when fewer than four were read and none of
+   those is near: never "none", which would say the CPU is free of every limit. b gets the text, which is also returned */
+const char *cpm_limiter_state(const cpm_sample *s, char *b, size_t n);
 /* the PM column cpmc of core k as real MHz as shown (only CPMC_CLK_EFF; a resting core, a bad state: -1) */
 double cpm_core_mhz(const cpm_sample *s, int cpmc, int k);
 struct srs_out; struct cs_read_s;

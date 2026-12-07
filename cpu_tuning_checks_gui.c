@@ -659,6 +659,7 @@ static void keep_result(const cpk_status *st)
     }
     r->st.pts = r->pts;
     r->have = 1;
+    if (!st->running) cpk_release_points();   /* M-9: one copy of the points, the window's: the engine's is freed */
 }
 
 static gboolean tick_cb(gpointer d)
@@ -805,9 +806,10 @@ static void on_copy(GtkButton *b, gpointer d)
     st.pts = C.res[C.sel].pts;
     t = cpk_report_text(&st);
     if (!t) { say(C.warn, "The result could not be copied (out of memory).", 1); return; }
-    ctw_copy_text(t);   /* the window's one copy path: Options > Redact masks it, and it fails closed without the hook */
-    snprintf(C.copied_first, sizeof C.copied_first, "%.*s", (int)strcspn(t, "\n"), t);
-    C.have_copied = 1;
+    if (ctw_copy_text(t) == 0) {   /* the window's one copy path: Options > Redact masks it, it fails closed without the hook, and on "Copy failed" nothing is recorded */
+        snprintf(C.copied_first, sizeof C.copied_first, "%.*s", (int)strcspn(t, "\n"), t);
+        C.have_copied = 1;
+    }
     free(t);
 }
 

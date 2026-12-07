@@ -122,7 +122,13 @@ mkdir -p "$TMP/pmfifo"; cp "$PM"/pm_table_version "$PM"/codename "$PM"/pm_table_
 out=$(SRS_RSMU_DIR=$TMP/pmfifo cli cpu status </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && has "$out" "0x540104" "status on a FIFO pm_table: answered without opening it" || bad "status opened pm_table (exit $rc)"
 echo "== status with no driver, and in test mode without a made-up folder"
-out=$(SRS_RSMU_DIR=$TMP/nodir cli cpu status </dev/null 2>&1); has "$out" "needs the ryzen_smu driver" "no driver: says so"
+out=$(SRS_RSMU_DIR=$TMP/nodir cli cpu status </dev/null 2>&1); rc=$?
+has "$out" "needs the ryzen_smu driver" "no driver: says so"
+[ $rc = 3 ] && ok "  ... and exits 3, not 0 (not everything asked was read; the report is still printed)" || bad "status without the driver: exit $rc (want 3)"
+out=$(SRS_RSMU_DIR=$TMP/nodir cli cpu status --json </dev/null 2>&1); rc=$?
+[ $rc = 3 ] && jsok "$out" 'd["driver"]["state"] == "missing"' "status --json without the driver: exit 3, the JSON still printed" || bad "status --json without the driver: exit $rc (want 3)"
+out=$(SRS_TEST_CPUSEE_KMSG_EPERM=1 cli cpu status </dev/null 2>&1); rc=$?
+[ $rc = 3 ] && has "$out" "not checked" "an unreadable kernel log: exit 3 and \"not checked\"" || { bad "status with an unreadable kernel log: exit $rc (want 3)"; echo "$out" | tail -4; }
 out=$(env -u SRS_RSMU_DIR "$BIN" cpu status </dev/null 2>&1); has "$out" "test mode: the real CPU is never read" "test mode, no folder: nothing real is read"
 
 echo "== status: an older service (1.6), the test build service, the ec_sys marker"
@@ -174,6 +180,10 @@ run cpu monitor --once
 [ $rc = 0 ] && has "$out" "CPU Monitor" "text: the CPU Monitor page" || bad "monitor --once text: $rc"
 run cpu monitor --once --csv
 [ $rc = 0 ] && [ "$(wc -l <<<"$out")" = 3 ] && head -1 <<<"$out" | grep -q "^t_s,.*core,cpu" && ok "csv: a header and one row per core" || { bad "csv: $rc"; echo "$out"; }
+out=$(SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt cli cpu monitor --once --json </dev/null 2>&1); rc=$?
+[ $rc = 0 ] && jsok "$out" 'd["limiter"] == "partial (1 of 4 read)"' "json: one limit read: \"partial (1 of 4 read)\", never \"none\"" || bad "partial limiter json: $rc"
+out=$(SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt cli cpu monitor --once --csv </dev/null 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(sed -n 2p <<<"$out" | cut -d, -f3)" = "partial (1 of 4 read)" ] && ok "csv: the limiter column says partial (1 of 4 read)" || { bad "partial limiter csv"; echo "$out" | head -3; }
 run cpu monitor --once --csv --pm-index 3
 has "$out" "raw" "csv with --pm-index: the raw values are labelled (a comment line)"
 echo "== monitor: --interval below 1 s is clamped, never more PM table reads (PLATYPUS)"

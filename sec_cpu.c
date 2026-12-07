@@ -1413,10 +1413,8 @@ static void s_cpu_tweak(srs_out *o)
      arch/x86/kernel/cpu/aperfmperf.c, v6.12: "BusyMHz = delta_APERF / delta_MPERF * freq_base"); a clock in MHz only
      where SRS reads the nominal clock (ACPI CPPC nominal_freq, which the kernel works out at a 100 MHz base clock, times
      cpu_clock_ratio() for the measured BCLK / eCLK - MPERF counts at the TSC rate, which includes it), never a made-up one;
-   - CORE_ENERGY_STAT / PKG_ENERGY_STAT: joules, in units of 1/2^ESU J where ESU = RAPL_PWR_UNIT bits 12:8, the counter
-     being bits 31:0 (Linux drivers/powercap/intel_rapl_common.c, v6.12: ENERGY_UNIT_MASK 0x1F00, ENERGY_UNIT_OFFSET 8,
-     ENERGY_STATUS_MASK 0xffffffff; intel_rapl_msr.c's rapl_msr_priv_amd reads MSR_AMD_RAPL_POWER_UNIT 0xc0010299 and
-     MSR_AMD_PKG_ENERGY_STATUS 0xc001029b with them) - a 32-bit counter, so it wraps;
+   - (4.0: the RAPL energy counters, 0xC0010299 - 0xC001029B, are never read or shown: the PLATYPUS owner rule; rows an older
+     srs-root cached are filtered out by msrs_allowed_rows() before any decode;)
    - PSTATE_CURRENT_LIMIT (MSRC001_0061): PstateMaxVal bits 6:4 and CurPstateLimit bits 2:0; PSTATE_CONTROL
      (MSRC001_0062) PstateCmd bits 2:0; PSTATE_STATUS (MSRC001_0063) CurPstate bits 2:0. Checked against AMD's own
      register definitions: PPR for AMD Family 19h Model 61h, Revision B1 (Zen 4 desktop; document 56713 Rev 3.05, Mar 8
@@ -1490,6 +1488,29 @@ static int md_hex(const mdrow *r, int cpu, unsigned long long *out)
     return 1;
 }
 
+/* 4.0: srs-root's msrs.txt without the rows SRS does not show: the header line, then each row whose MSR is on SRS's own list
+   (chr_msr_allowed). Never APIC_BASE (an address) or the RAPL energy counters (owner rule, PLATYPUS) - whatever an older srs-root
+   cached. txt is cut up (strtok); returns malloc'd text (NULL = out of memory) and *left = the rows left out */
+static char *msrs_allowed_rows(char *txt, int *left)
+{
+    size_t L = strlen(txt), w = 0;
+    char *keep = malloc(L + 1), *line, *save = NULL;
+    int first = 1;
+    *left = 0;
+    if (!keep) return NULL;
+    for (line = strtok_r(txt, "\n", &save); line; line = strtok_r(NULL, "\n", &save), first = 0) {
+        char *e;
+        unsigned long m = strtoul(line, &e, 16);
+        if (!first && (strncmp(line, "0x", 2) || e == line + 2 || (*e != ' ' && *e != '\t') || m > 0xFFFFFFFFul || !chr_msr_allowed((unsigned)m))) {
+            (*left)++;
+            continue;
+        }
+        w += (size_t)snprintf(keep + w, L + 1 - w, "%s\n", line);
+    }
+    keep[w] = 0;
+    return keep;
+}
+
 static void msr_decimal(srs_out *o, const char *text)
 {
     static mdrow rows[MD_ROWS];
@@ -1497,7 +1518,7 @@ static void msr_decimal(srs_out *o, const char *text)
     static char lab[MD_LINES][40];
     char hdr[MD_CPUS][16], *t, *save = NULL, *line;
     int nrow = 0, ncpu = 0, w[MD_CPUS], r, c, nl = 0, l;
-    const mdrow *pu = NULL, *ap = NULL, *mp = NULL;
+    const mdrow *ap = NULL, *mp = NULL;
     double nominal = 0;
     if (!text || !(t = strdup(text))) return;
     line = strtok_r(t, "\n", &save);
@@ -1520,7 +1541,6 @@ static void msr_decimal(srs_out *o, const char *text)
     free(t);
     if (!nrow || !ncpu) return;
     for (r = 0; r < nrow; r++) {
-        if (!strcmp(rows[r].name, "RAPL_PWR_UNIT")) pu = &rows[r];
         if (!strcmp(rows[r].name, "APERF")) ap = &rows[r];
         if (!strcmp(rows[r].name, "MPERF")) mp = &rows[r];
     }
@@ -1537,18 +1557,13 @@ static void msr_decimal(srs_out *o, const char *text)
         nl++; } while (0)
     for (r = 0; r < nrow && nl + 6 < MD_LINES; r++) {
         const mdrow *x = &rows[r];
-        unsigned long long v, u;
-        int energy = !strcmp(x->name, "CORE_ENERGY_STAT") || !strcmp(x->name, "PKG_ENERGY_STAT");
+        unsigned long long v;
         MD_NEWLINE(x->name);
         for (c = 0; c < ncpu; c++)
             if (md_hex(x, c, &v)) {
                 char d[40];
                 md_sep(v, d, sizeof d);
-                if (energy && md_hex(pu, c, &u)) {
-                    char j[40];
-                    md_sepf((double)(v & 0xffffffffULL) / (double)(1ULL << ((u >> 8) & 0x1f)), 2, j, sizeof j);
-                    snprintf(all[nl][c], 48, "%s (%s J)", d, j);
-                } else snprintf(all[nl][c], 48, "%s", d);
+                snprintf(all[nl][c], 48, "%s", d);
             }
         nl++;
         if (x == ap && mp) {   /* the ratio (and the clock where the nominal clock is known) */
@@ -1582,7 +1597,7 @@ static void msr_decimal(srs_out *o, const char *text)
             MD_FIELD("  min perf", 8, 0xffULL, "%llu");
             MD_FIELD("  desired perf", 16, 0xffULL, "%llu");
             MD_FIELD("  energy preference (EPP)", 24, 0xffULL, "%llu");
-        } else if (!strcmp(x->name, "RAPL_PWR_UNIT")) MD_FIELD("  energy unit", 8, 0x1fULL, "1/2^%llu J");
+        }
     }
 #undef MD_FIELD
 #undef MD_NEWLINE
@@ -1606,9 +1621,7 @@ static void msr_decimal(srs_out *o, const char *text)
         snprintf(b, sizeof b, "Average clock = APERF / MPERF x the nominal clock %s MHz (ACPI CPPC nominal_freq, at the measured base clock).", d);
         so_note(o, b);
     }
-    so_note(o, "CORE_ENERGY_STAT and PKG_ENERGY_STAT are 32-bit counters in units of 1/2^N J (N = RAPL_PWR_UNIT bits 12:8): they wrap to 0 "
-               "after 2^32 units (65,536 J with 1/2^16 J), so one reading is the energy since the last wrap, not since start-up. "
-               "MSR Setup turns two readings into watts.");
+    so_note(o, "The RAPL energy counters are not shown: SRS never reads them (owner rule, PLATYPUS), and rows an older srs-root cached are left out.");
     so_note(o, "P-states: P0 is the fastest, a higher number is slower. CPPC perf values are on the CPU's own 0-255 scale.");
     so_note(o, "Registers made of bit fields (APIC_BASE, EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal "
                "for completeness; their flags and fields are decoded in MSR Setup (msr-setup).");
@@ -1632,12 +1645,20 @@ static void s_msrs(srs_out *o)
             { "HW_PSTATE_STATUS", "the hardware P-state in effect" },
             { "CPPC_CAP1", "CPPC performance levels: highest, nominal, lowest non-linear, lowest" },
             { "CPPC_ENABLE / REQUEST", "CPPC switched on, and the performance range the OS asks for" },
-            { "RAPL_PWR_UNIT", "units of the energy counters (MSR Setup shows them)" },
-            { "CORE / PKG_ENERGY_STAT", "energy counters per core and per package; MSR Setup turns two readings into watts" },
+            { "RAPL energy counters", "not read (owner rule: RAPL is never read)" },
         };
-        char *t;
+        char *t, *kept;
         size_t k;
-        if (rd_all(cache, &t) >= 0) { so_lines(o, C_BLACK, t); msr_decimal(o, t); free(t); }   /* 3.1: the decimal table under the hex one */
+        int left = 0;
+        if (rd_all(cache, &t) >= 0) {
+            if ((kept = msrs_allowed_rows(t, &left))) {
+                so_lines(o, C_BLACK, kept);
+                msr_decimal(o, kept);   /* 3.1: the decimal table under the hex one */
+                if (left) so_note(o, "Registers SRS does not show (an address or the RAPL energy counters) are left out.");
+                free(kept);
+            }
+            free(t);
+        }
         so_par(o);
         so_head(o, "What the registers are");
         for (k = 0; k < sizeof what / sizeof what[0]; k++) so_kv(o, what[k][0], C_GRAY, what[k][1]);
@@ -1753,6 +1774,12 @@ static void s_msr_setup(srs_out *o)
         free(txt);
         return;
     }
+    {   /* 4.0: never a RAPL row (owner rule, PLATYPUS), whatever an older srs-root cached */
+        int left = 0;
+        char *kept = msrs_allowed_rows(txt, &left);
+        free(txt);
+        if (!(txt = kept)) return;
+    }
     {   /* parse: header "MSR Name CPU-a CPU-b ..." (in the file's order), then one row per MSR */
         char *save = NULL, *line = strtok_r(txt, "\n", &save);
         int nc = 0;
@@ -1807,38 +1834,7 @@ static void s_msr_setup(srs_out *o)
         for (k = 0; k < sizeof dec / sizeof dec[0]; k++)
             if ((r = msr_find(rows, nrow, dec[k].name)) && r->have[0] && (col = msr_fields(fam, dec[k].msr, r->v[0], fb, sizeof fb)) >= 0)
                 so_kvf(o, msr_field_label(dec[k].msr, lbl, sizeof lbl), col, "%s (0x%016llx)", fb, r->v[0]);
-        r = msr_find(rows, nrow, "RAPL_PWR_UNIT");
-        if (r && r->have[0]) {
-            unsigned eu = (unsigned)((r->v[0] >> 8) & 0x1f), tu = (unsigned)((r->v[0] >> 16) & 0xf);
-            so_kvf(o, "RAPL energy unit", C_VALUE, "1/2^%u J = %.2f uJ, time unit 1/2^%u s (0x%016llx)", eu, 1e6 / (double)(1ULL << eu), tu, r->v[0]);
-            {   /* 2.4: srs-root reads the counters twice, one second apart (rapl.txt): watts at that moment */
-                const char *rf = so_root_file("rapl.txt");
-                char *t = NULL, *ln, *save = NULL, cw[1024] = "";
-                double secs = 0, unit = 1.0 / (double)(1ULL << eu), pkg = -1, csum = 0;
-                int nc = 0;
-                if (rf && rd_all(rf, &t) > 0) {
-                    for (ln = strtok_r(t, "\n", &save); ln; ln = strtok_r(NULL, "\n", &save)) {
-                        unsigned long long a, b;
-                        int cpu;
-                        if (sscanf(ln, "seconds %lf", &secs) == 1) continue;
-                        if (secs <= 0) continue;
-                        if (sscanf(ln, "package %llu %llu", &a, &b) == 2 && b) pkg = (double)((b - a) & 0xFFFFFFFFULL) * unit / secs;
-                        else if (sscanf(ln, "cpu%d %llu %llu", &cpu, &a, &b) == 3 && b) {
-                            double w = (double)((b - a) & 0xFFFFFFFFULL) * unit / secs;
-                            size_t l = strlen(cw);
-                            csum += w; nc++;
-                            snprintf(cw + l, sizeof cw - l, "%sCPU-%d %.2f", l ? ", " : "", cpu, w);
-                        }
-                    }
-                }
-                free(t);
-                if (pkg >= 0) {
-                    so_kvf(o, "Package power", C_VALUE, "%.1f W while srs-root ran (energy counter read twice, %.2f s apart)", pkg, secs);
-                    if (nc) so_kvf(o, "Core power", C_VALUE, "%.2f W in all; per CPU (W): %s", csum, cw);
-                    so_kv(o, "", C_GRAY, "Taken while Run as root was busy, so a little above idle. Live power: Power & Cost, Sensors > Power status.");
-                } else so_kv(o, "Energy counters", C_GRAY, "a counter alone means nothing: the next Run as root reads them twice for watts (live: Power & Cost)");
-            }
-        }
+        so_kv(o, "RAPL energy counters", C_GRAY, "not read (owner rule: RAPL is never read)");   /* PLATYPUS: no energy unit, no watts from an old cache */
     }
     {   /* CPPC_CAP1 per CPU, ordered by highest performance like the kernel's amd_pstate preferred-core ranking */
         const msrrow *r = msr_find(rows, nrow, "CPPC_CAP1");
@@ -2113,7 +2109,9 @@ static void s_numa_speeds(srs_out *o)
 static void s_cpu_monitor(srs_out *o)
 {
     cpm_sample s;
-    cpm_sample_read(NULL, "", &s);
+    const char *ts = getenv("SRS_TESTING"), *tr = getenv("SRS_TEST_SYSFS_ROOT");
+    /* tests: a made-up /sys (SRS_TESTING=1 and an absolute SRS_TEST_SYSFS_ROOT, as cpu_topo.c's rule), so the item does not depend on this PC's cores */
+    cpm_sample_read(NULL, ts && !strcmp(ts, "1") && tr && tr[0] == '/' && tr[1] && strlen(tr) < 200 ? tr : "", &s);
     cpm_render_monitor(o, &s, NULL);
 }
 
@@ -2142,19 +2140,9 @@ static void s_msr_view(srs_out *o)
         if (mf && rd_all(mf, &txt) > 0) {
             /* fix round 1 (review I2): only the rows SRS shows - the header line, then each row whose MSR is on SRS's list
                (chr_msr_allowed): never APIC_BASE (an address) or the RAPL energy counters (PLATYPUS), whatever the file holds */
-            size_t L = strlen(txt), w = 0;
-            char *keep = malloc(L + 1), *line, *save = NULL;
-            int first = 1, left = 0;
+            int left = 0;
+            char *keep = msrs_allowed_rows(txt, &left);
             if (keep) {
-                for (line = strtok_r(txt, "\n", &save); line; line = strtok_r(NULL, "\n", &save), first = 0) {
-                    char *e;
-                    unsigned long m = strtoul(line, &e, 16);
-                    if (!first && (strncmp(line, "0x", 2) || e == line + 2 || (*e != ' ' && *e != '\t') || m > 0xFFFFFFFFul || !chr_msr_allowed((unsigned)m))) {
-                        left++;
-                        continue;
-                    }
-                    w += (size_t)snprintf(keep + w, L + 1 - w, "%s\n", line);
-                }
                 so_head(o, "From the last Run as root (srs-root's MSR list)");
                 so_lines(o, C_BLACK, keep);
                 if (left) so_note(o, "Registers SRS does not show (an address or the RAPL energy counters) are left out.");

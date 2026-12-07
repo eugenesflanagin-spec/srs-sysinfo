@@ -364,6 +364,33 @@ static void t_cpm_provisional_unlock(void)
     hook(NULL, NULL);
 }
 
+/* review M-13: the test switch refuses to work when SRS_RSMU_DIR (or a link to it) is the REAL /sys, with a message */
+static void t_cpm_hook_refuses_real_sys(void)
+{
+    cpm_vals v;
+    double x;
+    char why[300] = "", link[300];
+    const char *d;
+    CHECK(sent_n == CPM_NFLOAT && decode_sentinel(&v), "t_cpm_hook_refuses_real_sys: the sentinel table decodes");
+    hook("1", "ppt_limit,tdc_limit");
+    x = -1; CHECK(cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_OK, "t_cpm_hook_refuses_real_sys: (control) with no SRS_RSMU_DIR the hook unlocks ppt_limit");
+    setenv("SRS_RSMU_DIR", "/sys/kernel/ryzen_smu_drv", 1);
+    CHECK(cpm_test_roots_safe(why, sizeof why) == -1 && strstr(why, "real"), "t_cpm_hook_refuses_real_sys: SRS_RSMU_DIR = the real driver folder: refused, with the reason");
+    CHECK(cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_NOT_READ, "t_cpm_hook_refuses_real_sys: ... and the hook unlocks nothing (fail closed)");
+    setenv("SRS_TESTING", "1", 1);
+    d = cpm_report_dir(why, sizeof why);
+    CHECK(d == NULL && strstr(why, "never"), "t_cpm_hook_refuses_real_sys: test mode: cpm_report_dir will not name the real folder");
+    snprintf(link, sizeof link, "%s/to-sys", scratch);
+    if (!symlink("/sys/kernel", link)) {   /* a link to the real /sys is the same thing */
+        setenv("SRS_RSMU_DIR", link, 1);
+        CHECK(cpm_test_roots_safe(why, sizeof why) == -1 && cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_NOT_READ, "t_cpm_hook_refuses_real_sys: a link to /sys/kernel: refused too");
+    }
+    setenv("SRS_RSMU_DIR", scratch, 1);
+    CHECK(cpm_test_roots_safe(why, sizeof why) == 0 && cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_OK, "t_cpm_hook_refuses_real_sys: a made-up folder: the hook works");
+    unsetenv("SRS_RSMU_DIR");
+    hook(NULL, NULL);
+}
+
 static void t_cpm_no_unlock_outside_tests(void)
 {
     cpm_vals v;
@@ -731,6 +758,14 @@ static void t_cpm_shared_limit(void)
           "t_cpm_shared_limit: XDG_RUNTIME_DIR unusable: per process only, said in a debug line, the second read in the process is the first's");
     run_child(NULL, d, 0, 0, line, sizeof line);
     CHECK(strstr(line, "per process only") && !strstr(line, "srs: PM table"), "t_cpm_shared_limit: no XDG_RUNTIME_DIR: per process only (the debug line only with SRS_DEBUG_PM=1)");
+    {   /* isolation guard: the user's REAL runtime folder is never used for a made-up folder's state */
+        char real[64];
+        snprintf(real, sizeof real, "/run/user/%u", (unsigned)geteuid());
+        if (!access(real, F_OK)) {
+            run_child(real, d, 0, 1, line, sizeof line);
+            CHECK(strstr(line, "per process only") && strstr(line, "never used"), "t_cpm_shared_limit: the real /run/user/UID with a made-up folder: refused, per process only (debug line says so)");
+        }
+    }
     {   /* a runtime folder others can write */
         char bad[300];
         snprintf(bad, sizeof bad, "%s/xdg-open", scratch);
@@ -816,7 +851,7 @@ int main(int argc, char **argv)
     if (!mkdtemp(scratch)) { perror("mkdtemp"); return 2; }
     t_cpm_known(); t_cpm_range(); t_cpm_version(); t_cpm_cores(); t_cpm_rest_zero();
     t_cpm_read_dir(); t_cpm_fabric_gate(); t_cpm_report_dir_test_mode();
-    t_cpm_sentinels(); t_cpm_mapped_rows(); t_cpm_provisional_hidden(); t_cpm_provisional_unlock(); t_cpm_no_unlock_outside_tests();
+    t_cpm_sentinels(); t_cpm_mapped_rows(); t_cpm_provisional_hidden(); t_cpm_provisional_unlock(); t_cpm_hook_refuses_real_sys(); t_cpm_no_unlock_outside_tests();
     t_cpm_unmapped_version(); t_cpm_sources(); t_cpm_limit_ranges(); t_cpm_limit_one_out(); t_cpm_whole_table_rule();
     t_cpm_load_order(); t_cpm_read_file(); t_cpm_read_error();
     t_cpm_shared_limit(); t_cpm_many_folders();
