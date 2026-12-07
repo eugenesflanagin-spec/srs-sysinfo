@@ -264,44 +264,54 @@ has "$TMP/y1" "(no new reading: not watching)" "  ... and says it is not watchin
 has "$TMP/y1" "dim: 1" "  ... everything is greyed"
 
 echo "== Copy report goes through Options > Redact (I-2)"
+# The made-up frequency driver holds the host name between "zq-" and "-zq": a probe that cannot be in the report by chance, with the
+# host name in it as a whole word, which is what the redaction masks. C-2: the probe used to be the bare host name, matched as a
+# substring of the whole copied text, so a short host name that is also part of another word in the report's
+# own wording read as "not masked" although the redaction had masked the host name itself. clipboard-host-words counts the host name
+# as a whole word anywhere in the copied text (the redaction's own rule), so the test still covers more than the driver line.
 HOST=$(hostname 2>/dev/null)
-if [ -n "$HOST" ] && [ "${#HOST}" -le 20 ]; then
+PROBE="zq-$HOST-zq"
+if [ -n "$HOST" ] && [ "${#PROBE}" -le 23 ]; then   # cpu_mon.h keeps 23 characters of the driver name
     d0=$R/sys/devices/system/cpu/cpu0/cpufreq/scaling_driver
-    echo "$HOST" >|"$d0"
+    echo "$PROBE" >|"$d0"
     gui redon "$GUI" "wait 1800
 copy
 dump
-quit" SRS_TEST_CTW_PROBE="$HOST"
-    has "$TMP/gui-redon.log" "clipboard-probe: 0" "Redact on (the default): the copied text holds no host name"
+quit" SRS_TEST_CTW_PROBE="$PROBE"
+    has "$TMP/gui-redon.log" "clipboard-probe: 0" "Redact on (the default): the host name in the driver line is masked"
+    has "$TMP/gui-redon.log" "clipboard-host-words: 0" "  ... and the copied text holds the host name nowhere as a word"
     printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\nRedact Reports=0\nRedact Reports Default=3\n[Tabs]\nLineup=Expert\n' >|"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
     gui redoff "$GUI" "wait 1800
 copy
 dump
-quit" SRS_TEST_CTW_PROBE="$HOST"
+quit" SRS_TEST_CTW_PROBE="$PROBE"
     has "$TMP/gui-redoff.log" "clipboard-probe: 1" "Redact off: the copied text is as it is (proof that the first run was masked by the option)"
+    grep -qE "^clipboard-host-words: [1-9]" "$TMP/gui-redoff.log" && ok "  ... and the host name is in it as a word (so the count can see it)" || bad "Redact off: no host-name word counted: $(grep clipboard-host "$TMP/gui-redoff.log")"
     # fail closed (fix round 2): with NO copy hook (SRS_TEST_CTW_NO_HOOK=1) the window masks the text itself, even with Redact off in the settings
     gui redno "$GUI" "wait 1800
 copy
 dump
-quit" SRS_TEST_CTW_PROBE="$HOST" SRS_TEST_CTW_NO_HOOK=1
+quit" SRS_TEST_CTW_PROBE="$PROBE" SRS_TEST_CTW_NO_HOOK=1
     has "$TMP/gui-redno.log" "clipboard-probe: 0" "no copy hook (Redact off in the settings): the window still masks the copied text, never copies it as it is"
+    has "$TMP/gui-redno.log" "clipboard-host-words: 0" "  ... the host name nowhere as a word"
     printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\n[Tabs]\nLineup=Expert\n' >|"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
     gui redopen "$GUI" "wait 1800
 copy
 dump
-quit" SRS_TEST_CTW_PROBE="$HOST" SRS_TEST_CTW_NO_HOOK=1
+quit" SRS_TEST_CTW_PROBE="$PROBE" SRS_TEST_CTW_NO_HOOK=1
     has "$TMP/gui-redopen.log" "clipboard-probe: 0" "opened first with --gui-open=cputune, no hook yet, Redact on: masked"
+    has "$TMP/gui-redopen.log" "clipboard-host-words: 0" "  ... the host name nowhere as a word"
     # review M-7: redaction out of memory (test injection): nothing is copied and the window says "Copy failed"
     gui redoom "$GUI" "wait 1800
 copy
 dump
-quit" SRS_TEST_CTW_PROBE="$HOST" SRS_TEST_REDACT_OOM=1
+quit" SRS_TEST_CTW_PROBE="$PROBE" SRS_TEST_REDACT_OOM=1
     has "$TMP/gui-redoom.log" "copy-failed: 1" "redaction out of memory: the Copy was counted as failed"
     has "$TMP/gui-redoom.log" "copied: 0 bytes" "  ... nothing is recorded as copied"
     grep -q "^clipboard" "$TMP/gui-redoom.log" && bad "a clipboard text was read after the failed Copy" || ok "  ... and nothing went to the clipboard"
     grep -q "SRS-TEST: Copy failed" "$TMP/gui-redoom.out" && ok "  ... \"Copy failed\" was said" || bad "no Copy failed notice: $(tail -3 "$TMP/gui-redoom.out")"
     echo amd-pstate-epp >|"$d0"
-else echo "  skip  the Redact test (no host name, or one longer than 20 characters)"; fi
+else echo "  skip  the Redact test (no host name, or one longer than 17 characters: the probe would not fit the driver name)"; fi
 
 echo "== task 14: Limits, Curve Optimizer and Profiles (read only)"
 gui ro "$GUI" "wait 1800

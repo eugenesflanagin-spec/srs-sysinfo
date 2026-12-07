@@ -874,6 +874,20 @@ static void dump(void)
             fprintf(g_tlog, "copied-held: %.*s\n", h ? (int)strcspn(h, "\n") : 0, h ? h : "");
             fprintf(g_tlog, "copied-not-held-by: %d\n", strstr(G.copied, "Not held by a power") ? 1 : 0);
             if (probe && *probe) fprintf(g_tlog, "clipboard-probe: %d\n", c && strstr(c, probe) ? 1 : 0);
+            if (probe && *probe) {   /* C-2: the host name as a WHOLE word (SRS's redaction rule: no letter or digit on either side), anywhere in
+                                        the copied text; a short host name may also sit inside another word, which is not it */
+                char hn[256] = "";
+                int words = 0;
+                if (!gethostname(hn, sizeof hn) && hn[0] && c) {
+                    size_t hl = strlen(hn);
+                    const char *q = c;
+                    while ((q = strstr(q, hn))) {
+                        if ((q == c || !g_ascii_isalnum(q[-1])) && !g_ascii_isalnum(q[hl])) words++;
+                        q += hl;
+                    }
+                }
+                fprintf(g_tlog, "clipboard-host-words: %d\n", words);
+            }
         }
         g_free(c);
     }
