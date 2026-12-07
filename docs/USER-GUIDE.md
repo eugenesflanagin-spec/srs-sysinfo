@@ -2169,8 +2169,9 @@ these tools. This is a plain-English summary, not legal advice; the licence text
 - **Menu > Options > Load test terms (warranty)...** shows them again; I Disagree there withdraws an
   earlier agreement.
 - **Command line:** the start question (`Start now (and agree)? [y/N]`) and `--help` of every load
-  command carry the same notice. `--yes` starts without asking and counts as agreeing; `burn` and (3.2) `cycle`
-  start at once and print the notice.
+  command carry the same notice. `--yes` starts without asking and counts as agreeing; `burn`, (3.2) `cycle`
+  and (4.0) `memtest` start at once and print the notice (`memtest` asks only when it has a warning, a Resume
+  included, or another benchmark holds the lock).
 
 **Tools as tabs (new main window, 2.3.1).** On the **Benchmarks & Stress** page every tool is a tab
 of its own - Stress & Burnin, SRS Burner (GPU Tuning), (3.2) Core Cycler, CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute,
@@ -5964,11 +5965,11 @@ stable can freeze or restart the PC.
 
 | Control | Meaning | Default |
 |---|---|---|
-| **Profile** | What to run: SRS's five built-in profiles (Quick, Light, Standard, Heavy, Extreme), **Extreme, until Stop** (Extreme with no cycle limit), your own `.srsmt` files from `~/.config/srs/memtest/`, the TestMem5 files you opened lately (the last 10, newest first), **Open TM5 profile...** and **Open SRS profile...**. Greyed while a test runs. | Standard |
+| **Profile** | What to run: SRS's five built-in profiles (Quick, Light, Standard, Heavy, Extreme), **Extreme, until Stop** (Extreme with no cycle limit), your own `.srsmt` files from `~/.config/srs/memtest/` (an until-Stop run, **Extreme, until Stop** or Cycles 0, is orange at best, because it never finishes: use a cycle count for a pass), the TestMem5 files you opened lately (the last 10, newest first), **Open TM5 profile...** and **Open SRS profile...**. Greyed while a test runs. | Standard |
 | **(i)** | The profile's steps; for a TestMem5 file, how SRS reads each setting. **Duplicate** copies a built-in profile into `~/.config/srs/memtest/` to edit; **Open folder** shows it. | |
 | **Start** / **Stop** | Start (asks first when something needs a word from you) / stop the run; the results so far are kept. | |
 | **Skip the wait** | Ends the wait for late error reports at the end of a run ([below](#the-wait-for-late-errors)). Enabled only during that wait. | |
-| **More options** | **Memory** in GB (0 = Auto: the free memory less a margin for the desktop; a figure above that asks for your OK), **Cycles** (instead of the profile's own number; 0 = until Stop), **Stop at first error**, **Leave one thread for the desktop** (one worker fewer). | Auto |
+| **More options** | **Memory** in GB (0 = Auto: the free memory less a margin for the desktop; a figure above that asks for your OK), **Cycles** (instead of the profile's own number; 0 = until Stop, which can only end orange: use a count for a pass), **Stop at first error**, **Leave one thread for the desktop** (one worker fewer). | Auto |
 | **Processor** box | The CPU and how many workers (threads) the test uses. | |
 | **Memory** box | How much is tested, per worker, and how much is left to the desktop; whether it could be locked. | |
 | **Tests** box | One numbered cell per step of the sequence: grey = waiting, blue = running, green = done, red = errors, hatched = skipped. The number under a cell is its errors; its tooltip names the test (and, for a TestMem5 profile, the TestMem5 test it stands for). | |
@@ -6035,8 +6036,10 @@ path in `SRSDEF.ini` (section `[Memory Test]`).
 the rest evenly over the workers (one per core first, then the second threads; at most 256), each on its own area, pinned
 to its CPU. It says in plain words when it tests well under half of your RAM ("Only 9.6 GB of 32 GB ..."), when a size you
 asked for leaves little for the desktop, or when fewer workers than asked can run. The memory is **locked** in RAM (in
-steps of 16 MB, while at least 512 MB stays free) so Linux cannot move it to swap, and transparent huge pages are asked
-for.
+steps of 16 MB) so Linux cannot move it to swap, and transparent huge pages are asked for. While the area is being set up,
+SRS checks the free memory before each 16 MB step, locked or not (also with **Lock** off or `--no-lock`): if less than
+**512 MB** is free (or it cannot be read) it **stops taking memory** and the run ends orange, "stopped to protect the
+desktop (only N MB left)". It never tests a smaller area than the one it said.
 
 **The safety net.** Every second SRS reads the free memory and the memory pressure. If **free memory drops below 512 MB
 or the memory pressure stalls rise above 10 %**, the test **gives back one worker's share a second** (the highest
@@ -6071,8 +6074,8 @@ from a normal (not sandboxed) install for a fully locked test.
 SRS runs the memory test in a **separate process** (the same program file, started as `sysreport-search
 --memtest-engine`), so a crash of the test never takes SRS with it, and a package upgrade during a run cannot mix
 versions. Locking a large area happens in the background, so the window never freezes. The test process reports a
-**heartbeat** at least once a second; if a worker gives no sign of life for **10 seconds** (not during a refresh hold,
-when it is meant to be idle), that step fails as "test stopped responding", the test process is ended and a new one
+**heartbeat** at least once a second; if a worker gives no sign of life for **10 seconds** (also during a refresh
+hold: the workers send a heartbeat then too), that step fails as "test stopped responding", the test process is ended and a new one
 carries on with the rest. Every second SRS also reads swap, the DIMM temperature (above **85 C** only a warning line is
 added, the test does not stop) and the kernel log for machine-check errors and "Memory failure" lines; ECC (EDAC) counts
 are compared every 5 seconds and once at the end.
@@ -6174,8 +6177,10 @@ note.
 The **largest-cache size** (used to decide when to flush the cache) is shown as **information only** when SRS could not
 read it and used a fallback of 1 GB: it is not a reason a pass is less certain.
 
-**Resume** asks first. **Start over** forgets that run and starts a new one with the profile shown (it asks first, and the
-old record stays until the new run is accepted). **Dismiss** hides the banner until the tab opens again. Save your work
+**Resume** asks first, and the question lists the same warnings a Start would give (the record's own profile and sizes, this
+PC as it is now, the free memory now: "this leaves only N MB for the desktop - it may freeze", battery, hot DIMMs, other
+memory-heavy programs ...). **Start over** forgets that run and starts a new one with the profile shown (it asks first, with
+the same warnings in the question, and the old record stays until the new run is accepted). **Dismiss** hides the banner until the tab opens again. Save your work
 before you Resume: right after a crash the memory setting may still be unstable.
 
 #### One Memory Test at a time
@@ -6551,6 +6556,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt` | The summary of each Core Cycler run that ended (3.2, [9.24](#924-core-cycler)): the same text as **Copy report**. |
 | `~/.local/state/srs/core-cycler-run.json`, `core-cycler.lock` | The Core Cycler's run record, written before every step, which tells a crash from a finished or stopped run and lets **Resume** go on; and the lock that allows one run per PC (3.2, [9.24](#924-core-cycler)). |
 | `~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt` | The report of each Memory Test run that ended (4.0, [9.26](#926-memory-test)): the same text as **Copy report**, with identifiers removed unless `--no-redact`. |
+| `~/.cache/srs/memtest-engine.log` | The Memory Test's engine log (what the test process did, kept across runs and cut at 1 MiB; written without following a link). |
 | `~/.local/state/srs/memtest-run.json`, `memtest.lock` | The Memory Test's run record, written before every step, which tells a crash from a finished or stopped run and lets **Resume** go on; and the lock that allows one run per PC (`$XDG_STATE_HOME/srs` when that is set). |
 | `~/.config/srs/memtest/*.srsmt` | Your own Memory Test profiles (4.0): plain text, INI style. **Duplicate** in the profile's (i) sheet puts a copy of a built-in one here; `sysreport-search memtest --list-profiles` lists them. SRS's own five profiles are inside the program and never written here. |
 | `~/.cache/srs/bench-<mode>.txt` | The last result of each benchmark mode, IPI Delay and Latency. |

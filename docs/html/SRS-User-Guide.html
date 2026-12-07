@@ -4030,8 +4030,10 @@ earlier agreement.</li>
 <li><strong>Command line:</strong> the start question
 (<code>Start now (and agree)? [y/N]</code>) and <code>--help</code> of
 every load command carry the same notice. <code>--yes</code> starts
-without asking and counts as agreeing; <code>burn</code> and (3.2)
-<code>cycle</code> start at once and print the notice.</li>
+without asking and counts as agreeing; <code>burn</code>, (3.2)
+<code>cycle</code> and (4.0) <code>memtest</code> start at once and
+print the notice (<code>memtest</code> asks only when it has a warning,
+a Resume included, or another benchmark holds the lock).</li>
 </ul>
 <p><strong>Tools as tabs (new main window, 2.3.1).</strong> On the
 <strong>Benchmarks &amp; Stress</strong> page every tool is a tab of its
@@ -11181,7 +11183,9 @@ can freeze or restart the PC.</p>
 <td>What to run: SRS's five built-in profiles (Quick, Light, Standard,
 Heavy, Extreme), <strong>Extreme, until Stop</strong> (Extreme with no
 cycle limit), your own <code>.srsmt</code> files from
-<code>~/.config/srs/memtest/</code>, the TestMem5 files you opened
+<code>~/.config/srs/memtest/</code> (an until-Stop run, <strong>Extreme,
+until Stop</strong> or Cycles 0, is orange at best, because it never
+finishes: use a cycle count for a pass), the TestMem5 files you opened
 lately (the last 10, newest first), <strong>Open TM5 profile...</strong>
 and <strong>Open SRS profile...</strong>. Greyed while a test runs.</td>
 <td>Standard</td>
@@ -11212,8 +11216,9 @@ wait.</td>
 <td><strong>Memory</strong> in GB (0 = Auto: the free memory less a
 margin for the desktop; a figure above that asks for your OK),
 <strong>Cycles</strong> (instead of the profile's own number; 0 = until
-Stop), <strong>Stop at first error</strong>, <strong>Leave one thread
-for the desktop</strong> (one worker fewer).</td>
+Stop, which can only end orange: use a count for a pass), <strong>Stop
+at first error</strong>, <strong>Leave one thread for the
+desktop</strong> (one worker fewer).</td>
 <td>Auto</td>
 </tr>
 <tr>
@@ -11426,9 +11431,14 @@ second threads; at most 256), each on its own area, pinned to its CPU.
 It says in plain words when it tests well under half of your RAM ("Only
 9.6 GB of 32 GB ..."), when a size you asked for leaves little for the
 desktop, or when fewer workers than asked can run. The memory is
-<strong>locked</strong> in RAM (in steps of 16 MB, while at least 512 MB
-stays free) so Linux cannot move it to swap, and transparent huge pages
-are asked for.</p>
+<strong>locked</strong> in RAM (in steps of 16 MB) so Linux cannot move
+it to swap, and transparent huge pages are asked for. While the area is
+being set up, SRS checks the free memory before each 16 MB step, locked
+or not (also with <strong>Lock</strong> off or <code>--no-lock</code>):
+if less than <strong>512 MB</strong> is free (or it cannot be read) it
+<strong>stops taking memory</strong> and the run ends orange, "stopped
+to protect the desktop (only N MB left)". It never tests a smaller area
+than the one it said.</p>
 <p><strong>The safety net.</strong> Every second SRS reads the free
 memory and the memory pressure. If <strong>free memory drops below 512
 MB or the memory pressure stalls rise above 10 %</strong>, the test
@@ -11479,13 +11489,13 @@ never takes SRS with it, and a package upgrade during a run cannot mix
 versions. Locking a large area happens in the background, so the window
 never freezes. The test process reports a <strong>heartbeat</strong> at
 least once a second; if a worker gives no sign of life for <strong>10
-seconds</strong> (not during a refresh hold, when it is meant to be
-idle), that step fails as "test stopped responding", the test process is
-ended and a new one carries on with the rest. Every second SRS also
-reads swap, the DIMM temperature (above <strong>85 C</strong> only a
-warning line is added, the test does not stop) and the kernel log for
-machine-check errors and "Memory failure" lines; ECC (EDAC) counts are
-compared every 5 seconds and once at the end.</p>
+seconds</strong> (also during a refresh hold: the workers send a
+heartbeat then too), that step fails as "test stopped responding", the
+test process is ended and a new one carries on with the rest. Every
+second SRS also reads swap, the DIMM temperature (above <strong>85
+C</strong> only a warning line is added, the test does not stop) and the
+kernel log for machine-check errors and "Memory failure" lines; ECC
+(EDAC) counts are compared every 5 seconds and once at the end.</p>
 <p><strong>Errors.</strong> At most <strong>256</strong> full error
 records per step and <strong>4096</strong> per run are kept (the log
 shows the first 100 as they come, and the run record keeps the first
@@ -11645,9 +11655,13 @@ outside a test step", "SRS ended without Stop outside a test step" and
 the cache) is shown as <strong>information only</strong> when SRS could
 not read it and used a fallback of 1 GB: it is not a reason a pass is
 less certain.</p>
-<p><strong>Resume</strong> asks first. <strong>Start over</strong>
-forgets that run and starts a new one with the profile shown (it asks
-first, and the old record stays until the new run is accepted).
+<p><strong>Resume</strong> asks first, and the question lists the same
+warnings a Start would give (the record's own profile and sizes, this PC
+as it is now, the free memory now: "this leaves only N MB for the
+desktop - it may freeze", battery, hot DIMMs, other memory-heavy
+programs ...). <strong>Start over</strong> forgets that run and starts a
+new one with the profile shown (it asks first, with the same warnings in
+the question, and the old record stays until the new run is accepted).
 <strong>Dismiss</strong> hides the banner until the tab opens again.
 Save your work before you Resume: right after a crash the memory setting
 may still be unstable.</p>
@@ -12779,6 +12793,11 @@ href="#user-guide--924-core-cycler">9.24</a>).</td>
 href="#user-guide--926-memory-test">9.26</a>): the same text as <strong>Copy
 report</strong>, with identifiers removed unless
 <code>--no-redact</code>.</td>
+</tr>
+<tr>
+<td><code>~/.cache/srs/memtest-engine.log</code></td>
+<td>The Memory Test's engine log (what the test process did, kept across
+runs and cut at 1 MiB; written without following a link).</td>
 </tr>
 <tr>
 <td><code>~/.local/state/srs/memtest-run.json</code>,
@@ -48773,7 +48792,8 @@ sysreport-search memtest --discard-record [--yes]</code></pre>
 </tr>
 <tr>
 <td><code>--cycles N</code></td>
-<td>Cycles, 0 to 9999 (0 = until Ctrl+C)</td>
+<td>Cycles, 0 to 9999 (0 = until Ctrl+C; such a run can only end orange,
+exit 130: use a count for a pass)</td>
 <td>the profile's</td>
 </tr>
 <tr>
@@ -48886,7 +48906,16 @@ a step is not available, the profile has notes. When another SRS
 is "Start anyway?": without a terminal it exits 2 and starts nothing,
 and <code>--yes</code> prints a warning and starts. Without a terminal
 and without <code>--yes</code>, warnings also mean "not started" (exit
-2).</p>
+2). A size above the automatic one is a warning too ("this leaves only N
+MB for the desktop - it may freeze or close programs").
+<strong><code>--resume</code> shows the same warnings as a
+start</strong>, worked out for the profile and sizes saved in the
+record, this PC as it is now and the free memory now; it asks, or needs
+<code>--yes</code>, and without either it prints the warnings, exits 2
+and starts nothing. While the test area is being set up SRS stops taking
+memory when less than 512 MB is free (also with <code>--no-lock</code>):
+the run ends orange, "stopped to protect the desktop (only N MB
+left)".</p>
 <p><strong>Records.</strong> The run record
 <code>memtest-run.json</code> is written before every step, and the
 command tells these kinds of record apart:</p>
@@ -48969,12 +48998,12 @@ This usually takes 1 to 3 s and at most about 6.5 s; the command says so
 when it begins to stop.</p>
 <p><strong>The watchdog.</strong> The test process reports a heartbeat
 at least once a second while it works. A worker that gives no sign of
-life for <strong>10 s</strong> (not during a refresh hold, when it is
-meant to be idle) fails its step as "test stopped responding"; the test
-process is ended and a new one carries on with the rest. Linux's
-out-of-memory killer ending the test (<code>oom_score_adj</code> 1000)
-is told apart from a crash of the test process, and the result is orange
-for the first and red for the second.</p>
+life for <strong>10 s</strong> (also during a refresh hold: the workers
+send a heartbeat then too) fails its step as "test stopped responding";
+the test process is ended and a new one carries on with the rest.
+Linux's out-of-memory killer ending the test (<code>oom_score_adj</code>
+1000) is told apart from a crash of the test process, and the result is
+orange for the first and red for the second.</p>
 <p><strong>One load at a time (the load gate).</strong>
 <code>memtest</code> does not start while another SRS load that must not
 run beside it is going: a Memory Test, a Core Cycler run, a CO search, a
@@ -48995,7 +49024,9 @@ virtual machines, other memory testers) only produce a warning.</p>
 <p><strong>The saved report is redacted by default</strong> (host name,
 serials, MAC and IP addresses and your user name are removed, as for
 <code>-save</code>; <code>--no-redact</code> keeps them). The report
-printed to the terminal is the full text.</p>
+block printed to the terminal is masked the same way (unless
+<code>--no-redact</code>); the four boxes and the log lines above it are
+not.</p>
 <p><strong>Exit codes.</strong> The exit code is never cleaner than the
 verdict:</p>
 <table>

@@ -2054,7 +2054,7 @@ sysreport-search memtest --discard-record [--yes]
 | Option | Meaning | Default |
 |---|---|---|
 | `--profile P` | A built-in profile, a `.srsmt` or TestMem5 `.cfg` file, or the file name of a profile in `~/.config/srs/memtest/` | `standard` |
-| `--cycles N` | Cycles, 0 to 9999 (0 = until Ctrl+C) | the profile's |
+| `--cycles N` | Cycles, 0 to 9999 (0 = until Ctrl+C; such a run can only end orange, exit 130: use a count for a pass) | the profile's |
 | `--time-pct P` | Time scale in percent, 1 to 10000 | the profile's |
 | `--workers N` | Worker threads, 0 = one per allowed CPU | the profile's |
 | `--memory-gb G` | Memory to test in total, in GB (GiB) | automatic: the free memory less the headroom |
@@ -2082,7 +2082,12 @@ stop it), and test settings (`SRS_TEST_*` variables) found outside test mode. Wa
 `--yes`): less than half the RAM would be tested, the area cannot be fully locked, the PC runs on battery, the DIMMs are
 above 70 C, memory-heavy programs run, a step is not available, the profile has notes. When another SRS **benchmark**
 holds `bench.lock`, the question is "Start anyway?": without a terminal it exits 2 and starts nothing, and `--yes`
-prints a warning and starts. Without a terminal and without `--yes`, warnings also mean "not started" (exit 2).
+prints a warning and starts. Without a terminal and without `--yes`, warnings also mean "not started" (exit 2). A size above the automatic one is a
+warning too ("this leaves only N MB for the desktop - it may freeze or close programs"). **`--resume` shows the same
+warnings as a start**, worked out for the profile and sizes saved in the record, this PC as it is now and the free memory
+now; it asks, or needs `--yes`, and without either it prints the warnings, exits 2 and starts nothing. While the test area
+is being set up SRS stops taking memory when less than 512 MB is free (also with `--no-lock`): the run ends orange, "stopped
+to protect the desktop (only N MB left)".
 
 **Records.** The run record `memtest-run.json` is written before every step, and the command tells these kinds of
 record apart:
@@ -2110,7 +2115,7 @@ ends the step the engine is in and keeps the results so far. This usually takes 
 command says so when it begins to stop.
 
 **The watchdog.** The test process reports a heartbeat at least once a second while it works. A worker that gives no sign
-of life for **10 s** (not during a refresh hold, when it is meant to be idle) fails its step as "test stopped
+of life for **10 s** (also during a refresh hold: the workers send a heartbeat then too) fails its step as "test stopped
 responding"; the test process is ended and a new one carries on with the rest. Linux's out-of-memory killer ending the
 test (`oom_score_adj` 1000) is told apart from a crash of the test process, and the result is orange for the first and
 red for the second.
@@ -2125,7 +2130,7 @@ its page.`; only `gpu --list`, `gpu-burn --list` and `<command> --help`, when th
 still work. Programs outside SRS (games, virtual machines, other memory testers) only produce a warning.
 
 **The saved report is redacted by default** (host name, serials, MAC and IP addresses and your user name are removed,
-as for `-save`; `--no-redact` keeps them). The report printed to the terminal is the full text.
+as for `-save`; `--no-redact` keeps them). The report block printed to the terminal is masked the same way (unless `--no-redact`); the four boxes and the log lines above it are not.
 
 **Exit codes.** The exit code is never cleaner than the verdict:
 
