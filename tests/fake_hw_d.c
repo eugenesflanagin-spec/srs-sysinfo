@@ -49,6 +49,15 @@
  *      sysfs-max-off-by-mhz        a max clock request shows 5 MHz (5000 kHz) too high
  *      sysfs-max-lost-on-boost     a boost write of 1 drops the max-clock request (the old value does not come back)
  *      sysfs-boost-lag:MS          see above
+ *      sysfs-max-lag:MS            a scaling_max_freq write shows after MS ms (the kernel applies it from a work queue; default 0)
+ *      sysfs-max-one-sibling       only the first policy of a core's pair takes a max write (the second one says OK and keeps its value)
+ *      boost-unsupported           every boost write is EINVAL, nothing changes (research B.6)
+ *      boost-partial-after-N       the first N policies take a boost write, then EINVAL; the global file keeps its old value
+ *    EPP is SHOWN the kernel's way: a written "default" reads back as balance_performance, "dynamic" as
+ *    dynamic(profile:balance_performance), 0 as performance; under a non-performance governor the available list is all seven words
+ *    with a trailing space (amd-pstate.c show_energy_performance_preference / show_energy_performance_available_preferences).
+ *    With no minimum request the shown minimum is amd_pstate_lowest_nonlinear_freq (amd_pstate_verify).
+ *    A write-open honours O_NOFOLLOW (a link in place of the file is ELOOP).
  * Everything here talks to the files with raw system calls: the preloaded library must not see this file's own I/O.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
@@ -245,7 +254,7 @@ void fake_cpufreq_defaults(fake_cpufreq_cfg *c)
     memset(c, 0, sizeof *c);
     c->ncore = 8;
     c->driver = "amd-pstate-epp"; c->mode = "active"; c->governor = "performance"; c->epp = "performance";
-    c->epp_avail = "performance";
+    c->epp_avail = NULL;   /* the kernel's own text for the governor */
     c->nominal_khz = 4201000; c->max_khz = 5053377; c->floor_khz = 426189; c->lowest_nl_khz = 2983319;
     c->req_max_khz = 5053000; c->req_min_khz = 5053000;
     c->boost = 1;
@@ -257,6 +266,12 @@ int fake_cpufreq_put(const char *root, const char *rel, const char *text)
     snprintf(p, sizeof p, "%s/sys/devices/system/cpu/%s", root, rel);
     if ((sl = strrchr(p, '/'))) { *sl = 0; raw_mkdirs(p); *sl = '/'; }
     return put_atomic(p, text);
+}
+int fake_cpufreq_symlink(const char *root, const char *rel, const char *target)
+{
+    char p[900];
+    snprintf(p, sizeof p, "%s/sys/devices/system/cpu/%s", root, rel);
+    return (int)syscall(SYS_symlinkat, target, AT_FDCWD, p);
 }
 int fake_cpufreq_rm(const char *root, const char *rel)
 {
@@ -278,7 +293,7 @@ int fake_cpufreq_build(const char *root, const fake_cpufreq_cfg *c)
     for (cpu = 0; cpu < nc * 2; cpu++) {
         long top = c->boost ? c->max_khz : c->nominal_khz, shown, smin;
         shown = clampl(c->req_max_khz > top ? top : c->req_max_khz, c->floor_khz, top);
-        smin = clampl(c->req_min_khz, c->floor_khz, top);
+        smin = clampl(c->req_min_khz > 0 ? c->req_min_khz : c->lowest_nl_khz, c->floor_khz, top);
         if (smin > shown) smin = shown;
         snprintf(rel, sizeof rel, "cpu%d/topology/core_id", cpu);
         snprintf(t, sizeof t, "%d\n", cpu % nc);
@@ -293,8 +308,13 @@ int fake_cpufreq_build(const char *root, const fake_cpufreq_cfg *c)
         PN("cpuinfo_max_freq", top); PN("cpuinfo_min_freq", c->floor_khz);
         PN("amd_pstate_lowest_nonlinear_freq", c->lowest_nl_khz); PN("amd_pstate_max_freq", c->max_khz);
         PN("boost", c->boost);
-        if (c->epp) { PS("energy_performance_preference", c->epp); PS("energy_performance_available_preferences", c->epp_avail); }
-        PN("fake_req_max", c->req_max_khz); PN("fake_req_min", c->req_min_khz);
+        if (c->epp) {
+            PS("energy_performance_preference", c->epp);
+            PS("energy_performance_available_preferences", c->epp_avail ? c->epp_avail : !strcmp(c->governor, "performance") ? "performance" :
+               "default performance balance_performance balance_power power custom dynamic ");   /* the kernel prints a trailing blank */
+        }
+        PN("fake_req_max", c->req_max_khz);
+        if (c->req_min_khz > 0) PN("fake_req_min", c->req_min_khz);
 #undef PN
 #undef PS
     }
@@ -310,7 +330,8 @@ static pthread_mutex_t fsmu = PTHREAD_MUTEX_INITIALIZER;
 static void policy_recompute(const char *pol)
 {
     char p[820];
-    long top, lo, req, rmin, shown, smin;
+    long top, lo, req, rmin, shown, smin, lnl;
+    snprintf(p, sizeof p, "%s/amd_pstate_lowest_nonlinear_freq", pol); lnl = num_at(p, 0);
     snprintf(p, sizeof p, "%s/cpuinfo_max_freq", pol); top = num_at(p, 0);
     snprintf(p, sizeof p, "%s/cpuinfo_min_freq", pol); lo = num_at(p, 0);
     snprintf(p, sizeof p, "%s/fake_req_max", pol); req = num_at(p, -1);
@@ -318,46 +339,67 @@ static void policy_recompute(const char *pol)
     if (req < 0) req = top;
     shown = clampl(req > top ? top : req, lo, top);
     if (req >= 0 && fault_on("sysfs-max-off-by-mhz", 1, NULL, 0)) shown += 5000;
-    smin = clampl(rmin < 0 ? lo : rmin, lo, top);
+    smin = clampl(rmin < 0 ? lnl : rmin, lo, top);   /* no minimum request: amd_pstate_verify's lowest_nonlinear */
     if (smin > shown) smin = shown;
     put_num(pol, "scaling_max_freq", shown);
     put_num(pol, "scaling_min_freq", smin);
 }
+static int cmp_pol(const void *a, const void *b) { return atoi((const char *)a + 6) - atoi((const char *)b + 6); }
 static void for_policies(const char *cdir, void (*fn)(const char *pol, void *a), void *a)
 {
     DIR *dd = opendir(cdir);
     struct dirent *e;
+    char names[64][32];
+    int n = 0, i;
     if (!dd) return;
-    while ((e = readdir(dd)))
-        if (!strncmp(e->d_name, "policy", 6)) {
-            char pol[820];
-            snprintf(pol, sizeof pol, "%s/%s", cdir, e->d_name);
-            fn(pol, a);
-        }
+    while ((e = readdir(dd)) && n < 64)
+        if (!strncmp(e->d_name, "policy", 6)) snprintf(names[n++], sizeof names[0], "%s", e->d_name);
     closedir(dd);
+    qsort(names, (size_t)n, sizeof names[0], cmp_pol);   /* policy0, policy1, ... in number order */
+    for (i = 0; i < n; i++) {
+        char pol[820];
+        snprintf(pol, sizeof pol, "%s/%s", cdir, names[i]);
+        fn(pol, a);
+    }
 }
 static void recompute_cb(const char *pol, void *a) { (void)a; policy_recompute(pol); }
+struct lag_arg { char dir[820]; char pol[820]; long ms; };
 static void *lag_thread(void *arg)
 {
-    char *cdir = arg;
-    long ms = 3;
-    char args[32];
-    pthread_mutex_lock(&mu);
-    if (fault_on("sysfs-boost-lag", 1, args, sizeof args) && args[0]) ms = atol(args);
-    pthread_mutex_unlock(&mu);
-    if (ms > 0) usleep((useconds_t)ms * 1000);
+    struct lag_arg *la = arg;
+    if (la->ms > 0) usleep((useconds_t)la->ms * 1000);
     pthread_mutex_lock(&fsmu);
-    for_policies(cdir, recompute_cb, NULL);
+    if (la->pol[0]) policy_recompute(la->pol); else for_policies(la->dir, recompute_cb, NULL);
     pthread_mutex_unlock(&fsmu);
-    free(cdir);
+    free(la);
     return NULL;
 }
-struct boost_arg { int on; long nominal; };
+static int spawn_lag(const char *dir, const char *pol, long ms)   /* 1 = a thread will apply it, 0 = could not start one */
+{
+    struct lag_arg *la = calloc(1, sizeof *la);
+    pthread_t th;
+    if (!la) return 0;
+    snprintf(la->dir, sizeof la->dir, "%s", dir);
+    if (pol) snprintf(la->pol, sizeof la->pol, "%s", pol);
+    la->ms = ms;
+    if (pthread_create(&th, NULL, lag_thread, la)) { free(la); return 0; }
+    pthread_detach(th);
+    return 1;
+}
+static long fault_num(const char *prefix)   /* "boost-partial-after-3" -> 3, -1 = not set */
+{
+    const char *s = getenv("FAKE_SYSFS_FAULT"), *f;
+    if (!s || !(f = strstr(s, prefix))) return -1;
+    return atol(f + strlen(prefix));
+}
+struct boost_arg { int on; long nominal; long partial_after; int done, failed; };
 static void boost_cb(const char *pol, void *a)
 {
     struct boost_arg *b = a;
     char p[820];
     long m;
+    if (b->partial_after >= 0 && b->done >= b->partial_after) { b->failed = 1; return; }   /* boost-partial-after-N */
+    b->done++;
     snprintf(p, sizeof p, "%s/amd_pstate_max_freq", pol); m = num_at(p, 0);
     put_num(pol, "boost", b->on);
     put_num(pol, "cpuinfo_max_freq", b->on ? m : (b->nominal ? b->nominal : m));
@@ -369,6 +411,24 @@ static void boost_cb(const char *pol, void *a)
 }
 
 static const char *const EPP_WORDS[] = { "default", "performance", "balance_performance", "balance_power", "power", "dynamic", NULL };
+
+/* is this policy the second thread of a core (a lower policy has the same core_id)? */
+static int later_sibling(const char *pol)
+{
+    char cpuf[820], p[880];
+    const char *b = strrchr(pol, '/') + 1;
+    int me = atoi(b + 6), q;
+    long cid;
+    snprintf(cpuf, sizeof cpuf, "%s", pol);
+    *strrchr(cpuf, '/') = 0;   /* .../cpufreq */
+    snprintf(p, sizeof p, "%s/../cpu%d/topology/core_id", cpuf, me);
+    cid = num_at(p, -1);
+    for (q = 0; q < me; q++) {
+        snprintf(p, sizeof p, "%s/../cpu%d/topology/core_id", cpuf, q);
+        if (num_at(p, -2) == cid) return 1;
+    }
+    return 0;
+}
 
 /* a write to a cpufreq file of ours. path = the file (real path), text trimmed of one trailing newline. Returns n or -1 + errno */
 static ssize_t cpufreq_apply(const char *path, const char *buf, size_t n, int *changed_then_fail)
@@ -388,23 +448,27 @@ static ssize_t cpufreq_apply(const char *path, const char *buf, size_t n, int *c
     if (fault_on("sysfs-eio-unchanged", k, NULL, 0)) { errno = EIO; return -1; }
     if (!strcmp(base, "boost")) {
         struct boost_arg b;
-        char *lagcp;
         if (strcmp(text, "0") && strcmp(text, "1")) { errno = EINVAL; return -1; }
+        if (fault_on("boost-unsupported", k, NULL, 0)) { errno = EINVAL; return -1; }   /* nothing changes */
         b.on = text[0] == '1';
+        b.partial_after = fault_num("boost-partial-after-");
+        b.done = b.failed = 0;
         snprintf(gp, sizeof gp, "%s/../cpu0/acpi_cppc/nominal_freq", dir);
         b.nominal = num_at(gp, 0) * 1000;
         pthread_mutex_lock(&fsmu);
-        put_atomic(path, b.on ? "1\n" : "0\n");
         for_policies(dir, boost_cb, &b);
+        if (!b.failed) put_atomic(path, b.on ? "1\n" : "0\n");   /* a partial failure leaves the global file as it was */
         pthread_mutex_unlock(&fsmu);
-        if (b.on && (lagcp = strdup(dir))) {   /* the deferred update of scaling_max_freq / scaling_min_freq */
-            pthread_t th;
-            if (pthread_create(&th, NULL, lag_thread, lagcp) == 0) pthread_detach(th);
-            else { free(lagcp); pthread_mutex_lock(&fsmu); for_policies(dir, recompute_cb, NULL); pthread_mutex_unlock(&fsmu); }
+        if (b.failed) { errno = EINVAL; return -1; }
+        if (b.on) {   /* the deferred update of scaling_max_freq / scaling_min_freq */
+            char args[32];
+            long ms = 3;
+            if (fault_on("sysfs-boost-lag", 1, args, sizeof args) && args[0]) ms = atol(args);
+            if (!spawn_lag(dir, NULL, ms)) { pthread_mutex_lock(&fsmu); for_policies(dir, recompute_cb, NULL); pthread_mutex_unlock(&fsmu); }
         }
     } else if (!strcmp(base, "energy_performance_preference")) {
         int known = 0, num = -1, i, perf_ok;
-        char *e;
+        char *e, shown[64];
         snprintf(cdir, sizeof cdir, "%s/scaling_governor", dir);
         g = raw_slurp(cdir, gov, sizeof gov - 1);
         if (g < 0) g = 0;
@@ -415,7 +479,12 @@ static ssize_t cpufreq_apply(const char *path, const char *buf, size_t n, int *c
         if (!known && num < 0) { errno = EINVAL; return -1; }
         perf_ok = !strcmp(text, "performance") || num == 0;
         if (!strcmp(gov, "performance") && !perf_ok) { errno = EBUSY; return -1; }
-        put_atomic(path, text[0] ? strcat(text, "\n") : "\n");
+        /* what the kernel SHOWS for it: never "default" (the word of its value), "dynamic(profile:x)", 0 as performance */
+        if (!strcmp(text, "default")) snprintf(shown, sizeof shown, "balance_performance\n");
+        else if (!strcmp(text, "dynamic")) snprintf(shown, sizeof shown, "dynamic(profile:balance_performance)\n");
+        else if (num == 0) snprintf(shown, sizeof shown, "performance\n");
+        else snprintf(shown, sizeof shown, "%s\n", text);
+        put_atomic(path, shown);
     } else if (!strcmp(base, "scaling_max_freq")) {
         char *e;
         unsigned long long v;
@@ -423,10 +492,17 @@ static ssize_t cpufreq_apply(const char *path, const char *buf, size_t n, int *c
         v = strtoull(text, &e, 10);
         if (*e) { errno = EINVAL; return -1; }
         if (v > 2147483647ull && v != 4294967295ull) { errno = EINVAL; return -1; }
+        if (fault_on("sysfs-max-one-sibling", 1, NULL, 0) && later_sibling(dir)) return (ssize_t)n;   /* says OK, keeps its value */
         pthread_mutex_lock(&fsmu);
         if (v == 4294967295ull) { snprintf(gp, sizeof gp, "%s/fake_req_max", dir); syscall(SYS_unlinkat, AT_FDCWD, gp, 0); }
         else put_num(dir, "fake_req_max", (long)v);
-        policy_recompute(dir);
+        {
+            char args[32];
+            long ms = 0;
+            if (fault_on("sysfs-max-lag", 1, args, sizeof args) && args[0]) ms = atol(args);
+            if (ms > 0 && spawn_lag(dir, dir, ms)) { /* shown later, from the work queue */ }
+            else policy_recompute(dir);
+        }
         pthread_mutex_unlock(&fsmu);
     } else { errno = EACCES; return -1; }
     if (fault_on("sysfs-eio-changed", k, NULL, 0)) { *changed_then_fail = 1; errno = EIO; return -1; }
@@ -521,7 +597,7 @@ int fake_hw_d_open(const char *path, int flags)
             return -1;
         }
         if (cls == 1) {
-            long fd = raw_open(path, O_WRONLY | O_CLOEXEC);
+            long fd = raw_open(path, O_WRONLY | O_CLOEXEC | (flags & O_NOFOLLOW));   /* a link where the file should be: ELOOP */
             if (fd < 0) return -1;   /* errno from the system call (ENOENT: the file is not there, as in the kernel) */
             return (int)fd;
         }

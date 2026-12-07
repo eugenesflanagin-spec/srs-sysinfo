@@ -13,7 +13,7 @@
  * file (the kernel then visits every policy).
  *
  * The rules follow the Linux kernel source (v7.4-rc5; the owner's ruling: where the research note's Part B and the source
- * differ, the source wins): drivers/cpufreq/cpufreq.c (boost, scaling_max_freq), drivers/cpufreq/amd-pstate.c (EPP, boost).
+ * differ, the source wins; checked in a v7.4-rc5 tree): drivers/cpufreq/cpufreq.c (boost, scaling_max_freq), drivers/cpufreq/amd-pstate.c (EPP, boost).
  *   boost    "0" / "1" to cpufreq/boost. 0 sets every policy's cpuinfo_max_freq to the nominal clock at once; 1 sets it to
  *            amd_pstate_max_freq at once, but the scaling_max_freq / scaling_min_freq of the policies catch up LATER (a
  *            work queue), so a read right after the write can still show the boost-off values.
@@ -32,9 +32,12 @@
 
 #define CPW_EPP_MAX 32
 #define CPW_MAX_TOL_KHZ 1000   /* R-6: a highest clock matches within +-1000 kHz */
+#define CPW_MAX_POLICY 15      /* the service unit grants policy0 .. policy15 only (R-14: one Raphael CCD, 8 cores, 16 threads) */
 
 typedef struct {
     int ok; char why[240];                      /* ok = amd-pstate-epp in active mode, files readable, siblings agree */
+    int usable;                                 /* ok without the sibling check: the driver, the mode and the files are right (a return may
+                                                   still write when a core's threads disagree: the write is the repair) */
     char driver[32], governor[24], mode[12];
     int boost;                                  /* 0/1, -1 = no file */
     char epp[CPW_EPP_MAX], epp_avail[160];
@@ -50,6 +53,10 @@ typedef struct {
     long req_min_khz[CT_MAX_CORES];             /*   0 = not known: the shown value stands in. The caller (the return) may fill them. */
     int boost_mixed;                            /* a policy's own boost file differs from the global one */
     int epp_mixed;                              /* two policies show different EPP words */
+    int ncpu[CT_MAX_CORES];                     /* the CPU list of this read (Core N -> its threads), so a writer does not read the topology twice */
+    int cpu[CT_MAX_CORES][CT_MAX_SMT];
+    int smin_slack[CT_MAX_CORES];               /* expect only: this core's shown minimum may be higher than expected (a rising maximum
+                                                   brings back a minimum request the caller cannot see) */
 } cpw_ps_state;
 
 enum { CPW_PS_OK, CPW_PS_REFUSED, CPW_PS_MISMATCH, CPW_PS_IOERR };
@@ -66,6 +73,14 @@ int  cpw_ps_set_boost(const char *root, int on, char *why, size_t n);
 int  cpw_ps_set_epp(const char *root, const char *word, char *why, size_t n);     /* every policy */
 int  cpw_ps_set_max(const char *root, int core, long khz, char *why, size_t n);   /* both siblings */
 
+/* The same three for a RETURN (the session puts a start value back; never refused, never gated): they skip the checks of a NEW
+ * change - a core's threads that disagree (the write is the repair), the clock bound, the EPP lock and list, passive mode - and
+ * only need the CPU list. Same read back, same verdict (OK / MISMATCH / IOERR; REFUSED only when the kernel gave an errno and
+ * nothing changed). Linked with the writers, so srs-burnerd only. */
+int  cpw_ps_return_boost(const char *root, int on, char *why, size_t n);
+int  cpw_ps_return_epp(const char *root, const char *word, char *why, size_t n);
+int  cpw_ps_return_max(const char *root, int core, long khz, char *why, size_t n);
+
 /* cpu_pstate.c: */
 /* The whole state the kernel should show after ONE write: the asked item changed, everything else unchanged, except what the
  * kernel couples to it (a boost write moves the top and, through it, every max clock; a max write below scaling_min_freq pulls
@@ -77,6 +92,7 @@ int  cpw_ps_equal(const cpw_ps_state *a, const cpw_ps_state *b);   /* 1 = nothin
 int  cpw_ps_epp_word_ok(const char *word);       /* [a-z_], 1..31 chars */
 /* L14: a highest clock is allowed between the core's min_khz and the top in effect NOW (cpuinfo_max_freq as read now, which a
  * boost-off may have lowered); start_khz, the core's value when the session began, is always allowed (0 = none). 1 = allowed. */
+/* Fails CLOSED: when the core's lowest clock or top clock is not known (0) nothing is allowed. */
 int  cpw_ps_max_allowed(const cpw_ps_state *now, int core, long khz, long start_khz, char *why, size_t n);
 
 #endif

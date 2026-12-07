@@ -386,8 +386,9 @@ ask '{"method":"status"}' >"$TMP/st.json"
 python3 -I - "$HERE/../srs-burnerd.service.in" <<'PYU' && ok "the unit: the three fan files writable for cards 0 .. 15, no other file of gpu_od, all of /sys read-only first; of the ryzen_smu driver only smu_args and rsmu_cmd (3.2)" || bad "the unit's ReadWritePaths for the fan"
 import re, sys
 t = open(sys.argv[1]).read()
-rw = [l for l in t.splitlines() if l.startswith("ReadWritePaths=")]   # RQ-D5: chain D adds a second line (its cpufreq files)
+rw = [l for l in t.splitlines() if l.startswith("ReadWritePaths=")]
 ro = [l for l in t.splitlines() if l.startswith("ReadOnlyPaths=")]
+# RQ-D5: chain D adds a second ReadWritePaths= line (its cpufreq files); A's line stays the first
 assert len(rw) == 2 and len(ro) == 1 and "/sys " in ro[0] + " "
 paths = rw[0].split("=", 1)[1].split()
 # RQ-D5 (chain D): the second line holds exactly D's 33 cpufreq files (boost, policy0..15 EPP and scaling_max_freq) and nothing else
@@ -403,16 +404,15 @@ smu = [p for p in paths if "ryzen_smu" in p]
 assert smu == ["-/sys/kernel/ryzen_smu_drv/smu_args", "-/sys/kernel/ryzen_smu_drv/rsmu_cmd"], smu
 assert all(p.startswith("-/sys/class/drm/card") for p in paths if p not in smu)
 PYU
-# RQ-D5 self-test: the same check on a scratch copy with ONE extra path (policy0/scaling_min_freq) on D's line must FAIL
+# RQ-D5 self-test: the REAL check above (cut out of this file), run on a scratch copy with ONE extra path (policy0/scaling_min_freq) on
+# D's line, must fail with an AssertionError (any other Python error, or a pass, is a failure of this self-test)
+sed -n '/^python3 -I - "\$HERE\/..\/srs-burnerd.service.in" <<.PYU. /,/^PYU$/p' "$0" | sed '1d;$d' >"$TMP/unit-check.py"
 sed 's|^ReadWritePaths=-/sys/devices/system/cpu/cpufreq/boost |ReadWritePaths=-/sys/devices/system/cpu/cpufreq/boost -/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq |' "$HERE/../srs-burnerd.service.in" >"$TMP/unit-planted.in"
-python3 -I - "$TMP/unit-planted.in" <<'PYP' && bad "the unit check did NOT fail on a planted extra cpufreq path" || ok "RQ-D5 self-test: a planted extra path (policy0/scaling_min_freq) makes the unit check fail"
-import sys
-t = open(sys.argv[1]).read()
-rw = [l for l in t.splitlines() if l.startswith("ReadWritePaths=")]
-dwant = {"-/sys/devices/system/cpu/cpufreq/boost"} | {"-/sys/devices/system/cpu/cpufreq/policy%d/%s" % (n, f) for n in range(16) for f in ("energy_performance_preference", "scaling_max_freq")}
-dpaths = rw[1].split("=", 1)[1].split()
-assert set(dpaths) == dwant and len(dpaths) == 33
-PYP
+if python3 -I "$TMP/unit-check.py" "$HERE/../srs-burnerd.service.in" >/dev/null 2>&1 && ! python3 -I "$TMP/unit-check.py" "$TMP/unit-planted.in" >/dev/null 2>"$TMP/unit-planted.err" && grep -q AssertionError "$TMP/unit-planted.err" && ! grep -qE 'SyntaxError|NameError|ImportError|IndexError|KeyError' "$TMP/unit-planted.err"; then
+    ok "RQ-D5 self-test: the unit check passes the real unit and fails (AssertionError) on a planted extra path (policy0/scaling_min_freq)"
+else
+    bad "RQ-D5 self-test: the unit check did not behave (real unit must pass, planted path must fail with an AssertionError)"
+fi
 jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] >= 7 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.7 or later (4.0: never == 7, later chains raise it), read-only (no agreement), test build"
 jsok "$TMP/st.json" 'd["result"]["capabilities"] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1", "cpu-co-read-v1", "cpu-co-tune-v1"][:16] == d["result"]["capabilities"][:16]' "status: the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile, the fan, NVIDIA (untested), the CPU's CO read (3.2), the CPU CO session (4.0; later chains append theirs)"
 jsok "$TMP/st.json" 'd["result"]["writes_locked"]["code"] == "no-agreement"' "status: changes locked, no agreement"

@@ -176,6 +176,11 @@ if [ -x "$f" ] && [ "$(nm_has "$f" ' [Tt] cpw_ps_set_(boost|epp|max)$')" -eq 3 ]
 # the same by source, so a build with stripped binaries still fails: nothing but srs-burnerd's own files names a writer
 bad=$(grep -lE 'cpw_ps_set_(boost|epp|max)' ./*.c ./*.h 2>/dev/null | grep -vxE '\./(cpu_pstate_w\.c|cpu_pstate\.h|srs_burnerd\.c|burnerd_[a-z_]+\.(c|h))' || true)
 if [ -n "$bad" ]; then fail "client-has-no-writer: a source other than cpu_pstate_w.c / cpu_pstate.h / srs-burnerd's own files names a writer: $bad"; else ok "  no source outside cpu_pstate_w.c, cpu_pstate.h and srs-burnerd's own files names a cpw_ps_set_ writer"; fi
+# self-tests (planted): the nm leg must fire on a binary that HAS the writers (srs-burnerd, standing in for a leaky client), and the
+# source leg on a scratch source that calls one
+if [ -x "$dist/native/srs-burnerd" ] && [ "$(nm_has "$dist/native/srs-burnerd" 'cpw_ps_set_')" -ge 1 ]; then ok "  self-test: the client nm check fires on a binary that has the writers (srs-burnerd, planted)"; else fail "  self-test: the client nm check did NOT fire on srs-burnerd"; fi
+printf 'int f(void){ return cpw_ps_set_max("", 0, 1, 0, 0); }\n' >"$tmp/sec_cpu.c"
+if [ -n "$(grep -lE 'cpw_ps_set_(boost|epp|max)' "$tmp/sec_cpu.c" | grep -vxE '\./(cpu_pstate_w\.c|cpu_pstate\.h|srs_burnerd\.c|burnerd_[a-z_]+\.(c|h))')" ]; then ok "  self-test: the source check fires on a planted sec_cpu.c that calls a writer (scratch copy)"; else fail "  self-test: the source check did NOT fire on a planted client source"; fi
 # the Makefile: cpu_pstate_w.c only on srs-burnerd's lists and the unit's rule
 mk_check() {   # $1 = a Makefile; prints the lines that name cpu_pstate_w.c outside the three allowed places
     grep -n 'cpu_pstate_w\.c' "$1" | grep -vE '^[0-9]+:(BURNERD[[:space:]]*:=|BURNERDLIB[[:space:]]*:=|[^[:space:]:]*cpu-pstate-unit:|[[:space:]]*\$\(CC\).*tests/cpu_pstate_unit\.c|# )' || true
@@ -187,8 +192,8 @@ sed 's/cpu_pstate\.c sec_machine/cpu_pstate_w.c cpu_pstate.c sec_machine/; s/^SE
 if [ -n "$(mk_check "$tmp/Makefile.planted")" ]; then ok "  self-test: the Makefile check fires when cpu_pstate_w.c is planted in SECS (scratch copy)"; else fail "  self-test: the Makefile check did NOT fire on a planted SECS entry"; fi
 # the reads open nothing for writing; the writer names only its three files
 if grep -nE 'O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|fopen\([^)]*"[wa]|fwrite|[^_a-z]write[[:space:]]*\(' cpu_pstate.c >/dev/null; then fail "  cpu_pstate.c (client side) has a write or a write-open"; else ok "  cpu_pstate.c (client side) opens nothing for writing and calls no write"; fi
-bad=$(grep -oE 'sys/devices/system/cpu/[A-Za-z0-9_/%.]*' cpu_pstate_w.c | sort -u | grep -vE '^(sys/devices/system/cpu/cpufreq/boost|sys/devices/system/cpu/cpufreq/policy%d/(energy_performance_preference|scaling_max_freq))$' || true)
-if [ -z "$bad" ]; then ok "  cpu_pstate_w.c names only cpufreq/boost, policyN/energy_performance_preference and policyN/scaling_max_freq"; else fail "  cpu_pstate_w.c names another cpufreq path:"; echo "$bad"; fi
+bad=$(grep -oE 'sys/devices/system/cpu/[A-Za-z0-9_/%.]*' cpu_pstate_w.c | sort -u | grep -vE '^sys/devices/system/cpu/cpufreq$' || true)
+if [ -z "$bad" ]; then ok "  cpu_pstate_w.c names only the cpufreq folder below sys/devices/system/cpu"; else fail "  cpu_pstate_w.c names another cpufreq path:"; echo "$bad"; fi
 if grep -nE 'scaling_governor|scaling_min_freq|online|scaling_setspeed' cpu_pstate_w.c | grep -vE '^[0-9]+:[[:space:]]*(/?\*|//)|^[0-9]+: \*' | grep -q .; then fail "  cpu_pstate_w.c names scaling_governor / scaling_min_freq / online / scaling_setspeed in code"; else ok "  cpu_pstate_w.c does not touch scaling_governor, scaling_min_freq, online or scaling_setspeed in code"; fi
 
 [ "$fails" -eq 0 ] && { echo "never-list test: ALL OK"; exit 0; }

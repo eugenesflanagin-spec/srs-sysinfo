@@ -39,48 +39,64 @@ static int rd_long(const char *root, const char *fmt, int cpu, long *v)
     *v = x;
     return 0;
 }
-static void why_set(cpw_ps_state *s, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static void why_set(cpw_ps_state *s, const char *fmt, ...)
+static void why_set(cpw_ps_state *s, int hard, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+/* hard = the PC cannot be used at all (driver, mode, files); not hard = a core's threads disagree (the write is the repair) */
+static void why_set(cpw_ps_state *s, int hard, const char *fmt, ...)
 {
     va_list ap;
-    if (!s->ok && s->why[0]) return;   /* the first reason stays */
+    if (hard) { if (!s->usable) return; s->usable = 0; }   /* the first hard reason stays; it replaces a soft one */
+    else if (!s->ok) return;                               /* the first soft reason stays */
+    s->ok = 0;
     va_start(ap, fmt);
     vsnprintf(s->why, sizeof s->why, fmt, ap);
     va_end(ap);
-    s->ok = 0;
+}
+
+static const char *const CONCRETE_EPP[] = { "performance", "balance_performance", "balance_power", "power", NULL };
+static int epp_concrete(const char *w)
+{
+    int i;
+    for (i = 0; CONCRETE_EPP[i]; i++) if (!strcmp(w, CONCRETE_EPP[i])) return 1;
+    return 0;
 }
 
 int cpw_ps_read(const char *root, cpw_ps_state *s)
 {
     ct_core cores[CT_MAX_CORES];
-    int n, i, j, first = 1, gov_perf = 0, gov_mixed = 0, epp_found = 0;
+    int n, i, j, first = 1, gov_perf = 0, gov_mixed = 0, epp_found = 0, epp_noncon = 0;
     long v;
-    char g[24], e[CPW_EPP_MAX];
+    char g[24], e[CPW_EPP_MAX], bad[40] = "";
     if (!s) return -1;
     memset(s, 0, sizeof *s);
     s->ok = 1;
+    s->usable = 1;
     s->boost = -1;
     n = ct_cores_at(rootp(root), cores, CT_MAX_CORES);
-    if (n <= 0) { s->ok = 0; snprintf(s->why, sizeof s->why, "the CPU list could not be read"); return -1; }
+    if (n <= 0) { s->ok = 0; s->usable = 0; snprintf(s->why, sizeof s->why, "the CPU list could not be read"); return -1; }
     s->n = n;
     if (rd_str(root, "amd_pstate/status", 0, s->mode, sizeof s->mode)) s->mode[0] = 0;
     if (rd_long(root, "cpufreq/boost", 0, &v) == 0 && (v == 0 || v == 1)) s->boost = (int)v;
     if (rd_long(root, "cpu0/acpi_cppc/nominal_freq", 0, &v) == 0 && v > 0) s->nominal_khz = v * 1000;
     for (i = 0; i < n; i++) {
-        long mx = 0, mn = 0, tp = 0, fl = 0, pm = 0, sm = 0;
+        long f[6] = { 0 };   /* max, top, lowest_nonlinear, floor, pmax, smin of the first thread */
         s->core[i] = cores[i].core_id;
+        s->ncpu[i] = cores[i].ncpu;
         for (j = 0; j < cores[i].ncpu; j++) {
-            int cpu = cores[i].cpu[j];
-            long m2 = 0, t2 = 0, n2 = 0, f2 = 0, p2 = 0, s2 = 0;
-            if (rd_long(root, "cpufreq/policy%d/scaling_max_freq", cpu, &m2)) { why_set(s, "cpu%d's scaling_max_freq could not be read", cpu); m2 = 0; }
-            if (rd_long(root, "cpufreq/policy%d/cpuinfo_max_freq", cpu, &t2)) { why_set(s, "cpu%d's cpuinfo_max_freq could not be read", cpu); t2 = 0; }
-            if (rd_long(root, "cpufreq/policy%d/amd_pstate_lowest_nonlinear_freq", cpu, &n2)) n2 = 0;
-            if (rd_long(root, "cpufreq/policy%d/cpuinfo_min_freq", cpu, &f2)) f2 = 0;
-            if (rd_long(root, "cpufreq/policy%d/amd_pstate_max_freq", cpu, &p2)) p2 = 0;
-            if (rd_long(root, "cpufreq/policy%d/scaling_min_freq", cpu, &s2)) s2 = 0;
-            if (j == 0) { mx = m2; tp = t2; mn = n2; fl = f2; pm = p2; sm = s2; }
-            else if (m2 != mx) why_set(s, "the two threads of core %d have different highest clocks", cores[i].index);
-            else if (t2 != tp) why_set(s, "the two threads of core %d have different top clocks", cores[i].index);
+            int cpu = cores[i].cpu[j], k;
+            long x[6] = { 0 };
+            s->cpu[i][j] = cpu;
+            if (rd_long(root, "cpufreq/policy%d/scaling_max_freq", cpu, &x[0])) { why_set(s, 1, "cpu%d's scaling_max_freq could not be read", cpu); x[0] = 0; }
+            if (rd_long(root, "cpufreq/policy%d/cpuinfo_max_freq", cpu, &x[1])) { why_set(s, 1, "cpu%d's cpuinfo_max_freq could not be read", cpu); x[1] = 0; }
+            if (rd_long(root, "cpufreq/policy%d/amd_pstate_lowest_nonlinear_freq", cpu, &x[2])) x[2] = 0;
+            if (rd_long(root, "cpufreq/policy%d/cpuinfo_min_freq", cpu, &x[3])) x[3] = 0;
+            if (rd_long(root, "cpufreq/policy%d/amd_pstate_max_freq", cpu, &x[4])) x[4] = 0;
+            if (rd_long(root, "cpufreq/policy%d/scaling_min_freq", cpu, &x[5])) x[5] = 0;
+            if (j == 0) memcpy(f, x, sizeof f);
+            else {   /* every thread of the core must show the same on every field (a thread that did not take a write is a mismatch) */
+                static const char *const what[6] = { "highest clocks", "top clocks", "lowest clocks", "floor clocks", "amd_pstate top clocks", "minimum clocks" };
+                for (k = 0; k < 6; k++)
+                    if (x[k] != f[k]) { snprintf(bad, sizeof bad, "%s", what[k]); why_set(s, 0, "the two threads of core %d have different %s", cores[i].index, bad); break; }
+            }
             if (rd_str(root, "cpufreq/policy%d/scaling_governor", cpu, g, sizeof g) == 0) {
                 if (first) snprintf(s->governor, sizeof s->governor, "%s", g);
                 else if (strcmp(g, s->governor)) gov_mixed = 1;
@@ -89,6 +105,7 @@ int cpw_ps_read(const char *root, cpw_ps_state *s)
             if (rd_long(root, "cpufreq/policy%d/boost", cpu, &v) == 0 && s->boost >= 0 && v != s->boost) s->boost_mixed = 1;
             if (rd_str(root, "cpufreq/policy%d/energy_performance_preference", cpu, e, sizeof e) == 0) {
                 epp_found = 1;
+                if (!epp_concrete(e)) epp_noncon = 1;
                 if (first) snprintf(s->epp, sizeof s->epp, "%s", e);
                 else if (strcmp(e, s->epp)) s->epp_mixed = 1;
             }
@@ -98,21 +115,25 @@ int cpw_ps_read(const char *root, cpw_ps_state *s)
                 first = 0;
             }
         }
-        s->max_khz[i] = mx; s->min_khz[i] = mn; s->top_khz[i] = tp; s->floor_khz[i] = fl; s->pmax_khz[i] = pm; s->smin_khz[i] = sm;
+        s->max_khz[i] = f[0]; s->top_khz[i] = f[1]; s->min_khz[i] = f[2]; s->floor_khz[i] = f[3]; s->pmax_khz[i] = f[4]; s->smin_khz[i] = f[5];
     }
     if (gov_mixed) snprintf(s->governor, sizeof s->governor, "mixed");
-    /* EPP: only in active mode; the performance governor holds it at performance (Part B.2) */
+    /* EPP: only in active mode; the performance governor holds it at performance (Part B.2); and SRS changes EPP only when it can
+       put the start value back: the four concrete words (a start of "default", "dynamic(profile:x)" or a number cannot be written back) */
     if (!epp_found) {
         s->epp_locked = 1;
         snprintf(s->epp_why, sizeof s->epp_why, (s->mode[0] || !strncmp(s->driver, "amd-pstate", 10)) ? "EPP is used only in amd_pstate's active mode" : "this PC's CPU driver has no EPP setting");
+    } else if (epp_noncon) {
+        s->epp_locked = 1;
+        snprintf(s->epp_why, sizeof s->epp_why, "this PC's EPP (%.40s) is not one SRS can put back; SRS changes EPP only from performance, balance_performance, balance_power or power", s->epp);
     } else if (gov_perf) {
         s->epp_locked = 1;
         snprintf(s->epp_why, sizeof s->epp_why, "the 'performance' governor holds EPP at performance");
     }
     if (!strncmp(s->driver, "amd-pstate", 10) && s->mode[0] && strcmp(s->mode, "active"))
-        why_set(s, "amd_pstate is in %s mode; SRS changes boost, EPP and the highest clock only in active mode", s->mode);
-    else if (strcmp(s->driver, "amd-pstate-epp")) why_set(s, "this PC does not use the amd-pstate-epp driver (it uses %s)", s->driver[0] ? s->driver : "none");
-    else if (!s->mode[0]) why_set(s, "amd_pstate's mode could not be read");
+        why_set(s, 1, "amd_pstate is in %s mode; SRS changes boost, EPP and the highest clock only in active mode", s->mode);
+    else if (strcmp(s->driver, "amd-pstate-epp")) why_set(s, 1, "this PC does not use the amd-pstate-epp driver (it uses %s)", s->driver[0] ? s->driver : "none");
+    else if (!s->mode[0]) why_set(s, 1, "amd_pstate's mode could not be read");
     return 0;
 }
 
@@ -138,6 +159,7 @@ void cpw_ps_expect(const cpw_ps_state *before, int what, int on, const char *epp
     for (i = 0; i < x.n; i++) {
         if (x.req_max_khz[i] <= 0) x.req_max_khz[i] = x.max_khz[i];
         if (x.req_min_khz[i] <= 0) x.req_min_khz[i] = x.smin_khz[i];
+        x.smin_slack[i] = 0;
     }
     if (what == CPW_W_BOOST) {
         x.boost = on ? 1 : 0;
@@ -156,6 +178,10 @@ void cpw_ps_expect(const cpw_ps_state *before, int what, int on, const char *epp
                 apply_requests(&x, i, x.top_khz[i]);
             }
     }
+    /* a rising maximum brings back a minimum request that was pulled down with it: that core's shown minimum may then be higher
+       than expected (only when the minimum sat on the old maximum, so the request may be hidden) */
+    for (i = 0; i < x.n; i++)
+        x.smin_slack[i] = x.max_khz[i] > before->max_khz[i] && before->smin_khz[i] >= before->max_khz[i];
     *expect = x;
 }
 
@@ -163,7 +189,8 @@ int cpw_ps_equal(const cpw_ps_state *a, const cpw_ps_state *b)
 {
     int i;
     if (a->ok != b->ok || a->n != b->n || a->boost != b->boost || a->boost_mixed != b->boost_mixed || a->epp_mixed != b->epp_mixed ||
-        strcmp(a->epp, b->epp) || strcmp(a->governor, b->governor) || a->nominal_khz != b->nominal_khz) return 0;
+        strcmp(a->epp, b->epp) || strcmp(a->governor, b->governor) || strcmp(a->driver, b->driver) || strcmp(a->mode, b->mode) ||
+        a->nominal_khz != b->nominal_khz) return 0;
     for (i = 0; i < a->n; i++)
         if (a->max_khz[i] != b->max_khz[i] || a->top_khz[i] != b->top_khz[i] || a->min_khz[i] != b->min_khz[i] ||
             a->smin_khz[i] != b->smin_khz[i] || a->floor_khz[i] != b->floor_khz[i] || a->pmax_khz[i] != b->pmax_khz[i]) return 0;
@@ -175,7 +202,10 @@ int cpw_ps_same(const cpw_ps_state *got, const cpw_ps_state *expect, char *diff,
     int i;
 #define DIFF(...) do { if (diff && n) snprintf(diff, n, __VA_ARGS__); return 0; } while (0)
     if (diff && n) diff[0] = 0;
+    if (!got->ok) DIFF("%s", got->why[0] ? got->why : "the power files could not be read");   /* a state that is not ok never matches */
     if (got->n != expect->n) DIFF("the number of cores is %d, expected %d", got->n, expect->n);
+    if (strcmp(got->driver, expect->driver) || strcmp(got->mode, expect->mode)) DIFF("the driver or its mode changed (%s / %s, expected %s / %s)", got->driver, got->mode, expect->driver, expect->mode);
+    if (strcmp(got->governor, expect->governor)) DIFF("the governor reads '%s', expected '%s' (another program changed it)", got->governor, expect->governor);
     if (got->boost != expect->boost) DIFF("boost reads %d, expected %d", got->boost, expect->boost);
     if (got->boost_mixed) DIFF("the policies' own boost files differ from the global boost switch");
     if (got->epp_mixed) DIFF("two policies show different EPP words");
@@ -186,10 +216,10 @@ int cpw_ps_same(const cpw_ps_state *got, const cpw_ps_state *expect, char *diff,
         if (d > CPW_MAX_TOL_KHZ) DIFF("Core %d's highest clock reads %ld kHz, expected %ld kHz", i, got->max_khz[i], expect->max_khz[i]);
         if (got->top_khz[i] != expect->top_khz[i]) DIFF("Core %d's top clock reads %ld kHz, expected %ld kHz", i, got->top_khz[i], expect->top_khz[i]);
         if (got->min_khz[i] != expect->min_khz[i]) DIFF("Core %d's lowest clock reads %ld kHz, expected %ld kHz", i, got->min_khz[i], expect->min_khz[i]);
-        /* the shown minimum: the kernel keeps the REQUESTED minimum and shows min(request, max), so after a rise of the maximum it
-           may be higher than the caller could know; it is never lower than expected, and never above the maximum */
-        if (expect->smin_khz[i] && got->smin_khz[i] &&
-            (got->smin_khz[i] < expect->smin_khz[i] || got->smin_khz[i] > got->max_khz[i]))
+        if (got->floor_khz[i] != expect->floor_khz[i] || got->pmax_khz[i] != expect->pmax_khz[i]) DIFF("Core %d's cpuinfo_min_freq or amd_pstate_max_freq changed", i);
+        /* the shown minimum: exact, except upward on a core whose maximum rose in this change (the kernel keeps the minimum REQUEST) */
+        if (got->smin_khz[i] != expect->smin_khz[i] &&
+            !(expect->smin_slack[i] && got->smin_khz[i] > expect->smin_khz[i] && got->smin_khz[i] <= got->max_khz[i]))
             DIFF("Core %d's shown minimum clock reads %ld kHz, expected %ld kHz", i, got->smin_khz[i], expect->smin_khz[i]);
     }
 #undef DIFF
@@ -214,6 +244,10 @@ int cpw_ps_max_allowed(const cpw_ps_state *now, int core, long khz, long start_k
     if (core < 0 || core >= now->n) { if (why && n) snprintf(why, n, "Core %d does not exist", core); return 0; }
     i = core;
     if (start_khz > 0 && khz == start_khz) return 1;
+    if (now->min_khz[i] <= 0 || now->top_khz[i] <= 0) {   /* fail closed: no bound known = no new change */
+        if (why && n) snprintf(why, n, "this core's lowest or highest clock is not known, so no new highest clock is set");
+        return 0;
+    }
     if (khz < now->min_khz[i]) { if (why && n) snprintf(why, n, "%ld kHz is below this core's lowest clock (%ld kHz)", khz, now->min_khz[i]); return 0; }
     if (khz > now->top_khz[i]) {
         if (why && n) snprintf(why, n, "%ld kHz is above the highest clock in effect now (%ld kHz%s)", khz, now->top_khz[i], now->boost == 0 ? "; boost is off" : "");
