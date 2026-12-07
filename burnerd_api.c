@@ -39,11 +39,12 @@
    an NVIDIA card's offsets, power limit (never above factory) and clock lock through NVML, and its curve READ
    (gpu_vf_snapshot). The profiles themselves are the user's files; the service keeps only the start-up one. cpu-co-read-v1
    (3.2, protocol 1.6): cpu_co_read, every CPU core's Curve Optimizer value (cpu_smu.c; read only, no agreement). cpu-co-tune-v1
-   (4.0, protocol 1.7): the CPU CO session (burnerd_cpu.c; the CPU agreement) and status "cpu" */
+   (4.0, protocol 1.7): the CPU CO session (burnerd_cpu.c; the CPU agreement) and status "cpu". cpu-boost-tune-v1 (4.0, protocol 1.9,
+   chain D): cpu_boost_set, boost / EPP / each core's highest clock in the same session */
 static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1",
                                     "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1",
                                     "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1",
-                                    "cpu-co-read-v1", "cpu-co-tune-v1" };
+                                    "cpu-co-read-v1", "cpu-co-tune-v1", "cpu-boost-tune-v1" };
 
 /* ------------------------------------------------------------------ the answer buffer */
 static void put(bd_buf *o, const char *s, size_t l)

@@ -1,0 +1,1 @@
+{"method":"cpu_boost_set","session":"0123456789abcdef0123456789abcdef","max_mhz":99,"core":0}

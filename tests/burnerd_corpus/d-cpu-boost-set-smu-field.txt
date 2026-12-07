@@ -1,0 +1,1 @@
+{"method":"cpu_boost_set","session":"0123456789abcdef0123456789abcdef","boost":false,"ignore_smu_tool":true}

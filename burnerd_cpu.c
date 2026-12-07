@@ -2060,13 +2060,19 @@ static void d_fill_req(cpw_ps_state *b)
         else b->req_max_khz[i] = 0;
     }
 }
+/* (Task 7, carried Minor) two clocks (kHz) are the same only when both were READ (a value of 0 or less is a file that could not be
+   read: never "equal", also not 0 against 0) and are within the tolerance */
+int cpw_khz_differs(long want, long got)
+{
+    return want <= 0 || got <= 0 || labs(got - want) > D_TOL;
+}
 /* got vs expect, item by item, into o as ,"differs":[...] */
 static void d_differs_json(bd_buf *o, const cpw_ps_state *got, int got_ok, const cpw_ps_state *ex)
 {
     int i, j, first = 1;
     bd_puts(o, ",\"differs\":[");
     if (got_ok) {
-        if (got->boost != ex->boost) { bd_putf(o, "{\"item\":\"boost\",\"want\":%d,\"got\":%d}", ex->boost, got->boost); first = 0; }
+        if (got->boost != ex->boost || got->boost < 0 || ex->boost < 0) { bd_putf(o, "{\"item\":\"boost\",\"want\":%d,\"got\":%d}", ex->boost, got->boost); first = 0; }
         for (i = 0; i < got->n && i < ex->n; i++)
             for (j = 0; j < got->ncpu[i]; j++)
                 if (got->epp_code[i][j] != ex->epp_code[i][j]) {
@@ -2079,7 +2085,7 @@ static void d_differs_json(bd_buf *o, const cpw_ps_state *got, int got_ok, const
                     first = 0;
                 }
         for (i = 0; i < got->n && i < ex->n; i++)
-            if (labs(got->max_khz[i] - ex->max_khz[i]) > D_TOL) {
+            if (cpw_khz_differs(ex->max_khz[i], got->max_khz[i])) {
                 bd_putf(o, "%s{\"item\":\"max\",\"core\":%d,\"want\":%ld,\"got\":%ld}", first ? "" : ",", i, ex->max_khz[i], got->max_khz[i]);
                 first = 0;
             }
@@ -2379,7 +2385,7 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
         /* 3. boost (cpw_ps_return_boost checks a boost-on exactly against the record's clocks) */
         if ((dk & CPW_K_BOOST) && (okk & CPW_K_BOOST)) {
             if (cpw_ps_read(C.root, now) >= 0 && (now->boost != DS.t.boost_start || now->boost_mixed)) {
-                int rc, moved = 0, settled = 0, have_ref = 0, unread = 1;
+                int rc, moved = 0, settled = 0, have_ref = 0, unread = 1, nom_bad = 0;
                 long long ts0, t_ref = 0;
                 for (i = 0; i < now->n; i++) pre[i] = (unsigned char)d_max_differs(now, i);
                 writes++;
@@ -2401,9 +2407,12 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
                     if (r < 0 || !now->usable) { have_ref = 0; unread = 1; continue; }
                     unread = 0;
                     if (DS.t.boost_start == 1) {
-                        long off_top = now->nominal_khz > 0 ? now->nominal_khz : 0;
+                        long off_top = now->nominal_khz;
+                        /* (Task 7, carried Minor) no nominal clock = no boost-off top to tell "raised" from "not yet": (a) would hold for nothing,
+                           so the settle fails closed - not clean, every core joins the return - and waiting longer cannot help */
+                        if (off_top <= 0) { nom_bad = 1; unread = 1; break; }
                         for (i = 0; i < now->n && i < DS.t.nm; i++)
-                            if (off_top > 0 && DS.t.mstart[i] > off_top + D_TOL && d_max_differs(now, i)) { a_ok = 0; break; }
+                            if (DS.t.mstart[i] > off_top + D_TOL && d_max_differs(now, i)) { a_ok = 0; break; }
                     }
                     if (!a_ok) { have_ref = 0; continue; }
                     if (!have_ref || !cpw_ps_equal(now, ref)) { *ref = *now; t_ref = tn; have_ref = 1; continue; }
@@ -2413,8 +2422,10 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
                     if (!mx[i] && (unread || (!pre[i] && d_max_differs(now, i)))) { mx[i] = 1; moved++; }
                 if (!settled) {
                     try_bad = 1;
-                    snprintf(try_why, sizeof try_why, "the power settings did not settle within %d ms after the boost write%s", D_SETTLE_MS,
-                             unread ? " (they could not be read)" : "");
+                    if (nom_bad) snprintf(try_why, sizeof try_why, "the CPU's nominal clock could not be read (acpi_cppc/nominal_freq), so SRS cannot tell that "
+                                                                   "the highest clocks were raised again after the boost write");
+                    else snprintf(try_why, sizeof try_why, "the power settings did not settle within %d ms after the boost write%s", D_SETTLE_MS,
+                                  unread ? " (they could not be read)" : "");
                 } else if (rc != CPW_PS_OK) {   /* (fix round 2, N-3) the writer's verdict counts for this try, also when nothing moved */
                     try_bad = 1;
                     snprintf(try_why, sizeof try_why, "the boost write did not read back as the record says");
@@ -2422,7 +2433,7 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
                 if (rc != CPW_PS_OK || moved || !settled)
                     slog(4, "CPU boost return (%s), session %s: the boost write %s%s%s", reason, S.pub,
                          rc != CPW_PS_OK ? "did not read back as the record says" : "read back as the record says",
-                         settled ? "" : "; the power settings did not settle (this try is not clean)",
+                         settled ? "" : nom_bad ? "; the nominal clock could not be read, so the settle cannot be shown (this try is not clean)" : "; the power settings did not settle (this try is not clean)",
                          moved ? "; it moved a highest clock: the highest clocks it moved are written back and checked too" : "");
                 if (moved && !(DS.t.touched & CPW_K_MAX)) {
                     DS.t.touched |= CPW_K_MAX;
@@ -2493,7 +2504,164 @@ static void d_load(int same_boot)
     }
 }
 
-const bcp_ext cpw_bcp_ext = { d_begin, d_dispatch, d_rec_put, d_rec_key, d_rec_final, d_load, d_ret_after_co, NULL, NULL };   /* status, earlier: Task 7 */
+/* ------------------------------------------------------------------ (Task 7) status "cpu"."boost", earlier_boot."boost"
+   D's own snapshot, taken at the end of each of D's hooks (they all run under cpu_mu, so DS is stable there). The status hook never takes
+   cpu_mu and never holds D's lock while it takes A's snap_mu (the two are taken one after the other, never nested) */
+static pthread_mutex_t dsn_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { int have; char pub[BS_PUB_LEN + 1]; d_tier t; } DSN;
+/* the kernel's power files as status last read them (at most once a second): the write gate's reading and the EPP lock */
+static struct { long long at; int comparable; char why[400]; int epp_locked; char epp_why[sizeof ((cpw_ps_state *)0)->epp_why]; } DSP;
+
+static void d_snap(void)
+{
+    pthread_mutex_lock(&dsn_mu);
+    DSN.have = d_live();
+    if (DSN.have) { DSN.t = DS.t; snprintf(DSN.pub, sizeof DSN.pub, "%s", DS.pub); }
+    else memset(&DSN, 0, sizeof DSN);
+    pthread_mutex_unlock(&dsn_mu);
+}
+static void d_begin_h(const bd_ctx *ctx, const bd_request *rq, bd_buf *o) { d_begin(ctx, rq, o); d_snap(); }
+static void d_dispatch_h(bd_ctx *ctx, const bd_request *rq, bd_buf *o) { d_dispatch(ctx, rq, o); d_snap(); }
+static int d_ret_after_co_h(const char *reason, bd_buf *kinds) { int rc = d_ret_after_co(reason, kinds); d_snap(); return rc; }
+static void d_load_h(int same_boot) { d_load(same_boot); d_snap(); }
+
+/* the EPP word of a tier's codes: one word when every policy has it, "mixed" when they differ, "other" when SRS cannot name one */
+static const char *d_tier_epp(const d_tier *t, const signed char *code)
+{
+    int k;
+    for (k = 0; k < t->ne; k++) if (code[k] < 0 || code[k] > 3) return "other";
+    for (k = 1; k < t->ne; k++) if (code[k] != code[0]) return "mixed";
+    return t->ne ? d_w4[(int)code[0]] : "other";
+}
+/* {"boost":B,"epp":"word","cores":[{"core":N,"max_mhz":M}...]} for a tier's start (cur = 0) or current (cur = 1) values */
+static void d_tier_json(bd_buf *o, const d_tier *t, int cur)
+{
+    int i;
+    bd_putf(o, "{\"boost\":%d,\"epp\":", cur ? t->boost_cur : t->boost_start);
+    bd_jstr(o, d_tier_epp(t, cur ? t->ecur : t->estart));
+    bd_puts(o, ",\"cores\":[");
+    for (i = 0; i < t->nm; i++) bd_putf(o, "%s{\"core\":%d,\"max_mhz\":%ld}", i ? "," : "", i, d_mhz(cur ? t->mcur[i] : t->mstart[i]));
+    bd_puts(o, "]}");
+}
+static void d_status(bd_buf *o, unsigned uid)
+{
+    bd_cpu_gates g;
+    d_tier t;
+    char pub[BS_PUB_LEN + 1], wwhy[400] = "", epp_why[sizeof DSP.epp_why] = "";
+    int have, live = 0, wok = 0, epp_locked = 0, k;
+    (void)uid;
+    gates_get(&g);
+    /* the write gate: the CO gate's static part (no SMU command), the agreement and cpu.conf, and a reading of the power files */
+    if (!C.configured) snprintf(wwhy, sizeof wwhy, "the CPU part of srs-burnerd is not set up");
+    else if (!cs_write_static(C.root, wwhy, sizeof wwhy)) { /* A's reason stands */ }
+    else if (g.agreement != BD_CPU_AGREEMENT_VERSION) snprintf(wwhy, sizeof wwhy, "the CPU tuning agreement is not accepted (the file holds version %d; this build needs %d)", g.agreement, BD_CPU_AGREEMENT_VERSION);
+    else if (!g.conf_ok) snprintf(wwhy, sizeof wwhy, "%s", g.conf_why[0] ? g.conf_why : "cpu.conf is not valid");
+    else {
+        long long now = clk_ms(CLOCK_MONOTONIC);
+        pthread_mutex_lock(&dsn_mu);
+        if (!DSP.at || now - DSP.at > 1000 || now < DSP.at) {
+            cpw_ps_state *s = malloc(sizeof *s);
+            DSP.at = now;
+            DSP.comparable = 0;
+            DSP.epp_locked = 0;
+            DSP.epp_why[0] = 0;
+            if (!s) snprintf(DSP.why, sizeof DSP.why, "out of memory");
+            else if (cpw_ps_read(C.root, s) < 0 || !s->usable || !s->ok) snprintf(DSP.why, sizeof DSP.why, "%s", s->why[0] ? s->why : "the CPU's power files could not be read");
+            else if (!d_in_grant(s)) snprintf(DSP.why, sizeof DSP.why, "this PC has a CPU beyond policy%d, the last power file srs-burnerd may write", CPW_MAX_POLICY);
+            else if (s->boost < 0) snprintf(DSP.why, sizeof DSP.why, "this PC has no boost switch (cpufreq/boost)");
+            else {
+                DSP.comparable = 1;
+                DSP.why[0] = 0;
+                DSP.epp_locked = s->epp_locked;
+                snprintf(DSP.epp_why, sizeof DSP.epp_why, "%s", s->epp_locked ? s->epp_why : "");
+            }
+            free(s);
+        }
+        if (DSP.comparable) wok = 1; else snprintf(wwhy, sizeof wwhy, "%s", DSP.why);
+        epp_locked = DSP.epp_locked;
+        snprintf(epp_why, sizeof epp_why, "%s", DSP.epp_why);
+        pthread_mutex_unlock(&dsn_mu);
+    }
+    pthread_mutex_lock(&dsn_mu);
+    have = DSN.have;
+    if (have) { t = DSN.t; snprintf(pub, sizeof pub, "%s", DSN.pub); }
+    else { memset(&t, 0, sizeof t); pub[0] = 0; }
+    pthread_mutex_unlock(&dsn_mu);
+    if (have) {   /* the session this snapshot belongs to must still be A's open or returning one */
+        pthread_mutex_lock(&snap_mu);
+        live = snap.state != CP_NONE && !strcmp(snap.pub, pub);
+        pthread_mutex_unlock(&snap_mu);
+    }
+    if (live) for (k = 0; k < t.ne; k++) if (t.estart[k] < 0 && !epp_locked) {
+        epp_locked = 1;
+        snprintf(epp_why, sizeof epp_why, "this PC's EPP at the session's start is not one SRS can put back");
+    }
+    bd_puts(o, ",\"boost\":{\"write\":");
+    bd_jstr(o, wok ? "ok" : "read-only");
+    bd_puts(o, ",\"why\":");
+    bd_jstr(o, wok ? "" : wwhy);
+    bd_puts(o, ",\"start\":");
+    if (live) d_tier_json(o, &t, 0); else bd_puts(o, "null");
+    bd_puts(o, ",\"cur\":");
+    if (live) d_tier_json(o, &t, 1); else bd_puts(o, "null");
+    bd_putf(o, ",\"epp_locked\":%s,\"epp_why\":", epp_locked ? "true" : "false");
+    bd_jstr(o, epp_locked ? epp_why : "");
+    bd_putf(o, "},\"agreement_needed\":%d", BD_CPU_AGREEMENT_VERSION);
+}
+
+/* earlier_boot's "boost": the earlier session's boost tier from cpu-co-prev's text (the record was trusted when it was moved there; a
+   line that does not read here still leaves "boost":null - never a guess). A record without chain D's lines (A's format): null */
+static int d_earlier_parse(const char *text, d_tier *t)
+{
+    char *b = strdup(text), *line, *sv = NULL;
+    int ok = 1, seen = 0, k, nec = 0, nmc = 0, ecpu_cur[D_NPOL];
+    memset(t, 0, sizeof *t);
+    if (!b) return 0;
+    for (line = strtok_r(b, "\n", &sv); line && ok; line = strtok_r(NULL, "\n", &sv)) {
+        char *eq = strstr(line, " = "), *val;
+        unsigned u;
+        if (!eq) continue;
+        *eq = 0;
+        val = eq + 3;
+        for (k = 0; k < DK_N && strcmp(d_keys[k], line); k++) ;
+        if (k == DK_N) continue;
+        seen |= 1 << k;
+        switch (k) {
+        case 0: case 1: if (strcmp(val, "0") && strcmp(val, "1")) ok = 0; else *(k ? &t->boost_cur : &t->boost_start) = val[0] - '0'; break;
+        case 2: ok = d_parse_epp(val, t->ecpu, t->estart, &t->ne); break;
+        case 3: ok = d_parse_epp(val, ecpu_cur, t->ecur, &nec); break;
+        case 4: ok = d_parse_max(val, t->mstart, &t->nm); break;
+        case 5: ok = d_parse_max(val, t->mcur, &nmc); break;
+        case 6: ok = !cpw_touched_parse(val, &u); if (ok) t->touched = u; break;
+        case 7: snprintf(t->wkind, sizeof t->wkind, "%s", val); break;
+        case 8: snprintf(t->wwhat, sizeof t->wwhat, "%s", val); break;
+        default: break;
+        }
+    }
+    free(b);
+    if (!ok || seen != (1 << DK_N) - 1 || nec != t->ne || nmc != t->nm) return 0;
+    t->have = 1;
+    return 1;
+}
+static void d_earlier(bd_buf *o, const char *rec_text)
+{
+    d_tier t;
+    char tw[48], *tok, *sv = NULL;
+    int first = 1;
+    if (!rec_text || !d_earlier_parse(rec_text, &t)) { bd_puts(o, ",\"boost\":null"); return; }
+    cpw_touched_text(t.touched, tw, sizeof tw);
+    bd_puts(o, ",\"boost\":{\"touched\":[");
+    if (strcmp(tw, "-")) for (tok = strtok_r(tw, ",", &sv); tok; tok = strtok_r(NULL, ",", &sv)) { bd_puts(o, first ? "\"" : ",\""); bd_puts(o, tok); bd_puts(o, "\""); first = 0; }
+    bd_puts(o, "],\"start\":");
+    d_tier_json(o, &t, 0);
+    bd_puts(o, ",\"cur\":");
+    d_tier_json(o, &t, 1);
+    bd_puts(o, ",\"write\":");
+    if (strcmp(t.wwhat, "-")) bd_jstr(o, t.wwhat); else bd_puts(o, "null");
+    bd_puts(o, "}");
+}
+
+const bcp_ext cpw_bcp_ext = { d_begin_h, d_dispatch_h, d_rec_put, d_rec_key, d_rec_final, d_load_h, d_ret_after_co_h, d_status, d_earlier };
 
 const bcp_ext *cpw_bcp_ext_pick(int test_build)
 {

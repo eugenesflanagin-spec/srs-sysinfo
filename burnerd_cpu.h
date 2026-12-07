@@ -211,8 +211,15 @@ int bcp_test_stub_dispatched(void);
                 write_what, pstools. A record without them (A's format) is a session with no boost tier (touched = co only).
    restart      load(1) brings the tier back with the session (the watchdog returns it like CO); load(0) keeps an earlier boot's
                 tier as evidence: the next begin whose reading still shows one of its test values gets "boost":null
-                (cpu-boost-not-reset) unless the user chose accept_current. */
+                (cpu-boost-not-reset) unless the user chose accept_current.
+   status       (Task 7, protocol 1.9, cpu-boost-tune-v1) inside "cpu", after A's members: "boost":{"write":"ok"|"read-only","why","start":null|
+                {"boost","epp","cores":[{"core","max_mhz"}]},"cur":(same),"epp_locked","epp_why"},"agreement_needed":N. D's own snapshot (taken at
+                the end of each hook, under cpu_mu); the power files are read at most once a second; start / cur are null unless A's session is
+                open or returning. earlier_boot gains "boost":null (A's record) | {"touched":[...],"start","cur","write"} (earlier hook).
+   return       the settle after SRS's own boost return fails closed when the nominal clock cannot be read (that try is not clean) */
 enum { CPW_K_CO = 1, CPW_K_LIM = 2, CPW_K_BOOST = 4, CPW_K_EPP = 8, CPW_K_MAX = 16 };   /* the touched kinds */
+/* (Task 7, carried Minor) two clocks in kHz differ: true when either was not READ (0 or less) or they are more than the tolerance apart */
+int cpw_khz_differs(long want, long got);
 extern const bcp_ext cpw_bcp_ext;                   /* D's hooks for A's bcp_ext (IR-2) */
 /* the ext srs_burnerd.c registers: cpw_bcp_ext; the TEST build only with SRS_BURNERD_TEST_EXT=d (A's tests run without an ext and
    with the stub, SRS_BURNERD_TEST_EXT=1, as before) */

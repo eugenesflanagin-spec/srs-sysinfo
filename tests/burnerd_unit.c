@@ -1203,6 +1203,29 @@ static void t_bcp_record_tier_boost_only(void)
     bcp_register_ext(NULL);
 }
 #undef DTOK
+/* (chain D Task 7) an unreadable value never reads as "the same": 0 against 0 (two clocks nobody could read) differs */
+static void t_khz_differs(void)
+{
+    static const struct { long w, g; int d; } T[] = {
+        { 0, 0, 1 }, { 5053000, 0, 1 }, { 0, 5053000, 1 }, { -1, -1, 1 }, { 5053000, 5053000, 0 }, { 5053000, 5053999, 0 }, { 5053000, 5054001, 1 }, { 4201000, 5053000, 1 },
+    };
+    size_t i;
+    for (i = 0; i < sizeof T / sizeof T[0]; i++) {
+        checks++;
+        if (cpw_khz_differs(T[i].w, T[i].g) != T[i].d) { printf("  FAIL  t_khz_differs: want %ld got %ld: %d, expected %d\n", T[i].w, T[i].g, cpw_khz_differs(T[i].w, T[i].g), T[i].d); fails++; }
+    }
+}
+/* (chain D Task 7, RQ-D8) the unknown-method sentence names D's two methods and stays inside BD_ERR_MAX; it still starts "unknown method" */
+static void t_unknown_method_names_d(void)
+{
+    bd_request rq;
+    char err[BD_ERR_MAX];
+    checks++;
+    if (bd_parse("{\"method\":\"nope\"}", 17, &rq, err, sizeof err) == 0 || strncmp(err, "unknown method", 14) || !strstr(err, "cpu_limits_set") || !strstr(err, "cpu_boost_set") ||
+        !strstr(err, "cpu_co_session_end") || strlen(err) >= BD_ERR_MAX - 1) {
+        printf("  FAIL  t_unknown_method_names_d: %s\n", err); fails++;
+    }
+}
 static void t_touched_kinds(void)
 {
     checks++;   /* (fix round 1, M-3) the release build (this unit has no SRS_BURNERD_TEST) always picks chain D's ext */
@@ -1615,6 +1638,7 @@ int main(void)
     t_parse_cpu_methods(); t_bcp_record_ok(); t_dispatch_ext(); t_begin_no_thread();
     t_cpu_conf_limits_ok(); t_cpu_conf_limits_bad(); t_cpu_conf_a_file(); t_cpu_conf_a_fixtures();   /* chain D Task 5 */
     t_parse_cpu_boost(); t_bcp_record_d_keys(); t_bcp_record_a_format(); t_bcp_record_tier_boost_only(); t_touched_kinds();   /* chain D Task 6 */
+    t_khz_differs(); t_unknown_method_names_d();   /* chain D Task 7 */
     printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
     return fails ? 1 : 0;
 }

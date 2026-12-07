@@ -599,6 +599,114 @@ jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "re
 tail -n +$((d0 + 1)) "$TMP/daemon.log" | grep -q "did not settle" && ok "... the settle never counted a failed read" || bad "no settle line"
 stop; for p in $(seq 0 15); do chmod 755 "$CF/policy$p"; done; rm -f "$ST/cpu-co-session"
 
+echo "== (Task 7) status-d: protocol 1.9, cpu-boost-tune-v1, the boost block inside \"cpu\""
+stop; fresh; start || exit 1
+status
+jsok "$TMP/st.json" 'd["result"]["protocol_minor"] >= 9 and all(w in d["result"]["capabilities"] for w in ["cpu-boost-tune-v1", "cpu-co-tune-v1", "cpu-co-read-v1"])' "status: protocol_minor >= 9; cpu-boost-tune-v1, cpu-co-tune-v1 and cpu-co-read-v1"
+jsok "$TMP/st.json" 'd["result"]["capabilities"].index("cpu-boost-tune-v1") > d["result"]["capabilities"].index("cpu-co-tune-v1")' "D's word comes after A's"
+jsok "$TMP/st.json" 'd["result"]["cpu"]["agreement_needed"] == '"$V"' and d["result"]["cpu"]["boost"]["write"] == "ok" and d["result"]["cpu"]["boost"]["why"] == "" and d["result"]["cpu"]["boost"]["start"] is None and d["result"]["cpu"]["boost"]["cur"] is None and d["result"]["cpu"]["boost"]["epp_locked"] is False and d["result"]["cpu"]["boost"]["epp_why"] == ""' \
+    "no session: boost.write ok, start and cur null, epp not locked, agreement_needed = the agreement version"
+begin; bset '"boost":false,"max_mhz":4000,"core":2'
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["boost"]["start"]["boost"] == 1 and d["result"]["cpu"]["boost"]["cur"]["boost"] == 0 and d["result"]["cpu"]["boost"]["start"]["epp"] == "balance_performance" and d["result"]["cpu"]["boost"]["start"]["cores"][2]["max_mhz"] == 5053 and d["result"]["cpu"]["boost"]["cur"]["cores"][2]["max_mhz"] == 4000 and len(d["result"]["cpu"]["boost"]["cur"]["cores"]) == 8' \
+    "a session: boost.start (boost 1, EPP, Core 2 at 5053) and boost.cur (boost 0, Core 2 at 4000)"
+cend
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["boost"]["start"] is None and d["result"]["cpu"]["boost"]["cur"] is None' "the session ended: start and cur null again"
+stop; fresh; cpufreq governor=performance; start || exit 1
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["boost"]["epp_locked"] is True and "performance" in d["result"]["cpu"]["boost"]["epp_why"]' "the performance governor: epp_locked true, epp_why names it"
+stop; fresh; printf 'cpu_agreement = 0\n' >| "$CPUC"; start || exit 1
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["boost"]["write"] == "read-only" and d["result"]["cpu"]["boost"]["why"] != ""' "no agreement: boost.write read-only, with a reason"
+printf 'cpu_agreement = %s\n' "$V" >| "$CPUC"
+
+echo "== (Task 7) unknown-method-list"
+stop; fresh; start || exit 1
+ask '{"method":"nope"}' >"$TMP/u.json"
+jsok "$TMP/u.json" 'd["ok"] is False and d["error"].startswith("unknown method") and "cpu_limits_set" in d["error"] and "cpu_boost_set" in d["error"] and "cpu_co_session_end" in d["error"] and len(d["error"]) < 1024' "the unknown-method sentence names cpu_limits_set and cpu_boost_set (and stays short)"
+
+echo "== (Task 7) gui-dies-co-boost (M2): CO -> highest clock -> boost, no client request"
+stop; fresh; start SRS_BURNERD_TEST_HEARTBEAT_MS=1000 || exit 1
+begin; cset 3 -28; bset '"boost":false'; bset '"max_mhz":4000,"core":2'
+n0=$(nlines)
+co3() { [ "$(co_of 3)" = -10 ]; }
+waitfor 3 is_boost 1 && waitfor 3 co3 && waitfor 3 is_allmax "$S5053" && ok "within 3 s: CO -10, boost 1 and every highest clock at its start (no heartbeat, no request)" || bad "gui dies: $(co_of 3) / $(rd boost) / $(allmax)"
+order "the watchdog's log order: CO -> highest clock -> boost" "$n0" 'rsmu_cmd	0x06' 'policy2/scaling_max_freq	5053000	ok' 'cpufreq/boost	1	ok'
+waitfor 3 no_rec
+status
+jsok "$TMP/st.json" '[k["kind"] for k in d["result"]["cpu"]["last_return"]["kinds"]] == ["co", "boost"] and all(k["ok"] for k in d["result"]["cpu"]["last_return"]["kinds"])' "last_return.kinds: co ok, then boost ok"
+
+echo "== (Task 7) return-fails-boost: a failed kind does not block the others"
+stop; fresh; start || exit 1
+begin; cset 3 -28; bset '"boost":false'
+crash
+start FAKE_SYSFS_FAULT=sysfs-eio-unchanged SRS_BURNERD_TEST_HEARTBEAT_MS=60000 || exit 1
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "restart the PC" in d["result"]["why"]' "end: returned false, 'restart the PC' (the boost kind fails)"
+[ "$(co_of 3)" = -10 ] && ok "CO was still returned (Core 3 at -10)" || bad "CO not returned: $(co_of 3)"
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["last_return"]["kinds"][0]["kind"] == "co" and d["result"]["cpu"]["last_return"]["kinds"][0]["ok"] is True and d["result"]["cpu"]["last_return"]["kinds"][1]["kind"] == "boost" and d["result"]["cpu"]["last_return"]["kinds"][1]["ok"] is False and d["result"]["cpu"]["last_return"]["kinds"][1]["tries"] == 3 and "why" in d["result"]["cpu"]["last_return"]["kinds"][1]' \
+    "last_return.kinds: co ok, boost ok:false with 3 tries and a why"
+grep -q "restart the PC" "$TMP/daemon.log" && ok "the log says 'restart the PC'" || bad "no 'restart the PC' in the log"
+
+echo "== (Task 7) restart-same-boot-d: the status shows the restored tier"
+stop; fresh; rm -f "$ST/cpu-co-session"; start SRS_BURNERD_TEST_HEARTBEAT_MS=3000 || exit 1
+begin; bset '"boost":false'
+crash
+start SRS_BURNERD_TEST_HEARTBEAT_MS=3000 || exit 1
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["session"]["state"] == "open" and d["result"]["cpu"]["boost"]["start"]["boost"] == 1 and d["result"]["cpu"]["boost"]["cur"]["boost"] == 0' "the same-boot restart: the session is back and boost.start / boost.cur come from the restored tier"
+waitfor 10 is_boost 1 && waitfor 3 no_rec && ok "no heartbeat: boost returned within the timeout" || bad "restart: boost $(rd boost)"
+
+echo "== (Task 7) restart-new-boot-boost: earlier_boot names CO and boost; nothing is written at start"
+stop; fresh; rm -f "$ST"/cpu-*; start || exit 1
+begin; cset 3 -28; bset '"boost":false'
+crash; newboot
+driver; cpufreq   # the made-up SMU and cpufreq are back at their start values (the PC restarted; the new boot id stays)
+: >"$LOG"
+start || exit 1
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["earlier_boot"]["core"] == 3 and d["result"]["cpu"]["earlier_boot"]["co"] == -28 and d["result"]["cpu"]["earlier_boot"]["boost"]["touched"][:2] == ["co", "boost"] and d["result"]["cpu"]["earlier_boot"]["boost"]["start"]["boost"] == 1 and d["result"]["cpu"]["earlier_boot"]["boost"]["cur"]["boost"] == 0' \
+    "earlier_boot: Core 3 at -28 (A's), and boost: touched co, boost (and max), start boost 1, cur boost 0 (D's)"
+[ "$(nlines)" = 0 ] && ok "nothing written at start (no SMU line, no cpufreq line)" || { bad "a write at start"; cat "$LOG"; }
+begin
+jsok "$TMP/b.json" 'd["ok"] is True and isinstance(d["result"]["boost"], dict)' "the PC shows its start values: the next begin opens normally"
+cend; stop; rm -f "$ST"/cpu-*
+
+echo "== (Task 7) earlier-boot-a-record: an A-format record is shown CO-only"
+stop; fresh; start SRS_BURNERD_TEST_EXT= || exit 1
+begin; cset 3 -28
+crash; newboot; driver; cpufreq
+start || exit 1
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["earlier_boot"]["core"] == 3 and d["result"]["cpu"]["earlier_boot"]["co"] == -28 and d["result"]["cpu"]["earlier_boot"].get("boost") is None' "an A-format record: earlier_boot has Core 3 -28 and no boost part"
+stop; rm -f "$ST"/cpu-*
+
+echo "== (Task 7) sigterm-d: a clean stop with boost set keeps the record and writes nothing"
+stop; fresh; start || exit 1
+begin; bset '"boost":false'
+n0=$(nlines)
+kill -TERM "$DPID"; wait "$DPID" 2>/dev/null; DPID=
+[ -e "$ST/cpu-co-session" ] && [ "$(recv boost_cur)" = 0 ] && ok "SIGTERM: the record is kept (boost_cur 0)" || bad "the record after SIGTERM"
+[ "$(wc -l <"$LOG")" = "$n0" ] && [ "$(rd boost)" = 0 ] && ok "nothing was written at stop (boost still 0)" || bad "a write at stop"
+cat "$LOG" >>"$TMP/all.log"; rm -f "$ST"/cpu-*; fresh
+
+echo "== (Task 7) boost_code in the begin answer; the nominal clock unreadable at the return"
+stop; fresh; start || exit 1
+begin
+jsok "$TMP/b.json" 'd["result"]["boost_code"] is None and d["result"]["boost"] is not None' "begin: boost_code null when the boost block is there"
+cend
+begin; bset '"boost":false'
+rm -f "$R/sys/devices/system/cpu/cpu0/acpi_cppc/nominal_freq"   # the nominal clock can no longer be read
+d0=$(wc -l <"$TMP/daemon.log")
+cend
+tail -n +$((d0 + 1)) "$TMP/daemon.log" | grep -q "nominal clock could not be read.*this try is not clean" && ok "the nominal clock unreadable: that try is NOT clean, and the log names the nominal clock" || bad "no 'nominal ... not clean' line in the log"
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["last_return"]["kinds"][1]["tries"] >= 2' "the settle did not pass on the first try (it is not vacuously true): the return took another try, which decided from a read"
+[ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && ok "every value at its start in the end (read back by the later try)" || bad "after end: $(rd boost) / $(allmax)"
+stop; rm -f "$ST"/cpu-*; fresh
+
 echo "== no-forbidden"
 stop
 if grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$TMP/all.log" >/dev/null 2>&1; then bad "the made-up log has a FORBIDDEN / BLOCKED / INTERLEAVED line:"; grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$TMP/all.log" | head

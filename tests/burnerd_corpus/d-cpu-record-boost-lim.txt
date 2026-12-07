@@ -1,0 +1,24 @@
+# srs-burnerd CPU CO session (chain D: the boost tier lines)
+boot = 0123abcd-4567-89ab-cdef-000000000007
+uid = 1000
+token = 0123456789abcdef0123456789abcdef
+pub = 0123456789abcdef
+floor = -30
+cap = 0
+start = 0:-10,1:-10,2:-10,3:-10,4:-10,5:-10,6:-10,7:-10
+cur = 0:-10,1:-10,2:-10,3:-10,4:-10,5:-10,6:-10,7:-10
+phase = open
+write_core = -1
+write_co = 0
+hb_boot_ms = 0
+tools = -
+boost_start = 1
+boost_cur = 0
+epp_start = 0:balance_performance,1:balance_performance,2:balance_performance,3:balance_performance,4:balance_performance,5:balance_performance,6:balance_performance,7:balance_performance,8:balance_performance,9:balance_performance,10:balance_performance,11:balance_performance,12:balance_performance,13:balance_performance,14:balance_performance,15:balance_performance
+epp_cur = 0:balance_performance,1:balance_performance,2:balance_performance,3:balance_performance,4:balance_performance,5:balance_performance,6:balance_performance,7:balance_performance,8:balance_performance,9:balance_performance,10:balance_performance,11:balance_performance,12:balance_performance,13:balance_performance,14:balance_performance,15:balance_performance
+max_start = 0:5053000,1:5053000,2:5053000,3:5053000,4:5053000,5:5053000,6:5053000,7:5053000
+max_cur = 0:4201000,1:4201000,2:4201000,3:4201000,4:4201000,5:4201000,6:4201000,7:4201000
+touched = lim
+write_kind = boost
+write_what = boost:0
+pstools = -

@@ -802,11 +802,11 @@ a refusal has
 Read requests:
 .TP
 .B status
-version, protocol (1.7; a client checks 1.7 or later and the abilities), abilities
+version, protocol (1.9; a client checks the protocol it needs, for the CPU session 1.7 or later, for boost 1.9, and the abilities), abilities
 .RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ", " amd-tuning-v1 ", "
 .BR amd-lact-gate-v1 ", " amd-sclk-ceiling-v1 ", " amd-limits-file-v1 ", " gpu-reset-defaults-v1 ", "
 .BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ", " boot-profile-v1 ", " fan-curve-v1 ", "
-.BR nvidia-tuning-v1 ", " cpu-co-read-v1 ", " cpu-co-tune-v1 ),
+.BR nvidia-tuning-v1 ", " cpu-co-read-v1 ", " cpu-co-tune-v1 ", " cpu-boost-tune-v1 ),
 the start-up profile
 .RB ( """boot_profile""" ", null when none) and " """unclean_shutdown"""
 (null, or {} when an earlier boot ended without a clean stop after a change by SRS; no boot id is given or logged;
@@ -1014,13 +1014,42 @@ returned true and cores, or returned false with why ("restart the PC to get the 
 shows "cpu" (protocol 1.7): agreement, floor, floor_source, write (ok or read-only: the CPU's write gate checked without
 reading the CO, so status never sends an SMU command) and write_why, session (state open or returning, uid, id, floor, cap,
 cores with start and cur), last_return, earlier_boot (null, or the record of an EARLIER boot: boot, uid, id, core and co of
-its last write, phase, start, cur, time in UTC). When the state folder cannot be written during a return (a full disk), the
+its last write, phase, start, cur, time in UTC; 4.0 chain D: boost, null for a record of the CO only, or touched, start and cur
+(boost, epp, cores with max_mhz) and write), and boost (protocol 1.9: write ok or read-only with why, start and cur - null with no
+session -, epp_locked and epp_why), and agreement_needed (the CPU agreement version this build needs). When the state folder cannot be written during a return (a full disk), the
 start values are written anyway, said loudly, and the answer and last_return carry saved false and saved_why ("state not
 saved (disk full?)"; also when the record could not be removed afterwards: it stays, a new session is refused, and the next start
 checks the cores again). Progress is noted for systemd's watchdog after every record write and every set. When the read stays
 unreliable, a return writes every core of the session (but one whose start value is
 positive) back to its start value, on every try. A CPU change never notes "tuned": the GPU start-up profile is not
 skipped because of it.
+.TP
+.B cpu_boost_set
+(4.0, chain D; protocol 1.9, ability cpu-boost-tune-v1) session, then at least one of boost (true or false), epp (a word: performance,
+balance_performance, balance_power or power) and max_mhz (100 .. 10000; with core N one core's highest clock as cpu_co_read numbers
+the cores, else every core in order), and ignore_pstate_tool: boost, the energy preference and each core's highest clock, in the SAME CPU
+session as the CO (the kernel's own power files, no SMU message). Every check runs before any write; then each item in turn: the record
+is synced first (the kind is marked as touched), the write, the WHOLE power state read back and compared with what the kernel should show.
+Refused, nothing written: no-session, not-yours, cpu-session-returning, boost-read-only (why: the power files cannot be written or read; passive
+mode; no boost switch; a CPU beyond policy15), epp-locked (this PC's EPP, or the performance governor, or a start EPP SRS cannot put back),
+epp-unknown, no-such-core, outside-limits ("Core N: X MHz is outside A MHz .. B MHz (its lowest clock and the top in effect now, or after the
+boost change when the same request changes boost; boost is off); only its start value may be set outside them. Nothing was written"),
+max-start-unknown (boost was off when the session began, so the kernel hides the start request: change boost and EPP only, or turn boost on
+before the session), pstate-tool-running / pstate-tool-new (another program that changes the kernel's power settings; ignore_pstate_tool
+true to carry on), state-unwritable, sysfs-refused (the kernel refused with an errno and nothing changed: the session stays open). A
+mismatch or a failed write that changed something is a safety stop: readback-mismatch or write-failed with returned, differs (item,
+want, got; a value that could not be read always differs) and the whole return at once. Answer: the state now (boost, epp, epp_locked,
+epp_why, cores with max_mhz, min_mhz, top_mhz). The begin answer carries "boost" (the same shape, or null), "boost_why" and "boost_code"
+(null, or cpu-boost-not-reset when an earlier boot's session had changed these settings and the kernel still shows its test values and
+the earlier boot's record cannot be compared or accept_current was not given; boost-read-only; state-unwritable); a null "boost" leaves
+the CO part of the session working. The RETURN (end, safety stop, no heartbeat for 20 s, the restart, the retries) needs no client request: A's
+CO pass first, then the limits (a later step), then the clocks: every highest clock that differs from its start, EPP, boost, a wait until the
+kernel has raised the clocks again (at most 1 s per try; a failed or unreadable reading never counts as settled, and a missing nominal clock
+makes that try not clean), and every highest clock still off its start once more; up to 3 tries; only the START values. last_return.kinds lists
+{"kind":"co"} then {"kind":"boost","ok","tries","touched"[,"why"][,"saved":false]}; a failed kind is said loudly with "restart the PC to get
+the BIOS values back" and the other kinds still return. A service restart in the same boot brings the boost tier back with the session; a record of
+an earlier boot is shown (earlier_boot.boost: touched, start, cur, write) and NOTHING is written at start: the next begin checks that the
+kernel no longer shows the test values. SRS never writes a CPU value at boot or at start-up.
 .TP
 .B gpu_apply_locked_core_clock
 core_lock_min_mhz, core_lock_max_mhz: lock the core clock.

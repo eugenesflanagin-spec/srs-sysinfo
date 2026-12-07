@@ -149,14 +149,36 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t i;
     if (size > BD_MAX_LINE + 16) return 0;
     if (!bd_parse((const char *)data, size, &rq, err, sizeof err)) {
-        if (rq.method < BDM_STATUS || rq.method > BDM_CPU_SESSION_END) abort();   /* (4.0 Task 7: the CPU CO session's four are the last) */
+        if (rq.method < BDM_STATUS || (rq.method > BDM_CPU_SESSION_END && !BDM_IS_CPU_TUNE(rq.method))) abort();   /* RQ-D7: chain D's two methods */   /* (4.0 Task 7: the CPU CO session's four are the last) */
         /* (4.0 Task 7) the CPU CO session: "Core N" and a value in range, never a card, a name or a message; a session named */
         if (BDM_IS_CPU(rq.method) && (rq.has_pci || rq.wake || rq.has_name || rq.co_core < 0 || rq.co_core > 255 || rq.co_value < -50 || rq.co_value > 50 ||
                                       (rq.has_co_floor && (rq.co_floor < -50 || rq.co_floor > 0)) || (rq.ignore_smu_tool != 0 && rq.ignore_smu_tool != 1))) abort();
         if (BDM_IS_CPU(rq.method) && rq.method != BDM_CPU_SESSION_BEGIN && !rq.has_session) abort();
         if (rq.has_co_floor && rq.method != BDM_CPU_SESSION_BEGIN) abort();
         if ((rq.accept_current != 0 && rq.accept_current != 1) || (rq.accept_current && rq.method != BDM_CPU_SESSION_BEGIN)) abort();   /* (Task 8 fix round 1) */
-        if (!BDM_IS_CPU(rq.method) && (rq.co_core || rq.co_value || rq.has_co_floor || rq.ignore_smu_tool)) abort();
+        if (!BDM_IS_CPU(rq.method) && ((rq.co_core && rq.method != BDM_CPU_BOOST_SET) || rq.co_value || rq.has_co_floor ||
+                                       (rq.ignore_smu_tool && rq.method != BDM_CPU_LIMITS_SET))) abort();   /* RQ-D7: a core goes with cpu_boost_set, ignore_smu_tool with cpu_limits_set */
+        {   /* RQ-D7, chain D's own checks (Task 7): cpu_boost_set / cpu_limits_set name a session, never a card, a name or a CO; each field in its range */
+            int li, anylim = 0;
+            for (li = 0; li < CS_LIM_N; li++) anylim |= rq.has_lim[li];
+            if (BDM_IS_CPU_TUNE(rq.method)) {
+                if (rq.has_pci || rq.wake || rq.has_name || !rq.has_session || rq.co_value || rq.has_co_floor || rq.accept_current) abort();
+                if (rq.ignore_pstate_tool != 0 && rq.ignore_pstate_tool != 1) abort();
+                if (rq.method == BDM_CPU_BOOST_SET) {
+                    if (anylim || rq.ignore_smu_tool) abort();
+                    if (!rq.has_boost && !rq.epp[0] && !rq.has_max) abort();   /* it asks for at least one thing */
+                    if (rq.has_boost && rq.boost != 0 && rq.boost != 1) abort();
+                    if (rq.epp[0] && !cpw_ps_epp_word_ok(rq.epp)) abort();
+                    if (rq.has_max && (rq.max_mhz < 100 || rq.max_mhz > 10000)) abort();
+                    if (rq.has_core && (!rq.has_max || rq.co_core < 0 || rq.co_core > 255)) abort();   /* a core goes with a highest clock */
+                    if (!rq.has_core && rq.co_core) abort();
+                } else {
+                    if (!anylim || rq.has_boost || rq.epp[0] || rq.has_max || rq.has_core || rq.ignore_pstate_tool) abort();
+                    if ((rq.has_lim[CS_LIM_PPT] && (rq.lim[CS_LIM_PPT] < 1 || rq.lim[CS_LIM_PPT] > 5000)) || (rq.has_lim[CS_LIM_TDC] && (rq.lim[CS_LIM_TDC] < 1 || rq.lim[CS_LIM_TDC] > 2000)) ||
+                        (rq.has_lim[CS_LIM_EDC] && (rq.lim[CS_LIM_EDC] < 1 || rq.lim[CS_LIM_EDC] > 2000)) || (rq.has_lim[CS_LIM_TCTL] && (rq.lim[CS_LIM_TCTL] < 30 || rq.lim[CS_LIM_TCTL] > 115))) abort();
+                }
+            } else if (anylim || rq.has_boost || rq.epp[0] || rq.has_max || rq.has_core || rq.ignore_pstate_tool) abort();   /* no other method carries D's fields */
+        }
         if (rq.method == BDM_CPU_CO_READ && (rq.has_pci || rq.wake || rq.has_session || rq.has_name)) abort();   /* no fields at all */
         if (rq.method == BDM_VF_SNAPSHOT && !rq.has_pci) abort();
         if (rq.method == BDM_APPLY_LOCK && (!rq.want.has_lock || rq.want.lock_min_mhz < 1 || rq.want.lock_max_mhz < 1 || rq.want.unlock)) abort();
@@ -468,6 +490,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                 char cw[300] = "";
                 int r2 = bcp_record_ok(t, cw, sizeof cw);
                 if ((r2 != 0 && r2 != -1) || (r2 && !cw[0])) abort();
+                {   /* chain D's lines (Task 7): the same text read with D's ext registered - a trusted record names only kinds this build can return
+                       (never "lim"), CO first; nothing of D is kept for the next input */
+                    unsigned kinds = 0xff;
+                    char cw2[300] = "";
+                    bcp_register_ext(&cpw_bcp_ext);
+                    r2 = cpw_record_touched(t, &kinds, cw2, sizeof cw2);
+                    bcp_register_ext(NULL);
+                    if ((r2 != 0 && r2 != -1) || (r2 && !cw2[0]) || (r2 == 0 && ((kinds & ~(unsigned)(CPW_K_CO | CPW_K_BOOST | CPW_K_EPP | CPW_K_MAX))))) abort();
+                    if (r2 == -1 && kinds != 0) abort();
+                }
             }
             free(fmt);
         }

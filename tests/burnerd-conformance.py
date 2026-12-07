@@ -121,6 +121,8 @@ SRS_ONLY_METHODS = [
     ("cpu_co_set", {"session": "0" * 32, "core": 3, "co": -20}, "cpu-co-tune-v1"),
     ("cpu_co_heartbeat", {"session": "0" * 32}, "cpu-co-tune-v1"),
     ("cpu_co_session_end", {"session": "0" * 32}, "cpu-co-tune-v1"),
+    # chain D (protocol 1.9; cpu_limits_set and its word cpu-limits-tune-v1 follow with the limits step)
+    ("cpu_boost_set", {"session": "0" * 32, "boost": False}, "cpu-boost-tune-v1"),
 ]
 
 

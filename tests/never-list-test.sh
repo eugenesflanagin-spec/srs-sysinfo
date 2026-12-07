@@ -232,5 +232,39 @@ if [ -n "$(d_ret_check "$tmp/burnerd_cpu.planted.c")" ]; then ok "  self-test: t
 if awk '/^#if/{d++} /^#endif/{d--} /bcp_register_ext\(cpw_bcp_ext_pick\(P\.test\)\)/{print d; f=1} END{if(!f) print "none"}' srs_burnerd.c | grep -qx 0; then ok "d-registered: srs_burnerd.c registers cpw_bcp_ext_pick(P.test) outside any #if (the release build always has D's return)"; else fail "d-registered: the register line is missing or inside an #if block"; fi
 if sed -n '/^static void d_boost_set/,/^}/p' burnerd_cpu.c | grep -q 'cpw_ps_max_allowed(lim, i, want, DS.t.mstart\[i\]'; then ok "d-max-allowed: cpu_boost_set checks every highest clock with cpw_ps_max_allowed and the core's start value"; else fail "d-max-allowed: cpu_boost_set does not call cpw_ps_max_allowed with the start value"; fi
 
+# ---- Task 7: NO BOOT APPLY (the CPU's boost / EPP / highest clock / limits are never written at boot or at start-up; design 10)
+# (a) no CPU BDM_* name contains BOOT (the GPU has BDM_BOOT_*: set / clear / apply the start-up profile; the CPU never gets one)
+cpu_bdm_names() { grep -ohE 'BDM_[A-Z0-9_]*' "$@" | sort -u | grep -E 'CPU' || true; }
+names=$(cpu_bdm_names burnerd_req.h burnerd_req.c burnerd_api.c burnerd_api.h burnerd_cpu.h burnerd_cpu.c srs_burnerd.c)
+if [ -n "$names" ] && ! printf '%s\n' "$names" | grep -q 'BOOT'; then ok "no-boot-apply: $(printf '%s\n' "$names" | wc -l) CPU BDM_* names, none contains BOOT"; else fail "no-boot-apply: a CPU BDM_* name contains BOOT (or none was found):"; printf '%s\n' "$names" | grep BOOT; fi
+{ cat burnerd_req.h; echo '#define BDM_CPU_BOOT_APPLY 66'; } >"$tmp/planted_req.h"
+if cpu_bdm_names "$tmp/planted_req.h" | grep -q 'BOOT'; then ok "  self-test: the name check fires on a planted BDM_CPU_BOOT_APPLY (scratch copy)"; else fail "  self-test: the BOOT name check did NOT fire"; fi
+# no CPU method name in the request table speaks of boot (cpu_boost_set is boost, the CPU's turbo switch)
+if grep -oE '"cpu_[a-z_]*"' burnerd_req.c | grep -q 'boot'; then fail "no-boot-apply: a CPU method name contains boot"; else ok "  no CPU method name in burnerd_req.c contains boot"; fi
+# (b) make install-system (the system install; DESTDIR=a scratch folder) installs no CPU unit and no autostart file: the units are the GPU service's
+# three, and nothing under etc, autostart, wants, cron, udev or init
+inst_check() {   # $1 = an install root; prints what is wrong (nothing = good)
+    root=$1
+    find "$root" \( -type f -o -type l \) \( -path '*systemd*' -o -path '*autostart*' -o -path '*.wants*' -o -path '*cron*' -o -path '*udev*' -o -path '*init.d*' -o -path '*/etc/*' \) 2>/dev/null | sed "s|^$root||" | sort | while read -r f; do
+        case "$f" in
+            /usr/lib/systemd/system/srs-burnerd.service|/usr/lib/systemd/system/srs-burnerd.socket|/usr/lib/systemd/system/srs-root@.service) ;;
+            *) echo "an installed start-up file that is not one of the three known units: $f" ;;
+        esac
+    done
+    find "$root" -type f -iname '*cpu*' \( -path '*systemd*' -o -path '*autostart*' \) 2>/dev/null | sed "s|^$root|a CPU unit or autostart file: |"
+}
+inst=$tmp/inst
+if make -s install-system DESTDIR="$inst" >"$tmp/inst.out" 2>&1; then
+    bad=$(inst_check "$inst")
+    if [ -z "$bad" ] && [ -f "$inst/usr/lib/systemd/system/srs-burnerd.service" ]; then ok "no-boot-apply: make install-system installs only the three known units; no CPU unit, no autostart file, nothing under etc"; else fail "no-boot-apply: make install-system:"; echo "$bad"; fi
+    mkdir -p "$inst/usr/lib/systemd/system" "$inst/etc/xdg/autostart"
+    : >"$inst/usr/lib/systemd/system/srs-cpu-boost-apply.service"; : >"$inst/etc/xdg/autostart/srs-cpu.desktop"
+    if [ -n "$(inst_check "$inst")" ]; then ok "  self-test: the install check fires on a planted CPU unit and autostart file (scratch copy)"; else fail "  self-test: the install check did NOT fire"; fi
+else
+    fail "no-boot-apply: make install-system DESTDIR failed:"; tail -5 "$tmp/inst.out"
+fi
+# the service unit starts only the daemon: no ExecStartPre / ExecStartPost / ExecStart that applies a CPU value
+if grep -E '^Exec' srs-burnerd.service.in | grep -qiE 'cpu|boost|pstate|apply|limit|co_|--set'; then fail "no-boot-apply: srs-burnerd.service.in runs something at start that names cpu / boost / apply / limit:"; grep -E '^Exec' srs-burnerd.service.in; else ok "  srs-burnerd.service.in: no Exec line applies a CPU value"; fi
+
 [ "$fails" -eq 0 ] && { echo "never-list test: ALL OK"; exit 0; }
 echo "never-list test: $fails FAILED"; exit 1

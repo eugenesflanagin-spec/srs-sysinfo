@@ -43,7 +43,8 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
               answer with that error code; LOG.state, LOG.gone, LOG.oldlast and LOG.prev shape the status block, see cpu_status) that plays ONE session on a made-up
               8-core CPU at -10: cpu_co_session_begin, cpu_co_set (Core 0-7, CO -30..0 or the core's start; every core read
               back), cpu_co_heartbeat, cpu_co_session_end (the start values back) - each request logged, refusals in the
-              service's words (no-session, outside-limits, no-such-core, cpu-session-active). It writes nothing anywhere
+              service's words (no-session, outside-limits, no-such-core, cpu-session-active). It writes nothing anywhere. It is the
+              OLD service for chain D's client (4.0 Task 7): cpu_boost_set and cpu_limits_set are answered "unknown method" (the 1.7 sentence)
 
     v16       (4.0 Task 9) a 3.2 service (protocol 1.6, cpu-co-read-v1): status has no "cpu" block, cpu_co_read is answered, and the
               four CPU session methods are answered as that service did, with the real 3.2 text "unknown method: ..."
@@ -358,6 +359,13 @@ def main():
             with open(log + ".hb", encoding="utf-8") as f:
                 code = f.read().strip()
             return {"ok": False, "code": code, "error": "the fake service answers every heartbeat with " + code}
+        if mode == "cpu17" and method in ("cpu_limits_set", "cpu_boost_set"):   # (4.0 chain D) a 1.7 service has neither: its own "unknown method" sentence
+            return {"ok": False, "code": "bad-request", "error": "unknown method: %s (this srs-burnerd knows status, gpu_capabilities, "
+                    "gpu_telemetry, gpu_reset_events, gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, "
+                    "gpu_apply_power_limit, gpu_apply_settings, gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, "
+                    "tuning_session_end, set_boot_profile, clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm, "
+                    "gpu_reset_fan, gpu_vf_snapshot, gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, cpu_co_read, "
+                    "cpu_co_session_begin, cpu_co_set, cpu_co_heartbeat and cpu_co_session_end)" % method}
         if mode == "cpu17" and method in CPU_METHODS:
             with lock:
                 return cpu_answer(req, method)
