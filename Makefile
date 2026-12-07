@@ -106,8 +106,8 @@ GTKLIBS  := $(shell pkg-config --libs gtk+-3.0 sqlite3)
 POWER    := power.c power_src.c power_model.c power_db.c power_rates.c
 POWERHDR := power.h power_src.h power_model.h power_db.h power_rates.h power_rates_data.inc
 # the GTK GUI's own extra sources (main window: sortable tables, tab lineups, startup manager)
-GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c gpu_tune_profile_gui.c gpu_tune_quick_gui.c lact_api.c gpu_tune_live_gui.c gpu_tune_expert_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c explain_gui.c cycler_gui.c
-GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h cycler_gui.h
+GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c gpu_tune_profile_gui.c gpu_tune_quick_gui.c lact_api.c gpu_tune_live_gui.c gpu_tune_expert_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c explain_gui.c cycler_gui.c cpu_tuning_gui.c cpu_tuning_mon_gui.c
+GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h cycler_gui.h cpu_tuning_gui.h
 $(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
 	@mkdir -p $(@D)
 	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) -s -o $@ gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
@@ -537,7 +537,7 @@ headers: win64 win32
 clean:
 	rm -rf $(DIST)
 
-.PHONY: test-cpu-see cpu-cli test-cycler test-cycler-gui burnerd test-burnerd test-nvidia test-expert test-burner-try test-quick test-search test-find test-vram test-vram-load test-comfort test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean test-load-gate
+.PHONY: test-cpu-see cpu-cli test-cycler test-cycler-gui burnerd test-burnerd test-nvidia test-expert test-burner-try test-quick test-search test-find test-vram test-vram-load test-comfort test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean test-load-gate test-cpu-tuning-gui
 
 # ==== 4.0 chain A ====
 # (Task 3a, A-SHARED) load_gate.c, the one cross-chain load gate (contract section 7), with every lock-file row held by a
@@ -598,3 +598,11 @@ test-cpu-see: $(DIST)/test/cpu-checks-unit $(DIST)/test/mce-monitor-unit $(DIST)
 # the sentinel PM table, a made-up kernel log, srs-burnerd's TEST build; every run under fake-sysfs.so; loads under 1 s a step)
 cpu-cli: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/cpu-cli-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+# task 13: the CPU Tuning window (cpu_tuning_gui.c, cpu_tuning_mon_gui.c; the sources are GUIX). tests/cpu-tuning-gui-test.sh: the window under Xvfb
+# on made-up hardware (the sentinel PM table, a made-up /sys and kernel log); $(DIST)/test/srs-gui-hookprobe is srs-gui with tests/ctw_hook_probe.c, which
+# defines the weak build hook ctw_install_pages() chain D will use (the normal srs-gui does not define it)
+$(DIST)/test/srs-gui-hookprobe: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR) tests/ctw_hook_probe.c
+	@mkdir -p $(@D)
+	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) $(CPPFLAGS) $(LDFLAGS) -I. -o $@ gui_gtk.c $(GUIX) tests/ctw_hook_probe.c plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
+test-cpu-tuning-gui: native $(DIST)/test/srs-gui-hookprobe $(DIST)/test/fake-sysfs.so
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/cpu-tuning-gui-test.sh $(NATIVE)/srs-gui $(DIST)/test/srs-gui-hookprobe $(DIST)/test/fake-sysfs.so

@@ -77,6 +77,7 @@ typedef int (*hc_close_fn)(int);
 typedef int (*hc_fstat_fn)(int, struct stat *);
 typedef int (*hc_fstat64_fn)(int, struct stat64 *);
 typedef ssize_t (*hc_pwrite_fn)(int, const void *, size_t, off_t);
+static int hc_ready;   /* every pointer below is set before this is: two threads may run the first call together */
 static hc_fstat_fn h_fstat;
 static hc_fstat64_fn h_fstat64;
 static hc_pwrite_fn h_pwrite, h_pwrite64;
@@ -93,7 +94,7 @@ static int hc_sys_fstat(int fd, struct stat *st) { return (int)syscall(SYS_fstat
 
 static void hc_init(void)
 {
-    if (h_read) return;
+    if (__atomic_load_n(&hc_ready, __ATOMIC_ACQUIRE)) return;
     h_open = (hc_open_fn)dlsym(RTLD_NEXT, "open");
     h_pread = (hc_pread_fn)dlsym(RTLD_NEXT, "pread");
     h_pread64 = (hc_pread_fn)dlsym(RTLD_NEXT, "pread64");
@@ -106,6 +107,7 @@ static void hc_init(void)
     h_pwrite64 = (hc_pwrite_fn)dlsym(RTLD_NEXT, "pwrite64");
     if (!h_pwrite64) h_pwrite64 = h_pwrite;
     h_read = (hc_read_fn)dlsym(RTLD_NEXT, "read");
+    __atomic_store_n(&hc_ready, 1, __ATOMIC_RELEASE);
 }
 
 static const char *hc_root(void) { const char *r = getenv("FAKE_SYSFS_ROOT"); return r && r[0] == '/' && strlen(r) > 1 ? r : NULL; }

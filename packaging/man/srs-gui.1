@@ -201,6 +201,18 @@ floor / ceiling\fR says whether the kernel has fpsflow's debugfs.patch (two root
 \fBDriver power details\fR shows what limits the card, its power limits, temperatures and the full gpu_metrics. None
 of the three changes anything. Tested on made-up system files only.
 .PP
+\fBCPU Tuning\fR (new in 4.0; the Tools page button \fBCPU Tuning...\fR, \fB\-\-gui\-open=cputune\fR) is a window with the tabs Monitor,
+Per core, Checks, Limits, Curve Optimizer and Profiles, a \fBGuide\fR button (user guide 9.27) and \fBCopy report\fR (the CPU
+monitor and machine\-check report as text). It only reads. Monitor: the power (PPT), current (TDC, EDC) and temperature (THM)
+limits with their use, VCORE, SoC, FCLK / UCLK / MCLK, the base clock (eCLK), "Held back by", a chart of the last 600 readings
+(PPT in watts, the average effective clock of the active cores in MHz) and a machine\-check strip ("Machine checks since boot:
+0 corrected, 0 uncorrected or deferred"; orange or red for any, the events on a click, "not checked" when the kernel log cannot
+be read). Per core: one sortable row per core (clocks, voltage, temperature, power, C0, CO, CPPC rank with the preferred core
+starred, threads). Nothing is read while the window is hidden or closed, the SMU PM table at most once a second; a reading that
+was not made says why and is never shown as 0 or as clean. Checks, Limits, Curve Optimizer and Profiles are filled in by later 4.0
+steps. When SRS quits and its own marker says it loaded the kernel's ec_sys module (EC Registers (live)), it asks whether to
+unload it and runs "pkexec srs\-root \-\-ec\-sys unload" only after Yes.
+.PP
 \fBCore Cycler\fR (new in 3.2; the Benchmarks & Stress tab after SRS Burner, \fB\-\-gui\-open=core\-cycler\fR) tests
 one physical core at a time under checked loads (Integer, Floating point, AVX2, AVX\-512, SHA\-256, Idle\-to\-load
 steps; AVX2 and AVX\-512 hidden when the CPU lacks them) while the rest of the CPU idles, and says which core is not
@@ -224,7 +236,7 @@ and with Quick runs on one real PC (see the User Guide, 9.24).
 .BI \-\-gui\-open= PANEL
 Open the named items or tools at start: in the main window an item opens on its page, in the
 classic view as its own panel. For example
-.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab, which opens on Quick tune (NVIDIA cards: on Try a setting): Quick tune, Try a setting with its Fan box, the searches, Profiles with Launch options..., the report, and the live strip under every page), " gputune\-vrm " (3.0: that tab on its expert page Power stages (VRM), after its large warning with one button, OK - only while Options > Show expert GPU pages in SRS Burner is on), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " explain " (3.1: Operating system > Problems and errors with the keyboard in its Explain a line box, in the main window also from the classic view; the menus' Explain an Error...), " gputop " (The Big Top), " traysettings " (Task Manager Settings), " core\-cycler " (3.2: the Core Cycler tab; an item id, so in the classic view its report text).
+.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab, which opens on Quick tune (NVIDIA cards: on Try a setting): Quick tune, Try a setting with its Fan box, the searches, Profiles with Launch options..., the report, and the live strip under every page), " gputune\-vrm " (3.0: that tab on its expert page Power stages (VRM), after its large warning with one button, OK - only while Options > Show expert GPU pages in SRS Burner is on), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " explain " (3.1: Operating system > Problems and errors with the keyboard in its Explain a line box, in the main window also from the classic view; the menus' Explain an Error...), " gputop " (The Big Top), " traysettings " (Task Manager Settings), " cputune " (4.0: the CPU Tuning window), " core\-cycler " (3.2: the Core Cycler tab; an item id, so in the classic view its report text).
 .TP
 .B \-\-gui\-tray
 start in the system tray.

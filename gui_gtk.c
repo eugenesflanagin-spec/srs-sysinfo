@@ -34,6 +34,7 @@
 #include "gpu_tune_quick_gui.h"
 #include "explain_gui.h"
 #include "cycler_gui.h"
+#include "cpu_tuning_gui.h"   /* 4.0: the CPU Tuning window */
 #include "cycler.h"   /* cc_active: one load at a time */
 #include <glib-unix.h>   /* g_unix_signal_add: SIGTERM / SIGHUP / SIGINT end a Core Cycler run as Stop does */
 #include "gpu_tune_run.h"   /* gtr_running: an SRS Burner search (the Core Cycler waits for it) */
@@ -7771,6 +7772,7 @@ static void on_launch(GtkButton *b, gpointer d)
     else if (!strcmp(t, "guide")) open_guide(NULL);
     else if (!strcmp(t, "classic")) open_main(0);
     else if (!strcmp(t, "gputop")) gpu_top_window_open(g_main ? GTK_WINDOW(g_main->win) : NULL);
+    else if (!strcmp(t, "cputune")) ctw_open(g_main ? GTK_WINDOW(g_main->win) : NULL);   /* 4.0: the CPU Tuning window */
     else if (!strcmp(t, "gputune")) open_item("gpu-tuning");
 }
 
@@ -8212,6 +8214,10 @@ static GtkWidget *build_cat_page(int cat)
                 "an SMI table shows every card on one line each.",
                 "Ctrl+G or the button beside the search. Only reads; changes nothing on the card.", "The _Big Top...", "gputop",
                 "Open The Big Top window (GPU Top)"));
+            grid_add3(fb, launcher("CPU Tuning (4.0)", "Live CPU limits (power, current, temperature) and what holds the CPU back, a power and clock chart, "
+                "each core's clock, voltage, temperature and Curve Optimizer, and the machine-check count since boot.",
+                "Only reads; changes nothing on the CPU. Needs the ryzen\x5fsmu driver for the SMU numbers.", "CPU _Tuning...", "cputune",
+                "Open the CPU Tuning window. Nothing is changed by opening it."));
             grid_add3(fb, launcher("Device ID Lookup", "Turn a PCI or USB ID such as 1002:7550 into the maker and product name.",
                 "Ctrl+L. Also: double-click a device line on any page.", "Loo_kup...", "idlookup", "Open the Device ID Lookup window"));
             grid_add3(fb, launcher("Find in a system report", "Search every section of a full text report made by SRS Full System Report (srs-sysreport).",
@@ -9053,6 +9059,7 @@ int main(int argc, char **argv)
         g_free(icon);
     }
     g_wins = g_ptr_array_new();
+    ctw_set_copy_hook(clip_redacted);   /* 4.0: at startup, before any window or tab: CPU Tuning's Copy report is masked by Options > Redact */
     {
         int i, start_hidden = g_opt_start_tray;
         for (i = 1; i < argc; i++) if (!strcmp(argv[i], "--gui-tray")) { start_hidden = 1; g_opt_tray = 1; }   /* autostart */
@@ -9098,6 +9105,7 @@ int main(int argc, char **argv)
             else if (!strcmp(t, "loadterms")) g_idle_add(terms_open_idle, NULL);                  /* Options > Load test terms */
             else if (!strcmp(t, "power-cost") && g_home) home_go(CAT_POWER);
             else if (!strcmp(t, "gputop")) gpu_top_window_open(g_main ? GTK_WINDOW(g_main->win) : NULL);
+            else if (!strcmp(t, "cputune")) ctw_open(g_main ? GTK_WINDOW(g_main->win) : NULL);   /* 4.0: --gui-open=cputune, the CPU Tuning window */
             else if (!strcmp(t, "gputune")) open_item("gpu-tuning");   /* --gui-open=gputune: the SRS Burner (GPU Tuning) tab */
             else if (!strcmp(t, "gputune-vrm")) open_expert_vrm();   /* 3.0: the VRM page, warning first */
             else if (!strcmp(t, "traysettings")) perf_tray_settings_dialog(g_main ? GTK_WINDOW(g_main->win) : NULL);
@@ -9106,6 +9114,8 @@ int main(int argc, char **argv)
     }
     gtk_main();
     cycler_tab_shutdown();   /* 3.2: a Core Cycler Stop under way ends first, so its record says "stopped" */
+    ctw_shutdown();   /* 4.0: the CPU Tuning window's sampler stops */
+    ctw_exit_offer();   /* 4.0: an ec_sys SRS loaded: Unload it? (only SRS's own marker) */
     perf_tray_shutdown();   /* take the meter icons off the tray */
     return 0;
 }

@@ -14,6 +14,7 @@
 #ifndef SRS_CPU_MON_H
 #define SRS_CPU_MON_H
 
+#include <stddef.h>
 #include "cpu_pm.h"
 #include "cpu_topo.h"
 
@@ -51,6 +52,15 @@ int    cpm_sample_read(const char *pmdir, const char *sysroot, cpm_sample *s);
 int    cpm_sample_read_opts(const char *pmdir, const char *sysroot, cpm_sample *s, int flags);
 /* the use % array {PPT, TDC, EDC, THM} -> CPM_LIM_*: the highest use >= CPM_LIMIT_PCT; ties go to the first; all -1 = UNKNOWN */
 int    cpm_limiter(const double use[4]);
+/* ONE rule for every "Held back by" line (the [cpu-monitor] page and report, the CPU Tuning window): the line's text in b and which
+   kind it is. CPM_HELD_CLEAN (the only green, "Not held by a power, current or temperature limit ...") needs ALL FOUR limits read
+   (use >= 0) and every row behind them checked on a real CPU; one limit read, or a row not checked yet, is CPM_HELD_PARTIAL
+   ("Not held back by the limits that were read (N of 4 read; TDC, EDC, THM not read ...)", never green). CPM_HELD_NAMED = a limit
+   at 95 % or more (orange); CPM_HELD_UNKNOWN = nothing read. cpm_held_back_with: assume_checked = 1 treats every row as checked
+   (tests only: no row of a real table is checked for all four limits before the check on a real CPU, C-1) */
+enum { CPM_HELD_UNKNOWN, CPM_HELD_NAMED, CPM_HELD_PARTIAL, CPM_HELD_CLEAN };
+int    cpm_held_back(const cpm_sample *s, char *b, size_t n);
+int    cpm_held_back_with(const cpm_sample *s, int assume_checked, char *b, size_t n);
 /* the limiter's word: "PPT", "TDC", "EDC", "THM" ("" otherwise) */
 const char *cpm_limiter_word(int lim);
 /* the PM column cpmc of core k as real MHz as shown (only CPMC_CLK_EFF; a resting core, a bad state: -1) */

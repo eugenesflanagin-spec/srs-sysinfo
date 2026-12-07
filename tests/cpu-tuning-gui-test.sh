@@ -1,0 +1,366 @@
+#!/usr/bin/env bash
+. "$(dirname "$0")/private-bus.sh"   # a private D-Bus session bus, never the desktop's
+# tests/cpu-tuning-gui-test.sh - the CPU Tuning window (SRS 4.0, chain C, task 13) under Xvfb on a private bus, on made-up hardware only:
+# 2 cores x 2 threads (core 0 = CPUs 0,2; core 1 = CPUs 1,3), cpufreq and CPPC rank files, a k10temp, a made-up ryzen_smu folder
+# (SRS_RSMU_DIR: the sentinel table 0x540104 with PPT 55.5 W of 140 W), an empty made-up kernel log (SRS_TEST_CPUSEE_KMSG).
+#   - ctw-build-hook (IR-15): a GUI built with tests/ctw_hook_probe.c (which defines ctw_install_pages) opens the window and the probe's
+#     label is in the Limits tab exactly once, also after closing and opening the window again; the normal srs-gui opens without it
+#   - --gui-open=cputune opens the window; the tab titles in order; the bottom row; the window at most 1600 pixels wide at its smallest
+#   - the Monitor: the limits say "not read (waits for a check on a real CPU)"; with SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt "55.5 W of
+#     140 W" and a "Held back by" line that is not "not held back" (three limits are still not read); the chart holds readings; the
+#     machine-check strip says "0 corrected, 0 uncorrected or deferred" from an empty log, green only then
+#   - t_ctw_reasons: no driver: the cure sentence and no number; a restricted kernel log: "not checked", never green; test mode
+#     without SRS_RSMU_DIR: "test mode: the real CPU is never read" and no BLOCKED line in the fake log (fake-sysfs.so)
+#   - Per core: 2 rows; the CO column "needs the ryzen_smu driver"; the star on the best CPPC rank; "-" with "not mapped for this PM table"
+#   - no sampling while the window is hidden or paused; closing the window stops the sampler
+#   - Copy report and Guide; closing SRS: the ec_sys question only with the made-up marker (No runs nothing, Yes runs the stand-in
+#     fake-pkexec.sh with srs-root --ec-sys unload); without the marker no question
+# Every window's standard error is checked for GLib / GTK CRITICAL and WARNING lines (srs_glib_check).
+#
+#   tests/cpu-tuning-gui-test.sh SRS-GUI [SRS-GUI-HOOKPROBE [FAKE-SYSFS.SO]]
+#
+# SAFETY: made-up folders only, throw-away HOME, XDG and runtime folders, Xvfb on its own display, a private bus, no real hardware read
+# (SRS_TESTING=1 and a made-up root; the real pkexec is never run: only tests/fake-pkexec.sh).
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+if command -v dbus-run-session >/dev/null && [ "${XDG_RUNTIME_DIR:-}" = "/run/user/$(id -u)" ]; then echo "ABORT: the private bus has the real runtime folder"; exit 2; fi
+GUI=${1:-}; PROBE=${2:-}; SHIM=${3:-}
+[ -x "$GUI" ] || { echo "usage: $0 SRS-GUI [SRS-GUI-HOOKPROBE [FAKE-SYSFS.SO]]"; exit 2; }
+command -v Xvfb >/dev/null || { echo "  skip  no Xvfb"; exit 0; }
+abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+GUI=$(abs "$GUI")
+[ -n "$PROBE" ] && PROBE=$(abs "$PROBE")
+[ -n "$SHIM" ] && SHIM=$(abs "$SHIM")
+HERE=$(cd "$(dirname "$0")" && pwd)
+DFLSIG=$HERE/dflsig
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/srsctw.XXXXXX") || exit 2
+chmod 700 "$TMP"
+XPID= GPID=
+cleanup() {
+    [ -n "$GPID" ] && kill -9 "$GPID" 2>/dev/null
+    [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
+    set -- ${GPID:-} ${XPID:-}; [ $# -gt 0 ] && wait "$@" 2>/dev/null
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+fail=0
+ok()  { printf '  ok    %s\n' "$*"; }
+bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
+
+export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+export XDG_RUNTIME_DIR=$TMP/runtime GTK_USE_PORTAL=0 GIO_USE_VFS=local
+unset WAYLAND_DISPLAY
+mkdir -p "$XDG_CONFIG_HOME/srs" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+[ "$XDG_RUNTIME_DIR" = "/run/user/$(id -u)" ] && { echo "ABORT: the runtime folder would be the real one"; exit 2; }
+. "$HERE/private-runtime.sh" "$TMP"
+printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\n[Tabs]\nLineup=Expert\n' >|"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+
+# ---- the made-up PC: 4 threads in 2 cores, cpufreq, CPPC ranks (core 1 is the best), k10temp, no ryzen_smu driver of its own
+R=$TMP/sysfs
+for i in 0 1 2 3; do
+    c=$R/sys/devices/system/cpu/cpu$i
+    mkdir -p "$c/topology" "$c/cpufreq"
+    echo $((i % 2)) >|"$c/topology/core_id"; echo 0 >|"$c/topology/physical_package_id"; echo 0 >|"$c/topology/die_id"
+    echo "$((i % 2)),$((i % 2 + 2))" >|"$c/topology/thread_siblings_list"
+    mkdir -p "$c/cache/index3"; echo 0 >|"$c/cache/index3/id"
+    echo $((4400000 + i * 10000)) >|"$c/cpufreq/scaling_cur_freq"
+    echo amd-pstate-epp >|"$c/cpufreq/scaling_driver"; echo balance_performance >|"$c/cpufreq/energy_performance_preference"
+done
+echo 196 >|"$R/sys/devices/system/cpu/cpu0/cpufreq/amd_pstate_prefcore_ranking"; echo 196 >|"$R/sys/devices/system/cpu/cpu2/cpufreq/amd_pstate_prefcore_ranking"
+echo 236 >|"$R/sys/devices/system/cpu/cpu1/cpufreq/amd_pstate_prefcore_ranking"; echo 236 >|"$R/sys/devices/system/cpu/cpu3/cpufreq/amd_pstate_prefcore_ranking"
+mkdir -p "$R/sys/class/hwmon/hwmon0"
+echo k10temp >|"$R/sys/class/hwmon/hwmon0/name"; echo Tctl >|"$R/sys/class/hwmon/hwmon0/temp1_label"; echo 51000 >|"$R/sys/class/hwmon/hwmon0/temp1_input"
+: >|"$TMP/kmsg"
+python3 -I "$HERE/fixtures/pm-540104-sentinel.py" "$TMP/pm" || { bad "the sentinel fixture"; exit 1; }
+python3 -I - "$TMP/pm" <<'PY'
+import struct, sys
+f = open(sys.argv[1] + "/pm_table", "r+b")
+f.seek(2 * 4); f.write(struct.pack("<f", 140.0))   # PPT limit
+f.seek(3 * 4); f.write(struct.pack("<f", 55.5))    # PPT
+f.close()
+PY
+export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_TEST_CPUSEE_KMSG=$TMP/kmsg SRS_RSMU_DIR=$TMP/pm
+
+echo "== Xvfb and the private bus"
+Xvfb -displayfd 3 -screen 0 1600x1200x24 -nolisten tcp 3>"$TMP/xvfb.fd" >"$TMP/xvfb.log" 2>&1 & XPID=$!
+for i in $(seq 1 100); do [ -s "$TMP/xvfb.fd" ] && break; kill -0 "$XPID" 2>/dev/null || break; sleep 0.1; done
+dn=$(head -n1 "$TMP/xvfb.fd" 2>/dev/null | tr -cd '0-9')
+[ -n "$dn" ] || { bad "Xvfb did not start"; cat "$TMP/xvfb.log"; exit 1; }
+d=:$dn
+ok "Xvfb on its own free display ($d); bus: ${DBUS_SESSION_BUS_ADDRESS%%,*}"
+
+# gui TAG BIN SCRIPT [VAR=VALUE ...]: the window with the script; it must end by itself (the script's close / quit), not by a signal
+gui() {
+    local tag=$1 bin=$2 script=$3 a; shift 3
+    local uns=() rest=()
+    for a in "$@"; do case "$a" in -u:*) uns+=(-u "${a#-u:}");; *) rest+=("$a");; esac; done   # -u:NAME = unset NAME for this window
+    printf '%s\n' "$script" >|"$TMP/script-$tag"
+    rm -f "$TMP/gui-$tag.log"
+    "$DFLSIG" INT,HUP,TERM env -u WAYLAND_DISPLAY -u GTK_THEME "${uns[@]}" GDK_BACKEND=x11 DISPLAY=$d "${rest[@]}" "SRS_TEST_CTW_SCRIPT=$TMP/script-$tag" "SRS_TEST_CTW_LOG=$TMP/gui-$tag.log" \
+        timeout 60 "$bin" --gui-new --gui-open=cputune >"$TMP/gui-$tag.out" 2>&1 & GPID=$!
+    wait "$GPID" 2>/dev/null; GRC=$?; GPID=
+    [ $GRC -lt 128 ] && [ $GRC != 124 ] && ok "$tag: SRS ended by itself (exit $GRC)" || { bad "$tag: SRS ended by a signal or the time limit (exit $GRC)"; tail -5 "$TMP/gui-$tag.out" | sed 's/^/        /'; }
+    srs_glib_check "$TMP/gui-$tag.out" "$tag" || fail=1
+}
+sect() { awk -v n="$2" '/^> /{k++} k==n' "$1"; }
+has() { grep -qF -- "$2" "$1" && ok "$3" || { bad "$3 (no '$2')"; sed 's/^/        /' "$1" | head -50; }; }
+hasnt() { grep -qF -- "$2" "$1" && { bad "$3 ('$2' is there)"; sed 's/^/        /' "$1" | head -50; } || ok "$3"; }
+val() { sed -n "s/^$2: //p" "$1" | head -1; }
+
+NOTREAD="not read (waits for a check on a real CPU)"
+
+echo "== --gui-open=cputune: the window, the tabs, the bottom row, the Monitor with no confirmed rows, Per core"
+gui open "$GUI" "wait 2600
+dump
+tab 1
+wait 700
+dump
+close
+wait 600
+quit"
+L=$TMP/gui-open.log
+sect "$L" 1 >"$TMP/o1"; sect "$L" 2 >"$TMP/o2"
+has "$TMP/o1" "window: SRS - CPU Tuning (4.0)" "--gui-open=cputune opens the window"
+has "$TMP/o1" "tabs: Monitor | Per core | Checks | Limits | Curve Optimizer | Profiles" "the tabs, in order"
+has "$TMP/o1" "buttons: _Guide | _Copy report" "the bottom row: Guide and Copy report"
+w=$(sed -n 's/^window width: \([0-9]*\) (smallest \([0-9]*\), natural [0-9]*)$/\1 \2/p' "$TMP/o1" | tail -1)
+[ -n "$w" ] && [ "${w% *}" -le 1600 ] && [ "${w#* }" -le 1600 ] && ok "the window is ${w% *} pixels wide (smallest ${w#* }), at most 1600" || bad "window width '$w'"
+for k in PPT TDC EDC THM; do
+    t=$(val "$TMP/o1" "tile $k")
+    [ "$t" = "$NOTREAD" ] && ok "Monitor: $k limit '$NOTREAD'" || bad "Monitor: $k is '$t'"
+done
+has "$TMP/o1" "held-back: not known (the limits are not read)" "Held back by: not known (nothing read is a limit)"
+has "$TMP/o1" "tile VCORE: 1.271 V" "VCORE (checked) from the made-up table"
+has "$TMP/o1" "tile SoC: 1.052 V (not checked on a real CPU yet)" "SoC voltage (mapped, not checked on a real CPU yet): shown with its mark"
+has "$TMP/o1" "tile FCLK/UCLK/MCLK: 2000 / 1500 / 3000 MHz" "FCLK / UCLK / MCLK"
+has "$TMP/o1" "mce: Machine checks since boot: 0 corrected, 0 uncorrected or deferred" "the strip: 0 corrected, 0 uncorrected or deferred from an empty log"
+has "$TMP/o1" "mce-color: green" "  ... green, and only because the whole log was read"
+n=$(sed -n 's/^chart: n=\([0-9]*\) .*/\1/p' "$TMP/o1"); [ -n "$n" ] && [ "$n" -ge 1 ] && ok "the chart holds $n reading(s)" || bad "the chart: $(grep '^chart' "$TMP/o1")"
+has "$TMP/o1" "chart: n=$n ppt=nan clk=4317 src=1" "  ... the PPT is provisional, so the chart draws none (nan); the clock is the SMU's (4317 MHz)"
+s1=$(val "$TMP/o1" samples); [ -n "$s1" ] && [ "$s1" -ge 2 ] && ok "the window sampled $s1 times in 2.6 s (once a second)" || bad "samples: '$s1'"
+has "$TMP/o2" "current tab: 1" "the Per core tab"
+has "$TMP/o2" "rows: 2" "Per core: 2 rows on the 2 x 2 made-up topology"
+has "$TMP/o2" "columns: [Core] [Effective clock] [Requested clock] [Voltage] [Temperature] [Power] [C0 %] [CO] [CPPC rank] [Threads]" "Per core: the columns"
+grep -qE '^row [01]: Core 0 \| 4317 MHz \| -~ \| 1\.301 V \| 40\.5 ' "$TMP/o2" && ok "  ... core 0: the SMU clock 4317 MHz, requested '-' (the ~ marks a grey cell), voltage 1.301 V, temperature 40.5" || { bad "core 0's row"; grep '^row' "$TMP/o2"; }
+grep -E '^row [01]: Core 0 ' "$TMP/o2" | grep -q "needs the ryzen_smu driver" && ok "  ... the CO column: needs the ryzen_smu driver (the made-up root has none)" || { bad "the CO column"; grep '^row' "$TMP/o2"; }
+grep -E '^row [01]: Core 1 ' "$TMP/o2" | grep -qF "★ 236" && ok "  ... the star on the best CPPC rank (core 1, 236)" || { bad "the star"; grep '^row' "$TMP/o2"; }
+grep -E '^row [01]: Core 0 ' "$TMP/o2" | grep -qF "★" && bad "  ... core 0 is starred" || ok "  ... core 0 (rank 196) is not starred"
+grep -E '^row [01]: Core 0 ' "$TMP/o2" | grep -q "| 0,2$" && ok "  ... the threads of core 0: 0,2" || bad "the threads"
+has "$TMP/o2" "not mapped for this PM table" "Per core says what a \"-\" means: not mapped for this PM table"
+has "$L" "script: quit" "the script closed the window and SRS"
+grep -q "SRS-TEST: cpu tuning sampler stopped" "$TMP/gui-open.out" && ok "closing the window stopped the sampler (the SRS-TEST line)" || bad "no 'sampler stopped' line"
+
+echo "== SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt: the numbers and the limiter line"
+gui conf "$GUI" "wait 1800
+dump
+copy
+dump
+quit" SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt
+sect "$TMP/gui-conf.log" 1 >"$TMP/c1"
+has "$TMP/c1" "tile PPT: 55.5 W of 140 W" "PPT with its limit: 55.5 W of 140 W"
+t=$(val "$TMP/c1" held-back)
+case "$t" in "Not held back by the limits that were read (1 of 4 read"*) ok "Held back by: only one limit read, so not claimed as \"not held back\" ($t)";; *) bad "Held back by: '$t'";; esac
+t=$(val "$TMP/c1" "tile TDC"); [ "$t" = "$NOTREAD" ] && ok "the other limits are still 'not read'" || bad "TDC: $t"
+has "$TMP/c1" "chart: n=" "the chart is there"
+sect "$TMP/gui-conf.log" 2 >"$TMP/c2"
+t=$(val "$TMP/c2" "copied-held")
+case "$t" in "Held back by"*"Not held back by the limits that were read (1 of 4 read; TDC, EDC, THM not read"*) ok "Copy report: the same rule (I-4): $t";; *) bad "Copy report's Held back by line: '$t'";; esac
+has "$TMP/c2" "copied-not-held-by: 0" "  ... never \"Not held by a power, current or temperature limit\" with one of four limits read"
+grep -qE '^chart: n=[0-9]+ ppt=55\.5 ' "$TMP/c1" && ok "  ... with the confirmed PPT (55.5 W) on it" || bad "the chart's PPT: $(grep '^chart' "$TMP/c1")"
+
+echo "== t_ctw_reasons: no driver, a restricted kernel log, test mode without SRS_RSMU_DIR"
+gui nodrv "$GUI" "wait 1800
+dump
+quit" SRS_RSMU_DIR=$TMP/none
+sect "$TMP/gui-nodrv.log" 1 >"$TMP/n1"
+has "$TMP/n1" "need the ryzen_smu driver. Install it" "no driver: the cure sentence"
+hasnt "$TMP/n1" "1.271" "  ... and no number"
+hasnt "$TMP/n1" " W of " "  ... no limit number either"
+t=$(val "$TMP/n1" "tile PPT"); [ "$t" = "not read" ] && ok "  ... the limit tile says 'not read'" || bad "PPT tile: '$t'"
+has "$TMP/n1" "held-back: not known" "  ... Held back by: not known"
+gui eperm "$GUI" "wait 1800
+dump
+quit" SRS_TEST_CPUSEE_KMSG_EPERM=1
+sect "$TMP/gui-eperm.log" 1 >"$TMP/e1"
+has "$TMP/e1" "mce: Machine checks: not checked - " "a restricted kernel log: not checked"
+hasnt "$TMP/e1" "0 corrected" "  ... never 0 corrected"
+has "$TMP/e1" "mce-color: orange" "  ... and not green"
+if [ -n "$SHIM" ]; then
+    : >|"$TMP/fake.log"
+    gui testmode "$GUI" "wait 1800
+dump
+quit" -u:SRS_RSMU_DIR LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$TMP/fake.log"
+    sect "$TMP/gui-testmode.log" 1 >"$TMP/t1"
+    has "$TMP/t1" "test mode: the real CPU is never read" "test mode without SRS_RSMU_DIR: the real CPU is never read"
+    hasnt "$TMP/t1" "1.271" "  ... no SMU number"
+    # (the toolkit, not SRS, opens /dev/udmabuf for writing under Xvfb; every other BLOCKED path - the real driver, /dev/cpu, debugfs, the kernel log - fails)
+    grep BLOCKED "$TMP/fake.log" | grep -v '^/dev/udmabuf	' >|"$TMP/blocked.txt"
+    [ -s "$TMP/blocked.txt" ] && { bad "the fake log has a BLOCKED line"; head -3 "$TMP/blocked.txt"; } || ok "  ... no BLOCKED line in the fake log (the real driver, MSRs, debugfs and kernel log were not touched)"
+else echo "  skip  test mode without SRS_RSMU_DIR under fake-sysfs.so (no shim given)"; fi
+
+echo "== no sampling while hidden; the sampler stops with the window"
+gui hide "$GUI" "wait 1800
+dump
+hide
+wait 600
+dump
+wait 2600
+dump
+show
+wait 1800
+dump
+pause
+wait 600
+dump
+wait 2400
+dump
+resume
+wait 1800
+dump
+close
+wait 1200
+quit"
+b=$(grep '^samples:' "$TMP/gui-hide.log" | sed -n 2p | cut -d' ' -f2); c=$(grep '^samples:' "$TMP/gui-hide.log" | sed -n 3p | cut -d' ' -f2); e=$(grep '^samples:' "$TMP/gui-hide.log" | sed -n 4p | cut -d' ' -f2)
+[ "$b" = "$c" ] && ok "hidden for 2.6 s: no new sample ($b = $c)" || bad "samples while hidden: $b then $c"
+[ -n "$e" ] && [ "$e" -gt "$c" ] && ok "shown again: sampling goes on ($c -> $e)" || bad "samples after show: $c then $e"
+p1=$(grep '^samples:' "$TMP/gui-hide.log" | sed -n 5p | cut -d' ' -f2); p2=$(grep '^samples:' "$TMP/gui-hide.log" | sed -n 6p | cut -d' ' -f2); p3=$(grep '^samples:' "$TMP/gui-hide.log" | sed -n 7p | cut -d' ' -f2)
+[ -n "$p1" ] && [ "$p1" = "$p2" ] && ok "paused for 2.4 s: no new sample ($p1 = $p2)" || bad "samples while paused: $p1 then $p2"
+[ -n "$p3" ] && [ "$p3" -gt "$p2" ] && ok "resumed: sampling goes on ($p2 -> $p3)" || bad "samples after resume: $p2 then $p3"
+grep -q "SRS-TEST: cpu tuning sampler stopped" "$TMP/gui-hide.out" && ok "closing the window stopped the sampler" || bad "no 'sampler stopped' line after close"
+
+echo "== Pa_use and a stalled sampler: the numbers are not shown as live (I-3)"
+gui pause "$GUI" "wait 1800
+dump
+pause
+wait 300
+dump
+resume
+wait 1800
+dump
+quit"
+sect "$TMP/gui-pause.log" 1 >"$TMP/z1"; sect "$TMP/gui-pause.log" 2 >"$TMP/z2"; sect "$TMP/gui-pause.log" 3 >"$TMP/z3"
+has "$TMP/z1" "mce-color: green" "running: the strip is green (the log is being read)"
+has "$TMP/z1" "dim: 0" "  ... nothing is greyed"
+t=$(val "$TMP/z2" status); case "$t" in "Paused at "[0-9][0-9]:[0-9][0-9]:[0-9][0-9]*"not updating"*) ok "paused: the status line says when ($t)";; *) bad "paused: status '$t'";; esac
+has "$TMP/z2" "mce-color: grey" "  ... the strip is grey, not green"
+has "$TMP/z2" "(paused: not watching)" "  ... and says it is not watching"
+has "$TMP/z2" "dim: 1" "  ... the tiles and Held back by are greyed"
+has "$TMP/z2" "tiles-grey: 8" "  ... all 8 tiles grey"
+has "$TMP/z3" "mce-color: green" "resumed: the strip is green again after the next reading"
+has "$TMP/z3" "dim: 0" "  ... and the numbers are live"
+gui stall "$GUI" "wait 5600
+dump
+quit" SRS_TEST_CTW_STALL=1
+sect "$TMP/gui-stall.log" 1 >"$TMP/y1"
+t=$(val "$TMP/y1" status); case "$t" in "No new reading for "[0-9]*" s"*) ok "a stalled sampler: the status line shows the age ($t)";; *) bad "stalled: status '$t'";; esac
+has "$TMP/y1" "mce-color: grey" "  ... the strip is grey"
+has "$TMP/y1" "(no new reading: not watching)" "  ... and says it is not watching"
+has "$TMP/y1" "dim: 1" "  ... everything is greyed"
+
+echo "== Copy report goes through Options > Redact (I-2)"
+HOST=$(hostname 2>/dev/null)
+if [ -n "$HOST" ] && [ "${#HOST}" -le 20 ]; then
+    d0=$R/sys/devices/system/cpu/cpu0/cpufreq/scaling_driver
+    echo "$HOST" >|"$d0"
+    gui redon "$GUI" "wait 1800
+copy
+dump
+quit" SRS_TEST_CTW_PROBE="$HOST"
+    has "$TMP/gui-redon.log" "clipboard-probe: 0" "Redact on (the default): the copied text holds no host name"
+    printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\nRedact Reports=0\nRedact Reports Default=3\n[Tabs]\nLineup=Expert\n' >|"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    gui redoff "$GUI" "wait 1800
+copy
+dump
+quit" SRS_TEST_CTW_PROBE="$HOST"
+    has "$TMP/gui-redoff.log" "clipboard-probe: 1" "Redact off: the copied text is as it is (proof that the first run was masked by the option)"
+    # fail closed (fix round 2): with NO copy hook (SRS_TEST_CTW_NO_HOOK=1) the window masks the text itself, even with Redact off in the settings
+    gui redno "$GUI" "wait 1800
+copy
+dump
+quit" SRS_TEST_CTW_PROBE="$HOST" SRS_TEST_CTW_NO_HOOK=1
+    has "$TMP/gui-redno.log" "clipboard-probe: 0" "no copy hook (Redact off in the settings): the window still masks the copied text, never copies it as it is"
+    printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\n[Tabs]\nLineup=Expert\n' >|"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    gui redopen "$GUI" "wait 1800
+copy
+dump
+quit" SRS_TEST_CTW_PROBE="$HOST" SRS_TEST_CTW_NO_HOOK=1
+    has "$TMP/gui-redopen.log" "clipboard-probe: 0" "opened first with --gui-open=cputune, no hook yet, Redact on: masked"
+    echo amd-pstate-epp >|"$d0"
+else echo "  skip  the Redact test (no host name, or one longer than 20 characters)"; fi
+
+echo "== Copy report and Guide"
+gui copy "$GUI" "wait 1800
+copy
+guide
+dump
+quit"
+sect "$TMP/gui-copy.log" 1 >"$TMP/p1"
+grep -qE '^clipboard: [1-9][0-9]* bytes \(cpu-monitor and machine-checks\)' "$TMP/p1" && ok "Copy report: [cpu-monitor] and [machine-checks] are on the clipboard ($(grep '^clipboard:' "$TMP/p1"))" || bad "Copy report: $(grep -E '^(copied|clipboard)' "$TMP/p1" | tr '\n' ' ')"
+has "$TMP/p1" "copied-has-host: 0" "  ... with no host name"
+grep -q "SRS-TEST: guide #user-guide--927-cpu-tuning" "$TMP/gui-copy.out" && ok "Guide opens #927-cpu-tuning" || bad "Guide: $(grep 'SRS-TEST: guide' "$TMP/gui-copy.out")"
+
+echo "== the build hook (IR-15)"
+if [ -n "$PROBE" ] && [ -x "$PROBE" ]; then
+    gui hook "$PROBE" "wait 1200
+dump
+close
+wait 600
+open
+wait 900
+dump
+close
+wait 400
+open
+wait 900
+dump
+quit"
+    for k in 1 2 3; do
+        sect "$TMP/gui-hook.log" $k >"$TMP/h$k"
+        n=$(grep -c "^tab 3 label: ctw-hook-probe: installed by ctw_install_pages" "$TMP/h$k")
+        [ "$n" = 1 ] && ok "the probe's label is in the Limits tab exactly once (window build $k)" || bad "window build $k: the probe's label $n times"
+    done
+else echo "  skip  the hook probe build (none given)"; fi
+gui nohook "$GUI" "wait 900
+dump
+quit"
+sect "$TMP/gui-nohook.log" 1 >"$TMP/k1"
+hasnt "$TMP/k1" "ctw-hook-probe" "the normal srs-gui has no hook and opens without an error"
+has "$TMP/k1" "window: SRS - CPU Tuning (4.0)" "  ... the window is there"
+
+echo "== closing SRS: the ec_sys question"
+mkdir -p "$R/sys/module/ec_sys" "$R/run"
+ino=$(stat -c %i "$R/sys/module/ec_sys")
+printf '%s\n' "$ino" >|"$R/run/srs-ec-sys.loaded"
+FP=$TMP/pkexec.log
+: >|"$FP"
+gui ecno "$GUI" "wait 1200
+quit" SRS_TEST_CTW_UNLOAD_ANSWER=no SRS_TEST_PKEXEC="$HERE/fake-pkexec.sh" FAKE_PKEXEC_LOG="$FP"
+grep -q "SRS-TEST: ec_sys unload question shown, answered no, CPU Tuning window closed" "$TMP/gui-ecno.out" && ok "SRS's marker: the question is shown, answered No, and the CPU Tuning window is closed first" || bad "No: $(grep 'ec_sys unload' "$TMP/gui-ecno.out")"
+[ ! -s "$FP" ] && ok "  ... No runs nothing (the stand-in was not called)" || bad "  ... No ran: $(cat "$FP")"
+gui ecyes "$GUI" "wait 1200
+quit" SRS_TEST_CTW_UNLOAD_ANSWER=yes SRS_TEST_PKEXEC="$HERE/fake-pkexec.sh" FAKE_PKEXEC_LOG="$FP"
+grep -q "SRS-TEST: ec_sys unload question shown, answered yes" "$TMP/gui-ecyes.out" && ok "the question is shown, answered Yes" || bad "Yes: no question line"
+grep -qx "srs-root --ec-sys unload" "$FP" && ok "  ... Yes runs the stand-in with srs-root --ec-sys unload" || bad "  ... the stand-in's log: $(cat "$FP")"
+printf '#!/bin/sh\necho $$ >"%s"\nexec sleep 30\n' "$TMP/slow.pid" >|"$TMP/slow-pkexec.sh"; chmod +x "$TMP/slow-pkexec.sh"
+t0=$(date +%s)
+gui ectmo "$GUI" "wait 1200
+quit" SRS_TEST_CTW_UNLOAD_ANSWER=yes SRS_TEST_PKEXEC="$TMP/slow-pkexec.sh" SRS_TEST_CTW_UNLOAD_TIMEOUT_S=1
+t1=$(date +%s)
+[ $((t1 - t0)) -lt 15 ] && ok "a password prompt nobody answers: SRS ended after the timeout ($((t1 - t0)) s)" || bad "the unload wait took $((t1 - t0)) s"
+grep -q "ec_sys unload: The EC reader (ec_sys) was not unloaded: no answer from the password prompt within 1 s" "$TMP/gui-ectmo.out" && ok "  ... and said so" || bad "  ... no timeout message: $(grep 'ec_sys unload' "$TMP/gui-ectmo.out")"
+sp=$(cat "$TMP/slow.pid" 2>/dev/null); [ -n "$sp" ] && ! kill -0 "$sp" 2>/dev/null && ok "  ... the stand-in it started (pid $sp) is gone" || bad "  ... the stand-in is still running (pid '$sp')"
+echo 999999999 >|"$R/run/srs-ec-sys.loaded"   # a marker of an older instance: ec_sys was loaded again by someone else
+: >|"$FP"
+gui ecold "$GUI" "wait 1200
+quit" SRS_TEST_CTW_UNLOAD_ANSWER=yes SRS_TEST_PKEXEC="$HERE/fake-pkexec.sh" FAKE_PKEXEC_LOG="$FP"
+grep -q "ec_sys unload question" "$TMP/gui-ecold.out" && bad "a stale marker was offered" || ok "a marker that names another ec_sys instance: no question"
+rm -f "$R/run/srs-ec-sys.loaded"
+gui ecnone "$GUI" "wait 1200
+quit" SRS_TEST_CTW_UNLOAD_ANSWER=yes SRS_TEST_PKEXEC="$HERE/fake-pkexec.sh" FAKE_PKEXEC_LOG="$FP"
+grep -q "ec_sys unload question" "$TMP/gui-ecnone.out" && bad "no marker, but a question" || ok "without the marker there is no question"
+[ ! -s "$FP" ] && ok "  ... and nothing runs" || bad "  ... the stand-in ran: $(cat "$FP")"
+
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
+[ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
+exit $fail
