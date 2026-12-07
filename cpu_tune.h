@@ -277,4 +277,9 @@ int  ctune_read_now(ctune_values *v, cpw_ps_state *ps, char *why, size_t n);
 /* the CPU's model name, ryzen_smu codename and core count, for a profile's "made on" line. 0 = all three known; -1 = not (a profile saved then does not fit any CPU) */
 int  ctune_cpu_id(char *model, size_t mn, int *codename, int *ncores);
 
+/* chain D (Task 10 fix round 2): the programs the user already answered for. covered = 1 when every ", "-separated running name equals an answered name exactly;
+   a name starting with "unknown" is never covered and never remembered. add appends names (", "-separated) to the answered list (capacity n) */
+int  ctune_names_covered(const char *running, const char *answered);
+void ctune_names_add(char *answered, size_t n, const char *names);
+
 #endif

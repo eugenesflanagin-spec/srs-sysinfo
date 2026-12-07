@@ -228,8 +228,10 @@ kill -STOP $P
 for i in $(seq 1 50); do [ "$(rd boost)" = 1 ] && break; sleep 0.2; done
 is "$(rd boost)" 1 "SIGSTOP: the service put boost back"
 kill -CONT $P; wait $P; rc=$?; P=
-is "$rc" 0 "after SIGCONT: exit 0"
+is "$rc" 3 "after SIGCONT: exit 3 (the service ended the hold; the start values are back)"
 grep -q "the service put the start values back" "$TMP/h3" && ok "  ... and says the service put the start values back" || bad "  ... no such line: $(cat "$TMP/h3")"
+grep -q "ended early" "$TMP/h3" && ok "  ... and says the hold ended early" || bad "  ... no 'ended early': $(cat "$TMP/h3")"
+grep -q "Done: the start values are back" "$TMP/h3" && bad "  ... it must not print a plain Done" || ok "  ... no plain Done line"
 
 echo "== nohup: a signal started ignored stays ignored"
 fresh

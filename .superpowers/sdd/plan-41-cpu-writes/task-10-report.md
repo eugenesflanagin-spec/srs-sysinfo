@@ -63,3 +63,13 @@ did not exist before (`--no-mce-watch-ok`, `--accept-current-boost`, flags on `s
   the values could not be read again), M-8 (nanosleep, no hand-declared ppoll), M-10, M-11 (dead code), M-12a (precedence 4 > 3 in one run).
 - Minors left: M-2a (earlier-boot text shows the CO only), M-4 (quiet gate re-check before each step), M-5 (questions mid-session block the heartbeat), M-7 (hold ended early by the service
   exits 0; LOST wording), M-9 (profile compare BIOS column), M-12b/c/e/f (vacuous timing check, profile-cycle "from start" and plan order, flags ignored on status/list), `ct_profile_cpu` wrapper: all need larger changes or an integrator ruling.
+
+## Fix round 2
+- C-1 hole: the answered-program matching moved to `ctune_names_covered` / `ctune_names_add` (cpu_tune.c/.h). It splits both lists on ", " and compares whole names exactly ("tuned" is not
+  "tuned-ppd"); any name starting with "unknown" is never covered and never remembered, so an unknown pre-scan answer cannot cover a later refusal (it is asked again).
+  Tests: `namescov` command in tests/cpu_tune_harness.c, six cases in tests/cpu-write-test.sh (exact names, tuned vs tuned-ppd both ways, unknown never covered, unknown part, all answered).
+- M-7 (Important): when the service ends the hold (heartbeat over) and the start values are back, the exit is now 3 (`ct_worse(*ret, 3)`), the line says "The hold ended early: <why>; the service put
+  the start values back (your start values are back)", and the final line is "The hold ended early (the service ended it); your start values are back." (never "Done"). Not confirmed back stays 4.
+  The hold-sigstop test now expects exit 3 and "ended early" and no "Done" line (it expected 0 before, so it was RED against the old code by construction).
+- M-4 note: profile apply with more than one step prints that the quiet gate was checked once, before the first step.
+- Suites: make native 0 warnings; cpu-tune-cli, test-cpu-write, test-burnerd, test-co-search, co-search-cli: see the commit message / handback.

@@ -1738,3 +1738,31 @@ int ctune_cpu_id(char *model, size_t mn, int *codename, int *ncores)
     }
     return *codename >= 0 && *ncores > 0 ? 0 : -1;
 }
+
+/* the programs the user already answered for (", "-separated names): whole names compared exactly, never a part of one ("tuned" is not "tuned-ppd"). A name that starts with
+   "unknown" (the scan could not look) is never covered: it is asked again. 1 = every running name was answered for */
+int ctune_names_covered(const char *running, const char *answered)
+{
+    char t[600], a[600], *tok, *save, *x, *save2;
+    if (!running || !*running || !strncmp(running, "unknown", 7)) return 0;
+    snprintf(t, sizeof t, "%s", running);
+    for (tok = strtok_r(t, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
+        int found = 0;
+        while (*tok == ' ') tok++;
+        if (!*tok) continue;
+        if (!strncmp(tok, "unknown", 7)) return 0;
+        snprintf(a, sizeof a, "%s", answered ? answered : "");
+        for (x = strtok_r(a, ",", &save2); x; x = strtok_r(NULL, ",", &save2)) {
+            while (*x == ' ') x++;
+            if (!strcmp(x, tok)) { found = 1; break; }
+        }
+        if (!found) return 0;
+    }
+    return 1;
+}
+void ctune_names_add(char *answered, size_t n, const char *names)
+{
+    if (!names || !*names || !strncmp(names, "unknown", 7)) return;   /* an unknown scan answer is never remembered */
+    if (strlen(answered) + strlen(names) + 3 >= n) return;
+    snprintf(answered + strlen(answered), n - strlen(answered), "%s%s", answered[0] ? ", " : "", names);
+}

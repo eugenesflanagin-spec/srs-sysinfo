@@ -127,6 +127,12 @@ int main(void)
             printf(",\"prev_n\":%d", v->prev_n);
             ints("prev_start", v->prev_core_l, v->prev_start, v->prev_n);
             ints("prev_cur", v->prev_core_l, v->prev_cur, v->prev_n);
+        } else if (!strcmp(w[0], "namescov") && nw >= 3) {   /* namescov RUNNING ANSWERED ("_" = space, ";" = comma): ctune_names_covered */
+            char r[200], a[200], *q;
+            snprintf(r, sizeof r, "%s", w[1]); snprintf(a, sizeof a, "%s", w[2]);
+            for (q = r; *q; q++) { if (*q == '_') *q = ' '; if (*q == ';') *q = ','; }
+            for (q = a; *q; q++) { if (*q == '_') *q = ' '; if (*q == ';') *q = ','; }
+            printf(",\"rc\":%d", ctune_names_covered(r, a));
         } else if (!strcmp(w[0], "tools")) {
             char r[200], b[400];
             rc = ctune_tools(r, sizeof r, b, sizeof b);

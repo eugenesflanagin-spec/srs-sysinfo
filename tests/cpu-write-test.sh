@@ -132,6 +132,22 @@ hcmd statusd
 r 'd["rc"] == 0 and d["agreement_needed"] == '"$V"' and d["boost_write_ok"] == 1 and d["prev_kinds"] == "co,boost" and d["live_have"] == 0' "status (D's second request): agreement_needed, boost write ok, the last return's kinds co,boost, no live session"
 hend
 
+echo "== names-covered (Task 10 fix round 2: whole names, never a part; unknown is never covered)"
+hstart
+hcmd 'namescov tuned tuned;_power-profiles-daemon'
+r 'd["rc"] == 1' "tuned is covered by an answered list that holds tuned"
+hcmd 'namescov tuned-ppd tuned'
+r 'd["rc"] == 0' "tuned-ppd is not covered by tuned (separate names)"
+hcmd 'namescov tuned tuned-ppd'
+r 'd["rc"] == 0' "tuned is not covered by tuned-ppd"
+hcmd 'namescov unknown_-_could_not_check_(x) unknown_-_could_not_check_(x)'
+r 'd["rc"] == 0' "an unknown scan answer is never covered, even by the same text"
+hcmd 'namescov tuned;_unknown_-_could_not_check tuned'
+r 'd["rc"] == 0' "a list with an unknown part is never covered"
+hcmd 'namescov tuned;_tlp tuned;_tlp'
+r 'd["rc"] == 1' "every name answered: covered"
+hend
+
 echo "== begin-take (the begin answer's boost block, on its own)"
 hstart
 hcmd 'taketest {"boost":null,"boost_why":"the_state_says_so","boost_code":"cpu-boost-not-reset"}'

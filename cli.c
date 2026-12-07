@@ -5545,6 +5545,7 @@ typedef struct {
 enum { CTO_COMMON = 1, CTO_BOOST = 2, CTO_CORE = 4, CTO_FROM = 8, CTO_JSON = 16, CTO_SHOW = 32, CTO_FOR = 64 };
 
 static const ct_flags *ct_fl;      /* the running command's flags (the questions' answers) */
+static int ct_ended_early;         /* the service ended the hold (not the user): exit 3, with its reason */
 static char ct_carried[300];       /* "ZenTune, power-profiles-daemon": the programs the user chose to carry on with, said in the report */
 
 static int ct_usage(const char *msg)
@@ -5788,24 +5789,6 @@ static int cmd_ct_status(const ct_flags *fl)
 typedef struct { int changes; } ct_job;
 static char ct_ans_smu[400], ct_ans_ps[400];   /* the programs the user already answered for in this session (", "-separated); a program not in them always shows its warning */
 
-static int ct_names_covered(const char *running, const char *answered)
-{
-    char t[400], *tok, *save;
-    if (!running || !*running) return 0;   /* the names cannot be told: ask */
-    snprintf(t, sizeof t, "%s", running);
-    for (tok = strtok_r(t, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
-        char n[200];
-        while (*tok == ' ') tok++;
-        snprintf(n, sizeof n, "%s", tok);
-        if (!*n) continue;
-        if (!strstr(answered, n)) return 0;
-    }
-    return 1;
-}
-static void ct_names_add(char *answered, size_t n, const char *names)
-{
-    if (names && *names && !strstr(answered, names)) snprintf(answered + strlen(answered), n - strlen(answered), "%s%s", answered[0] ? ", " : "", names);
-}
 static void ct_step_pause(void)
 {
     const char *e = ct_test_env() ? getenv("SRS_TEST_CPUTUNE_STEP_MS") : NULL;   /* a test gives a program time to appear between two steps */
@@ -5826,11 +5809,11 @@ static int ct_do_co(ctune_session *s, ct_job *j, int core, int val)
             char run[160] = "", boot[300] = "";
             asked = 1;
             ctune_tools(run, sizeof run, boot, sizeof boot);
-            if (run[0] && ct_names_covered(run, ct_ans_smu)) { ignore = 1; continue; }   /* only programs the user already answered for */
+            if (run[0] && ctune_names_covered(run, ct_ans_smu)) { ignore = 1; continue; }   /* only programs the user already answered for */
             fprintf(stderr, "WARNING: %s\n", s->msg);
             if (ct_fl->ignore_smu || co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: stop): ", "CARRY ON")) {
                 ignore = 1;
-                ct_names_add(ct_ans_smu, sizeof ct_ans_smu, run[0] ? run : "another SMU program");
+                ctune_names_add(ct_ans_smu, sizeof ct_ans_smu, run[0] ? run : "another SMU program");
                 ct_add_carried(run[0] ? run : "another SMU program");
                 continue;
             }
@@ -5866,11 +5849,11 @@ static int ct_do_boost(ctune_session *s, ct_job *j, int boost, const char *epp, 
             char pst2[300] = "", cool2[200] = "";
             asked = 1;
             ctune_programs(pst2, sizeof pst2, cool2, sizeof cool2);
-            if (pst2[0] && ct_names_covered(pst2, ct_ans_ps)) { ignore = 1; continue; }
+            if (pst2[0] && ctune_names_covered(pst2, ct_ans_ps)) { ignore = 1; continue; }
             fprintf(stderr, "WARNING: %s\n", s->msg);
             if (ct_fl->ignore_pstate || co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: stop): ", "CARRY ON")) {
                 ignore = 1;
-                ct_names_add(ct_ans_ps, sizeof ct_ans_ps, pst2[0] ? pst2 : "a kernel-power program");
+                ctune_names_add(ct_ans_ps, sizeof ct_ans_ps, pst2[0] ? pst2 : "a kernel-power program");
                 ct_add_carried(pst2[0] ? pst2 : "a kernel-power program");
                 continue;
             }
@@ -5949,8 +5932,11 @@ static void ct_hold(ctune_session *s, const ct_flags *fl, int *ret)
                     if (cr == CTUNE_CHECK_HELD) ctune_end(s);
                     usleep(500000);
                 }
-                if (s->returned) printf("The service ended the session: the service put the start values back (%s).\n", s->msg[0] ? s->msg : "no heartbeat reached it in time");
-                else { fprintf(stderr, "WARNING: the service ended the session but the start values are NOT confirmed back: %s\n", s->msg); *ret = ct_worse(*ret, 4); }
+                ct_ended_early = 1;
+                if (s->returned) {
+                    printf("The hold ended early: %s; the service put the start values back (your start values are back).\n", s->msg[0] ? s->msg : "no heartbeat reached it in time");
+                    *ret = ct_worse(*ret, 3);
+                } else { fprintf(stderr, "WARNING: the hold ended early but the start values are NOT confirmed back: %s\n", s->msg); *ret = ct_worse(*ret, 4); }
                 return;
             }
         }
@@ -5985,6 +5971,7 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
     memset(&s, 0, sizeof s);
     memset(&job, 0, sizeof job);
     ct_carried[0] = 0;
+    ct_ended_early = 0;
     ct_ans_smu[0] = ct_ans_ps[0] = 0;
     ct_fl = fl;
     g_int = 0;
@@ -6031,11 +6018,11 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
     if (ctune_write_ask(what, sizeof what)) printf("WARNING: %s\n", what);
     if (!ct_yes_or_say(cmd, fl->yes)) { ret = 2; goto out; }
     if (run[0]) {
-        if (fl->ignore_smu || co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: not started): ", "CARRY ON")) { smu_ok = 1; ct_add_carried(run); ct_names_add(ct_ans_smu, sizeof ct_ans_smu, run); }
+        if (fl->ignore_smu || co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: not started): ", "CARRY ON")) { smu_ok = 1; ct_add_carried(run); ctune_names_add(ct_ans_smu, sizeof ct_ans_smu, run); }
         else { fprintf(stderr, "cpu-tune %s: not started - %s is running. Close it, or pass --ignore-smu-tool (a terminal asks CARRY ON).\n", cmd, run); ret = 2; goto out; }
     }
     if (pst[0]) {
-        if (fl->ignore_pstate || co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: not started): ", "CARRY ON")) { ct_add_carried(pst); ct_names_add(ct_ans_ps, sizeof ct_ans_ps, pst); }
+        if (fl->ignore_pstate || co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: not started): ", "CARRY ON")) { ct_add_carried(pst); ctune_names_add(ct_ans_ps, sizeof ct_ans_ps, pst); }
         else { fprintf(stderr, "cpu-tune %s: not started - %s is running. Close it, or pass --ignore-pstate-tool (a terminal asks CARRY ON).\n", cmd, pst); ret = 2; goto out; }
     }
     cycle_signals();   /* before the session exists; a signal the command was started with ignored stays ignored */
@@ -6065,7 +6052,7 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
             fprintf(stderr, "WARNING: %s\n", s.msg);
             if (!fl->ignore_smu && !co_typed("Type CARRY ON to go on with it running (anything else: not started): ", "CARRY ON")) { asked_smu = 2; break; }
             ctune_tools(r2, sizeof r2, b2, sizeof b2);
-            smu_ok = 1; ct_add_carried(r2[0] ? r2 : "another SMU program"); ct_names_add(ct_ans_smu, sizeof ct_ans_smu, r2);
+            smu_ok = 1; ct_add_carried(r2[0] ? r2 : "another SMU program"); ctune_names_add(ct_ans_smu, sizeof ct_ans_smu, r2);
             continue;
         }
         if (rc == CTUNE_REFUSED && s.ask == CTUNE_ASK_CURRENT && !asked_cur) {
@@ -6143,6 +6130,7 @@ out:
         if (ct_carried[0]) printf("Report: carried on with %s running (your choice).\n", ct_carried);
         if (accept_cur) printf("Report: kept the CPU's present values as the start values (your choice).\n");
         if (ret == 4) printf("WARNING: the start values are NOT confirmed back: restart the PC (a full restart brings back the BIOS values).\n");
+        else if (ret == 3 && ct_ended_early) printf("The hold ended early (the service ended it); your start values are back.\n");
         else if (ret == 3) printf("The service stopped the change for safety; the start values are back.\n");
         else if (ret == 0 && rr >= 0) printf("Done: the start values are back.\n");
         else if (ret == 0) printf("Done as far as the service says: it confirmed the start values are back (SRS could not read them again).\n");
@@ -6333,6 +6321,7 @@ static int ct_body_apply(ctune_session *s, ct_job *j, void *arg)
     if (n < 0) { fprintf(stderr, "cpu-tune profile apply: refused - %s\n", why); return 1; }
     if (n == 0) { printf("Nothing to change: every value of the profile is already set.\n"); return 0; }
     printf("The plan (safe steps first): %d step%s.\n", n, n == 1 ? "" : "s");
+    if (n > 1) printf("Note: the machine-check quiet gate was checked once, before the first step; the steps that follow do not re-check it.\n");
     for (i = 0; i < n; i++)   /* a locked EPP matters only when an EPP step is actually planned */
         if (st[i].kind == CPW_STEP_EPP && s->epp_locked) {
             fprintf(stderr, "cpu-tune profile apply: refused - the plan changes EPP to %s, but EPP cannot be changed now: %s\n", st[i].epp, s->epp_why[0] ? s->epp_why : "it is locked by the governor");
