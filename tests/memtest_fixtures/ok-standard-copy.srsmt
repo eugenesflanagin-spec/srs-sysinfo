@@ -3,7 +3,7 @@
 Format=srs-memtest-1
 Name=Standard
 Author=SRS
-Description=The everyday check: about 8 min on 20 GB. Same shape as TestMem5's Default.
+Description=The everyday check: about 9 min on 17 GB (measured on a 7800X3D, DDR5-6000; the 2 x 30 s refresh hold per cycle is fixed time, the other steps grow with size). Same shape as TestMem5's Default.
 Cycles=3            ; 0 = until Stop
 Time=100            ; percent
 Workers=0
