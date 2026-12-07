@@ -271,4 +271,25 @@ void cs_raw_text(const cs_read *r, char *b, size_t n);
 /* the CO of core (ct_core.index) in r: 1 = found */
 int cs_co_of(const cs_read *r, int core, int *co);
 
+/* ==== chain D: PBO limit set messages (4.0 CPU writes, Task 3) - appended; Zen 4 Raphael only ==== */
+enum { CS_LIM_PPT, CS_LIM_TDC, CS_LIM_EDC, CS_LIM_TCTL, CS_LIM_N };
+/* D's table of the limit messages (cs_msg_row, as A's cs_co_msgs; lo / hi in the row's unit: mW, mA, C) for cs_smu_send: four
+   rows, Raphael only, each with its public source. A limit with no row is not changeable */
+extern const cs_msg_row cs_lim_msgs[];
+extern const size_t cs_lim_nmsgs;
+/* W / A / degrees C (whole numbers) -> the message word (PPT, TDC, EDC: x 1000 = mW / mA; Tctl: as is). 0 = *arg set; -1 = no
+   row for this codename and limit, or the value is outside the row's range (nothing is set) */
+int cs_lim_arg(int codename, int which, int value, unsigned *arg);
+/* 1 = a confirmed row exists for this codename and limit (table and central list both) */
+int cs_lim_ok(int codename, int which);
+/* the limit write gate, CS_G_LIM of cs_builtin_gate: codename 20, one of the four opcodes, and the CO set's CPU layout gate */
+int cs_lim_gate(const char *root, int codename, unsigned opcode, unsigned arg0, char *why, size_t n);
+/* one limit set through cs_smu_send (A's one write function), under smu_mu (never call it holding smu_mu). The caller takes the
+   tool locks (cs_tool_lock) first and holds them over the PM-table read-back. Like cs_smu_set: 0 = sent, status OK - NOT proof;
+   CS_NOT_SENT (-1) = refused, nothing written (why); CS_SENT_UNKNOWN (-2) = it reached rsmu_cmd and then a file error or a
+   status other than OK (why): read the four limits back. The status of a set proves nothing: the caller always reads back */
+int cs_smu_lim_set(const char *root, int which, int value, char *why, size_t n);
+/* 1 = a PM-table float is within 0.5 of the asked value (R-6) */
+int cs_lim_match(double got, int want);
+
 #endif

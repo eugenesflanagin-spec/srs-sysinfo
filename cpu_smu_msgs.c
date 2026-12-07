@@ -77,6 +77,13 @@ const size_t cs_co_nmsgs = sizeof cs_co_msgs / sizeof cs_co_msgs[0];
 const cs_op_class cs_ops[] = {
     { 20, CS_MSG_GET_CO, CS_W_GET_CO, CS_K_READ, CS_G_NONE, CS_V_MASK_ONLY, 0, 0, 0x10700000u, CS_T_CORE_MASK },
     { 20, CS_MSG_SET_CO, CS_W_SET_CO, CS_K_WRITE, CS_G_CO, CS_V_INT16_LOW, -50, 0, 0x0070FFFFu, CS_T_CORE_MASK },
+    /* ==== chain D: the four PBO limit sets (Raphael; ranges as D's table cs_lim_msgs in cpu_smu.c: PPT / TDC / EDC in mW / mA,
+       10 W / 10 A up to 1000 W / 1000 A; Tctl in plain degrees C, 30..115). Each has a real rule (mask, value type, whole-CPU
+       target), the limit gate, and is a write ==== */
+    { 20, CS_MSG_SET_PPT, CS_W_SET_PPT, CS_K_WRITE, CS_G_LIM, CS_V_WHOLE, 10000, 1000000, 0x000FFFFFu, CS_T_WHOLE_CPU },
+    { 20, CS_MSG_SET_TDC, CS_W_SET_TDC, CS_K_WRITE, CS_G_LIM, CS_V_WHOLE, 10000, 1000000, 0x000FFFFFu, CS_T_WHOLE_CPU },
+    { 20, CS_MSG_SET_EDC, CS_W_SET_EDC, CS_K_WRITE, CS_G_LIM, CS_V_WHOLE, 10000, 1000000, 0x000FFFFFu, CS_T_WHOLE_CPU },
+    { 20, CS_MSG_SET_TCTL, CS_W_SET_TCTL, CS_K_WRITE, CS_G_LIM, CS_V_WHOLE, 30, 115, 0x0000007Fu, CS_T_WHOLE_CPU },
 };
 const size_t cs_nops = sizeof cs_ops / sizeof cs_ops[0];
 
@@ -125,6 +132,8 @@ const cs_never_row cs_never[] = {
     { CS_MB_RSMU, 0x61u, "overclock voltage" },
     { CS_MB_RSMU, 0xA6u, "Curve Shaper set" },
     { CS_MB_RSMU, 0xA7u, "iGPU CO set" },
+    { CS_MB_RSMU, 0xCBu, "slow PPT limit (SetSlowLimit; chain D, ZenStates-Core Zen4Settings.cs:17@869b7e8)" },
+    { CS_MB_RSMU, 0x70u, "Fmax / boost override (SetBoostLimitFrequencyAllCores; chain D, ZenStates-Core Zen4Settings.cs:33@869b7e8)" },
     { CS_MB_MP1, CS_ANY, "any MP1 message (0x36 = all-core CO set)" },
     { CS_MB_HSMP, CS_ANY, "any HSMP message (ZenStates-Core issue #14)" },
 };

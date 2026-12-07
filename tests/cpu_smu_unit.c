@@ -518,7 +518,7 @@ static void t_msg_tables(void)
           cs_op_find(20, 0x06u) && cs_op_find(20, 0x06u)->kind == CS_K_WRITE && cs_op_find(20, 0x06u)->gate == CS_G_CO &&
           cs_op_find(20, 0x06u)->which == CS_W_SET_CO,
           "the central list (cpu_smu_msgs.c): Raphael 0xD5 is a read; 0x06 is a write with the built-in CO gate");
-    CHECK(!cs_op_find(23, 0xD5u) && !cs_op_find(20, 0x56u) && !cs_op_find(20, 0x07u), "  ... nothing else is listed (an unlisted opcode is a write with no gate: never sent)");
+    CHECK(!cs_op_find(23, 0xD5u) && !cs_op_find(20, 0x55u) && !cs_op_find(20, 0x07u), "  ... nothing else is listed (an unlisted opcode is a write with no gate: never sent)");
     {
         size_t k;
         int ok = 1;

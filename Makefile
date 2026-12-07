@@ -571,3 +571,14 @@ test-co-search: $(DIST)/test/co-search-unit $(DIST)/test/cpu-smu-unit $(DIST)/te
 $(DIST)/test/burnerd-unit-cpu-v2: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR) tests/bcp_ext_stub.c
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DBD_CPU_AGREEMENT_VERSION=2 -o $@ tests/burnerd_unit.c $(BURNERDLIB) tjson.c tests/bcp_ext_stub.c -ldl
+
+# ==== chain D (4.0 CPU writes) - Task 3: the PBO limit set messages ====
+# tests/cpw_limits_unit.c includes A's cpu_smu_unit.c under other names (A's unit defines its own fake_hw_d_write and needs NO
+# fake_hw_d_open, so tests/fake_hw_d.c cannot be linked into it) and links chain D's made-up hardware, tests/fake_hw_d.c
+$(DIST)/test/cpw-limits-unit: tests/cpw_limits_unit.c tests/cpu_smu_unit.c tests/fake_hw_d.c cpu_smu.c cpu_smu.h cpu_smu_msgs.c cpu_smu_msgs.h cpu_topo.c cpu_topo.h tjson.c tjson.h
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -Itests -Wl,--export-dynamic-symbol=fake_hw_d_write -Wl,--export-dynamic-symbol=fake_hw_d_open -o $@ tests/cpw_limits_unit.c tests/fake_hw_d.c cpu_smu.c cpu_smu_msgs.c cpu_topo.c tjson.c -pthread
+test-cpu-write: $(DIST)/test/cpw-limits-unit $(DIST)/test/fake-sysfs.so
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpw-limits-unit
+	DIST=$(DIST) tests/never-list-test.sh $(DIST)/test/cpw-limits-unit $(abspath $(DIST)/test/fake-sysfs.so)
+.PHONY: test-cpu-write

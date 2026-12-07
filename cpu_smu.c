@@ -310,6 +310,7 @@ int cs_builtin_gate(int gate, const char *root, int codename, unsigned opcode, u
 {
     switch (gate) {
     case CS_G_CO: return co_gate(root, codename, arg0, why, n);
+    case CS_G_LIM: return cs_lim_gate(root, codename, opcode, arg0, why, n);   /* chain D (one appended case): its gate is at the end of this file */
     default:
         snprintf(why, n, "SMU message 0x%02X: unknown write gate %d: not sent", opcode, gate);
         return 0;
@@ -1179,4 +1180,127 @@ int cs_co_of(const cs_read *r, int core, int *co)
     for (i = 0; r && r->state == COS_OK && i < r->n; i++)
         if (r->core[i] == core) { *co = r->co[i]; return 1; }
     return 0;
+}
+
+/* ==== chain D: PBO limit messages (4.0 CPU writes, Task 3) - appended at the end; no line of A's above is changed ====
+ *
+ * Which limit sets exist: Zen 4 Raphael (ryzen_smu codename 20), RSMU only, four messages - PPT 0x56 (mW), TDC 0x57 (mA),
+ * EDC 0x58 (mA), Tctl 0x59 (plain degrees C). No SMU "get" message, no MP1, no HSMP. D writes no second SMU writer: every
+ * set goes through A's one send function (cs_smu_send) with D's table below, under A's central list (cs_ops, the last four
+ * rows) and A's never-list, as a write gated by cs_lim_gate (the same layout gate as the CO set: one CCD, 8 cores).
+ *
+ * Sources (facts only, no code copied; credited in CREDITS.md): the IDs and names: ZenStates-Core (irusanov, GPL-3.0)
+ * Hardware/Smu/Settings/Zen4Settings.cs:16-20 at 869b7e8 ("// DPTC interface", class comment "Ryzen 7000 (Raphael)"; the
+ * PPT message was named SetPPTLimit until 4819c50, 2022-09-29, SMU.cs:397-398); the x1000 of W and A:
+ * Hardware/Smu/Commands/SetSmuLimit.cs:11-12; Tctl in plain degrees: SetTctlMax.cs:10-13 (x1000 only on Bristol Ridge); the
+ * units (mW, mA, degrees C): RyzenAdj (FlyGoat, LGPL-3.0) main.c:216-225 at 44438e1 and zenthusiast chips/raphael.h:150-154.
+ * Research note: research-D-limits-pstate.md A.1 - A.10. UNCONFIRMED: only the ZenStates-Core lineage names these on RSMU (the
+ * independent tools use MP1, which SRS never writes); the owner chose to build all four anyway, so a read-back of the PM-table
+ * limit fields must prove every set, and a mismatch means stop and restore.
+ *
+ * THE STATUS OF A SET PROVES NOTHING (the driver answers OK for a refusal and a timeout alike): srs-burnerd reads all four
+ * limits back from the PM table (0x540104 floats 2, 8, 61, 10) after every set. Ranges: PPT / TDC / EDC 10 W / 10 A up to
+ * 1000 W / 1000 A (a "Motherboard" BIOS starts at 1000 A and the return must be able to write that back; integrator ruling
+ * IR-17); Tctl 30..115 C. The lower bounds keep a 0 out (ZenStates-Core issue #14: a PPT of 0 restarted the PC). The caller
+ * takes the tool locks (cs_tool_lock) before cs_smu_lim_set and holds them over the read-back, as for the CO set. */
+static int lim_arg_ok(const void *row, unsigned arg0, char *why, size_t n)
+{
+    const cs_msg_row *r = row;
+    if (r->unit[0] == 'm' && arg0 % 1000u) {   /* mW / mA: whole watts and amps only */
+        snprintf(why, n, "argument 0x%08X for message 0x%02X is not a whole number of %s thousands (a limit is whole W / A)", arg0, r->opcode, r->unit);
+        return 0;
+    }
+    if (arg0 > (unsigned)INT_MAX || (int)arg0 < r->lo || (int)arg0 > r->hi) {   /* every other bit 0 follows: the range is far below 2^31 */
+        snprintf(why, n, "argument 0x%08X for message 0x%02X is outside %d..%d %s", arg0, r->opcode, r->lo, r->hi, r->unit);
+        return 0;
+    }
+    return 1;
+}
+
+const cs_msg_row cs_lim_msgs[] = {
+    { 20, CS_W_SET_PPT, CS_MSG_SET_PPT, "mW", 10000, 1000000,
+      "ZenStates-Core Zen4Settings.cs:16@869b7e8 SetFastLimit (PPT; SetPPTLimit SMU.cs:397@4819c50), SetSmuLimit.cs:11 x1000; units RyzenAdj main.c:216@44438e1",
+      lim_arg_ok, NULL },
+    { 20, CS_W_SET_TDC, CS_MSG_SET_TDC, "mA", 10000, 1000000,
+      "ZenStates-Core Zen4Settings.cs:19@869b7e8 SetTDCVDDLimit, SetSmuLimit.cs:11 x1000; units RyzenAdj main.c:221@44438e1", lim_arg_ok, NULL },
+    { 20, CS_W_SET_EDC, CS_MSG_SET_EDC, "mA", 10000, 1000000,
+      "ZenStates-Core Zen4Settings.cs:20@869b7e8 SetEDCVDDLimit, SetSmuLimit.cs:11 x1000; units RyzenAdj main.c:225@44438e1", lim_arg_ok, NULL },
+    { 20, CS_W_SET_TCTL, CS_MSG_SET_TCTL, "C", 30, 115,
+      "ZenStates-Core Zen4Settings.cs:18@869b7e8 SetTctlMax, SetTctlMax.cs:10-13 plain degrees; units RyzenAdj main.c:220@44438e1", lim_arg_ok, NULL },
+};
+const size_t cs_lim_nmsgs = sizeof cs_lim_msgs / sizeof cs_lim_msgs[0];
+
+/* the row for (codename, CS_LIM_*) that BOTH the table and the central list have: NULL = not changeable */
+static const cs_msg_row *lim_row(int codename, int which)
+{
+    size_t i;
+    if (which < 0 || which >= CS_LIM_N) return NULL;
+    for (i = 0; i < cs_lim_nmsgs; i++)
+        if (cs_lim_msgs[i].codename == codename && cs_lim_msgs[i].which == CS_W_SET_PPT + which)
+            return cs_op_find(codename, cs_lim_msgs[i].opcode) ? &cs_lim_msgs[i] : NULL;
+    return NULL;
+}
+
+int cs_lim_ok(int codename, int which) { return lim_row(codename, which) != NULL; }
+
+int cs_lim_arg(int codename, int which, int value, unsigned *arg)
+{
+    const cs_msg_row *r = lim_row(codename, which);
+    long long a;
+    if (!r || !arg) return -1;
+    a = r->unit[0] == 'm' ? (long long)value * 1000 : (long long)value;
+    if (a < r->lo || a > r->hi) return -1;
+    *arg = (unsigned)a;
+    return 0;
+}
+
+int cs_lim_match(double got, int want)
+{
+    double d = got - (double)want;
+    if (d < 0) d = -d;
+    return d <= 0.5;   /* false for NaN and infinity */
+}
+
+/* the limit write gate (CS_G_LIM): codename 20 and one of D's four opcodes, and the same CPU layout the CO set was tested on
+   (one CCD with all 8 cores, desktop Raphael): anything else is refused with nothing written */
+int cs_lim_gate(const char *root, int codename, unsigned opcode, unsigned arg0, char *why, size_t n)
+{
+    int ccd[CT_MAX_CORES], cin[CT_MAX_CORES], nc = 0, ok;
+    ct_core *c;
+    (void)arg0;   /* its range is the central rule's and the row's, already checked */
+    if (codename != 20 || (opcode != CS_MSG_SET_PPT && opcode != CS_MSG_SET_TDC && opcode != CS_MSG_SET_EDC && opcode != CS_MSG_SET_TCTL)) {
+        snprintf(why, n, "SMU message 0x%02X is not a limit message of this CPU (codename %d): not sent", opcode, codename);
+        return 0;
+    }
+    if (!(c = calloc(CT_MAX_CORES, sizeof *c))) { snprintf(why, n, "out of memory"); return 0; }
+    ok = gate_static(root, cs_family_of(codename), c, &nc, ccd, cin, why, n);
+    free(c);
+    return ok;
+}
+
+int cs_smu_lim_set(const char *root, int which, int value, char *why, size_t n)
+{
+    cs_read pre;
+    const cs_msg_row *row;
+    unsigned arg = 0, out = 0, st = 0;
+    int rc;
+    why[0] = 0;
+    if (!cs_precheck(root, &pre)) { precheck_why(&pre, why, n); return CS_NOT_SENT; }
+    if (!(row = lim_row(pre.codename, which))) {
+        snprintf(why, n, "no confirmed limit message for limit %d on this CPU (codename %d): not changeable", which, pre.codename);
+        return CS_NOT_SENT;
+    }
+    if (cs_lim_arg(pre.codename, which, value, &arg)) {
+        snprintf(why, n, "%d is outside this limit's range (%d..%d %s)", value, row->lo, row->hi, row->unit);
+        return CS_NOT_SENT;
+    }
+    cs_smu_lock();
+    rc = cs_smu_send(root, cs_lim_msgs, cs_lim_nmsgs, row->opcode, arg, &out, &st, why, n);
+    cs_smu_unlock();
+    if (rc) return rc;   /* CS_NOT_SENT, or CS_SENT_UNKNOWN: read back */
+    if (st != 1) {   /* the SMU answered, but a refusal or a late answer may still have changed something: read back */
+        snprintf(why, n, "the SMU answered status 0x%02X to the limit set (0xFC = busy; another program may have been using it)", st);
+        return CS_SENT_UNKNOWN;
+    }
+    return 0;   /* status OK: NOT proof - the caller reads the four limits back from the PM table */
 }

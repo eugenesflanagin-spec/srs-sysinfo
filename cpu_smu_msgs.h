@@ -104,4 +104,15 @@ const cs_msg_row *cs_msg_find(const cs_msg_row *tab, size_t ntab, int codename, 
 /* the row's own argument check (its arg_ok, or the generic one): 1 = arg0 may be sent; 0 = not (why says why) */
 int cs_msg_arg_ok(const cs_msg_row *row, unsigned arg0, char *why, size_t n);
 
+/* ==== chain D: PBO limit messages (4.0 CPU writes, Task 3) - appended; no line of A's above is changed ====
+   Zen 4 Raphael, RSMU only, the four limits the owner chose to build on the ZenStates-Core lineage (UNCONFIRMED on this PC: a
+   PM-table read-back must prove every set). D's rows of the central list are at the end of cs_ops (cpu_smu_msgs.c), D's table
+   (cs_lim_msgs, with each row's public source) is at the end of cpu_smu.c. `which` and the built-in write gate follow A's values */
+#define CS_MSG_SET_PPT 0x56u        /* SetFastLimit (was SetPPTLimit): arg0 = mW */
+#define CS_MSG_SET_TDC 0x57u        /* SetTDCVDDLimit: arg0 = mA */
+#define CS_MSG_SET_EDC 0x58u        /* SetEDCVDDLimit: arg0 = mA */
+#define CS_MSG_SET_TCTL 0x59u       /* SetTctlMax: arg0 = plain degrees C */
+enum { CS_W_SET_PPT = CS_W_SET_CO + 1, CS_W_SET_TDC, CS_W_SET_EDC, CS_W_SET_TCTL };   /* what D's rows do (after A's two) */
+enum { CS_G_LIM = CS_G_CO + 1 };    /* the limit write gate (cpu_smu.c cs_lim_gate): the same CPU layout gate as the CO set */
+
 #endif
