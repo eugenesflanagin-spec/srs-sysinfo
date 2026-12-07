@@ -42,14 +42,13 @@ static const char *const tile_key[T_N] = { "PPT", "TDC", "EDC", "THM", "VCORE", 
 enum { PC_CORE, PC_EFF, PC_REQ, PC_VOLT, PC_TEMP, PC_POWER, PC_C0, PC_CO, PC_RANK, PC_THR, PC_N };
 static const char *const pc_title[PC_N] = { "Core", "Effective clock", "Requested clock", "Voltage", "Temperature", "Power", "C0 %", "CO", "CPPC rank", "Threads" };
 
-typedef struct { cs_read r; char writer[64]; unsigned gen; ctw_thr *thr; } co_job;
+typedef struct { cs_read r; char writer[64]; ctw_thr *thr; } co_job;
 
 /* the CO answer and its once-a-minute limit belong to the process, not to a window: closing and opening the window again neither
    asks the CPU again within the minute nor forgets what was read (fix round 1, review I1 / m1) */
 static struct { cs_read co; char note[200]; int busy, asked, init; gint64 last; } CO;
 
 static struct {
-    unsigned gen;                              /* a new number each time the window closes: a late CO answer is dropped */
     /* Monitor */
     GtkWidget *reason, *tile[T_N], *held, *status, *chart, *strip, *strip_events, *pause;
     char tile_txt[T_N][200], held_txt[300], strip_txt[500], strip_txt_shown[600], strip_col[12], reason_txt[400];
@@ -78,7 +77,6 @@ static struct {
     int nrows;
 } M;
 
-static int fresh_gen = 1;
 
 /* ---------------------------------------------------------------- small helpers */
 
@@ -796,12 +794,10 @@ static void co_request(int force)
     if (CO.busy || !M.store) return;
     if (CO.last && now - CO.last < (force ? 10 : 60) * G_USEC_PER_SEC) return;
     j = g_new0(co_job, 1);
-    j->gen = M.gen;
     CO.busy = 1;
     CO.asked = 1;
     if (M.co_btn) gtk_widget_set_sensitive(M.co_btn, FALSE);
-    j->thr = ctw_worker_start("srs-ctw-co", co_main, j);
-    if (!j->thr) {
+    if (!ctw_worker_start("srs-ctw-co", co_main, j, &j->thr)) {
         memset(&j->r, 0, sizeof j->r);
         j->r.codename = -1;
         j->r.state = COS_FAILED;
@@ -839,7 +835,6 @@ void ctwm_closed(void)
 {
     if (M.tick) g_source_remove(M.tick);
     memset(&M, 0, sizeof M);
-    M.gen = ++fresh_gen;   /* a CO answer that comes after the window closed is dropped */
 }
 
 char *ctwm_report_text(void)

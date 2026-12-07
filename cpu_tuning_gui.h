@@ -65,10 +65,10 @@ void       ctw_exit_offer(void);
 void       ctw_sampler_pause(int paused);
 /* the sampler was paused (1) or let go on (0): the Monitor stops showing its numbers as live (grey, "Paused at ...", the strip "not watching") */
 void       ctwm_paused(int paused);
-/* a worker thread SRS joins at exit (the same list as the sampler): ctw_worker_start runs f(arg) in a thread (NULL = could not start); f's very
+/* a worker thread SRS joins at exit (the same list as the sampler): ctw_worker_start runs f(arg) in a thread (NULL = could not start). *slot (when given) is set to the thread's record BEFORE the thread can run, so f may read it at once (store it in arg's struct); f's very
    last call is ctw_worker_done(its ctw_thr, "name"), after which it touches nothing shared. ctw_shutdown waits at most CTW_JOIN_MS for them */
 typedef struct ctw_thr ctw_thr;
-ctw_thr   *ctw_worker_start(const char *name, GThreadFunc f, gpointer arg);
+ctw_thr   *ctw_worker_start(const char *name, GThreadFunc f, gpointer arg, ctw_thr **slot);
 void       ctw_worker_done(ctw_thr *t, const char *what);
 /* the Monitor / Per core pages' bodies; each is one box */
 GtkWidget *ctwm_monitor_page(void);

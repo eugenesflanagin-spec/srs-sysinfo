@@ -437,6 +437,19 @@ n=$(grep -c '"cpu_co_read"' "$COLOG")
 sect "$TMP/gui-colimit.log" 1 >"$TMP/w1"
 has "$TMP/w1" "ro co row Core 0: -25" "  ... and the reopened window shows the answer from before"
 kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null; CPID=
+# fix round 2: the worker runs BEFORE ctw_worker_start returns (SRS_TEST_CTW_WORKER_DELAY_MS holds the starter 400 ms): it must find its own record
+: >|"$COLOG"; rm -f "$COSOCK"
+FAKE_CO_DELAY_S=0 python3 -I "$HERE/fake-srs-burnerd.py" "$COSOCK" "$COLOG" co >"$TMP/co2.out" 2>&1 & CPID=$!
+for i in $(seq 1 60); do [ -S "$COSOCK" ] && break; sleep 0.1; done
+for run in 1 2 3; do
+    gui coearly$run "$GUI" "wait 1500
+tab 4
+dump
+quit" SRS_BURNERD_SOCKET="$COSOCK" SRS_TEST_CTW_WORKER_DELAY_MS=400
+    grep -q "WITHOUT a thread record" "$TMP/gui-coearly$run.out" && bad "coearly$run: the CO worker had no thread record" || ok "coearly$run: the CO worker that runs before its starter returns has its record and is joined"
+done
+grep -q "CO worker stopped" "$TMP/gui-coearly3.out" && ok "  ... and it stopped through ctw_worker_done" || bad "no 'CO worker stopped' line"
+kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null; CPID=
 rm -rf "$SMU"
 
 echo "== Copy report and Guide"

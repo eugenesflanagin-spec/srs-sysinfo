@@ -200,20 +200,27 @@ static gpointer samp_main(gpointer p)
 }
 
 static void thr_reap(int wait_ms);
-ctw_thr *ctw_worker_start(const char *name, GThreadFunc f, gpointer arg)
+ctw_thr *ctw_worker_start(const char *name, GThreadFunc f, gpointer arg, ctw_thr **slot)
 {
     ctw_thr *t = g_new0(ctw_thr, 1);
     thr_reap(0);
     g_mutex_lock(&g_thr_mu);
+    if (slot) *slot = t;   /* the worker's own record is in place BEFORE the thread can run (fix round 2: it was assigned from the return value, after) */
     t->th = g_thread_try_new(name, f, arg, NULL);
     if (t->th) g_thr = g_list_prepend(g_thr, t);
+    else if (slot) *slot = NULL;
     g_mutex_unlock(&g_thr_mu);
+    if (testing() && getenv("SRS_TEST_CTW_WORKER_DELAY_MS")) g_usleep((gulong)atoi(getenv("SRS_TEST_CTW_WORKER_DELAY_MS")) * 1000);   /* test: the thread runs before the caller goes on */
     if (!t->th) { g_free(t); return NULL; }
     return t;
 }
 
 void ctw_worker_done(ctw_thr *t, const char *what)
 {
+    if (!t) {   /* belt and braces: no record, nothing to mark (the caller bug is said in test mode) */
+        if (testing()) fprintf(stderr, "SRS-TEST: cpu tuning %s stopped WITHOUT a thread record\n", what);
+        return;
+    }
     if (testing()) fprintf(stderr, "SRS-TEST: cpu tuning %s stopped\n", what);
     g_mutex_lock(&g_thr_mu);
     t->done = 1;
