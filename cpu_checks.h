@@ -22,7 +22,7 @@
  * limiter's cache from before its step started is dropped, so a busy-core row only ever has its own step's readings.
  * V/F and Efficiency use the same sampler and limiter; their start checks only the PM table's header and field map (cpm_read_header,
  * no pm_table read): V/F needs the per-core voltage row (CPK_VF_NO_VOLT); Efficiency needs the package power row, which cpm_get
- * gives only once the owner's C-1 check has confirmed it (or SRS_TEST_CPUSEE_CONFIRMED=ppt in a test): before that cpk_start
+ * gives when the row is confirmed (confirmed for 0x540104 at the C-1 commit, 2026-12-07; or a provisional row in a test via SRS_TEST_CPUSEE_CONFIRMED): otherwise cpk_start
  * refuses with CPK_EFF_PROVISIONAL, before it takes the lock. Each step's end marker reads no PM table.
  * cpk_start's topology read and each step's end marker read no PM table at all (CPM_SAMPLE_NO_PM): a marker's readings
  * never count, so a step's end adds no read.
@@ -77,8 +77,8 @@ typedef struct {
     cpm_sample s;
     double work_mhz[CT_MAX_CORES];            /* Task 7's timed chain (real MHz), -1 = not measured; set on a stretch step's end marker */
     double req_mhz[CT_MAX_CORES];             /* the PM table's requested clock of core index k, in real MHz on the basis cpm_core_mhz
-                                                 uses; -1 = no confirmed requested clock (the 4.0 default: cpm_cfield_by_key has no
-                                                 "clk_req" row). Never taken from anywhere else (not 317, 325 or scaling_cur_freq) */
+                                                 uses; -1 = no requested clock (the "clk_req" row, 317+i, confirmed at C-1; a table
+                                                 without it gives -1). Never taken from anywhere else (not 325 or scaling_cur_freq) */
     double target_mhz[CT_MAX_CORES];          /* the core's boost target (cpk_target_mhz), real MHz; -1 = not known */
     int load;                                 /* CL_* running, -1 = idle step (a step's end marker) */
     int mce;                                  /* machine-check errors logged during this sample; -1 = not watched */
@@ -142,8 +142,8 @@ int  cpk_cppc_order(const cpm_sample *s, int *order);                           
    The thread runs the timed dependency chain (cpk_spin_mhz); the sampler reads the PM table meanwhile (once a second at most:
    the same sampler and limiter as Boost, no read at a step's end).
    (a) gap_a = 1 - eff / req: the PM table's requested vs effective clock. (b) gap_b = 1 - work / rep: the chain's real clock vs
-   rep_mhz, the core's requested / target clock (req_mhz, F21). Both need req_mhz, which 4.0 does not have (C1-2): until the
-   owner's C-1 check maps "clk_req" both stay missing (-1) and the verdict is CPK_NOT_MEASURED, never "no stretching seen".
+   rep_mhz, the core's requested / target clock (req_mhz, F21). Both need req_mhz, the "clk_req" row (317+i, confirmed at C-1, C1-2): a table without it leaves both missing (-1) and the
+   verdict CPK_NOT_MEASURED, never "no stretching seen".
    Gaps are in %, never below 0 (a clock above its request is no stretching); -1 = that measure missing.
    The frequency pass runs either way: best_mhz (the core's best effective clock in its step) against target_mhz.
    Effective clock: the PM table's when read (eff_src CPK_SRC_PM, as cpm_core_mhz scales it), else cpufreq's (CPK_SRC_CPUFREQ);

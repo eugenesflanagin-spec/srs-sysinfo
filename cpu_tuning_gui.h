@@ -11,8 +11,7 @@
  * its own, at most once a minute.
  *
  * Never shown as clean: a PM table that was not read (no driver, not allowed, test mode), a provisional row (it says "not read
- * (waits for a check on a real CPU)"), a field not checked on a real CPU yet (grey), the PM clock basis (no percentage of
- * clock until the check on a real CPU, C-1), a kernel log that was not read, lost or wrapped (the strip says so).
+ * (waits for a check on a real CPU)"), a field not checked on a real CPU yet (grey), the PM clock basis (decided at C-1: 100 MHz, scaled by eCLK), a kernel log that was not read, lost or wrapped (the strip says so).
  *
  * The exit offer (ctw_exit_offer): when SRS closes and srs-root's ec_sys marker names the instance SRS loaded (chr_ec_loaded_by_srs),
  * SRS asks "Unload the EC reader (ec_sys) that SRS loaded?"; only a Yes runs `pkexec srs-root --ec-sys unload`.

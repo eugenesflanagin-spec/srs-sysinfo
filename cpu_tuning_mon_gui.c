@@ -7,9 +7,8 @@
  * a minute, never while another SMU program runs).
  *
  * Never shown as clean or green: an unread PM table, a provisional row ("not read (waits for a check on a real CPU)"), a field not
- * checked on a real CPU yet (grey), a kernel log that was not read, lost, wrapped or trimmed. The PM effective clock has no
- * firm basis until the check on a real CPU (C-1): the chart draws it as the table gives it and says so, and no percentage of
- * clock is shown.
+ * checked on a real CPU yet (grey), a kernel log that was not read, lost, wrapped or trimmed. The PM clock is on a 100 MHz basis
+ * (checked on a Ryzen 7 7800X3D, C-1) and is multiplied by the measured eCLK ratio.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
@@ -531,7 +530,7 @@ GtkWidget *ctwm_monitor_page(void)
     g_signal_connect(M.chart, "draw", G_CALLBACK(chart_draw), NULL);
     gtk_box_pack_start(GTK_BOX(box), M.chart, TRUE, TRUE, 0);
     cap = lbl("The last 600 readings (10 minutes). Power is the package power (PPT) in watts; the clock is the average of the cores that were not resting, "
-              "as the SMU table gives it. Its basis is not yet checked against a real CPU, so no percentage of clock is drawn from it. "
+              "as the SMU table gives it, worked out at a 100 MHz base clock and multiplied by the measured base clock (eCLK). "
               "Without the SMU table the cpufreq clock is drawn instead.", "dim-label");
     gtk_label_set_line_wrap(GTK_LABEL(cap), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(cap), 100);
@@ -674,7 +673,7 @@ GtkWidget *ctwm_percore_page(void)
     gtk_widget_set_vexpand(sc, TRUE);
     gtk_widget_set_size_request(sc, 300, 200);
     gtk_box_pack_start(GTK_BOX(box), sc, TRUE, TRUE, 0);
-    M.caption = lbl("A \"-\" means not mapped for this PM table: per-core power, C0 and the requested clock have no checked place in it yet. "
+    M.caption = lbl("A \"-\" means not mapped for this PM table: per-core power and C0 have no checked place in it yet. "
                     "Grey = not checked on a real CPU yet. \xE2\x98\x85 = the preferred core (the highest CPPC rank). Click a heading to sort.", "dim-label");
     gtk_label_set_line_wrap(GTK_LABEL(M.caption), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(M.caption), 100);
@@ -709,8 +708,12 @@ static void core_cells(const cpm_sample *s, int i, char t[PC_N][120], const char
         if (cc && !cc->checked) g[PC_EFF] = GREY;
     } else if (s->cur_mhz[i] >= 0) snprintf(t[PC_EFF], 120, "%d MHz (cpufreq)", s->cur_mhz[i]);
     else snprintf(t[PC_EFF], 120, "-");
-    snprintf(t[PC_REQ], 120, "-");   /* no checked place in the PM table: not mapped (the caption and the tooltip say so) */
-    g[PC_REQ] = GREY;
+    if (ok && s->pm.chave[CPMC_CLK_REQ][i] == CPM_OK) {   /* clk_req = 317+i, confirmed at C-1 (the busy / requested-side clock) */
+        const cpm_cfield *cr = cfld(s, CPMC_CLK_REQ);
+        double m = cpm_core_mhz(s, CPMC_CLK_REQ, i);
+        if (m < 0) snprintf(t[PC_REQ], 120, "resting"); else snprintf(t[PC_REQ], 120, "%.0f MHz", m);
+        if (cr && !cr->checked) g[PC_REQ] = GREY;
+    } else { snprintf(t[PC_REQ], 120, "-"); g[PC_REQ] = GREY; }   /* a table without the row: not mapped (the caption and the tooltip say so) */
     if (ok && s->pm.chave[CPMC_VOLT][i] == CPM_OK) { snprintf(t[PC_VOLT], 120, "%.3f V", s->pm.c[CPMC_VOLT][i]); if (cv && !cv->checked) g[PC_VOLT] = GREY; }
     else snprintf(t[PC_VOLT], 120, "-");
     if (ok && s->pm.chave[CPMC_TEMP][i] == CPM_OK) { snprintf(t[PC_TEMP], 120, "%.1f \xC2\xB0" "C", s->pm.c[CPMC_TEMP][i]); if (ct && !ct->checked) g[PC_TEMP] = GREY; }

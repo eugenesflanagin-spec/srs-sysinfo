@@ -2728,7 +2728,7 @@ sysreport-search cpu mce [--follow]
 
 What can be read on this PC, and why not: the ryzen_smu driver (its folder, the PM table version, whether `pm_table`
 is readable by your user, and each PM table field as "read", "read (not checked on a real CPU yet)", "not read (waits
-for a check on a real CPU)" or "not mapped"), the Curve Optimizer read, SRS's GPU service (not set up, an older one that
+for a check on a real CPU)" (a row that is not confirmed for this table; none on a Ryzen 7000 desktop since the 2026-12-07 check) or "not mapped"), the Curve Optimizer read, SRS's GPU service (not set up, an older one that
 cannot make every CPU read, or running, with its four CPU abilities `cpu-pm-read-v1`, `msr-read-v1`, `umc-read-v1`,
 `ec-read-v1` and "MSR CPUs passed": how many `/dev/cpu/N/msr` devices systemd handed the service), `ec_sys` (loaded or
 not, read-only or writing allowed, and whether SRS loaded it) and whether the machine-check log can be read. It opens no
@@ -2764,7 +2764,7 @@ for that check appear: PPT still reads `not_read` beside a raw value at index 3.
 | `boost` | Boost by core count: 1 to N busy cores in CPPC order, one pinned thread per core (15 s a step) |
 | `stretch` | Clock stretch & frequency: one core at a time, the timed chain (10 s a core) |
 | `vf` | The V/F picture: the observed voltage against clock under light to heavy loads (8 s a load) |
-| `efficiency` | Passes per joule of a fixed workload (60 s); waits for the owner's check of the package-power row and is refused until then (exit 3) |
+| `efficiency` | Passes per joule of a fixed workload (60 s); needs the package-power row, confirmed on a Ryzen 7 7800X3D (2026-12-07), so it runs there; on a table where that row is not confirmed it is refused (exit 3) |
 
 | Option | Meaning |
 |---|---|
@@ -2782,8 +2782,8 @@ needs `--yes` (exit 2: "needs --yes when not run in a terminal"). The load gate 
 
 While it runs, each step is printed as it starts. At the end the table is printed and saved to
 `~/.cache/srs/cpu-check-*.txt`, then a `Result:` line says why the exit status is not 0. Ctrl+C, SIGTERM or SIGHUP stops it: the
-rows so far are kept and the exit status is 130 (1 if a wrong result had already been found). A clock basis that is not yet
-confirmed (step C-1; the eCLK is not 100 MHz while the PM table's clock basis is open) is said in the table ("unconfirmed"),
+rows so far are kept and the exit status is 130 (1 if a wrong result had already been found). A clock basis that is not
+confirmed (the eCLK is not 100 MHz while a table's clock basis is open; the Ryzen 7000 desktop table is confirmed 100 MHz based, C-1, 2026-12-07) is said in the table ("unconfirmed"),
 never shown as a firm percentage, and is never exit 0: V/F and Efficiency exit 3 then. The Checks tab of the CPU Tuning
 window uses the same rule (one function), so its colour is never worse than the exit status says. Exit 0 done, nothing found;
 1 a wrong result, a machine-check error or stretching; 3 not possible, refused, or not complete (machine checks not

@@ -3,8 +3,9 @@
 # [machine-checks] and `cpu mce --follow`, task 5; tasks 9-11 add their own sections). make test-cpu-see runs it. Through sysreport-search -save on a made-up ryzen_smu
 # folder (SRS_RSMU_DIR, the sentinel table 0x540104):
 #   - the item exists (--list), the page shows each core row of this PC and its cpufreq clock;
-#   - the researched limit rows read "not read (waits for a check on a real CPU)" and "Held back by" reads "not known";
-#   - with the test hook SRS_TEST_CPUSEE_CONFIRMED the limits and "Held back by" appear;
+#   - the limit rows (confirmed on a 7800X3D at the C-1 commit, 2026-12-07) show their numbers with no hook, "Held back by" is the
+#     green "Not held by ..." line when nothing is near a limit, VDDP still carries "(not checked on a real CPU yet)", and nothing
+#     reads "not read (waits for a check on a real CPU)" (no provisional row is left in 0x540104);
 #   - a missing driver folder, an unreadable pm_table and test mode without SRS_RSMU_DIR say why and show no SMU number.
 # [machine-checks] reads a made-up kernel log (SRS_TESTING=1 + SRS_TEST_CPUSEE_KMSG, raw /dev/kmsg records): the counts, one
 # plain-English line per report, "not checked" for a restricted log, "since the oldest kernel line still kept" for a wrapped
@@ -57,30 +58,29 @@ n=$("$BIN" --list | grep -c '^cpu-monitor\b'); [ "$n" = 1 ] && ok "--list names 
 python3 -I "$HERE/fixtures/pm-540104-sentinel.py" "$TMP/s" || bad "the sentinel fixture"
 
 if [ "$NC" -ge 1 ] && [ "$NC" -le 8 ]; then
-    echo "== [cpu-monitor] on the made-up table ($NC cores here), no confirmation: limits not read"
+    echo "== [cpu-monitor] on the made-up table ($NC cores here), no hook: the C-1 rows read"
     O=$(SRS_RSMU_DIR=$TMP/s mrun '[cpu-monitor]')
     has "$O" "CPU Monitor" "the page has its title"
     has "$O" "Held back by" "the Held back by line"
-    grep -F "Held back by" <<<"$O" | grep -qF "not known" && ok "Held back by: not known" || bad "Held back by: not known"
-    for k in "PPT limit" "Package power (PPT)" "TDC limit" "Current (TDC)" "Thermal limit (THM)" "EDC limit" "Peak current (EDC)"; do
-        grep -F -- "$k" <<<"$O" | grep -qF -- "$NOTREAD" && ok "$k: $NOTREAD" || bad "$k: $NOTREAD"
+    hasnt "$O" "$NOTREAD" "no \"not read\" row: no field is provisional any more"
+    grep -F "Held back by" <<<"$O" | grep -qF "Not held by a power, current or temperature limit" && ok "Held back by: the green line (all four limits read and checked, none near)" || bad "Held back by: the green line"
+    for kv in "PPT limit|142" "Package power (PPT)|53" "TDC limit|108" "Current (TDC)|49" "Thermal limit (THM)|90" "EDC limit|161" "Peak current (EDC)|72"; do
+        k=${kv%%|*}; v=${kv##*|}
+        l=$(grep -F -- "$k" <<<"$O" | head -1)
+        [ -n "$l" ] && grep -qF -- "$v" <<<"$l" && ! grep -qF "(not checked on a real CPU yet)" <<<"$l" && ok "$k: $v, no mark" || bad "$k: $v, no mark ($l)"
     done
-    hasnt "$O" "142 W" "no limit number is shown"
+    l=$(grep -F "CLDO VDDP voltage" <<<"$O" | head -1)
+    grep -qF "1.268" <<<"$l" && grep -qF "(not checked on a real CPU yet)" <<<"$l" && ok "VDDP: shown with the mark, not unlocked (BIOS Auto)" || bad "VDDP unchecked mark ($l)"
     c=0; for i in $(seq 0 $((NC - 1))); do grep -qE "^Core $i \(CPU [0-9]+\)" <<<"$O" && c=$((c + 1)); done
     [ "$c" = "$NC" ] && ok "a row for each of the $NC cores" || bad "core rows: $c of $NC"
     has "$O" "1.052" "VDDCR_SOC (MAPPED, shown): the sentinel 1.052"
     has "$O" "(not checked on a real CPU yet)" "an unchecked field carries its mark"
     has "$O" "Base clock (eCLK)" "the base clock line"
     has "$O" "Frequency driver" "the driver line"
-    echo "== with the test hook: the limits and Held back by appear"
-    O=$(SRS_TESTING=1 SRS_TEST_CPUSEE_CONFIRMED=$CONF SRS_RSMU_DIR=$TMP/s mrun '[cpu-monitor]')
-    hasnt "$O" "$NOTREAD" "no \"not read\" left"
-    has "$O" "Held back by" "the Held back by line"
-    has "$O" "Not held back by the limits that were read (4 of 4 read" "53 of 142 W, 49 of 108 A ...: none holds it, but the rows are not checked on a real CPU yet, so never the green \"Not held by\" (Tctl of this PC permitting)"
-    hasnt "$O" "Not held by a power" "  ... no green \"Not held by\" line"
-    O=$(SRS_TESTING=1 SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt SRS_RSMU_DIR=$TMP/s mrun '[cpu-monitor]')
-    has "$O" "Not held back by the limits that were read (1 of 4 read; TDC, EDC, THM not read" "only PPT read: one of four, the others named as not read"
-    hasnt "$O" "Not held by a power" "  ... never \"Not held by\"" 
+    echo "== the test hook has nothing left to unlock: the same page"
+    O2=$(SRS_TESTING=1 SRS_TEST_CPUSEE_CONFIRMED=$CONF SRS_RSMU_DIR=$TMP/s mrun '[cpu-monitor]')
+    hasnt "$O2" "$NOTREAD" "no \"not read\" with the hook either"
+    has "$O2" "Not held by a power, current or temperature limit" "the same green line"
 else
     echo "  skip  this PC has $NC cores (the core decode needs 1 .. 8)"
 fi

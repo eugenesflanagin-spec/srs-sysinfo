@@ -134,7 +134,7 @@ static void mkpm_at(const char *pmd)   /* a made-up ryzen_smu folder: a 0x540104
     for (i = 0; i < 1024; i++) t[i] = -777.0f;
     t[2] = 142; t[3] = 53; t[8] = 108; t[9] = 49; t[10] = 90; t[11] = 71; t[61] = 161; t[62] = 72; t[63] = 73;
     t[52] = 1.052f; t[57] = 1.057f; t[268] = 1.268f; t[271] = 1.271f; t[275] = 1.275f; t[70] = 2000; t[74] = 1500; t[78] = 3000;
-    for (i = 0; i < 8; i++) { t[301 + i] = 1.0f + i / 100.0f; t[309 + i] = 40.0f + i; t[317 + i] = 4.5f + i / 10.0f; }
+    for (i = 0; i < 8; i++) { t[301 + i] = 1.0f + i / 100.0f; t[309 + i] = 40.0f + i; t[317 + i] = 4.5f + i / 10.0f; t[325 + i] = 4.5f + i / 10.0f; }
     mkdir(pmd, 0755);
     snprintf(p, sizeof p, "%s/pm_table", pmd);         if ((f = fopen(p, "wb"))) { fwrite(t, 4, 1024, f); fclose(f); }
     snprintf(p, sizeof p, "%s/pm_table_version", pmd); if ((f = fopen(p, "wb"))) { fwrite(&ver, 4, 1, f); fclose(f); }
@@ -356,7 +356,7 @@ static void t_cpk_run_short(void)
     CHECK(rows == 2 && r[0].nbusy == 1 && r[1].nbusy == 2, "t_cpk_run_short: 2 rows, 1 then 2 busy cores");
     CHECK(rows == 2 && r[0].avg_mhz > 0 && r[0].vcore > 0 && r[0].thm > 62 && r[0].mce == 0 && r[0].wrong == 0,
           "t_cpk_run_short: row 1 has a clock, VCORE and Tctl from the made-up PM table / k10temp, no machine check");
-    CHECK(rows == 2 && r[0].ppt == -1, "t_cpk_run_short: PPT stays not read until C-1 (cpm_get)");
+    CHECK(rows == 2 && NEAR(r[0].ppt, 53.0), "t_cpk_run_short: PPT is read through cpm_get (confirmed at C-1): 53 W of the made-up table");
     CHECK(no_blocked(), "t_cpk_run_short: no BLOCKED in the fake log");
     CHECK(cpk_active() == 0 && lock_free(), "t_cpk_run_short: after the end, cpu-check.lock is let go");
     CHECK(strstr(st.status, "Boost by core count") != NULL, "t_cpk_run_short: the status names the check");
@@ -1146,7 +1146,8 @@ static void t_stretch_words(void)
 
 static void t_cfield_by_key(void)
 {
-    CHECK(cpm_cfield_by_key(0x540104, "clk_req") == NULL, "t_cfield_by_key: no clk_req row on 0x540104 (C1-2)");
+    CHECK(cpm_cfield_by_key(0x540104, "clk_req") && cpm_cfield_by_key(0x540104, "clk_req")->id == CPMC_CLK_REQ && cpm_cfield_by_key(0x540104, "clk_req")->index0 == 317 &&
+          cpm_cfield_by_key(0x540104, "clk_eff")->index0 == 325, "t_cfield_by_key: clk_req = 317+i and clk_eff = 325+i on 0x540104 (C-1, C1-2)");
     CHECK(cpm_cfield_by_key(0x540104, "clk_eff") && cpm_cfield_by_key(0x540104, "clk_eff")->id == CPMC_CLK_EFF, "t_cfield_by_key: clk_eff is there");
     CHECK(cpm_cfield_by_key(0x540104, NULL) == NULL && cpm_cfield_by_key(0x123456, "clk_eff") == NULL, "t_cfield_by_key: NULL key, unknown version: NULL");
 }
@@ -1189,7 +1190,7 @@ static void t_spin_sane(void)
 
 static void cfg_stretch(cpk_cfg *c) { memset(c, 0, sizeof *c); c->kind = CPK_STRETCH; }
 
-static void t_stretch_not_available_40(void)
+static void t_stretch_clk_req_c1(void)
 {
     cpk_cfg c;
     cpk_status st;
@@ -1198,39 +1199,39 @@ static void t_stretch_not_available_40(void)
     int rc, n, i, ok_words = 1, ok_freq = 1, ok_none = 1;
     cfg_stretch(&c);
     rc = cpk_start(&c, why, sizeof why);
-    CHECK(rc == 0, "t_stretch_not_available_40: CPK_STRETCH starts");
+    CHECK(rc == 0, "t_stretch_clk_req_c1: CPK_STRETCH starts");
     if (rc) { printf("        why: %s\n", why); return; }
-    CHECK(run_to_end(&st, 15), "t_stretch_not_available_40: ends");
-    CHECK(!st.stopped && !st.wrong && strstr(st.status, "finished"), "t_stretch_not_available_40: finished");
+    CHECK(run_to_end(&st, 15), "t_stretch_clk_req_c1: ends");
+    CHECK(!st.stopped && !st.wrong && strstr(st.status, "finished"), "t_stretch_clk_req_c1: finished");
     n = cpk_stretch_rows(st.pts, st.npts, r, 4);
-    CHECK(n == 2, "t_stretch_not_available_40: 2 cores, 2 rows");
-    CHECK(n == 2 && r[0].core == 1 && r[1].core == 0, "t_stretch_not_available_40: in CPPC order (core 1, then core 0)");
+    CHECK(n == 2, "t_stretch_clk_req_c1: 2 cores, 2 rows");
+    CHECK(n == 2 && r[0].core == 1 && r[1].core == 0, "t_stretch_clk_req_c1: in CPPC order (core 1, then core 0)");
     for (i = 0; i < n; i++) {
         cpk_stretch_words(&r[i], w, sizeof w);
-        if (r[i].verdict != CPK_NOT_MEASURED || r[i].gap_a != -1 || r[i].gap_b != -1 || r[i].req_mhz != -1 || r[i].rep_mhz != -1) ok_none = 0;
-        if (!strstr(w, "Clock stretching: not available in 4.0 (the CPU's requested clock is not confirmed yet)") || strstr(w, "no stretching seen")) ok_words = 0;
+        if (r[i].verdict == CPK_NOT_MEASURED || r[i].gap_a < 0 || r[i].req_mhz < 4000 || r[i].rep_mhz != r[i].req_mhz) ok_none = 0;   /* the table has clk_req (317+i): the request is read, gap (a) is measured */
+        if (!strstr(w, "Clock stretching: ") || strstr(w, "not available in 4.0")) ok_words = 0;
         if (!strstr(w, "Frequency: reaches ") || r[i].best_mhz <= 0 || r[i].target_mhz <= 0) ok_freq = 0;
         printf("        core %d: %s\n", r[i].core, w);
     }
-    CHECK(ok_none, "t_stretch_not_available_40: every core NOT_MEASURED, both gaps -1, no requested clock");
-    CHECK(ok_words, "t_stretch_not_available_40: the \"not available in 4.0\" sentence, never \"no stretching seen\"");
-    CHECK(ok_freq, "t_stretch_not_available_40: and still a frequency result (best against target)");
-    CHECK(n == 2 && NEAR(r[0].target_mhz, 3600.0 * 231 / 120) && NEAR(r[1].target_mhz, 3600.0 * 166 / 120), "t_stretch_not_available_40: targets from highest_perf / nominal (100 MHz basis, ratio 1)");
+    CHECK(ok_none, "t_stretch_clk_req_c1: every core measured (a verdict, gap (a) from clk_req 317+i), the requested clock is read");
+    CHECK(ok_words, "t_stretch_clk_req_c1: the words give a verdict, never \"not available in 4.0\"");
+    CHECK(ok_freq, "t_stretch_clk_req_c1: and still a frequency result (best against target)");
+    CHECK(n == 2 && NEAR(r[0].target_mhz, 3600.0 * 231 / 120) && NEAR(r[1].target_mhz, 3600.0 * 166 / 120), "t_stretch_clk_req_c1: targets from highest_perf / nominal (100 MHz basis, ratio 1)");
 #if defined(__x86_64__)
-    CHECK(n == 2 && r[0].work_mhz > 500 && r[1].work_mhz > 500, "t_stretch_not_available_40: the timed chain ran on each core (a result, kept, not used for a verdict)");
+    CHECK(n == 2 && r[0].work_mhz > 500 && r[1].work_mhz > 500, "t_stretch_clk_req_c1: the timed chain ran on each core (a result, kept, not used for a verdict)");
 #endif
     rep = cpk_report_text(&st);
-    CHECK(rep && strstr(rep, "Clock stretch & frequency") && strstr(rep, "not available in 4.0") && !strstr(rep, "no stretching seen"), "t_stretch_not_available_40: the saved text says it too");
+    CHECK(rep && strstr(rep, "Clock stretch & frequency") && !strstr(rep, "not available in 4.0"), "t_stretch_clk_req_c1: the saved text has a verdict, no \"not available in 4.0\"");
     free(rep);
     rr_state_path(rp, sizeof rp, "cpu-check-run.json", 1);
     rec = slurp(rp);
-    CHECK(rec && strstr(rec, "\"stretch\"") && strstr(rec, "\"eff_history\"") && strstr(rec, "\"not_measured\""), "t_stretch_not_available_40: the record keeps the \"stretch\" rows and the other keys");
+    CHECK(rec && strstr(rec, "\"stretch\"") && strstr(rec, "\"eff_history\"") && strstr(rec, "\"verdict\""), "t_stretch_clk_req_c1: the record keeps the \"stretch\" rows and the other keys");
     free(rec);
-    CHECK(lock_free(), "t_stretch_not_available_40: the lock is let go");
+    CHECK(lock_free(), "t_stretch_clk_req_c1: the lock is let go");
     {   /* every busy reading is of the one core of its step (the sibling and the other cores are not "busy") */
         int bad = 0;
         for (i = 0; i < st.npts; i++) if (st.pts[i].nbusy > 1) bad = 1;
-        CHECK(!bad, "t_stretch_not_available_40: one busy core per point");
+        CHECK(!bad, "t_stretch_clk_req_c1: one busy core per point");
     }
 }
 
@@ -1471,7 +1472,9 @@ static void t_eff_no_ppt(void)
     CHECK(cpk_eff(p, 0, 100, &r) == -1 && cpk_eff(NULL, 3, 100, &r) == -1, "t_eff_no_ppt: no points: -1");
     unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
     for (i = 0; i < 3; i++) ep(&p[i], i, 100.0, 4800);
-    CHECK(cpk_eff(p, 3, 100, &r) == -1, "t_eff_no_ppt: PPT not confirmed (provisional, C-1): cpm_get says not read: -1, never a number from it");
+    CHECK(cpk_eff(p, 3, 100, &r) == 0 && r.per_joule > 0, "t_eff_no_ppt: PPT is confirmed (C-1): with no hook set, the readings give a score");
+    p[0].s.pm.have[CPMF_PPT] = p[1].s.pm.have[CPMF_PPT] = p[2].s.pm.have[CPMF_PPT] = CPM_NOT_READ;   /* a table whose PPT is not read (a future provisional row) */
+    CHECK(cpk_eff(p, 3, 100, &r) == -1, "t_eff_no_ppt: PPT in the not-read state: cpm_get says so: -1, never a number from it");
     setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt", 1);
 }
 
@@ -1517,26 +1520,21 @@ static void t_eff_ppt_provisional(void)
     memset(&c, 0, sizeof c);
     c.kind = CPK_EFF;
     unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
-    rc = cpk_start(&c, why, sizeof why);
-    CHECK(rc == -1 && strstr(why, "needs the package power, which is confirmed at the owner's check (C-1)"), "t_eff_ppt_provisional: without the confirmation hook cpk_start refuses with the C-1 words");
-    if (rc != -1 || !strstr(why, "C-1")) printf("        why: %s (rc %d)\n", why, rc);
-    CHECK(cpk_active() == 0 && lock_free(), "t_eff_ppt_provisional: nothing runs, no lock left");
-    {   /* the second candidate (index 7) confirmed by the hook also unlocks it */
+    {   /* C-1 commit 2026-12-07: PPT is confirmed (index 3), so Efficiency starts with no hook; it was refused while PPT was provisional */
         cpk_status st;
-        setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt=7", 1);
         rc = cpk_start(&c, why, sizeof why);
-        CHECK(rc == 0, "t_eff_ppt_provisional: SRS_TEST_CPUSEE_CONFIRMED=ppt=7 (the other candidate) starts it too");
-        if (!rc) { cpk_stop(); run_to_end(&st, 6); }
-        unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
-        CHECK(lock_free(), "t_eff_ppt_provisional: the lock is let go");
+        CHECK(rc == 0, "t_eff_ppt_confirmed: without any hook cpk_start starts Efficiency (PPT is confirmed at C-1)");
+        if (rc) printf("        why: %s (rc %d)\n", why, rc);
+        else { cpk_stop(); run_to_end(&st, 6); }
+        CHECK(cpk_active() == 0 && lock_free(), "t_eff_ppt_confirmed: the run ends and the lock is let go");
     }
     {   /* no driver: the other sentence */
         char *old = strdup(getenv("SRS_RSMU_DIR")), nod[300];
         snprintf(nod, sizeof nod, "%s/no-such-rsmu", base);
         setenv("SRS_RSMU_DIR", nod, 1);
         rc = cpk_start(&c, why, sizeof why);
-        CHECK(rc == -1 && strstr(why, "needs the package power from the PM table") && strstr(why, "ryzen_smu"), "t_eff_ppt_provisional: no ryzen_smu folder: \"needs the package power from the PM table\", with why");
-        CHECK(lock_free(), "t_eff_ppt_provisional: no lock left after that either");
+        CHECK(rc == -1 && strstr(why, "needs the package power from the PM table") && strstr(why, "ryzen_smu"), "t_eff_ppt_confirmed: no ryzen_smu folder: \"needs the package power from the PM table\", with why");
+        CHECK(lock_free(), "t_eff_ppt_confirmed: no lock left after that either");
         setenv("SRS_RSMU_DIR", old, 1);
         free(old);
     }
@@ -2072,7 +2070,7 @@ int main(void)
     t_stretch_words();
     t_cfield_by_key();
     t_spin_sane();
-    t_stretch_not_available_40();
+    t_stretch_clk_req_c1();
     t_stretch_stop();
     t_stretch_pm_reads();
     t_vf_fit();

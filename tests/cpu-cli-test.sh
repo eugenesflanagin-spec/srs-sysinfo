@@ -105,7 +105,7 @@ run cpu status
 [ $rc = 0 ] && ok "status exits 0 (it only reports what can be read)" || bad "status exit $rc: $out"
 has "$out" "ryzen_smu driver" "the driver"
 has "$out" "0x540104" "the PM table version"
-grep -E "^ *TDC limit.*not read \(waits for a check on a real CPU\)" <<<"$out" >/dev/null && ok "a provisional field says it waits for the owner's check" || { bad "the TDC limit row"; head -40 <<<"$out"; }
+grep -E "^ *TDC limit +read$" <<<"$out" >/dev/null && ! grep -F "waits for a check on a real CPU" <<<"$out" >/dev/null && ok "the TDC limit row says read (checked); nothing waits for a check any more (C-1 commit, 2026-12-07)" || { bad "the TDC limit row"; head -40 <<<"$out"; }
 grep -E "^ *SoC voltage \(VDDCR_SOC\).*read" <<<"$out" >/dev/null && ok "a mapped field is listed" || bad "the VDDCR_SOC row"
 has "$out" "GPU service" "the service"
 has "$out" "not set up" "no service: \"not set up\""
@@ -174,16 +174,16 @@ kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=
 echo "== monitor: one sample"
 run cpu monitor --once --json
 [ $rc = 0 ] && ok "monitor --once --json: exit 0" || bad "monitor --once --json: exit $rc: $out"
-jsok "$out" 'd["pm_ok"] == 1 and len(d["cores"]) == 2 and d["limiter"] in ("unknown","none") and "pm_age_s" in d' "the line parses (strict JSON): pm_ok, 2 cores"
-jsok "$out" 'all(f["state"] in ("ok","not_read","not_mapped","out_of_range") for f in d["fields"]) and [f for f in d["fields"] if f["key"] == "ppt"][0]["state"] == "not_read"' "PPT still \"not_read\" (a provisional field is not unlocked by anything here)"
+jsok "$out" 'd["pm_ok"] == 1 and len(d["cores"]) == 2 and d["limiter"] == "none" and "pm_age_s" in d' "the line parses (strict JSON): pm_ok, 2 cores"
+jsok "$out" 'all(f["state"] in ("ok","not_read","not_mapped","out_of_range") for f in d["fields"]) and [f for f in d["fields"] if f["key"] == "ppt"][0]["state"] == "ok"' "PPT reads \"ok\" (confirmed at C-1, no hook needed)"
 run cpu monitor --once
 [ $rc = 0 ] && has "$out" "CPU Monitor" "text: the CPU Monitor page" || bad "monitor --once text: $rc"
 run cpu monitor --once --csv
 [ $rc = 0 ] && [ "$(wc -l <<<"$out")" = 3 ] && head -1 <<<"$out" | grep -q "^t_s,.*core,cpu" && ok "csv: a header and one row per core" || { bad "csv: $rc"; echo "$out"; }
-out=$(SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt cli cpu monitor --once --json </dev/null 2>&1); rc=$?
-[ $rc = 0 ] && jsok "$out" 'd["limiter"] == "partial (1 of 4 read)"' "json: one limit read: \"partial (1 of 4 read)\", never \"none\"" || bad "partial limiter json: $rc"
-out=$(SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt cli cpu monitor --once --csv </dev/null 2>&1); rc=$?
-[ $rc = 0 ] && [ "$(sed -n 2p <<<"$out" | cut -d, -f3)" = "partial (1 of 4 read)" ] && ok "csv: the limiter column says partial (1 of 4 read)" || { bad "partial limiter csv"; echo "$out" | head -3; }
+out=$(cli cpu monitor --once --json </dev/null 2>&1); rc=$?
+[ $rc = 0 ] && jsok "$out" 'd["limiter"] == "none"' "json: all four limits read (C-1), none near: \"none\"" || bad "limiter json: $rc"
+out=$(cli cpu monitor --once --csv </dev/null 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(sed -n 2p <<<"$out" | cut -d, -f3)" = "none" ] && ok "csv: the limiter column says none" || { bad "limiter csv"; echo "$out" | head -3; }
 run cpu monitor --once --csv --pm-index 3
 has "$out" "raw" "csv with --pm-index: the raw values are labelled (a comment line)"
 echo "== monitor: --interval below 1 s is clamped, never more PM table reads (PLATYPUS)"
@@ -205,7 +205,7 @@ grep -E "^ *\[3\] +53\b" <<<"$out" >/dev/null && grep -E "^ *\[63\] +73\b" <<<"$
 [ "$(grep -cE '^ *\[[0-9]+\] ' <<<"$out")" = 4 ] && ok "  ... exactly those four" || bad "the number of raw rows"
 run cpu monitor --once --json --pm-index 3,7,62-63
 jsok "$out" '[r["index"] for r in d["raw"]["values"]] == [3,7,62,63] and d["raw"]["values"][0]["value"] == 53.0 and d["raw"]["label"] == "raw, not interpreted"' "--json: raw.values for those indices, label \"raw, not interpreted\""
-jsok "$out" 'all(r["bits"].startswith("0x") for r in d["raw"]["values"]) and [f for f in d["fields"] if f["key"] == "ppt"][0]["state"] == "not_read"' "  ... the bits are given, and PPT (index 3) still reads \"not_read\" in the same output"
+jsok "$out" 'all(r["bits"].startswith("0x") for r in d["raw"]["values"]) and [f for f in d["fields"] if f["key"] == "ppt"][0]["state"] == "ok"' "  ... the bits are given, and PPT (index 3) reads \"ok\" in the same output"
 python3 -I - "$PM" "$TMP/pmnan" <<'PY'
 import shutil, struct, sys
 shutil.copytree(sys.argv[1], sys.argv[2])
@@ -298,20 +298,19 @@ out=$(SRS_TEST_CYCLER_FAULT=int cli cpu checks boost --yes </dev/null 2>&1); rc=
 out=$(SRS_TEST_CPUSEE_KMSG_EPERM=1 cli cpu checks boost --yes </dev/null 2>&1); rc=$?
 [ $rc = 3 ] && has "$out" "not watched" "machine checks not watched (restricted log): exit 3, never clean" || { bad "unwatched machine checks: exit $rc"; echo "$out" | tail -8; }
 out=$(cli cpu checks stretch --yes </dev/null 2>&1); rc=$?
-[ $rc = 3 ] && has "$out" "Clock stretch & frequency (4.0)" "stretch: the table is printed" && grep -qiE "not (measured|available)|needs" <<<"$out" && ok "  ... exit 3: stretching could not be measured (its basis waits for C-1), never \"no stretching\"" \
+[ $rc != 2 ] && has "$out" "Clock stretch & frequency (4.0)" "stretch: the table is printed (clk_req = 317+i is mapped at C-1, so the request is read)" && hasnt "$out" "not available in 4.0" "  ... and it no longer says \"not available in 4.0\"" \
     || { bad "stretch: exit $rc"; echo "$out" | tail -12; }
-out=$(cli cpu checks efficiency --yes </dev/null 2>&1); rc=$?
-[ $rc = 3 ] && has "$out" "confirmed at the owner's check (C-1)" "efficiency before C-1: exit 3 with the C-1 words, no load" || { bad "efficiency before C-1: exit $rc"; echo "$out" | tail -5; }
-out=$(SRS_TEST_CPUSEE_EFF_LAX=1 SRS_TEST_CPUSEE_CONFIRMED=ppt cli cpu checks efficiency --yes </dev/null 2>&1); rc=$?
-[ $rc = 0 ] && has "$out" "Efficiency (4.0)" "efficiency with the test hook's confirmation: runs, exit 0 with a score" || { bad "efficiency with the hook: exit $rc"; echo "$out" | tail -12; }
+out=$(SRS_TEST_CPUSEE_EFF_LAX=1 cli cpu checks efficiency --yes </dev/null 2>&1); rc=$?
+[ $rc = 0 ] && has "$out" "Efficiency (4.0)" "efficiency with no hook: PPT is confirmed at C-1, so it runs, exit 0 with a score" || { bad "efficiency without the hook: exit $rc"; echo "$out" | tail -12; }
+hasnt "$out" "confirmed at the owner's check (C-1)" "  ... and no C-1 refusal words"
 out=$(cli cpu checks vf --yes </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && has "$out" "V/F picture (4.0)" "vf: runs, exit 0" || { bad "vf: exit $rc"; echo "$out" | tail -12; }
-echo "== an unconfirmed clock basis (eCLK 104) is never exit 0 (one shared result rule with the Checks tab)"
+echo "== eCLK 104: the PM clock is 100 MHz based (C-1), so it is scaled and the result is firm (exit 0)"
 out=$(SRS_BASE_CLOCK_MHZ=104 cli cpu checks vf --yes </dev/null 2>&1); rc=$?
-[ $rc = 3 ] && has "$out" "unconfirmed" "vf at eCLK 104: exit 3, the clock basis is said" || { bad "vf at eCLK 104: exit $rc (want 3)"; echo "$out" | tail -6; }
-hasnt "$out" "mV per 100 MHz" "  ... and no slope is stated while the basis is open (C-1)"
-out=$(SRS_BASE_CLOCK_MHZ=104 SRS_TEST_CPUSEE_EFF_LAX=1 SRS_TEST_CPUSEE_CONFIRMED=ppt cli cpu checks efficiency --yes </dev/null 2>&1); rc=$?
-[ $rc = 3 ] && ok "efficiency at eCLK 104 (PPT confirmed by the hook): exit 3" || { bad "efficiency at eCLK 104: exit $rc (want 3)"; echo "$out" | tail -6; }
+[ $rc = 0 ] && has "$out" "V/F picture (4.0)" "vf at eCLK 104: exit 0, a table" || { bad "vf at eCLK 104: exit $rc (want 0)"; echo "$out" | tail -6; }
+hasnt "$out" "unconfirmed" "  ... no \"unconfirmed\" basis words (the basis is decided)"
+out=$(SRS_BASE_CLOCK_MHZ=104 SRS_TEST_CPUSEE_EFF_LAX=1 cli cpu checks efficiency --yes </dev/null 2>&1); rc=$?
+[ $rc = 0 ] && ok "efficiency at eCLK 104: exit 0" || { bad "efficiency at eCLK 104: exit $rc (want 0)"; echo "$out" | tail -6; }
 
 echo "== boost where no core clock could be read is not a clean run"
 cp -r "$R" "$TMP/root-noclk" 2>/dev/null; rm -f "$TMP"/root-noclk/sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq

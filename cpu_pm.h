@@ -10,9 +10,10 @@
  * (every pm_table read makes the driver fetch a fresh table from the SMU).
  *
  * Three kinds of row (task 3, research note ~/Documents/srs-40-octool/research-pm-map.md sections 2 and 10, rulings C1-1/C1-6):
- *   checked:     the nine fields of 2.6.0 (checked on a 7800X3D); checked = 1;
+ *   checked:     the nine fields of 2.6.0 and, since the C-1 confirmation commit (2026-12-07, a Ryzen 7 7800X3D), PPT limit / PPT
+ *                (2 / 3), TDC limit / TDC (8 / 9), EDC limit / EDC (61 / 62) and THM limit (10): prov = 0, checked = 1, the C-1 result in source;
  *   MAPPED:      both named sources agree (VDDCR_SOC 52, VDD_MISC 57, CLDO_VDDP 268); shown, checked = 0 until step C-1;
- *   PROVISIONAL: prov = 1 (PPT limit / value, TDC limit / value, THM limit, EDC limit / value). Built, but every 4.0 view
+ *   PROVISIONAL: prov = 1 (none left in 0x540104 after the C-1 commit; the mechanism stays for the next table). Built, but every 4.0 view
  *                shows them "not read (waits for a check on a real CPU)": cpm_get() gives CPM_NOT_READ. A disputed index has
  *                a second candidate (alt_index); the raw values of both are kept in cpm_vals.cand[] for C-1's raw dump only.
  *                The 3.2 report keeps reading PPT limit (2) and PPT (3) through v[] / have[] as before (sec_cpu.c only).
@@ -21,8 +22,8 @@
  * file and no run-time switch unlocks a field on a user's PC: the map is about the table version, not one PC. Test hook only:
  * SRS_TEST_CPUSEE_CONFIRMED=key[=index],... with SRS_TESTING=1 treats the named provisional rows as confirmed at that
  * candidate (the first one without "=index"), so the 4.0 views can be tested with values.
- * Not mapped (no row, every view shows "not mapped"): THM value (it is index 11, CPMF_HOTSPOT), SoC power / current,
- * VDDIO_MEM, per-core power / C0 / requested clock, tjmax, fmax, pbo_scalar.
+ * Not mapped (no row, every view shows "not mapped"): (index 11, CPMF_HOTSPOT, is the SMU Tctl, labelled THM / Tctl since C-1), SoC power / current,
+ * VDDIO_MEM, per-core power / C0, tjmax, fmax, pbo_scalar.
  *
  * Every 4.0 consumer (Monitor, limiter, Per core, efficiency, cpu monitor --json, [cpu-monitor], chain D) reads fields
  * ONLY through cpm_get(), never v[] directly.
@@ -48,7 +49,7 @@ enum {
     CPMF_TDC_LIMIT, CPMF_TDC, CPMF_THM_LIMIT, CPMF_EDC_LIMIT, CPMF_EDC,
     CPMF_N
 };
-enum { CPMC_VOLT, CPMC_TEMP, CPMC_CLK_EFF, CPMC_N };
+enum { CPMC_VOLT, CPMC_TEMP, CPMC_CLK_EFF, CPMC_CLK_REQ, CPMC_N };
 
 /* prov: 1 = provisional (CPM_NOT_READ in every 4.0 view); alt_index: a disputed index's second candidate (-1 = none).
    lo / hi: the valid range, both inclusive - except the four limit rows (PPT / TDC / EDC / THM limit, IR-17): > lo. */
@@ -65,7 +66,7 @@ typedef struct {
 const cpm_field  *cpm_fields(unsigned version, int *n);    /* NULL = layout not known */
 const cpm_cfield *cpm_cfields(unsigned version, int *n);
 const cpm_field  *cpm_field_by_key(unsigned version, const char *key);   /* NULL = no row for that version */
-/* the same for the per-core rows (volt, temp, clk_eff; a future "clk_req" when C-1 confirms a requested clock); NULL = no row */
+/* the same for the per-core rows (volt, temp, clk_eff; clk_req = 317+i, the busy / requested clock, and clk_eff = 325+i, the sleep-inclusive one, since C-1); NULL = no row */
 const cpm_cfield *cpm_cfield_by_key(unsigned version, const char *key);
 
 /* THE accessor for every 4.0 consumer: CPM_OK and *out, or CPM_NOT_MAPPED / CPM_OUT_OF_RANGE / CPM_NOT_READ (*out is

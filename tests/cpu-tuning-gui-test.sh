@@ -6,9 +6,10 @@
 #   - ctw-build-hook (IR-15): a GUI built with tests/ctw_hook_probe.c (which defines ctw_install_pages) opens the window and the probe's
 #     label is in the Limits tab exactly once, also after closing and opening the window again; the normal srs-gui opens without it
 #   - --gui-open=cputune opens the window; the tab titles in order; the bottom row; the window at most 1600 pixels wide at its smallest
-#   - the Monitor: the limits say "not read (waits for a check on a real CPU)"; with SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt "55.5 W of
-#     140 W" and a "Held back by" line that is not "not held back" (three limits are still not read); the chart holds readings; the
-#     machine-check strip says "0 corrected, 0 uncorrected or deferred" from an empty log, green only then
+#   - the Monitor: the limits read their numbers with no hook (PPT / TDC / EDC / THM were confirmed at the C-1 commit, 2026-12-07:
+#     "55.5 W of 140 W" ...), "Held back by" is the green line when all four are read and none is near, VDDP-like fields keep their
+#     "not checked" mark; the chart holds readings and draws the PPT; the machine-check strip says "0 corrected, 0 uncorrected or
+#     deferred" from an empty log, green only then
 #   - t_ctw_reasons: no driver: the cure sentence and no number; a restricted kernel log: "not checked", never green; test mode
 #     without SRS_RSMU_DIR: "test mode: the real CPU is never read" and no BLOCKED line in the fake log (fake-sysfs.so)
 #   - Per core: 2 rows; the CO column "needs the ryzen_smu driver"; the star on the best CPPC rank; "-" with "not mapped for this PM table"
@@ -129,47 +130,48 @@ has "$TMP/o1" "tabs: Monitor | Per core | Checks | Limits | Curve Optimizer | Pr
 has "$TMP/o1" "buttons: _Guide | _Copy report" "the bottom row: Guide and Copy report"
 w=$(sed -n 's/^window width: \([0-9]*\) (smallest \([0-9]*\), natural [0-9]*)$/\1 \2/p' "$TMP/o1" | tail -1)
 [ -n "$w" ] && [ "${w% *}" -le 1600 ] && [ "${w#* }" -le 1600 ] && ok "the window is ${w% *} pixels wide (smallest ${w#* }), at most 1600" || bad "window width '$w'"
-for k in PPT TDC EDC THM; do
+for kv in "PPT|55.5 W of 140 W (40 %)" "TDC|49.0 A of 108 A (45 %)" "EDC|72.0 A of 161 A (45 %)" "THM|51.0 °C of 90 °C (57 %)"; do
+    k=${kv%%|*}; want=${kv#*|}
     t=$(val "$TMP/o1" "tile $k")
-    [ "$t" = "$NOTREAD" ] && ok "Monitor: $k limit '$NOTREAD'" || bad "Monitor: $k is '$t'"
+    [ "$t" = "$want" ] && ok "Monitor: $k limit reads '$want' with no hook (confirmed at C-1)" || bad "Monitor: $k is '$t' (want '$want')"
 done
-has "$TMP/o1" "held-back: not known (the limits are not read)" "Held back by: not known (nothing read is a limit)"
+t=$(val "$TMP/o1" held-back)
+case "$t" in "Not held by a power, current or temperature limit"*) ok "Held back by: all four limits are read and checked, none is near: the green line";; *) bad "Held back by: '$t'";; esac
 has "$TMP/o1" "tile VCORE: 1.271 V" "VCORE (checked) from the made-up table"
 has "$TMP/o1" "tile SoC: 1.052 V (not checked on a real CPU yet)" "SoC voltage (mapped, not checked on a real CPU yet): shown with its mark"
 has "$TMP/o1" "tile FCLK/UCLK/MCLK: 2000 / 1500 / 3000 MHz" "FCLK / UCLK / MCLK"
 has "$TMP/o1" "mce: Machine checks since boot: 0 corrected, 0 uncorrected or deferred" "the strip: 0 corrected, 0 uncorrected or deferred from an empty log"
 has "$TMP/o1" "mce-color: green" "  ... green, and only because the whole log was read"
 n=$(sed -n 's/^chart: n=\([0-9]*\) .*/\1/p' "$TMP/o1"); [ -n "$n" ] && [ "$n" -ge 1 ] && ok "the chart holds $n reading(s)" || bad "the chart: $(grep '^chart' "$TMP/o1")"
-has "$TMP/o1" "chart: n=$n ppt=nan clk=4317 src=1" "  ... the PPT is provisional, so the chart draws none (nan); the clock is the SMU's (4317 MHz)"
+has "$TMP/o1" "chart: n=$n ppt=55.5 " "  ... the PPT (confirmed at C-1) is on the chart"
 s1=$(val "$TMP/o1" samples); [ -n "$s1" ] && [ "$s1" -ge 2 ] && ok "the window sampled $s1 times in 2.6 s (once a second)" || bad "samples: '$s1'"
 has "$TMP/o2" "current tab: 1" "the Per core tab"
 has "$TMP/o2" "rows: 2" "Per core: 2 rows on the 2 x 2 made-up topology"
 has "$TMP/o2" "columns: [Core] [Effective clock] [Requested clock] [Voltage] [Temperature] [Power] [C0 %] [CO] [CPPC rank] [Threads]" "Per core: the columns"
-grep -qE '^row [01]: Core 0 \| 4317 MHz \| -~ \| 1\.301 V \| 40\.5 ' "$TMP/o2" && ok "  ... core 0: the SMU clock 4317 MHz, requested '-' (the ~ marks a grey cell), voltage 1.301 V, temperature 40.5" || { bad "core 0's row"; grep '^row' "$TMP/o2"; }
+grep -qE '^row [01]: Core 0 \| 4[34][0-9][0-9] MHz \| 4[34][0-9][0-9] MHz \| 1\.301 V \| 40\.5 ' "$TMP/o2" && ok "  ... core 0: the SMU effective clock (index 325: 4.325 GHz x this PC's eCLK ratio, about 4.4 GHz) and the requested clock (317, clk_req, 4.317 GHz x the ratio), voltage 1.301 V, temperature 40.5" || { bad "core 0's row"; grep '^row' "$TMP/o2"; }
 grep -E '^row [01]: Core 0 ' "$TMP/o2" | grep -q "needs the ryzen_smu driver" && ok "  ... the CO column: needs the ryzen_smu driver (the made-up root has none)" || { bad "the CO column"; grep '^row' "$TMP/o2"; }
 grep -E '^row [01]: Core 1 ' "$TMP/o2" | grep -qF "★ 236" && ok "  ... the star on the best CPPC rank (core 1, 236)" || { bad "the star"; grep '^row' "$TMP/o2"; }
 grep -E '^row [01]: Core 0 ' "$TMP/o2" | grep -qF "★" && bad "  ... core 0 is starred" || ok "  ... core 0 (rank 196) is not starred"
 grep -E '^row [01]: Core 0 ' "$TMP/o2" | grep -q "| 0,2$" && ok "  ... the threads of core 0: 0,2" || bad "the threads"
-has "$TMP/o2" "not mapped for this PM table" "Per core says what a \"-\" means: not mapped for this PM table"
+has "$TMP/o2" "not mapped for this PM table" "Per core says what a \"-\" means: not mapped for this PM table (power and C0)"
 has "$L" "script: quit" "the script closed the window and SRS"
 grep -q "SRS-TEST: cpu tuning sampler stopped" "$TMP/gui-open.out" && ok "closing the window stopped the sampler (the SRS-TEST line)" || bad "no 'sampler stopped' line"
 
-echo "== SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt: the numbers and the limiter line"
+echo "== the numbers, the limiter line and Copy report (the test hook has nothing left to unlock, so none is set)"
 gui conf "$GUI" "wait 1800
 dump
 copy
 dump
-quit" SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt
+quit"
 sect "$TMP/gui-conf.log" 1 >"$TMP/c1"
 has "$TMP/c1" "tile PPT: 55.5 W of 140 W" "PPT with its limit: 55.5 W of 140 W"
 t=$(val "$TMP/c1" held-back)
-case "$t" in "Not held back by the limits that were read (1 of 4 read"*) ok "Held back by: only one limit read, so not claimed as \"not held back\" ($t)";; *) bad "Held back by: '$t'";; esac
-t=$(val "$TMP/c1" "tile TDC"); [ "$t" = "$NOTREAD" ] && ok "the other limits are still 'not read'" || bad "TDC: $t"
+case "$t" in "Not held by a power, current or temperature limit"*) ok "Held back by: the green line, all four limits read and checked ($t)";; *) bad "Held back by: '$t'";; esac
+t=$(val "$TMP/c1" "tile TDC"); [ "$t" = "49.0 A of 108 A (45 %)" ] && ok "the TDC limit is read too" || bad "TDC: $t"
 has "$TMP/c1" "chart: n=" "the chart is there"
 sect "$TMP/gui-conf.log" 2 >"$TMP/c2"
 t=$(val "$TMP/c2" "copied-held")
-case "$t" in "Held back by"*"Not held back by the limits that were read (1 of 4 read; TDC, EDC, THM not read"*) ok "Copy report: the same rule (I-4): $t";; *) bad "Copy report's Held back by line: '$t'";; esac
-has "$TMP/c2" "copied-not-held-by: 0" "  ... never \"Not held by a power, current or temperature limit\" with one of four limits read"
+case "$t" in "Held back by"*"Not held by a power, current or temperature limit"*) ok "Copy report: the same rule (I-4): $t";; *) bad "Copy report's Held back by line: '$t'";; esac
 grep -qE '^chart: n=[0-9]+ ppt=55\.5 ' "$TMP/c1" && ok "  ... with the confirmed PPT (55.5 W) on it" || bad "the chart's PPT: $(grep '^chart' "$TMP/c1")"
 
 echo "== t_ctw_reasons: no driver, a restricted kernel log, test mode without SRS_RSMU_DIR"
@@ -306,8 +308,8 @@ gui ro "$GUI" "wait 1800
 dump
 quit"
 sect "$TMP/gui-ro.log" 1 >"$TMP/r1"
-for k in PPT TDC EDC THM; do
-    has "$TMP/r1" "ro limits $k: $NOTREAD | shown" "Limits: the $k limit row says '$NOTREAD' by default"
+for kv in "PPT|55.5 W of 140 W (40 %)" "TDC|49.0 A of 108 A (45 %)" "EDC|72.0 A of 161 A (45 %)" "THM|51.0 °C of 90 °C (57 %)"; do
+    has "$TMP/r1" "ro limits ${kv%%|*}: ${kv#*|} | shown" "Limits: the ${kv%%|*} limit row reads '${kv#*|}' by default (C-1)"
 done
 has "$TMP/r1" "ro limits boost: on | shown" "Limits: boost from sysfs (on)"
 has "$TMP/r1" "ro limits epp: balance_performance | shown" "Limits: EPP from sysfs"
@@ -316,8 +318,8 @@ has "$TMP/r1" "ro limits fmax: Fmax and the PBO scalar are shown with CPU writes
 has "$TMP/r1" "ro limits bios: Your BIOS keeps the permanent values. | shown" "Limits: 'Your BIOS keeps the permanent values.'"
 has "$TMP/r1" "ro profiles heading: Values in effect now | shown" "Profiles: 'Values in effect now'"
 has "$TMP/r1" "ro profiles saved: Saved profiles arrive with CPU writes (4.0). | shown" "Profiles: the one 'Saved profiles arrive ...' line"
-for k in PPT TDC EDC THM; do
-    has "$TMP/r1" "ro profiles $k: $NOTREAD | shown" "Profiles: the $k limit in effect says '$NOTREAD' by default"
+for kv in "PPT|140 W" "TDC|108 A" "EDC|161 A" "THM|90 °C"; do
+    has "$TMP/r1" "ro profiles ${kv%%|*}: ${kv#*|} | shown" "Profiles: the ${kv%%|*} limit in effect reads '${kv#*|}' by default (C-1)"
 done
 has "$TMP/r1" "ro profiles boost: on | shown" "Profiles: boost in effect"
 has "$TMP/r1" "ro profiles epp: balance_performance | shown" "Profiles: EPP in effect"
@@ -326,14 +328,6 @@ has "$TMP/r1" "ro co line: CO: needs the ryzen_smu driver" "Curve Optimizer: the
 has "$TMP/r1" "ro profiles co: CO: needs the ryzen_smu driver" "Profiles: the CO in effect says why it is not read"
 grep -q "^ro buttons: 0" "$TMP/r1" && ok "Limits, Curve Optimizer and Profiles hold no button here (nothing looks like a change control)" || bad "buttons on the read-only tabs: $(grep '^ro buttons' "$TMP/r1")"
 grep -q "^ro mnemonics: 0" "$TMP/r1" && ok "no Alt+letter label on the three tabs' bodies" || bad "mnemonics: $(grep '^ro mnemonics' "$TMP/r1")"
-gui rocon "$GUI" "wait 1800
-dump
-quit" SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt
-sect "$TMP/gui-rocon.log" 1 >"$TMP/r2"
-has "$TMP/r2" "ro limits PPT: 55.5 W of 140 W (40 %) | shown" "Limits (confirmation hook): PPT 55.5 W of 140 W"
-has "$TMP/r2" "ro limits TDC: $NOTREAD | shown" "  ... TDC still not read"
-has "$TMP/r2" "ro profiles PPT: 140 W | shown" "Profiles (confirmation hook): the PPT limit in effect, 140 W"
-has "$TMP/r2" "ro profiles TDC: $NOTREAD | shown" "  ... TDC still not read"
 gui rono "$GUI" "wait 1800
 dump
 quit" SRS_RSMU_DIR=$TMP/none
@@ -630,7 +624,7 @@ dump
 quit" $CK SRS_TEST_CPUSEE_FAKE_GAP=0:4.0
 sect "$TMP/gui-ckstretch.log" 1 >"$TMP/s1"
 grep -E '^checks row [0-9]+: Core 0 ' "$TMP/s1" | grep -q "stretching.*color=red" && ok "Core 0 (made-up gap 4 %): \"stretching\", red" || { bad "Core 0's row"; grep '^checks' "$TMP/s1"; }
-grep -E '^checks row [0-9]+: Core 1 ' "$TMP/s1" | grep -q "not measured.*color=orange" && ok "Core 1 (no gap measurable): \"not measured\", orange, never green" || { bad "Core 1's row"; grep '^checks row' "$TMP/s1"; }
+grep -E '^checks row [0-9]+: Core 1 ' "$TMP/s1" | grep -qE "(stretching).*color=" && ! grep -E '^checks row [0-9]+: Core 1 ' "$TMP/s1" | grep -q "not measured" && ok "Core 1 (the request is read from the PM table, clk_req 317+i, confirmed at C-1): a verdict, not \"not measured\"" || { bad "Core 1's row"; grep '^checks row' "$TMP/s1"; }
 grep -q "^checks result: .*color=red" "$TMP/s1" && ok "the result line is red (stretching found)" || bad "result: $(grep '^checks result' "$TMP/s1")"
 rm -f "$REC"
 gui ckstretch2 "$GUI" "tab 2
@@ -643,8 +637,8 @@ wait 700
 dump
 quit" $CK
 sect "$TMP/gui-ckstretch2.log" 1 >"$TMP/s2"
-grep -E '^checks row ' "$TMP/s2" | grep -q "color=green" && bad "no gap known, but a green row" || ok "no requested clock known (the 4.0 default): no row is green"
-grep -E '^checks row ' "$TMP/s2" | grep -qi "no stretching seen" && bad "\"no stretching seen\" without a measurement" || ok "  ... and none says \"no stretching seen\""
+grep -E '^checks row ' "$TMP/s2" | grep -q "not measured" && bad "a row says not measured although the PM table has the requested clock (clk_req, C-1)" || ok "the requested clock is read from the PM table (clk_req 317+i, confirmed at C-1): no row says \"not measured\""
+[ "$(grep -cE '^checks row ' "$TMP/s2")" = 2 ] && ok "  ... both cores have a row with a verdict" || bad "the stretch rows: $(grep '^checks row' "$TMP/s2")"
 
 echo "== a wrong result is red and never green"
 rm -f "$REC"
@@ -831,7 +825,7 @@ n=$(grep -cE '^checks row [0-9]+: Core [01] ' "$TMP/v1c")
 [ "$n" = 2 ] && ok "V/F: one row per core (2)" || { bad "V/F rows: $n"; grep '^checks' "$TMP/v1c"; }
 grep -qE "^checks plot: vf [1-9][0-9]* points drawn" "$TMP/v1c" && ok "  ... and the V/F plot drew its points" || bad "V/F plot: $(grep '^checks plot' "$TMP/v1c")"
 grep -E '^checks row ' "$TMP/v1c" | grep -q "color=green" && bad "a V/F row is green" || ok "  ... no V/F row is green"
-echo "== the same unconfirmed basis (eCLK 104): the Checks tab result is orange, like the CLI's exit 3"
+echo "== eCLK 104: the PM clock is confirmed 100 MHz based (C-1), so V/F is a firm result, like the CLI's exit 0"
 rm -f "$REC"
 gui ckvf104 "$GUI" "tab 2
 wait 400
@@ -843,19 +837,7 @@ wait 800
 dump
 quit" $CK SRS_BASE_CLOCK_MHZ=104
 sect "$TMP/gui-ckvf104.log" 1 >"$TMP/v4"
-grep -qE "^checks result: .*unconfirmed.*color=orange" "$TMP/v4" && ok "V/F at eCLK 104: orange, the unconfirmed basis said" || { bad "V/F at eCLK 104 result: $(grep '^checks result' "$TMP/v4")"; }
-rm -f "$REC"
-gui ckeff0 "$GUI" "tab 2
-wait 400
-ck 3
-startans yes
-ckstart
-wait 700
-dump
-quit" $CK
-sect "$TMP/gui-ckeff0.log" 1 >"$TMP/e0"
-grep -qiE "^checks status: .*confirmed at the owner's check \(C-1\).*color=orange" "$TMP/e0" && ok "Efficiency before the owner's check: refused with the C-1 words (orange), no load" || { bad "Efficiency refusal"; grep '^checks' "$TMP/e0"; }
-has "$TMP/e0" "checks running: 0" "  ... nothing ran"
+grep -qE "^checks result: Done: nothing wrong was found" "$TMP/v4" && ! grep -q "unconfirmed" "$TMP/v4" && ok "V/F at eCLK 104: a firm result, no unconfirmed-basis words (the basis was decided at C-1)" || { bad "V/F at eCLK 104 result: $(grep '^checks result' "$TMP/v4")"; }
 rm -f "$REC"
 gui ckeff "$GUI" "tab 2
 wait 400
@@ -869,7 +851,7 @@ ckstart
 ckwait 40
 wait 700
 dump
-quit" $CK SRS_TEST_CPUSEE_EFF_LAX=1 SRS_TEST_CPUSEE_CONFIRMED=ppt
+quit" $CK SRS_TEST_CPUSEE_EFF_LAX=1   # no confirmation hook: PPT is confirmed at C-1, so Efficiency starts by itself
 sect "$TMP/gui-ckeff.log" 1 >"$TMP/e1"; sect "$TMP/gui-ckeff.log" 2 >"$TMP/e2"
 grep -qE "^checks row 0: [0-9.e+-]+ \|" "$TMP/e1" && ok "Efficiency: a score row (passes per joule)" || { bad "Efficiency row"; grep '^checks' "$TMP/e1"; }
 chg=$(grep -E '^checks row 0: ' "$TMP/e1" | awk -F' [|] ' '{print $6}')

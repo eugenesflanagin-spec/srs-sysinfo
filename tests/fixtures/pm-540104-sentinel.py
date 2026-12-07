@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # tests/fixtures/pm-540104-sentinel.py - a made-up ryzen_smu folder with a PM table 0x540104 of sentinels (SRS 4.0, chain C
 # task 3): every index the map uses (each checked and MAPPED row, each per-core place of 8 cores, and BOTH candidates of each
-# PROVISIONAL row) holds its own distinct value inside that row's range; every other index holds -777, outside every range.
+# formerly PROVISIONAL row; all unlocked at C-1) holds its own distinct value inside that row's range; every other index holds -777, outside every range.
 # A row that read a neighbour, or two rows that shared an index, would decode the wrong sentinel.
 #
 #   python3 -I tests/fixtures/pm-540104-sentinel.py OUTDIR     (writes OUTDIR/pm_table, pm_table_version, pm_table_size, codename)
@@ -40,7 +40,8 @@ S = {
 for i in range(8):
     S[301 + i] = 1.301 + i / 1000   # core voltage (V)
     S[309 + i] = 40.5 + i           # core temperature (C)
-    S[317 + i] = 4.317 + i / 1000   # core effective clock (GHz)
+    S[317 + i] = 4.317 + i / 1000   # core requested (busy) clock (GHz), clk_req (C-1, C1-2)
+    S[325 + i] = 4.325 + i / 1000   # core effective (sleep-inclusive) clock (GHz), clk_eff
 
 assert len(set(S.values())) == len(S), "sentinels must be distinct"
 assert all(0 <= k < N for k in S)

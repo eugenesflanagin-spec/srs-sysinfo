@@ -6,9 +6,8 @@
  * the limiter rule (R-j) names what holds the CPU back. No MSR is read here (MSRs are on demand only, never in a loop).
  *
  * Clock basis (Task 1 item 5): scaling_cur_freq is APERF/MPERF x the measured TSC rate, so it already includes the base
- * clock and is never scaled. The SMU (PM table) effective clock is shown as the table gives it and is NOT scaled until the
- * owner's C-1 check decides its basis (as 3.2 did): cpm_sample.pm_clk_100 = 0. Only when C-1 sets it to 1 is that clock
- * (a figure worked out at a 100 MHz basis) multiplied by cpu_clock_ratio().
+ * clock and is never scaled. The SMU (PM table) clocks are on a 100 MHz basis (decided at C-1 on a 7800X3D,
+ * 2026-12-07: cpm_sample.pm_clk_100 = 1), so they are multiplied by cpu_clock_ratio().
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_CPU_MON_H
@@ -36,7 +35,7 @@ typedef struct {
     double use[4];                      /* PPT TDC EDC THM use %, -1 = not known */
     int limiter;                        /* CPM_LIM_* */
     double tctl;                        /* k10temp Tctl in degrees C, -1 = not found (the THM limit applies to Tctl) */
-    int pm_clk_100;                     /* 1 = the PM effective clock is on a 100 MHz basis (decided at C-1; 0 until then) */
+    int pm_clk_100;                     /* 1 = the PM clocks are on a 100 MHz basis (decided at C-1: 1) */
     double limit_value[4], limit_limit[4];   /* the value / limit each use came from (-1 = not read), for "142 of 142 W" */
     double pm_age_s;                    /* PLATYPUS: the PM table's age (0 = read for this sample; > 0 = the limiter's cached table
                                            of that many seconds ago); -1 = no table */
@@ -67,7 +66,7 @@ const char *cpm_limiter_word(int lim);
    (held by it), "none" (all four limits read and none near), or "partial (N of 4 read)" when fewer than four were read and none of
    those is near: never "none", which would say the CPU is free of every limit. b gets the text, which is also returned */
 const char *cpm_limiter_state(const cpm_sample *s, char *b, size_t n);
-/* the PM column cpmc of core k as real MHz as shown (only CPMC_CLK_EFF; a resting core, a bad state: -1) */
+/* the PM column cpmc of core k as real MHz as shown (the clock columns, CPMC_CLK_EFF and CPMC_CLK_REQ; a resting core, a bad state: -1) */
 double cpm_core_mhz(const cpm_sample *s, int cpmc, int k);
 struct srs_out; struct cs_read_s;
 /* the [cpu-monitor] page; co: the CO read (NULL = none shown) */

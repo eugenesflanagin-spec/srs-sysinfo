@@ -57,7 +57,7 @@ static void t_cpm_known(void)
     char why[200] = "";
     int i, rc;
     t[2] = 140; t[3] = 55.5f; t[11] = 61.2f; t[271] = 1.25f; t[275] = 1.2f;
-    for (i = 0; i < 8; i++) { t[301 + i] = 1.0f + i / 100.0f; t[309 + i] = 40.0f + i; t[317 + i] = 4.5f + i / 10.0f; }
+    for (i = 0; i < 8; i++) { t[301 + i] = 1.0f + i / 100.0f; t[309 + i] = 40.0f + i; t[317 + i] = 4.9f + i / 10.0f; t[325 + i] = 4.5f + i / 10.0f; }
     rc = cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why);
     CHECK(rc == 0, "t_cpm_known: decodes 0x540104 with 8 cores");
     CHECK(v.have[CPMF_PPT_LIMIT] == CPM_OK && NEAR(v.v[CPMF_PPT_LIMIT], 140), "t_cpm_known: PPT limit (2)");
@@ -68,8 +68,9 @@ static void t_cpm_known(void)
     CHECK(v.ncore == 8, "t_cpm_known: ncore");
     CHECK(v.chave[CPMC_VOLT][0] == CPM_OK && NEAR(v.c[CPMC_VOLT][0], 1.0), "t_cpm_known: core 0 voltage (301)");
     CHECK(v.chave[CPMC_TEMP][0] == CPM_OK && NEAR(v.c[CPMC_TEMP][0], 40.0), "t_cpm_known: core 0 temperature (309)");
-    CHECK(v.chave[CPMC_CLK_EFF][0] == CPM_OK && NEAR(v.c[CPMC_CLK_EFF][0], 4.5), "t_cpm_known: core 0 effective clock (317)");
-    CHECK(v.chave[CPMC_CLK_EFF][7] == CPM_OK && NEAR(v.c[CPMC_CLK_EFF][7], 4.5 + 0.7), "t_cpm_known: core 7 effective clock (324)");
+    CHECK(v.chave[CPMC_CLK_EFF][0] == CPM_OK && NEAR(v.c[CPMC_CLK_EFF][0], 4.5), "t_cpm_known: core 0 effective clock (325, C-1)");
+    CHECK(v.chave[CPMC_CLK_EFF][7] == CPM_OK && NEAR(v.c[CPMC_CLK_EFF][7], 4.5 + 0.7), "t_cpm_known: core 7 effective clock (332)");
+    CHECK(v.chave[CPMC_CLK_REQ][0] == CPM_OK && NEAR(v.c[CPMC_CLK_REQ][0], 4.9) && v.chave[CPMC_CLK_REQ][7] == CPM_OK && NEAR(v.c[CPMC_CLK_REQ][7], 5.6), "t_cpm_known: requested clock (317..324, clk_req, C-1)");
 }
 
 static void t_cpm_range(void)
@@ -108,8 +109,8 @@ static void t_cpm_rest_zero(void)
     char why[200] = "";
     int i;
     t[3] = 20;
-    for (i = 0; i < 8; i++) t[317 + i] = 4.5f;
-    t[317 + 7] = 0.0f;
+    for (i = 0; i < 8; i++) t[325 + i] = 4.5f;
+    t[325 + 7] = 0.0f;
     CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0, "t_cpm_rest_zero: decodes");
     CHECK(v.chave[CPMC_CLK_EFF][7] == CPM_OK && v.c[CPMC_CLK_EFF][7] == 0.0, "t_cpm_rest_zero: clock 0.0 is valid, value 0");
 }
@@ -236,8 +237,6 @@ static void hook(const char *testing, const char *confirmed)
     if (confirmed) setenv("SRS_TEST_CPUSEE_CONFIRMED", confirmed, 1); else unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
 }
 
-static int is_prov(int id) { return id == CPMF_PPT_LIMIT || id == CPMF_PPT || id == CPMF_TDC_LIMIT || id == CPMF_TDC || id == CPMF_THM_LIMIT || id == CPMF_EDC_LIMIT || id == CPMF_EDC; }
-
 static void t_cpm_sentinels(void)
 {
     cpm_vals v;
@@ -254,18 +253,18 @@ static void t_cpm_sentinels(void)
     }
     for (i = 0; i < NWV; i++) {
         int id = want_prov[i].id;
-        snprintf(msg, sizeof msg, "t_cpm_sentinels: provisional id %d candidate 0 = %g", id, want_prov[i].c0);
-        CHECK(NEAR(v.cand[id][0], want_prov[i].c0), msg);
-        snprintf(msg, sizeof msg, "t_cpm_sentinels: provisional id %d candidate 1 = %g", id, want_prov[i].c1);
-        CHECK(isnan(want_prov[i].c1) ? isnan(v.cand[id][1]) : NEAR(v.cand[id][1], want_prov[i].c1), msg);
+        x = -1;
+        snprintf(msg, sizeof msg, "t_cpm_sentinels: C-1 confirmed id %d reads its own index's sentinel %g through cpm_get (no second candidate)", id, want_prov[i].c0);
+        CHECK(cpm_get(&v, id, &x) == CPM_OK && NEAR(x, want_prov[i].c0) && row(id)->alt_index == -1, msg);
     }
     CHECK(NEAR(v.v[CPMF_PPT_LIMIT], 142.0) && v.have[CPMF_PPT_LIMIT] == CPM_OK && NEAR(v.v[CPMF_PPT], 53.0) && v.have[CPMF_PPT] == CPM_OK,
           "t_cpm_sentinels: the legacy v[] of PPT limit (2) and PPT (3) as Task 2 decodes them");
     for (k = 0, ok = 1; k < 8; k++)
         ok &= v.chave[CPMC_VOLT][k] == CPM_OK && NEAR(v.c[CPMC_VOLT][k], 1.301 + k / 1000.0) &&
               v.chave[CPMC_TEMP][k] == CPM_OK && NEAR(v.c[CPMC_TEMP][k], 40.5 + k) &&
-              v.chave[CPMC_CLK_EFF][k] == CPM_OK && NEAR(v.c[CPMC_CLK_EFF][k], 4.317 + k / 1000.0);
-    CHECK(ok, "t_cpm_sentinels: the per-core lists 301 / 309 / 317 (8 places each) decode their sentinels");
+              v.chave[CPMC_CLK_EFF][k] == CPM_OK && NEAR(v.c[CPMC_CLK_EFF][k], 4.325 + k / 1000.0) &&
+              v.chave[CPMC_CLK_REQ][k] == CPM_OK && NEAR(v.c[CPMC_CLK_REQ][k], 4.317 + k / 1000.0);
+    CHECK(ok, "t_cpm_sentinels: the per-core lists 301 / 309 / 317 (clk_req) / 325 (clk_eff) (8 places each) decode their sentinels");
     /* every row of the map is one of the checked ids above */
     {
         const cpm_field *f = cpm_fields(0x540104, &n);
@@ -311,57 +310,51 @@ static void t_cpm_mapped_rows(void)
           "t_cpm_mapped_rows: VDDCR_SOC 2.5 V is out of range, the table is not refused");
 }
 
+/* C-1 confirmation commit (2026-12-07, Ryzen 7 7800X3D): the seven limit / value rows are no longer provisional. cpm_get gives their
+   numbers with no hook; the unlock mechanism (prov, alt_index, SRS_TEST_CPUSEE_CONFIRMED) is kept for the next table but 0x540104 has
+   no provisional row left, so the hook can change nothing here (the CPM_NOT_READ state itself is tested in cpu_mon_unit.c) */
 static void t_cpm_provisional_hidden(void)
 {
     cpm_vals v;
     char msg[200];
-    int i;
+    int i, n, k, bad = 0;
     double x;
+    const cpm_field *f;
     hook(NULL, NULL);
-    CHECK(sent_n == CPM_NFLOAT && decode_sentinel(&v), "t_cpm_provisional_hidden: the sentinel table decodes");
+    CHECK(sent_n == CPM_NFLOAT && decode_sentinel(&v), "t_cpm_c1_unlocked: the sentinel table decodes");
     for (i = 0; i < NWV; i++) {
-        const cpm_field *f = row(want_prov[i].id);
+        f = row(want_prov[i].id);
         x = -12345;
-        snprintf(msg, sizeof msg, "t_cpm_provisional_hidden: %s is provisional, CPM_NOT_READ and no value", f ? f->key : "?");
-        CHECK(f && f->prov == 1 && cpm_get(&v, want_prov[i].id, &x) == CPM_NOT_READ && x == -12345, msg);
+        snprintf(msg, sizeof msg, "t_cpm_c1_unlocked: %s is confirmed (prov 0, checked 1, alt_index -1, the C-1 result in source) and reads its value", f ? f->key : "?");
+        CHECK(f && f->prov == 0 && f->checked == 1 && f->alt_index == -1 && strstr(f->source, "C-1 2026-12-07") &&
+              cpm_get(&v, want_prov[i].id, &x) == CPM_OK && NEAR(x, want_prov[i].c0), msg);
     }
-    CHECK(v.have[CPMF_TDC_LIMIT] == CPM_NOT_READ && v.have[CPMF_TDC] == CPM_NOT_READ && v.have[CPMF_THM_LIMIT] == CPM_NOT_READ &&
-          v.have[CPMF_EDC_LIMIT] == CPM_NOT_READ && v.have[CPMF_EDC] == CPM_NOT_READ && v.v[CPMF_TDC] == 0 && v.v[CPMF_EDC] == 0,
-          "t_cpm_provisional_hidden: the new provisional rows are CPM_NOT_READ in have[], no value in v[]");
-    CHECK(v.have[CPMF_PPT] == CPM_OK && NEAR(v.v[CPMF_PPT], 53) && v.have[CPMF_PPT_LIMIT] == CPM_OK && NEAR(v.v[CPMF_PPT_LIMIT], 142),
-          "t_cpm_provisional_hidden: legacy 2 / 3 stay decoded in v[] / have[] for the 3.2 report");
-    {
-        int n, k, bad = 0;
-        const cpm_field *f = cpm_fields(0x540104, &n);
-        for (k = 0; f && k < n; k++) if (f[k].prov != is_prov(f[k].id)) bad++;
-        CHECK(f && !bad, "t_cpm_provisional_hidden: exactly the seven limit rows are provisional");
-    }
+    CHECK(v.have[CPMF_TDC_LIMIT] == CPM_OK && v.have[CPMF_TDC] == CPM_OK && v.have[CPMF_THM_LIMIT] == CPM_OK &&
+          v.have[CPMF_EDC_LIMIT] == CPM_OK && v.have[CPMF_EDC] == CPM_OK && NEAR(v.v[CPMF_TDC], 49) && NEAR(v.v[CPMF_EDC], 72),
+          "t_cpm_c1_unlocked: have[] / v[] carry the unlocked rows");
+    f = cpm_fields(0x540104, &n);
+    for (k = 0; f && k < n; k++) if (f[k].prov) bad++;
+    CHECK(f && !bad, "t_cpm_c1_unlocked: no provisional row is left on 0x540104");
+    f = row(CPMF_CLDO_VDDP);
+    CHECK(f && f->checked == 0 && f->prov == 0 && strstr(f->source, "C-1") == NULL, "t_cpm_c1_unlocked: VDDP is NOT unlocked (BIOS Auto, nothing to compare): checked 0");
+    CHECK(!strcmp(row(CPMF_HOTSPOT)->label, "THM / Tctl"), "t_cpm_c1_unlocked: index 11 is labelled THM / Tctl");
+    CHECK(cpm_field_state(0x540104, CPMF_PPT) == CPM_OK && cpm_field_state(0x540104, CPMF_EDC) == CPM_OK && cpm_field_state(0x540104, CPMF_THM_LIMIT) == CPM_OK,
+          "t_cpm_c1_unlocked: cpm_field_state says CPM_OK before any table is read");
 }
 
+/* the hook (SRS_TESTING=1 + SRS_TEST_CPUSEE_CONFIRMED) has nothing to unlock any more; it must change nothing, in either direction */
 static void t_cpm_provisional_unlock(void)
 {
     cpm_vals v;
     double x;
     CHECK(sent_n == CPM_NFLOAT && decode_sentinel(&v), "t_cpm_provisional_unlock: the sentinel table decodes");
     hook("1", "ppt=7,edc=63,tdc_limit");
-    x = -1; CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_OK && NEAR(x, 57), "t_cpm_provisional_unlock: ppt=7 gives index 7's value");
-    x = -1; CHECK(cpm_get(&v, CPMF_EDC, &x) == CPM_OK && NEAR(x, 73), "t_cpm_provisional_unlock: edc=63 gives index 63's value");
-    x = -1; CHECK(cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_OK && NEAR(x, 108), "t_cpm_provisional_unlock: tdc_limit without =index gives index 8's");
-    CHECK(cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_NOT_READ, "t_cpm_provisional_unlock: \"ppt\" does not unlock ppt_limit");
-    CHECK(cpm_get(&v, CPMF_TDC, &x) == CPM_NOT_READ, "t_cpm_provisional_unlock: \"tdc_limit\" does not unlock tdc");
-    CHECK(cpm_get(&v, CPMF_THM_LIMIT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_EDC_LIMIT, &x) == CPM_NOT_READ,
-          "t_cpm_provisional_unlock: rows not named stay CPM_NOT_READ");
-    CHECK(NEAR(v.v[CPMF_PPT], 53), "t_cpm_provisional_unlock: the legacy v[PPT] stays index 3's (the hook changes cpm_get only)");
-    hook("1", "ppt,edc");
-    x = -1; CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_OK && NEAR(x, 53), "t_cpm_provisional_unlock: ppt without =index: the first candidate (3)");
-    x = -1; CHECK(cpm_get(&v, CPMF_EDC, &x) == CPM_OK && NEAR(x, 72), "t_cpm_provisional_unlock: edc without =index: the first candidate (62)");
-    hook("1", "ppt=5,edc=64,vddcr_soc,nonsense=1");
-    CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_EDC, &x) == CPM_NOT_READ,
-          "t_cpm_provisional_unlock: an index that is not a candidate unlocks nothing");
+    x = -1; CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_OK && NEAR(x, 53), "t_cpm_provisional_unlock: ppt=7 changes nothing: the value is index 3's");
+    x = -1; CHECK(cpm_get(&v, CPMF_EDC, &x) == CPM_OK && NEAR(x, 72), "t_cpm_provisional_unlock: edc=63 changes nothing: the value is index 62's");
     x = -1; CHECK(cpm_get(&v, CPMF_VDDCR_SOC, &x) == CPM_OK && NEAR(x, 1.052), "t_cpm_provisional_unlock: a MAPPED key in the hook changes nothing");
-    hook("1", "ppt=3, edc=62");
-    x = -1; CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_OK && NEAR(x, 53), "t_cpm_provisional_unlock: ppt=3 (the first candidate named)");
+    CHECK(NEAR(v.v[CPMF_PPT], 53), "t_cpm_provisional_unlock: the legacy v[PPT] stays index 3's");
     hook(NULL, NULL);
+    x = -1; CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_OK && NEAR(x, 53), "t_cpm_provisional_unlock: no hook: the same values");
 }
 
 /* review M-13: the test switch refuses to work when SRS_RSMU_DIR (or a link to it) is the REAL /sys, with a message */
@@ -373,20 +366,19 @@ static void t_cpm_hook_refuses_real_sys(void)
     const char *d;
     CHECK(sent_n == CPM_NFLOAT && decode_sentinel(&v), "t_cpm_hook_refuses_real_sys: the sentinel table decodes");
     hook("1", "ppt_limit,tdc_limit");
-    x = -1; CHECK(cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_OK, "t_cpm_hook_refuses_real_sys: (control) with no SRS_RSMU_DIR the hook unlocks ppt_limit");
     setenv("SRS_RSMU_DIR", "/sys/kernel/ryzen_smu_drv", 1);
     CHECK(cpm_test_roots_safe(why, sizeof why) == -1 && strstr(why, "real"), "t_cpm_hook_refuses_real_sys: SRS_RSMU_DIR = the real driver folder: refused, with the reason");
-    CHECK(cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_NOT_READ, "t_cpm_hook_refuses_real_sys: ... and the hook unlocks nothing (fail closed)");
+    x = -1; CHECK(cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_OK && NEAR(x, 142), "t_cpm_hook_refuses_real_sys: ... and the confirmed PPT limit reads on its own, hook or not");
     setenv("SRS_TESTING", "1", 1);
     d = cpm_report_dir(why, sizeof why);
     CHECK(d == NULL && strstr(why, "never"), "t_cpm_hook_refuses_real_sys: test mode: cpm_report_dir will not name the real folder");
     snprintf(link, sizeof link, "%s/to-sys", scratch);
     if (!symlink("/sys/kernel", link)) {   /* a link to the real /sys is the same thing */
         setenv("SRS_RSMU_DIR", link, 1);
-        CHECK(cpm_test_roots_safe(why, sizeof why) == -1 && cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_NOT_READ, "t_cpm_hook_refuses_real_sys: a link to /sys/kernel: refused too");
+        CHECK(cpm_test_roots_safe(why, sizeof why) == -1, "t_cpm_hook_refuses_real_sys: a link to /sys/kernel: refused too");
     }
     setenv("SRS_RSMU_DIR", scratch, 1);
-    CHECK(cpm_test_roots_safe(why, sizeof why) == 0 && cpm_get(&v, CPMF_PPT_LIMIT, &x) == CPM_OK, "t_cpm_hook_refuses_real_sys: a made-up folder: the hook works");
+    CHECK(cpm_test_roots_safe(why, sizeof why) == 0, "t_cpm_hook_refuses_real_sys: a made-up folder: the switches are allowed");
     unsetenv("SRS_RSMU_DIR");
     hook(NULL, NULL);
 }
@@ -396,19 +388,19 @@ static void t_cpm_no_unlock_outside_tests(void)
     cpm_vals v;
     double x;
     CHECK(sent_n == CPM_NFLOAT && decode_sentinel(&v), "t_cpm_no_unlock_outside_tests: the sentinel table decodes");
-    hook(NULL, "ppt=7,edc=63,tdc_limit,tdc,thm_limit,edc_limit,ppt_limit");
-    CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_EDC, &x) == CPM_NOT_READ,
-          "t_cpm_no_unlock_outside_tests: no SRS_TESTING: the hook is ignored");
+    hook(NULL, "ppt=7,edc=63,tdc_limit,tdc,thm_limit,edc_limit,ppt_limit,cldo_vddp");
+    CHECK(row(CPMF_CLDO_VDDP)->checked == 0 && row(CPMF_CLDO_VDDP)->prov == 0, "t_cpm_no_unlock_outside_tests: no hook marks VDDP checked (the map is a flag in the row, not a switch)");
+    x = -1; CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_OK && NEAR(x, 53), "t_cpm_no_unlock_outside_tests: no SRS_TESTING: PPT is index 3's, the hook does nothing");
     hook("0", "ppt=7,tdc_limit");
-    CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_NOT_READ, "t_cpm_no_unlock_outside_tests: SRS_TESTING=0: ignored");
+    x = -1; CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_OK && NEAR(x, 53), "t_cpm_no_unlock_outside_tests: SRS_TESTING=0: the same");
     hook("yes", "ppt=7,tdc_limit");
-    CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_NOT_READ && cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_NOT_READ, "t_cpm_no_unlock_outside_tests: SRS_TESTING=yes: ignored");
+    x = -1; CHECK(cpm_get(&v, CPMF_PPT, &x) == CPM_OK && NEAR(x, 53), "t_cpm_no_unlock_outside_tests: SRS_TESTING=yes: the same");
     hook(NULL, NULL);
 }
 
 static void t_cpm_unmapped_version(void)
 {
-    static const char *const none[] = { "tjmax", "fmax", "pbo_scalar", "thm", "soc_power", "soc_current", "vddio_mem", "clk_req", NULL };
+    static const char *const none[] = { "tjmax", "fmax", "pbo_scalar", "thm", "soc_power", "soc_current", "vddio_mem", NULL };
     float t[1024] = { 0 };
     cpm_vals v;
     char why[200] = "", msg[200];
@@ -421,9 +413,9 @@ static void t_cpm_unmapped_version(void)
     }
     CHECK(cpm_field_by_key(0x540108, "ppt") == NULL && cpm_field_by_key(0, "fclk") == NULL, "t_cpm_unmapped_version: no row for another version");
     f = cpm_field_by_key(0x540104, "edc");
-    CHECK(f && f->id == CPMF_EDC && f->index == 62 && f->alt_index == 63, "t_cpm_unmapped_version: by key: edc = 62, second candidate 63");
+    CHECK(f && f->id == CPMF_EDC && f->index == 62 && f->alt_index == -1, "t_cpm_unmapped_version: by key: edc = 62 (C-1), no second candidate");
     f = cpm_field_by_key(0x540104, "ppt");
-    CHECK(f && f->id == CPMF_PPT && f->index == 3 && f->alt_index == 7, "t_cpm_unmapped_version: by key: ppt = 3, second candidate 7");
+    CHECK(f && f->id == CPMF_PPT && f->index == 3 && f->alt_index == -1, "t_cpm_unmapped_version: by key: ppt = 3 (C-1), no second candidate");
     memset(&v, 0, sizeof v);
     hook("1", "ppt,edc,tdc_limit");
     for (i = 0; i < CPMF_N; i++) if (cpm_get(&v, i, &x) != CPM_NOT_MAPPED) bad++;
