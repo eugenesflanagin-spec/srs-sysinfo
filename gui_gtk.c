@@ -7348,7 +7348,6 @@ static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
         static const cycler_hooks h = { cycler_may_start, cycler_changed, load_running, cycler_guide, clip_redacted, cycler_menu_copy };
         GtkWidget *cy, *ctl;
         cycler_tab_hooks(&h);
-        ctw_set_copy_hook(clip_redacted);   /* 4.0: the CPU Tuning window's Copy report is masked by Options > Redact too */
         cy = cycler_tab_build();
         if ((ctl = g_object_get_data(G_OBJECT(cy), "srs-controls"))) terms_notice(ctl);
         gtk_box_pack_start(GTK_BOX(page), cy, TRUE, TRUE, 0);
@@ -9060,6 +9059,7 @@ int main(int argc, char **argv)
         g_free(icon);
     }
     g_wins = g_ptr_array_new();
+    ctw_set_copy_hook(clip_redacted);   /* 4.0: at startup, before any window or tab: CPU Tuning's Copy report is masked by Options > Redact */
     {
         int i, start_hidden = g_opt_start_tray;
         for (i = 1; i < argc; i++) if (!strcmp(argv[i], "--gui-tray")) { start_hidden = 1; g_opt_tray = 1; }   /* autostart */

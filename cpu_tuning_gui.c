@@ -266,9 +266,15 @@ static void on_copy(GtkButton *b, gpointer d)
     (void)b; (void)d;
     if (!t) return;
     if (g_clip) g_clip(t);   /* Options > Redact, like every other Copy */
-    else {
-        gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), t, -1);
+    else {   /* no hook (never expected): FAIL CLOSED - mask the text with SRS's own redaction, whatever the option, and restore srs_redact */
+        int was = srs_redact;
+        char *r;
+        srs_redact = 1;
+        r = srs_redact_text(t);
+        srs_redact = was;
+        gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), r ? r : t, -1);
         gtk_clipboard_store(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+        free(r);
     }
     g_free(G.copied);
     G.copied = t;
@@ -313,6 +319,7 @@ void ctw_open(GtkWindow *parent)
         "Profiles (4.0): the values in effect now arrive in a later step of this window." };
     int i;
     if (G.win) { gtk_window_present(GTK_WINDOW(G.win)); return; }
+    if (testing() && getenv("SRS_TEST_CTW_NO_HOOK")) g_clip = NULL;   /* test: as if gui_gtk.c never installed the hook */
     G.win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(G.win), "SRS - CPU Tuning (4.0)");
     gtk_window_set_default_size(GTK_WINDOW(G.win), 1000, 720);

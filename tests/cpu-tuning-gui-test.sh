@@ -274,7 +274,18 @@ copy
 dump
 quit" SRS_TEST_CTW_PROBE="$HOST"
     has "$TMP/gui-redoff.log" "clipboard-probe: 1" "Redact off: the copied text is as it is (proof that the first run was masked by the option)"
+    # fail closed (fix round 2): with NO copy hook (SRS_TEST_CTW_NO_HOOK=1) the window masks the text itself, even with Redact off in the settings
+    gui redno "$GUI" "wait 1800
+copy
+dump
+quit" SRS_TEST_CTW_PROBE="$HOST" SRS_TEST_CTW_NO_HOOK=1
+    has "$TMP/gui-redno.log" "clipboard-probe: 0" "no copy hook (Redact off in the settings): the window still masks the copied text, never copies it as it is"
     printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\n[Tabs]\nLineup=Expert\n' >|"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    gui redopen "$GUI" "wait 1800
+copy
+dump
+quit" SRS_TEST_CTW_PROBE="$HOST" SRS_TEST_CTW_NO_HOOK=1
+    has "$TMP/gui-redopen.log" "clipboard-probe: 0" "opened first with --gui-open=cputune, no hook yet, Redact on: masked"
     echo amd-pstate-epp >|"$d0"
 else echo "  skip  the Redact test (no host name, or one longer than 20 characters)"; fi
 
