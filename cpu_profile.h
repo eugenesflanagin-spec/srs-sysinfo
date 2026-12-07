@@ -60,7 +60,9 @@ typedef struct { int kind, idx, value; char epp[CPW_EPP_MAX]; } cpw_step;     /*
    5 boost, then EPP, then the highest clock per core. A value equal to `now` gives no step; a `now` value that is not known counts as
    "away" / "raised" (the careful side). Returns the number of steps; -1 = more than max; -2 = the profile holds a value that is not allowed
    (nothing is planned). Sends nothing. */
-int  cpw_prof_plan(const cpw_profile *p, const ctune_values *now, cpw_step *s, int max);
+/* cpw_prof_dir: NULL when no folder can be found (HOME unset and no absolute XDG_CONFIG_HOME): never a path relative to the current folder.
+   cpw_prof_save: refuses a name whose file is another name's ("A b" vs "A-b"): "a profile with a similar name exists: NAME", even with replace = 1. */
+int  cpw_prof_plan(const cpw_profile *p, const ctune_values *now, cpw_step *s, int max, char *why, size_t wn);   /* why (may be NULL): the reason for -1 / -2 */
 /* the comparison table: Setting | Profile | BIOS (the start values) | Now, for every value the profile sets. start / now may be NULL. */
 void cpw_prof_compare_text(const cpw_profile *p, const ctune_values *start, const ctune_values *now, char *b, size_t n);
 

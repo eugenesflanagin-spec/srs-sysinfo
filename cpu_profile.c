@@ -304,9 +304,19 @@ static int dir_check(const char *d, int make, char *why, size_t n)
     return 0;
 }
 
+/* the folder's path by bpf_dir's base rule, but never relative to the current folder: 0 = fine, -1 = no usable base (why) */
+static int base_path(char *b, size_t bn, char *why, size_t n)
+{
+    const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
+    b[0] = 0;
+    if (!(x && *x == '/') && !(h && *h == '/')) { W("the profile folder cannot be found: HOME is not set (and XDG_CONFIG_HOME is not an absolute path)"); return -1; }
+    bpf_cfg_path(b, bn, "cpu-profiles");
+    return b[0] == '/' ? 0 : -1;
+}
+
 const char *cpw_prof_dir(char *b, size_t n, int make)
 {
-    bpf_cfg_path(b, n, "cpu-profiles");
+    if (base_path(b, n, NULL, 0) < 0) return NULL;
     if (make && dir_check(b, 1, NULL, 0) < 0) return NULL;
     return b;
 }
@@ -315,7 +325,7 @@ static int path_of(const char *name, char *b, size_t bn, int make, char *why, si
 {
     char d[420], s[BPF_NAME_MAX + 8];
     if (!bpf_name_ok(name, why, n)) return -1;
-    bpf_cfg_path(d, sizeof d, "cpu-profiles");
+    if (base_path(d, sizeof d, why, n) < 0) return -1;
     if (dir_check(d, make, why, n) < 0) return -1;
     bpf_slug(name, s, sizeof s);
     snprintf(b, bn, "%s/%s" CPW_PROF_EXT, d, s);
@@ -334,7 +344,7 @@ int cpw_prof_list(cpw_profile **out, int *cnt, int *broken, char *why, size_t n)
     *out = NULL;
     *cnt = 0;
     if (broken) *broken = 0;
-    bpf_cfg_path(d, sizeof d, "cpu-profiles");
+    if (base_path(d, sizeof d, why, n) < 0) return -1;
     if ((rc = dir_check(d, 0, why, n)) < 0) return -1;
     if (rc == 1) return 0;
     if (!(dir = opendir(d))) { W("%s cannot be read (%s)", d, strerror(errno)); return -1; }
@@ -398,6 +408,12 @@ int cpw_prof_save(cpw_profile *p, int replace, char *why, size_t n)
     }
     if (cpw_prof_format(p, body, sizeof body)) { W("the profile is too long to write"); return -1; }
     if (path_of(p->name, path, sizeof path, 1, why, n) < 0) return -1;
+    if (!lstat(path, &st) && S_ISREG(st.st_mode)) {   /* the same file for a different name ("A b" and "A-b" share one slug): never overwritten */
+        char *t = bpf_slurp(path, CPW_PROF_MAX_FILE, NULL);
+        cpw_profile o;
+        if (t && !cpw_prof_parse(t, &o, NULL, 0) && strcasecmp(o.name, p->name)) { free(t); W("a profile with a similar name exists: %s", o.name); return -1; }
+        free(t);
+    }
     if (!replace && !lstat(path, &st)) { W("a CPU profile named \"%s\" exists already (choose another name, or delete or rename that one first)", p->name); return -1; }
     if (replace && !lstat(path, &st) && !S_ISREG(st.st_mode)) { W("%s is not a plain file: SRS does not replace it", path); return -1; }
     if (bpf_write_file(path, body, !replace)) {
@@ -451,37 +467,43 @@ int cpw_prof_fits(const cpw_profile *p, const char *cpu, int codename, int ncore
 int cpw_prof_from_values(const ctune_values *v, cpw_profile *p, char *note, size_t n)
 {
     int i, bad = 0;
-    size_t nl = 0, ql = strlen(p->notes);
+    size_t nl = 0, ql = 0;
     if (note && n) note[0] = 0;
     p->v = *v;
     p->notes[0] = 0;
-    ql = 0;
     if (p->v.n > 0 && p->v.n <= CT_MAX_CORES) p->ncores = p->v.n;
+#define DROP(...) do { char one[160], line[200]; snprintf(one, sizeof one, __VA_ARGS__); bad++; \
+        snprintf(line, sizeof line, "# %s\n", one); \
+        if (ql + strlen(line) < sizeof p->notes) { memcpy(p->notes + ql, line, strlen(line) + 1); ql += strlen(line); } \
+        if (note && n && nl + strlen(one) + 3 < n) nl += (size_t)snprintf(note + nl, n - nl, "%s%s", nl ? "; " : "", one); } while (0)
     for (i = 0; i < CT_MAX_CORES; i++) {
-        int c = v->co[i];
-        char one[160], line[200];
-        if (c == CS_CO_NONE || (c <= 0 && c >= CS_CO_MIN)) continue;
-        p->v.co[i] = CS_CO_NONE;
-        bad++;
-        if (c > 0) snprintf(one, sizeof one, "core%d: BIOS CO +%d is not saved (SRS never sets a CO above 0)", i, c);
-        else snprintf(one, sizeof one, "core%d: BIOS CO %d is not saved (outside %d .. 0)", i, c, CS_CO_MIN);
-        snprintf(line, sizeof line, "# %s\n", one);
-        if (ql + strlen(line) < sizeof p->notes) { memcpy(p->notes + ql, line, strlen(line) + 1); ql += strlen(line); }
-        if (note && n && nl + strlen(one) + 3 < n) nl += (size_t)snprintf(note + nl, n - nl, "%s%s", nl ? "; " : "", one);
+        int c = v->co[i], m = v->max_mhz[i];
+        if (c != CS_CO_NONE && !(c <= 0 && c >= CS_CO_MIN)) {
+            p->v.co[i] = CS_CO_NONE;
+            if (c > 0) DROP("core%d: BIOS CO +%d is not saved (SRS never sets a CO above 0)", i, c);
+            else DROP("core%d: BIOS CO %d is not saved (outside %d .. 0)", i, c, CS_CO_MIN);
+        }
+        if (m != -1 && (m < MHZ_MIN || m > MHZ_MAX)) { p->v.max_mhz[i] = -1; DROP("core%d: highest clock %d MHz is not saved (outside %d .. %d)", i, m, MHZ_MIN, MHZ_MAX); }
     }
+    for (i = 0; i < CS_LIM_N; i++)
+        if (v->lim[i] != -1 && !lim_value_ok(i, v->lim[i])) { p->v.lim[i] = -1; DROP("%s: %d is not saved (outside this limit's range)", LIM_KEY[i], v->lim[i]); }
+    if (v->boost < -1 || v->boost > 1) { p->v.boost = -1; DROP("boost: the value %d is not saved", v->boost); }
+    if (memchr(v->epp, 0, sizeof v->epp) == NULL || (v->epp[0] && !epp_ok(v->epp))) { p->v.epp[0] = 0; p->v.epp[sizeof p->v.epp - 1] = 0; DROP("epp: the start value is not one of the four words and is not saved"); }
+#undef DROP
     return bad;
 }
 
 static int co_toward(int now, int want) { return now != CS_CO_NONE && want > now; }
 
-int cpw_prof_plan(const cpw_profile *p, const ctune_values *now, cpw_step *s, int max)
+int cpw_prof_plan(const cpw_profile *p, const ctune_values *now, cpw_step *s, int max, char *why, size_t wn)
 {
     int i, k = 0, pass;
-    char why[200];
+    char w[200];
     ctune_values none;
-    if (!valid(p, why, sizeof why)) return -2;
+    if (why && wn) why[0] = 0;
+    if (!valid(p, w, sizeof w)) { if (why && wn) snprintf(why, wn, "%s", w); return -2; }
     if (!now) { ctune_values_clear(&none); now = &none; }
-#define ADD(K, I, V, E) do { if (k >= max || !s) return -1; s[k].kind = (K); s[k].idx = (I); s[k].value = (V); snprintf(s[k].epp, sizeof s[k].epp, "%s", (E)); k++; } while (0)
+#define ADD(K, I, V, E) do { if (k >= max || !s) { if (why && wn) snprintf(why, wn, "the profile needs more than %d steps", max); return -1; } s[k].kind = (K); s[k].idx = (I); s[k].value = (V); snprintf(s[k].epp, sizeof s[k].epp, "%s", (E)); k++; } while (0)
     for (pass = 0; pass < 4; pass++) {   /* 0 CO toward 0, 1 limits lowered, 2 CO away, 3 limits raised */
         if (pass == 0 || pass == 2) {
             for (i = 0; i < CT_MAX_CORES; i++) {

@@ -157,7 +157,7 @@ static void t_prof_plan_order(void)
     for (i = 0; i < 8; i++) now.co[i] = -10;
     now.n = 8; now.lim[CS_LIM_PPT] = 88; now.lim[CS_LIM_TCTL] = 80; now.boost = 1;
     p.v.co[0] = -5; p.v.co[1] = -20; p.v.lim[CS_LIM_PPT] = 70; p.v.lim[CS_LIM_TCTL] = 85; p.v.boost = 0;
-    k = cpw_prof_plan(&p, &now, s, 40);
+    k = cpw_prof_plan(&p, &now, s, 40, NULL, 0);
     CHECK(k == 5, "five steps");
     if (k == 5) {
         CHECK(s[0].kind == CPW_STEP_CO && s[0].idx == 0 && s[0].value == -5, "1: core0 -5 (toward 0)");
@@ -170,19 +170,19 @@ static void t_prof_plan_order(void)
     p = mk();
     snprintf(p.v.epp, sizeof p.v.epp, "power"); p.v.max_mhz[3] = 4000; p.v.max_mhz[1] = 3000; p.v.boost = 1; p.v.co[2] = -7; p.v.lim[CS_LIM_EDC] = 100;
     ctune_values_clear(&now);
-    k = cpw_prof_plan(&p, &now, s, 40);
+    k = cpw_prof_plan(&p, &now, s, 40, NULL, 0);
     CHECK(k == 6, "six steps from an unknown now");
     if (k == 6) {
         CHECK(s[0].kind == CPW_STEP_CO && s[1].kind == CPW_STEP_LIM && s[2].kind == CPW_STEP_BOOST && s[3].kind == CPW_STEP_EPP && !strcmp(s[3].epp, "power"), "CO, limit, boost, EPP");
         CHECK(s[4].kind == CPW_STEP_MAX && s[4].idx == 1 && s[5].kind == CPW_STEP_MAX && s[5].idx == 3 && s[5].value == 4000, "max clocks ascending by core");
     }
-    CHECK(cpw_prof_plan(&p, &now, s, 5) == -1, "too many steps: -1");
+    CHECK(cpw_prof_plan(&p, &now, s, 5, NULL, 0) == -1, "too many steps: -1");
     p = mk(); p.v.co[0] = 4;
-    CHECK(cpw_prof_plan(&p, &now, s, 40) == -2, "a positive CO in a hand-made profile plans nothing");
+    { char pw[200] = ""; CHECK(cpw_prof_plan(&p, &now, s, 40, pw, sizeof pw) == -2 && strstr(pw, "above 0"), "a positive CO in a hand-made profile plans nothing, and says why"); }
     p = mk(); p.v.lim[CS_LIM_PPT] = 99999;
-    CHECK(cpw_prof_plan(&p, &now, s, 40) == -2, "a limit out of range plans nothing");
+    CHECK(cpw_prof_plan(&p, &now, s, 40, NULL, 0) == -2, "a limit out of range plans nothing");
     p = mk(); snprintf(p.v.epp, sizeof p.v.epp, "default");
-    CHECK(cpw_prof_plan(&p, &now, s, 40) == -2, "an EPP word outside the four plans nothing");
+    CHECK(cpw_prof_plan(&p, &now, s, 40, NULL, 0) == -2, "an EPP word outside the four plans nothing");
 }
 
 static void t_prof_plan_skip_equal(void)
@@ -193,8 +193,8 @@ static void t_prof_plan_skip_equal(void)
     ctune_values_clear(&now);
     now.co[0] = -10; now.lim[CS_LIM_PPT] = 88; now.boost = 1; snprintf(now.epp, sizeof now.epp, "power"); now.max_mhz[2] = 4800;
     p.v.co[0] = -10; p.v.lim[CS_LIM_PPT] = 88; p.v.boost = 1; snprintf(p.v.epp, sizeof p.v.epp, "power"); p.v.max_mhz[2] = 4800;
-    CHECK(cpw_prof_plan(&p, &now, s, 10) == 0, "values equal to now give no step");
-    CHECK(cpw_prof_plan(&p, &now, s, 0) == 0, "and none with max 0");
+    CHECK(cpw_prof_plan(&p, &now, s, 10, NULL, 0) == 0, "values equal to now give no step");
+    CHECK(cpw_prof_plan(&p, &now, s, 0, NULL, 0) == 0, "and none with max 0");
 }
 
 static void t_prof_compare(void)
@@ -261,6 +261,44 @@ static void t_prof_save_positive_start(void)
     /* the note field cannot be used to smuggle a line into the file */
     snprintf(p.notes, sizeof p.notes, "# ok\n[Curve Optimizer]\ncore0 = 5\n");
     CHECK(cpw_prof_format(&p, txt, sizeof txt) == -1, "a notes line that is not a comment is refused by the formatter");
+}
+
+static void t_prof_polish(void)
+{
+    cpw_profile p = mk(), q, r;
+    ctune_values st;
+    char why[300] = "", note[400] = "", d[400];
+    const char *home = getenv("HOME"), *xdg = getenv("XDG_CONFIG_HOME");
+    /* M-7: two names, one slug */
+    snprintf(p.name, sizeof p.name, "A b"); snprintf(p.cpu, sizeof p.cpu, "X"); p.ncores = 8; p.codename = 20; p.v.lim[0] = 70;
+    CHECK(cpw_prof_save(&p, 0, why, sizeof why) == 0, "save A b");
+    q = p; snprintf(q.name, sizeof q.name, "A-b"); q.v.lim[0] = 80;
+    CHECK(cpw_prof_save(&q, 1, why, sizeof why) == -1 && strstr(why, "a profile with a similar name exists: A b"), "A-b with replace never overwrites A b");
+    CHECK(cpw_prof_save(&q, 0, why, sizeof why) == -1 && strstr(why, "similar name"), "nor without replace");
+    CHECK(cpw_prof_load("A b", &r, why, sizeof why) == 0 && r.v.lim[0] == 70, "A b is untouched");
+    p.v.lim[0] = 75;
+    CHECK(cpw_prof_save(&p, 1, why, sizeof why) == 0 && cpw_prof_load("A b", &r, why, sizeof why) == 0 && r.v.lim[0] == 75, "the same name may be replaced");
+    cpw_prof_delete("A b", why, sizeof why);
+    /* M-5: from_values on a partial struct, and every out-of-range start value dropped with a note */
+    ctune_values_clear(&st);
+    st.n = 4; st.co[0] = -3; st.lim[CS_LIM_PPT] = 99999; st.lim[CS_LIM_TDC] = 60; st.max_mhz[1] = 5; st.max_mhz[2] = 4500; st.boost = 1;
+    snprintf(st.epp, sizeof st.epp, "default");
+    memset(&r, 0xAB, sizeof r); r.notes[0] = 0; r.saved[0] = 0;
+    CHECK(cpw_prof_from_values(&st, &r, note, sizeof note) == 3, "three start values dropped");
+    CHECK(r.v.lim[CS_LIM_PPT] == -1 && r.v.lim[CS_LIM_TDC] == 60 && r.v.max_mhz[1] == -1 && r.v.max_mhz[2] == 4500 && r.v.epp[0] == 0 && r.v.co[0] == -3, "only the bad ones are dropped");
+    CHECK(strstr(note, "ppt_w") && strstr(note, "core1") && strstr(note, "epp") && strstr(r.notes, "# ppt_w"), "each has a note and a comment line");
+    snprintf(r.name, sizeof r.name, "FromBios"); snprintf(r.cpu, sizeof r.cpu, "X"); r.ncores = 4; r.codename = 20;
+    CHECK(cpw_prof_save(&r, 0, why, sizeof why) == 0, "and the profile can be saved");
+    /* M-6: no HOME and no XDG_CONFIG_HOME */
+    unsetenv("XDG_CONFIG_HOME"); unsetenv("HOME");
+    CHECK(cpw_prof_dir(d, sizeof d, 0) == NULL && cpw_prof_dir(d, sizeof d, 1) == NULL, "no folder without HOME");
+    CHECK(cpw_prof_load("x", &q, why, sizeof why) == -1 && strstr(why, "HOME"), "load says HOME is not set");
+    { cpw_profile *l = NULL; int n = 0, b = 0; CHECK(cpw_prof_list(&l, &n, &b, why, sizeof why) == -1 && strstr(why, "HOME"), "list too"); free(l); }
+    CHECK(cpw_prof_save(&p, 1, why, sizeof why) == -1 && strstr(why, "HOME"), "save too");
+    setenv("XDG_CONFIG_HOME", "relative/dir", 1);
+    CHECK(cpw_prof_dir(d, sizeof d, 0) == NULL, "a relative XDG_CONFIG_HOME is not used either");
+    if (xdg) setenv("XDG_CONFIG_HOME", xdg, 1); else unsetenv("XDG_CONFIG_HOME");
+    if (home) setenv("HOME", home, 1);
 }
 
 static void t_prof_format_refuses_invalid(void)
@@ -412,7 +450,7 @@ int main(int argc, char **argv)
         { "parse_good", t_prof_parse_good }, { "roundtrip", t_prof_roundtrip }, { "bad", t_prof_bad }, { "fits", t_prof_fits },
         { "plan_order", t_prof_plan_order }, { "plan_skip_equal", t_prof_plan_skip_equal }, { "compare", t_prof_compare },
         { "names", t_prof_names }, { "save_positive_start", t_prof_save_positive_start }, { "format_refuses_invalid", t_prof_format_refuses_invalid },
-        { "files", t_prof_files }, { "fuzz", t_prof_fuzz },
+        { "files", t_prof_files }, { "polish", t_prof_polish }, { "fuzz", t_prof_fuzz },
     };
     size_t i;
     const char *only = argc > 2 && !strcmp(argv[1], "--only") ? argv[2] : NULL;
