@@ -84,6 +84,9 @@ GtkWidget *ctwc_checks_page(void);
 void       ctwc_shown(void);
 void       ctwc_closed(void);
 int        ctwc_close_guard(void);
+/* SRS's main window closes, hides to the tray or quits while a check runs: asks "Stop it and <where>, or keep it running and stay here?" (honours
+   SRS_TEST_LEAVE_ANSWER = stop|keep in a test); Yes calls cpk_stop(). 1 = keep running, stay */
+int        ctwc_ask_stop(const char *where);
 /* tests: the Checks tab's lines in the dump, its script commands (1 = handled), and ckwait (1 = still waiting) */
 void       ctwc_dump(FILE *f);
 int        ctwc_script(const char *cmd, const char *arg);

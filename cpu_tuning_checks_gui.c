@@ -205,9 +205,9 @@ static void fake_gap(cpk_stretch_row *r, int n)
     const char *h = getenv("SRS_TEST_CPUSEE_FAKE_GAP");
     int core, i;
     double pct;
-    if (!testing() || !h || sscanf(h, "%d:%lf", &core, &pct) != 2) return;
+    if (!testing() || !h || sscanf(h, "%d:%lf", &core, &pct) != 2 || pct < CPK_TH_MAYBE) return;   /* the seam can only make a row WORSE: never green */
     for (i = 0; i < n; i++)
-        if (r[i].core == core) { r[i].gap_a = pct; r[i].verdict = cpk_stretch_verdict(r[i].gap_a, r[i].gap_b); }
+        if (r[i].core == core && !r[i].did_not_run && !r[i].wrong && !r[i].stopped_early) { r[i].gap_a = pct; r[i].verdict = cpk_stretch_verdict(r[i].gap_a, r[i].gap_b); }
 }
 
 /* 1 = it found something (red); 130 = stopped (orange); 3 = not complete or not measurable (orange); 0 = done, nothing found.
@@ -1009,7 +1009,8 @@ void ctwc_closed(void)
 
 int ctw_checks_busy(void) { return cpk_active(); }
 
-/* ask the check to stop and wait for it to end (SRS closing, a signal): at most CK_WAIT_STOP_S seconds; the check lets go of its run lock and
+/* ask the check to stop and wait for it to end (SRS closing, a signal): at most CK_WAIT_STOP_S seconds. NOTE: this busy-waits (up to 15 s) ON THE
+   GTK THREAD, so the windows freeze meanwhile: acceptable only at exit or in the signal hook, never from a button; the check lets go of its run lock and
    writes its record "stopped" itself */
 void ctw_checks_stop(void)
 {
@@ -1027,6 +1028,24 @@ int ctwc_close_guard(void)
 {
     if (!cpk_active()) return 0;
     if (!ask_yes("A CPU check is still running.", "Stop it and close the window, or keep it running and stay here?", "_Keep running", "_Stop it", g_ans_close)) return 1;
+    cpk_stop();
+    return 0;
+}
+
+/* the main window closing (or hiding, or Quit) while a check runs: 1 = keep running and stay */
+int ctwc_ask_stop(const char *where)
+{
+    char q[120];
+    const char *a = getenv("SRS_TEST_LEAVE_ANSWER");
+    if (!cpk_active()) return 0;
+    if (testing() && a) {   /* tests: stop / keep without a click, as tool_leave_guard does */
+        int stop = !strcmp(a, "stop");
+        fprintf(stderr, "SRS-TEST: leave guard: A CPU check is still running -> %s\n", stop ? "stop" : "keep");
+        if (stop) cpk_stop();
+        return !stop;
+    }
+    snprintf(q, sizeof q, "Stop it and %s, or keep it running and stay here?", where);
+    if (!ask_yes("A CPU check is still running.", q, "_Keep running", "_Stop it", 0)) return 1;
     cpk_stop();
     return 0;
 }

@@ -7434,15 +7434,18 @@ static int tool_inline_ok(void)
 static int srs_quit_ok(void)
 {
     swin *t = g_home ? bench_running_tab() : NULL;
-    return !t || !tool_leave_guard(t, "quit SRS");
+    if (t && tool_leave_guard(t, "quit SRS")) return 0;
+    return !(ctw_checks_busy() && ctwc_ask_stop("quit SRS"));   /* 4.0: a CPU check of the CPU Tuning window asks too */
 }
 
 /* closing (or hiding) the new main window while a tool tab runs: 1 = keep the window */
 static int home_close_guard(GtkWidget *win)
 {
     swin *t;
-    if (!g_home || win != g_home->w->win || !(t = bench_running_tab())) return 0;
-    return tool_leave_guard(t, g_opt_close_tray && tray_active() ? "hide the window" : "close SRS");
+    const char *where = g_opt_close_tray && tray_active() ? "hide the window" : "close SRS";
+    if (!g_home || win != g_home->w->win) return 0;
+    if ((t = bench_running_tab()) && tool_leave_guard(t, where)) return 1;
+    return ctw_checks_busy() && ctwc_ask_stop(where);   /* 4.0: a running CPU check asks too (Stop it / Keep running) */
 }
 
 /* the IR Blaster tab: greyed while no dongle is plugged in (its Remotes view checks every 2 s) */

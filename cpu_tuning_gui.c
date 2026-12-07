@@ -909,6 +909,11 @@ static gboolean script_tick(gpointer d)
     else if (!strcmp(cmd, "guide") && G.guide) gtk_button_clicked(GTK_BUTTON(G.guide));
     else if (!strcmp(cmd, "close") && G.win) gtk_widget_destroy(G.win);
     else if (!strcmp(cmd, "open")) ctw_open(NULL);
+    else if (!strcmp(cmd, "closemain")) {   /* SRS's main window gets its close button (delete-event) */
+        GList *l = gtk_window_list_toplevels(), *k;
+        for (k = l; k; k = k->next) if (k->data != (gpointer)G.win && GTK_IS_WINDOW(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data))) { gtk_window_close(GTK_WINDOW(k->data)); break; }
+        g_list_free(l);
+    }
     else if (!strcmp(cmd, "quit")) { fprintf(g_tlog, "script: quit\n"); fflush(g_tlog); quit_srs(); return G_SOURCE_REMOVE; }
     else if (!strcmp(cmd, "end")) { fprintf(g_tlog, "script: end\n"); fflush(g_tlog); return G_SOURCE_REMOVE; }
     return G_SOURCE_CONTINUE;

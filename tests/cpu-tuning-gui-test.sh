@@ -755,6 +755,37 @@ has "$TMP/k1c" "checks running: 1" "  ... and the check goes on"
 has "$TMP/k2c" "window: (none)" "Stop it: the window closes"
 grep -q '"stopped": true' "$REC" 2>/dev/null && ok "  ... and the check was stopped (the record says so)" || bad "record after Stop it: $(head -c 300 "$REC" 2>/dev/null)"
 
+echo "== closing SRS's main window during a check: Stop it / Keep running (SRS_TEST_LEAVE_ANSWER)"
+rm -f "$REC"
+gui ckmkeep "$GUI" "tab 2
+wait 400
+ck 0
+startans yes
+ckstart
+wait 1500
+closemain
+wait 800
+dump
+wait 300
+quit" SRS_TEST_CPUSEE_SECS=30 SRS_TEST_LEAVE_ANSWER=keep
+sect "$TMP/gui-ckmkeep.log" 1 >"$TMP/m1"
+grep -q "SRS-TEST: leave guard: A CPU check is still running -> keep" "$TMP/gui-ckmkeep.out" && ok "closing the main window asks (Keep running answered)" || bad "no leave guard line: $(grep 'leave guard' "$TMP/gui-ckmkeep.out")"
+has "$TMP/m1" "window: SRS - CPU Tuning (4.0)" "Keep running: the CPU Tuning window is still there"
+has "$TMP/m1" "checks running: 1" "  ... and the check goes on"
+rm -f "$REC"
+gui ckmstop "$GUI" "tab 2
+wait 400
+ck 0
+startans yes
+ckstart
+wait 1500
+closemain
+wait 3000
+quit" SRS_TEST_CPUSEE_SECS=30 SRS_TEST_LEAVE_ANSWER=stop
+grep -q "SRS-TEST: leave guard: A CPU check is still running -> stop" "$TMP/gui-ckmstop.out" && ok "closing the main window asks (Stop it answered)" || bad "no stop line: $(grep 'leave guard' "$TMP/gui-ckmstop.out")"
+grep -q '"stopped": true' "$REC" 2>/dev/null && ok "  ... the check was stopped (cpu-check-run.json says stopped)" || bad "record after Stop it: $(head -c 300 "$REC" 2>/dev/null)"
+for k in 1 2; do :; done
+
 echo "== SIGTERM during a check stops it (the signal hook)"
 rm -f "$REC"
 printf '%s\n' "tab 2
