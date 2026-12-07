@@ -546,7 +546,7 @@ hcmd agree-set
 r 'd["rc"] == 0' "set: written"
 hcmd agree-get
 r 'd["rc"] == '"$(grep -o 'define CPU_AGREEMENT_VERSION [0-9]*' "$HERE/../cpu_agree.h" | grep -o '[0-9]*$')"' and len(d["date"]) == 10' "get: the version, with today's date"
-grep -qx 'CPU Tuning Agreement=1, '"$(date +%Y-%m-%d)" "$INI" && grep -qx 'GPU Tuning Agreement=1, 2026-01-02' "$INI" && grep -qx 'Other = keep me' "$INI" \
+grep -qx 'CPU Tuning Agreement='"$V"', '"$(date +%Y-%m-%d)" "$INI" && grep -qx 'GPU Tuning Agreement=1, 2026-01-02' "$INI" && grep -qx 'Other = keep me' "$INI" \
     && ok "SRSDEF.ini: the CPU line is there, the GPU line and every other line are untouched" || { bad "the ini"; cat "$INI"; }
 hcmd agree-withdraw
 hcmd agree-get
