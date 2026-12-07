@@ -39,7 +39,6 @@ typedef struct {
 } ctw_msg;
 
 /* the sampler's own state: owned by its thread (which frees it); the window holds a pointer only until it asks it to quit */
-typedef struct ctw_thr ctw_thr;
 typedef struct {
     GMutex mu;
     GCond cv;
@@ -198,6 +197,28 @@ static gpointer samp_main(gpointer p)
         g_mutex_unlock(&g_thr_mu);
     }
     return NULL;
+}
+
+static void thr_reap(int wait_ms);
+ctw_thr *ctw_worker_start(const char *name, GThreadFunc f, gpointer arg)
+{
+    ctw_thr *t = g_new0(ctw_thr, 1);
+    thr_reap(0);
+    g_mutex_lock(&g_thr_mu);
+    t->th = g_thread_try_new(name, f, arg, NULL);
+    if (t->th) g_thr = g_list_prepend(g_thr, t);
+    g_mutex_unlock(&g_thr_mu);
+    if (!t->th) { g_free(t); return NULL; }
+    return t;
+}
+
+void ctw_worker_done(ctw_thr *t, const char *what)
+{
+    if (testing()) fprintf(stderr, "SRS-TEST: cpu tuning %s stopped\n", what);
+    g_mutex_lock(&g_thr_mu);
+    t->done = 1;
+    g_cond_broadcast(&g_thr_cv);
+    g_mutex_unlock(&g_thr_mu);
 }
 
 /* join every sampler thread that has finished (all = wait up to ms for the others first) */
@@ -400,6 +421,17 @@ static void ro_hideable(GtkWidget *w)
     gtk_widget_set_no_show_all(w, TRUE);
 }
 
+static int g_hide[CTW_TAB_N];   /* the hide choice per tab: kept when there is no window, applied when the tab is built, never cleared on close */
+
+static void ro_apply_hide(int tab)
+{
+    if (tab == CTW_TAB_LIMITS && R.lim_grid) {
+        gtk_widget_set_visible(R.lim_grid, !g_hide[tab]);
+        gtk_widget_set_visible(R.sys_grid, !g_hide[tab]);
+        gtk_widget_set_visible(R.fmax, !g_hide[tab]);
+    } else if (tab == CTW_TAB_PROFILES && R.pr_saved) gtk_widget_set_visible(R.pr_saved, !g_hide[tab]);
+}
+
 static GtkWidget *tab_limits(void)
 {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
@@ -420,6 +452,7 @@ static GtkWidget *tab_limits(void)
     gtk_box_pack_start(GTK_BOX(box), R.fmax, FALSE, FALSE, 0);
     R.bios = ro_label("Your BIOS keeps the permanent values.", 1);
     gtk_box_pack_start(GTK_BOX(box), R.bios, FALSE, FALSE, 0);
+    ro_apply_hide(CTW_TAB_LIMITS);
     return box;
 }
 
@@ -467,6 +500,7 @@ static GtkWidget *tab_profiles(void)
     R.pr_saved = ro_label("Saved profiles arrive with CPU writes (4.0).", 1);
     ro_hideable(R.pr_saved);
     gtk_box_pack_start(GTK_BOX(box), R.pr_saved, FALSE, FALSE, 0);
+    ro_apply_hide(CTW_TAB_PROFILES);
     return box;
 }
 
@@ -541,12 +575,9 @@ void ctw_ro_refresh(void)
 
 int ctw_ro_hide(int tab, int hide)
 {
-    if (!G.win || (tab != CTW_TAB_LIMITS && tab != CTW_TAB_PROFILES)) return -1;
-    if (tab == CTW_TAB_LIMITS) {
-        gtk_widget_set_visible(R.lim_grid, !hide);
-        gtk_widget_set_visible(R.sys_grid, !hide);
-        gtk_widget_set_visible(R.fmax, !hide);
-    } else gtk_widget_set_visible(R.pr_saved, !hide);
+    if (tab != CTW_TAB_LIMITS && tab != CTW_TAB_PROFILES) return -1;
+    g_hide[tab] = hide != 0;
+    if (G.win) ro_apply_hide(tab);
     return 0;
 }
 

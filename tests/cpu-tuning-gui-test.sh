@@ -397,6 +397,48 @@ kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null; CPID=
 rm -rf "$SMU"
 
 
+echo "== fix round 1: a CO read still running when the window closes; the once-a-minute limit across close and open; a hide made before the window exists"
+SMU=$R/sys/kernel/ryzen_smu_drv
+mkdir -p "$SMU" "$TMP/run"; echo 20 >|"$SMU/codename"; : >|"$SMU/rsmu_cmd"
+COSOCK=$TMP/run/co2.sock; COLOG=$TMP/co2.log
+for delay in 1 4; do
+    : >|"$COLOG"; rm -f "$COSOCK"
+    FAKE_CO_DELAY_S=$delay python3 -I "$HERE/fake-srs-burnerd.py" "$COSOCK" "$COLOG" co >"$TMP/co2.out" 2>&1 & CPID=$!
+    for i in $(seq 1 60); do [ -S "$COSOCK" ] && break; sleep 0.1; done
+    t0=$(date +%s)
+    for run in 1 2 3; do
+        gui coinflight$delay$run "$GUI" "wait 400
+close
+wait 100
+quit" SRS_BURNERD_SOCKET="$COSOCK"
+    done
+    t1=$(date +%s)
+    if [ $delay = 1 ]; then
+        n=$(grep -c "SRS-TEST: cpu tuning CO worker stopped" "$TMP/gui-coinflight${delay}3.out")
+        [ "$n" = 1 ] && ok "a 1 s CO read in flight when the window closed: SRS waited for the worker and joined it (3 runs, clean exits)" || bad "CO worker stop lines: $n"
+    else
+        [ $((t1 - t0)) -lt 40 ] && ok "a CO read that outlasts the 1.5 s bound (4 s): SRS still ends, cleanly, 3 times ($((t1 - t0)) s in all)" || bad "slow CO read: $((t1 - t0)) s"
+    fi
+    kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null; CPID=
+done
+: >|"$COLOG"; rm -f "$COSOCK"
+FAKE_CO_DELAY_S=0 python3 -I "$HERE/fake-srs-burnerd.py" "$COSOCK" "$COLOG" co >"$TMP/co2.out" 2>&1 & CPID=$!
+for i in $(seq 1 60); do [ -S "$COSOCK" ] && break; sleep 0.1; done
+gui colimit "$GUI" "wait 1200
+close
+wait 300
+open
+wait 900
+tab 4
+dump
+quit" SRS_BURNERD_SOCKET="$COSOCK"
+n=$(grep -c '"cpu_co_read"' "$COLOG")
+[ "$n" = 1 ] && ok "close and open again within a minute: the CPU is asked for the CO once, not twice" || bad "cpu_co_read asked $n times"
+sect "$TMP/gui-colimit.log" 1 >"$TMP/w1"
+has "$TMP/w1" "ro co row Core 0: -25" "  ... and the reopened window shows the answer from before"
+kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null; CPID=
+rm -rf "$SMU"
+
 echo "== Copy report and Guide"
 gui copy "$GUI" "wait 1800
 copy
@@ -461,6 +503,14 @@ quit" SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt SRS_TEST_PROBE_RO_HIDE=1
     grep -q "^tile PPT: " "$TMP/x3" && ok "  ... the Monitor still shows its limit tiles (nothing changed)" || bad "the Monitor changed"
     grep -q "^ro limits PPT: .* | shown$" "$TMP/x4" && ok "ctw_ro_hide(Limits, 0) shows the Limits rows again" || bad "show again"
     grep -q "^ro profiles saved: .* | shown$" "$TMP/x4" && ok "  ... Profiles was not touched by it (shown, as it was)" || bad "profiles after limits show"
+    gui rohideearly "$PROBE" "wait 800
+dump
+quit" SRS_TEST_PROBE_RO_HIDE=early
+    grep -q "SRS-TEST: probe ctw_ro_hide(Limits, 1) before the window = 0" "$TMP/gui-rohideearly.out" && ok "ctw_ro_hide before the window exists returns 0" || bad "early return: $(grep 'probe ctw_ro_hide' "$TMP/gui-rohideearly.out")"
+    sect "$TMP/gui-rohideearly.log" 1 >"$TMP/v1"
+    for k in PPT TDC EDC THM boost epp max-clock fmax; do grep -q "^ro limits $k: .* | hidden$" "$TMP/v1" && ok "remembered and applied when the tab was built: Limits $k hidden" || bad "Limits $k: $(grep "^ro limits $k" "$TMP/v1")"; done
+    has "$TMP/v1" "ro limits bios: Your BIOS keeps the permanent values. | shown" "  ... the BIOS line is shown"
+    grep -q "^ro profiles saved: .* | shown$" "$TMP/v1" && ok "  ... Profiles was not asked, so its line is shown" || bad "Profiles line"
 else echo "  skip  ctw-ro-hide (no hook probe build given)"; fi
 
 

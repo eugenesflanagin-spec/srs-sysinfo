@@ -49,7 +49,8 @@ void       ctw_install_pages(void) __attribute__((weak));
 /* the one place the window's text goes to the clipboard: gui_gtk.c gives it clip_redacted (Options > Redact, kept after SRS quits), as
    the Core Cycler's Copy report does. Without a hook the window copies the text as it is */
 void       ctw_set_copy_hook(void (*f)(const char *text));
-/* hide (1) or show (0) C's read-only rows and its "(4.0)" line on CTW_TAB_LIMITS / CTW_TAB_PROFILES; 0 = done, -1 = other tab */
+/* hide (1) or show (0) C's read-only rows and its "(4.0)" line on CTW_TAB_LIMITS / CTW_TAB_PROFILES; 0 = done, -1 = other tab. The choice is
+   remembered: a call made before the window exists (or after it closed) returns 0 and is applied when the tab is built; nothing clears it on close */
 int        ctw_ro_hide(int tab, int hide);
 /* the Limits, Curve Optimizer and Profiles tabs show the newest values (called after every sample and CO answer; GUI thread only) */
 void       ctw_ro_refresh(void);
@@ -64,6 +65,11 @@ void       ctw_exit_offer(void);
 void       ctw_sampler_pause(int paused);
 /* the sampler was paused (1) or let go on (0): the Monitor stops showing its numbers as live (grey, "Paused at ...", the strip "not watching") */
 void       ctwm_paused(int paused);
+/* a worker thread SRS joins at exit (the same list as the sampler): ctw_worker_start runs f(arg) in a thread (NULL = could not start); f's very
+   last call is ctw_worker_done(its ctw_thr, "name"), after which it touches nothing shared. ctw_shutdown waits at most CTW_JOIN_MS for them */
+typedef struct ctw_thr ctw_thr;
+ctw_thr   *ctw_worker_start(const char *name, GThreadFunc f, gpointer arg);
+void       ctw_worker_done(ctw_thr *t, const char *what);
 /* the Monitor / Per core pages' bodies; each is one box */
 GtkWidget *ctwm_monitor_page(void);
 GtkWidget *ctwm_percore_page(void);

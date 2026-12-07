@@ -42,7 +42,11 @@ static const char *const tile_key[T_N] = { "PPT", "TDC", "EDC", "THM", "VCORE", 
 enum { PC_CORE, PC_EFF, PC_REQ, PC_VOLT, PC_TEMP, PC_POWER, PC_C0, PC_CO, PC_RANK, PC_THR, PC_N };
 static const char *const pc_title[PC_N] = { "Core", "Effective clock", "Requested clock", "Voltage", "Temperature", "Power", "C0 %", "CO", "CPPC rank", "Threads" };
 
-typedef struct { cs_read r; char writer[64]; unsigned gen; } co_job;
+typedef struct { cs_read r; char writer[64]; unsigned gen; ctw_thr *thr; } co_job;
+
+/* the CO answer and its once-a-minute limit belong to the process, not to a window: closing and opening the window again neither
+   asks the CPU again within the minute nor forgets what was read (fix round 1, review I1 / m1) */
+static struct { cs_read co; char note[200]; int busy, asked, init; gint64 last; } CO;
 
 static struct {
     unsigned gen;                              /* a new number each time the window closes: a late CO answer is dropped */
@@ -600,8 +604,8 @@ static gboolean pc_tooltip(GtkWidget *w, gint x, gint y, gboolean kb, GtkTooltip
         if (v && !strcmp(v, "-") && (col == PC_REQ || col == PC_POWER || col == PC_C0)) { gtk_tooltip_set_text(tip, "not mapped for this PM table"); ok = TRUE; }
         else if (col == PC_CO) {
             char line[300];
-            cs_line(&M.co, line, sizeof line);
-            if (M.co_note[0]) snprintf(line, sizeof line, "%s", M.co_note);
+            cs_line(&CO.co, line, sizeof line);
+            if (CO.note[0]) snprintf(line, sizeof line, "%s", CO.note);
             gtk_tooltip_set_text(tip, line);
             ok = TRUE;
         } else if (col == PC_RANK) { gtk_tooltip_set_text(tip, "CPPC rank: the starred core is the preferred core (the highest rank): the scheduler tries it first"); ok = TRUE; }
@@ -617,23 +621,23 @@ static void on_co_btn(GtkButton *b, gpointer d) { (void)b; (void)d; co_request(1
 /* the CO sentence above the table (cs_line), or the note when another SMU program runs, or "not read yet" */
 void ctwm_co_line(char *t, size_t n)
 {
-    if (M.co_note[0]) snprintf(t, n, "%s", M.co_note);
-    else if (!M.co_asked) snprintf(t, n, "CO: not read yet");
-    else cs_line(&M.co, t, n);
+    if (CO.note[0]) snprintf(t, n, "%s", CO.note);
+    else if (!CO.asked) snprintf(t, n, "CO: not read yet");
+    else cs_line(&CO.co, t, n);
 }
 
 /* one core's CO as its cell shows it: a number, "reading...", or the state word (never 0 for a core that was not read); 1 = a number */
 int ctwm_co_cell(int core, char *b, size_t n)
 {
     int v;
-    if (M.co_note[0]) { snprintf(b, n, "not read (another SMU program runs)"); return 0; }
-    if (!M.co_asked || M.co.state == COS_UNREAD) { snprintf(b, n, "reading..."); return 0; }
-    if (M.co.state == COS_OK) {
-        if (cs_co_of(&M.co, core, &v)) { snprintf(b, n, "%d", v); return 1; }
+    if (CO.note[0]) { snprintf(b, n, "not read (another SMU program runs)"); return 0; }
+    if (!CO.asked || CO.co.state == COS_UNREAD) { snprintf(b, n, "reading..."); return 0; }
+    if (CO.co.state == COS_OK) {
+        if (cs_co_of(&CO.co, core, &v)) { snprintf(b, n, "%d", v); return 1; }
         snprintf(b, n, "-");
         return 0;
     }
-    snprintf(b, n, "%s", cs_short(M.co.state));
+    snprintf(b, n, "%s", cs_short(CO.co.state));
     return 0;
 }
 
@@ -689,12 +693,7 @@ GtkWidget *ctwm_percore_page(void)
     gtk_label_set_max_width_chars(GTK_LABEL(M.co_line), 90);
     gtk_box_pack_start(GTK_BOX(hb), M.co_line, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(box), hb, FALSE, FALSE, 0);
-    memset(&M.co, 0, sizeof M.co);
-    M.co.state = COS_UNREAD;
-    M.co.codename = -1;
-    M.co_note[0] = 0;
-    M.co_busy = M.co_asked = 0;
-    M.co_last = 0;
+    if (!CO.init) { CO.init = 1; CO.co.state = COS_UNREAD; CO.co.codename = -1; }
     M.nrows = 0;
     co_line_show();
     return box;
@@ -721,7 +720,7 @@ static void core_cells(const cpm_sample *s, int i, char t[PC_N][120], const char
     snprintf(t[PC_POWER], 120, "-"); g[PC_POWER] = GREY;
     snprintf(t[PC_C0], 120, "-"); g[PC_C0] = GREY;
     ctwm_co_cell(s->core[i], t[PC_CO], 120);
-    if (!M.co_note[0] && M.co_asked && M.co.state != COS_UNREAD && M.co.state != COS_OK) g[PC_CO] = GREY;
+    if (!CO.note[0] && CO.asked && CO.co.state != COS_UNREAD && CO.co.state != COS_OK) g[PC_CO] = GREY;
     for (j = 0; j < s->ncore; j++) {
         if (s->rank[j] < 0) continue;
         if (best < 0 || s->rank[j] > s->rank[best]) best = j;
@@ -763,11 +762,11 @@ static void percore_update(const cpm_sample *s)
 static gboolean co_done(gpointer p)
 {
     co_job *j = p;
-    if (j->gen == M.gen && M.store) {
-        M.co_busy = 0;
-        if (j->writer[0]) snprintf(M.co_note, sizeof M.co_note, "CO: not read while %s runs (it shares the SMU buffer); read when it has stopped", j->writer);
-        else { M.co = j->r; M.co_note[0] = 0; }
-        M.co_last = g_get_monotonic_time();
+    CO.busy = 0;
+    if (j->writer[0]) snprintf(CO.note, sizeof CO.note, "CO: not read while %s runs (it shares the SMU buffer); read when it has stopped", j->writer);
+    else { CO.co = j->r; CO.note[0] = 0; }
+    CO.last = g_get_monotonic_time();
+    if (M.store) {
         if (M.co_btn) gtk_widget_set_sensitive(M.co_btn, TRUE);
         if (M.have) percore_update(&M.s); else co_line_show();
         ctw_ro_refresh();   /* the Curve Optimizer and Profiles tabs show the same answer */
@@ -779,9 +778,13 @@ static gboolean co_done(gpointer p)
 static gpointer co_main(gpointer p)
 {
     co_job *j = p;
-    if (gtune_cpu_co_writer(j->writer, sizeof j->writer)) { g_idle_add(co_done, j); return NULL; }   /* warn, don't refuse: not while another SMU program runs */
-    gtune_cpu_co(&j->r);
-    g_idle_add(co_done, j);
+    ctw_thr *t = j->thr;   /* j belongs to co_done once it is queued */
+    if (gtune_cpu_co_writer(j->writer, sizeof j->writer)) g_idle_add(co_done, j);   /* warn, don't refuse: not while another SMU program runs */
+    else {
+        gtune_cpu_co(&j->r);
+        g_idle_add(co_done, j);
+    }
+    ctw_worker_done(t, "CO worker");   /* the very last thing: SRS joins this thread at exit (ctw_shutdown) */
     return NULL;
 }
 
@@ -790,17 +793,15 @@ static void co_request(int force)
 {
     gint64 now = g_get_monotonic_time();
     co_job *j;
-    GThread *th;
-    if (M.co_busy || !M.store) return;
-    if (M.co_last && now - M.co_last < (force ? 10 : 60) * G_USEC_PER_SEC) return;
+    if (CO.busy || !M.store) return;
+    if (CO.last && now - CO.last < (force ? 10 : 60) * G_USEC_PER_SEC) return;
     j = g_new0(co_job, 1);
     j->gen = M.gen;
-    M.co_busy = 1;
-    M.co_asked = 1;
+    CO.busy = 1;
+    CO.asked = 1;
     if (M.co_btn) gtk_widget_set_sensitive(M.co_btn, FALSE);
-    th = g_thread_try_new("srs-ctw-co", co_main, j, NULL);
-    if (th) g_thread_unref(th);
-    else {
+    j->thr = ctw_worker_start("srs-ctw-co", co_main, j);
+    if (!j->thr) {
         memset(&j->r, 0, sizeof j->r);
         j->r.codename = -1;
         j->r.state = COS_FAILED;
@@ -855,7 +856,7 @@ char *ctwm_report_text(void)
         FILE *g = open_memstream(&bb, &bl);
         if (g) {
             so_text_init(&o, g);
-            cpm_render_monitor(&o, &M.s, M.co.state == COS_OK ? &M.co : NULL);
+            cpm_render_monitor(&o, &M.s, CO.co.state == COS_OK ? &CO.co : NULL);
             if (o.col) fputc('\n', g);
             fclose(g);
             body = bb ? bb : (char *)"";

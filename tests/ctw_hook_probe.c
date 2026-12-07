@@ -30,6 +30,16 @@ static gboolean show_again(gpointer d)
     return G_SOURCE_REMOVE;
 }
 
+/* SRS_TEST_PROBE_RO_HIDE=early: hide Limits BEFORE the window exists (the choice is remembered and applied when the tab is built) */
+__attribute__((constructor)) static void early(void)
+{
+    const char *t = getenv("SRS_TESTING"), *h = getenv("SRS_TEST_PROBE_RO_HIDE");
+    if (t && !strcmp(t, "1") && h && !strcmp(h, "early")) {
+        int r = ctw_ro_hide(CTW_TAB_LIMITS, 1);
+        fprintf(stderr, "SRS-TEST: probe ctw_ro_hide(Limits, 1) before the window = %d\n", r);
+    }
+}
+
 void ctw_install_pages(void)
 {
     const char *t = getenv("SRS_TESTING"), *h = getenv("SRS_TEST_PROBE_RO_HIDE");
