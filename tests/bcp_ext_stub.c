@@ -10,12 +10,14 @@
  *   ret_after_co logs "stub ext: ret_after_co (REASON)" and appends {"kind":"stub","ok":true} to "kinds"
  *   load         (Task 8) logs "stub ext: load (same_boot N)"
  *   status       (Task 8) appends "stub_status":true inside status "cpu"
- *   earlier      (Task 8) appends "stub_earlier":true inside "earlier_boot"
+ *   earlier      (Task 8) appends "stub_earlier":true inside "earlier_boot"; (Task 11) SRS_BURNERD_TEST_STUB_EARLIER_PAD=N puts
+ *                "stub_pad":"x..." (N bytes) before it, to make the object large
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../burnerd_cpu.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int dispatched, key_seen;
@@ -50,7 +52,17 @@ static int s_ret_after_co(const char *reason, bd_buf *kinds)
 
 static void s_load(int same_boot) { fprintf(stderr, "<5>srs-burnerd: stub ext: load (same_boot %d)\n", same_boot); }
 static void s_status(bd_buf *o, unsigned uid) { (void)uid; bd_puts(o, ",\"stub_status\":true"); }
-static void s_earlier(bd_buf *o, const char *rec_text) { bd_puts(o, rec_text && strstr(rec_text, "stub_key = 1") ? ",\"stub_earlier\":true" : ",\"stub_earlier\":false"); }
+static void s_earlier(bd_buf *o, const char *rec_text)
+{
+    const char *pad = getenv("SRS_BURNERD_TEST_STUB_EARLIER_PAD");   /* (4.0 A Task 11) N more bytes of D members, before stub_earlier */
+    int n = pad ? atoi(pad) : 0, i;
+    if (n > 0 && n <= 8000) {
+        bd_puts(o, ",\"stub_pad\":\"");
+        for (i = 0; i < n; i++) bd_puts(o, "x");
+        bd_puts(o, "\"");
+    }
+    bd_puts(o, rec_text && strstr(rec_text, "stub_key = 1") ? ",\"stub_earlier\":true" : ",\"stub_earlier\":false");
+}
 
 static const bcp_ext stub = { s_begin, s_dispatch, s_rec_put, s_rec_key, s_rec_final, s_load, s_ret_after_co, s_status, s_earlier };
 

@@ -306,6 +306,11 @@ int ctune_status(ctune_svc *v)
     if (is_obj(x)) {
         const char *st_ = tj_key(x, "start"), *cu = tj_key(x, "cur"), *e;
         v->prev = 1;
+        {
+            const char *xe = tj_skip(x, 0);
+            if (xe && (size_t)(xe - x) < sizeof v->prev_raw) { memcpy(v->prev_raw, x, (size_t)(xe - x)); v->prev_raw[xe - x] = 0; }
+            else v->prev_raw_cut = 1;
+        }
         if (!num(x, "core", &v->prev_core)) v->prev_core = -1;
         if (!num(x, "co", &v->prev_co)) v->prev_co = 0;
         tj_text(tj_key(x, "phase"), v->prev_phase, sizeof v->prev_phase);

@@ -339,6 +339,24 @@ cmp -s "$REC" "$TMP/rec.before" && ok "  ... no run was started (the record unch
 kill "$CPID"; wait "$CPID" 2>/dev/null; CPID=
 rm -f "$XDG_STATE_HOME/srs/burner-search.lock"
 
+echo "== 4.0: a CO search running (its run lock held by another process): Start says why; SRS Burner's Quick tune and search Start refuse"
+rm -f "$TMP/lock.ready"
+python3 -I -c 'import fcntl, sys, time
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(120)' "$XDG_STATE_HOME/srs/co-search.lock" "$TMP/lock.ready" & CPID=$!
+for i in $(seq 1 40); do [ -e "$TMP/lock.ready" ] && break; sleep 0.1; done
+cp "$REC" "$TMP/rec.before"
+printf '%s\n' "pause 1200" dump "press start" gpu-gate quit >|"$TMP/script-cosearch"
+gui cosearch
+sect "$TMP/gui-cosearch.log" 1 >"$TMP/c1"
+has "$TMP/c1" "buttons: start=0" "Start is greyed while a CO search runs"
+has "$TMP/c1" "start-tip: A CO search is going in this or another SRS window; wait for it or press Stop on its page." "  ... its tooltip names the CO search (lg_blocked)"
+has "$TMP/gui-cosearch.log" "press start: greyed" "  ... pressing it does nothing"
+has "$TMP/gui-cosearch.log" "gpu-gate: quick tune: rc=-1, a CO search is going in this or another SRS window; wait for it or press Stop on its page." "SRS Burner's Quick tune Test / Find does not start during a CO search"
+has "$TMP/gui-cosearch.log" "gpu-gate: search Start: Not started - a CO search is going in this or another SRS window; wait for it or press Stop on its page." "  ... nor the search page's Start (it says why)"
+cmp -s "$REC" "$TMP/rec.before" && ok "  ... no run was started (the record unchanged)" || bad "  ... the record changed"
+kill "$CPID"; wait "$CPID" 2>/dev/null; CPID=
+rm -f "$XDG_STATE_HOME/srs/co-search.lock"
+
 if [ -n "$SRS" ] && [ -x "$SRS" ]; then
     echo "== a run going in another SRS (the command line): the banner says so, no Resume, Start cannot"
     SRS_TEST_CYCLER_SECS=30 "$DFLSIG" INT,HUP,TERM "$SRS" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/cli.out" 2>&1 & CPID=$!

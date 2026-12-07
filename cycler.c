@@ -42,6 +42,9 @@
 #include "burner.h"      /* burn_active */
 #include "bench_gpu.h"   /* gpu_busy */
 #include "gpu_tune_run.h"   /* gtr_running: an SRS Burner search (its child process or srs-burnerd) */
+#include "load_gate.h"      /* 4.0: lg_blocked(LG_CYCLER) - the CO search, Memory Test, a CPU check (contract section 7) */
+
+#include <ctype.h>
 
 #include <dirent.h>
 #include <errno.h>
@@ -941,6 +944,15 @@ static int prepare(const cc_cfg *c, char *why, size_t n)
     return 0;
 }
 
+/* 4.0 (Task 10): the cross-chain load gate (load_gate.h), after 3.2's own checks above keep their words: every heavy load of any
+   SRS process (a CO search, Memory Test, a CPU check) and this process's other loads. 1 = refused (why, with a capital) */
+static int gate(char *why, size_t n)
+{
+    if (!lg_blocked(LG_CYCLER, why, n)) return 0;
+    if (n) why[0] = (char)toupper((unsigned char)why[0]);
+    return 1;
+}
+
 static int others_running(char *why, size_t n)
 {
     if (g.have_th) {
@@ -957,7 +969,7 @@ static int others_running(char *why, size_t n)
     /* an SRS Burner search runs in a child process or through srs-burnerd (no GPU claim here, no bench.lock): a crash
        during it must never be blamed on the core the Core Cycler was testing */
     if (gtr_running(NULL, NULL, 0)) { snprintf(why, n, "An SRS Burner search is running - wait for it or press Stop on its page."); return 1; }
-    return 0;
+    return gate(why, n);
 }
 
 #define LIVE_WHY "A Core Cycler run is going in another SRS window."
@@ -978,6 +990,10 @@ static int begin(char *why, size_t n, int old_unchecked, const char *old_why, in
     if (gtr_running(NULL, NULL, 0)) {   /* an SRS Burner search took its lock after others_running looked: it goes first */
         close(fd);
         snprintf(why, n, "An SRS Burner search is running - wait for it or press Stop on its page.");
+        return -1;
+    }
+    if (gate(why, n)) {   /* the gate again with the run lock held (load_gate.h): of two loads starting at once, one sees the other */
+        close(fd);
         return -1;
     }
     g.lock_fd = fd;
