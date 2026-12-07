@@ -1669,6 +1669,7 @@ static void t_csr_live_sequence(void)
 #include "sec.h"
 #include "tjson.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -2229,7 +2230,9 @@ static void t_ask_at_begin(void)
     }
     SAY(st.rec_kind == COR_REC_NONE && rec_state()[0] == 0, "no search record");
     SAY(cor_verdict_color(&st) != C_GREEN, "never green");
+    SAY(!strcmp(st.ask_tools, "RyzenAdj"), "ask_tools: the program the question named (what a Continue answers)");
     c.ignore_smu_tool = 1;
+    snprintf(c.answered_tools, sizeof c.answered_tools, "%s", st.ask_tools);
     why[0] = 0;
     SAY(cor_start(&c, why, sizeof why) == 0, "cor_start with the user's Continue: 0");
     SAY(wait_rec("testing", 0, -10, 20), "... the search runs");
@@ -2255,6 +2258,7 @@ static void t_carried_on_orange(void)
     wr(p, "ryzenadj\0--stapm-limit=1\0", 25);
     cfg2(&c, 1, 0, 1, -12);
     c.ignore_smu_tool = 1;
+    snprintf(c.answered_tools, sizeof c.answered_tools, "RyzenAdj");
     SAY(cor_start(&c, why, sizeof why) == 0 && run_end(&st, 60), "cor_start with the user's Continue: it ends");
     show_end(&st);
     SAY(st.rec_kind == COR_REC_DONE && st.returned && found_of(&st, 0) == -12, "done, found -12, the start values back");
@@ -2262,6 +2266,98 @@ static void t_carried_on_orange(void)
     SAY(cor_verdict_color(&st) == C_ORANGE, "ORANGE, never green (carried on with another SMU program running)");
     snprintf(p, sizeof p, "rm -rf '%s/proc/4343'", R);
     if (system(p)) { /* best effort */ }
+}
+
+/* I-1 (whole-branch review): the user's Continue covers the programs the user was SHOWN. ZenTune runs and the user chose Continue for it;
+   RyzenAdj starts after that and before the begin: nothing begins, the question comes back naming RyzenAdj */
+static void t_answered_scope(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "", p[300], hold[300], f[340];
+    double t0;
+    printf("t_answered_scope\n");
+    if (fresh(NULL, NULL)) return;
+    snprintf(p, sizeof p, "%s/proc/4242", R);
+    mkp("%s", p);
+    snprintf(p, sizeof p, "%s/proc/4242/cmdline", R);
+    wr(p, "python3\0/opt/zentune/src/Assets/daemon/daemon.py\0", 49);
+    cfg2(&c, 1, 0, 1, -12);
+    c.ignore_smu_tool = 1;
+    snprintf(c.answered_tools, sizeof c.answered_tools, "ZenTune");
+    snprintf(hold, sizeof hold, "%s/holdb", T);
+    setenv("SRS_TEST_CO_HOLD_BEGIN", hold, 1);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start (the user chose Continue for ZenTune): 0");
+    snprintf(f, sizeof f, "%s.ready", hold);
+    for (t0 = mono(); mono() - t0 < 20 && access(f, F_OK); ) nap(0.02);
+    SAY(access(f, F_OK) == 0, "(the start waits before its begin)");
+    snprintf(p, sizeof p, "%s/proc/4343", R);
+    mkp("%s", p);
+    snprintf(p, sizeof p, "%s/proc/4343/cmdline", R);
+    wr(p, "ryzenadj\0--stapm-limit=1\0", 25);   /* RyzenAdj starts after the question was answered */
+    snprintf(f, sizeof f, "%s.go", hold);
+    wrs(f, "");
+    SAY(run_end(&st, 40), "it ends");
+    unsetenv("SRS_TEST_CO_HOLD_BEGIN");
+    show_end(&st);
+    SAY(st.not_started && !st.began && st.ask == CTUNE_ASK_SMU_TOOL && strstr(st.end_why, "RyzenAdj"), "not started: the SMU question again, naming RyzenAdj");
+    SAY(strstr(st.ask_tools, "RyzenAdj") && strstr(st.ask_tools, "ZenTune"), "ask_tools names every program the new question is about");
+    SAY(all_at(-10) && sets_of((set_t[4]){ { 0, 0 } }, 4) == 0, "nothing written; every core -10");
+    SAY(cor_verdict_color(&st) != C_GREEN, "never green");
+    /* the answer for both programs begins */
+    snprintf(c.answered_tools, sizeof c.answered_tools, "%s", st.ask_tools);
+    why[0] = 0;
+    SAY(cor_start(&c, why, sizeof why) == 0 && wait_rec("testing", 0, -10, 30), "answered for both programs: the search runs");
+    cor_stop_wait();
+    cor_tick(&st);
+    SAY(strstr(st.tools, "RyzenAdj") && strstr(st.tools, "ZenTune"), "the report names both");
+    /* a Continue that names no program covers none */
+    c.answered_tools[0] = 0;
+    cor_record_clear();   /* Start over (M-1): the search above left a stopped record */
+    why[0] = 0;
+    SAY(cor_start(&c, why, sizeof why) == 0 && run_end(&st, 40), "ignore_smu_tool 1 with an empty answer: it ends");
+    SAY(st.not_started && st.ask == CTUNE_ASK_SMU_TOOL && !st.began, "... not started: the question is asked (a Continue covers only the programs named)");
+    snprintf(p, sizeof p, "rm -rf '%s/proc/4343' '%s/proc/4242'", R, R);
+    if (system(p)) { /* best effort */ }
+}
+
+/* M-1 (whole-branch review): a Start re-reads the record under the run lock - another window may have stopped a search since this one read "no record" */
+static void t_start_rechecks_record(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[400] = "";
+    printf("t_start_rechecks_record\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0 && wait_rec("testing", 0, -10, 30), "a search runs");
+    cor_stop_wait();
+    cor_tick(&st);
+    SAY(!strcmp(rec_state(), "stopped"), "Stop: the record is \"stopped\" (the other window's search)");
+    why[0] = 0;
+    SAY(cor_start(&c, why, sizeof why) == -1 && strstr(why, "unfinished or unusable CO search record"), "a Start that read \"no record\" earlier: refused under the lock, saying why");
+    printf("        (why: %s)\n", why);
+    SAY(!strcmp(rec_state(), "stopped"), "the record is left as it was (never written over unseen)");
+    cor_record_clear();
+    why[0] = 0;
+    SAY(cor_start(&c, why, sizeof why) == 0 && wait_rec("testing", 0, -10, 30), "after Start over (the record set aside): a Start runs");
+    cor_stop_wait();
+    cor_tick(&st);
+    {   /* M-8: a second Start over keeps the first set-aside record under a time-stamped name */
+        char dir[400], aside[460];
+        struct dirent *e;
+        DIR *d;
+        int n = 0;
+        snprintf(dir, sizeof dir, "%s", SRSST);
+        snprintf(aside, sizeof aside, "%s/co-search-run.cleared.json", dir);
+        cor_record_clear();
+        SAY(access(aside, F_OK) == 0, "the second Start over: co-search-run.cleared.json is the newest set-aside record");
+        if ((d = opendir(dir))) {
+            while ((e = readdir(d))) if (!strncmp(e->d_name, "co-search-run.cleared-", 22) && strstr(e->d_name, ".json")) n++;
+            closedir(d);
+        }
+        SAY(n == 1, "... and the first one was kept as co-search-run.cleared-DATE-TIME.json (not replaced)");
+    }
 }
 
 static void t_hb_needs_progress(void)
@@ -2540,6 +2636,30 @@ static char *render_text(const cor_status *st)
     return buf;
 }
 
+/* M-3 (whole-branch review): "For your BIOS" only when the start values are confirmed back (the window shows no result then either) */
+static void t_render_bios_table(void)
+{
+    static cor_status st;
+    char *t;
+    printf("t_render_bios_table\n");
+    memset(&st, 0, sizeof st);
+    st.began = 1;
+    st.returned = 1;
+    st.errors_checked = 1;
+    snprintf(st.table, sizeof st.table, "Core 0: -12");
+    snprintf(st.status, sizeof st.status, "Finished: Core 0: -12");
+    t = render_text(&st);
+    SAY(t && strstr(t, "For your BIOS") && strstr(t, "Core 0: -12"), "start values confirmed back: the report has \"For your BIOS\" and the values");
+    free(t);
+    st.returned = 0;
+    snprintf(st.back_why, sizeof st.back_why, "not confirmed back");
+    snprintf(st.status, sizeof st.status, "Finished, but the start values are NOT confirmed back");
+    t = render_text(&st);
+    SAY(t && !strstr(t, "For your BIOS") && strstr(t, "No values to type into the BIOS") && cor_verdict_color(&st) != C_GREEN,
+        "not confirmed back: no \"For your BIOS\" line, a red sentence says why; never green");
+    free(t);
+}
+
 /* I-4: before the begin is answered the verdict never says "the search is going" */
 static void t_began_words(void)
 {
@@ -2605,6 +2725,7 @@ static void t_begin_held(void)
         "the end left the session held (test hook): not returned, said, the service still holds it");
     SAY(cor_verdict_color(&st) != C_GREEN, "... never green");
     unlink(RECLOG);
+    cor_record_clear();   /* Start over (M-1) */
     why[0] = 0;
     SAY(cor_start(&c, why, sizeof why) == 0, "second search: cor_start: 0");
     t0 = mono();
@@ -2623,6 +2744,7 @@ static void t_begin_held(void)
     cor_stop_wait();
     unsetenv("SRS_TEST_CO_KEEP_SESSION");
     unlink(RECLOG);
+    cor_record_clear();   /* Start over (M-1) */
     why[0] = 0;
     SAY(cor_start(&c, why, sizeof why) == 0, "... cor_start: 0 (it begins by ending the held session: a slow return)");
     nap(0.2);
@@ -2919,7 +3041,23 @@ static void t_core0_zero_searched(void)
     SAY(run_end(&st, 60), "it ends");
     show_end(&st);
     SAY(st.rec_kind == COR_REC_DONE && found_of(&st, 0) == -2 && st.unconfirmed == 1, "done; core 0 found -2; core 0 written back to 0 by this search: unconfirmed");
-    SAY(cor_verdict_color(&st) != C_GREEN, "never green");
+    /* owner ruling 2026-12-07: core-0-at-0 = not confirmed back */
+    SAY(st.began && !st.returned, "the start values are NOT confirmed back (returned 0): the CLI exits 3, the window is red");
+    SAY(strstr(st.back_why, "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told apart from no answer, so SRS can't confirm Core 0 is back. "
+                            "Check Core 0 in the BIOS, or reboot: a reboot always puts the BIOS values back."), "back_why says so in the owner's words");
+    SAY(cor_verdict_color(&st) == C_RED, "the verdict is red, never green or orange");
+    {
+        char *t = render_text(&st);
+        SAY(t && !strstr(t, "For your BIOS") && strstr(t, "Core 0 started at 0"), "the report has no \"For your BIOS\" line and carries the sentence");
+        free(t);
+    }
+    {
+        cor_status rd;
+        cor_cfg rc;
+        int crashed = 0;
+        memset(&rd, 0, sizeof rd);
+        SAY(cor_record_get(&rd, &rc, &crashed) == 1 && rd.began == st.began && !rd.returned && rd.rec_same_boot, "the same-boot record carries it: another window reads returned 0 too");
+    }
     fake_co_all(-10);
 }
 
@@ -2941,6 +3079,7 @@ static void t_retry_asks_fresh(void)
     snprintf(p, sizeof p, "%s/proc/4343/cmdline", R);
     wr(p, "ryzenadj\0--stapm-limit=1\0", 25);   /* RyzenAdj starts while the earlier session is held */
     c.ignore_smu_tool = 1;   /* a Continue the user gave for something else (a front end's pre-Start answer) */
+    cor_record_clear();   /* Start over (M-1) */
     why[0] = 0;
     SAY(cor_start(&c, why, sizeof why) == 0 && run_end(&st, 60), "cor_start with ignore_smu_tool 1: it ends");
     show_end(&st);
@@ -3997,6 +4136,7 @@ static void rs_start_fresh(void)
     why[0] = 0;
     SAY(cor_start(&c, why, sizeof why) == -1 && has(why, "start once without it"), "a Start with accept_current after the Resume's question: refused, never sent");
     c.accept_current = 0;
+    cor_record_clear();   /* Start over: a Start never writes over the earlier search's record (M-1), the front ends set it aside first */
     SAY(cor_start(&c, why, sizeof why) == 0 && run_end(&st, 30) && st.not_started && st.ask == CTUNE_ASK_CURRENT && !st.began,
         "the Start asks its own question");
     /* the question changes before the Start's Continue: asked again */
@@ -4399,10 +4539,15 @@ static void rs_smu_tool(void)
     why[0] = 0;
     SAY(cor_resume(why, sizeof why) == -1 && has(why, "RyzenAdj"), "cor_resume without the user's choice: refused, naming RyzenAdj");
     printf("        (why: %s)\n", why);
-    cor_resume_ignore_smu_tool(1);
+    {
+        char asked[96] = "";
+        cor_resume_ask_tools(asked, sizeof asked);
+        SAY(!strcmp(asked, "RyzenAdj"), "cor_resume_ask_tools: the program the refusal named");
+        cor_resume_ignore_smu_tool(asked);
+    }
     why[0] = 0;
     unlink(RECLOG);
-    SAY(cor_resume(why, sizeof why) == 0, "after cor_resume_ignore_smu_tool(1): cor_resume 0");
+    SAY(cor_resume(why, sizeof why) == 0, "after cor_resume_ignore_smu_tool(the named program): cor_resume 0");
     ok = wait_rec("testing", 0, -12, 40);
     cor_stop_wait();
     cor_tick(&st);
@@ -4718,12 +4863,15 @@ static int run_main(int argc, char **argv)
     RUN(t_smu_tool_mid_search);
     RUN(t_ask_at_begin);
     RUN(t_carried_on_orange);
+    RUN(t_answered_scope);
+    RUN(t_start_rechecks_record);
     RUN(t_hb_needs_progress);
     RUN(t_late_error_reopen);
     RUN(t_stop);
     RUN(t_record_fail_ends);
     /* fix round 1 */
     RUN(t_began_words);
+    RUN(t_render_bios_table);
     RUN(t_stop_nonblocking);
     RUN(t_begin_held);
     RUN(t_void_before_write);

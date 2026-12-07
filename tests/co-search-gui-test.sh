@@ -349,6 +349,41 @@ has "$L" "verdict-color: orange" "  ... and the result is orange, never green"
 cosis "-10 -10 -10 -10 -10 -10 -10 -10" "every core is back at its start value"
 
 # ======================================================================================================================
+echo "== smu-scope (I-1): [Carry on anyway] covers only the programs the dialog named; one that starts after it is asked about"
+fresh
+mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+rm -f "$TMP"/gh.*
+cat >|"$TMP/script-scope" <<'EOF'
+mark q0
+wait-probe 30
+press start
+wait-dialog-title Start the CO search 30
+dialog-press Carry on
+wait-dialog-title Another SMU program 60
+mark q1
+dialog
+dialog-press Cancel
+wait-idle 30
+mark q2
+dump
+quit
+EOF
+start scope SRS_TEST_CO_CORES=0 SRS_TEST_CO_HOLD_BEGIN=$TMP/gh
+for i in $(seq 1 600); do [ -f "$TMP/gh.ready" ] && break; sleep 0.1; done
+[ -f "$TMP/gh.ready" ] || bad "scope: the run never reached its begin"
+mkdir -p "$R/proc/4343"; printf 'ryzenadj\0--stapm-limit=1\0' >"$R/proc/4343/cmdline"   # RyzenAdj starts after the answer
+: >"$TMP/gh.go"
+finish scope
+L=$TMP/gui-scope.log
+blk "$L" q1 >"$TMP/q1"
+has "$TMP/q1" "dialog: Another SMU program" "the question comes back as a new dialog"
+has "$TMP/q1" "RyzenAdj" "  ... it names the program that started after the answer"
+[ "$(sets)" = 0 ] && ok "[Cancel]: nothing was written" || bad "a write after the unanswered program started"
+has "$L" "status: Not started - " "  ... the tab says it did not start"
+cosis "-10 -10 -10 -10 -10 -10 -10 -10" "every core is at its start value"
+rm -rf "$R/proc/4343" "$R/proc/4242"
+
+# ======================================================================================================================
 echo "== run-table: the table fills, the result line is the command line's"
 fresh
 cat >|"$TMP/script-run" <<'EOF'
@@ -737,6 +772,36 @@ blk "$TMP/gui-y1b.log" n1 >"$TMP/n1"
 has "$TMP/n1" "warn: Check the CO values" "another window in the same boot: the record's unconfirmed return is red too"
 has "$TMP/n1" "verdict-color: red" "  ... the verdict is red"
 has "$TMP/n1" "result: -" "  ... and there is no \"type these into the BIOS\" line"
+# owner ruling 2026-12-07: core-0-at-0 = not confirmed back: red, the owner's note, in this window and in another one of the same boot
+fresh; fakeco_all 0
+cat >|"$TMP/script-z0" <<'EOF'
+wait-probe 30
+press start
+wait-dialog-title Start the CO search 30
+dialog-press Start the search
+wait-running 60
+wait-idle 300
+pause 1500
+press copy
+mark z0
+dump
+quit
+EOF
+gui z0 SRS_TEST_CO_CORES=0
+blk "$TMP/gui-z0.log" z0 >"$TMP/z0"
+has "$TMP/z0" "verdict-color: red" "core 0 started at 0 and searched: the verdict is red"
+has "$TMP/z0" "warn: Check the CO values" "  ... with \"Check the CO values\" on the tab"
+has "$TMP/z0" "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told apart from no answer" "  ... and the plain note"
+cat >|"$TMP/script-z0b" <<'EOF'
+wait-probe 30
+pause 500
+mark z1
+dump
+quit
+EOF
+gui z0b SRS_TEST_CO_CORES=0
+blk "$TMP/gui-z0b.log" z1 >"$TMP/z1"
+has "$TMP/z1" "warn: Check the CO values" "another window in the same boot: red too (the record carries it)"
 fresh
 cat >|"$TMP/script-y2" <<'EOF'
 wait-probe 30

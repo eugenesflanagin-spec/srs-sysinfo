@@ -420,6 +420,38 @@ hcmd begin
 r 'd["rc"] == 1 and d["ask"] == 1' "a later begin asks the SMU program question again (a success cleared the answers)"
 hend; rm -rf "$R/proc/4242"
 
+echo "== I-1: the Continue covers only the programs the user was shown (answered for ZenTune, RyzenAdj started before the begin)"
+stop; driver 20; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; newboot; start || exit 1
+mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+mkdir -p "$R/proc/4343"; printf 'ryzenadj\0--stapm-limit=1\0' >"$R/proc/4343/cmdline"
+hstart
+hcmd "begin answered=ZenTune"
+r 'd["rc"] == 1 and d["ask"] == 1 and d["open"] == 0 and "RyzenAdj" in d["msg"] and d["code"] == "smu-tool-running"' "answered for ZenTune only, RyzenAdj also running: no session is kept, the SMU program question is asked again and names RyzenAdj"
+[ "$(nset)" = 0 ] && ok "... no CO was written" || bad "a CO was written"
+hcmd status
+r 'd["sess_open"] == 0' "... the service holds no session (it was ended at once)"
+hcmd "begin answered=ZenTune"
+r 'd["rc"] == 1 and d["ask"] == 1 and d["ask_tools"] != "" and "RyzenAdj" in d["ask_tools"] and "ZenTune" in d["ask_tools"]' "... the refusal names every program the question is about (what a Continue answers)"
+hend
+hstart SRS_TEST_CO_NO_PRECHECK=1
+hcmd "begin answered=ZenTune"
+r 'd["rc"] == 1 and d["ask"] == 1 and d["open"] == 0 and d["code"] == "smu-tool-running" and "RyzenAdj" in d["msg"] and "started after you chose" in d["msg"]' "(no rescan before the send: the service begins with both) the session that began is ended at once and the question is asked again, naming RyzenAdj"
+[ "$(nset)" = 0 ] && ok "... no CO was written" || bad "a CO was written"
+hcmd status
+r 'd["sess_open"] == 0 and d["last_have"] == 1 and d["last_ok"] == 1' "... the service holds no session and says its start values are back"
+hend
+hstart
+hcmd "begin answered=ZenTune,RyzenAdj"
+r 'd["rc"] == 0 and d["open"] == 1 and sorted(d["tools"].split(", ")) == ["RyzenAdj", "ZenTune"]' "answered for both: the session begins, both named"
+hcmd end
+r 'd["rc"] == 0 and d["returned"] == 1' "end"
+hcmd "covered ZenTune,RyzenAdj ZenTune"; r 'd["rc"] == 0' "covered: a list with a program not answered is not covered"
+hcmd "covered ZenTune ZenTune,RyzenAdj"; r 'd["rc"] == 1' "covered: the answered list may be longer"
+hcmd "covered Zen ZenTune"; r 'd["rc"] == 0' "covered: a part of a name is not the name"
+hcmd "covered unknown-program unknown-program"; r 'd["rc"] == 0' "covered: a name starting with unknown is never covered, even if named"
+hcmd "covered ZenTune,unknown-x ZenTune,unknown-x"; r 'd["rc"] == 0' "covered: one unknown name in the list makes it not covered"
+hend; rm -rf "$R/proc/4242" "$R/proc/4343"
+
 echo "== the Continue on SMU programs expires (the window counted from the answer; a test shortens it to 1.5 s)"
 stop; driver 20; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; newboot; start || exit 1
 hstart; hcmd begin; hcmd "set 3 -28"; hend

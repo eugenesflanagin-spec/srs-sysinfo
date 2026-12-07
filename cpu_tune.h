@@ -123,6 +123,7 @@ typedef struct {
     int hb_fail;                    /* heartbeats in a row that got no usable answer */
     char reason[400];               /* a safety stop's own sentence, kept when a later ctune_return_check confirms the return */
     char carry_tools[96];           /* the SMU programs the user chose Continue for (kept until the next refusal that is not the not-reset question) */
+    char ask_tools[96];             /* a CTUNE_ASK_SMU_TOOL refusal: the programs the question names (what a Continue answers); "" when not read */
     long long carry_ms;             /* CLOCK_MONOTONIC ms of that ANSWER (it expires 120 s later, never extended); 0 = none */
 } ctune_session;
 
@@ -153,9 +154,17 @@ int  ctune_status(ctune_svc *s);
 /* begin a session. co_floor: the user's own tighter floor (-50 .. -1; 0 = not sent, the service's own floor). 0 = open (s->open, token,
    start values); 1 = refused (code / msg / s->ask: for "old-service" the older-service sentence); 2 = not sent ("no-service" with
    "not set up or not running"); 4 = sent, no whole answer (the service gives an unseen session up after 20 s of silence) */
-int  ctune_begin(ctune_session *s, int ignore_smu_tool, int co_floor);
+int  ctune_begin(ctune_session *s, const char *answered, int co_floor);
 /* the same with the user's answer to a cpu-co-not-reset / record_damaged question (Continue: accept_current = 1) */
-int  ctune_begin_accept(ctune_session *s, int ignore_smu_tool, int co_floor, int accept_current);
+int  ctune_begin_accept(ctune_session *s, const char *answered, int co_floor, int accept_current);
+/* answered: the SMU programs the user was SHOWN and chose Continue for (", " separated, exact names; NULL or "" = no answer). The begin sends
+   ignore_smu_tool only while every program running now is one of them; after the begin, the service's smu_tools must be covered too. When
+   a program is not (it started after the question), the session is ended at once (nothing is written by a begin) and the refusal is
+   CTUNE_REFUSED with ask = CTUNE_ASK_SMU_TOOL, code "smu-tool-running" and ask_tools = every program now running, so the question is asked
+   again, naming it. A name that starts with "unknown" is never covered. */
+#define CT_TOOLS_MAX 96
+/* 1 = every name of list is an exact whole name of answered (and none starts with "unknown") */
+int  ctune_tools_covered(const char *list, const char *answered);
 /* set Core `core` to `co`. 0 ok (rb = every core read back; unconfirmed in s); 1 refused (s->ask may be CTUNE_ASK_SMU_TOOL: call again
    with ignore_smu_tool = 1 after the user chose Continue); 2 not sent; 3 a safety stop (the session is over); 4 no whole answer (the
    session's state is unknown, or the service still holds the session after a stop (open = 1): end it); 5 the service has no such session

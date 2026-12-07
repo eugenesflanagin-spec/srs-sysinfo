@@ -7476,6 +7476,11 @@ static int tool_inline_ok(void)
 static int srs_quit_ok(void)
 {
     swin *t = g_home ? bench_running_tab() : NULL;
+    if (g_home && !t && co_search_tab_running()) {   /* M-7: a CO search's Stop is already being collected: the window waits, as on close (never gone before the red line can show) */
+        gtk_window_present(GTK_WINDOW(g_home->w->win));
+        co_search_tab_close_when_done(g_home->w->win);
+        return 0;
+    }
     return !t || !tool_leave_guard(t, "quit SRS");
 }
 

@@ -78,6 +78,7 @@ static struct {
     int have;                     /* st / cfg hold a search (this one, or the last one from its record) */
     cor_status st;
     cor_cfg cfg;
+    char smu_names[96];   /* a Resume's SMU choice is for exactly the programs the user was shown (I-1) */
     int is_resume, smu_ok, asked_smu, asked_cur, over;   /* the run being started: Resume?, the Resume's SMU choice, the questions answered, unfinished record to set aside */
     cor_cfg scfg;                 /* a Start's settings (including its answers) */
     char saved[1100];
@@ -789,13 +790,14 @@ static int launch(char *why, size_t n)
     int rc, tries;
     for (tries = 0; tries < 2; tries++) {
         if (G.is_resume) {
-            if (G.smu_ok) cor_resume_ignore_smu_tool(1);   /* consumed by every cor_resume: armed again for each */
+            if (G.smu_ok) cor_resume_ignore_smu_tool(G.smu_names);   /* consumed by every cor_resume: armed again for each */
             rc = cor_resume(why, n);
         } else rc = cor_start(&G.scfg, why, n);
         if (rc && G.is_resume && strstr(why, "SMU commands") && !G.asked_smu) {   /* the stop was smu-tool-new: the user decides (R-g) */
             G.asked_smu = 1;
             if (ask_dialog("Another SMU program", why, "Continue resumes with it running (your choice, written in the report). Cancel resumes nothing: close it first.")) {
                 G.smu_ok = 1;
+                cor_resume_ask_tools(G.smu_names, sizeof G.smu_names);   /* exactly the programs the dialog above named */
                 continue;
             }
         }
@@ -887,10 +889,11 @@ static void probe_done_flow(probe_t *p)
         return;
     }
     G.asked_smu = G.asked_cur = 0;
-    if (G.is_resume) G.smu_ok = carry == 2;
+    if (G.is_resume) { G.smu_ok = carry == 2; snprintf(G.smu_names, sizeof G.smu_names, "%s", carry == 2 ? p->run : ""); }
     else {
         G.scfg = c;
-        G.scfg.ignore_smu_tool = carry == 2;   /* only after the warning naming the program was shown and answered */
+        G.scfg.ignore_smu_tool = carry == 2;   /* only after the warning naming the program was shown and answered ... */
+        snprintf(G.scfg.answered_tools, sizeof G.scfg.answered_tools, "%s", carry == 2 ? p->run : "");   /* ... and only for the programs it named */
         G.scfg.accept_current = 0;
         if (G.over) cor_record_clear();   /* the earlier unfinished record is set aside, never overwritten */
     }
@@ -910,6 +913,7 @@ static void go_press(int resume)
     }
     G.is_resume = resume;
     G.smu_ok = G.asked_smu = G.asked_cur = G.over = 0;
+    G.smu_names[0] = 0;
     G.starting = 1;
     if (!probe_start(1, 0)) { G.starting = 0; flow_end("Not started - SRS is still reading the service; try again in a moment.", 0); return; }
     refresh();
@@ -957,8 +961,8 @@ static int ask_again(void)
     if (ask == CTUNE_ASK_SMU_TOOL && !G.asked_smu) {
         G.asked_smu = 1;
         if (ask_dialog("Another SMU program", words, "Continue goes on with it running (your choice, written in the report; the result is then never green). Cancel starts nothing: close it first.")) {
-            if (G.is_resume) G.smu_ok = 1;
-            else { G.scfg.ignore_smu_tool = 1; G.scfg.accept_current = 0; }
+            if (G.is_resume) { G.smu_ok = 1; snprintf(G.smu_names, sizeof G.smu_names, "%s", G.st.ask_tools); }
+            else { G.scfg.ignore_smu_tool = 1; snprintf(G.scfg.answered_tools, sizeof G.scfg.answered_tools, "%s", G.st.ask_tools); G.scfg.accept_current = 0; }
             if (!launch(why, sizeof why)) return 1;
             snprintf(t, sizeof t, "Not started - %s", why);
             snprintf(G.note_text, sizeof G.note_text, "%s", t);
@@ -1050,8 +1054,22 @@ static void close_after_end(void)
     GtkWidget *w = close_win;
     if (!w) return;
     close_win = NULL;
-    if (!G.page || G.st.returned || !G.st.began) g_idle_add(close_idle, w);
-    else { gtk_widget_set_sensitive(w, TRUE); if (G.page) refresh(); }   /* not confirmed back: the window stays, red */
+    if (G.st.returned || !G.st.began) { g_idle_add(close_idle, w); return; }
+    gtk_widget_set_sensitive(w, TRUE);   /* not confirmed back: the window stays, red */
+    if (G.page) { refresh(); return; }
+    {   /* M-7: the tab is not on screen (its page is gone): the red line cannot show there, so a message does, and the window stays */
+        /* MNEMONIC-MENU: co-search-notback */
+        static const char *const lab[1] = { "_OK" };
+        /* MNEMONIC-END */
+        static const int resp[1] = { GTK_RESPONSE_CANCEL };
+        GtkWidget *box, *d = dlg_new("CO values not confirmed back", &box, lab, resp, 1, 0);
+        char t[900];
+        dlg_text(box, "Check the CO values", 1);
+        snprintf(t, sizeof t, "SRS could not confirm that every core's CO is back at its start value%s%s. Check every core's CO (restart the PC if they differ).",
+                 G.st.back_why[0] ? ": " : "", G.st.back_why);
+        dlg_text(box, t, 0);
+        dlg_run(d);
+    }
 }
 static void on_stop(GtkWidget *b, gpointer d) { (void)b; (void)d; co_search_tab_stop(); }
 static void on_skip(GtkWidget *b, gpointer d) { (void)b; (void)d; if (G.mine && !G.stopping) cor_skip_late_wait(); }

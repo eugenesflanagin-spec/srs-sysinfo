@@ -21,6 +21,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -335,7 +336,7 @@ static int give_up_ms(void)
     return v >= 100 && v <= 60000 ? (int)v : CTU_GIVE_UP_MS;
 }
 
-int ctune_begin(ctune_session *s, int ignore_smu_tool, int co_floor) { return ctune_begin_accept(s, ignore_smu_tool, co_floor, 0); }
+int ctune_begin(ctune_session *s, const char *answered, int co_floor) { return ctune_begin_accept(s, answered, co_floor, 0); }
 
 void ctune_cancel(ctune_session *s) { s->carry_tools[0] = 0; s->carry_ms = 0; }
 
@@ -348,27 +349,53 @@ static int carry_window_ms(void)
     return v >= 100 && v <= CTU_CARRY_MS ? (int)v : CTU_CARRY_MS;
 }
 
-/* is every program of list (", " separated) one of those in answered? */
-static int tools_subset(const char *list, const char *answered)
+/* is every program of list (", " separated) one of the programs of answered, as an exact whole name? A name that starts with "unknown" is
+   never covered (the user cannot have been shown what SRS could not name). An empty list is covered. */
+int ctune_tools_covered(const char *list, const char *answered)
 {
-    char b[96], *p, *save = NULL;
+    char b[CT_TOOLS_MAX], a[CT_TOOLS_MAX], *p, *save = NULL;
     cpy(b, sizeof b, list);
+    cpy(a, sizeof a, answered);
     for (p = strtok_r(b, ",", &save); p; p = strtok_r(NULL, ",", &save)) {
-        char *q, *w;
+        char *q, *sv2 = NULL, *e;
+        int found = 0;
         while (*p == ' ') p++;
+        for (e = p + strlen(p); e > p && e[-1] == ' '; ) *--e = 0;
         if (!*p) continue;
-        w = strstr(answered, p);
-        for (q = w; q; q = strstr(q + 1, p)) if ((q == answered || q[-1] == ' ') && (q[strlen(p)] == 0 || q[strlen(p)] == ',')) break;
-        if (!q) return 0;
+        if (!strncasecmp(p, "unknown", 7)) return 0;
+        for (q = strtok_r(a, ",", &sv2); q; q = strtok_r(NULL, ",", &sv2)) {
+            char *f;
+            while (*q == ' ') q++;
+            for (f = q + strlen(q); f > q && f[-1] == ' '; ) *--f = 0;
+            if (!strcmp(p, q)) { found = 1; break; }
+        }
+        if (!found) return 0;
+        cpy(a, sizeof a, answered);   /* strtok_r wrote into a: made again for the next name */
     }
     return 1;
 }
 
-int ctune_begin_accept(ctune_session *s, int ignore_smu_tool, int co_floor, int accept_current)
+/* the programs of a smu-tool-running refusal ("... is running: A, B. The driver's ..."): what the user is shown, so what a Continue answers */
+static void refusal_tools(const char *msg, char *out, size_t n)
+{
+    const char *a = strstr(msg, "running: "), *e;
+    out[0] = 0;
+    if (!a) return;
+    a += 9;
+    e = strstr(a, ". The driver");
+    if (!e || (size_t)(e - a) >= n) return;
+    memcpy(out, a, (size_t)(e - a));
+    out[e - a] = 0;
+}
+
+/* (testing) the test hook that skips the rescan before the begin, so a test can reach the check after it */
+static int no_precheck(void) { return testing_on() && getenv("SRS_TEST_CO_NO_PRECHECK"); }
+
+int ctune_begin_accept(ctune_session *s, const char *answered, int co_floor, int accept_current)
 {
     long long now = now_ms();
-    int ci = ignore_smu_tool, rc;
-    char run[64] = "";
+    int ci = 0, rc;
+    char run[CT_TOOLS_MAX] = "", ans[CT_TOOLS_MAX] = "";
     if (s->open) {   /* never a second session from the same window: the first one's name would be lost */
         clear_report(s);
         cpy(s->code, sizeof s->code, "session-open");
@@ -397,18 +424,48 @@ int ctune_begin_accept(ctune_session *s, int ignore_smu_tool, int co_floor, int 
         }
         free(v);
     }
-    /* the user's Continue on SMU programs applies to THOSE programs only, for 120 s from the answer: a new program asks again.
-       accept_current is never kept: the service asks about programs first, so the two questions cannot loop */
-    gtune_cpu_co_writer(run, sizeof run);
-    if (ignore_smu_tool) { cpy(s->carry_tools, sizeof s->carry_tools, run); s->carry_ms = now; }   /* the answer: these programs, now */
-    else if (s->carry_ms && (now - s->carry_ms > carry_window_ms() || !tools_subset(run, s->carry_tools))) ctune_cancel(s);
-    else if (s->carry_ms) ci = 1;
+    /* the user's Continue on SMU programs applies to the programs the user was SHOWN (answered: exact names), for 120 s from the answer. It is
+       never read from a rescan here: a program that started after the question is not covered. accept_current is never kept: the service
+       asks about programs first, so the two questions cannot loop */
+    if (answered && answered[0]) { cpy(ans, sizeof ans, answered); cpy(s->carry_tools, sizeof s->carry_tools, ans); s->carry_ms = now; ci = 1; }
+    else if (s->carry_ms) {
+        if (now - s->carry_ms > carry_window_ms()) ctune_cancel(s);
+        else { cpy(ans, sizeof ans, s->carry_tools); ci = 1; }
+    }
+    if (ci && !no_precheck()) {   /* a program running now that was not answered for: the flag is not sent, the service asks (naming it) */
+        gtune_cpu_co_writer(run, sizeof run);
+        if (!ctune_tools_covered(run, ans)) ci = 0;
+    }
     {
         char ct[sizeof s->carry_tools];
         long long cms = s->carry_ms;
         cpy(ct, sizeof ct, s->carry_tools);
         memset(s, 0, sizeof *s);
         rc = begin_once(s, ci, co_floor, accept_current);
+        if (rc == CTUNE_OK && s->tools[0] && !ctune_tools_covered(s->tools, ci ? ans : "")) {
+            /* I-1: the service began with a program running that the user was not shown (it started after the question): nothing has
+               been written, so the session is ended at once, and the question is asked again, naming it */
+            char tools[sizeof s->tools], endmsg[700] = "", m[700];
+            int back;
+            cpy(tools, sizeof tools, s->tools);
+            back = ctune_end(s) == 0;
+            if (!back) cpy(endmsg, sizeof endmsg, s->msg);
+            clear_report(s);
+            snprintf(m, sizeof m, "another program that sends SMU commands is running: %s. It started after you chose to carry on, so that choice does not cover it. "
+                     "The driver's command buffer (smu_args) has no lock between programs, so a command of each could mix and change a wrong value. "
+                     "Close it, or choose to carry on again", tools);
+            cpy(s->ask_tools, sizeof s->ask_tools, tools);
+            if (back) {   /* nothing was written and the start values are untouched: the question again */
+                cpy(s->code, sizeof s->code, "smu-tool-running");
+                cpy(s->msg, sizeof s->msg, m);
+                s->ask = CTUNE_ASK_SMU_TOOL;
+                s->open = 0;
+            } else {      /* the session could not be confirmed ended: not a question - the caller ends it (open / pub stay as ctune_end left them) */
+                cpy(s->code, sizeof s->code, "session-held");
+                snprintf(s->msg, sizeof s->msg, "%s. The session that began could not be confirmed ended: %s", m, endmsg);
+            }
+            rc = CTUNE_REFUSED;
+        }
         if (rc == CTUNE_OK) ctune_cancel(s);
         else if (rc == CTUNE_NOT_SENT || rc == CTUNE_UNKNOWN || (rc == CTUNE_REFUSED && s->ask == CTUNE_ASK_CURRENT)) { cpy(s->carry_tools, sizeof s->carry_tools, ct); s->carry_ms = cms; }
         /* any other refusal drops the answer: the next question is asked fresh */
@@ -441,7 +498,7 @@ static int begin_once(ctune_session *s, int ignore_smu_tool, int co_floor, int a
         if (strstr(err, "unknown method")) {   /* a 3.2 service: no CPU session yet */
             cpy(s->code, sizeof s->code, "old-service");
             cpy(s->msg, sizeof s->msg, CTU_OLD_WORDS);
-        } else if (!strcmp(c, "smu-tool-running")) s->ask = CTUNE_ASK_SMU_TOOL;
+        } else if (!strcmp(c, "smu-tool-running")) { s->ask = CTUNE_ASK_SMU_TOOL; refusal_tools(s->msg, s->ask_tools, sizeof s->ask_tools); }
         else if (!strcmp(c, "cpu-co-not-reset")) {
             const char *nr = tj_key(line, "not_reset");
             s->ask = CTUNE_ASK_CURRENT;

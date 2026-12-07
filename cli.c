@@ -879,7 +879,7 @@ static int co_help(void)
          "  --start-over  clear that record (it is kept aside) and begin a new search\n"
          "  --skip-late-wait   do not wait at the end for late errors (the result is then less certain)\n"
          "  --ignore-smu-tool  carry on although another program that sends SMU commands is running (your choice, written in the\n"
-         "                report). In a terminal you are asked instead: type CARRY ON\n"
+         "                report), for the programs the warning named only: one that starts later is asked about again. In a terminal you are asked instead: type CARRY ON\n"
          "  --accept-current-co  answers ONLY the question \"the CPU still holds the last session's test values\" (or a damaged earlier\n"
          "                record) that this very run is asked: the present values then become the start values\n"
          "  --yes         start without the YES question. It does not accept the agreement and does not carry on past an SMU program\n"
@@ -888,8 +888,8 @@ static int co_help(void)
          "  values back and reports.\n"
          "  Exit codes: 0 finished, every searched core found and nothing makes the result less certain; 1 finished but not every\n"
          "  core has a found value (unstable at its BIOS value, BIOS CO above 0, not confirmed after two crashes) or something makes\n"
-         "  the result less certain; 3 a safety stop (never resumed), or the start values not confirmed back (check every core's CO; restart the PC); 130 stopped (Ctrl+C, a signal), resumable; 2 not started or a\n"
-         "  usage error.");
+         "  the result less certain; 3 a safety stop (never resumed), or the start values not confirmed back (also core 0 started at 0 and put back to 0; check every core's CO; restart the PC); 130 stopped (Ctrl+C, a signal), resumable; 2 not started or a\n"
+         "  usage error (also a begin the service gave no readable answer to: a begin writes nothing).");
     return 0;
 }
 
@@ -1065,7 +1065,7 @@ static int co_answer_current(const cor_status *st, int flag_ok, int *typed)
 /* a quit signal the command was started with ignored (nohup's SIGHUP) stays ignored, as in cycle (release check S4) */
 static void co_signals(void) { cycle_signals(); }
 
-typedef struct { int skip, ignore, accept, smu_ok; } co_flags;
+typedef struct { int skip, ignore, accept, smu_ok; char smu_names[96]; } co_flags;   /* smu_names: the programs the user was shown (the choice covers only them) */
 
 /* Start or Resume, to the end. Every question (an SMU program, the CPU not reset / a damaged record) is answered at most once per kind in this
    run, by the user's typed words or by the flag meant for exactly it. Returns the exit code. */
@@ -1078,18 +1078,21 @@ static int co_go(int resume, cor_cfg *c, const cor_cfg *reccfg, const co_flags *
     int last_core = -2, last_load = -2, last_set = -2, last_phase = -9, last_began = -1, by_signal = 0, running, said_lost = 0, said_earlier = 0;
     int asked_smu = 0, asked_cur = 0, tries;
     int smu_ok = resume ? fl->smu_ok : 0;   /* the user's answer on an SMU program, once the warning was shown (flag or typed) */
+    char smu_names[96];                     /* ... for exactly the programs that warning named */
+    snprintf(smu_names, sizeof smu_names, "%s", resume ? fl->smu_names : "");
     for (tries = 0; tries < 4; tries++) {
         int rc;
         co_signals();   /* before the run exists */
         if (g_int) { fprintf(stderr, "co-search: not %s - stopped by a signal before it began.\n", resume ? "resumed" : "started"); return 130; }
         if (resume) {
-            if (smu_ok) cor_resume_ignore_smu_tool(1);   /* consumed by every cor_resume: armed again for each */
+            if (smu_ok) cor_resume_ignore_smu_tool(smu_names);   /* consumed by every cor_resume: armed again for each */
             rc = cor_resume(why, sizeof why);
             if (rc && strstr(why, "SMU commands") && !asked_smu) {   /* the stop was smu-tool-new: the user decides (R-g), Resume never answers it */
                 asked_smu = 1;
                 fprintf(stderr, "WARNING: %s\n", why);
                 if (fl->ignore || co_typed("Type CARRY ON to resume with it running (your choice, written in the report; anything else: not resumed): ", "CARRY ON")) {
                     smu_ok = 1;
+                    cor_resume_ask_tools(smu_names, sizeof smu_names);   /* the programs the warning above named */
                     continue;
                 }
                 fprintf(stderr, "co-search: not resumed - close that program, or pass --ignore-smu-tool (or type CARRY ON in a terminal) to resume with it running.\n");
@@ -1132,7 +1135,11 @@ static int co_go(int resume, cor_cfg *c, const cor_cfg *reccfg, const co_flags *
             if (st.ask == CTUNE_ASK_SMU_TOOL && !asked_smu) {
                 asked_smu = 1;
                 yes = co_answer_smu(&st, fl->ignore);
-                if (yes) { if (resume) smu_ok = 1; else c->ignore_smu_tool = 1; continue; }
+                if (yes) {
+                    if (resume) { smu_ok = 1; snprintf(smu_names, sizeof smu_names, "%s", st.ask_tools); }
+                    else { c->ignore_smu_tool = 1; snprintf(c->answered_tools, sizeof c->answered_tools, "%s", st.ask_tools); }
+                    continue;
+                }
             } else if (st.ask == CTUNE_ASK_CURRENT && !asked_cur) {
                 asked_cur = 1;
                 yes = co_answer_current(&st, fl->accept, &typed);
@@ -1296,12 +1303,13 @@ static int co_check_write(int core, const co_flags *fl, int yes)
     cycle_signals();
     memset(&s, 0, sizeof s);
     for (;;) {
-        rc = ctune_begin_accept(&s, smu_ok, 0, asked_cur == 1);
+        rc = ctune_begin_accept(&s, smu_ok ? smu_run : NULL, 0, asked_cur == 1);   /* the choice covers only the programs the warning named */
         if (rc == CTUNE_REFUSED && s.ask == CTUNE_ASK_SMU_TOOL && !asked_smu) {
             asked_smu = 1;
             fprintf(stderr, "WARNING: %s\n", s.msg);
             if (!fl->ignore && !co_typed("Type CARRY ON to go on with it running (anything else: not started): ", "CARRY ON")) { asked_smu = 2; break; }
             smu_ok = 1;
+            snprintf(smu_run, sizeof smu_run, "%s", s.ask_tools);   /* the programs this question named */
             continue;
         }
         if (rc == CTUNE_REFUSED && s.ask == CTUNE_ASK_CURRENT && !asked_cur) {
@@ -1317,7 +1325,8 @@ static int co_check_write(int core, const co_flags *fl, int yes)
                 s.ask == CTUNE_ASK_SMU_TOOL ? " Close that program, or pass --ignore-smu-tool to go on with it running." :
                 s.ask == CTUNE_ASK_CURRENT ? " Pass --accept-current-co (a terminal asks CONTINUE) to keep the CPU's present values as the start values." : "");
         if (rc == CTUNE_UNKNOWN) fprintf(stderr, "co-search: the service gave no readable answer to the begin. If it began a session it puts the start values back about 20 s after the last heartbeat; check every core's CO.\n");
-        ret = rc == CTUNE_UNKNOWN ? 3 : 2;
+        if (s.open || (s.pub[0] && !s.returned)) { session_open = 1; ret = 3; goto out; }   /* a session began and is not confirmed ended: out: ends it; never a lesser code */
+        ret = 2;   /* a begin writes nothing: "not started" is 2 here as in co-search, also when the answer was unreadable (the note above says what to check) */
         goto out;
     }
     session_open = 1;
@@ -1394,7 +1403,7 @@ static int cmd_co_search(int argc, char **argv)
     cor_cfg c, rec;
     cor_status old;
     ct_core all[CT_MAX_CORES];
-    co_flags fl = { 0, 0, 0, 0 };
+    co_flags fl = { 0, 0, 0, 0, "" };
     char why[400], who[100], what[300];
     int i, nall, resume = 0, start_over = 0, yes = 0, have, crashed = 0, pid = 0, floor_set = 0, check = 0, check_core = -1, rc;
     const char *cores = NULL;
@@ -1511,7 +1520,7 @@ static int cmd_co_search(int argc, char **argv)
                 return 2;
             }
             if (run[0]) {   /* warn, don't refuse: the choice is the user's, only after the warning above */
-                if (fl.ignore || co_typed("Type CARRY ON to resume with it running (your choice, written in the report; anything else: not resumed): ", "CARRY ON")) fl.smu_ok = 1;
+                if (fl.ignore || co_typed("Type CARRY ON to resume with it running (your choice, written in the report; anything else: not resumed): ", "CARRY ON")) { fl.smu_ok = 1; snprintf(fl.smu_names, sizeof fl.smu_names, "%s", run); }
                 else {
                     fprintf(stderr, "co-search: not resumed - %s is running. Close it, or pass --ignore-smu-tool (a terminal asks CARRY ON) to resume with it running.\n", run);
                     return 2;
@@ -1554,6 +1563,7 @@ static int cmd_co_search(int argc, char **argv)
                 return 2;
             }
             c.ignore_smu_tool = 1;
+            snprintf(c.answered_tools, sizeof c.answered_tools, "%s", run);   /* only the programs the warning named */
         }   /* with no program seen, --ignore-smu-tool waits for the service's own question (co_go) */
         if (start_over) {
             cor_record_clear();
