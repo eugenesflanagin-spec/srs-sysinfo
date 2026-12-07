@@ -2241,6 +2241,29 @@ static void t_ask_at_begin(void)
     if (system(p)) { /* best effort */ }
 }
 
+/* Task 12 fix round 1, M-10: a search that carried on with another SMU program running ends ORANGE, never green, with the reason in the report */
+static void t_carried_on_orange(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "", p[300];
+    printf("t_carried_on_orange\n");
+    if (fresh(NULL, NULL)) return;
+    snprintf(p, sizeof p, "%s/proc/4343", R);
+    mkp("%s", p);
+    snprintf(p, sizeof p, "%s/proc/4343/cmdline", R);
+    wr(p, "ryzenadj\0--stapm-limit=1\0", 25);
+    cfg2(&c, 1, 0, 1, -12);
+    c.ignore_smu_tool = 1;
+    SAY(cor_start(&c, why, sizeof why) == 0 && run_end(&st, 60), "cor_start with the user's Continue: it ends");
+    show_end(&st);
+    SAY(st.rec_kind == COR_REC_DONE && st.returned && found_of(&st, 0) == -12, "done, found -12, the start values back");
+    SAY(strstr(st.tools, "RyzenAdj") != NULL, "the report keeps the program");
+    SAY(cor_verdict_color(&st) == C_ORANGE, "ORANGE, never green (carried on with another SMU program running)");
+    snprintf(p, sizeof p, "rm -rf '%s/proc/4343'", R);
+    if (system(p)) { /* best effort */ }
+}
+
 static void t_hb_needs_progress(void)
 {
     cor_cfg c;
@@ -4694,6 +4717,7 @@ static int run_main(int argc, char **argv)
     RUN(t_safety_mismatch);
     RUN(t_smu_tool_mid_search);
     RUN(t_ask_at_begin);
+    RUN(t_carried_on_orange);
     RUN(t_hb_needs_progress);
     RUN(t_late_error_reopen);
     RUN(t_stop);

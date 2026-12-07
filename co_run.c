@@ -1579,8 +1579,14 @@ static int session_begin(void)
         rc = ctune_begin_accept(g_sess, tries ? 0 : g.cfg.ignore_smu_tool, g.cfg.co_floor, 0);
         /* (fix round 2 / 3) a Start's or a Resume's Continue on "the CPU still holds the last session's test values" / "the record was damaged": sent only
            when the service asks EXACTLY the question the user answered (same cores, same values, same damaged flag); else asked anew */
-        if (rc == CTUNE_REFUSED && !tries && g.consent.have && g_sess->ask == CTUNE_ASK_CURRENT && consent_matches())
+        if (rc == CTUNE_REFUSED && !tries && g.consent.have && g_sess->ask == CTUNE_ASK_CURRENT && consent_matches()) {
             rc = ctune_begin_accept(g_sess, g.cfg.ignore_smu_tool, g.cfg.co_floor, 1);
+            if (rc == CTUNE_OK) {   /* M-10: the start values were taken as found, not proven to be the BIOS values: never green */
+                pthread_mutex_lock(&g_mu);
+                g.st.accepted_current = 1;
+                pthread_mutex_unlock(&g_mu);
+            }
+        }
         g.consent.have = 0;   /* used, or forfeited: once */
         pthread_mutex_unlock(&s_mu);
         progress();
@@ -2170,7 +2176,16 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
     so_t(o, C_BLACK, loads[0] ? loads : "-");
     so_t(o, C_GRAY, " - one thread per core, its sibling idle (fixed for the search)");
     so_par(o);
-    if (st->tools[0]) { so_f(o, C_ORANGE, "Carried on with %s running (your choice).", st->tools); so_par(o); }
+    if (st->tools[0]) {
+        so_f(o, C_ORANGE, "Carried on with %s running (your choice). Another SMU program was running: %s, so the result is less certain (never green).",
+             st->tools, st->tools);
+        so_par(o);
+    }
+    if (st->accepted_current) {
+        so_t(o, C_ORANGE, "The start values were taken as found, not proven to be the BIOS values (you chose Continue on the last session's test "
+                          "values), so the result is less certain (never green).");
+        so_par(o);
+    }
     if (st->co_changed[0]) { so_t(o, C_ORANGE, st->co_changed); so_par(o); }
     if (st->crash_text[0]) { so_t(o, C_ORANGE, st->crash_text); so_par(o); }   /* (Task 11) the charge, or the abort's words */
     if (st->earlier_boot[0]) { so_t(o, C_ORANGE, st->earlier_boot); so_par(o); }
@@ -2241,7 +2256,7 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
     if (st->back_why[0]) { so_t(o, st->returned ? C_ORANGE : C_RED, st->back_why); so_par(o); }
     caveat = !st->errors_checked || st->log_lost || st->shared_mce || st->other_mce || st->late_unjudged || st->late_skipped ||
              st->crashes_untied || st->not_confirmed || st->unconfirmed || !st->returned || st->back_why[0] || st->earlier[0] || nnot || nskip ||
-             st->aborts || st->earlier_boot[0];
+             st->aborts || st->earlier_boot[0] || st->tools[0] || st->accepted_current;
     so_t(o, C_LABEL, "Verdict  ");
     if (st->running && !st->began) so_t(o, C_BLACK, "not yet - beginning the session with SRS's GPU service.");
     else if (st->running) so_t(o, C_BLACK, st->phase == CSR_PH_LATE ? "not yet - waiting for errors the kernel reports late." : "not yet - the search is going.");
