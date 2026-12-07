@@ -5997,7 +5997,11 @@ SRS asks first: "This runs a CPU load for about N minutes. Save your work first.
 - **Efficiency**: one fixed workload on every core for 60 s: passes per joule, from the package power. Runs are kept; **Compare with** shows the change as a percentage against an earlier run. Efficiency needs the package-power (PPT) row. It was refused while that row was provisional; PPT was confirmed on a Ryzen 7 7800X3D on 2026-12-07, so Efficiency runs now (on a table whose PPT is not confirmed it still says so instead of starting).
 
 **Start** is greyed, with the reason, while another SRS load (for example a Core Cycler run) is going. If another program's benchmark
-is running, SRS asks "... Start the check anyway?" and starts on Yes; it never just refuses that. **Save result** writes
+is running, SRS asks "... Start the check anyway?" and starts on Yes; it never just refuses that. While a check runs, another
+program that keeps the CPU busy is a warning, never a stop: "another program is using N % CPU: results will be lower". N is the
+share of all CPUs busy outside the check, without SRS's own helpers (the tray, the power recorder, a CPU monitor window or
+`sysreport-search cpu monitor`, SRS's GPU service), and the warning comes only when the median of the last 5 one-second readings
+is 10 % or more, so a moment's desktop work (a window opening, a page loading) does not raise it but a build or a game does. **Save result** writes
 `~/.cache/srs/cpu-check-*.txt`; **Copy result** copies the table (masked by Options > Redact).
 
 Nothing is green unless the result is measured, complete and clean with machine checks watched (only a "no stretching seen" row can

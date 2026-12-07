@@ -16,6 +16,7 @@
 #include "run_record.h"
 #include "tjson.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -585,6 +586,7 @@ static struct {
     int st_load[CPK_MAX_STEPS], st_lo[CPK_MAX_STEPS], st_hi[CPK_MAX_STEPS];
     double passes; int eff_rc; cpk_eff_run eff; char co_line[300];   /* Efficiency */
     unsigned long long cpu_busy0, cpu_tot0, self0; int have_cpu0; double other_max;
+    cpk_proc srs[CPK_SRS_PROCS]; int nsrs, srs_scan; cpk_other_win other_win;   /* C-2: SRS's own processes, the warning's window */
 } g = { .mu = PTHREAD_MUTEX_INITIALIZER, .mcmu = PTHREAD_MUTEX_INITIALIZER, .lock_fd = -1 };
 
 static void set_warn_locked(void)
@@ -620,20 +622,146 @@ static int read_cpu_times(unsigned long long *busy, unsigned long long *tot, uns
     return 0;
 }
 
-/* another program's share of all CPUs since the last call, in % (-1 = not known yet) */
-static double other_pct(void)
+/* ---- SRS's own processes (C-2): not "another program" ---- */
+
+/* one /proc/PID/stat: its name (comm, up to the LAST ")"), start time and utime + stime; 0 = read */
+static int proc_stat(const char *proc_root, int pid, char *comm, size_t cn, unsigned long long *start, unsigned long long *ticks)
 {
-    unsigned long long b, t, s;
-    double h = hook_num("SRS_TEST_CPUSEE_OTHER_PCT"), pct = -1;
-    if (h >= 0) return h;
-    if (read_cpu_times(&b, &t, &s)) return -1;
-    if (g.have_cpu0 && t > g.cpu_tot0) {
-        double db = (double)(b - g.cpu_busy0), ds = (double)(s - g.self0), dt = (double)(t - g.cpu_tot0);
-        pct = (db - ds) / dt * 100.0;
-        if (pct < 0) pct = 0;
+    char path[600], line[1024], *a, *z, *p;
+    unsigned long long ut = 0, st = 0, sv = 0;
+    FILE *f;
+    int i, fd;
+    size_t n;
+    snprintf(path, sizeof path, "%s/%d/stat", proc_root, pid);
+    if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0) return -1;
+    if (!(f = fdopen(fd, "r"))) { close(fd); return -1; }
+    if (!fgets(line, sizeof line, f)) { fclose(f); return -1; }
+    fclose(f);
+    if (!(a = strchr(line, '(')) || !(z = strrchr(line, ')')) || z < a) return -1;
+    n = (size_t)(z - a - 1);
+    if (comm && cn) { if (n >= cn) n = cn - 1; memcpy(comm, a + 1, n); comm[n] = 0; }
+    /* after ") ": state(3) ... utime(14) stime(15) cutime cstime priority nice num_threads itrealvalue starttime(22) */
+    for (i = 0, p = z + 1; i < 11 && p; i++) p = strchr(p + 1, ' ');
+    if (!p || sscanf(p, " %llu %llu", &ut, &st) != 2) return -1;
+    for (i = 0; i < 8 && p; i++) p = strchr(p + 1, ' ');
+    if (!p || sscanf(p, " %llu", &sv) != 1) return -1;
+    if (start) *start = sv;
+    if (ticks) *ticks = ut + st;
+    return 0;
+}
+
+static int srs_comm(const char *c)   /* the kernel keeps 15 characters of a name: "sysreport-search" is "sysreport-searc" */
+{
+    return !strcmp(c, "srs-gui") || !strcmp(c, "srs-burnerd") || !strncmp(c, "sysreport-searc", 15);
+}
+
+int cpk_srs_procs(const char *proc_root, int self_pid, cpk_proc *out, int max)
+{
+    DIR *dir;
+    struct dirent *e;
+    int n = 0;
+    if (!proc_root || !out || max <= 0 || !(dir = opendir(proc_root))) return 0;
+    while (n < max && (e = readdir(dir))) {
+        char comm[64], *end;
+        long pid = strtol(e->d_name, &end, 10);
+        unsigned long long sv, tk;
+        if (*end || pid <= 0 || pid == self_pid) continue;
+        if (proc_stat(proc_root, (int)pid, comm, sizeof comm, &sv, &tk) || !srs_comm(comm)) continue;
+        out[n].pid = (int)pid; out[n].start = sv; out[n].ticks = tk;
+        n++;
     }
+    closedir(dir);
+    return n;
+}
+
+int cpk_srs_proc_reread(const char *proc_root, cpk_proc *p)
+{
+    char comm[64];
+    unsigned long long sv, tk;
+    if (!p || proc_stat(proc_root, p->pid, comm, sizeof comm, &sv, &tk) || sv != p->start || !srs_comm(comm)) return -1;
+    p->ticks = tk;
+    return 0;
+}
+
+unsigned long long cpk_srs_gain(const cpk_proc *prev, int np, const cpk_proc *now, int nn)
+{
+    unsigned long long sum = 0;
+    int i, j;
+    for (i = 0; i < nn; i++)
+        for (j = 0; j < np; j++)
+            if (prev[j].pid == now[i].pid && prev[j].start == now[i].start) {
+                if (now[i].ticks > prev[j].ticks) sum += now[i].ticks - prev[j].ticks;
+                break;
+            }
+    return sum;
+}
+
+double cpk_other_share(double d_busy, double d_total, double d_self, double d_srs)
+{
+    double pct;
+    if (!(d_total > 0)) return -1;
+    pct = (d_busy - d_self - d_srs) / d_total * 100.0;
+    return pct > 0 ? pct : 0;
+}
+
+double cpk_other_push(cpk_other_win *w, double pct)
+{
+    double s[CPK_OTHER_WINDOW];
+    int k, j;
+    if (!w) return -1;
+    if (pct >= 0) {
+        w->v[w->i] = pct;
+        w->i = (w->i + 1) % CPK_OTHER_WINDOW;
+        if (w->n < CPK_OTHER_WINDOW) w->n++;
+    }
+    if (w->n < CPK_OTHER_WINDOW) return -1;
+    for (k = 0; k < CPK_OTHER_WINDOW; k++) {   /* the median: sort the few readings (insertion sort) */
+        double x = w->v[k];
+        for (j = k; j > 0 && s[j - 1] > x; j--) s[j] = s[j - 1];
+        s[j] = x;
+    }
+    return s[CPK_OTHER_WINDOW / 2];
+}
+
+#define SRS_RESCAN 5   /* SRS's own processes are looked for again every 5 readings (a known one is read every time) */
+
+/* SRS's own processes' ticks gained since the last call (all of /proc is read only every SRS_RESCAN calls) */
+static unsigned long long srs_gain(void)
+{
+    cpk_proc now[CPK_SRS_PROCS];
+    int nn, i;
+    unsigned long long gain;
+    if (g.srs_scan-- <= 0) {
+        nn = cpk_srs_procs("/proc", (int)getpid(), now, CPK_SRS_PROCS);
+        g.srs_scan = SRS_RESCAN - 1;
+    } else {
+        for (i = nn = 0; i < g.nsrs; i++) { now[nn] = g.srs[i]; if (!cpk_srs_proc_reread("/proc", &now[nn])) nn++; }
+    }
+    gain = cpk_srs_gain(g.srs, g.nsrs, now, nn);
+    memcpy(g.srs, now, (size_t)nn * sizeof now[0]);
+    g.nsrs = nn;
+    return gain;
+}
+
+/* another program's share of all CPUs since the last call, in % (-1 = not known yet): not this process, not SRS's own others */
+static double other_raw(void)
+{
+    unsigned long long b, t, s, sg;
+    double pct = -1;
+    if (read_cpu_times(&b, &t, &s)) return -1;
+    sg = srs_gain();
+    if (g.have_cpu0 && t > g.cpu_tot0)
+        pct = cpk_other_share((double)(b - g.cpu_busy0), (double)(t - g.cpu_tot0), (double)(s - g.self0), (double)sg);
     g.cpu_busy0 = b; g.cpu_tot0 = t; g.self0 = s; g.have_cpu0 = 1;
     return pct;
+}
+
+/* the warning's figure: the mean of the last CPK_OTHER_WINDOW readings (-1 = not yet). The test hook gives that figure itself */
+static double other_pct(void)
+{
+    double h = hook_num("SRS_TEST_CPUSEE_OTHER_PCT");
+    if (h >= 0) return h;
+    return cpk_other_push(&g.other_win, other_raw());
 }
 
 /* ---------------------------------------------------------------- points */
@@ -1717,6 +1845,7 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     g.status[0] = g.warn[0] = g.end_why[0] = g.mce_warn[0] = g.other_warn[0] = g.kind_warn[0] = 0;
     snprintf(g.kind_warn, sizeof g.kind_warn, "%s", knote);
     g.have_cpu0 = 0; g.other_max = 0;
+    g.nsrs = 0; g.srs_scan = 0; memset(&g.other_win, 0, sizeof g.other_win);
     other_pct();   /* the baseline for another program's CPU use (before the sampler exists: it is the only other user) */
     g.mce_watched = g.mc != NULL;
     g.mce_lost = 0; g.lost0 = mk.lost; g.pend_mce = 0; g.pend_boundary = 0;

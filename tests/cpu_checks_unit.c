@@ -1187,6 +1187,103 @@ static void t_stretch_c2_owner(void)
     CHECK(n == 1 && r[0].verdict == CPK_NO_STRETCH, "t_stretch_c2_owner: the effective clock 4 % under but the chain at the request: no stretching (the core slept, its clock did not stretch)");
 }
 
+/* C-2 noise (the owner's check, 2026-12-07: "another program is using 11-33 % CPU" in every check on a normal desktop): SRS's own
+   helper processes are not another program, and the warning uses the median of the last CPK_OTHER_WINDOW (5) one-second readings */
+static void mkproc(const char *root, int pid, const char *comm, unsigned long long ut, unsigned long long st, unsigned long long start)
+{
+    char d[700], f[760];
+    FILE *o;
+    snprintf(d, sizeof d, "%s/%d", root, pid);
+    mkdir(d, 0700);
+    snprintf(f, sizeof f, "%s/stat", d);
+    if (!(o = fopen(f, "w"))) return;
+    /* pid (comm) state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime cutime cstime prio nice threads itreal start */
+    fprintf(o, "%d (%s) S 1 %d %d 0 -1 4194560 100 0 0 0 %llu %llu 0 0 20 0 4 0 %llu 1000 200 18446744073709551615 1 1 0 0 0 0 0 0 0 0 0 0 17 3 0 0 0 0 0\n",
+            pid, comm, pid, pid, ut, st, start);
+    fclose(o);
+}
+
+static void t_other_srs_procs(void)
+{
+    char pr[600], self_dir[700];
+    cpk_proc a[8], b[8];
+    int na, nb, i, found_gui = 0, found_cli = 0, found_bd = 0, found_other = 0, found_self = 0;
+    snprintf(pr, sizeof pr, "%s/proc-c2", base);
+    mkdir(pr, 0700);
+    mkproc(pr, 100, "srs-gui", 50, 10, 1000);            /* the tray */
+    mkproc(pr, 101, "srs-gui", 20, 5, 1100);             /* the power recorder */
+    mkproc(pr, 102, "sysreport-searc", 30, 3, 1200);     /* a CPU monitor: the kernel keeps 15 characters of the name */
+    mkproc(pr, 103, "srs-burnerd", 4, 4, 900);           /* SRS's service */
+    mkproc(pr, 104, "plasmashell", 900, 90, 800);        /* another program */
+    mkproc(pr, 105, "my (srs-gui) tool", 70, 7, 1300);   /* a name with ")" in it: the last ")" ends the name; not SRS's */
+    mkproc(pr, 200, "srs-gui", 999, 99, 1400);           /* this process (self): never counted here */
+    snprintf(self_dir, sizeof self_dir, "%s/self", pr); mkdir(self_dir, 0700);   /* not a number: skipped */
+    na = cpk_srs_procs(pr, 200, a, 8);
+    for (i = 0; i < na; i++) {
+        if (a[i].pid == 100 || a[i].pid == 101) found_gui++;
+        if (a[i].pid == 102) found_cli = 1;
+        if (a[i].pid == 103) found_bd = 1;
+        if (a[i].pid == 104 || a[i].pid == 105) found_other = 1;
+        if (a[i].pid == 200) found_self = 1;
+    }
+    CHECK(na == 4 && found_gui == 2 && found_cli && found_bd, "t_other_srs_procs: SRS's own processes (2 srs-gui helpers, a sysreport-search monitor, srs-burnerd) are found");
+    CHECK(!found_other && !found_self, "t_other_srs_procs: another program, a look-alike name and this process itself are not");
+    for (i = 0; i < na; i++) if (a[i].pid == 100) CHECK(a[i].ticks == 60 && a[i].start == 1000, "t_other_srs_procs: ticks = utime + stime (60), start = field 22");
+    /* a second look: the tray gained 30 ticks, the monitor ended, the recorder's pid was reused by a new srs-gui, a new monitor came */
+    mkproc(pr, 100, "srs-gui", 75, 15, 1000);
+    { char f[700]; snprintf(f, sizeof f, "%s/102/stat", pr); remove(f); snprintf(f, sizeof f, "%s/102", pr); rmdir(f); }
+    mkproc(pr, 101, "srs-gui", 1, 1, 5000);
+    mkproc(pr, 106, "sysreport-searc", 40, 0, 5100);
+    nb = cpk_srs_procs(pr, 200, b, 8);
+    CHECK(nb == 4, "t_other_srs_procs: second look: 4 of SRS's processes");
+    CHECK(cpk_srs_gain(a, na, b, nb) == 30, "t_other_srs_procs: the gain counts only processes seen both times (the tray's 30 ticks; a reused pid and a new one add nothing)");
+    { cpk_proc q = a[0]; int j; for (j = 0; j < na; j++) if (a[j].pid == 100) q = a[j];
+      CHECK(cpk_srs_proc_reread(pr, &q) == 0 && q.ticks == 90, "t_other_srs_procs: a known process read again: 90 ticks"); }
+    { cpk_proc q = { 101, 1100, 25 }; CHECK(cpk_srs_proc_reread(pr, &q) == -1, "t_other_srs_procs: a pid now used by another process (another start) is gone"); }
+    { cpk_proc q = { 102, 1200, 33 }; CHECK(cpk_srs_proc_reread(pr, &q) == -1, "t_other_srs_procs: an ended process is gone"); }
+    CHECK(cpk_srs_procs("/nonexistent-srs-proc", 1, b, 8) == 0 && cpk_srs_procs(pr, 200, b, 0) == 0, "t_other_srs_procs: no folder / no room: 0");
+    {   /* removed here, without a shell (a shell started under the shim can open /dev/tty) */
+        static const int pids[] = { 100, 101, 102, 103, 104, 105, 106, 200 };
+        char f[760];
+        for (i = 0; i < (int)(sizeof pids / sizeof pids[0]); i++) {
+            snprintf(f, sizeof f, "%s/%d/stat", pr, pids[i]); remove(f);
+            snprintf(f, sizeof f, "%s/%d", pr, pids[i]); rmdir(f);
+        }
+        rmdir(self_dir); rmdir(pr);
+    }
+}
+
+static void t_other_share(void)
+{
+    cpk_other_win w;
+    double r;
+    int i, warned = 0;
+    /* 16 threads, one second: 1600 ticks. The check uses 100 (one loaded thread), SRS's tray and monitor 60, the desktop 40 */
+    CHECK(fabs(cpk_other_share(200, 1600, 100, 60) - 2.5) < 1e-9, "t_other_share: (busy 200 - self 100 - SRS 60) / 1600 = 2.5 %");
+    CHECK(fabs(cpk_other_share(200, 1600, 100, 0) - 6.25) < 1e-9, "t_other_share: without SRS's own processes taken out it would be 6.25 %");
+    CHECK(cpk_other_share(100, 1600, 100, 60) == 0, "t_other_share: never below 0 (the two accountings differ a little)");
+    CHECK(cpk_other_share(100, 0, 0, 0) == -1, "t_other_share: no time passed: -1");
+    /* the window: one second of 33 % between quiet ones is no warning; a load that stays is */
+    memset(&w, 0, sizeof w);
+    CHECK(cpk_other_push(&w, 2) == -1 && cpk_other_push(&w, 33) == -1 && cpk_other_push(&w, 3) == -1 && cpk_other_push(&w, 5) == -1,
+          "t_other_share: fewer than CPK_OTHER_WINDOW readings: -1 (no warning yet)");
+    r = cpk_other_push(&w, 4);
+    CHECK(fabs(r - 4) < 1e-9, "t_other_share: the median of the last 5 readings (2, 33, 3, 5, 4 = 4)");
+    r = cpk_other_push(&w, 30);
+    CHECK(fabs(r - 5) < 1e-9, "t_other_share: the window moves: 33, 3, 5, 4, 30 = 5 (two busy seconds of five are no warning)");
+    memset(&w, 0, sizeof w);
+    {   /* the owner's pattern: a quiet desktop (3-5 %) with single-second spikes of 11-33 % */
+        static const double desk[] = { 4, 33, 3, 5, 11, 4, 3, 14, 5, 4, 19, 3, 4, 5, 13, 3 };
+        for (i = 0; i < (int)(sizeof desk / sizeof desk[0]); i++) if (cpk_other_push(&w, desk[i]) >= CPK_OTHER_WARN_PCT) warned = 1;
+        CHECK(!warned, "t_other_share: a desktop with single-second spikes of 11-33 % (the owner's warnings): no warning");
+    }
+    memset(&w, 0, sizeof w); warned = 0;
+    for (i = 0; i < 6; i++) if (cpk_other_push(&w, 14) >= CPK_OTHER_WARN_PCT) warned = 1;
+    CHECK(warned, "t_other_share: another program that keeps 14 % busy: warned");
+    memset(&w, 0, sizeof w);
+    CHECK(cpk_other_push(&w, -1) == -1 && w.n == 0, "t_other_share: a reading that is not known is not added");
+}
+
 static void t_cfield_by_key(void)
 {
     CHECK(cpm_cfield_by_key(0x540104, "clk_req") && cpm_cfield_by_key(0x540104, "clk_req")->id == CPMC_CLK_REQ && cpm_cfield_by_key(0x540104, "clk_req")->index0 == 317 &&
@@ -2200,6 +2297,8 @@ int main(void)
     t_freq_basis_eclk104();
     t_stretch_words();
     t_stretch_c2_owner();
+    t_other_srs_procs();
+    t_other_share();
     t_cfield_by_key();
     t_spin_sane();
     t_stretch_clk_req_c1();

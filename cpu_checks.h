@@ -52,7 +52,11 @@ enum { CPK_BOOST, CPK_STRETCH, CPK_VF, CPK_EFF };
 #define CPK_TH_MAYBE 1.5            /* owner Q4: a deciding gap (the smaller of the two measures, C-2) below this (%) is "no stretching seen" */
 #define CPK_TH_SEEN  3.0            /* below this "possible stretching", else "stretching" */
 #define CPK_WATCHDOG_S 10.0         /* no finished pass for this long: the load stopped responding (as the Core Cycler) */
-#define CPK_OTHER_WARN_PCT 10.0     /* another program's CPU use at or above this is a warning */
+#define CPK_OTHER_WARN_PCT 10.0     /* another program's CPU use (smoothed, CPK_OTHER_WINDOW) at or above this is a warning */
+#define CPK_OTHER_WINDOW 5          /* C-2: the warning uses the median of the last 5 one-second readings, so a moment's desktop work
+                                       (a window opening, a tab loading, even two such seconds) is no warning; a load that stays
+                                       for most of 5 seconds is */
+#define CPK_SRS_PROCS 32            /* SRS's own processes followed at most (their CPU time is not "another program") */
 #define CPK_MCE_EDGE_S 1.0          /* machine checks that reach the log this soon after a step starts are "around the step
                                        boundary" (the kernel logs them a little after they happen) */
 #define CPK_MAX_SECS 600            /* the longest step cpk_start takes (cpk_cfg.secs above it is refused) */
@@ -221,6 +225,24 @@ void cpk_release_points(void);
    msg (may be NULL when mn is 0): the reasons, each ended by sep ("\n" for the CLI, ". " for the GUI). adjust (may be NULL) is
    applied to the stretch rows before they are judged (the GUI's test-only made-up gap; it may only make a row worse) */
 int   cpk_result(const cpk_status *st, char *msg, size_t mn, const char *sep, void (*adjust)(cpk_stretch_row *, int));
+
+/* ---- another program's CPU use (the "another program is using N % CPU" warning; C-2) ----
+   The share of all CPUs that is busy, minus this process (the check, its loads and sampler) and minus SRS's OWN other processes
+   (srs-gui: the tray, the power recorder, another window; sysreport-search: a CPU monitor; srs-burnerd: SRS's service): they are
+   not another program. A process counts as SRS's by its name (comm: srs-gui, sysreport-searc[h], srs-burnerd). The warning uses the
+   median of the last CPK_OTHER_WINDOW readings. Pure parts, for tests: */
+typedef struct { int pid; unsigned long long start, ticks; } cpk_proc;   /* start: field 22 of /proc/PID/stat; ticks: utime + stime */
+int    cpk_srs_procs(const char *proc_root, int self_pid, cpk_proc *out, int max);   /* SRS's own processes under proc_root ("/proc")
+                                                                                       other than self_pid; their number (at most max) */
+int    cpk_srs_proc_reread(const char *proc_root, cpk_proc *p);   /* p->pid's ticks again; 0 = read (and still the same process: same start), -1 = gone */
+/* ticks the processes in now gained since prev (a process counts only when it is in both, the same pid and start; a new one adds
+   nothing for its first interval, an ended one nothing) */
+unsigned long long cpk_srs_gain(const cpk_proc *prev, int np, const cpk_proc *now, int nn);
+/* another program's share in %: (busy - self - srs) / total, never below 0; -1 when total is 0 */
+double cpk_other_share(double d_busy, double d_total, double d_self, double d_srs);
+typedef struct { double v[CPK_OTHER_WINDOW]; int n, i; } cpk_other_win;
+double cpk_other_push(cpk_other_win *w, double pct);   /* adds a reading (< 0 = none, not added); the median of the last CPK_OTHER_WINDOW
+                                                          once there are that many, else -1 */
 
 /* C's own pinned worker (only for what ctest_run cannot do: the timed chain, the pass count) */
 enum { CPK_WORK_INT, CPK_WORK_SPIN };

@@ -2780,7 +2780,9 @@ needs `--yes` (exit 2: "needs --yes when not run in a terminal"). The load gate 
 - another program's SRS benchmark (`bench.lock`) asks `<the other load> is running. Start anyway? [y/N]` at a terminal;
   without one it exits 3 with the words, unless `--yes` was given (then it starts and says so).
 
-While it runs, each step is printed as it starts. At the end the table is printed and saved to
+While it runs, each step is printed as it starts. `Warning: another program is using N % CPU: results will be lower` is printed
+when the median of the last 5 one-second readings of the CPU busy outside the check is 10 % or more; SRS's own processes
+(`srs-gui`, another `sysreport-search` such as `cpu monitor`, `srs-burnerd`) are not counted. It never stops the check. At the end the table is printed and saved to
 `~/.cache/srs/cpu-check-*.txt`, then a `Result:` line says why the exit status is not 0. Ctrl+C, SIGTERM or SIGHUP stops it: the
 rows so far are kept and the exit status is 130 (1 if a wrong result had already been found). A clock basis that is not
 confirmed (the eCLK is not 100 MHz while a table's clock basis is open; the Ryzen 7000 desktop table is confirmed 100 MHz based, C-1, 2026-12-07) is said in the table ("unconfirmed"),
