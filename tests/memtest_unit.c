@@ -1257,6 +1257,29 @@ static void floor_case(int lock, const char *memavail_text, const char *want)
     }
     eng_finish(&e, 1);
 }
+/* a profile's lock step (Memory LockGranule, up to 4 TB) must not weaken the floor: it is checked per slice of at most 16 MiB */
+static void t_eng_floor_big_granule(void)
+{
+    eng_env();
+    setenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS", "300", 1);
+    eng_t e; mtk_msg rd;
+    if (eng_start(&e)) { eng_finish(&e, 0); return; }
+    mtk_msg m; mtk_init(&m, MTK_ALLOC);
+    m.u.alloc.nworkers = 1; m.u.alloc.lock = 0; m.u.alloc.huge = 1; m.u.alloc.per_mib = 48; m.u.alloc.gran_mib = 48;   /* one step = the whole area */
+    cpu_set_t set; CPU_ZERO(&set); sched_getaffinity(0, sizeof set, &set);
+    int c = 0; while (c < CPU_SETSIZE - 1 && !CPU_ISSET(c, &set)) c++;
+    m.u.alloc.cpu[0] = (uint16_t)c;
+    eng_cmd(&e, &m);
+    e.n = 1;
+    nap_ms(450);
+    char p[600]; snprintf(p, sizeof p, "%s/memavail", eng_dir);
+    FILE *f = fopen(p, "w"); if (f) { fputs("307200\n", f); fclose(f); }
+    int r = eng_wait(&e, MTK_READY, &rd, 8000);
+    CHECK_EQ(r, 1);
+    if (r == 1) { CHECK_EQ(rd.type, MTK_FAIL); CHECK(strstr(rd.u.fail.why, "only 300 MB left") != NULL); }
+    unsetenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS");
+    eng_finish(&e, 1);
+}
 static void t_eng_floor_stops(void)
 {
     floor_case(1, "409600\n", "only 400 MB left");                         /* locked area, 400 MiB free */
@@ -2826,6 +2849,27 @@ static int cut_run(mtest_profile *p, int cycles, int skip_late)
     return ok;
 }
 
+/* I-2: a Resume gives the warnings a Start gives for the same profile, options and PC (the same mtest_precheck). The
+   "leaves only N MB" sizing warning cannot be reached here: test mode (needed for the made-up root) forces a made-up size,
+   which skips it; t_size_more_than_auto pins that text, and both paths pass mtest_size's warnings through unchanged. */
+static void t_rec_resume_precheck(void)
+{
+    mtest_profile p; char why[300], wa[16][200], wb[16][200];
+    mtest_size_out sz;
+    if (!cut_run(&p, 2, 1)) { mtp_free(&p); return; }
+    other_boot();
+    wr("sys/class/power_supply/BAT0/type", "Battery\n"); wr("sys/class/power_supply/BAT0/status", "Discharging\n");
+    mtest_opts o = ctl_opts(2, 1);
+    int a = mtest_precheck(&p, &o, &sz, wa, 16, why, sizeof why);
+    int b = mtest_resume_precheck(wb, 16, why, sizeof why);
+    CHECK(a >= 1); CHECK_EQ(a, b);
+    for (int i = 0; i < a && i < b; i++) CHECK(!strcmp(wa[i], wb[i]));
+    int bat = 0;
+    for (int i = 0; i < b; i++) if (strstr(wb[i], "battery")) bat = 1;
+    CHECK(bat);
+    mtp_free(&p);
+}
+
 static void t_rec_crash(void)
 {
     mtest_profile p, rp; mtest_status st; char why[300]; int crashed = -1;
@@ -3657,7 +3701,7 @@ int main(int argc, char **argv)
         { "t_eng_step_clean", t_eng_step_clean }, { "t_eng_step_fault", t_eng_step_fault }, { "t_eng_limit_256", t_eng_limit_256 },
         { "t_eng_burst_refused", t_eng_burst_refused }, { "t_eng_one_job", t_eng_one_job }, { "t_eng_sigbus", t_eng_sigbus },
         { "t_eng_sigbus_cross", t_eng_sigbus_cross }, { "t_eng_shrink", t_eng_shrink }, { "t_eng_stop_hold", t_eng_stop_hold },
-        { "t_eng_nolock", t_eng_nolock }, { "t_minor_files_safe", t_minor_files_safe }, { "t_eng_floor_stops", t_eng_floor_stops }, { "t_eng_affinity_subset", t_eng_affinity_subset }, { "t_eng_pdeathsig", t_eng_pdeathsig },
+        { "t_eng_nolock", t_eng_nolock }, { "t_minor_files_safe", t_minor_files_safe }, { "t_eng_floor_stops", t_eng_floor_stops }, { "t_eng_floor_big_granule", t_eng_floor_big_granule }, { "t_eng_affinity_subset", t_eng_affinity_subset }, { "t_eng_pdeathsig", t_eng_pdeathsig },
         { "t_eng_hooks", t_eng_hooks }, { "t_eng_alias_only_when_asked", t_eng_alias_only_when_asked },
         { "t_eng_stop_in_alloc", t_eng_stop_in_alloc }, { "t_algo_beat", t_algo_beat },
         { "t_eng_heartbeat", t_eng_heartbeat }, { "t_eng_stop_in_block", t_eng_stop_in_block },
@@ -3687,7 +3731,7 @@ int main(int argc, char **argv)
         { "t_report_contents", t_report_contents }, { "t_report_record", t_report_record }, { "t_report_notes", t_report_notes },
         { "t_report_live_note", t_report_live_note },
         { "t_report_orange_under_red", t_report_orange_under_red }, { "t_rec_truncation_sweep", t_rec_truncation_sweep },
-        { "t_rec_mem_unreadable_resume", t_rec_mem_unreadable_resume }, { "t_rec_foreign", t_rec_foreign },
+        { "t_rec_mem_unreadable_resume", t_rec_mem_unreadable_resume }, { "t_rec_resume_precheck", t_rec_resume_precheck }, { "t_rec_foreign", t_rec_foreign },
         { "t_rec_gap_kernel", t_rec_gap_kernel }, { "t_rec_resume_gaps", t_rec_resume_gaps },
         { "t_rec_cut_attempt_label", t_rec_cut_attempt_label }, { "t_rec_resume_tm5", t_rec_resume_tm5 },
     };

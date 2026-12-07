@@ -503,7 +503,7 @@ static void floor_stop(const char *fmt, ...)
 }
 static void worker_alloc(mtk_worker *wk)
 {
-    size_t bytes = (size_t)E.per_mib << 20, gran = (size_t)E.gran_mib << 20;
+    size_t bytes = (size_t)E.per_mib << 20, gran = (size_t)(E.gran_mib > 16 ? 16 : E.gran_mib) << 20;   /* the floor is checked per slice of at most 16 MiB, whatever a profile asks for */
     int alias = wk->idx == 0 && mf_has(E.faults, "alias");  /* the memfd path only when the alias fault asks for it */
     wk->area = mtest_area_alloc(bytes, E.huge, alias, alias ? mf_param(E.faults, "alias", 0) : 0,
                                 alias ? mf_param(E.faults, "alias", 1) : 0, wk->alloc_why, sizeof wk->alloc_why);
