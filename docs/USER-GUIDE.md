@@ -5950,7 +5950,7 @@ tests are not TestMem5's tests, and results are not comparable with TestMem5's**
 this time; a longer profile finds more.
 
 Open: **Benchmarks & Stress -> Memory Test** (the tab right after Core Cycler), or `srs-gui --gui-open=memory-test`.
-**Guide** on the tab (and F1) opens the Memory Test's entry in the Section Reference ([tools.md](SECTIONS/tools.md#memory-test)),
+**Guide** on the tab (top row, next to **Open TM5 profile...**; also F1) opens the Memory Test's entry in the Section Reference ([tools.md](SECTIONS/tools.md#memory-test)),
 which links back here. Command line: `sysreport-search memtest` ([below](#memtest-on-the-command-line), [CLI
 reference](CLI-REFERENCE.md#memtest---memory-test)). In the classic view the Memory Test is only an item (Menu -> Tools
 -> Memory Test [memory-test]): it shows the last run's report text; to run it, use the main window or the command
@@ -5967,6 +5967,7 @@ stable can freeze or restart the PC.
 |---|---|---|
 | **Profile** | What to run: SRS's five built-in profiles (Quick, Light, Standard, Heavy, Extreme), **Extreme, until Stop** (Extreme with no cycle limit), your own `.srsmt` files from `~/.config/srs/memtest/` (an until-Stop run, **Extreme, until Stop** or Cycles 0, is orange at best, because it never finishes: use a cycle count for a pass), the TestMem5 files you opened lately (the last 10, newest first), **Open TM5 profile...** and **Open SRS profile...**. Greyed while a test runs. | Standard |
 | **(i)** | The profile's steps; for a TestMem5 file, how SRS reads each setting. **Duplicate** copies a built-in profile into `~/.config/srs/memtest/` to edit; **Open folder** shows it. | |
+| **Guide** | In the top row, next to **Open TM5 profile...**: opens this guide at this section (also **F1**). | |
 | **Start** / **Stop** | Start (asks first when something needs a word from you) / stop the run; the results so far are kept. | |
 | **Skip the wait** | Ends the wait for late error reports at the end of a run ([below](#the-wait-for-late-errors)). Enabled only during that wait. | |
 | **More options** | **Memory** in GB (0 = Auto: the free memory less a margin for the desktop; a figure above that asks for your OK), **Cycles** (instead of the profile's own number; 0 = until Stop, which can only end orange: use a count for a pass), **Stop at first error**, **Leave one thread for the desktop** (one worker fewer). | Auto |
@@ -5976,7 +5977,7 @@ stable can freeze or restart the PC.
 | **Status** box | Time, cycle, errors, time left; during a refresh hold "Refresh hold: waiting N s". | |
 | **Log** | The first 100 error lines in red (then only counts), and what the test notes on the way. | |
 | **Details** | The error table (cycle, step, test, worker, CPU, offset, address, value read and expected, the XOR, the flipped bits, read or stored error, "seen before"), errors per test and cycle, the **bit-lane chart** (below), machine-check errors by kind, ECC (EDAC) counts and the notes on how a TestMem5 profile was read. | |
-| **Copy report** / **Save report** / **Guide** | Copy the report as text / save it to `~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt` / open the guide at this section. Both copies are redacted as **Options -> Redact** says. | |
+| **Copy report** / **Save report** | Copy the report as text / save it to `~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt`. Both copies are redacted as **Options -> Redact** says. | |
 
 Under the buttons is the **verdict** in words, in a colour ([below](#the-verdict-green-orange-red)).
 

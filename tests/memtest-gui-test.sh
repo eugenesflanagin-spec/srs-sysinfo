@@ -621,6 +621,9 @@ echo "== guide: the Guide button opens the Section Reference entry memory-test"
 printf '%s\n' "press guide" quit >|"$TMP/script-guide"
 gui guide SRS_TEST_GUIDE_STANDIN=1
 has "$TMP/gui-guide.out" "sections-tools--memory-test" "the Guide button asks for sections-tools--memory-test ($(grep 'SRS-TEST: guide' "$TMP/gui-guide.out"))"
+printf '%s\n' dump quit >|"$TMP/script-guiderow"
+gui guiderow
+has "$TMP/gui-guiderow.log" "guide-row: top, next to Open TM5 profile" "the Guide button sits in the top row, next to Open TM5 profile (owner 2026-12-07)"
 
 echo "== a copy of the report (redacted by the window's Copy) and Save report"
 clear_rec

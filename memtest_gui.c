@@ -1425,6 +1425,7 @@ static void tdump(void)
             gtk_expander_get_expanded(GTK_EXPANDER(G.opts)));
     fprintf(g_tlog, "buttons: start=%d stop=%d copy=%d save=%d combo=%d open=%d info=%d skip=%d\n", gtk_widget_is_sensitive(G.b_start), gtk_widget_is_sensitive(G.b_stop),
             gtk_widget_is_sensitive(G.b_copy), gtk_widget_is_sensitive(G.b_save), gtk_widget_is_sensitive(G.combo), gtk_widget_is_sensitive(G.b_open), gtk_widget_is_sensitive(G.b_info), gtk_widget_is_sensitive(G.b_skip));
+    fprintf(g_tlog, "guide-row: %s\n", gtk_widget_get_parent(G.b_guide) == gtk_widget_get_parent(G.b_open) ? "top, next to Open TM5 profile" : "other");
     tip = gtk_widget_get_tooltip_text(G.b_start);
     fprintf(g_tlog, "start-tip: %s\n", tip ? tip : "-");
     g_free(tip);
@@ -1712,8 +1713,10 @@ GtkWidget *memtest_tab_build(void)
     G.b_open = btn("Open TM5 profile...", "Read a TestMem5 .cfg file: a sheet shows how SRS maps it before you use it", G_CALLBACK(on_open));
     G.b_start = btn("Start", NULL, G_CALLBACK(on_start));
     G.b_stop = btn("Stop", "Stop the test: the results so far are kept (the step being tested shows as stopped)", G_CALLBACK(on_stop));
+    G.b_guide = btn("Guide", "Open the user guide at Memory Test (F1)", G_CALLBACK(on_guide));
     gtk_box_pack_start(GTK_BOX(row), G.b_info, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), G.b_open, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), G.b_guide, FALSE, FALSE, 0);   /* the top row, next to Open TM5 profile (owner, 2026-12-07: easier to find) */
     G.b_skip = btn("Skip the wait", "After the last step SRS waits up to min(check interval, 5 min) for errors the kernel reports late; this ends the wait now. "
                    "The result is then orange at best (late-error wait skipped: errors the kernel logs later are not counted)", G_CALLBACK(on_skip));
     gtk_box_pack_end(GTK_BOX(row), G.b_skip, FALSE, FALSE, 0);
@@ -1886,10 +1889,8 @@ GtkWidget *memtest_tab_build(void)
     brow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     G.b_copy = btn("Copy report", "Copy the report as text (with Options > Redact masking)", G_CALLBACK(on_copy));
     G.b_save = btn("Save report", "Save the report to ~/.cache/srs/memtest-DATE-TIME.txt", G_CALLBACK(on_save));
-    G.b_guide = btn("Guide", "Open the user guide at Memory Test (F1)", G_CALLBACK(on_guide));
     gtk_box_pack_start(GTK_BOX(brow), G.b_copy, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(brow), G.b_save, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(brow), G.b_guide, FALSE, FALSE, 0);
     G.verdict = wrap_lbl("", NULL, 30);   /* the whole verdict sentence, wrapped, on its own full-width row (never cut off) */
     gtk_label_set_selectable(GTK_LABEL(G.verdict), TRUE);
     gtk_widget_set_no_show_all(G.verdict, TRUE);

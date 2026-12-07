@@ -2081,12 +2081,13 @@ run's report. It never starts a run. How to use it, step by step: [User Guide 9.
 
 **What you see in the tab** (Benchmarks & Stress, after Core Cycler). The **Profile** drop-down (Quick, Light, Standard,
 Heavy, Extreme, "Extreme, until Stop", your own `.srsmt` files, recent TestMem5 files, Open TM5 profile..., Open SRS
-profile...), **(i)** (the steps; Duplicate and Open folder), **Start**, **Stop**, **Skip the wait**, **More options**
+profile...), **(i)** (the steps; Duplicate and Open folder), **Open TM5 profile...**,
+**Guide** (next to it; also F1), **Start**, **Stop**, **Skip the wait**, **More options**
 (Memory in GB with 0 = Auto, Cycles, Stop at first error, Leave one thread for the desktop), the **Processor**,
 **Memory**, **Tests** (one numbered cell per step: grey waiting, blue running, green done, red errors, hatched skipped) and
 **Status** boxes, the **Log** (the first 100 error lines in red), **Details** (the error table, errors per test and cycle,
-the 64-cell **bit-lane chart**, machine checks, ECC, the TestMem5 mapping notes), **Copy report**, **Save report**,
-**Guide**, and the verdict in words and colour. Warnings are yellow lines under the top row; **Start** asks once with the
+the 64-cell **bit-lane chart**, machine checks, ECC, the TestMem5 mapping notes), **Copy report**, **Save report**
+and the verdict in words and colour. Warnings are yellow lines under the top row; **Start** asks once with the
 list. A banner shows when the last run was cut short (Resume / Start over / Dismiss), is damaged (Discard), belongs to
 another PC or user (the reason only: SRS never touches it) or is going in another SRS window. **Start** is greyed, with
 the reason as its tooltip, while another SRS load that must not run beside it is going.
