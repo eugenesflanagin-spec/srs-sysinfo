@@ -74,7 +74,11 @@
  * after the record of that write, before the kernel log is polled and the request sent), SRS_TEST_CO_KEEP_SESSION=1 (the end leaves
  * the session held, as an end the service never answered would). Fix round 2: SRS_TEST_CO_BAD_WANT="CORE:VALUE:TARGET" sends that
  * write to core TARGET instead; SRS_TEST_CO_PAUSE_TEST="CORE:VALUE:MS" pauses after that test's CO read, before
- * its kernel-log poll (polling the log meanwhile, as a tick would).
+ * its kernel-log poll (polling the log meanwhile, as a tick would). Task 11: SRS_TEST_CO_CRASH="CORE:VALUE[:PHASE]" (the process
+ * _exit(77)s - a stand-in for the PC going down - when CORE reaches VALUE in PHASE, after that step's record: applying / returning
+ * before the request, writing 0.3 s into the request (with the made-up SMU's smu-set-pause-ms the service is then inside the set, its
+ * record "writing"), testing (the default) before the CO read, late_wait for any CORE:VALUE), SRS_TEST_CO_RETURN_WAIT_MS (the
+ * same-boot Resume's wait for the service's last_return, 100 .. 120000; 30000 by default).
  *
  * Fix round 1 / 2: a begin refused because an earlier session of this window is still held ("session-open" / "session-held") ends
  * that session first (ctune_end, ctune_return_check) and begins once more ONLY when the service confirmed it back (the retry sends
@@ -139,6 +143,11 @@ typedef struct {
     int began;                      /* the session began (the begin was answered OK). Until then phase is -1, nothing is written, and a
                                        front end must not report the search as started (CLI line, log, bench.lock note) */
     double step_left_s, late_left_s;
+    /* ---- (Task 11) ---- */
+    int aborts;                     /* times SRS itself ended without Stop (same boot) or could not tell whether the PC restarted, during this
+                                       search: each such step was tested again, but the result is never green (3.2 S1 / D2) */
+    char earlier_boot[400];         /* cor_earlier_text of the service's earlier-boot record of this search's session (the PC went down
+                                       before SRS put the start values back): shown orange, never green; "" = none */
 } cor_status;
 
 /* what a search record says (cor_status.rec_kind; cor_record_get is Task 11's) */
@@ -162,5 +171,71 @@ struct srs_out;
 void cor_render(struct srs_out *o, const cor_status *st, const cor_cfg *c);
 int  cor_verdict_color(const cor_status *st);      /* green only for a finished search nothing makes less certain */
 int  cor_save_summary(const cor_status *st, const cor_cfg *c, char *path, size_t n);   /* ~/.cache/srs/co-search-YYYYMMDD-HHMMSS.txt */
+
+/* ======================================================================
+ * (Task 11) the search record, the crash charge and Resume
+ * ======================================================================
+ * The record (~/.local/state/srs/co-search-run.json, mode 0600, written as PATH.new + rename with O_NOFOLLOW): see cor_rec_write in
+ * co_run.c. It is bound to this boot (boot_id, btime: a crash = another boot), to this PC (machine_id) and to this user (uid; the file
+ * must be a regular file owned by the user, not writable by others). Every record names the step in flight (inflight: idle with core
+ * -1 = nothing; applying / returning = a write request for that core, value, prev; testing; late_wait; ending = the end, with the end's
+ * kind in end_kind). A record that cannot be used (unreadable, a symbolic link, not the user's, another PC's, damaged JSON, a csr state
+ * csr_from_json refuses, an unknown in-flight phase, an in-flight core that is not one of the search's cores) is NEVER read as "no
+ * record" and never as a crash of a core: cor_record_get returns -1 with the why in st->status, cor_resume refuses it.
+ *
+ * Record kinds (cor_status.rec_kind): DONE; STOPPED (resumable, owner Q7); SAFETY (not resumed, R-f; also a "running" record whose end
+ * was a safety stop, in-flight "ending"); LIVE ("running" and the run lock is held: this or another SRS window, not a crash); CRASH
+ * ("running" from another boot); ABORTED ("running" from this boot, lock free: SRS ended without Stop); UNSURE ("running", the boot
+ * cannot be told). */
+enum { COR_CH_CORE,                 /* csr_crash(core_idx, value): the value the crash counts against */
+       COR_CH_LATE,                 /* csr_late_error(core_idx): the core was going back to its start value - its last tested value backed
+                                       off 2, capped at its BIOS value (a value still on it that already failed: no change, value = it) */
+       COR_CH_UNTIED,               /* no core in flight (late_wait, ending, idle with core -1): crashes_untied++, never green */
+       COR_CH_BAD };                /* the in-flight step cannot be read (unknown phase, a core not in the search, values outside CO):
+                                       fail-closed - never charged as a pass; Resume is refused */
+typedef struct { int core_idx, value, kind; char text[300]; } cor_charge;
+/* the charge itself, pure (no I/O): which core (index into s->c[]) and value a crash of the PC counts against, and its sentence.
+   inflight_json: the record's "inflight" object {phase, core ("Core N"), value, prev, set}. svc_earlier_json: the service's status
+   cpu.earlier_boot object {id, core, co, phase, ...} ONLY when its id is the record's session (svc_id), else NULL (cor_earlier_for) - NULL
+   = no service record for that session, or the service not readable. When SRS cannot be sure the new value reached the core it charges
+   the less negative of the value before (prev) and the value being written, max(prev, value) (F9, R-d): never a value deeper than one
+   that may have crashed. "ending" and idle with core -1 are nothing in flight (COR_CH_UNTIED) */
+void cor_charge_of(const csr_state *s, const char *inflight_json, const char *svc_earlier_json, cor_charge *out);
+/* the charge on the decisions (pure, what Resume does with it): CORE = csr_crash(core_idx, value); LATE = csr_late_error(core_idx), except
+   a FOUND core whose value (the one it was leaving) is deeper than its found value - that value already failed and was charged by its
+   verdict: no change; UNTIED = nothing. 0 = charged, 1 = untied, -1 = BAD (nothing changed) */
+int  cor_charge_apply(csr_state *s, const cor_charge *ch);
+/* svc_earlier_json when its "id" is svc_id (a non-empty session id), else NULL */
+const char *cor_earlier_for(const char *svc_earlier_json, const char *svc_id);
+
+/* what the record says, for the window and the command line: 1 = a record (st->rec_kind, st->rec_own for LIVE, the rows, the table, the
+   counters, end_why, co_changed; crash_text = the charge's words for CRASH / UNSURE-with-an-earlier-boot, the abort's words for ABORTED;
+   earlier_boot for a STOPPED one the PC went down under); 0 = none; -1 = a record that cannot be used (st->status says why; *crashed 0).
+   *crashed = CRASH, ABORTED or UNSURE. It reads the service's status for CRASH / UNSURE / STOPPED: up to ~2 s (not the GTK main thread) */
+int  cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed);
+/* Resume a CRASH, ABORTED, UNSURE or STOPPED record; never SAFETY, DONE, LIVE or a record that cannot be used. It takes the run lock FIRST,
+   runs the load gate, then reads the record under the lock (3.2 round 2 (a): check-then-act). Refused at once (-1, why): no record, a
+   record that cannot be used, DONE, SAFETY ("a safety stop is not resumed: look at the cause, then Start over"), another search going
+   ("another SRS window"), a stop for smu-tool-new while that program still runs and the user has not chosen (cor_resume_ignore_smu_tool).
+   Otherwise 0, and the controller (as cor_start: never blocking the caller) reads the service, applies the rules below, and begins the
+   session; a Resume it refuses ends at once with cor_status.not_started = 1 and end_why (nothing written, the record left as it was):
+     CRASH (and UNSURE with the service's earlier_boot for the session): the charge (cor_charge_of); a second untied crash ends the search
+       not_confirmed (orange, no session). A start that differs from the record's (the BIOS changed): warn, go on - finished and searching
+       cores keep their results, cores still to test (WAIT / BIOS_CHECK) take the new value (co_changed).
+     ABORTED (and UNSURE without it): waits up to 30 s for the service's last_return of the old session; failed, still held, or the CO
+       read differing from the record's start values: not started, "... restart the PC to get the BIOS values back, then Resume" (a safety
+       net, not a choice). The step is tested again; a second abort on the same core and value charges it (3.2 ruling (c)). Never green.
+     STOPPED: the step cut short is tested again. A stop whose return was not confirmed, on this boot, takes the ABORTED check first;
+       otherwise a different start is the co_changed path. The service's earlier_boot for the session: the note (earlier_boot), no charge.
+   accept_current is never sent by a Resume (a cpu-co-not-reset question ends it not started with ask; Start over answers it) */
+int  cor_resume(char *why, size_t n);
+int  cor_resume_ignore_smu_tool(int yes);   /* the user's Continue when the stop was smu-tool-new (R-g): used by the next cor_resume only */
+void cor_record_clear(void);                /* Start over: the record removed (not while a search runs) */
+
+/* For chain D (IR-7): A's sentence about an earlier boot (the crash text, the STOPPED note, Task 13's banner and Problems-and-errors line)
+   is built in ONE function, which adds the registered hook's words after A's CO words */
+typedef void (*cor_earlier_fn)(const char *earlier_json, char *b, size_t n);   /* writes D's extra words ("" = none) */
+void cor_earlier_hook(cor_earlier_fn fn);                                      /* one D call line; NULL = none */
+void cor_earlier_text(const char *earlier_json, char *b, size_t n);           /* A's sentence + the hook's words */
 
 #endif

@@ -118,3 +118,33 @@ Task 10 of the CO search (4.0 chain A): the runner, `co_run.c`.
 - Tests: the runner's part of `tests/co_search_unit.c` (`dist/test/co-run-unit`, whole searches against srs-burnerd's test build
   on the made-up SMU), `t_cc_co_search_gate` in `tests/cycler_unit.c`, and the CO-search and Memory-Test lock cases in
   `tests/core-cycler-cli-test.sh` and `tests/core-cycler-gui-test.sh`.
+
+Task 11 of the CO search (4.0 chain A): the search record, the crash charge and Resume.
+
+- **The record is bound to its owner.** `co-search-run.json` (mode 0600, written as a new file and renamed, never through a link)
+  names this boot (boot_id, btime), this PC (machine-id) and this user. A record that cannot be used - unreadable, a symbolic link,
+  another user's or another PC's, damaged JSON, a search state that does not check out, a step in flight naming a core that is
+  not one of the search's - is refused with the reason. It is never read as "no record", and never as a crash of a core.
+- **What a record says.** Finished; stopped (Stop, or a refusal that passes: resumable); a safety stop (not resumed: look at the
+  cause, then Start over - also when the PC went down while a safety stop was putting the values back); going in this or another
+  window (not a crash); the PC went down (another boot); SRS went down without Stop (the same boot); or SRS cannot tell.
+- **The crash charge never records a value deeper than one that may have crashed.** When the PC went down while a value was being
+  written and SRS cannot be sure it reached the core (the service's own record says "writing", or there is none), the crash
+  counts against the less negative of the value before and the value being written. When the service's record says the write
+  was applied, it counts against that value; when the service's last write was another one, the request never reached the core and
+  the value before counts. A crash during a test counts against the value tested; during the final run the core whose turn it was
+  is raised by 2 (never above its BIOS value); while a core went back to its start value its last tested value is backed off 2.
+  A crash with no core under test (the wait for late errors, the end) is not tied to a core: the result can never be green,
+  Resume repeats the final run, and a second time ends the search "not confirmed" (orange, the command line's exit 1).
+- **Resume.** After the PC restarted it charges the crash, then goes on; if the BIOS values changed meanwhile it warns ("CO
+  changed since the search began: core 1 -10 -> -15"), finished cores keep their results and cores still to test start from the
+  new value. After SRS itself went down (the same boot) it first waits up to 30 s for the service to confirm the start values
+  back and reads every core: anything else refuses ("restart the PC to get the BIOS values back, then Resume") - a session never
+  begins over values that may be the search's own. That step is tested again; a second time on the same step charges it. After a
+  Stop the step cut short is tested again; if the PC went down before SRS put the start values back, a note says so (no charge).
+  A stop because another SMU program started asks the user again at Resume (Continue, or close it). Resume takes the run lock
+  before it reads the record.
+- **For chain D:** one function builds A's sentence about an earlier boot, with a hook for D's words after A's CO words.
+- Tests: `t_charge_*`, `t_crash_*`, `t_resume_*`, `t_record_*`, `t_unsure_rules`, `t_no_resume_after_safety` and the earlier-boot
+  hook tests in `tests/co_search_unit.c` (`dist/test/co-run-unit`): a crash of the PC is the 3.2 recipe (the search's process ends
+  at the named step, the service is killed, the record and the service get another boot id, the made-up SMU its BIOS values).

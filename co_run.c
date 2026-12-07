@@ -19,6 +19,7 @@
 #include "mce_watch.h"
 #include "run_record.h"
 #include "sec.h"
+#include "tjson.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -29,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -131,6 +133,7 @@ static pthread_mutex_t s_mu = PTHREAD_MUTEX_INITIALIZER;   /* one ctune_* call a
 static ctune_session *g_sess;   /* zeroed once (calloc) and never again: an unconfirmed earlier session lives in it (cpu_tune.h) */
 
 typedef struct { const char *phase; int core, value, prev, set; } inflight_t;
+struct rec_s;   /* (Task 11) a search record as read back (below) */
 
 static struct {
     cor_status st;              /* g_mu */
@@ -155,6 +158,15 @@ static struct {
     int bad_target;             /* SRS_TEST_CO_BAD_WANT's third field: the write goes to this core instead (-1 = none) */
     int ptest_core, ptest_value, ptest_ms;   /* SRS_TEST_CO_PAUSE_TEST: a pause after that test's record, before its CO read */
     int latch_current;          /* M-6: the last run ended not started with the "not reset" question: the next start may answer it */
+    int crash_core, crash_value;   /* (Task 11) SRS_TEST_CO_CRASH: the controller _exit(77)s at that step (crash_phase[0] = 0: none) */
+    char crash_phase[16];
+    /* ---- (Task 11) Resume ---- */
+    int resuming;               /* this run is a Resume of the record in rs (read under the run lock by cor_resume; the controller frees it) */
+    struct rec_s *rs;
+    int rs_strict;              /* the start values must read exactly the record's (same boot): a difference refuses, never co_changed */
+    int resume_ignore;          /* cor_resume_ignore_smu_tool: the user's Continue for the next cor_resume only */
+    int ab_core, ab_value, ab_n;   /* the step SRS itself went down on (same boot), and how often: a second time charges it (3.2 (c)) */
+    char end_code[48];          /* the service's code of the refusal that stopped the search (smu-tool-new: Resume asks) */
     /* ---- the controller's own ---- */
     csr_state cs;
     int sidx[CT_MAX_CORES];     /* csr index -> session index (g_sess->core[] / start[]) */
@@ -250,6 +262,25 @@ static void rows_update(int cur_set)
 /* ======================================================================
  * the search record: ~/.local/state/srs/co-search-run.json (Task 11 reads it and adds the crash rules)
  * ====================================================================== */
+/* this PC's machine-id (/etc/machine-id, else /var/lib/dbus/machine-id; with SRS_TESTING=1 and a made-up root, ROOT/etc/machine-id
+   only): the record names it, so a home folder copied from another PC is never read as this PC's crash. "" = not readable */
+static void machine_id(char *b, size_t n)
+{
+    const char *r = co_root();
+    char p[300];
+    FILE *f;
+    size_t i, o = 0;
+    b[0] = 0;
+    if (r[0]) snprintf(p, sizeof p, "%s/etc/machine-id", r);
+    else snprintf(p, sizeof p, "/etc/machine-id");
+    if (!(f = fopen(p, "r")) && !r[0]) f = fopen("/var/lib/dbus/machine-id", "r");
+    if (!f) return;
+    if (!fgets(p, sizeof p, f)) p[0] = 0;
+    fclose(f);
+    for (i = 0; p[i] && o + 1 < n && o < 64; i++) if (isxdigit((unsigned char)p[i])) b[o++] = p[i];   /* hex only */
+    b[o] = 0;
+}
+
 static char *rec_body(const char *state)
 {
     static cor_status snap;   /* controller thread only */
@@ -265,7 +296,13 @@ static char *rec_body(const char *state)
     rr_boot_ident(uuid, sizeof uuid, bt, sizeof bt);
     fprintf(f, "{\"srs_co_search\":1,\"state\":");
     j_str(f, state);
-    fprintf(f, ",\"pid\":%d,\"boot_id\":", (int)getpid());
+    fprintf(f, ",\"pid\":%d,\"uid\":%u,\"machine_id\":", (int)getpid(), (unsigned)getuid());
+    {
+        char mid[80];
+        machine_id(mid, sizeof mid);
+        j_str(f, mid);
+    }
+    fprintf(f, ",\"boot_id\":");
     j_str(f, uuid);
     fprintf(f, ",\"btime\":");
     j_str(f, bt);
@@ -283,6 +320,13 @@ static char *rec_body(const char *state)
     j_str(f, snap.tools);
     fprintf(f, ",\"end_why\":");
     j_str(f, g.end_why);
+    fprintf(f, ",\"end_kind\":");
+    j_str(f, g.end_kind == COR_REC_SAFETY ? "safety" : g.end_kind == COR_REC_STOPPED ? "stopped" : g.end_kind == COR_REC_DONE ? "done" : "");
+    fprintf(f, ",\"end_code\":");
+    j_str(f, g.end_code);
+    fprintf(f, ",\"returned\":%d,\"back_why\":", snap.returned);
+    j_str(f, snap.back_why);
+    fprintf(f, ",\"aborts\":%d,\"abort\":{\"core\":%d,\"value\":%d,\"n\":%d}", snap.aborts, g.ab_core, g.ab_value, g.ab_n);
     fprintf(f, ",\"co_changed\":");
     j_str(f, snap.co_changed);
     fprintf(f, ",\"crashes_untied\":%d,\"not_confirmed\":%d,\"shared_mce\":%d,\"other_mce\":%d,\"late_unjudged\":%d,\"errors_checked\":%d,"
@@ -296,6 +340,26 @@ static char *rec_body(const char *state)
     fprintf(f, "]}\n");
     if (fclose(f) || !buf) { free(buf); return NULL; }
     return buf;
+}
+
+/* (Task 11) the test hook SRS_TEST_CO_CRASH="CORE:VALUE[:PHASE]" (SRS_TESTING=1 only): the process ends at once (_exit(77), a stand-in
+   for the PC going down) when CORE reaches VALUE in PHASE, after that step's record: applying / returning (before the request),
+   testing (the default; before the CO read), late_wait (any CORE:VALUE). "writing" is crash_writing below */
+static void crash_at(const char *phase, int core, int value)
+{
+    if (!g.crash_phase[0] || strcmp(g.crash_phase, phase)) return;
+    if (strcmp(phase, "late_wait") && (core != g.crash_core || value != g.crash_value)) return;
+    _exit(77);
+}
+static void *crash_later(void *arg) { (void)arg; nap(0.3); _exit(77); return NULL; }
+/* "writing": 0.3 s after the request went out, while the service is in the middle of the set (with the made-up SMU's
+   smu-set-pause-ms fault the service has written its record "writing" and holds the set) */
+static void crash_writing(int core, int value)
+{
+    pthread_t t;
+    if (strcmp(g.crash_phase, "writing") || core != g.crash_core || value != g.crash_value) return;
+    g.crash_phase[0] = 0;
+    if (!pthread_create(&t, NULL, crash_later, NULL)) pthread_detach(t);
 }
 
 static void rec_log(const char *state)   /* the test hook SRS_TEST_CO_REC_LOG: one line per record on the disk */
@@ -349,6 +413,344 @@ static int rec_or_end(void)
     if (!cor_rec_write("running")) return 0;
     end_as(COR_REC_SAFETY, "the search record could not be written (%s), so a crash could not be tied to the right core", strerror(errno));
     return -1;
+}
+
+/* ======================================================================
+ * (Task 11) reading the record back: fail-closed. Only a missing file is "no record"; anything else that is not exactly a record of
+ * this format, this user and this PC, with decisions csr_from_json accepts and an in-flight step naming one of its cores, is refused
+ * with a why - never read as a crash of a core
+ * ====================================================================== */
+typedef struct rec_s {
+    int kind, own;                  /* COR_REC_*; own = LIVE in this process */
+    char state[16], boot_id[64], btime[32], svc_id[17], end_kind[16], end_code[48];
+    cor_cfg cfg;
+    int nstart, start_core[CT_MAX_CORES], start_v[CT_MAX_CORES];
+    char inflight[400];             /* the in-flight object's own text (cor_charge_of) */
+    char if_phase[16];
+    int if_core, if_value, if_prev;
+    csr_state cs;
+    char tools[160], end_why[400], co_changed[300], errors_why[160], back_why[400];
+    int crashes_untied, not_confirmed, shared_mce, other_mce, late_unjudged, errors_checked, log_lost, late_skipped, unconfirmed, returned, aborts;
+    int ab_core, ab_value, ab_n;
+    int nrows, row_core[CT_MAX_CORES], row_mce[CT_MAX_CORES], row_top[CT_MAX_CORES], row_temp[CT_MAX_CORES];
+} rec_t;
+
+static int in_co(int v) { return v >= CS_CO_MIN && v <= CS_CO_MAX; }
+
+/* an integer value at v (no fraction, no exponent, at most 9 digits), followed by , } or ]; 0 = anything else (null too) */
+static int jint_at(const char *v, int *out)
+{
+    const char *p;
+    long x = 0;
+    int neg = 0, d = 0;
+    if (!v) return 0;
+    p = tj_ws(v);
+    if (*p == '-') { neg = 1; p++; }
+    for (; *p >= '0' && *p <= '9'; p++) { if (++d > 9) return 0; x = x * 10 + (*p - '0'); }
+    if (!d) return 0;
+    p = tj_ws(p);
+    if (*p != ',' && *p != '}' && *p != ']') return 0;
+    *out = (int)(neg ? -x : x);
+    return 1;
+}
+static int jint(const char *obj, const char *key, int *out) { return jint_at(tj_key(obj, key), out); }
+/* an optional counter: missing = 0; present but not a whole number >= 0: -1 */
+static int jcount(const char *obj, const char *key, int *out)
+{
+    const char *v = tj_key(obj, key);
+    *out = 0;
+    if (!v) return 0;
+    return jint_at(v, out) && *out >= 0 ? 0 : -1;
+}
+static int is_obj_at(const char *v) { const char *e; return v && *tj_ws(v) == '{' && (e = tj_skip(v, 0)) != NULL; }
+/* the text of the value at v into b (n bytes); 0 = it does not fit or is broken */
+static int value_text(const char *v, char *b, size_t n)
+{
+    const char *p = v ? tj_ws(v) : NULL, *e = p ? tj_skip(p, 0) : NULL;
+    if (!e || (size_t)(e - p) >= n) return 0;
+    memcpy(b, p, (size_t)(e - p));
+    b[e - p] = 0;
+    return 1;
+}
+static int idx_in(const csr_state *s, int core)
+{
+    int i;
+    for (i = 0; s && i < s->n; i++) if (s->c[i].core == core) return i;
+    return -1;
+}
+
+static int rec_parse(rec_t *r, const char *buf, char *why, size_t wn)
+{
+    const char *e, *v, *x;
+    char mid[80], rmid[80], *cj;
+    int i, k, uid, mark;
+#define BAD(...) do { snprintf(why, wn, __VA_ARGS__); return -1; } while (0)
+    if (*tj_ws(buf) != '{' || !(e = tj_skip(buf, 0)) || *tj_ws(e)) BAD("its JSON is damaged (cut short or edited)");
+    if (!jint(buf, "srs_co_search", &mark) || mark != 1) BAD("it is not a CO search record of this SRS");
+    if (!tj_text(tj_key(buf, "state"), r->state, sizeof r->state) ||
+        (strcmp(r->state, "running") && strcmp(r->state, "done") && strcmp(r->state, "stopped") && strcmp(r->state, "safety")))
+        BAD("its state is not one SRS writes");
+    if (!jint(buf, "uid", &uid) || uid < 0 || (unsigned)uid != (unsigned)getuid()) BAD("it was written by another user");
+    machine_id(mid, sizeof mid);
+    if (!tj_text(tj_key(buf, "machine_id"), rmid, sizeof rmid) || strcmp(rmid, mid)) BAD("it was written on another PC (machine-id)");
+    if (!tj_text(tj_key(buf, "boot_id"), r->boot_id, sizeof r->boot_id) || !tj_text(tj_key(buf, "btime"), r->btime, sizeof r->btime))
+        BAD("it does not say which boot wrote it");
+    if (!tj_text(tj_key(buf, "svc_id"), r->svc_id, sizeof r->svc_id)) BAD("it does not name its session");
+    /* the settings */
+    v = tj_key(buf, "cfg");
+    if (!is_obj_at(v)) BAD("its settings are missing");
+    memset(&r->cfg, 0, sizeof r->cfg);
+    if (!jint(v, "loads", &k) || k < 0) BAD("its loads are not readable");
+    r->cfg.loads = (unsigned)k;
+    if (!jint(v, "threads", &r->cfg.threads) || r->cfg.threads != CC_T_ONE) BAD("its thread setting is not one a CO search uses");
+    if (!jint(v, "ncores", &r->cfg.ncores) || r->cfg.ncores < 0 || r->cfg.ncores > CT_MAX_CORES) BAD("its core list is not readable");
+    x = tj_key(v, "cores");
+    for (i = 0; i < r->cfg.ncores; i++) {
+        int j;
+        if (!jint_at(tj_at(x, i), &r->cfg.cores[i]) || r->cfg.cores[i] < 0 || r->cfg.cores[i] >= CT_MAX_CORES) BAD("its core list is not readable");
+        for (j = 0; j < i; j++) if (r->cfg.cores[j] == r->cfg.cores[i]) BAD("its core list names a core twice");
+    }
+    if (!jint(v, "co_floor", &r->cfg.co_floor) || (r->cfg.co_floor && (r->cfg.co_floor < CS_CO_MIN || r->cfg.co_floor > -1)))
+        BAD("its lowest CO is not readable");
+    /* the start values */
+    v = tj_key(buf, "start");
+    if (!v || *tj_ws(v) != '[') BAD("its start values are missing");
+    for (r->nstart = 0; (x = tj_at(v, r->nstart)); r->nstart++) {
+        if (r->nstart >= CT_MAX_CORES || !jint_at(tj_at(x, 0), &r->start_core[r->nstart]) || !jint_at(tj_at(x, 1), &r->start_v[r->nstart]) ||
+            r->start_core[r->nstart] < 0 || r->start_core[r->nstart] >= CT_MAX_CORES || !in_co(r->start_v[r->nstart]))
+            BAD("its start values are not readable");
+    }
+    /* the decisions */
+    v = tj_key(buf, "csr");
+    if (!v || !(e = tj_skip(tj_ws(v), 0)) || !(cj = strndup(tj_ws(v), (size_t)(e - tj_ws(v))))) BAD("its search state is missing");
+    k = csr_from_json(cj, &r->cs, why, wn);
+    free(cj);
+    if (k) return -1;   /* (csr_from_json's own words: "the CO search record is damaged (...)") */
+    /* the step in flight */
+    v = tj_key(buf, "inflight");
+    if (!is_obj_at(v) || !value_text(v, r->inflight, sizeof r->inflight)) BAD("its step in flight is missing");
+    if (!tj_text(tj_key(v, "phase"), r->if_phase, sizeof r->if_phase) || !jint(v, "core", &r->if_core) || !jint(v, "value", &r->if_value) ||
+        !jint(v, "prev", &r->if_prev))
+        BAD("its step in flight is not readable");
+    if (!strcmp(r->if_phase, "applying") || !strcmp(r->if_phase, "returning") || !strcmp(r->if_phase, "testing") ||
+        (!strcmp(r->if_phase, "idle") && r->if_core >= 0)) {
+        if (idx_in(&r->cs, r->if_core) < 0) BAD("its step in flight names Core %d, which is not one of the search's cores", r->if_core);
+        if (!in_co(r->if_value) || !in_co(r->if_prev)) BAD("its step in flight names a CO SRS never writes");
+    } else if (strcmp(r->if_phase, "idle") && strcmp(r->if_phase, "late_wait") && strcmp(r->if_phase, "ending"))
+        BAD("its step in flight (\"%s\") is not one SRS writes", r->if_phase);
+    /* the rest: words and counters */
+    tj_text(tj_key(buf, "tools"), r->tools, sizeof r->tools);
+    tj_text(tj_key(buf, "end_why"), r->end_why, sizeof r->end_why);
+    tj_text(tj_key(buf, "end_kind"), r->end_kind, sizeof r->end_kind);
+    tj_text(tj_key(buf, "end_code"), r->end_code, sizeof r->end_code);
+    tj_text(tj_key(buf, "co_changed"), r->co_changed, sizeof r->co_changed);
+    tj_text(tj_key(buf, "errors_why"), r->errors_why, sizeof r->errors_why);
+    tj_text(tj_key(buf, "back_why"), r->back_why, sizeof r->back_why);
+    if (jcount(buf, "crashes_untied", &r->crashes_untied) || jcount(buf, "not_confirmed", &r->not_confirmed) ||
+        jcount(buf, "shared_mce", &r->shared_mce) || jcount(buf, "other_mce", &r->other_mce) || jcount(buf, "late_unjudged", &r->late_unjudged) ||
+        jcount(buf, "errors_checked", &r->errors_checked) || jcount(buf, "log_lost", &r->log_lost) ||
+        jcount(buf, "late_skipped", &r->late_skipped) || jcount(buf, "unconfirmed", &r->unconfirmed) || jcount(buf, "returned", &r->returned) ||
+        jcount(buf, "aborts", &r->aborts))
+        BAD("a counter in it is not readable");
+    r->ab_core = -1;
+    r->ab_value = CS_CO_NONE;
+    if ((v = tj_key(buf, "abort")) && (!jint(v, "core", &r->ab_core) || !jint(v, "value", &r->ab_value) || jcount(v, "n", &r->ab_n)))
+        BAD("its abort count is not readable");
+    v = tj_key(buf, "rows");
+    for (r->nrows = 0; v && r->nrows < CT_MAX_CORES && (x = tj_at(v, r->nrows)); r->nrows++) {
+        i = r->nrows;
+        if (!jint(x, "core", &r->row_core[i])) BAD("its rows are not readable");
+        if (jcount(x, "mce", &r->row_mce[i]) || jcount(x, "top_mhz", &r->row_top[i])) BAD("its rows are not readable");
+        if (!jint(x, "max_temp_c", &r->row_temp[i])) r->row_temp[i] = -1;
+    }
+#undef BAD
+    return 0;
+}
+
+/* the record on the disk. 1 = read (r->kind), 0 = there is none, -1 = there is one that cannot be used (why). run_locked = the caller
+   holds the run lock (cor_resume); otherwise it is read under a shared hold of the lock (a run holding it = LIVE) */
+static int rec_load(rec_t *r, int run_locked, char *why, size_t wn)
+{
+    char path[600], *buf = NULL;
+    struct stat sb;
+    int fd, sfd = -1, live = 0, own = 0, rc = -1;
+    size_t got = 0;
+    memset(r, 0, sizeof *r);
+    if (wn) why[0] = 0;
+    if (!run_locked) {
+        own = cor_active();
+        if (own) live = 1;
+        else sfd = rr_lock_share(LOCK_NAME, &live);
+    }
+    fd = open(rr_state_path(path, sizeof path, REC_NAME, 0), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) {
+        int e = errno;
+        if (e == ENOENT) rc = 0;
+        else if (e == ELOOP) snprintf(why, wn, "it is a symbolic link, which SRS never follows");
+        else snprintf(why, wn, "it cannot be opened (%s)", strerror(e));
+        goto out;
+    }
+    if (fstat(fd, &sb) || !S_ISREG(sb.st_mode)) { snprintf(why, wn, "it is not a plain file"); goto out; }
+    if (sb.st_uid != getuid()) { snprintf(why, wn, "the file belongs to another user"); goto out; }
+    if (sb.st_mode & 022) { snprintf(why, wn, "other users could change it (mode %03o)", (unsigned)(sb.st_mode & 0777)); goto out; }
+    if (sb.st_size <= 0 || sb.st_size > (1 << 20)) { snprintf(why, wn, "it is empty or too large"); goto out; }
+    if (!(buf = malloc((size_t)sb.st_size + 1))) { snprintf(why, wn, "SRS ran out of memory"); goto out; }
+    while (got < (size_t)sb.st_size) {
+        ssize_t n = read(fd, buf + got, (size_t)sb.st_size - got);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    if (got != (size_t)sb.st_size) { snprintf(why, wn, "it could not be read whole"); goto out; }
+    buf[got] = 0;
+    if (memchr(buf, 0, got)) { snprintf(why, wn, "its JSON is damaged (cut short or edited)"); goto out; }
+    if (rec_parse(r, buf, why, wn)) goto out;
+    if (!strcmp(r->state, "done")) r->kind = COR_REC_DONE;
+    else if (!strcmp(r->state, "stopped")) r->kind = COR_REC_STOPPED;
+    else if (!strcmp(r->state, "safety")) r->kind = COR_REC_SAFETY;
+    else if (live) r->kind = COR_REC_LIVE;   /* its owner is alive: another window (or this one), never a crash */
+    else if (!strcmp(r->if_phase, "ending") && !strcmp(r->end_kind, "safety")) r->kind = COR_REC_SAFETY;   /* the end of a safety stop */
+    else switch (rr_boot_kind(r->boot_id, r->btime)) {
+        case RR_SAME: r->kind = COR_REC_ABORTED; break;
+        case RR_OTHER: r->kind = COR_REC_CRASH; break;
+        default: r->kind = COR_REC_UNSURE; break;
+        }
+    r->own = r->kind == COR_REC_LIVE && own;
+    rc = 1;
+out:
+    if (fd >= 0) close(fd);
+    if (sfd >= 0) { flock(sfd, LOCK_UN); close(sfd); }
+    free(buf);
+    if (rc < 0 && !why[0]) snprintf(why, wn, "it cannot be read");
+    return rc;
+}
+
+/* ======================================================================
+ * (Task 11) the charge (pure) and the earlier-boot words
+ * ====================================================================== */
+static cor_earlier_fn g_earlier_fn;   /* chain D's words (IR-7); set once from the caller's thread */
+
+/* A's sentence a, then the hook's words: the ONE place an earlier-boot sentence gets D's words */
+static void earlier_words(const char *earlier_json, const char *a, char *b, size_t n)
+{
+    char w[300] = "";
+    cor_earlier_fn fn = __atomic_load_n(&g_earlier_fn, __ATOMIC_ACQUIRE);
+    if (!n) return;
+    snprintf(b, n, "%s", a);
+    if (fn && earlier_json) { fn(earlier_json, w, sizeof w); w[sizeof w - 1] = 0; }
+    if (w[0]) snprintf(b + strlen(b), n - strlen(b), " When the PC went down: %s.", w);
+}
+
+void cor_earlier_hook(cor_earlier_fn fn) { __atomic_store_n(&g_earlier_fn, fn, __ATOMIC_RELEASE); }
+
+void cor_earlier_text(const char *earlier_json, char *b, size_t n)
+{
+    char a[300], ph[16] = "";
+    int core, co;
+    if (earlier_json && jint(earlier_json, "core", &core) && jint(earlier_json, "co", &co)) {
+        tj_text(tj_key(earlier_json, "phase"), ph, sizeof ph);
+        snprintf(a, sizeof a, "The PC went down before SRS put the start values back (the service's record: core %d at CO %d, %s).", core, co,
+                 ph[0] ? ph : "phase not given");
+    } else snprintf(a, sizeof a, "The PC went down before SRS put the start values back (the service's record names no write).");
+    earlier_words(earlier_json, a, b, n);
+}
+
+const char *cor_earlier_for(const char *svc_earlier_json, const char *svc_id)
+{
+    char id[40];
+    if (!svc_earlier_json || !svc_id || !svc_id[0] || !tj_text(tj_key(svc_earlier_json, "id"), id, sizeof id)) return NULL;
+    return strcmp(id, svc_id) ? NULL : svc_earlier_json;
+}
+
+void cor_charge_of(const csr_state *s, const char *inflight_json, const char *svc_earlier_json, cor_charge *out)
+{
+    char ph[16] = "", sph[16] = "";
+    const char *e;
+    int core = -1, v = CS_CO_NONE, prev = CS_CO_NONE, idx, final, scs, sco, sure;
+    memset(out, 0, sizeof *out);
+    out->core_idx = -1;
+    out->value = CS_CO_NONE;
+    out->kind = COR_CH_BAD;
+#define BADW(...) do { snprintf(out->text, sizeof out->text, __VA_ARGS__); return; } while (0)
+    if (!s || s->n < 1 || s->n > CT_MAX_CORES) BADW("The search's own state cannot be read: Resume is refused; Start over.");
+    if (!inflight_json || *tj_ws(inflight_json) != '{' || !(e = tj_skip(tj_ws(inflight_json), 0)) || *tj_ws(e) ||
+        !tj_text(tj_key(inflight_json, "phase"), ph, sizeof ph))
+        BADW("The step in flight in the search record cannot be read: Resume is refused; Start over.");
+    if (!strcmp(ph, "ending") || !strcmp(ph, "late_wait") || (!strcmp(ph, "idle") && jint(inflight_json, "core", &core) && core < 0)) {
+        out->kind = COR_CH_UNTIED;
+        snprintf(out->text, sizeof out->text, "The search stopped: the PC went down while no core was under test (%s), so it is not tied to a core "
+                 "and the result can never be green. Resume repeats the final run; a second time ends the search \"not confirmed\".",
+                 !strcmp(ph, "late_wait") ? "every core had its new value" : !strcmp(ph, "ending") ? "the start values were being put back" :
+                 "between steps");
+        return;
+    }
+    if (strcmp(ph, "applying") && strcmp(ph, "returning") && strcmp(ph, "testing") && strcmp(ph, "idle"))
+        BADW("The step in flight in the search record (\"%s\") is not one SRS writes: Resume is refused; Start over.", ph);
+    if (!jint(inflight_json, "core", &core) || (idx = idx_in(s, core)) < 0)
+        BADW("The step in flight names a core that is not one of the search's: Resume is refused; Start over.");
+    if (!jint(inflight_json, "value", &v) || !in_co(v) ||
+        ((!strcmp(ph, "applying") || !strcmp(ph, "returning")) && (!jint(inflight_json, "prev", &prev) || !in_co(prev))))
+        BADW("The step in flight names a CO SRS never writes: Resume is refused; Start over.");
+#undef BADW
+    out->core_idx = idx;
+    final = s->phase == CSR_PH_FINAL || s->phase == CSR_PH_LATE;
+    if (!strcmp(ph, "returning")) {
+        out->kind = COR_CH_LATE;
+        out->value = prev;
+        snprintf(out->text, sizeof out->text, "The search stopped: the PC went down while core %d was going back from %d to its start value %d. Its last "
+                 "tested value is backed off 2, never above its BIOS value (a value that already failed stays failed).", core, prev, v);
+        return;
+    }
+    out->kind = COR_CH_CORE;
+    if (strcmp(ph, "applying")) {   /* testing, or idle after a verdict with the value still on the core */
+        out->value = v;
+        if (final) snprintf(out->text, sizeof out->text, "The search stopped: core %d at CO %d crashed the PC in the final run. Its value is raised "
+                            "by 2, never above its BIOS value.", core, v);
+        else snprintf(out->text, sizeof out->text, "The search stopped: core %d at CO %d crashed the PC. Core %d is marked failed at %d.", core, v, core, v);
+        return;
+    }
+    /* applying v over prev: what reached the core? Only the service's record for this session can say */
+    sure = 0;
+    if (svc_earlier_json && is_obj_at(svc_earlier_json) && tj_text(tj_key(svc_earlier_json, "phase"), sph, sizeof sph)) {
+        if (jint(svc_earlier_json, "core", &scs) && jint(svc_earlier_json, "co", &sco) && scs == core && sco == v)
+            sure = !strcmp(sph, "applied") ? 1 : 0;   /* that very write: applied = on the core; writing (or else) = maybe */
+        else sure = -1;                              /* its last write is another core or value, or none: this one never reached it */
+    }
+    if (sure > 0) out->value = v;
+    else if (sure < 0) out->value = prev;
+    else out->value = v > prev ? v : prev;   /* F9: the less negative of the two */
+    if (sure > 0)
+        snprintf(out->text, sizeof out->text, "The search stopped: core %d at CO %d crashed the PC%s. %s", core, v, final ? " in the final run" : "",
+                 "");
+    else if (sure < 0)
+        snprintf(out->text, sizeof out->text, "The search stopped: core %d at CO %d crashed the PC (the write of %d had not reached it). ", core, prev, v);
+    else
+        snprintf(out->text, sizeof out->text, "The search stopped: core %d crashed the PC while %d was being applied over %d; SRS counts it against %d, "
+                 "the less negative of the two. ", core, v, prev, out->value);
+    if (final) snprintf(out->text + strlen(out->text), sizeof out->text - strlen(out->text), "Its value is raised by 2, never above its BIOS value.");
+    else snprintf(out->text + strlen(out->text), sizeof out->text - strlen(out->text), "Core %d is marked failed at %d.", core, out->value);
+}
+
+int cor_charge_apply(csr_state *s, const cor_charge *ch)
+{
+    csr_core *c;
+    char before[sizeof c->why];
+    int st, fd;
+    if (!s || !ch || s->n < 1 || s->n > CT_MAX_CORES) return -1;
+    if (ch->kind == COR_CH_UNTIED) return 1;
+    if ((ch->kind != COR_CH_CORE && ch->kind != COR_CH_LATE) || ch->core_idx < 0 || ch->core_idx >= s->n) return -1;
+    c = &s->c[ch->core_idx];
+    if (ch->kind == COR_CH_CORE) { csr_crash(s, ch->core_idx, ch->value, NULL); return 0; }
+    /* LATE: the core was going back to its start value. A FOUND core leaving a value deeper than its found value: that value already
+       failed and was charged by its verdict (its last tested value + 2, capped, is where it is): no change */
+    if (c->state == CSR_FOUND && ch->value != CS_CO_NONE && ch->value < c->found) return 0;
+    st = c->state;
+    fd = c->found;
+    memcpy(before, c->why, sizeof before);
+    csr_late_error(s, ch->core_idx);
+    if (c->state != st || c->found != fd || memcmp(before, c->why, sizeof before))
+        snprintf(c->why, sizeof c->why, "crashed the PC while going back to its start value");
+    return 0;
 }
 
 /* ======================================================================
@@ -565,6 +967,7 @@ static int write_core(int i, int v, int prev, const char *phase, int set)
     set_status("%s Core %d: CO %d%s", !strcmp(phase, "returning") ? "Putting back" : "Writing", core, v,
                !strcmp(phase, "returning") ? " (its start value)" : "");
     if (rec_or_end()) return -1;
+    crash_at(phase, core, v);   /* (test hook) */
     if (core == g.pause_core && v == g.pause_value && g.pause_ms > 0) {   /* test hook: the window between the record and the poll */
         double t0 = now_s();
         g.pause_core = -1;
@@ -578,6 +981,7 @@ static int write_core(int i, int v, int prev, const char *phase, int set)
     poll_mce(0);
     if (g.cs.inflight == 2) return void_action();   /* a late error made this action void: no deeper value without a passed test */
     if (stopping()) return -1;
+    crash_writing(core, v);   /* (test hook) */
     pthread_mutex_lock(&s_mu);
     rc = ctune_set(g_sess, core, v, 0, &rb);   /* ignore_smu_tool 0: a program that started since the begin stops the search */
     snprintf(code, sizeof code, "%s", g_sess->code);
@@ -600,6 +1004,7 @@ static int write_core(int i, int v, int prev, const char *phase, int set)
         }
         return 0;
     case CTUNE_REFUSED:
+        if (!g.end_kind) snprintf(g.end_code, sizeof g.end_code, "%s", code);   /* (Task 11) smu-tool-new: Resume asks the user */
         if (!strcmp(code, "outside-limits") || !strcmp(code, "no-such-core"))
             end_as(COR_REC_SAFETY, "the service refused a write SRS should never ask for (%s): %s", code, msg);
         else end_as(COR_REC_STOPPED, "%s", msg);   /* smu-tool-new names the program; smu-tool-locked, state-unwritable, returning ... */
@@ -768,6 +1173,7 @@ static int do_test(const csr_action *a)
     snprintf(g.st.status, sizeof g.st.status, "Core %d: CO %d, %s set", core, a->want[i], set_word[a->set == CSR_STANDARD]);
     pthread_mutex_unlock(&g_mu);
     if (rec_or_end()) return -1;
+    crash_at("testing", core, a->want[i]);   /* (test hook) */
     if (check_co(a, "before", &test_co)) return -1;
     if (core == g.ptest_core && a->want[i] == g.ptest_value && g.ptest_ms > 0) {   /* test hook: the window after the CO read */
         double t0 = now_s();
@@ -788,6 +1194,7 @@ static int do_test(const csr_action *a)
     if (check_co(a, "after", NULL)) { g.in_test = 0; return -1; }   /* the verdict is not believed */
     g.in_test = 0;
     if (csr_result(&g.cs, pass, pass ? "" : g.test_why)) { end_as(COR_REC_SAFETY, "the search's own steps disagree (an SRS fault)"); return -1; }
+    if (core == g.ab_core && a->want[i] == g.ab_value) g.ab_n = 0;   /* (Task 11) that step has its verdict: an abort there is counted anew */
     g.inf.phase = "idle";
     pthread_mutex_lock(&g_mu);
     g.st.cur_core = g.st.cur_load = g.st.cur_set = -1;
@@ -820,6 +1227,7 @@ static int do_late(const csr_action *a)
     g.inf.value = g.inf.prev = 0;
     g.inf.set = -1;
     if (rec_or_end()) return -1;
+    crash_at("late_wait", -1, 0);   /* (test hook) */
     if (check_co(a, "before", NULL)) return -1;
     t0 = now_s();
     end = t0 + late_wait_s();
@@ -855,6 +1263,238 @@ static int do_late(const csr_action *a)
     pthread_mutex_unlock(&g_mu);
     rows_update(-1);
     return rec_or_end();
+}
+
+/* ======================================================================
+ * (Task 11) Resume, in the controller: the service read, the checks, the charge - all before the session begins
+ * ====================================================================== */
+/* the service's earlier_boot as JSON: its own text when cpu_tune kept it, else A's members */
+static void earlier_json_of(const ctune_svc *v, char *b, size_t n)
+{
+    char id[17], ph[12];
+    size_t i;
+    b[0] = 0;
+    if (!v->prev) return;
+    if (v->prev_raw[0]) { snprintf(b, n, "%s", v->prev_raw); return; }
+    for (i = 0; i < sizeof id - 1 && v->prev_id[i]; i++) id[i] = isalnum((unsigned char)v->prev_id[i]) ? v->prev_id[i] : '_';
+    id[i] = 0;
+    for (i = 0; i < sizeof ph - 1 && v->prev_phase[i]; i++) ph[i] = isalnum((unsigned char)v->prev_phase[i]) ? v->prev_phase[i] : '_';
+    ph[i] = 0;
+    if (v->prev_core >= 0) snprintf(b, n, "{\"id\":\"%s\",\"core\":%d,\"co\":%d,\"phase\":\"%s\"}", id, v->prev_core, v->prev_co, ph);
+    else snprintf(b, n, "{\"id\":\"%s\",\"core\":null,\"co\":null,\"phase\":\"%s\"}", id, ph);
+}
+
+static void not_started_why(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void not_started_why(const char *fmt, ...)
+{
+    va_list ap;
+    pthread_mutex_lock(&g_mu);
+    g.st.not_started = 1;
+    va_start(ap, fmt);
+    vsnprintf(g.st.end_why, sizeof g.st.end_why, fmt, ap);
+    va_end(ap);
+    pthread_mutex_unlock(&g_mu);
+}
+
+#define RESTART_WORDS "restart the PC to get the BIOS values back, then Resume"
+
+/* the same-boot safety net (ABORTED, UNSURE without an earlier boot, a Stop whose return was not confirmed): the old session's return
+   confirmed by the service (waits up to 30 s while it still holds it), then every core reads the record's start value. 0 = so;
+   -1 = not (not_started with RESTART_WORDS: a safety net, not a choice) */
+static int back_check(const rec_t *r)
+{
+    static cs_read rd;   /* controller thread only */
+    ctune_svc *v = calloc(1, sizeof *v);
+    double t0 = now_s(), wait_s = hook_int("SRS_TEST_CO_RETURN_WAIT_MS", 100, 120000, 30000) / 1000.0;
+    char cause[300] = "";
+    int i;
+    if (!v) { not_started_why("SRS ran out of memory"); return -1; }
+    set_status("Checking that the service put the start values of the interrupted search back.");
+    for (;;) {
+        progress();
+        if (stopping()) { free(v); not_started_why("stopped before the session began"); return -1; }
+        if (ctune_status(v)) { snprintf(cause, sizeof cause, "SRS cannot read the service's status: %s", v->msg); break; }
+        if (r->svc_id[0] && v->last_have && !strcmp(v->last_id, r->svc_id)) {
+            if (!v->last_ok) snprintf(cause, sizeof cause, "the service could not put them back: %s", v->last_why[0] ? v->last_why : "no reason given");
+            break;
+        }
+        if (r->svc_id[0] && v->sess_open && !strcmp(v->sess_id, r->svc_id)) {
+            if (now_s() - t0 >= wait_s) { snprintf(cause, sizeof cause, "the service still holds the earlier session after %.0f s", wait_s); break; }
+            nap(0.25);
+            continue;
+        }
+        break;   /* the service no longer knows that session: the CO read decides */
+    }
+    free(v);
+    if (!cause[0]) {
+        gtune_cpu_co(&rd);
+        progress();
+        if (rd.state != COS_OK) snprintf(cause, sizeof cause, "the CO cannot be read (%s)", rd.why[0] ? rd.why : "no reading");
+        for (i = 0; !cause[0] && i < r->nstart; i++) {
+            int got;
+            if (!cs_co_of(&rd, r->start_core[i], &got)) snprintf(cause, sizeof cause, "core %d's CO cannot be read", r->start_core[i]);
+            else if (got != r->start_v[i])
+                snprintf(cause, sizeof cause, "core %d reads CO %d, its start value was %d", r->start_core[i], got, r->start_v[i]);
+        }
+    }
+    if (!cause[0]) return 0;
+    not_started_why("the start values of the interrupted search are not confirmed back (%s): " RESTART_WORDS, cause);
+    return -1;
+}
+
+/* the final run again (an untied crash): FINAL from its first FOUND core (none: the late wait) */
+static void repeat_final(csr_state *s)
+{
+    int i;
+    if (s->phase != CSR_PH_LATE && s->phase != CSR_PH_DONE && s->phase != CSR_PH_FINAL) return;
+    for (i = 0; i < s->n && s->c[i].state != CSR_FOUND; i++) { }
+    if (i < s->n) { s->phase = CSR_PH_FINAL; s->cur = i; s->final_round++; }
+    else { s->phase = CSR_PH_LATE; s->cur = -1; }
+}
+
+/* the decisions through their own record and back: a state SRS changed by hand must still be one csr_from_json accepts. 0 = so */
+static int cs_roundtrip(csr_state *s)
+{
+    char *j = csr_json(s), w[160];
+    int rc = j ? csr_from_json(j, s, w, sizeof w) : -1;
+    free(j);
+    return rc;
+}
+
+/* the Resume's checks and the charge (controller, before the begin). 0 = begin; 1 = the search ends here (not confirmed, no session);
+   -1 = not started (end_why) */
+static int resume_prepare(void)
+{
+    rec_t *r = g.rs;
+    ctune_svc *sv = calloc(1, sizeof *sv);
+    char ej[1300] = "", text[400] = "";
+    const char *earlier = NULL;
+    int crash_rules, abort_rules, untied = 0, k;
+    if (!sv) { not_started_why("SRS ran out of memory"); return -1; }
+    set_status("Reading the service's state for the interrupted search.");
+    if (!ctune_status(sv) && sv->prev) {
+        earlier_json_of(sv, ej, sizeof ej);
+        earlier = cor_earlier_for(ej, r->svc_id);   /* only the service's record of THIS search's session counts */
+    }
+    free(sv);
+    progress();
+    crash_rules = r->kind == COR_REC_CRASH || (r->kind == COR_REC_UNSURE && earlier);
+    abort_rules = r->kind == COR_REC_ABORTED || (r->kind == COR_REC_UNSURE && !earlier);
+    /* the same boot: the start values must be back exactly (never begin over values that may be the search's own) */
+    g.rs_strict = abort_rules || (r->kind == COR_REC_STOPPED && !r->returned && !earlier && rr_boot_kind(r->boot_id, r->btime) != RR_OTHER);
+    if (g.rs_strict && back_check(r)) return -1;
+    pthread_mutex_lock(&g_mu);
+    if (r->kind == COR_REC_STOPPED && earlier) cor_earlier_text(earlier, g.st.earlier_boot, sizeof g.st.earlier_boot);
+    if (r->kind == COR_REC_UNSURE) g.st.aborts++;   /* D2: SRS could not tell whether the PC restarted - never green */
+    pthread_mutex_unlock(&g_mu);
+    if (crash_rules) {
+        cor_charge ch;
+        cor_charge_of(&g.cs, r->inflight, earlier, &ch);
+        if ((k = cor_charge_apply(&g.cs, &ch)) < 0) { not_started_why("%s", ch.text); return -1; }
+        earlier_words(earlier, ch.text, text, sizeof text);
+        untied = k == 1;
+    } else if (abort_rules) {
+        int tied = !strcmp(r->if_phase, "applying") || !strcmp(r->if_phase, "returning") || !strcmp(r->if_phase, "testing") ||
+                   (!strcmp(r->if_phase, "idle") && r->if_core >= 0);
+        pthread_mutex_lock(&g_mu);
+        if (r->kind == COR_REC_ABORTED) g.st.aborts++;
+        pthread_mutex_unlock(&g_mu);
+        if (tied && r->if_core == g.ab_core && r->if_value == g.ab_value && g.ab_n >= 1) {   /* a second abort on this step: charged (3.2 (c)) */
+            cor_charge ch;
+            cor_charge_of(&g.cs, r->inflight, NULL, &ch);
+            if (cor_charge_apply(&g.cs, &ch) < 0) { not_started_why("%s", ch.text); return -1; }
+            snprintf(text, sizeof text, "SRS stopped twice on the same step (core %d at CO %d), so it is charged: %s", r->if_core, r->if_value, ch.text);
+            g.ab_n = 0;
+        } else if (tied) {
+            g.ab_n = r->if_core == g.ab_core && r->if_value == g.ab_value ? g.ab_n + 1 : 1;
+            g.ab_core = r->if_core;
+            g.ab_value = r->if_value;
+            snprintf(text, sizeof text, "SRS stopped without Stop while core %d was at CO %d (%s): that step is tested again.", r->if_core,
+                     r->if_value, r->kind == COR_REC_UNSURE ? "SRS cannot tell whether the PC restarted" : "the PC did not restart");
+        }
+    }
+    pthread_mutex_lock(&g_mu);
+    if (text[0]) snprintf(g.st.crash_text, sizeof g.st.crash_text, "%s", text);
+    if (untied) {
+        g.st.crashes_untied++;
+        if (g.st.crashes_untied >= 2) g.st.not_confirmed = 1;
+    }
+    k = g.st.not_confirmed;
+    pthread_mutex_unlock(&g_mu);
+    if (untied && !k) repeat_final(&g.cs);
+    if (cs_roundtrip(&g.cs)) { not_started_why("the search's own steps disagree after the charge (an SRS fault)"); return -1; }
+    rows_update(-1);
+    return k ? 1 : 0;
+}
+
+/* after the begin: every searched core in the new session, the floor no looser than the record's, the start values against the
+   record's (strict: a difference ends it; else co_changed and cores still to test take the new value). "" = so; else why */
+static void resume_attach(char *why, size_t wn)
+{
+    rec_t *r = g.rs;
+    char ch[300] = "";
+    int i, k, t, j, nch = 0;
+    why[0] = 0;
+    if (g_sess->floor > g.cs.floor) {
+        snprintf(why, wn, "the lowest CO allowed is now %d, it was %d when the search began: Start over", g_sess->floor, g.cs.floor);
+        return;
+    }
+    for (k = 0; k < g.nsess; k++) {
+        int core = g_sess->core[k], ns = g_sess->start[k], rs_ = CS_CO_NONE;
+        for (j = 0; j < r->nstart; j++) if (r->start_core[j] == core) rs_ = r->start_v[j];
+        if ((i = idx_of_core(core)) >= 0 && rs_ == CS_CO_NONE) { snprintf(why, wn, "the record has no start value for core %d", core); return; }
+        if (rs_ == CS_CO_NONE || rs_ == ns) continue;
+        if (g.rs_strict) {
+            snprintf(why, wn, "the start values of the interrupted search are not confirmed back (core %d reads CO %d, its start value was %d): "
+                     RESTART_WORDS, core, ns, rs_);
+            return;
+        }
+        if (nch++ < 8) snprintf(ch + strlen(ch), sizeof ch - strlen(ch), "%score %d %d -> %d", nch > 1 ? ", " : "", core, rs_, ns);
+        if (i >= 0 && (g.cs.c[i].state == CSR_WAIT || g.cs.c[i].state == CSR_BIOS_CHECK)) {   /* still to test: the new start value */
+            g.cs.c[i].bios = ns;
+            if (g.cs.c[i].state == CSR_BIOS_CHECK) g.cs.c[i].value = ns;
+        }
+    }
+    for (i = 0; i < g.cs.n; i++) {
+        k = sess_of_core(g.cs.c[i].core);
+        for (t = 0; t < g.nall && g.all[t].index != g.cs.c[i].core; t++) { }
+        if (k < 0 || t >= g.nall || g.all[t].ncpu < 1) { snprintf(why, wn, "Core %d is not one the service can change", g.cs.c[i].core); return; }
+        g.sidx[i] = k;
+        g.tidx[i] = t;
+    }
+    if (cs_roundtrip(&g.cs)) { snprintf(why, wn, "the new start values do not fit the search's state: Start over"); return; }
+    if (nch) {
+        pthread_mutex_lock(&g_mu);
+        snprintf(g.st.co_changed + strlen(g.st.co_changed), sizeof g.st.co_changed - strlen(g.st.co_changed),
+                 "%sCO changed since the search began: %s. Finished cores keep their results; cores still to test start from the new value.",
+                 g.st.co_changed[0] ? " " : "", ch);
+        pthread_mutex_unlock(&g_mu);
+    }
+}
+
+/* a second untied crash: the search ends "not confirmed" at once (orange, CLI exit 1) - no session, nothing written */
+static void finish_unconfirmed(void)
+{
+    g.end_kind = COR_REC_DONE;
+    snprintf(g.end_why, sizeof g.end_why, "not confirmed: the PC went down twice while every core had its new value; raise the values or test "
+             "them with the Core Cycler");
+    g.cs.phase = CSR_PH_DONE;
+    g.cs.cur = -1;
+    rows_update(-1);
+    pthread_mutex_lock(&g_mu);
+    g.st.returned = 1;   /* nothing was written by this Resume: nothing to put back */
+    g.st.late_skipped = 0;
+    snprintf(g.st.status, sizeof g.st.status, "Finished, not confirmed: %s", g.st.table[0] ? g.st.table : "no core has a found value");
+    pthread_mutex_unlock(&g_mu);
+    g.inf.phase = "idle";
+    g.inf.core = -1;
+    g.inf.value = g.inf.prev = 0;
+    g.inf.set = -1;
+    if (cor_rec_write("done") && rec_fallback("done")) {
+        pthread_mutex_lock(&g_mu);
+        snprintf(g.st.back_why, sizeof g.st.back_why, "the search record could not be written, and the old one could not be cleared either");
+        pthread_mutex_unlock(&g_mu);
+    }
 }
 
 /* ======================================================================
@@ -912,17 +1552,23 @@ static int session_begin(void)
     }
     g.nsess = g_sess->n;
     for (i = 0; i < g.nsess; i++) g.held[i] = g_sess->start[i];
-    if (g.cfg.ncores == 0) for (i = 0; i < g.nsess && n < CT_MAX_CORES; i++) core[n++] = g_sess->core[i];
-    else for (i = 0; i < g.cfg.ncores; i++) core[n++] = g.cfg.cores[i];
-    for (i = 0; i < n; i++) {
-        int k = sess_of_core(core[i]), t;
-        for (t = 0; t < g.nall && g.all[t].index != core[i]; t++) { }
-        if (k < 0 || t >= g.nall || g.all[t].ncpu < 1) { snprintf(why, sizeof why, "Core %d is not one the service can change", core[i]); break; }
-        g.sidx[i] = k;
-        g.tidx[i] = t;
-        bios[i] = g_sess->start[k];
+    if (g.resuming) {   /* (Task 11) the decisions come from the record (charged already): attach them to the new session */
+        resume_attach(why, sizeof why);
+        n = g.cs.n;
+        for (i = 0; i < n; i++) core[i] = g.cs.c[i].core;
+    } else {
+        if (g.cfg.ncores == 0) for (i = 0; i < g.nsess && n < CT_MAX_CORES; i++) core[n++] = g_sess->core[i];
+        else for (i = 0; i < g.cfg.ncores; i++) core[n++] = g.cfg.cores[i];
+        for (i = 0; i < n; i++) {
+            int k = sess_of_core(core[i]), t;
+            for (t = 0; t < g.nall && g.all[t].index != core[i]; t++) { }
+            if (k < 0 || t >= g.nall || g.all[t].ncpu < 1) { snprintf(why, sizeof why, "Core %d is not one the service can change", core[i]); break; }
+            g.sidx[i] = k;
+            g.tidx[i] = t;
+            bios[i] = g_sess->start[k];
+        }
+        if (!why[0] && csr_init(&g.cs, core, bios, n, g_sess->floor, CSR_CAP, why, sizeof why)) { }
     }
-    if (!why[0] && csr_init(&g.cs, core, bios, n, g_sess->floor, CSR_CAP, why, sizeof why)) { }
     if (why[0]) {   /* nothing was written: end the session at once (and say so when that is not confirmed) */
         int ok = end_session(back, sizeof back);
         pthread_mutex_lock(&g_mu);
@@ -944,6 +1590,9 @@ static int session_begin(void)
         for (j = 0; j < r->cpus_n; j++) r->cpus[j] = tc->cpu[j];
         r->max_temp_c = -1;
         r->set = -1;
+        if (g.resuming && g.rs)   /* (Task 11) what the interrupted search saw on this core */
+            for (j = 0; j < g.rs->nrows; j++)
+                if (g.rs->row_core[j] == core[i]) { r->mce = g.rs->row_mce[j]; r->top_mhz = g.rs->row_top[j]; r->max_temp_c = g.rs->row_temp[j]; }
     }
     snprintf(g.st.tools, sizeof g.st.tools, "%s", g_sess->tools);
     pthread_mutex_unlock(&g_mu);
@@ -1020,10 +1669,24 @@ static void finish(int began)
 
 static void *ctl_main(void *arg)
 {
-    int began;
+    int began, pr = 0;
     (void)arg;
+    if (g.resuming) pr = resume_prepare();   /* (Task 11) the checks and the charge, before any begin */
+    if (pr > 0) {   /* a second untied crash: the search ends "not confirmed", no session */
+        finish_unconfirmed();
+        pthread_mutex_lock(&g_mu);
+        g.st.rec_kind = COR_REC_DONE;
+        g.st.rec_own = 1;
+        if (g.mw) { mce_close(g.mw); g.mw = NULL; }
+        if (g.lock_fd >= 0) { close(g.lock_fd); g.lock_fd = -1; }
+        free(g.rs);
+        g.rs = NULL;
+        g.st.running = 0;
+        pthread_mutex_unlock(&g_mu);
+        return NULL;
+    }
     set_status("Beginning the session with SRS's GPU service.");
-    began = !session_begin();
+    began = pr < 0 ? 0 : !session_begin();
     if (began) {
         pthread_mutex_lock(&g_mu);
         g.st.began = 1;
@@ -1034,9 +1697,11 @@ static void *ctl_main(void *arg)
         if (!g.earlier_latch[0] && g.st.earlier[0])   /* the note this start showed stays for the next one (csr_init, UNKNOWN ...) */
             snprintf(g.earlier_latch, sizeof g.earlier_latch, "%s", g.st.earlier);
         snprintf(g.st.status, sizeof g.st.status, "Not started: %s", g.st.end_why);
-        g.st.rec_kind = COR_REC_NONE;
+        g.st.rec_kind = COR_REC_NONE;   /* (a Resume not started: the record on the disk is left as it was) */
         if (g.mw) { mce_close(g.mw); g.mw = NULL; }
         if (g.lock_fd >= 0) { close(g.lock_fd); g.lock_fd = -1; }
+        free(g.rs);
+        g.rs = NULL;
         g.st.running = 0;
         pthread_mutex_unlock(&g_mu);
         return NULL;
@@ -1061,6 +1726,10 @@ static void *ctl_main(void *arg)
         rows_update(a.set);
         if (a.kind == CSR_ACT_TEST ? do_test(&a) : do_late(&a)) break;
     }
+    pthread_mutex_lock(&g_mu);
+    free(g.rs);   /* (before finish lets the caller start the next run) */
+    g.rs = NULL;
+    pthread_mutex_unlock(&g_mu);
     finish(1);
     return NULL;
 }
@@ -1129,15 +1798,19 @@ static void read_hooks(void)
         sscanf(getenv("SRS_TEST_CO_PAUSE_APPLY"), "%d:%d:%d", &g.pause_core, &g.pause_value, &g.pause_ms) != 3)
         g.pause_core = -1;
     g.keep_session = hook_int("SRS_TEST_CO_KEEP_SESSION", 0, 1, 0);
+    g.crash_phase[0] = 0;
+    if (testing() && getenv("SRS_TEST_CO_CRASH")) {
+        char ph[16] = "testing";
+        int k = sscanf(getenv("SRS_TEST_CO_CRASH"), "%d:%d:%15s", &g.crash_core, &g.crash_value, ph);
+        if (k >= 2 && (!strcmp(ph, "applying") || !strcmp(ph, "writing") || !strcmp(ph, "testing") || !strcmp(ph, "returning") ||
+                       !strcmp(ph, "late_wait")))
+            snprintf(g.crash_phase, sizeof g.crash_phase, "%s", ph);
+    }
 }
 
-int cor_start(const cor_cfg *c, char *why, size_t n)
+/* a finished controller is collected; -1 = one is still going */
+static int collect(char *why, size_t n)
 {
-    int i, j, l, fd;
-    unsigned loads = 0, h = hook_loads();
-    char w[300], mwhy[160] = "";
-    if (n) why[0] = 0;
-    if (!c) { snprintf(why, n, "No settings."); return -1; }
     if (g.have_th) {
         int running;
         pthread_mutex_lock(&g_mu);
@@ -1147,11 +1820,20 @@ int cor_start(const cor_cfg *c, char *why, size_t n)
         pthread_join(g.th, NULL);
         g.have_th = 0;
     }
+    return 0;
+}
+
+/* the settings a search may run with (the loads this CPU can run, its cores): 0, or -1 + why */
+static int cfg_check(const cor_cfg *c, unsigned *loads, char *why, size_t n)
+{
+    int i, j, l;
+    unsigned h = hook_loads();
+    *loads = 0;
     if (c->threads != CC_T_ONE) { snprintf(why, n, "A CO search tests one thread per core (its sibling idle)."); return -1; }
     if (c->co_floor && (c->co_floor < CS_CO_MIN || c->co_floor > -1)) { snprintf(why, n, "The lowest CO must be %d to -1.", CS_CO_MIN); return -1; }
     g.nloads = 0;
     for (l = 0; l < CL_N; l++)
-        if ((c->loads & (1u << l)) && cl_available(l) && (!h || (h & (1u << l)))) { g.loads[g.nloads++] = l; loads |= 1u << l; }
+        if ((c->loads & (1u << l)) && cl_available(l) && (!h || (h & (1u << l)))) { g.loads[g.nloads++] = l; *loads |= 1u << l; }
     if (!g.nloads) { snprintf(why, n, "No load to run: none of the checked loads can run on this CPU."); return -1; }
     g.nall = ct_cores(g.all, CT_MAX_CORES);
     if (g.nall <= 0) { snprintf(why, n, "The CPU cores cannot be read from /sys/devices/system/cpu."); return -1; }
@@ -1162,13 +1844,15 @@ int cor_start(const cor_cfg *c, char *why, size_t n)
         for (j = 0; j < i; j++)
             if (c->cores[j] == c->cores[i]) { snprintf(why, n, "Core %d is asked for twice.", c->cores[i]); return -1; }
     }
-    if (c->accept_current && !g.latch_current) {   /* M-6: never dropped silently */
-        snprintf(why, n, "\"Keep the current CO values\" answers the question \"the CPU still holds the last session's test values\": "
-                 "start once without it; when that question is asked, start again with it.");
-        return -1;
-    }
-    if (!g_sess && !(g_sess = calloc(1, sizeof *g_sess))) { snprintf(why, n, "Out of memory."); return -1; }
-    /* the run lock first, then the gate (load_gate.h: a second search fails here; two loads starting at once never both run) */
+    return 0;
+}
+
+/* the run lock first, then the gate (load_gate.h: a second search fails here; two loads starting at once never both run). The fd, or
+   -1 + why */
+static int lock_and_gate(char *why, size_t n)
+{
+    char w[300];
+    int fd;
     if ((fd = rr_lock_take(LOCK_NAME)) < 0) {
         if (errno == EWOULDBLOCK) snprintf(why, n, "A CO search is going in this or another SRS window; wait for it or press Stop on its page.");
         else snprintf(why, n, "The search record cannot be written (%s), so a crash could not be tied to the right core.", strerror(errno));
@@ -1180,6 +1864,13 @@ int cor_start(const cor_cfg *c, char *why, size_t n)
         snprintf(why, n, "%s", w);
         return -1;
     }
+    return fd;
+}
+
+/* the run's state and the controller (fd: the run lock, held; r: the record of a Resume, or NULL). 0, or -1 + why */
+static int launch(int fd, const cor_cfg *c, unsigned loads, rec_t *r, char *why, size_t n)
+{
+    char mwhy[160] = "";
     pthread_mutex_lock(&g_mu);
     memset(&g.st, 0, sizeof g.st);
     g.lost_why[0] = 0;
@@ -1188,11 +1879,21 @@ int cor_start(const cor_cfg *c, char *why, size_t n)
     g.st.phase = -1;   /* until the session began (began) */
     snprintf(g.st.earlier, sizeof g.st.earlier, "%s", g.earlier_latch);   /* shown from now on, before the session begins */
     g.earlier_latch[0] = 0;
-    snprintf(g.st.status, sizeof g.st.status, "Starting.");
+    snprintf(g.st.status, sizeof g.st.status, r ? "Resuming." : "Starting.");
+    if (r) {   /* (Task 11) what the interrupted search had: its words and counters go on */
+        snprintf(g.st.co_changed, sizeof g.st.co_changed, "%s", r->co_changed);
+        g.st.crashes_untied = r->crashes_untied;
+        g.st.not_confirmed = r->not_confirmed;
+        g.st.shared_mce = r->shared_mce;
+        g.st.other_mce = r->other_mce;
+        g.st.late_unjudged = r->late_unjudged;
+        g.st.log_lost = r->log_lost;
+        g.st.unconfirmed = r->unconfirmed;
+        g.st.aborts = r->aborts;
+    }
     pthread_mutex_unlock(&g_mu);
     g.cfg = *c;
     g.cfg.loads = loads;
-    g.cfg.accept_current = c->accept_current;   /* (M-6: only right after that question, checked above) */
     g.latch_current = 0;
     {
         cc_cfg cq;
@@ -1212,11 +1913,19 @@ int cor_start(const cor_cfg *c, char *why, size_t n)
     g.in_test = g.test_failed = g.void_step = g.wrote_core0 = 0;
     g.end_kind = 0;
     g.end_why[0] = 0;
+    g.end_code[0] = 0;
+    g.resuming = r != NULL;
+    g.rs = r;
+    g.rs_strict = 0;
+    g.ab_core = r ? r->ab_core : -1;
+    g.ab_value = r ? r->ab_value : CS_CO_NONE;
+    g.ab_n = r ? r->ab_n : 0;
+    if (r) g.cs = r->cs;
     g.lock_fd = fd;
     g.mw = mce_open(mwhy, sizeof mwhy);
     pthread_mutex_lock(&g_mu);
-    g.st.errors_checked = g.mw != NULL;
-    snprintf(g.st.errors_why, sizeof g.st.errors_why, "%s", g.mw ? "" : mwhy);
+    g.st.errors_checked = g.mw != NULL && (!r || r->errors_checked);   /* (a Resume: errors not checked before stay so) */
+    snprintf(g.st.errors_why, sizeof g.st.errors_why, "%s", !g.mw ? mwhy : r && !r->errors_checked ? r->errors_why : "");
     pthread_mutex_unlock(&g_mu);
     __atomic_store_n(&g.stop, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g.tstop, 0, __ATOMIC_RELEASE);
@@ -1228,6 +1937,8 @@ int cor_start(const cor_cfg *c, char *why, size_t n)
         if (g.mw) { mce_close(g.mw); g.mw = NULL; }
         close(fd);
         g.lock_fd = -1;
+        g.rs = NULL;
+        g.resuming = 0;
         pthread_mutex_lock(&g_mu);
         g.st.running = 0;
         pthread_mutex_unlock(&g_mu);
@@ -1236,6 +1947,23 @@ int cor_start(const cor_cfg *c, char *why, size_t n)
     }
     g.have_th = 1;
     return 0;
+}
+
+int cor_start(const cor_cfg *c, char *why, size_t n)
+{
+    int fd;
+    unsigned loads = 0;
+    if (n) why[0] = 0;
+    if (!c) { snprintf(why, n, "No settings."); return -1; }
+    if (collect(why, n) || cfg_check(c, &loads, why, n)) return -1;
+    if (c->accept_current && !g.latch_current) {   /* M-6: never dropped silently */
+        snprintf(why, n, "\"Keep the current CO values\" answers the question \"the CPU still holds the last session's test values\": "
+                 "start once without it; when that question is asked, start again with it.");
+        return -1;
+    }
+    if (!g_sess && !(g_sess = calloc(1, sizeof *g_sess))) { snprintf(why, n, "Out of memory."); return -1; }
+    if ((fd = lock_and_gate(why, n)) < 0) return -1;
+    return launch(fd, c, loads, NULL, why, n);   /* (cfg.accept_current: only right after that question, checked above) */
 }
 
 void cor_cancel_ask(void)
@@ -1320,6 +2048,8 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
     so_par(o);
     if (st->tools[0]) { so_f(o, C_ORANGE, "Carried on with %s running (your choice).", st->tools); so_par(o); }
     if (st->co_changed[0]) { so_t(o, C_ORANGE, st->co_changed); so_par(o); }
+    if (st->crash_text[0]) { so_t(o, C_ORANGE, st->crash_text); so_par(o); }   /* (Task 11) the charge, or the abort's words */
+    if (st->earlier_boot[0]) { so_t(o, C_ORANGE, st->earlier_boot); so_par(o); }
     if (st->earlier[0]) {
         so_f(o, C_RED, "Before this search: %s. Check that every core reads its BIOS CO value (restart the PC if not).", st->earlier);
         so_par(o);
@@ -1386,7 +2116,8 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
     }
     if (st->back_why[0]) { so_t(o, st->returned ? C_ORANGE : C_RED, st->back_why); so_par(o); }
     caveat = !st->errors_checked || st->log_lost || st->shared_mce || st->other_mce || st->late_unjudged || st->late_skipped ||
-             st->crashes_untied || st->not_confirmed || st->unconfirmed || !st->returned || st->back_why[0] || st->earlier[0] || nnot || nskip;
+             st->crashes_untied || st->not_confirmed || st->unconfirmed || !st->returned || st->back_why[0] || st->earlier[0] || nnot || nskip ||
+             st->aborts || st->earlier_boot[0];
     so_t(o, C_LABEL, "Verdict  ");
     if (st->running && !st->began) so_t(o, C_BLACK, "not yet - beginning the session with SRS's GPU service.");
     else if (st->running) so_t(o, C_BLACK, st->phase == CSR_PH_LATE ? "not yet - waiting for errors the kernel reports late." : "not yet - the search is going.");
@@ -1405,6 +2136,9 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
         if (st->shared_mce || st->other_mce || st->late_unjudged) so_t(o, C_ORANGE, " Some machine-check errors could not be tied to a searched core's test.");
         if (st->late_skipped && !st->stopped) so_t(o, C_GRAY, " The wait for late errors was cut short.");
         if (st->crashes_untied) so_t(o, C_ORANGE, " The PC went down during the search while no core was under test.");
+        if (st->aborts) so_t(o, C_ORANGE, " SRS itself stopped without Stop during the search (or could not tell whether the PC restarted); that step was "
+                                          "tested again.");
+        if (st->earlier_boot[0]) so_t(o, C_ORANGE, " The PC went down once before SRS put the start values back.");
         if (st->unconfirmed) so_t(o, C_ORANGE, " Core 0 reads CO 0, which SRS cannot tell apart from an unanswered read on this PC.");
         if (!st->returned) so_t(o, C_RED, " The start values are not confirmed back.");
         if (nskip) so_f(o, C_GRAY, " %d core%s not searched.", nskip, nskip == 1 ? " was" : "s were");
@@ -1458,4 +2192,198 @@ int cor_save_summary(const cor_status *st, const cor_cfg *c, char *path, size_t 
     cor_render(&o, st, c);
     if (o.col) fputc('\n', f);
     return fclose(f) ? -1 : 0;
+}
+
+/* ======================================================================
+ * (Task 11) the record for the front ends, Resume, Start over
+ * ====================================================================== */
+/* the rows of a record (no search running): the decisions, and what the interrupted search saw on each core */
+static void rows_of_record(const rec_t *r, cor_status *o)
+{
+    static ct_core all[CT_MAX_CORES];   /* (the caller's thread) */
+    int nall = ct_cores(all, CT_MAX_CORES), i, j, t;
+    o->nrows = r->cs.n;
+    for (i = 0; i < r->cs.n; i++) {
+        const csr_core *c = &r->cs.c[i];
+        cor_row *w = &o->row[i];
+        int searching = c->state >= CSR_BIOS_CHECK && c->state <= CSR_BACKING_OFF;
+        memset(w, 0, sizeof *w);
+        w->core = c->core;
+        for (t = 0; t < nall && all[t].index != c->core; t++) { }
+        if (t < nall) {
+            w->cpus_n = all[t].ncpu < CT_MAX_SMT ? all[t].ncpu : CT_MAX_SMT;
+            for (j = 0; j < w->cpus_n; j++) w->cpus[j] = all[t].cpu[j];
+        }
+        w->bios = c->bios;
+        w->state = c->state;
+        w->now_testing = searching ? (c->state == CSR_BIOS_CHECK ? c->bios : c->value) : CS_CO_NONE;
+        w->best = c->best_quick;
+        w->found = c->state == CSR_FOUND ? c->found : CS_CO_NONE;
+        w->note = c->note;
+        w->set = -1;
+        w->max_temp_c = -1;
+        memcpy(w->why, c->why, sizeof w->why);
+        w->why[sizeof w->why - 1] = 0;
+        for (j = 0; j < r->nrows; j++)
+            if (r->row_core[j] == c->core) { w->mce = r->row_mce[j]; w->top_mhz = r->row_top[j]; w->max_temp_c = r->row_temp[j]; }
+    }
+    o->phase = r->cs.phase;
+    o->final_round = r->cs.final_round;
+    csr_table(&r->cs, o->table, sizeof o->table);
+}
+
+int cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed)
+{
+    static cor_status scratch;   /* st NULL (the caller's thread) */
+    cor_status *o = st ? st : &scratch;
+    rec_t *r = calloc(1, sizeof *r);
+    ctune_svc *sv = NULL;
+    char why[300] = "", ej[1300] = "";
+    const char *earlier = NULL;
+    int rc;
+    memset(o, 0, sizeof *o);
+    o->cur_core = o->cur_load = o->cur_set = -1;
+    o->rec_kind = COR_REC_NONE;
+    if (crashed) *crashed = 0;
+    if (cfg) memset(cfg, 0, sizeof *cfg);
+    if (!r) { snprintf(o->status, sizeof o->status, "The CO search record cannot be used: SRS ran out of memory."); return -1; }
+    rc = rec_load(r, 0, why, sizeof why);
+    if (rc <= 0) {
+        if (rc < 0) snprintf(o->status, sizeof o->status, "The CO search record cannot be used: %s. Start over (it is not read as a crash of a core).", why);
+        else snprintf(o->status, sizeof o->status, "No CO search record.");
+        free(r);
+        return rc;
+    }
+    rows_of_record(r, o);
+    o->rec_kind = r->kind;
+    o->rec_own = r->own;
+    o->began = 1;
+    o->returned = r->returned;
+    o->stopped = r->kind == COR_REC_STOPPED || r->kind == COR_REC_SAFETY;
+    o->safety_stop = r->kind == COR_REC_SAFETY;
+    snprintf(o->tools, sizeof o->tools, "%s", r->tools);
+    snprintf(o->co_changed, sizeof o->co_changed, "%s", r->co_changed);
+    snprintf(o->end_why, sizeof o->end_why, "%s", r->end_why);
+    snprintf(o->back_why, sizeof o->back_why, "%s", r->back_why);
+    snprintf(o->errors_why, sizeof o->errors_why, "%s", r->errors_why);
+    o->crashes_untied = r->crashes_untied;
+    o->not_confirmed = r->not_confirmed;
+    o->shared_mce = r->shared_mce;
+    o->other_mce = r->other_mce;
+    o->late_unjudged = r->late_unjudged;
+    o->errors_checked = r->errors_checked;
+    o->log_lost = r->log_lost;
+    o->late_skipped = r->late_skipped;
+    o->unconfirmed = r->unconfirmed;
+    o->aborts = r->aborts;
+    if (cfg) *cfg = r->cfg;
+    if ((r->kind == COR_REC_CRASH || r->kind == COR_REC_UNSURE || r->kind == COR_REC_STOPPED) && (sv = calloc(1, sizeof *sv)) && !ctune_status(sv) &&
+        sv->prev) {
+        earlier_json_of(sv, ej, sizeof ej);
+        earlier = cor_earlier_for(ej, r->svc_id);
+    }
+    free(sv);
+    switch (r->kind) {
+    case COR_REC_LIVE:
+        snprintf(o->status, sizeof o->status, r->own ? "A CO search is going." : "A CO search is going in another SRS window.");
+        break;
+    case COR_REC_CRASH: case COR_REC_UNSURE:
+        if (r->kind == COR_REC_CRASH || earlier) {
+            cor_charge ch;
+            cor_charge_of(&r->cs, r->inflight, earlier, &ch);
+            if (ch.kind == COR_CH_BAD) {   /* (rec_load checks the same: never read as a crash of a core) */
+                snprintf(o->status, sizeof o->status, "The CO search record cannot be used: %s", ch.text);
+                o->rec_kind = COR_REC_NONE;
+                free(r);
+                return -1;
+            }
+            earlier_words(earlier, ch.text, o->crash_text, sizeof o->crash_text);
+            snprintf(o->status, sizeof o->status, "The last CO search ended when the PC went down%s. Resume charges it as said, then goes on.",
+                     r->kind == COR_REC_UNSURE ? " (SRS cannot tell for sure whether the PC restarted, but the service saw it)" : "");
+            break;
+        }
+        /* fall through - UNSURE without the service's earlier boot follows the ABORTED rules */
+    case COR_REC_ABORTED: {
+        int tied = !strcmp(r->if_phase, "applying") || !strcmp(r->if_phase, "returning") || !strcmp(r->if_phase, "testing") ||
+                   (!strcmp(r->if_phase, "idle") && r->if_core >= 0);
+        if (tied && r->if_core == r->ab_core && r->if_value == r->ab_value && r->ab_n >= 1)
+            snprintf(o->crash_text, sizeof o->crash_text, "SRS stopped on this step once before (core %d at CO %d): if you Resume, core %d is marked failed "
+                     "at %d.", r->if_core, r->if_value, r->if_core, r->if_value);
+        else if (tied)
+            snprintf(o->crash_text, sizeof o->crash_text, "SRS stopped without Stop while core %d was at CO %d. Resume first checks that the start values "
+                     "are back, then tests that step again.", r->if_core, r->if_value);
+        snprintf(o->status, sizeof o->status, "The last CO search ended without Stop (%s). Resume first checks that the start values are back.",
+                 r->kind == COR_REC_UNSURE ? "SRS cannot tell whether the PC restarted" : "the PC did not restart");
+        break;
+    }
+    case COR_REC_STOPPED:
+        if (earlier) cor_earlier_text(earlier, o->earlier_boot, sizeof o->earlier_boot);
+        snprintf(o->status, sizeof o->status, "The last CO search was stopped%s%s. Resume goes on with the step that was cut short.",
+                 r->end_why[0] ? ": " : "", r->end_why);
+        break;
+    case COR_REC_SAFETY:
+        snprintf(o->status, sizeof o->status, "The last CO search ended in a safety stop%s%s. A safety stop is not resumed: look at the cause, then Start "
+                 "over.", r->end_why[0] ? ": " : "", r->end_why);
+        break;
+    default:
+        snprintf(o->status, sizeof o->status, "The last CO search finished%s.", r->not_confirmed ? ", not confirmed" : "");
+        break;
+    }
+    if (crashed) *crashed = r->kind == COR_REC_CRASH || r->kind == COR_REC_ABORTED || r->kind == COR_REC_UNSURE;
+    free(r);
+    return 1;
+}
+
+int cor_resume(char *why, size_t n)
+{
+    rec_t *r;
+    char w[300] = "";
+    unsigned loads = 0;
+    int fd, rc, ign;
+    if (n) why[0] = 0;
+    if (collect(why, n)) return -1;
+    if (!g_sess && !(g_sess = calloc(1, sizeof *g_sess))) { snprintf(why, n, "Out of memory."); return -1; }
+    if ((fd = lock_and_gate(why, n)) < 0) return -1;   /* the run lock FIRST, then the record under it (check-then-act) */
+    if (!(r = calloc(1, sizeof *r))) { close(fd); snprintf(why, n, "Out of memory."); return -1; }
+    rc = rec_load(r, 1, w, sizeof w);
+    if (rc == 0) snprintf(why, n, "There is no stopped or interrupted CO search to resume.");
+    else if (rc < 0) snprintf(why, n, "The CO search record cannot be used: %s. Start over.", w);
+    else if (r->kind == COR_REC_SAFETY)
+        snprintf(why, n, "A safety stop is not resumed: look at the cause, then Start over.%s%s", r->end_why[0] ? " It stopped: " : "", r->end_why);
+    else if (r->kind == COR_REC_DONE) snprintf(why, n, "The last CO search finished: there is nothing to resume.");
+    else if (r->kind == COR_REC_LIVE) snprintf(why, n, "A CO search is going in this or another SRS window; wait for it or press Stop on its page.");
+    else if (!strcmp(r->end_code, "smu-tool-new") && !g.resume_ignore) {   /* R-g: the user decides, Resume never answers it */
+        char run[160] = "", boot[300] = "";
+        ctune_tools(run, sizeof run, boot, sizeof boot);
+        if (run[0])
+            snprintf(why, n, "The search stopped because another program that sends SMU commands started: %s is running now. The driver's command "
+                     "buffer (smu_args) has no lock between programs, so a command of each could mix and change a wrong value. Close it, or "
+                     "choose Continue to resume with it running (your choice, written in the report).", run);
+    }
+    if (!why[0]) cfg_check(&r->cfg, &loads, why, n);
+    if (why[0]) { free(r); close(fd); return -1; }
+    ign = g.resume_ignore;
+    g.resume_ignore = 0;   /* used by this Resume only */
+    {
+        cor_cfg c = r->cfg;
+        c.ignore_smu_tool = ign;
+        c.accept_current = 0;   /* never sent by a Resume */
+        return launch(fd, &c, loads, r, why, n);   /* (launch owns r from here: the controller frees it) */
+    }
+}
+
+int cor_resume_ignore_smu_tool(int yes)
+{
+    int was = g.resume_ignore;
+    g.resume_ignore = yes ? 1 : 0;
+    return was;
+}
+
+void cor_record_clear(void)
+{
+    char path[600];
+    int fd;
+    if (cor_active() || (fd = rr_lock_take(LOCK_NAME)) < 0) return;   /* never another window's live record */
+    unlink(rr_state_path(path, sizeof path, REC_NAME, 0));
+    close(fd);
 }

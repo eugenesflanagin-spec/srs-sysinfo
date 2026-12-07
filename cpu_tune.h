@@ -141,6 +141,8 @@ typedef struct {
     int last_have, last_unsaved; char last_saved_why[300]; int last_unconfirmed;   /* status cpu.last_return (saved:false, unconfirmed) */
     char prev_id[17];               /* the earlier boot's session */
     int prev_cur[CT_MAX_CORES];     /* ... and the values its cores had (index-aligned with prev_core_l) */
+    char prev_raw[1200];            /* (Task 11) the earlier_boot object's own text, for chain D's earlier-boot words (co_run.h
+                                       cor_earlier_hook); "" when there is none or it is longer than this */
 } ctune_svc;
 
 /* the service's status and its "cpu" block. 0 = read (state GSD_RUNNING and the 1.7 CPU block understood); -1 = not (state and

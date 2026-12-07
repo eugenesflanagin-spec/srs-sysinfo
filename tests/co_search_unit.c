@@ -1667,6 +1667,7 @@ static void t_csr_live_sequence(void)
 #include "load_gate.h"
 #include "run_record.h"
 #include "sec.h"
+#include "tjson.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -2922,6 +2923,1065 @@ static void t_retry_asks_fresh(void)
 }
 
 /* CO_RUN_ONLY=name[,name..]: run only those cases (the mutant runs); unset = every case */
+/* ================================================================== Task 11: the search record, the crash charge and Resume
+ * The charge, pure (cor_charge_of / cor_charge_apply): the decisions of a 2-core search on cores 2 and 5 (NOT 0 and 1: "Core N" and
+ * the index into csr_state.c[] must never be mixed up), driven with csr_next / csr_begin / csr_result. */
+static void mk_cs(csr_state *s, int b0, int b1, int floor)
+{
+    int core[2] = { 2, 5 }, bios[2];
+    char why[160];
+    bios[0] = b0;
+    bios[1] = b1;
+    if (csr_init(s, core, bios, 2, floor, CSR_CAP, why, sizeof why)) { printf("  FAIL  csr_init: %s\n", why); fails++; }
+}
+/* verdicts in order (1 = pass, 0 = fail) on the actions csr_next gives */
+static void verdicts(csr_state *s, const char *v)
+{
+    for (; *v; v++) {
+        csr_action a;
+        csr_next(s, &a);
+        if (a.kind != CSR_ACT_TEST || csr_begin(s, &a) || csr_result(s, *v == '1', *v == '1' ? "" : "wrong result")) {
+            printf("  FAIL  (the decisions refused a verdict)\n");
+            fails++;
+            return;
+        }
+    }
+}
+static int has(const char *t, const char *w) { return t && strstr(t, w) != NULL; }
+static void show_ch(const cor_charge *ch) { printf("        (charge: kind %d, idx %d, value %d: %s)\n", ch->kind, ch->core_idx, ch->value, ch->text); }
+#define SVC_AT(core, co, phase) "{\"id\":\"0123456789abcdef\",\"boot\":\"b\",\"uid\":1000,\"core\":" #core ",\"co\":" #co ",\"phase\":\"" phase "\",\"time\":\"t\"}"
+
+/* most rows: Core 2 (index 0, BIOS -10) FOUND -10 at its BIOS value (-12 and the refine -11 failed); Core 5 (index 1, BIOS -20):
+   its BIOS check and Quick -22 passed, now STEPPING at -24 */
+static void cs_core5(csr_state *s)
+{
+    mk_cs(s, -10, -20, -30);
+    verdicts(s, "100" "11");
+}
+
+static void t_charge_applied(void)
+{
+    csr_state s;
+    cor_charge ch;
+    printf("t_charge_applied\n");
+    cs_core5(&s);
+    SAY(s.c[0].state == CSR_FOUND && s.c[0].found == -10 && s.c[1].state == CSR_STEPPING && s.c[1].value == -24 && s.c[1].best_quick == -22,
+        "(Core 2 FOUND -10; Core 5 stepping at -24, last Quick pass -22)");
+    cor_charge_of(&s, "{\"phase\":\"applying\",\"core\":5,\"value\":-24,\"prev\":-22,\"set\":0}", SVC_AT(5, -24, "applied"), &ch);
+    show_ch(&ch);
+    SAY(ch.kind == COR_CH_CORE && ch.core_idx == 1 && ch.value == -24,
+        "applying Core 5 -24 over -22, the service's record says Core 5 / -24 applied: charged -24 on index 1 (Core 5)");
+    SAY(has(ch.text, "core 5 at CO -24 crashed the PC") && has(ch.text, "Core 5 is marked failed at -24"), "the sentence names Core 5 (not its index) and -24");
+    SAY(cor_charge_apply(&s, &ch) == 0 && s.c[1].state == CSR_BACKING_OFF && s.c[1].value == -22 && s.c[0].state == CSR_FOUND && s.c[0].found == -10,
+        "applied: Core 5 backs off from -24 to -22 (Standard); Core 2 untouched");
+}
+
+static void t_charge_writing(void)
+{
+    csr_state s;
+    cor_charge ch;
+    printf("t_charge_writing\n");
+    cs_core5(&s);
+    cor_charge_of(&s, "{\"phase\":\"applying\",\"core\":5,\"value\":-24,\"prev\":-22,\"set\":0}", SVC_AT(5, -24, "writing"), &ch);
+    show_ch(&ch);
+    SAY(ch.kind == COR_CH_CORE && ch.core_idx == 1 && ch.value == -22,
+        "the service's record says \"writing\" Core 5 / -24 (not sure it reached the core): charged -22, the less negative (F9)");
+    SAY(has(ch.text, "-24") && has(ch.text, "-22") && has(ch.text, "less negative"), "the sentence names both values (-24 being applied over -22)");
+    SAY(cor_charge_apply(&s, &ch) == 0 && s.c[1].state == CSR_FOUND && s.c[1].found == -20 && s.c[1].note == CSR_NOTE_AT_BIOS,
+        "applied: Core 5 backs off from -22: -20 is its BIOS value, FOUND -20 (no retest) - never a value deeper than one that may have crashed");
+}
+
+static void t_charge_writing_toward_zero(void)
+{
+    csr_state s;
+    cor_charge ch;
+    printf("t_charge_writing_toward_zero\n");
+    mk_cs(&s, -10, -20, -28);
+    verdicts(&s, "100" "111110");   /* Core 5: BIOS, -22, -24, -26, -28 (= floor: CONFIRM) pass, CONFIRM -28 fails -> back off to -26 */
+    SAY(s.c[1].state == CSR_BACKING_OFF && s.c[1].value == -26 && s.c[1].failed_at == -28, "(Core 5: CONFIRM -28 failed, backing off at -26)");
+    cor_charge_of(&s, "{\"phase\":\"applying\",\"core\":5,\"value\":-26,\"prev\":-28,\"set\":1}", SVC_AT(5, -26, "writing"), &ch);
+    show_ch(&ch);
+    SAY(ch.kind == COR_CH_CORE && ch.core_idx == 1 && ch.value == -26, "a back-off write (-26 over -28, p deeper than v), \"writing\": charged -26 = max(p, v)");
+    SAY(has(ch.text, "-26") && has(ch.text, "-28"), "the sentence names both values");
+}
+
+static void t_charge_unwritten(void)
+{
+    csr_state s;
+    cor_charge ch;
+    printf("t_charge_unwritten\n");
+    cs_core5(&s);
+    cor_charge_of(&s, "{\"phase\":\"applying\",\"core\":5,\"value\":-24,\"prev\":-22,\"set\":0}", NULL, &ch);
+    show_ch(&ch);
+    SAY(ch.kind == COR_CH_CORE && ch.core_idx == 1 && ch.value == -22, "no service record for that session (or not readable): charged max(p, v) = -22");
+    SAY(has(ch.text, "-24") && has(ch.text, "-22"), "the sentence names both values");
+    /* cor_earlier_for: the service's earlier_boot counts only for the record's own session */
+    {
+        const char *e = SVC_AT(5, -24, "applied");
+        SAY(cor_earlier_for(e, "0123456789abcdef") == e, "cor_earlier_for: the same session id: the service's record is used");
+        SAY(cor_earlier_for(e, "fedcba9876543210") == NULL, "cor_earlier_for: another session's earlier boot: NULL (no service record for this one)");
+        SAY(cor_earlier_for(e, "") == NULL && cor_earlier_for(NULL, "0123456789abcdef") == NULL, "cor_earlier_for: no session id / no record: NULL");
+    }
+}
+
+static void t_charge_other_core(void)
+{
+    csr_state s;
+    cor_charge ch;
+    printf("t_charge_other_core\n");
+    cs_core5(&s);
+    cor_charge_of(&s, "{\"phase\":\"applying\",\"core\":5,\"value\":-24,\"prev\":-22,\"set\":0}", SVC_AT(2, -10, "applied"), &ch);
+    show_ch(&ch);
+    SAY(ch.kind == COR_CH_CORE && ch.core_idx == 1 && ch.value == -22, "the service's last write names another core (Core 2): the request never reached it, p = -22");
+    SAY(has(ch.text, "-24") && has(ch.text, "-22"), "the sentence names both values");
+    cor_charge_of(&s, "{\"phase\":\"applying\",\"core\":5,\"value\":-24,\"prev\":-22,\"set\":0}", SVC_AT(5, -22, "applied"), &ch);
+    SAY(ch.kind == COR_CH_CORE && ch.core_idx == 1 && ch.value == -22, "... another value (Core 5 / -22, the write before): p = -22");
+    cor_charge_of(&s, "{\"phase\":\"applying\",\"core\":5,\"value\":-24,\"prev\":-22,\"set\":0}",
+                  "{\"id\":\"0123456789abcdef\",\"core\":null,\"co\":null,\"phase\":\"open\"}", &ch);
+    SAY(ch.kind == COR_CH_CORE && ch.core_idx == 1 && ch.value == -22, "... no write named at all: p = -22");
+}
+
+static void t_charge_testing(void)
+{
+    csr_state s;
+    cor_charge ch;
+    printf("t_charge_testing\n");
+    cs_core5(&s);
+    cor_charge_of(&s, "{\"phase\":\"testing\",\"core\":5,\"value\":-24,\"prev\":-24,\"set\":0}", NULL, &ch);
+    show_ch(&ch);
+    SAY(ch.kind == COR_CH_CORE && ch.core_idx == 1 && ch.value == -24, "testing Core 5 at -24: charged -24 (csr_crash)");
+    SAY(!strcmp(ch.text, "The search stopped: core 5 at CO -24 crashed the PC. Core 5 is marked failed at -24."), "the sentence");
+    cor_charge_of(&s, "{\"phase\":\"idle\",\"core\":5,\"value\":-22,\"prev\":-22,\"set\":0}", NULL, &ch);
+    SAY(ch.kind == COR_CH_CORE && ch.core_idx == 1 && ch.value == -22, "idle after Core 5's -22 verdict (the value still on it): charged -22");
+    cor_charge_of(&s, "{\"phase\":\"testing\",\"core\":2,\"value\":-10,\"prev\":-10,\"set\":1}", NULL, &ch);
+    SAY(ch.kind == COR_CH_CORE && ch.core_idx == 0 && ch.value == -10, "testing Core 2 at -10: index 0");
+}
+
+static void t_charge_returning(void)
+{
+    csr_state s;
+    cor_charge ch;
+    printf("t_charge_returning\n");
+    mk_cs(&s, -10, -20, -30);
+    verdicts(&s, "11001");   /* Core 2: BIOS pass, -12 pass, -14 fail, refine -13 fail, back-off -11 pass: FOUND -11 */
+    SAY(s.c[0].state == CSR_FOUND && s.c[0].found == -11 && s.cur == 1 && s.c[1].state == CSR_BIOS_CHECK, "(Core 2 FOUND -11; Core 5's BIOS check next)");
+    cor_charge_of(&s, "{\"phase\":\"returning\",\"core\":2,\"value\":-10,\"prev\":-11,\"set\":1}", SVC_AT(2, -10, "writing"), &ch);
+    show_ch(&ch);
+    SAY(ch.kind == COR_CH_LATE && ch.core_idx == 0, "Core 2 going back to its start value: csr_late_error on index 0 (Core 2), not Core 5");
+    SAY(has(ch.text, "core 2") && has(ch.text, "-11") && has(ch.text, "-10"), "the sentence names the value it left (-11) and its start value (-10)");
+    SAY(cor_charge_apply(&s, &ch) == 0 && s.c[0].state == CSR_FOUND && s.c[0].found == -10 && s.c[0].note == CSR_NOTE_AT_BIOS &&
+        s.c[1].state == CSR_BIOS_CHECK, "applied: Core 2 FOUND -10 (-11 + 2 capped at its BIOS value, F2); Core 5 not blamed (still its BIOS check)");
+    /* a FOUND core at its BIOS value with a value that already failed still on it (-11): that value was charged by its verdict */
+    mk_cs(&s, -10, -20, -30);
+    verdicts(&s, "100");
+    SAY(s.c[0].state == CSR_FOUND && s.c[0].found == -10 && s.c[0].failed_at == -11, "(Core 2 FOUND -10 at its BIOS value; -11 failed and is still on it)");
+    cor_charge_of(&s, "{\"phase\":\"returning\",\"core\":2,\"value\":-10,\"prev\":-11,\"set\":1}", NULL, &ch);
+    show_ch(&ch);
+    SAY(ch.kind == COR_CH_LATE && ch.core_idx == 0 && ch.value == -11, "returning from -11 (already failed): LATE, value -11");
+    SAY(cor_charge_apply(&s, &ch) == 0 && s.c[0].state == CSR_FOUND && s.c[0].found == -10,
+        "applied: no change - FOUND -10 stays (its last tested value -11 + 2 capped at -10), never CAP_FAIL at its BIOS value");
+}
+
+static void t_charge_final(void)
+{
+    csr_state s;
+    cor_charge ch;
+    printf("t_charge_final\n");
+    mk_cs(&s, -10, -10, -12);
+    verdicts(&s, "111" "111");   /* each core: BIOS, -12 (= floor), CONFIRM -12 -> FOUND -12; then the final run */
+    SAY(s.phase == CSR_PH_FINAL && s.cur == 0 && s.c[0].found == -12 && s.c[1].found == -12, "(the final run: Core 2's turn)");
+    verdicts(&s, "1");   /* Core 2's final turn passes: Core 5's turn */
+    cor_charge_of(&s, "{\"phase\":\"testing\",\"core\":5,\"value\":-12,\"prev\":-12,\"set\":1}", NULL, &ch);
+    show_ch(&ch);
+    SAY(ch.kind == COR_CH_CORE && ch.core_idx == 1 && ch.value == -12, "the final run, Core 5's turn: charged to Core 5 (index 1) at -12");
+    SAY(has(ch.text, "final run") && has(ch.text, "core 5"), "the sentence says the final run and Core 5");
+    SAY(cor_charge_apply(&s, &ch) == 0 && s.c[1].state == CSR_FOUND && s.c[1].found == -10 && s.c[0].found == -12 && s.phase == CSR_PH_FINAL,
+        "applied: Core 5 raised to -10 (+2, capped at its BIOS value); Core 2 keeps -12; the final run again");
+}
+
+static void t_charge_untied(void)
+{
+    csr_state s;
+    cor_charge ch;
+    static const char *const nothing[] = {
+        "{\"phase\":\"late_wait\",\"core\":-1,\"value\":0,\"prev\":0,\"set\":-1}",
+        "{\"phase\":\"ending\",\"core\":-1,\"value\":0,\"prev\":0,\"set\":-1}",
+        "{\"phase\":\"ending\",\"core\":5,\"value\":-12,\"prev\":-12,\"set\":1}",   /* "ending" is nothing in flight, whatever else it says */
+        "{\"phase\":\"idle\",\"core\":-1,\"value\":0,\"prev\":0,\"set\":-1}",
+    };
+    int i;
+    printf("t_charge_untied\n");
+    mk_cs(&s, -10, -10, -12);
+    verdicts(&s, "111" "111" "11");   /* both FOUND -12, the final run passed: the late wait */
+    SAY(s.phase == CSR_PH_LATE, "(the late wait)");
+    for (i = 0; i < 4; i++) {
+        csr_state t = s;
+        char *before = csr_json(&t), *after = NULL;
+        cor_charge_of(&t, nothing[i], SVC_AT(5, -12, "applied"), &ch);
+        if (i == 0) show_ch(&ch);
+        SAY(ch.kind == COR_CH_UNTIED, nothing[i]);
+        SAY(cor_charge_apply(&t, &ch) == 1 && (after = csr_json(&t)) && before && !strcmp(before, after), "... nothing charged: no core changes");
+        if (i == 0) SAY(has(ch.text, "not tied to a core") && has(ch.text, "final run"), "... the sentence: not tied to a core, the final run is repeated");
+        free(before);
+        free(after);
+    }
+}
+
+/* fail-closed: an in-flight step that cannot be read is never charged as a pass */
+static void t_charge_bad(void)
+{
+    csr_state s;
+    cor_charge ch;
+    static const char *const bad[] = {
+        "{\"phase\":\"flying\",\"core\":5,\"value\":-24,\"prev\":-22,\"set\":0}",
+        "{\"phase\":\"testing\",\"core\":7,\"value\":-24,\"prev\":-24,\"set\":0}",     /* not a core of this search */
+        "{\"phase\":\"testing\",\"core\":1,\"value\":-24,\"prev\":-24,\"set\":0}",     /* an index, not a core */
+        "{\"phase\":\"applying\",\"core\":5,\"value\":-99,\"prev\":-22,\"set\":0}",
+        "{\"phase\":\"applying\",\"core\":5,\"value\":-24,\"set\":0}",               /* no prev */
+        "{\"phase\":\"testing\",\"core\":5,\"value\":-24",
+        "",
+    };
+    int i;
+    printf("t_charge_bad\n");
+    cs_core5(&s);
+    for (i = 0; i < 7; i++) {
+        csr_state t = s;
+        cor_charge_of(&t, bad[i], NULL, &ch);
+        SAY(ch.kind == COR_CH_BAD && ch.text[0], bad[i][0] ? bad[i] : "(empty)");
+        SAY(cor_charge_apply(&t, &ch) == -1 && !memcmp(&t, &s, sizeof t), "... refused, nothing changed");
+    }
+    cor_charge_of(&s, NULL, NULL, &ch);
+    SAY(ch.kind == COR_CH_BAD, "no in-flight object: BAD");
+}
+
+/* IR-7: one function builds A's earlier-boot sentence; chain D's hook adds its words after A's CO words */
+static void hook_ppt(const char *earlier_json, char *b, size_t n) { (void)earlier_json; snprintf(b, n, "PPT 120 W, boost off"); }
+static void t_earlier_hook_none(void)
+{
+    char t[400];
+    printf("t_earlier_hook_none\n");
+    cor_earlier_hook(NULL);
+    cor_earlier_text(SVC_AT(3, -28, "applied"), t, sizeof t);
+    printf("        (%s)\n", t);
+    SAY(!strcmp(t, "The PC went down before SRS put the start values back (the service's record: core 3 at CO -28, applied)."),
+        "no hook: exactly A's sentence");
+    cor_earlier_text("{\"id\":\"0123456789abcdef\",\"core\":null,\"co\":null,\"phase\":\"open\"}", t, sizeof t);
+    SAY(!strcmp(t, "The PC went down before SRS put the start values back (the service's record names no write)."), "no write named");
+}
+static void t_earlier_hook(void)
+{
+    char t[400];
+    const char *a, *d;
+    printf("t_earlier_hook\n");
+    cor_earlier_hook(hook_ppt);
+    cor_earlier_text(SVC_AT(3, -28, "applied"), t, sizeof t);
+    printf("        (%s)\n", t);
+    a = strstr(t, "core 3 at CO -28");
+    d = strstr(t, "PPT 120 W, boost off");
+    SAY(a && d && d > a, "the hook's words come after A's CO words");
+    cor_earlier_hook(NULL);
+    cor_earlier_text(SVC_AT(3, -28, "applied"), t, sizeof t);
+    SAY(!strstr(t, "PPT"), "the hook taken away: gone");
+}
+
+/* ------------------------------------------------------------------ Task 11, end to end
+ * A crash of the PC is simulated the 3.2 way (no new hook beyond SRS_TEST_CO_CRASH): the search runs in a CHILD process, which the hook
+ * ends with _exit(77) at the step named; srs-burnerd's test build is SIGKILLed; the client record's boot_id / btime are rewritten (as
+ * tests/core-cycler-cli-test.sh does); the service's made-up ROOT/proc/sys/kernel/random/boot_id gets a new UUID; the made-up SMU is
+ * put back at the BIOS values; the service is started again. Every Resume runs in a child process of its own too (in_child), so each
+ * starts with a fresh runner, as a new SRS window would. */
+static char g_recp[300];
+static const char *recp(void) { snprintf(g_recp, sizeof g_recp, "%s/co-search-run.json", SRSST); return g_recp; }
+
+/* the record's KEY (its first occurrence) set to the raw JSON value VAL; 1 = done */
+static int rec_set(const char *key, const char *val)
+{
+    char *b = slurp(recp()), k[80], *o;
+    const char *p, *e;
+    FILE *f;
+    if (!b) return 0;
+    snprintf(k, sizeof k, "\"%s\":", key);
+    if (!(p = strstr(b, k)) || !(e = tj_skip(p + strlen(k), 0))) { free(b); return 0; }
+    p += strlen(k);
+    if (!(o = malloc(strlen(b) + strlen(val) + 1))) { free(b); return 0; }
+    memcpy(o, b, (size_t)(p - b));
+    strcpy(o + (p - b), val);
+    strcat(o, e);
+    if ((f = fopen(recp(), "w"))) { fputs(o, f); fclose(f); }   /* (the same file: its mode stays 0600) */
+    free(o);
+    free(b);
+    return f != NULL;
+}
+
+/* a search (or a Resume) in a child process; its exit status: 77 = the hook took it down there */
+static int crash_child(const cor_cfg *c, const char *hook, const char *hb_ms, int resume)
+{
+    pid_t p;
+    int st;
+    fflush(stdout);
+    p = fork();
+    if (p < 0) return -1;
+    if (p == 0) {
+        cor_status s;
+        char why[300] = "";
+        double t0 = mono();
+        if (hook) setenv("SRS_TEST_CO_CRASH", hook, 1);
+        if (hb_ms) setenv("SRS_TEST_CO_HB_MS", hb_ms, 1);
+        if ((resume ? cor_resume(why, sizeof why) : cor_start(c, why, sizeof why)) != 0) { printf("        (child: %s)\n", why); fflush(stdout); _exit(2); }
+        while (cor_tick(&s) && mono() - t0 < 120) nap(0.05);
+        printf("        (the child ended without the crash: %s | %s)\n", s.status, s.end_why);
+        fflush(stdout);
+        _exit(3);
+    }
+    waitpid(p, &st, 0);
+    return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+}
+
+/* fn in a child process (a fresh runner, as a new SRS window); its checks are added here */
+static void in_child(void (*fn)(void))
+{
+    int pp[2], st, c = 0, f = 0;
+    char b[64] = "";
+    ssize_t r;
+    pid_t p;
+    if (pipe(pp)) return;
+    fflush(stdout);
+    p = fork();
+    if (p < 0) return;
+    if (p == 0) {
+        close(pp[0]);
+        checks = fails = 0;
+        fn();
+        fflush(stdout);
+        dprintf(pp[1], "%d %d\n", checks, fails);
+        close(pp[1]);
+        exit(0);
+    }
+    close(pp[1]);
+    r = read(pp[0], b, sizeof b - 1);
+    close(pp[0]);
+    waitpid(p, &st, 0);
+    if (r > 0) { b[r] = 0; sscanf(b, "%d %d", &c, &f); }
+    checks += c;
+    fails += f;
+    if (r <= 0 || !WIFEXITED(st) || WEXITSTATUS(st)) { printf("  FAIL  the test's child process did not end cleanly (status 0x%x)\n", st); fails++; }
+}
+
+/* the PC "restarts": the service SIGKILLed, the record from another boot, a new boot id for the service, the BIOS values back (Core 1 at
+   c1 when c1 != 999), the service started again (no fault). 0 = done */
+static int reboot_pc(int c1)
+{
+    static int nb;
+    char u[64];
+    int st;
+    if (DPID > 0) { kill(DPID, SIGKILL); waitpid(DPID, &st, 0); DPID = 0; }
+    rec_set("boot_id", "\"00000000-other-boot\"");
+    rec_set("btime", "\"1\"");
+    snprintf(u, sizeof u, "0123abcd-4567-89ab-cdef-%012d\n", 4200 + ++nb);
+    putf(u, "%s/proc/sys/kernel/random/boot_id", R);
+    fake_co_all(-10);
+    if (c1 != 999) fake_co_core(1, c1);
+    return svc_start(NULL, NULL);
+}
+
+/* the service's earlier_boot: core, co, phase (and that it is the record's session) */
+static int svc_earlier(int core, int co, const char *phase)
+{
+    ctune_svc sv;
+    char *b = slurp(recp()), id[40] = "";
+    const char *k = b ? strstr(b, "\"svc_id\":\"") : NULL;
+    if (k) sscanf(k + 10, "%39[^\"]", id);
+    free(b);
+    memset(&sv, 0, sizeof sv);
+    if (ctune_status(&sv)) return 0;
+    printf("        (service earlier_boot: %d, core %d, co %d, phase %s, id %s; the record's session %s)\n", sv.prev, sv.prev_core, sv.prev_co,
+           sv.prev_phase, sv.prev_id, id);
+    return sv.prev && sv.prev_core == core && sv.prev_co == co && !strcmp(sv.prev_phase, phase) && id[0] && !strcmp(sv.prev_id, id);
+}
+
+/* a test record of the resumed run: 1 = one with PHASE CORE VALUE (999 = any) is in the history */
+static int rec_seen(const char *phase, int core, int value)
+{
+    static rl_t r[400];
+    return rl_find(r, reclog(r, 400), 0, phase, core, value) >= 0;
+}
+static int note_of(const cor_status *st, int core)
+{
+    int i = row_of(st, core);
+    return i >= 0 ? st->row[i].note : -1;
+}
+
+/* ---- t_crash_charge_applied: the PC goes down while core 0 is TESTED at -12 (the service's record: Core 0 / -12 applied) */
+#define TXT_APPLIED "The search stopped: core 0 at CO -12 crashed the PC. Core 0 is marked failed at -12."
+static void rs_charged_m12(void)
+{
+    cor_status st;
+    cor_cfg rc;
+    char why[300] = "";
+    int crashed = -1, ok;
+    SAY(cor_record_get(&st, &rc, &crashed) == 1 && st.rec_kind == COR_REC_CRASH && crashed == 1, "cor_record_get: CRASH, crashed 1");
+    printf("        (crash_text: %s)\n", st.crash_text);
+    SAY(rc.ncores == 2 && rc.cores[0] == 0 && rc.cores[1] == 1 && rc.co_floor == -14, "... the search's settings come back (Core 0, Core 1, floor -14)");
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0");
+    if (why[0]) printf("        (why: %s)\n", why);
+    ok = wait_rec("testing", 1, -10, 40);
+    cor_stop_wait();
+    cor_tick(&st);
+    show_end(&st);
+    SAY(ok, "it goes on with Core 1's BIOS check");
+    SAY(!rec_seen("testing", 0, 999) && !rec_seen("applying", 0, 999), "Core 0 is not tested again (the back-off reached its BIOS value: no retest)");
+    SAY(found_of(&st, 0) == -10 && note_of(&st, 0) == CSR_NOTE_AT_BIOS, "Core 0 FOUND -10 (AT_BIOS)");
+    SAY(st.began && st.returned && all_at(-10), "the resumed session began and was put back");
+}
+static void rs_applied(void)
+{
+    cor_status st;
+    int crashed;
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && !strcmp(st.crash_text, TXT_APPLIED), "crash_text: \"" TXT_APPLIED "\"");
+    rs_charged_m12();
+}
+static void t_crash_charge_applied(void)
+{
+    cor_cfg c;
+    printf("t_crash_charge_applied\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(crash_child(&c, "0:-12", NULL, 0) == 77, "the PC went down while Core 0 was tested at -12 (hook)");
+    SAY(reboot_pc(999) == 0, "(restarted: a new boot id, the BIOS values back, the service again)");
+    SAY(svc_earlier(0, -12, "applied"), "the service's earlier_boot: Core 0 / -12 applied, this search's session");
+    in_child(rs_applied);
+}
+
+/* ---- t_crash_charge_writing: the PC goes down while the service is in the middle of the -14 write (its record: "writing") */
+static int g_want_less;   /* rs_two_values: the sentence must say "the less negative" (SRS not sure the write reached the core) */
+static void rs_two_values(void)
+{
+    cor_status st;
+    int crashed;
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_CRASH, "CRASH");
+    printf("        (crash_text: %s)\n", st.crash_text);
+    SAY(has(st.crash_text, "-14") && has(st.crash_text, "-12") && has(st.crash_text, "marked failed at -12"), "crash_text names -14 and -12; counted against -12");
+    if (g_want_less) SAY(has(st.crash_text, "less negative"), "... \"the less negative of the two\" (not sure -14 reached the core)");
+    rs_charged_m12();
+}
+static int svrec_has(const char *a, const char *b2)
+{
+    char p[300], *t;
+    int ok;
+    snprintf(p, sizeof p, "%s/cpu-co-session", SVST);
+    t = slurp(p);
+    ok = t && strstr(t, a) && strstr(t, b2);
+    free(t);
+    return ok;
+}
+static void t_crash_charge_writing(void)
+{
+    cor_cfg c;
+    printf("t_crash_charge_writing\n");
+    if (fresh("smu-set-pause-ms:1500", NULL)) return;   /* every set holds 1.5 s inside the service, after its record says "writing" */
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(crash_child(&c, "0:-14:writing", NULL, 0) == 77, "the PC went down 0.3 s into the -14 write (hook)");
+    SAY(svrec_has("phase = writing", "write_co = -14"), "(the service's record says \"writing\" Core 0 -14 right now)");
+    SAY(reboot_pc(999) == 0, "(restarted)");
+    SAY(svc_earlier(0, -14, "writing"), "the service's earlier_boot: Core 0 / -14 WRITING (not sure it reached the core)");
+    g_want_less = 1;
+    in_child(rs_two_values);
+    g_want_less = 0;
+}
+
+/* ---- t_crash_charge_unwritten: the PC goes down after the record "applying -14", before the request */
+static void t_crash_charge_unwritten(void)
+{
+    cor_cfg c;
+    printf("t_crash_charge_unwritten\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(crash_child(&c, "0:-14:applying", NULL, 0) == 77, "the PC went down after the record \"applying Core 0 -14\", before the request");
+    SAY(reboot_pc(999) == 0, "(restarted)");
+    SAY(svc_earlier(0, -12, "applied"), "the service's earlier_boot names the write before (Core 0 / -12): -14 never reached it");
+    in_child(rs_two_values);
+}
+
+/* ---- t_crash_charge_sure: the service's record says -14 APPLIED for the write in flight: SRS is sure -14 was on the core. With the
+   record's session id changed, the same earlier_boot belongs to another session: no service record for this one, max(p, v) */
+static void rs_sure(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int crashed, ok;
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && !strcmp(st.crash_text, "The search stopped: core 0 at CO -14 crashed the PC. Core 0 is marked failed at -14."),
+        "crash_text: core 0 at CO -14 crashed the PC (the service says the write was applied)");
+    printf("        (crash_text: %s)\n", st.crash_text);
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0");
+    ok = wait_rec("testing", 0, -12, 40);
+    cor_stop_wait();
+    cor_tick(&st);
+    SAY(ok, "charged -14: Core 0 backs off to -12 and is tested there (Standard)");
+}
+static void t_crash_charge_sure(void)
+{
+    cor_cfg c;
+    double t0;
+    int pass;
+    printf("t_crash_charge_sure\n");
+    for (pass = 0; pass < 2; pass++) {
+        if (fresh("smu-set-pause-ms:1500", NULL)) return;
+        cfg2(&c, 2, 0, 1, -14);
+        SAY(crash_child(&c, "0:-14:writing", NULL, 0) == 77, "the window went down 0.3 s into the -14 write");
+        for (t0 = mono(); mono() - t0 < 6 && !svrec_has("phase = applied", "write_co = -14"); ) nap(0.02);
+        SAY(svrec_has("phase = applied", "write_co = -14"), "(the service finished the write: its record says applied Core 0 -14; then the PC went down)");
+        SAY(reboot_pc(999) == 0, "(restarted)");
+        SAY(svc_earlier(0, -14, "applied"), "the service's earlier_boot: Core 0 / -14 applied");
+        if (!pass) { in_child(rs_sure); continue; }
+        SAY(rec_set("svc_id", "\"fedcba9876543210\""), "(the record's session id changed: the service's earlier boot is another session's)");
+        g_want_less = 1;
+        in_child(rs_two_values);
+        g_want_less = 0;
+    }
+}
+
+/* ---- t_crash_returning: Core 0 found -11, the PC goes down while it goes back to -10 for Core 1's turn */
+static void rs_returning(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int crashed, ok, i;
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_CRASH, "CRASH");
+    printf("        (crash_text: %s)\n", st.crash_text);
+    SAY(has(st.crash_text, "core 0") && has(st.crash_text, "-11") && has(st.crash_text, "start value"), "crash_text: Core 0 going back from -11 to its start value");
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0");
+    ok = wait_rec("testing", 1, -10, 40);
+    cor_stop_wait();
+    cor_tick(&st);
+    show_end(&st);
+    SAY(ok && !rec_seen("testing", 0, 999), "it goes on with Core 1's BIOS check; Core 0 is not tested again");
+    SAY(found_of(&st, 0) == -10 && note_of(&st, 0) == CSR_NOTE_AT_BIOS, "Core 0 FOUND -10 (-11 + 2, capped at its BIOS value: F2)");
+    i = row_of(&st, 1);
+    SAY(i >= 0 && st.row[i].state != CSR_BIOS_FAIL && st.row[i].state != CSR_CAP_FAIL && !st.row[i].why[0], "Core 1 is not blamed");
+}
+static void t_crash_returning(void)
+{
+    cor_cfg c;
+    printf("t_crash_returning\n");
+    if (fresh(NULL, NULL)) return;
+    setenv("SRS_TEST_CO_UNSTABLE", "0:-13", 1);
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(crash_child(&c, "0:-10:returning", NULL, 0) == 77, "Core 0 found -11; the PC went down while it was going back to -10 (hook)");
+    unsetenv("SRS_TEST_CO_UNSTABLE");
+    SAY(reboot_pc(999) == 0, "(restarted)");
+    in_child(rs_returning);
+}
+
+/* ---- t_crash_late_wait (+ _twice): the PC goes down in the wait for late errors (every core at its found value): not tied to a core */
+static void rs_late_once(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int crashed, a, b;
+    static rl_t r[400];
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_CRASH && crashed, "CRASH");
+    printf("        (crash_text: %s)\n", st.crash_text);
+    SAY(has(st.crash_text, "not tied to a core"), "crash_text: not tied to a core");
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0");
+    SAY(run_end(&st, 90), "it ends");
+    show_end(&st);
+    b = reclog(r, 400);
+    a = rl_find(r, b, 0, "testing", 0, -12);
+    SAY(a >= 0 && rl_find(r, b, a, "testing", 1, -12) > a && rl_find(r, b, a, "late_wait", -1, 999) > a,
+        "Resume repeats the final run (Core 0 -12, Core 1 -12), then the late wait");
+    SAY(st.rec_kind == COR_REC_DONE && !st.not_confirmed && st.crashes_untied == 1, "DONE, crashes_untied 1");
+    SAY(found_of(&st, 0) == -12 && found_of(&st, 1) == -12, "the found values stay");
+    SAY(cor_verdict_color(&st) == C_ORANGE, "the verdict is orange: never green after an untied crash (3.2 S1)");
+}
+static void rs_late_twice(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int crashed;
+    static set_t s[8];
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_CRASH, "CRASH (the second time)");
+    printf("        (crash_text: %s)\n", st.crash_text);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0");
+    SAY(run_end(&st, 30), "it ends");
+    show_end(&st);
+    SAY(st.not_confirmed == 1 && st.crashes_untied == 2, "not_confirmed 1, crashes_untied 2");
+    SAY(cor_verdict_color(&st) == C_ORANGE, "orange, never green");
+    {
+        char *t = render_text(&st);
+        SAY(t && strstr(t, "not confirmed: the PC went down twice while every core had its new value; raise the values or test them with the Core Cycler"),
+            "the report: \"not confirmed: the PC went down twice ...\"");
+        free(t);
+    }
+    SAY(sets_of(s, 8) == 0 && all_at(-10), "no session: nothing written; every core at -10");
+    SAY(!strcmp(rec_state(), "done"), "the record ends \"done\" (not resumable again)");
+}
+static void t_crash_late_wait(void)
+{
+    cor_cfg c;
+    printf("t_crash_late_wait\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -12);
+    SAY(crash_child(&c, "0:0:late_wait", NULL, 0) == 77, "the PC went down in the late wait (hook)");
+    SAY(reboot_pc(999) == 0, "(restarted)");
+    in_child(rs_late_once);
+}
+static void t_crash_late_wait_twice(void)
+{
+    cor_cfg c;
+    printf("t_crash_late_wait_twice\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -12);
+    SAY(crash_child(&c, "0:0:late_wait", NULL, 0) == 77, "the PC went down in the late wait");
+    SAY(reboot_pc(999) == 0, "(restarted)");
+    SAY(crash_child(&c, "0:0:late_wait", NULL, 1) == 77, "Resume: the final run again, and the PC went down in the late wait again");
+    SAY(reboot_pc(999) == 0, "(restarted)");
+    in_child(rs_late_twice);
+}
+
+/* ---- t_resume_bios_changed: after the restart Core 1 reads -15 (the user changed the BIOS) */
+static void rs_bios_changed(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int ok, i;
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0 (warn, don't refuse)");
+    ok = wait_rec("testing", 1, -15, 40);
+    cor_tick(&st);
+    printf("        (co_changed: %s)\n", st.co_changed);
+    cor_stop_wait();
+    cor_tick(&st);
+    SAY(ok, "Core 1's BIOS check runs at its new start value -15");
+    SAY(has(st.co_changed, "CO changed since the search began") && has(st.co_changed, "core 1 -10 -> -15"), "co_changed: \"... core 1 -10 -> -15\"");
+    i = row_of(&st, 1);
+    SAY(i >= 0 && st.row[i].bios == -15, "Core 1's start (BIOS) value is -15");
+    SAY(found_of(&st, 0) == -10, "Core 0 keeps its result (FOUND -10)");
+    SAY(cor_verdict_color(&st) != C_GREEN && all_at(-10) == 0 && st.returned, "the start values back (Core 1 at -15 again)");
+}
+static void t_resume_bios_changed(void)
+{
+    cor_cfg c;
+    int v[8];
+    printf("t_resume_bios_changed\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(crash_child(&c, "0:-12", NULL, 0) == 77, "the PC went down while Core 0 was tested at -12");
+    SAY(reboot_pc(-15) == 0, "(restarted with Core 1 at -15 in the BIOS)");
+    in_child(rs_bios_changed);
+    cos8(v);
+    SAY(v[1] == -15 && v[0] == -10, "after the end: Core 1 at its new start -15, Core 0 at -10");
+}
+
+/* ---- same boot (ABORTED): SRS went down without Stop, the PC did not */
+static void rs_return_failed(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int crashed;
+    static set_t s[64];
+    int n0 = sets_of(s, 64), n1, i, ok = 1;
+    setenv("SRS_TEST_CO_RETURN_WAIT_MS", "10000", 1);
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_ABORTED && crashed == 1, "cor_record_get: ABORTED, crashed 1");
+    why[0] = 0;
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0 (the service is asked in the controller, as cor_start's begin)");
+    SAY(run_end(&st, 30), "it ends");
+    show_end(&st);
+    SAY(st.not_started && !st.began && has(st.end_why, "not confirmed back") && has(st.end_why, "the service could not put them back") &&
+        has(st.end_why, "restart the PC to get the BIOS values back, then Resume"),
+        "not started by SRS's own check (before any begin): \"... the service could not put them back ...: restart the PC to get the BIOS values back, then Resume\"");
+    n1 = sets_of(s, 64);
+    for (i = n0; i < n1; i++) if (s[i].co != -10) ok = 0;   /* (the service's own return keeps trying -10: those are not SRS's) */
+    SAY(ok, "nothing of the search written (no session begun; only the service's own tries to put -10 back)");
+    SAY(!strcmp(rec_state(), "running"), "the record is left as it was");
+    SAY(cor_verdict_color(&st) != C_GREEN, "never green");
+}
+static void t_resume_same_boot_return_failed(void)
+{
+    cor_cfg c;
+    printf("t_resume_same_boot_return_failed\n");
+    if (fresh("smu-set-ignore-after-1", "1000")) return;   /* every set after the first is ignored: the watchdog's return fails */
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(crash_child(&c, "0:-12", "300", 0) == 77, "SRS went down (not the PC) while Core 0 was tested at -12");
+    in_child(rs_return_failed);
+}
+static void rs_twice(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int crashed, ok;
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_ABORTED, "ABORTED");
+    printf("        (crash_text: %s)\n", st.crash_text);
+    SAY(has(st.crash_text, "once before"), "the words say SRS stopped on this step once before");
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0");
+    ok = wait_rec("testing", 1, -10, 40);
+    cor_stop_wait();
+    cor_tick(&st);
+    show_end(&st);
+    SAY(ok && !rec_seen("testing", 0, 999), "the second abort on Core 0 -12 charges it: no retest, Core 1 next");
+    SAY(found_of(&st, 0) == -10, "Core 0 FOUND -10 (-12 marked failed)");
+    SAY(st.aborts >= 1 && cor_verdict_color(&st) != C_GREEN, "aborts counted: never green");
+}
+static void t_resume_same_boot_twice(void)
+{
+    cor_cfg c;
+    printf("t_resume_same_boot_twice\n");
+    if (fresh(NULL, "1000")) return;
+    setenv("SRS_TEST_CO_RETURN_WAIT_MS", "10000", 1);
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(crash_child(&c, "0:-12", "300", 0) == 77, "SRS went down while Core 0 was tested at -12");
+    SAY(crash_child(&c, "0:-12", "300", 1) == 77, "Resume (start values confirmed back): -12 tested again, and SRS went down there again");
+    in_child(rs_twice);
+    unsetenv("SRS_TEST_CO_RETURN_WAIT_MS");
+}
+
+/* ---- the service restarted on the SAME boot without its record (it no longer knows the session) while Core 0 still holds the search's
+   -12: only the client's own check stands between Resume and a session whose start values are the search's own */
+static void rs_stop_keep(void);
+static void svc_forgets(void)
+{
+    int st;
+    if (DPID > 0) { kill(DPID, SIGKILL); waitpid(DPID, &st, 0); DPID = 0; }
+    rmrf_in(SVST);
+    svc_start(NULL, NULL);
+}
+static void rs_refused_m12(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int v[8];
+    static set_t s[16];
+    cos8(v);
+    SAY(v[0] == -12, "(Core 0 still holds the search's -12)");
+    SAY(cor_resume(why, sizeof why) == 0 && run_end(&st, 30), "cor_resume: 0, and it ends");
+    show_end(&st);
+    SAY(st.not_started && !st.began && has(st.end_why, "not confirmed back") && has(st.end_why, "core 0 reads CO -12, its start value was -10") &&
+        has(st.end_why, "restart the PC to get the BIOS values back, then Resume"),
+        "not started by SRS's own check: \"... core 0 reads CO -12, its start value was -10): restart the PC ...\"");
+    SAY(sets_of(s, 16) == 0, "nothing written");
+    {
+        ctune_svc sv;
+        memset(&sv, 0, sizeof sv);
+        SAY(!ctune_status(&sv) && !sv.last_have && !sv.sess_open, "the service never saw a session: refused BEFORE any begin (not only by the check after it)");
+    }
+    SAY(!strcmp(rec_state(), "running") || !strcmp(rec_state(), "stopped"), "the record is left as it was");
+}
+static void t_resume_same_boot_co_differs(void)
+{
+    cor_cfg c;
+    printf("t_resume_same_boot_co_differs\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(crash_child(&c, "0:-12", NULL, 0) == 77, "SRS went down while Core 0 was tested at -12");
+    svc_forgets();
+    in_child(rs_refused_m12);
+}
+static void t_resume_stop_unconfirmed(void)
+{
+    printf("t_resume_stop_unconfirmed\n");
+    if (fresh(NULL, NULL)) return;
+    in_child(rs_stop_keep);   /* (below) Stop, the session left held: the record "stopped", returned 0 */
+    svc_forgets();
+    in_child(rs_refused_m12);
+}
+
+/* ---- STOPPED (F3) */
+static void rs_after_stop(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    int crashed = -1;
+    static rl_t r[400];
+    int n, i;
+    cfg2(&c, 2, 0, 1, -12);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0");
+    SAY(wait_rec("testing", 0, -12, 20), "Core 0's Quick -12 runs");
+    nap(0.3);
+    cor_stop_wait();
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_STOPPED && crashed == 0, "cor_record_get: STOPPED, crashed 0");
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0");
+    if (why[0]) printf("        (why: %s)\n", why);
+    SAY(run_end(&st, 90), "it ends");
+    show_end(&st);
+    n = reclog(r, 400);
+    for (i = 0; i < n && strcmp(r[i].phase, "testing"); i++) { }
+    SAY(i < n && r[i].core == 0 && r[i].value == -12, "the step cut short (Core 0 -12) is the first one tested again");
+    SAY(st.rec_kind == COR_REC_DONE && found_of(&st, 0) == -12 && found_of(&st, 1) == -12 && st.returned && all_at(-10), "it finishes: DONE, -12 / -12, values back");
+    SAY(!st.co_changed[0] && !st.earlier_boot[0] && !st.crash_text[0], "no co_changed, no note, no charge");
+}
+static void t_resume_after_stop(void)
+{
+    printf("t_resume_after_stop\n");
+    if (fresh(NULL, NULL)) return;
+    in_child(rs_after_stop);
+}
+
+static void rs_stop_keep(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    setenv("SRS_TEST_CO_KEEP_SESSION", "1", 1);
+    cfg2(&c, 2, 0, 1, -12);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0");
+    SAY(wait_rec("testing", 0, -12, 20), "Core 0's Quick -12 runs");
+    cor_stop_wait();
+    cor_tick(&st);
+    SAY(st.rec_kind == COR_REC_STOPPED && !st.returned && !strcmp(rec_state(), "stopped"), "Stop; the session not ended (as when the PC goes down at logout)");
+}
+static void rs_stop_earlier(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int crashed = -1, ok;
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_STOPPED && crashed == 0, "cor_record_get: STOPPED, crashed 0");
+    printf("        (earlier_boot: %s)\n", st.earlier_boot);
+    SAY(has(st.earlier_boot, "PC went down before SRS put the start values back"), "the note: the PC went down before SRS put the start values back");
+    SAY(!st.crash_text[0], "no charge");
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0 (still resumable)");
+    ok = wait_rec("testing", 0, -12, 40);
+    cor_stop_wait();
+    cor_tick(&st);
+    SAY(ok, "the step cut short (Core 0 -12) is tested again: nothing charged");
+    SAY(has(st.earlier_boot, "PC went down before SRS put the start values back") && cor_verdict_color(&st) != C_GREEN, "the note stays on the run; never green");
+}
+static void t_resume_after_stop_earlier_boot(void)
+{
+    printf("t_resume_after_stop_earlier_boot\n");
+    if (fresh(NULL, NULL)) return;
+    in_child(rs_stop_keep);
+    SAY(reboot_pc(999) == 0, "(the PC went down with the session still held; restarted)");
+    {
+        ctune_svc sv;
+        memset(&sv, 0, sizeof sv);
+        SAY(!ctune_status(&sv) && sv.prev && sv.prev_core == 0 && sv.prev_co == -12, "(the service shows earlier_boot for the stopped search's session)");
+    }
+    in_child(rs_stop_earlier);
+}
+
+static void rs_smu_tool(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "", p[300];
+    int ok;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0");
+    ok = wait_rec("testing", 0, -10, 20);
+    snprintf(p, sizeof p, "%s/proc/4343", R);
+    mkp("%s", p);
+    snprintf(p, sizeof p, "%s/proc/4343/cmdline", R);
+    wr(p, "ryzenadj\0--stapm-limit=1\0", 25);
+    SAY(ok && run_end(&st, 60), "RyzenAdj starts during the BIOS check: the next write stops the search");
+    SAY(st.rec_kind == COR_REC_STOPPED && has(st.end_why, "RyzenAdj"), "STOPPED, naming RyzenAdj");
+    why[0] = 0;
+    SAY(cor_resume(why, sizeof why) == -1 && has(why, "RyzenAdj"), "cor_resume without the user's choice: refused, naming RyzenAdj");
+    printf("        (why: %s)\n", why);
+    cor_resume_ignore_smu_tool(1);
+    why[0] = 0;
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "after cor_resume_ignore_smu_tool(1): cor_resume 0");
+    ok = wait_rec("testing", 0, -12, 40);
+    cor_stop_wait();
+    cor_tick(&st);
+    show_end(&st);
+    SAY(ok, "... it goes on (Core 0 -12)");
+    SAY(has(st.tools, "RyzenAdj"), "the report keeps the program the user carried on with");
+    {
+        char *b = slurp(recp());
+        SAY(b && strstr(b, "\"tools\":\"RyzenAdj"), "... and so does the record");
+        free(b);
+    }
+}
+static void t_resume_smu_tool(void)
+{
+    char p[300];
+    printf("t_resume_smu_tool\n");
+    if (fresh(NULL, NULL)) return;
+    in_child(rs_smu_tool);
+    snprintf(p, sizeof p, "rm -rf '%s/proc/4343'", R);
+    if (system(p)) { /* best effort */ }
+}
+
+static void rs_safety(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    int crashed = -1;
+    setenv("SRS_TEST_CO_BAD_WANT", "0:3", 1);
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0 && run_end(&st, 30), "a search that ends in a safety stop (the runner's guard)");
+    unsetenv("SRS_TEST_CO_BAD_WANT");
+    SAY(st.rec_kind == COR_REC_SAFETY, "SAFETY");
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_SAFETY && crashed == 0, "cor_record_get: SAFETY, crashed 0");
+    SAY(cor_resume(why, sizeof why) == -1 && has(why, "safety stop is not resumed: look at the cause, then Start over"),
+        "cor_resume: -1, \"a safety stop is not resumed: look at the cause, then Start over\"");
+    printf("        (why: %s)\n", why);
+    /* a crash (another boot) during the END of a safety stop: still SAFETY, never a resumable crash */
+    rec_set("state", "\"running\"");
+    rec_set("phase", "\"ending\"");
+    rec_set("boot_id", "\"00000000-other-boot\"");
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_SAFETY && crashed == 0, "a \"running\" record ending a safety stop, another boot: SAFETY");
+    why[0] = 0;
+    SAY(cor_resume(why, sizeof why) == -1 && has(why, "safety stop is not resumed"), "... not resumed");
+}
+static void t_no_resume_after_safety(void)
+{
+    printf("t_no_resume_after_safety\n");
+    if (fresh(NULL, NULL)) return;
+    in_child(rs_safety);
+}
+
+/* ---- UNSURE (F25): SRS cannot tell whether the PC restarted (the record has no boot_id, its btime differs) */
+static void rs_unsure_crash(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int crashed, ok;
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_UNSURE && crashed == 1, "cor_record_get: UNSURE, crashed 1");
+    SAY(!strcmp(st.crash_text, TXT_APPLIED), "with the service's earlier_boot: the CRASH rules (\"" TXT_APPLIED "\")");
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0");
+    ok = wait_rec("testing", 1, -10, 40);
+    cor_stop_wait();
+    cor_tick(&st);
+    SAY(ok && !rec_seen("testing", 0, 999) && found_of(&st, 0) == -10, "charged: Core 0 FOUND -10, Core 1 next");
+    SAY(st.aborts >= 1 && cor_verdict_color(&st) != C_GREEN, "never green (D2)");
+}
+static void rs_unsure_abort(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int crashed, i, n;
+    static rl_t r[400];
+    setenv("SRS_TEST_CO_HB_MS", "300", 1);
+    setenv("SRS_TEST_CO_RETURN_WAIT_MS", "10000", 1);
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_UNSURE && crashed == 1, "cor_record_get: UNSURE");
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0");
+    SAY(run_end(&st, 90), "it ends");
+    show_end(&st);
+    n = reclog(r, 400);
+    for (i = 0; i < n && strcmp(r[i].phase, "testing"); i++) { }
+    SAY(i < n && r[i].core == 0 && r[i].value == -12, "no earlier boot: the ABORTED rules - Core 0 -12 is tested again");
+    SAY(st.rec_kind == COR_REC_DONE && st.aborts >= 1 && cor_verdict_color(&st) == C_ORANGE, "DONE, but never green (D2): orange");
+}
+static void t_unsure_rules(void)
+{
+    cor_cfg c;
+    printf("t_unsure_rules\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(crash_child(&c, "0:-12", NULL, 0) == 77, "with an earlier boot: the PC went down while Core 0 was tested at -12");
+    SAY(reboot_pc(999) == 0, "(restarted)");
+    rec_set("boot_id", "\"\"");   /* the record: no boot id, only a btime that differs */
+    in_child(rs_unsure_crash);
+    if (fresh(NULL, "1000")) return;
+    cfg2(&c, 2, 0, 1, -12);
+    SAY(crash_child(&c, "0:-12", "300", 0) == 77, "without one: SRS went down (same boot) while Core 0 was tested at -12");
+    rec_set("boot_id", "\"\"");
+    rec_set("btime", "\"1\"");
+    in_child(rs_unsure_abort);
+}
+
+/* ---- the record of another window: LIVE, not a crash */
+static void rs_make_stopped(void)
+{
+    cor_cfg c;
+    char why[300] = "";
+    cfg2(&c, 2, 0, 1, -12);
+    SAY(cor_start(&c, why, sizeof why) == 0 && wait_rec("testing", 0, -10, 20), "(a search)");
+    cor_stop_wait();
+}
+static void rs_live(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int crashed = -1, tell;
+    pid_t h;
+    rec_set("state", "\"running\"");
+    h = hold_lock("co-search.lock", &tell);
+    SAY(h > 0, "(another SRS window holds co-search.lock)");
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_LIVE && !st.rec_own && crashed == 0, "a \"running\" record with the lock held elsewhere: LIVE, not a crash");
+    SAY(cor_resume(why, sizeof why) == -1 && has(why, "another SRS window"), "cor_resume: refused, \"another SRS window\"");
+    let_go(h, tell);
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_ABORTED && crashed == 1, "(the lock let go: the same record reads ABORTED)");
+}
+static void t_record_live_other_window(void)
+{
+    printf("t_record_live_other_window\n");
+    if (fresh(NULL, NULL)) return;
+    in_child(rs_make_stopped);
+    in_child(rs_live);
+}
+
+/* ---- a damaged, foreign or unreadable record: refused with a why, never "no record", never a crash of a core */
+static void bad_case(const char *what)
+{
+    cor_status st;
+    cor_cfg rc;
+    char why[300] = "";
+    int crashed = -1, k;
+    k = cor_record_get(&st, &rc, &crashed);
+    SAY(k == -1 && crashed == 0 && st.rec_kind != COR_REC_CRASH && st.status[0], what);
+    if (k != -1 || !st.status[0]) printf("        (got %d, kind %d: %s)\n", k, st.rec_kind, st.status);
+    SAY(cor_resume(why, sizeof why) == -1 && has(why, "cannot be used"), "... cor_resume refuses it (\"cannot be used\")");
+}
+static void rs_bad(void)
+{
+    char *good = slurp(recp()), p2[400];
+    cor_status st;
+    int crashed;
+    FILE *f;
+    if (!good) { SAY(0, "(a record to edit)"); return; }
+    rec_set("state", "\"running\"");
+    rec_set("boot_id", "\"00000000-other-boot\"");
+    free(good);
+    good = slurp(recp());   /* a crash record: the edits below are made on it */
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_CRASH, "(control: the crash record reads CRASH)");
+#define RESTORE() do { FILE *g_ = fopen(recp(), "w"); if (g_) { fputs(good, g_); fclose(g_); } chmod(recp(), 0600); } while (0)
+    if ((f = fopen(recp(), "w"))) { fwrite(good, 1, strlen(good) / 2, f); fclose(f); }
+    bad_case("cut in half (truncated JSON)");
+    RESTORE(); rec_set("floor", "7");                                bad_case("the decisions edited (floor 7): csr_from_json refuses it");
+    RESTORE(); rec_set("bios", "-49");                               bad_case("a BIOS value edited (the BIOS check no longer at it)");
+    RESTORE(); rec_set("state", "\"bogus\"");                        bad_case("an unknown state word");
+    RESTORE(); rec_set("srs_co_search", "2");                        bad_case("not this format (marker 2)");
+    RESTORE(); rec_set("uid", "4242");                               bad_case("another user's record (uid)");
+    RESTORE(); rec_set("machine_id", "\"0000000000000000000000000000beef\""); bad_case("another PC's record (machine-id)");
+    RESTORE(); rec_set("inflight", "{\"phase\":\"testing\",\"core\":7,\"value\":-12,\"prev\":-12,\"set\":0}"); bad_case("an in-flight core that is not one of the search's");
+    RESTORE(); rec_set("inflight", "{\"phase\":\"flying\",\"core\":0,\"value\":-12,\"prev\":-12,\"set\":0}"); bad_case("an unknown in-flight phase");
+    RESTORE(); chmod(recp(), 0666);                                  bad_case("writable by others");
+    RESTORE();
+    snprintf(p2, sizeof p2, "%s.real", recp());
+    if (!rename(recp(), p2) && !symlink(p2, recp())) bad_case("a symbolic link (O_NOFOLLOW): never followed, never \"no record\"");
+    unlink(recp());
+    rename(p2, recp());
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_CRASH, "(control: the record restored reads CRASH again)");
+    cor_record_clear();
+    {
+        char why[300] = "";
+        SAY(cor_record_get(&st, NULL, &crashed) == 0 && access(recp(), F_OK) != 0, "cor_record_clear: no record");
+        SAY(cor_resume(why, sizeof why) == -1 && has(why, "no stopped or interrupted CO search"), "cor_resume with none: refused");
+    }
+    free(good);
+#undef RESTORE
+}
+static void t_record_bad(void)
+{
+    printf("t_record_bad\n");
+    if (fresh(NULL, NULL)) return;
+    in_child(rs_make_stopped);
+    in_child(rs_bad);
+}
+
 static int run_only(const char *name)
 {
     const char *o = getenv("CO_RUN_ONLY"), *p;
@@ -2987,6 +4047,38 @@ static int run_main(int argc, char **argv)
     unsetenv("DBUS_SESSION_BUS_ADDRESS");
     wrs(KMSG, "");
     printf("co_run unit tests (srs-burnerd's test build on the made-up SMU, scratch %s)\n", T);
+    /* Task 11: the charge, pure; then the record, the crash charge and Resume end to end (first: every runner they use is a fresh child) */
+    RUN(t_charge_applied);
+    RUN(t_charge_writing);
+    RUN(t_charge_writing_toward_zero);
+    RUN(t_charge_unwritten);
+    RUN(t_charge_other_core);
+    RUN(t_charge_testing);
+    RUN(t_charge_returning);
+    RUN(t_charge_final);
+    RUN(t_charge_untied);
+    RUN(t_charge_bad);
+    RUN(t_earlier_hook_none);
+    RUN(t_earlier_hook);
+    RUN(t_record_bad);
+    RUN(t_record_live_other_window);
+    RUN(t_no_resume_after_safety);
+    RUN(t_crash_charge_applied);
+    RUN(t_crash_charge_writing);
+    RUN(t_crash_charge_unwritten);
+    RUN(t_crash_charge_sure);
+    RUN(t_crash_returning);
+    RUN(t_crash_late_wait);
+    RUN(t_crash_late_wait_twice);
+    RUN(t_resume_bios_changed);
+    RUN(t_resume_same_boot_return_failed);
+    RUN(t_resume_same_boot_twice);
+    RUN(t_resume_same_boot_co_differs);
+    RUN(t_resume_stop_unconfirmed);
+    RUN(t_resume_after_stop);
+    RUN(t_resume_after_stop_earlier_boot);
+    RUN(t_resume_smu_tool);
+    RUN(t_unsure_rules);
     RUN(t_gates);
     RUN(t_run_finds);
     RUN(t_run_order);
