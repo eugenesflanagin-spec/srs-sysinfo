@@ -1005,6 +1005,8 @@ may be written (cpu-read-only with why: only Zen 4 desktop Raphael with one CCD 
 (co-unreadable), no core still at the last session's test value and no damaged last record (cpu-co-not-reset, see FILES;
 accept_current true keeps the current values as the start values) and its record written (state-unwritable). The session's floor is cpu.conf's, made stricter by co_floor
 only; its cap is 0. The answer: session, id, floor, cap, start (every core's value now), smu_tools, kept_on_disk.
+The service checks the administrator's acceptance (cpu.conf) and the list of allowed users; each user's own acceptance of the CPU agreement
+(SRSDEF.ini) is checked by the window and the command line, not by the service.
 .TP
 .B cpu_co_set
 session, core, co [ignore_smu_tool]: one core's Curve Optimizer value. Refused: no-session, not-yours, no-such-core,

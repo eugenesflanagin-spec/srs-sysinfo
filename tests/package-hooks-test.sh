@@ -3,7 +3,8 @@
 # (packaging/arch/srs-sysinfo.install), the Debian prerm / postrm and the RPM %preun. On a removal (never on an
 # upgrade) a set-up service is switched off with "srs-burnerd --remove" (the list of allowed users with the accepted
 # agreement, the start-up profile and the NVIDIA drop-in go), the hook says when SRS changed a card in this start of
-# the PC, and what stays (the limits file, the service's notes) and how to delete it; "apt purge" deletes both.
+# the PC, and what stays (the limits files, cpu.conf included, and the service's notes) and how to delete it; "apt purge"
+# deletes both. The administrator's CPU agreement (cpu.conf) goes too, and an open CPU session (CO Search) is warned about.
 # Also: the unit the packages ship names every file the service writes (RTM review L38).
 #
 #   tests/package-hooks-test.sh SRS-BURNERD-TEST-BUILD
@@ -61,7 +62,8 @@ grep -q -- '--remove' "$TMP/hooks/rpm-preun.sh" || { bad "the RPM %preun was not
 
 # fresh SETUP...: a new made-up system. Words: conf (the settings file with an accepted agreement), limits,
 # profile (a start-up profile), tuned-now / tuned-old (SRS changed a card in this / an earlier start), session,
-# howitwas, dropin, noprog (no srs-burnerd program)
+# howitwas, dropin, noprog (no srs-burnerd program), cpuagr / cpufloor (lines of cpu.conf: the administrator's CPU agreement,
+# the CPU's lowest CO), cpusess (an open CPU session's record, and cpu-co-prev)
 fresh() {
     rm -rf "$T"; mkdir -p "$T/bin" "$T/etc/srs-burner" "$T/state" "$T/root/sys/class/drm" "$T/run/systemd/system"
     chmod 700 "$T/state"
@@ -87,6 +89,9 @@ EOF
         howitwas) printf 'boot = %s\n' "$BOOT" >"$T/state/start-0000:03:00.0" ;;
         dropin) mkdir -p "$T/etc/systemd/system/srs-burnerd.service.d"
                 printf '[Service]\nPrivateDevices=no\n' >"$T/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf" ;;
+        cpuagr) printf '# made up\ncpu_agreement = 1\n' >>"$T/etc/srs-burner/cpu.conf"; chmod 644 "$T/etc/srs-burner/cpu.conf" ;;
+        cpufloor) printf 'cpu_co_floor = -20\n' >>"$T/etc/srs-burner/cpu.conf"; chmod 644 "$T/etc/srs-burner/cpu.conf" ;;
+        cpusess) printf 'boot = %s\n' "$BOOT" >"$T/state/cpu-co-session"; printf 'x\n' >"$T/state/cpu-co-prev" ;;
         noprog) rm -f "$T/bin/srs-burnerd" ;;
         esac
     done
@@ -148,6 +153,39 @@ for kind in arch deb rpm; do
     run $kind $sh
     [ $rc = 0 ] && has "srs-burnerd --remove did not finish" && [ ! -e "$T/etc/srs-burner/srs-burnerd.conf" ] && [ ! -e "$T/state/boot-profile" ] \
         && ok "srs-burnerd --remove fails: the removal goes on, the hook removes the same files (exit 0)" || { bad "--remove fails: exit $rc"; show; }
+
+    # (M-6) the CPU Curve Optimizer part: cpu.conf is named when it stays, the agreement goes, an open CPU session is warned about
+    fresh conf cpuagr cpufloor cpusess
+    run $kind $sh
+    [ $rc = 0 ] && grep -qx "srs-burnerd --remove" "$T/calls" && ! grep -q 'cpu_agreement' "$T/etc/srs-burner/cpu.conf" && grep -q 'cpu_co_floor = -20' "$T/etc/srs-burner/cpu.conf" \
+        && [ ! -e "$T/state/cpu-co-session" ] && [ ! -e "$T/state/cpu-co-prev" ] \
+        && ok "CPU part, program present: the CPU agreement is out of cpu.conf, the floor line stays, the CPU session records are gone" || { bad "CPU part (program): exit $rc"; show; cat "$T/etc/srs-burner/cpu.conf"; }
+    has "kept: $T/etc/srs-burner (limits files an administrator set" && has "cpu.conf, the CPU's lowest CO" \
+        && ok "  ... the 'kept' words name cpu.conf (the CPU's lowest CO and other CPU limits)" || { bad "  ... the kept words do not name cpu.conf"; show; }
+    has "a CPU session is open" && ok "  ... an open CPU session is warned about (by srs-burnerd, once)" || { bad "  ... no word about the open CPU session"; show; }
+
+    fresh conf cpuagr cpufloor cpusess noprog
+    run $kind $sh
+    [ $rc = 0 ] && ! grep -q 'cpu_agreement' "$T/etc/srs-burner/cpu.conf" && grep -q 'cpu_co_floor = -20' "$T/etc/srs-burner/cpu.conf" && [ ! -e "$T/state/cpu-co-session" ] \
+        && has "a CPU session (CO Search) of SRS was still open" && has "restart the PC to be sure the BIOS values are back" && has "acceptance of the CPU agreement was removed from $T/etc/srs-burner/cpu.conf" \
+        && has "kept: $T/etc/srs-burner (limits files an administrator set" \
+        && ok "CPU part, no srs-burnerd program: the hook itself warns, drops the records and the agreement line; the floor stays and is named" || { bad "CPU part (no program): exit $rc"; show; cat "$T/etc/srs-burner/cpu.conf"; }
+
+    fresh cpuagr noprog
+    run $kind $sh
+    [ $rc = 0 ] && [ ! -e "$T/etc/srs-burner/cpu.conf" ] && [ ! -d "$T/etc/srs-burner" ] && ! has "kept:" \
+        && ok "a cpu.conf that held only the CPU agreement: the file and the folder go, nothing kept" || { bad "cpu.conf alone: exit $rc"; show; }
+
+    fresh cpuagr cpufloor
+    run $kind $sh
+    [ $rc = 0 ] && grep -qx "srs-burnerd --remove" "$T/calls" && ! grep -q 'cpu_agreement' "$T/etc/srs-burner/cpu.conf" && grep -q 'cpu_co_floor = -20' "$T/etc/srs-burner/cpu.conf" \
+        && ok "only cpu.conf there (no GPU settings): srs-burnerd --remove still runs, the agreement goes, the floor stays" || { bad "cpu.conf only: exit $rc"; show; cat "$T/calls"; }
+
+    fresh conf cpuagr cpufloor
+    printf '#!/bin/sh\necho "srs-burnerd $*" >>"%s/calls"\necho "srs-burnerd: something failed" >&2\nexit 1\n' "$T" >"$T/bin/srs-burnerd"
+    run $kind $sh
+    [ $rc = 0 ] && has "srs-burnerd --remove did not finish" && ! grep -q 'cpu_agreement' "$T/etc/srs-burner/cpu.conf" \
+        && ok "srs-burnerd --remove fails: the hook still takes the CPU agreement out of cpu.conf" || { bad "--remove fails (CPU): exit $rc"; show; }
 
     if [ $kind != arch ]; then   # pacman runs pre_remove only on a removal (pre_upgrade is another function; there is none)
         fresh conf limits profile tuned-now dropin
