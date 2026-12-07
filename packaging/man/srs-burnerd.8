@@ -1037,7 +1037,7 @@ returned true and cores, or returned false with why ("restart the PC to get the 
 /proc/locks within 300 ms and believes at most 4 MB of it; past either, the holder is not known and the lock counts. status
 shows "cpu" (protocol 1.7): agreement, floor, floor_source, write (ok or read-only: the CPU's write gate checked without
 reading the CO, so status never sends an SMU command) and write_why, session (state open or returning, uid, id, floor, cap,
-cores with start and cur), last_return, earlier_boot (null, or the record of an EARLIER boot: boot, uid, id, core and co of
+cores with start and cur), last_return (also core0_unconfirmed, an added field with the protocol minor unchanged: true only when the session moved Core 0 - a set that timed out or got no answer counts - to a value other than its start value, Core 0 started at 0 and the return's read of 0 cannot be told from no answer; ok may still be true, but the start values are then NOT confirmed back), earlier_boot (null, or the record of an EARLIER boot: boot, uid, id, core and co of
 its last write, phase, start, cur, time in UTC). When the state folder cannot be written during a return (a full disk), the
 start values are written anyway, said loudly, and the answer and last_return carry saved false and saved_why ("state not
 saved (disk full?)"; also when the record could not be removed afterwards: it stays, a new session is refused, and the next start

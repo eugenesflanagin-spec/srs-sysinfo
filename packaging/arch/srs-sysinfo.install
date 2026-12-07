@@ -46,12 +46,17 @@ pre_remove() {
   srs_cpu=$srs_conf/cpu.conf
   # (4.0) the CPU Curve Optimizer (CO Search) part, for when the program was missing or --remove stopped early: an open CPU session is warned
   # about (the program's own warning already came when it ran), its records go, and the acceptance of the CPU agreement goes out of cpu.conf
-  # (else a later install would find it accepted without the administrator being asked); the limit lines stay, as limits.conf stays
+  # (else a later install would find it accepted without the administrator being asked); the limit lines and any comment stay, as limits.conf stays (the file goes only when nothing is left in it)
   if [ -e "$srs_state/cpu-co-session" ]; then
     echo "srs-sysinfo: WARNING: a CPU session (CO Search) of SRS was still open. Nothing puts the CPU's CO values back once SRS is removed:"
     echo "  restart the PC to be sure the BIOS values are back."
   fi
-  rm -f "$srs_state/cpu-co-session" "$srs_state/cpu-co-prev" "$srs_state/cpu-co-bad" 2>/dev/null || true
+  for srs_rec in cpu-co-session cpu-co-prev cpu-co-bad; do   # named, never deleted silently (cpu-co-prev / cpu-co-bad are crash evidence)
+    if [ -e "$srs_state/$srs_rec" ]; then
+      rm -f "$srs_state/$srs_rec" 2>/dev/null || true
+      echo "srs-sysinfo: the CPU session record $srs_state/$srs_rec was removed."
+    fi
+  done
   if [ -f "$srs_cpu" ] && grep -q '^[[:space:]]*cpu_agreement[[:space:]]*=' "$srs_cpu" 2>/dev/null; then
     if sed -i '/^[[:space:]]*cpu_agreement[[:space:]]*=/d' "$srs_cpu" 2>/dev/null; then
       echo "srs-sysinfo: the administrator's acceptance of the CPU agreement was removed from $srs_cpu."
@@ -60,7 +65,7 @@ pre_remove() {
       echo "  later install finds the CPU agreement already accepted."
     fi
   fi
-  if [ -f "$srs_cpu" ] && ! grep -q '^[[:space:]]*[^[:space:]#]' "$srs_cpu" 2>/dev/null; then rm -f "$srs_cpu" 2>/dev/null || true; fi
+  if [ -f "$srs_cpu" ] && ! grep -q '[^[:space:]]' "$srs_cpu" 2>/dev/null; then rm -f "$srs_cpu" 2>/dev/null || true; fi
   rmdir "$srs_conf" 2>/dev/null || true
   if [ -d "$srs_conf" ] && [ -e "$srs_cpu" ]; then
     echo "srs-sysinfo: kept: $srs_conf (limits files an administrator set: limits.conf with --set-limit, and cpu.conf, the CPU's lowest CO and other"

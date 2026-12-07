@@ -90,6 +90,7 @@ EOF
         dropin) mkdir -p "$T/etc/systemd/system/srs-burnerd.service.d"
                 printf '[Service]\nPrivateDevices=no\n' >"$T/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf" ;;
         cpuagr) printf '# made up\ncpu_agreement = 1\n' >>"$T/etc/srs-burner/cpu.conf"; chmod 644 "$T/etc/srs-burner/cpu.conf" ;;
+        cpubare) printf 'cpu_agreement = 1\n' >>"$T/etc/srs-burner/cpu.conf"; chmod 644 "$T/etc/srs-burner/cpu.conf" ;;
         cpufloor) printf 'cpu_co_floor = -20\n' >>"$T/etc/srs-burner/cpu.conf"; chmod 644 "$T/etc/srs-burner/cpu.conf" ;;
         cpusess) printf 'boot = %s\n' "$BOOT" >"$T/state/cpu-co-session"; printf 'x\n' >"$T/state/cpu-co-prev" ;;
         noprog) rm -f "$T/bin/srs-burnerd" ;;
@@ -171,10 +172,20 @@ for kind in arch deb rpm; do
         && has "kept: $T/etc/srs-burner (limits files an administrator set" \
         && ok "CPU part, no srs-burnerd program: the hook itself warns, drops the records and the agreement line; the floor stays and is named" || { bad "CPU part (no program): exit $rc"; show; cat "$T/etc/srs-burner/cpu.conf"; }
 
-    fresh cpuagr noprog
+    fresh cpubare noprog
     run $kind $sh
     [ $rc = 0 ] && [ ! -e "$T/etc/srs-burner/cpu.conf" ] && [ ! -d "$T/etc/srs-burner" ] && ! has "kept:" \
-        && ok "a cpu.conf that held only the CPU agreement: the file and the folder go, nothing kept" || { bad "cpu.conf alone: exit $rc"; show; }
+        && ok "a cpu.conf that held only the CPU agreement line: the file and the folder go, nothing kept" || { bad "cpu.conf alone: exit $rc"; show; }
+
+    fresh cpuagr noprog
+    run $kind $sh
+    [ $rc = 0 ] && [ -f "$T/etc/srs-burner/cpu.conf" ] && grep -q '^# made up' "$T/etc/srs-burner/cpu.conf" && ! grep -q 'cpu_agreement' "$T/etc/srs-burner/cpu.conf" \
+        && has "kept: $T/etc/srs-burner" && ok "an administrator's comment in cpu.conf: only the agreement line goes, the file (and its comment) stays and is named" || { bad "cpu.conf with a comment: exit $rc"; show; cat "$T/etc/srs-burner/cpu.conf"; }
+
+    fresh conf cpuagr cpufloor cpusess noprog
+    run $kind $sh
+    has "the CPU session record $T/state/cpu-co-session was removed" && has "the CPU session record $T/state/cpu-co-prev was removed" \
+        && ok "the CPU session records are named when they are removed (never silently)" || { bad "records not named"; show; }
 
     fresh cpuagr cpufloor
     run $kind $sh
