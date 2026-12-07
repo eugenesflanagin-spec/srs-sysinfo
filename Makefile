@@ -206,9 +206,8 @@ $(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHD
 $(DIST)/test/fake-sysfs.so: tests/fake_sysfs.c cpu_smu_msgs.c cpu_smu_msgs.h
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) -O1 -g -shared -fPIC -I. -o $@ tests/fake_sysfs.c cpu_smu_msgs.c -ldl -pthread
-test-burnerd: $(DIST)/test/srs-burnerd-test $(DIST)/test/burnerd-unit $(DIST)/test/burnerd-unit-cpu-v2 $(DIST)/test/burnerd-fuzz-replay $(DIST)/test/fake-sysfs.so $(NATIVE)/srs-burnerd $(NATIVE)/sysreport-search
+test-burnerd: $(DIST)/test/srs-burnerd-test $(DIST)/test/burnerd-unit $(DIST)/test/burnerd-fuzz-replay $(DIST)/test/fake-sysfs.so $(NATIVE)/srs-burnerd $(NATIVE)/sysreport-search
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-unit
-	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-unit-cpu-v2
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-fuzz-replay --mutate 20000 tests/burnerd_corpus/*
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-test.sh $(DIST)/test/srs-burnerd-test $(NATIVE)/srs-burnerd
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-write-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
@@ -545,6 +544,7 @@ clean:
 .PHONY: test-cycler test-cycler-gui burnerd test-burnerd test-nvidia test-expert test-burner-try test-quick test-search test-find test-vram test-vram-load test-comfort test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean test-load-gate test-co-search co-search-cli test-co-search-gui
 
 # ==== 4.0 chain A ====
+.PHONY: test-burnerd-cpu-v2
 # (Task 3a, A-SHARED) load_gate.c, the one cross-chain load gate (contract section 7), with every lock-file row held by a
 # child process in a scratch state folder; the real run_record.c and bench.c's bench_lock_other, stand-ins for
 # burn_active / gpu_busy / gtr_running (tests/load_gate_harness.c). Starts no load
@@ -558,7 +558,7 @@ test-load-gate: $(DIST)/test/load-gate-harness
 $(DIST)/test/co-search-unit: tests/co_search_unit.c co_search.c co_search.h cpu_smu.h cpu_smu_msgs.h cpu_topo.h tjson.c tjson.h
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/co_search_unit.c co_search.c tjson.c
-test-co-search: $(DIST)/test/co-search-unit $(DIST)/test/cpu-smu-unit $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-tune-harness $(DIST)/test/srs-burnerd-test $(DIST)/test/co-run-unit
+test-co-search: $(DIST)/test/co-search-unit $(DIST)/test/cpu-smu-unit $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-tune-harness $(DIST)/test/srs-burnerd-test $(DIST)/test/co-run-unit test-burnerd-cpu-v2
 	@bad=$$(grep -l 'cs_smu_writes_enable *(' *.c | grep -v -x -e srs_burnerd.c -e cpu_smu.c); \
 	if [ -n "$$bad" ]; then echo "FAIL: only srs_burnerd.c may switch SMU writes on; also called in: $$bad"; exit 1; fi; \
 	grep -q 'cs_smu_writes_enable();' srs_burnerd.c || { echo "FAIL: srs_burnerd.c does not switch SMU writes on"; exit 1; }; \
@@ -580,6 +580,9 @@ $(DIST)/test/cpu-tune-harness: tests/cpu_tune_harness.c cpu_tune.c cpu_tune.h cp
 $(DIST)/test/burnerd-unit-cpu-v2: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR) tests/bcp_ext_stub.c
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DBD_CPU_AGREEMENT_VERSION=2 -o $@ tests/burnerd_unit.c $(BURNERDLIB) tjson.c tests/bcp_ext_stub.c -ldl
+# (M-9) that unit's run line lives here, not inside test-burnerd (chains C and D edit test-burnerd too); test-co-search runs it
+test-burnerd-cpu-v2: $(DIST)/test/burnerd-unit-cpu-v2
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-unit-cpu-v2
 # (Task 10) co_run.c, the CO search runner: tests/co_search_unit.c built with -DCO_RUN_UNIT runs whole searches against
 # srs-burnerd's test build on the made-up SMU (the made-up SMU preloaded into the service only), 1 s Integer loads on CPU 0 / 1
 # (owner Q10). It links the Core Cycler's engine (cc_step_seconds, the gate both ways) and the load gate; burn_active,
