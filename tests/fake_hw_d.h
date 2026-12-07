@@ -17,5 +17,6 @@ void fake_cpufreq_defaults(fake_cpufreq_cfg *c);   /* this PC's values: 8 cores,
 int  fake_cpufreq_build(const char *root, const fake_cpufreq_cfg *c);   /* 0 = built */
 int  fake_cpufreq_put(const char *root, const char *rel, const char *text);   /* rel = under sys/devices/system/cpu/; creates it */
 int  fake_cpufreq_symlink(const char *root, const char *rel, const char *target);   /* rel = the link; remove the file first */
+int  fake_cpufreq_rename(const char *root, const char *from, const char *to);
 int  fake_cpufreq_rm(const char *root, const char *rel);
 #endif

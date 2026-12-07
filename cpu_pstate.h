@@ -55,6 +55,9 @@ typedef struct {
     int epp_mixed;                              /* two policies show different EPP words */
     int ncpu[CT_MAX_CORES];                     /* the CPU list of this read (Core N -> its threads), so a writer does not read the topology twice */
     int cpu[CT_MAX_CORES][CT_MAX_SMT];
+    signed char epp_code[CT_MAX_CORES][CT_MAX_SMT];   /* each thread's EPP word: 0 performance, 1 balance_performance, 2 balance_power, 3 power; -1 = any other word
+                                                   (default, dynamic(profile:x), a number) or no file: a word SRS cannot put back */
+    int epp_lock_gov;                           /* epp_locked only because of the performance governor (every policy reads a concrete word) */
     int smin_slack[CT_MAX_CORES];               /* expect only: this core's shown minimum may be higher than expected (a rising maximum
                                                    brings back a minimum request the caller cannot see) */
 } cpw_ps_state;
@@ -68,18 +71,29 @@ int  cpw_ps_read(const char *root, cpw_ps_state *s);
 /* cpu_pstate_w.c (srs-burnerd only). Each returns CPW_PS_*; why gets the sentence the UI shows (empty on OK).
  *   REFUSED   nothing was written, or the kernel refused with an errno and the file still reads the old value
  *   MISMATCH  the write was accepted but the state is not what the kernel should show, or a failed write changed something
+ *             (for a NEW change the caller stops; for a RETURN see below)
  *   IOERR     a file could not be read */
 int  cpw_ps_set_boost(const char *root, int on, char *why, size_t n);
 int  cpw_ps_set_epp(const char *root, const char *word, char *why, size_t n);     /* every policy */
 int  cpw_ps_set_max(const char *root, int core, long khz, char *why, size_t n);   /* both siblings */
 
-/* The same three for a RETURN (the session puts a start value back; never refused, never gated): they skip the checks of a NEW
- * change - a core's threads that disagree (the write is the repair), the clock bound, the EPP lock and list, passive mode - and
- * only need the CPU list. Same read back, same verdict (OK / MISMATCH / IOERR; REFUSED only when the kernel gave an errno and
- * nothing changed). Linked with the writers, so srs-burnerd only. */
-int  cpw_ps_return_boost(const char *root, int on, char *why, size_t n);
-int  cpw_ps_return_epp(const char *root, const char *word, char *why, size_t n);
-int  cpw_ps_return_max(const char *root, int core, long khz, char *why, size_t n);
+/* The same three for a RETURN: the session puts its START values back. A return takes the START RECORD (a cpw_ps_state read when the
+ * session began, the caller may fill req_max_khz / req_min_khz from its own record) and writes ONLY what that record holds - boost
+ * start->boost, each thread's own start EPP word (start->epp_code), each core's start highest clock (start->req_max_khz[core], else
+ * start->max_khz[core]) - so a value outside the record cannot be passed in. They are never refused for a half-changed or passive PC:
+ * they skip the new-change checks (threads that disagree, the clock bound, the EPP lock, passive mode); only the grant (policy0 ..
+ * policy15) and a record that does not fit this PC (another core count) stop them. A return that wrote still reads back and compares
+ * the WHOLE state: it reports
+ *   OK        the whole state is clean and as recorded (a boost-on and a max clock are checked exactly against the record's requests)
+ *   MISMATCH  it WROTE, but the state is not clean - another core is still half-changed, the mode is not active, a program interfered;
+ *             this is not "nothing was done": THE RETURN LOOP (Task 6/7) MUST GO ON THROUGH EVERY RETURN of the session whatever an
+ *             earlier one said, and only then report the session as not clean
+ *   REFUSED   the kernel gave an errno and nothing changed;  IOERR  the files could not be read.
+ * Linked with the writers, so srs-burnerd only. Mixed concrete EPP words at the start (policies with different words) are put back
+ * per policy by cpw_ps_return_epp; a NEW EPP change on such a PC is allowed because of that. */
+int  cpw_ps_return_boost(const char *root, const cpw_ps_state *start, char *why, size_t n);
+int  cpw_ps_return_epp(const char *root, const cpw_ps_state *start, char *why, size_t n);
+int  cpw_ps_return_max(const char *root, const cpw_ps_state *start, int core, char *why, size_t n);
 
 /* cpu_pstate.c: */
 /* The whole state the kernel should show after ONE write: the asked item changed, everything else unchanged, except what the

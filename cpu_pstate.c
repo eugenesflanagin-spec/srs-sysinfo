@@ -53,17 +53,18 @@ static void why_set(cpw_ps_state *s, int hard, const char *fmt, ...)
 }
 
 static const char *const CONCRETE_EPP[] = { "performance", "balance_performance", "balance_power", "power", NULL };
-static int epp_concrete(const char *w)
+static int epp_code_of(const char *w)   /* 0..3, or -1 */
 {
     int i;
-    for (i = 0; CONCRETE_EPP[i]; i++) if (!strcmp(w, CONCRETE_EPP[i])) return 1;
-    return 0;
+    for (i = 0; CONCRETE_EPP[i]; i++) if (!strcmp(w, CONCRETE_EPP[i])) return i;
+    return -1;
 }
 
 int cpw_ps_read(const char *root, cpw_ps_state *s)
 {
     ct_core cores[CT_MAX_CORES];
-    int n, i, j, first = 1, gov_perf = 0, gov_mixed = 0, epp_found = 0, epp_noncon = 0;
+    int n, i, j, first = 1, gov_perf = 0, gov_mixed = 0, epp_found = 0, epp_noncon = 0, bad_cpu = -1;
+    char bad_word[CPW_EPP_MAX] = "";
     long v;
     char g[24], e[CPW_EPP_MAX], bad[40] = "";
     if (!s) return -1;
@@ -103,9 +104,11 @@ int cpw_ps_read(const char *root, cpw_ps_state *s)
                 if (!strcmp(g, "performance")) gov_perf = 1;
             }
             if (rd_long(root, "cpufreq/policy%d/boost", cpu, &v) == 0 && s->boost >= 0 && v != s->boost) s->boost_mixed = 1;
+            s->epp_code[i][j] = -1;
             if (rd_str(root, "cpufreq/policy%d/energy_performance_preference", cpu, e, sizeof e) == 0) {
                 epp_found = 1;
-                if (!epp_concrete(e)) epp_noncon = 1;
+                s->epp_code[i][j] = (signed char)epp_code_of(e);
+                if (s->epp_code[i][j] < 0) { if (!epp_noncon) { bad_cpu = cpu; snprintf(bad_word, sizeof bad_word, "%s", e); } epp_noncon = 1; }
                 if (first) snprintf(s->epp, sizeof s->epp, "%s", e);
                 else if (strcmp(e, s->epp)) s->epp_mixed = 1;
             }
@@ -125,9 +128,10 @@ int cpw_ps_read(const char *root, cpw_ps_state *s)
         snprintf(s->epp_why, sizeof s->epp_why, (s->mode[0] || !strncmp(s->driver, "amd-pstate", 10)) ? "EPP is used only in amd_pstate's active mode" : "this PC's CPU driver has no EPP setting");
     } else if (epp_noncon) {
         s->epp_locked = 1;
-        snprintf(s->epp_why, sizeof s->epp_why, "this PC's EPP (%.40s) is not one SRS can put back; SRS changes EPP only from performance, balance_performance, balance_power or power", s->epp);
+        snprintf(s->epp_why, sizeof s->epp_why, "this PC's EPP is not one SRS can put back (policy%d reads '%.40s'); SRS changes EPP only when every policy reads performance, balance_performance, balance_power or power", bad_cpu, bad_word);
     } else if (gov_perf) {
         s->epp_locked = 1;
+        s->epp_lock_gov = 1;
         snprintf(s->epp_why, sizeof s->epp_why, "the 'performance' governor holds EPP at performance");
     }
     if (!strncmp(s->driver, "amd-pstate", 10) && s->mode[0] && strcmp(s->mode, "active"))
@@ -169,7 +173,11 @@ void cpw_ps_expect(const cpw_ps_state *before, int what, int on, const char *epp
             apply_requests(&x, i, top);
         }
     } else if (what == CPW_W_EPP) {
-        if (epp) snprintf(x.epp, sizeof x.epp, "%s", epp);
+        if (epp) {
+            int c = epp_code_of(epp), k;
+            snprintf(x.epp, sizeof x.epp, "%s", epp);
+            for (i = 0; i < x.n; i++) for (k = 0; k < x.ncpu[i]; k++) x.epp_code[i][k] = (signed char)c;
+        }
         x.epp_mixed = 0;
     } else if (what == CPW_W_MAX) {
         for (i = 0; i < x.n; i++)
@@ -191,6 +199,10 @@ int cpw_ps_equal(const cpw_ps_state *a, const cpw_ps_state *b)
     if (a->ok != b->ok || a->n != b->n || a->boost != b->boost || a->boost_mixed != b->boost_mixed || a->epp_mixed != b->epp_mixed ||
         strcmp(a->epp, b->epp) || strcmp(a->governor, b->governor) || strcmp(a->driver, b->driver) || strcmp(a->mode, b->mode) ||
         a->nominal_khz != b->nominal_khz) return 0;
+    for (i = 0; i < a->n; i++) {
+        int k;
+        for (k = 0; k < a->ncpu[i] && k < CT_MAX_SMT; k++) if (a->epp_code[i][k] != b->epp_code[i][k]) return 0;
+    }
     for (i = 0; i < a->n; i++)
         if (a->max_khz[i] != b->max_khz[i] || a->top_khz[i] != b->top_khz[i] || a->min_khz[i] != b->min_khz[i] ||
             a->smin_khz[i] != b->smin_khz[i] || a->floor_khz[i] != b->floor_khz[i] || a->pmax_khz[i] != b->pmax_khz[i]) return 0;
@@ -208,8 +220,13 @@ int cpw_ps_same(const cpw_ps_state *got, const cpw_ps_state *expect, char *diff,
     if (strcmp(got->governor, expect->governor)) DIFF("the governor reads '%s', expected '%s' (another program changed it)", got->governor, expect->governor);
     if (got->boost != expect->boost) DIFF("boost reads %d, expected %d", got->boost, expect->boost);
     if (got->boost_mixed) DIFF("the policies' own boost files differ from the global boost switch");
-    if (got->epp_mixed) DIFF("two policies show different EPP words");
+    if (got->epp_mixed != expect->epp_mixed) DIFF("the policies' EPP words %s", got->epp_mixed ? "differ (two policies show different words)" : "no longer differ as at the start");
     if (expect->epp[0] && strcmp(got->epp, expect->epp)) DIFF("EPP reads '%s', expected '%s'", got->epp, expect->epp);
+    for (i = 0; i < got->n; i++) {
+        int k;
+        for (k = 0; k < got->ncpu[i] && k < CT_MAX_SMT; k++)
+            if (got->epp_code[i][k] != expect->epp_code[i][k]) DIFF("cpu%d's EPP reads a different word than expected", got->cpu[i][k]);
+    }
     for (i = 0; i < got->n; i++) {
         long d = got->max_khz[i] - expect->max_khz[i];
         if (d < 0) d = -d;

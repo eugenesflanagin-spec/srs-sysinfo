@@ -13,7 +13,7 @@
 #   STATIC   unit-cpufreq-paths: the service unit's chain D block lists exactly 1 + 2 x 16 cpufreq files (boost, and for
 #            N = 0..15 policyN/energy_performance_preference and policyN/scaling_max_freq), no folder, and its comment names
 #            the older header lines it overrides; no other ReadWritePaths line names cpufreq.
-#            client-has-no-writer (M14): nm of the native srs-gui and sysreport-search shows no cpw_ps_set_ symbol (and shows
+#            client-has-no-writer (M14): nm of the native srs-gui and sysreport-search shows no cpw_ps_set_ / cpw_ps_return_ symbol (and shows
 #            cpw_ps_read, so nm could read them); nm of srs-burnerd shows all three; cpu_pstate_w.c is named only in the Makefile
 #            lines of srs-burnerd's own list, its library list and the unit's test; no other source names a writer; cpu_pstate.c
 #            opens nothing for writing; cpu_pstate_w.c names only the three files.
@@ -169,18 +169,23 @@ for b in srs-gui sysreport-search; do
     f="$dist/native/$b"
     if [ ! -x "$f" ]; then fail "client-has-no-writer: $f is not built (make native)"; continue; fi
     if [ "$(nm_has "$f" ' [Tt] cpw_ps_read$')" -ge 1 ]; then ok "client-has-no-writer: nm of $b reads (cpw_ps_read is in it), so the next check can see symbols"; else fail "client-has-no-writer: nm of $b shows no cpw_ps_read (stripped? the check would be blind)"; fi
-    if [ "$(nm_has "$f" 'cpw_ps_set_')" -eq 0 ]; then ok "  $b has no cpw_ps_set_ symbol"; else fail "  $b HAS a cpufreq writer:"; nm -C "$f" | grep 'cpw_ps_set_'; fi
+    if [ "$(nm_has "$f" 'cpw_ps_(set|return)_')" -eq 0 ]; then ok "  $b has no cpw_ps_set_ / cpw_ps_return_ symbol"; else fail "  $b HAS a cpufreq writer:"; nm -C "$f" | grep -E 'cpw_ps_(set|return)_'; fi
 done
 f="$dist/native/srs-burnerd"
-if [ -x "$f" ] && [ "$(nm_has "$f" ' [Tt] cpw_ps_set_(boost|epp|max)$')" -eq 3 ]; then ok "  srs-burnerd has all three writers (boost, epp, max)"; else fail "  srs-burnerd lacks one of cpw_ps_set_boost / _epp / _max (or is not built)"; fi
+if [ -x "$f" ] && [ "$(nm_has "$f" ' [Tt] cpw_ps_(set_(boost|epp|max)|return_(boost|epp|max))$')" -eq 6 ]; then ok "  srs-burnerd has all six writers (set and return: boost, epp, max)"; else fail "  srs-burnerd lacks one of the six cpw_ps_set_* / cpw_ps_return_* writers (or is not built)"; fi
 # the same by source, so a build with stripped binaries still fails: nothing but srs-burnerd's own files names a writer
-bad=$(grep -lE 'cpw_ps_set_(boost|epp|max)' ./*.c ./*.h 2>/dev/null | grep -vxE '\./(cpu_pstate_w\.c|cpu_pstate\.h|srs_burnerd\.c|burnerd_[a-z_]+\.(c|h))' || true)
+allow='\./(cpu_pstate_w\.c|cpu_pstate\.h|srs_burnerd\.c|burnerd_[a-z_]+\.(c|h))'
+src_leaks() { grep -lE 'cpw_ps_(set|return)_(boost|epp|max)' "$@" 2>/dev/null | grep -vxE "$allow" || true; }
+bad=$(src_leaks ./*.c ./*.h)
 if [ -n "$bad" ]; then fail "client-has-no-writer: a source other than cpu_pstate_w.c / cpu_pstate.h / srs-burnerd's own files names a writer: $bad"; else ok "  no source outside cpu_pstate_w.c, cpu_pstate.h and srs-burnerd's own files names a cpw_ps_set_ writer"; fi
 # self-tests (planted): the nm leg must fire on a binary that HAS the writers (srs-burnerd, standing in for a leaky client), and the
 # source leg on a scratch source that calls one
-if [ -x "$dist/native/srs-burnerd" ] && [ "$(nm_has "$dist/native/srs-burnerd" 'cpw_ps_set_')" -ge 1 ]; then ok "  self-test: the client nm check fires on a binary that has the writers (srs-burnerd, planted)"; else fail "  self-test: the client nm check did NOT fire on srs-burnerd"; fi
-printf 'int f(void){ return cpw_ps_set_max("", 0, 1, 0, 0); }\n' >"$tmp/sec_cpu.c"
-if [ -n "$(grep -lE 'cpw_ps_set_(boost|epp|max)' "$tmp/sec_cpu.c" | grep -vxE '\./(cpu_pstate_w\.c|cpu_pstate\.h|srs_burnerd\.c|burnerd_[a-z_]+\.(c|h))')" ]; then ok "  self-test: the source check fires on a planted sec_cpu.c that calls a writer (scratch copy)"; else fail "  self-test: the source check did NOT fire on a planted client source"; fi
+if [ -x "$dist/native/srs-burnerd" ] && [ "$(nm_has "$dist/native/srs-burnerd" 'cpw_ps_(set|return)_')" -ge 1 ]; then ok "  self-test: the client nm check fires on a binary that has the writers (srs-burnerd, planted)"; else fail "  self-test: the client nm check did NOT fire on srs-burnerd"; fi
+# the allow-list itself: a scratch folder with an allowed file that names a writer (must NOT be listed) and a client file that does (must be)
+mkdir -p "$tmp/srcs" && printf 'int f(void){ return cpw_ps_return_max(0, 0, 0, 0, 0); }\n' >"$tmp/srcs/sec_cpu.c" && printf 'int g(void){ return cpw_ps_set_boost(0, 1, 0, 0); }\n' >"$tmp/srcs/cpu_pstate_w.c" && printf 'int h(void){ return cpw_ps_return_epp(0, 0, 0, 0); }\n' >"$tmp/srcs/burnerd_cpu.c"
+if [ "$(cd "$tmp/srcs" && src_leaks ./*.c)" = "./sec_cpu.c" ]; then ok "  self-test: the source check lists only a planted client file (sec_cpu.c calling cpw_ps_return_max) and passes the allowed cpu_pstate_w.c and burnerd_cpu.c"; else fail "  self-test: the source allow-list does not behave on the scratch folder"; fi
+# the return writers take the START RECORD, never a free value: their prototypes have no khz / word / on parameter (N-2)
+if grep -E '^int +cpw_ps_return_(boost|epp|max)\(' cpu_pstate.h | grep -q 'const cpw_ps_state \*start' && ! grep -E '^int +cpw_ps_return_(boost|epp|max)\(' cpu_pstate.h | grep -qE 'khz|word|int on'; then ok "  the return writers take a start record and no free value (cpw_ps_return_boost / _epp / _max)"; else fail "  a return writer takes a free value or no start record"; fi
 # the Makefile: cpu_pstate_w.c only on srs-burnerd's lists and the unit's rule
 mk_check() {   # $1 = a Makefile; prints the lines that name cpu_pstate_w.c outside the three allowed places
     grep -n 'cpu_pstate_w\.c' "$1" | grep -vE '^[0-9]+:(BURNERD[[:space:]]*:=|BURNERDLIB[[:space:]]*:=|[^[:space:]:]*cpu-pstate-unit:|[[:space:]]*\$\(CC\).*tests/cpu_pstate_unit\.c|# )' || true

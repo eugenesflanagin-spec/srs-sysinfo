@@ -398,16 +398,19 @@ static void t_ps_max_top_now(void)
 static void t_ps_max_above_ceiling(void)
 {
     fake_cpufreq_cfg c;
-    cpw_ps_state s;
+    cpw_ps_state s, st;
     char why[300] = "";
     int ok;
     printf("== t_ps_max_above_ceiling (kernel source, research B.3; L14)\n");
     fake_cpufreq_defaults(&c);
     new_machine(&c);
+    cpw_ps_read(root, &s);
+    s.req_max_khz[1] = 5000000;   /* the session's record: core 1 started at 5000000 */
+    st = s;
     CHECK(cpw_ps_set_boost(root, 0, why, sizeof why) == CPW_PS_OK, "boost off");
     CHECK(cpw_ps_set_max(root, 1, 5000000, why, sizeof why) == CPW_PS_REFUSED && strstr(why, "above the highest clock in effect now") && log_count("scaling_max_freq") == 0,
           "a NEW max clock above the boost-off ceiling is refused before any write (L14, in the writer)");
-    CHECK(cpw_ps_return_max(root, 1, 5000000, why, sizeof why) == CPW_PS_OK, "a RETURN may write a start value above the boost-off ceiling: accepted and verified (it reads as the ceiling)");
+    CHECK(cpw_ps_return_max(root, &st, 1, why, sizeof why) == CPW_PS_OK && log_count("scaling_max_freq\t5000000\tok") == 2, "a RETURN writes the RECORD's start value (5000000) above the boost-off ceiling: accepted and verified (it reads as the ceiling)");
     cpw_ps_read(root, &s);
     CHECK(s.max_khz[1] == 4201000, "  it reads as the ceiling (clamped), not as asked");
     CHECK(cpw_ps_set_boost(root, 1, why, sizeof why) == CPW_PS_OK, "boost on again");
@@ -569,14 +572,16 @@ static void t_ps_one_sibling(void)   /* C-1 */
 static void t_ps_bounds(void)   /* I-1 */
 {
     fake_cpufreq_cfg c;
+    cpw_ps_state st;
     char why[300] = "";
     printf("== t_ps_bounds (I-1: never beyond policy15)\n");
     fake_cpufreq_defaults(&c);
     c.ncore = 12;   /* 24 threads: policy16 .. policy23 are not granted */
     new_machine(&c);
+    cpw_ps_read(root, &st);
     CHECK(cpw_ps_set_epp(root, "performance", why, sizeof why) == CPW_PS_REFUSED && strstr(why, "policy15") && log_count("energy_performance_preference") == 0, "EPP on a 24-thread PC: refused before any write");
     CHECK(cpw_ps_set_max(root, 5, 4400000, why, sizeof why) == CPW_PS_REFUSED && strstr(why, "cpu17") && log_count("scaling_max_freq") == 0, "core 5 (cpu5 + cpu17): refused before any write");
-    CHECK(cpw_ps_return_max(root, 5, 4400000, why, sizeof why) == CPW_PS_REFUSED && log_count("scaling_max_freq") == 0, "a return is held to the same grant (no write beyond policy15)");
+    CHECK(cpw_ps_return_max(root, &st, 5, why, sizeof why) == CPW_PS_REFUSED && log_count("scaling_max_freq") == 0, "a return is held to the same grant (no write beyond policy15)");
     CHECK(cpw_ps_set_max(root, 40, 4400000, why, sizeof why) == CPW_PS_REFUSED && strstr(why, "does not exist"), "a core that does not exist: refused");
 }
 
@@ -657,30 +662,108 @@ static void t_ps_epp_noncon(void)   /* I-4 */
     }
 }
 
-static void t_ps_return(void)   /* I-6 */
+static void t_ps_return(void)   /* I-6, N-1, N-2 */
 {
     fake_cpufreq_cfg c;
-    cpw_ps_state g;
+    cpw_ps_state g, st;
     char why[300] = "";
-    printf("== t_ps_return (a return is never refused for a half-changed state)\n");
+    printf("== t_ps_return (a return is never refused for a half-changed state; it writes only the record)\n");
     fake_cpufreq_defaults(&c);
     new_machine(&c);
+    cpw_ps_read(root, &st);   /* the session's start record */
     fault("sysfs-max-one-sibling");
     CHECK(cpw_ps_set_max(root, 3, 4400000, why, sizeof why) == CPW_PS_MISMATCH, "a partial max write leaves core 3's threads different");
     fault(NULL);
     CHECK(cpw_ps_set_boost(root, 0, why, sizeof why) == CPW_PS_REFUSED && strstr(why, "core 3") && log_count("cpufreq/boost") == 0, "a NEW change on such a state is refused (the sentence names core 3)");
     CHECK(cpw_ps_set_max(root, 2, 4400000, why, sizeof why) == CPW_PS_REFUSED, "  a new max clock on another core too");
-    CHECK(cpw_ps_return_max(root, 3, 5053000, why, sizeof why) == CPW_PS_OK, "the RETURN writes the start value to both siblings: repaired, OK");
+    CHECK(cpw_ps_return_max(root, &st, 3, why, sizeof why) == CPW_PS_OK, "the RETURN writes the RECORD's start value to both siblings: repaired, OK");
     CHECK(policy_val(3, "scaling_max_freq") == 5053000 && policy_val(11, "scaling_max_freq") == 5053000, "  cpu3 and cpu11 show it");
     cpw_ps_read(root, &g);
     CHECK(g.ok, "  the state reads ok again");
     CHECK(cpw_ps_set_boost(root, 0, why, sizeof why) == CPW_PS_OK, "and new changes work again");
+    /* N-1: two half-changed cores returned one by one: the first return WROTE but reports not clean, the loop goes on, the last is OK */
     new_machine(&c);
+    cpw_ps_read(root, &st);
+    fake_cpufreq_put(root, "cpufreq/policy3/scaling_max_freq", "4400000\n");
+    fake_cpufreq_put(root, "cpufreq/policy5/scaling_max_freq", "4300000\n");
+    CHECK(cpw_ps_return_max(root, &st, 3, why, sizeof why) == CPW_PS_MISMATCH && strstr(why, "core 5") && policy_val(3, "scaling_max_freq") == 5053000 && policy_val(11, "scaling_max_freq") == 5053000,
+          "two cores half-changed: the first return WROTE both siblings of core 3 and says MISMATCH naming core 5 (written, state not clean)");
+    CHECK(cpw_ps_return_max(root, &st, 5, why, sizeof why) == CPW_PS_OK && policy_val(5, "scaling_max_freq") == 5053000 && policy_val(13, "scaling_max_freq") == 5053000,
+          "  the loop goes on: the second return is OK, the whole state is clean");
+    /* a boost return is written even while a core is half-changed */
+    new_machine(&c);
+    cpw_ps_read(root, &st);
+    st.boost = 0;   /* a record that started with boost off */
     fault("sysfs-max-one-sibling");
     cpw_ps_set_max(root, 3, 4400000, why, sizeof why);
     fault(NULL);
-    cpw_ps_return_boost(root, 0, why, sizeof why);
-    CHECK(log_count("cpufreq/boost\t0\tok") == 1, "a boost return is WRITTEN even while a core is half-changed (its verdict is then honest: not OK)");
+    cpw_ps_return_boost(root, &st, why, sizeof why);
+    CHECK(log_count("cpufreq/boost\t0\tok") == 1, "a boost return is WRITTEN even while a core is half-changed (the verdict is not OK there)");
+    /* N-2: no free value; the record is the only source */
+    new_machine(&c);
+    cpw_ps_read(root, &st);
+    st.req_max_khz[2] = 4400000;
+    CHECK(cpw_ps_return_max(root, &st, 2, why, sizeof why) == CPW_PS_OK && policy_val(2, "scaling_max_freq") == 4400000 && policy_val(10, "scaling_max_freq") == 4400000 && log_count("scaling_max_freq") == 2,
+          "the return writes exactly the record's value (there is no value parameter)");
+    CHECK(cpw_ps_return_max(root, NULL, 2, why, sizeof why) == CPW_PS_IOERR && cpw_ps_return_epp(root, NULL, why, sizeof why) == CPW_PS_IOERR && cpw_ps_return_boost(root, NULL, why, sizeof why) == CPW_PS_IOERR && log_count("scaling_max_freq") == 2 && log_count("cpufreq/boost") == 0,
+          "no record: nothing is written");
+    st.n = 7;
+    CHECK(cpw_ps_return_max(root, &st, 2, why, sizeof why) == CPW_PS_IOERR && strstr(why, "does not fit"), "a record from another PC (7 cores): nothing is written");
+    /* N-2 + concern 1: a boost-on return is checked EXACTLY against the record's requests */
+    new_machine(&c);
+    cpw_ps_read(root, &st);
+    st.req_max_khz[1] = 4000000;
+    cpw_ps_set_boost(root, 0, why, sizeof why);
+    fault("sysfs-max-lost-on-boost");
+    CHECK(cpw_ps_return_boost(root, &st, why, sizeof why) == CPW_PS_MISMATCH && strstr(why, "highest clock"), "boost back on under 'the request is lost': the record catches it (MISMATCH) - the new-change boost-on could not");
+    usleep(40000);
+}
+
+static void t_ps_epp_lock_all(void)   /* N-3 */
+{
+    fake_cpufreq_cfg c;
+    cpw_ps_state s, st;
+    char why[300] = "", w[80];
+    printf("== t_ps_epp_lock_all (the EPP lock is judged on EVERY policy)\n");
+    fake_cpufreq_defaults(&c);
+    c.governor = "powersave"; c.epp = "balance_performance";
+    new_machine(&c);
+    fake_cpufreq_put(root, "cpufreq/policy5/energy_performance_preference", "dynamic(profile:balance_performance)\n");
+    cpw_ps_read(root, &s);
+    CHECK(s.epp_locked && !s.epp_lock_gov && strstr(s.epp_why, "policy5") && strstr(s.epp_why, "dynamic(profile"), "policy5 reads dynamic(profile:x): EPP is locked for the whole PC, the sentence names policy5");
+    CHECK(cpw_ps_set_epp(root, "performance", why, sizeof why) == CPW_PS_REFUSED && cpw_ps_set_epp(root, "power", why, sizeof why) == CPW_PS_REFUSED && log_count("energy_performance_preference") == 0,
+          "performance and power are both refused, nothing written (the lock is not passed with \"performance\")");
+    /* mixed concrete words: allowed, and the return puts each policy's own word back */
+    new_machine(&c);
+    fake_cpufreq_put(root, "cpufreq/policy5/energy_performance_preference", "power\n");
+    cpw_ps_read(root, &st);
+    CHECK(st.epp_mixed && !st.epp_locked && st.epp_code[5][0] == 3 && st.epp_code[0][0] == 1, "policy5 = power, the others balance_performance: mixed, not locked, each policy's word recorded");
+    CHECK(cpw_ps_set_epp(root, "balance_power", why, sizeof why) == CPW_PS_OK, "a change is allowed (the return can put each word back)");
+    policy_word(5, "energy_performance_preference", w, sizeof w);
+    CHECK(!strcmp(w, "balance_power"), "  every policy now reads balance_power");
+    CHECK(cpw_ps_return_epp(root, &st, why, sizeof why) == CPW_PS_OK, "the return writes each policy's OWN start word ...");
+    policy_word(5, "energy_performance_preference", w, sizeof w);
+    CHECK(!strcmp(w, "power"), "  policy5 reads power again");
+    policy_word(0, "energy_performance_preference", w, sizeof w);
+    CHECK(!strcmp(w, "balance_performance"), "  and the others balance_performance again");
+    cpw_ps_read(root, &s);
+    CHECK(s.epp_mixed && cpw_ps_equal(&s, &st), "  the whole state is as at the start");
+}
+
+static void t_ps_folder_link(void)   /* M-b */
+{
+    fake_cpufreq_cfg c;
+    cpw_ps_state before, after;
+    char why[300] = "";
+    printf("== t_ps_folder_link (a link in place of a policy FOLDER is not followed)\n");
+    fake_cpufreq_defaults(&c);
+    new_machine(&c);
+    fake_cpufreq_rename(root, "cpufreq/policy0", "cpufreq/policy0.real");
+    fake_cpufreq_symlink(root, "cpufreq/policy0", "policy1");
+    cpw_ps_read(root, &before);
+    CHECK(cpw_ps_set_max(root, 0, 4800000, why, sizeof why) == CPW_PS_REFUSED && strstr(why, "ENOTDIR") && log_count("scaling_max_freq") == 0, "policy0 is a link to policy1: not opened (ENOTDIR), nothing written, the sentence says so");
+    cpw_ps_read(root, &after);
+    CHECK(cpw_ps_equal(&before, &after), "  and policy1 did not change");
 }
 
 static void t_ps_bound_unknown(void)   /* I-7 */
@@ -700,7 +783,8 @@ static void t_ps_bound_unknown(void)   /* I-7 */
           "no amd_pstate_lowest_nonlinear_freq: nothing is allowed (fails closed), not even a sane value");
     CHECK(cpw_ps_max_allowed(&s, 0, 4800000, 4800000, why, sizeof why) == 1, "  except the start value");
     CHECK(cpw_ps_set_max(root, 2, 4800000, why, sizeof why) == CPW_PS_REFUSED && log_count("scaling_max_freq") == 0, "  the writer refuses a new change there");
-    CHECK(cpw_ps_return_max(root, 2, 4800000, why, sizeof why) == CPW_PS_OK, "  the return still writes");
+    s.req_max_khz[2] = 4800000;
+    CHECK(cpw_ps_return_max(root, &s, 2, why, sizeof why) == CPW_PS_OK, "  the return still writes the record's value");
 }
 
 static void t_ps_default_min(void)   /* I-3 */
@@ -737,7 +821,7 @@ static const struct { const char *name; test_fn fn; } TESTS[] = {
     { "t_ps_siblings_disagree", t_ps_siblings_disagree }, { "t_ps_passive", t_ps_passive }, { "t_ps_max_top_now", t_ps_max_top_now },
     { "t_ps_max_above_ceiling", t_ps_max_above_ceiling }, { "t_ps_same_rules", t_ps_same_rules }, { "t_ps_no_boost_file", t_ps_no_boost_file },
     { "t_ps_one_sibling", t_ps_one_sibling }, { "t_ps_bounds", t_ps_bounds }, { "t_ps_max_lag", t_ps_max_lag }, { "t_ps_boost_lag", t_ps_boost_lag },
-    { "t_ps_epp_noncon", t_ps_epp_noncon }, { "t_ps_return", t_ps_return }, { "t_ps_bound_unknown", t_ps_bound_unknown }, { "t_ps_default_min", t_ps_default_min },
+    { "t_ps_epp_noncon", t_ps_epp_noncon }, { "t_ps_epp_lock_all", t_ps_epp_lock_all }, { "t_ps_folder_link", t_ps_folder_link }, { "t_ps_return", t_ps_return }, { "t_ps_bound_unknown", t_ps_bound_unknown }, { "t_ps_default_min", t_ps_default_min },
     { "t_ps_symlink", t_ps_symlink }, { "t_ps_fake_kernel", t_ps_fake_kernel }, { "t_ps_fake_forbidden", t_ps_fake_forbidden },
 };
 

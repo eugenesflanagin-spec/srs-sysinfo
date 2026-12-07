@@ -273,6 +273,13 @@ int fake_cpufreq_symlink(const char *root, const char *rel, const char *target)
     snprintf(p, sizeof p, "%s/sys/devices/system/cpu/%s", root, rel);
     return (int)syscall(SYS_symlinkat, target, AT_FDCWD, p);
 }
+int fake_cpufreq_rename(const char *root, const char *from, const char *to)
+{
+    char a[900], b[900];
+    snprintf(a, sizeof a, "%s/sys/devices/system/cpu/%s", root, from);
+    snprintf(b, sizeof b, "%s/sys/devices/system/cpu/%s", root, to);
+    return (int)syscall(SYS_renameat, AT_FDCWD, a, AT_FDCWD, b);
+}
 int fake_cpufreq_rm(const char *root, const char *rel)
 {
     char p[900];
