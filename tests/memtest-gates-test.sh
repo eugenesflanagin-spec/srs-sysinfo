@@ -98,14 +98,16 @@ for c in gpu gpu-burn; do
     else bad "$c --list: rc=$rc: $(head -c 300 <<<"$out")"; fi
 done
 # a "--list" that is an option's VALUE must not skip the gate (it would start an all-thread load): still refused, nothing starts
-for row in "work --threads --list --yes" "storage --dir --list --yes"; do
+for row in "work --threads --list --yes" "storage --dir --list --yes" "work --threads --help --yes" "compute --threads --help --yes"; do
     # shellcheck disable=SC2086
     out=$(cli $row); rc=$?
     if [ $rc = 2 ] && grep -q "^${row%% *}: not started - .*Memory Test" <<<"$out"; then ok "$row: still refused"
     else bad "$row: rc=$rc: $(head -c 300 <<<"$out")"; fi
 done
-out=$(cli burn --help); rc=$?
-if [ $rc = 0 ] && ! grep -q "not started" <<<"$out"; then ok "burn --help is not refused"; else bad "burn --help: rc=$rc"; fi
+for c in burn work; do
+    out=$(cli "$c" --help); rc=$?
+    if [ $rc = 0 ] && ! grep -q "not started" <<<"$out" && grep -qi "usage" <<<"$out"; then ok "$c --help is not refused"; else bad "$c --help: rc=$rc: $(head -c 200 <<<"$out")"; fi
+done
 unhold memtest.lock
 
 echo "== command line: the Core Cycler and the CO search are named by their lock files"

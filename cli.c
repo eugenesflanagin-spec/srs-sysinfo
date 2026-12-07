@@ -6074,9 +6074,10 @@ int srs_cli_main(int argc, char **argv)
         int k, is_load = 0, help = 0, yes = 0, rc;
         for (k = 0; load[k]; k++) if (!strcmp(cmd, load[k])) is_load = 1;
         for (k = 2; k < argc; k++) {
-            if (!strcmp(argv[k], "-h") || !strcmp(argv[k], "--help")) help = 1;
             if (!strcmp(argv[k], "--yes") || !strcmp(argv[k], "-y")) yes = 1;
         }
+        /* help starts no load, but only as the command's sole argument: a "--help" that is an option's value must not skip the gate */
+        help = argc == 3 && (!strcmp(argv[2], "-h") || !strcmp(argv[2], "--help"));
         if (is_load && !help) {
             char who[100], what[300];
             int pid = 0;
