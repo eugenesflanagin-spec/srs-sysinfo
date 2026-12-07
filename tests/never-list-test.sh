@@ -1,17 +1,29 @@
 #!/bin/sh
 # tests/never-list-test.sh - chain D (4.0 CPU writes), M11: the NEVER-list guard.
-#   usage: tests/never-list-test.sh DIST/test/cpw-limits-unit DIST/test/fake-sysfs.so
+#   usage: DIST=dist tests/never-list-test.sh DIST/test/cpw-limits-unit DIST/test/fake-sysfs.so [DIST/test/cpu-pstate-unit]
 # RUNTIME: runs t_lim_set_logged of the limit unit and greps its made-up SMU log for FORBIDDEN / BLOCKED (there must be none;
 #   the log must also hold the set lines, so an empty log cannot pass). Later D tasks add their suites' logs here.
 # STATIC: (1) no never-list ID as a hex literal in D's RSMU table rows (cpu_smu.c's chain D block, the chain D rows of
 #   cpu_smu_msgs.c's central list); (2) no open / openat / fopen of a path containing /msr with a write mode in any *.c;
 #   (3) no mp1_smu_cmd / hsmp_smu_cmd in any D file; (4) srs-burnerd.service.in keeps PrivateDevices=yes and grants no /dev
 #   path and no device.
+# Task 4 (the kernel power files; needs the third argument and DIST/native built):
+#   RUNTIME  cpufreq-logs: the whole cpu-pstate-unit run (every test but the one that opens forbidden files on purpose) has
+#            no FORBIDDEN / BLOCKED line, and its log holds the boost, EPP and highest-clock writes.
+#   STATIC   unit-cpufreq-paths: the service unit's chain D block lists exactly 1 + 2 x 16 cpufreq files (boost, and for
+#            N = 0..15 policyN/energy_performance_preference and policyN/scaling_max_freq), no folder, and its comment names
+#            the older header lines it overrides; no other ReadWritePaths line names cpufreq.
+#            client-has-no-writer (M14): nm of the native srs-gui and sysreport-search shows no cpw_ps_set_ symbol (and shows
+#            cpw_ps_read, so nm could read them); nm of srs-burnerd shows all three; cpu_pstate_w.c is named only in the Makefile
+#            lines of srs-burnerd's own list, its library list and the unit's test; no other source names a writer; cpu_pstate.c
+#            opens nothing for writing; cpu_pstate_w.c names only the three files.
 # No SMU, no MSR, no load: the unit uses the made-up SMU only.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 unit=${1:?usage: never-list-test.sh UNIT FAKE_SYSFS_SO}
 shim=${2:?usage: never-list-test.sh UNIT FAKE_SYSFS_SO}
+psunit=${3:-}
+dist=${DIST:-dist}
 cd "$(dirname "$0")/.." || exit 2
 fails=0
 ok()   { echo "ok    $1"; }
@@ -85,11 +97,99 @@ if grep -v '^[[:space:]]*#' "$svc" | grep -E 'DeviceAllow|/dev/|^DevicePolicy' >
 else
     ok "$svc grants no /dev path and no device"
 fi
-if grep -v '^[[:space:]]*#' "$svc" | grep -E '^(ReadWritePaths|BindPaths|InaccessiblePaths)=' | grep -E 'cpufreq|/msr|hwmon/[^ ]*/pwm|(^|[= ])-?/dev(/| |$)' >/dev/null; then
-    fail "$svc's folder grants name cpufreq, msr, a fan file or /dev"
+# the folder grants, outside chain D's block: no cpufreq, msr, fan or /dev path (D's limits go through the RSMU files A already grants)
+sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" >"$tmp/svc_outside.txt"
+if grep -v '^[[:space:]]*#' "$tmp/svc_outside.txt" | grep -E '^[[:space:]]*(ReadWritePaths|BindPaths|InaccessiblePaths)=' | grep -E 'cpufreq|/msr|hwmon/[^ ]*/pwm|(^|[= ])-?/dev(/| |$)' >/dev/null; then
+    fail "$svc's folder grants outside chain D's block name cpufreq, msr, a fan file or /dev"
 else
-    ok "$svc's folder grants name no cpufreq, msr, fan or /dev path (D's limits go through the RSMU files A already grants)"
+    ok "$svc's folder grants outside chain D's block name no cpufreq, msr, fan or /dev path (D's limits go through the RSMU files A already grants)"
 fi
+# ... and the block itself: Task 4 (unit-cpufreq-paths)
+sed -n '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/p' "$svc" >"$tmp/svc_d.txt"
+if [ -s "$tmp/svc_d.txt" ]; then ok "unit-cpufreq-paths: chain D's block is in $svc"; else fail "unit-cpufreq-paths: chain D's block (# ==== chain D (4.0 CPU writes) ... # ==== end chain D ====) is missing from $svc"; fi
+grep -v '^#' "$tmp/svc_d.txt" | grep -E '^[[:space:]]*ReadWritePaths=' | sed 's/^[[:space:]]*ReadWritePaths=//' | tr ' ' '\n' | grep . >"$tmp/svc_paths.txt"
+{ echo "-/sys/devices/system/cpu/cpufreq/boost"
+  n=0; while [ $n -lt 16 ]; do
+      echo "-/sys/devices/system/cpu/cpufreq/policy$n/energy_performance_preference"
+      echo "-/sys/devices/system/cpu/cpufreq/policy$n/scaling_max_freq"
+      n=$((n + 1)); done; } | sort >"$tmp/svc_want.txt"
+sort "$tmp/svc_paths.txt" >"$tmp/svc_got.txt"
+np=$(grep -c . "$tmp/svc_got.txt")
+if [ "$np" -eq 33 ] && cmp -s "$tmp/svc_got.txt" "$tmp/svc_want.txt"; then
+    ok "unit-cpufreq-paths: exactly 33 files (boost + 16 x EPP + 16 x scaling_max_freq), each with the \"-\" prefix, no more"
+else
+    fail "unit-cpufreq-paths: the block lists $np paths, not exactly the 33 expected:"; diff "$tmp/svc_want.txt" "$tmp/svc_got.txt" | head -10
+fi
+if grep -E '/(boost|energy_performance_preference|scaling_max_freq)$' "$tmp/svc_got.txt" | wc -l | grep -qx 33 && ! grep -vE '/(boost|energy_performance_preference|scaling_max_freq)$' "$tmp/svc_got.txt" | grep -q .; then
+    ok "  every path ends in a file name (boost, energy_performance_preference or scaling_max_freq): no folder"
+else
+    fail "  a path of the block is a folder or another file"
+fi
+if grep -c '^[[:space:]]*ReadWritePaths=' "$tmp/svc_d.txt" | grep -qx 1; then ok "  one ReadWritePaths= line in the block"; else fail "  the block must have exactly one ReadWritePaths= line"; fi
+if grep -q 'Capabilities: NONE \.\.\. writes only these files of an AMD card' "$tmp/svc_d.txt" && grep -q 'the CPU (but for the two ryzen_smu command files below)' "$tmp/svc_d.txt" && grep -q 'adds cpufreq write paths and so overrides the older header lines' "$tmp/svc_d.txt"; then
+    ok "  its comment says it adds cpufreq write paths and names the two older header lines it overrides"
+else
+    fail "  the block's comment must say \"adds cpufreq write paths and so overrides the older header lines\" and quote both header lines"
+fi
+# the older header lines are still there, unedited (IR-9 asks for them to be updated, not D)
+if sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" | grep -q 'Capabilities: NONE (on a PC with an NVIDIA card' && sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" | grep -q 'writes only these files of an AMD card' && sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" | grep -q 'the CPU (but for the two'; then
+    ok "  the older header lines are untouched (IR-9)"
+else
+    fail "  an older header line was edited (IR-9 is the integrator's)"
+fi
+# a self-test: the check must fire on a planted folder grant
+sed 's|-/sys/devices/system/cpu/cpufreq/boost |-/sys/devices/system/cpu/cpufreq /sys/devices/system/cpu/cpufreq/boost |' "$tmp/svc_d.txt" >"$tmp/svc_planted.txt"
+grep -v '^#' "$tmp/svc_planted.txt" | grep -E '^[[:space:]]*ReadWritePaths=' | sed 's/^[[:space:]]*ReadWritePaths=//' | tr ' ' '\n' | grep . | sort >"$tmp/svc_pl.txt"
+if ! cmp -s "$tmp/svc_pl.txt" "$tmp/svc_want.txt"; then ok "  self-test: the path check fires on a planted folder grant (scratch copy)"; else fail "  self-test: the path check did NOT fire on a planted folder grant"; fi
+
+# ---- Task 4: cpufreq-logs (runtime)
+if [ -n "$psunit" ]; then
+    if ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD="$shim" TMPDIR="$tmp" "$psunit" --copy-log "$tmp/pstate.log" >"$tmp/ps.out" 2>&1; then
+        ok "cpufreq-logs: cpu-pstate-unit passes"
+    else
+        fail "cpufreq-logs: cpu-pstate-unit failed"; tail -20 "$tmp/ps.out"
+    fi
+    if [ -s "$tmp/pstate.log" ] && grep -q 'cpufreq/boost' "$tmp/pstate.log" && grep -q 'energy_performance_preference' "$tmp/pstate.log" && grep -q 'scaling_max_freq' "$tmp/pstate.log"; then
+        ok "  its log holds boost, EPP and highest-clock writes (an empty log cannot pass)"
+    else
+        fail "  its log is empty or lacks the boost / EPP / highest-clock writes"
+    fi
+    if grep -E 'FORBIDDEN|BLOCKED' "$tmp/pstate.log" >/dev/null 2>&1; then
+        fail "  the cpufreq log has a FORBIDDEN or BLOCKED line:"; grep -E 'FORBIDDEN|BLOCKED' "$tmp/pstate.log" | head
+    else
+        ok "  no FORBIDDEN or BLOCKED line in the cpufreq log"
+    fi
+else
+    fail "cpufreq-logs: no cpu-pstate-unit was given (third argument)"
+fi
+
+# ---- Task 4: client-has-no-writer (M14)
+nm_has() { nm -C "$1" 2>/dev/null | grep -cE "$2"; }
+for b in srs-gui sysreport-search; do
+    f="$dist/native/$b"
+    if [ ! -x "$f" ]; then fail "client-has-no-writer: $f is not built (make native)"; continue; fi
+    if [ "$(nm_has "$f" ' [Tt] cpw_ps_read$')" -ge 1 ]; then ok "client-has-no-writer: nm of $b reads (cpw_ps_read is in it), so the next check can see symbols"; else fail "client-has-no-writer: nm of $b shows no cpw_ps_read (stripped? the check would be blind)"; fi
+    if [ "$(nm_has "$f" 'cpw_ps_set_')" -eq 0 ]; then ok "  $b has no cpw_ps_set_ symbol"; else fail "  $b HAS a cpufreq writer:"; nm -C "$f" | grep 'cpw_ps_set_'; fi
+done
+f="$dist/native/srs-burnerd"
+if [ -x "$f" ] && [ "$(nm_has "$f" ' [Tt] cpw_ps_set_(boost|epp|max)$')" -eq 3 ]; then ok "  srs-burnerd has all three writers (boost, epp, max)"; else fail "  srs-burnerd lacks one of cpw_ps_set_boost / _epp / _max (or is not built)"; fi
+# the same by source, so a build with stripped binaries still fails: nothing but srs-burnerd's own files names a writer
+bad=$(grep -lE 'cpw_ps_set_(boost|epp|max)' ./*.c ./*.h 2>/dev/null | grep -vxE '\./(cpu_pstate_w\.c|cpu_pstate\.h|srs_burnerd\.c|burnerd_[a-z_]+\.(c|h))' || true)
+if [ -n "$bad" ]; then fail "client-has-no-writer: a source other than cpu_pstate_w.c / cpu_pstate.h / srs-burnerd's own files names a writer: $bad"; else ok "  no source outside cpu_pstate_w.c, cpu_pstate.h and srs-burnerd's own files names a cpw_ps_set_ writer"; fi
+# the Makefile: cpu_pstate_w.c only on srs-burnerd's lists and the unit's rule
+mk_check() {   # $1 = a Makefile; prints the lines that name cpu_pstate_w.c outside the three allowed places
+    grep -n 'cpu_pstate_w\.c' "$1" | grep -vE '^[0-9]+:(BURNERD[[:space:]]*:=|BURNERDLIB[[:space:]]*:=|[^[:space:]:]*cpu-pstate-unit:|[[:space:]]*\$\(CC\).*tests/cpu_pstate_unit\.c|# )' || true
+}
+bad=$(mk_check Makefile)
+if [ -z "$bad" ]; then ok "  Makefile: cpu_pstate_w.c is named only in BURNERD, BURNERDLIB and cpu-pstate-unit's own rule"; else fail "  Makefile names cpu_pstate_w.c elsewhere:"; echo "$bad"; fi
+if grep -E '^SECS[[:space:]]*:=' -A6 Makefile | sed '/^SECHDRS/,$d' | grep -q 'cpu_pstate\.c' && ! grep -E '^SECS[[:space:]]*:=' -A6 Makefile | sed '/^SECHDRS/,$d' | grep -q 'cpu_pstate_w'; then ok "  SECS (the client's files) has cpu_pstate.c and not cpu_pstate_w.c"; else fail "  SECS must list cpu_pstate.c and must not list cpu_pstate_w.c"; fi
+sed 's/cpu_pstate\.c sec_machine/cpu_pstate_w.c cpu_pstate.c sec_machine/; s/^SECS      := sec_core.c/SECS      := cpu_pstate_w.c sec_core.c/' Makefile >"$tmp/Makefile.planted"
+if [ -n "$(mk_check "$tmp/Makefile.planted")" ]; then ok "  self-test: the Makefile check fires when cpu_pstate_w.c is planted in SECS (scratch copy)"; else fail "  self-test: the Makefile check did NOT fire on a planted SECS entry"; fi
+# the reads open nothing for writing; the writer names only its three files
+if grep -nE 'O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|fopen\([^)]*"[wa]|fwrite|[^_a-z]write[[:space:]]*\(' cpu_pstate.c >/dev/null; then fail "  cpu_pstate.c (client side) has a write or a write-open"; else ok "  cpu_pstate.c (client side) opens nothing for writing and calls no write"; fi
+bad=$(grep -oE 'sys/devices/system/cpu/[A-Za-z0-9_/%.]*' cpu_pstate_w.c | sort -u | grep -vE '^(sys/devices/system/cpu/cpufreq/boost|sys/devices/system/cpu/cpufreq/policy%d/(energy_performance_preference|scaling_max_freq))$' || true)
+if [ -z "$bad" ]; then ok "  cpu_pstate_w.c names only cpufreq/boost, policyN/energy_performance_preference and policyN/scaling_max_freq"; else fail "  cpu_pstate_w.c names another cpufreq path:"; echo "$bad"; fi
+if grep -nE 'scaling_governor|scaling_min_freq|online|scaling_setspeed' cpu_pstate_w.c | grep -vE '^[0-9]+:[[:space:]]*(/?\*|//)|^[0-9]+: \*' | grep -q .; then fail "  cpu_pstate_w.c names scaling_governor / scaling_min_freq / online / scaling_setspeed in code"; else ok "  cpu_pstate_w.c does not touch scaling_governor, scaling_min_freq, online or scaling_setspeed in code"; fi
 
 [ "$fails" -eq 0 ] && { echo "never-list test: ALL OK"; exit 0; }
 echo "never-list test: $fails FAILED"; exit 1
