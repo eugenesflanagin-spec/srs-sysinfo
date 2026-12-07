@@ -303,3 +303,9 @@ or result files were used or looked at for them. Public sources are credited in 
     restarted again and again (16:08:45, 16:09:22, 16:09:39 ...) for reasons unrelated to SRS; the after run ended at about 16:09:50, so its last
     minute (columns run left to right, so most likely Rusticl) overlapped that. It can only have lowered the
     after numbers. No other GPU, no real NVIDIA CUDA and no Intel GPU was measured.
+
+## Memory Test (4.0): what was checked, and what was not
+
+Checked (2026-12): the 12 tests against an independent oracle with a fault layer that exists only in SRS's own test mode (stuck bits, bits that cannot rise, a write that flips its neighbour, two addresses sharing one page, a bit that fades during a refresh hold, a wrong read of right memory, bursts of flipped bits), and the same tests built with the checks off, which all fail; the profile format, the TestMem5 import and its sheet on made-up files; the controller, the safety net, Resume and the report on made-up kernel logs, made-up sysfs and areas of 16 to 256 MB; the command line, the tab (under a virtual display) and the load gate. No TestMem5 program file was opened and no TestMem5 profile is part of the tests.
+
+Not yet checked: **a real run on real hardware** (a built-in profile on auto-sized memory), a real memory error, a real ECC (EDAC) report, a real crash followed by Resume, and the base amount of work of each test on a second PC. The first real run is pending (B-1 Light, then B-2 Standard); this section is filled in after it.

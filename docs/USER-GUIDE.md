@@ -82,6 +82,8 @@ It also has tools:
   agreement and a warning for every change - through SRS's GPU service ([9.23](#923-srs-burner-gpu-tuning)).
 - **Core Cycler** (3.2) - test one CPU core at a time under checked loads, to find the core that is not stable at its
   Curve Optimizer (CO) setting ([9.24](#924-core-cycler)).
+- **Memory Test** (4.0) - test the RAM itself with SRS's own memory test patterns, in profiles you can pick (five
+  built in, TestMem5 files can be opened), and say whether a memory setting is stable ([9.26](#926-memory-test)).
 
 Its main window puts everything in one place: an **Overview** that answers "Is my PC OK?", and
 one page per topic (processor, memory, sensors ...). For SIV users, the **classic view** looks and
@@ -672,7 +674,7 @@ with..., Move and Close ([6.7](#67-arranging-the-tabs-and-lineups)).
 
 The **Benchmarks & Stress** page has one tab per tool (2.3.1): Stress & Burnin (CPU and GPU), (2.6, 3.0) the
 **SRS Burner (GPU Tuning)** tab ([9.23](#923-srs-burner-gpu-tuning)), (3.2) the **Core Cycler** tab
-([9.24](#924-core-cycler)), CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute, Everyday work, Network, GPU Benchmark,
+([9.24](#924-core-cycler)), (4.0) the **Memory Test** tab ([9.26](#926-memory-test)), CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute, Everyday work, Network, GPU Benchmark,
 GPU Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and Memory latency, each with its controls and
 live results, and compact sections at the top that jump to them ([9](#9-tools)); nothing runs until you press **Run** or
 **Start** there. The **Tools** page opens Device ID Lookup, Find in
@@ -2102,6 +2104,11 @@ what was tried; in short, not tried on real hardware so far:
   (by a boot-time SMU tool) and -10 after the BIOS was set to -10 (raw words 0xFFFFFFE7 / 0xFFFFFFF6). Both were
   all-core values, so a per-core setting was not tried. It is read only on Zen 4 Raphael; every other family shows
   "CO: not read on this CPU yet".
+- **Memory Test** (4.0, [9.26](#926-memory-test)): the automated tests use small made-up areas (16 to 256 MB), made-up
+  kernel logs and a fault layer that works only in SRS's own test mode, and 1 to a few seconds per step. **A first run on
+  real hardware is still pending**: no real memory error, no real ECC (EDAC) report, no real crash with Resume and no real
+  run of a built-in or TestMem5 profile on auto-sized memory has been seen yet, and the base amount of work of each test
+  was calibrated from one PC's Cache & Memory result.
 - **Installing and removing the packages** (3.0): the removal steps that switch SRS's GPU service off and delete its
   list of allowed users were tried with copies of the hooks on made-up folders, not on a real system.
 
@@ -2317,7 +2324,9 @@ sync worker first finishes the write or flush it is in, a moment on a fast SSD, 
   every pass, then reads it all back and checks it. A wrong value fails the run (the memory, or its
   settings such as EXPO / XMP timings, is not stable). All workers together may use at most 75 % of
   the free memory; SRS refuses to start above that. Use blocks bigger than the CPU's cache (256 MB or
-  more) so the data really goes to the RAM.
+  more) so the data really goes to the RAM. This is a single-pattern side load, not a memory test: for a
+  thorough memory check use the **Memory Test** ([9.26](#926-memory-test)); `sysreport-search burn --help` says so too
+  ("For a thorough memory check use Memory Test.").
 - **Sync workers** - each rewrites 64 KB of a file and flushes it to the disk, over and over: a load
   on the file system's journal and the drive's cache flushes (like `stress -i`).
 - **Disk write workers x MB** - each writes a file of that size over and over, with data that cannot
@@ -5925,6 +5934,318 @@ tied to a core, since the kernel names no part for it), and how the late-error w
 
 Full details of every column: [tools.md](SECTIONS/tools.md#core-cycler).
 
+### 9.26 Memory Test
+
+**In plain words:** a test for the **RAM itself** (new in 4.0). SRS fills most of the free memory with test patterns,
+reads every value back and counts each one that is wrong. At the same time it watches the kernel for machine-check and
+ECC (EDAC) reports. Use it after you change a memory setting in the BIOS (EXPO / XMP, a timing, the memory voltage, the
+fabric clock FCLK, the SoC voltage, the reference clock), to find out whether the memory is stable at it. It **changes
+no setting**: it only fills memory and reads it back.
+
+**What it is and what it is not.** The tests are SRS's own code, written from public descriptions of how memory is
+tested (the March tests, moving inversions, random data, refresh holds - see `CREDITS.md`). The idea of a profile-driven
+sequence of tests with cycles comes from **TestMem5** by Serj, and SRS can open TestMem5 `.cfg` files, but **SRS's
+tests are not TestMem5's tests, and results are not comparable with TestMem5's**. A pass means no error was found in
+this time; a longer profile finds more.
+
+Open: **Benchmarks & Stress -> Memory Test** (the tab right after Core Cycler), or `srs-gui --gui-open=memory-test`.
+**Guide** on the tab (and F1) opens the Memory Test's entry in the Section Reference ([tools.md](SECTIONS/tools.md#memory-test)),
+which links back here. Command line: `sysreport-search memtest` ([below](#memtest-on-the-command-line), [CLI
+reference](CLI-REFERENCE.md#memtest---memory-test)). In the classic view the Memory Test is only an item (Menu -> Tools
+-> Memory Test [memory-test]): it shows the last run's report text; to run it, use the main window or the command
+line.
+
+**Before the first run SRS asks once** whether you agree to use its stress tests and benchmarks at your own risk
+([9.0](#90-use-at-your-own-risk)). Then **Start** asks whenever something needs a word from you (a warning, below). **Save
+your work and close other programs first:** the test locks most of the free memory, and a memory setting that is not
+stable can freeze or restart the PC.
+
+#### The tab
+
+| Control | Meaning | Default |
+|---|---|---|
+| **Profile** | What to run: SRS's five built-in profiles (Quick, Light, Standard, Heavy, Extreme), **Extreme, until Stop** (Extreme with no cycle limit), your own `.srsmt` files from `~/.config/srs/memtest/`, the TestMem5 files you opened lately (the last 10, newest first), **Open TM5 profile...** and **Open SRS profile...**. Greyed while a test runs. | Standard |
+| **(i)** | The profile's steps; for a TestMem5 file, how SRS reads each setting. **Duplicate** copies a built-in profile into `~/.config/srs/memtest/` to edit; **Open folder** shows it. | |
+| **Start** / **Stop** | Start (asks first when something needs a word from you) / stop the run; the results so far are kept. | |
+| **Skip the wait** | Ends the wait for late error reports at the end of a run ([below](#the-wait-for-late-errors)). Enabled only during that wait. | |
+| **More options** | **Memory** in GB (0 = Auto: the free memory less a margin for the desktop; a figure above that asks for your OK), **Cycles** (instead of the profile's own number; 0 = until Stop), **Stop at first error**, **Leave one thread for the desktop** (one worker fewer). | Auto |
+| **Processor** box | The CPU and how many workers (threads) the test uses. | |
+| **Memory** box | How much is tested, per worker, and how much is left to the desktop; whether it could be locked. | |
+| **Tests** box | One numbered cell per step of the sequence: grey = waiting, blue = running, green = done, red = errors, hatched = skipped. The number under a cell is its errors; its tooltip names the test (and, for a TestMem5 profile, the TestMem5 test it stands for). | |
+| **Status** box | Time, cycle, errors, time left; during a refresh hold "Refresh hold: waiting N s". | |
+| **Log** | The first 100 error lines in red (then only counts), and what the test notes on the way. | |
+| **Details** | The error table (cycle, step, test, worker, CPU, offset, address, value read and expected, the XOR, the flipped bits, read or stored error, "seen before"), errors per test and cycle, the **bit-lane chart** (below), machine-check errors by kind, ECC (EDAC) counts and the notes on how a TestMem5 profile was read. | |
+| **Copy report** / **Save report** / **Guide** | Copy the report as text / save it to `~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt` / open the guide at this section. Both copies are redacted as **Options -> Redact** says. | |
+
+Under the buttons is the **verdict** in words, in a colour ([below](#the-verdict-green-orange-red)).
+
+#### Profiles
+
+A **profile** says which tests run, in which order, how many cycles, how much time each step gets (Time %), how many
+workers, and how the memory is set aside. SRS's five:
+
+| Profile | What it runs | About (20 GB at DDR5-6000) | For |
+|---|---|---|---|
+| **Quick** | own address, walking ones and zeros, random data, wide move | 1.5 min | "Did it boot right?" after a change |
+| **Light** | own address, random data, block move, wide move, random order, a short refresh hold (2 x 20 s) | 3 min | A screen between tuning steps |
+| **Standard** | random data, random and inverse, two block moves, a wide move, a refresh hold (2 x 30 s); 3 cycles | 7.5 min | The everyday check, the same shape as TestMem5's Default |
+| **Heavy** | all 12 tests, chunk sizes from 1 MB to the whole area, refresh hold 2 x 60 s; 3 cycles at 500 % | 50 min | Before you call a setting stable |
+| **Extreme** | all 12 tests, cross-checked, wide move at every vector width, refresh hold 2 x 120 s; 6 cycles | about 4.6 h | An overnight sign-off |
+
+The times follow memory size and speed: **100 % of a test is a fixed amount of work** (about 15 s on 20 GB at
+DDR5-6000, calibrated from one PC's Cache & Memory result), so every PC covers every byte the same number of times, and a slower or bigger memory
+takes longer (the times above are estimates). The command line prints an estimate at the start (from your Cache & Memory result, when there is one).
+
+**The 12 tests**, in SRS's own words: own address (each word holds its own address), walking ones and zeros, fixed
+pattern (and its inverse), March (a six-step up-and-down sweep), moving inversions, random data, random and inverse,
+block move (copy one half to the other), wide move (the same with the widest vector instructions the CPU has),
+random order, row hopping, and **refresh hold** (fill, leave the memory alone for a while, check: finds a refresh that
+is too slow). Every wrong word is read twice more: if a re-read is right it is a **read error** (the memory was fine
+and the read came back wrong), if not it is a **stored error**. The right value is then written back, so one bad cell
+does not spoil the rest of the test. For a small chunk SRS flushes the CPU caches first, so the check reads the RAM
+and not the cache.
+
+**Your own profile** is a plain text `.srsmt` file (INI style: `[Profile]`, `[Memory]`, `[Step0]` ...). A bad value is
+reported with its key and line, keys SRS does not know are listed (not dropped), and a test this SRS does not know
+makes only that step "not available" (skipped and named).
+
+**A TestMem5 profile.** **Open TM5 profile...** (or `--profile FILE.cfg`) reads a TestMem5 `.cfg` file; the file is
+**never copied** and no TestMem5 profile comes with SRS. A sheet opens with the title **"SRS's tests, laid out like this
+TestMem5 profile - not the same tests as TestMem5"**, and says what each setting becomes:
+
+| TestMem5 setting | In SRS | Shown as |
+|---|---|---|
+| Config name and author, the test sequence, cycles, the main Time % | The profile's name, the step order (repeats kept), the cycles, the time scale | mapped |
+| Cores | 0 = one worker per CPU thread; N = N workers (one per physical core first) | mapped |
+| Testing window size | An upper limit per worker; SRS still sizes the memory itself | mapped (limit) |
+| Reserved memory for Windows | The margin left to the desktop, if larger than SRS's own | approximated |
+| Lock memory granularity | The step the memory is locked in | mapped |
+| Each test (SimpleTest, MirrorMove, MirrorMove128, RefreshStable) | The SRS test that fits it (fixed pattern or moving inversions, block move, wide move, refresh hold) with SRS's own reading of its numbers | approximated |
+| Channels, interleave type, DIMM width, operation block, debug level, window position ... | Not used (Linux and the memory controller decide) | not used (listed) |
+| A test with no SRS version | The step is greyed: "TM5 test 'X' has no SRS version - skipped" | skipped (listed) |
+
+"Approximated" means the file does not say what a number means, so SRS chose its own reading. The sheet also says, in
+plain words, when a profile has no random data, repeats near-identical steps, or tests less memory. **Use it** takes it
+for the next run; **Save as SRS profile...** keeps it as a `.srsmt` file. The last 10 TestMem5 files are remembered by
+path in `SRSDEF.ini` (section `[Memory Test]`).
+
+#### Memory, workers and the safety net
+
+**How much memory.** SRS keeps free the **larger of 2 GB, a tenth of your RAM and the profile's headroom** and splits
+the rest evenly over the workers (one per core first, then the second threads; at most 256), each on its own area, pinned
+to its CPU. It says in plain words when it tests well under half of your RAM ("Only 9.6 GB of 32 GB ..."), when a size you
+asked for leaves little for the desktop, or when fewer workers than asked can run. The memory is **locked** in RAM (in
+steps of 16 MB, while at least 512 MB stays free) so Linux cannot move it to swap, and transparent huge pages are asked
+for.
+
+**The safety net.** Every second SRS reads the free memory and the memory pressure. If **free memory drops below 512 MB
+or the memory pressure stalls rise above 10 %**, the test **gives back one worker's share a second** (the highest
+worker first) until more than 1.5 GB is free again, and the run says so; if that would leave **less than a quarter** of
+the starting size, it **stops** instead ("stopped to protect the desktop"). Either way the result is orange: less was
+tested. The test process also tells Linux to end it first if memory runs out (`oom_score_adj` 1000), so the desktop
+survives; if Linux's out-of-memory killer does end it, the report says so (orange, and not an error in the RAM).
+
+**Warnings, not refusals.** SRS refuses only: a memory test already running, another SRS load that must not run beside
+it ([below](#one-memory-test-at-a-time)), bad input (an unreadable profile, no step it can run, memory or cycles out of range),
+a CPU that is not x86-64, and a run record it cannot write. Everything else is a yellow line, and **Start** asks once
+with the whole list: the area cannot be fully locked, less than half the RAM would be tested, you asked for more than
+leaves the desktop room, the PC runs on battery, the DIMMs are already above 70 C, memory-hungry programs run, a step is
+not available, the profile has notes. The command line prints them and needs `--yes`.
+
+**The lock limit.** Linux lets a program lock only so much memory (`ulimit -l`). Most distributions allow about 8 MB for
+a normal user. When the limit is below what the test needs, SRS warns ("The area can't be fully locked ... the lock limit
+is 8 MB and the test needs 17000 MB") and runs with what it could lock; the parts that could not be locked may be
+moved to swap and are not tested, so the result is orange at best. To raise it, give your user an unlimited lock limit
+with **one line** in a file in `/etc/security/limits.d/` (for example `99-memlock.conf`), then log in again:
+
+```
+you  -  memlock  unlimited
+```
+
+(`you` is your user name; `-` sets the soft and the hard limit.) In a **Snap or a Flatpak** sandbox SRS cannot raise the limit from
+inside: the warning shows the limit SRS sees there, and a run that cannot lock the area is orange. Run the Memory Test
+from a normal (not sandboxed) install for a fully locked test.
+
+#### During a run
+
+SRS runs the memory test in a **separate process** (the same program file, started as `sysreport-search
+--memtest-engine`), so a crash of the test never takes SRS with it, and a package upgrade during a run cannot mix
+versions. Locking a large area happens in the background, so the window never freezes. The test process reports a
+**heartbeat** at least once a second; if a worker gives no sign of life for **10 seconds** (not during a refresh hold,
+when it is meant to be idle), that step fails as "test stopped responding", the test process is ended and a new one
+carries on with the rest. Every second SRS also reads swap, the DIMM temperature (above **85 C** only a warning line is
+added, the test does not stop) and the kernel log for machine-check errors and "Memory failure" lines; ECC (EDAC) counts
+are compared every 5 seconds and once at the end.
+
+**Errors.** At most **256** full error records per step and **4096** per run are kept (the log shows the first 100 as they
+come, and the run record keeps the first 256); after that SRS only counts them, by test, bit and kind. The report says
+"The first N errors listed, M in total". Each shows the cycle, step, test, worker and CPU, the offset in the worker's
+area and its address in the test process, the value read and the value expected, the **XOR** (which bits differ), each
+flipped bit with its direction (0 to 1 or 1 to 0), whether a re-read was right, and "n-th time at this offset". **No
+physical address is shown** (it needs root; planned for a later version).
+
+**The bit-lane chart** (Details) draws the 64 bit positions of a word as a row of cells, darker where more errors were
+seen. A **bit lane** is one of the 64 data lines of the memory bus as the CPU counts them. Errors piling up on one or a
+few lanes point at one signal path rather than at random bad luck. The board routes the wires in its own order
+(**swizzle**), so a lane number is not a chip number.
+
+**The refresh hold.** The step that leaves the memory alone does not scale with the main Time %. Its wait is the profile's
+`Wait` (default 60 s) times the step's own Time %, at most **600 s** per hold, and it is done twice (the pattern, then its
+inverse). Stop ends it within a moment.
+
+**Stop.** Stop (and closing SRS, a logout, a shutdown, or Ctrl+C in the terminal) ends the step the test is in and keeps
+the results so far. It says "Stopping..." and **usually takes 1 to 3 seconds, about 6.5 seconds at most**. The record
+then says stopped (no banner next time).
+
+#### The wait for late errors
+
+The kernel looks for corrected machine-check errors only every few minutes (`check_interval`), so an error can arrive
+after the last step. SRS therefore **waits at the end** of a run, as long as the kernel's interval and **at most 5
+minutes** ("Waiting for late errors, up to N s"), and counts what arrives. **Skip the wait** (or `--skip-late-wait`)
+ends it at once; the result is then **orange** with the reason "late-error wait skipped (errors the kernel logs later
+are not counted)". A run you stop has no such wait. Without a readable kernel log there is nothing to wait for.
+
+#### The verdict: green, orange, red
+
+- **Green - "PASS - 3 cycles, 0 errors":** every step ran in every cycle, no error of any kind, the area was fully
+  locked and never swapped, the kernel log was read in full, no ECC count rose, and the wait for late errors was done.
+- **Orange - "No errors found, but ...":** no error was found, but something makes the pass less certain. Every reason
+  is named (and printed in the report even when the result is red): stopped early, a step or cycle did not run, a step
+  skipped as not available, the area not fully locked or pages swapped, the area reduced by the safety net, the
+  late-error wait skipped, the kernel log unreadable or overrun, the ECC counts unreadable or only partly watched, a
+  worker that could not be pinned, a Resume (below), or the out-of-memory killer. The command line exits 3.
+- **Red - "FAIL - ...":** any compare error, a machine-check error of any kind (memory controller, fabric or cache, one
+  CPU core, or not tied to anything), an ECC count that rose, a "Memory failure" line (the kernel retired a page) or a
+  page the kernel took away, a hang or crash of the test process, or a PC restart during a step. A machine check from
+  one CPU core gets its own sentence: "the error came from CPU core 2, not the memory - test that core with Core Cycler".
+  A failed step is never less than red, and **red stays red after a stop**.
+
+After a red result SRS adds plain hints that fit what it saw: random single bits in bandwidth-heavy steps usually mean a
+timing or voltage a little too tight (loosen the last change and test again); errors only in the refresh hold mean the
+refresh (tREFI too long or tRFC too short, or hot DIMMs); read errors only mean the read path or signal timing; the same
+bit or address again and again points at one place (one chip, contact or signal line); and, on a btrfs PC, a reminder
+that files written while the memory was unstable may be damaged (`sudo btrfs scrub start -B /`; SRS does not run it).
+
+**What SRS cannot say** (the report states it): **which DIMM** is at fault (without ECC the address-to-DIMM mapping
+depends on the memory controller's hashing, which SRS does not decode - only on a PC with ECC reporting does SRS name a
+DIMM, by its EDAC label); **which chip** a bit belongs to (the swizzle above); and which errors DDR5 fixes for itself
+(its **on-die ECC** corrects single-bit cell errors inside the chip without telling anyone, so what SRS sees got past
+it). To tell DIMMs apart, test with one DIMM at a time.
+
+#### When a Memory Test is cut short: Resume
+
+Before every step SRS writes a small **run record** (`~/.local/state/srs/memtest-run.json`): the profile as it was run,
+how much memory was tested, the timings read at the start, the machine-check and ECC counts, the first 256 errors, and
+the results so far. The next time you open the tab, or run `sysreport-search memtest`, it tells these **kinds of record**
+apart:
+
+- **Cut short, the PC restarted** (a crash): "The last memory test ended while step 3 (Wide move, cycle 1) was running
+  - probably a crash." **Resume** marks that step **red for good** ("PC restarted during this test", in every cycle and
+  every later Resume) and carries on with the **next** step.
+- **Cut short, SRS stopped without Stop** (the PC did not restart): **Resume** runs that step again, as a whole. If SRS
+  stops a second time during it, the step fails ("SRS itself stopped twice during this test").
+- **Cut short, SRS cannot tell** whether the PC restarted: handled like the case above, and the result says so.
+- **Finished or stopped:** nothing to resume; the report is the last result.
+- **LIVE:** "A memory test is running in another SRS window." Nothing to resume or remove.
+- **DAMAGED:** a record that is cut off or does not match the profile saved with it. It is **never shown as a result,
+  never resumed**, and the plain reason is shown; **Discard** (or `--discard-record`) removes it.
+- **FOREIGN:** a record written by **another PC or user** (a shared or synced state folder, a file left by `sudo`).
+  It is never shown as this PC's result, never resumed, never run over and **never touched by SRS**: the tab shows
+  the reason and no button, and the command line names the file so you can remove it yourself.
+
+**When Resume refuses.** Resume **refuses**, with the reason, when the **installed memory**, the **number of DIMMs**, the
+**CPU**, the **profile saved with the run** (it no longer matches its checksum, or the record's rows do not match
+it) or **SRS itself** (an update since the run began) are not what the run began with: a Resume across such a change
+would read cleaner than the run was. It also refuses when there is no interrupted run. At Resume the memory is sized
+again ("continued with 14.0 GB (the run started with 17.6 GB)"), the timings are read again ("timings changed since the
+run began: tRFC 500 -> 560"), and a changed or missing profile file is replaced by the copy saved with the run, with a
+note.
+
+**The orange reasons a run can get from a Resume** (a pass is never green after one):
+
+- "machine checks not watched across the restart": after a Resume on the **same** boot SRS reads the kernel log back to
+  the time it was down; when the log no longer reaches back, or after a PC restart, the errors of that time are not
+  known;
+- "EDAC not watched across the restart": after a PC restart the ECC counts of the time before are gone;
+- "the installed memory or CPU could not be compared at Resume": **MemTotal** or the CPU name could not be read (now
+  or when the run began), so that check was skipped and said so; a changed DIMM count still stops the Resume;
+- "step N ran again after SRS ended during it", "the PC went down outside a test step" and "the run was cut short".
+
+The **largest-cache size** (used to decide when to flush the cache) is shown as **information only** when SRS could not
+read it and used a fallback of 1 GB: it is not a reason a pass is less certain.
+
+**Resume** asks first. **Start over** forgets that run and starts a new one with the profile shown (it asks first, and the
+old record stays until the new run is accepted). **Dismiss** hides the banner until the tab opens again. Save your work
+before you Resume: right after a crash the memory setting may still be unstable.
+
+#### One Memory Test at a time
+
+- **One Memory Test per PC**, held by a lock (`memtest.lock`) in the same folder as the run record.
+- **Not beside other SRS loads - the load gate.** A Memory Test needs the PC otherwise idle. **While a Memory Test runs**
+  (in this window, another one, or the command line), **Stress & Burnin, the GPU tests (GPU Benchmark, GPU Burnin, GPU
+  Compute) and every benchmark** (CPU Benchmarks, IPI Delay, Memory Latency, SRS Pi, Crypto, Prime Sieve, Cache &
+  Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network) **do not start** and say so. In the window their
+  **Start / Run buttons are greyed**, with the reason as the tooltip ("Memory Test is running"), and so is the Start of
+  every other page of the same window; on the command line they exit 2 with "not started - a Memory Test run is going
+  in this or another SRS window; wait for it or press Stop on its page". Only a command that is just asking a question
+  still works: `gpu --list`, `gpu-burn --list`, and `<command> --help` when `--help` is the **only** argument.
+- **The other way round**, the Memory Test does not start while another SRS load that must not run beside it is going:
+  those above, and also a Core Cycler run, a CO search, a CPU check or an SRS Burner search (the reason names it and where
+  to stop it). When another SRS **benchmark** holds its lock (`bench.lock`), it is a **question** instead: the window asks once
+  ("Start anyway?"), and the command line asks (without a terminal it refuses; `--yes` warns and starts). A live CPU
+  settings session does not stop a Memory Test from starting; its note is added to the report instead.
+- **Outside programs** (a game, a virtual machine, another memory tester) only get a warning.
+
+#### Saving the report
+
+**Copy report** and **Save report** (and `sysreport-search memtest`'s saved file) hold the profile, memory, lock, CPU,
+DIMMs, timings, kernel and SRS version, the four boxes as text, a table per step, the errors listed (the first records, up to the limits above), the summaries (per
+test, cycle and worker, read against stored errors, distinct addresses, time to first error, the bit lanes), the
+machine-check and ECC lines, everything that makes a pass less certain (always printed, also under red), what SRS cannot
+say, the verdict and the hints. **Saved reports are redacted by default** (host name, serials, MAC and IP addresses, your
+user name removed), like `-save`; on the command line `--no-redact` keeps them; in the window **Options -> Redact**
+decides, and a report that cannot be masked is **not saved**. SRS never deletes the saved files.
+
+#### Memtest on the command line
+
+```
+sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE.srsmt|FILE.cfg] [--cycles N] [--time-pct P]
+                         [--workers N] [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error]
+                         [--no-lock] [--resume] [--skip-late-wait] [--no-redact] [--yes]
+sysreport-search memtest --list-profiles | --import FILE.cfg --print | --discard-record [--yes]
+```
+
+It prints the four boxes as text, a line each time a step begins, the controller's log lines as they come (the first 100
+error lines, then counts), then the report, and saves it. Unlike `cycle`, plain `memtest` **never starts a new run over a
+cut-short record**: it prints the hint `sysreport-search memtest --resume` and exits 2 (`--discard-record --yes` forgets
+the record first). **Ctrl+C** stops it (also SIGTERM and SIGHUP; a signal the
+command was started with ignored, as under `nohup`, stays ignored). `--import FILE.cfg --print` shows how a TestMem5 file
+reads and runs nothing. `--discard-record` removes a **damaged**, **finished** or **cut-short** record; a cut-short one
+(the evidence that a test was cut short) needs `--yes`; a **live** run and a **foreign** record are never touched.
+
+**Exit codes:** **0** green; **1** red (errors found - **also when the run was then stopped**: a failure is never hidden by a
+stop); **130** stopped by a signal and not red; **3** orange, or no verdict at all (no error found, but less certain); **2**
+not started (a refusal, no OK, no terminal) or a usage error. All options: [CLI
+reference](CLI-REFERENCE.md#memtest---memory-test).
+
+#### What the Memory Test does not do
+
+- It **changes no setting** and writes nothing but its own records and reports.
+- It does not name a **DIMM** or a **chip**, and shows no **physical address** ([above](#the-verdict-green-orange-red)).
+- Its results are **not comparable with TestMem5's**, even for an opened TestMem5 profile; and the base amount of work of
+  each test was calibrated from **one PC's** Cache & Memory result, so times on yours differ.
+- It does not run **row hammer** or anything that needs root or a reboot.
+- A pass is not a promise: it means no error was found in this much testing. Longer profiles find more.
+
+**Tested on made-up memory, not yet on real hardware.** The Memory Test was built and tested with small made-up areas (16
+to 256 MB), made-up kernel logs and a **fault layer that works only in SRS's own test mode** (stuck bits, bits that cannot
+rise, a write that flips a neighbour, two addresses sharing one page, a bit that fades during a hold, a wrong read of
+right memory, bursts of flipped bits): each test must find exactly the errors it should, and the same tests built with the
+checks switched off must all fail. **A first run on real hardware is still pending**; this section will say when it has
+been done, and what it showed.
+
+Full details of every setting and what it does: [tools.md](SECTIONS/tools.md#memory-test).
+
 ## 10. Options
 
 **Menu -> Options** (in the main window's menu, the classic Menu and the tray's SRS Menu). All are
@@ -6230,6 +6551,9 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.cache/srs/burnin-YYYYMMDD-HHMMSS.txt` | The summary of each finished Burnin / Stress run (one file per run). |
 | `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt` | The summary of each Core Cycler run that ended (3.2, [9.24](#924-core-cycler)): the same text as **Copy report**. |
 | `~/.local/state/srs/core-cycler-run.json`, `core-cycler.lock` | The Core Cycler's run record, written before every step, which tells a crash from a finished or stopped run and lets **Resume** go on; and the lock that allows one run per PC (3.2, [9.24](#924-core-cycler)). |
+| `~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt` | The report of each Memory Test run that ended (4.0, [9.26](#926-memory-test)): the same text as **Copy report**, with identifiers removed unless `--no-redact`. |
+| `~/.local/state/srs/memtest-run.json`, `memtest.lock` | The Memory Test's run record, written before every step, which tells a crash from a finished or stopped run and lets **Resume** go on; and the lock that allows one run per PC (`$XDG_STATE_HOME/srs` when that is set). |
+| `~/.config/srs/memtest/*.srsmt` | Your own Memory Test profiles (4.0): plain text, INI style. **Duplicate** in the profile's (i) sheet puts a copy of a built-in one here; `sysreport-search memtest --list-profiles` lists them. SRS's own five profiles are inside the program and never written here. |
 | `~/.cache/srs/bench-<mode>.txt` | The last result of each benchmark mode, IPI Delay and Latency. |
 | `~/.cache/srs/bench-pi.txt`, `bench-crypto.txt`, `bench-prime.txt`, `bench-cachemem.txt`, `bench-storage.txt`, `bench-os-latency.txt`, `bench-compute.txt`, `bench-work.txt`, `bench-net.txt`, `bench-gpu.txt`, `bench-gpuburn.txt`, `bench-gpucompare.txt` | The last result of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison. |
 | `~/.cache/srs/bench-history.tsv` | One line per run of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage, OS Latency, CPU Compute, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison, and one per test group of Everyday Work (time, test, settings, result, build). |
@@ -6275,6 +6599,9 @@ hand is fine while SRS is closed.
 | `Check Empty Items` | `true` / `false` | Options -> Check daily which items have nothing to show (default `false`) |
 | `Ask CUDA Toolkit` | `1` / `0` | `0` = "Don't ask again" in the NVIDIA CUDA toolkit question; Options -> NVIDIA CUDA toolkit -> **Ask me again** or `sysreport-search cuda-toolkit --ask-again` sets `1` (default `1`) |
 | `SIO Sensors` | e.g. `nct6799:AUXTIN1` | Super-I/O inputs the burner should treat as connected |
+
+Section `[Memory Test]` (4.0) holds the Memory Test tab's choices: `Profile` (the profile last picked) and `Recent TM5 1` to
+`Recent TM5 10` (the paths of the last TestMem5 files opened, newest first; the files themselves are never copied).
 
 Section `[Task Manager]` (2.5) holds the Task Manager settings ([11.1](#111-live-tray-meters-and-the-task-manager-settings)):
 
@@ -6370,6 +6697,13 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   Core Cycler reads each core's Curve Optimizer value through SRS's GPU service, which sends the SMU one **read**
   message per core through the same driver (Zen 4 Raphael only; no SMU write;
   [9.24](#the-co-read-from-the-cpu)).
+- **Memory Test limits (4.0, [9.26](#926-memory-test)).** It shows **no physical address** (that would need root) and
+  **cannot name a DIMM or a chip** without ECC (EDAC) reporting: only a PC whose memory reports through EDAC gets a DIMM
+  label. Its results are **not comparable with TestMem5's**, even for an opened TestMem5 profile: SRS's tests are its
+  own. The base amount of work of each test (100 %) was calibrated from **one PC's** Cache & Memory result, so times differ on yours. The memory is
+  locked in RAM so it can really be tested; a low **lock limit** (most distributions allow 8 MB; in a **Snap or Flatpak**
+  sandbox SRS cannot raise it from inside) means part of the area is not locked or tested, and the result is orange. It runs only
+  on **x86-64** CPUs. DDR5's on-die ECC hides errors the chip corrects by itself.
 - **136 "not present" items** are for hardware most PCs do not have. **38 Windows-only items**
   show a Linux equivalent or explain why there is none.
 - **Benchmarks** are SRS's own implementations of Dhrystone 2.1 and Whetstone. Scores are for
@@ -6477,6 +6811,9 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
 | Device names show "Unknown Device" | Your `hwdata` package is old. Update it (new hardware is added to `pci.ids` / `usb.ids` regularly). |
 | Panels update too often / use CPU | **Options -> Update interval** -> 2 or 5 seconds, or Paused. In the main window you can also turn off the **Live** switch of one tab. |
 | I cannot find an item | Type part of its name or its id into the search box (**Ctrl+F**), or look under **All N items** on the page. |
+| Memory Test warns "The area can't be fully locked" | Linux lets your user lock only a small amount of memory (`ulimit -l`, often 8 MB), so part of the test area could be moved to swap and is not tested; the result is orange. Raise the limit with one line in `/etc/security/limits.d/` (`you  -  memlock  unlimited`, with your user name), log in again and run it again ([9.26](#926-memory-test)). In a Snap or Flatpak SRS cannot raise the limit from inside: run SRS from a normal install for a fully locked test. |
+| Memory Test says "Linux's out-of-memory killer ended the test", or "stopped to protect the desktop" | The PC ran short of memory while the test held most of it. Close programs (the warning at Start lists the memory-hungry ones), test less (**More options -> Memory**, or `--memory-gb`) or leave a bigger margin (`--headroom-mb`). The result is orange: less was tested, and it is not an error in the RAM. |
+| Memory Test: the safety net gave memory back ("the area was reduced") | Free memory fell below 512 MB or the memory pressure rose above 10 %: the test returned one worker's share a second to the desktop until more than 1.5 GB was free. Close programs and run again for a full test ([9.26](#926-memory-test)). |
 | `-save=[...]` gives "no matches found" in zsh | Quote it: `sysreport-search '-save=[cpuid]'` (the brackets are a pattern in zsh). |
 | Ping item hangs a moment | It waits for your router to answer. Normal. |
 | The CUDA rows say "the CUDA driver refused the built-in kernels ..." | Your graphics driver (or ZLUDA version) does not take SRS's pre-built CUDA tests. With an NVIDIA graphics card: install the runtime compiler from **Options -> NVIDIA CUDA toolkit for GPU tests...**, see [9.20](#920-the-nvidia-cuda-toolkit-optional). Without one (ZLUDA): the toolkit is not offered and would not be used - update ZLUDA, and please report its version. |

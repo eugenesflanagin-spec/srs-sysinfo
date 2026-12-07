@@ -39,7 +39,7 @@ Every one of SIV64X 5.87's **538 report items** has a counterpart in SRS
 as "not present" on a typical PC (Itanium, Xeon PIRs, RAID cards, IPMI, ...) and **38**
 Windows-only items, most of which show their Linux equivalent instead (services -> systemd,
 drivers -> kernel modules, registry find -> `/etc` and `~/.config`, WER -> coredumpctl, ...).
-SRS adds 24 items of its own (its benchmarks and their history, Stress & Burnin, SRS Burner (GPU Tuning), the Core Cycler, Find,
+SRS adds 25 items of its own (its benchmarks and their history, Stress & Burnin, SRS Burner (GPU Tuning), the Core Cycler, the Memory Test, Find,
 ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search --list` shows **563** in all.
 
 | Program | What |
@@ -362,6 +362,20 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     checked there too: it read -25 while -25 was applied and -10 after the BIOS was set to -10 (raw words 0xFFFFFFE7 /
     0xFFFFFFF6). It shows the CO in effect, which can differ from the BIOS when a boot-time tool (ZenSMU, ZenTune,
     ryzenadj) changes it.
+  - **Memory Test** (4.0, Benchmarks & Stress tab after Core Cycler; `sysreport-search memtest`) - tests the **RAM itself**
+    with SRS's own test patterns and says whether a memory setting (EXPO / XMP, a timing, VSOC, FCLK, the reference clock)
+    is stable. A **profile** says which of the 12 tests run, in which order, for how many cycles: five are built in (Quick
+    about 1.5 min, Light 3, Standard 7.5, Heavy about 50 min, Extreme about 4.6 h on 20 GB), your own are plain `.srsmt`
+    files, and a TestMem5 `.cfg` file can be opened - SRS then lays **its own tests out like that profile** (its tests are
+    not TestMem5's, results are not comparable, and no TestMem5 file ships). The tests run in a separate process on
+    worker threads, each on its own locked, pinned area; every wrong word is re-read to tell a read error from a stored
+    one; the kernel is watched for machine-check, "Memory failure" and ECC (EDAC) reports; a safety net gives memory back
+    to the desktop when it runs short. The verdict is **green** only when nothing less certain happened, **orange** when no
+    error was found but something makes the pass less certain (each reason named, for example "the area was not fully
+    locked" or "late-error wait skipped"), **red** for any error. A run record written before every step lets **Resume**
+    go on after a crash; the report is saved (redacted by default) to `~/.cache/srs/`. It shows no physical address and
+    cannot name a DIMM without ECC. Tested on small made-up areas and a test-only fault layer; **a first run on real
+    hardware is still pending**.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for and, on a PC with an NVIDIA graphics card (without one
     it is not offered), asks once before the first CUDA run when its runtime compiler (NVRTC) is missing
     (Install / Not now / Don't ask again), and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
@@ -601,6 +615,10 @@ you see.
                  [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
     srs-gui cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps]
                   [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]   Core Cycler (3.2)
+    srs-gui memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N]
+                    [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume]
+                    [--skip-late-wait] [--no-redact] [--yes]   Memory Test (4.0)
+    srs-gui memtest --list-profiles | --import FILE.cfg --print | --discard-record [--yes]
     srs-gui bench ac|as|dd|dw|ec|ep|lc|lp|pc|pp [--seconds S] [--yes]
     srs-gui ipi [--cpus N] [--rounds R] [--yes]    srs-gui latency [--max MB] [--yes]
     srs-gui pi [--digits 1m] [--threads N] [--yes]    srs-gui crypto [--yes]    srs-gui prime [--limit 1e9] [--yes]
@@ -673,7 +691,13 @@ ryzen_smu driver it writes the per-core **read** message of its own table (RSMU 
 core's mask to the driver's `rsmu_cmd` and `smu_args` and reads the answer back - no other SMU message, and no CO or
 other CPU setting is ever written. **IR Blaster**
 (2.5) sends infrared only when you press Send or Learn (the command line asks first); it writes only
-IR Remote's codes file, keeping a one-time `.before-srs` copy.
+IR Remote's codes file, keeping a one-time `.before-srs` copy. The **Memory Test** (4.0) writes no setting and loads no
+module: it allocates and locks ordinary memory in its own process (the child has `oom_score_adj` 1000, so Linux ends the
+test before the desktop), reads `/proc`, `/sys` (CPU, memory, EDAC, DIMM temperature sensors) and the kernel log, and
+writes only its run record (`~/.local/state/srs/memtest-run.json`, `memtest.lock`) and its reports
+(`~/.cache/srs/memtest-*.txt`, redacted unless `--no-redact`). It never starts by itself, warns instead of refusing
+(except for bad input, a second run, another SRS load running beside it and an unwritable record), and a memory setting
+that is not stable can freeze or restart the PC while it runs.
 
 ## Install
 
@@ -758,6 +782,11 @@ window page has two entries with the same Alt+letter.
 | `cycler.c`, `cycler.h`, `cycler_gui.c`, `cycler_gui.h` | the Core Cycler (3.2): the run engine (one core at a time, the watchdog, the verdict per core, the run record, the run lock and Resume, the report text) and its tab; `sysreport-search cycle` |
 | `core_test.c`, `core_test.h`, `run_record.c`, `run_record.h` | (4.0) moved out of `cycler.c` unchanged, to be shared with the CO search and Memory Test: one checked load on given CPUs for a set time (pinned workers, the watchdog, the wrong-result rule, stopping them); the run-record helpers (the state folder, the synced write, the boot identity, the flock run locks) |
 | `load_gate.c`, `load_gate.h`, `tests/load-gate-test.sh`, `tests/load_gate_harness.c` | (4.0) the one gate between SRS loads that must not run together (Stress & Burnin, GPU tests, benchmarks, the SRS Burner search, the Core Cycler, the CO search, Memory Test, the CPU checks, a live CPU setting session): which load may start beside which, refused or asked first, with plain words naming the other load and where to stop it; `make test-load-gate` holds every lock file from a child process. Not wired to any Start yet |
+| `memtest.c`, `memtest.h`, `memtest_cli.c`, `memtest_gui.c`, `memtest_gui.h` | (4.0) the Memory Test: the controller (sizing, the sequence, the watchdog, the desktop safety net, the machine-check / EDAC / "Memory failure" watch, the verdict, the run record and Resume, the report), `sysreport-search memtest`, and the tab; the item `memory-test` |
+| `memtest_profile.c`, `memtest_profile.h`, `memtest_builtin.inc` | (4.0) the `.srsmt` profile format (INI style), the five built-in profiles, and the TestMem5 `.cfg` import with SRS's own reading of each number and its plain-words sheet |
+| `memtest_algo.c`, `memtest_algo.h`, `memtest_fault.c`, `memtest_fault.h` | (4.0) the 12 memory tests, SRS's own seeded generator (MurmurHash3's `fmix64`), the work calibration, and a fault layer that works only in test mode |
+| `memtest_engine.c`, `memtest_engine.h`, `memtest_sys.c`, `memtest_sys.h` | (4.0) the test process (`sysreport-search --memtest-engine`: locked pinned areas, the pipe protocol, the heartbeat) and the read-only system facts (memory sizing inputs, caches, DIMM temperature, battery, EDAC, the kernel's memory-failure lines) |
+| `tests/memtest_unit.c`, `tests/memtest_algo_unit.c`, `tests/memtest_profile_unit.c`, `tests/memtest_profile_fuzz.c`, `tests/memtest_oracle.h`, `tests/memtest_fixtures/`, `tests/memtest_corpus/`, `tests/kmsg_fixtures/memtest-*.txt`, `tests/memtest-cli-test.sh`, `tests/memtest-gui-test.sh`, `tests/memtest-gates-test.sh`, `tests/memtest-lib.sh`, `tests/memtest-owner-files-check.sh` | `make test-memtest`, `make memtest-cli`, `make test-memtest-gui`, `make fuzz-memtest` (4.0): the profiles, the tests against an independent oracle with the fault-model matrix (and the same tests built with the checks off, which must all fail), the controller on made-up kernel logs and records, the command line and the window on made-up sizes of 16-256 MB (`SRS_TESTING=1` and `SRS_TEST_MEMTEST_MB` are asserted before every run), and the load gate |
 | `cpu_smu.c`, `cpu_smu.h` | (3.2) the Core Cycler's CO read, read only: the ryzen_smu driver's codename, each core's Curve Optimizer value through its per-family read message (only Zen 4 Raphael is read), two equal passes, up to 3 tries; srs-burnerd's `cpu_co_read` and the window's `gtune_cpu_co` (gpu_tune.c) use it; no CO write. 4.0: its one SMU lock (`smu_mu`) is shared as `cs_smu_lock` / `cs_smu_unlock` |
 | `cpu_loads.c`, `cpu_topo.c`, `mce_watch.c` | (3.2) the checked single-core loads shared by Stress & Burnin and the Core Cycler; the physical cores and their CPUs from `/sys`; machine-check reports read from the kernel log and tied to a core (shared parts kept apart) |
 | `tests/cycler_unit.c`, `tests/cpu_smu_unit.c`, `tests/burnerd-co-test.sh`, `tests/core-cycler-cli-test.sh`, `tests/core-cycler-gui-test.sh` | `make test-cycler`, `make test-cycler-gui` (3.2: the CO read against the made-up ryzen_smu driver of `tests/fake_sysfs.c`; `tests/burnerd-co-test.sh` runs from `tests/burnerd-write-test.sh`): the Core Cycler on made-up cores, kernel logs and records (1 s per load) |
@@ -877,6 +906,16 @@ script (author unknown). Ideas only, no code. The machine-check message wording 
 and answer from ZenSMU by Braulio Oliveira (MIT, <https://github.com/brauliobo/zensmu>) and ZenStates-Core by
 Ivan Rusanov (GPL-3.0, <https://github.com/irusanov/ZenStates-Core>), and the ryzen_smu driver's interface
 (<https://github.com/amkillam/ryzen_smu>; not shipped). Details: [CREDITS.md](CREDITS.md).
+
+The Memory Test (4.0) is SRS's own C code, written clean-room from public descriptions. Its idea - a profile-driven
+sequence of memory tests with cycles, and the `.cfg` file layout SRS can open - comes from TestMem5 by Serj
+(testmem.tz.ru): idea and file layout only; the profile authors anta777, 1usmus, Ollie and serj are named for
+the profiles SRS can open, **none of their profiles ships**, no TestMem5 program file (TM5.exe, MT0.dll) was opened, and SRS's tests are not
+TestMem5's. The tests follow public literature: the March tests (A. J. van de Goor, *Testing Semiconductor Memories*) and
+the moving-inversions and bit-fade ideas as publicly described for memtest86 and memtest86+ (GPL, ideas only, no code), and
+the idea of heavy copy traffic with verification from stressapptest (Apache-2.0, idea only). The kernel's EDAC sysfs and
+memory-failure wording are facts; the data generator uses the public-domain MurmurHash3 `fmix64` by Austin Appleby.
+Details: [CREDITS.md](CREDITS.md).
 
 The Big Top (2.5) is SRS's own C code. Its GPU tabs and `sysreport-search gpu-top` reimplement
 amdgpu_top and the parts of libdrm_amdgpu_sys it uses, both by Umio Yasuno (MIT,

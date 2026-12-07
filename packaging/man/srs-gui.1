@@ -219,12 +219,30 @@ SRS load (Start is greyed with the reason; SRS Burner's searches wait for a run 
 SRS keep the results so far (leaving the tab or closing the window asks first); SIGTERM, SIGHUP and SIGINT (a
 shutdown, a logout, Ctrl+C) stop a run the same way before SRS ends. It changes no CPU setting. In the classic view it is only the report item. Tested on made\-up cores,
 and with Quick runs on one real PC (see the User Guide, 9.24).
+.PP
+\fBMemory Test\fR (new in 4.0; the Benchmarks & Stress tab after Core Cycler, \fB\-\-gui\-open=memory\-test\fR) tests the
+RAM itself with SRS's own test patterns and says whether a memory setting is stable. Profile: Quick, Light, Standard
+(the default), Heavy, Extreme, "Extreme, until Stop", your own .srsmt files from ~/.config/srs/memtest/, recent TestMem5
+files, Open TM5 profile... and Open SRS profile...; a TestMem5 file opens a sheet "SRS's tests, laid out like this TestMem5
+profile" (SRS's tests are not TestMem5's, and results are not comparable). More options: Memory (GB, 0 = Auto), Cycles,
+Stop at first error, Leave one thread for the desktop. Boxes: Processor, Memory, Tests (one cell per step), Status; the Log
+(the first 100 error lines); Details (the error table, the bit\-lane chart, machine checks, ECC). The memory is locked in
+RAM and tested on pinned worker threads in a separate process; warnings (the area cannot be fully locked, less than half
+the RAM, battery, hot DIMMs, memory\-heavy programs) are yellow lines and Start asks once; a safety net gives memory back
+to the desktop when it runs short. After the last step it waits up to 5 min for errors the kernel reports late (Skip the
+wait: the result is then orange). Green = no error and nothing less certain; orange = "No errors found, but ..." with
+every reason named; red = any error. Stop usually takes 1 to 3 s, at most about 6.5 s. A crash or an SRS that ended without
+Stop is recognised at the next start (Resume, which asks first / Start over / Dismiss); a damaged record offers Discard; a
+record of another PC or user is never touched; a run in another SRS window is recognised too. One run per PC; while it
+runs, Stress & Burnin, the GPU tests, the benchmarks and every other tab's Start are greyed with the reason "Memory Test". Copy report and Save report
+are redacted as Options \-> Redact says. It changes no setting. In the classic view it is only the report item. Tested on
+made\-up memory (16 to 256 MB); a first run on real hardware is still pending (see the User Guide, 9.26).
 .SH OPTIONS
 .TP
 .BI \-\-gui\-open= PANEL
 Open the named items or tools at start: in the main window an item opens on its page, in the
 classic view as its own panel. For example
-.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab, which opens on Quick tune (NVIDIA cards: on Try a setting): Quick tune, Try a setting with its Fan box, the searches, Profiles with Launch options..., the report, and the live strip under every page), " gputune\-vrm " (3.0: that tab on its expert page Power stages (VRM), after its large warning with one button, OK - only while Options > Show expert GPU pages in SRS Burner is on), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " explain " (3.1: Operating system > Problems and errors with the keyboard in its Explain a line box, in the main window also from the classic view; the menus' Explain an Error...), " gputop " (The Big Top), " traysettings " (Task Manager Settings), " core\-cycler " (3.2: the Core Cycler tab; an item id, so in the classic view its report text).
+.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab, which opens on Quick tune (NVIDIA cards: on Try a setting): Quick tune, Try a setting with its Fan box, the searches, Profiles with Launch options..., the report, and the live strip under every page), " gputune\-vrm " (3.0: that tab on its expert page Power stages (VRM), after its large warning with one button, OK - only while Options > Show expert GPU pages in SRS Burner is on), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " explain " (3.1: Operating system > Problems and errors with the keyboard in its Explain a line box, in the main window also from the classic view; the menus' Explain an Error...), " gputop " (The Big Top), " traysettings " (Task Manager Settings), " core\-cycler " (3.2: the Core Cycler tab; an item id, so in the classic view its report text), " memory\-test " (4.0: the Memory Test tab; an item id, so in the classic view its report text).
 .TP
 .B \-\-gui\-tray
 start in the system tray.
@@ -340,6 +358,10 @@ changes).
 .I ~/.local/state/srs/core\-cycler\-run.json, core\-cycler.lock, ~/.cache/srs/core\-cycler\-YYYYMMDD\-HHMMSS.txt
 the Core Cycler (3.2): its run record (written before every step; a crash is told apart from a finished or stopped
 run, and Resume goes on from it), the lock that allows one run per PC, and the summary of each run that ended.
+.TP
+.I ~/.local/state/srs/memtest\-run.json, memtest.lock, ~/.cache/srs/memtest\-YYYYMMDD\-HHMMSS.txt, ~/.config/srs/memtest/*.srsmt
+the Memory Test (4.0): its run record (written before every step; a crash is told apart from a finished or stopped run,
+and Resume goes on from it), the lock that allows one run per PC, the report of each run that ended, and your own profiles.
 .TP
 .I ~/.local/state/srs/burner\-runs/, ~/.local/state/srs/burner\-step\-*.json, burner\-crash\-undervolt\-*.json, burner\-crash\-overclock\-*.json, burner\-crash\-efficiency\-*.json, burner\-crash\-vram\-*.json, burner\-search.lock
 SRS Burner's search pages (3.0: Find a safe undervolt, Find a safe overclock, Find best efficiency, Find best VRAM

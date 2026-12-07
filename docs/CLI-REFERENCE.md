@@ -1842,7 +1842,7 @@ the temperature stop off, and `--seconds nan` never ended.
 
 `burn` starts at once: it is the burn-in itself, and you choose its threads, time and temperature
 limit on the command line. So does `cycle` (3.2, the Core Cycler): you choose its time, loads and cores on the
-command line. `memtest` (4.0) starts at once too unless there is a warning to answer or another benchmark runs (see its section). **Every benchmark asks first** - `bench`, `ipi`, `latency`, `pi`,
+command line. `memtest` (4.0) starts at once too unless there is a warning to answer or another benchmark runs (see its section). **While a Memory Test runs** (4.0), `burn`, every benchmark and the GPU commands (`bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`) do not start: they exit 2 with `<command>: not started - a Memory Test run is going in this or another SRS window; wait for it or press Stop on its page.` (see `memtest`, "One load at a time"). `gpu --list`, `gpu-burn --list` and `<command> --help` still work when that is the **only** argument. **Every benchmark asks first** - `bench`, `ipi`, `latency`, `pi`,
 `crypto`, `prime` and the ones below - on the terminal (stderr): what it runs, about how long, how
 many CPU threads it keeps busy and (SRS Pi) how much memory it needs, then `Start now? [y/N]`.
 Only `y` starts it. `--yes` (or `-y`) starts it without the question, for scripts. Without a
@@ -1882,7 +1882,7 @@ crypto: not started
 | `--threads N` / `--cpus none` | `--cpus none` (2.7): no CPU load, only the side loads below | |
 | `--mode same\|swap` | `same`: each worker stays on its CPU. `swap`: workers move between CPUs (affinity test). | same |
 | `--load NAME` | What each worker runs (2.7): `whetstone` (score in MWIPS), `matmul` (checked double-precision matrix multiply with the CPU's widest vector units - AVX-512 or AVX2 with FMA, or SSE2 - GFLOPS, the hottest), `sha256` (checked SHA-256 hashing, MB/s) or `sqrt` (checked square roots, millions per second). A wrong result from `matmul`, `sha256` or `sqrt` fails the run. | whetstone |
-| `--memory N` / `--memory-mb MB` | N workers (0-32) that each write their own block of MB megabytes and read it back, over and over; a wrong value fails the run. All together at most 75 % of the free memory (more is refused, exit 2). | 0 / 256 |
+| `--memory N` / `--memory-mb MB` | N workers (0-32) that each write their own block of MB megabytes and read it back, over and over; a wrong value fails the run. All together at most 75 % of the free memory (more is refused, exit 2). For a thorough memory check use Memory Test (`memtest`, 4.0): `burn --help` says so too. | 0 / 256 |
 | `--sync N` | N workers (0-16) that rewrite 64 KB of a file and flush it to the disk, over and over | 0 |
 | `--disk N` / `--disk-mb MB` | N workers (0-16) that each write a file of MB megabytes over and over (data that cannot be compressed, flushed every 16 MB). Needs that much free space plus 1 GB. An SSD wears with every write: a fast NVMe drive can take 1-2 TB in 15 minutes, so keep `--seconds` short. A folder in `/tmp` fills the RAM instead. | 0 / 1024 |
 | `--disk-dir DIR` | Folder for the sync and disk files. They have no name there and are gone when the run ends. | `~/.cache/srs` |
@@ -2084,26 +2084,57 @@ above 70 C, memory-heavy programs run, a step is not available, the profile has 
 holds `bench.lock`, the question is "Start anyway?": without a terminal it exits 2 and starts nothing, and `--yes`
 prints a warning and starts. Without a terminal and without `--yes`, warnings also mean "not started" (exit 2).
 
-**Records.** The run record `memtest-run.json` is written before every step. Without `--resume`, a run record of a
-run that was cut short is **not** replaced: the command reports it, prints the hint `sysreport-search memtest --resume`
-and exits 2 (`--discard-record --yes` forgets it). A record that is **damaged** (cut off, or its rows do not match its
-profile) is shown as "no result", never resumed, and the command says so and exits 2; `--discard-record` removes it. A
-record written by **another PC or user** is never resumed, never run over and never removed by SRS: the command exits
-2 and names the file. `--resume` refuses when the installed RAM, the DIMM count, the CPU or SRS itself changed since the
-run began.
+**Records.** The run record `memtest-run.json` is written before every step, and the command tells these kinds of
+record apart:
+
+| Kind | What it is | `memtest` | `memtest --resume` | `--discard-record` |
+|---|---|---|---|---|
+| none, finished or stopped | there is nothing to continue; the last result is the report | starts a new run | "nothing to resume", exit 2 | removes the record (finished) |
+| **cut short** | the PC restarted (a crash), SRS ended without Stop, or SRS cannot tell which | **not replaced**: reports it, prints the hint `sysreport-search memtest --resume` and exits 2 | continues the run (below) | needs `--yes`: the record is the evidence that a test was cut short |
+| **DAMAGED** | cut off, or its rows do not match its profile: shown as "no result" | refused, exit 2, says why | refused, exit 2 | removes it |
+| **FOREIGN** | written by **another PC or user** (a shared or synced state folder, a file left by `sudo`) | refused, exit 2, names the file | refused, exit 2 | **never touched**, exit 2: it is not SRS's to remove |
+| **LIVE** | a Memory Test is going in another SRS window or terminal | refused, exit 2 ("one run per PC") | refused, exit 2 | not removed, exit 2: stop that run first |
+
+`--discard-record` also refuses (exit 2) when the record file is a symbolic link, not a plain file, or owned by another
+user, and it holds the run lock while it removes, so a run that starts at that moment never loses its fresh record.
+`--resume` refuses, with the reason, when the installed RAM, the DIMM count, the CPU, the profile saved with the run or
+SRS itself changed since the run began. A Resume goes on with the next step after a crash (the step that was running is
+red for good: "PC restarted during this test") and runs a step again after SRS ended without Stop (a second time it
+fails: "SRS itself stopped twice during this test"). What a Resume cannot watch makes the result orange, with the reason:
+"machine checks not watched across the restart", "EDAC not watched across the restart", "the installed memory or CPU
+could not be compared at Resume" (MemTotal or the CPU name unreadable; the DIMM count is still compared). A last-level
+cache size that could not be read (1 GB assumed) is printed as information only and does not make a pass less certain.
 
 **Stop.** Ctrl+C (also SIGTERM and SIGHUP; a signal the command was started with ignored, as by `nohup`, stays ignored)
 ends the step the engine is in and keeps the results so far. This usually takes 1 to 3 s and at most about 6.5 s; the
 command says so when it begins to stop.
+
+**The watchdog.** The test process reports a heartbeat at least once a second while it works. A worker that gives no sign
+of life for **10 s** (not during a refresh hold, when it is meant to be idle) fails its step as "test stopped
+responding"; the test process is ended and a new one carries on with the rest. Linux's out-of-memory killer ending the
+test (`oom_score_adj` 1000) is told apart from a crash of the test process, and the result is orange for the first and
+red for the second.
+
+**One load at a time (the load gate).** `memtest` does not start while another SRS load that must not run beside it is
+going: a Memory Test, a Core Cycler run, a CO search, a CPU check, Stress & Burnin, a GPU test or an SRS Burner search
+(exit 2, `memtest: not started - <the load, and where to stop it>`). It **asks** when another SRS **benchmark** holds
+`bench.lock` ("Start anyway?"; no terminal: exit 2; `--yes` warns and starts). A live CPU settings session does not stop
+it. The other way round, while a Memory Test runs (here or in a window), `burn`, every benchmark and the GPU commands exit
+2 with `<command>: not started - a Memory Test run is going in this or another SRS window; wait for it or press Stop on
+its page.`; only `gpu --list`, `gpu-burn --list` and `<command> --help`, when that is the command's **only** argument,
+still work. Programs outside SRS (games, virtual machines, other memory testers) only produce a warning.
+
+**The saved report is redacted by default** (host name, serials, MAC and IP addresses and your user name are removed,
+as for `-save`; `--no-redact` keeps them). The report printed to the terminal is the full text.
 
 **Exit codes.** The exit code is never cleaner than the verdict:
 
 | Code | Meaning |
 |---|---|
 | 0 | Green: every step ran, 0 errors, nothing less certain |
-| 1 | Red: errors found, a step failed or hung, machine-check or ECC errors, a PC restart during a test, a page taken away (also after a stop) |
-| 3 | Orange: no error found, but less certain (a step skipped or cut short, not fully locked, a Resume, the late-error wait skipped, the kernel log or ECC not readable ...) |
-| 130 | Stopped by Ctrl+C, SIGTERM or SIGHUP, and not red; the record says "stopped" |
+| 1 | Red: errors found, a step failed or hung, machine-check or ECC errors, a PC restart during a test, a page taken away. **Also after a stop**: a failure is never hidden by Ctrl+C |
+| 3 | Orange, or no verdict at all: no error found, but the pass is less certain (a step skipped or cut short, not fully locked, a Resume, the late-error wait skipped, the kernel log or ECC not readable ...) |
+| 130 | Stopped by Ctrl+C, SIGTERM or SIGHUP, and **not red**; the record says "stopped" |
 | 2 | Not started (a refusal, no OK, no terminal), or a usage error |
 
 Examples (the first needs about 8 minutes on 20 GB):
@@ -3151,8 +3182,8 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | Code | Meaning |
 |---|---|
 | 0 | Success; `find` found matches; `burn` passed; `memtest` green; `explain` read the logs or explained a line |
-| 1 | `find` found no matches; lookup or benchmark failed; `burn` failed; `memtest` red (errors found); `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed; `burner agree`: other words typed |
-| 3 | `explain --line`: no line was explained (SRS does not know them yet); `memtest`: orange (no error found, but less certain) |
+| 1 | `find` found no matches; lookup or benchmark failed; `burn` failed; `memtest` red (errors found, also after a stop); `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed; `burner agree`: other words typed |
+| 3 | `explain --line`: no line was explained (SRS does not know them yet); `memtest`: orange or no verdict (no error found, but the pass is less certain) |
 | 2 | Usage error (missing or unknown argument, bad value); `find` found no report folder; `burn` had nothing to run; a benchmark or `memtest` was not started (answered No, or no terminal and no `--yes`, or a refusal); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, the service would refuse it, LACT names no profile for `restore lact`); `burner agree` without a terminal |
 | 130 | `burn` stopped with Ctrl+C; `memtest` stopped by Ctrl+C, SIGTERM or SIGHUP and not red |
 | 10-15 | `gpu-burn --json` only: 10 stopped, 11 FAIL (compute errors, or wrong values read back from video memory), 12 could not start, 13 ended early (with `--load vram` also a run too short to read every part back), 14 a GPU reset in the kernel log (`--watch-kernel`), 15 the temperature limit - see [`gpu-burn`](#gpu-burn---gpu-burnin) |

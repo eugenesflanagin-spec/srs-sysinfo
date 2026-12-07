@@ -206,6 +206,28 @@ No code was copied.
 | ryzen_smu by leogx9r, maintained by amkillam (<https://github.com/amkillam/ryzen_smu>, commit d298366; and ryzen_smu 0.1.7 (a Raphael-patched build)): README (the sysfs files, the codename numbers, the status codes), `drv.c` (`smu_args` takes exactly 24 bytes, `rsmu_cmd` 1 or 4, else nothing), `smu.c` (one argument buffer and no lock between programs; a command the SMU refuses at once is answered "OK" with the arguments left as they were; family 19h model 61h = Raphael) | how SRS sends one read command and reads the answer, and why it reads twice | GPL-2.0 (facts only) |
 | ryzen_monitor by hattedsquirrel (<https://github.com/hattedsquirrel/ryzen_monitor>) | checked: it reads the PM table only and has no CO read | - |
 
+## Memory Test (4.0)
+
+The Memory Test (`memtest.c`, `memtest_cli.c`, `memtest_gui.c`, the profiles in `memtest_profile.c`, the tests in
+`memtest_algo.c`, the test process in `memtest_engine.c`, the system facts in `memtest_sys.c`, the fault layer for the
+tests in `memtest_fault.c`) is SRS's own C code, **written clean-room**: from public descriptions and the textbook, with
+no code copied from, and no program file opened of, any program below. Nothing inside TestMem5's `TM5.exe` or `MT0.dll`
+was opened; the `.cfg` file layout was read from ordinary configuration files only. No TestMem5 profile (none by anta777,
+1usmus, Ollie or serj) is shipped, copied, renamed or paraphrased into a fixture or a built-in profile: SRS's own five
+profiles and its test files use SRS's own names and numbers. SRS's tests are **not** TestMem5's tests, and results are not
+comparable.
+
+| What | Used for | Licence / terms |
+|---|---|---|
+| TestMem5 by Serj (testmem.tz.ru) | the idea of a profile-driven sequence of memory tests with cycles, and the `.cfg` file layout the Memory Test can open (each number read by SRS's own rules, shown as "approximated" where the file does not say) | idea and file layout only; no code, no TestMem5 file shipped |
+| The authors of TestMem5 profiles SRS can open: anta777, 1usmus, Ollie and serj (the author of TestMem5's Default) | named because the Memory Test is built to open their profiles | their profiles are not shipped, copied or paraphrased |
+| A. J. van de Goor, *Testing Semiconductor Memories*, and the March test literature | the March tests: sweeps up and down the memory that read the value written and write its opposite; SRS's six-element March is its own | published algorithms, credited |
+| memtest86 and memtest86+ (<https://github.com/memtest86plus/memtest86plus>) | the moving-inversions and bit-fade (refresh hold) ideas as publicly described | ideas only, no code (GPL) |
+| stressapptest (<https://github.com/stressapptest/stressapptest>) | the idea of heavy copy traffic with every result verified (block move, wide move) | idea only, no code (Apache-2.0) |
+| The Linux kernel's EDAC sysfs files (`/sys/devices/system/edac/mc/mc*/dimm*/dimm_label`, `dimm_ce_count`, `dimm_ue_count`) and its memory-failure log wording ("Memory failure: 0x...: recovery action ...") | the counts SRS reads and the lines it recognises | facts only, no code copied |
+| MurmurHash3's finaliser `fmix64`, by Austin Appleby | SRS's seeded data generator (the same mix function `burner.c` uses), so a fixed seed repeats the data exactly | public domain |
+| Run record, run lock, boot identity and the synced write | the same patterns as the Core Cycler (SRS's own `run_record.c`) | SRS's own code |
+
 ## Memory Timings, hardware lists and ACPI (2.4)
 
 SRS's code for these is its own. The register layouts below are facts taken from the projects named;
