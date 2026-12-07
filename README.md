@@ -420,6 +420,15 @@ logs, the Explain an Error... entries, the searches' temperature limit above 100
   - **ACPI method evaluation** (2.4, Tools page, for experts) - evaluates one ACPI method you type, as
     root, through the `acpi_call` module, and logs every call. Off until you accept a warning once:
     **this can change hardware state**.
+  - **CPU Tuning** (4.0, Tools page > **CPU Tuning...**, or `srs-gui --gui-open=cputune`; `sysreport-search cpu ...`) - one
+    window that shows what the CPU is doing and what holds it back: the tabs **Monitor** (power, current and temperature
+    limits with their use, "Held back by", voltages, FCLK / UCLK / MCLK, the base clock, a chart of the last 600 readings and a
+    machine-check strip), **Per core** (clock, voltage, temperature, power, C0, Curve Optimizer, CPPC rank), **Checks** (four timed CPU
+    checks: boost by core count, clock stretch & frequency, V/F picture, efficiency; each asks first and is gated with SRS's
+    other loads), **Limits**, **Curve Optimizer** and **Profiles** (these three only show the values in effect now). Five new
+    items sit behind it: CPU Monitor, Machine Checks, MSR Viewer, UMC Registers and EC Registers (live). It reads only; fields not yet
+    compared with a real CPU say "not read (waits for a check on a real CPU)", and nothing is shown as 0 or as clean when it was not read.
+    The reads were checked on one real PC (reads only); the four checks have not yet run on a real CPU. User guide 9.27.
 - Live sections (sensors, clocks, counters, GPU, disk performance) refresh on a timer.
 - Hot-keys (classic view): Ctrl+F Find, Ctrl+L Lookup, Ctrl+D ALL Dev, Ctrl+M Menu, Ctrl+S Save, Ctrl+H Highlight,
   F3 / Shift+F3, F5 Refresh, F1 Help, Esc closes a panel. In the new main window Ctrl+F goes to
@@ -630,6 +639,8 @@ you see.
     srs-gui explain [--prev-boot|--since 24h|7d] [--all] [--json]   (3.1) the PC's warnings and errors, explained in plain words
     srs-gui explain --line "<a log line>"   explain one line from any PC (read only; identifiers removed unless --no-redact)
     srs-gui --gui-open=cputune             (4.0) the CPU Tuning window: limits, what holds the CPU back, chart, machine checks, per core (read only)
+    srs-gui cpu status [--json] | monitor [--once|--count N] [--interval S] [--json|--csv] [--pm-index LIST] | mce [--follow]   (4.0) what the CPU does, read only
+    srs-gui cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]   (4.0) a CPU load: asks first; exit 0 clean, 1 found something, 3 not possible or not complete, 130 stopped
     srs-gui --gui-open=explain             (3.1) the window's Problems and errors, cursor in Explain a line (also Menu -> Explain an Error...)
     srs-gui gpu-top [--list|--dump|--gpu-metrics|--smi|--tui|--process|...] [-J] [--device N [--wake]] [--pc]   The Big Top's GPU view (also big-top; GRBM only with --pc, sleeping GPUs only with --wake)
     srs-gui --tray                         start with only the tray icons (SRS's own and / or the live meters)
@@ -644,7 +655,7 @@ the user guide (`/usr/share/doc/srs-sysinfo/SRS-User-Guide.pdf`, menu entry **SR
 
 Read-only except where said below: apart from SRS Burner's GPU service (`srs-burnerd`, at the end of this
 section) nothing is written to sysfs, devices or firmware. No I2C/SMBus/DDC access apart from the PMIC opt-in below,
-no hidraw, no SMU commands apart from the Core Cycler's CO read below, no network traffic apart from `ping` to the default gateway in the
+no hidraw, no SMU commands apart from the Core Cycler's CO read and the 4.0 CPU reads below, no network traffic apart from `ping` to the default gateway in the
 Ping item, the Network Benchmark's internet speed test, which runs only after you say yes to
 its own question, and **Update hardware lists** (2.4), which downloads three name lists only when you
 ask. The Memory Timings page reads the AMD memory controller through the ryzen_smu driver's `smn`
@@ -672,7 +683,13 @@ after the administrator accepted the agreement for it, never while LACT runs unl
 **Core Cycler** (3.2) `srs-burnerd` also answers one CPU read question, each core's Curve Optimizer value: through the
 ryzen_smu driver it writes the per-core **read** message of its own table (RSMU 0xD5, Zen 4 Raphael only) and the
 core's mask to the driver's `rsmu_cmd` and `smu_args` and reads the answer back - no other SMU message, and no CO or
-other CPU setting is ever written. **IR Blaster**
+other CPU setting is ever written. **CPU Tuning** (4.0) adds four more read questions to `srs-burnerd`
+(`cpu_pm_read`, `umc_read`, `msr_read`, `ec_read`) and only reads: the PM table (at most once a second per user), the named
+memory-controller registers (SRS names a channel, never an address; the driver's `smn` file gets only the 4-byte select), the MSRs
+on a fixed list of named registers (never a register that holds a kernel or physical address, and never the RAPL energy
+counters: PLATYPUS), and the EC's 256 registers (through `ec_sys`, loaded read only on request and offered for unloading when
+SRS quits). The service still has no capability: systemd hands it each CPU's MSR file already opened read-only (`OpenFile=`,
+systemd 253 or newer). The CPU checks are the one load it starts, only after asking. **IR Blaster**
 (2.5) sends infrared only when you press Send or Learn (the command line asks first); it writes only
 IR Remote's codes file, keeping a one-time `.before-srs` copy.
 
@@ -762,6 +779,12 @@ window page has two entries with the same Alt+letter.
 | `cpu_smu.c`, `cpu_smu.h` | (3.2) the Core Cycler's CO read, read only: the ryzen_smu driver's codename, each core's Curve Optimizer value through its per-family read message (only Zen 4 Raphael is read), two equal passes, up to 3 tries; srs-burnerd's `cpu_co_read` and the window's `gtune_cpu_co` (gpu_tune.c) use it; no CO write. 4.0: its one SMU lock (`smu_mu`) is shared as `cs_smu_lock` / `cs_smu_unlock` |
 | `cpu_loads.c`, `cpu_topo.c`, `mce_watch.c` | (3.2) the checked single-core loads shared by Stress & Burnin and the Core Cycler; the physical cores and their CPUs from `/sys`; machine-check reports read from the kernel log and tied to a core (shared parts kept apart) |
 | `tests/cycler_unit.c`, `tests/cpu_smu_unit.c`, `tests/burnerd-co-test.sh`, `tests/core-cycler-cli-test.sh`, `tests/core-cycler-gui-test.sh` | `make test-cycler`, `make test-cycler-gui` (3.2: the CO read against the made-up ryzen_smu driver of `tests/fake_sysfs.c`; `tests/burnerd-co-test.sh` runs from `tests/burnerd-write-test.sh`): the Core Cycler on made-up cores, kernel logs and records (1 s per load) |
+| `cpu_pm.c`, `cpu_pm.h`, `cpu_mon.c`, `cpu_mon.h` | (4.0) the SMU PM table's checked map and its one reader (open / read, at most once a second; "not read" is never 0), and the CPU Monitor's sample, the limiter ("Held back by") and its report |
+| `mce_monitor.c`, `mce_monitor.h` | (4.0) machine checks since boot per core, bank and kind, from `/dev/kmsg` as the user; lost, wrapped or unreadable logs are said |
+| `cpu_hwread.c`, `cpu_hwread.h`, `burnerd_hwread.c`, `burnerd_hwread.h` | (4.0) the client's side and the service's side of the four CPU reads (`cpu_pm_read`, `umc_read`, `msr_read`, `ec_read`): the compiled lists (named UMC registers, allowed MSRs, no RAPL), the once-a-second limits, the one SMN function |
+| `cpu_checks.c`, `cpu_checks.h` | (4.0) the four CPU checks (boost by core count, clock stretch & frequency, V/F picture, efficiency), their run record and lock, and the verdict rules |
+| `cpu_tuning_gui.c`, `cpu_tuning_mon_gui.c`, `cpu_tuning_checks_gui.c`, `cpu_tuning_gui.h` | (4.0) the CPU Tuning window: the six tabs, the sampler thread, the Checks tab, the exit question for `ec_sys` |
+| `tests/cpu_pm_unit.c`, `tests/cpu_mon_unit.c`, `tests/cpu-items-test.sh`, `tests/cpu-tuning-gui-test.sh`, `tests/fake_hw_c.c` | `make test-cpu-see`, `make test-cpu-tuning-gui` (4.0): made-up hardware only (`FAKE_SYSFS_ROOT`), the real CPU is never read |
 | `bench_storage.c` | Storage Benchmark (temporary unlinked test file, O_DIRECT, Linux AIO) |
 | `bench_cachemem.c` | Cache & Memory Benchmark (engine from Linux System Audit 0.2.0) |
 | `bench_compute.c` | CPU Compute benchmark (SGEMM / DGEMM, multiply-add, FFT, N-body, Mandelbrot, ray tracer; SSE2 / AVX2 / AVX-512) |

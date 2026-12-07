@@ -66,7 +66,7 @@ Software's product, used here only to say what SRS is modelled on.</p>
 <p>Other pages:</p>
 <ul>
 <li><a href="#sections-readme">SECTIONS/README.md</a> -
-<strong>Section Reference</strong>: every one of the 562 items, field by
+<strong>Section Reference</strong>: every one of the 567 items, field by
 field, what each value means, what is normal and what is not. Start here
 to <em>learn</em>.</li>
 <li><a href="#cli-reference">CLI-REFERENCE.md</a> - every command-line
@@ -148,7 +148,7 @@ Optimizer (CO) setting (<a href="#user-guide--924-core-cycler">9.24</a>).</li>
 topic (processor, memory, sensors ...). For SIV users, the
 <strong>classic view</strong> looks and behaves like SIV, the
 long-running Windows tool, so they feel at home. It has all 538 of SIV
-5.87's report items (562 in total with SRS's own extras):</p>
+5.87's report items (567 in total with SRS's own extras):</p>
 <ul>
 <li><strong>364</strong> show real Linux data.</li>
 <li><strong>136</strong> are hardware most PCs do not have (Itanium,
@@ -884,9 +884,13 @@ are never read (3.0)</td>
 <td>SRS Burner's expert page <em>Exact clock floor / ceiling</em></td>
 </tr>
 <tr>
-<td>The RAPL energy counters, read twice one second apart (AMD)</td>
-<td><code>rapl.txt</code></td>
-<td>MSR Setup (package and core watts)</td>
+<td><em>(SRS 2.4 to 3.2 only)</em> The RAPL energy counters, read twice
+one second apart. <strong>Not read since 4.0</strong> (the 2020 PLATYPUS
+attack: SRS offers no energy MSR; <code>srs-root</code> deletes an old
+<code>rapl.txt</code>). Live power: Power &amp; Cost, Sensors &gt; Power
+status</td>
+<td></td>
+<td></td>
 </tr>
 <tr>
 <td>The UEFI System Table pointers and the firmware-update table (ESRT)
@@ -997,7 +1001,7 @@ href="#user-guide--10-options">10</a>).</p>
 on them</h3>
 <p>Every page groups the items of one topic. "Item" is SRS's word for
 one table of information, such as <strong>Sensor status</strong> or
-<strong>SMART drives</strong>; there are 562 of them.</p>
+<strong>SMART drives</strong>; there are 567 of them.</p>
 <table>
 <thead>
 <tr>
@@ -1343,10 +1347,11 @@ live results, and compact sections at the top that jump to them (<a
 href="#user-guide--9-tools">9</a>); nothing runs until you press
 <strong>Run</strong> or <strong>Start</strong> there. The
 <strong>Tools</strong> page opens Device ID Lookup, Find in a system
-report, Save Report, Run as root, the Classic view and (2.4) Update
+report, Save Report, Run as root, the Classic view, (2.4) Update
 hardware lists (<a href="#user-guide--921-update-hardware-lists">9.21</a>) and ACPI
 method evaluation (<a
-href="#user-guide--922-acpi-method-evaluation-experts">9.22</a>).</p>
+href="#user-guide--922-acpi-method-evaluation-experts">9.22</a>), and (4.0) CPU
+Tuning (<a href="#user-guide--927-cpu-tuning">9.27</a>).</p>
 <p><img src="../images/benchmarks-page.png"
 alt="Benchmarks &amp; Stress page" /></p>
 <p><em>The Benchmarks &amp; Stress page (light theme): a button for each
@@ -3932,6 +3937,17 @@ applied (by a boot-time SMU tool) and -10 after the BIOS was set to -10
 (raw words 0xFFFFFFE7 / 0xFFFFFFF6). Both were all-core values, so a
 per-core setting was not tried. It is read only on Zen 4 Raphael; every
 other family shows "CO: not read on this CPU yet".</li>
+<li><strong>CPU Tuning</strong> (4.0, <a
+href="#user-guide--927-cpu-tuning">9.27</a>): the automated tests use a made-up CPU,
+ryzen_smu driver, MSRs, EC and kernel log, and 1 second per check step.
+Checked on real hardware (reads only, 2026-12-06, a busy PC): the MSRs
+on all 16 threads, the memory controller's timings and clocks, the
+voltages, FCLK / UCLK / MCLK, and the read-only EC reader (loaded, read
+and unloaded). Not yet: the four CPU checks on a real CPU, the
+confirmation that lifts "not read (waits for a check on a real CPU)"
+from the power, current and temperature limits, per-core power / C0 /
+requested clock, Intel CPUs and other AMD families, and the
+<code>ec_sys</code> and MSR paths on a systemd older than 253.</li>
 <li><strong>Installing and removing the packages</strong> (3.0): the
 removal steps that switch SRS's GPU service off and delete its list of
 allowed users were tried with copies of the hooks on made-up folders,
@@ -11111,6 +11127,251 @@ kernels. If you see something odd, please open an issue with the report
 text.</p>
 <p>Full details of every column: <a
 href="#sections-tools--core-cycler">tools.md</a>.</p>
+<h3 id="user-guide--927-cpu-tuning">9.27 CPU Tuning</h3>
+<p><strong>In plain words:</strong> one window (new in 4.0) that shows
+what the CPU is doing right now and what is holding it back: its power,
+current and temperature limits, the voltage and clock of every core, and
+whether the CPU has reported any machine-check errors. In this step it
+<strong>only reads</strong>; it changes no CPU setting.</p>
+<p>Open: the <strong>Tools</strong> page -&gt; <strong>CPU
+Tuning...</strong>, or <code>srs-gui --gui-open=cputune</code>. One
+window at a time: opening it again brings it to the front. The tabs are
+Monitor, Per core, Checks, Limits, Curve Optimizer and Profiles.
+<strong>Guide</strong> at the bottom opens this section; <strong>Copy
+report</strong> copies the CPU monitor and the machine-check report as
+text (without your computer's name). The window reads once a second
+while it is shown, and nothing while it is hidden or closed.</p>
+<p><strong>How far this has been checked (4.0).</strong> The reads were
+checked on one real PC (reads only): MSRs on all 16 threads, the memory
+controller's timings and clocks, the voltages, FCLK / UCLK / MCLK, and
+the read-only EC reader (loaded, read and unloaded again). That PC was
+busy at the time, and the owner's BIOS screens still have to confirm the
+power limit setting the limit rows were compared with. So the power
+(PPT), current (TDC, EDC) and temperature (THM) limits still read
+<strong>not read (waits for a check on a real CPU)</strong> and "Held
+back by" says "not known": no field is marked as confirmed yet. The four
+CPU checks on the Checks tab are built and tested on made-up hardware;
+their first run on a real CPU is still to come.</p>
+<h4 id="user-guide--9271-monitor">9.27.1 Monitor</h4>
+<ul>
+<li><strong>The limits.</strong> Package power (PPT), current (TDC, peak
+EDC) and temperature (THM, the CPU's Tctl), each as "55.5 W of 140 W (40
+%)": what the CPU uses now, its limit and how much of the limit that is.
+Until SRS has compared these numbers with a real CPU, a limit reads
+<strong>not read (waits for a check on a real CPU)</strong> rather than
+a number that might be wrong.</li>
+<li><strong>Held back by.</strong> The limit that is at 95 % or more of
+its value, in orange. "Not held back" in green appears only when all
+four limits were read and checked; if some were not, the line says how
+many were read and is never green.</li>
+<li><strong>Voltage, clocks.</strong> VCORE, the SoC voltage, FCLK /
+UCLK / MCLK and the base clock (eCLK). A number SRS has not yet compared
+with a real CPU is grey and carries "(not checked on a real CPU
+yet)".</li>
+<li><strong>The chart.</strong> The last 600 readings (10 minutes): the
+package power (left axis, watts) and the average effective clock of the
+cores that were not resting (right axis, MHz). The SMU's clock has no
+checked basis yet, so no percentage of clock is drawn from it. With no
+SMU table the cpufreq clock is drawn instead, and the chart says
+which.</li>
+<li><strong>Machine checks.</strong> "Machine checks since boot: 0
+corrected, 0 uncorrected or deferred." Green only when the whole kernel
+log was read and holds none. Any corrected error turns it orange, any
+uncorrected, deferred or undecoded one red; click the line to list the
+events, newest first. A kernel log this user cannot read says
+<strong>not checked</strong>; a log that has wrapped says "since the
+oldest kept line"; lost lines are said, and none of these is ever shown
+as clean.</li>
+<li><strong>Pause.</strong> <strong>Pause</strong> stops all reading and
+keeps what is on screen; the status line says "Paused at hh:mm:ss", the
+numbers and the machine-check strip turn grey and the strip says "not
+watching". If the readings stop for 3 seconds or more, the page says "No
+new reading for N s" and greys the numbers the same way. Grey never
+means "all clear".</li>
+<li><strong>Copy report</strong> is masked by <strong>Options -&gt;
+Redact</strong> like every other copy, and "Held back by" is green only
+when all four limits were read and checked.</li>
+<li><strong>When a reading is not there</strong> the page says why and
+what to do (for example: install and load the ryzen_smu driver), and
+shows "not read", never 0.</li>
+</ul>
+<h4 id="user-guide--9272-per-core">9.27.2 Per core</h4>
+<p>One row per core, sortable by clicking a heading: <strong>Effective
+clock</strong>, <strong>Requested clock</strong>,
+<strong>Voltage</strong>, <strong>Temperature</strong>,
+<strong>Power</strong>, <strong>C0 %</strong>, <strong>CO</strong> (the
+Curve Optimizer value read from the CPU, read in the background at most
+once a minute and never while another SMU program such as ZenTune runs;
+<strong>Refresh CO</strong> reads it again), the <strong>CPPC
+rank</strong> (the preferred core, the one the scheduler tries first,
+has a star) and the <strong>Threads</strong> of the core. A "-" means
+<em>not mapped for this PM table</em>: per-core power, C0 and the
+requested clock have no checked place in it yet. A grey cell has not
+been checked on a real CPU yet.</p>
+<h4 id="user-guide--9273-checks">9.27.3 Checks</h4>
+<p>Four timed CPU checks, one at a time. Pick one (each says what it
+does and how long it takes), press <strong>Start</strong>, and read the
+table. SRS asks first: "This runs a CPU load for about N minutes. Save
+your work first." Closing the window during a check asks <strong>Stop
+it</strong> or <strong>Keep running</strong>, and SIGTERM, SIGHUP or
+SIGINT stop it as Stop does (the record says "stopped").</p>
+<ul>
+<li><strong>Boost by core count</strong>: 1, 2, 3 ... all cores loaded
+one after another (best core first), 15 s each; a row per step (average
+and lowest clock, VCORE, PPT, Tctl, what held it back, machine checks)
+and a plot of the clock against the busy cores.</li>
+<li><strong>Clock stretch &amp; frequency</strong>: one core at a time,
+10 s each; a verdict per core. A gap of 1.5 % is "possible stretching"
+(orange), 3 % or more is "stretching" (red, often a Curve Optimizer
+value too far negative; nothing is changed). While the CPU's requested
+clock is not confirmed (the owner's check on a real CPU) the verdict is
+"not measured" (orange), never "no stretching seen".</li>
+<li><strong>V/F picture</strong>: each core under light and heavy loads,
+8 s a step; a row and a plot of the voltage the CPU used at each clock
+it reached. It is what the PM table reported, not the SMU's own curve,
+and says so while the clock's basis is unconfirmed.</li>
+<li><strong>Efficiency</strong>: one fixed workload on every core for 60
+s: passes per joule, from the package power. Runs are kept;
+<strong>Compare with</strong> shows the change as a percentage against
+an earlier run.</li>
+</ul>
+<p><strong>Start</strong> is greyed, with the reason, while another SRS
+load (for example a Core Cycler run) is going. If another program's
+benchmark is running, SRS asks "... Start the check anyway?" and starts
+on Yes; it never just refuses that. <strong>Save result</strong> writes
+<code>~/.cache/srs/cpu-check-*.txt</code>; <strong>Copy result</strong>
+copies the table (masked by Options &gt; Redact).</p>
+<p>Nothing is green unless the result is measured, complete and clean
+with machine checks watched (only a "no stretching seen" row can be). A
+wrong result or a machine-check error is red; a stopped run, a step that
+did not run, a missing reading or machine checks that were not watched
+are orange, with the reason.</p>
+<h4 id="user-guide--9274-limits">9.27.4 Limits</h4>
+<p>What the CPU runs under now, read only. <strong>Package power limit
+(PPT)</strong>, <strong>Current limit (TDC)</strong>, <strong>Peak
+current limit (EDC)</strong> and <strong>Temperature limit
+(THM)</strong>, each with how much is in use ("55.5 W of 140 W (40 %)"),
+from the SMU's PM table; a limit SRS cannot trust yet says "not read
+(waits for a check on a real CPU)" and a PM table that was not read says
+"not read", never 0. Below them: <strong>Boost</strong>, the
+<strong>Energy preference (EPP)</strong> and the <strong>Highest clock
+allowed (scaling_max_freq)</strong>, from the cpufreq files. "Your BIOS
+keeps the permanent values." Nothing on this page changes the CPU; Fmax
+and the PBO scalar are shown with CPU writes (4.0).</p>
+<h4 id="user-guide--9275-curve-optimizer">9.27.5 Curve Optimizer</h4>
+<p>The Curve Optimizer value of every core, read from the CPU by SRS's
+GPU service (the same read as the Per core tab and the Core Cycler, <a
+href="#user-guide--924-core-cycler">9.24</a>), in a background thread when the
+window opens and at most once a minute after that; the window never
+waits for it ("CO: reading..." until it answers). The line above the
+table says whether the values are all-core or per core; a CO that cannot
+be read says why ("CO: needs the ryzen_smu driver", another SMU program
+running) and shows no number. The button <strong>Open CO Search</strong>
+appears only when this SRS has the CO search (Benchmarks &amp; Stress);
+it takes you there.</p>
+<h4 id="user-guide--9276-profiles">9.27.6 Profiles</h4>
+<p><strong>Values in effect now</strong>, read when the window opens and
+kept current: the Curve Optimizer per core, the four limits, boost and
+the energy preference. This is the set a saved profile would hold. Saved
+profiles arrive with CPU writes (4.0).</p>
+<h4 id="user-guide--9277-expert-report-items">9.27.7 Expert report items</h4>
+<p><strong>In plain words.</strong> Five report items hold the detail
+behind the window. They are ordinary items (find them with the search
+box, or on their page); the window has no item of its own. All of them
+only read. Their full text is in the Section Reference (<a
+href="#sections-processors">processors.md</a>, <a
+href="#sections-machine">machine.md</a>).</p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>What it shows</th>
+<th>Where it reads from</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>CPU Monitor</strong> (<code>cpu-monitor</code>)</td>
+<td>What holds the CPU back, the base clock, each core's clock, voltage,
+temperature and rank</td>
+<td>The SMU's PM table (as you; through SRS's GPU service when your user
+cannot read it), cpufreq, k10temp</td>
+</tr>
+<tr>
+<td><strong>Machine Checks</strong> (<code>machine-checks</code>)</td>
+<td>Machine-check reports since boot, per core, bank and kind</td>
+<td>The kernel log, as you</td>
+</tr>
+<tr>
+<td><strong>MSR Viewer</strong> (<code>msr-view</code>)</td>
+<td>The CPU's named model-specific registers (MSRs), on every CPU,
+decoded</td>
+<td>SRS's GPU service, on request only</td>
+</tr>
+<tr>
+<td><strong>UMC Registers</strong> (<code>umc-regs</code>)</td>
+<td>Every named memory-controller (UMC) register of each memory channel,
+raw, with its field names</td>
+<td>SRS's GPU service</td>
+</tr>
+<tr>
+<td><strong>EC Registers (live)</strong> (<code>ec-live</code>)</td>
+<td>The embedded controller's 256 registers as a 16 x 16 grid, with the
+ones that changed since the last Refresh marked</td>
+<td>SRS's GPU service, through the kernel's <code>ec_sys</code>
+module</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>UMC Registers.</strong> Only registers with a public name
+are read (57 on Ryzen 7000 / 9000 desktop), at most once a second per
+channel for the whole PC, each twice; a value that changes while it is
+read is marked, never shown as a number. SRS names a channel, never an
+address. It shares the memory controller's door with
+<code>srs-root</code>: if <code>srs-root</code> is reading, the page
+says "srs-root is reading the memory controller; try again in a few
+seconds".</li>
+<li><strong>MSR Viewer.</strong> SRS's own list of 35 named registers,
+never a register that holds a kernel or a physical address. Each MSR is
+read at most once a second per user. It needs the <code>msr</code>
+driver and systemd 253 or newer (systemd opens each CPU's MSR file
+read-only and hands it to the service, so the service never holds the
+power to write one); where that is not possible the page says why and
+shows the list from the last <strong>Run as root</strong>.</li>
+<li><strong>EC Registers (live).</strong> The EC is read through the
+kernel's <code>ec_sys</code> module. SRS loads it only when you ask (the
+page names the command, <code>pkexec srs-root --ec-sys load</code>),
+always read only (<code>write_support=0</code>), and when SRS quits and
+its own marker says it loaded the module, it asks "Unload the EC reader
+(ec_sys) that SRS loaded?" Yes runs
+<code>pkexec srs-root --ec-sys unload</code> (SRS waits at most 120
+seconds for the password, then stops that one process and quits); No
+leaves it loaded. A module you loaded yourself is never offered for
+unloading, and a module loaded again by another program since is left
+alone. If <code>ec_sys</code> was loaded with writing allowed by someone
+else, the page warns and still only reads.</li>
+</ul>
+<p><strong>What SRS never does here.</strong></p>
+<ul>
+<li>It writes no CPU, memory-controller or EC setting. The only thing it
+writes to the driver is the 4-byte "select" that says which register to
+read; an 8-byte write (a real write) has no code path.</li>
+<li>It never switches the EC's register bank (register 0xFF is shown as
+"bank register: SRS only reads it").</li>
+<li>It never reads the RAPL energy registers (0xC0010299 - 0xC001029B).
+A 2020 attack called PLATYPUS read energy counters quickly enough to
+learn secrets, so SRS offers none of them and reads the PM table at most
+once a second per user.</li>
+<li>It never shows a reading it did not make as 0 or as clean: "not
+read" and "not checked" say why and how to fix it.</li>
+<li>Nothing is sent anywhere.</li>
+</ul>
+<p><em>For developers.</em> Other SRS pages join the CPU Tuning window
+through the <code>ctw_install_pages</code> build hook (the window calls
+it once per window build, after the six tabs exist;
+<code>ctw_tab_box</code> gives a page its tab, and
+<code>ctw_ro_hide</code> hides the read-only rows a page replaces).</p>
 <h2 id="user-guide--10-options">10. Options</h2>
 <p><strong>Menu -&gt; Options</strong> (in the main window's menu, the
 classic Menu and the tray's SRS Menu). All are saved in
@@ -11832,7 +12093,7 @@ Default file name: <code>srs-report.txt</code> while <strong>Options
 since 3.0), <code>srs-&lt;hostname&gt;.txt</code> when you untick
 it.</li>
 <li><strong>Menu -&gt; Save All Items...</strong> saves every one of the
-562 items. Default name: <code>srs-report-all.txt</code>
+567 items. Default name: <code>srs-report-all.txt</code>
 (<code>srs-&lt;hostname&gt;-all.txt</code> with Redact off). Since 3.1
 every item includes <strong>Problems and errors</strong>
 (<code>[problems]</code>): this start-up's warnings and errors from the
@@ -12090,12 +12351,12 @@ href="#user-guide--10-options">10</a>); delete it to show those items again.</td
 <code>dmesg.txt</code>, <code>dmesg-raw.txt</code> (3.1, with levels),
 <code>msrs.txt</code>, <code>collected.txt</code>; since 2.4
 <code>umc.txt</code>, <code>intel-imc.txt</code>, <code>aod.bin</code> /
-<code>aod.txt</code>, <code>rapl.txt</code>, <code>ebda.txt</code> /
-<code>ebda.bin</code>, <code>vbios-&lt;pci&gt;.bin</code>,
-<code>gpio.txt</code>, <code>efi-systab.txt</code>,
-<code>esrt.txt</code>, and since 3.0 <code>dri-debugfs.txt</code>, with
-the opt-ins <code>pmic-*.txt</code> and <code>ec.bin</code>, and the
-ACPI evaluation log <code>acpi-calls.txt</code>; see <a
+<code>aod.txt</code>, <code>ebda.txt</code> / <code>ebda.bin</code>,
+<code>vbios-&lt;pci&gt;.bin</code>, <code>gpio.txt</code>,
+<code>efi-systab.txt</code>, <code>esrt.txt</code>, and since 3.0
+<code>dri-debugfs.txt</code>, with the opt-ins <code>pmic-*.txt</code>
+and <code>ec.bin</code>, and the ACPI evaluation log
+<code>acpi-calls.txt</code>; see <a
 href="#user-guide--54-what-srs-root-reads-since-24-and-the-opt-ins">5.4</a>).</td>
 </tr>
 <tr>
@@ -12127,6 +12388,31 @@ report</strong>.</td>
 a crash from a finished or stopped run and lets <strong>Resume</strong>
 go on; and the lock that allows one run per PC (3.2, <a
 href="#user-guide--924-core-cycler">9.24</a>).</td>
+</tr>
+<tr>
+<td><code>~/.cache/srs/cpu-check-YYYYMMDD-HHMMSS.txt</code></td>
+<td>The table of each CPU check you saved or that ended (4.0, <a
+href="#user-guide--9273-checks">9.27.3</a>): the same text as <strong>Save
+result</strong>.</td>
+</tr>
+<tr>
+<td><code>~/.local/state/srs/cpu-check-run.json</code>,
+<code>cpu-check.lock</code></td>
+<td>The CPU check's run record, written before every step (it tells a
+stopped or cut-short check from a finished one; Efficiency's history is
+kept in it), and the lock that allows one CPU check at a time.</td>
+</tr>
+<tr>
+<td><code>/run/srs-smn.lock</code></td>
+<td>(4.0) The lock <code>srs-root</code> and SRS's GPU service take, one
+at a time, before they read the memory controller; made at boot by the
+<code>srs-smn.conf</code> entry. Empty.</td>
+</tr>
+<tr>
+<td><code>/run/srs-ec-sys.loaded</code></td>
+<td>(4.0) Written by <code>srs-root --ec-sys load</code>: which
+<code>ec_sys</code> module SRS loaded, so that only that one is ever
+offered for unloading. Removed by <code>--ec-sys unload</code>.</td>
 </tr>
 <tr>
 <td><code>~/.cache/srs/bench-&lt;mode&gt;.txt</code></td>
@@ -12576,7 +12862,7 @@ href="#sections-readme">SECTIONS/README.md</a>.</p>
 differences from SIV</h2>
 <ul>
 <li><strong>Two views, same data.</strong> The main window and the
-classic view show the same 562 items with the same text. The classic
+classic view show the same 567 items with the same text. The classic
 panels' extra buttons (for example Features, ARP, PnP Dev) are items in
 their own right: in the main window find them under <strong>All N
 items</strong> on the page, or with the search box. <strong>Open in
@@ -12658,6 +12944,21 @@ href="#user-guide--612-memory-timings">6.12</a>).</li>
 table need <code>iomem=relaxed</code> on most kernels, which SRS never
 asks you to set, or QTuxTimings' <code>aod_voltages</code> module,
 loaded by you (SRS never loads it).</li>
+<li><strong>CPU Tuning (4.0):</strong> tested on one PC. A field that
+has not been compared with a real CPU reads "not read (waits for a check
+on a real CPU)" or carries "(not checked on a real CPU yet)": this
+includes the PPT, TDC, EDC and THM limits, so "Held back by" says "not
+known" on a real PC for now. The four CPU checks have not yet run on a
+real CPU. Per-core power, C0 and requested clock read "not mapped". A
+deferred machine-check error is counted with the uncorrected ones.
+Reading MSRs needs systemd 253 or newer and the <code>msr</code> driver;
+the live EC needs the <code>ec_sys</code> module (loaded read only on
+request, and SRS offers to unload it when it quits). A driver loaded
+after SRS's GPU service started is seen only after
+<code>sudo systemctl restart srs-burnerd.service</code>. The RAPL energy
+registers are not offered (PLATYPUS) and the PM table is read at most
+once a second per user. Nothing in this chapter writes a CPU
+setting.</li>
 <li>The optional <strong>Windows images</strong>
 (<code>SRS64X.exe</code>, <code>SRS32X.exe</code>, source build only)
 have only the ID lookup and report search features.</li>
@@ -12898,6 +13199,42 @@ or Paused. In the main window you can also turn off the
 <strong>Live</strong> switch of one tab.</td>
 </tr>
 <tr>
+<td>CPU Tuning says "not read", or a CPU item says to restart SRS's GPU
+service</td>
+<td>The ryzen_smu or <code>msr</code> driver was loaded after SRS's GPU
+service started, so the service did not get its files. Run
+<code>sudo systemctl restart srs-burnerd.service</code> (or restart the
+PC), then refresh.</td>
+</tr>
+<tr>
+<td>The MSR Viewer says "MSR reads are not set up in SRS's GPU service
+(it needs systemd 253 or newer)"</td>
+<td>The service gets each CPU's MSR file from systemd
+(<code>OpenFile=</code>), which needs systemd 253 or newer. Check
+<code>systemctl --version</code>. On an older systemd the page shows the
+list from the last <strong>Run as root</strong> instead.</td>
+</tr>
+<tr>
+<td>EC Registers (live) says "the EC reader (ec_sys) is not loaded"</td>
+<td>Run <code>pkexec srs-root --ec-sys load</code> (read only), then
+Refresh. SRS offers to unload it when you quit. If the kernel has no
+<code>ec_sys</code> module the page says so and shows the copy from the
+last Run as root, labelled not live.</td>
+</tr>
+<tr>
+<td>"srs-root is reading the memory controller; try again in a few
+seconds"</td>
+<td><code>srs-root</code> and SRS's GPU service take turns reading the
+memory controller. Wait a moment and press Refresh.</td>
+</tr>
+<tr>
+<td>A CPU check will not start</td>
+<td>Another SRS load (a Core Cycler run, Stress &amp; Burnin, a GPU
+test, a Burner search, a memory test or another CPU check) is running:
+Start says which. Another program's benchmark is only a question ("Start
+the check anyway?").</td>
+</tr>
+<tr>
 <td>I cannot find an item</td>
 <td>Type part of its name or its id into the search box
 (<strong>Ctrl+F</strong>), or look under <strong>All N items</strong> on
@@ -13081,7 +13418,7 @@ affiliated with SIV or its author.) SIV is the work of Ray Hinchliffe,
 RH Software (rh-software.com).</p>
 <h2 id="sections-readme--how-to-use-this-reference">How to use this reference</h2>
 <p>This reference explains <strong>every item SRS can show</strong> -
-all 562 of them - one by one. For each item it says, in this order:</p>
+all 567 of them - one by one. For each item it says, in this order:</p>
 <ol type="1">
 <li><strong>In plain words</strong> - what it is, in one to three short
 sentences.</li>
@@ -13321,6 +13658,11 @@ registers @ second die</a></td>
 <td>Linux data</td>
 </tr>
 <tr>
+<td><a href="#sections-processors--cpu-monitor">CPU Monitor</a></td>
+<td><code>cpu-monitor</code></td>
+<td>Linux data</td>
+</tr>
+<tr>
 <td><a href="#sections-processors--cpu-oc-data">CPU OC Data</a></td>
 <td><code>cpu-oc-data</code></td>
 <td>Not present on most PCs - Needs root data</td>
@@ -13366,6 +13708,11 @@ registers @ second die</a></td>
 <td>Linux data</td>
 </tr>
 <tr>
+<td><a href="#sections-processors--machine-checks">Machine Checks</a></td>
+<td><code>machine-checks</code></td>
+<td>Linux data</td>
+</tr>
+<tr>
 <td><a href="#sections-processors--microcode">Microcode</a></td>
 <td><code>microcode</code></td>
 <td>Linux data</td>
@@ -13379,6 +13726,11 @@ registers @ second die</a></td>
 <td><a href="#sections-processors--msr-setup">MSR Setup</a></td>
 <td><code>msr-setup</code></td>
 <td>Linux data - Needs root data</td>
+</tr>
+<tr>
+<td><a href="#sections-processors--msr-viewer">MSR Viewer</a></td>
+<td><code>msr-view</code></td>
+<td>Linux data</td>
 </tr>
 <tr>
 <td><a href="#sections-processors--ibmcyrix-msrs">IBM/Cyrix MSRs</a></td>
@@ -13687,6 +14039,11 @@ status/temperatures</a></td>
 <td>Linux data</td>
 </tr>
 <tr>
+<td><a href="#sections-machine--ec-registers-live">EC Registers (live)</a></td>
+<td><code>ec-live</code></td>
+<td>Linux data</td>
+</tr>
+<tr>
 <td><a href="#sections-machine--firmware-interface-table">Firmware interface
 table</a></td>
 <td><code>f-w-table</code></td>
@@ -13742,6 +14099,11 @@ map</a></td>
 <tr>
 <td><a href="#sections-machine--spd-thermal">SPD thermal</a></td>
 <td><code>spd-temp</code></td>
+<td>Linux data</td>
+</tr>
+<tr>
+<td><a href="#sections-machine--umc-registers">UMC Registers</a></td>
+<td><code>umc-regs</code></td>
 <td>Linux data</td>
 </tr>
 <tr>
@@ -16317,6 +16679,10 @@ die</a> <code>amd-thm-1</code></li>
 <li><a href="#sections-processors--amd-temperatures">AMD Temperatures</a>
 <code>amd-tmp</code></li>
 <li><a href="#sections-processors--cpu-table">CPU Table</a> <code>cpu</code></li>
+<li><a href="#sections-processors--cpu-monitor">CPU Monitor</a> <code>cpu-monitor</code></li>
+<li><a href="#sections-processors--machine-checks">Machine Checks</a>
+<code>machine-checks</code></li>
+<li><a href="#sections-processors--msr-viewer">MSR Viewer</a> <code>msr-view</code></li>
 <li><a href="#sections-processors--cpu-description">CPU Description</a>
 <code>cpu-bits</code></li>
 <li><a href="#sections-processors--cpu-clocks">CPU Clocks</a> <code>cpu-clocks</code></li>
@@ -16744,6 +17110,229 @@ href="#sections-processors--amd-thermal-0">AMD Thermal 0</a>: Tctl, Tdie (if pre
 TccdN in °C, plus the explanatory note. The page refreshes every 2
 seconds in the window.</p>
 <p><strong>Where Linux gets it.</strong> <code>k10temp</code> hwmon.</p>
+<hr />
+<h2 id="sections-processors--cpu-monitor">CPU Monitor</h2>
+<p><code>cpu-monitor</code> - Linux data</p>
+<p><strong>In plain words.</strong> One page that shows what the CPU is
+doing right now and, when it is not running as fast as it could,
+<strong>what is holding it back</strong>: a power limit, a current
+limit, the temperature limit, or none of them. It also shows each core's
+clock, voltage, temperature and boost rank. It only reads; it never
+changes anything and needs no root. The window refreshes it every
+second. (SRS 4.0.)</p>
+<p><strong>What you see.</strong></p>
+<ul>
+<li><strong>What holds the CPU back</strong> - four lines:
+<strong>Package power (PPT)</strong>, <strong>Current (TDC)</strong>,
+<strong>Peak current (EDC)</strong> and <strong>Temperature (THM,
+Tctl)</strong>. Each reads "value of limit unit (use %)", where use =
+value / limit x 100. Then <strong>Held back by</strong>: the limit whose
+use is 95 % or more, for example "PPT (142 of 142 W)"; if none is, "Not
+held by a power, current or temperature limit (the boost curve, Fmax or
+the load decides)"; if SRS cannot read the limits, "not known". The
+temperature limit is compared with k10temp <strong>Tctl</strong>, the
+control temperature.</li>
+<li><strong>Clocks and policy</strong> - the measured <strong>base clock
+(eCLK)</strong> and its factor against 100 MHz, the frequency driver
+(for example <code>amd-pstate-epp</code>) and the <strong>energy
+performance preference</strong> (EPP).</li>
+<li><strong>Per core</strong> - one row per physical core ("Core 3 (CPU
+3)"): the <strong>clock now</strong> from cpufreq, the <strong>effective
+clock</strong>, <strong>voltage</strong> and
+<strong>temperature</strong> from the SMU's PM table, and the core's
+<strong>rank</strong> (the CPPC preferred-core ranking, or
+<code>amd_pstate_highest_perf</code> when the kernel gives no ranking;
+<code>-</code> when neither). <strong>Power</strong>,
+<strong>C0</strong> (time spent running) and <strong>requested
+clock</strong> read "not mapped": the PM table has no checked place for
+them yet.</li>
+<li><strong>From the SMU PM table</strong> - every field SRS knows for
+the table, one line each, then "SoC power / current" and "Memory voltage
+(VDDIO_MEM)" as "not mapped".</li>
+</ul>
+<p><strong>How to read the marks.</strong> A field SRS has not yet
+compared with a real CPU of that kind carries <strong>(not checked on a
+real CPU yet)</strong>. A field SRS builds but will not show until that
+comparison reads <strong>not read (waits for a check on a real
+CPU)</strong>; this includes the PPT, TDC, EDC and THM limits, so on a
+real PC <strong>Held back by</strong> reads "not known" until the check
+is done. A value the table gives that makes no sense reads "out of
+range" and is never used for the limiter.</p>
+<p><strong>Clock rule.</strong> The cpufreq "clock now" is measured
+(APERF/MPERF x the TSC rate), so it already includes a raised base clock
+(BCLK or eCLK) and is never scaled. The SMU <strong>effective
+clock</strong> is shown as the PM table gives it and is not scaled by
+the base clock until the owner's check on a real CPU (C-1) decides which
+basis the table uses.</p>
+<p><strong>The PM table.</strong> Read as your own user through the
+ryzen_smu driver (read-only). When it cannot be read as you, the page
+says "pm_table not readable as this user" and why. In a test run without
+a made-up folder (<code>SRS_RSMU_DIR</code>), nothing real is read:
+"test mode: the real CPU is never read". If the driver is missing the
+page says "needs the ryzen_smu driver" and shows no SMU number.</p>
+<p><strong>Where Linux gets it.</strong>
+<code>/sys/devices/system/cpu/cpuN/cpufreq/</code>
+(<code>scaling_cur_freq</code>,
+<code>amd_pstate_prefcore_ranking</code>,
+<code>amd_pstate_highest_perf</code>,
+<code>energy_performance_preference</code>,
+<code>scaling_driver</code>), k10temp <code>temp*_input</code> (Tctl),
+the CPPC nominal frequency and TSC for the base clock, and
+<code>/sys/kernel/ryzen_smu_drv/pm_table</code>.</p>
+<hr />
+<h2 id="sections-processors--machine-checks">Machine Checks</h2>
+<p><code>machine-checks</code> - Linux data</p>
+<p><strong>In plain words.</strong> A machine check is the CPU telling
+the kernel that its own hardware found an error: a bit that came out
+wrong in a cache, the memory controller or a core's execution unit. Most
+are <strong>corrected</strong> (the hardware fixed it and nothing was
+lost) and are only a warning sign; a few are not. This page counts every
+one the kernel has logged <strong>since boot</strong>, per core, per
+bank (the CPU's error-report slot for one unit) and per kind, each in
+plain words. It only reads the kernel log; it never changes anything.
+(SRS 4.0.)</p>
+<p><strong>What you see.</strong></p>
+<ul>
+<li><strong>Counted</strong> - "since boot". If the kernel log has
+wrapped (its oldest line is no longer the first line of the boot) it
+says "since the oldest kernel line still kept" instead; if more than 20
+000 machine-check lines were logged it says "counts from the newest
+lines only". Both mean older reports are not in the counts.</li>
+<li><strong>Corrected errors</strong>, <strong>Uncorrected or
+deferred</strong> and <strong>Logged but not decoded</strong> - the
+totals. <em>Uncorrected</em> means the hardware could not fix it;
+<em>deferred</em> means bad data was found and marked, to be dealt with
+when something uses it. <strong>In this version deferred errors are
+counted with uncorrected ones</strong> ("(deferred errors are counted
+with uncorrected ones in this version)"); the two will be counted
+separately when the kernel-log reader reports them separately.
+<em>Logged but not decoded</em> is a "Machine check events logged" line
+that no decoded report ever followed: the kernel noted an error but did
+not say which core or unit, and it may have been corrected or not, so it
+is never counted as harmless.</li>
+<li><strong>Per core</strong> - "Core 3 2 corrected" for each core that
+had an error. A report that is not one core's (the shared L3 cache, the
+memory controller, other shared units, or a report that could not be
+tied to a core) is counted under <strong>Not one core's</strong> and
+never against the CPU that happened to be the one to report it.</li>
+<li><strong>Per bank (unit)</strong> - "Bank 3 (Decode Unit) 2
+corrected, 1 uncorrected or deferred - the part of a core that decodes
+instructions". Bank numbers differ between CPU families; the unit name
+is what the kernel decoded.</li>
+<li><strong>Newest reports</strong> - up to 16, newest first, each as
+one sentence: "Core 3: corrected error in the Decode Unit (bank 3) - the
+part of a core that decodes instructions; the hardware fixed it".</li>
+</ul>
+<p><strong>Never "no errors" when the log was not fully read.</strong>
+If this user may not read the kernel log
+(<code>kernel.dmesg_restrict=1</code>) the page says "Not checked: the
+kernel log cannot be read by this user" and how to read it. If the
+kernel log overran, it says "some kernel lines were lost: errors may
+have been missed". A wrapped or trimmed log is said as above. Only a log
+read completely, with nothing in it, says "no machine-check errors in
+the kernel log since boot".</p>
+<p><strong>Healthy / typical values.</strong> None at all, or a single
+corrected error now and then. Many corrected errors in the same bank,
+the same core again and again, any "uncorrected or deferred" error, or
+errors together with crashes or freezes point to a stability problem; on
+a tuned PC a Curve Optimizer value, PBO setting or memory overclock that
+is a little too far is a common cause. A core that shows up again and
+again is the core to give a milder Curve Optimizer value. Errors in the
+Unified Memory Controller point to the memory (try the RAM at default
+speed, then run a memory test).</p>
+<p><strong>Live.</strong> The page is a snapshot of the kernel log when
+it is shown. The same counts follow the log live in the CPU Tuning
+window while it is open, and on the command line with
+<code>sysreport-search cpu mce --follow</code>, which prints each new
+report as it arrives. Either rebuilds the counts from the whole kept log
+each time the log has been quiet for a second, so a burst of reports is
+never counted twice. On the command line <code>cpu mce</code> exits 1
+when it saw errors, 3 when the kernel log was not read (or not read
+completely) and none were seen, and 0 only when the whole log was read
+and holds none.</p>
+<p><strong>Where Linux gets it.</strong> <code>/dev/kmsg</code> (the
+kernel log), read as your own user, read only. The lines are the
+kernel's machine-check decoder's own (<code>mce:</code> and
+<code>[Hardware Error]</code> lines, from the <code>edac_mce_amd</code>
+module on AMD); the plain words are the ones in Problems and errors (see
+its entries <code>mce-amd-corrected</code> and
+<code>mce-amd-detail</code>).</p>
+<hr />
+<h2 id="sections-processors--msr-viewer">MSR Viewer</h2>
+<p><code>msr-view</code> - Linux data</p>
+<p><strong>In plain words.</strong> MSRs (model-specific registers) are
+the CPU's own settings and counters: the P-state table, whether boost is
+on, the clock counters, the machine-check banks. This page (4.0) reads a
+fixed list of them <strong>now</strong>, on every CPU, through SRS's GPU
+service, and shows each value in hex, with the fields MSR Setup knows
+decoded in plain words. Nothing is ever written to an MSR.</p>
+<p><strong>What you see.</strong></p>
+<ul>
+<li><strong>CPUs read</strong> - how many CPUs the service could read
+(one per <code>/dev/cpu/N/msr</code> systemd handed it).</li>
+<li>One row per register: its number and name, then <strong>one value
+with "(all N CPUs)"</strong> when every CPU has the same value
+(<code>0xC0010015 HWCR  0x0000000009000011 (all 16 CPUs)</code>), or
+<strong>one value per CPU</strong>, four to a line, when they differ
+(<code>0x00000010 TSC  CPU 0 0x..., CPU 1 0x...</code>).</li>
+<li>Under a register MSR Setup knows: its fields in plain words, the
+same words as on <a href="#sections-processors--msr-setup">MSR Setup</a> - "Core Performance
+Boost: on (HWCR CpbDis bit 25 = 0)", a P-state's MHz, SVM in EFER, CPPC
+switched on, the CPPC levels and request, the P-state limit and status.
+When the CPUs have different values, each distinct value is decoded with
+its raw value in brackets.</li>
+<li><strong>"not readable"</strong> - the CPU does not have that
+register (the read failed). It is never shown as 0.</li>
+<li>When the service cannot read MSRs, one line says why, and the list
+from the last <strong>Run as root</strong> (srs-root's
+<code>msrs.txt</code>, see <a href="#sections-processors--msrs">MSRs</a>) is shown instead,
+marked as such, without the rows SRS never shows (an address such as
+APIC_BASE, the RAPL energy counters; "Registers SRS does not show (an
+address or the RAPL energy counters) are left out."):
+<ul>
+<li>SRS's GPU service is not set up or not running, or is an older one
+(replaced at its next start);</li>
+<li>"MSR reads are not set up in SRS's GPU service (it needs systemd 253
+or newer): load the msr driver (Run as root does it, or
+<code>sudo modprobe msr</code>), then restart SRS's GPU service" - the
+<code>msr</code> driver was not loaded when the service started, or
+systemd is older than 253.</li>
+</ul></li>
+</ul>
+<p><strong>The list.</strong> Only registers with a public name (Linux's
+<code>msr-index.h</code> and <code>mce.h</code>), 35 of them on this
+page: TSC, PATCH_LEVEL, MPERF, APERF, MCG_CAP, MCG_STATUS, EFER, SYSCFG,
+HWCR, the P-state limit, control and status, PSTATE_DEF_0 .. 7,
+HW_PSTATE_STATUS, CPPC_CAP1, CPPC_ENABLE, CPPC_CAP2, CPPC_REQUEST and
+the ten named core-configuration registers (LS_CFG, IC_CFG, DC_CFG,
+TW_CFG, DR0_ADDR_MASK, FP_CFG, DE_CFG, BU_CFG2, EX_CFG, BP_CFG). The
+machine-check bank registers (MCA0_CTL .. MCA31_SYND2, 13 named ones per
+bank) are on the service's list too, asked one at a time; they are not
+shown here (<a href="#sections-processors--machine-checks">Machine Checks</a> explains what
+the kernel logged). <strong>Never read:</strong> any register that holds
+a kernel or physical address (APIC_BASE, the MCA address registers, IBS,
+the system-call entry points and others), the performance counters, and
+the RAPL energy counters (0xC0010299 - 0xC001029B).</p>
+<p><strong>Read only when you look.</strong> Reading an MSR wakes its
+CPU for a moment (the kernel runs the read on that CPU), which disturbs
+its idle state and clock readings. So the registers are read only when
+this page is made or refreshed by you: never by the CPU Monitor, a check
+or a timer. And SRS's GPU service reads each register at most once a
+second for each user: a refresh within the second shows the values it
+read a moment ago ("Read: up to N ms ago").</p>
+<p><strong>Checked on real hardware (reads only).</strong> One PC
+(2026-12-06): all 16 threads were read, the 35 named registers on each,
+with no address register and no RAPL counter in the list. That was a
+read-only check; nothing was written.</p>
+<p><strong>Where Linux gets it.</strong> <code>/dev/cpu/N/msr</code>
+(the <code>msr</code> driver). Opening it needs root's CAP_SYS_RAWIO,
+which SRS's GPU service does not have: systemd opens each file
+<strong>read-only</strong> and hands it to the service
+(<code>OpenFile=</code>, systemd 253 or newer;
+<code>DeviceAllow=char-cpu/msr r</code>), and loads the <code>msr</code>
+driver first (<code>modprobe@msr.service</code>). A read-only descriptor
+cannot write an MSR. On a PC where this does not work, Run as root's
+list is the fallback.</p>
 <hr />
 <h2 id="sections-processors--cpu-table">CPU Table</h2>
 <p><code>cpu</code> - Linux data</p>
@@ -17756,6 +18345,13 @@ plain English. Everything comes from the root cache that <strong>Menu
 &gt; Run as root</strong> writes once
 (<code>~/.cache/srs/root/msrs.txt</code>); SRS never writes any
 register.</p>
+<p><strong>4.0:</strong> SRS no longer reads the RAPL energy MSRs
+(<code>RAPL_PWR_UNIT</code>, <code>CORE_ENERGY_STAT</code>,
+<code>PKG_ENERGY_STAT</code>, 0xC0010299 - 0xC001029B), the PLATYPUS
+rule, and Run as root removes an old <code>rapl.txt</code>. The energy
+rows and watts below appear only if an older SRS's <code>msrs.txt</code>
+still holds them; live power is on Power &amp; Cost and Sensors &gt;
+Power status.</p>
 <p><strong>What you see.</strong></p>
 <ul>
 <li><strong>msr driver</strong> - built into the kernel or a module, and
@@ -18477,6 +19073,8 @@ peripheral bus) methods</a> <code>acpi-spb</code></li>
 <li><a href="#sections-machine--dimms">DIMMs</a> <code>dimms</code></li>
 <li><a href="#sections-machine--dimm-statustemperatures">DIMM status/temperatures</a>
 <code>dimm-status</code></li>
+<li><a href="#sections-machine--ec-registers-live">EC Registers (live)</a>
+<code>ec-live</code></li>
 <li><a href="#sections-machine--firmware">Firmware</a> <code>firmware</code></li>
 <li><a href="#sections-machine--firmware-interface-table">Firmware interface table</a>
 <code>f-w-table</code></li>
@@ -18502,6 +19100,8 @@ peripheral bus) methods</a> <code>acpi-spb</code></li>
 <li><a href="#sections-machine--uefi-data">UEFI data</a> <code>uefi-data</code></li>
 <li><a href="#sections-machine--uefi-information">UEFI information</a>
 <code>uefi-info</code></li>
+<li><a href="#sections-machine--umc-registers">UMC Registers</a>
+<code>umc-regs</code></li>
 </ul>
 <hr />
 <h2 id="sections-machine--acpi-pci-root-buses">ACPI PCI root buses</h2>
@@ -18794,7 +19394,9 @@ settings.</p>
 <code>/sys/bus/acpi/devices/PNP0C09:00</code> and
 <code>/sys/module/acpi/parameters/ec_*</code>; the dump from
 <code>/sys/kernel/debug/ec/ec0/io</code> (root, <code>ec_sys</code>
-module), copied by srs-root into <code>ec.bin</code>.</p>
+module), copied by srs-root into <code>ec.bin</code>. The live
+registers, read again on each Refresh: <a href="#sections-machine--ec-registers-live">EC
+Registers (live)</a> (4.0).</p>
 <hr />
 <h2 id="sections-machine--acpi-method-evaluation">ACPI method evaluation</h2>
 <p><code>acpi-eval</code> - Linux data - Needs root data</p>
@@ -20581,6 +21183,82 @@ or the board's SMBus is locked. DDR4 sticks usually have no sensor.</li>
 hub</strong> chip (spd5118) that holds the stick's description (the SPD
 data) and contains a temperature sensor.</p>
 <hr />
+<h2 id="sections-machine--ec-registers-live">EC Registers (live)</h2>
+<p><code>ec-live</code> - Linux data</p>
+<p><strong>In plain words.</strong> The embedded controller (EC) is a
+small helper chip on the board that looks after fans, temperatures, the
+battery and the keyboard (what it holds depends on the board maker).
+This page (4.0) shows its 256 registers as they are now, as a 16 x 16
+grid of bytes. Press <strong>Refresh</strong> to read them again: the
+registers that changed since the last reading are listed and marked with
+<code>*</code>, so you can watch a fan or a temperature register move.
+It is the live version of the one-shot copy on <a
+href="#sections-machine--acpi-embedded-controller">ACPI embedded controller</a>.</p>
+<p><strong>What you see.</strong></p>
+<ul>
+<li><strong>Write support</strong>: "off (ec_sys was loaded read-only)",
+the normal case. "ON" means another program or setting loaded the
+kernel's EC reader with writing allowed: the page then warns "ec_sys was
+loaded with writing allowed by another program or setting; SRS still
+only reads".</li>
+<li>The grid: one row per 16 registers (<code>0x00</code> ..
+<code>0xF0</code>), columns <code>00</code> .. <code>0F</code>. A byte
+marked <code>*</code> changed since the previous reading in this SRS
+window.</li>
+<li><strong>0xFF</strong>: "bank register: SRS only reads it". Some
+boards show a different set of registers depending on this register (a
+"bank"). SRS never switches banks: it shows whichever bank the EC is on.
+Switching belongs to the board's own EC driver.</li>
+<li><strong>Changed since the last read</strong>: each changed register
+with its old and new value (<code>0x42: 19 -&gt; 1A</code>), "none", or
+"Refresh to see which registers change" on the first reading.</li>
+<li>"Read: N ms ago": SRS's GPU service reads the EC at most once a
+second for the whole PC; a second Refresh within that second shows the
+same reading.</li>
+<li>When the EC cannot be read, one line says why, with the cure: "the
+EC reader (ec_sys) is not loaded" (<strong>Load it:
+<code>pkexec srs-root --ec-sys load</code></strong>), SRS's GPU service
+not set up or older, the kernel refusing debugfs (kernel lockdown), or
+an EC that answers too slowly (SRS stops after about 5 seconds and shows
+nothing of a partial reading). Below it, the copy from the last
+<strong>Run as root</strong> is shown when there is one, labelled "not
+live: from the last Run as root".</li>
+<li><strong>When SRS loaded the reader</strong>, the page ends with "SRS
+loaded the EC reader for this view. Unload it now: pkexec srs-root
+--ec-sys unload". A reader you loaded yourself is never offered for
+unloading.</li>
+</ul>
+<p><strong>Loading and unloading the reader.</strong> The registers are
+read through the kernel module <code>ec_sys</code>, which is not loaded
+normally. <code>pkexec srs-root --ec-sys load</code> loads it read-only
+(<code>write_support=0</code>) and leaves the mark
+<code>/run/srs-ec-sys.loaded</code>, which names that very copy of the
+module; <code>pkexec srs-root --ec-sys unload</code> unloads it again,
+but only when the mark names the copy loaded now (so only what SRS
+loaded: if the module was removed and loaded again by someone else,
+srs-root leaves it alone and removes the old mark). If another program
+turned writing on in the meantime, srs-root leaves the module loaded,
+removes the mark and tells you how to unload it by hand.
+<code>srs-root --ec-sys status</code> says whether it is loaded, its
+write_support and whether SRS loaded it. If the module is already loaded
+(by you, or built into the kernel), srs-root changes nothing.</p>
+<p><strong>Read only.</strong> SRS never writes a register of the EC,
+not even the bank register. On a few machines (mostly laptops) reading
+certain EC registers clears a pending event such as a battery or key
+notification, which may then be missed once; that is why the page reads
+only when you open or refresh it, and at most once a second.</p>
+<p><strong>Checked on real hardware (reads only).</strong> One PC
+(2026-12-06): <code>ec_sys</code> was loaded read only
+(<code>write_support</code> N, the mark naming that copy), the registers
+were read for 60 seconds with no gaps, and the module was unloaded
+cleanly; loading it again gave a new copy and a matching mark each
+time.</p>
+<p><strong>Where Linux gets it.</strong> srs-burnerd's
+<code>ec_read</code> (SRS's GPU service; Setup on the SRS Burner page)
+reads <code>/sys/kernel/debug/ec/ec0/io</code> (debugfs, root only, the
+<code>ec_sys</code> module) and
+<code>/sys/module/ec_sys/parameters/write_support</code>.</p>
+<hr />
 <h2 id="sections-machine--firmware">Firmware</h2>
 <p><code>firmware</code> - Linux data</p>
 <p><strong>In plain words.</strong> How the PC's firmware started Linux:
@@ -21767,6 +22445,68 @@ with <code>efibootmgr -b XXXX -B</code>.</li>
 <code>BootCurrent</code>, <code>BootOrder</code>, <code>Boot####</code>,
 and the systemd <code>Loader*</code> / <code>StubInfo</code>
 variables.</p>
+<hr />
+<h2 id="sections-machine--umc-registers">UMC Registers</h2>
+<p><code>umc-regs</code> - Linux data</p>
+<p><strong>In plain words.</strong> The memory controller inside an AMD
+Ryzen 7000 or 9000 desktop CPU (the <strong>UMC</strong>, Unified Memory
+Controller) keeps its settings in registers: the memory clock ratio, the
+timings, the refresh rate, how the memory sticks are mapped. This page
+(4.0) shows the raw value of every one of those registers that has a
+public name, for each memory channel. It is the expert view behind <a
+href="#sections-machine--memory-timings">Memory timings</a>: that page decodes the timings
+into numbers; this one shows the words they come from.</p>
+<p><strong>What you see.</strong></p>
+<ul>
+<li>One block per memory channel ("Channel 0", "Channel 1"): AM5 desktop
+CPUs have two.</li>
+<li>One row per register: its <strong>name</strong> (Linux's EDAC name
+such as <code>UMCCH_ECC_CTRL</code> where Linux has one, else a plain
+label such as "Timings: CL, RAS, RCD"), its <strong>offset</strong>
+(<code>0x50204</code>), its <strong>value</strong>
+(<code>0x2626601E</code>) and the <strong>field names</strong>
+ZenStates-Core gives the parts of that word
+(<code>RCDWR RCDRD RAS CL</code>).</li>
+<li>"changed while being read" instead of a value: the two reads of that
+word gave different values three times in a row (another program was
+using the same driver at that moment). It is never shown as a
+number.</li>
+<li>When the registers cannot be read, one line says why: SRS's GPU
+service is not set up or not running, an older GPU service that is
+replaced at its next start, the ryzen_smu driver not loaded or loaded
+after the service started ("restart it once"), "srs-root is reading the
+memory controller; try again in a few seconds", or a CPU this read is
+not made for yet ("UMC registers are read only on Ryzen 7000 / 9000
+desktop so far").</li>
+</ul>
+<p><strong>Only named registers, only read.</strong> SRS reads only the
+registers on its own list: the ones ZenStates-Core's DDR5 list names and
+the ones Linux's EDAC driver names, 57 in all. It never reads the words
+between them, because no public source says that reading them is
+harmless (some hardware clears a register when it is read). The service
+picks the addresses itself from that list: SRS only says which channel.
+<code>0x50000</code> .. <code>0x50030</code> describe how system
+addresses map to the memory sticks (an address map, not the address of
+an error).</p>
+<p><strong>How it is read (SMN).</strong> SRS's GPU service
+(srs-burnerd, root) asks the ryzen_smu driver: it writes the register's
+4-byte address to the driver's SMN file, which only
+<strong>selects</strong> the register the driver then reads, and reads
+the value back, twice per word. The 8-byte form that would write a
+register is never used. It waits for srs-root's own memory-controller
+read first (the lock file <code>/run/srs-smn.lock</code>, at most 2 s),
+so the two never mix. Answers are kept for one second per channel, so
+asking again at once reads nothing new.</p>
+<p><strong>Checked on real hardware (reads only).</strong> One PC
+(2026-12-06): both channels were read, the timings (CL, RCD, RP, RAS)
+and the memory clock agreed with the Memory timings page, and no word
+was marked "changed while being read".</p>
+<p><strong>Where Linux gets it.</strong> srs-burnerd's
+<code>umc_read</code> (SRS's GPU service; Setup on the SRS Burner page),
+through <code>/sys/kernel/ryzen_smu_drv</code> (the ryzen_smu driver).
+Register names: ZenStates-Core
+(<code>Dictionaries/DDR5Dictionary.cs</code>) and Linux
+<code>drivers/edac/amd64_edac.h</code> (facts only, no code copied).</p>
 
 </section><section class="doc" id="sections-sensors">
 <h1 id="sections-sensors--sensors--cooling--power-srs-section-reference">Sensors / Cooling
@@ -42228,7 +42968,7 @@ how much CPU time it used so far.</p>
 tables, close panels).</li>
 </ul>
 <p><strong>Healthy / typical values.</strong> On the author's PC, during
-a full <code>[all]</code> save: Elapsed 3.140 s, CPU time 0.160 s, 562
+a full <code>[all]</code> save: Elapsed 3.140 s, CPU time 0.160 s, 567
 items. Elapsed is much larger than CPU time because most of the time is
 spent waiting on files and helper tools, not computing.</p>
 <p><strong>Unusual values and what they suggest.</strong> In a full
@@ -43185,7 +43925,7 @@ srs_item (one item), srs_out (output sink), srs_db (a loaded
 (how many registered) and Page size.</p>
 <p><strong>Healthy / typical values.</strong> On a 64-bit PC: pointer,
 long and size_t are 8 bytes; page size 4096. The author's build:
-srs_item 64 bytes, 562 items.</p>
+srs_item 64 bytes, 567 items.</p>
 <p><strong>Unusual values and what they suggest.</strong> Page size
 16384 or 65536: normal on some ARM systems.</p>
 <p><strong>Where Linux gets it.</strong> Compile-time sizes and
@@ -43753,7 +44493,8 @@ every command, including <code>-save</code>, <code>--list</code>,
 <code>gpu-burn</code>, <code>gpu-compare</code>, <code>gpu-tune</code>
 (also <code>burner</code>), <code>cuda-toolkit</code>,
 <code>gpu-top</code> (also <code>big-top</code>), <code>ir</code>,
-<code>update-lists</code> and <code>explain</code>.</p>
+<code>update-lists</code>, <code>explain</code> and <code>cpu</code>
+(4.0).</p>
 </blockquote>
 <blockquote>
 <p><strong>zsh users:</strong> quote anything with square brackets:
@@ -43825,6 +44566,10 @@ sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]   (3.1, read only)
 sysreport-search explain --line TEXT [--line TEXT ...] [--json] | --entries [--json] [--data DIR]
+sysreport-search cpu status [--json]                                                (4.0, read only)
+sysreport-search cpu monitor [--once|--count N] [--interval S] [--json|--csv] [--pm-index LIST]   (4.0, read only)
+sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]   (4.0, a CPU load: asks first)
+sysreport-search cpu mce [--follow]                                                (4.0, read only)
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
 sysreport-search gpu-top|big-top [--list|--dump|--gpu-metrics|--drm-info|--pp-table|--process|--xdna|--smi|--tui] [-J] [--device N [--wake]] [--pc] [--interval MS] [-n COUNT]
 
@@ -43832,6 +44577,7 @@ srs-gui [--gui-open=WHAT[,WHAT...]] [--gui-tray | --tray] [--gui-classic | --gui
 srs-gui --power-recorder
 srs-root [--user NAME]
 srs-root --acpi-eval METHOD [ARG...]
+srs-root --ec-sys load|unload|status                (4.0, read only: the EC reader)
 srs-root -h | --help
 /usr/lib/srs/srs-burnerd --setup [--user NAME] [--accept-agreement=1] | --remove [--user NAME]   (3.0; as root: pkexec)
 /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV|sclk-ceiling=MHZ|allow-lact-override=0|1|NAME=default [--i-accept-the-risk]   (as root: pkexec)
@@ -43844,7 +44590,7 @@ read-only)</h2>
 <p>Prints the usage text: every command, <code>-save</code>,
 <code>--list</code>, <code>guide</code>, the load commands and the
 <code>srs-gui</code> start options. Exit code 0.</p>
-<pre><code>usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
+<pre><code>usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain,cpu} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -44029,6 +44775,20 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Problems and errors (3.1): the PC&#39;s warnings and errors from the kernel log and the journal, repeats
         grouped, each explained in plain words or marked unknown; --line explains one line from any PC;
         --entries lists the explanations. Read only; identifiers removed unless --no-redact
+  cpu status [--json]
+  cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]
+  cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]
+  cpu mce [--follow]
+        CPU views (4.0). status: what can be read on this PC and why not (driver, PM table fields, the CO read, SRS&#39;s GPU
+        service and its CPU abilities, MSR CPUs, ec_sys, the machine-check log); reads no hardware. monitor: the CPU
+        Monitor&#39;s sample every second (never faster: the PM table is read at most once a second) until Ctrl+C; --pm-index
+        adds raw PM table floats, labelled raw, not interpreted. checks: CPU loads that watch what the CPU does under
+        them; asks first, --yes starts at once; another SRS load refuses it (exit 3); Ctrl+C stops it; the table is
+        saved to ~/.cache/srs/cpu-check-*.txt. mce: the kernel log&#39;s machine-check reports since boot, counted per core,
+        bank and kind in plain words; a log this user cannot read, lost lines or a wrapped log are said, never shown as
+        no errors; --follow keeps reading and prints each new report.
+        Exit codes: 0 done, nothing found; 1 a check found something or mce saw errors; 2 usage; 3 not possible here,
+        refused by the load gate, or not read completely; 130 a check was interrupted
   update-lists [--list] [--yes]
         download fresh pci.ids, usb.ids and pnp.ids from their official sources into
         ~/.local/share/srs/lists (no root); SRS then uses the newer of these and the system&#39;s copies.
@@ -44038,7 +44798,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         count the primes up to the limit, checked against the known count (default 1e9, all threads);
         asks first, --yes starts at once
 
-srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|gputune-vrm|cudatoolkit|loadterms|sensors|idlookup|find|explain]
+srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|gputune-vrm|cputune|cudatoolkit|loadterms|sensors|idlookup|find|explain]
         open those panels / tools at start (also SRS_OPEN=...), --gui-tray start in the tray
         --gui-classic start in the classic SIV-style main window, --gui-new in the new one
         --gui-open=power-cost the Power &amp; Cost page; --power-recorder record its history with no window</code></pre>
@@ -44055,7 +44815,7 @@ SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Pub
 Home page: https://github.com/eugenesflanagin-spec/srs-sysinfo</code></pre>
 <p>The part in brackets describes how your copy was built.</p>
 <h3 id="cli-reference----list"><code>--list</code></h3>
-<p>Lists every item SRS knows (562 lines), one per line:</p>
+<p>Lists every item SRS knows (567 lines), one per line:</p>
 <pre><code>about                tuning    linux         siv      About SRS
 acpi-buses           hardware  linux         machine  ACPI PCI root buses
 acpi-ipf             hardware  absent        machine  ACPI IPF (Intel Platform Framework) methods</code></pre>
@@ -49044,6 +49804,292 @@ was explained; 3 no line given with <code>--line</code> was explained
 (SRS does not know them yet); 1 no log could be read, or the
 <code>--data</code> folder does not load; 2 usage error.</p>
 <h3
+id="cli-reference--cpu---the-cpu-views-40-status-monitor-checks-and-machine-checks"><code>cpu</code>
+- the CPU views (4.0): status, monitor, checks and machine checks</h3>
+<p><strong>In plain words.</strong> <code>cpu</code> is the command-line
+side of the CPU Tuning views. <code>cpu status</code> says what SRS can
+read on this PC and why not. <code>cpu monitor</code> prints what holds
+the CPU back, every second. <code>cpu checks</code> runs a CPU load that
+watches what the CPU does under it (it asks first). <code>cpu mce</code>
+counts the machine-check reports in the kernel log. Everything but
+<code>checks</code> is read only: nothing is changed and nothing is sent
+anywhere; <code>checks</code> only loads the CPU, after you say yes.</p>
+<pre><code>sysreport-search cpu status [--json]
+sysreport-search cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]
+sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]
+sysreport-search cpu mce [--follow]</code></pre>
+<p><strong>Exit codes of <code>cpu</code></strong> (an exit status is
+never cleaner than what was read):</p>
+<table>
+<thead>
+<tr>
+<th>Code</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>Done, nothing found (<code>status</code> and <code>monitor</code>:
+everything asked was read)</td>
+</tr>
+<tr>
+<td>1</td>
+<td>A check found something (a wrong result, a machine-check error,
+clock stretching), or <code>mce</code> saw errors</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Usage error; also <code>checks</code> without <code>--yes</code> and
+without a terminal, or answering No to its question</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Not possible here, or refused by the load gate (the reason is
+printed); also a result that is not complete: machine checks that could
+not be watched, a step that could not run, stretching that could not be
+measured, no Efficiency score, a PM table or kernel log that could not
+be read</td>
+</tr>
+<tr>
+<td>130</td>
+<td>A check was stopped with Ctrl+C (or SIGTERM)</td>
+</tr>
+</tbody>
+</table>
+<h4 id="cli-reference--cpu-status"><code>cpu status</code></h4>
+<p>What can be read on this PC, and why not: the ryzen_smu driver (its
+folder, the PM table version, whether <code>pm_table</code> is readable
+by your user, and each PM table field as "read", "read (not checked on a
+real CPU yet)", "not read (waits for a check on a real CPU)" or "not
+mapped"), the Curve Optimizer read, SRS's GPU service (not set up, an
+older one that cannot make every CPU read, or running, with its four CPU
+abilities <code>cpu-pm-read-v1</code>, <code>msr-read-v1</code>,
+<code>umc-read-v1</code>, <code>ec-read-v1</code> and "MSR CPUs passed":
+how many <code>/dev/cpu/N/msr</code> devices systemd handed the
+service), <code>ec_sys</code> (loaded or not, read-only or writing
+allowed, and whether SRS loaded it) and whether the machine-check log
+can be read. It opens no <code>pm_table</code>, reads no MSR and no EC
+register. When srs-root's marker says SRS loaded the EC reader, the last
+line is the unload line
+<code>SRS loaded the EC reader for this view. Unload it now: pkexec srs-root --ec-sys unload</code>;
+a module another program loaded, a module loaded again by someone else,
+or a marker left with no module never gets that line.
+<code>--json</code> prints one object (<code>driver</code>,
+<code>co</code>, <code>service</code>, <code>ec_sys</code>,
+<code>machine_checks</code>). Exit 0 whenever it printed; 2 usage
+error.</p>
+<h4 id="cli-reference--cpu-monitor"><code>cpu monitor</code></h4>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Meaning</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--once</code></td>
+<td>One sample</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--count N</code></td>
+<td>N samples (not with <code>--once</code>)</td>
+<td>until Ctrl+C</td>
+</tr>
+<tr>
+<td><code>--interval S</code></td>
+<td>Seconds between samples; below 1 s it is raised to 1 s with a note
+(the PM table is read at most once a second: a protection against power
+side-channel reads)</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>--json</code></td>
+<td>One JSON object per line (<code>pm_ok</code>, <code>pm_age_s</code>:
+0 = the table was read for this sample, <code>limiter</code>,
+<code>use</code>, per-<code>cores</code>, <code>fields</code> with each
+state <code>ok</code> / <code>not_read</code> / <code>not_mapped</code>
+/ <code>out_of_range</code>)</td>
+<td>text</td>
+</tr>
+<tr>
+<td><code>--csv</code></td>
+<td>A header, then one row per core; an empty cell is "not read", never
+0</td>
+<td>text</td>
+</tr>
+<tr>
+<td><code>--pm-index LIST</code></td>
+<td>Add the PM table's raw floats at those indices
+(<code>2,3,61-63</code>; 0 up to the table's size), labelled "raw, not
+interpreted"</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+<p>The sample is the CPU Monitor page's (what holds the CPU back, the
+measured base clock, per core the cpufreq clock, the SMU's effective
+clock, voltage, temperature, boost rank and Curve Optimizer). The Curve
+Optimizer is read once at the start, through SRS's GPU service.
+<code>--pm-index</code> is for the owner's check on a real CPU (step
+C-1): <code>pm_table</code> is readable by every user, so it shows
+nothing new; the values come from the same read as the sample (never a
+second one), a NaN or an infinity is <code>null</code> in
+<code>--json</code> with its bits (<code>"bits":"0x7FC00000"</code>),
+and the raw values never make a field that waits for that check appear:
+PPT still reads <code>not_read</code> beside a raw value at index 3. An
+index beyond the table is refused (exit 2) before anything is read. Exit
+0 every sample was read, 3 the PM table (or the raw values) could not be
+read (printed with the reason), 2 usage error. Ctrl+C or SIGTERM ends
+it.</p>
+<h4 id="cli-reference--cpu-checks"><code>cpu checks</code></h4>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>boost</code></td>
+<td>Boost by core count: 1 to N busy cores in CPPC order, one pinned
+thread per core (15 s a step)</td>
+</tr>
+<tr>
+<td><code>stretch</code></td>
+<td>Clock stretch &amp; frequency: one core at a time, the timed chain
+(10 s a core)</td>
+</tr>
+<tr>
+<td><code>vf</code></td>
+<td>The V/F picture: the observed voltage against clock under light to
+heavy loads (8 s a load)</td>
+</tr>
+<tr>
+<td><code>efficiency</code></td>
+<td>Passes per joule of a fixed workload (60 s); waits for the owner's
+check of the package-power row and is refused until then (exit 3)</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--cores LIST</code></td>
+<td>Only these cores ("Core N", as <code>cpu monitor</code> names them;
+a core that does not exist is a usage error)</td>
+</tr>
+<tr>
+<td><code>--secs N</code></td>
+<td>Seconds per step, 1 to 600 (each check has its own default)</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>Start without asking</td>
+</tr>
+</tbody>
+</table>
+<p>It asks first:
+<code>This runs a CPU load for about N minutes. Save your work first. Start? [y/N]</code>.
+Without a terminal it needs <code>--yes</code> (exit 2: "needs --yes
+when not run in a terminal"). The load gate is looked at before anything
+is asked:</p>
+<ul>
+<li>another SRS load running (a Core Cycler run, Stress &amp; Burnin, a
+GPU test, a Burner search, a memory test, a CO search, or another CPU
+check) refuses the check: its words are printed and the exit status is
+3;</li>
+<li>another program's SRS benchmark (<code>bench.lock</code>) asks
+<code>&lt;the other load&gt; is running. Start anyway? [y/N]</code> at a
+terminal; without one it exits 3 with the words, unless
+<code>--yes</code> was given (then it starts and says so).</li>
+</ul>
+<p>While it runs, each step is printed as it starts. At the end the
+table is printed and saved to <code>~/.cache/srs/cpu-check-*.txt</code>,
+then a <code>Result:</code> line says why the exit status is not 0.
+Ctrl+C (or SIGTERM) stops it: the rows so far are kept and the exit
+status is 130 (1 if a wrong result had already been found). A clock
+basis that is not yet confirmed (step C-1) is said in the table
+("unconfirmed"), never shown as a firm percentage. Exit 0 done, nothing
+found; 1 a wrong result, a machine-check error or stretching; 3 not
+possible, refused, or not complete (machine checks not watched, a step
+that could not run, stretching that could not be measured, no score); 2
+usage; 130 stopped.</p>
+<h4 id="cli-reference--cpu-mce"><code>cpu mce</code></h4>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Meaning</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>(none)</td>
+<td>Print the counts since boot, then exit</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--follow</code></td>
+<td>Keep reading the kernel log and print each new report as it arrives,
+with the new totals; Ctrl+C (or SIGTERM) ends it</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+<p>It is the same as the <strong>Machine Checks</strong> item (User
+Guide: <a href="#sections-processors--machine-checks">Machine
+Checks</a>). The counts are per core, per bank (the CPU's error-report
+slot for one unit) and per kind (corrected; uncorrected or deferred;
+logged but not decoded), each in plain words. In this version a deferred
+error is counted with the uncorrected ones. Reports that are not one
+core's (the shared L3 cache, the memory controller, other shared units)
+are counted under "Not one core's". The kernel log is read as your own
+user (<code>/dev/kmsg</code>). It never says "no errors" when the log
+was not fully read:</p>
+<ul>
+<li>where only root may read the log
+(<code>kernel.dmesg_restrict=1</code>) it says "Not checked: the kernel
+log cannot be read by this user" and exits 3;</li>
+<li>when the kernel log overran it says "some kernel lines were lost:
+errors may have been missed";</li>
+<li>when the log has wrapped it says "since the oldest kernel line still
+kept" instead of "since boot";</li>
+<li>when more than 20 000 machine-check lines were logged it says
+"counts from the newest lines only".</li>
+</ul>
+<pre><code>$ sysreport-search cpu mce
+Counted  since boot
+Corrected errors  3  (the hardware fixed it)
+Uncorrected or deferred  0
+
+Per core
+Core 3  3 corrected
+
+Per bank (unit)
+Bank 3 (Decode Unit)  3 corrected - the part of a core that decodes instructions
+
+Newest reports (newest first)
+Core 3: corrected error in the Decode Unit (bank 3) - the part of a core that decodes instructions; the hardware fixed it
+...</code></pre>
+<p>Exit code 1: at least one machine-check error was seen (whether or
+not the log was read completely); 3: not checked, or not read completely
+(lost lines, a wrapped log) and no error seen; 0: the log was read
+completely and holds none; 2: a bad option or no subcommand.
+<code>--follow</code> ended by Ctrl+C or SIGTERM exits by the same rule
+(1 once errors were seen).</p>
+<h3
 id="cli-reference--update-lists---newer-hardware-name-lists-24"><code>update-lists</code>
 - newer hardware name lists (2.4)</h3>
 <pre><code>sysreport-search update-lists [--list] [--yes]</code></pre>
@@ -49327,6 +50373,7 @@ View</strong> (<code>--gui-classic</code>).</p>
 <pre><code>pkexec srs-root            # or: sudo srs-root
 sudo srs-root --user NAME  # collect for another user (used by the boot unit)
 pkexec srs-root --acpi-eval METHOD [ARG...]   # evaluate one ACPI method (2.4; what the window&#39;s ACPI method evaluation runs)
+pkexec srs-root --ec-sys load|unload|status   # the EC reader for EC Registers (live) (4.0; read only)
 srs-root --help            # the usage text (also -h); needs no root</code></pre>
 <p>Collects root-only data for the user who started it
 (<code>PKEXEC_UID</code> under pkexec, <code>SUDO_UID</code> under sudo,
@@ -49335,10 +50382,11 @@ else root itself) and puts it into that user's
 <p><strong>What it checks first (2.6).</strong> Before it creates or
 changes anything, srs-root checks its arguments and that it is root.
 Only these forms are accepted: no arguments, <code>--user NAME</code>
-(exactly one name), <code>--acpi-eval METHOD [ARG...]</code>, and
-<code>-h</code> / <code>--help</code>. Anything else - an unknown
-option, <code>--user</code> with no name, a stray word - prints the
-usage text and exits 2. Started without root it says
+(exactly one name), <code>--acpi-eval METHOD [ARG...]</code>,
+<code>--ec-sys load|unload|status</code> (4.0) and <code>-h</code> /
+<code>--help</code>. Anything else - an unknown option,
+<code>--user</code> with no name, a stray word - prints the usage text
+and exits 2. Started without root it says
 <code>srs-root: needs root (use: pkexec srs-root). Nothing was changed.</code>
 and exits 2. (Before 2.6 all of these ran a full collection anyway,
 which without root overwrote the good cached files with "Permission
@@ -49386,7 +50434,10 @@ Nothing was changed</td>
 <tr>
 <td>3</td>
 <td><code>--acpi-eval</code>: the <code>acpi_call</code> module is not
-installed</td>
+installed; <code>--ec-sys</code>: <code>ec_sys</code> could not be
+loaded, came up writable (it is unloaded again at once), or could not be
+unloaded (in use, or another program turned writing on: the command to
+unload it by hand is printed)</td>
 </tr>
 <tr>
 <td>4</td>
@@ -49400,6 +50451,23 @@ earlier data is unchanged</td>
 </tr>
 </tbody>
 </table>
+<p><strong><code>--ec-sys load|unload|status</code> (4.0).</strong> The
+EC reader for the live <strong>EC Registers (live)</strong> item; it
+collects nothing else. <code>load</code> runs
+<code>modprobe --first-time ec_sys write_support=0</code> (read only:
+SRS never writes the EC, not even its bank register 0xFF) and writes the
+mark <code>/run/srs-ec-sys.loaded</code> with the module's inode number,
+so the mark names that very copy; a module that came up writable is
+unloaded again at once (exit 3), and an <code>ec_sys</code> that is
+already loaded is left as it is. <code>unload</code> removes the module
+only when the mark names the copy loaded now (only what SRS loaded; a
+module you loaded, or one loaded again by someone else, is left alone
+and the stale mark removed); a module that someone turned writing on in
+is left loaded, the mark removed, exit 3, with
+<code>sudo modprobe -r ec_sys</code> for you to run. <code>status</code>
+prints <code>ec_sys: loaded</code> or <code>not loaded</code>,
+<code>write_support</code> and whether the mark is SRS's. srs-gui offers
+<code>unload</code> when it quits and the mark is SRS's.</p>
 <p>A collection prints one line per step:</p>
 <pre><code>srs-root: dmidecode
 srs-root: decode-dimms
@@ -49407,7 +50475,6 @@ srs-root: smart
 srs-root: acpi-tables
 srs-root: lspci
 srs-root: msrs
-srs-root: rapl
 srs-root: umc
 srs-root: aod
 srs-root: ebda
@@ -49452,9 +50519,9 @@ from <code>/dev/mem</code> only when the kernel allows it
 <code>SRS_AOD_SYSFS</code> overrides the path for tests)</td>
 </tr>
 <tr>
-<td><code>rapl.txt</code></td>
-<td>AMD: the package and per-core energy counters, read twice one second
-apart</td>
+<td>(<code>rapl.txt</code>)</td>
+<td>SRS 2.4 to 3.2 only: AMD's package and per-core energy counters.
+Since 4.0 SRS does not read them (PLATYPUS) and removes an old file</td>
 </tr>
 <tr>
 <td><code>ebda.txt</code>, <code>ebda.bin</code></td>
@@ -49673,7 +50740,7 @@ unknown field or method is refused by name):</p>
 <tr>
 <td><code>{"method":"status"}</code></td>
 <td><code>service</code>, <code>version</code>, <code>build</code>,
-<code>protocol_major</code> 1, <code>protocol_minor</code> 6,
+<code>protocol_major</code> 1, <code>protocol_minor</code> 8,
 <code>capabilities</code> (<code>srs-burnerd-v1</code>,
 <code>gpu-capabilities-v1</code>, <code>gpu-telemetry-v1</code>,
 <code>amd-tuning-v1</code>, <code>amd-lact-gate-v1</code>,
@@ -49681,8 +50748,10 @@ unknown field or method is refused by name):</p>
 <code>gpu-reset-defaults-v1</code>, <code>tuning-session-v1</code>,
 <code>gpu-reset-events-v1</code>, <code>start-values-v1</code>,
 <code>boot-profile-v1</code>, <code>fan-curve-v1</code>,
-<code>nvidia-tuning-v1</code>, <code>cpu-co-read-v1</code>),
-<code>mode</code> (<code>tuning</code> / <code>read-only</code>),
+<code>nvidia-tuning-v1</code>, <code>cpu-co-read-v1</code>,
+<code>cpu-pm-read-v1</code>, <code>umc-read-v1</code>,
+<code>msr-read-v1</code>, <code>ec-read-v1</code>), <code>mode</code>
+(<code>tuning</code> / <code>read-only</code>),
 <code>agreement_version</code>, <code>agreement_accepted</code>,
 <code>writes_locked</code> (<code>null</code>, or <code>code</code> and
 <code>why</code>); <code>session</code>, <code>last_return</code>,
@@ -49706,7 +50775,9 @@ outcome from another session's. Protocol 1.3 (the start-up profile):
 unclean shutdown), <code>last</code>) and <code>unclean_shutdown</code>
 (<code>null</code>, or <code>{}</code>: this start of the service found
 that an earlier boot ended without a clean stop while SRS had changed a
-card; no boot id is given)</td>
+card; no boot id is given); protocol 1.8 (4.0): <code>hw_read</code>
+(<code>msr_cpus</code>: how many CPUs' MSR files systemd handed the
+service)</td>
 </tr>
 <tr>
 <td><code>{"method":"gpu_capabilities"}</code> (optional
@@ -49775,6 +50846,63 @@ table (RSMU 0xD5 on Raphael, one core's mask at a time, through the
 ryzen_smu driver's <code>smu_args</code> and <code>rsmu_cmd</code>); a
 message ID, a core or a value in the request is refused as an unknown
 field, and there is no CO write</td>
+</tr>
+<tr>
+<td><code>{"method":"cpu_pm_read"}</code> (no fields; protocol 1.8,
+<code>cpu-pm-read-v1</code>, 4.0)</td>
+<td>the ryzen_smu driver's PM table, raw: <code>version</code>,
+<code>codename</code>, <code>n</code> floats (<code>floats</code>, as
+text) and <code>age_ms</code>; READ only, no agreement. At most one
+fresh read a second <strong>for each user</strong> (the peer's user id):
+a second ask within the second gets the same answer and its age. Under
+SRS's one SMU lock. Without the driver, or when the table cannot be
+read, the answer is a refusal with a sentence (a driver loaded after the
+service started: restart the service once)</td>
+</tr>
+<tr>
+<td><code>{"method":"umc_read","channel":N}</code> (protocol 1.8,
+<code>umc-read-v1</code>, 4.0)</td>
+<td>the named memory-controller (UMC) registers of channel N
+(<code>channel</code>, <code>channels</code>, <code>regs</code>:
+<code>name</code>, <code>off</code>, <code>value</code>, and
+<code>unstable</code> for a word whose two reads disagreed three times),
+<code>age_ms</code>. The request names a channel, never an address; only
+the named offsets 0x50000 - 0x50FFC of SRS's own list are read, each
+word twice, selected with a 4-byte write to the driver's
+<code>smn</code> file (an 8-byte write, a real write, has no code path).
+One SMN user at a time with srs-root (<code>/run/srs-smn.lock</code>, at
+most 2 s, then "busy"), then the SMU lock; cached one second per channel
+for the whole PC</td>
+</tr>
+<tr>
+<td><code>{"method":"msr_read"}</code> (optional
+<code>"msr":"0xC0010015"</code>; protocol 1.8, <code>msr-read-v1</code>,
+4.0)</td>
+<td>one MSR of SRS's compiled list, or the whole named list, on every
+CPU whose <code>/dev/cpu/N/msr</code> systemd opened read-only and
+handed over (<code>OpenFile=</code>, systemd 253 or newer):
+<code>msrs</code> (<code>msr</code>, <code>name</code>,
+<code>cpus</code> with the value or "not readable" per CPU) and
+<code>age_ms</code>. An MSR that is not on the list is refused before
+any file is touched. The list has no register that holds a kernel or
+physical address and no RAPL energy MSR (0xC0010299 - 0xC001029B;
+PLATYPUS). At most one fresh read of each MSR a second per user; a
+machine-check bank register only one at a time. The service has no
+capability, and a read-only descriptor cannot write</td>
+</tr>
+<tr>
+<td><code>{"method":"ec_read"}</code> (no fields; protocol 1.8,
+<code>ec-read-v1</code>, 4.0)</td>
+<td>the embedded controller's 256 registers (<code>bytes</code>, hex
+text; <code>write_support</code> true / false / null;
+<code>warning</code> when <code>ec_sys</code> was loaded with writing
+allowed, a warning, not a refusal) and <code>age_ms</code>, read through
+debugfs (<code>ec0/io</code>) opened read-only, 4 registers at a time; a
+read still running after 5 s is <code>partial</code>, never shown as a
+full reading. At most one fresh read a second for the whole PC.
+<code>ec_sys</code> not loaded: <code>not-here</code> "the EC reader
+(ec_sys) is not loaded" (<code>pkexec srs-root --ec-sys load</code>
+loads it read only). Never a write, never a bank switch</td>
 </tr>
 <tr>
 <td><code>{"method":"gpu_vf_snapshot","pci":"..."}</code></td>
@@ -50210,6 +51338,14 @@ refuse it, LACT names no profile for <code>restore lact</code>);
 <tr>
 <td>130</td>
 <td><code>burn</code> stopped with Ctrl+C</td>
+</tr>
+<tr>
+<td>(<code>cpu</code>)</td>
+<td><code>cpu</code> has its own codes: 0 done, nothing found; 1 a check
+found something or <code>mce</code> saw errors; 2 usage; 3 not possible
+here, refused by the load gate or not read completely; 130 a check was
+interrupted - see <a
+href="#cli-reference--cpu---the-cpu-views-40-status-monitor-checks-and-machine-checks"><code>cpu</code></a></td>
 </tr>
 <tr>
 <td>10-15</td>
@@ -51035,6 +52171,13 @@ many digits. <em>See: <a href="#sections-tools">tools</a>.</em></li>
 <li><strong>Class code</strong> - The PCI number that says what kind of
 device it is, e.g. 0300 display, 0108 NVMe, 0604 PCI bridge. <em>See: <a
 href="#sections-buses-1">buses-1</a>.</em></li>
+<li><strong>Clock stretching</strong> - the CPU's real clock coming out
+lower than the clock it was asked for, with no throttle flag: the usual
+sign of a Curve Optimizer value that is too far negative. SRS's Clock
+stretch &amp; frequency check calls a gap of 1.5 % "possible" and 3 % or
+more "stretching". <em>See: <a
+href="#sections-processors">processors</a>, <a
+href="#user-guide--927-cpu-tuning">User Guide 9.27</a>.</em></li>
 <li><strong>Clock source</strong> - the hardware timer Linux uses to
 keep time (tsc, hpet, acpi_pm). <em>See: <a
 href="#sections-processors">processors</a>.</em></li>
@@ -51103,6 +52246,11 @@ href="#sections-srs-items">srs-items</a>.</em></li>
 CPU and starting another; the OS Latency benchmark times it with two
 threads or programs passing a byte back and forth through a pipe.
 <em>See: <a href="#sections-tools">tools</a>.</em></li>
+<li><strong>C0</strong> - the share of time a core is awake and running
+instructions (not resting in a sleep state); "C0 80 %" means busy
+four-fifths of the time. <em>See: <a
+href="#sections-processors">processors</a>, <a
+href="#user-guide--927-cpu-tuning">User Guide 9.27</a>.</em></li>
 <li><strong>Core dump</strong> - a snapshot of a crashed program's
 memory, saved for debugging. <em>See: <a
 href="#sections-linux-os">linux-os</a>.</em></li>
@@ -51113,6 +52261,11 @@ energy preference (EPP) the OS asks for (<code>CPPC_REQUEST</code>),
 each on the CPU's own 0-255 scale. The MSRs item shows them in decimal
 (3.1). <em>See: <a
 href="#sections-processors--msrs">processors</a>.</em></li>
+<li><strong>CPPC rank</strong> - the order in which the CPU says its
+cores are best (highest boost first); the best core is the "preferred
+core" the scheduler tries first. The Per core tab shows it with a star.
+<em>See: <a href="#sections-processors">processors</a>, <a
+href="#user-guide--927-cpu-tuning">User Guide 9.27</a>.</em></li>
 <li><strong>CPPC</strong> - Collaborative Processor Performance Control;
 an ACPI standard where the CPU offers a smooth scale of performance
 levels and the OS sets a target range. <em>See: <a
@@ -51435,6 +52588,12 @@ href="#sections-graphics">graphics</a>.</em></li>
 <li><strong>ELF (Executable and Linkable Format)</strong> - the file
 format of Linux programs and shared libraries. <em>See: <a
 href="#sections-srs-items">srs-items</a>.</em></li>
+<li><strong>Effective clock</strong> - the clock a core really ran at,
+averaged over the time it was awake, as opposed to the clock it was
+asked for (the requested clock). Read from the SMU's PM table, or
+measured by APERF / MPERF. <em>See: <a
+href="#sections-processors">processors</a>, <a
+href="#user-guide--927-cpu-tuning">User Guide 9.27</a>.</em></li>
 <li><strong>Embedded controller (EC)</strong> - a small microcontroller
 on the board for keyboard, battery, fans and buttons (mainly on
 laptops). <em>See: <a href="#sections-machine">machine</a>.</em></li>
@@ -52172,6 +53331,12 @@ href="#user-guide--611-power--cost">User Guide 6.11</a>.</em></li>
 </ul>
 <h2 id="glossary--l">L</h2>
 <ul>
+<li><strong>Limiter</strong> - the limit (package power PPT, current TDC
+or EDC, or temperature THM) that is using 95 % or more of its allowance,
+so it is what holds the CPU back; the CPU Monitor shows it as "Held back
+by". It is named only when all four limits were read and checked.
+<em>See: <a href="#sections-processors">processors</a>, <a
+href="#user-guide--927-cpu-tuning">User Guide 9.27</a>.</em></li>
 <li><strong>LACT</strong> - A Linux tool for GPU overclocking,
 undervolting, power limits and fan control; its service is
 <code>lactd</code> and its settings are in
@@ -53943,6 +55108,12 @@ href="#sections-storage">storage</a>.</em></li>
 </ul>
 <h2 id="glossary--v">V</h2>
 <ul>
+<li><strong>V/F (voltage / frequency)</strong> - the pairing of how much
+voltage a core uses at each clock; the V/F picture check shows the
+voltage the CPU used at the clocks it reached, as the PM table reported
+it (not the CPU's own curve). <em>See: <a
+href="#sections-processors">processors</a>, <a
+href="#user-guide--927-cpu-tuning">User Guide 9.27</a>.</em></li>
 <li><strong>VA-API (Video Acceleration API)</strong> - The Linux
 interface for hardware video decoding and encoding. <em>See: <a
 href="#sections-graphics">graphics</a>.</em></li>

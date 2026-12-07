@@ -801,11 +801,11 @@ a refusal has
 Read requests:
 .TP
 .B status
-version, protocol (1.6), abilities
+version, protocol (1.8), abilities
 .RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ", " amd-tuning-v1 ", "
 .BR amd-lact-gate-v1 ", " amd-sclk-ceiling-v1 ", " amd-limits-file-v1 ", " gpu-reset-defaults-v1 ", "
 .BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ", " boot-profile-v1 ", " fan-curve-v1 ", "
-.BR nvidia-tuning-v1 ", " cpu-co-read-v1 ),
+.BR nvidia-tuning-v1 ", " cpu-co-read-v1 ", " cpu-pm-read-v1 ", " umc-read-v1 ", " msr-read-v1 ", " ec-read-v1 ),
 the start-up profile
 .RB ( """boot_profile""" ", null when none) and " """unclean_shutdown"""
 (null, or {} when an earlier boot ended without a clean stop after a change by SRS; no boot id is given or logged;
@@ -968,6 +968,43 @@ driver is loaded later (a modprobe, a DKMS update) the read fails with "read-onl
 after SRS's GPU service started - restart it once (sudo systemctl restart srs-burnerd.service)" until the service is
 restarted. A message ID, a core or a value in the request is an unknown field;
 there is no CO write (an unknown method).
+.TP
+.B cpu_pm_read
+(4.0, protocol 1.8, ability cpu-pm-read-v1; no fields) the ryzen_smu driver's PM table, raw (version, codename, the number of floats, the floats, and age_ms), READ only,
+for the CPU Monitor when the table cannot be read by the asking user. At most one fresh read a second for each user (the peer's user id; the
+PLATYPUS rule: a power side\-channel needs fast reads); a second ask within the second gets the same answer and its age. It takes the one SMU lock.
+Without the driver, or when it was loaded after the service started, the answer is a refusal with a sentence ("restart it once").
+.TP
+.B umc_read
+(4.0, protocol 1.8, ability umc-read-v1; field channel) the named memory\-controller (UMC) registers of one channel (name, offset, value, and
+"unstable" for a word whose two reads disagreed three times), and age_ms. The client names a channel, never an address: the service
+reads only the named offsets of its own list (0x50000 to 0x50FFC of the channel), each twice, by writing the 4\-byte address to the
+driver's
+.I smn
+file (it only selects what is read; an 8\-byte write would be a real write and there is no code path that makes one) and reading 4 bytes back.
+One SMN user at a time with srs\-root: first srs\-root's lock file
+.IR /run/srs-smn.lock
+(opened read\-only for flock, at most 2 seconds, then "busy"), then the service's own SMU lock. Cached one second per channel for the whole PC.
+.TP
+.B msr_read
+(4.0, protocol 1.8, ability msr-read-v1; optional field msr, "0x" and hex digits) one MSR of the service's compiled list, or the whole named list, on
+every CPU whose
+.I /dev/cpu/N/msr
+systemd opened read\-only and handed over (\fBOpenFile=\fR, systemd 253 or newer, with \fBDeviceAllow=char\-cpu/msr r\fR; the msr driver is loaded first by
+modprobe@msr.service). The service has no capability and never opens an msr file itself; it keeps only a descriptor named msrN that is
+char 202:N opened read\-only, and a read\-only descriptor cannot write an MSR. An MSR not on the list is refused before any file is touched; the
+list holds no register with a kernel or physical address and no RAPL energy MSR (0xC0010299 to 0xC001029B: PLATYPUS). Each MSR is read fresh at most once a
+second for each user, a machine\-check bank register only one at a time. The answer: msrs (msr, name, cpus), and age_ms; a CPU that lacks a register is
+"not readable", never 0. The status answer's hw_read block gives msr_cpus, the number of CPUs the service can read.
+.TP
+.B ec_read
+(4.0, protocol 1.8, ability ec-read-v1; no fields) the embedded controller's 256 registers (bytes, write_support true, false or null, a warning when
+ec_sys was loaded with writing allowed: a warning, not a refusal), READ only, whichever bank the EC is on, through the debugfs file
+.I /sys/kernel/debug/ec/ec0/io
+opened read\-only (4 registers at a time; a read still running after 5 seconds is "partial", never shown as a full reading). At most one fresh read a second
+for the whole PC. It never writes the EC and never switches its register bank. With ec_sys not loaded the answer says so
+("the EC reader (ec_sys) is not loaded"): \fBpkexec srs\-root \-\-ec\-sys load\fR loads it read only (see
+.BR srs-root (1)).
 .TP
 .B gpu_apply_locked_core_clock
 core_lock_min_mhz, core_lock_max_mhz: lock the core clock.
@@ -1186,16 +1223,30 @@ service writes only power1_cap there, never pwm1), and (3.2, cpu_co_read) the ry
 .I smu_args
 and
 .I rsmu_cmd
-(when the driver is loaded at the service's start). The rest of the card's folder (config, remove, reset, rom, the
+(when the driver is loaded at the service's start), and (4.0, umc_read) the driver's
+.I smn
+file, for the 4\-byte select only (the same rule). The rest of the card's folder (config, remove, reset, rom, the
 other files of gpu_od), the
 rest of /sys \(em the other PCI devices, the CPU (the ryzen_smu driver's other files too: mp1_smu_cmd, hsmp_smu_cmd,
-smn, pm_table), memory, ACPI, PNP, PMU, platform and virtual folders \(em and
+pm_table), memory, ACPI, PNP, PMU, platform and virtual folders \(em and
 the kernel's tunables under /proc stay read-only (a card added later is writable only after the service starts
 again), no access to home folders, a system-call filter, and
 the address families AF_UNIX (its socket) and AF_NETLINK (the kernel's device events, the reset watch), and
 its own state folder
 .I /var/lib/srs-burnerd
 (root's only, 0700).
+.TP
+.I /run/srs-smn.lock
+.TQ
+.I /usr/lib/tmpfiles.d/srs-smn.conf
+(4.0) the empty lock file that makes srs\-root's memory\-controller read and the service's umc_read take turns (the tmpfiles entry makes it at boot, root's only).
+.TP
+.I /dev/cpu/N/msr
+(4.0) handed to the service by systemd, read\-only, through the unit's
+.B OpenFile=
+lines (N 0 to 255; systemd 253 or newer; a CPU or the msr driver that is missing is skipped, "graceful") with
+.B DeviceAllow=char\-cpu/msr r .
+The service gets no capability for it. On an older systemd the lines are unknown keys that systemd ignores and msr_read says so.
 .TP
 .I /etc/srs-burner/srs-burnerd.conf
 the settings file:

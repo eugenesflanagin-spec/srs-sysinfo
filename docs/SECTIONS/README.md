@@ -85,6 +85,7 @@ The groups are in the same order as SRS's Menu.
 | [CPUID](processors.md#cpuid) | `cpuid` | Linux data |
 | [CPUID Leaf 0](processors.md#cpuid-leaf-0) | `cpuid-000` | Linux data |
 | [CPU Idle Levels](processors.md#cpu-idle-levels) | `cpu-levels` | Linux data |
+| [CPU Monitor](processors.md#cpu-monitor) | `cpu-monitor` | Linux data |
 | [CPU OC Data](processors.md#cpu-oc-data) | `cpu-oc-data` | Not present on most PCs - Needs root data |
 | [CPU Summary](processors.md#cpu-summary) | `cpus` | Linux data |
 | [CPU SMU](processors.md#cpu-smu) | `cpu-smu` | Linux data - Needs root data |
@@ -94,9 +95,11 @@ The groups are in the same order as SRS's Menu.
 | [CPU Voltages](processors.md#cpu-voltages) | `cpu-volts` | Linux data |
 | [CPUID Features](processors.md#cpuid-features) | `features` | Linux data |
 | [Hypervisor](processors.md#hypervisor) | `hypervisor` | Linux data |
+| [Machine Checks](processors.md#machine-checks) | `machine-checks` | Linux data |
 | [Microcode](processors.md#microcode) | `microcode` | Linux data |
 | [MSRs](processors.md#msrs) | `msrs` | Linux data - Needs root data |
 | [MSR Setup](processors.md#msr-setup) | `msr-setup` | Linux data - Needs root data |
+| [MSR Viewer](processors.md#msr-viewer) | `msr-view` | Linux data |
 | [IBM/Cyrix MSRs](processors.md#ibmcyrix-msrs) | `msrs-ibm` | Not present on most PCs - Needs root data |
 | [NexGen NXOP](processors.md#nexgen-nxop) | `nexgen-nxop` | Not present on most PCs |
 | [Nodes](processors.md#nodes) | `nodes` | Linux data |
@@ -157,6 +160,7 @@ The groups are in the same order as SRS's Menu.
 | [DIMMs](machine.md#dimms) | `dimms` | Linux data - Needs root data |
 | [DIMM status/temperatures](machine.md#dimm-statustemperatures) | `dimm-status` | Linux data |
 | [Firmware](machine.md#firmware) | `firmware` | Linux data |
+| [EC Registers (live)](machine.md#ec-registers-live) | `ec-live` | Linux data |
 | [Firmware interface table](machine.md#firmware-interface-table) | `f-w-table` | Not present on most PCs |
 | [Hardware summary](machine.md#hardware-summary) | `hardware` | Linux data |
 | [HECI (Intel ME) status](machine.md#heci-intel-me-status) | `heci-status` | Not present on most PCs |
@@ -168,6 +172,7 @@ The groups are in the same order as SRS's Menu.
 | [Physical memory map](machine.md#physical-memory-map) | `physical` | Linux data |
 | [SPD (DIMMs)](machine.md#spd-dimms) | `spd` | Linux data |
 | [SPD thermal](machine.md#spd-thermal) | `spd-temp` | Linux data |
+| [UMC Registers](machine.md#umc-registers) | `umc-regs` | Linux data |
 | [System CMOS](machine.md#system-cmos) | `system-cmos` | Linux data |
 | [System EBDA](machine.md#system-ebda) | `system-ebda` | Linux data - Needs root data |
 | [BIOS IDs](machine.md#bios-ids) | `system-ids` | Linux data - Needs root data |

@@ -400,6 +400,8 @@ when this page is made or refreshed by you: never by the CPU Monitor, a check or
 each register at most once a second for each user: a refresh within the second shows the values it
 read a moment ago ("Read: up to N ms ago").
 
+**Checked on real hardware (reads only).** One PC (2026-12-06): all 16 threads were read, the 35 named registers on each, with no address register and no RAPL counter in the list. That was a read-only check; nothing was written.
+
 **Where Linux gets it.** `/dev/cpu/N/msr` (the `msr` driver). Opening it needs root's
 CAP_SYS_RAWIO, which SRS's GPU service does not have: systemd opens each file **read-only** and
 hands it to the service (`OpenFile=`, systemd 253 or newer; `DeviceAllow=char-cpu/msr r`), and
@@ -999,6 +1001,8 @@ WRMSR instructions. They hold settings and counters that normal programs never s
 **In plain words.** How SRS gets at the CPU's model-specific registers (MSRs), and what the ones it
 read mean, in plain English. Everything comes from the root cache that **Menu > Run as root** writes
 once (`~/.cache/srs/root/msrs.txt`); SRS never writes any register.
+
+**4.0:** SRS no longer reads the RAPL energy MSRs (`RAPL_PWR_UNIT`, `CORE_ENERGY_STAT`, `PKG_ENERGY_STAT`, 0xC0010299 - 0xC001029B), the PLATYPUS rule, and Run as root removes an old `rapl.txt`. The energy rows and watts below appear only if an older SRS's `msrs.txt` still holds them; live power is on Power & Cost and Sensors > Power status.
 
 **What you see.**
 - **msr driver** - built into the kernel or a module, and whether `/dev/cpu/N/msr` is there.

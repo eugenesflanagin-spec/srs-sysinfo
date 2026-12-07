@@ -286,7 +286,7 @@ const srs_item sec_stubs[] = {
     { "mem-heap", "windows", "Memory heap", B_LINUX, 0, "/proc/self/smaps; /proc/self/status", NULL, 0, "os" },
     { "mem-map", "windows", "Memory mapping", B_LINUX, 0, "/proc/self/maps", NULL, 0, "os" },
     { "memory", "hardware", "Memory", B_LINUX, 0, "/proc/meminfo; /sys/devices/system/memory; edac", NULL, 0, "machine" },
-    { "mem-tweak", "hardware", "Memory timings", B_LINUX, 1, "SMBIOS type 17 (SMN timings not read)", NULL, 0, "machine" },
+    { "mem-tweak", "hardware", "Memory timings", B_LINUX, 1, "umc.txt cache (srs-root, ryzen_smu SMN reads); ryzen_smu pm_table; spd5118 eeprom", NULL, 0, "machine" },
     { "menus", "tuning", "Menus", B_LINUX, 0, "internal: section registry", NULL, 0, "siv" },
     { "metrics", "windows", "System metrics", B_WINONLY, 0, "none; nearest kscreen-doctor -o", NULL, 0, "os" },
     { "microcode", "hardware", "Microcode", B_LINUX, 0, "/sys/devices/system/cpu/cpu*/microcode", NULL, 0, "cpu" },

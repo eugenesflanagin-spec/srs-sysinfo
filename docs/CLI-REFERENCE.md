@@ -98,6 +98,7 @@ srs-gui [--gui-open=WHAT[,WHAT...]] [--gui-tray | --tray] [--gui-classic | --gui
 srs-gui --power-recorder
 srs-root [--user NAME]
 srs-root --acpi-eval METHOD [ARG...]
+srs-root --ec-sys load|unload|status                (4.0, read only: the EC reader)
 srs-root -h | --help
 /usr/lib/srs/srs-burnerd --setup [--user NAME] [--accept-agreement=1] | --remove [--user NAME]   (3.0; as root: pkexec)
 /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV|sclk-ceiling=MHZ|allow-lact-override=0|1|NAME=default [--i-accept-the-risk]   (as root: pkexec)
@@ -2922,6 +2923,7 @@ The menu entries use: `--gui-open=stressburn` (SRS Stress & Burnin),
 pkexec srs-root            # or: sudo srs-root
 sudo srs-root --user NAME  # collect for another user (used by the boot unit)
 pkexec srs-root --acpi-eval METHOD [ARG...]   # evaluate one ACPI method (2.4; what the window's ACPI method evaluation runs)
+pkexec srs-root --ec-sys load|unload|status   # the EC reader for EC Registers (live) (4.0; read only)
 srs-root --help            # the usage text (also -h); needs no root
 ```
 
@@ -2930,7 +2932,7 @@ else root itself) and puts it into that user's `~/.cache/srs/root/`. It must run
 
 **What it checks first (2.6).** Before it creates or changes anything, srs-root checks its arguments and
 that it is root. Only these forms are accepted: no arguments, `--user NAME` (exactly one name),
-`--acpi-eval METHOD [ARG...]`, and `-h` / `--help`. Anything else - an unknown option, `--user` with no
+`--acpi-eval METHOD [ARG...]`, `--ec-sys load|unload|status` (4.0) and `-h` / `--help`. Anything else - an unknown option, `--user` with no
 name, a stray word - prints the usage text and exits 2. Started without root it says
 `srs-root: needs root (use: pkexec srs-root). Nothing was changed.` and exits 2. (Before 2.6 all of
 these ran a full collection anyway, which without root overwrote the good cached files with
@@ -2954,9 +2956,18 @@ to the file it points at (this closes a symlink issue that was there since the h
 |---|---|
 | 0 | Done (or `--help`) |
 | 2 | Wrong arguments, not root, or no such user; `--acpi-eval`: a method or argument that is not allowed. Nothing was changed |
-| 3 | `--acpi-eval`: the `acpi_call` module is not installed |
+| 3 | `--acpi-eval`: the `acpi_call` module is not installed; `--ec-sys`: `ec_sys` could not be loaded, came up writable (it is unloaded again at once), or could not be unloaded (in use, or another program turned writing on: the command to unload it by hand is printed) |
 | 4 | Another srs-root did not finish within 3 minutes; nothing was collected this time |
 | 5 | The data was collected but could not be put into the cache; the earlier data is unchanged |
+
+**`--ec-sys load|unload|status` (4.0).** The EC reader for the live **EC Registers (live)** item; it collects nothing else.
+`load` runs `modprobe --first-time ec_sys write_support=0` (read only: SRS never writes the EC, not even its bank register 0xFF)
+and writes the mark `/run/srs-ec-sys.loaded` with the module's inode number, so the mark names that very copy; a module that
+came up writable is unloaded again at once (exit 3), and an `ec_sys` that is already loaded is left as it is. `unload` removes the
+module only when the mark names the copy loaded now (only what SRS loaded; a module you loaded, or one loaded again by someone else,
+is left alone and the stale mark removed); a module that someone turned writing on in is left loaded, the mark removed, exit 3, with
+`sudo modprobe -r ec_sys` for you to run. `status` prints `ec_sys: loaded` or `not loaded`, `write_support` and whether the mark is
+SRS's. srs-gui offers `unload` when it quits and the mark is SRS's.
 
 A collection prints one line per step:
 
@@ -2967,7 +2978,6 @@ srs-root: smart
 srs-root: acpi-tables
 srs-root: lspci
 srs-root: msrs
-srs-root: rapl
 srs-root: umc
 srs-root: aod
 srs-root: ebda
@@ -2983,7 +2993,7 @@ Since 2.4 it also collects (each only where it applies; files in `~/.cache/srs/r
 | `umc.txt` | AMD Ryzen 7000 / 9000 desktop: memory controller (UMC) registers, read through the ryzen_smu driver's `smn` file (an address written there only selects what is read: 4 bytes, never the 8-byte form that writes; each value read twice under `/run/srs-smn.lock`). Without the driver: a "not read" line |
 | `intel-imc.txt` | Intel Core 6th gen to Core Ultra (experimental): the memory controller's timing registers, read by `sysreport-search intel-imc-dump` (MCHBAR mapped read-only from `/dev/mem`, aligned 32-bit reads; the window is never switched on) |
 | `aod.bin`, `aod.txt` | AMD: the BIOS's AOD table (memory settings), named by an SSDT; read from `/dev/mem` only when the kernel allows it (`iomem=relaxed` on kernels with IO_STRICT_DEVMEM), else `aod.txt` says why; without it, the page reads `/sys/kernel/aod_voltages/full_raw` when QTuxTimings' `aod_voltages` module is loaded (never loaded by SRS; `SRS_AOD_SYSFS` overrides the path for tests) |
-| `rapl.txt` | AMD: the package and per-core energy counters, read twice one second apart |
+| (`rapl.txt`) | SRS 2.4 to 3.2 only: AMD's package and per-core energy counters. Since 4.0 SRS does not read them (PLATYPUS) and removes an old file |
 | `ebda.txt`, `ebda.bin` | The BIOS Data Area's EBDA pointer (0x40E) and, when there is one, the EBDA (below 0xA0000, at most 64 KiB) |
 | `vbios-<pci>.bin` | Each AMD GPU's VBIOS, copied from the driver's memory (debugfs `amdgpu_vbios`); the GPU's ROM is not touched |
 | `gpio.txt` | The kernel's GPIO table (debugfs `gpio`) |
@@ -3057,11 +3067,15 @@ unknown field or method is refused by name):
 
 | Request | Answer |
 |---|---|
-| `{"method":"status"}` | `service`, `version`, `build`, `protocol_major` 1, `protocol_minor` 6, `capabilities` (`srs-burnerd-v1`, `gpu-capabilities-v1`, `gpu-telemetry-v1`, `amd-tuning-v1`, `amd-lact-gate-v1`, `amd-sclk-ceiling-v1`, `amd-limits-file-v1`, `gpu-reset-defaults-v1`, `tuning-session-v1`, `gpu-reset-events-v1`, `start-values-v1`, `boot-profile-v1`, `fan-curve-v1`, `nvidia-tuning-v1`, `cpu-co-read-v1`), `mode` (`tuning` / `read-only`), `agreement_version`, `agreement_accepted`, `writes_locked` (`null`, or `code` and `why`); `session`, `last_return`, `reset_watch` (`source`, `listening`, `why_not`, `events_seen`, `resets`, `events_lost`, `quiet_wait_s`, `writes_wait_s`, and - an added field, protocol 1.2 unchanged - `start_id`: a new random id each time the service starts, so a client sees a restart even when the counts were 0 before and after; an older service has none). Added in the same way (new in 3.0): `last_return` has `session_id`, the public id of the session that return was of (16 hex digits; `tuning_session_begin` answers it as `id`; it is never the secret session name), so a client can tell its own return's outcome from another session's. Protocol 1.3 (the start-up profile): `boot_profile` (`null`, or `name`, `pci`, the four ids, `values`, `state` `on` / `off`, `why_off`, `yours`, `done_this_boot`, `skipped_this_boot` (skipped once in this boot after an unclean shutdown), `last`) and `unclean_shutdown` (`null`, or `{}`: this start of the service found that an earlier boot ended without a clean stop while SRS had changed a card; no boot id is given) |
+| `{"method":"status"}` | `service`, `version`, `build`, `protocol_major` 1, `protocol_minor` 8, `capabilities` (`srs-burnerd-v1`, `gpu-capabilities-v1`, `gpu-telemetry-v1`, `amd-tuning-v1`, `amd-lact-gate-v1`, `amd-sclk-ceiling-v1`, `amd-limits-file-v1`, `gpu-reset-defaults-v1`, `tuning-session-v1`, `gpu-reset-events-v1`, `start-values-v1`, `boot-profile-v1`, `fan-curve-v1`, `nvidia-tuning-v1`, `cpu-co-read-v1`, `cpu-pm-read-v1`, `umc-read-v1`, `msr-read-v1`, `ec-read-v1`), `mode` (`tuning` / `read-only`), `agreement_version`, `agreement_accepted`, `writes_locked` (`null`, or `code` and `why`); `session`, `last_return`, `reset_watch` (`source`, `listening`, `why_not`, `events_seen`, `resets`, `events_lost`, `quiet_wait_s`, `writes_wait_s`, and - an added field, protocol 1.2 unchanged - `start_id`: a new random id each time the service starts, so a client sees a restart even when the counts were 0 before and after; an older service has none). Added in the same way (new in 3.0): `last_return` has `session_id`, the public id of the session that return was of (16 hex digits; `tuning_session_begin` answers it as `id`; it is never the secret session name), so a client can tell its own return's outcome from another session's. Protocol 1.3 (the start-up profile): `boot_profile` (`null`, or `name`, `pci`, the four ids, `values`, `state` `on` / `off`, `why_off`, `yours`, `done_this_boot`, `skipped_this_boot` (skipped once in this boot after an unclean shutdown), `last`) and `unclean_shutdown` (`null`, or `{}`: this start of the service found that an earlier boot ended without a clean stop while SRS had changed a card; no boot id is given); protocol 1.8 (4.0): `hw_read` (`msr_cpus`: how many CPUs' MSR files systemd handed the service) |
 | `{"method":"gpu_capabilities"}` (optional `"pci":"0000:03:00.0"`, `"wake":true`) | `gpu_count`, `lact_running`, and per card: identity (PCI address and ids), `overdrive`, `tuning` (`writable` / `read-only`), `can_change`, the values now on the card with the driver's ranges, the power limit with its range and factory value, and for AMD cards with an OverDrive table the `limits` (floor -110, suggested -110, ceiling +1000, suggested cap +500, or the limits file's values; `null` with `limits_error` when that file cannot be used) |
 | `{"method":"gpu_telemetry"}` (optional `pci`, `wake`) | per card: edge and hotspot temperature, power draw, core clock, core voltage, fan speed |
 | (NVIDIA cards in `gpu_capabilities`, protocol 1.5) | an `nvidia` block: `untested` true, `nvml` (`ok`, `unavailable` with `why`, `not-read` for a sleeping card, `not-asked`), `name`, `core_offset` and `memory_offset` (`current_mhz`, `range_mhz` from NVML), `clock_lock` (`range_mhz`: the supported clocks; `srs_min_mhz` / `srs_max_mhz`: the lock SRS set in this boot; `readable` false), `limited_by_mask` (NVML's clock event reasons), `can_change`, `limits` (`core_offset_ceiling_mhz` 300, `core_offset_suggested_cap_mhz` 150, `memory_offset_ceiling_mhz` 1000, `power_ceiling` the default limit, `curve` read only); the power limit is in `power_limit` (NVML's management limit, its constraints and its default) |
 | `{"method":"cpu_co_read"}` (no fields; protocol 1.6, `cpu-co-read-v1`, 3.2) | every CPU core's Curve Optimizer value, READ only, without the agreement: `state` (`ok`, `no-driver`, `not-yet` - a CPU family whose reading is not verified (only Zen 4 Raphael is read) or not known: no SMU command is sent -, `unreliable` - two passes did not agree in 3 tries, with `busy` naming another SMU program when one is seen -, `failed`, `not-asked`), `codename` (ryzen_smu's number, `null` = no driver), `family`, `layout_verified` (one CCD, no disabled cores), `tries`, `busy`, `why`, `cores` (`core`, `co`; only for `ok`), `raw` (`core`, `word`: each core's answer word of the last pass in hex, for a check by hand; `failed` with `why` "the SMU did not answer this read message (0xD5)" when every try was refused with an echo by every core). Only Raphael is read: checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) against two real values - all 8 cores read -25 while -25 was applied (by a boot-time SMU tool) and -10 after the BIOS was set to -10 (raw words 0xFFFFFFE7 / 0xFFFFFFF6, the CO sign-extended; a word that is not sign-extended is not believed). It is the value in effect, which a boot-time tool (ZenSMU, ZenTune, ryzenadj) can make differ from the BIOS's. The service picks the SMU message from its own table (RSMU 0xD5 on Raphael, one core's mask at a time, through the ryzen_smu driver's `smu_args` and `rsmu_cmd`); a message ID, a core or a value in the request is refused as an unknown field, and there is no CO write |
+| `{"method":"cpu_pm_read"}` (no fields; protocol 1.8, `cpu-pm-read-v1`, 4.0) | the ryzen_smu driver's PM table, raw: `version`, `codename`, `n` floats (`floats`, as text) and `age_ms`; READ only, no agreement. At most one fresh read a second **for each user** (the peer's user id): a second ask within the second gets the same answer and its age. Under SRS's one SMU lock. Without the driver, or when the table cannot be read, the answer is a refusal with a sentence (a driver loaded after the service started: restart the service once) |
+| `{"method":"umc_read","channel":N}` (protocol 1.8, `umc-read-v1`, 4.0) | the named memory-controller (UMC) registers of channel N (`channel`, `channels`, `regs`: `name`, `off`, `value`, and `unstable` for a word whose two reads disagreed three times), `age_ms`. The request names a channel, never an address; only the named offsets 0x50000 - 0x50FFC of SRS's own list are read, each word twice, selected with a 4-byte write to the driver's `smn` file (an 8-byte write, a real write, has no code path). One SMN user at a time with srs-root (`/run/srs-smn.lock`, at most 2 s, then "busy"), then the SMU lock; cached one second per channel for the whole PC |
+| `{"method":"msr_read"}` (optional `"msr":"0xC0010015"`; protocol 1.8, `msr-read-v1`, 4.0) | one MSR of SRS's compiled list, or the whole named list, on every CPU whose `/dev/cpu/N/msr` systemd opened read-only and handed over (`OpenFile=`, systemd 253 or newer): `msrs` (`msr`, `name`, `cpus` with the value or "not readable" per CPU) and `age_ms`. An MSR that is not on the list is refused before any file is touched. The list has no register that holds a kernel or physical address and no RAPL energy MSR (0xC0010299 - 0xC001029B; PLATYPUS). At most one fresh read of each MSR a second per user; a machine-check bank register only one at a time. The service has no capability, and a read-only descriptor cannot write |
+| `{"method":"ec_read"}` (no fields; protocol 1.8, `ec-read-v1`, 4.0) | the embedded controller's 256 registers (`bytes`, hex text; `write_support` true / false / null; `warning` when `ec_sys` was loaded with writing allowed, a warning, not a refusal) and `age_ms`, read through debugfs (`ec0/io`) opened read-only, 4 registers at a time; a read still running after 5 s is `partial`, never shown as a full reading. At most one fresh read a second for the whole PC. `ec_sys` not loaded: `not-here` "the EC reader (ec_sys) is not loaded" (`pkexec srs-root --ec-sys load` loads it read only). Never a write, never a bank switch |
 | `{"method":"gpu_vf_snapshot","pci":"..."}` | an NVIDIA card's voltage / clock curve, READ only (NVAPI): `shaped`, `points` (`index`, `type`, `voltage_based`, `voltage_mv`, `clock_mhz`, `base_clock_mhz`, `offset_mhz`). Needs the accepted GPU tuning agreement (`no-agreement`): it loads NVAPI as root and calls undocumented entry points. `curve-unavailable` without NVAPI, and when another NVIDIA card sits on the same PCI bus number in another PCI domain or NVAPI lists two cards on that bus (NVAPI tells cards apart by the bus number only); an offset change still works then, and its note says the curve could not be checked. There is no curve write: Tux Burner's `gpu_apply_vf_offsets` is an unknown method |
 | `gpu_apply_locked_core_clock` (`core_lock_min_mhz`, `core_lock_max_mhz`) | NVIDIA: lock the core clock (inside the supported clocks); SRS keeps its own record (`/var/lib/srs-burnerd/nv-lock-PCI`, this boot): NVML cannot read a lock back. The record is written first: if it cannot be, no lock is set (`write-failed`; with no state folder at all `state-unwritable`) |
 | `gpu_reset_locked_core_clock` | NVIDIA: remove the core clock lock (NVML's reset) |

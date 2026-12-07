@@ -206,6 +206,26 @@ No code was copied.
 | ryzen_smu by leogx9r, maintained by amkillam (<https://github.com/amkillam/ryzen_smu>, commit d298366; and ryzen_smu 0.1.7 (a Raphael-patched build)): README (the sysfs files, the codename numbers, the status codes), `drv.c` (`smu_args` takes exactly 24 bytes, `rsmu_cmd` 1 or 4, else nothing), `smu.c` (one argument buffer and no lock between programs; a command the SMU refuses at once is answered "OK" with the arguments left as they were; family 19h model 61h = Raphael) | how SRS sends one read command and reads the answer, and why it reads twice | GPL-2.0 (facts only) |
 | ryzen_monitor by hattedsquirrel (<https://github.com/hattedsquirrel/ryzen_monitor>) | checked: it reads the PM table only and has no CO read | - |
 
+## CPU Tuning (4.0)
+
+The CPU Tuning window, the CPU Monitor, Machine Checks, MSR Viewer, UMC Registers and EC Registers (live) items, `sysreport-search cpu`
+and the four CPU reads of `srs-burnerd` are SRS's own C code. The facts below (register numbers, table positions, how a driver or
+systemd behaves) come from the sources named, read at the versions named (Dec 2026). **No code was copied.** A table position or
+register is shown only when two sources agree on it. ZenSMU's MIT notice is reproduced once, in the section "The CO read (3.2)" above.
+
+| What | Used for | Licence / terms |
+|---|---|---|
+| ZenStates-Core by Ivan Rusanov (<https://github.com/irusanov/ZenStates-Core>, commit 869b7e8): `Hardware/PowerTable.cs` (the 0x540104 table row and the SVI3 rail layout), `Dictionaries/DDR5Dictionary.cs` (the UMC register and field names) | the PM table positions of VDDCR_SOC and VDD_MISC on Zen 4 desktop; the labels of the UMC registers and their fields | GPL-3.0 (facts only, no code copied) |
+| ZenSMU by Braulio Oliveira (<https://github.com/brauliobo/zensmu>, commit e5ebbd4): `crates/zensmu-core/src/ops/pm_table/layouts.rs` | the same PM table positions as a second source (ZenSMU names ZenStates-Core as a cross-reference, so the two are not independent) | MIT (facts; see the notice above) |
+| ryzen_smu by leogx9r, maintained by amkillam (<https://github.com/amkillam/ryzen_smu>, commit d298366, the 0.1.7 in use): the driver's source | how `pm_table` is refreshed (at most once per millisecond, no lock between programs), that `pm_table` is readable by every user, the `smn` file's read and write sizes (4 bytes selects a register, 8 bytes writes one; SRS only uses 4) | GPL-2.0 (facts only) |
+| The Linux kernel source (<https://git.kernel.org>, v7.4-rc5): `arch/x86/include/asm/msr-index.h`, `asm/mce.h`, `arch/x86/kernel/msr.c`, `drivers/acpi/ec_sys.c`, `drivers/edac/mce_amd.c`, `drivers/edac/amd64_edac.h`, `Documentation/ABI/testing/dev-kmsg` | MSR numbers and names, which MSRs hold an address and are left out, where the MSR driver checks its capability (at open only), the `ec_sys` parameters, the names of the UMC registers and machine-check units, the kernel log's record format | GPL-2.0 (facts only) |
+| systemd (<https://github.com/systemd/systemd>, v262.2): `systemd.service(5)`, `systemd.exec(5)`, `systemd.resource-control(5)` | how `OpenFile=`, `PrivateDevices=`, `DeviceAllow=` and `PrivateNetwork=` behave, so the service can be handed each CPU's MSR file read-only without a capability | LGPL-2.1-or-later (facts only) |
+| AMD's public Processor Programming Reference (PPR) for family 19h and 1Ah | the memory-controller register layout and the machine-check bank names | published specification, credited |
+| ZenTune | the idea of a tabbed layout for a CPU tuning window | idea only, no code |
+| OCTool | the idea list of what a CPU tuning window can show, and what it must never do | ideas only, no code |
+| PLATYPUS (Lipp et al., 2020; CVE-2020-8694, CVE-2020-8695, CVE-2020-12912) | the reason SRS offers no RAPL energy MSR and reads the PM table at most once a second per user | published research, credited |
+| Cross-checks only, not used for any table position: SMUDebugTool (GPL-3.0), Saku Overclock.Core by Erruar (AGPL-3.0), LibreHardwareMonitor (MPL-2.0), TuxTimings (GPL-3.0), zenthusiast (GPL-2.0-or-later), ZenSMU issue #3 (a public 7950X3D table dump) | corroboration of the PM table map | facts only |
+
 ## Memory Timings, hardware lists and ACPI (2.4)
 
 SRS's code for these is its own. The register layouts below are facts taken from the projects named;

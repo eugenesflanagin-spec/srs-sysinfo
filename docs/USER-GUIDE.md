@@ -483,7 +483,7 @@ With **Run as root** (read-only, files in `~/.cache/srs/root/`):
 | The graphics driver's own copy of each AMD VBIOS (the GPU's ROM is not touched) | `vbios-<pci address>.bin` | GPU VBIOS status |
 | The kernel's GPIO table | `gpio.txt` | I/O GPIO |
 | Whether the two debug files of a kernel patch for an exact clock floor / ceiling are there - their **names** only, the files are never read (3.0) | `dri-debugfs.txt` | SRS Burner's expert page *Exact clock floor / ceiling* |
-| The RAPL energy counters, read twice one second apart (AMD) | `rapl.txt` | MSR Setup (package and core watts) |
+| *(SRS 2.4 to 3.2 only)* The RAPL energy counters, read twice one second apart. **Not read since 4.0** (the 2020 PLATYPUS attack: SRS offers no energy MSR; `srs-root` deletes an old `rapl.txt`). Live power: Power & Cost, Sensors > Power status | | |
 | The UEFI System Table pointers and the firmware-update table (ESRT) details | `efi-systab.txt`, `esrt.txt` | Firmware |
 
 How the AMD memory controller is read: the `ryzen_smu` driver has a file (`smn`) where a program
@@ -2103,6 +2103,12 @@ what was tried; in short, not tried on real hardware so far:
   (by a boot-time SMU tool) and -10 after the BIOS was set to -10 (raw words 0xFFFFFFE7 / 0xFFFFFFF6). Both were
   all-core values, so a per-core setting was not tried. It is read only on Zen 4 Raphael; every other family shows
   "CO: not read on this CPU yet".
+- **CPU Tuning** (4.0, [9.27](#927-cpu-tuning)): the automated tests use a made-up CPU, ryzen_smu driver, MSRs, EC and
+  kernel log, and 1 second per check step. Checked on real hardware (reads only, 2026-12-06, a busy PC): the MSRs on all
+  16 threads, the memory controller's timings and clocks, the voltages, FCLK / UCLK / MCLK, and the read-only EC reader
+  (loaded, read and unloaded). Not yet: the four CPU checks on a real CPU, the confirmation that lifts "not read (waits for a
+  check on a real CPU)" from the power, current and temperature limits, per-core power / C0 / requested clock, Intel CPUs
+  and other AMD families, and the `ec_sys` and MSR paths on a systemd older than 253.
 - **Installing and removing the packages** (3.0): the removal steps that switch SRS's GPU service off and delete its
   list of allowed users were tried with copies of the hooks on made-up folders, not on a real system.
 
@@ -5937,6 +5943,13 @@ it to the front. The tabs are Monitor, Per core, Checks, Limits, Curve Optimizer
 this section; **Copy report** copies the CPU monitor and the machine-check report as text (without your computer's name).
 The window reads once a second while it is shown, and nothing while it is hidden or closed.
 
+**How far this has been checked (4.0).** The reads were checked on one real PC (reads only): MSRs on all 16 threads, the memory
+controller's timings and clocks, the voltages, FCLK / UCLK / MCLK, and the read-only EC reader (loaded, read and unloaded again).
+That PC was busy at the time, and the owner's BIOS screens still have to confirm the power limit setting the limit rows were
+compared with. So the power (PPT), current (TDC, EDC) and temperature (THM) limits still read **not read (waits for a check on
+a real CPU)** and "Held back by" says "not known": no field is marked as confirmed yet. The four CPU checks on the Checks tab
+are built and tested on made-up hardware; their first run on a real CPU is still to come.
+
 #### 9.27.1 Monitor
 
 - **The limits.** Package power (PPT), current (TDC, peak EDC) and temperature (THM, the CPU's Tctl), each as
@@ -6013,12 +6026,45 @@ energy preference. This is the set a saved profile would hold. Saved profiles ar
 
 #### 9.27.7 Expert report items
 
-The CPU Monitor, Machine Checks, MSR Viewer, UMC Registers and EC Registers (live) items are in the Section Reference
+**In plain words.** Five report items hold the detail behind the window. They are ordinary items (find them with the search box,
+or on their page); the window has no item of its own. All of them only read. Their full text is in the Section Reference
 ([processors.md](SECTIONS/processors.md), [machine.md](SECTIONS/machine.md)).
 
-**The EC reader.** When the EC Registers (live) item loaded the kernel's `ec_sys` module (read only), SRS asks when it quits:
-"Unload the EC reader (ec_sys) that SRS loaded?" Yes runs `pkexec srs-root --ec-sys unload`; No leaves it loaded. A module you
-loaded yourself is never offered for unloading.
+| Item | What it shows | Where it reads from |
+|---|---|---|
+| **CPU Monitor** (`cpu-monitor`) | What holds the CPU back, the base clock, each core's clock, voltage, temperature and rank | The SMU's PM table (as you; through SRS's GPU service when your user cannot read it), cpufreq, k10temp |
+| **Machine Checks** (`machine-checks`) | Machine-check reports since boot, per core, bank and kind | The kernel log, as you |
+| **MSR Viewer** (`msr-view`) | The CPU's named model-specific registers (MSRs), on every CPU, decoded | SRS's GPU service, on request only |
+| **UMC Registers** (`umc-regs`) | Every named memory-controller (UMC) register of each memory channel, raw, with its field names | SRS's GPU service |
+| **EC Registers (live)** (`ec-live`) | The embedded controller's 256 registers as a 16 x 16 grid, with the ones that changed since the last Refresh marked | SRS's GPU service, through the kernel's `ec_sys` module |
+
+- **UMC Registers.** Only registers with a public name are read (57 on Ryzen 7000 / 9000 desktop), at most once a second per
+  channel for the whole PC, each twice; a value that changes while it is read is marked, never shown as a number. SRS names a
+  channel, never an address. It shares the memory controller's door with `srs-root`: if `srs-root` is reading, the page says
+  "srs-root is reading the memory controller; try again in a few seconds".
+- **MSR Viewer.** SRS's own list of 35 named registers, never a register that holds a kernel or a physical address. Each MSR
+  is read at most once a second per user. It needs the `msr` driver and systemd 253 or newer (systemd opens each CPU's MSR file
+  read-only and hands it to the service, so the service never holds the power to write one); where that is not possible the page says why
+  and shows the list from the last **Run as root**.
+- **EC Registers (live).** The EC is read through the kernel's `ec_sys` module. SRS loads it only when you ask (the page names the
+  command, `pkexec srs-root --ec-sys load`), always read only (`write_support=0`), and when SRS quits and its own marker says it
+  loaded the module, it asks "Unload the EC reader (ec_sys) that SRS loaded?" Yes runs `pkexec srs-root --ec-sys unload`
+  (SRS waits at most 120 seconds for the password, then stops that one process and quits); No leaves it loaded. A module you
+  loaded yourself is never offered for unloading, and a module loaded again by another program since is left alone. If `ec_sys`
+  was loaded with writing allowed by someone else, the page warns and still only reads.
+
+**What SRS never does here.**
+- It writes no CPU, memory-controller or EC setting. The only thing it writes to the driver is the 4-byte "select" that says which
+  register to read; an 8-byte write (a real write) has no code path.
+- It never switches the EC's register bank (register 0xFF is shown as "bank register: SRS only reads it").
+- It never reads the RAPL energy registers (0xC0010299 - 0xC001029B). A 2020 attack called PLATYPUS read energy counters
+  quickly enough to learn secrets, so SRS offers none of them and reads the PM table at most once a second per user.
+- It never shows a reading it did not make as 0 or as clean: "not read" and "not checked" say why and how to fix it.
+- Nothing is sent anywhere.
+
+*For developers.* Other SRS pages join the CPU Tuning window through the `ctw_install_pages` build hook (the window calls it once
+per window build, after the six tabs exist; `ctw_tab_box` gives a page its tab, and `ctw_ro_hide` hides the read-only rows a page
+replaces).
 
 ## 10. Options
 
@@ -6319,12 +6365,16 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.config/plasma-workspace/env/disabled/`, `~/.config/autostart-scripts/disabled/` | Plasma login scripts and autostart scripts turned off in Startup Apps (moved, never deleted). |
 | `~/.config/srs/lineups/*.srslineup` | Your own tab lineups ([6.7](#67-arranging-the-tabs-and-lineups)), the same format as Export lineup. |
 | `~/.cache/srs/empty-items.txt` | The items that had nothing to show on this PC at the last check (hidden from the tabs and lists). Made only by Options -> **Check now** or **Check daily** ([10](#10-options)); delete it to show those items again. |
-| `~/.cache/srs/root/` | Root-only data from `srs-root` (`dmidecode.txt`, `spd.txt`, `smart-*.txt`, `nvme-*.txt`, `acpi-tables/`, `pci-all.txt`, `ioports.txt`, `iomem.txt`, `dmesg.txt`, `dmesg-raw.txt` (3.1, with levels), `msrs.txt`, `collected.txt`; since 2.4 `umc.txt`, `intel-imc.txt`, `aod.bin` / `aod.txt`, `rapl.txt`, `ebda.txt` / `ebda.bin`, `vbios-<pci>.bin`, `gpio.txt`, `efi-systab.txt`, `esrt.txt`, and since 3.0 `dri-debugfs.txt`, with the opt-ins `pmic-*.txt` and `ec.bin`, and the ACPI evaluation log `acpi-calls.txt`; see [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins)). |
+| `~/.cache/srs/root/` | Root-only data from `srs-root` (`dmidecode.txt`, `spd.txt`, `smart-*.txt`, `nvme-*.txt`, `acpi-tables/`, `pci-all.txt`, `ioports.txt`, `iomem.txt`, `dmesg.txt`, `dmesg-raw.txt` (3.1, with levels), `msrs.txt`, `collected.txt`; since 2.4 `umc.txt`, `intel-imc.txt`, `aod.bin` / `aod.txt`, `ebda.txt` / `ebda.bin`, `vbios-<pci>.bin`, `gpio.txt`, `efi-systab.txt`, `esrt.txt`, and since 3.0 `dri-debugfs.txt`, with the opt-ins `pmic-*.txt` and `ec.bin`, and the ACPI evaluation log `acpi-calls.txt`; see [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins)). |
 | `~/.local/share/srs/lists/` | `pci.ids`, `usb.ids`, `pnp.ids` downloaded by Update hardware lists, and the previous copies as `.old` ([9.21](#921-update-hardware-lists)). SRS uses each only while it is newer than the system's. |
 | `~/.cache/srs/gpu-load.log` | Output of the last GPU Load command (Burnin / Stress). |
 | `~/.cache/srs/burnin-YYYYMMDD-HHMMSS.txt` | The summary of each finished Burnin / Stress run (one file per run). |
 | `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt` | The summary of each Core Cycler run that ended (3.2, [9.24](#924-core-cycler)): the same text as **Copy report**. |
 | `~/.local/state/srs/core-cycler-run.json`, `core-cycler.lock` | The Core Cycler's run record, written before every step, which tells a crash from a finished or stopped run and lets **Resume** go on; and the lock that allows one run per PC (3.2, [9.24](#924-core-cycler)). |
+| `~/.cache/srs/cpu-check-YYYYMMDD-HHMMSS.txt` | The table of each CPU check you saved or that ended (4.0, [9.27.3](#9273-checks)): the same text as **Save result**. |
+| `~/.local/state/srs/cpu-check-run.json`, `cpu-check.lock` | The CPU check's run record, written before every step (it tells a stopped or cut-short check from a finished one; Efficiency's history is kept in it), and the lock that allows one CPU check at a time. |
+| `/run/srs-smn.lock` | (4.0) The lock `srs-root` and SRS's GPU service take, one at a time, before they read the memory controller; made at boot by the `srs-smn.conf` entry. Empty. |
+| `/run/srs-ec-sys.loaded` | (4.0) Written by `srs-root --ec-sys load`: which `ec_sys` module SRS loaded, so that only that one is ever offered for unloading. Removed by `--ec-sys unload`. |
 | `~/.cache/srs/bench-<mode>.txt` | The last result of each benchmark mode, IPI Delay and Latency. |
 | `~/.cache/srs/bench-pi.txt`, `bench-crypto.txt`, `bench-prime.txt`, `bench-cachemem.txt`, `bench-storage.txt`, `bench-os-latency.txt`, `bench-compute.txt`, `bench-work.txt`, `bench-net.txt`, `bench-gpu.txt`, `bench-gpuburn.txt`, `bench-gpucompare.txt` | The last result of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison. |
 | `~/.cache/srs/bench-history.tsv` | One line per run of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage, OS Latency, CPU Compute, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison, and one per test group of Everyday Work (time, test, settings, result, build). |
@@ -6490,6 +6540,14 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
 - **Memory Timings:** live timings on AMD Ryzen 7000 / 9000 desktop only (Intel experimental); the BIOS
   settings from the AOD table need `iomem=relaxed` on most kernels, which SRS never asks you to set, or
   QTuxTimings' `aod_voltages` module, loaded by you (SRS never loads it).
+- **CPU Tuning (4.0):** tested on one PC. A field that has not been compared with a real CPU reads "not read (waits for a check on a
+  real CPU)" or carries "(not checked on a real CPU yet)": this includes the PPT, TDC, EDC and THM limits, so "Held back by" says
+  "not known" on a real PC for now. The four CPU checks have not yet run on a real CPU. Per-core power, C0 and requested clock read
+  "not mapped". A deferred machine-check error is counted with the uncorrected ones. Reading MSRs needs systemd 253 or newer and the
+  `msr` driver; the live EC needs the `ec_sys` module (loaded read only on request, and SRS offers to unload it when it quits).
+  A driver loaded after SRS's GPU service started is seen only after `sudo systemctl restart srs-burnerd.service`. The RAPL energy
+  registers are not offered (PLATYPUS) and the PM table is read at most once a second per user. Nothing in this chapter writes a
+  CPU setting.
 - The optional **Windows images** (`SRS64X.exe`, `SRS32X.exe`, source build only) have only the
   ID lookup and report search features.
 - **The Big Top and amdgpu_top** (2.5): the GPU view follows amdgpu_top 0.11.5's data and rules, with
@@ -6571,6 +6629,11 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
 | Find says there is no report | Run **SRS Full System Report** first. |
 | Device names show "Unknown Device" | Your `hwdata` package is old. Update it (new hardware is added to `pci.ids` / `usb.ids` regularly). |
 | Panels update too often / use CPU | **Options -> Update interval** -> 2 or 5 seconds, or Paused. In the main window you can also turn off the **Live** switch of one tab. |
+| CPU Tuning says "not read", or a CPU item says to restart SRS's GPU service | The ryzen_smu or `msr` driver was loaded after SRS's GPU service started, so the service did not get its files. Run `sudo systemctl restart srs-burnerd.service` (or restart the PC), then refresh. |
+| The MSR Viewer says "MSR reads are not set up in SRS's GPU service (it needs systemd 253 or newer)" | The service gets each CPU's MSR file from systemd (`OpenFile=`), which needs systemd 253 or newer. Check `systemctl --version`. On an older systemd the page shows the list from the last **Run as root** instead. |
+| EC Registers (live) says "the EC reader (ec_sys) is not loaded" | Run `pkexec srs-root --ec-sys load` (read only), then Refresh. SRS offers to unload it when you quit. If the kernel has no `ec_sys` module the page says so and shows the copy from the last Run as root, labelled not live. |
+| "srs-root is reading the memory controller; try again in a few seconds" | `srs-root` and SRS's GPU service take turns reading the memory controller. Wait a moment and press Refresh. |
+| A CPU check will not start | Another SRS load (a Core Cycler run, Stress & Burnin, a GPU test, a Burner search, a memory test or another CPU check) is running: Start says which. Another program's benchmark is only a question ("Start the check anyway?"). |
 | I cannot find an item | Type part of its name or its id into the search box (**Ctrl+F**), or look under **All N items** on the page. |
 | `-save=[...]` gives "no matches found" in zsh | Quote it: `sysreport-search '-save=[cpuid]'` (the brackets are a pattern in zsh). |
 | Ping item hangs a moment | It waits for your router to answer. Normal. |

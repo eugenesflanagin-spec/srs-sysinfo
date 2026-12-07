@@ -11,6 +11,9 @@ srs-root \- collect root-only hardware data for srs-gui
 .I METHOD
 .RI [ ARG ...]
 .br
+.B pkexec srs-root \-\-ec\-sys
+.BR load | unload | status
+.br
 .B srs-root \-h
 |
 .B \-\-help
@@ -20,7 +23,7 @@ Collects data that only root can read and hands it to the invoking user
 .IR ~/.cache/srs/root/ :
 dmidecode, decode-dimms (DIMM SPD), smartctl and nvme SMART logs, MSR reads,
 full PCI configuration space and copies of the ACPI tables.
-Since 2.4 also, where they apply:
+Since 2.4 also, where they apply (4.0: the AMD energy counters (RAPL MSRs) are no longer read and an old \fIrapl.txt\fR is removed: a 2020 attack, PLATYPUS, read them to learn secrets):
 .I umc.txt
 (AMD Ryzen 7000 / 9000 desktop memory controller registers, read through the ryzen_smu driver's
 .I smn
@@ -33,8 +36,6 @@ each value is read twice under
 and
 .I aod.txt
 (the BIOS's AMD AOD memory settings table, from /dev/mem only when the kernel allows it, i.e. iomem=relaxed on kernels with IO_STRICT_DEVMEM),
-.I rapl.txt
-(AMD energy counters read twice, one second apart),
 .I ebda.txt
 and
 .I ebda.bin
@@ -138,6 +139,17 @@ The result is printed and logged with the time to
 .IR ~/.cache/srs/root/acpi\-calls.txt .
 .B This runs BIOS code and can change hardware state
 (switch devices, fan, power or performance settings, BIOS settings, or hang or reboot the PC).
+.TP
+.BR \-\-ec\-sys " " load | unload | status
+(4.0) the EC reader for SRS's live EC Registers page; nothing else is collected. \fBload\fR loads the kernel's ec_sys module with
+.B write_support=0
+only (read only; SRS never writes the EC, not even its bank register), then makes the mark
+.I /run/srs\-ec\-sys.loaded
+holding the module's inode number, which names that very copy. A module that came up with writing allowed is unloaded again at once (exit 3). If
+ec_sys is already loaded nothing is changed. \fBunload\fR removes the module only when the mark names the copy that is loaded now, that is, only a module SRS loaded
+itself; a module you loaded, or one loaded again by someone else since, is left alone (the stale mark is removed), and so is a module whose
+write_support was turned on by another program (exit 3, with the command to unload it yourself). \fBstatus\fR prints whether ec_sys is loaded, its write_support and
+whether the mark is SRS's. srs\-gui offers to run \fBunload\fR when it quits and the mark is SRS's.
 .PP
 Any other argument is refused (exit 2).
 .SH EXIT STATUS
@@ -150,7 +162,7 @@ wrong arguments, not root, or no such user; \-\-acpi\-eval: a method or argument
 Nothing was changed.
 .TP
 .B 3
-\-\-acpi\-eval: the acpi_call module is not installed.
+\-\-acpi\-eval: the acpi_call module is not installed; \-\-ec\-sys: ec_sys could not be loaded (not built as a module, or another program loaded it just now), came up writable, or could not be unloaded (in use, or someone turned writing on).
 .TP
 .B 4
 another srs-root did not finish within 3 minutes; nothing was collected this time.

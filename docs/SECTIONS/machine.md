@@ -1339,6 +1339,8 @@ machines (mostly laptops) reading certain EC registers clears a pending event su
 key notification, which may then be missed once; that is why the page reads only when you open or
 refresh it, and at most once a second.
 
+**Checked on real hardware (reads only).** One PC (2026-12-06): `ec_sys` was loaded read only (`write_support` N, the mark naming that copy), the registers were read for 60 seconds with no gaps, and the module was unloaded cleanly; loading it again gave a new copy and a matching mark each time.
+
 **Where Linux gets it.** srs-burnerd's `ec_read` (SRS's GPU service; Setup on the SRS Burner page)
 reads `/sys/kernel/debug/ec/ec0/io` (debugfs, root only, the `ec_sys` module) and
 `/sys/module/ec_sys/parameters/write_support`.
@@ -2082,6 +2084,8 @@ the driver then reads, and reads the value back, twice per word. The 8-byte form
 register is never used. It waits for srs-root's own memory-controller read first (the lock file
 `/run/srs-smn.lock`, at most 2 s), so the two never mix. Answers are kept for one second per
 channel, so asking again at once reads nothing new.
+
+**Checked on real hardware (reads only).** One PC (2026-12-06): both channels were read, the timings (CL, RCD, RP, RAS) and the memory clock agreed with the Memory timings page, and no word was marked "changed while being read".
 
 **Where Linux gets it.** srs-burnerd's `umc_read` (SRS's GPU service; Setup on the SRS Burner page),
 through `/sys/kernel/ryzen_smu_drv` (the ryzen_smu driver). Register names: ZenStates-Core
