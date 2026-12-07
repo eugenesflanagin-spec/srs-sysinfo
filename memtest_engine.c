@@ -1123,8 +1123,9 @@ int mtk_spawn(int *pid, int *cmd_fd, int *ev_fd, char *why, size_t n)
         mkdir(dir, 0700);
         snprintf(logp, sizeof logp, "%s/memtest-engine.log", dir);
         struct stat sb;
-        int trunc = stat(logp, &sb) == 0 && sb.st_size > (1 << 20);   /* kept across engines, cut at 1 MiB */
-        lf = open(logp, O_WRONLY | O_CREAT | O_CLOEXEC | (trunc ? O_TRUNC : O_APPEND), 0600);
+        lf = open(logp, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);   /* never through a planted link */
+        if (lf >= 0 && (fstat(lf, &sb) || !S_ISREG(sb.st_mode))) { close(lf); lf = -1; }
+        else if (lf >= 0 && sb.st_size > (1 << 20) && ftruncate(lf, 0)) { /* kept across engines, cut at 1 MiB: if it cannot be, it only grows */ }
     }
     if (lf < 0) lf = open("/dev/null", O_WRONLY | O_CLOEXEC);
     int c[2] = { -1, -1 }, e[2] = { -1, -1 };

@@ -1039,7 +1039,12 @@ static char *save_masked(const char *t)
     if (r) return r;
     /* srs_redact_text gives NULL both for "nothing to mask" and when it ran out of memory: tell them apart with a copy of our own;
        if even that fails the text is not saved (never saved unmasked on a doubt) */
-    return g_try_malloc(1) ? g_strdup(t) : NULL;
+    {
+        void *probe = g_try_malloc(1);
+        if (!probe) return NULL;
+        g_free(probe);
+    }
+    return g_strdup(t);
 }
 static void on_save(GtkWidget *b, gpointer d)
 {

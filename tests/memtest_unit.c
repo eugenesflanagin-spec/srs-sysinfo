@@ -1287,6 +1287,36 @@ static void t_eng_floor_stops(void)
     eng_finish(&e, 1);
 }
 
+/* M3 / M4: the engine log is never written or cut through a planted link; a saved report is a new 0600 file, never through a link */
+static void t_minor_files_safe(void)
+{
+    eng_env();
+    char dir[700], lnk[800], vic[800];
+    snprintf(dir, sizeof dir, "%s/cache/srs", eng_dir); mkdir(dir, 0700);
+    snprintf(vic, sizeof vic, "%s/victim", eng_dir);
+    FILE *f = fopen(vic, "w");
+    if (f) { for (int i = 0; i < 20000; i++) fputs("0123456789012345678901234567890123456789012345678901234567\n", f); fclose(f); }   /* over 1 MiB */
+    struct stat before, after;
+    stat(vic, &before);
+    snprintf(lnk, sizeof lnk, "%s/memtest-engine.log", dir);
+    unlink(lnk);                                                           /* an earlier test left its log there */
+    if (symlink(vic, lnk)) { printf("symlink failed\n"); fails++; return; }
+    eng_t e;
+    if (eng_start(&e)) { eng_finish(&e, 0); return; }
+    eng_finish(&e, 1);
+    stat(vic, &after);
+    CHECK_EQ((long)after.st_size, (long)before.st_size);                   /* not truncated through the link */
+    unlink(lnk);
+    char path[1100], path2[1100];
+    CHECK_EQ(mtest_save_text("one\n", path, sizeof path), 0);
+    CHECK_EQ(mtest_save_text("two\n", path2, sizeof path2), 0);
+    CHECK(strcmp(path, path2) != 0);                                       /* same second: a second file, nothing overwritten */
+    struct stat sb;
+    CHECK_EQ(stat(path, &sb), 0);
+    CHECK_EQ((int)(sb.st_mode & 0777), 0600);
+    unlink(path); unlink(path2);
+}
+
 static void t_eng_affinity_subset(void)
 {
     eng_env();
@@ -3259,6 +3289,23 @@ static void t_report_record(void)
     mtp_free(&p);
 }
 
+/* M9: "MemAvailable could not be read" is information (it says nothing about the RAM), not a reason a pass is less certain */
+static void t_report_memavail_note(void)
+{
+    static mtest_status st;
+    memset(&st, 0, sizeof st);
+    st.phase = 3; st.nrows = 1; st.cycles = 1; st.cycle = 1; st.errors_checked = 1; st.locked_mib = st.total_mib = 32;
+    st.row[0].state = MTR_DONE; st.row[0].test = MT_RANDOM; st.last_seq = 0; st.mem_unreadable = 2;
+    snprintf(st.edac_line, sizeof st.edac_line, "EDAC: not present");
+    ctl_env();
+    char *t = saved_report(&st);
+    if (t) {
+        const char *l = strstr(t, "MemAvailable could not be read 2 times"), *h = strstr(t, "What makes this result less certain");
+        CHECK(l != NULL); CHECK(h == NULL);
+        free(t);
+    }
+}
+
 /* an orange reason is printed under a green or red verdict too; LLC fallback is a note, not a recolouring */
 static void t_report_notes(void)
 {
@@ -3273,6 +3320,7 @@ static void t_report_notes(void)
         {   const char *l = strstr(t, "The last-level cache size could not be read"), *h = strstr(t, "What makes this result less certain");
             CHECK(l != NULL); CHECK(!h || l < h);                           // printed as information, not as a reason that makes a pass less certain
         }
+        CHECK(strstr(t, "MemAvailable could not be read") == NULL);
         CHECK(strstr(t, "ECC (EDAC) counts could not be read") != NULL);
         CHECK(strstr(t, "watched only some of the modules (3 not watched)") != NULL);
         CHECK(strstr(t, "kernel log overran") != NULL);
@@ -3609,12 +3657,12 @@ int main(int argc, char **argv)
         { "t_eng_step_clean", t_eng_step_clean }, { "t_eng_step_fault", t_eng_step_fault }, { "t_eng_limit_256", t_eng_limit_256 },
         { "t_eng_burst_refused", t_eng_burst_refused }, { "t_eng_one_job", t_eng_one_job }, { "t_eng_sigbus", t_eng_sigbus },
         { "t_eng_sigbus_cross", t_eng_sigbus_cross }, { "t_eng_shrink", t_eng_shrink }, { "t_eng_stop_hold", t_eng_stop_hold },
-        { "t_eng_nolock", t_eng_nolock }, { "t_eng_floor_stops", t_eng_floor_stops }, { "t_eng_affinity_subset", t_eng_affinity_subset }, { "t_eng_pdeathsig", t_eng_pdeathsig },
+        { "t_eng_nolock", t_eng_nolock }, { "t_minor_files_safe", t_minor_files_safe }, { "t_eng_floor_stops", t_eng_floor_stops }, { "t_eng_affinity_subset", t_eng_affinity_subset }, { "t_eng_pdeathsig", t_eng_pdeathsig },
         { "t_eng_hooks", t_eng_hooks }, { "t_eng_alias_only_when_asked", t_eng_alias_only_when_asked },
         { "t_eng_stop_in_alloc", t_eng_stop_in_alloc }, { "t_algo_beat", t_algo_beat },
         { "t_eng_heartbeat", t_eng_heartbeat }, { "t_eng_stop_in_block", t_eng_stop_in_block },
         { "t_eng_closed_stdio", t_eng_closed_stdio }, { "t_eng_last_progress", t_eng_last_progress },
-        { "t_ctl_watchdog_rule", t_ctl_watchdog_rule }, { "t_verdict_table", t_verdict_table }, { "t_hints", t_hints },
+        { "t_ctl_watchdog_rule", t_ctl_watchdog_rule }, { "t_verdict_table", t_verdict_table }, { "t_hints", t_hints }, { "t_report_memavail_note", t_report_memavail_note },
         { "t_ctl_interlock", t_ctl_interlock }, { "t_ctl_interlock_outside", t_ctl_interlock_outside },
         { "t_precheck_warnings", t_precheck_warnings }, { "t_ctl_gate_refuse", t_ctl_gate_refuse },
         { "t_ctl_gate_ask", t_ctl_gate_ask }, { "t_ctl_gate_live_cpu", t_ctl_gate_live_cpu }, { "t_ctl_own_lock", t_ctl_own_lock },

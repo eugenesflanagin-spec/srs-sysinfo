@@ -175,6 +175,7 @@ static struct {
     int ran;                               /* run_entry ran a step (not a skip) */
     long long kern_seen_us;                /* the kernel log has been read up to about here (the record carries it: Resume reads on from there) */
     int mem_unread_base;                   /* Resume: MemAvailable misses of the run before it */
+    int psi_noted;                         /* the "PSI cannot be read" log line was written (once per run) */
     int gap_row;                           /* Resume: the row the log lines from the time SRS was down belong to (-1 = none) */
     int err_dirty;                         /* errors arrived since the last record write */
     int err_lines, temp_warned, start_workers;
@@ -1125,7 +1126,10 @@ static void sample_1s(void)
     int temp, act;
     if (ce.up && ce.ready && !ce.dead && !ce.shrink_pending && !stopping()) {
         avail = mtest_memavail_mib();
-        if (mtest_psi_full10(&psi)) psi = 0;
+        if (mtest_psi_full10(&psi)) {
+            psi = 0;
+            if (!c.psi_noted) { c.psi_noted = 1; mlog("Memory pressure (PSI) cannot be read on this kernel: that half of the desktop safety net is blind; free memory is still watched."); }
+        }
         act = mtest_guard(&c.guard, avail, psi, ce.per_mib);
         pthread_mutex_lock(&g_mu);
         g.st.mem_unreadable = c.mem_unread_base + c.guard.unreadable_seen;   /* a Resume adds to what the run had */
@@ -2564,10 +2568,6 @@ refuse:
     return -1;
 }
 
-void mtest_stop(void)
-{
-    if (!g.have_th) return;
-    __atomic_store_n(&g.user_stop, 1, __ATOMIC_RELEASE);
 /* the warnings a Resume would give (I-2): the record's profile and sizes, this machine's state and the live MemAvailable.
    0 when the record cannot be resumed (mtest_resume says why) or nothing would be sized again */
 int mtest_resume_precheck(char (*warn)[200], int maxw, char *why, size_t n)
@@ -2591,6 +2591,10 @@ int mtest_resume_precheck(char (*warn)[200], int maxw, char *why, size_t n)
     return k;
 }
 
+void mtest_stop(void)
+{
+    if (!g.have_th) return;
+    __atomic_store_n(&g.user_stop, 1, __ATOMIC_RELEASE);
     __atomic_store_n(&g.stop, 1, __ATOMIC_RELEASE);
     pthread_join(g.th, NULL);
     g.have_th = 0;
@@ -2881,7 +2885,6 @@ static int less_certain(const mtest_status *st, char (*l)[240], int max)
         if (!st->stopped && !st->end_why[0] && (st->cycles <= 0 || st->cycle < st->cycles))
             L_("Only %d of %d cycles finished.", st->cycle, st->cycles);
     }
-    if (st->mem_unreadable) L_("MemAvailable could not be read %d time%s: the desktop safety net was blind for those samples.", st->mem_unreadable, s_(st->mem_unreadable));
     if (st->skipped_steps) L_("%d step%s skipped as not available.", st->skipped_steps, s_(st->skipped_steps));
     if (st->crashes_untied) L_("The PC went down %d time%s while no step was under test (setting up, between steps or in the late wait).", st->crashes_untied, s_(st->crashes_untied));
     if (st->stops_untied) L_("SRS ended without Stop %d time%s while no step was under test.", st->stops_untied, s_(st->stops_untied));
@@ -2938,6 +2941,8 @@ void mtest_render(srs_out *o, const mtest_status *st)
     if (st->llc_bytes) so_kvf(o, "  Last-level cache", st->llc_fallback ? C_ORANGE : C_BLACK, "%llu MB%s", st->llc_bytes >> 20, st->llc_fallback ? " (assumed: not readable)" : "");
     if (st->llc_fallback)   /* information, not a reason: the test flushed more than needed, which is slower and not weaker */
         so_kv(o, "  Note", C_GRAY, "The last-level cache size could not be read: 1 GB was assumed, so the test flushed more than needed (slower, not weaker).");
+    if (st->mem_unreadable)   /* information, not a reason: it says nothing about the RAM, only that the desktop safety net was blind for a moment */
+        so_kvf(o, "  Note", C_GRAY, "MemAvailable could not be read %d time%s: the desktop safety net was blind for those samples.", st->mem_unreadable, s_(st->mem_unreadable));
     so_b(o, C_VALUE, "Memory");
     so_par(o);
     so_kvf(o, "  Testing", C_BLACK, "%s", st->size_line[0] ? st->size_line : "-");
@@ -3131,15 +3136,23 @@ int mtest_save_text(const char *text, char *path, size_t n)
     time_t now = time(NULL);
     struct tm tm;
     FILE *f;
+    int fd, k;
     if (!h || !*h || !text) return -1;
     snprintf(d, sizeof d, "%s/.cache", h);
     mkdir(d, 0755);
     snprintf(d, sizeof d, "%s/.cache/srs", h);
     mkdir(d, 0755);
     localtime_r(&now, &tm);
-    strftime(name, sizeof name, "memtest-%Y%m%d-%H%M%S.txt", &tm);
-    snprintf(path, n, "%s/%s", d, name);
-    if (!(f = fopen(path, "w"))) return -1;
+    strftime(name, sizeof name, "memtest-%Y%m%d-%H%M%S", &tm);
+    /* a new file, mode 0600 (a --no-redact report holds serials and the host name), never through a link; a second save in the
+       same second gets -2, -3 ... */
+    for (k = 1;; k++) {
+        if (k == 1) snprintf(path, n, "%s/%s.txt", d, name);
+        else snprintf(path, n, "%s/%s-%d.txt", d, name, k);
+        fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd >= 0 || errno != EEXIST || k >= 20) break;
+    }
+    if (fd < 0 || !(f = fdopen(fd, "w"))) { if (fd >= 0) close(fd); return -1; }
     fputs(text, f);
     return fclose(f) ? -1 : 0;
 }

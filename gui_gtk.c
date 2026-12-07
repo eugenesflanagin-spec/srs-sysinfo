@@ -2454,7 +2454,7 @@ static gboolean burn_timer(gpointer data)
     w->hist[3][w->nhist] = w->st.cur.gpu_temp;
     w->nhist++;
     render_burn(w);
-    gtk_widget_set_sensitive(w->b_start, !burn_active() && !g_bench_busy && !cc_active() && !mtest_active());
+    gtk_widget_set_sensitive(w->b_start, !burn_active() && !g_bench_busy && !cc_active() && !mtest_active() && !gate_why(LG_STRESS));   /* as load_ui_update: no flicker beside a heavy load */
     gtk_widget_set_sensitive(w->b_stop, burn_active());
     burn_sens(w);
     gtk_widget_queue_draw(w->plot);
@@ -7397,7 +7397,13 @@ static char *memtest_redacted(const char *txt)
     srs_redact = g_opt_redact;
     r = srs_redact_text(txt);
     srs_redact = prev;
-    return r ? r : g_strdup(txt);
+    if (r) return r;
+    {   /* NULL is "nothing to mask" or out of memory (the fail-open line closed in save_masked): tell them apart, as it does */
+        void *probe = g_try_malloc(1);
+        if (!probe) return NULL;
+        g_free(probe);
+    }
+    return g_strdup(txt);
 }
 static void cycler_changed(int running)
 {
