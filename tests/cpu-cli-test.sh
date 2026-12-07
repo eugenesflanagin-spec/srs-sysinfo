@@ -65,6 +65,7 @@ printf 'allowed_uids = %s\n' "$(id -u)" >| "$CONF"; chmod 644 "$CONF"
 # every run of the program is a test run on the made-up machine; the real service is never named
 export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_RSMU_DIR=$PM SRS_TEST_CPUSEE_KMSG=$TMP/kmsg SRS_TEST_CPUSEE_SECS=0.8 SRS_TEST_CPUSEE_PM_MIN_MS=100
 export SRS_BURNERD_SOCKET=/nonexistent/srs-test-no-srs-burnerd.sock
+export SRS_BASE_CLOCK_MHZ=100   # a made-up 100 MHz base: the result must not depend on this PC's real eCLK (the 104 cases below set their own)
 cli() { timeout 120 env LD_PRELOAD=$SHIM FAKE_SYSFS_ROOT=$R FAKE_SYSFS_LOG=$LOG "$BIN" "$@"; }
 # run ARGS...: no terminal; output (stdout + stderr) in $out, status in $rc
 run() { out=$(cli "$@" </dev/null 2>&1); rc=$?; }
@@ -295,8 +296,12 @@ out=$(SRS_TEST_CPUSEE_EFF_LAX=1 SRS_TEST_CPUSEE_CONFIRMED=ppt cli cpu checks eff
 [ $rc = 0 ] && has "$out" "Efficiency (4.0)" "efficiency with the test hook's confirmation: runs, exit 0 with a score" || { bad "efficiency with the hook: exit $rc"; echo "$out" | tail -12; }
 out=$(cli cpu checks vf --yes </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && has "$out" "V/F picture (4.0)" "vf: runs, exit 0" || { bad "vf: exit $rc"; echo "$out" | tail -12; }
-has "$out" "unconfirmed" "  ... the PM clock basis is open (C-1): the curve says unconfirmed"
-hasnt "$out" "mV per 100 MHz" "  ... and states no slope while it is"
+echo "== an unconfirmed clock basis (eCLK 104) is never exit 0 (one shared result rule with the Checks tab)"
+out=$(SRS_BASE_CLOCK_MHZ=104 cli cpu checks vf --yes </dev/null 2>&1); rc=$?
+[ $rc = 3 ] && has "$out" "unconfirmed" "vf at eCLK 104: exit 3, the clock basis is said" || { bad "vf at eCLK 104: exit $rc (want 3)"; echo "$out" | tail -6; }
+hasnt "$out" "mV per 100 MHz" "  ... and no slope is stated while the basis is open (C-1)"
+out=$(SRS_BASE_CLOCK_MHZ=104 SRS_TEST_CPUSEE_EFF_LAX=1 SRS_TEST_CPUSEE_CONFIRMED=ppt cli cpu checks efficiency --yes </dev/null 2>&1); rc=$?
+[ $rc = 3 ] && ok "efficiency at eCLK 104 (PPT confirmed by the hook): exit 3" || { bad "efficiency at eCLK 104: exit $rc (want 3)"; echo "$out" | tail -6; }
 
 echo "== boost where no core clock could be read is not a clean run"
 cp -r "$R" "$TMP/root-noclk" 2>/dev/null; rm -f "$TMP"/root-noclk/sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq

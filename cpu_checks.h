@@ -192,6 +192,13 @@ void   cpk_vf_words(const cpk_vf_core *c, char *out, size_t n);
 char *cpk_report_text(const cpk_status *st);
 int   cpk_save(const cpk_status *st, char *path, size_t pn);
 
+/* THE result rule of a finished check, shared by `sysreport-search cpu checks` (exit status) and the Checks tab (colour), so the
+   exit status is never cleaner than the colour: 1 = it found something (red); 130 = stopped and nothing found (orange); 3 = not
+   complete or not measurable (orange; an unconfirmed clock basis, eCLK not 100 while C-1 is open, counts); 0 = done, nothing found.
+   msg (may be NULL when mn is 0): the reasons, each ended by sep ("\n" for the CLI, ". " for the GUI). adjust (may be NULL) is
+   applied to the stretch rows before they are judged (the GUI's test-only made-up gap; it may only make a row worse) */
+int   cpk_result(const cpk_status *st, char *msg, size_t mn, const char *sep, void (*adjust)(cpk_stretch_row *, int));
+
 /* C's own pinned worker (only for what ctest_run cannot do: the timed chain, the pass count) */
 enum { CPK_WORK_INT, CPK_WORK_SPIN };
 typedef struct { const int *cpus; int ncpu; int work; double secs; const int *stop; } cpk_work_req;

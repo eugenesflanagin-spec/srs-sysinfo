@@ -822,6 +822,19 @@ n=$(grep -cE '^checks row [0-9]+: Core [01] ' "$TMP/v1c")
 [ "$n" = 2 ] && ok "V/F: one row per core (2)" || { bad "V/F rows: $n"; grep '^checks' "$TMP/v1c"; }
 grep -qE "^checks plot: vf [1-9][0-9]* points drawn" "$TMP/v1c" && ok "  ... and the V/F plot drew its points" || bad "V/F plot: $(grep '^checks plot' "$TMP/v1c")"
 grep -E '^checks row ' "$TMP/v1c" | grep -q "color=green" && bad "a V/F row is green" || ok "  ... no V/F row is green"
+echo "== the same unconfirmed basis (eCLK 104): the Checks tab result is orange, like the CLI's exit 3"
+rm -f "$REC"
+gui ckvf104 "$GUI" "tab 2
+wait 400
+ck 2
+startans yes
+ckstart
+ckwait 90
+wait 800
+dump
+quit" $CK SRS_BASE_CLOCK_MHZ=104
+sect "$TMP/gui-ckvf104.log" 1 >"$TMP/v4"
+grep -qE "^checks result: .*unconfirmed.*color=orange" "$TMP/v4" && ok "V/F at eCLK 104: orange, the unconfirmed basis said" || { bad "V/F at eCLK 104 result: $(grep '^checks result' "$TMP/v4")"; }
 rm -f "$REC"
 gui ckeff0 "$GUI" "tab 2
 wait 400

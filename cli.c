@@ -6648,65 +6648,6 @@ static int cpu_ask(const char *q)
     return fgets(ans, sizeof ans, stdin) && (ans[0] == 'y' || ans[0] == 'Y');
 }
 
-/* the result of a finished check as an exit status (never cleaner than what was read): 1 = it found something (a wrong result, a
-   machine-check error, stretching); 130 = stopped and nothing found; 3 = not complete or not measurable here; 0 = done, nothing
-   found. msg: the reasons, one per line */
-static int cpu_check_result(const cpk_status *st, char *msg, size_t mn)
-{
-    int found = 0, notposs = 0, i, n;
-    char *m = msg;
-    size_t room = mn;
-#define ADD(kind, ...) do { size_t _l = strlen(m); if (_l + 1 < room) snprintf(m + _l, room - _l, __VA_ARGS__); (kind) = 1; } while (0)
-    if (mn) msg[0] = 0;
-    if (st->wrong) ADD(found, "a load computed a wrong result or stopped responding\n");
-    for (i = 0; i < st->npts; i++) {
-        if (st->pts[i].mce > 0 && !found) ADD(found, "machine-check errors were logged during the check\n");
-        if (st->pts[i].did_not_run && !notposs) ADD(notposs, "a step could not run: %s\n", st->end_why[0] ? st->end_why : "see the table");
-    }
-    if (st->kind == CPK_BOOST) {
-        cpk_boost_row r[CT_MAX_CORES];
-        n = cpk_boost_rows(st->pts, st->npts, r, CT_MAX_CORES);
-        for (i = 0; i < n; i++) {
-            if (r[i].wrong && !found) ADD(found, "a wrong result in a step\n");
-            if (r[i].mce > 0 && !found) ADD(found, "machine-check errors in a step\n");
-            if (!st->stopped && r[i].mce < 0 && !r[i].did_not_run) { ADD(notposs, "machine checks were not watched in a step\n"); break; }
-            if (!r[i].did_not_run && !(r[i].avg_mhz > 0) && !notposs) ADD(notposs, "no core clock could be read in a step (no PM table clock and no cpufreq clock), so the table has no result for it\n");
-        }
-    } else if (st->kind == CPK_STRETCH) {
-        cpk_stretch_row r[CT_MAX_CORES];
-        int unmeasured = 0;
-        n = cpk_stretch_rows(st->pts, st->npts, r, CT_MAX_CORES);
-        for (i = 0; i < n; i++) {
-            if (r[i].wrong && !found) ADD(found, "a wrong result in a step\n");
-            if (r[i].mce > 0 && !found) ADD(found, "machine-check errors in a step\n");
-            if (r[i].verdict == CPK_STRETCH_SEEN || r[i].verdict == CPK_MAYBE_STRETCH) ADD(found, "Core %d: %s stretching\n", r[i].core, r[i].verdict == CPK_STRETCH_SEEN ? "clock" : "possible clock");
-            if (r[i].verdict == CPK_NOT_MEASURED && !r[i].did_not_run && !r[i].stopped_early) unmeasured = 1;
-            if (!st->stopped && r[i].mce < 0 && !r[i].did_not_run && !notposs) ADD(notposs, "machine checks were not watched in a step\n");
-        }
-        if (unmeasured) ADD(notposs, "clock stretching could not be measured: its requested clock is confirmed at the owner's check (C-1), so \"no stretching\" cannot be said\n");
-    } else if (st->kind == CPK_VF) {
-        cpk_vf_core *vf = calloc(CT_MAX_CORES, sizeof *vf);
-        n = vf ? cpk_vf(st->pts, st->npts, vf, CT_MAX_CORES) : -1;
-        if (n < 0) ADD(notposs, "no per-core voltage could be read\n");
-        for (i = 0; i < n; i++) {
-            if (vf[i].wrong && !found) ADD(found, "a wrong result in a step\n");
-            if (vf[i].mce > 0 && !found) ADD(found, "machine-check errors in a step\n");
-            if ((vf[i].incomplete || vf[i].mce_unwatched) && !notposs) ADD(notposs, "the picture is not complete (a step did not run, or machine checks were not watched)\n");
-        }
-        free(vf);
-    } else if (st->kind == CPK_EFF) {
-        if (st->eff_rc == 0) {
-            if (st->eff.mce > 0 && !found) ADD(found, "machine-check errors during the run\n");
-            if (st->eff.mce < 0) ADD(notposs, "machine checks were not watched during the run\n");
-        } else if (!st->stopped && !st->wrong) ADD(notposs, "no score: %s\n", st->eff.why[0] ? st->eff.why : cpk_eff_why(st->eff_rc));
-    }
-#undef ADD
-    if (found) return 1;
-    if (st->stopped) return 130;
-    if (notposs) return 3;
-    return 0;
-}
-
 /* "0,2,3-5" into core numbers; 0 = ok. Every number must be a core of this PC (those given are never silently dropped) */
 static int cpu_parse_cores(const char *s, int *out, int *n, const ct_core *all, int nall, char *err, size_t en)
 {
@@ -6826,7 +6767,7 @@ static int cmd_cpu_checks(int argc, char **argv)
     saved = cpk_save(&st, path, sizeof path);
     if (saved == 0) printf("\nSaved to %s\n", path);
     else fprintf(stderr, "\ncpu checks: the table could not be saved to ~/.cache/srs (%s)\n", strerror(errno));
-    rc = cpu_check_result(&st, res, sizeof res);
+    rc = cpk_result(&st, res, sizeof res, "\n", NULL);
     if (st.stopped) printf("\nStopped: the rows so far are above.\n");
     if (res[0]) printf("\nResult: %s%s", rc == 0 ? "" : rc == 1 ? "found something:\n" : rc == 3 ? "not complete:\n" : "", res);
     else if (rc == 0) printf("\nResult: done, nothing found.\n");

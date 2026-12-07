@@ -2783,9 +2783,12 @@ needs `--yes` (exit 2: "needs --yes when not run in a terminal"). The load gate 
 While it runs, each step is printed as it starts. At the end the table is printed and saved to
 `~/.cache/srs/cpu-check-*.txt`, then a `Result:` line says why the exit status is not 0. Ctrl+C, SIGTERM or SIGHUP stops it: the
 rows so far are kept and the exit status is 130 (1 if a wrong result had already been found). A clock basis that is not yet
-confirmed (step C-1) is said in the table ("unconfirmed"), never shown as a firm percentage. Exit 0 done, nothing found;
+confirmed (step C-1; the eCLK is not 100 MHz while the PM table's clock basis is open) is said in the table ("unconfirmed"),
+never shown as a firm percentage, and is never exit 0: V/F and Efficiency exit 3 then. The Checks tab of the CPU Tuning
+window uses the same rule (one function), so its colour is never worse than the exit status says. Exit 0 done, nothing found;
 1 a wrong result, a machine-check error or stretching; 3 not possible, refused, or not complete (machine checks not
-watched, a step that could not run, stretching that could not be measured, no score); 2 usage; 130 stopped.
+watched, a step that could not run, stretching that could not be measured, no score, an unconfirmed clock basis, a boost run
+with no rows); 2 usage; 130 stopped.
 
 #### `cpu mce`
 

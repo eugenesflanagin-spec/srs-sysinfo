@@ -210,69 +210,11 @@ static void fake_gap(cpk_stretch_row *r, int n)
         if (r[i].core == core && !r[i].did_not_run && !r[i].wrong && !r[i].stopped_early) { r[i].gap_a = pct; r[i].verdict = cpk_stretch_verdict(r[i].gap_a, r[i].gap_b); }
 }
 
-/* 1 = it found something (red); 130 = stopped (orange); 3 = not complete or not measurable (orange); 0 = done, nothing found.
-   msg: the reasons, one sentence each. The same decisions as sysreport-search cpu checks' exit status. */
+/* the result in words and colour is cpk_result() (cpu_checks.c), the one rule sysreport-search cpu checks' exit status also uses;
+   only the test-only made-up gap is applied here, before it judges the rows */
 static int check_result(const cpk_status *st, char *msg, size_t mn)
 {
-    int found = 0, notposs = 0, i, n;
-    size_t room = mn;
-    char *m = msg;
-#define ADD(kind, ...) do { size_t _l = strlen(m); if (_l + 1 < room) snprintf(m + _l, room - _l, __VA_ARGS__); (kind) = 1; } while (0)
-    if (mn) msg[0] = 0;
-    if (st->wrong) ADD(found, "a load computed a wrong result or stopped responding. ");
-    for (i = 0; i < st->npts; i++) {
-        if (st->pts[i].mce > 0 && !found) ADD(found, "machine-check errors were logged during the check. ");
-        if (st->pts[i].did_not_run && !notposs) ADD(notposs, "a step could not run: %s. ", st->end_why[0] ? st->end_why : "see the table");
-    }
-    if (st->kind == CPK_BOOST) {
-        cpk_boost_row *r = calloc(CT_MAX_CORES, sizeof *r);
-        n = r ? cpk_boost_rows(st->pts, st->npts, r, CT_MAX_CORES) : 0;
-        if (!n && !found && !st->stopped && !notposs) ADD(notposs, "no step has a row. ");
-        for (i = 0; i < n; i++) {
-            if (r[i].wrong && !found) ADD(found, "a wrong result in a step. ");
-            if (r[i].mce > 0 && !found) ADD(found, "machine-check errors in a step. ");
-            if (!st->stopped && r[i].mce < 0 && !r[i].did_not_run) { ADD(notposs, "machine checks were not watched in a step. "); break; }
-            if (!r[i].did_not_run && !(r[i].avg_mhz > 0) && !notposs) ADD(notposs, "no core clock could be read in a step, so the table has no result for it. ");
-        }
-        free(r);
-    } else if (st->kind == CPK_STRETCH) {
-        cpk_stretch_row *r = calloc(CT_MAX_CORES, sizeof *r);
-        int unmeasured = 0;
-        n = r ? cpk_stretch_rows(st->pts, st->npts, r, CT_MAX_CORES) : 0;
-        fake_gap(r, n);
-        for (i = 0; i < n; i++) {
-            if (r[i].wrong && !found) ADD(found, "a wrong result in a step. ");
-            if (r[i].mce > 0 && !found) ADD(found, "machine-check errors in a step. ");
-            if (r[i].verdict == CPK_STRETCH_SEEN || r[i].verdict == CPK_MAYBE_STRETCH) ADD(found, "Core %d: %s stretching. ", r[i].core, r[i].verdict == CPK_STRETCH_SEEN ? "clock" : "possible clock");
-            if (r[i].verdict == CPK_NOT_MEASURED && !r[i].did_not_run && !r[i].stopped_early) unmeasured = 1;
-            if (!st->stopped && r[i].mce < 0 && !r[i].did_not_run && !notposs) ADD(notposs, "machine checks were not watched in a step. ");
-        }
-        if (unmeasured) ADD(notposs, "clock stretching could not be measured: its requested clock is confirmed at the owner's check (C-1), so \"no stretching\" cannot be said. ");
-        free(r);
-    } else if (st->kind == CPK_VF) {
-        cpk_vf_core *vf = calloc(CT_MAX_CORES, sizeof *vf);
-        n = vf ? cpk_vf(st->pts, st->npts, vf, CT_MAX_CORES) : -1;
-        if (n < 0) ADD(notposs, "no per-core voltage could be read. ");
-        for (i = 0; i < n; i++) {
-            if (vf[i].wrong && !found) ADD(found, "a wrong result in a step. ");
-            if (vf[i].mce > 0 && !found) ADD(found, "machine-check errors in a step. ");
-            if ((vf[i].incomplete || vf[i].mce_unwatched) && !notposs) ADD(notposs, "the picture is not complete (a step did not run, or machine checks were not watched). ");
-            if (vf[i].basis_open && !notposs) ADD(notposs, "the PM table's clock basis is unconfirmed (the owner's check C-1), so this is a set of observed points, not a firm curve. ");
-        }
-        free(vf);
-    } else if (st->kind == CPK_EFF) {
-        if (st->eff_rc == 0) {
-            if (st->eff.mce > 0 && !found) ADD(found, "machine-check errors during the run. ");
-            if (st->eff.mce < 0) ADD(notposs, "machine checks were not watched during the run. ");
-            if (st->eff.basis_open) ADD(notposs, "the clock shown is on an unconfirmed basis (the owner's check C-1). ");
-        } else if (!st->stopped && !st->wrong) ADD(notposs, "no score: %s. ", st->eff.why[0] ? st->eff.why : cpk_eff_why(st->eff_rc));
-    }
-    if (st->warn[0] && strstr(st->warn, "not watched") && !notposs && !st->stopped) ADD(notposs, "%s. ", st->warn);
-#undef ADD
-    if (found) return 1;
-    if (st->stopped) return 130;
-    if (notposs) return 3;
-    return 0;
+    return cpk_result(st, msg, mn, ". ", fake_gap);
 }
 
 /* ---------------------------------------------------------------- the plot (cairo) */
