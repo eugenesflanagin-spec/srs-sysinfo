@@ -134,8 +134,12 @@ Task 11 of the CO search (4.0 chain A): the search record, the crash charge and 
   was applied, it counts against that value; when the service's last write was another one, the request never reached the core and
   the value before counts. A crash during a test counts against the value tested; during the final run the core whose turn it was
   is raised by 2 (never above its BIOS value); while a core went back to its start value its last tested value is backed off 2.
-  A crash with no core under test (the wait for late errors, the end) is not tied to a core: the result can never be green,
-  Resume repeats the final run, and a second time ends the search "not confirmed" (orange, the command line's exit 1).
+  A crash with no core under test (the wait for late errors, the end) is not tied to a core: the result can never be green.
+  When every core had its new value (the final run, the wait for late errors) Resume repeats the final run, and a second such
+  crash ends the search "not confirmed" (orange, the command line's exit 1); during the per-core part the cut step is tested
+  again. A crash that changes nothing (the value on the core had already failed) still counts: never green.
+- **A record cut short is never shown as a result.** A crash or an SRS stop read back from the record is shown "not finished -
+  the search was cut short", never "every searched core has a found value".
 - **Resume.** After the PC restarted it charges the crash, then goes on; if the BIOS values changed meanwhile it warns ("CO
   changed since the search began: core 1 -10 -> -15"), finished cores keep their results and cores still to test start from the
   new value. After SRS itself went down (the same boot) it first waits up to 30 s for the service to confirm the start values

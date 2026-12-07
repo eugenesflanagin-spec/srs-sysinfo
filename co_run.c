@@ -167,6 +167,7 @@ static struct {
     int resume_ignore;          /* cor_resume_ignore_smu_tool: the user's Continue for the next cor_resume only */
     int ab_core, ab_value, ab_n;   /* the step SRS itself went down on (same boot), and how often: a second time charges it (3.2 (c)) */
     char end_code[48];          /* the service's code of the refusal that stopped the search (smu-tool-new: Resume asks) */
+    int crashes_late;           /* untied crashes with every core at its new value (final run, late wait, the end after it): 2 = not confirmed */
     /* ---- the controller's own ---- */
     csr_state cs;
     int sidx[CT_MAX_CORES];     /* csr index -> session index (g_sess->core[] / start[]) */
@@ -326,7 +327,8 @@ static char *rec_body(const char *state)
     j_str(f, g.end_code);
     fprintf(f, ",\"returned\":%d,\"back_why\":", snap.returned);
     j_str(f, snap.back_why);
-    fprintf(f, ",\"aborts\":%d,\"abort\":{\"core\":%d,\"value\":%d,\"n\":%d}", snap.aborts, g.ab_core, g.ab_value, g.ab_n);
+    fprintf(f, ",\"aborts\":%d,\"abort\":{\"core\":%d,\"value\":%d,\"n\":%d},\"crashes_late\":%d", snap.aborts, g.ab_core, g.ab_value, g.ab_n,
+            g.crashes_late);
     fprintf(f, ",\"co_changed\":");
     j_str(f, snap.co_changed);
     fprintf(f, ",\"crashes_untied\":%d,\"not_confirmed\":%d,\"shared_mce\":%d,\"other_mce\":%d,\"late_unjudged\":%d,\"errors_checked\":%d,"
@@ -431,11 +433,12 @@ typedef struct rec_s {
     csr_state cs;
     char tools[160], end_why[400], co_changed[300], errors_why[160], back_why[400];
     int crashes_untied, not_confirmed, shared_mce, other_mce, late_unjudged, errors_checked, log_lost, late_skipped, unconfirmed, returned, aborts;
-    int ab_core, ab_value, ab_n;
+    int ab_core, ab_value, ab_n, crashes_late;
     int nrows, row_core[CT_MAX_CORES], row_mce[CT_MAX_CORES], row_top[CT_MAX_CORES], row_temp[CT_MAX_CORES];
 } rec_t;
 
 static int in_co(int v) { return v >= CS_CO_MIN && v <= CS_CO_MAX; }
+static void rows_fill(const csr_state *cs, const rec_t *r, cor_status *o);   /* (below) */
 
 /* an integer value at v (no fraction, no exponent, at most 9 digits), followed by , } or ]; 0 = anything else (null too) */
 static int jint_at(const char *v, int *out)
@@ -550,7 +553,7 @@ static int rec_parse(rec_t *r, const char *buf, char *why, size_t wn)
         jcount(buf, "shared_mce", &r->shared_mce) || jcount(buf, "other_mce", &r->other_mce) || jcount(buf, "late_unjudged", &r->late_unjudged) ||
         jcount(buf, "errors_checked", &r->errors_checked) || jcount(buf, "log_lost", &r->log_lost) ||
         jcount(buf, "late_skipped", &r->late_skipped) || jcount(buf, "unconfirmed", &r->unconfirmed) || jcount(buf, "returned", &r->returned) ||
-        jcount(buf, "aborts", &r->aborts))
+        jcount(buf, "aborts", &r->aborts) || jcount(buf, "crashes_late", &r->crashes_late))
         BAD("a counter in it is not readable");
     r->ab_core = -1;
     r->ab_value = CS_CO_NONE;
@@ -677,11 +680,12 @@ void cor_charge_of(const csr_state *s, const char *inflight_json, const char *sv
         !tj_text(tj_key(inflight_json, "phase"), ph, sizeof ph))
         BADW("The step in flight in the search record cannot be read: Resume is refused; Start over.");
     if (!strcmp(ph, "ending") || !strcmp(ph, "late_wait") || (!strcmp(ph, "idle") && jint(inflight_json, "core", &core) && core < 0)) {
+        int late = s->phase == CSR_PH_FINAL || s->phase == CSR_PH_LATE || s->phase == CSR_PH_DONE;
         out->kind = COR_CH_UNTIED;
         snprintf(out->text, sizeof out->text, "The search stopped: the PC went down while no core was under test (%s), so it is not tied to a core "
-                 "and the result can never be green. Resume repeats the final run; a second time ends the search \"not confirmed\".",
-                 !strcmp(ph, "late_wait") ? "every core had its new value" : !strcmp(ph, "ending") ? "the start values were being put back" :
-                 "between steps");
+                 "and the result can never be green. %s", !strcmp(ph, "late_wait") ? "every core had its new value" :
+                 !strcmp(ph, "ending") ? "the start values were being put back" : "between steps",
+                 late ? "Resume repeats the final run; a second time ends the search \"not confirmed\"." : "Resume goes on with the step that was cut short.");
         return;
     }
     if (strcmp(ph, "applying") && strcmp(ph, "returning") && strcmp(ph, "testing") && strcmp(ph, "idle"))
@@ -1369,7 +1373,7 @@ static int resume_prepare(void)
     ctune_svc *sv = calloc(1, sizeof *sv);
     char ej[1300] = "", text[400] = "";
     const char *earlier = NULL;
-    int crash_rules, abort_rules, untied = 0, k;
+    int crash_rules, abort_rules, untied = 0, noop = 0, late, k;
     if (!sv) { not_started_why("SRS ran out of memory"); return -1; }
     set_status("Reading the service's state for the interrupted search.");
     if (!ctune_status(sv) && sv->prev) {
@@ -1387,12 +1391,19 @@ static int resume_prepare(void)
     if (r->kind == COR_REC_STOPPED && earlier) cor_earlier_text(earlier, g.st.earlier_boot, sizeof g.st.earlier_boot);
     if (r->kind == COR_REC_UNSURE) g.st.aborts++;   /* D2: SRS could not tell whether the PC restarted - never green */
     pthread_mutex_unlock(&g_mu);
+    late = g.cs.phase == CSR_PH_FINAL || g.cs.phase == CSR_PH_LATE || g.cs.phase == CSR_PH_DONE;   /* every core at its new value */
     if (crash_rules) {
         cor_charge ch;
+        char *before = csr_json(&g.cs), *after;
         cor_charge_of(&g.cs, r->inflight, earlier, &ch);
-        if ((k = cor_charge_apply(&g.cs, &ch)) < 0) { not_started_why("%s", ch.text); return -1; }
+        if ((k = cor_charge_apply(&g.cs, &ch)) < 0) { free(before); not_started_why("%s", ch.text); return -1; }
         earlier_words(earlier, ch.text, text, sizeof text);
         untied = k == 1;
+        after = csr_json(&g.cs);
+        /* a charge that changed nothing (its value had already failed and was charged) leaves the crash otherwise unseen: never green */
+        noop = !untied && (!before || !after || !strcmp(before, after));
+        free(before);
+        free(after);
     } else if (abort_rules) {
         int tied = !strcmp(r->if_phase, "applying") || !strcmp(r->if_phase, "returning") || !strcmp(r->if_phase, "testing") ||
                    (!strcmp(r->if_phase, "idle") && r->if_core >= 0);
@@ -1415,13 +1426,11 @@ static int resume_prepare(void)
     }
     pthread_mutex_lock(&g_mu);
     if (text[0]) snprintf(g.st.crash_text, sizeof g.st.crash_text, "%s", text);
-    if (untied) {
-        g.st.crashes_untied++;
-        if (g.st.crashes_untied >= 2) g.st.not_confirmed = 1;
-    }
+    if (untied || noop) g.st.crashes_untied++;   /* never green (3.2 S1) */
+    if (untied && late && ++g.crashes_late >= 2) g.st.not_confirmed = 1;   /* twice with every core at its new value (R-l) */
     k = g.st.not_confirmed;
     pthread_mutex_unlock(&g_mu);
-    if (untied && !k) repeat_final(&g.cs);
+    if (untied && late && !k) repeat_final(&g.cs);   /* (an untied crash during the per-core part: the cut step is tested again) */
     if (cs_roundtrip(&g.cs)) { not_started_why("the search's own steps disagree after the charge (an SRS fault)"); return -1; }
     rows_update(-1);
     return k ? 1 : 0;
@@ -1478,10 +1487,11 @@ static void finish_unconfirmed(void)
     g.end_kind = COR_REC_DONE;
     snprintf(g.end_why, sizeof g.end_why, "not confirmed: the PC went down twice while every core had its new value; raise the values or test "
              "them with the Core Cycler");
-    g.cs.phase = CSR_PH_DONE;
+    g.cs.phase = CSR_PH_DONE;   /* (only reached from FINAL / LATE / DONE: every core is final, a valid DONE state) */
     g.cs.cur = -1;
-    rows_update(-1);
+    if (cs_roundtrip(&g.cs)) { g.end_kind = COR_REC_SAFETY; snprintf(g.end_why, sizeof g.end_why, "the search's own steps disagree (an SRS fault)"); }
     pthread_mutex_lock(&g_mu);
+    rows_fill(&g.cs, g.rs, &g.st);
     g.st.returned = 1;   /* nothing was written by this Resume: nothing to put back */
     g.st.late_skipped = 0;
     snprintf(g.st.status, sizeof g.st.status, "Finished, not confirmed: %s", g.st.table[0] ? g.st.table : "no core has a found value");
@@ -1490,7 +1500,7 @@ static void finish_unconfirmed(void)
     g.inf.core = -1;
     g.inf.value = g.inf.prev = 0;
     g.inf.set = -1;
-    if (cor_rec_write("done") && rec_fallback("done")) {
+    if (cor_rec_write(g.end_kind == COR_REC_SAFETY ? "safety" : "done") && rec_fallback(g.end_kind == COR_REC_SAFETY ? "safety" : "done")) {
         pthread_mutex_lock(&g_mu);
         snprintf(g.st.back_why, sizeof g.st.back_why, "the search record could not be written, and the old one could not be cleared either");
         pthread_mutex_unlock(&g_mu);
@@ -1920,6 +1930,7 @@ static int launch(int fd, const cor_cfg *c, unsigned loads, rec_t *r, char *why,
     g.ab_core = r ? r->ab_core : -1;
     g.ab_value = r ? r->ab_value : CS_CO_NONE;
     g.ab_n = r ? r->ab_n : 0;
+    g.crashes_late = r ? r->crashes_late : 0;
     if (r) g.cs = r->cs;
     g.lock_fd = fd;
     g.mw = mce_open(mwhy, sizeof mwhy);
@@ -2034,7 +2045,9 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
 {
     static const int tabs[8] = { 49, 140, 235, 330, 425, 640, 900, 1010 };
     char loads[200] = "";
-    int i, l, nl = 0, nfound = 0, nbad = 0, nskip = 0, nnot = 0, caveat;
+    int i, l, nl = 0, nfound = 0, nbad = 0, nskip = 0, nnot = 0, caveat,
+        cut = !st->running && (st->rec_kind == COR_REC_LIVE || st->rec_kind == COR_REC_CRASH || st->rec_kind == COR_REC_ABORTED ||
+                               st->rec_kind == COR_REC_UNSURE);
     for (l = 0; l < CL_N; l++)
         if (c && (c->loads & (1u << l)) && cl_available(l)) {
             snprintf(loads + strlen(loads), sizeof loads - strlen(loads), "%s%s", nl ? ", " : "", cl_name[l]);
@@ -2121,6 +2134,11 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
     so_t(o, C_LABEL, "Verdict  ");
     if (st->running && !st->began) so_t(o, C_BLACK, "not yet - beginning the session with SRS's GPU service.");
     else if (st->running) so_t(o, C_BLACK, st->phase == CSR_PH_LATE ? "not yet - waiting for errors the kernel reports late." : "not yet - the search is going.");
+    else if (cut && st->rec_kind == COR_REC_LIVE) so_t(o, C_BLACK, "not yet - a CO search is going in this or another SRS window.");
+    else if (cut)   /* (Task 11) a record cor_record_get read: cut short, never a pass */
+        so_f(o, st->rec_kind == COR_REC_CRASH ? C_RED : C_ORANGE, "not finished - the search was cut short (%s). Resume charges and goes on as said "
+             "above; Start over begins again.", st->rec_kind == COR_REC_CRASH ? "the PC went down" : st->rec_kind == COR_REC_ABORTED ?
+             "SRS stopped without Stop" : "SRS cannot tell whether the PC restarted");
     else if (st->not_started) so_f(o, st->back_why[0] && !st->ask ? C_RED : C_ORANGE, "not started: %s", st->end_why);
     else if (st->safety_stop) so_f(o, C_RED, "stopped (safety): %s. Look at the cause, then start over: a safety stop is not resumed.", st->end_why);
     else if (st->stopped) so_f(o, C_ORANGE, "stopped%s%s. Resume goes on with the step that was cut short.", st->end_why[0] ? ": " : "", st->end_why);
@@ -2130,12 +2148,13 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
     else if (nbad) so_f(o, C_RED, "%d core%s unstable at your BIOS value - raise %s.", nbad, nbad == 1 ? " is" : "s are", nbad == 1 ? "it" : "them");
     else if (!nfound) so_t(o, C_BLACK, "no core has a found value.");
     else so_t(o, caveat ? C_ORANGE : C_GREEN, "every searched core has a found value.");
-    if (!st->running && !st->not_started) {
+    if (!st->running && !st->not_started && !cut) {
         if (!st->errors_checked) so_t(o, C_GRAY, " Machine-check errors were not checked, so the result is less certain.");
         if (st->log_lost) so_t(o, C_ORANGE, " Some kernel log lines were lost - errors may have been missed.");
         if (st->shared_mce || st->other_mce || st->late_unjudged) so_t(o, C_ORANGE, " Some machine-check errors could not be tied to a searched core's test.");
         if (st->late_skipped && !st->stopped) so_t(o, C_GRAY, " The wait for late errors was cut short.");
-        if (st->crashes_untied) so_t(o, C_ORANGE, " The PC went down during the search while no core was under test.");
+        if (st->crashes_untied) so_t(o, C_ORANGE, " The PC went down during the search at a point not charged to a new value (no core under test, "
+                                                  "or a value already marked failed).");
         if (st->aborts) so_t(o, C_ORANGE, " SRS itself stopped without Stop during the search (or could not tell whether the PC restarted); that step was "
                                           "tested again.");
         if (st->earlier_boot[0]) so_t(o, C_ORANGE, " The PC went down once before SRS put the start values back.");
@@ -2198,13 +2217,13 @@ int cor_save_summary(const cor_status *st, const cor_cfg *c, char *path, size_t 
  * (Task 11) the record for the front ends, Resume, Start over
  * ====================================================================== */
 /* the rows of a record (no search running): the decisions, and what the interrupted search saw on each core */
-static void rows_of_record(const rec_t *r, cor_status *o)
+static void rows_fill(const csr_state *cs, const rec_t *r, cor_status *o)
 {
-    static ct_core all[CT_MAX_CORES];   /* (the caller's thread) */
+    ct_core all[CT_MAX_CORES];
     int nall = ct_cores(all, CT_MAX_CORES), i, j, t;
-    o->nrows = r->cs.n;
-    for (i = 0; i < r->cs.n; i++) {
-        const csr_core *c = &r->cs.c[i];
+    o->nrows = cs->n;
+    for (i = 0; i < cs->n; i++) {
+        const csr_core *c = &cs->c[i];
         cor_row *w = &o->row[i];
         int searching = c->state >= CSR_BIOS_CHECK && c->state <= CSR_BACKING_OFF;
         memset(w, 0, sizeof *w);
@@ -2224,12 +2243,12 @@ static void rows_of_record(const rec_t *r, cor_status *o)
         w->max_temp_c = -1;
         memcpy(w->why, c->why, sizeof w->why);
         w->why[sizeof w->why - 1] = 0;
-        for (j = 0; j < r->nrows; j++)
+        for (j = 0; r && j < r->nrows; j++)
             if (r->row_core[j] == c->core) { w->mce = r->row_mce[j]; w->top_mhz = r->row_top[j]; w->max_temp_c = r->row_temp[j]; }
     }
-    o->phase = r->cs.phase;
-    o->final_round = r->cs.final_round;
-    csr_table(&r->cs, o->table, sizeof o->table);
+    o->phase = cs->phase;
+    o->final_round = cs->final_round;
+    csr_table(cs, o->table, sizeof o->table);
 }
 
 int cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed)
@@ -2254,7 +2273,7 @@ int cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed)
         free(r);
         return rc;
     }
-    rows_of_record(r, o);
+    rows_fill(&r->cs, r, o);
     o->rec_kind = r->kind;
     o->rec_own = r->own;
     o->began = 1;

@@ -3334,11 +3334,20 @@ static void rs_charged_m12(void)
     SAY(found_of(&st, 0) == -10 && note_of(&st, 0) == CSR_NOTE_AT_BIOS, "Core 0 FOUND -10 (AT_BIOS)");
     SAY(st.began && st.returned && all_at(-10), "the resumed session began and was put back");
 }
+/* a record cut short, shown through the report: never a pass */
+static void cut_verdict(const cor_status *st, int color, const char *what)
+{
+    char *t = render_text(st);
+    SAY(cor_verdict_color(st) == color && t && strstr(t, "not finished - the search was cut short") &&
+        !strstr(t, "every searched core has a found value"), what);
+    free(t);
+}
 static void rs_applied(void)
 {
     cor_status st;
     int crashed;
     SAY(cor_record_get(&st, NULL, &crashed) == 1 && !strcmp(st.crash_text, TXT_APPLIED), "crash_text: \"" TXT_APPLIED "\"");
+    cut_verdict(&st, C_RED, "the record through the report: red \"not finished - the search was cut short (the PC went down)\", never a pass");
     rs_charged_m12();
 }
 static void t_crash_charge_applied(void)
@@ -3485,6 +3494,7 @@ static void rs_late_once(void)
     SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_CRASH && crashed, "CRASH");
     printf("        (crash_text: %s)\n", st.crash_text);
     SAY(has(st.crash_text, "not tied to a core"), "crash_text: not tied to a core");
+    cut_verdict(&st, C_RED, "every core FOUND, but the record cut short: red \"not finished\", not \"every searched core has a found value\"");
     unlink(RECLOG);
     SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0");
     SAY(run_end(&st, 90), "it ends");
@@ -3518,6 +3528,15 @@ static void rs_late_twice(void)
     }
     SAY(sets_of(s, 8) == 0 && all_at(-10), "no session: nothing written; every core at -10");
     SAY(!strcmp(rec_state(), "done"), "the record ends \"done\" (not resumable again)");
+    SAY(st.nrows == 2 && found_of(&st, 0) == -12 && found_of(&st, 1) == -12 && !strcmp(st.table, "Core 0: -12, Core 1: -12"),
+        "the report keeps both rows and the found values (-12, -12)");
+    {
+        cor_status r2;
+        int c2 = -1;
+        SAY(cor_record_get(&r2, NULL, &c2) == 1 && r2.rec_kind == COR_REC_DONE && r2.not_confirmed == 1 && c2 == 0 && r2.nrows == 2,
+            "the \"done\" record reads back: DONE, not_confirmed, the rows");
+        SAY(cor_verdict_color(&r2) == C_ORANGE, "... orange");
+    }
 }
 static void t_crash_late_wait(void)
 {
@@ -3540,6 +3559,97 @@ static void t_crash_late_wait_twice(void)
     SAY(crash_child(&c, "0:0:late_wait", NULL, 1) == 77, "Resume: the final run again, and the PC went down in the late wait again");
     SAY(reboot_pc(999) == 0, "(restarted)");
     in_child(rs_late_twice);
+}
+
+/* ---- an untied crash during the per-core part (the end of a stopped search): counted, never green - NOT "not confirmed", the cut step
+   is tested again (only twice with every core at its new value ends a search not confirmed) */
+static void rs_untied_mid(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int crashed, ok;
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_CRASH, "CRASH (in flight: ending, no core)");
+    printf("        (crash_text: %s)\n", st.crash_text);
+    SAY(has(st.crash_text, "not tied to a core") && has(st.crash_text, "the step that was cut short"), "crash_text: not tied; the cut step goes on");
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0");
+    ok = wait_rec("testing", 0, -12, 40);
+    cor_stop_wait();
+    cor_tick(&st);
+    show_end(&st);
+    SAY(ok, "the cut step (Core 0 -12) is tested again: the search goes on");
+    SAY(st.crashes_untied == 2 && !st.not_confirmed, "crashes_untied 2, NOT not_confirmed (no core had a new value)");
+    SAY(cor_verdict_color(&st) != C_GREEN, "never green");
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_STOPPED, "the record reads back (STOPPED)");
+}
+static void t_crash_untied_mid_search(void)
+{
+    cor_cfg c;
+    printf("t_crash_untied_mid_search\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(crash_child(&c, "0:-12", NULL, 0) == 77, "(a search went down at Core 0 -12)");
+    SAY(reboot_pc(999) == 0, "(restarted)");
+    SAY(rec_set("inflight", "{\"phase\":\"ending\",\"core\":-1,\"value\":0,\"prev\":0,\"set\":-1}") && rec_set("crashes_untied", "1"),
+        "(the record made one of a search the PC went down under while it was ending, once untied already)");
+    in_child(rs_untied_mid);
+}
+
+/* ---- a charge that changes nothing (the value being left had already failed): the crash still counts, never green */
+static void rs_noop(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int ok;
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0");
+    ok = wait_rec("testing", 1, -10, 40);
+    cor_stop_wait();
+    cor_tick(&st);
+    show_end(&st);
+    SAY(ok && found_of(&st, 0) == -10, "Core 0 stays FOUND -10 (its -11 already failed); Core 1 next");
+    SAY(st.crashes_untied == 1 && cor_verdict_color(&st) != C_GREEN, "the crash is counted (crashes_untied 1): never green");
+}
+static void t_crash_noop_counted(void)
+{
+    cor_cfg c;
+    printf("t_crash_noop_counted\n");
+    if (fresh(NULL, NULL)) return;
+    setenv("SRS_TEST_CO_UNSTABLE", "0:-11", 1);
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(crash_child(&c, "0:-10:returning", NULL, 0) == 77, "Core 0: -12 and -11 failed, FOUND -10; the PC went down while -11 was being replaced by -10");
+    unsetenv("SRS_TEST_CO_UNSTABLE");
+    SAY(reboot_pc(999) == 0, "(restarted)");
+    in_child(rs_noop);
+}
+
+/* ---- "Core N" and the index end to end: the cores searched in the order 1, 0 */
+static void rs_order(void)
+{
+    cor_status st;
+    char why[300] = "";
+    int crashed, ok, i;
+    SAY(cor_record_get(&st, NULL, &crashed) == 1 && !strcmp(st.crash_text, "The search stopped: core 1 at CO -12 crashed the PC. Core 1 is marked failed at -12."),
+        "crash_text names Core 1 (index 0)");
+    unlink(RECLOG);
+    SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0");
+    ok = wait_rec("testing", 0, -10, 40);
+    cor_stop_wait();
+    cor_tick(&st);
+    SAY(ok && !rec_seen("testing", 1, 999), "Core 1 charged and not tested again; Core 0's BIOS check next");
+    SAY(found_of(&st, 1) == -10 && note_of(&st, 1) == CSR_NOTE_AT_BIOS, "Core 1 FOUND -10 (AT_BIOS)");
+    i = row_of(&st, 0);
+    SAY(i >= 0 && st.row[i].state != CSR_FOUND && !st.row[i].why[0], "Core 0 not charged");
+}
+static void t_crash_charge_order(void)
+{
+    cor_cfg c;
+    printf("t_crash_charge_order\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 1, 0, -14);
+    SAY(crash_child(&c, "1:-12", NULL, 0) == 77, "cores in the order 1, 0: the PC went down while Core 1 was tested at -12");
+    SAY(reboot_pc(999) == 0, "(restarted)");
+    in_child(rs_order);
 }
 
 /* ---- t_resume_bios_changed: after the restart Core 1 reads -15 (the user changed the BIOS) */
@@ -3586,6 +3696,7 @@ static void rs_return_failed(void)
     int n0 = sets_of(s, 64), n1, i, ok = 1;
     setenv("SRS_TEST_CO_RETURN_WAIT_MS", "10000", 1);
     SAY(cor_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == COR_REC_ABORTED && crashed == 1, "cor_record_get: ABORTED, crashed 1");
+    cut_verdict(&st, C_ORANGE, "the record through the report: orange \"not finished - ... SRS stopped without Stop\"");
     why[0] = 0;
     SAY(cor_resume(why, sizeof why) == 0, "cor_resume: 0 (the service is asked in the controller, as cor_start's begin)");
     SAY(run_end(&st, 30), "it ends");
@@ -4070,6 +4181,9 @@ static int run_main(int argc, char **argv)
     RUN(t_crash_returning);
     RUN(t_crash_late_wait);
     RUN(t_crash_late_wait_twice);
+    RUN(t_crash_untied_mid_search);
+    RUN(t_crash_noop_counted);
+    RUN(t_crash_charge_order);
     RUN(t_resume_bios_changed);
     RUN(t_resume_same_boot_return_failed);
     RUN(t_resume_same_boot_twice);
