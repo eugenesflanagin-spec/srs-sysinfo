@@ -2153,7 +2153,8 @@ static void swap_ctl(int mode, int want)
     if (mode >= 4) {
         CHECK(ctl_until(p_engine_up, NULL, 5, &st));
         pid = mtest_engine_pid();
-        if (pid > 0) swap_status(pid, 0, 64);                             /* VmSwap during the set-up */
+        if (pid > 0) swap_status(pid, mode == 4 ? 32768 : 0, 64);         /* VmSwap during the set-up (VmLck full for the
+                                                                              locked run: no race with the sample after READY) */
     }
     CHECK(ctl_until(p_in_hold, NULL, 20, &st));
     if (!pid) pid = mtest_engine_pid();
@@ -2243,6 +2244,8 @@ static void t_ctl_sigbus_hold(void)
     if (ctl_run(&p, &o, &st, 30)) { mtp_free(&p); return; }
     CHECK(tnow() - t0 > 7.0);                                              /* worker 1 really held twice */
     CHECK_EQ(st.hangs, 0); CHECK_EQ(st.sigbus, 1); CHECK_EQ(st.workers, 1);
+    CHECK(st.locked_mib <= st.total_mib);                                  /* F1: the lock goes with the dropped area */
+    if (can_lock(32)) { CHECK_EQ(st.total_mib, 16); CHECK_EQ(st.locked_mib, 16); }
     CHECK_EQ(st.row[0].state, MTR_FAIL);
     CHECK(strstr(st.row[0].why, "took a page") != NULL);
     CHECK_VERDICT(&st, MTV_RED, "took a page");

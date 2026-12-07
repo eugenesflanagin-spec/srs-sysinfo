@@ -2127,7 +2127,7 @@ setting stable.
 
 **Where Linux gets it.** The CPU and caches: `/proc/cpuinfo`, `/sys/devices/system/cpu/cpu0/cache/index*`, and the CPUs this
 process may run on. The memory: `/proc/meminfo` (`MemTotal`, `MemAvailable`), `/proc/pressure/memory`, the test process's
-`/proc/PID/status` (`VmSwap`), and the lock limit `RLIMIT_MEMLOCK`. Battery: `/sys/class/power_supply`; memory-hungry
+`/proc/PID/status` (`VmSwap`, counted only while `VmLck` does not cover the whole area), and the lock limit `RLIMIT_MEMLOCK`. Battery: `/sys/class/power_supply`; memory-hungry
 programs: the process list in `/proc`. DIMM timings: SRS's Memory Timings reader. DIMM temperatures: the
 `spd5118` hwmon sensors. Machine-check and "Memory failure" lines: the kernel log (`/dev/kmsg`, read only), the AMD
 decoder's wording; the wait for late errors follows

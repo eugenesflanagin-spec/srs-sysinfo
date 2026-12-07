@@ -6077,7 +6077,8 @@ SRS runs the memory test in a **separate process** (the same program file, start
 versions. Locking a large area happens in the background, so the window never freezes. The test process reports a
 **heartbeat** at least once a second; if a worker gives no sign of life for **10 seconds** (also during a refresh
 hold: the workers send a heartbeat then too), that step fails as "test stopped responding", the test process is ended and a new one
-carries on with the rest. Every second SRS also reads swap, the DIMM temperature (above **85 C** only a warning line is
+carries on with the rest. Every second SRS also reads swap (the test process's own memory, such as its stacks, may go to
+swap; that counts against the area only while Linux does not show all of the area locked), the DIMM temperature (above **85 C** only a warning line is
 added, the test does not stop) and the kernel log for machine-check errors and "Memory failure" lines; ECC (EDAC) counts
 are compared every 5 seconds and once at the end.
 
