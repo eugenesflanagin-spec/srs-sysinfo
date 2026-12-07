@@ -292,7 +292,7 @@ static int unconfirmed(void)
     if (G.back_latch) return 1;
     if (G.have && G.st.began && !G.st.returned && !G.st.running &&   /* this search, or a record of this boot (another window, or this one before a restart of SRS) */
         (k == COR_REC_NONE || ((k == COR_REC_DONE || k == COR_REC_STOPPED || k == COR_REC_SAFETY) && G.st.rec_same_boot))) return 1;
-    return G.pr.page && !G.pr.sv_rc && G.pr.sv.last_have && !G.pr.sv.last_ok;   /* the service itself says the last session's values are not confirmed back */
+    return G.pr.page && !G.pr.sv_rc && G.pr.sv.last_have && (!G.pr.sv.last_ok || G.pr.sv.last_core0_unconf);   /* the service itself says the last session's values are not confirmed back (or Core 0, which started at 0, cannot be) */
 }
 
 /* the report as text (cor_render, what Copy report gives and the summary file holds), with the line the command line adds when
@@ -389,7 +389,19 @@ static void table_fill(void)
         gtk_widget_set_visible(G.reasons, rs[0] != 0);
     }
     /* the verdict line is cor_render's own: one wording for the tab, Copy report, the summary and the command line */
-    if (G.st.running || !G.have) { gtk_widget_hide(G.verdict); gtk_widget_hide(G.warn); G.verdict_color = C_BLACK; return; }
+    if (G.st.running || !G.have) {
+        gtk_widget_hide(G.verdict);
+        if (!G.st.running && unconfirmed()) {   /* no record of a search here, but the service itself says the last session's values are not confirmed back: red */
+            char w[800];
+            const char *why = G.back_latch_why[0] ? G.back_latch_why : G.pr.page && G.pr.sv.last_core0_unconf ? CTU_CORE0_WORDS : G.pr.page ? G.pr.sv.last_why : "";
+            snprintf(w, sizeof w, "Check the CO values: the start values are NOT confirmed back%s%s. Read every core's CO (the Core Cycler tab or sysreport-search co-search status) "
+                     "and restart the PC if they differ.", why[0] ? " - " : "", why);
+            gtk_label_set_text(GTK_LABEL(G.warn), w);
+            gtk_widget_show(G.warn);
+        } else gtk_widget_hide(G.warn);
+        G.verdict_color = C_BLACK;
+        return;
+    }
     rep = report_text();
     v = rep ? strstr(rep, "Verdict") : NULL;
     if (v) { char *e = strchr(v, '\n'); if (e) *e = 0; }
@@ -411,7 +423,8 @@ static void table_fill(void)
         gtk_widget_set_visible(G.verdict, v != NULL);
         if (unconf) {
             char w[800];
-            const char *why = G.back_latch_why[0] ? G.back_latch_why : G.st.back_why[0] ? G.st.back_why : G.pr.page ? G.pr.sv.last_why : "";
+            const char *why = G.back_latch_why[0] ? G.back_latch_why : G.st.back_why[0] ? G.st.back_why :
+                              G.pr.page && G.pr.sv.last_core0_unconf ? CTU_CORE0_WORDS : G.pr.page ? G.pr.sv.last_why : "";
             snprintf(w, sizeof w, "Check the CO values: the start values are NOT confirmed back%s%s. Read every core's CO (the Core Cycler tab or sysreport-search co-search status) "
                      "and restart the PC if they differ.", why[0] ? " - " : "", why);
             gtk_label_set_text(GTK_LABEL(G.warn), w);

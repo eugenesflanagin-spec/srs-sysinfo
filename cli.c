@@ -1002,7 +1002,9 @@ static int cmd_co_search_status(int argc, char **argv)
     printf("CO writes on this CPU: %s%s%s\n", sv.write_ok ? "allowed" : "read only", sv.write_why[0] ? " - " : "", sv.write_why);
     if (sv.sess_open) printf("A CO session is open (%s)%s\n", sv.sess_mine ? "yours" : "another program's", sv.sess_returning ? ", being put back" : "");
     else printf("No CO session is open.\n");
-    if (sv.last_have) printf("The last session's values %s%s%s\n", sv.last_ok ? "were confirmed back" : "were NOT confirmed back", sv.last_why[0] ? ": " : ".", sv.last_why);
+    if (sv.last_have && sv.last_ok && sv.last_core0_unconf)   /* round 2: the service itself says Core 0 cannot be confirmed - never "confirmed back" */
+        printf("The last session's values were NOT confirmed back: %s\n", CTU_CORE0_WORDS);
+    else if (sv.last_have) printf("The last session's values %s%s%s\n", sv.last_ok ? "were confirmed back" : "were NOT confirmed back", sv.last_why[0] ? ": " : ".", sv.last_why);
     if (sv.prev) printf("An earlier boot's session was not ended before the PC went down (Core %d at CO %d, phase %s).\n", sv.prev_core, sv.prev_co, sv.prev_phase);
     if (ctune_tools(run, sizeof run, boot, sizeof boot) != 0 || run[0] || boot[0]) {
         printf("SMU programs running now: %s\n", run[0] ? run : "none found");
@@ -1011,9 +1013,11 @@ static int cmd_co_search_status(int argc, char **argv)
     memset(&old, 0, sizeof old);
     have = cor_record_get(&old, NULL, &crashed);
     if (have == 1)
-        printf("Search record: %s\n", old.rec_kind == COR_REC_DONE ? "the last search finished" : old.rec_kind == COR_REC_STOPPED ? "stopped (--resume goes on)" :
+        printf("Search record: %s%s\n", old.rec_kind == COR_REC_DONE ? "the last search finished" : old.rec_kind == COR_REC_STOPPED ? "stopped (--resume goes on)" :
                old.rec_kind == COR_REC_SAFETY ? "a safety stop (not resumed; --start-over begins again)" : old.rec_kind == COR_REC_LIVE ? "a search is going now" :
-               old.rec_kind == COR_REC_CRASH ? "the PC went down during a search (--resume or --start-over)" : "a search was cut short (--resume or --start-over)");
+               old.rec_kind == COR_REC_CRASH ? "the PC went down during a search (--resume or --start-over)" : "a search was cut short (--resume or --start-over)",
+               old.began && !old.returned && (old.rec_kind == COR_REC_DONE || old.rec_kind == COR_REC_STOPPED || old.rec_kind == COR_REC_SAFETY) ?
+               "; its start values were NOT confirmed back (check every core's CO, or reboot)" : "");
     else if (have < 0) printf("Search record: %s\n", old.status);
     else printf("Search record: none\n");
     return 0;

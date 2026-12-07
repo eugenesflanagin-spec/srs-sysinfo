@@ -802,6 +802,19 @@ EOF
 gui z0b SRS_TEST_CO_CORES=0
 blk "$TMP/gui-z0b.log" z1 >"$TMP/z1"
 has "$TMP/z1" "warn: Check the CO values" "another window in the same boot: red too (the record carries it)"
+# no record at all (it was removed): the service's own last_return still says core0_unconfirmed, so the window is red from that alone
+rm -f "$XDG_STATE_HOME"/srs/co-search-run*.json
+cat >|"$TMP/script-z0c" <<'EOF'
+wait-probe 30
+pause 500
+mark z2
+dump
+quit
+EOF
+gui z0c SRS_TEST_CO_CORES=0
+blk "$TMP/gui-z0c.log" z2 >"$TMP/z2"
+has "$TMP/z2" "warn: Check the CO values" "no record, the service alone says Core 0 cannot be confirmed: the window is red"
+has "$TMP/z2" "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told apart from no answer" "  ... with the owner's sentence"
 fresh
 cat >|"$TMP/script-y2" <<'EOF'
 wait-probe 30

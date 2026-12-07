@@ -383,6 +383,11 @@ fresh; fakeco_core 0 0; out=$(co --yes --cores 0,1 --floor -2); rc=$?
 has "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told apart from no answer, so SRS can't confirm Core 0 is back. Check Core 0 in the BIOS, or reboot: a reboot always puts the BIOS values back." "  ... the owner's sentence"
 has "NOT confirmed back" "  ... the loud WARNING"
 hasnt "For your BIOS" "  ... and no 'type these in' line"
+out=$(co status); rc=$?
+[ $rc = 0 ] && ok "co-search status right after: exit 0" || bad "status: $rc $out"
+has "were NOT confirmed back: Core 0 started at 0 (the BIOS default)" "  ... the service's last_return core0_unconfirmed: never \"confirmed back\", the owner's sentence"
+hasnt "were confirmed back" "  ... and not 'confirmed back'"
+has "its start values were NOT confirmed back" "  ... the 'Search record' line mentions the unconfirmed return"
 fresh; fakeco_core 0 0; out=$(co --yes --cores 1 --floor -12); rc=$?
 [ $rc = 0 ] || [ $rc = 1 ] && ok "a search that does not write core 0: not affected (exit $rc)" || bad "core 1 only: exit $rc: $out"
 hasnt "Core 0 started at 0" "  ... no word about core 0"
