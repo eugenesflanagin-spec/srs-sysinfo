@@ -66,3 +66,23 @@ Task 8 of the CO search (4.0 chain A): the watchdog, restarts, the earlier boot,
   hooks with the stub), `cs_write_gate_r` / `cs_write_static` in `cpu_smu_unit`, the SRS-only methods in
   `tests/burnerd-conformance.py`, `hold-cpu` in `tests/burnerd-client.py`, a `cpu17` mode in `tests/fake-srs-burnerd.py`, twelve
   more `a-cpu-*` fuzz seeds.
+
+Task 9 of the CO search (4.0 chain A): the window's and command line's side, `cpu_tune.c`.
+
+- **One door to the service.** The CO Search window and `co-search` reach the CPU session only through `cpu_tune.c`: fixed request
+  texts (only "Core N" and a value, never a message ID or a core mask), sent through the one socket function of the GPU client.
+  It never writes the SMU itself, not even when SRS runs as root. In a test it uses only a made-up root and a test socket.
+- **Warn, don't refuse.** Another SMU program running or starting, a CPU that still holds the last session's test values after a
+  restart that did not reset it, and a damaged earlier record each come back as a question the window or the command line can
+  put to the user (Continue / Cancel), never as a silent refusal. Continue sends `ignore_smu_tool` or `accept_current`.
+- **Never cleaner than reality.** An answer that cannot be read, no answer at all, and a refusal the client does not know are
+  shown as such. After "the start values are not back" the client reads `status` `last_return` for the same session before it
+  says "restart the PC" for good (the service keeps trying for 10 minutes). `saved: false` (the service's state was not saved)
+  and core 0's "not confirmed" are carried to the screen. A heartbeat that meets a busy or stopping service is retried; the
+  session is given up only after the 20 s the service itself waits.
+- **Older services.** A 3.2 service answers the new requests "unknown method"; the client says: "the SRS GPU service running is
+  an older one that cannot change CO; it is replaced at its next start".
+- **SMU tools.** The scan lists programs running now and the SMU appliers enabled at boot (links under `etc/systemd/system/*.wants`
+  named zensmu, zentune, ryzenadj, ryzen-stabilizator; read-only): a boot-time applier means the "BIOS value" read now may be that
+  tool's. The user's CPU agreement is kept in SRSDEF.ini ("CPU Tuning Agreement").
+- Tests: `tests/cpu-tune-test.sh` with `tests/cpu_tune_harness.c` (run from `make test-co-search`).

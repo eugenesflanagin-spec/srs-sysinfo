@@ -1,0 +1,123 @@
+/* cpu_tune.h - the window's and the command line's side of the CPU Curve Optimizer (CO) session (4.0 chain A, Task 9).
+ *
+ * The CO Search window and "co-search" reach srs-burnerd's CPU session through this file only. It builds the four requests
+ * (cpu_co_session_begin, cpu_co_set, cpu_co_heartbeat, cpu_co_session_end) and reads the answers; it never writes the SMU
+ * itself, not even when SRS runs as root (every write goes through srs-burnerd). The request texts are fixed here: the client
+ * never sends a message ID or a core mask, only "Core N" and a value. Requests go through gtune_bd_send (gpu_tune.c).
+ *
+ * It also holds the user's CPU agreement (SRSDEF.ini "CPU Tuning Agreement = V, DATE"; the administrator's is in the
+ * service's cpu.conf), the service's "cpu" status block, and the SMU tools scan: programs running now (cs_busy_program) and
+ * the SMU appliers enabled to run at boot (read-only look at ROOT/etc/systemd/system/NAME.wants).
+ *
+ * Fail closed: an answer that cannot be read, an answer that never came, a refusal this file does not know - each is a state
+ * the caller must show (code + msg), never "all well". Warn, don't refuse: a refusal that the user may decide over (another
+ * SMU program running, a CPU that still holds the last session's test values, a damaged earlier record) is returned with
+ * s->ask naming the question; the caller asks (Continue / Cancel) and calls again with the user's answer.
+ *
+ * Test mode as gtune_cpu_co: with any sign of a test, only SRS_TESTING=1 with a made-up SRS_TEST_SYSFS_ROOT and a test
+ * SRS_BURNERD_SOCKET (never the real socket) are used; otherwise nothing is sent and nothing real is read.
+ *
+ * Blocking calls (a set may wait seconds for the service): never from the GTK main thread.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef CPU_TUNE_H
+#define CPU_TUNE_H
+
+#include "cpu_smu.h"
+#include "cpu_topo.h"
+#include "gpu_tune.h"
+
+#include <stddef.h>
+
+#define CTUNE_NONE INT_MIN          /* a number the service did not give (a core with no value) */
+
+/* what the user may be asked after a refusal (ctune_session.ask) */
+enum { CTUNE_ASK_NONE = 0,
+       CTUNE_ASK_SMU_TOOL,          /* another SMU program runs / started: Continue = call again with ignore_smu_tool = 1 */
+       CTUNE_ASK_CURRENT };         /* the CPU still holds the last session's test values, or its record was damaged:
+                                       Continue = ctune_begin_accept(..., accept_current = 1) keeps the current values as start */
+
+/* return codes of ctune_begin / ctune_set (ctune_heartbeat and ctune_end are as in their comments) */
+enum { CTUNE_OK = 0,
+       CTUNE_REFUSED = 1,           /* the service said no (code / msg); look at s->ask */
+       CTUNE_NOT_SENT = 2,          /* nothing was sent: no service, a test without a test socket, a sandbox (code / msg) */
+       CTUNE_STOPPED = 3,           /* (set) a safety stop: the session ended and the service put the start values back, or says it
+                                       could not (s->returned, s->msg, s->differs_*, s->unsaved) */
+       CTUNE_UNKNOWN = 4,           /* sent, but no whole answer came: SRS cannot say what happened. The service puts every core back
+                                       by itself 20 s after the last heartbeat; ctune_status last_return tells afterwards */
+       CTUNE_LOST = 5 };            /* (set) the service has no such session (it ended it: read ctune_status last_return) */
+
+typedef struct {
+    int open; char token[33], pub[17];
+    int floor, cap, n, core[CT_MAX_CORES], start[CT_MAX_CORES];
+    char tools[96];                 /* SMU programs the user chose to carry on with */
+    char code[48], msg[700];        /* the last refusal / safety stop in the service's words */
+    int returned;                   /* after a safety stop or end: 1 = the service says the start values are back */
+    /* ---- (Task 9) what the 1.7 / cpu-co-tune-v1 service adds ---- */
+    int ask;                        /* CTUNE_ASK_*: the question the user may decide (code says why) */
+    int not_reset_n, not_reset_core[CT_MAX_CORES], not_reset_co[CT_MAX_CORES];   /* cpu-co-not-reset: cores still at test values */
+    int record_damaged;             /* the earlier session's record was damaged: begin needs accept_current */
+    int unsaved; char saved_why[300];   /* the service's "saved": false: the start values are back (or not), but its state was not saved */
+    int unconfirmed;                /* core 0's value could not be confirmed (an echo reads 0 too): shown, never "confirmed" */
+    int differs_n, differs_core[CT_MAX_CORES], differs_want[CT_MAX_CORES], differs_got[CT_MAX_CORES];   /* a safety stop: what differed (got CTUNE_NONE = unreadable) */
+    int returning;                  /* the service is putting the start values back (cpu-session-returning) */
+    long long ok_ms;                /* CLOCK_MONOTONIC ms of the last answer that said the session lives (heartbeat limit) */
+    int hb_fail;                    /* heartbeats in a row that got no usable answer */
+} ctune_session;
+
+typedef struct {
+    int state;                      /* GSD_* of gpu_tune.h (absent, denied, old, running ...) */
+    int agreement, floor; char floor_source[12];
+    int write_ok; char write_why[300];
+    int sess_open, sess_mine; char sess_id[17];
+    int last_ok; char last_id[17], last_why[400];
+    int prev; int prev_core, prev_co; char prev_phase[12], prev_time[32]; int prev_n, prev_core_l[CT_MAX_CORES], prev_start[CT_MAX_CORES];
+    /* ---- (Task 9) ---- */
+    char msg[400];                  /* state != GSD_RUNNING: why, in words */
+    int proto_minor;                /* the service's protocol minor (GTN_NONE = not said) */
+    int have_tune;                  /* the service says cpu-co-tune-v1 (1.7) */
+    int sess_returning;             /* the open session is being returned (the service takes no more requests for it) */
+    int last_have, last_unsaved; char last_saved_why[300]; int last_unconfirmed;   /* status cpu.last_return (saved:false, unconfirmed) */
+    char prev_id[17];               /* the earlier boot's session */
+    int prev_cur[CT_MAX_CORES];     /* ... and the values its cores had (index-aligned with prev_core_l) */
+} ctune_svc;
+
+/* the service's status and its "cpu" block. 0 = read (state GSD_RUNNING and the 1.7 CPU block understood); -1 = not (state and
+   msg say why: GSD_ABSENT / DOWN / DENIED / BAD / OLD with "the SRS GPU service running is an older one that cannot change CO; it is
+   replaced at its next start" / UNCHECKED in a test). Bounded wait. */
+int  ctune_status(ctune_svc *s);
+/* begin a session. co_floor: the user's own tighter floor (-50 .. -1; 0 = not sent, the service's own floor). 0 = open (s->open, token,
+   start values); 1 = refused (code / msg / s->ask: for "old-service" the older-service sentence); 2 = not sent ("no-service" with
+   "not set up or not running"); 4 = sent, no whole answer (the service gives an unseen session up after 20 s of silence) */
+int  ctune_begin(ctune_session *s, int ignore_smu_tool, int co_floor);
+/* the same with the user's answer to a cpu-co-not-reset / record_damaged question (Continue: accept_current = 1) */
+int  ctune_begin_accept(ctune_session *s, int ignore_smu_tool, int co_floor, int accept_current);
+/* set Core `core` to `co`. 0 ok (rb = every core read back; unconfirmed in s); 1 refused (s->ask may be CTUNE_ASK_SMU_TOOL: call again
+   with ignore_smu_tool = 1 after the user chose Continue); 2 not sent; 3 a safety stop (the session is over); 4 no whole answer (the
+   session's state is unknown: end it); 5 the service has no such session. rb may be NULL. */
+int  ctune_set(ctune_session *s, int core, int co, int ignore_smu_tool, cs_read *rb);
+/* the heartbeat (every 5 s). 0 = the session lives; 1 = it is over (the service ended it, or nothing answered for 20 s: the service puts the
+   start values back by itself - ctune_return_check / ctune_status say whether they are); 2 = no usable answer this time (the service is
+   busy, e.g. stopping or finishing a request, or the connection dropped): the session may survive, try again in 5 s. */
+int  ctune_heartbeat(ctune_session *s);
+/* end it: the start values back. 0 = the service says every core reads its start value again (check s->unsaved: its state may not have been
+   saved); 1 = not confirmed (msg). After "returned": false it reads status last_return for the same id first, and only then says so. */
+int  ctune_end(ctune_session *s);
+/* read status once more for the session's id: when last_return is that session's and says ok, s->returned = 1 and 0 is returned; 1 = not yet /
+   not confirmed (msg updated); -1 = status not read (msg) */
+int  ctune_return_check(ctune_session *s);
+
+/* SMU tools: running = programs running now (cs_busy_program, "ZenTune, RyzenAdj"); boot = enabled boot-time appliers under ROOT/etc/
+   systemd/system/NAME.wants (names containing zensmu, zentune, ryzenadj, ryzen-stabilizator; read-only), "a.service, b.service". Both "" when
+   none. 1 = something found. A boot-time applier means the "BIOS value" read now may really be that tool's value. */
+int  ctune_tools(char *running, size_t rn, char *boot, size_t bn);
+
+/* the user's CPU agreement (SRSDEF.ini "CPU Tuning Agreement = V, DATE"; V = CPU_AGREEMENT_VERSION of cpu_agree.h; an older text counts as not
+   accepted): get = the version (0 = none), date may be NULL; set = write it with today's date (0 ok, -1 not written); withdraw = remove it */
+int  ctune_agreement_get(char *date, size_t n);
+int  ctune_agreement_set(void);
+int  ctune_agreement_withdraw(void);
+/* paragraph i of the agreement (cpu_agree.h): its text, *head its bold lead-in; NULL after the last */
+const char *ctune_agreement_par(int i, const char **head);
+
+#endif
