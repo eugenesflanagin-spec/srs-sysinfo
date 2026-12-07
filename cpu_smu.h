@@ -181,6 +181,14 @@ int cs_set_arg(const cs_family *f, int ccd, int core_in_ccd, int co, unsigned *a
    Never writes anything: the read-only cases send nothing at all; the last step is a reading (cs_smu_read). Do not call
    it holding smu_mu */
 int cs_write_gate(const char *root, cs_read *start, char *why, size_t n);
+/* (4.0 Task 8) the same, with a typed reason (instead of telling the cases apart by the sentence): *reason = CS_WG_OK (1 is
+   returned), CS_WG_READ_ONLY (this CPU may never be written: nothing was sent) or CS_WG_UNREADABLE (it may be written, but its
+   CO could not be read: the start values are not known) */
+enum { CS_WG_OK, CS_WG_READ_ONLY, CS_WG_UNREADABLE };
+int cs_write_gate_r(const char *root, cs_read *start, int *reason, char *why, size_t n);
+/* (4.0 Task 8) everything cs_write_gate checks BUT the reading - no SMU command at all (srs-burnerd's status, "write"): 1 = this
+   CPU may receive CO writes ("" in why); 0 = read-only (why, the same words as cs_write_gate) */
+int cs_write_static(const char *root, char *why, size_t n);
 /* one set command for "Core N" (index in the cs_layout order): 0 = sent and status OK (NOT proof - read back);
    CS_NOT_SENT (-1) = refused before anything reached rsmu_cmd (the same checks as cs_write_gate but the reading, the
    value, the core, srs-burnerd's write switch, a file error on smu_args); CS_SENT_UNKNOWN (-2) = it reached rsmu_cmd and
@@ -235,11 +243,17 @@ int cs_tool_lock(const char *root, size_t which, int wait_ms, long owner, int *f
 void cs_tool_unlock(int fd);
 /* (fix round 1b, fail-closed since fix round 2) who holds cs_tool_locks[which]: ROOT/proc/locks read to its end (a seq_file;
    a read error, a cut-short or oversized file is "not known") matched to the lock file's dev:inode (FLOCK holders, not
-   waiters), each holder's REAL uid from ROOT/proc/PID/status. 2 = a holder is owner (root; the test build: its stand-in);
+   waiters), each holder's REAL uid from ROOT/proc/PID/status. (4.0 Task 8) Bounded: all its reads together take at most
+   CS_HOLDER_MS (a read that has not ended by then - a stalled file - is "not known"), and /proc/locks over CS_LOCKS_MAX bytes is
+   "not known" without reading further (one buffer of at most that size, parsed in place: no copy). 2 = a holder is owner (root; the test build: its stand-in);
    1 = positively identified: every holder line found has a live pid whose real uid is not owner (*uid = one of them); 0 = not
    identified (no line, a dead pid, a line found only by inode, any doubt); -1 = /proc/locks or the lock file cannot be read.
    srs-burnerd's return passes the lock ONLY on 1; everything else counts (a set refuses any holder) */
 int cs_tool_lock_holder(const char *root, size_t which, long owner, long *uid);
+#define CS_HOLDER_MS 300            /* (4.0 Task 8) the holder check's time, all its reads together */
+#define CS_LOCKS_MAX (4u << 20)     /* (4.0 Task 8) the largest /proc/locks believed: 4 MB, about 70 000 lock lines of about 60
+                                       bytes (a desktop has a few hundred). Larger = "not known": the lock counts, the return fails
+                                       honestly and never writes. 4 MB is also the peak memory of one check (was 64 MB + a copy) */
 
 /* the reading as srs-burnerd's answer object {"state":...}; malloc'd, NULL = out of memory */
 char *cs_json(const cs_read *r);

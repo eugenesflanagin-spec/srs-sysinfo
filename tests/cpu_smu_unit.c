@@ -669,7 +669,26 @@ static void t_write_gate(void)
     raphael8("gateecho");
     setenv("FAKE_SYSFS_FAULT", "smu-echo", 1);
     CHECK(cs_write_gate(root, &r, why, sizeof why) == 0 && strstr(why, "could not be read") && log_count("status 0x01 set") == 0, "the read fails: 0");
+    {   /* (4.0 Task 8) the typed reason, and the static gate (status: no SMU command at all) */
+        int reason = -1;
+        CHECK(cs_write_gate_r(root, &r, &reason, why, sizeof why) == 0 && reason == CS_WG_UNREADABLE, "cs_write_gate_r: the read fails: CS_WG_UNREADABLE (typed, not the sentence)");
+        log_reset();
+        CHECK(cs_write_static(root, why, sizeof why) == 1 && !why[0] && cmds_logged() == 0, "cs_write_static: the same CPU may be written (1, no why) - and nothing was sent");
+    }
     unsetenv("FAKE_SYSFS_FAULT");
+    {
+        int reason = -1;
+        raphael8("gatereason");
+        CHECK(cs_write_gate_r(root, &r, &reason, why, sizeof why) == 1 && reason == CS_WG_OK, "cs_write_gate_r: Raphael read: 1, CS_WG_OK");
+        machine("gatereason2", 16, l3, NULL, "20\n");
+        cpuinfo("AMD Ryzen 9 7950X 16-Core Processor");
+        log_reset();
+        CHECK(cs_write_gate_r(root, &r, &reason, why, sizeof why) == 0 && reason == CS_WG_READ_ONLY && cmds_logged() == 0, "cs_write_gate_r: two CCDs: CS_WG_READ_ONLY, nothing sent");
+        CHECK(cs_write_static(root, why, sizeof why) == 0 && strstr(why, "core numbering") && cmds_logged() == 0, "cs_write_static: two CCDs: 0, \"core numbering\", nothing sent");
+        machine("gatereason3", 8, NULL, NULL, NULL);
+        cpuinfo(R7800);
+        CHECK(cs_write_static(root, why, sizeof why) == 0 && strstr(why, "ryzen_smu driver"), "cs_write_static: no driver: 0");
+    }
 }
 
 static void t_write_gate_six_core(void)

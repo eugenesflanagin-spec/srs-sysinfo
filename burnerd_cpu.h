@@ -22,8 +22,25 @@
  *       (fix round 1, I2) After a return that failed in this boot, or with a cpu-co-session record already in the state folder,
  *       begin is refused "cpu-return-failed" (restart the PC): the left-over values never become a new session's start, and the
  *       kept record is never overwritten.
- *   cpu_co_heartbeat session                             {"state":"open"} (Task 8 adds the watchdog that gives a silent session up)
+ *   cpu_co_heartbeat session                             {"state":"open"}. Any request naming the session counts as one, noted when
+ *       it ENDS too (a set may wait 5 s for another tool's lock)
  *   cpu_co_session_end session                           the return; {"returned":true,"cores":[...]} or returned false + why.
+ *
+ * (Task 8) The watchdog: a thread (bcp_start_thread) gives up a session whose client sent no heartbeat for the heartbeat time
+ * (BS_HEARTBEAT_TIMEOUT_MS, 20 s) and puts the start values back AT ONCE (no quiet wait: no reset events apply to the SMU). It
+ * also runs bcp_return_soon's return, and the retries: a return that failed leaves the session "returning" (requests naming it:
+ * "cpu-session-returning"; begin: "cpu-return-failed") and is tried again every BCP_RETRY_EVERY_MS for BCP_RETRY_FOR_MS; once
+ * one succeeds the latch is gone and a new session may begin; after that time it is given up (the record stays: restart the
+ * PC). Every return runs on a connection's thread or on this thread - never on the service's main loop, which feeds systemd's
+ * watchdog - and each step of it tells the service it is still working (bcp_conf.progress).
+ * The start (bcp_load): the record of THIS boot brings the session back (open: its client has the heartbeat time to answer,
+ * else the watchdog returns it; "returning": the return is tried again at once, the latch set until it succeeds). A record of
+ * an EARLIER boot means the PC went down while SRS had changed a CO: it is renamed "cpu-co-prev" (never a write: the BIOS values
+ * are back by themselves) and shown in status as "earlier_boot" until the same user begins a new session. A record that cannot
+ * be trusted is never taken as a session: of an earlier boot (its boot line says so) it is moved aside to "cpu-co-bad"; else it
+ * stays where it is and no session begins (restart the PC; remove it by hand if it stays). Its own records never touch the GPU's.
+ * SIGTERM (bcp_stop_thread): the thread stops, a request at work ends first, later ones are refused; the record stays, nothing is
+ * written.
  *
  * The return (ret_start; End, a safety stop, bcp_return_now, and Task 8's watchdog): up to 3 tries of - the tools' locks; a read
  * of every core; a set of each core whose READ value differs from its start value (falling back to cur and the last write's
@@ -72,14 +89,37 @@ typedef struct {
                                        release build always takes root) */
     void (*progress)(void);         /* NULL, or "still working" for the service's watchdog: called at each step of a return */
     int test_rec_fail_after;        /* the test build only: record writes after this many fail (0 = never) */
+    /* (Task 8) */
+    int test_retry_ms;              /* the test build only: a failed return is tried again this often (0 = BCP_RETRY_EVERY_MS) */
 } bcp_conf;
+
+#define BCP_RETURN_MAX_MS 6000      /* (Task 8) no try of a return begins later than this after the return began: with its 3 s of
+                                       lock waits it stays under the service's BD_STUCK_MS (10 s) */
+#define BCP_RETRY_EVERY_MS 30000    /* (Task 8) a return that failed is tried again this often ... */
+#define BCP_RETRY_FOR_MS (10 * 60 * 1000LL)   /* ... for this long after it first failed (then given up: restart the PC) */
 
 /* once, after bs_configure (the state folder and the boot's id are burnerd_session.c's) */
 void bcp_configure(const bcp_conf *c);
+/* (Task 8) at the service's start, after bs_load: the records of the state folder (see the top). Sends no SMU command itself:
+   a same-boot return to try again is the thread's */
+void bcp_load(void);
+/* (Task 8) the watchdog's thread; 0 = running. bcp_stop_thread (SIGTERM) waits for a return that runs now (it never holds cpu_mu
+   while it waits for the thread), then for a CPU request a connection's thread runs now (nothing is cut off half-way by the
+   exit), and refuses every later CPU request ("busy"); the session and its record stay as they are for the next start */
+int  bcp_start_thread(void);
+void bcp_stop_thread(void);
+/* (Task 8) the thread puts the open session's start values back at its next step (within 0.1 s); reason must stay valid (a
+   string literal). The test build's SIGUSR2 uses it, so the service's main loop never runs a return itself */
+void bcp_return_soon(const char *reason);
 /* the four requests (rq->method is BDM_IS_CPU) */
 void bcp_answer(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
-/* status: ,"cpu":{"agreement":A,"floor":F,"floor_source":"...","session":null|{...},"last_return":null|{...}} (Task 8 adds
-   write / write_why and earlier_boot) */
+/* status: ,"cpu":{"agreement":A,"floor":F,"floor_source":"...","write":"ok"|"read-only","write_why":"...","session":null|
+   {"state":"open"|"returning","uid":U,"id":PUB,"floor":F,"cap":0,"cores":[{"core":N,"start":S,"cur":C}...]},"last_return":null|
+   {"id":PUB,"ok":B,"why":"...","at_boot_s":N[,"unconfirmed":[0],"note":"..."][,"kinds":[...]]},"earlier_boot":null|{"boot":ID,
+   "uid":U,"id":PUB,"core":N|null,"co":V|null,"phase":"open|writing|applied|returning","start":[{"core":N,"co":V}...],"cur":[...],
+   "time":"YYYY-MM-DDTHH:MM:SSZ"|null(, D's members)}(, D's members)}. "write" is the CPU's write gate WITHOUT the reading
+   (cs_write_static: status never sends an SMU command); core / co of earlier_boot are the last write the record names (null:
+   none yet); time is when the record was last written (UTC). Status never takes cpu_mu (a snapshot) */
 void bcp_status_json(bd_buf *o, unsigned uid);
 /* the record's text: 0 = every line known (or accepted by chain D's rec_key), once, well formed, and rec_final agrees; -1 = not
    to be trusted (why) */
@@ -101,11 +141,19 @@ typedef struct {
     int  (*rec_final)(char *why, size_t n);                               /* (c) at the end of EVERY record check, an early refusal
                                                                             too (reset there what rec_key kept): D's all-or-none
                                                                             check; its result counts only when A trusted the rest */
-    void (*load)(int same_boot);                                          /* (d) Task 8: restore D's part on a same-boot restart */
+    void (*load)(int same_boot);                                          /* (d) Task 8: restore D's part on a same-boot restart
+                                                                            (1, after A restored its session from the record - D's
+                                                                            rec_key saw D's lines just before), or 0 when the record
+                                                                            was of an earlier boot (moved to cpu-co-prev). Under
+                                                                            cpu_mu; never called when no record was found or it
+                                                                            could not be trusted */
     int  (*ret_after_co)(const char *reason, bd_buf *kinds);              /* (e) after A's CO pass: D's return; appends its
                                                                             ,{"kind":...} entries to last_return's "kinds" */
-    void (*status)(bd_buf *o, unsigned uid);                              /* (f) Task 8: members inside "cpu" */
-    void (*earlier)(bd_buf *o, const char *rec_text);                     /* (g) Task 8: members inside "earlier_boot" */
+    void (*status)(bd_buf *o, unsigned uid);                              /* (f) Task 8: members inside "cpu" (,"member":...),
+                                                                            after A's; never under cpu_mu or snap_mu: D keeps its
+                                                                            own snapshot */
+    void (*earlier)(bd_buf *o, const char *rec_text);                     /* (g) Task 8: members inside "earlier_boot", after A's;
+                                                                            rec_text = cpu-co-prev's whole text (D's lines too) */
 } bcp_ext;
 /* one D call line in srs_burnerd.c (NULL = none); the pointer is kept, so e must live as long as the service */
 void bcp_register_ext(const bcp_ext *e);

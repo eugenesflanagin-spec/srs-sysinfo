@@ -34,3 +34,32 @@ Task 7 of the CO search (4.0 chain A): srs-burnerd's CPU CO session.
   applied), and two writers lock the settings folder.
 - Tests: `tests/burnerd-co-write-test.sh` (run from `tests/burnerd-write-test.sh`, with goldens in `tests/burnerd_cpu_golden`),
   `t_parse_cpu_methods`, `t_bcp_record_ok`, `t_dispatch_ext`, seven `a-cpu-*` fuzz seeds and a record seed.
+
+Task 8 of the CO search (4.0 chain A): the watchdog, restarts, the earlier boot, status and protocol 1.7.
+
+- **The start values go back without the window.** When the client of a CPU CO session sends no heartbeat for 20 s (the window
+  crashed, was killed or hangs), srs-burnerd's own thread puts the start values back at once - no request from anyone is
+  needed - and says the outcome in `status` (`cpu.last_return`) and the log.
+- **A return that failed is tried again** every 30 s for 10 minutes (another tool held its SMU lock, the SMU was busy). While it
+  is due, the session shows as `returning`, and a new session cannot begin (`cpu-return-failed`); once a retry succeeds, a new
+  session may begin again in the same boot. After 10 minutes it is given up loudly: restart the PC to get the BIOS values back.
+- **A restart of the service in the same boot** (a package update, socket activation) brings the session back from its record:
+  its client has the heartbeat time to answer, else the start values go back. A session whose return had failed is tried again
+  at once. A stop (SIGTERM) waits for a request at work, then refuses CPU requests; the record stays and nothing is written.
+- **The PC went down while SRS had changed a CO**: the record of that earlier boot is kept as `cpu-co-prev` and shown in
+  `status` as `earlier_boot` (core, value, phase, start values, time) - never written back, because the BIOS values are back by
+  themselves - until the same user begins a new session. Before, a session could not begin again even after a real reboot.
+  A record that cannot be trusted is never used as a session (an earlier boot's is moved aside to `cpu-co-bad`; `--remove`
+  drops it with the other two).
+- **Protocol 1.7** (`cpu-co-tune-v1`): `status` has a `"cpu"` block with the CPU agreement, the floor, whether this CPU may be
+  written (checked without any SMU command) and why not, the session, the last return and the earlier boot.
+- Every return runs off the service's main loop, so systemd's watchdog is fed all through it, and no try of a return begins
+  more than 6 s after it began. The check of who holds another tool's lock reads `/proc/locks` within 300 ms and believes at
+  most 4 MB of it (was: no time limit, 64 MB and a copy); past either, the lock counts and nothing is written.
+- `co-unreadable` is told apart from `cpu-read-only` by a typed reason, no longer by the words of the message.
+- Tests: `tests/burnerd-co-write-test.sh` (gui-dies, heartbeat-keeps, return-fails, cpu-session-returning, the retry,
+  restart-same-boot, not-yours and root's exemption, sigterm, restart-new-boot, earlier-boot-writing / -cleared, an untrusted
+  record, status-1.7, unknown-method-list, the watchdog ping during a return, a stalled and an oversized `/proc/locks`, chain D's
+  hooks with the stub), `cs_write_gate_r` / `cs_write_static` in `cpu_smu_unit`, the SRS-only methods in
+  `tests/burnerd-conformance.py`, `hold-cpu` in `tests/burnerd-client.py`, a `cpu17` mode in `tests/fake-srs-burnerd.py`, twelve
+  more `a-cpu-*` fuzz seeds.

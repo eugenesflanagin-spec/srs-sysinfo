@@ -8,6 +8,9 @@
  *   rec_key      accepts "stub_key = 1" only
  *   rec_final    -1 unless that line was there (all or none); it also forgets it, for the next record
  *   ret_after_co logs "stub ext: ret_after_co (REASON)" and appends {"kind":"stub","ok":true} to "kinds"
+ *   load         (Task 8) logs "stub ext: load (same_boot N)"
+ *   status       (Task 8) appends "stub_status":true inside status "cpu"
+ *   earlier      (Task 8) appends "stub_earlier":true inside "earlier_boot"
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../burnerd_cpu.h"
@@ -45,7 +48,11 @@ static int s_ret_after_co(const char *reason, bd_buf *kinds)
     return 0;
 }
 
-static const bcp_ext stub = { s_begin, s_dispatch, s_rec_put, s_rec_key, s_rec_final, NULL, s_ret_after_co, NULL, NULL };
+static void s_load(int same_boot) { fprintf(stderr, "<5>srs-burnerd: stub ext: load (same_boot %d)\n", same_boot); }
+static void s_status(bd_buf *o, unsigned uid) { (void)uid; bd_puts(o, ",\"stub_status\":true"); }
+static void s_earlier(bd_buf *o, const char *rec_text) { bd_puts(o, rec_text && strstr(rec_text, "stub_key = 1") ? ",\"stub_earlier\":true" : ",\"stub_earlier\":false"); }
+
+static const bcp_ext stub = { s_begin, s_dispatch, s_rec_put, s_rec_key, s_rec_final, s_load, s_ret_after_co, s_status, s_earlier };
 
 const bcp_ext *bcp_test_stub_ext(void) { return &stub; }
 int bcp_test_stub_dispatched(void) { return dispatched; }

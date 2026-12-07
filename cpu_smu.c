@@ -22,6 +22,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -266,7 +267,7 @@ int cs_smu_writes_enabled(void) { return __atomic_load_n(&smu_writes_on, __ATOMI
 
 static int gate_static(const char *root, const cs_family *f, ct_core *c, int *n, int *ccd, int *cin, char *why, size_t wn);
 static int read_small(const char *path, char *b, size_t n);
-static int read_whole(const char *path, char **buf, size_t *len, size_t max);
+static int read_whole(const char *path, char **buf, size_t *len, size_t max, long long end_ms);
 
 /* (fix round 4) is (ccd, slot) one of the n cores as cs_layout numbered them? Returns how many cores that CCD has (0 = no
    such CCD), *found = 1 when the slot is one of them */
@@ -710,11 +711,12 @@ static void precheck_why(const cs_read *pre, char *why, size_t n)
     else snprintf(why, n, "%s", pre->why[0] ? pre->why : "the CO cannot be read or written on this CPU");
 }
 
-int cs_write_gate(const char *root, cs_read *start, char *why, size_t n)
+int cs_write_gate_r(const char *root, cs_read *start, int *reason, char *why, size_t n)
 {
     ct_core *c;
     int ccd[CT_MAX_CORES], cin[CT_MAX_CORES], nc = 0;
     why[0] = 0;
+    *reason = CS_WG_READ_ONLY;
     if (!cs_precheck(root, start)) { precheck_why(start, why, n); return 0; }
     if (!(c = calloc(CT_MAX_CORES, sizeof *c))) { snprintf(why, n, "out of memory"); return 0; }
     if (!gate_static(root, cs_family_of(start->codename), c, &nc, ccd, cin, why, n)) { free(c); return 0; }
@@ -723,9 +725,35 @@ int cs_write_gate(const char *root, cs_read *start, char *why, size_t n)
         char w[240];
         snprintf(w, sizeof w, "%s", start->why);
         snprintf(why, n, "the CO could not be read: %s", w[0] ? w : cs_short(start->state));
+        *reason = CS_WG_UNREADABLE;
         return 0;
     }
+    *reason = CS_WG_OK;
     return 1;
+}
+
+int cs_write_gate(const char *root, cs_read *start, char *why, size_t n)
+{
+    int reason;
+    return cs_write_gate_r(root, start, &reason, why, n);
+}
+
+int cs_write_static(const char *root, char *why, size_t n)
+{
+    cs_read *pre = malloc(sizeof *pre);
+    ct_core *c;
+    int ccd[CT_MAX_CORES], cin[CT_MAX_CORES], nc = 0, ok = 0;
+    why[0] = 0;
+    if (!pre) { snprintf(why, n, "out of memory"); return 0; }
+    if (!cs_precheck(root, pre)) precheck_why(pre, why, n);   /* (sends nothing: the driver's folder and its codename file) */
+    else if (!(c = calloc(CT_MAX_CORES, sizeof *c))) snprintf(why, n, "out of memory");
+    else {
+        ok = gate_static(root, cs_family_of(pre->codename), c, &nc, ccd, cin, why, n);
+        free(c);
+    }
+    if (ok) why[0] = 0;
+    free(pre);
+    return ok;
 }
 
 int cs_smu_set(const char *root, int core, int co, char *why, size_t n)
@@ -820,16 +848,24 @@ int cs_tool_lock(const char *root, size_t which, int wait_ms, long owner, int *f
     return -1;
 }
 
+static long long holder_ms(void)   /* CLOCK_MONOTONIC in ms: the holder check's deadline */
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 /* (fix round 2) the REAL uid in ROOT/proc/PID/status ("Uid:\treal\teffective\tsaved\tfs"; a user who runs a setuid program
-   keeps their real uid, so they cannot make a lock look root-held): 0 = read, -1 = not (no such process, or not readable) */
-static int pid_ruid(const char *root, long pid, long *uid)
+   keeps their real uid, so they cannot make a lock look root-held): 0 = read, -1 = not (no such process, not readable, not by
+   end_ms) */
+static int pid_ruid(const char *root, long pid, long *uid, long long end_ms)
 {
     char p[600], *t, *u;
     size_t len;
     long r;
     int rc = -1;
     snprintf(p, sizeof p, "%s/proc/%ld/status", root, pid);
-    if (read_whole(p, &t, &len, 1 << 20)) return -1;
+    if (read_whole(p, &t, &len, 64u << 10, end_ms)) return -1;
     if ((u = strstr(t, "\nUid:")) && sscanf(u + 5, "%ld", &r) == 1 && r >= 0) { *uid = r; rc = 0; }
     free(t);
     return rc;
@@ -837,28 +873,38 @@ static int pid_ruid(const char *root, long pid, long *uid)
 
 /* (fix round 2) a /proc file read to its end: /proc/locks is a seq_file, and one read() gives only its first page or so. Read
    until read() returns 0; a read error, a file larger than max, or text that does not end with a newline (cut short) is -1.
-   *buf (malloc'd, NUL-terminated) and *len on 0. The test build also takes a FIFO there (short reads served by the test) */
-static int read_whole(const char *path, char **buf, size_t *len, size_t max)
+   (4.0 Task 8) Bounded in time too: opened without blocking, and each read waits (poll) only until end_ms (CLOCK_MONOTONIC ms);
+   a file whose end has not come by then (a stalled writer) is -1 - "not known". *buf (malloc'd, NUL-terminated, at most max
+   bytes) and *len on 0. The test build also takes a FIFO there (short reads, or a stall, served by the test) */
+static int read_whole(const char *path, char **buf, size_t *len, size_t max, long long end_ms)
 {
     struct stat st;
     size_t cap = 8192, n = 0;
     char *b, *nb;
     ssize_t r;
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY | O_NONBLOCK);
     *buf = NULL;
     *len = 0;
     if (fd < 0) return -1;
     if (fstat(fd, &st) || !(S_ISREG(st.st_mode) || (testing() && S_ISFIFO(st.st_mode)))) { close(fd); return -1; }
+    if (cap > max) cap = max;
     if (!(b = malloc(cap))) { close(fd); return -1; }
     for (;;) {
+        struct pollfd pf = { fd, POLLIN, 0 };
+        long long left = end_ms - holder_ms();
+        int pr;
         if (n + 1 >= cap) {
-            if (cap >= max) { free(b); close(fd); return -1; }   /* larger than any /proc/locks SRS believes: not known */
+            if (cap >= max) { free(b); close(fd); return -1; }   /* larger than any file SRS believes: not known */
             cap = cap * 2 > max ? max : cap * 2;
             if (!(nb = realloc(b, cap))) { free(b); close(fd); return -1; }
             b = nb;
         }
+        if (left <= 0) { free(b); close(fd); return -1; }   /* out of time: not known */
+        if ((pr = poll(&pf, 1, left > 1000 ? 1000 : (int)left)) < 0 && errno == EINTR) continue;
+        if (pr < 0) { free(b); close(fd); return -1; }
+        if (!pr) continue;   /* (the deadline is checked above) */
         r = read(fd, b + n, cap - 1 - n);
-        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && (errno == EINTR || errno == EAGAIN)) continue;
         if (r < 0) { free(b); close(fd); return -1; }
         if (!r) break;
         n += (size_t)r;
@@ -873,39 +919,45 @@ static int read_whole(const char *path, char **buf, size_t *len, size_t max)
 
 int cs_tool_lock_holder(const char *root, size_t which, long owner, long *uid)
 {
-    char p[600], *t, *line, *sv = NULL;
+    char p[600], *t;
     struct stat st;
     unsigned maj, mnr;
     unsigned long long ino;
     size_t len;
+    long long end = holder_ms() + CS_HOLDER_MS;   /* (4.0 Task 8) every read of this check together */
     int pass, matched = 0, rootseen = 0, unknown = 0, others = 0;
     *uid = -1;
     if (which >= cs_tool_nlocks || !root || (testing() && (root[0] != '/' || !root[1]))) return -1;
     snprintf(p, sizeof p, "%s%s", root, cs_tool_locks[which].path);
     if (lstat(p, &st)) return -1;
     snprintf(p, sizeof p, "%s/proc/locks", root);
-    /* 64 MB: about a million lock lines - far beyond any desktop; a larger file is "not known" (the lock counts) */
-    if (read_whole(p, &t, &len, 64u << 20)) return -1;
+    /* CS_LOCKS_MAX (4 MB): far beyond any desktop; a larger file is "not known" (the lock counts) */
+    if (read_whole(p, &t, &len, CS_LOCKS_MAX, end)) return -1;
     /* "1: FLOCK  ADVISORY  WRITE PID MAJ:MIN:INODE 0 EOF" (fs/locks.c lock_get_status, major and minor in hex); "N: -> ..." is a
        waiter, not a holder. Pass 0 matches dev:inode exactly. Pass 1 (only when nothing matched) the inode alone: a holder found
-       that way is never taken as identified - it can only make the lock count (root) or stay unknown */
+       that way is never taken as identified - it can only make the lock count (root) or stay unknown. (4.0 Task 8) Each line is
+       copied to a small buffer in turn: the file itself is never copied */
     for (pass = 0; pass < 2 && !matched; pass++) {
-        char *copy = strdup(t);
-        if (!copy) { free(t); return -1; }
-        for (line = strtok_r(copy, "\n", &sv); line; line = strtok_r(NULL, "\n", &sv)) {
-            char kind[16], dev[64];
+        const char *q = t, *e = t + len;
+        while (q < e) {
+            const char *nl = memchr(q, '\n', (size_t)(e - q));
+            size_t ll = nl ? (size_t)(nl - q) : (size_t)(e - q);
+            char line[256], kind[16], dev[64];
             long pid, u;
+            if (ll >= sizeof line) { unknown = 1; q += ll + 1; continue; }   /* no lock line is that long: doubt - the lock counts */
+            memcpy(line, q, ll);
+            line[ll] = 0;
+            q += ll + 1;
             if (strstr(line, "->")) continue;
             if (sscanf(line, "%*[^:]: %15s %*s %*s %ld %63s", kind, &pid, dev) != 3 || strcmp(kind, "FLOCK")) continue;
             if (sscanf(dev, "%x:%x:%llu", &maj, &mnr, &ino) != 3 || ino != (unsigned long long)st.st_ino) continue;
             if (!pass && (maj != major(st.st_dev) || mnr != minor(st.st_dev))) continue;
             matched = 1;
-            if (pid <= 0 || pid_ruid(root, pid, &u)) { unknown = 1; continue; }   /* a dead pid (its child may hold it): unknown */
+            if (pid <= 0 || pid_ruid(root, pid, &u, end)) { unknown = 1; continue; }   /* a dead pid (its child may hold it), or out of time: unknown */
             if (u == owner) rootseen = 1;
             else if (pass) unknown = 1;   /* (found by the inode alone: never "identified") */
             else { others = 1; *uid = u; }
         }
-        free(copy);
     }
     free(t);
     if (rootseen) { *uid = owner; return 2; }

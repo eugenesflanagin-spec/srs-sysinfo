@@ -20,6 +20,8 @@
                                                 @TOKEN@ replaced by the session's name; every answer goes to OUT (one per
                                                 line, flushed); then a heartbeat every SECONDS (0 = none) until it is
                                                 killed - the test kills it (kill -9) to play a crashed window
+    burnerd-client.py hold-cpu SOCKET OUT SECONDS BEGIN-LINE [LINE...]
+                                                (4.0) the same for a CPU CO session: the heartbeat is cpu_co_heartbeat
 
 It talks only to the socket paths it is given (the test's scratch folder). It never touches a GPU or a real service.
 
@@ -199,7 +201,8 @@ def main():
             t.join()
         for a in out:
             print(a)
-    elif mode == "hold":
+    elif mode in ("hold", "hold-cpu"):
+        beat = "cpu_co_heartbeat" if mode == "hold-cpu" else "tuning_session_heartbeat"
         s = conn(sys.argv[2])
         out = open(sys.argv[3], "a")
         every = float(sys.argv[4])
@@ -219,7 +222,7 @@ def main():
         while True:
             time.sleep(every if every > 0 else 3600)
             if every > 0:
-                s.sendall(('{"method":"tuning_session_heartbeat","session":"%s"}\n' % token).encode())
+                s.sendall(('{"method":"%s","session":"%s"}\n' % (beat, token)).encode())
                 ans, buf = readline(s, buf)
     else:
         sys.exit("unknown mode " + mode)

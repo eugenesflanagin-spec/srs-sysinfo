@@ -366,11 +366,11 @@ SRS_BURNERD_STATE=$BPC "$BIN" --remove >"$TMP/rc1" 2>&1; rc=$?
     && ! grep -q "CPU session is open" "$TMP/rc1" && ok "remove-cpu: --remove takes cpu_agreement out of cpu.conf and keeps cpu_co_floor, and says so; no session, no session warning" || { bad "remove-cpu: exit $rc"; cat "$TMP/rc1" "$CPUC"; }
 printf 'cpu_agreement = %s\ncpu_co_floor = -35\n' "$V" >| "$CPUC"
 "$BIN" --setup --user "$(id -un)" >/dev/null 2>&1
-printf 'core = 2\n' >"$BPC/cpu-co-session"; printf 'prev = 0\n' >"$BPC/cpu-co-prev"; chmod 600 "$BPC/cpu-co-session" "$BPC/cpu-co-prev"
+printf 'core = 2\n' >"$BPC/cpu-co-session"; printf 'prev = 0\n' >"$BPC/cpu-co-prev"; printf 'bad = 0\n' >"$BPC/cpu-co-bad"; chmod 600 "$BPC/cpu-co-session" "$BPC/cpu-co-prev" "$BPC/cpu-co-bad"
 SRS_BURNERD_STATE=$BPC "$BIN" --remove >"$TMP/rc2" 2>&1; rc=$?
-[ $rc = 0 ] && grep -q "a CPU session is open; restart the PC to be sure the BIOS values are back" "$TMP/rc2" && ! grep -qi "CO session" "$TMP/rc2" && [ ! -e "$BPC/cpu-co-session" ] && [ ! -e "$BPC/cpu-co-prev" ] \
-    && grep -q "CPU session records the service kept (cpu-co-session, cpu-co-prev) are removed" "$TMP/rc2" \
-    && ok "remove-cpu: with an open CPU session it warns (\"a CPU session is open; restart the PC ...\") and drops cpu-co-session and cpu-co-prev, saying so" || { bad "remove-cpu with a session: exit $rc"; cat "$TMP/rc2"; ls "$BPC"; }
+[ $rc = 0 ] && grep -q "a CPU session is open; restart the PC to be sure the BIOS values are back" "$TMP/rc2" && ! grep -qi "CO session" "$TMP/rc2" && [ ! -e "$BPC/cpu-co-session" ] && [ ! -e "$BPC/cpu-co-prev" ] && [ ! -e "$BPC/cpu-co-bad" ] \
+    && grep -q "CPU session records the service kept (cpu-co-session, cpu-co-prev, cpu-co-bad) are removed" "$TMP/rc2" \
+    && ok "remove-cpu: with an open CPU session it warns (\"a CPU session is open; restart the PC ...\") and drops cpu-co-session, cpu-co-prev and (Task 8) cpu-co-bad, saying so" || { bad "remove-cpu with a session: exit $rc"; cat "$TMP/rc2"; ls "$BPC"; }
 rm -f "$CPUC"; "$BIN" --setup --user "$(id -un)" --accept-cpu-agreement=$V >/dev/null 2>&1
 "$BIN" --remove >/dev/null 2>&1; [ ! -e "$CPUC" ] && ok "remove-cpu: a cpu.conf that held only the agreement goes with it" || bad "cpu.conf left with nothing in it"
 rm -rf "$BPC" "$TBD2" "$CPUC" "$LIMF" "$CONF"; allow "$ME"
@@ -399,8 +399,8 @@ smu = [p for p in paths if "ryzen_smu" in p]
 assert smu == ["-/sys/kernel/ryzen_smu_drv/smu_args", "-/sys/kernel/ryzen_smu_drv/rsmu_cmd"], smu
 assert all(p.startswith("-/sys/class/drm/card") for p in paths if p not in smu)
 PYU
-jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] == 6 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.6, read-only (no agreement), test build"
-jsok "$TMP/st.json" 'd["result"]["capabilities"] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1", "cpu-co-read-v1"]' "status: the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile, the fan, NVIDIA (untested), the CPU's CO read (3.2)"
+jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] >= 7 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.7 or later (4.0: never == 7, later chains raise it), read-only (no agreement), test build"
+jsok "$TMP/st.json" 'd["result"]["capabilities"] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1", "cpu-co-read-v1", "cpu-co-tune-v1"][:16] == d["result"]["capabilities"][:16]' "status: the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile, the fan, NVIDIA (untested), the CPU's CO read (3.2), the CPU CO session (4.0; later chains append theirs)"
 jsok "$TMP/st.json" 'd["result"]["writes_locked"]["code"] == "no-agreement"' "status: changes locked, no agreement"
 jsok "$TMP/st.json" 'd["result"]["session"] is None and d["result"]["profile"] is None and d["result"]["boot_profile"] is None and d["result"]["unclean_shutdown"] is None and d["result"]["version"] == d["result"]["build"]' "status: no session, no profile, no start-up profile, no unclean shutdown seen"
 ask '{"method":"gpu_capabilities"}' >"$TMP/c.json"

@@ -802,11 +802,11 @@ a refusal has
 Read requests:
 .TP
 .B status
-version, protocol (1.6), abilities
+version, protocol (1.7; a client checks 1.7 or later and the abilities), abilities
 .RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ", " amd-tuning-v1 ", "
 .BR amd-lact-gate-v1 ", " amd-sclk-ceiling-v1 ", " amd-limits-file-v1 ", " gpu-reset-defaults-v1 ", "
 .BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ", " boot-profile-v1 ", " fan-curve-v1 ", "
-.BR nvidia-tuning-v1 ", " cpu-co-read-v1 ),
+.BR nvidia-tuning-v1 ", " cpu-co-read-v1 ", " cpu-co-tune-v1 ),
 the start-up profile
 .RB ( """boot_profile""" ", null when none) and " """unclean_shutdown"""
 (null, or {} when an earlier boot ended without a clean stop after a change by SRS; no boot id is given or logged;
@@ -974,8 +974,10 @@ a CO write goes only through the CPU CO session below (4.0).
 (4.0, chain A) [co_floor -50..0] [ignore_smu_tool]: begins the one CPU CO session (separate from the GPU's). It needs the
 CPU agreement in
 .I cpu.conf
-(no-cpu-agreement, cpu-conf-bad; nothing touches the SMU before these), one session at a time (cpu-session-active), no session after a return that failed in this boot or over a kept record
-(cpu-return-failed: restart the PC; the record is never overwritten), no
+(no-cpu-agreement, cpu-conf-bad; nothing touches the SMU before these), no session after a return that failed in this boot (until a
+retry of it succeeds), over a record that cannot be trusted, or over a kept record
+(cpu-return-failed: restart the PC; the record is never overwritten), one session at a time (cpu-session-active,
+cpu-session-returning), no
 other SMU program running unless the user chose to carry on (smu-tool-running names it; ignore_smu_tool true), a CPU that
 may be written (cpu-read-only with why: only Zen 4 desktop Raphael with one CCD and all 8 cores), a reading of every core
 (co-unreadable) and its record written (state-unwritable). The session's floor is cpu.conf's, made stricter by co_floor
@@ -995,15 +997,23 @@ every SMU write; then the set, then EVERY core is read back and compared as a wh
 puts the start values back at once: readback-mismatch or write-failed, with returned and differs (core, want, got).
 .TP
 .B cpu_co_heartbeat
-session: {"state":"open"}.
+session: {"state":"open"}. Any request naming the session counts as one, also when it ends. With none for 20 s the
+service's own thread gives the session up and puts the start values back at once (no quiet wait, no client needed). A return
+that failed leaves the session "returning" (every request naming it: cpu-session-returning) and is tried again every 30 s for
+10 minutes; after that it is given up loudly and its record stays. A return never runs on the service's main loop, so
+systemd's watchdog is fed all through it; no try of a return begins more than 6 s after it began.
 .TP
 .B cpu_co_session_end
 session: always puts the start values back (each core whose read value differs, up to 3 tries, every core read back;
 it waits at most 3 s in all for other tools' locks and never writes while one is held by a root process - a lock whose every holder is
 positively identified (/proc/locks read to its end, a live pid, its REAL uid) as not root is ignored for the return and
 logged; a dead pid, an unreadable or cut-short /proc/locks, or any doubt counts as held; a set still refuses any holder):
-returned true and cores, or returned false with why ("restart the PC to get the BIOS values back"). status shows "cpu"
-(agreement, floor, floor_source, session, last_return). A CPU change never notes "tuned": the GPU start-up profile is not
+returned true and cores, or returned false with why ("restart the PC to get the BIOS values back"). The holder check reads
+/proc/locks within 300 ms and believes at most 4 MB of it; past either, the holder is not known and the lock counts. status
+shows "cpu" (protocol 1.7): agreement, floor, floor_source, write (ok or read-only: the CPU's write gate checked without
+reading the CO, so status never sends an SMU command) and write_why, session (state open or returning, uid, id, floor, cap,
+cores with start and cur), last_return, earlier_boot (null, or the record of an EARLIER boot: boot, uid, id, core and co of
+its last write, phase, start, cur, time in UTC). A CPU change never notes "tuned": the GPU start-up profile is not
 skipped because of it.
 .TP
 .B gpu_apply_locked_core_clock
@@ -1149,7 +1159,7 @@ never mix: each holds a lock on the settings folder (flock) while it reads, edit
 .I cpu-co-session
 is in the state folder) it prints a WARNING first: "a CPU session is open; restart the PC to be sure the BIOS values are back";
 it then removes the records
-.IR cpu-co-session " and " cpu-co-prev
+.IR cpu-co-session ", " cpu-co-prev " and " cpu-co-bad
 and says so.
 First of all it removes the unit's NVIDIA drop-in
 .RI ( /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf ,
@@ -1336,6 +1346,21 @@ boot's id (0600, written by the service only).
 the start-up profile, and the note that the service changed a card in this boot (with the clean stop at shutdown),
 for the start-up profile's unclean-shutdown guard (0600; see THE START-UP PROFILE).
 .TP
+.I /var/lib/srs-burnerd/cpu-co-session
+.TQ
+.I /var/lib/srs-burnerd/cpu-co-prev
+.TQ
+.I /var/lib/srs-burnerd/cpu-co-bad
+(4.0) the open CPU CO session (its user, its start values and what SRS has put on each core, written before every SMU write;
+0600, the service's only). At the service's start, the record of THIS boot brings the session back (its client has 20 s to
+answer, else the start values go back; a session whose return had failed is tried again at once). The record of an EARLIER boot
+means the PC went down while SRS had changed a CO: it becomes
+.I cpu-co-prev
+(nothing is written: the BIOS values are back by themselves), shown in status as earlier_boot until the same user begins a new
+session. A record that cannot be trusted is never used: of an earlier boot (its boot line says so) it is moved aside to
+.IR cpu-co-bad ;
+otherwise it is left as it is and no CPU session begins (restart the PC; remove it by hand if it stays after the restart).
+.TP
 .I /var/lib/srs-burnerd/fan-staged
 the cards marked fan-staged in this boot, with the boot's id (0600; see THE FAN); removed when no card is marked.
 .TP
@@ -1379,6 +1404,8 @@ factory, injected failures). Only that build reads the test switches (SRS_TESTIN
 SRS_BURNERD_SOCKET, SRS_BURNERD_CONFIG, SRS_BURNERD_SYSTEMCTL, SRS_BURNERD_STATE, SRS_BURNERD_TEST_UEVENTS \(em a
 text file of made-up kernel device events read instead of the netlink socket, which the test build never opens \(em
 SRS_BURNERD_TEST_HEARTBEAT_MS, SRS_BURNERD_TEST_QUIET_MS, SRS_BURNERD_TEST_STALE_MS, SRS_BURNERD_TEST_GIVE_UP_MS,
+and for the CPU CO session SRS_BURNERD_TEST_CPU_RETRY_MS (how often a failed return is tried again),
+SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER, SRS_BURNERD_TEST_LOCK_OWNER_UID and SRS_BURNERD_TEST_EXT (and SIGUSR2),
 and for NVIDIA SRS_BURNERD_TEST_NVML_LIB / SRS_BURNERD_TEST_NVAPI_LIB \(em an absolute stand-in library, nothing
 without one \(em, SRS_BURNERD_TEST_DROPIN \(em where \-\-setup writes the NVIDIA drop-in \(em and
 SRS_BURNERD_TEST_CAPDROP=1 \(em try the capability drop at the start, which the test build, having no capability,

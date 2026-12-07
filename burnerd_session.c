@@ -357,6 +357,27 @@ void bs_state_drop(const char *name)
     file_name(path, sizeof path, name, NULL);
     drop_file(path);
 }
+int  bs_state_rename(const char *from, const char *to)
+{
+    char a[300], b[300];
+    int dfd;
+    if (!C.disk) { errno = ENOENT; return -1; }
+    file_name(a, sizeof a, from, NULL);
+    file_name(b, sizeof b, to, NULL);
+    if (rename(a, b)) return -1;
+    if ((dfd = open(C.dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) { fsync(dfd); close(dfd); }
+    return 0;
+}
+int  bs_state_mtime(const char *name, long long *sec)
+{
+    char path[300];
+    struct stat st;
+    if (!C.disk) return -1;
+    file_name(path, sizeof path, name, NULL);
+    if (lstat(path, &st)) return -1;
+    *sec = (long long)st.st_mtime;
+    return 0;
+}
 
 typedef struct {
     char boot[64], token[BD_TOKEN_LEN + 1], pci[16], card[16];

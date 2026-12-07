@@ -810,6 +810,8 @@ static void t_bcp_record_ok(void)
     int i;
     rec_want("good", 0, -1, -1, NULL, NULL, NULL);
     rec_want("no tools (-)", 0, -1, -1, "tools", "tools = -\n", NULL);
+    rec_want("phase writing", 0, -1, -1, "phase", "phase = writing\n", NULL);
+    rec_want("(Task 8) phase returning, the return's own write named (the kept evidence of a failed return)", 0, -1, -1, "phase", "phase = returning\n", NULL);
     {   /* phase open, no write yet: write_core -1, write_co 0, cur = start */
         static const char open_rec[] = "boot = 0123abcd-4567-89ab-cdef-0123456789ab\nuid = 1000\ntoken = 0123456789abcdef0123456789abcdef\n"
             "pub = 0123456789abcdef\nfloor = -30\ncap = 0\nstart = 0:-10,1:-10\ncur = 0:-10,1:-10\nphase = open\nwrite_core = -1\n"

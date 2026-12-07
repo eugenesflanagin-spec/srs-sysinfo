@@ -38,8 +38,13 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
               "status" is answered only after 1.5 s (longer than SRS waits for it); FAKE_END_FAIL=CODE - an end with the start values back
               ("restore": "start") is answered with an error of that code (the session is over: no second try).
     locked    like tuning, but its changes are locked (no-agreement): every change is refused with that code
+    cpu17     (4.0, protocol 1.7) a service with the CPU CO session (cpu-co-read-v1, cpu-co-tune-v1; status "cpu" in its 1.7
+              shape: agreement, floor, write ok, session, last_return, earlier_boot) that plays ONE session on a made-up
+              8-core CPU at -10: cpu_co_session_begin, cpu_co_set (Core 0-7, CO -30..0 or the core's start; every core read
+              back), cpu_co_heartbeat, cpu_co_session_end (the start values back) - each request logged, refusals in the
+              service's words (no-session, outside-limits, no-such-core, cpu-session-active). It writes nothing anywhere
 
-In every mode but tuning and locked, any request other than "status" and "gpu_capabilities" is logged and refused: the
+In every mode but tuning, locked and cpu17, any request other than "status" and "gpu_capabilities" is logged and refused: the
 test then fails, because SRS may only ever send those two there. Prints "ready" when it listens; ends on SIGTERM.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -208,6 +213,49 @@ def change(req, card, log, mode, allow_lact):
                                    "changed": wrote, "also_committed": {}, "note": ""}}
 
 
+# (4.0, mode cpu17) the CPU CO session the fake plays: one at a time, 8 cores starting at -10
+CPU_METHODS = ("cpu_co_session_begin", "cpu_co_set", "cpu_co_heartbeat", "cpu_co_session_end")
+CPU = {"session": None, "id": None, "cur": None, "last": None}
+CPU_START = [-10] * 8
+
+
+def cpu_cores(vals):
+    return [{"core": i, "co": v} for i, v in enumerate(vals)]
+
+
+def cpu_status():
+    s = None
+    if CPU["session"]:
+        s = {"state": "open", "uid": os.getuid(), "id": CPU["id"], "floor": -30, "cap": 0,
+             "cores": [{"core": i, "start": CPU_START[i], "cur": v} for i, v in enumerate(CPU["cur"])]}
+    return {"agreement": 1, "floor": -30, "floor_source": "default", "write": "ok", "write_why": "", "session": s,
+            "last_return": CPU["last"], "earlier_boot": None}
+
+
+def cpu_answer(req, method):
+    if method == "cpu_co_session_begin":
+        if CPU["session"]:
+            return {"ok": False, "code": "cpu-session-active", "error": "a CPU CO session is open (the fake service): only one at a time"}
+        CPU["session"], CPU["id"], CPU["cur"] = "%032x" % (0xc0 + os.getpid()), "%016x" % (0xc0 + os.getpid()), list(CPU_START)
+        return {"ok": True, "result": {"session": CPU["session"], "id": CPU["id"], "floor": -30, "cap": 0, "start": cpu_cores(CPU_START),
+                                       "smu_tools": None, "kept_on_disk": True}}
+    if not CPU["session"] or req.get("session") != CPU["session"]:
+        return {"ok": False, "code": "no-session", "error": "no CPU CO session of that name is open (the fake service)"}
+    if method == "cpu_co_heartbeat":
+        return {"ok": True, "result": {"state": "open"}}
+    if method == "cpu_co_session_end":
+        CPU["session"], CPU["cur"] = None, None
+        CPU["last"] = {"id": CPU["id"], "ok": True, "why": "the start values are back on every core (read back)", "at_boot_s": 0}
+        return {"ok": True, "result": {"returned": True, "cores": cpu_cores(CPU_START)}}
+    core, co = req.get("core"), req.get("co")
+    if not isinstance(core, int) or isinstance(core, bool) or not 0 <= core <= 7:
+        return {"ok": False, "code": "no-such-core", "error": "this CPU has no Core %s in this session (Core 0 to 7)" % core}
+    if not isinstance(co, int) or isinstance(co, bool) or (co != CPU_START[core] and not -30 <= co <= 0):
+        return {"ok": False, "code": "outside-limits", "error": "CO %s for Core %d is outside this session's limits (-30 to 0)" % (co, core)}
+    CPU["cur"][core] = co
+    return {"ok": True, "result": {"core": core, "co": co, "readback": cpu_cores(CPU["cur"])}}
+
+
 def main():
     path, log, mode = sys.argv[1], sys.argv[2], sys.argv[3]
     cards = {"nvidia": [NVIDIA], "nocard": [], "nvhostile": [NVHOSTILE]}.get(mode, [AMD])
@@ -245,6 +293,11 @@ def main():
                 "writes_locked": {"code": "no-agreement", "why": "changes are locked: the GPU tuning agreement has not been accepted for "
                                   "this service"} if mode == "locked" else None,
                 "session": None, "profile": None}
+            if mode == "cpu17":   # (4.0) protocol 1.7: the CPU CO session
+                res["protocol_minor"] = 7
+                res["capabilities"] = CAPS + ["cpu-co-read-v1", "cpu-co-tune-v1"]
+                with lock:
+                    res["cpu"] = cpu_status()
             if os.path.exists(log + ".cc"):   # (owner F4 / F6) the service's CoolerControl answer, as srs-burnerd's status gives it:
                 with open(log + ".cc", encoding="utf-8") as f:   # STATE DEVICES (one line each) - the test sets it while this runs
                     cc = f.read().split("\n")
@@ -261,6 +314,9 @@ def main():
                     c["session"] = "yours" if STATE["session"] else "none"
                     c["reset_wait_s"] = 0
             return {"ok": True, "result": {"gpu_count": len(cards), "lact_running": False, "gpus": cards}}
+        if mode == "cpu17" and method in CPU_METHODS:
+            with lock:
+                return cpu_answer(req, method)
         if mode == "nvhostile" and method == "gpu_vf_snapshot":
             return {"ok": True, "result": {"pci": req.get("pci"), "shaped": "yes", "points": NV_POINTS, "note": LONG}}
         if tuning and method == "tuning_session_begin":

@@ -747,8 +747,9 @@ static void on_signal(int s) { (void)s; stop_now = 1; }
 static volatile sig_atomic_t hup_seen;
 static void on_hup(int s) { (void)s; hup_seen = 1; }
 #ifdef SRS_BURNERD_TEST
-/* the test build only: SIGUSR2 runs bcp_return_now("test") - the CPU session's whole return, as chain D's safety stops call it
-   (tests/burnerd-co-write-test.sh ext-return-now). The release build has no such signal */
+/* the test build only: SIGUSR2 asks for the CPU session's whole return (bcp_return_soon: Task 8 - run by the CPU session's thread,
+   so this loop keeps feeding systemd's watchdog), as chain D's safety stops call bcp_return_now (tests/burnerd-co-write-test.sh
+   ext-return-now). The release build has no such signal */
 static volatile sig_atomic_t usr2_seen;
 static void on_usr2(int s) { (void)s; usr2_seen = 1; }
 #endif
@@ -921,7 +922,7 @@ static int serve(void)
                             "automatic return, but a GPU reset is not seen\n", why);
         bs_configure(&bc);
         {   /* (4.0 chain A Task 7) the CPU CO session: its root, the state folder's owner, the heartbeat time and cpu.conf's gates.
-               Task 8 adds bcp_load and its thread next to bs_load / bs_start_thread */
+               (Task 8) bcp_load and its thread follow bs_load / bs_start_thread below */
             bcp_conf cc;
             memset(&cc, 0, sizeof cc);
             cc.root = P.root;
@@ -934,8 +935,10 @@ static int serve(void)
 #ifdef SRS_BURNERD_TEST
             if (P.test) {   /* the test build only: another stand-in owner of the tools' lock files, and record writes that fail */
                 const char *lo = getenv("SRS_BURNERD_TEST_LOCK_OWNER_UID"), *rf = getenv("SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER");
+                const char *rt = getenv("SRS_BURNERD_TEST_CPU_RETRY_MS");   /* (Task 8) a failed return tried again this often */
                 if (lo && *lo >= '0' && *lo <= '9') cc.lock_owner_uid = atol(lo);
                 if (rf && atoi(rf) > 0) cc.test_rec_fail_after = atoi(rf);
+                if (rt && atoi(rt) > 0) cc.test_retry_ms = atoi(rt);
             }
 #endif
             bcp_configure(&cc);
@@ -953,15 +956,18 @@ static int serve(void)
         bn_lost = rw_note_lost;
         bc_nv_fill = bd_nv_fill;
         bs_load();
+        bcp_load();   /* (4.0 Task 8) the CPU CO session's records: this boot's goes on, an earlier boot's becomes cpu-co-prev */
         bd_write_fan_load(P.root);   /* (3.0 phase 10 triple check: fan-staged survives a restart in the same boot) */
         bb_set_allowed(uid_listed);
         bb_load();   /* the start-up profile and its guards (3.0): an unclean end of the last boot, an apply that never ended */
         if (bs_start_thread()) fprintf(stderr, "<3>srs-burnerd: the tuning session's thread did not start: a silent client's card is NOT put back\n");
+        if (bcp_start_thread()) fprintf(stderr, "<3>srs-burnerd: the CPU CO session's thread did not start: a silent client's CPU is NOT put back\n");
     }
     logf_("SRS %s, GPU tuning service (changes locked until the agreement is accepted); listening on %s%s%s%s", SRS_VERSION, own ? P.socket : "the socket from systemd",
           P.test ? " (TEST BUILD, made-up /sys at " : "", P.test ? P.root : "", P.test ? ")" : "");
     if (P.test) logf_("ready");
-    sd_notify_("READY=1\nSTATUS=serving: 5 read, 8 write, 3 session, 3 start-up profile and 3 fan requests (AMD; NVIDIA untested), limits from " BD_CONFDIR "/" BD_LIMITS_NAME);
+    sd_notify_("READY=1\nSTATUS=serving: 5 read, 8 write, 3 session, 3 start-up profile and 3 fan requests (AMD; NVIDIA untested), the CPU's CO read and "
+               "4 CPU CO session requests (4.0), limits from " BD_CONFDIR "/" BD_LIMITS_NAME);
     while (!stop_now) {
         struct pollfd pf = { lfd, POLLIN, 0 };
         struct timespec ts, *tp = NULL;
@@ -981,7 +987,7 @@ static int serve(void)
         if (ppoll(&pf, 1, tp, &open_mask) <= 0) {
             if (hup_seen) { hup_seen = 0; logf_("SIGHUP: ignored (nothing to reload: the settings and the limits are read again at every request; stop the service with SIGTERM)"); }
 #ifdef SRS_BURNERD_TEST
-            if (usr2_seen) { usr2_seen = 0; bcp_return_now("test (SIGUSR2)"); }
+            if (usr2_seen) { usr2_seen = 0; bcp_return_soon("test (SIGUSR2)"); }   /* (Task 8: the CPU thread runs it, never this loop) */
 #endif
             continue;
         }
@@ -991,6 +997,7 @@ static int serve(void)
     sd_notify_("STOPPING=1");
     close(lfd);
     bs_stop_thread();   /* a return that runs now ends first (it holds the write lock); an open session stays on disk */
+    bcp_stop_thread();  /* (4.0 Task 8) the same for the CPU CO session: its record stays, nothing is written at the stop */
     /* a change that runs now is finished (or set back) first: it is never cut off half-way by the exit - with the reset
        watch still listening, so a GPU reset during that drain still stops its next write (triage #24: before, the watch
        was stopped first) */
@@ -1592,12 +1599,12 @@ static int session_warn_drop(void)
 }
 
 /* (3.3, Task 6) --remove, the CPU's part: an open CPU session is warned about first (the service is stopped, so nothing puts the
-   cores back by itself); its records (cpu-co-session, cpu-co-prev) are dropped and said so; cpu_agreement goes out of cpu.conf and
+   cores back by itself); its records (cpu-co-session, cpu-co-prev and - Task 8 - cpu-co-bad) are dropped and said so; cpu_agreement goes out of cpu.conf and
    everything else in it - cpu_co_floor and chain D's four limit lines - stays, as limits.conf stays, and that is said. The word is
    "a CPU session", not "a CO session": chain D's settings live in the same session */
 static void cpu_remove_part(void)
 {
-    static const char *const recs[] = { "cpu-co-session", "cpu-co-prev" };
+    static const char *const recs[] = { "cpu-co-session", "cpu-co-prev", "cpu-co-bad" };
     char p[300], why[300], l1[300];
     int agr, fl, fs, k, had_session = 0, dropped = 0;
     if (P.state[0]) {
@@ -1606,13 +1613,13 @@ static void cpu_remove_part(void)
         if (had_session)
             fprintf(stderr, "srs-burnerd: WARNING: a CPU session is open; restart the PC to be sure the BIOS values are back. Stopping the service "
                             "ends it, and the processor may keep the values SRS was trying until the PC restarts.\n");
-        for (k = 0; k < 2; k++) {
+        for (k = 0; k < 3; k++) {
             snprintf(p, sizeof p, "%s/%s", P.state, recs[k]);
             if (access(p, F_OK)) continue;
             if (unlink(p)) fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", p, strerror(errno));
             else dropped++;
         }
-        if (dropped) printf("The CPU session records the service kept (%s, %s) are removed.\n", recs[0], recs[1]);
+        if (dropped) printf("The CPU session records the service kept (%s, %s, %s) are removed.\n", recs[0], recs[1], recs[2]);
     }
     snprintf(l1, sizeof l1, "%s", P.cpu_conf);
     if (load_cpu_conf(&agr, &fl, &fs, why, sizeof why)) { fprintf(stderr, "srs-burnerd: %s. It is left as it is.\n", why); return; }
