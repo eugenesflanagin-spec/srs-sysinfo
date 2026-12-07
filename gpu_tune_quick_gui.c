@@ -36,6 +36,9 @@
 #include "gpu_tune_gui_dlg.h"
 #include "gpu_tune_run.h"
 #include "lact_api.h"
+#include "load_gate.h"   /* 4.0: lg_blocked(LG_BURNER_SEARCH) */
+
+#include <ctype.h>
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -432,6 +435,10 @@ static int run_blocked(qgui *Q, char *why, size_t n, int *fx)
     if (gtune_is_nvidia(g)) { snprintf(why, n, "Quick tune is for AMD cards in this version: use Try a setting."); return -1; }
     if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) { snprintf(why, n, "Accept the GPU tuning agreement first."); *fx = FX_UNLOCK; return -1; }
     if (Q->following || gtr_running(NULL, NULL, 0)) { snprintf(why, n, "A search or test is running (one at a time): its progress is shown below; Stop ends it."); return -1; }
+    if (lg_blocked(LG_BURNER_SEARCH, why, n)) {   /* 4.0 (Task 10): a CO search, Memory Test, a CPU check, the Core Cycler (any SRS) */
+        if (n) why[0] = (char)toupper((unsigned char)why[0]);
+        return -1;
+    }
     if (!gtune_can_write(Q->st, Q->idx, w, sizeof w)) { snprintf(why, n, "Nothing can be changed now: %s", w); return -1; }
     if (lact_test(Q) && !g->svc_allow_lact) {
         snprintf(why, n, "LACT is running, and your administrator does not allow \"Test anyway\" while it runs. Use Apply through LACT..., or "

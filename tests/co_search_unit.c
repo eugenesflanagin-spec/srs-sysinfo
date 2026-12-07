@@ -8,7 +8,21 @@
  *
  * SAFETY: no I/O at all - nothing is written to a CPU, no load runs.
  *
+ * Built with -DCO_RUN_UNIT it is the RUNNER's unit instead (co_run.c, 4.0 chain A Task 10):
+ *
+ *   dist/test/co-run-unit SRS-BURNERD-TEST FAKE-SYSFS.SO FAKE-SYSTEMCTL      (make test-co-search runs it too)
+ *
+ * whole searches against srs-burnerd's TEST build on the made-up SMU (tests/fake_sysfs.c, preloaded into the service only),
+ * in a scratch root, HOME, state folder and runtime folder under a mkdtemp folder in /tmp: the writes in order, the record
+ * before every write, safety stops, a program that starts mid-search, the heartbeat tied to progress, late machine-check
+ * errors, Stop, an unwritable record and the load gates both ways. SAFETY: never the installed service, the real socket, the
+ * real SMU or the zensmu / ruv locks; no sudo or pkexec. The loads are the Core Cycler's checked Integer load for 1 s
+ * (SRS_TEST_CYCLER_SECS=1) on CPU 0 or CPU 1, one at a time (owner Q10). The service it starts is ended by its PID.
+ *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifdef CO_RUN_UNIT
+#define _GNU_SOURCE
+#endif
 #include "co_search.h"
 
 #include <stdio.h>
@@ -20,6 +34,7 @@ static int fails, checks;
 /* a CHECK that prints when it passes too (the named assertions of each case) */
 #define SAY(c, msg) do { checks++; if (!(c)) { fails++; printf("  FAIL  %s  (%s:%d)\n", msg, __FILE__, __LINE__); } else printf("  ok    %s\n", msg); } while (0)
 
+#ifndef CO_RUN_UNIT
 /* ------------------------------------------------------------------ helpers */
 #define MAXLOG 4096
 typedef struct { int phase, kind, test_idx, set, state, want[16]; } rec;
@@ -1637,8 +1652,869 @@ static void t_csr_live_sequence(void)
     printf("        (8 000 searches, %d real FAILs reported)\n", fails_seen);
 }
 
-int main(void)
+#else
+/* ================================================================== the runner (co_run.c), CO_RUN_UNIT
+ * Built as dist/test/co-run-unit: whole searches against srs-burnerd's TEST build on the made-up SMU (tests/fake_sysfs.c,
+ * preloaded into the service only), in a scratch root / HOME / state folder / runtime folder. The made-up CPU is a Ryzen 7
+ * 7800X3D: 8 cores x 2 threads (the service's write gate needs all 8 cores of the CCD, ruling V1), every core at CO -10; the
+ * searches cover Core 0 and Core 1 only (cor_cfg.cores), one load (SRS_TEST_CO_LOADS=int) of 1 s (SRS_TEST_CYCLER_SECS=1) on
+ * one CPU at a time (CPU 0 or CPU 1). The service is started and stopped here, by its own PID; nothing else is touched. */
+#include "co_run.h"
+#include "cpu_tune.h"
+#include "cpu_agree.h"
+#include "cpu_loads.h"
+#include "cycler.h"
+#include "load_gate.h"
+#include "run_record.h"
+#include "sec.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+/* this process's other loads (load_gate.c's rows 1 and 3): stand-ins, as tests/load_gate_harness.c and tests/cycler_unit.c */
+static int g_burn, g_bench_other;
+int burn_active(void) { return g_burn; }
+int gpu_busy(void) { return 0; }
+int gtr_running(int *pid, char *run, size_t rn) { if (pid) *pid = 0; if (rn) run[0] = 0; return 0; }
+int bench_lock_other(char *who, size_t wn, int *pid)
 {
+    if (wn) snprintf(who, wn, "%s", g_bench_other ? "Memory bandwidth" : "");
+    if (pid) *pid = g_bench_other ? 4242 : 0;
+    return g_bench_other;
+}
+const srs_item sec_tools[1], sec_cpu[1], sec_machine[1], sec_sensors[1], sec_storage[1], sec_network[1], sec_os[1], sec_gpu[1],
+               sec_bus[1], sec_siv[1];
+
+static char T[64], R[200], SOCK[200], FLOG[200], SVST[200], KMSG[200], RECLOG[200], SRSST[200], DLOG[200], SMU[260];
+static const char *BIN, *SHIM, *SYSCTL;
+static pid_t DPID;
+
+static double mono(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+static void nap(double s)
+{
+    struct timespec ts = { (time_t)s, (long)((s - (double)(time_t)s) * 1e9) };
+    while (nanosleep(&ts, &ts) && errno == EINTR) { }
+}
+static void wr(const char *path, const char *text, size_t len)
+{
+    FILE *f = fopen(path, "w");
+    if (f) { fwrite(text, 1, len, f); fclose(f); }
+}
+static void wrs(const char *path, const char *text) { wr(path, text, strlen(text)); }
+/* mkdir -p of a formatted path */
+static void mkp(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void mkp(const char *fmt, ...)
+{
+    char p[600], *s;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(p, sizeof p, fmt, ap);
+    va_end(ap);
+    for (s = p + 1; *s; s++) if (*s == '/') { *s = 0; mkdir(p, 0755); *s = '/'; }
+    mkdir(p, 0755);
+}
+static void putf(const char *val, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void putf(const char *val, const char *fmt, ...)
+{
+    char p[600];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(p, sizeof p, fmt, ap);
+    va_end(ap);
+    wrs(p, val);
+}
+static char *slurp(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    char *b;
+    long n;
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    b = malloc((size_t)(n > 0 ? n : 0) + 1);
+    if (b) { b[fread(b, 1, (size_t)(n > 0 ? n : 0), f)] = 0; }
+    fclose(f);
+    return b;
+}
+static void rmrf_in(const char *dir)   /* our own mkdtemp folders only */
+{
+    char cmd[700];
+    if (strncmp(dir, T, strlen(T)) || strlen(T) < 12) return;
+    snprintf(cmd, sizeof cmd, "rm -rf '%s' && mkdir -p '%s' && chmod 700 '%s'", dir, dir, dir);
+    if (system(cmd)) { /* best effort */ }
+}
+
+/* ---- the made-up PC: a Ryzen 7 7800X3D, 8 cores x 2 threads (core i = CPUs i, i+8), one CCD, every core at CO -10 */
+static void machine(void)
+{
+    int i, t;
+    char b[32];
+    for (i = 0; i < 8; i++)
+        for (t = 0; t < 2; t++) {
+            int cpu = i + t * 8;
+            mkp("%s/sys/devices/system/cpu/cpu%d/topology", R, cpu);
+            mkp("%s/sys/devices/system/cpu/cpu%d/cache/index3", R, cpu);
+            mkp("%s/sys/devices/system/cpu/cpu%d/cpufreq", R, cpu);
+            snprintf(b, sizeof b, "%d", i);
+            putf(b, "%s/sys/devices/system/cpu/cpu%d/topology/core_id", R, cpu);
+            putf("0", "%s/sys/devices/system/cpu/cpu%d/topology/physical_package_id", R, cpu);
+            putf("0", "%s/sys/devices/system/cpu/cpu%d/topology/die_id", R, cpu);
+            snprintf(b, sizeof b, "%d,%d", i, i + 8);
+            putf(b, "%s/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", R, cpu);
+            putf("0", "%s/sys/devices/system/cpu/cpu%d/cache/index3/id", R, cpu);
+            putf("5100000", "%s/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", R, cpu);
+        }
+    mkp("%s/sys/devices/system/machinecheck/machinecheck0", R);
+    putf("1", "%s/sys/devices/system/machinecheck/machinecheck0/check_interval", R);   /* the late wait: 2 s */
+    mkp("%s/sys/class/hwmon/hwmon3", R);
+    putf("k10temp", "%s/sys/class/hwmon/hwmon3/name", R);
+    putf("71250", "%s/sys/class/hwmon/hwmon3/temp1_input", R);
+    mkp("%s/proc/sys/kernel/random", R);
+    putf("0123abcd-4567-89ab-cdef-0123456789ab\n", "%s/proc/sys/kernel/random/boot_id", R);
+    putf("processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: AMD Ryzen 7 7800X3D 8-Core Processor\n\n", "%s/proc/cpuinfo", R);
+    mkp("%s/run/lock", R);
+    mkp("%s/var/run", R);
+    mkp("%s/etc/systemd/system", R);
+}
+static void fake_co_all(int v)
+{
+    char p[300], b[800] = "";
+    int i;
+    for (i = 0; i < 8; i++) snprintf(b + strlen(b), sizeof b - strlen(b), "0x00%d00000 %d\n", i, v);
+    for (i = 0; i < 8; i++) snprintf(b + strlen(b), sizeof b - strlen(b), "0x10%d00000 -15\n", i);
+    snprintf(p, sizeof p, "%s/fake_co", SMU);
+    wrs(p, b);
+}
+static void driver(void)
+{
+    char p[300], z[24] = { 0 };
+    mkp("%s", SMU);
+    snprintf(p, sizeof p, "%s/codename", SMU); wrs(p, "20\n");
+    snprintf(p, sizeof p, "%s/smu_args", SMU); wr(p, z, 24);
+    snprintf(p, sizeof p, "%s/rsmu_cmd", SMU); wr(p, z, 4);
+    snprintf(p, sizeof p, "%s/mp1_smu_cmd", SMU); wr(p, z, 4);
+    fake_co_all(-10);
+}
+/* the CO of cores 0..7 as the made-up SMU holds them */
+static void cos8(int *v)
+{
+    char p[300], *b, *l;
+    int i;
+    for (i = 0; i < 8; i++) v[i] = 999;
+    snprintf(p, sizeof p, "%s/fake_co", SMU);
+    if (!(b = slurp(p))) return;
+    for (l = b; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
+        unsigned m;
+        int co;
+        if (sscanf(l, "0x%x %d", &m, &co) == 2 && !(m & 0xF00FFFFFu) && ((m >> 20) & 0xF) < 8) v[(m >> 20) & 0xF] = co;
+    }
+    free(b);
+}
+static int all_at(int want)
+{
+    int v[8], i;
+    cos8(v);
+    for (i = 0; i < 8; i++) if (v[i] != want) return 0;
+    return 1;
+}
+
+/* ---- srs-burnerd's test build, started and stopped by its own PID */
+static void svc_stop(void)
+{
+    int i, st;
+    if (DPID <= 0) return;
+    kill(DPID, SIGTERM);
+    for (i = 0; i < 100; i++) { if (waitpid(DPID, &st, WNOHANG) == DPID) { DPID = 0; return; } nap(0.05); }
+    kill(DPID, SIGKILL);
+    waitpid(DPID, &st, 0);
+    DPID = 0;
+}
+static int svc_start(const char *fault, const char *hb_ms)
+{
+    double t0;
+    struct stat sb;
+    pid_t p;
+    wrs(FLOG, "");
+    unlink(DLOG);
+    fflush(stdout);
+    p = fork();
+    if (p < 0) return -1;
+    if (p == 0) {
+        int fd;
+        prctl(PR_SET_PDEATHSIG, SIGKILL);   /* an ASan abort of this unit skips its cleanup: the service goes with it */
+        if ((fd = open(DLOG, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600)) >= 0) { dup2(fd, 1); dup2(fd, 2); }
+        setenv("LD_PRELOAD", SHIM, 1);
+        setenv("FAKE_SYSFS_ROOT", R, 1);
+        setenv("FAKE_SYSFS_LOG", FLOG, 1);
+        if (fault && *fault) setenv("FAKE_SYSFS_FAULT", fault, 1); else unsetenv("FAKE_SYSFS_FAULT");
+        if (hb_ms) setenv("SRS_BURNERD_TEST_HEARTBEAT_MS", hb_ms, 1); else unsetenv("SRS_BURNERD_TEST_HEARTBEAT_MS");
+        execl(BIN, BIN, (char *)NULL);
+        _exit(127);
+    }
+    DPID = p;
+    t0 = mono();
+    while (mono() - t0 < 15) {
+        char *d = slurp(DLOG);
+        int ready = d && strstr(d, "srs-burnerd: ready");
+        free(d);
+        if (ready && !stat(SOCK, &sb) && S_ISSOCK(sb.st_mode)) return 0;
+        nap(0.05);
+    }
+    printf("  FAIL  the service did not start\n");
+    fails++;
+    return -1;
+}
+/* a fresh service (FAULT for the made-up SMU, HB_MS its heartbeat time or NULL), every core at -10, no records */
+static int fresh(const char *fault, const char *hb_ms)
+{
+    char p[300];
+    svc_stop();
+    fake_co_all(-10);
+    rmrf_in(SVST);
+    rmrf_in(SRSST);
+    unlink(RECLOG);
+    wrs(KMSG, "");
+    snprintf(p, sizeof p, "rm -rf '%s/proc/4343'", R);
+    if (system(p)) { /* best effort */ }
+    return svc_start(fault, hb_ms);
+}
+
+/* ---- what the logs say */
+typedef struct { int core, co; } set_t;
+/* the CO writes the made-up SMU saw, in order (0x06 on rsmu_cmd: arg0 = core << 20 | co & 0xFFFF on CCD 0) */
+static int sets_of(set_t *o, int max)
+{
+    char *b = slurp(FLOG), *l;
+    int n = 0;
+    if (!b) return 0;
+    for (l = b; l && *l && n < max; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
+        char *a = strstr(l, "rsmu_cmd\t0x06 arg 0x"), *e = strchr(l, '\n');
+        unsigned v;
+        if (a && (!e || a < e) && sscanf(a + 20, "%x", &v) == 1) { o[n].core = (int)((v >> 20) & 0xF); o[n].co = (short)(v & 0xFFFF); n++; }
+    }
+    free(b);
+    return n;
+}
+/* the SMU commands (rsmu_cmd lines) before the k-th set (0-based) and up to the foreign line (-1 = none) */
+static void cmd_counts(int k, int *before_set, int *before_foreign)
+{
+    char *b = slurp(FLOG), *l;
+    int n = 0, s = 0;
+    *before_set = *before_foreign = -1;
+    if (!b) return;
+    for (l = b; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
+        char *e = strchr(l, '\n');
+        size_t len = e ? (size_t)(e - l) : strlen(l);
+        if (memmem(l, len, "foreign ok", 10) && *before_foreign < 0) *before_foreign = n;
+        if (memmem(l, len, "rsmu_cmd\t0x", 11)) {
+            if (memmem(l, len, "rsmu_cmd\t0x06", 13) && s++ == k) *before_set = n;
+            n++;
+        }
+    }
+    free(b);
+}
+typedef struct { char state[16], phase[16]; int core, value, prev; } rl_t;
+/* the record history (SRS_TEST_CO_REC_LOG): one line per record write */
+static int reclog(rl_t *o, int max)
+{
+    char *b = slurp(RECLOG), *l;
+    int n = 0;
+    if (!b) return 0;
+    for (l = b; l && *l && n < max; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL)
+        if (sscanf(l, "%15s %15s %d %d %d", o[n].state, o[n].phase, &o[n].core, &o[n].value, &o[n].prev) == 5) n++;
+    free(b);
+    return n;
+}
+static int rl_find(const rl_t *r, int n, int from, const char *phase, int core, int value)
+{
+    int i;
+    for (i = from < 0 ? 0 : from; i < n; i++) if (!strcmp(r[i].phase, phase) && r[i].core == core && (value == 999 || r[i].value == value)) return i;
+    return -1;
+}
+/* wait until the record history has PHASE for CORE (at VALUE; 999 = any): 1 = seen */
+static int wait_rec(const char *phase, int core, int value, double max_s)
+{
+    static rl_t r[400];
+    double t0 = mono();
+    cor_status st;
+    while (mono() - t0 < max_s) {
+        int n = reclog(r, 400);
+        if (rl_find(r, n, 0, phase, core, value) >= 0) return 1;
+        if (!cor_tick(&st)) return 0;
+        nap(0.02);
+    }
+    return 0;
+}
+static const char *rec_state(void)   /* the record's "state" (static) */
+{
+    static char s[32];
+    char p[300], *b, *a;
+    s[0] = 0;
+    snprintf(p, sizeof p, "%s/co-search-run.json", SRSST);
+    if ((b = slurp(p)) && (a = strstr(b, "\"state\":\""))) sscanf(a + 9, "%31[^\"]", s);
+    free(b);
+    return s;
+}
+
+static void cfg2(cor_cfg *c, int n, int c0, int c1, int floor)
+{
+    cor_cfg_default(c);
+    c->ncores = n;
+    c->cores[0] = c0;
+    c->cores[1] = c1;
+    c->co_floor = floor;
+}
+static int run_end(cor_status *st, double max_s)
+{
+    double t0 = mono();
+    while (cor_tick(st)) {
+        if (mono() - t0 > max_s) { cor_stop(); cor_tick(st); return 0; }
+        nap(0.05);
+    }
+    return 1;
+}
+static int row_of(const cor_status *st, int core)
+{
+    int i;
+    for (i = 0; i < st->nrows; i++) if (st->row[i].core == core) return i;
+    return -1;
+}
+static int found_of(const cor_status *st, int core)
+{
+    int i = row_of(st, core);
+    return i >= 0 && st->row[i].state == CSR_FOUND ? st->row[i].found : 999;
+}
+static void show_end(const cor_status *st)
+{
+    printf("        (status: %s | end_why: %s | back: %s)\n", st->status, st->end_why, st->back_why);
+}
+
+/* ---- t_run_finds (+ t_run_only_test_core, t_run_return_own_step, t_run_final_no_return, t_late_wait_want: one search) */
+static int g_cmds_per_read = -1, g_set_m12;   /* for t_co_changed_midstep: SMU commands per full read, commands before set 0 -12 */
+static void t_run_finds(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    static set_t s[200];
+    static rl_t r[400];
+    int ns, nr, i, ok, late_seen = 0, late_ok = 0, nrun;
+    double t0;
+    printf("t_run_finds\n");
+    if (fresh(NULL, NULL)) return;
+    setenv("SRS_TEST_CO_UNSTABLE", "0:-13", 1);
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0 (Core 0 and Core 1, floor -14, core 0 unstable at -13 and below)");
+    if (why[0]) printf("        (why: %s)\n", why);
+    t0 = mono();
+    while (cor_tick(&st) && mono() - t0 < 90) {
+        if (st.phase == CSR_PH_LATE && !late_seen) {   /* t_late_wait_want: during the late wait every found value is applied */
+            int v[8];
+            late_seen = 1;
+            cos8(v);
+            late_ok = v[0] == -11 && v[1] == -14 && v[2] == -10 && v[7] == -10;
+        }
+        nap(0.05);
+    }
+    unsetenv("SRS_TEST_CO_UNSTABLE");
+    show_end(&st);
+    SAY(!st.running && st.rec_kind == COR_REC_DONE && !st.safety_stop && !st.stopped && !st.not_started, "the search ends DONE (no stop of any kind)");
+    SAY(!strcmp(rec_state(), "done"), "the record says \"done\"");
+    SAY(found_of(&st, 0) == -11, "Core 0: Standard -10, Quick -12 pass, Quick -14 fail, refine -13 fail, back-off Standard -11 pass: found -11");
+    SAY(found_of(&st, 1) == -14, "Core 1: Quick -12, -14 pass, confirm Standard -14: found -14");
+    SAY(!strcmp(st.table, "Core 0: -11, Core 1: -14"), "the table: \"Core 0: -11, Core 1: -14\"");
+    if (strcmp(st.table, "Core 0: -11, Core 1: -14")) printf("        (table: %s)\n", st.table);
+    SAY(all_at(-10), "every core reads -10 after the end");
+    SAY(st.returned == 1, "the service confirmed the start values back");
+    SAY(cor_verdict_color(&st) == C_GREEN, "the verdict is green (finished, nothing less certain)");
+    ns = sets_of(s, 200);
+    {
+        static const set_t want[] = { { 0, -12 }, { 0, -14 }, { 0, -13 }, { 0, -11 }, { 0, -10 }, { 1, -12 }, { 1, -14 }, { 0, -11 } };
+        ok = ns >= 8;
+        for (i = 0; ok && i < 8; i++) ok = s[i].core == want[i].core && s[i].co == want[i].co;
+        SAY(ok, "the made-up SMU's writes: 0:-12 0:-14 0:-13 0:-11 0:-10 (return) 1:-12 1:-14 0:-11 (final run), then the end's returns");
+        if (!ok) { printf("        (sets:"); for (i = 0; i < ns; i++) printf(" %d:%d", s[i].core, s[i].co); printf(")\n"); }
+        ok = ns >= 10;
+        for (i = 8; ok && i < ns; i++) ok = s[i].co == -10;
+        SAY(ok && ns == 10, "... and only the end's two returns after them (each found value back to -10)");
+    }
+    nr = reclog(r, 400);
+    {   /* review focus: the record is synced before each write request and names the core being written */
+        int k = 0;
+        ok = 1;
+        for (i = 0; i < nr; i++)
+            if (!strcmp(r[i].phase, "applying") || !strcmp(r[i].phase, "returning")) {
+                if (k >= ns || s[k].core != r[i].core || s[k].co != r[i].value) ok = 0;
+                k++;
+            }
+        SAY(ok && k == 8, "every write request of the runner has its own record write before it, naming that core and value, in order");
+    }
+    {   /* t_run_only_test_core: at every set during PH_CORES (the first 7), at most one core differs from -10 */
+        int v[8] = { -10, -10, -10, -10, -10, -10, -10, -10 }, bad = 0, j;
+        for (i = 0; i < 7 && i < ns; i++) {
+            int d = 0;
+            v[s[i].core] = s[i].co;
+            for (j = 0; j < 8; j++) d += v[j] != -10;
+            if (d > 1) bad = 1;
+        }
+        SAY(!bad && ns >= 7, "t_run_only_test_core: during the per-core part only the core under test differs from -10");
+    }
+    {   /* t_run_return_own_step */
+        int ret = rl_find(r, nr, 0, "returning", 0, -10), bios1 = rl_find(r, nr, 0, "testing", 1, -10);
+        SAY(ret >= 0 && bios1 > ret, "t_run_return_own_step: core 0's return to -10 (in-flight \"returning\", core 0) comes before core 1's BIOS check");
+        SAY(ret >= 0 && r[ret].prev == -11, "... and names the value it leaves (-11)");
+        SAY(rl_find(r, nr, 0, "applying", 1, 999) > ret && rl_find(r, nr, 0, "applying", 1, 999) > bios1, "... core 1 is not written before its BIOS check ended");
+    }
+    {   /* t_run_final_no_return: in FINAL, one write (core 0 back to -11), none between turns */
+        int fin = rl_find(r, nr, 0, "applying", 0, -11), last;
+        last = fin;
+        while (last >= 0 && rl_find(r, nr, last + 1, "applying", 0, -11) >= 0) last = rl_find(r, nr, last + 1, "applying", 0, -11);
+        nrun = 0;
+        for (i = last + 1; i < nr; i++) if (!strcmp(r[i].phase, "returning") || !strcmp(r[i].phase, "applying")) nrun++;
+        SAY(last >= 0 && nrun == 0, "t_run_final_no_return: after the final run's one write (core 0 to -11) no set comes until the end");
+        SAY(rl_find(r, nr, last, "testing", 0, -11) > last && rl_find(r, nr, last, "testing", 1, -14) > last,
+            "... and the final run tests core 0 at -11 and core 1 at -14 with both applied");
+        SAY(rl_find(r, nr, 0, "late_wait", -1, 999) > last, "... then the late wait");
+    }
+    SAY(late_seen && late_ok, "t_late_wait_want: during the late wait the made-up SMU holds every found value (-11, -14), the others -10");
+    {   /* for t_co_changed_midstep: SMU commands between set 0:-12 and set 0:-14 = read-back + before + after (3 full reads) */
+        int a, b, f;
+        cmd_counts(0, &a, &f);
+        cmd_counts(1, &b, &f);
+        if (a >= 0 && b > a && (b - a - 1) % 3 == 0) { g_cmds_per_read = (b - a - 1) / 3; g_set_m12 = a; }
+        SAY(g_cmds_per_read == 16, "(the made-up SMU: 16 commands per read of every core - 2 passes of 8)");
+    }
+}
+
+/* the index spaces: a core list that is not 0, 1 */
+static void t_run_order(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    set_t s[100];
+    int ns;
+    printf("t_run_order\n");
+    if (fresh(NULL, NULL)) return;
+    setenv("SRS_TEST_CO_UNSTABLE", "0:-12", 1);
+    cfg2(&c, 2, 1, 0, -12);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: Core 1 first, then Core 0 (floor -12; core 0 unstable at -12)");
+    SAY(run_end(&st, 60), "it ends");
+    unsetenv("SRS_TEST_CO_UNSTABLE");
+    show_end(&st);
+    SAY(st.nrows == 2 && st.row[0].core == 1 && st.row[1].core == 0, "the rows in the asked order: Core 1, Core 0");
+    SAY(found_of(&st, 1) == -12 && found_of(&st, 0) == -10, "Core 1 found -12; Core 0 failed -12, refine -11 passed, back-off capped at its BIOS -10");
+    SAY(!strcmp(st.table, "Core 1: -12, Core 0: -10"), "the table follows the order: \"Core 1: -12, Core 0: -10\"");
+    if (strcmp(st.table, "Core 1: -12, Core 0: -10")) printf("        (table: %s)\n", st.table);
+    ns = sets_of(s, 100);
+    SAY(ns >= 3 && s[0].core == 1 && s[0].co == -12 && s[1].core == 1 && s[1].co == -10 && s[2].core == 0 && s[2].co == -12,
+        "the writes go to the right cores: 1:-12, 1:-10 (return), 0:-12");
+    SAY(st.row[0].cpus_n >= 1 && st.row[0].cpus[0] == 1 && st.row[1].cpus[0] == 0, "Core 1 is loaded on CPU 1, Core 0 on CPU 0");
+    SAY(all_at(-10) && st.rec_kind == COR_REC_DONE, "done, every core back at -10");
+}
+
+static void t_co_changed_midstep(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "", fault[96];
+    int i, a = -1, f = -1;
+    printf("t_co_changed_midstep\n");
+    if (g_cmds_per_read <= 0) { SAY(0, "the command count from t_run_finds is known"); return; }
+    /* core 1 (mask 0x00100000) set to -5 by "another program" right after the read before core 0's Quick -12 test */
+    snprintf(fault, sizeof fault, "smu-foreign-after-%d:0x00100000:-5", g_set_m12 + 1 + 2 * g_cmds_per_read);
+    if (fresh(fault, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0");
+    SAY(run_end(&st, 60), "it ends");
+    show_end(&st);
+    cmd_counts(0, &a, &f);
+    SAY(a >= 0 && f == a + 1 + 2 * g_cmds_per_read, "(the other program's write came after the read-back and the read before the test)");
+    SAY(st.safety_stop && st.rec_kind == COR_REC_SAFETY && !strcmp(rec_state(), "safety"), "a safety stop: record kind SAFETY");
+    SAY(strstr(st.end_why, "CO changed") != NULL, "end_why says \"CO changed\"");
+    i = row_of(&st, 0);
+    SAY(i >= 0 && st.row[i].state == CSR_STEPPING && st.row[i].best == CS_CO_NONE, "no PASS is recorded for core 0's step at -12");
+    SAY(all_at(-10), "every core is back at -10 (core 1's -5 too)");
+}
+
+static void t_safety_mismatch(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    printf("t_safety_mismatch\n");
+    if (fresh("smu-set-wrong-core-once", NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0");
+    SAY(run_end(&st, 60), "it ends");
+    show_end(&st);
+    SAY(st.safety_stop && st.rec_kind == COR_REC_SAFETY && !strcmp(rec_state(), "safety"), "the first write lands on the next core: a safety stop, record kind SAFETY");
+    SAY(st.end_why[0] != 0, "end_why has the service's words");
+    SAY(all_at(-10), "every core is back at -10 (the return goes from the read)");
+    SAY(cor_verdict_color(&st) == C_RED, "the verdict is red");
+}
+
+static void t_smu_tool_mid_search(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "", p[300];
+    int ok;
+    printf("t_smu_tool_mid_search\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0");
+    ok = wait_rec("testing", 0, -10, 20);   /* core 0's BIOS check runs: RyzenAdj starts now, before the first write */
+    snprintf(p, sizeof p, "%s/proc/4343", R);
+    mkp("%s", p);
+    snprintf(p, sizeof p, "%s/proc/4343/cmdline", R);
+    wr(p, "ryzenadj\0--stapm-limit=1\0", 25);
+    SAY(ok, "(RyzenAdj appeared in the made-up /proc during the first step)");
+    SAY(run_end(&st, 60), "it ends");
+    show_end(&st);
+    SAY(st.stopped && !st.safety_stop && st.rec_kind == COR_REC_STOPPED && !strcmp(rec_state(), "stopped"), "stopped, record kind STOPPED (resumable)");
+    SAY(strstr(st.end_why, "RyzenAdj") != NULL, "end_why names RyzenAdj");
+    SAY(all_at(-10) && sets_of((set_t[4]){ { 0, 0 } }, 4) == 0, "nothing was written; every core at -10");
+    snprintf(p, sizeof p, "rm -rf '%s/proc/4343'", R);
+    if (system(p)) { /* best effort */ }
+}
+
+/* a begin refused with a question: the runner asks (not_started + ask), never answers itself */
+static void t_ask_at_begin(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "", p[300];
+    printf("t_ask_at_begin\n");
+    if (fresh(NULL, NULL)) return;
+    snprintf(p, sizeof p, "%s/proc/4343", R);
+    mkp("%s", p);
+    snprintf(p, sizeof p, "%s/proc/4343/cmdline", R);
+    wr(p, "ryzenadj\0--stapm-limit=1\0", 25);
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0 (the begin runs in the controller)");
+    SAY(run_end(&st, 30), "it ends at once");
+    SAY(st.not_started && st.ask == CTUNE_ASK_SMU_TOOL && strstr(st.end_why, "RyzenAdj"), "not started: the question \"another SMU program\" (RyzenAdj) for the caller");
+    SAY(st.rec_kind == COR_REC_NONE && rec_state()[0] == 0, "no search record");
+    SAY(cor_verdict_color(&st) != C_GREEN, "never green");
+    c.ignore_smu_tool = 1;
+    why[0] = 0;
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start with the user's Continue: 0");
+    SAY(wait_rec("testing", 0, -10, 20), "... the search runs");
+    cor_stop();
+    cor_tick(&st);
+    SAY(st.stopped && strstr(st.tools, "RyzenAdj"), "Stop; the report keeps the program the user carried on with");
+    SAY(all_at(-10), "every core at -10");
+    snprintf(p, sizeof p, "rm -rf '%s/proc/4343'", R);
+    if (system(p)) { /* best effort */ }
+}
+
+static void t_hb_needs_progress(void)
+{
+    cor_cfg c;
+    cor_status st;
+    ctune_svc sv;
+    char why[300] = "";
+    double t0, gone = -1;
+    printf("t_hb_needs_progress\n");
+    setenv("SRS_TEST_CO_HB_MS", "300", 1);
+    setenv("SRS_TEST_CO_PROGRESS_MS", "1000", 1);
+    /* control: no hang - the session lives through 3 s although the service gives up a silent one after 1 s */
+    if (fresh(NULL, "1000")) return;
+    setenv("SRS_TEST_CO_UNSTABLE", "0:-13", 1);
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "control: cor_start: 0 (heartbeat 300 ms, progress window 1 s, service timeout 1 s)");
+    nap(3.0);
+    memset(&sv, 0, sizeof sv);
+    SAY(ctune_status(&sv) == 0 && sv.sess_open == 1 && cor_tick(&st), "control: after 3 s the session is still open and the search runs");
+    cor_stop();
+    cor_tick(&st);
+    SAY(st.stopped && all_at(-10), "control: Stop, every core at -10");
+    unsetenv("SRS_TEST_CO_UNSTABLE");
+    /* the controller stuck before a write: no progress, so no heartbeat; the service returns the start values */
+    if (fresh(NULL, "1000")) return;
+    setenv("SRS_TEST_CO_HANG_WRITE", "1", 1);
+    why[0] = 0;
+    SAY(cor_start(&c, why, sizeof why) == 0, "hang: cor_start: 0");
+    SAY(wait_rec("applying", 0, -12, 20), "hang: the controller stops before its first write request");
+    t0 = mono();
+    while (mono() - t0 < 6) {
+        memset(&sv, 0, sizeof sv);
+        if (ctune_status(&sv) == 0 && !sv.sess_open && sv.last_have && sv.last_ok && all_at(-10)) { gone = mono() - t0; break; }
+        nap(0.1);
+    }
+    printf("        (session gone after %.1f s)\n", gone);
+    SAY(gone >= 0 && gone <= 3.0, "hang: the session is gone (start values back) within 1 s + 1 s + 1 s of margin");
+    SAY(cor_tick(&st), "hang: the search still runs (it does not know yet)");
+    cor_stop();
+    cor_tick(&st);
+    SAY(!st.running && (st.stopped || st.safety_stop) && all_at(-10), "hang: Stop ends it; every core at -10");
+    SAY(cor_verdict_color(&st) != C_GREEN, "hang: never green");
+    unsetenv("SRS_TEST_CO_HANG_WRITE");
+    unsetenv("SRS_TEST_CO_HB_MS");
+    unsetenv("SRS_TEST_CO_PROGRESS_MS");
+}
+
+#define HDR "mce: [Hardware Error]: Machine check events logged\n"
+#define BLK(cpu, unit) \
+    "[Hardware Error]: Corrected error, no action required.\n" \
+    "[Hardware Error]: CPU:" #cpu " (19:61:2) MC3_STATUS[-|CE|MiscV|-|-|-|SyndV|-|-|-]: 0x9820000000010150\n" \
+    "[Hardware Error]: IPID: 0x000300b020069600\n" \
+    "[Hardware Error]: " unit " Ext. Error Code: 1\n"
+static void klog(const char *text)
+{
+    FILE *f = fopen(KMSG, "a");
+    if (f) { fputs(text, f); fclose(f); }
+}
+
+static void t_late_error_reopen(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    static rl_t r[400];
+    int nr, k1, re, i;
+    printf("t_late_error_reopen\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0 (no core unstable: core 0 is found at -14 first)");
+    SAY(wait_rec("testing", 1, -12, 40), "core 1's Quick -12 runs");
+    klog(HDR BLK(0, "Decode Unit"));   /* CPU 0 = core 0, which is found at -14 */
+    SAY(run_end(&st, 90), "it ends");
+    show_end(&st);
+    nr = reclog(r, 400);
+    k1 = rl_find(r, nr, 0, "testing", 1, -12);
+    re = rl_find(r, nr, k1 < 0 ? 0 : k1, "testing", 0, -12);
+    i = row_of(&st, 0);
+    SAY(i >= 0 && st.row[i].mce == 1, "the error is tied to core 0 (1 machine-check error)");
+    SAY(k1 >= 0 && re > k1, "core 0 is reopened: tested again at -12 (its found -14 + 2) after core 1 began");
+    SAY(found_of(&st, 0) == -12 && found_of(&st, 1) == -14, "core 0 found -12, core 1 found -14");
+    SAY(st.rec_kind == COR_REC_DONE && all_at(-10), "done; every core at -10");
+}
+
+/* lock holders in another process: a child takes NAME with rr_lock_take and holds it until told */
+static pid_t hold_lock(const char *name, int *tell)
+{
+    int up[2], down[2];
+    char b = 0;
+    pid_t p;
+    if (pipe(up) || pipe(down)) return -1;
+    fflush(stdout);
+    p = fork();
+    if (p == 0) {
+        int fd = rr_lock_take(name);
+        char x = fd >= 0;
+        if (write(up[1], &x, 1) != 1 || read(down[0], &x, 1) != 1) { /* parent gone */ }
+        _exit(0);
+    }
+    close(up[1]);
+    close(down[0]);
+    if (read(up[0], &b, 1) != 1 || !b) { close(up[0]); close(down[1]); return -1; }
+    close(up[0]);
+    *tell = down[1];
+    return p;
+}
+static void let_go(pid_t p, int tell)
+{
+    char b = 1;
+    int st;
+    if (p <= 0) return;
+    if (write(tell, &b, 1) != 1) { /* child gone */ }
+    close(tell);
+    waitpid(p, &st, 0);
+}
+
+static void t_gates(void)
+{
+    cor_cfg c;
+    cor_status st;
+    cc_cfg cc;
+    char why[300] = "", w2[300] = "";
+    int tell = -1, rc;
+    pid_t p;
+    printf("t_gates\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    p = hold_lock("core-cycler.lock", &tell);
+    SAY(p > 0, "(a Core Cycler run lock held by another process)");
+    SAY(cor_start(&c, why, sizeof why) == -1 && strstr(why, "Core Cycler"), "a Core Cycler run: cor_start refuses with the gate's words");
+    printf("        (why: %s)\n", why);
+    let_go(p, tell);
+    p = hold_lock("memtest.lock", &tell);
+    why[0] = 0;
+    SAY(p > 0 && cor_start(&c, why, sizeof why) == -1 && strstr(why, "Memory Test"), "a Memory Test run: cor_start refuses (the gate's Memory Test row)");
+    let_go(p, tell);
+    p = hold_lock("co-search.lock", &tell);
+    why[0] = 0;
+    SAY(p > 0 && cor_start(&c, why, sizeof why) == -1 && strstr(why, "CO search"), "a CO search in another process: cor_start refuses (its run lock)");
+    SAY(cor_running_anywhere() && !cor_active(), "cor_running_anywhere: 1 (cor_active: 0, not this process)");
+    cc_cfg_default(&cc);
+    cc.loads = 1u << CL_INT;
+    cc.ncores = 1;
+    w2[0] = 0;
+    rc = cc_start(&cc, w2, sizeof w2);
+    if (!rc) cc_stop();   /* (a gate that let it start: stopped at once) */
+    SAY(rc == -1 && strstr(w2, "CO search"), "a CO search: cc_start refuses (the Core Cycler's gate)");
+    printf("        (why: %s)\n", w2);
+    let_go(p, tell);
+    g_burn = 1;
+    why[0] = 0;
+    SAY(cor_start(&c, why, sizeof why) == -1 && strstr(why, "Stress & Burnin"), "burn_active(): cor_start refuses");
+    g_burn = 0;
+    g_bench_other = 1;
+    why[0] = 0;
+    SAY(lg_ask(LG_CO_SEARCH, w2, sizeof w2) == 1 && strstr(w2, "benchmark"), "another process's bench.lock: lg_ask(LG_CO_SEARCH) = 1 (the front ends ask)");
+    SAY(cor_start(&c, why, sizeof why) == 0, "... and cor_start itself does not refuse for it");
+    SAY(cor_active() && cor_running_anywhere(), "cor_active and cor_running_anywhere: 1 while it runs");
+    g_bench_other = 0;
+    w2[0] = 0;
+    rc = cc_start(&cc, w2, sizeof w2);
+    if (!rc) cc_stop();
+    SAY(rc == -1 && strstr(w2, "CO search"), "this process's own CO search: cc_start refuses too");
+    why[0] = 0;
+    SAY(cor_start(&c, why, sizeof why) == -1, "a second cor_start while one runs: refused");
+    cor_stop();
+    cor_tick(&st);
+    SAY(!cor_active() && !cor_running_anywhere() && all_at(-10), "after Stop: neither; every core at -10");
+}
+
+static void t_stop(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    printf("t_stop\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0");
+    SAY(wait_rec("testing", 0, -12, 20), "core 0's Quick -12 runs");
+    nap(0.3);
+    cor_stop();
+    SAY(!cor_tick(&st), "cor_stop returns with the search ended");
+    show_end(&st);
+    SAY(st.stopped && !st.safety_stop && st.rec_kind == COR_REC_STOPPED && !strcmp(rec_state(), "stopped"), "record kind STOPPED");
+    SAY(st.returned == 1 && all_at(-10), "every core back at -10 (confirmed)");
+    SAY(cor_verdict_color(&st) != C_GREEN, "not green");
+}
+
+static void t_record_fail_ends(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    int ok;
+    printf("t_record_fail_ends\n");
+    if (fresh(NULL, NULL)) return;
+    cfg2(&c, 2, 0, 1, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0");
+    ok = wait_rec("testing", 0, -10, 20);
+    chmod(SRSST, 0500);   /* the state folder: no new file can be made in it (the record is written as PATH.new + rename) */
+    SAY(ok, "(the state folder made unwritable during the first step)");
+    SAY(run_end(&st, 60), "it ends");
+    chmod(SRSST, 0700);
+    show_end(&st);
+    SAY(!st.running && st.safety_stop && st.rec_kind == COR_REC_SAFETY, "the record could not be written: the search ends (a safety stop, not resumed)");
+    SAY(strstr(st.end_why, "record") != NULL, "end_why says the record could not be written");
+    SAY(all_at(-10) && sets_of((set_t[4]){ { 0, 0 } }, 4) == 0, "no write after that; every core at -10");
+}
+
+static int run_main(int argc, char **argv)
+{
+    char b[300];
+    if (argc < 4) { printf("usage: %s SRS-BURNERD-TEST FAKE-SYSFS.SO FAKE-SYSTEMCTL\n", argv[0]); return 2; }
+    BIN = argv[1];
+    SHIM = argv[2];
+    SYSCTL = argv[3];
+    snprintf(T, sizeof T, "/tmp/srscr.XXXXXX");
+    if (!mkdtemp(T)) { perror("mkdtemp"); return 2; }
+    snprintf(R, sizeof R, "%s/root", T);
+    snprintf(SMU, sizeof SMU, "%s/sys/kernel/ryzen_smu_drv", R);
+    snprintf(SOCK, sizeof SOCK, "%s/run/srs-burnerd.sock", T);
+    snprintf(FLOG, sizeof FLOG, "%s/writes.log", T);
+    snprintf(DLOG, sizeof DLOG, "%s/daemon.log", T);
+    snprintf(SVST, sizeof SVST, "%s/svstate", T);
+    snprintf(KMSG, sizeof KMSG, "%s/kmsg", T);
+    snprintf(RECLOG, sizeof RECLOG, "%s/reclog", T);
+    snprintf(SRSST, sizeof SRSST, "%s/home/.local/state/srs", T);
+    mkp("%s/run", T);
+    mkp("%s/etc/srs-burner", T);
+    mkp("%s/home/.config", T);
+    mkp("%s/home/.cache", T);
+    mkp("%s", SRSST);
+    mkp("%s", SVST);
+    mkp("%s/xdg", T);
+    chmod(SVST, 0700);
+    { char x[300]; snprintf(x, sizeof x, "%s/xdg", T); chmod(x, 0700); }
+    machine();
+    driver();
+    snprintf(b, sizeof b, "allowed_uids = %d\n", (int)getuid());
+    { char p[300]; snprintf(p, sizeof p, "%s/etc/srs-burner/srs-burnerd.conf", T); wrs(p, b); chmod(p, 0644);
+      snprintf(b, sizeof b, "cpu_agreement = %d\n", CPU_AGREEMENT_VERSION);
+      snprintf(p, sizeof p, "%s/etc/srs-burner/cpu.conf", T); wrs(p, b); chmod(p, 0644);
+      setenv("SRS_BURNERD_CONFIG", (snprintf(p, sizeof p, "%s/etc/srs-burner/srs-burnerd.conf", T), p), 1); }
+    snprintf(b, sizeof b, "%s/home", T); setenv("HOME", b, 1);
+    snprintf(b, sizeof b, "%s/home/.config", T); setenv("XDG_CONFIG_HOME", b, 1);
+    snprintf(b, sizeof b, "%s/home/.cache", T); setenv("XDG_CACHE_HOME", b, 1);
+    snprintf(b, sizeof b, "%s/home/.local/state", T); setenv("XDG_STATE_HOME", b, 1);
+    snprintf(b, sizeof b, "%s/xdg", T); setenv("XDG_RUNTIME_DIR", b, 1);
+    snprintf(b, sizeof b, "%s/bench.lock", T); setenv("SRS_TEST_BENCH_LOCK", b, 1);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", R, 1);
+    setenv("SRS_BURNERD_SOCKET", SOCK, 1);
+    setenv("SRS_BURNERD_STATE", SVST, 1);
+    setenv("SRS_BURNERD_SYSTEMCTL", SYSCTL, 1);
+    snprintf(b, sizeof b, "%s/systemctl.log", T); setenv("FAKE_SYSTEMCTL_LOG", b, 1);
+    snprintf(b, sizeof b, "%s/nonexistent", T); setenv("FAKE_SYSTEMCTL_DIR", b, 1);
+    setenv("SRS_TEST_CYCLER_KMSG", KMSG, 1);
+    setenv("SRS_TEST_CYCLER_SECS", "1", 1);
+    setenv("SRS_TEST_CO_LOADS", "int", 1);
+    setenv("SRS_TEST_CO_REC_LOG", RECLOG, 1);
+    unsetenv("DBUS_SESSION_BUS_ADDRESS");
+    wrs(KMSG, "");
+    printf("co_run unit tests (srs-burnerd's test build on the made-up SMU, scratch %s)\n", T);
+    t_gates();
+    t_run_finds();
+    t_run_order();
+    t_co_changed_midstep();
+    t_safety_mismatch();
+    t_smu_tool_mid_search();
+    t_ask_at_begin();
+    t_hb_needs_progress();
+    t_late_error_reopen();
+    t_stop();
+    t_record_fail_ends();
+    svc_stop();
+    {
+        char cmd[200];
+        chmod(SRSST, 0700);
+        snprintf(cmd, sizeof cmd, "rm -rf '%s'", T);
+        if (system(cmd)) { /* best effort */ }
+    }
+    printf("%d checks, %d failed\n", checks, fails);
+    return fails ? 1 : 0;
+}
+#endif
+
+int main(int argc, char **argv)
+{
+#ifdef CO_RUN_UNIT
+    return run_main(argc, argv);
+#else
+    (void)argc;
+    (void)argv;
     printf("co_search unit tests\n");
     t_csr_pass_to_floor();
     t_csr_refine_pass();
@@ -1689,4 +2565,5 @@ int main(void)
     t_csr_live_sequence();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
+#endif
 }

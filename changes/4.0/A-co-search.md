@@ -87,3 +87,34 @@ Task 9 of the CO search (4.0 chain A): the window's and command line's side, `cp
   named zensmu, zentune, ryzenadj, ryzen-stabilizator; read-only): a boot-time applier means the "BIOS value" read now may be that
   tool's. The user's CPU agreement is kept in SRSDEF.ini ("CPU Tuning Agreement").
 - Tests: `tests/cpu-tune-test.sh` with `tests/cpu_tune_harness.c` (run from `make test-co-search`).
+
+Task 10 of the CO search (4.0 chain A): the runner, `co_run.c`.
+
+- **The search loop.** One controller thread follows the decisions of `co_search.c`: for each step it writes the values through
+  srs-burnerd's CPU session (`cpu_tune.c`), only the core under test away from its BIOS value; the core whose turn just ended is
+  put back as its own step before the next core is touched; in the final run every found value stays applied (no write between
+  turns). Each step runs every checked load the CPU can run on one thread of the core (its sibling idle), Quick or Standard.
+- **The record before every write.** The search record (`co-search-run.json`) is written and synced before each write request
+  (naming the core and the value being written) and before each test. A record that cannot be written ends the search with the
+  start values back.
+- **Nothing believed that cannot be checked.** Every core's CO is read before and after each test: a value that changed (another
+  SMU program, a sleep) or a read that fails stops the search (a safety stop, the start values back, never resumed). A safety stop
+  of the service, a write with no answer and a write SRS should never ask for stop it the same way. A machine-check error on the
+  core under test fails its step; one on another searched core sends that core back (its last value + 2, never above its BIOS
+  value); errors on shared parts or on cores not searched make the result less certain (never green).
+- **Warn, don't refuse.** A question at the session's begin (another SMU program, a CPU that still holds the last test values)
+  goes back to the window or the command line; the runner never answers it. A program that starts during the search stops it
+  with the start values back; the search can be resumed (Task 11) once the user has decided.
+- **The heartbeat follows progress.** It beats every 5 s only while the search made progress in the last 15 s: a search stuck in
+  a write or a test stops beating, and the service puts the start values back by itself within 35 s.
+- **One load at a time, both ways.** The search starts only through the load gate (`lg_blocked`): not beside Stress & Burnin or
+  a GPU test of the same window, an SRS Burner search, a Core Cycler run, Memory Test or a CPU check. The Core Cycler and the SRS
+  Burner searches (the command line's check, the search page's Start, Quick tune's Test / Find, and the search itself under its
+  lock) now refuse while a CO search, Memory Test or a CPU check runs; the Core Cycler's Start tooltip says why. Their 3.2
+  sentences are kept.
+- **Known limit (R-m).** Stress & Burnin, the benchmarks and GPU Compute started in ANOTHER SRS window are refused during a CO
+  search only once their own start paths use the load gate (chain B). Until then the gate sees Stress & Burnin and GPU tests of
+  the SAME window only, and another window's benchmark only through its `bench.lock` (the window and the command line ask first).
+- Tests: the runner's part of `tests/co_search_unit.c` (`dist/test/co-run-unit`, whole searches against srs-burnerd's test build
+  on the made-up SMU), `t_cc_co_search_gate` in `tests/cycler_unit.c`, and the CO-search and Memory-Test lock cases in
+  `tests/core-cycler-cli-test.sh` and `tests/core-cycler-gui-test.sh`.

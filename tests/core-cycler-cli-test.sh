@@ -162,6 +162,24 @@ kill -INT $P; wait $P 2>/dev/null; K=
 out=$("$BIN" burner search undervolt --yes </dev/null 2>&1)
 grep -q "Core Cycler" <<<"$out" && bad "after the run: still refused for the Core Cycler: $out" || ok "  ... after the run ends, a search is no longer refused for it"
 
+echo "== 4.0: a CO search or a Memory Test run (its run lock held by another process): cycle and burner search refuse, naming it (load_gate.c)"
+mkdir -p "$XDG_STATE_HOME/srs"
+for lk in "co-search:CO search" "memtest:Memory Test"; do
+    name=${lk%%:*}; word=${lk#*:}
+    rm -f "$TMP/lock.ready"
+    python3 -I -c 'import fcntl, sys, time
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(60)' "$XDG_STATE_HOME/srs/$name.lock" "$TMP/lock.ready" & LP=$!
+    for _ in $(seq 1 50); do [ -e "$TMP/lock.ready" ] && break; sleep 0.1; done
+    want 2 "$word" -- --cores 0 --loads int --skip-late-wait
+    out=$("$BIN" burner search undervolt --yes </dev/null 2>&1); rc=$?
+    [ $rc = 2 ] && grep -q "burner search: not started - a.* $word .*is going in this or another SRS window" <<<"$out" \
+        && ok "burner search undervolt during a $word run -> 2, names the $word (the CLI pre-check)" \
+        || bad "burner search during a $word run -> $rc: $out"
+    out=$("$BIN" burner search undervolt --plan </dev/null 2>&1)
+    grep -q "$word" <<<"$out" && bad "burner search --plan is refused during a $word run: $out" || ok "  ... --plan (changes nothing) is not refused for it"
+    kill $LP; wait $LP 2>/dev/null
+done
+
 echo "== the report item of a run cut short on its LAST core (core 0 Pass): never \"every tested core passed\""
 SRS_TEST_CYCLER_SECS=4 "$DFLSIG" INT,HUP,TERM "$BIN" cycle --cores 0,1 --loads int --skip-late-wait </dev/null >"$TMP/o7" 2>&1 &
 P=$!

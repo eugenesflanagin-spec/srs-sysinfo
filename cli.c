@@ -607,6 +607,7 @@ static int ask_start(const char *cmd, const char *what)
 #include "cpu_topo.h"
 #include "cpu_smu.h"
 #include "gpu_tune.h"
+#include "load_gate.h"
 
 static int cycle_usage(const char *msg)
 {
@@ -3065,6 +3066,13 @@ static int cmd_burner_search(int argc, char **argv)
         fprintf(stderr, "burner search: not started - the Core Cycler is running; wait for it or stop it in its window or terminal\n"
                         "Nothing was changed.\n");
         return 2;
+    }
+    {   /* 4.0 (Task 10): the cross-chain gate (a CO search, Memory Test, a CPU check); gtr_search checks again under its lock */
+        char gw[300];
+        if (lg_blocked(LG_BURNER_SEARCH, gw, sizeof gw)) {
+            fprintf(stderr, "burner search: not started - %s\nNothing was changed.\n", gw);
+            return 2;
+        }
     }
     if (!o.events) {   /* the plan first, so the warning names the numbers; then the warning, then the question */
         gtr_opts p = o;

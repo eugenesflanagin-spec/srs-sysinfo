@@ -16,6 +16,7 @@
 #include "bench_compute.h"
 #include "cycler.h"
 #include "core_test.h"
+#include "run_record.h"
 #include "sec.h"
 
 #include <math.h>
@@ -589,6 +590,8 @@ int gpu_busy(void) { return 0; }
 /* ... and while an SRS Burner search runs (gpu_tune_run.c: its run lock) */
 static int g_fake_search;
 int gtr_running(int *pid, char *run, size_t rn) { if (pid) *pid = 0; if (rn) run[0] = 0; return g_fake_search; }
+/* 4.0 (Task 10): the Core Cycler's gate is load_gate.c's lg_blocked(LG_CYCLER); its bench.lock row (bench.c) is a stand-in here */
+int bench_lock_other(char *who, size_t wn, int *pid) { if (wn) who[0] = 0; if (pid) *pid = 0; return 0; }
 /* the report goes through sec_core.c's text output; its section registry is not part of this test (ASan keeps every
    global, so --gc-sections cannot drop the reference) */
 const srs_item sec_tools[1], sec_cpu[1], sec_machine[1], sec_sensors[1], sec_storage[1], sec_network[1], sec_os[1], sec_gpu[1],
@@ -780,6 +783,53 @@ static void t_cc_timing(void)
     why[0] = 0;
     CHECK(cc_start(&c, why, sizeof why) == -1 && why[0], "no load ticked: refused");
     cc_stop();
+    cc_untree();
+}
+
+/* 4.0 (Task 10, F6): a CO search (co-search.lock) or a Memory Test run (memtest.lock) held by another process makes cc_start
+   and cc_resume refuse through lg_blocked(LG_CYCLER) - with no co_run.c linked into this unit */
+static void t_cc_co_search_gate(void)
+{
+    static const char *const lk[2] = { "co-search.lock", "memtest.lock" }, *const word[2] = { "CO search", "Memory Test" };
+    cc_cfg c;
+    char why[200] = "";
+    int k;
+    puts("== t_cc_co_search_gate");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+    for (k = 0; k < 2; k++) {
+        int up[2], down[2], rc;
+        char b = 0, msg[160];
+        pid_t pid;
+        if (pipe(up) || pipe(down)) { CHECK(0, "pipes"); break; }
+        fflush(stdout);
+        pid = fork();
+        if (pid == 0) {
+            int fd = rr_lock_take(lk[k]);
+            char x = fd >= 0;
+            if (write(up[1], &x, 1) != 1 || read(down[0], &x, 1) != 1) { /* parent gone */ }
+            _exit(0);
+        }
+        snprintf(msg, sizeof msg, "%s held by another process", lk[k]);
+        CHECK(read(up[0], &b, 1) == 1 && b == 1, msg);
+        why[0] = 0;
+        rc = cc_start(&c, why, sizeof why);
+        if (!rc) cc_stop();   /* (a gate that let it start: stopped at once) */
+        snprintf(msg, sizeof msg, "cc_start refuses, naming the %s (\"%s\")", word[k], why);
+        CHECK(rc == -1 && strstr(why, word[k]), msg);
+        why[0] = 0;
+        snprintf(msg, sizeof msg, "cc_resume refuses too, naming the %s", word[k]);
+        CHECK(cc_resume(why, sizeof why) == -1 && strstr(why, word[k]), msg);
+        b = 1;
+        if (write(down[1], &b, 1) != 1) { /* child gone */ }
+        waitpid(pid, NULL, 0);
+        close(up[0]); close(up[1]); close(down[0]); close(down[1]);
+    }
+    why[0] = 0;
+    k = cc_start(&c, why, sizeof why);
+    CHECK(k == 0, "with both let go, cc_start starts");
+    if (!k) cc_stop();
+    cc_record_clear();
     cc_untree();
 }
 
@@ -2122,6 +2172,7 @@ int main(void)
     t_cc_record_aborted();
     t_cc_record_crash();
     t_cc_live_other();
+    t_cc_co_search_gate();
     t_cc_record_unwritable();
     t_cc_boot_unknown();
     t_cc_abort_twice();
