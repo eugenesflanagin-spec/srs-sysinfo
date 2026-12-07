@@ -161,13 +161,26 @@ int cpk_boost_rows(const cpk_point *p, int n, cpk_boost_row *rows, int max)
 
 /* ---- Clock stretch & frequency: the pure parts ---- */
 
+/* C-2 (the owner's check, 2026-12-07): both measures can only read LOW for other reasons too - the effective clock (325+i) counts
+   the time the core slept, the timed chain the time another program took the core - so each is an upper bound on the stretching,
+   and the smaller known gap is the verdict: a core is called stretching only when both measures show it. The effective clock
+   alone can suggest stretching ("possible") but never confirm it; the chain alone (the work actually done) can */
 int cpk_stretch_verdict(double gap_a_pct, double gap_b_pct)
 {
+    int a = gap_a_pct >= 0, b = gap_b_pct >= 0, v;   /* a measure that is missing is < 0 (or not a number) */
     double g;
-    if (!(gap_a_pct >= 0) && !(gap_b_pct >= 0)) return CPK_NOT_MEASURED;   /* a measure that is missing is < 0 (or not a number) */
-    g = gap_a_pct >= 0 && gap_a_pct >= gap_b_pct ? gap_a_pct : gap_b_pct;
-    if (g < CPK_TH_MAYBE) return CPK_NO_STRETCH;
-    return g < CPK_TH_SEEN ? CPK_MAYBE_STRETCH : CPK_STRETCH_SEEN;
+    if (!a && !b) return CPK_NOT_MEASURED;
+    g = a && b ? (gap_a_pct < gap_b_pct ? gap_a_pct : gap_b_pct) : a ? gap_a_pct : gap_b_pct;
+    v = g < CPK_TH_MAYBE ? CPK_NO_STRETCH : g < CPK_TH_SEEN ? CPK_MAYBE_STRETCH : CPK_STRETCH_SEEN;
+    if (a && !b && v == CPK_STRETCH_SEEN) v = CPK_MAYBE_STRETCH;
+    return v;
+}
+
+double cpk_stretch_gap(const cpk_stretch_row *r)
+{
+    int a = r->gap_a >= 0, b = r->gap_b >= 0;
+    if (a && b) return r->gap_a < r->gap_b ? r->gap_a : r->gap_b;
+    return a ? r->gap_a : b ? r->gap_b : -1;
 }
 
 double cpk_target_mhz(int highest_perf, int nominal_perf, double nominal_mhz, double ratio)
@@ -270,19 +283,24 @@ static void mhz_commas(char *b, size_t n, double v)   /* 5040.4 -> "5,040" */
 
 void cpk_stretch_words(const cpk_stretch_row *r, char *out, size_t n)
 {
-    char a[32], t[32], clause[260], fr[160], hint[160] = "", src[40] = "";
+    char a[32], t[32], clause[320], fr[160], hint[160] = "", src[40] = "";
     if (!n) return;
     if (r->did_not_run) { snprintf(out, n, "did not run: no result for this core."); return; }
     if (r->stopped_early) { snprintf(out, n, "Stopped early (a partial step): no result for this core."); return; }
     if (r->wrong) { snprintf(out, n, "the timed chain stopped responding: no stretching result for this core."); return; }
     if (r->verdict == CPK_NOT_MEASURED)
-        snprintf(clause, sizeof clause, "Clock stretching: not available in 4.0 (the CPU's requested clock is not confirmed yet).");
+        snprintf(clause, sizeof clause, "Clock stretching: not measured (this CPU's PM table has no confirmed requested clock).");
     else {
         const char *v = r->verdict == CPK_NO_STRETCH ? "no stretching seen" : r->verdict == CPK_MAYBE_STRETCH ? "possible stretching" : "stretching";
-        const char *how = r->gap_a >= 0 && r->gap_b >= 0 ? "the requested vs effective clock and the timed chain"
-                          : r->gap_a >= 0 ? "the requested vs effective clock only" : "the timed dependency chain only";
-        double g = r->gap_a >= r->gap_b ? r->gap_a : r->gap_b;
-        snprintf(clause, sizeof clause, "Clock stretching: %s (largest gap %.1f %%, by %s).", v, g, how);
+        if (r->gap_a >= 0 && r->gap_b >= 0)
+            snprintf(clause, sizeof clause, "Clock stretching: %s (%.1f %%: the timed chain, the work actually done, ran %.1f %% under the requested clock "
+                     "and the effective clock %.1f %%; the effective clock also counts the time the core slept, so the smaller gap counts).",
+                     v, cpk_stretch_gap(r), r->gap_b, r->gap_a);
+        else if (r->gap_b >= 0)
+            snprintf(clause, sizeof clause, "Clock stretching: %s (%.1f %% under the requested clock, by the timed chain only).", v, r->gap_b);
+        else
+            snprintf(clause, sizeof clause, "Clock stretching: %s (%.1f %%, by the requested vs effective clock only: the effective clock also counts the time "
+                     "the core slept, so on its own it can suggest stretching but not confirm it).", v, r->gap_a);
         if (r->verdict == CPK_STRETCH_SEEN)
             snprintf(hint, sizeof hint, " Stretching is a sign of too little voltage: often a Curve Optimizer value too far negative. Nothing was changed.");
     }
@@ -292,7 +310,7 @@ void cpk_stretch_words(const cpk_stretch_row *r, char *out, size_t n)
         if (r->best_mhz > 0 && r->target_mhz > 0) {
             mhz_commas(a, sizeof a, r->best_mhz);
             mhz_commas(t, sizeof t, r->target_mhz);
-            if (open_basis) snprintf(fr, sizeof fr, "Frequency: best %s MHz, boost target %s MHz (no percentage until the owner's C-1 check settles the PM clock's basis)", a, t);
+            if (open_basis) snprintf(fr, sizeof fr, "Frequency: best %s MHz, boost target %s MHz (no percentage: the PM clock's basis is not confirmed for this PM table, and the eCLK is not 100 MHz)", a, t);
             else snprintf(fr, sizeof fr, "Frequency: reaches %s of %s MHz (%.1f %%)", a, t, r->best_mhz / r->target_mhz * 100.0);
         } else if (r->best_mhz > 0) {
             mhz_commas(a, sizeof a, r->best_mhz);
@@ -375,7 +393,7 @@ void cpk_vf_words(const cpk_vf_core *c, char *out, size_t n)
     char head[260], tail[400] = "", top[80];
     if (!n) return;
     if (c->basis_open)   /* the clock's basis is open (C-1): points, never a firm curve, no top and no slope */
-        snprintf(head, sizeof head, "Core %d: %d observed point%s, unconfirmed: the PM table's clock is not scaled by the eCLK until the owner's check (C-1) settles its basis, so no highest clock and no slope are stated.",
+        snprintf(head, sizeof head, "Core %d: %d observed point%s, unconfirmed: the PM clock's basis is not confirmed for this PM table and the eCLK is not 100 MHz, so no highest clock and no slope are stated.",
                  c->core, c->nread, c->nread == 1 ? "" : "s");
     else {
         char a[32];
@@ -1119,8 +1137,12 @@ static char *stretch_report_text(const cpk_status *st)
     fprintf(f, "%s (4.0)\n%s\n", kind_name(st->kind), st->status);
     if (st->warn[0]) fprintf(f, "Warning: %s\n", st->warn);
     nr = cpk_stretch_rows(st->pts, st->npts, r, CT_MAX_CORES);
-    fputs("\nOne core at a time, one thread, its sibling idle. Clock stretching needs the CPU's requested clock, which is not\n"
-          "confirmed in 4.0; the frequency line (best clock against the boost target) does not.\n\n", f);
+    fputs("\nOne core at a time, one thread, its sibling idle. Each core's requested clock (the PM table's) is compared with two\n"
+          "measures of the clock it delivered: the timed chain (the work the core actually did) and the PM table's effective clock.\n"
+          "Both read low for other reasons too (the effective clock counts the time the core slept, the chain the time another\n"
+          "program took the core), so the smaller gap decides: a core is called stretching only when both measures show it.\n"
+          "Under 1.5 % is \"no stretching seen\", 1.5 % \"possible stretching\", 3 % or more \"stretching\". The effective clock alone\n"
+          "can only suggest stretching. The frequency line (best clock against the boost target) needs neither.\n\n", f);
     for (i = 0; i < nr; i++) {
         if (r[i].did_not_run) {
             fprintf(f, "Core %d: did not run: %s\n", r[i].core, st->end_why[0] ? st->end_why : "the step could not start");
@@ -1133,7 +1155,7 @@ static char *stretch_report_text(const cpk_status *st)
 #if !defined(__x86_64__)
         snprintf(wk, sizeof wk, "not measured on this CPU");
 #endif
-        if (r[i].req_mhz < 0) snprintf(req, sizeof req, "not available in 4.0");
+        if (r[i].req_mhz < 0) snprintf(req, sizeof req, "not in this PM table");
         if (r[i].mce < 0) snprintf(mc, sizeof mc, "not watched");
         else if (r[i].mce_missed) snprintf(mc, sizeof mc, "at least %d", r[i].mce);
         else snprintf(mc, sizeof mc, "%d", r[i].mce);
@@ -1930,7 +1952,7 @@ int cpk_result(const cpk_status *st, char *msg, size_t mn, const char *sep, void
             if (r[i].verdict == CPK_NOT_MEASURED && !r[i].did_not_run && !r[i].stopped_early) unmeasured = 1;
             if (!st->stopped && r[i].mce < 0 && !r[i].did_not_run && !notposs) ADD(notposs, "machine checks were not watched in a step");
         }
-        if (unmeasured) ADD(notposs, "clock stretching could not be measured: its requested clock is confirmed at the owner's check (C-1), so \"no stretching\" cannot be said");
+        if (unmeasured) ADD(notposs, "clock stretching could not be measured: this CPU's PM table has no confirmed requested clock, so \"no stretching\" cannot be said");
         free(r);
     } else if (st->kind == CPK_VF) {
         cpk_vf_core *vf = calloc(CT_MAX_CORES, sizeof *vf);
@@ -1940,14 +1962,14 @@ int cpk_result(const cpk_status *st, char *msg, size_t mn, const char *sep, void
             if (vf[i].wrong && !found) ADD(found, "a wrong result in a step");
             if (vf[i].mce > 0 && !found) ADD(found, "machine-check errors in a step");
             if ((vf[i].incomplete || vf[i].mce_unwatched) && !notposs) ADD(notposs, "the picture is not complete (a step did not run, or machine checks were not watched)");
-            if (vf[i].basis_open && !notposs) ADD(notposs, "the PM table's clock basis is unconfirmed (the owner's check C-1), so this is a set of observed points, not a firm curve");
+            if (vf[i].basis_open && !notposs) ADD(notposs, "the PM clock's basis is not confirmed for this PM table (and the eCLK is not 100 MHz), so this is a set of observed points, not a firm curve");
         }
         free(vf);
     } else if (st->kind == CPK_EFF) {
         if (st->eff_rc == 0) {
             if (st->eff.mce > 0 && !found) ADD(found, "machine-check errors during the run");
             if (st->eff.mce < 0) ADD(notposs, "machine checks were not watched during the run");
-            if (st->eff.basis_open) ADD(notposs, "the clock shown is on an unconfirmed basis (the owner's check C-1)");
+            if (st->eff.basis_open) ADD(notposs, "the clock shown is on a basis not confirmed for this PM table (and the eCLK is not 100 MHz)");
         } else if (!st->stopped && !st->wrong) ADD(notposs, "no score: %s", st->eff.why[0] ? st->eff.why : cpk_eff_why(st->eff_rc));
     }
     if (st->warn[0] && strstr(st->warn, "not watched") && !notposs && !st->stopped) ADD(notposs, "%s", st->warn);

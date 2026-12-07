@@ -49,7 +49,7 @@ enum { CPK_BOOST, CPK_STRETCH, CPK_VF, CPK_EFF };
 #define CPK_BOOST_SECS 15           /* owner Q4 */
 #define CPK_STRETCH_SECS 10         /* owner Q4: seconds per core in Clock stretch & frequency */
 #define CPK_LOAD_SPIN 99            /* cpk_point.load of a Clock stretch step (the timed chain; not a CL_* load) */
-#define CPK_TH_MAYBE 1.5            /* owner Q4: a gap below this (%) is "no stretching seen" */
+#define CPK_TH_MAYBE 1.5            /* owner Q4: a deciding gap (the smaller of the two measures, C-2) below this (%) is "no stretching seen" */
 #define CPK_TH_SEEN  3.0            /* below this "possible stretching", else "stretching" */
 #define CPK_WATCHDOG_S 10.0         /* no finished pass for this long: the load stopped responding (as the Core Cycler) */
 #define CPK_OTHER_WARN_PCT 10.0     /* another program's CPU use at or above this is a warning */
@@ -96,7 +96,7 @@ typedef struct {
 /* ---- Efficiency (design row 15, task 8) ----
    A fixed workload: all-core CL_INT through cpk_worker_run (CPK_WORK_INT, one thread per core), secs (60 s). Score = whole passes
    of it; a wrong result fails the run. Energy comes from the PM table's package power (CPMF_PPT, through cpm_get, which is
-   provisional until the owner's C-1 check): joules = the time-weighted average of the PPT readings (a trapezoid over the samples,
+   confirmed for 0x540104 at C-1; provisional on other tables): joules = the time-weighted average of the PPT readings (a trapezoid over the samples,
    one every CPK_SAMPLE_MS) times the step's real seconds, so the samples' missing first and last moments do not shorten the energy
    while the passes cover the whole step. Result: passes per joule, with the average power and clock.
    The clock is the PM table's where read (clk_src; basis_open = it is on the unconfirmed basis, C-1) else cpufreq's.
@@ -154,7 +154,11 @@ typedef struct { int core; double req_mhz, eff_mhz, work_mhz, rep_mhz, gap_a, ga
                  int wrong, did_not_run, stopped_early, mce_missed, mce_boundary, eff_src,
                  best_src, pm_clk_100; double ratio; } cpk_stretch_row;   /* best_src: where best_mhz came from; ratio / pm_clk_100: the eCLK
                  ratio and whether the PM clock is known to be 100 MHz based (the basis the frequency % and gap (b) rest on) */
-int    cpk_stretch_verdict(double gap_a_pct, double gap_b_pct);     /* -1 = that measure missing; the larger known gap decides */
+/* -1 = that measure missing. C-2 (the owner's check, 2026-12-07): each measure is an upper bound on the stretching (the effective
+   clock 325+i counts the time the core slept, the chain the time another program took the core), so the SMALLER known gap decides:
+   both measures must show a gap. gap_a alone (no chain) is at most CPK_MAYBE_STRETCH; gap_b alone may give any verdict */
+int    cpk_stretch_verdict(double gap_a_pct, double gap_b_pct);
+double cpk_stretch_gap(const cpk_stretch_row *r);                   /* the gap that decides the verdict (the smaller known one), -1 = none */
 int    cpk_stretch_rows(const cpk_point *p, int n, cpk_stretch_row *rows, int max);   /* pure; one row per step, in step order */
 /* highest_perf -> real MHz on one basis: nominal_mhz (CPPC nominal_freq, a 100 MHz-basis figure) * highest / nominal_perf *
    ratio (cpu_clock_ratio(): eCLK / 100). -1 when an input is missing */

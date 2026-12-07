@@ -936,11 +936,16 @@ static void t_stretch_verdicts(void)
 {
     CHECK(cpk_stretch_verdict(0.5, 0.8) == CPK_NO_STRETCH, "t_stretch_verdicts: (0.5, 0.8) gives NO");
     CHECK(cpk_stretch_verdict(2.0, -1) == CPK_MAYBE_STRETCH, "t_stretch_verdicts: (2.0, -1) gives MAYBE");
-    CHECK(cpk_stretch_verdict(-1, 3.5) == CPK_STRETCH_SEEN, "t_stretch_verdicts: (-1, 3.5) gives SEEN");
+    CHECK(cpk_stretch_verdict(-1, 3.5) == CPK_STRETCH_SEEN, "t_stretch_verdicts: (-1, 3.5) gives SEEN (the timed chain alone may confirm)");
     CHECK(cpk_stretch_verdict(-1, -1) == CPK_NOT_MEASURED, "t_stretch_verdicts: (-1, -1) gives NOT_MEASURED");
-    CHECK(cpk_stretch_verdict(1.49, -1) == CPK_NO_STRETCH && cpk_stretch_verdict(1.5, -1) == CPK_MAYBE_STRETCH, "t_stretch_verdicts: 1.5 % is the edge of MAYBE");
-    CHECK(cpk_stretch_verdict(2.99, -1) == CPK_MAYBE_STRETCH && cpk_stretch_verdict(3.0, -1) == CPK_STRETCH_SEEN, "t_stretch_verdicts: 3.0 % is the edge of SEEN");
-    CHECK(cpk_stretch_verdict(0.5, 3.5) == CPK_STRETCH_SEEN && cpk_stretch_verdict(2.0, 0.1) == CPK_MAYBE_STRETCH, "t_stretch_verdicts: the larger known gap decides");
+    CHECK(cpk_stretch_verdict(-1, 1.49) == CPK_NO_STRETCH && cpk_stretch_verdict(-1, 1.5) == CPK_MAYBE_STRETCH, "t_stretch_verdicts: 1.5 % is the edge of MAYBE");
+    CHECK(cpk_stretch_verdict(-1, 2.99) == CPK_MAYBE_STRETCH && cpk_stretch_verdict(-1, 3.0) == CPK_STRETCH_SEEN, "t_stretch_verdicts: 3.0 % is the edge of SEEN");
+    CHECK(cpk_stretch_verdict(1.49, -1) == CPK_NO_STRETCH && cpk_stretch_verdict(1.5, -1) == CPK_MAYBE_STRETCH, "t_stretch_verdicts: the effective clock alone: 1.5 % is the edge of MAYBE");
+    /* C-2: the effective clock (325+i) counts sleep, so on its own it can suggest stretching but never confirm it */
+    CHECK(cpk_stretch_verdict(3.0, -1) == CPK_MAYBE_STRETCH && cpk_stretch_verdict(9.0, -1) == CPK_MAYBE_STRETCH, "t_stretch_verdicts: the effective clock alone never gives SEEN (it counts sleep)");
+    /* C-2: both measures must show the gap: the SMALLER known gap decides */
+    CHECK(cpk_stretch_verdict(0.5, 3.5) == CPK_NO_STRETCH && cpk_stretch_verdict(2.0, 0.1) == CPK_NO_STRETCH, "t_stretch_verdicts: both measures known: the smaller gap decides (one measure alone is not agreement)");
+    CHECK(cpk_stretch_verdict(2.3, 1.6) == CPK_MAYBE_STRETCH && cpk_stretch_verdict(4.0, 3.1) == CPK_STRETCH_SEEN, "t_stretch_verdicts: both above an edge: that verdict");
     CHECK(cpk_stretch_verdict(0, -1) == CPK_NO_STRETCH && cpk_stretch_verdict(-1, 0) == CPK_NO_STRETCH, "t_stretch_verdicts: a gap of 0 is a measure, not a missing one");
 }
 
@@ -952,19 +957,19 @@ static void t_stretch_rows(void)
     sp(&p[0], 1, 1, 4800, 4900, 5000, 1.0, 0);   /* core 1: 4 % under its request */
     sp(&p[1], 1, 1, 4800, 4900, 5000, 1.0, 0);
     sp(&p[2], 1, 1, 0, 900, 5000, 1.0, 0);        /* the end marker: no PM table; its work clock is the chain's */
-    p[2].load = -1; p[2].work_mhz[1] = 4990;
+    p[2].load = -1; p[2].work_mhz[1] = 4800;      /* a real stretch: the chain shows it too */
     sp(&p[3], 2, 0, 4990, 4900, 5000, 1.0, 0);    /* core 0: 0.2 % */
     sp(&p[4], 2, 0, 4990, 4900, 5000, 1.0, 0);
     sp(&p[5], 2, 0, 0, 900, 5000, 1.0, 0);
     p[5].load = -1; p[5].work_mhz[0] = 4995;
     n = cpk_stretch_rows(p, 6, r, 4);
     CHECK(n == 2, "t_stretch_rows: 2 steps give 2 rows");
-    CHECK(r[0].core == 1 && r[0].verdict == CPK_STRETCH_SEEN && NEAR(r[0].gap_a, 4.0), "t_stretch_rows: core 1's effective clock 4 % under its request gives SEEN");
-    CHECK(NEAR(r[0].gap_b, 0.2) && NEAR(r[0].work_mhz, 4990) && NEAR(r[0].eff_mhz, 4800) && NEAR(r[0].req_mhz, 5000), "t_stretch_rows: and gap_b 0.2 from the chain (work 4990 of 5000)");
+    CHECK(r[0].core == 1 && r[0].verdict == CPK_STRETCH_SEEN && NEAR(r[0].gap_a, 4.0), "t_stretch_rows: core 1's effective clock and timed chain both 4 % under its request give SEEN");
+    CHECK(NEAR(r[0].gap_b, 4.0) && NEAR(r[0].work_mhz, 4800) && NEAR(r[0].eff_mhz, 4800) && NEAR(r[0].req_mhz, 5000), "t_stretch_rows: and gap_b 4.0 from the chain (work 4800 of 5000)");
     CHECK(r[1].core == 0 && r[1].verdict == CPK_NO_STRETCH && NEAR(r[1].gap_a, 0.2) && NEAR(r[1].gap_b, 0.1), "t_stretch_rows: core 0 gives NO (0.2 % and 0.1 %)");
     CHECK(r[0].eff_src == CPK_SRC_PM, "t_stretch_rows: the PM table's clock is the source");
     /* only (b): no PM effective clock */
-    sp(&p[0], 1, 1, 0, 4900, 5000, 1.0, 0); sp(&p[1], 1, 1, 0, 4900, 5000, 1.0, 0);
+    sp(&p[0], 1, 1, 0, 4900, 5000, 1.0, 0); sp(&p[1], 1, 1, 0, 4900, 5000, 1.0, 0); p[2].work_mhz[1] = 4990;
     n = cpk_stretch_rows(p, 3, r, 4);
     CHECK(n == 1 && r[0].gap_a == -1 && NEAR(r[0].gap_b, 0.2) && r[0].verdict == CPK_NO_STRETCH && r[0].eff_src == CPK_SRC_CPUFREQ,
           "t_stretch_rows: no PM clock: gap_a -1, gap_b alone decides; the clock shown is cpufreq's (gap_a never uses it)");
@@ -1067,7 +1072,7 @@ static void t_freq_basis_eclk104(void)
     n = cpk_stretch_rows(p, 2, r, 2);
     cpk_stretch_words(&r[0], w, sizeof w);
     CHECK(n == 1 && NEAR(r[0].ratio, 1.04) && r[0].pm_clk_100 == 0 && r[0].best_src == CPK_SRC_PM, "t_freq_basis_eclk104: the row carries the ratio, the basis flag and the best clock's source");
-    CHECK(strstr(w, "6,000") && strstr(w, "6,042") && !strchr(w, '%') && strstr(w, "C-1"), "t_freq_basis_eclk104: PM source at 104, basis unconfirmed: best and target, no percentage, waits for C-1");
+    CHECK(strstr(w, "6,000") && strstr(w, "6,042") && !strchr(w, '%') && strstr(w, "not confirmed for this PM table") && !strstr(w, "owner"), "t_freq_basis_eclk104: PM source at 104, basis unconfirmed: best and target, no percentage, says the basis is not confirmed for this table");
     if (strchr(w, '%')) printf("        words: %s\n", w);
     CHECK(r[0].verdict == CPK_NOT_MEASURED, "t_freq_basis_eclk104: and no stretch verdict");
     /* PM source with the basis settled (100 MHz based): the percentage is back */
@@ -1104,11 +1109,12 @@ static void t_stretch_words(void)
     char w[500];
     /* both measures */
     sp(&p[0], 1, 1, 4800, 5000, 5000, 1.0, 0); p[0].target_mhz[1] = 5050;
-    sp(&p[1], 1, 1, 0, 900, 5000, 1.0, 0); p[1].load = -1; p[1].work_mhz[1] = 4990;
+    sp(&p[1], 1, 1, 0, 900, 5000, 1.0, 0); p[1].load = -1; p[1].work_mhz[1] = 4800;
     cpk_stretch_rows(p, 2, r, 2);
     cpk_stretch_words(&r[0], w, sizeof w);
     CHECK(strstr(w, "stretching") && strstr(w, "Curve Optimizer") && strstr(w, "too little voltage"), "t_stretch_words: SEEN: a sign of too little voltage, a Curve Optimizer value too far negative");
-    CHECK(strstr(w, "requested vs effective clock") && strstr(w, "timed"), "t_stretch_words: says both measures were used");
+    CHECK(strstr(w, "effective clock") && strstr(w, "timed chain") && strstr(w, "smaller gap counts"), "t_stretch_words: says both measures were used and the smaller gap counts");
+    if (!strstr(w, "smaller gap counts")) printf("        words: %s\n", w);
     sp(&p[0], 1, 1, 4990, 5000, 5000, 1.0, 0);
     cpk_stretch_rows(p, 2, r, 2);
     cpk_stretch_words(&r[0], w, sizeof w);
@@ -1126,9 +1132,10 @@ static void t_stretch_words(void)
     sp(&p[1], 1, 1, 0, 900, -1, 1.0, 0); p[1].load = -1; p[1].work_mhz[1] = 5040;
     cpk_stretch_rows(p, 2, r, 2);
     cpk_stretch_words(&r[0], w, sizeof w);
-    CHECK(strstr(w, "Clock stretching: not available in 4.0 (the CPU's requested clock is not confirmed yet). Frequency: reaches 5,040 of 5,050 MHz (99.8 %)") != NULL &&
-          !strstr(w, "no stretching seen"), "t_stretch_words: neither measure: the 4.0 sentence, then the frequency line; never \"no stretching seen\"");
-    if (!strstr(w, "Clock stretching: not available")) printf("        words: %s\n", w);
+    CHECK(strstr(w, "Clock stretching: not measured (this CPU's PM table has no confirmed requested clock). Frequency: reaches 5,040 of 5,050 MHz (99.8 %)") != NULL &&
+          !strstr(w, "no stretching seen"), "t_stretch_words: neither measure: \"not measured\" (no confirmed requested clock), then the frequency line; never \"no stretching seen\"");
+    if (!strstr(w, "Clock stretching: not measured")) printf("        words: %s\n", w);
+    CHECK(!strstr(w, "not available in 4.0") && !strstr(w, "not confirmed yet"), "t_stretch_words: C-2 S2: no stale \"not available in 4.0 / not confirmed yet\" words");
     p[1].wrong = 1;
     cpk_stretch_rows(p, 2, r, 2);
     cpk_stretch_words(&r[0], w, sizeof w);
@@ -1142,6 +1149,42 @@ static void t_stretch_words(void)
     cpk_stretch_rows(p, 2, r, 2);
     cpk_stretch_words(&r[0], w, sizeof w);
     CHECK(strstr(w, "did not run") && !strstr(w, "no stretching seen") && !strstr(w, "reaches"), "t_stretch_words: a step that did not run says so and claims nothing");
+}
+
+/* C-2 check 2 (2026-12-07, the owner's Ryzen 7 7800X3D, eCLK 102, CO -25..-27): per core the effective clock (325+i), the requested
+   clock (317+i) and the timed chain, in real MHz, as the report printed them. The chain (the work actually done) is within -1.1 % ..
+   +0.8 % of the request on every core; only the sleep-inclusive effective clock is 1.3-2.4 % under it. Before C-2 seven of the eight
+   cores read "possible stretching"; every one is "no stretching seen" now. A real 4 % stretch (both measures) is still red */
+static void t_stretch_c2_owner(void)
+{
+    static const double own[8][4] = {   /* core, effective, requested, timed chain */
+        { 0, 4979, 5093, 5102 }, { 1, 4998, 5116, 5083 }, { 2, 4975, 5094, 5088 }, { 3, 5049, 5117, 5111 },
+        { 4, 4980, 5094, 5112 }, { 5, 5009, 5099, 5044 }, { 6, 4972, 5092, 5130 }, { 7, 4974, 5093, 5098 } };
+    cpk_point p[3];
+    cpk_stretch_row r[2];
+    char w[600];
+    int i, n, all_no = 1, words_ok = 1;
+    for (i = 0; i < 8; i++) {
+        sp(&p[0], 1, 1, own[i][1], 0, own[i][2], 1.0, 0);
+        sp(&p[1], 1, 1, own[i][1], 0, own[i][2], 1.0, 0);
+        sp(&p[2], 1, 1, 0, 0, own[i][2], 1.0, 0); p[2].load = -1; p[2].work_mhz[1] = own[i][3];
+        n = cpk_stretch_rows(p, 3, r, 2);
+        cpk_stretch_words(&r[0], w, sizeof w);
+        if (n != 1 || r[0].verdict != CPK_NO_STRETCH) { all_no = 0; printf("        owner core %d: %s\n", (int)own[i][0], w); }
+        if (!strstr(w, "no stretching seen") || !strstr(w, "timed chain") || !strstr(w, "slept")) { words_ok = 0; printf("        words: %s\n", w); }
+    }
+    CHECK(all_no, "t_stretch_c2_owner: the owner's eight cores (chain within 1.1 % of the request, effective clock 1.3-2.4 % under it): all \"no stretching seen\"");
+    CHECK(words_ok, "t_stretch_c2_owner: the words name the timed chain and say the effective clock counts the time the core slept");
+    /* a real 4 % gap in both measures is still found */
+    sp(&p[0], 1, 1, 4896, 0, 5100, 1.0, 0); sp(&p[1], 1, 1, 4896, 0, 5100, 1.0, 0);
+    sp(&p[2], 1, 1, 0, 0, 5100, 1.0, 0); p[2].load = -1; p[2].work_mhz[1] = 4896;
+    n = cpk_stretch_rows(p, 3, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(n == 1 && r[0].verdict == CPK_STRETCH_SEEN && strstr(w, "Curve Optimizer"), "t_stretch_c2_owner: a real 4 % gap (effective clock and chain) is still \"stretching\"");
+    /* the owner's pattern pushed further (a heavy background load: effective 4 % under, chain fine) is still not stretching */
+    p[0].s.pm.c[CPMC_CLK_EFF][1] = p[1].s.pm.c[CPMC_CLK_EFF][1] = 4.896; p[2].work_mhz[1] = 5090;
+    n = cpk_stretch_rows(p, 3, r, 2);
+    CHECK(n == 1 && r[0].verdict == CPK_NO_STRETCH, "t_stretch_c2_owner: the effective clock 4 % under but the chain at the request: no stretching (the core slept, its clock did not stretch)");
 }
 
 static void t_cfield_by_key(void)
@@ -1209,19 +1252,22 @@ static void t_stretch_clk_req_c1(void)
     for (i = 0; i < n; i++) {
         cpk_stretch_words(&r[i], w, sizeof w);
         if (r[i].verdict == CPK_NOT_MEASURED || r[i].gap_a < 0 || r[i].req_mhz < 4000 || r[i].rep_mhz != r[i].req_mhz) ok_none = 0;   /* the table has clk_req (317+i): the request is read, gap (a) is measured */
-        if (!strstr(w, "Clock stretching: ") || strstr(w, "not available in 4.0")) ok_words = 0;
+        if (!strstr(w, "Clock stretching: ") || strstr(w, "not measured") || strstr(w, "not available in 4.0")) ok_words = 0;
         if (!strstr(w, "Frequency: reaches ") || r[i].best_mhz <= 0 || r[i].target_mhz <= 0) ok_freq = 0;
         printf("        core %d: %s\n", r[i].core, w);
     }
     CHECK(ok_none, "t_stretch_clk_req_c1: every core measured (a verdict, gap (a) from clk_req 317+i), the requested clock is read");
-    CHECK(ok_words, "t_stretch_clk_req_c1: the words give a verdict, never \"not available in 4.0\"");
+    CHECK(ok_words, "t_stretch_clk_req_c1: the words give a verdict, never \"not measured\" (or the old \"not available in 4.0\")");
     CHECK(ok_freq, "t_stretch_clk_req_c1: and still a frequency result (best against target)");
     CHECK(n == 2 && NEAR(r[0].target_mhz, 3600.0 * 231 / 120) && NEAR(r[1].target_mhz, 3600.0 * 166 / 120), "t_stretch_clk_req_c1: targets from highest_perf / nominal (100 MHz basis, ratio 1)");
 #if defined(__x86_64__)
     CHECK(n == 2 && r[0].work_mhz > 500 && r[1].work_mhz > 500, "t_stretch_clk_req_c1: the timed chain ran on each core (a result, kept, not used for a verdict)");
 #endif
     rep = cpk_report_text(&st);
-    CHECK(rep && strstr(rep, "Clock stretch & frequency") && !strstr(rep, "not available in 4.0"), "t_stretch_clk_req_c1: the saved text has a verdict, no \"not available in 4.0\"");
+    CHECK(rep && strstr(rep, "Clock stretch & frequency") && !strstr(rep, "not in this PM table") && !strstr(rep, "not measured") && !strstr(rep, "not available in 4.0"),
+          "t_stretch_clk_req_c1: the saved text has a verdict and the requested clock (no \"not in this PM table\" / \"not measured\")");
+    CHECK(rep && !strstr(rep, "which is not") && !strstr(rep, "not confirmed in 4.0") && strstr(rep, "the smaller gap decides") && strstr(rep, "slept"),
+          "t_stretch_clk_req_c1: C-2 S2: the report explains the rule (the smaller gap decides, the effective clock counts sleep), no stale \"not confirmed in 4.0\"");
     free(rep);
     rr_state_path(rp, sizeof rp, "cpu-check-run.json", 1);
     rec = slurp(rp);
@@ -1381,7 +1427,7 @@ static void t_vf_flags(void)
     n = cpk_vf(p, 4, v, 2);
     cpk_vf_words(&v[0], w, sizeof w);
     CHECK(n == 1 && v[0].basis_open, "t_vf_flags: eCLK 104, PM basis unconfirmed: basis_open");
-    CHECK(strstr(w, "nconfirmed") && strstr(w, "C-1") && !strstr(w, "mV per 100 MHz") && !strstr(w, "Highest clock"), "t_vf_flags: the words say unconfirmed (C-1), no firm top line, no slope as a curve");
+    CHECK(strstr(w, "nconfirmed") && strstr(w, "not confirmed for this PM table") && !strstr(w, "owner's check") && !strstr(w, "mV per 100 MHz") && !strstr(w, "Highest clock"), "t_vf_flags: the words say unconfirmed (for this PM table), no firm top line, no slope as a curve");
     if (!strstr(w, "nconfirmed")) printf("        words: %s\n", w);
     for (k = 0; k < 4; k++) vp(&p[k], 1, CL_INT, 1, 4000 + 200 * k, 1.0 + 0.02 * k, 1.04, 1);
     n = cpk_vf(p, 4, v, 2);
@@ -2068,6 +2114,7 @@ int main(void)
     t_freq_target_eclk104();
     t_freq_basis_eclk104();
     t_stretch_words();
+    t_stretch_c2_owner();
     t_cfield_by_key();
     t_spin_sane();
     t_stretch_clk_req_c1();

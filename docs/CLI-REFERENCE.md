@@ -2762,7 +2762,7 @@ for that check appear: PPT still reads `not_read` beside a raw value at index 3.
 | Check | What it does |
 |---|---|
 | `boost` | Boost by core count: 1 to N busy cores in CPPC order, one pinned thread per core (15 s a step) |
-| `stretch` | Clock stretch & frequency: one core at a time, the timed chain (10 s a core) |
+| `stretch` | Clock stretch & frequency: one core at a time, the timed chain (10 s a core). The requested clock (PM table) is compared with the timed chain and with the effective clock; the smaller gap decides, so both must show it (the effective clock also counts sleep, so alone it gives at most "possible stretching"). Under 1.5 % no stretching seen, 1.5 % possible stretching, 3 % or more stretching (exit 1 for either) |
 | `vf` | The V/F picture: the observed voltage against clock under light to heavy loads (8 s a load) |
 | `efficiency` | Passes per joule of a fixed workload (60 s); needs the package-power row, confirmed on a Ryzen 7 7800X3D (2026-12-07), so it runs there; on a table where that row is not confirmed it is refused (exit 3) |
 

@@ -198,8 +198,9 @@ static void cell_num(char *b, size_t n, double v, int d, const char *unit)
 
 /* ---------------------------------------------------------------- the result in words (never cleaner than what was read) */
 
-/* tests: SRS_TEST_CPUSEE_FAKE_GAP=core:percent puts a made-up requested-vs-effective gap on one core, so the table's colours and words can
-   be tested before the owner's check (C-1) maps a requested clock (SRS_TESTING=1 only) */
+/* tests: SRS_TEST_CPUSEE_FAKE_GAP=core:percent puts a made-up gap on one core, so the table's colours and words can be tested on made-up
+   hardware (SRS_TESTING=1 only). It is a real stretch: BOTH measures (the effective clock and the timed chain) get it, as the verdict
+   needs both since C-2 (else the verdict would hang on this PC's real chain against the made-up request) */
 static void fake_gap(cpk_stretch_row *r, int n)
 {
     const char *h = getenv("SRS_TEST_CPUSEE_FAKE_GAP");
@@ -207,7 +208,11 @@ static void fake_gap(cpk_stretch_row *r, int n)
     double pct;
     if (!testing() || !h || sscanf(h, "%d:%lf", &core, &pct) != 2 || pct < CPK_TH_MAYBE) return;   /* the seam can only make a row WORSE: never green */
     for (i = 0; i < n; i++)
-        if (r[i].core == core && !r[i].did_not_run && !r[i].wrong && !r[i].stopped_early) { r[i].gap_a = pct; r[i].verdict = cpk_stretch_verdict(r[i].gap_a, r[i].gap_b); }
+        if (r[i].core == core && !r[i].did_not_run && !r[i].wrong && !r[i].stopped_early) {
+            if (r[i].gap_a < pct) r[i].gap_a = pct;   /* never smaller than it was: the seam only makes a row worse */
+            if (r[i].gap_b < pct) r[i].gap_b = pct;
+            r[i].verdict = cpk_stretch_verdict(r[i].gap_a, r[i].gap_b);
+        }
 }
 
 /* the result in words and colour is cpk_result() (cpu_checks.c), the one rule sysreport-search cpu checks' exit status also uses;
@@ -382,7 +387,7 @@ static void render_boost(const cpk_status *st)
 
 static void render_stretch(const cpk_status *st)
 {
-    static const char *const h[8] = { "Core", "Verdict", "Requested MHz", "Effective MHz", "Largest gap", "Best MHz", "Machine checks", "Details" };
+    static const char *const h[8] = { "Core", "Verdict", "Requested MHz", "Effective MHz", "Gap", "Best MHz", "Machine checks", "Details" };
     cpk_stretch_row *r = calloc(CT_MAX_CORES, sizeof *r);
     int n = r ? cpk_stretch_rows(st->pts, st->npts, r, CT_MAX_CORES) : 0, i;
     table_reset(8, h);
@@ -390,7 +395,7 @@ static void render_stretch(const cpk_status *st)
     for (i = 0; i < n; i++) {
         char core[16], verdict[120], rq[32], ef[32], gap[32], best[32], e[48], det[700], *cells[8];
         int sev = 0;
-        double g = r[i].gap_a >= r[i].gap_b ? r[i].gap_a : r[i].gap_b;
+        double g = cpk_stretch_gap(&r[i]);   /* the gap that decides (the smaller of the two measures, C-2) */
         snprintf(core, sizeof core, "Core %d", r[i].core);
         cell_num(rq, sizeof rq, r[i].req_mhz, 0, "");
         cell_num(ef, sizeof ef, r[i].eff_mhz, 0, "");
