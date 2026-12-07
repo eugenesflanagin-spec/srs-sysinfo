@@ -1966,6 +1966,27 @@ static void t_vf_no_pm_stops(void)
     cpm_read_limit_reset();
 }
 
+/* polish wave: the one result rule for a Boost check that has NO rows (no points at all): never "done, nothing found" (0) */
+static void t_cpk_result_boost_no_rows(void)
+{
+    cpk_status st;
+    char msg[400];
+    int rc;
+    memset(&st, 0, sizeof st);
+    st.kind = CPK_BOOST;
+    rc = cpk_result(&st, msg, sizeof msg, "\n", NULL);
+    CHECK(rc == 3 && strstr(msg, "no step has a row"), "t_cpk_result_boost_no_rows: no points: 3 (not complete), \"no step has a row\", never 0");
+    st.stopped = 1;
+    rc = cpk_result(&st, msg, sizeof msg, "\n", NULL);
+    CHECK(rc == 130 && !strstr(msg, "no step has a row"), "t_cpk_result_boost_no_rows: stopped with no rows: 130 (orange), not 3");
+    st.stopped = 0; st.wrong = 1;
+    rc = cpk_result(&st, msg, sizeof msg, "\n", NULL);
+    CHECK(rc == 1 && strstr(msg, "wrong result") && !strstr(msg, "no step has a row"), "t_cpk_result_boost_no_rows: a wrong result with no rows: 1 (found), the reason is the wrong result");
+    st.wrong = 0; st.end_why[0] = 0;
+    rc = cpk_result(&st, NULL, 0, NULL, NULL);
+    CHECK(rc == 3, "t_cpk_result_boost_no_rows: no message buffer (NULL, 0): still 3, no crash");
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/cpu-checks-unit-XXXXXX", p[400];
@@ -2025,6 +2046,7 @@ int main(void)
         CHECK(k.mce == 5, "t_cpk_points (M-9): machine-check counts add up");
     }
     t_cpk_cppc_order();
+    t_cpk_result_boost_no_rows();
     t_cpk_boost_rows();
     t_cpk_not_built();
     t_cpk_run_short();
