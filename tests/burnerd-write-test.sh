@@ -688,6 +688,7 @@ echo "== the CPU's Curve Optimizer read (3.2: tests/burnerd-co-test.sh)"
 
 echo "== the CPU's Curve Optimizer session (4.0: tests/burnerd-co-write-test.sh)"
 "$HERE/burnerd-co-write-test.sh" "$BIN" "$SHIM" || fail=1
+"$HERE/burnerd-cpu-write-test.sh" "${BIN%/*}/srs-burnerd-dtest" "$SHIM" "${BIN%/*}/fake-cpufreq" || fail=1   # (4.0 chain D Task 6) boost / EPP / highest clock in the same CPU session
 
 rows=$(echo $rows | tr ' ' '\n' | sort -n | uniq | paste -sd' ')
 echo "table 2.9 rows (service) tried here: $rows"

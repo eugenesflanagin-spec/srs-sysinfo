@@ -1024,6 +1024,7 @@ static int serve(void)
             }
 #endif
             bcp_configure(&cc);
+            bcp_register_ext(cpw_bcp_ext_pick(P.test));   /* (4.0 D Task 6) boost / EPP / highest clock join the CPU session (test build: SRS_BURNERD_TEST_EXT=d) */
 #ifdef SRS_BURNERD_TEST
             {   /* the test build only: chain D's extension points with the test stub (tests/bcp_ext_stub.c) */
                 const char *x = getenv("SRS_BURNERD_TEST_EXT");

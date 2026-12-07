@@ -478,6 +478,7 @@ void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
     else if (rq.method == BDM_VF_SNAPSHOT) bd_nv_snapshot(ctx, &rq, o);
     else if (rq.method == BDM_CPU_CO_READ) a_cpu_co(o, ctx);
     else if (BDM_IS_CPU(rq.method)) bcp_answer(ctx, &rq, o);   /* (4.0 chain A Task 7) the CPU CO session (burnerd_cpu.c) */
+    else if (BDM_IS_CPU_TUNE(rq.method)) bcp_dispatch_ext(ctx, &rq, o);   /* (4.0 chain D Task 6) the same session's boost / limits (A's bcp_ext) */
     else {
         bc_card cards[BC_MAXGPU];
         /* 3.0 RTM final fixes (p1-F12 / p2-F15): "wake" with a "pci" wakes that card only (NVML included), never the others */

@@ -17,12 +17,20 @@
 #            cpw_ps_read, so nm could read them); nm of srs-burnerd shows all three; cpu_pstate_w.c is named only in the Makefile
 #            lines of srs-burnerd's own list, its library list and the unit's test; no other source names a writer; cpu_pstate.c
 #            opens nothing for writing; cpu_pstate_w.c names only the three files.
+# Task 6 (the CPU session's boost / EPP / highest clock; the fourth argument = the log tests/burnerd-cpu-write-test.sh leaves):
+#   RUNTIME  d-suite-log: the whole made-up log of that suite (make test-burnerd) has no FORBIDDEN / BLOCKED / INTERLEAVED line and
+#            holds boost, EPP and highest-clock writes. Not there yet (make test-cpu-write before make test-burnerd): said, skipped -
+#            the suite fails on such a line by itself.
+#   STATIC   d-return-writers: D's return (burnerd_cpu.c, from "the return (after A's CO pass" to "a restart:") calls only the three
+#            cpw_ps_return_* writers (the START RECORD), never a cpw_ps_set_* writer (self-test on a planted copy); d-max-allowed: D's
+#            cpu_boost_set checks every highest clock with cpw_ps_max_allowed and the core's START value (Task 4's obligation).
 # No SMU, no MSR, no load: the unit uses the made-up SMU only.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 unit=${1:?usage: never-list-test.sh UNIT FAKE_SYSFS_SO}
 shim=${2:?usage: never-list-test.sh UNIT FAKE_SYSFS_SO}
 psunit=${3:-}
+dlog=${4:-}
 dist=${DIST:-dist}
 cd "$(dirname "$0")/.." || exit 2
 fails=0
@@ -200,6 +208,27 @@ if grep -nE 'O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|fopen\([^)]*"[wa]|fwrite|[^_a-z]wri
 bad=$(grep -oE 'sys/devices/system/cpu/[A-Za-z0-9_/%.]*' cpu_pstate_w.c | sort -u | grep -vE '^sys/devices/system/cpu/cpufreq$' || true)
 if [ -z "$bad" ]; then ok "  cpu_pstate_w.c names only the cpufreq folder below sys/devices/system/cpu"; else fail "  cpu_pstate_w.c names another cpufreq path:"; echo "$bad"; fi
 if grep -nE 'scaling_governor|scaling_min_freq|online|scaling_setspeed' cpu_pstate_w.c | grep -vE '^[0-9]+:[[:space:]]*(/?\*|//)|^[0-9]+: \*' | grep -q .; then fail "  cpu_pstate_w.c names scaling_governor / scaling_min_freq / online / scaling_setspeed in code"; else ok "  cpu_pstate_w.c does not touch scaling_governor, scaling_min_freq, online or scaling_setspeed in code"; fi
+
+# ---- Task 6: D's CPU session suite log, and D's return writers
+if [ -n "$dlog" ] && [ -s "$dlog" ]; then
+    if grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$dlog" >/dev/null 2>&1; then fail "d-suite-log: a FORBIDDEN / BLOCKED / INTERLEAVED line:"; grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$dlog" | head
+    else ok "d-suite-log: no FORBIDDEN, BLOCKED or INTERLEAVED line in burnerd-cpu-write-test's whole made-up log"; fi
+    if grep -q 'cpufreq/boost' "$dlog" && grep -q 'energy_performance_preference' "$dlog" && grep -q 'scaling_max_freq' "$dlog"; then ok "  its log holds boost, EPP and highest-clock writes"; else fail "  its log lacks the boost / EPP / highest-clock writes"; fi
+elif [ -n "$dlog" ]; then
+    echo "skip  d-suite-log: $dlog is not there yet (make test-burnerd runs tests/burnerd-cpu-write-test.sh, which checks its own log)"
+fi
+d_ret_block() { sed -n '/the return (after A.s CO pass/,/a restart: the tier comes back/p' "$1"; }
+d_ret_check() {   # $1 = a burnerd_cpu.c; prints what is wrong (nothing = good)
+    blk=$(d_ret_block "$1")
+    [ -n "$blk" ] || { echo "D's return block not found"; return; }
+    printf '%s\n' "$blk" | grep -nE 'cpw_ps_set_(boost|epp|max)' | sed 's/^/a new-change writer in the return: /'
+    for w in cpw_ps_return_boost cpw_ps_return_epp cpw_ps_return_max; do printf '%s\n' "$blk" | grep -q "$w(" || echo "the return does not call $w"; done
+}
+bad=$(d_ret_check burnerd_cpu.c)
+if [ -z "$bad" ]; then ok "d-return-writers: D's return calls only cpw_ps_return_boost / _epp / _max (the start record), no cpw_ps_set_* writer"; else fail "d-return-writers:"; echo "$bad"; fi
+sed '/the return (after A.s CO pass/,/a restart: the tier comes back/s/cpw_ps_return_boost(C.root, st,/cpw_ps_set_boost(C.root, 1,/' burnerd_cpu.c >"$tmp/burnerd_cpu.planted.c"
+if [ -n "$(d_ret_check "$tmp/burnerd_cpu.planted.c")" ]; then ok "  self-test: the check fires when the return's boost write is planted as cpw_ps_set_boost (scratch copy)"; else fail "  self-test: the return check did NOT fire on a planted cpw_ps_set_boost"; fi
+if sed -n '/^static void d_boost_set/,/^}/p' burnerd_cpu.c | grep -q 'cpw_ps_max_allowed(now, i, want, DS.t.mstart\[i\]'; then ok "d-max-allowed: cpu_boost_set checks every highest clock with cpw_ps_max_allowed and the core's start value"; else fail "d-max-allowed: cpu_boost_set does not call cpw_ps_max_allowed with the start value"; fi
 
 [ "$fails" -eq 0 ] && { echo "never-list test: ALL OK"; exit 0; }
 echo "never-list test: $fails FAILED"; exit 1

@@ -1037,6 +1037,193 @@ static void t_cpu_conf_a_fixtures(void)
     if (BD_CPU_AGREEMENT_VERSION != 2 || bd_cpu_agreement_ok(1, BD_CPU_AGREEMENT_VERSION, why, sizeof why) || !strstr(why, "version 1")) { printf("  FAIL  t_cpu_conf_a_fixtures: version 1 unlocks (%s)\n", why); fails++; }
 }
 
+/* ==== chain D (4.0 CPU writes) Task 6: cpu_boost_set / cpu_limits_set requests and the record's boost tier ==== */
+#define DTOK "\"session\":\"0123456789abcdef0123456789abcdef\""
+static void breq(const char *line, const char *want_err, int method, int has_boost, int boost, const char *epp, int has_max, int max_mhz, int has_core, int core, int ign)
+{
+    bd_request rq;
+    char err[BD_ERR_MAX];
+    int rc = bd_parse(line, strlen(line), &rq, err, sizeof err);
+    checks++;
+    if (want_err) {
+        if (!rc || !strstr(err, want_err)) { printf("  FAIL  %s -> %s (wanted a refusal with '%s')\n", line, rc ? err : "accepted", want_err); fails++; }
+        return;
+    }
+    if (rc || rq.method != method || rq.has_boost != has_boost || (has_boost && rq.boost != boost) || strcmp(rq.epp, epp) || rq.has_max != has_max ||
+        (has_max && rq.max_mhz != max_mhz) || rq.has_core != has_core || (has_core && rq.co_core != core) || rq.ignore_pstate_tool != ign) {
+        printf("  FAIL  %s -> %s (method %d boost %d/%d epp '%s' max %d/%d core %d/%d ignore %d)\n", line, rc ? err : "accepted", rq.method, rq.has_boost,
+               rq.boost, rq.epp, rq.has_max, rq.max_mhz, rq.has_core, rq.co_core, rq.ignore_pstate_tool);
+        fails++;
+    }
+}
+static void t_parse_cpu_boost(void)
+{
+    bd_request rq;
+    char err[BD_ERR_MAX];
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"boost\":false}", NULL, BDM_CPU_BOOST_SET, 1, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"boost\":true,\"ignore_pstate_tool\":true}", NULL, BDM_CPU_BOOST_SET, 1, 1, "", 0, 0, 0, 0, 1);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"epp\":\"balance_power\"}", NULL, BDM_CPU_BOOST_SET, 0, 0, "balance_power", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"max_mhz\":4000,\"core\":2}", NULL, BDM_CPU_BOOST_SET, 0, 0, "", 1, 4000, 1, 2, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"max_mhz\":4000}", NULL, BDM_CPU_BOOST_SET, 0, 0, "", 1, 4000, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"max_mhz\":100,\"core\":0,\"boost\":false,\"epp\":\"power\",\"ignore_pstate_tool\":false}", NULL, BDM_CPU_BOOST_SET, 1, 0, "power", 1, 100, 1, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"max_mhz\":10000,\"core\":255}", NULL, BDM_CPU_BOOST_SET, 0, 0, "", 1, 10000, 1, 255, 0);
+    /* each field refused by name */
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"epp\":\"Pow er\"}", "the field epp", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"epp\":\"\"}", "the field epp", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"epp\":\"power2\"}", "the field epp", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"epp\":\"abcdefghijklmnopqrstuvwxyzabcdef\"}", "the field epp", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"epp\":3}", "the field epp", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"max_mhz\":50}", "the field max_mhz", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"max_mhz\":10001}", "the field max_mhz", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"max_mhz\":4000.5}", "the field max_mhz", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"max_mhz\":4000,\"core\":-1}", "the field core", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"max_mhz\":4000,\"core\":256}", "the field core", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"boost\":1}", "the field boost", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"boost\":\"off\"}", "the field boost", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"boost\":true,\"ignore_pstate_tool\":1}", "the field ignore_pstate_tool", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\",\"boost\":false}", "the field session is required", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK "}", "needs at least one of boost, epp and max_mhz", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"core\":2}", "the field core goes with max_mhz", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"boost\":false,\"co\":-20}", "unknown request field: co", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"boost\":false,\"ignore_smu_tool\":true}", "unknown request field: ignore_smu_tool", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_boost_set\"," DTOK ",\"boost\":false,\"governor\":\"performance\"}", "unknown request field: governor", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_co_set\"," DTOK ",\"core\":3,\"co\":-28,\"boost\":false}", "unknown request field: boost", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_co_session_begin\",\"max_mhz\":4000}", "unknown request field: max_mhz", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    /* cpu_limits_set (the method exists; the service answers not-yet until Task 11) */
+    {
+        const char *ok = "{\"method\":\"cpu_limits_set\"," DTOK ",\"ppt_w\":120,\"tdc_a\":80,\"edc_a\":120,\"tctl_c\":90,\"ignore_smu_tool\":true}";
+        int rc = bd_parse(ok, strlen(ok), &rq, err, sizeof err);
+        checks++;
+        if (rc || rq.method != BDM_CPU_LIMITS_SET || !rq.has_lim[CS_LIM_PPT] || rq.lim[CS_LIM_PPT] != 120 || rq.lim[CS_LIM_TDC] != 80 || rq.lim[CS_LIM_EDC] != 120 ||
+            rq.lim[CS_LIM_TCTL] != 90 || !rq.ignore_smu_tool) { printf("  FAIL  %s -> %s\n", ok, rc ? err : "wrong values"); fails++; }
+    }
+    breq("{\"method\":\"cpu_limits_set\"," DTOK ",\"tctl_c\":29}", "the field tctl_c must be a whole number from 30 to 115", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_limits_set\"," DTOK ",\"tctl_c\":116}", "the field tctl_c", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_limits_set\"," DTOK ",\"ppt_w\":5001}", "the field ppt_w must be a whole number from 1 to 5000", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_limits_set\"," DTOK ",\"ppt_w\":0}", "the field ppt_w", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_limits_set\"," DTOK ",\"tdc_a\":2001}", "the field tdc_a must be a whole number from 1 to 2000", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_limits_set\"," DTOK ",\"edc_a\":-1}", "the field edc_a", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_limits_set\",\"ppt_w\":120}", "the field session is required", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_limits_set\"," DTOK "}", "needs at least one of ppt_w", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    breq("{\"method\":\"cpu_limits_set\"," DTOK ",\"ppt_w\":120,\"boost\":false}", "unknown request field: boost", 0, 0, 0, "", 0, 0, 0, 0, 0);
+    checks++;
+    if (!BDM_IS_CPU_TUNE(BDM_CPU_LIMITS_SET) || !BDM_IS_CPU_TUNE(BDM_CPU_BOOST_SET) || BDM_IS_CPU(BDM_CPU_BOOST_SET) || BDM_IS_CPU(BDM_CPU_LIMITS_SET) ||
+        BDM_IS_CPU_TUNE(BDM_CPU_SESSION_END) || BDM_IS_WRITE(BDM_CPU_BOOST_SET) || BDM_IS_SESSION(BDM_CPU_BOOST_SET) ||
+        strcmp(bd_method_name(BDM_CPU_BOOST_SET), "cpu_boost_set") || strcmp(bd_method_name(BDM_CPU_LIMITS_SET), "cpu_limits_set")) {
+        printf("  FAIL  t_parse_cpu_boost: the BDM_* values / BDM_IS_CPU_TUNE range / method names\n"); fails++;
+    }
+}
+
+/* the boost tier lines (D's part of cpu-co-session), appended to A's good record (rec_lines) */
+static const char *const d_lines[] = {
+    "boost_start = 1\n", "boost_cur = 0\n", "epp_start = 0:balance_performance,1:balance_performance\n", "epp_cur = 0:power,1:power\n",
+    "max_start = 0:5053000\n", "max_cur = 0:4201000\n", "touched = co,boost,epp,max\n", "write_kind = max\n", "write_what = max:0:4000000\n",
+    "pstools = power-profiles-daemon\n", NULL };
+/* A's good record + the tier, without line skip, with line dup twice, with key's line swapped for line */
+static int d_rec(int skip, int dup, const char *key, const char *line, char *why, size_t wn, unsigned *kinds)
+{
+    char b[4096];
+    size_t l;
+    int i;
+    rec_build(b, sizeof b, -1, -1, NULL, NULL, NULL);
+    l = strlen(b);
+    for (i = 0; d_lines[i]; i++) {
+        const char *ln = d_lines[i];
+        if (i == skip) continue;
+        if (key && !strncmp(ln, key, strlen(key)) && ln[strlen(key)] == ' ') ln = line;
+        l += (size_t)snprintf(b + l, sizeof b - l, "%s", ln);
+        if (i == dup) l += (size_t)snprintf(b + l, sizeof b - l, "%s", ln);
+    }
+    return kinds ? cpw_record_touched(b, kinds, why, wn) : bcp_record_ok(b, why, wn);
+}
+static void t_bcp_record_d_keys(void)
+{
+    static const struct { const char *key, *line; } bad[] = {
+        { "boost_start", "boost_start = 2\n" }, { "boost_start", "boost_start = \n" }, { "boost_cur", "boost_cur = x\n" }, { "boost_cur", "boost_cur = -1\n" },
+        { "epp_start", "epp_start = 0:Power,1:power\n" }, { "epp_start", "epp_start = 0:default,1:power\n" }, { "epp_start", "epp_start = 1:power,0:power\n" },
+        { "epp_start", "epp_start = 0:power,16:power\n" }, { "epp_start", "epp_start = 0:power,,1:power\n" }, { "epp_cur", "epp_cur = 0:power,2:power\n" },
+        { "epp_cur", "epp_cur = 0:power\n" }, { "max_start", "max_start = 0:50\n" }, { "max_start", "max_start = 0:20000000\n" },
+        { "max_start", "max_start = 0:05053000\n" }, { "max_cur", "max_cur = 1:4201000\n" }, { "max_cur", "max_cur = 0:-4201000\n" },
+        { "touched", "touched = co,turbo\n" }, { "touched", "touched = co,co\n" }, { "touched", "touched = \n" }, { "touched", "touched = lim\n" },
+        { "write_kind", "write_kind = fan\n" }, { "write_what", "write_what = max:0:x\n" }, { "write_what", "write_what = boost:2\n" },
+        { "write_what", "write_what = epp:Power\n" }, { "write_what", "write_what = max:300:4000000\n" }, { "write_what", "write_what = rm -rf\n" },
+        { "write_kind", "write_kind = boost\n" },   /* (a boost kind with a max what: the two do not agree) */
+        { "pstools", "pstools = a;b\n" }, { "pstools", "pstools = \n" },
+    };
+    char why[300];
+    size_t k;
+    int i, r;
+    bcp_register_ext(&cpw_bcp_ext);
+    checks++;
+    if ((r = d_rec(-1, -1, NULL, NULL, why, sizeof why, NULL))) { printf("  FAIL  t_bcp_record_d_keys: the whole tier: %s\n", why); fails++; }
+    for (i = 0; d_lines[i]; i++) {
+        checks++;
+        if (d_rec(i, -1, NULL, NULL, why, sizeof why, NULL) != -1 || !why[0]) { printf("  FAIL  t_bcp_record_d_keys: without %s accepted\n", d_lines[i]); fails++; }
+        checks++;
+        if (d_rec(-1, i, NULL, NULL, why, sizeof why, NULL) != -1 || !why[0]) { printf("  FAIL  t_bcp_record_d_keys: %s twice accepted\n", d_lines[i]); fails++; }
+    }
+    for (k = 0; k < sizeof bad / sizeof bad[0]; k++) {
+        checks++;
+        if (d_rec(-1, -1, bad[k].key, bad[k].line, why, sizeof why, NULL) != -1 || !why[0]) { printf("  FAIL  t_bcp_record_d_keys: %s accepted\n", bad[k].line); fails++; }
+    }
+    {   /* a key D does not know, next to the whole tier */
+        char b[4096];
+        rec_build(b, sizeof b, -1, -1, NULL, NULL, "boost_start = 1\nturbo = 1\n");
+        checks++;
+        if (bcp_record_ok(b, why, sizeof why) != -1) { printf("  FAIL  t_bcp_record_d_keys: an unknown key next to D's accepted\n"); fails++; }
+    }
+    checks++;   /* the record after a refused one: nothing kept from it (rec_final resets) */
+    if (d_rec(-1, -1, NULL, NULL, why, sizeof why, NULL)) { printf("  FAIL  t_bcp_record_d_keys: the whole tier after the refusals: %s\n", why); fails++; }
+    bcp_register_ext(NULL);
+}
+static void t_bcp_record_a_format(void)
+{
+    char b[4096], why[300];
+    unsigned kinds = 999;
+    bcp_register_ext(&cpw_bcp_ext);
+    rec_build(b, sizeof b, -1, -1, NULL, NULL, NULL);
+    checks++;
+    if (cpw_record_touched(b, &kinds, why, sizeof why) || kinds != CPW_K_CO) { printf("  FAIL  t_bcp_record_a_format: %s (touched %u)\n", why, kinds); fails++; }
+    checks++;
+    if (bcp_record_ok(b, why, sizeof why)) { printf("  FAIL  t_bcp_record_a_format: an A record refused with D's ext: %s\n", why); fails++; }
+    bcp_register_ext(NULL);
+}
+static void t_bcp_record_tier_boost_only(void)
+{
+    char why[300];
+    unsigned kinds = 0;
+    bcp_register_ext(&cpw_bcp_ext);
+    checks++;
+    if (d_rec(-1, -1, NULL, NULL, why, sizeof why, &kinds) || kinds != (CPW_K_CO | CPW_K_BOOST | CPW_K_EPP | CPW_K_MAX) || (kinds & CPW_K_LIM)) {
+        printf("  FAIL  t_bcp_record_tier_boost_only: %s (touched %u; limits must be 'not touched')\n", why, kinds); fails++;
+    }
+    checks++;
+    if (d_rec(-1, -1, "touched", "touched = boost\n", why, sizeof why, &kinds) || kinds != CPW_K_BOOST) { printf("  FAIL  t_bcp_record_tier_boost_only: touched = boost: %u\n", kinds); fails++; }
+    bcp_register_ext(NULL);
+}
+#undef DTOK
+static void t_touched_kinds(void)
+{
+    static const struct { const char *s; int rc; unsigned k; const char *back; } T[] = {
+        { "co,boost,max", 0, CPW_K_CO | CPW_K_BOOST | CPW_K_MAX, "co,boost,max" }, { "-", 0, 0, "-" }, { "epp", 0, CPW_K_EPP, "epp" },
+        { "max,boost,co", 0, CPW_K_CO | CPW_K_BOOST | CPW_K_MAX, "co,boost,max" }, { "co,boost,epp,max", 0, CPW_K_CO | CPW_K_BOOST | CPW_K_EPP | CPW_K_MAX, "co,boost,epp,max" },
+        { "co,turbo", -1, 0, NULL }, { "co,co", -1, 0, NULL }, { "", -1, 0, NULL }, { "co,", -1, 0, NULL }, { ",co", -1, 0, NULL }, { "lim", -1, 0, NULL },
+        { "co boost", -1, 0, NULL }, { "-,co", -1, 0, NULL }, { "CO", -1, 0, NULL },
+    };
+    size_t i;
+    for (i = 0; i < sizeof T / sizeof T[0]; i++) {
+        unsigned k = 12345;
+        int rc = cpw_touched_parse(T[i].s, &k);
+        char back[64] = "";
+        checks++;
+        if (rc != T[i].rc || (!rc && k != T[i].k)) { printf("  FAIL  t_touched_kinds '%s': %d / %u\n", T[i].s, rc, k); fails++; continue; }
+        if (rc) continue;
+        cpw_touched_text(k, back, sizeof back);
+        checks++;
+        if (strcmp(back, T[i].back)) { printf("  FAIL  t_touched_kinds '%s' back as '%s'\n", T[i].s, back); fails++; }
+    }
+}
+
 int main(void)
 {
     static char big[BD_MAX_LINE + 10];
@@ -1424,6 +1611,7 @@ int main(void)
     t_cpu_conf_ok(); t_cpu_conf_reserved(); t_cpu_conf_version_param(); t_cpu_conf_bad(); t_settings_unchanged(); t_conf_put(); t_floor_warning();
     t_parse_cpu_methods(); t_bcp_record_ok(); t_dispatch_ext(); t_begin_no_thread();
     t_cpu_conf_limits_ok(); t_cpu_conf_limits_bad(); t_cpu_conf_a_file(); t_cpu_conf_a_fixtures();   /* chain D Task 5 */
+    t_parse_cpu_boost(); t_bcp_record_d_keys(); t_bcp_record_a_format(); t_bcp_record_tier_boost_only(); t_touched_kinds();   /* chain D Task 6 */
     printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
     return fails ? 1 : 0;
 }

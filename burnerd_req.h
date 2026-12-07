@@ -15,6 +15,7 @@
 #include "burner_fan.h"
 #include "burner_plan.h"
 #include "cpu_smu.h"
+#include "cpu_pstate.h"   /* (4.0 chain D Task 6) CPW_EPP_MAX, cpw_ps_epp_word_ok */
 
 #include <stddef.h>
 
@@ -69,6 +70,12 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
 #define BDM_IS_BOOT(m) ((m) >= BDM_BOOT_SET && (m) <= BDM_BOOT_APPLY)
 #define BDM_IS_FAN(m) ((m) >= BDM_APPLY_FAN_CURVE && (m) <= BDM_RESET_FAN)
 #define BDM_IS_CPU(m) ((m) >= BDM_CPU_SESSION_BEGIN && (m) <= BDM_CPU_SESSION_END)
+/* (4.0 chain D Task 6) the CPU tuning requests of the SAME CPU session (burnerd_cpu.c, through A's bcp_ext): contract §2 order,
+   after A's four (C's block goes between them at the merge). Plain numbers from 64, so the merge of C's block into A's enum cannot
+   give two methods one number (A's enum line is not changed; a static assert in burnerd_req.c checks the gap) */
+#define BDM_CPU_LIMITS_SET 64       /* cpu_limits_set  session, [ppt_w] [tdc_a] [edc_a] [tctl_c] [ignore_smu_tool]   (Task 11: until then "not-yet") */
+#define BDM_CPU_BOOST_SET 65        /* cpu_boost_set   session, [boost] [epp] [max_mhz [core]] [ignore_pstate_tool] */
+#define BDM_IS_CPU_TUNE(m) ((m) >= BDM_CPU_LIMITS_SET && (m) <= BDM_CPU_BOOST_SET)
 #define BD_BOOT_NAME_MAX 48         /* a start-up profile's name: 1 to 48 of letters, digits, space and - _ . + ( ) */
 #define BD_TOKEN_LEN 32             /* a session's name: 32 lower-case hex digits, made by the service (getrandom) */
 
@@ -107,6 +114,13 @@ typedef struct {
     int accept_current;             /* (4.0 Task 8 fix round 1) begin "accept_current": the user saw that the CPU may still have the
                                        last session's test CO values (cpu-co-not-reset) and chose to keep the current values as the
                                        start values (true / false) */
+    /* (4.0 chain D Task 6) cpu_limits_set (Task 11) and cpu_boost_set; plain whole numbers and words only */
+    int has_lim[CS_LIM_N], lim[CS_LIM_N];   /* cpu_limits_set "ppt_w" 1..5000, "tdc_a" / "edc_a" 1..2000, "tctl_c" 30..115 */
+    int has_boost, boost;           /* cpu_boost_set "boost": true / false */
+    char epp[CPW_EPP_MAX];          /* "epp": a word as cpw_ps_epp_word_ok takes it ("" = not asked) */
+    int has_max, max_mhz;           /* "max_mhz": 100 .. 10000, the highest clock of "core" (none: of every core, in order) */
+    int has_core;                   /* "core" was given (cpu_boost_set: Core N as cpu_topo numbers it; co_core holds it) */
+    int ignore_pstate_tool;         /* the user saw that another program changes the kernel's power settings and chose to carry on */
 } bd_request;
 enum { BD_RESTORE_NONE, BD_RESTORE_START, BD_RESTORE_KEEP };
 

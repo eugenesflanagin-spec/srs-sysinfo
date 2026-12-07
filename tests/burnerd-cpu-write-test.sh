@@ -1,0 +1,424 @@
+#!/usr/bin/env bash
+# tests/burnerd-cpu-write-test.sh - chain D (4.0 CPU writes) Task 6: the CPU session's boost / EPP / highest clock
+# (cpu_boost_set) inside A's ONE CPU session, through A's extension points (bcp_ext, IR-2): begin's boost block, every write read
+# back whole, the refusals that never write (epp-locked, outside-limits, pstate-tool-running/-new, state-unwritable) and the one
+# that never ends the session (sysfs-refused), the safety stop (readback-mismatch: the whole return at once), the return of every
+# kind SRS touched in the owner's order (CO first, then the clocks: highest clocks -> EPP -> boost -> one more highest-clock pass),
+# only the kinds SRS touched, the CO search path untouched, the watchdog, a restart in the same boot, an earlier boot (no write at
+# start; a reading that still shows a test value needs accept_current), a failed return tried again, cpu_limits_set "not-yet".
+#
+#   tests/burnerd-cpu-write-test.sh SRS-BURNERD-DTEST FAKE-SYSFS.SO FAKE-CPUFREQ      (tests/burnerd-write-test.sh runs it at its end)
+#
+# SAFETY: the service is its TEST build (srs-burnerd-dtest: the test build + chain D's made-up cpufreq tree, tests/fake_hw_d.c) on
+# a made-up /sys and /proc in a scratch folder, with FAKE-SYSFS.SO preloaded: it plays the ryzen_smu driver and the cpufreq files
+# there and refuses (and logs as BLOCKED / FORBIDDEN) anything else - the test fails on a BLOCKED, FORBIDDEN or INTERLEAVED line.
+# Runs as the normal user, never the installed service, never the real socket, never root, no sudo. Helpers are ended by their own
+# PID only. No load.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+BIN=${1:-}; SHIM=${2:-}; FCF=${3:-}
+[ -x "$BIN" ] && [ -f "$SHIM" ] && [ -x "$FCF" ] || { echo "usage: $0 SRS-BURNERD-DTEST FAKE-SYSFS.SO FAKE-CPUFREQ"; exit 2; }
+abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+BIN=$(abs "$BIN"); SHIM=$(abs "$SHIM"); FCF=$(abs "$FCF")
+HERE=$(cd "$(dirname "$0")" && pwd)
+CL="python3 -I $HERE/burnerd-client.py"
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/srsd.XXXXXX") || exit 2
+[ ${#TMP} -le 60 ] || { rm -rf "$TMP"; TMP=$(mktemp -d /tmp/srsd.XXXXXX) || exit 2; }
+chmod 700 "$TMP"
+DPID=
+cleanup() { [ -n "$DPID" ] && kill "$DPID" 2>/dev/null; cat "$TMP/all.log" >"$(dirname "$BIN")/burnerd-cpu-write.log" 2>/dev/null; chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"; }
+trap cleanup EXIT
+. "$HERE/private-runtime.sh" "$TMP"
+fail=0
+ok()  { printf '  ok    %s\n' "$*"; }
+bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
+# js FILE EXPR: a Python expression over d (the answer); the expressions are this test's own text (as in A's burnerd-co-write-test.sh)
+js() { python3 -I -c 'import json,sys
+d = json.loads(open(sys.argv[1], "rb").read().decode("utf-8", "strict").split("\n")[0])
+sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
+jsok() { js "$1" "$2" && ok "$3" || { bad "$3 ($2)"; head -c 2500 "$1"; echo; }; }
+jget() { python3 -I -c 'import json,sys
+d = json.loads(open(sys.argv[1], "rb").read().decode("utf-8", "strict").split("\n")[0])
+print(eval(sys.argv[2]))' "$1" "$2" 2>/dev/null; }
+
+echo "== the CPU session's boost / EPP / highest clock (4.0 chain D Task 6)"
+R=$TMP/root
+LOG=$TMP/writes.log
+SMU=$R/sys/kernel/ryzen_smu_drv
+CF=$R/sys/devices/system/cpu/cpufreq
+ST=$TMP/state
+MODEL="AMD Ryzen 7 7800X3D 8-Core Processor"
+machine() {   # an 8-core one-CCD Raphael (as A's test), the boot's id, /proc/cpuinfo
+    rm -rf "$R"; mkdir -p "$R/proc/sys/kernel/random" "$R/run/lock" "$R/var/run"
+    echo "0123abcd-4567-89ab-cdef-0123456789ab" >"$R/proc/sys/kernel/random/boot_id"
+    printf 'processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: %s\n\n' "$MODEL" >"$R/proc/cpuinfo"
+    local i t cpu
+    for i in 0 1 2 3 4 5 6 7; do
+        for t in 0 1; do
+            cpu=$((i + t * 8))
+            mkdir -p "$R/sys/devices/system/cpu/cpu$cpu/topology" "$R/sys/devices/system/cpu/cpu$cpu/cache/index3"
+            echo "$i" >"$R/sys/devices/system/cpu/cpu$cpu/topology/core_id"
+            echo 0 >"$R/sys/devices/system/cpu/cpu$cpu/topology/physical_package_id"
+            echo 0 >"$R/sys/devices/system/cpu/cpu$cpu/topology/die_id"
+            echo 0 >"$R/sys/devices/system/cpu/cpu$cpu/cache/index3/id"
+        done
+    done
+}
+driver() {   # the made-up ryzen_smu folder: codename 20, CCD 0's eight cores at -10
+    mkdir -p "$SMU"
+    echo 20 >"$SMU/codename"
+    head -c 24 /dev/zero >"$SMU/smu_args"; head -c 4 /dev/zero >"$SMU/rsmu_cmd"; head -c 4 /dev/zero >"$SMU/mp1_smu_cmd"
+    : >"$SMU/fake_co"
+    local i
+    for i in 0 1 2 3 4 5 6 7; do printf '0x00%d00000 -10\n' "$i" >>"$SMU/fake_co"; done
+    for i in 0 1 2 3 4 5 6 7; do printf '0x10%d00000 -15\n' "$i" >>"$SMU/fake_co"; done
+}
+cpufreq() { "$FCF" "$R" governor=powersave epp=balance_performance "$@" || { bad "the made-up cpufreq tree could not be built"; exit 1; }; }   # [key=value ...]
+fresh() { machine; driver; cpufreq "$@"; }
+co_of() { awk -v c="0x00${1}00000" '$1 == c { print $2 }' "$SMU/fake_co"; }
+rd() { cat "$CF/$1" 2>/dev/null; }                     # rd policy3/scaling_max_freq
+pmax() { rd "policy$1/scaling_max_freq"; }
+allmax() { local p o=""; for p in $(seq 0 15); do o="$o $(pmax "$p")"; done; echo $o; }
+allepp() { local p o=""; for p in $(seq 0 15); do o="$o $(rd "policy$p/energy_performance_preference")"; done; echo $o; }
+rep() { local i o=""; for i in $(seq 1 16); do o="$o $1"; done; echo $o; }
+S5053=$(rep 5053000); S4201=$(rep 4201000)
+
+SOCK=$TMP/run/srs-burnerd.sock
+CONF=$TMP/etc/srs-burner/srs-burnerd.conf
+CPUC=$TMP/etc/srs-burner/cpu.conf
+mkdir -p "$TMP/run" "$TMP/etc/srs-burner" "$ST"; chmod 755 "$TMP/etc/srs-burner"; chmod 700 "$ST"
+export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$ST
+export SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent
+ME=$(id -u)
+V=$("$BIN" --cpu-agreement-version)
+printf 'allowed_uids = %s\n' "$ME" >| "$CONF"; chmod 644 "$CONF"
+printf 'cpu_agreement = %s\n' "$V" >| "$CPUC"; chmod 644 "$CPUC"
+start() {   # start [ENV=VALUE...]   (chain D's ext: SRS_BURNERD_TEST_EXT=d)
+    stop
+    : >"$LOG"
+    env SRS_BURNERD_TEST_EXT=d "$@" LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$LOG" "$BIN" >"$TMP/daemon.log" 2>&1 &
+    DPID=$!
+    for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && [ -S "$SOCK" ] && return 0; sleep 0.05; done
+    bad "the service did not start"; cat "$TMP/daemon.log"; return 1
+}
+stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; cat "$LOG" >>"$TMP/all.log" 2>/dev/null; cat "$TMP/daemon.log" >>"$TMP/all-daemon.log" 2>/dev/null; }
+crash() { [ -n "$DPID" ] && { kill -9 "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; cat "$LOG" >>"$TMP/all.log" 2>/dev/null; cat "$TMP/daemon.log" >>"$TMP/all-daemon.log" 2>/dev/null; }
+newboot() { BOOTN=$((BOOTN + 1)); printf '0123abcd-4567-89ab-cdef-%012d\n' "$BOOTN" >"$R/proc/sys/kernel/random/boot_id"; }
+BOOTN=0
+ask() { $CL ask "$SOCK" "$@"; }
+TOKEN=
+begin() { ask "{\"method\":\"cpu_co_session_begin\"${1:+,$1}}" >"$TMP/b.json"; TOKEN=$(jget "$TMP/b.json" 'd["result"]["session"] if d.get("ok") else ""'); }
+bset() { ask "{\"method\":\"cpu_boost_set\",\"session\":\"$TOKEN\",$1}" >"$TMP/s.json"; }
+cset() { ask "{\"method\":\"cpu_co_set\",\"session\":\"$TOKEN\",\"core\":$1,\"co\":$2}" >"$TMP/c.json"; }
+hb() { ask "{\"method\":\"cpu_co_heartbeat\",\"session\":\"$TOKEN\"}" >"$TMP/h.json"; }
+cend() { ask "{\"method\":\"cpu_co_session_end\",\"session\":\"$TOKEN\"}" >"$TMP/e.json"; }
+status() { ask '{"method":"status"}' >"$TMP/st.json"; }
+nlines() { wc -l <"$LOG"; }
+cfw() { grep -c 'cpufreq/' "$LOG"; }                                    # cpufreq writes in the log
+cfw_since() { tail -n +$(($1 + 1)) "$LOG" | grep 'cpufreq/'; }          # cpufreq lines after line N
+rec() { cat "$ST/cpu-co-session" 2>/dev/null; }
+recv() { rec | sed -n "s/^$1 = //p"; }
+# order NAME LINE-FROM PATTERN...: the patterns' FIRST matches after LINE-FROM appear in this order (each must match)
+order() {
+    local what=$1 from=$2; shift 2
+    local last=0 p n
+    for p in "$@"; do
+        n=$(tail -n +$((from + 1)) "$LOG" | grep -n -m1 -E "$p" | cut -d: -f1)
+        if [ -z "$n" ] || [ "$n" -le "$last" ]; then bad "$what: '$p' is not after the previous one (line ${n:-none}, previous $last)"; tail -n +$((from + 1)) "$LOG" | head -40; return 1; fi
+        last=$n
+    done
+    ok "$what"
+}
+is_boost() { [ "$(rd boost)" = "$1" ]; }
+is_allmax() { [ "$(allmax)" = "$1" ]; }
+is_allepp() { [ "$(allepp)" = "$1" ]; }
+no_rec() { [ ! -e "$ST/cpu-co-session" ]; }
+waitfor() {   # waitfor SECONDS COMMAND...: until COMMAND succeeds (every 0.1 s; COMMAND reads the files anew each time)
+    local n=$(($1 * 10)); shift
+    while [ "$n" -gt 0 ]; do "$@" && return 0; sleep 0.1; n=$((n - 1)); done
+    return 1
+}
+
+fresh
+start || exit 1
+
+echo "== begin-d"
+begin
+jsok "$TMP/b.json" 'd["ok"] is True and isinstance(d["result"]["boost"], dict) and d["result"]["boost"]["boost"] == 1 and d["result"]["boost"]["epp"] == "balance_performance" and d["result"]["boost"]["epp_locked"] is False' \
+    "begin: the boost block (boost 1, EPP balance_performance, not locked)"
+jsok "$TMP/b.json" '[(c["core"], c["max_mhz"], c["top_mhz"], c["min_mhz"]) for c in d["result"]["boost"]["cores"]] == [(i, 5053, 5053, 2983) for i in range(8)]' "begin: the 8 cores' highest clock 5053 MHz (top 5053, lowest 2983)"
+jsok "$TMP/b.json" 'd["result"]["limits"] is None and d["result"]["limits_why"] == "not in this build yet" and "start" in d["result"] and d["result"]["kept_on_disk"] is True' \
+    "begin: \"limits\":null, \"limits_why\":\"not in this build yet\", and A's members as before"
+[ "$(recv boost_start)" = 1 ] && [ "$(recv touched)" = "-" ] && [ "$(recv max_start)" = "0:5053000,1:5053000,2:5053000,3:5053000,4:5053000,5:5053000,6:5053000,7:5053000" ] \
+    && [ "$(recv epp_start | tr ',' '\n' | grep -c ':balance_performance$')" = 16 ] && [ "$(recv write_kind)" = "-" ] && [ "$(recv pstools)" = "-" ] \
+    && ok "the record holds the boost tier: boost_start 1, the 16 policies' EPP, the 8 highest clocks, touched -, write_kind -, pstools -" || { bad "the record after begin"; rec; }
+[ "$(cfw)" = 0 ] && ok "begin wrote no cpufreq file" || { bad "begin wrote a cpufreq file"; cat "$LOG"; }
+
+echo "== boost-off (H1: boost-moves-max)"
+n0=$(nlines)
+bset '"boost":false'
+jsok "$TMP/s.json" 'd["ok"] is True and d["result"]["boost"]["boost"] == 0 and all(c["max_mhz"] == 4201 and c["top_mhz"] == 4201 for c in d["result"]["boost"]["cores"])' \
+    "boost off: ok, the whole state read back (boost 0, every highest clock clamped to the boost-off top 4201 MHz) - NOT a safety stop"
+[ "$(rd boost)" = 0 ] && [ "$(allmax)" = "$S4201" ] && ok "the made-up kernel: boost 0, every policy shows 4201000" || bad "kernel after boost off: $(rd boost) / $(allmax)"
+t=$(recv touched)
+case ",$t," in *,boost,*) case ",$t," in *,max,*) ok "record: touched has boost and max (the boost write moves the highest clocks): $t";; *) bad "touched lacks max: $t";; esac;; *) bad "touched lacks boost: $t";; esac
+[ "$(recv boost_cur)" = 0 ] && [ "$(recv max_cur)" = "0:4201000,1:4201000,2:4201000,3:4201000,4:4201000,5:4201000,6:4201000,7:4201000" ] && [ "$(recv write_kind)" = boost ] && [ "$(recv write_what)" = "boost:0" ] \
+    && ok "record: boost_cur 0, max_cur = what the kernel shows (4201000), write_kind boost, write_what boost:0" || { bad "record after boost off"; rec; }
+[ "$(cfw_since "$n0" | grep -c 'cpufreq/boost	0	ok')" = 1 ] && [ "$(cfw_since "$n0" | wc -l)" = 1 ] && ok "one cpufreq write: boost 0" || { bad "the writes of boost off"; cfw_since "$n0"; }
+n0=$(nlines)
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned true"
+[ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && ok "end put boost back on, every highest clock reads its start value 5053000" || bad "after end: boost $(rd boost), max $(allmax)"
+[ "$(cfw_since "$n0" | grep -c 'scaling_max_freq')" = 0 ] && ok "no highest-clock write was needed (each core's request was never changed: boost brought it back)" || { bad "highest-clock writes in the return"; cfw_since "$n0"; }
+[ ! -e "$ST/cpu-co-session" ] && ok "the record is gone (the start values are back)" || { bad "the record stayed"; rec; }
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["last_return"]["ok"] is True and [k["kind"] for k in d["result"]["cpu"]["last_return"]["kinds"]] == ["co", "boost"] and d["result"]["cpu"]["last_return"]["kinds"][0].get("skipped") is True and d["result"]["cpu"]["last_return"]["kinds"][1]["ok"] is True' \
+    "last_return ok; kinds: co (skipped: no CO written) first, then boost ok"
+
+echo "== boost-moves-max under sysfs-max-lost-on-boost (the extra highest-clock pass)"
+stop; fresh; start FAKE_SYSFS_FAULT=sysfs-max-lost-on-boost || exit 1
+begin; bset '"boost":false'
+jsok "$TMP/s.json" 'd["ok"] is True' "boost off: ok"
+n0=$(nlines)
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned true"
+[ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && ok "boost on, every highest clock reads 5053000 again" || bad "after end: boost $(rd boost), max $(allmax)"
+order "the log: boost 1 first, then the highest clocks written back after it (the extra pass)" "$n0" 'cpufreq/boost	1	ok' 'policy0/scaling_max_freq	5053000	ok'
+[ "$(cfw_since "$n0" | grep -c 'scaling_max_freq	5053000	ok')" = 16 ] && ok "the extra pass wrote all 16 policies once (both threads of each core)" || { bad "extra pass writes"; cfw_since "$n0"; }
+
+echo "== return-clamp-pass (M2): boost off + Core 2 at 4000 MHz, then end"
+stop; fresh; start || exit 1
+begin; bset '"boost":false'; bset '"max_mhz":4000,"core":2'
+jsok "$TMP/s.json" 'd["ok"] is True and [c["max_mhz"] for c in d["result"]["boost"]["cores"]] == [4201, 4201, 4000, 4201, 4201, 4201, 4201, 4201]' "Core 2 at 4000 MHz (boost off): read back"
+[ "$(pmax 2)" = 4000000 ] && [ "$(pmax 10)" = 4000000 ] && ok "both threads of Core 2 (policy2, policy10) show 4000000" || bad "core 2: $(pmax 2) / $(pmax 10)"
+[ "$(recv write_what)" = "max:2:4000000" ] && ok "record: write_what max:2:4000000" || bad "write_what $(recv write_what)"
+n0=$(nlines)
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned true"
+order "the log order: highest clocks (Core 2's two threads) -> boost" "$n0" 'policy2/scaling_max_freq	5053000	ok' 'policy10/scaling_max_freq	5053000	ok' 'cpufreq/boost	1	ok'
+[ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && [ "$(allepp)" = "$(rep balance_performance)" ] && ok "every value reads its start value (boost 1, 5053000 everywhere, EPP balance_performance)" || bad "after end: $(rd boost) / $(allmax) / $(allepp)"
+[ "$(cfw_since "$n0" | grep -c 'energy_performance_preference')" = 0 ] && ok "EPP not touched: not written" || bad "EPP written"
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["last_return"]["ok"] is True' "last_return ok"
+
+echo "== EPP (touched) then end: highest clocks -> EPP -> boost"
+begin; n0=$(nlines); bset '"boost":false,"epp":"power","max_mhz":3000,"core":5'
+jsok "$TMP/s.json" 'd["ok"] is True and d["result"]["boost"]["boost"] == 0 and d["result"]["boost"]["epp"] == "power" and d["result"]["boost"]["cores"][5]["max_mhz"] == 3000' "one request: boost off, EPP power, Core 5 at 3000 MHz - all read back"
+order "the request's own order: boost -> EPP -> the highest clock" "$n0" 'cpufreq/boost	0	ok' 'energy_performance_preference	power	ok' 'policy5/scaling_max_freq	3000000	ok'
+[ "$(recv epp_cur | tr ',' '\n' | grep -c ':power$')" = 16 ] && ok "record: epp_cur power on all 16 policies" || bad "epp_cur $(recv epp_cur)"
+n0=$(nlines)
+cend
+order "the return: highest clock -> EPP -> boost" "$n0" 'policy5/scaling_max_freq	5053000	ok' 'energy_performance_preference	balance_performance	ok' 'cpufreq/boost	1	ok'
+[ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && [ "$(allepp)" = "$(rep balance_performance)" ] && ok "every value at its start again" || bad "after end: $(rd boost) / $(allmax) / $(allepp)"
+
+echo "== max-all, max-outside"
+begin; n0=$(nlines)
+bset '"max_mhz":4000'
+jsok "$TMP/s.json" 'd["ok"] is True and all(c["max_mhz"] == 4000 for c in d["result"]["boost"]["cores"])' "max_mhz 4000 without core: every core reads 4000 MHz"
+[ "$(cfw_since "$n0" | grep -c 'scaling_max_freq	4000000	ok')" = 16 ] && [ "$(allmax)" = "$(rep 4000000)" ] && ok "all 16 policies written once and read back" || { bad "max-all writes"; cfw_since "$n0"; }
+n0=$(nlines)
+bset '"max_mhz":9000,"core":3'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "outside-limits" and "5053 MHz" in d["error"] and "Core 3" in d["error"]' "9000 MHz on Core 3: outside-limits, naming the top in effect now (5053 MHz)"
+bset '"max_mhz":2000,"core":3'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "outside-limits" and "2983 MHz" in d["error"]' "2000 MHz: outside-limits, naming the lowest clock (2983 MHz)"
+bset '"max_mhz":4000,"core":8'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "no-such-core"' "Core 8 (the CPU has 0-7): no-such-core"
+bset '"boost":false,"max_mhz":9000,"core":3'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "outside-limits"' "boost off + 9000 MHz in one request: refused before ANY write (the boost write is not made)"
+[ "$(nlines)" = "$n0" ] && [ "$(rd boost)" = 1 ] && ok "nothing was written for any of these refusals" || { bad "a refusal wrote"; cfw_since "$n0"; }
+bset '"boost":false'; bset '"max_mhz":4500,"core":1'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "outside-limits" and "4201 MHz" in d["error"]' "boost off, then 4500 MHz: outside-limits naming the boost-off top 4201 MHz (the top in effect NOW)"
+bset '"max_mhz":5053,"core":1'
+jsok "$TMP/s.json" 'd["ok"] is True and d["result"]["boost"]["cores"][1]["max_mhz"] == 4201' "5053 MHz on Core 1 = its START value: allowed above the top in effect now (the kernel keeps the request, shows 4201)"
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned"
+[ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && ok "every value at its start again" || bad "after end: $(rd boost) / $(allmax)"
+
+echo "== pstate-tool"
+mkdir -p "$R/proc/4300"; printf '/usr/libexec/power-profiles-daemon\0' >"$R/proc/4300/cmdline"
+begin; n0=$(nlines)
+bset '"boost":false'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "pstate-tool-running" and "power-profiles-daemon" in d["error"] and "ignore_pstate_tool" in d["error"]' "power-profiles-daemon running: pstate-tool-running, naming it"
+[ "$(nlines)" = "$n0" ] && ok "... nothing written" || bad "written despite pstate-tool-running"
+bset '"boost":false,"ignore_pstate_tool":true'
+jsok "$TMP/s.json" 'd["ok"] is True' "the same with ignore_pstate_tool: ok"
+[ "$(recv pstools)" = "power-profiles-daemon" ] && ok "record: pstools = power-profiles-daemon" || bad "pstools $(recv pstools)"
+mkdir -p "$R/proc/4301"; printf 'python3\0/usr/sbin/tuned\0-l\0' >"$R/proc/4301/cmdline"
+n0=$(nlines)
+bset '"boost":true'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "pstate-tool-new" and "tuned" in d["error"] and "power-profiles" not in d["error"]' "tuned started since: pstate-tool-new, naming only the new one"
+[ "$(nlines)" = "$n0" ] && ok "... nothing written" || bad "written despite pstate-tool-new"
+rm -rf "$R/proc/4300" "$R/proc/4301"
+cend
+
+echo "== epp-locked, epp-unknown"
+stop; fresh; cpufreq governor=performance epp=performance; start || exit 1
+begin; n0=$(nlines)
+jsok "$TMP/b.json" 'd["result"]["boost"]["epp_locked"] is True and "performance" in d["result"]["boost"]["epp_why"]' "begin under the performance governor: epp_locked, epp_why names it"
+bset '"epp":"power"'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "epp-locked" and "performance" in d["error"]' "EPP power under the performance governor: epp-locked"
+hb
+jsok "$TMP/h.json" 'd["ok"] is True' "... and the session is still open"
+[ "$(nlines)" = "$n0" ] && ok "... nothing written" || { bad "epp-locked wrote"; cfw_since "$n0"; }
+cend
+stop; fresh; start || exit 1
+begin; n0=$(nlines)
+bset '"epp":"default"'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "epp-unknown"' "EPP default (a word SRS cannot put back as it reads): epp-unknown"
+bset '"epp":"turbo"'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "epp-unknown"' "EPP turbo: epp-unknown"
+[ "$(nlines)" = "$n0" ] && ok "... nothing written" || bad "epp-unknown wrote"
+cend
+stop; fresh; cpufreq epp=default; start || exit 1
+begin
+jsok "$TMP/b.json" 'd["result"]["boost"]["epp_locked"] is True' "a start EPP that is not one of the four words SRS puts back (default) locks EPP for the whole PC"
+cend
+
+echo "== sysfs-refused-unchanged"
+stop; fresh; start FAKE_SYSFS_FAULT=sysfs-eio-unchanged || exit 1
+begin; n0=$(nlines)
+bset '"boost":false'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "sysfs-refused" and "EIO" in d["error"]' "every write fails with EIO, nothing changes: sysfs-refused, naming EIO"
+hb
+jsok "$TMP/h.json" 'd["ok"] is True' "... the session stays open"
+[ "$(cfw_since "$n0" | wc -l)" = 1 ] && [ "$(rd boost)" = 1 ] && ok "... one write tried, nothing returned (no other write), boost still 1" || { bad "after sysfs-refused"; cfw_since "$n0"; }
+t=$(recv touched); case ",$t," in *,boost,*) bad "touched names boost after a refusal that changed nothing: $t";; *) ok "touched does not name boost after a refusal that changed nothing ($t)";; esac
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned true (nothing to put back)"
+
+echo "== boost-mismatch (sysfs-max-off-by-mhz-once): the safety stop"
+stop; fresh; start FAKE_SYSFS_FAULT=sysfs-max-off-by-mhz-once || exit 1
+begin; n0=$(nlines)
+bset '"boost":false'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "readback-mismatch" and d["returned"] is True' "the highest clocks show 5 MHz more than the kernel should: readback-mismatch, returned true"
+jsok "$TMP/s.json" 'any(x["item"] == "max" and x["want"] == 4201000 and x["got"] == 4206000 for x in d["differs"])' "differs names a highest clock: want 4201000, got 4206000"
+[ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && ok "the items named read their start values again (boost 1, 5053000)" || bad "after the stop: $(rd boost) / $(allmax)"
+hb
+jsok "$TMP/h.json" 'd["ok"] is False and d["code"] == "no-session"' "the session has ended"
+
+echo "== co-search-unaffected"
+stop; fresh; start || exit 1
+begin; cset 3 -28
+jsok "$TMP/c.json" 'd["ok"] is True' "a CO-only session: Core 3 at -28"
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned"
+[ "$(cfw)" = 0 ] && ok "the log has NO cpufreq write" || { bad "the CO path wrote a cpufreq file"; grep 'cpufreq/' "$LOG"; }
+[ "$(co_of 3)" = -10 ] && ok "Core 3 back at -10" || bad "core 3 $(co_of 3)"
+
+echo "== return-order-co-boost (M2)"
+begin; cset 3 -28; bset '"boost":false'; bset '"max_mhz":4000,"core":2'
+n0=$(nlines)
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned"
+order "the log order: CO (Core 3 back) -> highest clock -> boost" "$n0" 'rsmu_cmd	0x06' 'policy2/scaling_max_freq	5053000	ok' 'cpufreq/boost	1	ok'
+[ "$(co_of 3)" = -10 ] && [ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && ok "every value at its start" || bad "after end"
+status
+jsok "$TMP/st.json" '[k["kind"] for k in d["result"]["cpu"]["last_return"]["kinds"]] == ["co", "boost"] and all(k["ok"] for k in d["result"]["cpu"]["last_return"]["kinds"]) and "skipped" not in d["result"]["cpu"]["last_return"]["kinds"][0]' \
+    "last_return.kinds: co ok (not skipped), then boost ok"
+
+echo "== return-only-touched"
+begin; bset '"boost":false'
+for p in $(seq 0 15); do printf 'power\n' >"$CF/policy$p/energy_performance_preference"; done   # another program changes EPP after begin
+n0=$(nlines)
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned true (EPP is not SRS's to put back)"
+[ "$(cfw_since "$n0" | grep -c 'energy_performance_preference')" = 0 ] && [ "$(allepp)" = "$(rep power)" ] && ok "EPP not written (SRS did not touch it); it stays as the other program set it" || { bad "EPP written"; cfw_since "$n0"; }
+cpufreq
+
+echo "== boost-only-foreign-co (H1: no CO written by SRS -> no CO pass)"
+begin; bset '"boost":false'
+sed -i 's/^0x00400000 .*/0x00400000 -20/' "$SMU/fake_co"   # another program changes Core 4's CO
+n0=$(nlines)
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned"
+[ "$(tail -n +$((n0 + 1)) "$LOG" | grep -c 'rsmu_cmd	0x06')" = 0 ] && [ "$(co_of 4)" = -20 ] && ok "no CO written (bcp_co_touched is 0): Core 4 stays at the other program's -20" || { bad "a CO write in a boost-only session's return"; tail -n +$((n0 + 1)) "$LOG"; }
+driver
+
+echo "== limits-not-yet"
+begin; n0=$(nlines)
+ask "{\"method\":\"cpu_limits_set\",\"session\":\"$TOKEN\",\"ppt_w\":120}" >"$TMP/l.json"
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "not-yet" and "comes with the limits step of this build" in d["error"]' "cpu_limits_set: not-yet"
+[ "$(nlines)" = "$n0" ] && ok "... nothing written" || bad "cpu_limits_set wrote"
+ask '{"method":"cpu_boost_set","session":"0123456789abcdef0123456789abcdef","boost":false}' >"$TMP/s.json"
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "no-session"' "cpu_boost_set naming another session: no-session (A's check)"
+cend
+
+echo "== state-unwritable (the record cannot be written: nothing is written)"
+stop; fresh; start SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER=2 || exit 1
+begin; n0=$(nlines)
+jsok "$TMP/b.json" 'd["ok"] is True and isinstance(d["result"]["boost"], dict)' "begin (two record writes: A's and the boost tier's)"
+bset '"boost":false'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "state-unwritable"' "the record write before the boost write fails: state-unwritable"
+[ "$(cfw_since "$n0" | wc -l)" = 0 ] && [ "$(rd boost)" = 1 ] && ok "... nothing written" || bad "a write without the record"
+hb; jsok "$TMP/h.json" 'd["ok"] is True' "... the session stays open"
+stop; rm -f "$ST/cpu-co-session"
+
+echo "== the watchdog puts boost back (no heartbeat)"
+fresh; start SRS_BURNERD_TEST_HEARTBEAT_MS=1500 || exit 1
+begin; bset '"boost":false'; bset '"max_mhz":4000,"core":2'
+[ "$(rd boost)" = 0 ] && ok "boost off, Core 2 at 4000" || bad "the set before the watchdog"
+waitfor 8 is_boost 1 && waitfor 3 is_allmax "$S5053" && ok "within the heartbeat time: boost 1 and every highest clock at its start, with no client request" || bad "the watchdog: boost $(rd boost), max $(allmax)"
+waitfor 3 no_rec && ok "the record is gone" || bad "the record stayed after the watchdog"
+grep -q "no heartbeat" "$TMP/daemon.log" && ok "the log names the watchdog" || bad "no watchdog line in the log"
+
+echo "== restart in the same boot (SIGKILL): the tier comes back with the session; the watchdog returns it"
+stop; fresh; start SRS_BURNERD_TEST_HEARTBEAT_MS=2500 || exit 1
+begin; bset '"boost":false'; bset '"epp":"power"'
+crash
+[ "$(recv boost_cur)" = 0 ] && ok "after SIGKILL the record names boost_cur 0" || bad "record after crash"
+start SRS_BURNERD_TEST_HEARTBEAT_MS=2500 || exit 1
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["session"]["state"] == "open"' "the session is back (same boot)"
+waitfor 10 is_boost 1 && waitfor 3 is_allepp "$(rep balance_performance)" && waitfor 3 is_allmax "$S5053" \
+    && ok "no heartbeat: boost, EPP and every highest clock back at their start values" || bad "after the restart: $(rd boost) / $(allepp) / $(allmax)"
+waitfor 3 no_rec && ok "the record is gone" || bad "the record stayed"
+
+echo "== an earlier boot (a kexec keeps the reading): no write at start; a test value still shown needs accept_current"
+stop; fresh; start || exit 1
+begin; bset '"boost":false'
+crash
+newboot   # the made-up cpufreq is NOT reset: as if the new kernel came up with the old values (fail-closed)
+start || exit 1
+[ "$(cfw)" = 0 ] && ok "nothing written at the start" || { bad "a write at start"; cat "$LOG"; }
+[ -e "$ST/cpu-co-prev" ] && ok "the earlier boot's record is cpu-co-prev" || bad "no cpu-co-prev"
+begin
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["boost"] is None and "cpu-boost-not-reset" in d["result"]["boost_why"] and "accept_current" in d["result"]["boost_why"]' \
+    "begin: the session opens for CO, but \"boost\":null - boost still reads the earlier session's test value 0 (cpu-boost-not-reset; accept_current)"
+bset '"boost":true'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "boost-read-only"' "cpu_boost_set in that session: boost-read-only"
+cend
+begin '"accept_current":true'
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["boost"]["boost"] == 0' "begin with accept_current: the boost block, boost 0 kept as the START value"
+cend
+[ "$(rd boost)" = 0 ] && ok "end: boost stays 0 (the accepted start value)" || bad "boost $(rd boost)"
+begin
+jsok "$TMP/b.json" 'isinstance(d["result"]["boost"], dict)' "the next begin: no longer asked (the evidence was taken care of)"
+cend
+cpufreq
+
+echo "== a failed return is tried again (it decides from the read)"
+stop; fresh; start FAKE_SYSFS_FAULT=sysfs-eio-unchanged-after-1 SRS_BURNERD_TEST_CPU_RETRY_MS=500 || exit 1
+begin; bset '"boost":false'
+jsok "$TMP/s.json" 'd["ok"] is True' "boost off (the first cpufreq write works)"
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "restart the PC" in d["result"]["why"]' "end: every later write fails: returned false, 'restart the PC'"
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["session"]["state"] == "returning" and d["result"]["cpu"]["last_return"]["kinds"][1]["kind"] == "boost" and d["result"]["cpu"]["last_return"]["kinds"][1]["ok"] is False' \
+    "the session is returning; last_return.kinds names boost not ok"
+[ -e "$ST/cpu-co-session" ] && ok "the record stays (the evidence)" || bad "the record is gone"
+n0=$(nlines)
+cpufreq   # the made-up PC is back at its start values by itself (as another program would have put them)
+waitfor 6 no_rec && ok "a retry read the start values back and ended the session (no write needed)" || bad "the retry did not end it"
+[ "$(cfw_since "$n0" | grep -c 'ok$')" = 0 ] && ok "the retry wrote nothing that was already at its start" || { bad "the retry wrote"; cfw_since "$n0"; }
+
+echo "== no-forbidden"
+stop
+if grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$TMP/all.log" >/dev/null 2>&1; then bad "the made-up log has a FORBIDDEN / BLOCKED / INTERLEAVED line:"; grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$TMP/all.log" | head
+else ok "no FORBIDDEN, BLOCKED or INTERLEAVED line in the whole made-up log"; fi
+grep -q 'cpufreq/boost' "$TMP/all.log" && grep -q 'energy_performance_preference' "$TMP/all.log" && grep -q 'scaling_max_freq' "$TMP/all.log" \
+    && ok "... and the log holds boost, EPP and highest-clock writes (an empty log cannot pass)" || bad "the log lacks the cpufreq writes"
+grep -qE 'runtime error|ERROR: AddressSanitizer' "$TMP/all-daemon.log" && { bad "a sanitizer report in the service's log"; grep -A5 'runtime error\|Sanitizer' "$TMP/all-daemon.log" | head -30; } || ok "no sanitizer report in the service's log"
+
+[ $fail = 0 ] && echo "burnerd-cpu-write: ALL OK" || echo "burnerd-cpu-write: SOME FAILED"
+exit $fail

@@ -192,4 +192,36 @@ int  bcp_co_touched(void);
 const bcp_ext *bcp_test_stub_ext(void);
 int bcp_test_stub_dispatched(void);
 
+/* ------------------------------------------------------------------ chain D (4.0 CPU writes, Task 6): boost / EPP / highest clock
+   in the SAME CPU session, through the extension points above (D's functions are appended to burnerd_cpu.c; with nothing registered
+   A behaves byte for byte as before).
+   begin        stores the kernel's power state (cpw_ps_read) as the boost tier's START RECORD, writes it to the record, answers
+                "boost":{...}|null (+ "boost_why") and "limits":null + "limits_why" (limits: Task 11). The session opens for CO
+                whatever the boost tier says.
+   cpu_boost_set  session, [boost] [epp] [max_mhz [core]] [ignore_pstate_tool]: the checks first (all items, before any write),
+                then per item (boost, EPP, highest clock; max_mhz without core = every core in order): the kind marked touched and
+                the record synced (nothing is written if that fails), the write, the WHOLE state read back and compared with
+                cpw_ps_expect (cpw_ps_same). A refusal by the kernel with nothing changed: "sysfs-refused" (the session stays open).
+                A mismatch or a failed write: a safety stop through bcp_return_now (CO first, then the clocks).
+   the return   (ret_after_co, after A's CO pass): for each kind SRS touched, from a READ: every highest clock that differs from its
+                start, then EPP, then boost, then once more every highest clock still off start. Only cpw_ps_return_* with the START
+                RECORD (bound-checked against this PC), never a free value; the loop goes through every item whatever an earlier one
+                said; up to 3 passes. The record is synced before every write; C.progress after every write.
+   record       the boost tier (all or none): boost_start, boost_cur, epp_start, epp_cur, max_start, max_cur, touched, write_kind,
+                write_what, pstools. A record without them (A's format) is a session with no boost tier (touched = co only).
+   restart      load(1) brings the tier back with the session (the watchdog returns it like CO); load(0) keeps an earlier boot's
+                tier as evidence: the next begin whose reading still shows one of its test values gets "boost":null
+                (cpu-boost-not-reset) unless the user chose accept_current. */
+enum { CPW_K_CO = 1, CPW_K_LIM = 2, CPW_K_BOOST = 4, CPW_K_EPP = 8, CPW_K_MAX = 16 };   /* the touched kinds */
+extern const bcp_ext cpw_bcp_ext;                   /* D's hooks for A's bcp_ext (IR-2) */
+/* the ext srs_burnerd.c registers: cpw_bcp_ext; the TEST build only with SRS_BURNERD_TEST_EXT=d (A's tests run without an ext and
+   with the stub, SRS_BURNERD_TEST_EXT=1, as before) */
+const bcp_ext *cpw_bcp_ext_pick(int test_build);
+void bcp_pstate_programs(const char *root, char *b, size_t n);   /* kernel-power programs running (research B.4); "" = none */
+int  cpw_touched_parse(const char *s, unsigned *kinds);         /* "co,boost,max" or "-" -> CPW_K_*; 0 = ok, -1 = not valid */
+void cpw_touched_text(unsigned kinds, char *b, size_t n);       /* the other way ("-" for none) */
+/* bcp_record_ok of text and, when trusted, the kinds it says SRS touched: D's touched line, or CPW_K_CO alone for a record
+   without the boost tier (A's format); 0 = trusted, -1 = not (why). Tests and the fuzz; never changes the live session */
+int  cpw_record_touched(const char *text, unsigned *kinds, char *why, size_t n);
+
 #endif

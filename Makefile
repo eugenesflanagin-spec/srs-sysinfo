@@ -594,5 +594,17 @@ $(DIST)/test/cpu-pstate-unit: tests/cpu_pstate_unit.c tests/fake_hw_d.c tests/fa
 test-cpu-write: $(DIST)/test/cpw-limits-unit $(DIST)/test/cpu-pstate-unit $(DIST)/test/fake-sysfs.so $(NATIVE)/srs-gui $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpw-limits-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-pstate-unit
-	DIST=$(DIST) tests/never-list-test.sh $(DIST)/test/cpw-limits-unit $(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-pstate-unit
+	DIST=$(DIST) tests/never-list-test.sh $(DIST)/test/cpw-limits-unit $(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-pstate-unit $(DIST)/test/burnerd-cpu-write.log
 .PHONY: test-cpu-write
+# ==== chain D - Task 6: the CPU session's boost / EPP / highest clock (tests/burnerd-cpu-write-test.sh, run at the end of
+# tests/burnerd-write-test.sh, so make test-burnerd runs it). srs-burnerd's TEST build with chain D's made-up cpufreq tree linked
+# in (tests/fake_hw_d.c, reached through fake_sysfs.c's two weak hooks; A's plain test build stays as A's tests know it), and the
+# small tool that builds that tree under a scratch root. The suite leaves its whole made-up log at $(DIST)/test/burnerd-cpu-write.log,
+# which tests/never-list-test.sh (make test-cpu-write) greps too
+$(DIST)/test/srs-burnerd-dtest: $(BURNERD) $(BURNERDHDR) tests/bcp_ext_stub.c tests/fake_hw_d.c tests/fake_hw_d.h
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -DSRS_BURNERD_TEST -I. -Itests -Wl,--export-dynamic-symbol=fake_hw_d_write -Wl,--export-dynamic-symbol=fake_hw_d_open -o $@ $(BURNERD) tests/bcp_ext_stub.c tests/fake_hw_d.c -ldl -pthread
+$(DIST)/test/fake-cpufreq: tests/fake_cpufreq_tool.c tests/fake_hw_d.c tests/fake_hw_d.h cpu_smu.c cpu_smu.h cpu_smu_msgs.c cpu_smu_msgs.h cpu_topo.c cpu_topo.h tjson.c tjson.h
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) -O1 -g $(LINUX) -I. -Itests -o $@ tests/fake_cpufreq_tool.c tests/fake_hw_d.c cpu_smu.c cpu_smu_msgs.c cpu_topo.c tjson.c -pthread
+test-burnerd: $(DIST)/test/srs-burnerd-dtest $(DIST)/test/fake-cpufreq

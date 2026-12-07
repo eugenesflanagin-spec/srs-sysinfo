@@ -46,7 +46,8 @@
  *  - faults (FAKE_SYSFS_FAULT; the -once / -after-N forms work for the first two):
  *      sysfs-eio-unchanged         every cpufreq write fails with EIO and changes nothing
  *      sysfs-eio-changed           every cpufreq write changes the file, then fails with EIO
- *      sysfs-max-off-by-mhz        a max clock request shows 5 MHz (5000 kHz) too high
+ *      sysfs-max-off-by-mhz        a max clock request shows 5 MHz (5000 kHz) too high (Task 6: also -once / -after-N, counted in
+ *                                  cpufreq writes: only what the first write / the writes after the N-th make the files show)
  *      sysfs-max-lost-on-boost     a boost write of 1 drops the max-clock request (the old value does not come back)
  *      sysfs-boost-lag:MS          see above
  *      sysfs-max-lag:MS            a scaling_max_freq write shows after MS ms (the kernel applies it from a work queue; default 0)
@@ -345,7 +346,7 @@ static void policy_recompute(const char *pol)
     snprintf(p, sizeof p, "%s/fake_req_min", pol); rmin = num_at(p, -1);
     if (req < 0) req = top;
     shown = clampl(req > top ? top : req, lo, top);
-    if (req >= 0 && fault_on("sysfs-max-off-by-mhz", 1, NULL, 0)) shown += 5000;
+    if (req >= 0 && fault_on("sysfs-max-off-by-mhz", n_cpuw > 0 ? n_cpuw : 1, NULL, 0)) shown += 5000;   /* (Task 6: -once / -after-N by cpufreq write) */
     smin = clampl(rmin < 0 ? lnl : rmin, lo, top);   /* no minimum request: amd_pstate_verify's lowest_nonlinear */
     if (smin > shown) smin = shown;
     put_num(pol, "scaling_max_freq", shown);

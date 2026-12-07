@@ -169,7 +169,11 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     { BDM_CPU_SET, "cpu_co_set", { "session", "core", "co", "ignore_smu_tool", NULL }, "session" },
     { BDM_CPU_HEARTBEAT, "cpu_co_heartbeat", { "session", NULL }, "session" },
     { BDM_CPU_SESSION_END, "cpu_co_session_end", { "session", NULL }, "session" },
+    /* 4.0 (chain D Task 6): the same CPU session's limits (Task 11) and boost / EPP / highest clock; words and numbers only */
+    { BDM_CPU_LIMITS_SET, "cpu_limits_set", { "session", "ppt_w", "tdc_a", "edc_a", "tctl_c", "ignore_smu_tool", NULL }, "session" },
+    { BDM_CPU_BOOST_SET, "cpu_boost_set", { "session", "boost", "epp", "max_mhz", "core", "ignore_pstate_tool", NULL }, "session" },
 };
+_Static_assert(BDM_CPU_LIMITS_SET > BDM_CPU_SESSION_END + 8, "chain D's CPU tuning methods are numbered after A's (and C's) methods");
 
 /* "0x1002": 0x and exactly four hex digits, as gpu_capabilities gives the ids */
 static int pci_id(const char *s, unsigned *v)
@@ -367,6 +371,25 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
         } else if (!strcmp(x->key, "power_limit_w")) {
             if (!int_field(x, 1, 100000, &rq->want.power_w)) FAIL("the field power_limit_w must be a whole number of watts (1 .. 100000)");
             rq->want.has_power = 1;
+        } else if (!strcmp(x->key, "ppt_w") || !strcmp(x->key, "tdc_a") || !strcmp(x->key, "edc_a") || !strcmp(x->key, "tctl_c")) {   /* (4.0 chain D Task 6) */
+            static const int lo[CS_LIM_N] = { 1, 1, 1, 30 }, hi[CS_LIM_N] = { 5000, 2000, 2000, 115 };
+            int li = x->key[0] == 'p' ? CS_LIM_PPT : x->key[0] == 'e' ? CS_LIM_EDC : x->key[1] == 'd' ? CS_LIM_TDC : CS_LIM_TCTL;
+            if (!int_field(x, lo[li], hi[li], &rq->lim[li])) FAIL("the field %s must be a whole number from %d to %d", x->key, lo[li], hi[li]);
+            rq->has_lim[li] = 1;
+        } else if (!strcmp(x->key, "boost")) {
+            if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field boost must be true or false");
+            rq->has_boost = 1;
+            rq->boost = x->type == JV_TRUE;
+        } else if (!strcmp(x->key, "epp")) {
+            if (x->type != JV_STR || !cpw_ps_epp_word_ok(x->str))
+                FAIL("the field epp must be an EPP word: 1 to %d lower-case letters and _ (such as \"balance_performance\")", CPW_EPP_MAX - 1);
+            snprintf(rq->epp, sizeof rq->epp, "%s", x->str);
+        } else if (!strcmp(x->key, "max_mhz")) {
+            if (!int_field(x, 100, 10000, &rq->max_mhz)) FAIL("the field max_mhz must be a whole number of MHz (100 .. 10000)");
+            rq->has_max = 1;
+        } else if (!strcmp(x->key, "ignore_pstate_tool")) {
+            if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field ignore_pstate_tool must be true or false");
+            rq->ignore_pstate_tool = x->type == JV_TRUE;
         } else {   /* the four ids */
             unsigned *id = !strcmp(x->key, "vendor_id") ? &rq->vendor_id : !strcmp(x->key, "device_id") ? &rq->device_id :
                            !strcmp(x->key, "subsystem_vendor_id") ? &rq->sub_vendor : &rq->sub_device;
@@ -410,6 +433,14 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
             for (i = 0; i < nf; i++) if (!strcmp(f[i].key, need[q])) break;
             if (i == nf) FAIL("the field %s is required", need[q]);
         }
+    }
+    if (BDM_IS_CPU_TUNE(rq->method)) {   /* (4.0 chain D Task 6) */
+        if (!rq->has_session) FAIL("the field session is required");
+        for (i = 0; i < nf; i++) if (!strcmp(f[i].key, "core")) rq->has_core = 1;
+        if (rq->method == BDM_CPU_BOOST_SET && rq->has_core && !rq->has_max) FAIL("the field core goes with max_mhz (the highest clock of that core)");
+        if (rq->method == BDM_CPU_BOOST_SET && !rq->has_boost && !rq->epp[0] && !rq->has_max) FAIL("cpu_boost_set needs at least one of boost, epp and max_mhz");
+        if (rq->method == BDM_CPU_LIMITS_SET && !rq->has_lim[CS_LIM_PPT] && !rq->has_lim[CS_LIM_TDC] && !rq->has_lim[CS_LIM_EDC] && !rq->has_lim[CS_LIM_TCTL])
+            FAIL("cpu_limits_set needs at least one of ppt_w, tdc_a, edc_a and tctl_c");
     }
     return 0;
 }
