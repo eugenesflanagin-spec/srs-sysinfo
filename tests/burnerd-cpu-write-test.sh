@@ -707,6 +707,22 @@ jsok "$TMP/st.json" 'd["result"]["cpu"]["last_return"]["kinds"][1]["tries"] >= 2
 [ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && ok "every value at its start in the end (read back by the later try)" || bad "after end: $(rd boost) / $(allmax)"
 stop; rm -f "$ST"/cpu-*; fresh
 
+echo "== (Task 7 fix round 1, I-1) a status read that hangs in the power files does not stall the return"
+stop; fresh; rm -f "$ST"/cpu-*; start SRS_BURNERD_TEST_HEARTBEAT_MS=1000 || exit 1
+begin; bset '"boost":false'
+cp "$CF/boost" "$TMP/boost.save"; mkfifo "$TMP/bfifo"; ln "$TMP/bfifo" "$TMP/bfifo.keep"
+rm -f "$CF/boost"; ln "$TMP/bfifo" "$CF/boost"          # a read of cpufreq/boost now blocks (no writer)
+ask '{"method":"status"}' >"$TMP/slow.json" 2>/dev/null &
+SLOWPID=$!
+sleep 0.3
+rm -f "$CF/boost"; cp "$TMP/boost.save" "$CF/boost"      # the return reads the real file; the status read stays blocked on the old inode
+waitfor 6 is_boost 1 && waitfor 4 no_rec && ok "the watchdog's return finished (boost back, record gone) while a status read was hung" || bad "the return stalled behind a hung status read: boost $(rd boost), record $(ls $ST/cpu-co-session 2>&1)"
+grep -q "watchdog\|did not feed" "$TMP/daemon.log" && grep -qi "watchdog.*timeout\|killed" "$TMP/daemon.log" && bad "the service watchdog fired" || ok "no watchdog timeout in the service log"
+echo 0 >"$TMP/bfifo.keep"; echo 0 >"$TMP/bfifo.keep" 2>/dev/null &   # release the hung read
+sleep 0.5; kill "$SLOWPID" 2>/dev/null; wait "$SLOWPID" 2>/dev/null
+rm -f "$TMP/bfifo" "$TMP/bfifo.keep"
+stop; rm -f "$ST"/cpu-*; fresh
+
 echo "== no-forbidden"
 stop
 if grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$TMP/all.log" >/dev/null 2>&1; then bad "the made-up log has a FORBIDDEN / BLOCKED / INTERLEAVED line:"; grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$TMP/all.log" | head

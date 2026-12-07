@@ -2354,7 +2354,7 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
     static unsigned char mx[CT_MAX_CORES], pre[CT_MAX_CORES];   /* (cpu_mu held) */
     static cpw_ps_state refbuf;                                   /* (cpu_mu held) the settle's reference read */
     cpw_ps_state *ref = &refbuf;
-    int try_bad = 0;
+    int try_bad = 0, nom_seen = 0;   /* nom_seen (fix round 1, M-3): the nominal clock could not be read in an earlier try of this return */
     char try_why[200] = "";
     if (!d_live()) return 0;   /* this session has no boost tier: nothing of D's to put back */
     dk = DS.t.touched & D_ALL_KINDS;
@@ -2420,6 +2420,7 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
                 }
                 for (i = 0; i < now->n; i++)
                     if (!mx[i] && (unread || (!pre[i] && d_max_differs(now, i)))) { mx[i] = 1; moved++; }
+                if (nom_bad) nom_seen = 1;
                 if (!settled) {
                     try_bad = 1;
                     if (nom_bad) snprintf(try_why, sizeof try_why, "the CPU's nominal clock could not be read (acpi_cppc/nominal_freq), so SRS cannot tell that "
@@ -2454,6 +2455,18 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
             int bad_b = (dk & CPW_K_BOOST) && (now->boost != DS.t.boost_start || now->boost_mixed), bad_e = (dk & CPW_K_EPP) && d_epp_differs(now), bad_m = -1;
             for (i = 0; (dk & CPW_K_MAX) && i < now->n && bad_m < 0; i++) if (mx[i] && d_max_differs(now, i)) bad_m = i;
             if ((dk & ~okk) && !why[0]) snprintf(why, sizeof why, "the start record does not fit this PC");
+            if (nom_seen && !bad_b && !bad_e && bad_m < 0 && !(dk & ~okk) && !try_bad) {
+                /* (fix round 1, M-3) the settle's own rule, not one read in range: two equal whole-state reads at least D_SETTLE_EQ_MS apart (every
+                   core is already at its start: that is the positive evidence) */
+                struct timespec nap = { 0, (D_SETTLE_EQ_MS + 5) * 1000000L };
+                *ref = *now;
+                nanosleep(&nap, NULL);
+                if (C.progress) C.progress();
+                if (cpw_ps_read(C.root, now) < 0 || !now->usable || !cpw_ps_equal(now, ref)) {
+                    try_bad = 1;
+                    snprintf(try_why, sizeof try_why, "the nominal clock could not be read and the power settings were not steady (two reads %d ms apart differ)", D_SETTLE_EQ_MS + 5);
+                }
+            }
             if (!bad_b && !bad_e && bad_m < 0 && !(dk & ~okk) && !try_bad) clean = 1;
             else if (!bad_b && !bad_e && bad_m < 0 && !(dk & ~okk)) snprintf(why, sizeof why, "%s", try_why);
             else if (!(dk & ~okk) || !why[0]) {
@@ -2510,7 +2523,7 @@ static void d_load(int same_boot)
 static pthread_mutex_t dsn_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct { int have; char pub[BS_PUB_LEN + 1]; d_tier t; } DSN;
 /* the kernel's power files as status last read them (at most once a second): the write gate's reading and the EPP lock */
-static struct { long long at; int comparable; char why[400]; int epp_locked; char epp_why[sizeof ((cpw_ps_state *)0)->epp_why]; } DSP;
+static struct { long long at; int reading; int comparable; char why[400]; int epp_locked; char epp_why[sizeof ((cpw_ps_state *)0)->epp_why]; } DSP;
 
 static void d_snap(void)
 {
@@ -2557,27 +2570,36 @@ static void d_status(bd_buf *o, unsigned uid)
     else if (g.agreement != BD_CPU_AGREEMENT_VERSION) snprintf(wwhy, sizeof wwhy, "the CPU tuning agreement is not accepted (the file holds version %d; this build needs %d)", g.agreement, BD_CPU_AGREEMENT_VERSION);
     else if (!g.conf_ok) snprintf(wwhy, sizeof wwhy, "%s", g.conf_why[0] ? g.conf_why : "cpu.conf is not valid");
     else {
+        /* (fix round 1, I-1) RULE: no sysfs read under dsn_mu (d_snap takes it on the return thread, under cpu_mu). dsn_mu is held only to test
+           the cache and set DSP.reading, and again to store the result; the read itself runs unlocked. A read already in flight, or a cache
+           younger than 1 s, is answered from the cache */
         long long now = clk_ms(CLOCK_MONOTONIC);
+        int do_read = 0, cmp, el;
+        char cwhy[400], cew[sizeof DSP.epp_why];
         pthread_mutex_lock(&dsn_mu);
-        if (!DSP.at || now - DSP.at > 1000 || now < DSP.at) {
+        if (!DSP.reading && (!DSP.at || now - DSP.at > 1000 || now < DSP.at)) { DSP.reading = 1; do_read = 1; }
+        pthread_mutex_unlock(&dsn_mu);
+        if (do_read) {
             cpw_ps_state *s = malloc(sizeof *s);
-            DSP.at = now;
-            DSP.comparable = 0;
-            DSP.epp_locked = 0;
-            DSP.epp_why[0] = 0;
-            if (!s) snprintf(DSP.why, sizeof DSP.why, "out of memory");
-            else if (cpw_ps_read(C.root, s) < 0 || !s->usable || !s->ok) snprintf(DSP.why, sizeof DSP.why, "%s", s->why[0] ? s->why : "the CPU's power files could not be read");
-            else if (!d_in_grant(s)) snprintf(DSP.why, sizeof DSP.why, "this PC has a CPU beyond policy%d, the last power file srs-burnerd may write", CPW_MAX_POLICY);
-            else if (s->boost < 0) snprintf(DSP.why, sizeof DSP.why, "this PC has no boost switch (cpufreq/boost)");
-            else {
-                DSP.comparable = 1;
-                DSP.why[0] = 0;
-                DSP.epp_locked = s->epp_locked;
-                snprintf(DSP.epp_why, sizeof DSP.epp_why, "%s", s->epp_locked ? s->epp_why : "");
-            }
+            cmp = 0; el = 0; cwhy[0] = 0; cew[0] = 0;
+            if (!s) snprintf(cwhy, sizeof cwhy, "out of memory");
+            else if (cpw_ps_read(C.root, s) < 0 || !s->usable || !s->ok) snprintf(cwhy, sizeof cwhy, "%s", s->why[0] ? s->why : "the CPU's power files could not be read");
+            else if (!d_in_grant(s)) snprintf(cwhy, sizeof cwhy, "this PC has a CPU beyond policy%d, the last power file srs-burnerd may write", CPW_MAX_POLICY);
+            else if (s->boost < 0) snprintf(cwhy, sizeof cwhy, "this PC has no boost switch (cpufreq/boost)");
+            else { cmp = 1; el = s->epp_locked; snprintf(cew, sizeof cew, "%s", s->epp_locked ? s->epp_why : ""); }
             free(s);
+            pthread_mutex_lock(&dsn_mu);
+            DSP.at = clk_ms(CLOCK_MONOTONIC);
+            DSP.comparable = cmp; DSP.epp_locked = el;
+            snprintf(DSP.why, sizeof DSP.why, "%s", cwhy);
+            snprintf(DSP.epp_why, sizeof DSP.epp_why, "%s", cew);
+            DSP.reading = 0;
+            pthread_mutex_unlock(&dsn_mu);
         }
-        if (DSP.comparable) wok = 1; else snprintf(wwhy, sizeof wwhy, "%s", DSP.why);
+        pthread_mutex_lock(&dsn_mu);
+        if (!DSP.at) snprintf(wwhy, sizeof wwhy, "the CPU's power files have not been read yet");
+        else if (DSP.comparable) wok = 1;
+        else snprintf(wwhy, sizeof wwhy, "%s", DSP.why);
         epp_locked = DSP.epp_locked;
         snprintf(epp_why, sizeof epp_why, "%s", DSP.epp_why);
         pthread_mutex_unlock(&dsn_mu);

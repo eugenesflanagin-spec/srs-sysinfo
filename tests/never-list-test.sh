@@ -245,7 +245,7 @@ if grep -oE '"cpu_[a-z_]*"' burnerd_req.c | grep -q 'boot'; then fail "no-boot-a
 # three, and nothing under etc, autostart, wants, cron, udev or init
 inst_check() {   # $1 = an install root; prints what is wrong (nothing = good)
     root=$1
-    find "$root" \( -type f -o -type l \) \( -path '*systemd*' -o -path '*autostart*' -o -path '*.wants*' -o -path '*cron*' -o -path '*udev*' -o -path '*init.d*' -o -path '*/etc/*' \) 2>/dev/null | sed "s|^$root||" | sort | while read -r f; do
+    find "$root" \( -type f -o -type l \) \( -path '*systemd*' -o -path '*autostart*' -o -path '*.wants*' -o -path '*cron*' -o -path '*udev*' -o -path '*init.d*' -o -path '*/etc/*' -o -path '*tmpfiles.d*' -o -path '*sysctl.d*' -o -path '*modules-load.d*' -o -path '*generator*' \) 2>/dev/null | sed "s|^$root||" | sort | while read -r f; do
         case "$f" in
             /usr/lib/systemd/system/srs-burnerd.service|/usr/lib/systemd/system/srs-burnerd.socket|/usr/lib/systemd/system/srs-root@.service) ;;
             *) echo "an installed start-up file that is not one of the three known units: $f" ;;
@@ -260,6 +260,12 @@ if make -s install-system DESTDIR="$inst" >"$tmp/inst.out" 2>&1; then
     mkdir -p "$inst/usr/lib/systemd/system" "$inst/etc/xdg/autostart"
     : >"$inst/usr/lib/systemd/system/srs-cpu-boost-apply.service"; : >"$inst/etc/xdg/autostart/srs-cpu.desktop"
     if [ -n "$(inst_check "$inst")" ]; then ok "  self-test: the install check fires on a planted CPU unit and autostart file (scratch copy)"; else fail "  self-test: the install check did NOT fire"; fi
+    for d in usr/lib/tmpfiles.d usr/lib/sysctl.d usr/lib/modules-load.d usr/lib/systemd/system-generators; do
+        rm -rf "$tmp/inst2"; mkdir -p "$tmp/inst2/usr/lib/systemd/system" "$tmp/inst2/$d"
+        : >"$tmp/inst2/usr/lib/systemd/system/srs-burnerd.service"; : >"$tmp/inst2/usr/lib/systemd/system/srs-burnerd.socket"; : >"$tmp/inst2/usr/lib/systemd/system/srs-root@.service"
+        : >"$tmp/inst2/$d/srs.conf"
+        if [ -n "$(inst_check "$tmp/inst2")" ]; then ok "  self-test: the install check fires on a planted file in $d"; else fail "  self-test: the install check did NOT fire on $d"; fi
+    done
 else
     fail "no-boot-apply: make install-system DESTDIR failed:"; tail -5 "$tmp/inst.out"
 fi

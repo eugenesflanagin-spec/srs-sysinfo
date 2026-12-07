@@ -1016,7 +1016,7 @@ reading the CO, so status never sends an SMU command) and write_why, session (st
 cores with start and cur), last_return, earlier_boot (null, or the record of an EARLIER boot: boot, uid, id, core and co of
 its last write, phase, start, cur, time in UTC; 4.0 chain D: boost, null for a record of the CO only, or touched, start and cur
 (boost, epp, cores with max_mhz) and write), and boost (protocol 1.9: write ok or read-only with why, start and cur - null with no
-session -, epp_locked and epp_why), and agreement_needed (the CPU agreement version this build needs). When the state folder cannot be written during a return (a full disk), the
+session -, epp_locked and epp_why; write and epp_locked come from a cached reading of the kernel's power files, at most once a second, no SMU command and no lock held during the read), and agreement_needed (the CPU agreement version this build needs). When the state folder cannot be written during a return (a full disk), the
 start values are written anyway, said loudly, and the answer and last_return carry saved false and saved_why ("state not
 saved (disk full?)"; also when the record could not be removed afterwards: it stays, a new session is refused, and the next start
 checks the cores again). Progress is noted for systemd's watchdog after every record write and every set. When the read stays
