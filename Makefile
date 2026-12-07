@@ -510,6 +510,7 @@ test-reports: native
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/runenv-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msr-decimal-test.sh $(NATIVE)/sysreport-search
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-oom-test.sh $(NATIVE)/sysreport-search
 .PHONY: test-reports
 
 # 3.1.1 (review F8 of 3.1.0): the item count the docs and the package descriptions name is the one sysreport-search --list

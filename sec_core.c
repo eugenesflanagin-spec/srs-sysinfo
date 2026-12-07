@@ -285,6 +285,7 @@ static int redact_oom_test(void)
 
 /* masked copy of s (malloc) when redaction is on and something matched, else NULL; errno 0 = nothing matched (or redaction off),
    ENOMEM = out of memory (the text was not checked) */
+#define SRS_REDACT_OOM_NOTICE "[hidden: out of memory while hiding identifiers]"
 static char *redact_dup(const char *s)
 {
     char *c;
@@ -337,7 +338,9 @@ const char *srs_redact_host(void)
     static char h[256];
     char *r;
     if (gethostname(h, sizeof h)) snprintf(h, sizeof h, "localhost");
+    h[sizeof h - 1] = 0;
     if ((r = redact_dup(h))) { snprintf(h, sizeof h, "%s", r); free(r); }
+    else if (errno == ENOMEM) memset(h, 'X', strlen(h));   /* polish (a): not checked = fail closed: the name as X, same length */
     return h;
 }
 
@@ -346,6 +349,7 @@ static void emit(srs_out *o, int c, int b, int m, const char *s)
     char *r;
     if (!s || !*s) return;
     r = redact_dup(s);
+    if (!r && errno == ENOMEM) { o->text(o, c, b, m, SRS_REDACT_OOM_NOTICE); return; }   /* polish (a): never the unchecked text */
     o->text(o, c, b, m, r ? r : s);
     free(r);
 }

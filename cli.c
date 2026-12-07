@@ -6534,6 +6534,7 @@ static void ex_red(char *s)   /* SRS's redaction and this page's extra masking, 
     char *r;
     if (!srs_redact || !s) return;
     if ((r = srs_redact_text(s))) { snprintf(s, strlen(s) + 1, "%s", r); free(r); }
+    else if (errno == ENOMEM) { size_t i; for (i = 0; s[i]; i++) if (s[i] != '\n') s[i] = 'X'; return; }   /* not checked: all masked */
     ex_redact_more(s);
 }
 
