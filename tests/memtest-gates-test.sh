@@ -12,7 +12,10 @@
 #
 #   tests/memtest-gates-test.sh SYSREPORT-SEARCH [SRS-GUI]
 #
-# SAFETY: no real load. Every refused command never starts; the few rows that start something run 1 thread for 1 second.
+# SAFETY: no real load. Fail closed: the script aborts (exit 2) before the first row unless SRS_TESTING=1, every GPU / Vulkan /
+# service fake points at a path that does not exist and HOME, XDG_* and TMPDIR are inside the scratch folder; each lock holder is
+# proved to hold its lock (a second flock -n must fail). Refusal rows use 1 thread (or an invalid mode) so that a missing gate
+# starts nothing real; the only real loads are the "light load" rows (burn and cachemem 1 thread 1 s, crypto 1 thread 0.1 s).
 # The GPU runtimes are made unavailable (non-existent libraries, no Vulkan driver), a throw-away HOME, XDG_*, TMPDIR and runtime
 # folder, Xvfb on its own display. Processes are killed only by their recorded PID.
 #
@@ -34,7 +37,20 @@ unset SRS_GPU_SOFTWARE_ONLY
 . "$HERE/private-runtime.sh" "$TMP"
 mkdir -p "$XDG_CONFIG_HOME/srs" "$XDG_STATE_HOME/srs" "$HOME/.cache/srs" "$TMPDIR"
 ST=$XDG_STATE_HOME/srs
+# fail closed (fix round 1): a refusal row runs a real command, so if the gate ever regresses it must still start nothing real.
+# Abort before the first row unless test mode and every fake are in place.
 mt_run true || { echo "ABORT: test mode is not set up"; exit 2; }
+abort() { echo "ABORT: $*"; exit 2; }
+[ "${SRS_TESTING:-}" = 1 ] || abort "SRS_TESTING is not 1"
+[ -z "${SRS_GPU_SOFTWARE_ONLY:-}" ] || abort "SRS_GPU_SOFTWARE_ONLY is set"
+for v in SRS_BURNERD_SOCKET SRS_HIP_LIB SRS_CUDA_LIB SRS_HIP_RTC SRS_CUDA_RTC SRS_HIP_BLAS SRS_CUDA_BLAS SRS_OPENCL_LIB SRS_CLBLAST_LIB VK_DRIVER_FILES; do
+    [ -n "${!v:-}" ] || abort "$v is not set (the GPU / service fakes)"
+    [ ! -e "${!v}" ] || abort "$v points at something that exists: ${!v}"
+done
+for v in HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME TMPDIR SRS_TEST_BENCH_LOCK; do
+    case "${!v:-}" in "$TMP"/*) ;; *) abort "$v is not inside the scratch folder: ${!v:-unset}" ;; esac
+done
+case "${XDG_RUNTIME_DIR:-}" in ""|/run/user/*) abort "XDG_RUNTIME_DIR is unset or the real one: ${XDG_RUNTIME_DIR:-unset}" ;; esac
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -44,6 +60,9 @@ hold() {   # hold LOCKNAME: a process that holds $ST/LOCKNAME (flock -x) until i
     python3 -I -c 'import fcntl,sys,time; f=open(sys.argv[1],"a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2],"w").close(); time.sleep(120)' "$ST/$1" "$TMP/ready" & HP=$!
     PIDS+=("$HP")
     local i; for i in $(seq 1 50); do [ -e "$TMP/ready" ] && break; sleep 0.1; done
+    [ -e "$TMP/ready" ] || abort "the lock holder for $1 did not start"
+    # the lock must really be held: a second process cannot take it
+    if flock -n -x "$ST/$1" true 2>/dev/null; then abort "$1 is not held (a second flock -n succeeded)"; fi
 }
 unhold() { kill -9 "$HP" 2>/dev/null; wait "$HP" 2>/dev/null; HP=; rm -f "$ST/$1"; }
 cli() { timeout 20 "$BIN" "$@" </dev/null 2>&1; }
@@ -51,10 +70,10 @@ cli() { timeout 20 "$BIN" "$@" </dev/null 2>&1; }
 # the command classes: name, arguments (tiny, so that a start would be short even without the gate)
 declare -A ARGS=(
     [burn]="--yes --threads 1 --seconds 1"
-    [bench]="pc --yes --seconds 1"
+    [bench]="zz --yes --seconds 1"   # not a real mode: with a missing gate this is a usage error, never an all-core run
     [cachemem]="--yes --threads 1 --seconds 1 --only l1 --tests read"
     [storage]="--yes --dir $TMP/no-such-folder --seconds 1"
-    [net]="--yes --hosts 127.0.0.1:9 --seconds 1"
+    [net]="--yes --hosts 127.0.0.1:9 --streams 1 --seconds 1"
     [gpu]="--yes --seconds 1"
     [gpu-burn]="--yes --seconds 1"
     [gpu-compare]="--yes --seconds 1"
@@ -71,6 +90,14 @@ for c in "${ORDER[@]}"; do
     if [ $rc = 2 ] && grep -q "^$c: not started - .*Memory Test" <<<"$out"; then ok "$c: exit 2, not started, names Memory Test"
     else bad "$c: rc=$rc: $(head -c 300 <<<"$out")"; fi
 done
+echo "== command line: listing and help start no load, so they are not refused"
+for c in gpu gpu-burn; do
+    out=$(cli "$c" --list); rc=$?
+    if ! grep -q "not started" <<<"$out" && ! grep -q "Memory Test" <<<"$out"; then ok "$c --list is not refused (rc $rc)"
+    else bad "$c --list: rc=$rc: $(head -c 300 <<<"$out")"; fi
+done
+out=$(cli burn --help); rc=$?
+if [ $rc = 0 ] && ! grep -q "not started" <<<"$out"; then ok "burn --help is not refused"; else bad "burn --help: rc=$rc"; fi
 unhold memtest.lock
 
 echo "== command line: the Core Cycler and the CO search are named by their lock files"
