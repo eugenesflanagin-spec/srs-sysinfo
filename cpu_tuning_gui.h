@@ -57,6 +57,11 @@ void       ctw_ro_refresh(void);
 /* the one place "Open CO Search" goes to open Benchmarks & Stress at the CO search: gui_gtk.c gives it open_item (the button is shown only when
    srs_section_find("co-search") finds the item, so it never shows before chain A's tab is merged) */
 void       ctw_set_open_item_hook(void (*f)(const char *id));
+/* the Checks tab (cpu_tuning_checks_gui.c, task 15). ctw_checks_busy: 1 while a CPU check runs. ctw_checks_stop: asks the running check to stop
+   and waits (at most 15 s) until it has ended and let go of its run lock, its record saying "stopped": SRS closing, SIGTERM / SIGHUP / SIGINT
+   (gui_gtk.c's signal hook). Does nothing when no check runs */
+int        ctw_checks_busy(void);
+void       ctw_checks_stop(void);
 /* the exit question for an ec_sys SRS loaded (gui_gtk.c's exit path, after the main loop). Nothing happens without SRS's marker */
 void       ctw_exit_offer(void);
 
@@ -70,6 +75,19 @@ void       ctwm_paused(int paused);
 typedef struct ctw_thr ctw_thr;
 ctw_thr   *ctw_worker_start(const char *name, GThreadFunc f, gpointer arg, ctw_thr **slot);
 void       ctw_worker_done(ctw_thr *t, const char *what);
+/* the window and its one copy path (the Checks tab copies its result through it: Options > Redact, fail closed without the hook) */
+GtkWidget *ctw_window(void);
+void       ctw_copy_text(const char *text);
+/* the Checks tab (cpu_tuning_checks_gui.c): its body, the tab was shown (look at the gate now), the window closed, the window's close button
+   (1 = stay: a check runs and the user chose Keep running) */
+GtkWidget *ctwc_checks_page(void);
+void       ctwc_shown(void);
+void       ctwc_closed(void);
+int        ctwc_close_guard(void);
+/* tests: the Checks tab's lines in the dump, its script commands (1 = handled), and ckwait (1 = still waiting) */
+void       ctwc_dump(FILE *f);
+int        ctwc_script(const char *cmd, const char *arg);
+int        ctwc_script_waiting(void);
 /* the Monitor / Per core pages' bodies; each is one box */
 GtkWidget *ctwm_monitor_page(void);
 GtkWidget *ctwm_percore_page(void);

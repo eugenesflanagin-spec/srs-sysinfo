@@ -567,6 +567,271 @@ quit" SRS_TEST_CTW_UNLOAD_ANSWER=yes SRS_TEST_PKEXEC="$HERE/fake-pkexec.sh" FAKE
 grep -q "ec_sys unload question" "$TMP/gui-ecnone.out" && bad "no marker, but a question" || ok "without the marker there is no question"
 [ ! -s "$FP" ] && ok "  ... and nothing runs" || bad "  ... the stand-in ran: $(cat "$FP")"
 
+echo "== Checks tab (task 15): the four checks on the made-up 2 x 2 CPU, one-second steps"
+export SRS_TEST_CPUSEE_PM_MIN_MS=100
+CK="SRS_TEST_CPUSEE_SECS=1"
+REC=$XDG_STATE_HOME/srs/cpu-check-run.json
+rm -f "$REC" "$XDG_CACHE_HOME/srs"/cpu-check-*.txt
+gui ckboost "$GUI" "tab 2
+wait 600
+dump
+ck 0
+startans yes
+ckstart
+wait 500
+dump
+ckwait 40
+wait 700
+dump
+ckcopy
+cksave
+dump
+quit" $CK
+sect "$TMP/gui-ckboost.log" 1 >"$TMP/b1"; sect "$TMP/gui-ckboost.log" 2 >"$TMP/b2"; sect "$TMP/gui-ckboost.log" 3 >"$TMP/b3"; sect "$TMP/gui-ckboost.log" 4 >"$TMP/b4"
+has "$TMP/b1" "checks kinds: Boost by core count | Clock stretch & frequency | V/F picture | Efficiency" "Checks: the four checks are a choice"
+for k in 0 1 2 3; do
+    grep -qE "^checks desc $k: .*about [0-9]+ minute" "$TMP/b1" && ok "  ... check $k has its line with how long it takes (about N minutes)" || bad "check $k's line: $(grep "^checks desc $k" "$TMP/b1")"
+done
+has "$TMP/b1" "checks start: sensitive" "Start is available when nothing else runs"
+has "$TMP/b1" "checks stop: greyed" "Stop is greyed when nothing runs"
+grep -qF "SRS-TEST: question: This runs a CPU load for about 1 minute. Save your work first." "$TMP/gui-ckboost.out" && ok "Start asks first: \"This runs a CPU load for about 1 minute. Save your work first.\"" || bad "the ask-first words: $(grep 'SRS-TEST: question' "$TMP/gui-ckboost.out")"
+has "$TMP/b2" "checks running: 1" "while the check runs: running"
+has "$TMP/b2" "checks start: greyed" "  ... Start is greyed"
+has "$TMP/b2" "checks stop: sensitive" "  ... Stop is available"
+n=$(grep -cE '^checks row [0-9]+: [12] \|' "$TMP/b3")
+[ "$n" = 2 ] && ok "Boost with 1-second steps fills 2 rows (1 and 2 busy cores)" || { bad "Boost rows: $n"; grep '^checks' "$TMP/b3"; }
+has "$TMP/b3" "checks running: 0" "the check ended"
+grep -qE "^checks status: .*finished" "$TMP/b3" && ok "the status line says finished" || bad "status: $(grep '^checks status' "$TMP/b3")"
+grep -qE "^checks plot: boost [2-9][0-9]* points drawn" "$TMP/b3" && ok "the Boost plot (cairo) drew its points" || bad "plot: $(grep '^checks plot' "$TMP/b3")"
+grep -E '^checks row [0-9]+: ' "$TMP/b3" | grep -q "color=green" && bad "a Boost row is green" || ok "no Boost row is green (a clean-looking row is plain)"
+has "$TMP/b4" "checks copied: Boost by core count (4.0)" "Copy result: the report text is on the clipboard"
+ls "$XDG_CACHE_HOME/srs"/cpu-check-*.txt >/dev/null 2>&1 && ok "Save wrote ~/.cache/srs/cpu-check-*.txt" || bad "no saved file"
+grep -q '"boost"' "$REC" 2>/dev/null && ok "the run record has the result" || bad "the run record"
+
+echo "== Clock stretch: a verdict per core; the made-up 4 % gap core is red \"stretching\""
+rm -f "$REC"
+gui ckstretch "$GUI" "tab 2
+wait 400
+ck 1
+startans yes
+ckstart
+ckwait 40
+wait 700
+dump
+quit" $CK SRS_TEST_CPUSEE_FAKE_GAP=0:4.0
+sect "$TMP/gui-ckstretch.log" 1 >"$TMP/s1"
+grep -E '^checks row [0-9]+: Core 0 ' "$TMP/s1" | grep -q "stretching.*color=red" && ok "Core 0 (made-up gap 4 %): \"stretching\", red" || { bad "Core 0's row"; grep '^checks' "$TMP/s1"; }
+grep -E '^checks row [0-9]+: Core 1 ' "$TMP/s1" | grep -q "not measured.*color=orange" && ok "Core 1 (no gap measurable): \"not measured\", orange, never green" || { bad "Core 1's row"; grep '^checks row' "$TMP/s1"; }
+grep -q "^checks result: .*color=red" "$TMP/s1" && ok "the result line is red (stretching found)" || bad "result: $(grep '^checks result' "$TMP/s1")"
+rm -f "$REC"
+gui ckstretch2 "$GUI" "tab 2
+wait 400
+ck 1
+startans yes
+ckstart
+ckwait 40
+wait 700
+dump
+quit" $CK
+sect "$TMP/gui-ckstretch2.log" 1 >"$TMP/s2"
+grep -E '^checks row ' "$TMP/s2" | grep -q "color=green" && bad "no gap known, but a green row" || ok "no requested clock known (the 4.0 default): no row is green"
+grep -E '^checks row ' "$TMP/s2" | grep -qi "no stretching seen" && bad "\"no stretching seen\" without a measurement" || ok "  ... and none says \"no stretching seen\""
+
+echo "== a wrong result is red and never green"
+rm -f "$REC"
+gui ckwrong "$GUI" "tab 2
+wait 400
+ck 0
+startans yes
+ckstart
+ckwait 40
+wait 700
+dump
+quit" $CK SRS_TEST_CYCLER_FAULT=int
+sect "$TMP/gui-ckwrong.log" 1 >"$TMP/w1"
+grep -qE "^checks result: .*(wrong result|WRONG RESULT).*color=red" "$TMP/w1" && ok "a wrong result: the result line is red" || { bad "wrong result line"; grep '^checks' "$TMP/w1"; }
+grep -E '^checks row ' "$TMP/w1" | grep -q "color=green" && bad "a wrong result with a green row" || ok "  ... no row is green"
+
+echo "== the gate: Start is greyed with the reason while another load holds a lock; polled every 2 s"
+holdflock() {   # holdflock NAME: a child takes flock on the run lock NAME (as run_record.c does) until killed
+    rm -f "$TMP/ready"
+    mkdir -p "$XDG_STATE_HOME/srs"
+    python3 -I -c 'import fcntl, sys, time
+f = open(sys.argv[1], "w"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(60)' "$XDG_STATE_HOME/srs/$1" "$TMP/ready" & CPID=$!
+    for i in $(seq 1 60); do [ -e "$TMP/ready" ] && return 0; sleep 0.1; done
+    bad "the holder of $1 did not start"
+}
+release() { [ -n "$CPID" ] && { kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null; }; CPID=; }
+rm -f "$REC"
+holdflock core-cycler.lock
+( sleep 5; kill "$CPID" 2>/dev/null ) & KPID=$!
+gui ckgate "$GUI" "tab 2
+wait 1200
+dump
+startans yes
+ckstart
+wait 500
+dump
+wait 6000
+dump
+quit" $CK
+wait "$KPID" 2>/dev/null; release
+sect "$TMP/gui-ckgate.log" 1 >"$TMP/g1"; sect "$TMP/gui-ckgate.log" 2 >"$TMP/g2"; sect "$TMP/gui-ckgate.log" 3 >"$TMP/g3"
+has "$TMP/g1" "checks start: greyed" "core-cycler.lock held by another process: Start is greyed"
+grep -E "^checks reason: .*Core Cycler" "$TMP/g1" >/dev/null && ok "  ... with the reason naming the Core Cycler" || bad "the reason: $(grep '^checks reason' "$TMP/g1")"
+[ ! -e "$REC" ] && ok "  ... and pressing Start started nothing" || bad "a check ran while the Core Cycler held its lock"
+grep -q "SRS-TEST: question" "$TMP/gui-ckgate.out" && bad "a question was asked although Start was greyed" || ok "  ... no question asked either"
+has "$TMP/g3" "checks start: sensitive" "the lock let go: Start is back within the 2 s poll"
+grep -E "^checks reason: .*Core Cycler" "$TMP/g3" >/dev/null && bad "the reason is still shown" || ok "  ... and the reason is gone"
+
+echo "== bench.lock held by another process: the question; No starts nothing, Yes starts the check (Ask is never a refusal)"
+rm -f "$REC"
+sleep 300 & BPID=$!
+echo "$BPID Crypto Benchmark" >|"$TMP/bench.lock"
+gui ckask "$GUI" "tab 2
+wait 1200
+dump
+startans yes
+askans no
+ckstart
+wait 800
+dump
+askans yes
+ckstart
+ckwait 40
+wait 700
+dump
+quit" $CK SRS_TEST_BENCH_LOCK="$TMP/bench.lock"
+kill "$BPID" 2>/dev/null; wait "$BPID" 2>/dev/null; rm -f "$TMP/bench.lock"
+sect "$TMP/gui-ckask.log" 1 >"$TMP/a1"; sect "$TMP/gui-ckask.log" 2 >"$TMP/a2"; sect "$TMP/gui-ckask.log" 3 >"$TMP/a3"
+has "$TMP/a1" "checks start: sensitive" "bench.lock of another process: Start stays available (it asks, it does not refuse)"
+grep -qE "SRS-TEST: question: [Aa]nother SRS benchmark \(Crypto Benchmark, PID [0-9]+\) is running.* Start the check anyway\?" "$TMP/gui-ckask.out" && ok "Start asks \"<the other load> ... Start the check anyway?\"" || bad "the ask: $(grep 'SRS-TEST: question' "$TMP/gui-ckask.out")"
+has "$TMP/a2" "checks running: 0" "No: nothing started"
+[ "$(grep -c 'is running.* Start the check anyway' "$TMP/gui-ckask.out")" = 2 ] && ok "  ... the question was asked again for the second Start" || bad "ask count: $(grep -c 'Start the check anyway' "$TMP/gui-ckask.out")"
+n=$(grep -cE '^checks row [0-9]+: [12] \|' "$TMP/a3")
+[ "$n" = 2 ] && ok "Yes: the check ran (2 rows)" || { bad "Yes did not start the check (rows $n)"; grep '^checks' "$TMP/a3"; }
+
+echo "== Stop ends within 2 s; the record says stopped"
+rm -f "$REC"
+gui ckstop "$GUI" "tab 2
+wait 400
+ck 0
+startans yes
+ckstart
+wait 2500
+ckstop
+ckwait 10
+wait 500
+dump
+quit" SRS_TEST_CPUSEE_SECS=30
+sect "$TMP/gui-ckstop.log" 1 >"$TMP/t1"
+has "$TMP/t1" "checks running: 0" "Stop ended the 30-second step"
+ms=$(sed -n 's/^checks stop-took-ms: //p' "$TMP/t1"); [ -n "$ms" ] && [ "$ms" -le 2000 ] && ok "  ... within 2 s ($ms ms)" || bad "Stop took '$ms' ms"
+grep -qiE "^checks status: .*stopped" "$TMP/t1" && ok "  ... the status says stopped" || bad "status: $(grep '^checks status' "$TMP/t1")"
+grep -q '"stopped": true' "$REC" 2>/dev/null && ok "  ... and cpu-check-run.json says stopped" || bad "record: $(head -c 300 "$REC" 2>/dev/null)"
+grep -qE "^checks result: .*color=orange" "$TMP/t1" && ok "  ... the result is orange, not green" || bad "result: $(grep '^checks result' "$TMP/t1")"
+
+echo "== closing the window during a check: Stop it / Keep running"
+rm -f "$REC"
+gui ckclose "$GUI" "tab 2
+wait 400
+ck 0
+startans yes
+ckstart
+wait 1500
+closeans keep
+closewin
+wait 600
+dump
+closeans stop
+closewin
+wait 600
+dump
+quit" SRS_TEST_CPUSEE_SECS=30
+sect "$TMP/gui-ckclose.log" 1 >"$TMP/k1c"; sect "$TMP/gui-ckclose.log" 2 >"$TMP/k2c"
+grep -qF "SRS-TEST: question: A CPU check is still running" "$TMP/gui-ckclose.out" && grep -q "Stop it" "$TMP/gui-ckclose.out" && ok "closing asks: Stop it or Keep running" || bad "close question: $(grep 'SRS-TEST: question' "$TMP/gui-ckclose.out")"
+has "$TMP/k1c" "window: SRS - CPU Tuning (4.0)" "Keep running: the window stays"
+has "$TMP/k1c" "checks running: 1" "  ... and the check goes on"
+has "$TMP/k2c" "window: (none)" "Stop it: the window closes"
+grep -q '"stopped": true' "$REC" 2>/dev/null && ok "  ... and the check was stopped (the record says so)" || bad "record after Stop it: $(head -c 300 "$REC" 2>/dev/null)"
+
+echo "== SIGTERM during a check stops it (the signal hook)"
+rm -f "$REC"
+printf '%s\n' "tab 2
+wait 400
+ck 0
+startans yes
+ckstart
+wait 60000" >|"$TMP/script-cksig"
+"$DFLSIG" INT,HUP,TERM env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_CPUSEE_SECS=30 "SRS_TEST_CTW_SCRIPT=$TMP/script-cksig" "SRS_TEST_CTW_LOG=$TMP/gui-cksig.log" \
+    "$GUI" --gui-new --gui-open=cputune >"$TMP/gui-cksig.out" 2>&1 & GPID=$!
+for i in $(seq 1 60); do [ -f "$XDG_STATE_HOME/srs/cpu-check.lock" ] && grep -q "SRS-TEST: question" "$TMP/gui-cksig.out" && break; sleep 0.25; done
+sleep 2
+kill -TERM "$GPID" 2>/dev/null
+for i in $(seq 1 60); do kill -0 "$GPID" 2>/dev/null || break; sleep 0.25; done
+if kill -0 "$GPID" 2>/dev/null; then bad "SRS did not end after SIGTERM"; kill -9 "$GPID" 2>/dev/null; fi
+wait "$GPID" 2>/dev/null; GRC=$?; GPID=
+[ $GRC = 143 ] && ok "SRS ended by the signal itself (143)" || bad "exit $GRC after SIGTERM"
+grep -q '"stopped": true' "$REC" 2>/dev/null && ok "  ... and cpu-check-run.json says stopped (not left as running)" || bad "record after SIGTERM: $(head -c 300 "$REC" 2>/dev/null)"
+grep -q "SRS-TEST: signal 15: stopping a CPU check" "$TMP/gui-cksig.out" && ok "  ... the hook said it stopped a CPU check" || bad "hook line: $(grep 'SRS-TEST: signal' "$TMP/gui-cksig.out")"
+
+echo "== V/F picture: a plot and a row per core; Efficiency: a score, and the second run shows a % against the first"
+rm -f "$REC"
+gui ckvf "$GUI" "tab 2
+wait 400
+ck 2
+startans yes
+ckstart
+ckwait 90
+wait 800
+dump
+quit" $CK
+sect "$TMP/gui-ckvf.log" 1 >"$TMP/v1c"
+n=$(grep -cE '^checks row [0-9]+: Core [01] ' "$TMP/v1c")
+[ "$n" = 2 ] && ok "V/F: one row per core (2)" || { bad "V/F rows: $n"; grep '^checks' "$TMP/v1c"; }
+grep -qE "^checks plot: vf [1-9][0-9]* points drawn" "$TMP/v1c" && ok "  ... and the V/F plot drew its points" || bad "V/F plot: $(grep '^checks plot' "$TMP/v1c")"
+grep -E '^checks row ' "$TMP/v1c" | grep -q "color=green" && bad "a V/F row is green" || ok "  ... no V/F row is green"
+rm -f "$REC"
+gui ckeff0 "$GUI" "tab 2
+wait 400
+ck 3
+startans yes
+ckstart
+wait 700
+dump
+quit" $CK
+sect "$TMP/gui-ckeff0.log" 1 >"$TMP/e0"
+grep -qiE "^checks status: .*confirmed at the owner's check \(C-1\).*color=orange" "$TMP/e0" && ok "Efficiency before the owner's check: refused with the C-1 words (orange), no load" || { bad "Efficiency refusal"; grep '^checks' "$TMP/e0"; }
+has "$TMP/e0" "checks running: 0" "  ... nothing ran"
+rm -f "$REC"
+gui ckeff "$GUI" "tab 2
+wait 400
+ck 3
+startans yes
+ckstart
+ckwait 40
+wait 700
+dump
+ckstart
+ckwait 40
+wait 700
+dump
+quit" $CK SRS_TEST_CPUSEE_EFF_LAX=1 SRS_TEST_CPUSEE_CONFIRMED=ppt
+sect "$TMP/gui-ckeff.log" 1 >"$TMP/e1"; sect "$TMP/gui-ckeff.log" 2 >"$TMP/e2"
+grep -qE "^checks row 0: [0-9.e+-]+ \|" "$TMP/e1" && ok "Efficiency: a score row (passes per joule)" || { bad "Efficiency row"; grep '^checks' "$TMP/e1"; }
+chg=$(grep -E '^checks row 0: ' "$TMP/e1" | awk -F' [|] ' '{print $6}')
+case "$chg" in *%*) bad "the first run's Change cell shows a % with nothing to compare: '$chg' ($(grep '^checks row 0' "$TMP/e1"))";; *) ok "  ... the first run's Change cell has no % ('$chg': nothing earlier to compare with)";; esac
+grep -E '^checks row 0: ' "$TMP/e2" | grep -qE "[+-][0-9.]+ %" && ok "the second run shows a % against the first" || { bad "second run's %"; grep '^checks' "$TMP/e2"; }
+has "$TMP/e2" "checks hist rows: 2" "the history list holds both runs"
+grep -qE "^checks compare: " "$TMP/e2" && ok "\"Compare with\" names the earlier run" || bad "compare: $(grep '^checks compare' "$TMP/e2")"
+
+echo "== the ready-made window still opens without a check (Checks idle)"
+gui ckidle "$GUI" "wait 900
+dump
+quit"
+sect "$TMP/gui-ckidle.log" 1 >"$TMP/i1"
+hasnt "$TMP/i1" "tab 2 label: Checks (4.0): timed CPU checks" "the placeholder note is gone from the Checks tab"
+
 srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

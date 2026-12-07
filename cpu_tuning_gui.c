@@ -294,6 +294,7 @@ static void samp_stop(void)
 void ctw_shutdown(void)
 {
     if (G.win) gtk_widget_destroy(G.win);   /* the window must not stay on screen behind the unload question (its destroy stops the sampler) */
+    ctw_checks_stop();   /* a running check ends (and writes "stopped") before SRS does */
     samp_stop();
     thr_reap(CTW_JOIN_MS);   /* bounded: a read that is stuck in the service is left (SRS ends anyway) */
 }
@@ -308,6 +309,7 @@ static void on_destroy(GtkWidget *w, gpointer d)
 {
     (void)w; (void)d;
     samp_stop();
+    ctwc_closed();   /* a running check is asked to stop: no load runs on without a window */
     ctwm_closed();
     G.win = NULL;
     G.nb = NULL;
@@ -319,6 +321,13 @@ static void on_destroy(GtkWidget *w, gpointer d)
     G.gen = 0;
     G.mapped = G.paused = 0;
     memset(&R, 0, sizeof R);
+}
+
+/* the close button: a running check asks "Stop it / Keep running" (as the Core Cycler tab does); TRUE = the window stays */
+static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer d)
+{
+    (void)w; (void)e; (void)d;
+    return ctwc_close_guard() ? TRUE : FALSE;
 }
 
 static void on_guide(GtkButton *b, gpointer d)
@@ -341,11 +350,11 @@ static void on_guide(GtkButton *b, gpointer d)
 static void (*g_clip)(const char *);
 void ctw_set_copy_hook(void (*f)(const char *text)) { g_clip = f; }
 
-static void on_copy(GtkButton *b, gpointer d)
+GtkWidget *ctw_window(void) { return G.win; }
+
+/* the window's one path from text to the clipboard (Copy report here, Copy result on the Checks tab) */
+void ctw_copy_text(const char *t)
 {
-    char *t = ctwm_report_text();
-    (void)b; (void)d;
-    if (!t) return;
     if (g_clip) g_clip(t);   /* Options > Redact, like every other Copy */
     else {   /* no hook (never expected): FAIL CLOSED - mask the text with SRS's own redaction, whatever the option, and restore srs_redact */
         int was = srs_redact;
@@ -357,6 +366,14 @@ static void on_copy(GtkButton *b, gpointer d)
         gtk_clipboard_store(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
         free(r);
     }
+}
+
+static void on_copy(GtkButton *b, gpointer d)
+{
+    char *t = ctwm_report_text();
+    (void)b; (void)d;
+    if (!t) return;
+    ctw_copy_text(t);
     g_free(G.copied);
     G.copied = t;
 }
@@ -364,6 +381,7 @@ static void on_copy(GtkButton *b, gpointer d)
 static void on_switch(GtkNotebook *nb, GtkWidget *page, guint num, gpointer d)
 {
     (void)nb; (void)page; (void)d;
+    if ((int)num == CTW_TAB_CHECKS) ctwc_shown();   /* the gate is looked at as the tab shows */
     if ((int)num == CTW_TAB_PERCORE || (int)num == CTW_TAB_CO || (int)num == CTW_TAB_PROFILES) ctwm_co_wanted();   /* a thread, at most once a minute */
 }
 
@@ -595,7 +613,7 @@ void ctw_open(GtkWindow *parent)
     GtkWidget *vb, *bar;
     static const char *const notes[CTW_TAB_N] = {
         NULL, NULL,
-        "Checks (4.0): timed CPU checks (boost by core count, clock stretching) arrive in a later step of this window.",
+        NULL,
         NULL, NULL, NULL };
     int i;
     if (G.win) { gtk_window_present(GTK_WINDOW(G.win)); return; }
@@ -617,6 +635,7 @@ void ctw_open(GtkWindow *parent)
         for (i = 0; i < CTW_TAB_N; i++) {
             if (i == CTW_TAB_MONITOR) G.box[i] = ctwm_monitor_page();
             else if (i == CTW_TAB_PERCORE) G.box[i] = ctwm_percore_page();
+            else if (i == CTW_TAB_CHECKS) G.box[i] = ctwc_checks_page();
             else if (i == CTW_TAB_LIMITS) G.box[i] = tab_limits();
             else if (i == CTW_TAB_CO) G.box[i] = tab_co();
             else if (i == CTW_TAB_PROFILES) G.box[i] = tab_profiles();
@@ -639,6 +658,7 @@ void ctw_open(GtkWindow *parent)
     g_signal_connect(G.win, "map", G_CALLBACK(on_map), NULL);
     g_signal_connect(G.win, "unmap", G_CALLBACK(on_unmap), NULL);
     g_signal_connect(G.win, "destroy", G_CALLBACK(on_destroy), NULL);
+    g_signal_connect(G.win, "delete-event", G_CALLBACK(on_delete), NULL);
     g_signal_connect(G.nb, "switch-page", G_CALLBACK(on_switch), NULL);
     if (&ctw_install_pages) ctw_install_pages();   /* chain D's pages (IR-15 (b)): once per build, never per present */
     samp_start();
@@ -815,6 +835,7 @@ static void dump(void)
     fprintf(g_tlog, "samples: %d\npaused: %d\n", G.samples, G.paused);
     ctwm_dump(g_tlog);
     ro_dump(g_tlog);
+    ctwc_dump(g_tlog);
     for (i = 0; i < CTW_TAB_N; i++) {   /* every label of a tab that is not C's own page: chain D's probe, the stubs' notes */
         GList *l, *k;
         if (i == CTW_TAB_MONITOR || i == CTW_TAB_PERCORE) continue;
@@ -868,11 +889,13 @@ static gboolean script_tick(gpointer d)
     char *l, cmd[32] = "", a1[200] = "";
     (void)d;
     if (g_tuntil && g_get_monotonic_time() < g_tuntil) return G_SOURCE_CONTINUE;
+    if (ctwc_script_waiting()) return G_SOURCE_CONTINUE;
     g_tuntil = 0;
     if (!(l = g_ts[g_tl])) { fprintf(g_tlog, "script: end\n"); fflush(g_tlog); return G_SOURCE_REMOVE; }
     g_tl++;
     if (!*l || *l == '#') return G_SOURCE_CONTINUE;
     sscanf(l, "%31s %199s", cmd, a1);
+    if (ctwc_script(cmd, a1)) return G_SOURCE_CONTINUE;
     if (!strcmp(cmd, "wait")) g_tuntil = g_get_monotonic_time() + (gint64)atoi(a1) * 1000;
     else if (!strcmp(cmd, "dump")) dump();
     else if (!strcmp(cmd, "tab") && G.nb) gtk_notebook_set_current_page(GTK_NOTEBOOK(G.nb), atoi(a1));

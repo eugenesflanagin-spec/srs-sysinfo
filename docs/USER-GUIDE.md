@@ -5972,7 +5972,22 @@ power, C0 and the requested clock have no checked place in it yet. A grey cell h
 
 #### 9.27.3 Checks
 
-Arrives with a later 4.0 step (timed checks of boost by core count and clock stretching).
+Four timed CPU checks, one at a time. Pick one (each says what it does and how long it takes), press **Start**, and read the table.
+SRS asks first: "This runs a CPU load for about N minutes. Save your work first." Closing the window during a check asks **Stop it** or
+**Keep running**, and SIGTERM, SIGHUP or SIGINT stop it as Stop does (the record says "stopped").
+
+- **Boost by core count**: 1, 2, 3 ... all cores loaded one after another (best core first), 15 s each; a row per step (average and lowest clock, VCORE, PPT, Tctl, what held it back, machine checks) and a plot of the clock against the busy cores.
+- **Clock stretch & frequency**: one core at a time, 10 s each; a verdict per core. A gap of 1.5 % is "possible stretching" (orange), 3 % or more is "stretching" (red, often a Curve Optimizer value too far negative; nothing is changed). While the CPU's requested clock is not confirmed (the owner's check on a real CPU) the verdict is "not measured" (orange), never "no stretching seen".
+- **V/F picture**: each core under light and heavy loads, 8 s a step; a row and a plot of the voltage the CPU used at each clock it reached. It is what the PM table reported, not the SMU's own curve, and says so while the clock's basis is unconfirmed.
+- **Efficiency**: one fixed workload on every core for 60 s: passes per joule, from the package power. Runs are kept; **Compare with** shows the change as a percentage against an earlier run.
+
+**Start** is greyed, with the reason, while another SRS load (for example a Core Cycler run) is going. If another program's benchmark
+is running, SRS asks "... Start the check anyway?" and starts on Yes; it never just refuses that. **Save result** writes
+`~/.cache/srs/cpu-check-*.txt`; **Copy result** copies the table (masked by Options > Redact).
+
+Nothing is green unless the result is measured, complete and clean with machine checks watched (only a "no stretching seen" row can
+be). A wrong result or a machine-check error is red; a stopped run, a step that did not run, a missing reading or machine checks that
+were not watched are orange, with the reason.
 
 #### 9.27.4 Limits
 

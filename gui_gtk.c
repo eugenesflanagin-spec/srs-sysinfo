@@ -7312,11 +7312,12 @@ static int cycler_menu_copy(void)
    hangs never sees the signal - SRS then needs SIGKILL (the record stays "running", as after any kill) */
 static gboolean on_quit_signal(gpointer d)
 {
-    int sig = GPOINTER_TO_INT(d), run = cycler_tab_running();
+    int sig = GPOINTER_TO_INT(d), chk = ctw_checks_busy(), run = cycler_tab_running() || chk;
     if (getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1"))
-        fprintf(stderr, "SRS-TEST: signal %d: %s\n", sig, run ? "stopping the Core Cycler run" : "no Core Cycler run, default action");
+        fprintf(stderr, "SRS-TEST: signal %d: %s\n", sig, run ? (chk ? "stopping a CPU check" : "stopping the Core Cycler run") : "no Core Cycler run, default action");
     if (run) {
         cycler_tab_shutdown();
+        ctw_checks_stop();   /* 4.0: a CPU check of the CPU Tuning window ends as Stop ends it (its record says "stopped") */
         perf_tray_shutdown();   /* take the meter icons off the tray */
     }
     fflush(NULL);
