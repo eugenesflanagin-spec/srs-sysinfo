@@ -2094,7 +2094,8 @@ static void t_run_finds(void)
         int a, b, f;
         cmd_counts(0, &a, &f);
         cmd_counts(1, &b, &f);
-        if (a >= 0 && b > a && (b - a - 1) % 3 == 0) { g_cmds_per_read = (b - a - 1) / 3; g_set_m12 = a; }
+        if (a >= 0) g_set_m12 = a;
+        if (a >= 0 && b > a && (b - a - 1) % 3 == 0) g_cmds_per_read = (b - a - 1) / 3;
         SAY(g_cmds_per_read == 16, "(the made-up SMU: 16 commands per read of every core - 2 passes of 8)");
     }
 }
@@ -2133,16 +2134,16 @@ static void t_co_changed_midstep(void)
     char why[300] = "", fault[96];
     int i, a = -1, f = -1;
     printf("t_co_changed_midstep\n");
-    if (g_cmds_per_read <= 0) { SAY(0, "the command count from t_run_finds is known"); return; }
+    if (g_set_m12 <= 0) { SAY(0, "the command count from t_run_finds is known"); return; }
     /* core 1 (mask 0x00100000) set to -5 by "another program" right after the read before core 0's Quick -12 test */
-    snprintf(fault, sizeof fault, "smu-foreign-after-%d:0x00100000:-5", g_set_m12 + 1 + 2 * g_cmds_per_read);
+    snprintf(fault, sizeof fault, "smu-foreign-after-%d:0x00100000:-5", g_set_m12 + 1 + 2 * 16);   /* 16 per read: 2 passes of 8 cores */
     if (fresh(fault, NULL)) return;
     cfg2(&c, 2, 0, 1, -14);
     SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0");
     SAY(run_end(&st, 60), "it ends");
     show_end(&st);
     cmd_counts(0, &a, &f);
-    SAY(a >= 0 && f == a + 1 + 2 * g_cmds_per_read, "(the other program's write came after the read-back and the read before the test)");
+    SAY(a >= 0 && f == a + 1 + 2 * 16, "(the other program's write came after the read-back and the read before the test)");
     SAY(st.safety_stop && st.rec_kind == COR_REC_SAFETY && !strcmp(rec_state(), "safety"), "a safety stop: record kind SAFETY");
     SAY(strstr(st.end_why, "CO changed") != NULL, "end_why says \"CO changed\"");
     i = row_of(&st, 0);
@@ -2302,6 +2303,20 @@ static void t_late_error_reopen(void)
     SAY(i >= 0 && st.row[i].mce == 1, "the error is tied to core 0 (1 machine-check error)");
     SAY(k1 >= 0 && re > k1, "core 0 is reopened: tested again at -12 (its found -14 + 2) after core 1 began");
     SAY(found_of(&st, 0) == -12 && found_of(&st, 1) == -14, "core 0 found -12, core 1 found -14");
+    {   /* the reopened core 0 is tested while core 1 holds a test value: core 1 goes back first, as its own step */
+        set_t s[100];
+        int ns = sets_of(s, 100), j, first1 = -1, re0 = -1, v[8] = { -10, -10, -10, -10, -10, -10, -10, -10 }, bad = 0, k;
+        for (j = 0; j < ns; j++) if (s[j].core == 1 && s[j].co == -12) { first1 = j; break; }
+        for (j = first1 + 1; first1 >= 0 && j < ns; j++) if (s[j].core == 0 && s[j].co == -12) { re0 = j; break; }
+        SAY(re0 > 0 && s[re0 - 1].core == 1 && s[re0 - 1].co == -10, "core 1 is written back to -10 before core 0 gets -12 again");
+        for (j = 0; j <= re0 && j < ns; j++) {
+            int d = 0;
+            v[s[j].core] = s[j].co;
+            for (k = 0; k < 8; k++) d += v[k] != -10;
+            if (d > 1) bad = 1;
+        }
+        SAY(re0 > 0 && !bad, "... and up to then at most one core differs from -10 at every write");
+    }
     SAY(st.rec_kind == COR_REC_DONE && all_at(-10), "done; every core at -10");
 }
 
