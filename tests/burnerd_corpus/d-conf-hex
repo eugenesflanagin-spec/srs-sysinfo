@@ -1,0 +1,3 @@
+cpu_ppt_max = 0x96
+cpu_edc_max = 1e2
+cpu_tdc_max = +150

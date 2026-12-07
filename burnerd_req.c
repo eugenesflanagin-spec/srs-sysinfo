@@ -629,13 +629,15 @@ int bd_parse_cpu_conf_lim(const char *buf, bd_cpu_lim *l, const char *file, char
         if ((size_t)(ln + ll - v) >= sizeof val) { snprintf(why, n, "%s in %s is not a number", lim_keys[i], file); return -1; }
         memcpy(val, v, (size_t)(ln + ll - v));
         val[ln + ll - v] = 0;
-        if (l->lim_set[i] || !cpu_whole(val, &x)) {
-            snprintf(why, n, "%s in %s must appear once and be a whole number", lim_keys[i], file);
-            return -1;
+        {   /* digits only: no sign, no leading 0 (blanks around the number are as A's parser takes them) */
+            const char *d = val + strspn(val, " \t");
+            if (l->lim_set[i] || *d < '1' || *d > '9' || !cpu_whole(val, &x)) {
+                snprintf(why, n, "%s in %s must appear once and be a whole number (digits only, no sign, no leading 0)", lim_keys[i], file);
+                return -1;
+            }
         }
-        if (x < 10 || x > (i == CS_LIM_TCTL ? BD_LIM_TCTL_PARSE_MAX : 1000) ||
-            (i != CS_LIM_TCTL && cs_lim_arg(BD_LIM_CODENAME, i, (int)x, &arg))) {
-            snprintf(why, n, "%s in %s must be a whole number from 10 to %d (%s)", lim_keys[i], file, i == CS_LIM_TCTL ? BD_LIM_TCTL_PARSE_MAX : 1000, lim_units[i]);
+        if (x < 10 || x > (i == CS_LIM_TCTL ? BD_LIM_TCTL_PARSE_MAX : BD_LIM_PARSE_MAX) || cs_lim_arg(BD_LIM_CODENAME, i, (int)x, &arg)) {
+            snprintf(why, n, "%s in %s must be a whole number from 10 to %d (%s)", lim_keys[i], file, i == CS_LIM_TCTL ? BD_LIM_TCTL_PARSE_MAX : BD_LIM_PARSE_MAX, lim_units[i]);
             return -1;
         }
         if (x < bd_lim_floor(i)) {

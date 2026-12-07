@@ -15,7 +15,6 @@
 
 #include "burner_plan.h"
 #include "burnerd_req.h"
-#include "cpu_smu.h"
 
 #include <stddef.h>
 

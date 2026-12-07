@@ -382,11 +382,17 @@ static int load_limits(bp_limits *L, char *why, size_t n)
 /* ==== chain D (4.0 CPU writes, Task 5): the PBO limit keys of cpu.conf (cpu_ppt_max, cpu_tdc_max, cpu_edc_max, cpu_tctl_max), read by
    D's own bd_parse_cpu_conf_lim; A's bd_parse_cpu_conf is unchanged. A's parse cuts its buffer at the newlines (strtok_r), so the call
    at the anchor in load_cpu_conf first puts them back (bd_cpu_conf_unsplit: the text held no NUL, read_trusted refuses one). ==== */
+/* the result of the ONE parse the anchor makes, kept for the gates (d_cpu_lim_fill): the file is read once, so the agreement, the floor
+   and the limits always come from the same bytes. d_cur.valid is cleared by svc_cpu_gates before load_cpu_conf and set only by the anchor */
+static _Thread_local struct { int valid; bd_cpu_lim l; } d_cur;
+
 static int d_cpu_conf_lim(char *buf, size_t got, char *why, size_t n)
 {
-    bd_cpu_lim l;
     bd_cpu_conf_unsplit(buf, got);
-    return bd_parse_cpu_conf_lim(buf, &l, P.cpu_conf, why, n);
+    d_cur.valid = 0;
+    if (bd_parse_cpu_conf_lim(buf, &d_cur.l, P.cpu_conf, why, n)) return -1;
+    d_cur.valid = 1;
+    return 0;
 }
 
 /* the limits as the file holds them (its own read: absent = every limit at its default; a file that cannot be used = defaults too -
@@ -405,13 +411,18 @@ static int d_cpu_lim_load(bd_cpu_lim *l, char *why, size_t n)
     return 0;
 }
 
-/* fills the limit fields D appends to bd_cpu_gates (one added line in svc_cpu_gates) */
-static void d_cpu_lim_fill(bd_cpu_gates *c)
+/* fills the limit fields D appends to bd_cpu_gates from the anchor's parse (no second read). Called right after load_cpu_conf: a file
+   that cannot be used (conf_ok 0) gets the loosest values nowhere - every CPU write is refused anyway - and a file that is absent gets
+   the defaults. If the file is there and trusted but the anchor kept no result, that is refused too (fail closed) */
+static void d_cpu_lim_fill(bd_cpu_gates *c, int file_present)
 {
-    bd_cpu_lim l;
-    char why[300];
     int i;
-    d_cpu_lim_load(&l, why, sizeof why);
+    bd_cpu_lim l;
+    for (i = 0; i < CS_LIM_N; i++) { l.lim_max[i] = bd_lim_default(i); l.lim_set[i] = 0; }
+    if (c->conf_ok && file_present) {
+        if (d_cur.valid) l = d_cur.l;
+        else { c->conf_ok = 0; snprintf(c->conf_why, sizeof c->conf_why, "the limits of %s could not be read", P.cpu_conf); }
+    }
     for (i = 0; i < CS_LIM_N; i++) {
         c->lim_max[i] = l.lim_max[i];
         snprintf(c->lim_source[i], sizeof c->lim_source[i], "%s", l.lim_set[i] ? "file" : "default");
@@ -441,8 +452,10 @@ static void d_cpu_limits_print(int agr)
         }
     }
     printf("  co-ceiling          0 (fixed) SRS never writes a Curve Optimizer value above 0\n");
-    if (agr > 0 && agr != BD_CPU_AGREEMENT_VERSION)
+    if (agr > 0 && agr < BD_CPU_AGREEMENT_VERSION)
         printf("  CPU agreement text  you accepted an older text (version %d); accept the new one (version %d) to unlock CPU changes again\n", agr, BD_CPU_AGREEMENT_VERSION);
+    else if (agr > BD_CPU_AGREEMENT_VERSION)
+        printf("  CPU agreement text  a different text version (%d, from a later SRS); this build shows version %d: accept that one to unlock CPU changes\n", agr, BD_CPU_AGREEMENT_VERSION);
 }
 
 /* (3.3, Task 6) the CPU file /etc/srs-burner/cpu.conf: absent = no CPU agreement, the default floor; present = the same trust
@@ -471,9 +484,10 @@ static int load_cpu_conf(int *agreement, int *floor, int *floor_set, char *why, 
 static void svc_cpu_gates(bd_cpu_gates *c)
 {
     int fs;
+    d_cur.valid = 0;   /* (chain D, Task 5) */
     c->conf_ok = !load_cpu_conf(&c->agreement, &c->floor, &fs, c->conf_why, sizeof c->conf_why);
     snprintf(c->floor_source, sizeof c->floor_source, "%s", fs ? "file" : "default");
-    d_cpu_lim_fill(c);   /* (chain D, Task 5) */
+    d_cpu_lim_fill(c, d_cur.valid || !access(P.cpu_conf, F_OK));   /* (chain D, Task 5) */
 }
 
 /* the gates for one request (bd_api calls it, and again under the write lock) */
@@ -1821,17 +1835,16 @@ static int d_lim_which(const char *name, size_t len)
 static int do_set_cpu_lim(int which, const char *val, int risk)
 {
     static const char *const unit[CS_LIM_N] = { "W", "A", "A", "C" };
-    bd_cpu_lim l;
     char why[300], num[16];
-    int dflt = !strcmp(val, "default"), agr, fl, fs, hi = which == CS_LIM_TCTL ? BD_LIM_TCTL_PARSE_MAX : 1000;
+    int dflt = !strcmp(val, "default"), agr, fl, fs, hi = which == CS_LIM_TCTL ? BD_LIM_TCTL_PARSE_MAX : BD_LIM_PARSE_MAX;
     long v = 0;
     char *e;
     const char *nm = bd_lim_name(which);
     if (!dflt) {
         errno = 0;
         v = strtol(val, &e, 10);
-        if (errno || e == val || *e) { fprintf(stderr, "srs-burnerd: %s needs a whole number or 'default'\n", nm); return 2; }
-        if (v > hi || v < 10) { fprintf(stderr, "srs-burnerd: %s must be %d .. %d %s\n", nm, bd_lim_floor(which), hi, unit[which]); return 2; }
+        if (val[0] < '1' || val[0] > '9' || errno || e == val || *e) { fprintf(stderr, "srs-burnerd: %s needs a whole number (digits only, no sign, no leading 0) or 'default'\n", nm); return 2; }
+        if (v > hi || v < 10) { fprintf(stderr, "srs-burnerd: %s must be 10 .. %d %s, and not below %d %s\n", nm, hi, unit[which], bd_lim_floor(which), unit[which]); return 2; }
         if (v < bd_lim_floor(which)) {
             fprintf(stderr, "srs-burnerd: %s %ld %s is below what srs-burnerd sets (lowest %d %s)\n", nm, v, unit[which], bd_lim_floor(which), unit[which]);
             return 2;
@@ -1841,7 +1854,6 @@ static int do_set_cpu_lim(int which, const char *val, int risk)
         fprintf(stderr, "srs-burnerd: %s. It is not changed; fix it, or remove it\n", why);
         return 1;
     }
-    d_cpu_lim_load(&l, why, sizeof why);
     /* above the default (PPT, TDC, EDC) means more power or current, so it needs the risk flag and the warning; a lower value only slows the
        CPU. Tctl is never above the fused maximum (the service sees to it), so no value of it needs the flag */
     if (!dflt && which != CS_LIM_TCTL && v > bd_lim_default(which)) {

@@ -61,8 +61,12 @@ static const struct { const char *head, *text; } cpu_agreement[] = {
           "higher limit lets it use more, and that makes more heat: a cooler that cannot keep up makes the CPU slow itself down "
           "or, in the worst case, switch the PC off to protect itself. SRS never raises a voltage, a boost clock or the scalar. "
           "Switching boost off or setting a lower highest clock only makes the CPU slower." },
-    { "Back after a restart.", "Everything SRS changes in these controls is back at the BIOS values after a restart of the PC, "
-          "and SRS's service puts the values back when the session ends or the SRS window closes." },
+    { "Back after a restart.", "After a full restart of the PC (switched off, or a reset that restarts the processor) the power, "
+          "current and temperature limits and the Curve Optimizer are the ones your BIOS sets. A restart that does not reset the "
+          "processor (kexec or a soft reboot) does not bring them back. Boost, the energy preference and the highest clock are "
+          "kept by Linux, so after a restart they are what Linux and your own start-up settings or tools give them. SRS's service "
+          "also puts the start values back when the session ends or the SRS window closes; if a value cannot be put back, SRS "
+          "says so." },
     { "Profiles.", "A saved profile is applied only when you press Apply. It is never applied at start-up and never by itself." },
     { "What was tested.", "These controls were tested on one PC (Ryzen 7 7800X3D). Another processor may behave differently, "
           "and SRS shows the ones it does not know how to write to as read-only." },

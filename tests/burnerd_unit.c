@@ -973,6 +973,16 @@ static void t_cpu_conf_limits_bad(void)
         { "cpu_ppt_max = 150 junk\n", "cpu_ppt_max" },       /* trailing garbage */
         { "cpu_ppt_max = -5\n", "cpu_ppt_max" },
         { "cpu_ppt_max =\n", "cpu_ppt_max" },
+        { "cpu_ppt_max = 4294967446\n", "cpu_ppt_max" },       /* 2^32 + 150: no wrap into range */
+        { "cpu_ppt_max = -4294967146\n", "cpu_ppt_max" },
+        { "cpu_ppt_max = 99999999999999999999\n", "cpu_ppt_max" },
+        { "cpu_ppt_max = 0x96\n", "cpu_ppt_max" },
+        { "cpu_ppt_max = 1e2\n", "cpu_ppt_max" },
+        { "cpu_ppt_max = 150.0\n", "cpu_ppt_max" },
+        { "cpu_ppt_max = 0000000000000000000000000000000000000000000000000000000000000150\n", "cpu_ppt_max" },   /* 64+ bytes */
+        { "cpu_ppt_max = +150\n", "no sign" },
+        { "cpu_tdc_max = 0150\n", "no leading 0" },
+        { "cpu_edc_max = 150\ncpu_edc_max = 150\n", "once" },    /* a duplicate D key */
     };
     size_t i;
     char why[300];
@@ -981,6 +991,8 @@ static void t_cpu_conf_limits_bad(void)
         checks++;
         if (!cpu_lim_parse(B[i].t, &l, why, sizeof why) || !strstr(why, B[i].why)) { printf("  FAIL  t_cpu_conf_limits_bad %zu: '%s' -> '%s' (wanted a refusal with '%s')\n", i, B[i].t, why, B[i].why); fails++; }
     }
+    checks++;
+    if (BP_LIM_N != 3) { printf("  FAIL  t_cpu_conf_limits_bad: the GPU limits are not three (%d)\n", BP_LIM_N); fails++; }
     /* A's parser still refuses a duplicate and an unknown key, as before */
     {
         char b[200];

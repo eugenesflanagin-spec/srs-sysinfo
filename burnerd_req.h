@@ -140,6 +140,7 @@ int bd_cpu_conf_edit(const char *in, size_t inlen, const char *key, const char *
 #define BD_LIM_DEFAULT_TDC 500
 #define BD_LIM_DEFAULT_EDC 500
 #define BD_LIM_TCTL_PARSE_MAX 115
+#define BD_LIM_PARSE_MAX 1000   /* the top of PPT / TDC / EDC (W, A, A) in the file and for --set-limit; cs_lim_arg's row says the same */
 #define BD_LIM_FLOOR_PPT 40
 #define BD_LIM_FLOOR_TDC 30
 #define BD_LIM_FLOOR_EDC 40

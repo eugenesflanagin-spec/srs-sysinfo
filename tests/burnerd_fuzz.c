@@ -661,7 +661,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                     if (memcmp(text, data, size) || text[size]) abort();
                     if (!r1) {
                         for (k = 0; k < CS_LIM_N; k++) {
-                            if ((l1.lim_set[k] != 0 && l1.lim_set[k] != 1) || (l1.lim_set[k] && (l1.lim_max[k] < bd_lim_floor(k) || l1.lim_max[k] > (k == CS_LIM_TCTL ? BD_LIM_TCTL_PARSE_MAX : 1000))) ||
+                            if ((l1.lim_set[k] != 0 && l1.lim_set[k] != 1) || (l1.lim_set[k] && (l1.lim_max[k] < bd_lim_floor(k) || l1.lim_max[k] > (k == CS_LIM_TCTL ? BD_LIM_TCTL_PARSE_MAX : BD_LIM_PARSE_MAX))) ||
                                 (!l1.lim_set[k] && l1.lim_max[k] != bd_lim_default(k))) abort();
                         }
                     } else if (!err[0]) abort();
@@ -672,6 +672,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                         if (memcmp(text, data, size)) abort();   /* put back exactly, whatever A's parser did */
                         if (!r2) {
                             if (bd_parse_cpu_conf_lim(text, &l2, "fuzz-cpu.conf", err, sizeof err) != r1) abort();
+                            if (!r1) for (k = 0; k < CS_LIM_N; k++) if (l1.lim_max[k] != l2.lim_max[k] || l1.lim_set[k] != l2.lim_set[k]) abort();
                         }
                     }
                 }
