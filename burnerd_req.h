@@ -59,7 +59,7 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_CPU_CO_READ,             /* cpu_co_read                (no fields): every core's CO, READ only (3.2, protocol 1.6) */
        /* the CPU CO session (4.0 chain A Task 7; burnerd_cpu.c): one session at a time, separate from the GPU's. The client
           names only "Core N" and a value - never a message ID or a core mask (the service builds them from its own table) */
-       BDM_CPU_SESSION_BEGIN,       /* cpu_co_session_begin       [co_floor] [ignore_smu_tool] */
+       BDM_CPU_SESSION_BEGIN,       /* cpu_co_session_begin       [co_floor] [ignore_smu_tool] [accept_current] */
        BDM_CPU_SET,                 /* cpu_co_set                 session, core, co [ignore_smu_tool] */
        BDM_CPU_HEARTBEAT,           /* cpu_co_heartbeat           session */
        BDM_CPU_SESSION_END };       /* cpu_co_session_end         session  (always puts the start values back) */
@@ -103,6 +103,9 @@ typedef struct {
     int has_co_floor, co_floor;     /* cpu_co_session_begin "co_floor": -50 .. 0; it can only make cpu.conf's floor stricter */
     int ignore_smu_tool;            /* begin / set "ignore_smu_tool": the user saw the warning that another SMU program runs and
                                        chose to carry on (true / false) */
+    int accept_current;             /* (4.0 Task 8 fix round 1) begin "accept_current": the user saw that the CPU may still have the
+                                       last session's test CO values (cpu-co-not-reset) and chose to keep the current values as the
+                                       start values (true / false) */
 } bd_request;
 enum { BD_RESTORE_NONE, BD_RESTORE_START, BD_RESTORE_KEEP };
 

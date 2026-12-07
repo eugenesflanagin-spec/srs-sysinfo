@@ -155,6 +155,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                                       (rq.has_co_floor && (rq.co_floor < -50 || rq.co_floor > 0)) || (rq.ignore_smu_tool != 0 && rq.ignore_smu_tool != 1))) abort();
         if (BDM_IS_CPU(rq.method) && rq.method != BDM_CPU_SESSION_BEGIN && !rq.has_session) abort();
         if (rq.has_co_floor && rq.method != BDM_CPU_SESSION_BEGIN) abort();
+        if ((rq.accept_current != 0 && rq.accept_current != 1) || (rq.accept_current && rq.method != BDM_CPU_SESSION_BEGIN)) abort();   /* (Task 8 fix round 1) */
         if (!BDM_IS_CPU(rq.method) && (rq.co_core || rq.co_value || rq.has_co_floor || rq.ignore_smu_tool)) abort();
         if (rq.method == BDM_CPU_CO_READ && (rq.has_pci || rq.wake || rq.has_session || rq.has_name)) abort();   /* no fields at all */
         if (rq.method == BDM_VF_SNAPSHOT && !rq.has_pci) abort();
@@ -695,7 +696,7 @@ int main(int argc, char **argv)
                                               "\"errors\":", "\"max\":{", "\"format\":\"srs-burner-run\",",
                                               "\"format\":\"srs-burner-profile\",", "\"format\":\"srs-burner-result\",", "\"amd\":{", "\"name\":\"x\",",
                                               "profiles:\n", "  ", "\nuid = 0\n", "applying = ", "state = on", "\"tier\":\"balanced\",",
-                                              "\"core\":", "\"co\":", "\"co_floor\":", "\"ignore_smu_tool\":true,", "cpu_co_", "\nphase = writing\n", ":-50," };
+                                              "\"core\":", "\"co\":", "\"co_floor\":", "\"ignore_smu_tool\":true,", "\"accept_current\":true,", "cpu_co_", "\nphase = writing\n", ":-50," };
         unsigned j = rnext() % (unsigned)ns;
         size_t n = lens[j], k, edits = 1 + rnext() % 6;
         memcpy(buf, seeds[j], n);

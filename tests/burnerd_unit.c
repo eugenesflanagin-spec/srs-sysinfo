@@ -714,6 +714,21 @@ static void t_parse_cpu_methods(void)
     creq("{\"method\":\"cpu_co_session_begin\",\"co_floor\":-20.5}", "the field co_floor", 0, -1, 0, 0, 0, 0);
     creq("{\"method\":\"cpu_co_session_begin\",\"co_floor\":\"-20\"}", "the field co_floor", 0, -1, 0, 0, 0, 0);
     creq("{\"method\":\"cpu_co_session_begin\",\"ignore_smu_tool\":1}", "the field ignore_smu_tool", 0, -1, 0, 0, 0, 0);
+    /* (Task 8 fix round 1, I1) accept_current: begin only, true / false */
+    creq("{\"method\":\"cpu_co_session_begin\",\"accept_current\":1}", "the field accept_current", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_session_begin\",\"accept_current\":\"yes\"}", "the field accept_current", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":3,\"co\":-28,\"accept_current\":true}", "unknown request field: accept_current", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_heartbeat\"," TOK ",\"accept_current\":true}", "unknown request field: accept_current", 0, -1, 0, 0, 0, 0);
+    {
+        const char *const ok_lines[] = { "{\"method\":\"cpu_co_session_begin\",\"accept_current\":true}", "{\"method\":\"cpu_co_session_begin\",\"accept_current\":false}",
+                                         "{\"method\":\"cpu_co_session_begin\"}" };
+        int want[3] = { 1, 0, 0 }, j;
+        for (j = 0; j < 3; j++) {
+            int rc2 = bd_parse(ok_lines[j], strlen(ok_lines[j]), &rq, err, sizeof err);
+            checks++;
+            if (rc2 || rq.method != BDM_CPU_SESSION_BEGIN || rq.accept_current != want[j]) { printf("  FAIL  %s -> %s (accept_current %d)\n", ok_lines[j], rc2 ? err : "accepted", rq.accept_current); fails++; }
+        }
+    }
     creq("{\"method\":\"cpu_co_session_begin\"," TOK "}", "unknown request field: session", 0, -1, 0, 0, 0, 0);
     creq("{\"method\":\"cpu_co_session_begin\",\"mask\":0}", "unknown request field: mask", 0, -1, 0, 0, 0, 0);
     creq("{\"method\":\"cpu_co_session_begin\",\"msg\":6}", "unknown request field: msg", 0, -1, 0, 0, 0, 0);
@@ -852,6 +867,33 @@ static void t_bcp_record_ok(void)
     }
     bcp_register_ext(NULL);
     rec_want("good again after the ext is gone", 0, -1, -1, NULL, NULL, NULL);
+}
+
+/* (Task 8 fix round 1, M1) no watchdog thread running: begin is refused (busy) before anything touches the SMU - a session nothing
+   could time out is never opened */
+static void unit_cpu_gates(bd_cpu_gates *g) { g->conf_ok = 1; g->floor = BP_CPU_FLOOR_DEFAULT; snprintf(g->floor_source, sizeof g->floor_source, "default"); g->agreement = BD_CPU_AGREEMENT_VERSION; }
+static void t_begin_no_thread(void)
+{
+    bcp_conf cc;
+    bd_ctx ctx;
+    bd_request rq;
+    bd_buf o = { 0 };
+    char err[200];
+    const char *line = "{\"method\":\"cpu_co_session_begin\"}";
+    memset(&cc, 0, sizeof cc);
+    cc.root = "/nonexistent/srs-unit-root";
+    cc.gates = unit_cpu_gates;
+    cc.test_build = 1;
+    bcp_configure(&cc);
+    bcp_forget_all();
+    memset(&ctx, 0, sizeof ctx);
+    ctx.uid = 1000;
+    checks++;
+    if (bd_parse(line, strlen(line), &rq, err, sizeof err)) { printf("  FAIL  t_begin_no_thread: parse %s\n", err); fails++; return; }
+    bcp_answer(&ctx, &rq, &o);
+    if (!o.b || !strstr(o.b, "\"code\":\"busy\"") || !strstr(o.b, "watchdog")) { printf("  FAIL  t_begin_no_thread: %s\n", o.b ? o.b : "(nothing)"); fails++; }
+    bd_buf_free(&o);
+    bcp_configure(NULL);
 }
 
 /* (IR-2 b) bcp_dispatch_ext: A's session check first; a wrong token never reaches the ext */
@@ -1264,7 +1306,7 @@ int main(void)
         }
     }
     t_cpu_conf_ok(); t_cpu_conf_reserved(); t_cpu_conf_version_param(); t_cpu_conf_bad(); t_settings_unchanged(); t_conf_put(); t_floor_warning();
-    t_parse_cpu_methods(); t_bcp_record_ok(); t_dispatch_ext();
+    t_parse_cpu_methods(); t_bcp_record_ok(); t_dispatch_ext(); t_begin_no_thread();
     printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
     return fails ? 1 : 0;
 }

@@ -35,10 +35,17 @@
  * watchdog - and each step of it tells the service it is still working (bcp_conf.progress).
  * The start (bcp_load): the record of THIS boot brings the session back (open: its client has the heartbeat time to answer,
  * else the watchdog returns it; "returning": the return is tried again at once, the latch set until it succeeds). A record of
- * an EARLIER boot means the PC went down while SRS had changed a CO: it is renamed "cpu-co-prev" (never a write: the BIOS values
- * are back by themselves) and shown in status as "earlier_boot" until the same user begins a new session. A record that cannot
- * be trusted is never taken as a session: of an earlier boot (its boot line says so) it is moved aside to "cpu-co-bad"; else it
- * stays where it is and no session begins (restart the PC; remove it by hand if it stays). Its own records never touch the GPU's.
+ * an EARLIER boot means the PC went down while SRS had changed a CO: it is renamed "cpu-co-prev" (never a write at the start) and
+ * shown in status as "earlier_boot". (Fix round 1, I1) A new boot id does not prove the CPU was reset (kexec): the next begin - of
+ * any user - compares the reading it takes anyway with that record, and while any core still reads its test value (cur, or write_co
+ * of a set in flight) it is refused "cpu-co-not-reset" (not_reset: the cores) unless the user chose to keep the current values as
+ * the start values ("accept_current", logged; warn, don't refuse). The record is cleared by an accepted begin of the same user, or
+ * by any accepted begin that made that choice. A record that cannot be trusted is never taken as a session: of an earlier boot (its
+ * boot line says so) it is moved aside to "cpu-co-bad", and begin then needs accept_current too (nothing can be compared); else it
+ * stays where it is, no session begins (restart the PC; remove it by hand if it stays) and status says so (last_return).
+ * (Fix round 1, I2) When the read is unreliable, a return writes EVERY core of the session back to its start value (but excluded
+ * ones), on every try, retry and restart. (Fix round 1, R-A) A return whose record cannot be written still writes the start values
+ * (loudly; "saved": false, "state not saved (disk full?)" in its answer and last_return). Its own records never touch the GPU's.
  * SIGTERM (bcp_stop_thread): the thread stops, a request at work ends first, later ones are refused; the record stays, nothing is
  * written.
  *
@@ -135,7 +142,10 @@ typedef struct {
                                                                             begin answer's result */
     void (*dispatch)(bd_ctx *ctx, const bd_request *rq, bd_buf *o);      /* (b) a D request (BDM_IS_CPU_TUNE, D's), under cpu_mu,
                                                                             after A's session check */
-    void (*rec_put)(bd_buf *rec);                                         /* (c) appends D's "key = value" lines to the record */
+    void (*rec_put)(bd_buf *rec);                                         /* (c) appends D's "key = value" lines to the record.
+                                                                            (fix round 1, M5) rec_key / rec_final also run for
+                                                                            cpu-co-prev, for an untrusted record and in the fuzz:
+                                                                            only load(1) means "this is the live session" */
     int  (*rec_key)(const char *key, const char *val, char *why, size_t n);   /* (c) every key A does not know: 0 = accepted,
                                                                                  -1 = the record is not to be trusted */
     int  (*rec_final)(char *why, size_t n);                               /* (c) at the end of EVERY record check, an early refusal

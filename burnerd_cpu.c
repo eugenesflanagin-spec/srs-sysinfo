@@ -51,6 +51,10 @@ static int ret_failed;
    stop_req (atomic) is set first, before the thread is joined: a set that is still waiting for another tool's lock then sends
    nothing; a return already at work finishes */
 static int stopping, stop_req;
+/* (Task 8) the watchdog's thread runs (th_running); asked to stop (th_stop, atomic) */
+static int th_running, th_stop;
+/* (Task 8 fix round 1) the latch was set because a record could not be trusted (begin's words say "remove it by hand") */
+static int latch_untrusted;
 static _Thread_local int mu_mine;
 static void mu_lock(void) { pthread_mutex_lock(&cpu_mu); mu_mine = 1; }
 static void mu_unlock(void) { mu_mine = 0; pthread_mutex_unlock(&cpu_mu); }
@@ -77,6 +81,7 @@ static struct {
     char pub[BS_PUB_LEN + 1], why[1200];
     long long at_boot_s;
     char *kinds;                    /* "[...]" (only with an ext registered), malloc'd */
+    int unsaved;                    /* (Task 8 fix round 1, R-A) "saved": false */
 } last;
 
 static const bcp_ext *ext;
@@ -106,7 +111,7 @@ static struct {
     unsigned uid;
     char pub[BS_PUB_LEN + 1];
     int core[CT_MAX_CORES], start[CT_MAX_CORES], cur[CT_MAX_CORES];
-    int have, ok, unconfirmed;
+    int have, ok, unconfirmed, unsaved;
     char lpub[BS_PUB_LEN + 1], why[1200];
     long long at_boot_s;
     char *kinds;
@@ -127,6 +132,7 @@ static void snap_publish(void)   /* (cpu_mu held) */
     snap.have = last.have;
     snap.ok = last.ok;
     snap.unconfirmed = last.unconfirmed;
+    snap.unsaved = last.unsaved;
     memcpy(snap.lpub, last.pub, sizeof snap.lpub);
     memcpy(snap.why, last.why, sizeof snap.why);
     snap.at_boot_s = last.at_boot_s;
@@ -202,6 +208,7 @@ void bcp_forget_all(void)
     free(prev.text);
     memset(&prev, 0, sizeof prev);
     stopping = 0;
+    latch_untrusted = 0;
     __atomic_store_n(&stop_req, 0, __ATOMIC_SEQ_CST);
     snap_publish();
     if (locked) mu_unlock();
@@ -429,6 +436,8 @@ static int locks_take(int *fds, long long end, int for_return, char *why, size_t
                 why[0] = 0;
                 continue;
             }
+            left = end - clk_ms(CLOCK_MONOTONIC);   /* (Task 8 fix round 1, M6) after the holder check's own time */
+            if (left < 0) left = 0;
             r = cs_tool_lock(C.root, i, (int)left, C.lock_owner, &fds[i], why, n);   /* root holds it, or not known: wait as before */
         } else if (!for_return) r = cs_tool_lock(C.root, i, (int)left, C.lock_owner, &fds[i], why, n);
         if (r == 1) {
@@ -465,14 +474,17 @@ typedef struct {
     int unconf;                     /* core 0 (start 0) read 0: not confirmed (V3) */
     cs_read fin;                    /* the last reading (fin.state COS_OK when it could be read) */
     char why[900];                  /* the outcome in words */
+    int unsaved;                    /* (Task 8 fix round 1, R-A) the state folder could not be written during the return */
 } ret_res;
+
+#define UNSAVED_WHY "state not saved (disk full?): the state folder could not be written during the return; the start values were written " \
+                    "anyway (the record on disk still names the session, so a later start checks the cores and puts back what is not at its start value)"
 
 /* the return (cpu_mu held, a session there). The session ends; last_return is set; the record is dropped when the start values
    are back, kept (phase "returning") when not - the evidence */
 static void ret_start(const char *reason, ret_res *r)
 {
     int fds[8], diff[CT_MAX_CORES], t, k, d = 0, done = 0, do_co, co_ok = 0, d_ok = 1, recfail = 0, tries = 0;
-    int inflight = S.write_core;   /* (fix round 1, I4) the last write's core, saved before the return's own writes change it */
     long long t0 = clk_ms(CLOCK_MONOTONIC), lock_end = t0 + BCP_RETURN_LOCK_MS;   /* (I5) ONE lock deadline for the whole return */
     bd_buf kinds = { 0 };
     char sw[300], w[600];
@@ -490,7 +502,7 @@ static void ret_start(const char *reason, ret_res *r)
         snprintf(r->why, sizeof r->why, "no CO was written in this session: nothing to put back");
         slog(5, "CPU CO return (%s): no CO was written in this session; nothing to put back", reason);
     }
-    for (t = 1; do_co && t <= BCP_RETURN_TRIES && !done && !recfail; t++) {
+    for (t = 1; do_co && t <= BCP_RETURN_TRIES && !done; t++) {
         int nw = 0, impossible = -1, reliable;
         if (t > 1 && clk_ms(CLOCK_MONOTONIC) - t0 > BCP_RETURN_MAX_MS) {   /* (Task 8) no try begins past the return's time */
             slog(4, "CPU CO return (%s): no more tries - the return has run for more than %d s", reason, BCP_RETURN_MAX_MS / 1000);
@@ -505,21 +517,26 @@ static void ret_start(const char *reason, ret_res *r)
         reliable = rb->state == COS_OK;
         for (k = 0; k < S.n; k++) {
             int v = 0, have = reliable && cs_co_of(rb, S.core[k], &v), need;
-            if (!reliable) need = S.cur[k] != S.start[k] || S.core[k] == inflight;   /* F16: cur, and the core whose set was in flight */
-            else need = !have || v != S.start[k] || (S.core[k] == 0 && S.start[k] == 0 && v == 0);   /* V3: an echo reads 0 too */
+            if (!reliable) {   /* (Task 8 fix round 1, I2) not read: EVERY core of the session goes back to its start value - the core
+                                  whose set was in flight among them, on every try, retry and restart (writing a core already at its
+                                  start value changes nothing). An excluded core (start value positive) is never written */
+                if (S.start[k] > 0) continue;
+                need = 1;
+            } else need = !have || v != S.start[k] || (S.core[k] == 0 && S.start[k] == 0 && v == 0);   /* V3: an echo reads 0 too */
             if (!need) continue;
             if (S.start[k] > 0) { impossible = S.core[k]; continue; }   /* a positive CO is never sent */
             S.write_core = S.core[k];
             S.write_co = S.start[k];
-            if (rec_write()) { recfail = 1; break; }   /* the record first, before every SMU write; nothing is sent without it */
+            /* the record first, before every SMU write. (Task 8 fix round 1, R-A) If it cannot be written, the start value is written
+               ANYWAY - the safe direction: the record already on disk (written whole, never half) still names this session, so a later
+               start reads the cores and puts back whatever is not at its start value. Said loudly; status: "state not saved" */
+            if (rec_write()) {
+                if (!recfail) slog(3, "CPU CO return (%s), session %s: the state folder could not be written (disk full?): the start values are "
+                                      "written anyway", reason, S.pub);
+                recfail = 1;
+            }
             if (cs_smu_set(C.root, S.core[k], S.start[k], sw, sizeof sw) == CS_NOT_SENT) slog(3, "CPU CO return: Core %d was not sent: %s", S.core[k], sw);
             nw++;
-        }
-        if (recfail) {   /* (fix round 1, I3) ruling 1: whatever this try already sent is read back, before the locks go */
-            cs_smu_read(C.root, &r->fin);
-            locks_let_go(fds);
-            snprintf(r->why, sizeof r->why, "the state folder could not be written before the return's write: nothing more was sent");
-            break;
         }
         if (nw || !reliable) cs_smu_read(C.root, &r->fin);
         else r->fin = *rb;
@@ -569,6 +586,7 @@ after_co:
     snprintf(last.pub, sizeof last.pub, "%s", S.pub);
     snprintf(last.why, sizeof last.why, "%s", r->why);
     last.at_boot_s = clk_ms(CLOCK_BOOTTIME) / 1000;
+    last.unsaved = r->unsaved = recfail;
     if (ext && kinds.b && !kinds.full) last.kinds = strdup(kinds.b);
     bd_buf_free(&kinds);
     if (r->returned) {
@@ -578,7 +596,7 @@ after_co:
         memset(&S, 0, sizeof S);
     } else {
         long long now = clk_ms(CLOCK_MONOTONIC);
-        if (!recfail) rec_write();   /* the evidence stays: phase "returning" */
+        rec_write();   /* the evidence stays: phase "returning" (it may fail again: said already) */
         ret_failed = 1;   /* (fix round 1, I2) no new session until a return succeeds (Task 8) or the PC restarts */
         if (!S.retry_until_ms) S.retry_until_ms = now + BCP_RETRY_FOR_MS;
         if (now < S.retry_until_ms) {   /* (Task 8) the thread tries it again; meanwhile the session takes no request */
@@ -602,6 +620,7 @@ static void ret_json(bd_buf *o, const ret_res *r, int first)
     bd_putf(o, "%s\"returned\":%s", first ? "" : ",", r->returned ? "true" : "false");
     cores_json(o, "cores", &r->fin);
     if (r->unconf) { bd_puts(o, ",\"unconfirmed\":[0],\"note\":"); bd_jstr(o, V3_NOTE); }
+    if (r->unsaved) { bd_puts(o, ",\"saved\":false,\"saved_why\":"); bd_jstr(o, UNSAVED_WHY); }
     if (!r->returned) { bd_puts(o, ",\"why\":"); bd_jstr(o, r->why); }
 }
 
@@ -624,11 +643,23 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     bd_cpu_gates g;
     cs_read *st;
     char why[600], msg[900], busy[96], *v;
-    int k, tok;
+    int k, tok, overridden = 0, bad = 0;
     if (!cpu_allowed(&g, o)) return;   /* the agreement and cpu.conf: before anything touches the SMU */
+    if (!th_running) {   /* (Task 8 fix round 1, M1) fail closed: nothing could time a session out or put its start values back */
+        bd_error(o, "busy", "the CPU CO session's watchdog is not running (its thread did not start), so no session begins: nothing could put the "
+                            "start values back if the client stopped answering. Restart srs-burnerd");
+        return;
+    }
     if (ret_failed) {   /* (Task 8: first - a failed return's session stays "returning" while it is tried again) */
-        bd_error(o, "cpu-return-failed", "the start values of the last CPU CO session could not be confirmed back in this boot (its record is kept in "
-                                         "the state folder), so no new session begins: restart the PC to get the BIOS values back, then begin again");
+        bd_error(o, "cpu-return-failed",
+                 latch_untrusted ? "the CPU CO session record in the service's state folder cannot be trusted (its start values are not known), so no "
+                                   "new session begins: restart the PC to get the BIOS values back; if the record stays after the restart, remove "
+                                   REC_NAME " from the state folder by hand"
+                 : S.state == CP_RETURNING ? "the start values of the last CPU CO session are not confirmed back yet: its return is still being tried "
+                                             "(status cpu.last_return), so no new session begins; if it does not succeed, restart the PC to get the "
+                                             "BIOS values back, then begin again"
+                 : "the start values of the last CPU CO session could not be confirmed back in this boot (its record is kept in the state folder), "
+                   "so no new session begins: restart the PC to get the BIOS values back, then begin again");
         return;
     }
     if (S.state != CP_NONE) {
@@ -644,7 +675,8 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         free(rb);
         if (had) {
             bd_error(o, "cpu-return-failed", "a CPU CO session's record is still in the service's state folder (its start values may not be back): no "
-                                             "new session begins over it: restart the PC to get the BIOS values back, then begin again");
+                                             "new session begins over it: restart the PC to get the BIOS values back, then begin again (if it stays "
+                                             "after the restart, remove " REC_NAME " from the state folder by hand)");
             return;
         }
     }
@@ -666,6 +698,51 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             bd_error(o, reason == CS_WG_UNREADABLE ? "co-unreadable" : "cpu-read-only", msg);
             free(st);
             return;
+        }
+    }
+    {   /* (Task 8 fix round 1, I1: kexec) a record of an earlier boot proves nothing by itself: a kexec gives a new boot id without
+           resetting the CPU. With the reading just taken (no extra SMU command), every core that record had moved off its start value -
+           cur, and write_co of a set in flight (phase writing) - must no longer read that test value; for ANY user's begin. Without the
+           user's choice (accept_current: warn, don't refuse) begin is refused cpu-co-not-reset and the evidence stays. A damaged record
+           moved aside (cpu-co-bad) leaves nothing to compare: it needs the choice too */
+        int nr = 0, nrc[CT_MAX_CORES], nrv[CT_MAX_CORES];
+        long long bt;
+        if (prev.have) {
+            const cpu_rec *pr = &prev.r;
+            for (k = 0; k < pr->n; k++) {
+                int x, t1 = pr->cur[k] != pr->start[k],
+                    t2 = !strcmp(pr->phase, "writing") && pr->write_core == pr->core[k] && pr->write_co != pr->start[k];
+                if ((!t1 && !t2) || !cs_co_of(st, pr->core[k], &x)) continue;
+                if ((t1 && x == pr->cur[k]) || (t2 && x == pr->write_co)) { nrc[nr] = pr->core[k]; nrv[nr] = x; nr++; }
+            }
+        }
+        bad = !bs_state_mtime(BAD_NAME, &bt);
+        if ((nr || bad) && !rq->accept_current) {
+            size_t l = 0;
+            msg[0] = 0;
+            if (nr) {
+                l = (size_t)snprintf(msg, sizeof msg, "the CPU still has the last session's test CO values on cores ");
+                for (k = 0; k < nr && l < sizeof msg; k++) l += (size_t)snprintf(msg + l, sizeof msg - l, "%s%d", k ? ", " : "", nrc[k]);
+                if (l < sizeof msg) l += (size_t)snprintf(msg + l, sizeof msg - l, " - normally a restart puts the BIOS values back; if you copied these "
+                                                          "values into the BIOS yourself, choose Continue to keep them as the start values");
+            }
+            if (bad && l < sizeof msg) l += (size_t)snprintf(msg + l, sizeof msg - l, "%sthe last session's record was damaged, so SRS cannot check the CO "
+                                                             "was reset; choose Continue to keep the current values as the start values", nr ? ". Also, " : "");
+            if (l < sizeof msg) snprintf(msg + l, sizeof msg - l, " (begin again with \"accept_current\": true)");
+            bd_puts(o, "{\"ok\":false,\"error\":");
+            bd_jstr(o, msg);
+            bd_puts(o, ",\"code\":\"cpu-co-not-reset\",\"not_reset\":[");
+            for (k = 0; k < nr; k++) bd_putf(o, "%s{\"core\":%d,\"co\":%d}", k ? "," : "", nrc[k], nrv[k]);
+            bd_putf(o, "],\"record_damaged\":%s}\n", bad ? "true" : "false");
+            snprintf(ctx->log, sizeof ctx->log, "user %u: CPU CO session not begun (cpu-co-not-reset): %d core(s) still at the earlier session's test "
+                     "values%s", ctx->uid, nr, bad ? "; the earlier record was damaged" : "");
+            free(st);
+            return;
+        }
+        if (nr || bad) {
+            overridden = 1;
+            slog(4, "user id %u chose to keep the current CO values as the start values (accept_current): %d core(s) read the earlier session's "
+                    "test values%s", ctx->uid, nr, bad ? "; the earlier record was damaged, so nothing could be checked" : "");
         }
     }
     memset(&S, 0, sizeof S);
@@ -691,12 +768,14 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                                         "is written (a restart could not put the start values back). Nothing was changed");
         return;
     }
-    if (prev.have && prev.r.uid == ctx->uid) {   /* (Task 8) the earlier boot's record is kept until this user's next session */
+    if (prev.have && (prev.r.uid == ctx->uid || overridden)) {   /* (Task 8) kept until this user's next session - or (fix round 1) any
+                                                                      user's begin that chose to keep the current values */
         bs_state_drop(PREV_NAME);
         slog(5, "the earlier boot's CPU CO record (session %s) is cleared: user id %u has begun a new session", prev.r.pub, ctx->uid);
         free(prev.text);
         memset(&prev, 0, sizeof prev);
     }
+    if (overridden && bad) bs_state_drop(BAD_NAME);   /* (fix round 1) the damaged record's choice is made */
     bd_puts(o, "{\"ok\":true,\"result\":{\"session\":");
     bd_jstr(o, S.token);
     bd_puts(o, ",\"id\":");
@@ -1004,17 +1083,31 @@ static void load_untrusted(const char *text, const char *why)
             slog(3, "a CPU CO session record of an earlier boot cannot be trusted (%s), and it could not be moved aside (%s): it is left as it "
                     "is, so no CPU CO session begins until it is removed (the state folder, %s)", why, strerror(errno), REC_NAME);
         else
-            slog(3, "a CPU CO session record of an earlier boot cannot be trusted (%s): it is moved aside to %s and not shown. The PC has "
-                    "restarted since, so the BIOS values are back by themselves: nothing is written", why, BAD_NAME);
+            slog(3, "a CPU CO session record of an earlier boot cannot be trusted (%s): it is moved aside to %s and not shown. Nothing is "
+                    "written now; since SRS cannot check against it whether the CO was reset, the next begin needs the user's choice "
+                    "(accept_current)", why, BAD_NAME);
         return;
     }
     ret_failed = 1;
+    latch_untrusted = 1;
+    {   /* (fix round 1, M2) said in status too: last_return, not ok, with the record's public id when it can be read loosely */
+        const char *p = text ? (!strncmp(text, "pub = ", 6) ? text : strstr(text, "\npub = ")) : NULL;
+        memset(&last, 0, sizeof last);
+        last.have = 1;
+        if (p && (p += *p == '\n' ? 7 : 6) && strspn(p, "0123456789abcdef") == BS_PUB_LEN && (p[BS_PUB_LEN] == '\n' || !p[BS_PUB_LEN]))
+            memcpy(last.pub, p, BS_PUB_LEN);
+        snprintf(last.why, sizeof last.why, "the CPU CO session record cannot be trusted (%s): its start values are not known and nothing is put back "
+                 "from it. Restart the PC to get the BIOS values back; if the record stays after the restart, remove %s from the state folder "
+                 "by hand", why, REC_NAME);
+        last.at_boot_s = clk_ms(CLOCK_BOOTTIME) / 1000;
+    }
     slog(3, "THE CPU CO SESSION RECORD cannot be trusted (%s), and it may be of this boot: it is left as it is, no start value is put back "
             "from it and no CPU CO session begins. Restart the PC to get the BIOS values back (if it stays after the restart, remove %s from "
             "the state folder by hand)", why, REC_NAME);
 }
 
-/* an earlier boot's record (trusted): the PC went down while SRS had changed a CO. Kept as cpu-co-prev - never a write */
+/* an earlier boot's record (trusted): the PC went down while SRS had changed a CO. Kept as cpu-co-prev - never a write; (fix round 1,
+   I1) the next begin checks that the cores no longer read its test values (a kexec does not reset the CPU) */
 static void load_earlier(const cpu_rec *r, const char *text)
 {
     int had = prev.have;
@@ -1026,12 +1119,12 @@ static void load_earlier(const cpu_rec *r, const char *text)
     prev_set(r, text);
     if (r->write_core >= 0)
         slog(4, "the PC went down while SRS had changed a CPU CO value: session %s of user id %u (an earlier boot), Core %d at %d (phase %s)%s. "
-                "The BIOS values are back by themselves, so nothing is written. Kept as %s and shown in status (earlier_boot) until that "
-                "user begins a new CPU CO session", r->pub, r->uid, r->write_core, r->write_co, r->phase, had ? "; it replaces the older one" : "",
+                "The PC restarted; SRS checks at the next begin that the values are back (nothing is written now). Kept as %s and shown in "
+                "status (earlier_boot) until a new CPU CO session begins", r->pub, r->uid, r->write_core, r->write_co, r->phase, had ? "; it replaces the older one" : "",
              PREV_NAME);
     else
         slog(4, "a CPU CO session of user id %u (session %s) was open when the PC went down (an earlier boot); no CO had been written yet. "
-                "Kept as %s and shown in status (earlier_boot)%s", r->uid, r->pub, PREV_NAME, had ? "; it replaces the older one" : "");
+                "Kept as %s and shown in status (earlier_boot); SRS checks at the next begin%s", r->uid, r->pub, PREV_NAME, had ? "; it replaces the older one" : "");
     if (ext && ext->load) ext->load(0);
 }
 
@@ -1100,7 +1193,6 @@ void bcp_load(void)
 
 /* ------------------------------------------------------------------ (Task 8) the watchdog's thread */
 static pthread_t th;
-static int th_running, th_stop;
 static const char *soon;            /* bcp_return_soon's reason (atomic) */
 
 void bcp_return_soon(const char *reason) { __atomic_store_n(&soon, reason ? reason : "a safety stop", __ATOMIC_SEQ_CST); }
@@ -1114,6 +1206,11 @@ static void *cpu_main(void *arg)
         const char *why_soon = __atomic_exchange_n(&soon, NULL, __ATOMIC_SEQ_CST);
         long long now;
         mu_lock();
+        if (__atomic_load_n(&th_stop, __ATOMIC_SEQ_CST) || __atomic_load_n(&stop_req, __ATOMIC_SEQ_CST)) {   /* (fix round 1, M3) a
+                stop came while this thread waited for cpu_mu: no new return begins during the stop */
+            mu_unlock();
+            break;
+        }
         now = clk_ms(CLOCK_MONOTONIC);
         if (S.state == CP_OPEN && why_soon) ret_start(why_soon, &rr);
         else if (S.state == CP_OPEN && now - S.last_hb_ms > C.hb_ms) {
@@ -1201,6 +1298,7 @@ void bcp_status_json(bd_buf *o, unsigned uid)
         bd_jstr(o, snap.why);
         bd_putf(o, ",\"at_boot_s\":%lld", snap.at_boot_s);
         if (snap.unconfirmed) { bd_puts(o, ",\"unconfirmed\":[0],\"note\":"); bd_jstr(o, V3_NOTE); }
+        if (snap.unsaved) { bd_puts(o, ",\"saved\":false,\"saved_why\":"); bd_jstr(o, UNSAVED_WHY); }
         if (snap.kinds) { bd_puts(o, ",\"kinds\":"); bd_puts(o, snap.kinds); }
         bd_puts(o, "}");
     }

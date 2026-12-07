@@ -530,18 +530,23 @@ kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
 rm -rf "$R/proc/locks" "$R/proc/4321" "$F"
 reboot; driver 20; start || exit 1
 
-echo "== I3: the record fails partway through a return try: every core is read back before the locks go"
+echo "== I3 / R-A (fix round 1): the record fails inside a return: the start values are written ANYWAY, said loudly, every core read back"
 stop; start SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER=6 || exit 1
 begin; cset 3 -28; cset 4 -28
 l0=$(nlines)
 cend
-jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and [(c["core"], c["co"]) for c in d["result"]["cores"]][3:5] == [(3, -10), (4, -28)]' \
-    "returned false; the answer's cores are current (core 3 back at -10, core 4 still -28 - its record could not be written, so it was not sent)"
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True and [(c["core"], c["co"]) for c in d["result"]["cores"]] == [(i, -10) for i in range(8)] and d["result"]["saved"] is False and "state not saved" in d["result"]["saved_why"]' \
+    "R-A: the state folder failed at the return's 2nd record write, yet both cores were written back (returned, every core -10; saved false, \"state not saved\")"
+[ "$(cos)" = "$ALL10" ] && ok "... the made-up SMU: every core -10" || bad "R-A: $(cos)"
 tail -n +$((l0 + 1)) "$LOG" | python3 -I -c 'import sys
 l = [x for x in sys.stdin.read().split("\n") if "rsmu_cmd\t" in x]
-i = [k for k, x in enumerate(l) if "0x06 arg 0x0030FFF6" in x]
-sys.exit(0 if i and len(l) >= i[0] + 17 and all("0xD5" in x for x in l[i[0] + 1:i[0] + 17]) and not any("0x0040FFF6" in x for x in l) else 1)' \
-    && ok "ruling 1 on the return: the set of core 3 is followed by 16 reads; core 4 was never sent" || { bad "I3: the return's commands"; tail -n +$((l0 + 1)) "$LOG" | grep rsmu_cmd; }
+i = [k for k, x in enumerate(l) if "0x06 arg 0x0040FFF6" in x]
+sys.exit(0 if any("0x06 arg 0x0030FFF6" in x for x in l) and i and len(l) >= i[-1] + 17 and all("0xD5" in x for x in l[i[-1] + 1:i[-1] + 17]) else 1)' \
+    && ok "... core 3 and core 4 were sent, and the last set is followed by 16 reads (ruling 1)" || { bad "R-A: the return's commands"; tail -n +$((l0 + 1)) "$LOG" | grep rsmu_cmd; }
+grep -q "CPU CO return.*the state folder could not be written (disk full?)" "$TMP/daemon.log" && ok "... said loudly in the log" || { bad "R-A: no log line"; tail -5 "$TMP/daemon.log"; }
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["last_return"]["ok"] is True and d["result"]["cpu"]["last_return"]["saved"] is False and "state not saved (disk full?)" in d["result"]["cpu"]["last_return"]["saved_why"]' \
+    "... status: last_return ok, saved false, \"state not saved (disk full?)\" (the window shows it orange)"
 reboot; driver 20; start || exit 1
 
 echo "== I4 (P5): an unreliable read-back after a set: the return still writes the core whose set was in flight"
@@ -588,16 +593,22 @@ jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "state-unwritable"' "the s
 chmod 700 "$ST"
 cend
 jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned"
-# the return writes the record before every one of its sets too: without it nothing is sent, and it says so
+# R-A (fix round 1): a return whose record cannot be written still writes the start values (the old record stays, whole)
 begin; cset 3 -28
 chmod 500 "$ST"
 n0=$(nset)
 cend
 chmod 700 "$ST"
-jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "state folder" in d["result"]["why"] and "restart the PC" in d["result"]["why"]' \
-    "a read-only state folder at End: returned false, naming the state folder and \"restart the PC\""
-[ "$(nset)" = "$n0" ] && [ "$(cos | cut -d' ' -f4)" = -28 ] && ok "... no SMU write without the record (core 3 still -28)" || bad "the return wrote without its record: sets $(nset) (were $n0), $(cos)"
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True and d["result"]["saved"] is False' \
+    "a read-only state folder at End: the start values are written anyway (returned, saved false)"
+[ "$(nset)" -gt "$n0" ] && [ "$(cos)" = "$ALL10" ] && ok "... core 3 written back to -10 without its record" || bad "R-A: sets $(nset) (were $n0), $(cos)"
+rm -f "$ST/cpu-co-session"   # (the old record the read-only folder kept: its values are back)
 # I2 (P2): after a failed return, no new session may take the left-over values as its start, and the evidence stays
+: >"$F"; chmod 644 "$F"
+begin; cset 3 -28; holdlock "$F" 30
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "ZenSMU" in d["result"]["why"]' "(a return that failed: ZenSMU's lock held by root)"
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; rm -f "$F"
 cp "$ST/cpu-co-session" "$TMP/rec.kept"
 n0=$(ncmd)
 begin
@@ -741,7 +752,8 @@ done
 ask "{\"method\":\"cpu_co_set\",\"session\":\"$HTOK\",\"core\":3,\"co\":-20}" >"$TMP/h.json"
 jsok "$TMP/h.json" 'd["ok"] is False and d["code"] == "cpu-session-returning"' "cpu_co_set naming it: cpu-session-returning"
 begin
-jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-return-failed"' "a new begin: cpu-return-failed (restart the PC)"
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-return-failed" and "still being tried" in d["error"] and "restart the PC" in d["error"]' \
+    "a new begin: cpu-return-failed, saying the return is still being tried (fix round 1, M4), else restart the PC"
 grep -qx "phase = returning" "$ST/cpu-co-session" && ok "the record is kept, phase returning (the evidence)" || { bad "the record"; cat "$ST/cpu-co-session"; }
 
 echo "== a return that failed is tried again by the service's thread; once it succeeds, a new session may begin"
@@ -762,6 +774,22 @@ wait "$HPID" 2>/dev/null; rm -f "$F"
 begin
 jsok "$TMP/b.json" 'd["ok"] is True' "... and a new begin is accepted again (the latch holds only until a return succeeds)"
 cend
+
+echo "== I2 (fix round 1): the read stays unreliable at every retry: every core of the session is written back each time, the in-flight one too"
+stop; driver 20; rm -f "$ST/cpu-co-session"; start "$HB1" FAKE_SYSFS_FAULT=smu-echo-after-34 SRS_BURNERD_TEST_CPU_RETRY_MS=1000 || exit 1
+begin; cset 5 -28; cset 3 -26   # (16 + 17 commands, then core 3's set is the 34th: every later command is the echo)
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "readback-mismatch"' "core 3's set is followed by unanswered reads: a safety stop"
+for i in $(seq 1 60); do [ "$(grep -c 'its return is tried again now' "$TMP/daemon.log")" -ge 2 ] && break; sleep 0.1; done
+sleep 0.5
+c3=$(grep -c 'rsmu_cmd	0x06 arg 0x0030FFF6' "$LOG"); c5=$(grep -c 'rsmu_cmd	0x06 arg 0x0050FFF6' "$LOG"); c0=$(grep -c 'rsmu_cmd	0x06 arg 0x0000FFF6' "$LOG")
+[ "$c3" -ge 6 ] && [ "$c3" = "$c5" ] && [ "$c0" = "$c3" ] && ok "core 3 (in flight) is written back as often as core 5 and an untouched core 0: $c3 times over the return and its retries" \
+    || { bad "I2: core 3 written $c3 times, core 5 $c5, core 0 $c0"; grep -c 'tried again now' "$TMP/daemon.log"; }
+grep -qx "phase = returning" "$ST/cpu-co-session" || bad "I2: no returning record"
+crash
+start "$HB1" FAKE_SYSFS_FAULT=smu-echo || exit 1
+for i in $(seq 1 50); do grep -q 'rsmu_cmd	0x06 arg 0x0030FFF6' "$LOG" && break; sleep 0.1; done
+grep -q 'rsmu_cmd	0x06 arg 0x0030FFF6' "$LOG" && ok "... and after a restart (phase returning, reads never answered): core 3 is written back too" || { bad "I2 restart: core 3 not written"; grep 0x06 "$LOG"; }
+stop; rm -f "$ST/cpu-co-session"; driver 20; start || exit 1
 
 echo "== restart-same-boot: the service is killed mid-session and started again in the same boot"
 stop; start "SRS_BURNERD_TEST_HEARTBEAT_MS=2500" || exit 1
@@ -804,12 +832,13 @@ printf 'allowed_uids = %s\n' "$ME" >| "$CONF"
 stop; start || exit 1
 
 echo "== a kept record of a failed return is tried again after a restart in the same boot (its record trusted, phase returning)"
-begin; cset 3 -28
-chmod 500 "$ST"; cend; chmod 700 "$ST"
-jsok "$TMP/e.json" 'd["result"]["returned"] is False' "(a return that failed: the state folder could not be written)"
-grep -qx "phase = applied" "$ST/cpu-co-session" || grep -qx "phase = returning" "$ST/cpu-co-session" || bad "no kept record"
-sed -i 's/^phase = applied$/phase = returning/' "$ST/cpu-co-session"
+: >"$F"; chmod 644 "$F"
+begin; cset 3 -28; holdlock "$F" 30
+cend
+jsok "$TMP/e.json" 'd["result"]["returned"] is False' "(a return that failed: ZenSMU's lock held by root)"
+grep -qx "phase = returning" "$ST/cpu-co-session" && ok "the service's own record says returning" || { bad "no returning record"; cat "$ST/cpu-co-session"; }
 crash
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; rm -f "$F"
 start || exit 1
 waitcos "$ALL10" 5 && ok "the same-boot record in phase returning: the return is tried again at the start ($MS ms)" || bad "no retry at the start: $(cos)"
 waitst 'd["result"]["cpu"]["last_return"] is not None and d["result"]["cpu"]["last_return"]["ok"] is True' 5 && ok "... last_return ok" || bad "last_return after the retry"
@@ -909,13 +938,79 @@ sed -i 's/^floor = -30$/floor = 7/' "$ST/cpu-co-session"
 start || exit 1
 [ "$(ncmd)" = 0 ] && [ -f "$ST/cpu-co-session" ] && ok "a damaged record of this boot: nothing sent, the record left in place" || bad "the damaged record"
 begin
-jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-return-failed"' "... a begin is refused (restart the PC)"
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-return-failed" and "by hand" in d["error"]' "... a begin is refused (restart the PC; remove it by hand if it stays: fix round 1, M2)"
 grep -q "cannot be trusted" "$TMP/daemon.log" && ok "... and the log says it cannot be trusted" || bad "no log line for the damaged record"
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["last_return"]["ok"] is False and "cannot be trusted" in d["result"]["cpu"]["last_return"]["why"]' "M2: status says so too (last_return ok false, \"cannot be trusted\")"
 stop; newboot; driver 20; start || exit 1
 [ "$(ncmd)" = 0 ] && [ ! -e "$ST/cpu-co-session" ] && [ -f "$ST/cpu-co-bad" ] && ok "after a reboot: moved aside to cpu-co-bad (kept), nothing sent" || { bad "the damaged record after a reboot"; ls -l "$ST"; }
+! grep -q "back by themselves" "$TMP/daemon.log" && ok "... the log does not claim the BIOS values are back" || bad "the log still claims the BIOS values are back"
 begin
-jsok "$TMP/b.json" 'd["ok"] is True' "... and a begin is accepted"
-cend; rm -f "$ST/cpu-co-bad"
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-co-not-reset" and "the last session'"'"'s record was damaged, so SRS cannot check the CO was reset" in d["error"]' \
+    "I1 (known hole): with cpu-co-bad, begin needs accept_current (\"the last session's record was damaged ...\")"
+[ -f "$ST/cpu-co-bad" ] && ok "... the refused begin keeps cpu-co-bad" || bad "cpu-co-bad gone on a refused begin"
+begin '"accept_current":true'
+jsok "$TMP/b.json" 'd["ok"] is True' "... with accept_current: begun"
+[ ! -e "$ST/cpu-co-bad" ] && ok "... and cpu-co-bad is cleared once begin is accepted" || bad "cpu-co-bad stays"
+cend
+
+echo "== I1 (fix round 1): kexec - a new boot id, but the CPU never reset: begin is refused until the user accepts the current values"
+begin; cset 3 -28; PUB1=$(jget "$TMP/b.json" 'd["result"]["id"]')
+stop; newboot   # (systemctl kexec stops the service with SIGTERM; no firmware runs, so the made-up SMU keeps core 3 at -28)
+start || exit 1
+[ "$(ncmd)" = 0 ] && ok "no SMU command at the start" || bad "commands at the start"
+! grep -q "back by themselves" "$TMP/daemon.log" && grep -q "SRS checks at the next begin" "$TMP/daemon.log" \
+    && ok "the log no longer claims the BIOS values are back: SRS checks at the next begin" || { bad "the earlier-boot log line"; grep -i "earlier boot" "$TMP/daemon.log"; }
+n0=$(nset)
+begin
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-co-not-reset" and d["not_reset"] == [{"core": 3, "co": -28}] and "the CPU still has the last session'"'"'s test CO values on cores 3 - normally a restart puts the BIOS values back; if you copied these values into the BIOS yourself, choose Continue to keep them as the start values" in d["error"]' \
+    "begin refused: cpu-co-not-reset, naming core 3 (-28), with the owner's words"
+[ "$(nset)" = "$n0" ] && [ -f "$ST/cpu-co-prev" ] && [ "$(cos)" = "$C3" ] && ok "... nothing written; cpu-co-prev kept as evidence" || bad "a refused begin wrote or dropped the evidence"
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["earlier_boot"]["id"] == "'"$PUB1"'"' "... earlier_boot still shown"
+printf 'allowed_uids = %s, 4242\n' "$ME" >| "$CONF"
+stop; start SRS_BURNERD_TEST_PEER_UID=4242 || exit 1
+begin
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-co-not-reset"' "another user's begin is refused too"
+printf 'allowed_uids = %s\n' "$ME" >| "$CONF"
+stop; start || exit 1
+begin '"accept_current":true'
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["start"][3]["co"] == -28' "with accept_current: begun; the current values (core 3 at -28) are the start values"
+grep -q "chose to keep the current CO values as the start values" "$TMP/daemon.log" && ok "... the decision is logged" || bad "the decision is not logged"
+status
+[ ! -e "$ST/cpu-co-prev" ] && js "$TMP/st.json" 'd["result"]["cpu"]["earlier_boot"] is None' && ok "... cpu-co-prev cleared once begin is accepted" || bad "cpu-co-prev after an accepted begin"
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True and d["result"]["cores"][3]["co"] == -28' "... End: returned to those start values"
+driver 20
+echo "== I1: a partial return before the kexec: only the core still at its test value is named"
+begin; cset 3 -28; cset 4 -24; stop; newboot
+driver 20 -10 -10 -10 -10 -24   # (the return had put core 3 back; core 4 is still at -24)
+start || exit 1
+begin
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-co-not-reset" and d["not_reset"] == [{"core": 4, "co": -24}] and "cores 4 " in d["error"]' "refused, naming core 4 only"
+begin '"accept_current":true'; cend; driver 20
+echo "== I1: phase writing - only the in-flight value (write_co) can be on the CPU"
+begin; cset 3 -28; crash
+sed -i -e 's/^phase = applied$/phase = writing/' -e 's/^cur = 0:-10,1:-10,2:-10,3:-28,/cur = 0:-10,1:-10,2:-10,3:-10,/' "$ST/cpu-co-session"
+newboot; start || exit 1
+begin
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-co-not-reset" and d["not_reset"] == [{"core": 3, "co": -28}]' "refused, naming core 3 at its in-flight value -28"
+printf 'allowed_uids = %s, 4242\n' "$ME" >| "$CONF"
+stop; start SRS_BURNERD_TEST_PEER_UID=4242 || exit 1
+begin '"accept_current":true'
+jsok "$TMP/b.json" 'd["ok"] is True' "ANOTHER user (4242) chooses accept_current: begun"
+[ ! -e "$ST/cpu-co-prev" ] && ok "... and that choice clears cpu-co-prev, though the record was user $ME's" || bad "cpu-co-prev kept after another user's accepted choice"
+cend
+printf 'allowed_uids = %s\n' "$ME" >| "$CONF"
+stop; start || exit 1
+driver 20
+echo "== I1: a real reboot where the BIOS was changed meanwhile: accepted"
+begin; cset 3 -28; crash; newboot
+driver 20 -10 -10 -10 -15   # (a new BIOS value on core 3, not the test value)
+start || exit 1
+begin
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["start"][3]["co"] == -15' "no core at a test value: begun, core 3 starts at -15"
+cend; driver 20
 
 echo "== status-1.7"
 status

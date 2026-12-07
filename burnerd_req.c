@@ -165,7 +165,7 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     /* 3.2: every CPU core's Curve Optimizer value, read only; no fields (no message ID from the client) */
     { BDM_CPU_CO_READ, "cpu_co_read", { NULL }, NULL },
     /* 4.0 (chain A Task 7): the CPU CO session; "Core N" and a value only - never a message ID or a core mask */
-    { BDM_CPU_SESSION_BEGIN, "cpu_co_session_begin", { "co_floor", "ignore_smu_tool", NULL }, NULL },
+    { BDM_CPU_SESSION_BEGIN, "cpu_co_session_begin", { "co_floor", "ignore_smu_tool", "accept_current", NULL }, NULL },
     { BDM_CPU_SET, "cpu_co_set", { "session", "core", "co", "ignore_smu_tool", NULL }, "session" },
     { BDM_CPU_HEARTBEAT, "cpu_co_heartbeat", { "session", NULL }, "session" },
     { BDM_CPU_SESSION_END, "cpu_co_session_end", { "session", NULL }, "session" },
@@ -361,6 +361,9 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
         } else if (!strcmp(x->key, "ignore_smu_tool")) {
             if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field ignore_smu_tool must be true or false");
             rq->ignore_smu_tool = x->type == JV_TRUE;
+        } else if (!strcmp(x->key, "accept_current")) {   /* (4.0 Task 8 fix round 1) */
+            if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field accept_current must be true or false");
+            rq->accept_current = x->type == JV_TRUE;
         } else if (!strcmp(x->key, "power_limit_w")) {
             if (!int_field(x, 1, 100000, &rq->want.power_w)) FAIL("the field power_limit_w must be a whole number of watts (1 .. 100000)");
             rq->want.has_power = 1;

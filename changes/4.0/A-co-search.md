@@ -47,8 +47,10 @@ Task 8 of the CO search (4.0 chain A): the watchdog, restarts, the earlier boot,
   its client has the heartbeat time to answer, else the start values go back. A session whose return had failed is tried again
   at once. A stop (SIGTERM) waits for a request at work, then refuses CPU requests; the record stays and nothing is written.
 - **The PC went down while SRS had changed a CO**: the record of that earlier boot is kept as `cpu-co-prev` and shown in
-  `status` as `earlier_boot` (core, value, phase, start values, time) - never written back, because the BIOS values are back by
-  themselves - until the same user begins a new session. Before, a session could not begin again even after a real reboot.
+  `status` as `earlier_boot` (core, value, phase, start values, time). Nothing is written at the start; SRS checks at the next
+  begin that the values are back (a kexec gives a new boot without resetting the CPU): while a core still reads the last session's
+  test value, a new session begins only when the user chooses to keep the current values (`accept_current`; the window and the
+  command line ask). Before, a session could not begin again even after a real reboot.
   A record that cannot be trusted is never used as a session (an earlier boot's is moved aside to `cpu-co-bad`; `--remove`
   drops it with the other two).
 - **Protocol 1.7** (`cpu-co-tune-v1`): `status` has a `"cpu"` block with the CPU agreement, the floor, whether this CPU may be
