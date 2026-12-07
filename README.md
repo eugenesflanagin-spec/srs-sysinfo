@@ -428,7 +428,7 @@ logs, the Explain an Error... entries, the searches' temperature limit above 100
     other loads), **Limits**, **Curve Optimizer** and **Profiles** (these three only show the values in effect now). Five new
     items sit behind it: CPU Monitor, Machine Checks, MSR Viewer, UMC Registers and EC Registers (live). It reads only; the power, current
     and temperature limits and the clocks were confirmed on a real Ryzen 7 7800X3D (2026-12-07); a field not compared with a real CPU yet carries "(not checked on a
-    real CPU yet)", and nothing is shown as 0 or as clean when it was not read. Boost by core count has run on that PC; the other three checks have not yet. User guide 9.27.
+    real CPU yet)", and nothing is shown as 0 or as clean when it was not read. All four checks have run on that PC (2026-12-07). User guide 9.27.
 - Live sections (sensors, clocks, counters, GPU, disk performance) refresh on a timer.
 - Hot-keys (classic view): Ctrl+F Find, Ctrl+L Lookup, Ctrl+D ALL Dev, Ctrl+M Menu, Ctrl+S Save, Ctrl+H Highlight,
   F3 / Shift+F3, F5 Refresh, F1 Help, Esc closes a panel. In the new main window Ctrl+F goes to

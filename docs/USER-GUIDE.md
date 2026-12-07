@@ -5949,8 +5949,8 @@ controller's timings and clocks, the voltages, FCLK / UCLK / MCLK, and the read-
 On 2026-12-07 the owner's BIOS answers (PBO set to "Motherboard", temperature limit 89 C, base clock 102 MHz) and a Boost by
 core count run on the same Ryzen 7 7800X3D confirmed the power (PPT), current (TDC, EDC) and temperature (THM) limits and the
 values, the "THM / Tctl" reading and the clock basis, so they now show numbers and "Held back by" works. The SoC VDDP voltage
-is not confirmed (the BIOS says Auto) and keeps "(not checked on a real CPU yet)". Boost by core count has run on a real CPU;
-Clock stretch & frequency, V/F picture and Efficiency are built and tested on made-up hardware, and their first run on a real CPU is still to come.
+is not confirmed (the BIOS says Auto) and keeps "(not checked on a real CPU yet)". All four checks have run on the same Ryzen 7
+7800X3D (2026-12-07); the Curve Optimizer values read from the CPU matched the BIOS settings.
 
 #### 9.27.1 Monitor
 
@@ -6551,7 +6551,7 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   settings from the AOD table need `iomem=relaxed` on most kernels, which SRS never asks you to set, or
   QTuxTimings' `aod_voltages` module, loaded by you (SRS never loads it).
 - **CPU Tuning (4.0):** tested on one PC. A field that has not been compared with a real CPU carries "(not checked on a
-  real CPU yet)" (the SoC VDDP voltage does: the BIOS says Auto) or, where a PM table is not confirmed, reads "not read (waits for a check on a real CPU)". The PPT, TDC, EDC and THM limits and the clocks were confirmed on a Ryzen 7 7800X3D (2026-12-07). Boost by core count has run on a real CPU; the other three checks have not yet, and Efficiency runs now that PPT is confirmed. Per-core power and C0 read
+  real CPU yet)" (the SoC VDDP voltage does: the BIOS says Auto) or, where a PM table is not confirmed, reads "not read (waits for a check on a real CPU)". The PPT, TDC, EDC and THM limits and the clocks were confirmed on a Ryzen 7 7800X3D (2026-12-07). All four checks have run on that CPU (2026-12-07; Efficiency since PPT was confirmed). Per-core power and C0 read
   "not mapped". A deferred machine-check error is counted with the uncorrected ones. Reading MSRs needs systemd 253 or newer and the
   `msr` driver; the live EC needs the `ec_sys` module (loaded read only on request, and SRS offers to unload it when it quits).
   A driver loaded after SRS's GPU service started is seen only after `sudo systemctl restart srs-burnerd.service`. The RAPL energy

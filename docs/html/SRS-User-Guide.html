@@ -11154,10 +11154,9 @@ C, base clock 102 MHz) and a Boost by core count run on the same Ryzen 7
 (THM) limits and the values, the "THM / Tctl" reading and the clock
 basis, so they now show numbers and "Held back by" works. The SoC VDDP
 voltage is not confirmed (the BIOS says Auto) and keeps "(not checked on
-a real CPU yet)". Boost by core count has run on a real CPU; Clock
-stretch &amp; frequency, V/F picture and Efficiency are built and tested
-on made-up hardware, and their first run on a real CPU is still to
-come.</p>
+a real CPU yet)". All four checks have run on the same Ryzen 7 7800X3D
+(2026-12-07); the Curve Optimizer values read from the CPU matched the
+BIOS settings.</p>
 <h4 id="user-guide--9271-monitor">9.27.1 Monitor</h4>
 <ul>
 <li><strong>The limits.</strong> Package power (PPT), current (TDC, peak
@@ -11230,16 +11229,39 @@ one after another (best core first), 15 s each; a row per step (average
 and lowest clock, VCORE, PPT, Tctl, what held it back, machine checks)
 and a plot of the clock against the busy cores.</li>
 <li><strong>Clock stretch &amp; frequency</strong>: one core at a time,
-10 s each; a verdict per core. A gap of 1.5 % is "possible stretching"
-(orange), 3 % or more is "stretching" (red, often a Curve Optimizer
-value too far negative; nothing is changed). The requested clock is read
-from the PM table (confirmed on a Ryzen 7 7800X3D); where a table has
-none the verdict is "not measured" (orange), never "no stretching
-seen".</li>
+10 s each; a verdict per core. Each core's requested clock (read from
+the PM table, confirmed on a Ryzen 7 7800X3D) is compared with two
+measures of the clock it delivered: the <em>timed chain</em> (the work
+the core actually did) and the PM table's <em>effective clock</em>. Both
+can read low for other reasons: the effective clock also counts the time
+the core slept, and the chain the time another program took the core. So
+the <strong>smaller</strong> of the two gaps decides, and a core is
+called stretching only when both measures show it. A gap under 1.5 % is
+"no stretching seen", 1.5 % is "possible stretching" (orange), 3 % or
+more is "stretching" (red, often a Curve Optimizer value too far
+negative; nothing is changed). With the effective clock alone (no chain
+result) the most it says is "possible stretching". The
+<strong>Gap</strong> column shows the deciding gap. Where a PM table has
+no confirmed requested clock the verdict is "not measured" (orange),
+never "no stretching seen". (Before the owner's check C-2 the larger gap
+decided; on a 7800X3D at CO -25 that called seven of eight cores
+"possible stretching" although the chain was within 1.1 % of the request
+on every core.)</li>
 <li><strong>V/F picture</strong>: each core under light and heavy loads,
 8 s a step; a row and a plot of the voltage the CPU used at each clock
 it reached. It is what the PM table reported, not the SMU's own curve,
-and says so while the clock's basis is unconfirmed.</li>
+and says so while the clock's basis is unconfirmed. The
+<strong>slope</strong> (mV per 100 MHz) is fitted only on the readings
+where the core was awake the whole time (its effective clock at least 95
+% of its own requested clock; a reading where the core also slept, such
+as an Idle-to-load burst, sits far left at the same voltage and would
+flatten the line). It is shown only when at least 5 such readings span
+at least 300 MHz (10th to 90th percentile); otherwise the row says "no
+slope: not enough spread in clock to fit a slope (the core sat at its
+boost ceiling ...)" or "too few readings with the core awake". On a
+desktop CPU whose loaded cores all run at their boost ceiling this is
+the usual answer: the check shows the highest clock and its voltage, not
+a curve.</li>
 <li><strong>Efficiency</strong>: one fixed workload on every core for 60
 s: passes per joule, from the package power. Runs are kept;
 <strong>Compare with</strong> shows the change as a percentage against
@@ -11251,9 +11273,18 @@ not confirmed it still says so instead of starting).</li>
 <p><strong>Start</strong> is greyed, with the reason, while another SRS
 load (for example a Core Cycler run) is going. If another program's
 benchmark is running, SRS asks "... Start the check anyway?" and starts
-on Yes; it never just refuses that. <strong>Save result</strong> writes
-<code>~/.cache/srs/cpu-check-*.txt</code>; <strong>Copy result</strong>
-copies the table (masked by Options &gt; Redact).</p>
+on Yes; it never just refuses that. While a check runs, another program
+that keeps the CPU busy is a warning, never a stop: "another program is
+using N % CPU: results will be lower". N is the share of all CPUs busy
+outside the check, without SRS's own helpers (the tray, the power
+recorder, a CPU monitor window or
+<code>sysreport-search cpu monitor</code>, SRS's GPU service), and the
+warning comes only when the median of the last 5 one-second readings is
+10 % or more, so a moment's desktop work (a window opening, a page
+loading) does not raise it but a build or a game does. <strong>Save
+result</strong> writes <code>~/.cache/srs/cpu-check-*.txt</code>;
+<strong>Copy result</strong> copies the table (masked by Options &gt;
+Redact).</p>
 <p>Nothing is green unless the result is measured, complete and clean
 with machine checks watched (only a "no stretching seen" row can be). A
 wrong result or a machine-check error is red; a stopped run, a step that
@@ -12970,18 +13001,17 @@ has not been compared with a real CPU carries "(not checked on a real
 CPU yet)" (the SoC VDDP voltage does: the BIOS says Auto) or, where a PM
 table is not confirmed, reads "not read (waits for a check on a real
 CPU)". The PPT, TDC, EDC and THM limits and the clocks were confirmed on
-a Ryzen 7 7800X3D (2026-12-07). Boost by core count has run on a real
-CPU; the other three checks have not yet, and Efficiency runs now that
-PPT is confirmed. Per-core power and C0 read "not mapped". A deferred
-machine-check error is counted with the uncorrected ones. Reading MSRs
-needs systemd 253 or newer and the <code>msr</code> driver; the live EC
-needs the <code>ec_sys</code> module (loaded read only on request, and
-SRS offers to unload it when it quits). A driver loaded after SRS's GPU
-service started is seen only after
-<code>sudo systemctl restart srs-burnerd.service</code>. The RAPL energy
-registers are not offered (PLATYPUS) and the PM table is read at most
-once a second per user (across SRS's programs). Nothing in this chapter
-writes a CPU setting.</li>
+a Ryzen 7 7800X3D (2026-12-07). All four checks have run on that CPU
+(2026-12-07; Efficiency since PPT was confirmed). Per-core power and C0
+read "not mapped". A deferred machine-check error is counted with the
+uncorrected ones. Reading MSRs needs systemd 253 or newer and the
+<code>msr</code> driver; the live EC needs the <code>ec_sys</code>
+module (loaded read only on request, and SRS offers to unload it when it
+quits). A driver loaded after SRS's GPU service started is seen only
+after <code>sudo systemctl restart srs-burnerd.service</code>. The RAPL
+energy registers are not offered (PLATYPUS) and the PM table is read at
+most once a second per user (across SRS's programs). Nothing in this
+chapter writes a CPU setting.</li>
 <li>The optional <strong>Windows images</strong>
 (<code>SRS64X.exe</code>, <code>SRS32X.exe</code>, source build only)
 have only the ID lookup and report search features.</li>
@@ -49982,12 +50012,23 @@ thread per core (15 s a step)</td>
 <tr>
 <td><code>stretch</code></td>
 <td>Clock stretch &amp; frequency: one core at a time, the timed chain
-(10 s a core)</td>
+(10 s a core). The requested clock (PM table) is compared with the timed
+chain and with the effective clock; the smaller gap decides, so both
+must show it (the effective clock also counts sleep, so alone it gives
+at most "possible stretching"). Under 1.5 % no stretching seen, 1.5 %
+possible stretching, 3 % or more stretching (exit 1 for either)</td>
 </tr>
 <tr>
 <td><code>vf</code></td>
 <td>The V/F picture: the observed voltage against clock under light to
-heavy loads (8 s a load)</td>
+heavy loads (8 s a load). A slope is printed only from at least 5
+readings with the core awake (effective clock at least 95 % of its
+requested clock) spanning at least 300 MHz (10th to 90th percentile);
+otherwise "no slope: not enough spread in clock to fit a slope (the core
+sat at its boost ceiling ...)". The run record's <code>vf</code> rows
+carry <code>no_slope</code> (<code>narrow</code>,
+<code>few_points</code>, <code>unconfirmed</code> or empty),
+<code>fit_points</code> and <code>spread_mhz</code></td>
 </tr>
 <tr>
 <td><code>efficiency</code></td>
@@ -50035,22 +50076,27 @@ check) refuses the check: its words are printed and the exit status is
 terminal; without one it exits 3 with the words, unless
 <code>--yes</code> was given (then it starts and says so).</li>
 </ul>
-<p>While it runs, each step is printed as it starts. At the end the
-table is printed and saved to <code>~/.cache/srs/cpu-check-*.txt</code>,
-then a <code>Result:</code> line says why the exit status is not 0.
-Ctrl+C, SIGTERM or SIGHUP stops it: the rows so far are kept and the
-exit status is 130 (1 if a wrong result had already been found). A clock
-basis that is not confirmed (the eCLK is not 100 MHz while a table's
-clock basis is open; the Ryzen 7000 desktop table is confirmed 100 MHz
-based, C-1, 2026-12-07) is said in the table ("unconfirmed"), never
-shown as a firm percentage, and is never exit 0: V/F and Efficiency exit
-3 then. The Checks tab of the CPU Tuning window uses the same rule (one
-function), so its colour is never worse than the exit status says. Exit
-0 done, nothing found; 1 a wrong result, a machine-check error or
-stretching; 3 not possible, refused, or not complete (machine checks not
-watched, a step that could not run, stretching that could not be
-measured, no score, an unconfirmed clock basis, a boost run with no
-rows); 2 usage; 130 stopped.</p>
+<p>While it runs, each step is printed as it starts.
+<code>Warning: another program is using N % CPU: results will be lower</code>
+is printed when the median of the last 5 one-second readings of the CPU
+busy outside the check is 10 % or more; SRS's own processes
+(<code>srs-gui</code>, another <code>sysreport-search</code> such as
+<code>cpu monitor</code>, <code>srs-burnerd</code>) are not counted. It
+never stops the check. At the end the table is printed and saved to
+<code>~/.cache/srs/cpu-check-*.txt</code>, then a <code>Result:</code>
+line says why the exit status is not 0. Ctrl+C, SIGTERM or SIGHUP stops
+it: the rows so far are kept and the exit status is 130 (1 if a wrong
+result had already been found). A clock basis that is not confirmed (the
+eCLK is not 100 MHz while a table's clock basis is open; the Ryzen 7000
+desktop table is confirmed 100 MHz based, C-1, 2026-12-07) is said in
+the table ("unconfirmed"), never shown as a firm percentage, and is
+never exit 0: V/F and Efficiency exit 3 then. The Checks tab of the CPU
+Tuning window uses the same rule (one function), so its colour is never
+worse than the exit status says. Exit 0 done, nothing found; 1 a wrong
+result, a machine-check error or stretching; 3 not possible, refused, or
+not complete (machine checks not watched, a step that could not run,
+stretching that could not be measured, no score, an unconfirmed clock
+basis, a boost run with no rows); 2 usage; 130 stopped.</p>
 <h4 id="cli-reference--cpu-mce"><code>cpu mce</code></h4>
 <table>
 <thead>
@@ -52211,9 +52257,10 @@ href="#sections-linux-os">linux-os</a>.</em></li>
 <li><strong>Clock stretching</strong> - the CPU's real clock coming out
 lower than the clock it was asked for, with no throttle flag: the usual
 sign of a Curve Optimizer value that is too far negative. SRS's Clock
-stretch &amp; frequency check calls a gap of 1.5 % "possible" and 3 % or
-more "stretching". <em>See: <a
-href="#sections-processors">processors</a>, <a
+stretch &amp; frequency check measures the gap two ways (the timed chain
+and the PM table's effective clock, which also counts sleep), takes the
+smaller, and calls 1.5 % "possible" and 3 % or more "stretching".
+<em>See: <a href="#sections-processors">processors</a>, <a
 href="#user-guide--927-cpu-tuning">User Guide 9.27</a>.</em></li>
 <li><strong>Closing check</strong> - the last read of GPU Burnin's
 <em>VRAM pattern</em> load before its <em>bandwidth probe</em>: every
