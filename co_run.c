@@ -170,6 +170,10 @@ static struct {
     char end_code[48];          /* the service's code of the refusal that stopped the search (smu-tool-new: Resume asks) */
     int crashes_late;           /* untied crashes with every core at its new value (final run, late wait, the end after it): 2 = not confirmed */
     int latch_resume_current;   /* (review I-3) the last Resume ended not started with the "not reset" / damaged-record question */
+    struct consent_s {          /* (fix round 2) that question: the record it was about and what the service named */
+        int have, damaged, n, core[CT_MAX_CORES], co[CT_MAX_CORES];
+        char svc_id[17], boot_id[64], btime[32];
+    } q_latch, consent;         /* q_latch: the question asked; consent: the user's Continue on it, for this Resume's begin only */
     int resume_accept;          /* cor_resume_accept_current: the user's Continue on that question, for the next cor_resume only */
     char hold_begin[300];       /* SRS_TEST_CO_HOLD_BEGIN: a Resume waits before its begin until FILE.go exists (FILE.ready says it waits) */
     /* ---- the controller's own ---- */
@@ -680,7 +684,7 @@ void cor_charge_of(const csr_state *s, const char *inflight_json, const char *sv
     char ph[16] = "", sph[16] = "";
     const char *e;
     int core = -1, v = CS_CO_NONE, prev = CS_CO_NONE, idx, final, scs, sco, sure;
-    memset(out, 0, sizeof *out);
+    memset(out, 0, sizeof *out);   /* (counted = 0) */
     out->core_idx = -1;
     out->value = CS_CO_NONE;
     out->kind = COR_CH_BAD;
@@ -732,6 +736,10 @@ void cor_charge_of(const csr_state *s, const char *inflight_json, const char *sv
         if (final) snprintf(out->text, sizeof out->text, "The search stopped: core %d at CO %d crashed the PC in the final run. Its value is raised "
                             "by 2, never above its BIOS value.", core, v);
         else snprintf(out->text, sizeof out->text, "The search stopped: core %d at CO %d crashed the PC. Core %d is marked failed at %d.", core, v, core, v);
+        if (!strcmp(ph, "idle")) {   /* (fix round 2) after its verdict, between steps: also not tied to a value under test - never green */
+            out->counted = 1;
+            snprintf(out->text + strlen(out->text), sizeof out->text - strlen(out->text), " (Between steps: the result can never be green.)");
+        }
     } else {
         /* applying v over prev: what reached the core? Only the service's record for this session can say */
         sure = 0;
@@ -750,9 +758,14 @@ void cor_charge_of(const csr_state *s, const char *inflight_json, const char *sv
             snprintf(out->text, sizeof out->text, "The search stopped: core %d crashed the PC while %d was being applied over %d; SRS counts it against %d, "
                      "the less negative of the two. ", core, v, prev, out->value);
         snprintf(out->text + strlen(out->text), sizeof out->text - strlen(out->text), "Core %d is marked failed at %d.", core, out->value);
+        if (sure < 0) {   /* (fix round 2, I-1 per-core part) its previous value was on it, but no value under test: also never green */
+            out->counted = 1;
+            snprintf(out->text + strlen(out->text), sizeof out->text - strlen(out->text), " (The new value had not reached it: the result can never be green.)");
+        }
     }
     /* (review I-2) a charge at or above the core's BIOS value (after its BIOS check): every core held its BIOS value as far as SRS can tell, so
        nothing the search changed is to blame. The core stays at its BIOS value (FOUND), and the crash counts as not tied to a core value */
+    if (out->value >= s->c[idx].bios) out->counted = 1;   /* (I-2) at or above its BIOS value, in any phase: counted, never green */
     if (!final && out->value >= s->c[idx].bios && s->c[idx].state != CSR_WAIT && s->c[idx].state != CSR_BIOS_CHECK)
         snprintf(out->text, sizeof out->text, "The search stopped: the PC went down with core %d at its BIOS value (CO %d)%s. Core %d stays at its BIOS "
                  "value; a crash that cannot be tied to a core value the search changed means the result can never be green.", core, s->c[idx].bios,
@@ -1303,17 +1316,19 @@ static void earlier_json_of(const ctune_svc *v, char *b, size_t n)
 {
     char id[17], ph[12];
     size_t i;
+    int cut;
     b[0] = 0;
     if (!v->prev) return;
-    if (v->prev_raw[0]) { snprintf(b, n, "%s", v->prev_raw); return; }
+    if (v->prev_raw[0] && strlen(v->prev_raw) < n) { snprintf(b, n, "%s", v->prev_raw); return; }
+    cut = v->prev_raw_cut || v->prev_raw[0];   /* (fix round 2) never cut silently: too long for b is flagged as cut too */
     /* (below) A's members rebuilt; when the service's own object was too long to keep, say so (D's words may be missing) */
     for (i = 0; i < sizeof id - 1 && v->prev_id[i]; i++) id[i] = isalnum((unsigned char)v->prev_id[i]) ? v->prev_id[i] : '_';
     id[i] = 0;
     for (i = 0; i < sizeof ph - 1 && v->prev_phase[i]; i++) ph[i] = isalnum((unsigned char)v->prev_phase[i]) ? v->prev_phase[i] : '_';
     ph[i] = 0;
     if (v->prev_core >= 0) snprintf(b, n, "{\"id\":\"%s\",\"core\":%d,\"co\":%d,\"phase\":\"%s\",\"srs_raw_cut\":%s}", id, v->prev_core, v->prev_co, ph,
-                                     v->prev_raw_cut ? "true" : "false");
-    else snprintf(b, n, "{\"id\":\"%s\",\"core\":null,\"co\":null,\"phase\":\"%s\",\"srs_raw_cut\":%s}", id, ph, v->prev_raw_cut ? "true" : "false");
+                                     cut ? "true" : "false");
+    else snprintf(b, n, "{\"id\":\"%s\",\"core\":null,\"co\":null,\"phase\":\"%s\",\"srs_raw_cut\":%s}", id, ph, cut ? "true" : "false");
 }
 
 static void not_started_why(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -1399,9 +1414,9 @@ static int resume_prepare(void)
 {
     rec_t *r = g.rs;
     ctune_svc *sv = calloc(1, sizeof *sv);
-    char ej[1300] = "", text[400] = "";
+    char ej[sizeof ((ctune_svc *)0)->prev_raw + 200] = "", text[400] = "";
     const char *earlier = NULL;
-    int crash_rules, abort_rules, untied = 0, noop = 0, atbios = 0, late, k;
+    int crash_rules, abort_rules, untied = 0, noop = 0, counted = 0, late, k;
     if (!sv) { not_started_why("SRS ran out of memory"); return -1; }
     set_status("Reading the service's state for the interrupted search.");
     if (!ctune_status(sv) && sv->prev) {
@@ -1424,8 +1439,7 @@ static int resume_prepare(void)
         cor_charge ch;
         char *before = csr_json(&g.cs), *after;
         cor_charge_of(&g.cs, r->inflight, earlier, &ch);
-        /* (review I-2) a charge at or above the core's BIOS value: nothing the search changed is to blame - counted, never green */
-        atbios = ch.kind == COR_CH_CORE && ch.core_idx >= 0 && ch.core_idx < g.cs.n && ch.value >= g.cs.c[ch.core_idx].bios;
+        counted = ch.kind == COR_CH_CORE && ch.counted;   /* (I-2 at the BIOS value; never reached; idle after a verdict): never green */
         if ((k = cor_charge_apply(&g.cs, &ch)) < 0) { free(before); not_started_why("%s", ch.text); return -1; }
         earlier_words(earlier, ch.text, text, sizeof text);
         untied = k == 1;
@@ -1443,7 +1457,7 @@ static int resume_prepare(void)
         if (tied && r->if_core == g.ab_core && r->if_value == g.ab_value && g.ab_n >= 1) {   /* a second abort on this step: charged (3.2 (c)) */
             cor_charge ch;
             cor_charge_of(&g.cs, r->inflight, NULL, &ch);
-            atbios = ch.kind == COR_CH_CORE && ch.core_idx >= 0 && ch.core_idx < g.cs.n && ch.value >= g.cs.c[ch.core_idx].bios;
+            counted = ch.kind == COR_CH_CORE && ch.counted;
             noop = ch.kind == COR_CH_UNTIED;   /* (counted, never green; an abort of SRS is not a crash of the PC: not toward "not confirmed") */
             if (cor_charge_apply(&g.cs, &ch) < 0) { not_started_why("%s", ch.text); return -1; }
             snprintf(text, sizeof text, "SRS stopped twice on the same step (core %d at CO %d), so it is charged: %s", r->if_core, r->if_value, ch.text);
@@ -1458,7 +1472,7 @@ static int resume_prepare(void)
     }
     pthread_mutex_lock(&g_mu);
     if (text[0]) snprintf(g.st.crash_text, sizeof g.st.crash_text, "%s", text);
-    if (untied || noop || atbios) g.st.crashes_untied++;   /* never green (3.2 S1): no core, a value already failed, or at its BIOS value */
+    if (untied || noop || counted) g.st.crashes_untied++;   /* never green (3.2 S1): no core, a value already failed, or at its BIOS value */
     if (untied && late && ++g.crashes_late >= 2) g.st.not_confirmed = 1;   /* twice with every core at its new value (R-l) */
     k = g.st.not_confirmed;
     pthread_mutex_unlock(&g_mu);
@@ -1542,6 +1556,17 @@ static void finish_unconfirmed(void)
 /* ======================================================================
  * begin, the loop, the end
  * ====================================================================== */
+/* the service's question now is the one the user answered at the last Resume (g.consent): the same not_reset cores and values, and the
+   same record_damaged */
+static int consent_matches(void)
+{
+    int i;
+    if (g_sess->record_damaged != g.consent.damaged || g_sess->not_reset_n != g.consent.n) return 0;
+    for (i = 0; i < g.consent.n; i++)
+        if (g_sess->not_reset_core[i] != g.consent.core[i] || g_sess->not_reset_co[i] != g.consent.co[i]) return 0;
+    return 1;
+}
+
 /* the session and the decisions' start. 0 = begun; -1 = not (not_started, end_why, ask) */
 static int session_begin(void)
 {
@@ -1551,6 +1576,11 @@ static int session_begin(void)
     for (tries = 0; ; tries++) {
         pthread_mutex_lock(&s_mu);   /* (a retry never re-sends the user's answers: any question is asked afresh) */
         rc = ctune_begin_accept(g_sess, tries ? 0 : g.cfg.ignore_smu_tool, g.cfg.co_floor, tries ? 0 : g.cfg.accept_current);
+        /* (fix round 2) a Resume's Continue on "the CPU still holds the last session's test values" / "the record was damaged": sent only
+           when the service asks EXACTLY the question the user answered (same cores, same values, same damaged flag); else asked anew */
+        if (rc == CTUNE_REFUSED && !tries && g.consent.have && g_sess->ask == CTUNE_ASK_CURRENT && consent_matches())
+            rc = ctune_begin_accept(g_sess, g.cfg.ignore_smu_tool, g.cfg.co_floor, 1);
+        g.consent.have = 0;   /* used, or forfeited: once */
         pthread_mutex_unlock(&s_mu);
         progress();
         /* I-1: an earlier session of this window is still held ("session-open" / "session-held"): cpu_tune.h says end it first.
@@ -1745,7 +1775,18 @@ static void *ctl_main(void *arg)
     } else {
         pthread_mutex_lock(&g_mu);
         g.latch_current = g.st.ask == CTUNE_ASK_CURRENT;   /* M-6: only the next start may answer this question (a Resume's too) */
-        g.latch_resume_current = g.resuming && g.st.ask == CTUNE_ASK_CURRENT;   /* (I-3) ... and the next Resume */
+        g.latch_resume_current = g.resuming && g.rs && g.st.ask == CTUNE_ASK_CURRENT;   /* (I-3) ... and the next Resume */
+        memset(&g.q_latch, 0, sizeof g.q_latch);
+        if (g.latch_resume_current) {   /* (fix round 2) the question, bound to its record and to what the service named */
+            int i;
+            g.q_latch.have = 1;
+            g.q_latch.damaged = g_sess->record_damaged;
+            g.q_latch.n = g_sess->not_reset_n < CT_MAX_CORES ? g_sess->not_reset_n : CT_MAX_CORES;
+            for (i = 0; i < g.q_latch.n; i++) { g.q_latch.core[i] = g_sess->not_reset_core[i]; g.q_latch.co[i] = g_sess->not_reset_co[i]; }
+            snprintf(g.q_latch.svc_id, sizeof g.q_latch.svc_id, "%s", g.rs->svc_id);
+            snprintf(g.q_latch.boot_id, sizeof g.q_latch.boot_id, "%s", g.rs->boot_id);
+            snprintf(g.q_latch.btime, sizeof g.q_latch.btime, "%s", g.rs->btime);
+        }
         if (!g.earlier_latch[0] && g.st.earlier[0])   /* the note this start showed stays for the next one (csr_init, UNKNOWN ...) */
             snprintf(g.earlier_latch, sizeof g.earlier_latch, "%s", g.st.earlier);
         snprintf(g.st.status, sizeof g.st.status, "Not started: %s", g.st.end_why);
@@ -1950,9 +1991,7 @@ static int launch(int fd, const cor_cfg *c, unsigned loads, rec_t *r, char *why,
     pthread_mutex_unlock(&g_mu);
     g.cfg = *c;
     g.cfg.loads = loads;
-    g.latch_current = 0;
-    g.latch_resume_current = 0;   /* (I-3) the answer is used by this run only: never kept */
-    g.resume_accept = 0;
+    g.latch_current = 0;   /* (the Resume's own latch is cleared by cor_resume on every return, and by cor_start) */
     {
         cc_cfg cq;
         memset(&cq, 0, sizeof cq);
@@ -2021,6 +2060,10 @@ int cor_start(const cor_cfg *c, char *why, size_t n)
         return -1;
     }
     if (!g_sess && !(g_sess = calloc(1, sizeof *g_sess))) { snprintf(why, n, "Out of memory."); return -1; }
+    g.resume_accept = 0;   /* (fix round 2) a Start never carries a Resume's Continue, and ends its question */
+    g.latch_resume_current = 0;
+    memset(&g.q_latch, 0, sizeof g.q_latch);
+    memset(&g.consent, 0, sizeof g.consent);
     if ((fd = lock_and_gate(why, n)) < 0) return -1;
     return launch(fd, c, loads, NULL, why, n);   /* (cfg.accept_current: only right after that question, checked above) */
 }
@@ -2305,7 +2348,7 @@ int cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed)
     cor_status *o = st ? st : &scratch;
     rec_t *r = calloc(1, sizeof *r);
     ctune_svc *sv = NULL;
-    char why[300] = "", ej[1300] = "";
+    char why[300] = "", ej[sizeof ((ctune_svc *)0)->prev_raw + 200] = "";
     const char *earlier = NULL;
     int rc;
     memset(o, 0, sizeof *o);
@@ -2401,7 +2444,21 @@ int cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed)
     return 1;
 }
 
-int cor_resume(char *why, size_t n)
+/* test hook SRS_TEST_CO_HOLD_READ: FILE.ready, then wait (up to 20 s) for FILE.go */
+static void hold_read(void)
+{
+    const char *h = testing() ? getenv("SRS_TEST_CO_HOLD_READ") : NULL;
+    char f[340];
+    FILE *x;
+    double t0 = now_s();
+    if (!h || h[0] != '/' || strlen(h) > 300) return;
+    snprintf(f, sizeof f, "%s.ready", h);
+    if ((x = fopen(f, "w"))) fclose(x);
+    snprintf(f, sizeof f, "%s.go", h);
+    while (access(f, F_OK) && now_s() - t0 < 20) nap(0.02);
+}
+
+static int resume_run(char *why, size_t n)
 {
     rec_t *r;
     char w[300] = "";
@@ -2412,6 +2469,7 @@ int cor_resume(char *why, size_t n)
     if (!g_sess && !(g_sess = calloc(1, sizeof *g_sess))) { snprintf(why, n, "Out of memory."); return -1; }
     if ((fd = lock_and_gate(why, n)) < 0) return -1;   /* the run lock FIRST, then the record under it (check-then-act) */
     if (!(r = calloc(1, sizeof *r))) { close(fd); snprintf(why, n, "Out of memory."); return -1; }
+    hold_read();   /* (test hook) */
     rc = rec_load(r, 1, w, sizeof w);
     if (rc == 0) snprintf(why, n, "There is no stopped or interrupted CO search to resume.");
     else if (rc < 0) snprintf(why, n, "The CO search record cannot be used: %s. Start over.", w);
@@ -2430,14 +2488,28 @@ int cor_resume(char *why, size_t n)
     if (!why[0]) cfg_check(&r->cfg, &loads, why, n);
     if (why[0]) { free(r); close(fd); return -1; }
     ign = g.resume_ignore;
-    acc = g.resume_accept && g.latch_resume_current;   /* (I-3) only right after that question at the last Resume */
+    /* (I-3, fix round 2) only right after that question at the last Resume, and only for the same record */
+    acc = g.resume_accept && g.latch_resume_current && g.q_latch.have && !strcmp(g.q_latch.svc_id, r->svc_id) &&
+          !strcmp(g.q_latch.boot_id, r->boot_id) && !strcmp(g.q_latch.btime, r->btime);
+    memset(&g.consent, 0, sizeof g.consent);
+    if (acc) g.consent = g.q_latch;   /* sent by the begin only for exactly that question (consent_matches) */
     g.resume_ignore = 0;   /* used by this Resume only */
     {
         cor_cfg c = r->cfg;
         c.ignore_smu_tool = ign;
-        c.accept_current = acc;   /* the user's Continue on the not-reset / damaged-record question, once (launch clears it) */
+        c.accept_current = 0;   /* (the Continue goes through g.consent: only on the same question) */
         return launch(fd, &c, loads, r, why, n);   /* (launch owns r from here: the controller frees it) */
     }
+}
+
+int cor_resume(char *why, size_t n)
+{
+    int rc = resume_run(why, n);
+    g.resume_accept = 0;   /* (fix round 2) every Resume clears the answer and its question, also one refused before it began */
+    g.latch_resume_current = 0;
+    memset(&g.q_latch, 0, sizeof g.q_latch);
+    if (rc) memset(&g.consent, 0, sizeof g.consent);
+    return rc;
 }
 
 int cor_resume_accept_current(int yes)
@@ -2459,6 +2531,9 @@ void cor_record_clear(void)
 {
     char path[600];
     int fd;
+    g.resume_accept = 0;   /* (fix round 2) no answer outlives its record */
+    g.latch_resume_current = 0;
+    memset(&g.q_latch, 0, sizeof g.q_latch);
     if (cor_active() || (fd = rr_lock_take(LOCK_NAME)) < 0) return;   /* never another window's live record */
     {   /* (review M-3) kept aside, not removed: the only evidence of a session that may not be back */
         char aside[600];

@@ -79,7 +79,8 @@
  * before the request, writing 0.3 s into the request (with the made-up SMU's smu-set-pause-ms the service is then inside the set, its
  * record "writing"), testing (the default) before the CO read, idle after a verdict's record, late_wait for any CORE:VALUE),
  * SRS_TEST_CO_RETURN_WAIT_MS (the same-boot Resume's wait for the service's last_return, 100 .. 120000; 30000 by default),
- * SRS_TEST_CO_HOLD_BEGIN=/FILE (a Resume, after its checks and before its begin, creates FILE.ready and waits up to 20 s for FILE.go).
+ * SRS_TEST_CO_HOLD_BEGIN=/FILE (a Resume, after its checks and before its begin, creates FILE.ready and waits up to 20 s for FILE.go),
+ * SRS_TEST_CO_HOLD_READ=/FILE (cor_resume, right before it reads the record, does the same: the tests check the run lock is held there).
  *
  * Fix round 1 / 2: a begin refused because an earlier session of this window is still held ("session-open" / "session-held") ends
  * that session first (ctune_end, ctune_return_check) and begins once more ONLY when the service confirmed it back (the retry sends
@@ -199,7 +200,13 @@ enum { COR_CH_CORE,                 /* csr_crash(core_idx, value): the value the
                                        where the other cores may already hold their new values): crashes_untied++, never green */
        COR_CH_BAD };                /* the in-flight step cannot be read (unknown phase, a core not in the search, values outside CO):
                                        fail-closed - never charged as a pass; Resume is refused */
-typedef struct { int core_idx, value, kind; char text[300]; } cor_charge;
+typedef struct {
+    int core_idx, value, kind;
+    char text[300];
+    int counted;                    /* (fix round 2) COR_CH_CORE that ALSO counts in crashes_untied (never green): a write that never reached
+                                       the core (its previous value was on it), the idle step after a verdict, a charge at or above the
+                                       core's BIOS value (any phase) */
+} cor_charge;
 /* the charge itself, pure (no I/O): which core (index into s->c[]) and value a crash of the PC counts against, and its sentence.
    inflight_json: the record's "inflight" object {phase, core ("Core N"), value, prev, set}. svc_earlier_json: the service's status
    cpu.earlier_boot object {id, core, co, phase, ...} ONLY when its id is the record's session (svc_id), else NULL (cor_earlier_for) - NULL
@@ -245,7 +252,10 @@ int  cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed);
    accept_current (the question was asked) */
 int  cor_resume(char *why, size_t n);
 /* the user's Continue on CTUNE_ASK_CURRENT at a Resume. yes = 1 is accepted (0) ONLY right after a Resume that ended not_started with that
-   question; else -1 and nothing is kept. Used by the next cor_resume only, then forgotten (never kept for a later run). yes = 0: Cancel */
+   question; else -1 and nothing is kept. It is bound to that question: the record it was about (svc_id, boot_id, btime) and the service's
+   not_reset cores and values (and record_damaged). The next cor_resume uses it only for the same record, and its begin sends
+   accept_current only when the service asks EXACTLY the same question again (else the question is asked anew, not_started + ask).
+   Every cor_resume clears it, also one that returns -1, and so does cor_record_clear: never kept. yes = 0: Cancel */
 int  cor_resume_accept_current(int yes);
 int  cor_resume_ignore_smu_tool(int yes);   /* the user's Continue when the stop was smu-tool-new (R-g): used by the next cor_resume only */
 void cor_record_clear(void);                /* Start over: the record set aside as co-search-run.cleared.json (the evidence is kept; never

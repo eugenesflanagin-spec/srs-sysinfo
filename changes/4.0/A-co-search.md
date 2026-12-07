@@ -140,7 +140,8 @@ Task 11 of the CO search (4.0 chain A): the search record, the crash charge and 
   again. A crash that changes nothing (the value on the core had already failed) still counts: never green. A crash while the
   final run writes the found values one by one is never blamed on the core being written: it is not tied to a core. A crash with
   a core at its BIOS value (its first step not yet on it, or right after its BIOS check) keeps that core at its BIOS value and
-  makes the result orange: "a crash happened that could not be tied to a core value".
+  makes the result orange: "a crash happened that could not be tied to a core value". So does a crash between steps (right after a
+  verdict) and one whose new value had not reached the core: the value on the core is charged, and the result is never green.
 - **A record cut short is never shown as a result.** A crash or an SRS stop read back from the record is shown "not finished -
   the search was cut short", never "every searched core has a found value".
 - **Resume.** After the PC restarted it charges the crash, then goes on; if the BIOS values changed meanwhile it warns ("CO
@@ -151,7 +152,8 @@ Task 11 of the CO search (4.0 chain A): the search record, the crash charge and 
   Stop the step cut short is tested again; if the PC went down before SRS put the start values back, a note says so (no charge).
   A stop because another SMU program started asks the user again at Resume (Continue, or close it). When the service asks whether
   to keep the values the CPU still holds (after a kexec, or when its record of the last session was damaged), Resume asks the
-  same Continue / Cancel question as Start; the answer is used once. Resume takes the run lock before it reads the record. Start
+  same Continue / Cancel question as Start; the answer is used once, only for that record and only if the service asks exactly the
+  same question again (any other question, another record, or a Resume refused in between asks again). Resume takes the run lock before it reads the record. Start
   over sets the record aside (`co-search-run.cleared.json`) rather than deleting it.
 - **For chain D:** one function builds A's sentence about an earlier boot, with a hook for D's words after A's CO words.
 - Tests: `t_charge_*`, `t_crash_*`, `t_resume_*`, `t_record_*`, `t_unsure_rules`, `t_no_resume_after_safety` and the earlier-boot
