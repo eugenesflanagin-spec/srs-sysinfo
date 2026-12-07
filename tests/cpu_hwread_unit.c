@@ -841,7 +841,7 @@ static void t_take_pwrite(const char *self, const char *shim)
              "hi = [os.dup(x) for x in fds]\n"
              "[os.close(x) for x in fds]\n"
              "for i, x in enumerate(hi):\n    os.dup2(x, 3 + i); os.close(x)\n"
-             "os.environ.pop(\"FAKE_SYSFS_ALERT_LOG\", None)   # this probe makes its own FORBIDDEN pwrite on purpose: not for the gate's alert log\n"
+             "os.environ.pop(\"FAKE_SYSFS_ALERT_LOG\", None)   # this probe makes its own FORBIDDEN pwrite on purpose: not for the gate alert log\n"
              "env = dict(os.environ, LISTEN_FDS=\"3\", LISTEN_FDNAMES=\"msr0:msr1:srs-burnerd.socket\", LD_PRELOAD=sys.argv[2], FAKE_SYSFS_ROOT=r, FAKE_SYSFS_LOG=sys.argv[3],"
              " ASAN_OPTIONS=\"verify_asan_link_order=0:detect_leaks=0\")\n"
              "os.execve(sys.argv[4], [sys.argv[4], \"--probe\"], env)' '%s' '%s' '%s' '%s' >'%s' 2>&1",
