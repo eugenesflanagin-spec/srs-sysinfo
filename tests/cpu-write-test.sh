@@ -1,0 +1,388 @@
+#!/usr/bin/env bash
+# tests/cpu-write-test.sh - chain D (4.0 CPU writes) Task 8: the client's side of the CPU writes (cpu_tune.c's chain D functions) through
+# tests/cpu_tune_harness.c built with -DCTUNE_D_HARNESS, against srs-burnerd's D TEST build (srs-burnerd-dtest) on the made-up cpufreq tree
+# (tests/fake_hw_d.c) and the made-up SMU, and against tests/fake-srs-burnerd.py (mode cpu17 = a service older than 1.9).
+# Covered: boost round trip, the begin answer's boost block (and its question cpu-boost-not-reset), the older service, program scans, drift
+# (shown, never fought), the machine-check quiet gate (watch, kept log before open, unreadable = unknown), the live note, the live-session lock,
+# the load gate (refuse / ask), real MHz, the agreement version in SRSDEF.ini, and test mode sending nothing.
+#
+#   tests/cpu-write-test.sh HARNESS SRS-BURNERD-DTEST FAKE-SYSFS.SO FAKE-CPUFREQ
+#
+# SAFETY: the service is its TEST build on a made-up /sys and /proc in a scratch folder with FAKE-SYSFS.SO preloaded; scratch ROOT, HOME,
+# XDG_* and runtime folders; the real service, SMU, /sys and /dev/kmsg are never touched; no sudo, no pkexec; helpers are ended by their own PID.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+HARN=${1:-}; BIN=${2:-}; SHIM=${3:-}; FCF=${4:-}
+[ -x "$HARN" ] && [ -x "$BIN" ] && [ -f "$SHIM" ] && [ -x "$FCF" ] || { echo "usage: $0 HARNESS SRS-BURNERD-DTEST FAKE-SYSFS.SO FAKE-CPUFREQ"; exit 2; }
+abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+HARN=$(abs "$HARN"); BIN=$(abs "$BIN"); SHIM=$(abs "$SHIM"); FCF=$(abs "$FCF")
+HERE=$(cd "$(dirname "$0")" && pwd)
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/srscw.XXXXXX") || exit 2
+[ ${#TMP} -le 60 ] || { rm -rf "$TMP"; TMP=$(mktemp -d /tmp/srscw.XXXXXX) || exit 2; }
+chmod 700 "$TMP"
+DPID=; FPID=; LPID=; BPID=
+cleanup() { for p in $DPID $FPID $LPID $BPID; do kill "$p" 2>/dev/null; done; exec 9>&- 2>/dev/null; exec 8>&- 2>/dev/null; chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"; }
+trap cleanup EXIT
+. "$HERE/private-runtime.sh" "$TMP"
+fail=0
+ok()  { printf '  ok    %s\n' "$*"; }
+bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
+js() { python3 -I -c 'import json,sys
+L = open(sys.argv[1], "rb").read().decode("utf-8", "strict").split("\n")
+d = json.loads(L[int(sys.argv[2]) - 1])
+sys.exit(0 if eval(sys.argv[3]) else 1)' "$1" "$2" "$3" 2>/dev/null; }
+jsok() { js "$1" "$2" "$3" && ok "$4" || { bad "$4 ($3)"; head -c 2500 "$1"; echo; }; }
+export HOME=$TMP/home; mkdir -p "$HOME"
+export XDG_CONFIG_HOME=$TMP/config XDG_STATE_HOME=$TMP/xstate
+mkdir -p "$XDG_STATE_HOME/srs"; chmod 700 "$XDG_STATE_HOME/srs"
+export SRS_TEST_BENCH_LOCK=$TMP/bench.lock
+R=$TMP/root; LOG=$TMP/writes.log; SMU=$R/sys/kernel/ryzen_smu_drv; ST=$TMP/state; CF=$R/sys/devices/system/cpu/cpufreq
+MODEL="AMD Ryzen 7 7800X3D 8-Core Processor"
+machine() {
+    rm -rf "$R"; mkdir -p "$R/proc/sys/kernel/random" "$R/run/lock" "$R/var/run" "$R/etc/systemd/system"
+    echo "0123abcd-4567-89ab-cdef-0123456789ab" >"$R/proc/sys/kernel/random/boot_id"
+    printf '1000.00 900.00\n' >"$R/proc/uptime"
+    printf 'processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: %s\n\n' "$MODEL" >"$R/proc/cpuinfo"
+    local i t cpu
+    for i in 0 1 2 3 4 5 6 7; do for t in 0 1; do
+        cpu=$((i + t * 8))
+        mkdir -p "$R/sys/devices/system/cpu/cpu$cpu/topology" "$R/sys/devices/system/cpu/cpu$cpu/cache/index3"
+        echo "$i" >"$R/sys/devices/system/cpu/cpu$cpu/topology/core_id"
+        echo 0 >"$R/sys/devices/system/cpu/cpu$cpu/topology/physical_package_id"
+        echo 0 >"$R/sys/devices/system/cpu/cpu$cpu/topology/die_id"
+        echo 0 >"$R/sys/devices/system/cpu/cpu$cpu/cache/index3/id"
+    done; done
+}
+driver() {
+    mkdir -p "$SMU"; echo 20 >"$SMU/codename"
+    head -c 24 /dev/zero >"$SMU/smu_args"; head -c 4 /dev/zero >"$SMU/rsmu_cmd"; head -c 4 /dev/zero >"$SMU/mp1_smu_cmd"
+    : >"$SMU/fake_co"
+    local i
+    for i in 0 1 2 3 4 5 6 7; do printf '0x00%d00000 -10\n' "$i" >>"$SMU/fake_co"; done
+    for i in 0 1 2 3 4 5 6 7; do printf '0x10%d00000 -15\n' "$i" >>"$SMU/fake_co"; done
+}
+cpufreq() { "$FCF" "$R" governor=powersave epp=balance_performance "$@" || { bad "the made-up cpufreq tree could not be built"; exit 1; }; }
+rd() { cat "$CF/$1" 2>/dev/null; }
+allmax() { local p o=""; for p in $(seq 0 15); do o="$o $(rd policy$p/scaling_max_freq)"; done; echo $o; }
+rep() { local i o=""; for i in $(seq 1 16); do o="$o $1"; done; echo $o; }
+cos() { awk '$1 ~ /^0x00[0-7]00000$/ { printf "%s ", $2 }' "$SMU/fake_co"; }
+SOCK=$TMP/run/srs-burnerd.sock; CONF=$TMP/etc/srs-burner/srs-burnerd.conf; CPUC=$TMP/etc/srs-burner/cpu.conf
+mkdir -p "$TMP/run" "$TMP/etc/srs-burner" "$ST"; chmod 755 "$TMP/etc/srs-burner"; chmod 700 "$ST"
+export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$ST
+export SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent
+ME=$(id -u); V=$("$BIN" --cpu-agreement-version)
+printf 'allowed_uids = %s\n' "$ME" >| "$CONF"; chmod 644 "$CONF"
+printf 'cpu_agreement = %s\n' "$V" >| "$CPUC"; chmod 644 "$CPUC"
+stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; }
+start() {
+    stop; : >"$LOG"
+    env SRS_BURNERD_TEST_EXT=d "$@" LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$LOG" "$BIN" >"$TMP/daemon.log" 2>&1 8>&- 9>&- &
+    DPID=$!
+    for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && [ -S "$SOCK" ] && return 0; sleep 0.05; done
+    bad "the service did not start"; cat "$TMP/daemon.log"; return 1
+}
+HPID=
+hstart() {
+    hend
+    rm -f "$TMP/hin" "$TMP/hout"; mkfifo "$TMP/hin" "$TMP/hout"
+    exec 8<>"$TMP/hout" 9<>"$TMP/hin"
+    env "$@" "$HARN" <"$TMP/hin" >"$TMP/hout" 2>"$TMP/herr" 8>&- 9>&- &
+    HPID=$!
+}
+hcmd() { printf '%s\n' "$1" >&9; IFS= read -r -t 90 -u 8 REPLY || REPLY='{"cmd":"timeout"}'; printf '%s\n' "$REPLY" >"$TMP/r.json"; }
+hend() { exec 9>&- 2>/dev/null; exec 8>&- 2>/dev/null; [ -n "$HPID" ] && { wait "$HPID" 2>/dev/null; HPID=; }; }
+r() { jsok "$TMP/r.json" 1 "$1" "$2"; }
+h1() { printf '%s\n' "$@" | env "${H1ENV[@]}" "$HARN" 2>&1 | head -1 >"$TMP/r1.json"; }   # a one-shot second process
+FSOCK=$TMP/run/fake.sock; FLOG=$TMP/fake.log
+fstart() {
+    [ -n "$FPID" ] && { kill "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; }; : >"$FLOG"
+    FAKE_ROOT=$TMP/fakeroot python3 -I "$HERE/fake-srs-burnerd.py" "$FSOCK" "$FLOG" "$1" >"$TMP/fake.out" 2>&1 8>&- 9>&- &
+    FPID=$!
+    for i in $(seq 1 100); do [ -S "$FSOCK" ] && return 0; sleep 0.05; done
+    bad "the fake service did not start"
+}
+H1ENV=(SRS_BURNERD_SOCKET="$SOCK")
+
+machine; driver; cpufreq
+start || exit 1
+S5053=$(rep 5053000); S4201=$(rep 4201000)
+
+echo "== boost-roundtrip"
+hstart
+hcmd dbegin
+r 'd["rc"] == 0 and d["open"] == 1 and d["boost_ok"] == 1 and d["boost_code"] == "" and d["boost_ask"] == 0 and d["ask"] == 0 and d["vstart_boost"] == 1 and d["vstart_epp"] == "balance_performance" and d["vstart_max"] == [5053]*8 and d["epp_locked"] == 0 and d["vcur_boost"] == -1 and all(x == -1 for x in d["vcur_max"]) and all(x == -999 for x in d["vcur_co"])' \
+    "begin: the boost block is read (boost 1, EPP balance_performance, 8 highest clocks 5053); nothing is 'set' yet (cur = not known); no question"
+hcmd "bset 0 - -1 -1"
+r 'd["rc"] == 0 and d["rb_boost"] == 0 and d["rb_max"] == [4201]*8 and d["vcur_boost"] == 0 and d["vcur_max"] == [-1]*8 and d["ask"] == 0 and d["open"] == 1' "boost off: ok, the whole state read back (every highest clock 4201), cur holds boost 0 only (the clocks SRS did not set stay not-set)"
+[ "$(rd boost)" = 0 ] && [ "$(allmax)" = "$S4201" ] && ok "(the made-up kernel: boost 0, every policy 4201000)" || bad "kernel after boost off: $(rd boost) $(allmax)"
+hcmd "bset -1 - 4000 1"
+r 'd["rc"] == 0 and d["rb_max"][1] == 4000 and d["vcur_max"][1] == 4000 and d["vcur_max"][0] == -1' "Core 1's highest clock 4000 MHz: ok and kept"
+[ "$(rd policy1/scaling_max_freq)" = 4000000 ] && [ "$(rd policy9/scaling_max_freq)" = 4000000 ] && ok "(both threads of Core 1 show 4000000)" || bad "core 1 clocks"
+hcmd "bset -1 power -1 -1"
+r 'd["rc"] == 0 and d["rb_epp"] == "power" and d["vcur_epp"] == "power"' "EPP power: ok and kept"
+hcmd "bset -1 - 99999 0"
+r 'd["rc"] == 1 and d["code"] == "bad-request" and d["open"] == 1' "a highest clock out of range: refused on the client, nothing sent, the session stays"
+hcmd "bset 1 - 9000 2"
+r 'd["rc"] == 1 and d["code"] == "outside-limits" and "Nothing was written" in d["msg"] and d["open"] == 1 and d["ask"] == 0' "a clock above the top: the service's outside-limits sentence, session stays, no question"
+hcmd end
+r 'd["rc"] == 0 and d["returned"] == 1 and d["open"] == 0' "end: returned"
+[ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && [ "$(rd policy3/energy_performance_preference)" = balance_performance ] && ok "(everything is back: boost 1, 5053000, EPP balance_performance)" || bad "after end: $(rd boost) $(allmax)"
+hcmd statusd
+r 'd["rc"] == 0 and d["agreement_needed"] == '"$V"' and d["boost_write_ok"] == 1 and d["prev_kinds"] == "co,boost" and d["live_have"] == 0' "status (D's second request): agreement_needed, boost write ok, the last return's kinds co,boost, no live session"
+hend
+
+echo "== begin-take (the begin answer's boost block, on its own)"
+hstart
+hcmd 'taketest {"boost":null,"boost_why":"the_state_says_so","boost_code":"cpu-boost-not-reset"}'
+r 'd["boost_ok"] == 0 and d["boost_ask"] == 1 and d["boost_code"] == "cpu-boost-not-reset" and d["boost_why"] == "the_state_says_so" and d["ask"] == 0' "cpu-boost-not-reset: boost_ask = 1 (its own field; s->ask stays 0), boost not ok"
+hcmd 'taketest {"boost":null,"boost_why":"x","boost_code":"cpu-boost-not-reset-ish"}'
+r 'd["boost_ok"] == 0 and d["boost_ask"] == 0 and d["boost_code"] == "unknown"' "an unknown word never asks"
+hcmd 'taketest {"boost":null,"boost_why":"ro","boost_code":"boost-read-only"}'
+r 'd["boost_ok"] == 0 and d["boost_ask"] == 0 and d["boost_code"] == "boost-read-only"' "boost-read-only: no ask"
+hcmd 'taketest {"boost":null}'
+r 'd["boost_ok"] == 0 and d["boost_ask"] == 0 and d["boost_code"] == "unknown" and d["boost_why"] != ""' "no code at all: unknown, with words"
+hcmd 'taketest {"boost":{"boost":7,"cores":[]},"boost_code":null}'
+r 'd["boost_ok"] == 0 and d["boost_ask"] == 0 and d["boost_code"] == "unreadable"' "a block that cannot be read: not ok, never a question"
+hcmd 'taketest {"boost":{"boost":0,"epp":"power","epp_locked":true,"epp_why":"locked_here","cores":[{"core":0,"max_mhz":4201},{"core":1,"max_mhz":4201}]},"boost_code":null}'
+r 'd["boost_ok"] == 1 and d["vstart_boost"] == 0 and d["vstart_epp"] == "power" and d["vstart_max"] == [4201, 4201] and d["epp_locked"] == 1 and d["boost_code"] == ""' "a good block with boost 0 (a real value) is ok, EPP locked is kept"
+hend
+
+echo "== begin refused as not-reset by the real service is never answered by the client"
+# (A's cpu-co-not-reset path: begin without accept -> refusal with ask; the client has no way to send accept_current by itself)
+grep -c 'accept_current' "$HERE/../cpu_tune.c" >/dev/null
+n=$(grep -n 'accept_current' "$HERE/../cpu_tune.c" | sed -n '/chain D/,$p' | wc -l)
+awk '/chain D \(4.0 CPU writes, Task 8/{f=1} f && /accept_current/ && !/^[ ]*\/\*/ && !/\/\*.*accept_current/ {print}' "$HERE/../cpu_tune.c" >"$TMP/acc.txt"
+[ ! -s "$TMP/acc.txt" ] && ok "chain D's code never sends accept_current by itself (no use outside comments)" || { bad "accept_current in chain D's code"; cat "$TMP/acc.txt"; }
+
+echo "== old-service-d"
+fstart cpu17
+hstart SRS_BURNERD_SOCKET="$FSOCK"
+hcmd dbegin
+r 'd["rc"] == 0 and d["open"] == 1 and d["boost_ok"] == 0 and d["boost_ask"] == 0 and d["boost_code"] == "unknown"' "begin on the old service: open (CO), no boost part, no question"
+hcmd "bset 0 - -1 -1"
+r 'd["rc"] == 1 and d["code"] == "old-service" and d["msg"] == "the SRS service running is an older one that cannot change these settings; it is replaced at its next start" and d["open"] == 1' "boost on the older service: refused, code old-service, the brief's words, session stays"
+hcmd end
+hend
+kill "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; FPID=
+
+echo "== programs"
+mkdir -p "$R/proc/101" "$R/proc/102"
+printf 'power-profiles-\n' >"$R/proc/101/comm"; printf '/usr/lib/power-profiles-daemon\0' >"$R/proc/101/cmdline"
+printf 'coolercontrold\n' >"$R/proc/102/comm"; printf '/usr/bin/coolercontrold\0' >"$R/proc/102/cmdline"
+hstart
+hcmd programs
+r 'd["rc"] == 1 and "power-profiles-daemon" in d["pstate"] and "coolercontrold" in d["cooler"]' "both are named: power-profiles-daemon (kernel power) and coolercontrold (CoolerControl)"
+rm -rf "$R/proc/101" "$R/proc/102"
+hcmd programs
+r 'd["rc"] == 0 and d["pstate"] == "" and d["cooler"] == ""' "none running, none enabled: 0 and empty"
+mkdir -p "$R/etc/systemd/system/multi-user.target.wants" "$R/etc/systemd/system/other.wants"
+ln -s /usr/lib/systemd/system/tuned.service "$R/etc/systemd/system/multi-user.target.wants/tuned.service"
+ln -s /usr/lib/systemd/system/ksmtuned.service "$R/etc/systemd/system/multi-user.target.wants/ksmtuned.service"
+ln -s /usr/lib/systemd/system/coolercontrold.service "$R/etc/systemd/system/multi-user.target.wants/coolercontrold.service"
+hcmd programs
+r 'd["rc"] == 1 and d["pstate"] == "tuned (enabled at boot)" and d["cooler"] == "coolercontrold (enabled at boot)"' "enabled-at-boot links: 'tuned (enabled at boot)' (ksmtuned is not a kernel-power program), CoolerControl enabled"
+chmod 000 "$R/etc/systemd/system/other.wants"; chmod 000 "$R/etc/systemd/system"
+hcmd programs
+chmod 755 "$R/etc/systemd/system"; chmod 755 "$R/etc/systemd/system/other.wants"
+r 'd["rc"] == -1 and d["pstate"].startswith("unknown")' "the units folder cannot be read: -1 and 'unknown...', never 'none found'"
+rm -rf "$R/etc/systemd/system/multi-user.target.wants"
+hend
+
+echo "== drift-shown"
+start || exit 1
+hstart
+hcmd dbegin
+hcmd "bset 0 - -1 -1"
+hcmd "setco 3 -28"
+r 'd["rc"] == 0 and d["vcur_co"][3] == -28' "a CO set is kept for the drift"
+hcmd drift
+r 'd["rc"] == 0 and d["text"] == ""' "nothing changed since SRS set it: 0, no text"
+nw() { grep -c -E 'rsmu_cmd	0x06|cpufreq/' "$LOG"; }   # writes only (the CO read of the drift is a read through the service)
+n0=$(nw)
+echo 1 >"$CF/boost"
+hcmd drift
+r 'd["rc"] == 1 and "boost" in d["text"]' "boost set to 1 by hand: drift returns 1 and names boost"
+[ "$(nw)" = "$n0" ] && ok "(the made-up log has no new write: drift only reads)" || bad "drift wrote"
+echo 0 >"$CF/boost"
+awk '{ if ($1 == "0x00300000") $2 = -5; print }' "$SMU/fake_co" >"$TMP/fc" && cat "$TMP/fc" >"$SMU/fake_co"
+hcmd drift
+r 'd["rc"] == 1 and "Core 3" in d["text"] and "CO" in d["text"]' "Core 3's CO changed by another program: named"
+hcmd end
+hend
+
+echo "== live-note"
+hstart
+hcmd live
+r 'd["note"] == ""' "no session: the note is empty"
+hcmd dbegin
+hcmd "bset 0 - -1 -1"
+hcmd "setco 3 -28"
+hcmd live
+r 'd["note"] == "live CPU settings in effect: core 3 CO -28, boost off"' "CO core 3 -28 and boost off set: the note says so"
+hcmd end
+hcmd live
+r 'd["note"] == ""' "after end: empty"
+hend
+
+echo "== quiet-gate (the watch; a made-up kernel log)"
+KM=$TMP/kmsg; KK=$TMP/kmsg-kept
+: >"$KM"; : >"$KK"
+Q=(SRS_TEST_CPUTUNE_KMSG="$KM" SRS_TEST_CPUTUNE_KMSG_KEPT="$KK" SRS_TEST_CPUTUNE_QUIET_MS=3000)
+hstart "${Q[@]}"
+hcmd qopen
+r 'd["rc"] == 0' "open: the made-up log is watched"
+hcmd qleft
+r 'd["rc"] == 0' "no machine check: quiet (0)"
+grep -v '^#' "$HERE/fixtures/mce-amd-zen4-decode.txt" | head -8 >>"$KM"
+hcmd qleft
+r '1 <= d["rc"] <= 3 and "machine-check" in d["why"]' "a machine-check line after open: seconds left in 1..3 (wait shortened for the test), with the words"
+sleep 3.4
+hcmd qleft
+r 'd["rc"] == 0' "after the shortened wait: 0"
+hcmd qclose
+hcmd qleft
+r 'd["rc"] == -1 and d["why"].startswith("unknown")' "a closed watch is never quiet: -1, unknown"
+hend
+
+echo "== quiet-before-open (M15: the kept log is read once at open)"
+mkkept() {   # mkkept AGE-SECONDS: a machine check in the kept log, stamped AGE s before the made-up uptime (1000 s)
+    python3 -I - "$1" "$HERE/fixtures/mce-amd-zen4-decode.txt" >"$KK" <<'PY'
+import sys
+age = float(sys.argv[1]); t = int((1000 - age) * 1e6)
+lines = [l.rstrip("\n") for l in open(sys.argv[2]) if not l.startswith("#")][:8]
+for i, l in enumerate(lines):
+    print("6,%d,%d,-;%s" % (i + 1, t, l))
+PY
+}
+mkkept 5; : >"$KM"
+hstart SRS_TEST_CPUTUNE_KMSG="$KM" SRS_TEST_CPUTUNE_KMSG_KEPT="$KK"
+hcmd qopen
+hcmd qleft
+r '1 <= d["rc"] <= 10' "a machine check 5 s before the open: 1..10 s left right after open (the FIRST write is gated too)"
+hend
+mkkept 60
+hstart SRS_TEST_CPUTUNE_KMSG="$KM" SRS_TEST_CPUTUNE_KMSG_KEPT="$KK"
+hcmd qopen
+hcmd qleft
+r 'd["rc"] == 0' "one 60 s before: 0"
+hend
+sed 's/^/x /;s/^x //' "$HERE/fixtures/mce-amd-zen4-decode.txt" | head -8 >"$KK"   # plain text: no time, its age cannot be computed
+hstart SRS_TEST_CPUTUNE_KMSG="$KM" SRS_TEST_CPUTUNE_KMSG_KEPT="$KK"
+hcmd qopen
+hcmd qleft
+r '14 <= d["rc"] <= 15' "a kept line whose age cannot be computed waits the full 15 s"
+hend
+
+echo "== quiet-unreadable (unknown, never quiet)"
+hstart
+hcmd qopen
+r 'd["rc"] == -1 and d["why"].startswith("unknown") and "cannot be watched" in d["why"]' "test mode without a made-up kernel log: open fails with 'unknown: ... cannot be watched', the real /dev/kmsg is never opened"
+hcmd qleft
+r 'd["rc"] == -1 and d["why"].startswith("unknown")' "...and ctune_quiet_left is -1 (unknown), never 0 = quiet"
+hend
+hstart SRS_TEST_CPUTUNE_KMSG="$TMP/no-such-dir/kmsg"
+hcmd qopen
+r 'd["rc"] == -1 and "kernel log not readable" in d["why"] and d["why"].startswith("unknown")' "a log that cannot be opened: -1, 'unknown: machine-check errors cannot be watched here (kernel log not readable...)'"
+hcmd qleft
+r 'd["rc"] == -1' "...left = -1"
+hend
+: >"$KM"
+hstart SRS_TEST_CPUTUNE_KMSG="$KM" SRS_TEST_CPUTUNE_KMSG_KEPT="$TMP/no-such-dir/kept"
+hcmd qopen
+r 'd["rc"] == -1 and d["why"].startswith("unknown") and "before now" in d["why"]' "the kept log cannot be read: unknown (an earlier machine check cannot be ruled out)"
+hend
+
+echo "== write-blocked"
+hold() {   # hold NAME: another process holds the run lock
+    rm -f "$TMP/held"
+    python3 -I -c 'import fcntl,sys,time
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").write("held"); time.sleep(60)' "$XDG_STATE_HOME/srs/$1" "$TMP/held" 8>&- 9>&- &
+    LPID=$!
+    for i in $(seq 1 100); do [ -f "$TMP/held" ] && return 0; sleep 0.02; done
+    bad "the lock holder did not start"
+}
+unhold() { [ -n "$LPID" ] && { kill "$LPID" 2>/dev/null; wait "$LPID" 2>/dev/null; }; LPID=; }
+hstart
+hcmd wblocked
+r 'd["rc"] == 0' "nothing held: 0"
+hold core-cycler.lock; hcmd wblocked
+r 'd["rc"] == 1 and "Core Cycler" in d["why"]' "core-cycler.lock held: 1, names the Core Cycler"
+unhold
+hold co-search.lock; hcmd wblocked
+r 'd["rc"] == 1 and "CO search" in d["why"]' "co-search.lock held: 1, names the CO search"
+unhold
+hold cpu-check.lock; hcmd wblocked
+r 'd["rc"] == 1' "cpu-check.lock held: 1"
+unhold
+hcmd wblocked
+r 'd["rc"] == 0' "released: 0"
+echo "== write-ask (M4)"
+sleep 60 & BPID=$!
+echo "$BPID cachemem" >"$SRS_TEST_BENCH_LOCK"
+hcmd wblocked
+r 'd["rc"] == 0' "a bench.lock held by another process: ctune_write_blocked is 0 (asked, not refused)"
+hcmd wask
+r 'd["rc"] == 1 and "another SRS benchmark (cachemem, PID '"$BPID"')" in d["why"]' "ctune_write_ask is 1 and names the benchmark"
+kill "$BPID" 2>/dev/null; wait "$BPID" 2>/dev/null; BPID=; rm -f "$SRS_TEST_BENCH_LOCK"
+hend
+
+echo "== write-lock"
+hstart
+hcmd wlock
+r 'd["rc"] == 0' "the lock is taken"
+hcmd wlock
+r 'd["rc"] == 0' "taking it again in the same process is a no-op (the lock is already ours)"
+h1 wlock
+js "$TMP/r1.json" 1 'd["rc"] == -1 and d["why"] == "another SRS window or command holds a live CPU session"' && ok "a second process fails: another SRS window or command holds a live CPU session" || { bad "second take"; cat "$TMP/r1.json"; }
+h1 "lgb 5"
+js "$TMP/r1.json" 1 'd["rc"] == 1 and "a live CPU setting session" in d["why"]' && ok "while held: lg_blocked(LG_CO_SEARCH) = 1 naming 'a live CPU setting session' (A's row)" || { bad "co-search row"; cat "$TMP/r1.json"; }
+h1 "lgb 4"
+js "$TMP/r1.json" 1 'd["rc"] == 0' && ok "...and lg_blocked(LG_CYCLER) = 0" || { bad "cycler row"; cat "$TMP/r1.json"; }
+hcmd wunlock
+h1 "lgb 5"
+js "$TMP/r1.json" 1 'd["rc"] == 0' && ok "after ctune_write_unlock the CO search row is 0" || { bad "after unlock"; cat "$TMP/r1.json"; }
+hcmd wlock
+r 'd["rc"] == 0' "and the lock can be taken again"
+hend
+h1 wlock
+js "$TMP/r1.json" 1 'd["rc"] == 0' && ok "(the process that held it ended: the lock is free)" || bad "lock after exit"
+
+echo "== agreement-v2-ini"
+INI=$XDG_CONFIG_HOME/srs/SRSDEF.ini; mkdir -p "$(dirname "$INI")"
+printf '[SRSDEF]\nOther = keep\n' >"$INI"
+hstart
+hcmd agree-set
+hcmd agree-get
+r 'd["rc"] == '"$V"'' "set, then get: the version this build needs ($V)"
+grep -qx 'CPU Tuning Agreement=2, '"$(date +%Y-%m-%d)" "$INI" && ok "SRSDEF.ini holds '= 2, DATE'" || { bad "the ini"; cat "$INI"; }
+hcmd agree-withdraw
+hcmd agree-get
+r 'd["rc"] == 0' "withdraw: none"
+printf '[SRSDEF]\nCPU Tuning Agreement = 1, 2026-01-01\n' >"$INI"
+hcmd agree-get
+r 'd["rc"] == 0' "a stored '= 1' reads as not accepted (older text)"
+hend
+
+echo "== real-mhz"
+hstart SRS_BASE_CLOCK_MHZ=104
+hcmd "realmhz 5053"
+r 'abs(d["mhz"] - 5255) <= 1' "a 104 MHz base clock (ratio 1.04) makes the kernel's 5053 into 5255 +- 1"
+hend
+hstart SRS_BASE_CLOCK_MHZ=100
+hcmd "realmhz 5053"
+r 'abs(d["mhz"] - 5053) <= 1' "a 100 MHz base clock: 5053 stays"
+hend
+
+echo "== test-mode-safe"
+hstart SRS_BURNERD_SOCKET=
+unset_sock() { :; }
+printf '%s\n' dbegin "bset 0 - -1 -1" statusd | env -u SRS_BURNERD_SOCKET "$HARN" >"$TMP/tm.json" 2>/dev/null
+js "$TMP/tm.json" 1 'd["rc"] == 2 and d["code"] == "test-mode"' && js "$TMP/tm.json" 3 'd["rc"] == -1' && ok "SRS_TESTING=1 without a test socket: begin and status send nothing (not sent, test-mode)" || { bad "test mode"; cat "$TMP/tm.json"; }
+hend
+[ ! -s "$TMP/herr" ] && ok "(nothing on standard error)" || { bad "stderr"; cat "$TMP/herr"; }
+
+stop
+[ "$fail" = 0 ] && echo "cpu-write-test: ALL OK" || echo "cpu-write-test: FAILED"
+srs_rt_check || fail=1
+exit $fail

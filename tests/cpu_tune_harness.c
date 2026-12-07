@@ -8,6 +8,9 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "cpu_tune.h"
+#ifdef CTUNE_D_HARNESS
+#include "load_gate.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,6 +51,30 @@ static void sess(const ctune_session *s)
     for (i = 0; i < s->differs_n; i++) printf("%s[%d,%d,%d]", i ? "," : "", s->differs_core[i], s->differs_want[i], s->differs_got[i] == CTUNE_NONE ? -999 : s->differs_got[i]);
     putchar(']');
 }
+
+#ifdef CTUNE_D_HARNESS
+/* chain D (4.0 Task 8): built only with -DCTUNE_D_HARNESS (make's cpu-write-harness); A's harness stays as it was. The load gate's in-process
+   probes are stand-ins (their own tests cover the real ones): LG_FAKE_BURN / LG_FAKE_GPU = 1 */
+int burn_active(void) { const char *v = getenv("LG_FAKE_BURN"); return v && !strcmp(v, "1"); }
+int gpu_busy(void) { const char *v = getenv("LG_FAKE_GPU"); return v && !strcmp(v, "1"); }
+int gtr_running(int *pid, char *run, size_t rn) { if (pid) *pid = 0; if (rn) run[0] = 0; return 0; }
+static void dsess(const ctune_session *s)
+{
+    int i;
+    printf(",\"boost_ok\":%d,\"boost_code\":", s->boost_ok); jstr(s->boost_code);
+    printf(",\"boost_ask\":%d,\"boost_why\":", s->boost_ask); jstr(s->boost_why);
+    printf(",\"pstools\":"); jstr(s->pstools);
+    printf(",\"epp_locked\":%d,\"vstart_boost\":%d,\"vstart_epp\":", s->epp_locked, s->dinit ? s->v_start.boost : -9); jstr(s->dinit ? s->v_start.epp : "");
+    printf(",\"vstart_max\":[");
+    for (i = 0; s->dinit && i < s->v_start.n; i++) printf("%s%d", i ? "," : "", s->v_start.max_mhz[i]);
+    printf("],\"vcur_boost\":%d,\"vcur_epp\":", s->dinit ? s->v_cur.boost : -9); jstr(s->dinit ? s->v_cur.epp : "");
+    printf(",\"vcur_max\":[");
+    for (i = 0; s->dinit && i < s->v_cur.n; i++) printf("%s%d", i ? "," : "", s->v_cur.max_mhz[i]);
+    printf("],\"vcur_co\":[");
+    for (i = 0; s->dinit && i < s->v_cur.n; i++) printf("%s%d", i ? "," : "", s->v_cur.co[i] == CS_CO_NONE ? -999 : s->v_cur.co[i]);
+    printf("]");
+}
+#endif
 
 int main(void)
 {
@@ -115,6 +142,52 @@ int main(void)
         } else if (!strcmp(w[0], "cancel")) { ctune_cancel(s); }
         else if (!strcmp(w[0], "isreal") && nw > 2) printf(",\"rc\":%d", ctune_sock_is_real(w[1], w[2]));
         else if (!strcmp(w[0], "sleep") && nw > 1) usleep((useconds_t)atoi(w[1]) * 1000);
+#ifdef CTUNE_D_HARNESS
+        else if (!strcmp(w[0], "bset") && nw >= 5) {   /* bset BOOST EPP|- MAXMHZ CORE [ignore] */
+            ctune_values *rv = calloc(1, sizeof *rv);
+            int k;
+            rc = ctune_boost_set(s, atoi(w[1]), strcmp(w[2], "-") ? w[2] : NULL, atoi(w[3]), atoi(w[4]), nw > 5 && !strcmp(w[5], "ignore"), rv);
+            printf(",\"rc\":%d,\"rb_boost\":%d,\"rb_epp\":", rc, rv->boost); jstr(rv->epp);
+            printf(",\"rb_max\":[");
+            for (k = 0; k < rv->n; k++) printf("%s%d", k ? "," : "", rv->max_mhz[k]);
+            printf("]"); sess(s); dsess(s); free(rv);
+        } else if (!strcmp(w[0], "setco") && nw >= 3) {   /* a CO set, then the client keeps it for the drift */
+            memset(rb, 0, sizeof *rb);
+            rc = ctune_set(s, atoi(w[1]), atoi(w[2]), 0, rb);
+            if (rc == CTUNE_OK) ctune_cur_co(s, atoi(w[1]), rb);
+            printf(",\"rc\":%d", rc); sess(s); dsess(s);
+        } else if (!strcmp(w[0], "dbegin")) { rc = ctune_begin_accept(s, 0, 0, nw > 1 && !strcmp(w[1], "accept")); printf(",\"rc\":%d", rc); sess(s); dsess(s); }
+        else if (!strcmp(w[0], "dshow")) { sess(s); dsess(s); }
+        else if (!strcmp(w[0], "taketest") && nw >= 2) {   /* taketest JSON-without-spaces: the begin boost block parser on its own */
+            char *t = line + strlen(w[0]) + 1;
+            memset(s, 0, sizeof *s);
+            ctd_begin_take(s, t);
+            sess(s); dsess(s);
+        } else if (!strcmp(w[0], "statusd")) {
+            memset(v, 0, sizeof *v);
+            rc = ctune_status_d(v);
+            printf(",\"rc\":%d,\"boost_write_ok\":%d,\"boost_why\":", rc, v->boost_write_ok); jstr(v->boost_why);
+            printf(",\"agreement_needed\":%d,\"prev_kinds\":", v->agreement_needed); jstr(v->prev_kinds);
+            printf(",\"live_have\":%d,\"prev_boost\":%d", v->live_have, v->prev_set.boost);
+        } else if (!strcmp(w[0], "programs")) {
+            char a[400], b2[400];
+            rc = ctune_programs(a, sizeof a, b2, sizeof b2);
+            printf(",\"rc\":%d,\"pstate\":", rc); jstr(a); printf(",\"cooler\":"); jstr(b2);
+        } else if (!strcmp(w[0], "drift")) {
+            char b2[600];
+            rc = ctune_drift(s, b2, sizeof b2);
+            printf(",\"rc\":%d,\"text\":", rc); jstr(b2);
+        } else if (!strcmp(w[0], "qopen")) { rc = ctune_quiet_open(); printf(",\"rc\":%d,\"why\":", rc); jstr(ctune_quiet_why()); }
+        else if (!strcmp(w[0], "qleft")) { rc = ctune_quiet_left(); printf(",\"rc\":%d,\"why\":", rc); jstr(ctune_quiet_why()); }
+        else if (!strcmp(w[0], "qclose")) { ctune_quiet_close(); }
+        else if (!strcmp(w[0], "live")) { printf(",\"note\":"); jstr(ctune_live_note()); }
+        else if (!strcmp(w[0], "wlock")) { char why[300]; rc = ctune_write_lock(why, sizeof why); printf(",\"rc\":%d,\"why\":", rc); jstr(why); }
+        else if (!strcmp(w[0], "wunlock")) { ctune_write_unlock(); }
+        else if (!strcmp(w[0], "wblocked")) { char why[400]; rc = ctune_write_blocked(why, sizeof why); printf(",\"rc\":%d,\"why\":", rc); jstr(why); }
+        else if (!strcmp(w[0], "wask")) { char why[400]; rc = ctune_write_ask(why, sizeof why); printf(",\"rc\":%d,\"why\":", rc); jstr(why); }
+        else if (!strcmp(w[0], "lgb") && nw > 1) { char why[400]; rc = lg_blocked(atoi(w[1]), why, sizeof why); printf(",\"rc\":%d,\"why\":", rc); jstr(why); }
+        else if (!strcmp(w[0], "realmhz") && nw > 1) printf(",\"mhz\":%.1f", ctune_real_mhz(atoi(w[1])));
+#endif
         else printf(",\"error\":\"unknown command\"");
         printf("}\n");
     }

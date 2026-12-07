@@ -12,12 +12,19 @@
 #include "cpu_agree.h"
 #include "cpu_tune.h"
 #include "burnerd_session.h"   /* BS_HEARTBEAT_TIMEOUT_MS only */
+#include "cpu_clock.h"
+#include "load_gate.h"
+#include "mce_watch.h"
+#include "run_record.h"
 #include "runenv.h"
 #include "tjson.h"
 
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <strings.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -478,6 +485,7 @@ static int begin_once(ctune_session *s, int ignore_smu_tool, int co_floor, int a
         s->cap = cp;
     }
     tj_text(tj_key(res, "smu_tools"), s->tools, sizeof s->tools);
+    ctd_begin_take(s, res);  /* chain D: begin's boost block */
     s->open = 1;
     s->ok_ms = now_ms();
     free(line);
@@ -856,3 +864,668 @@ const char *ctune_agreement_par(int i, const char **head)
     if (head) *head = cpu_agreement[i].head;
     return cpu_agreement[i].text;
 }
+
+/* ====================================================================================================================================
+ * chain D (4.0 CPU writes, Task 8; RQ-D11): appended. Everything below is D's. See cpu_tune.h.
+ * ==================================================================================================================================== */
+void ctune_values_clear(ctune_values *v)
+{
+    int i;
+    memset(v, 0, sizeof *v);
+    v->boost = -1;
+    for (i = 0; i < CT_MAX_CORES; i++) { v->co[i] = CS_CO_NONE; v->max_mhz[i] = -1; v->core[i] = i; }
+    for (i = 0; i < CS_LIM_N; i++) v->lim[i] = -1;
+}
+
+static void ctd_init(ctune_session *s)
+{
+    if (s->dinit) return;
+    ctune_values_clear(&s->v_start);
+    ctune_values_clear(&s->v_cur);
+    s->dinit = 1;
+}
+
+/* {"boost":B|null,"epp":"w","cores":[{"core":N,"max_mhz":M ...}]} -> v. 1 = boost 0/1 and at least one core read; 0 = not (v still cleared) */
+static int ctd_state(const char *st, ctune_values *v, int *epp_locked, char *epp_why, size_t wn)
+{
+    const char *arr, *e, *b;
+    int i, x, ncore = 0;
+    ctune_values_clear(v);
+    if (epp_locked) *epp_locked = 0;
+    if (epp_why && wn) epp_why[0] = 0;
+    if (!is_obj(st)) return 0;
+    b = tj_key(st, "boost");
+    if (b && present(st, "boost") && tj_num(b, &x) && (x == 0 || x == 1)) v->boost = x;
+    tj_text(tj_key(st, "epp"), v->epp, sizeof v->epp);
+    if (epp_locked) *epp_locked = flag(st, "epp_locked");
+    if (epp_why && wn) tj_text(tj_key(st, "epp_why"), epp_why, wn);
+    arr = tj_key(st, "cores");
+    for (i = 0; is_arr(arr) && i < CT_MAX_CORES && (e = tj_at(arr, i)); i++) {
+        int c, m;
+        if (!num(e, "core", &c) || !num(e, "max_mhz", &m) || c < 0 || c >= CT_MAX_CORES || m < 0) { ncore = 0; break; }
+        v->max_mhz[c] = m;
+        if (c + 1 > ncore) ncore = c + 1;
+    }
+    v->n = ncore;
+    return v->boost >= 0 && ncore > 0;
+}
+
+void ctd_begin_take(ctune_session *s, const char *res)
+{
+    const char *b = tj_key(res, "boost");
+    char code[48] = "";
+    ctd_init(s);
+    s->boost_ok = 0;
+    s->boost_ask = 0;
+    s->boost_code[0] = 0;
+    tj_text(tj_key(res, "boost_why"), s->boost_why, sizeof s->boost_why);
+    tj_text(tj_key(res, "boost_code"), code, sizeof code);
+    if (present(res, "boost") && is_obj(b)) {
+        s->boost_ok = ctd_state(b, &s->v_start, &s->epp_locked, s->epp_why, sizeof s->epp_why);
+        if (!s->boost_ok) {   /* a block that cannot be read: never a part of the session */
+            ctune_values_clear(&s->v_start);
+            cpy(s->boost_code, sizeof s->boost_code, "unreadable");
+            cpy(s->boost_why, sizeof s->boost_why, "the service's boost block of the begin answer could not be read, so boost, EPP and the highest clock are not changed in this session");
+        }
+        return;
+    }
+    /* no boost part: only the exact words below are taken; anything else (or nothing) is "unknown", never a question */
+    if (!strcmp(code, "cpu-boost-not-reset")) { cpy(s->boost_code, sizeof s->boost_code, code); s->boost_ask = 1; }
+    else if (!strcmp(code, "boost-read-only") || !strcmp(code, "state-unwritable")) cpy(s->boost_code, sizeof s->boost_code, code);
+    else cpy(s->boost_code, sizeof s->boost_code, "unknown");
+    if (!s->boost_why[0]) cpy(s->boost_why, sizeof s->boost_why, "this session has no boost part (the service did not say why)");
+}
+
+void ctune_cur_co(ctune_session *s, int core, const cs_read *rb)
+{
+    int i, co;
+    if (core < 0 || core >= CT_MAX_CORES || !rb || rb->state != COS_OK) return;
+    ctd_init(s);
+    for (i = 0; i < CT_MAX_CORES; i++) if ((i == core || s->v_cur.co[i] != CS_CO_NONE) && cs_co_of(rb, i, &co)) s->v_cur.co[i] = co;
+    if (s->v_cur.n < core + 1) s->v_cur.n = core + 1;
+}
+
+/* ------------------------------------------------------------------ status, chain D's members */
+static int ctd_join_kinds(const char *kinds, char *out, size_t n)
+{
+    int i, k = 0;
+    const char *e;
+    size_t l = 0;
+    out[0] = 0;
+    for (i = 0; is_arr(kinds) && i < 8 && (e = tj_at(kinds, i)); i++) {
+        char kk[16] = "";
+        tj_text(tj_key(e, "kind"), kk, sizeof kk);
+        if (!kk[0]) continue;
+        l += (size_t)snprintf(out + l, n - l, "%s%s", k ? "," : "", kk);
+        k++;
+        if (l + 20 >= n) break;
+    }
+    return k;
+}
+
+int ctune_status_d(ctune_svc *v)
+{
+    char *line = NULL, code[48] = "", msg[300] = "";
+    const char *res, *cpu, *x, *bo;
+    int rc = ctune_status(v), ok = 0;
+    v->boost_write_ok = v->lim_write_ok = 0;
+    v->boost_why[0] = v->lim_why[0] = v->prev_kinds[0] = 0;
+    v->agreement_needed = 0;
+    v->live_have = 0;
+    ctune_values_clear(&v->prev_set);
+    ctune_values_clear(&v->live);
+    if (rc) return rc;
+    cpy(v->boost_why, sizeof v->boost_why, "the service's boost status could not be read");
+    cpy(v->lim_why, sizeof v->lim_why, "this service has no limits status");
+    if (ct_call(status_req, CTU_WAIT_STATUS_MS, &line, code, sizeof code, msg, sizeof msg) || !answer_ok(line, &ok) || !ok) { free(line); return 0; }
+    res = tj_key(line, "result");
+    cpu = tj_key(res, "cpu");
+    if (!is_obj(cpu)) { free(line); return 0; }
+    num(cpu, "agreement_needed", &v->agreement_needed);
+    bo = tj_key(cpu, "boost");
+    if (is_obj(bo)) {
+        char w[16] = "";
+        tj_text(tj_key(bo, "write"), w, sizeof w);
+        v->boost_write_ok = !strcmp(w, "ok");   /* anything else is read-only */
+        tj_text(tj_key(bo, "why"), v->boost_why, sizeof v->boost_why);
+        if (!v->boost_write_ok && !v->boost_why[0]) cpy(v->boost_why, sizeof v->boost_why, "the service does not say why boost is read-only");
+    } else cpy(v->boost_why, sizeof v->boost_why, "this service has no boost status (an older one)");
+    x = tj_key(cpu, "limits");
+    if (is_obj(x)) {
+        char w[16] = "";
+        tj_text(tj_key(x, "write"), w, sizeof w);
+        v->lim_write_ok = !strcmp(w, "ok");
+        tj_text(tj_key(x, "why"), v->lim_why, sizeof v->lim_why);
+    }
+    x = tj_key(cpu, "last_return");
+    if (is_obj(x)) ctd_join_kinds(tj_key(x, "kinds"), v->prev_kinds, sizeof v->prev_kinds);
+    x = tj_key(cpu, "earlier_boot");
+    if (is_obj(x) && is_obj(tj_key(x, "boost")) && is_obj(tj_key(tj_key(x, "boost"), "cur"))) ctd_state(tj_key(tj_key(x, "boost"), "cur"), &v->prev_set, NULL, NULL, 0);
+    /* the live values: what differs from the open session's start */
+    x = tj_key(cpu, "session");
+    if (is_obj(x)) {
+        const char *cs = tj_key(x, "cores"), *e;
+        ctune_values st, cu;
+        int i, any = 0;
+        ctune_values_clear(&st);
+        ctune_values_clear(&cu);
+        v->live_have = 1;
+        for (i = 0; is_arr(cs) && i < CT_MAX_CORES && (e = tj_at(cs, i)); i++) {
+            int c, a, b2;
+            if (!num(e, "core", &c) || !num(e, "start", &a) || !num(e, "cur", &b2) || c < 0 || c >= CT_MAX_CORES) break;
+            if (a != b2) { v->live.co[c] = b2; any = 1; }
+            if (v->live.n < c + 1) v->live.n = c + 1;
+        }
+        if (is_obj(bo) && is_obj(tj_key(bo, "start")) && is_obj(tj_key(bo, "cur")) &&
+            ctd_state(tj_key(bo, "start"), &st, NULL, NULL, 0) && ctd_state(tj_key(bo, "cur"), &cu, NULL, NULL, 0)) {
+            if (st.boost != cu.boost) { v->live.boost = cu.boost; any = 1; }
+            if (st.epp[0] && strcmp(st.epp, cu.epp)) { cpy(v->live.epp, sizeof v->live.epp, cu.epp); any = 1; }
+            {   /* a boost change moves every highest clock to the new top: those are not SRS's own settings. Only a core below the top is one */
+                int top = 0;
+                for (i = 0; i < cu.n && i < CT_MAX_CORES; i++) if (cu.max_mhz[i] > top) top = cu.max_mhz[i];
+                for (i = 0; i < cu.n && i < CT_MAX_CORES; i++)
+                    if (st.max_mhz[i] >= 0 && cu.max_mhz[i] >= 0 && st.max_mhz[i] != cu.max_mhz[i] && (st.boost == cu.boost || cu.max_mhz[i] < top)) {
+                        v->live.max_mhz[i] = cu.max_mhz[i];
+                        any = 1;
+                        if (v->live.n < i + 1) v->live.n = i + 1;
+                    }
+            }
+        }
+        if (!any) v->live_have = 1;   /* a session is open, nothing differs (live.* stay "not set") */
+    }
+    free(line);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ cpu_boost_set */
+static int ctd_word_ok(const char *w)
+{
+    size_t i, l = strlen(w);
+    if (l < 1 || l >= CPW_EPP_MAX) return 0;
+    for (i = 0; i < l; i++) if (!((w[i] >= 'a' && w[i] <= 'z') || w[i] == '_')) return 0;
+    return 1;
+}
+
+int ctune_boost_set(ctune_session *s, int boost, const char *epp, int max_mhz, int core, int ignore_pstate_tool, ctune_values *rb)
+{
+    char req[400], *line = NULL, c[48] = "", err[300] = "";
+    const char *res;
+    int rc, ok = 0, i, bad = 0;
+    size_t l;
+    ctune_values got;
+    if (rb) ctune_values_clear(rb);
+    clear_report(s);
+    if (!s->open) {
+        cpy(s->code, sizeof s->code, "no-session");
+        cpy(s->msg, sizeof s->msg, "no CPU session is open here: nothing was sent");
+        return CTUNE_NOT_SENT;
+    }
+    if (epp && !*epp) epp = NULL;
+    if (boost < -1 || boost > 1 || (epp && !ctd_word_ok(epp)) || (max_mhz != -1 && (max_mhz < 100 || max_mhz > 10000)) ||
+        (core < -1 || core >= CT_MAX_CORES) || (max_mhz == -1 && core != -1) || (boost == -1 && !epp && max_mhz == -1)) {
+        cpy(s->code, sizeof s->code, "bad-request");
+        cpy(s->msg, sizeof s->msg, "boost 0 or 1, an EPP word, a highest clock of 100 to 10000 MHz (and a core number with it): nothing was sent");
+        return CTUNE_REFUSED;
+    }
+    ctd_init(s);
+    l = (size_t)snprintf(req, sizeof req, "{\"method\":\"cpu_boost_set\",\"session\":\"%s\"", s->token);
+    if (boost >= 0) l += (size_t)snprintf(req + l, sizeof req - l, ",\"boost\":%s", boost ? "true" : "false");
+    if (epp) l += (size_t)snprintf(req + l, sizeof req - l, ",\"epp\":\"%s\"", epp);
+    if (max_mhz != -1) {
+        l += (size_t)snprintf(req + l, sizeof req - l, ",\"max_mhz\":%d", max_mhz);
+        if (core >= 0) l += (size_t)snprintf(req + l, sizeof req - l, ",\"core\":%d", core);
+    }
+    if (ignore_pstate_tool) l += (size_t)snprintf(req + l, sizeof req - l, ",\"ignore_pstate_tool\":true");
+    snprintf(req + l, sizeof req - l, "}\n");
+    if ((rc = ct_call(req, CTU_WAIT_SET_MS, &line, s->code, sizeof s->code, s->msg, sizeof s->msg))) return rc;
+    if (!answer_ok(line, &ok)) {
+        unreadable(s->code, sizeof s->code, s->msg, sizeof s->msg, "a boost / EPP / highest-clock change");
+        free(line);
+        return CTUNE_UNKNOWN;
+    }
+    if (ok) {
+        res = tj_key(line, "result");
+        bad = !ctd_state(tj_key(res, "boost"), &got, NULL, NULL, 0);
+        if (!bad && ((boost >= 0 && got.boost != boost) || (epp && strcmp(got.epp, epp)))) bad = 1;   /* defence in depth: the read-back must say what was asked */
+        if (!bad && max_mhz != -1) for (i = 0; i < got.n; i++) if ((core < 0 || core == i) && got.max_mhz[i] < 0) bad = 1;
+        if (bad) {
+            unreadable(s->code, sizeof s->code, s->msg, sizeof s->msg, "a boost / EPP / highest-clock change");
+            free(line);
+            return CTUNE_UNKNOWN;   /* the session is held: end it */
+        }
+        if (rb) *rb = got;
+        /* cur: only the items SRS has set, refreshed from this whole read-back (a boost write moves every highest clock) */
+        if (boost >= 0 || s->v_cur.boost >= 0) s->v_cur.boost = got.boost;
+        if (epp || s->v_cur.epp[0]) cpy(s->v_cur.epp, sizeof s->v_cur.epp, got.epp);
+        for (i = 0; i < CT_MAX_CORES && i < got.n; i++)
+            if (s->v_cur.max_mhz[i] >= 0 || (max_mhz != -1 && (core < 0 || core == i))) s->v_cur.max_mhz[i] = got.max_mhz[i];
+        if (s->v_cur.n < got.n) s->v_cur.n = got.n;
+        if (ignore_pstate_tool) { char run[96] = ""; ctune_programs(run, sizeof run, c, 1); cpy(s->pstools, sizeof s->pstools, run); }
+        s->ok_ms = now_ms();
+        s->hb_fail = 0;
+        free(line);
+        return CTUNE_OK;
+    }
+    take_error(s, line);
+    tj_text(tj_key(line, "code"), c, sizeof c);
+    tj_text(tj_key(line, "error"), err, sizeof err);
+    if (strstr(err, "unknown method")) {   /* a service older than 1.9 */
+        cpy(s->code, sizeof s->code, "old-service");
+        cpy(s->msg, sizeof s->msg, "the SRS service running is an older one that cannot change these settings; it is replaced at its next start");
+        free(line);
+        return CTUNE_REFUSED;
+    }
+    if (!strcmp(c, "readback-mismatch") || !strcmp(c, "write-failed") || present(line, "returned")) {   /* a safety stop: the session ended */
+        s->returned = flag(line, "returned");
+        cpy(s->reason, sizeof s->reason, s->msg);
+        take_return_extras(s, line);
+        s->open = 0;
+        free(line);
+        if (!s->returned) {
+            char keep[700];
+            cpy(keep, sizeof keep, s->msg);
+            rc = ctune_return_check(s);
+            if (rc == CTUNE_CHECK_UNREAD) cpy(s->msg, sizeof s->msg, keep);
+            else if (rc == CTUNE_CHECK_HELD) return CTUNE_UNKNOWN;
+        }
+        return CTUNE_STOPPED;
+    }
+    free(line);
+    if (!strcmp(c, "cpu-session-returning")) { s->returning = 1; return CTUNE_REFUSED; }
+    if (!strcmp(c, "no-session") || !strcmp(c, "not-yours")) {
+        s->open = 0;
+        if (ctune_return_check(s) == CTUNE_CHECK_HELD) return CTUNE_UNKNOWN;
+        return CTUNE_LOST;
+    }
+    /* the refusals D's dispatch gives only after the service's own session check: they say the session lives */
+    if (!strcmp(c, "boost-read-only") || !strcmp(c, "epp-locked") || !strcmp(c, "epp-unknown") || !strcmp(c, "no-such-core") || !strcmp(c, "max-start-unknown") ||
+        !strcmp(c, "outside-limits") || !strcmp(c, "pstate-tool-running") || !strcmp(c, "pstate-tool-new") || !strcmp(c, "sysfs-refused") || !strcmp(c, "state-unwritable"))
+        s->ok_ms = now_ms();
+    if (!strcmp(c, "pstate-tool-running") || !strcmp(c, "pstate-tool-new")) s->ask = CTUNE_ASK_PSTATE_TOOL;   /* never carried: the next call asks again */
+    return CTUNE_REFUSED;
+}
+
+/* ------------------------------------------------------------------ program scans (read only) */
+/* the links under ROOT/etc/systemd/system/NAME.wants whose unit name STARTS with one of words: only a look. Count, or -1 when the folder cannot be looked into */
+static int ctd_boot_units(const char *root, const char *const *words, int nw, char names[CTU_MAX_BOOT][CTU_NAME])
+{
+    char base[600], dir[900], p[1100];
+    DIR *d, *w;
+    struct dirent *e, *f;
+    int n = 0, i, k, fail = 0;
+    snprintf(base, sizeof base, "%s/etc/systemd/system", root);
+    if (!(d = opendir(base))) return errno == ENOENT ? 0 : -1;
+    while ((e = readdir(d))) {
+        size_t l = strlen(e->d_name);
+        if (l < 6 || strcmp(e->d_name + l - 6, ".wants") || l + strlen(base) + 2 > sizeof dir) continue;
+        snprintf(dir, sizeof dir, "%s/%s", base, e->d_name);
+        if (!(w = opendir(dir))) { if (errno != ENOENT) fail = 1; continue; }
+        while ((f = readdir(w))) {
+            struct stat sb;
+            for (k = 0; k < nw; k++) if (!strncasecmp(f->d_name, words[k], strlen(words[k]))) break;
+            if (k == nw) continue;
+            snprintf(p, sizeof p, "%s/%s", dir, f->d_name);
+            if (lstat(p, &sb) || !S_ISLNK(sb.st_mode)) continue;
+            for (i = 0; i < n; i++) if (!strncmp(names[i], f->d_name, CTU_NAME - 1)) break;
+            if (i == n && n < CTU_MAX_BOOT) cpy(names[n++], CTU_NAME, f->d_name);
+        }
+        closedir(w);
+    }
+    closedir(d);
+    if (fail) return -1;
+    qsort(names, (size_t)n, CTU_NAME, by_name);
+    return n;
+}
+
+static int ctd_proc_comm(const char *root, const char *comm)
+{
+    char p[600], cm[32];
+    DIR *d;
+    struct dirent *e;
+    int hit = 0;
+    snprintf(p, sizeof p, "%s/proc", root);
+    if (!(d = opendir(p))) return 0;
+    while (!hit && (e = readdir(d))) {
+        char *end;
+        long pid = strtol(e->d_name, &end, 10);
+        int fd;
+        ssize_t r;
+        if (*end || pid <= 0 || pid == (long)getpid()) continue;
+        snprintf(p, sizeof p, "%s/proc/%ld/comm", root, pid);
+        if ((fd = open(p, O_RDONLY | O_CLOEXEC)) < 0) continue;
+        r = read(fd, cm, sizeof cm - 1);
+        close(fd);
+        if (r <= 0) continue;
+        cm[r] = 0;
+        cm[strcspn(cm, "\n")] = 0;
+        hit = !strcmp(cm, comm);
+    }
+    closedir(d);
+    return hit;
+}
+
+/* "run" plus the enabled units not already named, as "name (enabled at boot)" */
+static void ctd_join_enabled(char *out, size_t n, const char *run, char names[CTU_MAX_BOOT][CTU_NAME], int nn)
+{
+    int i;
+    size_t l = (size_t)snprintf(out, n, "%s", run);
+    for (i = 0; i < nn && l + 40 < n; i++) {
+        char b[CTU_NAME];
+        char *dot;
+        cpy(b, sizeof b, names[i]);
+        if ((dot = strstr(b, ".service"))) *dot = 0;
+        if (run[0] && strcasestr(run, b)) continue;
+        l += (size_t)snprintf(out + l, n - l, "%s%s (enabled at boot)", l ? ", " : "", b);
+    }
+}
+
+int ctune_programs(char *pstate, size_t pn, char *cooler, size_t cn)
+{
+    static const char *const pw[] = { "power-profiles-daemon", "tuned", "auto-cpufreq", "tlp", "system76-power", "cpupower-gui", "gamemode", "corectrl" };
+    static const char *const cw[] = { "coolercontrold" };
+    const char *root = ct_root(), *why = NULL;
+    char (*names)[CTU_NAME] = NULL;
+    char run[400] = "", un[200];
+    int nn = 0, nb;
+    if (pn) pstate[0] = 0;
+    if (cn) cooler[0] = 0;
+    if (srs_runenv_get()->sandbox) why = "SRS runs inside a sandbox, which hides the PC's programs and units";
+    else if (!root) why = "a test with no made-up root: nothing real is looked at";
+    else {
+        DIR *d;
+        char pr[700];
+        snprintf(pr, sizeof pr, "%s/proc", root);
+        if (!(d = opendir(pr))) why = "the list of running programs cannot be opened";
+        else closedir(d);
+    }
+    if (why) {
+        snprintf(un, sizeof un, "unknown - could not check (%s)", why);
+        if (pn) cpy(pstate, pn, un);
+        if (cn) cpy(cooler, cn, un);
+        return -1;
+    }
+    if (!(names = calloc(CTU_MAX_BOOT, CTU_NAME))) {
+        if (pn) cpy(pstate, pn, "unknown - could not check (out of memory)");
+        if (cn) cpy(cooler, cn, "unknown - could not check (out of memory)");
+        return -1;
+    }
+    cpw_pstate_programs(root, run, sizeof run);
+    nb = ctd_boot_units(root, pw, (int)(sizeof pw / sizeof pw[0]), names);
+    if (nb < 0) {
+        snprintf(un, sizeof un, "%s%sunknown - the folder of enabled units cannot be read", run, run[0] ? ", " : "");
+        if (pn) cpy(pstate, pn, un);
+    } else if (pn) ctd_join_enabled(pstate, pn, run, names, nb);
+    run[0] = 0;
+    if (ctd_proc_comm(root, "coolercontrold")) cpy(run, sizeof run, "CoolerControl (coolercontrold)");
+    nn = ctd_boot_units(root, cw, 1, names);
+    if (nn < 0) {
+        snprintf(un, sizeof un, "%s%sunknown - the folder of enabled units cannot be read", run, run[0] ? ", " : "");
+        if (cn) cpy(cooler, cn, un);
+    } else if (cn) ctd_join_enabled(cooler, cn, run, names, nn);
+    free(names);
+    {
+        int found = (pn && pstate[0] && strncmp(pstate, "unknown", 7)) || (cn && cooler[0] && strncmp(cooler, "unknown", 7));
+        int unk = (nb < 0) || (nn < 0);
+        return found ? 1 : unk ? -1 : 0;
+    }
+}
+
+/* ------------------------------------------------------------------ drift (read only, never fights) */
+int ctune_drift(const ctune_session *s, char *b, size_t n)
+{
+    const char *root = ct_root();
+    cpw_ps_state *f = NULL;
+    cs_read *co = NULL;
+    int i, cnt = 0, unk = 0, want_ps, want_co = 0;
+    size_t l = 0;
+    char note[200] = "";
+    if (n) b[0] = 0;
+    if (!s->dinit) return 0;
+    want_ps = s->v_cur.boost >= 0 || s->v_cur.epp[0];
+    for (i = 0; i < CT_MAX_CORES; i++) {
+        if (s->v_cur.max_mhz[i] >= 0) want_ps = 1;
+        if (s->v_cur.co[i] != CS_CO_NONE) want_co = 1;
+    }
+    if (!want_ps && !want_co) return 0;
+    if (!root || srs_runenv_get()->sandbox) { snprintf(b, n, "could not check what changed: %s", root ? "SRS runs inside a sandbox" : "a test with no made-up root"); return -1; }
+#define DR(...) do { l += (size_t)snprintf(b + l, l < n ? n - l : 0, __VA_ARGS__); cnt++; } while (0)
+    if (want_ps) {
+        f = malloc(sizeof *f);
+        if (!f || cpw_ps_read(root, f) < 0 || !f->usable) { unk = 1; snprintf(note, sizeof note, "the power files could not be read"); }
+        else {
+            if (s->v_cur.boost >= 0 && f->boost != s->v_cur.boost) DR("%sboost now reads %d (SRS set %d)", l ? "; " : "", f->boost, s->v_cur.boost);
+            if (s->v_cur.epp[0] && (f->epp_mixed || strcmp(f->epp, s->v_cur.epp))) DR("%sEPP now reads %s (SRS set %s)", l ? "; " : "", f->epp_mixed ? "different words" : f->epp, s->v_cur.epp);
+            for (i = 0; i < CT_MAX_CORES; i++) {
+                long mhz;
+                if (s->v_cur.max_mhz[i] < 0) continue;
+                mhz = i < f->n && f->max_khz[i] > 0 ? (f->max_khz[i] + 500) / 1000 : -1;
+                if (mhz < 0 || labs(mhz - s->v_cur.max_mhz[i]) > CPW_MAX_TOL_KHZ / 1000)
+                    DR("%sCore %d's highest clock now reads %s (SRS set %d MHz)", l ? "; " : "", i, mhz < 0 ? "unreadable" : "a different value", s->v_cur.max_mhz[i]);
+            }
+        }
+    }
+    if (want_co) {
+        int v;
+        co = calloc(1, sizeof *co);
+        if (!co) { unk = 1; snprintf(note, sizeof note, "out of memory"); }
+        else {
+            gtune_cpu_co(co);
+            if (co->state != COS_OK) { unk = 1; snprintf(note, sizeof note, "the CO values could not be read%s%s", co->why[0] ? ": " : "", co->why); }
+            else for (i = 0; i < CT_MAX_CORES; i++)
+                if (s->v_cur.co[i] != CS_CO_NONE && (!cs_co_of(co, i, &v) || v != s->v_cur.co[i]))
+                    DR("%sCore %d's CO now reads %d (SRS set %d)", l ? "; " : "", i, cs_co_of(co, i, &v) ? v : 0, s->v_cur.co[i]);
+        }
+    }
+#undef DR
+    free(f);
+    free(co);
+    if (cnt == 0 && unk) { snprintf(b, n, "could not check what changed: %s", note); return -1; }
+    if (unk && l + 3 < n) snprintf(b + l, n - l, "; (part could not be checked: %s)", note);
+    return cnt;
+}
+
+/* ------------------------------------------------------------------ the machine-check quiet gate (client side; R-5, AM-1) */
+#define CTU_QUIET_MS 15000
+static pthread_mutex_t qmu = PTHREAD_MUTEX_INITIALIZER;
+static mce_watch *q_w;
+static long long q_last_ms;        /* CLOCK_MONOTONIC ms of the last machine-check line (seen, or computed from the kept log's age); 0 = none */
+static char q_why[300] = "unknown: the machine-check watch is not open";
+
+static int quiet_wait_ms(void)
+{
+    const char *e = testing_on() ? getenv("SRS_TEST_CPUTUNE_QUIET_MS") : NULL;
+    long v = e ? strtol(e, NULL, 10) : 0;
+    return v >= 100 && v <= CTU_QUIET_MS ? (int)v : CTU_QUIET_MS;
+}
+
+/* the uptime in microseconds (the made-up root's /proc/uptime in a test); -1 = not readable */
+static long long uptime_us(const char *root)
+{
+    char p[700], b[64];
+    int fd;
+    ssize_t r;
+    double up;
+    snprintf(p, sizeof p, "%s/proc/uptime", root ? root : "");
+    if ((fd = open(p, O_RDONLY | O_CLOEXEC)) < 0) return -1;
+    r = read(fd, b, sizeof b - 1);
+    close(fd);
+    if (r <= 0) return -1;
+    b[r] = 0;
+    up = strtod(b, NULL);
+    return up > 0 ? (long long)(up * 1e6) : -1;
+}
+
+/* the kept kernel log, read once from its start: text, or NULL (why) */
+static char *kept_text(const char *path, char *why, size_t wn)
+{
+    size_t cap = 1 << 16, len = 0, max = 4u << 20;
+    char *t = malloc(cap), rec[8192 + 1];
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC), isdev = !strcmp(path, "/dev/kmsg");
+    if (!t || fd < 0) { snprintf(why, wn, "the kept kernel log cannot be read (%s)", fd < 0 ? strerror(errno) : "out of memory"); free(t); if (fd >= 0) close(fd); return NULL; }
+    for (;;) {
+        ssize_t r = read(fd, rec, isdev ? sizeof rec - 1 : sizeof rec - 1);
+        if (r < 0 && errno == EPIPE) continue;   /* /dev/kmsg: records were overwritten; the next one is the oldest left */
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) { if (r < 0 && errno != EAGAIN) { snprintf(why, wn, "the kept kernel log cannot be read (%s)", strerror(errno)); free(t); close(fd); return NULL; } break; }
+        if (len + (size_t)r + 2 > cap) {
+            char *nt;
+            if (cap >= max) break;
+            nt = realloc(t, cap *= 2);
+            if (!nt) { free(t); close(fd); snprintf(why, wn, "out of memory"); return NULL; }
+            t = nt;
+        }
+        memcpy(t + len, rec, (size_t)r);
+        len += (size_t)r;
+        if (isdev && (len == 0 || t[len - 1] != '\n')) t[len++] = '\n';
+    }
+    close(fd);
+    t[len] = 0;
+    return t;
+}
+
+void ctune_quiet_close(void)
+{
+    pthread_mutex_lock(&qmu);
+    if (q_w) { mce_close(q_w); q_w = NULL; }
+    q_last_ms = 0;
+    snprintf(q_why, sizeof q_why, "unknown: the machine-check watch is not open");
+    pthread_mutex_unlock(&qmu);
+}
+
+int ctune_quiet_open(void)
+{
+    const char *root = ct_root(), *hook = NULL, *kept = NULL;
+    char mw[200] = "", kw[200] = "", *old = NULL, *text;
+    int rc = -1, marker = test_marker();
+    mce_event *ev;
+    int n, i;
+    ctune_quiet_close();
+    pthread_mutex_lock(&qmu);
+    if (marker) {
+        hook = testing_on() && root && root[0] == '/' ? getenv("SRS_TEST_CPUTUNE_KMSG") : NULL;
+        kept = hook ? getenv("SRS_TEST_CPUTUNE_KMSG_KEPT") : NULL;
+        if (!hook || !*hook) {   /* a test: only the made-up log, never the real /dev/kmsg */
+            snprintf(q_why, sizeof q_why, "unknown: machine-check errors cannot be watched here (test mode: no made-up kernel log)");
+            goto out;
+        }
+        if (getenv("SRS_TEST_CYCLER_KMSG")) old = strdup(getenv("SRS_TEST_CYCLER_KMSG"));
+        setenv("SRS_TEST_CYCLER_KMSG", hook, 1);   /* mce_open's own seam, only around its call */
+        q_w = mce_open(mw, sizeof mw);
+        if (old) { setenv("SRS_TEST_CYCLER_KMSG", old, 1); free(old); } else unsetenv("SRS_TEST_CYCLER_KMSG");
+    } else {
+        if (srs_runenv_get()->sandbox) { snprintf(q_why, sizeof q_why, "unknown: machine-check errors cannot be watched here (SRS runs inside a sandbox)"); goto out; }
+        q_w = mce_open(mw, sizeof mw);
+        kept = "/dev/kmsg";
+    }
+    if (!q_w) {
+        snprintf(q_why, sizeof q_why, "unknown: machine-check errors cannot be watched here (kernel log not readable%s%s)", mw[0] ? ": " : "", mw);
+        goto out;
+    }
+    q_why[0] = 0;
+    if (kept && *kept) {   /* the kept log, once: a machine check just before the window or command started gates the first write too */
+        if (!(text = kept_text(kept, kw, sizeof kw))) {
+            mce_close(q_w);
+            q_w = NULL;
+            snprintf(q_why, sizeof q_why, "unknown: machine-check errors before now cannot be checked (%s)", kw);
+            goto out;
+        }
+        if ((ev = calloc(512, sizeof *ev))) {
+            n = mce_parse_text(text, ev, 512);
+            if (n > 0) {
+                long long up = uptime_us(root), best = 0, now = now_ms();
+                int untimed = 0;
+                for (i = 0; i < n; i++) { if (ev[i].t_us <= 0) untimed = 1; else if (ev[i].t_us > best) best = ev[i].t_us; }
+                if (untimed || up < 0) q_last_ms = now;   /* a line whose age cannot be computed waits the full time */
+                else if (best > 0) q_last_ms = now - (up > best ? (up - best) / 1000 : 0);
+            }
+            free(ev);
+        } else { mce_close(q_w); q_w = NULL; snprintf(q_why, sizeof q_why, "unknown: out of memory"); free(text); goto out; }
+        free(text);
+    }
+    rc = 0;
+out:
+    pthread_mutex_unlock(&qmu);
+    return rc;
+}
+
+int ctune_quiet_left(void)
+{
+    mce_event ev[32];
+    long long now = now_ms(), left;
+    int n, r;
+    pthread_mutex_lock(&qmu);
+    if (!q_w) { r = -1; goto out; }
+    n = mce_poll(q_w, ev, 32);      /* reads what the kernel wrote since the last call ... */
+    n += mce_flush(q_w, ev, 32);    /* ... and ends the block being read, so a report is seen at once */
+    if (n > 0 || mce_lost(q_w) > 0) q_last_ms = now;   /* a lost log may have held one: never "quiet" */
+    left = q_last_ms ? quiet_wait_ms() - (now - q_last_ms) : 0;
+    if (left <= 0) { q_why[0] = 0; r = 0; }
+    else {
+        r = (int)((left + 999) / 1000);
+        snprintf(q_why, sizeof q_why, "a machine-check error was reported %lld s ago: SRS waits %d s after the last one before a CPU write", (now - q_last_ms) / 1000, quiet_wait_ms() / 1000);
+    }
+out:
+    pthread_mutex_unlock(&qmu);
+    return r;
+}
+
+const char *ctune_quiet_why(void) { return q_why; }
+
+double ctune_real_mhz(int kernel_mhz) { return (double)kernel_mhz * cpu_clock_ratio(); }
+
+/* ------------------------------------------------------------------ the live note */
+const char *ctune_live_note(void)
+{
+    static char note[400];
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    ctune_svc *v = calloc(1, sizeof *v);
+    size_t l;
+    int i, k = 0;
+    pthread_mutex_lock(&mu);
+    note[0] = 0;
+    if (v && !ctune_status_d(v) && v->live_have) {
+        l = (size_t)snprintf(note, sizeof note, "live CPU settings in effect: ");
+#define NT(...) do { l += (size_t)snprintf(note + l, l < sizeof note ? sizeof note - l : 0, __VA_ARGS__); k++; } while (0)
+        for (i = 0; i < v->live.n && i < CT_MAX_CORES; i++) if (v->live.co[i] != CS_CO_NONE) NT("%score %d CO %d", k ? ", " : "", i, v->live.co[i]);
+        if (v->live.boost >= 0) NT("%sboost %s", k ? ", " : "", v->live.boost ? "on" : "off");
+        if (v->live.epp[0]) NT("%sEPP %s", k ? ", " : "", v->live.epp);
+        for (i = 0; i < v->live.n && i < CT_MAX_CORES; i++) if (v->live.max_mhz[i] >= 0) NT("%score %d max %d MHz", k ? ", " : "", i, v->live.max_mhz[i]);
+        for (i = 0; i < CS_LIM_N; i++) if (v->live.lim[i] >= 0) NT("%slimit %d %d", k ? ", " : "", i, v->live.lim[i]);
+#undef NT
+        if (!k) note[0] = 0;
+    }
+    free(v);
+    pthread_mutex_unlock(&mu);
+    return note;
+}
+
+/* ------------------------------------------------------------------ the live-session lock and the load gate */
+static pthread_mutex_t wmu = PTHREAD_MUTEX_INITIALIZER;
+static int w_fd = -1;
+
+int ctune_write_lock(char *why, size_t n)
+{
+    int fd, e;
+    pthread_mutex_lock(&wmu);
+    if (w_fd >= 0) { pthread_mutex_unlock(&wmu); if (n) why[0] = 0; return 0; }
+    fd = rr_lock_take("cpu-write.lock");
+    e = errno;
+    if (fd >= 0) w_fd = fd;
+    pthread_mutex_unlock(&wmu);
+    if (fd >= 0) { if (n) why[0] = 0; return 0; }
+    if (n) {
+        if (e == EWOULDBLOCK || e == EAGAIN) snprintf(why, n, "another SRS window or command holds a live CPU session");
+        else snprintf(why, n, "the live CPU session's lock could not be taken (%s)", strerror(e));
+    }
+    return -1;
+}
+
+void ctune_write_unlock(void)
+{
+    pthread_mutex_lock(&wmu);
+    if (w_fd >= 0) { close(w_fd); w_fd = -1; }
+    pthread_mutex_unlock(&wmu);
+}
+
+int ctune_write_blocked(char *why, size_t n) { return lg_blocked(LG_CPU_WRITE, why, n); }
+int ctune_write_ask(char *why, size_t n) { return lg_ask(LG_CPU_WRITE, why, n); }

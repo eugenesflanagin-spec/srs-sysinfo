@@ -109,4 +109,8 @@ int  cpw_ps_epp_word_ok(const char *word);       /* [a-z_], 1..31 chars */
 /* Fails CLOSED: when the core's lowest clock or top clock is not known (0) nothing is allowed. */
 int  cpw_ps_max_allowed(const cpw_ps_state *now, int core, long khz, long start_khz, char *why, size_t n);
 
+/* The kernel-power programs running under root ("" = the real /proc): ", "-separated names (power-profiles-daemon, tuned, TLP ...), "" = none seen.
+   Reads /proc only. One table for srs-burnerd (bcp_pstate_programs) and the client (ctune_programs). */
+void cpw_pstate_programs(const char *root, char *b, size_t n);
+
 #endif

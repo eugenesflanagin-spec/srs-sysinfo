@@ -593,9 +593,18 @@ $(DIST)/test/cpw-limits-unit: tests/cpw_limits_unit.c tests/cpu_smu_unit.c tests
 $(DIST)/test/cpu-pstate-unit: tests/cpu_pstate_unit.c tests/fake_hw_d.c tests/fake_hw_d.h cpu_pstate.c cpu_pstate_w.c cpu_pstate.h cpu_smu.c cpu_smu.h cpu_smu_msgs.c cpu_smu_msgs.h cpu_topo.c cpu_topo.h tjson.c tjson.h
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -Itests -Wl,--export-dynamic-symbol=fake_hw_d_write -Wl,--export-dynamic-symbol=fake_hw_d_open -o $@ tests/cpu_pstate_unit.c tests/fake_hw_d.c cpu_pstate.c cpu_pstate_w.c cpu_smu.c cpu_smu_msgs.c cpu_topo.c tjson.c -pthread
-test-cpu-write: $(DIST)/test/cpw-limits-unit $(DIST)/test/cpu-pstate-unit $(DIST)/test/fake-sysfs.so $(NATIVE)/srs-gui $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
+# ==== chain D - Task 8: the client's side of the CPU writes (cpu_tune.c's chain D functions) in D's own harness (the same tests/cpu_tune_harness.c
+# built with -DCTUNE_D_HARNESS, so A's cpu-tune-harness rule and its link line stay as they were), driven by tests/cpu-write-test.sh
+# against srs-burnerd's D test build (srs-burnerd-dtest) on the made-up cpufreq tree, and against tests/fake-srs-burnerd.py (mode cpu17 = an older service)
+CWHLIB := tests/cpu_tune_harness.c cpu_tune.c gpu_tune.c burner_card.c burner_fan.c burner_plan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c tjson.c runenv.c \
+          cpu_pstate.c cpu_clock.c mce_watch.c explain.c run_record.c load_gate.c bench.c
+$(DIST)/test/cpu-write-harness: $(CWHLIB) cpu_tune.h cpu_agree.h cpu_pstate.h load_gate.h mce_watch.h run_record.h cpu_clock.h
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DCTUNE_D_HARNESS -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(CWHLIB) -lm -ldl -pthread
+test-cpu-write: $(DIST)/test/cpw-limits-unit $(DIST)/test/cpu-pstate-unit $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-write-harness $(DIST)/test/srs-burnerd-dtest $(DIST)/test/fake-cpufreq $(NATIVE)/srs-gui $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpw-limits-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-pstate-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 tests/cpu-write-test.sh $(DIST)/test/cpu-write-harness $(DIST)/test/srs-burnerd-dtest $(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/fake-cpufreq
 	DIST=$(DIST) tests/never-list-test.sh $(DIST)/test/cpw-limits-unit $(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-pstate-unit $(DIST)/test/burnerd-cpu-write.log
 .PHONY: test-cpu-write
 # ==== chain D - Task 6: the CPU session's boost / EPP / highest clock (tests/burnerd-cpu-write-test.sh, run at the end of

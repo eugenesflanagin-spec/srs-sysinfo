@@ -1807,72 +1807,8 @@ static unsigned d_start_record(const cpw_ps_state *now, cpw_ps_state *st, char *
 }
 
 /* ------------------------------------------------------------------ kernel-power programs (research B.4) */
-static const char *d_base(const char *p) { const char *s = strrchr(p, '/'); return s ? s + 1 : p; }
-void bcp_pstate_programs(const char *root, char *b, size_t n)
-{
-    static const struct { const char *exe, *comm, *name; } known[] = {
-        { "power-profiles-daemon", "power-profiles-", "power-profiles-daemon" }, { "tuned", "tuned", "tuned" }, { "tuned-ppd", "tuned-ppd", "tuned-ppd" },
-        { "auto-cpufreq", "auto-cpufreq", "auto-cpufreq" }, { "cpufreqctl.auto-cpufreq", NULL, "auto-cpufreq" }, { "gamemoded", "gamemoded", "gamemoded" },
-        { "cpugovctl", "cpugovctl", "gamemoded" }, { "tlp", "tlp", "TLP" }, { "system76-power", "system76-power", "system76-power" },
-        { "cpupower-gui", "cpupower-gui", "cpupower-gui" }, { "cpupower-gui-helper", "cpupower-gui-he", "cpupower-gui" },
-        { "corectrl_helper", "corectrl_helper", "CoreCtrl" },
-    };
-    char p[600], cl[2048], cm[32];
-    DIR *d;
-    struct dirent *e;
-    pid_t me = getpid();
-    if (!n) return;
-    b[0] = 0;
-    if (!root) return;
-    snprintf(p, sizeof p, "%s/proc", root);
-    if (!(d = opendir(p))) return;
-    while ((e = readdir(d))) {
-        char *end, *a0, *a1 = NULL;
-        long pid = strtol(e->d_name, &end, 10);
-        ssize_t r;
-        int fd;
-        size_t k;
-        if (*end || pid <= 0 || pid == (long)me) continue;
-        cl[0] = cm[0] = 0;
-        snprintf(p, sizeof p, "%s/proc/%ld/cmdline", root, pid);
-        if ((fd = open(p, O_RDONLY | O_CLOEXEC)) >= 0) {
-            r = read(fd, cl, sizeof cl - 2);
-            close(fd);
-            if (r < 0) r = 0;
-            cl[r] = cl[r + 1] = 0;
-        }
-        snprintf(p, sizeof p, "%s/proc/%ld/comm", root, pid);
-        if ((fd = open(p, O_RDONLY | O_CLOEXEC)) >= 0) {
-            r = read(fd, cm, sizeof cm - 1);
-            close(fd);
-            if (r < 0) r = 0;
-            cm[r] = 0;
-            cm[strcspn(cm, "\n")] = 0;
-        }
-        a0 = cl;
-        {   /* an interpreter: its script is the program (python3 /usr/sbin/tuned, sh /usr/sbin/tlp) */
-            const char *b0 = d_base(a0);
-            if (!strncmp(b0, "python", 6) || !strcmp(b0, "sh") || !strcmp(b0, "bash") || !strcmp(b0, "perl") || !strcmp(b0, "env")) {
-                char *q = a0 + strlen(a0) + 1;
-                while (q < cl + sizeof cl - 1 && *q == '-') q += strlen(q) + 1;   /* its own options */
-                if (q < cl + sizeof cl - 1 && *q) a1 = q;
-            }
-        }
-        for (k = 0; k < sizeof known / sizeof known[0]; k++) {
-            int hit = (a0[0] && !strcmp(d_base(a0), known[k].exe)) || (a1 && !strcmp(d_base(a1), known[k].exe)) || (known[k].comm && cm[0] && !strcmp(cm, known[k].comm));
-            char tok[48];
-            if (!hit) continue;
-            snprintf(tok, sizeof tok, ", %s,", known[k].name);
-            {
-                char have[200];
-                snprintf(have, sizeof have, ", %s,", b);
-                if (strstr(have, tok)) continue;   /* named once */
-            }
-            if (strlen(b) + strlen(known[k].name) + 3 < n) snprintf(b + strlen(b), n - strlen(b), "%s%s", b[0] ? ", " : "", known[k].name);
-        }
-    }
-    closedir(d);
-}
+/* (4.0 Task 8) the scan itself lives in cpu_pstate.c (cpw_pstate_programs), shared with the client's ctune_programs */
+void bcp_pstate_programs(const char *root, char *b, size_t n) { cpw_pstate_programs(root, b, n); }
 
 /* ------------------------------------------------------------------ begin (A's checks passed, the session is open, its record written) */
 /* an earlier boot's tier (DPREV): does the reading still show one of its test values? (A kexec starts a new kernel, whose cpufreq

@@ -74,6 +74,7 @@
 #ifndef CPU_TUNE_H
 #define CPU_TUNE_H
 
+#include "cpu_pstate.h"
 #include "cpu_smu.h"
 #include "cpu_topo.h"
 #include "gpu_tune.h"
@@ -105,6 +106,15 @@ enum { CTUNE_HB_LIVE = 0, CTUNE_HB_OVER = 10, CTUNE_HB_RETRY = 11 };
 /* ctune_return_check's */
 enum { CTUNE_CHECK_UNREAD = -1, CTUNE_CHECK_BACK = 0, CTUNE_CHECK_NOT = 1, CTUNE_CHECK_HELD = 2 };
 
+/* chain D (Task 8): one set of every value SRS can change - start, now, profile and comparison alike */
+typedef struct {
+    int n, core[CT_MAX_CORES], co[CT_MAX_CORES];   /* CS_CO_NONE = not known / not set */
+    int lim[CS_LIM_N];                             /* W, A, A, C; -1 = not known / not set */
+    int boost;                                     /* -1, 0, 1 */
+    char epp[CPW_EPP_MAX];                         /* "" = not known / not set */
+    int max_mhz[CT_MAX_CORES];                     /* the kernel's MHz (100 MHz base); -1 = not known / not set */
+} ctune_values;
+
 typedef struct {
     int open; char token[33], pub[17];
     int floor, cap, n, core[CT_MAX_CORES], start[CT_MAX_CORES];
@@ -124,6 +134,17 @@ typedef struct {
     char reason[400];               /* a safety stop's own sentence, kept when a later ctune_return_check confirms the return */
     char carry_tools[96];           /* the SMU programs the user chose Continue for (kept until the next refusal that is not the not-reset question) */
     long long carry_ms;             /* CLOCK_MONOTONIC ms of that ANSWER (it expires 120 s later, never extended); 0 = none */
+    /* ---- chain D (Task 8, RQ-D11): what the live CPU writes add. A's memset at a begin makes all of this 0, and 0 is a real value
+       (boost off, CO 0): read v_start / v_cur only when dinit / boost_ok say they hold something ---- */
+    int dinit;                      /* 1 = v_start / v_cur were set up (ctd_init) */
+    ctune_values v_start, v_cur;    /* start = the begin answer's boost block (ctd_begin_take); cur = ONLY the items SRS set (others -1 / "" / CS_CO_NONE) */
+    int boost_ok, lim_ok;           /* 1 = the session has a boost part / a limits part */
+    char boost_why[240], lim_why[240];
+    int epp_locked; char epp_why[120];
+    char pstools[96];               /* kernel-power programs the user chose to carry on with (this call only, never carried) */
+    char boost_code[32];            /* begin answer's boost_code: "" (none) / cpu-boost-not-reset / boost-read-only / state-unwritable / unreadable */
+    int boost_ask;                  /* 1 = boost_code is exactly cpu-boost-not-reset: end this session and begin again with accept_current if the user
+                                       wants boost changes (s->ask stays 0: A's table says a successful begin leaves it 0). Never answered by the client */
 } ctune_session;
 
 typedef struct {
@@ -144,6 +165,12 @@ typedef struct {
     char prev_raw[2048];            /* (Task 11) the earlier_boot object's own text, for chain D's earlier-boot words (co_run.h
                                        cor_earlier_hook); "" when there is none or it is longer than this (then prev_raw_cut = 1) */
     int prev_raw_cut;               /* the earlier_boot object did not fit prev_raw: its words are flagged as cut, never dropped silently */
+    /* ---- chain D (Task 8, RQ-D11): filled by ctune_status_d, never by ctune_status ---- */
+    int boost_write_ok, lim_write_ok; char boost_why[240], lim_why[240];
+    int agreement_needed;           /* the agreement version this service needs (0 = not said) */
+    ctune_values prev_set;          /* the earlier boot's boost tier (current values), from prev_raw */
+    char prev_kinds[48];            /* the last return's kinds ("co,boost"), "" = none */
+    int live_have; ctune_values live;   /* a session is open: the values that differ from its start (CO, boost, EPP, highest clocks) */
 } ctune_svc;
 
 /* the service's status and its "cpu" block. 0 = read (state GSD_RUNNING and the 1.7 CPU block understood); -1 = not (state and
@@ -193,5 +220,48 @@ int  ctune_agreement_set(void);
 int  ctune_agreement_withdraw(void);
 /* paragraph i of the agreement (cpu_agree.h): its text, *head its bold lead-in; NULL after the last */
 const char *ctune_agreement_par(int i, const char **head);
+
+/* ====================== chain D (4.0 CPU writes, Task 8) - appended; the window and the CLI reach D's requests only through these ======================
+ * Same rules as above: never from the GTK main thread (except ctune_quiet_left / ctune_write_*), fail closed, warn don't refuse. */
+#define CTUNE_ASK_PSTATE_TOOL 4     /* another program changes the kernel's power settings (pstate-tool-running / -new): Continue = call again with
+                                       ignore_pstate_tool = 1 FOR THAT CALL ONLY (never carried to the next) */
+void ctune_values_clear(ctune_values *v);   /* everything "not known / not set" */
+/* the service's status plus chain D's members (a second status request: boost block, agreement_needed, last_return.kinds, earlier_boot.boost, the live values).
+   0 as ctune_status; on -1 the D members stay cleared */
+int  ctune_status_d(ctune_svc *v);
+/* the begin answer's boost block (the one call A's begin_once makes, RQ-D11): res = the answer's "result" object. Exported for the tests */
+void ctd_begin_take(ctune_session *s, const char *res);
+/* a ctune_set's read-back rb (COS_OK): the CO of every core SRS has set is kept for ctune_drift. Call it after a ctune_set that returned 0 */
+void ctune_cur_co(ctune_session *s, int core, const cs_read *rb);
+/* boost / EPP / one highest clock (or every core's) in one request: -1 / "" / -1 = leave; core -1 = all; max_mhz in the kernel's MHz.
+   Returns as ctune_set: 0 ok (rb = what the kernel shows now, whole state), 1 refused (s->ask may be CTUNE_ASK_PSTATE_TOOL), 2 not sent,
+   3 a safety stop (the session is over), 4 no whole answer, 5 the service has no such session. An older service: 1, code old-service */
+int  ctune_boost_set(ctune_session *s, int boost, const char *epp, int max_mhz, int core, int ignore_pstate_tool, ctune_values *rb);
+/* programs: pstate = kernel-power programs running or enabled at boot ("tuned (enabled at boot)"); cooler = CoolerControl running or enabled.
+   1 = something found, 0 = none, -1 = could not look (the strings then say "unknown - could not check (why)": never read as none) */
+int  ctune_programs(char *pstate, size_t pn, char *cooler, size_t cn);
+/* what another program or a sleep changed since SRS set it (boost, EPP, highest clocks, CO of the cores SRS set): one line in b.
+   Number of items changed; -1 = could not look (b says why). Reads only, never writes */
+int  ctune_drift(const ctune_session *s, char *b, size_t n);
+/* the machine-check quiet gate (it gates D's writes and D's manual CO only, never A's search nor a return). Open it when the window or the command
+   STARTS, before any begin: it watches the kernel log from now on and reads the kept log once for the time of the last machine-check line. 0 = open,
+   -1 = not open (ctune_quiet_why says why) */
+int  ctune_quiet_open(void);
+/* seconds left of a 15 s wait after the last machine-check line (>= 1), 0 = quiet, -1 = UNKNOWN (the log cannot be watched, or the watch is not open:
+   ctune_quiet_why says "unknown: ..."; it is never counted as quiet - the caller warns and the user decides) */
+int  ctune_quiet_left(void);
+const char *ctune_quiet_why(void);
+void ctune_quiet_close(void);
+double ctune_real_mhz(int kernel_mhz);      /* kernel_mhz * cpu_clock_ratio() (R-8) */
+/* "live CPU settings in effect: core 3 CO -28, boost off" from the service's status; "" when none or not readable. Valid until the next call */
+const char *ctune_live_note(void);
+/* the live-session lock (cpu-write.lock): take it just before ctune_begin, keep it until the session ended. 0 = held now; -1 = held elsewhere
+   ("another SRS window or command holds a live CPU session") */
+int  ctune_write_lock(char *why, size_t n);
+void ctune_write_unlock(void);
+/* the load gate for live writes, in A's order (lock first, then these): blocked 1 = refused (names the other load); ask 1 = another process holds
+   bench.lock: the window asks, the CLI wants YES or --yes. Never used for End / Back to BIOS values / returns */
+int  ctune_write_blocked(char *why, size_t n);
+int  ctune_write_ask(char *why, size_t n);
 
 #endif
