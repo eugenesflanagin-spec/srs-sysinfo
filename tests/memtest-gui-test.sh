@@ -601,6 +601,22 @@ c=$(sed -n '/SRS-TEST: confirm: Start the memory test?/,/-> yes/p' "$TMP/gui-war
 rm -f "$XDG_CONFIG_HOME/srs/memtest/warn.srsmt"
 clear_rec
 
+echo "== Start over and Resume show the same warnings as a Start (a made-up PC on battery, with a memory-heavy program)"
+cp "$TMP/rec.crash" "$REC"
+printf '%s\n' dump "press start-over" "pause 500" dump quit >|"$TMP/script-sowarn"
+gui sowarn SRS_TEST_SYSFS_ROOT="$W" SRS_TEST_CONFIRM_ANSWER=no
+sed -n '/SRS-TEST: confirm: Start over?/,/-> no/p' "$TMP/gui-sowarn.out" >|"$TMP/sow"
+c=$(grep -o -E "memtester|battery|can freeze" "$TMP/sow" | sort -u | wc -l)
+[ "$c" = 3 ] && ok "Start over: the confirmation lists the warnings and the freeze warning" || bad "Start over confirmation ($c of 3): $(cut -c1-200 "$TMP/sow")"
+cmp -s "$REC" "$TMP/rec.crash" && ok "  ... and on No the record is untouched" || bad "  ... the record changed"
+printf '%s\n' dump "press resume" "pause 500" dump quit >|"$TMP/script-rswarn"
+gui rswarn SRS_TEST_SYSFS_ROOT="$W" SRS_TEST_CONFIRM_ANSWER=no
+sed -n '/SRS-TEST: confirm: Resume the memory test?/,/-> no/p' "$TMP/gui-rswarn.out" >|"$TMP/rsw"
+c=$(grep -o -E "memtester|battery|can freeze" "$TMP/rsw" | sort -u | wc -l)
+[ "$c" = 3 ] && ok "Resume: the confirmation lists the warnings and the freeze warning" || bad "Resume confirmation ($c of 3): $(cut -c1-200 "$TMP/rsw")"
+cmp -s "$REC" "$TMP/rec.crash" && ok "  ... and on No the record is untouched" || bad "  ... the record changed"
+clear_rec
+
 echo "== guide: the Guide button opens the Section Reference entry memory-test"
 printf '%s\n' "press guide" quit >|"$TMP/script-guide"
 gui guide SRS_TEST_GUIDE_STANDIN=1

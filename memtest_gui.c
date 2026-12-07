@@ -932,8 +932,20 @@ static void do_start(int mode, int ask)
         return;
     }
     if (mode == 1) {
-        if (ask && !confirm("Resume the memory test?", "It goes on with the run that was cut short: the steps it finished keep their results; the step that was running when the PC "
-                                                       "restarted stays red (or runs again, after SRS ended without Stop). Memory is sized again.\n\nResume now?", "Resume")) return;
+        if (ask) {   /* the same warnings as a Start, for the record's profile and sizes and what the PC is doing now (I-2) */
+            nw = mtest_resume_precheck(G.warn_txt, MAXW, why, sizeof why);
+            if (nw < 0) { snprintf(G.note, sizeof G.note, "Not started - %s", why); status_update(); return; }
+            G.nw = nw; G.pre_why[0] = 0;
+            warn_show();
+            snprintf(body, sizeof body, "It goes on with the run that was cut short: the steps it finished keep their results; the step that was running when the PC "
+                     "restarted stays red (or runs again, after SRS ended without Stop). Memory is sized again.\n\n%s", risk_words);
+            if (nw > 0) {
+                snprintf(body + strlen(body), sizeof body - strlen(body), "\n\nThese need your OK; the test would still run:\n");
+                for (i = 0; i < nw; i++) snprintf(body + strlen(body), sizeof body - strlen(body), "\n- %s", G.warn_txt[i]);
+            }
+            snprintf(body + strlen(body), sizeof body - strlen(body), "\n\nResume now?");
+            if (!confirm("Resume the memory test?", body, "Resume")) return;
+        }
         log_clear();
         if (mtest_resume(why, sizeof why)) { snprintf(G.note, sizeof G.note, "Not started - %s", why); status_update(); return; }
         if (G.have_pd) { mtp_free(G.pd); G.have_pd = 0; }
@@ -952,12 +964,15 @@ static void do_start(int mode, int ask)
         if (nw < 0) { snprintf(G.note, sizeof G.note, "Not started - %s", why); status_update(); return; }
         G.nw = nw; G.pre_why[0] = 0; G.sz_ok = 1;
         warn_show();
-        if (mode == 2 && ask && !confirm("Start over?", "This forgets the interrupted memory test (its results and its record) and starts a new one with the profile shown.\n\nStart over?", "Start over")) return;
-        if (mode == 0 && nw > 0 && ask) {
-            snprintf(body, sizeof body, "%s\n\nThese need your OK; the test would still run:\n", risk_words);
-            for (i = 0; i < nw; i++) snprintf(body + strlen(body), sizeof body - strlen(body), "\n- %s", G.warn_txt[i]);
-            snprintf(body + strlen(body), sizeof body - strlen(body), "\n\nStart now?");
-            if (!confirm("Start the memory test?", body, "Start anyway")) return;
+        if (ask && (mode == 2 || nw > 0)) {   /* Start over shows the same warnings as a Start (I-2) */
+            if (mode == 2) snprintf(body, sizeof body, "This forgets the interrupted memory test (its results and its record) and starts a new one with the profile shown.\n\n%s", risk_words);
+            else snprintf(body, sizeof body, "%s", risk_words);
+            if (nw > 0) {
+                snprintf(body + strlen(body), sizeof body - strlen(body), "\n\nThese need your OK; the test would still run:\n");
+                for (i = 0; i < nw; i++) snprintf(body + strlen(body), sizeof body - strlen(body), "\n- %s", G.warn_txt[i]);
+            }
+            snprintf(body + strlen(body), sizeof body - strlen(body), mode == 2 ? "\n\nStart over?" : "\n\nStart now?");
+            if (!confirm(mode == 2 ? "Start over?" : "Start the memory test?", body, mode == 2 ? "Start over" : "Start anyway")) return;
         }
         /* Start over does not touch the interrupted run's record before the new run is accepted: mtest_start replaces it, and a
            refused start (lock, load gate, interlock) leaves it for Resume */

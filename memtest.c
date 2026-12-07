@@ -2568,6 +2568,29 @@ void mtest_stop(void)
 {
     if (!g.have_th) return;
     __atomic_store_n(&g.user_stop, 1, __ATOMIC_RELEASE);
+/* the warnings a Resume would give (I-2): the record's profile and sizes, this machine's state and the live MemAvailable.
+   0 when the record cannot be resumed (mtest_resume says why) or nothing would be sized again */
+int mtest_resume_precheck(char (*warn)[200], int maxw, char *why, size_t n)
+{
+    rec_t *r;
+    mtest_profile p;
+    mtest_size_out sz;
+    int sc = 0, sr = 0, lo = 0, k = 0;
+    if (why && n) why[0] = 0;
+    if (!(r = malloc(sizeof *r))) return 0;
+    if (!record_load(r, 0) || (r->kind != MT_REC_CRASH && r->kind != MT_REC_ABORTED && r->kind != MT_REC_UNSURE) || rec_profile(r, &p)) {
+        rec_free(r);
+        free(r);
+        return 0;
+    }
+    mtest_resume_plan(&r->st, r->kind, &sc, &sr, &lo);
+    if (!lo) k = mtest_precheck(&p, &r->opt, &sz, warn, maxw, why, n);
+    mtp_free(&p);
+    rec_free(r);
+    free(r);
+    return k;
+}
+
     __atomic_store_n(&g.stop, 1, __ATOMIC_RELEASE);
     pthread_join(g.th, NULL);
     g.have_th = 0;

@@ -110,6 +110,10 @@ int  mtest_start(const mtest_profile *p, const mtest_opts *o, char *why, size_t 
    UNSURE: it runs again, a second abort makes it FAIL. Memory is sized again, timings read again, the embedded profile used
    (with a note when its file changed or is gone). 0 = started, -1 + why. */
 int  mtest_resume(char *why, size_t n);
+/* the yellow warnings a Resume would give, as mtest_precheck gives them for a Start (the record's profile and options, this
+   machine now, the live MemAvailable): the count, or -1 + why when the sizing is refused; 0 when the record cannot be resumed
+   (mtest_resume says why) */
+int  mtest_resume_precheck(char (*warn)[200], int maxw, char *why, size_t n);
 void mtest_stop(void);                        /* returns when the child is gone (usually 1-3 s, about 6.5 s at most) */
 void mtest_skip_late_wait(void);
 int  mtest_tick(mtest_status *st);            /* copies the status; 1 = running */

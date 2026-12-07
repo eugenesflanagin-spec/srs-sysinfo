@@ -240,8 +240,19 @@ if waitfor "$TMP/r.out" "^Step 1 of 2" 15; then
     sed -i 's/"boot_id":"[^"]*"/"boot_id":"00000000-0000-0000-0000-000000000000"/' "$ST/memtest-run.json"
     out=$(mt --profile "$TMP/mini.srsmt" --yes); rc=$?
     [ $rc = 2 ] && grep -q "sysreport-search memtest --resume" <<<"$out" && ok "a crash record without --resume: exit 2 and the hint" || bad "no --resume: $rc $out"
+    cp "$ST/memtest-run.json" "$TMP/crash.json"
+    # I-2: a Resume shows the warnings a Start would, and asks (or needs --yes) like a Start
+    WR=$TMP/rootresume; cp -r "$TMP/root4" "$WR"
+    mkdir -p "$WR/sys/class/power_supply/BAT0"
+    echo Battery >|"$WR/sys/class/power_supply/BAT0/type"; echo Discharging >|"$WR/sys/class/power_supply/BAT0/status"
+    out=$(mt_run env SRS_TEST_SYSFS_ROOT="$WR" "$BIN" memtest --resume --skip-late-wait </dev/null 2>&1); rc=$?
+    [ $rc = 2 ] && grep -q "^Warning: .*battery" <<<"$out" && ok "--resume with a warning and no --yes and no terminal: exit 2, the warning listed" || bad "--resume warned, no --yes: $rc $out"
+    cmp -s "$ST/memtest-run.json" "$TMP/crash.json" && ok "  ... and the record is untouched (nothing started)" || bad "  ... the record changed"
+    out=$(mt_run env SRS_TEST_SYSFS_ROOT="$WR" "$BIN" memtest --resume --yes --skip-late-wait </dev/null 2>&1); rc=$?
+    [ $rc = 1 ] && grep -q "^Warning: .*battery" <<<"$out" && grep -q "starting anyway (--yes)" <<<"$out" && ok "--resume --yes: the warning is printed, then it goes on (exit 1)" || bad "--resume --yes: $rc $out"
+    cp "$TMP/crash.json" "$ST/memtest-run.json"
     out=$(mt --resume --skip-late-wait); rc=$?
-    [ $rc = 1 ] && grep -qi "restarted" <<<"$out" && ok "--resume continues: the crash row is red, exit 1" || bad "--resume: $rc $out"
+    [ $rc = 1 ] && grep -qi "restarted" <<<"$out" && ! grep -q "^Warning:" <<<"$out" && ok "--resume continues: the crash row is red, exit 1 (no warnings, no question)" || bad "--resume: $rc $out"
 else
     bad "resume: the run did not reach step 1: $(cat "$TMP/r.out")"; kill -9 "$K" 2>/dev/null; wait "$K" 2>/dev/null
 fi

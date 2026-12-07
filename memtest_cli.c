@@ -452,7 +452,11 @@ int mtest_cli_main(int argc, char **argv, const char *risk, int (*ask)(const cha
         if (load_profile(profile ? profile : "standard", &p, why, sizeof why)) { fprintf(stderr, "memtest: not started - %s\n", why); return 2; }
         nw = mtest_precheck(&p, &o, &sz, warn, MT_CLI_MAXW, why, sizeof why);
         if (nw < 0) { fprintf(stderr, "memtest: not started - %s\n", why); mtp_free(&p); return 2; }
-    }   /* (a Resume's refusals, the interlock among them, are mtest_resume's own) */
+    } else {   /* a Resume shows the same warnings as a Start (the record's profile and sizes, this machine now); its refusals, the
+                  interlock among them, are mtest_resume's own */
+        nw = mtest_resume_precheck(warn, MT_CLI_MAXW, why, sizeof why);
+        if (nw < 0) { fprintf(stderr, "memtest: not started - %s\n", why); return 2; }
+    }
 
     /* the load gate: refused (R) loads never start; another process's bench.lock is Ask */
     if (lg_blocked(LG_MEMTEST, gwhy, sizeof gwhy)) {
