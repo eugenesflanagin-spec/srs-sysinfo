@@ -148,7 +148,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
             |  co-search --check-write CORE
         CO Search (4.0): finds, core by core, how far each Curve Optimizer value can go down and still pass the checked
         loads, through SRS's service (srs-burnerd); every value is put back when it ends. Needs the CPU agreement
-        (co-search agree). Ctrl+C stops it; --resume continues after a crash or a Stop; exit 3 = a safety stop
+        (co-search agree). Ctrl+C stops it; --resume continues after a crash or a Stop; exit 3 = a safety stop or start values not confirmed back
   bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]
         Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);
         asks first, --yes starts at once
@@ -2080,7 +2080,7 @@ less certain, the verdict, and `Summary saved to ~/.cache/srs/co-search-YYYYMMDD
 
 Exit codes, checked in this order: **3** = a **safety stop** (a core's CO was not what SRS set, a read failed, the service
 stopped for safety; never resumed), or the search ended while the start values were **not confirmed back** - then check
-every core's CO and restart the PC; **130** = stopped (Ctrl+C, SIGTERM, SIGHUP, a Stop, a refusal that passes: resumable);
+every core's CO and restart the PC; **130** = stopped (Ctrl+C, SIGTERM, SIGHUP, a Stop, a refusal that can be retried: resumable);
 **2** = not started or a usage error (no agreement, no YES, a question that needs its flag, another load running);
 **1** = finished but not every searched core has a found value (unstable at its BIOS value, a BIOS CO above 0, not
 confirmed after two crashes) or something makes the result less certain (an SMU program carried on, start values taken

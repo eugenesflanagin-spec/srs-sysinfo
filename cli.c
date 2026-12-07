@@ -75,7 +75,7 @@ static const char *HELP =
     "            |  co-search --check-write CORE\n"
     "        CO Search (4.0): finds, core by core, how far each Curve Optimizer value can go down and still pass the checked\n"
     "        loads, through SRS's service (srs-burnerd); every value is put back when it ends. Needs the CPU agreement\n"
-    "        (co-search agree). Ctrl+C stops it; --resume continues after a crash or a Stop; exit 3 = a safety stop\n"
+    "        (co-search agree). Ctrl+C stops it; --resume continues after a crash or a Stop; exit 3 = a safety stop or start values not confirmed back\n"
     "  bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]\n"
     "        Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);\n"
     "        asks first, --yes starts at once\n"
@@ -838,7 +838,7 @@ static int cmd_cycle(int argc, char **argv)
 
 /* ---- co-search (4.0 chain A, Task 12): the CO search on the command line, through cor_* (co_run.h) and ctune_* (cpu_tune.h). The
    writes go through srs-burnerd only; nothing here sends an SMU command. Exit codes (first match wins): 3 a safety stop, 130 stopped
-   (a signal, a Stop, a refusal that passes: resumable), 2 not started / usage, 1 finished but not every searched core has a found
+   (a signal, a Stop, a refusal that can be retried: resumable), 2 not started / usage, 1 finished but not every searched core has a found
    value with nothing making it less certain (also an orange result), 0 finished and certain. ---- */
 #include "co_run.h"
 #include "cpu_tune.h"
@@ -1231,7 +1231,7 @@ static void co_print_start(const cor_cfg *c, const cs_read *co, int floor_eff, c
            "(%d); near the first failure it tests 1 at a time; a value that fails is backed off 2 counts and tested again with the Standard set,\n"
            "never above the core's BIOS value (and never above 0). Then every found value is tested together.\n"
            "Time: about %s for %d core%s, plus the wait for late errors (a core that fails early takes much less; repeats add to it).\n"
-           "Tested on one PC: this was tried by its author on a single PC with a single kind of processor; yours may behave differently.\n"
+           "Tested on one PC: the CO read was checked on one real PC (a Ryzen 7 7800X3D); the CO write has so far run only on made-up hardware in tests. Yours may behave differently.\n"
            "Changing the CO is at your own risk, as in the agreement you accepted: a core with too little voltage can crash or restart the PC and\n"
            "unsaved work can be lost. SRS puts the values back when the search ends; a full restart brings back the BIOS values.\n",
            cl[0] ? cl : "-", floor_eff, t, n, n == 1 ? "" : "s");
@@ -1273,7 +1273,7 @@ static int co_check_write(int core, const co_flags *fl, int yes)
     want = start + 1;
     if (lg_blocked(LG_CO_SEARCH, why, sizeof why)) { fprintf(stderr, "co-search: not started - %s\n", why); return 2; }
     printf("--check-write: Core %d goes from CO %d to CO %d (one step toward 0), every core is read, SRS waits 2 s, then it is put back to CO %d and every core is read again.\n"
-           "Tested on one PC. Changing the CO is at your own risk, as in the agreement you accepted.\n", core, start, want, start);
+           "Tested on one PC: the CO read was checked on one real PC (a Ryzen 7 7800X3D); the CO write has so far run only on made-up hardware in tests. Changing the CO is at your own risk, as in the agreement you accepted.\n", core, start, want, start);
     {   /* the SMU-tool warning first: the flag / CARRY ON answer only a warning that was shown (I-3) */
         char run[160] = "", boot[300] = "";
         if (ctune_tools(run, sizeof run, boot, sizeof boot) == 1 && run[0]) {
