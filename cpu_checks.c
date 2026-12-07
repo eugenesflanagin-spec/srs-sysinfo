@@ -331,7 +331,24 @@ static int basis_is_open(const cpm_sample *s)   /* the PM clock is not scaled by
     return s->ratio > 0 && fabs(s->ratio - 1.0) > 1e-6 && !s->pm_clk_100;
 }
 
-typedef struct { double x0, y0, sx, sy, sxx, sxy, xmin, xmax; int n; } vf_acc;
+#define VF_BIN_MHZ 50.0
+#define VF_NBIN 240                 /* 0 .. 12 GHz in 50 MHz steps (a clock above it counts in the last one) */
+typedef struct { double x0, y0, sx, sy, sxx, sxy, xmin, xmax; int n; int hist[VF_NBIN]; } vf_acc;
+
+/* the 10th to 90th percentile spread (nearest rank) of a histogram of n readings, in MHz; -1 = no reading */
+static double vf_spread(const int *hist, int n)
+{
+    int k, c = 0, lo = -1, hi = -1, r10, r90;
+    if (n <= 0) return -1;
+    r10 = (n + 9) / 10;                  /* ceil(0.1 n) */
+    r90 = (9 * n + 9) / 10;              /* ceil(0.9 n) */
+    for (k = 0; k < VF_NBIN; k++) {
+        c += hist[k];
+        if (lo < 0 && c >= r10) lo = k;
+        if (hi < 0 && c >= r90) { hi = k; break; }
+    }
+    return lo < 0 || hi < 0 ? -1 : (hi - lo) * VF_BIN_MHZ;
+}
 
 int cpk_vf(const cpk_point *p, int n, cpk_vf_core *out, int max)
 {
@@ -346,8 +363,8 @@ int cpk_vf(const cpk_point *p, int n, cpk_vf_core *out, int max)
         if (q->mce < 0) unwatched = 1; else mce += q->mce;
         if (q->load < 0 || !q->s.pm_ok) continue;   /* a step's end marker: its readings never count */
         for (k = 0; k < q->s.ncore && k < CPM_MAXC && k < CT_MAX_CORES; k++) {
-            double mhz, v, x, y;
-            int j;
+            double mhz, v, x, y, rq;
+            int j, b;
             if (q->s.pm.chave[CPMC_VOLT][k] != CPM_OK) continue;
             any_volt = 1;
             if (!q->busy[k]) continue;   /* a core's points are its own, while it was loaded */
@@ -361,15 +378,25 @@ int cpk_vf(const cpk_point *p, int n, cpk_vf_core *out, int max)
                 out[nc].core = q->s.core[k];
                 out[nc].slope_mv_per_100mhz = NAN;
                 out[nc].top_mhz = out[nc].top_v = -1;
+                out[nc].spread_mhz = -1;
                 nc++;
             }
-            x = mhz / 100.0; y = v * 1000.0;
-            if (!a[j].n) { a[j].x0 = x; a[j].y0 = y; a[j].xmin = a[j].xmax = x; }
-            if (x < a[j].xmin) a[j].xmin = x;
-            if (x > a[j].xmax) a[j].xmax = x;
-            a[j].n++;
-            a[j].sx += x - a[j].x0; a[j].sy += y - a[j].y0;
-            a[j].sxx += (x - a[j].x0) * (x - a[j].x0); a[j].sxy += (x - a[j].x0) * (y - a[j].y0);
+            /* C-2 V1: the fit takes only readings with the core awake the whole time. The effective clock (325+i) counts the
+               time the core slept, while the voltage serves the clock it ran at, so a reading diluted by sleep (an Idle-to-load
+               burst, a short wait) sits far left at the same voltage and flattens the line. Awake = at least CPK_VF_AWAKE of its
+               own requested clock (clk_req 317+i, the same reading); a table without a requested clock keeps every reading */
+            rq = q->req_mhz[k];
+            if (!(rq > 0) || mhz >= CPK_VF_AWAKE * rq) {
+                x = mhz / 100.0; y = v * 1000.0;
+                if (!a[j].n) { a[j].x0 = x; a[j].y0 = y; a[j].xmin = a[j].xmax = x; }
+                if (x < a[j].xmin) a[j].xmin = x;
+                if (x > a[j].xmax) a[j].xmax = x;
+                a[j].n++;
+                a[j].sx += x - a[j].x0; a[j].sy += y - a[j].y0;
+                a[j].sxx += (x - a[j].x0) * (x - a[j].x0); a[j].sxy += (x - a[j].x0) * (y - a[j].y0);
+                b = (int)(mhz / VF_BIN_MHZ);
+                a[j].hist[b < 0 ? 0 : b >= VF_NBIN ? VF_NBIN - 1 : b]++;
+            }
             if (out[j].npt < 256) { out[j].mhz[out[j].npt] = mhz; out[j].volt[out[j].npt] = v; out[j].npt++; }
             out[j].nread++;
             if (mhz > out[j].top_mhz) { out[j].top_mhz = mhz; out[j].top_v = v; }
@@ -379,9 +406,13 @@ int cpk_vf(const cpk_point *p, int n, cpk_vf_core *out, int max)
     if (!any_volt) { free(a); return -1; }
     for (k = 0; k < nc; k++) {
         double d = a[k].n * a[k].sxx - a[k].sx * a[k].sx;
-        /* a line needs real spread: variance above (10 MHz)^2 and at least 50 MHz from lowest to highest (PM clocks jitter by a few MHz) */
-        if (a[k].n >= 2 && d > 1e-2 * a[k].n * a[k].n && a[k].xmax - a[k].xmin >= 0.5)
-            out[k].slope_mv_per_100mhz = (a[k].n * a[k].sxy - a[k].sx * a[k].sy) / d;
+        out[k].nfit = a[k].n;
+        out[k].spread_mhz = vf_spread(a[k].hist, a[k].n);
+        /* a line needs real spread (C-2 V1): at least CPK_VF_MIN_POINTS awake readings whose 10th to 90th percentile clocks are
+           CPK_VF_MIN_SPREAD_MHZ apart (so a few stray readings cannot make a line), and a variance above (10 MHz)^2 */
+        if (a[k].n < CPK_VF_MIN_POINTS) out[k].no_slope = CPK_VF_FEW_POINTS;
+        else if (out[k].spread_mhz < CPK_VF_MIN_SPREAD_MHZ || !(d > 1e-2 * a[k].n * a[k].n)) out[k].no_slope = CPK_VF_NARROW;
+        else out[k].slope_mv_per_100mhz = (a[k].n * a[k].sxy - a[k].sx * a[k].sy) / d;
         out[k].wrong = wrong; out[k].incomplete = incomplete; out[k].mce = mce; out[k].mce_unwatched = unwatched;
     }
     free(a);
@@ -390,7 +421,7 @@ int cpk_vf(const cpk_point *p, int n, cpk_vf_core *out, int max)
 
 void cpk_vf_words(const cpk_vf_core *c, char *out, size_t n)
 {
-    char head[260], tail[400] = "", top[80];
+    char head[520], tail[400] = "", top[80];
     if (!n) return;
     if (c->basis_open)   /* the clock's basis is open (C-1): points, never a firm curve, no top and no slope */
         snprintf(head, sizeof head, "Core %d: %d observed point%s, unconfirmed: the PM clock's basis is not confirmed for this PM table and the eCLK is not 100 MHz, so no highest clock and no slope are stated.",
@@ -399,10 +430,19 @@ void cpk_vf_words(const cpk_vf_core *c, char *out, size_t n)
         char a[32];
         mhz_commas(a, sizeof a, c->top_mhz);
         snprintf(top, sizeof top, "Highest clock %s MHz at %.3f V", a, c->top_v);
-        if (isnan(c->slope_mv_per_100mhz))
-            snprintf(head, sizeof head, "Core %d (observed, %d point%s): %s; no slope (it needs two points at different clocks).", c->core, c->nread, c->nread == 1 ? "" : "s", top);
+        char slept[120] = "";
+        if (c->nread > c->nfit)
+            snprintf(slept, sizeof slept, " (%d reading%s where the core also slept %s left out)", c->nread - c->nfit, c->nread - c->nfit == 1 ? "" : "s", c->nread - c->nfit == 1 ? "is" : "are");
+        if (!isnan(c->slope_mv_per_100mhz))
+            snprintf(head, sizeof head, "Core %d (observed, %d point%s): %s; slope %.1f mV per 100 MHz, from %d readings with the core awake%s.",
+                     c->core, c->nread, c->nread == 1 ? "" : "s", top, c->slope_mv_per_100mhz, c->nfit, slept);
+        else if (c->no_slope == CPK_VF_NARROW)
+            snprintf(head, sizeof head, "Core %d (observed, %d point%s): %s; no slope: not enough spread in clock to fit a slope (the core sat at its boost ceiling: "
+                     "its readings with the core awake span %.0f MHz, a slope needs %.0f)%s.",
+                     c->core, c->nread, c->nread == 1 ? "" : "s", top, c->spread_mhz > 0 ? c->spread_mhz : 0, CPK_VF_MIN_SPREAD_MHZ, slept);
         else
-            snprintf(head, sizeof head, "Core %d (observed, %d point%s): %s; slope %.1f mV per 100 MHz.", c->core, c->nread, c->nread == 1 ? "" : "s", top, c->slope_mv_per_100mhz);
+            snprintf(head, sizeof head, "Core %d (observed, %d point%s): %s; no slope: too few readings with the core awake (%d; a slope needs %d, %.0f MHz apart)%s.",
+                     c->core, c->nread, c->nread == 1 ? "" : "s", top, c->nfit, CPK_VF_MIN_POINTS, CPK_VF_MIN_SPREAD_MHZ, slept);
     }
     if (c->incomplete) snprintf(tail + strlen(tail), sizeof tail - strlen(tail), " This is a partial picture: a step did not run or was stopped early.");
     if (c->wrong) snprintf(tail + strlen(tail), sizeof tail - strlen(tail), " A step's load gave a wrong result.");
@@ -1082,6 +1122,9 @@ static void write_vf_record(const cpk_vf_core *v, int nv)
         int open = q->basis_open;
         fprintf(f, "%s{\"core\": %d, \"points\": %d, \"slope_mv_per_100mhz\": ", i ? ", " : "", q->core, q->nread);
         if (open || isnan(q->slope_mv_per_100mhz)) fputs("null", f); else jnum(f, q->slope_mv_per_100mhz, 2);   /* no slope on an open basis */
+        fprintf(f, ", \"no_slope\": \"%s\", \"fit_points\": %d, \"spread_mhz\": ", open ? "unconfirmed" : !isnan(q->slope_mv_per_100mhz) ? "" :
+                q->no_slope == CPK_VF_NARROW ? "narrow" : "few_points", q->nfit);   /* C-2 V1: why there is no slope, the awake readings it was fitted on */
+        if (q->spread_mhz < 0) fputs("null", f); else jnum(f, q->spread_mhz, 0);
         fputs(", \"top_mhz\": ", f);
         if (open) fputs("null", f); else jnum(f, q->top_mhz, 0);
         fputs(", \"top_v\": ", f);

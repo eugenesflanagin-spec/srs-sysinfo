@@ -186,8 +186,17 @@ void   cpk_eff_words(const cpk_eff_run *r, char *out, size_t n);
    top point. mhz[] / volt[] keep the first 256 points; nread counts them all, and the fit and top use all.
    Never a firm curve unless it was one: basis_open (the PM clock is not scaled by the eCLK ratio and its basis is open, C-1),
    incomplete (a step did not run or was stopped early), wrong (a step's load gave a wrong result), mce / mce_unwatched. */
+/* C-2 V1 (the owner's check, 2026-12-07: "slope 0.6-1.7 mV per 100 MHz" on a 7800X3D whose loaded cores sat at the boost ceiling):
+   a slope is fitted only on the readings with the core awake the whole time (its effective clock at least CPK_VF_AWAKE x its own
+   requested clock, clk_req 317+i; every reading where the table has no requested clock), and only when at least CPK_VF_MIN_POINTS
+   of them span at least CPK_VF_MIN_SPREAD_MHZ from their 10th to their 90th percentile; else NAN with no_slope saying why.
+   nfit: the readings the fit used; spread_mhz: their 10th-90th percentile spread (50 MHz steps), -1 = no reading */
+#define CPK_VF_AWAKE 0.95
+#define CPK_VF_MIN_POINTS 5
+#define CPK_VF_MIN_SPREAD_MHZ 300.0
+enum { CPK_VF_SLOPE_OK, CPK_VF_FEW_POINTS, CPK_VF_NARROW };
 typedef struct { int core, npt; double mhz[256], volt[256]; double slope_mv_per_100mhz, top_mhz, top_v;
-                 int nread, basis_open, incomplete, wrong, mce, mce_unwatched; } cpk_vf_core;
+                 int nread, basis_open, incomplete, wrong, mce, mce_unwatched; int nfit, no_slope; double spread_mhz; } cpk_vf_core;
 int    cpk_vf(const cpk_point *p, int n, cpk_vf_core *out, int max);   /* pure; cores with points, in order of first reading; -1 = no per-core voltage read (CPK_VF_NO_VOLT) */
 void   cpk_vf_words(const cpk_vf_core *c, char *out, size_t n);
 

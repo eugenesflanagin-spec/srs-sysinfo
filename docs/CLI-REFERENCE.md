@@ -2763,7 +2763,7 @@ for that check appear: PPT still reads `not_read` beside a raw value at index 3.
 |---|---|
 | `boost` | Boost by core count: 1 to N busy cores in CPPC order, one pinned thread per core (15 s a step) |
 | `stretch` | Clock stretch & frequency: one core at a time, the timed chain (10 s a core). The requested clock (PM table) is compared with the timed chain and with the effective clock; the smaller gap decides, so both must show it (the effective clock also counts sleep, so alone it gives at most "possible stretching"). Under 1.5 % no stretching seen, 1.5 % possible stretching, 3 % or more stretching (exit 1 for either) |
-| `vf` | The V/F picture: the observed voltage against clock under light to heavy loads (8 s a load) |
+| `vf` | The V/F picture: the observed voltage against clock under light to heavy loads (8 s a load). A slope is printed only from at least 5 readings with the core awake (effective clock at least 95 % of its requested clock) spanning at least 300 MHz (10th to 90th percentile); otherwise "no slope: not enough spread in clock to fit a slope (the core sat at its boost ceiling ...)". The run record's `vf` rows carry `no_slope` (`narrow`, `few_points`, `unconfirmed` or empty), `fit_points` and `spread_mhz` |
 | `efficiency` | Passes per joule of a fixed workload (60 s); needs the package-power row, confirmed on a Ryzen 7 7800X3D (2026-12-07), so it runs there; on a table where that row is not confirmed it is refused (exit 3) |
 
 | Option | Meaning |

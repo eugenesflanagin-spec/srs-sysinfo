@@ -1353,7 +1353,7 @@ static void vp(cpk_point *p, int step, int load, int c, double mhz, double v, do
 
 static void t_vf_fit(void)
 {
-    cpk_point p[12];
+    cpk_point p[16];
     cpk_vf_core *v = calloc(4, sizeof *v);
     int i, n;
     if (!v) { CHECK(0, "t_vf_fit: memory"); return; }
@@ -1364,21 +1364,20 @@ static void t_vf_fit(void)
     CHECK(n == 1 && NEAR(v[0].top_mhz, 5000) && fabs(v[0].top_v - 1.3) < 1e-9, "t_vf_fit: the top point is the highest-clock one (5000 MHz at 1.30 V)");
     CHECK(n == 1 && !v[0].basis_open && !v[0].incomplete && !v[0].wrong && v[0].mce == 0 && !v[0].mce_unwatched, "t_vf_fit: a clean run is not flagged");
     /* both cores; an end marker never counts */
-    vp(&p[6], 3, CL_INT, 0, 4000, 1.10, 1.0, 0);
-    vp(&p[7], 3, CL_INT, 0, 4400, 1.14, 1.0, 0);
-    vp(&p[8], 3, -1, 0, 5200, 1.50, 1.0, 0);   /* a marker */
-    n = cpk_vf(p, 9, v, 4);
-    CHECK(n == 2 && v[1].core == 0 && v[1].npt == 2 && NEAR(v[1].top_mhz, 4400), "t_vf_fit: Core 0 has its 2 points; an end marker's reading is not one");
+    for (i = 0; i < 5; i++) vp(&p[6 + i], 3, CL_INT, 0, 4000 + 100 * i, 1.10 + 0.01 * i, 1.0, 0);   /* 5 points over 400 MHz (C-2: the least for a slope) */
+    vp(&p[11], 3, -1, 0, 5200, 1.50, 1.0, 0);   /* a marker */
+    n = cpk_vf(p, 12, v, 4);
+    CHECK(n == 2 && v[1].core == 0 && v[1].npt == 5 && NEAR(v[1].top_mhz, 4400), "t_vf_fit: Core 0 has its 5 points; an end marker's reading is not one");
     CHECK(n == 2 && fabs(v[1].slope_mv_per_100mhz - 10.0) < 0.01, "t_vf_fit: Core 0's slope too");
     /* a core that is idle in a reading gets no point from it */
-    vp(&p[9], 4, CL_INT, 1, 4000, 1.2, 1.0, 0); p[9].busy[1] = 0; p[9].nbusy = 0;
-    n = cpk_vf(p, 10, v, 4);
+    vp(&p[12], 4, CL_INT, 1, 4000, 1.2, 1.0, 0); p[12].busy[1] = 0; p[12].nbusy = 0;
+    n = cpk_vf(p, 13, v, 4);
     CHECK(n == 2 && v[0].npt == 6, "t_vf_fit: a core that was not busy in a reading gets no point from it");
     /* one point, or no clock spread: no slope, never 0 */
     n = cpk_vf(p, 1, v, 4);
     CHECK(n == 1 && v[0].npt == 1 && isnan(v[0].slope_mv_per_100mhz) && NEAR(v[0].top_mhz, 3000), "t_vf_fit: one point: slope NAN (not 0), top is that point");
-    vp(&p[10], 5, CL_INT, 1, 4000, 1.1, 1.0, 0); vp(&p[11], 5, CL_INT, 1, 4000, 1.2, 1.0, 0);
-    n = cpk_vf(&p[10], 2, v, 4);
+    vp(&p[13], 5, CL_INT, 1, 4000, 1.1, 1.0, 0); vp(&p[14], 5, CL_INT, 1, 4000, 1.2, 1.0, 0);
+    n = cpk_vf(&p[13], 2, v, 4);
     CHECK(n == 1 && isnan(v[0].slope_mv_per_100mhz), "t_vf_fit: no clock spread (all-core runs): slope NAN");
     CHECK(cpk_vf(p, 6, v, 0) == 0 && cpk_vf(NULL, 6, v, 4) == 0, "t_vf_fit: max 0 / no points: 0");
     free(v);
@@ -1423,14 +1422,14 @@ static void t_vf_flags(void)
     int n, k;
     if (!v) { CHECK(0, "t_vf_flags: memory"); return; }
     /* the PM clock is not scaled by the eCLK ratio until C-1: at eCLK 104 and basis unconfirmed the points are "unconfirmed" */
-    for (k = 0; k < 4; k++) vp(&p[k], 1, CL_INT, 1, 4000 + 200 * k, 1.0 + 0.02 * k, 1.04, 0);
-    n = cpk_vf(p, 4, v, 2);
+    for (k = 0; k < 5; k++) vp(&p[k], 1, CL_INT, 1, 4000 + 150 * k, 1.0 + 0.015 * k, 1.04, 0);
+    n = cpk_vf(p, 5, v, 2);
     cpk_vf_words(&v[0], w, sizeof w);
     CHECK(n == 1 && v[0].basis_open, "t_vf_flags: eCLK 104, PM basis unconfirmed: basis_open");
     CHECK(strstr(w, "nconfirmed") && strstr(w, "not confirmed for this PM table") && !strstr(w, "owner's check") && !strstr(w, "mV per 100 MHz") && !strstr(w, "Highest clock"), "t_vf_flags: the words say unconfirmed (for this PM table), no firm top line, no slope as a curve");
     if (!strstr(w, "nconfirmed")) printf("        words: %s\n", w);
-    for (k = 0; k < 4; k++) vp(&p[k], 1, CL_INT, 1, 4000 + 200 * k, 1.0 + 0.02 * k, 1.04, 1);
-    n = cpk_vf(p, 4, v, 2);
+    for (k = 0; k < 5; k++) vp(&p[k], 1, CL_INT, 1, 4000 + 150 * k, 1.0 + 0.015 * k, 1.04, 1);
+    n = cpk_vf(p, 5, v, 2);
     cpk_vf_words(&v[0], w, sizeof w);
     CHECK(n == 1 && !v[0].basis_open && strstr(w, "Highest clock 4,600 MHz at 1.060 V") && strstr(w, "observed") && strstr(w, "mV per 100 MHz"), "t_vf_flags: basis settled: the firm line and the slope, said \"observed\"");
     if (!strstr(w, "Highest clock 4,600")) printf("        words: %s\n", w);
@@ -1902,8 +1901,94 @@ static void t_vf_slope_noise(void)
     CHECK(n == 1 && isnan(v[0].slope_mv_per_100mhz), "t_vf_slope_noise: only 40 MHz of spread (under 50): no slope");
     for (i = 0; i < 2; i++) vp(&p[i], 1, CL_INT, 1, 4800 + 60 * i, 1.100 + 0.006 * i, 1.0, 0);
     n = cpk_vf(p, 2, v, 2);
-    CHECK(n == 1 && fabs(v[0].slope_mv_per_100mhz - 10.0) < 0.01, "t_vf_slope_noise: 60 MHz of spread gives the line (10 mV per 100 MHz)");
+    CHECK(n == 1 && isnan(v[0].slope_mv_per_100mhz), "t_vf_slope_noise: C-2: 2 points 60 MHz apart are no longer a slope (too few, too close)");
+    for (i = 0; i < 6; i++) vp(&p[i], 1, CL_INT, 1, 4800 + 50 * i, 1.100 + 0.005 * i, 1.0, 0);
+    n = cpk_vf(p, 6, v, 2);
+    CHECK(n == 1 && isnan(v[0].slope_mv_per_100mhz) && v[0].spread_mhz < CPK_VF_MIN_SPREAD_MHZ, "t_vf_slope_noise: C-2: 6 points over 250 MHz: under the minimum spread, no slope");
+    for (i = 0; i < 6; i++) vp(&p[i], 1, CL_INT, 1, 4800 + 80 * i, 1.100 + 0.008 * i, 1.0, 0);
+    n = cpk_vf(p, 6, v, 2);
+    CHECK(n == 1 && fabs(v[0].slope_mv_per_100mhz - 10.0) < 0.01, "t_vf_slope_noise: 6 points over 400 MHz give the line (10 mV per 100 MHz)");
     free(v);
+}
+
+/* C-2 V1 (the owner's check, 2026-12-07): the V/F picture printed "slope 0.6-1.7 mV per 100 MHz" for every core of a Ryzen 7 7800X3D,
+   which is no V/F slope. Real numbers: the owner's Boost by core count run (C-2 check 1, the same PC, 123 one-second PM table
+   readings) gives, per reading, the requested clock (317+i), the sleep-inclusive effective clock (325+i) and the core voltage. Below
+   are Core 5's and Core 7's readings while each was loaded (C0 over 50 %), in GHz on the table's 100 MHz basis (eCLK 102). Loaded,
+   both sat at their boost ceiling (requested 4.90-5.05 GHz); a few readings where the core also slept have a much lower effective
+   clock (down to 2.49 GHz) at the same voltage, and before C-2 those alone made a "slope" (5.4 and 7.2 mV per 100 MHz) */
+static const double vf_own5[][3] = {   /* requested GHz, effective GHz, volt */
+        { 5.009, 4.809, 1.059 }, { 4.900, 4.196, 1.028 }, { 4.960, 4.564, 1.043 }, { 5.002, 4.749, 1.055 }, { 5.014, 4.736, 1.059 }, { 4.899, 4.073, 1.028 },
+        { 4.897, 4.099, 1.030 }, { 4.988, 4.781, 1.054 }, { 5.050, 5.158, 1.066 }, { 5.048, 5.156, 1.065 }, { 5.050, 5.157, 1.066 }, { 5.050, 5.158, 1.066 },
+        { 5.038, 5.141, 1.065 }, { 5.009, 5.102, 1.073 }, { 5.035, 5.139, 1.062 }, { 5.043, 5.149, 1.064 }, { 5.049, 5.157, 1.066 }, { 5.049, 5.157, 1.066 },
+        { 5.049, 5.157, 1.066 }, { 5.050, 5.158, 1.066 }, { 5.049, 5.157, 1.066 }, { 5.050, 5.158, 1.066 }, { 5.048, 5.130, 1.065 }, { 5.048, 5.156, 1.066 },
+        { 5.047, 5.154, 1.066 }, { 5.037, 5.140, 1.062 }, { 5.035, 5.138, 1.062 }, { 5.041, 5.145, 1.063 }, { 5.032, 5.133, 1.060 }, { 5.033, 5.135, 1.061 },
+        { 5.030, 5.129, 1.060 }, { 5.029, 5.129, 1.060 }, { 5.034, 5.136, 1.062 }, { 5.049, 5.157, 1.067 }, { 5.036, 5.139, 1.065 }, { 5.050, 5.158, 1.067 },
+        { 5.048, 5.155, 1.066 }, { 5.046, 5.127, 1.066 }, { 5.049, 5.156, 1.067 }, { 5.049, 5.156, 1.067 }, { 5.047, 5.154, 1.066 }, { 5.026, 5.126, 1.058 },
+        { 5.036, 5.140, 1.062 }, { 5.049, 5.156, 1.067 }, { 5.030, 5.132, 1.060 }, { 4.944, 5.035, 1.030 }, { 5.025, 5.127, 1.059 }, { 5.042, 5.148, 1.065 },
+        { 4.993, 5.092, 1.050 }, { 5.040, 5.144, 1.064 }, { 5.048, 5.154, 1.067 }, { 5.047, 5.154, 1.067 }, { 5.033, 5.114, 1.065 }, { 5.046, 5.153, 1.066 },
+        { 5.049, 5.157, 1.067 }, { 5.049, 5.157, 1.067 }, { 5.049, 5.157, 1.067 }, { 5.046, 5.153, 1.066 }, { 5.049, 5.157, 1.067 }, { 5.049, 5.156, 1.067 },
+        { 5.049, 5.157, 1.067 }, { 5.046, 5.153, 1.066 }, { 5.048, 5.155, 1.067 }, { 5.047, 5.154, 1.066 }, { 5.023, 5.126, 1.064 }, { 5.022, 5.123, 1.059 },
+        { 5.050, 5.158, 1.067 }, { 5.048, 5.130, 1.067 }, { 5.048, 5.156, 1.067 }, { 4.985, 5.082, 1.049 }, { 4.993, 5.093, 1.053 }, { 5.032, 5.135, 1.062 },
+        { 4.990, 5.090, 1.054 }, { 5.045, 5.151, 1.067 }, { 5.006, 5.106, 1.055 }, { 5.045, 5.151, 1.067 }, { 4.961, 5.058, 1.035 }, { 4.912, 5.002, 1.018 },
+        { 4.987, 5.088, 1.051 }, { 4.997, 5.098, 1.058 }, { 5.041, 5.145, 1.066 }, { 5.043, 5.149, 1.065 }, { 5.043, 5.125, 1.066 }, { 5.034, 5.137, 1.063 },
+        { 5.027, 5.128, 1.060 }, { 5.037, 5.141, 1.064 }, { 5.023, 5.125, 1.060 }, { 5.045, 5.152, 1.067 }, { 4.992, 5.092, 1.049 }, { 5.002, 5.102, 1.052 },
+        { 5.040, 5.145, 1.065 }, { 5.041, 5.147, 1.065 }, { 5.046, 5.153, 1.067 }, { 5.019, 5.121, 1.064 }, { 5.016, 5.119, 1.059 }, { 4.997, 5.097, 1.060 },
+        { 5.028, 5.110, 1.062 }, { 5.038, 5.143, 1.065 }, { 4.999, 5.098, 1.050 }, { 5.025, 5.127, 1.067 }, { 5.029, 5.133, 1.061 }, { 4.962, 5.062, 1.047 },
+        { 4.950, 5.049, 1.034 }, { 5.016, 5.116, 1.058 }, { 4.978, 5.077, 1.053 }, { 4.928, 5.027, 1.048 }, { 5.026, 5.125, 1.060 }, { 4.997, 5.095, 1.051 },
+        { 4.942, 5.040, 1.034 }, { 4.982, 5.080, 1.056 }, { 5.040, 5.145, 1.065 }, { 4.982, 4.474, 1.047 }
+};
+static const double vf_own7[][3] = {
+        { 4.678, 2.487, 0.994 }, { 4.510, 2.501, 0.945 }, { 4.637, 2.987, 0.984 }, { 4.643, 3.096, 0.991 }, { 4.672, 3.171, 0.993 }, { 4.912, 4.908, 1.071 },
+        { 4.580, 2.940, 0.970 }, { 4.571, 2.635, 0.967 }, { 4.960, 4.695, 1.076 }, { 5.034, 5.137, 1.097 }, { 5.027, 5.128, 1.096 }, { 5.037, 5.141, 1.099 },
+        { 5.023, 5.125, 1.096 }, { 5.045, 5.152, 1.102 }, { 4.992, 5.092, 1.093 }, { 5.002, 5.102, 1.086 }, { 5.040, 5.145, 1.100 }, { 5.041, 5.147, 1.100 },
+        { 5.046, 5.153, 1.101 }, { 5.019, 5.121, 1.099 }, { 5.016, 5.119, 1.094 }, { 4.997, 5.097, 1.084 }, { 5.026, 5.105, 1.095 }, { 5.038, 5.143, 1.100 },
+        { 4.999, 5.098, 1.088 }, { 5.025, 5.127, 1.095 }, { 5.029, 5.133, 1.095 }, { 4.962, 5.062, 1.076 }, { 4.950, 5.049, 1.076 }, { 5.016, 5.116, 1.092 },
+        { 4.978, 5.077, 1.087 }, { 4.928, 5.027, 1.084 }, { 5.026, 5.125, 1.095 }, { 4.997, 5.095, 1.087 }, { 4.942, 5.040, 1.081 }, { 4.982, 5.080, 1.081 },
+        { 5.040, 5.145, 1.101 }, { 4.964, 4.395, 1.075 }
+};
+
+static void vpo(cpk_point *p, int c, double req_ghz, double eff_ghz, double v)
+{
+    vp(p, 1, CL_INT, c, eff_ghz * 1000.0 * 1.0197, v, 1.0197, 1);   /* eCLK 102, the PM clock 100 MHz based (C-1) */
+    p->req_mhz[c] = req_ghz * 1000.0 * 1.0197;
+}
+
+static void t_vf_c2_owner(void)
+{
+    int n5 = (int)(sizeof vf_own5 / sizeof vf_own5[0]), n7 = (int)(sizeof vf_own7 / sizeof vf_own7[0]), i, n, k;
+    cpk_point *p = calloc(200, sizeof *p);
+    cpk_vf_core *v = calloc(2, sizeof *v);
+    char w[800];
+    if (!p || !v) { CHECK(0, "t_vf_c2_owner: memory"); free(p); free(v); return; }
+    for (k = 0; k < 2; k++) {
+        const double (*o)[3] = k ? vf_own7 : vf_own5;
+        int no = k ? n7 : n5;
+        for (i = 0; i < no; i++) vpo(&p[i], 1, o[i][0], o[i][1], o[i][2]);
+        n = cpk_vf(p, no, v, 2);
+        cpk_vf_words(&v[0], w, sizeof w);
+        CHECK(n == 1 && v[0].nread == no && isnan(v[0].slope_mv_per_100mhz), k ? "t_vf_c2_owner: the owner's Core 7 (38 real readings at the boost ceiling): no slope" : "t_vf_c2_owner: the owner's Core 5 (112 real readings at the boost ceiling): no slope");
+        CHECK(strstr(w, "not enough spread in clock to fit a slope") && strstr(w, "boost ceiling") && !strstr(w, "mV per 100 MHz"), "t_vf_c2_owner: ... and the words say why: not enough spread in clock (the core sat at its boost ceiling)");
+        CHECK(n == 1 && v[0].nfit < v[0].nread && v[0].spread_mhz >= 0 && v[0].spread_mhz < CPK_VF_MIN_SPREAD_MHZ, "t_vf_c2_owner: ... readings where the core also slept are left out of the fit; the rest span under the minimum");
+        if (!strstr(w, "boost ceiling")) printf("        words: %s\n", w);
+        if (n == 1) printf("        owner core %d: %d readings, %d with the core awake, spread %.0f MHz\n", k ? 7 : 5, v[0].nread, v[0].nfit, v[0].spread_mhz);
+    }
+    /* a reconstruction of check 3's shape (its per-reading data was not saved): 28 loaded readings at the ceiling (requested 5.05-5.16
+       GHz, voltage 1.05-1.10 V) and 7 Idle-to-load readings (a 0.25 s burst, then 0.5 s idle) whose effective clock is about a third of
+       the request at the same voltage. Before C-2 this gave a flat "slope" of about 1 mV per 100 MHz */
+    for (i = 0; i < 28; i++) vpo(&p[i], 1, 5.05 + 0.004 * (i % 28), 4.95 + 0.0075 * (i % 28), 1.05 + 0.05 * ((i * 7) % 28) / 28.0);
+    for (i = 0; i < 7; i++) vpo(&p[28 + i], 1, 5.10, 1.60 + 0.05 * i, 1.06 + 0.005 * i);
+    n = cpk_vf(p, 35, v, 2);
+    cpk_vf_words(&v[0], w, sizeof w);
+    CHECK(n == 1 && v[0].nread == 35 && isnan(v[0].slope_mv_per_100mhz) && strstr(w, "boost ceiling"), "t_vf_c2_owner: a reconstruction of check 3 (28 readings at the ceiling, 7 Idle-to-load readings diluted by sleep): no slope, \"boost ceiling\"");
+    if (!strstr(w, "boost ceiling")) printf("        words: %s\n", w);
+    /* a real spread of clocks with the core awake still gives the line */
+    for (i = 0; i < 8; i++) vpo(&p[i], 1, 4.0 + 0.1 * i, 4.0 + 0.1 * i, 0.80 + 0.025 * i);   /* 25 mV per 100 MHz (on the 100 MHz basis) */
+    n = cpk_vf(p, 8, v, 2);
+    cpk_vf_words(&v[0], w, sizeof w);
+    CHECK(n == 1 && fabs(v[0].slope_mv_per_100mhz - 25.0 / 1.0197) < 0.05 && strstr(w, "mV per 100 MHz"), "t_vf_c2_owner: 8 awake readings over 700 MHz: the slope (25 mV per 100 basis MHz = 24.5 per real 100 MHz)");
+    if (!strstr(w, "mV per 100 MHz")) printf("        words: %s\n", w);
+    free(p); free(v);
 }
 
 static void t_eff_coverage(void)
@@ -2139,6 +2224,7 @@ int main(void)
     t_vf_run();
     t_vf_stop();
     t_vf_slope_noise();
+    t_vf_c2_owner();
     t_eff_coverage();
     t_eff_save_twice();
     t_start_many_cores();
