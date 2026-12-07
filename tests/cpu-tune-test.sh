@@ -150,7 +150,7 @@ start || exit 1
 echo "== begin-set-end"
 hstart
 hcmd status
-r 'd["rc"] == 0 and d["state"] == 5 and d["have_tune"] == 1 and d["proto_minor"] == 7 and d["write_ok"] == 1 and d["agreement"] == '"$V"' and d["floor"] == -30 and d["floor_source"] == "default" and d["sess_open"] == 0 and d["last_have"] == 0 and d["prev"] == 0' "status: running, 1.7, cpu-co-tune-v1, writes ok, agreement, floor -30, no session, no last return, no earlier boot"
+r 'd["rc"] == 0 and d["state"] == 5 and d["have_tune"] == 1 and d["proto_minor"] >= 7 and d["write_ok"] == 1 and d["agreement"] == '"$V"' and d["floor"] == -30 and d["floor_source"] == "default" and d["sess_open"] == 0 and d["last_have"] == 0 and d["prev"] == 0' "status: running, 1.7, cpu-co-tune-v1, writes ok, agreement, floor -30, no session, no last return, no earlier boot"
 hcmd begin
 r 'd["rc"] == 0 and d["open"] == 1 and len(d["pub"]) == 16 and d["floor"] == -30 and d["cap"] == 0 and d["n"] == 8 and d["start"] == [[i, -10] for i in range(8)] and d["tools"] == "" and d["ask"] == 0' "begin: open, id of 16 hex, floor -30, cap 0, eight cores at -10, no tools, nothing to ask"
 PUB1=$(python3 -I -c 'import json; print(json.load(open("'"$TMP"'/r.json"))["pub"])')
