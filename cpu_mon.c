@@ -29,9 +29,10 @@
 #define S_UNMAPPED "not mapped"
 #define S_RANGE "out of range"
 
-/* the PM effective clock's basis (Task 1 item 5): not stated in any source, decided at C-1 (compare it with scaling_cur_freq at
-   full load: ~1.00 = it includes eCLK, ~1/1.04 = a 100 MHz basis). Until then it is shown as the table gives it, as 3.2 did. */
-#define PM_CLOCK_100_BASED 0
+/* the PM per-core clocks' basis (Task 1 item 5), decided at C-1 (2026-12-06, owner BIOS eCLK 102 confirmed 2026-12-07): 317 against
+   scaling_cur_freq on 72 busy samples = 0.9807 (0.977-0.985) = 1 / 1.0197, so the table's figure is worked out at 100 MHz and is
+   multiplied by cpu_clock_ratio() */
+#define PM_CLOCK_100_BASED 1
 
 static int rd(const char *root, const char *rel, char *b, size_t n)   /* first line, trimmed; 1 = read */
 {
@@ -206,9 +207,9 @@ const char *cpm_limiter_word(int lim)
 
 double cpm_core_mhz(const cpm_sample *s, int cpmc, int k)
 {
-    if (cpmc != CPMC_CLK_EFF || k < 0 || k >= CPM_MAXC || !s->pm_ok || s->pm.chave[CPMC_CLK_EFF][k] != CPM_OK) return -1;
-    if (s->pm.c[CPMC_CLK_EFF][k] < 0.05) return -1;   /* 0 = the core slept the whole interval */
-    return s->pm.c[CPMC_CLK_EFF][k] * 1000.0 * (s->pm_clk_100 && s->ratio > 0 ? s->ratio : 1.0);
+    if ((cpmc != CPMC_CLK_EFF && cpmc != CPMC_CLK_REQ) || k < 0 || k >= CPM_MAXC || !s->pm_ok || s->pm.chave[cpmc][k] != CPM_OK) return -1;
+    if (s->pm.c[cpmc][k] < 0.05) return -1;   /* 0 = the core slept the whole interval */
+    return s->pm.c[cpmc][k] * 1000.0 * (s->pm_clk_100 && s->ratio > 0 ? s->ratio : 1.0);
 }
 
 /* ---------------------------------------------------------------- the page */
@@ -409,7 +410,7 @@ void cpm_render_monitor(struct srs_out *o, const cpm_sample *s, const struct cs_
                "limit applies to k10temp Tctl. A field marked \"not checked on a real CPU yet\" has not been compared with real "
                "hardware; \"not read\" means SRS will not show it until it has been.");
     so_note(o, "Clocks: cpufreq's current clock is measured (APERF/MPERF x the TSC rate) and already includes the base clock. "
-               "The SMU effective clock is shown as the table gives it and is not scaled until the check on a real CPU (C-1) decides its basis.");
+               "The SMU clocks are worked out by the table at a 100 MHz base clock (checked on a Ryzen 7 7800X3D, C-1), so they are multiplied by the measured base clock (eCLK) to be real MHz.");
 }
 
 /* ---------------------------------------------------------------- JSON */

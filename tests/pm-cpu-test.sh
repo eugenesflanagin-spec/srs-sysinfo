@@ -24,8 +24,8 @@ open(sys.argv[1]+'/pm_table_version','wb').write(struct.pack('<I',$2))" "$1"
 NC=$(lscpu -p=CORE,SOCKET 2>/dev/null | grep -v '^#' | awk -F, '$2==0' | sort -u | wc -l)
 echo "== known table 0x540104 ($NC cores here)"
 mk "$TMP/a" 0x540104 't[2]=140;t[3]=55.5;t[11]=61.2;t[271]=1.25;t[275]=1.2
-for i in range(8): t[301+i]=1.0+i/100; t[309+i]=40+i; t[317+i]=4.5+i/10
-t[317+7]=0.0'
+for i in range(8): t[301+i]=1.0+i/100; t[309+i]=40+i; t[317+i]=4.9+i/10; t[325+i]=4.5+i/10
+t[325+7]=0.0'
 O=$(SRS_RSMU_DIR=$TMP/a timeout 60 "$BIN" '-save=[cpu-volts][amd-thm-0][cpu-speeds]=STDOUT' --no-redact 2>&1)
 if [ "$NC" -ge 1 ] && [ "$NC" -le 8 ]; then
     has "$O" "VCORE (SMU telemetry)       1.250 V" "VCORE from index 271"
@@ -34,7 +34,7 @@ if [ "$NC" -ge 1 ] && [ "$NC" -le 8 ]; then
     has "$O" "Hotspot               61.2" "hotspot from index 11"
     has "$O" "1.000 V" "core 0 voltage from index 301"
     has "$O" "40.0°C" "core 0 temperature from index 309"
-    has "$O" "4500 MHz" "core 0 effective clock from index 317 (GHz x 1000)"
+    has "$O" "4500 MHz" "core 0 effective clock from index 325 (GHz x 1000; C-1 moved it from 317, which is the requested clock)"
     [ "$NC" = 8 ] && has "$O" "resting (0)" "a core that slept the whole interval (clock 0) is shown as resting"
 else
     has "$O" "not known for $NC cores" "more than 8 cores: not known (the table's per-core lists have 8 places)"

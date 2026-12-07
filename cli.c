@@ -5190,7 +5190,7 @@ static int cmd_cpu_status(int argc, char **argv)
                 puts("  PM table fields:");
                 for (i = 0; i < nf; i++) printf("    %-34s %s\n", f[i].label, cpu_field_word(cpm_field_state(ver, f[i].id), f[i].checked));
                 for (i = 0; cf && i < nc; i++) printf("    %-34s %s\n", cf[i].label, cpu_field_word(cf[i].prov ? CPM_NOT_READ : CPM_OK, cf[i].checked));
-                puts("  Not mapped: the THM value, SoC power and current, VDDIO_MEM, per-core power, C0 and requested clock, tjmax, fmax.");
+                puts("  Not mapped: SoC power and current, VDDIO_MEM, per-core power and C0, tjmax, fmax.");
             } else if (ver) puts("  PM table fields: none are known for this version");
         }
         puts("\nCurve Optimizer (CO) read");

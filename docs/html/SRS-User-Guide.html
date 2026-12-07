@@ -3940,14 +3940,16 @@ other family shows "CO: not read on this CPU yet".</li>
 <li><strong>CPU Tuning</strong> (4.0, <a
 href="#user-guide--927-cpu-tuning">9.27</a>): the automated tests use a made-up CPU,
 ryzen_smu driver, MSRs, EC and kernel log, and 1 second per check step.
-Checked on real hardware (reads only, 2026-12-06, a busy PC): the MSRs
-on all 16 threads, the memory controller's timings and clocks, the
-voltages, FCLK / UCLK / MCLK, and the read-only EC reader (loaded, read
-and unloaded). Not yet: the four CPU checks on a real CPU, the
-confirmation that lifts "not read (waits for a check on a real CPU)"
-from the power, current and temperature limits, per-core power / C0 /
-requested clock, Intel CPUs and other AMD families, and the
-<code>ec_sys</code> and MSR paths on a systemd older than 253.</li>
+Checked on a real Ryzen 7 7800X3D (reads 2026-12-06 on a busy PC; the
+owner's BIOS answers and Boost by core count 2026-12-07): the MSRs on
+all 16 threads, the memory controller's timings and clocks, the
+voltages, FCLK / UCLK / MCLK, the read-only EC reader (loaded, read and
+unloaded), the power, current and temperature limits and values, the
+Tctl-like index, the clock basis, and Boost by core count. Not yet: the
+other three CPU checks on a real CPU, the SoC VDDP voltage (the BIOS
+says Auto, so there is no number to compare with), per-core power and
+C0, Intel CPUs and other AMD families, and the <code>ec_sys</code> and
+MSR paths on a systemd older than 253.</li>
 <li><strong>Installing and removing the packages</strong> (3.0): the
 removal steps that switch SRS's GPU service off and delete its list of
 allowed users were tried with copies of the hooks on made-up folders,
@@ -11145,22 +11147,26 @@ while it is hidden or closed.</p>
 <p><strong>How far this has been checked (4.0).</strong> The reads were
 checked on one real PC (reads only): MSRs on all 16 threads, the memory
 controller's timings and clocks, the voltages, FCLK / UCLK / MCLK, and
-the read-only EC reader (loaded, read and unloaded again). That PC was
-busy at the time, and the owner's BIOS screens still have to confirm the
-power limit setting the limit rows were compared with. So the power
-(PPT), current (TDC, EDC) and temperature (THM) limits still read
-<strong>not read (waits for a check on a real CPU)</strong> and "Held
-back by" says "not known": no field is marked as confirmed yet. The four
-CPU checks on the Checks tab are built and tested on made-up hardware;
-their first run on a real CPU is still to come.</p>
+the read-only EC reader (loaded, read and unloaded again). On 2026-12-07
+the owner's BIOS answers (PBO set to "Motherboard", temperature limit 89
+C, base clock 102 MHz) and a Boost by core count run on the same Ryzen 7
+7800X3D confirmed the power (PPT), current (TDC, EDC) and temperature
+(THM) limits and the values, the "THM / Tctl" reading and the clock
+basis, so they now show numbers and "Held back by" works. The SoC VDDP
+voltage is not confirmed (the BIOS says Auto) and keeps "(not checked on
+a real CPU yet)". Boost by core count has run on a real CPU; Clock
+stretch &amp; frequency, V/F picture and Efficiency are built and tested
+on made-up hardware, and their first run on a real CPU is still to
+come.</p>
 <h4 id="user-guide--9271-monitor">9.27.1 Monitor</h4>
 <ul>
 <li><strong>The limits.</strong> Package power (PPT), current (TDC, peak
 EDC) and temperature (THM, the CPU's Tctl), each as "55.5 W of 140 W (40
 %)": what the CPU uses now, its limit and how much of the limit that is.
-Until SRS has compared these numbers with a real CPU, a limit reads
-<strong>not read (waits for a check on a real CPU)</strong> rather than
-a number that might be wrong.</li>
+On a Ryzen 7000 desktop (PM table 0x540104) these were confirmed against
+a real Ryzen 7 7800X3D; on a table SRS has not compared with a real CPU,
+a limit reads <strong>not read (waits for a check on a real
+CPU)</strong> rather than a number that might be wrong.</li>
 <li><strong>Held back by.</strong> The limit that is at 95 % or more of
 its value, in orange. "Not held back" in green appears only when all
 four limits were read and checked; if some were not, the line says how
@@ -11206,9 +11212,10 @@ once a minute and never while another SMU program such as ZenTune runs;
 <strong>Refresh CO</strong> reads it again), the <strong>CPPC
 rank</strong> (the preferred core, the one the scheduler tries first,
 has a star) and the <strong>Threads</strong> of the core. A "-" means
-<em>not mapped for this PM table</em>: per-core power, C0 and the
-requested clock have no checked place in it yet. A grey cell has not
-been checked on a real CPU yet.</p>
+<em>not mapped for this PM table</em>: per-core power and C0 have no
+checked place in it yet. The requested clock is the table's busy clock
+(checked on a Ryzen 7 7800X3D). A grey cell has not been checked on a
+real CPU yet.</p>
 <h4 id="user-guide--9273-checks">9.27.3 Checks</h4>
 <p>Four timed CPU checks, one at a time. Pick one (each says what it
 does and how long it takes), press <strong>Start</strong>, and read the
@@ -11225,9 +11232,10 @@ and a plot of the clock against the busy cores.</li>
 <li><strong>Clock stretch &amp; frequency</strong>: one core at a time,
 10 s each; a verdict per core. A gap of 1.5 % is "possible stretching"
 (orange), 3 % or more is "stretching" (red, often a Curve Optimizer
-value too far negative; nothing is changed). While the CPU's requested
-clock is not confirmed (the owner's check on a real CPU) the verdict is
-"not measured" (orange), never "no stretching seen".</li>
+value too far negative; nothing is changed). The requested clock is read
+from the PM table (confirmed on a Ryzen 7 7800X3D); where a table has
+none the verdict is "not measured" (orange), never "no stretching
+seen".</li>
 <li><strong>V/F picture</strong>: each core under light and heavy loads,
 8 s a step; a row and a plot of the voltage the CPU used at each clock
 it reached. It is what the PM table reported, not the SMU's own curve,
@@ -11235,10 +11243,10 @@ and says so while the clock's basis is unconfirmed.</li>
 <li><strong>Efficiency</strong>: one fixed workload on every core for 60
 s: passes per joule, from the package power. Runs are kept;
 <strong>Compare with</strong> shows the change as a percentage against
-an earlier run. <strong>Efficiency is refused on a real PC for
-now</strong>: it needs the package-power (PPT) row, which stays
-provisional ("not read (waits for a check on a real CPU)") until the
-real-hardware confirmation, and says so instead of starting.</li>
+an earlier run. Efficiency needs the package-power (PPT) row. It was
+refused while that row was provisional; PPT was confirmed on a Ryzen 7
+7800X3D on 2026-12-07, so Efficiency runs now (on a table whose PPT is
+not confirmed it still says so instead of starting).</li>
 </ul>
 <p><strong>Start</strong> is greyed, with the reason, while another SRS
 load (for example a Core Cycler run) is going. If another program's
@@ -11256,13 +11264,14 @@ are orange, with the reason.</p>
 (PPT)</strong>, <strong>Current limit (TDC)</strong>, <strong>Peak
 current limit (EDC)</strong> and <strong>Temperature limit
 (THM)</strong>, each with how much is in use ("55.5 W of 140 W (40 %)"),
-from the SMU's PM table; a limit SRS cannot trust yet says "not read
-(waits for a check on a real CPU)" and a PM table that was not read says
-"not read", never 0. Below them: <strong>Boost</strong>, the
-<strong>Energy preference (EPP)</strong> and the <strong>Highest clock
-allowed (scaling_max_freq)</strong>, from the cpufreq files. "Your BIOS
-keeps the permanent values." Nothing on this page changes the CPU; Fmax
-and the PBO scalar are shown with CPU writes (4.0).</p>
+from the SMU's PM table; a limit SRS cannot trust (not confirmed for
+this PM table) says "not read (waits for a check on a real CPU)" and a
+PM table that was not read says "not read", never 0. Below them:
+<strong>Boost</strong>, the <strong>Energy preference (EPP)</strong> and
+the <strong>Highest clock allowed (scaling_max_freq)</strong>, from the
+cpufreq files. "Your BIOS keeps the permanent values." Nothing on this
+page changes the CPU; Fmax and the PBO scalar are shown with CPU writes
+(4.0).</p>
 <h4 id="user-guide--9275-curve-optimizer">9.27.5 Curve Optimizer</h4>
 <p>The Curve Optimizer value of every core, read from the CPU by SRS's
 GPU service (the same read as the Per core tab and the Core Cycler, <a
@@ -12957,17 +12966,18 @@ table need <code>iomem=relaxed</code> on most kernels, which SRS never
 asks you to set, or QTuxTimings' <code>aod_voltages</code> module,
 loaded by you (SRS never loads it).</li>
 <li><strong>CPU Tuning (4.0):</strong> tested on one PC. A field that
-has not been compared with a real CPU reads "not read (waits for a check
-on a real CPU)" or carries "(not checked on a real CPU yet)": this
-includes the PPT, TDC, EDC and THM limits, so "Held back by" says "not
-known" on a real PC for now. The four CPU checks have not yet run on a
-real CPU, and Efficiency is refused on a real PC until the package-power
-(PPT) row is confirmed. Per-core power, C0 and requested clock read "not
-mapped". A deferred machine-check error is counted with the uncorrected
-ones. Reading MSRs needs systemd 253 or newer and the <code>msr</code>
-driver; the live EC needs the <code>ec_sys</code> module (loaded read
-only on request, and SRS offers to unload it when it quits). A driver
-loaded after SRS's GPU service started is seen only after
+has not been compared with a real CPU carries "(not checked on a real
+CPU yet)" (the SoC VDDP voltage does: the BIOS says Auto) or, where a PM
+table is not confirmed, reads "not read (waits for a check on a real
+CPU)". The PPT, TDC, EDC and THM limits and the clocks were confirmed on
+a Ryzen 7 7800X3D (2026-12-07). Boost by core count has run on a real
+CPU; the other three checks have not yet, and Efficiency runs now that
+PPT is confirmed. Per-core power and C0 read "not mapped". A deferred
+machine-check error is counted with the uncorrected ones. Reading MSRs
+needs systemd 253 or newer and the <code>msr</code> driver; the live EC
+needs the <code>ec_sys</code> module (loaded read only on request, and
+SRS offers to unload it when it quits). A driver loaded after SRS's GPU
+service started is seen only after
 <code>sudo systemctl restart srs-burnerd.service</code>. The RAPL energy
 registers are not offered (PLATYPUS) and the PM table is read at most
 once a second per user (across SRS's programs). Nothing in this chapter
@@ -17151,14 +17161,13 @@ control temperature.</li>
 performance preference</strong> (EPP).</li>
 <li><strong>Per core</strong> - one row per physical core ("Core 3 (CPU
 3)"): the <strong>clock now</strong> from cpufreq, the <strong>effective
-clock</strong>, <strong>voltage</strong> and
-<strong>temperature</strong> from the SMU's PM table, and the core's
-<strong>rank</strong> (the CPPC preferred-core ranking, or
-<code>amd_pstate_highest_perf</code> when the kernel gives no ranking;
-<code>-</code> when neither). <strong>Power</strong>,
-<strong>C0</strong> (time spent running) and <strong>requested
-clock</strong> read "not mapped": the PM table has no checked place for
-them yet.</li>
+clock</strong>, <strong>requested clock</strong>,
+<strong>voltage</strong> and <strong>temperature</strong> from the SMU's
+PM table, and the core's <strong>rank</strong> (the CPPC preferred-core
+ranking, or <code>amd_pstate_highest_perf</code> when the kernel gives
+no ranking; <code>-</code> when neither). <strong>Power</strong> and
+<strong>C0</strong> (time spent running) read "not mapped": the PM table
+has no checked place for them yet.</li>
 <li><strong>From the SMU PM table</strong> - every field SRS knows for
 the table, one line each, then "SoC power / current" and "Memory voltage
 (VDDIO_MEM)" as "not mapped".</li>
@@ -17167,16 +17176,18 @@ the table, one line each, then "SoC power / current" and "Memory voltage
 compared with a real CPU of that kind carries <strong>(not checked on a
 real CPU yet)</strong>. A field SRS builds but will not show until that
 comparison reads <strong>not read (waits for a check on a real
-CPU)</strong>; this includes the PPT, TDC, EDC and THM limits, so on a
-real PC <strong>Held back by</strong> reads "not known" until the check
-is done. A value the table gives that makes no sense reads "out of
-range" and is never used for the limiter.</p>
+CPU)</strong>. The PPT, TDC, EDC and THM limits were confirmed on a
+Ryzen 7 7800X3D (2026-12-07) and show numbers, so <strong>Held back
+by</strong> works there; the SoC VDDP voltage is not confirmed (the BIOS
+says Auto) and carries the first mark. A value the table gives that
+makes no sense reads "out of range" and is never used for the
+limiter.</p>
 <p><strong>Clock rule.</strong> The cpufreq "clock now" is measured
 (APERF/MPERF x the TSC rate), so it already includes a raised base clock
-(BCLK or eCLK) and is never scaled. The SMU <strong>effective
-clock</strong> is shown as the PM table gives it and is not scaled by
-the base clock until the owner's check on a real CPU (C-1) decides which
-basis the table uses.</p>
+(BCLK or eCLK) and is never scaled. The SMU clocks (effective,
+requested) are worked out by the PM table at a 100 MHz base clock
+(checked on a Ryzen 7 7800X3D, 2026-12-07), so they are multiplied by
+the measured base clock.</p>
 <p><strong>The PM table.</strong> Read as your own user through the
 ryzen_smu driver (read-only). When it cannot be read as you, the page
 says "pm_table not readable as this user" and why. In a test run without
@@ -49858,17 +49869,19 @@ be read</td>
 <p>What can be read on this PC, and why not: the ryzen_smu driver (its
 folder, the PM table version, whether <code>pm_table</code> is readable
 by your user, and each PM table field as "read", "read (not checked on a
-real CPU yet)", "not read (waits for a check on a real CPU)" or "not
-mapped"), the Curve Optimizer read, SRS's GPU service (not set up, an
-older one that cannot make every CPU read, or running, with its four CPU
-abilities <code>cpu-pm-read-v1</code>, <code>msr-read-v1</code>,
-<code>umc-read-v1</code>, <code>ec-read-v1</code> and "MSR CPUs passed":
-how many <code>/dev/cpu/N/msr</code> devices systemd handed the
-service), <code>ec_sys</code> (loaded or not, read-only or writing
-allowed, and whether SRS loaded it) and whether the machine-check log
-can be read. It opens no <code>pm_table</code>, reads no MSR and no EC
-register. When srs-root's marker says SRS loaded the EC reader, the last
-line is the unload line
+real CPU yet)", "not read (waits for a check on a real CPU)" (a row that
+is not confirmed for this table; none on a Ryzen 7000 desktop since the
+2026-12-07 check) or "not mapped"), the Curve Optimizer read, SRS's GPU
+service (not set up, an older one that cannot make every CPU read, or
+running, with its four CPU abilities <code>cpu-pm-read-v1</code>,
+<code>msr-read-v1</code>, <code>umc-read-v1</code>,
+<code>ec-read-v1</code> and "MSR CPUs passed": how many
+<code>/dev/cpu/N/msr</code> devices systemd handed the service),
+<code>ec_sys</code> (loaded or not, read-only or writing allowed, and
+whether SRS loaded it) and whether the machine-check log can be read. It
+opens no <code>pm_table</code>, reads no MSR and no EC register. When
+srs-root's marker says SRS loaded the EC reader, the last line is the
+unload line
 <code>SRS loaded the EC reader for this view. Unload it now: pkexec srs-root --ec-sys unload</code>;
 a module another program loaded, a module loaded again by someone else,
 or a marker left with no module never gets that line.
@@ -49978,8 +49991,9 @@ heavy loads (8 s a load)</td>
 </tr>
 <tr>
 <td><code>efficiency</code></td>
-<td>Passes per joule of a fixed workload (60 s); waits for the owner's
-check of the package-power row and is refused until then (exit 3)</td>
+<td>Passes per joule of a fixed workload (60 s); needs the package-power
+row, confirmed on a Ryzen 7 7800X3D (2026-12-07), so it runs there; on a
+table where that row is not confirmed it is refused (exit 3)</td>
 </tr>
 </tbody>
 </table>
@@ -50026,16 +50040,17 @@ table is printed and saved to <code>~/.cache/srs/cpu-check-*.txt</code>,
 then a <code>Result:</code> line says why the exit status is not 0.
 Ctrl+C, SIGTERM or SIGHUP stops it: the rows so far are kept and the
 exit status is 130 (1 if a wrong result had already been found). A clock
-basis that is not yet confirmed (step C-1; the eCLK is not 100 MHz while
-the PM table's clock basis is open) is said in the table
-("unconfirmed"), never shown as a firm percentage, and is never exit 0:
-V/F and Efficiency exit 3 then. The Checks tab of the CPU Tuning window
-uses the same rule (one function), so its colour is never worse than the
-exit status says. Exit 0 done, nothing found; 1 a wrong result, a
-machine-check error or stretching; 3 not possible, refused, or not
-complete (machine checks not watched, a step that could not run,
-stretching that could not be measured, no score, an unconfirmed clock
-basis, a boost run with no rows); 2 usage; 130 stopped.</p>
+basis that is not confirmed (the eCLK is not 100 MHz while a table's
+clock basis is open; the Ryzen 7000 desktop table is confirmed 100 MHz
+based, C-1, 2026-12-07) is said in the table ("unconfirmed"), never
+shown as a firm percentage, and is never exit 0: V/F and Efficiency exit
+3 then. The Checks tab of the CPU Tuning window uses the same rule (one
+function), so its colour is never worse than the exit status says. Exit
+0 done, nothing found; 1 a wrong result, a machine-check error or
+stretching; 3 not possible, refused, or not complete (machine checks not
+watched, a step that could not run, stretching that could not be
+measured, no score, an unconfirmed clock basis, a boost run with no
+rows); 2 usage; 130 stopped.</p>
 <h4 id="cli-reference--cpu-mce"><code>cpu mce</code></h4>
 <table>
 <thead>

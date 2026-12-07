@@ -177,7 +177,7 @@ double cpk_target_mhz(int highest_perf, int nominal_perf, double nominal_mhz, do
 }
 
 /* the PM table's requested clock of core index k, real MHz on the basis cpm_core_mhz uses; -1 = none. Only a "clk_req" row of
-   the table's own version counts (C1-2: there is none in 4.0): never 317, 325 or scaling_cur_freq */
+   the table's own version counts (C1-2: 317+i, confirmed at C-1): never 325 or scaling_cur_freq */
 static double req_mhz_of(const cpm_sample *s, int k)
 {
     const cpm_cfield *cf;
@@ -1142,7 +1142,7 @@ static char *stretch_report_text(const cpk_status *st)
                 r[i].stopped_early ? "; stopped early (a partial step)" : "");
     }
     if (!nr) fputs("(no rows)\n", f);
-    fputs("\nThe PM table's clock is shown as read: whether it includes the eCLK is not confirmed until the owner's check.\n"
+    fputs("\nThe PM table's clocks are worked out at a 100 MHz base clock (checked on a Ryzen 7 7800X3D, C-1) and are shown multiplied by the measured eCLK.\n"
           "Machine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
     fclose(f);
     return buf;

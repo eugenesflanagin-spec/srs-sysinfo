@@ -32,7 +32,15 @@
 #include <unistd.h>
 
 #define SRC "checked on a Ryzen 7 7800X3D (2.6.0); QTuxTimings / TuxTimings index list (facts)"
-#define PROV "provisional in 4.0 (C1-1, waits for the owner's C-1 check): "
+#define PROV "was provisional in 4.0 (C1-1): "
+/* the C-1 results (status-C.md, 2026-12-06 C-1 and 2026-12-07 owner answers + C-2 check 1), cited in each unlocked row's source */
+#define C1_PPT_LIM "C-1 2026-12-07: index 2 = 1000 W = the BIOS PBO \"Motherboard\" value (owner) - PASS; "
+#define C1_PPT "C-1 2026-12-07: index 3 rises with load 35.0 -> 71.5 W (90.1 W vs [cpu-volts] PPT under load 2026-12-06), index 7 reads 0 - PASS; "
+#define C1_TDC_LIM "C-1 2026-12-07: index 8 = 1000 A = the BIOS PBO \"Motherboard\" value (owner) - PASS; "
+#define C1_TDC "C-1 2026-12-07: index 9 rises 3.4 -> 35.7 A and equals index 48 (VDD rail current) within 0.013 A (50.67 vs 50.67 on 2026-12-06) - PASS; "
+#define C1_THM_LIM "C-1 2026-12-07: index 10 = 89 C = the owner's BIOS 89 C setting - PASS; "
+#define C1_EDC_LIM "C-1 2026-12-07: index 61 = 1000 A = the BIOS PBO \"Motherboard\" value (owner) - PASS; "
+#define C1_EDC "C-1 2026-12-07: index 62 >= TDC value in 100 % of 123 samples (18.5 A at 1 core -> 42.5 A at 8), index 63 only 16 % - PASS; "
 #define RSMU_REAL "/sys/kernel/ryzen_smu_drv"
 
 /* { id, key, label, unit, index, lo, hi, checked, source, prov, alt_index } */
@@ -40,12 +48,12 @@ static const cpm_field fields_540104[] = {
     /* the 2.6.0 fields; PPT limit (2) and PPT (3) are also PROVISIONAL for every 4.0 view (the 3.2 report keeps reading them
        through v[] / have[]). The PPT limit's lo is > 0 since task 3 (IR-17; was 10) */
     { CPMF_PPT_LIMIT, "ppt_limit", "PPT limit",           "W",   2,    0, 1000, 1,
-      SRC "; " PROV "ZenSMU crates/zensmu-core/src/ops/pm_table/layouts.rs:193@e5ebbd4 (0x008); SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49; "
-      "ZenSMU-#3 dump", 1, -1 },
+      SRC "; " C1_PPT_LIM PROV "ZenSMU crates/zensmu-core/src/ops/pm_table/layouts.rs:193@e5ebbd4 (0x008); SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49; "
+      "ZenSMU-#3 dump", 0, -1 },
     { CPMF_PPT,       "ppt",       "Package power (PPT)", "W",   3,    0, 1000, 1,
-      SRC "; " PROV "ZenSMU layouts.rs:194@e5ebbd4 (0x00C); Saku SensorIndexResolver.cs:233-236@41b994e; LHM 0x540004 RyzenSMU.cs:106@9e2d677; "
-      "second candidate 7: SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49", 1, 7 },
-    { CPMF_HOTSPOT,   "hotspot",   "Hotspot",             "C",  11,    1,  125, 1, SRC, 0, -1 },
+      SRC "; " C1_PPT PROV "ZenSMU layouts.rs:194@e5ebbd4 (0x00C); Saku SensorIndexResolver.cs:233-236@41b994e; LHM 0x540004 RyzenSMU.cs:106@9e2d677; "
+      "the other candidate, 7 (SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49), read 0", 0, -1 },
+    { CPMF_HOTSPOT,   "hotspot",   "THM / Tctl",          "C",  11,    1,  125, 1, SRC "; C-1 2026-12-07: 1.2-2.0 C below k10temp Tctl at the same moment (about 1.5 C low) - the SMU Tctl", 0, -1 },
     { CPMF_FCLK,      "fclk",      "FCLK",                "MHz", 70, 400, 4000, 1, SRC, 0, -1 },
     { CPMF_UCLK,      "uclk",      "UCLK",                "MHz", 74, 400, 4000, 1, SRC, 0, -1 },
     { CPMF_MCLK,      "mclk",      "MCLK",                "MHz", 78, 400, 4500, 1, SRC, 0, -1 },
@@ -64,25 +72,28 @@ static const cpm_field fields_540104[] = {
        limit rows' ranges are IR-17's (> lo, hi inclusive). The TDC / EDC limits go to 1000 A (integrator ruling from D's
        research: a public 7950X3D dump shows 1000.000 A for both under the BIOS "Motherboard" PBO setting); the TDC / EDC
        values (a real current): 0 .. 500 A */
-    { CPMF_TDC_LIMIT, "tdc_limit", "TDC limit",           "A",   8,    0, 1000, 0,
-      PROV "ZenSMU layouts.rs:195@e5ebbd4 (0x020); SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49; "
-      "Saku SensorIndexResolver.cs:412-415@41b994e; zenthusiast chips/raphael.h:123@42d3419", 1, -1 },
-    { CPMF_TDC,       "tdc",       "Current (TDC)",       "A",   9,    0,  500, 0,
-      PROV "ZenSMU layouts.rs:196@e5ebbd4 (0x024); SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49; "
-      "Saku SensorIndexResolver.cs:478-481@41b994e; zenthusiast chips/raphael.h:124@42d3419", 1, -1 },
-    { CPMF_THM_LIMIT, "thm_limit", "Thermal limit (THM)", "C",  10,    0,  115, 0,
-      PROV "ZenSMU layouts.rs:197@e5ebbd4 (0x028); Saku SensorIndexResolver.cs:1042-1045@41b994e; zenthusiast chips/raphael.h:125@42d3419", 1, -1 },
-    { CPMF_EDC_LIMIT, "edc_limit", "EDC limit",           "A",  61,    0, 1000, 0,
-      PROV "ZenSMU layouts.rs:198@e5ebbd4 (0x0F4); SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49; "
-      "Saku SensorIndexResolver.cs:543@41b994e; zenthusiast chips/raphael.h:130@42d3419", 1, -1 },
-    { CPMF_EDC,       "edc",       "Peak current (EDC)",  "A",  62,    0,  500, 0,
-      PROV "ZenSMU layouts.rs:199@e5ebbd4 (0x0F8); SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49; zenthusiast chips/raphael.h:131@42d3419; "
-      "second candidate 63: Saku SensorIndexResolver.cs:609@41b994e", 1, 63 },
+    { CPMF_TDC_LIMIT, "tdc_limit", "TDC limit",           "A",   8,    0, 1000, 1,
+      C1_TDC_LIM PROV "ZenSMU layouts.rs:195@e5ebbd4 (0x020); SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49; "
+      "Saku SensorIndexResolver.cs:412-415@41b994e; zenthusiast chips/raphael.h:123@42d3419", 0, -1 },
+    { CPMF_TDC,       "tdc",       "Current (TDC)",       "A",   9,    0,  500, 1,
+      C1_TDC PROV "ZenSMU layouts.rs:196@e5ebbd4 (0x024); SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49; "
+      "Saku SensorIndexResolver.cs:478-481@41b994e; zenthusiast chips/raphael.h:124@42d3419", 0, -1 },
+    { CPMF_THM_LIMIT, "thm_limit", "Thermal limit (THM)", "C",  10,    0,  115, 1,
+      C1_THM_LIM PROV "ZenSMU layouts.rs:197@e5ebbd4 (0x028); Saku SensorIndexResolver.cs:1042-1045@41b994e; zenthusiast chips/raphael.h:125@42d3419", 0, -1 },
+    { CPMF_EDC_LIMIT, "edc_limit", "EDC limit",           "A",  61,    0, 1000, 1,
+      C1_EDC_LIM PROV "ZenSMU layouts.rs:198@e5ebbd4 (0x0F4); SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49; "
+      "Saku SensorIndexResolver.cs:543@41b994e; zenthusiast chips/raphael.h:130@42d3419", 0, -1 },
+    { CPMF_EDC,       "edc",       "Peak current (EDC)",  "A",  62,    0,  500, 1,
+      C1_EDC PROV "ZenSMU layouts.rs:199@e5ebbd4 (0x0F8); SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49; zenthusiast chips/raphael.h:131@42d3419; "
+      "the other candidate, 63 (Saku SensorIndexResolver.cs:609@41b994e), was >= TDC in only 16 % of samples", 0, -1 },
 };
 static const cpm_cfield cfields_540104[] = {
     { CPMC_VOLT,    "volt",    "Core voltage",         "V",   301, 0.2, 1.7, 1, SRC, 0, -1 },
     { CPMC_TEMP,    "temp",    "Core temperature",     "C",   309,   1, 125, 1, SRC, 0, -1 },
-    { CPMC_CLK_EFF, "clk_eff", "Core effective clock", "GHz", 317,   0, 7.5, 1, SRC, 0, -1 },   /* 0 = the core slept the whole interval (valid) */
+    { CPMC_CLK_EFF, "clk_eff", "Core effective clock", "GHz", 325,   0, 7.5, 1,
+      SRC "; C-1 (C1-2) 2026-12-07: 325+i is the sleep-inclusive clock (idle core 2: 317 x C0 17.72 % = 0.798 GHz vs 325 = 0.763; core 6: 0.661 vs 0.619)", 0, -1 },   /* 0 = the core slept the whole interval (valid) */
+    { CPMC_CLK_REQ, "clk_req", "Core requested clock", "GHz", 317,   0, 7.5, 1,
+      SRC "; C-1 (C1-2) 2026-12-07: 317+i is the busy / requested-side clock on a 100 MHz basis (4.503 GHz on an idle core 2, vs scaling_cur_freq 0.9807 at eCLK 102)", 0, -1 },
 };
 #define NF ((int)(sizeof fields_540104 / sizeof fields_540104[0]))
 #define NCF ((int)(sizeof cfields_540104 / sizeof cfields_540104[0]))
@@ -151,7 +162,7 @@ int cpm_decode(unsigned version, const float *t, int nfloat, int ncore, cpm_vals
     const cpm_cfield *cf = cpm_cfields(version, &k);
     memset(out, 0, sizeof *out);
     if (cpm_gate(version, ncore, why, wn) != 0) return -1;
-    if (nfloat < 325) { snprintf(why, wn, "pm_table too short"); return -1; }
+    if (nfloat < 333) { snprintf(why, wn, "pm_table too short"); return -1; }
     out->version = version;
     for (i = 0; i < nf; i++) {
         int id = f[i].id;

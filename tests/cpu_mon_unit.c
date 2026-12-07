@@ -95,7 +95,7 @@ static void mkpm(float t[1024])   /* the made-up ryzen_smu folder: sentinel valu
     for (i = 0; i < 1024; i++) t[i] = -777.0f;
     t[2] = 142; t[3] = 53; t[8] = 108; t[9] = 49; t[10] = 90; t[11] = 71; t[61] = 161; t[62] = 72; t[63] = 73;
     t[52] = 1.052f; t[57] = 1.057f; t[268] = 1.268f; t[271] = 1.271f; t[275] = 1.275f; t[70] = 2000; t[74] = 1500; t[78] = 3000;
-    for (i = 0; i < 8; i++) { t[301 + i] = 1.0f + i / 100.0f; t[309 + i] = 40.0f + i; t[317 + i] = 4.5f + i / 10.0f; }
+    for (i = 0; i < 8; i++) { t[301 + i] = 1.0f + i / 100.0f; t[309 + i] = 40.0f + i; t[325 + i] = 4.5f + i / 10.0f; t[317 + i] = 4.7f + i / 10.0f; }
     mkdir(pmd, 0755);
     snprintf(p, sizeof p, "%s/pm_table", pmd);         if ((f = fopen(p, "wb"))) { fwrite(t, 4, 1024, f); fclose(f); }
     pm_fresh();
@@ -151,8 +151,9 @@ static void t_cpm_limiter(void)
     CHECK(cpm_limiter(f) == CPM_LIM_PPT, "t_cpm_limiter: 95 % names the limiter");
 }
 
-/* fix round 1 (review I-4): ONE rule for "Held back by": green only with all four limits read AND checked; the report, the Expert item
-   and the window's band all call cpm_held_back */
+/* fix round 1 (review I-4), C-1 commit 2026-12-07: ONE rule for "Held back by": green only with all four limits read AND checked; the report,
+   the Expert item and the window's band all call cpm_held_back. The four limit rows are checked now (PBO Motherboard / 89 C), so a full
+   read is CLEAN without the test hook; one limit not read is PARTIAL, and a row that is not checked still stops the green line. */
 static void t_cpm_held_back(void)
 {
     cpm_sample s;
@@ -160,31 +161,23 @@ static void t_cpm_held_back(void)
     char *r, b[300];
     mkpm(t);
     setenv("SRS_TESTING", "1", 1);
-    setenv("SRS_TEST_CPUSEE_CONFIRMED", "ppt_limit,ppt", 1);   /* only ONE of the four limits is read */
+    unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
     cpm_sample_read(pmd, root, &s);
     r = render(&s);
-    CHECK(s.limiter == CPM_LIM_NONE && s.use[CPM_USE_PPT] >= 0 && s.use[CPM_USE_TDC] < 0, "t_cpm_held_back: one limit read: the limiter alone says none (the reason for the rule)");
-    CHECK(cpm_held_back(&s, b, sizeof b) == CPM_HELD_PARTIAL && strstr(b, "(1 of 4 read; TDC, EDC, THM not read"), "t_cpm_held_back: one of four read: PARTIAL, and it names the three not read");
-    {   /* review M-5: the machine-readable limiter never says "none" when only some limits were read */
-        char w[80], *js = cpm_sample_json(&s, NULL);
-        const char *v = js ? tj_key(js, "limiter") : NULL;
-        CHECK(!strcmp(cpm_limiter_state(&s, w, sizeof w), "partial (1 of 4 read)"), "t_cpm_held_back (M-5): cpm_limiter_state: \"partial (1 of 4 read)\", not \"none\"");
-        CHECK(v && tj_text(v, w, sizeof w) && !strcmp(w, "partial (1 of 4 read)"), "t_cpm_held_back (M-5): the JSON \"limiter\" says partial (1 of 4 read)");
-        free(js);
-    }
-    CHECK(!strstr(r, "Not held by a power") && line_has(r, "Held back by", "Not held back by the limits that were read (1 of 4 read; TDC, EDC, THM not read"),
-          "t_cpm_held_back: the report says so and never \"Not held by a power, current or temperature limit\"");
+    CHECK(s.use[0] >= 0 && s.use[1] >= 0 && s.use[2] >= 0 && s.use[3] >= 0 && s.limiter == CPM_LIM_NONE, "t_cpm_held_back: all four read (no hook) and under 95 %");
+    CHECK(cpm_held_back(&s, b, sizeof b) == CPM_HELD_CLEAN && strstr(b, "Not held by a power, current or temperature limit"),
+          "t_cpm_held_back: ... every row checked at C-1: CLEAN, the one green line");
+    CHECK(line_has(r, "Held back by", "Not held by a power, current or temperature limit"), "t_cpm_held_back: the report shows the green line");
     free(r);
-    setenv("SRS_TEST_CPUSEE_CONFIRMED", ALLCONF, 1);   /* all four read, none near 95 %, but the rows are not checked on a real CPU yet */
-    cpm_sample_read(pmd, root, &s);
-    CHECK(s.use[0] >= 0 && s.use[1] >= 0 && s.use[2] >= 0 && s.use[3] >= 0 && s.limiter == CPM_LIM_NONE, "t_cpm_held_back: all four read and under 95 %");
-    CHECK(cpm_held_back(&s, b, sizeof b) == CPM_HELD_PARTIAL && strstr(b, "not all checked on a real CPU yet") && !strstr(b, "Not held by"),
-          "t_cpm_held_back: ... rows not checked yet: PARTIAL, not green");
-    CHECK(cpm_held_back_with(&s, 1, b, sizeof b) == CPM_HELD_CLEAN && strstr(b, "Not held by a power, current or temperature limit"),
-          "t_cpm_held_back: ... with every row checked (C-1 done): CLEAN, the one green line");
     s.use[CPM_USE_TDC] = -1;
-    CHECK(cpm_held_back_with(&s, 1, b, sizeof b) == CPM_HELD_PARTIAL, "t_cpm_held_back: even with every row checked, one limit not read is PARTIAL");
-    unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
+    s.limiter = CPM_LIM_NONE;
+    CHECK(cpm_held_back(&s, b, sizeof b) == CPM_HELD_PARTIAL && strstr(b, "(3 of 4 read; TDC not read"), "t_cpm_held_back: one limit not read: PARTIAL, and it names it");
+    {   /* review M-5: the machine-readable limiter never says "none" when only some limits were read */
+        char w[80];
+        CHECK(!strcmp(cpm_limiter_state(&s, w, sizeof w), "partial (3 of 4 read)"), "t_cpm_held_back (M-5): cpm_limiter_state: \"partial (3 of 4 read)\", not \"none\"");
+    }
+    s.use[CPM_USE_TDC] = 40;
+    CHECK(cpm_held_back_with(&s, 0, b, sizeof b) == CPM_HELD_CLEAN, "t_cpm_held_back: a full read stays clean on the real rows");
 }
 
 static void t_cpm_eclk(void)
@@ -198,7 +191,10 @@ static void t_cpm_eclk(void)
     CHECK(s.cur_mhz[0] == 5000 && s.cur_mhz[1] == 4000, "t_cpm_eclk: cur_mhz is scaling_cur_freq / 1000 and is never scaled");
     s.pm.chave[CPMC_CLK_EFF][0] = CPM_OK; s.pm.c[CPMC_CLK_EFF][0] = 5.0;
     s.pm_clk_100 = 0;
-    CHECK(NEAR(cpm_core_mhz(&s, CPMC_CLK_EFF, 0), 5000.0), "t_cpm_eclk: PM effective clock as the table gives it (basis decided at C-1)");
+    CHECK(NEAR(cpm_core_mhz(&s, CPMC_CLK_EFF, 0), 5000.0), "t_cpm_eclk: pm_clk_100 = 0 shows the table's figure as it is");
+    cpm_sample_read(pmd, root, &s);
+    CHECK(s.pm_clk_100 == 1 && NEAR(cpm_core_mhz(&s, CPMC_CLK_EFF, 0), 4680.0), "t_cpm_eclk: C-1 decided the PM clock is 100 MHz based: a sample has pm_clk_100 = 1 and index 325's 4.5 GHz shows x 1.04 = 4680 MHz");
+    s.pm.chave[CPMC_CLK_EFF][0] = CPM_OK; s.pm.c[CPMC_CLK_EFF][0] = 5.0;
     s.pm_clk_100 = 1;
     CHECK(NEAR(cpm_core_mhz(&s, CPMC_CLK_EFF, 0), 5200.0), "t_cpm_eclk: a 100-MHz-basis figure of 5.0 GHz is shown x 1.04 = 5200 MHz");
     s.pm.c[CPMC_CLK_EFF][0] = 0.0;
@@ -223,48 +219,51 @@ static void t_cpm_unchecked_mark(void)
     free(r);
 }
 
+/* C-1 commit 2026-12-07: the limit rows are confirmed (no hook needed); VDDP (BIOS Auto, nothing to compare) is NOT, and a field the
+   decoder marked CPM_NOT_READ still says "not read (waits for a check on a real CPU)" in the report */
 static void t_cpm_provisional_not_read(void)
 {
     cpm_sample s;
     float t[1024];
     char *r;
     int i;
-    const char *keys[] = { "ppt_limit", "tdc_limit", "edc_limit", "thm_limit", "tdc", "edc" };
+    const char *keys[] = { "ppt_limit", "ppt", "tdc_limit", "tdc", "edc_limit", "edc", "thm_limit" };
+    const char *want[] = { "142", "53", "108", "49", "161", "72", "90" };
     mkpm(t);
     unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
     setenv("SRS_TESTING", "1", 1);
     cpm_sample_read(pmd, root, &s);
     r = render(&s);
-    for (i = 0; i < 6; i++) {
-        char m[120];
-        snprintf(m, sizeof m, "t_cpm_provisional_not_read: %s reads \"not read (waits ...)\"", keys[i]);
-        CHECK(line_has(r, cpm_field_by_key(0x540104, keys[i])->label, NOTREAD), m);
+    for (i = 0; i < 7; i++) {
+        char m[160];
+        const cpm_field *f = cpm_field_by_key(0x540104, keys[i]);
+        snprintf(m, sizeof m, "t_cpm_c1_confirmed: %s shows %s, no \"not read\", no unchecked mark (prov 0, checked 1)", keys[i], want[i]);
+        CHECK(f && f->prov == 0 && f->checked == 1 && f->alt_index == -1 && line_has(r, f->label, want[i]) && !line_has(r, f->label, NOTREAD) && !line_has(r, f->label, UNCHK), m);
     }
-    CHECK(line_has(r, "Held back by", "not known"), "t_cpm_provisional_not_read: \"Held back by\" reads \"not known\"");
-    CHECK(!strstr(r, "142") && !strstr(r, "108"), "t_cpm_provisional_not_read: no limit number is shown");
-    CHECK(s.use[0] < 0 && s.use[1] < 0 && s.use[2] < 0 && s.use[3] < 0 && s.limiter == CPM_LIM_UNKNOWN,
-          "t_cpm_provisional_not_read: every use is -1 and the limiter is UNKNOWN");
+    CHECK(line_has(r, cpm_field_by_key(0x540104, "hotspot")->label, "71") && !strcmp(cpm_field_by_key(0x540104, "hotspot")->label, "THM / Tctl"),
+          "t_cpm_c1_confirmed: index 11 is labelled THM / Tctl");
+    CHECK(!line_has(r, "Held back by", "not known"), "t_cpm_c1_confirmed: \"Held back by\" knows its limits now");
+    CHECK(cpm_cfield_by_key(0x540104, "clk_req") && cpm_cfield_by_key(0x540104, "clk_req")->index0 == 317 &&
+          cpm_cfield_by_key(0x540104, "clk_eff")->index0 == 325, "t_cpm_c1_confirmed: clk_req = 317+i, clk_eff = 325+i");
+    CHECK(s.pm.c[CPMC_CLK_REQ][1] > 4.79 && s.pm.c[CPMC_CLK_REQ][1] < 4.81 && s.pm.c[CPMC_CLK_EFF][1] > 4.59 && s.pm.c[CPMC_CLK_EFF][1] < 4.61,
+          "t_cpm_c1_confirmed: the decoder reads 317+i into clk_req and 325+i into clk_eff");
+    /* VDDP: mapped, NOT unlocked (BIOS Auto): still the unchecked mark, never silently confirmed; a hook cannot unlock it either */
+    CHECK(cpm_field_by_key(0x540104, "cldo_vddp")->checked == 0 && cpm_field_by_key(0x540104, "cldo_vddp")->prov == 0 &&
+          line_has(r, cpm_field_by_key(0x540104, "cldo_vddp")->label, UNCHK), "t_cpm_vddp_unchecked: VDDP still says \"not checked on a real CPU yet\"");
     free(r);
-    setenv("SRS_TEST_CPUSEE_CONFIRMED", ALLCONF, 1);
-    cpm_sample_read(pmd, root, &s);
+    /* the not-read state of a field the decoder could not give (a provisional row of a future table does this): the report says so */
+    s.pm.have[CPMF_CLDO_VDDP] = CPM_NOT_READ;
     r = render(&s);
-    CHECK(NEAR(s.use[CPM_USE_PPT], 53.0 / 142 * 100) && NEAR(s.use[CPM_USE_TDC], 49.0 / 108 * 100) && NEAR(s.use[CPM_USE_EDC], 72.0 / 161 * 100),
-          "t_cpm_provisional_not_read: with the test hook the PPT / TDC / EDC uses appear");
-    CHECK(s.limiter == CPM_LIM_NONE && strstr(r, "Not held back by the limits that were read (4 of 4 read") && !strstr(r, "Not held by a power"),
-          "t_cpm_provisional_not_read: ... none is at its limit, but rows are not checked on a real CPU yet: never the green \"Not held by\"");
-    CHECK(line_has(r, cpm_field_by_key(0x540104, "tdc_limit")->label, "108") && line_has(r, cpm_field_by_key(0x540104, "tdc_limit")->label, UNCHK),
-          "t_cpm_provisional_not_read: a hooked provisional row that was never checked shows its value and the unchecked mark");
-    CHECK(line_has(r, cpm_field_by_key(0x540104, "ppt_limit")->label, "142") && !line_has(r, cpm_field_by_key(0x540104, "ppt_limit")->label, UNCHK),
-          "t_cpm_provisional_not_read: the hooked PPT limit (checked 1 in the map) shows its value without the mark");
+    CHECK(line_has(r, cpm_field_by_key(0x540104, "cldo_vddp")->label, NOTREAD) && !strstr(r, "1.268"),
+          "t_cpm_vddp_unchecked: a field in the CPM_NOT_READ state still reads \"not read (waits for a check on a real CPU)\", with no number");
     free(r);
     t[3] = 142;   /* PPT at its limit */
     mkpm(t); { FILE *f; char p[300]; snprintf(p, sizeof p, "%s/pm_table", pmd); t[3] = 142; if ((f = fopen(p, "wb"))) { fwrite(t, 4, 1024, f); fclose(f); } pm_fresh(); }
     cpm_sample_read(pmd, root, &s);
     r = render(&s);
     CHECK(s.limiter == CPM_LIM_PPT && strstr(r, "Held back by") && line_has(r, "Held back by", "PPT (142 of 142 W)"),
-          "t_cpm_provisional_not_read: PPT 142 of 142 W gives \"Held back by: PPT (142 of 142 W)\"");
+          "t_cpm_c1_confirmed: PPT 142 of 142 W gives \"Held back by: PPT (142 of 142 W)\"");
     free(r);
-    unsetenv("SRS_TEST_CPUSEE_CONFIRMED");
 }
 
 static void t_cpm_thm_from_tctl(void)
@@ -406,7 +405,7 @@ static void t_cpm_json_shape(void)
     v = tj_key(j, "cores");
     CHECK(v && tj_at(v, 2) && !tj_at(v, 3), "t_cpm_json_shape: cores[] has 3 elements");
     v = tj_key(tj_at(tj_key(j, "cores"), 0), "mhz");
-    CHECK(v && tj_num(v, &n) && n == 4500, "t_cpm_json_shape: cores[0].mhz = 4500");
+    CHECK(v && tj_num(v, &n) && n == 4680, "t_cpm_json_shape: cores[0].mhz = 4680 (index 325 = 4.5 GHz x the 100 MHz basis x eCLK 1.04; C-1)");
     v = tj_key(tj_at(tj_key(j, "fields"), 0), "checked");
     CHECK(v != NULL, "t_cpm_json_shape: fields[0].checked");
     v = tj_key(tj_at(tj_key(j, "fields"), 3), "state");

@@ -47,7 +47,7 @@ NC=$(lscpu -p=CORE,SOCKET 2>/dev/null | grep -v '^#' | awk -F, '$2==0' | sort -u
 echo "== t_cpm_provisional_hidden (report): the 3.2 report is unchanged ($NC cores here)"
 mk "$TMP/a" 0x540104 't[2]=140;t[3]=55.5;t[11]=61.2;t[271]=1.25;t[275]=1.2
 t[7]=77.7;t[8]=111;t[9]=44.4;t[10]=95;t[61]=166;t[62]=66.6;t[63]=63.3;t[52]=1.234;t[57]=1.092;t[268]=0.95
-for i in range(8): t[301+i]=1.0+i/100; t[309+i]=40+i; t[317+i]=4.5+i/10'
+for i in range(8): t[301+i]=1.0+i/100; t[309+i]=40+i; t[317+i]=4.9+i/10; t[325+i]=4.5+i/10'
 if [ "$NC" -ge 1 ] && [ "$NC" -le 8 ]; then
     O=$(SRS_RSMU_DIR=$TMP/a run '[cpu-volts]')
     has "$O" "55.5 W of 140 W limit" "[cpu-volts]: PPT 3 and its limit 2, as in 3.2"
