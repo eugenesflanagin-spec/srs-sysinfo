@@ -137,6 +137,9 @@ int cpm_test_roots_safe(char *why, size_t wn);
 const char *cpm_limiter_mode(void);
 /* tests: the shared state file of dir's table (0 = path given; -1 = no shared folder is in use) */
 int cpm_limit_state_path(const char *dir, char *out, size_t n);
+/* tests only (the PM-map unit): stand in for a crash of the writer: after n of the state file's writes the rest are not done
+   (the store reports failure); 0 = off. Never called by SRS itself */
+void cpm_test_store_stop_after(int n);
 /* test mode only (SRS_TESTING=1): forget the cached table and the time of the last read; a no-op otherwise */
 void cpm_read_limit_reset(void);
 

@@ -363,7 +363,7 @@ ssize_t cpm_read_file(const char *dir, const char *name, void *buf, size_t cap)
    anything of the hardware. */
 typedef struct {
     int have, err;
-    double at;                  /* CLOCK_MONOTONIC seconds when the last real read began (the same clock in every process) */
+    double at;                  /* CLOCK_BOOTTIME seconds when the last real read began (the same clock in every process, suspend included) */
     ssize_t got;
     char dir[PATH_MAX];
     unsigned char buf[CPM_CACHE_BYTES];
@@ -379,7 +379,7 @@ static struct {
 static double mono_s(void)
 {
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    clock_gettime(CLOCK_BOOTTIME, &ts);   /* keeps counting while the PC is suspended: a table from before a suspend is never fresh */
     return (double)ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
@@ -526,6 +526,10 @@ static int load_state(int fd, unsigned long long h, double now, double gap, lim_
     if (pread(fd, &hd, sizeof hd, 0) != (ssize_t)sizeof hd) return 0;
     if (memcmp(hd.magic, LIM_MAGIC, 8) || hd.dirhash != h || !(hd.at <= now) || now - hd.at >= gap) return 0;
     if (hd.got < 0 || hd.got > (long long)sizeof sl->buf) return 0;
+    {   /* the body must be exactly what the header says (a half-written update is not served) */
+        struct stat st;
+        if (fstat(fd, &st) || st.st_size != (off_t)(sizeof hd + (hd.got > 0 ? (size_t)hd.got : 0))) return 0;
+    }
     if (hd.got > 0 && pread(fd, sl->buf, (size_t)hd.got, (off_t)sizeof hd) != (ssize_t)hd.got) return 0;
     sl->at = hd.at;
     sl->got = (ssize_t)hd.got;
@@ -533,9 +537,19 @@ static int load_state(int fd, unsigned long long h, double now, double gap, lim_
     return 1;
 }
 
+/* tests (cpm_test_store_stop_after): a stand-in for a crash of the writer, counted in pwrite calls */
+static int store_stop, store_writes;
+void cpm_test_store_stop_after(int n) { store_stop = n; store_writes = 0; }
+static int store_pwrite(int fd, const void *b, size_t n, off_t off)
+{
+    if (store_stop && store_writes >= store_stop) return -1;   /* "crashed" before this write */
+    store_writes++;
+    return pwrite(fd, b, n, off) == (ssize_t)n ? 0 : -1;
+}
+
 static int store_state(int fd, unsigned long long h, const lim_slot *sl)
 {
-    lim_hdr hd;
+    lim_hdr hd, bad;
     size_t n = sl->got > 0 ? (size_t)sl->got : 0;
     memset(&hd, 0, sizeof hd);
     memcpy(hd.magic, LIM_MAGIC, 8);
@@ -543,9 +557,13 @@ static int store_state(int fd, unsigned long long h, const lim_slot *sl)
     hd.at = sl->at;
     hd.got = sl->got;
     hd.err = sl->err;
-    if (pwrite(fd, &hd, sizeof hd, 0) != (ssize_t)sizeof hd) return -1;
-    if (n && pwrite(fd, sl->buf, n, (off_t)sizeof hd) != (ssize_t)n) return -1;
+    /* polish wave: header made INVALID first, then the body, then the valid header last: a crash in between leaves a file that
+       load_state refuses (so the next process reads for real), never an old table under a new time */
+    memset(&bad, 0, sizeof bad);
+    if (store_pwrite(fd, &bad, sizeof bad, 0)) return -1;
+    if (n && store_pwrite(fd, sl->buf, n, (off_t)sizeof hd)) return -1;
     if (ftruncate(fd, (off_t)(sizeof hd + n))) return -1;
+    if (store_pwrite(fd, &hd, sizeof hd, 0)) return -1;
     return 0;
 }
 

@@ -799,6 +799,55 @@ static void t_cpm_shared_limit(void)
     }
 }
 
+/* polish wave: store_state used to write the header (with the NEW time) before the body, so a crash in between left an old table
+   that looked fresh. Now the header is made invalid first and valid last. cpm_test_store_stop_after(K) stands in for a crash after
+   K of the writes (the rest never happen); another process then reads the folder: it must get a real read (22), never the old
+   table (11) as fresh. Production mode (SRS_TESTING unset), a made-up runtime folder */
+static void t_cpm_store_crash_safe(void)
+{
+    int k;
+    for (k = 1; k <= 2; k++) {
+        char xdg[300], d[300], line[1200], msg[200];
+        unsigned char b[2048];
+        double age;
+        snprintf(xdg, sizeof xdg, "%s/xdg-crash%d", scratch, k);
+        snprintf(d, sizeof d, "%s/crash-tab%d", scratch, k);
+        mkdir(xdg, 0700); chmod(xdg, 0700); mkdir(d, 0700);
+        wtable(d, 11.0f);
+        run_child(xdg, d, 0, 0, line, sizeof line);
+        CHECK(strstr(line, "val=11 age_ms=0"), "t_cpm_store_crash_safe: process 1 reads 11 and stores it");
+        usleep(1100000);
+        wtable(d, 22.0f);
+        unsetenv("SRS_TESTING");
+        setenv("XDG_RUNTIME_DIR", xdg, 1);
+        pm_fresh();
+        cpm_test_store_stop_after(k);
+        cpm_read_pm(d, b, sizeof b, &age);   /* real read of 22; the store "crashes" after write number k */
+        cpm_test_store_stop_after(0);
+        unsetenv("XDG_RUNTIME_DIR");
+        run_child(xdg, d, 0, 0, line, sizeof line);
+        snprintf(msg, sizeof msg, "t_cpm_store_crash_safe: a crash after write %d of the state file: the next process reads for real (22), never serves the old 11 as fresh", k);
+        CHECK(strstr(line, "val=22"), msg);
+    }
+}
+
+/* polish wave: the limiter's clock keeps counting while the PC is suspended (CLOCK_BOOTTIME), as CLOCK_MONOTONIC does not, so a table
+   from before a suspend is never taken for fresh. The source must not use CLOCK_MONOTONIC for the freshness time */
+static void t_cpm_boottime_clock(void)
+{
+    FILE *f = fopen("cpu_pm.c", "r");
+    char l[600];
+    int mono = 0, boot = 0;
+    if (f) {
+        while (fgets(l, sizeof l, f)) {
+            if (strstr(l, "clock_gettime(CLOCK_MONOTONIC")) mono++;
+            if (strstr(l, "clock_gettime(CLOCK_BOOTTIME")) boot++;
+        }
+        fclose(f);
+    }
+    CHECK(f && mono == 0 && boot == 1, "t_cpm_boottime_clock: cpu_pm.c reads CLOCK_BOOTTIME (once) and no CLOCK_MONOTONIC for its freshness time");
+}
+
 /* the in-process limiter keeps every folder it reads (it kept one before): alternating folders cannot get past it */
 static void t_cpm_many_folders(void)
 {
@@ -855,7 +904,7 @@ int main(int argc, char **argv)
     t_cpm_sentinels(); t_cpm_mapped_rows(); t_cpm_provisional_hidden(); t_cpm_provisional_unlock(); t_cpm_hook_refuses_real_sys(); t_cpm_no_unlock_outside_tests();
     t_cpm_unmapped_version(); t_cpm_sources(); t_cpm_limit_ranges(); t_cpm_limit_one_out(); t_cpm_whole_table_rule();
     t_cpm_load_order(); t_cpm_read_file(); t_cpm_read_error();
-    t_cpm_shared_limit(); t_cpm_many_folders();
+    t_cpm_shared_limit(); t_cpm_many_folders(); t_cpm_store_crash_safe(); t_cpm_boottime_clock();
     if (shim_so) t_cpm_real_blocked(); else CHECK(0, "t_cpm_real_blocked: needs the path of fake-sysfs.so as the argument");
     { char c[300]; snprintf(c, sizeof c, "rm -rf '%s'", scratch); if (system(c)) { /* nothing to do */ } }
     printf("%d checks, %d failed\n", checks, fails);
