@@ -96,7 +96,7 @@ r() { jsok "$TMP/r.json" 1 "$1" "$2"; }
 h1() { printf '%s\n' "$@" | env "${H1ENV[@]}" "$HARN" 2>&1 | head -1 >"$TMP/r1.json"; }   # a one-shot second process
 FSOCK=$TMP/run/fake.sock; FLOG=$TMP/fake.log
 fstart() {
-    [ -n "$FPID" ] && { kill "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; }; : >"$FLOG"
+    [ -n "$FPID" ] && { kill "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; }; rm -f "$FSOCK"; : >"$FLOG"
     FAKE_ROOT=$TMP/fakeroot python3 -I "$HERE/fake-srs-burnerd.py" "$FSOCK" "$FLOG" "$1" >"$TMP/fake.out" 2>&1 8>&- 9>&- &
     FPID=$!
     for i in $(seq 1 100); do [ -S "$FSOCK" ] && return 0; sleep 0.05; done
@@ -147,13 +147,6 @@ r 'd["boost_ok"] == 0 and d["boost_ask"] == 0 and d["boost_code"] == "unreadable
 hcmd 'taketest {"boost":{"boost":0,"epp":"power","epp_locked":true,"epp_why":"locked_here","cores":[{"core":0,"max_mhz":4201},{"core":1,"max_mhz":4201}]},"boost_code":null}'
 r 'd["boost_ok"] == 1 and d["vstart_boost"] == 0 and d["vstart_epp"] == "power" and d["vstart_max"] == [4201, 4201] and d["epp_locked"] == 1 and d["boost_code"] == ""' "a good block with boost 0 (a real value) is ok, EPP locked is kept"
 hend
-
-echo "== begin refused as not-reset by the real service is never answered by the client"
-# (A's cpu-co-not-reset path: begin without accept -> refusal with ask; the client has no way to send accept_current by itself)
-grep -c 'accept_current' "$HERE/../cpu_tune.c" >/dev/null
-n=$(grep -n 'accept_current' "$HERE/../cpu_tune.c" | sed -n '/chain D/,$p' | wc -l)
-awk '/chain D \(4.0 CPU writes, Task 8/{f=1} f && /accept_current/ && !/^[ ]*\/\*/ && !/\/\*.*accept_current/ {print}' "$HERE/../cpu_tune.c" >"$TMP/acc.txt"
-[ ! -s "$TMP/acc.txt" ] && ok "chain D's code never sends accept_current by itself (no use outside comments)" || { bad "accept_current in chain D's code"; cat "$TMP/acc.txt"; }
 
 echo "== old-service-d"
 fstart cpu17
@@ -274,6 +267,69 @@ hcmd qleft
 r '14 <= d["rc"] <= 15' "a kept line whose age cannot be computed waits the full 15 s"
 hend
 
+echo "== quiet-after-suspend (I-1: the kernel log's stamps are CLOCK_MONOTONIC, which does not count the time suspended; /proc/uptime does)"
+mkkept_at() {   # mkkept_at STAMP-SECONDS: the fixture's machine check, every record stamped STAMP s on the log's clock
+    python3 -I - "$1" "$HERE/fixtures/mce-amd-zen4-decode.txt" >"$KK" <<'PY'
+import sys
+t = int(float(sys.argv[1]) * 1e6)
+lines = [l.rstrip("\n") for l in open(sys.argv[2]) if not l.startswith("#")][:8]
+for i, l in enumerate(lines):
+    print("6,%d,%d,-;%s" % (i + 1, t, l))
+PY
+}
+printf '5000.00 4000.00\n' >"$R/proc/uptime"   # boottime: 4000 s of it were spent suspended; the monotonic clock says 1000 s
+mkkept_at 998
+hstart SRS_TEST_CPUTUNE_KMSG="$KM" SRS_TEST_CPUTUNE_KMSG_KEPT="$KK" SRS_TEST_CPUTUNE_MONO_S=1000
+hcmd qopen
+hcmd qleft
+r '10 <= d["rc"] <= 15' "a machine check 2 s before the open on the log's own clock, after 4000 s of suspend: still gated (the age is monotonic, not uptime)"
+hend
+printf '1000.00 900.00\n' >"$R/proc/uptime"
+
+echo "== quiet-overrun (I-2: only a NEW overrun restarts the wait, and it says what it is)"
+: >"$KM"
+hstart SRS_TEST_CPUTUNE_KMSG="$KM" SRS_TEST_CPUTUNE_QUIET_MS=2000 SRS_TEST_CYCLER_KMSG_OVERRUN=1
+hcmd qopen
+hcmd qleft
+r '1 <= d["rc"] <= 2 and "overran" in d["why"] and "machine-check error was reported" not in d["why"]' "one overrun: the wait runs, with its own words (the kernel log overran), not 'a machine check was reported'"
+sleep 2.4
+hcmd qleft
+r 'd["rc"] == 0' "after the wait: 0"
+hcmd qleft
+r 'd["rc"] == 0' "and it stays 0: the old overrun count never restarts the wait"
+hend
+
+echo "== quiet-big-log (I-1: the NEWEST lines of a big kept log are the ones that count)"
+python3 -I - "$HERE/fixtures/mce-amd-zen4-decode.txt" "$KK" <<'PY'
+import sys
+lines = [l.rstrip("\n") for l in open(sys.argv[1]) if not l.startswith("#")][:8]
+out = []
+n = 0
+def block(t):
+    global n
+    for l in lines:
+        n += 1
+        out.append("6,%d,%d,-;%s" % (n, t, l))
+for i in range(600): block(100000000 + i * 1000)   # 600 old blocks (~480 KB, older than the 256 KB the client keeps)
+block(998000000)                                    # ... and one 2 s before the made-up 1000 s
+open(sys.argv[2], "w").write("\n".join(out) + "\n")
+PY
+hstart SRS_TEST_CPUTUNE_KMSG="$KM" SRS_TEST_CPUTUNE_KMSG_KEPT="$KK"
+hcmd qopen
+hcmd qleft
+r '10 <= d["rc"] <= 15 and "machine-check error was reported" in d["why"]' "600 old blocks and one 2 s old: the recent one is seen (not only the first 512 / 4 MB)"
+hend
+python3 -I - "$KK" <<'PY'
+import sys
+out = ["6,%d,%d,-;mce: [Hardware Error]: Machine check events logged" % (i + 1, 100000000 + i * 1000) for i in range(700)]
+open(sys.argv[1], "w").write("\n".join(out) + "\n")
+PY
+hstart SRS_TEST_CPUTUNE_KMSG="$KM" SRS_TEST_CPUTUNE_KMSG_KEPT="$KK"
+hcmd qopen
+hcmd qleft
+r '14 <= d["rc"] <= 15 and "more machine-check reports than SRS can read" in d["why"]' "700 machine-check blocks (over the 512 the parser keeps): SRS cannot tell the age, waits the full 15 s and says why"
+hend
+
 echo "== quiet-unreadable (unknown, never quiet)"
 hstart
 hcmd qopen
@@ -332,7 +388,7 @@ hstart
 hcmd wlock
 r 'd["rc"] == 0' "the lock is taken"
 hcmd wlock
-r 'd["rc"] == 0' "taking it again in the same process is a no-op (the lock is already ours)"
+r 'd["rc"] == -1 and d["why"] == "another SRS window or command holds a live CPU session"' "a second take in the same process fails like another process's (one live session per process: the first unlock must not free it for two)"
 h1 wlock
 js "$TMP/r1.json" 1 'd["rc"] == -1 and d["why"] == "another SRS window or command holds a live CPU session"' && ok "a second process fails: another SRS window or command holds a live CPU session" || { bad "second take"; cat "$TMP/r1.json"; }
 h1 "lgb 5"
@@ -374,12 +430,126 @@ hcmd "realmhz 5053"
 r 'abs(d["mhz"] - 5053) <= 1' "a 100 MHz base clock: 5053 stays"
 hend
 
-echo "== test-mode-safe"
-hstart SRS_BURNERD_SOCKET=
-unset_sock() { :; }
-printf '%s\n' dbegin "bset 0 - -1 -1" statusd | env -u SRS_BURNERD_SOCKET "$HARN" >"$TMP/tm.json" 2>/dev/null
-js "$TMP/tm.json" 1 'd["rc"] == 2 and d["code"] == "test-mode"' && js "$TMP/tm.json" 3 'd["rc"] == -1' && ok "SRS_TESTING=1 without a test socket: begin and status send nothing (not sent, test-mode)" || { bad "test mode"; cat "$TMP/tm.json"; }
+echo "== failure paths (the fake service cpu19 scripts D's answers; every request is logged)"
+scen() {   # scen: a fresh fake service, a fresh client with a begun session
+    [ -n "$FPID" ] && { kill "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; }
+    hend; rm -f "$FLOG".*; fstart cpu19
+    hstart SRS_BURNERD_SOCKET="$FSOCK"
+    hcmd dbegin
+}
+script() { printf '%s\n' "$@" >"$FLOG.bset"; }
+nbs() { grep -c '"method":"cpu_boost_set"' "$FLOG"; }
+echo 0 >"$CF/boost"; cpufreq boost=0 2>/dev/null
+STOP='{"ok":false,"error":"after boost off the power files do not read as the kernel should show them. The CPU session has ended and its start values are put back","code":"readback-mismatch","returned":true}'
+scen; script "$STOP"
+hcmd "bset 0 - -1 -1"
+r 'd["rc"] == 3 and d["open"] == 0 and d["returned"] == 1 and d["code"] == "readback-mismatch"' "a safety stop: 3, the session is over, the start values are back"
+scen; script '{"ok":true,"result":{"boost":{"boost":1,"epp":"balance_performance","epp_locked":false,"epp_why":"","cores":[{"core":0,"max_mhz":5053}]}}}'
+hcmd "bset 0 - -1 -1"
+r 'd["rc"] == 4 and d["open"] == 1 and d["vcur_boost"] == -1 and d["code"] == "bad-answer"' "an OK whose read-back says boost 1 after boost 0 was asked: 4 (unknown), the session is held, cur is NOT updated"
+scen; script '{"ok":true,"result":{"boost":{"boost":0,"epp":"balance_performance","epp_locked":false,"epp_why":"","cores":[{"core":0,"max_mhz":4201}]}}}'
+hcmd "bset -1 - 4000 3"
+r 'd["rc"] == 4 and d["vcur_max"] == []' "a one-core request whose read-back lacks that core: 4 (nothing is confirmed)"
+scen; touch "$FLOG.gone"; script '{"ok":false,"code":"no-session","error":"no CPU CO session of that name is open"}'
+hcmd "bset 0 - -1 -1"
+r 'd["rc"] == 5 and d["open"] == 0' "the service has no such session: 5 (lost)"
+scen; script '{"ok":false,"code":"cpu-session-returning","error":"the service is putting the start values back"}'
+hcmd "bset 0 - -1 -1"
+r 'd["rc"] == 1 and d["returning"] == 1 and d["code"] == "cpu-session-returning"' "cpu-session-returning: refused, returning = 1"
+scen; script '{"ok":false,"code":"pstate-tool-running","error":"another program that changes the kernel power settings is running: tuned"}'
+hcmd "bset 0 - -1 -1"
+r 'd["rc"] == 1 and d["ask"] == 4 and d["code"] == "pstate-tool-running" and d["applied"] == ""' "pstate-tool-running: refused, the question (ask 4)"
+hcmd "bset 0 - -1 -1 ignore"
+hcmd "bset 0 - -1 -1"
+[ "$(grep '"method":"cpu_boost_set"' "$FLOG" | sed -n 1p | grep -c ignore_pstate_tool)" = 0 ] && [ "$(grep '"method":"cpu_boost_set"' "$FLOG" | sed -n 2p | grep -c ignore_pstate_tool)" = 1 ] \
+    && [ "$(grep '"method":"cpu_boost_set"' "$FLOG" | sed -n 3p | grep -c ignore_pstate_tool)" = 0 ] \
+    && ok "ignore_pstate_tool goes only with the call the user answered: asked (absent), answered (present), the next call asks again (absent) - never carried" || { bad "ignore_pstate_tool in the log"; cat "$FLOG"; }
+echo "== one item per request, in the service's order; a partial apply is said (I-4)"
+scen
+hcmd "bset 0 power 4000 2"
+[ "$(nbs)" = 3 ] && [ "$(grep '"method":"cpu_boost_set"' "$FLOG" | sed -n 1p | grep -c '"boost":false')" = 1 ] && [ "$(grep '"method":"cpu_boost_set"' "$FLOG" | sed -n 2p | grep -c '"epp":"power"')" = 1 ] \
+    && [ "$(grep '"method":"cpu_boost_set"' "$FLOG" | sed -n 3p | grep -c '"max_mhz":4000,"core":2')" = 1 ] \
+    && [ "$(grep '"method":"cpu_boost_set"' "$FLOG" | grep -c ',"boost":.*,"epp"')" = 0 ] && ok "boost + EPP + a clock: three requests of ONE item each, in the order boost, EPP, highest clock" || { bad "the requests"; cat "$FLOG"; }
+scen
+hcmd "bset -1 - 4000 -1"
+[ "$(nbs)" = 8 ] && [ "$(grep -c '"max_mhz":4000,"core":7' "$FLOG")" = 1 ] && ok "every core's highest clock: one request per core (8)" || { bad "per-core requests"; cat "$FLOG"; }
+scen
+script '{"ok":true,"result":{"boost":{"boost":0,"epp":"balance_performance","epp_locked":false,"epp_why":"","cores":[{"core":0,"max_mhz":4201},{"core":1,"max_mhz":4201},{"core":2,"max_mhz":4201},{"core":3,"max_mhz":4201},{"core":4,"max_mhz":4201},{"core":5,"max_mhz":4201},{"core":6,"max_mhz":4201},{"core":7,"max_mhz":4201}]}}}' \
+       '{"ok":false,"code":"sysfs-refused","error":"the kernel refused EPP power: Device or resource busy. The CPU session stays open"}'
+hcmd "bset 0 power -1 -1"
+r 'd["rc"] == 1 and d["code"] == "sysfs-refused" and d["applied"] == "boost off" and "applied before this stopped: boost off" in d["msg"] and "Not applied: EPP power" in d["msg"] and d["vcur_boost"] == 0 and d["open"] == 1' \
+    "boost off applied, then EPP refused: the answer names what WAS applied and what was not, and cur tracks boost 0 (re-read after the stop)"
+[ "$(grep -c accept_current "$FLOG")" = 0 ] && ok "(the service never saw accept_current in any of these sessions)" || { bad "accept_current was sent"; cat "$FLOG"; }
+
+echo "== cpu-boost-not-reset: a question for the user, never answered by the client"
+scen2() { [ -n "$FPID" ] && { kill "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; }; hend; rm -f "$FLOG".*; fstart cpu19; hstart SRS_BURNERD_SOCKET="$FSOCK"; }
+scen2
+echo '{"boost":null,"boost_why":"cpu-boost-not-reset: the CPUs power settings still read the last sessions test values","boost_code":"cpu-boost-not-reset"}' >"$FLOG.bbegin"
+hcmd dbegin
+r 'd["rc"] == 0 and d["open"] == 1 and d["boost_ok"] == 0 and d["boost_ask"] == 1 and d["boost_code"] == "cpu-boost-not-reset" and d["ask"] == 0' "begin: open (CO only), boost_ask = 1"
+[ "$(grep -c '"method":"cpu_co_session_begin"' "$FLOG")" = 1 ] && [ "$(grep -c accept_current "$FLOG")" = 0 ] && ok "the client sent ONE begin and no accept_current: the question is the user's" || { bad "the client answered"; cat "$FLOG"; }
+rm -f "$FLOG.bbegin"
+hcmd end
+hcmd "dbegin accept"
+[ "$(grep -c accept_current "$FLOG")" = 1 ] && ok "only when the test answers the question (dbegin accept) does a begin carry accept_current" || { bad "accept_current count"; cat "$FLOG"; }
+
+echo "== live note: unknown when SRS cannot tell (I-3)"
+scen2
+hcmd live
+r 'd["note"] == ""' "service read, no session, nothing to say: empty"
+hcmd dbegin
+touch "$FLOG.st2"
+hcmd live
+r 'd["note"].startswith("CPU settings: unknown (SRS could not read the service:")' "a session is open and D's own status request fails: unknown, not empty"
+rm -f "$FLOG.st2"
+touch "$FLOG.sbad"
+hcmd live
+r 'd["note"].startswith("CPU settings: unknown (SRS could not read the service:") and "could not be read" in d["note"]' "the open session's block cannot be parsed: unknown"
+rm -f "$FLOG.sbad"
+hcmd end
+touch "$FLOG.lastbad"
+hcmd live
+r 'd["note"].startswith("CPU settings: unknown (the last CPU session") and "not confirmed back" in d["note"] and "restart the PC" in d["note"]' "the last return is not confirmed back: unknown (restart the PC)"
+rm -f "$FLOG.lastbad"
 hend
+python3 -I -c 'import socket,sys; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.close()' "$TMP/run/dead.sock"
+hstart SRS_BURNERD_SOCKET="$TMP/run/dead.sock"
+hcmd live
+r 'd["note"].startswith("CPU settings: unknown (SRS could not read the service:")' "the service is down (a socket nobody answers on): unknown"
+hend
+hstart SRS_BURNERD_SOCKET="$TMP/run/nothing-here.sock"
+hcmd live
+r 'd["note"] == ""' "no service set up at all: empty (nothing can be live)"
+hend
+
+echo "== drift cannot look (-1, never 'no change')"
+start || exit 1
+hstart
+hcmd dbegin
+hcmd "bset 0 - -1 -1"
+cpufreq boost=0 mode=passive
+hcmd drift
+r 'd["rc"] == -1 and "could not check" in d["text"]' "the power files cannot be read (passive mode): -1 with words"
+cpufreq boost=0
+hcmd "setco 3 -28"
+mv "$SMU" "$TMP/smu-away"
+hcmd drift
+r 'd["rc"] == -1 and "could not check" in d["text"] and "CO" in d["text"]' "the CO values cannot be read (no driver): -1 with words"
+mv "$TMP/smu-away" "$SMU"
+hcmd end
+hcmd drift
+r 'd["rc"] == 0' "after the session ended: 0 (SRS's own return is not drift)"
+hend
+stop
+
+echo "== test-mode-safe"
+fstart cpu19
+printf '%s\n' dbegin "bset 0 - -1 -1" statusd | env -u SRS_TEST_SYSFS_ROOT SRS_BURNERD_SOCKET="$FSOCK" "$HARN" >"$TMP/tm.json" 2>/dev/null
+js "$TMP/tm.json" 1 'd["rc"] == 2 and d["code"] == "test-mode"' && js "$TMP/tm.json" 3 'd["rc"] == -1' && ok "SRS_TESTING=1 without a made-up root: begin and status send nothing (not sent, test-mode)" || { bad "test mode"; cat "$TMP/tm.json"; }
+[ ! -s "$FLOG" ] && ok "(a listening scratch socket saw NO request at all)" || { bad "the socket saw a request"; cat "$FLOG"; }
+printf '%s\n' live "programs" | env -u SRS_TEST_SYSFS_ROOT SRS_BURNERD_SOCKET="$FSOCK" "$HARN" >"$TMP/tm2.json" 2>/dev/null
+js "$TMP/tm2.json" 1 'd["note"] == ""' && [ ! -s "$FLOG" ] && ok "(the live note in test mode sends nothing either)" || bad "live note in test mode"
+kill "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; FPID=
 [ ! -s "$TMP/herr" ] && ok "(nothing on standard error)" || { bad "stderr"; cat "$TMP/herr"; }
 
 stop

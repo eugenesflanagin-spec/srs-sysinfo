@@ -46,6 +46,12 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
               service's words (no-session, outside-limits, no-such-core, cpu-session-active). It writes nothing anywhere. It is the
               OLD service for chain D's client (4.0 Task 7): cpu_boost_set and cpu_limits_set are answered "unknown method" (the 1.7 sentence)
 
+    cpu19     (4.0 chain D, Task 8 fix round 1) cpu17 plus protocol 1.9 (cpu-boost-tune-v1): the begin answer carries a boost block (LOG.bbegin,
+              if present, holds a JSON object merged into the begin result: boost, boost_why, boost_code), status "cpu" carries the "boost" block
+              and agreement_needed, and cpu_boost_set is answered from LOG.bset (one JSON answer per line, used up in order, the last one repeats; default: a good
+              whole-state answer). LOG.st2 makes every SECOND status request an error (D's own status request comes second); LOG.lastbad makes
+              last_return not ok; LOG.sbad makes the session's cores unreadable. Every request is logged: the tests read the log. It writes nothing anywhere
+
     v16       (4.0 Task 9) a 3.2 service (protocol 1.6, cpu-co-read-v1): status has no "cpu" block, cpu_co_read is answered, and the
               four CPU session methods are answered as that service did, with the real 3.2 text "unknown method: ..."
               (burnerd_req.c), code bad-request. Logs every request; touches nothing
@@ -283,6 +289,44 @@ def cpu_answer(req, method):
     CPU["cur"][core] = co
     return {"ok": True, "result": {"core": core, "co": co, "readback": cpu_cores(CPU["cur"])}}
 
+STATE_N = {"status": 0}
+BOOST_CORES = [{"core": i, "max_mhz": 5053, "min_mhz": 2983, "top_mhz": 5053} for i in range(8)]
+
+
+def boost_state(boost=1, epp="balance_performance"):
+    return {"boost": boost, "epp": epp, "epp_locked": False, "epp_why": "", "cores": BOOST_CORES}
+
+
+def boost_status():
+    tier = {"boost": 1, "epp": "balance_performance", "cores": [{"core": i, "max_mhz": 5053} for i in range(8)]}
+    live = bool(CPU["session"])
+    return {"write": "ok", "why": "", "start": tier if live else None, "cur": tier if live else None, "epp_locked": False, "epp_why": ""}
+
+
+def cpu19_answer(req, method, log):
+    """(mode cpu19) the begin answer's boost block and the scripted cpu_boost_set answers"""
+    if method == "cpu_co_session_begin":
+        ans = cpu_answer(req, method)
+        if ans.get("ok"):
+            blk = {"boost": boost_state(), "boost_why": "", "boost_code": None}
+            if os.path.exists(log + ".bbegin"):
+                with open(log + ".bbegin", encoding="utf-8") as f:
+                    blk = json.loads(f.read().split("\n")[0])
+            ans["result"].update(blk)
+        return ans
+    if method == "cpu_boost_set":
+        if not CPU["session"] or req.get("session") != CPU["session"]:
+            return {"ok": False, "code": "no-session", "error": "no CPU CO session of that name is open (the fake service)"}
+        if os.path.exists(log + ".bset"):   # one answer per line; the first line is used up while more follow (the last one is answered again)
+            with open(log + ".bset", encoding="utf-8") as f:
+                lines = [l for l in f.read().split("\n") if l.strip()]
+            if len(lines) > 1:
+                with open(log + ".bset", "w", encoding="utf-8") as f:
+                    f.write("\n".join(lines[1:]) + "\n")
+            return json.loads(lines[0])
+        return {"ok": True, "result": {"boost": boost_state(boost=0 if req.get("boost") is False else 1, epp=req.get("epp") or "balance_performance")}}
+    return cpu_answer(req, method)
+
 
 def main():
     path, log, mode = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -330,6 +374,20 @@ def main():
                 res["capabilities"] = CAPS + ["cpu-co-read-v1", "cpu-co-tune-v1"]
                 with lock:
                     res["cpu"] = cpu_status()
+            if mode == "cpu19":   # (4.0 chain D) protocol 1.9
+                res["protocol_minor"] = 9
+                res["capabilities"] = CAPS + ["cpu-co-read-v1", "cpu-co-tune-v1", "cpu-boost-tune-v1"]
+                with lock:
+                    STATE_N["status"] += 1
+                    if os.path.exists(log + ".st2") and STATE_N["status"] % 2 == 0:
+                        return {"ok": False, "code": "busy", "error": "the fake service is busy (every second status request)"}
+                    res["cpu"] = cpu_status()
+                    res["cpu"]["boost"] = boost_status()
+                    res["cpu"]["agreement_needed"] = 2
+                    if os.path.exists(log + ".lastbad"):
+                        res["cpu"]["last_return"] = {"id": "2222222222222222", "ok": False, "why": "the fake return did not read back; restart the PC", "at_boot_s": 0}
+                    if os.path.exists(log + ".sbad") and res["cpu"]["session"]:
+                        res["cpu"]["session"]["cores"] = [{"core": "x"}]
             if os.path.exists(log + ".cc"):   # (owner F4 / F6) the service's CoolerControl answer, as srs-burnerd's status gives it:
                 with open(log + ".cc", encoding="utf-8") as f:   # STATE DEVICES (one line each) - the test sets it while this runs
                     cc = f.read().split("\n")
@@ -369,6 +427,9 @@ def main():
         if mode == "cpu17" and method in CPU_METHODS:
             with lock:
                 return cpu_answer(req, method)
+        if mode == "cpu19" and (method in CPU_METHODS or method == "cpu_boost_set"):   # (4.0 chain D)
+            with lock:
+                return cpu19_answer(req, method, log)
         if mode == "nvhostile" and method == "gpu_vf_snapshot":
             return {"ok": True, "result": {"pci": req.get("pci"), "shaped": "yes", "points": NV_POINTS, "note": LONG}}
         if tuning and method == "tuning_session_begin":

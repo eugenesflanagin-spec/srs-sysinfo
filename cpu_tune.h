@@ -141,7 +141,9 @@ typedef struct {
     int boost_ok, lim_ok;           /* 1 = the session has a boost part / a limits part */
     char boost_why[240], lim_why[240];
     int epp_locked; char epp_why[120];
-    char pstools[96];               /* kernel-power programs the user chose to carry on with (this call only, never carried) */
+    char pstools[96];               /* kernel-power programs running when the user chose to carry on with them (the answer of that call only, never carried) */
+    char applied[200];              /* ctune_boost_set: the items of the LAST request that were applied before it stopped (or all of them); "" = none.
+                                       A refusal after a partial apply says so here and in msg: never a plain refusal */
     char boost_code[32];            /* begin answer's boost_code: "" (none) / cpu-boost-not-reset / boost-read-only / state-unwritable / unreadable */
     int boost_ask;                  /* 1 = boost_code is exactly cpu-boost-not-reset: end this session and begin again with accept_current if the user
                                        wants boost changes (s->ask stays 0: A's table says a successful begin leaves it 0). Never answered by the client */
@@ -170,7 +172,10 @@ typedef struct {
     int agreement_needed;           /* the agreement version this service needs (0 = not said) */
     ctune_values prev_set;          /* the earlier boot's boost tier (current values), from prev_raw */
     char prev_kinds[48];            /* the last return's kinds ("co,boost"), "" = none */
-    int live_have; ctune_values live;   /* a session is open: the values that differ from its start (CO, boost, EPP, highest clocks) */
+    int live_have; ctune_values live;   /* 1 = a session is open: live = the values that differ from its start (CO, boost, EPP, highest clocks); 0 = none
+                                           and the last return is confirmed (or none); -1 = SRS could not read it; -2 = the last session's values are not
+                                           confirmed back (live_why says why for -1 and -2) */
+    char live_why[300];
 } ctune_svc;
 
 /* the service's status and its "cpu" block. 0 = read (state GSD_RUNNING and the 1.7 CPU block understood); -1 = not (state and
@@ -250,10 +255,12 @@ int  ctune_quiet_open(void);
 /* seconds left of a 15 s wait after the last machine-check line (>= 1), 0 = quiet, -1 = UNKNOWN (the log cannot be watched, or the watch is not open:
    ctune_quiet_why says "unknown: ..."; it is never counted as quiet - the caller warns and the user decides) */
 int  ctune_quiet_left(void);
-const char *ctune_quiet_why(void);
+const char *ctune_quiet_why(void);   /* valid until the next call in the same thread */
 void ctune_quiet_close(void);
 double ctune_real_mhz(int kernel_mhz);      /* kernel_mhz * cpu_clock_ratio() (R-8) */
-/* "live CPU settings in effect: core 3 CO -28, boost off" from the service's status; "" when none or not readable. Valid until the next call */
+/* "live CPU settings in effect: core 3 CO -28, boost off" from the service's status; "" ONLY when SRS could read it and nothing is live (or no service
+   is set up). When it cannot tell (the service down or not answering, an unreadable block, a last return not confirmed back) it says so:
+   "CPU settings: unknown (...)". Valid until the next call in the same thread */
 const char *ctune_live_note(void);
 /* the live-session lock (cpu-write.lock): take it just before ctune_begin, keep it until the session ended. 0 = held now; -1 = held elsewhere
    ("another SRS window or command holds a live CPU session") */

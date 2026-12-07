@@ -64,6 +64,7 @@ static void dsess(const ctune_session *s)
     printf(",\"boost_ok\":%d,\"boost_code\":", s->boost_ok); jstr(s->boost_code);
     printf(",\"boost_ask\":%d,\"boost_why\":", s->boost_ask); jstr(s->boost_why);
     printf(",\"pstools\":"); jstr(s->pstools);
+    printf(",\"applied\":"); jstr(s->applied);
     printf(",\"epp_locked\":%d,\"vstart_boost\":%d,\"vstart_epp\":", s->epp_locked, s->dinit ? s->v_start.boost : -9); jstr(s->dinit ? s->v_start.epp : "");
     printf(",\"vstart_max\":[");
     for (i = 0; s->dinit && i < s->v_start.n; i++) printf("%s%d", i ? "," : "", s->v_start.max_mhz[i]);
