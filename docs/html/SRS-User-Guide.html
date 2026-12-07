@@ -11179,11 +11179,13 @@ ryzen-stabilizator</strong> or a similar program runs, SRS
 <strong>warns</strong> and lets you choose (<strong>Stop it myself
 first</strong> or <strong>Carry on anyway</strong>; on the command line
 <code>--ignore-smu-tool</code>, or typing <code>CARRY ON</code> in a
-terminal). A search that carried on is <strong>never green</strong>: its
-result is orange and says so. A program that starts during a search
-stops it with the start values back. Boot-time programs that set the CO
-are listed too: the "BIOS value" SRS reads may then be that program's
-value.</li>
+terminal). Your choice covers <strong>only the programs the warning
+named</strong>: one that starts after you answered is asked about again,
+naming it, with nothing written. A search that carried on is
+<strong>never green</strong>: its result is orange and says so. A
+program that starts during a search stops it with the start values back.
+Boot-time programs that set the CO are listed too: the "BIOS value" SRS
+reads may then be that program's value.</li>
 <li><strong>Nothing else heavy.</strong> One load at a time: Start is
 greyed (or asks, for another SRS window's benchmark) while Stress &amp;
 Burnin, a benchmark, the GPU Compute comparison, an SRS Burner search,
@@ -11295,10 +11297,13 @@ href="#user-guide--924-core-cycler">9.24</a>) on <strong>one thread of the core,
 sibling idle</strong>, because a core alone at its highest boost clock
 is where a too-negative CO fails. A <strong>Quick</strong> step takes
 about 2 minutes, a <strong>Standard</strong> one about 6; both are the
-Core Cycler's times, split over the loads. A full search of 8 cores
-takes about <strong>5 hours 20 minutes</strong> with the coarse pass;
+Core Cycler's times, split over the loads. A search of 8 cores whose
+BIOS values are -10, down to the default lowest CO of -30, takes about
+<strong>6 hours 24 minutes</strong> (the command's own estimate); deeper
+BIOS values make it shorter (about 4 hours 30 minutes from -25),
 <strong>a search that finds early failures is shorter, repeats make it
-longer.</strong></p>
+longer</strong>, and the start dialog shows the estimate for your PC and
+settings.</p>
 <p><strong>The margin.</strong> A value you are given is <strong>2
 counts above the first value that failed</strong> (or your lowest CO
 when none failed), <strong>never above your BIOS value</strong>, and it
@@ -11396,9 +11401,12 @@ the PC went down before the values were back, a note says so and nothing
 is charged). Closing the window or quitting with a search going asks
 <strong>Stop it</strong> or <strong>Keep running</strong>; after
 <strong>Stop it</strong> the window <strong>waits</strong> until the
-values are <strong>confirmed back</strong> before it closes. SIGTERM,
-SIGHUP and Ctrl+C in the terminal that started SRS stop the search the
-same way.</p>
+values are <strong>confirmed back</strong> before it closes (a
+<strong>Quit SRS</strong> from the tray icon while the values are still
+being put back waits the same way: the window is shown, and it stays
+with the red line when they are not confirmed). SIGTERM, SIGHUP and
+Ctrl+C in the terminal that started SRS stop the search the same
+way.</p>
 <p><strong>If the start values are not confirmed back</strong> (the
 service could not read them, a write answered nothing, the service was
 stopped), the tab shows a <strong>red "Check the CO values" line in
@@ -11433,11 +11441,14 @@ the terminal closes; stop it with <code>kill -TERM</code>).</p>
 <p><strong>Exit codes:</strong> <strong>0</strong> finished, every
 searched core found, nothing makes it less certain; <strong>1</strong>
 finished but a core has no found value or something makes it less
-certain (orange); <strong>2</strong> not started or a usage error;
-<strong>3</strong> a <strong>safety stop</strong>, or the start values
-<strong>not confirmed back</strong> (check every core's CO; restart the
-PC); <strong>130</strong> stopped (Ctrl+C or a Stop), resumable. All
-options: <a
+certain (orange); <strong>2</strong> not started or a usage error (also
+a begin the service gave no readable answer to - a begin writes nothing,
+so check the CO values only if it may have begun; the same for
+<code>--check-write</code>); <strong>3</strong> a <strong>safety
+stop</strong>, or the start values <strong>not confirmed back</strong>
+(check every core's CO; restart the PC; this includes a core 0 that
+started at 0 and was put back to 0); <strong>130</strong> stopped
+(Ctrl+C or a Stop), resumable. All options: <a
 href="#cli-reference--co-search---find-each-cores-curve-optimizer">CLI
 reference</a>.</p>
 <h4 id="user-guide--what-tested-on-one-pc-means">What "tested on one PC" means</h4>
@@ -11477,9 +11488,17 @@ as RyzenAdj, bypasses the driver's lock. Then one command is overwritten
 and the next can wait for billions of polls with every SMU user blocked.
 <strong>Stop other SMU tools before a search</strong>; the warning names
 the one it found.</li>
-<li>On a core 0 value of 0, SRS cannot tell a real 0 from an unanswered
-read (it cannot read the SMU's reply register in 4.0), so the report
-says "not confirmed" there.</li>
+<li><strong>A core 0 that starts at 0 (the BIOS default) is never
+confirmed back.</strong> SRS cannot tell a real 0 from an unanswered
+read (it cannot read the SMU's reply register in 4.0), so when a search
+writes core 0 and puts it back to 0, the search ends
+<strong>red</strong> ("Check the CO values", in every window of the same
+boot), the command line exits <strong>3</strong>, and the report says:
+"Core 0 started at 0 (the BIOS default) and a read of 0 can't be told
+apart from no answer, so SRS can't confirm Core 0 is back. Check Core 0
+in the BIOS, or reboot: a reboot always puts the BIOS values back."
+(owner ruling 2026-12-07). Searching core 0 on a PC whose core 0 is at 0
+can therefore never end green.</li>
 <li>A positive CO has never been seen by SRS on real hardware, and a
 positive BIOS CO is not searched.</li>
 </ul>
@@ -12508,7 +12527,8 @@ report</strong>.</td>
 </tr>
 <tr>
 <td><code>~/.local/state/srs/co-search-run.json</code>,
-<code>co-search-run.cleared.json</code>,
+<code>co-search-run.cleared.json</code> (an earlier one is kept as
+<code>co-search-run.cleared-DATE-TIME.json</code>),
 <code>co-search.lock</code></td>
 <td>The CO Search's record (mode 0600), written before every change and
 test, which tells a crash from a finished or stopped search and lets
@@ -13035,13 +13055,14 @@ physical slot is which core is not verified), a two-CCD CPU and Dragon
 Range laptops are read only. It was tried on one PC; the CO write was
 run on made-up hardware only so far (<a href="#user-guide--925-co-search">9.25</a>).
 A positive BIOS CO is not searched and a positive CO has never been
-seen. On core 0 a value of 0 reads "not confirmed" (SRS cannot read the
-SMU's reply register). A full 8-core search takes about 5 hours 20
-minutes. Do not suspend the PC during a search. Stop other SMU tools
-first: a busy SMU mailbox can hang the driver, and RyzenAdj-style
-programs bypass its lock. Stress &amp; Burnin, benchmarks and GPU
-Compute in another SRS window are held back only by
-<code>bench.lock</code> (SRS asks first).</li>
+seen. On core 0 a start value of 0 is never confirmed back: red, exit 3
+(SRS cannot read the SMU's reply register). An 8-core search from BIOS
+values of -10 to the default lowest CO takes about 6 hours 24 minutes
+(the start dialog shows the estimate for your PC). Do not suspend the PC
+during a search. Stop other SMU tools first: a busy SMU mailbox can hang
+the driver, and RyzenAdj-style programs bypass its lock. Stress &amp;
+Burnin, benchmarks and GPU Compute in another SRS window are held back
+only by <code>bench.lock</code> (SRS asks first).</li>
 <li><strong>136 "not present" items</strong> are for hardware most PCs
 do not have. <strong>38 Windows-only items</strong> show a Linux
 equivalent or explain why there is none.</li>
@@ -13418,10 +13439,15 @@ start-up profile and, on a PC with an NVIDIA card, the unit's NVIDIA
 drop-in
 (<code>/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf</code>).
 If you install SRS again, you set the service up and accept the
-agreement again. Two things stay, and the removal says so: a limits file
-you set with <code>--set-limit</code> (in <code>/etc/srs-burner</code>)
-and the service's notes in <code>/var/lib/srs-burnerd</code> (how each
-card was before SRS's first change, fan notes). Delete them if you like:
+agreement again. Two things stay, and the removal says so: the limits
+files in <code>/etc/srs-burner</code> (<code>limits.conf</code> from
+<code>--set-limit</code>, and <code>cpu.conf</code> with the CPU's
+lowest CO and other CPU limits) and the service's notes in
+<code>/var/lib/srs-burnerd</code> (how each card was before SRS's first
+change, fan notes). The administrator's acceptance of the CPU agreement
+goes out of <code>cpu.conf</code> with the rest, and if a CO Search
+session was still open the removal warns: restart the PC to be sure the
+BIOS CO values are back. Delete them if you like:
 <code>sudo rm -r /etc/srs-burner /var/lib/srs-burnerd</code> (on Debian
 / Ubuntu <code>sudo apt purge srs-sysinfo</code> does it).</li>
 <li><strong>The graphics card keeps SRS's values until the PC
@@ -41991,12 +42017,12 @@ the CPU themselves), tests every value, goes back two counts from the
 first failure, and then tests all found values together. It puts every
 core back at its start value when it ends. Nothing stays changed; a full
 restart brings back the BIOS values. It asks first (the CPU agreement,
-once; its limits; any SMU program running; another benchmark) and it
-never starts from a saved report. SRS writes the CO only on a Zen 4
-desktop Ryzen 7000 (Raphael) with one CCD and all 8 cores; elsewhere it
-says why not and reads only. Use at your own risk, save your work first.
-Step by step: <a href="#user-guide--925-co-search">User Guide
-9.25</a>.</p>
+once; its limits; any SMU program running, and your choice then covers
+only the programs it named; another benchmark) and it never starts from
+a saved report. SRS writes the CO only on a Zen 4 desktop Ryzen 7000
+(Raphael) with one CCD and all 8 cores; elsewhere it says why not and
+reads only. Use at your own risk, save your work first. Step by step: <a
+href="#user-guide--925-co-search">User Guide 9.25</a>.</p>
 <p><strong>What you see in a report.</strong>
 <code>Status Not run here</code>, where the tab is (Benchmarks &amp;
 Stress &gt; CO Search), the command line, and where the last search's
@@ -42076,9 +42102,11 @@ failure raises that core 2). Only the core under test is ever moved. The
 loads are fixed: every checked load the CPU can run (Integer, Floating
 point, AVX2, AVX-512, SHA-256, Idle-to-load steps), one thread of the
 core, its sibling idle. A Quick step is about 2 minutes, a Standard one
-about 6; 8 cores take about 5 hours 20 minutes with the coarse pass,
-shorter when cores fail early, longer with repeats.</p>
-<p><strong>The one write.</strong> A's CO path through the SMU writes
+about 6; 8 cores take about 6 hours 24 minutes from BIOS values of -10
+to the default lowest CO of -30 (the command's own estimate; about 4
+hours 30 minutes from -25), shorter when cores fail early, longer with
+repeats. The start dialog shows the estimate for your PC.</p>
+<p><strong>The one write.</strong> SRS's CO path through the SMU writes
 only two messages: RSMU 0xD5 (read one core's CO) and RSMU 0x06 (set
 it), from public sources (CREDITS); it never sends the all-core message
 0x07. Every set is read back on every core; a mismatch, an unreliable
@@ -42116,7 +42144,8 @@ the search, not the cores. An orange verdict says why in plain words
 under the table. A red "Check the CO values": restart the PC.</p>
 <p><strong>Files.</strong>
 <code>~/.local/state/srs/co-search-run.json</code> (and
-<code>co-search-run.cleared.json</code> after Start over) and
+<code>co-search-run.cleared.json</code> after Start over; an earlier one
+is kept as <code>co-search-run.cleared-DATE-TIME.json</code>) and
 <code>co-search.lock</code> (<code>$XDG_STATE_HOME/srs</code> when set);
 <code>~/.cache/srs/co-search-YYYYMMDD-HHMMSS.txt</code> per search; the
 user's agreement in <code>SRSDEF.ini</code>
@@ -42135,11 +42164,11 @@ reference</a>.</p>
 made-up hardware so far); a Raphael with fewer than 8 cores in its CCD,
 a two-CCD CPU and Dragon Range are read only; a busy SMU mailbox can
 hang the ryzen_smu driver, so stop other SMU tools first (the shared
-buffer works both ways); on core 0 a value of 0 cannot be confirmed
-("not confirmed"); a positive CO has never been seen; do not suspend the
-PC during a search; Stress &amp; Burnin, benchmarks and GPU Compute in
-another SRS window are held back only by <code>bench.lock</code> (SRS
-asks first).</p>
+buffer works both ways); on core 0 a start value of 0 cannot be
+confirmed back (red, exit 3: check Core 0 in the BIOS or reboot); a
+positive CO has never been seen; do not suspend the PC during a search;
+Stress &amp; Burnin, benchmarks and GPU Compute in another SRS window
+are held back only by <code>bench.lock</code> (SRS asks first).</p>
 <hr />
 <h2 id="sections-tools--cpu-stress">CPU Stress</h2>
 <p><code>cpu-stress</code> - Linux data</p>
@@ -48460,8 +48489,9 @@ questions as a start</td>
 <tr>
 <td><code>--start-over</code></td>
 <td>Set the unfinished record aside
-(<code>co-search-run.cleared.json</code>) and begin a new search; also
-the way on after a safety stop</td>
+(<code>co-search-run.cleared.json</code>; an earlier one is kept as
+<code>co-search-run.cleared-DATE-TIME.json</code>) and begin a new
+search; also the way on after a safety stop</td>
 <td></td>
 </tr>
 <tr>
@@ -48473,8 +48503,10 @@ result is then less certain)</td>
 <tr>
 <td><code>--ignore-smu-tool</code></td>
 <td>Carry on although another program that sends SMU commands (ZenTune,
-ZenSMU, RyzenAdj, ...) runs. It answers only a warning that was shown;
-the result is then orange, never green. In a terminal you are asked
+ZenSMU, RyzenAdj, ...) runs. It answers only a warning that was shown,
+and only for the programs that warning named: one that starts after the
+question is asked about again, naming it (nothing is written meanwhile).
+The result is then orange, never green. In a terminal you are asked
 instead: type <code>CARRY ON</code></td>
 <td></td>
 </tr>
@@ -48518,18 +48550,21 @@ no "type these in" line.</p>
 <p>Exit codes, checked in this order: <strong>3</strong> = a
 <strong>safety stop</strong> (a core's CO was not what SRS set, a read
 failed, the service stopped for safety; never resumed), or the search
-ended while the start values were <strong>not confirmed back</strong> -
-then check every core's CO and restart the PC; <strong>130</strong> =
-stopped (Ctrl+C, SIGTERM, SIGHUP, a Stop, a refusal that can be retried:
+ended while the start values were <strong>not confirmed back</strong>
+(also a core 0 that started at 0 and was put back to 0: a read of 0
+cannot be told from no answer; owner ruling 2026-12-07) - then check
+every core's CO and restart the PC; <strong>130</strong> = stopped
+(Ctrl+C, SIGTERM, SIGHUP, a Stop, a refusal that can be retried:
 resumable); <strong>2</strong> = not started or a usage error (no
-agreement, no YES, a question that needs its flag, another load
-running); <strong>1</strong> = finished but not every searched core has
-a found value (unstable at its BIOS value, a BIOS CO above 0, not
-confirmed after two crashes) or something makes the result less certain
-(an SMU program carried on, start values taken as found, errors not tied
-to a core, the wait skipped, a crash charged); <strong>0</strong> =
-finished, every searched core has a found value and nothing makes it
-less certain.</p>
+agreement, no YES, a question that needs its flag, another load running,
+a begin the service gave no readable answer to: a begin writes nothing,
+and <code>--check-write</code> says the same); <strong>1</strong> =
+finished but not every searched core has a found value (unstable at its
+BIOS value, a BIOS CO above 0, not confirmed after two crashes) or
+something makes the result less certain (an SMU program carried on,
+start values taken as found, errors not tied to a core, the wait
+skipped, a crash charged); <strong>0</strong> = finished, every searched
+core has a found value and nothing makes it less certain.</p>
 <p>Files: the search record
 <code>~/.local/state/srs/co-search-run.json</code> (mode 0600) and the
 lock <code>co-search.lock</code> beside it

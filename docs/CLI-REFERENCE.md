@@ -2061,9 +2061,9 @@ sysreport-search co-search --check-write CORE [--yes] [--ignore-smu-tool] [--acc
 | `--cores LIST` | Only these cores, in this order: the **Core** numbers of the report (not Linux CPU numbers) | every core |
 | `--floor N` | A lowest CO of your own, -50 to -1, **stricter** (closer to 0) than the service's floor | the service's floor (-30) |
 | `--resume` | Continue a search that a crash of the PC, a closed SRS or a Stop cut short (never a safety stop). It prints the same limits, warnings and questions as a start | |
-| `--start-over` | Set the unfinished record aside (`co-search-run.cleared.json`) and begin a new search; also the way on after a safety stop | |
+| `--start-over` | Set the unfinished record aside (`co-search-run.cleared.json`; an earlier one is kept as `co-search-run.cleared-DATE-TIME.json`) and begin a new search; also the way on after a safety stop | |
 | `--skip-late-wait` | Do not wait at the end for errors the kernel reports late (the result is then less certain) | wait |
-| `--ignore-smu-tool` | Carry on although another program that sends SMU commands (ZenTune, ZenSMU, RyzenAdj, ...) runs. It answers only a warning that was shown; the result is then orange, never green. In a terminal you are asked instead: type `CARRY ON` | |
+| `--ignore-smu-tool` | Carry on although another program that sends SMU commands (ZenTune, ZenSMU, RyzenAdj, ...) runs. It answers only a warning that was shown, and only for the programs that warning named: one that starts after the question is asked about again, naming it (nothing is written meanwhile). The result is then orange, never green. In a terminal you are asked instead: type `CARRY ON` | |
 | `--accept-current-co` | Answers only the question "the CPU still holds the last session's test values" (after a kexec, or a damaged earlier record) that this very run is asked: the present values become the start values (the result is then orange) | |
 | `--yes` (`-y`) | Start without the YES question (also when another SRS benchmark runs: it warns). It does not accept the agreement and does not carry on past an SMU program | |
 
@@ -2079,9 +2079,9 @@ less certain, the verdict, and `Summary saved to ~/.cache/srs/co-search-YYYYMMDD
 **not confirmed back** it prints a loud `WARNING` (check every core's CO; restart the PC) and no "type these in" line.
 
 Exit codes, checked in this order: **3** = a **safety stop** (a core's CO was not what SRS set, a read failed, the service
-stopped for safety; never resumed), or the search ended while the start values were **not confirmed back** - then check
+stopped for safety; never resumed), or the search ended while the start values were **not confirmed back** (also a core 0 that started at 0 and was put back to 0: a read of 0 cannot be told from no answer; owner ruling 2026-12-07) - then check
 every core's CO and restart the PC; **130** = stopped (Ctrl+C, SIGTERM, SIGHUP, a Stop, a refusal that can be retried: resumable);
-**2** = not started or a usage error (no agreement, no YES, a question that needs its flag, another load running);
+**2** = not started or a usage error (no agreement, no YES, a question that needs its flag, another load running, a begin the service gave no readable answer to: a begin writes nothing, and `--check-write` says the same);
 **1** = finished but not every searched core has a found value (unstable at its BIOS value, a BIOS CO above 0, not
 confirmed after two crashes) or something makes the result less certain (an SMU program carried on, start values taken
 as found, errors not tied to a core, the wait skipped, a crash charged); **0** = finished, every searched core has a

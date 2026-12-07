@@ -2047,7 +2047,7 @@ SRS's checked loads, and gives you one value per core to type into the BIOS. SRS
 through its GPU service (`srs-burnerd`; the window and the command line never write the CPU themselves), tests every
 value, goes back two counts from the first failure, and then tests all found values together. It puts every core back at
 its start value when it ends. Nothing stays changed; a full restart brings back the BIOS values. It asks first (the CPU
-agreement, once; its limits; any SMU program running; another benchmark) and it never starts from a saved report.
+agreement, once; its limits; any SMU program running, and your choice then covers only the programs it named; another benchmark) and it never starts from a saved report.
 SRS writes the CO only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and all 8 cores; elsewhere it says why not
 and reads only. Use at your own risk, save your work first. Step by step: [User Guide 9.25](../USER-GUIDE.md#925-co-search).
 
@@ -2074,9 +2074,10 @@ never above its BIOS value, and that value is tested with the Standard set; at t
 together and each core is tested in turn (a failure raises that core 2). Only the core under test is ever moved. The
 loads are fixed: every checked load the CPU can run (Integer, Floating point, AVX2, AVX-512, SHA-256, Idle-to-load
 steps), one thread of the core, its sibling idle. A Quick step is about 2 minutes, a Standard one about 6; 8 cores take
-about 5 hours 20 minutes with the coarse pass, shorter when cores fail early, longer with repeats.
+about 6 hours 24 minutes from BIOS values of -10 to the default lowest CO of -30 (the command's own estimate; about 4 hours 30
+minutes from -25), shorter when cores fail early, longer with repeats. The start dialog shows the estimate for your PC.
 
-**The one write.** A's CO path through the SMU writes only two messages: RSMU 0xD5 (read one core's CO) and RSMU 0x06 (set
+**The one write.** SRS's CO path through the SMU writes only two messages: RSMU 0xD5 (read one core's CO) and RSMU 0x06 (set
 it), from public sources (CREDITS); it never sends the all-core message 0x07. Every set is read back on every core; a mismatch, an unreliable read-back or a set error
 ends the search with the start values put back. The service writes a record before every set, and gives the start values
 back by itself when the window sends no heartbeat for 20 seconds. A positive CO is never written.
@@ -2101,7 +2102,7 @@ type them in and run a longer Core Cycler pass (9.24) before you rely on them.
 raise it in the BIOS. Every core at your lowest CO: the limit stopped the search, not the cores. An orange verdict says
 why in plain words under the table. A red "Check the CO values": restart the PC.
 
-**Files.** `~/.local/state/srs/co-search-run.json` (and `co-search-run.cleared.json` after Start over) and `co-search.lock`
+**Files.** `~/.local/state/srs/co-search-run.json` (and `co-search-run.cleared.json` after Start over; an earlier one is kept as `co-search-run.cleared-DATE-TIME.json`) and `co-search.lock`
 (`$XDG_STATE_HOME/srs` when set); `~/.cache/srs/co-search-YYYYMMDD-HHMMSS.txt` per search; the user's agreement in
 `SRSDEF.ini` (`CPU Tuning Agreement`); the service's side in `/etc/srs-burner/cpu.conf`.
 
@@ -2112,7 +2113,7 @@ Exit codes: 0 finished and certain, 1 finished but orange or a core without a va
 
 **Known limits.** Tested on one PC (the CO write on made-up hardware so far); a Raphael with fewer than 8 cores in its
 CCD, a two-CCD CPU and Dragon Range are read only; a busy SMU mailbox can hang the ryzen_smu driver, so stop other SMU
-tools first (the shared buffer works both ways); on core 0 a value of 0 cannot be confirmed ("not confirmed"); a positive
+tools first (the shared buffer works both ways); on core 0 a start value of 0 cannot be confirmed back (red, exit 3: check Core 0 in the BIOS or reboot); a positive
 CO has never been seen; do not suspend the PC during a search; Stress & Burnin, benchmarks and GPU Compute in another SRS
 window are held back only by `bench.lock` (SRS asks first).
 

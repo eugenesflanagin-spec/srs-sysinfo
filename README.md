@@ -368,9 +368,9 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     every core, and puts every core back to its start value when it ends. Each core's own BIOS value is tested first; the
     core then goes down 2 at a time (Quick), tests 1 step above the first failure, backs off 2 counts (never above its
     BIOS value) and tests that with the Standard set; at the end every found value is tested together. The loads are
-    fixed (every checked load the CPU can run, one thread of the core, its sibling idle); a full 8-core search is about
-    5 hours 20 minutes. It asks for a CPU agreement first (you, then the administrator for the service), **warns** when
-    another SMU program (ZenTune, ZenSMU, RyzenAdj) runs and lets you choose, writes a record before every change so a
+    fixed (every checked load the CPU can run, one thread of the core, its sibling idle); a full 8-core search from BIOS values of -10 to the default lowest CO is about
+    6 hours 24 minutes (the start dialog shows the estimate for your PC). It asks for a CPU agreement first (you, then the administrator for the service), **warns** when
+    another SMU program (ZenTune, ZenSMU, RyzenAdj) runs and lets you choose (only for the programs it named), writes a record before every change so a
     crash is recognised and **Resume** goes on, puts the values back by itself when the window dies (a heartbeat of
     20 s), and says in red "Check the CO values" when it cannot confirm the start values are back. A safety stop is not
     resumed; the command line's exit code 3. It writes only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and all

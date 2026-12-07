@@ -5967,7 +5967,8 @@ and never starts a search.
 2. **SMU programs.** The ryzen_smu driver has **one** command buffer for every program and no lock between them. If
    **ZenTune, ZenSMU, RyzenAdj, ryzen-stabilizator** or a similar program runs, SRS **warns** and lets you choose
    (**Stop it myself first** or **Carry on anyway**; on the command line `--ignore-smu-tool`, or typing `CARRY ON` in a
-   terminal). A search that carried on is **never green**: its result is orange and says so. A program that starts
+   terminal). Your choice covers **only the programs the warning named**: one that starts after you answered is asked
+   about again, naming it, with nothing written. A search that carried on is **never green**: its result is orange and says so. A program that starts
    during a search stops it with the start values back. Boot-time programs that set the CO are listed too: the "BIOS
    value" SRS reads may then be that program's value.
 3. **Nothing else heavy.** One load at a time: Start is greyed (or asks, for another SRS window's benchmark) while
@@ -6017,9 +6018,10 @@ stays at it and is left out of the final round.
 **The loads and the thread are fixed.** Every step runs **every checked load this CPU can run** (Integer, Floating
 point, AVX2, AVX-512 when present, SHA-256, Idle-to-load steps; [9.24](#924-core-cycler)) on **one thread of the core,
 its sibling idle**, because a core alone at its highest boost clock is where a too-negative CO fails. A **Quick** step
-takes about 2 minutes, a **Standard** one about 6; both are the Core Cycler's times, split over the loads. A full
-search of 8 cores takes about **5 hours 20 minutes** with the coarse pass; **a search that finds early failures is
-shorter, repeats make it longer.**
+takes about 2 minutes, a **Standard** one about 6; both are the Core Cycler's times, split over the loads. A search
+of 8 cores whose BIOS values are -10, down to the default lowest CO of -30, takes about **6 hours 24 minutes** (the
+command's own estimate); deeper BIOS values make it shorter (about 4 hours 30 minutes from -25), **a search that finds
+early failures is shorter, repeats make it longer**, and the start dialog shows the estimate for your PC and settings.
 
 **The margin.** A value you are given is **2 counts above the first value that failed** (or your lowest CO when none
 failed), **never above your BIOS value**, and it passed the Standard set and then the final round with every core at
@@ -6065,7 +6067,8 @@ restart the tab shows a banner that says which core and value it was, with **Res
 **Stop** puts the values back and keeps the results; the core that was in its turn is tested again by **Resume**
 (if the PC went down before the values were back, a note says so and nothing is charged). Closing the window or
 quitting with a search going asks **Stop it** or **Keep running**; after **Stop it** the window **waits** until the
-values are **confirmed back** before it closes. SIGTERM, SIGHUP and Ctrl+C in the terminal that started SRS stop the
+values are **confirmed back** before it closes (a **Quit SRS** from the tray icon while the values are still being put
+back waits the same way: the window is shown, and it stays with the red line when they are not confirmed). SIGTERM, SIGHUP and Ctrl+C in the terminal that started SRS stop the
 search the same way.
 
 **If the start values are not confirmed back** (the service could not read them, a write answered nothing, the
@@ -6097,8 +6100,9 @@ stop the search, wait for the values to go back and report; a signal that was ig
 (`nohup sysreport-search co-search --yes &` goes on when the terminal closes; stop it with `kill -TERM`).
 
 **Exit codes:** **0** finished, every searched core found, nothing makes it less certain; **1** finished but a core has
-no found value or something makes it less certain (orange); **2** not started or a usage error; **3** a **safety stop**,
-or the start values **not confirmed back** (check every core's CO; restart the PC); **130** stopped (Ctrl+C or a Stop),
+no found value or something makes it less certain (orange); **2** not started or a usage error (also a begin the service gave no readable answer to - a begin writes nothing, so
+check the CO values only if it may have begun; the same for `--check-write`); **3** a **safety stop**,
+or the start values **not confirmed back** (check every core's CO; restart the PC; this includes a core 0 that started at 0 and was put back to 0); **130** stopped (Ctrl+C or a Stop),
 resumable. All options: [CLI reference](CLI-REFERENCE.md#co-search---find-each-cores-curve-optimizer).
 
 #### What "tested on one PC" means
@@ -6125,8 +6129,10 @@ the same, which is why every write is read back on every core and a mismatch end
   never run, and a program that drives the mailbox through the `smn` file, such as RyzenAdj, bypasses the driver's lock.
   Then one command is overwritten and the next can wait for billions of polls with every SMU user blocked. **Stop other
   SMU tools before a search**; the warning names the one it found.
-- On a core 0 value of 0, SRS cannot tell a real 0 from an unanswered read (it cannot read the SMU's reply register
-  in 4.0), so the report says "not confirmed" there.
+- **A core 0 that starts at 0 (the BIOS default) is never confirmed back.** SRS cannot tell a real 0 from an unanswered read
+  (it cannot read the SMU's reply register in 4.0), so when a search writes core 0 and puts it back to 0, the search ends
+  **red** ("Check the CO values", in every window of the same boot), the command line exits **3**, and the report says:
+  "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told apart from no answer, so SRS can't confirm Core 0 is back. Check Core 0 in the BIOS, or reboot: a reboot always puts the BIOS values back." (owner ruling 2026-12-07). Searching core 0 on a PC whose core 0 is at 0 can therefore never end green.
 - A positive CO has never been seen by SRS on real hardware, and a positive BIOS CO is not searched.
 
 ## 10. Options
@@ -6435,7 +6441,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.cache/srs/core-cycler-YYYYMMDD-HHMMSS.txt` | The summary of each Core Cycler run that ended (3.2, [9.24](#924-core-cycler)): the same text as **Copy report**. |
 | `~/.local/state/srs/core-cycler-run.json`, `core-cycler.lock` | The Core Cycler's run record, written before every step, which tells a crash from a finished or stopped run and lets **Resume** go on; and the lock that allows one run per PC (3.2, [9.24](#924-core-cycler)). |
 | `~/.cache/srs/co-search-YYYYMMDD-HHMMSS.txt` | The summary of each CO Search that ended (4.0, [9.25](#925-co-search)): the same text as **Copy report**. |
-| `~/.local/state/srs/co-search-run.json`, `co-search-run.cleared.json`, `co-search.lock` | The CO Search's record (mode 0600), written before every change and test, which tells a crash from a finished or stopped search and lets **Resume** go on; the copy **Start over** keeps aside; and the lock that allows one search per PC (4.0). |
+| `~/.local/state/srs/co-search-run.json`, `co-search-run.cleared.json` (an earlier one is kept as `co-search-run.cleared-DATE-TIME.json`), `co-search.lock` | The CO Search's record (mode 0600), written before every change and test, which tells a crash from a finished or stopped search and lets **Resume** go on; the copy **Start over** keeps aside; and the lock that allows one search per PC (4.0). |
 | `/etc/srs-burner/cpu.conf` | The service's side of the CPU: the administrator's CPU agreement (`cpu_agreement = V`) and the lowest CO the service writes (`cpu_co_floor`, -30 by default). Written by `srs-burnerd --setup --accept-cpu-agreement=V` and `--set-limit cpu-co-floor=N`; a file of its own, so a 3.2 service keeps trusting its older files (4.0). |
 | `~/.cache/srs/bench-<mode>.txt` | The last result of each benchmark mode, IPI Delay and Latency. |
 | `~/.cache/srs/bench-pi.txt`, `bench-crypto.txt`, `bench-prime.txt`, `bench-cachemem.txt`, `bench-storage.txt`, `bench-os-latency.txt`, `bench-compute.txt`, `bench-work.txt`, `bench-net.txt`, `bench-gpu.txt`, `bench-gpuburn.txt`, `bench-gpucompare.txt` | The last result of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison. |
@@ -6583,8 +6589,9 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   and all 8 cores, with the `ryzen_smu` driver; a Raphael with fewer than 8 cores in its CCD (Ryzen 5 7600X / 7600 /
   7500F: which physical slot is which core is not verified), a two-CCD CPU and Dragon Range laptops are read only.
   It was tried on one PC; the CO write was run on made-up hardware only so far ([9.25](#925-co-search)). A positive
-  BIOS CO is not searched and a positive CO has never been seen. On core 0 a value of 0 reads "not confirmed" (SRS
-  cannot read the SMU's reply register). A full 8-core search takes about 5 hours 20 minutes. Do not suspend the PC
+  BIOS CO is not searched and a positive CO has never been seen. On core 0 a start value of 0 is never confirmed back: red, exit 3 (SRS
+  cannot read the SMU's reply register). An 8-core search from BIOS values of -10 to the default lowest CO takes about 6 hours 24 minutes (the start dialog shows the
+  estimate for your PC). Do not suspend the PC
   during a search. Stop other SMU tools first: a busy SMU mailbox can hang the driver, and RyzenAdj-style programs
   bypass its lock. Stress & Burnin, benchmarks and GPU Compute in another SRS window are held back only by `bench.lock`
   (SRS asks first).
@@ -6722,9 +6729,11 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
   update) runs `srs-burnerd --remove` for you. That switches the service off and deletes its list of allowed users
   with the accepted agreement, the start-up profile and, on a PC with an NVIDIA card, the unit's NVIDIA drop-in
   (`/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf`). If you install SRS again, you set the service up
-  and accept the agreement again. Two things stay, and the removal says so: a limits file you set with `--set-limit`
-  (in `/etc/srs-burner`) and the service's notes in `/var/lib/srs-burnerd` (how each card was before SRS's first
-  change, fan notes). Delete them if you like: `sudo rm -r /etc/srs-burner /var/lib/srs-burnerd` (on Debian / Ubuntu
+  and accept the agreement again. Two things stay, and the removal says so: the limits files in `/etc/srs-burner` (`limits.conf`
+  from `--set-limit`, and `cpu.conf` with the CPU's lowest CO and other CPU limits) and the service's notes in
+  `/var/lib/srs-burnerd` (how each card was before SRS's first change, fan notes). The administrator's acceptance of the
+  CPU agreement goes out of `cpu.conf` with the rest, and if a CO Search session was still open the removal warns:
+  restart the PC to be sure the BIOS CO values are back. Delete them if you like: `sudo rm -r /etc/srs-burner /var/lib/srs-burnerd` (on Debian / Ubuntu
   `sudo apt purge srs-sysinfo` does it).
 - **The graphics card keeps SRS's values until the PC restarts.** If SRS changed the card since the PC was started (a
   kept trial, a start-up profile), removing SRS does not put the card back - the removal says so. Restart the PC to get

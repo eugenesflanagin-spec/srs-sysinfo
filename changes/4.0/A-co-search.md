@@ -7,15 +7,17 @@
   can go down and still pass the Core Cycler's checked loads (one thread of the core, its sibling idle) and gives one value
   per core to type into the BIOS. Each core's BIOS value first (Standard), then a coarse pass of 2 at a time (Quick), the
   first failure refined with a step of 1, a back-off of 2 counts that never goes above the core's BIOS value (Standard),
-  then all found values together, and a wait for late machine-check errors. About 5 h 20 min for 8 cores.
+  then all found values together, and a wait for late machine-check errors. About 6 h 24 min for 8 cores from BIOS values of -10 to the default lowest CO of -30 (the start dialog shows the estimate for your PC).
 - **One write, through srs-burnerd.** SRS sets one core's CO with RSMU 0x06 on Zen 4 desktop Raphael (one CCD, all 8 cores),
-  each set read back on every core; every other CPU is read only. A's CO path writes only 0xD5 / 0x06 and never the all-core
+  each set read back on every core; every other CPU is read only. SRS's CO path writes only 0xD5 / 0x06 and never the all-core
   message, MP1 or HSMP. The window and the command line never write the SMU themselves.
 - **A CPU agreement** (a draft until approved) accepted twice: by you (type I ACCEPT; `co-search agree` or the tab) and by
   the administrator for the service (`srs-burnerd --setup --accept-cpu-agreement=V`), in `cpu.conf`, never in the older
   files. `--set-limit cpu-co-floor=N` sets the lowest CO the service writes (default -30).
 - **Warn, don't refuse:** another SMU program (the service names it), a CPU that still holds the last session's test values
-  after a kexec, and another benchmark each come back as a question; a search that carried on is never green.
+  after a kexec, and another benchmark each come back as a question; a search that carried on is never green. Your choice on an
+  SMU program covers only the programs that were named to you: one that starts after you answered is asked about again, with
+  nothing written (the session that began is ended at once).
 - **Crash, Stop and Resume.** A record is written before every change; a crash is charged to the value being written or
   tested, never to a deeper one; **Resume** goes on; a **safety stop** (command line exit code 3) is not resumed. The tab
   shows a red "Check the CO values" line in every window of the same boot when the start values could not be confirmed
@@ -37,7 +39,7 @@ The pieces, in the order they were built:
 - **The CPU floor**: `--set-limit cpu-co-floor=N` (-50 .. 0, default -30; below -30 needs `--i-accept-the-risk` and the strong
   warning, like the GPU floor) is kept in `cpu.conf`, and `--limits` lists it. The GPU window's Limits dialog still has its three rows.
 - **`--remove`** takes the CPU agreement out of `cpu.conf`, keeps the floor and every other line there, warns when a CPU session
-  was open and drops its records.
+  was open and drops its records. The Arch, Debian and RPM removal steps do the same without the program (and name `cpu.conf` among what stays).
 - `cpu.conf` is trusted only under the same checks as `limits.conf`; its writer keeps every line it does not own byte for byte
   (chain D's `cpu_ppt_max`, `cpu_tdc_max`, `cpu_edc_max`, `cpu_tctl_max` included).
 - Tests: `t_cpu_conf_*`, `t_settings_unchanged`, `t_conf_put`, `t_floor_warning`, a fuzz target and six `a-cpu-conf-*` seeds, and the
@@ -184,7 +186,7 @@ The pieces, in the order they were built:
   to keep the values the CPU still holds (after a kexec, or when its record of the last session was damaged), Resume asks the
   same Continue / Cancel question as Start; the answer is used once, only for that record and only if the service asks exactly the
   same question again (any other question, another record, or a Resume refused in between asks again). Resume takes the run lock before it reads the record. Start
-  over sets the record aside (`co-search-run.cleared.json`) rather than deleting it.
+  over sets the record aside (`co-search-run.cleared.json`; an earlier one is kept as `co-search-run.cleared-DATE-TIME.json`) rather than deleting it. A Start re-reads the record under the run lock, so a search another window stopped is never written over unseen.
 - **For chain D:** one function builds A's sentence about an earlier boot, with a hook for D's words after A's CO words.
 - Tests: `t_charge_*`, `t_crash_*`, `t_resume_*`, `t_record_*`, `t_unsure_rules`, `t_no_resume_after_safety` and the earlier-boot
   hook tests in `tests/co_search_unit.c` (`dist/test/co-run-unit`): a crash of the PC is the 3.2 recipe (the search's process ends
@@ -237,8 +239,10 @@ The 3.2.1 list (D1-D6), small fixes from the 3.2.0 release check, first on this 
   can wait for billions of polls with every SMU user blocked. Stop other SMU tools before a search; the warning names the
   program it found.
 - **V3: no `smn` in 4.0**, so SRS cannot read the SMU's reply register: on core 0 a value of 0 cannot be confirmed (an
-  unanswered read gives the same 0). Reports say "not confirmed" there.
-- **The search time:** about 5 h 20 min for 8 cores with the coarse pass; early failures shorten it, repeats add to it.
+  unanswered read gives the same 0). **Owner ruling 2026-12-07: core-0-at-0 = not confirmed back.** A search that writes core 0 and puts
+  it back to 0 ends red ("Check the CO values", also in other windows of the same boot), the command line exits 3 and the report says
+  that Core 0 can't be confirmed (check it in the BIOS, or reboot). Such a search can never end green.
+- **The search time:** about 6 h 24 min for 8 cores from BIOS values of -10 to the default lowest CO of -30 (about 4 h 30 min from -25); early failures shorten it, repeats add to it.
 - **Suspend during a search** was not tested; do not suspend the PC.
 - **R-m:** Stress & Burnin, the benchmarks and GPU Compute started in another SRS window are held back only by `bench.lock`
   (SRS asks first). This stays until chain B closes it (contract section 10).
