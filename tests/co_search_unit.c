@@ -3061,6 +3061,27 @@ static void t_core0_zero_searched(void)
     fake_co_all(-10);
 }
 
+/* round 2: a Core 0 set the SMU never confirms (ignored: nothing stored) still counts as "Core 0 written by this search" - the service may have written it */
+static void t_core0_zero_unanswered_set(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    printf("t_core0_zero_unanswered_set\n");
+    if (fresh(NULL, NULL)) return;
+    svc_stop();
+    fake_co_core(0, 0);
+    if (svc_start("smu-set-ignore-at-2", NULL)) return;
+    cfg2(&c, 1, 0, 0, -4);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0 (core 0 at CO 0; the second set is ignored by the made-up SMU)");
+    SAY(run_end(&st, 60), "it ends");
+    show_end(&st);
+    SAY(st.safety_stop, "a safety stop: the set of core 0 was not confirmed");
+    SAY(st.began && !st.returned && strstr(st.back_why, "Core 0 started at 0 (the BIOS default)"), "the attempted Core 0 write counts: NOT confirmed back, the owner's sentence");
+    SAY(cor_verdict_color(&st) == C_RED, "red");
+    fake_co_all(-10);
+}
+
 /* fix round 2: a retried begin (after ending a held session) never re-sends the user's Continue: the SMU-tool question is asked afresh */
 static void t_retry_asks_fresh(void)
 {
@@ -4884,6 +4905,7 @@ static int run_main(int argc, char **argv)
     RUN(t_void_before_test);
     RUN(t_void_final_tick);
     RUN(t_core0_zero_searched);
+    RUN(t_core0_zero_unanswered_set);
     RUN(t_retry_asks_fresh);
     svc_stop();
     {

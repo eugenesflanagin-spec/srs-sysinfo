@@ -420,6 +420,24 @@ hcmd begin
 r 'd["rc"] == 1 and d["ask"] == 1' "a later begin asks the SMU program question again (a success cleared the answers)"
 hend; rm -rf "$R/proc/4242"
 
+echo "== round 2 (owner ruling 2026-12-07): status last_return core0_unconfirmed - Core 0 moved by the session, started at 0, ambiguous return"
+stop; driver 20 0; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; newboot; start || exit 1
+hstart; hcmd begin; hcmd "set 3 -12"; hcmd end; hcmd status
+r 'd["last_have"] == 1 and d["last_ok"] == 1 and d["last_core0_unconf"] == 0' "Core 0 (start 0) never moved: last_return core0_unconfirmed false"
+hcmd begin; hcmd "set 0 -4"; hcmd end; hcmd status
+r 'd["last_have"] == 1 and d["last_ok"] == 1 and d["last_unconfirmed"] == 1 and d["last_core0_unconf"] == 1' "Core 0 (start 0) set to -4, put back to 0: last_return core0_unconfirmed true (ok stays true: the service's own word is the note)"
+hend
+stop; driver 20 0; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; newboot; start FAKE_SYSFS_FAULT=smu-set-ignore-once || exit 1
+hstart; hcmd begin; hcmd "set 0 -4"
+r 'd["rc"] == 3' "a Core 0 set the made-up SMU ignores (no answer to trust): a safety stop"
+hcmd status
+r 'd["last_have"] == 1 and d["last_core0_unconf"] == 1' "... it was attempted, so the service may have written it: core0_unconfirmed true"
+hend
+stop; driver 20 -10; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; newboot; start || exit 1
+hstart; hcmd begin; hcmd "set 0 -4"; hcmd end; hcmd status
+r 'd["last_have"] == 1 and d["last_core0_unconf"] == 0' "Core 0 started at -10 and was moved: the return reads -10, unambiguous: false"
+hend
+
 echo "== I-1: the Continue covers only the programs the user was shown (answered for ZenTune, RyzenAdj started before the begin)"
 stop; driver 20; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; newboot; start || exit 1
 mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"

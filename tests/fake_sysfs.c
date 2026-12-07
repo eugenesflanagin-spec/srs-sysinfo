@@ -90,7 +90,7 @@
  * smu-set-wrong-core (stored on the next core, mask + 0x00100000), smu-set-off-by-one (co + 1 stored), smu-set-busy
  * (status 0xFC, nothing stored); one-shot / delayed forms, because FAKE_SYSFS_FAULT is read from the service's own
  * environment and cannot change mid-run: smu-set-wrong-core-once, smu-set-ignore-once, smu-set-busy-once (only the first
- * set), smu-set-ignore-after-N (every set after the N-th is ignored). smu-foreign-after-N:MASK:CO: another program sets
+ * set), smu-set-ignore-after-N (every set after the N-th is ignored), smu-set-ignore-at-N (only the N-th set is ignored). smu-foreign-after-N:MASK:CO: another program sets
  * that core after the N-th command (a parallel SMU tool, or a sleep that brought the BIOS value back), logged on fake_co as
  * "foreign ok". The read refused = OK + mask echoed (V3): smu-read-echo-core0 (0xD5 for mask 0 answers OK with the
  * arguments unchanged, so it reads 0x00000000 = "CO 0"), smu-read-echo-mask:MASK (the same for another core),
@@ -771,10 +771,10 @@ static void smu_exec(const char *dir, const char *cmdpath, unsigned op)
            written (the real answer after a set is not documented: SRS gets nothing to believe but the read-back) */
         unsigned mask = arg0 & 0xFFF00000u, target = mask;
         long co = (long)(short)(unsigned short)(arg0 & 0xFFFFu), val = co;
-        const char *ia = fault_arg("smu-set-ignore-after-"), *what;
+        const char *ia = fault_arg("smu-set-ignore-after-"), *iat = fault_arg("smu-set-ignore-at-"), *what;
         int k = ++smu_sets;
         if (fault("smu-set-busy") || (fault("smu-set-busy-once") && k == 1)) { status = 0xFC; what = "busy"; }
-        else if (fault("smu-set-ignore") || (fault("smu-set-ignore-once") && k == 1) || (ia && k > atoi(ia))) what = "ignored";
+        else if (fault("smu-set-ignore") || (fault("smu-set-ignore-once") && k == 1) || (ia && k > atoi(ia)) || (iat && k == atoi(iat))) what = "ignored";
         else {
             if (fault("smu-set-wrong-core") || (fault("smu-set-wrong-core-once") && k == 1)) target = mask + 0x00100000u;   /* the next core */
             if (fault("smu-set-off-by-one")) val = co + 1;

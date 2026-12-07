@@ -943,8 +943,7 @@ static int end_session(char *back, size_t bn)
         /* owner ruling 2026-12-07: core-0-at-0 = not confirmed back. The service says "returned" with its V3 note; a read of 0 on core 0 cannot be told
            from no answer, so the client never calls it confirmed: exit 3, red, and the record carries returned 0 for every window of this boot */
         returned = 0;
-        snprintf(back, bn, "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told apart from no answer, so SRS can't confirm Core 0 is back. "
-                           "Check Core 0 in the BIOS, or reboot: a reboot always puts the BIOS values back.");
+        snprintf(back, bn, "%s", CTU_CORE0_WORDS);
     } else if (g_sess->unsaved)
         snprintf(back, bn, "the start values are back, but the service could not save its state (%s)", g_sess->saved_why);
     return returned;
@@ -1031,6 +1030,7 @@ static int write_core(int i, int v, int prev, const char *phase, int set)
     if (stopping()) return -1;
     crash_writing(core, v);   /* (test hook) */
     pthread_mutex_lock(&s_mu);
+    if (core == 0) g.wrote_core0 = 1;   /* round 2: attempted counts - a set that times out or gets no answer may have been written */
     rc = ctune_set(g_sess, core, v, 0, &rb);   /* ignore_smu_tool 0: a program that started since the begin stops the search */
     snprintf(code, sizeof code, "%s", g_sess->code);
     snprintf(msg, sizeof msg, "%s", g_sess->msg[0] ? g_sess->msg : g_sess->code);
@@ -1041,7 +1041,6 @@ static int write_core(int i, int v, int prev, const char *phase, int set)
     }
     pthread_mutex_unlock(&s_mu);
     progress();
-    if (rc == CTUNE_OK && core == 0) g.wrote_core0 = 1;
     if (rc != CTUNE_OK && lost_end()) return -1;
     switch (rc) {
     case CTUNE_OK:

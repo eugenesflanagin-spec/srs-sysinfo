@@ -105,6 +105,9 @@ enum { CTUNE_HB_LIVE = 0, CTUNE_HB_OVER = 10, CTUNE_HB_RETRY = 11 };
 /* ctune_return_check's */
 enum { CTUNE_CHECK_UNREAD = -1, CTUNE_CHECK_BACK = 0, CTUNE_CHECK_NOT = 1, CTUNE_CHECK_HELD = 2 };
 
+/* owner ruling 2026-12-07: core-0-at-0 = not confirmed back - the one sentence every front end uses */
+#define CTU_CORE0_WORDS "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told apart from no answer, so SRS can't confirm Core 0 is back. Check Core 0 in the BIOS, or reboot: a reboot always puts the BIOS values back."
+
 typedef struct {
     int open; char token[33], pub[17];
     int floor, cap, n, core[CT_MAX_CORES], start[CT_MAX_CORES];
@@ -139,7 +142,9 @@ typedef struct {
     int proto_minor;                /* the service's protocol minor (GTN_NONE = not said) */
     int have_tune;                  /* the service says cpu-co-tune-v1 (1.7) */
     int sess_returning;             /* the open session is being returned (the service takes no more requests for it) */
-    int last_have, last_unsaved; char last_saved_why[300]; int last_unconfirmed;   /* status cpu.last_return (saved:false, unconfirmed) */
+    int last_have, last_unsaved; char last_saved_why[300]; int last_unconfirmed;
+    int last_core0_unconf;          /* (round 2) status last_return core0_unconfirmed: Core 0 moved by the session, started at 0, the return read ambiguous */
+      /* status cpu.last_return (saved:false, unconfirmed) */
     char prev_id[17];               /* the earlier boot's session */
     int prev_cur[CT_MAX_CORES];     /* ... and the values its cores had (index-aligned with prev_core_l) */
     char prev_raw[2048];            /* (Task 11) the earlier_boot object's own text, for chain D's earlier-boot words (co_run.h

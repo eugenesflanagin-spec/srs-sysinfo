@@ -75,6 +75,8 @@ typedef struct {
     long long last_hb_ms, hb_boot_ms, saved_hb_boot_ms;
     char tools[96];                 /* SMU programs the user chose to carry on with ("" = none) */
     int co_touched;                 /* a cpu_co_set reached the "writing" step (Task 8, M8: or the record names a write) */
+    int core0_moved;                /* (round 2, owner ruling 2026-12-07) Core 0 was written or attempted at a value other than its start value
+                                       (a set that timed out or got no answer counts: the service may have written it) */
     long long next_try_ms;          /* (Task 8) CP_RETURNING after a failed return: when the thread tries it again (CLOCK_MONOTONIC) */
     long long retry_until_ms;       /* ... and until when (0 = not failed yet) */
 } cpu_session;
@@ -82,6 +84,7 @@ static cpu_session S;
 
 static struct {
     int have, ok, unconfirmed;
+    int core0_unconf;               /* core 0 moved by the session, its start value 0, and the return read ambiguous: NOT confirmed back */
     char pub[BS_PUB_LEN + 1], why[1200];
     long long at_boot_s;
     char *kinds;                    /* "[...]" (only with an ext registered), malloc'd */
@@ -117,7 +120,7 @@ static struct {
     unsigned uid;
     char pub[BS_PUB_LEN + 1];
     int core[CT_MAX_CORES], start[CT_MAX_CORES], cur[CT_MAX_CORES];
-    int have, ok, unconfirmed, unsaved;
+    int have, ok, unconfirmed, unsaved, core0_unconf;
     char lpub[BS_PUB_LEN + 1], why[1200];
     long long at_boot_s;
     char *kinds;
@@ -138,6 +141,7 @@ static void snap_publish(void)   /* (cpu_mu held) */
     snap.have = last.have;
     snap.ok = last.ok;
     snap.unconfirmed = last.unconfirmed;
+    snap.core0_unconf = last.core0_unconf;
     snap.unsaved = last.unsaved;
     memcpy(snap.lpub, last.pub, sizeof snap.lpub);
     memcpy(snap.why, last.why, sizeof snap.why);
@@ -601,6 +605,7 @@ after_co:
     last.have = 1;
     last.ok = r->returned;
     last.unconfirmed = r->unconf;
+    last.core0_unconf = r->unconf && S.core0_moved;
     snprintf(last.pub, sizeof last.pub, "%s", S.pub);
     snprintf(last.why, sizeof last.why, "%s", r->why);
     last.at_boot_s = clk_ms(CLOCK_BOOTTIME) / 1000;
@@ -819,6 +824,7 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     for (k = 0; k < st->n; k++) { S.core[k] = st->core[k]; S.start[k] = S.cur[k] = st->co[k]; }
     snprintf(S.phase, sizeof S.phase, "open");
     S.write_core = -1;
+    S.core0_moved = 0;
     S.last_hb_ms = clk_ms(CLOCK_MONOTONIC);
     S.hb_boot_ms = clk_ms(CLOCK_BOOTTIME);
     snprintf(S.tools, sizeof S.tools, "%s", busy);
@@ -971,6 +977,7 @@ static void a_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         return;
     }
     S.co_touched = 1;
+    if (core == 0 && co != S.start[core_idx(0)]) S.core0_moved = 1;   /* before the send: a set that gets no answer may have been written */
     rc = cs_smu_set(C.root, core, co, sw, sizeof sw);
     rb->state = COS_UNREAD;
     if (rc != CS_NOT_SENT) cs_smu_read(C.root, rb);   /* after anything but "not sent": read EVERY core back */
@@ -1238,6 +1245,7 @@ static void load_same(const cpu_rec *r)
         S.start[k] = r->start[k];
         S.cur[k] = r->cur[k];
         if (r->cur[k] != r->start[k]) S.co_touched = 1;
+        if (r->core[k] == 0 && (r->cur[k] != r->start[k] || (r->write_core == 0 && r->write_co != r->start[k]))) S.core0_moved = 1;
     }
     if (r->write_core >= 0) S.co_touched = 1;   /* (M8) a write was named: the return's CO pass is never skipped */
     snprintf(S.phase, sizeof S.phase, "%s", r->phase);
@@ -1391,6 +1399,7 @@ void bcp_status_json(bd_buf *o, unsigned uid)
         bd_jstr(o, snap.why);
         bd_putf(o, ",\"at_boot_s\":%lld", snap.at_boot_s);
         if (snap.unconfirmed) { bd_puts(o, ",\"unconfirmed\":[0],\"note\":"); bd_jstr(o, V3_NOTE); }
+        bd_putf(o, ",\"core0_unconfirmed\":%s", snap.core0_unconf ? "true" : "false");   /* additive (protocol minor unchanged) */
         if (snap.unsaved) { bd_puts(o, ",\"saved\":false,\"saved_why\":"); bd_jstr(o, unsaved_why(snap.unsaved)); }
         if (snap.kinds) { bd_puts(o, ",\"kinds\":"); bd_puts(o, snap.kinds); }
         bd_puts(o, "}");

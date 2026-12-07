@@ -302,6 +302,7 @@ int ctune_status(ctune_svc *v)
             if (!v->last_saved_why[0]) cpy(v->last_saved_why, sizeof v->last_saved_why, "the service's state was not saved");
         }
         v->last_unconfirmed = present(x, "unconfirmed");
+        v->last_core0_unconf = flag(x, "core0_unconfirmed");
     }
     x = tj_key(cpu, "earlier_boot");
     if (is_obj(x)) {

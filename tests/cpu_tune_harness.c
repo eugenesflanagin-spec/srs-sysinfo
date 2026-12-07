@@ -95,7 +95,7 @@ int main(void)
             printf(",\"last_have\":%d,\"last_ok\":%d,\"last_id\":", v->last_have, v->last_ok); jstr(v->last_id);
             printf(",\"last_why\":"); jstr(v->last_why);
             printf(",\"last_unsaved\":%d,\"last_saved_why\":", v->last_unsaved); jstr(v->last_saved_why);
-            printf(",\"last_unconfirmed\":%d,\"prev\":%d,\"prev_core\":%d,\"prev_co\":%d,\"prev_phase\":", v->last_unconfirmed, v->prev, v->prev_core, v->prev_co);
+            printf(",\"last_core0_unconf\":%d,\"last_unconfirmed\":%d,\"prev\":%d,\"prev_core\":%d,\"prev_co\":%d,\"prev_phase\":", v->last_core0_unconf, v->last_unconfirmed, v->prev, v->prev_core, v->prev_co);
             jstr(v->prev_phase);
             printf(",\"prev_id\":"); jstr(v->prev_id);
             printf(",\"prev_time\":"); jstr(v->prev_time);
