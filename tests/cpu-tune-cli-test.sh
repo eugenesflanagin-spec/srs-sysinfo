@@ -346,9 +346,11 @@ kill -9 "$DPID"; wait "$DPID" 2>/dev/null; DPID=
 printf '0123abcd-4567-89ab-cdef-000000004243\n' >"$R/proc/sys/kernel/random/boot_id"; fakeco_all -10
 svc
 out=$(tn set-boost --boost off --for 1 --yes --ack-crash); rc=$?
-is "$rc" 2 "without --accept-current-co: exit 2 (a question the user answers)"; has "--accept-current-co" "  ... and the words name the flag"
+is "$rc" 2 "without a flag: exit 2 (a question the user answers)"; has "--accept-current-boost" "  ... and the words name the flag for the BOOST question"
 out=$(tn set-boost --boost off --for 1 --yes --ack-crash --accept-current-co); rc=$?
-is "$rc" 0 "with --accept-current-co: it runs"
+is "$rc" 2 "--accept-current-co answers only the CO question: the boost question stays open (exit 2)"
+out=$(tn set-boost --boost off --for 1 --yes --ack-crash --accept-current-boost); rc=$?
+is "$rc" 0 "with --accept-current-boost: it runs"
 
 echo "== profile-cycle: save from now, show, compare, apply, delete"
 fresh
@@ -426,6 +428,101 @@ svc
 want 2 "core numbering" -- set-co 0=-5 --yes --for 1
 is "$(sets)" 0 "no write"
 want 2 "core numbering" -- check-write co 1 --yes
+
+
+echo "== C-1: a program that appears AFTER the first answer gets its own warning (never one standing answer)"
+fresh; mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+( timeout 40 bash -c 'until grep -q "set core-mask" "$0"; do sleep 0.05; done; mkdir -p "$1/proc/4343"; printf "ryzenadj\n" >"$1/proc/4343/comm"; printf "/usr/bin/ryzenadj\0" >"$1/proc/4343/cmdline"' "$LOG" "$R" ) & W=$!
+out=$(SRS_TEST_CPUTUNE_STEP_MS=1500 tn set-co 0=-5,1=-8 --for 1 --yes --ignore-smu-tool); rc=$?
+wait $W 2>/dev/null
+has "RyzenAdj" "the second program's own warning was shown (it names RyzenAdj)"
+has "carried on with" "the report names what was carried on"
+rm -rf "$R/proc/4242" "$R/proc/4343"
+echo "== C-1 (kernel-power): a program that appears after the pre-scan answer gets its own warning"
+CFARGS=(governor=performance epp=performance); fresh
+mkdir -p "$R/proc/101"; printf 'power-profiles-\n' >"$R/proc/101/comm"; printf '/usr/lib/power-profiles-daemon\0' >"$R/proc/101/cmdline"
+( SRS_TEST_CPUTUNE_STEP_MS=1500 timeout 60 "$BIN" cpu-tune check-write boost --yes --ignore-pstate-tool </dev/null >"$TMP/c1" 2>&1 ) & W=$!
+waitfor "$TMP/c1" "Session begun" 15 || bad "no session: $(cat "$TMP/c1")"
+mkdir -p "$R/proc/102"; printf 'tuned\n' >"$R/proc/102/comm"; printf '/usr/sbin/tuned\0' >"$R/proc/102/cmdline"
+wait $W 2>/dev/null
+grep -q "WARNING.*tuned" "$TMP/c1" && ok "the second kernel-power program's own warning was shown (names tuned)" || bad "no warning for tuned: $(cat "$TMP/c1")"
+rm -rf "$R/proc/101" "$R/proc/102"
+CFARGS=(governor=powersave epp=balance_performance)
+
+echo "== I-1: check-write boost never turns boost ON; EPP never moves toward performance; read-back lines name the chosen core"
+CFARGS=(governor=performance epp=performance boost=0); fresh
+out=$(tn check-write boost --yes); rc=$?
+is "$rc" 0 "boost off at start: exit 0"; is "$(bwrites)" 0 "no boost write (turning boost on is not the safe direction)"
+has "skipped" "the skipped step says so"; is "$(cfw)" 0 "nothing written at all (max clock and EPP skipped too)"
+CFARGS=(governor=powersave epp=balance_power); fresh
+out=$(tn check-write boost --yes); rc=$?
+is "$rc" 0 "EPP balance_power start: exit 0"
+fe=$(grep 'energy_performance_preference' "$LOG" | head -1 | awk -F'\t' '{print $2}')
+is "$fe" power "the EPP step goes toward power (never to balance_performance)"
+CFARGS=(governor=powersave epp=power); fresh
+out=$(tn check-write boost --yes); rc=$?
+is "$rc" 0 "EPP power start: exit 0"; is "$(grep -c 'energy_performance_preference' "$LOG")" 0 "no EPP write (nothing further toward power)"
+has "EPP is not tried" "  ... with the reason"
+CFARGS=(governor=powersave epp=balance_performance); fresh
+out=$(tn check-write boost --core 3 --yes); has "Core 3 highest clock" "the read-back lines name Core 3"
+
+echo "== I-2: profile apply refuses for a locked EPP only when an EPP step is planned"
+CFARGS=(governor=performance epp=performance); fresh
+tn profile save p5 --from now >/dev/null
+fakeco_core 1 -3; svc
+out=$(tn profile apply p5 --for 1 --yes); rc=$?
+is "$rc" 0 "the profile holds the same EPP, only a CO differs: apply runs (exit 0)"
+grep -q 'core-mask 0x00100000 co -10' "$LOG" && ok "  ... the CO step was applied" || bad "  ... no CO step: $out"
+CFARGS=(governor=powersave epp=balance_performance)
+
+echo "== I-3: profile save --from start goes through the same flags and questions"
+fresh; fakeco_core 1 -3; svc
+want 2 "YES" -- profile save s1 --from start
+[ ! -f "$PROFDIR/s1.srscpu" ] && ok "nothing saved without YES" || bad "saved without YES"
+out=$(tn profile save s1 --from start --yes); rc=$?
+is "$rc" 0 "--yes: exit 0"; grep -q -- "-3" "$PROFDIR/s1.srscpu" 2>/dev/null && ok "the file holds the session's start values (Core 1 -3)" || bad "no start values in the file: $out"
+is "$(sets)" 0 "no CO write"; is "$(cfw)" 0 "no cpufreq write"
+out=$(tn profile save s2 --from start --yes); is "$?" 0 "a second one runs: the lock was released"
+sleep 60 & K=$!
+echo "$K Crypto Benchmark" >|"$SRS_TEST_BENCH_LOCK"
+want 2 "Crypto Benchmark" -- profile save s3 --from start
+out=$(tn profile save s3 --from start --yes); is "$?" 0 "--yes answers the benchmark question like everywhere else"
+kill -9 $K; wait $K 2>/dev/null; K=; rm -f "$SRS_TEST_BENCH_LOCK"
+mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+want 2 "ZenTune" -- profile save s4 --from start --yes
+out=$(tn profile save s4 --from start --yes --ignore-smu-tool); is "$?" 0 "--ignore-smu-tool is honoured"
+rm -rf "$R/proc/4242"
+
+echo "== I-4: --no-mce-watch-ok answers only the unknown machine-check watch"
+fresh
+out=$(env -u SRS_TEST_CPUTUNE_KMSG -u SRS_TEST_CPUTUNE_KMSG_KEPT timeout 60 "$BIN" cpu-tune set-boost --boost off --for 1 --yes </dev/null 2>&1); rc=$?
+is "$rc" 2 "without the flag: exit 2"; has "--no-mce-watch-ok" "  ... the refusal names the flag"
+out=$(env -u SRS_TEST_CPUTUNE_KMSG -u SRS_TEST_CPUTUNE_KMSG_KEPT timeout 60 "$BIN" cpu-tune set-boost --boost off --for 1 --yes --no-mce-watch-ok </dev/null 2>&1); rc=$?
+is "$rc" 0 "with the flag: it runs"; has "an unwatched kernel log" "  ... and the report says so"
+fresh
+printf 'Type YES\tYES\nType CARRY ON\tCARRY ON\n' >"$TMP/ans"
+out=$(pty "$TMP/ans" /usr/bin/env -u SRS_TEST_CPUTUNE_KMSG -u SRS_TEST_CPUTUNE_KMSG_KEPT "$BIN" cpu-tune set-boost --boost off --for 1); has "EXIT 0" "a terminal: YES then CARRY ON typed: it runs"
+
+echo "== I-5 / M-1: both pending questions need both answers; a declined question is exit 2"
+fresh; cpufreq boost=0; fakeco_core 1 -20
+out=$(tn profile save p6 --from now); is "$?" 0 "(setup) a profile with CO -20 on Core 1 and boost off"
+fresh; hold "$TMP/h8" profile apply p6 --yes
+kill -9 $P; wait $P 2>/dev/null; P=
+kill -9 "$DPID"; wait "$DPID" 2>/dev/null; DPID=
+printf '0123abcd-4567-89ab-cdef-000000004244\n' >"$R/proc/sys/kernel/random/boot_id"
+svc   # a restart that kept the PC's values (CO and boost): both records are pending
+out=$(tn set-co 2=-9 --for 1 --yes --ack-crash); rc=$?
+is "$rc" 2 "the CO question unanswered: exit 2 (not 1)"
+out=$(tn set-co 2=-9 --for 1 --yes --ack-crash --accept-current-co); rc=$?
+is "$rc" 2 "only --accept-current-co: the boost answer is still missing (exit 2)"; has "boost" "  ... its text is shown"
+is "$(sets)" 0 "  ... nothing written"
+out=$(tn set-co 2=-9 --for 1 --yes --ack-crash --accept-current-co --accept-current-boost); rc=$?
+is "$rc" 0 "both flags: it runs"; has "kept the CPU's present values as the start values" "  ... and the report says so"
+
+echo "== M-12: precedence 4 > 3 in one run: a safety stop whose return then fails"
+fresh FAKE_SYSFS_FAULT=sysfs-max-off-by-mhz-once,sysfs-eio-unchanged-after-1 SRS_BURNERD_TEST_CPU_RETRY_MS=500
+out=$(tn set-boost --max-mhz 4000 --core 1 --for 1 --yes); rc=$?
+is "$rc" 4 "exit 4, not 3"
 
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "cpu-tune-cli: ALL OK" || echo "cpu-tune-cli: FAILED"

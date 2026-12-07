@@ -39,3 +39,27 @@ Status: DONE_WITH_CONCERNS. Branch 4.0-cpu-write, base 4520934, not pushed.
 
 ## Final suite results (all rc 0 on the committed tree)
 make native (0 warnings), test-cpu-write, test-burnerd, test-co-search, co-search-cli, test-cycler, test-load-gate, cpu-tune-cli (ALL OK, 159 checks).
+
+## Fix round 1 (review task-10-review.md)
+RED evidence: with C-1, I-1 and I-2 reverted in one mutant (cli.c restored byte-identical afterwards), `make cpu-tune-cli` failed exactly the new tests for them
+(second program's warning missing; boost written when it starts off; profile apply refused with exit 1). The I-3 / I-4 / I-5 tests need flags and behaviour that
+did not exist before (`--no-mce-watch-ok`, `--accept-current-boost`, flags on `save --from start`), so they are red by construction; they were not run against the old binary.
+- C-1: no standing answer. `ctune_set` / `ctune_boost_set` always send ignore 0 first. After a refusal: if the programs now running (ctune_tools / ctune_programs)
+  are all in the per-session set of answered names, ignore 1 is re-sent without asking; otherwise THIS refusal's warning is shown and answered (flag or typed CARRY ON),
+  and the names are added to the set and to the Report line. Tests: a RyzenAdj that appears after the first set-co answer shows its own warning; a `tuned` that appears
+  after the pre-scan answer shows its own warning (test seam SRS_TEST_CPUTUNE_STEP_MS, SRS_TESTING=1 only, pauses between steps). Note: the service checks kernel-power programs
+  only at the first boost request, so the realistic window is between the pre-scan and that request.
+- I-1: check-write boost skips the boost step and the highest-clock step when boost starts off (said in words); EPP steps one word toward `power` only and is skipped
+  (with the reason) when already `power`; read-back lines name the chosen core. Tests for all of them (also `--core 3`).
+- I-2: profile apply refuses for a locked EPP only when a CPW_STEP_EPP is planned. Test under the performance governor.
+- I-3: `profile save --from start` parses CTO_COMMON | CTO_FROM and passes the user's flags to the engine; yes is not forced (YES / bench.lock asked like everywhere else).
+  Tests: exit 2 without YES, --yes, bench.lock question, --ignore-smu-tool honoured, no write, lock released.
+- I-4: `--no-mce-watch-ok` answers only the unknown machine-check watch; named in the refusal, help and man page; Report line "an unwatched kernel log". Tests: no terminal with / without the flag, and the typed CARRY ON in a terminal.
+- I-5 (R-2): `--accept-current-co` answers only the CO question; `--accept-current-boost` answers only cpu-boost-not-reset. When the CO question is asked and the earlier boot's boost record is
+  pending (sv.prev_set.boost >= 0) the boost text is shown too and both answers are required before the one accept_current is sent. Tests: each flag alone, both flags.
+- I-6: the end before the re-begin is checked; an unconfirmed end, or a refused re-begin that leaves the session held, goes through `ct_finish` (exit 4 if never confirmed) before the lock is released.
+  No RED test: the fake service cannot make an end fail at that point; verified by reading only.
+- Minors done: M-1 (declined begin questions exit 2), M-2b (Report says the CPU's present values were kept as start), M-3 (no further steps after Ctrl+C), M-6 (EPP in the final compare; no "Done" when
+  the values could not be read again), M-8 (nanosleep, no hand-declared ppoll), M-10, M-11 (dead code), M-12a (precedence 4 > 3 in one run).
+- Minors left: M-2a (earlier-boot text shows the CO only), M-4 (quiet gate re-check before each step), M-5 (questions mid-session block the heartbeat), M-7 (hold ended early by the service
+  exits 0; LOST wording), M-9 (profile compare BIOS column), M-12b/c/e/f (vacuous timing check, profile-cycle "from start" and plan order, flags ignored on status/list), `ct_profile_cpu` wrapper: all need larger changes or an integrator ruling.
