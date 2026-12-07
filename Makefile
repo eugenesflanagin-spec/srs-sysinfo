@@ -249,7 +249,7 @@ test-bench: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/tes
 # UBSan: a command-line build only, made-up data only (2.6.0: a read after free() did not show in the normal build).
 # The lavapipe chain of tests/burner-search-test.sh is skipped here (SRS_TEST_SKIP_LAVAPIPE=1): it runs once, in
 # make test-search, so the two targets together load the CPU renderer for at most 3 steps of 2 s
-ASANTESTS := tests/gpu-tune-test.sh tests/burner-try-test.sh tests/burner-search-test.sh tests/burner-profile-test.sh tests/burner-find-test.sh tests/burner-vram-test.sh tests/burner-fan-test.sh tests/burner-expert-test.sh tests/explain-test.sh
+ASANTESTS := tests/msrs-nonewline-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/burner-search-test.sh tests/burner-profile-test.sh tests/burner-find-test.sh tests/burner-vram-test.sh tests/burner-fan-test.sh tests/burner-expert-test.sh tests/explain-test.sh
 test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 	@mkdir -p $(DIST)/asan
 	$(CC) $(WFLAGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer $(LINUX) $(CPPFLAGS) -o $(DIST)/asan/sysreport-search $(CORE) plat_posix.c $(SECS) -lm -ldl
@@ -511,6 +511,7 @@ test-reports: native
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/runenv-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msr-decimal-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-oom-test.sh $(NATIVE)/sysreport-search
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msrs-nonewline-test.sh $(NATIVE)/sysreport-search
 .PHONY: test-reports
 
 # 3.1.1 (review F8 of 3.1.0): the item count the docs and the package descriptions name is the one sysreport-search --list

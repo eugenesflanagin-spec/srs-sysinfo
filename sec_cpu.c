@@ -1494,7 +1494,7 @@ static int md_hex(const mdrow *r, int cpu, unsigned long long *out)
 static char *msrs_allowed_rows(char *txt, int *left)
 {
     size_t L = strlen(txt), w = 0;
-    char *keep = malloc(L + 1), *line, *save = NULL;
+    char *keep = malloc(L + 2), *line, *save = NULL;
     int first = 1;
     *left = 0;
     if (!keep) return NULL;
@@ -1505,7 +1505,7 @@ static char *msrs_allowed_rows(char *txt, int *left)
             (*left)++;
             continue;
         }
-        w += (size_t)snprintf(keep + w, L + 1 - w, "%s\n", line);
+        w += (size_t)snprintf(keep + w, L + 2 - w, "%s\n", line);   /* L + 2: a last row with no newline in txt gets one here */
     }
     keep[w] = 0;
     return keep;
