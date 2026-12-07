@@ -543,7 +543,7 @@ headers: win64 win32
 clean:
 	rm -rf $(DIST)
 
-.PHONY: test-cycler test-cycler-gui burnerd test-burnerd test-nvidia test-expert test-burner-try test-quick test-search test-find test-vram test-vram-load test-comfort test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean test-load-gate test-co-search co-search-cli
+.PHONY: test-cycler test-cycler-gui burnerd test-burnerd test-nvidia test-expert test-burner-try test-quick test-search test-find test-vram test-vram-load test-comfort test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean test-load-gate test-co-search co-search-cli cpu-tune-cli
 
 # ==== 4.0 chain A ====
 # (Task 3a, A-SHARED) load_gate.c, the one cross-chain load gate (contract section 7), with every lock-file row held by a
@@ -640,3 +640,8 @@ $(DIST)/test/co-run-unit: tests/co_search_unit.c $(CORUNLIB) co_run.h co_search.
 # (1 s Integer loads, a scratch HOME / state / runtime folder; never the real service or SMU)
 co-search-cli: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/co-search-cli-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+
+# ==== chain D - Task 10: sysreport-search cpu-tune on the command line (status, agree, set-co, set-boost held in the foreground, profiles, check-write),
+# against srs-burnerd's D test build on the made-up SMU and cpufreq tree (a scratch HOME / state / runtime folder; never the real service or /sys)
+cpu-tune-cli: native $(DIST)/test/srs-burnerd-dtest $(DIST)/test/fake-sysfs.so $(DIST)/test/fake-cpufreq
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/cpu-tune-cli-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-dtest $(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/fake-cpufreq

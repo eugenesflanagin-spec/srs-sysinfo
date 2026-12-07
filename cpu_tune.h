@@ -271,4 +271,10 @@ void ctune_write_unlock(void);
 int  ctune_write_blocked(char *why, size_t n);
 int  ctune_write_ask(char *why, size_t n);
 
+/* chain D (Task 10), read only: every CO, boost, EPP and highest clock as the PC shows it now (v; ps, may be NULL, gets the whole power state, the caller's
+   storage). 0 = all read; 1 = part (why says which, what was not read stays "not known"); -1 = nothing (a sandbox, a test with no made-up root) */
+int  ctune_read_now(ctune_values *v, cpw_ps_state *ps, char *why, size_t n);
+/* the CPU's model name, ryzen_smu codename and core count, for a profile's "made on" line. 0 = all three known; -1 = not (a profile saved then does not fit any CPU) */
+int  ctune_cpu_id(char *model, size_t mn, int *codename, int *ncores);
+
 #endif

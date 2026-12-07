@@ -37,7 +37,7 @@ static double opt_num(const char *v)
 #endif
 
 static const char *USAGE =
-    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,co-search,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
+    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,co-search,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
 
 static const char *HELP =
     "SIV-style search for the native system report (srs-sysreport).\n"
@@ -5525,6 +5525,1026 @@ static int cmd_gpu_tune(int argc, char **argv)
 #include "bench_gpucompare.h"
 
 /* gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] */
+/* ---- cpu-tune (4.0 chain D, Task 10): the live CPU settings on the command line - CO (set-co), boost / EPP / highest clock (set-boost), profiles,
+   status and the check-write helpers - through ctune_* (cpu_tune.h) and cpw_prof_* (cpu_profile.h). A live change exists only while a session holds it,
+   so every command that changes something HOLDS in the foreground (heartbeat from this loop, never a helper thread) until Ctrl+C, SIGTERM, --for or the
+   24 h cap, then ends the session, releases cpu-write.lock and prints every value again. Nothing here writes the SMU or /sys (srs-burnerd does).
+   Exit codes (precedence 4 > 3 > 1): 0 held (or helper done), start values back; 1 refused / a load is running / a program or value refused;
+   2 not started or usage; 3 a safety stop (start values back); 4 the start values are NOT confirmed back (restart the PC). ---- */
+#include <poll.h>
+#include "cpu_profile.h"
+extern int ppoll(struct pollfd *fds, nfds_t n, const struct timespec *to, const sigset_t *mask);   /* glibc; needs _GNU_SOURCE, which this file is not built with */
+
+#define CT_HOLD_MAX_MIN 1440
+
+typedef struct {
+    int yes, ignore_smu, ignore_pstate, ack_crash, accept, for_min, json, show, withdraw;
+    int boost, max_mhz, core;
+    char epp[CPW_EPP_MAX], from[12];
+    const char *pos[8];
+    int npos;
+} ct_flags;
+enum { CTO_COMMON = 1, CTO_BOOST = 2, CTO_CORE = 4, CTO_FROM = 8, CTO_JSON = 16, CTO_SHOW = 32, CTO_FOR = 64 };
+
+static const ct_flags *ct_fl;      /* the running command's flags (the questions' answers) */
+static char ct_carried[300];       /* "ZenTune, power-profiles-daemon": the programs the user chose to carry on with, said in the report */
+
+static int ct_usage(const char *msg)
+{
+    char b[400];
+    snprintf(b, sizeof b, "cpu-tune: %s", msg);
+    return usage_error(b);
+}
+
+static int ct_help(void)
+{
+    puts("usage: sysreport-search cpu-tune status [--json]\n"
+         "       sysreport-search cpu-tune agree [--show | --withdraw]\n"
+         "       sysreport-search cpu-tune set-co CORE=VALUE[,CORE=VALUE...] | all=VALUE [--for MINUTES] [COMMON]\n"
+         "       sysreport-search cpu-tune set-boost [--boost on|off] [--epp WORD] [--max-mhz N [--core C]] [--for MINUTES] [COMMON]\n"
+         "       sysreport-search cpu-tune set-limits ...      (limits come with a later step of this build)\n"
+         "       sysreport-search cpu-tune profile list | show NAME | compare NAME | save NAME [--from now|start] | apply NAME [--for MINUTES] [COMMON] | rename OLD NEW | delete NAME\n"
+         "       sysreport-search cpu-tune check-write co CORE [COMMON]\n"
+         "       sysreport-search cpu-tune check-write boost [--core C] [COMMON]\n"
+         "  COMMON = [--ignore-smu-tool] [--ignore-pstate-tool] [--ack-crash] [--accept-current-co] [--yes]\n"
+         "  Changes the CPU while this command runs: Curve Optimizer (CO), boost, the energy performance preference (EPP) and a core's highest clock. SRS's service\n"
+         "  (srs-burnerd) writes every value; this command only asks. A change lives only while a session holds it, so a changing command HOLDS in the foreground:\n"
+         "  it prints what is set and the read-back, then \"Holding these values. Ctrl+C (or --for) puts the start values back.\", sends the service's heartbeat from\n"
+         "  its own loop, and at the end puts the start values back, releases the lock and prints every value again. A stopped or hung command stops heartbeating:\n"
+         "  the service then puts the start values back by itself. Without --for the hold ends at the latest after 1440 minutes (24 h).\n"
+         "  status        only reads: your agreement, the service, what may be written (CO / boost / limits) and why not, boost, EPP, highest clocks (kernel MHz and real\n"
+         "                MHz), CO, the session, the last return, an earlier boot's session, programs found. Fmax and the PBO scalar are not read in this build (shown only later)\n"
+         "  agree         the one CPU agreement (the same as co-search agree): type " CPU_AGREEMENT_WORDS " in a terminal. --show only shows it, --withdraw takes it back\n"
+         "  set-co        each core's CO, toward 0 first. A CO above 0 is never set; the lowest allowed is the service's floor\n"
+         "  set-boost     --boost on|off, --epp performance|balance_performance|balance_power|power (not under the performance governor),\n"
+         "                --max-mhz N (kernel MHz, 100 MHz base) for every core or for --core C\n"
+         "  profile       .srscpu files of CO, boost, EPP and highest clocks; one is applied only when you ask (never at start, never on another CPU); safe steps first\n"
+         "  check-write   small checks that go only in the safe direction, read everything, idle 2 s and end: co CORE = one step toward 0 and back; boost = boost off and\n"
+         "                on, then the core's highest clock minus 100 MHz and back, then one EPP change and back (only when EPP is not locked)\n"
+         "  --for MINUTES  hold that long (1 to 1440); the default hold is 1440 minutes\n"
+         "  --ignore-smu-tool / --ignore-pstate-tool  carry on although another program that sends SMU commands / changes the kernel's power settings runs (your\n"
+         "                choice, written in the report). In a terminal you are asked instead: type CARRY ON. --yes never answers these\n"
+         "  --ack-crash   acknowledge the text about an earlier boot's session that was not ended (in a terminal: type CONTINUE)\n"
+         "  --accept-current-co  answers only the question this very run is asked: the CPU still holds the last session's test values (CO or boost)\n"
+         "  --yes         start without the YES question (it also answers \"another benchmark runs\"). It never accepts the agreement, passes a program warning or\n"
+         "                answers a machine-check warning\n"
+         "  A machine-check error in the kernel log makes SRS wait 15 s before any change; if the log cannot be watched that is said and you decide (type CARRY ON).\n"
+         "  Exit codes: 0 held (or the helper ran), start values back; 1 refused (the service's words), a load is running (change CPU settings between tests), another\n"
+         "  command holds a live CPU session, or a value was refused; 2 not started or a usage error (no agreement, a question needs a terminal, read-only CPU);\n"
+         "  3 a safety stop (the service put the start values back); 4 the start values are NOT confirmed back (restart the PC). Precedence 4 > 3 > 1. Ctrl+C and\n"
+         "  SIGTERM are the normal end of a hold (exit 0), not 130.");
+    return 0;
+}
+
+static double ct_now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+static void ct_nap(double s)
+{
+    struct timespec t;
+    t.tv_sec = (time_t)s;
+    t.tv_nsec = (long)((s - (double)t.tv_sec) * 1e9);
+    ppoll(NULL, 0, &t, NULL);
+}
+static int ct_test_env(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
+static double ct_minute_s(void)
+{
+    const char *e = ct_test_env() ? getenv("SRS_TEST_CPUTUNE_MINUTE_S") : NULL;
+    double v = e ? atof(e) : 0;
+    return v > 0 ? v : 60.0;
+}
+static double ct_hb_s(void)
+{
+    const char *e = ct_test_env() ? getenv("SRS_TEST_CPUTUNE_HB_MS") : NULL;
+    double v = e ? atof(e) : 0;
+    return v > 0 ? v / 1000.0 : 5.0;
+}
+
+/* exit-code precedence 4 > 3 > 1 > 2 > 0 */
+static int ct_rank(int c) { return c == 4 ? 5 : c == 3 ? 4 : c == 1 ? 3 : c == 2 ? 2 : 0; }
+static int ct_worse(int a, int b) { return ct_rank(b) > ct_rank(a) ? b : a; }
+
+static void ct_add_carried(const char *what)
+{
+    if (!what || !*what || strstr(ct_carried, what)) return;
+    snprintf(ct_carried + strlen(ct_carried), sizeof ct_carried - strlen(ct_carried), "%s%s", ct_carried[0] ? ", " : "", what);
+}
+
+static int ct_agreed(void) { return ctune_agreement_get(NULL, 0) == CPU_AGREEMENT_VERSION; }
+static int ct_need_agreement(const char *what)
+{
+    if (ct_agreed()) return 0;
+    fprintf(stderr, "cpu-tune %s: not started - you have not accepted the CPU agreement (once per user). Run\n"
+                    "  sysreport-search cpu-tune agree\nin a terminal, where you type " CPU_AGREEMENT_WORDS ". --yes does not accept it.\n", what);
+    return 2;
+}
+
+static int cmd_cpu_tune_agree(int argc, char **argv)
+{
+    char date[40], line[80];
+    int show = 0, withdraw = 0, i, v;
+    for (i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+            puts("usage: sysreport-search cpu-tune agree [--show | --withdraw]\n  the same agreement as co-search agree (one CPU agreement per user): type " CPU_AGREEMENT_WORDS " in a terminal.\n"
+                 "Exit codes: 0 accepted (or shown), 1 not accepted (other words typed), 2 no terminal or a wrong option.");
+            return 0;
+        } else if (!strcmp(argv[i], "--show")) show = 1;
+        else if (!strcmp(argv[i], "--withdraw")) withdraw = 1;
+        else { fprintf(stderr, "cpu-tune agree: unknown option '%s'\n", argv[i]); return 2; }
+    }
+    if (show && withdraw) return ct_usage("agree: --show and --withdraw do not go together");
+    date[0] = 0;
+    v = ctune_agreement_get(date, sizeof date);
+    if (withdraw) {
+        if (ctune_agreement_withdraw()) { fprintf(stderr, "cpu-tune agree: SRSDEF.ini could not be written\n"); return 2; }
+        puts("Your acceptance of the CPU agreement is withdrawn: no CPU setting changes until you accept it again.");
+        return 0;
+    }
+    co_print_agreement();
+    if (show) {
+        printf("You %s this agreement%s%s.\n", v == CPU_AGREEMENT_VERSION ? "have accepted" : "have NOT accepted", v == CPU_AGREEMENT_VERSION && date[0] ? " on " : "",
+               v == CPU_AGREEMENT_VERSION ? date : "");
+        return 0;
+    }
+    if (v == CPU_AGREEMENT_VERSION) { printf("You accepted this agreement%s%s. Nothing to do (--withdraw takes it back).\n", date[0] ? " on " : "", date); return 0; }
+    if (!isatty(0)) {
+        fprintf(stderr, "cpu-tune agree: not accepted - this needs a terminal, where you type " CPU_AGREEMENT_WORDS ". Run\n  sysreport-search cpu-tune agree\nin a terminal.\n");
+        return 2;
+    }
+    if (!burner_ask("\nType " CPU_AGREEMENT_WORDS " to accept (anything else: not accepted): ", line, sizeof line) || strcmp(line, CPU_AGREEMENT_WORDS)) {
+        puts("Not accepted. Nothing was changed.");
+        return 1;
+    }
+    if (ctune_agreement_set()) { fprintf(stderr, "cpu-tune agree: SRSDEF.ini could not be written; not accepted\n"); return 2; }
+    puts("Accepted. CPU settings may now be changed (each command still shows its warnings and asks).");
+    return 0;
+}
+
+/* ---- reading and printing values ---- */
+static void ct_print_values(const char *title, const ctune_values *v)
+{
+    int i, any = 0;
+    printf("%s\n", title);
+    for (i = 0; i < CT_MAX_CORES; i++)
+        if (v->co[i] != CS_CO_NONE) { printf("%s", any ? ", " : "  CO: "); printf("Core %d %d", i, v->co[i]); any = 1; }
+    printf("%s", any ? "\n" : "  CO: not read\n");
+    printf("  Boost: %s", v->boost < 0 ? "not read" : v->boost ? "on" : "off");
+    printf("   EPP: %s\n", v->epp[0] ? v->epp : "not read (or different on different cores)");
+    any = 0;
+    for (i = 0; i < CT_MAX_CORES; i++)
+        if (v->max_mhz[i] > 0) { printf("%s", any ? ", " : "  Highest clock: "); printf("Core %d %d MHz (real %.0f)", i, v->max_mhz[i], ctune_real_mhz(v->max_mhz[i])); any = 1; }
+    printf("%s", any ? "\n" : "  Highest clock: not read\n");
+}
+
+static void ct_json_str(const char *s)
+{
+    putchar('"');
+    for (; s && *s; s++) {
+        if (*s == '"' || *s == '\\') { putchar('\\'); putchar(*s); }
+        else if ((unsigned char)*s < 32) printf("\\u%04x", (unsigned)*s);
+        else putchar(*s);
+    }
+    putchar('"');
+}
+
+static int cmd_ct_status(const ct_flags *fl)
+{
+    static ctune_svc sv;
+    static ctune_values v;
+    static cpw_ps_state ps;
+    char date[40] = "", why[400], run[160] = "", boot[300] = "", pst[300] = "", cool[200] = "", live[500];
+    int i, uv, sr, rr, rc = 0;
+    memset(&sv, 0, sizeof sv);
+    date[0] = 0;
+    uv = ctune_agreement_get(date, sizeof date);
+    ctune_values_clear(&sv.live);
+    sr = ctune_status_d(&sv);
+    rr = ctune_read_now(&v, &ps, why, sizeof why);
+    ctune_tools(run, sizeof run, boot, sizeof boot);
+    ctune_programs(pst, sizeof pst, cool, sizeof cool);
+    snprintf(live, sizeof live, "%s", ctune_live_note());
+    if (sr) rc = 1;
+    if (fl->json) {
+        printf("{\"agreement\":{\"user\":%d,\"accepted\":%s,\"service\":%s,\"needed\":%d},", uv, uv == CPU_AGREEMENT_VERSION ? "true" : "false",
+               !sr && sv.agreement ? "true" : "false", sv.agreement_needed);
+        printf("\"service\":{\"ok\":%s,\"protocol_minor\":%d,\"msg\":", sr ? "false" : "true", sv.proto_minor);
+        ct_json_str(sv.msg);
+        printf("},\"write\":{\"co\":{\"ok\":%s,\"why\":", !sr && sv.write_ok ? "true" : "false"); ct_json_str(sv.write_why);
+        printf("},\"boost\":{\"ok\":%s,\"why\":", !sr && sv.boost_write_ok ? "true" : "false"); ct_json_str(sv.boost_why);
+        printf("},\"limits\":{\"ok\":%s,\"why\":", !sr && sv.lim_write_ok ? "true" : "false"); ct_json_str(sv.lim_why);
+        printf("}},\"floor\":%d,\"fmax_pbo\":\"not read in this build\",", sv.floor);
+        printf("\"cpu\":{\"read\":%d,\"boost\":", rr);
+        if (v.boost < 0) printf("null"); else printf("%d", v.boost);
+        printf(",\"epp\":"); ct_json_str(v.epp);
+        printf(",\"epp_locked\":%s,\"epp_why\":", ps.epp_locked ? "true" : "false"); ct_json_str(ps.epp_why);
+        printf(",\"max\":[");
+        for (i = 0, uv = 0; i < CT_MAX_CORES; i++) if (v.max_mhz[i] > 0) printf("%s{\"core\":%d,\"kernel_mhz\":%d,\"real_mhz\":%.0f}", uv++ ? "," : "", i, v.max_mhz[i], ctune_real_mhz(v.max_mhz[i]));
+        printf("],\"co\":[");
+        for (i = 0, uv = 0; i < CT_MAX_CORES; i++) if (v.co[i] != CS_CO_NONE) printf("%s{\"core\":%d,\"co\":%d}", uv++ ? "," : "", i, v.co[i]);
+        printf("]},\"session\":{\"open\":%s,\"mine\":%s,\"returning\":%s},", sv.sess_open ? "true" : "false", sv.sess_mine ? "true" : "false", sv.sess_returning ? "true" : "false");
+        printf("\"last_return\":{\"known\":%s,\"ok\":%s,\"why\":", sv.last_have ? "true" : "false", sv.last_ok ? "true" : "false"); ct_json_str(sv.last_why);
+        printf(",\"kinds\":"); ct_json_str(sv.prev_kinds);
+        printf("},\"earlier_boot\":{\"present\":%s,\"core\":%d,\"co\":%d,\"phase\":", sv.prev ? "true" : "false", sv.prev_core, sv.prev_co); ct_json_str(sv.prev_phase);
+        printf("},\"live\":"); ct_json_str(live);
+        printf(",\"programs\":{\"smu_running\":"); ct_json_str(run);
+        printf(",\"smu_boot\":"); ct_json_str(boot);
+        printf(",\"pstate\":"); ct_json_str(pst);
+        printf(",\"cooler\":"); ct_json_str(cool);
+        printf("}}\n");
+        return rc;
+    }
+    printf("Your agreement: %s%s%s\n", uv == CPU_AGREEMENT_VERSION ? "accepted" : "not accepted (sysreport-search cpu-tune agree)", uv == CPU_AGREEMENT_VERSION && date[0] ? " on " : "", uv == CPU_AGREEMENT_VERSION ? date : "");
+    if (sr) { printf("SRS's service: cannot be used for the CPU - %s\n", sv.msg[0] ? sv.msg : "no answer"); }
+    else {
+        printf("SRS's service: running (protocol 1.%d)\n", sv.proto_minor);
+        printf("Agreement in the service (the administrator's): %s\n", sv.agreement ? "accepted" : "not accepted (pkexec /usr/lib/srs/srs-burnerd --setup " CPU_ACCEPT_OPT ")");
+        printf("What may be changed:\n  CO: %s%s%s (lowest allowed %d)\n  boost, EPP, highest clock: %s%s%s\n  limits: %s%s%s\n", sv.write_ok ? "allowed" : "read only", sv.write_why[0] ? " - " : "", sv.write_why,
+               sv.floor, sv.boost_write_ok ? "allowed" : "read only", sv.boost_why[0] ? " - " : "", sv.boost_why, sv.lim_write_ok ? "allowed" : "read only", sv.lim_why[0] ? " - " : "", sv.lim_why);
+    }
+    printf("Fmax, PBO scalar: not read in this build\n");
+    ct_print_values("Now:", &v);
+    if (rr > 0 && why[0]) printf("  (part not read: %s)\n", why);
+    if (rr < 0) printf("  not read - %s\n", why);
+    if (v.epp[0] || ps.epp_locked) printf("  EPP can%s be changed now%s%s\n", ps.epp_locked ? "not" : "", ps.epp_locked ? ": " : "", ps.epp_locked ? ps.epp_why : "");
+    if (!sr) {
+        if (sv.sess_open) printf("A CPU session is open (%s)%s\n", sv.sess_mine ? "yours" : "another program's", sv.sess_returning ? ", being put back" : "");
+        else printf("No CPU session is open.\n");
+        if (sv.last_have) printf("The last session's values %s%s%s%s\n", sv.last_ok ? "were confirmed back" : "were NOT confirmed back", sv.prev_kinds[0] ? " (" : "", sv.prev_kinds, sv.prev_kinds[0] ? ")" : "");
+        if (sv.last_have && sv.last_why[0]) printf("  %s\n", sv.last_why);
+        if (sv.prev) printf("An earlier boot's session was not ended before the PC went down (Core %d at CO %d, phase %s).\n", sv.prev_core, sv.prev_co, sv.prev_phase);
+    }
+    printf("Drift (another program changing what SRS set): only checked while a session is held\n");
+    printf("%s\n", live[0] ? live : "No live CPU settings in effect.");
+    printf("SMU programs running now: %s\nSMU programs enabled at boot: %s\nKernel-power programs: %s\nCoolerControl: %s\n", run[0] ? run : "none found", boot[0] ? boot : "none found",
+           pst[0] ? pst : "none found", cool[0] ? cool : "none found");
+    return rc;
+}
+
+/* ---- the session engine: every changing command (set-co, set-boost, profile apply, check-write, profile save --from start) goes through it ---- */
+typedef struct { int changes, smu_ok, pstate_ok; } ct_job;
+typedef int (*ct_body)(ctune_session *s, ct_job *j, void *arg);   /* 0 done, 1 refused, 2 nothing sent, 3 a safety stop / the session was lost */
+
+/* one CO set; 0 ok, else the exit code (the session may be over: s->open says) */
+static int ct_do_co(ctune_session *s, ct_job *j, int core, int val)
+{
+    static cs_read rb;
+    int rc, v, ignore = j->smu_ok, asked = 0;
+    for (;;) {
+        rc = ctune_set(s, core, val, ignore, &rb);
+        if (rc == CTUNE_REFUSED && s->ask == CTUNE_ASK_SMU_TOOL && !asked && !ignore) {
+            asked = 1;
+            fprintf(stderr, "WARNING: %s\n", s->msg);
+            if (ct_fl->ignore_smu || co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: stop): ", "CARRY ON")) {
+                ignore = 1; j->smu_ok = 1; ct_add_carried("another SMU program"); continue;
+            }
+        }
+        break;
+    }
+    if (rc == CTUNE_OK) {
+        ctune_cur_co(s, core, &rb);
+        j->changes = 1;
+        printf("Core %d: CO set to %d; read back %s%d%s\n", core, val, "", cs_co_of(&rb, core, &v) ? v : CS_CO_NONE,
+               s->unconfirmed && core == 0 ? " (Core 0's read-back cannot be confirmed on this PC)" : "");
+        fflush(stdout);
+        return 0;
+    }
+    fprintf(stderr, "cpu-tune: Core %d CO %d was %s: %s\n", core, val, rc == CTUNE_REFUSED ? "refused" : rc == CTUNE_STOPPED ? "stopped by the service (a safety stop)" :
+            rc == CTUNE_LOST ? "lost (the service has no such session)" : rc == CTUNE_NOT_SENT ? "not sent" : "not confirmed", s->msg);
+    if (rc == CTUNE_STOPPED || rc == CTUNE_LOST) return 3;
+    return rc == CTUNE_UNKNOWN || rc == CTUNE_REFUSED ? 1 : 1;
+}
+
+/* boost / EPP / one highest clock in one call; 0 ok, else the exit code */
+static int ct_do_boost(ctune_session *s, ct_job *j, int boost, const char *epp, int max_mhz, int core)
+{
+    static ctune_values rb;
+    int rc, ignore = j->pstate_ok, asked = 0, i;
+    char what[300] = "";
+    for (;;) {
+        rc = ctune_boost_set(s, boost, epp, max_mhz, core, ignore, &rb);
+        if (rc == CTUNE_REFUSED && s->ask == CTUNE_ASK_PSTATE_TOOL && !asked) {
+            asked = 1;
+            fprintf(stderr, "WARNING: %s\n", s->msg);
+            if (ct_fl->ignore_pstate || co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: stop): ", "CARRY ON")) {
+                ignore = 1; ct_add_carried("a kernel-power program"); continue;
+            }
+        }
+        break;
+    }
+    if (boost >= 0) snprintf(what + strlen(what), sizeof what - strlen(what), "boost %s", boost ? "on" : "off");
+    if (epp && *epp) snprintf(what + strlen(what), sizeof what - strlen(what), "%sEPP %s", what[0] ? ", " : "", epp);
+    if (max_mhz > 0) snprintf(what + strlen(what), sizeof what - strlen(what), "%s%s highest clock %d MHz (real %.0f MHz)", what[0] ? ", " : "", core >= 0 ? "Core" : "every core's", max_mhz, ctune_real_mhz(max_mhz));
+    if (rc == CTUNE_OK) {
+        j->changes = 1;
+        printf("Set %s; read back: boost %s, EPP %s", what, rb.boost < 0 ? "not read" : rb.boost ? "on" : "off", rb.epp[0] ? rb.epp : "not read");
+        if (max_mhz > 0) {
+            if (core >= 0) printf(", Core %d highest clock %d MHz", core, rb.max_mhz[core]);
+            else for (i = 0; i < CT_MAX_CORES; i++) if (rb.max_mhz[i] > 0) { printf("%sCore %d %d MHz", i ? ", " : ", highest clocks: ", i, rb.max_mhz[i]); break; }
+        }
+        printf("\n");
+        fflush(stdout);
+        return 0;
+    }
+    fprintf(stderr, "cpu-tune: %s was %s: %s\n", what, rc == CTUNE_REFUSED ? "refused" : rc == CTUNE_STOPPED ? "stopped by the service (a safety stop)" :
+            rc == CTUNE_LOST ? "lost (the service has no such session)" : rc == CTUNE_NOT_SENT ? "not sent" : "not confirmed", s->msg);
+    if (s->applied[0]) { fprintf(stderr, "cpu-tune: applied before it stopped: %s\n", s->applied); j->changes = 1; }
+    if (rc == CTUNE_STOPPED || rc == CTUNE_LOST) return 3;
+    return 1;
+}
+
+/* end the session and confirm the start values are back (bounded). 1 = confirmed */
+static int ct_finish(ctune_session *s)
+{
+    int er, k, back;
+    if (s->open) {
+        fprintf(stderr, "cpu-tune: putting the start values back (the service may take a while)...\n");
+        er = ctune_end(s);
+        for (k = 0; er && k < 40 && s->returning; k++) {
+            usleep(500000);
+            if (ctune_return_check(s) == CTUNE_CHECK_BACK) { er = 0; break; }
+        }
+        if (er && s->open) er = ctune_end(s);
+        (void)er;
+    } else if (s->pub[0] && !s->returned) {
+        for (k = 0; k < 40 && !s->returned; k++) {
+            int cr = ctune_return_check(s);
+            if (cr == CTUNE_CHECK_BACK) break;
+            if (cr == CTUNE_CHECK_HELD) ctune_end(s);
+            if (!s->returning && cr != CTUNE_CHECK_HELD && cr != CTUNE_CHECK_UNREAD) break;
+            usleep(500000);
+        }
+    }
+    back = s->returned;
+    if (!back) fprintf(stderr, "WARNING: the start values are NOT confirmed back: %s. Check every value (restart the PC if they differ).\n", s->msg[0] ? s->msg : "no confirmation");
+    else printf("The service confirmed the start values are back.\n");
+    if (s->unsaved) printf("(The service could not save its state file: %s)\n", s->saved_why);
+    return back;
+}
+
+/* the hold: the heartbeat is sent from THIS loop (a stopped or hung command stops heartbeating and the service returns the values). *ret gets 4 when
+   the service ended the session and the start values are not confirmed back */
+static void ct_hold(ctune_session *s, const ct_flags *fl, int *ret)
+{
+    double t0 = ct_now(), total = (double)(fl->for_min ? fl->for_min : CT_HOLD_MAX_MIN) * ct_minute_s(), hb = ct_hb_s(), next = t0 + hb, nd = t0 + 30;
+    char last[400] = "", b[400];
+    int rc;
+    printf("Holding these values. Ctrl+C (or --for) puts the start values back.\n");
+    fflush(stdout);
+    for (;;) {
+        double t = ct_now();
+        if (t >= next) {   /* first: after a long stop (SIGSTOP) the overdue heartbeat tells what happened */
+            rc = ctune_heartbeat(s);
+            next = ct_now() + hb;
+            if (rc == CTUNE_HB_OVER) {
+                int k;
+                for (k = 0; k < 40 && !s->returned; k++) {
+                    int cr = ctune_return_check(s);
+                    if (cr == CTUNE_CHECK_BACK || (!s->returning && cr != CTUNE_CHECK_HELD && cr != CTUNE_CHECK_UNREAD)) break;
+                    if (cr == CTUNE_CHECK_HELD) ctune_end(s);
+                    usleep(500000);
+                }
+                if (s->returned) printf("The service ended the session: the service put the start values back (%s).\n", s->msg[0] ? s->msg : "no heartbeat reached it in time");
+                else { fprintf(stderr, "WARNING: the service ended the session but the start values are NOT confirmed back: %s\n", s->msg); *ret = ct_worse(*ret, 4); }
+                return;
+            }
+        }
+        if (g_int) { fprintf(stderr, "cpu-tune: stopping - the start values go back...\n"); return; }
+        if (t >= t0 + total) { printf("The hold time is over.\n"); return; }
+        if (t >= nd) {
+            nd = t + 30;
+            if (ctune_drift(s, b, sizeof b) != 0 && strcmp(b, last)) { printf("Note: %s\n", b); snprintf(last, sizeof last, "%s", b); fflush(stdout); }
+        }
+        ct_nap(0.1);
+    }
+}
+
+static int ct_yes_or_say(const char *what, int yes)
+{
+    if (yes) return 1;
+    if (co_typed("Type YES to go on (anything else: not started): ", "YES")) return 1;
+    fprintf(stderr, "cpu-tune %s: not started - %s\n", what, isatty(0) ? "YES was not typed." :
+            "nothing is asked without a terminal: type YES in a terminal, or pass --yes (it does not accept the agreement, pass a program warning or answer a machine-check warning).");
+    return 0;
+}
+
+/* one changing command, start to finish. need_co / need_boost: which write gates apply; hold: 1 = hold after the body. plan: one sentence of what will happen */
+static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_boost, int hold, const char *plan, ct_body body, void *arg)
+{
+    static ctune_session s;
+    static ctune_svc sv;
+    static ctune_values vend;
+    ct_job job;
+    char why[500], what[300], run[160] = "", boot[300] = "", pst[300] = "", cool[200] = "";
+    int r, ret = 0, locked = 0, began = 0, asked_smu = 0, asked_cur = 0, accept_cur = 0, smu_ok = 0, rc, i;
+    memset(&s, 0, sizeof s);
+    memset(&job, 0, sizeof job);
+    ct_carried[0] = 0;
+    ct_fl = fl;
+    g_int = 0;
+    if ((r = ct_need_agreement(cmd))) return r;
+    if (hold && !fl->for_min) printf("cpu-tune %s: without --for this hold ends at Ctrl+C, SIGTERM, or after 1440 minutes (24 h) at the latest.\n", cmd);
+    ctune_quiet_open();   /* the kept-log scan sees a machine check from before this command */
+    if (ctune_write_lock(why, sizeof why)) { fprintf(stderr, "cpu-tune %s: not started - %s.\n", cmd, why); ctune_quiet_close(); return 1; }
+    locked = 1;
+    if (ctune_write_blocked(why, sizeof why)) {
+        fprintf(stderr, "cpu-tune %s: not started - change CPU settings between tests: %s\n", cmd, why);
+        ret = 1; goto out;
+    }
+    memset(&sv, 0, sizeof sv);
+    if (ctune_status_d(&sv)) { fprintf(stderr, "cpu-tune %s: not started - SRS's service cannot be used for the CPU: %s\n", cmd, sv.msg[0] ? sv.msg : "no answer"); ret = 2; goto out; }
+    if (need_co) {
+        static cs_read co;
+        memset(&co, 0, sizeof co);
+        gtune_cpu_co(&co);
+        if (co.state != COS_OK) { fprintf(stderr, "cpu-tune %s: not started - the CO cannot be read%s%s.\n", cmd, co.why[0] ? ": " : "", co.why); ret = 2; goto out; }
+        if (!co.layout_ok) { fprintf(stderr, "cpu-tune %s: not started - this CPU is read-only for SRS: core numbering not verified on this CPU's layout.\n", cmd); ret = 2; goto out; }
+        if (!sv.write_ok) { fprintf(stderr, "cpu-tune %s: not started - CO writes are read only on this CPU%s%s\n", cmd, sv.write_why[0] ? ": " : ".", sv.write_why); ret = 2; goto out; }
+    }
+    if (need_boost && !sv.boost_write_ok) { fprintf(stderr, "cpu-tune %s: not started - boost, EPP and highest clocks cannot be changed%s%s\n", cmd, sv.boost_why[0] ? ": " : ".", sv.boost_why); ret = 1; goto out; }
+    printf("%s\nBounds: CO from %d to 0 (the service's floor; never above 0); a highest clock 100 to 10000 kernel MHz (100 MHz base), within what the kernel allows.\n"
+           "Tested on one PC. Changing these is at your own risk, as in the agreement you accepted: a bad value can crash or restart the PC and unsaved work can be lost.\n", plan, sv.floor);
+    if (sv.prev) {   /* an earlier boot's session that was not ended: its text must be acknowledged */
+        printf("WARNING: an earlier session (before the last restart) was not ended before the PC went down: Core %d was at CO %d (phase %s)%s%s. Its values may still be set.\n",
+               sv.prev_core, sv.prev_co, sv.prev_phase, sv.prev_time[0] ? ", " : "", sv.prev_time);
+        if (!fl->ack_crash && !co_typed("Type CONTINUE to go on (anything else: not started): ", "CONTINUE")) {
+            fprintf(stderr, "cpu-tune %s: not started - acknowledge the earlier session: pass --ack-crash (a terminal asks CONTINUE).\n", cmd);
+            ret = 2; goto out;
+        }
+    }
+    if (ctune_tools(run, sizeof run, boot, sizeof boot) == 1 && run[0]) {
+        printf("WARNING: another program that sends SMU commands is running: %s. It and SRS share the driver's command buffer (smu_args), which has no lock between programs,\n"
+               "so two commands can mix and change the wrong core's value. Close it first.\n", run);
+    } else run[0] = 0;
+    if (need_boost) {
+        int pr = ctune_programs(pst, sizeof pst, cool, sizeof cool);
+        if (pr == 1 && pst[0]) printf("WARNING: another program changes the kernel's power settings: %s. It may undo or fight the boost, EPP and highest clock SRS sets.\n", pst);
+        else if (pr < 0) printf("WARNING: SRS could not check for programs that change the kernel's power settings (%s).\n", pst[0] ? pst : "unknown");
+        else pst[0] = 0;
+    }
+    if (ctune_write_ask(what, sizeof what)) printf("WARNING: %s\n", what);
+    if (!ct_yes_or_say(cmd, fl->yes)) { ret = 2; goto out; }
+    if (run[0]) {
+        if (fl->ignore_smu || co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: not started): ", "CARRY ON")) { smu_ok = 1; ct_add_carried(run); }
+        else { fprintf(stderr, "cpu-tune %s: not started - %s is running. Close it, or pass --ignore-smu-tool (a terminal asks CARRY ON).\n", cmd, run); ret = 2; goto out; }
+    }
+    if (pst[0]) {
+        if (fl->ignore_pstate || co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: not started): ", "CARRY ON")) { job.pstate_ok = 1; ct_add_carried(pst); }
+        else { fprintf(stderr, "cpu-tune %s: not started - %s is running. Close it, or pass --ignore-pstate-tool (a terminal asks CARRY ON).\n", cmd, pst); ret = 2; goto out; }
+    }
+    cycle_signals();   /* before the session exists; a signal the command was started with ignored stays ignored */
+    /* the machine-check quiet gate (checked from the command's start) */
+    for (;;) {
+        int left = ctune_quiet_left();
+        if (g_int) { fprintf(stderr, "cpu-tune %s: not started - stopped by a signal before it began.\n", cmd); ret = 2; goto out; }
+        if (left == 0) break;
+        if (left < 0) {
+            printf("WARNING: %s\n", ctune_quiet_why());
+            if (!co_typed("Type CARRY ON to change CPU settings although SRS cannot tell whether machine-check errors are happening (anything else: not started): ", "CARRY ON")) {
+                fprintf(stderr, "cpu-tune %s: not started - the machine-check watch is unknown; the choice is yours: run it in a terminal and type CARRY ON (--yes does not answer it).\n", cmd);
+                ret = 2; goto out;
+            }
+            ct_add_carried("an unwatched kernel log");
+            break;
+        }
+        printf("%s SRS waits %d s before changing anything.\n", ctune_quiet_why(), left);
+        fflush(stdout);
+        ct_nap(left > 1 ? 1.0 : (double)left);
+    }
+    for (;;) {   /* begin, with the questions the service may ask (each at most once) */
+        rc = ctune_begin_accept(&s, smu_ok, 0, accept_cur);
+        if (rc == CTUNE_REFUSED && s.ask == CTUNE_ASK_SMU_TOOL && !asked_smu) {
+            asked_smu = 1;
+            fprintf(stderr, "WARNING: %s\n", s.msg);
+            if (!fl->ignore_smu && !co_typed("Type CARRY ON to go on with it running (anything else: not started): ", "CARRY ON")) { asked_smu = 2; break; }
+            smu_ok = 1; ct_add_carried("another SMU program");
+            continue;
+        }
+        if (rc == CTUNE_REFUSED && s.ask == CTUNE_ASK_CURRENT && !asked_cur) {
+            asked_cur = 1;
+            fprintf(stderr, "WARNING: %s\n", s.msg);
+            if (fl->accept || co_typed("Type CONTINUE to keep the CPU's present values as the start values (anything else: not started): ", "CONTINUE")) { accept_cur = 1; continue; }
+            asked_cur = 2;
+        }
+        if (rc == CTUNE_OK && need_boost && !s.boost_ok && s.boost_ask && !accept_cur && asked_cur != 2) {   /* the boost part was left out: the CPU still holds the last session's boost values */
+            asked_cur = 1;
+            fprintf(stderr, "WARNING: %s\n", s.boost_why);
+            if (fl->accept || co_typed("Type CONTINUE to keep the present boost values as the start values (anything else: not started): ", "CONTINUE")) {
+                ctune_end(&s);
+                accept_cur = 1;
+                continue;
+            }
+            asked_cur = 2;
+        }
+        break;
+    }
+    if (rc != CTUNE_OK) {
+        fprintf(stderr, "cpu-tune %s: not started - %s%s\n", cmd, s.msg[0] ? s.msg : "the service did not begin a session",
+                s.ask == CTUNE_ASK_SMU_TOOL ? " Close that program, or pass --ignore-smu-tool to go on with it running." :
+                s.ask == CTUNE_ASK_CURRENT ? " Pass --accept-current-co (a terminal asks CONTINUE) to keep the CPU's present values as the start values." : "");
+        ret = rc == CTUNE_UNKNOWN ? 4 : rc == CTUNE_NOT_SENT ? 2 : 1;
+        if (rc == CTUNE_UNKNOWN) fprintf(stderr, "cpu-tune: the service gave no readable answer to the begin. If it began a session it puts the start values back about 20 s after the last heartbeat; check every value (restart the PC if they differ).\n");
+        goto out;
+    }
+    began = 1;
+    job.smu_ok = smu_ok;
+    if (need_boost && !s.boost_ok) {
+        fprintf(stderr, "cpu-tune %s: not started - this session has no boost part: %s%s\n", cmd, s.boost_why[0] ? s.boost_why : "the service did not say why",
+                s.boost_ask ? " Pass --accept-current-co (a terminal asks CONTINUE) to keep the present boost values as the start values." : "");
+        ret = s.boost_ask ? 2 : 1;
+        goto finish;
+    }
+    printf("Session begun (the start values are noted).\n");
+    fflush(stdout);
+    r = body(&s, &job, arg);
+    ret = ct_worse(ret, r);
+    if (!ret && job.changes && hold && s.open && !g_int) ct_hold(&s, fl, &ret);
+finish:
+    if (began) {
+        int back = ct_finish(&s);
+        if (!back) ret = ct_worse(ret, 4);
+        if (ret == 3 && !back) ret = 4;
+    }
+out:
+    if (began) {   /* every value again, and the start values compared */
+        static cpw_ps_state ps;
+        char rw[300];
+        int rr = ctune_read_now(&vend, &ps, rw, sizeof rw);
+        ct_print_values("Every value now:", &vend);
+        if (rr >= 0) {
+            for (i = 0; i < s.n; i++) if (vend.co[s.core[i]] != CS_CO_NONE && vend.co[s.core[i]] != s.start[i]) { printf("MISMATCH: Core %d reads CO %d, its start value was %d.\n", s.core[i], vend.co[s.core[i]], s.start[i]); ret = ct_worse(ret, 4); }
+            if (s.dinit && s.boost_ok) {
+                if (vend.boost >= 0 && s.v_start.boost >= 0 && vend.boost != s.v_start.boost) { printf("MISMATCH: boost reads %d, its start value was %d.\n", vend.boost, s.v_start.boost); ret = ct_worse(ret, 4); }
+                for (i = 0; i < CT_MAX_CORES; i++)
+                    if (s.v_start.max_mhz[i] > 0 && vend.max_mhz[i] > 0 && abs(vend.max_mhz[i] - s.v_start.max_mhz[i]) > 1) {
+                        printf("MISMATCH: Core %d's highest clock reads %d MHz, its start value was %d MHz.\n", i, vend.max_mhz[i], s.v_start.max_mhz[i]); ret = ct_worse(ret, 4);
+                    }
+            }
+        } else printf("(the values could not be read again: %s)\n", rw);
+        if (ct_carried[0]) printf("Report: carried on with %s running (your choice).\n", ct_carried);
+        if (ret == 4) printf("WARNING: the start values are NOT confirmed back: restart the PC (a full restart brings back the BIOS values).\n");
+        else if (ret == 3) printf("The service stopped the change for safety; the start values are back.\n");
+        else if (ret == 0) printf("Done: the start values are back.\n");
+    }
+    if (locked) ctune_write_unlock();   /* after the session ended, on every path */
+    ctune_quiet_close();
+    return ret;
+}
+
+/* ---- parsing ---- */
+static int ct_parse(const char *cmd, int argc, char **argv, int from, unsigned allow, ct_flags *fl)
+{
+    int i;
+    memset(fl, 0, sizeof *fl);
+    fl->boost = -1; fl->max_mhz = -1; fl->core = -1;
+    for (i = from; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        char b[200];
+        if (!strcmp(a, "--yes") || !strcmp(a, "-y")) fl->yes = 1;
+        else if (!strcmp(a, "--ignore-smu-tool")) fl->ignore_smu = 1;
+        else if (!strcmp(a, "--ignore-pstate-tool")) fl->ignore_pstate = 1;
+        else if (!strcmp(a, "--ack-crash")) fl->ack_crash = 1;
+        else if (!strcmp(a, "--accept-current-co")) fl->accept = 1;
+        else if ((allow & CTO_FOR) && !strcmp(a, "--for")) {
+            char *e;
+            long n;
+            if (!v) { snprintf(b, sizeof b, "%s: --for needs MINUTES (1 to 1440)", cmd); return usage_error(b); }
+            n = strtol(v, &e, 10);
+            if (*e || n < 1 || n > CT_HOLD_MAX_MIN) { snprintf(b, sizeof b, "%s: --for must be 1 to 1440 (minutes)", cmd); return usage_error(b); }
+            fl->for_min = (int)n; i++;
+        } else if ((allow & CTO_BOOST) && !strcmp(a, "--boost")) {
+            if (!v || (strcmp(v, "on") && strcmp(v, "off"))) { snprintf(b, sizeof b, "%s: --boost on|off", cmd); return usage_error(b); }
+            fl->boost = !strcmp(v, "on"); i++;
+        } else if ((allow & CTO_BOOST) && !strcmp(a, "--epp")) {
+            if (!v || !cpw_ps_epp_word_ok(v)) { snprintf(b, sizeof b, "%s: --epp WORD (performance, balance_performance, balance_power or power)", cmd); return usage_error(b); }
+            snprintf(fl->epp, sizeof fl->epp, "%s", v); i++;
+        } else if ((allow & CTO_BOOST) && !strcmp(a, "--max-mhz")) {
+            char *e;
+            long n = v ? strtol(v, &e, 10) : 0;
+            if (!v || *e || n < 100 || n > 10000) { snprintf(b, sizeof b, "%s: --max-mhz N (100 to 10000, the kernel's MHz)", cmd); return usage_error(b); }
+            fl->max_mhz = (int)n; i++;
+        } else if ((allow & (CTO_BOOST | CTO_CORE)) && !strcmp(a, "--core")) {
+            char *e;
+            long n = v ? strtol(v, &e, 10) : -1;
+            if (!v || *e || n < 0 || n >= CT_MAX_CORES) { snprintf(b, sizeof b, "%s: --core C (a core number)", cmd); return usage_error(b); }
+            fl->core = (int)n; i++;
+        } else if ((allow & CTO_FROM) && !strcmp(a, "--from")) {
+            if (!v || (strcmp(v, "now") && strcmp(v, "start"))) { snprintf(b, sizeof b, "%s: --from now|start", cmd); return usage_error(b); }
+            snprintf(fl->from, sizeof fl->from, "%s", v); i++;
+        } else if ((allow & CTO_JSON) && !strcmp(a, "--json")) fl->json = 1;
+        else if (a[0] == '-' && a[1]) { snprintf(b, sizeof b, "%s: unknown option '%s'", cmd, a); return usage_error(b); }
+        else if (fl->npos < 8) fl->pos[fl->npos++] = a;
+        else { snprintf(b, sizeof b, "%s: too many arguments", cmd); return usage_error(b); }
+    }
+    return 0;
+}
+
+/* ---- set-co ---- */
+typedef struct { int n, core[CT_MAX_CORES], val[CT_MAX_CORES], all, allval; } ct_coarg;
+
+static int ct_body_co(ctune_session *s, ct_job *j, void *arg)
+{
+    ct_coarg *a = arg;
+    int core[CT_MAX_CORES], val[CT_MAX_CORES], cur[CT_MAX_CORES], n = 0, i, k, ret = 0;
+    if (a->all) for (i = 0; i < s->n; i++) { core[n] = s->core[i]; val[n] = a->allval; n++; }
+    else for (i = 0; i < a->n; i++) { core[n] = a->core[i]; val[n] = a->val[i]; n++; }
+    for (i = 0; i < n; i++) {
+        int idx = -1;
+        for (k = 0; k < s->n; k++) if (s->core[k] == core[i]) idx = k;
+        if (idx < 0) { fprintf(stderr, "cpu-tune set-co: Core %d does not exist on this CPU.\n", core[i]); return 1; }
+        cur[i] = s->start[idx];
+        if (val[i] < s->floor) { fprintf(stderr, "cpu-tune set-co: Core %d CO %d is below the lowest value allowed (%d).\n", core[i], val[i], s->floor); return 1; }
+    }
+    for (k = 0; k < 2; k++)   /* toward 0 first (pass 0), then away from 0 */
+        for (i = 0; i < n; i++) {
+            int toward = val[i] >= cur[i];
+            if (toward != (k == 0)) continue;
+            if (val[i] == cur[i]) { if (k == 0) printf("Core %d is already at CO %d.\n", core[i], val[i]); continue; }
+            ret = ct_do_co(s, j, core[i], val[i]);
+            if (ret || !s->open) return ret;
+        }
+    return 0;
+}
+
+static int cmd_ct_set_co(int argc, char **argv)
+{
+    ct_flags fl;
+    ct_coarg a;
+    char list[600], plan[700], *tok, *save;
+    int r, i;
+    if ((r = ct_parse("set-co", argc, argv, 3, CTO_COMMON | CTO_FOR, &fl))) return r;
+    if (fl.npos != 1) return ct_usage("set-co CORE=VALUE[,CORE=VALUE...] | all=VALUE");
+    if ((r = ct_need_agreement("set-co"))) return r;
+    memset(&a, 0, sizeof a);
+    snprintf(list, sizeof list, "%s", fl.pos[0]);
+    for (tok = strtok_r(list, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
+        char *eq = strchr(tok, '='), *e;
+        long c = -1, v;
+        if (!eq || eq == tok || !eq[1]) return ct_usage("set-co: each item is CORE=VALUE (or all=VALUE)");
+        *eq = 0;
+        v = strtol(eq + 1, &e, 10);
+        if (*e) return ct_usage("set-co: the value is a whole number");
+        if (!strcmp(tok, "all")) { a.all = 1; a.allval = (int)v; if (a.n) return ct_usage("set-co: all=VALUE stands alone"); }
+        else {
+            char *ce;
+            c = strtol(tok, &ce, 10);
+            if (*ce || c < 0 || c >= CT_MAX_CORES || a.all) return ct_usage("set-co: the core is a number (or all)");
+            for (i = 0; i < a.n; i++) if (a.core[i] == c) return ct_usage("set-co: a core is named once");
+            if (a.n >= CT_MAX_CORES) return ct_usage("set-co: too many cores");
+            a.core[a.n] = (int)c; a.val[a.n++] = (int)v;
+        }
+        if (v > 0) { fprintf(stderr, "cpu-tune set-co: refused - SRS never sets a CO above 0 (%ld).\n", v); return 1; }
+        if (v < -50) { fprintf(stderr, "cpu-tune set-co: refused - %ld is below -50, the widest CO range.\n", v); return 1; }
+    }
+    snprintf(plan, sizeof plan, "set-co: sets the Curve Optimizer (CO) of %s, toward 0 first, then holds until Ctrl+C%s.", a.all ? "every core" : "the named cores", fl.for_min ? " or --for" : ", SIGTERM or the 24 h cap");
+    return ct_engine("set-co", &fl, 1, 0, 1, plan, ct_body_co, &a);
+}
+
+/* ---- set-boost ---- */
+typedef struct { int boost, max_mhz, core; char epp[CPW_EPP_MAX]; } ct_bst;
+
+static int ct_epp_lock_check(const ctune_session *s, const char *epp)
+{
+    if (epp && *epp && s->epp_locked) { fprintf(stderr, "cpu-tune: EPP cannot be changed now: %s\n", s->epp_why[0] ? s->epp_why : "it is locked by the governor"); return 1; }
+    return 0;
+}
+
+static int ct_body_boost(ctune_session *s, ct_job *j, void *arg)
+{
+    ct_bst *b = arg;
+    if (ct_epp_lock_check(s, b->epp)) return 1;
+    return ct_do_boost(s, j, b->boost, b->epp, b->max_mhz, b->core);
+}
+
+static int cmd_ct_set_boost(int argc, char **argv)
+{
+    static cpw_ps_state ps;
+    static ctune_values v;
+    ct_flags fl;
+    ct_bst b;
+    char plan[400], why[300];
+    int r;
+    if ((r = ct_parse("set-boost", argc, argv, 3, CTO_COMMON | CTO_FOR | CTO_BOOST, &fl))) return r;
+    if (fl.npos) return ct_usage("set-boost [--boost on|off] [--epp WORD] [--max-mhz N [--core C]]");
+    if (fl.boost < 0 && !fl.epp[0] && fl.max_mhz < 0) return ct_usage("set-boost: nothing to change - give --boost, --epp or --max-mhz");
+    if (fl.core >= 0 && fl.max_mhz < 0) return ct_usage("set-boost: --core goes with --max-mhz");
+    if ((r = ct_need_agreement("set-boost"))) return r;
+    b.boost = fl.boost; b.max_mhz = fl.max_mhz; b.core = fl.core;
+    snprintf(b.epp, sizeof b.epp, "%s", fl.epp);
+    if (fl.epp[0] && ctune_read_now(&v, &ps, why, sizeof why) >= 0 && ps.epp_locked) {
+        fprintf(stderr, "cpu-tune set-boost: refused - EPP cannot be changed now: %s\n", ps.epp_why[0] ? ps.epp_why : "it is locked by the governor");
+        return 1;
+    }
+    snprintf(plan, sizeof plan, "set-boost: changes boost / EPP / highest clock (kernel MHz; real MHz = kernel MHz x the base clock ratio), then holds until Ctrl+C%s.", fl.for_min ? " or --for" : ", SIGTERM or the 24 h cap");
+    return ct_engine("set-boost", &fl, 0, 1, 1, plan, ct_body_boost, &b);
+}
+
+/* ---- profiles ---- */
+static int ct_profile_cpu(char *model, size_t mn, int *codename, int *ncores)
+{
+    return ctune_cpu_id(model, mn, codename, ncores);
+}
+
+static int ct_load_fit(const char *name, cpw_profile *p, const char *cmd)
+{
+    char why[300], model[96];
+    int cn, nc;
+    if (cpw_prof_load(name, p, why, sizeof why)) { fprintf(stderr, "cpu-tune profile %s: %s\n", cmd, why); return 2; }
+    if (ct_profile_cpu(model, sizeof model, &cn, &nc)) { fprintf(stderr, "cpu-tune profile %s: refused - this CPU cannot be identified, so the profile cannot be checked against it.\n", cmd); return 1; }
+    if (!cpw_prof_fits(p, model, cn, nc, why, sizeof why)) { fprintf(stderr, "cpu-tune profile %s: refused - %s.\n", cmd, why); return 1; }
+    return 0;
+}
+
+typedef struct { cpw_profile *p; } ct_applyarg;
+
+static int ct_body_apply(ctune_session *s, ct_job *j, void *arg)
+{
+    ct_applyarg *a = arg;
+    static ctune_values now;
+    static cpw_ps_state ps;
+    cpw_step st[CPW_STEP_MAX * CT_MAX_CORES + 16];
+    char why[300];
+    int n, i, ret;
+    if (ctune_read_now(&now, &ps, why, sizeof why) < 0 || (now.boost < 0 && (a->p->v.boost >= 0))) {
+        /* the values now are partly unknown: the plan treats an unknown value as the careful side */
+    }
+    n = cpw_prof_plan(a->p, &now, st, (int)(sizeof st / sizeof st[0]), why, sizeof why);
+    if (n < 0) { fprintf(stderr, "cpu-tune profile apply: refused - %s\n", why); return 1; }
+    if (n == 0) { printf("Nothing to change: every value of the profile is already set.\n"); return 0; }
+    printf("The plan (safe steps first): %d step%s.\n", n, n == 1 ? "" : "s");
+    if (a->p->v.epp[0] && s->epp_locked) { fprintf(stderr, "cpu-tune profile apply: refused - EPP cannot be changed now: %s\n", s->epp_why[0] ? s->epp_why : "it is locked by the governor"); return 1; }
+    for (i = 0; i < n; i++) {
+        switch (st[i].kind) {
+        case CPW_STEP_CO: ret = ct_do_co(s, j, st[i].idx, st[i].value); break;
+        case CPW_STEP_BOOST: ret = ct_do_boost(s, j, st[i].value, NULL, -1, -1); break;
+        case CPW_STEP_EPP: ret = ct_do_boost(s, j, -1, st[i].epp, -1, -1); break;
+        case CPW_STEP_MAX: ret = ct_do_boost(s, j, -1, NULL, st[i].value, st[i].idx); break;
+        default: fprintf(stderr, "cpu-tune profile apply: refused - limits come with a later step of this build.\n"); return 1;
+        }
+        if (ret || !s->open) return ret;
+    }
+    return 0;
+}
+
+typedef struct { cpw_profile *p; ctune_values got; int ok; } ct_startarg;
+static int ct_body_start(ctune_session *s, ct_job *j, void *arg)
+{
+    ct_startarg *a = arg;
+    int i;
+    (void)j;
+    ctune_values_clear(&a->got);
+    for (i = 0; i < s->n; i++) if (s->core[i] >= 0 && s->core[i] < CT_MAX_CORES) { a->got.co[s->core[i]] = s->start[i]; a->got.core[i] = s->core[i]; }
+    a->got.n = s->n;
+    if (s->dinit && s->boost_ok) { a->got.boost = s->v_start.boost; snprintf(a->got.epp, sizeof a->got.epp, "%s", s->v_start.epp); for (i = 0; i < CT_MAX_CORES; i++) a->got.max_mhz[i] = s->v_start.max_mhz[i]; }
+    a->ok = 1;
+    return 0;
+}
+
+static int cmd_ct_profile(int argc, char **argv)
+{
+    static cpw_profile p;
+    ct_flags fl;
+    char why[400], note[400], model[96], b[8000];
+    const char *sub = argc >= 4 ? argv[3] : NULL;
+    int r, cn, nc, i;
+    if (!sub) return ct_usage("profile list | show NAME | compare NAME | save NAME [--from now|start] | apply NAME | rename OLD NEW | delete NAME");
+    if (!strcmp(sub, "list")) {
+        cpw_profile *l = NULL;
+        int n = 0, broken = 0, have = ct_profile_cpu(model, sizeof model, &cn, &nc) == 0;
+        if ((r = ct_parse("profile list", argc, argv, 4, 0, &fl)) || fl.npos) return r ? r : ct_usage("profile list");
+        if (cpw_prof_list(&l, &n, &broken, why, sizeof why)) { fprintf(stderr, "cpu-tune profile list: %s\n", why); return 2; }
+        if (!n) printf("No CPU profiles yet (cpu-tune profile save NAME).\n");
+        for (i = 0; i < n; i++) {
+            char w2[200] = "";
+            int fits = have && cpw_prof_fits(&l[i], model, cn, nc, w2, sizeof w2);
+            printf("%-24s %s%s%s%s\n", l[i].name, fits ? "fits this CPU" : have ? "NOT for this CPU: " : "this CPU is not identified", fits || !have ? "" : w2, l[i].saved[0] ? "  saved " : "", l[i].saved);
+        }
+        if (broken) printf("%d file%s in the folder cannot be used.\n", broken, broken == 1 ? "" : "s");
+        free(l);
+        return 0;
+    }
+    if (!strcmp(sub, "show") || !strcmp(sub, "compare") || !strcmp(sub, "delete") || !strcmp(sub, "apply") || !strcmp(sub, "save") || !strcmp(sub, "rename")) {
+        unsigned allow = !strcmp(sub, "apply") ? CTO_COMMON | CTO_FOR : !strcmp(sub, "save") ? CTO_FROM : 0;
+        int want = !strcmp(sub, "rename") ? 2 : 1;
+        char cmdn[40];
+        snprintf(cmdn, sizeof cmdn, "profile %s", sub);
+        if ((r = ct_parse(cmdn, argc, argv, 4, allow, &fl))) return r;
+        if (fl.npos != want) { snprintf(why, sizeof why, "profile %s %s", sub, want == 2 ? "OLD NEW" : "NAME"); return ct_usage(why); }
+        if (!strcmp(sub, "show")) {
+            if (cpw_prof_load(fl.pos[0], &p, why, sizeof why)) { fprintf(stderr, "cpu-tune profile show: %s\n", why); return 2; }
+            if (cpw_prof_format(&p, b, sizeof b)) { fprintf(stderr, "cpu-tune profile show: the profile cannot be shown\n"); return 2; }
+            fputs(b, stdout);
+            return 0;
+        }
+        if (!strcmp(sub, "delete")) {
+            if (cpw_prof_delete(fl.pos[0], why, sizeof why)) { fprintf(stderr, "cpu-tune profile delete: %s\n", why); return 2; }
+            printf("Profile %s deleted.\n", fl.pos[0]);
+            return 0;
+        }
+        if (!strcmp(sub, "rename")) {
+            if (cpw_prof_rename(fl.pos[0], fl.pos[1], why, sizeof why)) { fprintf(stderr, "cpu-tune profile rename: %s\n", why); return 2; }
+            printf("Profile %s is now called %s.\n", fl.pos[0], fl.pos[1]);
+            return 0;
+        }
+        if (!strcmp(sub, "compare")) {
+            static ctune_values now;
+            if (cpw_prof_load(fl.pos[0], &p, why, sizeof why)) { fprintf(stderr, "cpu-tune profile compare: %s\n", why); return 2; }
+            r = ct_load_fit(fl.pos[0], &p, "compare");
+            if (r == 1) printf("(This profile does not fit this CPU: it would not be applied.)\n");
+            ctune_read_now(&now, NULL, why, sizeof why);
+            cpw_prof_compare_text(&p, NULL, &now, b, sizeof b);
+            fputs(b, stdout);
+            printf("(BIOS = the start values of a session; shown as - when no session of this command is open. Nothing was changed.)\n");
+            return 0;
+        }
+        if (!strcmp(sub, "save")) {
+            static ct_startarg sa;
+            ctune_values *vals;
+            if (ct_profile_cpu(model, sizeof model, &cn, &nc)) { fprintf(stderr, "cpu-tune profile save: refused - this CPU cannot be identified (the model, codename and core count are saved with a profile).\n"); return 1; }
+            memset(&p, 0, sizeof p);
+            snprintf(p.name, sizeof p.name, "%s", fl.pos[0]);
+            snprintf(p.cpu, sizeof p.cpu, "%s", model);
+            p.codename = cn; p.ncores = nc;
+            if (!strcmp(fl.from, "start")) {
+                ct_flags ef;
+                if (ct_parse("profile save", 0, argv, 0, 0, &ef)) return 2;
+                ef.yes = 1;   /* the session only reads; the load gate and the program warnings still apply */
+                for (i = 4; i < argc; i++) if (!strcmp(argv[i], "--yes")) ef.yes = 1;
+                sa.p = &p;
+                r = ct_engine("profile save", &ef, 0, 0, 0, "profile save --from start: begins a session only to read the start values (nothing is changed).", ct_body_start, &sa);
+                if (r) return r;
+                if (!sa.ok) return 1;
+                vals = &sa.got;
+            } else {
+                static ctune_values nv;
+                if (ct_need_agreement("profile save") == 0) { /* reading needs no agreement; saving does not change the CPU */ }
+                if (ctune_read_now(&nv, NULL, why, sizeof why) < 0) { fprintf(stderr, "cpu-tune profile save: the values cannot be read - %s\n", why); return 2; }
+                vals = &nv;
+            }
+            note[0] = 0;
+            cpw_prof_from_values(vals, &p, note, sizeof note);
+            if (cpw_prof_save(&p, 0, why, sizeof why)) { fprintf(stderr, "cpu-tune profile save: %s\n", why); return 2; }
+            printf("Profile %s saved.%s%s\n", p.name, note[0] ? " Note: " : "", note);
+            return 0;
+        }
+        /* apply */
+        {
+            ct_applyarg aa;
+            int has_co = 0, has_b = 0;
+            char plan[300];
+            if ((r = ct_need_agreement("profile apply"))) return r;
+            if ((r = ct_load_fit(fl.pos[0], &p, "apply"))) return r;
+            for (i = 0; i < CS_LIM_N; i++) if (p.v.lim[i] != -1) { fprintf(stderr, "cpu-tune profile apply: refused - limits come with a later step of this build (this profile sets a limit).\n"); return 1; }
+            for (i = 0; i < CT_MAX_CORES; i++) { if (p.v.co[i] != CS_CO_NONE) has_co = 1; if (p.v.max_mhz[i] != -1) has_b = 1; }
+            if (p.v.boost != -1 || p.v.epp[0]) has_b = 1;
+            aa.p = &p;
+            snprintf(plan, sizeof plan, "profile apply %s: applies the profile's values (safe steps first), then holds until Ctrl+C%s.", p.name, fl.for_min ? " or --for" : ", SIGTERM or the 24 h cap");
+            return ct_engine("profile apply", &fl, has_co, has_b, 1, plan, ct_body_apply, &aa);
+        }
+    }
+    return ct_usage("profile list | show NAME | compare NAME | save NAME [--from now|start] | apply NAME | rename OLD NEW | delete NAME");
+}
+
+/* ---- check-write ---- */
+typedef struct { int core; } ct_cwarg;
+
+static void ct_idle(const char *what, double s)
+{
+    double t0 = ct_now();
+    printf("Waiting %.0f s with %s ...\n", s, what);
+    fflush(stdout);
+    while (ct_now() - t0 < s && !g_int) ct_nap(0.1);
+}
+
+static int ct_body_cw_co(ctune_session *s, ct_job *j, void *arg)
+{
+    ct_cwarg *a = arg;
+    static cs_read after;
+    char line[400], raw[4400];
+    int idx = -1, i, start, want, ret, v;
+    for (i = 0; i < s->n; i++) if (s->core[i] == a->core) idx = i;
+    if (idx < 0) { fprintf(stderr, "cpu-tune check-write: core %d does not exist on this CPU.\n", a->core); return 1; }
+    start = s->start[idx];
+    if (start >= 0) { fprintf(stderr, "cpu-tune check-write: Core %d is at CO %d: no step toward 0.\n", a->core, start); return 1; }
+    want = start + 1;
+    printf("check-write: Core %d CO %d -> %d (one step toward 0).\n", a->core, start, want);
+    if ((ret = ct_do_co(s, j, a->core, want)) != 0) return ret;
+    memset(&after, 0, sizeof after);
+    gtune_cpu_co(&after);
+    cs_line(&after, line, sizeof line);
+    printf("After the write: %s\n", line);
+    raw[0] = 0;
+    cs_raw_text(&after, raw, sizeof raw);
+    printf("Raw answers (each core's first 32-bit word, 0xFFFFFFF6 = -10): %s\n", raw[0] ? raw : "none");
+    if (after.state != COS_OK || !cs_co_of(&after, a->core, &v) || v != want) { fprintf(stderr, "cpu-tune check-write: MISMATCH - Core %d does not read %d.\n", a->core, want); ret = 1; }
+    ct_idle("nothing running", 2.0);
+    return ret;
+}
+
+static void ct_read_line(const char *title)
+{
+    static ctune_values v;
+    char why[300];
+    if (ctune_read_now(&v, NULL, why, sizeof why) < 0) { printf("  %s: not read - %s\n", title, why); return; }
+    printf("  %s: boost %s, EPP %s, Core 0 highest clock %d MHz (real %.0f)\n", title, v.boost < 0 ? "?" : v.boost ? "on" : "off", v.epp[0] ? v.epp : "?", v.max_mhz[0], ctune_real_mhz(v.max_mhz[0]));
+}
+
+static int ct_body_cw_boost(ctune_session *s, ct_job *j, void *arg)
+{
+    ct_cwarg *a = arg;
+    static const char *const words[] = { "performance", "balance_performance", "balance_power", "power" };
+    int core = a->core < 0 ? 0 : a->core, start, ret, i;
+    int sb = s->v_start.boost;
+    start = s->v_start.max_mhz[core];
+    if (sb != 0 && sb != 1) { fprintf(stderr, "cpu-tune check-write: boost cannot be read at the start.\n"); return 1; }
+    printf("check-write boost: boost %s and back ...\n", sb ? "off" : "on");
+    if ((ret = ct_do_boost(s, j, !sb, NULL, -1, -1))) return ret;
+    ct_read_line("after the change");
+    ct_idle("nothing running", 2.0);
+    if ((ret = ct_do_boost(s, j, sb, NULL, -1, -1))) return ret;
+    ct_read_line("after the way back");
+    if (start < 200) printf("The highest clock of Core %d is not known: that step is skipped.\n", core);
+    else {
+        printf("check-write: Core %d's highest clock %d MHz (kernel) -> %d and back ...\n", core, start, start - 100);
+        if ((ret = ct_do_boost(s, j, -1, NULL, start - 100, core))) return ret;
+        ct_read_line("after the change");
+        if ((ret = ct_do_boost(s, j, -1, NULL, start, core))) return ret;
+        ct_read_line("after the way back");
+    }
+    if (s->epp_locked) printf("EPP is not tried: it cannot be changed now (%s).\n", s->epp_why[0] ? s->epp_why : "locked by the governor");
+    else {
+        const char *cur = s->v_start.epp, *to = NULL;
+        int known = 0;
+        for (i = 0; i < 4; i++) if (!strcmp(cur, words[i])) known = 1;
+        if (!known) printf("EPP is not tried: its start word \"%s\" is not one SRS can put back.\n", cur);
+        else {
+            to = !strcmp(cur, "balance_power") ? "balance_performance" : "balance_power";
+            printf("check-write: EPP %s -> %s and back ...\n", cur, to);
+            if ((ret = ct_do_boost(s, j, -1, to, -1, -1))) return ret;
+            ct_read_line("after the change");
+            if ((ret = ct_do_boost(s, j, -1, cur, -1, -1))) return ret;
+            ct_read_line("after the way back");
+        }
+    }
+    return 0;
+}
+
+static int cmd_ct_check_write(int argc, char **argv)
+{
+    static ctune_values v;
+    static cpw_ps_state ps;
+    ct_flags fl;
+    ct_cwarg a;
+    char why[300];
+    int r;
+    if (argc < 4 || (strcmp(argv[3], "co") && strcmp(argv[3], "boost"))) return ct_usage("check-write co CORE | check-write boost [--core C]");
+    if (!strcmp(argv[3], "co")) {
+        char *e;
+        long c;
+        if ((r = ct_parse("check-write co", argc, argv, 4, CTO_COMMON, &fl))) return r;
+        if (fl.npos != 1) return ct_usage("check-write co CORE");
+        c = strtol(fl.pos[0], &e, 10);
+        if (*e || c < 0 || c >= CT_MAX_CORES) return ct_usage("check-write co CORE (a core number)");
+        a.core = (int)c;
+        if ((r = ct_need_agreement("check-write"))) return r;
+        if (ctune_read_now(&v, &ps, why, sizeof why) >= 0 && v.co[c] != CS_CO_NONE && v.co[c] >= 0) {
+            fprintf(stderr, "cpu-tune check-write: not started - Core %ld is at CO %d. check-write moves a core one step toward 0 (the safe direction) and a core at 0 or above has no step that way.\n", c, v.co[c]);
+            return 2;
+        }
+        return ct_engine("check-write", &fl, 1, 0, 0, "check-write co: moves one core one step toward 0, reads everything, waits 2 s, ends the session and reads everything again.", ct_body_cw_co, &a);
+    }
+    if ((r = ct_parse("check-write boost", argc, argv, 4, CTO_COMMON | CTO_CORE, &fl))) return r;
+    if (fl.npos) return ct_usage("check-write boost [--core C]");
+    a.core = fl.core;
+    return ct_engine("check-write", &fl, 0, 1, 0, "check-write boost: boost off and on, then one core's highest clock minus 100 MHz and back, then one EPP change and back (if EPP is not locked); every step is read back.", ct_body_cw_boost, &a);
+}
+
+static int cmd_cpu_tune(int argc, char **argv)
+{
+    const char *sub = argc >= 3 ? argv[2] : NULL;
+    ct_flags fl;
+    int r;
+    if (!sub) return ct_usage("status | agree | set-co | set-boost | set-limits | profile | check-write (--help lists them)");
+    if (!strcmp(sub, "--help") || !strcmp(sub, "-h")) return ct_help();
+    if (!strcmp(sub, "agree")) return cmd_cpu_tune_agree(argc, argv);
+    if (!strcmp(sub, "status")) {
+        if ((r = ct_parse("status", argc, argv, 3, CTO_JSON, &fl)) || fl.npos) return r ? r : ct_usage("status [--json]");
+        return cmd_ct_status(&fl);
+    }
+    if (!strcmp(sub, "set-co")) { if (argc >= 4 && (!strcmp(argv[3], "--help") || !strcmp(argv[3], "-h"))) return ct_help(); return cmd_ct_set_co(argc, argv); }
+    if (!strcmp(sub, "set-boost")) { if (argc >= 4 && (!strcmp(argv[3], "--help") || !strcmp(argv[3], "-h"))) return ct_help(); return cmd_ct_set_boost(argc, argv); }
+    if (!strcmp(sub, "set-limits")) { fprintf(stderr, "cpu-tune set-limits: limits come with a later step of this build (nothing was changed).\n"); return 2; }
+    if (!strcmp(sub, "profile")) { if (argc >= 4 && (!strcmp(argv[3], "--help") || !strcmp(argv[3], "-h"))) return ct_help(); return cmd_ct_profile(argc, argv); }
+    if (!strcmp(sub, "check-write")) { if (argc >= 4 && (!strcmp(argv[3], "--help") || !strcmp(argv[3], "-h"))) return ct_help(); return cmd_ct_check_write(argc, argv); }
+    {
+        char b[200];
+        snprintf(b, sizeof b, "unknown subcommand '%s' (status, agree, set-co, set-boost, set-limits, profile, check-write)", sub);
+        return ct_usage(b);
+    }
+}
+
 static int cmd_gpu_compare(int argc, char **argv)
 {
     static const char usage[] =
@@ -6845,6 +7865,7 @@ int srs_cli_main(int argc, char **argv)
     if (!strcmp(cmd, "gpu-burn")) return cmd_gpu_burn(argc, argv);
     if (!strcmp(cmd, "gpu-compare")) return cmd_gpu_compare(argc, argv);
     if (!strcmp(cmd, "gpu-tune") || !strcmp(cmd, "burner")) return cmd_gpu_tune(argc, argv);
+    if (!strcmp(cmd, "cpu-tune")) return cmd_cpu_tune(argc, argv);
     if (!strcmp(cmd, "cuda-toolkit")) return cmd_cuda_toolkit(argc, argv);
     if (!strcmp(cmd, "gpu-top") || !strcmp(cmd, "big-top")) return cmd_gpu_top(argc, argv);   /* big-top: the window's name since 2.5 */
     if (!strcmp(cmd, "ir")) return cmd_ir(argc, argv);

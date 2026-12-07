@@ -1669,3 +1669,72 @@ void ctune_write_unlock(void)
 
 int ctune_write_blocked(char *why, size_t n) { return lg_blocked(LG_CPU_WRITE, why, n); }
 int ctune_write_ask(char *why, size_t n) { return lg_ask(LG_CPU_WRITE, why, n); }
+
+/* ------------------------------------------------------------------ chain D (Task 10): what the command line reads (read only) */
+int ctune_read_now(ctune_values *v, cpw_ps_state *ps, char *why, size_t n)
+{
+    const char *root = ct_root();
+    cs_read *co;
+    cpw_ps_state *f;
+    int i, bad = 0;
+    char note[300] = "";
+    ctune_values_clear(v);
+    if (n) why[0] = 0;
+    if (!root || srs_runenv_get()->sandbox) {
+        if (n) snprintf(why, n, "the CPU settings cannot be read here (%s)", root ? "SRS runs inside a sandbox" : "a test with no made-up root");
+        return -1;
+    }
+    co = calloc(1, sizeof *co);
+    f = ps ? ps : malloc(sizeof *f);
+    if (!co || !f) { free(co); if (!ps) free(f); if (n) snprintf(why, n, "out of memory"); return -1; }
+    gtune_cpu_co(co);
+    if (co->state == COS_OK) {
+        for (i = 0; i < co->n && i < CT_MAX_CORES; i++)
+            if (co->core[i] >= 0 && co->core[i] < CT_MAX_CORES) { v->co[co->core[i]] = co->co[i]; v->n++; }
+        for (i = 0; i < co->n && i < CT_MAX_CORES; i++) v->core[i] = co->core[i];
+    } else { bad = 1; snprintf(note, sizeof note, "CO not read%s%s", co->why[0] ? ": " : "", co->why); }
+    memset(f, 0, sizeof *f);
+    if (cpw_ps_read(root, f) >= 0 && f->usable) {
+        v->boost = f->boost;
+        cpy(v->epp, sizeof v->epp, f->epp_mixed ? "" : f->epp);
+        for (i = 0; i < f->n && i < CT_MAX_CORES; i++)
+            if (f->core[i] >= 0 && f->core[i] < CT_MAX_CORES && f->max_khz[i] > 0) v->max_mhz[f->core[i]] = (int)((f->max_khz[i] + 500) / 1000);
+        if (v->n < f->n) v->n = f->n;
+    } else {
+        bad = 1;
+        snprintf(note + strlen(note), sizeof note - strlen(note), "%sboost, EPP and highest clocks not read%s%s", note[0] ? "; " : "", f->why[0] ? ": " : "", f->why);
+    }
+    if (n) cpy(why, n, note);
+    free(co);
+    if (!ps) free(f);
+    return bad;
+}
+
+int ctune_cpu_id(char *model, size_t mn, int *codename, int *ncores)
+{
+    const char *root = ct_root();
+    char path[PATH_MAX], t[8192], *m, *e;
+    cs_read *co;
+    FILE *fp;
+    size_t r;
+    if (mn) model[0] = 0;
+    *codename = -1;
+    *ncores = 0;
+    if (!root) return -1;
+    snprintf(path, sizeof path, "%s/proc/cpuinfo", root);
+    if (!(fp = fopen(path, "r"))) return -1;
+    r = fread(t, 1, sizeof t - 1, fp);
+    fclose(fp);
+    t[r] = 0;
+    if (!(m = strstr(t, "model name")) || !(m = strchr(m, ':'))) return -1;
+    for (m++; *m == ' ' || *m == '\t'; m++) ;
+    if ((e = strchr(m, '\n'))) *e = 0;
+    if (!*m) return -1;
+    cpy(model, mn, m);
+    if ((co = calloc(1, sizeof *co))) {
+        gtune_cpu_co(co);
+        if (co->state == COS_OK) { *codename = co->codename; *ncores = co->n; }
+        free(co);
+    }
+    return *codename >= 0 && *ncores > 0 ? 0 : -1;
+}
