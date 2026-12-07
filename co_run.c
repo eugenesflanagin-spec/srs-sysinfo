@@ -150,7 +150,10 @@ static struct {
     int bad_core, bad_value;    /* SRS_TEST_CO_BAD_WANT: the runner's own guard must stop this write (-1 = none) */
     int pause_core, pause_value, pause_ms;   /* SRS_TEST_CO_PAUSE_APPLY: a pause after that write's record, before the kernel log poll */
     int keep_session;           /* SRS_TEST_CO_KEEP_SESSION: the end leaves the session held (a stand-in for an end the service never answered) */
-    char earlier[400];          /* an earlier session of this window whose return was not confirmed (begun over it: shown, never green) */
+    char earlier_latch[400];    /* an earlier session of this window whose return was not confirmed: shown by the NEXT start (before it
+                                   begins) and kept until a search has begun with it shown */
+    int bad_target;             /* SRS_TEST_CO_BAD_WANT's third field: the write goes to this core instead (-1 = none) */
+    int ptest_core, ptest_value, ptest_ms;   /* SRS_TEST_CO_PAUSE_TEST: a pause after that test's record, before its CO read */
     int latch_current;          /* M-6: the last run ended not started with the "not reset" question: the next start may answer it */
     /* ---- the controller's own ---- */
     csr_state cs;
@@ -299,7 +302,7 @@ static void rec_log(const char *state)   /* the test hook SRS_TEST_CO_REC_LOG: o
 {
     FILE *f;
     if (!g.reclog[0] || !(f = fopen(g.reclog, "a"))) return;
-    fprintf(f, "%s %s %d %d %d\n", state, g.inf.phase ? g.inf.phase : "idle", g.inf.core, g.inf.value, g.inf.prev);
+    fprintf(f, "%s %s %d %d %d %lld\n", state, g.inf.phase ? g.inf.phase : "idle", g.inf.core, g.inf.value, g.inf.prev, now_ms());
     fclose(f);
 }
 
@@ -538,7 +541,11 @@ static int write_core(int i, int v, int prev, const char *phase, int set)
     static cs_read rb;   /* controller thread only */
     int core = g.cs.c[i].core, k = g.sidx[i], start, rc;
     char code[48], msg[700];
-    if (core == g.bad_core && g.bad_value != CS_CO_NONE) { v = g.bad_value; g.bad_core = -1; }   /* test hook: the guard below must stop it */
+    if (core == g.bad_core && g.bad_value != CS_CO_NONE) {   /* test hook: the guard below must stop it */
+        v = g.bad_value;
+        if (g.bad_target >= 0) core = g.bad_target;   /* another core than the one this step may write */
+        g.bad_core = -1;
+    }
     if (k < 0 || k >= g.nsess || g_sess->core[k] != core) {
         end_as(COR_REC_SAFETY, "SRS was about to write Core %d, which is not one of the session's cores; nothing was sent (an SRS fault)", core);
         return -1;
@@ -761,13 +768,18 @@ static int do_test(const csr_action *a)
     snprintf(g.st.status, sizeof g.st.status, "Core %d: CO %d, %s set", core, a->want[i], set_word[a->set == CSR_STANDARD]);
     pthread_mutex_unlock(&g_mu);
     if (rec_or_end()) return -1;
+    if (check_co(a, "before", &test_co)) return -1;
+    if (core == g.ptest_core && a->want[i] == g.ptest_value && g.ptest_ms > 0) {   /* test hook: the window after the CO read */
+        double t0 = now_s();
+        g.ptest_core = -1;
+        while (now_s() - t0 < g.ptest_ms / 1000.0 && !stopping()) { progress(); poll_mce(0); nap(0.02); }
+    }
+    poll_mce(0);   /* until here an error tied to the test core is a late one: it makes this action void (co_search.h) */
+    if (g.cs.inflight == 2) return void_action() > 0 ? 0 : -1;   /* no load at a value whose action became void */
     g.test_failed = 0;   /* from here an error tied to the test core fails this step (attribute) */
     g.test_why[0] = 0;
     g.in_test = 1;
     rows_update(a->set);
-    if (check_co(a, "before", &test_co)) { g.in_test = 0; return -1; }
-    poll_mce(0);
-    if (g.cs.inflight == 2) return void_action() > 0 ? 0 : -1;   /* no load at a value whose action became void */
     rc = run_loads(i, a->set, test_co, &pass);
     if (rc > 0) return void_action() > 0 ? 0 : -1;
     if (rc) { g.in_test = 0; return -1; }
@@ -855,25 +867,34 @@ static int session_begin(void)
     char why[200] = "", back[400] = "";
     int tries;
     for (tries = 0; ; tries++) {
-        pthread_mutex_lock(&s_mu);
-        rc = ctune_begin_accept(g_sess, g.cfg.ignore_smu_tool, g.cfg.co_floor, g.cfg.accept_current);
+        pthread_mutex_lock(&s_mu);   /* (a retry never re-sends the user's answers: any question is asked afresh) */
+        rc = ctune_begin_accept(g_sess, tries ? 0 : g.cfg.ignore_smu_tool, g.cfg.co_floor, tries ? 0 : g.cfg.accept_current);
         pthread_mutex_unlock(&s_mu);
         progress();
         /* I-1: an earlier session of this window is still held ("session-open" / "session-held"): cpu_tune.h says end it first.
-           Ended and confirmed back: begin once more; else not started, with why */
+           Begin once more ONLY when the service confirmed it back (never over values that may be the earlier session's, as start
+           values); else not started, red, with the service's words - the user's next Start is the answer, and shows them first */
         if (rc == CTUNE_REFUSED && !tries && (g_sess->open || g_sess->returning || !strcmp(g_sess->code, "session-open") ||
                                               !strcmp(g_sess->code, "session-held"))) {
             char first[400];
             snprintf(first, sizeof first, "%s", g_sess->msg);
             set_status("Ending an earlier CO session of this window that is still held.");
-            /* confirmed back, or no longer held by the service (open 0, not returning): begin again - ctune_begin itself asks the
-               service's status and refuses while it still holds the earlier session. An unconfirmed earlier return stays in back_why */
-            if (end_session(back, sizeof back) || (!g_sess->open && !g_sess->returning)) {
-                snprintf(g.earlier, sizeof g.earlier, "%s", back);
+            if (end_session(back, sizeof back) && !stopping()) {
+                if (back[0]) {   /* back, with a note (its state not saved): shown before this search begins, never green */
+                    pthread_mutex_lock(&g_mu);
+                    snprintf(g.st.earlier, sizeof g.st.earlier, "an earlier CO session of this window: %s", back);
+                    pthread_mutex_unlock(&g_mu);
+                    back[0] = 0;
+                }
                 continue;
             }
-            snprintf(g_sess->msg, sizeof g_sess->msg, "%s", first);
-            snprintf(back + strlen(back), sizeof back - strlen(back), back[0] ? "" : "the earlier session is not confirmed ended");
+            if (stopping()) snprintf(g_sess->msg, sizeof g_sess->msg, "stopped before the session began (an earlier CO session of this "
+                                     "window was being ended)");
+            else {
+                snprintf(g_sess->msg, sizeof g_sess->msg, "%s", first);
+                if (!back[0]) snprintf(back, sizeof back, "the earlier session is not confirmed ended");
+                snprintf(g.earlier_latch, sizeof g.earlier_latch, "an earlier CO session of this window: %s", back);
+            }
         }
         break;
     }
@@ -961,10 +982,6 @@ static void finish(int began)
         g.mw = NULL;
     }
     rows_update(-1);
-    if (g.earlier[0]) {
-        size_t l = strlen(back);
-        snprintf(back + l, sizeof back - l, "%san earlier CO session of this window: %s", l ? "; " : "", g.earlier);
-    }
     pthread_mutex_lock(&g_mu);
     g.st.returned = returned;
     snprintf(g.st.back_why, sizeof g.st.back_why, "%s", back);
@@ -1014,6 +1031,8 @@ static void *ctl_main(void *arg)
     } else {
         pthread_mutex_lock(&g_mu);
         g.latch_current = g.st.ask == CTUNE_ASK_CURRENT;   /* M-6: only the next start may answer this question */
+        if (!g.earlier_latch[0] && g.st.earlier[0])   /* the note this start showed stays for the next one (csr_init, UNKNOWN ...) */
+            snprintf(g.earlier_latch, sizeof g.earlier_latch, "%s", g.st.earlier);
         snprintf(g.st.status, sizeof g.st.status, "Not started: %s", g.st.end_why);
         g.st.rec_kind = COR_REC_NONE;
         if (g.mw) { mce_close(g.mw); g.mw = NULL; }
@@ -1098,8 +1117,14 @@ static void read_hooks(void)
     g.bad_core = g.pause_core = -1;
     g.bad_value = g.pause_value = CS_CO_NONE;
     g.pause_ms = 0;
-    if (testing() && getenv("SRS_TEST_CO_BAD_WANT") && sscanf(getenv("SRS_TEST_CO_BAD_WANT"), "%d:%d", &g.bad_core, &g.bad_value) != 2)
+    g.bad_target = -1;
+    if (testing() && getenv("SRS_TEST_CO_BAD_WANT") &&
+        sscanf(getenv("SRS_TEST_CO_BAD_WANT"), "%d:%d:%d", &g.bad_core, &g.bad_value, &g.bad_target) < 2)
         g.bad_core = -1;
+    g.ptest_core = -1;
+    if (testing() && getenv("SRS_TEST_CO_PAUSE_TEST") &&
+        sscanf(getenv("SRS_TEST_CO_PAUSE_TEST"), "%d:%d:%d", &g.ptest_core, &g.ptest_value, &g.ptest_ms) != 3)
+        g.ptest_core = -1;
     if (testing() && getenv("SRS_TEST_CO_PAUSE_APPLY") &&
         sscanf(getenv("SRS_TEST_CO_PAUSE_APPLY"), "%d:%d:%d", &g.pause_core, &g.pause_value, &g.pause_ms) != 3)
         g.pause_core = -1;
@@ -1137,6 +1162,11 @@ int cor_start(const cor_cfg *c, char *why, size_t n)
         for (j = 0; j < i; j++)
             if (c->cores[j] == c->cores[i]) { snprintf(why, n, "Core %d is asked for twice.", c->cores[i]); return -1; }
     }
+    if (c->accept_current && !g.latch_current) {   /* M-6: never dropped silently */
+        snprintf(why, n, "\"Keep the current CO values\" answers the question \"the CPU still holds the last session's test values\": "
+                 "start once without it; when that question is asked, start again with it.");
+        return -1;
+    }
     if (!g_sess && !(g_sess = calloc(1, sizeof *g_sess))) { snprintf(why, n, "Out of memory."); return -1; }
     /* the run lock first, then the gate (load_gate.h: a second search fails here; two loads starting at once never both run) */
     if ((fd = rr_lock_take(LOCK_NAME)) < 0) {
@@ -1156,11 +1186,13 @@ int cor_start(const cor_cfg *c, char *why, size_t n)
     g.st.running = 1;
     g.st.cur_core = g.st.cur_load = g.st.cur_set = -1;
     g.st.phase = -1;   /* until the session began (began) */
+    snprintf(g.st.earlier, sizeof g.st.earlier, "%s", g.earlier_latch);   /* shown from now on, before the session begins */
+    g.earlier_latch[0] = 0;
     snprintf(g.st.status, sizeof g.st.status, "Starting.");
     pthread_mutex_unlock(&g_mu);
     g.cfg = *c;
     g.cfg.loads = loads;
-    g.cfg.accept_current = c->accept_current && g.latch_current;   /* M-6: an answer to the question the last start asked, only */
+    g.cfg.accept_current = c->accept_current;   /* (M-6: only right after that question, checked above) */
     g.latch_current = 0;
     {
         cc_cfg cq;
@@ -1180,7 +1212,6 @@ int cor_start(const cor_cfg *c, char *why, size_t n)
     g.in_test = g.test_failed = g.void_step = g.wrote_core0 = 0;
     g.end_kind = 0;
     g.end_why[0] = 0;
-    g.earlier[0] = 0;
     g.lock_fd = fd;
     g.mw = mce_open(mwhy, sizeof mwhy);
     pthread_mutex_lock(&g_mu);
@@ -1289,6 +1320,10 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
     so_par(o);
     if (st->tools[0]) { so_f(o, C_ORANGE, "Carried on with %s running (your choice).", st->tools); so_par(o); }
     if (st->co_changed[0]) { so_t(o, C_ORANGE, st->co_changed); so_par(o); }
+    if (st->earlier[0]) {
+        so_f(o, C_RED, "Before this search: %s. Check that every core reads its BIOS CO value (restart the PC if not).", st->earlier);
+        so_par(o);
+    }
     so_t(o, C_GRAY, st->status);
     so_par(o);
     so_par(o);
@@ -1351,7 +1386,7 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
     }
     if (st->back_why[0]) { so_t(o, st->returned ? C_ORANGE : C_RED, st->back_why); so_par(o); }
     caveat = !st->errors_checked || st->log_lost || st->shared_mce || st->other_mce || st->late_unjudged || st->late_skipped ||
-             st->crashes_untied || st->not_confirmed || st->unconfirmed || !st->returned || st->back_why[0] || nnot || nskip;
+             st->crashes_untied || st->not_confirmed || st->unconfirmed || !st->returned || st->back_why[0] || st->earlier[0] || nnot || nskip;
     so_t(o, C_LABEL, "Verdict  ");
     if (st->running && !st->began) so_t(o, C_BLACK, "not yet - beginning the session with SRS's GPU service.");
     else if (st->running) so_t(o, C_BLACK, st->phase == CSR_PH_LATE ? "not yet - waiting for errors the kernel reports late." : "not yet - the search is going.");

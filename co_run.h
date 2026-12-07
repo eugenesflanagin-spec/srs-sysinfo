@@ -67,16 +67,20 @@
  * SRS_TEST_CO_UNSTABLE="CORE:VALUE[,..]" (a test on CORE fails "wrong result" when the CO READ for it before the test is
  * <= VALUE), SRS_TEST_CO_HANG_WRITE=1 (the controller stops before its first write request - outside the session's lock,
  * with no progress - until Stop), SRS_TEST_CO_HB_MS (the heartbeat, 50 .. 60000 ms), SRS_TEST_CO_PROGRESS_MS (the progress
- * window, 100 .. 600000 ms), SRS_TEST_CO_REC_LOG=FILE (each record write appends one line "STATE PHASE CORE VALUE PREV" to
+ * window, 100 .. 600000 ms), SRS_TEST_CO_REC_LOG=FILE (each record write appends one line "STATE PHASE CORE VALUE PREV MS" (MS: CLOCK_MONOTONIC) to
  * FILE, for the tests' order checks), and the Core Cycler's SRS_TEST_SYSFS_ROOT, SRS_TEST_CYCLER_SECS,
  * SRS_TEST_CYCLER_KMSG, SRS_TEST_CYCLER_WATCHDOG, SRS_TEST_CYCLER_BOOT. Fix round 1: SRS_TEST_CO_BAD_WANT="CORE:VALUE" (the next
  * write to CORE asks VALUE instead: the runner's own guard must refuse it), SRS_TEST_CO_PAUSE_APPLY="CORE:VALUE:MS" (a pause of MS
  * after the record of that write, before the kernel log is polled and the request sent), SRS_TEST_CO_KEEP_SESSION=1 (the end leaves
- * the session held, as an end the service never answered would).
+ * the session held, as an end the service never answered would). Fix round 2: SRS_TEST_CO_BAD_WANT="CORE:VALUE:TARGET" sends that
+ * write to core TARGET instead; SRS_TEST_CO_PAUSE_TEST="CORE:VALUE:MS" pauses after that test's CO read, before
+ * its kernel-log poll (polling the log meanwhile, as a tick would).
  *
- * Fix round 1: a begin refused because an earlier session of this window is still held ("session-open" / "session-held") ends
- * that session first (ctune_end, ctune_return_check) and begins once more when it is confirmed back; else not started, with
- * back_why. An action that becomes void (a late machine-check error, co_search.h) is never carried on: no deeper value is
+ * Fix round 1 / 2: a begin refused because an earlier session of this window is still held ("session-open" / "session-held") ends
+ * that session first (ctune_end, ctune_return_check) and begins once more ONLY when the service confirmed it back (the retry sends
+ * no answers: ignore_smu_tool and accept_current 0; never after Stop); else not started, red, with the service's words (such as
+ * "check the CO values ... restart the PC"). The user's next Start is the answer: it shows that note (cor_status.earlier) before
+ * the session begins, and its result is never green. An action that becomes void (a late machine-check error, co_search.h) is never carried on: no deeper value is
  * written and no load runs at it; the next action follows. The end first syncs the record with in-flight "ending" (core -1).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
@@ -94,8 +98,10 @@ typedef struct {
     int cores[CT_MAX_CORES];        /* "Core N" in the order to search them */
     int co_floor;                   /* the user's own tighter floor (-50 .. -1), 0 = the service's floor */
     int ignore_smu_tool;            /* the user's Continue on "another SMU program is running" - for this start's begin only */
-    int accept_current;             /* the user's Continue on CTUNE_ASK_CURRENT - for this start's begin only (never kept), and honoured
-                                       only right after a start that ended not_started with that question (ask == CTUNE_ASK_CURRENT) */
+    int accept_current;             /* the user's Continue on CTUNE_ASK_CURRENT - for this start's begin only (never kept). Only right
+                                       after a start that ended not_started with that question (ask == CTUNE_ASK_CURRENT): on any other
+                                       start cor_start REFUSES it (-1, why says so) - never dropped silently. Tasks 12 / 13: a
+                                       --accept-current-co given up front needs one start without it first, then the question */
 } cor_cfg;
 
 /* every checked load this CPU can run, one thread, every core (fixed for a search: owner Q11); no answers */
@@ -128,6 +134,8 @@ typedef struct {
     int returned;                   /* 1 = the service confirmed every core back at its start value at the end */
     char back_why[400];             /* returned == 0 after the session began: why it is not confirmed */
     int cur_core, cur_load, cur_set;   /* the core under test ("Core N"), its load (CL_*), CSR_QUICK / STANDARD; -1 = none */
+    char earlier[400];              /* an earlier CO session of this window whose start values were NOT confirmed back: set by cor_start
+                                       (shown before the session begins) and kept on this run's result, never green */
     int began;                      /* the session began (the begin was answered OK). Until then phase is -1, nothing is written, and a
                                        front end must not report the search as started (CLI line, log, bench.lock note) */
     double step_left_s, late_left_s;
