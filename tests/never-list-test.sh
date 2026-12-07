@@ -228,7 +228,9 @@ bad=$(d_ret_check burnerd_cpu.c)
 if [ -z "$bad" ]; then ok "d-return-writers: D's return calls only cpw_ps_return_boost / _epp / _max (the start record), no cpw_ps_set_* writer"; else fail "d-return-writers:"; echo "$bad"; fi
 sed '/the return (after A.s CO pass/,/a restart: the tier comes back/s/cpw_ps_return_boost(C.root, st,/cpw_ps_set_boost(C.root, 1,/' burnerd_cpu.c >"$tmp/burnerd_cpu.planted.c"
 if [ -n "$(d_ret_check "$tmp/burnerd_cpu.planted.c")" ]; then ok "  self-test: the check fires when the return's boost write is planted as cpw_ps_set_boost (scratch copy)"; else fail "  self-test: the return check did NOT fire on a planted cpw_ps_set_boost"; fi
-if sed -n '/^static void d_boost_set/,/^}/p' burnerd_cpu.c | grep -q 'cpw_ps_max_allowed(now, i, want, DS.t.mstart\[i\]'; then ok "d-max-allowed: cpu_boost_set checks every highest clock with cpw_ps_max_allowed and the core's start value"; else fail "d-max-allowed: cpu_boost_set does not call cpw_ps_max_allowed with the start value"; fi
+# (fix round 1, M-3) the release build always registers chain D: the call line in srs_burnerd.c is outside every #if block
+if awk '/^#if/{d++} /^#endif/{d--} /bcp_register_ext\(cpw_bcp_ext_pick\(P\.test\)\)/{print d; f=1} END{if(!f) print "none"}' srs_burnerd.c | grep -qx 0; then ok "d-registered: srs_burnerd.c registers cpw_bcp_ext_pick(P.test) outside any #if (the release build always has D's return)"; else fail "d-registered: the register line is missing or inside an #if block"; fi
+if sed -n '/^static void d_boost_set/,/^}/p' burnerd_cpu.c | grep -q 'cpw_ps_max_allowed(lim, i, want, DS.t.mstart\[i\]'; then ok "d-max-allowed: cpu_boost_set checks every highest clock with cpw_ps_max_allowed and the core's start value"; else fail "d-max-allowed: cpu_boost_set does not call cpw_ps_max_allowed with the start value"; fi
 
 [ "$fails" -eq 0 ] && { echo "never-list test: ALL OK"; exit 0; }
 echo "never-list test: $fails FAILED"; exit 1

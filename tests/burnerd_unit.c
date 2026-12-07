@@ -1148,6 +1148,7 @@ static void t_bcp_record_d_keys(void)
         { "write_kind", "write_kind = fan\n" }, { "write_what", "write_what = max:0:x\n" }, { "write_what", "write_what = boost:2\n" },
         { "write_what", "write_what = epp:Power\n" }, { "write_what", "write_what = max:300:4000000\n" }, { "write_what", "write_what = rm -rf\n" },
         { "write_kind", "write_kind = boost\n" },   /* (a boost kind with a max what: the two do not agree) */
+        { "touched", "touched = co,boost,epp\n" },   /* (fix round 1, M-6: write_kind max is not among the touched kinds) */
         { "pstools", "pstools = a;b\n" }, { "pstools", "pstools = \n" },
     };
     char why[300];
@@ -1198,12 +1199,14 @@ static void t_bcp_record_tier_boost_only(void)
         printf("  FAIL  t_bcp_record_tier_boost_only: %s (touched %u; limits must be 'not touched')\n", why, kinds); fails++;
     }
     checks++;
-    if (d_rec(-1, -1, "touched", "touched = boost\n", why, sizeof why, &kinds) || kinds != CPW_K_BOOST) { printf("  FAIL  t_bcp_record_tier_boost_only: touched = boost: %u\n", kinds); fails++; }
+    if (d_rec(-1, -1, "touched", "touched = max,boost\n", why, sizeof why, &kinds) || kinds != (CPW_K_BOOST | CPW_K_MAX)) { printf("  FAIL  t_bcp_record_tier_boost_only: touched = max,boost: %u\n", kinds); fails++; }
     bcp_register_ext(NULL);
 }
 #undef DTOK
 static void t_touched_kinds(void)
 {
+    checks++;   /* (fix round 1, M-3) the release build (this unit has no SRS_BURNERD_TEST) always picks chain D's ext */
+    if (cpw_bcp_ext_pick(0) != &cpw_bcp_ext || cpw_bcp_ext_pick(1) != &cpw_bcp_ext) { printf("  FAIL  cpw_bcp_ext_pick does not give D's ext in a release build\n"); fails++; }
     static const struct { const char *s; int rc; unsigned k; const char *back; } T[] = {
         { "co,boost,max", 0, CPW_K_CO | CPW_K_BOOST | CPW_K_MAX, "co,boost,max" }, { "-", 0, 0, "-" }, { "epp", 0, CPW_K_EPP, "epp" },
         { "max,boost,co", 0, CPW_K_CO | CPW_K_BOOST | CPW_K_MAX, "co,boost,max" }, { "co,boost,epp,max", 0, CPW_K_CO | CPW_K_BOOST | CPW_K_EPP | CPW_K_MAX, "co,boost,epp,max" },

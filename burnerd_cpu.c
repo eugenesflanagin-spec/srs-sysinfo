@@ -1512,24 +1512,29 @@ static void d_max_list(char *b, size_t n, const long *v, int cnt)
     b[0] = 0;
     for (k = 0; k < cnt && l < n; k++) l += (size_t)snprintf(b + l, n - l, "%s%d:%ld", k ? "," : "", k, v[k]);
 }
+static void d_tier_put(bd_buf *rec, const d_tier *t);
 static void d_rec_put(bd_buf *rec)
 {
-    char b[CT_MAX_CORES * 14 + 32], tw[48];
     if (!d_live()) return;   /* a tier of another (ended) session is never written into this one's record */
     if (S.co_touched) DS.t.touched |= CPW_K_CO;
-    bd_putf(rec, "boost_start = %d\nboost_cur = %d\n", DS.t.boost_start, DS.t.boost_cur);
+    d_tier_put(rec, &DS.t);
+}
+static void d_tier_put(bd_buf *rec, const d_tier *t)
+{
+    char b[CT_MAX_CORES * 14 + 32], tw[48];
+    bd_putf(rec, "boost_start = %d\nboost_cur = %d\n", t->boost_start, t->boost_cur);
     /* (the lists with bd_puts: bd_putf formats into a short buffer) */
-    d_epp_list(b, sizeof b, &DS.t, DS.t.estart);
+    d_epp_list(b, sizeof b, t, t->estart);
     bd_puts(rec, "epp_start = "); bd_puts(rec, b); bd_puts(rec, "\n");
-    d_epp_list(b, sizeof b, &DS.t, DS.t.ecur);
+    d_epp_list(b, sizeof b, t, t->ecur);
     bd_puts(rec, "epp_cur = "); bd_puts(rec, b); bd_puts(rec, "\n");
-    d_max_list(b, sizeof b, DS.t.mstart, DS.t.nm);
+    d_max_list(b, sizeof b, t->mstart, t->nm);
     bd_puts(rec, "max_start = "); bd_puts(rec, b); bd_puts(rec, "\n");
-    d_max_list(b, sizeof b, DS.t.mcur, DS.t.nm);
+    d_max_list(b, sizeof b, t->mcur, t->nm);
     bd_puts(rec, "max_cur = "); bd_puts(rec, b); bd_puts(rec, "\n");
-    cpw_touched_text(DS.t.touched, tw, sizeof tw);
-    bd_putf(rec, "touched = %s\nwrite_kind = %s\nwrite_what = %s\npstools = %s\n", tw, DS.t.wkind[0] ? DS.t.wkind : "-", DS.t.wwhat[0] ? DS.t.wwhat : "-",
-            DS.t.pstools[0] ? DS.t.pstools : "-");
+    cpw_touched_text(t->touched, tw, sizeof tw);
+    bd_putf(rec, "touched = %s\nwrite_kind = %s\nwrite_what = %s\npstools = %s\n", tw, t->wkind[0] ? t->wkind : "-", t->wwhat[0] ? t->wwhat : "-",
+            t->pstools[0] ? t->pstools : "-");
 }
 
 static int d_w4_code(const char *w)
@@ -1656,7 +1661,9 @@ static int d_rec_final(char *why, size_t n)
     } else {
         char kk[8] = "-";
         if (strcmp(RP.wwhat, "-")) d_parse_what(RP.wwhat, kk, sizeof kk);
+        unsigned wk = !strcmp(kk, "boost") ? CPW_K_BOOST : !strcmp(kk, "epp") ? CPW_K_EPP : !strcmp(kk, "max") ? CPW_K_MAX : 0;
         if (strcmp(kk, RP.wkind)) { snprintf(why, n, "the last boost write's kind and value do not agree"); rc = -1; }
+        else if (wk && !(RP.touched & wk)) { snprintf(why, n, "the last boost write's kind is not among the touched kinds"); rc = -1; }   /* (fix round 1, M-6) */
         else {
             RL = RP;
             RL.have = 1;
@@ -1890,6 +1897,15 @@ static int d_prev_hit(const cpw_ps_state *s, char *b, size_t n)
         const char *v = DPREV.wwhat;
         d_parse_what(v, kk, sizeof kk);
         if (!strcmp(kk, "boost") && (v[6] - '0') != DPREV.boost_start && s->boost == v[6] - '0') { l += (size_t)snprintf(b + l, n - l, "%sboost reads %c (the last write)", hit ? ", " : "", v[6]); hit = 1; }
+        if (!strcmp(kk, "epp")) {   /* (fix round 1, I-1 c) an EPP write in flight: a policy whose start word differs reads the written word */
+            int code = d_w4_code(v + 4), k;
+            for (k = 0; k < DPREV.ne && l < n; k++)
+                if (DPREV.estart[k] != code && d_ecode_of(s, DPREV.ecpu[k]) == code) {
+                    l += (size_t)snprintf(b + l, n - l, "%sEPP reads %s (the last write)", hit ? ", " : "", v + 4);
+                    hit = 1;
+                    break;
+                }
+        }
         if (!strcmp(kk, "max")) {
             const char *c2 = strchr(v + 4, ':');
             int core = atoi(v + 4);
@@ -1908,44 +1924,122 @@ static int d_acked(unsigned uid)
     for (a = 0; a < dprev_nack; a++) if (dprev_ack[a] == uid) return 1;
     return 0;
 }
+/* (fix round 1, I-1) the evidence lives in D's own state file beside A's records (bs_state_put: whole, synced, 0600, root's only, no
+   link followed), bound to the boot it was kept in and to its owner, so a second start of the service in the same boot - or a
+   begin whose reading could not be compared - never loses it. It is dropped only after a real comparison showed no test value,
+   or by its owner's / root's accept_current */
+#define D_PREV_NAME "cpu-boost-prev"
+static int dprev_damaged;           /* a cpu-boost-prev that cannot be trusted: nothing can be compared (accept_current) */
+static void d_prev_save(void)
+{
+    bd_buf b = { 0 };
+    bd_puts(&b, "# srs-burnerd: an earlier boot's CPU session had changed boost / EPP / the highest clock (the evidence). Root's only.\n");
+    bd_putf(&b, "boot = %s\nuid = %u\n", bs_boot_id(), dprev_uid);
+    d_tier_put(&b, &DPREV);
+    if (!b.b || b.full || !bs_boot_id()[0] || bs_state_put(D_PREV_NAME, b.b))
+        slog(3, "the earlier boot's boost evidence could not be written to the state folder (%s): it is kept in memory for this run only", strerror(errno));
+    bd_buf_free(&b);
+}
+static void d_prev_clear(const char *why)
+{
+    if (DPREV.have || dprev_damaged) slog(4, "the earlier boot's boost evidence (%s) is cleared: %s", D_PREV_NAME, why);
+    memset(&DPREV, 0, sizeof DPREV);
+    dprev_damaged = 0;
+    dprev_nack = 0;
+    bs_state_drop(D_PREV_NAME);
+}
+/* read cpu-boost-prev when the memory holds none (a later start of the service in the same boot) */
+static void d_prev_load(void)
+{
+    char *buf, *line, *sv = NULL, why[300] = "";
+    d_tier keep_rl = RL;
+    int g, keep_ok = RL_ok, bad = 0, have_boot = 0, have_uid = 0;
+    long long u = 0;
+    if (DPREV.have || dprev_damaged || !(buf = malloc(REC_MAX))) return;
+    g = bs_state_get(D_PREV_NAME, buf, REC_MAX, why, sizeof why);
+    if (g == 0) { free(buf); return; }
+    if (g < 0) bad = 1;
+    else {
+        memset(&RP, 0, sizeof RP);
+        RP_seen = 0;
+        for (line = strtok_r(buf, "\n", &sv); line && !bad; line = strtok_r(NULL, "\n", &sv)) {
+            char *eq = strstr(line, " = ");
+            if (line[0] == '#') continue;
+            if (!eq) { bad = 1; break; }
+            *eq = 0;
+            if (!strcmp(line, "boot")) { size_t l = strlen(eq + 3); bad = have_boot++ || l < 8 || l >= 64 || strspn(eq + 3, "0123456789abcdef-") != l; }
+            else if (!strcmp(line, "uid")) bad = have_uid++ || !whole(eq + 3, 0, 4294967294LL, &u);
+            else bad = d_rec_key(line, eq + 3, why, sizeof why) != 0;
+        }
+        if (d_rec_final(why, sizeof why) || !RL_ok || !RL.have || !have_boot || !have_uid) bad = 1;
+        if (!bad) { DPREV = RL; dprev_uid = (unsigned)u; }
+    }
+    if (bad) { dprev_damaged = 1; slog(3, "the earlier boot's boost evidence %s cannot be trusted (%s): the next begin needs accept_current", D_PREV_NAME, why[0] ? why : "not valid"); }
+    RL = keep_rl;
+    RL_ok = keep_ok;
+    free(buf);
+}
 static void d_begin(const bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 {
     cpw_ps_state *s = malloc(sizeof *s);
-    char why[400] = "", hit[300] = "";
-    int okb = 0, was_hit = 0;
+    char why[600] = "", hit[300] = "";
+    const char *code = "boost-read-only";
+    int okb = 0, was_hit = 0, checked = 0, comparable = 0, pending, acked;
     memset(&DS, 0, sizeof DS);
+    d_prev_load();
+    pending = DPREV.have || dprev_damaged;
+    acked = d_acked(ctx->uid);
+    if (s && cpw_ps_read(C.root, s) >= 0 && s->usable && s->ok && d_in_grant(s) && s->boost >= 0) comparable = 1;
+    if (pending && comparable && !dprev_damaged) { checked = 1; was_hit = d_prev_hit(s, hit, sizeof hit); }
     if (!s) snprintf(why, sizeof why, "out of memory");
-    else if (cpw_ps_read(C.root, s) < 0 || !s->usable || !s->ok) snprintf(why, sizeof why, "%s", s->why[0] ? s->why : "the CPU's power files could not be read");
-    else if (!d_in_grant(s)) snprintf(why, sizeof why, "this PC has a CPU beyond policy%d, the last power file srs-burnerd may write", CPW_MAX_POLICY);
-    else if (s->boost < 0) snprintf(why, sizeof why, "this PC has no boost switch (cpufreq/boost)");
-    else if (DPREV.have && (was_hit = d_prev_hit(s, hit, sizeof hit)) && !rq->accept_current && !d_acked(ctx->uid))
-        snprintf(why, sizeof why, "cpu-boost-not-reset: the CPU's power settings still read the last session's test values (%s) - normally a restart "
-                                  "puts the kernel's own values back. Begin again with \"accept_current\": true to keep the current values as the start values", hit);
-    else okb = 1;
+    else if (!comparable) {
+        if (!s->usable || !s->ok) snprintf(why, sizeof why, "%s", s->why[0] ? s->why : "the CPU's power files could not be read");
+        else if (!d_in_grant(s)) snprintf(why, sizeof why, "this PC has a CPU beyond policy%d, the last power file srs-burnerd may write", CPW_MAX_POLICY);
+        else snprintf(why, sizeof why, "this PC has no boost switch (cpufreq/boost)");
+        if (pending && !rq->accept_current && !acked) {
+            size_t l = strlen(why);
+            snprintf(why + l, sizeof why - l, "; also, an earlier boot's CPU session had changed these settings and they cannot be compared now: the evidence is kept");
+            code = "cpu-boost-not-reset";
+        }
+    } else if (pending && (dprev_damaged || was_hit) && !rq->accept_current && !acked) {
+        code = "cpu-boost-not-reset";
+        if (dprev_damaged)
+            snprintf(why, sizeof why, "cpu-boost-not-reset: the earlier boot's boost record (%s) cannot be trusted, so SRS cannot check that the kernel's power "
+                                      "settings were reset. Begin again with \"accept_current\": true to keep the current values as the start values", D_PREV_NAME);
+        else
+            snprintf(why, sizeof why, "cpu-boost-not-reset: the CPU's power settings still read the last session's test values (%s) - normally a restart puts "
+                                      "the kernel's own values back. Begin again with \"accept_current\": true to keep the current values as the start values", hit);
+    } else okb = 1;
     if (okb) {
         d_tier_from(&DS.t, s);
         snprintf(DS.pub, sizeof DS.pub, "%s", S.pub);
         if (rec_write()) {   /* the tier must be on disk before any boost write; without it the session is CO only */
             memset(&DS, 0, sizeof DS);
             okb = 0;
+            code = "state-unwritable";
             snprintf(why, sizeof why, "the session's record could not be written with the boost part (the state folder); boost, EPP and the highest "
                                       "clock are not changed in this session");
         } else if (C.progress) C.progress();
     }
-    /* the evidence, as A's rule for cpu-co-prev: cleared when no test value is read any more, or when its owner or root keeps the current
-       values (accept_current); another user's accept_current begins but KEEPS it (acknowledged for that user in this run) */
-    if (DPREV.have && !was_hit) memset(&DPREV, 0, sizeof DPREV);
-    else if (DPREV.have && okb) {
-        slog(4, "user id %u chose to keep the current power settings as the start values (accept_current): %s; %s", ctx->uid, hit,
-             ctx->uid == dprev_uid || ctx->uid == 0 ? "the earlier boot's evidence is cleared" : "the evidence stays its owner's");
-        if (ctx->uid == dprev_uid || ctx->uid == 0) memset(&DPREV, 0, sizeof DPREV);
-        else if (!d_acked(ctx->uid) && dprev_nack < 8) dprev_ack[dprev_nack++] = ctx->uid;
-    } else if (DPREV.have) slog(4, "user id %u: CPU session begun without its boost part: %s", ctx->uid, hit);
+    /* the evidence, as A's rule for cpu-co-prev: cleared only after a REAL comparison showed no test value, or when its owner or root keeps
+       the current values (accept_current); another user's accept_current begins but KEEPS it (acknowledged for that user in this run) */
+    if (pending) {
+        if (checked && !was_hit) d_prev_clear("the kernel no longer shows its test values");
+        else if (rq->accept_current && (ctx->uid == dprev_uid || ctx->uid == 0 || dprev_damaged)) {
+            slog(4, "user id %u chose to keep the current power settings as the start values (accept_current)%s%s", ctx->uid, hit[0] ? ": " : "", hit);
+            d_prev_clear("its owner or root chose accept_current");
+        } else if (rq->accept_current || acked) {
+            if (!acked && dprev_nack < 8) dprev_ack[dprev_nack++] = ctx->uid;
+            slog(4, "user id %u chose accept_current over the earlier boot's boost evidence%s%s: it stays its owner's (user id %u)", ctx->uid, hit[0] ? ": " : "", hit, dprev_uid);
+        } else slog(4, "user id %u: CPU session begun without its boost part: %s", ctx->uid, checked ? hit : "the reading could not be compared");
+    }
     snprintf(DS.why, sizeof DS.why, "%s", okb ? "" : why);
     bd_puts(o, ",\"boost\":");
     if (okb) d_state_json(o, s); else bd_puts(o, "null");
     bd_puts(o, ",\"boost_why\":");
     bd_jstr(o, okb ? "" : why);
+    bd_puts(o, ",\"boost_code\":");   /* (fix round 1, M-7) a machine word for the client */
+    if (okb) bd_puts(o, "null"); else bd_jstr(o, code);
     bd_puts(o, ",\"limits\":null,\"limits_why\":\"not in this build yet\"");
     free(s);
 }
@@ -2151,12 +2245,20 @@ static void d_boost_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             }
             c0 = c1 = rq->co_core;
         }
-        for (i = c0; i <= c1; i++) {   /* L14: between the lowest clock and the top in effect NOW, except the core's own start value */
+        const cpw_ps_state *lim = now;
+        if (DS.t.boost_start == 0) {   /* (fix round 1, I-2, ruled) the start request is hidden under the boost-off top */
+            bd_error(o, "max-start-unknown", "the highest clock can't be put back exactly while boost was off at the start (the kernel shows each core's "
+                                             "highest clock clamped to the boost-off top and keeps the request it would go back to hidden). Turn boost on "
+                                             "before the session begins to change the highest clock; boost and EPP can still be changed");
+            goto out;
+        }
+        if (rq->has_boost) { cpw_ps_expect(now, CPW_W_BOOST, rq->boost, NULL, 0, 0, ex); lim = ex; }   /* (fix round 1, I-4) the top AFTER the boost item */
+        for (i = c0; i <= c1; i++) {   /* L14: between the lowest clock and the top in effect when it is written, except the core's own start value */
             long want = d_mhz(DS.t.mstart[i]) == rq->max_mhz ? DS.t.mstart[i] : khz;
-            if (!cpw_ps_max_allowed(now, i, want, DS.t.mstart[i], why, sizeof why)) {
-                snprintf(msg, sizeof msg, "Core %d: %d MHz is outside %ld MHz .. %ld MHz (its lowest clock and the top in effect now%s); only its start value "
-                                          "(%ld MHz) may be set outside them", i, rq->max_mhz, d_mhz(now->min_khz[i]), d_mhz(now->top_khz[i]),
-                         now->boost == 0 ? ", boost is off" : "", d_mhz(DS.t.mstart[i]));
+            if (!cpw_ps_max_allowed(lim, i, want, DS.t.mstart[i], why, sizeof why)) {
+                snprintf(msg, sizeof msg, "Core %d: %d MHz is outside %ld MHz .. %ld MHz (its lowest clock and the top in effect %s%s); only its start value "
+                                          "(%ld MHz) may be set outside them. Nothing was written", i, rq->max_mhz, d_mhz(lim->min_khz[i]), d_mhz(lim->top_khz[i]),
+                         rq->has_boost ? "after the boost change" : "now", lim->boost == 0 ? ", boost is off" : "", d_mhz(DS.t.mstart[i]));
                 bd_error(o, "outside-limits", msg);
                 goto out;
             }
@@ -2239,6 +2341,7 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
     int t, i, clean = 0, tries = 0, recfail = 0, writes = 0;
     long long t0 = clk_ms(CLOCK_MONOTONIC);
     char why[400] = "", tw[48];
+    static unsigned char mx[CT_MAX_CORES], pre[CT_MAX_CORES];   /* (cpu_mu held) */
     if (!d_live()) return 0;   /* this session has no boost tier: nothing of D's to put back */
     dk = DS.t.touched & D_ALL_KINDS;
     cpw_touched_text(dk, tw, sizeof tw);
@@ -2250,6 +2353,7 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
     now = malloc(sizeof *now);
     st = malloc(sizeof *st);
     if (!now || !st) snprintf(why, sizeof why, "out of memory");
+    memset(mx, (dk & CPW_K_MAX) ? 1 : 0, sizeof mx);   /* the cores whose highest clock this return checks: all when SRS touched max */
     for (t = 1; now && st && t <= BCP_RETURN_TRIES && !clean; t++) {
         if (t > 1 && clk_ms(CLOCK_MONOTONIC) - t0 > BCP_RETURN_MAX_MS) { snprintf(why + strlen(why), sizeof why - strlen(why), "; no more tries (time)"); break; }
         tries = t;
@@ -2257,25 +2361,50 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
         if (cpw_ps_read(C.root, now) < 0) { snprintf(why, sizeof why, "the power files could not be read"); continue; }
         okk = d_start_record(now, st, why, sizeof why);
         /* 1. every highest clock that differs from its start (under the top in effect now) */
-        for (i = 0; (dk & CPW_K_MAX) && (okk & CPW_K_MAX) && i < now->n; i++) if (d_max_differs(now, i)) { d_ret_write(reason, DI_MAX, i, st, &recfail); writes++; }
+        for (i = 0; (dk & CPW_K_MAX) && (okk & CPW_K_MAX) && i < now->n; i++) if (mx[i] && d_max_differs(now, i)) { d_ret_write(reason, DI_MAX, i, st, &recfail); writes++; }
         /* 2. EPP */
         if ((dk & CPW_K_EPP) && (okk & CPW_K_EPP)) {
             if (cpw_ps_read(C.root, now) >= 0 && d_epp_differs(now)) { d_ret_write(reason, DI_EPP, 0, st, &recfail); writes++; }
         }
         /* 3. boost (cpw_ps_return_boost checks a boost-on exactly against the record's clocks) */
         if ((dk & CPW_K_BOOST) && (okk & CPW_K_BOOST)) {
-            if (cpw_ps_read(C.root, now) >= 0 && (now->boost != DS.t.boost_start || now->boost_mixed)) { d_ret_write(reason, DI_BOOST, 0, st, &recfail); writes++; }
+            if (cpw_ps_read(C.root, now) >= 0 && (now->boost != DS.t.boost_start || now->boost_mixed)) {
+                int rc, k, moved = 0;
+                for (i = 0; i < now->n; i++) pre[i] = (unsigned char)d_max_differs(now, i);
+                writes++;
+                rc = d_ret_write(reason, DI_BOOST, 0, st, &recfail);
+                /* (fix round 1, I-3) did SRS's OWN boost write move a highest clock off its start? The kernel applies a boost-on's clocks later
+                   (a work queue), so watch for 100 ms: a core that was at its start before the write and is off it now was moved by it, and
+                   joins the return (and the outcome). The writer's verdict is never dropped: anything but OK is said in the log */
+                for (k = 0; k < 10; k++) {
+                    struct timespec ts = { 0, 10 * 1000000L };
+                    nanosleep(&ts, NULL);
+                    if (cpw_ps_read(C.root, now) < 0) continue;
+                    for (i = 0; i < now->n; i++) if (!pre[i] && !mx[i] && d_max_differs(now, i)) { mx[i] = 1; moved++; }
+                }
+                if (rc != CPW_PS_OK || moved) slog(4, "CPU boost return (%s), session %s: the boost write %s%s%s", reason, S.pub,
+                                                   rc != CPW_PS_OK ? "did not read back as the record says" : "read back as the record says",
+                                                   moved ? "; it moved a highest clock: the highest clocks it moved are written back and checked too" : "",
+                                                   rc != CPW_PS_OK && !moved ? " (no highest clock moved)" : "");
+                if (moved && !(DS.t.touched & CPW_K_MAX)) {
+                    dk |= CPW_K_MAX;
+                    DS.t.touched |= CPW_K_MAX;
+                    if (rec_write()) recfail = 1;
+                    if (C.progress) C.progress();
+                }
+                if (moved) dk |= CPW_K_MAX;
+            }
         }
         /* 4. a whole-state read; once more every highest clock still off its start (the boost-off ceiling clamped it, or boost 1 did not
            bring it back), then read again */
         if (cpw_ps_read(C.root, now) < 0) { snprintf(why, sizeof why, "the power files could not be read after the return"); continue; }
         for (i = 0; (dk & CPW_K_MAX) && (okk & CPW_K_MAX) && i < now->n; i++)
-            if (d_max_differs(now, i)) { d_ret_write(reason, DI_MAX, i, st, &recfail); writes++; }
+            if (mx[i] && d_max_differs(now, i)) { d_ret_write(reason, DI_MAX, i, st, &recfail); writes++; }
         if (cpw_ps_read(C.root, now) < 0) { snprintf(why, sizeof why, "the power files could not be read after the return"); continue; }
         d_cur_from(now);
         {   /* the outcome: every touched kind at its start value, read back */
             int bad_b = (dk & CPW_K_BOOST) && (now->boost != DS.t.boost_start || now->boost_mixed), bad_e = (dk & CPW_K_EPP) && d_epp_differs(now), bad_m = -1;
-            for (i = 0; (dk & CPW_K_MAX) && i < now->n && bad_m < 0; i++) if (d_max_differs(now, i)) bad_m = i;
+            for (i = 0; (dk & CPW_K_MAX) && i < now->n && bad_m < 0; i++) if (mx[i] && d_max_differs(now, i)) bad_m = i;
             if ((dk & ~okk) && !why[0]) snprintf(why, sizeof why, "the start record does not fit this PC");
             if (!bad_b && !bad_e && bad_m < 0 && !(dk & ~okk)) clean = 1;
             else if (!(dk & ~okk) || !why[0]) {
@@ -2288,6 +2417,7 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
         }
     }
     if (clean) { DS.t.wkind[0] = DS.t.wwhat[0] = 0; }
+    cpw_touched_text(dk, tw, sizeof tw);
     bd_putf(kinds, ",{\"kind\":\"boost\",\"ok\":%s,\"tries\":%d,\"touched\":\"%s\"", clean ? "true" : "false", tries, tw);
     if (recfail) bd_puts(kinds, ",\"saved\":false");
     if (!clean) { bd_puts(kinds, ",\"why\":"); bd_jstr(kinds, why[0] ? why : "not confirmed"); }
@@ -2314,11 +2444,12 @@ static void d_load(int same_boot)
         }
         return;
     }
-    memset(&DPREV, 0, sizeof DPREV);
-    dprev_nack = 0;
-    if (RL_ok && RL.have && (RL.touched & D_ALL_KINDS)) {
+    if (RL_ok && RL.have && (RL.touched & D_ALL_KINDS)) {   /* (fix round 1) else an older evidence stays as it is */
         DPREV = RL;
+        dprev_damaged = 0;
+        dprev_nack = 0;
         dprev_uid = prev.have ? prev.r.uid : 0;   /* (A's prev_set ran just before: the record's owner) */
+        d_prev_save();
         slog(4, "the earlier boot's CPU session had changed boost / EPP / the highest clock (boost %d -> %d): nothing is written now; the next begin "
                 "checks that the kernel no longer shows those test values", RL.boost_start, RL.boost_cur);
     }

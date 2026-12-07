@@ -49,6 +49,8 @@
  *      sysfs-max-off-by-mhz        a max clock request shows 5 MHz (5000 kHz) too high (Task 6: also -once / -after-N, counted in
  *                                  cpufreq writes: only what the first write / the writes after the N-th make the files show)
  *      sysfs-max-lost-on-boost     a boost write of 1 drops the max-clock request (the old value does not come back)
+ *      sysfs-boost-moves-max       (Task 6 fix round 1) a boost write of 1 rewrites every max-clock request below the nominal clock to
+ *                                  amd_pstate_max_freq (a kernel whose boost path moves a request)
  *      sysfs-boost-lag:MS          see above
  *      sysfs-max-lag:MS            a scaling_max_freq write shows after MS ms (the kernel applies it from a work queue; default 0)
  *      sysfs-max-one-sibling       only the first policy of a core's pair takes a max write (the second one says OK and keeps its value)
@@ -346,7 +348,7 @@ static void policy_recompute(const char *pol)
     snprintf(p, sizeof p, "%s/fake_req_min", pol); rmin = num_at(p, -1);
     if (req < 0) req = top;
     shown = clampl(req > top ? top : req, lo, top);
-    if (req >= 0 && fault_on("sysfs-max-off-by-mhz", n_cpuw > 0 ? n_cpuw : 1, NULL, 0)) shown += 5000;   /* (Task 6: -once / -after-N by cpufreq write) */
+    if (req >= 0 && fault_on("sysfs-max-off-by-mhz", n_cpuw, NULL, 0)) shown += 5000;   /* (fix round 1, M-4: the real count; 0 = before any write) */   /* (Task 6: -once / -after-N by cpufreq write) */
     smin = clampl(rmin < 0 ? lnl : rmin, lo, top);   /* no minimum request: amd_pstate_verify's lowest_nonlinear */
     if (smin > shown) smin = shown;
     put_num(pol, "scaling_max_freq", shown);
@@ -414,6 +416,12 @@ static void boost_cb(const char *pol, void *a)
     if (b->on && fault_on("sysfs-max-lost-on-boost", 1, NULL, 0)) {   /* the old request is dropped: what is shown now becomes it */
         snprintf(p, sizeof p, "%s/scaling_max_freq", pol); m = num_at(p, 0);
         put_num(pol, "fake_req_max", m);
+    }
+    if (b->on && fault_on("sysfs-boost-moves-max", 1, NULL, 0)) {   /* (Task 6 fix round 1) a boost-on rewrites a request below the nominal clock to the top */
+        long rq;
+        snprintf(p, sizeof p, "%s/fake_req_max", pol); rq = num_at(p, -1);
+        snprintf(p, sizeof p, "%s/amd_pstate_max_freq", pol); m = num_at(p, 0);
+        if (rq >= 0 && b->nominal && rq < b->nominal) put_num(pol, "fake_req_max", m);
     }
     if (!b->on) policy_recompute(pol);   /* boost 0: the driver's own refresh, before the write returns */
 }

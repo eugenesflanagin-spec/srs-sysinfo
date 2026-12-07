@@ -30,6 +30,7 @@ DPID=
 cleanup() { [ -n "$DPID" ] && kill "$DPID" 2>/dev/null; cat "$TMP/all.log" >"$(dirname "$BIN")/burnerd-cpu-write.log" 2>/dev/null; chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 . "$HERE/private-runtime.sh" "$TMP"
+rm -f "$(dirname "$BIN")/burnerd-cpu-write.log"   # (fix round 1, M-9) never a stale log for tests/never-list-test.sh
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -383,13 +384,16 @@ start || exit 1
 [ "$(cfw)" = 0 ] && ok "nothing written at the start" || { bad "a write at start"; cat "$LOG"; }
 [ -e "$ST/cpu-co-prev" ] && ok "the earlier boot's record is cpu-co-prev" || bad "no cpu-co-prev"
 begin
-jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["boost"] is None and "cpu-boost-not-reset" in d["result"]["boost_why"] and "accept_current" in d["result"]["boost_why"]' \
+[ -e "$ST/cpu-boost-prev" ] && [ "$(stat -c %a "$ST/cpu-boost-prev")" = 600 ] && grep -qx "uid = $ME" "$ST/cpu-boost-prev" && grep -qx "boost_cur = 0" "$ST/cpu-boost-prev" \
+    && ok "the boost evidence is kept in D's own state file cpu-boost-prev (mode 600, its owner, the tier)" || { bad "cpu-boost-prev"; ls -l "$ST"; }
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["boost"] is None and d["result"]["boost_code"] == "cpu-boost-not-reset" and "cpu-boost-not-reset" in d["result"]["boost_why"] and "accept_current" in d["result"]["boost_why"]' \
     "begin: the session opens for CO, but \"boost\":null - boost still reads the earlier session's test value 0 (cpu-boost-not-reset; accept_current)"
 bset '"boost":true'
 jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "boost-read-only"' "cpu_boost_set in that session: boost-read-only"
 cend
 begin '"accept_current":true'
-jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["boost"]["boost"] == 0' "begin with accept_current: the boost block, boost 0 kept as the START value"
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["boost"]["boost"] == 0 and d["result"]["boost_code"] is None' "begin with accept_current: the boost block, boost 0 kept as the START value"
+[ ! -e "$ST/cpu-boost-prev" ] && ok "the owner's accept_current dropped cpu-boost-prev" || bad "cpu-boost-prev stayed after the owner's accept_current"
 cend
 [ "$(rd boost)" = 0 ] && ok "end: boost stays 0 (the accepted start value)" || bad "boost $(rd boost)"
 begin
@@ -411,6 +415,165 @@ n0=$(nlines)
 cpufreq   # the made-up PC is back at its start values by itself (as another program would have put them)
 waitfor 6 no_rec && ok "a retry read the start values back and ended the session (no write needed)" || bad "the retry did not end it"
 [ "$(cfw_since "$n0" | grep -c 'ok$')" = 0 ] && ok "the retry wrote nothing that was already at its start" || { bad "the retry wrote"; cfw_since "$n0"; }
+
+
+echo "== (fix round 1, I-1) the earlier boot's boost evidence is never lost"
+earlier() {   # a session with boost off and the given extra request, SIGKILL, a new boot whose kernel kept the reading
+    stop; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-boost-prev"; fresh; start "$@" || exit 1
+    begin; bset '"boost":false'; crash; newboot
+}
+earlier
+start || exit 1; stop; start || exit 1   # a second start of the service in the same boot
+begin
+jsok "$TMP/b.json" 'd["result"]["boost"] is None and d["result"]["boost_code"] == "cpu-boost-not-reset"' "a second start in the same boot: still boost:null, cpu-boost-not-reset (read back from cpu-boost-prev)"
+cend; stop; start || exit 1
+begin
+jsok "$TMP/b.json" 'd["result"]["boost"] is None and d["result"]["boost_code"] == "cpu-boost-not-reset"' "after a boost:null begin and another restart: still boost:null (the evidence was not cleared)"
+cend
+cpufreq boost=0 mode=passive epp=none   # the reading cannot be compared (passive mode)
+begin
+jsok "$TMP/b.json" 'd["result"]["boost"] is None and d["result"]["boost_code"] == "cpu-boost-not-reset" and "passive" in d["result"]["boost_why"] and "evidence is kept" in d["result"]["boost_why"]' \
+    "a begin that cannot compare (passive mode): boost:null, the reason, the evidence kept"
+cend
+[ -e "$ST/cpu-boost-prev" ] && ok "... cpu-boost-prev is still there" || bad "an uncompared begin dropped the evidence"
+cpufreq boost=0   # active again, still the test value
+begin
+jsok "$TMP/b.json" 'd["result"]["boost"] is None and d["result"]["boost_code"] == "cpu-boost-not-reset"' "active mode again, boost still 0: still cpu-boost-not-reset"
+cend
+cpufreq   # boost 1 again: the kernel's own value
+begin
+jsok "$TMP/b.json" 'isinstance(d["result"]["boost"], dict)' "the kernel shows its own values again: the boost block, after a real comparison"
+cend
+[ ! -e "$ST/cpu-boost-prev" ] && ok "... and only now is cpu-boost-prev dropped" || bad "cpu-boost-prev stayed after a clean comparison"
+echo "   an EPP write in flight when the PC went down"
+stop; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev"; fresh; start || exit 1
+begin; crash
+sed -i -e 's/^touched = -$/touched = epp/' -e 's/^write_kind = -$/write_kind = epp/' -e 's/^write_what = -$/write_what = epp:power/' "$ST/cpu-co-session"
+for p in $(seq 0 15); do printf 'power\n' >"$CF/policy$p/energy_performance_preference"; done   # the write landed
+newboot; start || exit 1
+begin
+jsok "$TMP/b.json" 'd["result"]["boost"] is None and d["result"]["boost_code"] == "cpu-boost-not-reset" and "EPP reads power" in d["result"]["boost_why"]' \
+    "the earlier record names an EPP write in flight (epp:power) and the policies read power: cpu-boost-not-reset"
+cend
+echo "   the other-user rule (SRS_BURNERD_TEST_PEER_UID)"
+earlier
+printf 'allowed_uids = %s, 4242\n' "$ME" >| "$CONF"
+start SRS_BURNERD_TEST_PEER_UID=4242 || exit 1
+begin
+jsok "$TMP/b.json" 'd["result"]["boost"] is None and d["result"]["boost_code"] == "cpu-boost-not-reset"' "another user (4242): cpu-boost-not-reset"
+cend; begin '"accept_current":true'
+jsok "$TMP/b.json" 'isinstance(d["result"]["boost"], dict) and d["result"]["boost"]["boost"] == 0' "4242 chooses accept_current: the boost block (boost 0 as its start)"
+cend
+[ -e "$ST/cpu-boost-prev" ] && ok "... but cpu-boost-prev is KEPT (the owner's evidence)" || bad "another user's accept dropped the owner's evidence"
+begin
+jsok "$TMP/b.json" 'isinstance(d["result"]["boost"], dict)' "... 4242 again in this run: not asked again (acknowledged)"
+cend
+stop; start || exit 1
+begin
+jsok "$TMP/b.json" 'd["result"]["boost"] is None and d["result"]["boost_code"] == "cpu-boost-not-reset"' "the owner (user $ME) is still asked"
+cend
+stop; start SRS_BURNERD_TEST_PEER_UID=0 || exit 1
+begin '"accept_current":true'
+jsok "$TMP/b.json" 'isinstance(d["result"]["boost"], dict)' "root chooses accept_current: the boost block"
+cend
+[ ! -e "$ST/cpu-boost-prev" ] && ok "... and root's choice drops cpu-boost-prev" || bad "root's accept kept cpu-boost-prev"
+printf 'allowed_uids = %s\n' "$ME" >| "$CONF"
+stop; start || exit 1
+begin
+jsok "$TMP/b.json" 'isinstance(d["result"]["boost"], dict)' "the owner's next begin: the boost block"
+cend
+cpufreq
+echo "   a cpu-boost-prev that cannot be trusted"
+stop; printf 'boot = x\nboost_start = 7\n' >"$ST/cpu-boost-prev"; chmod 600 "$ST/cpu-boost-prev"; start || exit 1
+begin
+jsok "$TMP/b.json" 'd["result"]["boost"] is None and d["result"]["boost_code"] == "cpu-boost-not-reset" and "cannot be trusted" in d["result"]["boost_why"]' "a damaged cpu-boost-prev: boost:null (nothing can be compared), never \"no evidence\""
+cend; begin '"accept_current":true'
+jsok "$TMP/b.json" 'isinstance(d["result"]["boost"], dict)' "accept_current: the boost block"
+cend
+[ ! -e "$ST/cpu-boost-prev" ] && ok "... and the damaged file is dropped" || bad "the damaged cpu-boost-prev stayed"
+
+echo "== (fix round 1, I-2) boost off at the start: the highest clock is not changed"
+stop; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-boost-prev"; fresh; cpufreq boost=0; start || exit 1
+begin; n0=$(nlines)
+jsok "$TMP/b.json" 'd["result"]["boost"]["boost"] == 0 and all(c["max_mhz"] == 4201 for c in d["result"]["boost"]["cores"])' "begin with boost off: every core shown at the boost-off top"
+bset '"max_mhz":4000,"core":2'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "max-start-unknown" and "can'"'"'t be put back exactly while boost was off at the start" in d["error"]' "4000 MHz (below the top): max-start-unknown"
+bset '"boost":true'
+jsok "$TMP/s.json" 'd["ok"] is True and d["result"]["boost"]["boost"] == 1' "boost itself can still change: on"
+n1=$(nlines)
+bset '"max_mhz":4500,"core":2'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "max-start-unknown"' "4500 MHz with boost on now: still max-start-unknown"
+[ "$(nlines)" = "$n1" ] && [ "$(cfw_since "$n0" | grep -c scaling_max_freq)" = 0 ] && ok "no highest-clock write at all" || { bad "a max write"; cfw_since "$n0"; }
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned (boost back off)"
+[ "$(rd boost)" = 0 ] && [ "$(allmax)" = "$S4201" ] && [ "$(rd policy2/fake_req_max)" = 5053000 ] && ok "boost 0 again, every core at 4201, Core 2's kept request untouched (5053000)" || bad "after end: $(rd boost) / $(allmax) / req $(rd policy2/fake_req_max)"
+
+echo "== (fix round 1, I-4) a combined request is checked against the top AFTER its boost item"
+stop; fresh; start || exit 1
+begin; n0=$(nlines)
+bset '"boost":false,"max_mhz":4500,"core":1'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "outside-limits" and "4201 MHz" in d["error"] and "after the boost change" in d["error"]' "boost off + 4500 MHz: outside-limits naming 4201 MHz (the top after the boost change)"
+[ "$(nlines)" = "$n0" ] && [ "$(rd boost)" = 1 ] && ok "... nothing written (boost still 1)" || { bad "a write before the refusal"; cfw_since "$n0"; }
+bset '"boost":false,"max_mhz":4100,"core":1'
+jsok "$TMP/s.json" 'd["ok"] is True and d["result"]["boost"]["cores"][1]["max_mhz"] == 4100' "boost off + 4100 MHz (below the boost-off top): applied"
+cend
+
+echo "== (fix round 1, I-3) SRS's own boost return moves a highest clock"
+stop; fresh; cpufreq req_max=3000000; start FAKE_SYSFS_FAULT=sysfs-boost-moves-max || exit 1
+begin; bset '"boost":false'
+[ "$(recv touched)" = "boost" ] && ok "every core below the nominal clock: boost off moves no highest clock (touched = boost)" || bad "touched $(recv touched)"
+n0=$(nlines)
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned"
+order "the boost write moved the highest clocks; they are written back after it" "$n0" 'cpufreq/boost	1	ok' 'policy2/scaling_max_freq	3000000	ok'
+[ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$(rep 3000000)" ] && ok "every highest clock back at its start 3000 MHz" || bad "after end: $(allmax)"
+grep -q "it moved a highest clock" "$TMP/daemon.log" && ok "the log says the boost writer's verdict brought the highest clocks in" || bad "no log line"
+stop; fresh; cpufreq req_max=3000000; start FAKE_SYSFS_FAULT=sysfs-boost-moves-max,sysfs-eio-unchanged-after-2 || exit 1
+begin; bset '"boost":false'; cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "restart the PC" in d["result"]["why"]' "the highest clocks cannot be written back after it: NOT clean, returned false, 'restart the PC'"
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["last_return"]["kinds"][1]["ok"] is False and "max" in d["result"]["cpu"]["last_return"]["kinds"][1]["touched"]' "last_return: boost not ok, touched now names max"
+stop; rm -f "$ST/cpu-co-session"
+
+echo "== (fix round 1, I-5) saved:false in D's return"
+fresh; start SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER=4 || exit 1
+begin; bset '"boost":false'   # record writes 1-4: begin (A, D), the set (before, after)
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned (the start values are written anyway)"
+[ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && ok "boost and the highest clocks are back" || bad "after end: $(rd boost) / $(allmax)"
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["last_return"]["kinds"][1]["saved"] is False' "last_return.kinds: the boost entry says saved:false"
+stop; rm -f "$ST/cpu-co-session"
+
+echo "== (fix round 1, I-5) a combined CO + boost session"
+fresh; start FAKE_SYSFS_FAULT=smu-set-ignore-once || exit 1
+begin; bset '"boost":false'; cset 3 -28
+jsok "$TMP/c.json" 'd["ok"] is False and d["code"] == "readback-mismatch" and d["returned"] is True' "a CO safety stop after a boost write: readback-mismatch, returned true"
+[ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && [ "$(co_of 3)" = -10 ] && ok "both kinds back (CO -10, boost 1)" || bad "after the CO stop: $(rd boost) / $(co_of 3)"
+status
+jsok "$TMP/st.json" '[k["kind"] for k in d["result"]["cpu"]["last_return"]["kinds"]] == ["co", "boost"] and all(k["ok"] for k in d["result"]["cpu"]["last_return"]["kinds"])' "last_return: co ok, boost ok"
+stop; fresh; start FAKE_SYSFS_FAULT=sysfs-max-off-by-mhz-once || exit 1
+begin; cset 3 -28; n0=$(nlines); bset '"boost":false'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "readback-mismatch" and d["returned"] is True and d["kinds"][0]["kind"] == "co" and "skipped" not in d["kinds"][0]' "a boost safety stop after a CO write: both returned, co not skipped"
+order "CO first, then the clocks" "$n0" 'cpufreq/boost	0	ok' 'rsmu_cmd	0x06' 'cpufreq/boost	1	ok'
+[ "$(co_of 3)" = -10 ] && [ "$(rd boost)" = 1 ] && ok "CO -10, boost 1" || bad "after the boost stop"
+stop; fresh; start SRS_BURNERD_TEST_HEARTBEAT_MS=1500 || exit 1
+begin; cset 3 -28; bset '"boost":false'
+co3() { [ "$(co_of 3)" = -10 ]; }
+waitfor 8 is_boost 1 && waitfor 3 co3 && waitfor 3 is_allmax "$S5053" && ok "the watchdog returns both kinds (CO -10, boost 1, the highest clocks)" || bad "watchdog both: $(co_of 3) / $(rd boost)"
+stop; fresh; start SRS_BURNERD_TEST_HEARTBEAT_MS=2500 || exit 1
+begin; cset 3 -28; bset '"boost":false'; crash
+start SRS_BURNERD_TEST_HEARTBEAT_MS=2500 || exit 1
+waitfor 10 is_boost 1 && waitfor 3 co3 && waitfor 3 no_rec && ok "a same-boot restart: the watchdog returns both kinds, the record is gone" || bad "restart both: $(co_of 3) / $(rd boost)"
+
+echo "== (fix round 1) the permanent fault: sysfs-max-off-by-mhz"
+stop; fresh; start FAKE_SYSFS_FAULT=sysfs-max-off-by-mhz SRS_BURNERD_TEST_CPU_RETRY_MS=500 || exit 1
+begin; bset '"boost":false'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "readback-mismatch" and d["returned"] is False and "restart the PC" in d["why"]' "every highest clock reads 5 MHz off for good: readback-mismatch, returned false, 'restart the PC'"
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["session"]["state"] == "returning" and d["result"]["cpu"]["last_return"]["ok"] is False' "the session is returning (tried again)"
+stop; cpufreq; start || exit 1   # the PC shows its start values again; the service starts again in the same boot
+waitfor 6 no_rec && ok "the kept return is tried again at the start, reads the start values and ends the session" || bad "the retry did not end it"
 
 echo "== no-forbidden"
 stop
