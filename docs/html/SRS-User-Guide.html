@@ -11153,8 +11153,9 @@ longer profile finds more.</p>
 <p>Open: <strong>Benchmarks &amp; Stress -&gt; Memory Test</strong> (the
 tab right after Core Cycler), or
 <code>srs-gui --gui-open=memory-test</code>. <strong>Guide</strong> on
-the tab (and F1) opens the Memory Test's entry in the Section Reference
-(<a href="#sections-tools--memory-test">tools.md</a>), which links back
+the tab (top row, next to <strong>Open TM5 profile...</strong>; also F1)
+opens the Memory Test's entry in the Section Reference (<a
+href="#sections-tools--memory-test">tools.md</a>), which links back
 here. Command line: <code>sysreport-search memtest</code> (<a
 href="#user-guide--memtest-on-the-command-line">below</a>, <a
 href="#cli-reference--memtest---memory-test">CLI reference</a>). In the
@@ -11196,6 +11197,12 @@ and <strong>Open SRS profile...</strong>. Greyed while a test runs.</td>
 setting. <strong>Duplicate</strong> copies a built-in profile into
 <code>~/.config/srs/memtest/</code> to edit; <strong>Open
 folder</strong> shows it.</td>
+<td></td>
+</tr>
+<tr>
+<td><strong>Guide</strong></td>
+<td>In the top row, next to <strong>Open TM5 profile...</strong>: opens
+this guide at this section (also <strong>F1</strong>).</td>
 <td></td>
 </tr>
 <tr>
@@ -11262,12 +11269,10 @@ and the notes on how a TestMem5 profile was read.</td>
 <td></td>
 </tr>
 <tr>
-<td><strong>Copy report</strong> / <strong>Save report</strong> /
-<strong>Guide</strong></td>
+<td><strong>Copy report</strong> / <strong>Save report</strong></td>
 <td>Copy the report as text / save it to
-<code>~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt</code> / open the guide
-at this section. Both copies are redacted as <strong>Options -&gt;
-Redact</strong> says.</td>
+<code>~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt</code>. Both copies are
+redacted as <strong>Options -&gt; Redact</strong> says.</td>
 <td></td>
 </tr>
 </tbody>
@@ -11492,10 +11497,13 @@ least once a second; if a worker gives no sign of life for <strong>10
 seconds</strong> (also during a refresh hold: the workers send a
 heartbeat then too), that step fails as "test stopped responding", the
 test process is ended and a new one carries on with the rest. Every
-second SRS also reads swap, the DIMM temperature (above <strong>85
-C</strong> only a warning line is added, the test does not stop) and the
-kernel log for machine-check errors and "Memory failure" lines; ECC
-(EDAC) counts are compared every 5 seconds and once at the end.</p>
+second SRS also reads swap (the test process's own memory, such as its
+stacks, may go to swap; that counts against the area only while Linux
+does not show all of the area locked), the DIMM temperature (above
+<strong>85 C</strong> only a warning line is added, the test does not
+stop) and the kernel log for machine-check errors and "Memory failure"
+lines; ECC (EDAC) counts are compared every 5 seconds and once at the
+end.</p>
 <p><strong>Errors.</strong> At most <strong>256</strong> full error
 records per step and <strong>4096</strong> per run are kept (the log
 shows the first 100 as they come, and the run record keeps the first
@@ -42374,24 +42382,26 @@ after Core Cycler). The <strong>Profile</strong> drop-down (Quick,
 Light, Standard, Heavy, Extreme, "Extreme, until Stop", your own
 <code>.srsmt</code> files, recent TestMem5 files, Open TM5 profile...,
 Open SRS profile...), <strong>(i)</strong> (the steps; Duplicate and
-Open folder), <strong>Start</strong>, <strong>Stop</strong>,
-<strong>Skip the wait</strong>, <strong>More options</strong> (Memory in
-GB with 0 = Auto, Cycles, Stop at first error, Leave one thread for the
-desktop), the <strong>Processor</strong>, <strong>Memory</strong>,
+Open folder), <strong>Open TM5 profile...</strong>,
+<strong>Guide</strong> (next to it; also F1), <strong>Start</strong>,
+<strong>Stop</strong>, <strong>Skip the wait</strong>, <strong>More
+options</strong> (Memory in GB with 0 = Auto, Cycles, Stop at first
+error, Leave one thread for the desktop), the
+<strong>Processor</strong>, <strong>Memory</strong>,
 <strong>Tests</strong> (one numbered cell per step: grey waiting, blue
 running, green done, red errors, hatched skipped) and
 <strong>Status</strong> boxes, the <strong>Log</strong> (the first 100
 error lines in red), <strong>Details</strong> (the error table, errors
 per test and cycle, the 64-cell <strong>bit-lane chart</strong>, machine
 checks, ECC, the TestMem5 mapping notes), <strong>Copy report</strong>,
-<strong>Save report</strong>, <strong>Guide</strong>, and the verdict in
-words and colour. Warnings are yellow lines under the top row;
-<strong>Start</strong> asks once with the list. A banner shows when the
-last run was cut short (Resume / Start over / Dismiss), is damaged
-(Discard), belongs to another PC or user (the reason only: SRS never
-touches it) or is going in another SRS window. <strong>Start</strong> is
-greyed, with the reason as its tooltip, while another SRS load that must
-not run beside it is going.</p>
+<strong>Save report</strong> and the verdict in words and colour.
+Warnings are yellow lines under the top row; <strong>Start</strong> asks
+once with the list. A banner shows when the last run was cut short
+(Resume / Start over / Dismiss), is damaged (Discard), belongs to
+another PC or user (the reason only: SRS never touches it) or is going
+in another SRS window. <strong>Start</strong> is greyed, with the reason
+as its tooltip, while another SRS load that must not run beside it is
+going.</p>
 <p><strong>The verdict colours.</strong></p>
 <table>
 <thead>
@@ -42476,7 +42486,8 @@ RAM.</li>
 this process may run on. The memory: <code>/proc/meminfo</code>
 (<code>MemTotal</code>, <code>MemAvailable</code>),
 <code>/proc/pressure/memory</code>, the test process's
-<code>/proc/PID/status</code> (<code>VmSwap</code>), and the lock limit
+<code>/proc/PID/status</code> (<code>VmSwap</code>, counted only while
+<code>VmLck</code> does not cover the whole area), and the lock limit
 <code>RLIMIT_MEMLOCK</code>. Battery:
 <code>/sys/class/power_supply</code>; memory-hungry programs: the
 process list in <code>/proc</code>. DIMM timings: SRS's Memory Timings
