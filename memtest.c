@@ -1263,7 +1263,8 @@ static int eng_up(int again)
     if (ce.dead || ce.alloc_fail) {
         if (ce.alloc_fail) {
             char w2[240];
-            snprintf(w2, sizeof w2, "the test could not start: %s", ce.fail_why);
+            if (!strncmp(ce.fail_why, "stopped to protect the desktop", 30)) snprintf(w2, sizeof w2, "%s", ce.fail_why);   /* the floor (I-1): orange, as the guard's */
+            else snprintf(w2, sizeof w2, "the test could not start: %s", ce.fail_why);
             mlog("%s", w2);
             end_run(w2, 1);
         }

@@ -1220,18 +1220,71 @@ static void t_eng_nolock(void)
     eng_stepmsg(&s, MT_OWN_ADDRESS, 0, 1, 0, 0);
     if (eng_step(&e, &s, &r, 8000) == 1) CHECK(r.end.u.end.nonresident_pages == 0);   /* touched: all resident */
     eng_quit(&e);
-    eng_env();                                                             /* the lock floor: MemAvailable unreadable */
-    char p[600]; snprintf(p, sizeof p, "%s/no-such-file", eng_dir);
+}
+
+static double tnow(void);
+static void nap_ms(int ms);
+/* I-1: the free-memory floor STOPS the set-up (locked or not); it never just unlocks and goes on touching */
+static int eng_alloc_raw(eng_t *e, int n, long per, int lock, mtk_msg *r, int ms)
+{
+    mtk_msg m; mtk_init(&m, MTK_ALLOC);
+    m.u.alloc.nworkers = n; m.u.alloc.lock = lock; m.u.alloc.huge = 1; m.u.alloc.per_mib = per; m.u.alloc.gran_mib = 1;
+    cpu_set_t set; CPU_ZERO(&set);
+    int have = sched_getaffinity(0, sizeof set, &set) == 0, c = 0;
+    for (int w = 0; w < n; w++) {
+        while (have && c < CPU_SETSIZE - 1 && !CPU_ISSET(c, &set)) c++;
+        m.u.alloc.cpu[w] = (uint16_t)c++;
+    }
+    eng_cmd(e, &m);
+    e->n = n; e->words = (size_t)per * 131072;
+    return eng_wait(e, MTK_READY, r, ms);
+}
+static void floor_case(int lock, const char *memavail_text, const char *want)
+{
+    eng_env();
+    char p[600]; snprintf(p, sizeof p, "%s/memavail", eng_dir);
+    if (memavail_text) { FILE *f = fopen(p, "w"); if (f) { fputs(memavail_text, f); fclose(f); } }
+    else snprintf(p, sizeof p, "%s/no-such-file", eng_dir);
     setenv("SRS_TEST_MEMTEST_MEMAVAIL", p, 1);
-    if (eng_start(&e) || eng_alloc(&e, 1, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
-    CHECK_EQ(rd.u.ready.lock_partial, 1); CHECK(strstr(rd.u.ready.why, "free memory could not be read") != NULL);
-    eng_quit(&e);
-    eng_env();                                                             /* ... and below 512 MiB */
-    snprintf(p, sizeof p, "%s/memavail", eng_dir);
-    FILE *f = fopen(p, "w"); if (f) { fputs("409600\n", f); fclose(f); }
-    if (eng_start(&e) || eng_alloc(&e, 1, 16, NULL, &rd)) { eng_finish(&e, 0); return; }
-    CHECK_EQ(rd.u.ready.lock_partial, 1); CHECK(strstr(rd.u.ready.why, "512") != NULL);
-    eng_quit(&e);
+    eng_t e; mtk_msg rd;
+    if (eng_start(&e)) { eng_finish(&e, 0); return; }
+    int r = eng_alloc_raw(&e, 1, 16, lock, &rd, 8000);
+    CHECK_EQ(r, 1);
+    if (r == 1) {
+        CHECK_EQ(rd.type, MTK_FAIL);                                       /* never READY with the area still "tested" */
+        CHECK(strstr(rd.u.fail.why, "stopped to protect the desktop") != NULL);
+        CHECK(strstr(rd.u.fail.why, want) != NULL);
+    }
+    eng_finish(&e, 1);
+}
+static void t_eng_floor_stops(void)
+{
+    floor_case(1, "409600\n", "only 400 MB left");                         /* locked area, 400 MiB free */
+    floor_case(0, "409600\n", "only 400 MB left");                         /* --no-lock / Lock=0: the same floor */
+    floor_case(1, NULL, "free memory could not be read");
+    floor_case(0, NULL, "free memory could not be read");
+    /* mid-way: plenty at first, the floor trips while the area is set up: the set-up ends early, not after every granule */
+    eng_env();
+    setenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS", "300", 1);
+    eng_t e; mtk_msg rd;
+    if (eng_start(&e)) { eng_finish(&e, 0); return; }
+    double t0 = tnow();
+    mtk_msg m; mtk_init(&m, MTK_ALLOC);
+    m.u.alloc.nworkers = 1; m.u.alloc.lock = 0; m.u.alloc.huge = 1; m.u.alloc.per_mib = 16; m.u.alloc.gran_mib = 1;
+    cpu_set_t set; CPU_ZERO(&set); sched_getaffinity(0, sizeof set, &set);
+    int c = 0; while (c < CPU_SETSIZE - 1 && !CPU_ISSET(c, &set)) c++;
+    m.u.alloc.cpu[0] = (uint16_t)c;
+    eng_cmd(&e, &m);
+    e.n = 1;
+    nap_ms(700);
+    char p[600]; snprintf(p, sizeof p, "%s/memavail", eng_dir);
+    FILE *f = fopen(p, "w"); if (f) { fputs("307200\n", f); fclose(f); }
+    int r = eng_wait(&e, MTK_READY, &rd, 8000);
+    CHECK_EQ(r, 1);
+    if (r == 1) { CHECK_EQ(rd.type, MTK_FAIL); CHECK(strstr(rd.u.fail.why, "only 300 MB left") != NULL); }
+    CHECK(tnow() - t0 < 3.5);                                              /* 16 granules x 300 ms would be 4.8 s */
+    unsetenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS");
+    eng_finish(&e, 1);
 }
 
 static void t_eng_affinity_subset(void)
@@ -2109,6 +2162,31 @@ static void t_ctl_stop_in_alloc(void)
     unsetenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS");
     mtp_free(&p);
 }
+
+/* I-1: free memory falls below the floor while the area is set up: the run ends orange, locked or --no-lock */
+static void floor_ctl(int no_lock)
+{
+    ctl_env();
+    setenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS", "200", 1);
+    memavail_mib(8192);
+    mtest_profile p; mtest_status st; char why[200];
+    if (ctl_prof(&p, NULL, "[Step0]\nTest=own-address\nTime=100\nSequence=0\n")) return;
+    mtest_opts o = ctl_opts(2, 1);
+    o.no_lock = no_lock;
+    if (mtest_start(&p, &o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; mtp_free(&p); return; }
+    nap_ms(500);
+    memavail_mib(300);
+    ctl_finish(&st, 20);
+    CHECK_EQ(st.stopped, 1);
+    CHECK(strstr(st.end_why, "stopped to protect the desktop (only 300 MB left)") != NULL);
+    CHECK(strstr(st.end_why, "could not start") == NULL);
+    CHECK_VERDICT(&st, MTV_ORANGE, "stopped to protect the desktop");
+    unsetenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS");
+    memavail_mib(8192);
+    mtp_free(&p);
+}
+static void t_ctl_floor_locked(void) { floor_ctl(0); }
+static void t_ctl_floor_nolock(void) { floor_ctl(1); }
 
 static void t_ctl_stop_in_hold(void)
 {
@@ -3531,7 +3609,7 @@ int main(int argc, char **argv)
         { "t_eng_step_clean", t_eng_step_clean }, { "t_eng_step_fault", t_eng_step_fault }, { "t_eng_limit_256", t_eng_limit_256 },
         { "t_eng_burst_refused", t_eng_burst_refused }, { "t_eng_one_job", t_eng_one_job }, { "t_eng_sigbus", t_eng_sigbus },
         { "t_eng_sigbus_cross", t_eng_sigbus_cross }, { "t_eng_shrink", t_eng_shrink }, { "t_eng_stop_hold", t_eng_stop_hold },
-        { "t_eng_nolock", t_eng_nolock }, { "t_eng_affinity_subset", t_eng_affinity_subset }, { "t_eng_pdeathsig", t_eng_pdeathsig },
+        { "t_eng_nolock", t_eng_nolock }, { "t_eng_floor_stops", t_eng_floor_stops }, { "t_eng_affinity_subset", t_eng_affinity_subset }, { "t_eng_pdeathsig", t_eng_pdeathsig },
         { "t_eng_hooks", t_eng_hooks }, { "t_eng_alias_only_when_asked", t_eng_alias_only_when_asked },
         { "t_eng_stop_in_alloc", t_eng_stop_in_alloc }, { "t_algo_beat", t_algo_beat },
         { "t_eng_heartbeat", t_eng_heartbeat }, { "t_eng_stop_in_block", t_eng_stop_in_block },
@@ -3540,7 +3618,7 @@ int main(int argc, char **argv)
         { "t_ctl_interlock", t_ctl_interlock }, { "t_ctl_interlock_outside", t_ctl_interlock_outside },
         { "t_precheck_warnings", t_precheck_warnings }, { "t_ctl_gate_refuse", t_ctl_gate_refuse },
         { "t_ctl_gate_ask", t_ctl_gate_ask }, { "t_ctl_gate_live_cpu", t_ctl_gate_live_cpu }, { "t_ctl_own_lock", t_ctl_own_lock },
-        { "t_ctl_start_nonblocking", t_ctl_start_nonblocking }, { "t_ctl_stop_in_alloc", t_ctl_stop_in_alloc },
+        { "t_ctl_start_nonblocking", t_ctl_start_nonblocking }, { "t_ctl_stop_in_alloc", t_ctl_stop_in_alloc }, { "t_ctl_floor_locked", t_ctl_floor_locked }, { "t_ctl_floor_nolock", t_ctl_floor_nolock },
         { "t_ctl_chunk_note", t_ctl_chunk_note }, { "t_ctl_clean_standard_mini", t_ctl_clean_standard_mini },
         { "t_ctl_fault_red", t_ctl_fault_red }, { "t_ctl_skip_unavailable", t_ctl_skip_unavailable },
         { "t_ctl_watchdog", t_ctl_watchdog }, { "t_ctl_oom", t_ctl_oom }, { "t_ctl_child_signal", t_ctl_child_signal },

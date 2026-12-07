@@ -245,6 +245,7 @@ static struct {
     unsigned long long llc_bytes; int llc_fallback;
     cpu_set_t start_set; int have_set;
     int lock_stop; char lock_why[120];
+    int floor_stop; char floor_why[120];   /* the free-memory floor tripped during the set-up: no more memory is taken (atomic flag) */
     int block_delay_ms;             /* test hook SRS_TEST_MEMTEST_BLOCK_DELAY_MS: a slow unit (sleep per heartbeat block) */
     int bus_other_hit, bus_other_code, bus_other_sent; uintptr_t bus_other_addr;
     int peer_bus, peer_bus_done;    /* test hook SRS_TEST_MEMTEST_PEER_BUS=<w>: worker w's AR SIGBUS on its peer's area */
@@ -488,6 +489,18 @@ static void lock_stop(const char *fmt, ...)
     }
     pthread_mutex_unlock(&E.mu);
 }
+static void floor_stop(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void floor_stop(const char *fmt, ...)
+{
+    pthread_mutex_lock(&E.mu);
+    if (!E.floor_stop) {
+        va_list ap; va_start(ap, fmt);
+        vsnprintf(E.floor_why, sizeof E.floor_why, fmt, ap);
+        va_end(ap);
+        __atomic_store_n(&E.floor_stop, 1, __ATOMIC_RELEASE);
+    }
+    pthread_mutex_unlock(&E.mu);
+}
 static void worker_alloc(mtk_worker *wk)
 {
     size_t bytes = (size_t)E.per_mib << 20, gran = (size_t)E.gran_mib << 20;
@@ -505,11 +518,14 @@ static void worker_alloc(mtk_worker *wk)
             nap_ms(d > 100 ? 100 : d);
         }
         if (__atomic_load_n(&E.abort_alloc, __ATOMIC_ACQUIRE)) { wk->alloc_fail = 2; return; }
+        {   /* the floor, between granules, locked or not: below it no more memory is taken (spec 10.2; the desktop comes first) */
+            long av = mtest_memavail_mib();
+            if (av < 0) floor_stop("free memory could not be read");
+            else if (av < 512) floor_stop("only %ld MB left", av);
+            if (__atomic_load_n(&E.floor_stop, __ATOMIC_ACQUIRE)) { wk->alloc_fail = 3; return; }   /* before the first touch of this granule */
+        }
         if (E.lock && !__atomic_load_n(&E.lock_stop, __ATOMIC_ACQUIRE)) {
-            long av = mtest_memavail_mib();                 /* the floor, between granules */
-            if (av < 0) lock_stop("free memory could not be read");
-            else if (av < 512) lock_stop("free memory below 512 MB (%ld MB)", av);
-            else if (nolock) lock_stop("mlock refused (SRS_TEST_MEMTEST_NOLOCK)");
+            if (nolock) lock_stop("mlock refused (SRS_TEST_MEMTEST_NOLOCK)");
             else if (syscall(SYS_mlock, (char *)wk->area + off, len)) lock_stop("mlock: %s", strerror(errno));
             else wk->locked += len;
         }
@@ -958,6 +974,11 @@ static int do_alloc(const mtk_msg *a)
             if (m.type == MTK_STOP || m.type == MTK_QUIT) return -2;
             out_fail("the test area is still being set up");
         }
+    }
+    for (int i = 0; i < n; i++) if (E.w[i].alloc_fail == 2) return -2;   /* STOP first */
+    if (__atomic_load_n(&E.floor_stop, __ATOMIC_ACQUIRE)) {   /* the set-up took memory only while it was safe: nothing is tested */
+        out_fail("stopped to protect the desktop (%s)", E.floor_why);
+        return -1;
     }
     for (int i = 0; i < n; i++) {
         if (E.w[i].alloc_fail == 2) return -2;
