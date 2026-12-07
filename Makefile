@@ -245,7 +245,7 @@ BENCHTESTS := tests/bench-test.sh tests/bench-os-test.sh tests/bench-compute-tes
 # not exist; tests/gpu-tune-test.sh names its own service (srs-burnerd's test build, or a fake one)
 NO_BD_SOCKET := /nonexistent/srs-test-no-srs-burnerd.sock
 test-bench: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
-	@for t in $(BENCHTESTS); do echo "== $$t"; SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 $$t $(NATIVE)/sysreport-search || exit 1; done
+	@for t in $(BENCHTESTS); do echo "== $$t"; X=; [ "$$t" = tests/memtest-gates-test.sh ] && X=SRS_TESTING=1; env $$X SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 $$t $(NATIVE)/sysreport-search || exit 1; done
 
 # the tests that read text from outside (a service's answers, settings files) once more under AddressSanitizer and
 # UBSan: a command-line build only, made-up data only (2.6.0: a read after free() did not show in the normal build).
@@ -623,7 +623,7 @@ fuzz-memtest: tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK) $(M
 # Task 11: the gates script too, WITH srs-gui so its window rows run (the BENCHTESTS run gets the CLI binary only)
 memtest-cli: native tests/memtest-cli-test.sh tests/memtest-gates-test.sh tests/memtest-lib.sh $(wildcard tests/memtest_fixtures/*)
 	tests/memtest-cli-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
-	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/memtest-gates-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
+	SRS_TESTING=1 SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/memtest-gates-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
 .PHONY: memtest-cli
 
 # Task 10: the Memory Test tab under Xvfb on a private bus (tests/memtest-gui-test.sh): a made-up 2 x 2 PC, 32 MB areas through

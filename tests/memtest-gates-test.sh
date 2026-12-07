@@ -10,7 +10,7 @@
 #   - window (needs SRS-GUI; without it these rows print "skip (no srs-gui)"): memtest.lock held by another process -> the Stress &
 #     Burnin Start and the Cache & Memory Run are greyed and say "Memory Test"; and this window holds no bench.lock for it (L10)
 #
-#   tests/memtest-gates-test.sh SYSREPORT-SEARCH [SRS-GUI]
+#   SRS_TESTING=1 tests/memtest-gates-test.sh SYSREPORT-SEARCH [SRS-GUI]   (aborts without SRS_TESTING=1 in the environment)
 #
 # SAFETY: no real load. Fail closed: the script aborts (exit 2) before the first row unless SRS_TESTING=1, every GPU / Vulkan /
 # service fake points at a path that does not exist and HOME, XDG_* and TMPDIR are inside the scratch folder; each lock holder is
@@ -39,9 +39,10 @@ mkdir -p "$XDG_CONFIG_HOME/srs" "$XDG_STATE_HOME/srs" "$HOME/.cache/srs" "$TMPDI
 ST=$XDG_STATE_HOME/srs
 # fail closed (fix round 1): a refusal row runs a real command, so if the gate ever regresses it must still start nothing real.
 # Abort before the first row unless test mode and every fake are in place.
-mt_run true || { echo "ABORT: test mode is not set up"; exit 2; }
 abort() { echo "ABORT: $*"; exit 2; }
-[ "${SRS_TESTING:-}" = 1 ] || abort "SRS_TESTING is not 1"
+# test mode comes from the CALLER (make passes SRS_TESTING=1): checked before mt_run, which exports it itself
+[ "${SRS_TESTING:-}" = 1 ] || abort "SRS_TESTING is not 1 in the caller's environment (run it as SRS_TESTING=1 $0 ...)"
+mt_run true || abort "test mode is not set up"
 [ -z "${SRS_GPU_SOFTWARE_ONLY:-}" ] || abort "SRS_GPU_SOFTWARE_ONLY is set"
 for v in SRS_BURNERD_SOCKET SRS_HIP_LIB SRS_CUDA_LIB SRS_HIP_RTC SRS_CUDA_RTC SRS_HIP_BLAS SRS_CUDA_BLAS SRS_OPENCL_LIB SRS_CLBLAST_LIB VK_DRIVER_FILES; do
     [ -n "${!v:-}" ] || abort "$v is not set (the GPU / service fakes)"
@@ -95,6 +96,13 @@ for c in gpu gpu-burn; do
     out=$(cli "$c" --list); rc=$?
     if ! grep -q "not started" <<<"$out" && ! grep -q "Memory Test" <<<"$out"; then ok "$c --list is not refused (rc $rc)"
     else bad "$c --list: rc=$rc: $(head -c 300 <<<"$out")"; fi
+done
+# a "--list" that is an option's VALUE must not skip the gate (it would start an all-thread load): still refused, nothing starts
+for row in "work --threads --list --yes" "storage --dir --list --yes"; do
+    # shellcheck disable=SC2086
+    out=$(cli $row); rc=$?
+    if [ $rc = 2 ] && grep -q "^${row%% *}: not started - .*Memory Test" <<<"$out"; then ok "$row: still refused"
+    else bad "$row: rc=$rc: $(head -c 300 <<<"$out")"; fi
 done
 out=$(cli burn --help); rc=$?
 if [ $rc = 0 ] && ! grep -q "not started" <<<"$out"; then ok "burn --help is not refused"; else bad "burn --help: rc=$rc"; fi

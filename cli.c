@@ -6071,17 +6071,16 @@ int srs_cli_main(int argc, char **argv)
     {   /* the commands that load the PC: one at a time across SRS processes (bench.lock, see bench.h) */
         static const char *const load[] = { "burn", "bench", "ipi", "latency", "pi", "crypto", "prime", "cachemem", "storage",
                                             "os-latency", "compute", "work", "net", "gpu", "gpu-burn", "gpu-compare", NULL };
-        int k, is_load = 0, help = 0, yes = 0, list = 0, rc;
+        int k, is_load = 0, help = 0, yes = 0, rc;
         for (k = 0; load[k]; k++) if (!strcmp(cmd, load[k])) is_load = 1;
         for (k = 2; k < argc; k++) {
             if (!strcmp(argv[k], "-h") || !strcmp(argv[k], "--help")) help = 1;
             if (!strcmp(argv[k], "--yes") || !strcmp(argv[k], "-y")) yes = 1;
-            if (!strcmp(argv[k], "--list")) list = 1;   /* a listing starts no load (the gate below skips it) */
         }
         if (is_load && !help) {
             char who[100], what[300];
             int pid = 0;
-            if (!list && lg_blocked(!strcmp(cmd, "burn") ? LG_STRESS : !strncmp(cmd, "gpu", 3) ? LG_GPU : LG_BENCH, what, sizeof what)) {   /* 4.0: not beside a heavy load */
+            if (!(argc == 3 && (!strcmp(cmd, "gpu") || !strcmp(cmd, "gpu-burn")) && !strcmp(argv[2], "--list")) && lg_blocked(!strcmp(cmd, "burn") ? LG_STRESS : !strncmp(cmd, "gpu", 3) ? LG_GPU : LG_BENCH, what, sizeof what)) {   /* 4.0: not beside a heavy load */
                 fprintf(stderr, "%s: not started - %s\n", cmd, what);
                 return 2;
             }
