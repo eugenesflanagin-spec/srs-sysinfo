@@ -90,6 +90,7 @@
 { "clear-quest", "sections-tools--clearquest" },
 { "clsid", "sections-linux-os--shell-clsids" },
 { "cmos-status", "sections-machine--cmos--rtc-status" },
+{ "co-search", "sections-tools--co-search" },
 { "codepage", "sections-linux-os--code-pages" },
 { "codevice", "sections-buses-1--co-device-installers" },
 { "compatible", "sections-buses-1--compatible-ids" },

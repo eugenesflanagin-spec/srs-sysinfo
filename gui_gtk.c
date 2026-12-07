@@ -34,6 +34,8 @@
 #include "gpu_tune_quick_gui.h"
 #include "explain_gui.h"
 #include "cycler_gui.h"
+#include "co_search_gui.h"   /* 4.0 chain A: the CO Search tab */
+#include "co_run.h"          /* cor_active: one load at a time */
 #include "cycler.h"   /* cc_active: one load at a time */
 #include <glib-unix.h>   /* g_unix_signal_add: SIGTERM / SIGHUP / SIGINT end a Core Cycler run as Stop does */
 #include "gpu_tune_run.h"   /* gtr_running: an SRS Burner search (the Core Cycler waits for it) */
@@ -115,7 +117,7 @@ static int g_classic_session;  /* this run started in the classic (SIV-style) ma
 #define TS_MAXBLK 16
 static int g_opt_sort = 1;     /* Options > Sortable tables (SRSDEF.ini "Sortable Tables") */
 
-typedef enum { W_SECTION, W_IDLOOKUP, W_FIND, W_BURN, W_BENCH, W_HOME, W_CYCLER } wkind;   /* W_CYCLER: the Core Cycler tab (cycler_gui.c) */
+typedef enum { W_SECTION, W_IDLOOKUP, W_FIND, W_BURN, W_BENCH, W_HOME, W_CYCLER, W_COSEARCH } wkind;   /* W_CYCLER: the Core Cycler tab (cycler_gui.c); W_COSEARCH (4.0 A): the CO Search tab (co_search_gui.c) */
 enum { BK_BENCH, BK_IPI, BK_LAT, BK_PI, BK_CRYPTO, BK_PRIME, BK_CACHEMEM, BK_STORAGE, BK_OSLAT, BK_COMPUTE, BK_WORK, BK_NET, BK_GPU, BK_GPUBURN, BK_GPUCOMPARE, BK_LAST = BK_GPUCOMPARE };
 /* BK_GPUBURN stays for its result file and guide item: since 2.3.1 GPU Burnin is part of the Stress & Burnin window (W_BURN) */
 /* --gui-open / menu / launcher names of the 2.2 benchmark windows (the older ones are listed where they are used) */
@@ -1255,6 +1257,7 @@ static void on_destroy(GtkWidget *wid, gpointer data)
     if (w->scratch) g_object_unref(w->scratch);
     if (w->kind == W_BURN && burn_active()) { burn_stop(); burn_tick(&w->st); burn_saved(w); }
     if (w->kind == W_CYCLER) cycler_tab_stop();   /* 3.2: closing the tab stops its run (in a thread: the window keeps answering) */
+    if (w->kind == W_COSEARCH) co_search_tab_stop();   /* 4.0 A: the same (cor_stop returns at once; the tab's tick collects the end) */
     if (w->kind == W_BURN && w->gb_live[0]) g_unlink(w->gb_live);   /* GPU Burnin's live-status file (the run is over) */
     if (w->kind == W_BENCH && w->running && w->cancelp) *w->cancelp = 1;   /* closing the window stops the run */
     if (w->jobw) *w->jobw = NULL;
@@ -2447,7 +2450,7 @@ static gboolean burn_timer(gpointer data)
     w->hist[3][w->nhist] = w->st.cur.gpu_temp;
     w->nhist++;
     render_burn(w);
-    gtk_widget_set_sensitive(w->b_start, !burn_active() && !g_bench_busy && !cc_active());
+    gtk_widget_set_sensitive(w->b_start, !burn_active() && !g_bench_busy && !cc_active() && !cor_active());
     gtk_widget_set_sensitive(w->b_stop, burn_active());
     burn_sens(w);
     gtk_widget_queue_draw(w->plot);
@@ -2785,6 +2788,12 @@ static void on_burn_start(GtkWidget *x, gpointer data)
     if (cc_active()) {   /* 3.2: the Core Cycler needs the other cores idle */
         gtk_widget_error_bell(w->win);
         snprintf(w->st.status, sizeof w->st.status, "Not started: the Core Cycler is running - wait for it or press Stop on its tab");
+        render_burn(w);
+        return;
+    }
+    if (cor_active()) {   /* 4.0 A: so does the CO search */
+        gtk_widget_error_bell(w->win);
+        snprintf(w->st.status, sizeof w->st.status, "Not started: the CO search is running - wait for it or press Stop on its tab");
         render_burn(w);
         return;
     }
@@ -3354,6 +3363,7 @@ static const char *load_running(void)
     if (g_bench_busy) return g_load_name ? g_load_name : "A benchmark";
     if (burn_active()) return "Stress & Burnin";
     if (cc_active()) return "Core Cycler";   /* 3.2 */
+    if (cor_active()) return "CO Search";   /* 4.0 A */
     return NULL;
 }
 
@@ -3371,8 +3381,8 @@ static void load_ui_update(void)
             gtk_widget_set_tooltip_text(w->bm_run, busy ? tip : NULL);
             if (w->bm_runall) { gtk_widget_set_sensitive(w->bm_runall, !busy); gtk_widget_set_tooltip_text(w->bm_runall, busy ? tip : NULL); }
         } else if (w->kind == W_BURN && w->b_start && !burn_active()) {
-            gtk_widget_set_sensitive(w->b_start, !g_bench_busy && !cc_active());
-            gtk_widget_set_tooltip_text(w->b_start, g_bench_busy || cc_active() ? tip : NULL);
+            gtk_widget_set_sensitive(w->b_start, !g_bench_busy && !cc_active() && !cor_active());
+            gtk_widget_set_tooltip_text(w->b_start, g_bench_busy || cc_active() || cor_active() ? tip : NULL);
         }
     }
     if (!busy) bench_lock_release();   /* this process's bench.lock, when its run is over (Stress & Burnin ends on its own) */
@@ -3886,9 +3896,10 @@ static void on_bench_run(GtkWidget *x, gpointer data)
     benchjob *j;
     GThread *th;
     (void)x;
-    if (w->running || g_bench_busy || burn_active() || burn_gpu_running() || cc_active()) {
+    if (w->running || g_bench_busy || burn_active() || burn_gpu_running() || cc_active() || cor_active()) {
         gtk_widget_error_bell(w->win);
-        gtk_label_set_text(GTK_LABEL(w->bm_status), cc_active() ? "Not started - the Core Cycler is running; wait for it or press Stop on its tab"
+        gtk_label_set_text(GTK_LABEL(w->bm_status), cor_active() ? "Not started - the CO search is running; wait for it or press Stop on its tab"
+                           : cc_active() ? "Not started - the Core Cycler is running; wait for it or press Stop on its tab"
                            : burn_active() ? "Not started - Stress & Burnin is running"
                            : burn_gpu_running() ? "Not started - the GPU part of Stress & Burnin is still ending; try again in a moment"
                                                                   : "Not started - another benchmark is running; wait for it to finish");
@@ -5523,7 +5534,7 @@ static void ctk_install(GtkWindow *parent)
     const char *t;
     GtkWidget *d;
     int ok, rc;
-    if (g_bench_busy || burn_active() || cc_active()) {
+    if (g_bench_busy || burn_active() || cc_active() || cor_active()) {
         ctk_msg(parent, GTK_MESSAGE_WARNING, "Not now: a benchmark or burn-in is running.",
                 "Let it finish (or stop it), then install the toolkit. A package install while the GPU is under test can change the results or the libraries in use.");
         return;
@@ -5571,7 +5582,7 @@ static void ctk_install(GtkWindow *parent)
         gtk_widget_destroy(d);
     }
     if (!ok) { ctk_msg(parent, GTK_MESSAGE_INFO, "Nothing was installed.", ctk_later_hint()); return; }
-    if (g_bench_busy || burn_active() || cc_active()) { ctk_msg(parent, GTK_MESSAGE_WARNING, "Not started: a benchmark or burn-in started meanwhile.", NULL); return; }
+    if (g_bench_busy || burn_active() || cc_active() || cor_active()) { ctk_msg(parent, GTK_MESSAGE_WARNING, "Not started: a benchmark or burn-in started meanwhile.", NULL); return; }
     if (ctk_dry_run()) {
         snprintf(res, sizeof res, "SRS_CTK_DRY_RUN is set, so nothing ran. It would run: %s %s%s%s", t ? (ctk_root_tool() ? ctk_root_tool() : "sudo") : "pkexec", pl.cmd,
                  t ? " in " : "", t ? t : "");
@@ -7049,7 +7060,7 @@ static int cat_of_id(const char *id)
                                 !strcmp(base, "bench-history") || !strcmp(base, "cache-memory") || !strcmp(base, "storage-bench") ||
                                 !strcmp(base, "os-latency") || !strcmp(base, "cpu-compute") || !strcmp(base, "everyday-work") ||
                                 !strcmp(base, "net-bench") || !strcmp(base, "gpu-bench") || !strcmp(base, "gpu-burnin") || !strcmp(base, "gpu-compare") ||
-                                !strcmp(base, "burnin") || !strcmp(base, "cpu-stress") || !strcmp(base, "core-cycler"))) return CAT_BENCH;
+                                !strcmp(base, "burnin") || !strcmp(base, "cpu-stress") || !strcmp(base, "core-cycler") || !strcmp(base, "co-search"))) return CAT_BENCH;
     return CAT_TOOLS;
 }
 
@@ -7153,7 +7164,7 @@ static swin *tab_find(int cat, const char *id, int *index)
    build_bench), into the tab's box. "on" = converted; the others still open their window. ---- */
 typedef struct { const char *id; wkind k; int sub, on; } toolitem;
 static const toolitem g_toolitems[] = {
-    { "burnin", W_BURN, 3, 1 },             { "core-cycler", W_CYCLER, 0, 1 },           { "benchmark", W_BENCH, BK_BENCH, 1 },        { "cache-memory", W_BENCH, BK_CACHEMEM, 1 },
+    { "burnin", W_BURN, 3, 1 },             { "core-cycler", W_CYCLER, 0, 1 },           { "co-search", W_COSEARCH, 0, 1 },   { "benchmark", W_BENCH, BK_BENCH, 1 },        { "cache-memory", W_BENCH, BK_CACHEMEM, 1 },
     { "storage-bench", W_BENCH, BK_STORAGE, 1 }, { "os-latency", W_BENCH, BK_OSLAT, 1 },   { "cpu-compute", W_BENCH, BK_COMPUTE, 1 },
     { "everyday-work", W_BENCH, BK_WORK, 1 }, { "net-bench", W_BENCH, BK_NET, 1 },         { "gpu-bench", W_BENCH, BK_GPU, 1 },
     { "gpu-compare", W_BENCH, BK_GPUCOMPARE, 1 }, { "srs-pi", W_BENCH, BK_PI, 1 },          { "crypto-bench", W_BENCH, BK_CRYPTO, 1 },
@@ -7182,11 +7193,13 @@ static int tool_busy(const swin *t)
     if (t->kind == W_BURN) return burn_active() || burn_gpu_running();
     if (t->kind == W_BENCH) return t->running && t->cancelp;
     if (t->kind == W_CYCLER) return cycler_tab_busy();
+    if (t->kind == W_COSEARCH) return co_search_tab_busy();
     return 0;
 }
 static void tool_stop(swin *t)
 {
     if (t->kind == W_CYCLER) cycler_tab_stop();   /* 3.2: never blocks; SRS waits for it after the main loop (cycler_tab_shutdown) */
+    else if (t->kind == W_COSEARCH) co_search_tab_stop();   /* 4.0 A: never blocks (co_search_tab_shutdown waits after the main loop) */
     else if (t->kind == W_BURN) { burn_stop(); burn_tick(&t->st); burn_saved(t); }
     else if (t->kind == W_BENCH && t->running && t->cancelp) *t->cancelp = 1;
 }
@@ -7284,6 +7297,26 @@ static void cycler_changed(int running)
     load_ui_update();
 }
 static void cycler_guide(void) { open_guide(g_home ? tab_find(CAT_BENCH, "core-cycler", NULL) : NULL); }
+/* 4.0 A: what the CO Search tab needs of this window (co_search_gui.h). Another process's bench.lock is NOT refused here: the tab's Start asks
+   first (lg_ask), as the matrix says; the other loads of this window are */
+static int co_may_start(GtkWindow *parent, char *why, size_t n)
+{
+    if (g_bench_busy || burn_active() || burn_gpu_running()) {
+        snprintf(why, n, "%s is running; wait for it or press Stop on its page.",
+                 burn_active() || burn_gpu_running() ? "Stress & Burnin" : g_load_name ? g_load_name : "A benchmark");
+        return 0;
+    }
+    if (gtr_running(NULL, NULL, 0)) { snprintf(why, n, "An SRS Burner search is running - wait for it or press Stop on its page."); return 0; }
+    if (!terms_ok(parent)) { snprintf(why, n, "the load test terms were not agreed (Terms... below the controls)."); return 0; }
+    return 1;
+}
+static void co_changed(int running)
+{
+    if (running) bench_lock_take("CO Search");   /* released by load_ui_update once nothing runs */
+    load_ui_update();
+}
+static void co_guide(void) { open_guide(g_home ? tab_find(CAT_BENCH, "co-search", NULL) : NULL); }
+static void co_gates(void) { load_ui_update(); }
 static GtkWidget *header_menu_new(void);
 /* tests: Menu > Copy This Tab, as its click does (the header menu built and its entry activated) */
 static int cycler_menu_copy(void)
@@ -7311,11 +7344,12 @@ static int cycler_menu_copy(void)
    hangs never sees the signal - SRS then needs SIGKILL (the record stays "running", as after any kill) */
 static gboolean on_quit_signal(gpointer d)
 {
-    int sig = GPOINTER_TO_INT(d), run = cycler_tab_running();
+    int sig = GPOINTER_TO_INT(d), run = cycler_tab_running(), corun = co_search_tab_running();
     if (getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1"))
-        fprintf(stderr, "SRS-TEST: signal %d: %s\n", sig, run ? "stopping the Core Cycler run" : "no Core Cycler run, default action");
-    if (run) {
+        fprintf(stderr, "SRS-TEST: signal %d: %s\n", sig, run ? "stopping the Core Cycler run" : corun ? "stopping the CO search" : "no Core Cycler run, default action");
+    if (run || corun) {
         cycler_tab_shutdown();
+        co_search_tab_shutdown();   /* 4.0 A: the record says "stopped" (the wait for the service runs in a thread of its own) */
         perf_tray_shutdown();   /* take the meter icons off the tray */
     }
     fflush(NULL);
@@ -7343,7 +7377,14 @@ static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
     gtk_style_context_add_class(gtk_widget_get_style_context(page), "srs-compact");
     g_object_set_data(G_OBJECT(page), "swin", t);
     t->page = page;
-    if (t->kind == W_CYCLER) {   /* 3.2: the Core Cycler: its own controls, table and buttons (cycler_gui.c) */
+    if (t->kind == W_COSEARCH) {   /* 4.0 A: the CO Search: its own controls, table and buttons (co_search_gui.c) */
+        static const co_search_hooks h = { co_may_start, co_changed, load_running, co_guide, clip_redacted, cycler_menu_copy, co_gates };
+        GtkWidget *cy, *ctl;
+        co_search_tab_hooks(&h);
+        cy = co_search_tab_build();
+        if ((ctl = g_object_get_data(G_OBJECT(cy), "srs-controls"))) terms_notice(ctl);
+        gtk_box_pack_start(GTK_BOX(page), cy, TRUE, TRUE, 0);
+    } else if (t->kind == W_CYCLER) {   /* 3.2: the Core Cycler: its own controls, table and buttons (cycler_gui.c) */
         static const cycler_hooks h = { cycler_may_start, cycler_changed, load_running, cycler_guide, clip_redacted, cycler_menu_copy };
         GtkWidget *cy, *ctl;
         cycler_tab_hooks(&h);
@@ -8399,7 +8440,7 @@ static void on_hmenu(GtkMenuItem *mi, gpointer d)
     const char *t = d;
     swin *tab = home_cur_tab();
     (void)mi;
-    if (!strcmp(t, "copy")) { if (tab && tab->kind == W_CYCLER) cycler_tab_copy(); else if (tab && pr_is(tab)) tab_copy(tab); else if (tab) copy_all(tab); }
+    if (!strcmp(t, "copy")) { if (tab && tab->kind == W_CYCLER) cycler_tab_copy(); else if (tab && tab->kind == W_COSEARCH) co_search_tab_copy(); else if (tab && pr_is(tab)) tab_copy(tab); else if (tab) copy_all(tab); }
     else if (!strcmp(t, "quit")) { if (g_main && srs_quit_ok()) gtk_widget_destroy(g_main->win); }
     else if (!strcmp(t, "about")) open_item("about");
     else if (!strcmp(t, "guide")) open_guide(tab);
@@ -9106,6 +9147,7 @@ int main(int argc, char **argv)
     }
     gtk_main();
     cycler_tab_shutdown();   /* 3.2: a Core Cycler Stop under way ends first, so its record says "stopped" */
+    co_search_tab_shutdown();   /* 4.0 A: so does a CO search */
     perf_tray_shutdown();   /* take the meter icons off the tray */
     return 0;
 }
