@@ -14,6 +14,7 @@
 
 #include "burner_fan.h"
 #include "burner_plan.h"
+#include "cpu_smu.h"
 
 #include <stddef.h>
 
@@ -131,5 +132,31 @@ int bd_cpu_agreement_ok(int accepted, int need, char *why, size_t n);
    byte for byte - chain D's four limit lines included. Writes at most outn bytes (no NUL) to out and returns their count,
    or -1 when out is too small. bd_cpu_conf_put in srs_burnerd.c reads the file under the trust checks, calls this, and writes */
 int bd_cpu_conf_edit(const char *in, size_t inlen, const char *key, const char *value, char *out, size_t outn);
+
+/* ==== chain D (4.0 CPU writes, Task 5): the four PBO limit keys of cpu.conf - appended; bd_parse_cpu_conf above is A's and unchanged ==== */
+/* the defaults (design 5.3) and the floors in code (owner Q-D4): a cpu_*_max below its floor is refused; BD_LIM_TCTL_PARSE_MAX is
+   the bound --set-limit and the parser check for Tctl (the service checks the fused Tjmax itself when a CPU session begins) */
+#define BD_LIM_DEFAULT_PPT 1000
+#define BD_LIM_DEFAULT_TDC 500
+#define BD_LIM_DEFAULT_EDC 500
+#define BD_LIM_TCTL_PARSE_MAX 115
+#define BD_LIM_FLOOR_PPT 40
+#define BD_LIM_FLOOR_TDC 30
+#define BD_LIM_FLOOR_EDC 40
+#define BD_LIM_FLOOR_TCTL 60
+typedef struct { int lim_max[CS_LIM_N], lim_set[CS_LIM_N]; } bd_cpu_lim;
+/* per limit (CS_LIM_*): the default (W, A, A; Tctl 0 = "no line": the fused Tjmax, read when a session begins),
+   the floor, the cpu.conf key ("cpu_ppt_max" ...) and the --set-limit name ("cpu-ppt-max" ...); unknown which: 0 / NULL */
+int bd_lim_default(int which);
+int bd_lim_floor(int which);
+const char *bd_lim_key(int which);
+const char *bd_lim_name(int which);
+/* the text of cpu.conf with only D's four keys read (A's parser has already refused repeats and unknown keys): a whole number that
+   goes through cs_lim_arg (PPT, TDC, EDC: 10 to 1000) or lies in 60 .. 115 (Tctl), and is not below its floor. l->lim_max = the value
+   or the default, l->lim_set = 1 when the file holds the key. buf is NOT changed and must be the text as read: A's
+   bd_parse_cpu_conf cuts its buffer at the newlines, so call bd_cpu_conf_unsplit after it. 0 = fine, -1 = not (why) */
+int bd_parse_cpu_conf_lim(const char *buf, bd_cpu_lim *l, const char *file, char *why, size_t n);
+/* puts the newlines back in a buffer of got bytes that bd_parse_cpu_conf has cut (it ends each line with a NUL; the text had no NUL) */
+void bd_cpu_conf_unsplit(char *buf, size_t got);
 
 #endif

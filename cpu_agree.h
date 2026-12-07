@@ -20,7 +20,7 @@
 #ifndef CPU_AGREE_H
 #define CPU_AGREE_H
 
-#define CPU_AGREEMENT_VERSION 1
+#define CPU_AGREEMENT_VERSION 2
 #define CPU_STR_(x) #x
 #define CPU_STR(x) CPU_STR_(x)
 /* the administrator's option, built from the version above, for every text that names it */
@@ -50,6 +50,22 @@ static const struct { const char *head, *text; } cpu_agreement[] = {
           "across a restart: a full restart of the PC brings back the values of your BIOS." },
     { "Tested on one PC.", "This was tried by its author on a single PC with a single kind of processor. SRS writes only to "
           "the processors it knows how to write to, and shows the others read-only. Yours may behave differently." },
+    /* ==== chain D (4.0 CPU writes, Task 5): version 2 widens the text. The paragraphs below are appended; the owner approves the
+       whole text at step D-1. No paragraph about fans. ==== */
+    { "What this covers from version 2.", "Besides the Curve Optimizer, this agreement now covers the other CPU controls SRS can "
+          "change: Curve Optimizer values you set by hand, the power, current and temperature limits (PPT, TDC, EDC and Tctl), "
+          "boost on or off, the energy preference, the highest clock the CPU may use, and saved profiles of these. They change "
+          "how your processor behaves, through the same System Management Unit (SMU) and the same Linux settings files. An "
+          "acceptance of the older text (version 1) does not cover them: you accept this text again." },
+    { "Limits and boost.", "A lower limit makes the CPU slower, because it has less power, current or heat to work with. A "
+          "higher limit lets it use more, and that makes more heat: a cooler that cannot keep up makes the CPU slow itself down "
+          "or, in the worst case, switch the PC off to protect itself. SRS never raises a voltage, a boost clock or the scalar. "
+          "Switching boost off or setting a lower highest clock only makes the CPU slower." },
+    { "Back after a restart.", "Everything SRS changes in these controls is back at the BIOS values after a restart of the PC, "
+          "and SRS's service puts the values back when the session ends or the SRS window closes." },
+    { "Profiles.", "A saved profile is applied only when you press Apply. It is never applied at start-up and never by itself." },
+    { "What was tested.", "These controls were tested on one PC (Ryzen 7 7800X3D). Another processor may behave differently, "
+          "and SRS shows the ones it does not know how to write to as read-only." },
     { NULL, NULL }
 };
 #endif

@@ -1,0 +1,4 @@
+cpu_agreement = 2
+cpu_ppt_max = 30
+cpu_tdc_max = 20
+cpu_tctl_max = 55

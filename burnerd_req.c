@@ -573,3 +573,78 @@ int bd_cpu_conf_edit(const char *in, size_t inlen, const char *key, const char *
 #undef PUT
     return (int)o;
 }
+
+/* ------------------------------------------------------------------ chain D (4.0 CPU writes, Task 5): the four PBO limit keys of cpu.conf */
+/* (the codename of the one CPU the limit messages are confirmed for: desktop Raphael, cpu_smu_msgs.c; the range check of every
+   limit value read from the file is cs_lim_arg's - the same one the write path uses - then the floor in code) */
+#define BD_LIM_CODENAME 20
+static const char *const lim_keys[CS_LIM_N] = { "cpu_ppt_max", "cpu_tdc_max", "cpu_edc_max", "cpu_tctl_max" };
+static const char *const lim_names[CS_LIM_N] = { "cpu-ppt-max", "cpu-tdc-max", "cpu-edc-max", "cpu-tctl-max" };
+static const char *const lim_units[CS_LIM_N] = { "W", "A", "A", "C" };
+
+/* no default for Tctl: no line = the CPU's fused maximum, read when a CPU session begins (0 here) */
+int bd_lim_default(int which)
+{
+    static const int d[CS_LIM_N] = { BD_LIM_DEFAULT_PPT, BD_LIM_DEFAULT_TDC, BD_LIM_DEFAULT_EDC, 0 };
+    return which >= 0 && which < CS_LIM_N ? d[which] : 0;
+}
+
+int bd_lim_floor(int which)
+{
+    static const int f[CS_LIM_N] = { BD_LIM_FLOOR_PPT, BD_LIM_FLOOR_TDC, BD_LIM_FLOOR_EDC, BD_LIM_FLOOR_TCTL };
+    return which >= 0 && which < CS_LIM_N ? f[which] : 0;
+}
+
+const char *bd_lim_key(int which) { return which >= 0 && which < CS_LIM_N ? lim_keys[which] : NULL; }
+const char *bd_lim_name(int which) { return which >= 0 && which < CS_LIM_N ? lim_names[which] : NULL; }
+
+void bd_cpu_conf_unsplit(char *buf, size_t got)
+{
+    size_t i;
+    for (i = 0; i < got; i++) if (!buf[i]) buf[i] = '\n';
+}
+
+int bd_parse_cpu_conf_lim(const char *buf, bd_cpu_lim *l, const char *file, char *why, size_t n)
+{
+    const char *p = buf;
+    int i;
+    for (i = 0; i < CS_LIM_N; i++) { l->lim_max[i] = bd_lim_default(i); l->lim_set[i] = 0; }
+    while (*p) {
+        const char *ln = p, *e, *v;
+        size_t ll = strcspn(p, "\n"), kl;
+        char val[64];
+        long x;
+        unsigned arg;
+        p += ll + (p[ll] ? 1 : 0);
+        while (ll && (*ln == ' ' || *ln == '\t')) { ln++; ll--; }
+        if (!ll || *ln == '#' || (*ln == '\r' && ll == 1)) continue;
+        e = ln + strcspn(ln, " \t=\n");
+        kl = (size_t)(e - ln);
+        for (i = 0; i < CS_LIM_N; i++)
+            if (kl == strlen(lim_keys[i]) && !strncmp(ln, lim_keys[i], kl)) break;
+        if (i == CS_LIM_N) continue;   /* A's keys (and A's parser has refused every unknown one) */
+        v = e + strspn(e, " \t");
+        if (v >= ln + ll || *v != '=') { snprintf(why, n, "%s in %s must be \"name = value\"", lim_keys[i], file); return -1; }
+        v++;
+        if ((size_t)(ln + ll - v) >= sizeof val) { snprintf(why, n, "%s in %s is not a number", lim_keys[i], file); return -1; }
+        memcpy(val, v, (size_t)(ln + ll - v));
+        val[ln + ll - v] = 0;
+        if (l->lim_set[i] || !cpu_whole(val, &x)) {
+            snprintf(why, n, "%s in %s must appear once and be a whole number", lim_keys[i], file);
+            return -1;
+        }
+        if (x < 10 || x > (i == CS_LIM_TCTL ? BD_LIM_TCTL_PARSE_MAX : 1000) ||
+            (i != CS_LIM_TCTL && cs_lim_arg(BD_LIM_CODENAME, i, (int)x, &arg))) {
+            snprintf(why, n, "%s in %s must be a whole number from 10 to %d (%s)", lim_keys[i], file, i == CS_LIM_TCTL ? BD_LIM_TCTL_PARSE_MAX : 1000, lim_units[i]);
+            return -1;
+        }
+        if (x < bd_lim_floor(i)) {
+            snprintf(why, n, "%s in %s is %ld %s: below the lowest SRS writes (lowest %d %s)", lim_keys[i], file, x, lim_units[i], bd_lim_floor(i), lim_units[i]);
+            return -1;
+        }
+        l->lim_max[i] = (int)x;
+        l->lim_set[i] = 1;
+    }
+    *why = 0;
+    return 0;
+}

@@ -921,6 +921,110 @@ static void t_dispatch_ext(void)
 }
 #undef TOK
 
+/* ------------------------------------------------------------------ chain D Task 5 (4.0): the PBO limit keys of cpu.conf, read by D's own parser */
+static int cpu_lim_parse(const char *text, bd_cpu_lim *l, char *why, size_t n)
+{
+    char b[1024];
+    snprintf(b, sizeof b, "%s", text);
+    why[0] = 0;
+    return bd_parse_cpu_conf_lim(b, l, "cpu.conf", why, n);
+}
+
+static void t_cpu_conf_limits_ok(void)
+{
+    char why[300], b[1024];
+    bd_cpu_lim l;
+    int agr = -1, fl = 0, fs = 0;
+    const char *t = "cpu_agreement = 2\ncpu_ppt_max = 150\ncpu_tctl_max = 85\n";
+    /* through A's parser first (it edits the buffer in place), then D's: D's gets the buffer put back (bd_cpu_conf_unsplit) */
+    snprintf(b, sizeof b, "%s", t);
+    checks++;
+    if (bd_parse_cpu_conf(b, &agr, &fl, &fs, "cpu.conf", why, sizeof why) || agr != 2) { printf("  FAIL  t_cpu_conf_limits_ok: A's parse (%s)\n", why); fails++; }
+    bd_cpu_conf_unsplit(b, strlen(t));
+    checks++;
+    if (strcmp(b, t)) { printf("  FAIL  t_cpu_conf_limits_ok: the buffer is not put back after A's parse\n"); fails++; }
+    checks++;
+    if (bd_parse_cpu_conf_lim(b, &l, "cpu.conf", why, sizeof why) || l.lim_set[CS_LIM_PPT] != 1 || l.lim_max[CS_LIM_PPT] != 150 || l.lim_set[CS_LIM_TCTL] != 1 ||
+        l.lim_max[CS_LIM_TCTL] != 85 || l.lim_set[CS_LIM_TDC] || l.lim_set[CS_LIM_EDC] || l.lim_max[CS_LIM_TDC] != BD_LIM_DEFAULT_TDC ||
+        l.lim_max[CS_LIM_EDC] != BD_LIM_DEFAULT_EDC) { printf("  FAIL  t_cpu_conf_limits_ok: D's parse (%s)\n", why); fails++; }
+    /* the ends: the floors and the top of each range, and a CRLF file */
+    checks++;
+    if (cpu_lim_parse("cpu_ppt_max = 40\ncpu_tdc_max = 30\ncpu_edc_max = 40\ncpu_tctl_max = 60\n", &l, why, sizeof why) || l.lim_max[0] != 40 || l.lim_max[1] != 30 || l.lim_max[2] != 40 || l.lim_max[3] != 60 ||
+        cpu_lim_parse("cpu_ppt_max = 1000\r\ncpu_tdc_max = 500\r\ncpu_edc_max = 500\r\ncpu_tctl_max = 115\r\n", &l, why, sizeof why) || l.lim_max[0] != 1000 || l.lim_max[3] != 115)
+        { printf("  FAIL  t_cpu_conf_limits_ok: the ends (%s)\n", why); fails++; }
+    /* nothing set: every limit at its default */
+    checks++;
+    if (cpu_lim_parse("cpu_agreement = 2\n", &l, why, sizeof why) || l.lim_set[0] || l.lim_set[1] || l.lim_set[2] || l.lim_set[3] || l.lim_max[0] != BD_LIM_DEFAULT_PPT) { printf("  FAIL  t_cpu_conf_limits_ok: none set\n"); fails++; }
+}
+
+static void t_cpu_conf_limits_bad(void)
+{
+    static const struct { const char *t, *why; } B[] = {
+        { "cpu_ppt_max = 0\n", "cpu_ppt_max" },
+        { "cpu_ppt_max = 30\n", "lowest 40" },               /* below the floor (L13) */
+        { "cpu_ppt_max = 1001\n", "cpu_ppt_max" },
+        { "cpu_tdc_max = 29\n", "lowest 30" },
+        { "cpu_edc_max = 39\n", "lowest 40" },
+        { "cpu_edc_max = 501x\n", "cpu_edc_max" },
+        { "cpu_tctl_max = 200\n", "cpu_tctl_max" },
+        { "cpu_tctl_max = 116\n", "cpu_tctl_max" },
+        { "cpu_tctl_max = 59\n", "lowest 60" },
+        { "cpu_tctl_max = 55\n", "lowest 60" },
+        { "cpu_ppt_max = 150 junk\n", "cpu_ppt_max" },       /* trailing garbage */
+        { "cpu_ppt_max = -5\n", "cpu_ppt_max" },
+        { "cpu_ppt_max =\n", "cpu_ppt_max" },
+    };
+    size_t i;
+    char why[300];
+    bd_cpu_lim l;
+    for (i = 0; i < sizeof B / sizeof B[0]; i++) {
+        checks++;
+        if (!cpu_lim_parse(B[i].t, &l, why, sizeof why) || !strstr(why, B[i].why)) { printf("  FAIL  t_cpu_conf_limits_bad %zu: '%s' -> '%s' (wanted a refusal with '%s')\n", i, B[i].t, why, B[i].why); fails++; }
+    }
+    /* A's parser still refuses a duplicate and an unknown key, as before */
+    {
+        char b[200];
+        int agr, fl, fs;
+        snprintf(b, sizeof b, "cpu_ppt_max = 150\ncpu_ppt_max = 150\n");
+        checks++;
+        if (!bd_parse_cpu_conf(b, &agr, &fl, &fs, "cpu.conf", why, sizeof why)) { printf("  FAIL  t_cpu_conf_limits_bad: A's parser accepts a duplicate\n"); fails++; }
+        snprintf(b, sizeof b, "cpu_fan_min = 30\n");
+        checks++;
+        if (!bd_parse_cpu_conf(b, &agr, &fl, &fs, "cpu.conf", why, sizeof why)) { printf("  FAIL  t_cpu_conf_limits_bad: A's parser accepts cpu_fan_min\n"); fails++; }
+    }
+}
+
+static void t_cpu_conf_a_file(void)
+{
+    char b[200], why[300];
+    bd_cpu_lim l;
+    int agr = -1, fl = 0, fs = -1, i;
+    snprintf(b, sizeof b, "cpu_agreement = 1\ncpu_co_floor = -40\n");
+    checks++;
+    if (bd_parse_cpu_conf(b, &agr, &fl, &fs, "cpu.conf", why, sizeof why) || agr != 1 || fl != -40 || fs != 1) { printf("  FAIL  t_cpu_conf_a_file: A's parse changed (%d %d %d)\n", agr, fl, fs); fails++; }
+    bd_cpu_conf_unsplit(b, strlen("cpu_agreement = 1\ncpu_co_floor = -40\n"));
+    checks++;
+    if (bd_parse_cpu_conf_lim(b, &l, "cpu.conf", why, sizeof why)) { printf("  FAIL  t_cpu_conf_a_file: D's parse of A's file (%s)\n", why); fails++; }
+    for (i = 0; i < CS_LIM_N; i++) {
+        checks++;
+        if (l.lim_set[i]) { printf("  FAIL  t_cpu_conf_a_file: limit %d reads as set\n", i); fails++; }
+    }
+}
+
+static void t_cpu_conf_a_fixtures(void)
+{
+    /* D's own fixture with the in-range values A's fixtures use (150 / 100 / 150 / 85); A's fixtures are not read */
+    char why[300];
+    bd_cpu_lim l;
+    checks++;
+    if (cpu_lim_parse("cpu_agreement = 2\ncpu_co_floor = -35\ncpu_ppt_max = 150\ncpu_tdc_max = 100\ncpu_edc_max = 150\ncpu_tctl_max = 85\n", &l, why, sizeof why) ||
+        l.lim_max[CS_LIM_PPT] != 150 || l.lim_max[CS_LIM_TDC] != 100 || l.lim_max[CS_LIM_EDC] != 150 || l.lim_max[CS_LIM_TCTL] != 85 ||
+        !l.lim_set[0] || !l.lim_set[1] || !l.lim_set[2] || !l.lim_set[3]) { printf("  FAIL  t_cpu_conf_a_fixtures: %s\n", why); fails++; }
+    /* the agreement of this build is 2 (a v1 acceptance never unlocks a write: bd_cpu_agreement_ok compares it with the constant) */
+    checks++;
+    if (BD_CPU_AGREEMENT_VERSION != 2 || bd_cpu_agreement_ok(1, BD_CPU_AGREEMENT_VERSION, why, sizeof why) || !strstr(why, "version 1")) { printf("  FAIL  t_cpu_conf_a_fixtures: version 1 unlocks (%s)\n", why); fails++; }
+}
+
 int main(void)
 {
     static char big[BD_MAX_LINE + 10];
@@ -1307,6 +1411,7 @@ int main(void)
     }
     t_cpu_conf_ok(); t_cpu_conf_reserved(); t_cpu_conf_version_param(); t_cpu_conf_bad(); t_settings_unchanged(); t_conf_put(); t_floor_warning();
     t_parse_cpu_methods(); t_bcp_record_ok(); t_dispatch_ext(); t_begin_no_thread();
+    t_cpu_conf_limits_ok(); t_cpu_conf_limits_bad(); t_cpu_conf_a_file(); t_cpu_conf_a_fixtures();   /* chain D Task 5 */
     printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
     return fails ? 1 : 0;
 }

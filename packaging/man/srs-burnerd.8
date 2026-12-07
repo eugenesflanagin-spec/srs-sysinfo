@@ -1125,7 +1125,7 @@ take only this user off the list, and remove this user's start-up profile (the r
 the service stays on for the others (and the NVIDIA drop-in, if any, keeps the form the agreement calls for).
 .TP
 .B \-\-accept\-cpu\-agreement=\fIV\fR
-(4.0; the text is a DRAFT until the owner approves it) With
+(4.0; the text is a DRAFT until the owner approves it; version 2 widens it to manual Curve Optimizer values, the PBO limits, boost, the energy preference, the highest clock and profiles, and a version 1 acceptance in cpu.conf no longer unlocks any CPU change: accept the new text) With
 .BR \-\-setup :
 accept the CPU Curve Optimizer agreement (V = the version this build shows,
 .B srs-burnerd \-\-cpu\-agreement\-version
@@ -1195,7 +1195,33 @@ know only the three GPU limits. Below \-30 (past the default) it shows the stron
 as the GPU floor does; this is the administrator's limit, a window may only ask for a stricter floor for one search.
 A value of \-30 or
 .B cpu-co-floor=default
-removes the line. There is no power-limit setting: the power limit is never above the card's own maximum.
+removes the line. (4.0, chain D)
+.BI cpu-ppt-max= W ,
+.BI cpu-tdc-max= A ,
+.BI cpu-edc-max= A
+and
+.BI cpu-tctl-max= C
+are the highest PBO limits the service sets for the CPU (package power, sustained current, peak current and temperature limit).
+They live in
+.I cpu.conf
+(lines
+.BR cpu_ppt_max ", " cpu_tdc_max ", " cpu_edc_max " and " cpu_tctl_max ),
+never in the limits file. PPT, TDC and EDC take 10 .. 1000 and the defaults are 1000 W, 500 A and 500 A: above the default (only TDC and EDC can
+go there) the strong warning is shown and
+.B \-\-i\-accept\-the\-risk
+is needed, a lower value needs nothing. The floors are fixed in the program: 40 W, 30 A, 40 A and 60 C; a value below its floor is refused,
+and a
+.I cpu.conf
+that holds one is not trusted (every CPU change is refused). Tctl takes 60 .. 115 and never needs the risk flag: it is only a bound on what the
+service accepts, and the service never lets Tctl go above the CPU's fused maximum, which it reads when a CPU session begins (no line = the fused
+maximum). \-\-set\-limit and \-\-limits only read and write
+.I cpu.conf
+and send nothing to the SMU. There is no co-ceiling setting: the Curve Optimizer is never written above 0
+.RB ( \-\-limits
+prints "co-ceiling 0 (fixed)"). The value
+.B default
+removes the line. \-\-remove keeps these lines.
+There is no power-limit setting for the card: the power limit is never above the card's own maximum.
 Must run as root (pkexec: the administrator password is the proof that a person asked). Making a limit
 stricter needs nothing more. Moving it past its default shows a strong warning and needs
 .BR \-\-i\-accept\-the\-risk ;
@@ -1330,9 +1356,11 @@ and
 .BI "cpu_agreement = " V
 and/or
 .BI "cpu_co_floor = " N
-(\-50 .. 0), each at most once, and the four keys 4.0's chain D reserves
+(\-50 .. 0), each at most once, and the four limit keys
 .RB ( cpu_ppt_max ", " cpu_tdc_max ", " cpu_edc_max ", " cpu_tctl_max ,
-whole numbers, each at most once; this version ignores their values). It is trusted only under the same checks as the
+whole numbers, each at most once, written by
+.BR \-\-set\-limit\ cpu\-ppt\-max ;
+PPT, TDC and EDC 10 .. 1000 and Tctl 60 .. 115, none below its floor of 40 W, 30 A, 40 A and 60 C). It is trusted only under the same checks as the
 limits file: in a folder only root may write, a plain file (no symbolic link), owned by root, writable by root only, no
 NUL byte, at most 4096 bytes, and only the keys above. Otherwise the service refuses every CPU change,
 .B \-\-limits

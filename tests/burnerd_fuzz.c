@@ -651,6 +651,30 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                 if (!bd_parse_cpu_conf(text, &ca, &cf, &cfs, "fuzz-cpu.conf", err, sizeof err)) {
                     if (ca < 0 || ca > 1000000 || cf > 0 || cf < BP_CPU_FLOOR_LOWEST || (cfs != 0 && cfs != 1) || (!cfs && cf != BP_CPU_FLOOR_DEFAULT)) abort();
                 } else if (!err[0]) abort();
+                {   /* (chain D, Task 5) D's own parser of the four limit keys: a trusted result is in range and not below its floor; the text is not
+                       changed; after A's parse (which cuts the buffer at the newlines) and bd_cpu_conf_unsplit it gives the same answer */
+                    bd_cpu_lim l1, l2;
+                    int k, r1, r2;
+                    memcpy(text, data, size);
+                    text[size] = 0;
+                    r1 = bd_parse_cpu_conf_lim(text, &l1, "fuzz-cpu.conf", err, sizeof err);
+                    if (memcmp(text, data, size) || text[size]) abort();
+                    if (!r1) {
+                        for (k = 0; k < CS_LIM_N; k++) {
+                            if ((l1.lim_set[k] != 0 && l1.lim_set[k] != 1) || (l1.lim_set[k] && (l1.lim_max[k] < bd_lim_floor(k) || l1.lim_max[k] > (k == CS_LIM_TCTL ? BD_LIM_TCTL_PARSE_MAX : 1000))) ||
+                                (!l1.lim_set[k] && l1.lim_max[k] != bd_lim_default(k))) abort();
+                        }
+                    } else if (!err[0]) abort();
+                    if (!memchr(data, 0, size)) {
+                        int ca2, cf2, cfs2;
+                        r2 = bd_parse_cpu_conf(text, &ca2, &cf2, &cfs2, "fuzz-cpu.conf", err, sizeof err);
+                        bd_cpu_conf_unsplit(text, size);
+                        if (memcmp(text, data, size)) abort();   /* put back exactly, whatever A's parser did */
+                        if (!r2) {
+                            if (bd_parse_cpu_conf_lim(text, &l2, "fuzz-cpu.conf", err, sizeof err) != r1) abort();
+                        }
+                    }
+                }
                 if (size < 3000) {
                     int en = bd_cpu_conf_edit((const char *)data, size, "cpu_co_floor", "-40", out, sizeof out);
                     if (en < -1 || en > (int)sizeof out) abort();

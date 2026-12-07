@@ -1,0 +1,6 @@
+cpu_agreement = 2
+cpu_co_floor = -35
+cpu_ppt_max = 150
+cpu_tdc_max = 100
+cpu_edc_max = 150
+cpu_tctl_max = 85

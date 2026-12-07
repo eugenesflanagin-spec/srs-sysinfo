@@ -15,6 +15,7 @@
 
 #include "burner_plan.h"
 #include "burnerd_req.h"
+#include "cpu_smu.h"
 
 #include <stddef.h>
 
@@ -32,7 +33,7 @@
    /etc/srs-burner/cpu.conf must hold "cpu_agreement = <this>" (written only by srs-burnerd --setup --accept-cpu-agreement=<this>) or
    every CPU write is refused. A parameter, never a literal: chain D bumps it to 2 (the unit test is also built with it at 2) */
 #ifndef BD_CPU_AGREEMENT_VERSION
-#define BD_CPU_AGREEMENT_VERSION 1
+#define BD_CPU_AGREEMENT_VERSION 2
 #endif
 
 typedef struct {
@@ -51,6 +52,9 @@ typedef struct {
     char conf_why[300];             /* why not */
     int floor;                      /* the CPU CO floor in force (BP_CPU_FLOOR_DEFAULT when not set), counts */
     char floor_source[12];          /* "default" or "file" */
+    /* ==== chain D (4.0, Task 5): the PBO limit keys of cpu.conf, read by bd_parse_cpu_conf_lim (burnerd_req.c); appended at the END ==== */
+    int lim_max[CS_LIM_N];          /* the administrator's maximum per limit (W, A, A, C), in force; the default when not set */
+    char lim_source[CS_LIM_N][12];  /* "default" or "file" (no tjmax here: the service reads it once per CPU session begin) */
 } bd_cpu_gates;
 
 typedef struct {

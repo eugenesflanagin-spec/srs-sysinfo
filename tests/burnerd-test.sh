@@ -374,6 +374,82 @@ SRS_BURNERD_STATE=$BPC "$BIN" --remove >"$TMP/rc2" 2>&1; rc=$?
 rm -f "$CPUC"; "$BIN" --setup --user "$(id -un)" --accept-cpu-agreement=$V >/dev/null 2>&1
 "$BIN" --remove >/dev/null 2>&1; [ ! -e "$CPUC" ] && ok "remove-cpu: a cpu.conf that held only the agreement goes with it" || bad "cpu.conf left with nothing in it"
 rm -rf "$BPC" "$TBD2" "$CPUC" "$LIMF" "$CONF"; allow "$ME"
+
+echo "== (4.0 chain D, Task 5) CPU agreement 2 and the PBO limit keys of cpu.conf"
+[ "$V" = 2 ] && ok "agreement version is 2 (CPU_AGREEMENT_VERSION = BD_CPU_AGREEMENT_VERSION)" || bad "the CPU agreement version is '$V', not 2"
+"$BIN" --cpu-agreement 2>&1 | tr '\n' ' ' | sed -E 's/ +/ /g' >"$TMP/ca2"   # (the text is wrapped at 112 columns: one line for the greps)
+grep -q "tested on one PC (Ryzen 7 7800X3D)" "$TMP/ca2" && grep -q "never raises a voltage, a boost clock or the scalar" "$TMP/ca2" && grep -q "only when you press Apply" "$TMP/ca2" \
+    && grep -q "back at the BIOS values after a restart" "$TMP/ca2" && ! grep -qi "fan" "$TMP/ca2" && ok "agreement 2 text: widened, one tested PC, no fan paragraph" || { bad "agreement 2 text"; cat "$TMP/ca2"; }
+dline() { grep -E "^cpu_$1_max = " "$CPUC"; }
+# -- agreement-v1-not-enough
+printf 'cpu_agreement = 1\n' >| "$CPUC"; chmod 644 "$CPUC"
+"$BIN" --limits >"$TMP/v1" 2>&1
+grep -q "CPU agreement .*not accepted (version 1; this build needs $V)" "$TMP/v1" && grep -q "you accepted an older text (version 1); accept the new one" "$TMP/v1" \
+    && ok "agreement-v1-not-enough: a cpu.conf with version 1 is 'not accepted (version 1; this build needs $V)', the older text named" || { bad "agreement-v1-not-enough"; cat "$TMP/v1"; }
+printf 'cpu_agreement = %s\n' "$V" >| "$CPUC"
+"$BIN" --limits >"$TMP/v2" 2>&1
+grep -q "CPU agreement .*accepted (version $V)" "$TMP/v2" && ! grep -q "older text" "$TMP/v2" && ok "... and version $V is accepted" || { bad "version $V accepted"; cat "$TMP/v2"; }
+# -- set-ppt-max
+rm -f "$CPUC"; printf 'voltage_floor_mv = -120\n' >| "$LIMF"; chmod 644 "$LIMF"; cp "$LIMF" "$TMP/limits.keep2"
+"$BIN" --set-limit cpu-ppt-max=150 >"$TMP/p1" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(dline ppt)" = "cpu_ppt_max = 150" ] && ! grep -q "RAISE" "$TMP/p1" && ok "set-ppt-max: =150 (tighter) is accepted at once, no warning" || { bad "ppt 150: exit $rc"; cat "$TMP/p1" "$CPUC"; }
+"$BIN" --set-limit cpu-ppt-max=1200 --i-accept-the-risk >"$TMP/p2" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "must be 40 .. 1000 W" "$TMP/p2" && [ "$(dline ppt)" = "cpu_ppt_max = 150" ] && ok "=1200: out of range even with the risk flag (cs_lim_arg's top is 1000 W), exit 2, the line as it was" || { bad "ppt 1200: exit $rc"; cat "$TMP/p2"; }
+"$BIN" --set-limit cpu-tdc-max=800 >"$TMP/t1" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "RAISE THE CPU'S TDC LIMIT ABOVE ITS DEFAULT" "$TMP/t1" && grep -q "i-accept-the-risk" "$TMP/t1" && [ -z "$(dline tdc)" ] \
+    && ok "cpu-tdc-max=800 (above the default 500 A) without --i-accept-the-risk: the warning, refused, nothing written" || { bad "tdc 800 without the flag: exit $rc"; cat "$TMP/t1" "$CPUC"; }
+"$BIN" --set-limit cpu-tdc-max=800 --i-accept-the-risk >"$TMP/t2" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(dline tdc)" = "cpu_tdc_max = 800" ] && grep -q "RAISE THE CPU'S TDC" "$TMP/t2" && ok "... accepted with it (the warning shown)" || { bad "tdc 800 with the flag: exit $rc"; cat "$TMP/t2"; }
+"$BIN" --set-limit cpu-tdc-max=500 >/dev/null 2>&1; [ -z "$(dline tdc)" ] && ok "cpu-tdc-max=500 is the default: no line is kept" || bad "tdc 500 left a line"
+"$BIN" --set-limit cpu-edc-max=700 --i-accept-the-risk >/dev/null 2>&1; "$BIN" --set-limit cpu-edc-max=default >"$TMP/e1" 2>&1; rc=$?
+[ $rc = 0 ] && [ -z "$(dline edc)" ] && ok "=default removes the line" || { bad "edc default: exit $rc"; cat "$TMP/e1" "$CPUC"; }
+"$BIN" --set-limit cpu-ppt-max=30 >"$TMP/p3" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "lowest 40 W" "$TMP/p3" && [ "$(dline ppt)" = "cpu_ppt_max = 150" ] && ok "=30: refused, \"lowest 40 W\" (exit 2), the line as it was" || { bad "ppt 30: exit $rc"; cat "$TMP/p3"; }
+"$BIN" --set-limit cpu-tdc-max=29 >"$TMP/p4" 2>&1; rc=$?; "$BIN" --set-limit cpu-edc-max=39 >"$TMP/p5" 2>&1; rc2=$?
+[ $rc = 2 ] && [ $rc2 = 2 ] && grep -q "lowest 30 A" "$TMP/p4" && grep -q "lowest 40 A" "$TMP/p5" && ok "tdc 29 and edc 39: refused with their floors (30 A, 40 A)" || { bad "tdc/edc floors: $rc $rc2"; cat "$TMP/p4" "$TMP/p5"; }
+for w in abc "" 1x; do "$BIN" --set-limit "cpu-ppt-max=$w" >/dev/null 2>&1; [ $? = 2 ] || bad "cpu-ppt-max=$w was not refused with exit 2"; done
+cmp -s "$LIMF" "$TMP/limits.keep2" && ok "limits.conf stays byte-identical (cmp)" || bad "limits.conf changed by --set-limit cpu-*-max"
+! grep -q 'cpu' "$CONF" && ok "... and srs-burnerd.conf holds no CPU key" || bad "a cpu key in srs-burnerd.conf"
+# -- set-tctl-parse-bound (H2)
+rm -f "$CPUC"
+"$BIN" --set-limit cpu-tctl-max=90 >"$TMP/c1" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(dline tctl)" = "cpu_tctl_max = 90" ] && grep -q "never allows Tctl above the CPU's fused maximum; it reads it when a CPU session begins" "$TMP/c1" && ! grep -q "RAISE\|i-accept" "$TMP/c1" \
+    && ok "set-tctl-parse-bound: cpu-tctl-max=90 is accepted without the risk flag and says the fused maximum is read when a CPU session begins" || { bad "tctl 90: exit $rc"; cat "$TMP/c1" "$CPUC"; }
+"$BIN" --set-limit cpu-tctl-max=115 >/dev/null 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(dline tctl)" = "cpu_tctl_max = 115" ] && ok "=115 (the parse bound) is accepted" || bad "tctl 115: exit $rc"
+"$BIN" --set-limit cpu-tctl-max=90 >/dev/null 2>&1
+"$BIN" --set-limit cpu-tctl-max=116 >"$TMP/c2" 2>&1; rc=$?; "$BIN" --set-limit cpu-tctl-max=59 >"$TMP/c3" 2>&1; rc2=$?
+[ $rc = 2 ] && [ $rc2 = 2 ] && grep -q "must be 60 .. 115 C" "$TMP/c2" && grep -q "lowest 60 C" "$TMP/c3" && [ "$(dline tctl)" = "cpu_tctl_max = 90" ] && ok "=116 and =59: refused (exit 2), the line as it was" || { bad "tctl 116 / 59: $rc $rc2"; cat "$TMP/c2" "$TMP/c3"; }
+# no SMU from --set-limit / --limits: the D code of the CLI has no SMU call (the made-up SMU log is the service tests' job)
+if sed -n '/^static void d_cpu_limits_print/,/^static int load_cpu_conf/p;/^static int d_lim_which/,/^static int do_set_limit/p' "$SRCD/srs_burnerd.c" | grep -qE 'cs_smu|rsmu|cs_precheck|pm_table|cpw_pm'; then bad "D's --set-limit / --limits code touches the SMU"; else ok "--set-limit and --limits (chain D's code) contain no SMU or PM-table call (H2)"; fi
+# -- limits-listing
+printf 'cpu_ppt_max = 150\ncpu_tctl_max = 85\n' >| "$CPUC"
+"$BIN" --limits >"$TMP/ll" 2>&1
+grep -q "cpu-ppt-max *150 W *(file)" "$TMP/ll" && grep -q "cpu-tdc-max *500 A *(default)" "$TMP/ll" && grep -q "cpu-edc-max *500 A *(default)" "$TMP/ll" && grep -q "cpu-tctl-max *85 C *(file)" "$TMP/ll" \
+    && grep -q "cpu-co-floor" "$TMP/ll" && grep -q "co-ceiling *0 (fixed)" "$TMP/ll" && grep -q "reads when a CPU session begins" "$TMP/ll" \
+    && ok "limits-listing: --limits lists the four keys with their sources, cpu-co-floor and \"co-ceiling 0 (fixed)\"; Tctl says the fused maximum is read when a CPU session begins" || { bad "limits-listing"; cat "$TMP/ll"; }
+rm -f "$CPUC"; "$BIN" --limits >"$TMP/ll2" 2>&1
+grep -q "cpu-tctl-max *no line *(default).*read when a CPU session begins" "$TMP/ll2" && ok "... Tctl with no line: \"read when a CPU session begins\"" || { bad "tctl no line"; cat "$TMP/ll2"; }
+# a cpu_*_max below its floor in the file: the file is not trusted (every CPU write refused), --limits says why
+printf 'cpu_agreement = %s\ncpu_ppt_max = 30\n' "$V" >| "$CPUC"
+"$BIN" --limits >"$TMP/lf" 2>&1
+grep -q "The CPU file cannot be used" "$TMP/lf" && grep -q "lowest 40 W" "$TMP/lf" && ok "a cpu_ppt_max below its floor in cpu.conf: the file is not trusted, the reason names the floor" || { bad "below floor"; cat "$TMP/lf"; }
+"$BIN" --set-limit cpu-tdc-max=100 >/dev/null 2>&1; [ $? = 1 ] && grep -q "cpu_ppt_max = 30" "$CPUC" && ok "... and --set-limit leaves that file as it is (exit 1)" || bad "set-limit on a below-floor cpu.conf"
+# -- setup-keeps-d-keys (IR-3)
+printf 'cpu_agreement = %s\ncpu_ppt_max = 150\ncpu_tdc_max = 100\ncpu_edc_max = 150\ncpu_tctl_max = 85\n' "$V" >| "$CPUC"
+grep -E '^cpu_(ppt|tdc|edc|tctl)_max = ' "$CPUC" >"$TMP/dk.keep"
+"$BIN" --setup --user "$(id -un)" --accept-cpu-agreement=$V >/dev/null 2>&1
+"$BIN" --set-limit cpu-co-floor=-35 --i-accept-the-risk >/dev/null 2>&1
+grep -E '^cpu_(ppt|tdc|edc|tctl)_max = ' "$CPUC" >"$TMP/dk.1"
+cmp -s "$TMP/dk.keep" "$TMP/dk.1" && grep -qx "cpu_co_floor = -35" "$CPUC" && ok "setup-keeps-d-keys: --setup --accept-cpu-agreement=$V and --set-limit cpu-co-floor=-35 keep the four D lines byte for byte" || { bad "setup-keeps-d-keys"; cat "$CPUC"; }
+# -- remove-keeps-d-keys (IR-3, L13)
+"$BIN" --remove >"$TMP/rk" 2>&1
+grep -E '^cpu_(ppt|tdc|edc|tctl)_max = ' "$CPUC" >"$TMP/dk.2"
+cmp -s "$TMP/dk.keep" "$TMP/dk.2" && grep -qx "cpu_co_floor = -35" "$CPUC" && ! grep -q cpu_agreement "$CPUC" && grep -q "other limit lines) is kept" "$TMP/rk" \
+    && ok "remove-keeps-d-keys: --remove takes out cpu_agreement, keeps cpu_co_floor and the four D lines, and says so" || { bad "remove-keeps-d-keys"; cat "$TMP/rk" "$CPUC"; }
+# -- gpu-limits-dialog-unchanged: the three GPU limits (burner_plan.c's bp_limit_names) are not touched by this task
+git -C "$SRCD" diff --quiet 80a6f39 -- burner_plan.c 2>/dev/null && ok "gpu-limits-dialog-unchanged: burner_plan.c (bp_limit_names, the three GPU limits) is byte-identical to the base" || bad "burner_plan.c differs from the base 80a6f39"
+rm -rf "$CPUC" "$LIMF" "$CONF"; allow "$ME"
 FP0=$(fingerprint)
 
 echo "== the three read requests"
