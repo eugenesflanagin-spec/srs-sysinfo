@@ -2459,6 +2459,7 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
                 /* (fix round 1, M-3) the settle's own rule, not one read in range: two equal whole-state reads at least D_SETTLE_EQ_MS apart (every
                    core is already at its start: that is the positive evidence) */
                 struct timespec nap = { 0, (D_SETTLE_EQ_MS + 5) * 1000000L };
+                slog(5, "CPU boost return (%s), session %s: the nominal clock could not be read earlier in this return, so this try is clean only with two equal whole-state reads %d ms apart", reason, S.pub, D_SETTLE_EQ_MS + 5);
                 *ref = *now;
                 nanosleep(&nap, NULL);
                 if (C.progress) C.progress();
