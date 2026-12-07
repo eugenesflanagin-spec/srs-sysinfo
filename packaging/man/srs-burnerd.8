@@ -1016,7 +1016,9 @@ reading the CO, so status never sends an SMU command) and write_why, session (st
 cores with start and cur), last_return, earlier_boot (null, or the record of an EARLIER boot: boot, uid, id, core and co of
 its last write, phase, start, cur, time in UTC). When the state folder cannot be written during a return (a full disk), the
 start values are written anyway, said loudly, and the answer and last_return carry saved false and saved_why ("state not
-saved (disk full?)"). When the read stays unreliable, a return writes every core of the session (but one whose start value is
+saved (disk full?)"; also when the record could not be removed afterwards: it stays, a new session is refused, and the next start
+checks the cores again). Progress is noted for systemd's watchdog after every record write and every set. When the read stays
+unreliable, a return writes every core of the session (but one whose start value is
 positive) back to its start value, on every try. A CPU change never notes "tuned": the GPU start-up profile is not
 skipped because of it.
 .TP
@@ -1362,9 +1364,15 @@ means the PC went down while SRS had changed a CO: it becomes
 .I cpu-co-prev
 (nothing is written at the start), shown in status as earlier_boot. A new boot id does not prove the CPU was reset (a kexec keeps
 the CO), so SRS checks at the next begin, of any user, with the reading begin takes anyway: while a core still reads that
-record's test value (or the value of a set in flight), begin is refused cpu-co-not-reset (not_reset names the cores) unless the
-user chose to keep the current values as the start values (accept_current true; logged). An accepted begin of the same user, or
-any begin that made that choice, clears it. A record that cannot be trusted is never used: of an earlier boot (its boot line says so) it is moved aside to
+record's test value (or the value of its last write, in any phase), begin is refused cpu-co-not-reset (not_reset names the
+cores) unless the user chose to keep the current values as the start values (accept_current true). The record's whole evidence
+(user, session, phase, last write, the cores still at test values) is logged on every such choice and before the record is
+cleared. The record's owner's begin clears it (with accept_current when cores still match), and so does root's accept_current;
+another user's accept_current begins but keeps the record (that user is not asked again until the service restarts). A
+.I cpu-co-prev
+that cannot be used is moved to
+.I cpu-co-bad
+(never taken as no record). A record that cannot be trusted is never used: of an earlier boot (its boot line says so) it is moved aside to
 .IR cpu-co-bad ,
 and the next begin needs accept_current too (nothing can be compared); otherwise it is left as it is, status says so
 (last_return), and no CPU session begins (restart the PC; remove it by hand if it stays after the restart).

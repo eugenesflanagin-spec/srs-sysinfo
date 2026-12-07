@@ -55,6 +55,10 @@ static int stopping, stop_req;
 static int th_running, th_stop;
 /* (Task 8 fix round 1) the latch was set because a record could not be trusted (begin's words say "remove it by hand") */
 static int latch_untrusted;
+/* (fix round 2, N1) cpu-co-prev could not be read for want of memory (begin reads it again or refuses); it was unusable and could
+   not be moved aside (begin treats it as a damaged record) */
+static int prev_oom, prev_stuck;
+static void load_prev(void);
 static _Thread_local int mu_mine;
 static void mu_lock(void) { pthread_mutex_lock(&cpu_mu); mu_mine = 1; }
 static void mu_unlock(void) { mu_mine = 0; pthread_mutex_unlock(&cpu_mu); }
@@ -100,6 +104,8 @@ typedef struct {
     cpu_rec r;
     char time[32];                  /* its last change, UTC ("" = not known) */
     char *text;                     /* its whole text (for chain D's ext->earlier), malloc'd */
+    unsigned ack[8];                /* (fix round 2) users (not its owner, not root) who chose accept_current over it in this run: */
+    int nack;                       /*   not warned again; the record stays the owner's evidence */
 } prev_rec;
 static prev_rec prev;
 
@@ -209,6 +215,7 @@ void bcp_forget_all(void)
     memset(&prev, 0, sizeof prev);
     stopping = 0;
     latch_untrusted = 0;
+    prev_oom = prev_stuck = 0;
     __atomic_store_n(&stop_req, 0, __ATOMIC_SEQ_CST);
     snap_publish();
     if (locked) mu_unlock();
@@ -479,6 +486,15 @@ typedef struct {
 
 #define UNSAVED_WHY "state not saved (disk full?): the state folder could not be written during the return; the start values were written " \
                     "anyway (the record on disk still names the session, so a later start checks the cores and puts back what is not at its start value)"
+#define UNREMOVED_WHY "the session's record could not be removed from the state folder after the start values were confirmed back: it stays, so " \
+                      "a new session is refused (restart the PC) and the next start of the service takes it up and checks the cores again"
+/* (fix round 2, N4) saved_why for the flags: 1 = a record write failed, 2 = the record could not be removed */
+static const char *unsaved_why(int f)
+{
+    if (f == 2) return "state not saved (disk full?): " UNREMOVED_WHY;
+    if (f & 2) return UNSAVED_WHY ". Also, " UNREMOVED_WHY;
+    return UNSAVED_WHY;
+}
 
 /* the return (cpu_mu held, a session there). The session ends; last_return is set; the record is dropped when the start values
    are back, kept (phase "returning") when not - the evidence */
@@ -535,7 +551,9 @@ static void ret_start(const char *reason, ret_res *r)
                                       "written anyway", reason, S.pub);
                 recfail = 1;
             }
+            if (C.progress) C.progress();   /* (fix round 2, N3) after every record write and every set: a slow driver times 8 of each */
             if (cs_smu_set(C.root, S.core[k], S.start[k], sw, sizeof sw) == CS_NOT_SENT) slog(3, "CPU CO return: Core %d was not sent: %s", S.core[k], sw);
+            if (C.progress) C.progress();
             nw++;
         }
         if (nw || !reliable) cs_smu_read(C.root, &r->fin);
@@ -590,7 +608,12 @@ after_co:
     if (ext && kinds.b && !kinds.full) last.kinds = strdup(kinds.b);
     bd_buf_free(&kinds);
     if (r->returned) {
+        long long mt;
         bs_state_drop(REC_NAME);
+        if (!bs_state_mtime(REC_NAME, &mt)) {   /* (fix round 2, N4) it could not be removed (a read-only folder): said, not hidden */
+            last.unsaved = r->unsaved = r->unsaved | 2;
+            slog(3, "CPU CO return (%s), session %s: %s", reason, S.pub, UNREMOVED_WHY);
+        }
         if (ret_failed) slog(5, "CPU CO session %s: its start values are back now; a new session may begin", S.pub);
         ret_failed = 0;   /* (Task 8) the latch holds only until a return succeeds */
         memset(&S, 0, sizeof S);
@@ -620,7 +643,7 @@ static void ret_json(bd_buf *o, const ret_res *r, int first)
     bd_putf(o, "%s\"returned\":%s", first ? "" : ",", r->returned ? "true" : "false");
     cores_json(o, "cores", &r->fin);
     if (r->unconf) { bd_puts(o, ",\"unconfirmed\":[0],\"note\":"); bd_jstr(o, V3_NOTE); }
-    if (r->unsaved) { bd_puts(o, ",\"saved\":false,\"saved_why\":"); bd_jstr(o, UNSAVED_WHY); }
+    if (r->unsaved) { bd_puts(o, ",\"saved\":false,\"saved_why\":"); bd_jstr(o, unsaved_why(r->unsaved)); }
     if (!r->returned) { bd_puts(o, ",\"why\":"); bd_jstr(o, r->why); }
 }
 
@@ -638,14 +661,38 @@ int bcp_session_check(const bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     return 0;
 }
 
+/* (fix round 2) the cores still at the earlier session's test values, as words: "3 (-28), 4 (-24)" or "none" */
+static void evidence_text(const int *c, const int *v, int n, char *b, size_t bn)
+{
+    size_t l = 0;
+    int k;
+    b[0] = 0;
+    if (!n) { snprintf(b, bn, "none"); return; }
+    for (k = 0; k < n && l < bn; k++) l += (size_t)snprintf(b + l, bn - l, "%s%d (%d)", k ? ", " : "", c[k], v[k]);
+}
+/* (fix round 2) the earlier boot's record in full words, before any clear and on every accept_current (cpu_mu held, prev.have) */
+static void prev_evidence_log(const char *cores, const char *action)
+{
+    char lw[60];
+    if (prev.r.write_core >= 0) snprintf(lw, sizeof lw, "last write Core %d at %d", prev.r.write_core, prev.r.write_co);
+    else snprintf(lw, sizeof lw, "no write named");
+    slog(4, "the earlier boot's CPU CO evidence (cpu-co-prev): user id %u, session %s, phase %s, %s; cores still at test values: %s; %s",
+         prev.r.uid, prev.r.pub, prev.r.phase, lw, cores, action);
+}
+
 static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 {
     bd_cpu_gates g;
     cs_read *st;
     char why[600], msg[900], busy[96], *v;
-    int k, tok, overridden = 0, bad = 0;
+    int k, tok, overridden = 0, bad = 0, prev_hit = 0, nhit = 0, hitc[CT_MAX_CORES], hitv[CT_MAX_CORES];
     if (!cpu_allowed(&g, o)) return;   /* the agreement and cpu.conf: before anything touches the SMU */
-    if (!th_running) {   /* (Task 8 fix round 1, M1) fail closed: nothing could time a session out or put its start values back */
+    if (prev_oom) load_prev();   /* (fix round 2, N1) not read for want of memory at the start: read it now ... */
+    if (prev_oom) {   /* ... or refuse: it is never taken as "no record" */
+        bd_error(o, "busy", "the service could not read the earlier boot's CPU CO record (out of memory); try again");
+        return;
+    }
+    if (!__atomic_load_n(&th_running, __ATOMIC_SEQ_CST)) {   /* (Task 8 fix round 1, M1) fail closed: nothing could time a session out or put its start values back */
         bd_error(o, "busy", "the CPU CO session's watchdog is not running (its thread did not start), so no session begins: nothing could put the "
                             "start values back if the client stopped answering. Restart srs-burnerd");
         return;
@@ -710,13 +757,23 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         if (prev.have) {
             const cpu_rec *pr = &prev.r;
             for (k = 0; k < pr->n; k++) {
-                int x, t1 = pr->cur[k] != pr->start[k],
-                    t2 = !strcmp(pr->phase, "writing") && pr->write_core == pr->core[k] && pr->write_co != pr->start[k];
+                /* (fix round 2, N2) write_co in ANY phase: a return only ever records start values, so a write_co that differs
+                   from start is a test value - also in phase "returning" when the return wrote nothing */
+                int x, t1 = pr->cur[k] != pr->start[k], t2 = pr->write_core == pr->core[k] && pr->write_co != pr->start[k];
                 if ((!t1 && !t2) || !cs_co_of(st, pr->core[k], &x)) continue;
                 if ((t1 && x == pr->cur[k]) || (t2 && x == pr->write_co)) { nrc[nr] = pr->core[k]; nrv[nr] = x; nr++; }
             }
         }
-        bad = !bs_state_mtime(BAD_NAME, &bt);
+        bad = !bs_state_mtime(BAD_NAME, &bt) || prev_stuck;
+        if (nr && prev.have) {   /* (fix round 2) a user other than the owner who chose accept_current over it in this run */
+            int a;
+            for (a = 0; a < prev.nack && prev.ack[a] != ctx->uid; a++) ;
+            if (a < prev.nack) {
+                slog(5, "user id %u: the earlier boot's CPU CO record (session %s) was acknowledged by this user in this run (accept_current): "
+                        "not asked again", ctx->uid, prev.r.pub);
+                nr = 0;
+            }
+        }
         if ((nr || bad) && !rq->accept_current) {
             size_t l = 0;
             msg[0] = 0;
@@ -734,13 +791,17 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             bd_puts(o, ",\"code\":\"cpu-co-not-reset\",\"not_reset\":[");
             for (k = 0; k < nr; k++) bd_putf(o, "%s{\"core\":%d,\"co\":%d}", k ? "," : "", nrc[k], nrv[k]);
             bd_putf(o, "],\"record_damaged\":%s}\n", bad ? "true" : "false");
-            snprintf(ctx->log, sizeof ctx->log, "user %u: CPU CO session not begun (cpu-co-not-reset): %d core(s) still at the earlier session's test "
-                     "values%s", ctx->uid, nr, bad ? "; the earlier record was damaged" : "");
+            evidence_text(nrc, nrv, nr, why, sizeof why);
+            snprintf(ctx->log, sizeof ctx->log, "user %u: CPU CO session not begun (cpu-co-not-reset): %s%s", ctx->uid, why,
+                     bad ? "; the earlier record was damaged" : "");
             free(st);
             return;
         }
         if (nr || bad) {
             overridden = 1;
+            prev_hit = nr > 0;
+            nhit = nr;
+            for (k = 0; k < nr; k++) { hitc[k] = nrc[k]; hitv[k] = nrv[k]; }
             slog(4, "user id %u chose to keep the current CO values as the start values (accept_current): %d core(s) read the earlier session's "
                     "test values%s", ctx->uid, nr, bad ? "; the earlier record was damaged, so nothing could be checked" : "");
         }
@@ -768,14 +829,33 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                                         "is written (a restart could not put the start values back). Nothing was changed");
         return;
     }
-    if (prev.have && (prev.r.uid == ctx->uid || overridden)) {   /* (Task 8) kept until this user's next session - or (fix round 1) any
-                                                                      user's begin that chose to keep the current values */
-        bs_state_drop(PREV_NAME);
-        slog(5, "the earlier boot's CPU CO record (session %s) is cleared: user id %u has begun a new session", prev.r.pub, ctx->uid);
-        free(prev.text);
-        memset(&prev, 0, sizeof prev);
+    if (prev.have) {   /* (fix round 2, the ruled rule) the evidence is logged in full before any clear and on every accept_current.
+                          The owner's begin clears it (with accept_current when cores still read test values); root's accept_current
+                          clears it; another user's accept_current begins but KEEPS it (the owner's evidence), acknowledged in memory */
+        char ev[300], act[120];
+        int clear = 0;
+        evidence_text(hitc, hitv, prev_hit ? nhit : 0, ev, sizeof ev);
+        if (prev_hit && (prev.r.uid == ctx->uid || ctx->uid == 0)) {
+            clear = 1;
+            snprintf(act, sizeof act, "cleared: user id %u chose accept_current", ctx->uid);
+        } else if (prev_hit) {
+            if (prev.nack < 8) prev.ack[prev.nack++] = ctx->uid;
+            snprintf(act, sizeof act, "kept: user id %u chose accept_current (the record stays its owner's evidence)", ctx->uid);
+        } else if (prev.r.uid == ctx->uid) {
+            clear = 1;
+            snprintf(act, sizeof act, "cleared: user id %u has begun a new session", ctx->uid);
+        }
+        if (prev_hit || clear) prev_evidence_log(ev, act);
+        if (clear) {
+            bs_state_drop(PREV_NAME);
+            free(prev.text);
+            memset(&prev, 0, sizeof prev);
+        }
     }
-    if (overridden && bad) bs_state_drop(BAD_NAME);   /* (fix round 1) the damaged record's choice is made */
+    if (overridden && bad) {   /* (fix round 1) the damaged record's choice is made */
+        bs_state_drop(BAD_NAME);
+        if (prev_stuck) { bs_state_drop(PREV_NAME); prev_stuck = 0; }   /* (fix round 2, N1) the unusable cpu-co-prev that could not move */
+    }
     bd_puts(o, "{\"ok\":true,\"result\":{\"session\":");
     bd_jstr(o, S.token);
     bd_puts(o, ",\"id\":");
@@ -1048,14 +1128,27 @@ static void prev_set(const cpu_rec *r, const char *text)
 }
 
 /* an earlier boot's record already kept as cpu-co-prev (an earlier start of the service in this boot moved it) */
+/* (fix round 2, N1) never "no record" when it is not known: an unusable cpu-co-prev (owner, mode, NUL, too long, a refused line) is
+   moved to cpu-co-bad, which begin gates with accept_current; when it cannot be moved it gates begin the same way (prev_stuck);
+   out of memory leaves prev_oom, and begin reads it again or refuses "try again" */
 static void load_prev(void)
 {
     char *buf = malloc(REC_MAX), why[300] = "";
     cpu_rec *r = malloc(sizeof *r);
-    int g = buf && r ? bs_state_get(PREV_NAME, buf, REC_MAX, why, sizeof why) : 0;
-    if (g < 0 || (g > 0 && rec_parse(buf, r, why, sizeof why)))
-        slog(4, "the earlier boot's CPU CO record %s cannot be used (%s): it is left as it is and not shown", PREV_NAME, why);
-    else if (g > 0) prev_set(r, buf);
+    int g;
+    prev_oom = 0;
+    if (!buf || !r) {
+        prev_oom = 1;
+        slog(3, "out of memory reading the earlier boot's CPU CO record %s: no CPU CO session begins until it is read", PREV_NAME);
+    } else if ((g = bs_state_get(PREV_NAME, buf, REC_MAX, why, sizeof why)) < 0 || (g > 0 && rec_parse(buf, r, why, sizeof why))) {
+        if (bs_state_rename(PREV_NAME, BAD_NAME)) {
+            prev_stuck = 1;
+            slog(3, "the earlier boot's CPU CO record %s cannot be used (%s), and it could not be moved to %s (%s): the next begin needs the "
+                    "user's choice (accept_current)", PREV_NAME, why, BAD_NAME, strerror(errno));
+        } else
+            slog(4, "the earlier boot's CPU CO record %s cannot be used (%s): it is moved aside to %s; the next begin needs the user's choice "
+                    "(accept_current), since nothing can be compared", PREV_NAME, why, BAD_NAME);
+    } else if (g > 0) prev_set(r, buf);
     free(buf);
     free(r);
 }
@@ -1232,20 +1325,20 @@ static void *cpu_main(void *arg)
 
 int bcp_start_thread(void)
 {
-    if (th_running) return 0;
+    if (__atomic_load_n(&th_running, __ATOMIC_SEQ_CST)) return 0;
     __atomic_store_n(&th_stop, 0, __ATOMIC_SEQ_CST);
     if (pthread_create(&th, NULL, cpu_main, NULL)) return -1;
-    th_running = 1;
+    __atomic_store_n(&th_running, 1, __ATOMIC_SEQ_CST);
     return 0;
 }
 
 void bcp_stop_thread(void)
 {
     __atomic_store_n(&stop_req, 1, __ATOMIC_SEQ_CST);   /* first: a set still waiting for a tool's lock sends nothing */
-    if (th_running) {
+    if (__atomic_load_n(&th_running, __ATOMIC_SEQ_CST)) {
         __atomic_store_n(&th_stop, 1, __ATOMIC_SEQ_CST);
         pthread_join(th, NULL);   /* (never with cpu_mu held: a return that runs now ends first) */
-        th_running = 0;
+        __atomic_store_n(&th_running, 0, __ATOMIC_SEQ_CST);
     }
     /* then a CPU request that a connection's thread runs now (a set, a return) ends too - it is never cut off half-way by the
        exit - and every later one is refused (cpu_mu is taken only after the join) */
@@ -1298,7 +1391,7 @@ void bcp_status_json(bd_buf *o, unsigned uid)
         bd_jstr(o, snap.why);
         bd_putf(o, ",\"at_boot_s\":%lld", snap.at_boot_s);
         if (snap.unconfirmed) { bd_puts(o, ",\"unconfirmed\":[0],\"note\":"); bd_jstr(o, V3_NOTE); }
-        if (snap.unsaved) { bd_puts(o, ",\"saved\":false,\"saved_why\":"); bd_jstr(o, UNSAVED_WHY); }
+        if (snap.unsaved) { bd_puts(o, ",\"saved\":false,\"saved_why\":"); bd_jstr(o, unsaved_why(snap.unsaved)); }
         if (snap.kinds) { bd_puts(o, ",\"kinds\":"); bd_puts(o, snap.kinds); }
         bd_puts(o, "}");
     }

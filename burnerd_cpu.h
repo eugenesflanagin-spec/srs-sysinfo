@@ -38,14 +38,19 @@
  * an EARLIER boot means the PC went down while SRS had changed a CO: it is renamed "cpu-co-prev" (never a write at the start) and
  * shown in status as "earlier_boot". (Fix round 1, I1) A new boot id does not prove the CPU was reset (kexec): the next begin - of
  * any user - compares the reading it takes anyway with that record, and while any core still reads its test value (cur, or write_co
- * of a set in flight) it is refused "cpu-co-not-reset" (not_reset: the cores) unless the user chose to keep the current values as
- * the start values ("accept_current", logged; warn, don't refuse). The record is cleared by an accepted begin of the same user, or
- * by any accepted begin that made that choice. A record that cannot be trusted is never taken as a session: of an earlier boot (its
+ * in any phase: a return only records start values) it is refused "cpu-co-not-reset" (not_reset: the cores) unless the user chose
+ * to keep the current values as the start values ("accept_current"; warn, don't refuse). (Fix round 2, ruled) The evidence is
+ * logged in full on every accept_current and before any clear; the record's owner's begin clears it (with accept_current when
+ * cores still match), so does root's accept_current; another user's accept_current begins but KEEPS it (acknowledged in memory for
+ * that user in this run). A cpu-co-prev that cannot be used is moved to cpu-co-bad (never "no record"; out of memory: begin reads it
+ * again or refuses "try again"). A record that cannot be trusted is never taken as a session: of an earlier boot (its
  * boot line says so) it is moved aside to "cpu-co-bad", and begin then needs accept_current too (nothing can be compared); else it
  * stays where it is, no session begins (restart the PC; remove it by hand if it stays) and status says so (last_return).
  * (Fix round 1, I2) When the read is unreliable, a return writes EVERY core of the session back to its start value (but excluded
  * ones), on every try, retry and restart. (Fix round 1, R-A) A return whose record cannot be written still writes the start values
- * (loudly; "saved": false, "state not saved (disk full?)" in its answer and last_return). Its own records never touch the GPU's.
+ * (loudly; "saved": false, "state not saved (disk full?)" in its answer and last_return; also when the record could not be removed
+ * afterwards - it stays, a begin is refused, the next start checks the cores again). Progress (the service's watchdog) is noted
+ * after every record write and every set. Its own records never touch the GPU's.
  * SIGTERM (bcp_stop_thread): the thread stops, a request at work ends first, later ones are refused; the record stays, nothing is
  * written.
  *

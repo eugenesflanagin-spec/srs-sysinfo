@@ -602,12 +602,25 @@ chmod 700 "$ST"
 jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True and d["result"]["saved"] is False' \
     "a read-only state folder at End: the start values are written anyway (returned, saved false)"
 [ "$(nset)" -gt "$n0" ] && [ "$(cos)" = "$ALL10" ] && ok "... core 3 written back to -10 without its record" || bad "R-A: sets $(nset) (were $n0), $(cos)"
-rm -f "$ST/cpu-co-session"   # (the old record the read-only folder kept: its values are back)
+# N4 (fix round 2): the read-only folder also kept the old record (removing it fails naturally: the test user cannot unlink in a
+# mode-500 folder; as root a read-only remount does the same). Said in saved_why; the safe direction follows
+[ -f "$ST/cpu-co-session" ] && js "$TMP/e.json" '"could not be removed" in d["result"]["saved_why"]' \
+    && ok "N4: the old record could not be removed either: it stays, and saved_why says so" || { bad "N4: the kept record"; head -c 600 "$TMP/e.json"; ls "$ST"; }
+T4=$TOKEN
+begin
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-return-failed" and "restart the PC" in d["error"]' "... a begin over it is refused (restart the PC: the safe direction)"
+TOKEN=$T4
+stop; start || exit 1
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["session"]["state"] == "open"' "... a restart in the same boot takes it up again as a session"
+n0=$(nset); cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "... whose End finds the start values back"
+[ "$(nset)" = "$n0" ] && [ ! -e "$ST/cpu-co-session" ] && ok "... writes nothing, and the record is gone" || bad "N4: after the restart: sets $(nset) (were $n0)"
 # I2 (P2): after a failed return, no new session may take the left-over values as its start, and the evidence stays
 : >"$F"; chmod 644 "$F"
 begin; cset 3 -28; holdlock "$F" 30
 cend
-jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "ZenSMU" in d["result"]["why"]' "(a return that failed: ZenSMU's lock held by root)"
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "ZenSMU" in d["result"]["why"]' "(a return that failed: ZenSMU's lock held - no made-up /proc/locks here, so its holder is not identified and the lock counts)"
 kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; rm -f "$F"
 cp "$ST/cpu-co-session" "$TMP/rec.kept"
 n0=$(ncmd)
@@ -764,7 +777,7 @@ holdlock "$F" 4.5
 kill -9 "$HC"; wait "$HC" 2>/dev/null
 waitst 'd["result"]["cpu"]["last_return"] is not None' 8 || bad "no last_return"
 jsok "$TMP/st.json" 'd["result"]["cpu"]["last_return"]["ok"] is False and "ZenSMU" in d["result"]["cpu"]["last_return"]["why"] and d["result"]["cpu"]["session"]["state"] == "returning"' \
-    "ZenSMU's lock held by root: the watchdog's return fails honestly (naming ZenSMU), the session stays returning"
+    "ZenSMU's lock held (holder not identified: it counts): the watchdog's return fails honestly (naming ZenSMU), the session stays returning"
 [ "$(cos)" = "$C3" ] && ok "... nothing written while the lock was held" || bad "written under the lock: $(cos)"
 waitst 'd["result"]["cpu"]["last_return"]["ok"] is True' 10 && ok "the lock let go: the retry put the start values back" || { bad "no successful retry"; head -c 600 "$TMP/st.json"; echo; }
 jsok "$TMP/st.json" 'd["result"]["cpu"]["session"] is None and d["result"]["cpu"]["last_return"]["id"] == "'"$HPUB"'"' "... status: no session, last_return ok for the same session"
@@ -835,7 +848,7 @@ echo "== a kept record of a failed return is tried again after a restart in the 
 : >"$F"; chmod 644 "$F"
 begin; cset 3 -28; holdlock "$F" 30
 cend
-jsok "$TMP/e.json" 'd["result"]["returned"] is False' "(a return that failed: ZenSMU's lock held by root)"
+jsok "$TMP/e.json" 'd["result"]["returned"] is False' "(a return that failed: ZenSMU's lock held - no made-up /proc/locks here, so its holder is not identified and the lock counts)"
 grep -qx "phase = returning" "$ST/cpu-co-session" && ok "the service's own record says returning" || { bad "no returning record"; cat "$ST/cpu-co-session"; }
 crash
 kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; rm -f "$F"
@@ -858,7 +871,7 @@ start || exit 1
 cend
 jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "... started again: the session is back and End returns it"
 
-echo "== sigterm during a return (waiting on a root-held lock): the return ends first; a set still waiting sends nothing"
+echo "== sigterm during a return (waiting on ZenSMU's lock, its holder not identified: it counts): the return ends first; a set still waiting sends nothing"
 : >"$F"; chmod 644 "$F"
 begin; cset 3 -28; holdlock "$F" 30
 ( cend ) & EP=$!
@@ -976,7 +989,8 @@ printf 'allowed_uids = %s\n' "$ME" >| "$CONF"
 stop; start || exit 1
 begin '"accept_current":true'
 jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["start"][3]["co"] == -28' "with accept_current: begun; the current values (core 3 at -28) are the start values"
-grep -q "chose to keep the current CO values as the start values" "$TMP/daemon.log" && ok "... the decision is logged" || bad "the decision is not logged"
+grep -q "chose to keep the current CO values as the start values" "$TMP/daemon.log" && grep -q "evidence (cpu-co-prev): user id $ME, session $PUB1, phase applied, last write Core 3 at -28; cores still at test values: 3 (-28); cleared: user id $ME chose accept_current" "$TMP/daemon.log" \
+    && ok "... the decision and the full evidence are logged" || { bad "the decision / evidence is not logged"; grep -i "evidence\|chose" "$TMP/daemon.log"; }
 status
 [ ! -e "$ST/cpu-co-prev" ] && js "$TMP/st.json" 'd["result"]["cpu"]["earlier_boot"] is None' && ok "... cpu-co-prev cleared once begin is accepted" || bad "cpu-co-prev after an accepted begin"
 cend
@@ -988,7 +1002,11 @@ driver 20 -10 -10 -10 -10 -24   # (the return had put core 3 back; core 4 is sti
 start || exit 1
 begin
 jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-co-not-reset" and d["not_reset"] == [{"core": 4, "co": -24}] and "cores 4 " in d["error"]' "refused, naming core 4 only"
-begin '"accept_current":true'; cend; driver 20
+stop; start SRS_BURNERD_TEST_PEER_UID=0 || exit 1
+begin '"accept_current":true'
+jsok "$TMP/b.json" 'd["ok"] is True' "root chooses accept_current: begun"
+[ ! -e "$ST/cpu-co-prev" ] && grep -q "evidence (cpu-co-prev): user id $ME,.*cleared: user id 0 chose accept_current" "$TMP/daemon.log" && ok "... root's choice clears cpu-co-prev, logging the evidence first" || bad "root accept"
+cend; stop; start || exit 1; driver 20
 echo "== I1: phase writing - only the in-flight value (write_co) can be on the CPU"
 begin; cset 3 -28; crash
 sed -i -e 's/^phase = applied$/phase = writing/' -e 's/^cur = 0:-10,1:-10,2:-10,3:-28,/cur = 0:-10,1:-10,2:-10,3:-10,/' "$ST/cpu-co-session"
@@ -999,10 +1017,22 @@ printf 'allowed_uids = %s, 4242\n' "$ME" >| "$CONF"
 stop; start SRS_BURNERD_TEST_PEER_UID=4242 || exit 1
 begin '"accept_current":true'
 jsok "$TMP/b.json" 'd["ok"] is True' "ANOTHER user (4242) chooses accept_current: begun"
-[ ! -e "$ST/cpu-co-prev" ] && ok "... and that choice clears cpu-co-prev, though the record was user $ME's" || bad "cpu-co-prev kept after another user's accepted choice"
+[ -f "$ST/cpu-co-prev" ] && ok "... but cpu-co-prev is KEPT (it is user $ME's evidence; fix round 2 ruling)" || bad "another user's accept removed the owner's evidence"
+grep -q "earlier boot's CPU CO evidence (cpu-co-prev): user id $ME, session [0-9a-f]*, phase writing, last write Core 3 at -28; cores still at test values: 3 (-28); kept: user id 4242 chose accept_current" "$TMP/daemon.log" \
+    && ok "... and the full evidence is logged (the record's user, id, phase, last write, the cores still at test values)" || { bad "no evidence line"; grep -i evidence "$TMP/daemon.log"; }
+cend
+begin
+jsok "$TMP/b.json" 'd["ok"] is True' "... the same user again in this service run: no repeated warning (acknowledged in memory)"
 cend
 printf 'allowed_uids = %s\n' "$ME" >| "$CONF"
 stop; start || exit 1
+begin
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-co-not-reset"' "the record's owner is still warned (the other user's acknowledgement is not the owner's)"
+begin '"accept_current":true'
+jsok "$TMP/b.json" 'd["ok"] is True' "... the owner chooses accept_current: begun"
+[ ! -e "$ST/cpu-co-prev" ] && grep -q "evidence (cpu-co-prev): user id $ME,.*cleared: user id $ME chose accept_current" "$TMP/daemon.log" \
+    && ok "... and the owner's choice clears cpu-co-prev, logging the evidence first" || { bad "owner accept"; ls "$ST"; grep -i evidence "$TMP/daemon.log"; }
+cend
 driver 20
 echo "== I1: a real reboot where the BIOS was changed meanwhile: accepted"
 begin; cset 3 -28; crash; newboot
@@ -1011,6 +1041,37 @@ start || exit 1
 begin
 jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["start"][3]["co"] == -15' "no core at a test value: begun, core 3 starts at -15"
 cend; driver 20
+
+echo "== N1 (fix round 2): an unusable cpu-co-prev is never taken as \"no record\": moved to cpu-co-bad, begin needs accept_current"
+begin; cset 3 -28; crash; newboot; driver 20
+start || exit 1
+[ -f "$ST/cpu-co-prev" ] || bad "N1: no cpu-co-prev made"
+stop
+sed -i 's/^floor = -30$/floor = 7/' "$ST/cpu-co-prev"
+start || exit 1
+[ ! -e "$ST/cpu-co-prev" ] && [ -f "$ST/cpu-co-bad" ] && grep -q "cpu-co-prev cannot be used" "$TMP/daemon.log" && ok "a damaged cpu-co-prev is moved to cpu-co-bad at the start, and logged" || { bad "N1: the damaged cpu-co-prev"; ls "$ST"; }
+begin
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-co-not-reset" and d["record_damaged"] is True' "... begin is refused (record_damaged: nothing to compare)"
+begin '"accept_current":true'
+jsok "$TMP/b.json" 'd["ok"] is True' "... with accept_current: begun"
+[ ! -e "$ST/cpu-co-bad" ] && ok "... cpu-co-bad cleared" || bad "cpu-co-bad stays"
+cend
+
+echo "== N2 (fix round 2): a failed return that wrote nothing keeps the in-flight test value only in write_co: begin refuses after a kexec"
+: >"$F"; chmod 644 "$F"
+begin; cset 3 -28; holdlock "$F" 30
+cend
+jsok "$TMP/e.json" 'd["result"]["returned"] is False' "(a return that wrote nothing: ZenSMU's lock held, holder not identified)"
+# a first set whose read-back failed leaves cur at the start value: only write_co names the test value (phase returning)
+sed -i 's/^cur = 0:-10,1:-10,2:-10,3:-28,/cur = 0:-10,1:-10,2:-10,3:-10,/' "$ST/cpu-co-session"
+grep -qx "phase = returning" "$ST/cpu-co-session" && grep -qx "write_co = -28" "$ST/cpu-co-session" && grep -q "^cur = 0:-10,1:-10,2:-10,3:-10," "$ST/cpu-co-session" \
+    || { bad "N2: the record"; cat "$ST/cpu-co-session"; }
+crash; kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; rm -f "$F"
+newboot   # (a kexec: core 3 is still -28)
+start || exit 1
+begin
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-co-not-reset" and d["not_reset"] == [{"core": 3, "co": -28}]' "begin refused, naming core 3 at its in-flight value (phase returning)"
+begin '"accept_current":true'; cend; driver 20
 
 echo "== status-1.7"
 status
@@ -1051,6 +1112,20 @@ sleep 0.8; p0=$(pings); sleep 2; p1=$(pings)
 waitst 'd["result"]["cpu"]["last_return"] is not None' 5
 kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null
 ! grep -q "not feeding the watchdog" "$TMP/daemon.log" && ok "... never \"not feeding the watchdog\"" || bad "the watchdog was not fed"
+echo "== N3 (fix round 2): a slow driver (each set 1.5 s) and an unreliable read: End's return writes 8 cores for about 12 s; the watchdog is fed after every set"
+stop; rm -f "$ST/cpu-co-session" "$F"; driver 20
+start NOTIFY_SOCKET="$NS" WATCHDOG_USEC=400000 FAKE_SYSFS_FAULT=smu-echo-after-33,smu-set-pause-ms:1500 || exit 1
+begin; cset 3 -28   # (16 + 17 commands; every later command is the echo, and every set takes 1.5 s)
+n0=$(nset)
+( cend ) >/dev/null 2>&1 & EP=$!   # (the client gives up after 10 s; the service's connection stays at work - the case that matters)
+sleep 10.6; p0=$(pings); sleep 1.4; p1=$(pings)
+wait "$EP" 2>/dev/null
+for i in $(seq 1 60); do [ $(( $(nset) - n0 )) -ge 8 ] && status && js "$TMP/st.json" 'd["result"]["cpu"]["last_return"] is not None' && break; sleep 0.2; done
+[ $(( $(nset) - n0 )) -ge 8 ] && ok "the return wrote all 8 cores, each set 1.5 s ($(( $(nset) - n0 )) sets)" || bad "N3: $(( $(nset) - n0 )) sets"
+[ $((p1 - p0)) -ge 2 ] && ! grep -q "not feeding the watchdog" "$TMP/daemon.log" \
+    && ok "past 10 s of one answer the watchdog is still fed ($((p1 - p0)) pings in 1.4 s): progress is noted after every set and record write" \
+    || { bad "N3: $((p1 - p0)) pings past 10 s"; grep "watchdog" "$TMP/daemon.log"; }
+stop; rm -f "$ST/cpu-co-session"; driver 20
 kill "$NPID" 2>/dev/null; wait "$NPID" 2>/dev/null
 stop; rm -f "$ST/cpu-co-session" "$F"; driver 20; start || exit 1
 
@@ -1085,7 +1160,13 @@ rm -rf "$R/proc/locks" "$R/proc/4321" "$F"
 reboot; driver 20; start || exit 1
 
 echo "== chain D's hooks in Task 8 (the stub): load, the watchdog's order, status, earlier_boot; co_touched after a restart"
-stop; start "$HB1" SRS_BURNERD_TEST_EXT=1 || exit 1
+stop
+[ -f "$ST/cpu-co-prev" ] || bad "(the earlier boot's record from the section above is missing)"
+start "$HB1" SRS_BURNERD_TEST_EXT=1 || exit 1
+# that record was written without the stub: the stub's rec_final refuses it (as a newer chain D build may refuse an older record)
+[ ! -e "$ST/cpu-co-prev" ] && [ -f "$ST/cpu-co-bad" ] && grep -q "cpu-co-prev cannot be used (the stub's line stub_key is missing)" "$TMP/daemon.log" \
+    && ok "N1: an earlier record the ext refuses is never taken as \"no record\": moved to cpu-co-bad" || { bad "N1 with the ext"; ls "$ST"; }
+begin '"accept_current":true'; cend
 holdcpu "$TMP/hc.out" 0 '{"method":"cpu_co_set","session":"@TOKEN@","core":3,"co":-28}'
 kill -9 "$HC"; wait "$HC" 2>/dev/null
 waitcos "$ALL10" 3 || bad "ext-watchdog: not returned"

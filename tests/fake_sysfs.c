@@ -96,6 +96,7 @@
  * arguments unchanged, so it reads 0x00000000 = "CO 0"), smu-read-echo-mask:MASK (the same for another core),
  * smu-read-echo-core0-after-N and smu-read-echo-mask-after-N:MASK (only after the N-th command, so after a set).
  * smu-short-write (V2): the next smu_args write takes only 16 bytes (write() returns 16) and keeps nothing.
+ * smu-set-pause-ms:N (4.0 Task 8 fix round 2): every set (0x06 on rsmu_cmd) takes N ms more - a slow driver.
  * Fix round 1: rows match the codename in the made-up driver's own codename file AND the opcode (as cpu_smu.c does), so
  * 0xD5 / 0x06 on any codename but 20 is FORBIDDEN; smu-short-cmd (every rsmu_cmd write takes 2 bytes and runs nothing:
  * "sent, outcome unknown"); smu-args-pause-ms:N (after every smu_args write the writing thread sleeps N ms outside this
@@ -1114,6 +1115,11 @@ ssize_t write(int fd, const void *buf, size_t n)
         ssize_t r = smu_write(path, kind, (const unsigned char *)buf, n);
         const char *pz = fault_arg("smu-args-pause-ms:");
         pthread_mutex_unlock(&lk);
+        if (kind == 5 && r == 4 && n == 4 && le32((const unsigned char *)buf) == 0x06) {   /* (4.0 Task 8 fix round 2, N3) a slow SET:
+                                                                                            smu-set-pause-ms:N holds each 0x06 for N ms */
+            const char *ps = fault_arg("smu-set-pause-ms:");
+            if (ps && atoi(ps) > 0) { struct timespec ts = { atoi(ps) / 1000, (long)(atoi(ps) % 1000) * 1000000L }; nanosleep(&ts, NULL); }
+        }
         if (kind == 4 && r == 24 && pz && atoi(pz) > 0) {   /* fix round 1 (I-4): hold the command open, OUTSIDE lk, so another
                                                                 thread's command lands in the window unless the caller serialises */
             struct timespec ts = { atoi(pz) / 1000, (long)(atoi(pz) % 1000) * 1000000L };

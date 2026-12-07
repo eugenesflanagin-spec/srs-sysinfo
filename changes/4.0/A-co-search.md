@@ -50,7 +50,8 @@ Task 8 of the CO search (4.0 chain A): the watchdog, restarts, the earlier boot,
   `status` as `earlier_boot` (core, value, phase, start values, time). Nothing is written at the start; SRS checks at the next
   begin that the values are back (a kexec gives a new boot without resetting the CPU): while a core still reads the last session's
   test value, a new session begins only when the user chooses to keep the current values (`accept_current`; the window and the
-  command line ask). Before, a session could not begin again even after a real reboot.
+  command line ask). That choice by the record's owner (or root) clears the evidence; another user's choice keeps it. The evidence
+  is written to the log in full first. A damaged earlier record counts as "cannot check" and needs the same choice. Before, a session could not begin again even after a real reboot.
   A record that cannot be trusted is never used as a session (an earlier boot's is moved aside to `cpu-co-bad`; `--remove`
   drops it with the other two).
 - **Protocol 1.7** (`cpu-co-tune-v1`): `status` has a `"cpu"` block with the CPU agreement, the floor, whether this CPU may be
