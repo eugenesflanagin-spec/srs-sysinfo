@@ -153,6 +153,8 @@ static struct {
     char bad[200], fail_why[200];
     unsigned char live[MTEST_MAX_WORKERS]; /* the workers that still have an area */
     int shrink_pending, shrink_keep;
+    long swap_pre_kb;                      /* VmSwap seen before READY: counted at READY only if the area was not all locked */
+    int own_swap_noted;                    /* the "SRS's own memory went to swap" log line was written */
     /* the running step */
     int stepping, step_end, step_fail, stop_sent, cur_ri, cur_step, step_err_seen, hold_seen;
     double stop_t, step_t0;
@@ -387,9 +389,9 @@ static char *record_body(const char *state)
             st->phase, st->cycle, st->cycles, st->cur_seq, step, st->pass, st->last_seq, (long long)(st->elapsed_s * 1000.0));
     /* sizing */
     fprintf(f, ",\"workers\":%d,\"per_mib\":%ld,\"total_mib\":%ld,\"start_mib\":%ld,\"locked_mib\":%ld,\"huge_pct\":%d,\"lock_partial\":%d,"
-               "\"swapped_seen\":%d,\"pin_failed\":%d,\"llc_bytes\":%llu,\"llc_fallback\":%d",
+               "\"swapped_seen\":%d,\"pin_failed\":%d,\"llc_bytes\":%llu,\"llc_fallback\":%d,\"start_locked_mib\":%ld",
             st->workers, st->per_mib, st->total_mib, st->start_mib, st->locked_mib, st->huge_pct, st->lock_partial, st->swapped_seen,
-            st->pin_failed, st->llc_bytes, st->llc_fallback);
+            st->pin_failed, st->llc_bytes, st->llc_fallback, st->start_locked_mib);
     fprintf(f, ",\"size_line\":");
     j_str(f, st->size_line);
     fprintf(f, ",\"shrink_line\":");
@@ -942,6 +944,7 @@ static void shrink_done(const mtk_msg *m)
     pthread_mutex_lock(&g_mu);
     g.st.workers = m->u.shrunk.workers;
     g.st.total_mib = (long)m->u.shrunk.mib_total;
+    g.st.locked_mib = (long)m->u.shrunk.locked_mib;   /* the areas kept (F1: never the start's lock over the reduced area) */
     size_text(a, sizeof a, g.st.start_mib);
     size_text(b, sizeof b, g.st.total_mib);
     snprintf(line, sizeof line, "Area reduced from %s to %s at %s (the desktop was short of memory)", a, b, t);
@@ -1009,6 +1012,7 @@ static void take_record(const mtk_msg *m)
 {
     double t = now_s();
     int w, i;
+    long swap_pre = 0;
     switch (m->type) {
     case MTK_READY:
         ce.ready = 1;
@@ -1020,9 +1024,13 @@ static void take_record(const mtk_msg *m)
         g.st.workers = ce.n;
         g.st.per_mib = ce.per_mib;
         g.st.total_mib = ce.per_mib * ce.n;
-        if (!g.st.start_mib) g.st.start_mib = g.st.total_mib;
         g.st.locked_mib = (long)m->u.ready.locked_mib;
+        if (!g.st.start_mib) { g.st.start_mib = g.st.total_mib; g.st.start_locked_mib = g.st.locked_mib; }
         g.st.lock_partial = g.st.lock_partial || m->u.ready.lock_partial || g.st.locked_mib < g.st.total_mib;   /* worst of the run so far */
+        /* VmSwap during the set-up: each granule is locked before its first touch, so with the whole area locked those
+           pages were SRS's own (stacks, heap, library data), not the area's; otherwise they may have been the area's */
+        if (ce.swap_pre_kb > 0 && g.st.lock_partial && !g.st.swapped_seen) { g.st.swapped_seen = 1; swap_pre = ce.swap_pre_kb; }
+        ce.swap_pre_kb = 0;
         g.st.huge_pct = m->u.ready.huge_pct;
         if (m->u.ready.pin_failed > g.st.pin_failed) g.st.pin_failed = m->u.ready.pin_failed;
         if (g.st.resumed && g.st.start_mib > 0 && g.st.total_mib < g.st.start_mib && !g.st.resume_line[0]) {
@@ -1035,6 +1043,7 @@ static void take_record(const mtk_msg *m)
         if (m->u.ready.llc_fallback) g.st.llc_fallback = 1;
         pthread_mutex_unlock(&g_mu);
         if (m->u.ready.why[0]) mlog("%s", m->u.ready.why);
+        if (swap_pre > 0) mlog("Linux moved %ld KB of the engine's memory to swap while the area was set up, and the area is not all locked: those pages may be the area's and are not tested", swap_pre);
         if (m->u.ready.llc_fallback) mlog("The last-level cache size could not be read: 1 GB is assumed (the test flushes more)");
         break;
     case MTK_PROGRESS:
@@ -1079,6 +1088,8 @@ static void take_record(const mtk_msg *m)
                 pthread_mutex_lock(&g_mu);
                 if (g.st.workers > 0) g.st.workers--;
                 g.st.total_mib -= ce.per_mib;
+                g.st.locked_mib -= (long)m->u.sigbus.locked_mib;   /* the lock goes with the area */
+                if (g.st.locked_mib < 0) g.st.locked_mib = 0;
                 pthread_mutex_unlock(&g_mu);
             }
             mtest_wd_gone(&ce.wd, w);
@@ -1119,9 +1130,37 @@ static void note_sample(void)
     pthread_mutex_unlock(&g_mu);
 }
 
+/* F2 (owner's run 2026-12-07 06:47): VmSwap is the whole engine process. Its stacks, heap and library data are not locked
+   and go to swap when the desktop is short of memory; locked pages cannot. So VmSwap counts as the area's only while the
+   kernel does not confirm the whole live area locked: the READY lock was full (lock_partial 0, worst of the run) and VmLck
+   covers every area still tested (while a give-back is pending, the areas it keeps: the engine may have dropped the others
+   already). VmLck short or missing, a partial lock, NOLOCK or no lock at all: counted, as before (fail-closed). Before
+   READY the amount waits for READY's lock state (take_record). The engine's mincore count at a step end stays as it is. */
+static void swap_sample(long swap_kb, long lck_kb)
+{
+    long need_kb = 0;
+    int w, keep, own;
+    if (!ce.ready) { if (swap_kb > ce.swap_pre_kb) ce.swap_pre_kb = swap_kb; return; }
+    keep = ce.shrink_pending ? ce.shrink_keep : ce.n;
+    for (w = 0; w < keep && w < MTEST_MAX_WORKERS; w++) if (ce.live[w]) need_kb += ce.per_mib * 1024;
+    pthread_mutex_lock(&g_mu);
+    own = !g.st.lock_partial && lck_kb >= need_kb;
+    if (own || g.st.swapped_seen) {
+        pthread_mutex_unlock(&g_mu);
+        if (own && !ce.own_swap_noted) {
+            ce.own_swap_noted = 1;
+            mlog("Linux moved %ld KB of SRS's own memory to swap (the test area is all locked, so none of it): the result is not affected", swap_kb);
+        }
+        return;
+    }
+    g.st.swapped_seen = 1;
+    pthread_mutex_unlock(&g_mu);
+    mlog("Linux moved %ld KB of the test area to swap (not all of it is locked): those pages are not tested", swap_kb);
+}
+
 static void sample_1s(void)
 {
-    long avail, swap = 0;
+    long avail, swap = 0, lck = 0;
     double psi = 0;
     int temp, act;
     if (ce.up && ce.ready && !ce.dead && !ce.shrink_pending && !stopping()) {
@@ -1153,11 +1192,7 @@ static void sample_1s(void)
             end_run(c.guard.why, 1);
         }
     }
-    if (ce.up && ce.pid > 0 && !mtest_child_mem(ce.pid, &swap, NULL, NULL) && swap > 0) {
-        pthread_mutex_lock(&g_mu);
-        if (!g.st.swapped_seen) { g.st.swapped_seen = 1; pthread_mutex_unlock(&g_mu); mlog("Linux moved %ld KB of the test area to swap: those pages are not tested", swap); }
-        else pthread_mutex_unlock(&g_mu);
-    }
+    if (ce.up && ce.pid > 0 && !mtest_child_mem(ce.pid, &swap, &lck, NULL) && swap > 0) swap_sample(swap, lck);
     temp = mtest_dimm_temp_c();
     pthread_mutex_lock(&g_mu);
     g.st.dimm_temp_c = temp;
@@ -1893,6 +1928,11 @@ static int record_load(rec_t *r, int run_locked)
     st->total_mib = (long)jl(buf, "total_mib", 0);
     st->start_mib = (long)jl(buf, "start_mib", 0);
     st->locked_mib = (long)jl(buf, "locked_mib", 0);
+    st->start_locked_mib = (long)jl(buf, "start_locked_mib", 0);
+    if (st->locked_mib > st->total_mib) {   /* a 3.99.2 record after a give-back (F1): its figure was the start's lock */
+        if (!st->start_locked_mib) st->start_locked_mib = st->locked_mib;
+        st->locked_mib = st->total_mib;     /* at most the area; lock_partial still says when it was not all locked */
+    }
     st->huge_pct = (int)jl(buf, "huge_pct", 0);
     st->lock_partial = jl(buf, "lock_partial", 0) != 0;
     st->swapped_seen = jl(buf, "swapped_seen", 0) != 0;
@@ -2856,6 +2896,15 @@ int mtest_verdict_color(const mtest_status *st)
     }
 }
 
+/* F1: once the area was reduced (a give-back or a SIGBUS), what was locked at the start, said apart: "32 of 32 MB before
+   the area was reduced" between pre and post; "" when the area is still its start size or the start is not known */
+void mtest_lock_was(const mtest_status *st, const char *pre, const char *post, char *b, size_t n)
+{
+    if (n) b[0] = 0;
+    if (st->start_locked_mib > 0 && st->start_mib > st->total_mib)
+        snprintf(b, n, "%s%ld of %ld MB before the area was reduced%s", pre, st->start_locked_mib, st->start_mib, post);
+}
+
 /* the facts that make a pass less certain, one per line: always printed, whatever colour the verdict has */
 static int less_certain(const mtest_status *st, char (*l)[240], int max)
 {
@@ -2918,9 +2967,12 @@ void mtest_render(srs_out *o, const mtest_status *st)
     if (st->ram_mib > 0) so_kvf(o, "Installed memory", C_BLACK, "%ld MB", st->ram_mib);
     else so_kv(o, "Installed memory", C_GRAY, "not read");
     so_kvf(o, "Memory tested", C_BLACK, "%s", st->size_line[0] ? st->size_line : "-");
-    if (st->locked_mib > 0 || st->total_mib > 0)
-        so_kvf(o, "Lock", st->lock_partial ? C_ORANGE : C_BLACK, "%s (%ld of %ld MB), huge pages %d %%",
-               st->lock_partial ? "not fully locked" : "locked", st->locked_mib, st->total_mib, st->huge_pct);
+    if (st->locked_mib > 0 || st->total_mib > 0) {
+        char was[100];
+        mtest_lock_was(st, ", ", "", was, sizeof was);
+        so_kvf(o, "Lock", st->lock_partial ? C_ORANGE : C_BLACK, "%s (%ld of %ld MB%s), huge pages %d %%",
+               st->lock_partial ? "not fully locked" : "locked", st->locked_mib, st->total_mib, was, st->huge_pct);
+    }
     so_kv(o, "Processor", C_BLACK, st->cpu[0] ? st->cpu : "not read");
     if (st->dimms > 0) so_kvf(o, "DIMMs", C_BLACK, "%d (SPD sensors)", st->dimms);
     else so_kv(o, "DIMMs", C_GRAY, "not counted (no DIMM sensor)");
@@ -2946,7 +2998,11 @@ void mtest_render(srs_out *o, const mtest_status *st)
     so_b(o, C_VALUE, "Memory");
     so_par(o);
     so_kvf(o, "  Testing", C_BLACK, "%s", st->size_line[0] ? st->size_line : "-");
-    so_kvf(o, "  Locked", st->lock_partial ? C_ORANGE : C_BLACK, "%ld MB of %ld MB", st->locked_mib, st->total_mib);
+    {
+        char was[100];
+        mtest_lock_was(st, " (", ")", was, sizeof was);
+        so_kvf(o, "  Locked", st->lock_partial ? C_ORANGE : C_BLACK, "%ld MB of %ld MB%s", st->locked_mib, st->total_mib, was);
+    }
     so_b(o, C_VALUE, "Tests");
     so_par(o);
     {

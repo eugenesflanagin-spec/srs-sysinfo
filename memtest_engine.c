@@ -172,6 +172,8 @@ int mtk_check(const mtk_msg *m, int nw, size_t aw, char *why, size_t n)
         return 0;
     case MTK_SIGBUS:
         if (BADW(m->u.sigbus.worker, -1)) return chk_fail(why, n, "SIGBUS for worker %d", m->u.sigbus.worker);
+        if (m->u.sigbus.locked_mib < 0 || (aw > 0 && (uint64_t)m->u.sigbus.locked_mib > ((uint64_t)aw * 8) >> 20))
+            return chk_fail(why, n, "SIGBUS locked size");
         return 0;
     case MTK_STEP_END: {
         if (m->u.end.status != MTJ_DONE && m->u.end.status != MTJ_STOPPED) return chk_fail(why, n, "STEP_END status %d", m->u.end.status);
@@ -183,7 +185,8 @@ int mtk_check(const mtk_msg *m, int nw, size_t aw, char *why, size_t n)
         return 0;
     }
     case MTK_SHRUNK:
-        if (m->u.shrunk.workers < 0 || m->u.shrunk.workers > maxw || m->u.shrunk.mib_total < 0) return chk_fail(why, n, "SHRUNK sizes");
+        if (m->u.shrunk.workers < 0 || m->u.shrunk.workers > maxw || m->u.shrunk.mib_total < 0 || m->u.shrunk.locked_mib < 0 ||
+            m->u.shrunk.locked_mib > m->u.shrunk.mib_total) return chk_fail(why, n, "SHRUNK sizes");
         return 0;
     case MTK_FAIL:
         if (!nul_in(m->u.fail.why, sizeof m->u.fail.why)) return chk_fail(why, n, "FAIL text without its end");
@@ -624,7 +627,11 @@ static void send_shrunk(void)
     mtk_msg m; mtk_init(&m, MTK_SHRUNK);
     m.u.shrunk.workers = live_count();
     m.u.shrunk.mib_total = (int64_t)m.u.shrunk.workers * E.per_mib;
-    elog("gave back memory: %d workers, %lld MiB left", m.u.shrunk.workers, (long long)m.u.shrunk.mib_total);
+    size_t locked = 0;                                       /* the areas kept: area_drop zeroed the released ones */
+    for (int i = 0; i < E.n; i++) if (E.w[i].live) locked += E.w[i].locked;
+    m.u.shrunk.locked_mib = (int64_t)(locked >> 20);
+    elog("gave back memory: %d workers, %lld MiB left (%lld MiB locked)", m.u.shrunk.workers, (long long)m.u.shrunk.mib_total,
+         (long long)m.u.shrunk.locked_mib);
     out(&m);
 }
 static void send_buses(void)
@@ -635,6 +642,7 @@ static void send_buses(void)
         x->bus_sent = 1;
         mtk_msg m; mtk_init(&m, MTK_SIGBUS);
         m.u.sigbus.worker = i; m.u.sigbus.code = x->bus_code; m.u.sigbus.addr = (uint64_t)x->bus_addr;
+        m.u.sigbus.locked_mib = (int64_t)(x->locked >> 20);
         elog("SIGBUS (code %d) in worker %d's area: the kernel took a page away", x->bus_code, i);
         out(&m);
         if (!E.stepping) area_drop(x);                       /* between steps: no job holds it */

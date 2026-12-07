@@ -300,9 +300,12 @@ static void facts_update(void)
         fmt_gb(G.sz.headroom_mib, y, sizeof y);
         snprintf(t + strlen(t), sizeof t - strlen(t), "Testing: %d x %ld MB = %s (%s left free)\n", G.sz.workers, G.sz.per_mib, x, y);
     }
-    if (st && (st->locked_mib > 0 || st->total_mib > 0))
-        snprintf(t + strlen(t), sizeof t - strlen(t), "Locked: %s (%ld of %ld MB)     Huge pages: %d %%\n", st->lock_partial ? "not fully" : "all", st->locked_mib,
-                 st->total_mib, st->huge_pct);
+    if (st && (st->locked_mib > 0 || st->total_mib > 0)) {
+        char was[100];
+        mtest_lock_was(st, ", ", "", was, sizeof was);   /* F1: the areas still tested; the start's lock said apart */
+        snprintf(t + strlen(t), sizeof t - strlen(t), "Locked: %s (%ld of %ld MB%s)     Huge pages: %d %%\n", st->lock_partial ? "not fully" : "all",
+                 st->locked_mib, st->total_mib, was, st->huge_pct);
+    }
     if (st && st->shrink_line[0]) snprintf(t + strlen(t), sizeof t - strlen(t), "%s\n", st->shrink_line);
     if (st && st->edac_line[0]) snprintf(t + strlen(t), sizeof t - strlen(t), "%s", st->edac_line);
     else if (!G.mine && !G.sth) {

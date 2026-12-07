@@ -885,6 +885,15 @@ static void t_mtk_check_bad(void)
     mtk_init(&m, MTK_PROGRESS); m.u.progress.worker = 1; m.u.progress.units_done = 1; m.u.progress.units_total = 2;
     CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), 0);
     m.magic = 0x12345678; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1); CHECK(strstr(why, "magic") != NULL);
+    /* F1: a SHRUNK lock larger than the area kept, a negative SIGBUS lock or one larger than an area: refused */
+    mtk_init(&m, MTK_SHRUNK); m.u.shrunk.workers = 1; m.u.shrunk.mib_total = 16; m.u.shrunk.locked_mib = 16;
+    CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), 0);
+    m.u.shrunk.locked_mib = 17; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1); CHECK(strstr(why, "SHRUNK") != NULL);
+    m.u.shrunk.locked_mib = -1; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
+    mtk_init(&m, MTK_SIGBUS); m.u.sigbus.worker = 1; m.u.sigbus.locked_mib = 16; CHECK_EQ(mtk_check(&m, 2, 2u << 20, why, sizeof why), 0);
+    m.u.sigbus.locked_mib = 17; CHECK_EQ(mtk_check(&m, 2, 2u << 20, why, sizeof why), -1);
+    m.u.sigbus.locked_mib = -1; CHECK_EQ(mtk_check(&m, 2, 0, why, sizeof why), -1);
+    mtk_init(&m, MTK_PROGRESS);
     mtk_init(&m, MTK_PROGRESS); m.ver = 2; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
     mtk_init(&m, MTK_PROGRESS); m.len = 1000; CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1);
     mtk_init(&m, 99); CHECK_EQ(mtk_check(&m, 2, 1000, why, sizeof why), -1); CHECK(strstr(why, "type") != NULL);
@@ -1176,6 +1185,8 @@ static void t_eng_shrink(void)
     mtk_msg m;
     CHECK_EQ(eng_wait(&e, MTK_SHRUNK, &m, 3000), 1);
     CHECK_EQ(m.type, MTK_SHRUNK); CHECK_EQ(m.u.shrunk.workers, 2); CHECK_EQ(m.u.shrunk.mib_total, 32);
+    if (full) CHECK_EQ(m.u.shrunk.locked_mib, 32);                     /* F1: the lock of the areas kept */
+    CHECK(m.u.shrunk.locked_mib <= m.u.shrunk.mib_total);
     long lck1 = proc_status_kb(e.pid, "VmLck");
     if (full) { CHECK(lck0 >= 64 * 1024); CHECK(lck0 - lck1 == 32 * 1024); }
     eng_stepmsg(&s, MT_RANDOM, 0, 2, 0, 0);
@@ -1755,6 +1766,7 @@ static int ctl_until(st_pred f, void *a, double limit_s, mtest_status *st)
         nap_ms(10);
     }
 }
+static char *saved_report(const mtest_status *st);
 static int p_in_step0(const mtest_status *s, void *a) { return s->phase == 1 && s->cur_seq == *(int *)a; }
 static int p_in_hold(const mtest_status *s, void *a) { (void)a; return s->phase == 1 && s->hold_left_s > 0; }
 static int p_workers(const mtest_status *s, void *a) { return s->workers == *(int *)a; }
@@ -2066,6 +2078,40 @@ static void t_ctl_safety_net(void)
     memavail_mib(1600);                                                    /* above 1536: no more */
     ctl_finish(&st, 20);
     CHECK_EQ(st.workers, 2); CHECK_EQ(st.total_mib, 16); CHECK_EQ(st.start_mib, 32);
+    /* F1 (owner's run 2026-12-07 06:47, "locked (6912 of 1728 MB)"): after a give-back the lock figure is the areas still
+       tested, never more than the area; what was locked at the start is said apart */
+    CHECK(st.locked_mib <= st.total_mib);
+    if (can_lock(32)) { CHECK_EQ(st.locked_mib, 16); CHECK_EQ(st.lock_partial, 0); }
+    {
+        char *t = saved_report(&st);
+        if (t) {
+            if (can_lock(32)) {
+                CHECK(strstr(t, "locked (16 of 16 MB, 32 of 32 MB before the area was reduced)") != NULL);
+                CHECK(strstr(t, "16 MB of 16 MB (32 of 32 MB before the area was reduced)") != NULL);
+            }
+            CHECK(strstr(t, "(32 of 16 MB)") == NULL && strstr(t, "32 MB of 16 MB") == NULL);
+            free(t);
+        }
+    }
+    if (can_lock(32)) {   /* the record keeps both; a 3.99.2 record (start's lock over the reduced area, no start_locked_mib) loads sane */
+        mtest_status rs; mtest_profile rp; char *j = record_text();
+        if (mtest_record_get(&rs, &rp, NULL) == 1) {
+            CHECK_EQ(rs.locked_mib, 16); CHECK_EQ(rs.start_locked_mib, 32); mtp_free(&rp);
+        } else { printf("  no record\n"); fails++; }
+        char *a = j ? strstr(j, "\"locked_mib\":16,") : NULL, *b = j ? strstr(j, ",\"start_locked_mib\":32") : NULL;
+        CHECK(a != NULL && b != NULL);
+        if (a && b) {
+            a[13] = '3'; a[14] = '2';                                       /* "locked_mib":32 */
+            memmove(b, b + 22, strlen(b + 22) + 1);                        /* no start_locked_mib */
+            char pth[600]; snprintf(pth, sizeof pth, "%s/srs/memtest-run.json", getenv("XDG_STATE_HOME"));
+            put_file(pth, j, "w");
+            if (mtest_record_get(&rs, &rp, NULL) == 1) {
+                CHECK_EQ(rs.locked_mib, 16); CHECK_EQ(rs.start_locked_mib, 32); CHECK(rs.locked_mib <= rs.total_mib); mtp_free(&rp);
+                if (rs.locked_mib != 16) printf("  kind %d len %zu: %.300s\n", rs.rec_kind, strlen(j), j);
+            } else { printf("  old record not read\n"); fails++; }
+        }
+        free(j);
+    }
     CHECK(!strncmp(st.shrink_line, "Area reduced from", 17));
     if (strncmp(st.shrink_line, "Area reduced from", 17)) printf("  shrink_line: %s\n", st.shrink_line);
     CHECK_EQ(log_count("Area reduced from"), 2);
@@ -2074,6 +2120,76 @@ static void t_ctl_safety_net(void)
     CHECK_VERDICT(&st, MTV_ORANGE, "reduced");
     memavail_mib(8192);
     mtp_free(&p);
+}
+
+/* F2 (owner's run 2026-12-07 06:47): "Pages of the area were found moved out to swap" while the whole area was locked.
+   The controller's 1 s check read VmSwap of the whole engine process: its stacks, heap and library data are not locked
+   and go to swap under pressure. Locked pages cannot. The fake /proc/<engine>/status (made-up root) says what the
+   kernel would: VmSwap > 0 counts for the area only while the kernel does not confirm the whole live area locked
+   (VmLck). mode: 0 = full lock, VmLck full; 1 = full lock, VmLck short; 2 = SRS_TEST_MEMTEST_NOLOCK; 3 = a give-back
+   first, then VmLck = the areas kept; 4 / 5 = full lock / NOLOCK with VmSwap only while the area is set up (gone at
+   READY: the test swapped it back in) */
+static int p_engine_up(const mtest_status *s, void *a) { (void)s; (void)a; return mtest_engine_pid() > 0; }
+static void swap_status(int pid, long lck_kb, long swap_kb)
+{
+    char rel[80], txt[200];
+    snprintf(rel, sizeof rel, "proc/%d/status", pid);
+    snprintf(txt, sizeof txt, "Name:\tsrs-gui\nVmLck:\t%8ld kB\nVmSwap:\t%8ld kB\n", lck_kb, swap_kb);
+    wr(rel, txt);
+}
+static void swap_ctl(int mode, int want)
+{
+    ctl_env();
+    memavail_mib(4000);
+    if ((mode == 0 || mode == 1 || mode == 3 || mode == 4) && !can_lock(32)) return;
+    if (mode == 2 || mode == 5) setenv("SRS_TEST_MEMTEST_NOLOCK", "1", 1);
+    if (mode >= 4) setenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS", "150", 1);    /* 16 granules of 1 MiB: about 2.5 s of set-up, the 1 s samples see it */
+    mtest_profile p; mtest_status st; char why[200], rel[80];
+    if (ctl_prof(&p, NULL, P_FADE(4) "Sequence=0\n")) return;
+    mtest_opts o = ctl_opts(mode == 3 ? 4 : 2, 1);                         /* 2 x 16 MiB, or 4 x 8 MiB */
+    setenv("SRS_TEST_MEMTEST_WATCHDOG", "3", 1);
+    if (mtest_start(&p, &o, why, sizeof why)) { printf("  refused: %s\n", why); fails++; mtp_free(&p); return; }
+    int pid = 0;
+    if (mode >= 4) {
+        CHECK(ctl_until(p_engine_up, NULL, 5, &st));
+        pid = mtest_engine_pid();
+        if (pid > 0) swap_status(pid, 0, 64);                             /* VmSwap during the set-up */
+    }
+    CHECK(ctl_until(p_in_hold, NULL, 20, &st));
+    if (!pid) pid = mtest_engine_pid();
+    if (mode == 3) {
+        int w3 = 3;
+        memavail_mib(400);                                                 /* one area back */
+        CHECK(ctl_until(p_workers, &w3, 4, &st));
+        memavail_mib(1600);
+    }
+    if (pid > 0) {
+        if (mode >= 4) { snprintf(rel, sizeof rel, "%s/proc/%d/status", root, pid); unlink(rel); }
+        else swap_status(pid, mode == 0 ? 32768 : mode == 1 ? 16384 : mode == 3 ? 24576 : 0, 64);
+    }
+    ctl_finish(&st, 20);
+    unsetenv("SRS_TEST_MEMTEST_WATCHDOG"); unsetenv("SRS_TEST_MEMTEST_NOLOCK"); unsetenv("SRS_TEST_MEMTEST_ALLOC_DELAY_MS");
+    CHECK_EQ(st.swapped_seen, want);
+    if (st.swapped_seen != want) { printf("  mode %d\n", mode); log_dump(); }
+    char *t = saved_report(&st);
+    if (t) {
+        CHECK((strstr(t, "moved out to swap") != NULL) == want);
+        free(t);
+    }
+    memavail_mib(8192);
+    mtp_free(&p);
+}
+static void t_ctl_swap_locked(void)
+{
+    swap_ctl(0, 0);                                                        /* RED before the fix: the false positive */
+    swap_ctl(3, 0);                                                        /* after a give-back: the areas kept are locked */
+    swap_ctl(4, 0);                                                        /* set-up swap, full lock: not the area */
+}
+static void t_ctl_swap_failclosed(void)
+{
+    swap_ctl(1, 1);                                                        /* the kernel says not all of it is locked */
+    swap_ctl(2, 1);                                                        /* no lock at all */
+    swap_ctl(5, 1);                                                        /* set-up swap without a lock, gone by READY */
 }
 
 static void t_ctl_safety_stop(void)
@@ -3716,6 +3832,7 @@ int main(int argc, char **argv)
         { "t_ctl_watchdog", t_ctl_watchdog }, { "t_ctl_oom", t_ctl_oom }, { "t_ctl_child_signal", t_ctl_child_signal },
         { "t_ctl_child_garbage", t_ctl_child_garbage }, { "t_ctl_child_short_record", t_ctl_child_short_record },
         { "t_ctl_safety_net", t_ctl_safety_net }, { "t_ctl_safety_stop", t_ctl_safety_stop },
+        { "t_ctl_swap_locked", t_ctl_swap_locked }, { "t_ctl_swap_failclosed", t_ctl_swap_failclosed },
         { "t_ctl_mce_classes", t_ctl_mce_classes }, { "t_ctl_memfail", t_ctl_memfail }, { "t_ctl_edac_rise", t_ctl_edac_rise },
         { "t_ctl_lost_log", t_ctl_lost_log }, { "t_ctl_stop_in_hold", t_ctl_stop_in_hold },
         { "t_ctl_stop_first_error", t_ctl_stop_first_error }, { "t_ctl_sigbus_hold", t_ctl_sigbus_hold }, { "t_ctl_two_cycles", t_ctl_two_cycles },

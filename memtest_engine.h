@@ -40,7 +40,8 @@
  *              take far longer (a whole-area stride unit is about 15 s at 20 GB). units_done = the last finished unit.
  *     ERROR    full records, at most 256 per step (all workers together); STEP_END has every count.
  *     HOLD     once a second during a refresh hold: the seconds left.
- *     SIGBUS   the kernel took a page away (BUS_MCEERR_AR/AO): worker = the area's owner, code, the address. That worker's
+ *     SIGBUS   the kernel took a page away (BUS_MCEERR_AR/AO): worker = the area's owner, code, the address, locked_mib =
+ *              how much of that area was locked (the controller's lock figure drops by it with the area). That worker's
  *              step ends; its area is dropped for the rest of the run (unmapped after the step); the others go on.
  *     STEP_END one per step, the totals: status MTJ_DONE (every worker still in the step finished) or MTJ_STOPPED (STOP);
  *              worker_bus = the first worker whose step a SIGBUS ended (-1 = none); errors found in a dropped area after
@@ -49,7 +50,7 @@
  *              mtest_algo_run calls (= the workers that started the step); burst_short + note when a burst landed on
  *              fewer words than asked; note also says when cross-check fell back to each worker checking its own area.
  *              nonresident_pages = mincore's count over the areas when not fully locked.
- *     SHRUNK   the workers that still have an area, and their MiB.
+ *     SHRUNK   the workers that still have an area, their MiB, and how much of that is locked (locked_mib <= mib_total).
  *     FAIL     why (ALLOC refused or failed: the engine then exits 1; a STEP refused: the engine goes on).
  *
  * Safety (spec 10.1, M11): outside SRS_TESTING=1 any SRS_TEST_MEMTEST_* or SRS_TEST_SYSFS_ROOT variable makes the engine
@@ -92,11 +93,11 @@ typedef struct {
         struct { int32_t worker; uint64_t units_done, units_total; } progress;
         struct { mtest_err e; } error;
         struct { int32_t left_s; } hold;
-        struct { int32_t worker, code; uint64_t addr; } sigbus;
+        struct { int32_t worker, code; uint64_t addr; int64_t locked_mib; } sigbus;
         struct { int32_t step, status, rounded_up, worker_bus; uint64_t errors, read_errs, stored_errs, flushes,
                  nt_chunks, units_done, nonresident_pages; uint32_t bit[64]; int32_t jobs, burst_short; char note[160];
                  uint64_t not_counted; } end;
-        struct { int32_t workers; int64_t mib_total; } shrunk;
+        struct { int32_t workers; int64_t mib_total, locked_mib; } shrunk;
         struct { char why[200]; } fail;
         unsigned char raw[1008];
     } u;

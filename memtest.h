@@ -57,6 +57,7 @@ typedef struct {
     long long errors, read_errs, stored_errs, distinct_offsets; unsigned long long bit[64]; int same_bit;
     double first_err_s; int errors_listed;    /* full records kept (<= 4096) */
     int workers; long per_mib, total_mib, start_mib, locked_mib; int huge_pct, lock_partial, swapped_seen, pin_failed;
+    long start_locked_mib;                    /* locked at the first READY (locked_mib: of the areas still tested, <= total_mib) */
     char size_line[200], shrink_line[200], resume_line[200];
     int mce[4]; char mce_line[200]; int memfail; /* mce[] indexed by MCE_C_* */
     int edac_present, edac_rise; char edac_line[200];
@@ -129,6 +130,8 @@ int  mtest_hints(const mtest_status *st, char (*lines)[240], int max);
    it, nothing else does. */
 int  mtest_log(char (*lines)[240], int from, int max, int *total);
 int  mtest_engine_pid(void);
+/* F1: "<pre>32 of 32 MB before the area was reduced<post>" once the area was reduced, else "" (report and window) */
+void mtest_lock_was(const mtest_status *st, const char *pre, const char *post, char *b, size_t n);
 
 /* ---- Task 8: the record, Resume, the report ----
    The record (memtest-run.json in rr_state_path, rr_write_synced; the lock memtest.lock) is the memtest's own: the Core
