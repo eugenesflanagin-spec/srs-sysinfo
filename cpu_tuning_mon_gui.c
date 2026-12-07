@@ -170,6 +170,23 @@ static void limit_text(const cpm_sample *s, int i, char *b, size_t n, int *grey)
     }
 }
 
+/* the limit alone ("140 W"), as a profile would hold it: only when it was read; else why not (the same words as limit_text) */
+static void limit_value_text(const cpm_sample *s, int i, char *b, size_t n)
+{
+    static const int ll[4] = { CPMF_PPT_LIMIT, CPMF_TDC_LIMIT, CPMF_EDC_LIMIT, CPMF_THM_LIMIT };
+    static const char *const unit[4] = { "W", "A", "A", "\xC2\xB0" "C" };
+    double v;
+    int st, unchecked = 0;
+    if (!s->pm_ok) { snprintf(b, n, "not read"); return; }
+    st = pm_state(s, ll[i], &v, &unchecked);
+    if (st == CPM_OK) snprintf(b, n, "%.0f %s%s%s", v, unit[i], unchecked ? " " : "", unchecked ? S_UNCHECKED : "");
+    else snprintf(b, n, "%s", st_word(st));
+}
+
+/* what the Limits and Profiles tabs (cpu_tuning_gui.c) show: the same decode as the Monitor, never a second rule */
+void ctwm_limit_text(const cpm_sample *s, int i, char *b, size_t n) { int g; limit_text(s, i, b, n, &g); }
+void ctwm_limit_value_text(const cpm_sample *s, int i, char *b, size_t n) { limit_value_text(s, i, b, n); }
+
 static void volt_text(const cpm_sample *s, int id, char *b, size_t n, int *grey)
 {
     double v;
@@ -597,13 +614,34 @@ static gboolean pc_tooltip(GtkWidget *w, gint x, gint y, gboolean kb, GtkTooltip
 static void co_request(int force);
 static void on_co_btn(GtkButton *b, gpointer d) { (void)b; (void)d; co_request(1); }
 
+/* the CO sentence above the table (cs_line), or the note when another SMU program runs, or "not read yet" */
+void ctwm_co_line(char *t, size_t n)
+{
+    if (M.co_note[0]) snprintf(t, n, "%s", M.co_note);
+    else if (!M.co_asked) snprintf(t, n, "CO: not read yet");
+    else cs_line(&M.co, t, n);
+}
+
+/* one core's CO as its cell shows it: a number, "reading...", or the state word (never 0 for a core that was not read); 1 = a number */
+int ctwm_co_cell(int core, char *b, size_t n)
+{
+    int v;
+    if (M.co_note[0]) { snprintf(b, n, "not read (another SMU program runs)"); return 0; }
+    if (!M.co_asked || M.co.state == COS_UNREAD) { snprintf(b, n, "reading..."); return 0; }
+    if (M.co.state == COS_OK) {
+        if (cs_co_of(&M.co, core, &v)) { snprintf(b, n, "%d", v); return 1; }
+        snprintf(b, n, "-");
+        return 0;
+    }
+    snprintf(b, n, "%s", cs_short(M.co.state));
+    return 0;
+}
+
 static void co_line_show(void)
 {
     char t[320];
     if (!M.co_line) return;
-    if (M.co_note[0]) snprintf(t, sizeof t, "%s", M.co_note);
-    else if (!M.co_asked) snprintf(t, sizeof t, "CO: not read yet");
-    else cs_line(&M.co, t, sizeof t);
+    ctwm_co_line(t, sizeof t);
     gtk_label_set_text(GTK_LABEL(M.co_line), t);
 }
 
@@ -664,7 +702,7 @@ GtkWidget *ctwm_percore_page(void)
 
 static void core_cells(const cpm_sample *s, int i, char t[PC_N][120], const char *g[PC_N])
 {
-    int j, best = -1, worst = -1, coval, ok = s->pm_ok && i < CPM_MAXC;
+    int j, best = -1, worst = -1, ok = s->pm_ok && i < CPM_MAXC;
     const cpm_cfield *cv = cfld(s, CPMC_VOLT), *ct = cfld(s, CPMC_TEMP), *cc = cfld(s, CPMC_CLK_EFF);
     for (j = 0; j < PC_N; j++) { t[j][0] = 0; g[j] = NULL; }
     snprintf(t[PC_CORE], 120, "Core %d", s->core[i]);
@@ -682,11 +720,8 @@ static void core_cells(const cpm_sample *s, int i, char t[PC_N][120], const char
     else snprintf(t[PC_TEMP], 120, "-");
     snprintf(t[PC_POWER], 120, "-"); g[PC_POWER] = GREY;
     snprintf(t[PC_C0], 120, "-"); g[PC_C0] = GREY;
-    if (M.co_note[0]) snprintf(t[PC_CO], 120, "not read (another SMU program runs)");
-    else if (!M.co_asked || M.co.state == COS_UNREAD) snprintf(t[PC_CO], 120, "reading...");
-    else if (M.co.state == COS_OK) {
-        if (cs_co_of(&M.co, s->core[i], &coval)) snprintf(t[PC_CO], 120, "%d", coval); else snprintf(t[PC_CO], 120, "-");
-    } else { snprintf(t[PC_CO], 120, "%s", cs_short(M.co.state)); g[PC_CO] = GREY; }
+    ctwm_co_cell(s->core[i], t[PC_CO], 120);
+    if (!M.co_note[0] && M.co_asked && M.co.state != COS_UNREAD && M.co.state != COS_OK) g[PC_CO] = GREY;
     for (j = 0; j < s->ncore; j++) {
         if (s->rank[j] < 0) continue;
         if (best < 0 || s->rank[j] > s->rank[best]) best = j;
@@ -735,6 +770,7 @@ static gboolean co_done(gpointer p)
         M.co_last = g_get_monotonic_time();
         if (M.co_btn) gtk_widget_set_sensitive(M.co_btn, TRUE);
         if (M.have) percore_update(&M.s); else co_line_show();
+        ctw_ro_refresh();   /* the Curve Optimizer and Profiles tabs show the same answer */
     }
     g_free(j);
     return G_SOURCE_REMOVE;

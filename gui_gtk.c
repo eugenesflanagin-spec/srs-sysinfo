@@ -9060,6 +9060,7 @@ int main(int argc, char **argv)
     }
     g_wins = g_ptr_array_new();
     ctw_set_copy_hook(clip_redacted);   /* 4.0: at startup, before any window or tab: CPU Tuning's Copy report is masked by Options > Redact */
+    ctw_set_open_item_hook(open_item);   /* 4.0: CPU Tuning > Curve Optimizer > Open CO Search (shown only when the item exists) */
     {
         int i, start_hidden = g_opt_start_tray;
         for (i = 1; i < argc; i++) if (!strcmp(argv[i], "--gui-tray")) { start_hidden = 1; g_opt_tray = 1; }   /* autostart */

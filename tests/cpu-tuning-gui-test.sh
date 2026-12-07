@@ -36,9 +36,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 DFLSIG=$HERE/dflsig
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/srsctw.XXXXXX") || exit 2
 chmod 700 "$TMP"
-XPID= GPID=
+XPID= GPID= CPID=
 cleanup() {
     [ -n "$GPID" ] && kill -9 "$GPID" 2>/dev/null
+    [ -n "$CPID" ] && kill "$CPID" 2>/dev/null
     [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
     set -- ${GPID:-} ${XPID:-}; [ $# -gt 0 ] && wait "$@" 2>/dev/null
     rm -rf "$TMP"
@@ -67,6 +68,8 @@ for i in 0 1 2 3; do
     echo $((4400000 + i * 10000)) >|"$c/cpufreq/scaling_cur_freq"
     echo amd-pstate-epp >|"$c/cpufreq/scaling_driver"; echo balance_performance >|"$c/cpufreq/energy_performance_preference"
 done
+mkdir -p "$R/sys/devices/system/cpu/cpufreq"; echo 1 >|"$R/sys/devices/system/cpu/cpufreq/boost"
+for i in 0 1 2 3; do echo $((i % 2 == 0 ? 5700000 : 5500000)) >|"$R/sys/devices/system/cpu/cpu$i/cpufreq/scaling_max_freq"; done
 echo 196 >|"$R/sys/devices/system/cpu/cpu0/cpufreq/amd_pstate_prefcore_ranking"; echo 196 >|"$R/sys/devices/system/cpu/cpu2/cpufreq/amd_pstate_prefcore_ranking"
 echo 236 >|"$R/sys/devices/system/cpu/cpu1/cpufreq/amd_pstate_prefcore_ranking"; echo 236 >|"$R/sys/devices/system/cpu/cpu3/cpufreq/amd_pstate_prefcore_ranking"
 mkdir -p "$R/sys/class/hwmon/hwmon0"
@@ -289,6 +292,111 @@ quit" SRS_TEST_CTW_PROBE="$HOST" SRS_TEST_CTW_NO_HOOK=1
     echo amd-pstate-epp >|"$d0"
 else echo "  skip  the Redact test (no host name, or one longer than 20 characters)"; fi
 
+echo "== task 14: Limits, Curve Optimizer and Profiles (read only)"
+gui ro "$GUI" "wait 1800
+dump
+quit"
+sect "$TMP/gui-ro.log" 1 >"$TMP/r1"
+for k in PPT TDC EDC THM; do
+    has "$TMP/r1" "ro limits $k: $NOTREAD | shown" "Limits: the $k limit row says '$NOTREAD' by default"
+done
+has "$TMP/r1" "ro limits boost: on | shown" "Limits: boost from sysfs (on)"
+has "$TMP/r1" "ro limits epp: balance_performance | shown" "Limits: EPP from sysfs"
+has "$TMP/r1" "ro limits max-clock: 5500 to 5700 MHz | shown" "Limits: scaling_max_freq from sysfs (the lowest to the highest CPU)"
+has "$TMP/r1" "ro limits fmax: Fmax and the PBO scalar are shown with CPU writes (4.0) | shown" "Limits: the Fmax / PBO scalar line"
+has "$TMP/r1" "ro limits bios: Your BIOS keeps the permanent values. | shown" "Limits: 'Your BIOS keeps the permanent values.'"
+has "$TMP/r1" "ro profiles heading: Values in effect now | shown" "Profiles: 'Values in effect now'"
+has "$TMP/r1" "ro profiles saved: Saved profiles arrive with CPU writes (4.0). | shown" "Profiles: the one 'Saved profiles arrive ...' line"
+for k in PPT TDC EDC THM; do
+    has "$TMP/r1" "ro profiles $k: $NOTREAD | shown" "Profiles: the $k limit in effect says '$NOTREAD' by default"
+done
+has "$TMP/r1" "ro profiles boost: on | shown" "Profiles: boost in effect"
+has "$TMP/r1" "ro profiles epp: balance_performance | shown" "Profiles: EPP in effect"
+has "$TMP/r1" "ro co open-search: absent" "Curve Optimizer: 'Open CO Search' is absent by default (no co-search item on this branch)"
+has "$TMP/r1" "ro co line: CO: needs the ryzen_smu driver" "Curve Optimizer: the 3.2 line (no driver in the made-up root)"
+has "$TMP/r1" "ro profiles co: CO: needs the ryzen_smu driver" "Profiles: the CO in effect says why it is not read"
+grep -q "^ro buttons: 0" "$TMP/r1" && ok "Limits, Curve Optimizer and Profiles hold no button here (nothing looks like a change control)" || bad "buttons on the read-only tabs: $(grep '^ro buttons' "$TMP/r1")"
+grep -q "^ro mnemonics: 0" "$TMP/r1" && ok "no Alt+letter label on the three tabs' bodies" || bad "mnemonics: $(grep '^ro mnemonics' "$TMP/r1")"
+gui rocon "$GUI" "wait 1800
+dump
+quit" SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt
+sect "$TMP/gui-rocon.log" 1 >"$TMP/r2"
+has "$TMP/r2" "ro limits PPT: 55.5 W of 140 W (40 %) | shown" "Limits (confirmation hook): PPT 55.5 W of 140 W"
+has "$TMP/r2" "ro limits TDC: $NOTREAD | shown" "  ... TDC still not read"
+has "$TMP/r2" "ro profiles PPT: 140 W | shown" "Profiles (confirmation hook): the PPT limit in effect, 140 W"
+has "$TMP/r2" "ro profiles TDC: $NOTREAD | shown" "  ... TDC still not read"
+gui rono "$GUI" "wait 1800
+dump
+quit" SRS_RSMU_DIR=$TMP/none
+sect "$TMP/gui-rono.log" 1 >"$TMP/r3"
+has "$TMP/r3" "ro limits PPT: not read | shown" "Limits with no PM table: 'not read'"
+hasnt "$TMP/r3" " W of " "  ... no number"
+
+echo "== Curve Optimizer: the test service's cpu_co_read answer, read in a thread (never on the GTK thread)"
+SMU=$R/sys/kernel/ryzen_smu_drv
+mkdir -p "$SMU"; echo 20 >|"$SMU/codename"; : >|"$SMU/rsmu_cmd"   # a made-up Raphael
+mkdir -p "$TMP/run"
+COSOCK=$TMP/run/co.sock; COLOG=$TMP/co.log; : >|"$COLOG"
+FAKE_CO_DELAY_S=2 python3 -I "$HERE/fake-srs-burnerd.py" "$COSOCK" "$COLOG" co >"$TMP/co.out" 2>&1 & CPID=$!
+for i in $(seq 1 60); do [ -S "$COSOCK" ] && break; sleep 0.1; done
+gui co "$GUI" "wait 500
+tab 4
+wait 300
+dump
+wait 3200
+dump
+tab 5
+dump
+tab 3
+dump
+quit" SRS_BURNERD_SOCKET="$COSOCK" SRS_TEST_CPUSEE_FAKE_COSEARCH=1
+sect "$TMP/gui-co.log" 1 >"$TMP/q1"; sect "$TMP/gui-co.log" 2 >"$TMP/q2"
+has "$TMP/q1" "ro co line: CO: reading..." "the service takes 2 s: the window answers meanwhile (script, redraw) and the CO line says 'reading...'"
+has "$TMP/q2" "ro co line: CO (read from the CPU): per core, -25 to -20" "the CO line (cs_line) shows the service's answer"
+has "$TMP/q2" "ro co row Core 0: -25" "the per-core table: core 0 -25"
+has "$TMP/q2" "ro co row Core 1: -20" "the per-core table: core 1 -20"
+has "$TMP/q2" "ro profiles co: Core 0: -25, Core 1: -20" "Profiles: the CO in effect, per core"
+has "$TMP/q2" "ro co open-search: present" "'Open CO Search' shows with SRS_TEST_CPUSEE_FAKE_COSEARCH=1"
+has "$TMP/q2" "ro co open-search-label: Open CO Search" "  ... a plain label, no Alt+letter"
+kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null; CPID=
+: >|"$COLOG"; rm -f "$COSOCK"
+FAKE_CO_DELAY_S=0 python3 -I "$HERE/fake-srs-burnerd.py" "$COSOCK" "$COLOG" co >"$TMP/co.out" 2>&1 & CPID=$!
+for i in $(seq 1 60); do [ -S "$COSOCK" ] && break; sleep 0.1; done
+gui coopen "$GUI" "wait 1500
+tab 4
+coopen
+dump
+tab 3
+tab 5
+wait 400
+quit" SRS_BURNERD_SOCKET="$COSOCK" SRS_TEST_CPUSEE_FAKE_COSEARCH=1
+grep -q "SRS-TEST: open co-search" "$TMP/gui-coopen.out" && ok "pressing 'Open CO Search' prints 'SRS-TEST: open co-search' (and switches nothing)" || bad "no 'open co-search' line"
+[ "$(grep -c 'SRS-TEST: open co-search' "$TMP/gui-coopen.out")" = 1 ] && ok "  ... once" || bad "  ... printed $(grep -c 'SRS-TEST: open co-search' "$TMP/gui-coopen.out") times"
+gui conos "$GUI" "wait 1500
+tab 4
+dump
+quit" SRS_BURNERD_SOCKET="$COSOCK"
+sect "$TMP/gui-conos.log" 1 >"$TMP/q3"
+has "$TMP/q3" "ro co open-search: absent" "without the hook and without a co-search item: no 'Open CO Search'"
+grep -q '"cpu_co_read"' "$COLOG" && ok "the service was asked cpu_co_read" || bad "no cpu_co_read in the service's log"
+badm=$(python3 -I - "$COLOG" <<'PY'
+import json, sys
+ok = {"status", "gpu_capabilities", "gpu_telemetry", "gpu_reset_events", "gpu_vf_snapshot", "cpu_co_read", "cpu_pm_read", "msr_read", "umc_read", "ec_read"}
+bad = []
+for l in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    l = l.strip()
+    if not l: continue
+    try: m = json.loads(l).get("method")
+    except ValueError: m = "(not json)"
+    if m not in ok: bad.append(str(m))
+print(" ".join(bad))
+PY
+)
+[ -z "$badm" ] && ok "the service's method log shows read methods only while the three tabs were visited" || bad "non-read methods asked: $badm"
+kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null; CPID=
+rm -rf "$SMU"
+
+
 echo "== Copy report and Guide"
 gui copy "$GUI" "wait 1800
 copy
@@ -321,6 +429,41 @@ quit"
         [ "$n" = 1 ] && ok "the probe's label is in the Limits tab exactly once (window build $k)" || bad "window build $k: the probe's label $n times"
     done
 else echo "  skip  the hook probe build (none given)"; fi
+echo "== ctw-ro-hide (IR-15 (a)): the probe hides and shows C's read-only parts"
+if [ -n "$PROBE" ] && [ -x "$PROBE" ]; then
+    # the probe hides Limits and Profiles while the window is built (before it is shown), asks the Monitor tab (-1), and shows both again 1.5 s later
+    gui rohide "$PROBE" "wait 700
+dump
+wait 1800
+dump
+rohide 3 1
+rohide 0 1
+wait 300
+dump
+rohide 3 0
+dump
+quit" SRS_TEST_CPUSEE_CONFIRMED=ppt_limit,ppt SRS_TEST_PROBE_RO_HIDE=1
+    sect "$TMP/gui-rohide.log" 1 >"$TMP/x1"; sect "$TMP/gui-rohide.log" 2 >"$TMP/x2"; sect "$TMP/gui-rohide.log" 3 >"$TMP/x3"; sect "$TMP/gui-rohide.log" 4 >"$TMP/x4"
+    grep -q "SRS-TEST: probe ctw_ro_hide(Monitor, 1) = -1" "$TMP/gui-rohide.out" && ok "ctw_ro_hide on the Monitor tab returns -1" || bad "Monitor tab return: $(grep 'probe ctw_ro_hide' "$TMP/gui-rohide.out")"
+    { grep -q "SRS-TEST: probe ctw_ro_hide(Limits, 1) = 0" "$TMP/gui-rohide.out" && grep -q "SRS-TEST: probe ctw_ro_hide(Profiles, 1) = 0" "$TMP/gui-rohide.out"; } && ok "ctw_ro_hide on Limits and Profiles returns 0" || bad "returns: $(grep 'probe ctw_ro_hide' "$TMP/gui-rohide.out")"
+    for k in PPT TDC EDC THM boost epp max-clock fmax; do grep -q "^ro limits $k: .* | hidden$" "$TMP/x1" && ok "hidden: Limits $k" || bad "Limits $k not hidden: $(grep "^ro limits $k" "$TMP/x1")"; done
+    has "$TMP/x1" "ro limits bios: Your BIOS keeps the permanent values. | shown" "Limits: 'Your BIOS keeps the permanent values.' stays visible"
+    grep -q "^ro profiles saved: .* | hidden$" "$TMP/x1" && ok "hidden: Profiles 'Saved profiles arrive ...'" || bad "Profiles line not hidden"
+    has "$TMP/x1" "ro profiles heading: Values in effect now | shown" "Profiles: 'Values in effect now' stays"
+    grep -q "^ro profiles PPT: .* | shown$" "$TMP/x1" && ok "Profiles: the values in effect stay visible" || bad "Profiles PPT row: $(grep '^ro profiles PPT' "$TMP/x1")"
+    has "$TMP/x1" "tab 3 label: ctw-hook-probe: installed by ctw_install_pages" "D's own label (the probe's) is untouched and there"
+    for k in PPT TDC EDC THM boost epp max-clock fmax; do grep -q "^ro limits $k: .* | shown$" "$TMP/x2" && ok "the second call (0): Limits $k is shown again" || bad "Limits $k not shown again: $(grep "^ro limits $k" "$TMP/x2")"; done
+    has "$TMP/x2" "ro limits PPT: 55.5 W of 140 W (40 %) | shown" "  ... with the current value (hidden rows were still updated)"
+    has "$TMP/x2" "ro limits boost: on | shown" "  ... boost current"
+    grep -q "^ro profiles saved: .* | shown$" "$TMP/x2" && ok "  ... and the Profiles line is back" || bad "Profiles line not shown again"
+    grep -q "^ro limits PPT: .* | hidden$" "$TMP/x3" && ok "hidden again while the window is shown (script call)" || bad "hide while shown: $(grep '^ro limits PPT' "$TMP/x3")"
+    grep -q "^rohide 0 1 -> -1" "$TMP/gui-rohide.log" && ok "the call on tab 0 returned -1" || bad "tab 0 return"
+    grep -q "^tile PPT: " "$TMP/x3" && ok "  ... the Monitor still shows its limit tiles (nothing changed)" || bad "the Monitor changed"
+    grep -q "^ro limits PPT: .* | shown$" "$TMP/x4" && ok "ctw_ro_hide(Limits, 0) shows the Limits rows again" || bad "show again"
+    grep -q "^ro profiles saved: .* | shown$" "$TMP/x4" && ok "  ... Profiles was not touched by it (shown, as it was)" || bad "profiles after limits show"
+else echo "  skip  ctw-ro-hide (no hook probe build given)"; fi
+
+
 gui nohook "$GUI" "wait 900
 dump
 quit"

@@ -5976,15 +5976,25 @@ Arrives with a later 4.0 step (timed checks of boost by core count and clock str
 
 #### 9.27.4 Limits
 
-Arrives with a later 4.0 step.
+What the CPU runs under now, read only. **Package power limit (PPT)**, **Current limit (TDC)**, **Peak current limit (EDC)** and
+**Temperature limit (THM)**, each with how much is in use ("55.5 W of 140 W (40 %)"), from the SMU's PM table; a limit SRS cannot
+trust yet says "not read (waits for a check on a real CPU)" and a PM table that was not read says "not read", never 0. Below
+them: **Boost**, the **Energy preference (EPP)** and the **Highest clock allowed (scaling_max_freq)**, from the cpufreq
+files. "Your BIOS keeps the permanent values." Nothing on this page changes the CPU; Fmax and the PBO scalar are shown with CPU
+writes (4.0).
 
 #### 9.27.5 Curve Optimizer
 
-Arrives with a later 4.0 step; today the CO values are in the Per core tab and in the Core Cycler ([9.24](#924-core-cycler)).
+The Curve Optimizer value of every core, read from the CPU by SRS's GPU service (the same read as the Per core tab and the Core
+Cycler, [9.24](#924-core-cycler)), in a background thread when the window opens and at most once a minute after that; the window
+never waits for it ("CO: reading..." until it answers). The line above the table says whether the values are all-core or per core;
+a CO that cannot be read says why ("CO: needs the ryzen_smu driver", another SMU program running) and shows no number. The button
+**Open CO Search** appears only when this SRS has the CO search (Benchmarks & Stress); it takes you there.
 
 #### 9.27.6 Profiles
 
-Arrives with a later 4.0 step.
+**Values in effect now**, read when the window opens and kept current: the Curve Optimizer per core, the four limits, boost and the
+energy preference. This is the set a saved profile would hold. Saved profiles arrive with CPU writes (4.0).
 
 #### 9.27.7 Expert report items
 

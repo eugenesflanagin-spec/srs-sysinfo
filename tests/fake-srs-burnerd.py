@@ -42,7 +42,11 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
               request it does not know (cpu_pm_read, umc_read, ...) gets srs-burnerd 1.6's own refusal, "unknown method: ..."
               (code bad-request), as a service running from before an update does until its next start
 
-In every mode but tuning, locked and v16, any request other than "status" and "gpu_capabilities" is logged and refused: the
+    co        (4.0 chain C, task 14) a running service that answers cpu_co_read with a made-up Raphael reading (core 0 -25, core 1 -20)
+              after FAKE_CO_DELAY_S seconds (default 0), so a test can show the window never waits for it; every request is logged and
+              anything but status, gpu_capabilities and cpu_co_read is refused
+
+In every mode but tuning, locked, v16 and co, any request other than "status" and "gpu_capabilities" is logged and refused: the
 test then fails, because SRS may only ever send those two there. Prints "ready" when it listens; ends on SIGTERM.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -290,6 +294,11 @@ def main():
         if tuning:
             with lock:
                 return change(req, card, log, mode, allow_lact)
+        if mode == "co" and method == "cpu_co_read":
+            threading.Event().wait(float(os.environ.get("FAKE_CO_DELAY_S", "0")))
+            return {"ok": True, "result": {"state": "ok", "codename": 20, "family": "Raphael", "layout_verified": True, "tries": 1, "busy": "",
+                                           "why": "", "cores": [{"core": 0, "co": -25}, {"core": 1, "co": -20}],
+                                           "raw": [{"core": 0, "word": "0xFFFFFFE7"}, {"core": 1, "word": "0xFFFFFFEC"}]}}
         if mode == "v16" and method != "cpu_co_read":   # srs-burnerd 1.6's own words for a method it does not know
             return {"ok": False, "code": "bad-request", "error": "unknown method: %s (this srs-burnerd knows status, gpu_capabilities, "
                     "gpu_telemetry, gpu_reset_events, gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, "

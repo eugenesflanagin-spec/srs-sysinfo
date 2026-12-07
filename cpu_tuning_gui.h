@@ -49,6 +49,13 @@ void       ctw_install_pages(void) __attribute__((weak));
 /* the one place the window's text goes to the clipboard: gui_gtk.c gives it clip_redacted (Options > Redact, kept after SRS quits), as
    the Core Cycler's Copy report does. Without a hook the window copies the text as it is */
 void       ctw_set_copy_hook(void (*f)(const char *text));
+/* hide (1) or show (0) C's read-only rows and its "(4.0)" line on CTW_TAB_LIMITS / CTW_TAB_PROFILES; 0 = done, -1 = other tab */
+int        ctw_ro_hide(int tab, int hide);
+/* the Limits, Curve Optimizer and Profiles tabs show the newest values (called after every sample and CO answer; GUI thread only) */
+void       ctw_ro_refresh(void);
+/* the one place "Open CO Search" goes to open Benchmarks & Stress at the CO search: gui_gtk.c gives it open_item (the button is shown only when
+   srs_section_find("co-search") finds the item, so it never shows before chain A's tab is merged) */
+void       ctw_set_open_item_hook(void (*f)(const char *id));
 /* the exit question for an ec_sys SRS loaded (gui_gtk.c's exit path, after the main loop). Nothing happens without SRS's marker */
 void       ctw_exit_offer(void);
 
@@ -64,6 +71,12 @@ GtkWidget *ctwm_percore_page(void);
 void       ctwm_update(const cpm_sample *s, const mcm_counts *k, int have_k, const int (*cpus)[CT_MAX_SMT], const int *ncpus);
 /* the Per core page asks for one CO read now (the page was shown): in a thread, at most once a minute */
 void       ctwm_co_wanted(void);
+/* the Limits and Profiles tabs' words for the same readings the Monitor shows: the limit with its use ("55.5 W of 140 W (40 %)", or why it
+   is not read), the limit alone ("140 W"); the CO sentence (cs_line) and one core's CO cell; the CO answer is cpu_tuning_mon_gui.c's */
+void       ctwm_limit_text(const cpm_sample *s, int i, char *b, size_t n);
+void       ctwm_limit_value_text(const cpm_sample *s, int i, char *b, size_t n);
+void       ctwm_co_line(char *b, size_t n);
+int        ctwm_co_cell(int core, char *b, size_t n);
 /* the report as text ([cpu-monitor] and [machine-checks] of the newest sample, no host name); g_free it */
 char      *ctwm_report_text(void);
 /* the window closed: forget the pages' widgets and the chart's history */

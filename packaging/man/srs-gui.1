@@ -209,8 +209,9 @@ limits with their use, VCORE, SoC, FCLK / UCLK / MCLK, the base clock (eCLK), "H
 0 corrected, 0 uncorrected or deferred"; orange or red for any, the events on a click, "not checked" when the kernel log cannot
 be read). Per core: one sortable row per core (clocks, voltage, temperature, power, C0, CO, CPPC rank with the preferred core
 starred, threads). Nothing is read while the window is hidden or closed, the SMU PM table at most once a second; a reading that
-was not made says why and is never shown as 0 or as clean. Checks, Limits, Curve Optimizer and Profiles are filled in by later 4.0
-steps. When SRS quits and its own marker says it loaded the kernel's ec_sys module (EC Registers (live)), it asks whether to
+was not made says why and is never shown as 0 or as clean. Limits: the four limits with their use, boost, EPP and scaling_max_freq. Curve Optimizer: every core's CO read from the CPU in a
+background thread, and \fBOpen CO Search\fR when this SRS has the CO search. Profiles: the values in effect now (CO per core, the
+four limits, boost, EPP). These three tabs only show values. Checks is filled in by a later 4.0 step. When SRS quits and its own marker says it loaded the kernel's ec_sys module (EC Registers (live)), it asks whether to
 unload it and runs "pkexec srs\-root \-\-ec\-sys unload" only after Yes.
 .PP
 \fBCore Cycler\fR (new in 3.2; the Benchmarks & Stress tab after SRS Burner, \fB\-\-gui\-open=core\-cycler\fR) tests
