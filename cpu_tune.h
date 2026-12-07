@@ -23,10 +23,12 @@
  *     as a heartbeat at its start and its end, and its watchdog cannot fire while the set runs.
  *   - A ctune_session starts ZEROED (calloc / memset 0 once): begin trusts s->open and s->pub. The same struct is used for every session
  *     of the window; do not zero it between sessions (a refused begin's answers and an unconfirmed earlier session live in it).
- *   - The user's answers ACCUMULATE: Continue on "another SMU program is running" and then on "the CPU still holds the last test values"
- *     are both kept in the session across refused begins (ctune_begin* uses the answers of this call OR of earlier refused begins, for
- *     120 s), so the UI may pass only the latest answer without looping between the two questions. Cancel: call ctune_cancel(s), which
- *     forgets them. A begin that succeeds also forgets them.
+ *   - The user's Continue on "another SMU program is running" is kept in the session for the NEXT question: ctune_begin* remembers the
+ *     exact programs that were running when the user answered, and reuses the answer only while the running programs are the same or
+ *     fewer, for 120 s counted from the answer (never extended). A new program asks again. The service asks about programs before
+ *     "the CPU still holds the last test values", so the two questions cannot loop; the answer to the second (accept_current) is
+ *     NEVER kept: pass it on the call the user answered it on. Cancel: call ctune_cancel(s). A refusal that is not the second question,
+ *     and a successful begin, also forget the answer.
  *   - An earlier session that is not confirmed back (its end or return was not confirmed, or its heartbeat gave up) stays addressable:
  *     s->pub / s->token are kept, ctune_end and ctune_return_check work on it, and a new begin is refused "session-held" while the
  *     service still shows it open or returning. Nothing is ever shown "green" for a session that is not confirmed back (s->returned).
@@ -94,8 +96,9 @@ enum { CTUNE_OK = 0,
        CTUNE_NOT_SENT = 2,          /* nothing was sent: no service, a test without a test socket, a sandbox (code / msg) */
        CTUNE_STOPPED = 3,           /* (set) a safety stop: the session ended and the service put the start values back, or says it
                                        could not (s->returned, s->msg, s->differs_*, s->unsaved) */
-       CTUNE_UNKNOWN = 4,           /* sent, but no whole answer came: SRS cannot say what happened. The service puts every core back
-                                       by itself 20 s after the last heartbeat; ctune_status last_return tells afterwards */
+       CTUNE_UNKNOWN = 4,           /* (begin, set) sent, but no whole answer came: SRS cannot say what happened; or (set) a stop that the status
+                                       shows the service still holds open (open = 1: end it). The service puts every core back by itself
+                                       20 s after the last heartbeat; ctune_status last_return tells afterwards */
        CTUNE_LOST = 5 };            /* (set) the service has no such session (it ended it: read ctune_status last_return) */
 /* ctune_heartbeat's own codes (they cannot be taken for the codes above) */
 enum { CTUNE_HB_LIVE = 0, CTUNE_HB_OVER = 10, CTUNE_HB_RETRY = 11 };
@@ -119,8 +122,8 @@ typedef struct {
     long long ok_ms;                /* CLOCK_MONOTONIC ms of the last answer that said the session lives (heartbeat limit) */
     int hb_fail;                    /* heartbeats in a row that got no usable answer */
     char reason[400];               /* a safety stop's own sentence, kept when a later ctune_return_check confirms the return */
-    int carry_ignore, carry_accept; /* the user's Continue answers kept across refused begins (ctune_cancel forgets them) */
-    long long carry_ms;             /* CLOCK_MONOTONIC ms of the refusal that kept them (they expire after 120 s) */
+    char carry_tools[96];           /* the SMU programs the user chose Continue for (kept until the next refusal that is not the not-reset question) */
+    long long carry_ms;             /* CLOCK_MONOTONIC ms of that ANSWER (it expires 120 s later, never extended); 0 = none */
 } ctune_session;
 
 typedef struct {
@@ -152,7 +155,8 @@ int  ctune_begin(ctune_session *s, int ignore_smu_tool, int co_floor);
 int  ctune_begin_accept(ctune_session *s, int ignore_smu_tool, int co_floor, int accept_current);
 /* set Core `core` to `co`. 0 ok (rb = every core read back; unconfirmed in s); 1 refused (s->ask may be CTUNE_ASK_SMU_TOOL: call again
    with ignore_smu_tool = 1 after the user chose Continue); 2 not sent; 3 a safety stop (the session is over); 4 no whole answer (the
-   session's state is unknown: end it); 5 the service has no such session. rb may be NULL. */
+   session's state is unknown, or the service still holds the session after a stop (open = 1): end it); 5 the service has no such session
+   (and 4 instead when its status still shows it open). rb may be NULL. */
 int  ctune_set(ctune_session *s, int core, int co, int ignore_smu_tool, cs_read *rb);
 /* the heartbeat (every 5 s): CTUNE_HB_LIVE / CTUNE_HB_OVER / CTUNE_HB_RETRY (see the table above). On OVER the session is not confirmed back:
    ctune_return_check / ctune_end still work on it. */
@@ -160,10 +164,12 @@ int  ctune_heartbeat(ctune_session *s);
 /* end it: the start values back. 0 = the service says every core reads its start value again (check s->unsaved: its state may not have been
    saved); 1 = not confirmed (msg). After "returned": false it reads status last_return for the same id first, and only then says so. */
 int  ctune_end(ctune_session *s);
-/* read status once more for the session's id: when last_return is that session's and says ok, s->returned = 1 and 0 is returned; 1 = not yet /
-   not confirmed (msg updated); -1 = status not read (msg) */
+/* read status once more for the session's id: CTUNE_CHECK_BACK (0) when last_return is that session's and says ok (s->returned = 1);
+   CTUNE_CHECK_NOT (1) not yet / not confirmed (msg; returning = 1 = the service is still working, poll again); CTUNE_CHECK_HELD (2) the
+   service still holds the session open: s->open = 1, end it again; CTUNE_CHECK_UNREAD (-1) status not read (msg). The CHECK values are
+   this function's own: they are not the CTUNE_REFUSED / CTUNE_NOT_SENT of the calls above */
 int  ctune_return_check(ctune_session *s);
-/* Cancel: forget the user's Continue answers kept across refused begins */
+/* Cancel: forget the user's Continue answer on SMU programs kept for the next begin */
 void ctune_cancel(ctune_session *s);
 /* 1 = path is the real service's socket (the same path, a link to it, or the same device and inode: a hard link, a bind mount); 0 = not.
    The test-mode guard of every request; exported so a test can drive it with a scratch file standing in for the real socket */

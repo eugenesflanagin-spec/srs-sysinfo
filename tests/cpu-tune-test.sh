@@ -244,7 +244,7 @@ F=$R/run/lock/zensmu.lock; : >"$F"; chmod 644 "$F"
 hstart; hcmd begin; hcmd "set 3 -28"
 holdlock "$F" 6
 hcmd end
-r 'd["rc"] == 1 and d["returned"] == 0 and d["open"] == 0 and "ZenSMU" in d["msg"] and "restart the PC" in d["msg"] and "again" in d["msg"]' "end under ZenSMU's lock: returned false; the words name ZenSMU AND say the service keeps trying (SRS did not say 'restart the PC' for good)"
+r 'd["rc"] == 1 and d["returned"] == 0 and d["open"] == 0 and "ZenSMU" in d["msg"] and "restart the pc" not in d["msg"].lower() and "again" in d["msg"]' "end under ZenSMU's lock: returned false; the words name ZenSMU AND say the service keeps trying (while the service is still working SRS never says 'restart the PC')"
 [ "$(cos)" = "-10 -10 -10 -28 -10 -10 -10 -10" ] && ok "... nothing written while the lock was held" || bad "written under the lock: $(cos)"
 hcmd status
 r 'd["last_have"] == 1 and d["last_ok"] == 0 and d["sess_open"] == 1 and d["sess_returning"] == 1' "status: last_return not ok, the session is still returning"
@@ -399,17 +399,39 @@ hcmd begin
 r 'd["rc"] == 1 and d["ask"] == 1' "begin: the SMU program question first"
 hcmd "begin ignore"
 r 'd["rc"] == 1 and d["ask"] == 2 and d["not_reset"] == [[3, -28]]' "Continue: now the not-reset question"
+hcmd begin
+r 'd["rc"] == 1 and d["ask"] == 2 and d["not_reset"] == [[3, -28]]' "begin without any answer after the tool Continue: it asks about the not-reset CPU, and never accepts the values on its own"
+mkdir -p "$R/proc/4343"; printf 'ryzenadj\0--stapm-limit=1\0' >"$R/proc/4343/cmdline"
+hcmd "begin accept"
+r 'd["rc"] == 1 and d["ask"] == 1 and "RyzenAdj" in d["msg"]' "a new program (RyzenAdj) appeared after the Continue on ZenTune: the SMU program question is asked again (the not-reset answer is not applied either)"
+rm -rf "$R/proc/4343"
+hcmd "begin ignore"
+r 'd["rc"] == 1 and d["ask"] == 2' "Continue on ZenTune again: back to the not-reset question"
 hcmd cancel
 hcmd begin
 r 'd["rc"] == 1 and d["ask"] == 1' "Cancel forgot the first Continue: the SMU program question is asked again"
 hcmd "begin ignore"
 r 'd["rc"] == 1 and d["ask"] == 2' "Continue again: the not-reset question"
 hcmd "begin accept"
-r 'd["rc"] == 0 and d["open"] == 1 and d["tools"] == "ZenTune" and d["start"][3] == [3, -28]' "Continue with only the latest answer given: the first Continue is kept, the session begins (no loop between the two questions)"
+r 'd["rc"] == 0 and d["open"] == 1 and d["tools"] == "ZenTune" and d["start"][3] == [3, -28]' "Continue on the not-reset question with only that answer given: the Continue on ZenTune (same program) is reused, the session begins (no loop between the two questions)"
 hcmd end
 r 'd["rc"] == 0 and d["returned"] == 1' "end"
 hcmd begin
 r 'd["rc"] == 1 and d["ask"] == 1' "a later begin asks the SMU program question again (a success cleared the answers)"
+hend; rm -rf "$R/proc/4242"
+
+echo "== the Continue on SMU programs expires (the window counted from the answer; a test shortens it to 1.5 s)"
+stop; driver 20; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; newboot; start || exit 1
+hstart; hcmd begin; hcmd "set 3 -28"; hend
+stop; newboot; start || exit 1
+mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+hstart "SRS_TEST_CO_CARRY_MS=1500"
+hcmd begin
+hcmd "begin ignore"
+r 'd["rc"] == 1 and d["ask"] == 2' "Continue on ZenTune: the not-reset question"
+sleep 1.7
+hcmd "begin accept"
+r 'd["rc"] == 1 and d["ask"] == 1' "after the window the answer is gone: the SMU program question is asked again"
 hend; rm -rf "$R/proc/4242"
 
 echo "== a safety stop: read-back does not match (a made-up SMU that puts the value on another core once)"
@@ -427,7 +449,7 @@ hend
 echo "== a safety stop whose return fails: the client does not say 'done'"
 stop; driver 20; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; start FAKE_SYSFS_FAULT=smu-echo-after-34 || exit 1
 hstart; hcmd begin; hcmd "set 3 -28"; hcmd "set 5 -26"
-r 'd["rc"] == 3 and d["open"] == 0 and d["returned"] == 0 and "restart the PC" in d["msg"] and "still" in d["msg"]' "set: CTUNE_STOPPED, returned 0, the service is still putting them back (status), and the words say restart if it does not succeed"
+r 'd["rc"] == 3 and d["open"] == 0 and d["returned"] == 0 and "restart the pc" not in d["msg"].lower() and "still" in d["msg"]' "set: CTUNE_STOPPED, returned 0, the service is still putting them back (status), and the words say restart if it does not succeed"
 hcmd check
 r 'd["rc"] == 1 and d["returned"] == 0 and d["returning"] == 1' "ctune_return_check: not confirmed, the service is still returning"
 hend
@@ -460,10 +482,10 @@ hstart "SRS_BURNERD_SOCKET=$FSOCK"
 hcmd begin
 touch "$FLOG.oldlast"
 hcmd check
-r 'd["rc"] == 2 and d["open"] == 1 and d["returned"] == 0 and "still holds" in d["msg"] and "Restart the PC" not in d["msg"]' "status shows this session open (another session's last_return is older): CHECK_HELD (2), open 1, end it again - not 'restart the PC'"
+r 'd["rc"] == 2 and d["open"] == 1 and d["returned"] == 0 and "still holds" in d["msg"] and "restart the pc" not in d["msg"].lower()' "status shows this session open (another session's last_return is older): CHECK_HELD (2), open 1, end it again - not 'restart the PC'"
 printf 'returning' >"$FLOG.state"
 hcmd check
-r 'd["rc"] == 1 and d["returning"] == 1 and d["returned"] == 0 and "still putting" in d["msg"] and "Restart the PC" not in d["msg"]' "status shows it returning: not yet, the service is still putting the values back, poll again"
+r 'd["rc"] == 1 and d["returning"] == 1 and d["returned"] == 0 and "still putting" in d["msg"] and "restart the pc" not in d["msg"].lower()' "status shows it returning: not yet, the service is still putting the values back, poll again"
 rm -f "$FLOG.state"; touch "$FLOG.gone"
 hcmd check
 r 'd["rc"] == 1 and d["returned"] == 0 and "unknown" in d["msg"] and "check the CO values" in d["msg"]' "no session and no last_return (the service restarted): unknown - check the CO values, never success"
@@ -496,6 +518,22 @@ rm -f "$FLOG.hb"
 hcmd check
 r 'd["rc"] == 2 and d["open"] == 1 and "still holds" in d["msg"]' "ctune_return_check on the given-up session: the service still holds it, so it is open again here (CHECK_HELD)"
 hcmd end; hend; fstop
+
+echo "== an earlier session that cannot be checked is never wiped by a begin"
+fstart cpu17
+hstart "SRS_BURNERD_SOCKET=$FSOCK" "SRS_TEST_CO_GIVEUP_MS=1500"
+hcmd begin
+printf 'something-new' >"$FLOG.hb"
+sleep 1.6
+hcmd hb
+r 'd["rc"] == 10 and d["open"] == 0' "(the heartbeat gave up)"
+fstop
+hcmd begin
+r 'd["rc"] == 1 and d["code"] == "session-held" and "could not check" in d["msg"] and len(d["pub"]) == 16 and d["open"] == 0' "begin with the service not answering: refused 'session-held (could not check the service)', the earlier session's id is kept, nothing begun over it"
+fstart cpu17
+hcmd end
+r 'd["rc"] == 1 and d["returned"] == 0 and len(d["pub"]) == 16' "the id still reaches the (restarted) service: end is answered, never 'back' without the service saying so"
+hend; fstop
 
 echo "== agreement-ini"
 rm -rf "$XDG_CONFIG_HOME"; mkdir -p "$XDG_CONFIG_HOME/srs"

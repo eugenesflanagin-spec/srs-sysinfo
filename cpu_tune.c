@@ -33,7 +33,7 @@
 #define CTU_WAIT_END_MS 30000                /* a return: up to 3 tries, with the lock waits */
 #define CTU_GIVE_UP_MS 20000                 /* the service gives a session up after this long without a heartbeat */
 _Static_assert(CTU_GIVE_UP_MS == BS_HEARTBEAT_TIMEOUT_MS, "the client waits as long as the service does");
-#define CTU_CARRY_MS 120000                  /* the user's Continue answers are kept across refused begins this long */
+#define CTU_CARRY_MS 120000                  /* the user's Continue on SMU programs is kept this long, counted from the answer */
 #define CTU_OLD_WORDS "the SRS GPU service running is an older one that cannot change CO; it is replaced at its next start"
 #define CTU_NO_SERVICE "SRS's GPU service is not set up or not running"
 #define CTU_AGREE_KEY "CPU Tuning Agreement"
@@ -332,30 +332,59 @@ static int give_up_ms(void)
 
 int ctune_begin(ctune_session *s, int ignore_smu_tool, int co_floor) { return ctune_begin_accept(s, ignore_smu_tool, co_floor, 0); }
 
-void ctune_cancel(ctune_session *s) { s->carry_ignore = s->carry_accept = 0; s->carry_ms = 0; }
+void ctune_cancel(ctune_session *s) { s->carry_tools[0] = 0; s->carry_ms = 0; }
 
 static int begin_once(ctune_session *s, int ignore_smu_tool, int co_floor, int accept_current);
+
+static int carry_window_ms(void)
+{
+    const char *e = testing_on() ? getenv("SRS_TEST_CO_CARRY_MS") : NULL;   /* a test shortens the 120 s */
+    long v = e ? strtol(e, NULL, 10) : 0;
+    return v >= 100 && v <= CTU_CARRY_MS ? (int)v : CTU_CARRY_MS;
+}
+
+/* is every program of list (", " separated) one of those in answered? */
+static int tools_subset(const char *list, const char *answered)
+{
+    char b[96], *p, *save = NULL;
+    cpy(b, sizeof b, list);
+    for (p = strtok_r(b, ",", &save); p; p = strtok_r(NULL, ",", &save)) {
+        char *q, *w;
+        while (*p == ' ') p++;
+        if (!*p) continue;
+        w = strstr(answered, p);
+        for (q = w; q; q = strstr(q + 1, p)) if ((q == answered || q[-1] == ' ') && (q[strlen(p)] == 0 || q[strlen(p)] == ',')) break;
+        if (!q) return 0;
+    }
+    return 1;
+}
 
 int ctune_begin_accept(ctune_session *s, int ignore_smu_tool, int co_floor, int accept_current)
 {
     long long now = now_ms();
-    int ci, ca, rc;
+    int ci = ignore_smu_tool, rc;
+    char run[64] = "";
     if (s->open) {   /* never a second session from the same window: the first one's name would be lost */
         clear_report(s);
         cpy(s->code, sizeof s->code, "session-open");
         cpy(s->msg, sizeof s->msg, "a CPU CO session is already open in this window");
         return CTUNE_REFUSED;
     }
-    if (s->pub[0] && !s->returned) {   /* an earlier session that is not confirmed back: never wipe its name while the service still has it */
+    if (s->pub[0] && !s->returned) {   /* an earlier session that is not confirmed back: its name is never wiped unless the service is seen not to hold it */
         ctune_svc *v = calloc(1, sizeof *v);
-        if (v && !ctune_status(v) && v->sess_open && !strcmp(v->sess_id, s->pub)) {
+        int read = v && !ctune_status(v);
+        if (!read || (v->sess_open && !strcmp(v->sess_id, s->pub))) {
             clear_report(s);
             cpy(s->code, sizeof s->code, "session-held");
-            if (v->sess_returning) {
+            if (!read) {   /* fail closed: nothing can be said about it, so nothing is begun over it */
+                cpy(s->msg, sizeof s->msg, "session-held: SRS could not check the service about your earlier CPU CO session (could not check the service), so no new session begins; "
+                                           "check again (ctune_return_check) or end the earlier session (ctune_end)");
+            } else if (v->sess_returning) {
                 s->returning = 1;
                 cpy(s->msg, sizeof s->msg, "your earlier CPU CO session is still being put back by the service; wait for that (ctune_return_check), then begin again");
             } else {
                 s->open = 1;   /* the service still holds it open: it can be ended again */
+                s->ok_ms = now;
                 cpy(s->msg, sizeof s->msg, "your earlier CPU CO session is still open in the service: end the previous session first (ctune_end), then begin again");
             }
             free(v);
@@ -363,15 +392,21 @@ int ctune_begin_accept(ctune_session *s, int ignore_smu_tool, int co_floor, int 
         }
         free(v);
     }
-    if (s->carry_ms && now - s->carry_ms > CTU_CARRY_MS) ctune_cancel(s);
-    ci = ignore_smu_tool || s->carry_ignore;
-    ca = accept_current || s->carry_accept;
+    /* the user's Continue on SMU programs applies to THOSE programs only, for 120 s from the answer: a new program asks again.
+       accept_current is never kept: the service asks about programs first, so the two questions cannot loop */
+    gtune_cpu_co_writer(run, sizeof run);
+    if (ignore_smu_tool) { cpy(s->carry_tools, sizeof s->carry_tools, run); s->carry_ms = now; }   /* the answer: these programs, now */
+    else if (s->carry_ms && (now - s->carry_ms > carry_window_ms() || !tools_subset(run, s->carry_tools))) ctune_cancel(s);
+    else if (s->carry_ms) ci = 1;
     {
+        char ct[sizeof s->carry_tools];
         long long cms = s->carry_ms;
+        cpy(ct, sizeof ct, s->carry_tools);
         memset(s, 0, sizeof *s);
-        rc = begin_once(s, ci, co_floor, ca);
+        rc = begin_once(s, ci, co_floor, accept_current);
         if (rc == CTUNE_OK) ctune_cancel(s);
-        else { s->carry_ignore = ci; s->carry_accept = ca; s->carry_ms = rc == CTUNE_REFUSED || !cms ? now : cms; }
+        else if (rc == CTUNE_NOT_SENT || rc == CTUNE_UNKNOWN || (rc == CTUNE_REFUSED && s->ask == CTUNE_ASK_CURRENT)) { cpy(s->carry_tools, sizeof s->carry_tools, ct); s->carry_ms = cms; }
+        /* any other refusal drops the answer: the next question is asked fresh */
     }
     return rc;
 }
@@ -444,7 +479,8 @@ static int begin_once(ctune_session *s, int ignore_smu_tool, int co_floor, int a
     return CTUNE_OK;
 }
 
-/* a safety stop's or a gone session's outcome, checked against status last_return (0 = back, 1 = not, -1 = status not read) */
+/* a stop's, an end's or a gone session's outcome, checked against the status for the session's id: CTUNE_CHECK_BACK / NOT / HELD (the service still
+   holds it: open = 1) / UNREAD (see cpu_tune.h) */
 int ctune_return_check(ctune_session *s)
 {
     ctune_svc *v = calloc(1, sizeof *v);
@@ -453,7 +489,7 @@ int ctune_return_check(ctune_session *s)
     if (!v) { cpy(s->msg, sizeof s->msg, "SRS ran out of memory while checking the service's status"); return CTUNE_CHECK_UNREAD; }
     rc = ctune_status(v);
     if (rc || !s->pub[0]) {
-        size_t l = strlen(s->msg);
+        size_t l = strstr(s->msg, "SRS could not read the service's status") ? 0 : strlen(s->msg);   /* a polling UI sees the text once */
         snprintf(s->msg + l, sizeof s->msg - l, "%sSRS could not read the service's status to check (%s)", l ? ". " : "", v->msg[0] ? v->msg : "no CPU session known");
         free(v);
         return CTUNE_CHECK_UNREAD;
@@ -463,13 +499,16 @@ int ctune_return_check(ctune_session *s)
         why[0] = 0;
         if (v->last_have && !strcmp(v->last_id, s->pub)) cpy(why, sizeof why, v->last_why);
         if (v->sess_returning) {
+            char *r = strstr(why, "restart the PC");   /* the service's failure words end "restart the PC": not while it is still trying */
+            if (r) { *r = 0; while (r > why && (r[-1] == ' ' || r[-1] == ';')) *--r = 0; }
             s->returning = 1;
-            snprintf(s->msg, sizeof s->msg, "%s%sthe service is still putting the start values back (it tries again every 30 s for 10 minutes); SRS checks again. If it "
-                                            "does not succeed, restart the PC to get the BIOS values back", why, why[0] ? ": " : "");
+            snprintf(s->msg, sizeof s->msg, "%s%sthe service is still putting the start values back (it tries again every 30 s for 10 minutes); SRS checks again",
+                     why, why[0] ? ": " : "");
             free(v);
             return CTUNE_CHECK_NOT;
         }
         s->open = 1;
+        s->ok_ms = now_ms();   /* it is held: the heartbeat clock starts again */
         s->returning = 0;
         snprintf(s->msg, sizeof s->msg, "the service still holds this session open, so its start values are not back yet: end it again (that puts them back)");
         free(v);
@@ -584,7 +623,7 @@ int ctune_set(ctune_session *s, int core, int co, int ignore_smu_tool, cs_read *
     if (!strcmp(c, "cpu-session-returning")) { s->returning = 1; return CTUNE_REFUSED; }
     if (!strcmp(c, "no-session") || !strcmp(c, "not-yours")) {
         s->open = 0;
-        ctune_return_check(s);   /* last_return (or the status session) says what became of it */
+        if (ctune_return_check(s) == CTUNE_CHECK_HELD) return CTUNE_UNKNOWN;   /* the status still shows it: open = 1, end it */
         return CTUNE_LOST;
     }
     if (!strcmp(c, "outside-limits") || !strcmp(c, "no-such-core") || !strcmp(c, "smu-tool-new") || !strcmp(c, "smu-tool-locked") || !strcmp(c, "state-unwritable"))
@@ -624,7 +663,7 @@ int ctune_heartbeat(ctune_session *s)
         if (!strcmp(c, "no-session") || !strcmp(c, "not-yours")) {   /* the service has no such session any more: it ended it (the watchdog) or restarted */
             s->open = 0;
             free(line);
-            ctune_return_check(s);
+            if (ctune_return_check(s) == CTUNE_CHECK_HELD) return CTUNE_HB_RETRY;
             return CTUNE_HB_OVER;
         }
         if (!strcmp(c, "cpu-session-returning")) {   /* it is putting the start values back: the session is over for requests; follow the return */
