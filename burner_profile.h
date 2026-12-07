@@ -79,6 +79,7 @@ int  bpf_format(const bpf_profile *p, char *out, size_t n);
 /* the folders: ~/.config/srs/gpu-profiles (XDG_CONFIG_HOME), ~/.local/share/srs/lact-export (XDG_DATA_HOME). make = 1
    creates them (mode 0700) */
 const char *bpf_dir(char *b, size_t n, int make);
+const char *bpf_cfg_path(char *b, size_t n, const char *sub);   /* $XDG_CONFIG_HOME (or ~/.config)/srs/SUB, by bpf_dir's rule; never creates it */
 const char *bpf_lact_dir(char *b, size_t n, int make);
 /* every profile, sorted by name (*out is malloc'ed; free it). broken (may be NULL) = how many files could not be read.
    0 = read (also none); -1 = the folder cannot be read (why) */

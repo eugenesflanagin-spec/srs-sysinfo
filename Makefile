@@ -29,10 +29,10 @@ SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.
              sec_os.c sec_gpu.c sec_bus.c sec_tools.c sec_siv.c burner.c bench.c bench_pi.c bench_crypto.c \
              bench_prime.c bench_cachemem.c bench_storage.c bench_os.c bench_compute.c bench_work.c bench_net.c \
              bench_gpu.c bench_gpuburn.c bench_gpucompare.c gpu_vk.c gpu_backend.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c cuda_toolkit.c guide.c cpu_clock.c \
-             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_nvplan.c burner_fan.c burner_live.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c burner_expert.c burner_expert_out.c explain.c cpu_topo.c mce_watch.c cpu_loads.c cycler.c cpu_smu.c core_test.c run_record.c load_gate.c co_search.c cpu_smu_msgs.c cpu_pstate.c cpu_tune.c co_run.c
+             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_nvplan.c burner_fan.c burner_live.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c burner_expert.c burner_expert_out.c explain.c cpu_topo.c mce_watch.c cpu_loads.c cycler.c cpu_smu.c core_test.c run_record.c load_gate.c co_search.c cpu_smu_msgs.c cpu_pstate.c cpu_tune.c co_run.c cpu_profile.c
 SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h bench_compute.h bench_work.h bench_net.h \
              bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpuburn_vram.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
-             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_nvplan.h burner_fan.h burner_live.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h burner_expert.h explain.h explain_data.inc cpu_topo.h mce_watch.h cpu_loads.h cycler.h cpu_smu.h core_test.h run_record.h load_gate.h co_search.h cpu_smu_msgs.h cpu_pstate.h cpu_tune.h cpu_agree.h co_run.h
+             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_nvplan.h burner_fan.h burner_live.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h burner_expert.h explain.h explain_data.inc cpu_topo.h mce_watch.h cpu_loads.h cycler.h cpu_smu.h core_test.h run_record.h load_gate.h co_search.h cpu_smu_msgs.h cpu_pstate.h cpu_tune.h cpu_agree.h co_run.h cpu_profile.h
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -255,10 +255,11 @@ test-bench: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/tes
 # The lavapipe chain of tests/burner-search-test.sh is skipped here (SRS_TEST_SKIP_LAVAPIPE=1): it runs once, in
 # make test-search, so the two targets together load the CPU renderer for at most 3 steps of 2 s
 ASANTESTS := tests/gpu-tune-test.sh tests/burner-try-test.sh tests/burner-search-test.sh tests/burner-profile-test.sh tests/burner-find-test.sh tests/burner-vram-test.sh tests/burner-fan-test.sh tests/burner-expert-test.sh tests/explain-test.sh
-test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-profile-unit
 	@mkdir -p $(DIST)/asan
 	$(CC) $(WFLAGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer $(LINUX) $(CPPFLAGS) -o $(DIST)/asan/sysreport-search $(CORE) plat_posix.c $(SECS) -lm -ldl
 	@for t in $(ASANTESTS); do echo "== $$t (ASan + UBSan)"; SRS_TEST_SKIP_LAVAPIPE=1 ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so $$t $(DIST)/asan/sysreport-search || exit 1; done
+	@echo "== cpu-profile-unit (chain D Task 9, ASan + UBSan)"; ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-profile-unit || exit 1
 	@echo "== tests/burnerd-nvidia-test.sh (the command line under ASan + UBSan; 3.0, NVIDIA)"; ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-nvidia-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/asan/sysreport-search
 
 # SRS Burner's Try a setting (3.0 phase 4): "burner agree / apply / restore" and the SRS Burner tab's page and every
@@ -601,7 +602,14 @@ CWHLIB := tests/cpu_tune_harness.c cpu_tune.c gpu_tune.c burner_card.c burner_fa
 $(DIST)/test/cpu-write-harness: $(CWHLIB) cpu_tune.h cpu_agree.h cpu_pstate.h load_gate.h mce_watch.h run_record.h cpu_clock.h
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DCTUNE_D_HARNESS -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(CWHLIB) -lm -ldl -pthread
-test-cpu-write: $(DIST)/test/cpw-limits-unit $(DIST)/test/cpu-pstate-unit $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-write-harness $(DIST)/test/srs-burnerd-dtest $(DIST)/test/fake-cpufreq $(NATIVE)/srs-gui $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
+# ==== chain D - Task 9: CPU profiles (cpu_profile.c, pure code: parse / check / format / files / plan), tests/cpu_profile_unit.c with a made-up
+# XDG_CONFIG_HOME; it links the same set as the harness, minus the harness's main
+CPUPROFLIB := $(filter-out tests/cpu_tune_harness.c,$(CWHLIB)) burner_profile.c cpu_profile.c
+$(DIST)/test/cpu-profile-unit: tests/cpu_profile_unit.c $(CPUPROFLIB) cpu_profile.h burner_profile.h cpu_tune.h
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_profile_unit.c $(CPUPROFLIB) -lm -ldl -pthread
+test-cpu-write: $(DIST)/test/cpu-profile-unit $(DIST)/test/cpw-limits-unit $(DIST)/test/cpu-pstate-unit $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-write-harness $(DIST)/test/srs-burnerd-dtest $(DIST)/test/fake-cpufreq $(NATIVE)/srs-gui $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-profile-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpw-limits-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-pstate-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 tests/cpu-write-test.sh $(DIST)/test/cpu-write-harness $(DIST)/test/srs-burnerd-dtest $(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/fake-cpufreq

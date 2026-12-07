@@ -385,6 +385,8 @@ static const char *base(char *b, size_t n, const char *env, const char *dflt, co
     return b;
 }
 const char *bpf_dir(char *b, size_t n, int make) { return base(b, n, "XDG_CONFIG_HOME", ".config", "gpu-profiles", make); }
+/* (4.0 chain D Task 9) the same base rule as bpf_dir for another folder under srs/ (never creates it) */
+const char *bpf_cfg_path(char *b, size_t n, const char *sub) { return base(b, n, "XDG_CONFIG_HOME", ".config", sub, 0); }
 const char *bpf_lact_dir(char *b, size_t n, int make) { return base(b, n, "XDG_DATA_HOME", ".local/share", "lact-export", make); }
 
 const char *bpf_tux_dir(int i, char *b, size_t n)
