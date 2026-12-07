@@ -944,7 +944,6 @@ and one column per CPU with the 64-bit value in hex (`n/a` if unreadable). The r
 
 | Name | What it holds |
 |---|---|
-| APIC_BASE | Where the interrupt controller lives; bit 8 marks the boot CPU. |
 | MPERF / APERF | Two counters: fixed-rate and actual-rate cycles. Their ratio is the true average clock. |
 | EFER | Extended features in use (64-bit mode, NX, SVM enabled). |
 | HWCR | AMD hardware configuration (boost lock, TSC behaviour ...). |
@@ -966,7 +965,7 @@ separators (`n/a` stays `n/a`), and the registers people read as numbers get ext
 | `highest`, `nominal`, `lowest non-linear`, `lowest perf` | The four byte fields of `CPPC_CAP1`, on the CPU's own 0-255 performance scale. |
 | `max`, `min`, `desired perf`, `energy preference (EPP)` | The four byte fields of `CPPC_REQUEST`: what the OS asks for (EPP 0 = performance ... 255 = power saving). |
 
-Registers made of bit fields (APIC_BASE, EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal
+Registers made of bit fields (EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal
 for completeness; their flags and fields are decoded in [MSR Setup](#msr-setup). Where the field positions come from:
 Linux's `msr-index.h` (CPPC), `intel_rapl_common.c` (the energy unit and the 32-bit counter); the P-state fields from
 AMD's *Processor Programming Reference (PPR) for AMD Family 19h Model 61h, Revision B1* (document 56713, Rev 3.05,
@@ -981,8 +980,7 @@ Under the tables, **What the registers are** explains each one in plain English 
 points at [MSR Setup](#msr-setup) for the decoded values.
 
 **Healthy / typical values.** On the author's PC most registers are identical on every CPU (EFER
-0000000000009d01, CPPC_ENABLE 1). APIC_BASE differs only on CPU-0 (the boot CPU). MPERF, APERF, energy
-counters and CPPC_CAP1 differ per CPU, which is expected.
+0000000000009d01, CPPC_ENABLE 1). MPERF, APERF and CPPC_CAP1 differ per CPU, which is expected.
 
 **Unusual values and what they suggest.** All `n/a`: the `msr` kernel module is not loaded (see
 [MSR Setup](#msr-setup)), or Secure Boot / kernel lockdown blocks MSR access.

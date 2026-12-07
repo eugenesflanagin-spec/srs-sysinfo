@@ -18211,10 +18211,6 @@ unreadable). The registers are:</p>
 </thead>
 <tbody>
 <tr>
-<td>APIC_BASE</td>
-<td>Where the interrupt controller lives; bit 8 marks the boot CPU.</td>
-</tr>
-<tr>
 <td>MPERF / APERF</td>
 <td>Two counters: fixed-rate and actual-rate cycles. Their ratio is the
 true average clock.</td>
@@ -18304,29 +18300,27 @@ for (EPP 0 = performance ... 255 = power saving).</td>
 </tr>
 </tbody>
 </table>
-<p>Registers made of bit fields (APIC_BASE, EFER, HWCR, PSTATE_DEF_n,
-CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal for completeness;
-their flags and fields are decoded in <a href="#sections-processors--msr-setup">MSR
-Setup</a>. Where the field positions come from: Linux's
-<code>msr-index.h</code> (CPPC), <code>intel_rapl_common.c</code> (the
-energy unit and the 32-bit counter); the P-state fields from AMD's
-<em>Processor Programming Reference (PPR) for AMD Family 19h Model 61h,
-Revision B1</em> (document 56713, Rev 3.05, MSRC001_0061 PstateMaxVal
-bits 6:4 and CurPstateLimit bits 2:0, MSRC001_0062 PstateCmd bits 2:0,
-MSRC001_0063 CurPstate bits 2:0), the same in AMD's Family 15h BKDG
-(42301). Linux decodes only some of them: cpupower's <code>amd.c</code>
-reads PstateMaxVal (bits 6:4) and <code>acpi-cpufreq.c</code> masks the
-P-state number in MSRC001_0062 with 0x7; CurPstateLimit and CurPstate
-are not decoded there. SRS was checked against these two documents;
-other AMD families use the same register numbers but their own documents
-were not compared.</p>
+<p>Registers made of bit fields (EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE,
+HW_PSTATE_STATUS) are shown in decimal for completeness; their flags and
+fields are decoded in <a href="#sections-processors--msr-setup">MSR Setup</a>. Where the
+field positions come from: Linux's <code>msr-index.h</code> (CPPC),
+<code>intel_rapl_common.c</code> (the energy unit and the 32-bit
+counter); the P-state fields from AMD's <em>Processor Programming
+Reference (PPR) for AMD Family 19h Model 61h, Revision B1</em> (document
+56713, Rev 3.05, MSRC001_0061 PstateMaxVal bits 6:4 and CurPstateLimit
+bits 2:0, MSRC001_0062 PstateCmd bits 2:0, MSRC001_0063 CurPstate bits
+2:0), the same in AMD's Family 15h BKDG (42301). Linux decodes only some
+of them: cpupower's <code>amd.c</code> reads PstateMaxVal (bits 6:4) and
+<code>acpi-cpufreq.c</code> masks the P-state number in MSRC001_0062
+with 0x7; CurPstateLimit and CurPstate are not decoded there. SRS was
+checked against these two documents; other AMD families use the same
+register numbers but their own documents were not compared.</p>
 <p>Under the tables, <strong>What the registers are</strong> explains
 each one in plain English (2.4), and a note points at <a
 href="#sections-processors--msr-setup">MSR Setup</a> for the decoded values.</p>
 <p><strong>Healthy / typical values.</strong> On the author's PC most
 registers are identical on every CPU (EFER 0000000000009d01, CPPC_ENABLE
-1). APIC_BASE differs only on CPU-0 (the boot CPU). MPERF, APERF, energy
-counters and CPPC_CAP1 differ per CPU, which is expected.</p>
+1). MPERF, APERF and CPPC_CAP1 differ per CPU, which is expected.</p>
 <p><strong>Unusual values and what they suggest.</strong> All
 <code>n/a</code>: the <code>msr</code> kernel module is not loaded (see
 <a href="#sections-processors--msr-setup">MSR Setup</a>), or Secure Boot / kernel lockdown

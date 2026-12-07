@@ -1426,7 +1426,7 @@ static void s_cpu_tweak(srs_out *o)
    - CPPC_CAP1 / CPPC_REQUEST: the byte fields as arch/x86/include/asm/msr-index.h (v6.12) defines them and
      drivers/cpufreq/amd-pstate.c uses them: CAP1 lowest [7:0], lowest non-linear [15:8], nominal [23:16], highest
      [31:24]; REQ max [7:0], min [15:8], desired [23:16], energy-performance preference [31:24];
-   - the bit-field registers (APIC_BASE, EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS): decimal too, with a
+   - the bit-field registers (EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS): decimal too, with a
      note that MSR Setup decodes their fields.
    Read from the same srs-root cache (msrs.txt); "n/a" stays n/a. Nothing is ever written to an MSR. */
 #define MD_ROWS 32
@@ -1623,7 +1623,7 @@ static void msr_decimal(srs_out *o, const char *text)
     }
     so_note(o, "The RAPL energy counters are not shown: SRS never reads them (owner rule, PLATYPUS), and rows an older srs-root cached are left out.");
     so_note(o, "P-states: P0 is the fastest, a higher number is slower. CPPC perf values are on the CPU's own 0-255 scale.");
-    so_note(o, "Registers made of bit fields (APIC_BASE, EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal "
+    so_note(o, "Registers made of bit fields (EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal "
                "for completeness; their flags and fields are decoded in MSR Setup (msr-setup).");
 }
 
@@ -1635,7 +1635,6 @@ static void s_msrs(srs_out *o)
     so_tabs(o, tabs, 1);
     if (cache) {
         static const char *const what[][2] = {
-            { "APIC_BASE", "where this CPU's interrupt controller sits, and whether it is the boot CPU" },
             { "MPERF / APERF", "clock counters: their ratio is the real average clock against the base clock" },
             { "EFER", "extended features in use: long mode, no-execute, AMD-V (SVM)" },
             { "HWCR", "hardware configuration: boost (CPB) disable bit and other switches" },

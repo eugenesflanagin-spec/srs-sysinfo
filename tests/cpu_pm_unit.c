@@ -829,7 +829,8 @@ static void t_cpm_real_blocked(void)
     snprintf(log, sizeof log, "%s/fake.log", scratch);
     if (sl < 0) { CHECK(0, "t_cpm_real_blocked: own path"); return; }
     self[sl] = 0;
-    snprintf(cmd, sizeof cmd, "ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 LD_PRELOAD='%s' FAKE_SYSFS_ROOT='%s' FAKE_SYSFS_LOG='%s' '%s' --real-child",
+    /* the BLOCKED opens this child provokes are the test's point: not for the gate's alert log (env -u FAKE_SYSFS_ALERT_LOG) */
+    snprintf(cmd, sizeof cmd, "env -u FAKE_SYSFS_ALERT_LOG ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 LD_PRELOAD='%s' FAKE_SYSFS_ROOT='%s' FAKE_SYSFS_LOG='%s' '%s' --real-child",
              shim_so, scratch, log, self);
     st = system(cmd);
     CHECK(st != -1 && WIFEXITED(st) && WEXITSTATUS(st) == 0, "t_cpm_real_blocked: the reader fails on the real driver path under the shim");
