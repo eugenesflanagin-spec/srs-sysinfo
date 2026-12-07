@@ -50,6 +50,13 @@ The 4.0 "see everything" chain: a CPU Tuning window and five new report items th
 - A CPU check keeps at most about 4,000 samples (longer steps keep every n-th sample and fold the rest into it), so `--secs 600` on 32 threads stays under ~64 MB; the Checks tab keeps the only copy.
 - `srs-root --ec-sys status` takes srs-root's lock before it removes a stale marker. The test switches refuse to work when SRS_RSMU_DIR or SRS_TEST_SYSFS_ROOT names a real /sys path.
 
+### Polish wave
+
+- Hiding identifiers that runs out of memory now fails closed everywhere: a saved report writes "[hidden: out of memory while hiding identifiers]" instead of the line, its header's host name becomes X, and `explain` masks the whole line. Nothing unchecked is written, copied or shown.
+- A cached `msrs.txt` with no newline after its last row no longer overruns a buffer by one byte (MSRs, MSR Setup, MSR view).
+- The PM-table limiter's shared state file is written invalid header, body, valid header, and is only served when its size matches, so a crash in the middle cannot show an old table as fresh; its clock is CLOCK_BOOTTIME, so a table from before a suspend is never fresh.
+- Tests added: redaction out of memory, `msrs.txt` without a final newline (also under ASan), crash-safe state file, a Boost check with no rows (exit 3, never 0).
+
 ### Checked on real hardware
 
 - Checked on real hardware (reads only), one PC, 2026-12-06: 16 threads of MSRs read; the four limits' PM table rows, the memory controller's CL / RCD / RP / RAS and MCLK (2 channels, no word changed while read), VCORE, SoC and VDD_MISC voltages, FCLK / UCLK / MCLK, the Tctl-like index and the clock basis were compared with the BIOS and other sensors, with the owner's screens still to confirm the PBO setting for the limits; `ec_sys` loaded read-only, read for 60 s with no gaps, and unloaded cleanly (twice). The PC was not idle (builds running), so these are read results only.
