@@ -357,11 +357,26 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     out), and **Resume** goes on after a restart.
     It also **reads each core's CO** from the CPU (read only; Zen 4 Raphael, through the ryzen_smu driver and SRS's
     GPU service; other families say "CO: not read on this CPU yet") and keeps it with the run ("core 2 failed at CO
-    -25"). It changes no CPU setting (letting SRS find each core's best CO is planned for 3.3). Tested on made-up
+    -25"). It changes no CPU setting (finding each core's best CO is the CO Search, next). Tested on made-up
     cores and a made-up ryzen_smu driver, and with Quick runs on a Ryzen 7 7800X3D (all 8 cores passed); the CO read was
     checked there too: it read -25 while -25 was applied and -10 after the BIOS was set to -10 (raw words 0xFFFFFFE7 /
     0xFFFFFFF6). It shows the CO in effect, which can differ from the BIOS when a boot-time tool (ZenSMU, ZenTune,
     ryzenadj) changes it.
+  - **CO Search (4.0)** (Benchmarks & Stress tab after the Core Cycler; `sysreport-search co-search`) - finds, **core by
+    core, how far your Curve Optimizer can go down** and still pass the checked loads, and gives you one value per core to
+    type into the BIOS. It writes the CO through SRS's GPU service (`srs-burnerd`), one core at a time and read back on
+    every core, and puts every core back to its start value when it ends. Each core's own BIOS value is tested first; the
+    core then goes down 2 at a time (Quick), tests 1 step above the first failure, backs off 2 counts (never above its
+    BIOS value) and tests that with the Standard set; at the end every found value is tested together. The loads are
+    fixed (every checked load the CPU can run, one thread of the core, its sibling idle); a full 8-core search is about
+    5 hours 20 minutes. It asks for a CPU agreement first (you, then the administrator for the service), **warns** when
+    another SMU program (ZenTune, ZenSMU, RyzenAdj) runs and lets you choose, writes a record before every change so a
+    crash is recognised and **Resume** goes on, puts the values back by itself when the window dies (a heartbeat of
+    20 s), and says in red "Check the CO values" when it cannot confirm the start values are back. A safety stop is not
+    resumed; the command line's exit code 3. It writes only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and all
+    8 cores, and is read only elsewhere. Tested on made-up cores and a made-up ryzen_smu driver; its CO write has not
+    been checked on a real PC yet (one PC and one kind of CPU at most). Stop other SMU tools first: the driver's command
+    buffer is shared and a busy mailbox can hang it.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for and, on a PC with an NVIDIA graphics card (without one
     it is not offered), asks once before the first CUDA run when its runtime compiler (NVRTC) is missing
     (Install / Not now / Don't ask again), and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
@@ -645,7 +660,7 @@ the user guide (`/usr/share/doc/srs-sysinfo/SRS-User-Guide.pdf`, menu entry **SR
 
 Read-only except where said below: apart from SRS Burner's GPU service (`srs-burnerd`, at the end of this
 section) nothing is written to sysfs, devices or firmware. No I2C/SMBus/DDC access apart from the PMIC opt-in below,
-no hidraw, no SMU commands apart from the Core Cycler's CO read below, no network traffic apart from `ping` to the default gateway in the
+no hidraw, no SMU commands apart from the Core Cycler's CO read and the CO Search's CO write below, no network traffic apart from `ping` to the default gateway in the
 Ping item, the Network Benchmark's internet speed test, which runs only after you say yes to
 its own question, and **Update hardware lists** (2.4), which downloads three name lists only when you
 ask. The Memory Timings page reads the AMD memory controller through the ryzen_smu driver's `smn`
@@ -672,8 +687,13 @@ part of SRS that changes a card's settings (voltage offset, clocks, power limit,
 after the administrator accepted the agreement for it, never while LACT runs unless asked as a test. For the
 **Core Cycler** (3.2) `srs-burnerd` also answers one CPU read question, each core's Curve Optimizer value: through the
 ryzen_smu driver it writes the per-core **read** message of its own table (RSMU 0xD5, Zen 4 Raphael only) and the
-core's mask to the driver's `rsmu_cmd` and `smu_args` and reads the answer back - no other SMU message, and no CO or
-other CPU setting is ever written. **IR Blaster**
+core's mask to the driver's `rsmu_cmd` and `smu_args` and reads the answer back. For the **CO Search** (4.0) it also
+holds one CPU CO session, separate from the GPU's: after the CPU agreement (the user's and the administrator's, in
+`/etc/srs-burner/cpu.conf`) it sets one core's Curve Optimizer value at a time with RSMU 0x06, from public sources, and
+reads every core back after every set. The client names only "Core N" and a value, never a message or a mask; a positive
+value is never written; this CO path never sends the all-core message (0x07), anything on MP1 or HSMP, or any message
+but 0xD5 / 0x06 (its never-list is checked first on every send); it records every set first, stops at any mismatch and puts
+the start values back, by itself when the window sends no heartbeat for 20 seconds. A's CO path writes only 0xD5 / 0x06. **IR Blaster**
 (2.5) sends infrared only when you press Send or Learn (the command line asks first); it writes only
 IR Remote's codes file, keeping a one-time `.before-srs` copy.
 
@@ -759,9 +779,13 @@ window page has two entries with the same Alt+letter.
 | `burner.c`, `bench.c` | Stress & Burnin engine (CPU load, the GPU part's process); Dhrystone, Whetstone, IPI, memory latency, run history |
 | `cycler.c`, `cycler.h`, `cycler_gui.c`, `cycler_gui.h` | the Core Cycler (3.2): the run engine (one core at a time, the watchdog, the verdict per core, the run record, the run lock and Resume, the report text) and its tab; `sysreport-search cycle` |
 | `core_test.c`, `core_test.h`, `run_record.c`, `run_record.h` | (4.0) moved out of `cycler.c` unchanged, to be shared with the CO search and Memory Test: one checked load on given CPUs for a set time (pinned workers, the watchdog, the wrong-result rule, stopping them); the run-record helpers (the state folder, the synced write, the boot identity, the flock run locks) |
-| `load_gate.c`, `load_gate.h`, `tests/load-gate-test.sh`, `tests/load_gate_harness.c` | (4.0) the one gate between SRS loads that must not run together (Stress & Burnin, GPU tests, benchmarks, the SRS Burner search, the Core Cycler, the CO search, Memory Test, the CPU checks, a live CPU setting session): which load may start beside which, refused or asked first, with plain words naming the other load and where to stop it; `make test-load-gate` holds every lock file from a child process. Not wired to any Start yet |
-| `co_search.c`, `co_search.h`, `tests/co_search_unit.c` | (4.0) the CO search's decisions, pure (no I/O): each core's BIOS value first (Standard), then a coarse Quick pass in steps of 2 toward the lowest CO allowed, refined with a step of 1 at the first failure, a +2 Standard back-off that never goes above the core's BIOS value, then every found value together in a final run and a wait for late machine-check errors; late errors and crash charges, the table to type into the BIOS and the search record's JSON. `make test-co-search` (a property test over 10 000 random searches). Not wired to a runner yet |
+| `load_gate.c`, `load_gate.h`, `tests/load-gate-test.sh`, `tests/load_gate_harness.c` | (4.0) the one gate between SRS loads that must not run together (Stress & Burnin, GPU tests, benchmarks, the SRS Burner search, the Core Cycler, the CO search, Memory Test, the CPU checks, a live CPU setting session): which load may start beside which, refused or asked first, with plain words naming the other load and where to stop it; `make test-load-gate` holds every lock file from a child process. The CO Search, the Core Cycler and the SRS Burner searches use it (chain A); the other 4.0 chains wire their Starts later |
+| `co_search.c`, `co_search.h`, `tests/co_search_unit.c` | (4.0) the CO search's decisions, pure (no I/O): each core's BIOS value first (Standard), then a coarse Quick pass in steps of 2 toward the lowest CO allowed, refined with a step of 1 at the first failure, a +2 Standard back-off that never goes above the core's BIOS value, then every found value together in a final run and a wait for late machine-check errors; late errors and crash charges, the table to type into the BIOS and the search record's JSON. `make test-co-search` (a property test over 10 000 random searches). Used by the runner (`co_run.c`) |
 | `cpu_smu.c`, `cpu_smu.h` | (3.2) the Core Cycler's CO read, read only: the ryzen_smu driver's codename, each core's Curve Optimizer value through its per-family read message (only Zen 4 Raphael is read), two equal passes, up to 3 tries; srs-burnerd's `cpu_co_read` and the window's `gtune_cpu_co` (gpu_tune.c) use it. 4.0: its one SMU lock (`smu_mu`) is shared as `cs_smu_lock` / `cs_smu_unlock`; ONE write, one core's CO (RSMU 0x06 on Zen 4 Raphael, from public sources, `cs_smu_set`), sent only through `cs_smu_send` (never-list first, then the test-mode guard, the message table row for this CPU's codename, the row's argument check, for every write - read or write is decided by the central list in `cpu_smu_msgs.c`, never by the caller's row - srs-burnerd's write switch, the built-in gate and the row's extra gate, exact byte counts; -1 = not sent, -2 = sent with an unknown outcome: read back); writes only after `cs_smu_writes_enable`, which only srs-burnerd's main calls (`make test-co-search` checks); the write gate `cs_write_gate` (desktop Raphael, one CCD, all 8 cores; Dragon Range read only); the read-back compare `cs_vec_diff` (a core 0 read of 0 is "not confirmed"); ZenSMU's lock file taken as cooperation (`cs_zensmu_lock`; 4.0 Task 7: `cs_tool_lock` over a small list, ZenSMU's `/run/lock/zensmu.lock` and linux-ryzen-undervolt's `/var/run/ruv.lock`, opened read-only, never created; `cs_tool_lock_holder` names the holder from `/proc/locks`, read to its end within 300 ms and at most 4 MB - any doubt counts as held); 4.0 Task 8: the write gate with a typed reason (`cs_write_gate_r`: read-only or "CO unreadable") and without the reading (`cs_write_static`: no SMU command, for status). The status of a set proves nothing: srs-burnerd reads every core back. Its one caller is srs-burnerd's CPU CO session (`burnerd_cpu.c`) |
+| `co_run.c`, `co_run.h` | (4.0) the CO search's runner: one controller thread follows `co_search.c`, writes through `cpu_tune.c` (only the core under test away from its BIOS value; the core whose turn ended is put back first), runs the fixed checked loads on one thread of the core, reads every core's CO before and after each test (a change is a safety stop), writes the record (`co-search-run.json`) before every write and test, charges a crash, resumes, and renders the report and verdict (green only when nothing makes it less certain); the load gate and `bench.lock` |
+| `cpu_tune.c`, `cpu_tune.h`, `cpu_agree.h`, `tests/cpu-tune-test.sh`, `tests/cpu_tune_harness.c` | (4.0) the one door from the window and the command line to the service's CPU CO session: fixed request texts, the SMU-tool and not-reset questions (warn, don't refuse), the CPU agreement text and your acceptance (`CPU Tuning Agreement` in SRSDEF.ini), older-service handling |
+| `co_search_gui.c`, `co_search_gui.h`, `agree_dialog.c`, `agree_dialog.h`, `tests/co-search-gui-test.sh` | (4.0) the CO Search tab (limits, estimate, live table, result to type into the BIOS, banners with Resume / Start over, the red "Check the CO values" line; Start's dialogs) and the agreement dialog shared with GPU tuning; `make test-co-search-gui` |
+| `tests/co-search-cli-test.sh` | (4.0) `make co-search-cli`: `sysreport-search co-search` against the made-up service (agree, run, SMU tool, signals, crash and Resume, exit codes) |
 | `cpu_smu_msgs.c`, `cpu_smu_msgs.h` | (4.0) the SMU message tables, data only: A's CO path sends only RSMU 0xD5 (read) and 0x06 (set one core); the shared never-list (RSMU 0x07 all-core CO, 0x5B, 0x5D-0x61, 0xA6, 0xA7, every MP1 and HSMP message), checked first by every send; the central list `cs_ops` (read or write per codename and opcode, each message's argument rule - allowed bits and value range, 0x06 = CO -50..0 - and each write's built-in gate - anything not listed as a read is a write, a write without a gate is never sent); compiled into the made-up SMU of `tests/fake_sysfs.c` too, so it allows exactly what SRS may send |
 | `cpu_loads.c`, `cpu_topo.c`, `mce_watch.c` | (3.2) the checked single-core loads shared by Stress & Burnin and the Core Cycler; the physical cores and their CPUs from `/sys`; machine-check reports read from the kernel log and tied to a core (shared parts kept apart) |
 | `tests/cycler_unit.c`, `tests/cpu_smu_unit.c`, `tests/burnerd-co-test.sh`, `tests/core-cycler-cli-test.sh`, `tests/core-cycler-gui-test.sh` | `make test-cycler`, `make test-cycler-gui` (3.2: the CO read against the made-up ryzen_smu driver of `tests/fake_sysfs.c`; `tests/burnerd-co-test.sh` and, 4.0, `tests/burnerd-co-write-test.sh` - the CPU CO session, its safety stops and the goldens of `tests/burnerd_cpu_golden` - run from `tests/burnerd-write-test.sh`): the Core Cycler on made-up cores, kernel logs and records (1 s per load). 4.0: `tests/cpu_smu_unit.c` (also in `make test-co-search`) covers the CO set too - the made-up SMU stores 0x06 in `fake_co`, has set faults (ignored, wrong core, off by one, busy, once / after N, another program, the core 0 echo, a short write), logs FORBIDDEN for any other message, a text opcode and any `mp1_smu_cmd` / `hsmp_smu_cmd` write, and INTERLEAVED when two threads' commands mix (`smu-args-pause-ms:N` holds each command open so the lock test is deterministic) |
@@ -882,6 +906,12 @@ script (author unknown). Ideas only, no code. The machine-check message wording 
 and answer from ZenSMU by Braulio Oliveira (MIT, <https://github.com/brauliobo/zensmu>) and ZenStates-Core by
 Ivan Rusanov (GPL-3.0, <https://github.com/irusanov/ZenStates-Core>), and the ryzen_smu driver's interface
 (<https://github.com/amkillam/ryzen_smu>; not shipped). Details: [CREDITS.md](CREDITS.md).
+
+The CO Search (4.0) is SRS's own C code. Its test is the Core Cycler's (the idea of CoreCycler by sp00n); the set message
+(RSMU 0x06, one core's mask and the CO's low 16 bits) and its read-back rule are public facts from ZenStates-Core by Ivan
+Rusanov (GPL-3.0) and ZenSMU by Braulio Oliveira (MIT), checked against RyzenAdj by FlyGoat and contributors (LGPL-3.0)
+and the Universal x86 Tuning Utility by JamesCJ60 (GPL-3.0), and the ryzen_smu driver's behaviour from its source
+(licence in CREDITS.md). Facts only, no code copied; the ZenSMU MIT notice is in [CREDITS.md](CREDITS.md).
 
 The Big Top (2.5) is SRS's own C code. Its GPU tabs and `sysreport-search gpu-top` reimplement
 amdgpu_top and the parts of libdrm_amdgpu_sys it uses, both by Umio Yasuno (MIT,

@@ -2,7 +2,7 @@
 .\" srs-burnerd.8 - SRS Burner's GPU service.
 .\" SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 .SH NAME
-srs-burnerd \- SRS Burner's GPU service: reads graphics card settings and, inside strict limits, changes them; reads the CPU's Curve Optimizer values
+srs-burnerd \- SRS Burner's GPU service: reads graphics card settings and, inside strict limits, changes them; reads the CPU's Curve Optimizer values and, for SRS's CO Search (4.0), sets one core's at a time
 .SH SYNOPSIS
 .B /usr/lib/srs/srs-burnerd
 .br
@@ -63,6 +63,28 @@ power limit): the voltage offset (undervolt), the core clock offset, the highest
 limit, and it can put a card back to factory settings. On NVIDIA cards (UNTESTED: no NVIDIA card was ever
 used; see NVIDIA) it changes the core and memory clock offsets, the power limit (never above factory) and a
 core clock lock, and it can put the card back to factory settings. Intel cards are only read.
+.PP
+(4.0) For the CO Search the service also holds one
+.B CPU CO session
+(separate from the GPU's): it sets one core's Curve Optimizer value at a time through the ryzen_smu driver, on a Zen 4
+desktop Ryzen 7000 (Raphael) with one CCD and all 8 cores only, with
+\fBcpu_co_session_begin\fR, \fBcpu_co_set\fR, \fBcpu_co_heartbeat\fR and \fBcpu_co_session_end\fR
+(protocol 1.7, ability cpu\-co\-tune\-v1). A's CO path writes only RSMU 0xD5 (read) and 0x06 (set one core); it never
+sends the all\-core message 0x07 or anything on MP1 or HSMP. The client names only "Core N" and a value. Every set is read
+back on every core, the start values go back when the session ends or the client's heartbeat stops for 20 s, and a positive
+value is never written.
+.B CPU changes stay locked
+until the administrator accepts the CPU agreement for the service
+.RB ( "pkexec /usr/lib/srs/srs-burnerd \-\-setup \-\-accept\-cpu\-agreement=" \fIV\fR ,
+V from
+.BR "srs-burnerd \-\-cpu\-agreement\-version" ),
+kept in
+.I /etc/srs-burner/cpu.conf
+(the CPU floor,
+.BR "\-\-set\-limit cpu\-co\-floor=N" ,
+is there too); without it every CPU change request is refused (no\-cpu\-agreement) and the service only reads.
+.B WARNING. Changing the CPU's Curve Optimizer is at your own risk:
+a core with too little voltage can crash or restart the PC and lose unsaved work; a full restart brings back the BIOS values.
 .SH WHAT IT CHECKS BEFORE EVERY CHANGE
 In this order; the first one that fails refuses the whole request and nothing is written:
 .IP 1. 4

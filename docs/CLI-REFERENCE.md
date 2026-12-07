@@ -20,7 +20,7 @@ SRS has four programs:
 
 So `srs-gui -save` and `sysreport-search -save` do the same thing.
 
-> **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`, `cycle`,
+> **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`, `cycle`, `co-search`,
 > `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists` and `explain`.
 
 > **zsh users:** quote anything with square brackets: `sysreport-search '-save=[cpuid]'`.
@@ -47,6 +47,8 @@ sysreport-search find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|a
 sysreport-search devices [--bus pci|usb|all]
 sysreport-search burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load NAME] [--limit C] [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
 sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
+sysreport-search co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool] [--accept-current-co] [--yes]
+sysreport-search co-search agree [--show | --withdraw]  |  co-search status  |  co-search --check-write CORE
 sysreport-search bench ac|as|dd|dw|ec|ep|lc|lp|pc|pp [--seconds S] [--yes]
 sysreport-search ipi [--cpus N] [--rounds R] [--yes]
 sysreport-search latency [--max MB] [--yes]
@@ -111,7 +113,7 @@ Prints the usage text: every command, `-save`, `--list`, `guide`, the load comma
 `srs-gui` start options. Exit code 0.
 
 ```
-usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
+usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,co-search,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -141,6 +143,12 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
         Core Cycler: tests one physical core at a time under checked loads (the rest of the CPU idles) and says which
         core is not stable at its Curve Optimizer setting; Ctrl+C stops it; --resume continues a run a crash cut short
+  co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool]
+            [--accept-current-co] [--yes]  |  co-search agree [--show | --withdraw]  |  co-search status
+            |  co-search --check-write CORE
+        CO Search (4.0): finds, core by core, how far each Curve Optimizer value can go down and still pass the checked
+        loads, through SRS's service (srs-burnerd); every value is put back when it ends. Needs the CPU agreement
+        (co-search agree). Ctrl+C stops it; --resume continues after a crash or a Stop; exit 3 = a safety stop
   bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]
         Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);
         asks first, --yes starts at once
@@ -1936,7 +1944,7 @@ core is not stable at its Curve Optimizer (CO) or voltage setting. A wrong resul
 finished pass for 10 s), a machine-check error the kernel logs for one of the core's CPUs, or a crash fails that core;
 the run then goes on with the next core. Before the run it reads each core's CO from the CPU (read only, through
 SRS's GPU service; [User Guide 9.24](USER-GUIDE.md#the-co-read-from-the-cpu)) and prints the CO line. **It changes no
-CPU setting** (letting SRS find each core's best CO is planned for 3.3).
+CPU setting**: finding each core's best CO is [`co-search`](#co-search---find-each-cores-curve-optimizer) (4.0).
 
 ```
 sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps]
@@ -2024,6 +2032,74 @@ sysreport-search cycle                                   # Quick: every core, ev
 sysreport-search cycle --preset standard --threads cycle # the longer test, each thread on its own and then both
 sysreport-search cycle --minutes 10 --cores 2 --loads avx512,steps   # core 2 again, after its CO was changed
 sysreport-search cycle --resume                          # go on after the PC restarted during a run
+```
+
+### `co-search` - find each core's Curve Optimizer
+
+New in 4.0. In the window this is the **CO Search (4.0)** tab ([User Guide 9.25](USER-GUIDE.md#925-co-search)). It finds,
+core by core, how far each core's Curve Optimizer (CO) can go down (undervolt) and still pass the checked loads, and
+prints one value per core to type into the BIOS. **It writes the CPU:** every value goes through SRS's GPU service
+(`srs-burnerd`), which reads each write back on every core and puts the start values back when the search ends; the
+command line never sends an SMU command itself. It writes only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and
+all 8 cores; anywhere else it says why and writes nothing. **Use at your own risk: a core with too little voltage can
+crash or restart the PC. Save your work first.** It needs the CPU agreement (below) and the `ryzen_smu` driver.
+
+```
+sysreport-search co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait]
+                           [--ignore-smu-tool] [--accept-current-co] [--yes]
+sysreport-search co-search agree [--show | --withdraw]
+sysreport-search co-search status
+sysreport-search co-search --check-write CORE [--yes] [--ignore-smu-tool] [--accept-current-co]
+```
+
+| Option / word | Meaning | Default |
+|---|---|---|
+| (none) | Start a search: print the limits, the time estimate and the "tested on one PC" and risk sentences, then ask **YES** in a terminal (without a terminal it needs `--yes`) | |
+| `agree` | Show the CPU agreement and accept it: type **I ACCEPT** in a terminal (once per user; it is kept in `SRSDEF.ini`, key `CPU Tuning Agreement`). `--show` only shows it, `--withdraw` takes your acceptance back. **`--yes` never accepts it** and nothing runs without it | |
+| `status` | The service's CPU block in plain words: the agreement, the floor, whether this CPU may be written and why not, the session, the last return, an earlier boot's record | |
+| `--check-write CORE` | A small first check of the write path: begin a session, move CORE **one step toward 0** (never away), read every core and print the raw answers, wait 2 s, end the session and read every core again. Refused when the core's CO is 0 or above. Takes the same locks as a search | |
+| `--cores LIST` | Only these cores, in this order: the **Core** numbers of the report (not Linux CPU numbers) | every core |
+| `--floor N` | A lowest CO of your own, -50 to -1, **stricter** (closer to 0) than the service's floor | the service's floor (-30) |
+| `--resume` | Continue a search that a crash of the PC, a closed SRS or a Stop cut short (never a safety stop). It prints the same limits, warnings and questions as a start | |
+| `--start-over` | Set the unfinished record aside (`co-search-run.cleared.json`) and begin a new search; also the way on after a safety stop | |
+| `--skip-late-wait` | Do not wait at the end for errors the kernel reports late (the result is then less certain) | wait |
+| `--ignore-smu-tool` | Carry on although another program that sends SMU commands (ZenTune, ZenSMU, RyzenAdj, ...) runs. It answers only a warning that was shown; the result is then orange, never green. In a terminal you are asked instead: type `CARRY ON` | |
+| `--accept-current-co` | Answers only the question "the CPU still holds the last session's test values" (after a kexec, or a damaged earlier record) that this very run is asked: the present values become the start values (the result is then orange) | |
+| `--yes` (`-y`) | Start without the YES question (also when another SRS benchmark runs: it warns). It does not accept the agreement and does not carry on past an SMU program | |
+
+A plain `co-search` with a record of a crash, a Stop, a safety stop or one that cannot be used prints what it found and
+**starts nothing** (a safety stop needs `--start-over`). Another SRS benchmark (`bench.lock`) is asked about as for `cycle`;
+a Core Cycler run, a CPU check, Memory Test or an SRS Burner search refuses (exit 2). **Ctrl+C**, SIGTERM or SIGHUP stop
+the search, wait for the service to put the values back and report. A signal the command was started with ignored stays
+ignored: `nohup sysreport-search co-search --yes &` goes on when the terminal closes (stop it then with `kill -TERM`).
+
+Output: the limits and estimate, one line each time the step changes, the table (Core, CPUs, BIOS CO, Testing, Best so
+far, Result, Errors, Top clock, Max temp), the line `For your BIOS  Core 0: -29, Core 1: -24, ...`, the reasons a result is
+less certain, the verdict, and `Summary saved to ~/.cache/srs/co-search-YYYYMMDD-HHMMSS.txt`. When the start values are
+**not confirmed back** it prints a loud `WARNING` (check every core's CO; restart the PC) and no "type these in" line.
+
+Exit codes, checked in this order: **3** = a **safety stop** (a core's CO was not what SRS set, a read failed, the service
+stopped for safety; never resumed), or the search ended while the start values were **not confirmed back** - then check
+every core's CO and restart the PC; **130** = stopped (Ctrl+C, SIGTERM, SIGHUP, a Stop, a refusal that passes: resumable);
+**2** = not started or a usage error (no agreement, no YES, a question that needs its flag, another load running);
+**1** = finished but not every searched core has a found value (unstable at its BIOS value, a BIOS CO above 0, not
+confirmed after two crashes) or something makes the result less certain (an SMU program carried on, start values taken
+as found, errors not tied to a core, the wait skipped, a crash charged); **0** = finished, every searched core has a
+found value and nothing makes it less certain.
+
+Files: the search record `~/.local/state/srs/co-search-run.json` (mode 0600) and the lock `co-search.lock` beside it
+(`$XDG_STATE_HOME/srs` when that is set); the summary of each search `~/.cache/srs/co-search-YYYYMMDD-HHMMSS.txt`. The
+service's side: `/etc/srs-burner/cpu.conf` (see [`srs-burnerd`](#srs-burnerd---srs-burners-gpu-service-30)).
+
+Examples:
+
+```
+sysreport-search co-search agree                         # once: read the agreement, type I ACCEPT
+pkexec /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=1   # once: the administrator's acceptance (V = srs-burnerd --cpu-agreement-version)
+sysreport-search co-search --check-write 7               # the first small check: core 7, one step toward 0
+sysreport-search co-search                               # every core
+sysreport-search co-search --cores 2,5 --floor -25       # two cores, never below -25
+sysreport-search co-search --resume                      # after the PC restarted during a search
 ```
 
 ### `bench` - Dhrystone and Whetstone
@@ -3064,11 +3140,11 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 
 | Code | Meaning |
 |---|---|
-| 0 | Success; `find` found matches; `burn` passed; `explain` read the logs or explained a line |
-| 1 | `find` found no matches; lookup or benchmark failed; `burn` failed; `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed; `burner agree`: other words typed |
-| 3 | `explain --line`: no line was explained (SRS does not know them yet) |
-| 2 | Usage error (missing or unknown argument, bad value); `find` found no report folder; `burn` had nothing to run; a benchmark was not started (answered No, or no terminal and no `--yes`); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, the service would refuse it, LACT names no profile for `restore lact`); `burner agree` without a terminal |
-| 130 | `burn` stopped with Ctrl+C |
+| 0 | Success; `find` found matches; `burn` passed; `explain` read the logs or explained a line; `co-search` finished, every searched core found and nothing makes it less certain |
+| 1 | `co-search` finished but a core has no found value or something makes the result less certain; `find` found no matches; lookup or benchmark failed; `burn` failed; `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed; `burner agree`: other words typed |
+| 3 | Defined per command. `explain --line`: no line was explained (SRS does not know them yet). `co-search` (4.0): a **safety stop** (a core's CO was not what SRS set, a read failed, the service stopped for safety; not resumed), or the search ended with the start values **not confirmed back** (check every core's CO; restart the PC) |
+| 2 | Usage error (missing or unknown argument, bad value); `co-search` did not start (no agreement, no YES, a question that needs its flag, another load running); `find` found no report folder; `burn` had nothing to run; a benchmark was not started (answered No, or no terminal and no `--yes`); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, the service would refuse it, LACT names no profile for `restore lact`); `burner agree` without a terminal |
+| 130 | `burn` stopped with Ctrl+C; `co-search` stopped (Ctrl+C, a signal, a Stop; resumable) |
 | 10-15 | `gpu-burn --json` only: 10 stopped, 11 FAIL (compute errors, or wrong values read back from video memory), 12 could not start, 13 ended early (with `--load vram` also a run too short to read every part back), 14 a GPU reset in the kernel log (`--watch-kernel`), 15 the temperature limit - see [`gpu-burn`](#gpu-burn---gpu-burnin) |
 
 ## Environment variables

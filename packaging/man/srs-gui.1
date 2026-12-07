@@ -219,6 +219,26 @@ SRS load (Start is greyed with the reason; SRS Burner's searches wait for a run 
 SRS keep the results so far (leaving the tab or closing the window asks first); SIGTERM, SIGHUP and SIGINT (a
 shutdown, a logout, Ctrl+C) stop a run the same way before SRS ends. It changes no CPU setting. In the classic view it is only the report item. Tested on made\-up cores,
 and with Quick runs on one real PC (see the User Guide, 9.24).
+.PP
+\fBCO Search (4.0)\fR (the Benchmarks & Stress tab after the Core Cycler, \fB\-\-gui\-open=co\-search\fR) finds, core by core, how far
+each core's Curve Optimizer (CO) can go down and still pass the checked loads, and shows one value per core to type into
+the BIOS. \fBIt writes the CPU\fR through SRS's GPU service \fBsrs\-burnerd\fR(8), one core at a time and read back on every
+core, and puts every core back to its start value when it ends (by itself after 20 s without a sign of life from the
+window); a full restart brings back the BIOS values. It works on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and all
+8 cores and is read only elsewhere (the tab says why). Save your work first: a core with too little voltage can crash the
+PC. The tab: the CPU line and the CO line read from the CPU, \fBLowest CO\fR with \fBChange...\fR (the service's limit, \-30
+by default; asks for the administrator password), the steps, the fixed loads (every checked load the CPU can run, one thread
+of the core), the time estimate, \fBStart search...\fR, \fBStop\fR, \fBSkip the wait\fR, \fBCopy report\fR and \fBGuide\fR, a
+banner after a crash, a Stop or a safety stop (\fBResume\fR, \fBStart over\fR, \fBDismiss\fR), the table (Core, CPUs, BIOS CO,
+Testing, Best so far, Result, Errors, Top clock, Max temp), the result line to type into the BIOS and the verdict.
+\fBStart\fR asks: the CPU agreement (type I ACCEPT; the administrator's acceptance for the service follows in an
+Administrator step), then the limits, the time, the risk, any other SMU program running (\fBStop it myself first\fR /
+\fBCarry on anyway\fR: the result is then never green) and another benchmark. Each value is 2 counts above the first that
+failed, never above the BIOS value, and passed the Standard set and the final round. A safety stop is not resumed; "Check
+the CO values" in red means the start values could not be confirmed back (restart the PC). Closing the window during a search asks
+\fBStop it\fR or \fBKeep running\fR; after Stop it the window waits until the values are confirmed back. One load at a time:
+Start is greyed beside any other SRS load. Tried on one PC; the CO write on made\-up hardware so far (see the User
+Guide, 9.25). In the classic view it is only the report item.
 .SH OPTIONS
 .TP
 .BI \-\-gui\-open= PANEL
