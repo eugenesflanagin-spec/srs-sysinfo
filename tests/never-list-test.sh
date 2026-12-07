@@ -17,7 +17,7 @@ fails=0
 ok()   { echo "ok    $1"; }
 fail() { echo "FAIL  $1"; fails=$((fails + 1)); }
 
-tmp=$(mktemp -d /tmp/srs-nl.XXXXXX) || exit 2
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/srs-nl.XXXXXX") || exit 2
 trap 'rm -rf "$tmp"' EXIT
 
 # ---- runtime
@@ -44,17 +44,23 @@ nids=$(printf '%s\n' "$ids" | grep -c .)
 [ "$nids" -ge 10 ] && ok "read $nids RSMU never-list IDs" || fail "could not read the never-list IDs ($nids)"
 sed -n '/==== chain D: PBO limit messages/,$p' cpu_smu.c >"$tmp/d_c.txt"
 grep 'CS_G_LIM' cpu_smu_msgs.c >"$tmp/d_rows.txt"
-[ -s "$tmp/d_c.txt" ] && [ -s "$tmp/d_rows.txt" ] && ok "found D's block in cpu_smu.c and D's rows in cpu_smu_msgs.c" || fail "D's block or rows not found (marker comment missing)"
-hit=0
-for id in $ids; do
-    for f in "$tmp/d_c.txt" "$tmp/d_rows.txt"; do
-        # a hex literal with exactly this value: 0x5B, 0x5Bu, 0x005B ... (not part of a longer number)
-        if tr 'a-f' 'A-F' <"$f" | grep -E "(^|[^0-9A-Fx])0[xX]0*${id#0x}([uUlL]*)([^0-9A-F]|$)" >/dev/null; then
-            echo "      never-list ID $id appears in D's RSMU table or calls"; hit=1
-        fi
+sed -n '/==== chain D: PBO limit messages/,/^#endif/p' cpu_smu_msgs.h >"$tmp/d_h.txt"   # the opcode #defines live here
+[ -s "$tmp/d_c.txt" ] && [ -s "$tmp/d_rows.txt" ] && [ -s "$tmp/d_h.txt" ] && ok "found D's block in cpu_smu.c and cpu_smu_msgs.h and D's rows in cpu_smu_msgs.c" || fail "D's block or rows not found (marker comment missing)"
+# hits: prints the never-list IDs that appear as hex literals in the files given (a hex literal with exactly this value: 0x5B, 0x5Bu, 0x005B)
+never_hits() {
+    for id in $ids; do
+        for f in "$@"; do
+            if tr 'a-f' 'A-F' <"$f" | grep -E "(^|[^0-9A-Fx])0[xX]0*${id#0x}([uUlL]*)([^0-9A-F]|\$)" >/dev/null; then echo "$id in $f"; fi
+        done
     done
-done
-[ "$hit" -eq 0 ] && ok "no never-list ID as a hex literal in D's RSMU table rows or calls" || fail "a never-list ID is in D's RSMU table rows or calls"
+}
+hits=$(never_hits "$tmp/d_c.txt" "$tmp/d_rows.txt" "$tmp/d_h.txt")
+if [ -z "$hits" ]; then ok "no never-list ID as a hex literal in D's RSMU table rows, opcode #defines or calls"; else fail "a never-list ID is in D's RSMU table rows, defines or calls:"; echo "$hits"; fi
+# the check must be able to fire: plant a never-list opcode in a scratch copy of D's #define block
+sed 's/0x56u/0x5Bu/' "$tmp/d_h.txt" >"$tmp/planted.txt"
+if [ -n "$(never_hits "$tmp/planted.txt")" ]; then ok "self-test: the check fires on a planted \"#define CS_MSG_SET_PPT 0x5Bu\" (scratch copy)"; else fail "self-test: the check did NOT fire on a planted never-list define"; fi
+sed 's/0x57u/0xCBu/' "$tmp/d_h.txt" >"$tmp/planted2.txt"
+if [ -n "$(never_hits "$tmp/planted2.txt")" ]; then ok "self-test: ... and on a planted 0xCBu"; else fail "self-test: no hit on a planted 0xCBu"; fi
 
 # ---- static (2): no write-open of an MSR path in any *.c
 bad=$(grep -nE '(open|openat|fopen|open64)[[:space:]]*\(' ./*.c tests/*.c 2>/dev/null | grep '/msr' | grep -E 'O_WRONLY|O_RDWR|"[wa]b?"|"r\+b?"' || true)
@@ -66,6 +72,10 @@ bad=""
 for f in $dfiles; do [ -f "$f" ] && grep -nE 'mp1_smu_cmd|hsmp_smu_cmd' "$f" && bad="$bad $f"; done
 grep -nE 'mp1_smu_cmd|hsmp_smu_cmd' "$tmp/d_c.txt" "$tmp/d_rows.txt" && bad="$bad cpu_smu.c(chain D block)"
 if [ -n "$bad" ]; then fail "mp1_smu_cmd / hsmp_smu_cmd in a D file:$bad"; else ok "no mp1_smu_cmd / hsmp_smu_cmd in any D file"; fi
+
+# ---- static (5): no D source opens a hwmon pwm (fan) file for writing
+bad=$(grep -nE '(open|openat|fopen|open64)[[:space:]]*\(' tests/fake_hw_d.c cpu_smu.c cpw_*.c 2>/dev/null | grep -E 'pwm' | grep -E 'O_WRONLY|O_RDWR|"[wa]b?"|"r\+b?"' || true)
+if [ -n "$bad" ]; then fail "a D source opens a pwm file for writing:"; echo "$bad"; else ok "no D source opens a hwmon pwm file for writing"; fi
 
 # ---- static (4): the service unit
 svc=srs-burnerd.service.in

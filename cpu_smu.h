@@ -287,8 +287,16 @@ int cs_lim_gate(const char *root, int codename, unsigned opcode, unsigned arg0, 
 /* one limit set through cs_smu_send (A's one write function), under smu_mu (never call it holding smu_mu). The caller takes the
    tool locks (cs_tool_lock) first and holds them over the PM-table read-back. Like cs_smu_set: 0 = sent, status OK - NOT proof;
    CS_NOT_SENT (-1) = refused, nothing written (why); CS_SENT_UNKNOWN (-2) = it reached rsmu_cmd and then a file error or a
-   status other than OK (why): read the four limits back. The status of a set proves nothing: the caller always reads back */
+   status other than OK (why): read the four limits back. The status of a set proves nothing: the caller always reads back.
+   PRECONDITION (the owner's rule for these UNCONFIRMED opcodes: only the PM-table read-back proves a set): call it only when the
+   caller has first read all four start limits in this session through C's PM reader (cpw_pm_limits) from a table whose version
+   it knows (0x540104). If they cannot be read, the answer is `limits-unreadable` and nothing is sent; this function does NOT
+   check that (C's reader is merged later; Task 11 owns the check and its test lim-pm-unknown-version).
+   The caller also enforces R-10: never a Tctl above the fused Tjmax, or above the start value when Tjmax is unknown (115 is only
+   the message's range, not a safe bound), and the limits' return to their start values */
 int cs_smu_lim_set(const char *root, int which, int value, char *why, size_t n);
+/* 1 = the row's unit is a thousandth (mW, mA: the word is the value x 1000), 0 = plain (C), -1 = an unknown unit (refused) */
+int cs_lim_milli(const cs_msg_row *r);
 /* 1 = a PM-table float is within 0.5 of the asked value (R-6) */
 int cs_lim_match(double got, int want);
 

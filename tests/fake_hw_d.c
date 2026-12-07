@@ -24,10 +24,12 @@
  *      smu-foreign-args-after-N:WORD   another program's smu_args write lands between SRS's argument write and its command write
  *                                  of the N-th rsmu_cmd command (any message; -once = the first): smu_args then holds WORD and
  *                                  the command runs with it. Logged on smu_args as "foreign ok".
+ *  - the allow rule reads the same production tables as cpu_smu.c, so "no FORBIDDEN in the log" is not proof of correct rows: the
+ *    independent oracle is the literal words and opcodes in tests/cpw_limits_unit.c.
  *  - the made-up SMU of tests/fake_sysfs.c keeps its own rules for every other message; the interleave flag of that library is
  *    not cleared by a command this file ran, so a test of the SMU lock checks the ORDER from the log itself.
  *  - FORBIDDEN, as M11 asks: a write-open of any path ending in /msr, and a write-open of hwmon/ * /pwm* (fan control). The
- *    open hook of fake_sysfs.c asks only for cpufreq paths, so these two rules are reached by a direct call in the unit test.
+    open hook of fake_sysfs.c asks this hook about both (RQ-D4, test-fake exception), so they fire at runtime; the unit also calls it directly.
  * Everything here talks to the files with raw system calls: the preloaded library must not see this file's own I/O.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
@@ -225,7 +227,7 @@ static ssize_t limit_command(const char *path, unsigned op)
     else if (!cs_msg_arg_ok(row, arg0, why, sizeof why)) snprintf(res, sizeof res, "FORBIDDEN - %s", why);
     if (res[0]) { logline(path, note, res); return 4; }
     k = ++n_lims;
-    value = (int)(row->unit[0] == 'm' ? arg0 / 1000u : arg0);
+    value = (int)(cs_lim_milli(row) == 1 ? arg0 / 1000u : arg0);
     target = which;
     if (fault_on("smu-lim-busy", k, NULL, 0)) { status = 0xFC; what = "busy"; }   /* nothing stored; the line names what was asked */
     else if (fault_on("smu-lim-ignore", k, NULL, 0)) what = "ignored";

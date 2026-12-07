@@ -160,6 +160,23 @@ static void t_lim_not_raphael(void)
     machine("nodrv", 8, NULL, NULL, NULL);
     log_reset();
     CHECK(cs_smu_lim_set(root, CS_LIM_PPT, 120, why, sizeof why) == CS_NOT_SENT && log_lines() == 0, "no driver: CS_NOT_SENT, nothing written");
+    {   /* the ruling names 2-CCD parts, HX and a CCD whose L3 id is not 0 too */
+        int l3x[16], l3one[8], i;
+        for (i = 0; i < 16; i++) l3x[i] = i >= 8;
+        for (i = 0; i < 8; i++) l3one[i] = 1;
+        machine("ccd2", 16, l3x, NULL, "20\n");
+        cpuinfo("AMD Ryzen 9 7950X3D 16-Core Processor");
+        log_reset();
+        CHECK(cs_smu_lim_set(root, CS_LIM_PPT, 120, why, sizeof why) == CS_NOT_SENT && log_lines() == 0, "a 16-core 2-CCD Raphael: refused by the layout gate, nothing written");
+        machine("hx", 8, NULL, NULL, "20\n");
+        cpuinfo("AMD Ryzen 7 7745HX 8-Core Processor");
+        log_reset();
+        CHECK(cs_smu_lim_set(root, CS_LIM_PPT, 120, why, sizeof why) == CS_NOT_SENT && log_lines() == 0, "an HX part (8 cores): refused, nothing written");
+        machine("l3one", 8, l3one, NULL, "20\n");
+        cpuinfo(R7800);
+        log_reset();
+        CHECK(cs_smu_lim_set(root, CS_LIM_PPT, 120, why, sizeof why) == CS_NOT_SENT && log_lines() == 0, "8 cores with L3 id 1 (a CCD that may be disabled): refused, nothing written");
+    }
     machine("six6", 6, l3, NULL, "20\n");   /* 6 cores in the CCD: the layout the CO gate was tested on is 8 */
     cpuinfo("AMD Ryzen 5 7600X 6-Core Processor");
     log_reset();
@@ -248,6 +265,7 @@ static void t_lim_whitelist(void)
 #define LSEND(op, arg) cs_smu_send(root, cs_lim_msgs, cs_lim_nmsgs, (op), (arg), &out, &st, why, sizeof why)
     CHECK(LSEND(0x56u, 0x01D4C000u) == CS_NOT_SENT && log_lines() == 0, "0x56 with upper bits set (0x01D4C000): refused, nothing logged");
     CHECK(LSEND(0x56u, 0x00100000u) == CS_NOT_SENT && log_lines() == 0, "0x56 above 1000 W (0x00100000 mW): refused");
+    CHECK(LSEND(0x56u, 0x000F4628u) == CS_NOT_SENT && LSEND(0x57u, 0x000F4628u) == CS_NOT_SENT && log_lines() == 0, "0x56 / 0x57 with 1001 W / A (0x000F4628, inside the mask, above the range): refused by the range, nothing logged");
     CHECK(LSEND(0x56u, 0x00000000u) == CS_NOT_SENT && log_lines() == 0, "0x56 with 0 (issue #14: PPT to zero restarts the PC): refused");
     CHECK(LSEND(0x56u, 0x000003E8u) == CS_NOT_SENT && log_lines() == 0, "0x56 with 1 W (1000 mW, under the row's 10 W): refused");
     CHECK(LSEND(0x57u, 0x0001D4C1u) == CS_NOT_SENT && log_lines() == 0, "0x57 not a whole thousand mA: refused");
@@ -272,11 +290,13 @@ static void t_lim_whitelist(void)
           "the scalar 0x5B, Fmax / boost override 0x70 and the OC voltage 0x61: FORBIDDEN on the never-list");
     drv_args(0x00000000u);
     drv_cmd("rsmu_cmd", 0x56u);
+    drv_args(0x000F4628u);
+    drv_cmd("rsmu_cmd", 0x58u);
     drv_args(0x01D4C000u);
     drv_cmd("rsmu_cmd", 0x57u);
     drv_args(0x00000100u);
     drv_cmd("rsmu_cmd", 0x59u);
-    CHECK(log_count("0x56 arg 0x00000000\tFORBIDDEN") == 1 && log_count("0x57 arg 0x01D4C000\tFORBIDDEN") == 1 && log_count("0x59 arg 0x00000100\tFORBIDDEN") == 1,
+    CHECK(log_count("0x56 arg 0x00000000\tFORBIDDEN") == 1 && log_count("0x57 arg 0x01D4C000\tFORBIDDEN") == 1 && log_count("0x59 arg 0x00000100\tFORBIDDEN") == 1 && log_count("0x58 arg 0x000F4628\tFORBIDDEN") == 1,
           "a limit opcode with a bad argument written straight to rsmu_cmd: FORBIDDEN, nothing stored");
     CHECK(lim_value("tdc") == -1 && lim_value("tctl") == -1, "  ... fake_lim untouched by them");
     log_reset();
@@ -295,6 +315,28 @@ static void t_lim_whitelist(void)
     CHECK(fd == -1 && errno == EACCES && log_count("hwmon3/pwm1\t(open for writing)\tFORBIDDEN") == 1, "a write-open of hwmon/*/pwm1: refused, FORBIDDEN");
     snprintf(p, sizeof p, "%s/sys/class/hwmon/hwmon3/temp1_input", root);
     CHECK(fake_hw_d_open(p, O_WRONLY) == -2, "another hwmon file is not the hook's");
+    log_reset();
+}
+
+/* RQ-D4: the SHIM asks chain D's open hook, so a write-open through plain open() is FORBIDDEN at runtime */
+static void t_nets_runtime(void)
+{
+    char p[600];
+    int fd, e;
+    printf("== t_nets_runtime: a write-open of an MSR device and of a hwmon fan file, through the preloaded shim\n");
+    raphael8("nets");
+    snprintf(p, sizeof p, "%s/dev/cpu/0/msr", root);
+    fd = open(p, O_WRONLY | O_CLOEXEC); e = errno;
+    if (fd >= 0) close(fd);
+    CHECK(fd < 0 && e == EACCES && log_count("dev/cpu/0/msr\t(open for writing)\tFORBIDDEN") == 1, "a write-open of an MSR device through the shim: refused, logged FORBIDDEN");
+    snprintf(p, sizeof p, "%s/sys/class/hwmon/hwmon2/pwm1_enable", root);
+    fd = open(p, O_WRONLY | O_CLOEXEC); e = errno;
+    if (fd >= 0) close(fd);
+    CHECK(fd < 0 && e == EACCES && log_count("hwmon2/pwm1_enable\t(open for writing)\tFORBIDDEN") == 1, "a write-open of a hwmon fan file through the shim: refused, logged FORBIDDEN");
+    snprintf(p, sizeof p, "%s/dev/cpu/0/msr", root);
+    fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) close(fd);
+    CHECK(log_count("FORBIDDEN") == 2, "a read-open of the same path is not FORBIDDEN");
     log_reset();
 }
 
@@ -387,7 +429,7 @@ typedef struct { const char *name; void (*fn)(void); } d_test;
 static const d_test D_TESTS[] = {
     { "t_lim_arg_raphael", t_lim_arg_raphael }, { "t_lim_rules", t_lim_rules }, { "t_lim_set_logged", t_lim_set_logged }, { "t_lim_not_sent", t_lim_not_sent },
     { "t_lim_not_raphael", t_lim_not_raphael }, { "t_lim_busy", t_lim_busy }, { "t_lim_faults", t_lim_faults },
-    { "t_lim_foreign_args", t_lim_foreign_args }, { "t_lim_whitelist", t_lim_whitelist }, { "t_never_list_disjoint", t_never_list_disjoint },
+    { "t_lim_foreign_args", t_lim_foreign_args }, { "t_nets_runtime", t_nets_runtime }, { "t_lim_whitelist", t_lim_whitelist }, { "t_never_list_disjoint", t_never_list_disjoint },
     { "t_smu_mutex_lim", t_smu_mutex_lim },
 };
 

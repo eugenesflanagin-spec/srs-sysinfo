@@ -132,10 +132,11 @@ const cs_never_row cs_never[] = {
     { CS_MB_RSMU, 0x61u, "overclock voltage" },
     { CS_MB_RSMU, 0xA6u, "Curve Shaper set" },
     { CS_MB_RSMU, 0xA7u, "iGPU CO set" },
-    { CS_MB_RSMU, 0xCBu, "slow PPT limit (SetSlowLimit; chain D, ZenStates-Core Zen4Settings.cs:17@869b7e8)" },
-    { CS_MB_RSMU, 0x70u, "Fmax / boost override (SetBoostLimitFrequencyAllCores; chain D, ZenStates-Core Zen4Settings.cs:33@869b7e8)" },
     { CS_MB_MP1, CS_ANY, "any MP1 message (0x36 = all-core CO set)" },
     { CS_MB_HSMP, CS_ANY, "any HSMP message (ZenStates-Core issue #14)" },
+    /* chain D rows, after A's: */
+    { CS_MB_RSMU, 0xCBu, "slow PPT limit (SetSlowLimit; chain D, ZenStates-Core Zen4Settings.cs:17@869b7e8)" },
+    { CS_MB_RSMU, 0x70u, "Fmax / boost override (SetBoostLimitFrequencyAllCores; chain D, ZenStates-Core Zen4Settings.cs:33@869b7e8)" },
 };
 const size_t cs_nnever = sizeof cs_never / sizeof cs_never[0];
 

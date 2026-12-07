@@ -169,6 +169,14 @@ static int d_cpufreq(const char *rel)   /* rel = the path under ROOT */
     for (rel += 3; *rel >= '0' && *rel <= '9'; rel++) ;
     return !strncmp(rel, "/cpufreq/", 9);
 }
+/* RQ-D4 (integrator ruling 2026-12-06, test code only): D's open hook is ALSO asked about a write-open of any path ending in /msr and of
+   hwmon/ * /pwm* (fan control), so chain D's FORBIDDEN rules for them are reached at runtime, not only by a direct call */
+static int d_netpath(const char *rel)
+{
+    size_t l = strlen(rel);
+    const char *b = strrchr(rel, '/');
+    return (l >= 4 && !strcmp(rel + l - 4, "/msr")) || (strstr(rel, "/hwmon") && b && !strncmp(b + 1, "pwm", 3));
+}
 enum { S_VO, S_SOFF, S_SMIN, S_SMAX, S_MMIN, S_MMAX };
 
 static void init(void)
@@ -960,6 +968,7 @@ static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
     }
     if (r && !strncmp(path, r, strlen(r)) && path[strlen(r)] == '/') {
         const char *rel = path + strlen(r);
+        if (fake_hw_d_open && d_netpath(rel)) { int nfd = fake_hw_d_open(path, flags); if (nfd != -2) { *handled = 1; return nfd; } }   /* RQ-D4 */
         if (strncmp(rel, "/sys/", 5)) return 0;   /* the scratch folder's own files (sockets, logs): not a card */
         *handled = 1;
         base = strrchr(path, '/') + 1;

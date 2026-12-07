@@ -1203,10 +1203,25 @@ int cs_co_of(const cs_read *r, int core, int *co)
  * 1000 W / 1000 A (a "Motherboard" BIOS starts at 1000 A and the return must be able to write that back; integrator ruling
  * IR-17); Tctl 30..115 C. The lower bounds keep a 0 out (ZenStates-Core issue #14: a PPT of 0 restarted the PC). The caller
  * takes the tool locks (cs_tool_lock) before cs_smu_lim_set and holds them over the read-back, as for the CO set. */
+/* the unit is chosen by name, never by its first letter: mW and mA are thousandths (x 1000); C is plain; anything else is refused */
+int cs_lim_milli(const cs_msg_row *r)
+{
+    if (!r || !r->unit) return -1;
+    if (!strcmp(r->unit, "mW") || !strcmp(r->unit, "mA")) return 1;
+    if (!strcmp(r->unit, "C")) return 0;
+    return -1;
+}
+
+/* CS_LIM_* is mapped to the message by position: CS_W_SET_PPT + which */
+_Static_assert(CS_W_SET_PPT == CS_W_SET_CO + 1 && CS_W_SET_TDC - CS_W_SET_PPT == CS_LIM_TDC && CS_W_SET_EDC - CS_W_SET_PPT == CS_LIM_EDC &&
+               CS_W_SET_TCTL - CS_W_SET_PPT == CS_LIM_TCTL && CS_LIM_PPT == 0 && CS_LIM_N == 4, "CS_LIM_* and CS_W_SET_* must stay in step");
+
 static int lim_arg_ok(const void *row, unsigned arg0, char *why, size_t n)
 {
     const cs_msg_row *r = row;
-    if (r->unit[0] == 'm' && arg0 % 1000u) {   /* mW / mA: whole watts and amps only */
+    int milli = cs_lim_milli(r);
+    if (milli < 0) { snprintf(why, n, "message 0x%02X has an unknown unit: not sent", r->opcode); return 0; }
+    if (milli && arg0 % 1000u) {   /* mW / mA: whole watts and amps only */
         snprintf(why, n, "argument 0x%08X for message 0x%02X is not a whole number of %s thousands (a limit is whole W / A)", arg0, r->opcode, r->unit);
         return 0;
     }
@@ -1248,7 +1263,8 @@ int cs_lim_arg(int codename, int which, int value, unsigned *arg)
     const cs_msg_row *r = lim_row(codename, which);
     long long a;
     if (!r || !arg) return -1;
-    a = r->unit[0] == 'm' ? (long long)value * 1000 : (long long)value;
+    if (cs_lim_milli(r) < 0) return -1;
+    a = cs_lim_milli(r) ? (long long)value * 1000 : (long long)value;
     if (a < r->lo || a > r->hi) return -1;
     *arg = (unsigned)a;
     return 0;
