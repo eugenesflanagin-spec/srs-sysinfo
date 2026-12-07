@@ -258,12 +258,12 @@ stop; driver 20; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; 
 hstart; hcmd begin; hcmd "set 3 -28"
 holdlock "$F" 7
 hwait_returning || bad "the watchdog's return did not fail within the deadline"
-hcmd hb
-r 'd["rc"] == 1 and d["code"] == "cpu-session-returning" and d["returning"] == 1 and d["open"] == 1' "heartbeat: cpu-session-returning - the session is over for the client (returning = 1), the words say the service is putting the values back"
 hcmd "set 3 -20"
-r 'd["rc"] == 1 and d["code"] == "cpu-session-returning" and d["returning"] == 1' "set: cpu-session-returning, refused (nothing sent to the SMU)"
+r 'd["rc"] == 1 and d["code"] == "cpu-session-returning" and d["returning"] == 1 and d["open"] == 1' "set: cpu-session-returning, refused (nothing sent to the SMU), the session still held (open 1, returning 1: end it / poll ctune_return_check)"
+hcmd hb
+r 'd["rc"] == 10 and d["code"] == "cpu-session-returning" and d["returning"] == 1 and d["open"] == 0 and "still" in d["msg"]' "heartbeat: HB_OVER (10), open 0, returning 1, the words say the service is still putting the values back (checked against status, as a gone session is)"
 hcmd end
-r 'd["rc"] == 1 and d["returned"] == 0 and "ZenSMU" in d["msg"]' "end while it is still returning: not yet (the service's last_return says why)"
+r 'd["rc"] == 1 and d["returned"] == 0 and "ZenSMU" in d["msg"] and "still" in d["msg"]' "end on that session (open 0, returning): not yet, the service is still putting them back, ZenSMU named"
 hwait_check
 r 'd["rc"] == 0 and d["returned"] == 1 and d["open"] == 0' "later: last_return ok for the same id: returned"
 wait "$LPID" 2>/dev/null; hend
@@ -273,7 +273,7 @@ stop; driver 20; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; 
 hstart; hcmd begin; hcmd "set 3 -28"
 stop   # SIGTERM: the record stays; the socket goes
 hcmd hb
-r 'd["rc"] == 2 and d["open"] == 1 and d["hb_fail"] == 1' "service stopped: the heartbeat gets no answer - rc 2 (retry), the session is NOT lost, hb_fail 1"
+r 'd["rc"] == 11 and d["open"] == 1 and d["hb_fail"] == 1' "service stopped: the heartbeat gets no answer - HB_RETRY (11), the session is NOT lost, hb_fail 1"
 start || exit 1   # the same boot: the record brings the session back
 hcmd hb
 r 'd["rc"] == 0 and d["open"] == 1 and d["hb_fail"] == 0' "the service is back (same boot): the next heartbeat lives again, the failure count is reset"
@@ -287,13 +287,13 @@ hcmd begin
 r 'd["rc"] == 0 and d["open"] == 1' "(the stand-in service: begin)"
 printf 'busy' >"$FLOG.hb"
 hcmd hb
-r 'd["rc"] == 2 and d["open"] == 1 and d["code"] == "busy"' "a busy heartbeat answer: rc 2, retry, still open"
+r 'd["rc"] == 11 and d["open"] == 1 and d["code"] == "busy"' "a busy heartbeat answer: HB_RETRY, still open"
 printf 'something-new' >"$FLOG.hb"
 hcmd hb
-r 'd["rc"] == 2 and d["open"] == 1' "a refusal this client does not know: also retry (fail closed: it is not read as 'all well' and not as 'lost')"
+r 'd["rc"] == 11 and d["open"] == 1' "a refusal this client does not know: also retry (fail closed: it is not read as 'all well' and not as 'lost')"
 sleep 1.6
 hcmd hb
-r 'd["rc"] == 1 and d["open"] == 0 and "20 s" in d["msg"]' "no usable answer for longer than the service waits: rc 1 - the session is given up (the service has returned it by itself), said in words"
+r 'd["rc"] == 10 and d["open"] == 0 and d["code"] == "lost" and "20 s" in d["msg"] and "stopped" in d["msg"]' "no usable answer for longer than the service waits: HB_OVER (10), open 0, the words do not claim the return happened (a stopped service does it when it starts again)"
 rm -f "$FLOG.hb"; hend; fstop
 
 echo "== old-service: a 3.2 service answers 'unknown method'"
@@ -322,11 +322,9 @@ hend
 echo "== test-mode-safe: a test names its own socket and a made-up root, or nothing is sent"
 fstart v16
 # (the real socket is never named here: were the guard to fail, a case that names it would talk to the real service)
-for v in "SRS_BURNERD_SOCKET="; do
-    hstart "$v"; hcmd begin; hcmd status; cp "$TMP/r.json" "$TMP/r2.json"; hcmd begin; hend
-    r 'd["rc"] == 2 and d["code"] == "test-mode"' "begin with SRS_TESTING=1 and ${v:-no test socket} ($v): not sent"
-    jsok "$TMP/r2.json" 1 'd["state"] == 6 and d["rc"] != 0 and "test mode" in d["msg"]' "... status: unchecked, 'test mode' (nothing real was asked)"
-done
+hstart "SRS_BURNERD_SOCKET="; hcmd begin; hcmd status; cp "$TMP/r.json" "$TMP/r2.json"; hcmd begin; hend
+r 'd["rc"] == 2 and d["code"] == "test-mode"' "begin with SRS_TESTING=1 and no test socket: not sent"
+jsok "$TMP/r2.json" 1 'd["state"] == 6 and d["rc"] != 0 and "test mode" in d["msg"]' "... status: unchecked, 'test mode' (nothing real was asked)"
 # the fake socket exists but is not named: its log stays empty. Named without SRS_TESTING=1, or without the made-up root: also nothing
 hstart "SRS_BURNERD_SOCKET="; hcmd begin; hend
 hstart "SRS_TESTING=" "SRS_BURNERD_SOCKET=$FSOCK"; hcmd begin; hcmd status; hend
@@ -371,7 +369,133 @@ rm -f "$W/zensmu-apply.service" "$R/etc/systemd/system/timers.target.wants/ryzen
 hstart; hcmd tools; hend
 r 'd["rc"] == 0 and d["boot"] == "" and d["running"] == ""' "no applier left: nothing found"
 hstart "SRS_TEST_SYSFS_ROOT="; hcmd tools; hend
-r 'd["rc"] == 0 and d["boot"] == "" and d["running"] == ""' "a test with no made-up root reads nothing real: nothing found"
+r 'd["rc"] == -1 and "unknown" in d["boot"] and d["running"] == ""' "a test with no made-up root reads nothing real: UNKNOWN (-1, 'unknown - could not check'), never 'none found'"
+
+echo "== tools: a folder that cannot be looked into is UNKNOWN, not 'none found'"
+chmod 000 "$R/etc/systemd/system"
+hstart; hcmd tools; hend
+chmod 755 "$R/etc/systemd/system"
+r 'd["rc"] == -1 and "unknown" in d["boot"] and "could not check" in d["boot"]' "the units folder is unreadable: -1, 'unknown - could not check' (orange), not 'none found'"
+hstart; hcmd tools; hend
+r 'd["rc"] == 0 and d["boot"] == ""' "readable again, nothing enabled: none found"
+
+echo "== the socket guard as a function: same file, a link to it, a hard link, another file"
+SG=$TMP/sg; mkdir -p "$SG"; : >"$SG/real"; ln -s "$SG/real" "$SG/sym"; ln "$SG/real" "$SG/hard"; : >"$SG/other"
+hstart
+hcmd "isreal $SG/real $SG/real"; r 'd["rc"] == 1' "the same path: the real one"
+hcmd "isreal $SG/sym $SG/real"; r 'd["rc"] == 1' "a symbolic link to it: the real one"
+hcmd "isreal $SG/hard $SG/real"; r 'd["rc"] == 1' "a hard link (same device and inode; realpath alone misses it): the real one"
+hcmd "isreal $SG/other $SG/real"; r 'd["rc"] == 0' "another file: not the real one"
+hcmd "isreal $SG/nothing $SG/real"; r 'd["rc"] == 0' "a path that is not there: not the real one"
+hend
+
+echo "== answers accumulate: SMU program, then not-reset, Continue each once; Cancel forgets them"
+stop; driver 20; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; newboot; start || exit 1
+hstart; hcmd begin; hcmd "set 3 -28"; hend
+stop; newboot; start || exit 1   # a kexec: core 3 stays at -28
+mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+hstart
+hcmd begin
+r 'd["rc"] == 1 and d["ask"] == 1' "begin: the SMU program question first"
+hcmd "begin ignore"
+r 'd["rc"] == 1 and d["ask"] == 2 and d["not_reset"] == [[3, -28]]' "Continue: now the not-reset question"
+hcmd cancel
+hcmd begin
+r 'd["rc"] == 1 and d["ask"] == 1' "Cancel forgot the first Continue: the SMU program question is asked again"
+hcmd "begin ignore"
+r 'd["rc"] == 1 and d["ask"] == 2' "Continue again: the not-reset question"
+hcmd "begin accept"
+r 'd["rc"] == 0 and d["open"] == 1 and d["tools"] == "ZenTune" and d["start"][3] == [3, -28]' "Continue with only the latest answer given: the first Continue is kept, the session begins (no loop between the two questions)"
+hcmd end
+r 'd["rc"] == 0 and d["returned"] == 1' "end"
+hcmd begin
+r 'd["rc"] == 1 and d["ask"] == 1' "a later begin asks the SMU program question again (a success cleared the answers)"
+hend; rm -rf "$R/proc/4242"
+
+echo "== a safety stop: read-back does not match (a made-up SMU that puts the value on another core once)"
+stop; driver 20; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; start FAKE_SYSFS_FAULT=smu-set-wrong-core-once || exit 1
+hstart; hcmd begin; hcmd "set 3 -28"
+r 'd["rc"] == 3 and d["open"] == 0 and d["code"] == "readback-mismatch" and len(d["differs"]) >= 1 and "does not match" in d["msg"]' "set: CTUNE_STOPPED (3), the session is over, differs lists the cores, the service's words kept"
+STOPRET=$(python3 -I -c 'import json; print(json.load(open("'"$TMP"'/r.json"))["returned"])')
+hcmd check
+CHK=$(python3 -I -c 'import json; print(json.load(open("'"$TMP"'/r.json"))["rc"])')
+[ "$STOPRET" = "$( [ "$CHK" = 0 ] && echo 1 || echo 0)" ] && ok "the stop's 'returned' agrees with last_return for this id (returned $STOPRET, check rc $CHK)" || bad "returned $STOPRET but check rc $CHK"
+[ "$STOPRET" = 1 ] && [ "$(cos)" = "$ALL10" ] && ok "... and the made-up SMU is back at -10 on every core" || { [ "$STOPRET" = 1 ] && bad "returned but the SMU reads $(cos)"; }
+r 'd["rc"] == 0 and d["returned"] == 1 and "does not match" in d["msg"] and "back" in d["msg"]' "the stop's reason is kept, with the confirmation added"
+hend
+
+echo "== a safety stop whose return fails: the client does not say 'done'"
+stop; driver 20; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; start FAKE_SYSFS_FAULT=smu-echo-after-34 || exit 1
+hstart; hcmd begin; hcmd "set 3 -28"; hcmd "set 5 -26"
+r 'd["rc"] == 3 and d["open"] == 0 and d["returned"] == 0 and "restart the PC" in d["msg"] and "still" in d["msg"]' "set: CTUNE_STOPPED, returned 0, the service is still putting them back (status), and the words say restart if it does not succeed"
+hcmd check
+r 'd["rc"] == 1 and d["returned"] == 0 and d["returning"] == 1' "ctune_return_check: not confirmed, the service is still returning"
+hend
+
+echo "== a session the watchdog ended: a set meets CTUNE_LOST, a heartbeat meets no-session; both read last_return"
+stop; driver 20; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; start SRS_BURNERD_TEST_HEARTBEAT_MS=1000 || exit 1
+hwait_gone() { local i; for i in $(seq 1 60); do hcmd status; js "$TMP/r.json" 1 'd["sess_open"] == 0 and d["last_ok"] == 1 and d["last_id"] == "'"$1"'"' && return 0; sleep 0.5; done; return 1; }
+hstart; hcmd begin; PUBL=$(python3 -I -c 'import json; print(json.load(open("'"$TMP"'/r.json"))["pub"])'); hcmd "set 3 -28"
+hwait_gone "$PUBL" || bad "the watchdog did not return the session"
+hcmd "set 3 -20"
+r 'd["rc"] == 5 and d["open"] == 0 and d["code"] == "no-session" and d["returned"] == 1' "set after the watchdog's return: CTUNE_LOST (5), open 0, returned 1 from last_return"
+hcmd begin; PUBL=$(python3 -I -c 'import json; print(json.load(open("'"$TMP"'/r.json"))["pub"])'); hcmd "set 3 -28"
+hwait_gone "$PUBL" || bad "the watchdog did not return the second session"
+hcmd hb
+r 'd["rc"] == 10 and d["open"] == 0 and d["code"] == "no-session" and d["returned"] == 1' "heartbeat after the watchdog's return: HB_OVER (10), open 0, returned 1 from last_return"
+[ "$(cos)" = "$ALL10" ] && ok "... every core -10" || bad "after the watchdog: $(cos)"
+hend
+
+echo "== a held lock at a set: smu-tool-locked asks Retry (never Continue)"
+stop; driver 20; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-co-bad"; start || exit 1
+F=$R/run/lock/zensmu.lock; : >"$F"; chmod 644 "$F"
+hstart; hcmd begin; holdlock "$F" 8; hcmd "set 3 -24"
+r 'd["rc"] == 1 and d["code"] == "smu-tool-locked" and d["ask"] == 3 and d["open"] == 1' "set: refused smu-tool-locked, ask = CTUNE_ASK_RETRY (3), the session stays open"
+kill "$LPID" 2>/dev/null; wait "$LPID" 2>/dev/null
+hcmd end; hend
+
+echo "== return check against the status: still open, returning, nobody knows it, an earlier boot's record"
+fstart cpu17
+hstart "SRS_BURNERD_SOCKET=$FSOCK"
+hcmd begin
+touch "$FLOG.oldlast"
+hcmd check
+r 'd["rc"] == 2 and d["open"] == 1 and d["returned"] == 0 and "still holds" in d["msg"] and "Restart the PC" not in d["msg"]' "status shows this session open (another session's last_return is older): CHECK_HELD (2), open 1, end it again - not 'restart the PC'"
+printf 'returning' >"$FLOG.state"
+hcmd check
+r 'd["rc"] == 1 and d["returning"] == 1 and d["returned"] == 0 and "still putting" in d["msg"] and "Restart the PC" not in d["msg"]' "status shows it returning: not yet, the service is still putting the values back, poll again"
+rm -f "$FLOG.state"; touch "$FLOG.gone"
+hcmd check
+r 'd["rc"] == 1 and d["returned"] == 0 and "unknown" in d["msg"] and "check the CO values" in d["msg"]' "no session and no last_return (the service restarted): unknown - check the CO values, never success"
+printf '%s' "$(python3 -I -c 'import json; print(json.load(open("'"$TMP"'/r.json"))["pub"])')" >"$FLOG.prev"
+hcmd check
+r 'd["rc"] == 1 and d["returned"] == 0 and "earlier" in d["msg"]' "the service holds this session's record from an earlier start: it follows the service (the next begin checks the cores), never success"
+rm -f "$FLOG.gone" "$FLOG.prev" "$FLOG.oldlast"
+hcmd end; hend; fstop
+
+echo "== a heartbeat that gave up keeps the session id: end still reaches it, begin does not wipe it"
+fstart cpu17
+hstart "SRS_BURNERD_SOCKET=$FSOCK" "SRS_TEST_CO_GIVEUP_MS=1500"
+hcmd begin
+printf 'something-new' >"$FLOG.hb"
+sleep 1.6
+hcmd hb
+r 'd["rc"] == 10 and d["open"] == 0 and d["code"] == "lost"' "the heartbeat gave up (the stand-in still holds the session)"
+hcmd begin
+r 'd["rc"] == 1 and d["code"] == "session-held" and "end the previous session first" in d["msg"] and len(d["pub"]) == 16' "begin: refused 'end the previous session first' (the service still shows it open); the id is kept"
+rm -f "$FLOG.hb"
+hcmd end
+r 'd["rc"] == 0 and d["returned"] == 1' "end reaches the orphan and puts it back"
+hcmd begin
+r 'd["rc"] == 0 and d["open"] == 1' "now a new begin goes through"
+printf 'something-new' >"$FLOG.hb"
+sleep 1.6
+hcmd hb
+r 'd["rc"] == 10 and d["open"] == 0' "(the heartbeat gives up again)"
+rm -f "$FLOG.hb"
+hcmd check
+r 'd["rc"] == 2 and d["open"] == 1 and "still holds" in d["msg"]' "ctune_return_check on the given-up session: the service still holds it, so it is open again here (CHECK_HELD)"
+hcmd end; hend; fstop
 
 echo "== agreement-ini"
 rm -rf "$XDG_CONFIG_HOME"; mkdir -p "$XDG_CONFIG_HOME/srs"

@@ -17,6 +17,55 @@
  * Test mode as gtune_cpu_co: with any sign of a test, only SRS_TESTING=1 with a made-up SRS_TEST_SYSFS_ROOT and a test
  * SRS_BURNERD_SOCKET (never the real socket) are used; otherwise nothing is sent and nothing real is read.
  *
+ * CALLING RULES (Tasks 11 and 13 read this header only)
+ *   - Threads: never from the GTK main thread (a set can take seconds). ONE call at a time per ctune_session: never a heartbeat while a
+ *     set (or end) runs - every call writes code, msg, open and ok_ms. Suspend the heartbeat timer during a set; the service counts a set
+ *     as a heartbeat at its start and its end, and its watchdog cannot fire while the set runs.
+ *   - A ctune_session starts ZEROED (calloc / memset 0 once): begin trusts s->open and s->pub. The same struct is used for every session
+ *     of the window; do not zero it between sessions (a refused begin's answers and an unconfirmed earlier session live in it).
+ *   - The user's answers ACCUMULATE: Continue on "another SMU program is running" and then on "the CPU still holds the last test values"
+ *     are both kept in the session across refused begins (ctune_begin* uses the answers of this call OR of earlier refused begins, for
+ *     120 s), so the UI may pass only the latest answer without looping between the two questions. Cancel: call ctune_cancel(s), which
+ *     forgets them. A begin that succeeds also forgets them.
+ *   - An earlier session that is not confirmed back (its end or return was not confirmed, or its heartbeat gave up) stays addressable:
+ *     s->pub / s->token are kept, ctune_end and ctune_return_check work on it, and a new begin is refused "session-held" while the
+ *     service still shows it open or returning. Nothing is ever shown "green" for a session that is not confirmed back (s->returned).
+ *   - Orange, not green: every return that is not a plain success carries a reason in s->code / s->msg; show it.
+ *
+ * PER-CALL TABLE: the return value, and the state it leaves in the session
+ *   ctune_begin / ctune_begin_accept
+ *     CTUNE_OK 0             open = 1, token / pub / start values set, ask = 0
+ *     CTUNE_REFUSED 1        open = 0; ask says the question (CTUNE_ASK_SMU_TOOL, CTUNE_ASK_CURRENT) or none (a plain refusal). Code
+ *                            "session-held" / "session-open": an earlier session is still held (open may be 1: end it first)
+ *     CTUNE_NOT_SENT 2       open = 0; nothing reached the service (code no-service, test-mode, sandbox)
+ *     CTUNE_UNKNOWN 4        open = 0; sent, no readable answer. A session may exist: the service gives an unseen one up after 20 s
+ *   ctune_set
+ *     CTUNE_OK 0             open = 1; rb = every core read back; unconfirmed = core 0 not confirmed
+ *     CTUNE_REFUSED 1        open = 1 (still held). ask: CTUNE_ASK_SMU_TOOL (smu-tool-new: Continue = again with ignore), CTUNE_ASK_RETRY
+ *                            (smu-tool-locked: try again later, never Continue). returning = 1 (code cpu-session-returning): the
+ *                            service is putting the values back: call ctune_end / poll ctune_return_check, never set again
+ *     CTUNE_NOT_SENT 2       open unchanged; nothing was sent (no session here, no service, test mode)
+ *     CTUNE_STOPPED 3        open = 0; the service ended the session (safety stop). returned = the start values are back (confirmed
+ *                            against last_return when the service was unsure); differs_* = what differed; unsaved / saved_why
+ *     CTUNE_UNKNOWN 4        open unchanged (1): no readable answer, or the stop was not seen to end the session. End it
+ *     CTUNE_LOST 5           open = 0; the service has no such session (watchdog, restart): returned says what last_return shows
+ *   ctune_heartbeat
+ *     CTUNE_HB_LIVE 0        open = 1, hb_fail = 0
+ *     CTUNE_HB_OVER 10       open = 0: the service ended it (no-session: returned from last_return), or is putting the values back
+ *                            (code cpu-session-returning, returning = 1: poll ctune_return_check), or nothing usable for 20 s
+ *                            (code "lost"): the session is NOT confirmed back; ctune_end / ctune_return_check still address it
+ *     CTUNE_HB_RETRY 11      open = 1: busy, a dropped connection or an unknown refusal: send the next heartbeat in 5 s
+ *   ctune_end
+ *     0                      open = 0, returned = 1 (check unsaved / saved_why)
+ *     1                      not confirmed. open = 1: it can be ended again (busy, not sent, the service still holds it). open = 0:
+ *                            returning = 1 means the service is still putting the values back (poll ctune_return_check)
+ *   ctune_return_check
+ *     CTUNE_CHECK_BACK 0     the service's status says the values are back (returned = 1)
+ *     CTUNE_CHECK_NOT 1      not confirmed: returning = 1 (still working, poll again), or "unknown - check the CO values" (the service no
+ *                            longer knows the session), or last_return not ok with nothing running (restart the PC)
+ *     CTUNE_CHECK_HELD 2     the service still holds the session open: open = 1, end it again
+ *     CTUNE_CHECK_UNREAD -1  status could not be read (msg)
+ *
  * Blocking calls (a set may wait seconds for the service): never from the GTK main thread.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
@@ -27,6 +76,7 @@
 #include "cpu_topo.h"
 #include "gpu_tune.h"
 
+#include <limits.h>
 #include <stddef.h>
 
 #define CTUNE_NONE INT_MIN          /* a number the service did not give (a core with no value) */
@@ -34,8 +84,9 @@
 /* what the user may be asked after a refusal (ctune_session.ask) */
 enum { CTUNE_ASK_NONE = 0,
        CTUNE_ASK_SMU_TOOL,          /* another SMU program runs / started: Continue = call again with ignore_smu_tool = 1 */
-       CTUNE_ASK_CURRENT };         /* the CPU still holds the last session's test values, or its record was damaged:
+       CTUNE_ASK_CURRENT,           /* the CPU still holds the last session's test values, or its record was damaged:
                                        Continue = ctune_begin_accept(..., accept_current = 1) keeps the current values as start */
+       CTUNE_ASK_RETRY };         /* smu-tool-locked: another program holds the SMU lock; try again later (no Continue overrides it) */
 
 /* return codes of ctune_begin / ctune_set (ctune_heartbeat and ctune_end are as in their comments) */
 enum { CTUNE_OK = 0,
@@ -46,6 +97,10 @@ enum { CTUNE_OK = 0,
        CTUNE_UNKNOWN = 4,           /* sent, but no whole answer came: SRS cannot say what happened. The service puts every core back
                                        by itself 20 s after the last heartbeat; ctune_status last_return tells afterwards */
        CTUNE_LOST = 5 };            /* (set) the service has no such session (it ended it: read ctune_status last_return) */
+/* ctune_heartbeat's own codes (they cannot be taken for the codes above) */
+enum { CTUNE_HB_LIVE = 0, CTUNE_HB_OVER = 10, CTUNE_HB_RETRY = 11 };
+/* ctune_return_check's */
+enum { CTUNE_CHECK_UNREAD = -1, CTUNE_CHECK_BACK = 0, CTUNE_CHECK_NOT = 1, CTUNE_CHECK_HELD = 2 };
 
 typedef struct {
     int open; char token[33], pub[17];
@@ -63,6 +118,9 @@ typedef struct {
     int returning;                  /* the service is putting the start values back (cpu-session-returning) */
     long long ok_ms;                /* CLOCK_MONOTONIC ms of the last answer that said the session lives (heartbeat limit) */
     int hb_fail;                    /* heartbeats in a row that got no usable answer */
+    char reason[400];               /* a safety stop's own sentence, kept when a later ctune_return_check confirms the return */
+    int carry_ignore, carry_accept; /* the user's Continue answers kept across refused begins (ctune_cancel forgets them) */
+    long long carry_ms;             /* CLOCK_MONOTONIC ms of the refusal that kept them (they expire after 120 s) */
 } ctune_session;
 
 typedef struct {
@@ -96,9 +154,8 @@ int  ctune_begin_accept(ctune_session *s, int ignore_smu_tool, int co_floor, int
    with ignore_smu_tool = 1 after the user chose Continue); 2 not sent; 3 a safety stop (the session is over); 4 no whole answer (the
    session's state is unknown: end it); 5 the service has no such session. rb may be NULL. */
 int  ctune_set(ctune_session *s, int core, int co, int ignore_smu_tool, cs_read *rb);
-/* the heartbeat (every 5 s). 0 = the session lives; 1 = it is over (the service ended it, or nothing answered for 20 s: the service puts the
-   start values back by itself - ctune_return_check / ctune_status say whether they are); 2 = no usable answer this time (the service is
-   busy, e.g. stopping or finishing a request, or the connection dropped): the session may survive, try again in 5 s. */
+/* the heartbeat (every 5 s): CTUNE_HB_LIVE / CTUNE_HB_OVER / CTUNE_HB_RETRY (see the table above). On OVER the session is not confirmed back:
+   ctune_return_check / ctune_end still work on it. */
 int  ctune_heartbeat(ctune_session *s);
 /* end it: the start values back. 0 = the service says every core reads its start value again (check s->unsaved: its state may not have been
    saved); 1 = not confirmed (msg). After "returned": false it reads status last_return for the same id first, and only then says so. */
@@ -106,11 +163,19 @@ int  ctune_end(ctune_session *s);
 /* read status once more for the session's id: when last_return is that session's and says ok, s->returned = 1 and 0 is returned; 1 = not yet /
    not confirmed (msg updated); -1 = status not read (msg) */
 int  ctune_return_check(ctune_session *s);
+/* Cancel: forget the user's Continue answers kept across refused begins */
+void ctune_cancel(ctune_session *s);
+/* 1 = path is the real service's socket (the same path, a link to it, or the same device and inode: a hard link, a bind mount); 0 = not.
+   The test-mode guard of every request; exported so a test can drive it with a scratch file standing in for the real socket */
+int  ctune_sock_is_real(const char *path, const char *real);
 
 /* SMU tools: running = programs running now (cs_busy_program, "ZenTune, RyzenAdj"); boot = enabled boot-time appliers under ROOT/etc/
    systemd/system/NAME.wants (names containing zensmu, zentune, ryzenadj, ryzen-stabilizator; read-only), "a.service, b.service". Both "" when
-   none. 1 = something found. A boot-time applier means the "BIOS value" read now may really be that tool's value. */
+   none. 1 = something found, 0 = none found. A boot-time applier means the "BIOS value" read now may really be that tool's value. */
 int  ctune_tools(char *running, size_t rn, char *boot, size_t bn);
+/* -1 = could not look (a sandbox, a test with no made-up root, a folder that cannot be opened, out of memory): boot says "unknown - could not
+   check (why)": show it orange, never as "none found". 1 also when running programs were found but the boot units could not be read
+   (boot then starts with "unknown"). */
 
 /* the user's CPU agreement (SRSDEF.ini "CPU Tuning Agreement = V, DATE"; V = CPU_AGREEMENT_VERSION of cpu_agree.h; an older text counts as not
    accepted): get = the version (0 = none), date may be NULL; set = write it with today's date (0 ok, -1 not written); withdraw = remove it */

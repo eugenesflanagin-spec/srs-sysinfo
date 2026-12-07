@@ -112,7 +112,9 @@ int main(void)
         else if (!strcmp(w[0], "par") && nw > 1) {
             const char *h = "", *t = ctune_agreement_par(atoi(w[1]), &h);
             printf(",\"head\":"); jstr(t ? h : ""); printf(",\"text\":"); jstr(t ? t : "");
-        } else if (!strcmp(w[0], "sleep") && nw > 1) usleep((useconds_t)atoi(w[1]) * 1000);
+        } else if (!strcmp(w[0], "cancel")) { ctune_cancel(s); }
+        else if (!strcmp(w[0], "isreal") && nw > 2) printf(",\"rc\":%d", ctune_sock_is_real(w[1], w[2]));
+        else if (!strcmp(w[0], "sleep") && nw > 1) usleep((useconds_t)atoi(w[1]) * 1000);
         else printf(",\"error\":\"unknown command\"");
         printf("}\n");
     }

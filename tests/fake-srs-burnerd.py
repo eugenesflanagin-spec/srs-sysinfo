@@ -40,7 +40,7 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
     locked    like tuning, but its changes are locked (no-agreement): every change is refused with that code
     cpu17     (4.0, protocol 1.7) a service with the CPU CO session (cpu-co-read-v1, cpu-co-tune-v1; status "cpu" in its 1.7
               shape: agreement, floor, write ok, session, last_return, earlier_boot; a file LOG.hb holding a code makes every heartbeat
-              answer with that error code) that plays ONE session on a made-up
+              answer with that error code; LOG.state, LOG.gone, LOG.oldlast and LOG.prev shape the status block, see cpu_status) that plays ONE session on a made-up
               8-core CPU at -10: cpu_co_session_begin, cpu_co_set (Core 0-7, CO -30..0 or the core's start; every core read
               back), cpu_co_heartbeat, cpu_co_session_end (the start values back) - each request logged, refusals in the
               service's words (no-session, outside-limits, no-such-core, cpu-session-active). It writes nothing anywhere
@@ -49,7 +49,7 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
               four CPU session methods are answered as that service did, with the real 3.2 text "unknown method: ..."
               (burnerd_req.c), code bad-request. Logs every request; touches nothing
 
-In every mode but tuning, locked and cpu17, any request other than "status" and "gpu_capabilities" is logged and refused: the
+In every mode but tuning, locked, cpu17 and v16 (which answers cpu_co_read and refuses the four CPU methods), any request other than "status" and "gpu_capabilities" is logged and refused: the
 test then fails, because SRS may only ever send those two there. Prints "ready" when it listens; ends on SIGTERM.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -228,13 +228,35 @@ def cpu_cores(vals):
     return [{"core": i, "co": v} for i, v in enumerate(vals)]
 
 
+HOOK = {"log": None}
+
+
 def cpu_status():
+    """the status "cpu" block; files next to the log shape it (Task 9 fix round 1): LOG.state holds the open session's state word
+    (returning), LOG.gone shows no session and no last return (a service that restarted), LOG.oldlast adds another session's last
+    return, LOG.prev names an earlier boot's record"""
+    log = HOOK["log"]
     s = None
+    last = CPU["last"]
     if CPU["session"]:
-        s = {"state": "open", "uid": os.getuid(), "id": CPU["id"], "floor": -30, "cap": 0,
+        st = "open"
+        if os.path.exists(log + ".state"):
+            with open(log + ".state", encoding="utf-8") as f:
+                st = f.read().strip()
+        s = {"state": st, "uid": os.getuid(), "id": CPU["id"], "floor": -30, "cap": 0,
              "cores": [{"core": i, "start": CPU_START[i], "cur": v} for i, v in enumerate(CPU["cur"])]}
+    if os.path.exists(log + ".oldlast") and last is None:
+        last = {"id": "1111111111111111", "ok": True, "why": "the start values are back on every core (read back)", "at_boot_s": 0}
+    prev = None
+    if os.path.exists(log + ".prev"):
+        with open(log + ".prev", encoding="utf-8") as f:
+            pid = f.read().strip()
+        prev = {"boot": "x", "uid": os.getuid(), "id": pid, "core": 3, "co": -28, "phase": "applied", "start": cpu_cores(CPU_START),
+                "cur": cpu_cores(CPU_START), "time": None}
+    if os.path.exists(log + ".gone"):
+        s, last = None, None
     return {"agreement": 1, "floor": -30, "floor_source": "default", "write": "ok", "write_why": "", "session": s,
-            "last_return": CPU["last"], "earlier_boot": None}
+            "last_return": last, "earlier_boot": prev}
 
 
 def cpu_answer(req, method):
@@ -263,6 +285,7 @@ def cpu_answer(req, method):
 
 def main():
     path, log, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+    HOOK["log"] = log
     cards = {"nvidia": [NVIDIA], "nocard": [], "nvhostile": [NVHOSTILE]}.get(mode, [AMD])
     tuning = mode in ("tuning", "locked")
     allow_lact = os.environ.get("FAKE_ALLOW_LACT") == "1"

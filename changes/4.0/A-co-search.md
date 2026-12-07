@@ -79,7 +79,8 @@ Task 9 of the CO search (4.0 chain A): the window's and command line's side, `cp
   shown as such. After "the start values are not back" the client reads `status` `last_return` for the same session before it
   says "restart the PC" for good (the service keeps trying for 10 minutes). `saved: false` (the service's state was not saved)
   and core 0's "not confirmed" are carried to the screen. A heartbeat that meets a busy or stopping service is retried; the
-  session is given up only after the 20 s the service itself waits.
+  session is given up only after 20 s with no answer that says it lives, and even then it can still be ended or checked (a new
+  begin is refused while the service still holds it).
 - **Older services.** A 3.2 service answers the new requests "unknown method"; the client says: "the SRS GPU service running is
   an older one that cannot change CO; it is replaced at its next start".
 - **SMU tools.** The scan lists programs running now and the SMU appliers enabled at boot (links under `etc/systemd/system/*.wants`
