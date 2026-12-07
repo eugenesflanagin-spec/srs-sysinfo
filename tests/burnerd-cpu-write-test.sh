@@ -575,6 +575,30 @@ jsok "$TMP/st.json" 'd["result"]["cpu"]["session"]["state"] == "returning" and d
 stop; cpufreq; start || exit 1   # the PC shows its start values again; the service starts again in the same boot
 waitfor 6 no_rec && ok "the kept return is tried again at the start, reads the start values and ends the session" || bad "the retry did not end it"
 
+echo "== (fix round 2) the settle after the boost return (the kernel raises the highest clocks later)"
+stop; rm -f "$ST/cpu-co-session"; fresh; start FAKE_SYSFS_FAULT=sysfs-boost-lag:300 || exit 1
+begin; bset '"boost":false'; n0=$(nlines); d0=$(wc -l <"$TMP/daemon.log")
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "the raise lags 300 ms: returned true"
+[ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && ok "every highest clock at its start after the lag" || bad "after end: $(allmax)"
+! tail -n +$((d0 + 1)) "$TMP/daemon.log" | grep -q "did not settle" && [ "$(cfw_since "$n0" | grep -c scaling_max_freq)" = 0 ] \
+    && ok "it settled (no timeout) and no highest clock had to be written" || { bad "the 300 ms lag did not settle"; tail -n +$((d0 + 1)) "$TMP/daemon.log" | grep -i boost; }
+stop; fresh; start FAKE_SYSFS_FAULT=sysfs-boost-lag:1500 || exit 1
+begin; bset '"boost":false'; d0=$(wc -l <"$TMP/daemon.log")
+cend
+tail -n +$((d0 + 1)) "$TMP/daemon.log" | grep -q "did not settle" && ok "the raise lags 1500 ms: the settle times out after 1000 ms (that try is not clean)" || bad "no settle timeout in the log"
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["last_return"]["kinds"][1]["tries"] >= 2' "the timed-out try did not count as clean: the return took another try"
+[ "$(rd boost)" = 1 ] && [ "$(allmax)" = "$S5053" ] && ok "every value at its start in the end (read back by the later try)" || bad "after end: $(allmax)"
+stop; fresh; start || exit 1
+begin; bset '"boost":false'
+for p in $(seq 0 15); do chmod 000 "$CF/policy$p"; done   # every policy read fails from here on (the made-up kernel writes its files whole, by rename, so a file mode would not hold)
+d0=$(wc -l <"$TMP/daemon.log")
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "restart the PC" in d["result"]["why"]' "every read fails: NOT clean, returned false, 'restart the PC'"
+tail -n +$((d0 + 1)) "$TMP/daemon.log" | grep -q "did not settle" && ok "... the settle never counted a failed read" || bad "no settle line"
+stop; for p in $(seq 0 15); do chmod 755 "$CF/policy$p"; done; rm -f "$ST/cpu-co-session"
+
 echo "== no-forbidden"
 stop
 if grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$TMP/all.log" >/dev/null 2>&1; then bad "the made-up log has a FORBIDDEN / BLOCKED / INTERLEAVED line:"; grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$TMP/all.log" | head

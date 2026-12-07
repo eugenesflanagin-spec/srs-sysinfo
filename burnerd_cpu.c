@@ -1437,6 +1437,9 @@ void bcp_status_json(bd_buf *o, unsigned uid)
 #define D_KHZ_LO 100000L            /* the record's clocks: 100 MHz .. 10 GHz */
 #define D_KHZ_HI 10000000L
 #define D_NPOL (CPW_MAX_POLICY + 1)
+#define D_SETTLE_MS 1000            /* (fix round 2) the settle after the boost return write: at most this long ... */
+#define D_SETTLE_STEP_MS 20         /* ... a read this often ... */
+#define D_SETTLE_EQ_MS 60           /* ... and two equal whole-state reads at least this far apart */
 
 static const char *const d_w4[] = { "performance", "balance_performance", "balance_power", "power" };
 
@@ -1749,6 +1752,7 @@ static long d_start_top(const cpw_ps_state *now, int i)
 static int d_max_differs(const cpw_ps_state *now, int i)
 {
     long start = DS.t.mstart[i], stop = d_start_top(now, i), top = now->top_khz[i], exp;
+    if (top <= 0 || now->max_khz[i] <= 0) return 1;   /* (fix round 2) a file that could not be read never reads as "at its start" */
     if (start >= stop - D_TOL) {
         long lo = (stop < top ? stop : top) - D_TOL;
         return now->max_khz[i] < lo || now->max_khz[i] > top + D_TOL;
@@ -2342,6 +2346,10 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
     long long t0 = clk_ms(CLOCK_MONOTONIC);
     char why[400] = "", tw[48];
     static unsigned char mx[CT_MAX_CORES], pre[CT_MAX_CORES];   /* (cpu_mu held) */
+    static cpw_ps_state refbuf;                                   /* (cpu_mu held) the settle's reference read */
+    cpw_ps_state *ref = &refbuf;
+    int try_bad = 0;
+    char try_why[200] = "";
     if (!d_live()) return 0;   /* this session has no boost tier: nothing of D's to put back */
     dk = DS.t.touched & D_ALL_KINDS;
     cpw_touched_text(dk, tw, sizeof tw);
@@ -2357,6 +2365,8 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
     for (t = 1; now && st && t <= BCP_RETURN_TRIES && !clean; t++) {
         if (t > 1 && clk_ms(CLOCK_MONOTONIC) - t0 > BCP_RETURN_MAX_MS) { snprintf(why + strlen(why), sizeof why - strlen(why), "; no more tries (time)"); break; }
         tries = t;
+        try_bad = 0;
+        try_why[0] = 0;
         if (C.progress) C.progress();
         if (cpw_ps_read(C.root, now) < 0) { snprintf(why, sizeof why, "the power files could not be read"); continue; }
         okk = d_start_record(now, st, why, sizeof why);
@@ -2369,25 +2379,52 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
         /* 3. boost (cpw_ps_return_boost checks a boost-on exactly against the record's clocks) */
         if ((dk & CPW_K_BOOST) && (okk & CPW_K_BOOST)) {
             if (cpw_ps_read(C.root, now) >= 0 && (now->boost != DS.t.boost_start || now->boost_mixed)) {
-                int rc, k, moved = 0;
+                int rc, moved = 0, settled = 0, have_ref = 0, unread = 1;
+                long long ts0, t_ref = 0;
                 for (i = 0; i < now->n; i++) pre[i] = (unsigned char)d_max_differs(now, i);
                 writes++;
                 rc = d_ret_write(reason, DI_BOOST, 0, st, &recfail);
-                /* (fix round 1, I-3) did SRS's OWN boost write move a highest clock off its start? The kernel applies a boost-on's clocks later
-                   (a work queue), so watch for 100 ms: a core that was at its start before the write and is off it now was moved by it, and
-                   joins the return (and the outcome). The writer's verdict is never dropped: anything but OK is said in the log */
-                for (k = 0; k < 10; k++) {
-                    struct timespec ts = { 0, 10 * 1000000L };
-                    nanosleep(&ts, NULL);
-                    if (cpw_ps_read(C.root, now) < 0) continue;
-                    for (i = 0; i < now->n; i++) if (!pre[i] && !mx[i] && d_max_differs(now, i)) { mx[i] = 1; moved++; }
+                /* (fix round 2, N-1/N-2) the settle: the kernel raises the highest clocks of a boost-on LATER (a work item, no upper bound), so
+                   read every D_SETTLE_STEP_MS (progress after each read) until BOTH (a) every core whose start highest clock is above the
+                   boost-off top reads its start value - the positive sign that the raise ran - and (b) two whole-state reads at least
+                   D_SETTLE_EQ_MS apart are equal; at most D_SETTLE_MS. A failed read never counts towards it. Not settled: this try is NOT
+                   clean, and every core off its start (all of them when nothing could be read) joins the return */
+                ts0 = clk_ms(CLOCK_MONOTONIC);
+                while (clk_ms(CLOCK_MONOTONIC) - ts0 < D_SETTLE_MS) {
+                    struct timespec nap = { 0, D_SETTLE_STEP_MS * 1000000L };
+                    long long tn;
+                    int r, a_ok = 1;
+                    nanosleep(&nap, NULL);
+                    r = cpw_ps_read(C.root, now);
+                    if (C.progress) C.progress();
+                    tn = clk_ms(CLOCK_MONOTONIC);
+                    if (r < 0 || !now->usable) { have_ref = 0; unread = 1; continue; }
+                    unread = 0;
+                    if (DS.t.boost_start == 1) {
+                        long off_top = now->nominal_khz > 0 ? now->nominal_khz : 0;
+                        for (i = 0; i < now->n && i < DS.t.nm; i++)
+                            if (off_top > 0 && DS.t.mstart[i] > off_top + D_TOL && d_max_differs(now, i)) { a_ok = 0; break; }
+                    }
+                    if (!a_ok) { have_ref = 0; continue; }
+                    if (!have_ref || !cpw_ps_equal(now, ref)) { *ref = *now; t_ref = tn; have_ref = 1; continue; }
+                    if (tn - t_ref >= D_SETTLE_EQ_MS) { settled = 1; break; }
                 }
-                if (rc != CPW_PS_OK || moved) slog(4, "CPU boost return (%s), session %s: the boost write %s%s%s", reason, S.pub,
-                                                   rc != CPW_PS_OK ? "did not read back as the record says" : "read back as the record says",
-                                                   moved ? "; it moved a highest clock: the highest clocks it moved are written back and checked too" : "",
-                                                   rc != CPW_PS_OK && !moved ? " (no highest clock moved)" : "");
+                for (i = 0; i < now->n; i++)
+                    if (!mx[i] && (unread || (!pre[i] && d_max_differs(now, i)))) { mx[i] = 1; moved++; }
+                if (!settled) {
+                    try_bad = 1;
+                    snprintf(try_why, sizeof try_why, "the power settings did not settle within %d ms after the boost write%s", D_SETTLE_MS,
+                             unread ? " (they could not be read)" : "");
+                } else if (rc != CPW_PS_OK) {   /* (fix round 2, N-3) the writer's verdict counts for this try, also when nothing moved */
+                    try_bad = 1;
+                    snprintf(try_why, sizeof try_why, "the boost write did not read back as the record says");
+                }
+                if (rc != CPW_PS_OK || moved || !settled)
+                    slog(4, "CPU boost return (%s), session %s: the boost write %s%s%s", reason, S.pub,
+                         rc != CPW_PS_OK ? "did not read back as the record says" : "read back as the record says",
+                         settled ? "" : "; the power settings did not settle (this try is not clean)",
+                         moved ? "; it moved a highest clock: the highest clocks it moved are written back and checked too" : "");
                 if (moved && !(DS.t.touched & CPW_K_MAX)) {
-                    dk |= CPW_K_MAX;
                     DS.t.touched |= CPW_K_MAX;
                     if (rec_write()) recfail = 1;
                     if (C.progress) C.progress();
@@ -2406,7 +2443,8 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
             int bad_b = (dk & CPW_K_BOOST) && (now->boost != DS.t.boost_start || now->boost_mixed), bad_e = (dk & CPW_K_EPP) && d_epp_differs(now), bad_m = -1;
             for (i = 0; (dk & CPW_K_MAX) && i < now->n && bad_m < 0; i++) if (mx[i] && d_max_differs(now, i)) bad_m = i;
             if ((dk & ~okk) && !why[0]) snprintf(why, sizeof why, "the start record does not fit this PC");
-            if (!bad_b && !bad_e && bad_m < 0 && !(dk & ~okk)) clean = 1;
+            if (!bad_b && !bad_e && bad_m < 0 && !(dk & ~okk) && !try_bad) clean = 1;
+            else if (!bad_b && !bad_e && bad_m < 0 && !(dk & ~okk)) snprintf(why, sizeof why, "%s", try_why);
             else if (!(dk & ~okk) || !why[0]) {
                 size_t l = (size_t)snprintf(why, sizeof why, "after the return");
                 if (bad_b) l += (size_t)snprintf(why + l, sizeof why - l, " boost reads %d (start %d)", now->boost, DS.t.boost_start);
