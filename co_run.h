@@ -157,6 +157,7 @@ typedef struct {
     int accepted_current;           /* M-10 (Task 12 fix round 1): the begin was answered with accept_current - the start values were taken as found, not
                                        proven to be the BIOS values: never green, orange with that reason. Likewise a search that carried on
                                        with another SMU program running (tools): orange, never green */
+    int rec_same_boot;              /* (Task 13 fix round 1) cor_record_get: the record was written in THIS boot (the window shows an unconfirmed return red) */
     char earlier_boot[400];         /* cor_earlier_text of the service's earlier-boot record of this search's session (the PC went down
                                        before SRS put the start values back): shown orange, never green; "" = none */
 } cor_status;

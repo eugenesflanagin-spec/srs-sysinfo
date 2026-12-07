@@ -444,7 +444,7 @@ static void on_unlock(GtkButton *b, gpointer d)
     gtune_conflicts_text(&confl, ctext, sizeof ctext);
     if (ctext[0]) {
         GtkWidget *cl = dlbl(NULL);
-        extra = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        extra = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
         cls(cl, "burner-section", 1);
         gtk_label_set_text(GTK_LABEL(cl), "Programs that conflict with GPU tuning");
         gtk_widget_set_margin_top(cl, 10);
@@ -454,6 +454,7 @@ static void on_unlock(GtkButton *b, gpointer d)
     srs_agreement_dialog_log(g_tlog);
     page_hold(G);   /* as dlg_run: the page is held while the dialog runs; Cancel when it went away meanwhile */
     ok = srs_agreement_dialog_ex(top(G), "Unlock GPU tuning", BURNER_AGREEMENT_TITLE, BURNER_AGREEMENT_WORDS, gtune_agreement_par, NULL, &g_dlg, extra);
+    srs_agreement_dialog_log(NULL);   /* the log is this call's only */
     if (G->dead) ok = 0;
     page_release(G);
     if (ok) {

@@ -54,6 +54,9 @@ int co_search_tab_running(void);
 void co_search_tab_stop(void);
 /* Copy report (also Menu > Copy This Tab on this tab): the report as text to the clipboard */
 void co_search_tab_copy(void);
+/* the window closed while a search goes and the user chose Stop it: Stop, keep win (insensitive, "putting your values back...") and destroy it only
+   when the end is collected and the start values are confirmed back; else it stays, with the red line */
+void co_search_tab_close_when_done(GtkWidget *win);
 /* after the main loop, or from the quit-signal handler: stop a search still going in a thread of its own and wait for its end,
    so the record is final ("stopped") */
 void co_search_tab_shutdown(void);

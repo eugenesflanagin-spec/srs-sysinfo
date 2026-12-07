@@ -2402,6 +2402,7 @@ int cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed)
     rows_fill(&r->cs, r, o);
     o->rec_kind = r->kind;
     o->rec_own = r->own;
+    o->rec_same_boot = rr_boot_kind(r->boot_id, r->btime) == RR_SAME;
     o->began = 1;
     o->returned = r->returned;
     o->stopped = r->kind == COR_REC_STOPPED || r->kind == COR_REC_SAFETY;

@@ -7216,6 +7216,7 @@ static int tool_leave_guard(swin *t, const char *where)
         fprintf(stderr, "SRS-TEST: leave guard: %s is still running -> %s\n", title, stop ? "stop" : "keep");
         if (!stop) return 1;
         tool_stop(t);
+        if (t->kind == W_COSEARCH && (!strncmp(where, "close", 5) || !strncmp(where, "quit", 4))) { co_search_tab_close_when_done(g_home->w->win); return 1; }
         return 0;
     }
     d = gtk_message_dialog_new(GTK_WINDOW(g_home->w->win), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
@@ -7227,6 +7228,8 @@ static int tool_leave_guard(swin *t, const char *where)
     gtk_widget_destroy(d);
     if (r != GTK_RESPONSE_OK) return 1;
     tool_stop(t);
+    /* 4.0 A: a CO search's window stays until its start values are confirmed back (a not confirmed return must be seen) */
+    if (t->kind == W_COSEARCH && (!strncmp(where, "close", 5) || !strncmp(where, "quit", 4))) { co_search_tab_close_when_done(g_home->w->win); return 1; }
     return 0;
 }
 /* a running tool tab on page cat (-1 = any page) */
@@ -7480,6 +7483,7 @@ static int srs_quit_ok(void)
 static int home_close_guard(GtkWidget *win)
 {
     swin *t;
+    if (g_home && win == g_home->w->win && co_search_tab_running() && !bench_running_tab()) return 1;   /* a CO search's Stop is being collected: the window waits */
     if (!g_home || win != g_home->w->win || !(t = bench_running_tab())) return 0;
     return tool_leave_guard(t, g_opt_close_tray && tray_active() ? "hide the window" : "close SRS");
 }

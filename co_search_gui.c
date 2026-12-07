@@ -93,6 +93,7 @@ static struct {
     char co_skip[240];            /* the tab's own CO read was left out: why (the line says it; Start reads) */
 } G;
 static co_search_hooks H;
+static GtkWidget *close_win;      /* the window to close once a Stop is collected (and the values are confirmed back) */
 static GtkWidget *g_dlg;          /* the dialog that is open now (the test script reads it) */
 
 static int testing(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
@@ -285,7 +286,12 @@ static void row_cells(const cor_row *r, char cc[9][160], const char **color)
    ends, because the record that is read afterwards (the stopped banner) does not carry it */
 static int unconfirmed(void)
 {
-    return !G.mine && (G.back_latch || (G.have && G.st.began && !G.st.returned && !G.st.running && G.st.rec_kind == COR_REC_NONE));
+    int k = G.st.rec_kind;
+    if (G.mine) return 0;
+    if (G.back_latch) return 1;
+    if (G.have && G.st.began && !G.st.returned && !G.st.running &&   /* this search, or a record of this boot (another window, or this one before a restart of SRS) */
+        (k == COR_REC_NONE || ((k == COR_REC_DONE || k == COR_REC_STOPPED || k == COR_REC_SAFETY) && G.st.rec_same_boot))) return 1;
+    return G.pr.page && !G.pr.sv_rc && G.pr.sv.last_have && !G.pr.sv.last_ok;   /* the service itself says the last session's values are not confirmed back */
 }
 
 /* the report as text (cor_render, what Copy report gives and the summary file holds), with the line the command line adds when
@@ -311,7 +317,7 @@ static char *report_text(void)
 
 static int finished_result(void)   /* the table of a search that ended with a result worth typing into the BIOS */
 {
-    return G.have && !G.st.running && G.st.began && G.st.table[0] && !G.st.not_started && !G.st.stopped && !G.st.safety_stop &&
+    return G.have && !unconfirmed() && !G.st.running && G.st.began && G.st.table[0] && !G.st.not_started && !G.st.stopped && !G.st.safety_stop &&
            (G.st.rec_kind == COR_REC_NONE || G.st.rec_kind == COR_REC_DONE);
 }
 
@@ -404,7 +410,7 @@ static void table_fill(void)
         gtk_widget_set_visible(G.verdict, v != NULL);
         if (unconf) {
             char w[800];
-            const char *why = G.back_latch_why[0] ? G.back_latch_why : G.st.back_why;
+            const char *why = G.back_latch_why[0] ? G.back_latch_why : G.st.back_why[0] ? G.st.back_why : G.pr.page ? G.pr.sv.last_why : "";
             snprintf(w, sizeof w, "Check the CO values: the start values are NOT confirmed back%s%s. Read every core's CO (the Core Cycler tab or sysreport-search co-search status) "
                      "and restart the PC if they differ.", why[0] ? " - " : "", why);
             gtk_label_set_text(GTK_LABEL(G.warn), w);
@@ -418,7 +424,8 @@ static void table_fill(void)
 static void status_update(void)
 {
     char t[1800];
-    if (G.stopping) snprintf(t, sizeof t, "Stopping... (the load ends, SRS's service puts every core's start value back, and the record is written: this takes a few seconds)");
+    if (G.stopping && close_win) snprintf(t, sizeof t, "Putting your values back... (the load ends, SRS's service puts every core's start value back; this window closes when they are confirmed back)");
+    else if (G.stopping) snprintf(t, sizeof t, "Stopping... (the load ends, SRS's service puts every core's start value back, and the record is written: this takes a few seconds)");
     else if (G.mine && !G.st.began) {
         snprintf(t, sizeof t, "Beginning the session with SRS's GPU service...%s%s", G.st.earlier[0] ? " Note: " : "", G.st.earlier);
     }
@@ -728,7 +735,10 @@ static int start_dialog(int resume, const cor_cfg *c, const probe_t *p, int over
     dlg_text(box, resume ? "Resume the CO search (4.0)?" : "Start the CO search (4.0)?", 1);
     dlg_text(box, resume ? "It goes on with the search that was cut short: the cores it finished keep their values, and the step that was cut short is tested again."
                          : "It finds how far each core's Curve Optimizer (CO) can go down and still pass the checked loads, one core at a time.", 0);
-    if (over) dlg_text(box, "The earlier unfinished search is set aside (its record is kept as co-search-run.cleared.json); this starts a new one.", 0);
+    if (over)
+        dlg_text(box, "START OVER: the earlier unfinished search (stopped, cut short by a crash, or not usable) is set aside, and its results are NOT used (Resume would have kept them; "
+                      "its record is kept as co-search-run.cleared.json). After a crash, the new search may test the value that crashed the PC again. To keep the earlier search, press "
+                      "Cancel and use Resume on the banner instead.", 0);
     for (l = 0; l < CL_N; l++) if (c->loads & (1u << l)) snprintf(cl + strlen(cl), sizeof cl - strlen(cl), "%s%s", k++ ? ", " : "", cl_name[l]);
     snprintf(t, sizeof t, "Loads: %s - one thread per core, its sibling idle (fixed). The first pass goes down 2 at a time from the core's BIOS value to the lowest CO (%d); "
              "near the first failure it tests 1 at a time; a value that fails is backed off 2 counts and tested again with the Standard set, never above the core's BIOS "
@@ -768,7 +778,7 @@ static int admin_dialog(void)
     GtkWidget *box, *d = dlg_new("Administrator step", &box, lab, resp, 2, 0);
     dlg_text(box, "One more step: the administrator's acceptance", 1);
     dlg_text(box, "SRS's service also needs the administrator's acceptance of the CPU agreement, once for this PC. The system asks for the administrator password next "
-                  "(pkexec " SERVICE_PROGRAM " --setup " CPU_ACCEPT_OPT "). It changes no CPU setting and switches no program off.", 0);
+                  "(pkexec " SERVICE_PROGRAM " --setup " CPU_ACCEPT_OPT "). It also lets your user use SRS's service and switches the service on if it is off. It changes no CPU setting and switches no other program off.", 0);
     return dlg_run(d) == GTK_RESPONSE_OK;
 }
 
@@ -862,6 +872,7 @@ static void probe_done_flow(probe_t *p)
             return;
         }
         if (!admin_dialog()) { flow_end("Not started - the administrator step was not done.", 0); return; }
+        if (!G.page) { G.starting = 0; return; }
         rc = admin_run(run, r, sizeof r);
         if (!G.page) { G.starting = 0; return; }
         if (rc) { snprintf(t, sizeof t, "Not started - the administrator step did not work: %s", r); flow_end(t, 1); return; }
@@ -907,6 +918,7 @@ static void on_start(GtkWidget *b, gpointer d) { (void)b; (void)d; go_press(0); 
 static void on_resume(GtkWidget *b, gpointer d) { (void)b; (void)d; go_press(1); }
 
 /* ---- during and at the end of a search ---- */
+static void close_after_end(void);
 static void finish_run(int gui)
 {
     cor_tick(&G.st);   /* running is 0: the thread is collected */
@@ -931,6 +943,7 @@ static void finish_run(int gui)
     }
     if (gui && H.changed) H.changed(0);
     if (gui && G.page) { probe_start(0, 0); refresh(); }   /* the record again: the stopped banner, the CO now */
+    if (gui) close_after_end();
 }
 
 /* a begin the service refused with a question: the user decides (Continue / Cancel), once per kind per run; 1 = the runner started again */
@@ -978,9 +991,10 @@ static gboolean tick(gpointer d)
     if (G.mine) {
         int running = cor_tick(&G.st);
         if (running) { if (G.page) refresh(); return G_SOURCE_CONTINUE; }
-        if (!G.stopping && G.st.not_started && G.st.ask && G.page) {
+        if (!G.stopping && G.st.not_started && G.st.ask) {
             char keep[500];
-            if (ask_again()) { if (G.page) refresh(); return G_SOURCE_CONTINUE; }
+            if (!G.page) cor_cancel_ask();   /* the tab is gone: a kept Continue is forgotten */
+            else if (ask_again()) { if (G.page) refresh(); return G_SOURCE_CONTINUE; }
             snprintf(keep, sizeof keep, "%s", G.note_text);
             finish_run(1);
             if (keep[0]) { snprintf(G.note_text, sizeof G.note_text, "%s", keep); if (G.page) refresh(); }
@@ -1014,9 +1028,31 @@ void co_search_tab_shutdown(void)
     th = g_thread_new("srs-co-stop", stop_wait_main, NULL);   /* the end can take a while with a slow service: not on the main thread's own stack of calls */
     g_thread_join(th);
     finish_run(0);
+    if (G.st.began && !G.st.returned)
+        fprintf(stderr, "srs-gui: the CO search ended and the start values are NOT confirmed back%s%s. Check every core's CO (restart the PC if they differ).\n",
+                G.st.back_why[0] ? ": " : "", G.st.back_why);
     bench_lock_release();
 }
 
+/* the window was closed (or SRS quit) while a search goes and the user chose "Stop it": the window stays, insensitive, with "putting your values back..."
+   until the end is collected; it closes only when the start values are confirmed back - else it stays, with the red line and the plain steps */
+void co_search_tab_close_when_done(GtkWidget *win)
+{
+    if (!G.mine) return;
+    close_win = win;
+    gtk_widget_set_sensitive(win, FALSE);
+    co_search_tab_stop();
+    if (G.page) status_update();
+}
+static gboolean close_idle(gpointer d) { gtk_widget_destroy(GTK_WIDGET(d)); return G_SOURCE_REMOVE; }
+static void close_after_end(void)
+{
+    GtkWidget *w = close_win;
+    if (!w) return;
+    close_win = NULL;
+    if (!G.page || G.st.returned || !G.st.began) g_idle_add(close_idle, w);
+    else { gtk_widget_set_sensitive(w, TRUE); if (G.page) refresh(); }   /* not confirmed back: the window stays, red */
+}
 static void on_stop(GtkWidget *b, gpointer d) { (void)b; (void)d; co_search_tab_stop(); }
 static void on_skip(GtkWidget *b, gpointer d) { (void)b; (void)d; if (G.mine && !G.stopping) cor_skip_late_wait(); }
 static void on_dismiss(GtkWidget *b, gpointer d) { (void)b; (void)d; gtk_widget_hide(G.banner); }
@@ -1082,7 +1118,9 @@ static void on_floor(GtkWidget *b, gpointer d)
     loosen = want < BP_CPU_FLOOR_DEFAULT;
     if (loosen) {   /* past the default: the service's own strong warning, then the typed words, then --i-accept-the-risk */
         GtkWidget *tick, *entry, *ok, *d2, *b2, *row2;
+        /* MNEMONIC-MENU: co-search-floor-risk */
         static const char *const lab2[2] = { "Ca_ncel", "_Change the limit" };
+        /* MNEMONIC-END */
         int r2;
         d2 = dlg_new("Lowest CO", &b2, lab2, resp, 2, 1);
         dlg_text(b2, "You are removing a safety limit", 1);

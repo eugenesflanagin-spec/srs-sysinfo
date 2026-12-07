@@ -724,6 +724,19 @@ blk "$TMP/gui-y1.log" y1 >"$TMP/y1"
 has "$TMP/y1" "verdict-color: red" "a finished search whose return is not confirmed: the verdict is red"
 has "$TMP/y1" "warn: Check the CO values" "  ... with \"Check the CO values\" on the tab"
 has "$TMP/y1" "WARNING: the start values are NOT confirmed back" "  ... and in Copy report"
+# a NEW window on the same state (same boot) shows it too: red, and no "type these into the BIOS"
+cat >|"$TMP/script-y1b" <<'EOF'
+wait-probe 30
+pause 500
+mark n1
+dump
+quit
+EOF
+gui y1b SRS_TEST_CO_CORES=0
+blk "$TMP/gui-y1b.log" n1 >"$TMP/n1"
+has "$TMP/n1" "warn: Check the CO values" "another window in the same boot: the record's unconfirmed return is red too"
+has "$TMP/n1" "verdict-color: red" "  ... the verdict is red"
+has "$TMP/n1" "result: -" "  ... and there is no \"type these into the BIOS\" line"
 fresh
 cat >|"$TMP/script-y2" <<'EOF'
 wait-probe 30
@@ -745,6 +758,25 @@ has "$TMP/y2" "banner: shown" "a stopped search whose return is not confirmed: t
 has "$TMP/y2" "warn: Check the CO values" "  ... and the red \"Check the CO values\" stays (the banner's record does not take it away)"
 has "$TMP/y2" "verdict-color: red" "  ... the verdict is red"
 grep -qE "^banner-text: The search was stopped at core [0-9]+ \(CO -?[0-9]+\)\. Resume tests that step again\.$" "$TMP/y2" && ok "the stopped banner is exactly the spec's sentence" || { bad "banner sentence"; grep banner-text "$TMP/y2"; }
+
+# the window closed (Stop it) while the values are not confirmed back: it stays, red
+fresh
+cat >|"$TMP/script-y3" <<'EOF'
+wait-probe 30
+press start
+wait-dialog-title Start the CO search 30
+dialog-press Start the search
+wait-running 60
+close-window
+pause 3500
+mark w1
+dump
+quit
+EOF
+gui y3 SRS_TEST_CYCLER_SECS=3 SRS_TEST_CO_CORES=0 SRS_TEST_CO_KEEP_SESSION=1 SRS_TEST_LEAVE_ANSWER=stop
+blk "$TMP/gui-y3.log" w1 >"$TMP/w1"
+has "$TMP/w1" "in view: 1" "Stop it with the return not confirmed: the window is still there"
+has "$TMP/w1" "warn: Check the CO values" "  ... showing the red \"Check the CO values\""
 
 # ======================================================================================================================
 echo "== the CPU still holds the last session's test values: Continue / Cancel, asked fresh by every start, only right after the question"

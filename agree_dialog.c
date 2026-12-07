@@ -75,7 +75,17 @@ int srs_agreement_dialog_ex(GtkWindow *parent, const char *title, const char *he
     mk = g_markup_printf_escaped("<big><b>%s</b></big>", heading);
     gtk_label_set_markup(GTK_LABEL(l), mk);
     g_free(mk);
-    gtk_style_context_add_class(gtk_widget_get_style_context(l), "burner-orange");   /* (GPU tuning's page style; no effect where it is not loaded) */
+    {   /* the orange heading, whether or not GPU tuning's page loaded the same rule */
+        static int css_done;
+        if (!css_done) {
+            GtkCssProvider *cp = gtk_css_provider_new();
+            css_done = 1;
+            gtk_css_provider_load_from_data(cp, ".burner-orange { color: #d9730d; }", -1, NULL);
+            gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(cp), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+            g_object_unref(cp);
+        }
+    }
+    gtk_style_context_add_class(gtk_widget_get_style_context(l), "burner-orange");
     gtk_widget_set_margin_top(l, 8);
     gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 2);
     for (i = 0; par && (t = par(i, &head)); i++) {
