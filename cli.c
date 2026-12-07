@@ -489,6 +489,7 @@ static int cmd_burn(int argc, char **argv)
                  "              square roots). A wrong result from matmul, sha256 or sqrt fails the run.\n"
                  "  --memory N  N workers that each write a block of memory and read it back (--memory-mb, default 256 MB each;\n"
                  "              at most 75 % of the free memory in all). A wrong value read back fails the run.\n"
+                 "              For a thorough memory check use Memory Test.\n"
                  "  --sync N    N workers that rewrite 64 KB of a file and flush it to the disk, over and over\n"
                  "  --disk N    N workers that each write a file of --disk-mb MB (default 1024) over and over, flushed every 16 MB.\n"
                  "              An SSD wears with every write: a fast NVMe drive can take 1-2 TB in 15 minutes - run it briefly.\n"
@@ -1015,6 +1016,7 @@ static int cmd_cachemem(int argc, char **argv)
 /* memtest (4.0): the Memory Test; memtest_cli.c holds the command, the engine child is "--memtest-engine" (below) */
 #include "memtest.h"
 #include "memtest_engine.h"
+#include "load_gate.h"   /* lg_blocked: the load block below (Task 11) */
 static int cmd_memtest(int argc, char **argv) { return mtest_cli_main(argc, argv, g_risk, ask_start); }
 
 /* storage --dir FOLDER ... - explicit runs only; asks first */
@@ -6078,6 +6080,10 @@ int srs_cli_main(int argc, char **argv)
         if (is_load && !help) {
             char who[100], what[300];
             int pid = 0;
+            if (lg_blocked(!strcmp(cmd, "burn") ? LG_STRESS : !strncmp(cmd, "gpu", 3) ? LG_GPU : LG_BENCH, what, sizeof what)) {   /* 4.0: not beside a heavy load */
+                fprintf(stderr, "%s: not started - %s\n", cmd, what);
+                return 2;
+            }
             if (bench_lock_other(who, sizeof who, &pid)) {
                 snprintf(what, sizeof what, "another SRS benchmark (%s, PID %d) is running; two loads at once skew each other's results.", who, pid);
                 if (yes) fprintf(stderr, "%s: warning - %s Starting anyway (--yes).\n", cmd, what);

@@ -240,7 +240,7 @@ fuzz-burnerd: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR) $(SEARCHLIB) $(SE
 BENCHTESTS := tests/bench-test.sh tests/bench-os-test.sh tests/bench-compute-test.sh tests/bench-work-test.sh tests/bench-net-test.sh \
               tests/bench-gpu-test.sh tests/gpu-stub-test.sh tests/gpu-burn-json-test.sh tests/gpucompare-child-test.sh tests/cuda-toolkit-test.sh tests/cuda-libs-test.sh \
               tests/mem-timings-test.sh tests/pm-cpu-test.sh tests/lists-test.sh tests/root-pages-test.sh tests/srs-root-args-test.sh \
-              tests/gpu-top-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/autostart-test.sh tests/perf-tray-test.sh tests/perf-view-test.sh tests/ir-test.sh tests/all-threads-only-test.sh tests/bench-lock-test.sh tests/runenv-test.sh tests/core-cycler-cli-test.sh
+              tests/gpu-top-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/autostart-test.sh tests/perf-tray-test.sh tests/perf-view-test.sh tests/ir-test.sh tests/all-threads-only-test.sh tests/bench-lock-test.sh tests/runenv-test.sh tests/core-cycler-cli-test.sh tests/memtest-gates-test.sh
 # no test may reach the real GPU service socket (GPU Tuning reads srs-burnerd's): every test gets a socket path that does
 # not exist; tests/gpu-tune-test.sh names its own service (srs-burnerd's test build, or a fake one)
 NO_BD_SOCKET := /nonexistent/srs-test-no-srs-burnerd.sock
@@ -620,8 +620,10 @@ fuzz-memtest: tests/memtest_profile_fuzz.c memtest_profile.c $(MEMTEST_LINK) $(M
 
 # Task 9: sysreport-search memtest. Runs the script with the window's binary as well (t_gui_binary_engine: srs-gui must pass
 # --memtest-engine on to the engine, M9); only made-up, small (32 MB) test runs, throw-away HOME / XDG_* (tests/memtest-cli-test.sh)
-memtest-cli: native tests/memtest-cli-test.sh tests/memtest-lib.sh $(wildcard tests/memtest_fixtures/*)
+# Task 11: the gates script too, WITH srs-gui so its window rows run (the BENCHTESTS run gets the CLI binary only)
+memtest-cli: native tests/memtest-cli-test.sh tests/memtest-gates-test.sh tests/memtest-lib.sh $(wildcard tests/memtest_fixtures/*)
 	tests/memtest-cli-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/memtest-gates-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
 .PHONY: memtest-cli
 
 # Task 10: the Memory Test tab under Xvfb on a private bus (tests/memtest-gui-test.sh): a made-up 2 x 2 PC, 32 MB areas through

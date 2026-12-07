@@ -2403,6 +2403,7 @@ static int gb_live_read(const char *path, gb_live *l)
 static void burn_sens(swin *w);
 static int g_bench_busy;
 static void load_ui_update(void);
+static const char *gate_why(int kind);   /* 4.0: lg_blocked's reason for a page of that kind, NULL = free */
 static int load_lock_ok(GtkWindow *parent);
 /* the summary, then (when this window started the built-in GPU Burnin) its live page or its result */
 static void render_burn(swin *w)
@@ -2793,6 +2794,15 @@ static void on_burn_start(GtkWidget *x, gpointer data)
         snprintf(w->st.status, sizeof w->st.status, "Not started: %s is running - wait for it or press Stop on its tab", cc_active() ? "the Core Cycler" : "Memory Test");
         render_burn(w);
         return;
+    }
+    {   /* 4.0: a heavy load in any SRS process (a Memory Test or Core Cycler in another window, a CO search, a CPU check, a Burner search) */
+        const char *hw = gate_why(LG_STRESS);
+        if (hw) {
+            gtk_widget_error_bell(w->win);
+            snprintf(w->st.status, sizeof w->st.status, "Not started: %s", hw);
+            render_burn(w);
+            return;
+        }
     }
     if (!terms_ok(GTK_WINDOW(w->win))) {
         snprintf(w->st.status, sizeof w->st.status, "Not started: the load test terms were not agreed (Terms... below the controls)");
@@ -3364,22 +3374,40 @@ static const char *load_running(void)
     return NULL;
 }
 
+/* 4.0 (Task 11): is a heavy load running in ANY SRS process (this window's other pages, another window, the command line)?
+   lg_blocked's plain reason for a page of that kind, first letter capital; NULL = free. This is a READ of the lock files:
+   it never decides whether this process holds bench.lock (load_running, this process's own loads, does: L10) */
+static const char *gate_why(int kind)
+{
+    static char b[320];
+    if (!lg_blocked(kind, b, sizeof b)) return NULL;
+    if (b[0] >= 'a' && b[0] <= 'z') b[0] = (char)(b[0] - 'a' + 'A');
+    return b;
+}
+/* the load kind of a Benchmarks & Stress page: the GPU pages are GPU tests, every other one a benchmark */
+static int bk_kind(int sub) { return sub == BK_GPU || sub == BK_GPUBURN || sub == BK_GPUCOMPARE ? LG_GPU : LG_BENCH; }
+
 /* the Run / Start buttons of every page that is not the running one: greyed with the reason in the tooltip */
 static void load_ui_update(void)
 {
     const char *busy = load_running();
-    char tip[200];
+    char tip[320];
     guint i;
     if (busy) snprintf(tip, sizeof tip, "%s is running - wait for it or press Stop on its page", busy);
     for (i = 0; g_wins && i < g_wins->len; i++) {
         swin *w = g_ptr_array_index(g_wins, i);
+        const char *hw = NULL;   /* a heavy load somewhere else (4.0) */
+        char wtip[320];
         if (w->kind == W_BENCH && w->bm_run && !w->running) {
-            gtk_widget_set_sensitive(w->bm_run, !busy);
-            gtk_widget_set_tooltip_text(w->bm_run, busy ? tip : NULL);
-            if (w->bm_runall) { gtk_widget_set_sensitive(w->bm_runall, !busy); gtk_widget_set_tooltip_text(w->bm_runall, busy ? tip : NULL); }
+            if (!busy && (hw = gate_why(bk_kind(w->sub)))) snprintf(wtip, sizeof wtip, "%s", hw);
+            gtk_widget_set_sensitive(w->bm_run, !busy && !hw);
+            gtk_widget_set_tooltip_text(w->bm_run, busy ? tip : hw ? wtip : NULL);
+            if (w->bm_runall) { gtk_widget_set_sensitive(w->bm_runall, !busy && !hw); gtk_widget_set_tooltip_text(w->bm_runall, busy ? tip : hw ? wtip : NULL); }
         } else if (w->kind == W_BURN && w->b_start && !burn_active()) {
-            gtk_widget_set_sensitive(w->b_start, !g_bench_busy && !cc_active() && !mtest_active());
-            gtk_widget_set_tooltip_text(w->b_start, g_bench_busy || cc_active() || mtest_active() ? tip : NULL);
+            int own = g_bench_busy || cc_active() || mtest_active();
+            if (!own && (hw = gate_why(LG_STRESS))) snprintf(wtip, sizeof wtip, "%s", hw);
+            gtk_widget_set_sensitive(w->b_start, !own && !hw);
+            gtk_widget_set_tooltip_text(w->b_start, own ? tip : hw ? wtip : NULL);
         }
     }
     if (!busy) bench_lock_release();   /* this process's bench.lock, when its run is over (Stress & Burnin ends on its own) */
@@ -3391,6 +3419,8 @@ static void load_ui_update(void)
             if (!b || w->running) continue;
             pages++;
             if (gtk_widget_get_sensitive(b)) live++;
+            fprintf(stderr, "SRS-TEST: gate %s start=%d tip=%s\n", w->kind == W_BURN ? "stressburn" : bk_result(w->sub, -1),
+                    gtk_widget_get_sensitive(b) ? 1 : 0, gtk_widget_get_tooltip_text(b) ? gtk_widget_get_tooltip_text(b) : "");
         }
         fprintf(stderr, "SRS-TEST: load %s other-pages=%d pressable=%d\n", busy ? busy : "none", pages, live);
     }
@@ -3902,6 +3932,16 @@ static void on_bench_run(GtkWidget *x, gpointer data)
                                                                   : "Not started - another benchmark is running; wait for it to finish");
         return;
     }
+    {   /* 4.0: a heavy load in any SRS process (another window's Memory Test or Core Cycler, a CO search, a CPU check, a Burner search) */
+        const char *hw = gate_why(bk_kind(w->sub));
+        if (hw) {
+            char msg[360];
+            gtk_widget_error_bell(w->win);
+            snprintf(msg, sizeof msg, "Not started - %s", hw);
+            gtk_label_set_text(GTK_LABEL(w->bm_status), msg);
+            return;
+        }
+    }
     if (!terms_ok(GTK_WINDOW(w->win))) {
         gtk_label_set_text(GTK_LABEL(w->bm_status), "Not started - the load test terms were not agreed (Terms... below the controls)");
         return;
@@ -4293,6 +4333,17 @@ static void on_bench_run(GtkWidget *x, gpointer data)
         } else {   /* crypto, cache & memory */
             gtk_spin_button_update(GTK_SPIN_BUTTON(w->bm_secs));
             j->secs = gtk_spin_button_get_value(GTK_SPIN_BUTTON(w->bm_secs));
+        }
+    }
+    {   /* 4.0: the last look, after the questions (a heavy load may have started in another window meanwhile) */
+        const char *hw = gate_why(bk_kind(w->sub));
+        if (hw) {
+            char msg[360];
+            snprintf(msg, sizeof msg, "Not started - %s", hw);
+            gtk_label_set_text(GTK_LABEL(w->bm_status), msg);
+            g_free(j->dir);
+            g_free(j);
+            return;
         }
     }
     w->running = 1;
@@ -5531,8 +5582,8 @@ static void ctk_install(GtkWindow *parent)
     const char *t;
     GtkWidget *d;
     int ok, rc;
-    if (g_bench_busy || burn_active() || cc_active()) {
-        ctk_msg(parent, GTK_MESSAGE_WARNING, "Not now: a benchmark or burn-in is running.",
+    if (g_bench_busy || burn_active() || cc_active() || gate_why(LG_BENCH)) {   /* 4.0: and a heavy load in any SRS process */
+        ctk_msg(parent, GTK_MESSAGE_WARNING, "Not now: a benchmark, burn-in or other heavy load is running.",
                 "Let it finish (or stop it), then install the toolkit. A package install while the GPU is under test can change the results or the libraries in use.");
         return;
     }
@@ -5579,7 +5630,7 @@ static void ctk_install(GtkWindow *parent)
         gtk_widget_destroy(d);
     }
     if (!ok) { ctk_msg(parent, GTK_MESSAGE_INFO, "Nothing was installed.", ctk_later_hint()); return; }
-    if (g_bench_busy || burn_active() || cc_active()) { ctk_msg(parent, GTK_MESSAGE_WARNING, "Not started: a benchmark or burn-in started meanwhile.", NULL); return; }
+    if (g_bench_busy || burn_active() || cc_active() || gate_why(LG_BENCH)) { ctk_msg(parent, GTK_MESSAGE_WARNING, "Not started: a benchmark, burn-in or other heavy load started meanwhile.", NULL); return; }
     if (ctk_dry_run()) {
         snprintf(res, sizeof res, "SRS_CTK_DRY_RUN is set, so nothing ran. It would run: %s %s%s%s", t ? (ctk_root_tool() ? ctk_root_tool() : "sudo") : "pkexec", pl.cmd,
                  t ? " in " : "", t ? t : "");
