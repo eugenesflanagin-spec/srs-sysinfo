@@ -1672,6 +1672,7 @@ static void t_csr_live_sequence(void)
 #include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -1842,6 +1843,7 @@ static void svc_stop(void)
     waitpid(DPID, &st, 0);
     DPID = 0;
 }
+static const char *g_svc_extra;   /* one more "NAME=VALUE" for the next service start (NULL = none) */
 static int svc_start(const char *fault, const char *hb_ms)
 {
     double t0;
@@ -1861,6 +1863,7 @@ static int svc_start(const char *fault, const char *hb_ms)
         setenv("FAKE_SYSFS_LOG", FLOG, 1);
         if (fault && *fault) setenv("FAKE_SYSFS_FAULT", fault, 1); else unsetenv("FAKE_SYSFS_FAULT");
         if (hb_ms) setenv("SRS_BURNERD_TEST_HEARTBEAT_MS", hb_ms, 1); else unsetenv("SRS_BURNERD_TEST_HEARTBEAT_MS");
+        if (g_svc_extra) { char e[200]; snprintf(e, sizeof e, "%s", g_svc_extra); if (strchr(e, '=')) { *strchr(e, '=') = 0; setenv(e, strchr(g_svc_extra, '=') + 1, 1); } }
         execl(BIN, BIN, (char *)NULL);
         _exit(127);
     }
@@ -1981,7 +1984,7 @@ static int run_end(cor_status *st, double max_s)
 {
     double t0 = mono();
     while (cor_tick(st)) {
-        if (mono() - t0 > max_s) { cor_stop(); cor_tick(st); return 0; }
+        if (mono() - t0 > max_s) { cor_stop_wait(); cor_tick(st); return 0; }
         nap(0.05);
     }
     return 1;
@@ -2031,7 +2034,7 @@ static void t_run_finds(void)
     }
     unsetenv("SRS_TEST_CO_UNSTABLE");
     show_end(&st);
-    SAY(!st.running && st.rec_kind == COR_REC_DONE && !st.safety_stop && !st.stopped && !st.not_started, "the search ends DONE (no stop of any kind)");
+    SAY(!st.running && st.rec_kind == COR_REC_DONE && !st.safety_stop && !st.stopped && !st.not_started && st.began, "the search ends DONE (no stop of any kind; began)");
     SAY(!strcmp(rec_state(), "done"), "the record says \"done\"");
     SAY(found_of(&st, 0) == -11, "Core 0: Standard -10, Quick -12 pass, Quick -14 fail, refine -13 fail, back-off Standard -11 pass: found -11");
     SAY(found_of(&st, 1) == -14, "Core 1: Quick -12, -14 pass, confirm Standard -14: found -14");
@@ -2209,13 +2212,14 @@ static void t_ask_at_begin(void)
     SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0 (the begin runs in the controller)");
     SAY(run_end(&st, 30), "it ends at once");
     SAY(st.not_started && st.ask == CTUNE_ASK_SMU_TOOL && strstr(st.end_why, "RyzenAdj"), "not started: the question \"another SMU program\" (RyzenAdj) for the caller");
+    SAY(!st.began, "began: 0 (the session never began)");
     SAY(st.rec_kind == COR_REC_NONE && rec_state()[0] == 0, "no search record");
     SAY(cor_verdict_color(&st) != C_GREEN, "never green");
     c.ignore_smu_tool = 1;
     why[0] = 0;
     SAY(cor_start(&c, why, sizeof why) == 0, "cor_start with the user's Continue: 0");
     SAY(wait_rec("testing", 0, -10, 20), "... the search runs");
-    cor_stop();
+    cor_stop_wait();
     cor_tick(&st);
     SAY(st.stopped && strstr(st.tools, "RyzenAdj"), "Stop; the report keeps the program the user carried on with");
     SAY(all_at(-10), "every core at -10");
@@ -2241,7 +2245,7 @@ static void t_hb_needs_progress(void)
     nap(3.0);
     memset(&sv, 0, sizeof sv);
     SAY(ctune_status(&sv) == 0 && sv.sess_open == 1 && cor_tick(&st), "control: after 3 s the session is still open and the search runs");
-    cor_stop();
+    cor_stop_wait();
     cor_tick(&st);
     SAY(st.stopped && all_at(-10), "control: Stop, every core at -10");
     unsetenv("SRS_TEST_CO_UNSTABLE");
@@ -2260,7 +2264,7 @@ static void t_hb_needs_progress(void)
     printf("        (session gone after %.1f s)\n", gone);
     SAY(gone >= 0 && gone <= 3.0, "hang: the session is gone (start values back) within 1 s + 1 s + 1 s of margin");
     SAY(cor_tick(&st), "hang: the search still runs (it does not know yet)");
-    cor_stop();
+    cor_stop_wait();
     cor_tick(&st);
     SAY(!st.running && (st.stopped || st.safety_stop) && all_at(-10), "hang: Stop ends it; every core at -10");
     SAY(cor_verdict_color(&st) != C_GREEN, "hang: never green");
@@ -2401,7 +2405,7 @@ static void t_gates(void)
     SAY(rc == -1 && strstr(w2, "CO search"), "this process's own CO search: cc_start refuses too");
     why[0] = 0;
     SAY(cor_start(&c, why, sizeof why) == -1, "a second cor_start while one runs: refused");
-    cor_stop();
+    cor_stop_wait();
     cor_tick(&st);
     SAY(!cor_active() && !cor_running_anywhere() && all_at(-10), "after Stop: neither; every core at -10");
 }
@@ -2417,8 +2421,8 @@ static void t_stop(void)
     SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0");
     SAY(wait_rec("testing", 0, -12, 20), "core 0's Quick -12 runs");
     nap(0.3);
-    cor_stop();
-    SAY(!cor_tick(&st), "cor_stop returns with the search ended");
+    cor_stop_wait();
+    SAY(!cor_tick(&st), "cor_stop_wait returns with the search ended");
     show_end(&st);
     SAY(st.stopped && !st.safety_stop && st.rec_kind == COR_REC_STOPPED && !strcmp(rec_state(), "stopped"), "record kind STOPPED");
     SAY(st.returned == 1 && all_at(-10), "every core back at -10 (confirmed)");
@@ -2444,6 +2448,329 @@ static void t_record_fail_ends(void)
     SAY(!st.running && st.safety_stop && st.rec_kind == COR_REC_SAFETY, "the record could not be written: the search ends (a safety stop, not resumed)");
     SAY(strstr(st.end_why, "record") != NULL, "end_why says the record could not be written");
     SAY(all_at(-10) && sets_of((set_t[4]){ { 0, 0 } }, 4) == 0, "no write after that; every core at -10");
+}
+
+/* ------------------------------------------------------------------ fix round 1 (review task-10-review.md) */
+static void fake_co_core(int core, int v)   /* one core of the made-up SMU to v (before the service reads it) */
+{
+    char p[300], *b, *l, out[1200] = "";
+    snprintf(p, sizeof p, "%s/fake_co", SMU);
+    if (!(b = slurp(p))) return;
+    for (l = b; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
+        unsigned m;
+        int co;
+        char line[80];
+        if (sscanf(l, "0x%x %d", &m, &co) != 2) continue;
+        if (m == ((unsigned)core << 20)) co = v;
+        snprintf(line, sizeof line, "0x%08X %d\n", m, co);
+        snprintf(out + strlen(out), sizeof out - strlen(out), "%s", line);
+    }
+    free(b);
+    wrs(p, out);
+}
+/* a file's flock held by a child until told (its PID; *tell = the pipe to let it go) */
+static pid_t hold_file(const char *path, int *tell)
+{
+    int up[2], down[2];
+    char b = 0;
+    pid_t p;
+    if (pipe(up) || pipe(down)) return -1;
+    fflush(stdout);
+    p = fork();
+    if (p == 0) {
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        char x = fd >= 0 && !flock(fd, LOCK_EX);
+        if (write(up[1], &x, 1) != 1 || read(down[0], &x, 1) != 1) { /* parent gone */ }
+        _exit(0);
+    }
+    close(up[1]);
+    close(down[0]);
+    if (read(up[0], &b, 1) != 1 || !b) { close(up[0]); close(down[1]); return -1; }
+    close(up[0]);
+    *tell = down[1];
+    return p;
+}
+static char *render_text(const cor_status *st)
+{
+    char *buf = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&buf, &len);
+    srs_out o;
+    if (!f) return NULL;
+    so_text_init(&o, f);
+    cor_render(&o, st, NULL);
+    fclose(f);
+    return buf;
+}
+
+/* I-4: before the begin is answered the verdict never says "the search is going" */
+static void t_began_words(void)
+{
+    static cor_status st;
+    char *t;
+    printf("t_began_words\n");
+    memset(&st, 0, sizeof st);
+    st.running = 1;
+    st.phase = -1;
+    t = render_text(&st);
+    SAY(t && strstr(t, "not yet - beginning the session") && !strstr(t, "the search is going"), "running, not began: \"beginning the session\", never \"the search is going\"");
+    free(t);
+    st.began = 1;
+    st.phase = CSR_PH_CORES;
+    t = render_text(&st);
+    SAY(t && strstr(t, "the search is going"), "began: \"the search is going\"");
+    free(t);
+}
+
+/* I-3: cor_stop returns at once while a slow end runs; cor_tick reports when the session is back */
+static void t_stop_nonblocking(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    double t0, took;
+    int still;
+    printf("t_stop_nonblocking\n");
+    if (fresh("smu-set-pause-ms:1500", NULL)) return;   /* every set (the end's return too) 1.5 s slower */
+    cfg2(&c, 1, 0, 0, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0");
+    SAY(wait_rec("testing", 0, -12, 30), "core 0's Quick -12 runs (core 0 holds -12)");
+    t0 = mono();
+    cor_stop();
+    took = mono() - t0;
+    still = cor_tick(&st);
+    printf("        (cor_stop took %.3f s)\n", took);
+    SAY(took < 0.1, "cor_stop returns within 100 ms");
+    SAY(still, "... while the end is still going (the slow return of core 0)");
+    SAY(run_end(&st, 60), "cor_tick then reports the end");
+    SAY(st.stopped && st.rec_kind == COR_REC_STOPPED && st.returned == 1 && all_at(-10), "STOPPED, the start values back (confirmed), every core -10");
+}
+
+/* I-1: a session left held by the last run is ended before the next begin (not stuck until SRS restarts) */
+static void t_begin_held(void)
+{
+    cor_cfg c;
+    cor_status st;
+    ctune_svc sv;
+    char why[300] = "";
+    double t0;
+    printf("t_begin_held\n");
+    if (fresh(NULL, NULL)) return;
+    setenv("SRS_TEST_CO_KEEP_SESSION", "1", 1);
+    cfg2(&c, 1, 0, 0, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "first search: cor_start: 0");
+    SAY(wait_rec("testing", 0, -12, 30), "core 0 holds -12");
+    cor_stop_wait();
+    cor_tick(&st);
+    unsetenv("SRS_TEST_CO_KEEP_SESSION");
+    memset(&sv, 0, sizeof sv);
+    SAY(st.stopped && !st.returned && strstr(st.back_why, "not ended") && ctune_status(&sv) == 0 && sv.sess_open == 1,
+        "the end left the session held (test hook): not returned, said, the service still holds it");
+    SAY(cor_verdict_color(&st) != C_GREEN, "... never green");
+    unlink(RECLOG);
+    why[0] = 0;
+    SAY(cor_start(&c, why, sizeof why) == 0, "second search: cor_start: 0");
+    t0 = mono();
+    while (cor_tick(&st) && !st.began && mono() - t0 < 30) nap(0.05);
+    SAY(st.began && !st.not_started, "... the held session was ended first and the new one began");
+    SAY(wait_rec("testing", 0, -10, 30), "... and the new search runs (core 0's BIOS check)");
+    cor_stop_wait();
+    cor_tick(&st);
+    memset(&sv, 0, sizeof sv);
+    SAY(st.returned == 1 && all_at(-10) && ctune_status(&sv) == 0 && sv.sess_open == 0, "Stop: every core -10, no session left in the service");
+}
+
+/* I-2: a late machine-check error on the core under test between its write's record and the write: no deeper value, no load */
+static void t_void_before_write(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    set_t s[100];
+    int ns, j, deep = 0, i;
+    printf("t_void_before_write\n");
+    if (fresh(NULL, NULL)) return;
+    setenv("SRS_TEST_CO_PAUSE_APPLY", "0:-14:2500", 1);
+    cfg2(&c, 1, 0, 0, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0 (core 0, floor -14)");
+    SAY(wait_rec("applying", 0, -14, 30), "the record of core 0's write of -14 is synced (the runner pauses before the request)");
+    klog(HDR BLK(0, "Decode Unit"));   /* CPU 0 = core 0: its Quick -12 step is charged late */
+    SAY(run_end(&st, 90), "it ends");
+    unsetenv("SRS_TEST_CO_PAUSE_APPLY");
+    show_end(&st);
+    ns = sets_of(s, 100);
+    for (j = 0; j < ns; j++) if (s[j].core == 0 && s[j].co <= -13) deep = 1;
+    i = row_of(&st, 0);
+    SAY(!deep, "no write of -14 (or -13) reached the made-up SMU after -12 was charged");
+    SAY(i >= 0 && st.row[i].mce == 1 && found_of(&st, 0) >= -12 && found_of(&st, 0) != 999, "core 0: 1 error, found at -12 or less deep");
+    SAY(st.rec_kind == COR_REC_DONE && all_at(-10), "done, every core -10");
+}
+
+/* I-5: a machine-check error on the core under test fails its step */
+static void t_mce_test_core(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    static rl_t r[400];
+    int nr, k, i;
+    printf("t_mce_test_core\n");
+    if (fresh(NULL, NULL)) return;
+    setenv("SRS_TEST_CYCLER_SECS", "3", 1);   /* the report completes (1 s of quiet) inside the step */
+    cfg2(&c, 1, 0, 0, -12);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0 (core 0, floor -12, 3 s steps)");
+    SAY(wait_rec("testing", 0, -12, 30), "core 0's Quick -12 runs");
+    klog(HDR BLK(0, "Decode Unit"));
+    SAY(run_end(&st, 120), "it ends");
+    setenv("SRS_TEST_CYCLER_SECS", "1", 1);
+    nr = reclog(r, 400);
+    k = rl_find(r, nr, 0, "testing", 0, -12);
+    i = row_of(&st, 0);
+    SAY(i >= 0 && st.row[i].mce == 1, "the error is tied to core 0");
+    SAY(k >= 0 && rl_find(r, nr, k + 1, "testing", 0, -11) > k, "core 0's -12 step FAILED: the refine step -11 follows");
+    SAY(found_of(&st, 0) == -10 && st.rec_kind == COR_REC_DONE && all_at(-10), "core 0 found -10 (the back-off capped at its BIOS value); done");
+}
+
+/* I-5: the heartbeat finds the session over in the middle of a test; a set finds it lost */
+static void t_session_over_mid_test(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    int i;
+    printf("t_session_over_mid_test\n");
+    setenv("SRS_TEST_CYCLER_SECS", "3", 1);
+    setenv("SRS_TEST_CO_HB_MS", "2500", 1);   /* beats slower than the service's 1 s: it gives the session up during the BIOS test */
+    if (fresh(NULL, "1000")) return;
+    cfg2(&c, 1, 0, 0, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "HB_OVER: cor_start: 0");
+    SAY(run_end(&st, 60), "HB_OVER: it ends");
+    show_end(&st);
+    i = row_of(&st, 0);
+    SAY(st.stopped && !st.safety_stop && st.rec_kind == COR_REC_STOPPED && strstr(st.end_why, "the service ended the session"),
+        "HB_OVER: STOPPED with the heartbeat's words");
+    SAY(i >= 0 && (st.row[i].state == CSR_BIOS_CHECK || st.row[i].state == CSR_WAIT), "HB_OVER: the step's verdict is dropped (no BIOS pass recorded)");
+    SAY(st.returned == 1 && all_at(-10) && cor_verdict_color(&st) != C_GREEN, "HB_OVER: start values confirmed back (last_return); not green");
+    setenv("SRS_TEST_CYCLER_SECS", "2", 1);
+    setenv("SRS_TEST_CO_HB_MS", "60000", 1);   /* no beat at all: the next set finds no session */
+    if (fresh(NULL, "1000")) return;
+    why[0] = 0;
+    SAY(cor_start(&c, why, sizeof why) == 0, "LOST: cor_start: 0");
+    SAY(run_end(&st, 60), "LOST: it ends");
+    show_end(&st);
+    SAY(st.stopped && !st.safety_stop && st.rec_kind == COR_REC_STOPPED && (strstr(st.end_why, "no longer has the session") || strstr(st.end_why, "ended the session")),
+        "LOST: the set finds no session: STOPPED with the words");
+    SAY(all_at(-10) && sets_of((set_t[4]){ { 0, 0 } }, 4) == 0, "LOST: nothing written; every core -10");
+    setenv("SRS_TEST_CYCLER_SECS", "1", 1);
+    unsetenv("SRS_TEST_CO_HB_MS");
+}
+
+/* I-5: the runner's own write guard (the service would refuse too: the words prove the runner stopped it first) */
+static void t_write_guard(void)
+{
+    static const char *const bad[2] = { "0:3", "0:-20" }, *const what[2] = { "a positive CO (+3)", "below the floor (-20 < -14)" };
+    int k;
+    printf("t_write_guard\n");
+    for (k = 0; k < 2; k++) {
+        cor_cfg c;
+        cor_status st;
+        char why[300] = "", m[200];
+        if (fresh(NULL, NULL)) return;
+        setenv("SRS_TEST_CO_BAD_WANT", bad[k], 1);
+        cfg2(&c, 1, 0, 0, -14);
+        snprintf(m, sizeof m, "%s: cor_start 0, it ends", what[k]);
+        SAY(cor_start(&c, why, sizeof why) == 0 && run_end(&st, 60), m);
+        unsetenv("SRS_TEST_CO_BAD_WANT");
+        snprintf(m, sizeof m, "%s: a SAFETY stop by the runner itself, nothing sent", what[k]);
+        SAY(st.safety_stop && st.rec_kind == COR_REC_SAFETY && strstr(st.end_why, "nothing was sent (an SRS fault)"), m);
+        snprintf(m, sizeof m, "%s: no write reached the made-up SMU; every core -10", what[k]);
+        SAY(sets_of((set_t[4]){ { 0, 0 } }, 4) == 0 && all_at(-10), m);
+    }
+}
+
+/* I-5: ctune_set NOT_SENT (no service) and an end that is not confirmed; UNKNOWN (no answer); cpu-session-returning */
+static void t_set_outcomes(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "", lock[300], *t;
+    int tell = -1;
+    pid_t lp;
+    printf("t_set_outcomes\n");
+    /* NOT_SENT: the service is gone between the record of the first write and the request; the end cannot be confirmed */
+    if (fresh(NULL, NULL)) return;
+    setenv("SRS_TEST_CYCLER_SECS", "2", 1);
+    setenv("SRS_TEST_CO_PAUSE_APPLY", "0:-12:2000", 1);
+    cfg2(&c, 1, 0, 0, -14);
+    SAY(cor_start(&c, why, sizeof why) == 0, "NOT_SENT: cor_start: 0");
+    SAY(wait_rec("applying", 0, -12, 30), "NOT_SENT: the record of core 0's write of -12 (the runner pauses before the request)");
+    svc_stop();   /* SIGTERM by its PID: the record stays, nothing is written */
+    SAY(run_end(&st, 60), "NOT_SENT: it ends");
+    unsetenv("SRS_TEST_CO_PAUSE_APPLY");
+    show_end(&st);
+    SAY(st.stopped && !st.safety_stop && st.rec_kind == COR_REC_STOPPED, "NOT_SENT: the search ends STOPPED (resumable)");
+    SAY(!st.returned && strstr(st.back_why, "not confirmed back"), "the end is not confirmed: returned 0, back_why says so");
+    t = render_text(&st);
+    SAY(t && strstr(t, "The start values are not confirmed back") && cor_verdict_color(&st) != C_GREEN, "... the report says it (red), never green");
+    free(t);
+    /* UNKNOWN: the service dies while a set waits for its answer */
+    if (fresh("smu-set-pause-ms:3000", NULL)) return;
+    why[0] = 0;
+    SAY(cor_start(&c, why, sizeof why) == 0, "UNKNOWN: cor_start: 0");
+    SAY(wait_rec("applying", 0, -12, 30), "UNKNOWN: core 0's write of -12 is sent");
+    nap(0.8);
+    if (DPID > 0) { kill(DPID, SIGKILL); waitpid(DPID, NULL, 0); DPID = 0; }
+    SAY(run_end(&st, 90), "UNKNOWN: it ends");
+    show_end(&st);
+    SAY(st.began && strstr(st.back_why, "an earlier CO session of this window"), "I-1: not stuck after the unconfirmed end above: the search began, the earlier session named (never green)");
+    SAY(st.safety_stop && st.rec_kind == COR_REC_SAFETY && strstr(st.end_why, "no readable answer"), "UNKNOWN: a SAFETY stop, \"no readable answer\"");
+    SAY(!st.returned, "UNKNOWN: the return is not confirmed (no service)");
+    /* cpu-session-returning: the service gave the silent session up and cannot put it back yet (ZenSMU's lock is held) */
+    setenv("SRS_TEST_CO_HB_MS", "60000", 1);
+    g_svc_extra = "SRS_BURNERD_TEST_CPU_RETRY_MS=1000";
+    snprintf(lock, sizeof lock, "%s/run/lock/zensmu.lock", R);
+    wrs(lock, "");
+    chmod(lock, 0644);
+    if (fresh(NULL, "1000")) { g_svc_extra = NULL; return; }
+    g_svc_extra = NULL;
+    setenv("SRS_TEST_CYCLER_SECS", "3", 1);
+    why[0] = 0;
+    SAY(cor_start(&c, why, sizeof why) == 0, "returning: cor_start: 0");
+    SAY(wait_rec("testing", 0, -10, 30), "returning: core 0's BIOS check runs (no heartbeat)");
+    lp = hold_file(lock, &tell);
+    SAY(lp > 0, "returning: ZenSMU's lock held by another program");
+    {
+        double t0 = mono();
+        while (cor_tick(&st) && mono() - t0 < 6) nap(0.05);
+    }
+    let_go(lp, tell);
+    SAY(run_end(&st, 60), "returning: it ends");
+    show_end(&st);
+    SAY(st.stopped && !st.safety_stop && st.rec_kind == COR_REC_STOPPED, "returning: the set meets cpu-session-returning: STOPPED");
+    SAY(st.returned == 1 && all_at(-10), "returning: once the lock is let go the service's return is confirmed; every core -10");
+    unlink(lock);
+    unsetenv("SRS_TEST_CO_HB_MS");
+    setenv("SRS_TEST_CYCLER_SECS", "1", 1);
+}
+
+/* M-1: core 0 at BIOS 0, not searched: the service's "core 0 not confirmed" never makes this search orange */
+static void t_core0_zero_not_searched(void)
+{
+    cor_cfg c;
+    cor_status st;
+    char why[300] = "";
+    printf("t_core0_zero_not_searched\n");
+    if (fresh(NULL, NULL)) return;
+    svc_stop();
+    fake_co_core(0, 0);
+    if (svc_start(NULL, NULL)) return;
+    cfg2(&c, 1, 1, 1, -12);
+    SAY(cor_start(&c, why, sizeof why) == 0, "cor_start: 0 (Core 1 only; core 0 at CO 0)");
+    SAY(run_end(&st, 60), "it ends");
+    show_end(&st);
+    SAY(st.rec_kind == COR_REC_DONE && found_of(&st, 1) == -12 && !st.unconfirmed && !st.back_why[0], "done, core 1 found -12, nothing unconfirmed");
+    SAY(cor_verdict_color(&st) == C_GREEN, "green: core 0 was never written by this search");
+    fake_co_all(-10);
 }
 
 static int run_main(int argc, char **argv)
@@ -2511,6 +2838,16 @@ static int run_main(int argc, char **argv)
     t_late_error_reopen();
     t_stop();
     t_record_fail_ends();
+    /* fix round 1 */
+    t_began_words();
+    t_stop_nonblocking();
+    t_begin_held();
+    t_void_before_write();
+    t_mce_test_core();
+    t_session_over_mid_test();
+    t_write_guard();
+    t_set_outcomes();
+    t_core0_zero_not_searched();
     svc_stop();
     {
         char cmd[200];

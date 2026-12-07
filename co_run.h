@@ -69,7 +69,15 @@
  * with no progress - until Stop), SRS_TEST_CO_HB_MS (the heartbeat, 50 .. 60000 ms), SRS_TEST_CO_PROGRESS_MS (the progress
  * window, 100 .. 600000 ms), SRS_TEST_CO_REC_LOG=FILE (each record write appends one line "STATE PHASE CORE VALUE PREV" to
  * FILE, for the tests' order checks), and the Core Cycler's SRS_TEST_SYSFS_ROOT, SRS_TEST_CYCLER_SECS,
- * SRS_TEST_CYCLER_KMSG, SRS_TEST_CYCLER_WATCHDOG, SRS_TEST_CYCLER_BOOT.
+ * SRS_TEST_CYCLER_KMSG, SRS_TEST_CYCLER_WATCHDOG, SRS_TEST_CYCLER_BOOT. Fix round 1: SRS_TEST_CO_BAD_WANT="CORE:VALUE" (the next
+ * write to CORE asks VALUE instead: the runner's own guard must refuse it), SRS_TEST_CO_PAUSE_APPLY="CORE:VALUE:MS" (a pause of MS
+ * after the record of that write, before the kernel log is polled and the request sent), SRS_TEST_CO_KEEP_SESSION=1 (the end leaves
+ * the session held, as an end the service never answered would).
+ *
+ * Fix round 1: a begin refused because an earlier session of this window is still held ("session-open" / "session-held") ends
+ * that session first (ctune_end, ctune_return_check) and begins once more when it is confirmed back; else not started, with
+ * back_why. An action that becomes void (a late machine-check error, co_search.h) is never carried on: no deeper value is
+ * written and no load runs at it; the next action follows. The end first syncs the record with in-flight "ending" (core -1).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_CO_RUN_H
@@ -86,7 +94,8 @@ typedef struct {
     int cores[CT_MAX_CORES];        /* "Core N" in the order to search them */
     int co_floor;                   /* the user's own tighter floor (-50 .. -1), 0 = the service's floor */
     int ignore_smu_tool;            /* the user's Continue on "another SMU program is running" - for this start's begin only */
-    int accept_current;             /* the user's Continue on CTUNE_ASK_CURRENT - for this start's begin only (never kept) */
+    int accept_current;             /* the user's Continue on CTUNE_ASK_CURRENT - for this start's begin only (never kept), and honoured
+                                       only right after a start that ended not_started with that question (ask == CTUNE_ASK_CURRENT) */
 } cor_cfg;
 
 /* every checked load this CPU can run, one thread, every core (fixed for a search: owner Q11); no answers */
@@ -115,10 +124,12 @@ typedef struct {
     int other_mce;                  /* machine-check errors on cores not in this search */
     int late_unjudged;              /* errors tied to a searched core that came after the search had ended (never green) */
     int late_skipped;               /* the wait for late errors was cut short */
-    int unconfirmed;                /* writes whose read-back could not confirm core 0 (0 reads as 0 when unanswered) */
+    int unconfirmed;                /* 1 = a write of core 0 BY THIS SEARCH read back 0, which cannot be told from an unanswered read (V3) */
     int returned;                   /* 1 = the service confirmed every core back at its start value at the end */
     char back_why[400];             /* returned == 0 after the session began: why it is not confirmed */
     int cur_core, cur_load, cur_set;   /* the core under test ("Core N"), its load (CL_*), CSR_QUICK / STANDARD; -1 = none */
+    int began;                      /* the session began (the begin was answered OK). Until then phase is -1, nothing is written, and a
+                                       front end must not report the search as started (CLI line, log, bench.lock note) */
     double step_left_s, late_left_s;
 } cor_status;
 
@@ -130,7 +141,11 @@ enum { COR_REC_NONE, COR_REC_DONE, COR_REC_STOPPED, COR_REC_SAFETY, COR_REC_LIVE
 int  cor_start(const cor_cfg *c, char *why, size_t n);
 /* the user's Cancel on a question (forgets a kept Continue on SMU programs: ctune_cancel). Not while running */
 void cor_cancel_ask(void);
-void cor_stop(void);               /* waits until the controller has ended the session and written the record "stopped" */
+/* Stop: asks the controller to end the search and RETURNS AT ONCE (safe on the GTK main thread). The controller ends the load, then the
+   session (up to ~2 minutes with a slow service), writes the record "stopped" and lets go of the run lock; cor_tick says running 0
+   (and collects the thread) once that is done, with returned / back_why saying whether the start values are back */
+void cor_stop(void);
+void cor_stop_wait(void);          /* the same, then waits for the end (the command line, the tests; never the GTK main thread) */
 void cor_skip_late_wait(void);
 int  cor_tick(cor_status *st);     /* copies the status; 1 while running */
 int  cor_active(void);
