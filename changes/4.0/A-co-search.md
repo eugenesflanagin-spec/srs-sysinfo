@@ -241,7 +241,11 @@ The 3.2.1 list (D1-D6), small fixes from the 3.2.0 release check, first on this 
 - **V3: no `smn` in 4.0**, so SRS cannot read the SMU's reply register: on core 0 a value of 0 cannot be confirmed (an
   unanswered read gives the same 0). **Owner ruling 2026-12-07: core-0-at-0 = not confirmed back.** A search that writes core 0 and puts
   it back to 0 ends red ("Check the CO values", also in other windows of the same boot), the command line exits 3 and the report says
-  that Core 0 can't be confirmed (check it in the BIOS, or reboot). Such a search can never end green.
+  that Core 0 can't be confirmed (check it in the BIOS, or reboot). Such a search can never end green. The service says it too: an added
+  field `core0_unconfirmed` in `status` `cpu.last_return` (protocol minor 7 unchanged), true only when the session moved Core 0 (a set that
+  timed out or got no answer counts), Core 0 started at 0 and the return read is ambiguous. `co-search status`, the "Search record" line and
+  the window (even with no record) read it. The removal steps of the Arch, Debian and RPM packages name each CPU session record they
+  remove and keep a cpu.conf that still holds comments.
 - **The search time:** about 6 h 24 min for 8 cores from BIOS values of -10 to the default lowest CO of -30 (about 4 h 30 min from -25); early failures shorten it, repeats add to it.
 - **Suspend during a search** was not tested; do not suspend the PC.
 - **R-m:** Stress & Burnin, the benchmarks and GPU Compute started in another SRS window are held back only by `bench.lock`

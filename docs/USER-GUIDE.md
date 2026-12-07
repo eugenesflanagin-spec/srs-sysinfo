@@ -6132,7 +6132,7 @@ the same, which is why every write is read back on every core and a mismatch end
 - **A core 0 that starts at 0 (the BIOS default) is never confirmed back.** SRS cannot tell a real 0 from an unanswered read
   (it cannot read the SMU's reply register in 4.0), so when a search writes core 0 and puts it back to 0, the search ends
   **red** ("Check the CO values", in every window of the same boot), the command line exits **3**, and the report says:
-  "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told apart from no answer, so SRS can't confirm Core 0 is back. Check Core 0 in the BIOS, or reboot: a reboot always puts the BIOS values back." (owner ruling 2026-12-07). Searching core 0 on a PC whose core 0 is at 0 can therefore never end green.
+  "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told apart from no answer, so SRS can't confirm Core 0 is back. Check Core 0 in the BIOS, or reboot: a reboot always puts the BIOS values back." (owner ruling 2026-12-07; the service's `status` says it too, so `co-search status` and a window with no record are red as well). Searching core 0 on a PC whose core 0 is at 0 can therefore never end green.
 - A positive CO has never been seen by SRS on real hardware, and a positive BIOS CO is not searched.
 
 ## 10. Options

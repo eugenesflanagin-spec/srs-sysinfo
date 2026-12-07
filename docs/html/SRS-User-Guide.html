@@ -11497,8 +11497,10 @@ boot), the command line exits <strong>3</strong>, and the report says:
 "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told
 apart from no answer, so SRS can't confirm Core 0 is back. Check Core 0
 in the BIOS, or reboot: a reboot always puts the BIOS values back."
-(owner ruling 2026-12-07). Searching core 0 on a PC whose core 0 is at 0
-can therefore never end green.</li>
+(owner ruling 2026-12-07; the service's <code>status</code> says it too,
+so <code>co-search status</code> and a window with no record are red as
+well). Searching core 0 on a PC whose core 0 is at 0 can therefore never
+end green.</li>
 <li>A positive CO has never been seen by SRS on real hardware, and a
 positive BIOS CO is not searched.</li>
 </ul>
@@ -50737,10 +50739,20 @@ command) and <code>write_why</code>, <code>session</code>
 <code>floor</code>, <code>cap</code>, <code>cores</code> with
 <code>core</code>, <code>start</code>, <code>cur</code>),
 <code>last_return</code> (<code>null</code> or <code>id</code>,
-<code>ok</code>, <code>why</code>, <code>at_boot_s</code>, and
-<code>unconfirmed</code> / <code>note</code>), <code>earlier_boot</code>
-(<code>null</code>, or the record of an EARLIER boot - the PC went down
-while SRS had changed a CO, kept as
+<code>ok</code>, <code>why</code>, <code>at_boot_s</code>,
+<code>unconfirmed</code> / <code>note</code>, and - an ADDED field,
+protocol minor 7 unchanged; a reader that does not know it ignores it,
+an older service has none - <code>core0_unconfirmed</code>:
+<code>true</code> only when the session moved Core 0 (wrote it, or tried
+to: a set that timed out or got no answer counts, the service may have
+written it) to a value other than its start value, Core 0's start value
+was 0 and the return's read of 0 cannot be told from no answer;
+<code>ok</code> can still be <code>true</code> then, and a reader must
+NOT call the start values confirmed back; SRS's window and command line
+show red / say "NOT confirmed back", the owner ruling of 2026-12-07
+"core-0-at-0 = not confirmed back"; otherwise <code>false</code>),
+<code>earlier_boot</code> (<code>null</code>, or the record of an
+EARLIER boot - the PC went down while SRS had changed a CO, kept as
 <code>/var/lib/srs-burnerd/cpu-co-prev</code>, never written back; SRS
 checks at the next begin that the values are back -: <code>boot</code>,
 <code>uid</code>, <code>id</code>, <code>core</code> and <code>co</code>
