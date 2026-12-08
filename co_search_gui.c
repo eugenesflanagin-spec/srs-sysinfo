@@ -761,7 +761,7 @@ static int start_dialog(int resume, const cor_cfg *c, const probe_t *p, int over
     fmt_time(e.total, a, sizeof a);
     snprintf(t, sizeof t, "Time: about %s for %d core%s, plus the wait for late errors (a core that fails early takes much less; repeats add to it).", a, e.n, e.n == 1 ? "" : "s");
     dlg_text(box, t, 0);
-    dlg_text(box, "Tested on one PC: the CO read was checked on one real PC (a Ryzen 7 7800X3D); the CO write has so far run only on made-up hardware in tests. Yours may behave differently.", 0);
+    dlg_text(box, "Tested on one PC: the CO read and a first CO write (one core, one step toward 0 and back) were checked on one real PC (a Ryzen 7 7800X3D). Yours may behave differently.", 0);
     dlg_text(box, "Changing the CO is at your own risk, as in the agreement you accepted: a core with too little voltage can crash or restart the PC, and unsaved work can "
                   "be lost. Save your work and close other programs first. SRS puts the values back when the search ends; a full restart brings back the BIOS values. If the "
                   "PC does restart, open the CO Search tab again: it says which core it was and can resume.", 0);

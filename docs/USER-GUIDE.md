@@ -6108,9 +6108,8 @@ resumable. All options: [CLI reference](CLI-REFERENCE.md#co-search---find-each-c
 
 The search was built and tested against a made-up CPU, a made-up `ryzen_smu` driver and a made-up service (core by
 core, with crashes, Stop and Resume), and **its CO read was checked on one real PC, a Ryzen 7 7800X3D**
-([9.24](#the-co-read-from-the-cpu)). **The CO write has been run on made-up hardware only so far: its first check on
-the real PC (one core, one step toward 0, read back on every core) is still to be done, and this paragraph is
-updated when it has.** Even then it is one machine with one kind of processor. On yours the message might not do
+([9.24](#the-co-read-from-the-cpu)). **A first CO write was checked on the same PC: one core moved one step toward 0 and
+back, every core was read back, and only that core changed.** A full search has not yet run on real hardware. Even then it is one machine with one kind of processor. On yours the message might not do
 the same, which is why every write is read back on every core and a mismatch ends the search with the values put back.
 
 #### What it does not do
@@ -6587,7 +6586,7 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
 - **CO Search (4.0) limits.** It writes the Curve Optimizer only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD
   and all 8 cores, with the `ryzen_smu` driver; a Raphael with fewer than 8 cores in its CCD (Ryzen 5 7600X / 7600 /
   7500F: which physical slot is which core is not verified), a two-CCD CPU and Dragon Range laptops are read only.
-  It was tried on one PC; the CO write was run on made-up hardware only so far ([9.25](#925-co-search)). A positive
+  It was tried on one PC (the CO read and a first one-core CO write checked; [9.25](#925-co-search)). A positive
   BIOS CO is not searched and a positive CO has never been seen. On core 0 a start value of 0 is never confirmed back: red, exit 3 (SRS
   cannot read the SMU's reply register). An 8-core search from BIOS values of -10 to the default lowest CO takes about 6 hours 24 minutes (the start dialog shows the
   estimate for your PC). Do not suspend the PC

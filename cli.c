@@ -1242,7 +1242,7 @@ static void co_print_start(const cor_cfg *c, const cs_read *co, int floor_eff, c
            "(%d); near the first failure it tests 1 at a time; a value that fails is backed off 2 counts and tested again with the Standard set,\n"
            "never above the core's BIOS value (and never above 0). Then every found value is tested together.\n"
            "Time: about %s for %d core%s, plus the wait for late errors (a core that fails early takes much less; repeats add to it).\n"
-           "Tested on one PC: the CO read was checked on one real PC (a Ryzen 7 7800X3D); the CO write has so far run only on made-up hardware in tests. Yours may behave differently.\n"
+           "Tested on one PC: the CO read and a first CO write (one core, one step toward 0 and back) were checked on one real PC (a Ryzen 7 7800X3D). Yours may behave differently.\n"
            "Changing the CO is at your own risk, as in the agreement you accepted: a core with too little voltage can crash or restart the PC and\n"
            "unsaved work can be lost. SRS puts the values back when the search ends; a full restart brings back the BIOS values.\n",
            cl[0] ? cl : "-", floor_eff, t, n, n == 1 ? "" : "s");
@@ -1284,7 +1284,7 @@ static int co_check_write(int core, const co_flags *fl, int yes)
     want = start + 1;
     if (lg_blocked(LG_CO_SEARCH, why, sizeof why)) { fprintf(stderr, "co-search: not started - %s\n", why); return 2; }
     printf("--check-write: Core %d goes from CO %d to CO %d (one step toward 0), every core is read, SRS waits 2 s, then it is put back to CO %d and every core is read again.\n"
-           "Tested on one PC: the CO read was checked on one real PC (a Ryzen 7 7800X3D); the CO write has so far run only on made-up hardware in tests. Changing the CO is at your own risk, as in the agreement you accepted.\n", core, start, want, start);
+           "Tested on one PC: the CO read and a first CO write (one core, one step toward 0 and back) were checked on one real PC (a Ryzen 7 7800X3D). Changing the CO is at your own risk, as in the agreement you accepted.\n", core, start, want, start);
     {   /* the SMU-tool warning first: the flag / CARRY ON answer only a warning that was shown (I-3) */
         char run[160] = "", boot[300] = "";
         if (ctune_tools(run, sizeof run, boot, sizeof boot) == 1 && run[0]) {

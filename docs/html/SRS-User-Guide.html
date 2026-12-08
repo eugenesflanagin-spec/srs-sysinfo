@@ -11456,13 +11456,13 @@ reference</a>.</p>
 <code>ryzen_smu</code> driver and a made-up service (core by core, with
 crashes, Stop and Resume), and <strong>its CO read was checked on one
 real PC, a Ryzen 7 7800X3D</strong> (<a
-href="#user-guide--the-co-read-from-the-cpu">9.24</a>). <strong>The CO write has
-been run on made-up hardware only so far: its first check on the real PC
-(one core, one step toward 0, read back on every core) is still to be
-done, and this paragraph is updated when it has.</strong> Even then it
-is one machine with one kind of processor. On yours the message might
-not do the same, which is why every write is read back on every core and
-a mismatch ends the search with the values put back.</p>
+href="#user-guide--the-co-read-from-the-cpu">9.24</a>). <strong>A first CO write was
+checked on the same PC: one core moved one step toward 0 and back, every
+core was read back, and only that core changed.</strong> A full search
+has not yet run on real hardware. Even then it is one machine with one
+kind of processor. On yours the message might not do the same, which is
+why every write is read back on every core and a mismatch ends the
+search with the values put back.</p>
 <h4 id="user-guide--what-it-does-not-do-1">What it does not do</h4>
 <ul>
 <li>It never changes the BIOS. It never writes a positive CO or an
@@ -13054,13 +13054,13 @@ Optimizer only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and
 all 8 cores, with the <code>ryzen_smu</code> driver; a Raphael with
 fewer than 8 cores in its CCD (Ryzen 5 7600X / 7600 / 7500F: which
 physical slot is which core is not verified), a two-CCD CPU and Dragon
-Range laptops are read only. It was tried on one PC; the CO write was
-run on made-up hardware only so far (<a href="#user-guide--925-co-search">9.25</a>).
-A positive BIOS CO is not searched and a positive CO has never been
-seen. On core 0 a start value of 0 is never confirmed back: red, exit 3
-(SRS cannot read the SMU's reply register). An 8-core search from BIOS
-values of -10 to the default lowest CO takes about 6 hours 24 minutes
-(the start dialog shows the estimate for your PC). Do not suspend the PC
+Range laptops are read only. It was tried on one PC (the CO read and a
+first one-core CO write checked; <a href="#user-guide--925-co-search">9.25</a>). A
+positive BIOS CO is not searched and a positive CO has never been seen.
+On core 0 a start value of 0 is never confirmed back: red, exit 3 (SRS
+cannot read the SMU's reply register). An 8-core search from BIOS values
+of -10 to the default lowest CO takes about 6 hours 24 minutes (the
+start dialog shows the estimate for your PC). Do not suspend the PC
 during a search. Stop other SMU tools first: a busy SMU mailbox can hang
 the driver, and RyzenAdj-style programs bypass its lock. Stress &amp;
 Burnin, benchmarks and GPU Compute in another SRS window are held back
@@ -42162,15 +42162,16 @@ certain, 1 finished but orange or a core without a value, 2 not started,
 130 stopped. See <a
 href="#cli-reference--co-search---find-each-cores-curve-optimizer">CLI
 reference</a>.</p>
-<p><strong>Known limits.</strong> Tested on one PC (the CO write on
-made-up hardware so far); a Raphael with fewer than 8 cores in its CCD,
-a two-CCD CPU and Dragon Range are read only; a busy SMU mailbox can
-hang the ryzen_smu driver, so stop other SMU tools first (the shared
-buffer works both ways); on core 0 a start value of 0 cannot be
-confirmed back (red, exit 3: check Core 0 in the BIOS or reboot); a
-positive CO has never been seen; do not suspend the PC during a search;
-Stress &amp; Burnin, benchmarks and GPU Compute in another SRS window
-are held back only by <code>bench.lock</code> (SRS asks first).</p>
+<p><strong>Known limits.</strong> Tested on one PC (the CO read and a
+first one-core CO write checked on a Ryzen 7 7800X3D); a Raphael with
+fewer than 8 cores in its CCD, a two-CCD CPU and Dragon Range are read
+only; a busy SMU mailbox can hang the ryzen_smu driver, so stop other
+SMU tools first (the shared buffer works both ways); on core 0 a start
+value of 0 cannot be confirmed back (red, exit 3: check Core 0 in the
+BIOS or reboot); a positive CO has never been seen; do not suspend the
+PC during a search; Stress &amp; Burnin, benchmarks and GPU Compute in
+another SRS window are held back only by <code>bench.lock</code> (SRS
+asks first).</p>
 <hr />
 <h2 id="sections-tools--cpu-stress">CPU Stress</h2>
 <p><code>cpu-stress</code> - Linux data</p>

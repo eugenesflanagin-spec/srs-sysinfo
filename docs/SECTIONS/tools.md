@@ -2111,7 +2111,7 @@ why in plain words under the table. A red "Check the CO values": restart the PC.
 Exit codes: 0 finished and certain, 1 finished but orange or a core without a value, 2 not started, **3 a safety stop
 (or start values not confirmed back)**, 130 stopped. See [CLI reference](../CLI-REFERENCE.md#co-search---find-each-cores-curve-optimizer).
 
-**Known limits.** Tested on one PC (the CO write on made-up hardware so far); a Raphael with fewer than 8 cores in its
+**Known limits.** Tested on one PC (the CO read and a first one-core CO write checked on a Ryzen 7 7800X3D); a Raphael with fewer than 8 cores in its
 CCD, a two-CCD CPU and Dragon Range are read only; a busy SMU mailbox can hang the ryzen_smu driver, so stop other SMU
 tools first (the shared buffer works both ways); on core 0 a start value of 0 cannot be confirmed back (red, exit 3: check Core 0 in the BIOS or reboot); a positive
 CO has never been seen; do not suspend the PC during a search; Stress & Burnin, benchmarks and GPU Compute in another SRS
