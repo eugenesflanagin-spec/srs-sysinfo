@@ -730,9 +730,15 @@ static GtkWidget *find_nth(GtkWidget *t, gboolean (*fn)(GtkWidget *), int n)
 }
 static void shot(GtkWidget *w, const char *path)
 {
-    int wd = gtk_widget_get_allocated_width(w), ht = gtk_widget_get_allocated_height(w);
+    GtkWidget *top = gtk_widget_get_toplevel(w);
+    int wd, ht;
     cairo_surface_t *cs;
     cairo_t *cr;
+    /* a layout still pending (the page the last step showed is only laid out by the next frame, which the script's next tick
+       can beat) is done first: gtk_widget_draw on a widget whose size is not given out yet is a GTK CRITICAL (as gpu_tune_gui.c's shot) */
+    if (gtk_widget_is_toplevel(top) && GTK_IS_CONTAINER(top)) gtk_container_check_resize(GTK_CONTAINER(top));
+    wd = gtk_widget_get_allocated_width(w);
+    ht = gtk_widget_get_allocated_height(w);
     if (wd <= 1 || ht <= 1) { fprintf(g_tlog, "shot: nothing to draw\n"); return; }
     cs = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, wd, ht);
     cr = cairo_create(cs);
