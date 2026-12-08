@@ -48,7 +48,8 @@ static const struct { const char *head, *text; } cpu_agreement[] = {
     { "How to undo.", "When a search ends, or the SRS window it was started from closes, SRS's service puts every core back to "
           "the value it had when the search began. If a value cannot be put back as it was, SRS says so. Nothing is kept "
           "across a restart: a full restart of the PC brings back the values of your BIOS." },
-    { "Tested on one PC.", "This was tried by its author on a single PC with a single kind of processor. SRS writes only to "
+    { "Tested on one PC.", "Reading the CO was checked by its author on one PC (a Ryzen 7 7800X3D). Changing it has so far run "
+          "only on made-up hardware in tests. SRS writes only to "
           "the processors it knows how to write to, and shows the others read-only. Yours may behave differently." },
     { NULL, NULL }
 };
