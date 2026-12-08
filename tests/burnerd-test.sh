@@ -216,8 +216,8 @@ V=$("$BIN" --cpu-agreement-version)
 [ -n "$V" ] && [ "$V" = "$(sed -n 's/^#define CPU_AGREEMENT_VERSION \([0-9][0-9]*\).*/\1/p' "$SRCD/cpu_agree.h")" ] \
     && ok "cpu-agreement-version: srs-burnerd --cpu-agreement-version prints the number in cpu_agree.h ($V); every test below reads it from there" || bad "--cpu-agreement-version: '$V'"
 "$BIN" --cpu-agreement >"$TMP/ca" 2>&1; rc=$?
-[ $rc = 0 ] && grep -q "SRS CO agreement, version $V" "$TMP/ca" && grep -q "DRAFT, NOT YET APPROVED" "$TMP/ca" && grep -q "How to undo" "$TMP/ca" && grep -q "Tested on one PC" "$TMP/ca" \
-    && grep -q -- "--setup --accept-cpu-agreement=$V" "$TMP/ca" && ok "--cpu-agreement prints the (draft) text and how to accept it, with the build's version" || { bad "--cpu-agreement: exit $rc"; cat "$TMP/ca"; }
+[ $rc = 0 ] && grep -q "SRS CO agreement, version $V" "$TMP/ca" && grep -q "The CO Search changes the Curve Optimizer" "$TMP/ca" && ! grep -q "DRAFT" "$TMP/ca" && grep -q "How to undo" "$TMP/ca" && grep -q "Tested on one PC" "$TMP/ca" \
+    && grep -q -- "--setup --accept-cpu-agreement=$V" "$TMP/ca" && ok "--cpu-agreement prints the approved text (no DRAFT marker) and how to accept it, with the build's version" || { bad "--cpu-agreement: exit $rc"; cat "$TMP/ca"; }
 [ "$(grep -c '==== chain D:' "$SRCD/srs_burnerd.c")" = 3 ] && ok "anchors-present: the three chain D anchors are in srs_burnerd.c" || bad "chain D anchors: $(grep -c '==== chain D:' "$SRCD/srs_burnerd.c")"
 [ "$(grep -c 'cpu-co-floor' "$SRCD/burner_plan.c")" = 0 ] && ! grep -q 'cpu-co-floor\|cpu_co_floor' "$SRCD/gpu_tune_gui.c" "$SRCD/gpu_tune.c" \
     && ok "gpu-limits-dialog-unchanged (static part): burner_plan.c and the GPU window's code never name cpu-co-floor (the dialog's three rows come from bp_limit_names, which the unit checks)" || bad "cpu-co-floor leaked into the GPU limits code"

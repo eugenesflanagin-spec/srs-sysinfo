@@ -11171,7 +11171,7 @@ for you after an <strong>Administrator step</strong> dialog and the
 system's own password prompt). Accepting it <strong>switches nothing
 off</strong>. It is kept apart from the GPU agreement, in
 <code>/etc/srs-burner/cpu.conf</code>, so going back to SRS 3.2.0 keeps
-the older files trusted. The text is a draft until it is approved.</li>
+the older files trusted.</li>
 <li><strong>SMU programs.</strong> The ryzen_smu driver has
 <strong>one</strong> command buffer for every program and no lock
 between them. If <strong>ZenTune, ZenSMU, RyzenAdj,
@@ -50430,18 +50430,18 @@ changes</td>
 </tr>
 <tr>
 <td><code>--accept-cpu-agreement=V</code></td>
-<td>(4.0; the text is a DRAFT until approved) With <code>--setup</code>:
-accept the CPU Curve Optimizer agreement for the service (V = the
-version <code>--cpu-agreement-version</code> prints; another number is
-refused). It is written into its own file,
-<code>/etc/srs-burner/cpu.conf</code> (<code>cpu_agreement = V</code>),
-never into the two older files, so SRS 3.2.0 keeps trusting them if you
-go back. Alone it runs the normal set-up (user, socket) without the GPU
-agreement text and the "changes stay locked" notice, leaves GPU tuning
-as it was and <strong>switches nothing off</strong> (not Tux Burner, not
-another CPU tool: you stop those yourself). The floor and every other
-line already in <code>cpu.conf</code> stay byte for byte. A
-<code>cpu.conf</code> that is not trusted is not changed</td>
+<td>(4.0) With <code>--setup</code>: accept the CPU Curve Optimizer
+agreement for the service (V = the version
+<code>--cpu-agreement-version</code> prints; another number is refused).
+It is written into its own file, <code>/etc/srs-burner/cpu.conf</code>
+(<code>cpu_agreement = V</code>), never into the two older files, so SRS
+3.2.0 keeps trusting them if you go back. Alone it runs the normal
+set-up (user, socket) without the GPU agreement text and the "changes
+stay locked" notice, leaves GPU tuning as it was and <strong>switches
+nothing off</strong> (not Tux Burner, not another CPU tool: you stop
+those yourself). The floor and every other line already in
+<code>cpu.conf</code> stay byte for byte. A <code>cpu.conf</code> that
+is not trusted is not changed</td>
 </tr>
 <tr>
 <td><code>--user NAME</code></td>
@@ -50488,8 +50488,8 @@ CPU agreement is accepted)</td>
 <tr>
 <td><code>--cpu-agreement</code>,
 <code>--cpu-agreement-version</code></td>
-<td>(4.0) Print the CPU Curve Optimizer agreement (a draft until
-approved); print its version number alone</td>
+<td>(4.0) Print the CPU Curve Optimizer agreement; print its version
+number alone</td>
 </tr>
 <tr>
 <td><code>cpu-co-floor=N</code> (of <code>--set-limit</code>)</td>
@@ -51557,16 +51557,15 @@ says which processor fixes and features a BIOS has. SRS 2.6 shows it
 from the SMBIOS tables after Run as root once. <em>See: <a
 href="#sections-machine">machine</a>.</em></li>
 <li><strong>Agreement (CPU CO)</strong> - (4.0) the "Changing the CPU's
-Curve Optimizer is at your own risk" text, a DRAFT until approved: what
-changes (the CPU's Curve Optimizer, core by core, through its SMU, until
-undone or the PC restarts), what can go wrong, the warranty, your
-responsibility, how it is undone and that it was tried on one PC. Like
-the GPU agreement it is accepted twice, by you in the window and by an
-administrator for the service
-(<code>srs-burnerd --setup --accept-cpu-agreement=V</code>, kept in
-<code>/etc/srs-burner/cpu.conf</code>, a file of its own so a 3.2
-service keeps trusting its files). Accepting it switches nothing off.
-<code>srs-burnerd --cpu-agreement</code> prints it.</li>
+Curve Optimizer is at your own risk" text (version 1): what changes (the
+CPU's Curve Optimizer, core by core, through its SMU, until undone or
+the PC restarts), what can go wrong, the warranty, your responsibility,
+how it is undone and that it was tried on one PC. Like the GPU agreement
+it is accepted twice, by you in the window and by an administrator for
+the service (<code>srs-burnerd --setup --accept-cpu-agreement=V</code>,
+kept in <code>/etc/srs-burner/cpu.conf</code>, a file of its own so a
+3.2 service keeps trusting its files). Accepting it switches nothing
+off. <code>srs-burnerd --cpu-agreement</code> prints it.</li>
 <li><strong>AGM (arithmetic-geometric mean), Gauss-Legendre</strong> - a
 way to compute pi that doubles the number of correct digits at every
 step; the method SuperPi uses. <em>See: <a

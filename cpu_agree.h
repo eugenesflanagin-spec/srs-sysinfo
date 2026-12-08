@@ -1,8 +1,8 @@
 /* cpu_agree.h - SRS's CPU Curve Optimizer agreement (3.3, 4.0 chain A, Task 6): ONE text, shown by "srs-burnerd --cpu-agreement"
  * and "srs-burnerd --setup" and, from the later tasks, by the CO Search window. It mirrors burner_agree.h (the GPU agreement).
  *
- * DRAFT: THE WORDS BELOW ARE A DRAFT until the owner approves them (plan 3.3, Task 16 Step 0, owner Q2 / F27). Until then no
- * package or release carries them. Any change of the words after the approval bumps CPU_AGREEMENT_VERSION.
+ * APPROVED: the owner approved these words as version 1 on 2026-12-08 (plan 3.3, Task 16 Step 0, owner Q2 / F27). They are
+ * frozen: any change of the words bumps CPU_AGREEMENT_VERSION, and every user and administrator then accepts again.
  *
  * Two acceptances use it, kept apart on purpose, as the GPU agreement's two:
  *   - the user's own, per user, in SRSDEF.ini (written by the CO Search window, a later task);
@@ -32,7 +32,7 @@
    CPU_AGREE_TEXT first) */
 #ifdef CPU_AGREE_TEXT
 static const struct { const char *head, *text; } cpu_agreement[] = {
-    { "", "DRAFT, NOT YET APPROVED.  The CO Search changes the Curve Optimizer (CO) of your processor, core by core, through its "
+    { "", "The CO Search changes the Curve Optimizer (CO) of your processor, core by core, through its "
           "System Management Unit (SMU), to find how far each core can be undervolted. The change lasts until it is undone or "
           "the PC restarts." },
     { "What can go wrong.", "A core that gets too little voltage can make programs crash, freeze the PC or restart it, and "

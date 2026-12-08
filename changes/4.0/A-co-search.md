@@ -11,7 +11,7 @@
 - **One write, through srs-burnerd.** SRS sets one core's CO with RSMU 0x06 on Zen 4 desktop Raphael (one CCD, all 8 cores),
   each set read back on every core; every other CPU is read only. SRS's CO path writes only 0xD5 / 0x06 and never the all-core
   message, MP1 or HSMP. The window and the command line never write the SMU themselves.
-- **A CPU agreement** (a draft until approved) accepted twice: by you (type I ACCEPT; `co-search agree` or the tab) and by
+- **A CPU agreement** (version 1) accepted twice: by you (type I ACCEPT; `co-search agree` or the tab) and by
   the administrator for the service (`srs-burnerd --setup --accept-cpu-agreement=V`), in `cpu.conf`, never in the older
   files. `--set-limit cpu-co-floor=N` sets the lowest CO the service writes (default -30).
 - **Warn, don't refuse:** another SMU program (the service names it), a CPU that still holds the last session's test values
@@ -32,7 +32,7 @@ The pieces, in the order they were built:
 
 **The CPU agreement, `cpu.conf` and the service's set-up options.**
 
-- **`srs-burnerd` has a CPU agreement of its own** (a DRAFT text until the owner approves it): `srs-burnerd --cpu-agreement`
+- **`srs-burnerd` has a CPU agreement of its own** (version 1): `srs-burnerd --cpu-agreement`
   prints it, `--cpu-agreement-version` prints its version, `pkexec srs-burnerd --setup --accept-cpu-agreement=V` accepts it for
   the service. It is written into a new file, `/etc/srs-burner/cpu.conf`, and **never into `srs-burnerd.conf` or `limits.conf`**,
   so going back to SRS 3.2.0 keeps those two files trusted. Given alone it runs the normal set-up and switches nothing off.
@@ -250,7 +250,6 @@ The 3.2.1 list (D1-D6), small fixes from the 3.2.0 release check, first on this 
 - **Suspend during a search** was not tested; do not suspend the PC.
 - **R-m:** Stress & Burnin, the benchmarks and GPU Compute started in another SRS window are held back only by `bench.lock`
   (SRS asks first). This stays until chain B closes it (contract section 10).
-- The agreement text is a draft until the owner approves it.
 - Not built: the "Problems and errors" page does not yet have a CO line for an earlier boot's record (IR-7); the tab and the
   command line show it themselves.
 

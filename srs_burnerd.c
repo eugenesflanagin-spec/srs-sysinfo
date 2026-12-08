@@ -1275,7 +1275,7 @@ static void print_agreement(FILE *f)
 
 _Static_assert(BD_CPU_AGREEMENT_VERSION == CPU_AGREEMENT_VERSION, "the service and the window must show and require the same CPU agreement");
 
-/* (3.3, Task 6) the CPU agreement: DRAFT until the owner approves it (cpu_agree.h) */
+/* (3.3, Task 6) the CPU agreement (cpu_agree.h; version 1, approved by the owner 2026-12-08) */
 static void print_cpu_agreement(FILE *f)
 {
     int i;
@@ -1832,7 +1832,7 @@ static void usage(FILE *f)
         "      --accept-agreement=V\n"
         "                     accept the GPU tuning agreement (V = %d, the version this build shows): unlocks changes\n"
         "      --accept-cpu-agreement=V\n"
-        "                     accept the CPU CO agreement (V = %d, the version this build shows; a DRAFT text until approved): writes\n"
+        "                     accept the CPU CO agreement (V = %d, the version this build shows): writes\n"
         "                     the CPU file. Alone it leaves GPU tuning as it was and switches no program off\n"
         "  --remove           switch the service off and remove its settings and the start-up profile it keeps\n"
         "                     (--user NAME: only that user, and that user's start-up profile)\n"
@@ -1841,7 +1841,7 @@ static void usage(FILE *f)
         "                     (default 0), cpu-co-floor=N (-50 .. 0, default %d; the CPU file), or NAME=default; as root.\n"
         "      --i-accept-the-risk   needed to move a limit past its default (a strong warning is shown)\n"
         "  --agreement        print the GPU tuning agreement\n"
-        "  --cpu-agreement    print the CPU CO agreement (a draft)\n"
+        "  --cpu-agreement    print the CPU CO agreement\n"
         "  --cpu-agreement-version\n"
         "                     print the CPU agreement's version number\n"
         "  --limits           print the limits in force\n"

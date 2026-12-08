@@ -5962,8 +5962,7 @@ and never starts a search.
    accepts it for the service (`pkexec /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=V`, V from
    `srs-burnerd --cpu-agreement-version`; the tab does it for you after an **Administrator step** dialog and the
    system's own password prompt). Accepting it **switches nothing off**. It is kept apart from the GPU agreement, in
-   `/etc/srs-burner/cpu.conf`, so going back to SRS 3.2.0 keeps the older files trusted. The text is a draft until
-   it is approved.
+   `/etc/srs-burner/cpu.conf`, so going back to SRS 3.2.0 keeps the older files trusted.
 2. **SMU programs.** The ryzen_smu driver has **one** command buffer for every program and no lock between them. If
    **ZenTune, ZenSMU, RyzenAdj, ryzen-stabilizator** or a similar program runs, SRS **warns** and lets you choose
    (**Stop it myself first** or **Carry on anyway**; on the command line `--ignore-smu-tool`, or typing `CARRY ON` in a
