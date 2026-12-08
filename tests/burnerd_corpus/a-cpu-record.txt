@@ -1,0 +1,14 @@
+# srs-burnerd CPU CO session
+boot = 0123abcd-4567-89ab-cdef-0123456789ab
+uid = 1000
+token = 0123456789abcdef0123456789abcdef
+pub = 0123456789abcdef
+floor = -30
+cap = 0
+start = 0:-10,1:-10,2:-10,3:-10,4:-10,5:-10,6:-10,7:-10
+cur = 0:-10,1:-10,2:-10,3:-28,4:-10,5:-10,6:-10,7:-10
+phase = applied
+write_core = 3
+write_co = -28
+hb_boot_ms = 123456
+tools = ZenTune

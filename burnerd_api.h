@@ -6,7 +6,8 @@
  * time, the design's write order, a read-back of every value, the earlier values put back on a mismatch. From phase 5
  * on three SESSION requests (burnerd_session.c) and, before every write, the session's gate and the quiet wait. Since
  * the profiles (protocol 1.3) three START-UP PROFILE requests (burnerd_boot.c); since 1.4 (3.0) three FAN requests (bd_write_fan);
- * since 1.6 (3.2) one more READ request, cpu_co_read (cpu_smu.c: the CPU's SMU through the ryzen_smu driver, read only).
+ * since 1.6 (3.2) one more READ request, cpu_co_read (cpu_smu.c: the CPU's SMU through the ryzen_smu driver, read only);
+ * from 4.0 (chain A Task 7) four CPU CO SESSION requests (burnerd_cpu.c: one core's CO per write, every core read back).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNERD_API_H
@@ -18,7 +19,8 @@
 #include <stddef.h>
 
 #define BD_PROTOCOL_MAJOR 1
-#define BD_PROTOCOL_MINOR 6         /* 1.6: cpu_co_read (every CPU core's Curve Optimizer value, read only; cpu-co-read-v1; 3.2);
+#define BD_PROTOCOL_MINOR 7         /* 1.7: the CPU CO session (cpu_co_session_begin, cpu_co_set, cpu_co_heartbeat, cpu_co_session_end;
+                                       cpu-co-tune-v1; status "cpu"; 4.0); 1.6: cpu_co_read (every CPU core's Curve Optimizer value, read only; cpu-co-read-v1; 3.2);
                                        1.5: NVIDIA (gpu_vf_snapshot, gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, memory_offset_mhz;
                                        nvidia-tuning-v1; 3.0, untested on real hardware); 1.4: the fan (gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan; 3.0); 1.1: the six write requests (3.0 phase 3); 1.2: the tuning session and the reset watch (phase 5);
                                        1.3: the start-up profile (set_boot_profile, clear_boot_profile, apply_boot_profile) */
@@ -26,6 +28,12 @@
 /* the version of the GPU tuning agreement this build shows and requires (design 4.3). The settings file must hold
    "agreement = <this>" (written only by srs-burnerd --setup --accept-agreement=<this>) or every write is refused */
 #define BD_AGREEMENT_VERSION 1      /* = BURNER_AGREEMENT_VERSION (burner_agree.h, checked in srs_burnerd.c): the one text the window, the CLI and the service show */
+/* (3.3, Task 6) the version of the CPU CO agreement (cpu_agree.h CPU_AGREEMENT_VERSION, checked in srs_burnerd.c as the GPU pair is):
+   /etc/srs-burner/cpu.conf must hold "cpu_agreement = <this>" (written only by srs-burnerd --setup --accept-cpu-agreement=<this>) or
+   every CPU write is refused. A parameter, never a literal: chain D bumps it to 2 (the unit test is also built with it at 2) */
+#ifndef BD_CPU_AGREEMENT_VERSION
+#define BD_CPU_AGREEMENT_VERSION 1
+#endif
 
 typedef struct {
     char *b;
@@ -35,11 +43,22 @@ typedef struct {
 
 /* what decides whether writes are allowed at all; filled by the service for every request (and again, under the
    write lock, for every write) */
+/* (3.3, Task 6) the CPU part of the gates, filled by the service for every CPU request (bd_gates.cpu): cpu.conf, which no
+   GPU request reads. A GPU request never looks at it */
+typedef struct {
+    int agreement;                  /* the version in cpu.conf; 0 = none (compare with BD_CPU_AGREEMENT_VERSION) */
+    int conf_ok;                    /* cpu.conf is absent (defaults) or present, trusted and valid */
+    char conf_why[300];             /* why not */
+    int floor;                      /* the CPU CO floor in force (BP_CPU_FLOOR_DEFAULT when not set), counts */
+    char floor_source[12];          /* "default" or "file" */
+} bd_cpu_gates;
+
 typedef struct {
     int agreement;                  /* the version in the settings file; 0 = none */
     int limits_ok;                  /* the limits file is absent (defaults) or present, trusted and valid */
     char limits_why[300];           /* why not */
     bp_limits limits;               /* valid when limits_ok */
+    bd_cpu_gates cpu;               /* (3.3) the CPU's: cpu.conf */
 } bd_gates;
 
 typedef struct {

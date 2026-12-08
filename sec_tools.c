@@ -504,6 +504,20 @@ static void s_core_cycler(srs_out *o)
     if (crashed) so_note(o, "Resume it from Benchmarks & Stress > Core Cycler, or with sysreport-search cycle --resume.");
 }
 
+/* 4.0 chain A: the CO Search. A saved report never starts a search and never asks SRS's service (a service request waits for an answer, and a
+   section may be drawn on the window's own thread): it says where the tab is and how to see the last search's record */
+static void s_co_search(srs_out *o)
+{
+    static const int tabs[] = { 160 };
+    so_tabs(o, tabs, 1);
+    so_kv(o, "Status", C_ORANGE, "Not run here");
+    so_kv(o, "Run it", C_PURPLE, "Benchmarks & Stress > CO Search");
+    so_kv(o, "Command line", C_PURPLE, "sysreport-search co-search [--cores ...] [--floor N] [--resume | --start-over]");
+    so_kv(o, "Last search", C_PURPLE, "sysreport-search co-search status (the search record: ~/.local/state/srs/co-search-run.json)");
+    so_note(o, "CO Search (4.0) lowers each core's Curve Optimizer value step by step through SRS's GPU service and tests it under checked loads. "
+               "It is never started by -save, and it asks first (the CPU agreement, its limits, any SMU program running).");
+}
+
 const srs_item sec_tools[] = {
     { "benchmark", "hardware", "CPU Benchmarks", B_LINUX, 0, "built-in Dhrystone 2.1 / Whetstone", s_benchmark, 0, "tools" },
     { "benchmark-ac", "hardware", "Benchmark: all CPUs concurrent", B_LINUX, 0, "built-in", s_b_ac, 0, "tools" },
@@ -542,6 +556,7 @@ const srs_item sec_tools[] = {
     { "all-dev", "hardware", "ALL Devices", B_LINUX, 0, "sysfs + hwdata", s_all_dev, 0, "tools" },
     { "burnin", "tools", "Stress & Burnin", B_LINUX, 0, "built-in burner (CPU) and GPU Burnin", s_burnin, 2000, "tools" },
     { "core-cycler", "tools", "Core Cycler", B_LINUX, 0, "built-in (one core at a time under checked loads; run record ~/.local/state/srs/core-cycler-run.json, machine-check errors from the kernel log)", s_core_cycler, 1000, "tools" },
+    { "co-search", "tools", "CO Search", B_LINUX, 0, "built-in (one core at a time: its Curve Optimizer lowered through srs-burnerd's CPU session and tested under checked loads; search record ~/.local/state/srs/co-search-run.json)", s_co_search, 1000, "tools" },
     { "memory-test", "tools", "Memory Test", B_LINUX, 0, "built-in (RAM tested in a profile of checked steps; run record ~/.local/state/srs/memtest-run.json, machine-check errors from the kernel log)", s_memory_test, 1000, "tools" },
     { "cpu-stress", "tools", "CPU Stress", B_LINUX, 0, "built-in burner", s_burnin, 2000, "tools" },
     { NULL, NULL, NULL, B_LINUX, 0, NULL, NULL, 0, NULL }

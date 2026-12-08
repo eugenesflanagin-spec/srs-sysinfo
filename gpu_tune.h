@@ -242,6 +242,10 @@ int  gtune_expert_withdraw(void);
 int  gtune_agreement_withdraw(void);
 /* paragraph i of the agreement text (burner_agree.h): its text, *head its bold lead-in ("" = none); NULL after the last */
 const char *gtune_agreement_par(int i, const char **head);
+/* 4.0 (A-T9): the settings file's strict version reader and careful writer for another key (cpu_tune.c's "CPU Tuning Agreement"): get =
+   the version of "KEY = V, DATE" (0 = none / no version; date may be NULL), put = write "KEY=value" (NULL = remove it): 0 written, -1 not */
+int  gtune_ini_ver_get(const char *key, char *date, size_t n);
+int  gtune_ini_put(const char *key, const char *value);
 
 /* "Modified from stock" (design 4.5), from the card's own values, whoever set them: 1 = modified (b names what differs
    and, when known, who set it), 0 = factory settings, -1 = not known (no OverDrive table, asleep). The factory memory

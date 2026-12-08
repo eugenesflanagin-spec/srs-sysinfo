@@ -29,11 +29,11 @@ SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.
              sec_os.c sec_gpu.c sec_bus.c sec_tools.c sec_siv.c burner.c bench.c bench_pi.c bench_crypto.c \
              bench_prime.c bench_cachemem.c bench_storage.c bench_os.c bench_compute.c bench_work.c bench_net.c \
              bench_gpu.c bench_gpuburn.c bench_gpucompare.c gpu_vk.c gpu_backend.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c cuda_toolkit.c guide.c cpu_clock.c \
-             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_nvplan.c burner_fan.c burner_live.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c burner_expert.c burner_expert_out.c explain.c cpu_topo.c mce_watch.c cpu_loads.c cycler.c cpu_smu.c core_test.c run_record.c load_gate.c \
+             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_nvplan.c burner_fan.c burner_live.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c burner_expert.c burner_expert_out.c explain.c cpu_topo.c mce_watch.c cpu_loads.c cycler.c cpu_smu.c core_test.c run_record.c load_gate.c co_search.c cpu_smu_msgs.c cpu_tune.c co_run.c \
              memtest_profile.c memtest_algo.c memtest_fault.c memtest_sys.c memtest_engine.c memtest.c memtest_cli.c
 SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h bench_compute.h bench_work.h bench_net.h \
              bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpuburn_vram.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
-             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_nvplan.h burner_fan.h burner_live.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h burner_expert.h explain.h explain_data.inc cpu_topo.h mce_watch.h cpu_loads.h cycler.h cpu_smu.h core_test.h run_record.h load_gate.h \
+             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_nvplan.h burner_fan.h burner_live.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h burner_expert.h explain.h explain_data.inc cpu_topo.h mce_watch.h cpu_loads.h cycler.h cpu_smu.h core_test.h run_record.h load_gate.h co_search.h cpu_smu_msgs.h cpu_tune.h cpu_agree.h co_run.h \
              memtest_profile.h memtest_algo.h memtest_fault.h memtest_sys.h memtest_engine.h memtest.h memtest_builtin.inc
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
@@ -108,8 +108,8 @@ GTKLIBS  := $(shell pkg-config --libs gtk+-3.0 sqlite3)
 POWER    := power.c power_src.c power_model.c power_db.c power_rates.c
 POWERHDR := power.h power_src.h power_model.h power_db.h power_rates.h power_rates_data.inc
 # the GTK GUI's own extra sources (main window: sortable tables, tab lineups, startup manager)
-GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c gpu_tune_profile_gui.c gpu_tune_quick_gui.c lact_api.c gpu_tune_live_gui.c gpu_tune_expert_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c explain_gui.c cycler_gui.c memtest_gui.c
-GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h cycler_gui.h memtest_gui.h
+GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c gpu_tune_profile_gui.c gpu_tune_quick_gui.c lact_api.c gpu_tune_live_gui.c gpu_tune_expert_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c explain_gui.c cycler_gui.c co_search_gui.c agree_dialog.c memtest_gui.c
+GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h cycler_gui.h co_search_gui.h agree_dialog.h memtest_gui.h
 $(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
 	@mkdir -p $(@D)
 	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) -s -o $@ gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
@@ -162,10 +162,10 @@ $(NATIVE)/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDR
 # home folder), with srs-burnerd.socket and srs-burnerd.service; nothing switches them on but "srs-burnerd --setup".
 # (3.0: NVIDIA - burnerd_nvidia.c, burner_nvml.c, burner_nvplan.c; NVML and NVAPI are loaded at run time with dlopen, never
 # linked: -ldl for glibc older than 2.34. Untested on real NVIDIA cards)
-BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c tjson.c
+BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c tjson.c cpu_smu_msgs.c burnerd_cpu.c
 # (3.2: cpu_smu.c, the CPU's SMU read only - cpu_co_read - over cpu_topo.c; tjson.c is in BURNERD and in each test's own list)
-BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c
-BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burnerd_session.h burnerd_boot.h burnerd_watch.h burnerd_nvidia.h burner_card.h burner_plan.h burner_nvplan.h burner_nvml.h burner_fan.h srs.h cpu_smu.h cpu_topo.h tjson.h
+BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c burnerd_cpu.c
+BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burnerd_session.h burnerd_boot.h burnerd_watch.h burnerd_nvidia.h burner_card.h burner_plan.h burner_nvplan.h burner_nvml.h burner_fan.h srs.h cpu_smu.h cpu_topo.h tjson.h cpu_agree.h cpu_smu_msgs.h burnerd_cpu.h
 BD_HARDEN  := -fstack-protector-strong -fstack-clash-protection -fPIE
 BD_LDHARD  := -pie -Wl,-z,relro,-z,now
 burnerd: $(NATIVE)/srs-burnerd
@@ -178,12 +178,14 @@ $(NATIVE)/srs-burnerd: $(BURNERD) $(BURNERDHDR)
 # release build is checked to ignore those switches. Never root, never the real socket, never the real systemctl.
 # Plus the request reader's own checks and a replay of the fuzz seeds (and of mutations of them) under ASan + UBSan.
 TESTSAN := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
-$(DIST)/test/srs-burnerd-test: $(BURNERD) $(BURNERDHDR)
+# (4.0 chain A Task 7) the test build and the unit test also link tests/bcp_ext_stub.c, the stand-in for chain D's use of the
+# CPU session's extension points (registered only with SRS_BURNERD_TEST_EXT=1); the release build never has it
+$(DIST)/test/srs-burnerd-test: $(BURNERD) $(BURNERDHDR) tests/bcp_ext_stub.c
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -DSRS_BURNERD_TEST -o $@ $(BURNERD) -ldl
-$(DIST)/test/burnerd-unit: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -DSRS_BURNERD_TEST -o $@ $(BURNERD) tests/bcp_ext_stub.c -ldl
+$(DIST)/test/burnerd-unit: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR) tests/bcp_ext_stub.c
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/burnerd_unit.c $(BURNERDLIB) tjson.c -ldl
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/burnerd_unit.c $(BURNERDLIB) tjson.c tests/bcp_ext_stub.c -ldl
 # (3.0 phase 6: the search runner's readers too, burner_search.c over tjson.c: they read other programs' text)
 SEARCHLIB  := burner_search.c tjson.c burner_profile.c
 SEARCHHDR  := burner_search.h tjson.h burner_profile.h
@@ -201,9 +203,11 @@ $(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHD
 # tests/burnerd-nvidia-scenarios-test.sh: what happens between two NVML calls of one change (3.0 phase 11 triple check);
 # part of it with the real 20 s / 15 s waits. The conformance run compares srs-burnerd with Tux Burner's service on the same requests: against the
 # recorded answers of tux-burnerd (tests/burnerd_conformance/tux-burnerd.json) here, live with make test-conformance.
-$(DIST)/test/fake-sysfs.so: tests/fake_sysfs.c
+# (4.0, chain A Task 5) it compiles the SMU message tables (cpu_smu_msgs.c) too: the made-up SMU allows exactly what
+# cpu_smu.c may send and logs FORBIDDEN for everything else
+$(DIST)/test/fake-sysfs.so: tests/fake_sysfs.c cpu_smu_msgs.c cpu_smu_msgs.h
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) -O1 -g -shared -fPIC -o $@ tests/fake_sysfs.c -ldl -pthread
+	$(CC) $(WFLAGS) -O1 -g -shared -fPIC -I. -o $@ tests/fake_sysfs.c cpu_smu_msgs.c -ldl -pthread
 test-burnerd: $(DIST)/test/srs-burnerd-test $(DIST)/test/burnerd-unit $(DIST)/test/burnerd-fuzz-replay $(DIST)/test/fake-sysfs.so $(NATIVE)/srs-burnerd $(NATIVE)/sysreport-search
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-fuzz-replay --mutate 20000 tests/burnerd_corpus/*
@@ -325,14 +329,15 @@ $(DIST)/test/gpuburn-vram-unit: tests/gpuburn_vram_unit.c bench_gpuburn.c bench_
 	@mkdir -p $(DIST)/test
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/gpuburn_vram_unit.c bench_gpuburn.c -lpthread
 # 3.2 Core Cycler: CPU topology, machine-check parsing, the checked loads and whole engine runs on a made-up 2-core tree
-# (1 s per load, one CPU loaded at a time; tests/cycler_unit.c stands in for burn_active / gpu_busy)
-$(DIST)/test/cycler-unit: tests/cycler_unit.c cpu_smu.c cpu_smu.h cpu_topo.c cpu_topo.h mce_watch.c mce_watch.h explain.c explain.h tjson.c tjson.h tests/fixtures/mce-amd-zen4-decode.txt tests/fixtures/mce-amd-shared.txt cpu_loads.c cpu_loads.h bench_compute.c bench_compute.h bench_crypto.c bench.h cycler.c cycler.h sec_core.c sec.h plat_posix.c core_test.c core_test.h run_record.c run_record.h
+# (1 s per load, one CPU loaded at a time; tests/cycler_unit.c stands in for burn_active / gpu_busy, and - 4.0, the gate is
+# load_gate.c's - for bench_lock_other)
+$(DIST)/test/cycler-unit: tests/cycler_unit.c cpu_smu.c cpu_smu.h cpu_smu_msgs.c cpu_smu_msgs.h cpu_topo.c cpu_topo.h mce_watch.c mce_watch.h explain.c explain.h tjson.c tjson.h tests/fixtures/mce-amd-zen4-decode.txt tests/fixtures/mce-amd-shared.txt cpu_loads.c cpu_loads.h bench_compute.c bench_compute.h bench_crypto.c bench.h cycler.c cycler.h sec_core.c sec.h plat_posix.c core_test.c core_test.h run_record.c run_record.h load_gate.c load_gate.h
 	@mkdir -p $(DIST)/test
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cycler_unit.c cpu_smu.c cpu_topo.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c cycler.c sec_core.c plat_posix.c core_test.c run_record.c -lm -ldl
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cycler_unit.c cpu_smu.c cpu_smu_msgs.c cpu_topo.c mce_watch.c explain.c tjson.c cpu_loads.c bench_compute.c bench_crypto.c cycler.c sec_core.c plat_posix.c core_test.c run_record.c load_gate.c -lm -ldl
 # (3.2, design 13: cpu_smu.c - the CO read - against the made-up ryzen_smu driver of tests/fake_sysfs.c, preloaded)
-$(DIST)/test/cpu-smu-unit: tests/cpu_smu_unit.c cpu_smu.c cpu_smu.h cpu_topo.c cpu_topo.h tjson.c tjson.h
+$(DIST)/test/cpu-smu-unit: tests/cpu_smu_unit.c cpu_smu.c cpu_smu.h cpu_smu_msgs.c cpu_smu_msgs.h cpu_topo.c cpu_topo.h tjson.c tjson.h
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/cpu_smu_unit.c cpu_smu.c cpu_topo.c tjson.c -pthread
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -Wl,--export-dynamic-symbol=fake_hw_d_write -o $@ tests/cpu_smu_unit.c cpu_smu.c cpu_smu_msgs.c cpu_topo.c tjson.c -pthread
 test-cycler: $(DIST)/test/cycler-unit $(DIST)/test/cpu-smu-unit $(DIST)/test/fake-sysfs.so
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-smu-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cycler-unit
@@ -538,9 +543,10 @@ headers: win64 win32
 clean:
 	rm -rf $(DIST)
 
-.PHONY: test-cycler test-cycler-gui burnerd test-burnerd test-nvidia test-expert test-burner-try test-quick test-search test-find test-vram test-vram-load test-comfort test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean test-load-gate
+.PHONY: test-cycler test-cycler-gui burnerd test-burnerd test-nvidia test-expert test-burner-try test-quick test-search test-find test-vram test-vram-load test-comfort test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean test-load-gate test-co-search co-search-cli test-co-search-gui
 
 # ==== 4.0 chain A ====
+.PHONY: test-burnerd-cpu-v2
 # (Task 3a, A-SHARED) load_gate.c, the one cross-chain load gate (contract section 7), with every lock-file row held by a
 # child process in a scratch state folder; the real run_record.c and bench.c's bench_lock_other, stand-ins for
 # burn_active / gpu_busy / gtr_running (tests/load_gate_harness.c). Starts no load
@@ -549,6 +555,53 @@ $(DIST)/test/load-gate-harness: tests/load_gate_harness.c load_gate.c load_gate.
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/load_gate_harness.c load_gate.c run_record.c bench.c -lm -ldl
 test-load-gate: $(DIST)/test/load-gate-harness
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 tests/load-gate-test.sh $(DIST)/test/load-gate-harness
+# (Task 4) co_search.c, the CO search's decisions: pure (no I/O), so its unit needs nothing made up; with it the CPU SMU
+# read unit (cpu-smu-unit, against the made-up ryzen_smu driver, preloaded), as test-cycler runs it
+$(DIST)/test/co-search-unit: tests/co_search_unit.c co_search.c co_search.h cpu_smu.h cpu_smu_msgs.h cpu_topo.h tjson.c tjson.h
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/co_search_unit.c co_search.c tjson.c
+test-co-search: $(DIST)/test/co-search-unit $(DIST)/test/cpu-smu-unit $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-tune-harness $(DIST)/test/srs-burnerd-test $(DIST)/test/co-run-unit test-burnerd-cpu-v2
+	@bad=$$(grep -l 'cs_smu_writes_enable *(' *.c | grep -v -x -e srs_burnerd.c -e cpu_smu.c); \
+	if [ -n "$$bad" ]; then echo "FAIL: only srs_burnerd.c may switch SMU writes on; also called in: $$bad"; exit 1; fi; \
+	grep -q 'cs_smu_writes_enable();' srs_burnerd.c || { echo "FAIL: srs_burnerd.c does not switch SMU writes on"; exit 1; }; \
+	self=$$(grep -n 'cs_smu_writes_enable *(' cpu_smu.c | grep -v ':void cs_smu_writes_enable(void) {'); \
+	if [ -n "$$self" ]; then echo "FAIL: cpu_smu.c calls cs_smu_writes_enable itself: $$self"; exit 1; fi; \
+	echo "ok    only srs_burnerd.c calls cs_smu_writes_enable (the window and the command line never send an SMU write)"
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/co-search-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-smu-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 tests/cpu-tune-test.sh $(DIST)/test/cpu-tune-harness $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/co-run-unit $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so tests/fake-systemctl.sh
+# (Task 9) cpu_tune.c, the window's and command line's side of the CPU CO session, in a tiny harness (tests/cpu_tune_harness.c) that
+# tests/cpu-tune-test.sh drives against srs-burnerd's test build and the made-up SMU. The harness links gpu_tune.c for gtune_bd_send
+# and the ini helpers; it never opens a socket by itself
+$(DIST)/test/cpu-tune-harness: tests/cpu_tune_harness.c cpu_tune.c cpu_tune.h cpu_agree.h gpu_tune.c gpu_tune.h burner_card.c burner_fan.c burner_plan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c tjson.c runenv.c
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_tune_harness.c cpu_tune.c gpu_tune.c burner_card.c burner_fan.c burner_plan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c tjson.c runenv.c -lm -ldl
+# (Task 6) the same unit built with the CPU agreement's version at 2 (chain D bumps it): t_cpu_conf_version_param reads "cpu_agreement = 1"
+# as "not accepted (version 1; this build needs 2)". The unit never includes cpu_agree.h or srs_burnerd.c, so the macro can differ
+$(DIST)/test/burnerd-unit-cpu-v2: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR) tests/bcp_ext_stub.c
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DBD_CPU_AGREEMENT_VERSION=2 -o $@ tests/burnerd_unit.c $(BURNERDLIB) tjson.c tests/bcp_ext_stub.c -ldl
+# (M-9) that unit's run line lives here, not inside test-burnerd (chains C and D edit test-burnerd too); test-co-search runs it
+test-burnerd-cpu-v2: $(DIST)/test/burnerd-unit-cpu-v2
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-unit-cpu-v2
+# (Task 10) co_run.c, the CO search runner: tests/co_search_unit.c built with -DCO_RUN_UNIT runs whole searches against
+# srs-burnerd's test build on the made-up SMU (the made-up SMU preloaded into the service only), 1 s Integer loads on CPU 0 / 1
+# (owner Q10). It links the Core Cycler's engine (cc_step_seconds, the gate both ways) and the load gate; burn_active,
+# gpu_busy, gtr_running and bench_lock_other are its stand-ins
+CORUNLIB := co_run.c co_search.c cpu_tune.c gpu_tune.c burner_card.c burner_fan.c burner_plan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c tjson.c \
+            runenv.c cycler.c core_test.c run_record.c load_gate.c mce_watch.c explain.c cpu_loads.c bench_compute.c bench_crypto.c sec_core.c plat_posix.c
+$(DIST)/test/co-run-unit: tests/co_search_unit.c $(CORUNLIB) co_run.h co_search.h cpu_tune.h cpu_agree.h cycler.h load_gate.h run_record.h core_test.h mce_watch.h cpu_loads.h sec.h
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DCO_RUN_UNIT -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/co_search_unit.c $(CORUNLIB) -lm -ldl -pthread
+# (Task 12) sysreport-search co-search on the command line: whole searches against srs-burnerd's test build on the made-up SMU
+# (1 s Integer loads, a scratch HOME / state / runtime folder; never the real service or SMU)
+co-search-cli: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/co-search-cli-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+# (Task 13) the CO Search tab under Xvfb on a private bus, against srs-burnerd's test build on the made-up SMU (1 s Integer loads, the
+# fake pkexec; scratch HOME / state / runtime folders; never the real service or SMU)
+test-co-search-gui: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/co-search-gui-test.sh $(NATIVE)/srs-gui $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 
 # ==== 4.0 chain B: Memory Test ====
 # (SRS 4.0 chain B. Every chain-B target lives in this block; the shared lists above are only appended to, by later tasks.)

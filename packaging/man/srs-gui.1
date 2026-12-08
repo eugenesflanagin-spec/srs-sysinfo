@@ -220,7 +220,27 @@ SRS keep the results so far (leaving the tab or closing the window asks first); 
 shutdown, a logout, Ctrl+C) stop a run the same way before SRS ends. It changes no CPU setting. In the classic view it is only the report item. Tested on made\-up cores,
 and with Quick runs on one real PC (see the User Guide, 9.24).
 .PP
-\fBMemory Test\fR (new in 4.0; the Benchmarks & Stress tab after Core Cycler, \fB\-\-gui\-open=memory\-test\fR) tests the
+\fBCO Search (4.0)\fR (the Benchmarks & Stress tab after the Core Cycler, \fB\-\-gui\-open=co\-search\fR) finds, core by core, how far
+each core's Curve Optimizer (CO) can go down and still pass the checked loads, and shows one value per core to type into
+the BIOS. \fBIt writes the CPU\fR through SRS's GPU service \fBsrs\-burnerd\fR(8), one core at a time and read back on every
+core, and puts every core back to its start value when it ends (by itself after 20 s without a sign of life from the
+window); a full restart brings back the BIOS values. It works on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and all
+8 cores and is read only elsewhere (the tab says why). Save your work first: a core with too little voltage can crash the
+PC. The tab: the CPU line and the CO line read from the CPU, \fBLowest CO\fR with \fBChange...\fR (the service's limit, \-30
+by default; asks for the administrator password), the steps, the fixed loads (every checked load the CPU can run, one thread
+of the core), the time estimate, \fBStart search...\fR, \fBStop\fR, \fBSkip the wait\fR, \fBCopy report\fR and \fBGuide\fR, a
+banner after a crash, a Stop or a safety stop (\fBResume\fR, \fBStart over\fR, \fBDismiss\fR), the table (Core, CPUs, BIOS CO,
+Testing, Best so far, Result, Errors, Top clock, Max temp), the result line to type into the BIOS and the verdict.
+\fBStart\fR asks: the CPU agreement (type I ACCEPT; the administrator's acceptance for the service follows in an
+Administrator step), then the limits, the time, the risk, any other SMU program running (\fBStop it myself first\fR /
+\fBCarry on anyway\fR: the result is then never green) and another benchmark. Each value is 2 counts above the first that
+failed, never above the BIOS value, and passed the Standard set and the final round. A safety stop is not resumed; "Check
+the CO values" in red means the start values could not be confirmed back (restart the PC). Closing the window during a search asks
+\fBStop it\fR or \fBKeep running\fR; after Stop it the window waits until the values are confirmed back. One load at a time:
+Start is greyed beside any other SRS load. Tried on one PC; the CO write on made\-up hardware so far (see the User
+Guide, 9.25). In the classic view it is only the report item.
+.PP
+\fBMemory Test\fR (new in 4.0; the Benchmarks & Stress tab after CO Search, \fB\-\-gui\-open=memory\-test\fR) tests the
 RAM itself with SRS's own test patterns and says whether a memory setting is stable. Profile: Quick, Light, Standard
 (the default), Heavy, Extreme, "Extreme, until Stop", your own .srsmt files from ~/.config/srs/memtest/, recent TestMem5
 files, Open TM5 profile... and Open SRS profile...; a TestMem5 file opens a sheet "SRS's tests, laid out like this TestMem5
@@ -243,7 +263,7 @@ error, a real ECC report, a real crash with Resume and the Heavy and Extreme pro
 .BI \-\-gui\-open= PANEL
 Open the named items or tools at start: in the main window an item opens on its page, in the
 classic view as its own panel. For example
-.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab, which opens on Quick tune (NVIDIA cards: on Try a setting): Quick tune, Try a setting with its Fan box, the searches, Profiles with Launch options..., the report, and the live strip under every page), " gputune\-vrm " (3.0: that tab on its expert page Power stages (VRM), after its large warning with one button, OK - only while Options > Show expert GPU pages in SRS Burner is on), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " explain " (3.1: Operating system > Problems and errors with the keyboard in its Explain a line box, in the main window also from the classic view; the menus' Explain an Error...), " gputop " (The Big Top), " traysettings " (Task Manager Settings), " core\-cycler " (3.2: the Core Cycler tab; an item id, so in the classic view its report text), " memory\-test " (4.0: the Memory Test tab; an item id, so in the classic view its report text).
+.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab, which opens on Quick tune (NVIDIA cards: on Try a setting): Quick tune, Try a setting with its Fan box, the searches, Profiles with Launch options..., the report, and the live strip under every page), " gputune\-vrm " (3.0: that tab on its expert page Power stages (VRM), after its large warning with one button, OK - only while Options > Show expert GPU pages in SRS Burner is on), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " explain " (3.1: Operating system > Problems and errors with the keyboard in its Explain a line box, in the main window also from the classic view; the menus' Explain an Error...), " gputop " (The Big Top), " traysettings " (Task Manager Settings), " core\-cycler " (3.2: the Core Cycler tab; an item id, so in the classic view its report text), " co\-search " (4.0: the CO Search tab; an item id, so in the classic view its report text), " memory\-test " (4.0: the Memory Test tab; an item id, so in the classic view its report text).
 .TP
 .B \-\-gui\-tray
 start in the system tray.

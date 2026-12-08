@@ -164,6 +164,11 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     { BDM_RESET_LOCK, "gpu_reset_locked_core_clock", { ID_FIELDS, "override_lact", "session", NULL }, NULL },
     /* 3.2: every CPU core's Curve Optimizer value, read only; no fields (no message ID from the client) */
     { BDM_CPU_CO_READ, "cpu_co_read", { NULL }, NULL },
+    /* 4.0 (chain A Task 7): the CPU CO session; "Core N" and a value only - never a message ID or a core mask */
+    { BDM_CPU_SESSION_BEGIN, "cpu_co_session_begin", { "co_floor", "ignore_smu_tool", "accept_current", NULL }, NULL },
+    { BDM_CPU_SET, "cpu_co_set", { "session", "core", "co", "ignore_smu_tool", NULL }, "session" },
+    { BDM_CPU_HEARTBEAT, "cpu_co_heartbeat", { "session", NULL }, "session" },
+    { BDM_CPU_SESSION_END, "cpu_co_session_end", { "session", NULL }, "session" },
 };
 
 /* "0x1002": 0x and exactly four hex digits, as gpu_capabilities gives the ids */
@@ -270,7 +275,8 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
              "gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings, "
              "gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, tuning_session_end, set_boot_profile, "
              "clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan, gpu_vf_snapshot, "
-             "gpu_apply_locked_core_clock, gpu_reset_locked_core_clock and cpu_co_read)", w);
+             "gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, cpu_co_read, cpu_co_session_begin, cpu_co_set, cpu_co_heartbeat "
+             "and cpu_co_session_end)", w);
     }
     rq->method = methods[m].id;
     rq->fan_full_c = rq->zero_stop_c = BF_NONE;
@@ -345,6 +351,19 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
             rq->zero_rpm = x->type == JV_TRUE;
         } else if (!strcmp(x->key, "zero_rpm_stop_c")) {
             if (!int_field(x, 0, 255, &rq->zero_stop_c)) FAIL("the field zero_rpm_stop_c must be a whole number of C (0 .. 255)");
+        } else if (!strcmp(x->key, "core")) {   /* (4.0) the CPU session: "Core N" */
+            if (!int_field(x, 0, 255, &rq->co_core)) FAIL("the field core must be a whole number from 0 to 255 (Core N as cpu_co_read lists it)");
+        } else if (!strcmp(x->key, "co")) {
+            if (!int_field(x, -50, 50, &rq->co_value)) FAIL("the field co must be a whole number from -50 to 50 (a Curve Optimizer value)");
+        } else if (!strcmp(x->key, "co_floor")) {
+            if (!int_field(x, -50, 0, &rq->co_floor)) FAIL("the field co_floor must be a whole number from -50 to 0");
+            rq->has_co_floor = 1;
+        } else if (!strcmp(x->key, "ignore_smu_tool")) {
+            if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field ignore_smu_tool must be true or false");
+            rq->ignore_smu_tool = x->type == JV_TRUE;
+        } else if (!strcmp(x->key, "accept_current")) {   /* (4.0 Task 8 fix round 1) */
+            if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field accept_current must be true or false");
+            rq->accept_current = x->type == JV_TRUE;
         } else if (!strcmp(x->key, "power_limit_w")) {
             if (!int_field(x, 1, 100000, &rq->want.power_w)) FAIL("the field power_limit_w must be a whole number of watts (1 .. 100000)");
             rq->want.has_power = 1;
@@ -383,6 +402,15 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
     if (rq->method == BDM_VF_SNAPSHOT && !rq->has_pci) FAIL("the field pci is required: gpu_vf_snapshot reads one card's curve");
     if (rq->method == BDM_SESSION_END && !rq->restore) FAIL("the field restore is required: \"start\" or \"keep\"");
     if (BDM_IS_SESSION(rq->method) && rq->method != BDM_SESSION_BEGIN && !rq->has_session) FAIL("the field session is required");
+    if (BDM_IS_CPU(rq->method) && rq->method != BDM_CPU_SESSION_BEGIN && !rq->has_session) FAIL("the field session is required");
+    if (rq->method == BDM_CPU_SET) {   /* both, by name: a missing one is never read as 0 */
+        static const char *const need[] = { "core", "co" };
+        size_t q;
+        for (q = 0; q < 2; q++) {
+            for (i = 0; i < nf; i++) if (!strcmp(f[i].key, need[q])) break;
+            if (i == nf) FAIL("the field %s is required", need[q]);
+        }
+    }
     return 0;
 }
 
@@ -440,3 +468,108 @@ int bd_parse_settings(char *buf, unsigned *uids, int max, int *agreement, const 
     return count;
 }
 
+/* ------------------------------------------------------------------ the CPU file (3.3, Task 6) */
+/* one whole number: an optional sign, digits, blanks around it (and a CR before the newline, as the limits file's reader takes) */
+static int cpu_whole(const char *s, long *v)
+{
+    char *e;
+    while (*s == ' ' || *s == '\t') s++;
+    if (!*s || (*s != '-' && *s != '+' && (*s < '0' || *s > '9'))) return 0;
+    errno = 0;
+    *v = strtol(s, &e, 10);
+    if (errno || e == s || (e == s + 1 && (*s == '-' || *s == '+'))) return 0;
+    while (*e == ' ' || *e == '\t' || *e == '\r') e++;
+    return !*e;
+}
+
+int bd_parse_cpu_conf(char *buf, int *agreement, int *floor, int *floor_set, const char *file, char *why, size_t n)
+{
+    static const char *const reserved[] = { "cpu_ppt_max", "cpu_tdc_max", "cpu_edc_max", "cpu_tctl_max" };   /* chain D's (contract section 10) */
+    char *line, *save = NULL;
+    int seen_res[4] = { 0, 0, 0, 0 }, seen_agr = 0;
+    *agreement = 0;
+    *floor = BP_CPU_FLOOR_DEFAULT;
+    *floor_set = 0;
+    for (line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *p = line, *e, *v;
+        long x;
+        size_t kl, i;
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p || *p == '#' || (*p == '\r' && !p[1])) continue;
+        e = p + strcspn(p, " \t=");
+        kl = (size_t)(e - p);
+        v = e + strspn(e, " \t");
+        if (*v != '=') { snprintf(why, n, "a line of %s is not \"name = value\"", file); return -1; }
+        v++;
+        if (kl == 13 && !strncmp(p, "cpu_agreement", 13)) {
+            if (seen_agr++ || !cpu_whole(v, &x) || x < 1 || x > 1000000) {
+                snprintf(why, n, "cpu_agreement in %s must appear once and be a version number", file);
+                return -1;
+            }
+            *agreement = (int)x;
+            continue;
+        }
+        if (kl == 12 && !strncmp(p, "cpu_co_floor", 12)) {
+            if (*floor_set || !cpu_whole(v, &x) || x > 0 || x < BP_CPU_FLOOR_LOWEST) {
+                snprintf(why, n, "cpu_co_floor in %s must appear once and be a whole number from %d to 0", file, BP_CPU_FLOOR_LOWEST);
+                return -1;
+            }
+            *floor = (int)x;
+            *floor_set = 1;
+            continue;
+        }
+        for (i = 0; i < 4; i++)
+            if (kl == strlen(reserved[i]) && !strncmp(p, reserved[i], kl)) break;
+        if (i < 4) {
+            if (seen_res[i]++ || !cpu_whole(v, &x)) {
+                snprintf(why, n, "%s in %s must appear once and be a whole number", reserved[i], file);
+                return -1;
+            }
+            continue;
+        }
+        snprintf(why, n, "%s has a name srs-burnerd does not know (%.*s)", file, (int)(kl < 40 ? kl : 40), p);
+        return -1;
+    }
+    *why = 0;
+    return 0;
+}
+
+int bd_cpu_agreement_ok(int accepted, int need, char *why, size_t n)
+{
+    if (accepted == need) { if (n) why[0] = 0; return 1; }
+    if (accepted <= 0) snprintf(why, n, "the CPU agreement is not accepted");
+    else snprintf(why, n, "not accepted (version %d; this build needs %d)", accepted, need);
+    return 0;
+}
+
+int bd_cpu_conf_edit(const char *in, size_t inlen, const char *key, const char *value, char *out, size_t outn)
+{
+    size_t kl = strlen(key), o = 0, i = 0;
+    int done = 0;
+#define PUT(p, l) do { if (o + (l) > outn) return -1; memcpy(out + o, (p), (l)); o += (l); } while (0)
+    while (i < inlen) {
+        const char *nl = memchr(in + i, '\n', inlen - i);
+        size_t ll = nl ? (size_t)(nl - (in + i)) + 1 : inlen - i, b = 0;
+        const char *ln = in + i;
+        while (b < ll && (ln[b] == ' ' || ln[b] == '\t')) b++;
+        if (b + kl <= ll && !memcmp(ln + b, key, kl) && (b + kl == ll || ln[b + kl] == ' ' || ln[b + kl] == '\t' || ln[b + kl] == '=' || ln[b + kl] == '\n' || ln[b + kl] == '\r')) {
+            if (value && !done) {
+                char t[120];
+                int tl = snprintf(t, sizeof t, "%s = %s\n", key, value);
+                if (tl < 0 || (size_t)tl >= sizeof t) return -1;
+                PUT(t, (size_t)tl);
+            }
+            done = 1;   /* (a repeated line goes too: the file with two of them was not trusted anyway) */
+        } else PUT(ln, ll);
+        i += ll;
+    }
+    if (value && !done) {
+        char t[120];
+        int tl = snprintf(t, sizeof t, "%s = %s\n", key, value);
+        if (tl < 0 || (size_t)tl >= sizeof t) return -1;
+        if (o && out[o - 1] != '\n') PUT("\n", 1);
+        PUT(t, (size_t)tl);
+    }
+#undef PUT
+    return (int)o;
+}

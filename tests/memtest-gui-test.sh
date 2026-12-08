@@ -5,7 +5,7 @@
 # tests/memtest-lib.sh: mt_run exports SRS_TESTING=1 and the size and checks them before each window or command line starts).
 # A run is a few seconds (a 2 s wait for late errors: a made-up check_interval); the holds are 60 s but always ended by Stop,
 # a signal or a kill. Never a real-size memory test.
-#   - tab-opens: "Memory Test" right after "Core Cycler"; the four boxes; the made-up cores; EDAC not present, DIMM temperature "-"
+#   - tab-opens: "Memory Test" right after "CO Search"; the four boxes; the made-up cores; EDAC not present, DIMM temperature "-"
 #   - dropdown: the 5 built-ins, "Extreme, until Stop", a user .srsmt, a recent TM5 file (SRSDEF.ini [Memory Test]); Standard chosen
 #   - import-sheet: a TestMem5 file's sheet (approximated / Mapped as-is / Not used / skipped); [Use it] selects it and
 #     SRSDEF.ini [Memory Test] lists it first
@@ -319,7 +319,7 @@ gui open
 L=$TMP/gui-open.log
 dmp "$L" 1 >"$TMP/o1"
 has "$TMP/o1" "tab: Memory Test" "the tab is called Memory Test"
-has "$TMP/o1" "before: Core Cycler" "  ... right after Core Cycler"
+has "$TMP/o1" "before: CO Search" "  ... right after the CO Search (tab 5, contract section 3)"
 has "$TMP/o1" "in view: 1" "  ... and --gui-open=memory-test shows it"
 has "$TMP/o1" "boxes: Processor | Memory | Tests | Status" "the four boxes: Processor, Memory, Tests, Status"
 has "$TMP/o1" "2 cores, 4 threads" "the Processor box names the made-up cores"

@@ -420,7 +420,7 @@ where the real SPD data comes from.
 - On exit - what happens at close (save settings in GUI mode, free tables, close panels).
 
 **Healthy / typical values.** On the author's PC, during a full `[all]` save: Elapsed 3.140 s,
-CPU time 0.160 s, 563 items. Elapsed is much larger than CPU time because most of the time is
+CPU time 0.160 s, 564 items. Elapsed is much larger than CPU time because most of the time is
 spent waiting on files and helper tools, not computing.
 
 **Unusual values and what they suggest.** In a full save, Elapsed far above 10-20 s means some
@@ -1118,7 +1118,7 @@ result), srs_info (an Info lookup), srs_findres and srs_hit (Find results), srs_
 and the C types `void *`, `long`, `size_t`. Then Items (how many registered) and Page size.
 
 **Healthy / typical values.** On a 64-bit PC: pointer, long and size_t are 8 bytes; page size
-4096. The author's build: srs_item 64 bytes, 563 items.
+4096. The author's build: srs_item 64 bytes, 564 items.
 
 **Unusual values and what they suggest.** Page size 16384 or 65536: normal on some ARM systems.
 

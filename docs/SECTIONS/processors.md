@@ -197,7 +197,7 @@ package and the driver gives one table, so there is nothing to show.
 
 **In plain words.** Version information about the SMU (the CPU's built-in power-management processor)
 and the `ryzen_smu` driver that talks to it. SRS shows this part without root; the root flag is for the
-SMU mailbox commands, which SRS never sends.
+SMU mailbox commands, which this page never sends.
 
 **What you see.**
 
@@ -210,7 +210,7 @@ SMU mailbox commands, which SRS never sends.
 | PM table version | Layout version of the PM table, in hex and decimal (`pm_table_version`, a binary 32-bit value) | You need this to know what each [PM table](#amd-pm-table) slot means. |
 | PM table size | Size of the PM table in bytes (`pm_table_size`, a binary 64-bit value) | Should match the table dump. |
 
-A closing note says this page is read-only and sends no SMU commands; the Core Cycler's CO read (3.2) sends one read message per core through srs-burnerd ([Core Cycler](tools.md#core-cycler)).
+A closing note says this page is read-only and sends no SMU commands. Two other features talk to the SMU through srs-burnerd, never this page: the Core Cycler's CO read (3.2) sends one read message per core ([Core Cycler](tools.md#core-cycler)), and the CO Search (4.0) writes one core's CO at a time, after the CPU agreement ([CO Search](tools.md#co-search)); A's CO path sends only RSMU 0xD5 and 0x06.
 
 **Healthy / typical values.** On the author's 7800X3D: drv_version 0.1.7, codename 20 (Raphael), mp1_if_version 2,
 pm_table_version 0x00540104 (5505284), pm_table_size 1704. A field shows `-` when the driver does not
@@ -577,7 +577,7 @@ with `nosmt`. Frequency driver `acpi-cpufreq` on a Zen 2+ Ryzen: amd_pstate is n
 `cpu-smu` - Linux data - Needs root data
 
 **In plain words.** The same SMU version page as [AMD SMU](#amd-smu). SIV uses this item for SMU
-mailbox results; SRS shows the read-only version data and never sends mailbox commands.
+mailbox results; SRS shows the read-only version data, and this item never sends mailbox commands (the CO Search, a separate feature, does: [CO Search](tools.md#co-search)).
 
 **What you see.** Identical to [AMD SMU](#amd-smu): driver version, codename, SMU firmware version, MP1
 interface version, PM table version and size, and the read-only note.

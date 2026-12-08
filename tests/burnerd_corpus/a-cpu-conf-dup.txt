@@ -1,0 +1,6 @@
+cpu_co_floor = -30
+cpu_co_floor = -30
+cpu_agreement = 1
+cpu_agreement = 1
+cpu_ppt_max = 1
+cpu_ppt_max = 2

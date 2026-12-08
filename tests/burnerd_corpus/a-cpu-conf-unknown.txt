@@ -1,0 +1,4 @@
+cpu_agreement = 1
+cpu_foo = 3
+agreement = 1
+voltage_floor_mv = -100

@@ -1,0 +1,1 @@
+{"method":"cpu_co_session_begin","co_floor":-20,"ignore_smu_tool":true}

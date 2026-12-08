@@ -36,6 +36,7 @@
 #include "burner_warn.h"
 #include "gpu_tune.h"
 #include "gpu_tune_gui_dlg.h"
+#include "agree_dialog.h"
 #include "gpu_tune_run.h"
 #include "runenv.h"
 #include "perf_autostart.h"   /* srs_spawn_pumped (owner F1: the limit changes through pkexec; owner F4: the one pkexec systemctl call) */
@@ -375,30 +376,8 @@ static void info(bgui *G, const char *title, const char *head, const char *text,
 }
 
 /* ------------------------------------------------------------------ the agreement (Unlock GPU tuning...) */
-typedef struct { GtkWidget *d, *ok, *tick, *entry, *hint; } unlock_t;
-static void unlock_check(GtkWidget *w, gpointer d)
-{
-    unlock_t *u = d;
-    (void)w;
-    gtk_widget_set_sensitive(u->ok, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(u->tick)) &&
-                                    !strcmp(gtk_entry_get_text(GTK_ENTRY(u->entry)), BURNER_AGREEMENT_WORDS));
-}
-
-/* (RTM, the owner's test: Enter in the I ACCEPT field closed the dialog through its default, Cancel, without a word) Enter
-   in the field unlocks when the tick and the words are right; otherwise it only says what is missing and never cancels
-   (as the expert pages' dialog, gpu_tune_expert_gui.c en_activate). The words must match exactly, capital letters too */
-static void unlock_activate(GtkEntry *e, gpointer d)
-{
-    unlock_t *u = d;
-    (void)e;
-    if (gtk_widget_is_sensitive(u->ok)) gtk_dialog_response(GTK_DIALOG(u->d), GTK_RESPONSE_OK);
-    else {
-        gtk_label_set_text(GTK_LABEL(u->hint), "Not yet: tick the box above and type " BURNER_AGREEMENT_WORDS " exactly (capital letters), "
-                                               "then press Enter or Unlock GPU tuning.");
-        gtk_widget_show(u->hint);
-        if (g_tlog) { fprintf(g_tlog, "unlock: Enter in the field - not yet (nothing cancelled)\n"); fflush(g_tlog); }
-    }
-}
+/* (4.0: the dialog itself is agree_dialog.c's, shared with the CO Search tab; it logs the "Enter in the field - not yet" line
+   of the test scripts through srs_agreement_dialog_log) */
 
 /* 3.0, owner F4: the services of the programs that conflict with SRS's GPU service switched off - ONE "pkexec systemctl
    disable --now -- UNITS" (as root: systemctl itself; full paths, no shell), the main loop turning meanwhile (the tuning
@@ -456,54 +435,29 @@ static void on_conflicts_off(GtkButton *b, gpointer d)
 static void on_unlock(GtkButton *b, gpointer d)
 {
     bgui *G = d;
-    GtkWidget *ok = NULL, *dl = dlg_new(G, "Unlock GPU tuning", "_Unlock GPU tuning", &ok), *box = dlg_box(dl), *row;
-    unlock_t u;
+    GtkWidget *extra = NULL;
     gtune_conflicts confl;
-    const char *head, *t;
     char ctext[2400];
-    int i;
+    int ok;
     (void)b;
-    heading(box, BURNER_AGREEMENT_TITLE, 1, 1);
-    for (i = 0; (t = gtune_agreement_par(i, &head)); i++) {
-        GtkWidget *l = dlbl(NULL);
-        char *mk = head[0] ? g_markup_printf_escaped("<b>%s</b> %s", head, t) : g_markup_printf_escaped("%s", t);
-        gtk_label_set_markup(GTK_LABEL(l), mk);
-        g_free(mk);
-        gtk_widget_set_margin_top(l, 6);
-        gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
-    }
     gtune_conflicts_read(G->st, &confl);   /* (3.0, owner F4) the programs SRS needs switched off, above the tick box */
     gtune_conflicts_text(&confl, ctext, sizeof ctext);
     if (ctext[0]) {
         GtkWidget *cl = dlbl(NULL);
+        extra = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
         cls(cl, "burner-section", 1);
         gtk_label_set_text(GTK_LABEL(cl), "Programs that conflict with GPU tuning");
         gtk_widget_set_margin_top(cl, 10);
-        gtk_box_pack_start(GTK_BOX(box), cl, FALSE, FALSE, 0);
-        add_text(box, ctext, 0);
+        gtk_box_pack_start(GTK_BOX(extra), cl, FALSE, FALSE, 0);
+        add_text(extra, ctext, 0);
     }
-    u.d = dl;
-    u.ok = ok;
-    u.tick = gtk_check_button_new_with_mnemonic("I have _read this and I accept the risk.");
-    u.entry = gtk_entry_new();
-    gtk_entry_set_width_chars(GTK_ENTRY(u.entry), 12);
-    gtk_entry_set_activates_default(GTK_ENTRY(u.entry), FALSE);   /* its own Enter: unlock_activate */
-    gtk_widget_set_margin_top(u.tick, 10);
-    gtk_box_pack_start(GTK_BOX(box), u.tick, FALSE, FALSE, 0);
-    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_pack_start(GTK_BOX(row), lbl("Type " BURNER_AGREEMENT_WORDS " (in capital letters) to unlock:", 0, 0), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(row), u.entry, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 4);
-    u.hint = gtk_label_new("");
-    gtk_label_set_xalign(GTK_LABEL(u.hint), 0);
-    gtk_label_set_line_wrap(GTK_LABEL(u.hint), TRUE);
-    gtk_widget_set_no_show_all(u.hint, TRUE);   /* (shown only by unlock_activate: gtd_run shows the rest of the dialog) */
-    gtk_box_pack_start(GTK_BOX(box), u.hint, FALSE, FALSE, 0);
-    g_signal_connect(u.tick, "toggled", G_CALLBACK(unlock_check), &u);
-    g_signal_connect(u.entry, "changed", G_CALLBACK(unlock_check), &u);
-    g_signal_connect(u.entry, "activate", G_CALLBACK(unlock_activate), &u);
-    unlock_check(NULL, &u);
-    if (dlg_run(G, dl) == GTK_RESPONSE_OK) {
+    srs_agreement_dialog_log(g_tlog);
+    page_hold(G);   /* as dlg_run: the page is held while the dialog runs; Cancel when it went away meanwhile */
+    ok = srs_agreement_dialog_ex(top(G), "Unlock GPU tuning", BURNER_AGREEMENT_TITLE, BURNER_AGREEMENT_WORDS, gtune_agreement_par, NULL, &g_dlg, extra);
+    srs_agreement_dialog_log(NULL);   /* the log is this call's only */
+    if (G->dead) ok = 0;
+    page_release(G);
+    if (ok) {
         if (gtune_agreement_set()) info(G, "Unlock GPU tuning", "The agreement could not be saved", "SRS could not write its settings file (SRSDEF.ini). GPU tuning stays locked.", NULL, 1);
         /* (3.0, owner F4) only after the tick and I ACCEPT: the conflicting services off, in one call. The agreement stays saved
            whatever that call gives */

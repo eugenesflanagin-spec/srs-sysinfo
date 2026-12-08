@@ -1,0 +1,58 @@
+/* cpu_agree.h - SRS's CPU Curve Optimizer agreement (3.3, 4.0 chain A, Task 6): ONE text, shown by "srs-burnerd --cpu-agreement"
+ * and "srs-burnerd --setup" and, from the later tasks, by the CO Search window. It mirrors burner_agree.h (the GPU agreement).
+ *
+ * APPROVED: the owner approved these words as version 1 on 2026-12-08 (plan 3.3, Task 16 Step 0, owner Q2 / F27). They are
+ * frozen: any change of the words bumps CPU_AGREEMENT_VERSION, and every user and administrator then accepts again.
+ *
+ * Two acceptances use it, kept apart on purpose, as the GPU agreement's two:
+ *   - the user's own, per user, in SRSDEF.ini (written by the CO Search window, a later task);
+ *   - the administrator's, in /etc/srs-burner/cpu.conf ("cpu_agreement = <version>", written only by pkexec srs-burnerd
+ *     --setup --accept-cpu-agreement=<version>): without it the service refuses every CPU write.
+ * Accepting it switches NOTHING off (the GPU set-up stops Tux Burner's service; this one stops no program: you stop other
+ * SMU programs yourself - the window warns you if one runs).
+ *
+ * The version lives here and nowhere else: srs_burnerd.c checks it against BD_CPU_AGREEMENT_VERSION (burnerd_api.h), and every
+ * text that names the option is built from CPU_ACCEPT_OPT, never typed with a number.
+ *
+ * Text only: no code, no I/O.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef CPU_AGREE_H
+#define CPU_AGREE_H
+
+#define CPU_AGREEMENT_VERSION 1
+#define CPU_STR_(x) #x
+#define CPU_STR(x) CPU_STR_(x)
+/* the administrator's option, built from the version above, for every text that names it */
+#define CPU_ACCEPT_OPT "--accept-cpu-agreement=" CPU_STR(CPU_AGREEMENT_VERSION)
+#define CPU_AGREEMENT_TITLE "Changing the CPU's Curve Optimizer is at your own risk"
+#define CPU_AGREEMENT_WORDS "I ACCEPT"      /* what the user types to unlock */
+
+/* the paragraphs: a bold lead-in (may be "") and the text. NULL-terminated. Only in the files that show it (they define
+   CPU_AGREE_TEXT first) */
+#ifdef CPU_AGREE_TEXT
+static const struct { const char *head, *text; } cpu_agreement[] = {
+    { "", "The CO Search changes the Curve Optimizer (CO) of your processor, core by core, through its "
+          "System Management Unit (SMU), to find how far each core can be undervolted. The change lasts until it is undone or "
+          "the PC restarts." },
+    { "What can go wrong.", "A core that gets too little voltage can make programs crash, freeze the PC or restart it, and "
+          "unsaved work can be lost. Data being written to a disk at that moment can be damaged. Results of calculations can be "
+          "wrong without any error message. A value that passes SRS's tests can still fail under another load, on another day, "
+          "or when the processor is hotter." },
+    { "Warranty.", "The maker of your processor or motherboard may refuse warranty for damage or faults caused by running the "
+          "processor outside its factory settings." },
+    { "Your responsibility.", "SRS is free software and comes with no warranty of any kind (GNU General Public License "
+          "version 3, sections 15 and 16). You decide to use this, and you alone are responsible for what happens. Other "
+          "programs that change the same processor settings can disturb a search: stop them yourself first; SRS warns you "
+          "when it sees one running, and it leaves the choice to you." },
+    { "How to undo.", "When a search ends, or the SRS window it was started from closes, SRS's service puts every core back to "
+          "the value it had when the search began. If a value cannot be put back as it was, SRS says so. Nothing is kept "
+          "across a restart: a full restart of the PC brings back the values of your BIOS." },
+    { "Tested on one PC.", "Reading the CO was checked by its author on one PC (a Ryzen 7 7800X3D). Changing it has so far run "
+          "only on made-up hardware in tests. SRS writes only to "
+          "the processors it knows how to write to, and shows the others read-only. Yours may behave differently." },
+    { NULL, NULL }
+};
+#endif
+
+#endif

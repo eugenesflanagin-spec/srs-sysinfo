@@ -1,0 +1,15 @@
+# srs-burnerd CPU CO session: each core's start value (the BIOS's, or a boot-time tool's) and what SRS has put on it.
+# Written by srs-burnerd before every SMU write; root's only. See man 8 srs-burnerd.
+boot = BOOT
+uid = UID
+token = TOKEN
+pub = PUB
+floor = -30
+cap = 0
+start = 0:-10,1:-10,2:-10,3:-10,4:-10,5:-10,6:-10,7:-10
+cur = 0:-10,1:-10,2:-10,3:-10,4:-10,5:-10,6:-10,7:-10
+phase = open
+write_core = -1
+write_co = 0
+hb_boot_ms = HB
+tools = -

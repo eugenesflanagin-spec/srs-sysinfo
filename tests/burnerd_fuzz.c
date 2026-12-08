@@ -35,6 +35,7 @@
 #include "burnerd_nvidia.h"
 #include "burner_search.h"
 #include "burnerd_boot.h"
+#include "burnerd_cpu.h"
 #include "burner_profile.h"
 #include "burner_live.h"
 #include "burner_expert.h"
@@ -133,6 +134,10 @@ static const char od0[] = "OD_SCLK_OFFSET:\n300Mhz\nOD_MCLK:\n0: 676Mhz\n1: 1375
 
 /* the gates for the fuzz run: the agreement accepted, the default limits (so write requests reach the writer) */
 static void fuzz_gates(bd_gates *g) { g->agreement = BD_AGREEMENT_VERSION; }
+/* (4.0 Task 7) the CPU gates: sometimes the CPU agreement is accepted, so a cpu_co_session_begin reaches the SMU-tool check and the
+   write gate - which refuses (the made-up root has no ryzen_smu driver: read-only, nothing is sent) */
+static int fuzz_cpu_agree;
+static void fuzz_cpu_gates(bd_cpu_gates *g) { g->conf_ok = 1; g->floor = BP_CPU_FLOOR_DEFAULT; g->agreement = fuzz_cpu_agree ? BD_CPU_AGREEMENT_VERSION : 0; }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
@@ -144,7 +149,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t i;
     if (size > BD_MAX_LINE + 16) return 0;
     if (!bd_parse((const char *)data, size, &rq, err, sizeof err)) {
-        if (rq.method < BDM_STATUS || rq.method > BDM_CPU_CO_READ) abort();   /* (3.2: the CO read is the last) */
+        if (rq.method < BDM_STATUS || rq.method > BDM_CPU_SESSION_END) abort();   /* (4.0 Task 7: the CPU CO session's four are the last) */
+        /* (4.0 Task 7) the CPU CO session: "Core N" and a value in range, never a card, a name or a message; a session named */
+        if (BDM_IS_CPU(rq.method) && (rq.has_pci || rq.wake || rq.has_name || rq.co_core < 0 || rq.co_core > 255 || rq.co_value < -50 || rq.co_value > 50 ||
+                                      (rq.has_co_floor && (rq.co_floor < -50 || rq.co_floor > 0)) || (rq.ignore_smu_tool != 0 && rq.ignore_smu_tool != 1))) abort();
+        if (BDM_IS_CPU(rq.method) && rq.method != BDM_CPU_SESSION_BEGIN && !rq.has_session) abort();
+        if (rq.has_co_floor && rq.method != BDM_CPU_SESSION_BEGIN) abort();
+        if ((rq.accept_current != 0 && rq.accept_current != 1) || (rq.accept_current && rq.method != BDM_CPU_SESSION_BEGIN)) abort();   /* (Task 8 fix round 1) */
+        if (!BDM_IS_CPU(rq.method) && (rq.co_core || rq.co_value || rq.has_co_floor || rq.ignore_smu_tool)) abort();
         if (rq.method == BDM_CPU_CO_READ && (rq.has_pci || rq.wake || rq.has_session || rq.has_name)) abort();   /* no fields at all */
         if (rq.method == BDM_VF_SNAPSHOT && !rq.has_pci) abort();
         if (rq.method == BDM_APPLY_LOCK && (!rq.want.has_lock || rq.want.lock_min_mhz < 1 || rq.want.lock_max_mhz < 1 || rq.want.unlock)) abort();
@@ -452,6 +464,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             if (strchr(t, '\r') && nn != -1) abort();
             if (bpf_lact_has(t, NULL, NULL, NULL, 0, NULL) == 1) abort();   /* no name asked for: never "it has it" */
             bb_record_ok(t, w, sizeof w);
+            {   /* (4.0 Task 7) the CPU CO session's record: a trusted one names its fields once each, in range */
+                char cw[300] = "";
+                int r2 = bcp_record_ok(t, cw, sizeof cw);
+                if ((r2 != 0 && r2 != -1) || (r2 && !cw[0])) abort();
+            }
             free(fmt);
         }
         free(t);
@@ -464,9 +481,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         bc.gates = fuzz_gates;
         bc.quiet_ms = 1;  /* else "restore": "start" waits the 15 s after the start of the process ("pending") and the return is never fuzzed */
         bs_configure(&bc);
+        {   /* (4.0 Task 7) the CPU CO session on the same made-up root (no ryzen_smu driver there: never an SMU command) */
+            bcp_conf cc;
+            memset(&cc, 0, sizeof cc);
+            cc.root = root;
+            cc.gates = fuzz_cpu_gates;
+            bcp_configure(&cc);
+        }
     }
     if (!root[0] || root[0] != '/' || !strcmp(root, "/") || !strstr(root, "srs-burnerd-fuzz.")) abort();   /* never the real /sys */
     bs_forget_all();   /* every input starts with no tuning session and no reset events */
+    bcp_forget_all();  /* ... and no CPU CO session */
+    fuzz_cpu_agree = size > 2 && (data[2] & 1);
     rw_forget();
     put_file("sys/class/drm/card0/device/pp_od_clk_voltage", od0, sizeof od0 - 1);
     put_file("sys/class/drm/card0/device/hwmon/hwmon0/power1_cap", "374000000\n", 10);
@@ -617,6 +643,21 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             text[size] = 0;
             k = bd_parse_settings(text, uids, 16, &agr, "fuzz.conf", err, sizeof err);
             if (k > 16 || agr < 0 || (k < 0 && !err[0])) abort();
+            {   /* (3.3, Task 6) and as the CPU file: a trusted result holds only values inside their ranges; an edit keeps the other lines */
+                int ca = -1, cf = 0, cfs = -1;
+                char out[8192];
+                memcpy(text, data, size);
+                text[size] = 0;
+                if (!bd_parse_cpu_conf(text, &ca, &cf, &cfs, "fuzz-cpu.conf", err, sizeof err)) {
+                    if (ca < 0 || ca > 1000000 || cf > 0 || cf < BP_CPU_FLOOR_LOWEST || (cfs != 0 && cfs != 1) || (!cfs && cf != BP_CPU_FLOOR_DEFAULT)) abort();
+                } else if (!err[0]) abort();
+                if (size < 3000) {
+                    int en = bd_cpu_conf_edit((const char *)data, size, "cpu_co_floor", "-40", out, sizeof out);
+                    if (en < -1 || en > (int)sizeof out) abort();
+                    en = bd_cpu_conf_edit((const char *)data, size, "cpu_co_floor", NULL, out, sizeof out);
+                    if (en < -1 || en > (int)size) abort();
+                }
+            }
         }
         free(text);
     }
@@ -654,7 +695,8 @@ int main(int argc, char **argv)
                                               "\"event\":\"step_result\",", "\"verdict\":\"pass\",", "\"tool\":\"srs gpu-burn\",", "\"result\":\"pass\",",
                                               "\"errors\":", "\"max\":{", "\"format\":\"srs-burner-run\",",
                                               "\"format\":\"srs-burner-profile\",", "\"format\":\"srs-burner-result\",", "\"amd\":{", "\"name\":\"x\",",
-                                              "profiles:\n", "  ", "\nuid = 0\n", "applying = ", "state = on", "\"tier\":\"balanced\"," };
+                                              "profiles:\n", "  ", "\nuid = 0\n", "applying = ", "state = on", "\"tier\":\"balanced\",",
+                                              "\"core\":", "\"co\":", "\"co_floor\":", "\"ignore_smu_tool\":true,", "\"accept_current\":true,", "cpu_co_", "\nphase = writing\n", ":-50," };
         unsigned j = rnext() % (unsigned)ns;
         size_t n = lens[j], k, edits = 1 + rnext() % 6;
         memcpy(buf, seeds[j], n);

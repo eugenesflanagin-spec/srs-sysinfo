@@ -3,7 +3,7 @@
 I wanted a Linux version of SIV (System Information Viewer) for myself, so I built one and set out to improve on it along the way. SRS is free and open source for the Linux and open-source community. (SRS is an independent project, not affiliated with SIV or its author.) SIV is the work of Ray Hinchliffe, RH Software (rh-software.com).
 ## How to use this reference
 
-This reference explains **every item SRS can show** - all 563 of them - one by one. For each item it
+This reference explains **every item SRS can show** - all 564 of them - one by one. For each item it
 says, in this order:
 
 1. **In plain words** - what it is, in one to three short sentences.
@@ -612,6 +612,7 @@ The groups are in the same order as SRS's Menu.
 | [ALL Devices](tools.md#all-devices) | `all-dev` | Linux data |
 | [Stress & Burnin (CPU and GPU)](tools.md#stress--burnin-cpu-and-gpu) | `burnin` | Linux data |
 | [Core Cycler](tools.md#core-cycler) | `core-cycler` | Linux data |
+| [CO Search](tools.md#co-search) | `co-search` | Linux data |
 | [Memory Test](tools.md#memory-test) | `memory-test` | Linux data |
 | [CPU Stress](tools.md#cpu-stress) | `cpu-stress` | Linux data |
 

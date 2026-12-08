@@ -2,7 +2,7 @@
 .\" srs-burnerd.8 - SRS Burner's GPU service.
 .\" SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 .SH NAME
-srs-burnerd \- SRS Burner's GPU service: reads graphics card settings and, inside strict limits, changes them; reads the CPU's Curve Optimizer values
+srs-burnerd \- SRS Burner's GPU service: reads graphics card settings and, inside strict limits, changes them; reads the CPU's Curve Optimizer values and, for SRS's CO Search (4.0), sets one core's at a time
 .SH SYNOPSIS
 .B /usr/lib/srs/srs-burnerd
 .br
@@ -10,6 +10,7 @@ srs-burnerd \- SRS Burner's GPU service: reads graphics card settings and, insid
 .RB [ \-\-user
 .IR NAME ]
 .RB [ \-\-accept\-agreement=\fIV\fR ]
+.RB [ \-\-accept\-cpu\-agreement=\fIV\fR ]
 .br
 .B pkexec /usr/lib/srs/srs-burnerd \-\-remove
 .RB [ \-\-user
@@ -20,7 +21,7 @@ srs-burnerd \- SRS Burner's GPU service: reads graphics card settings and, insid
 .RB [ \-\-i\-accept\-the\-risk ]
 .br
 .B /usr/lib/srs/srs-burnerd
-.BR \-\-agreement " | " \-\-limits " | " \-\-paths " | " \-\-version " | " \-\-help
+.BR \-\-agreement " | " \-\-cpu\-agreement " | " \-\-cpu\-agreement\-version " | " \-\-limits " | " \-\-paths " | " \-\-version " | " \-\-help
 .SH DESCRIPTION
 .B srs-burnerd
 is the GPU service of SRS (srs-sysinfo). In plain words: a small program that runs as root in the
@@ -62,6 +63,28 @@ power limit): the voltage offset (undervolt), the core clock offset, the highest
 limit, and it can put a card back to factory settings. On NVIDIA cards (UNTESTED: no NVIDIA card was ever
 used; see NVIDIA) it changes the core and memory clock offsets, the power limit (never above factory) and a
 core clock lock, and it can put the card back to factory settings. Intel cards are only read.
+.PP
+(4.0) For the CO Search the service also holds one
+.B CPU CO session
+(separate from the GPU's): it sets one core's Curve Optimizer value at a time through the ryzen_smu driver, on a Zen 4
+desktop Ryzen 7000 (Raphael) with one CCD and all 8 cores only, with
+\fBcpu_co_session_begin\fR, \fBcpu_co_set\fR, \fBcpu_co_heartbeat\fR and \fBcpu_co_session_end\fR
+(protocol 1.7, ability cpu\-co\-tune\-v1). The CO Search's write path sends only RSMU 0xD5 (read) and 0x06 (set one core); it never
+sends the all\-core message 0x07 or anything on MP1 or HSMP. The client names only "Core N" and a value. Every set is read
+back on every core, the start values go back when the session ends or the client's heartbeat stops for 20 s, and a positive
+value is never written.
+.B CPU changes stay locked
+until the administrator accepts the CPU agreement for the service
+.RB ( "pkexec /usr/lib/srs/srs-burnerd \-\-setup \-\-accept\-cpu\-agreement=" \fIV\fR ,
+V from
+.BR "srs-burnerd \-\-cpu\-agreement\-version" ),
+kept in
+.I /etc/srs-burner/cpu.conf
+(the CPU floor,
+.BR "\-\-set\-limit cpu\-co\-floor=N" ,
+is there too); without it every CPU change request is refused (no\-cpu\-agreement) and the service only reads.
+.B WARNING. Changing the CPU's Curve Optimizer is at your own risk:
+a core with too little voltage can crash or restart the PC and lose unsaved work; a full restart brings back the BIOS values.
 .SH WHAT IT CHECKS BEFORE EVERY CHANGE
 In this order; the first one that fails refuses the whole request and nothing is written:
 .IP 1. 4
@@ -801,11 +824,11 @@ a refusal has
 Read requests:
 .TP
 .B status
-version, protocol (1.6), abilities
+version, protocol (1.7; a client checks 1.7 or later and the abilities), abilities
 .RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ", " amd-tuning-v1 ", "
 .BR amd-lact-gate-v1 ", " amd-sclk-ceiling-v1 ", " amd-limits-file-v1 ", " gpu-reset-defaults-v1 ", "
 .BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ", " boot-profile-v1 ", " fan-curve-v1 ", "
-.BR nvidia-tuning-v1 ", " cpu-co-read-v1 ),
+.BR nvidia-tuning-v1 ", " cpu-co-read-v1 ", " cpu-co-tune-v1 ),
 the start-up profile
 .RB ( """boot_profile""" ", null when none) and " """unclean_shutdown"""
 (null, or {} when an earlier boot ended without a clean stop after a change by SRS; no boot id is given or logged;
@@ -967,7 +990,61 @@ ryzen_smu driver is loaded as the service starts (ReadWritePaths= with "-"); the
 driver is loaded later (a modprobe, a DKMS update) the read fails with "read-only here: the ryzen_smu driver was loaded
 after SRS's GPU service started - restart it once (sudo systemctl restart srs-burnerd.service)" until the service is
 restarted. A message ID, a core or a value in the request is an unknown field;
-there is no CO write (an unknown method).
+a CO write goes only through the CPU CO session below (4.0).
+.TP
+.B cpu_co_session_begin
+(4.0, chain A) [co_floor -50..0] [ignore_smu_tool] [accept_current]: begins the one CPU CO session (separate from the GPU's). It needs the
+CPU agreement in
+.I cpu.conf
+(no-cpu-agreement, cpu-conf-bad; nothing touches the SMU before these), no session after a return that failed in this boot (until a
+retry of it succeeds), over a record that cannot be trusted, or over a kept record
+(cpu-return-failed: restart the PC; the record is never overwritten), one session at a time (cpu-session-active,
+cpu-session-returning), no
+other SMU program running unless the user chose to carry on (smu-tool-running names it; ignore_smu_tool true), a CPU that
+may be written (cpu-read-only with why: only Zen 4 desktop Raphael with one CCD and all 8 cores), a reading of every core
+(co-unreadable), no core still at the last session's test value and no damaged last record (cpu-co-not-reset, see FILES;
+accept_current true keeps the current values as the start values) and its record written (state-unwritable). The session's floor is cpu.conf's, made stricter by co_floor
+only; its cap is 0. The answer: session, id, floor, cap, start (every core's value now), smu_tools, kept_on_disk.
+The service checks the administrator's acceptance (cpu.conf) and the list of allowed users; each user's own acceptance of the CPU agreement
+(SRSDEF.ini) is checked by the window and the command line, not by the service.
+.TP
+.B cpu_co_set
+session, core, co [ignore_smu_tool]: one core's Curve Optimizer value. Refused: no-session, not-yours, no-such-core,
+outside-limits (below the floor or above 0, except the core's own start value; a positive value, and any value for a core
+whose start value is positive, never), smu-tool-new, smu-tool-locked (ZenSMU's
+.I /run/lock/zensmu.lock
+or linux-ryzen-undervolt's
+.I /var/run/ruv.lock
+held for 5 s; both are opened read-only, without blocking and never followed, and never created; only a plain file
+owned by root counts - anything else at that path is named once in the log and not waited for), state-unwritable. The record is written and synced before
+every SMU write; then the set, then EVERY core is read back and compared as a whole (core 0 expected at 0 and read as 0 is
+"not confirmed": an unanswered read gives 0 too). A mismatch, an unreliable read-back or a set error ends the session and
+puts the start values back at once: readback-mismatch or write-failed, with returned and differs (core, want, got).
+.TP
+.B cpu_co_heartbeat
+session: {"state":"open"}. Any request naming the session counts as one, also when it ends. With none for 20 s the
+service's own thread gives the session up and puts the start values back at once (no quiet wait, no client needed). A return
+that failed leaves the session "returning" (every request naming it: cpu-session-returning) and is tried again every 30 s for
+10 minutes; after that it is given up loudly and its record stays. A return never runs on the service's main loop, so
+systemd's watchdog is fed all through it; no try of a return begins more than 6 s after it began.
+.TP
+.B cpu_co_session_end
+session: always puts the start values back (each core whose read value differs, up to 3 tries, every core read back;
+it waits at most 3 s in all for other tools' locks and never writes while one is held by a root process - a lock whose every holder is
+positively identified (/proc/locks read to its end, a live pid, its REAL uid) as not root is ignored for the return and
+logged; a dead pid, an unreadable or cut-short /proc/locks, or any doubt counts as held; a set still refuses any holder):
+returned true and cores, or returned false with why ("restart the PC to get the BIOS values back"). The holder check reads
+/proc/locks within 300 ms and believes at most 4 MB of it; past either, the holder is not known and the lock counts. status
+shows "cpu" (protocol 1.7): agreement, floor, floor_source, write (ok or read-only: the CPU's write gate checked without
+reading the CO, so status never sends an SMU command) and write_why, session (state open or returning, uid, id, floor, cap,
+cores with start and cur), last_return (also core0_unconfirmed, an added field with the protocol minor unchanged: true only when the session moved Core 0 - a set that timed out or got no answer counts - to a value other than its start value, Core 0 started at 0 and the return's read of 0 cannot be told from no answer; ok may still be true, but the start values are then NOT confirmed back), earlier_boot (null, or the record of an EARLIER boot: boot, uid, id, core and co of
+its last write, phase, start, cur, time in UTC). When the state folder cannot be written during a return (a full disk), the
+start values are written anyway, said loudly, and the answer and last_return carry saved false and saved_why ("state not
+saved (disk full?)"; also when the record could not be removed afterwards: it stays, a new session is refused, and the next start
+checks the cores again). Progress is noted for systemd's watchdog after every record write and every set. When the read stays
+unreliable, a return writes every core of the session (but one whose start value is
+positive) back to its start value, on every try. A CPU change never notes "tuned": the GPU start-up profile is not
+skipped because of it.
 .TP
 .B gpu_apply_locked_core_clock
 core_lock_min_mhz, core_lock_max_mhz: lock the core clock.
@@ -1071,6 +1148,26 @@ the user to allow (default: the user who ran pkexec or sudo). With
 take only this user off the list, and remove this user's start-up profile (the running service drops it too);
 the service stays on for the others (and the NVIDIA drop-in, if any, keeps the form the agreement calls for).
 .TP
+.B \-\-accept\-cpu\-agreement=\fIV\fR
+(4.0) With
+.BR \-\-setup :
+accept the CPU Curve Optimizer agreement (V = the version this build shows,
+.B srs-burnerd \-\-cpu\-agreement\-version
+prints it; another number is refused). It is the administrator's acceptance for the CPU, kept in its own file
+.I /etc/srs-burner/cpu.conf
+(line
+.BR "cpu_agreement = V" ),
+never in the two older files, so a 3.2 service keeps trusting them. Given alone, the set-up is the normal one (the user,
+the socket) but it prints no GPU agreement and no "changes stay locked" notice, leaves GPU tuning as it was and
+switches NOTHING off: Tux Burner's service is neither named nor stopped, and other tools that change the CPU's settings
+are yours to stop. An existing
+.B cpu_co_floor
+line and every other line of the file stay byte for byte (chain D's
+.BR cpu_ppt_max ", " cpu_tdc_max ", " cpu_edc_max ", " cpu_tctl_max
+included). A
+.I cpu.conf
+that is not trusted (see FILES) is not changed.
+.TP
 .B \-\-remove
 Switch the service off
 .RB ( "systemctl disable \-\-now srs-burnerd.socket" ", " "systemctl stop srs-burnerd.service" )
@@ -1081,6 +1178,19 @@ When a tuning session was open (its record
 is in the state folder after the stop), it prints a WARNING: the card keeps the values SRS was trying, its start
 values are NOT put back, a restart of the PC brings back its factory settings (or LACT's); the session's record is
 removed, so a later \-\-setup does not write to the card by itself.
+(4.0) It also takes
+.B cpu_agreement
+out of
+.I cpu.conf
+and keeps everything else in it (the CPU floor, chain D's limit lines) as it keeps the limits file, and says so; the file goes
+only when nothing but srs-burnerd's own comment is left in it (an administrator's own comments keep it). Two writers of
+.I cpu.conf
+never mix: each holds a lock on the settings folder (flock) while it reads, edits and renames the file. When a CPU session was open (its record
+.I cpu-co-session
+is in the state folder) it prints a WARNING first: "a CPU session is open; restart the PC to be sure the BIOS values are back";
+it then removes the records
+.IR cpu-co-session ", " cpu-co-prev " and " cpu-co-bad
+and says so.
 First of all it removes the unit's NVIDIA drop-in
 .RI ( /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf ,
 and its folder when that is empty) and runs
@@ -1096,7 +1206,20 @@ Move one of the limits:
 .B allow-lact-override=0|1
 (whether "test anyway" while LACT runs is honoured; default 0), or
 .IB NAME =default
-to put it back. There is no power-limit setting: the power limit is never above the card's own maximum.
+to put it back. (4.0)
+.BI cpu-co-floor= N
+is the CPU's Curve Optimizer floor, the deepest value a CPU search may write (\-50 .. 0, default \-30). It lives in
+.I cpu.conf
+(line
+.BR cpu_co_floor ),
+never in the limits file: the window's Limits dialog and
+.I limits.conf
+know only the three GPU limits. Below \-30 (past the default) it shows the strong warning and needs
+.BR \-\-i\-accept\-the\-risk ,
+as the GPU floor does; this is the administrator's limit, a window may only ask for a stricter floor for one search.
+A value of \-30 or
+.B cpu-co-floor=default
+removes the line. There is no power-limit setting: the power limit is never above the card's own maximum.
 Must run as root (pkexec: the administrator password is the proof that a person asked). Making a limit
 stricter needs nothing more. Moving it past its default shows a strong warning and needs
 .BR \-\-i\-accept\-the\-risk ;
@@ -1118,8 +1241,14 @@ writes the limits file itself and keeps no password.
 .B \-\-agreement
 Print the GPU tuning agreement.
 .TP
+.B \-\-cpu\-agreement
+(4.0) Print the CPU Curve Optimizer agreement and how to accept it.
+.TP
+.B \-\-cpu\-agreement\-version
+(4.0) Print the CPU agreement's version number alone (the test scripts read it; no text names the number by hand).
+.TP
 .B \-\-limits
-Print the limits in force and where each comes from (needs no root).
+Print the limits in force and where each comes from, the CPU floor (cpu-co-floor) and whether the CPU agreement is accepted (needs no root).
 .TP
 .B \-\-paths
 Print the socket, the settings and limits files and the system folder this program uses, and whether it
@@ -1217,6 +1346,24 @@ Missing: the defaults. It must pass the same checks as the settings file; a file
 a link, an unknown name or a value out of bounds locks every change (code
 .BR bad-limits ).
 .TP
+.I /etc/srs-burner/cpu.conf
+(4.0) the CPU file, written by
+.B \-\-setup \-\-accept\-cpu\-agreement
+and
+.BR "\-\-set\-limit cpu\-co\-floor" :
+.BI "cpu_agreement = " V
+and/or
+.BI "cpu_co_floor = " N
+(\-50 .. 0), each at most once, and the four keys 4.0's chain D reserves
+.RB ( cpu_ppt_max ", " cpu_tdc_max ", " cpu_edc_max ", " cpu_tctl_max ,
+whole numbers, each at most once; this version ignores their values). It is trusted only under the same checks as the
+limits file: in a folder only root may write, a plain file (no symbolic link), owned by root, writable by root only, no
+NUL byte, at most 4096 bytes, and only the keys above. Otherwise the service refuses every CPU change,
+.B \-\-limits
+says why, and
+.BR \-\-set\-limit " and " \-\-setup
+leave it as it is. Missing: no CPU agreement, floor \-30. The two older files never hold any of these keys.
+.TP
 .I /var/lib/srs-burnerd/session
 .TQ
 .I /var/lib/srs-burnerd/start-PCI
@@ -1228,6 +1375,31 @@ boot's id (0600, written by the service only).
 .I /var/lib/srs-burnerd/tuned
 the start-up profile, and the note that the service changed a card in this boot (with the clean stop at shutdown),
 for the start-up profile's unclean-shutdown guard (0600; see THE START-UP PROFILE).
+.TP
+.I /var/lib/srs-burnerd/cpu-co-session
+.TQ
+.I /var/lib/srs-burnerd/cpu-co-prev
+.TQ
+.I /var/lib/srs-burnerd/cpu-co-bad
+(4.0) the open CPU CO session (its user, its start values and what SRS has put on each core, written before every SMU write;
+0600, the service's only). At the service's start, the record of THIS boot brings the session back (its client has 20 s to
+answer, else the start values go back; a session whose return had failed is tried again at once). The record of an EARLIER boot
+means the PC went down while SRS had changed a CO: it becomes
+.I cpu-co-prev
+(nothing is written at the start), shown in status as earlier_boot. A new boot id does not prove the CPU was reset (a kexec keeps
+the CO), so SRS checks at the next begin, of any user, with the reading begin takes anyway: while a core still reads that
+record's test value (or the value of its last write, in any phase), begin is refused cpu-co-not-reset (not_reset names the
+cores) unless the user chose to keep the current values as the start values (accept_current true). The record's whole evidence
+(user, session, phase, last write, the cores still at test values) is logged on every such choice and before the record is
+cleared. The record's owner's begin clears it (with accept_current when cores still match), and so does root's accept_current;
+another user's accept_current begins but keeps the record (that user is not asked again until the service restarts). A
+.I cpu-co-prev
+that cannot be used is moved to
+.I cpu-co-bad
+(never taken as no record). A record that cannot be trusted is never used: of an earlier boot (its boot line says so) it is moved aside to
+.IR cpu-co-bad ,
+and the next begin needs accept_current too (nothing can be compared); otherwise it is left as it is, status says so
+(last_return), and no CPU session begins (restart the PC; remove it by hand if it stays after the restart).
 .TP
 .I /var/lib/srs-burnerd/fan-staged
 the cards marked fan-staged in this boot, with the boot's id (0600; see THE FAN); removed when no card is marked.
@@ -1272,6 +1444,8 @@ factory, injected failures). Only that build reads the test switches (SRS_TESTIN
 SRS_BURNERD_SOCKET, SRS_BURNERD_CONFIG, SRS_BURNERD_SYSTEMCTL, SRS_BURNERD_STATE, SRS_BURNERD_TEST_UEVENTS \(em a
 text file of made-up kernel device events read instead of the netlink socket, which the test build never opens \(em
 SRS_BURNERD_TEST_HEARTBEAT_MS, SRS_BURNERD_TEST_QUIET_MS, SRS_BURNERD_TEST_STALE_MS, SRS_BURNERD_TEST_GIVE_UP_MS,
+and for the CPU CO session SRS_BURNERD_TEST_CPU_RETRY_MS (how often a failed return is tried again),
+SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER, SRS_BURNERD_TEST_LOCK_OWNER_UID and SRS_BURNERD_TEST_EXT (and SIGUSR2),
 and for NVIDIA SRS_BURNERD_TEST_NVML_LIB / SRS_BURNERD_TEST_NVAPI_LIB \(em an absolute stand-in library, nothing
 without one \(em, SRS_BURNERD_TEST_DROPIN \(em where \-\-setup writes the NVIDIA drop-in \(em and
 SRS_BURNERD_TEST_CAPDROP=1 \(em try the capability drop at the start, which the test build, having no capability,
