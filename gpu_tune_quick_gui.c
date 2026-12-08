@@ -1835,7 +1835,12 @@ static gboolean script_tick(gpointer d)
     else if (!strcmp(cmd, "shot")) shot(dl ? dl : gtk_widget_get_toplevel(Q->page), a1);
     else if (!strcmp(cmd, "shot-page")) {   /* the whole page, also the part below the fold (the guide's picture) */
         GtkWidget *vp = gtk_bin_get_child(GTK_BIN(Q->page)), *c = vp && GTK_IS_BIN(vp) ? gtk_bin_get_child(GTK_BIN(vp)) : NULL;
-        int w = c ? gtk_widget_get_allocated_width(c) : 0, h = c ? gtk_widget_get_allocated_height(c) : 0;
+        GtkWidget *top = gtk_widget_get_toplevel(Q->page);
+        int w, h;
+        /* a layout still pending is done first (as the other shot hooks): drawing a widget whose size is not given out yet is a GTK CRITICAL */
+        if (gtk_widget_is_toplevel(top) && GTK_IS_CONTAINER(top)) gtk_container_check_resize(GTK_CONTAINER(top));
+        w = c ? gtk_widget_get_allocated_width(c) : 0;
+        h = c ? gtk_widget_get_allocated_height(c) : 0;
         if (w > 1 && h > 1) {
             cairo_surface_t *sf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
             cairo_t *cr = cairo_create(sf);
