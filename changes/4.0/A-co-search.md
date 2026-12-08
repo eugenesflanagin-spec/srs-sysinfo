@@ -227,7 +227,8 @@ The 3.2.1 list (D1-D6), small fixes from the 3.2.0 release check, first on this 
 ### Known limits
 
 - **One PC tested.** The CO read and a first CO write (one core, one step toward 0 and back) were checked on one real PC (see
-  Checked on real hardware); a full search has not yet run on real hardware. It is one machine with one kind of processor.
+  Checked on real hardware), and so was a short search on that one core; a full 8-core search has not yet run on real
+  hardware. It is one machine with one kind of processor.
 - **Dragon Range (laptop Ryzen) is read only** (owner Q8), and so is a two-CCD CPU.
 - **A Raphael with fewer than 8 cores in its CCD** (Ryzen 5 7600X / 7600 / 7500F) is read only (V1): which physical slot is
   which core is not verified.
@@ -268,4 +269,8 @@ The 3.2.1 list (D1-D6), small fixes from the 3.2.0 release check, first on this 
 - The CO **write** was checked on the same Ryzen 7 7800X3D on 2026-12-08 (`sysreport-search co-search --check-write 7`): with
   the BIOS at -25 / -26 / -27 / -27 / -26 / -25 / -25 / -25, core 7 went from -25 to -24 and back to -25, every core was read
   before, between and after, only core 7 changed (raw `0xFFFFFFE7` -> `0xFFFFFFE8` -> `0xFFFFFFE7`), every core read its start
-  value at the end and no machine-check error was logged. A short real search (one core, with the owner watching) is next.
+  value at the end and no machine-check error was logged.
+- A short **search** on the same PC on 2026-12-08 (`sysreport-search co-search --cores 7 --floor -28`, the owner watching, 27
+  minutes with the wait for late errors): core 7 passed -25 (Standard), -27 and -28 (Quick) and -28 again (Standard), so it was
+  found at -28, the floor it was given; 0 machine-check errors; every core read its start value at the end. A full 8-core
+  search has not yet run on real hardware.

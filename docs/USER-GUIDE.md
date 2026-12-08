@@ -6109,7 +6109,8 @@ resumable. All options: [CLI reference](CLI-REFERENCE.md#co-search---find-each-c
 The search was built and tested against a made-up CPU, a made-up `ryzen_smu` driver and a made-up service (core by
 core, with crashes, Stop and Resume), and **its CO read was checked on one real PC, a Ryzen 7 7800X3D**
 ([9.24](#the-co-read-from-the-cpu)). **A first CO write was checked on the same PC: one core moved one step toward 0 and
-back, every core was read back, and only that core changed.** A full search has not yet run on real hardware. Even then it is one machine with one kind of processor. On yours the message might not do
+back, every core was read back, and only that core changed.** A short search on that one core ran there too (from -25 down to the floor it was given, -28,
+which passed); a full 8-core search has not yet run on real hardware. Even then it is one machine with one kind of processor. On yours the message might not do
 the same, which is why every write is read back on every core and a mismatch ends the search with the values put back.
 
 #### What it does not do

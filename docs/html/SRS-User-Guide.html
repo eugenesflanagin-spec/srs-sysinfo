@@ -11458,11 +11458,13 @@ crashes, Stop and Resume), and <strong>its CO read was checked on one
 real PC, a Ryzen 7 7800X3D</strong> (<a
 href="#user-guide--the-co-read-from-the-cpu">9.24</a>). <strong>A first CO write was
 checked on the same PC: one core moved one step toward 0 and back, every
-core was read back, and only that core changed.</strong> A full search
-has not yet run on real hardware. Even then it is one machine with one
-kind of processor. On yours the message might not do the same, which is
-why every write is read back on every core and a mismatch ends the
-search with the values put back.</p>
+core was read back, and only that core changed.</strong> A short search
+on that one core ran there too (from -25 down to the floor it was given,
+-28, which passed); a full 8-core search has not yet run on real
+hardware. Even then it is one machine with one kind of processor. On
+yours the message might not do the same, which is why every write is
+read back on every core and a mismatch ends the search with the values
+put back.</p>
 <h4 id="user-guide--what-it-does-not-do-1">What it does not do</h4>
 <ul>
 <li>It never changes the BIOS. It never writes a positive CO or an
