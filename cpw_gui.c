@@ -1156,6 +1156,7 @@ int cpw_closing(void)
     return r;
 }
 void cpw_check_running(int running) { g_atomic_int_set(&g_check_run, running ? 1 : 0); }
+int cpw_check_active(void) { return g_atomic_int_get(&g_check_run); }
 void cpw_co_refresh(void)
 {
     if (!W.th) return;

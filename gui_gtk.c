@@ -41,6 +41,7 @@
 #include "load_gate.h"   /* lg_ask(LG_MEMTEST): another SRS's benchmark is asked about */
 #include "cpu_tuning_gui.h"   /* 4.0: the CPU Tuning window */
 void cpw_shutdown(void) __attribute__((weak));   /* 4.0 D (cpw_gui.h): weak, so C's test builds without D's pages link */
+int cpw_check_active(void) __attribute__((weak));   /* 4.0 D (cpw_gui.h): weak, as cpw_shutdown (C's test builds have no D pages) */
 #include "cycler.h"   /* cc_active: one load at a time */
 #include <glib-unix.h>   /* g_unix_signal_add: SIGTERM / SIGHUP / SIGINT end a Core Cycler run as Stop does */
 #include "gpu_tune_run.h"   /* gtr_running: an SRS Burner search (the Core Cycler waits for it) */
@@ -3410,6 +3411,7 @@ static const char *load_running(void)
     if (burn_active()) return "Stress & Burnin";
     if (cc_active()) return "Core Cycler";   /* 3.2 */
     if (ctw_checks_busy()) return "A CPU check";   /* (4.0 integrator, named exception: a CPU check is a load, so bench.lock stays held) */
+    if (cpw_check_active && cpw_check_active()) return "A CPU check";   /* (4.0 integrator, named exception: D's Check this CO run is a load, so bench.lock stays held) */
     if (cor_active()) return "CO Search";   /* 4.0 A */
     if (mtest_active()) return "Memory Test";   /* 4.0 */
     return NULL;

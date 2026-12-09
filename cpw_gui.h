@@ -94,6 +94,9 @@ int  cpw_ask_here(const char *title, const char *text, const char *no, const cha
 /* (fix round 1, C1) a Check this CO run is going (1) or over (0): every D page's Apply / Set / Profile apply is greyed for the WHOLE run
    (cpw_gate_why), and the worker refuses a change that was queued anyway. Back to BIOS values is never gated */
 void cpw_check_running(int running);
+/* (Task 14 fix round 3) 1 while a Check this CO run goes: gui_gtk.c's load_running() counts it as a load (named exception, weak there), so the
+   main window keeps this process's bench.lock for the whole run, the instant between its two parts and its last moment included */
+int  cpw_check_active(void);
 /* tests: the page's lines, its script commands (co, co-tick, co-press, co-closewin; 1 = handled) and waits (wait-co, wait-check-phase, wait-check-done) */
 void cpwc_dump(FILE *f);
 int  cpwc_script(const char *cmd, const char *a1, const char *rest, FILE *log);

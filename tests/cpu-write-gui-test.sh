@@ -585,7 +585,9 @@ def held(path):   # read /proc/locks only (a probe that took the lock could dist
         return 0
     key = "%02x:%02x:%d" % (os.major(st.st_dev), os.minor(st.st_dev), st.st_ino)
     try:
-        return int(any(l.split()[5] == key for l in open("/proc/locks") if len(l.split()) > 5))
+        # (fix round 3) only an EXCLUSIVE flock (WRITE) is a run holding its lock; the load gate's probes (rr_lock_busy, rr_lock_share) take a
+        # SHARED one (READ) for an instant, and counting those made a free lock look held after the run had ended
+        return int(any(f[1] == "FLOCK" and f[3] == "WRITE" and f[5] == key for f in (l.split() for l in open("/proc/locks")) if len(f) > 5))
     except OSError:
         return 0
 def own():
