@@ -82,6 +82,8 @@ ALLOW = [(f, EARLIER, "says that SRS 2.7 and earlier releases were GPL-2.0-or-la
     ("CREDITS.md", r"Linux kernel's amdgpu driver", "licence of the Linux kernel (facts only: file formats and message wording, no code copied)"),
     ("CREDITS.md", r"The Linux kernel source \(|NVIDIA's open GPU kernel modules", "licence of the Linux kernel / NVIDIA's open kernel modules (3.1: read for the explanations' message texts; facts only, no code copied)"),
     ("CREDITS.md", r"QTuxTimings|TuxTimings", "licence of the TuxTimings kernel module (facts only, never loaded or shipped by SRS)"),
+    ("CREDITS.md", r"^\| zenthusiast by linuxxxer", "licence of zenthusiast (4.0 chain D: limit units and PM-table positions as a second source; facts only, no code copied)"),
+    ("CREDITS.md", r"^\| The Linux kernel source and documentation \(", "licence of the Linux kernel (4.0 chain D: what the cpufreq / amd_pstate files mean; facts only, no code copied)"),
     ("CREDITS.md", r"Linux System Audit|\bLSA\b", "Cache & Memory engine from LSA, the author's own GPL-2.0-or-later project"),
     ("CHANGELOG.md", r"Linux System Audit|\bLSA\b", "Cache & Memory engine from LSA, in the 3.0 entry"),
     ("EVIDENCE.md", r"Linux System\s+Audit|\(LSA\)|\bLSA\b", "provenance of the Cache & Memory engine (LSA, GPL-2.0-or-later)"),
