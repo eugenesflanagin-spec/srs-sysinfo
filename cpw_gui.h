@@ -64,6 +64,7 @@ typedef struct {
     /* (Task 14) A's CO read (gtune_cpu_co, in the worker): the values before a session, and the Core Cycler's CO line of a Check run */
     int co_gen;                              /* goes up with every reading (0 = none yet) */
     cs_read co;
+    char co_skip[64];                        /* the SMU program the last read on its own was skipped for ("" = it was made) */
 } cpw_view;
 const cpw_view *cpw_view_get(void);
 /* why a change of this kind cannot be made now ("" = it can): kind 0 limits, 1 boost / EPP / highest clock, 2 CO */

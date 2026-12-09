@@ -389,7 +389,6 @@ static void cc_finish(void)
         else if (r->state == CC_SKIP) l += (size_t)snprintf(t + l, sizeof t - l, "skipped (%s)", r->why[0] ? r->why : "not run");
         else l += (size_t)snprintf(t + l, sizeof t - l, "not run%s%s%s", r->why[0] ? " (" : "", r->why, r->why[0] ? ")" : "");
     }
-    if (cs.stopped && l < sizeof t) snprintf(t + l, sizeof t - l, " (stopped: %s)", P.stop_why[0] ? P.stop_why : "Stop was pressed");
     snprintf(P.sw + strlen(P.sw), sizeof P.sw - strlen(P.sw), "; %s", t);
     snprintf(P.sdet + strlen(P.sdet), sizeof P.sdet - strlen(P.sdet), "%sCore Cycler: %s", P.sdet[0] ? "\n" : "", cs.status);
     if (col == C_RED) P.sev = 2;
@@ -472,6 +471,17 @@ static void on_check(GtkButton *b, gpointer d)
              c.ncores == 1 ? "" : "s", list, ssecs, (secs + 59) / 60, (secs + 59) / 60 == 1 ? "" : "s");
     if (!cpw_ask_here("Check this CO", q, "Cancel", "Start")) { snprintf(P.status, sizeof P.status, "Not started."); P.sev = 0; cpwc_refresh(); return; }
     if (cpw_closing() || P.run) return;
+    {   /* a benchmark of THIS SRS window holds bench.lock (lg_* count only another process's): refused, as the Core Cycler tab's Start does */
+        char who[100] = "";
+        int pid = 0;
+        bench_lock_other(who, sizeof who, &pid);
+        if (pid == (int)getpid()) {
+            snprintf(P.status, sizeof P.status, "Not started: %s is running in this SRS window; wait for it or press Stop on its page.", who[0] ? who : "a benchmark");
+            P.sev = 1;
+            cpwc_refresh();
+            return;
+        }
+    }
     why[0] = 0;
     rc = cpk_start(&c, why, sizeof why);   /* C's gate: cpu-check.lock, lg_blocked, lg_ask */
     if (rc == CPK_ASK) {   /* warn, don't refuse: ask, naming the other load, and start again with asked = 1 */
@@ -628,7 +638,11 @@ void cpwc_refresh(void)
     gtk_label_set_text(GTK_LABEL(P.range), t);
     if (gate[0]) markup(P.reason, "#d9730d", gate);
     else if (v->quiet > 0) markup(P.reason, "#d9730d", v->quiet_why);
-    else if (!P.nrow && v->co.state != COS_UNREAD && v->co.state != COS_OK && !v->open) {
+    else if (v->co_skip[0] && !v->open) {   /* as the Per core tab: no read on its own beside another SMU program */
+        snprintf(t, sizeof t, "CO: not read while another SMU program runs (%s)%s", v->co_skip,
+                 P.nrow ? "; the values shown are from the last read." : ". SRS reads it again once a minute; close that program to set the CO here.");
+        markup(P.reason, "#d9730d", t);
+    } else if (!P.nrow && v->co.state != COS_UNREAD && v->co.state != COS_OK && !v->open) {
         cs_line(&v->co, t, sizeof t);
         markup(P.reason, "#d9730d", t);
     } else markup(P.reason, NULL, "");

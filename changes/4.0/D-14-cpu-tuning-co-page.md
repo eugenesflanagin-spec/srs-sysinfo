@@ -3,7 +3,8 @@ The CPU Tuning window's Curve Optimizer tab can now set each core's CO live, and
 - **Set the CO by hand.** One row per core: Start (BIOS), Now, **Set to** and a tick. Set to runs from the session floor (the
   lowest the administrator allows; SRS's service says it) to 0. A value above 0 is refused in the cell: "SRS never sets a CO
   above 0". The core's own start value is always taken: that is its way back. Below the floor the cell says "lowest -30 (the
-  administrator's limit)". A refused cell sends nothing.
+  administrator's limit)". A refused cell sends nothing. Before a session the values come from SRS's CO read, which is not made
+  on its own while another SMU program (such as ZenTune) runs; the page then says so.
 - **Apply** sends only the cores that change, those moving toward 0 first, through SRS's GPU service. It asks the same questions
   as the Limits tab, and the session bar says "core 3 CO -12". Back to BIOS values puts the start values back.
 - **Greyed, with the reason,** while a CO search or another SRS load runs ("Change CPU settings between tests: ...").

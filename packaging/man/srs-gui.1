@@ -223,7 +223,8 @@ change goes through srs\-burnerd; the start values come back on Back to BIOS val
 SIGINT, and by the service itself about 20 s after the window stops answering. Curve Optimizer: every core's CO read from the CPU in a
 background thread, and \fBOpen CO Search\fR when this SRS has the CO search (it goes to that tab of Benchmarks & Stress; there is no second
 search here). Under it (4.0, live changes, the same session bar): one row per core with Start (BIOS), Now, \fBSet to\fR and a tick. Set to
-runs from the session floor (the lowest the administrator allows, from the service) to 0; a value above 0 is refused in the cell ("SRS never
+runs from the session floor (the lowest the administrator allows, from the service) to 0 (before a session the values come from the CO
+read, which is not made on its own while another SMU program runs); a value above 0 is refused in the cell ("SRS never
 sets a CO above 0"), except the core's own start value, and a value below the floor says "lowest \-30 (the administrator's limit)".
 \fBApply\fR sends only the cores that change, those moving toward 0 first, and asks first as on the Limits tab. \fBCheck this CO\fR runs,
 on the ticked cores (at first the cores SRS changed) and the values in use, the clock\-stretch check and then the Core Cycler's Standard

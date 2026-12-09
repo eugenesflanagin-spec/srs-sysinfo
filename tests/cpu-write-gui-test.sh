@@ -383,6 +383,7 @@ has "$TMP/k3" "co-apply: enabled" "  ... and Apply can be pressed again"
 grep -q '"stretch"' "$CKREC" 2>/dev/null && ok "cpu-check-run.json has the stretch result" || bad "cpu-check-run.json: $(head -c 300 "$CKREC" 2>/dev/null)"
 grep -q '"state":"done"' "$CCREC" 2>/dev/null && ok "core-cycler-run.json: done" || bad "core-cycler-run.json: $(head -c 300 "$CCREC" 2>/dev/null)"
 grep -q '"preset":1' "$CCREC" 2>/dev/null && ok "  ... the Standard preset" || bad "  ... preset: $(grep -o '"preset":[0-9]*' "$CCREC")"
+grep -q '"core":3,[^}]*"co":-12,' "$CCREC" 2>/dev/null && ok "  ... core 3 tested at CO -12 (the CO read made during the session, for the Core Cycler's record)" || bad "  ... core 3's row: $(grep -o '{"core":3,[^}]*' "$CCREC" | head -1)"
 is "$(masks)" "0x00300000 " "no other core was written (only core 3: -12 and its return)"
 is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "every core back after Back to BIOS values"
 [ -s "$SRS_TEST_BENCH_LOCK" ] && bad "bench.lock still there: $(cat "$SRS_TEST_BENCH_LOCK")" || ok "bench.lock let go after the run"
@@ -504,6 +505,66 @@ has "$TMP/w3" "window: (none)" "Stop it: the window closes"
 grep -q '"state":"stopped"' "$CCREC" 2>/dev/null && ok "  ... the Core Cycler record says stopped" || bad "  ... core-cycler-run.json: $(head -c 200 "$CCREC" 2>/dev/null)"
 is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "  ... and the start values are back"
 [ -s "$SRS_TEST_BENCH_LOCK" ] && bad "  ... bench.lock still there: $(cat "$SRS_TEST_BENCH_LOCK")" || ok "  ... bench.lock let go"
+
+echo "== check-this-co-stop: Stop check ends the Core Cycler part (the session stays); Back to BIOS values during a run stops it too"
+fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"
+script cb <<'EOF'
+wait-view 30
+wait-co 30
+pause 1000
+co 3 -12
+co-press apply
+wait-open 60
+wait-idle 30
+pause 1000
+co-press check
+wait-dialog-title Check this CO 30
+dialog-press Start
+wait-check-phase cycler 90
+pause 500
+co-press stop
+wait-check-done 60
+pause 1200
+mark b1
+dump
+co-press check
+wait-dialog-title Check this CO 30
+dialog-press Start
+wait-check-phase cycler 90
+pause 500
+back
+wait-check-done 60
+wait-closed 60
+pause 1200
+mark b2
+dump
+quit
+EOF
+gui cb SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
+blk "$TMP/gui-cb.log" b1 >"$TMP/b1"; blk "$TMP/gui-cb.log" b2 >"$TMP/b2"
+has "$TMP/b1" "stopped: Stop was pressed" "Stop check: the run ends, and the line says it was stopped"
+has "$TMP/b1" "co-run: none" "  ... nothing runs"
+has "$TMP/b1" "session: open" "  ... the session stays open"
+has "$TMP/b1" "core 3 CO -12" "  ... with core 3 at -12"
+has "$TMP/b2" "stopped: Back to BIOS values was pressed" "Back to BIOS values during a run: the run stops and says why"
+has "$TMP/b2" "session: none" "  ... and the session ended"
+grep -q '"state":"stopped"' "$CCREC" 2>/dev/null && ok "  ... the Core Cycler record says stopped" || bad "  ... core-cycler-run.json: $(head -c 200 "$CCREC" 2>/dev/null)"
+is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "  ... every core back at its start value"
+[ -s "$SRS_TEST_BENCH_LOCK" ] && bad "  ... bench.lock still there: $(cat "$SRS_TEST_BENCH_LOCK")" || ok "  ... bench.lock let go"
+
+echo "== co-writer: another SMU program runs: the window makes no CO read on its own (as the Per core tab), and says so"
+fresh; mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+script cz <<'EOF'
+wait-view 30
+pause 4000
+dump
+quit
+EOF
+gui cz
+has "$TMP/gui-cz.log" "co-reason: CO: not read while another SMU program runs (" "the reason line says the CO is not read beside another SMU program"
+has "$TMP/gui-cz.log" "co rows: 0" "  ... and no values are shown"
+is "$(grep -c 'rsmu_cmd.*result' "$LOG")" 0 "  ... the service read nothing from the SMU for this window"
+rm -rf "$R/proc/4242"
 
 echo "== check-this-co-ask: another process holds bench.lock: C's CPK_ASK makes the window ask; No starts nothing"
 fresh; rm -f "$CCREC" "$CKREC"; sleep 120 & K=$!

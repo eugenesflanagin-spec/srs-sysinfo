@@ -6629,6 +6629,9 @@ Benchmarks & Stress. The search has no second copy here.
   cell always takes (even below the floor): that is the core's way back. A core that starts above 0 is never written at all.
 - **Check**: the cores Check this CO tests. At first these are the cores SRS changed.
 
+Before a session the values come from the same CO read. While another SMU program (such as ZenTune) runs, SRS does not read the CO on its
+own, as on the Per core tab: the table then stays empty (or keeps the last values) and the line under it says so.
+
 Press **Apply**. Only the cores whose value changes are sent, and those moving toward 0 go first. A refused cell sends nothing and the
 line under the table says which core and why. The first Apply asks the same questions as on the Limits tab (the CPU agreement, the
 administrator step, another SMU program, another program's benchmark, the machine-check wait). The session bar then says, for example,
@@ -6657,7 +6660,7 @@ message keeps going). While it runs:
 The result is on the page: the clock-stretch verdict of each core ("no stretching seen", "possible stretching", "stretching" or "not
 measured"), then the Core Cycler's ("core 3 passed", or "FAILED" with the reason), with the details below. A run whose values changed
 while it ran says so. Check this CO is greyed, with the reason, while another load that a CPU check cannot run beside is going (a CO
-search, Memory Test, the Core Cycler ...).
+search, Memory Test, the Core Cycler ...). It does not start beside a benchmark that runs in this SRS window.
 
 #### 9.27.6 Profiles
 

@@ -17,7 +17,7 @@
  *
  * The worker also reads the CO (A's gtune_cpu_co, through the service; up to ~3 s) when the window opens, after a session ends, once a minute
  * while no session is open (a session's own values come from the service's answers), and when the Curve Optimizer page asks
- * (cpw_co_refresh, a Check run): V.co / V.co_gen (Task 14).
+ * (cpw_co_refresh, a Check run): V.co / V.co_gen (Task 14). The reads on its own are skipped while another SMU program runs (V.co_skip).
  *
  * Tests (SRS_TESTING=1 and gtd_test_hooks_ok(1)): SRS_TEST_CPW_SCRIPT=FILE + SRS_TEST_CPW_LOG=FILE drive the pages; SRS_TEST_CPUTUNE_HB_MS
  * is the heartbeat interval; SRS_TEST_PKEXEC=/FILE is the pkexec (tests/fake-pkexec.sh).
@@ -68,7 +68,7 @@ static struct {
     int shown;                    /* a window is open: probe */
     int done_gen, want_gen;       /* cpw_shutdown: the end job it waits for */
     int win_gen;                  /* the open window's generation (0 = none) */
-    int co_due;                   /* (Task 14) read the CO (gtune_cpu_co) between jobs */
+    int co_due;                   /* (Task 14) read the CO (gtune_cpu_co) between jobs: 1 = on its own (skipped beside another SMU program), 2 = asked for */
 } W;
 
 /* the worker's own state */
@@ -697,13 +697,23 @@ static void probe(int n)
     Vw.ps_ok = root && cpw_ps_read(root, &Vw.ps) >= 0 && Vw.ps.usable;
     Vw.drift[0] = 0;
     if (S.open && ctune_drift(&S, Vw.drift, sizeof Vw.drift) == 0) Vw.drift[0] = 0;
-    if (!S.open && (!co_read_ms || mono_ms() - co_read_ms > 60000)) { g_mutex_lock(&W.mu); W.co_due = 1; g_mutex_unlock(&W.mu); }   /* once a minute */
+    if (!S.open && (!co_read_ms || mono_ms() - co_read_ms > 60000)) { g_mutex_lock(&W.mu); if (!W.co_due) W.co_due = 1; g_mutex_unlock(&W.mu); }   /* once a minute */
     post_view(NULL, 0);
 }
-/* (Task 14) A's CO read through the service (bounded, ~3 s): the values before a session, and the Core Cycler's CO line */
-static void co_read(void)
+/* (Task 14) A's CO read through the service (bounded, ~3 s): the values before a session, and the Core Cycler's CO line. On its own it is
+   never made while another SMU program runs (as the Per core tab and the Core Cycler tab: their reads skip it too); the read a Check run
+   asks for is made (as the Core Cycler tab's Start) */
+static void co_read(int asked)
 {
     static cs_read r;
+    char wr[64] = "";
+    if (!asked && gtune_cpu_co_writer(wr, sizeof wr)) {
+        snprintf(Vw.co_skip, sizeof Vw.co_skip, "%s", wr);
+        co_read_ms = mono_ms();
+        post_view(NULL, 0);
+        return;
+    }
+    Vw.co_skip[0] = 0;
     memset(&r, 0, sizeof r);
     gtune_cpu_co(&r);
     Vw.co = r;
@@ -724,13 +734,13 @@ static gpointer worker(gpointer d)
         for (;;) {
             if ((j = g_queue_pop_head(&W.q))) { W.running = 1; break; }
             if (W.hb_due) { W.hb_due = 0; hb = 1; break; }
-            if (W.co_due && W.shown && !W.quit) { W.co_due = 0; co = 1; break; }
+            if (W.co_due && W.shown && !W.quit) { co = W.co_due; W.co_due = 0; break; }
             if (W.shown && !W.quit && mono_ms() >= next) { pr = 1; break; }
             g_cond_wait_until(&W.cv, &W.mu, g_get_monotonic_time() + 200000);
         }
         g_mutex_unlock(&W.mu);
         if (hb) { hb_now(); post_view(NULL, 0); continue; }
-        if (co) { co_read(); continue; }
+        if (co) { co_read(co == 2); continue; }
         if (pr) { probe(n++); next = mono_ms() + CPW_PROBE_MS; continue; }
         Vw.busy = 1;
         post_view(NULL, 0);
@@ -742,7 +752,7 @@ static gpointer worker(gpointer d)
         else if (j->kind == J_QUIET_OPEN) { ctune_quiet_open(); prev_left = 0; }
         else if (j->kind == J_QUIET_CLOSE) ctune_quiet_close();
         Vw.busy = 0;
-        if (j->kind == J_CHANGE || j->kind == J_END) { n = 0; if (!S.open) { g_mutex_lock(&W.mu); W.co_due = 1; g_mutex_unlock(&W.mu); } }   /* read the status (and, with no session, the CO) again at once */
+        if (j->kind == J_CHANGE || j->kind == J_END) { n = 0; if (!S.open) { g_mutex_lock(&W.mu); if (!W.co_due) W.co_due = 1; g_mutex_unlock(&W.mu); } }   /* read the status (and, with no session, the CO) again at once */
         next = 0;
         post_view(NULL, 0);
         g_mutex_lock(&W.mu);
@@ -1018,7 +1028,7 @@ void cpw_co_refresh(void)
 {
     if (!W.th) return;
     g_mutex_lock(&W.mu);
-    W.co_due = 1;
+    W.co_due = 2;   /* asked for: made also beside another SMU program */
     g_cond_broadcast(&W.cv);
     g_mutex_unlock(&W.mu);
 }
@@ -1128,7 +1138,7 @@ void cpw_pages_install(void)
     simple_job(J_QUIET_OPEN);   /* the quiet watch opens with the window (M15): its kept-log scan sees a machine check from before */
     g_mutex_lock(&W.mu);
     W.shown = 1;
-    W.co_due = 1;   /* (Task 14) the CO as the window opens */
+    if (!W.co_due) W.co_due = 1;   /* (Task 14) the CO as the window opens */
     W.win_gen = g_win_gen;
     g_cond_broadcast(&W.cv);
     g_mutex_unlock(&W.mu);
