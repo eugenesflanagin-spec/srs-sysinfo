@@ -255,6 +255,23 @@ register is shown only when two sources agree on it. ZenSMU's MIT notice is repr
 | PLATYPUS (Lipp et al., 2020; CVE-2020-8694, CVE-2020-8695, CVE-2020-12912) | the reason SRS offers no RAPL energy MSR and reads the PM table at most once a second per user | published research, credited |
 | Cross-checks only, not used for any table position: SMUDebugTool (GPL-3.0), Saku Overclock.Core by Erruar (AGPL-3.0), LibreHardwareMonitor (MPL-2.0), TuxTimings (GPL-3.0), zenthusiast (GPL-2.0-or-later), ZenSMU issue #3 (a public 7950X3D table dump) | corroboration of the PM table map | facts only |
 
+### CPU writes (4.0): live limits, boost, EPP, highest clock, manual CO, profiles (`cpu_smu.c`, `cpw_limits.c`, `cpu_pstate.c`, `cpu_pstate_w.c`, `cpu_profile.c`, the `cpw_*_gui.c` pages)
+
+All of it is SRS's own C code. **No code was copied** from any project below, nor from ZenTune or OCTool. A message ID, a unit or a
+kernel file's behaviour is used only as a fact read in the source named (Dec 2026). The manual CO uses the same set message as the CO
+Search (rows of "The CO read (3.2)" above). ZenSMU's MIT notice is reproduced once, in that section. RyzenAdj, zenthusiast and the Linux
+kernel's cpufreq files are credited for the limit units, the read-back positions and the kernel's power files in the rows of that same
+section.
+
+| What | Used for | Licence / terms |
+|---|---|---|
+| ZenStates-Core by Ivan Rusanov (<https://github.com/irusanov/ZenStates-Core>, commit 869b7e8): `Hardware/Smu/Settings/Zen4Settings.cs` (the RSMU set messages SetFastLimit 0x56, SetTDCVDDLimit 0x57, SetEDCVDDLimit 0x58, SetTctlMax 0x59), `Hardware/Smu/Commands/SetSmuLimit.cs` (the value in thousandths), `SetTctlMax.cs` (plain degrees C) | the four PBO limit set messages and how their value is encoded (`cpu_smu_msgs.h`, `cpu_smu.c`); SRS sends no "get" message | GPL-3.0 (facts only, no code copied) |
+| ZenSMU by Braulio Oliveira (<https://github.com/brauliobo/zensmu>, commit e5ebbd4): `hw/profiles/mod.rs` (the limit messages), `ops/pm_table/layouts.rs` (the PM table positions of the limits) | the same message IDs and read-back positions as a second reading of the same lineage (ZenSMU takes them from ZenStates-Core, so the two are not independent) | MIT (facts; see the notice above) |
+| Universal x86 Tuning Utility by JamesCJ60 (<https://github.com/JamesCJ60/Universal-x86-Tuning-Utility>, commit c6fa182): `Scripts/AMD Backend/RyzenSmu.cs` (the list of RSMU 0x56 to 0x59) | corroboration of the four message IDs (not shown independent of ZenStates-Core) | GPL-3.0 (facts only) |
+| The Linux kernel's `cpufreq` and `amd-pstate` documentation and source (<https://github.com/torvalds/linux>, v7.4-rc5): see the row of "The CO read (3.2)" above | which files hold boost, the energy preference and a highest clock, and what a write to them does | as in that row (facts only, no code copied) |
+| The power programs SRS warns about, read at their public source (power-profiles-daemon 96e23f2b, tuned 7e72aef7, auto-cpufreq ae942795, gamemode a74b8106, TLP 231b6b1a, system76-power 9a334723, cpupower-gui ffe7776e, CoreCtrl 3d3a46ae) | which kernel power files each one writes and when, so that SRS can name it in a warning and not fight it | facts only; no code, no licence text taken |
+| ZenTune; OCTool | the idea of a tabbed layout for a CPU tuning window, and the idea list of what such a window can show and must never do (the rows above); D's Limits, Curve Optimizer and Profiles tabs follow them as ideas only | ideas only, no code |
+
 ## Memory Timings, hardware lists and ACPI (2.4)
 
 SRS's code for these is its own. The register layouts below are facts taken from the projects named;

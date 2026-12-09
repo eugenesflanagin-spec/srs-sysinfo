@@ -95,6 +95,7 @@ sysreport-search cpu status [--json]                                            
 sysreport-search cpu monitor [--once|--count N] [--interval S] [--json|--csv] [--pm-index LIST]   (4.0, read only)
 sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]   (4.0, a CPU load: asks first)
 sysreport-search cpu mce [--follow]                                                (4.0, read only)
+sysreport-search cpu-tune status | agree | set-co | set-limits | set-boost | profile ... | check-write ...   (4.0, CHANGES the CPU, live: asks first; exit 3 = safety stop, 4 = start values not confirmed back)
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
 sysreport-search gpu-top|big-top [--list|--dump|--gpu-metrics|--drm-info|--pp-table|--process|--xdna|--smi|--tui] [-J] [--device N [--wake]] [--pc] [--interval MS] [-n COUNT]
 
@@ -2430,6 +2431,11 @@ Timing: on a real PC each limit takes about 2 s to read back (the PM table is re
 four limits can take 10 s or more. The command waits up to 119 s for a change of one limit and 164 s for four: 15 s plus
 15 s per limit for the change, plus up to 89 s for the return the service runs before it answers a safety stop. The end
 waits up to 89 s when a limit was changed (the service may write all four back, each read back).
+
+Tested on one PC: the agreement says so, and it is true for this command too. Its limits, boost, EPP, highest-clock, manual CO
+and profile steps have run on made-up hardware only so far (the made-up SMU, PM table and kernel power files of the test suite);
+the first real-CPU check is pending. **Check this CO** is a window feature ([User Guide 9.27.5](USER-GUIDE.md#9275-curve-optimizer));
+the command line has `check-write` instead. Bounds, warnings and what SRS never does: [User Guide 9.27.8](USER-GUIDE.md#9278-the-cpu-agreement-and-limits).
 
 Questions in the middle of a session (CoolerControl, the SMU program, the limits question) keep the session's heartbeat
 going while you think, so a slow answer never loses the session. Declining one sends nothing; the start values go back.

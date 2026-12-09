@@ -85,6 +85,26 @@ kept in
 is there too); without it every CPU change request is refused (no\-cpu\-agreement) and the service only reads.
 .B WARNING. Changing the CPU's Curve Optimizer is at your own risk:
 a core with too little voltage can crash or restart the PC and lose unsaved work; a full restart brings back the BIOS values.
+.PP
+(4.0, chain D) The same CPU session also carries the
+.B live CPU settings
+of the CPU Tuning window and of
+.BR "sysreport-search cpu\-tune" :
+manual Curve Optimizer values (the same message 0x06 as above, never a positive value except a core's own start value),
+the PBO limits (PPT, TDC, EDC and Tctl; four more RSMU messages, 0x56 to 0x59, and no "get" message), boost, the energy
+preference (EPP) and each core's highest clock (the kernel's own power files, no SMU message). It has two more methods,
+.B cpu_limits_set
+and
+.BR cpu_boost_set ,
+and two abilities, cpu\-limits\-tune\-v1 and cpu\-boost\-tune\-v1 (protocol 1.9). Everything is live: it is never kept across a
+restart, there is no boot-time apply, and the start values come back, in the order CO, then limits, then clocks, when the
+session ends, when the client's heartbeat stops for 20 s, after a safety stop and after a restart of the service. The CPU
+agreement for these is
+.BR "version 2" :
+an acceptance of version 1 in cpu.conf unlocks none of them. Every change is read back (a limit takes about 2 s, because the
+PM table is read at most once a second); any difference, a firmware clamp included, is a safety stop. Only the CPU that
+passes the same write check as the CO (one CCD, all 8 cores, Zen 4 Raphael) gets any of this; others are read only. The
+service never writes an MSR, a fan or a voltage, and has no unit, timer or autostart that applies anything at boot.
 .SH WHAT IT CHECKS BEFORE EVERY CHANGE
 In this order; the first one that fails refuses the whole request and nothing is written:
 .IP 1. 4
@@ -762,6 +782,18 @@ existing srs-burnerd.service.d folder must be a real folder that belongs to root
 the drop-in cannot be written or removed, \-\-setup prints a WARNING and goes on (exit status 0). \-\-remove
 removes it first; \-\-setup on a PC without an NVIDIA card removes it too, and so does removing the package (the
 folder goes too when it is empty). An AMD-only PC never gets it. Everything else in the unit stays.
+.PP
+(4.0, chain D) The unit's own ReadWritePaths= has one more block for the live CPU settings: the kernel's cpufreq files
+(the global
+.IR boost ,
+and per policy
+.I energy_performance_preference
+and
+.IR scaling_max_freq ,
+for up to 16 policies), files only, no folder, each with a leading "-" so a missing one is not an error. They add no
+capability, no device and no system call. (Not yet checked in a running unit on a real PC: the tests run on made-up
+files.) A unit file without the block cannot write them: boost, EPP and the highest clock then show as read only
+(boost-read-only).
 .PP
 At its start the service drops CAP_SYS_ADMIN again (capset of its effective, permitted and inheritable sets; the
 bounding set is dropped only if the kernel lets it, because that needs CAP_SETPCAP, which the unit does not give, and
@@ -1541,6 +1573,13 @@ that cannot be used is moved to
 .IR cpu-co-bad ,
 and the next begin needs accept_current too (nothing can be compared); otherwise it is left as it is, status says so
 (last_return), and no CPU session begins (restart the PC; remove it by hand if it stays after the restart).
+(Chain D) The same record carries the boost tier and the limits tier of the live CPU settings (each all or none; a record without a
+tier means that kind was not touched). Evidence of an earlier boot's boost, EPP or highest-clock changes is kept in
+.I cpu-boost-prev
+and of its limits in
+.I cpu-limits-prev
+(0600, root's only, with the boot and the owner's uid), until a begin's reading shows the PC reset them or the owner (or root)
+chooses accept_current (boost) or accept_current_limits (limits). Nothing is ever written at the service's start.
 .TP
 .I /var/lib/srs-burnerd/fan-staged
 the cards marked fan-staged in this boot, with the boot's id (0600; see THE FAN); removed when no card is marked.

@@ -11246,16 +11246,10 @@ reference</a>). In the classic view the CO Search is only an item (Menu
 never starts a search.</p>
 <h4 id="user-guide--before-the-first-search">Before the first search</h4>
 <ol type="1">
-<li><strong>The CPU agreement, twice.</strong> You accept it in the
-window (type <strong>I ACCEPT</strong>; once per user) and an
-administrator accepts it for the service
-(<code>pkexec /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=V</code>,
-V from <code>srs-burnerd --cpu-agreement-version</code>; the tab does it
-for you after an <strong>Administrator step</strong> dialog and the
-system's own password prompt). Accepting it <strong>switches nothing
-off</strong>. It is kept apart from the GPU agreement, in
-<code>/etc/srs-burner/cpu.conf</code>, so going back to SRS 3.2.0 keeps
-the older files trusted.</li>
+<li><strong>The CPU agreement, twice</strong> (you, then an
+administrator for the service; version 2 since 4.0, shared with CPU
+Tuning): see <a href="#user-guide--9278-the-cpu-agreement-and-limits">9.27.8</a>.
+The tab does the administrator step for you.</li>
 <li><strong>SMU programs.</strong> The ryzen_smu driver has
 <strong>one</strong> command buffer for every program and no lock
 between them. If <strong>ZenTune, ZenSMU, RyzenAdj,
@@ -12269,8 +12263,9 @@ the energy preference and the highest clock <strong>live</strong>, the
 <strong>Curve Optimizer</strong> tab each core's CO, and the
 <strong>Profiles</strong> tab applies a saved set of them: until you
 press <strong>Back to BIOS values</strong>, close the window or quit
-SRS, and never past a restart (see 9.27.4 to 9.27.6). Nothing is applied
-at start-up.</p>
+SRS, and never past a restart (see 9.27.4 to 9.27.6; the agreement, the
+bounds and what SRS never does are in 9.27.8). Nothing is applied at
+start-up.</p>
 <p>Open: the <strong>Tools</strong> page -&gt; <strong>CPU
 Tuning...</strong>, or <code>srs-gui --gui-open=cputune</code>. One
 window at a time: opening it again brings it to the front. The tabs are
@@ -12293,6 +12288,14 @@ voltage is not confirmed (the BIOS says Auto) and keeps "(not checked on
 a real CPU yet)". All four checks have run on the same Ryzen 7 7800X3D
 (2026-12-07); the Curve Optimizer values read from the CPU matched the
 BIOS settings.</p>
+<p><strong>The live changes (4.0) have not yet been tried on a real
+CPU.</strong> The PBO limits, boost, the energy preference (EPP), the
+highest clock, a core's CO set by hand, "Check this CO" and profiles ran
+so far on made-up hardware only (a made-up SMU, PM table and kernel
+power files). The first real-CPU check is pending, and each step of it
+needs the owner's OK. The CPU agreement says the same (<a
+href="#user-guide--9278-the-cpu-agreement-and-limits">9.27.8</a>). Until then, treat
+every change as a first try on your PC.</p>
 <h4 id="user-guide--9271-monitor">9.27.1 Monitor</h4>
 <ul>
 <li><strong>The limits.</strong> Package power (PPT), current (TDC, peak
@@ -12444,7 +12447,8 @@ Optimizer and Profiles) says what SRS has changed now:</p>
 BIOS values</strong>: SRS's changes. The button is never greyed while
 this window holds the changes. It puts every changed value back to its
 start value. With a limit changed this can take up to a minute and a
-half.</li>
+half: SRS reads each limit back from the CPU, and the CPU's table is
+read at most once a second, so each limit takes about 2 seconds.</li>
 <li>"Changed since SRS set it: ..." (yellow): another program, or a
 sleep, changed a value SRS had set. SRS only shows it.</li>
 <li>"Live changes: held by another SRS window or command": another SRS
@@ -12466,7 +12470,18 @@ anything), <strong>Now</strong> (read from the PM table) and <strong>Set
 to</strong> (the number you want). After each row is its range, for
 example "(40 .. 1000)". The range comes from SRS's service, never from
 the window. Tctl can only go lower than its start value: SRS reads no
-fused maximum on this CPU. Press <strong>Apply limits</strong>.</p>
+fused maximum on this CPU. Press <strong>Apply limits</strong>. SRS
+reads all four limits back after each one it sets. A difference in any
+of them, also one the firmware made (it clamped a value), is a safety
+stop: every start value goes back at once.</p>
+<p><strong>If a limit still holds the last session's value.</strong>
+After a restart that does not reset the CPU (kexec, or a warm reboot
+where the limits stayed as SRS set them) the CPU may still hold SRS's
+test values. SRS then asks first: the limits are not changed until you
+restart the PC, or answer <strong>keep the values the CPU has now as the
+start values</strong>. That answer is the limits' own: the answers to
+the CO and boost questions never accept the limits. Curve Optimizer and
+boost stay usable meanwhile.</p>
 <p><strong>Boost &amp; power plan.</strong> <strong>Boost</strong> on or
 off, the <strong>EPP</strong> (energy preference) and the
 <strong>Highest clock</strong> of all cores (in the kernel's MHz, with
@@ -12498,7 +12513,11 @@ limit change.</li>
 Change CPU settings anyway?".</li>
 <li>After a machine-check error SRS waits 15 seconds: Apply is greyed
 with "A machine-check error was seen at 10:42:07: waiting 15 s". This
-also counts an error from just before you opened the window.</li>
+also counts an error from just before you opened the window. The wait
+needs a kernel log SRS can read. When it cannot be read (for example
+<code>kernel.dmesg_restrict=1</code>), SRS says "unknown" and you
+decide; it never counts that as quiet. The wait runs in the window (or
+the command), not in the service.</li>
 </ol>
 <p><strong>When Apply is greyed</strong> a line under it says why: SRS's
 GPU service is not running or is an older one, this CPU is read-only for
@@ -12506,6 +12525,10 @@ SRS, the administrator's acceptance is missing and pkexec is not
 installed, another SRS load is running ("Change CPU settings between
 tests"), or another SRS window or command holds live changes. Back to
 BIOS values is never greyed for your own changes.</p>
+<p><strong>A request that stopped halfway.</strong> When SRS applied
+part of a request (for example PPT, then the service refused TDC), it
+says what was applied and "Nothing more was sent". What was applied goes
+back with everything else.</p>
 <p><strong>If SRS stops answering.</strong> The window tells SRS's
 service every 5 seconds that it is still there. If the window hangs or
 is killed, the service puts the start values back by itself within about
@@ -12571,15 +12594,19 @@ values in use now:</p>
 <li>then the <strong>Core Cycler's Standard</strong> set (9.24), about 6
 minutes a core.</li>
 </ol>
-<p>SRS asks first and says how long it takes. Like every stress test, it
-needs the load test terms agreed (Options &gt; Load test terms...);
-without them it shows the terms and starts nothing. It writes no CPU
-setting, and a live session stays open the whole time (its "still here"
-message keeps going). The Core Cycler part starts the moment the clock
-stretch part ends, so another load cannot slip in between. If the clock
-stretch part finds a wrong result or a machine-check error, the run ends
-there: this CO is not stable, and the Core Cycler part does not start.
-While it runs:</p>
+<p>SRS asks first and says how long it takes. SRS starts the two checks
+itself, from this page (4.0), not through the Start buttons of the
+Checks tab or the Core Cycler tab. So the results are kept on this page
+("Details below."), not on those tabs. Quitting SRS from its main window
+during the run does not ask: the run is stopped and its record says
+"stopped". Like every stress test, it needs the load test terms agreed
+(Options &gt; Load test terms...); without them it shows the terms and
+starts nothing. It writes no CPU setting, and a live session stays open
+the whole time (its "still here" message keeps going). The Core Cycler
+part starts the moment the clock stretch part ends, so another load
+cannot slip in between. If the clock stretch part finds a wrong result
+or a machine-check error, the run ends there: this CO is not stable, and
+the Core Cycler part does not start. While it runs:</p>
 <ul>
 <li><strong>Apply</strong> is greyed on every tab that changes CPU
 settings (Limits and Curve Optimizer), and during the first part the
@@ -12597,14 +12624,15 @@ it, and its record says "stopped". Then the start values come back.</li>
 <li><strong>Back to BIOS values</strong> stops it too: the values it was
 testing are going.</li>
 </ul>
-<p>The result is on the page: the clock-stretch verdict of each core
-("no stretching seen", "possible stretching", "stretching" or "not
-measured"), then the Core Cycler's ("core 3 passed", or "FAILED" with
-the reason), with the details below. A run whose values changed while it
-ran says so. Check this CO is greyed, with the reason, while another
-load that a CPU check cannot run beside is going (a CO search, Memory
-Test, the Core Cycler ...). It does not start beside a benchmark that
-runs in this SRS window.</p>
+<p>SRS holds the benchmark lock for the whole run, so no other SRS load
+can start in between. The result is on the page: the clock-stretch
+verdict of each core ("no stretching seen", "possible stretching",
+"stretching" or "not measured"), then the Core Cycler's ("core 3
+passed", or "FAILED" with the reason), with the details below. A run
+whose values changed while it ran says so. Check this CO is greyed, with
+the reason, while another load that a CPU check cannot run beside is
+going (a CO search, Memory Test, the Core Cycler ...). It does not start
+beside a benchmark that runs in this SRS window.</p>
 <h4 id="user-guide--9276-profiles">9.27.6 Profiles</h4>
 <p><strong>In plain words:</strong> a profile is a named set of CPU
 values kept in a file: the Curve Optimizer per core, the four limits,
@@ -12808,6 +12836,131 @@ through the <code>ctw_install_pages</code> build hook (the window calls
 it once per window build, after the six tabs exist;
 <code>ctw_tab_box</code> gives a page its tab, and
 <code>ctw_ro_hide</code> hides the read-only rows a page replaces).</p>
+<h4 id="user-guide--9278-the-cpu-agreement-and-limits">9.27.8 The CPU agreement and
+limits</h4>
+<p><strong>In plain words.</strong> The Limits, Curve Optimizer and
+Profiles tabs, the command <code>sysreport-search cpu-tune</code> and
+the CO Search (<a href="#user-guide--925-co-search">9.25</a>) change the CPU through
+one door: SRS's GPU service, <code>srs-burnerd</code>. This section says
+in one place what you agree to, which bounds apply, what SRS watches and
+what it never does. (4.0)</p>
+<p><strong>The parts, one line each.</strong></p>
+<ul>
+<li><strong>Limits</strong> (<a href="#user-guide--9274-limits">9.27.4</a>): PPT,
+TDC, EDC and Tctl, live, each one read back.</li>
+<li><strong>Boost &amp; power plan</strong> (9.27.4): boost on or off,
+the energy preference (EPP) and the highest clock, live.</li>
+<li><strong>Curve Optimizer by hand</strong> (<a
+href="#user-guide--9275-curve-optimizer">9.27.5</a>): a core's CO, live, never above
+0.</li>
+<li><strong>Check this CO</strong> (9.27.5): a clock-stretch check, then
+the Core Cycler's Standard set, on the values in use. It writes
+nothing.</li>
+<li><strong>Profiles</strong> (<a href="#user-guide--9276-profiles">9.27.6</a>): a
+saved set of all of these, applied only when you press Apply.</li>
+</ul>
+<p><strong>What is live and what is never kept.</strong> Every change is
+live and belongs to one session. The start values come back when you
+press <strong>Back to BIOS values</strong>, close the window, quit SRS,
+the command ends (Ctrl+C or <code>--for</code>), SIGTERM, SIGHUP or
+SIGINT arrives, SRS stops answering for about 20 seconds, the service
+makes a safety stop, or the PC restarts. There is no "keep" choice
+anywhere. Nothing is applied at start-up: SRS installs no boot unit,
+timer or autostart for it. For values every start, type them into the
+BIOS. The values come back in this order: the Curve Optimizer first,
+then the limits, then the clocks (highest clock, EPP, boost), so the
+undervolt is undone while the CPU is still held back. A restart that
+does not reset the CPU (kexec, a warm reboot) can leave SRS's limits or
+CO in place; SRS then asks before the next session, once for each of the
+CO, the boost settings and the limits, and each answer covers only its
+own part.</p>
+<p><strong>The CPU agreement, version 2.</strong> Before the first
+change SRS shows the agreement (tick the box and type <strong>I
+ACCEPT</strong>), and an administrator accepts it once for the service:
+<code>pkexec srs-burnerd --setup --accept-cpu-agreement=2</code> (the
+window does it for you after an <strong>Administrator step</strong>
+dialog; <code>srs-burnerd --cpu-agreement-version</code> prints the
+number). Accepting switches nothing off. Version 2 widens the text of
+version 1 (the CO Search) to manual CO values, the four limits, boost,
+EPP, the highest clock and profiles. It says that lower limits slow the
+CPU, that higher ones make more heat, that SRS never raises a voltage, a
+boost clock or the scalar, that everything is back after a restart, that
+a profile is applied only when you press Apply, and that it was tested
+on one PC. <strong>An acceptance of version 1 unlocks no change at
+all</strong>, the CO Search included: you and the administrator accept
+the new text once. The administrator's acceptance lives in
+<code>/etc/srs-burner/cpu.conf</code>, a file of its own, so SRS 3.2.0
+keeps trusting its older files. The command line shows and accepts it
+with <code>sysreport-search cpu-tune agree</code> (the same agreement as
+<code>co-search agree</code>).</p>
+<p><strong>The bounds.</strong> Every value is checked by the service,
+never only by the window.</p>
+<ul>
+<li>The service's maximums are in <code>cpu.conf</code>: PPT 1000 W, TDC
+500 A, EDC 500 A by default
+(<code>srs-burnerd --set-limit cpu-ppt-max=W</code>,
+<code>cpu-tdc-max=A</code>, <code>cpu-edc-max=A</code>); a lower maximum
+needs nothing, a higher one (only TDC and EDC can go there) needs
+<code>--i-accept-the-risk</code>. <code>srs-burnerd --limits</code>
+lists them. The lowest values are fixed in the program: 40 W, 30 A, 40
+A, 60 C.</li>
+<li><strong>Tctl only goes lower than its start value</strong> (the
+CPU's temperature limit at the start of the session), never above it.
+SRS reads no fused maximum (Tjmax) on this CPU, so it has nothing higher
+to trust. A limit's own start value is always allowed: that is its way
+back.</li>
+<li>The CO runs from the session floor (-30 unless the administrator
+sets another, <code>--set-limit cpu-co-floor=N</code>, -50 to 0) up to
+0. <strong>A positive CO is never sent.</strong> A core whose own start
+value is positive just keeps it: it is not written at all.</li>
+<li>A highest clock stays between the core's lowest clock and the top in
+effect; only its start value may be set outside them.</li>
+<li>Only the CPU the CO Search also writes gets any change: Zen 4
+desktop Ryzen 7000 (Raphael) with one CCD and all 8 cores. Everything
+else shows the reason and stays read only.</li>
+</ul>
+<p><strong>The warnings and choices.</strong> SRS warns and lets you
+decide; it refuses only what could not be put back. Another program that
+sends SMU commands (ZenTune, ZenSMU, RyzenAdj): for a limit change the
+warning says "a limit change while it runs can restart the PC at once",
+and it is asked again before every limit change. A program that changes
+the kernel's power settings (power-profiles-daemon, tuned, TLP).
+CoolerControl, when you raise a limit. Another program's benchmark. A
+machine-check error just before (the 15-second wait). Each choice is
+shown in the session bar and written in the report. <strong>Stop it
+myself first</strong> changes nothing; <strong>Carry on anyway</strong>
+carries on for the programs the warning named only.</p>
+<p><strong>Drift.</strong> When another program or a sleep changes a
+value SRS set, the session bar turns yellow ("Changed since SRS set it:
+...") and the command names it. SRS only shows it: it never writes the
+value back during the session. Ending the session still puts the start
+values back.</p>
+<p><strong>The crash banner.</strong> If the PC went down while SRS had
+changed something, a red banner says what, and the BIOS values are back.
+The service writes the same sentence to the system log, so Problems and
+errors shows it.</p>
+<p><strong>"Shown only" and why.</strong> The boost override (Fmax) and
+the PBO scalar are listed so you can see them, and they say "not read".
+This CPU's PM table has no field SRS reads for them, and SRS has no
+message that sets them and never sends one. AMD is expected to lock the
+boost clock on X3D CPUs.</p>
+<p><strong>What SRS never does here (the NEVER list).</strong> No
+all-core CO. No scalar, boost-override, overclock-mode, frequency or
+voltage message. No SMU "get" message: the limits are read from the PM
+table. Nothing on the MP1 or HSMP mailboxes. No positive CO. No Tctl
+above its start value. No write to a CPU register (MSR). No fan write.
+No boot-time apply. The tests check these on made-up hardware and in the
+source.</p>
+<p><strong>Tested on one PC.</strong> SRS's CPU writes were built and
+tested on made-up hardware. The CO read and one CO write step were
+checked on one real PC (a Ryzen 7 7800X3D). The limits, boost, EPP, the
+highest clock, manual CO, Check this CO and profiles have not yet been
+tried on a real CPU: the first real-CPU check is pending. Another CPU, a
+board or a firmware may behave differently, which is why every write is
+read back and a difference puts the start values back.</p>
+<p><strong>Words.</strong> PPT, TDC, EDC, Tctl, Tjmax, EPP, boost,
+highest clock, start values, drift and CPU profile are in the <a
+href="#glossary">glossary</a>.</p>
 <h2 id="user-guide--10-options">10. Options</h2>
 <p><strong>Menu -&gt; Options</strong> (in the main window's menu, the
 classic Menu and the tray's SRS Menu). All are saved in
@@ -13844,11 +13997,42 @@ keeps aside; and the lock that allows one search per PC (4.0).</td>
 <tr>
 <td><code>/etc/srs-burner/cpu.conf</code></td>
 <td>The service's side of the CPU: the administrator's CPU agreement
-(<code>cpu_agreement = V</code>) and the lowest CO the service writes
-(<code>cpu_co_floor</code>, -30 by default). Written by
-<code>srs-burnerd --setup --accept-cpu-agreement=V</code> and
-<code>--set-limit cpu-co-floor=N</code>; a file of its own, so a 3.2
-service keeps trusting its older files (4.0).</td>
+(<code>cpu_agreement = V</code>; V is 2 since 4.0), the lowest CO the
+service writes (<code>cpu_co_floor</code>, -30 by default) and the
+highest PBO limits it sets (<code>cpu_ppt_max</code>,
+<code>cpu_tdc_max</code>, <code>cpu_edc_max</code>,
+<code>cpu_tctl_max</code>; 1000 W, 500 A, 500 A by default; Tctl has no
+default line, it is the CPU's own value when a session begins). Written
+by <code>srs-burnerd --setup --accept-cpu-agreement=V</code> and
+<code>--set-limit cpu-co-floor=N</code> / <code>cpu-ppt-max=W</code> /
+<code>cpu-tdc-max=A</code> / <code>cpu-edc-max=A</code> /
+<code>cpu-tctl-max=C</code>; a file of its own, so a 3.2 service keeps
+trusting its older files (4.0, <a
+href="#user-guide--9278-the-cpu-agreement-and-limits">9.27.8</a>).</td>
+</tr>
+<tr>
+<td><code>~/.config/srs/cpu-profiles/NAME.srscpu</code></td>
+<td>Your saved CPU profiles (4.0, <a href="#user-guide--9276-profiles">9.27.6</a>):
+plain text, one file each. Saving only writes the file; a profile is
+applied only when you press Apply or run
+<code>sysreport-search cpu-tune profile apply</code>.</td>
+</tr>
+<tr>
+<td><code>~/.local/state/srs/cpu-write.lock</code></td>
+<td>The lock that lets only one window or command hold live CPU settings
+(4.0, <a href="#user-guide--9274-limits">9.27.4</a>): a second one says "held by
+another SRS window or command". It is taken before a session begins and
+released after it ends.</td>
+</tr>
+<tr>
+<td><code>/var/lib/srs-burnerd/cpu-co-session</code>,
+<code>cpu-co-prev</code>, <code>cpu-co-bad</code>,
+<code>cpu-boost-prev</code>, <code>cpu-limits-prev</code></td>
+<td>Kept by SRS's GPU service (root's only): the open CPU session with
+its start values and what SRS set (CO, boost, limits), written before
+every change, and the evidence of an earlier boot's session that the
+next session checks (4.0). Never delete them to "fix" a question;
+restart the PC instead.</td>
 </tr>
 <tr>
 <td><code>~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt</code></td>
@@ -14150,10 +14334,13 @@ sets <code>1</code> (default <code>1</code>)</td>
 <tr>
 <td><code>CPU Tuning Agreement</code></td>
 <td>the accepted version</td>
-<td>(4.0) the CPU agreement you accepted in the CO Search tab or with
-<code>sysreport-search co-search agree</code> (<a
-href="#user-guide--925-co-search">9.25</a>); <code>co-search agree --withdraw</code>
-removes it</td>
+<td>(4.0) the CPU agreement you accepted in the CO Search tab, at the
+first Apply in CPU Tuning, or with
+<code>sysreport-search co-search agree</code> /
+<code>cpu-tune agree</code> (<a href="#user-guide--925-co-search">9.25</a>, <a
+href="#user-guide--9278-the-cpu-agreement-and-limits">9.27.8</a>); version 2 since
+4.0, and an older acceptance unlocks nothing;
+<code>agree --withdraw</code> removes it</td>
 </tr>
 <tr>
 <td><code>SIO Sensors</code></td>
@@ -14410,7 +14597,12 @@ Raphael only; <a href="#user-guide--the-co-read-from-the-cpu">9.24</a>). Since 4
 the <strong>CO Search</strong> also sets one core's CO at a time the
 same way, through a separate CPU session, only after the CPU agreement
 (<a href="#user-guide--925-co-search">9.25</a>): the only SMU messages SRS's CO path
-writes are 0xD5 (read) and 0x06 (set one core).</li>
+writes are 0xD5 (read) and 0x06 (set one core). Also since 4.0,
+<strong>CPU Tuning</strong>'s live limits send four more SMU messages
+through the same service (one each for PPT, TDC, EDC and Tctl), and its
+boost, EPP and highest-clock changes write the kernel's own power files;
+both only after the version 2 agreement (<a
+href="#user-guide--9278-the-cpu-agreement-and-limits">9.27.8</a>).</li>
 <li><strong>CO Search (4.0) limits.</strong> It writes the Curve
 Optimizer only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and
 all 8 cores, with the <code>ryzen_smu</code> driver; a Raphael with
@@ -14425,6 +14617,27 @@ of -10 to the default lowest CO takes about 6 hours 24 minutes (the
 start dialog shows the estimate for your PC). Do not suspend the PC
 during a search. Stop other SMU tools first: a busy SMU mailbox can hang
 the driver, and RyzenAdj-style programs bypass its lock.</li>
+<li><strong>CPU Tuning live changes (4.0) limits.</strong> Limits,
+boost, EPP, the highest clock, manual CO, Check this CO and profiles
+work only on the same Zen 4 desktop Ryzen 7000 (Raphael, one CCD, all 8
+cores) as the CO Search, with the <code>ryzen_smu</code> driver; the
+kernel's power files too (only the tested family). <strong>Tested on one
+PC:</strong> these ran on made-up hardware only so far, and the first
+real-CPU check is pending (<a
+href="#user-guide--9278-the-cpu-agreement-and-limits">9.27.8</a>). Tctl can only be
+lowered from its start value, and Fmax and the PBO scalar read "not
+read": this CPU's PM table has no field SRS reads for them, so SRS has
+no fused maximum (Tjmax) either. The EPP cannot be changed under the
+<code>performance</code> governor, and on a PC whose start EPP SRS
+cannot write back. A limit that the firmware clamps counts as a
+mismatch: the start values go back. The machine-check quiet wait (15 s)
+needs a kernel log SRS can read; it runs in SRS's window or command, not
+in the service. Boost and the highest clock are refused in the kernel's
+"passive" mode, and the highest clock on a core whose boost was off when
+the session began (its start value cannot be put back exactly). A limit
+takes about 2 seconds to read back. Another program's changes (ZenTune,
+RyzenAdj, power-profiles-daemon, CoolerControl) are warned about, not
+blocked; SRS does not fight them.</li>
 <li><strong>Memory Test limits (4.0, <a
 href="#user-guide--926-memory-test">9.26</a>).</strong> It shows <strong>no physical
 address</strong> (that would need root) and <strong>cannot name a DIMM
@@ -14729,6 +14942,67 @@ a result from such a search.</td>
 stopped. Look at the cause in the banner (another SMU program such as
 ZenTune or RyzenAdj is the usual one), then <strong>Start over</strong>.
 Command line: exit code 3.</td>
+</tr>
+<tr>
+<td>CPU Tuning: Apply is greyed</td>
+<td>The line under it says why: SRS's GPU service is not running or is
+older than this SRS, this CPU is read only for SRS, another SRS load
+runs ("Change CPU settings between tests"), another window or command
+holds live changes (<code>cpu-write.lock</code>), or the administrator's
+acceptance is missing. (<a href="#user-guide--9274-limits">9.27.4</a>)</td>
+</tr>
+<tr>
+<td>CPU Tuning: Apply waits "15 s" after a machine-check error</td>
+<td>Normal: SRS waits 15 seconds after a machine-check error, also one
+from just before the window opened. If it says the kernel log cannot be
+read ("unknown"), you decide; SRS never counts that as quiet. Fix the
+cause (for example <code>kernel.dmesg_restrict=1</code>) to get the wait
+back.</td>
+</tr>
+<tr>
+<td>CPU Tuning: the EPP list is greyed</td>
+<td>The <code>performance</code> governor holds the EPP at
+"performance", or this PC's EPP cannot be put back exactly. Choose
+another governor (for example <code>powersave</code>) first. Boost and
+the highest clock still work.</td>
+</tr>
+<tr>
+<td>CPU Tuning says "update SRS and restart its GPU service
+(srs-burnerd)" or "limits are not available"</td>
+<td>The running service is older than this SRS (it lacks the limits or
+boost ability), cannot read the PM table, or the limits of this CPU are
+read only. Restart the service
+(<code>sudo systemctl restart srs-burnerd.service</code>); the reason is
+in the line. Curve Optimizer and boost work meanwhile when the service
+has them.</td>
+</tr>
+<tr>
+<td>CPU Tuning asks "keep the values the CPU has now?" for the limits,
+boost or CO</td>
+<td>After a restart that did not reset the CPU (kexec, warm reboot), a
+value still reads the last session's test value. Restart the PC to get
+the BIOS values, or answer: the answer covers only that part.</td>
+</tr>
+<tr>
+<td>CPU Tuning says a limit or a value is "not confirmed" or
+"differs"</td>
+<td>SRS read the value back and it was not what it set (the firmware
+clamped it, or another program changed it). SRS then puts every start
+value back at once. If it also says "restart the PC to get the BIOS
+values back", do that.</td>
+</tr>
+<tr>
+<td>A limit change seems slow</td>
+<td>Each limit is read back from the CPU, which is read at most once a
+second: about 2 seconds a limit, 10 seconds or more for all four. Wait;
+closing the window is safe (the start values come back).</td>
+</tr>
+<tr>
+<td>Profile Apply says "The plan changed since you confirmed it - check
+it again"</td>
+<td>A value changed between your confirmation and the first step (for
+example another program). Nothing was sent. Press Show / compare, then
+Apply again.</td>
 </tr>
 <tr>
 <td>CPU Burnin stops quickly with Fail</td>
@@ -18599,8 +18873,12 @@ Two other features talk to the SMU through srs-burnerd, never this page:
 the Core Cycler's CO read (3.2) sends one read message per core (<a
 href="#sections-tools--core-cycler">Core Cycler</a>), and the CO Search (4.0)
 writes one core's CO at a time, after the CPU agreement (<a
-href="#sections-tools--co-search">CO Search</a>); A's CO path sends only RSMU
-0xD5 and 0x06.</p>
+href="#sections-tools--co-search">CO Search</a>); The CO path sends only RSMU
+0xD5 (read) and 0x06 (set one core); CPU Tuning (4.0) adds four limit
+messages (RSMU 0x56 to 0x59: PPT, TDC, EDC, Tctl) through the same
+service, after the CPU agreement version 2 (<a
+href="#user-guide--9278-the-cpu-agreement-and-limits">User Guide
+9.27.8</a>).</p>
 <p><strong>Healthy / typical values.</strong> On the author's 7800X3D:
 drv_version 0.1.7, codename 20 (Raphael), mp1_if_version 2,
 pm_table_version 0x00540104 (5505284), pm_table_size 1704. A field shows
@@ -46579,6 +46857,7 @@ sysreport-search cpu status [--json]                                            
 sysreport-search cpu monitor [--once|--count N] [--interval S] [--json|--csv] [--pm-index LIST]   (4.0, read only)
 sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]   (4.0, a CPU load: asks first)
 sysreport-search cpu mce [--follow]                                                (4.0, read only)
+sysreport-search cpu-tune status | agree | set-co | set-limits | set-boost | profile ... | check-write ...   (4.0, CHANGES the CPU, live: asks first; exit 3 = safety stop, 4 = start values not confirmed back)
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
 sysreport-search gpu-top|big-top [--list|--dump|--gpu-metrics|--drm-info|--pp-table|--process|--xdna|--smi|--tui] [-J] [--device N [--wake]] [--pc] [--interval MS] [-n COUNT]
 
@@ -51498,6 +51777,16 @@ limit and 164 s for four: 15 s plus 15 s per limit for the change, plus
 up to 89 s for the return the service runs before it answers a safety
 stop. The end waits up to 89 s when a limit was changed (the service may
 write all four back, each read back).</p>
+<p>Tested on one PC: the agreement says so, and it is true for this
+command too. Its limits, boost, EPP, highest-clock, manual CO and
+profile steps have run on made-up hardware only so far (the made-up SMU,
+PM table and kernel power files of the test suite); the first real-CPU
+check is pending. <strong>Check this CO</strong> is a window feature (<a
+href="#user-guide--9275-curve-optimizer">User Guide 9.27.5</a>); the
+command line has <code>check-write</code> instead. Bounds, warnings and
+what SRS never does: <a
+href="#user-guide--9278-the-cpu-agreement-and-limits">User Guide
+9.27.8</a>.</p>
 <p>Questions in the middle of a session (CoolerControl, the SMU program,
 the limits question) keep the session's heartbeat going while you think,
 so a slow answer never loses the session. Declining one sends nothing;
@@ -54767,14 +55056,14 @@ href="#sections-machine">machine</a>.</em></li>
 Curve Optimizer is at your own risk" text (version 1): what changes (the
 CPU's Curve Optimizer, core by core, through its SMU, until undone or
 the PC restarts), what can go wrong, the warranty, your responsibility,
-how it is undone and that it was tried on one PC. Version 2 (4.0), a
-DRAFT until approved, widens it to manual Curve Optimizer values, the
-power / current / temperature limits, boost, the energy preference, the
-highest clock and profiles; an acceptance of version 1 no longer unlocks
-any CPU change, you accept the new text. Like the GPU agreement it is
-accepted twice, by you in the window and by an administrator for the
-service (<code>srs-burnerd --setup --accept-cpu-agreement=V</code>, kept
-in <code>/etc/srs-burner/cpu.conf</code>, a file of its own so a 3.2
+how it is undone and that it was tried on one PC. Version 2 (4.0) widens
+it to manual Curve Optimizer values, the power / current / temperature
+limits, boost, the energy preference, the highest clock and profiles; an
+acceptance of version 1 no longer unlocks any CPU change, you accept the
+new text. Like the GPU agreement it is accepted twice, by you in the
+window and by an administrator for the service
+(<code>srs-burnerd --setup --accept-cpu-agreement=V</code>, kept in
+<code>/etc/srs-burner/cpu.conf</code>, a file of its own so a 3.2
 service keeps trusting its files). Accepting it switches nothing off.
 <code>srs-burnerd --cpu-agreement</code> prints it.</li>
 <li><strong>AGM (arithmetic-geometric mean), Gauss-Legendre</strong> - a
@@ -55061,8 +55350,9 @@ Computing, a volunteer computing client. <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
 <li><strong>Boost (CPB / Turbo Boost)</strong> - running above the base
 clock when power and temperature allow; CPB (Core Performance Boost) is
-AMD's name, Turbo Boost is Intel's. <em>See: <a
-href="#sections-processors">processors</a>.</em></li>
+AMD's name, Turbo Boost is Intel's. CPU Tuning (4.0) can switch it on or
+off live, and the service puts it back; never past a restart. <em>See:
+<a href="#sections-processors">processors</a>.</em></li>
 <li><strong>BootOrder</strong> - the UEFI variable listing the boot
 entries (Boot####) in the order the firmware tries them. <em>See: <a
 href="#sections-machine">machine</a>.</em></li>
@@ -55375,6 +55665,13 @@ href="#sections-processors">processors</a>.</em></li>
 <li><strong>CPU affinity</strong> - a rule that ties a thread to one or
 more chosen CPUs, so the scheduler does not move it elsewhere. <em>See:
 <a href="#sections-tools">tools</a>.</em></li>
+<li><strong>CPU profile</strong> - a saved set of CPU values in a file
+<code>~/.config/srs/cpu-profiles/NAME.srscpu</code>: the Curve Optimizer
+per core, the four limits, boost, EPP and the highest clocks (4.0).
+Saving changes nothing. It is applied only when you press Apply, never
+at start-up, and never on another CPU than the one it was made on.
+<em>See: <a href="#user-guide--9276-profiles">User Guide
+9.27.6</a>.</em></li>
 <li><strong>cpufreq</strong> - the Linux subsystem that sets CPU clock
 speed, made of a driver (talks to hardware) and a governor (picks the
 speed). <em>See: <a
@@ -55483,6 +55780,11 @@ href="#sections-buses-1">buses-1</a>.</em></li>
 <li><strong>Device lost</strong> - the GPU stopped answering and its
 driver reset it; SRS ends a GPU test cleanly when it happens. <em>See:
 <a href="#sections-tools">tools</a>.</em></li>
+<li><strong>Drift</strong> - a value that another program or a sleep
+changed after SRS set it. CPU Tuning (4.0) shows it ("Changed since SRS
+set it: ...") and never writes it back during the session. <em>See:
+[User Guide
+9.27.8](USER-GUIDE.md#9278-the-cpu-agreement-and-limits].</em></li>
 <li><strong>Drive strength</strong> - how hard a chip drives a signal
 onto the memory bus, given in ohms (lower = stronger). Set by the BIOS
 for the processor, the memory chips and the command / address (CAD) bus.
@@ -55691,6 +55993,12 @@ That is why <em>Find best VRAM speed</em> also watches the
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
+<li><strong>EDC (peak current, CPU)</strong> - the peak current limit of
+a Ryzen CPU (PBO), in amperes: what the power stages may deliver for a
+short moment. Not the graphics-memory EDC above. SRS can lower it live
+and raise it up to the administrator's maximum (4.0). <em>See: [User
+Guide 9.27.8](USER-GUIDE.md#9278-the-cpu-agreement-and-limits], <a
+href="#sections-processors">processors</a>.</em></li>
 <li><strong>EDID (Extended Display Identification Data)</strong> - A
 128-byte block (plus extensions) stored in the monitor that describes
 its maker, model, size and supported modes. <em>See: <a
@@ -55722,8 +56030,11 @@ interface; its type is Control, Interrupt, Bulk or Isochronous. <em>See:
 href="#sections-buses-2">buses-2</a>.</em></li>
 <li><strong>EPP (Energy Performance Preference)</strong> - Energy
 Performance Preference; a hint to the CPU about how much to favour speed
-over power saving. <em>See: <a href="#sections-linux-os">linux-os</a>,
-<a href="#sections-processors">processors</a>, <a
+over power saving: one of performance, balance_performance,
+balance_power or power. CPU Tuning (4.0) can change it live; under the
+<code>performance</code> governor it is locked and greyed. <em>See: <a
+href="#sections-linux-os">linux-os</a>, <a
+href="#sections-processors">processors</a>, <a
 href="#sections-srs-items">srs-items</a>.</em></li>
 <li><strong>ESP (EFI System Partition)</strong> - EFI System Partition:
 the FAT partition the UEFI firmware loads bootloaders from. <em>See: <a
@@ -56162,6 +56473,13 @@ href="#sections-srs-items">srs-items</a>.</em></li>
 <li><strong>hidraw</strong> - A Linux device node
 (<code>/dev/hidrawN</code>) that gives programs raw access to a HID
 device. <em>See: <a href="#sections-buses-1">buses-1</a>.</em></li>
+<li><strong>Highest clock</strong> - the highest clock one CPU core may
+use, in the kernel's MHz (<code>scaling_max_freq</code>); the real MHz
+at your base clock are a little different. CPU Tuning (4.0) can lower it
+for all cores or one core, live. SRS never raises it above what is in
+effect. <em>See: [User Guide
+9.27.8](USER-GUIDE.md#9278-the-cpu-agreement-and-limits], <a
+href="#sections-linux-os">linux-os</a>.</em></li>
 <li><strong>HIP</strong> - AMD's CUDA-like programming language for GPU
 computing, part of ROCm. <em>See: <a
 href="#sections-graphics">graphics</a>.</em></li>
@@ -56558,13 +56876,14 @@ href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 <li><strong>CPU file (srs-burnerd)</strong> -
 <code>/etc/srs-burner/cpu.conf</code>: the CPU agreement
 (<code>cpu_agreement = V</code>), the CPU floor
-(<code>cpu_co_floor = N</code>) and four limit lines reserved for later
-versions. Missing = no CPU agreement, floor -30. It is trusted only
-under the same checks as the limits file (root's alone, a plain file, no
-link, no NUL byte, at most 4096 bytes, only known keys); otherwise the
-service refuses every CPU change and <code>srs-burnerd --limits</code>
-says why. <code>--remove</code> keeps what is in it except the
-agreement.</li>
+(<code>cpu_co_floor = N</code>) and the highest PBO limits the service
+sets (<code>cpu_ppt_max</code>, <code>cpu_tdc_max</code>,
+<code>cpu_edc_max</code>, <code>cpu_tctl_max</code>; 4.0). Missing = no
+CPU agreement, floor -30. It is trusted only under the same checks as
+the limits file (root's alone, a plain file, no link, no NUL byte, at
+most 4096 bytes, only known keys); otherwise the service refuses every
+CPU change and <code>srs-burnerd --limits</code> says why.
+<code>--remove</code> keeps what is in it except the agreement.</li>
 <li><strong>Limits file (srs-burnerd)</strong> -
 <code>/etc/srs-burner/limits.conf</code>: the undervolt floor and the
 clock ceiling, if an administrator moved them with
@@ -57300,7 +57619,9 @@ href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 operating system asks the firmware to clear or enable the TPM at the
 next boot. <em>See: <a href="#sections-machine">machine</a>.</em></li>
 <li><strong>PPT (Package Power Tracking)</strong> - AMD's measured power
-for a CPU or GPU package, and the limit applied to it. <em>See: <a
+for a CPU or GPU package, and the limit applied to it (in watts). SRS
+can lower it live, and raise it up to the administrator's maximum (4.0,
+<a href="#user-guide--9274-limits">User Guide 9.27.4</a>). <em>See: <a
 href="#sections-graphics">graphics</a>, <a
 href="#sections-sensors">sensors</a>, <a
 href="#sections-srs-items">srs-items</a>.</em></li>
@@ -57881,15 +58202,16 @@ href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 charges per day whatever you use. <em>See: <a
 href="#user-guide--611-power--cost">User Guide 6.11</a>.</em></li>
 <li><strong>Start values</strong> - the values the card (or, since 4.0,
-each CPU core's Curve Optimizer) had when a search or a Try a setting
-session began. At the end the session puts them back (or SRS's GPU
-service does it by itself, if the window or the search stopped
-answering: for the CPU after 20 seconds without a sign of life, and it
-tries again for 10 minutes if another tool holds the SMU). When the
-service cannot confirm they are back, SRS says so in red ("Check the CO
-values") and the PC should be restarted. Not the same as <em>how it
-was</em> (the values before SRS's first change since the PC started).
-<em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+each CPU core's Curve Optimizer, and the PBO limits, boost, EPP and
+highest clock) had when a search or a Try a setting session began. At
+the end the session puts them back (or SRS's GPU service does it by
+itself, if the window or the search stopped answering: for the CPU after
+20 seconds without a sign of life, and it tries again for 10 minutes if
+another tool holds the SMU). When the service cannot confirm they are
+back, SRS says so in red ("Check the CO values") and the PC should be
+restarted. Not the same as <em>how it was</em> (the values before SRS's
+first change since the PC started). <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>Start-up profile</strong> - one checked profile that SRS's
@@ -58060,6 +58382,19 @@ href="#sections-tools">tools</a>.</em></li>
 value used for fans and limits (may include an offset), Tccd is each
 core die. <em>See: <a
 href="#sections-processors">processors</a>.</em></li>
+<li><strong>Tctl limit</strong> - the temperature limit of the CPU
+(PBO), in degrees C: the CPU slows itself down to stay at it. CPU Tuning
+(4.0) shows it as <strong>Temperature limit (Tctl)</strong>; the CPU
+Monitor labels the same limit "THM". SRS can only lower it from its
+start value, never raise it. <em>See: [User Guide
+9.27.8](USER-GUIDE.md#9278-the-cpu-agreement-and-limits], <a
+href="#sections-processors">processors</a>.</em></li>
+<li><strong>TDC (Thermal Design Current)</strong> - the sustained
+current limit of a Ryzen CPU (PBO), in amperes: what the motherboard's
+power stages may deliver for a long time. SRS can lower it live and
+raise it up to the administrator's maximum (4.0). <em>See: [User Guide
+9.27.8](USER-GUIDE.md#9278-the-cpu-agreement-and-limits], <a
+href="#sections-processors">processors</a>.</em></li>
 <li><strong>Temperature limit (GPU Burnin)</strong> - the temperature at
 which GPU Burnin ends a run by itself (100 °C by default, 95 °C in a
 search step - 3.1: the search pages' and Quick tune's shared
@@ -58147,7 +58482,8 @@ wake a sleeping thread, so that wake-ups can be grouped to save power;
 50 µs by default. <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
 <li><strong>Tjmax</strong> - the highest temperature a CPU allows before
-it throttles itself. <em>See: <a
+it throttles itself. SRS reads no fused Tjmax on a Ryzen 7000, so a Tctl
+limit can only be lowered from its start value (4.0). <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
 <li><strong>TLB shootdown</strong> - an interrupt one CPU sends others
 to make them forget cached address translations after memory mappings

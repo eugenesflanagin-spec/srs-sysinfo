@@ -455,10 +455,19 @@ logs, the Explain an Error... entries, the searches' temperature limit above 100
     limits with their use, "Held back by", voltages, FCLK / UCLK / MCLK, the base clock, a chart of the last 600 readings and a
     machine-check strip), **Per core** (clock, voltage, temperature, power, C0, Curve Optimizer, CPPC rank), **Checks** (four timed CPU
     checks: boost by core count, clock stretch & frequency, V/F picture, efficiency; each asks first and is gated with SRS's
-    other loads), **Limits**, **Curve Optimizer** and **Profiles** (these three only show the values in effect now). Five new
-    items sit behind it: CPU Monitor, Machine Checks, MSR Viewer, UMC Registers and EC Registers (live). It reads only; the power, current
-    and temperature limits and the clocks were confirmed on a real Ryzen 7 7800X3D (2026-12-07); a field not compared with a real CPU yet carries "(not checked on a
-    real CPU yet)", and nothing is shown as 0 or as clean when it was not read. All four checks have run on that PC (2026-12-07). User guide 9.27.
+    other loads), **Limits**, **Curve Optimizer** and **Profiles**. Five new
+    items sit behind it: CPU Monitor, Machine Checks, MSR Viewer, UMC Registers and EC Registers (live). The readings were confirmed on a real
+    Ryzen 7 7800X3D (2026-12-07); a field not compared with a real CPU yet carries "(not checked on a
+    real CPU yet)", and nothing is shown as 0 or as clean when it was not read. All four checks have run on that PC (2026-12-07).
+    **Live CPU settings (4.0)**: the Limits tab changes the PBO limits (PPT, TDC, EDC, and Tctl lower only), boost, the energy preference
+    (EPP) and the highest clock; the Curve Optimizer tab sets each core's CO by hand and has **Check this CO** (a clock-stretch check, then the
+    Core Cycler's Standard set, on the values in use); the Profiles tab saves, compares and applies CPU profiles (only when you press Apply).
+    The same through `sysreport-search cpu-tune`. Everything is **live**: the start values always come back (Back to BIOS values, closing the
+    window, quitting SRS, the command ending, a hung window after about 20 s, a safety stop, a restart), nothing is applied at start-up, and
+    there is no "keep" choice. Every write goes through SRS's GPU service after the CPU agreement (version 2), only on a Zen 4 desktop Ryzen
+    7000 (Raphael) with one CCD and all 8 cores, and is read back; a difference puts the start values back. Fmax, the PBO scalar and a fused
+    Tjmax are "not read" and never set. **Tested on one PC:** these ran on made-up hardware only so far; the first real-CPU check is pending.
+    User guide 9.27 (9.27.8: the agreement, the bounds and what SRS never does).
 - Live sections (sensors, clocks, counters, GPU, disk performance) refresh on a timer.
 - Hot-keys (classic view): Ctrl+F Find, Ctrl+L Lookup, Ctrl+D ALL Dev, Ctrl+M Menu, Ctrl+S Save, Ctrl+H Highlight,
   F3 / Shift+F3, F5 Refresh, F1 Help, Esc closes a panel. In the new main window Ctrl+F goes to
@@ -678,8 +687,9 @@ you see.
     srs-gui update-lists [--list] [--yes]   newest pci.ids / usb.ids / pnp.ids into ~/.local/share/srs/lists
     srs-gui explain [--prev-boot|--since 24h|7d] [--all] [--json]   (3.1) the PC's warnings and errors, explained in plain words
     srs-gui explain --line "<a log line>"   explain one line from any PC (read only; identifiers removed unless --no-redact)
-    srs-gui --gui-open=cputune             (4.0) the CPU Tuning window: limits, what holds the CPU back, chart, machine checks, per core (read only)
+    srs-gui --gui-open=cputune             (4.0) the CPU Tuning window: what holds the CPU back, chart, machine checks, per core; live limits, boost, CO and profiles
     srs-gui cpu status [--json] | monitor [--once|--count N] [--interval S] [--json|--csv] [--pm-index LIST] | mce [--follow]   (4.0) what the CPU does, read only
+    srs-gui cpu-tune status [--json] | agree | set-co C=V,.. | set-limits [--ppt W] [--tdc A] [--edc A] [--tctl C] | set-boost [--boost on|off] [--epp WORD] [--max-mhz N [--core C]] | profile list|show|compare|save|apply|rename|delete | check-write co|boost|limits   (4.0) CHANGES the CPU, live, held in the foreground; asks first; the start values come back (exit 3 safety stop, 4 not confirmed back)
     srs-gui cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]   (4.0) a CPU load: asks first; exit 0 clean, 1 found something, 3 not possible or not complete, 130 stopped
     srs-gui --gui-open=explain             (3.1) the window's Problems and errors, cursor in Explain a line (also Menu -> Explain an Error...)
     srs-gui gpu-top [--list|--dump|--gpu-metrics|--smi|--tui|--process|...] [-J] [--device N [--wake]] [--pc]   The Big Top's GPU view (also big-top; GRBM only with --pc, sleeping GPUs only with --wake)
@@ -695,7 +705,7 @@ the user guide (`/usr/share/doc/srs-sysinfo/SRS-User-Guide.pdf`, menu entry **SR
 
 Read-only except where said below: apart from SRS Burner's GPU service (`srs-burnerd`, at the end of this
 section) nothing is written to sysfs, devices or firmware. No I2C/SMBus/DDC access apart from the PMIC opt-in below,
-no hidraw, no SMU commands apart from the Core Cycler's CO read, the CO Search's CO write and the 4.0 CPU reads below, no network traffic apart from `ping` to the default gateway in the
+no hidraw, no SMU commands apart from the Core Cycler's CO read, the CO Search's CO write, the 4.0 CPU reads and CPU Tuning's live limits below, no network traffic apart from `ping` to the default gateway in the
 Ping item, the Network Benchmark's internet speed test, which runs only after you say yes to
 its own question, and **Update hardware lists** (2.4), which downloads three name lists only when you
 ask. The Memory Timings page reads the AMD memory controller through the ryzen_smu driver's `smn`
@@ -729,6 +739,15 @@ reads every core back after every set. The client names only "Core N" and a valu
 value is never written; this CO path never sends the all-core message (0x07), anything on MP1 or HSMP, or any message
 but 0xD5 / 0x06 (its never-list is checked first on every send); it records every set first, stops at any mismatch and puts
 the start values back, by itself when the window sends no heartbeat for 20 seconds. The CO Search's write is only 0xD5 / 0x06.
+**CPU Tuning's live changes** (4.0) go through the same CPU session and need the CPU agreement version 2 (a version 1 acceptance
+unlocks nothing): the manual CO (the same 0x06, never above 0), the PBO limits (one RSMU message each, 0x56 to 0x59 for PPT, TDC, EDC and
+Tctl, read back from the PM table; no SMU "get" message) and boost, the energy preference and a core's highest clock (the kernel's own
+cpufreq files, with a block of `ReadWritePaths=` in the unit; no capability). Never sent, and no code path for it: an all-core CO, a PBO scalar,
+boost-override, overclock-mode, frequency or voltage message, anything on MP1 or HSMP, a positive CO (except a core's own start value, kept),
+a Tctl above its start value, an MSR write, a fan write, a boot-time apply. Every value is checked by the service against bounds (the
+administrator's maximums in `cpu.conf`, fixed floors), every change is read back, and the start values come back in the order CO, limits, clocks
+when the session ends, the heartbeat stops for 20 s or a safety stop happens. Warn, don't refuse: another SMU program, a kernel-power program and
+CoolerControl are warned about and you decide. Tested on one PC, on made-up hardware only so far; the first real-CPU check is pending.
 **CPU Tuning** (4.0) adds four more read questions to `srs-burnerd`
 (`cpu_pm_read`, `umc_read`, `msr_read`, `ec_read`) and they only read: the PM table (at most once a second per user, across SRS's programs through a private file in `$XDG_RUNTIME_DIR/srs`), the named
 memory-controller registers (SRS names a channel, never an address; the driver's `smn` file gets only the 4-byte select), the MSRs
@@ -848,6 +867,11 @@ window page has two entries with the same Alt+letter.
 | `cpu_checks.c`, `cpu_checks.h` | (4.0) the four CPU checks (boost by core count, clock stretch & frequency, V/F picture, efficiency), their run record and lock, and the verdict rules |
 | `cpu_tuning_gui.c`, `cpu_tuning_mon_gui.c`, `cpu_tuning_checks_gui.c`, `cpu_tuning_gui.h` | (4.0) the CPU Tuning window: the six tabs, the sampler thread, the Checks tab, the exit question for `ec_sys` |
 | `tests/cpu_pm_unit.c`, `tests/cpu_mon_unit.c`, `tests/cpu-items-test.sh`, `tests/cpu-tuning-gui-test.sh`, `tests/fake_hw_c.c` | `make test-cpu-see`, `make test-cpu-tuning-gui` (4.0): made-up hardware only (`FAKE_SYSFS_ROOT`), the real CPU is never read |
+| `cpu_pstate.c`, `cpu_pstate.h`, `cpu_pstate_w.c` | (4.0 chain D) the kernel's power files for boost, the energy preference (EPP) and each core's highest clock: the reads and the rules for what a write should show (`cpu_pstate.c`, in the client and the service), the writers (`cpu_pstate_w.c`, srs-burnerd only: each value written, the whole state read back), and the one table of kernel-power programs |
+| `cpu_profile.c`, `cpu_profile.h` | (4.0 chain D) CPU profiles (`~/.config/srs/cpu-profiles/NAME.srscpu`): the file format, the checks (this CPU, the ranges), the compare table and the safe-order plan that `profile apply` and the Profiles tab run; pure code, it sends and writes nothing |
+| `cpw_gui.c`, `cpw_gui.h`, `cpw_limits_gui.c`, `cpw_co_gui.c`, `cpw_profiles_gui.c` | (4.0 chain D) the live pages of the CPU Tuning window: the session bar and Back to BIOS values, the first-Apply questions and warnings, the machine-check wait, the heartbeat from the main loop, the crash banner, the Limits, Curve Optimizer (with Check this CO) and Profiles pages |
+| `live_note.h`, `tests/live_note_unit.c`, `tests/live-note-search-test.sh` | (4.0 chain D) the "live CPU settings in effect" line that the reports of the other loads carry, sampled while the run goes |
+| `tests/fake_hw_d.c`, `tests/never-list-test.sh`, `tests/burnerd-cpu-write-test.sh`, `tests/cpu-write-test.sh`, `tests/cpu-tune-cli-test.sh`, `tests/cpu-write-gui-test.sh`, `tests/cpu_profile_unit.c`, `tests/cpw_limits_unit.c`, `tests/cpw_earlier_unit.c` | `make test-cpu-write`, `make cpu-tune-cli`, `make test-cpu-write-gui` (4.0 chain D): made-up SMU, PM table and cpufreq only; the made-up hardware logs any forbidden SMU message, MSR write-open or fan write, and the never-list test fails on one (its source check is the second line) |
 | `bench_storage.c` | Storage Benchmark (temporary unlinked test file, O_DIRECT, Linux AIO) |
 | `bench_cachemem.c` | Cache & Memory Benchmark (engine from Linux System Audit 0.2.0) |
 | `bench_compute.c` | CPU Compute benchmark (SGEMM / DGEMM, multiply-add, FFT, N-body, Mandelbrot, ray tracer; SSE2 / AVX2 / AVX-512) |
