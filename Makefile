@@ -330,6 +330,14 @@ test-find: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIS
 $(DIST)/test/gpuburn-vram-unit: tests/gpuburn_vram_unit.c bench_gpuburn.c bench_gpuburn.h gpuburn_vram.h gpu_backend.h shaders/gpu/vram_pat.comp
 	@mkdir -p $(DIST)/test
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/gpuburn_vram_unit.c bench_gpuburn.c -lpthread
+# 4.0 (owner 2026-12-09): ROCm OpenCL on an RDNA4 card - the detection from made-up strings, gb_opencl.open's refusal before the
+# choice and GPU Compute's gate on made-up columns (tests/gpu_rocm_unit.c: no OpenCL, no Vulkan, no GPU; the OpenCL library is pointed at a missing file)
+$(DIST)/test/gpu-rocm-unit: tests/gpu_rocm_unit.c bench_gpucompare.c bench_gpucompare.h gpu_backend.c gpu_backend.h gpuburn_cl.c gpu_kernels.h
+	@mkdir -p $(DIST)/test
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/gpu_rocm_unit.c gpu_backend.c gpuburn_cl.c -lpthread -ldl -lm
+.PHONY: test-rocm
+test-rocm: $(DIST)/test/gpu-rocm-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpu-rocm-unit
 # 3.2 Core Cycler: CPU topology, machine-check parsing, the checked loads and whole engine runs on a made-up 2-core tree
 # (1 s per load, one CPU loaded at a time; tests/cycler_unit.c stands in for burn_active / gpu_busy, and - 4.0, the gate is
 # load_gate.c's - for bench_lock_other)

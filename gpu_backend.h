@@ -47,6 +47,7 @@ typedef struct {
     int has_lib;               /* a vendor GEMM library was found (hipBLAS / cuBLAS / CLBlast) */
     int fp16, fp64;            /* the device can do them (1) / does not say (0) */
     int zluda;                 /* CUDA call translated to AMD by ZLUDA */
+    int rocm_rdna4;            /* 4.0: the ROCm OpenCL platform on an RDNA4 (gfx12xx) card: no context or queue before the user chose (gb_rocm_*) */
 } gb_info;
 
 typedef struct gb_ctx gb_ctx;
@@ -129,6 +130,25 @@ int gb_cuda_probe(gb_cuda_state *st, int recheck);
    only looks for the file (nothing is loaded), and only ZLUDA's libcuda / libnvrtc / libcublas are ever loaded
    (gpuburn_rt.c) */
 int gb_software_only(int so);
+
+/* ---- 4.0: ROCm OpenCL on an RDNA4 card (owner, 2026-12-09) ----
+   ROCm's OpenCL platform has hung the GPU on this kind of card (MODE1 reset: the screen goes black for a moment, the run is lost).
+   SRS warns and lets the user choose; it never skips the platform by itself and never opens a context or queue on it before the
+   choice. Listing platforms and devices is fine; gb_opencl.open refuses a gb_info with rocm_rdna4 unless the choice is ALLOW. */
+enum { GB_ROCM_ASK = 0,    /* nobody chose yet: nothing is opened on that pair */
+       GB_ROCM_ALLOW,      /* "Carry on anyway" / --allow-rocm-opencl-rdna4 */
+       GB_ROCM_AVOID };    /* "Use another platform" / --skip-rocm-opencl-rdna4 */
+/* 1 = this OpenCL platform + device is ROCm on RDNA4. Text only (no OpenCL call): the platform's name / vendor / version and the
+   device's name (ROCm gives the gfx id, "gfx1201") and, when known, its board name (cl_amd_device_attribute_query). NULL = "" */
+int  gb_rocm_rdna4_match(const char *plat_name, const char *plat_vendor, const char *plat_version, const char *dev_name, const char *board_name);
+void gb_rocm_choice_set(int choice);
+int  gb_rocm_choice(void);
+const char *gb_rocm_warning(void);                   /* the plain-English question, one text for window and command line */
+const char *gb_rocm_flag_allow(void);                /* "--allow-rocm-opencl-rdna4" */
+const char *gb_rocm_flag_skip(void);                 /* "--skip-rocm-opencl-rdna4" */
+const char *gb_rocm_report_line(int choice);         /* the line the saved report carries ("" for GB_ROCM_ASK) */
+/* the command line's refusal: warning + how to answer (what a program prints to stderr before exit 2) */
+const char *gb_rocm_refusal(void);
 
 /* which device of back end b is the one at PCI address pci (any back end), else -1 */
 int gb_find_by_pci(const gb_info *l, int n, const char *pci);

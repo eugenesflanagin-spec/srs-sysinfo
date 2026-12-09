@@ -201,7 +201,7 @@ static int cl_list(gb_info *out, int max, char *why, size_t wn)
         if (a->GetDeviceIDs(plats[p], 0xFFFFFFFFull, 16, devs, &nd) || !nd) continue;
         for (d = 0; d < nd && n < max && g_nslots < CL_MAXDEV; d++) {
             gb_info *o = &out[n];
-            char dname[200] = "", dver[128] = "", ext[2048] = "";
+            char dname[200] = "", dver[128] = "", ext[2048] = "", board[128] = "";
             uint64_t type = 0, mem = 0, fp = 0;
             unsigned pci[4] = { 0 };
             unsigned char topo[32];
@@ -212,6 +212,9 @@ static int cl_list(gb_info *out, int max, char *why, size_t wn)
             a->GetDeviceInfo(devs[d], 0x101F, sizeof mem, &mem, NULL);
             a->GetDeviceInfo(devs[d], 0x1032, sizeof fp, &fp, NULL);
             a->GetDeviceInfo(devs[d], 0x1030, sizeof ext - 1, ext, NULL);
+            if (has(pname, "amd") || has(pname, "rocm")) a->GetDeviceInfo(devs[d], 0x4038, sizeof board - 1, board, NULL);   /* CL_DEVICE_BOARD_NAME_AMD */
+            /* 4.0: only names are read here - no context, queue or program on ROCm + RDNA4 before the user chose (see cl_open) */
+            o->rocm_rdna4 = gb_rocm_rdna4_match(pname, pvend, pver, dname, board);
             o->backend = GB_OPENCL;
             o->index = g_nslots;
             g_slots[g_nslots].plat = plats[p];
@@ -277,6 +280,13 @@ static int cl_open(gb_ctx **cp, const gb_info *d, int so, char *why, size_t wn)
     gb_ctx *c;
     int e = 0;
     if (gb_software_only(so) && !d->is_cpu) { snprintf(why, wn, "test mode: %.200s is not a CPU / software device, refused", d->device); return -1; }
+    /* 4.0 (owner): ROCm OpenCL on an RDNA4 card has hung the GPU. Nothing is created on it - not a context, not a queue - until the
+       user chose "carry on" (every caller asks first; this is the last line, so no path can skip the question) */
+    if (d->rocm_rdna4 && gb_rocm_choice() != GB_ROCM_ALLOW) {
+        snprintf(why, wn, "%s", gb_rocm_choice() == GB_ROCM_AVOID ? "ROCm OpenCL on an RDNA4 card was not used (your choice: another platform)"
+                                                                  : "ROCm OpenCL on an RDNA4 card needs your choice first (it has hung the GPU on this PC before); nothing was opened");
+        return -1;
+    }
     if (!cl_bind()) { snprintf(why, wn, "%s", gb_hint[GB_OPENCL]); return -1; }
     if (d->index < 0 || d->index >= g_nslots) { snprintf(why, wn, "OpenCL device list is out of date"); return -1; }
     if (!(c = calloc(1, sizeof *c))) { snprintf(why, wn, "out of memory"); return -1; }

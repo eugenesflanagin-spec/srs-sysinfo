@@ -3215,6 +3215,20 @@ an update (or a rollback) of that runtime.
 Compare results only between alike SRS builds and the same driver and runtime versions; the page
 lists each column's version.
 
+**ROCm OpenCL on an RDNA4 card (4.0).** On some PCs ROCm's OpenCL platform (the "OpenCL (ROCm)" column) has hung the
+graphics card - on the author's Radeon RX 9070 XT it did twice: the screen goes black for a moment, the card is reset,
+and the run is lost. So when GPU Compute finds that platform on an **RDNA4** card (the Radeon RX 9000 series, "gfx12xx"),
+it **warns you before it opens anything on it** and lets you choose: "ROCm OpenCL has hung the GPU on this PC before (the
+screen may go black for a moment and the run is lost). Use another platform instead, or carry on?" with two buttons.
+**Use another platform** leaves the ROCm OpenCL column out ("not run") and keeps the other OpenCL platform for the same
+card, such as Rusticl, when there is one; when there is none the report says so (and if OpenCL was the only back end you
+ticked, nothing runs). **Carry on anyway** runs ROCm OpenCL as before. Either way the saved report has a "ROCm OpenCL" line
+saying which you chose. To find the platform SRS only asks the OpenCL drivers for their names and the card's name; it
+does not open the card for work until you have chosen. Rusticl, Mesa Clover, other makers' drivers and older Radeon
+cards are not asked. On the command line `gpu-compare` refuses (exit 2) unless you pass `--allow-rocm-opencl-rdna4`
+(carry on) or `--skip-rocm-opencl-rdna4` (use another platform); `--yes` does not answer this question. GPU Burnin
+with the OpenCL back end asks the same way (its window dialog, and the same two flags on `gpu-burn`).
+
 **Safety:** Run asks first, naming the back ends, the GPU and the time (about 20 seconds per back
 end at the defaults) and that the GPU works at full load; an unstable GPU overclock or undervolt
 can crash the PC under that load. ROCm / HIP, CUDA and OpenCL start only after your Yes. The work

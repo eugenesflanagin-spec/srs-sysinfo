@@ -133,7 +133,7 @@ static const char *HELP =
     "        ~15 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once\n"
     "  gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]\n"
     "           [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]\n"
-    "           [--json-live] [--watch-kernel]\n"
+    "           [--json-live] [--watch-kernel] [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]\n"
     "        GPU Burnin: repeated matrix multiplications at full GPU load, compute errors counted\n"
     "        (0 = PASS), live temperature / power / clock; stops at the temperature limit (default\n"
     "        100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages\n"
@@ -146,9 +146,12 @@ static const char *HELP =
     "        patterns and read back, every value compared (it stops at the first wrong value: FAIL), then\n"
     "        a bandwidth probe (the median of timed runs of copies); Vulkan only\n"
     "  gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]\n"
+    "              [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]\n"
     "        GPU Compute comparison: the same tests (matrix multiply with the own kernel and the vendor\n"
     "        library, multiply-add, copy, upload / download, launch time) through every installed back end\n"
-    "        on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes starts at once\n"
+    "        on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes starts at once.\n"
+    "        ROCm's OpenCL platform on an RDNA4 card has hung the GPU: without one of the two flags the run is\n"
+    "        refused (exit 2) as soon as that platform is found, and nothing is opened on it (4.0)\n"
     "  burner status [--json] [--pci ADDR | --all] [--wake]      (gpu-tune status is the same command)\n"
     "        SRS Burner (GPU Tuning), read-only: what the graphics card is set to right now (voltage offset, clock\n"
     "        offset, memory clock, power limit), the driver's ranges, the limits and state of SRS's GPU service\n"
@@ -2470,6 +2473,9 @@ static int cmd_gpu_burn(int argc, char **argv)
         "  --list        list the devices of each installed back end and exit (starts each runtime;\n"
         "                runs no work on a GPU)\n"
         "  --yes         start without asking\n"
+        "  --allow-rocm-opencl-rdna4  carry on with ROCm's OpenCL platform on an RDNA4 card (4.0): it has hung the GPU on this PC\n"
+        "                before (the screen may go black for a moment and the run is lost), so without this flag the run is\n"
+        "                refused (exit 2) and nothing is opened on it; --skip-rocm-opencl-rdna4 uses another OpenCL platform instead\n"
         "  --json        for programs: print one JSON object on standard output when the run is over\n"
         "                (nothing else goes there) and use the exit codes below; needs --yes\n"
         "  --json-live   --json, plus one JSON line every half second while it runs\n"
@@ -2520,6 +2526,8 @@ static int cmd_gpu_burn(int argc, char **argv)
         }
         else if (!strcmp(a, "--list")) list = 1;
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
+        else if (!strcmp(a, "--allow-rocm-opencl-rdna4")) gb_rocm_choice_set(GB_ROCM_ALLOW);
+        else if (!strcmp(a, "--skip-rocm-opencl-rdna4")) gb_rocm_choice_set(GB_ROCM_AVOID);
         else if (!strcmp(a, "--accept-high-limit")) hot = 1;
         else if (!strcmp(a, "--json")) json = 1;
         else if (!strcmp(a, "--json-live")) json = jx.live = 1;
@@ -6342,12 +6350,17 @@ static int cmd_gpu_compare(int argc, char **argv)
 {
     static const char usage[] =
         "usage: sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]\n"
+        "                                    [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]\n"
         "  --backends L  the back ends to compare (comma-separated; default: every installed one);\n"
         "                --backend B is the same for one\n"
         "  --seconds S   GPU time per test, 0.1..60 (default 1)\n"
         "  --device N    the Vulkan device that names the GPU (see gpu --list); the other back ends\n"
         "                use the same GPU, found by its PCI address (default: the first discrete GPU)\n"
-        "  --yes         start without asking";
+        "  --yes         start without asking\n"
+        "  --allow-rocm-opencl-rdna4  carry on with ROCm's OpenCL platform on an RDNA4 card (4.0): it has hung the GPU on this PC\n"
+        "                before (the screen may go black for a moment and the run is lost). Without this flag (or the next one)\n"
+        "                the run is refused with exit 2 as soon as that platform is found, and nothing is opened on it\n"
+        "  --skip-rocm-opencl-rdna4   use another OpenCL platform for that card instead (the saved report says so)";
     srs_out o;
     gpucmp_cfg c;
     char why[300], what[1400], list[200] = "", hint[300], dev[300] = "the default GPU";
@@ -6363,6 +6376,8 @@ static int cmd_gpu_compare(int argc, char **argv)
         if (!strcmp(a, "--seconds")) c.seconds = opt_num(v);
         else if (!strcmp(a, "--device")) { if (!gpu_parse_device("gpu-compare", v, &c.device)) return 2; }
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
+        else if (!strcmp(a, "--allow-rocm-opencl-rdna4")) gb_rocm_choice_set(GB_ROCM_ALLOW);
+        else if (!strcmp(a, "--skip-rocm-opencl-rdna4")) gb_rocm_choice_set(GB_ROCM_AVOID);
         else if (!strcmp(a, "--backends") || !strcmp(a, "--backend")) {
             char buf[256], *t, *sp;
             snprintf(buf, sizeof buf, "%s", v);
@@ -6407,7 +6422,7 @@ static int cmd_gpu_compare(int argc, char **argv)
     signal(SIGINT, SIG_DFL);
     if (rc < 0 && why[0]) fprintf(stderr, "gpu-compare: %s%s\n", rc == -1 ? "not started - " : "", why);
     if (strstr(list, gb_name[GB_CUDA])) cuda_toolkit_hint();
-    return rc == 0 ? 0 : rc == -1 ? 2 : 1;
+    return rc == 0 ? 0 : rc == -1 || rc == -3 ? 2 : 1;
 }
 
 /* pi | crypto | prime - explicit runs only; asks first unless --yes */

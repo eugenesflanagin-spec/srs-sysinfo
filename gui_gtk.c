@@ -164,8 +164,8 @@ typedef struct swin {
     GtkWidget *b_cpuon, *b_timed, *b_until, *b_timedrow, *b_cpurow, *b_selall, *b_deselall;   /* Stress & Burnin: the CPU part */
     GtkWidget *b_gb, *b_gbrow, *b_gbtime, *b_gbsync;   /* the built-in GPU Burnin: on, its options, minutes, sync to the CPU time */
     GtkWidget *b_load, *b_side, *b_mem, *b_memmb, *b_sync, *b_disk, *b_diskmb, *b_diskdir;   /* 2.7: CPU load, side loads */
-    char gb_arg[16][720], gb_live[700];                /* its command line (srs-gui --gpu-burn-child ...) and live-status file */
-    const char *gb_argv[17];
+    char gb_arg[18][720], gb_live[700];                /* its command line (srs-gui --gpu-burn-child ...) and live-status file */
+    const char *gb_argv[19];
     int gb_used;                                       /* this window started a built-in GPU Burnin: show its live page / result */
     GtkWidget *b_cpu[BURN_MAXCPU];
     int nb_cpu;
@@ -2807,12 +2807,15 @@ static int gb_child_argv(swin *w, int back, int dev, const char *pci, int prec, 
     GBA("--seconds"); GBA("%.0f", secs);
     GBA("--limit"); GBA("%.0f", limit);
     GBA("--live"); GBA("%s", w->gb_live);
+    if (gb_rocm_choice() != GB_ROCM_ASK) { GBA("--rocm-opencl-rdna4"); GBA("%s", gb_rocm_choice() == GB_ROCM_ALLOW ? "allow" : "skip"); }
 #undef GBA
     w->gb_argv[n] = NULL;
     g_free(exe);
     return 1;
 }
 
+static int rocm_ask_user(void);        /* 4.0: ROCm OpenCL on RDNA4: Use another platform (0) / Carry on anyway (1) */
+static int rocm_rdna4_listed(void);
 static void on_burn_start(GtkWidget *x, gpointer data)
 {
     swin *w = data;
@@ -2942,6 +2945,9 @@ static void on_burn_start(GtkWidget *x, gpointer data)
             return;
         }
         if (back == GB_CUDA) ctk_maybe_ask(GTK_WINDOW(w->win), 0);   /* once: the optional NVIDIA CUDA toolkit */
+        gb_rocm_choice_set(GB_ROCM_ASK);
+        if (back == GB_OPENCL && rocm_rdna4_listed())   /* 4.0 (owner): ROCm OpenCL on RDNA4 has hung the GPU: ask before anything is opened on it */
+            gb_rocm_choice_set(rocm_ask_user() ? GB_ROCM_ALLOW : GB_ROCM_AVOID);
         if (dev >= 0) {   /* a GPU picked from the (Vulkan) list */
             if (back < 0) back = GB_VULKAN;   /* Auto + a picked GPU: the list's own back end */
             if (back != GB_VULKAN) {   /* HIP / CUDA / OpenCL find the same card by its PCI address after Yes */
@@ -2964,7 +2970,9 @@ static void on_burn_start(GtkWidget *x, gpointer data)
                      cpu ? " (it ends with the CPU run at the latest)"
                          : side && timed ? " (it ends with the memory / sync / disk loads' burn time at the latest)" : "");
         }
-        if (!gb_child_argv(w, back < 0 ? GPUBURN_AUTO : back, dev, pci, prec, secs, limit, why, sizeof why)) {
+        i = gb_child_argv(w, back < 0 ? GPUBURN_AUTO : back, dev, pci, prec, secs, limit, why, sizeof why);
+        gb_rocm_choice_set(GB_ROCM_ASK);   /* the answer went into the child's command line; it belongs to this run only */
+        if (!i) {
             snprintf(w->st.status, sizeof w->st.status, "Not started: %.150s", why);
             render_burn(w);
             return;
@@ -3594,7 +3602,7 @@ static int gpucmp_run_child_once(benchjob *j, const gpucmp_cfg *c, char *why, si
     char *exe = self_exe_for_child(why, wn), *dir;
     char stage[600], whyf[600], a_back[32], a_dev[32], a_sec[48], stagebuf[200] = "";
     const char *who = NULL;
-    char *argv[16];
+    char *argv[18];
     pid_t pid;
     int st = 0, sent = 0, rc, n = 0;
     if (why && wn) why[0] = 0;
@@ -3618,6 +3626,7 @@ static int gpucmp_run_child_once(benchjob *j, const gpucmp_cfg *c, char *why, si
     argv[n++] = (char *)"--stage"; argv[n++] = stage;
     argv[n++] = (char *)"--why"; argv[n++] = whyf;
     if (c->software_only) argv[n++] = (char *)"--software-only";
+    if (gb_rocm_choice() != GB_ROCM_ASK) { argv[n++] = (char *)"--rocm-opencl-rdna4"; argv[n++] = (char *)(gb_rocm_choice() == GB_ROCM_ALLOW ? "allow" : "skip"); }
     argv[n] = NULL;
     g_mutex_lock(&g_cmp_stage_mu);
     snprintf(g_cmp_stage, sizeof g_cmp_stage, "starting");
@@ -3667,6 +3676,79 @@ static int gpucmp_run_child_once(benchjob *j, const gpucmp_cfg *c, char *why, si
     return rc;
 }
 
+/* 4.0 (owner): ROCm OpenCL on an RDNA4 card has hung the GPU. The question, from any thread: 1 = Carry on anyway, 0 = Use another
+   platform. Tests: SRS_TEST_ROCM_ANSWER=allow|skip answers without a window (a dialog would wait for ever) */
+typedef struct { GMutex mu; GCond cv; int done, carry; } rocm_ask;
+static gboolean rocm_ask_idle(gpointer p)
+{
+    rocm_ask *a = p;
+    GtkWidget *m = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", gb_rocm_warning());
+    gtk_window_set_title(GTK_WINDOW(m), "ROCm OpenCL on this graphics card");
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m),
+        "Use another platform: ROCm's OpenCL is left out for this card and another OpenCL platform (such as Rusticl) is used when there is one; "
+        "if there is none, SRS says so and does not run that test.\n\n"
+        "Carry on anyway: ROCm's OpenCL is used. If the GPU hangs, the screen may go black for a moment and the run is lost.\n\n"
+        "Your choice is written in the saved report.");
+    gtk_dialog_add_button(GTK_DIALOG(m), "_Use another platform", GTK_RESPONSE_CANCEL);
+    gtk_dialog_add_button(GTK_DIALOG(m), "_Carry on anyway", GTK_RESPONSE_OK);
+    gtk_dialog_set_default_response(GTK_DIALOG(m), GTK_RESPONSE_CANCEL);
+    a->carry = gtk_dialog_run(GTK_DIALOG(m)) == GTK_RESPONSE_OK;
+    gtk_widget_destroy(m);
+    g_mutex_lock(&a->mu);
+    a->done = 1;
+    g_cond_signal(&a->cv);
+    g_mutex_unlock(&a->mu);
+    return G_SOURCE_REMOVE;
+}
+static int rocm_ask_user(void)
+{
+    const char *t = getenv("SRS_TEST_ROCM_ANSWER");
+    rocm_ask a;
+    if (t && *t) return !strcmp(t, "allow");
+    memset(&a, 0, sizeof a);
+    g_mutex_init(&a.mu);
+    g_cond_init(&a.cv);
+    if (g_main_context_is_owner(g_main_context_default())) rocm_ask_idle(&a);
+    else {
+        g_idle_add(rocm_ask_idle, &a);
+        g_mutex_lock(&a.mu);
+        while (!a.done) g_cond_wait(&a.cv, &a.mu);
+        g_mutex_unlock(&a.mu);
+    }
+    g_mutex_clear(&a.mu);
+    g_cond_clear(&a.cv);
+    return a.carry;
+}
+
+/* srs-gui --gpu-rocm-check: a process of its own that lists the OpenCL platforms and devices (names only, nothing opened) and
+   exits 7 when one is ROCm on an RDNA4 card, else 0. Never in the test mode (a real list is a real runtime start) */
+static int gpu_rocm_check_main(void)
+{
+    gb_info l[GB_LISTMAX];
+    char hint[200], why[200];
+    int n, i;
+    if (gb_software_only(0)) return 0;
+    gpu_quiet_layers();
+    if (!gb_opencl.available(hint, sizeof hint)) return 0;
+    n = gb_opencl.list(l, GB_LISTMAX, why, sizeof why);
+    for (i = 0; i < n; i++) if (l[i].rocm_rdna4) { fflush(NULL); _exit(7); }
+    fflush(NULL);
+    _exit(0);
+}
+static int rocm_rdna4_listed(void)
+{
+    char *exe = g_file_read_link("/proc/self/exe", NULL);
+    char *argv[3];
+    gint st = 0;
+    int hit;
+    if (!exe) return 0;
+    argv[0] = exe; argv[1] = (char *)"--gpu-rocm-check"; argv[2] = NULL;
+    if (!g_spawn_sync(NULL, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &st, NULL)) { g_free(exe); return 0; }
+    hit = WIFEXITED(st) && WEXITSTATUS(st) == 7;
+    g_free(exe);
+    return hit;
+}
+
 /* a crash while a back end was STARTING ("Starting the CUDA back end") is retried once per back end without it, so the
    others can still be compared; the status line then says which one was left out and why */
 static int gpucmp_run_child(benchjob *j, const gpucmp_cfg *c0, char *why, size_t wn)
@@ -3678,6 +3760,12 @@ static int gpucmp_run_child(benchjob *j, const gpucmp_cfg *c0, char *why, size_t
         int b, hit = -1;
         st[0] = 0;
         rc = gpucmp_run_child_once(j, &c, why, wn, st, sizeof st);
+        if (rc == -3 && !j->cancel && gb_rocm_choice() == GB_ROCM_ASK) {   /* ROCm OpenCL on RDNA4, found and not opened: ask, then run again with the answer */
+            gb_rocm_choice_set(rocm_ask_user() ? GB_ROCM_ALLOW : GB_ROCM_AVOID);
+            if (getenv("SRS_TEST_BENCH_AUTO")) fprintf(stderr, "SRS-TEST: gpucompare rocm choice %s\n", gb_rocm_choice() == GB_ROCM_ALLOW ? "allow" : "skip");
+            tries--;
+            continue;
+        }
         if (rc != -5 || j->cancel || strncmp(st, "Starting the ", 13)) break;
         for (b = 0; b < GB_N; b++) if (strstr(st + 13, gb_name[b]) == st + 13) hit = b;
         if (hit < 0 || hit == GB_VULKAN) break;
@@ -3737,6 +3825,7 @@ static int gpu_compare_child_main(int argc, char **argv)
         else if (!strcmp(a, "--seconds")) c.seconds = g_ascii_strtod(v, NULL);   /* written with g_ascii_formatd: a point, whatever the locale */
         else if (!strcmp(a, "--stage")) g_gcc_stagefile = v;
         else if (!strcmp(a, "--why")) whyfile = v;
+        else if (!strcmp(a, "--rocm-opencl-rdna4")) gb_rocm_choice_set(!strcmp(v, "allow") ? GB_ROCM_ALLOW : !strcmp(v, "skip") ? GB_ROCM_AVOID : GB_ROCM_ASK);
         else continue;
         i++;
     }
@@ -3859,6 +3948,7 @@ static gpointer bench_worker(gpointer data)
         c.seconds = j->secs;
         c.software_only = g_gpu_software_only;
         j->rc = gpucmp_run_child(j, &c, j->why, sizeof j->why);   /* 2.6.0: in a child process (see above) */
+        gb_rocm_choice_set(GB_ROCM_ASK);   /* 4.0: the answer belongs to this run only */
     }
     else if (bench_run((bench_mode)j->mode, j->secs, NULL) == 1) j->stopped = 1;
     bench_set_cancel(NULL);
@@ -9195,6 +9285,7 @@ static int gpu_burn_child_main(int argc, char **argv)
         else if (!strcmp(a, "--seconds")) c.seconds = atof(v);
         else if (!strcmp(a, "--limit")) c.limit_c = atof(v);
         else if (!strcmp(a, "--live")) g_gbc_live = v;
+        else if (!strcmp(a, "--rocm-opencl-rdna4")) gb_rocm_choice_set(!strcmp(v, "allow") ? GB_ROCM_ALLOW : !strcmp(v, "skip") ? GB_ROCM_AVOID : GB_ROCM_ASK);
     }
     if (c.backend < GPUBURN_AUTO || c.backend >= GB_N) c.backend = GPUBURN_AUTO;
     /* (3.0 Codex review run 3 F12: written so that a value that is no number - NaN - is replaced too) */
@@ -9229,6 +9320,7 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "--power-recorder")) return power_recorder_main(argc, argv);   /* Power & Cost, no window */
     if (argc > 1 && !strcmp(argv[1], "--gpu-burn-child")) return gpu_burn_child_main(argc, argv);   /* Stress & Burnin's GPU part */
     if (argc > 1 && !strcmp(argv[1], "--gpu-compare-child")) return gpu_compare_child_main(argc, argv);   /* 2.6.0: GPU Compute comparison */
+    if (argc > 1 && !strcmp(argv[1], "--gpu-rocm-check")) return gpu_rocm_check_main();   /* 4.0: lists OpenCL names only, opens nothing */
     if (argc > 1 && !strcmp(argv[1], "--tray")) { static char gt[] = "--gui-tray"; argv[1] = gt; }   /* srs-gui --tray = --gui-tray */
     if (argc > 1 && strncmp(argv[1], "--g", 3)) return srs_cli_main(argc, argv);   /* CLI mode, like SIV64X -save */
     if (argc > 1 && !strcmp(argv[1], "--gui-scan-empty")) return scan_empty_main();   /* child of the main window */
