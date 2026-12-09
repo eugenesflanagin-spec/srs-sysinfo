@@ -156,7 +156,9 @@ fresh || exit 1
 echo "== help"
 out=$("$BIN" cpu-tune --help 2>&1); rc=$?
 [ $rc = 0 ] && ok "--help exits 0" || bad "--help: $rc"
-for f in set-co set-limits set-boost profile status agree check-write --for --ignore-smu-tool --ignore-pstate-tool --ack-crash --yes --accept-current-co --boost --epp --max-mhz --core --json; do has "$f" "--help lists $f"; done
+for f in set-co set-limits set-boost profile status agree check-write --for --ignore-smu-tool --ignore-pstate-tool --ack-crash --yes --accept-current-co --boost --epp --max-mhz --core --json \
+         --ppt --tdc --edc --tctl --ignore-cooler --accept-current-limits "check-write limits"; do has "$f" "--help lists $f"; done
+hasnt "later step" "--help no longer says limits come later"
 for c in "0 " "1 " "2 " "3 " "4 "; do grep -q "Exit codes" <<<"$out" && grep -qF -- "$c" <<<"$out" && ok "--help names exit code ${c% }" || bad "--help misses exit code ${c% }"; done
 has "1440" "--help names the 24 h cap"
 
@@ -178,7 +180,8 @@ out=$(tn status --json); rc=$?
 [ $rc = 0 ] && ok "status --json exits 0" || bad "status --json: $rc $out"
 python3 -I -c 'import json,sys; d=json.loads(sys.stdin.read()); assert "boost" in d["cpu"]; assert d["cpu"]["boost"] in (0,1); assert "write" in d' <<<"$out" && ok "status --json parses and has cpu.boost" || bad "status --json: $out"
 out=$(tn status); rc=$?
-[ $rc = 0 ] && has "not read in this build" "status: Fmax / PBO scalar are not read in this build (B3)" || bad "status: $rc $out"
+[ $rc = 0 ] && has "Fmax, PBO scalar: not read" "status: Fmax / PBO scalar are not read (B3: no PM field)" || bad "status: $rc $out"
+has "Tctl: only lower than its start value" "status: the Tctl rule instead of a fused maximum (no Tjmax is read)"
 has "CO" "status names the CO gate"; has "boost" "status names the boost gate"; has "limits" "status names the limits gate"
 is "$(cfw)" 0 "status: no cpufreq write"; is "$(sets)" 0 "status: no CO write"
 
@@ -187,7 +190,9 @@ want 2 "--for" -- set-boost --boost off --for 0 --yes
 want 2 "--for" -- set-boost --boost off --for 1441 --yes
 want 2 "nothing to change" -- set-boost --yes
 want 2 "unknown option" -- set-boost --boost off --loads 1
-want 2 "later step" -- set-limits ppt=100 --yes
+want 2 "--ppt" -- set-limits ppt=100 --yes
+want 2 "nothing to change" -- set-limits --yes
+want 2 "--tctl" -- set-limits --tctl 20 --yes
 is "$(cfw)" 0 "usage errors wrote nothing"
 
 echo "== set-boost-hold: boost off for 2 minutes (2 s), then back"
@@ -376,12 +381,12 @@ fresh; tn profile save p3 --from now >/dev/null
 sed -i 's/^cpu = .*/cpu = AMD Ryzen 9 7950X 16-Core Processor/' "$PROFDIR/p3.srscpu"
 want 1 "made on another CPU" -- profile apply p3 --for 1 --yes
 is "$(cfw)" 0 "no write"; is "$(sets)" 0 "no CO write"
-echo "== a limit step in a profile is refused until Task 12"
+echo "== (Task 12) a limit step in a profile when the session has no limits part (no PM table): exit 2, nothing sent"
 fresh; tn profile save p4 --from now >/dev/null
 printf '[Limits]\nppt_w = 100\n' >>"$PROFDIR/p4.srscpu"
 out=$(tn profile apply p4 --for 1 --yes); rc=$?
-{ [ "$rc" = 1 ] || [ "$rc" = 2 ]; } && has "limits come with a later step of this build" "limit steps are refused: $rc" || bad "limits in a profile: $rc $out"
-is "$(sets)" 0 "no write"
+is "$rc" 2 "exit 2"; has "limits are not available in this session" "  ... in plain words"
+is "$(sets)" 0 "no CO write"; is "$(cfw)" 0 "no cpufreq write"
 
 echo "== check-write-co: one step toward 0 and back"
 fresh; out=$(tn check-write co 1 --yes); rc=$?
@@ -525,6 +530,154 @@ echo "== M-12: precedence 4 > 3 in one run: a safety stop whose return then fail
 fresh FAKE_SYSFS_FAULT=sysfs-max-off-by-mhz-once,sysfs-eio-unchanged-after-1 SRS_BURNERD_TEST_CPU_RETRY_MS=500
 out=$(tn set-boost --max-mhz 4000 --core 1 --for 1 --yes); rc=$?
 is "$rc" 4 "exit 4, not 3"
+
+# ======================================================================================================== chain D Task 12: the PBO limits
+# The made-up PM table (C's indexes: PPT 2, TDC 8, EDC 61, Tctl 10), rewritten by tests/fake_hw_d.c when the made-up SMU stores a limit.
+# Only these cases have one (limfresh), so the begins above read no limits. The limiter's second is shortened for the service and the command.
+PMT=$SMU/pm_table
+export SRS_TEST_CPUSEE_PM_MIN_MS=0
+pmtab() {   # pmtab PPT TDC EDC TCTL [VERSION]
+    python3 -I - "$PMT" "$SMU/pm_table_version" "$1" "$2" "$3" "$4" "${5:-0x540104}" <<'EOF'
+import struct, sys
+t = [0.0] * 426
+t[3], t[11], t[271], t[275] = 45.0, 52.0, 1.10, 1.10
+t[2], t[8], t[61], t[10] = (float(x) for x in sys.argv[3:7])
+open(sys.argv[1], "wb").write(struct.pack("<426f", *t))
+open(sys.argv[2], "wb").write(struct.pack("<I", int(sys.argv[7], 0)))
+EOF
+}
+pmv() { python3 -I -c 'import struct, sys
+t = struct.unpack("<426f", open(sys.argv[1], "rb").read()[:1704])
+v = t[{"ppt": 2, "tdc": 8, "edc": 61, "tctl": 10}[sys.argv[2]]]
+print(int(v) if v == int(v) else v)' "$PMT" "$1" 2>/dev/null; }
+alllim() { echo "$(pmv ppt) $(pmv tdc) $(pmv edc) $(pmv tctl)"; }
+lsetl() { grep -E '	status 0x[0-9A-F]+ (set|ignored|busy) (ppt|tdc|edc|tctl) ' "$LOG" | sed -E 's/.*(set|ignored|busy) ((ppt|tdc|edc|tctl) [0-9]+).*/\2/'; }
+lsets() { lsetl | grep -c .; }
+limfresh() { fresh SRS_TEST_CPUSEE_PM_MIN_MS=0 "$@"; pmtab 88 75 150 89; }
+S88="88 75 150 89"
+
+echo "== (Task 12) status shows the limits: start / now / highest / lowest, and the Tctl rule"
+limfresh
+out=$(tn status); rc=$?
+is "$rc" 0 "status: exit 0"
+has "PPT 88 W, TDC 75 A, EDC 150 A, Tctl 89 C" "status: the limits now (the user's own read of the PM table)"
+has "highest PPT 1000 W" "status: the administrator's highest values"; has "lowest PPT 40 W" "status: the lowest values"
+has "Tctl: only lower than its start value" "status: the Tctl rule"; has "Fmax, PBO scalar: not read" "status: Fmax / PBO scalar not read"
+out=$(tn status --json)
+python3 -I -c 'import json,sys; d=json.loads(sys.stdin.read()); L=d["cpu"]["limits"]; assert L["now"] == {"ppt":88,"tdc":75,"edc":150,"tctl":89}; assert d["write"]["limits"]["ok"] is True; assert L["tjmax"] is None and L["tctl_rule"] == "only lower than its start value"' <<<"$out" \
+    && ok "status --json: cpu.limits (now, tjmax null, the Tctl rule) and write.limits" || bad "status --json limits: $out"
+is "$(lsets)" 0 "status: no limit write"
+
+echo "== (Task 12) set-limits-hold: PPT 120 for 2 minutes (2 s), then back"
+limfresh; out=$(tn set-limits --ppt 120 --for 2 --yes); rc=$?
+is "$rc" 0 "exit 0"
+has "Holding these values" "the hold line"; has "PPT 120 W" "the change is printed"; has "read back" "  ... with its read-back"
+has "Tctl only lower than its start value" "the bounds that apply are printed (Tctl only lower)"
+is "$(lsetl | tr '\n' ' ')" "ppt 120 ppt 88 " "the made-up SMU: PPT 120, then PPT 88 (the return)"
+is "$(alllim)" "$S88" "every limit at its start value afterwards"
+has "Limits: PPT 88 W, TDC 75 A, EDC 150 A, Tctl 89 C" "the end prints the limits again"
+hasnt "MISMATCH" "no mismatch"
+
+echo "== (Task 12) cooler-raise (R-11): CoolerControl running, PPT raised above its start value"
+limfresh; mkdir -p "$R/proc/102"; printf 'coolercontrold\n' >"$R/proc/102/comm"; printf '/usr/bin/coolercontrold\0' >"$R/proc/102/cmdline"
+out=$(tn set-limits --ppt 120 --for 1 --yes); rc=$?
+is "$rc" 2 "without --ignore-cooler and no terminal: exit 2"
+has "CoolerControl controls your CPU fans. Higher limits make more heat; check that its CPU fan curve follows the CPU temperature." "  ... the warning, in the brief's words"
+has "--ignore-cooler" "  ... and it names the flag"
+is "$(lsets)" 0 "  ... no limit written"; is "$(alllim)" "$S88" "  ... every limit at its start value"
+out=$(tn set-limits --ppt 120 --for 1 --yes --ignore-cooler); rc=$?
+is "$rc" 0 "with --ignore-cooler: it runs"; has "carried on with" "  ... the report says what was carried on with"
+: >"$LOG"; out=$(tn set-limits --ppt 80 --for 1 --yes); rc=$?
+is "$rc" 0 "lowering PPT needs nothing: exit 0"; hasnt "CoolerControl controls" "  ... and no CoolerControl warning"
+is "$(lsetl | head -1)" "ppt 80" "  ... PPT 80 was written"
+rm -rf "$R/proc/102"
+limfresh; mkdir -p "$R/etc/systemd/system/multi-user.target.wants"; ln -s /usr/lib/systemd/system/coolercontrold.service "$R/etc/systemd/system/multi-user.target.wants/coolercontrold.service"
+want 2 "CoolerControl controls your CPU fans" -- set-limits --tdc 80 --for 1 --yes
+is "$(lsets)" 0 "CoolerControl only enabled at boot: asked too, nothing written"
+rm -rf "$R/etc/systemd/system/multi-user.target.wants"
+
+echo "== (Task 12) check-write-limits (M12): each limit one small step DOWN, one at a time, all four read after each, 2 s idle, all back"
+limfresh; out=$(tn check-write limits --yes); rc=$?
+is "$rc" 0 "exit 0"
+is "$(lsetl | head -4 | tr '\n' ' ')" "ppt 78 tdc 70 edc 145 tctl 88 " "4 lowering sets, one at a time: PPT -10 W, TDC -5 A, EDC -5 A, Tctl -1 C"
+is "$(lsetl | tail -n +5 | tr '\n' ' ')" "ppt 88 tdc 75 edc 150 tctl 89 " "then 4 returns, back to the start values"
+is "$(lsets)" 8 "exactly 8 limit writes"
+is "$(grep -c 'Read back (all four)' <<<"$out")" 5 "all four limits read back after each of the 4 steps and after the way back"
+has "Read back (all four): PPT 78 W, TDC 75 A, EDC 150 A, Tctl 89 C" "  ... after the PPT step"
+has "Read back (all four): PPT 78 W, TDC 70 A, EDC 145 A, Tctl 88 C" "  ... after the Tctl step"
+has "Raw answer" "the raw words are printed"; has "Waiting 2 s" "the 2 s idle"
+is "$(alllim)" "$S88" "every limit at its start value afterwards"
+limfresh; pmtab 45 75 150 89
+out=$(tn check-write limits --yes); rc=$?
+is "$rc" 0 "PPT 45 W at the start (10 W above its lowest, 40 W): exit 0"
+has "PPT is not tried" "  ... PPT is skipped with the reason (below its lowest)"
+is "$(lsetl | head -3 | tr '\n' ' ')" "tdc 70 edc 145 tctl 88 " "  ... the other three are lowered"
+is "$(alllim)" "45 75 150 89" "  ... and all back"
+
+echo "== (Task 12) lim-tool-again (M13): a ZenTune carried on with at begin; every limit change asks again"
+limfresh; mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+want 2 "can restart the PC at once" -- set-limits --ppt 80 --for 1 --yes
+is "$(lsets)" 0 "  ... no limit written"
+out=$(tn set-limits --ppt 80 --for 1 --yes --ignore-smu-tool); rc=$?
+is "$rc" 0 "with --ignore-smu-tool: it runs"; has "carried on with ZenTune running" "  ... the report says so"
+has "Another SMU program is running (ZenTune). A limit change while it runs can restart the PC at once. Stop it first, or carry on?" "  ... the warning before the change, in the brief's words"
+: >"$LOG"; d0=$(grep -c 'a limit change while' "$TMP/daemon.log"); out=$(tn check-write limits --yes --ignore-smu-tool); rc=$?
+is "$rc" 0 "check-write limits beside ZenTune with the flag: exit 0"
+is "$(grep -c 'A limit change while it runs can restart the PC at once. Stop it first, or carry on?' <<<"$out")" 5 "  ... the question came before EVERY limit change (4 steps + the way back)"
+is "$(( $(grep -c 'a limit change while' "$TMP/daemon.log") - d0 ))" 5 "  ... and the service asked each time too (5 changes carried on, in its log)"
+printf 'Type YES\tYES\nnot started)\tCARRY ON\nType CARRY ON to make this limit change\tCARRY ON\n' >"$TMP/ans"
+: >"$LOG"; out=$(pty "$TMP/ans" "$BIN" cpu-tune set-limits --ppt 80 --for 1)
+has "EXIT 0" "a terminal: YES, CARRY ON at the start, CARRY ON again for the limit change: exit 0"
+is "$(grep -c 'Type CARRY ON to make this limit change' <<<"$out")" 1 "  ... the limit change had its own question"
+is "$(lsetl | head -1)" "ppt 80" "  ... PPT 80 was written after the answer"
+rm -rf "$R/proc/4242"
+
+echo "== (Task 12) profile-limits: a profile with PPT 70 applies in plan order (CO toward 0, limits lowered, CO away)"
+limfresh; tn profile save p7 --from now >/dev/null
+printf '[Limits]\nppt_w = 70\n' >>"$PROFDIR/p7.srscpu"
+stop; fakeco_core 1 -3; fakeco_core 2 -20; svc SRS_TEST_CPUSEE_PM_MIN_MS=0
+out=$(tn profile apply p7 --for 1 --yes); rc=$?
+is "$rc" 0 "apply --for 1: exit 0"
+l2=$(grep -n 'core-mask 0x00200000 co -10' "$LOG" | head -1 | cut -d: -f1); lp=$(grep -n 'set ppt 70' "$LOG" | head -1 | cut -d: -f1); l1=$(grep -n 'core-mask 0x00100000 co -10' "$LOG" | head -1 | cut -d: -f1)
+[ -n "$l2" ] && [ -n "$lp" ] && [ -n "$l1" ] && [ "$l2" -lt "$lp" ] && [ "$lp" -lt "$l1" ] && ok "the log: Core 2 toward 0, then PPT 70, then Core 1 away from 0" || bad "plan order: $l2 $lp $l1: $(grep -E 'core-mask|set ppt' "$LOG")"
+hasnt "CoolerControl" "lowering in a profile: no CoolerControl question"
+is "$(alllim)" "$S88" "every limit back"; is "$(cos)" "-10 -3 -20 -10 -10 -10 -10 -10" "every CO back"
+
+echo "== (Task 12) lim-safety-exit: the made-up SMU ignores the limit message (smu-lim-ignore)"
+limfresh FAKE_SYSFS_FAULT=smu-lim-ignore
+out=$(tn set-limits --ppt 80 --for 1 --yes); rc=$?
+is "$rc" 3 "exit 3 (a safety stop)"; has "start values are back" "  ... the start values are back"
+is "$(alllim)" "$S88" "every limit at its start value"
+
+echo "== (Task 12) limits not available in the session (no PM table): exit 2, never sent"
+fresh; out=$(tn set-limits --ppt 80 --for 1 --yes); rc=$?
+is "$rc" 2 "exit 2"; has "limits are not available in this session" "  ... in plain words"; has "PM table" "  ... with the service's why"
+is "$(lsets)" 0 "no limit written"
+
+echo "== (Task 12) a request cut short: PPT written, TDC refused (state-unwritable): what WAS applied is printed"
+limfresh SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER=5
+out=$(tn set-limits --ppt 120 --tdc 80 --for 1 --yes); rc=$?
+is "$rc" 1 "exit 1 (refused)"
+has "Applied before it stopped (it goes back with the session's return): PPT 120 W" "the applied limit is printed"
+has "Nothing more was sent" "  ... and the service's words"
+is "$(lsetl | head -1)" "ppt 120" "  ... PPT 120 was written, TDC was not"
+is "$(alllim)" "$S88" "  ... and the return put PPT back"
+
+echo "== (Task 12) cpu-limits-not-reset: the PC kept the last session's limit after a restart (kexec)"
+limfresh; hold "$TMP/hl" set-limits --ppt 120 --yes
+kill -9 $P; wait $P 2>/dev/null; P=
+kill -9 "$DPID"; wait "$DPID" 2>/dev/null; DPID=
+printf '0123abcd-4567-89ab-cdef-000000004245\n' >"$R/proc/sys/kernel/random/boot_id"
+svc SRS_TEST_CPUSEE_PM_MIN_MS=0   # PPT still reads 120 (nothing reset it)
+is "$(pmv ppt)" 120 "(PPT still reads 120)"
+out=$(tn set-limits --ppt 80 --for 1 --yes --ack-crash); rc=$?
+is "$rc" 2 "the question unanswered: exit 2"; has "--accept-current-limits" "  ... the words name the flag"; has "PPT reads 120" "  ... and what the service found"
+is "$(lsets)" 0 "  ... no limit written"
+out=$(tn set-limits --ppt 80 --for 1 --yes --ack-crash --accept-current-co --accept-current-boost); rc=$?
+is "$rc" 2 "the CO and boost flags do not answer the limits question (exit 2)"
+out=$(tn set-limits --ppt 80 --for 1 --yes --ack-crash --accept-current-limits); rc=$?
+is "$rc" 0 "with --accept-current-limits: it runs"; has "kept the CPU's present values as the start values" "  ... the report says so"
+is "$(lsetl | tr '\n' ' ')" "ppt 80 ppt 120 " "  ... PPT 80, then back to 120 (the present value taken as start)"
 
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "cpu-tune-cli: ALL OK" || echo "cpu-tune-cli: FAILED"

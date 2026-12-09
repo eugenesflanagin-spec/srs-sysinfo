@@ -558,6 +558,142 @@ r 'd["rc"] == 0' "after the session ended: 0 (SRS's own return is not drift)"
 hend
 stop
 
+# ======================================================================================================== chain D Task 12: the PBO limits (client)
+# The made-up PM table (C's indexes: PPT 2, TDC 8, EDC 61, Tctl 10), rewritten by tests/fake_hw_d.c when the made-up SMU stores a limit.
+# The service and the client both run with the limiter's second shortened (SRS_TEST_CPUSEE_PM_MIN_MS=0, test mode only).
+PMT=$SMU/pm_table
+pmtab() {   # pmtab PPT TDC EDC TCTL [VERSION]
+    python3 -I - "$PMT" "$SMU/pm_table_version" "$1" "$2" "$3" "$4" "${5:-0x540104}" <<'EOF'
+import struct, sys
+t = [0.0] * 426
+t[3], t[11], t[271], t[275] = 45.0, 52.0, 1.10, 1.10
+t[2], t[8], t[61], t[10] = (float(x) for x in sys.argv[3:7])
+open(sys.argv[1], "wb").write(struct.pack("<426f", *t))
+open(sys.argv[2], "wb").write(struct.pack("<I", int(sys.argv[7], 0)))
+EOF
+}
+pmv() { python3 -I -c 'import struct, sys
+t = struct.unpack("<426f", open(sys.argv[1], "rb").read()[:1704])
+v = t[{"ppt": 2, "tdc": 8, "edc": 61, "tctl": 10}[sys.argv[2]]]
+print(int(v) if v == int(v) else v)' "$PMT" "$1" 2>/dev/null; }
+alllim() { echo "$(pmv ppt) $(pmv tdc) $(pmv edc) $(pmv tctl)"; }
+lsets() { grep -cE '	status 0x[0-9A-F]+ (set|ignored|busy) (ppt|tdc|edc|tctl) ' "$LOG"; }
+LENV=(SRS_TEST_CPUSEE_PM_MIN_MS=0)
+
+echo "== (Task 12) limits-roundtrip: the begin's limits block, PPT 120, the read-back, the end puts PPT back"
+machine; driver; cpufreq; pmtab 88 75 150 89
+start "${LENV[@]}" || exit 1
+hstart "${LENV[@]}"
+hcmd dbegin
+r 'd["rc"] == 0 and d["lim_ok"] == 1 and d["lim_code"] == "" and d["lim_ask"] == 0 and d["vstart_lim"] == [88, 75, 150, 89] and d["vcur_lim"] == [-1, -1, -1, -1] and d["tjmax"] == -1 and d["tjmax_source"] == "none" and d["lim_max"] == [1000, 500, 500, 89] and d["lim_floor"] == [40, 30, 40, 60] and d["lim_ro"] == 0 and d["lim_touched"] == 0' \
+    "begin: the limits block (start 88 W, 75 A, 150 A, 89 C; tjmax not read: -1 / none; Tctl's highest = its start value; the floors), nothing set yet"
+hcmd "waits 1"
+r 'd["set"] == 30000 and d["ret"] == 30000 and d["touched"] == 0' "the waits: one limit 30 s; no limit sent yet, so the end waits as A's (30 s)"
+hcmd "waits 4"
+r 'd["set"] == 75000' "four limits in one request: 75 s (15 s + 4 x (5 s of lock waits + 10 s for one read of the four limits))"
+hcmd "lset 120 -1 -1 -1"
+r 'd["rc"] == 0 and d["rb_lim"] == [120, 75, 150, 89] and d["vcur_lim"] == [120, -1, -1, -1] and d["lim_cap"] == 1 and d["lim_touched"] == 1 and d["open"] == 1 and "120" in d["lim_raw"]' \
+    "PPT 120: ok; all four read back (120, 75, 150, 89); cur holds PPT only; the service's word cpu-limits-tune-v1 was checked; the raw answer is kept"
+[ "$(alllim)" = "120 75 150 89" ] && [ "$(lsets)" = 1 ] && ok "(the made-up PM table: 120 75 150 89; one limit set line)" || bad "after the set: $(alllim), $(lsets) set lines"
+hcmd "waits 1"
+r 'd["ret"] == 89000 and d["touched"] == 1' "a limit was sent: the end waits 89 s (30 s of A's return + 6 s + 3 s + (1 + 4) x 10 s for the limits' return)"
+hcmd lread
+r 'd["rc"] == 0 and d["lim"] == [120, 75, 150, 89]' "the user's own read of the PM table (chain C's cpm_sample_read): 120 75 150 89"
+hcmd "lset -1 -1 -1 90"
+r 'd["rc"] == 1 and d["code"] == "outside-limits" and "only lower than the start value" in d["msg"] and d["open"] == 1' "Tctl 90 (above its start value 89): the service's outside-limits words, the session stays"
+hcmd dend
+r 'd["rc"] == 0 and d["returned"] == 1 and d["open"] == 0' "end (the scaled wait): returned"
+[ "$(alllim)" = "88 75 150 89" ] && grep -q 'set ppt 88' "$LOG" && ok "(the end put PPT back to 88)" || bad "after the end: $(alllim)"
+hend
+
+echo "== (Task 12) drift-limits: a limit changed by hand is named; nothing is written"
+hstart "${LENV[@]}"
+hcmd dbegin
+hcmd "lset 120 -1 -1 -1"
+hcmd drift
+r 'd["rc"] == 0 and d["text"] == ""' "PPT reads what SRS set: no drift"
+n0=$(lsets); pmtab 110 75 150 89
+hcmd drift
+r 'd["rc"] == 1 and "PPT" in d["text"] and "110" in d["text"] and "120" in d["text"]' "PPT 110 written into the PM table by hand: drift returns 1 and names PPT (110, SRS set 120)"
+[ "$(lsets)" = "$n0" ] && ok "(no limit write: drift only reads)" || bad "drift wrote a limit"
+hcmd dend
+r 'd["rc"] == 0 and d["returned"] == 1' "end: returned"
+[ "$(alllim)" = "88 75 150 89" ] && ok "(the return wrote PPT back to 88 from 110)" || bad "after the end: $(alllim)"
+hend
+
+echo "== (Task 12) limits not available: an unknown PM table version"
+pmtab 88 75 150 89 0x540105
+hstart "${LENV[@]}"
+hcmd dbegin
+r 'd["rc"] == 0 and d["lim_ok"] == 0 and d["lim_code"] == "limits-unreadable" and "0x540105" in d["lim_why"] and d["vstart_lim"] == [-1, -1, -1, -1]' "begin: no limits part (limits-unreadable, naming the version); CO and boost go on"
+n0=$(lsets)
+hcmd "lset 80 -1 -1 -1"
+r 'd["rc"] == 1 and d["code"] == "limits-unreadable" and d["msg"].startswith("limits are not available in this session: ") and "Nothing was sent" in d["msg"] and d["open"] == 1 and d["lim_touched"] == 0' \
+    "a limit request: refused on the client (limits are not available in this session: why), nothing sent, the session stays"
+[ "$(lsets)" = "$n0" ] && ok "(no limit set line)" || bad "a limit was written"
+hcmd "bset 0 - -1 -1"
+r 'd["rc"] == 0' "boost still works without the limits part"
+hcmd dend
+hend
+pmtab 88 75 150 89
+stop
+
+echo "== (Task 12) an older 1.9 build (fake cpu19: no cpu-limits-tune-v1): never sent"
+fstart cpu19
+hstart SRS_BURNERD_SOCKET="$FSOCK"
+hcmd dbegin
+r 'd["rc"] == 0 and d["lim_ok"] == 0 and d["lim_code"] == "old-service" and "update SRS" in d["lim_why"]' "begin: no limits key in the answer: old-service, \"update SRS ...\""
+hcmd "lset 80 -1 -1 -1"
+r 'd["rc"] == 1 and d["code"] == "old-service" and "update SRS" in d["msg"]' "a limit request: refused on the client in plain words"
+hcmd end
+hend
+rm -f "$FLOG".*
+echo '{"limits":{"ppt":88,"tdc":75,"edc":150,"tctl":89,"tjmax":null,"tjmax_source":"none","max":{"ppt":1000,"tdc":500,"edc":500,"tctl":89},"floor":{"ppt":40,"tdc":30,"edc":40,"tctl":60},"read_only":[]},"limits_why":"","limits_code":null}' >"$FLOG.bbegin"
+hstart SRS_BURNERD_SOCKET="$FSOCK"
+hcmd dbegin
+r 'd["rc"] == 0 and d["lim_ok"] == 1' "(a begin answer that carries a limits block although the service lacks the word)"
+hcmd "lset 80 -1 -1 -1"
+r 'd["rc"] == 1 and d["code"] == "old-service" and "update SRS and restart its GPU service" in d["msg"] and d["lim_cap"] == -1' "gated on the capability word, not the minor: refused, \"update SRS and restart its GPU service\""
+hcmd end
+hend
+[ "$(grep -c '"method":"cpu_limits_set"' "$FLOG")" = 0 ] && ok "the cpu19 service's log has NO cpu_limits_set request" || { bad "cpu_limits_set was sent to a service without the word"; grep cpu_limits_set "$FLOG"; }
+rm -f "$FLOG".*
+kill "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; FPID=
+
+echo "== (Task 12) the service's other answers (fake cpu19l scripts cpu_limits_set)"
+lscen() { [ -n "$FPID" ] && { kill "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; }; hend; rm -f "$FLOG".*; fstart cpu19l; hstart SRS_BURNERD_SOCKET="$FSOCK"; hcmd dbegin; }
+lscript() { printf '%s\n' "$@" >"$FLOG.lset"; }
+lscen
+r 'd["rc"] == 0 and d["lim_ok"] == 1 and d["vstart_lim"] == [88, 75, 150, 89]' "cpu19l begin: the limits block"
+lscript '{"ok":false,"code":"state-unwritable","error":"the CPU session record could not be written. Nothing more was sent; the limit written before it in this request is applied and read back (\"applied\")","applied":{"ppt":120,"tdc":75,"edc":150,"tctl":89}}'
+hcmd "lset 120 80 -1 -1"
+r 'd["rc"] == 1 and d["lim_applied_have"] == 1 and d["lim_applied"] == [120, 75, 150, 89] and "Nothing more was sent" in d["msg"] and "PPT 120 W" in d["applied"] and d["vcur_lim"][0] == 120 and d["open"] == 1 and d["lim_touched"] == 1' \
+    "a refusal after PPT was written: applied (120, 75, 150, 89) is kept and named, \"Nothing more was sent\", cur holds PPT 120"
+grep '"method":"cpu_limits_set"' "$FLOG" | grep -q '"ppt_w":120,"tdc_a":80' && ok "(one request with both limits, in the service's order)" || { bad "the request"; grep cpu_limits_set "$FLOG"; }
+lscen; lscript '{"ok":false,"code":"readback-mismatch","error":"after PPT 120 W the four limits do not read as expected: TDC reads 120.0 A (want 75); the CPU session has ended and its start values are put back","returned":true,"differs":[{"what":"tdc","want":75,"got":120},{"what":"edc","want":150,"got":null}]}'
+hcmd "lset 120 -1 -1 -1"
+r 'd["rc"] == 3 and d["open"] == 0 and d["returned"] == 1 and d["lim_differs"] == [["tdc", 75, 120], ["edc", 150, -1]]' "a safety stop: 3, the session is over, the start values are back, differs (TDC want 75 got 120, EDC got null = -1)"
+lscen; lscript '{"ok":false,"code":"smu-tool-running","error":"another program that sends SMU commands is still running: ZenTune (the user chose to carry on with it when the session began). A limit change while it runs can restart the PC at once."}'
+hcmd "lset 80 -1 -1 -1"
+r 'd["rc"] == 1 and d["ask"] == 1 and d["code"] == "smu-tool-running" and "can restart the PC at once" in d["msg"] and d["open"] == 1' "smu-tool-running: refused, the SMU question (ask 1), the service's words"
+lscript '{"ok":true,"result":{"limits":{"ppt":80,"tdc":75,"edc":150,"tctl":89}}}'
+hcmd "lset 80 -1 -1 -1 ignore"
+hcmd "lset 80 -1 -1 -1"
+[ "$(grep '"method":"cpu_limits_set"' "$FLOG" | sed -n 1p | grep -c ignore_smu_tool)" = 0 ] && [ "$(grep '"method":"cpu_limits_set"' "$FLOG" | sed -n 2p | grep -c ignore_smu_tool)" = 1 ] \
+    && [ "$(grep '"method":"cpu_limits_set"' "$FLOG" | sed -n 3p | grep -c ignore_smu_tool)" = 0 ] && ok "ignore_smu_tool goes only with the change the user answered for (never carried)" || { bad "ignore_smu_tool in the log"; grep cpu_limits_set "$FLOG"; }
+lscen; lscript '{"ok":true,"result":{"limits":{"ppt":88,"tdc":75,"edc":150,"tctl":89}}}'
+hcmd "lset 120 -1 -1 -1"
+r 'd["rc"] == 4 and d["open"] == 1 and d["vcur_lim"] == [-1, -1, -1, -1] and d["code"] == "bad-answer"' "an OK whose read-back does not say what was asked: 4 (unknown), cur NOT updated"
+lscen; echo '{"limits":null,"limits_why":"an earlier boot session had changed the limits and the PC did not reset them: PPT reads 120","limits_code":"cpu-limits-not-reset"}' >"$FLOG.bbegin"
+hcmd end; hcmd dbegin
+r 'd["rc"] == 0 and d["lim_ok"] == 0 and d["lim_ask"] == 1 and d["lim_code"] == "cpu-limits-not-reset" and "PPT reads 120" in d["lim_why"]' "cpu-limits-not-reset: no limits part, the question (lim_ask), never answered by the client"
+[ "$(grep -c accept_current "$FLOG")" = 0 ] && ok "(no accept_current was sent)" || bad "accept_current was sent"
+hcmd statuslim
+r 'd["rc"] == 0 and d["have_lim"] == 1 and d["lim_write_ok"] == 1 and d["lim_max"] == [1000, 500, 500, -1] and d["tjmax_source"] == "none" and d["lim_start"] == [88, 75, 150, 89]' "status: the word, limits write ok, max (Tctl null = -1), tjmax_source, the session's start"
+hcmd end
+hend
+kill "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; FPID=; rm -f "$FLOG".*
+
 echo "== test-mode-safe"
 fstart cpu19
 printf '%s\n' dbegin "bset 0 - -1 -1" statusd | env -u SRS_TEST_SYSFS_ROOT SRS_BURNERD_SOCKET="$FSOCK" "$HARN" >"$TMP/tm.json" 2>/dev/null

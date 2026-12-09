@@ -969,7 +969,9 @@ static int ctd_state(const char *st, ctune_values *v, int *epp_locked, char *epp
     return 1;
 }
 
-void ctd_begin_take(ctune_session *s, const char *res)
+static void ctd_lim_take(ctune_session *s, const char *res);   /* (Task 12) the limits block: below, at the end of the file */
+
+static void ctd_boost_take(ctune_session *s, const char *res)
 {
     const char *b = tj_key(res, "boost");
     char code[48] = "";
@@ -993,6 +995,12 @@ void ctd_begin_take(ctune_session *s, const char *res)
     else if (!strcmp(code, "boost-read-only") || !strcmp(code, "state-unwritable")) cpy(s->boost_code, sizeof s->boost_code, code);
     else cpy(s->boost_code, sizeof s->boost_code, "unknown");
     if (!s->boost_why[0]) cpy(s->boost_why, sizeof s->boost_why, "this session has no boost part (the service did not say why)");
+}
+
+void ctd_begin_take(ctune_session *s, const char *res)
+{
+    ctd_boost_take(s, res);   /* (its block parse clears v_start: the limits come after it) */
+    ctd_lim_take(s, res);     /* (Task 12) */
 }
 
 void ctune_cur_co(ctune_session *s, int core, const cs_read *rb)
@@ -1022,6 +1030,12 @@ static int ctd_join_kinds(const char *kinds, char *out, size_t n)
     return k;
 }
 
+/* (Task 12) the limits members of the status: defined at the end of the file */
+static void ctd_lim_svc_clear(ctune_svc *v);
+static void ctd_lim_status(ctune_svc *v, const char *lim);
+static void ctd_lim_earlier(ctune_svc *v, const char *lim);
+static int ctd_pm_limits(double v[CS_LIM_N], int fresh, char *why, size_t n);
+
 int ctune_status_d(ctune_svc *v)
 {
     char *line = NULL, code[48] = "", msg[300] = "";
@@ -1033,6 +1047,7 @@ int ctune_status_d(ctune_svc *v)
     ctune_values_clear(&v->prev_set);
     ctune_values_clear(&v->live);
     v->live_have = 0;
+    ctd_lim_svc_clear(v);   /* (Task 12) */
     if (rc) return rc;
     /* what A's own status already says: an open session needs D's values to be told (unknown until they are read); no session and a last return that is
        not confirmed back is "not confirmed"; else nothing is live */
@@ -1053,17 +1068,21 @@ int ctune_status_d(ctune_svc *v)
         tj_text(tj_key(bo, "why"), v->boost_why, sizeof v->boost_why);
         if (!v->boost_write_ok && !v->boost_why[0]) cpy(v->boost_why, sizeof v->boost_why, "the service does not say why boost is read-only");
     } else cpy(v->boost_why, sizeof v->boost_why, "this service has no boost status (an older one)");
+    v->have_lim = tj_has(tj_key(res, "capabilities"), "cpu-limits-tune-v1");   /* (Task 12) the word, not the minor */
     x = tj_key(cpu, "limits");
-    if (is_obj(x)) {
+    if (is_obj(x) && v->have_lim) {
         char w[16] = "";
         tj_text(tj_key(x, "write"), w, sizeof w);
         v->lim_write_ok = !strcmp(w, "ok");
         tj_text(tj_key(x, "why"), v->lim_why, sizeof v->lim_why);
-    }
+        if (!v->lim_write_ok && !v->lim_why[0]) cpy(v->lim_why, sizeof v->lim_why, "the service does not say why the limits are read-only");
+        ctd_lim_status(v, x);
+    } else if (!v->have_lim) cpy(v->lim_why, sizeof v->lim_why, "the SRS service running is an older build without the PBO limits: update SRS and restart its GPU service (srs-burnerd)");
     x = tj_key(cpu, "last_return");
     if (is_obj(x)) ctd_join_kinds(tj_key(x, "kinds"), v->prev_kinds, sizeof v->prev_kinds);
     x = tj_key(cpu, "earlier_boot");
     if (is_obj(x) && is_obj(tj_key(x, "boost")) && is_obj(tj_key(tj_key(x, "boost"), "cur"))) ctd_state(tj_key(tj_key(x, "boost"), "cur"), &v->prev_set, NULL, NULL, 0);
+    if (is_obj(x)) ctd_lim_earlier(v, tj_key(x, "limits"));   /* (Task 12) earlier_boot.limits: touched, cur */
     /* the live values: what differs from the open session's start. A block that cannot be read is "unknown", never "nothing differs" */
     x = tj_key(cpu, "session");
     if (is_obj(x)) {
@@ -1418,9 +1437,9 @@ int ctune_drift(const ctune_session *s, char *b, size_t n)
     const char *root = ct_root();
     cpw_ps_state *f = NULL;
     cs_read *co = NULL;
-    int i, cnt = 0, unk = 0, want_ps, want_co = 0;
+    int i, cnt = 0, unk = 0, want_ps, want_co = 0, want_lim = 0;
     size_t l = 0;
-    char note[200] = "";
+    char note[300] = "";
     if (n) b[0] = 0;
     if (!s->dinit || !s->open) return 0;   /* after the session ended SRS's own return is not drift */
     want_ps = s->v_cur.boost >= 0 || s->v_cur.epp[0];
@@ -1428,7 +1447,8 @@ int ctune_drift(const ctune_session *s, char *b, size_t n)
         if (s->v_cur.max_mhz[i] >= 0) want_ps = 1;
         if (s->v_cur.co[i] != CS_CO_NONE) want_co = 1;
     }
-    if (!want_ps && !want_co) return 0;
+    for (i = 0; i < CS_LIM_N; i++) if (s->v_cur.lim[i] >= 0) want_lim = 1;   /* (Task 12) */
+    if (!want_ps && !want_co && !want_lim) return 0;
     if (!root || srs_runenv_get()->sandbox) { snprintf(b, n, "could not check what changed: %s", root ? "SRS runs inside a sandbox" : "a test with no made-up root"); return -1; }
 #define DR(...) do { l += (size_t)snprintf(b + l, l < n ? n - l : 0, __VA_ARGS__); cnt++; } while (0)
     if (want_ps) {
@@ -1460,6 +1480,16 @@ int ctune_drift(const ctune_session *s, char *b, size_t n)
                 if (s->v_cur.co[i] != CS_CO_NONE && (!cs_co_of(co, i, &v) || v != s->v_cur.co[i]))
                     { if (cs_co_of(co, i, &v)) DR("%sCore %d's CO now reads %d (SRS set %d)", l ? "; " : "", i, v, s->v_cur.co[i]);
                       else DR("%sCore %d's CO cannot be read now (SRS set %d)", l ? "; " : "", i, s->v_cur.co[i]); }
+        }
+    }
+    if (want_lim) {   /* (Task 12) the limits SRS set, through chain C's user-side PM read (at most one real read a second) */
+        double pv[CS_LIM_N];
+        char pw[300];
+        if (ctd_pm_limits(pv, 0, pw, sizeof pw) < 0) { unk = 1; snprintf(note, sizeof note, "%s", pw); }
+        else for (i = 0; i < CS_LIM_N; i++) {
+            if (s->v_cur.lim[i] < 0) continue;
+            if (pv[i] < 0) DR("%s%s cannot be read now (SRS set %d %s)", l ? "; " : "", ctune_lim_name(i), s->v_cur.lim[i], ctune_lim_unit(i));
+            else if (!cs_lim_match(pv[i], s->v_cur.lim[i])) DR("%s%s now reads %.0f %s (SRS set %d %s)", l ? "; " : "", ctune_lim_name(i), pv[i], ctune_lim_unit(i), s->v_cur.lim[i], ctune_lim_unit(i));
         }
     }
 #undef DR
@@ -1685,7 +1715,7 @@ const char *ctune_live_note(void)
         if (v->live.boost >= 0) NT("%sboost %s", k ? ", " : "", v->live.boost ? "on" : "off");
         if (v->live.epp[0]) NT("%sEPP %s", k ? ", " : "", v->live.epp);
         for (i = 0; i < v->live.n && i < CT_MAX_CORES; i++) if (v->live.max_mhz[i] >= 0) NT("%score %d max %d MHz", k ? ", " : "", i, v->live.max_mhz[i]);
-        for (i = 0; i < CS_LIM_N; i++) if (v->live.lim[i] >= 0) NT("%slimit %d %d", k ? ", " : "", i, v->live.lim[i]);
+        for (i = 0; i < CS_LIM_N; i++) if (v->live.lim[i] >= 0) NT("%s%s %d %s", k ? ", " : "", ctune_lim_name(i), v->live.lim[i], ctune_lim_unit(i));
 #undef NT
         if (!k) note[0] = 0;
     }
@@ -1823,4 +1853,399 @@ void ctune_names_add(char *answered, size_t n, const char *names)
     if (!names || !*names || !strncmp(names, "unknown", 7)) return;   /* an unknown scan answer is never remembered */
     if (strlen(answered) + strlen(names) + 3 >= n) return;
     snprintf(answered + strlen(answered), n - strlen(answered), "%s%s", answered[0] ? ", " : "", names);
+}
+
+/* ====================================================================================================================================
+ * chain D (Task 12): the PBO limits - PPT (W), TDC and EDC (A), Tctl (C). Appended; everything below is D's. See cpu_tune.h.
+ * The waits come from the service's own constants (headers only: nothing of the service is linked in here).
+ * ==================================================================================================================================== */
+#include "burnerd_cpu.h"   /* BCP_TOOL_WAIT_MS, BCP_RETURN_MAX_MS, BCP_RETURN_LOCK_MS */
+#include "cpw_limits.h"    /* CPW_PM_READ_WAIT_MS (CS_TRIES from cpu_smu.h) */
+#include "cpu_mon.h"       /* chain C's user-side PM read: cpm_sample_read */
+#include <math.h>
+
+static const char *const ctd_lkey[CS_LIM_N] = { "ppt", "tdc", "edc", "tctl" };
+static const char *const ctd_lreq[CS_LIM_N] = { "ppt_w", "tdc_a", "edc_a", "tctl_c" };
+static const char *const ctd_lname[CS_LIM_N] = { "PPT", "TDC", "EDC", "Tctl" };
+static const char *const ctd_lunit[CS_LIM_N] = { "W", "A", "A", "C" };
+static const int ctd_lmax_req[CS_LIM_N] = { 5000, 2000, 2000, 115 };   /* the protocol's ranges (docs/CLI-REFERENCE.md cpu_limits_set) */
+static const int ctd_lmin_req[CS_LIM_N] = { 1, 1, 1, 30 };
+
+/* one read of the four limits in srs-burnerd at its worst: two agreeing reads, up to CS_TRIES + 1 table reads, each waiting at most
+   CPW_PM_READ_WAIT_MS for the once-a-second limiter (4 x 2.5 s = 10 s; about 2 s on a real PC) */
+#define CTU_LIM_READ_MS ((CS_TRIES + 1) * CPW_PM_READ_WAIT_MS)
+#define CTU_LIM_SET_BASE_MS 15000    /* the request itself: its checks, the record synced, the answer */
+#define CTU_LIM_RET_MS (BCP_RETURN_MAX_MS + BCP_RETURN_LOCK_MS + (1 + CS_LIM_N) * CTU_LIM_READ_MS)
+    /* the limits' return at its worst: a later try may begin up to BCP_RETURN_MAX_MS in, the locks wait BCP_RETURN_LOCK_MS in all, then one read
+       of the four and a write + read of each of the four (6 s + 3 s + 5 x 10 s = 59 s) */
+
+const char *ctune_lim_name(int i) { return i >= 0 && i < CS_LIM_N ? ctd_lname[i] : ""; }
+const char *ctune_lim_unit(int i) { return i >= 0 && i < CS_LIM_N ? ctd_lunit[i] : ""; }
+
+int ctune_set_wait_ms(int nlim)
+{
+    if (nlim < 1) nlim = 1;
+    if (nlim > CS_LIM_N) nlim = CS_LIM_N;
+    return CTU_LIM_SET_BASE_MS + nlim * (BCP_TOOL_WAIT_MS + CTU_LIM_READ_MS);   /* 1: 30 s, 4: 75 s */
+}
+
+int ctune_return_wait_ms(const ctune_session *s)
+{
+    /* A's end wait covers the CO and the clocks; a session that sent a limit may write all four back (any that reads differently from its start) */
+    return CTU_WAIT_END_MS + (s && s->dinit && s->lim_touched ? CTU_LIM_RET_MS : 0);   /* 30 s, or 89 s */
+}
+
+static void ctd_lim_clear(ctune_session *s)
+{
+    int i;
+    s->lim_ok = 0;
+    s->lim_ask = 0;
+    s->lim_code[0] = s->lim_why[0] = s->tjmax_source[0] = s->lim_raw[0] = 0;
+    s->lim_ro = 0;
+    s->tjmax = -1;
+    s->lim_touched = 0;
+    s->lim_applied_have = 0;
+    s->lim_differs_n = 0;
+    for (i = 0; i < CS_LIM_N; i++) {
+        s->v_start.lim[i] = s->v_cur.lim[i] = -1;
+        s->lim_max[i] = s->lim_floor[i] = -1;
+        s->lim_applied[i] = -1;
+    }
+}
+
+/* {"ppt":N,"tdc":N,"edc":N,"tctl":N} -> v (each -1 when not a number); 1 = all four were numbers */
+static int ctd_lim_obj(const char *o, int v[CS_LIM_N])
+{
+    int i, all = 1;
+    for (i = 0; i < CS_LIM_N; i++) if (!is_obj(o) || !num(o, ctd_lkey[i], &v[i])) { v[i] = -1; all = 0; }
+    return all;
+}
+
+/* the begin answer's "limits" block (A's begin_once -> ctd_begin_take). A block that cannot be read is never a part of the session */
+static void ctd_lim_take(ctune_session *s, const char *res)
+{
+    const char *L = tj_key(res, "limits"), *ro, *e;
+    char code[48] = "";
+    int i, ok = 1;
+    ctd_lim_clear(s);
+    tj_text(tj_key(res, "limits_why"), s->lim_why, sizeof s->lim_why);
+    tj_text(tj_key(res, "limits_code"), code, sizeof code);
+    if (!L) {   /* the key itself is missing: a service from before the limits step (a 1.9 build before Task 11, or older) */
+        cpy(s->lim_code, sizeof s->lim_code, "old-service");
+        cpy(s->lim_why, sizeof s->lim_why, "the SRS service running is an older build without the PBO limits: update SRS and restart its GPU service (srs-burnerd)");
+        return;
+    }
+    if (present(res, "limits") && is_obj(L)) {
+        int st[CS_LIM_N], mx[CS_LIM_N], fl[CS_LIM_N];
+        ok = ctd_lim_obj(L, st) && ctd_lim_obj(tj_key(L, "max"), mx) && ctd_lim_obj(tj_key(L, "floor"), fl);
+        for (i = 0; ok && i < CS_LIM_N; i++) if (st[i] < 1 || fl[i] < 1 || mx[i] < 1) ok = 0;
+        ro = tj_key(L, "read_only");
+        if (ok && ro && !is_arr(ro) && strncmp(tj_ws(ro), "null", 4)) ok = 0;
+        for (i = 0; ok && is_arr(ro) && (e = tj_at(ro, i)); i++) {   /* a word this client does not know: fail closed (not a part of the session) */
+            char w[16] = "";
+            int k;
+            tj_text(e, w, sizeof w);
+            for (k = 0; k < CS_LIM_N && strcmp(w, ctd_lkey[k]); k++) ;
+            if (k == CS_LIM_N) ok = 0; else s->lim_ro |= 1u << k;
+        }
+        if (!ok) {
+            ctd_lim_clear(s);
+            cpy(s->lim_code, sizeof s->lim_code, "unreadable");
+            cpy(s->lim_why, sizeof s->lim_why, "the service's limits block of the begin answer could not be read, so PPT, TDC, EDC and Tctl are not changed in this session");
+            return;
+        }
+        for (i = 0; i < CS_LIM_N; i++) { s->v_start.lim[i] = st[i]; s->lim_max[i] = mx[i]; s->lim_floor[i] = fl[i]; }
+        if (!num(L, "tjmax", &s->tjmax) || s->tjmax < 1) s->tjmax = -1;   /* never read on this CPU (R-10): null */
+        tj_text(tj_key(L, "tjmax_source"), s->tjmax_source, sizeof s->tjmax_source);
+        s->lim_why[0] = 0;
+        s->lim_ok = 1;
+        return;
+    }
+    /* "limits": null - only the exact words below are taken; anything else (or nothing) is "unknown", never a question */
+    if (!strcmp(code, "cpu-limits-not-reset")) { cpy(s->lim_code, sizeof s->lim_code, code); s->lim_ask = 1; }
+    else if (!strcmp(code, "limits-read-only") || !strcmp(code, "limits-unreadable") || !strcmp(code, "state-unwritable")) cpy(s->lim_code, sizeof s->lim_code, code);
+    else cpy(s->lim_code, sizeof s->lim_code, "unknown");
+    if (!s->lim_why[0]) cpy(s->lim_why, sizeof s->lim_why, "this session has no limits part (the service did not say why)");
+}
+
+/* ---- status */
+static void ctd_lim_svc_clear(ctune_svc *v)
+{
+    int i;
+    v->have_lim = 0;
+    v->prev_lim_touched = 0;
+    v->tjmax_source[0] = 0;
+    for (i = 0; i < CS_LIM_N; i++) v->lim_max[i] = v->lim_floor[i] = v->lim_start[i] = v->lim_cur[i] = -1;
+}
+
+static void ctd_lim_status(ctune_svc *v, const char *lim)
+{
+    int i, st[CS_LIM_N], cu[CS_LIM_N];
+    ctd_lim_obj(tj_key(lim, "max"), v->lim_max);     /* Tctl's null (no line: only lower than its start value) stays -1 */
+    ctd_lim_obj(tj_key(lim, "floor"), v->lim_floor);
+    tj_text(tj_key(lim, "tjmax_source"), v->tjmax_source, sizeof v->tjmax_source);
+    if (ctd_lim_obj(tj_key(lim, "start"), st) && ctd_lim_obj(tj_key(lim, "cur"), cu))
+        for (i = 0; i < CS_LIM_N; i++) {
+            v->lim_start[i] = st[i];
+            v->lim_cur[i] = cu[i];
+            if (st[i] != cu[i]) v->live.lim[i] = cu[i];   /* the live note: a limit the session changed */
+        }
+}
+
+static void ctd_lim_earlier(ctune_svc *v, const char *lim)
+{
+    int cu[CS_LIM_N], i;
+    if (!is_obj(lim)) return;
+    v->prev_lim_touched = flag(lim, "touched");
+    if (ctd_lim_obj(tj_key(lim, "cur"), cu)) for (i = 0; i < CS_LIM_N; i++) v->prev_set.lim[i] = cu[i];
+}
+
+/* 1 = the service's capabilities name cpu-limits-tune-v1; 0 = they do not; -1 = the status could not be read */
+static int ctd_lim_cap(void)
+{
+    char *line = NULL, code[48] = "", msg[300] = "";
+    int ok = 0, r;
+    if (ct_call(status_req, CTU_WAIT_STATUS_MS, &line, code, sizeof code, msg, sizeof msg) || !answer_ok(line, &ok) || !ok) { free(line); return -1; }
+    r = tj_has(tj_key(tj_key(line, "result"), "capabilities"), "cpu-limits-tune-v1") ? 1 : 0;
+    free(line);
+    return r;
+}
+
+/* "PPT 120 W, TDC 80 A" of the items asked (lim[i] >= 0), or of all four when all = 1 */
+static void ctd_lim_text(char *b, size_t n, const int lim[CS_LIM_N], int all)
+{
+    int i;
+    size_t l = 0;
+    if (n) b[0] = 0;
+    for (i = 0; i < CS_LIM_N; i++) {
+        if (!all && lim[i] < 0) continue;
+        if (lim[i] < 0) l += (size_t)snprintf(b + l, l < n ? n - l : 0, "%s%s not read", l ? ", " : "", ctd_lname[i]);
+        else l += (size_t)snprintf(b + l, l < n ? n - l : 0, "%s%s %d %s", l ? ", " : "", ctd_lname[i], lim[i], ctd_lunit[i]);
+    }
+}
+
+/* ---- cpu_limits_set */
+int ctune_limits_set(ctune_session *s, const int lim[CS_LIM_N], int ignore_smu_tool, ctune_values *rb)
+{
+    char req[300], *line = NULL, c[48] = "", err[300] = "", asked[160];
+    const char *res, *ap, *df, *e;
+    int rc, ok = 0, i, n = 0, bad = 0, got[CS_LIM_N];
+    size_t l;
+    if (rb) ctune_values_clear(rb);
+    clear_report(s);
+    s->applied[0] = 0;
+    s->lim_applied_have = 0;
+    s->lim_differs_n = 0;
+    if (!s->open) {
+        cpy(s->code, sizeof s->code, "no-session");
+        cpy(s->msg, sizeof s->msg, "no CPU session is open here: nothing was sent");
+        return CTUNE_NOT_SENT;
+    }
+    for (i = 0; i < CS_LIM_N; i++) {
+        if (lim[i] < 0) continue;
+        n++;
+        if (lim[i] < ctd_lmin_req[i] || lim[i] > ctd_lmax_req[i]) bad = 1;
+    }
+    if (!n || bad) {
+        cpy(s->code, sizeof s->code, "bad-request");
+        cpy(s->msg, sizeof s->msg, "PPT 1 to 5000 W, TDC and EDC 1 to 2000 A, Tctl 30 to 115 C (at least one of them): nothing was sent");
+        return CTUNE_REFUSED;
+    }
+    if (!s->dinit || !s->lim_ok) {   /* no limits part in this session: never sent (decision 3) */
+        cpy(s->code, sizeof s->code, s->dinit && s->lim_code[0] ? s->lim_code : "limits-unavailable");
+        snprintf(s->msg, sizeof s->msg, "limits are not available in this session: %s. Nothing was sent", s->dinit && s->lim_why[0] ? s->lim_why : "the session has no limits part");
+        return CTUNE_REFUSED;
+    }
+    if (s->lim_cap == 0) { int k = ctd_lim_cap(); s->lim_cap = k == 1 ? 1 : k == 0 ? -1 : 0; }   /* the word, not the minor (the minor stays 9) */
+    if (s->lim_cap <= 0) {
+        cpy(s->code, sizeof s->code, s->lim_cap < 0 ? "old-service" : "no-answer");
+        cpy(s->msg, sizeof s->msg, s->lim_cap < 0 ? "the SRS service running is an older build without the PBO limits (no cpu-limits-tune-v1): update SRS and restart its GPU service "
+                                                    "(srs-burnerd). Nothing was sent"
+                                                  : "SRS could not read the service's status to check that it knows the PBO limits. Nothing was sent");
+        return s->lim_cap < 0 ? CTUNE_REFUSED : CTUNE_NOT_SENT;
+    }
+    l = (size_t)snprintf(req, sizeof req, "{\"method\":\"cpu_limits_set\",\"session\":\"%s\"", s->token);
+    for (i = 0; i < CS_LIM_N; i++) if (lim[i] >= 0) l += (size_t)snprintf(req + l, sizeof req - l, ",\"%s\":%d", ctd_lreq[i], lim[i]);
+    if (ignore_smu_tool) l += (size_t)snprintf(req + l, sizeof req - l, ",\"ignore_smu_tool\":true");
+    snprintf(req + l, sizeof req - l, "}\n");
+    ctd_lim_text(asked, sizeof asked, lim, 0);
+    s->lim_touched = 1;   /* from here on the service may have written a limit: the end waits for the limits' return */
+    if ((rc = ct_call(req, ctune_set_wait_ms(n), &line, s->code, sizeof s->code, s->msg, sizeof s->msg))) return rc;
+    cpy(s->lim_raw, sizeof s->lim_raw, line);
+    s->lim_raw[strcspn(s->lim_raw, "\r\n")] = 0;
+    if (!answer_ok(line, &ok)) {
+        unreadable(s->code, sizeof s->code, s->msg, sizeof s->msg, "a limit change");
+        free(line);
+        return CTUNE_UNKNOWN;
+    }
+    if (ok) {
+        res = tj_key(line, "result");
+        bad = !ctd_lim_obj(tj_key(res, "limits"), got);
+        for (i = 0; !bad && i < CS_LIM_N; i++) if (got[i] < 1 || (lim[i] >= 0 && got[i] != lim[i])) bad = 1;   /* defence in depth: the read-back says what was asked */
+        if (bad) {
+            unreadable(s->code, sizeof s->code, s->msg, sizeof s->msg, "a limit change");
+            free(line);
+            return CTUNE_UNKNOWN;   /* the session is held: end it */
+        }
+        if (rb) for (i = 0; i < CS_LIM_N; i++) rb->lim[i] = got[i];
+        for (i = 0; i < CS_LIM_N; i++) if (lim[i] >= 0 || s->v_cur.lim[i] >= 0) s->v_cur.lim[i] = got[i];   /* cur: only the limits SRS set */
+        cpy(s->applied, sizeof s->applied, asked);
+        s->ok_ms = now_ms();
+        s->hb_fail = 0;
+        free(line);
+        return CTUNE_OK;
+    }
+    take_error(s, line);
+    tj_text(tj_key(line, "code"), c, sizeof c);
+    tj_text(tj_key(line, "error"), err, sizeof err);
+    if (strstr(err, "unknown method") || !strcmp(c, "not-yet")) {   /* an older service after all: it wrote nothing */
+        s->lim_cap = -1;
+        cpy(s->code, sizeof s->code, "old-service");
+        cpy(s->msg, sizeof s->msg, "the SRS service running is an older build without the PBO limits: update SRS and restart its GPU service (srs-burnerd). Nothing was written");
+        free(line);
+        return CTUNE_REFUSED;
+    }
+    if (!strcmp(c, "readback-mismatch") || !strcmp(c, "write-failed") || present(line, "returned")) {   /* a safety stop: the session ended */
+        s->returned = flag(line, "returned");
+        cpy(s->reason, sizeof s->reason, s->msg);
+        take_return_extras(s, line);
+        df = tj_key(line, "differs");
+        for (i = 0; is_arr(df) && i < CS_LIM_N && (e = tj_at(df, i)); i++) {
+            tj_text(tj_key(e, "what"), s->lim_differs_what[i], sizeof s->lim_differs_what[i]);
+            if (!num(e, "want", &s->lim_differs_want[i])) s->lim_differs_want[i] = -1;
+            if (!num(e, "got", &s->lim_differs_got[i])) s->lim_differs_got[i] = -1;   /* null: not read */
+            s->lim_differs_n = i + 1;
+        }
+        s->open = 0;
+        free(line);
+        if (!s->returned) {
+            char keep[700];
+            cpy(keep, sizeof keep, s->msg);
+            rc = ctune_return_check(s);
+            if (rc == CTUNE_CHECK_UNREAD) cpy(s->msg, sizeof s->msg, keep);
+            else if (rc == CTUNE_CHECK_HELD) return CTUNE_UNKNOWN;
+        }
+        return CTUNE_STOPPED;
+    }
+    ap = tj_key(line, "applied");
+    if (is_obj(ap) && ctd_lim_obj(ap, s->lim_applied)) {   /* refused after part of this request was written: say what WAS applied */
+        int done[CS_LIM_N];
+        char t[160];
+        for (i = 0; i < CS_LIM_N; i++) {
+            done[i] = s->lim_applied[i] == s->v_start.lim[i] && s->v_cur.lim[i] < 0 ? -1 : s->lim_applied[i];
+            if (done[i] >= 0) s->v_cur.lim[i] = s->lim_applied[i];
+        }
+        s->lim_applied_have = 1;
+        ctd_lim_text(t, sizeof t, done, 0);
+        cpy(s->applied, sizeof s->applied, t);
+    }
+    free(line);
+    if (!strcmp(c, "cpu-session-returning")) { s->returning = 1; return CTUNE_REFUSED; }
+    if (!strcmp(c, "no-session") || !strcmp(c, "not-yours")) {
+        s->open = 0;
+        if (ctune_return_check(s) == CTUNE_CHECK_HELD) return CTUNE_UNKNOWN;
+        return CTUNE_LOST;
+    }
+    /* the refusals D's dispatch gives only after the service's own session check: they say the session lives */
+    if (!strcmp(c, "outside-limits") || !strcmp(c, "limits-read-only") || !strcmp(c, "limits-unreadable") || !strcmp(c, "cpu-limits-not-reset") ||
+        !strcmp(c, "smu-tool-new") || !strcmp(c, "smu-tool-running") || !strcmp(c, "smu-tool-locked") || !strcmp(c, "state-unwritable") || !strcmp(c, "busy"))
+        s->ok_ms = now_ms();
+    if (!strcmp(c, "smu-tool-running") || !strcmp(c, "smu-tool-new")) s->ask = CTUNE_ASK_SMU_TOOL;   /* M13: asked again before every limit change */
+    if (!strcmp(c, "smu-tool-locked")) s->ask = CTUNE_ASK_RETRY;
+    return CTUNE_REFUSED;
+}
+
+/* ---- the user's own read of the PM table (chain C's reader), for status, drift and the read after the end */
+static int ctd_pm_limits(double v[CS_LIM_N], int fresh, char *why, size_t n)
+{
+    static const int ids[CS_LIM_N] = { CPMF_PPT_LIMIT, CPMF_TDC_LIMIT, CPMF_EDC_LIMIT, CPMF_THM_LIMIT };
+    const char *root = ct_root();
+    char dir[PATH_MAX];
+    const char *pd = NULL;
+    cpm_sample *sm;
+    double t0 = (double)now_ms() / 1000.0;
+    int i, k, got = 0, fresh_ok = !fresh;
+    for (i = 0; i < CS_LIM_N; i++) v[i] = -1;
+    if (n) why[0] = 0;
+    if (!root || srs_runenv_get()->sandbox) { snprintf(why, n, "the PM table cannot be read here (%s)", root ? "SRS runs inside a sandbox" : "a test with no made-up root"); return -1; }
+    if (root[0]) { snprintf(dir, sizeof dir, "%s/sys/kernel/ryzen_smu_drv", root); pd = dir; }   /* a made-up root; else chain C's own folder */
+    if (!(sm = malloc(sizeof *sm))) { snprintf(why, n, "out of memory"); return -1; }
+    for (k = 0; k < 3; k++) {
+        cpm_sample_read(pd, root, sm);
+        if (!sm->pm_ok) { snprintf(why, n, "the PM table could not be read: %s", sm->pm_why[0] ? sm->pm_why : "no reason given"); free(sm); return -1; }
+        if (!fresh || sm->pm_age_s <= 0 || (double)now_ms() / 1000.0 - sm->pm_age_s >= t0) { fresh_ok = 1; break; }
+        { struct timespec ts = { 1, 50 * 1000000L }; nanosleep(&ts, NULL); }   /* the limiter's copy of an older table: wait for the next real read */
+    }
+    if (!fresh_ok) { snprintf(why, n, "the PM table was not read again after the change (it is read at most once a second)"); free(sm); return -1; }
+    for (i = 0; i < CS_LIM_N; i++) {
+        double x;
+        if (cpm_get(&sm->pm, ids[i], &x) == CPM_OK) { v[i] = x; got++; }   /* out of range / not mapped / not read: never a value */
+    }
+    free(sm);
+    if (!got) { snprintf(why, n, "the PM table has no limit SRS can read"); return -1; }
+    if (got < CS_LIM_N) snprintf(why, n, "%d of the four limits could not be read from the PM table", CS_LIM_N - got);
+    return got == CS_LIM_N ? 0 : 1;
+}
+
+int ctune_read_limits(int lim[CS_LIM_N], int fresh, char *why, size_t n)
+{
+    double v[CS_LIM_N];
+    char w[300] = "";
+    int i, rc = ctd_pm_limits(v, fresh, w, sizeof w);
+    for (i = 0; i < CS_LIM_N; i++) lim[i] = v[i] >= 0 ? (int)lround(v[i]) : -1;
+    if (n) cpy(why, n, w);
+    return rc;
+}
+
+/* ---- the end, with the limits' return in its wait */
+int ctune_end_d(ctune_session *s)
+{
+    char *line = NULL, c[48] = "", req[160], why[400] = "";
+    int rc, ok = 0;
+    const char *res;
+    if (!s->dinit || !s->lim_touched) return ctune_end(s);   /* no limit was sent in this session: A's end as it is */
+    clear_report(s);
+    if (!s->open && !(s->pub[0] && !s->returned)) {
+        cpy(s->code, sizeof s->code, "no-session");
+        cpy(s->msg, sizeof s->msg, "no CPU CO session is open here");
+        return 1;
+    }
+    snprintf(req, sizeof req, "{\"method\":\"cpu_co_session_end\",\"session\":\"%s\"}\n", s->token);
+    rc = ct_call(req, ctune_return_wait_ms(s), &line, s->code, sizeof s->code, s->msg, sizeof s->msg);
+    if (rc == CTUNE_NOT_SENT) {
+        snprintf(s->msg + strlen(s->msg), sizeof s->msg - strlen(s->msg), ". The session could not be ended from here: the service puts the start values back by itself "
+                                                                           "20 s after the last heartbeat, but SRS cannot confirm that they are back");
+        return 1;
+    }
+    if (rc == CTUNE_UNKNOWN || !answer_ok(line, &ok)) {   /* the end may have run: the status decides */
+        char keep[700];
+        cpy(keep, sizeof keep, s->msg[0] ? s->msg : "SRS could not read the service's answer to the end of the session");
+        free(line);
+        s->open = 0;
+        if (ctune_return_check(s) == CTUNE_CHECK_BACK) return 0;
+        snprintf(keep + strlen(keep), sizeof keep - strlen(keep), ". %s", s->msg);
+        cpy(s->msg, sizeof s->msg, keep);
+        return 1;
+    }
+    if (ok) {
+        res = tj_key(line, "result");
+        s->returned = flag(res, "returned");
+        take_return_extras(s, res);
+        s->open = 0;
+        if (s->returned) { free(line); return 0; }
+        tj_text(tj_key(res, "why"), why, sizeof why);
+        cpy(s->code, sizeof s->code, "return-not-confirmed");
+        cpy(s->msg, sizeof s->msg, why[0] ? why : "the start values are not confirmed back");
+        free(line);
+        return ctune_return_check(s) == CTUNE_CHECK_BACK ? 0 : 1;
+    }
+    take_error(s, line);
+    tj_text(tj_key(line, "code"), c, sizeof c);
+    free(line);
+    if (!strcmp(c, "no-session") || !strcmp(c, "not-yours") || !strcmp(c, "cpu-session-returning")) {
+        s->open = 0;
+        s->returning = !strcmp(c, "cpu-session-returning");
+        return ctune_return_check(s) == CTUNE_CHECK_BACK ? 0 : 1;
+    }
+    return 1;
 }

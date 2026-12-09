@@ -2382,6 +2382,63 @@ Exit code 1: at least one machine-check error was seen (whether or not the log w
 not read completely (lost lines, a wrapped log, counts from the newest lines only) and no error seen; 0: the log was read completely and holds none; 2: a
 bad option or no subcommand. `--follow` ended by Ctrl+C or SIGTERM exits by the same rule (1 once errors were seen).
 
+### `cpu-tune` - live CPU settings: CO, PBO limits, boost, EPP, highest clock (4.0)
+
+New in 4.0. **It changes the CPU.** Every value goes through SRS's GPU service (`srs-burnerd`): the service writes it,
+reads it back and puts the start values back. The command only asks. It needs the CPU agreement (`cpu-tune agree`,
+the same agreement as `co-search agree`). It writes only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and all 8
+cores; anywhere else it says why and writes nothing. **Use at your own risk: a bad value can crash or restart the PC.**
+
+```
+sysreport-search cpu-tune status [--json]
+sysreport-search cpu-tune agree [--show | --withdraw]
+sysreport-search cpu-tune set-co CORE=VALUE[,CORE=VALUE...] | all=VALUE [--for MINUTES] [COMMON]
+sysreport-search cpu-tune set-limits [--ppt W] [--tdc A] [--edc A] [--tctl C] [--for MINUTES] [COMMON]
+sysreport-search cpu-tune set-boost [--boost on|off] [--epp WORD] [--max-mhz N [--core C]] [--for MINUTES] [COMMON]
+sysreport-search cpu-tune profile list | show NAME | compare NAME | save NAME [--from now|start] | apply NAME | rename OLD NEW | delete NAME
+sysreport-search cpu-tune check-write co CORE | boost [--core C] | limits [COMMON]
+COMMON = [--ignore-smu-tool] [--ignore-pstate-tool] [--ignore-cooler] [--ack-crash] [--accept-current-co]
+         [--accept-current-boost] [--accept-current-limits] [--no-mce-watch-ok] [--yes]
+```
+
+A change lives only while a session holds it. So `set-co`, `set-limits`, `set-boost` and `profile apply` **hold in the
+foreground**: they print what was set and what was read back, then "Holding these values. Ctrl+C (or --for) puts the start
+values back." At the end (Ctrl+C, SIGTERM, `--for`, or 24 hours) the start values go back and every value is read again.
+A stopped or hung command stops its heartbeat, and the service then puts the start values back by itself.
+
+| Option / word | Meaning |
+|---|---|
+| `status` | Only reads. Your agreement, what may be changed (CO, boost, limits) and why not, the values now, the session, the last return, an earlier boot's session, programs found. The limits: now (the PM table as you read it), the open session's start values, the highest and lowest values the service allows, and "Tctl: only lower than its start value". Fmax and the PBO scalar are not read (no PM field). |
+| `set-limits` | The PBO limits: `--ppt` watts, `--tdc` and `--edc` amperes, `--tctl` degrees C. All in one request; the service writes them in the order PPT, TDC, EDC, Tctl and reads all four back after each. Each limit stays between its lowest and highest value. **Tctl only goes lower** than its start value: SRS reads no fused maximum (Tjmax) on this CPU. |
+| `check-write limits` | A small first check: each limit **one small step down**, one at a time (PPT -10 W, TDC -5 A, EDC -5 A, Tctl -1 C). All four are read back after each step and the service's raw answer is printed. Then 2 s idle, then all back. A step that would go below a limit's lowest value is skipped and said. It never raises a limit. |
+| `--ignore-smu-tool` | Carry on although another program that sends SMU commands (ZenTune, ZenSMU, RyzenAdj) runs. For a **limit** change this is asked again before **every** change: "Another SMU program is running (ZenTune). A limit change while it runs can restart the PC at once. Stop it first, or carry on?" In a terminal you type CARRY ON instead. |
+| `--ignore-cooler` | Raise a limit above its start value although CoolerControl runs or is enabled. The warning: "CoolerControl controls your CPU fans. Higher limits make more heat; check that its CPU fan curve follows the CPU temperature." In a terminal you type CARRY ON instead. Lowering a limit needs nothing. |
+| `--accept-current-limits` | Answers only the limits question: a limit still reads the last session's test value (the PC did not reset it, for example after a kexec). The values the CPU has now become the start values. The service clears every such record (CO, boost, limits) with one answer, so each pending question needs its own answer: its own flag, or CONTINUE typed. |
+| `--accept-current-co`, `--accept-current-boost` | The same, for the CO question and the boost question. |
+| `--yes` | Start without the YES question. It never accepts the agreement and never answers a program warning or a machine-check warning. |
+
+Limits that are not there: when the SRS service is an older build (its status lacks the word `cpu-limits-tune-v1`), when
+it cannot read the PM table, or when this CPU's limits are read only, a limit command says "limits are not available" with
+the reason and sends nothing (exit 2). CO and boost still work in such a session.
+
+A request cut short: when one limit was written and the next was refused, the command prints what was applied before it
+stopped. That limit goes back with the session's return, like every other value.
+
+Timing: on a real PC each limit takes about 2 s to read back (the PM table is read at most once a second). A change of all
+four limits can take 10 s or more. The command waits up to 15 s plus 15 s per limit for a change, and up to about 90 s for
+the end when a limit was changed (the service may write all four back, each read back).
+
+Exit codes, checked in this order: **4** = the start values are NOT confirmed back (restart the PC); **3** = a safety
+stop (the service put the start values back); **1** = refused (the service's words), a load is running, or another
+command holds a live CPU session; **2** = not started or a usage error (no agreement, a question that needs a terminal
+or its flag, limits not available, a read-only CPU); **0** = held (or the check ran) and the start values are back.
+
+```
+sysreport-search cpu-tune status
+sysreport-search cpu-tune set-limits --ppt 120 --for 10 --yes      # PPT 120 W for ten minutes, then back
+sysreport-search cpu-tune check-write limits --yes                 # each limit one small step down, then back
+```
+
 ### `bench` - Dhrystone and Whetstone
 
 ```

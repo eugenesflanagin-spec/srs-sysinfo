@@ -58,6 +58,10 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
               (D Task 11) cpu19 plays a 1.9 build from BEFORE the limits step: no cpu-limits-tune-v1 in its capabilities, and cpu_limits_set is
               answered "not-yet" as that build did. The protocol minor stays 9 with the limits, so a client tells the two apart by that word only
 
+    cpu19l    (4.0 chain D, Task 12) cpu19 plus cpu-limits-tune-v1: the begin answer carries a limits block (start PPT 88, TDC 75, EDC 150,
+              Tctl 89; LOG.bbegin still overrides any key), status "cpu" carries "limits", and cpu_limits_set is answered from LOG.lset (one
+              JSON answer per line, used up in order, the last one repeats; default: ok with the asked limits read back as asked)
+
     v16       (4.0, A Task 9 and chain C) a 3.2 service (protocol 1.6, cpu-co-read-v1): status has no "cpu" block,
               cpu_co_read is answered (no driver), and every request it does not know (the four CPU session methods,
               cpu_pm_read, umc_read, ...) gets the real 3.2 text "unknown method: ..." (burnerd_req.c), code bad-request, as a
@@ -315,12 +319,41 @@ def boost_status():
     return {"write": "ok", "why": "", "start": tier if live else None, "cur": tier if live else None, "epp_locked": False, "epp_why": ""}
 
 
-def cpu19_answer(req, method, log):
+LIM_START = {"ppt": 88, "tdc": 75, "edc": 150, "tctl": 89}
+LIM_CUR = dict(LIM_START)
+
+
+def lim_block():
+    return dict(LIM_START, tjmax=None, tjmax_source="none", max={"ppt": 1000, "tdc": 500, "edc": 500, "tctl": 89},
+                floor={"ppt": 40, "tdc": 30, "edc": 40, "tctl": 60}, read_only=[])
+
+
+def lim_answer(req, log):
+    """(mode cpu19l) cpu_limits_set: LOG.lset scripts the answers (as LOG.bset does for boost)"""
+    if not CPU["session"] or req.get("session") != CPU["session"]:
+        return {"ok": False, "code": "no-session", "error": "no CPU CO session of that name is open (the fake service)"}
+    if os.path.exists(log + ".lset"):
+        with open(log + ".lset", encoding="utf-8") as f:
+            lines = [l for l in f.read().split("\n") if l.strip()]
+        if len(lines) > 1:
+            with open(log + ".lset", "w", encoding="utf-8") as f:
+                f.write("\n".join(lines[1:]) + "\n")
+        return json.loads(lines[0])
+    for k, rk in (("ppt", "ppt_w"), ("tdc", "tdc_a"), ("edc", "edc_a"), ("tctl", "tctl_c")):
+        if isinstance(req.get(rk), int):
+            LIM_CUR[k] = req[rk]
+    return {"ok": True, "result": {"limits": dict(LIM_CUR)}}
+
+
+def cpu19_answer(req, method, log, mode="cpu19"):
     """(mode cpu19) the begin answer's boost block and the scripted cpu_boost_set answers"""
     if method == "cpu_co_session_begin":
         ans = cpu_answer(req, method)
         if ans.get("ok"):
             blk = {"boost": boost_state(), "boost_why": "", "boost_code": None}
+            if mode == "cpu19l":   # (Task 12) the limits block
+                LIM_CUR.update(LIM_START)
+                blk.update({"limits": lim_block(), "limits_why": "", "limits_code": None})
             if os.path.exists(log + ".bbegin"):
                 with open(log + ".bbegin", encoding="utf-8") as f:
                     blk = json.loads(f.read().split("\n")[0])
@@ -392,9 +425,11 @@ def main():
                 res["capabilities"] = CAPS + ["cpu-co-read-v1", "cpu-co-tune-v1", "cpu-pm-read-v1", "umc-read-v1", "msr-read-v1", "ec-read-v1"]
                 with lock:
                     res["cpu"] = cpu_status()
-            if mode == "cpu19":   # (4.0 chain D) protocol 1.9
+            if mode in ("cpu19", "cpu19l"):   # (4.0 chain D) protocol 1.9
                 res["protocol_minor"] = 9
                 res["capabilities"] = CAPS + ["cpu-co-read-v1", "cpu-co-tune-v1", "cpu-boost-tune-v1"]
+                if mode == "cpu19l":   # (Task 12) the limits step: the word, and status "limits"
+                    res["capabilities"] = res["capabilities"] + ["cpu-limits-tune-v1"]
                 with lock:
                     STATE_N["status"] += 1
                     if os.path.exists(log + ".st2") and STATE_N["status"] % 2 == 0:
@@ -402,6 +437,11 @@ def main():
                     res["cpu"] = cpu_status()
                     res["cpu"]["boost"] = boost_status()
                     res["cpu"]["agreement_needed"] = 2
+                    if mode == "cpu19l":
+                        live = bool(CPU["session"])
+                        res["cpu"]["limits"] = {"write": "ok", "why": "", "max": {"ppt": 1000, "tdc": 500, "edc": 500, "tctl": None},
+                                                "floor": {"ppt": 40, "tdc": 30, "edc": 40, "tctl": 60}, "tjmax": None, "tjmax_source": "none",
+                                                "start": dict(LIM_START) if live else None, "cur": dict(LIM_CUR) if live else None}
                     if os.path.exists(log + ".lastbad"):
                         res["cpu"]["last_return"] = {"id": "2222222222222222", "ok": False, "why": "the fake return did not read back; restart the PC", "at_boot_s": 0}
                     if os.path.exists(log + ".sbad") and res["cpu"]["session"]:
@@ -454,9 +494,12 @@ def main():
                 return cpu_answer(req, method)
         if mode == "cpu19" and method == "cpu_limits_set":   # (D Task 11) a 1.9 build before the limits step (no cpu-limits-tune-v1)
             return {"ok": False, "code": "not-yet", "error": "cpu_limits_set comes with the limits step of this build; nothing was written"}
-        if mode == "cpu19" and (method in CPU_METHODS or method == "cpu_boost_set"):   # (4.0 chain D)
+        if mode == "cpu19l" and method == "cpu_limits_set":   # (D Task 12) the limits step, scripted
             with lock:
-                return cpu19_answer(req, method, log)
+                return lim_answer(req, log)
+        if mode in ("cpu19", "cpu19l") and (method in CPU_METHODS or method == "cpu_boost_set"):   # (4.0 chain D)
+            with lock:
+                return cpu19_answer(req, method, log, mode)
         if mode == "nvhostile" and method == "gpu_vf_snapshot":
             return {"ok": True, "result": {"pci": req.get("pci"), "shaped": "yes", "points": NV_POINTS, "note": LONG}}
         if tuning and method == "tuning_session_begin":

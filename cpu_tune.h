@@ -150,6 +150,21 @@ typedef struct {
     char boost_code[32];            /* begin answer's boost_code: "" (none) / cpu-boost-not-reset / boost-read-only / state-unwritable / unreadable */
     int boost_ask;                  /* 1 = boost_code is exactly cpu-boost-not-reset: end this session and begin again with accept_current if the user
                                        wants boost changes (s->ask stays 0: A's table says a successful begin leaves it 0). Never answered by the client */
+    /* ---- chain D (Task 12): the begin answer's limits block (lim_ok / lim_why above) and what cpu_limits_set left. v_start.lim = the four start
+       values (PPT W, TDC A, EDC A, Tctl C), v_cur.lim = only the limits SRS set (others -1) ---- */
+    char lim_code[32];              /* "" = the session has a limits part; else why not: cpu-limits-not-reset / limits-read-only / limits-unreadable /
+                                       state-unwritable (the service's words), old-service (the begin answer has no limits key), unreadable, unknown */
+    int lim_ask;                    /* 1 = lim_code is exactly cpu-limits-not-reset: a question for the user (end, begin again with accept_current) */
+    int lim_max[CS_LIM_N], lim_floor[CS_LIM_N];   /* the highest / lowest each may be set to (the begin answer's max / floor); -1 = not said */
+    unsigned lim_ro;                /* bit i: limit i is read only in this session (the begin answer's read_only) */
+    int tjmax;                      /* -1 = not read (no fused field on this CPU: Tctl may only be lowered from its start value) */
+    char tjmax_source[16];          /* "none", "not-read-yet" or "" */
+    int lim_cap;                    /* 0 = not checked yet; 1 = the service says cpu-limits-tune-v1; -1 = it does not (an older build: never sent) */
+    int lim_touched;                /* 1 = a cpu_limits_set was sent in this session (the return may write all four: ctune_return_wait_ms) */
+    int lim_applied_have, lim_applied[CS_LIM_N];  /* a refusal after part of a request: the four limits as read back ("applied") */
+    int lim_differs_n, lim_differs_want[CS_LIM_N], lim_differs_got[CS_LIM_N];   /* a safety stop: what differed (got -1 = not read) */
+    char lim_differs_what[CS_LIM_N][8];
+    char lim_raw[300];              /* the service's last cpu_limits_set answer, as it came (the raw words check-write prints) */
 } ctune_session;
 
 typedef struct {
@@ -181,6 +196,12 @@ typedef struct {
                                            and the last return is confirmed (or none); -1 = SRS could not read it; -2 = the last session's values are not
                                            confirmed back (live_why says why for -1 and -2) */
     char live_why[300];
+    /* ---- chain D (Task 12): filled by ctune_status_d ---- */
+    int have_lim;                   /* 1 = the service's capabilities name cpu-limits-tune-v1 (the minor stays 9: this word is the only sign) */
+    int lim_max[CS_LIM_N], lim_floor[CS_LIM_N];   /* status cpu.limits max / floor; -1 = not said (Tctl's max null = only lower than its start value) */
+    int lim_start[CS_LIM_N], lim_cur[CS_LIM_N];   /* the open session's limits; -1 = none */
+    char tjmax_source[16];          /* "none", "not-read-yet" or "" (tjmax itself is never read: R-10) */
+    int prev_lim_touched;           /* 1 = earlier_boot.limits says that session changed a limit (its values are in prev_set.lim) */
 } ctune_svc;
 
 /* the service's status and its "cpu" block. 0 = read (state GSD_RUNNING and the 1.7 CPU block understood); -1 = not (state and
@@ -294,5 +315,30 @@ int  ctune_cpu_id(char *model, size_t mn, int *codename, int *ncores);
    a name starting with "unknown" is never covered and never remembered. add appends names (", "-separated) to the answered list (capacity n) */
 int  ctune_names_covered(const char *running, const char *answered);
 void ctune_names_add(char *answered, size_t n, const char *names);
+
+/* ====================== chain D (Task 12): the PBO limits (PPT W, TDC A, EDC A, Tctl C) ======================
+ * The client never reads a fused Tjmax (there is no such PM field on this CPU, R-10): Tctl may only be LOWERED from its start value. */
+/* the limits of one request (lim[i] < 0 = leave it) in ONE cpu_limits_set (the service writes them in the order PPT, TDC, EDC, Tctl, each read back on
+   all four). 0 ok (rb->lim = the four as read back); 1 refused (s->ask may be CTUNE_ASK_SMU_TOOL: a limit change beside another SMU program, asked
+   again before EVERY change - call again with ignore_smu_tool = 1 only after the user chose to carry on for this one; CTUNE_ASK_RETRY for
+   smu-tool-locked). A refusal after part of the request was written: lim_applied_have = 1, lim_applied = the four as read back, applied names
+   them, msg says "Nothing more was sent". Nothing is ever sent when the session has no limits part (code = lim_code, msg "limits are not available in
+   this session: ...") or the service lacks cpu-limits-tune-v1 (code old-service, "update SRS and restart its GPU service"). 2 not sent; 3 a safety
+   stop (the session is over; returned; lim_differs_*); 4 no whole answer; 5 the service has no such session. The wait scales: ctune_set_wait_ms */
+int  ctune_limits_set(ctune_session *s, const int lim[CS_LIM_N], int ignore_smu_tool, ctune_values *rb);
+/* the four limits as this user reads the PM table now (chain C's cpm_sample_read: pm_table as the user, else through the service's cpu_pm_read; at
+   most one real read a second). fresh = 1: only a table read after this call began counts (the limiter's copy of an older table is waited out, about
+   1 s at most twice), so a read right after a set or a return never shows the old value. lim[i] -1 = not read. 0 = all four read, 1 = part, -1 = none
+   (why says why). Reads only */
+int  ctune_read_limits(int lim[CS_LIM_N], int fresh, char *why, size_t n);
+/* the client's waits, from the service's own constants (cpw_limits.h, burnerd_cpu.h): set_wait = the wait for one cpu_limits_set of nlim limits;
+   return_wait = the wait for the end of this session (A's end wait, plus the limits' return when a limit was sent in it) */
+int  ctune_set_wait_ms(int nlim);
+int  ctune_return_wait_ms(const ctune_session *s);
+/* ctune_end with the wait ctune_return_wait_ms(s) (A's own ctune_end when no limit was sent in this session). Same return values as ctune_end */
+int  ctune_end_d(ctune_session *s);
+/* "PPT", "TDC", "EDC", "Tctl" and "W", "A", "A", "C" ("" for anything else) */
+const char *ctune_lim_name(int i);
+const char *ctune_lim_unit(int i);
 
 #endif

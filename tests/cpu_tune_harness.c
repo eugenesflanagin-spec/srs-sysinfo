@@ -75,6 +75,18 @@ static void dsess(const ctune_session *s)
     printf("],\"vcur_co\":[");
     for (i = 0; s->dinit && i < s->v_cur.n; i++) printf("%s%d", i ? "," : "", s->v_cur.co[i] == CS_CO_NONE ? -999 : s->v_cur.co[i]);
     printf("]");
+    /* (Task 12) the limits part */
+    printf(",\"lim_ok\":%d,\"lim_ask\":%d,\"lim_cap\":%d,\"lim_touched\":%d,\"tjmax\":%d,\"lim_ro\":%u,\"lim_code\":", s->lim_ok, s->lim_ask, s->lim_cap, s->lim_touched, s->tjmax, s->lim_ro);
+    jstr(s->lim_code);
+    printf(",\"lim_why\":"); jstr(s->lim_why);
+    printf(",\"tjmax_source\":"); jstr(s->tjmax_source);
+#define LARR(k, a) do { printf(",\"%s\":[", k); for (i = 0; i < CS_LIM_N; i++) printf("%s%d", i ? "," : "", (a)[i]); printf("]"); } while (0)
+    LARR("vstart_lim", s->v_start.lim); LARR("vcur_lim", s->v_cur.lim); LARR("lim_max", s->lim_max); LARR("lim_floor", s->lim_floor);
+    LARR("lim_applied", s->lim_applied);
+#undef LARR
+    printf(",\"lim_applied_have\":%d,\"lim_differs\":[", s->lim_applied_have);
+    for (i = 0; i < s->lim_differs_n; i++) { printf("%s[", i ? "," : ""); jstr(s->lim_differs_what[i]); printf(",%d,%d]", s->lim_differs_want[i], s->lim_differs_got[i]); }
+    printf("],\"lim_raw\":"); jstr(s->lim_raw);
 }
 #endif
 
@@ -198,6 +210,36 @@ int main(void)
         else if (!strcmp(w[0], "wask")) { char why[400]; rc = ctune_write_ask(why, sizeof why); printf(",\"rc\":%d,\"why\":", rc); jstr(why); }
         else if (!strcmp(w[0], "lgb") && nw > 1) { char why[400]; rc = lg_blocked(atoi(w[1]), why, sizeof why); printf(",\"rc\":%d,\"why\":", rc); jstr(why); }
         else if (!strcmp(w[0], "realmhz") && nw > 1) printf(",\"mhz\":%.1f", ctune_real_mhz(atoi(w[1])));
+        else if (!strcmp(w[0], "lset") && nw >= 5) {   /* (Task 12) lset PPT TDC EDC TCTL [ignore]   (-1 = leave) */
+            ctune_values *rv = calloc(1, sizeof *rv);
+            int l[CS_LIM_N], k;
+            for (k = 0; k < CS_LIM_N; k++) l[k] = atoi(w[1 + k]);
+            rc = ctune_limits_set(s, l, nw > 5 && !strcmp(w[5], "ignore"), rv);
+            printf(",\"rc\":%d,\"rb_lim\":[", rc);
+            for (k = 0; k < CS_LIM_N; k++) printf("%s%d", k ? "," : "", rv->lim[k]);
+            printf("]"); sess(s); dsess(s); free(rv);
+        } else if (!strcmp(w[0], "lread")) {   /* (Task 12) the four limits as this user reads the PM table (fresh) */
+            int l[CS_LIM_N], k;
+            char why[300];
+            rc = ctune_read_limits(l, 1, why, sizeof why);
+            printf(",\"rc\":%d,\"lim\":[", rc);
+            for (k = 0; k < CS_LIM_N; k++) printf("%s%d", k ? "," : "", l[k]);
+            printf("],\"why\":"); jstr(why);
+        } else if (!strcmp(w[0], "waits") && nw > 1) printf(",\"set\":%d,\"ret\":%d,\"touched\":%d", ctune_set_wait_ms(atoi(w[1])), ctune_return_wait_ms(s), s->lim_touched);
+        else if (!strcmp(w[0], "dend")) { rc = ctune_end_d(s); printf(",\"rc\":%d", rc); sess(s); dsess(s); }
+        else if (!strcmp(w[0], "statuslim")) {   /* (Task 12) ctune_status_d's limits members */
+            int k;
+            memset(v, 0, sizeof *v);
+            rc = ctune_status_d(v);
+            printf(",\"rc\":%d,\"have_lim\":%d,\"lim_write_ok\":%d,\"tjmax_source\":", rc, v->have_lim, v->lim_write_ok); jstr(v->tjmax_source);
+            printf(",\"prev_lim_touched\":%d,\"live_lim\":[", v->prev_lim_touched);
+            for (k = 0; k < CS_LIM_N; k++) printf("%s%d", k ? "," : "", v->live.lim[k]);
+            printf("],\"lim_max\":[");
+            for (k = 0; k < CS_LIM_N; k++) printf("%s%d", k ? "," : "", v->lim_max[k]);
+            printf("],\"lim_start\":[");
+            for (k = 0; k < CS_LIM_N; k++) printf("%s%d", k ? "," : "", v->lim_start[k]);
+            printf("]");
+        }
 #endif
         else printf(",\"error\":\"unknown command\"");
         printf("}\n");

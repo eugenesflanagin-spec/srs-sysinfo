@@ -605,7 +605,7 @@ $(DIST)/test/cpu-pstate-unit: tests/cpu_pstate_unit.c tests/fake_hw_d.c tests/fa
 # built with -DCTUNE_D_HARNESS, so A's cpu-tune-harness rule and its link line stay as they were), driven by tests/cpu-write-test.sh
 # against srs-burnerd's D test build (srs-burnerd-dtest) on the made-up cpufreq tree, and against tests/fake-srs-burnerd.py (mode cpu17 = an older service)
 CWHLIB := tests/cpu_tune_harness.c cpu_tune.c gpu_tune.c burner_card.c burner_fan.c burner_plan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c tjson.c runenv.c \
-          cpu_pstate.c cpu_clock.c mce_watch.c explain.c run_record.c load_gate.c bench.c
+          cpu_pstate.c cpu_clock.c mce_watch.c explain.c run_record.c load_gate.c bench.c cpu_pm.c cpu_mon.c cpu_hwread_client.c
 $(DIST)/test/cpu-write-harness: $(CWHLIB) cpu_tune.h cpu_agree.h cpu_pstate.h load_gate.h mce_watch.h run_record.h cpu_clock.h
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DCTUNE_D_HARNESS -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(CWHLIB) -lm -ldl -pthread
