@@ -48,6 +48,7 @@ enum { J_CHANGE, J_END, J_QUIET_OPEN, J_QUIET_CLOSE };
 enum { K_LIM, K_BOOST, K_CO };
 typedef struct {
     int kind, what;               /* J_*; K_* for a change */
+    int gen;                      /* the window it was made in (a change of a window that has closed is dropped) */
     int lim[CS_LIM_N];
     int boost, max_mhz, core; char epp[CPW_EPP_MAX];
     int n, cores[CT_MAX_CORES], cos[CT_MAX_CORES];
@@ -62,6 +63,7 @@ static struct {
     int quit;                     /* SRS quits: every question is "no", no new job */
     int shown;                    /* a window is open: probe */
     int done_gen, want_gen;       /* cpw_shutdown: the end job it waits for */
+    int win_gen;                  /* the open window's generation (0 = none) */
 } W;
 
 /* the worker's own state */
@@ -177,7 +179,7 @@ static gboolean q_run(gpointer p)
     GtkWidget *box, *d;
     int r = 0;
     g_mutex_lock(&W.mu);
-    if (q->done || W.quit) { q->done = 1; g_cond_broadcast(&W.cv); g_mutex_unlock(&W.mu); q_unref(q); return G_SOURCE_REMOVE; }
+    if (q->done || W.quit || !ctw_window()) { q->done = 1; q->answer = 0; g_cond_broadcast(&W.cv); g_mutex_unlock(&W.mu); q_unref(q); return G_SOURCE_REMOVE; }
     g_mutex_unlock(&W.mu);
     if (q->kind == Q_AGREE) {
         r = srs_agreement_dialog_ex(top(), "Unlock CPU changes", CPU_AGREEMENT_TITLE, CPU_AGREEMENT_WORDS, ctune_agreement_par, NULL, &g_dlg, NULL);
@@ -401,8 +403,8 @@ static int flow_begin(const job_t *j)
         }
     }
     if (ctune_write_ask(why, sizeof why)) {
-        snprintf(t, sizeof t, "%s is running. Change CPU settings anyway?", why);
-        if (!choice("Another load is running", t, "No", "Yes")) { say(0, "Not started - you chose not to change CPU settings while %s runs.", why); goto refused; }
+        snprintf(t, sizeof t, "%s\nChange CPU settings anyway?", why);
+        if (!choice("Another load is running", t, "No", "Yes")) { say(0, "Not started - you chose not to change CPU settings now: %s", why); goto refused; }
     }
     if (quiet_wait()) { say(0, "Not started - the machine-check wait was not passed."); goto refused; }
     for (;;) {
@@ -418,13 +420,21 @@ static int flow_begin(const job_t *j)
         }
         if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_CURRENT && !asked_cur) {
             asked_cur = 1;
-            if (choice("The CPU still holds test values", S.msg, "Cancel", "Keep them as start values")) { accepted_cur = 1; continue; }
+            if (choice("The CPU still holds test values", S.msg, "Cancel", "Keep them as start values")) {
+                if (sv.prev_set.boost >= 0) {   /* one accept_current also clears the service's boost record: its own words and its own answer */
+                    snprintf(t, sizeof t, "The same answer also clears the record of the last session's boost values (boost was %s then), so the PC's present boost, EPP "
+                             "and highest clocks become the start values too.", sv.prev_set.boost ? "on" : "off");
+                    if (!choice("The last session's boost values", t, "Cancel", "Keep them as start values")) break;
+                }
+                accepted_cur = 1;
+                continue;
+            }
             break;
         }
         if (rc == CTUNE_OK && j->what == K_BOOST && !S.boost_ok && S.boost_ask && !accepted_cur && !asked_b) {
             asked_b = 1;
             if (choice("Boost still holds test values", S.boost_why, "Cancel", "Keep them as start values")) {
-                if (ctune_end(&S) != 0) { say(1, "Not started - the session could not be ended before a new one: %s", S.msg); return S.open ? 0 : -1; }
+                if (ctune_end(&S) != 0) { say(1, "Not started - the session could not be ended before a new one: %s. Press Back to BIOS values.", S.msg); return -1; }
                 accepted_cur = 1;
                 continue;
             }
@@ -432,7 +442,7 @@ static int flow_begin(const job_t *j)
         if (rc == CTUNE_OK && j->what == K_LIM && !S.lim_ok && S.lim_ask && !accepted_lim && !asked_l) {
             asked_l = 1;
             if (choice("The limits still hold test values", S.lim_why, "Cancel", "Keep them as start values")) {
-                if (ctune_end_wait(&S, ctune_return_wait_ms(&S)) != 0) { say(1, "Not started - the session could not be ended before a new one: %s", S.msg); return S.open ? 0 : -1; }
+                if (ctune_end_wait(&S, ctune_return_wait_ms(&S)) != 0) { say(1, "Not started - the session could not be ended before a new one: %s. Press Back to BIOS values.", S.msg); return -1; }
                 accepted_lim = 1;   /* only the limits' own answer (accept_current_limits) */
                 continue;
             }
@@ -441,7 +451,7 @@ static int flow_begin(const job_t *j)
     }
     if (rc != CTUNE_OK) {
         say(rc == CTUNE_UNKNOWN, "Not started - %s", S.msg[0] ? S.msg : "the service did not begin a session");
-        if (S.open) return 0;   /* (an earlier session still held: Back to BIOS values ends it) */
+        if (S.open) return -1;   /* (an earlier session still held: nothing is sent; Back to BIOS values ends it, the lock stays for it) */
         goto refused;
     }
     if ((j->what == K_LIM && !S.lim_ok) || (j->what == K_BOOST && !S.boost_ok)) {
@@ -578,8 +588,8 @@ static void job_change(const job_t *j)
     } else {
         if (ctune_write_blocked(why, sizeof why)) { say(0, "Not sent - change CPU settings between tests: %s", why); return; }
         if (ctune_write_ask(why, sizeof why)) {
-            snprintf(t, sizeof t, "%s is running. Change CPU settings anyway?", why);
-            if (!choice("Another load is running", t, "No", "Yes")) { say(0, "Not sent - you chose not to change CPU settings while %s runs.", why); return; }
+            snprintf(t, sizeof t, "%s\nChange CPU settings anyway?", why);
+            if (!choice("Another load is running", t, "No", "Yes")) { say(0, "Not sent - you chose not to change CPU settings now: %s", why); return; }
         }
         if (quiet_wait()) { say(0, "Not sent - the machine-check wait was not passed."); return; }
     }
@@ -628,6 +638,8 @@ static void probe(int n)
         snprintf(Vw.quiet_why, sizeof Vw.quiet_why, "A machine-check error was seen at %02d:%02d:%02d: waiting %d s", tm.tm_hour, tm.tm_min, tm.tm_sec, left);
     } else if (left < 0) snprintf(Vw.quiet_why, sizeof Vw.quiet_why, "%s", ctune_quiet_why());
     else Vw.quiet_why[0] = 0;
+    Vw.agreed = ctune_agreement_get(NULL, 0) == CPU_AGREEMENT_VERSION;
+    Vw.ratio = ctune_real_mhz(1000) / 1000.0;
     memset(&Vw.ps, 0, sizeof Vw.ps);
     Vw.ps_ok = root && cpw_ps_read(root, &Vw.ps) >= 0 && Vw.ps.usable;
     Vw.drift[0] = 0;
@@ -655,6 +667,9 @@ static gpointer worker(gpointer d)
         if (pr) { probe(n++); next = mono_ms() + CPW_PROBE_MS; continue; }
         Vw.busy = 1;
         post_view(NULL, 0);
+        g_mutex_lock(&W.mu);
+        if (j->kind == J_CHANGE && j->gen != W.win_gen) j->kind = -1;   /* its window closed before it ran: nothing is sent */
+        g_mutex_unlock(&W.mu);
         if (j->kind == J_CHANGE) job_change(j);
         else if (j->kind == J_END) job_end();
         else if (j->kind == J_QUIET_OPEN) { ctune_quiet_open(); prev_left = 0; }
@@ -885,6 +900,7 @@ void cpw_on_change(cpw_ctx *c, void (*cb)(void *), void *arg) { (void)c; g_cb = 
 
 static int change_job(job_t *j)
 {
+    j->gen = g_win_gen;
     if (V.busy) { g_free(j); return -1; }
     V.busy = 1;   /* (the worker says so too; a second click before its first reading is not queued) */
     V.note[0] = 0;
@@ -974,6 +990,7 @@ static void on_win_destroy(GtkWidget *w, gpointer d)
     cpwl_closed();
     g_mutex_lock(&W.mu);
     W.shown = 0;
+    W.win_gen = 0;
     g_mutex_unlock(&W.mu);
     simple_job(J_END);          /* the window closed: the start values go back */
     simple_job(J_QUIET_CLOSE);
@@ -1001,6 +1018,7 @@ void cpw_pages_install(void)
     simple_job(J_QUIET_OPEN);   /* the quiet watch opens with the window (M15): its kept-log scan sees a machine check from before */
     g_mutex_lock(&W.mu);
     W.shown = 1;
+    W.win_gen = g_win_gen;
     g_cond_broadcast(&W.cv);
     g_mutex_unlock(&W.mu);
     if (!g_tick) g_tick = g_timeout_add(1000, ui_tick, NULL);

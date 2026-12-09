@@ -162,9 +162,11 @@ static void on_edit(GtkButton *b, gpointer d)
 {
     const cpw_view *v = cpw_view_get();
     GtkWidget *dl, *area, *g, *core, *mhz;
-    int r, lo = 400, hi = 10000;
+    int r, lo, hi;
     (void)b; (void)d;
-    if (v->ps_ok && v->ps.n > 0 && v->ps.min_khz[0] > 0 && v->ps.top_khz[0] > 0) { lo = (int)(v->ps.min_khz[0] / 1000); hi = (int)(v->ps.top_khz[0] / 1000); }
+    if (!v->ps_ok || v->ps.n <= 0 || v->ps.min_khz[0] <= 0 || v->ps.top_khz[0] <= 0) return;   /* (Edit is greyed then) */
+    lo = (int)(v->ps.min_khz[0] / 1000);
+    hi = (int)(v->ps.top_khz[0] / 1000);
     dl = gtk_dialog_new_with_buttons("Highest clock of one core", ctw_window() ? GTK_WINDOW(ctw_window()) : NULL, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
                                      "Cancel", GTK_RESPONSE_CANCEL, "Apply", GTK_RESPONSE_OK, NULL);
     area = gtk_dialog_get_content_area(GTK_DIALOG(dl));
@@ -332,9 +334,9 @@ void cpwl_refresh(void)
     }
     else markup(L.lim_reason, NULL, "");
     t[0] = 0;
-    if (!greyed && ctune_agreement_get(NULL, 0) != CPU_AGREEMENT_VERSION) snprintf(t, sizeof t, "Apply asks you to accept the CPU agreement (version %d) first.", CPU_AGREEMENT_VERSION);
+    if (!greyed && v->have_svc && !v->agreed) snprintf(t, sizeof t, "Apply asks you to accept the CPU agreement (version %d) first.", CPU_AGREEMENT_VERSION);
     else if (!greyed && v->have_svc && !v->svc_rc && v->sv.agreement != CPU_AGREEMENT_VERSION) snprintf(t, sizeof t, "Apply asks for the administrator's acceptance of the CPU agreement first (the administrator password).");
-    else if (!greyed && v->ask) snprintf(t, sizeof t, "%s is running: Apply asks first.", v->ask_why);
+    else if (!greyed && v->ask) snprintf(t, sizeof t, "Apply asks first: %s", v->ask_why);
     else if (!greyed && v->quiet < 0) snprintf(t, sizeof t, "%s: Apply asks first.", v->quiet_why);
     markup(L.lim_info, NULL, t);
     gtk_widget_set_sensitive(L.apply_lim, !greyed && any_range && !v->busy && v->quiet <= 0);
@@ -370,7 +372,7 @@ void cpwl_refresh(void)
         if (mhi > mlo) gtk_spin_button_set_range(GTK_SPIN_BUTTON(L.max_spin), mlo, mhi);
         if (!L.max_edited && m > 0) gtk_spin_button_set_value(GTK_SPIN_BUTTON(L.max_spin), m);
         n = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(L.max_spin));
-        if (n > 0) snprintf(t, sizeof t, "MHz (about %.0f MHz at your %.0f MHz base clock)", ctune_real_mhz(n), ctune_real_mhz(100));
+        if (n > 0 && v->ratio > 0) snprintf(t, sizeof t, "MHz (about %.0f MHz at your %.0f MHz base clock)", n * v->ratio, 100 * v->ratio);
         else snprintf(t, sizeof t, "MHz");
         gtk_label_set_text(GTK_LABEL(L.max_note), t);
         gtk_widget_set_sensitive(L.b_on, !gb[0]);
@@ -379,7 +381,7 @@ void cpwl_refresh(void)
         gtk_widget_set_sensitive(L.max_spin, !gb[0] && mhi > mlo);
         gtk_widget_set_sensitive(L.r_all, !gb[0]);
         gtk_widget_set_sensitive(L.r_core, !gb[0]);
-        gtk_widget_set_sensitive(L.edit, !gb[0] && !v->busy && v->quiet <= 0);
+        gtk_widget_set_sensitive(L.edit, !gb[0] && !v->busy && v->quiet <= 0 && mhi > mlo);   /* no range read from the kernel: no input at all */
     }
     if (gb[0]) markup(L.boost_reason, "#d9730d", gb);
     else if (v->quiet > 0) markup(L.boost_reason, "#d9730d", v->quiet_why);

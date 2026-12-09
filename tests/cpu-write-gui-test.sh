@@ -445,10 +445,11 @@ EOF
 gui ab
 L=$TMP/gui-ab.log
 blk "$L" b0 >"$TMP/b0"; blk "$L" b1 >"$TMP/b1"; blk "$L" b2 >"$TMP/b2"; blk "$L" b3 >"$TMP/b3"
-has "$TMP/b0" "is running: Apply asks first." "before Apply: the page says Apply asks first"
+has "$TMP/b0" "lim-info: Apply asks first: another SRS benchmark (Crypto Benchmark" "before Apply: the page says Apply asks first, naming the load"
 has "$TMP/b0" "apply-limits: enabled" "  ... Apply is not greyed (Ask, not refuse)"
 has "$TMP/b1" "Crypto Benchmark" "Apply asks, naming the other load"
 has "$TMP/b1" "Change CPU settings anyway?" "  ... in the brief's words"
+hasnt "$TMP/b1" "is running. Change" "  ... said once (no doubled 'is running')"
 has "$TMP/b2" "note: Not started - you chose not to change CPU settings" "No: not started"
 has "$TMP/b3" "PPT 80 W" "Yes: PPT 80 applied"
 is "$(lsetl | tr '\n' ' ')" "ppt 80 ppt 88 " "only the Yes wrote (PPT 80, then the return)"
@@ -779,23 +780,26 @@ is "$n1" "$n0" "  ... no write while it was shown"
 
 # ======================================================================================================================
 echo "== crash-banner-d, crash-in-report: a three-kind earlier-boot record (core 3 CO -28, PPT 120 W, boost off)"
-fresh
-timeout 60 "$SRS" cpu-tune profile save pc --from now --yes </dev/null >/dev/null 2>&1
-PF=$PROFDIR/pc.srscpu
-sed -i -E 's/^ppt_w = .*/ppt_w = 120/; s/^boost = .*/boost = off/' "$PF"
-python3 -I - "$PF" <<'PY'
+threekinds() {   # threekinds BOOT-SUFFIX: a CLI hold of core 3 CO -28, PPT 120 W, boost off, then the PC goes down (the hold and the service killed)
+    timeout 60 "$SRS" cpu-tune profile save pc --from now --yes </dev/null >/dev/null 2>&1
+    PF=$PROFDIR/pc.srscpu
+    sed -i -E 's/^ppt_w = .*/ppt_w = 120/; s/^boost = .*/boost = off/' "$PF"
+    python3 -I - "$PF" <<'PY'
 import re, sys
 t = open(sys.argv[1]).read()
 t2 = re.sub(r'(?m)^(core ?3 *= *|core_3 *= *|3 *= *)-?\d+', lambda m: m.group(1) + "-28", t, count=1)
 open(sys.argv[1], "w").write(t2)
 PY
-grep -qE '(^|[^0-9])-28' "$PF" || bad "the profile has no core 3 line to edit: $(cat "$PF")"
-"$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune profile apply pc --yes </dev/null >"$TMP/papply.out" 2>&1 & P=$!
-waitfor "$TMP/papply.out" "Holding these values" 60 || bad "the profile hold did not start: $(cat "$TMP/papply.out")"
-kill -9 "$P"; wait "$P" 2>/dev/null; P=
-kill -9 "$DPID"; wait "$DPID" 2>/dev/null; DPID=
-printf '0123abcd-4567-89ab-cdef-000000004250\n' >"$R/proc/sys/kernel/random/boot_id"   # a restart: the BIOS values are back
-fakeco_all -10; pmtab 88 75 150 89; cpufreq
+    grep -qE '(^|[^0-9])-28' "$PF" || bad "the profile has no core 3 line to edit: $(cat "$PF")"
+    "$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune profile apply pc --yes </dev/null >"$TMP/papply.out" 2>&1 & P=$!
+    waitfor "$TMP/papply.out" "Holding these values" 60 || bad "the profile hold did not start: $(cat "$TMP/papply.out")"
+    kill -9 "$P"; wait "$P" 2>/dev/null; P=
+    kill -9 "$DPID"; wait "$DPID" 2>/dev/null; DPID=
+    printf '0123abcd-4567-89ab-cdef-00000000%04d\n' "$1" >"$R/proc/sys/kernel/random/boot_id"
+}
+fresh
+threekinds 4250
+fakeco_all -10; pmtab 88 75 150 89; cpufreq   # a restart: the BIOS values are back
 svc
 SENT="The PC went down while SRS had set: core 3 CO -28, PPT 120 W, boost off. After a restart the BIOS values are back."
 script cb <<'EOF'
@@ -833,6 +837,71 @@ if [ -s "$TMP/earlier.json" ] && [ -x "$UNIT" ]; then
     has "$TMP/unit.out" "Banner: $SENT" "(crash-in-report) the client's sentence from the service's own record equals the banner"
     has "$TMP/unit.out" "When the PC went down: PPT 120 W, boost off." "(crash-in-report, CO-search record) A's earlier-boot sentence gets D's kinds through A's hook (IR-7)"
 else bad "no earlier-boot record in the dump, or no $UNIT"; fi
+
+# ======================================================================================================================
+echo "== not-reset (decision 6): a kexec-like restart kept CO, boost and the limits at their test values: one question per kind"
+fresh
+threekinds 4260
+svc   # nothing reset the made-up hardware (kexec keeps the CPU's values)
+script nr1 <<'EOF'
+wait-view 30
+pause 1500
+set PPT 80
+press apply-limits
+wait-dialog-title An earlier session 60
+mark n0
+dialog
+dialog-press Go on
+wait-dialog-title The CPU still holds test values 60
+mark n1
+dialog
+dialog-press Keep
+wait-dialog-title The last session's boost values 30
+mark n2
+dialog
+dialog-press Keep
+wait-dialog-title The limits still hold test values 60
+mark n3
+dialog
+dialog-press Cancel
+wait-idle 120
+mark n4
+dump
+quit
+EOF
+gui nr1
+L=$TMP/gui-nr1.log
+blk "$L" n0 >"$TMP/n0"; blk "$L" n1 >"$TMP/n1"; blk "$L" n2 >"$TMP/n2"; blk "$L" n3 >"$TMP/n3"; blk "$L" n4 >"$TMP/n4"
+has "$TMP/n0" "The PC went down while SRS had set: core 3 CO -28, PPT 120 W, boost off." "first the earlier session, in the banner's words"
+has "$TMP/n1" "dialog: The CPU still holds test values" "the CO record's own question"
+has "$TMP/n2" "also clears the record of the last session's boost values (boost was off then)" "the boost record's own question (the same accept_current clears it)"
+has "$TMP/n3" "dialog: The limits still hold test values" "the limits record's own question, after the CO and boost answers"
+has "$TMP/n4" "note: Not started - the limits are not available in this session" "Cancel on the limits question: not started"
+grep -q "chose to keep the current CO values" "$TMP/daemon.log" && ok "  ... the CO answer reached the service (accept_current)" || bad "no accept_current in the service's log"
+grep -q "chose to keep the current PBO limits" "$TMP/daemon.log" && bad "accept_current_limits was sent without the limits answer" || ok "  ... the CO and boost answers did NOT send accept_current_limits"
+is "$(lsets)" 0 "  ... no limit written"
+script nr2 <<'EOF'
+wait-view 30
+pause 1500
+set PPT 80
+press apply-limits
+wait-dialog-title The limits still hold test values 60
+mark m1
+dialog
+dialog-press Keep
+wait-note Set PPT 80 90
+mark m2
+dump
+back
+wait-closed 120
+quit
+EOF
+gui nr2
+has "$TMP/gui-nr2.log" "dialog: The limits still hold test values" "a new Apply: only the limits question is left"
+hasnt "$TMP/gui-nr2.log" "dialog: The CPU still holds test values" "  ... the CO question was answered before and is not asked again"
+grep -q "chose to keep the current PBO limits as the start values (accept_current_limits)" "$TMP/daemon.log" && ok "  ... the limits answer sends accept_current_limits" || bad "no accept_current_limits in the service's log"
+is "$(lsetl | head -1)" "ppt 80" "  ... PPT 80 was written after the answer"
+is "$(pmv ppt)" 120 "  ... and the end put back the present value kept as the start value (120)"
 
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "cpu-write-gui: ALL OK" || echo "cpu-write-gui: FAILED"

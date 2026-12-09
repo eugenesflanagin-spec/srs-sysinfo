@@ -54,6 +54,8 @@ typedef struct {
     char drift[400];                         /* what another program or a sleep changed since SRS set it ("" = nothing) */
     char note[700]; int note_red;            /* the last outcome in words */
     char crash[700];                         /* the banner sentence ("" = none) */
+    int agreed;                              /* this user accepted the CPU agreement of this build (read in the worker) */
+    double ratio;                            /* the real clock per kernel MHz (ctune_real_mhz, read in the worker; 0 = not read yet) */
     char choices[300];                       /* the programs the user chose to carry on with in this session (said in the report line) */
 } cpw_view;
 const cpw_view *cpw_view_get(void);
