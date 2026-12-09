@@ -1867,6 +1867,8 @@ dongle, not confirmed (or no terminal and no `--yes`), nothing learned, or the d
 `nan`, `inf` or `10x` is refused like a number out of range (exit 2); before 3.0 `--limit nan` was taken and switched
 the temperature stop off, and `--seconds nan` never ended.
 
+**Live CPU settings (4.0).** When a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks while one of these commands runs (`cycle`, `memtest`, `cpu checks`, every benchmark and GPU command, `burner search`), its report ends with one extra line, `live CPU settings in effect: core 3 CO -28, PPT 120 W` (the values in effect); a green verdict (`cycle`, `memtest`) reads "... with the live CPU settings". With none the output is exactly as before. `co-search` never runs beside such a session, so it has no such line.
+
 `burn` starts at once: it is the burn-in itself, and you choose its threads, time and temperature
 limit on the command line. So does `cycle` (3.2, the Core Cycler): you choose its time, loads and cores on the
 command line. `memtest` (4.0) starts at once too unless there is a warning to answer or another benchmark runs (see its section). **While a Memory Test runs** (4.0), `burn`, every benchmark and the GPU commands (`bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`) do not start: they exit 2 with `<command>: not started - a Memory Test run is going in this or another SRS window; wait for it or press Stop on its page.` (see `memtest`, "One load at a time"). `gpu --list`, `gpu-burn --list` and `<command> --help` still work when that is the **only** argument. **Every benchmark asks first** - `bench`, `ipi`, `latency`, `pi`,

@@ -37,6 +37,7 @@ SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h benc
              gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_nvplan.h burner_fan.h burner_live.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h burner_expert.h explain.h explain_data.inc cpu_topo.h mce_watch.h cpu_loads.h cycler.h cpu_smu.h core_test.h run_record.h load_gate.h co_search.h cpu_smu_msgs.h cpu_tune.h cpu_agree.h co_run.h \
              memtest_profile.h memtest_algo.h memtest_fault.h memtest_sys.h memtest_engine.h memtest.h memtest_builtin.inc \
              cpu_pm.h cpu_mon.h mce_monitor.h cpu_hwread.h cpu_checks.h cpu_pstate.h cpu_profile.h
+HDRS      += live_note.h   # 4.0 chain D, Task 16: the one live-settings note line of the other reports
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -620,11 +621,20 @@ CPUPROFLIB := $(filter-out tests/cpu_tune_harness.c,$(CWHLIB)) burner_profile.c 
 $(DIST)/test/cpu-profile-unit: tests/cpu_profile_unit.c $(CPUPROFLIB) cpu_profile.h burner_profile.h cpu_tune.h
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpu_profile_unit.c $(CPUPROFLIB) -lm -ldl -pthread
-test-cpu-write: $(DIST)/test/cpu-profile-unit $(DIST)/test/cpw-limits-unit $(DIST)/test/cpu-pstate-unit $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-write-harness $(DIST)/test/srs-burnerd-dtest $(DIST)/test/fake-cpufreq $(NATIVE)/srs-gui $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
+# ==== chain D - Task 16: the one "live CPU settings in effect" line at the end of the other loads' reports. tests/live_note_unit.c: the Stress & Burnin
+# report and every benchmark / GPU-test report (bench_save_render), with a stub for the service's status; the Core Cycler, CPU checks and Memory Test
+# have their cases in cycler-unit, cpu-checks-unit and memtest-unit; tests/live-note-search-test.sh and the end of tests/cpu-tune-cli-test.sh: the real chain (a held CPU session on srs-burnerd's
+# D test build, then a tiny made-up benchmark and a made-up search through sysreport-search)
+$(DIST)/test/live-note-unit: tests/live_note_unit.c live_note.h burner.c bench.c bench_compute.c bench_crypto.c cpu_loads.c load_gate.c run_record.c sec_core.c plat_posix.c
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/live_note_unit.c burner.c bench.c bench_compute.c bench_crypto.c cpu_loads.c load_gate.c run_record.c sec_core.c plat_posix.c -lm -ldl -pthread
+test-cpu-write: $(DIST)/test/live-note-unit $(DIST)/test/cpu-profile-unit $(DIST)/test/cpw-limits-unit $(DIST)/test/cpu-pstate-unit $(DIST)/test/fake-sysfs.so $(DIST)/test/cpu-write-harness $(DIST)/test/srs-burnerd-dtest $(DIST)/test/fake-cpufreq $(NATIVE)/srs-gui $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/live-note-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpu-profile-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpw-limits-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 LD_PRELOAD=$(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-pstate-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 tests/cpu-write-test.sh $(DIST)/test/cpu-write-harness $(DIST)/test/srs-burnerd-dtest $(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/fake-cpufreq
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/live-note-search-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-dtest $(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/fake-cpufreq
 	DIST=$(DIST) tests/never-list-test.sh $(DIST)/test/cpw-limits-unit $(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/cpu-pstate-unit $(DIST)/test/burnerd-cpu-write.log
 .PHONY: test-cpu-write
 # ==== chain D - Task 6: the CPU session's boost / EPP / highest clock (tests/burnerd-cpu-write-test.sh, run at the end of

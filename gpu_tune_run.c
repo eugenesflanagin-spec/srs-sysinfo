@@ -19,6 +19,7 @@
 #include "kmsg_watch.h"
 #include "srs.h"
 #include "tjson.h"
+#include "live_note.h"   /* 4.0 chain D: srs_live_note() */
 
 #include <dirent.h>
 #include <errno.h>
@@ -3104,6 +3105,7 @@ int gtr_search(const gtr_opts *o)
             printf("Result kept: %s\n(Save it as a profile: sysreport-search burner profile import-result %s - or Import a search result... on the\n"
                    "Profiles page. A profile can then be applied, used at start-up when checked, or saved for LACT.)\n", x->resp, run);
         }
+        { const char *ln = srs_live_note(); if (ln[0]) printf("%s\n", ln); }   /* 4.0 chain D (IR-10): live CPU settings, one line at the end */
     }
     if (x->ev) fclose(x->ev);
     if (x->txt_fd >= 0) close(x->txt_fd);

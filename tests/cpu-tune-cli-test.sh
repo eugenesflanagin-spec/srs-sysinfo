@@ -738,6 +738,26 @@ has "EXIT 2" "the per-change SMU question (M13) declined: exit 2"; has "was not 
 is "$(lsets)" 0 "  ... no limit written"; has "The service confirmed the start values are back" "  ... and the session ended and returned"
 rm -rf "$R/proc/4242"
 
+echo "== (Task 16) the live CPU settings note ends the other loads' reports (a held session, then a tiny made-up benchmark: the real chain)"
+limfresh
+PR=(prime --limit 100000 --threads 1 --yes)
+out=$("$BIN" "${PR[@]}" </dev/null 2>&1); rc=$?
+is "$rc" 0 "no session: the benchmark runs"; hasnt "live CPU settings" "  ... and its report has no note"
+nolive=$(printf '%s\n' "$out" | wc -l)
+tn profile save p16 --from now >/dev/null
+sed -i -e 's/^ppt_w = .*/ppt_w = 120/' -e 's/^core3 = .*/core3 = -28/' "$PROFDIR/p16.srscpu"
+grep -q '^core3 = -28' "$PROFDIR/p16.srscpu" && ok "a profile with core 3 CO -28 and PPT 120 W" || bad "the profile has no core3 line: $(cat "$PROFDIR/p16.srscpu")"
+hold "$TMP/h16" profile apply p16 --for 60 --yes
+out=$("$BIN" "${PR[@]}" </dev/null 2>&1); rc=$?
+is "$rc" 0 "a held session: the benchmark runs beside it"
+has "live CPU settings in effect: core 3 CO -28, PPT 120 W" "  ... its report ends with the note (the service's own words)"
+[ "$(printf '%s\n' "$out" | tail -n 1 | grep -c 'live CPU settings in effect')" = 1 ] && ok "  ... as its last line" || bad "  ... the note is not the last line: $(printf '%s\n' "$out" | tail -n 2)"
+is "$(printf '%s\n' "$out" | wc -l)" "$((nolive + 1))" "  ... and it is the only line added"
+grep -q 'live CPU settings in effect: core 3 CO -28, PPT 120 W' "$XDG_CACHE_HOME/srs/bench-prime.txt" && ok "  ... the saved report file (bench-prime.txt) carries it too" || bad "  ... the saved report: $(tail -n 3 "$XDG_CACHE_HOME/srs/bench-prime.txt")"
+kill -TERM $P; wait $P; P=
+out=$("$BIN" "${PR[@]}" </dev/null 2>&1)
+hasnt "live CPU settings" "the session ended: the next report has no note again"
+
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "cpu-tune-cli: ALL OK" || echo "cpu-tune-cli: FAILED"
 exit $fail

@@ -8,6 +8,7 @@
 #include "srs.h"           /* plat_test_path (tests on a made-up "/") */
 #include "bench.h"           /* sha256_hex, crypto_have_shani: the SHA-256 load */
 #include "bench_compute.h"   /* cp_burn_*: the Matrix multiply load */
+#include "live_note.h"      /* 4.0 chain D: srs_live_note() */
 #include "cpu_loads.h"       /* cl_sha_pass, cl_sqrt_pass, SHA_BLOCK: the checked SHA-256 and square-root loads */
 
 #include <errno.h>
@@ -1010,6 +1011,15 @@ static void fmt_hms(double s, char *b, size_t n)
     snprintf(b, n, "%02ld:%02ld:%02ld", t / 3600, (t / 60) % 60, t % 60);
 }
 
+/* 4.0 chain D: the note of a FINISHED run, asked of the service once per run (the window redraws the report every second; the note is a round trip) */
+static const char *burn_live_note(double elapsed)
+{
+    static double at = -1;
+    static char note[500];
+    if (at != elapsed) { snprintf(note, sizeof note, "%s", srs_live_note()); at = elapsed; }
+    return note;
+}
+
 /* The Burnin / Stress summary: status, the Current / Overall Average / Rolling Average / Maximum
    table and the per-thread table. srs-gui shows it live; burn_save_summary writes it to a file. */
 void burn_render(srs_out *o, const burn_status *st)
@@ -1021,6 +1031,7 @@ void burn_render(srs_out *o, const burn_status *st)
     static const char *const fmt[7] = { "%.1f%%", "%.0f MHz", "%.1f°C", "%.1f°C", "%.0f%%", "%.1f°C", "%.0f MHz" };
     char a[64], b[64];
     int i;
+    const char *ln = st->state >= BURN_PASS ? burn_live_note(st->elapsed) : "";   /* 4.0 chain D: live CPU settings (a finished run only) */
     double vs[7][4] = {
         { st->cur.cpu_load, st->avg.cpu_load, st->roll.cpu_load, st->max.cpu_load },
         { st->cur.cpu_mhz, st->avg.cpu_mhz, st->roll.cpu_mhz, st->max.cpu_mhz },
@@ -1033,7 +1044,7 @@ void burn_render(srs_out *o, const burn_status *st)
     fmt_hms(st->elapsed, a, sizeof a);
     fmt_hms(st->remaining > 0 ? st->remaining : 0, b, sizeof b);
     so_t(o, C_LABEL, "Status"); so_tab(o);
-    so_b(o, st->state == BURN_FAIL ? C_RED : st->state == BURN_PASS ? C_GREEN : C_ORANGE, states[st->state >= 0 && st->state <= 5 ? st->state : 0]);
+    so_b(o, st->state == BURN_FAIL ? C_RED : st->state == BURN_PASS ? C_GREEN : C_ORANGE, st->state == BURN_PASS && ln[0] ? "Pass" SRS_LIVE_WITH : states[st->state >= 0 && st->state <= 5 ? st->state : 0]);
     so_tab(o); so_t(o, C_LABEL, "Elapsed"); so_tab(o); so_t(o, C_BLACK, a); so_tab(o); so_t(o, C_LABEL, "Remaining  "); so_t(o, C_BLACK, b); so_par(o);
     so_t(o, C_GRAY, st->status); so_par(o);
     if (st->gpu_msg[0]) { so_t(o, C_LABEL, "GPU Load  "); so_t(o, st->gpu_bad ? C_RED : C_GRAY, st->gpu_msg); so_par(o); }
@@ -1108,6 +1119,7 @@ void burn_render(srs_out *o, const burn_status *st)
         so_row(o, 11, (const char *const[]){ c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10] },
                (const int[]){ C_GRAY, C_LABEL, C_PURPLE, C_BLACK, C_GRAY, C_BLACK, C_BLACK, C_TEAL, C_GRAY, C_GRAY, t->apic_errors || t->errors ? C_RED : C_GREEN });
     }
+    if (ln[0]) { so_par(o); so_t(o, C_ORANGE, ln); so_par(o); }   /* 4.0 chain D (IR-10): live CPU settings, one line at the end */
 }
 
 

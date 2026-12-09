@@ -2213,6 +2213,36 @@ static void t_cpk_result_boost_no_rows(void)
     CHECK(rc == 3, "t_cpk_result_boost_no_rows: no message buffer (NULL, 0): still 3, no crash");
 }
 
+/* 4.0 chain D, Task 16: the made-up service status of a live CPU session (core 3 CO -28, PPT 120 W) is this stub (cpu-checks-unit does not link
+   cpu_tune.c, so live_note.h's weak ctune_live_note is this one while a test turns it on) */
+static int stub_live;
+#define STUB_NOTE "live CPU settings in effect: core 3 CO -28, PPT 120 W"
+const char *ctune_live_note(void) { return stub_live ? STUB_NOTE : ""; }
+
+/* every report of a CPU check (Boost, Clock stretch, Voltage-frequency, Efficiency) ends with the one note line, and without a session is as before */
+static void t_cpk_live_note(void)
+{
+    static cpk_status st;
+    static const int kinds[4] = { CPK_BOOST, CPK_STRETCH, CPK_VF, CPK_EFF };
+    int k;
+    for (k = 0; k < 4; k++) {
+        char *plain, *live, want[8192];
+        memset(&st, 0, sizeof st);
+        st.kind = kinds[k];
+        snprintf(st.status, sizeof st.status, "made-up status");
+        stub_live = 0;
+        plain = cpk_report_text(&st);
+        stub_live = 1;
+        live = cpk_report_text(&st);
+        stub_live = 0;
+        snprintf(want, sizeof want, "%s\n%s\n", plain ? plain : "", STUB_NOTE);
+        CHECK(plain && !strstr(plain, "live CPU settings"), "t_cpk_live_note: no session: no note (every kind)");
+        CHECK(plain && live && !strcmp(live, want), "t_cpk_live_note: a live session: the same report plus one note line at its end (every kind)");
+        free(plain);
+        free(live);
+    }
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/cpu-checks-unit-XXXXXX", p[400];
@@ -2273,6 +2303,7 @@ int main(void)
     }
     t_cpk_cppc_order();
     t_cpk_result_boost_no_rows();
+    t_cpk_live_note();
     t_cpk_boost_rows();
     t_cpk_not_built();
     t_cpk_run_short();

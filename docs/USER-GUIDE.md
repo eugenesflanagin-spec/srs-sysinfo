@@ -2233,7 +2233,7 @@ and `work`.
 can see whether the PC stays stable and how hot it gets. Use it after building a PC, changing
 cooling, or changing BIOS or GPU settings such as overclocks, undervolts (Curve Optimizer) or power
 limits. Since 2.3.1 this one window replaces the separate CPU Burnin, CPU Stress and GPU Burnin
-windows.
+windows. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so. A green verdict then reads "... with the live CPU settings".
 
 ![Stress & Burnin tab](images/stress-burnin.png)
 
@@ -2386,7 +2386,7 @@ Full details of every column: [tools.md](SECTIONS/tools.md).
 work and reports **DMIPS** (Dhrystone millions of instructions per second). **Whetstone** measures
 decimal (floating-point) work and reports **MWIPS** (millions of Whetstone instructions per second).
 Higher is better. They are good for comparing the same PC before and after a change, less good for
-comparing very different CPUs.
+comparing very different CPUs. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 ![Benchmark window](images/benchmark.png)
 
@@ -2595,7 +2595,7 @@ no pair to measure: nothing runs, the window says "Not started" and the last res
 Command line: `sysreport-search ipi` (asks first; `--yes` starts at once; `--cpus 1` exits with 2
 and keeps the last result).
 For a step-by-step reading of one real result (partner threads, the L3, what a two-CCD CPU
-looks like), see [9.2.2 Reading the CPU IPI Delay table - a worked example](#922-reading-the-cpu-ipi-delay-table---a-worked-example).
+looks like), see [9.2.2 Reading the CPU IPI Delay table - a worked example](#922-reading-the-cpu-ipi-delay-table---a-worked-example). When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 ### 9.4 Latency
 
@@ -2607,7 +2607,7 @@ classic view.
 Controls: **Largest block (MB)** (1-4096, default 256), **Run** (asks first; one CPU thread and
 that much memory, about 3 seconds at the default), **Stop** (2.5: at the next block size; the sizes
 measured so far are shown). Command line: `sysreport-search latency` (asks
-first; `--yes` starts at once). Results: a table (block size, time in ns, level) and a curve.
+first; `--yes` starts at once). Results: a table (block size, time in ns, level) and a curve. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 For the **bandwidth** of the RAM and the caches, see [9.11 Cache & Memory](#911-cache--memory).
 The newer benchmarks - SRS Pi, Crypto, Prime Sieve, the Benchmark History, Cache & Memory,
@@ -2684,7 +2684,7 @@ SuperPi uses, one thread), **Threads** (default 1, for a single-thread score; **
 digits, or with all threads, it warns about unstable overclocks and **No** is the default answer.
 On the command line it asks the same; `--yes` starts at once.
 While it runs the status line shows the time so far and the current step (series, division, square
-root). Closing the window also stops it.
+root). Closing the window also stops it. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 Times are **SRS Pi** times, not SuperPi times. SuperPi's "1M" is 1,048,576 digits; SRS's 1 million
 is 1,000,000 - tick **SuperPi sizes** for the same digit counts as SuperPi. 32 million digits takes several minutes and 1-2 GB of memory.
@@ -2699,7 +2699,7 @@ column only, the 1-thread column says "skipped"), **Seconds per
 measurement** (up to 60, default 1; about 8 seconds in all, 4 with All Cores), **Run** (asks first; with all threads - the
 default - every CPU thread is 100% busy, so **No** is the default answer), **Stop** (2.5: at the next
 measurement; the cells not measured show "-" and the result says it was stopped). The official FIPS test
-vectors are checked before every run. On the command line it asks the same; `--yes` starts at once.
+vectors are checked before every run. On the command line it asks the same; `--yes` starts at once. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 ### 9.9 Prime Sieve
 
@@ -2709,7 +2709,7 @@ Open: the **Benchmarks & Stress** page -> **Prime Sieve...**. Command line:
 `sysreport-search prime --limit 1e10`.
 Controls: **Count primes up to**, **Threads** (default all; **All Cores (Max)**, Alt+X, 2.5), **Run** (asks first; from 10 billion
 or with all threads - the defaults - it warns about unstable overclocks and **No** is the default
-answer), **Stop**. On the command line it asks the same; `--yes` starts at once.
+answer), **Stop**. On the command line it asks the same; `--yes` starts at once. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 ### 9.10 Benchmark History
 
@@ -2729,7 +2729,7 @@ Memory... in the classic view. Command line: `sysreport-search cachemem`.
 Controls: **Threads** (default all; the bandwidth results need all of them), **Seconds per test**
 (up to 60, default 1), **Run** (asks first: every thread and the memory bus are busy for about 20 seconds),
 **Stop**. The status line names the value being measured. A stopped run shows the values it
-finished and says so.
+finished and says so. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 Close other programs first and **never run another benchmark at the same time** (SRS lets only one
 run; it cannot stop other programs). The base clock is measured, so boards with a raised reference
@@ -2767,7 +2767,7 @@ in the classic view. Command line: `sysreport-search storage --dir FOLDER`.
 Controls: **Folder** (the line below it names the drive, its connection, the file system and the
 free space - never the serial number), **Test file** (256 MB, 1 GB, 4 GB, 16 GB), **Seconds per
 test** (1-60, default 5), **Standard / Light** (Light uses at most 4 threads), **Allow USB drives** (off
-by default), **Run** (asks first), **Stop**.
+by default), **Run** (asks first), **Stop**. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 Folders in RAM (`/tmp` on many systems is RAM, not a drive), on the network or on FUSE are refused,
 as is a drive with too little free space. Drive health (SMART) is on the **Storage** page.
@@ -2784,7 +2784,7 @@ the classic view. Command line: `sysreport-search os-latency`.
 Controls: **Samples** (1,000-200,000, default 20,000; the slower tests use a tenth or less),
 **Tick test (s)** (1-60, default 3: how long a 1 ms timer is watched), **Run** (asks first),
 **Stop**. It takes about 6 seconds at the defaults and keeps only **one or two CPUs** busy, never
-all of them.
+all of them. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 **What the numbers mean.** Each row is one test, measured many times: **Median** is the typical
 time, **95%** and **99%** mean 19 in 20 and 99 in 100 tries were this fast or faster, **Worst** and
@@ -2820,7 +2820,7 @@ in the classic view. Command line: `sysreport-search compute`.
 Controls: **Threads** (default all; **All Cores (Max)**, Alt+X, 2.5: the threads column only, about half the time), **Seconds per test** (up to 60, default 0.5), **Code** (the best
 instruction set the CPU has - SSE2, AVX2 or AVX-512 - or a chosen one), **1 thread only** (skips
 the all-threads column: light load, half the time), **Run** (asks first), **Stop**. It takes about
-10 seconds at the defaults.
+10 seconds at the defaults. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 **What the numbers mean.** **GFLOPS** = billions of floating-point operations per second (matrix
 multiply, multiply-add, FFT, N-body); **Mpixels/s** = millions of picture points per second
@@ -2852,7 +2852,7 @@ Controls: **Threads** (default all; **All Cores (Max)**, Alt+X, 2.5: the threads
 test groups (Compression, Sorting, Checksums and hashes, Text processing, Bytecode interpreter)
 and the compression libraries (zlib, zstd, lz4, xz) as tick boxes, **Run** (asks first, with the
 expected time - about half a minute at the defaults), **Run All** (2.5: ticks every group and library,
-then runs), **Stop**.
+then runs), **Stop**. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 **What the numbers mean.** **MB/s** for compression (million bytes of original data per second,
 1 MB = 1,000,000 bytes) with the **ratio** (2.5 = the data became 2.5 times smaller) on text-like,
@@ -2889,7 +2889,7 @@ Controls: **On this computer (loopback)** (ticked), **Internet speed test (asks 
 ticked), **Streams** (connections at once for the "N streams" tests, default 4), **Seconds per
 test** (1-60, default 5), **IPv4 or IPv6 / IPv4 only / IPv6 only** (internet test), **Run**, **Stop**.
 The line under the controls names the connection (wired, Wi-Fi, VPN ...), its link speed and
-whether libcurl is installed - never an address.
+whether libcurl is installed - never an address. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 **Asking first.** Run asks before the loopback test (about 20 seconds, a few CPUs busy). The
 internet test **asks separately**, with No as the default answer, and says which server it
@@ -2929,7 +2929,7 @@ reads the list only when you open it: like `vulkaninfo`, opening the list names 
 Vulkan, and no work is sent to a GPU until you answer Yes), **Seconds per test** (up to 60, default 1),
 **Memory test size** (0 = auto, 256 MiB on most cards; a bigger size is lowered to a quarter of the
 video memory and of the PC's memory, and the result says so), **Run** (asks first), **Stop**. The line under the controls
-says whether Vulkan is installed.
+says whether Vulkan is installed. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 **What it measures.**
 
@@ -2986,7 +2986,7 @@ work. With ROCm / HIP, CUDA or OpenCL as the back end, SRS starts that runtime o
 answer Yes and then finds the GPU you picked in its own list by its PCI address), **Precision** (FP32, or FP64 for the double-precision units), **Seconds** (default 60;
 600-1800 s, 10-30 minutes, checks an overclock or undervolt properly), **Stop at °C** (default
 100; up to 110 after the one-time question in [9.1](#stop-limits-over-100-c)), **Run** (asks first), **Stop**. The line under the controls says which back ends are
-installed.
+installed. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 **The four back ends, in plain words.** A program can talk to a GPU in several "languages". SRS
 can use four of them, and you choose which:
@@ -3441,6 +3441,8 @@ one or on every one of them (the Fan box and the live strip):
   ACCEPT, switches Tux Burner's service off with one administrator password (its files are kept); CoreCtrl and
   GreenWithEnvy it only names - you quit them yourself (see *Programs that conflict with GPU tuning* under step 1
   below).
+
+On the command line (`sysreport-search burner search ...`), the report of a search ends with a line saying so when live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks).
 
 **SRS's window never writes to a graphics card itself.** A change goes to SRS's small GPU service, which checks it
 again against every safety limit and only then writes it. An orange **MODIFIED FROM STOCK** bar tells you whenever
@@ -5664,7 +5666,7 @@ check their own answers, while every other core stays idle; then the next core h
 which cores passed and which failed. Use it after you change AMD's **Curve Optimizer** (CO) for each core in the
 BIOS, or any other per-core voltage or clock setting, to find out which core is not stable at its value. The Core
 Cycler tests and **reads** each core's CO from the CPU (read only, [below](#the-co-read-from-the-cpu)): **it changes no
-CPU setting**. Letting SRS find each core's best CO is the **CO Search** (new in 4.0, [9.25](#925-co-search)).
+CPU setting**. Letting SRS find each core's best CO is the **CO Search** (new in 4.0, [9.25](#925-co-search)). When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so. A green verdict then reads "... with the live CPU settings".
 
 **Why one core at a time.** Curve Optimizer takes voltage away from a core at every clock. Under an all-core load
 (Stress & Burnin, a long compile) every core runs at a lower clock, where it usually still has enough voltage. A core
@@ -6159,7 +6161,7 @@ the same, which is why every write is read back on every core and a mismatch end
 reads every value back and counts each one that is wrong. At the same time it watches the kernel for machine-check and
 ECC (EDAC) reports. Use it after you change a memory setting in the BIOS (EXPO / XMP, a timing, the memory voltage, the
 fabric clock FCLK, the SoC voltage, the reference clock), to find out whether the memory is stable at it. It **changes
-no setting**: it only fills memory and reads it back.
+no setting**: it only fills memory and reads it back. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so. A green verdict then reads "... with the live CPU settings".
 
 **What it is and what it is not.** The tests are SRS's own code, written from public descriptions of how memory is
 tested (the March tests, moving inversions, random data, refresh holds - see `CREDITS.md`). The idea of a profile-driven
@@ -6538,7 +6540,7 @@ power and C0 have no checked place in it yet. The requested clock is the table's
 
 Four timed CPU checks, one at a time. Pick one (each says what it does and how long it takes), press **Start**, and read the table.
 SRS asks first: "This runs a CPU load for about N minutes. Save your work first." Closing the CPU Tuning window, or closing, hiding to the tray or quitting SRS's main window, during a check asks **Stop it** or
-**Keep running**, and SIGTERM, SIGHUP or SIGINT stop it as Stop does (the record says "stopped").
+**Keep running**, and SIGTERM, SIGHUP or SIGINT stop it as Stop does (the record says "stopped"). When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 - **Boost by core count**: 1, 2, 3 ... all cores loaded one after another (best core first), 15 s each; a row per step (average and lowest clock, VCORE, PPT, Tctl, what held it back, machine checks) and a plot of the clock against the busy cores.
 - **Clock stretch & frequency**: one core at a time, 10 s each; a verdict per core. Each core's requested clock (read from the PM table, confirmed on a Ryzen 7 7800X3D) is compared with two measures of the clock it delivered: the *timed chain* (the work the core actually did) and the PM table's *effective clock*. Both can read low for other reasons: the effective clock also counts the time the core slept, and the chain the time another program took the core. So the **smaller** of the two gaps decides, and a core is called stretching only when both measures show it. A gap under 1.5 % is "no stretching seen", 1.5 % is "possible stretching" (orange), 3 % or more is "stretching" (red, often a Curve Optimizer value too far negative; nothing is changed). With the effective clock alone (no chain result) the most it says is "possible stretching". The **Gap** column shows the deciding gap. Where a PM table has no confirmed requested clock the verdict is "not measured" (orange), never "no stretching seen". (Before the owner's check C-2 the larger gap decided; on a 7800X3D at CO -25 that called seven of eight cores "possible stretching" although the chain was within 1.1 % of the request on every core.)

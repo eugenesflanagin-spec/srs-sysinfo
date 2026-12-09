@@ -43,6 +43,7 @@
 #include "bench_gpu.h"   /* gpu_busy */
 #include "gpu_tune_run.h"   /* gtr_running: an SRS Burner search (its child process or srs-burnerd) */
 #include "load_gate.h"      /* 4.0: lg_blocked(LG_CYCLER) - the CO search, Memory Test, a CPU check (contract section 7) */
+#include "live_note.h"      /* 4.0 chain D: srs_live_note() */
 
 #include <ctype.h>
 
@@ -1255,6 +1256,7 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
     /* what the record says (cc_record_get): a run going (this process's or another SRS's), or one cut short - never "passed" */
     int live = !st->running && st->rec_kind == CC_REC_LIVE, going = st->running || (live && st->rec_own),
         cut = !st->running && (st->rec_kind == CC_REC_CRASH || st->rec_kind == CC_REC_ABORTED || st->rec_kind == CC_REC_UNSURE);
+    const char *ln = going || live ? "" : srs_live_note();   /* 4.0 chain D: live CPU settings (a finished report only: the window redraws this every second) */
     for (l = 0; l < CL_N; l++)
         if (c && (c->loads & (1u << l)) && cl_available(l)) {
             snprintf(loads + strlen(loads), sizeof loads - strlen(loads), "%s%s", nl ? ", " : "", cl_name[l]);
@@ -1425,7 +1427,7 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         /* (owner, 3.1.99-2 hands-on) a cut-short wait for late errors makes the pass less certain too: orange, not green */
         ncav = !st->errors_checked || st->log_lost || st->shared_mce || st->other_mce || st->late_skipped ||
                st->crashes_untied || st->stops_untied || nskip;   /* (release check S1, N1) */
-        so_t(o, ncav ? C_ORANGE : C_GREEN, "every tested core passed at its present CO.");
+        so_f(o, ncav ? C_ORANGE : C_GREEN, "every tested core passed at its present CO%s.", ln[0] ? SRS_LIVE_WITH : "");
     }
     if (!going && !live) {   /* the caveats, on the verdict's own line (the tab shows that line) */
         if (!st->errors_checked) so_t(o, C_GRAY, " Machine-check errors were not checked, so a pass is less certain.");
@@ -1454,6 +1456,7 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         if (nskip && npass) so_f(o, C_ORANGE, " %d core%s skipped.", nskip, nskip == 1 ? " was" : "s were");   /* release check N1 */
     }
     so_par(o);
+    if (ln[0]) { so_t(o, C_ORANGE, ln); so_par(o); }   /* 4.0 chain D (IR-10): the live CPU settings, one line at the end */
 }
 
 /* the colour of the verdict's sentence: cc_render into a sink that keeps the colour of the first piece after "Verdict  " */

@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include "bench.h"
 #include "burner.h"
+#include "live_note.h"   /* 4.0 chain D: srs_live_note() */
 
 #include <math.h>
 #include <pthread.h>
@@ -321,9 +322,10 @@ void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ct
     char path[1100];
     FILE *f;
     srs_out to;
+    const char *ln = srs_live_note();   /* 4.0 chain D (IR-10): live CPU settings, one line at the end of every benchmark and GPU test report */
     snprintf(path, sizeof path, "%s/bench-%s.txt", cache_dir(), name);
-    if ((f = fopen(path, "w"))) { so_text_init(&to, f); fn(&to, ctx); fclose(f); }
-    if (o) fn(o, ctx);
+    if ((f = fopen(path, "w"))) { so_text_init(&to, f); fn(&to, ctx); if (ln[0]) { so_t(&to, C_ORANGE, ln); so_par(&to); } fclose(f); }
+    if (o) { fn(o, ctx); if (ln[0]) { so_t(o, C_ORANGE, ln); so_par(o); } }
 }
 
 #if defined(__linux__)

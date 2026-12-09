@@ -15,6 +15,7 @@
 #include "mce_monitor.h"
 #include "run_record.h"
 #include "tjson.h"
+#include "live_note.h"   /* 4.0 chain D: srs_live_note() */
 
 #include <dirent.h>
 #include <errno.h>
@@ -1337,6 +1338,7 @@ static char *stretch_report_text(const cpk_status *st)
     if (!nr) fputs("(no rows)\n", f);
     fputs("\nThe PM table's clocks are worked out at a 100 MHz base clock (checked on a Ryzen 7 7800X3D, C-1) and are shown multiplied by the measured eCLK.\n"
           "Machine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
+    srs_live_note_file(f);   /* 4.0 chain D (IR-10): live CPU settings, one line at the end */
     fclose(f);
     return buf;
 }
@@ -1362,6 +1364,7 @@ static char *vf_report_text(const cpk_status *st)
         fprintf(f, "%s\n", w);
     }
     fputs("\nMachine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
+    srs_live_note_file(f);   /* 4.0 chain D (IR-10): live CPU settings, one line at the end */
     fclose(f);
     free(v);
     return buf;
@@ -1394,6 +1397,7 @@ static char *eff_report_text(const cpk_status *st)
         }
     } else fprintf(f, "No score: %s.\n", st->eff.why[0] ? st->eff.why : cpk_eff_why(st->eff_rc));
     fputs("\nMachine checks are placed by when SRS read their line from the kernel log, not by when the error happened.\n", f);
+    srs_live_note_file(f);   /* 4.0 chain D (IR-10): live CPU settings, one line at the end */
     fclose(f);
     return buf;
 }
@@ -1435,6 +1439,7 @@ char *cpk_report_text(const cpk_status *st)
     fputs("\nMachine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n"
           "One read just after a step starts or just before it ends (or after the last load) is marked \"around the step boundary\".\n"
           "A machine check the kernel logs more than about 1 s late may be counted in a later step's row.\n", f);
+    srs_live_note_file(f);   /* 4.0 chain D (IR-10): live CPU settings, one line at the end */
     fclose(f);
     return buf;
 }

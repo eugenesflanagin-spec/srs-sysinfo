@@ -1,0 +1,170 @@
+/* tests/live_note_unit.c - 4.0 chain D, Task 16: the Stress & Burnin report (burn_render) and the benchmark / GPU-test reports (bench_save_render, the one
+ * place every benchmark and GPU test saves and prints its report through) carry the one "live CPU settings in effect" line when the service says a live
+ * session exists, and are byte for byte as before when it does not. The made-up service status (core 3 CO -28, PPT 120 W) is the stub
+ * ctune_live_note() below: this unit does not link cpu_tune.c, so live_note.h's weak symbol is this one. Nothing is loaded or measured: the reports
+ * are written from made-up numbers, in a scratch HOME.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#define _GNU_SOURCE
+#include "burner.h"
+#include "bench.h"
+#include "live_note.h"
+#include "sec.h"
+#include <stdio.h>
+#include <sys/stat.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int checks, fails;
+#define CHECK(c, msg) do { checks++; if (!(c)) { fails++; printf("  FAIL  %s  (%s:%d)\n", msg, __FILE__, __LINE__); } else printf("  ok    %s\n", msg); } while (0)
+
+static int stub_live;
+#define STUB_NOTE "live CPU settings in effect: core 3 CO -28, PPT 120 W"
+const char *ctune_live_note(void) { return stub_live ? STUB_NOTE : ""; }
+
+/* the units this one links burner.c / bench.c without (the item tables sec_core.c names; as tests/cycler_unit.c) */
+int gpu_busy(void) { return 0; }
+const srs_item sec_tools[1], sec_cpu[1], sec_machine[1], sec_sensors[1], sec_storage[1], sec_network[1], sec_os[1], sec_gpu[1], sec_bus[1], sec_siv[1];
+
+static char *burn_text(const burn_status *st)
+{
+    char *buf = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&buf, &len);
+    srs_out o;
+    if (!f) return NULL;
+    so_text_init(&o, f);
+    burn_render(&o, st);
+    fclose(f);
+    return buf;
+}
+
+/* the lines of a report: the Status row (line 1) apart, a report with a live session is the report without one plus the note's paragraph */
+static int same_but_status_and_note(const char *plain, const char *live)
+{
+    const char *p = strchr(plain, '\n'), *l = strchr(live, '\n'), *n = strstr(live, STUB_NOTE);
+    size_t pl;
+    if (!p || !l || !n || n < l) return 0;
+    pl = strlen(p);
+    return (size_t)(n - 1 - l) == pl && !strncmp(p, l, pl) && !strcmp(n, STUB_NOTE "\n");
+}
+
+static void t_burn(void)
+{
+    static burn_status st;
+    char *plain, *live, *row;
+    int s;
+    puts("== t_burn (Stress & Burnin)");
+    memset(&st, 0, sizeof st);
+    st.nthreads = 1;
+    st.th[0].cpu = 0;
+    st.th[0].passes = 3;
+    snprintf(st.status, sizeof st.status, "made-up run");
+    for (s = BURN_PASS; s <= BURN_STOPPED; s += s == BURN_PASS ? 1 : 2) {   /* Pass, then Stopped */
+        st.state = s;
+        st.elapsed = 10 + s;   /* the finished run's note is asked once per run (its elapsed time names it): another run here */
+        stub_live = 0;
+        plain = burn_text(&st);
+        st.elapsed += 0.5;
+        stub_live = 1;
+        live = burn_text(&st);
+        stub_live = 0;
+        CHECK(plain && !strstr(plain, "live CPU settings"), s == BURN_PASS ? "Pass, no session: no note" : "Stopped, no session: no note");
+        CHECK(live && strstr(live, STUB_NOTE), s == BURN_PASS ? "Pass, live session: the report carries the note" : "Stopped, live session: the report carries the note");
+        row = live ? strdup(live) : NULL;
+        if (row) row[strcspn(row, "\n")] = 0;
+        CHECK(row && !!strstr(row, "Pass with the live CPU settings") == (s == BURN_PASS), "only a green Pass says \"with the live CPU settings\" (on the Status row)");
+        free(row);
+        /* the elapsed time differs by the half second (not shown: whole seconds), so everything below the Status row is the same text */
+        CHECK(plain && live && same_but_status_and_note(plain, live), "below its Status row the report is the one without a session, byte for byte, plus the note's paragraph");
+        free(plain); free(live);
+    }
+    st.state = BURN_FAIL;
+    st.elapsed = 40;
+    stub_live = 1;
+    live = burn_text(&st);
+    stub_live = 0;
+    CHECK(live && strstr(live, STUB_NOTE) && !strstr(live, "with the live CPU settings"), "Fail: the note, and no \"with the live CPU settings\" (a fail is not a green verdict)");
+    free(live);
+    st.state = BURN_RUNNING;   /* redrawn every second: the service is not asked while it runs */
+    stub_live = 1;
+    live = burn_text(&st);
+    stub_live = 0;
+    CHECK(live && !strstr(live, "live CPU settings"), "still running: no note yet (finished reports only)");
+    free(live);
+    st.state = BURN_PASS;      /* the window redraws a finished run every second: the service is asked once for it, not at every redraw */
+    st.elapsed = 50;
+    stub_live = 1;
+    live = burn_text(&st);
+    stub_live = 0;
+    plain = burn_text(&st);    /* the same run again, the stub now saying nothing: the one answer is kept */
+    CHECK(live && plain && !strcmp(live, plain) && strstr(plain, STUB_NOTE), "a finished run is redrawn: the same note, the service not asked again");
+    free(live); free(plain);
+}
+
+static void bfn(srs_out *o, void *ctx)
+{
+    (void)ctx;
+    so_t(o, C_BLACK, "made-up benchmark: 42 points");
+    so_par(o);
+}
+
+static char *slurp(const char *p)
+{
+    FILE *f = fopen(p, "rb");
+    char *b = calloc(1, 4096);
+    if (f && b) { size_t n = fread(b, 1, 4095, f); b[n] = 0; }
+    if (f) fclose(f);
+    return b;
+}
+
+static char *bench_text(const char *name, char **file)
+{
+    char *buf = NULL, path[1200];
+    size_t len = 0;
+    FILE *f = open_memstream(&buf, &len);
+    srs_out o;
+    so_text_init(&o, f);
+    bench_save_render(name, bfn, NULL, &o);
+    fclose(f);
+    snprintf(path, sizeof path, "%s/.cache/srs/bench-%s.txt", getenv("HOME"), name);
+    *file = slurp(path);
+    return buf;
+}
+
+static void t_bench(void)
+{
+    char *pf, *lf, *p, *l;
+    puts("== t_bench (every benchmark and GPU test)");
+    stub_live = 0;
+    p = bench_text("live-note-unit", &pf);
+    stub_live = 1;
+    l = bench_text("live-note-unit", &lf);
+    stub_live = 0;
+    CHECK(p && pf && !strstr(p, "live CPU settings") && !strstr(pf, "live CPU settings"), "no session: no note, on the screen or in the saved file");
+    CHECK(p && !strcmp(p, pf), "no session: the screen and the saved file hold the same text");
+    CHECK(l && strstr(l, STUB_NOTE), "live session: the report on the screen carries the note");
+    CHECK(lf && strstr(lf, STUB_NOTE), "live session: the saved report file carries it too");
+    CHECK(l && p && !strncmp(l, p, strlen(p)) && !strcmp(l + strlen(p), STUB_NOTE "\n"), "the note is one line appended at the end; everything before it is the report without a session");
+    CHECK(lf && pf && !strncmp(lf, pf, strlen(pf)) && !strcmp(lf + strlen(pf), STUB_NOTE "\n"), "(and the same in the saved file)");
+    free(p); free(pf); free(l); free(lf);
+}
+
+int main(void)
+{
+    char tmpl[] = "/tmp/live-note-unit-XXXXXX";
+    char *d = mkdtemp(tmpl), cmd[300];
+    if (!d) return 2;
+    setenv("HOME", d, 1);
+    unsetenv("XDG_CACHE_HOME");
+    snprintf(cmd, sizeof cmd, "%s/.cache", d);
+    mkdir(cmd, 0700);
+    snprintf(cmd, sizeof cmd, "%s/.cache/srs", d);
+    mkdir(cmd, 0700);
+    t_burn();
+    t_bench();
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", d);
+    if (system(cmd)) return 2;
+    printf("\n%d checks, %d failed\n", checks, fails);
+    return fails ? 1 : 0;
+}

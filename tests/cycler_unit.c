@@ -1094,6 +1094,53 @@ static void t_cc_co(void)
 }
 
 /* owner (3.1.99-2): a cut-short wait for late errors makes the all-pass verdict orange, not green; the grey note stays */
+/* 4.0 chain D, Task 16: the made-up service status of a live CPU session (core 3 CO -28, PPT 120 W) is this stub - cycler-unit does not link
+   cpu_tune.c, so the weak ctune_live_note of live_note.h is this one while a test turns it on */
+static int stub_live;
+#define STUB_NOTE "live CPU settings in effect: core 3 CO -28, PPT 120 W"
+const char *ctune_live_note(void) { return stub_live ? STUB_NOTE : ""; }
+
+/* the report with the two additions of a live session taken out must be the report without one, byte for byte */
+static void t_cc_live_note(void)
+{
+    static cc_status st;
+    cc_cfg c;
+    char *plain, *live, *cut, *p;
+    puts("== t_cc_live_note");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+    memset(&st, 0, sizeof st);
+    st.phase = 2;
+    st.nrows = 1;
+    st.row[0].core = 0;
+    st.row[0].state = CC_PASS;
+    st.row[0].failed_load = -1;
+    st.row[0].co = st.row[0].co_next = CS_CO_NONE;
+    st.errors_checked = 1;
+    stub_live = 0;
+    plain = render(&st, &c);
+    CHECK(plain && !strstr(plain, "live CPU settings") && strstr(verdict_of(plain), "every tested core passed at its present CO."),
+          "no live session: no note, the green verdict as before");
+    stub_live = 1;
+    live = render(&st, &c);
+    stub_live = 0;
+    CHECK(live && strstr(live, STUB_NOTE), "a live session: the report carries the note");
+    CHECK(live && strstr(verdict_of(live), "every tested core passed at its present CO with the live CPU settings."), "a green verdict says \"with the live CPU settings\"");
+    CHECK(live && cc_verdict_color(&st, &c) == C_GREEN, "(the verdict is still green)");
+    cut = live ? strdup(live) : NULL;
+    if (cut && (p = strstr(cut, " with the live CPU settings"))) memmove(p, p + strlen(" with the live CPU settings"), strlen(p + strlen(" with the live CPU settings")) + 1);
+    if (cut && (p = strstr(cut, STUB_NOTE))) *p = 0;
+    CHECK(cut && plain && !strcmp(cut, plain), "with both additions taken out the report is the one without a session, byte for byte");
+    free(plain); free(live); free(cut);
+    /* a run still going redraws every second: no question to the service then (the stub would show it) */
+    stub_live = 1;
+    st.running = 1;
+    live = render(&st, &c);
+    stub_live = 0;
+    CHECK(live && !strstr(live, "live CPU settings"), "a run still going: no note yet (finished reports only)");
+    free(live);
+}
+
 static void t_cc_verdict_color(void)
 {
     static cc_status st;
@@ -2179,6 +2226,7 @@ int main(void)
     t_cc_fault_at_stop();
     t_cc_co();
     t_cc_verdict_color();
+    t_cc_live_note();
     t_cc_untied_crash();
     t_cc_unsure_no_core();
     t_cc_co_line_long();
