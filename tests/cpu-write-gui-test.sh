@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 . "$(dirname "$0")/private-bus.sh"   # a private D-Bus session bus, never the desktop's
-# tests/cpu-write-gui-test.sh - chain D Tasks 13-14: the CPU Tuning window's shared session bar, its Limits page and its Curve Optimizer page (the
-# per-core table, Check this CO; CW_GUI_ONLY=co runs only those cases), as shipped (chain C's window
+# tests/cpu-write-gui-test.sh - chain D Tasks 13-15: the CPU Tuning window's shared session bar, its Limits page, its Curve Optimizer page (the
+# per-core table, Check this CO; CW_GUI_ONLY=co runs only those cases) and its Profiles page (CW_GUI_ONLY=prof), as shipped (chain C's window
 # with chain D's pages), under Xvfb on a private bus, against srs-burnerd's D TEST build (srs-burnerd-dtest, SRS_BURNERD_TEST_EXT=d) on the
 # made-up SMU, PM table and cpufreq tree: a Ryzen 7 7800X3D-like PC (8 cores x 2 threads, one CCD, CO -10, PPT 88 W / TDC 75 A / EDC 150 A /
 # Tctl 89 C, boost on). The window heartbeats every second (SRS_TEST_CPUTUNE_HB_MS); the service gives a session up after 3 s without one.
@@ -890,6 +890,319 @@ has "$TMP/x0" "co-search-button: Open CO Search" "C's 'Open CO Search' button is
 is "$(grep -c '^co-search-ui:' "$TMP/x0")" 0 "  ... and D adds no search controls of its own"
 has "$TMP/x1" "main: bench | tab 4 CO Search" "pressing it shows Benchmarks & Stress, tab 4: CO Search"
 }
+# ======================================================================================================================
+# chain D Task 15: the Profiles page (cpw_profiles_gui.c): save, compare, apply in the safe order, load into the tables, rename, delete.
+# CW_GUI_ONLY=prof runs only these cases. Profiles live in the made-up HOME only ($PROFDIR).
+profw() {   # profw NAME (the body on stdin): a profile file written by hand, as a user could (the folder 0700, the file 0600)
+    mkdir -p "$PROFDIR"; chmod 700 "$PROFDIR"
+    cat >|"$PROFDIR/$1.srscpu"; chmod 600 "$PROFDIR/$1.srscpu"
+}
+profhead() { printf '[CPU profile]\nname = %s\ncpu = %s\ncodename = 20\ncores = 8\nsaved = 2026-12-09 10:00\n' "$1" "$MODEL"; }
+# the made-up hardware's write log, in order: CO sets, limit sets, boost / EPP writes
+wseq() { grep -E 'set core-mask|	status 0x[0-9A-F]+ set (ppt|tdc|edc|tctl) |cpufreq/boost	|energy_performance_preference	' "$LOG" | sed -E \
+    -e 's/.*set core-mask 0x00([0-7])00000 co (-?[0-9]+).*/core\1 \2/' -e 's/.*set (ppt|tdc|edc|tctl) ([0-9]+).*/\1 \2/' \
+    -e 's/.*cpufreq\/boost	([01]).*/boost \1/' -e 's/.*policy([0-9]+)\/energy_performance_preference	([a-z_]+).*/epp\1 \2/' | tr '\n' ',' | sed 's/,$//'; }
+noauto() { find "$HOME" \( -path '*autostart*' -o -name '*.service' -o -name '*.timer' \) -print 2>/dev/null | grep -c .; }
+prof_cases() {
+echo "== profiles-no-stale-line (M9) and no-startup: C's '(4.0)' line is gone, its 'Values in effect now' stays; the page says Nothing is applied at start-up"
+fresh; rm -rf "$PROFDIR"
+script pn <<'EOF'
+wait-view 30
+pause 2500
+dump
+quit
+EOF
+gui pn
+L=$TMP/gui-pn.log
+hasnt "$L" "ptab: Saved profiles arrive with CPU writes (4.0)." "(M9) C's 'Saved profiles arrive with CPU writes (4.0).' is not shown"
+has "$L" "ptab: Values in effect now" "  ... C's 'Values in effect now' list stays"
+has "$L" "Nothing is applied at start-up; for values every start, type them into the BIOS." "the page says: Nothing is applied at start-up"
+has "$L" "Profiles are applied only when you press Apply." "  ... and: Profiles are applied only when you press Apply"
+has "$L" "prof list: 0" "no profiles yet"
+has "$L" "prof-apply: greyed" "  ... so Apply is greyed"
+is "$(noauto)" 0 "no autostart file, unit or timer in the made-up HOME"
+is "$(wseq)" "" "nothing was written"
+
+echo "== profiles-save-apply: Save BIOS values; a copy with PPT 70 (and two CO changes, boost off) applies in the safe order; the bar; Back to BIOS values"
+fresh; rm -rf "$PROFDIR"
+script ps <<EOF
+wait-view 30
+wait-co 30
+wait-prof-cpu 30
+pause 1500
+prof-press save-bios
+wait-dialog-title Save BIOS values 30
+dialog-type 0 bios
+dialog-press Save
+wait-prof bios 30
+pause 300
+mark s1
+dump
+touch $TMP/go-ps
+wait-prof ppt70 30
+prof-select ppt70
+prof-press compare
+pause 500
+mark s2
+dump
+prof-press apply
+wait-dialog-title Apply profile 30
+mark s3
+dialog
+dialog-press Apply
+wait-note Applied profile 120
+wait-idle 60
+pause 1200
+mark s4
+dump
+back
+wait-closed 120
+pause 1000
+mark s5
+dump
+quit
+EOF
+start ps
+for _ in $(seq 1 600); do [ -e "$TMP/go-ps" ] && break; sleep 0.1; done
+B=$PROFDIR/bios.srscpu
+[ -f "$B" ] && ok "Save BIOS values wrote $B" || bad "no bios.srscpu"
+for want in "name = bios" "cpu = $MODEL" "codename = 20" "cores = 8" "core3 = -10" "ppt_w = 88" "tdc_a = 75" "edc_a = 150" "tctl_c = 89" "boost = on" "epp = balance_performance"; do
+    grep -qxF -- "$want" "$B" 2>/dev/null && ok "  ... $want" || bad "  ... no '$want' in the saved file"
+done
+[ "$(stat -c %a "$B" 2>/dev/null)" = 600 ] && ok "  ... the file is 0600" || bad "  ... the file is not 0600"
+sed -e 's/^name = bios$/name = ppt70/' -e 's/^ppt_w = 88$/ppt_w = 70/' -e 's/^core2 = -10$/core2 = -5/' -e 's/^core1 = -10$/core1 = -20/' -e 's/^boost = on$/boost = off/' "$B" | profw ppt70
+finish ps
+L=$TMP/gui-ps.log
+for m in s1 s2 s3 s4 s5; do blk "$L" $m >"$TMP/$m"; done
+has "$TMP/s1" "prof row bios | fits this CPU" "the list: bios, fits this CPU"
+has "$TMP/s1" "prof-note: Saved \"bios\"" "  ... the page says it was saved"
+is "$(wseq | cut -d, -f1-4)" "core2 -5,ppt 70,core1 -20,boost 0" "the made-up hardware: core 2 -5 (toward 0), PPT 70 (lowered), core 1 -20 (away), boost off (the safe order, R-9)"
+has "$TMP/s2" "prof-cmp: Setting                Profile              BIOS                 Now" "Show / compare: the CLI's table (Setting | Profile | BIOS | Now)"
+grep -qE '^prof-cmp: PPT \(W\) +70 +88 +88 *$' "$TMP/s2" && ok "  ... PPT (W) 70 88 88" || bad "  ... no 'PPT (W) 70 88 88' row"
+has "$TMP/s2" "prof-cmp: The plan (safe steps first): 4 steps." "  ... the CLI's plan line: 4 steps"
+has "$TMP/s2" "prof-cmp:   1. Core 2 CO -5" "  ... step 1: core 2 -5 (toward 0)"
+has "$TMP/s2" "prof-cmp:   2. PPT 70 W" "  ... step 2: PPT 70 W (lowered)"
+has "$TMP/s2" "prof-cmp:   3. Core 1 CO -20" "  ... step 3: core 1 -20 (away from 0)"
+has "$TMP/s2" "prof-cmp:   4. boost off" "  ... step 4: boost off"
+has "$TMP/s2" "prof-apply: enabled" "  ... Apply can be pressed"
+has "$TMP/s3" "dialog: Apply profile" "Apply shows the comparison and the steps first"
+has "$TMP/s3" "4. boost off" "  ... with the ordered steps"
+has "$TMP/s4" "bar: Live changes since" "the bar after the apply"
+has "$TMP/s4" "PPT 70 W, core 1 CO -20, core 2 CO -5, boost off" "  ... PPT 70 W, core 1 CO -20, core 2 CO -5, boost off"
+has "$TMP/s4" "note: Applied profile \"ppt70\": 4 steps" "  ... the note: Applied profile ppt70, 4 steps"
+has "$TMP/s5" "bar: Live changes: none (BIOS values in use)" "Back to BIOS values: none"
+is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "  ... every core back at -10"
+is "$(alllim)" "$S88" "  ... every limit back"
+is "$(rd boost)" 1 "  ... boost back on"
+no_session && ok "  ... no session in status" || bad "  ... a session is still open"
+is "$(noauto)" 0 "no-startup: after an apply, no autostart file, unit or timer in the made-up HOME"
+
+echo "== profiles-other-cpu: a profile made on another CPU: Apply greyed with the reason; Load into the tables sends nothing"
+fresh; rm -rf "$PROFDIR"
+profw other <<'EOF'
+[CPU profile]
+name = other
+cpu = AMD Ryzen 9 7950X 16-Core Processor
+codename = 20
+cores = 16
+saved = 2026-12-01 10:00
+[Curve Optimizer]
+core3 = -12
+[Limits]
+ppt_w = 70
+[Boost]
+boost = off
+EOF
+script po <<'EOF'
+wait-view 30
+wait-co 30
+wait-prof-cpu 30
+wait-prof other 30
+pause 1500
+prof-select other
+pause 300
+mark o1
+dump
+prof-press apply
+prof-press load
+pause 1500
+mark o2
+dump
+quit
+EOF
+gui po
+L=$TMP/gui-po.log
+blk "$L" o1 >"$TMP/o1"; blk "$L" o2 >"$TMP/o2"
+has "$TMP/o1" "prof row other | NOT for this CPU: made on another CPU (AMD Ryzen 9 7950X 16-Core Processor, 16 cores)" "the list says: made on another CPU"
+has "$TMP/o1" "prof-apply: greyed" "Apply is greyed"
+has "$TMP/o1" "prof-reason: Apply is greyed: made on another CPU (AMD Ryzen 9 7950X 16-Core Processor, 16 cores)" "  ... with the reason"
+has "$TMP/o1" "prof-load: enabled" "Load into the tables can be pressed"
+has "$L" "prof-press apply: greyed" "  ... pressing Apply does nothing"
+has "$TMP/o2" "lim PPT: start 88 W | now 88 W | set 70 |" "Load: the Limits table's PPT Set to is 70"
+has "$TMP/o2" "co row 3: start -10 | now -10 | set -12 |" "  ... the CO table's core 3 Set to is -12"
+has "$TMP/o2" "boost: off | input" "  ... boost off on the Limits tab"
+has "$TMP/o2" "prof-note: Loaded \"other\" into the tables" "  ... the page says so"
+is "$(wseq)" "" "  ... nothing was written"
+no_session && ok "  ... no session begun" || bad "  ... a session was begun"
+
+echo "== profiles-save-positive-bios (L2): core 5 starts at +2: Save BIOS values saves core 5 as not set, with the note; the file loads"
+fresh; fakeco_core 5 2; rm -rf "$PROFDIR"
+script pb <<'EOF'
+wait-view 30
+wait-co 30
+wait-prof-cpu 30
+pause 1500
+prof-press save-bios
+wait-dialog-title Save BIOS values 30
+dialog-type 0 posbios
+dialog-press Save
+wait-prof posbios 30
+pause 300
+mark b1
+dump
+quit
+EOF
+gui pb
+L=$TMP/gui-pb.log
+blk "$L" b1 >"$TMP/b1"
+F=$PROFDIR/posbios.srscpu
+[ -f "$F" ] && ok "posbios.srscpu was written" || bad "no posbios.srscpu"
+grep -q '^core5 = ' "$F" 2>/dev/null && bad "  ... core 5 was saved" || ok "  ... core 5 is not set in the file"
+has "$F" "# core5: BIOS CO +2 is not saved (SRS never sets a CO above 0)" "  ... the file carries the note"
+has "$F" "core4 = -10" "  ... the other cores are saved"
+has "$TMP/b1" "core5: BIOS CO +2 is not saved (SRS never sets a CO above 0)" "the page shows the note"
+has "$TMP/b1" "prof row posbios | fits this CPU" "the saved file loads (in the list, fits this CPU)"
+timeout 30 "$SRS" cpu-tune profile show posbios </dev/null >"$TMP/pbshow" 2>&1 && ok "  ... and cpu-tune profile show reads it" || bad "  ... cpu-tune profile show refused it: $(cat "$TMP/pbshow")"
+is "$(wseq)" "" "nothing was written"
+
+echo "== profiles-stop-on-refusal: the 'performance' governor: the EPP step is refused (epp-locked); it stops there, the earlier steps stay live, the session stays open"
+CFARGS=(governor=performance epp=performance); fresh; CFARGS=(governor=powersave epp=balance_performance)
+rm -rf "$PROFDIR"
+{ profhead eppx; printf '[Curve Optimizer]\ncore3 = -12\n[Limits]\nppt_w = 70\n[Boost]\nboost = off\nepp = power\n'; } | profw eppx
+script pr <<'EOF'
+wait-view 30
+wait-co 30
+wait-prof-cpu 30
+wait-prof eppx 30
+pause 1500
+prof-select eppx
+pause 300
+mark r0
+dump
+prof-press apply
+wait-dialog-title Apply profile 30
+dialog-press Apply
+wait-note refused 120
+wait-idle 60
+pause 1500
+mark r1
+dump
+back
+wait-closed 120
+quit
+EOF
+gui pr
+L=$TMP/gui-pr.log
+blk "$L" r0 >"$TMP/r0"; blk "$L" r1 >"$TMP/r1"
+has "$TMP/r0" "prof-apply: enabled" "Apply is not greyed for a locked EPP (the service refuses that step)"
+has "$TMP/r0" "prof-info: EPP cannot be changed now" "  ... the page says EPP cannot be changed now"
+has "$TMP/r1" "step 4 of 4 (EPP power) was refused" "the note names the step: step 4 of 4 (EPP power) was refused"
+has "$TMP/r1" "Nothing more was sent" "  ... Nothing more was sent"
+has "$TMP/r1" "PPT 70 W, core 3 CO -12, boost off" "  ... the earlier steps stay live (the bar)"
+has "$TMP/r1" "session: open" "  ... the session stays open"
+is "$(wseq | cut -d, -f1-3)" "ppt 70,core3 -12,boost 0" "the made-up hardware: PPT 70, core 3 -12, boost off; no EPP write"
+grep -q 'energy_performance_preference' "$LOG" && bad "  ... an EPP write" || ok "  ... no EPP write"
+is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "after Back to BIOS values every core is back"
+is "$(alllim)" "$S88" "  ... every limit back"
+is "$(rd boost)" 1 "  ... boost back on"
+
+echo "== profiles-bounds: Tctl above its start value, PPT below the service's lowest, and limits not readable: Apply greyed, each with its reason"
+fresh; rm -rf "$PROFDIR"
+{ profhead hot; printf '[Limits]\ntctl_c = 95\n'; } | profw hot
+{ profhead low; printf '[Limits]\nppt_w = 30\n'; } | profw low
+script pd <<'EOF'
+wait-view 30
+wait-co 30
+wait-prof-cpu 30
+wait-prof low 30
+pause 2000
+prof-select hot
+pause 300
+mark d1
+dump
+prof-select low
+pause 300
+mark d2
+dump
+quit
+EOF
+gui pd
+L=$TMP/gui-pd.log
+blk "$L" d1 >"$TMP/d1"; blk "$L" d2 >"$TMP/d2"
+has "$TMP/d1" "prof-reason: Apply is greyed: Tctl 95 C is above its start value 89 C (Tctl only lower)" "Tctl 95 above the start value 89: greyed, with the reason"
+has "$TMP/d2" "prof-reason: Apply is greyed: PPT 30 W is below the lowest SRS's service allows (40 W)" "PPT 30 below the service's lowest: greyed, with the reason"
+has "$TMP/d2" "prof-apply: greyed" "  ... Apply greyed"
+fresh nopm; rm -rf "$PROFDIR"
+{ profhead p80; printf '[Limits]\nppt_w = 80\n'; } | profw p80
+script pm <<'EOF'
+wait-view 30
+wait-co 30
+wait-prof-cpu 30
+wait-prof p80 30
+pause 2500
+prof-select p80
+pause 300
+dump
+quit
+EOF
+gui pm
+L=$TMP/gui-pm.log
+has "$L" "prof-apply: greyed" "limits not readable (no PM table): Apply greyed"
+grep -qE '^prof-reason: Apply is greyed: .*limits' "$L" && ok "  ... with the limits' reason" || { bad "  ... no limits reason"; grep '^prof-' "$L" | sed 's/^/        /'; }
+
+echo "== profiles-rename-delete: Rename... and Delete... change only the files"
+fresh; rm -rf "$PROFDIR"
+{ profhead one; printf '[Limits]\nppt_w = 80\n'; } | profw one
+script pz <<EOF
+wait-view 30
+wait-prof one 30
+pause 800
+prof-select one
+prof-press rename
+wait-dialog-title Rename profile 30
+dialog-type 0 two
+dialog-press Rename
+wait-prof two 30
+pause 300
+mark z1
+dump
+touch $TMP/go-pz
+wait-file $TMP/go-pz2 30
+prof-select two
+prof-press delete
+wait-dialog-title Delete profile 30
+dialog-press Delete
+pause 800
+mark z2
+dump
+quit
+EOF
+start pz
+for _ in $(seq 1 300); do [ -e "$TMP/go-pz" ] && break; sleep 0.1; done
+[ -f "$PROFDIR/two.srscpu" ] && [ ! -e "$PROFDIR/one.srscpu" ] && ok "Rename: two.srscpu, no one.srscpu" || bad "Rename: the files: $(ls "$PROFDIR")"
+grep -qxF "name = two" "$PROFDIR/two.srscpu" 2>/dev/null && ok "  ... its name inside is two" || bad "  ... no 'name = two' inside"
+touch "$TMP/go-pz2"
+finish pz
+L=$TMP/gui-pz.log
+blk "$L" z1 >"$TMP/z1"; blk "$L" z2 >"$TMP/z2"
+has "$TMP/z1" "prof row two |" "Rename: the list has two"
+hasnt "$TMP/z1" "prof row one |" "  ... and no longer one"
+has "$TMP/z2" "prof list: 0" "Delete: the list is empty"
+[ ! -e "$PROFDIR/two.srscpu" ] && ok "  ... the file is gone" || bad "  ... two.srscpu is still there"
+is "$(wseq)" "" "nothing was written"
+}
+if [ "${CW_GUI_ONLY:-}" = prof ]; then prof_cases; srs_rt_check || fail=1; [ $fail = 0 ] && echo "cpu-write-gui: ALL OK" || echo "cpu-write-gui: FAILED"; exit $fail; fi
+
 if [ "${CW_GUI_ONLY:-}" = co ]; then co_cases; srs_rt_check || fail=1; [ $fail = 0 ] && echo "cpu-write-gui: ALL OK" || echo "cpu-write-gui: FAILED"; exit $fail; fi
 
 # ======================================================================================================================
@@ -1733,6 +2046,7 @@ has "$TMP/l1" "note: Not started - the session could not be ended before a new o
 is "$(lsetl | grep -c 'ppt 80')" 0 "  ... PPT 80 was never written"
 
 co_cases
+prof_cases
 
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "cpu-write-gui: ALL OK" || echo "cpu-write-gui: FAILED"

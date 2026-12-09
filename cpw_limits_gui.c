@@ -13,6 +13,7 @@
 #include "cpu_tuning_gui.h"
 
 #include <math.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -398,6 +399,76 @@ void cpwl_refresh(void)
     gtk_label_set_text(GTK_LABEL(L.shown), "Boost override (Fmax): not read     PBO scalar: not read - this CPU's PM table has no field SRS reads for them. "
                                            "AMD is expected to lock the boost clock on X3D CPUs; SRS never raises it.");
     L.filling = 0;
+}
+
+/* ---- (Task 15) what the Profiles page reads, and Load into the tables (sends nothing) ---- */
+int cpwl_start(int i) { return i >= 0 && i < CS_LIM_N ? start_lim(i) : -1; }
+int cpwl_now(int i, int *v) { return i >= 0 && i < CS_LIM_N && now_lim(i, v); }
+int cpwl_bounds(int i, int *lo, int *hi) { return i >= 0 && i < CS_LIM_N ? bounds(i, lo, hi) : -1; }
+
+static void skip_add(char *s, size_t n, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void skip_add(char *s, size_t n, const char *fmt, ...)
+{
+    va_list ap;
+    size_t l = strlen(s);
+    if (l + 3 >= n) return;
+    if (l) { snprintf(s + l, n - l, "; "); l += 2; }
+    va_start(ap, fmt);
+    vsnprintf(s + l, n - l, fmt, ap);
+    va_end(ap);
+}
+
+int cpwl_load(const ctune_values *v, char *sk, size_t n)
+{
+    int i, k = 0, lo, hi, m = -1, mixed = 0;
+    if (!L.page) return 0;
+    for (i = 0; i < CS_LIM_N; i++) {
+        if (v->lim[i] < 0) continue;
+        if (bounds(i, &lo, &hi) || v->lim[i] < lo || v->lim[i] > hi) {
+            skip_add(sk, n, "%s %d %s (outside the range SRS's service allows now)", ctune_lim_name(i), v->lim[i], ctune_lim_unit(i));
+            continue;
+        }
+        L.filling = 1;
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(L.spin[i]), v->lim[i]);
+        L.filling = 0;
+        L.edited[i] = 1;
+        k++;
+    }
+    if (v->boost >= 0) {
+        L.filling = 1;
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(v->boost ? L.b_on : L.b_off), TRUE);
+        L.filling = 0;
+        L.boost_edited = 1;
+        k++;
+    }
+    if (v->epp[0]) {
+        GtkTreeModel *md = gtk_combo_box_get_model(GTK_COMBO_BOX(L.epp));
+        GtkTreeIter it;
+        int j = 0, ok = gtk_tree_model_get_iter_first(md, &it), hit = 0;
+        for (; ok && !hit; ok = gtk_tree_model_iter_next(md, &it), j++) {
+            char *s = NULL;
+            gtk_tree_model_get(md, &it, 0, &s, -1);
+            if (s && !strcmp(s, v->epp)) { L.filling = 1; gtk_combo_box_set_active(GTK_COMBO_BOX(L.epp), j); L.filling = 0; hit = 1; }
+            g_free(s);
+        }
+        if (hit) { L.epp_edited = 1; k++; }
+        else skip_add(sk, n, "EPP %s (the kernel does not offer it now)", v->epp);
+    }
+    for (i = 0; i < CT_MAX_CORES; i++) {
+        if (v->max_mhz[i] < 0) continue;
+        if (m < 0) m = v->max_mhz[i]; else if (m != v->max_mhz[i]) mixed = 1;
+    }
+    if (m > 0 && mixed) skip_add(sk, n, "the highest clock per core (this tab sets one value for every core: Apply the profile for its per-core values)");
+    else if (m > 0) {
+        L.filling = 1;
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(L.r_all), TRUE);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(L.max_spin), m);
+        L.filling = 0;
+        if (gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(L.max_spin)) != m) skip_add(sk, n, "the highest clock %d MHz (outside the range the kernel offers)", m);
+        else { L.max_edited = 1; k++; }
+        max_note();
+    }
+    return k;
 }
 
 /* ---- tests ---- */

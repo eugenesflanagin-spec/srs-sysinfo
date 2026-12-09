@@ -49,14 +49,20 @@ static long long mono_ms(void) { return g_get_monotonic_time() / 1000; }
 
 /* ================================================================ the worker's jobs */
 enum { J_CHANGE, J_END, J_QUIET_OPEN, J_QUIET_CLOSE };
-enum { K_LIM, K_BOOST, K_CO };
+enum { K_LIM, K_BOOST, K_CO, K_PROF };
 typedef struct {
     int kind, what;               /* J_*; K_* for a change */
     int gen;                      /* the window it was made in (a change of a window that has closed is dropped) */
     int lim[CS_LIM_N];
     int boost, max_mhz, core; char epp[CPW_EPP_MAX];
     int n, cores[CT_MAX_CORES], cos[CT_MAX_CORES];
+    int p_co, p_lim, p_boost;     /* (Task 15) K_PROF: the kinds the profile holds */
+    cpw_profile prof;             /* (Task 15) K_PROF: a copy of the profile */
 } job_t;
+/* (Task 15) the kinds a change touches: a profile can hold all three */
+static int j_lim(const job_t *j) { return j->what == K_LIM || (j->what == K_PROF && j->p_lim); }
+static int j_boost(const job_t *j) { return j->what == K_BOOST || (j->what == K_PROF && j->p_boost); }
+static int j_co(const job_t *j) { return j->what == K_CO || (j->what == K_PROF && j->p_co); }
 
 static struct {
     GMutex mu; GCond cv;
@@ -361,11 +367,11 @@ static int quiet_wait(const job_t *j)
     }
 }
 
-static int need_ok(const ctune_svc *sv, int what, char *why, size_t n)
+static int need_ok(const ctune_svc *sv, const job_t *j, char *why, size_t n)
 {
-    if (what == K_LIM && (!sv->have_lim || !sv->lim_write_ok)) { snprintf(why, n, "limits are not available: %s", sv->lim_why[0] ? sv->lim_why : "the service does not say why"); return 0; }
-    if (what == K_BOOST && !sv->boost_write_ok) { snprintf(why, n, "boost, EPP and highest clocks cannot be changed: %s", sv->boost_why[0] ? sv->boost_why : "the service does not say why"); return 0; }
-    if (what == K_CO && !sv->write_ok) { snprintf(why, n, "This CPU is read-only for SRS: %s", sv->write_why); return 0; }
+    if (j_lim(j) && (!sv->have_lim || !sv->lim_write_ok)) { snprintf(why, n, "limits are not available: %s", sv->lim_why[0] ? sv->lim_why : "the service does not say why"); return 0; }
+    if (j_boost(j) && !sv->boost_write_ok) { snprintf(why, n, "boost, EPP and highest clocks cannot be changed: %s", sv->boost_why[0] ? sv->boost_why : "the service does not say why"); return 0; }
+    if (j_co(j) && !sv->write_ok) { snprintf(why, n, "This CPU is read-only for SRS: %s", sv->write_why); return 0; }
     return 1;
 }
 
@@ -394,7 +400,7 @@ static int flow_begin(const job_t *j)
             return -1;
         }
     }
-    if (!need_ok(&sv, j->what, why, sizeof why)) { say(0, "Not started - %s", why); return -1; }
+    if (!need_ok(&sv, j, why, sizeof why)) { say(0, "Not started - %s", why); return -1; }
     if (ctune_write_lock(why, sizeof why)) { say(0, "Not started - %s.", why); return -1; }
     S_locked = 1;
     if (ctune_write_blocked(why, sizeof why)) { say(0, "Not started - change CPU settings between tests: %s", why); goto refused; }
@@ -407,13 +413,13 @@ static int flow_begin(const job_t *j)
     if (ctune_tools(run, sizeof run, boot, sizeof boot) == 1 && run[0]) {
         snprintf(t, sizeof t, "WARNING: another program that sends SMU commands is running: %s. It and SRS share the driver's command buffer (smu_args), which has no lock "
                  "between programs, so two commands can mix and change the wrong value.%s\n[Stop it myself first] changes nothing. [Carry on anyway] goes on with it "
-                 "running (your choice, written in the report).", run, j->what == K_LIM ? " A limit change while it runs can restart the PC at once: you are asked again before every limit change." : "");
+                 "running (your choice, written in the report).", run, j_lim(j) ? " A limit change while it runs can restart the PC at once: you are asked again before every limit change." : "");
         if (!choice("Another SMU program", t, "Stop it myself first", "Carry on anyway")) { say(0, "Not started - you chose to stop %s yourself first.", run); goto refused; }
         smu_ok = 1;
         add_carried(run);
         ctune_names_add(ans_smu, sizeof ans_smu, run);
     }
-    if (j->what == K_BOOST) {
+    if (j_boost(j)) {
         int pr = ctune_programs(pst, sizeof pst, cool, sizeof cool);
         if (pr != 0 && pst[0]) {
             snprintf(t, sizeof t, "WARNING: another program changes the kernel's power settings: %s. It may undo or fight the boost, EPP and highest clock SRS sets.\n"
@@ -453,7 +459,7 @@ static int flow_begin(const job_t *j)
             }
             break;
         }
-        if (rc == CTUNE_OK && j->what == K_BOOST && !S.boost_ok && S.boost_ask && !accepted_cur && !asked_b) {
+        if (rc == CTUNE_OK && j_boost(j) && !S.boost_ok && S.boost_ask && !accepted_cur && !asked_b) {
             asked_b = 1;
             if (choice("Boost still holds test values", S.boost_why, "Cancel", "Keep them as start values")) {
                 if (ctune_end(&S) != 0) { end_session(); say(1, "Not started - the session could not be ended before a new one: %s.%s", S.msg, S_locked ? " Press Back to BIOS values." : ""); return -1; }
@@ -461,7 +467,7 @@ static int flow_begin(const job_t *j)
                 continue;
             }
         }
-        if (rc == CTUNE_OK && j->what == K_LIM && !S.lim_ok && S.lim_ask && !accepted_lim && !asked_l) {
+        if (rc == CTUNE_OK && j_lim(j) && !S.lim_ok && S.lim_ask && !accepted_lim && !asked_l) {
             asked_l = 1;
             if (choice("The limits still hold test values", S.lim_why, "Cancel", "Keep them as start values")) {
                 if (ctune_end_wait(&S, ctune_return_wait_ms(&S)) != 0) { end_session(); say(1, "Not started - the session could not be ended before a new one: %s.%s", S.msg, S_locked ? " Press Back to BIOS values." : ""); return -1; }
@@ -476,9 +482,10 @@ static int flow_begin(const job_t *j)
         if (S.open) return -1;   /* (an earlier session still held: nothing is sent; Back to BIOS values ends it, the lock stays for it) */
         goto refused;
     }
-    if ((j->what == K_LIM && !S.lim_ok) || (j->what == K_BOOST && !S.boost_ok)) {
-        say(0, "Not started - %s are not available in this session: %s", j->what == K_LIM ? "the limits" : "boost, EPP and highest clocks",
-            j->what == K_LIM ? (S.lim_why[0] ? S.lim_why : "the service did not say why") : (S.boost_why[0] ? S.boost_why : "the service did not say why"));
+    if ((j_lim(j) && !S.lim_ok) || (j_boost(j) && !S.boost_ok)) {
+        int l = j_lim(j) && !S.lim_ok;
+        say(0, "Not started - %s are not available in this session: %s", l ? "the limits" : "boost, EPP and highest clocks",
+            l ? (S.lim_why[0] ? S.lim_why : "the service did not say why") : (S.boost_why[0] ? S.boost_why : "the service did not say why"));
         end_session();
         return -1;
     }
@@ -531,25 +538,25 @@ static void set_failed(const char *what, int rc)
     if (!S.open) { if (S.pub[0] && !S.returned) end_session(); unlock_if_over(); }
 }
 
-static void do_lim(const job_t *j)
+/* one limits request with its questions (CoolerControl on a raise, the SMU program before EVERY limit change); what names it in the words.
+   0 = applied (rb), -1 = not sent or not applied (said) */
+static int lim_send(const job_t *j, const int lim[CS_LIM_N], const char *what, ctune_values *rb)
 {
-    static ctune_values rb;
-    char what[160], got[200], run[160] = "", boot[300] = "", pst[300] = "", cool[200] = "", t[800];
+    char run[160] = "", boot[300] = "", pst[300] = "", cool[200] = "", t[800];
     int rc, ignore = 0, asked = 0, i, raise = 0, cool_ok = 0;
-    ctune_lim_text(what, sizeof what, j->lim, 0);
-    for (i = 0; i < CS_LIM_N; i++) if (j->lim[i] >= 0 && (S.v_start.lim[i] < 0 || j->lim[i] > S.v_start.lim[i])) raise = 1;
+    for (i = 0; i < CS_LIM_N; i++) if (lim[i] >= 0 && (S.v_start.lim[i] < 0 || lim[i] > S.v_start.lim[i])) raise = 1;
     if (raise) {   /* R-11: CoolerControl when a limit is RAISED (lowering asks nothing) */
         ctune_programs(pst, sizeof pst, cool, sizeof cool);
         if (cool[0]) {
             snprintf(t, sizeof t, "%s%s: CoolerControl controls your CPU fans. Higher limits make more heat; check that its CPU fan curve follows the CPU temperature.",
                      !strncmp(cool, "unknown", 7) ? "SRS could not check whether CoolerControl runs " : "", cool);
-            if (!choice("CoolerControl and a higher limit", t, "Stop it myself first", "Carry on anyway")) { say(0, "%s was not sent - a limit raised while CoolerControl controls the fans.", what); declined(); return; }
+            if (!choice("CoolerControl and a higher limit", t, "Stop it myself first", "Carry on anyway")) { say(0, "%s was not sent - a limit raised while CoolerControl controls the fans.", what); declined(); return -1; }
             cool_ok = 1;
         }
     }
     for (;;) {
-        if (stop_asked(j)) { say(0, "%s was not sent - %s.", what, stop_words()); return; }
-        rc = ctune_limits_set(&S, j->lim, ignore, &rb);   /* without ignore_smu_tool first: the question comes before EVERY limit change (M13) */
+        if (stop_asked(j)) { say(0, "%s was not sent - %s.", what, stop_words()); return -1; }
+        rc = ctune_limits_set(&S, lim, ignore, rb);   /* without ignore_smu_tool first: the question comes before EVERY limit change (M13) */
         if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_SMU_TOOL && !asked) {
             asked = 1;
             ctune_tools(run, sizeof run, boot, sizeof boot);
@@ -557,30 +564,33 @@ static void do_lim(const job_t *j)
             if (choice("A limit change beside another SMU program", t, "Stop it myself first", "Carry on anyway")) { ignore = 1; add_carried(run[0] ? run : "another SMU program"); continue; }
             say(0, "%s was not sent - %s is running.", what, run[0] ? run : "another SMU program");
             declined();
-            return;
+            return -1;
         }
         break;
     }
     if (cool_ok && (rc == CTUNE_OK || rc == CTUNE_STOPPED || rc == CTUNE_UNKNOWN || S.lim_applied_have)) add_carried("CoolerControl (a limit raised)");
-    if (rc == CTUNE_OK) {
-        ctune_lim_text(got, sizeof got, rb.lim, 1);
-        say(0, "Set %s. Read back: %s.", what, got);
-        return;
-    }
+    if (rc == CTUNE_OK) return 0;
     set_failed(what, rc);
+    return -1;
 }
-
-static void do_boost(const job_t *j)
+static void do_lim(const job_t *j)
 {
     static ctune_values rb;
-    char what[300] = "", pst[300] = "", cool[200] = "", t[700];
+    char what[160], got[200];
+    ctune_lim_text(what, sizeof what, j->lim, 0);
+    if (lim_send(j, j->lim, what, &rb)) return;
+    ctune_lim_text(got, sizeof got, rb.lim, 1);
+    say(0, "Set %s. Read back: %s.", what, got);
+}
+
+/* one boost / EPP / highest clock request with its question (a kernel-power program not answered for yet). 0 = applied (rb), -1 = not (said) */
+static int boost_send(const job_t *j, int boost, const char *epp, int max_mhz, int core, const char *what, ctune_values *rb)
+{
+    char pst[300] = "", cool[200] = "", t[700];
     int rc, ignore = 0, asked = 0;
-    if (j->boost >= 0) snprintf(what + strlen(what), sizeof what - strlen(what), "boost %s", j->boost ? "on" : "off");
-    if (j->epp[0]) snprintf(what + strlen(what), sizeof what - strlen(what), "%sEPP %s", what[0] ? ", " : "", j->epp);
-    if (j->max_mhz > 0) snprintf(what + strlen(what), sizeof what - strlen(what), "%s%s highest clock %d MHz", what[0] ? ", " : "", j->core >= 0 ? "one core's" : "every core's", j->max_mhz);
     for (;;) {
-        if (stop_asked(j)) { say(0, "%s was not sent - %s.", what, stop_words()); return; }
-        rc = ctune_boost_set(&S, j->boost, j->epp[0] ? j->epp : NULL, j->max_mhz, j->core, ignore, &rb);
+        if (stop_asked(j)) { say(0, "%s was not sent - %s.", what, stop_words()); return -1; }
+        rc = ctune_boost_set(&S, boost, epp && epp[0] ? epp : NULL, max_mhz, core, ignore, rb);
         if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_PSTATE_TOOL && !asked) {
             asked = 1;
             ctune_programs(pst, sizeof pst, cool, sizeof cool);
@@ -594,43 +604,143 @@ static void do_boost(const job_t *j)
             }
             say(0, "%s was not sent - you chose to stop %s yourself first.", what, pst[0] ? pst : "the other program");
             declined();
-            return;
+            return -1;
         }
         break;
     }
-    if (rc == CTUNE_OK) { say(0, "Set %s. Read back: boost %s, EPP %s.", what, rb.boost < 0 ? "not read" : rb.boost ? "on" : "off", rb.epp[0] ? rb.epp : "not read"); return; }
+    if (rc == CTUNE_OK) return 0;
     set_failed(what, rc);
+    return -1;
+}
+static void do_boost(const job_t *j)
+{
+    static ctune_values rb;
+    char what[300] = "";
+    if (j->boost >= 0) snprintf(what + strlen(what), sizeof what - strlen(what), "boost %s", j->boost ? "on" : "off");
+    if (j->epp[0]) snprintf(what + strlen(what), sizeof what - strlen(what), "%sEPP %s", what[0] ? ", " : "", j->epp);
+    if (j->max_mhz > 0) snprintf(what + strlen(what), sizeof what - strlen(what), "%s%s highest clock %d MHz", what[0] ? ", " : "", j->core >= 0 ? "one core's" : "every core's", j->max_mhz);
+    if (boost_send(j, j->boost, j->epp, j->max_mhz, j->core, what, &rb)) return;
+    say(0, "Set %s. Read back: boost %s, EPP %s.", what, rb.boost < 0 ? "not read" : rb.boost ? "on" : "off", rb.epp[0] ? rb.epp : "not read");
 }
 
-static void do_co(const job_t *j)
+/* one core's CO with its question (an SMU program not answered for yet). 0 = applied, -1 = not (said) */
+static int co_send(const job_t *j, int c, int v, const char *what)
 {
     static cs_read rb;
-    char run[160] = "", boot[300] = "", what[80];
-    int k, pass, rc;
+    char run[160] = "", boot[300] = "";
+    int rc, ignore = 0, asked = 0;
+    for (;;) {
+        if (stop_asked(j)) { say(0, "%s was not sent - %s.", what, stop_words()); return -1; }
+        rc = ctune_set(&S, c, v, ignore, &rb);
+        if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_SMU_TOOL && !asked) {
+            asked = 1;
+            ctune_tools(run, sizeof run, boot, sizeof boot);
+            if (run[0] && ctune_names_covered(run, ans_smu)) { ignore = 1; continue; }
+            if (choice("Another SMU program", S.msg, "Stop it myself first", "Carry on anyway")) { ignore = 1; add_carried(run[0] ? run : "another SMU program"); continue; }
+            say(0, "%s was not sent - you chose to stop %s yourself first.", what, run[0] ? run : "the SMU program");
+            declined();
+            return -1;
+        }
+        break;
+    }
+    if (rc != CTUNE_OK) { set_failed(what, rc); return -1; }
+    ctune_cur_co(&S, c, &rb);
+    return 0;
+}
+static void do_co(const job_t *j)
+{
+    char what[80];
+    int k, pass;
     for (pass = 0; pass < 2; pass++)   /* the safe order: every core toward 0 first, then the ones away from 0 */
         for (k = 0; k < j->n; k++) {
-            int c = j->cores[k], v = j->cos[k], i, cur = CS_CO_NONE, ignore = 0, asked = 0;
+            int c = j->cores[k], v = j->cos[k], i, cur = CS_CO_NONE;
             for (i = 0; i < S.n; i++) if (S.core[i] == c) cur = S.v_cur.co[c] != CS_CO_NONE ? S.v_cur.co[c] : S.start[i];
             if ((pass == 0) != (cur == CS_CO_NONE || v >= cur)) continue;
             snprintf(what, sizeof what, "Core %d CO %d", c, v);
-            for (;;) {
-                if (stop_asked(j)) { say(0, "%s was not sent - %s.", what, stop_words()); return; }
-                rc = ctune_set(&S, c, v, ignore, &rb);
-                if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_SMU_TOOL && !asked) {
-                    asked = 1;
-                    ctune_tools(run, sizeof run, boot, sizeof boot);
-                    if (run[0] && ctune_names_covered(run, ans_smu)) { ignore = 1; continue; }
-                    if (choice("Another SMU program", S.msg, "Stop it myself first", "Carry on anyway")) { ignore = 1; add_carried(run[0] ? run : "another SMU program"); continue; }
-                    say(0, "%s was not sent - you chose to stop %s yourself first.", what, run[0] ? run : "the SMU program");
-                    declined();
-                    return;
-                }
-                break;
-            }
-            if (rc != CTUNE_OK) { set_failed(what, rc); return; }
-            ctune_cur_co(&S, c, &rb);
+            if (co_send(j, c, v, what)) return;
         }
     say(0, "Set the CO of %d core%s.", j->n, j->n == 1 ? "" : "s");
+}
+
+/* (Task 15) the session's values now, as the worker knows them: what SRS set (v_cur), else the start values. A value the session has no part
+   for stays "not known" (the planner then takes the careful side) */
+static void sess_values(ctune_values *now)
+{
+    int i;
+    ctune_values_clear(now);
+    for (i = 0; i < S.n && i < CT_MAX_CORES; i++) {
+        int c = S.core[i];
+        now->core[i] = c;
+        if (c < 0 || c >= CT_MAX_CORES) continue;
+        now->co[c] = S.dinit && S.v_cur.co[c] != CS_CO_NONE ? S.v_cur.co[c] : S.start[i];
+    }
+    now->n = S.n;
+    if (!S.dinit) return;
+    if (S.lim_ok) for (i = 0; i < CS_LIM_N; i++) now->lim[i] = S.v_cur.lim[i] >= 0 ? S.v_cur.lim[i] : S.v_start.lim[i];
+    if (S.boost_ok) {
+        now->boost = S.v_cur.boost >= 0 ? S.v_cur.boost : S.v_start.boost;
+        snprintf(now->epp, sizeof now->epp, "%s", S.v_cur.epp[0] ? S.v_cur.epp : S.v_start.epp);
+        for (i = 0; i < CT_MAX_CORES; i++) now->max_mhz[i] = S.v_cur.max_mhz[i] >= 0 ? S.v_cur.max_mhz[i] : S.v_start.max_mhz[i];
+    }
+}
+
+/* (Task 15) a profile: its steps in the SAFE-FIRST order (R-9: CO toward 0, limits lowered, CO away from 0, limits raised, boost, EPP, the
+   highest clocks), planned on the session's own values, one request per step, each with its own questions. It stops at the first refusal, a
+   declined question or a safety stop, and names the step; what was applied before stays live until Back to BIOS values */
+#define PROF_STEPS (CS_LIM_N + 2 * CT_MAX_CORES + 2)
+static void do_prof(const job_t *j)
+{
+    static ctune_values now, rb;
+    static cpw_step st[PROF_STEPS];
+    const cpw_profile *p = &j->prof;
+    char why[300], what[300], one[120], done[900] = "";
+    int n, i, r;
+    sess_values(&now);
+    n = cpw_prof_plan(p, &now, st, PROF_STEPS, why, sizeof why);
+    if (n < 0) { say(1, "Profile \"%s\" was not applied - %s. Nothing was sent.", p->name, why); declined(); return; }
+    if (n == 0) { say(0, "Profile \"%s\": nothing to change - every value of the profile is already set.", p->name); declined(); return; }
+    for (i = 0; i < n; i++) {   /* a step whose kind has no part in this session: refused before the first step (never a send) */
+        int lim = st[i].kind == CPW_STEP_LIM, bst = st[i].kind == CPW_STEP_BOOST || st[i].kind == CPW_STEP_EPP || st[i].kind == CPW_STEP_MAX;
+        if ((lim && !(S.dinit && S.lim_ok)) || (bst && !(S.dinit && S.boost_ok))) {
+            cpw_step_text(&st[i], one, sizeof one);
+            say(0, "Profile \"%s\" was not applied - the plan changes %s, but %s are not available in this session: %s. Nothing was sent.", p->name, one,
+                lim ? "the limits" : "boost, EPP and highest clocks", lim ? (S.lim_why[0] ? S.lim_why : "the service did not say why") : (S.boost_why[0] ? S.boost_why : "the service did not say why"));
+            declined();
+            return;
+        }
+    }
+    for (i = 0; i < n; i++) {
+        cpw_step_text(&st[i], one, sizeof one);
+        snprintf(what, sizeof what, "Profile \"%s\", step %d of %d (%s)", p->name, i + 1, n, one);
+        say(0, "Applying profile \"%s\": step %d of %d (%s)...", p->name, i + 1, n, one);
+        switch (st[i].kind) {
+        case CPW_STEP_CO: r = co_send(j, st[i].idx, st[i].value, what); break;
+        case CPW_STEP_LIM: {
+            int l[CS_LIM_N] = { -1, -1, -1, -1 };
+            if (st[i].idx < 0 || st[i].idx >= CS_LIM_N) { say(1, "%s: a limit this build does not know.", what); r = -1; break; }
+            l[st[i].idx] = st[i].value;
+            r = lim_send(j, l, what, &rb);
+            break;
+        }
+        case CPW_STEP_BOOST: r = boost_send(j, st[i].value, NULL, -1, -1, what, &rb); break;
+        case CPW_STEP_EPP: r = boost_send(j, -1, st[i].epp, -1, -1, what, &rb); break;
+        case CPW_STEP_MAX: r = boost_send(j, -1, NULL, st[i].value, st[i].idx, what, &rb); break;
+        default: say(1, "%s: a step this build does not know.", what); r = -1; break;
+        }
+        if (r) {   /* the step's own words are said; add what the profile had applied before it */
+            char n0[700], rng[24];
+            snprintf(n0, sizeof n0, "%s", Vw.note);
+            if (i > 1) snprintf(rng, sizeof rng, "steps 1-%d", i); else snprintf(rng, sizeof rng, "step 1");
+            if (!i) snprintf(Vw.note, sizeof Vw.note, "%s No step of the profile was applied. Nothing more was sent.", n0);
+            else if (S.open) snprintf(Vw.note, sizeof Vw.note, "%s Applied before it stopped: %s (%s); %s live until Back to BIOS values. Nothing more was sent.",
+                                      n0, rng, done, i > 1 ? "they stay" : "it stays");
+            else snprintf(Vw.note, sizeof Vw.note, "%s The profile's %s (%s) had been applied; the session is over (see above). Nothing more was sent.", n0, rng, done);
+            post_view(NULL, 0);
+            return;
+        }
+        snprintf(done + strlen(done), sizeof done - strlen(done), "%s%s", done[0] ? ", " : "", one);
+    }
+    say(0, "Applied profile \"%s\": %d step%s (%s), in the safe order. They stay live until Back to BIOS values.", p->name, n, n == 1 ? "" : "s", done);
 }
 
 static void job_change(const job_t *j)
@@ -650,6 +760,7 @@ static void job_change(const job_t *j)
     }
     if (j->what == K_LIM) do_lim(j);
     else if (j->what == K_BOOST) do_boost(j);
+    else if (j->what == K_PROF) do_prof(j);
     else do_co(j);
 }
 
@@ -721,6 +832,8 @@ static void co_read(int asked)
     gtune_cpu_co(&r);
     Vw.co = r;
     Vw.co_gen++;
+    if (!Vw.cpu_ok && r.state == COS_OK)   /* (Task 15) the CPU a profile is checked against: once, and only next to a read that was made */
+        Vw.cpu_ok = ctune_cpu_id(Vw.cpu_model, sizeof Vw.cpu_model, &Vw.cpu_codename, &Vw.cpu_ncores) == 0;
     co_read_ms = mono_ms();
     post_view(NULL, 0);
 }
@@ -930,7 +1043,7 @@ GtkWidget *cpw_bar_new(void)
     b->banner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     b->ban_text = lbl();
     gtk_box_pack_start(GTK_BOX(b->banner), b->ban_text, TRUE, TRUE, 0);
-    /* MNEMONIC-MENU: cpu-tuning-limits, cpu-tuning-co (the bar is on both tabs) */
+    /* MNEMONIC-MENU: cpu-tuning-limits, cpu-tuning-co, cpu-tuning-profiles (the bar is on all three tabs) */
     b->dismiss = gtk_button_new_with_mnemonic("D_ismiss");
     gtk_box_pack_start(GTK_BOX(b->banner), b->dismiss, FALSE, FALSE, 0);
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -971,7 +1084,7 @@ static void refresh_all(void)
 {
     guint i;
     for (i = 0; g_bars && i < g_bars->len; i++) bar_refresh(g_bars->pdata[i]);
-    if (ctw_window()) { cpwl_refresh(); cpwc_refresh(); }
+    if (ctw_window()) { cpwl_refresh(); cpwc_refresh(); cpwp_refresh(); }
     if (g_cb) g_cb(g_cb_arg);
 }
 
@@ -1017,6 +1130,18 @@ int cpw_apply_co(cpw_ctx *c, const int *core, const int *co, int n, GtkWindow *p
     j->n = i;
     return change_job(j);
 }
+int cpw_apply_profile(cpw_ctx *c, const cpw_profile *p, GtkWindow *parent)
+{
+    job_t *j = g_new0(job_t, 1);
+    int i;
+    (void)c; (void)parent;
+    j->kind = J_CHANGE; j->what = K_PROF;
+    j->prof = *p;
+    for (i = 0; i < CT_MAX_CORES; i++) { if (p->v.co[i] != CS_CO_NONE) j->p_co = 1; if (p->v.max_mhz[i] != -1) j->p_boost = 1; }
+    for (i = 0; i < CS_LIM_N; i++) if (p->v.lim[i] != -1) j->p_lim = 1;
+    if (p->v.boost != -1 || p->v.epp[0]) j->p_boost = 1;
+    return change_job(j);
+}
 int cpw_back_to_start(cpw_ctx *c) { (void)c; return simple_job(J_END); }   /* never gated: queued behind a running job */
 
 /* (Task 14) the page's own stop check: SRS quits or the window closed (nothing new begins then) */
@@ -1046,6 +1171,52 @@ int cpw_ask_here(const char *title, const char *text, const char *no, const char
     d = dlg_new(title, &box, no, yes);
     dlg_text(box, title, 1);
     dlg_text(box, text, 0);
+    return dlg_run(d) == GTK_RESPONSE_OK && !cpw_closing();
+}
+
+/* (Task 15) a name typed into an entry (Save, Rename), in the same dialog style. 1 = yes (out = the text) */
+int cpw_ask_name(const char *title, const char *text, const char *yes, const char *initial, char *out, size_t n)
+{
+    GtkWidget *box, *d, *e;
+    int r;
+    if (n) out[0] = 0;
+    if (cpw_closing()) return 0;
+    d = dlg_new(title, &box, "Cancel", yes);
+    dlg_text(box, title, 1);
+    dlg_text(box, text, 0);
+    e = gtk_entry_new();
+    gtk_entry_set_max_length(GTK_ENTRY(e), 64);
+    gtk_entry_set_text(GTK_ENTRY(e), initial ? initial : "");
+    gtk_widget_set_margin_top(e, 6);
+    gtk_box_pack_start(GTK_BOX(box), e, FALSE, FALSE, 0);
+    r = gtd_run(&d, NULL, &g_dlg) == GTK_RESPONSE_OK;
+    if (r && d && n) snprintf(out, n, "%s", gtk_entry_get_text(GTK_ENTRY(e)));   /* (read while the dialog is still there) */
+    gtd_end(&d);
+    return r && !cpw_closing();
+}
+/* (Task 15) a question with a table in a fixed-width font (the comparison and the steps) */
+int cpw_ask_mono(const char *title, const char *text, const char *mono, const char *no, const char *yes)
+{
+    GtkWidget *box, *d, *l, *sw;
+    char *m;
+    if (cpw_closing()) return 0;
+    d = dlg_new(title, &box, no, yes);
+    dlg_text(box, title, 1);
+    dlg_text(box, text, 0);
+    l = gtk_label_new(NULL);
+    m = g_markup_printf_escaped("<tt>%s</tt>", mono ? mono : "");
+    gtk_label_set_markup(GTK_LABEL(l), m);
+    g_free(m);
+    gtk_label_set_xalign(GTK_LABEL(l), 0);
+    gtk_label_set_yalign(GTK_LABEL(l), 0);
+    gtk_label_set_selectable(GTK_LABEL(l), TRUE);
+    sw = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), 280);
+    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(sw), TRUE);
+    gtk_container_add(GTK_CONTAINER(sw), l);
+    gtk_widget_set_margin_top(sw, 6);
+    gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 0);
     return dlg_run(d) == GTK_RESPONSE_OK && !cpw_closing();
 }
 
@@ -1113,6 +1284,7 @@ static void on_win_destroy(GtkWidget *w, gpointer d)
     if (GPOINTER_TO_INT(d) != g_win_gen) return;
     cpwc_closed();   /* (Task 14) a Check this CO run stops (waits), before the start values go back */
     cpwl_closed();
+    cpwp_closed();
     g_mutex_lock(&W.mu);
     W.shown = 0;
     W.win_gen = 0;
@@ -1138,6 +1310,10 @@ void cpw_pages_install(void)
             ctw_ro_hide(CTW_TAB_LIMITS, 1);   /* D's controls are here: C's limit and boost rows and its "(4.0)" line go (M6, M9) */
         }
         if (tabs[i] == CTW_TAB_CO) gtk_box_pack_start(GTK_BOX(box), cpw_co_page(), FALSE, FALSE, 0);   /* (Task 14) under C's read-only table and its Open CO Search */
+        if (tabs[i] == CTW_TAB_PROFILES) {   /* (Task 15) under C's "Values in effect now"; C's "Saved profiles arrive with CPU writes (4.0)." goes (M9) */
+            gtk_box_pack_start(GTK_BOX(box), cpw_profiles_page(), TRUE, TRUE, 0);
+            ctw_ro_hide(CTW_TAB_PROFILES, 1);
+        }
     }
     g_win_gen++;
     g_signal_connect(w, "destroy", G_CALLBACK(on_win_destroy), GINT_TO_POINTER(g_win_gen));
@@ -1229,7 +1405,9 @@ static void tdump(void)
     fprintf(g_tlog, "quiet: %d %s\n", V.quiet, V.quiet_why);
     cpwl_dump(g_tlog);
     cpwc_dump(g_tlog);
+    cpwp_dump(g_tlog);
     if (lb) walk_vis(lb, g_tlog, "vis: ");
+    if (ctw_tab_box(CTW_TAB_PROFILES)) walk_vis(ctw_tab_box(CTW_TAB_PROFILES), g_tlog, "ptab: ");   /* (Task 15) the Profiles tab as shown ("ptab:", not "...vis:": the Limits checks grep "vis: ..." as text) */
     if (w) {
         gtk_window_get_size(GTK_WINDOW(w), &ww, &h);
         gtk_widget_get_preferred_width(w, &mn, &nat);
@@ -1293,7 +1471,7 @@ static gboolean script_tick(gpointer d)
         else if (!strcmp(cmd, "wait-mce")) done = V.quiet > 0;
         else if (!strcmp(cmd, "wait-file")) done = access(txt, F_OK) == 0;
         else if (!strcmp(cmd, "wait-banner")) done = V.crash[0] != 0;
-        else if (!cpwc_wait(cmd, txt, &done)) { fprintf(g_tlog, "script: unknown wait %s\n", cmd); return G_SOURCE_CONTINUE; }
+        else if (!cpwc_wait(cmd, txt, &done) && !cpwp_wait(cmd, txt, &done)) { fprintf(g_tlog, "script: unknown wait %s\n", cmd); return G_SOURCE_CONTINUE; }
         if (!done && tries++ < secs * 10) { g_tl--; return G_SOURCE_CONTINUE; }
         fprintf(g_tlog, "%s: %s after %.1f s\n", cmd, done ? "yes" : "NO (timed out)", tries / 10.0);
         tries = 0;
@@ -1339,7 +1517,7 @@ static gboolean script_tick(gpointer d)
     else if (!strcmp(cmd, "close")) { if (ctw_window()) gtk_widget_destroy(ctw_window()); }
     else if (!strcmp(cmd, "quit")) { fprintf(g_tlog, "script: quit\n"); fflush(g_tlog); quit_srs(); return G_SOURCE_REMOVE; }
     else if (!strcmp(cmd, "touch")) { FILE *f = fopen(a1, "w"); if (f) fclose(f); }
-    else if (!cpwc_script(cmd, a1, rest, g_tlog) && !cpwl_script(cmd, a1, rest, g_tlog)) fprintf(g_tlog, "script: unknown command %s\n", cmd);
+    else if (!cpwc_script(cmd, a1, rest, g_tlog) && !cpwl_script(cmd, a1, rest, g_tlog) && !cpwp_script(cmd, a1, rest, g_tlog)) fprintf(g_tlog, "script: unknown command %s\n", cmd);
     fflush(g_tlog);
     return G_SOURCE_CONTINUE;
 }

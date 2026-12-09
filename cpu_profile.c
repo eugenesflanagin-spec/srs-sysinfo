@@ -576,3 +576,31 @@ void cpw_prof_compare_text(const cpw_profile *p, const ctune_values *start, cons
 #undef ROW
     if (l >= n) b[n - 1] = 0;
 }
+
+/* ------------------------------------------------------------------ (Task 15) the steps in words */
+void cpw_step_text(const cpw_step *s, char *b, size_t n)
+{
+    if (!b || !n) return;
+    switch (s->kind) {
+    case CPW_STEP_CO: snprintf(b, n, "Core %d CO %d", s->idx, s->value); break;
+    case CPW_STEP_LIM: snprintf(b, n, "%s %d %s", ctune_lim_name(s->idx), s->value, ctune_lim_unit(s->idx)); break;
+    case CPW_STEP_BOOST: snprintf(b, n, "boost %s", s->value ? "on" : "off"); break;
+    case CPW_STEP_EPP: snprintf(b, n, "EPP %s", s->epp); break;
+    case CPW_STEP_MAX: snprintf(b, n, "Core %d's highest clock %d MHz", s->idx, s->value); break;
+    default: snprintf(b, n, "a step this build does not know"); break;
+    }
+}
+
+void cpw_plan_text(const cpw_step *s, int n, char *b, size_t bn)
+{
+    size_t l;
+    int i;
+    char one[120];
+    if (!b || !bn) return;
+    l = (size_t)snprintf(b, bn, "The plan (safe steps first): %d step%s.\n", n, n == 1 ? "" : "s");
+    for (i = 0; i < n && l < bn; i++) {
+        cpw_step_text(&s[i], one, sizeof one);
+        l += (size_t)snprintf(b + l, bn - l, "  %d. %s\n", i + 1, one);
+    }
+    if (l >= bn) b[bn - 1] = 0;
+}

@@ -65,5 +65,10 @@ typedef struct { int kind, idx, value; char epp[CPW_EPP_MAX]; } cpw_step;     /*
 int  cpw_prof_plan(const cpw_profile *p, const ctune_values *now, cpw_step *s, int max, char *why, size_t wn);   /* why (may be NULL): the reason for -1 / -2 */
 /* the comparison table: Setting | Profile | BIOS (the start values) | Now, for every value the profile sets. start / now may be NULL. */
 void cpw_prof_compare_text(const cpw_profile *p, const ctune_values *start, const ctune_values *now, char *b, size_t n);
+/* (Task 15) one planned step in words, as the window's and the client's own words name it: "Core 3 CO -12", "PPT 70 W", "boost off",
+   "EPP power", "Core 0's highest clock 4500 MHz" */
+void cpw_step_text(const cpw_step *s, char *b, size_t n);
+/* (Task 15) the plan in words: "The plan (safe steps first): N steps." (the command line's line), then one numbered line per step */
+void cpw_plan_text(const cpw_step *s, int n, char *b, size_t bn);
 
 #endif

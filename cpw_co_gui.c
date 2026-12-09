@@ -740,6 +740,31 @@ void cpwc_refresh(void)
     P.filling = 0;
 }
 
+/* ================================================================ (Task 15) what the Profiles page reads, and Load into the tables */
+int cpwc_start(int core, int *v) { return start_of(core, v); }
+int cpwc_now(int core, int *v) { return now_of(core, v); }
+int cpwc_floor(int *fl) { return floor_now(fl); }
+int cpwc_load(const ctune_values *v, char *sk, size_t n)
+{
+    int c, i, k = 0;
+    char t[24];
+    if (!P.page) return 0;
+    for (c = 0; c < CT_MAX_CORES; c++) {
+        if (v->co[c] == CS_CO_NONE) continue;
+        for (i = 0; i < P.nrow && P.core[i] != c; i++) ;
+        if (i == P.nrow) {
+            size_t l = strlen(sk);
+            if (l + 3 < n) snprintf(sk + l, n - l, "%sCore %d CO %d (no such core in the table)", l ? "; " : "", c, v->co[c]);
+            continue;
+        }
+        snprintf(t, sizeof t, "%d", v->co[c]);
+        gtk_entry_set_text(GTK_ENTRY(P.cell[i]), t);   /* (marks the cell edited; its own check shows a refusal in the cell) */
+        P.edited[i] = 1;
+        k++;
+    }
+    return k;
+}
+
 /* ================================================================ tests (SRS_TESTING=1 and gtd_test_hooks_ok(1), through cpw_gui.c's script) */
 static void first_label(GtkWidget *w, char *b, size_t n)
 {

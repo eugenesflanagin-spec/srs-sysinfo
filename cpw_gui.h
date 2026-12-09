@@ -24,6 +24,7 @@
 #include <gtk/gtk.h>
 #include <stdio.h>
 
+#include "cpu_profile.h"
 #include "cpu_tune.h"
 
 typedef struct cpw_ctx cpw_ctx;
@@ -65,6 +66,8 @@ typedef struct {
     int co_gen;                              /* goes up with every reading (0 = none yet) */
     cs_read co;
     char co_skip[64];                        /* the SMU program the last read on its own was skipped for ("" = it was made) */
+    /* (Task 15) the CPU a profile is checked against (ctune_cpu_id, in the worker, once, after a CO read that was made) */
+    int cpu_ok; char cpu_model[96]; int cpu_codename, cpu_ncores;
 } cpw_view;
 const cpw_view *cpw_view_get(void);
 /* why a change of this kind cannot be made now ("" = it can): kind 0 limits, 1 boost / EPP / highest clock, 2 CO */
@@ -95,5 +98,31 @@ void cpw_check_running(int running);
 void cpwc_dump(FILE *f);
 int  cpwc_script(const char *cmd, const char *a1, const char *rest, FILE *log);
 int  cpwc_wait(const char *cmd, const char *txt, int *done);
+/* (Task 15) what the Profiles page reads from the two other pages: the values each shows and the bounds each uses (the service's) */
+int  cpwl_start(int i);                      /* a limit's start value as the Limits tab shows it (-1 = not known) */
+int  cpwl_now(int i, int *v);                /* a limit as the newest PM-table sample reads it: 1 = read */
+int  cpwl_bounds(int i, int *lo, int *hi);   /* the Set to range (the service's; Tctl at most its start value): 0 = known */
+int  cpwc_start(int core, int *v);           /* a core's start CO (the session's, else A's CO read): 1 = known */
+int  cpwc_now(int core, int *v);             /* a core's CO now: 1 = known */
+int  cpwc_floor(int *fl);                    /* the session floor (the lowest CO the administrator allows): 0 = known */
+/* Load into the tables (sends nothing): the Set to cells take v's values (-1 / CS_CO_NONE / "" = left as they are); what could not be put in
+   a cell is added to skipped ("; "-joined). The number of cells filled */
+int  cpwl_load(const ctune_values *v, char *skipped, size_t n);
+int  cpwc_load(const ctune_values *v, char *skipped, size_t n);
+
+/* ---- Task 15: the Profiles page (cpw_profiles_gui.c) ---- */
+GtkWidget *cpw_profiles_page(void);
+/* apply a profile: ONE job in the worker - the session's questions as a manual Apply (for every kind the profile holds), then the steps of
+   cpw_prof_plan on the session's values, one at a time, each with its own questions; it stops at the first refusal or safety stop and
+   names the step. 0 = started, -1 = not (a job runs, or the window is closing) */
+int  cpw_apply_profile(cpw_ctx *c, const cpw_profile *p, GtkWindow *parent);
+/* questions on the GTK thread in the worker's dialog style (the test script can answer them). 1 = yes */
+int  cpw_ask_name(const char *title, const char *text, const char *yes, const char *initial, char *out, size_t n);   /* a name typed into an entry */
+int  cpw_ask_mono(const char *title, const char *text, const char *mono, const char *no, const char *yes);         /* mono: a table in a fixed-width font */
+void cpwp_refresh(void);
+void cpwp_closed(void);
+void cpwp_dump(FILE *f);
+int  cpwp_script(const char *cmd, const char *a1, const char *rest, FILE *log);
+int  cpwp_wait(const char *cmd, const char *txt, int *done);
 
 #endif

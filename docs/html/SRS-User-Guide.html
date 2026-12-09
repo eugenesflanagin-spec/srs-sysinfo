@@ -12219,10 +12219,12 @@ what the CPU is doing right now and what is holding it back: its power,
 current and temperature limits, the voltage and clock of every core, and
 whether the CPU has reported any machine-check errors. The
 <strong>Limits</strong> tab can also change the CPU's PBO limits, boost,
-the energy preference and the highest clock <strong>live</strong>, and
-the <strong>Curve Optimizer</strong> tab each core's CO: until you press
-<strong>Back to BIOS values</strong>, close the window or quit SRS, and
-never past a restart (see 9.27.4 and 9.27.5).</p>
+the energy preference and the highest clock <strong>live</strong>, the
+<strong>Curve Optimizer</strong> tab each core's CO, and the
+<strong>Profiles</strong> tab applies a saved set of them: until you
+press <strong>Back to BIOS values</strong>, close the window or quit
+SRS, and never past a restart (see 9.27.4 to 9.27.6). Nothing is applied
+at start-up.</p>
 <p>Open: the <strong>Tools</strong> page -&gt; <strong>CPU
 Tuning...</strong>, or <code>srs-gui --gui-open=cputune</code>. One
 window at a time: opening it again brings it to the front. The tabs are
@@ -12555,10 +12557,97 @@ load that a CPU check cannot run beside is going (a CO search, Memory
 Test, the Core Cycler ...). It does not start beside a benchmark that
 runs in this SRS window.</p>
 <h4 id="user-guide--9276-profiles">9.27.6 Profiles</h4>
-<p><strong>Values in effect now</strong>, read when the window opens and
-kept current: the Curve Optimizer per core, the four limits, boost and
-the energy preference. This is the set a saved profile would hold. Saved
-profiles arrive with CPU writes (4.0).</p>
+<p><strong>In plain words:</strong> a profile is a named set of CPU
+values kept in a file: the Curve Optimizer per core, the four limits,
+boost, the energy preference (EPP) and the highest clocks. Saving one
+changes nothing on the CPU. <strong>Profiles are applied only when you
+press Apply. Nothing is applied at start-up; for values every start,
+type them into the BIOS.</strong> An applied profile is live, like every
+other change on these tabs: it goes when you press <strong>Back to BIOS
+values</strong>, close the window, quit SRS or restart the PC.</p>
+<p><strong>Values in effect now</strong> (at the top) is read when the
+window opens and kept current: the Curve Optimizer per core, the four
+limits, boost and the EPP. Below it is the list of saved profiles. Each
+line says "fits this CPU" or "NOT for this CPU: ..." and when it was
+saved. The files are in <code>~/.config/srs/cpu-profiles/</code>, the
+same ones <code>sysreport-search cpu-tune profile</code> uses.</p>
+<table>
+<thead>
+<tr>
+<th>Button</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Save current...</strong></td>
+<td>Saves the values in effect now (with this window's live changes)
+under a new name. Only a file is written.</td>
+</tr>
+<tr>
+<td><strong>Save BIOS values...</strong></td>
+<td>Saves the start values: those of the live session, or, with no live
+change, the values now. A CO above 0 is saved as "not set", with a note
+in the file and on the page: SRS never sets a CO above 0. Greyed while
+another SRS window or command holds live changes.</td>
+</tr>
+<tr>
+<td><strong>Show / compare</strong></td>
+<td>Shows the profile against the BIOS values and the values now
+(Setting, Profile, BIOS, Now: the same table as
+<code>cpu-tune profile compare</code>), then the steps Apply would run,
+in order. Nothing is sent.</td>
+</tr>
+<tr>
+<td><strong>Apply</strong></td>
+<td>Shows the comparison and the steps first. Then it asks the same
+questions as a manual Apply (9.27.4) and sends one step at a time. Each
+step is read back.</td>
+</tr>
+<tr>
+<td><strong>Rename...</strong>, <strong>Delete...</strong></td>
+<td>Change the file only.</td>
+</tr>
+<tr>
+<td><strong>Load into the tables</strong></td>
+<td>Puts the profile's values into the <strong>Set to</strong> cells of
+the Limits and Curve Optimizer tabs. Nothing is sent: check them there
+and press that tab's Apply. A value that does not fit a cell is
+named.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The order of the steps.</strong> Apply runs the safe steps
+first:</p>
+<ol type="1">
+<li>CO values that move toward 0;</li>
+<li>limits that go down;</li>
+<li>CO values that move away from 0;</li>
+<li>limits that go up;</li>
+<li>boost, then the EPP, then the highest clocks.</li>
+</ol>
+<p>A value that is already set gives no step. Back to BIOS values has
+its own order (9.27.4).</p>
+<p><strong>When a step is refused</strong>, Apply stops there. The note
+names the step, for example "Profile "fast", step 4 of 4 (EPP power) was
+refused: ...". The steps before it stay live and the session stays open;
+the note says which were applied and "Nothing more was sent". Back to
+BIOS values puts everything back. A safety stop of SRS's service puts
+the start values back by itself.</p>
+<p><strong>When Apply is greyed</strong> a line says why:</p>
+<ul>
+<li>the profile was made on another CPU ("made on another CPU (AMD Ryzen
+9 7950X ..., 16 cores)");</li>
+<li>a value is outside the range SRS's service allows. Tctl can only go
+lower than its start value;</li>
+<li>the limits cannot be read or changed now;</li>
+<li>one of the reasons of 9.27.4 (another SRS load, another window's
+live changes, the machine-check wait ...).</li>
+</ul>
+<p>Show / compare and Load into the tables still work then. When the EPP
+cannot be changed now (for example under the <code>performance</code>
+governor), Apply is not greyed, but the page says that Apply will stop
+at that step.</p>
 <h4 id="user-guide--9277-expert-report-items">9.27.7 Expert report items</h4>
 <p><strong>In plain words.</strong> Five report items hold the detail
 behind the window. They are ordinary items (find them with the search
