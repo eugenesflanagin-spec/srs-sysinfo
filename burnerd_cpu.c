@@ -2888,23 +2888,28 @@ static void d_lprev_load(void)
     } else { DLP.have = 1; DLP.uid = (unsigned)u; }
     free(buf);
 }
-/* does the reading still show the earlier boot's test limits? 1 = every limit that boot changed (lim_cur differs from lim_start, or the write
-   in flight) still reads its test value; 0 = not (a real reset), or that boot changed none. hit = the words */
+/* does the reading still show the earlier boot's test limits? 1 = ANY limit that boot changed (lim_cur differs from lim_start, or the write in
+   flight) still reads its test value (controller ruling, round 1: a partial reset still asks - fail closed; a coincidence costs one question);
+   0 = none does (a real reset), or that boot changed none. A limit that cannot be read now counts as still at its test value. hit = the words */
 static int d_lprev_hit(const cpw_limits *L, char *hit, size_t n)
 {
-    int i, cand = 0, wi = d_lim_what(DLP.lwrite[0] ? DLP.lwrite : "-"), wv = 0;
+    int i, hits = 0, wi = d_lim_what(DLP.lwrite[0] ? DLP.lwrite : "-"), wv = 0;
     size_t l = 0;
     hit[0] = 0;
     if (wi >= 0) wv = atoi(strchr(DLP.lwrite, ':') + 1);
     for (i = 0; i < CS_LIM_N; i++) {
         int t1 = DLP.lcur[i] != DLP.lstart[i], t2 = wi == i && wv != DLP.lstart[i];
         if (!t1 && !t2) continue;
-        cand++;
-        if (L->v[i] < 0) return 0;
-        if (!(t1 && cs_lim_match(L->v[i], DLP.lcur[i])) && !(t2 && cs_lim_match(L->v[i], wv))) return 0;   /* this one was reset */
+        if (L->v[i] < 0) {   /* (not readable now: never taken as "reset") */
+            if (l < n) l += (size_t)snprintf(hit + l, n - l, "%s%s cannot be read", l ? ", " : "", d_lname[i]);
+            hits++;
+            continue;
+        }
+        if (!(t1 && cs_lim_match(L->v[i], DLP.lcur[i])) && !(t2 && cs_lim_match(L->v[i], wv))) continue;   /* this one was reset */
         if (l < n) l += (size_t)snprintf(hit + l, n - l, "%s%s reads %.0f %s", l ? ", " : "", d_lname[i], L->v[i], d_lunit[i]);
+        hits++;
     }
-    return cand > 0;
+    return hits > 0;
 }
 /* d_load(0): the earlier boot's limits tier (RL: trusted, touched) becomes the evidence; an older evidence is replaced */
 static void d_lprev_keep(void)

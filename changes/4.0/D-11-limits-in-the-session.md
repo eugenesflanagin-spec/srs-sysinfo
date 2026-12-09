@@ -16,8 +16,8 @@ The CPU session's limits side: `cpu_limits_set` (4.0 CPU writes, chain D, Task 1
 - **The record** gains the limits as a tier of their own (`lim_start`, `lim_cur`, `lim_touched`, `lim_write`). A record from an
   older build has none: its limits count as not touched, and nothing is written for them.
 - **Limits do not need boost.** A session whose boost part is missing (no boost switch, for example) can still change limits.
-- **After a restart that did not reset the CPU** (such as kexec), the limits may still hold the last session's test values. The
-  next session then says `cpu-limits-not-reset` and does not change limits. Restart the PC, or begin with "accept current" to keep
+- **After a restart that did not reset the CPU** (such as kexec), the limits may still hold the last session's test values. When
+  even one of them still does, the next session says `cpu-limits-not-reset` and does not change limits. Restart the PC, or begin with "accept current" to keep
   the values the CPU has now as the start values. The CO and boost parts still work.
 - **A request cut short says what was already done.** When one limit was set and the next is refused, the answer lists the limits
   as they are now ("applied") and says "nothing more was sent".

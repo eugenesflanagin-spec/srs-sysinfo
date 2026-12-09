@@ -1083,6 +1083,24 @@ cend
 [ "$(pmv ppt)" = 120 ] && [ -z "$(lsets_since 0)" ] && ok "end: nothing to put back (PPT 120 is now the start value)" || bad "after accept_current: $(alllim)"
 stop; rm -f "$ST"/cpu-*
 
+echo "== (Task 11 fix round 1, I-2 correction) restart-new-boot-lim-partial: PPT and TDC changed, only TDC reset -> still asks"
+lfresh; lstart || exit 1
+begin; lset '"ppt_w":120,"tdc_a":80'
+crash; newboot
+driver; cpufreq; pmtab 120 75 150 89   # TDC back at 75 (reset), PPT still the test value 120
+: >"$LOG"
+lstart || exit 1
+begin
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"] is None and d["result"]["limits_code"] == "cpu-limits-not-reset" and "PPT reads 120" in d["result"]["limits_why"] and "TDC" not in d["result"]["limits_why"]' \
+    "begin: cpu-limits-not-reset although TDC was reset (PPT still reads its test value 120): a partial reset asks too"
+lset '"ppt_w":110'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "cpu-limits-not-reset"' "cpu_limits_set: cpu-limits-not-reset"
+cend
+[ -z "$(lsets_since 0)" ] && [ "$(alllim)" = "120 75 150 89" ] && ok "no limit was written" || { bad "a limit write"; lsets_since 0; }
+begin '"accept_current":true'
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 120 and d["result"]["limits"]["tdc"] == 75' "accept_current: the current values (PPT 120, TDC 75) are the start values"
+cend; stop; rm -f "$ST"/cpu-*
+
 echo "== (Task 11 fix round 1, I-2) restart-new-boot-lim-reset: values that differ from the earlier boot's are a real reset"
 lfresh; lstart || exit 1
 begin; lset '"ppt_w":120'

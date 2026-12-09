@@ -1121,8 +1121,8 @@ edc, tctl), tjmax (null: this CPU's PM table has no fused maximum SRS reads) wit
 administrator's maximum from cpu.conf; Tctl never above its start value), floor (40 W, 30 A, 40 A, 60 C) and read_only (limits SRS will not
 change; a maximum of 0 is never "no maximum": nothing above the start value); or null with "limits_why" and "limits_code"
 (limits-read-only: no confirmed limit message for this CPU; limits-unreadable: no ryzen_smu driver, a PM table version SRS does not know -
-then the table is not read at all - or a limit out of range; cpu-limits-not-reset: an earlier boot's session had changed the limits and the
-PM table still reads its test values - the PC did not reset them, as after a kexec; restart the PC, or begin again with accept_current true
+then the table is not read at all - or a limit out of range; cpu-limits-not-reset: an earlier boot's session had changed the limits and ANY
+limit it changed still reads its test value (a partial reset asks too) - the PC did not reset them, as after a kexec; restart the PC, or begin again with accept_current true
 to keep the current values as the start values; state-unwritable). The limits part depends only on the CPU and that reading, not on the
 boost part: a session whose boost part is null can still change limits; the CO and boost parts work whatever the limits part says. Every check runs before any write. Refused, nothing written: no-session,
 not-yours, cpu-session-returning, no-cpu-agreement (the CPU agreement of THIS build, version 2: an acceptance of version 1 unlocks no
