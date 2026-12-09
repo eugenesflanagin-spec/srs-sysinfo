@@ -874,6 +874,39 @@ has "$TMP/a2" "co-run: none" "  ... nothing runs"
 grep -q "^$K Crypto Benchmark" "$SRS_TEST_BENCH_LOCK" && ok "  ... bench.lock is still the other process's" || bad "  ... bench.lock: $(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null)"
 unhold; rm -f "$SRS_TEST_BENCH_LOCK"
 
+echo "== check-this-co-ask-race (follow-up): bench.lock taken early, then another process takes it before the check starts: C asks; No: nothing runs, this page holds nothing"
+# (C's lg_ask asks only about ANOTHER process's bench.lock, so after this page took bench.lock before cpk_start the question can come only when another
+# process takes it in between; SRS_TEST_CPW_BENCH_RACE writes that process's line right after this page's take)
+fresh; rm -f "$CCREC" "$CKREC" "$SRS_TEST_BENCH_LOCK"; sleep 120 & K=$!
+script cr2 <<'EOF'
+wait-view 30
+wait-co 30
+pause 1000
+co-tick 3 on
+co-press check
+wait-dialog-title Check this CO 30
+dialog-press Start
+wait-dialog-title Another load is running 30
+mark q1
+dump
+dialog-press No
+wait-idle 30
+pause 1500
+mark q2
+dump
+quit
+EOF
+gui cr2 "SRS_TEST_CPW_BENCH_RACE=$K Crypto Benchmark" SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1
+blk "$TMP/gui-cr2.log" q1 >"$TMP/q1"; blk "$TMP/gui-cr2.log" q2 >"$TMP/q2"
+has "$TMP/q1" "gate limits: Change CPU settings between tests: Check this CO is running" "the run flag is set before bench.lock was taken (D's Apply greyed while C asks)"
+has "$TMP/q2" "co-status: Not started - you chose not to run it beside the other load." "No: not started"
+has "$TMP/q2" "co-run: none" "  ... nothing runs"
+hasnt "$TMP/q2" "gate limits: Change CPU settings between tests: Check this CO is running" "  ... the run flag is cleared at once (D's Apply no longer greyed by it)"
+is "$(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null)" "$K Crypto Benchmark" "  ... bench.lock holds only the other process's line: no 'Check this CO' holder is left"
+hasnt "$TMP/gui-cr2.out" "SRS-TEST: check this co: begun" "  ... no run began"
+[ -e "$CKREC" ] || [ -e "$CCREC" ] && bad "  ... a check record was written" || ok "  ... no check record"
+unhold; rm -f "$SRS_TEST_BENCH_LOCK"
+
 echo "== greyed-during-search: a held co-search.lock greys the table with the helper's words"
 fresh
 holdlock "$XDG_STATE_HOME/srs/co-search.lock" "co-search"

@@ -569,7 +569,14 @@ static void on_check(GtkButton *b, gpointer d)
     /* (fix round 2) bench.lock BEFORE cpk_start whenever no other process holds it: cpk_start takes cpu-check.lock first and returns only after
        its topology read and threads (tens of ms), so taken afterwards the run would hold its owner lock without bench.lock for that long.
        With another process's bench.lock it is taken only after the user's Yes below: taken first, it would hide that holder from lg_ask */
+    P.took_lock = 0;
+    cpw_check_running(1);   /* (follow-up) the run counts as a load (load_running) no later than it takes bench.lock; cleared on every return below */
     if (!bench_lock_other(NULL, 0, NULL)) lock_hold();
+    {   /* tests only: another process takes bench.lock right after this page did (the one way C's lg_ask can still ask now) */
+        const char *race = testing() ? getenv("SRS_TEST_CPW_BENCH_RACE") : NULL, *bl = getenv("SRS_TEST_BENCH_LOCK");
+        FILE *f;
+        if (race && *race && bl && *bl == '/' && (f = fopen(bl, "w"))) { fprintf(f, "%s\n", race); fclose(f); }
+    }
     pre = P.took_lock;
     rc = cpk_start(&c, why, sizeof why);   /* C's gate: cpu-check.lock, lg_blocked, lg_ask */
     if (rc == CPK_ASK) {   /* warn, don't refuse: ask, naming the other load, and start again with asked = 1 */
@@ -577,6 +584,8 @@ static void on_check(GtkButton *b, gpointer d)
         cap_first(a);
         snprintf(q, sizeof q, "%s Start the check anyway?", a);
         if (!cpw_ask_here("Another load is running", q, "No", "Yes, start it") || cpw_closing()) {
+            lock_let_go();   /* (follow-up) a bench.lock this page took before cpk_start goes (another holder's line stays) */
+            cpw_check_running(0);
             snprintf(P.status, sizeof P.status, "Not started - you chose not to run it beside the other load.");
             P.sev = 0;
             cpwc_refresh();
@@ -591,6 +600,7 @@ static void on_check(GtkButton *b, gpointer d)
     }
     if (rc != 0) {
         lock_let_go();
+        cpw_check_running(0);
         snprintf(P.status, sizeof P.status, "Not started: %s", why[0] ? why : "the check could not start");
         P.sev = 1;
         cpwc_refresh();
@@ -598,7 +608,7 @@ static void on_check(GtkButton *b, gpointer d)
     }
     if (testing()) fprintf(stderr, "SRS-TEST: check this co: begun (bench.lock taken %s cpu-check.lock)\n", pre ? "before" : "after");
     lock_hold();   /* (already this run's; a no-op unless something let go of it) */
-    cpw_check_running(1);   /* every D tab's Apply is greyed for the whole run, the worker refuses a queued change */
+    /* (cpw_check_running(1) above: every D tab's Apply is greyed for the whole run, the worker refuses a queued change, load_running counts it) */
     P.run = RUN_STRETCH;
     P.had_run = 1;
     if (!c.asked) P.asked_pid = 0;
