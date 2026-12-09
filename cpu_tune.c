@@ -2268,3 +2268,72 @@ int ctune_read_limits(int lim[CS_LIM_N], int fresh, char *why, size_t n)
     if (n) cpy(why, n, w);
     return rc;
 }
+
+/* ====================== chain D (Task 13): the words of an earlier boot's record (status cpu.earlier_boot). ONE rule for the window's crash banner,
+ * A's earlier-boot sentence (IR-7: cor_earlier_hook, registered below) and the service's journal line (burnerd_cpu.c d_crash_items follows the same
+ * rules, so Problems and errors shows the same sentence). Order: CO, limits, boost, EPP, highest clocks (the return order, M2) */
+int ctune_earlier_items(const char *e, int with_co, char *b, size_t n)
+{
+    const char *lim, *bo;
+    size_t l = 0;
+    int k = 0, i, j;
+    if (n) b[0] = 0;
+    if (!is_obj(e)) return 0;
+#define IT(...) do { if (l < n) l += (size_t)snprintf(b + l, n - l, "%s", k ? ", " : ""); if (l < n) l += (size_t)snprintf(b + l, n - l, __VA_ARGS__); k++; } while (0)
+    if (with_co) {   /* every core whose value SRS had put on it differs from its start value */
+        const char *st = tj_key(e, "start"), *cu = tj_key(e, "cur"), *x, *y;
+        for (i = 0; is_arr(cu) && i < CT_MAX_CORES && (x = tj_at(cu, i)); i++) {
+            int c, v, c2, v2, sv = INT_MIN;
+            if (!num(x, "core", &c) || !num(x, "co", &v)) continue;
+            for (j = 0; is_arr(st) && j < CT_MAX_CORES && (y = tj_at(st, j)); j++) if (num(y, "core", &c2) && c2 == c && num(y, "co", &v2)) { sv = v2; break; }
+            if (sv != INT_MIN && sv != v) IT("core %d CO %d", c, v);
+        }
+    }
+    lim = tj_key(e, "limits");
+    if (is_obj(lim) && flag(lim, "touched")) {
+        int a[CS_LIM_N], c[CS_LIM_N];
+        if (ctd_lim_obj(tj_key(lim, "start"), a) && ctd_lim_obj(tj_key(lim, "cur"), c))
+            for (i = 0; i < CS_LIM_N; i++) if (c[i] != a[i]) IT("%s %d %s", ctune_lim_name(i), c[i], ctune_lim_unit(i));
+    }
+    bo = tj_key(e, "boost");
+    if (is_obj(bo)) {
+        const char *t = tj_key(bo, "touched"), *bs = tj_key(bo, "start"), *bc = tj_key(bo, "cur");
+        int b0 = -1, b1 = -1;
+        num(bs, "boost", &b0);
+        num(bc, "boost", &b1);
+        if (tj_has(t, "boost") && b0 >= 0 && b1 >= 0 && b0 != b1) IT("boost %s", b1 ? "on" : "off");
+        if (tj_has(t, "epp")) {
+            char e0[CPW_EPP_MAX] = "", e1[CPW_EPP_MAX] = "";
+            tj_text(tj_key(bs, "epp"), e0, sizeof e0);
+            tj_text(tj_key(bc, "epp"), e1, sizeof e1);
+            if (e1[0] && strcmp(e0, e1)) IT("EPP %s", e1);
+        }
+        if (tj_has(t, "max")) {   /* a boost change moves every highest clock to the new top: only a core below it is SRS's own setting */
+            const char *ms = tj_key(bs, "cores"), *mc = tj_key(bc, "cores"), *x, *y;
+            int top = 0, m;
+            for (i = 0; is_arr(mc) && i < CT_MAX_CORES && (x = tj_at(mc, i)); i++) if (num(x, "max_mhz", &m) && m > top) top = m;
+            for (i = 0; is_arr(mc) && i < CT_MAX_CORES && (x = tj_at(mc, i)); i++) {
+                int c, m1, m0 = -1, c2;
+                if (!num(x, "core", &c) || !num(x, "max_mhz", &m1)) continue;
+                for (j = 0; is_arr(ms) && j < CT_MAX_CORES && (y = tj_at(ms, j)); j++) if (num(y, "core", &c2) && c2 == c) { num(y, "max_mhz", &m0); break; }
+                if (m0 >= 0 && m0 != m1 && (b0 == b1 || m1 < top)) IT("core %d highest clock %d MHz", c, m1);
+            }
+        }
+    }
+#undef IT
+    return k;
+}
+
+void ctune_crash_sentence(const char *e, char *b, size_t n)
+{
+    char it[600];
+    if (!n) return;
+    if (ctune_earlier_items(e, 1, it, sizeof it)) snprintf(b, n, "The PC went down while SRS had set: %s. After a restart the BIOS values are back.", it);
+    else snprintf(b, n, "The PC went down while a CPU session of SRS was open, before it had changed a value. After a restart the BIOS values are back.");
+}
+
+/* IR-7: A's earlier-boot sentence (co_run.c cor_earlier_text) gets chain D's kinds through A's hook. The hook is A's (co_run.c); a program that does not
+   link co_run.c has no such symbol (weak: then nothing is registered). This constructor is chain D's one call line for it */
+void cor_earlier_hook(void (*fn)(const char *earlier_json, char *b, size_t n)) __attribute__((weak));
+static void ctd_earlier_words(const char *e, char *b, size_t n) { ctune_earlier_items(e, 0, b, n); }
+__attribute__((constructor)) static void ctd_earlier_register(void) { if (cor_earlier_hook) cor_earlier_hook(ctd_earlier_words); }

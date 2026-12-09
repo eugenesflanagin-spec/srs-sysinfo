@@ -6484,7 +6484,8 @@ Full details of every setting and what it does: [tools.md](SECTIONS/tools.md#mem
 
 **In plain words:** one window (new in 4.0) that shows what the CPU is doing right now and what is holding it back: its
 power, current and temperature limits, the voltage and clock of every core, and whether the CPU has reported any machine-check
-errors. In this step it **only reads**; it changes no CPU setting.
+errors. The **Limits** tab can also change the CPU's PBO limits, boost, the energy preference and the highest clock **live**:
+until you press **Back to BIOS values**, close the window or quit SRS, and never past a restart (see 9.27.4).
 
 Open: the **Tools** page -> **CPU Tuning...**, or `srs-gui --gui-open=cputune`. One window at a time: opening it again brings
 it to the front. The tabs are Monitor, Per core, Checks, Limits, Curve Optimizer and Profiles. **Guide** at the bottom opens
@@ -6557,12 +6558,53 @@ were not watched are orange, with the reason.
 
 #### 9.27.4 Limits
 
-What the CPU runs under now, read only. **Package power limit (PPT)**, **Current limit (TDC)**, **Peak current limit (EDC)** and
-**Temperature limit (THM)**, each with how much is in use ("55.5 W of 140 W (40 %)"), from the SMU's PM table; a limit SRS cannot
-trust (not confirmed for this PM table) says "not read (waits for a check on a real CPU)" and a PM table that was not read says "not read", never 0. Below
-them: **Boost**, the **Energy preference (EPP)** and the **Highest clock allowed (scaling_max_freq)**, from the cpufreq
-files. "Your BIOS keeps the permanent values." Nothing on this page changes the CPU; Fmax and the PBO scalar are shown with CPU
-writes (4.0).
+**In plain words:** this tab shows the CPU's limits and lets you change some of them for a while. Every change is live: SRS's
+GPU service makes it, and the old value comes back when you press **Back to BIOS values**, close the window, quit SRS, or the PC
+restarts. Nothing is saved in the BIOS. "Your BIOS keeps the permanent values."
+
+**The session bar** (at the top of Limits, Curve Optimizer and Profiles) says what SRS has changed now:
+
+- "Live changes: none (BIOS values in use)": nothing is changed.
+- "Live changes since 10:02: PPT 120 W, boost off" and **Back to BIOS values**: SRS's changes. The button is never greyed while
+  this window holds the changes. It puts every changed value back to its start value. With a limit changed this can take up to a
+  minute and a half.
+- "Changed since SRS set it: ..." (yellow): another program, or a sleep, changed a value SRS had set. SRS only shows it.
+- "Live changes: held by another SRS window or command": another SRS window or `sysreport-search cpu-tune` holds them. End them there.
+- After a crash or a power cut while SRS had changed something, a red banner says what: "The PC went down while SRS had set: core 3
+  CO -28, PPT 120 W, boost off. After a restart the BIOS values are back." **Dismiss** hides it. SRS's service writes the same sentence
+  to the system log, so **Problems and errors** shows it too.
+
+**PBO limits (live; gone after a restart).** One row each for **Package power (PPT)**, **Current, sustained (TDC)**, **Current, peak
+(EDC)** and **Temperature limit (Tctl)** (the Monitor's "THM"). The columns are **Start (BIOS)** (the value before SRS changed anything),
+**Now** (read from the PM table) and **Set to** (the number you want). After each row is its range, for example "(40 .. 1000)". The range
+comes from SRS's service, never from the window. Tctl can only go lower than its start value: SRS reads no fused maximum on this CPU.
+Press **Apply limits**.
+
+**Boost & power plan.** **Boost** on or off, the **EPP** (energy preference) and the **Highest clock** of all cores (in the kernel's MHz,
+with the real MHz at your base clock next to it), or of one core with **Edit...**. Press **Apply**. With the `performance` governor the
+EPP list is greyed: that governor holds EPP at "performance".
+
+**Shown only (SRS does not change these).** Boost override (Fmax) and the PBO scalar. This CPU's PM table has no field SRS reads for them,
+so both say "not read". AMD is expected to lock the boost clock on X3D CPUs; SRS never raises it.
+
+**The first Apply.** SRS asks before anything changes:
+
+1. The CPU agreement, once (tick the box and type I ACCEPT). Then the administrator step, once for this PC: the system asks for the
+   administrator password and runs `srs-burnerd --setup --accept-cpu-agreement=2`. It switches nothing off.
+2. A warning for each program that could clash: another SMU program (such as ZenTune), a program that changes the kernel's power
+   settings (such as power-profiles-daemon), and CoolerControl when you raise a limit. Each offers **Stop it myself first** (nothing
+   changes) or **Carry on anyway** (your choice is shown in the bar and said when the changes end). Beside another SMU program a
+   limit change can restart the PC at once, so SRS asks again before every limit change.
+3. If another program's benchmark is running, SRS asks "... is running. Change CPU settings anyway?".
+4. After a machine-check error SRS waits 15 seconds: Apply is greyed with "A machine-check error was seen at 10:42:07: waiting 15 s".
+   This also counts an error from just before you opened the window.
+
+**When Apply is greyed** a line under it says why: SRS's GPU service is not running or is an older one, this CPU is read-only for SRS,
+the administrator's acceptance is missing and pkexec is not installed, another SRS load is running ("Change CPU settings between tests"),
+or another SRS window or command holds live changes. Back to BIOS values is never greyed for your own changes.
+
+**If SRS stops answering.** The window tells SRS's service every second that it is still there. If the window hangs or is killed, the
+service puts the start values back by itself within about 20 seconds. SIGTERM, SIGHUP and SIGINT end the changes first.
 
 #### 9.27.5 Curve Optimizer
 

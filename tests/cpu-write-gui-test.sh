@@ -1,0 +1,839 @@
+#!/usr/bin/env bash
+. "$(dirname "$0")/private-bus.sh"   # a private D-Bus session bus, never the desktop's
+# tests/cpu-write-gui-test.sh - chain D Task 13: the CPU Tuning window's shared session bar and its Limits page, as shipped (chain C's window
+# with chain D's pages), under Xvfb on a private bus, against srs-burnerd's D TEST build (srs-burnerd-dtest, SRS_BURNERD_TEST_EXT=d) on the
+# made-up SMU, PM table and cpufreq tree: a Ryzen 7 7800X3D-like PC (8 cores x 2 threads, one CCD, CO -10, PPT 88 W / TDC 75 A / EDC 150 A /
+# Tctl 89 C, boost on). The window heartbeats every second (SRS_TEST_CPUTUNE_HB_MS); the service gives a session up after 3 s without one.
+#
+#   tests/cpu-write-gui-test.sh SRS-GUI SYSREPORT-SEARCH SRS-BURNERD-DTEST FAKE-SYSFS.SO FAKE-CPUFREQ
+#
+# SAFETY: made-up hardware only (FAKE_SYSFS_ROOT + fake-sysfs.so preloaded into the service only), the service's test build, the fake pkexec
+# (tests/fake-pkexec.sh: it runs nothing) and the fake systemctl; scratch HOME, XDG_*, runtime and TMP folders; never the real /sys, SMU, service,
+# sudo or pkexec. Helper processes are ended by their own PID only. The window's test script runs only on a made-up root with a socket that is
+# not the real service's (gtd_test_hooks_ok).
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+if command -v dbus-run-session >/dev/null && [ "${XDG_RUNTIME_DIR:-}" = "/run/user/$(id -u)" ]; then echo "ABORT: the private bus has the real runtime folder"; exit 2; fi
+GUI=${1:-}; SRS=${2:-}; SBIN=${3:-}; SHIM=${4:-}; FCF=${5:-}
+[ -x "$GUI" ] && [ -x "$SRS" ] && [ -x "$SBIN" ] && [ -f "$SHIM" ] && [ -x "$FCF" ] || { echo "usage: $0 SRS-GUI SYSREPORT-SEARCH SRS-BURNERD-DTEST FAKE-SYSFS.SO FAKE-CPUFREQ"; exit 2; }
+command -v Xvfb >/dev/null || { echo "  skip  no Xvfb"; exit 0; }
+abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+GUI=$(abs "$GUI"); SRS=$(abs "$SRS"); SBIN=$(abs "$SBIN"); SHIM=$(abs "$SHIM"); FCF=$(abs "$FCF")
+HERE=$(cd "$(dirname "$0")" && pwd)
+DFLSIG=$HERE/dflsig
+UNIT=$(dirname "$SBIN")/cpw-earlier-unit
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/srscw.XXXXXX") || exit 2
+chmod 700 "$TMP"
+XPID= GPID= DPID= FPID= K= P=
+cleanup() {
+    [ -n "$K" ] && kill -9 "$K" 2>/dev/null
+    [ -n "$P" ] && kill -9 "$P" 2>/dev/null
+    [ -n "$FPID" ] && kill "$FPID" 2>/dev/null
+    [ -n "$DPID" ] && kill "$DPID" 2>/dev/null
+    [ -n "$GPID" ] && kill -9 "$GPID" 2>/dev/null
+    [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
+    set -- ${GPID:-} ${XPID:-} ${DPID:-} ${FPID:-}; [ $# -gt 0 ] && wait "$@" 2>/dev/null
+    chmod -R u+rwx "$TMP" 2>/dev/null
+    if [ -n "${CW_GUI_KEEP:-}" ]; then echo "(kept: $TMP)"; else rm -rf "$TMP"; fi
+}
+trap cleanup EXIT
+fail=0
+ok()  { printf '  ok    %s\n' "$*"; }
+bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
+
+export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+export XDG_RUNTIME_DIR=$TMP/runtime GTK_USE_PORTAL=0 GIO_USE_VFS=local
+unset WAYLAND_DISPLAY
+mkdir -p "$XDG_CONFIG_HOME/srs" "$XDG_STATE_HOME/srs" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+[ "$XDG_RUNTIME_DIR" = "/run/user/$(id -u)" ] && { echo "ABORT: the runtime folder would be the real one"; exit 2; }
+. "$HERE/private-runtime.sh" "$TMP"
+R=$TMP/root; LOG=$TMP/writes.log; SMU=$R/sys/kernel/ryzen_smu_drv; ST=$TMP/state; CF=$R/sys/devices/system/cpu/cpufreq
+SOCK=$TMP/run/srs-burnerd.sock; KM=$TMP/kmsg; KK=$TMP/kmsg-kept; PKLOG=$TMP/pkexec.log; INI=$XDG_CONFIG_HOME/srs/SRSDEF.ini
+CONF=$TMP/etc/srs-burner/srs-burnerd.conf; CPUC=$TMP/etc/srs-burner/cpu.conf; PMT=$SMU/pm_table; WLOCK=$XDG_STATE_HOME/srs/cpu-write.lock
+PROFDIR=$XDG_CONFIG_HOME/srs/cpu-profiles
+mkdir -p "$TMP/run" "$TMP/etc/srs-burner" "$ST"; chmod 755 "$TMP/etc/srs-burner"; chmod 700 "$ST"
+export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$ST SRS_RSMU_DIR=$SMU
+export SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent
+export SRS_TEST_BENCH_LOCK=$TMP/bench.lock SRS_TEST_CPUTUNE_MINUTE_S=1 SRS_TEST_CPUTUNE_HB_MS=1000 SRS_TEST_CPUSEE_PM_MIN_MS=0
+export SRS_TEST_CPUTUNE_KMSG=$KM SRS_TEST_CPUTUNE_KMSG_KEPT=$KK SRS_TEST_CPUTUNE_QUIET_MS=4000
+V=$("$SBIN" --cpu-agreement-version)   # IR-4: never a literal
+[ -n "$V" ] || { echo "ABORT: the service did not say its CPU agreement version"; exit 2; }
+printf 'allowed_uids = %s\n' "$(id -u)" >| "$CONF"; chmod 644 "$CONF"
+MODEL="AMD Ryzen 7 7800X3D 8-Core Processor"
+CFARGS=(governor=powersave epp=balance_performance)
+
+conf() { if [ "$1" = admin ]; then printf 'cpu_agreement = %s\n' "$V" >| "$CPUC"; else : >| "$CPUC"; fi; chmod 644 "$CPUC"; }
+ini() {   # ini agreed|none|old
+    local a=""
+    [ "$1" = agreed ] && a="CPU Tuning Agreement=$V, 2026-12-09"
+    [ "$1" = old ] && a="CPU Tuning Agreement=1, 2026-12-01"
+    printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\n%s\n[Tabs]\nLineup=Expert\n' "$a" >| "$INI"
+}
+machine() {   # machine [2ccd]
+    rm -rf "$R"; mkdir -p "$R/proc/sys/kernel/random" "$R/run/lock" "$R/var/run" "$R/etc/systemd/system" "$R/sys/devices/system/machinecheck/machinecheck0" "$R/sys/class/hwmon/hwmon3"
+    echo "0123abcd-4567-89ab-cdef-0123456789ab" >"$R/proc/sys/kernel/random/boot_id"
+    printf '1000.00 900.00\n' >"$R/proc/uptime"
+    printf 'processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: %s\n\n' "$MODEL" >"$R/proc/cpuinfo"
+    echo 1 >"$R/sys/devices/system/machinecheck/machinecheck0/check_interval"
+    echo k10temp >"$R/sys/class/hwmon/hwmon3/name"; echo 71250 >"$R/sys/class/hwmon/hwmon3/temp1_input"
+    local i t cpu l3
+    for i in 0 1 2 3 4 5 6 7; do for t in 0 1; do
+        cpu=$((i + t * 8)); l3=0
+        [ "${1:-}" = 2ccd ] && [ $i -ge 4 ] && l3=1
+        mkdir -p "$R/sys/devices/system/cpu/cpu$cpu/topology" "$R/sys/devices/system/cpu/cpu$cpu/cache/index3"
+        echo "$i" >"$R/sys/devices/system/cpu/cpu$cpu/topology/core_id"
+        echo 0 >"$R/sys/devices/system/cpu/cpu$cpu/topology/physical_package_id"
+        echo $l3 >"$R/sys/devices/system/cpu/cpu$cpu/topology/die_id"
+        echo "$i,$((i + 8))" >"$R/sys/devices/system/cpu/cpu$cpu/topology/thread_siblings_list"
+        echo $l3 >"$R/sys/devices/system/cpu/cpu$cpu/cache/index3/id"
+    done; done
+    mkdir -p "$SMU"; echo 20 >"$SMU/codename"
+    head -c 24 /dev/zero >"$SMU/smu_args"; head -c 4 /dev/zero >"$SMU/rsmu_cmd"; head -c 4 /dev/zero >"$SMU/mp1_smu_cmd"
+    fakeco_all -10
+}
+fakeco_all() {
+    local i; : >"$SMU/fake_co"
+    for i in 0 1 2 3 4 5 6 7; do printf '0x00%d00000 %d\n' "$i" "$1" >>"$SMU/fake_co"; done
+    for i in 0 1 2 3 4 5 6 7; do printf '0x10%d00000 -15\n' "$i" >>"$SMU/fake_co"; done
+}
+cos() { awk '$1 ~ /^0x00[0-7]00000$/ { printf "%s ", $2 }' "$SMU/fake_co" | sed 's/ $//'; }
+cpufreq() { "$FCF" "$R" "${CFARGS[@]}" "$@" >/dev/null || { bad "the made-up cpufreq tree could not be built"; exit 1; }; }
+pmtab() {   # pmtab PPT TDC EDC TCTL [VERSION] (C's indexes: PPT 2, TDC 8, EDC 61, Tctl 10)
+    python3 -I - "$PMT" "$SMU/pm_table_version" "$1" "$2" "$3" "$4" "${5:-0x540104}" <<'EOF'
+import struct, sys
+t = [0.0] * 426
+t[3], t[11], t[271], t[275] = 45.0, 52.0, 1.10, 1.10
+t[2], t[8], t[61], t[10] = (float(x) for x in sys.argv[3:7])
+open(sys.argv[1], "wb").write(struct.pack("<426f", *t))
+open(sys.argv[2], "wb").write(struct.pack("<I", int(sys.argv[7], 0)))
+EOF
+}
+pmv() { python3 -I -c 'import struct, sys
+t = struct.unpack("<426f", open(sys.argv[1], "rb").read()[:1704])
+v = t[{"ppt": 2, "tdc": 8, "edc": 61, "tctl": 10}[sys.argv[2]]]
+print(int(v) if v == int(v) else v)' "$PMT" "$1" 2>/dev/null; }
+alllim() { echo "$(pmv ppt) $(pmv tdc) $(pmv edc) $(pmv tctl)"; }
+lsetl() { grep -E '	status 0x[0-9A-F]+ (set|ignored|busy) (ppt|tdc|edc|tctl) ' "$LOG" | sed -E 's/.*(set|ignored|busy) ((ppt|tdc|edc|tctl) [0-9]+).*/\2/'; }
+lsets() { lsetl | grep -c .; }
+cfw() { grep -c 'cpufreq/' "$LOG"; }
+rd() { cat "$CF/$1" 2>/dev/null; }
+S88="88 75 150 89"
+stopsvc() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; [ -n "$FPID" ] && { kill "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; }; FPID=; rm -f "$SOCK"; }
+svc() {
+    stopsvc; : >"$LOG"
+    env SRS_BURNERD_TEST_EXT=d SRS_BURNERD_TEST_HEARTBEAT_MS=3000 "$@" LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$LOG" "$SBIN" >"$TMP/daemon.log" 2>&1 8>&- 9>&- &
+    DPID=$!
+    local i
+    for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && [ -S "$SOCK" ] && return 0; sleep 0.05; done
+    bad "the service did not start"; cat "$TMP/daemon.log"; return 1
+}
+fresh() {   # fresh [2ccd|nopm] [VAR=VALUE ...]: every core -10, the limits 88/75/150/89, boost on, no records, no locks, quiet kernel log, a new service
+    local kind=""
+    case "${1:-}" in 2ccd|nopm) kind=$1; shift ;; esac
+    stopsvc
+    machine "$([ "$kind" = 2ccd ] && echo 2ccd)"; cpufreq
+    if [ "$kind" = 2ccd ]; then   # the cpufreq tool writes one CCD: cores 4..7 go on a second one again
+        local c; for c in 4 5 6 7 12 13 14 15; do echo 1 >"$R/sys/devices/system/cpu/cpu$c/topology/die_id"; echo 1 >"$R/sys/devices/system/cpu/cpu$c/cache/index3/id"; done
+    fi
+    [ "$kind" = nopm ] || pmtab 88 75 150 89
+    rm -rf "$ST"; mkdir -p "$ST"; chmod 700 "$ST"
+    rm -f "$XDG_STATE_HOME"/srs/*.lock "$SRS_TEST_BENCH_LOCK" "$PKLOG" "$TMP/systemctl.log" "$TMP"/go-*
+    : >"$KM"; : >"$KK"; : >"$PKLOG"
+    conf admin; ini agreed
+    svc "$@"
+}
+status_json() { timeout 30 "$SRS" cpu-tune status --json </dev/null 2>/dev/null; }
+no_session() { status_json | python3 -I -c 'import json,sys; d=json.load(sys.stdin); s=d["cpu"].get("session"); sys.exit(0 if not s else 1)'; }
+lock_free() { python3 -I -c 'import fcntl, sys
+try:
+    f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError: sys.exit(1)
+except FileNotFoundError: pass' "$WLOCK"; }
+holdlock() {   # holdlock FILE TEXT: another process holds a lock file (K = its PID)
+    rm -f "$TMP/lock.ready"
+    python3 -I -c 'import fcntl, os, sys, time
+f = open(sys.argv[1], "w"); f.write("%d %s\n" % (os.getpid(), sys.argv[3])); f.flush()
+fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(120)' "$1" "$TMP/lock.ready" "$2" & K=$!
+    for _ in $(seq 1 40); do [ -e "$TMP/lock.ready" ] && break; sleep 0.1; done
+}
+unhold() { [ -n "$K" ] && { kill "$K" 2>/dev/null; wait "$K" 2>/dev/null; }; K=; }
+
+echo "== Xvfb and the private bus"
+Xvfb -displayfd 3 -screen 0 1600x1200x24 -nolisten tcp 3>"$TMP/xvfb.fd" >"$TMP/xvfb.log" 2>&1 & XPID=$!
+for i in $(seq 1 100); do [ -s "$TMP/xvfb.fd" ] && break; kill -0 "$XPID" 2>/dev/null || break; sleep 0.1; done
+dn=$(head -n1 "$TMP/xvfb.fd" 2>/dev/null | tr -cd '0-9')
+[ -n "$dn" ] || { bad "Xvfb did not start"; cat "$TMP/xvfb.log"; exit 1; }
+d=:$dn
+ok "Xvfb on its own free display ($d); bus: ${DBUS_SESSION_BUS_ADDRESS%%,*}"
+
+# start TAG [VAR=VALUE ...]: the window (--gui-open=cputune) in the background with the script $TMP/script-TAG (default signals)
+start() {
+    local tag=$1; shift
+    rm -f "$TMP/gui-$tag.log"
+    "$DFLSIG" INT,HUP,TERM env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_PKEXEC=$HERE/fake-pkexec.sh FAKE_PKEXEC_LOG=$PKLOG "$@" \
+        "SRS_TEST_CPW_SCRIPT=$TMP/script-$tag" "SRS_TEST_CPW_LOG=$TMP/gui-$tag.log" timeout 300 "$GUI" --gui-new --gui-open=cputune >"$TMP/gui-$tag.out" 2>&1 & GPID=$!
+    for i in $(seq 1 120); do [ -s "$TMP/gui-$tag.log" ] && return 0; kill -0 "$GPID" 2>/dev/null || break; sleep 0.25; done
+    bad "$tag: the CPU Tuning window never ran D's script (no pages, or the window ended)"
+    kill -9 "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null; GPID=
+    tail -5 "$TMP/gui-$tag.out" | sed 's/^/        /'
+}
+finish() {
+    local tag=$1
+    [ -n "$GPID" ] || return 0
+    wait "$GPID" 2>/dev/null; GRC=$?; GPID=
+    [ $GRC -lt 128 ] && [ $GRC != 124 ] || bad "$tag: the window ended by a signal or the time limit (exit $GRC)"
+    srs_glib_check "$TMP/gui-$tag.out" "$tag" || fail=1
+}
+gui() { start "$@"; finish "$1"; }
+srs_pid() { pgrep -P "$GPID" | head -1; }   # the window's own process (GPID is the timeout around it)
+blk() { awk -v n="$2" '$0 == "> mark " n {on=1; next} /^> mark /{on=0} on' "$1"; }
+has() { grep -qF -- "$2" "$1" && ok "$3" || { bad "$3 (no '$2')"; sed 's/^/        /' "$1" | head -60; }; }
+hasnt() { grep -qF -- "$2" "$1" && { bad "$3 ('$2' is there)"; sed 's/^/        /' "$1" | head -60; } || ok "$3"; }
+is() { [ "$1" = "$2" ] && ok "$3" || bad "$3 (got \"$1\", want \"$2\")"; }
+waitfor() { local i; for i in $(seq 1 $(( ${3:-15} * 5 ))); do grep -qF -- "$2" "$1" 2>/dev/null && return 0; sleep 0.2; done; return 1; }
+script() { cat >|"$TMP/script-$1"; }
+
+# ======================================================================================================================
+echo "== limits-page, no-double-limits (M6), shown-only (M9), width: the shipped window (C's window with D's pages)"
+fresh
+script lp <<'EOF'
+wait-view 30
+pause 2500
+dump
+quit
+EOF
+gui lp
+L=$TMP/gui-lp.log
+sj=$(status_json)
+want_rng() { python3 -I -c 'import json,sys; L=json.loads(sys.argv[1])["cpu"]["limits"]; k=sys.argv[2]
+lo=L["floor"][k]; hi=L["max"][k]
+if k == "tctl": hi = 89 if hi is None or hi > 89 else hi
+print("(%d .. %d%s)" % (lo, hi, "; only lower" if k == "tctl" else ""))' "$sj" "$1"; }
+has "$L" "lim PPT: start 88 W | now 88 W | set 88 | $(want_rng ppt) | input" "PPT: Start 88 W, Now 88 W, Set to 88, the range from the service's status"
+has "$L" "lim TDC: start 75 A | now 75 A | set 75 | $(want_rng tdc) | input" "TDC: 75 / 75, the service's range"
+has "$L" "lim EDC: start 150 A | now 150 A | set 150 | $(want_rng edc) | input" "EDC: 150 / 150, the service's range"
+has "$L" "lim Tctl: start 89 C | now 89 C | set 89 | $(want_rng tctl) | input" "Tctl: 89 / 89, only lower than its start value (no fused maximum, R-10)"
+has "$L" "bar: Live changes: none (BIOS values in use)" "the session bar: none (BIOS values in use)"
+has "$L" "back: hidden" "  ... and no Back button without a session"
+has "$L" "apply-limits: enabled" "Apply limits can be pressed"
+hasnt "$L" "vis: Package power limit (PPT)" "(M6) C's limit rows are hidden (each value once)"
+hasnt "$L" "vis: Boost (cpufreq)" "  ... and C's boost row"
+hasnt "$L" "vis: Fmax and the PBO scalar are shown with CPU writes (4.0)" "(M9) C's 'shown with CPU writes (4.0)' line is gone"
+has "$L" "vis: Your BIOS keeps the permanent values." "  ... C's BIOS line stays"
+is "$(grep -c '^vis: Now$' "$L")" 1 "(M6) one Now column on the Limits tab"
+is "$(grep -c '^vis: Package power (PPT)$' "$L")" 1 "(M6) the PPT limit is one row"
+has "$L" "shown-only inputs: 0" "(shown-only) Fmax and the PBO scalar have no input widget"
+has "$L" "shown-only: Boost override (Fmax): not read     PBO scalar: not read" "  ... both 'not read' (no PM field)"
+has "$L" "is expected to lock the boost clock on X3D CPUs; SRS never raises it" "  ... with the 'is expected to' wording"
+has "$L" "boost: on | input" "boost: on, from the kernel"
+has "$L" "epp: balance_performance | input" "EPP: balance_performance"
+w=$(sed -n 's/^window width: \([0-9]*\) (smallest \([0-9]*\), natural [0-9]*)$/\1 \2/p' "$L" | tail -1)
+[ -n "$w" ] && [ "${w% *}" -le 1600 ] && [ "${w#* }" -le 1600 ] && ok "(width) the window is ${w% *} pixels wide (smallest ${w#* }), at most 1600" || bad "window width '$w'"
+is "$(lsets)" 0 "nothing was written"; is "$(cfw)" 0 "  ... no cpufreq write"
+
+
+# ======================================================================================================================
+echo "== apply-limits: PPT 120, the bar says so; Back to BIOS values: 88 and none"
+fresh
+script al <<'EOF'
+wait-view 30
+pause 1500
+set PPT 120
+press apply-limits
+wait-open 60
+pause 1500
+mark a1
+dump
+back
+wait-closed 120
+pause 2500
+mark a2
+dump
+quit
+EOF
+gui al
+L=$TMP/gui-al.log
+blk "$L" a1 >"$TMP/a1"; blk "$L" a2 >"$TMP/a2"
+has "$TMP/a1" "bar: Live changes since " "the bar: Live changes since HH:MM"
+has "$TMP/a1" "PPT 120 W" "  ... PPT 120 W"
+has "$TMP/a1" "back: enabled" "  ... [Back to BIOS values] can be pressed"
+has "$TMP/a1" "lim PPT: start 88 W | now 120 W" "the Limits page: Start 88 W, Now 120 W (the PM table)"
+has "$TMP/a2" "bar: Live changes: none (BIOS values in use)" "after Back to BIOS values: none"
+has "$TMP/a2" "note: Back to BIOS values: the service confirmed the start values are back." "  ... the service confirmed it"
+has "$TMP/a2" "lim PPT: start 88 W | now 88 W" "  ... PPT reads 88 W again"
+is "$(lsetl | tr '\n' ' ')" "ppt 120 ppt 88 " "the made-up SMU: PPT 120, then PPT 88 (the return)"
+is "$(alllim)" "$S88" "every limit at its start value"
+no_session && ok "no session in the service's status" || bad "a session is still open"
+lock_free && ok "cpu-write.lock is free" || bad "cpu-write.lock still held"
+
+echo "== partial apply (decision 9): PPT written, TDC refused (state-unwritable): what WAS applied is shown, and Back to BIOS values returns it"
+fresh SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER=5
+script pa <<'EOF'
+wait-view 30
+pause 1500
+set PPT 120
+set TDC 80
+press apply-limits
+wait-note Applied before it stopped 60
+mark r1
+dump
+back
+wait-closed 120
+quit
+EOF
+gui pa
+blk "$TMP/gui-pa.log" r1 >"$TMP/r1"
+has "$TMP/r1" "Applied before it stopped: PPT 120 W (it goes back with Back to BIOS values)." "the note names what was applied and that it goes back"
+has "$TMP/r1" "Nothing more was sent" "  ... with the service's words"
+is "$(alllim)" "$S88" "  ... and every limit is back"
+
+# ======================================================================================================================
+echo "== window-close-returns: PPT 120 + boost off, then the window closes: the start values go back"
+fresh
+script wc <<'EOF'
+wait-view 30
+pause 1500
+set PPT 120
+press apply-limits
+wait-open 60
+boost off
+press apply-boost
+wait-note Set boost off 60
+mark w1
+dump
+close
+wait-note Back to BIOS values 120
+pause 500
+quit
+EOF
+gui wc
+L=$TMP/gui-wc.log
+blk "$L" w1 >"$TMP/w1"
+has "$TMP/w1" "PPT 120 W, boost off" "the bar: PPT 120 W, boost off"
+is "$(alllim)" "$S88" "after the close: every limit back"
+is "$(rd boost)" 1 "  ... boost back on"
+no_session && ok "  ... no session in status" || bad "  ... a session is still open"
+lock_free && ok "  ... cpu-write.lock is free" || bad "  ... cpu-write.lock still held"
+
+# ======================================================================================================================
+echo "== sigterm-gui: SIGTERM to srs-gui with a session: start values back, no CRITICAL, the lock free"
+fresh
+script st <<EOF
+wait-view 30
+pause 1500
+set PPT 120
+press apply-limits
+wait-open 60
+boost off
+press apply-boost
+wait-note Set boost off 60
+touch $TMP/go-st
+pause 60000
+EOF
+start st
+waitfor "$TMP/gui-st.log" "touch" 90 && for _ in $(seq 1 50); do [ -e "$TMP/go-st" ] && break; sleep 0.1; done
+pid=$(srs_pid); [ -n "$pid" ] && kill -TERM "$pid"
+wait "$GPID" 2>/dev/null; GPID=
+srs_glib_check "$TMP/gui-st.out" "sigterm" || fail=1
+has "$TMP/gui-st.out" "SRS-TEST: cpu writes: shutdown done" "SIGTERM: D's shutdown ran (off the main thread, waited for the end)"
+is "$(alllim)" "$S88" "  ... every limit back"; is "$(rd boost)" 1 "  ... boost back on"
+no_session && ok "  ... no session in status" || bad "  ... a session is still open"
+lock_free && ok "  ... cpu-write.lock is free" || bad "  ... cpu-write.lock still held"
+
+# ======================================================================================================================
+echo "== gui-hang (M17): SIGSTOP the window with PPT 120 + boost off: the service returns every value; SIGCONT: the bar says so"
+fresh
+script gh <<EOF
+wait-view 30
+pause 1500
+set PPT 120
+press apply-limits
+wait-open 60
+boost off
+press apply-boost
+wait-note Set boost off 60
+touch $TMP/go-gh
+wait-file $TMP/go-gh2 90
+wait-note The service ended the session 30
+mark h1
+dump
+quit
+EOF
+start gh
+for _ in $(seq 1 600); do [ -e "$TMP/go-gh" ] && break; sleep 0.1; done
+pid=$(srs_pid); kill -STOP "$pid"
+for _ in $(seq 1 100); do [ "$(alllim)" = "$S88" ] && [ "$(rd boost)" = 1 ] && break; sleep 0.2; done
+is "$(alllim)" "$S88" "stopped window: the service put every limit back (no heartbeat)"; is "$(rd boost)" 1 "  ... and boost"
+kill -CONT "$pid"; touch "$TMP/go-gh2"
+finish gh
+blk "$TMP/gui-gh.log" h1 >"$TMP/h1"
+has "$TMP/h1" "note: The service ended the session and put the start values back" "after SIGCONT the bar says the service put the start values back"
+has "$TMP/h1" "bar: Live changes: none (BIOS values in use)" "  ... and none is live"
+lock_free && ok "  ... cpu-write.lock is free" || bad "  ... cpu-write.lock still held"
+echo "== gui-hang (M17), the main loop alone hangs: the worker thread runs on, but no heartbeat goes out"
+fresh
+script gs <<'EOF'
+wait-view 30
+pause 1500
+set PPT 120
+press apply-limits
+wait-open 60
+stall 7000
+wait-note The service ended the session 30
+mark s1
+dump
+quit
+EOF
+gui gs
+has "$TMP/gui-gs.log" "note: The service ended the session and put the start values back" "a main loop that hangs 7 s: the heartbeat stops (it is driven from the main loop) and the service returns the values"
+is "$(alllim)" "$S88" "  ... every limit back"
+
+# ======================================================================================================================
+echo "== lock-held-by-window (M4): the window's session holds cpu-write.lock"
+fresh
+script lw <<EOF
+wait-view 30
+pause 1500
+set PPT 80
+press apply-limits
+wait-open 60
+touch $TMP/go-lw
+wait-file $TMP/go-lw2 120
+back
+wait-closed 60
+quit
+EOF
+start lw
+for _ in $(seq 1 600); do [ -e "$TMP/go-lw" ] && break; sleep 0.1; done
+out=$(timeout 60 "$SRS" co-search --yes --cores 1 </dev/null 2>&1)
+grep -qF "a live CPU setting session" <<<"$out" && ok "co-search refuses, naming a live CPU setting session" || bad "co-search: $out"
+out=$(timeout 60 "$SRS" cpu-tune set-boost --boost off --yes --for 1 </dev/null 2>&1)
+grep -qF "another SRS window or command holds a live CPU session" <<<"$out" && ok "cpu-tune set-boost refuses with the lock's words" || bad "cpu-tune: $out"
+touch "$TMP/go-lw2"; finish lw
+is "$(alllim)" "$S88" "every limit back"
+
+# ======================================================================================================================
+echo "== ask-bench-lock (M4): another process holds bench.lock: Apply asks, naming it; No writes nothing; Yes applies"
+fresh; sleep 120 & K=$!
+echo "$K Crypto Benchmark" >|"$SRS_TEST_BENCH_LOCK"
+script ab <<'EOF'
+wait-view 30
+pause 1500
+mark b0
+dump
+set PPT 80
+press apply-limits
+wait-dialog-title Another load is running 30
+mark b1
+dialog
+dialog-press No
+wait-idle 30
+mark b2
+dump
+set PPT 80
+press apply-limits
+wait-dialog-title Another load is running 30
+dialog-press Yes
+wait-open 60
+mark b3
+dump
+back
+wait-closed 60
+quit
+EOF
+gui ab
+L=$TMP/gui-ab.log
+blk "$L" b0 >"$TMP/b0"; blk "$L" b1 >"$TMP/b1"; blk "$L" b2 >"$TMP/b2"; blk "$L" b3 >"$TMP/b3"
+has "$TMP/b0" "is running: Apply asks first." "before Apply: the page says Apply asks first"
+has "$TMP/b0" "apply-limits: enabled" "  ... Apply is not greyed (Ask, not refuse)"
+has "$TMP/b1" "Crypto Benchmark" "Apply asks, naming the other load"
+has "$TMP/b1" "Change CPU settings anyway?" "  ... in the brief's words"
+has "$TMP/b2" "note: Not started - you chose not to change CPU settings" "No: not started"
+has "$TMP/b3" "PPT 80 W" "Yes: PPT 80 applied"
+is "$(lsetl | tr '\n' ' ')" "ppt 80 ppt 88 " "only the Yes wrote (PPT 80, then the return)"
+unhold; rm -f "$SRS_TEST_BENCH_LOCK"
+
+# ======================================================================================================================
+echo "== agreement-v2-dialog: I ACCEPT, then the administrator step with --accept-cpu-agreement=$V (the constant); nothing switched off"
+fresh; stopsvc; ini none; conf none; svc
+script ag <<'EOF'
+wait-view 30
+pause 1500
+mark g0
+dump
+set PPT 80
+press apply-limits
+wait-dialog 30
+mark g1
+dialog
+dialog-tick 0
+dialog-type 0 I ACCEPT
+dialog-press Unlock
+wait-dialog-title Administrator step 30
+mark g2
+dialog
+dialog-press Go on
+wait-idle 60
+mark g3
+dump
+quit
+EOF
+gui ag
+L=$TMP/gui-ag.log
+blk "$L" g0 >"$TMP/g0"; blk "$L" g1 >"$TMP/g1"; blk "$L" g2 >"$TMP/g2"; blk "$L" g3 >"$TMP/g3"
+has "$TMP/g0" "lim-info: Apply asks you to accept the CPU agreement (version $V) first." "no agreement: the page says Apply asks for it first"
+has "$TMP/g1" "dialog: Unlock CPU changes" "Apply opens A's agreement dialog"
+has "$TMP/g1" "text: Type I ACCEPT (in capital letters) to unlock:" "  ... the words to type"
+has "$TMP/g2" "dialog: Administrator step" "then the administrator step"
+is "$V" 2 "(the service's agreement version is 2: CPU_AGREEMENT_VERSION)"
+grep -qF -- "srs-burnerd --setup --accept-cpu-agreement=$V" "$PKLOG" && ok "the setup stand-in got srs-burnerd --setup --accept-cpu-agreement=$V" || bad "pkexec log: $(cat "$PKLOG")"
+[ ! -s "$TMP/systemctl.log" ] && ok "the fake systemctl log is EMPTY" || bad "systemctl was called: $(cat "$TMP/systemctl.log")"
+grep -q "^CPU Tuning Agreement=$V" "$INI" && ok "your own acceptance is saved (CPU Tuning Agreement=$V)" || bad "SRSDEF.ini: $(cat "$INI")"
+has "$TMP/g3" "still does not report the CPU agreement" "the stand-in changed nothing: not started, and why"
+is "$(lsets)" 0 "nothing was written"
+
+# ======================================================================================================================
+echo "== t_gui_greyed_reasons_d: each greys with its own line"
+gdump() { script "$1" <<'EOF'
+wait-view 30
+pause 1500
+dump
+quit
+EOF
+gui "$@"; }
+fresh; stopsvc
+gdump gr1
+has "$TMP/gui-gr1.log" "gate limits: Changes are greyed: SRS's GPU service is not set up or not running" "no service: the limits greyed, with the line"
+has "$TMP/gui-gr1.log" "apply-limits: greyed" "  ... Apply limits greyed"; has "$TMP/gui-gr1.log" "apply-boost: greyed" "  ... Apply (boost) greyed"
+has "$TMP/gui-gr1.log" "lim PPT: start 88 W | now 88 W" "  ... the window still reads (read-only and usable without the service)"
+has "$TMP/gui-gr1.log" "vis: Your BIOS keeps the permanent values." "  ... C's window is there"
+mkdir -p "$TMP/fakeroot"
+FAKE_ROOT=$TMP/fakeroot python3 -I "$HERE/fake-srs-burnerd.py" "$SOCK" "$TMP/fake.log" cpu17 >"$TMP/fake.out" 2>&1 8>&- 9>&- & FPID=$!
+for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.05; done
+gdump gr2
+has "$TMP/gui-gr2.log" "gate limits: Changes are greyed: the SRS service running is an older build without the PBO limits" "the v17 fake (an older service): limits greyed with the update line"
+has "$TMP/gui-gr2.log" "gate boost: Changes are greyed: this service has no boost status (an older one)" "  ... boost greyed with its line"
+stopsvc
+fresh 2ccd
+gdump gr3
+grep -q "^gate limits: Changes are greyed: .*CCD" "$TMP/gui-gr3.log" && ok "two CCDs: the limits greyed with the service's read-only reason" || bad "2ccd: $(grep '^gate' "$TMP/gui-gr3.log")"
+has "$TMP/gui-gr3.log" "apply-limits: greyed" "  ... Apply limits greyed"
+fresh; stopsvc; conf none; svc
+gdump gr4 SRS_TEST_PKEXEC=
+has "$TMP/gui-gr4.log" "gate limits: Changes are greyed: SRS's service has not been given the administrator's acceptance of the CPU agreement yet, and pkexec is not installed to ask for it. In a terminal: sudo /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=$V" "no administrator acceptance and no pkexec: greyed, with how to give it"
+fresh; ini none
+gdump gr5
+has "$TMP/gui-gr5.log" "lim-info: Apply asks you to accept the CPU agreement (version $V) first." "no agreement: its line (Apply asks; as the CO Search tab)"
+fresh; ini old
+gdump gr6
+has "$TMP/gui-gr6.log" "lim-info: Apply asks you to accept the CPU agreement (version $V) first." "a v1 agreement counts as none: its line"
+fresh nopm
+script gr7 <<'EOF'
+wait-view 30
+pause 1500
+set PPT 80
+press apply-limits
+wait-idle 60
+dump
+quit
+EOF
+gui gr7
+grep -qE "^(gate limits|note|lim-reason): .*(not available|PM table|cannot be read)" "$TMP/gui-gr7.log" && ok "limits not confirmed / not readable: the limits are refused with the service's reason, nothing sent" || bad "nopm: $(grep -E '^(gate|note|lim-reason)' "$TMP/gui-gr7.log")"
+is "$(lsets)" 0 "  ... no limit written"
+fresh
+script gr8 <<EOF
+wait-view 30
+pause 1500
+set PPT 80
+press apply-limits
+wait-open 60
+touch $TMP/go-g8
+wait-file $TMP/go-g8b 60
+pause 2500
+mark c1
+dump
+back
+wait-closed 60
+quit
+EOF
+start gr8
+for _ in $(seq 1 600); do [ -e "$TMP/go-g8" ] && break; sleep 0.1; done
+holdlock "$XDG_STATE_HOME/srs/core-cycler.lock" "core-cycler"; touch "$TMP/go-g8b"
+finish gr8; unhold; rm -f "$XDG_STATE_HOME/srs/core-cycler.lock"
+blk "$TMP/gui-gr8.log" c1 >"$TMP/c1"
+has "$TMP/c1" "gate limits: Change CPU settings between tests: a Core Cycler run is going" "a held core-cycler.lock: greyed with its line"
+has "$TMP/c1" "apply-limits: greyed" "  ... Apply limits greyed"
+has "$TMP/c1" "back: enabled" "  ... [Back to BIOS values] stays enabled for this window's own session"
+is "$(alllim)" "$S88" "  ... and Back put the values back"
+fresh
+"$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune set-boost --boost off --yes </dev/null >"$TMP/hold.out" 2>&1 & P=$!
+waitfor "$TMP/hold.out" "Holding these values" 30 || bad "the CLI hold did not start: $(cat "$TMP/hold.out")"
+gdump gr9
+has "$TMP/gui-gr9.log" "gate limits: Changes are greyed: live CPU changes are held by another SRS window or command" "cpu-write.lock held by a CLI hold: greyed with its line"
+has "$TMP/gui-gr9.log" "bar: Live changes: held by another SRS window or command" "  ... the bar says so"
+kill -TERM "$P"; wait "$P" 2>/dev/null; P=
+is "$(rd boost)" 1 "(the hold ended, boost back)"
+
+# ======================================================================================================================
+echo "== program-dialogs: a kernel-power program, CoolerControl on a raise, an SMU program on every limit change (M13)"
+fresh; mkdir -p "$R/proc/101"; printf 'power-profiles-\n' >"$R/proc/101/comm"; printf '/usr/lib/power-profiles-daemon\0' >"$R/proc/101/cmdline"
+script pp <<EOF
+wait-view 30
+pause 1500
+boost off
+press apply-boost
+wait-dialog-title A power settings program 30
+mark p1
+dialog
+dialog-press Stop it myself
+wait-idle 30
+mark p2
+dump
+touch $TMP/go-pp
+pause 500
+boost off
+press apply-boost
+wait-dialog-title A power settings program 30
+dialog-press Carry on
+wait-note Set boost off 60
+mark p3
+dump
+back
+wait-closed 60
+mark p4
+dump
+quit
+EOF
+start pp
+for _ in $(seq 1 600); do [ -e "$TMP/go-pp" ] && break; sleep 0.1; done
+w_pp=$(cfw)
+finish pp
+L=$TMP/gui-pp.log
+blk "$L" p1 >"$TMP/p1"; blk "$L" p2 >"$TMP/p2"; blk "$L" p3 >"$TMP/p3"; blk "$L" p4 >"$TMP/p4"
+has "$TMP/p1" "power-profiles-daemon" "the warning names power-profiles-daemon"
+has "$TMP/p1" "button: Stop it myself first" "  ... [Stop it myself first]"; has "$TMP/p1" "button: Carry on anyway" "  ... [Carry on anyway]"
+has "$TMP/p2" "note: Not started - you chose to stop power-profiles-daemon yourself first." "[Stop it myself first]: nothing changes"
+is "$w_pp" 0 "  ... no cpufreq write"
+has "$TMP/p3" "choices: power-profiles-daemon" "[Carry on anyway]: applied, and the choice is recorded"
+has "$TMP/p3" "boost off" "  ... boost off"
+has "$TMP/p4" "In that session you carried on with power-profiles-daemon running (your choice)." "  ... the report line names it after the end"
+rm -rf "$R/proc/101"
+fresh; mkdir -p "$R/proc/102"; printf 'coolercontrold\n' >"$R/proc/102/comm"; printf '/usr/bin/coolercontrold\0' >"$R/proc/102/cmdline"
+script cc <<'EOF'
+wait-view 30
+pause 1500
+set PPT 120
+press apply-limits
+wait-dialog-title CoolerControl and a higher limit 30
+mark k1
+dialog
+dialog-press Carry on
+wait-note Set PPT 120 60
+set PPT 80
+press apply-limits
+wait-note Set PPT 80 60
+mark k2
+dump
+back
+wait-closed 60
+quit
+EOF
+gui cc
+has "$TMP/gui-cc.log" "CoolerControl controls your CPU fans. Higher limits make more heat; check that its CPU fan curve follows the CPU temperature." "raising PPT beside CoolerControl: the note"
+is "$(grep -c '^dialog: CoolerControl and a higher limit' "$TMP/gui-cc.log")" 1 "  ... lowering (PPT 80) asks nothing"
+is "$(lsetl | tr '\n' ' ')" "ppt 120 ppt 80 ppt 88 " "  ... PPT 120, PPT 80, then the return"
+rm -rf "$R/proc/102"
+fresh; mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+script zt <<'EOF'
+wait-view 30
+pause 1500
+set PPT 80
+press apply-limits
+wait-dialog-title Another SMU program 30
+mark z1
+dialog
+dialog-press Carry on
+wait-dialog-title A limit change beside another SMU program 60
+mark z2
+dialog
+dialog-press Carry on
+wait-note Set PPT 80 60
+set PPT 70
+press apply-limits
+wait-dialog-title A limit change beside another SMU program 60
+mark z3
+dialog
+dialog-press Carry on
+wait-note Set PPT 70 60
+back
+wait-closed 60
+quit
+EOF
+gui zt
+L=$TMP/gui-zt.log
+blk "$L" z1 >"$TMP/z1"; blk "$L" z2 >"$TMP/z2"; blk "$L" z3 >"$TMP/z3"
+has "$TMP/z1" "ZenTune" "an SMU program (ZenTune): the warning at the first Apply names it"
+has "$TMP/z1" "A limit change while it runs can restart the PC at once" "  ... with the restart sentence (M13)"
+has "$TMP/z2" "Another SMU program is running (ZenTune). A limit change while it runs can restart the PC at once. Stop it first, or carry on?" "the limit change itself asks again (M13)"
+has "$TMP/z3" "A limit change while it runs can restart the PC at once. Stop it first, or carry on?" "  ... and again before the next limit Apply"
+is "$(lsetl | tr '\n' ' ')" "ppt 80 ppt 70 ppt 88 " "PPT 80, PPT 70, then the return"
+rm -rf "$R/proc/4242"
+
+# ======================================================================================================================
+echo "== epp-greyed: the 'performance' governor greys EPP with the reason"
+CFARGS=(governor=performance epp=performance); fresh; CFARGS=(governor=powersave epp=balance_performance)
+gdump ep
+has "$TMP/gui-ep.log" "| greyed | (greyed: the 'performance' governor holds EPP at performance)" "EPP greyed with the reason"
+
+# ======================================================================================================================
+echo "== quiet-countdown: a machine-check line greys Apply with a countdown; Back to BIOS values stays enabled"
+mceline() {   # mceline AGE_S >> FILE: the fixture's machine-check lines, stamped AGE_S before the made-up uptime (1000 s)
+    python3 -I - "$1" "$HERE/fixtures/mce-amd-zen4-decode.txt" <<'PY'
+import sys
+age = float(sys.argv[1]); t = int((1000 - age) * 1e6)
+lines = [l.rstrip("\n") for l in open(sys.argv[2]) if not l.startswith("#")][:8]
+for i, l in enumerate(lines):
+    print("6,%d,%d,-;%s" % (i + 900, t, l))
+PY
+}
+fresh
+script qc <<EOF
+wait-view 30
+pause 1500
+set PPT 80
+press apply-limits
+wait-open 60
+touch $TMP/go-qc
+wait-mce 30
+pause 300
+mark q1
+dump
+wait-quiet 30
+pause 1500
+mark q2
+dump
+back
+wait-closed 60
+quit
+EOF
+start qc
+for _ in $(seq 1 600); do [ -e "$TMP/go-qc" ] && break; sleep 0.1; done
+mceline 0 >>"$KM"
+finish qc
+blk "$TMP/gui-qc.log" q1 >"$TMP/q1"; blk "$TMP/gui-qc.log" q2 >"$TMP/q2"
+grep -qE "^lim-reason: A machine-check error was seen at [0-9]{2}:[0-9]{2}:[0-9]{2}: waiting [0-9]+ s$" "$TMP/q1" && ok "a machine-check line: Apply greyed with the countdown line" || bad "q1: $(grep -E '^(lim-reason|quiet)' "$TMP/q1")"
+has "$TMP/q1" "apply-limits: greyed" "  ... Apply limits greyed"
+has "$TMP/q1" "back: enabled" "  ... Back to BIOS values stays enabled"
+has "$TMP/q2" "apply-limits: enabled" "after the wait: Apply enabled again"
+echo "== quiet-before-window (M15): a machine-check line 5 s before the window opened greys the FIRST Apply"
+fresh
+mceline 5 >"$KK"
+script qb <<'EOF'
+wait-view 30
+pause 300
+mark k1
+dump
+wait-quiet 30
+pause 1500
+mark k2
+dump
+quit
+EOF
+gui qb SRS_TEST_CPUTUNE_QUIET_MS=14000
+blk "$TMP/gui-qb.log" k1 >"$TMP/k1"; blk "$TMP/gui-qb.log" k2 >"$TMP/k2"
+grep -qE "^lim-reason: A machine-check error was seen at .*: waiting [0-9]+ s$" "$TMP/k1" && ok "the kept log's line greys the first Apply with the countdown" || bad "k1: $(grep -E '^(lim-reason|quiet)' "$TMP/k1")"
+has "$TMP/k1" "apply-limits: greyed" "  ... Apply limits greyed"
+has "$TMP/k2" "apply-limits: enabled" "  ... enabled after the wait"
+: >"$KK"
+
+# ======================================================================================================================
+echo "== drift-line: a hand-changed value shows the yellow line; no write"
+fresh
+script dr <<EOF
+wait-view 30
+pause 1500
+boost off
+press apply-boost
+wait-note Set boost off 60
+touch $TMP/go-dr
+wait-file $TMP/go-dr2 60
+wait-drift 30
+mark d1
+dump
+touch $TMP/go-dr3
+wait-file $TMP/go-dr4 60
+back
+wait-closed 60
+quit
+EOF
+start dr
+for _ in $(seq 1 600); do [ -e "$TMP/go-dr" ] && break; sleep 0.1; done
+n0=$(cfw); echo 1 >"$CF/boost"; touch "$TMP/go-dr2"
+for _ in $(seq 1 600); do [ -e "$TMP/go-dr3" ] && break; sleep 0.1; done
+n1=$(cfw); touch "$TMP/go-dr4"
+finish dr
+blk "$TMP/gui-dr.log" d1 >"$TMP/d1"
+has "$TMP/d1" "drift: boost now reads 1 (SRS set 0)" "the drift line names the changed value"
+is "$n1" "$n0" "  ... no write while it was shown"
+
+# ======================================================================================================================
+echo "== crash-banner-d, crash-in-report: a three-kind earlier-boot record (core 3 CO -28, PPT 120 W, boost off)"
+fresh
+timeout 60 "$SRS" cpu-tune profile save pc --from now --yes </dev/null >/dev/null 2>&1
+PF=$PROFDIR/pc.srscpu
+sed -i -E 's/^ppt_w = .*/ppt_w = 120/; s/^boost = .*/boost = off/' "$PF"
+python3 -I - "$PF" <<'PY'
+import re, sys
+t = open(sys.argv[1]).read()
+t2 = re.sub(r'(?m)^(core ?3 *= *|core_3 *= *|3 *= *)-?\d+', lambda m: m.group(1) + "-28", t, count=1)
+open(sys.argv[1], "w").write(t2)
+PY
+grep -qE '(^|[^0-9])-28' "$PF" || bad "the profile has no core 3 line to edit: $(cat "$PF")"
+"$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune profile apply pc --yes </dev/null >"$TMP/papply.out" 2>&1 & P=$!
+waitfor "$TMP/papply.out" "Holding these values" 60 || bad "the profile hold did not start: $(cat "$TMP/papply.out")"
+kill -9 "$P"; wait "$P" 2>/dev/null; P=
+kill -9 "$DPID"; wait "$DPID" 2>/dev/null; DPID=
+printf '0123abcd-4567-89ab-cdef-000000004250\n' >"$R/proc/sys/kernel/random/boot_id"   # a restart: the BIOS values are back
+fakeco_all -10; pmtab 88 75 150 89; cpufreq
+svc
+SENT="The PC went down while SRS had set: core 3 CO -28, PPT 120 W, boost off. After a restart the BIOS values are back."
+script cb <<'EOF'
+wait-view 30
+wait-banner 30
+mark e1
+dump
+dismiss
+pause 300
+mark e2
+dump
+quit
+EOF
+gui cb
+blk "$TMP/gui-cb.log" e1 >"$TMP/e1"; blk "$TMP/gui-cb.log" e2 >"$TMP/e2"
+has "$TMP/e1" "banner: $SENT" "the crash banner names all three kinds"
+has "$TMP/e2" "banner: " "Dismiss: the banner goes"; hasnt "$TMP/e2" "banner: The PC" "  ... it is gone"
+# Problems and errors reads the journal: the service's own warning line at its start carries the same sentence
+python3 -I - "$TMP/daemon.log" "$TMP/journal" <<'PY'
+import json, sys
+out = open(sys.argv[2], "w")
+for i, l in enumerate(open(sys.argv[1])):
+    l = l.rstrip("\n")
+    if l.startswith("<4>srs-burnerd: ") or l.startswith("<3>srs-burnerd: "):
+        out.write(json.dumps({"MESSAGE": l.split(": ", 1)[1], "PRIORITY": l[1], "__REALTIME_TIMESTAMP": str((1764000100 + i) * 1000000), "SYSLOG_IDENTIFIER": "srs-burnerd"}) + "\n")
+PY
+: >"$TMP/kmsg-empty"
+SRS_TEST_EXPLAIN_KMSG=$TMP/kmsg-empty SRS_TEST_EXPLAIN_JOURNAL=$TMP/journal SRS_TEST_EXPLAIN_BOOT=1764000000 timeout 60 "$SRS" explain --json </dev/null >"$TMP/explain.json" 2>&1
+python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if any(sys.argv[2] in g.get("line", "") for g in d["groups"]) else 1)' "$TMP/explain.json" "$SENT" && ok "(crash-in-report) Problems and errors shows the same sentence (the service's journal line)" || bad "Problems and errors: $(head -c 1500 "$TMP/explain.json")"
+sed -n 's/^earlier-json: //p' "$TMP/e1" >"$TMP/earlier.json"
+if [ -s "$TMP/earlier.json" ] && [ -x "$UNIT" ]; then
+    "$UNIT" "$TMP/earlier.json" >"$TMP/unit.out" 2>&1
+    has "$TMP/unit.out" "Banner: $SENT" "(crash-in-report) the client's sentence from the service's own record equals the banner"
+    has "$TMP/unit.out" "When the PC went down: PPT 120 W, boost off." "(crash-in-report, CO-search record) A's earlier-boot sentence gets D's kinds through A's hook (IR-7)"
+else bad "no earlier-boot record in the dump, or no $UNIT"; fi
+
+srs_rt_check || fail=1
+[ $fail = 0 ] && echo "cpu-write-gui: ALL OK" || echo "cpu-write-gui: FAILED"
+exit $fail

@@ -12217,8 +12217,11 @@ href="#sections-tools--memory-test">tools.md</a>.</p>
 <p><strong>In plain words:</strong> one window (new in 4.0) that shows
 what the CPU is doing right now and what is holding it back: its power,
 current and temperature limits, the voltage and clock of every core, and
-whether the CPU has reported any machine-check errors. In this step it
-<strong>only reads</strong>; it changes no CPU setting.</p>
+whether the CPU has reported any machine-check errors. The
+<strong>Limits</strong> tab can also change the CPU's PBO limits, boost,
+the energy preference and the highest clock <strong>live</strong>: until
+you press <strong>Back to BIOS values</strong>, close the window or quit
+SRS, and never past a restart (see 9.27.4).</p>
 <p>Open: the <strong>Tools</strong> page -&gt; <strong>CPU
 Tuning...</strong>, or <code>srs-gui --gui-open=cputune</code>. One
 window at a time: opening it again brings it to the front. The tabs are
@@ -12375,18 +12378,86 @@ wrong result or a machine-check error is red; a stopped run, a step that
 did not run, a missing reading or machine checks that were not watched
 are orange, with the reason.</p>
 <h4 id="user-guide--9274-limits">9.27.4 Limits</h4>
-<p>What the CPU runs under now, read only. <strong>Package power limit
-(PPT)</strong>, <strong>Current limit (TDC)</strong>, <strong>Peak
-current limit (EDC)</strong> and <strong>Temperature limit
-(THM)</strong>, each with how much is in use ("55.5 W of 140 W (40 %)"),
-from the SMU's PM table; a limit SRS cannot trust (not confirmed for
-this PM table) says "not read (waits for a check on a real CPU)" and a
-PM table that was not read says "not read", never 0. Below them:
-<strong>Boost</strong>, the <strong>Energy preference (EPP)</strong> and
-the <strong>Highest clock allowed (scaling_max_freq)</strong>, from the
-cpufreq files. "Your BIOS keeps the permanent values." Nothing on this
-page changes the CPU; Fmax and the PBO scalar are shown with CPU writes
-(4.0).</p>
+<p><strong>In plain words:</strong> this tab shows the CPU's limits and
+lets you change some of them for a while. Every change is live: SRS's
+GPU service makes it, and the old value comes back when you press
+<strong>Back to BIOS values</strong>, close the window, quit SRS, or the
+PC restarts. Nothing is saved in the BIOS. "Your BIOS keeps the
+permanent values."</p>
+<p><strong>The session bar</strong> (at the top of Limits, Curve
+Optimizer and Profiles) says what SRS has changed now:</p>
+<ul>
+<li>"Live changes: none (BIOS values in use)": nothing is changed.</li>
+<li>"Live changes since 10:02: PPT 120 W, boost off" and <strong>Back to
+BIOS values</strong>: SRS's changes. The button is never greyed while
+this window holds the changes. It puts every changed value back to its
+start value. With a limit changed this can take up to a minute and a
+half.</li>
+<li>"Changed since SRS set it: ..." (yellow): another program, or a
+sleep, changed a value SRS had set. SRS only shows it.</li>
+<li>"Live changes: held by another SRS window or command": another SRS
+window or <code>sysreport-search cpu-tune</code> holds them. End them
+there.</li>
+<li>After a crash or a power cut while SRS had changed something, a red
+banner says what: "The PC went down while SRS had set: core 3 CO -28,
+PPT 120 W, boost off. After a restart the BIOS values are back."
+<strong>Dismiss</strong> hides it. SRS's service writes the same
+sentence to the system log, so <strong>Problems and errors</strong>
+shows it too.</li>
+</ul>
+<p><strong>PBO limits (live; gone after a restart).</strong> One row
+each for <strong>Package power (PPT)</strong>, <strong>Current,
+sustained (TDC)</strong>, <strong>Current, peak (EDC)</strong> and
+<strong>Temperature limit (Tctl)</strong> (the Monitor's "THM"). The
+columns are <strong>Start (BIOS)</strong> (the value before SRS changed
+anything), <strong>Now</strong> (read from the PM table) and <strong>Set
+to</strong> (the number you want). After each row is its range, for
+example "(40 .. 1000)". The range comes from SRS's service, never from
+the window. Tctl can only go lower than its start value: SRS reads no
+fused maximum on this CPU. Press <strong>Apply limits</strong>.</p>
+<p><strong>Boost &amp; power plan.</strong> <strong>Boost</strong> on or
+off, the <strong>EPP</strong> (energy preference) and the
+<strong>Highest clock</strong> of all cores (in the kernel's MHz, with
+the real MHz at your base clock next to it), or of one core with
+<strong>Edit...</strong>. Press <strong>Apply</strong>. With the
+<code>performance</code> governor the EPP list is greyed: that governor
+holds EPP at "performance".</p>
+<p><strong>Shown only (SRS does not change these).</strong> Boost
+override (Fmax) and the PBO scalar. This CPU's PM table has no field SRS
+reads for them, so both say "not read". AMD is expected to lock the
+boost clock on X3D CPUs; SRS never raises it.</p>
+<p><strong>The first Apply.</strong> SRS asks before anything
+changes:</p>
+<ol type="1">
+<li>The CPU agreement, once (tick the box and type I ACCEPT). Then the
+administrator step, once for this PC: the system asks for the
+administrator password and runs
+<code>srs-burnerd --setup --accept-cpu-agreement=2</code>. It switches
+nothing off.</li>
+<li>A warning for each program that could clash: another SMU program
+(such as ZenTune), a program that changes the kernel's power settings
+(such as power-profiles-daemon), and CoolerControl when you raise a
+limit. Each offers <strong>Stop it myself first</strong> (nothing
+changes) or <strong>Carry on anyway</strong> (your choice is shown in
+the bar and said when the changes end). Beside another SMU program a
+limit change can restart the PC at once, so SRS asks again before every
+limit change.</li>
+<li>If another program's benchmark is running, SRS asks "... is running.
+Change CPU settings anyway?".</li>
+<li>After a machine-check error SRS waits 15 seconds: Apply is greyed
+with "A machine-check error was seen at 10:42:07: waiting 15 s". This
+also counts an error from just before you opened the window.</li>
+</ol>
+<p><strong>When Apply is greyed</strong> a line under it says why: SRS's
+GPU service is not running or is an older one, this CPU is read-only for
+SRS, the administrator's acceptance is missing and pkexec is not
+installed, another SRS load is running ("Change CPU settings between
+tests"), or another SRS window or command holds live changes. Back to
+BIOS values is never greyed for your own changes.</p>
+<p><strong>If SRS stops answering.</strong> The window tells SRS's
+service every second that it is still there. If the window hangs or is
+killed, the service puts the start values back by itself within about 20
+seconds. SIGTERM, SIGHUP and SIGINT end the changes first.</p>
 <h4 id="user-guide--9275-curve-optimizer">9.27.5 Curve Optimizer</h4>
 <p>The Curve Optimizer value of every core, read from the CPU by SRS's
 GPU service (the same read as the Per core tab and the Core Cycler, <a
@@ -51067,6 +51138,146 @@ not the log was read completely); 3: not checked, or not read completely
 error seen; 0: the log was read completely and holds none; 2: a bad
 option or no subcommand. <code>--follow</code> ended by Ctrl+C or
 SIGTERM exits by the same rule (1 once errors were seen).</p>
+<h3
+id="cli-reference--cpu-tune---live-cpu-settings-co-pbo-limits-boost-epp-highest-clock-40"><code>cpu-tune</code>
+- live CPU settings: CO, PBO limits, boost, EPP, highest clock
+(4.0)</h3>
+<p>New in 4.0. <strong>It changes the CPU.</strong> Every value goes
+through SRS's GPU service (<code>srs-burnerd</code>): the service writes
+it, reads it back and puts the start values back. The command only asks.
+It needs the CPU agreement (<code>cpu-tune agree</code>, the same
+agreement as <code>co-search agree</code>). It writes only on a Zen 4
+desktop Ryzen 7000 (Raphael) with one CCD and all 8 cores; anywhere else
+it says why and writes nothing. <strong>Use at your own risk: a bad
+value can crash or restart the PC.</strong></p>
+<pre><code>sysreport-search cpu-tune status [--json]
+sysreport-search cpu-tune agree [--show | --withdraw]
+sysreport-search cpu-tune set-co CORE=VALUE[,CORE=VALUE...] | all=VALUE [--for MINUTES] [COMMON]
+sysreport-search cpu-tune set-limits [--ppt W] [--tdc A] [--edc A] [--tctl C] [--for MINUTES] [COMMON]
+sysreport-search cpu-tune set-boost [--boost on|off] [--epp WORD] [--max-mhz N [--core C]] [--for MINUTES] [COMMON]
+sysreport-search cpu-tune profile list | show NAME | compare NAME | save NAME [--from now|start] | apply NAME | rename OLD NEW | delete NAME
+sysreport-search cpu-tune check-write co CORE | boost [--core C] | limits [COMMON]
+COMMON = [--ignore-smu-tool] [--ignore-pstate-tool] [--ignore-cooler] [--ack-crash] [--accept-current-co]
+         [--accept-current-boost] [--accept-current-limits] [--no-mce-watch-ok] [--yes]</code></pre>
+<p>A change lives only while a session holds it. So <code>set-co</code>,
+<code>set-limits</code>, <code>set-boost</code> and
+<code>profile apply</code> <strong>hold in the foreground</strong>: they
+print what was set and what was read back, then "Holding these values.
+Ctrl+C (or --for) puts the start values back." At the end (Ctrl+C,
+SIGTERM, <code>--for</code>, or 24 hours) the start values go back and
+every value is read again. A stopped or hung command stops its
+heartbeat, and the service then puts the start values back by
+itself.</p>
+<table>
+<thead>
+<tr>
+<th>Option / word</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>status</code></td>
+<td>Only reads. Your agreement, what may be changed (CO, boost, limits)
+and why not, the values now, the session, the last return, an earlier
+boot's session, programs found. The limits: now (the PM table as you
+read it), the open session's start values, the highest and lowest values
+the service allows, and "Tctl: only lower than its start value". Fmax
+and the PBO scalar are not read (no PM field).</td>
+</tr>
+<tr>
+<td><code>set-limits</code></td>
+<td>The PBO limits: <code>--ppt</code> watts, <code>--tdc</code> and
+<code>--edc</code> amperes, <code>--tctl</code> degrees C. All in one
+request; the service writes them in the order PPT, TDC, EDC, Tctl and
+reads all four back after each. Each limit stays between its lowest and
+highest value. <strong>Tctl only goes lower</strong> than its start
+value: SRS reads no fused maximum (Tjmax) on this CPU.</td>
+</tr>
+<tr>
+<td><code>check-write limits</code></td>
+<td>A small first check: each limit <strong>one small step
+down</strong>, one at a time (PPT -10 W, TDC -5 A, EDC -5 A, Tctl -1 C).
+All four are read back after each step. The raw words follow each step,
+and a failed step too: the PM table's four limits, not rounded, with
+each float's 32-bit word (<code>PPT 78.000 W (0x429C0000)</code>), and
+the service's whole answer. Then 2 s idle, then all back. A step that
+would go below a limit's lowest value is skipped and said; when every
+limit is skipped it exits 2 ("nothing was checked"). It never raises a
+limit.</td>
+</tr>
+<tr>
+<td><code>--ignore-smu-tool</code></td>
+<td>Carry on although another program that sends SMU commands (ZenTune,
+ZenSMU, RyzenAdj) runs. For a <strong>limit</strong> change this is
+asked again before <strong>every</strong> change: "Another SMU program
+is running (ZenTune). A limit change while it runs can restart the PC at
+once. Stop it first, or carry on?" In a terminal you type CARRY ON
+instead.</td>
+</tr>
+<tr>
+<td><code>--ignore-cooler</code></td>
+<td>Raise a limit above its start value although CoolerControl runs or
+is enabled. The warning: "CoolerControl controls your CPU fans. Higher
+limits make more heat; check that its CPU fan curve follows the CPU
+temperature." In a terminal you type CARRY ON instead. Lowering a limit
+needs nothing.</td>
+</tr>
+<tr>
+<td><code>--accept-current-limits</code></td>
+<td>Answers only the limits question: a limit still reads the last
+session's test value (the PC did not reset it, for example after a
+kexec). The values the CPU has now become the start values. It is the
+limits' own answer to the service (<code>accept_current_limits</code>):
+the CO and boost answers never accept the limits. In a terminal you type
+CONTINUE instead.</td>
+</tr>
+<tr>
+<td><code>--accept-current-co</code>,
+<code>--accept-current-boost</code></td>
+<td>The same, for the CO question and the boost question.</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>Start without the YES question. It never accepts the agreement and
+never answers a program warning or a machine-check warning.</td>
+</tr>
+</tbody>
+</table>
+<p>Limits that are not there: when the SRS service is an older build
+(its status lacks the word <code>cpu-limits-tune-v1</code>), when it
+cannot read the PM table, or when this CPU's limits are read only, a
+limit command says "limits are not available" with the reason and sends
+nothing (exit 2). CO and boost still work in such a session.</p>
+<p>A request cut short: when one limit was written and the next was
+refused, the command prints what was applied before it stopped. That
+limit goes back with the session's return, like every other value.</p>
+<p>Timing: on a real PC each limit takes about 2 s to read back (the PM
+table is read at most once a second). A change of all four limits can
+take 10 s or more. The command waits up to 119 s for a change of one
+limit and 164 s for four: 15 s plus 15 s per limit for the change, plus
+up to 89 s for the return the service runs before it answers a safety
+stop. The end waits up to 89 s when a limit was changed (the service may
+write all four back, each read back).</p>
+<p>Questions in the middle of a session (CoolerControl, the SMU program,
+the limits question) keep the session's heartbeat going while you think,
+so a slow answer never loses the session. Declining one sends nothing;
+the start values go back.</p>
+<p>Profiles carry the limits: <code>profile save</code> writes them
+(from now, or the session's start values with
+<code>--from start</code>), and <code>profile compare</code> shows them
+now and, while a session is open, at its start.</p>
+<p>Exit codes, checked in this order: <strong>4</strong> = the start
+values are NOT confirmed back (restart the PC); <strong>3</strong> = a
+safety stop (the service put the start values back); <strong>1</strong>
+= refused (the service's words), a load is running, or another command
+holds a live CPU session; <strong>2</strong> = not started or a usage
+error (no agreement, a question that needs a terminal or its flag,
+limits not available, a read-only CPU); <strong>0</strong> = held (or
+the check ran) and the start values are back.</p>
+<pre><code>sysreport-search cpu-tune status
+sysreport-search cpu-tune set-limits --ppt 120 --for 10 --yes      # PPT 120 W for ten minutes, then back
+sysreport-search cpu-tune check-write limits --yes                 # each limit one small step down, then back</code></pre>
 <h3 id="cli-reference--bench---dhrystone-and-whetstone"><code>bench</code> - Dhrystone
 and Whetstone</h3>
 <pre><code>sysreport-search bench MODE [--seconds S] [--yes]</code></pre>
@@ -51868,19 +52079,19 @@ anything else gives 14. A process killed by a signal it cannot catch has
 no exit code of its own: treat that as a crash of the test.</p>
 <p>The result object (one line; shown wrapped here, with example values
 from an older version, SRS 2.6.0):</p>
-<div class="sourceCode" id="cli-reference--cb67"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb67-1"><a href="#cli-reference--cb67-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
-<span id="cli-reference--cb67-2"><a href="#cli-reference--cb67-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb67-3"><a href="#cli-reference--cb67-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb67-4"><a href="#cli-reference--cb67-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
-<span id="cli-reference--cb67-5"><a href="#cli-reference--cb67-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
-<span id="cli-reference--cb67-6"><a href="#cli-reference--cb67-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
-<span id="cli-reference--cb67-7"><a href="#cli-reference--cb67-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
-<span id="cli-reference--cb67-8"><a href="#cli-reference--cb67-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb67-9"><a href="#cli-reference--cb67-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb67-10"><a href="#cli-reference--cb67-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
-<span id="cli-reference--cb67-11"><a href="#cli-reference--cb67-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb67-12"><a href="#cli-reference--cb67-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_records_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cli-reference--cb69"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb69-1"><a href="#cli-reference--cb69-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
+<span id="cli-reference--cb69-2"><a href="#cli-reference--cb69-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb69-3"><a href="#cli-reference--cb69-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb69-4"><a href="#cli-reference--cb69-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
+<span id="cli-reference--cb69-5"><a href="#cli-reference--cb69-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
+<span id="cli-reference--cb69-6"><a href="#cli-reference--cb69-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
+<span id="cli-reference--cb69-7"><a href="#cli-reference--cb69-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
+<span id="cli-reference--cb69-8"><a href="#cli-reference--cb69-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb69-9"><a href="#cli-reference--cb69-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb69-10"><a href="#cli-reference--cb69-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
+<span id="cli-reference--cb69-11"><a href="#cli-reference--cb69-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb69-12"><a href="#cli-reference--cb69-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_records_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -53024,14 +53235,15 @@ back" when one was open, and drops the <code>cpu-co-session</code> /
 / EDC take 10 .. 1000 (defaults 1000 W / 500 A / 500 A); above the
 default (TDC and EDC only) it shows the strong warning and needs
 <code>--i-accept-the-risk</code>, a lower value needs nothing. Tctl
-takes 60 .. 115, never needs the flag, and the service never lets it go
-above the CPU's fused maximum (read when a CPU session begins; no line =
-the fused maximum). The floors are fixed in the program (40 W / 30 A /
-40 A / 60 C): a value below one is refused, and a <code>cpu.conf</code>
-holding one is not trusted. <code>default</code> removes the line. These
-commands and <code>--limits</code> send nothing to the SMU.
-<code>--limits</code> also prints <code>co-ceiling 0 (fixed)</code>;
-<code>--remove</code> keeps these lines</td>
+takes 60 .. 115, never needs the flag, and a CPU session sets Tctl only
+lower than its value when the session begins (SRS reads no fused maximum
+on this CPU; no line = no bound but that). The floors are fixed in the
+program (40 W / 30 A / 40 A / 60 C): a value below one is refused, and a
+<code>cpu.conf</code> holding one is not trusted. <code>default</code>
+removes the line. These commands and <code>--limits</code> send nothing
+to the SMU. <code>--limits</code> also prints
+<code>co-ceiling 0 (fixed)</code>; <code>--remove</code> keeps these
+lines</td>
 </tr>
 <tr>
 <td><code>--paths</code></td>
@@ -53072,18 +53284,20 @@ unknown field or method is refused by name):</p>
 <code>protocol_major</code> 1, <code>protocol_minor</code> 9 (4.0; a
 client checks the minor it needs - <code>&gt;= 7</code> for the CPU CO
 session, <code>&gt;= 8</code> for the CPU reads, <code>&gt;= 9</code>
-for boost - and the capability words), <code>capabilities</code>
-(<code>srs-burnerd-v1</code>, <code>gpu-capabilities-v1</code>,
-<code>gpu-telemetry-v1</code>, <code>amd-tuning-v1</code>,
-<code>amd-lact-gate-v1</code>, <code>amd-sclk-ceiling-v1</code>,
-<code>amd-limits-file-v1</code>, <code>gpu-reset-defaults-v1</code>,
-<code>tuning-session-v1</code>, <code>gpu-reset-events-v1</code>,
-<code>start-values-v1</code>, <code>boot-profile-v1</code>,
-<code>fan-curve-v1</code>, <code>nvidia-tuning-v1</code>,
-<code>cpu-co-read-v1</code>, <code>cpu-co-tune-v1</code>,
-<code>cpu-pm-read-v1</code>, <code>umc-read-v1</code>,
-<code>msr-read-v1</code>, <code>ec-read-v1</code>,
-<code>cpu-boost-tune-v1</code>), <code>mode</code> (<code>tuning</code>
+for boost; the limits came later inside 1.9, so check
+<code>cpu-limits-tune-v1</code> for them - and the capability words),
+<code>capabilities</code> (<code>srs-burnerd-v1</code>,
+<code>gpu-capabilities-v1</code>, <code>gpu-telemetry-v1</code>,
+<code>amd-tuning-v1</code>, <code>amd-lact-gate-v1</code>,
+<code>amd-sclk-ceiling-v1</code>, <code>amd-limits-file-v1</code>,
+<code>gpu-reset-defaults-v1</code>, <code>tuning-session-v1</code>,
+<code>gpu-reset-events-v1</code>, <code>start-values-v1</code>,
+<code>boot-profile-v1</code>, <code>fan-curve-v1</code>,
+<code>nvidia-tuning-v1</code>, <code>cpu-co-read-v1</code>,
+<code>cpu-co-tune-v1</code>, <code>cpu-pm-read-v1</code>,
+<code>umc-read-v1</code>, <code>msr-read-v1</code>,
+<code>ec-read-v1</code>, <code>cpu-boost-tune-v1</code>,
+<code>cpu-limits-tune-v1</code>), <code>mode</code> (<code>tuning</code>
 / <code>read-only</code>), <code>agreement_version</code>,
 <code>agreement_accepted</code>, <code>writes_locked</code>
 (<code>null</code>, or <code>code</code> and <code>why</code>);
@@ -53182,8 +53396,10 @@ field, and there is no CO write</td>
 <tr>
 <td><code>{"method":"cpu_co_session_begin"}</code> (optional
 <code>co_floor</code> -50 .. 0, <code>ignore_smu_tool</code>,
-<code>accept_current</code>; 4.0, chain A; protocol 1.7,
-<code>cpu-co-tune-v1</code>)</td>
+<code>accept_current</code>, and chain D's
+<code>accept_current_limits</code> (the limits' own answer to
+<code>cpu-limits-not-reset</code>, see <code>cpu_limits_set</code>);
+4.0, chain A; protocol 1.7, <code>cpu-co-tune-v1</code>)</td>
 <td>begins the one CPU CO session (separate from the GPU's tuning
 session). Refused, in this order: <code>no-cpu-agreement</code> /
 <code>cpu-conf-bad</code> (nothing touches the SMU before these),
@@ -53399,13 +53615,14 @@ boost / EPP / a highest clock and the kernel still shows those test
 values, or they cannot be compared now; begin again with
 <code>"accept_current":true</code> to keep the current values -,
 <code>boost-read-only</code> or <code>state-unwritable</code>), and
-<code>limits</code> null until the limits step. The return (end, safety
-stop, watchdog, restart, retries; no client request) is CO first, then
-the clocks: the highest clocks that differ from their start, EPP, boost,
-a settle (up to 1 s per try, a failed read never counts, a missing
-nominal clock makes the try not clean), the highest clocks still off
-once more; up to 3 tries; <code>last_return.kinds</code> =
-<code>{"kind":"co"}</code>, then
+<code>limits</code> (see <code>cpu_limits_set</code>). The return (end,
+safety stop, watchdog, restart, retries; no client request) is CO first,
+then the limits (see <code>cpu_limits_set</code>), then the clocks: the
+highest clocks that differ from their start, EPP, boost, a settle (up to
+1 s per try, a failed read never counts, a missing nominal clock makes
+the try not clean), the highest clocks still off once more; up to 3
+tries; <code>last_return.kinds</code> = <code>{"kind":"co"}</code>, then
+<code>{"kind":"lim",...}</code> when the session has a limits part, then
 <code>{"kind":"boost","ok","tries","touched"[,"why"][,"saved":false]}</code>;
 a failed kind says "restart the PC to get the BIOS values back" and does
 not stop the others. <code>status</code> "cpu" gains <code>boost</code>
@@ -53418,6 +53635,92 @@ and <code>cur</code> as
 <code>touched</code>, <code>start</code>, <code>cur</code>,
 <code>write</code>). Nothing is written at start; there is no boot apply
 for any CPU value</td>
+</tr>
+<tr>
+<td><code>{"method":"cpu_limits_set","session":"...",...}</code> (at
+least one of <code>ppt_w</code> 1 .. 5000, <code>tdc_a</code> 1 .. 2000,
+<code>edc_a</code> 1 .. 2000, <code>tctl_c</code> 30 .. 115;
+<code>ignore_smu_tool</code>; 4.0, chain D; protocol 1.9,
+<code>cpu-limits-tune-v1</code>)</td>
+<td>The PBO limits (PPT watts, TDC and EDC amperes, Tctl degrees C) in
+the SAME CPU session as the CO and boost, through the SMU's limit
+messages (Zen 4 Raphael only). <code>cpu_co_session_begin</code> answers
+<code>limits</code>: the four start values read from the PM table
+(<code>ppt</code>, <code>tdc</code>, <code>edc</code>,
+<code>tctl</code>), <code>tjmax</code> <code>null</code> with
+<code>tjmax_source</code> <code>"none"</code> (this CPU's PM table has
+no fused maximum SRS reads, so Tctl is only ever lowered),
+<code>max</code> (the administrator's maxima from <code>cpu.conf</code>;
+Tctl never above its start value), <code>floor</code> (40 W, 30 A, 40 A,
+60 C), <code>read_only</code> (limits SRS will not change); or
+<code>null</code> with <code>limits_why</code> and
+<code>limits_code</code> (<code>limits-read-only</code>: no confirmed
+limit message; <code>limits-unreadable</code>: no driver, a PM table
+version SRS does not know - the table is then not read at all - or a
+limit out of range; <code>cpu-limits-not-reset</code>: an earlier boot's
+session had changed the limits and ANY limit it changed still reads its
+test value (a partial reset asks too) - the PC did not reset them, as
+after a kexec; restart the PC, or begin again with
+<code>"accept_current_limits":true</code> to keep the current values as
+the start values - <code>accept_current</code> does not answer this one
+and does not clear the limits evidence, so each record has its own
+answer; <code>state-unwritable</code>). The limits part does not depend
+on the boost part: a session whose <code>boost</code> is
+<code>null</code> can still change limits. A maximum of 0 is never "no
+maximum": nothing above the start value. Every check before any write.
+Refused with nothing written: <code>no-session</code>,
+<code>not-yours</code>, <code>cpu-session-returning</code>,
+<code>no-cpu-agreement</code> (the agreement of THIS build, version 2;
+version 1 unlocks no limit), <code>limits-read-only</code>,
+<code>limits-unreadable</code>, <code>outside-limits</code> ("PPT 39 W
+is outside the limits for it: lowest 40 W, highest 1000 W ..."; a
+limit's own start value is always allowed; Tctl "only lower than the
+start value"), <code>smu-tool-new</code>, <code>smu-tool-running</code>
+(the session began beside an SMU program that still runs: "a limit
+change while it runs can restart the PC at once" - asked again before
+EVERY limit change; <code>"ignore_smu_tool":true</code> carries on for
+that change), <code>smu-tool-locked</code>,
+<code>state-unwritable</code> (after a limit of the same request was
+already written, the refusal carries <code>applied</code> - the four
+limits as read back - and says "Nothing more was sent"). Then each limit
+in the order PPT, TDC, EDC, Tctl (one already at its value is skipped):
+the record synced first (<code>lim_touched</code> 1,
+<code>lim_write</code> such as <code>ppt:120</code>), the limit message,
+ALL FOUR limits read back from the PM table (two agreeing real reads;
+every 50 ms for up to 1 s, at least one whole read; the PM table is read
+at most once a second, so on a real PC a read-back waits about 2 s per
+limit). A value outside the PM table's range never matches. Any
+difference in any of the four (a firmware clamp too) or a set error ends
+the session: <code>readback-mismatch</code> / <code>write-failed</code>,
+<code>returned</code>, <code>differs</code> (<code>what</code>,
+<code>want</code>, <code>got</code>; <code>got</code> <code>null</code>
+when not read), <code>kinds</code>. Answer:
+<code>{"limits":{"ppt","tdc","edc","tctl"}}</code> as read back. The
+return puts the limits back after the CO and before the clocks: each
+limit whose read value differs from its start (one SRS did not ask for
+too), each write read back on all four, up to 3 tries, only the start
+values; <code>last_return.kinds</code> gains
+<code>{"kind":"lim","ok","tries"[,"skipped":true][,"why"][,"saved":false]}</code>
+between <code>co</code> and <code>boost</code>. The record gains its own
+limits tier: <code>lim_start</code>, <code>lim_cur</code>,
+<code>lim_touched</code>, <code>lim_write</code> (all or none, with or
+without the boost lines; a record without them means "limits not
+touched"); an earlier boot's tier that changed a limit is kept as
+evidence (<code>cpu-limits-prev</code>) for the next begin's
+<code>cpu-limits-not-reset</code> check (cleared by its owner's or
+root's <code>accept_current_limits</code>, never by
+<code>accept_current</code>). <code>status</code> "cpu" gains
+<code>limits</code> (<code>write</code> ok / read-only,
+<code>why</code>, <code>max</code> with <code>tctl</code>
+<code>null</code> for no line, <code>floor</code>, <code>tjmax</code>
+<code>null</code>, <code>tjmax_source</code> <code>"not-read-yet"</code>
+before the first session of this service run, then <code>"none"</code>,
+<code>start</code> and <code>cur</code> or <code>null</code>);
+<code>earlier_boot</code> gains <code>limits</code> (<code>null</code>,
+or <code>touched</code>, <code>start</code>, <code>cur</code>,
+<code>write</code>). No SMU "get" message; status,
+<code>earlier_boot</code> and <code>--limits</code> never read the PM
+table</td>
 </tr>
 <tr>
 <td><code>{"method":"gpu_vf_snapshot","pci":"..."}</code></td>

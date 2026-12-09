@@ -40,6 +40,7 @@
 #include "memtest.h"   /* mtest_active: one load at a time */
 #include "load_gate.h"   /* lg_ask(LG_MEMTEST): another SRS's benchmark is asked about */
 #include "cpu_tuning_gui.h"   /* 4.0: the CPU Tuning window */
+void cpw_shutdown(void) __attribute__((weak));   /* 4.0 D (cpw_gui.h): weak, so C's test builds without D's pages link */
 #include "cycler.h"   /* cc_active: one load at a time */
 #include <glib-unix.h>   /* g_unix_signal_add: SIGTERM / SIGHUP / SIGINT end a Core Cycler run as Stop does */
 #include "gpu_tune_run.h"   /* gtr_running: an SRS Burner search (the Core Cycler waits for it) */
@@ -7513,6 +7514,7 @@ static gboolean on_quit_signal(gpointer d)
         ctw_checks_stop();   /* 4.0 C: a CPU check of the CPU Tuning window ends as Stop ends it (its record says "stopped") */
         perf_tray_shutdown();   /* take the meter icons off the tray */
     }
+    if (cpw_shutdown) cpw_shutdown();   /* 4.0 D: a live CPU session of the CPU Tuning window ends (start values back, cpu-write.lock freed); nothing without one */
     fflush(NULL);
     signal(sig, SIG_DFL);
     raise(sig);
@@ -9335,6 +9337,7 @@ int main(int argc, char **argv)
     cycler_tab_shutdown();   /* 3.2: a Core Cycler Stop under way ends first, so its record says "stopped" */
     co_search_tab_shutdown();   /* 4.0 A: so does a CO search */
     memtest_tab_shutdown();   /* 4.0: the same for Memory Test */
+    if (cpw_shutdown) cpw_shutdown();   /* 4.0 D: a live CPU session ends (start values back) before the CPU Tuning window goes */
     ctw_shutdown();   /* 4.0: the CPU Tuning window's sampler stops */
     ctw_exit_offer();   /* 4.0: an ec_sys SRS loaded: Unload it? (only SRS's own marker) */
     perf_tray_shutdown();   /* take the meter icons off the tray */

@@ -111,10 +111,15 @@ POWER    := power.c power_src.c power_model.c power_db.c power_rates.c
 POWERHDR := power.h power_src.h power_model.h power_db.h power_rates.h power_rates_data.inc
 # the GTK GUI's own extra sources (main window: sortable tables, tab lineups, startup manager)
 GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c gpu_tune_profile_gui.c gpu_tune_quick_gui.c lact_api.c gpu_tune_live_gui.c gpu_tune_expert_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c explain_gui.c cycler_gui.c co_search_gui.c agree_dialog.c memtest_gui.c cpu_tuning_gui.c cpu_tuning_mon_gui.c cpu_tuning_checks_gui.c
+# chain D's CPU Tuning pages (4.0 Task 13). NOT in GUIX: cpw_gui.c defines ctw_install_pages, which C's header declares weak, so a build that
+# also links tests/ctw_hook_probe.c (C's probe) would silently keep D's definition and lose the probe's. GUIXD goes only into the real srs-gui
+# links below (the release build and the native one); C's own test builds stay C-only
+GUIXD    := cpw_gui.c cpw_limits_gui.c
+GUIXDHDRS := cpw_gui.h
 GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h cycler_gui.h co_search_gui.h agree_dialog.h memtest_gui.h cpu_tuning_gui.h
-$(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
+$(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) $(GUIXD) $(GUIXDHDRS) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
 	@mkdir -p $(@D)
-	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) -s -o $@ gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
+	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) -s -o $@ gui_gtk.c $(GUIX) $(GUIXD) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
 
 # unit tests of the power arithmetic and history database, with synthetic counter data
 test-power: $(DIST)/test/test_power
@@ -154,9 +159,9 @@ $(NATIVE)/sysreport-search: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS)
 	@mkdir -p $(@D)
 	$(CC) $(BASE) $(LINUX) $(CPPFLAGS) $(LDFLAGS) -o $@ $(CORE) plat_posix.c $(SECS) -lm -ldl
 
-$(NATIVE)/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
+$(NATIVE)/srs-gui: gui_gtk.c $(GUIX) $(GUIXD) $(GUIXDHDRS) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
 	@mkdir -p $(@D)
-	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) $(CPPFLAGS) $(LDFLAGS) -o $@ gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
+	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) $(CPPFLAGS) $(LDFLAGS) -o $@ gui_gtk.c $(GUIX) $(GUIXD) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
 
 # srs-burnerd, SRS Burner's GPU service (3.0; it changes AMD settings from phase 3 on): a small program of its own, NOT linked with the
 # report engine (SECS) or GLib. Hardened like a root service (design 2.7): stack protector, PIE, full RELRO, FORTIFY;
@@ -792,10 +797,26 @@ cpu-cli: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/f
 $(DIST)/test/srs-gui-hookprobe: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR) tests/ctw_hook_probe.c
 	@mkdir -p $(@D)
 	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) $(CPPFLAGS) $(LDFLAGS) -I. -o $@ gui_gtk.c $(GUIX) tests/ctw_hook_probe.c plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
-test-cpu-tuning-gui: native $(DIST)/test/srs-gui-hookprobe $(DIST)/test/fake-sysfs.so
-	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/cpu-tuning-gui-test.sh $(NATIVE)/srs-gui $(DIST)/test/srs-gui-hookprobe $(DIST)/test/fake-sysfs.so
+test-cpu-tuning-gui: native $(DIST)/test/srs-gui-hookprobe $(DIST)/test/fake-sysfs.so $(DIST)/test/srs-gui-conly
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/cpu-tuning-gui-test.sh $(DIST)/test/srs-gui-conly $(DIST)/test/srs-gui-hookprobe $(DIST)/test/fake-sysfs.so
 
 # ==== chain D - Task 10: sysreport-search cpu-tune on the command line (status, agree, set-co, set-boost held in the foreground, profiles, check-write),
 # against srs-burnerd's D test build on the made-up SMU and cpufreq tree (a scratch HOME / state / runtime folder; never the real service or /sys)
 cpu-tune-cli: native $(DIST)/test/srs-burnerd-dtest $(DIST)/test/fake-sysfs.so $(DIST)/test/fake-cpufreq
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/cpu-tune-cli-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-dtest $(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/fake-cpufreq
+
+# ==== chain D - Task 13: the CPU Tuning window's pages (cpw_gui.c, cpw_limits_gui.c). C's test (test-cpu-tuning-gui) runs against a C-only srs-gui
+# (srs-gui-conly: GUIX without GUIXD; recorded contract section 5 named exception, Task 13 ruling Q2), so C's read-only window keeps its own test;
+# tests/cpu-write-gui-test.sh checks the shipped window (C and D together) on srs-burnerd's D test build and the made-up SMU / PM table / cpufreq
+$(DIST)/test/srs-gui-conly: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
+	@mkdir -p $(@D)
+	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) $(CPPFLAGS) $(LDFLAGS) -o $@ gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
+test-cpu-write-gui: native $(DIST)/test/srs-burnerd-dtest $(DIST)/test/fake-sysfs.so $(DIST)/test/fake-cpufreq $(DIST)/test/cpw-earlier-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/cpw-earlier-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/cpu-write-gui-test.sh $(NATIVE)/srs-gui $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-dtest $(abspath $(DIST)/test/fake-sysfs.so) $(DIST)/test/fake-cpufreq
+# A's earlier-boot sentence (co_run.c cor_earlier_text, IR-7) with chain D's words registered through cor_earlier_hook, on a CO-search record's
+# service record that carries D's kinds; and the window's crash sentence (ctune_crash_sentence) on the same record
+$(DIST)/test/cpw-earlier-unit: tests/cpw_earlier_unit.c $(CORUNLIB) co_run.h cpu_tune.h
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpw_earlier_unit.c $(CORUNLIB) -lm -ldl -pthread
+.PHONY: test-cpu-write-gui

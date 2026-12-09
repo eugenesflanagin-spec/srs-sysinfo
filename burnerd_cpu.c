@@ -2514,6 +2514,35 @@ static int d_ret_after_co(const char *reason, bd_buf *kinds)
     return clean ? 0 : -1;
 }
 
+/* (Task 13) the earlier boot's record in the window's words: the same items and order as the client's ctune_earlier_items (cpu_tune.c) reads them from
+   status earlier_boot - CO (A's record: every core whose value differs from its start), limits, boost, EPP, highest clocks - so the journal line that
+   Problems and errors shows is the window's crash banner sentence. Reads only */
+static const char *d_tier_epp(const d_tier *t, const signed char *code);
+static void d_crash_sentence(char *b, size_t n)
+{
+    static const char *const ln[CS_LIM_N] = { "PPT", "TDC", "EDC", "Tctl" }, *const lu[CS_LIM_N] = { "W", "A", "A", "C" };
+    char it[600] = "";
+    size_t l = 0;
+    int k = 0, i, top = 0;
+#define IT(...) do { if (l < sizeof it) l += (size_t)snprintf(it + l, sizeof it - l, "%s", k ? ", " : ""); if (l < sizeof it) l += (size_t)snprintf(it + l, sizeof it - l, __VA_ARGS__); k++; } while (0)
+    if (prev.have) for (i = 0; i < prev.r.n && i < CT_MAX_CORES; i++) if (prev.r.cur[i] != prev.r.start[i]) IT("core %d CO %d", prev.r.core[i], prev.r.cur[i]);
+    if (RL_ok && RL.lhave && RL.ltouched) for (i = 0; i < CS_LIM_N; i++) if (RL.lcur[i] != RL.lstart[i]) IT("%s %d %s", ln[i], RL.lcur[i], lu[i]);
+    if (RL_ok && RL.have) {
+        const char *e0 = d_tier_epp(&RL, RL.estart), *e1 = d_tier_epp(&RL, RL.ecur);
+        if ((RL.touched & CPW_K_BOOST) && RL.boost_cur != RL.boost_start) IT("boost %s", RL.boost_cur ? "on" : "off");
+        if ((RL.touched & CPW_K_EPP) && strcmp(e0, e1)) IT("EPP %s", e1);
+        if (RL.touched & CPW_K_MAX) {
+            for (i = 0; i < RL.nm; i++) if (d_mhz(RL.mcur[i]) > top) top = (int)d_mhz(RL.mcur[i]);
+            for (i = 0; i < RL.nm; i++)
+                if (d_mhz(RL.mcur[i]) != d_mhz(RL.mstart[i]) && (RL.boost_start == RL.boost_cur || d_mhz(RL.mcur[i]) < top)) IT("core %d highest clock %ld MHz", i, d_mhz(RL.mcur[i]));
+        }
+    }
+#undef IT
+    if (k) snprintf(b, n, "The PC went down while SRS had set: %s. After a restart the BIOS values are back.", it);
+    else snprintf(b, n, "The PC went down while a CPU session of SRS was open, before it had changed a value. After a restart the BIOS values are back.");
+}
+static char d_crash_said[700];   /* (Task 13) d_load(0): the sentence, until the first of D's two journal lines has said it */
+
 /* ------------------------------------------------------------------ a restart: the tier comes back with the session (1), or an earlier
    boot's tier is kept as the next begin's evidence (0). Nothing is written here */
 static void d_load(int same_boot)
@@ -2536,6 +2565,7 @@ static void d_load(int same_boot)
         }
         return;
     }
+    d_crash_sentence(d_crash_said, sizeof d_crash_said);   /* (Task 13) the first of D's two lines below starts with it */
     if (RL_ok && RL.lhave && RL.ltouched) d_lprev_keep();   /* (Task 11 fix round 1, I-2) the limits evidence, on its own */
     if (RL_ok && RL.have && (RL.touched & D_ALL_KINDS)) {   /* (fix round 1) else an older evidence stays as it is */
         DPREV = RL;
@@ -2547,8 +2577,9 @@ static void d_load(int same_boot)
         dprev_nack = 0;
         dprev_uid = prev.have ? prev.r.uid : 0;   /* (A's prev_set ran just before: the record's owner) */
         d_prev_save();
-        slog(4, "the earlier boot's CPU session had changed boost / EPP / the highest clock (boost %d -> %d): nothing is written now; the next begin "
-                "checks that the kernel no longer shows those test values", RL.boost_start, RL.boost_cur);
+        slog(4, "%s%sThe earlier boot's CPU session had changed boost / EPP / the highest clock (boost %d -> %d): nothing is written now; the next begin "
+                "checks that the kernel no longer shows those test values", d_crash_said, d_crash_said[0] ? " " : "", RL.boost_start, RL.boost_cur);
+        d_crash_said[0] = 0;
     }
 }
 
@@ -2921,8 +2952,9 @@ static void d_lprev_keep(void)
     memcpy(DLP.lcur, RL.lcur, sizeof DLP.lcur);
     snprintf(DLP.lwrite, sizeof DLP.lwrite, "%s", RL.lwrite);
     d_lprev_save();
-    slog(4, "the earlier boot's CPU session had changed the PBO limits (start PPT %d / TDC %d / EDC %d / Tctl %d, last read %d / %d / %d / %d): nothing is written now; "
-            "the next begin checks that the PC reset them", RL.lstart[0], RL.lstart[1], RL.lstart[2], RL.lstart[3], RL.lcur[0], RL.lcur[1], RL.lcur[2], RL.lcur[3]);
+    slog(4, "%s%sThe earlier boot's CPU session had changed the PBO limits (start PPT %d / TDC %d / EDC %d / Tctl %d, last read %d / %d / %d / %d): nothing is written now; "
+            "the next begin checks that the PC reset them", d_crash_said, d_crash_said[0] ? " " : "", RL.lstart[0], RL.lstart[1], RL.lstart[2], RL.lstart[3], RL.lcur[0], RL.lcur[1], RL.lcur[2], RL.lcur[3]);
+    d_crash_said[0] = 0;   /* (Task 13) said once: the boost line after it does not repeat it */
 }
 static int d_lacked(unsigned uid)
 {

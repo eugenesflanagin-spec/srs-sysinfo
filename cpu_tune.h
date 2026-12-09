@@ -356,4 +356,10 @@ int  ctune_begin_accept_lim(ctune_session *s, const char *answered, int co_floor
 /* A's begin request's one call line for chain D: appends D's begin fields to b (bytes written) */
 int  ctd_begin_extra(char *b, size_t n);
 
+/* ====================== chain D (Task 13): an earlier boot's record in words (status cpu.earlier_boot, as ctune_svc.prev_raw keeps it) ======================
+   items: "core 3 CO -28, PPT 120 W, boost off" - every value SRS had set that differs from its start value (with_co = 0: only chain D's kinds, the words
+   A's earlier-boot sentence adds through cor_earlier_hook). Number of items. sentence: the crash banner's one sentence (the service's journal line says the same) */
+int  ctune_earlier_items(const char *earlier_json, int with_co, char *b, size_t n);
+void ctune_crash_sentence(const char *earlier_json, char *b, size_t n);
+
 #endif

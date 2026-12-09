@@ -1,0 +1,1213 @@
+/* cpw_gui.c - what chain D's pages of the CPU Tuning window share (SRS 4.0 "CPU writes", Task 13); see cpw_gui.h.
+ *
+ * ONE worker thread does every ctune_* request of the window's live CPU session (cpu_tune.h's calling rule: one call at a time per session;
+ * never on the GTK thread). It takes jobs from a queue (a change, the end, the quiet watch's open / close) and, between jobs, reads the
+ * service's status, the load gate, the quiet wait, the kernel's power files and the drift (once a second while the window is open), and
+ * posts a copy of what it read to the GTK thread (g_idle_add). Only the worker touches the session struct (S); the GTK thread reads its
+ * copy (V.s).
+ *
+ * The heartbeat is DRIVEN by the GTK main loop: a g_timeout_add tick raises hb_due, and the worker sends the heartbeat when it sees the
+ * flag - between jobs, and while a job waits for the user's answer to a question (the dialog's nested loop keeps ticking). A main loop
+ * that hangs raises nothing, so no heartbeat goes out and the service puts the start values back (R-21, M17). During a set no heartbeat
+ * is sent: the service counts a set as one at its start and its end.
+ *
+ * Questions (the agreement, the administrator step, the program warnings, bench.lock, the not-reset questions, CoolerControl, the limit
+ * change beside an SMU program) are modal dialogs on the GTK thread; the worker waits for the answer. When SRS quits, every question still
+ * open is answered "no" and the session ends (cpw_shutdown).
+ *
+ * Tests (SRS_TESTING=1 and gtd_test_hooks_ok(1)): SRS_TEST_CPW_SCRIPT=FILE + SRS_TEST_CPW_LOG=FILE drive the pages; SRS_TEST_CPUTUNE_HB_MS
+ * is the heartbeat interval; SRS_TEST_PKEXEC=/FILE is the pkexec (tests/fake-pkexec.sh).
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#define _GNU_SOURCE
+#include "cpw_gui.h"
+#include "agree_dialog.h"
+#include "cpu_agree.h"
+#include "cpu_tuning_gui.h"
+#include "gpu_tune.h"
+#include "gpu_tune_gui_dlg.h"
+#include "perf_autostart.h"   /* srs_spawn_pumped */
+#include "run_record.h"       /* rr_lock_busy */
+
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define SERVICE_PROGRAM "/usr/lib/srs/srs-burnerd"   /* what the administrator runs (as the CO Search tab names it) */
+#define CPW_PROBE_MS 1000
+
+static int testing(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
+static int hooks_ok(void) { return testing() && gtd_test_hooks_ok(1); }
+static long long mono_ms(void) { return g_get_monotonic_time() / 1000; }
+
+/* ================================================================ the worker's jobs */
+enum { J_CHANGE, J_END, J_QUIET_OPEN, J_QUIET_CLOSE };
+enum { K_LIM, K_BOOST, K_CO };
+typedef struct {
+    int kind, what;               /* J_*; K_* for a change */
+    int lim[CS_LIM_N];
+    int boost, max_mhz, core; char epp[CPW_EPP_MAX];
+    int n, cores[CT_MAX_CORES], cos[CT_MAX_CORES];
+} job_t;
+
+static struct {
+    GMutex mu; GCond cv;
+    GThread *th;
+    GQueue q;                     /* job_t * */
+    int running;                  /* a job runs */
+    int hb_due;                   /* raised by the main loop's tick */
+    int quit;                     /* SRS quits: every question is "no", no new job */
+    int shown;                    /* a window is open: probe */
+    int done_gen, want_gen;       /* cpw_shutdown: the end job it waits for */
+} W;
+
+/* the worker's own state */
+static ctune_session S;           /* never zeroed between sessions (cpu_tune.h) */
+static int S_locked;              /* cpu-write.lock is held by this window */
+static cpw_view Vw;               /* the worker's view, copied to the GTK thread */
+static char carried[300];         /* the programs the user chose to carry on with in this session (the report line) */
+static char ans_smu[200];         /* the SMU programs answered in this session (a CO set beside them asks no more; a LIMIT change always asks, M13) */
+static char ans_ps[300];          /* the kernel-power programs answered in this session (a program not in it always shows its warning) */
+static int accepted_cur, accepted_lim;
+static long long seen_mce_s;      /* the wall time of the machine-check line the quiet wait counts from */
+static int prev_left;
+
+/* the GTK thread's state */
+static cpw_view V;
+static GPtrArray *g_bars;         /* each page's session bar */
+static guint g_tick, g_hbtick;
+static int g_win_gen;
+static void (*g_cb)(void *);
+static void *g_cb_arg;
+static GtkWidget *g_dlg;          /* the dialog open now (the test script reads it) */
+static char g_crash[700];
+static int dismissed;             /* the banner's Dismiss */
+
+static void post_view(const char *note, int red);
+static void status_now(void);
+
+/* ================================================================ questions: asked on the GTK thread, waited for by the worker */
+enum { Q_AGREE, Q_ADMIN, Q_CHOICE };
+typedef struct {
+    int refs, kind, answer, done;
+    char title[120], text[2000], no[60], yes[60];
+    char out[400];
+} quest;
+
+static GtkWindow *top(void) { GtkWidget *w = ctw_window(); return w ? GTK_WINDOW(w) : NULL; }
+
+static void q_unref(quest *q) { if (g_atomic_int_dec_and_test(&q->refs)) g_free(q); }
+
+static GtkWidget *dlg_new(const char *title, GtkWidget **box, const char *no, const char *yes)
+{
+    GtkWidget *d = gtk_dialog_new_with_buttons(title, top(), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, NULL, NULL), *area, *c;
+    c = gtk_dialog_add_button(GTK_DIALOG(d), no, GTK_RESPONSE_CANCEL);
+    if (yes && *yes) gtk_style_context_add_class(gtk_widget_get_style_context(gtk_dialog_add_button(GTK_DIALOG(d), yes, GTK_RESPONSE_OK)), "destructive-action");
+    gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);   /* Enter and Escape say no */
+    gtk_widget_set_can_default(c, TRUE);
+    gtk_widget_grab_default(c);
+    g_object_set_data(G_OBJECT(d), "cancel", c);
+    gtk_window_set_default_size(GTK_WINDOW(d), 700, -1);
+    area = gtk_dialog_get_content_area(GTK_DIALOG(d));
+    *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_container_set_border_width(GTK_CONTAINER(*box), 14);
+    gtk_box_pack_start(GTK_BOX(area), *box, TRUE, TRUE, 0);
+    return d;
+}
+static void dlg_text(GtkWidget *box, const char *text, int bold)
+{
+    char *t = g_strdup(text), *line, *sv = NULL;
+    for (line = strtok_r(t, "\n", &sv); line; line = strtok_r(NULL, "\n", &sv)) {
+        GtkWidget *l = gtk_label_new(NULL);
+        if (bold) { char *m = g_markup_printf_escaped("<b>%s</b>", line); gtk_label_set_markup(GTK_LABEL(l), m); g_free(m); }
+        else gtk_label_set_text(GTK_LABEL(l), line);
+        gtk_label_set_xalign(GTK_LABEL(l), 0);
+        gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
+        gtk_label_set_width_chars(GTK_LABEL(l), 76);
+        gtk_label_set_max_width_chars(GTK_LABEL(l), 76);
+        gtk_widget_set_margin_top(l, 4);
+        gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 1);
+    }
+    g_free(t);
+}
+static int dlg_run(GtkWidget *d)
+{
+    int r = gtd_run(&d, NULL, &g_dlg);
+    gtd_end(&d);
+    return r;
+}
+
+/* the administrator's pkexec (a test names its own stand-in; root runs the program itself) */
+static const char *cpw_pkexec(void)
+{
+    const char *pk = getenv("SRS_TEST_PKEXEC");
+    if (testing()) return pk && pk[0] == '/' && gtd_test_hooks_ok(1) ? pk : "";   /* a test never runs the real pkexec */
+    if (geteuid() == 0) return NULL;
+    if (!access("/usr/bin/pkexec", X_OK)) return "/usr/bin/pkexec";
+    if (!access("/bin/pkexec", X_OK)) return "/bin/pkexec";
+    return "";
+}
+static int admin_run(char *text, size_t n)
+{
+    const char *pk = cpw_pkexec(), *argv[6];
+    char *so = NULL, *se = NULL;
+    int ws = -1, ex, k = 0;
+    if (pk && !*pk) { snprintf(text, n, "pkexec (polkit) is not installed, so SRS cannot ask for the administrator password. In a terminal: sudo " SERVICE_PROGRAM " --setup " CPU_ACCEPT_OPT); return -1; }
+    if (pk) argv[k++] = pk;
+    argv[k++] = SERVICE_PROGRAM;
+    argv[k++] = "--setup";
+    argv[k++] = CPU_ACCEPT_OPT;   /* the version constant (IR-4), never a literal */
+    argv[k] = NULL;
+    ex = srs_spawn_pumped((char **)argv, 0, &so, &se, &ws, NULL) ? (WIFEXITED(ws) ? WEXITSTATUS(ws) : 128) : -1;
+    if (ex == 0) snprintf(text, n, "done");
+    else if (pk && (ex == 126 || ex == 127)) snprintf(text, n, "the administrator password was not given");
+    else if (ex < 0) snprintf(text, n, "%s could not be started", pk ? "pkexec" : "srs-burnerd");
+    else snprintf(text, n, "srs-burnerd ended with %d", ex);
+    g_free(so);
+    g_free(se);
+    return ex == 0 ? 0 : -1;
+}
+
+static gboolean q_run(gpointer p)
+{
+    quest *q = p;
+    GtkWidget *box, *d;
+    int r = 0;
+    g_mutex_lock(&W.mu);
+    if (q->done || W.quit) { q->done = 1; g_cond_broadcast(&W.cv); g_mutex_unlock(&W.mu); q_unref(q); return G_SOURCE_REMOVE; }
+    g_mutex_unlock(&W.mu);
+    if (q->kind == Q_AGREE) {
+        r = srs_agreement_dialog_ex(top(), "Unlock CPU changes", CPU_AGREEMENT_TITLE, CPU_AGREEMENT_WORDS, ctune_agreement_par, NULL, &g_dlg, NULL);
+        if (r && ctune_agreement_set()) { r = -1; snprintf(q->out, sizeof q->out, "the agreement could not be saved: SRS could not write its settings file (SRSDEF.ini)"); }
+    } else if (q->kind == Q_ADMIN) {
+        d = dlg_new("Administrator step", &box, "Cancel", "Go on");
+        dlg_text(box, "One more step: the administrator's acceptance", 1);
+        dlg_text(box, "SRS's service also needs the administrator's acceptance of the CPU agreement, once for this PC. The system asks for the administrator password next "
+                      "(pkexec " SERVICE_PROGRAM " --setup " CPU_ACCEPT_OPT "). It also lets your user use SRS's service and switches the service on if it is off. "
+                      "It changes no CPU setting and switches no other program off.", 0);
+        r = dlg_run(d) == GTK_RESPONSE_OK;
+        if (r) r = admin_run(q->out, sizeof q->out) == 0 ? 1 : -1;
+        else snprintf(q->out, sizeof q->out, "the administrator step was not done");
+    } else {
+        d = dlg_new(q->title, &box, q->no, q->yes);
+        dlg_text(box, q->title, 1);
+        dlg_text(box, q->text, 0);
+        r = dlg_run(d) == GTK_RESPONSE_OK;
+    }
+    g_mutex_lock(&W.mu);
+    q->answer = r;
+    q->done = 1;
+    g_cond_broadcast(&W.cv);
+    g_mutex_unlock(&W.mu);
+    q_unref(q);
+    return G_SOURCE_REMOVE;
+}
+
+static void hb_now(void);
+/* the worker asks and waits; the heartbeat goes on meanwhile. 1 = yes, 0 = no (or SRS quits), -1 = the step failed (out says why) */
+static int ask(int kind, const char *title, const char *text, const char *no, const char *yes, char *out, size_t on)
+{
+    quest *q = g_new0(quest, 1);
+    int r;
+    q->refs = 2;
+    q->kind = kind;
+    snprintf(q->title, sizeof q->title, "%s", title ? title : "");
+    snprintf(q->text, sizeof q->text, "%s", text ? text : "");
+    snprintf(q->no, sizeof q->no, "%s", no ? no : "Cancel");
+    snprintf(q->yes, sizeof q->yes, "%s", yes ? yes : "");
+    g_idle_add(q_run, q);
+    g_mutex_lock(&W.mu);
+    while (!q->done && !W.quit) {
+        g_cond_wait_until(&W.cv, &W.mu, g_get_monotonic_time() + 100000);
+        if (W.hb_due && S.open) { W.hb_due = 0; g_mutex_unlock(&W.mu); hb_now(); g_mutex_lock(&W.mu); }
+    }
+    r = q->done ? q->answer : 0;
+    q->done = 1;   /* (SRS quits: a dialog still to come is never shown) */
+    g_mutex_unlock(&W.mu);
+    if (out && on) snprintf(out, on, "%s", q->out);
+    q_unref(q);
+    return r;
+}
+static int choice(const char *title, const char *text, const char *no, const char *yes) { return ask(Q_CHOICE, title, text, no, yes, NULL, 0) == 1; }
+
+/* ================================================================ the worker: session steps */
+static void say(int red, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void say(int red, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(Vw.note, sizeof Vw.note, fmt, ap);
+    va_end(ap);
+    Vw.note_red = red;
+    post_view(NULL, 0);
+}
+static void add_carried(const char *what)
+{
+    if (!what || !*what || strstr(carried, what)) return;
+    snprintf(carried + strlen(carried), sizeof carried - strlen(carried), "%s%s", carried[0] ? ", " : "", what);
+}
+static void unlock_if_over(void)
+{
+    if (S_locked && !S.open) { ctune_write_unlock(); S_locked = 0; }
+}
+/* the heartbeat (the main loop asked for it); the session's end by the service is said */
+static void hb_now(void)
+{
+    int rc;
+    if (!S.open) return;
+    rc = ctune_heartbeat(&S);
+    if (rc != CTUNE_HB_OVER) return;
+    {
+        long long end = mono_ms() + (S.dinit && S.lim_touched ? ctune_return_wait_ms(&S) : 20000);
+        while (!S.returned && mono_ms() < end) {
+            int cr = ctune_return_check(&S);
+            if (cr == CTUNE_CHECK_BACK || (!S.returning && cr != CTUNE_CHECK_HELD && cr != CTUNE_CHECK_UNREAD)) break;
+            if (cr == CTUNE_CHECK_HELD) ctune_end_wait(&S, ctune_return_wait_ms(&S));
+            g_usleep(500000);
+        }
+    }
+    unlock_if_over();
+    status_now();   /* the status as it is now (the session is gone), before the bar says so */
+    if (S.returned) say(0, "The service ended the session and put the start values back: %s.", S.msg[0] ? S.msg : "no heartbeat reached it in time");
+    else say(1, "The service ended the session, but the start values are NOT confirmed back: %s. Restart the PC (a full restart brings back the BIOS values).", S.msg);
+    unlock_if_over();
+}
+
+/* end the session: the start values back (bounded, as the command line does). 1 = confirmed back */
+static int end_session(void)
+{
+    int er, cr = CTUNE_CHECK_NOT;
+    long long t_end;
+    if (S.open) {
+        er = ctune_end_wait(&S, ctune_return_wait_ms(&S));
+        if (er && !S.open && !S.returned) cr = ctune_return_check(&S);
+        t_end = mono_ms() + (S.dinit && S.lim_touched ? ctune_return_wait_ms(&S) : 20000);
+        while (er && cr != CTUNE_CHECK_BACK && cr != CTUNE_CHECK_HELD && (S.returning || (cr == CTUNE_CHECK_UNREAD && S.dinit && S.lim_touched)) && mono_ms() < t_end) {
+            g_usleep(500000);
+            cr = ctune_return_check(&S);
+        }
+        if (er && S.open) ctune_end_wait(&S, ctune_return_wait_ms(&S));
+    } else if (S.pub[0] && !S.returned) {
+        t_end = mono_ms() + 20000;
+        while (!S.returned && mono_ms() < t_end) {
+            cr = ctune_return_check(&S);
+            if (cr == CTUNE_CHECK_BACK) break;
+            if (cr == CTUNE_CHECK_HELD) ctune_end_wait(&S, ctune_return_wait_ms(&S));
+            if (!S.returning && cr != CTUNE_CHECK_HELD && cr != CTUNE_CHECK_UNREAD) break;
+            g_usleep(500000);
+        }
+    }
+    unlock_if_over();
+    return S.returned;
+}
+
+static void job_end(void)
+{
+    int had = S.open || (S_locked && S.pub[0] && !S.returned);
+    if (!had) { unlock_if_over(); return; }
+    say(0, "Putting the start values back%s...", S.dinit && S.lim_touched ? " (with the limits this can take up to a minute and a half)" : "");
+    had = end_session();
+    status_now();
+    if (had) say(0, "Back to BIOS values: the service confirmed the start values are back.%s%s%s%s", S.unsaved ? " (The service could not save its state file.)" : "",
+                           carried[0] ? " In that session you carried on with " : "", carried, carried[0] ? " running (your choice)." : "");
+    else say(1, "The start values are NOT confirmed back: %s. Check every value (restart the PC if they differ).", S.msg[0] ? S.msg : "no confirmation");
+    carried[0] = ans_smu[0] = ans_ps[0] = 0;
+    accepted_cur = accepted_lim = 0;
+}
+
+/* the machine-check quiet wait before a write (the heartbeat goes on). 0 = go on, -1 = not started */
+static int quiet_wait(void)
+{
+    for (;;) {
+        int left = ctune_quiet_left();
+        if (left == 0) return 0;
+        if (left < 0) {
+            char t[600];
+            snprintf(t, sizeof t, "%s\nSRS cannot tell whether machine-check errors are happening. Carry on only if you are sure the CPU is stable.", ctune_quiet_why());
+            if (!choice("Machine checks cannot be watched", t, "Cancel", "Carry on anyway")) return -1;
+            add_carried("an unwatched kernel log");
+            return 0;
+        }
+        g_mutex_lock(&W.mu);
+        if (W.quit) { g_mutex_unlock(&W.mu); return -1; }
+        g_cond_wait_until(&W.cv, &W.mu, g_get_monotonic_time() + 500000);
+        if (W.hb_due && S.open) { W.hb_due = 0; g_mutex_unlock(&W.mu); hb_now(); } else g_mutex_unlock(&W.mu);
+    }
+}
+
+static int need_ok(const ctune_svc *sv, int what, char *why, size_t n)
+{
+    if (what == K_LIM && (!sv->have_lim || !sv->lim_write_ok)) { snprintf(why, n, "limits are not available: %s", sv->lim_why[0] ? sv->lim_why : "the service does not say why"); return 0; }
+    if (what == K_BOOST && !sv->boost_write_ok) { snprintf(why, n, "boost, EPP and highest clocks cannot be changed: %s", sv->boost_why[0] ? sv->boost_why : "the service does not say why"); return 0; }
+    if (what == K_CO && !sv->write_ok) { snprintf(why, n, "This CPU is read-only for SRS: %s", sv->write_why); return 0; }
+    return 1;
+}
+
+/* the session's begin, with every question first (A's order: lock, load gate, ask, begin; M4). 0 = open */
+static int flow_begin(const job_t *j)
+{
+    static ctune_svc sv;
+    char why[700], t[2000], run[160] = "", boot[300] = "", pst[300] = "", cool[200] = "", out[400] = "";
+    int rc, asked_smu = 0, asked_cur = 0, asked_b = 0, asked_l = 0, smu_ok = 0, r;
+    accepted_cur = accepted_lim = 0;
+    ans_smu[0] = ans_ps[0] = carried[0] = 0;
+    if (ctune_agreement_get(NULL, 0) != CPU_AGREEMENT_VERSION) {   /* this user's own acceptance (the v2 text) */
+        r = ask(Q_AGREE, NULL, NULL, NULL, NULL, out, sizeof out);
+        if (r < 0) { say(1, "Not started - %s.", out); return -1; }
+        if (!r) { say(0, "Not started - the CPU agreement was not accepted."); return -1; }
+    }
+    memset(&sv, 0, sizeof sv);
+    if (ctune_status_d(&sv)) { say(0, "Not started - SRS's service cannot be used for the CPU: %s", sv.msg[0] ? sv.msg : "no answer"); return -1; }
+    if (sv.agreement != CPU_AGREEMENT_VERSION) {   /* the service's own: the administrator's pkexec step, once */
+        r = ask(Q_ADMIN, NULL, NULL, NULL, NULL, out, sizeof out);
+        if (r <= 0) { say(r < 0, "Not started - %s.", r < 0 ? out : "the administrator step was not done"); return -1; }
+        memset(&sv, 0, sizeof sv);
+        if (ctune_status_d(&sv) || sv.agreement != CPU_AGREEMENT_VERSION) {
+            say(1, "Not started - the administrator step ran, but SRS's service still does not report the CPU agreement as accepted. Try again, or in a terminal: sudo "
+                   SERVICE_PROGRAM " --setup " CPU_ACCEPT_OPT);
+            return -1;
+        }
+    }
+    if (!need_ok(&sv, j->what, why, sizeof why)) { say(0, "Not started - %s", why); return -1; }
+    if (ctune_write_lock(why, sizeof why)) { say(0, "Not started - %s.", why); return -1; }
+    S_locked = 1;
+    if (ctune_write_blocked(why, sizeof why)) { say(0, "Not started - change CPU settings between tests: %s", why); goto refused; }
+    if (sv.prev) {
+        char cs[700];
+        ctune_crash_sentence(sv.prev_raw[0] ? sv.prev_raw : NULL, cs, sizeof cs);
+        snprintf(t, sizeof t, "%s\nSRS checks that the values are back before it changes anything. Go on?", cs);
+        if (!choice("An earlier session", t, "Cancel", "Go on")) { say(0, "Not started - cancelled."); goto refused; }
+    }
+    if (ctune_tools(run, sizeof run, boot, sizeof boot) == 1 && run[0]) {
+        snprintf(t, sizeof t, "WARNING: another program that sends SMU commands is running: %s. It and SRS share the driver's command buffer (smu_args), which has no lock "
+                 "between programs, so two commands can mix and change the wrong value.%s\n[Stop it myself first] changes nothing. [Carry on anyway] goes on with it "
+                 "running (your choice, written in the report).", run, j->what == K_LIM ? " A limit change while it runs can restart the PC at once: you are asked again before every limit change." : "");
+        if (!choice("Another SMU program", t, "Stop it myself first", "Carry on anyway")) { say(0, "Not started - you chose to stop %s yourself first.", run); goto refused; }
+        smu_ok = 1;
+        add_carried(run);
+        ctune_names_add(ans_smu, sizeof ans_smu, run);
+    }
+    if (j->what == K_BOOST) {
+        int pr = ctune_programs(pst, sizeof pst, cool, sizeof cool);
+        if (pr != 0 && pst[0]) {
+            snprintf(t, sizeof t, "WARNING: another program changes the kernel's power settings: %s. It may undo or fight the boost, EPP and highest clock SRS sets.\n"
+                     "[Stop it myself first] changes nothing. [Carry on anyway] goes on with it running (your choice, written in the report).", pst);
+            if (!choice("A power settings program", t, "Stop it myself first", "Carry on anyway")) { say(0, "Not started - you chose to stop %s yourself first.", pst); goto refused; }
+            add_carried(pst);
+            ctune_names_add(ans_ps, sizeof ans_ps, pst);
+        }
+    }
+    if (ctune_write_ask(why, sizeof why)) {
+        snprintf(t, sizeof t, "%s is running. Change CPU settings anyway?", why);
+        if (!choice("Another load is running", t, "No", "Yes")) { say(0, "Not started - you chose not to change CPU settings while %s runs.", why); goto refused; }
+    }
+    if (quiet_wait()) { say(0, "Not started - the machine-check wait was not passed."); goto refused; }
+    for (;;) {
+        rc = ctune_begin_accept_lim(&S, smu_ok ? ans_smu : NULL, 0, accepted_cur, accepted_lim);
+        if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_SMU_TOOL && !asked_smu) {
+            asked_smu = 1;
+            if (!choice("Another SMU program", S.msg, "Stop it myself first", "Carry on anyway")) break;
+            ctune_tools(run, sizeof run, boot, sizeof boot);
+            smu_ok = 1;
+            add_carried(run[0] ? run : "another SMU program");
+            ctune_names_add(ans_smu, sizeof ans_smu, run);
+            continue;
+        }
+        if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_CURRENT && !asked_cur) {
+            asked_cur = 1;
+            if (choice("The CPU still holds test values", S.msg, "Cancel", "Keep them as start values")) { accepted_cur = 1; continue; }
+            break;
+        }
+        if (rc == CTUNE_OK && j->what == K_BOOST && !S.boost_ok && S.boost_ask && !accepted_cur && !asked_b) {
+            asked_b = 1;
+            if (choice("Boost still holds test values", S.boost_why, "Cancel", "Keep them as start values")) {
+                if (ctune_end(&S) != 0) { say(1, "Not started - the session could not be ended before a new one: %s", S.msg); return S.open ? 0 : -1; }
+                accepted_cur = 1;
+                continue;
+            }
+        }
+        if (rc == CTUNE_OK && j->what == K_LIM && !S.lim_ok && S.lim_ask && !accepted_lim && !asked_l) {
+            asked_l = 1;
+            if (choice("The limits still hold test values", S.lim_why, "Cancel", "Keep them as start values")) {
+                if (ctune_end_wait(&S, ctune_return_wait_ms(&S)) != 0) { say(1, "Not started - the session could not be ended before a new one: %s", S.msg); return S.open ? 0 : -1; }
+                accepted_lim = 1;   /* only the limits' own answer (accept_current_limits) */
+                continue;
+            }
+        }
+        break;
+    }
+    if (rc != CTUNE_OK) {
+        say(rc == CTUNE_UNKNOWN, "Not started - %s", S.msg[0] ? S.msg : "the service did not begin a session");
+        if (S.open) return 0;   /* (an earlier session still held: Back to BIOS values ends it) */
+        goto refused;
+    }
+    if ((j->what == K_LIM && !S.lim_ok) || (j->what == K_BOOST && !S.boost_ok)) {
+        say(0, "Not started - %s are not available in this session: %s", j->what == K_LIM ? "the limits" : "boost, EPP and highest clocks",
+            j->what == K_LIM ? (S.lim_why[0] ? S.lim_why : "the service did not say why") : (S.boost_why[0] ? S.boost_why : "the service did not say why"));
+        end_session();
+        return -1;
+    }
+    {
+        time_t now = time(NULL);
+        struct tm tm;
+        localtime_r(&now, &tm);
+        snprintf(Vw.since, sizeof Vw.since, "%02d:%02d", tm.tm_hour, tm.tm_min);
+    }
+    return 0;
+refused:
+    if (!S.open) { ctune_write_unlock(); S_locked = 0; }
+    return -1;
+}
+
+static const char *rc_word(int rc)
+{
+    return rc == CTUNE_REFUSED ? "refused" : rc == CTUNE_STOPPED ? "stopped by the service (a safety stop)" : rc == CTUNE_LOST ? "lost (the service has no such session)" :
+           rc == CTUNE_NOT_SENT ? "not sent" : "not confirmed";
+}
+/* the outcome of a set that did not go through; the session may be over */
+static void set_failed(const char *what, int rc)
+{
+    char ap[400] = "";
+    if (S.applied[0]) snprintf(ap, sizeof ap, " Applied before it stopped: %s (it goes back with Back to BIOS values).", S.applied);
+    say(rc != CTUNE_REFUSED, "%s was %s: %s.%s", what, rc_word(rc), S.msg, ap);
+    if (!S.open) { if (S.pub[0] && !S.returned) end_session(); unlock_if_over(); }
+}
+
+static void do_lim(const job_t *j)
+{
+    static ctune_values rb;
+    char what[160], got[200], run[160] = "", boot[300] = "", pst[300] = "", cool[200] = "", t[800];
+    int rc, ignore = 0, asked = 0, i, raise = 0, cool_ok = 0;
+    ctune_lim_text(what, sizeof what, j->lim, 0);
+    for (i = 0; i < CS_LIM_N; i++) if (j->lim[i] >= 0 && (S.v_start.lim[i] < 0 || j->lim[i] > S.v_start.lim[i])) raise = 1;
+    if (raise) {   /* R-11: CoolerControl when a limit is RAISED (lowering asks nothing) */
+        ctune_programs(pst, sizeof pst, cool, sizeof cool);
+        if (cool[0]) {
+            snprintf(t, sizeof t, "%s%s: CoolerControl controls your CPU fans. Higher limits make more heat; check that its CPU fan curve follows the CPU temperature.",
+                     !strncmp(cool, "unknown", 7) ? "SRS could not check whether CoolerControl runs " : "", cool);
+            if (!choice("CoolerControl and a higher limit", t, "Cancel", "Carry on anyway")) { say(0, "%s was not sent - a limit raised while CoolerControl controls the fans.", what); return; }
+            cool_ok = 1;
+        }
+    }
+    for (;;) {
+        rc = ctune_limits_set(&S, j->lim, ignore, &rb);   /* without ignore_smu_tool first: the question comes before EVERY limit change (M13) */
+        if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_SMU_TOOL && !asked) {
+            asked = 1;
+            ctune_tools(run, sizeof run, boot, sizeof boot);
+            snprintf(t, sizeof t, "Another SMU program is running (%s). A limit change while it runs can restart the PC at once. Stop it first, or carry on?", run[0] ? run : "another SMU program");
+            if (choice("A limit change beside another SMU program", t, "Stop it myself first", "Carry on anyway")) { ignore = 1; add_carried(run[0] ? run : "another SMU program"); continue; }
+            say(0, "%s was not sent - %s is running.", what, run[0] ? run : "another SMU program");
+            return;
+        }
+        break;
+    }
+    if (cool_ok && (rc == CTUNE_OK || rc == CTUNE_STOPPED || rc == CTUNE_UNKNOWN || S.lim_applied_have)) add_carried("CoolerControl (a limit raised)");
+    if (rc == CTUNE_OK) {
+        ctune_lim_text(got, sizeof got, rb.lim, 1);
+        say(0, "Set %s. Read back: %s.", what, got);
+        return;
+    }
+    set_failed(what, rc);
+}
+
+static void do_boost(const job_t *j)
+{
+    static ctune_values rb;
+    char what[300] = "", pst[300] = "", cool[200] = "", t[700];
+    int rc, ignore = 0, asked = 0;
+    if (j->boost >= 0) snprintf(what + strlen(what), sizeof what - strlen(what), "boost %s", j->boost ? "on" : "off");
+    if (j->epp[0]) snprintf(what + strlen(what), sizeof what - strlen(what), "%sEPP %s", what[0] ? ", " : "", j->epp);
+    if (j->max_mhz > 0) snprintf(what + strlen(what), sizeof what - strlen(what), "%s%s highest clock %d MHz", what[0] ? ", " : "", j->core >= 0 ? "one core's" : "every core's", j->max_mhz);
+    for (;;) {
+        rc = ctune_boost_set(&S, j->boost, j->epp[0] ? j->epp : NULL, j->max_mhz, j->core, ignore, &rb);
+        if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_PSTATE_TOOL && !asked) {
+            asked = 1;
+            ctune_programs(pst, sizeof pst, cool, sizeof cool);
+            if (pst[0] && ctune_names_covered(pst, ans_ps)) { ignore = 1; continue; }   /* only programs the user already answered for (as the command line) */
+            snprintf(t, sizeof t, "%s\n[Stop it myself first] changes nothing. [Carry on anyway] goes on with it running (your choice, written in the report).", S.msg);
+            if (choice("A power settings program", t, "Stop it myself first", "Carry on anyway")) {
+                ignore = 1;
+                add_carried(pst[0] ? pst : "a kernel-power program");
+                ctune_names_add(ans_ps, sizeof ans_ps, pst[0] ? pst : "a kernel-power program");
+                continue;
+            }
+            say(0, "%s was not sent - you chose to stop %s yourself first.", what, pst[0] ? pst : "the other program");
+            return;
+        }
+        break;
+    }
+    if (rc == CTUNE_OK) { say(0, "Set %s. Read back: boost %s, EPP %s.", what, rb.boost < 0 ? "not read" : rb.boost ? "on" : "off", rb.epp[0] ? rb.epp : "not read"); return; }
+    set_failed(what, rc);
+}
+
+static void do_co(const job_t *j)
+{
+    static cs_read rb;
+    char run[160] = "", boot[300] = "", what[80];
+    int k, pass, rc;
+    for (pass = 0; pass < 2; pass++)   /* the safe order: every core toward 0 first, then the ones away from 0 */
+        for (k = 0; k < j->n; k++) {
+            int c = j->cores[k], v = j->cos[k], i, cur = CS_CO_NONE, ignore = 0, asked = 0;
+            for (i = 0; i < S.n; i++) if (S.core[i] == c) cur = S.v_cur.co[c] != CS_CO_NONE ? S.v_cur.co[c] : S.start[i];
+            if ((pass == 0) != (cur == CS_CO_NONE || v >= cur)) continue;
+            snprintf(what, sizeof what, "Core %d CO %d", c, v);
+            for (;;) {
+                rc = ctune_set(&S, c, v, ignore, &rb);
+                if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_SMU_TOOL && !asked) {
+                    asked = 1;
+                    ctune_tools(run, sizeof run, boot, sizeof boot);
+                    if (run[0] && ctune_names_covered(run, ans_smu)) { ignore = 1; continue; }
+                    if (choice("Another SMU program", S.msg, "Stop it myself first", "Carry on anyway")) { ignore = 1; add_carried(run[0] ? run : "another SMU program"); continue; }
+                }
+                break;
+            }
+            if (rc != CTUNE_OK) { set_failed(what, rc); return; }
+            ctune_cur_co(&S, c, &rb);
+        }
+    say(0, "Set the CO of %d core%s.", j->n, j->n == 1 ? "" : "s");
+}
+
+static void job_change(const job_t *j)
+{
+    char why[400], t[500];
+    if (!S.open) {
+        if (flow_begin(j)) return;
+    } else {
+        if (ctune_write_blocked(why, sizeof why)) { say(0, "Not sent - change CPU settings between tests: %s", why); return; }
+        if (ctune_write_ask(why, sizeof why)) {
+            snprintf(t, sizeof t, "%s is running. Change CPU settings anyway?", why);
+            if (!choice("Another load is running", t, "No", "Yes")) { say(0, "Not sent - you chose not to change CPU settings while %s runs.", why); return; }
+        }
+        if (quiet_wait()) { say(0, "Not sent - the machine-check wait was not passed."); return; }
+    }
+    if (j->what == K_LIM) do_lim(j);
+    else if (j->what == K_BOOST) do_boost(j);
+    else do_co(j);
+}
+
+/* ================================================================ the worker: reading (between jobs) */
+static const char *ps_root(void)
+{
+    const char *r = gtune_test_root();
+    if (testing() && (!r || r[0] != '/')) return NULL;
+    return r ? r : "";
+}
+static int quiet_total_s(void)
+{
+    const char *e = testing() ? getenv("SRS_TEST_CPUTUNE_QUIET_MS") : NULL;
+    return e && atoi(e) > 0 ? (atoi(e) + 999) / 1000 : 15;
+}
+static void status_now(void)
+{
+    memset(&Vw.sv, 0, sizeof Vw.sv);
+    Vw.svc_rc = ctune_status_d(&Vw.sv);
+    Vw.have_svc = 1;
+    if (!Vw.svc_rc && Vw.sv.prev) ctune_crash_sentence(Vw.sv.prev_raw[0] ? Vw.sv.prev_raw : NULL, Vw.crash, sizeof Vw.crash);
+    else Vw.crash[0] = 0;
+}
+static void probe(int n)
+{
+    const char *root = ps_root();
+    int left;
+    if (n % 2 == 0 || !Vw.have_svc) status_now();
+    Vw.blocked = ctune_write_blocked(Vw.blocked_why, sizeof Vw.blocked_why);
+    Vw.ask = ctune_write_ask(Vw.ask_why, sizeof Vw.ask_why);
+    Vw.other = !S_locked && rr_lock_busy("cpu-write.lock");
+    if (Vw.other) snprintf(Vw.other_why, sizeof Vw.other_why, "another SRS window or command holds a live CPU session");
+    left = ctune_quiet_left();
+    if (left > 0 && (prev_left <= 0 || left > prev_left)) seen_mce_s = (long long)time(NULL) - (quiet_total_s() - left);
+    prev_left = left;
+    Vw.quiet = left;
+    if (left > 0) {
+        time_t st = (time_t)seen_mce_s;
+        struct tm tm;
+        localtime_r(&st, &tm);
+        snprintf(Vw.quiet_why, sizeof Vw.quiet_why, "A machine-check error was seen at %02d:%02d:%02d: waiting %d s", tm.tm_hour, tm.tm_min, tm.tm_sec, left);
+    } else if (left < 0) snprintf(Vw.quiet_why, sizeof Vw.quiet_why, "%s", ctune_quiet_why());
+    else Vw.quiet_why[0] = 0;
+    memset(&Vw.ps, 0, sizeof Vw.ps);
+    Vw.ps_ok = root && cpw_ps_read(root, &Vw.ps) >= 0 && Vw.ps.usable;
+    Vw.drift[0] = 0;
+    if (S.open && ctune_drift(&S, Vw.drift, sizeof Vw.drift) == 0) Vw.drift[0] = 0;
+    post_view(NULL, 0);
+}
+
+static gpointer worker(gpointer d)
+{
+    long long next = 0;
+    int n = 0;
+    (void)d;
+    for (;;) {
+        job_t *j = NULL;
+        int hb = 0, pr = 0;
+        g_mutex_lock(&W.mu);
+        for (;;) {
+            if ((j = g_queue_pop_head(&W.q))) { W.running = 1; break; }
+            if (W.hb_due) { W.hb_due = 0; hb = 1; break; }
+            if (W.shown && !W.quit && mono_ms() >= next) { pr = 1; break; }
+            g_cond_wait_until(&W.cv, &W.mu, g_get_monotonic_time() + 200000);
+        }
+        g_mutex_unlock(&W.mu);
+        if (hb) { hb_now(); post_view(NULL, 0); continue; }
+        if (pr) { probe(n++); next = mono_ms() + CPW_PROBE_MS; continue; }
+        Vw.busy = 1;
+        post_view(NULL, 0);
+        if (j->kind == J_CHANGE) job_change(j);
+        else if (j->kind == J_END) job_end();
+        else if (j->kind == J_QUIET_OPEN) { ctune_quiet_open(); prev_left = 0; }
+        else if (j->kind == J_QUIET_CLOSE) ctune_quiet_close();
+        Vw.busy = 0;
+        if (j->kind == J_CHANGE || j->kind == J_END) n = 0;   /* read the status again at once */
+        next = 0;
+        post_view(NULL, 0);
+        g_mutex_lock(&W.mu);
+        W.running = 0;
+        if (j->kind == J_END) W.done_gen++;
+        g_cond_broadcast(&W.cv);
+        g_mutex_unlock(&W.mu);
+        g_free(j);
+    }
+    return NULL;
+}
+
+static void worker_start(void)
+{
+    if (W.th) return;
+    g_mutex_init(&W.mu);
+    g_cond_init(&W.cv);
+    g_queue_init(&W.q);
+    W.th = g_thread_new("srs-cpw-worker", worker, NULL);
+}
+static int enqueue(job_t *j)
+{
+    g_mutex_lock(&W.mu);
+    if (W.quit) { g_mutex_unlock(&W.mu); g_free(j); return -1; }
+    g_queue_push_tail(&W.q, j);
+    g_cond_broadcast(&W.cv);
+    g_mutex_unlock(&W.mu);
+    return 0;
+}
+static int simple_job(int kind) { job_t *j = g_new0(job_t, 1); j->kind = kind; return enqueue(j); }
+
+/* ================================================================ the GTK thread: the view */
+typedef struct { cpw_view v; int open; ctune_session s; } vmsg;
+static void refresh_all(void);
+
+static gboolean view_apply(gpointer p)
+{
+    vmsg *m = p;
+    V = m->v;
+    V.s = m->s;
+    V.open = m->open;
+    if (strcmp(g_crash, V.crash)) { snprintf(g_crash, sizeof g_crash, "%s", V.crash); dismissed = 0; }   /* a new record shows again */
+    g_free(m);
+    refresh_all();
+    return G_SOURCE_REMOVE;
+}
+/* (worker) a copy of the view and the session to the GTK thread */
+static void post_view(const char *note, int red)
+{
+    vmsg *m = g_new0(vmsg, 1);
+    if (note) { snprintf(Vw.note, sizeof Vw.note, "%s", note); Vw.note_red = red; }
+    snprintf(Vw.choices, sizeof Vw.choices, "%s", carried);
+    m->v = Vw;
+    m->s = S;
+    m->open = S.open;
+    g_idle_add(view_apply, m);
+}
+
+const cpw_view *cpw_view_get(void) { return &V; }
+const char *cpw_crash_text(void) { return g_crash; }
+
+/* another SRS window or command holds a live session: cpu-write.lock held elsewhere, or a session in status that is not this window's */
+static int other_holds(void)
+{
+    if (V.open) return 0;
+    if (V.other) return 1;
+    return V.have_svc && !V.svc_rc && V.sv.sess_open && (!V.s.pub[0] || strcmp(V.sv.sess_id, V.s.pub));
+}
+const char *cpw_gate_why(int kind)
+{
+    static char b[800];
+    const ctune_svc *sv = &V.sv;
+    int admin_missing;
+    b[0] = 0;
+    if (!V.have_svc) { snprintf(b, sizeof b, "Reading SRS's service..."); return b; }
+    if (V.svc_rc) { snprintf(b, sizeof b, "Changes are greyed: %s", sv->state == GSD_ABSENT ? "SRS's GPU service is not set up or not running" : sv->msg[0] ? sv->msg : "SRS's service cannot be read"); return b; }
+    /* an older service: whatever its agreement says, it cannot make these changes */
+    if (kind == 0 && !sv->have_lim) { snprintf(b, sizeof b, "Changes are greyed: %s", sv->lim_why); return b; }
+    if (kind == 1 && sv->proto_minor != GTN_NONE && sv->proto_minor < 9) { snprintf(b, sizeof b, "Changes are greyed: %s", sv->boost_why); return b; }
+    admin_missing = sv->agreement != CPU_AGREEMENT_VERSION;
+    if (admin_missing) {   /* the service's gates all say "no" until the administrator accepted: Apply asks for that (pkexec), or it cannot be asked */
+        if (cpw_pkexec() && !*cpw_pkexec())
+            snprintf(b, sizeof b, "Changes are greyed: SRS's service has not been given the administrator's acceptance of the CPU agreement yet, and pkexec is not installed to ask for it. "
+                                  "In a terminal: sudo " SERVICE_PROGRAM " --setup " CPU_ACCEPT_OPT);
+    } else if (!sv->write_ok) snprintf(b, sizeof b, "Changes are greyed: This CPU is read-only for SRS: %s", sv->write_why);
+    else if (kind == 0 && !sv->lim_write_ok) snprintf(b, sizeof b, "Changes are greyed: %s", sv->lim_why);
+    else if (kind == 1 && !sv->boost_write_ok) snprintf(b, sizeof b, "Changes are greyed: %s", sv->boost_why);
+    if (b[0]) return b;
+    if (other_holds()) snprintf(b, sizeof b, "Changes are greyed: live CPU changes are held by another SRS window or command; end them there first.");
+    else if (V.blocked) snprintf(b, sizeof b, "Change CPU settings between tests: %s", V.blocked_why);
+    else if (V.open && kind == 0 && !V.s.lim_ok) snprintf(b, sizeof b, "Limits are not available in this session: %s", V.s.lim_why[0] ? V.s.lim_why : "the service did not say why");
+    else if (V.open && kind == 1 && !V.s.boost_ok) snprintf(b, sizeof b, "Boost, EPP and highest clocks are not available in this session: %s", V.s.boost_why[0] ? V.s.boost_why : "the service did not say why");
+    return b;
+}
+
+/* ---- the session bar ---- */
+typedef struct { GtkWidget *box, *banner, *ban_text, *dismiss, *live, *back, *drift, *note, *choices; } bar_t;
+
+static void live_text(char *b, size_t n)
+{
+    const ctune_session *s = &V.s;
+    size_t l = 0;
+    int k = 0, i;
+#define LT(...) do { if (l < n) l += (size_t)snprintf(b + l, n - l, "%s", k ? ", " : ""); if (l < n) l += (size_t)snprintf(b + l, n - l, __VA_ARGS__); k++; } while (0)
+    l = (size_t)snprintf(b, n, "Live changes since %s: ", V.since[0] ? V.since : "the session began");
+    if (s->dinit) {
+        for (i = 0; i < CS_LIM_N; i++) if (s->v_cur.lim[i] >= 0 && s->v_cur.lim[i] != s->v_start.lim[i]) LT("%s %d %s", ctune_lim_name(i), s->v_cur.lim[i], ctune_lim_unit(i));
+        for (i = 0; i < CT_MAX_CORES; i++) {
+            int j, st = CS_CO_NONE;
+            if (s->v_cur.co[i] == CS_CO_NONE) continue;
+            for (j = 0; j < s->n; j++) if (s->core[j] == i) st = s->start[j];
+            if (s->v_cur.co[i] != st) LT("core %d CO %d", i, s->v_cur.co[i]);
+        }
+        if (s->v_cur.boost >= 0 && s->v_cur.boost != s->v_start.boost) LT("boost %s", s->v_cur.boost ? "on" : "off");
+        if (s->v_cur.epp[0] && strcmp(s->v_cur.epp, s->v_start.epp)) LT("EPP %s", s->v_cur.epp);
+        for (i = 0; i < CT_MAX_CORES; i++) if (s->v_cur.max_mhz[i] >= 0 && s->v_cur.max_mhz[i] != s->v_start.max_mhz[i]) LT("core %d highest clock %d MHz", i, s->v_cur.max_mhz[i]);
+    }
+#undef LT
+    if (!k && l < n) snprintf(b + l, n - l, "none yet (the session is open)");
+}
+
+static void markup(GtkWidget *l, const char *color, const char *t)
+{
+    if (color) { char *m = g_markup_printf_escaped("<span foreground=\"%s\">%s</span>", color, t); gtk_label_set_markup(GTK_LABEL(l), m); g_free(m); }
+    else gtk_label_set_text(GTK_LABEL(l), t);
+}
+
+static void bar_refresh(bar_t *b)
+{
+    char t[1200];
+    int held = V.open || (V.s.pub[0] && !V.s.returned && (V.s.open || V.s.returning));
+    if (V.crash[0] && !dismissed) { markup(b->ban_text, "#c01c28", V.crash); gtk_widget_show_all(b->banner); }
+    else gtk_widget_hide(b->banner);
+    if (V.open) live_text(t, sizeof t);
+    else if (other_holds()) snprintf(t, sizeof t, "Live changes: held by another SRS window or command");
+    else snprintf(t, sizeof t, "Live changes: none (BIOS values in use)");
+    gtk_label_set_text(GTK_LABEL(b->live), t);
+    gtk_widget_set_visible(b->back, held || V.open);
+    gtk_widget_set_sensitive(b->back, TRUE);   /* never greyed for this window's own session (L11) */
+    if (V.open && V.drift[0]) {
+        snprintf(t, sizeof t, "Changed since SRS set it: %s (another program, or a sleep)", V.drift);
+        markup(b->drift, "#b8860b", t);
+        gtk_widget_show(b->drift);
+    } else gtk_widget_hide(b->drift);
+    if (V.busy && !V.note[0]) markup(b->note, NULL, "Working...");
+    else markup(b->note, V.note_red ? "#c01c28" : NULL, V.note);
+    if (V.open && V.choices[0]) { snprintf(t, sizeof t, "Your choices in this session: carried on with %s running.", V.choices); markup(b->choices, "#d9730d", t); gtk_widget_show(b->choices); }
+    else gtk_widget_hide(b->choices);
+}
+
+static void on_back(GtkButton *bt, gpointer d) { (void)bt; (void)d; cpw_back_to_start(cpw_get()); }
+static void on_dismiss(GtkButton *bt, gpointer d) { (void)bt; (void)d; dismissed = 1; refresh_all(); }
+static void bar_gone(GtkWidget *w, gpointer d) { (void)w; if (g_bars) g_ptr_array_remove(g_bars, d); g_free(d); }
+
+static GtkWidget *lbl(void)
+{
+    GtkWidget *l = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(l), 0);
+    gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(l), 110);
+    return l;
+}
+
+GtkWidget *cpw_bar_new(void)
+{
+    bar_t *b = g_new0(bar_t, 1);
+    GtkWidget *row;
+    b->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    b->banner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    b->ban_text = lbl();
+    gtk_box_pack_start(GTK_BOX(b->banner), b->ban_text, TRUE, TRUE, 0);
+    /* MNEMONIC-MENU: cpu-tuning-limits */
+    b->dismiss = gtk_button_new_with_mnemonic("D_ismiss");
+    gtk_box_pack_start(GTK_BOX(b->banner), b->dismiss, FALSE, FALSE, 0);
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    b->live = lbl();
+    gtk_box_pack_start(GTK_BOX(row), b->live, TRUE, TRUE, 0);
+    b->back = gtk_button_new_with_mnemonic("Back to _BIOS values");
+    /* MNEMONIC-END */
+    gtk_widget_set_tooltip_text(b->back, "End the live session: the service puts every value SRS changed back to its start value");
+    gtk_box_pack_start(GTK_BOX(row), b->back, FALSE, FALSE, 0);
+    b->drift = lbl();
+    b->note = lbl();
+    b->choices = lbl();
+    gtk_box_pack_start(GTK_BOX(b->box), b->banner, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(b->box), row, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(b->box), b->drift, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(b->box), b->choices, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(b->box), b->note, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(b->box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), FALSE, FALSE, 4);
+    gtk_widget_show_all(b->box);
+    gtk_widget_set_no_show_all(b->banner, TRUE);
+    gtk_widget_set_no_show_all(b->back, TRUE);
+    gtk_widget_set_no_show_all(b->drift, TRUE);
+    gtk_widget_set_no_show_all(b->choices, TRUE);
+    gtk_widget_hide(b->banner);
+    gtk_widget_hide(b->back);
+    gtk_widget_hide(b->drift);
+    gtk_widget_hide(b->choices);
+    g_signal_connect(b->back, "clicked", G_CALLBACK(on_back), NULL);
+    g_signal_connect(b->dismiss, "clicked", G_CALLBACK(on_dismiss), NULL);
+    g_signal_connect(b->box, "destroy", G_CALLBACK(bar_gone), b);
+    if (!g_bars) g_bars = g_ptr_array_new();
+    g_ptr_array_add(g_bars, b);
+    bar_refresh(b);
+    return b->box;
+}
+
+static void refresh_all(void)
+{
+    guint i;
+    for (i = 0; g_bars && i < g_bars->len; i++) bar_refresh(g_bars->pdata[i]);
+    if (ctw_window()) cpwl_refresh();
+    if (g_cb) g_cb(g_cb_arg);
+}
+
+/* ================================================================ the public calls */
+struct cpw_ctx { int dummy; };
+static cpw_ctx g_ctx;
+cpw_ctx *cpw_get(void) { return ctw_window() ? &g_ctx : NULL; }
+void cpw_on_change(cpw_ctx *c, void (*cb)(void *), void *arg) { (void)c; g_cb = cb; g_cb_arg = arg; }
+
+static int change_job(job_t *j)
+{
+    if (V.busy) { g_free(j); return -1; }
+    V.busy = 1;   /* (the worker says so too; a second click before its first reading is not queued) */
+    V.note[0] = 0;
+    refresh_all();
+    return enqueue(j);
+}
+int cpw_apply_limits(cpw_ctx *c, const int lim[CS_LIM_N], GtkWindow *parent)
+{
+    job_t *j = g_new0(job_t, 1);
+    (void)c; (void)parent;
+    j->kind = J_CHANGE; j->what = K_LIM;
+    memcpy(j->lim, lim, sizeof j->lim);
+    return change_job(j);
+}
+int cpw_apply_boost(cpw_ctx *c, int boost, const char *epp, int max_mhz, int core, GtkWindow *parent)
+{
+    job_t *j = g_new0(job_t, 1);
+    (void)c; (void)parent;
+    j->kind = J_CHANGE; j->what = K_BOOST;
+    j->boost = boost; j->max_mhz = max_mhz; j->core = core;
+    snprintf(j->epp, sizeof j->epp, "%s", epp ? epp : "");
+    return change_job(j);
+}
+int cpw_apply_co(cpw_ctx *c, const int *core, const int *co, int n, GtkWindow *parent)
+{
+    job_t *j = g_new0(job_t, 1);
+    int i;
+    (void)c; (void)parent;
+    j->kind = J_CHANGE; j->what = K_CO;
+    for (i = 0; i < n && i < CT_MAX_CORES; i++) { j->cores[i] = core[i]; j->cos[i] = co[i]; }
+    j->n = i;
+    return change_job(j);
+}
+int cpw_back_to_start(cpw_ctx *c) { (void)c; return simple_job(J_END); }   /* never gated: queued behind a running job */
+
+/* the heartbeat's tick: the main loop only raises the flag (a hung main loop raises nothing) */
+static int hb_ms(void)
+{
+    const char *e = testing() ? getenv("SRS_TEST_CPUTUNE_HB_MS") : NULL;
+    return e && atoi(e) > 0 ? atoi(e) : 5000;
+}
+static gboolean hb_tick(gpointer d)
+{
+    (void)d;
+    if (!W.th) return G_SOURCE_CONTINUE;
+    g_mutex_lock(&W.mu);
+    W.hb_due = 1;
+    g_cond_broadcast(&W.cv);
+    g_mutex_unlock(&W.mu);
+    return G_SOURCE_CONTINUE;
+}
+static gboolean ui_tick(gpointer d) { (void)d; if (ctw_window()) refresh_all(); return G_SOURCE_CONTINUE; }
+
+void cpw_shutdown(void)
+{
+    gint64 until;
+    int want;
+    if (!W.th) return;
+    g_mutex_lock(&W.mu);
+    if (W.quit) { g_mutex_unlock(&W.mu); return; }
+    want = W.done_gen + 1 + (int)g_queue_get_length(&W.q);   /* every END already queued, and this one */
+    {
+        job_t *j = g_new0(job_t, 1);
+        j->kind = J_END;
+        g_queue_push_tail(&W.q, j);
+    }
+    W.quit = 1;   /* every open question is answered "no"; nothing new is queued */
+    W.shown = 0;
+    g_cond_broadcast(&W.cv);
+    /* bounded: a set under way (its own wait) and the end with the limits' return */
+    until = g_get_monotonic_time() + (gint64)(ctune_return_wait_ms(&V.s) + (V.busy ? ctune_set_wait_ms(CS_LIM_N) : 0) + 5000) * 1000;
+    while (W.done_gen < want) {
+        int jobs_left = g_queue_get_length(&W.q) > 0 || W.running;
+        if (!jobs_left) break;
+        if (!g_cond_wait_until(&W.cv, &W.mu, until)) break;
+    }
+    g_mutex_unlock(&W.mu);
+    if (testing()) fprintf(stderr, "SRS-TEST: cpu writes: shutdown done\n");
+}
+
+/* ================================================================ the build hook and the window's end */
+static void script_start(void);
+static void on_win_destroy(GtkWidget *w, gpointer d)
+{
+    (void)w;
+    if (GPOINTER_TO_INT(d) != g_win_gen) return;
+    cpwl_closed();
+    g_mutex_lock(&W.mu);
+    W.shown = 0;
+    g_mutex_unlock(&W.mu);
+    simple_job(J_END);          /* the window closed: the start values go back */
+    simple_job(J_QUIET_CLOSE);
+}
+
+void cpw_pages_install(void)
+{
+    static const int tabs[3] = { CTW_TAB_LIMITS, CTW_TAB_CO, CTW_TAB_PROFILES };
+    GtkWidget *w = ctw_window(), *box;
+    int i;
+    if (!w || W.quit) return;
+    worker_start();
+    for (i = 0; i < 3; i++) {
+        if (!(box = ctw_tab_box(tabs[i]))) continue;
+        GtkWidget *bar = cpw_bar_new();
+        gtk_box_pack_start(GTK_BOX(box), bar, FALSE, FALSE, 0);
+        gtk_box_reorder_child(GTK_BOX(box), bar, 0);   /* the session bar on top of the page */
+        if (tabs[i] == CTW_TAB_LIMITS) {
+            gtk_box_pack_start(GTK_BOX(box), cpw_limits_page(), FALSE, FALSE, 0);
+            ctw_ro_hide(CTW_TAB_LIMITS, 1);   /* D's controls are here: C's limit and boost rows and its "(4.0)" line go (M6, M9) */
+        }
+    }
+    g_win_gen++;
+    g_signal_connect(w, "destroy", G_CALLBACK(on_win_destroy), GINT_TO_POINTER(g_win_gen));
+    simple_job(J_QUIET_OPEN);   /* the quiet watch opens with the window (M15): its kept-log scan sees a machine check from before */
+    g_mutex_lock(&W.mu);
+    W.shown = 1;
+    g_cond_broadcast(&W.cv);
+    g_mutex_unlock(&W.mu);
+    if (!g_tick) g_tick = g_timeout_add(1000, ui_tick, NULL);
+    if (!g_hbtick) g_hbtick = g_timeout_add(hb_ms(), hb_tick, NULL);
+    script_start();
+}
+
+/* C's one build hook (cpu_tuning_gui.h declares it weak; this is the only definition in srs-gui, IR-15 (b)) */
+void ctw_install_pages(void) { cpw_pages_install(); }
+
+/* ================================================================ tests (SRS_TESTING=1, gtd_test_hooks_ok(1), SRS_TEST_CPW_SCRIPT) */
+static char **g_ts;
+static int g_tl, g_tclick;
+static FILE *g_tlog;
+
+static void walk_vis(GtkWidget *w, FILE *f, const char *pre)
+{
+    GList *l, *k;
+    if (!gtk_widget_get_visible(w)) return;
+    if (GTK_IS_LABEL(w) && gtk_label_get_text(GTK_LABEL(w))[0]) fprintf(f, "%s%s\n", pre, gtk_label_get_text(GTK_LABEL(w)));
+    if (GTK_IS_ENTRY(w)) fprintf(f, "%s[input]\n", pre);
+    if (!GTK_IS_CONTAINER(w)) return;
+    l = gtk_container_get_children(GTK_CONTAINER(w));
+    for (k = l; k; k = k->next) walk_vis(k->data, f, pre);
+    g_list_free(l);
+}
+static void dlg_dump_w(GtkWidget *w, gpointer d)
+{
+    FILE *f = d;
+    if (!gtk_widget_get_visible(w) && !GTK_IS_WINDOW(w)) return;
+    if (GTK_IS_BUTTON(w) && !GTK_IS_CHECK_BUTTON(w)) { fprintf(f, "  button: %s%s\n", gtk_button_get_label(GTK_BUTTON(w)) ? gtk_button_get_label(GTK_BUTTON(w)) : "", gtk_widget_is_sensitive(w) ? "" : " (greyed)"); return; }
+    if (GTK_IS_CHECK_BUTTON(w)) { fprintf(f, "  tick: %s\n", gtk_button_get_label(GTK_BUTTON(w))); return; }
+    if (GTK_IS_ENTRY(w)) { fprintf(f, "  entry: %s\n", gtk_entry_get_text(GTK_ENTRY(w))); return; }
+    if (GTK_IS_LABEL(w)) { fprintf(f, "  text: %s\n", gtk_label_get_text(GTK_LABEL(w))); return; }
+    if (GTK_IS_CONTAINER(w)) gtk_container_forall(GTK_CONTAINER(w), dlg_dump_w, d);
+}
+static void dlg_walk(GtkWidget *w, int kind, int *i, int want, GtkWidget **hit)
+{
+    GList *l, *k;
+    if (!w || *hit) return;
+    if (kind == 3 && GTK_IS_BUTTON(w) && !GTK_IS_CHECK_BUTTON(w)) { if ((*i)++ == want) *hit = w; return; }
+    if (kind == 1 && GTK_IS_CHECK_BUTTON(w)) { if ((*i)++ == want) *hit = w; return; }
+    if (kind == 0 && GTK_IS_ENTRY(w) && !GTK_IS_SPIN_BUTTON(w)) { if ((*i)++ == want) *hit = w; return; }
+    if (!GTK_IS_CONTAINER(w) || GTK_IS_BUTTON(w)) return;
+    l = gtk_container_get_children(GTK_CONTAINER(w));
+    for (k = l; k && !*hit; k = k->next) dlg_walk(k->data, kind, i, want, hit);
+    g_list_free(l);
+}
+static GtkWidget *dlg_nth(int kind, int want)
+{
+    GtkWidget *hit = NULL;
+    int i = 0;
+    if (g_dlg) dlg_walk(g_dlg, kind, &i, want, &hit);
+    return hit;
+}
+
+static void tdump(void)
+{
+    GtkWidget *w = ctw_window(), *lb = ctw_tab_box(CTW_TAB_LIMITS);
+    int ww = 0, h = 0, mn = 0, nat = 0;
+    char t[1200];
+    fprintf(g_tlog, "window: %s\n", w ? "open" : "(none)");
+    fprintf(g_tlog, "session: %s\n", V.open ? "open" : "none");
+    fprintf(g_tlog, "busy: %d\n", V.busy);
+    if (V.open) live_text(t, sizeof t);
+    else if (other_holds()) snprintf(t, sizeof t, "Live changes: held by another SRS window or command");
+    else snprintf(t, sizeof t, "Live changes: none (BIOS values in use)");
+    fprintf(g_tlog, "bar: %s\n", t);
+    fprintf(g_tlog, "svc: rc %d state %d minor %d agreement %d write %d (%s) lim %d/%d (%s) boost %d (%s) session %d %s\n", V.svc_rc, V.sv.state, V.sv.proto_minor, V.sv.agreement,
+            V.sv.write_ok, V.sv.write_why, V.sv.have_lim, V.sv.lim_write_ok, V.sv.lim_why, V.sv.boost_write_ok, V.sv.boost_why, V.sv.sess_open, V.sv.sess_id);
+    fprintf(g_tlog, "back: %s\n", !g_bars || !g_bars->len ? "none" : !gtk_widget_get_visible(((bar_t *)g_bars->pdata[0])->back) ? "hidden" :
+            gtk_widget_is_sensitive(((bar_t *)g_bars->pdata[0])->back) ? "enabled" : "greyed");
+    fprintf(g_tlog, "drift: %s\n", V.open && V.drift[0] ? V.drift : "");
+    fprintf(g_tlog, "note: %s\n", V.note);
+    fprintf(g_tlog, "choices: %s\n", V.choices);
+    fprintf(g_tlog, "banner: %s\n", V.crash[0] && !dismissed ? V.crash : "");
+    fprintf(g_tlog, "earlier-json: %s\n", V.have_svc && !V.svc_rc && V.sv.prev ? V.sv.prev_raw : "");
+    fprintf(g_tlog, "bars: %u\n", g_bars ? g_bars->len : 0);
+    fprintf(g_tlog, "gate limits: %s\n", cpw_gate_why(0));
+    fprintf(g_tlog, "gate boost: %s\n", cpw_gate_why(1));
+    fprintf(g_tlog, "quiet: %d %s\n", V.quiet, V.quiet_why);
+    cpwl_dump(g_tlog);
+    if (lb) walk_vis(lb, g_tlog, "vis: ");
+    if (w) {
+        gtk_window_get_size(GTK_WINDOW(w), &ww, &h);
+        gtk_widget_get_preferred_width(w, &mn, &nat);
+        fprintf(g_tlog, "window width: %d (smallest %d, natural %d)\n", ww, mn, nat);
+    }
+    fprintf(g_tlog, "end dump\n");
+    fflush(g_tlog);
+}
+
+static void quit_srs(void)
+{
+    GList *l, *k, *keep = NULL;
+    int n = 0;
+    l = gtk_window_list_toplevels();
+    for (k = l; k; k = k->next)
+        if (k->data != (gpointer)ctw_window() && GTK_IS_WINDOW(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data))) keep = g_list_prepend(keep, g_object_ref(k->data));
+    g_list_free(l);
+    for (k = keep; k; k = k->next) {
+        GtkWidget *w = k->data;
+        if (!gtk_widget_in_destruction(w) && GTK_IS_WINDOW(w)) { gtk_widget_destroy(w); n++; }
+        g_object_unref(w);
+    }
+    g_list_free(keep);
+    if (!n) gtk_main_quit();
+}
+
+static gboolean idle_click(gpointer d) { g_tclick = 0; if (GTK_IS_BUTTON(d)) gtk_button_clicked(GTK_BUTTON(d)); g_object_unref(d); return G_SOURCE_REMOVE; }
+void cpw_test_click(GtkWidget *b) { g_tclick = 1; g_idle_add(idle_click, g_object_ref(b)); }
+
+static gboolean script_tick(gpointer d)
+{
+    char *l, cmd[40] = "", a1[200] = "", rest[600] = "";
+    static int tries;
+    static gint64 until;
+    (void)d;
+    if (g_tclick) return G_SOURCE_CONTINUE;
+    if (!(l = g_ts[g_tl])) { fprintf(g_tlog, "script: end\n"); fflush(g_tlog); return G_SOURCE_REMOVE; }
+    g_tl++;
+    if (!*l || *l == '#') return G_SOURCE_CONTINUE;
+    sscanf(l, "%39s %199s %599[^\n]", cmd, a1, rest);
+    if (!strcmp(cmd, "pause")) {
+        if (!until) until = g_get_monotonic_time() + (gint64)atoi(a1) * 1000;
+        if (g_get_monotonic_time() < until) { g_tl--; return G_SOURCE_CONTINUE; }
+        until = 0;
+        return G_SOURCE_CONTINUE;
+    }
+    if (!strncmp(cmd, "wait-", 5)) {   /* wait-X [TEXT] S: at most S seconds */
+        char *sp = strrchr(l, ' ');
+        int secs = sp ? atoi(sp + 1) : 10, done = 0;
+        char txt[400] = "";
+        if (sp && (size_t)(sp - l) > strlen(cmd) + 1) { snprintf(txt, sizeof txt, "%.*s", (int)(sp - l - strlen(cmd) - 1), l + strlen(cmd) + 1); }
+        if (!strcmp(cmd, "wait-view")) done = V.have_svc && !V.busy;
+        else if (!strcmp(cmd, "wait-idle")) done = !V.busy && !g_dlg && !W.running && !g_queue_get_length(&W.q);
+        else if (!strcmp(cmd, "wait-dialog")) done = g_dlg != NULL;
+        else if (!strcmp(cmd, "wait-dialog-title")) done = g_dlg && !strcmp(gtk_window_get_title(GTK_WINDOW(g_dlg)), txt);
+        else if (!strcmp(cmd, "wait-open")) done = V.open && !V.busy;
+        else if (!strcmp(cmd, "wait-closed")) done = !V.open && !V.busy;
+        else if (!strcmp(cmd, "wait-note")) done = strstr(V.note, txt) != NULL;
+        else if (!strcmp(cmd, "wait-drift")) done = V.open && V.drift[0];
+        else if (!strcmp(cmd, "wait-quiet")) done = V.quiet == 0;
+        else if (!strcmp(cmd, "wait-mce")) done = V.quiet > 0;
+        else if (!strcmp(cmd, "wait-file")) done = access(txt, F_OK) == 0;
+        else if (!strcmp(cmd, "wait-banner")) done = V.crash[0] != 0;
+        else { fprintf(g_tlog, "script: unknown wait %s\n", cmd); return G_SOURCE_CONTINUE; }
+        if (!done && tries++ < secs * 10) { g_tl--; return G_SOURCE_CONTINUE; }
+        fprintf(g_tlog, "%s: %s after %.1f s\n", cmd, done ? "yes" : "NO (timed out)", tries / 10.0);
+        tries = 0;
+        fflush(g_tlog);
+        return G_SOURCE_CONTINUE;
+    }
+    fprintf(g_tlog, "> %s\n", l);
+    if (!strcmp(cmd, "dump")) tdump();
+    else if (!strcmp(cmd, "mark")) { }
+    else if (!strcmp(cmd, "dialog")) {
+        if (!g_dlg) fprintf(g_tlog, "dialog: none\n");
+        else { fprintf(g_tlog, "dialog: %s\n", gtk_window_get_title(GTK_WINDOW(g_dlg))); gtk_container_forall(GTK_CONTAINER(g_dlg), dlg_dump_w, g_tlog); }
+    } else if (!strcmp(cmd, "dialog-type") || !strcmp(cmd, "dialog-tick")) {
+        GtkWidget *w = dlg_nth(!strcmp(cmd, "dialog-type") ? 0 : 1, atoi(a1));
+        if (!w) fprintf(g_tlog, "%s: nothing\n", cmd);
+        else if (GTK_IS_ENTRY(w)) gtk_entry_set_text(GTK_ENTRY(w), rest);
+        else gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w)));
+    } else if (!strcmp(cmd, "dialog-press")) {   /* a button by the start of its label (underscores ignored) */
+        const char *want = l + strlen("dialog-press ");
+        GtkWidget *w = NULL;
+        int i;
+        for (i = 0; g_dlg && (w = dlg_nth(3, i)); i++) {
+            char *t = g_strdup(gtk_button_get_label(GTK_BUTTON(w)) ? gtk_button_get_label(GTK_BUTTON(w)) : ""), *p, *q;
+            int hit;
+            for (p = q = t; *p; p++) if (*p != '_') *q++ = *p;
+            *q = 0;
+            hit = !strncmp(t, want, strlen(want));
+            g_free(t);
+            if (hit) break;
+        }
+        if (!w) fprintf(g_tlog, "dialog-press: no such button\n");
+        else if (!gtk_widget_is_sensitive(w)) fprintf(g_tlog, "dialog-press: the button is greyed\n");
+        else gtk_button_clicked(GTK_BUTTON(w));
+    } else if (!strcmp(cmd, "back")) {
+        bar_t *b = g_bars && g_bars->len ? g_bars->pdata[0] : NULL;
+        if (!b || !gtk_widget_get_visible(b->back)) fprintf(g_tlog, "back: hidden\n");
+        else if (!gtk_widget_is_sensitive(b->back)) fprintf(g_tlog, "back: greyed\n");
+        else { gtk_button_clicked(GTK_BUTTON(b->back)); fprintf(g_tlog, "back: pressed\n"); }
+    } else if (!strcmp(cmd, "dismiss")) {
+        bar_t *b = g_bars && g_bars->len ? g_bars->pdata[0] : NULL;
+        if (b) gtk_button_clicked(GTK_BUTTON(b->dismiss));
+    } else if (!strcmp(cmd, "stall")) g_usleep((gulong)atoi(a1) * 1000);   /* the main loop hangs (M17): no heartbeat tick runs */
+    else if (!strcmp(cmd, "close")) { if (ctw_window()) gtk_widget_destroy(ctw_window()); }
+    else if (!strcmp(cmd, "quit")) { fprintf(g_tlog, "script: quit\n"); fflush(g_tlog); quit_srs(); return G_SOURCE_REMOVE; }
+    else if (!strcmp(cmd, "touch")) { FILE *f = fopen(a1, "w"); if (f) fclose(f); }
+    else if (!cpwl_script(cmd, a1, rest, g_tlog)) fprintf(g_tlog, "script: unknown command %s\n", cmd);
+    fflush(g_tlog);
+    return G_SOURCE_CONTINUE;
+}
+
+static void script_start(void)
+{
+    const char *sf = getenv("SRS_TEST_CPW_SCRIPT"), *lf = getenv("SRS_TEST_CPW_LOG");
+    char *text = NULL;
+    static int started;
+    if (started || !hooks_ok() || !sf || !lf) return;
+    if (!g_file_get_contents(sf, &text, NULL, NULL)) return;
+    started = 1;
+    g_ts = g_strsplit(text, "\n", -1);
+    g_free(text);
+    if (!(g_tlog = fopen(lf, "w"))) return;
+    g_timeout_add(100, script_tick, NULL);
+}
