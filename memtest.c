@@ -26,6 +26,7 @@
 #include "load_gate.h"
 #include "mce_watch.h"
 #include "memtest_engine.h"
+#include "live_note.h"   /* 4.0 chain D: srs_live_kind() */
 #include "run_record.h"
 #include "sec.h"
 #include "srs.h"
@@ -2790,7 +2791,7 @@ int mtest_verdict(const mtest_status *st, char *sentence, size_t n)
         if (n) snprintf(sentence, n, "No errors found, but %s.", orange);
         return MTV_ORANGE;
     }
-    if (n) snprintf(sentence, n, "PASS - %d cycle%s, 0 errors%s", st->cycles, s_(st->cycles), st->live_note[0] ? " with the live CPU settings" : "");
+    if (n) snprintf(sentence, n, "PASS - %d cycle%s, 0 errors%s", st->cycles, s_(st->cycles), srs_live_kind(st->live_note) == 1 ? SRS_LIVE_WITH : "");
     return MTV_GREEN;
 }
 

@@ -3505,6 +3505,21 @@ static void t_report_notes(void)
     if (t) { CHECK(strstr(t, "kernel log overran") != NULL); CHECK(strstr(t, "Verdict  FAIL - ") != NULL); free(t); }   // red keeps the reasons
 }
 
+/* 4.0 chain D, Task 16 fix: the green suffix only for live settings; an "unknown" note (or none) never gets it */
+static void t_verdict_live_kinds(void)
+{
+    mtest_status s = vt_green();
+    char vs[400];
+    snprintf(s.live_note, sizeof s.live_note, "%s", STUB_NOTE);
+    CHECK_EQ(mtest_verdict(&s, vs, sizeof vs), MTV_GREEN); CHECK(!strcmp(vs, "PASS - 3 cycles, 0 errors with the live CPU settings"));
+    snprintf(s.live_note, sizeof s.live_note, "live CPU settings changed during the run: at the start core 3 CO -28; at the end none");
+    CHECK_EQ(mtest_verdict(&s, vs, sizeof vs), MTV_GREEN); CHECK(!strcmp(vs, "PASS - 3 cycles, 0 errors with the live CPU settings"));
+    snprintf(s.live_note, sizeof s.live_note, "CPU settings: unknown (SRS could not read the service: no answer)");
+    CHECK_EQ(mtest_verdict(&s, vs, sizeof vs), MTV_GREEN); CHECK(!strcmp(vs, "PASS - 3 cycles, 0 errors"));   // the note line is still printed by the report (so_kv), no suffix
+    s.live_note[0] = 0;
+    CHECK_EQ(mtest_verdict(&s, vs, sizeof vs), MTV_GREEN); CHECK(!strcmp(vs, "PASS - 3 cycles, 0 errors"));
+}
+
 static void t_report_live_note(void)
 {
     mtest_profile p; mtest_status st; char vs[400];
@@ -3859,6 +3874,7 @@ int main(int argc, char **argv)
         { "t_rec_refuse_changed", t_rec_refuse_changed }, { "t_rec_edac_baseline", t_rec_edac_baseline },
         { "t_rec_timings_changed", t_rec_timings_changed }, { "t_rec_write_fail", t_rec_write_fail }, { "t_rec_bounded", t_rec_bounded }, { "t_rec_burst_once", t_rec_burst_once },
         { "t_report_contents", t_report_contents }, { "t_report_record", t_report_record }, { "t_report_notes", t_report_notes },
+        { "t_verdict_live_kinds", t_verdict_live_kinds },
         { "t_report_live_note", t_report_live_note },
         { "t_report_orange_under_red", t_report_orange_under_red }, { "t_rec_truncation_sweep", t_rec_truncation_sweep },
         { "t_rec_mem_unreadable_resume", t_rec_mem_unreadable_resume }, { "t_rec_resume_precheck", t_rec_resume_precheck }, { "t_rec_foreign", t_rec_foreign },
