@@ -585,6 +585,7 @@ typedef struct {
     char noverdict[300];              /* why a run whose own numbers passed gets no verdict ("" = none; 3.0 RTM final fixes:
                                          the set-up ate the run, F15, or c.verdict's lost kernel-log lines, F8) */
     char pcis[GPUBURN_MAXDEV * 17];   /* every device of the run (F16) */
+    char rocm[300];                   /* 4.0: ROCm OpenCL on RDNA4: the user's choice, as the report says it ("" = not that pair) */
     int rc;
 } bx;
 
@@ -662,6 +663,7 @@ static void gburn_render_vram(srs_out *o, bx *x)
     }
     so_par(o);
     so_kvf(o, "Settings", C_VALUE, "temperature limit %.0f °C; pieces of about %.0f ms of GPU time", x->c.limit_c, PIECE_S * 1000);
+    if (x->rocm[0]) so_kv(o, "ROCm OpenCL", C_ORANGE, x->rocm);
     so_kv(o, "Run", C_GRAY, x->when);
     so_kv(o, "Build", C_GRAY, bench_build_tag());
     so_note(o, "How it works: most of the free video memory is filled with changing patterns, part by part; each part is read back, "
@@ -733,6 +735,7 @@ static void gburn_render(srs_out *o, void *ctx)
     }
     so_par(o);
     so_kvf(o, "Settings", C_VALUE, "temperature limit %.0f °C; pieces of about %.0f ms of GPU time", x->c.limit_c, PIECE_S * 1000);
+    if (x->rocm[0]) so_kv(o, "ROCm OpenCL", C_ORANGE, x->rocm);
     so_kv(o, "Run", C_GRAY, x->when);
     so_kv(o, "Build", C_GRAY, bench_build_tag());
     so_note(o, "How it works: the first matrix multiplication is the reference; every later one is compared with it on the GPU. "
@@ -789,7 +792,7 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
     run_t *run;
     bx *x;
     int backend, n, nw, i, rc = 0, abandoned = 0;
-    char nostartmsg[160] = "";
+    char nostartmsg[160] = "", rocmmsg[300] = "";
     int pick[GPUBURN_MAXDEV];
     gpuburn_cfg c = *cfg;
     char lw[240];
@@ -839,6 +842,36 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
             return -1;
         }
         pick[nw++] = d;
+    }
+    /* 4.0 (owner): ROCm OpenCL on an RDNA4 card has hung the GPU. Without the user's choice nothing is opened on it; "use another
+       platform" swaps it for another OpenCL platform's entry of the same GPU (found by its PCI address), or leaves it out */
+    if (backend == GB_OPENCL && !c.software_only) {
+        int k2, ch = gb_rocm_choice(), seen = 0, m2 = 0;
+        for (i = 0; i < nw; i++) {
+            const gb_info *p = &list[pick[i]];
+            int alt = -1;
+            if (!p->rocm_rdna4) { pick[m2++] = pick[i]; continue; }
+            seen = 1;
+            if (ch == GB_ROCM_ASK) { gb_rocm_pending_set(1); if (why) snprintf(why, wn, "%s", gb_rocm_refusal()); gpu_release(); return -1; }
+            if (ch == GB_ROCM_ALLOW) { pick[m2++] = pick[i]; continue; }
+            for (k2 = 0; k2 < n && alt < 0; k2++)
+                if (!list[k2].rocm_rdna4 && !list[k2].is_cpu && p->pci[0] && !strcmp(list[k2].pci, p->pci)) alt = k2;
+            if (alt >= 0) {   /* once only: two ROCm entries (or --device all with both platforms listed) must not burn one card twice */
+                int dup = 0, q;
+                for (q = 0; q < m2; q++) if (pick[q] == alt) dup = 1;
+                for (q = i + 1; q < nw; q++) if (pick[q] == alt) dup = 1;
+                if (!dup) pick[m2++] = alt;
+            }
+        }
+        if (seen) {
+            snprintf(rocmmsg, sizeof rocmmsg, "%s", gb_rocm_report_line(ch));
+            if (ch == GB_ROCM_AVOID && !m2) {
+                if (why) snprintf(why, wn, "not started - no other OpenCL platform has this GPU: %s", gb_rocm_report_line(GB_ROCM_AVOID));
+                gpu_release();
+                return -1;
+            }
+        }
+        nw = m2;
     }
     w = calloc((size_t)nw, sizeof *w);
     run = calloc(1, sizeof *run);
@@ -968,6 +1001,7 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
         k->hw = NULL;
     }
     x->c = c;
+    snprintf(x->rocm, sizeof x->rocm, "%s", rocmmsg);
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
     snprintf(x->abort_msg, sizeof x->abort_msg, "%s", run->abort_msg);
     g_stage = "";
@@ -1061,6 +1095,7 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
         }
         if (x->outside[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.200s", x->outside); }
         if (nostartmsg[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.150s", nostartmsg); }
+        if (rocmmsg[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.150s", rocmmsg); }
         if (c.load == GPUBURN_LOAD_VRAM && x->s.dev[0].partial) {
             size_t k = strlen(res);
             snprintf(res + k, sizeof res - k, "; only %.0f MiB of the video memory tested (less than 1 GiB free)", x->s.dev[0].fill_mb);

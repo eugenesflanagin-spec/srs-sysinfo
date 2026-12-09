@@ -43,6 +43,8 @@ typedef struct {
     double v[GC_N];
     char note[GC_N][160];
     char aborted[200];         /* the GPU failed during this column */
+    int skip;                  /* 4.0: not opened: ROCm OpenCL on RDNA4 and the user chose another platform */
+    char rocm_note[260];       /* 4.0: ROCm OpenCL on RDNA4: the user's choice, as the report says it (gb_rocm_report_line); "" = not that pair */
     char tune[480];            /* how the back end built its own kernels / made its transfers, when not the plain way (gb_ops.note) */
 } gpucmp_col;
 
@@ -55,7 +57,8 @@ void gpucmp_cfg_default(gpucmp_cfg *c);
 const char *gpucmp_stage(void);      /* "ROCm / HIP: FP32 matrix multiply, library" while running, "" when idle */
 /* run, render into o (may be NULL) and ~/.cache/srs/bench-gpucompare.txt, add a history line. r (may be NULL)
    receives the table. 0 ok, 1 stopped, 2 a result was wrong (shown), -1 not started (why says why),
-   -2 a GPU failed during the run (table so far shown) */
+   -2 a GPU failed during the run (table so far shown), -3 the ROCm OpenCL platform is listed for an RDNA4 card and the user has not
+   chosen yet (gb_rocm_choice() is GB_ROCM_ASK; nothing was opened; why = the question, gb_rocm_refusal()) */
 int  bench_gpucompare(const gpucmp_cfg *c, gpucmp_result *r, srs_out *o, volatile int *cancel, char *why, size_t wn);
 /* 3.1.1: 1 = an OpenCL column whose platform version names a ".dbg" build of the runtime (runtime: gb_info.runtime) */
 int  gpucmp_dbg_runtime(int backend, const char *runtime);

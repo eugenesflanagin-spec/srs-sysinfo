@@ -216,6 +216,35 @@ static int build_columns(cx *x, char *why, size_t wn)
     return 0;
 }
 
+/* 4.0 (owner): ROCm OpenCL on an RDNA4 card. Called after the lists (platform and device names only - nothing was opened) and
+   before the first open(). 0 = go on (columns marked with the user's choice; "another platform" columns are left out), -3 =
+   the user has not chosen (why = the question), -1 = nothing is left to run */
+static int rocm_gate(cx *x, char *why, size_t wn)
+{
+    gpucmp_result *r = x->r;
+    int c, any = 0, ch = gb_rocm_choice(), left = 0;
+    if (x->c.software_only) return 0;   /* the test mode never opens a real device (every open() refuses it) */
+    for (c = 0; c < r->ncol; c++) if (r->col[c].shown && r->col[c].info.rocm_rdna4) any = 1;
+    if (!any) return 0;
+    if (ch == GB_ROCM_ASK) { gb_rocm_pending_set(1); snprintf(why, wn, "%s", gb_rocm_refusal()); return -3; }
+    for (c = 0; c < r->ncol; c++) {
+        gpucmp_col *k = &r->col[c];
+        if (!k->shown || !k->info.rocm_rdna4) continue;
+        snprintf(k->rocm_note, sizeof k->rocm_note, "%s", gb_rocm_report_line(ch));
+        if (ch == GB_ROCM_AVOID) {
+            int o2, other = 0;
+            for (o2 = 0; o2 < r->ncol; o2++)
+                if (o2 != c && r->col[o2].shown && r->col[o2].backend == GB_OPENCL && !r->col[o2].info.rocm_rdna4 && k->info.pci[0] && !strcmp(r->col[o2].info.pci, k->info.pci)) other = 1;
+            snprintf(k->rocm_note + strlen(k->rocm_note), sizeof k->rocm_note - strlen(k->rocm_note), "; %s",
+                     other ? "the other OpenCL platform's column is the OpenCL result" : "no other OpenCL platform has this GPU, so there is no OpenCL result");
+            k->skip = 1;
+        }
+    }
+    for (c = 0; c < r->ncol; c++) if (r->col[c].shown && !r->col[c].skip) left++;
+    if (!left) { snprintf(why, wn, "not started - nothing is left to run: %s", gb_rocm_report_line(GB_ROCM_AVOID)); return -1; }
+    return 0;
+}
+
 /* ---------------------------------------------------------------- result */
 static void fmt_val(char *b, size_t n, int row, double v)
 {
@@ -295,6 +324,7 @@ static void cmp_render(srs_out *o, void *ctx)
         if (!k->shown) { so_kvf(o, k->info.label, C_GRAY, "%s", k->hint); continue; }   /* the hint says "not installed - ..." or why there is no device */
         so_kvf(o, k->info.label, C_VALUE, "%s (%s)", k->info.device, k->info.kind);
         so_kvf(o, "  software", C_GRAY, "%s%s", k->info.runtime, k->info.has_lib ? "" : "; no vendor GEMM library");
+        if (k->rocm_note[0]) so_kv(o, "  ROCm OpenCL", C_ORANGE, k->rocm_note);
         if (k->tune[0]) so_kv(o, "  how it ran", C_GRAY, k->tune);
         if (gpucmp_dbg_runtime(k->info.backend, k->info.runtime))   /* 3.1.1 (owner): Arch's ROCm OpenCL says "AMD-APP.dbg (3686.0)" */
             so_kv(o, "  note", C_GRAY, "this OpenCL runtime is built with extra checks (\".dbg\" in its version; Arch's normal ROCm OpenCL "
@@ -370,6 +400,7 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
     x->fma_groups = x->c.tiny ? 16 : 4096;
     g_stage = "Looking for the GPU back ends";
     if (build_columns(x, why ? why : x->fail, why ? wn : sizeof x->fail)) { g_stage = ""; free(x); if (!res) free(r); gpu_release(); return -1; }
+    if ((rc = rocm_gate(x, why ? why : x->fail, why ? wn : sizeof x->fail))) { g_stage = ""; free(x); if (!res) free(r); gpu_release(); return rc; }
     for (c = 0; c < r->ncol && !(cancel && *cancel) && !x->failed; c++) {   /* a hung or lost GPU is not touched again */
         gpucmp_col *col = &r->col[c];
         const gb_ops *ops;
@@ -377,6 +408,13 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
         char w[240];
         double mem;
         if (!col->shown) continue;
+        if (col->skip) {   /* ROCm OpenCL on RDNA4, "use another platform": never opened */
+            memcpy(col->aborted, "not used: ", 10);
+            memcpy(col->aborted + 10, col->rocm_note, sizeof col->aborted - 11);   /* both are plain text; the last byte stays 0 */
+            col->aborted[sizeof col->aborted - 1] = 0;
+            for (row = 0; row < GC_N; row++) col->state[row] = CS_SKIPPED;
+            continue;
+        }
         ops = gb_table[col->backend];
         set_stage_text("%s: opening", col->info.label);
         if (ops->open(&ctx, &col->info, x->c.software_only, w, sizeof w)) {
@@ -428,7 +466,8 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
             const gpucmp_col *k = &r->col[c];
             pl = strlen(params);
             if (!k->shown) { snprintf(params + pl, sizeof params - pl, " | %s: not installed", k->info.label); continue; }
-            snprintf(params + pl, sizeof params - pl, " | %s: %.60s, %.110s", k->info.label, k->info.device, k->info.runtime);
+            snprintf(params + pl, sizeof params - pl, " | %s: %.60s, %.110s%s", k->info.label, k->info.device, k->info.runtime,
+                     k->rocm_note[0] ? (k->skip ? " (ROCm OpenCL on RDNA4: not used, user's choice)" : " (ROCm OpenCL on RDNA4: used by the user's choice)") : "");
             rl = strlen(resl);
             snprintf(resl + rl, sizeof resl - rl, "%s%s gemm32 %.0f gflops, fma32 %.0f gflops, copy %.1f GB/s, latency %.1f us", rl ? "; " : "", k->info.label,
                      k->state[GC_GEMM32_OWN] == CS_OK ? k->v[GC_GEMM32_OWN] : 0.0, k->state[GC_FMA32] == CS_OK ? k->v[GC_FMA32] : 0.0,
