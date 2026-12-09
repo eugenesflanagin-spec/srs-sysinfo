@@ -160,7 +160,8 @@ out=$("$BIN" cpu-tune --help 2>&1); rc=$?
 for f in set-co set-limits set-boost profile status agree check-write --for --ignore-smu-tool --ignore-pstate-tool --ack-crash --yes --accept-current-co --boost --epp --max-mhz --core --json \
          --ppt --tdc --edc --tctl --ignore-cooler --accept-current-limits "check-write limits"; do has "$f" "--help lists $f"; done
 hasnt "later step" "--help no longer says limits come later"
-for c in "0 " "1 " "2 " "3 " "4 "; do grep -q "Exit codes" <<<"$out" && grep -qF -- "$c" <<<"$out" && ok "--help names exit code ${c% }" || bad "--help misses exit code ${c% }"; done
+for c in "Exit codes: 0 held" "; 1 refused" "; 2 not started" "3 a safety stop, or the start values are NOT confirmed back"; do has "$c" "--help has the exit-code row: $c"; done
+hasnt "4 the start values" "--help has no exit code 4 any more (one code 3, as co-search)"
 has "1440" "--help names the 24 h cap"
 
 echo "== no agreement: exit 2, nothing written"
