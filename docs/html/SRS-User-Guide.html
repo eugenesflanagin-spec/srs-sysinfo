@@ -12292,9 +12292,9 @@ BIOS settings.</p>
 CPU.</strong> The PBO limits, boost, the energy preference (EPP), the
 highest clock, a core's CO set by hand, "Check this CO" and profiles ran
 so far on made-up hardware only (a made-up SMU, PM table and kernel
-power files). The first real-CPU check is pending, and each first
-real-CPU check is done by hand, with your OK at that moment. The CPU
-agreement says the same (<a
+power files). The first real-CPU check is pending, and SRS's CPU writes
+are new in 4.0: check your values in the window before you rely on them.
+The CPU agreement says the same (<a
 href="#user-guide--9278-the-cpu-agreement-and-limits">9.27.8</a>). Until then, treat
 every change as a first try on your PC.</p>
 <h4 id="user-guide--9271-monitor">9.27.1 Monitor</h4>
@@ -12887,14 +12887,15 @@ EPP, the highest clock and profiles. It says that lower limits slow the
 CPU, that higher ones make more heat, that SRS never raises a voltage, a
 boost clock or the scalar, that everything is back after a restart, that
 a profile is applied only when you press Apply, and that it was tested
-on one PC (that last sentence waits for the owner's real-PC steps: it is
-the owner's decision before release). <strong>An acceptance of version 1
-unlocks no change at all</strong>, the CO Search included: you and the
-administrator accept the new text once. The administrator's acceptance
-lives in <code>/etc/srs-burner/cpu.conf</code>, a file of its own, so
-SRS 3.2.0 keeps trusting its older files. The command line shows and
-accepts it with <code>sysreport-search cpu-tune agree</code> (the same
-agreement as <code>co-search agree</code>).</p>
+on one PC. SRS's own CPU-write controls have so far been checked on
+made-up hardware; the first real-CPU checks are still to come.
+<strong>An acceptance of version 1 unlocks no change at all</strong>,
+the CO Search included: you and the administrator accept the new text
+once. The administrator's acceptance lives in
+<code>/etc/srs-burner/cpu.conf</code>, a file of its own, so SRS 3.2.0
+keeps trusting its older files. The command line shows and accepts it
+with <code>sysreport-search cpu-tune agree</code> (the same agreement as
+<code>co-search agree</code>).</p>
 <p><strong>The bounds.</strong> Every value is checked by the service,
 never only by the window.</p>
 <ul>
@@ -12924,11 +12925,14 @@ else shows the reason and stays read only.</li>
 <p><strong>The warnings and choices.</strong> SRS warns and lets you
 decide. What it refuses: a CPU that is not the tested one, a missing
 agreement, a value outside the bounds below, a change while another SRS
-load runs, and anything that could not be put back. Another program that
-sends SMU commands (ZenTune, ZenSMU, RyzenAdj): for a limit change the
-warning says "a limit change while it runs can restart the PC at once",
-and it is asked again before every limit change. A program that changes
-the kernel's power settings (power-profiles-daemon, tuned, TLP).
+load runs (greyed in the window, with the reason; asked when another
+process holds the benchmark lock, where Yes goes on and No changes
+nothing; refused on the command line, or asked at a terminal), and
+anything that could not be put back. Another program that sends SMU
+commands (ZenTune, ZenSMU, RyzenAdj): for a limit change the warning
+says "a limit change while it runs can restart the PC at once", and it
+is asked again before every limit change. A program that changes the
+kernel's power settings (power-profiles-daemon, tuned, TLP).
 CoolerControl, when you raise a limit. Another program's benchmark. A
 machine-check error just before (the 15-second wait). Each choice is
 shown in the session bar and written in the report. <strong>Stop it
@@ -51781,10 +51785,11 @@ limit and 164 s for four: 15 s plus 15 s per limit for the change, plus
 up to 89 s for the return the service runs before it answers a safety
 stop. The end waits up to 89 s when a limit was changed (the service may
 write all four back, each read back).</p>
-<p>Its limits, boost, EPP, highest-clock, manual CO and profile steps
-have run on made-up hardware only so far (the made-up SMU, PM table and
-kernel power files of the test suite); the first real-CPU check is
-pending. <strong>Check this CO</strong> is a window feature (<a
+<p><code>cpu-tune set-limits</code> and its siblings: the limits, boost,
+EPP, highest-clock, manual CO and profile steps have run on made-up
+hardware only so far (the made-up SMU, PM table and kernel power files
+of the test suite); the first real-CPU check is pending. <strong>Check
+this CO</strong> is a window feature (<a
 href="#user-guide--9275-curve-optimizer">User Guide 9.27.5</a>); the
 command line has <code>check-write</code> instead. Bounds, warnings and
 what SRS never does: <a
@@ -53927,10 +53932,10 @@ field, and there is no CO write</td>
 <tr>
 <td><code>{"method":"cpu_co_session_begin"}</code> (optional
 <code>co_floor</code> -50 .. 0, <code>ignore_smu_tool</code>,
-<code>accept_current</code>, and chain D's
-<code>accept_current_limits</code> (the limits' own answer to
-<code>cpu-limits-not-reset</code>, see <code>cpu_limits_set</code>);
-4.0, chain A; protocol 1.7, <code>cpu-co-tune-v1</code>)</td>
+<code>accept_current</code>, and <code>accept_current_limits</code> (the
+limits' own answer to <code>cpu-limits-not-reset</code>, see
+<code>cpu_limits_set</code>); 4.0, chain A; protocol 1.7,
+<code>cpu-co-tune-v1</code>)</td>
 <td>begins the one CPU CO session (separate from the GPU's tuning
 session). Refused, in this order: <code>no-cpu-agreement</code> /
 <code>cpu-conf-bad</code> (nothing touches the SMU before these),
@@ -54107,7 +54112,7 @@ loads it read only). Never a write, never a bank switch</td>
 <td><code>{"method":"cpu_boost_set","session":"...",...}</code> (at
 least one of <code>boost</code> true / false, <code>epp</code> a word,
 <code>max_mhz</code> 100 .. 10000 with optional <code>core</code>;
-<code>ignore_pstate_tool</code>; 4.0, chain D; protocol 1.9,
+<code>ignore_pstate_tool</code>; 4.0, ; protocol 1.9,
 <code>cpu-boost-tune-v1</code>)</td>
 <td>boost, the energy preference (EPP) and each core's highest clock in
 the SAME CPU session as the CO: the kernel's own power files, no SMU
@@ -54171,7 +54176,7 @@ for any CPU value</td>
 <td><code>{"method":"cpu_limits_set","session":"...",...}</code> (at
 least one of <code>ppt_w</code> 1 .. 5000, <code>tdc_a</code> 1 .. 2000,
 <code>edc_a</code> 1 .. 2000, <code>tctl_c</code> 30 .. 115;
-<code>ignore_smu_tool</code>; 4.0, chain D; protocol 1.9,
+<code>ignore_smu_tool</code>; 4.0, ; protocol 1.9,
 <code>cpu-limits-tune-v1</code>)</td>
 <td>The PBO limits (PPT watts, TDC and EDC amperes, Tctl degrees C) in
 the SAME CPU session as the CO and boost, through the SMU's limit
@@ -56274,9 +56279,10 @@ href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>Fmax / PBO scalar</strong> - two PBO values: Fmax is the
 boost-clock override (the highest boost clock the CPU may ask for), the
-PBO scalar stretches how long it may stay at its limits. CPU Tuning
-(4.0) shows them as "not read" and never sets them: this CPU's PM table
-has no field SRS reads for them. <em>See: <a
+PBO scalar lets the CPU hold higher boost voltages for longer (a setting
+from 1x to 10x in the BIOS). CPU Tuning (4.0) shows them as "not read"
+and never sets them (SRS only shows them, here "not read"): this CPU's
+PM table has no field SRS reads for them. <em>See: <a
 href="#user-guide--9278-the-cpu-agreement-and-limits">User Guide
 9.27.8</a>.</em></li>
 <li><strong>fontconfig</strong> - the Linux library that finds fonts and

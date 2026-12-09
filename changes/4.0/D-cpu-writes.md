@@ -1,4 +1,4 @@
-CPU writes (4.0, chain D): the CPU Tuning window's Limits, Curve Optimizer and Profiles tabs and the new command `sysreport-search cpu-tune` change the CPU **live**: the PBO limits, boost, the energy preference (EPP), a core's highest clock and each core's Curve Optimizer. Every change goes through SRS's GPU service (`srs-burnerd`), is read back, and is always returned to the start values. Nothing is applied at start-up and nothing is kept.
+CPU writes (4.0): the CPU Tuning window's Limits, Curve Optimizer and Profiles tabs and the new command `sysreport-search cpu-tune` change the CPU **live**: the PBO limits, boost, the energy preference (EPP), a core's highest clock and each core's Curve Optimizer. Every change goes through SRS's GPU service (`srs-burnerd`), is read back, and is always returned to the start values. Nothing is applied at start-up and nothing is kept.
 
 ### Added
 
@@ -20,7 +20,7 @@ CPU writes (4.0, chain D): the CPU Tuning window's Limits, Curve Optimizer and P
 
 - The CPU Tuning window's Limits, Curve Optimizer and Profiles tabs are no longer read only; C's lines "Fmax and the PBO scalar are shown with CPU writes (4.0)" and "Saved profiles arrive with CPU writes (4.0)." are hidden on these pages (the strings stay in C's code). Each value shows once: the window's read-only limit and boost rows are hidden where the new controls show them.
 - The CPU agreement text is version 2 (see Added); `srs-burnerd --limits` says "you accepted an older text" for a version 1 acceptance.
-- A live CPU write waits while another SRS load runs ("Change CPU settings between tests") and asks when another program's benchmark runs. End, Back to BIOS values and every return are never refused.
+- In the window, Apply is greyed while another SRS load blocks it ("Change CPU settings between tests"), and SRS asks when another process holds the benchmark lock (Yes goes on, No changes nothing). On the command line the change is refused, or asked when you are at a terminal. End, Back to BIOS values and every return are never refused.
 - A running CPU check now counts as a load in the main window, so its other pages wait (see Fixed).
 
 ### Fixed
