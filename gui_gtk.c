@@ -3409,6 +3409,7 @@ static const char *load_running(void)
     if (g_bench_busy) return g_load_name ? g_load_name : "A benchmark";
     if (burn_active()) return "Stress & Burnin";
     if (cc_active()) return "Core Cycler";   /* 3.2 */
+    if (ctw_checks_busy()) return "A CPU check";   /* (4.0 integrator, named exception: a CPU check is a load, so bench.lock stays held) */
     if (cor_active()) return "CO Search";   /* 4.0 A */
     if (mtest_active()) return "Memory Test";   /* 4.0 */
     return NULL;

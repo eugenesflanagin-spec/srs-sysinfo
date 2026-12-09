@@ -6646,10 +6646,14 @@ another window or command holds live changes. Back to BIOS values is never greye
 1. the **Clock stretch** check of the Checks tab (9.27.3), 10 s a core;
 2. then the **Core Cycler's Standard** set (9.24), about 6 minutes a core.
 
-SRS asks first and says how long it takes. It writes no CPU setting, and a live session stays open the whole time (its "still here"
-message keeps going). While it runs:
+SRS asks first and says how long it takes. Like every stress test, it needs the load test terms agreed (Options > Load test terms...);
+without them it shows the terms and starts nothing. It writes no CPU setting, and a live session stays open the whole time (its "still
+here" message keeps going). The Core Cycler part starts the moment the clock stretch part ends, so another load cannot slip in between.
+If the clock stretch part finds a wrong result or a machine-check error, the run ends there: this CO is not stable, and the Core Cycler
+part does not start. While it runs:
 
-- **Apply** is greyed, and during the first part the Checks tab shows its check running;
+- **Apply** is greyed on every tab that changes CPU settings (Limits and Curve Optimizer), and during the first part the Checks tab shows
+  its check running;
 - other SRS loads see it and wait (for example, Stress & Burnin's Start is greyed and names it);
 - another program's benchmark is a question ("... Start the check anyway?"), never a refusal;
 - **Stop check** ends it;

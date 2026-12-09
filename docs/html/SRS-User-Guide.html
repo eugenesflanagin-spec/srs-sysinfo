@@ -12520,11 +12520,18 @@ values in use now:</p>
 <li>then the <strong>Core Cycler's Standard</strong> set (9.24), about 6
 minutes a core.</li>
 </ol>
-<p>SRS asks first and says how long it takes. It writes no CPU setting,
-and a live session stays open the whole time (its "still here" message
-keeps going). While it runs:</p>
+<p>SRS asks first and says how long it takes. Like every stress test, it
+needs the load test terms agreed (Options &gt; Load test terms...);
+without them it shows the terms and starts nothing. It writes no CPU
+setting, and a live session stays open the whole time (its "still here"
+message keeps going). The Core Cycler part starts the moment the clock
+stretch part ends, so another load cannot slip in between. If the clock
+stretch part finds a wrong result or a machine-check error, the run ends
+there: this CO is not stable, and the Core Cycler part does not start.
+While it runs:</p>
 <ul>
-<li><strong>Apply</strong> is greyed, and during the first part the
+<li><strong>Apply</strong> is greyed on every tab that changes CPU
+settings (Limits and Curve Optimizer), and during the first part the
 Checks tab shows its check running;</li>
 <li>other SRS loads see it and wait (for example, Stress &amp; Burnin's
 Start is greyed and names it);</li>

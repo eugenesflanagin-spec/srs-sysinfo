@@ -88,6 +88,9 @@ void cpwc_back(void);        /* Back to BIOS values was pressed: a Check run sto
 int  cpw_closing(void);      /* 1 = SRS quits or the window closed: nothing new begins (Task 13's stop checks, for the page) */
 void cpw_co_refresh(void);   /* the worker reads the CO again (gtune_cpu_co); V.co_gen goes up when it has */
 int  cpw_ask_here(const char *title, const char *text, const char *no, const char *yes);   /* a question on the GTK thread: 1 = yes */
+/* (fix round 1, C1) a Check this CO run is going (1) or over (0): every D page's Apply / Set / Profile apply is greyed for the WHOLE run
+   (cpw_gate_why), and the worker refuses a change that was queued anyway. Back to BIOS values is never gated */
+void cpw_check_running(int running);
 /* tests: the page's lines, its script commands (co, co-tick, co-press, co-closewin; 1 = handled) and waits (wait-co, wait-check-phase, wait-check-done) */
 void cpwc_dump(FILE *f);
 int  cpwc_script(const char *cmd, const char *a1, const char *rest, FILE *log);

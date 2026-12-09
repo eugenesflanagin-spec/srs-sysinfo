@@ -366,7 +366,8 @@ gui ck SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/c
 for m in k0 k0d k1 k2 k3; do blk "$TMP/gui-ck.log" $m >"$TMP/$m"; done
 has "$TMP/k0" "co row 3: start -10 | now -12 | set -12 | | input | tick on" "the tick: core 3 (its value differs from its start value) is ticked"
 has "$TMP/k0" "co row 0: start -10 | now -10 | set -10 | | input | tick off" "  ... core 0 is not"
-has "$TMP/k0d" "text: Check this CO on core 3" "the question names the cores"
+has "$TMP/k0d" "text: Check this CO on core 3: the clock stretch check of the Checks tab" "the question names the cores and the check in the guide's words"
+hasnt "$TMP/gui-ck.log" "C's clock" "  ... and no internal chain name anywhere on the page"
 has "$TMP/k1" "co-run: stretch" "C's clock-stretch check runs first"
 has "$TMP/k1" "checks running: 1" "  ... and C's Checks tab shows a check running"
 has "$TMP/k1" "co-apply: greyed" "  ... Apply is greyed during it"
@@ -385,6 +386,7 @@ grep -q '"state":"done"' "$CCREC" 2>/dev/null && ok "core-cycler-run.json: done"
 grep -q '"preset":1' "$CCREC" 2>/dev/null && ok "  ... the Standard preset" || bad "  ... preset: $(grep -o '"preset":[0-9]*' "$CCREC")"
 grep -q '"core":3,[^}]*"co":-12,' "$CCREC" 2>/dev/null && ok "  ... core 3 tested at CO -12 (the CO read made during the session, for the Core Cycler's record)" || bad "  ... core 3's row: $(grep -o '{"core":3,[^}]*' "$CCREC" | head -1)"
 is "$(masks)" "0x00300000 " "no other core was written (only core 3: -12 and its return)"
+is "$(cosets | grep -c .)" 2 "  ... exactly two CO sets in all: the Apply and the return (none during the Check)"
 is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "every core back after Back to BIOS values"
 [ -s "$SRS_TEST_BENCH_LOCK" ] && bad "bench.lock still there: $(cat "$SRS_TEST_BENCH_LOCK")" || ok "bench.lock let go after the run"
 
@@ -398,11 +400,13 @@ co-tick 0 on
 co-tick 1 on
 co-tick 2 on
 co-tick 3 on
+co-tick 4 on
+co-tick 5 on
 co-press check
 wait-dialog-title Check this CO 30
 dialog-press Start
 wait-check-phase stretch 30
-pause 2500
+pause 1500
 mark g1
 dump
 touch $TMP/go-cg1
@@ -417,18 +421,22 @@ quit
 EOF
 CW_OPEN=stressburn,cputune start cg SRS_TEST_BENCH_AUTO=none SRS_TEST_TERMS_ANSWER=agree SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
 for _ in $(seq 1 600); do [ -e "$TMP/go-cg1" ] && break; sleep 0.1; done
-bl1=$(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null); gl1=$(grep "SRS-TEST: gate stressburn" "$TMP/gui-cg.out" | tail -1)
+gl1=$(grep "SRS-TEST: gate stressburn" "$TMP/gui-cg.out" | tail -1); bl1=; bln=0
+for _ in 1 2 3 4 5 6 7 8 9 10; do b=$(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null); [[ "$b" == *"Check this CO"* ]] && bln=$((bln + 1)) || bl1="$bl1 '$b'"; sleep 0.25; done
 for _ in $(seq 1 900); do [ -e "$TMP/go-cg2" ] && break; sleep 0.1; done
 bl2=$(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null); gl2=$(grep "SRS-TEST: gate stressburn" "$TMP/gui-cg.out" | tail -1)
 finish cg
 blk "$TMP/gui-cg.log" g1 >"$TMP/g1"; blk "$TMP/gui-cg.log" g2 >"$TMP/g2"
-has "$TMP/g1" "co-run: stretch" "(the stretch check of 4 cores runs)"
+has "$TMP/g1" "co-run: stretch" "(the stretch check of 6 cores runs)"
+has "$TMP/g1" "gate limits: Change CPU settings between tests: Check this CO is running on the Curve Optimizer tab" "(C1) the Limits tab's Apply is greyed by the run itself"
+has "$TMP/g1" "apply-limits: greyed" "  ... Apply limits greyed"
 has "$TMP/g1" "checks running: 1" "C's Checks tab shows a check running"
 [[ "$gl1" == *"start=0"* && "$gl1" == *"CPU check is going"* ]] && ok "during the stretch check: Stress & Burnin's Start is greyed, naming a CPU check" || bad "Stress & Burnin during the stretch check: ${gl1:-no gate line}"
-[[ "$bl1" == *"Check this CO"* ]] && ok "  ... bench.lock is held by the run (after more than 2 s of it)" || bad "  ... bench.lock: '$bl1'"
+is "$bln" 10 "  ... bench.lock names the run in all 10 samples over 2.5 s of the stretch part (I1: the main window keeps it)${bl1:+ - missing:$bl1}"
 has "$TMP/g2" "co-run: cycler" "(the Core Cycler part runs)"
 [[ "$gl2" == *"start=0"* && "$gl2" == *"Core Cycler"* ]] && ok "during the Core Cycler part: Stress & Burnin's Start is greyed, naming the Core Cycler" || bad "Stress & Burnin during the Core Cycler part: ${gl2:-no gate line}"
 [[ "$bl2" == *"Check this CO"* ]] && ok "  ... bench.lock still held" || bad "  ... bench.lock: '$bl2'"
+has "$TMP/g2" "apply-limits: greyed" "  ... Apply limits still greyed in the Core Cycler part"
 is "$(cosets | grep -c .)" 0 "the check wrote nothing"
 
 echo "== check-this-co-sigterm (M8): SIGTERM during the run stops it within 2 s, its record says stopped, the start values are back"
@@ -566,6 +574,245 @@ has "$TMP/gui-cz.log" "co rows: 0" "  ... and no values are shown"
 is "$(grep -c 'rsmu_cmd.*result' "$LOG")" 0 "  ... the service read nothing from the SMU for this window"
 rm -rf "$R/proc/4242"
 
+echo "== check-this-co-handover (C1): a slow CO read: the Core Cycler part starts as the clock stretch part ends; one owner lock all the time, no Limits write, no benchmark start"
+fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"; rm -f "$TMP/samp.stop"
+python3 -I - "$XDG_STATE_HOME/srs/cpu-check.lock" "$XDG_STATE_HOME/srs/core-cycler.lock" "$SRS_TEST_BENCH_LOCK" "$TMP/samp.stop" >"$TMP/samp.log" 2>&1 <<'PY2' & P=$!
+import os, sys, time
+def held(path):   # read /proc/locks only (a probe that took the lock could disturb the run)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return 0
+    key = "%02x:%02x:%d" % (os.major(st.st_dev), os.minor(st.st_dev), st.st_ino)
+    try:
+        return int(any(l.split()[5] == key for l in open("/proc/locks") if len(l.split()) > 5))
+    except OSError:
+        return 0
+while not os.path.exists(sys.argv[4]):
+    try:
+        b = open(sys.argv[3]).read().strip()
+    except OSError:
+        b = ""
+    print("%.3f %d %d %s" % (time.time(), held(sys.argv[1]), held(sys.argv[2]), "own" if b.endswith("Check this CO") else "other"), flush=True)
+    time.sleep(0.02)
+PY2
+script ch <<EOF
+wait-view 30
+wait-co 30
+pause 1000
+co-tick 2 on
+co-tick 3 on
+co-press check
+wait-dialog-title Check this CO 30
+dialog-press Start
+wait-check-phase stretch 30
+pause 500
+mark h1
+dump
+set PPT 80
+press apply-limits
+wait-check-phase cycler 60
+pause 300
+mark h2
+dump
+press apply-limits
+wait-check-done 120
+pause 1500
+touch $TMP/samp.stop
+quit
+EOF
+CW_OPEN=crypto,cputune gui ch SRS_TEST_BENCH_AUTO=none SRS_TEST_CPW_CO_DELAY_MS=5000 SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
+touch "$TMP/samp.stop"; wait "$P" 2>/dev/null; P=
+blk "$TMP/gui-ch.log" h1 >"$TMP/h1"; blk "$TMP/gui-ch.log" h2 >"$TMP/h2"
+res=$(python3 -I - "$TMP/samp.log" <<'PY2'
+rows = [l.split() for l in open(__import__("sys").argv[1]) if len(l.split()) == 4]
+ck = [i for i, r in enumerate(rows) if r[1] == "1"]; cc = [i for i, r in enumerate(rows) if r[2] == "1"]
+if not ck or not cc: print("no-run %d %d" % (len(ck), len(cc))); raise SystemExit
+a, b = ck[0], cc[-1]
+gap = best = 0.0; t0 = None; both = 0; lost = 0
+for r in rows[a:b + 1]:
+    t = float(r[0])
+    if r[1] == "1" and r[2] == "1": both += 1
+    if r[1] == "0" and r[2] == "0":
+        t0 = t if t0 is None else t0; best = max(best, t - t0)
+    else:
+        t0 = None
+        if r[3] != "own": lost += 1
+print("gap %.2f both %d lost %d samples %d" % (best, both, lost, b - a + 1))
+PY2
+)
+set -- $res
+[ "$1" = gap ] && python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 0.1 else 1)' "$2" && ok "(C1) from the clock stretch part to the end of the Core Cycler part an owner lock is held all the time (longest gap $2 s; at most 0.1 s, under the 20 ms sampling plus one 50 ms tick)" || bad "(C1) the hand-over: $res"
+[ "${1:-}" = gap ] && [ "$4" = 0 ] && ok "  ... never both at once" || bad "  ... both locks at once: $res"
+[ "${1:-}" = gap ] && [ "$6" = 0 ] && ok "  ... bench.lock names the run in every sample while a part runs ($8 samples)" || bad "  ... bench.lock: $res"
+has "$TMP/gui-ch.out" "SRS-TEST: check this co: begun" "(the run began)"
+has "$TMP/h1" "co-run: stretch" "(the clock stretch part)"
+has "$TMP/h2" "co-run: cycler" "the Core Cycler part started although the slow CO read had not come (no wait)"
+has "$TMP/gui-ch.log" "press apply-limits: greyed" "the Limits tab's Apply could not be pressed during the run"
+is "$(lsets)" 0 "  ... no limit was written"
+grep -q '"co":-1000' "$CCREC" 2>/dev/null || grep -q '"co_line":"CO: not read' "$CCREC" 2>/dev/null && ok "  ... the Core Cycler record says the CO was not read (it had not come)" || bad "  ... core-cycler-run.json: $(head -c 300 "$CCREC")"
+gb=$(sed -n '/SRS-TEST: check this co: begun/,/SRS-TEST: check this co: over/p' "$TMP/gui-ch.out" | grep "SRS-TEST: gate " | grep -v stressburn)
+[ -n "$gb" ] && ! grep -q "start=1" <<<"$gb" && ok "(C1) during the whole run the benchmark page's Run could not be pressed ($(grep -c . <<<"$gb") readings)" || bad "(C1) the benchmark page during the run: ${gb:-no gate line}"
+
+echo "== check-this-co-red (M2): a machine-check error in the clock stretch part ends the run: the Core Cycler part does not start"
+fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"
+script cr <<EOF
+wait-view 30
+wait-co 30
+pause 1000
+co-tick 0 on
+co-tick 1 on
+co-tick 2 on
+co-tick 3 on
+co-tick 4 on
+co-tick 5 on
+co-press check
+wait-dialog-title Check this CO 30
+dialog-press Start
+wait-check-phase stretch 30
+touch $TMP/go-cr
+wait-check-done 90
+pause 1000
+mark r1
+dump
+quit
+EOF
+start cr SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
+for _ in $(seq 1 300); do [ -e "$TMP/go-cr" ] && break; sleep 0.1; done
+sleep 1.5
+python3 -I - "$HERE/fixtures/mce-zen4-mixed.txt" >>"$TMP/ckkmsg" <<'PY2'
+import sys
+seq = 0
+for l in open(sys.argv[1]).read().splitlines():
+    if not l or l.startswith("#"): continue
+    print("6,%d,%d,-;%s" % (seq, 1000000 + seq * 1000, l)); seq += 1
+PY2
+finish cr
+blk "$TMP/gui-cr.log" r1 >"$TMP/r1"
+has "$TMP/r1" "the Core Cycler part was not started: the clock stretch check found a wrong result or a machine-check error" "a machine-check error in the clock stretch part: the run ends, and the line says why"
+has "$TMP/r1" "machine-check error" "  ... the verdict names the machine-check errors"
+[ -e "$CCREC" ] && bad "  ... core-cycler-run.json was written: $(head -c 200 "$CCREC")" || ok "  ... the Core Cycler part never started (no record)"
+[ -s "$SRS_TEST_BENCH_LOCK" ] && bad "  ... bench.lock still there" || ok "  ... bench.lock let go"
+
+echo "== check-this-co-sigterm-stretch (M1): SIGTERM during the clock stretch part: stopped, its record says so, the start values are back"
+fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"
+script cu <<EOF
+wait-view 30
+wait-co 30
+pause 1000
+co 3 -12
+co-press apply
+wait-open 60
+wait-idle 30
+pause 1000
+co-tick 0 on
+co-tick 1 on
+co-tick 2 on
+co-tick 4 on
+co-tick 5 on
+co-press check
+wait-dialog-title Check this CO 30
+dialog-press Start
+wait-check-phase stretch 30
+pause 1500
+touch $TMP/go-cu
+pause 60000
+EOF
+start cu SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
+for _ in $(seq 1 600); do [ -e "$TMP/go-cu" ] && break; sleep 0.1; done
+pid=$(srs_pid); [ -n "$pid" ] && kill -TERM "$pid"
+wait "$GPID" 2>/dev/null; GPID=
+srs_glib_check "$TMP/gui-cu.out" "sigterm-stretch" || fail=1
+has "$TMP/gui-cu.out" "SRS-TEST: signal 15: stopping a CPU check" "SIGTERM in the clock stretch part: SRS stops the check"
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); s=d.get("stretch",{}); sys.exit(0 if s.get("stopped") is True else 1)' "$CKREC" 2>/dev/null && ok "  ... cpu-check-run.json's stretch result says stopped" || bad "  ... cpu-check-run.json: $(head -c 300 "$CKREC" 2>/dev/null)"
+[ -e "$CCREC" ] && bad "  ... the Core Cycler part started: $(head -c 200 "$CCREC")" || ok "  ... the Core Cycler part never started"
+is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "  ... the session's start values are back"
+no_session && ok "  ... no session in status" || bad "  ... a session is still open"
+[ -s "$SRS_TEST_BENCH_LOCK" ] && bad "  ... bench.lock still there: $(cat "$SRS_TEST_BENCH_LOCK")" || ok "  ... bench.lock let go"
+
+echo "== check-this-co-ask-yes (M1): another process holds bench.lock; Yes, start it: the run goes on beside it, and its bench.lock line comes back"
+fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"; sleep 120 & K=$!
+echo "$K Crypto Benchmark" >|"$SRS_TEST_BENCH_LOCK"
+script cy <<EOF
+wait-view 30
+wait-co 30
+pause 1000
+co-tick 3 on
+co-press check
+wait-dialog-title Check this CO 30
+dialog-press Start
+wait-dialog-title Another load is running 30
+dialog-press Yes
+wait-check-phase stretch 30
+touch $TMP/go-cy
+wait-check-done 120
+pause 1000
+mark y1
+dump
+quit
+EOF
+start cy SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
+for _ in $(seq 1 600); do [ -e "$TMP/go-cy" ] && break; sleep 0.1; done
+byl=$(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null)
+finish cy
+blk "$TMP/gui-cy.log" y1 >"$TMP/y1"
+[[ "$byl" == *"Check this CO"* ]] && ok "Yes: the run holds bench.lock while it goes" || bad "Yes: bench.lock during the run: '$byl'"
+has "$TMP/y1" "; Core Cycler Standard: core 3 passed" "  ... both parts ran"
+grep -q "^$K Crypto Benchmark" "$SRS_TEST_BENCH_LOCK" && ok "  ... at the end the other process's bench.lock line is back" || bad "  ... bench.lock after the run: $(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null)"
+unhold; rm -f "$SRS_TEST_BENCH_LOCK"
+
+echo "== check-this-co-terms (I4): the load test terms not agreed: Check this CO starts nothing and shows the terms"
+fresh; rm -f "$CCREC" "$CKREC"
+sed -i '/^Accepted Load Test Terms=/d' "$INI"
+script ct2 <<'EOF'
+wait-view 30
+wait-co 30
+pause 1000
+co-tick 3 on
+co-press check
+wait-dialog-title Load test terms 30
+mark e1
+dialog
+dialog-press OK
+wait-idle 30
+pause 500
+mark e2
+dump
+quit
+EOF
+gui ct2 SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1
+blk "$TMP/gui-ct2.log" e1 >"$TMP/e1"; blk "$TMP/gui-ct2.log" e2 >"$TMP/e2"
+has "$TMP/e1" "text: Stress tests and benchmarks: use at your own risk" "the terms are shown, in the Stress & Burnin / benchmark words"
+has "$TMP/e2" "co-status: Not started: the load test terms were not agreed" "  ... not started"
+[ -e "$CKREC" ] || [ -e "$CCREC" ] && bad "  ... a check record was written" || ok "  ... nothing ran"
+
+echo "== co-back-to-start (M1): in a session, Apply sends a core back to its own start value"
+fresh
+script cs2 <<'EOF'
+wait-view 30
+wait-co 30
+pause 1000
+co 3 -12
+co-press apply
+wait-open 60
+wait-idle 30
+pause 1200
+co 3 -10
+co-press apply
+wait-idle 30
+pause 1200
+mark s1
+dump
+back
+wait-closed 60
+quit
+EOF
+gui cs2
+blk "$TMP/gui-cs2.log" s1 >"$TMP/s1"
+is "$(cosets | head -2 | tr '\n' ' ')" "0x00300000 -12 0x00300000 -10 " "core 3 -12, then -10 (its start value) is sent"
+has "$TMP/s1" "co row 3: start -10 | now -10 |" "  ... the table: core 3 back at its start value"
+has "$TMP/s1" "none yet (the session is open)" "  ... the bar: no live change left"
+
 echo "== check-this-co-ask: another process holds bench.lock: C's CPK_ASK makes the window ask; No starts nothing"
 fresh; rm -f "$CCREC" "$CKREC"; sleep 120 & K=$!
 echo "$K Crypto Benchmark" >|"$SRS_TEST_BENCH_LOCK"
@@ -617,7 +864,9 @@ has "$TMP/gui-cl.log" "co-check: greyed" "  ... Check this CO is greyed (a CPU c
 
 echo "== open-co-search: C's button on the Curve Optimizer tab switches to the CO Search tab of Benchmarks & Stress (no second search UI)"
 # (it ends by SIGTERM, not by the script's quit: destroying SRS's main window after its CO Search tab was opened while the CPU Tuning window is
-# up logs Gtk-CRITICAL gtk_widget_get_visible in that window's dispose, also on 763aa68 with --gui-open=cputune,co-search - not this page)
+# up logs Gtk-CRITICAL gtk_widget_get_visible in that window's dispose, also on 763aa68 with --gui-open=cputune,co-search; Ctrl+Q, the tray's
+# Exit and the --gui quit command reach it too. Pre-existing, tracked in ~/Documents/srs-40/status.md, "2026-12-09 - integrator follow-up
+# (from D Task 14 review I3)")
 fresh
 script cx <<EOF
 wait-view 30

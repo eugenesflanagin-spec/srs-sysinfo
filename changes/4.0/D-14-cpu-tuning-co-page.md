@@ -9,8 +9,11 @@ The CPU Tuning window's Curve Optimizer tab can now set each core's CO live, and
   as the Limits tab, and the session bar says "core 3 CO -12". Back to BIOS values puts the start values back.
 - **Greyed, with the reason,** while a CO search or another SRS load runs ("Change CPU settings between tests: ...").
 - **Check this CO** runs, on the ticked cores (at first the cores SRS changed) and the values in use, the Checks tab's clock-stretch
-  check and then the Core Cycler's Standard set. It writes nothing, and a live session stays open. Another program's benchmark is
-  a question. While it runs, Apply is greyed and the other SRS loads see it (Stress & Burnin's Start is greyed, naming it).
+  check and then the Core Cycler's Standard set; the Core Cycler part starts as the clock-stretch part ends, and not at all after a
+  wrong result or a machine-check error. It needs the load test terms agreed. It writes nothing, and a live session stays open.
+  Another program's benchmark is a question. While it runs, Apply is greyed on the Limits and Curve Optimizer tabs and the other
+  SRS loads see it (Stress & Burnin's Start is greyed, naming it; a running CPU check now counts as a load in the main window, so
+  its other pages wait too).
   **Stop check** ends it. Closing the window during the Core Cycler part asks "Stop it" or "Keep running". Closing the window,
   quitting SRS, Back to BIOS values, SIGTERM, SIGHUP and SIGINT stop it, and its record says "stopped". The verdict of each core
   is on the page.

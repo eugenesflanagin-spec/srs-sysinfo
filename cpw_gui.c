@@ -81,6 +81,7 @@ static char ans_ps[300];          /* the kernel-power programs answered in this 
 static int accepted_cur, accepted_lim;
 static long long seen_mce_s;      /* the wall time of the machine-check line the quiet wait counts from */
 static long long co_read_ms;      /* (Task 14) when the CO was last read (monotonic ms; 0 = never) */
+static gint g_check_run;          /* (Task 14 fix round 1, C1) a Check this CO run is going (g_atomic: set on the GTK thread, read by the worker) */
 static int prev_left;
 
 /* the GTK thread's state */
@@ -636,6 +637,7 @@ static void job_change(const job_t *j)
 {
     char why[400], t[500];
     if (stop_asked(j)) { say(0, "Not started - %s.", stop_words()); return; }
+    if (g_atomic_int_get(&g_check_run)) { say(0, "Not sent - change CPU settings between tests: Check this CO is running on the Curve Optimizer tab."); return; }
     if (!S.open) {
         if (flow_begin(j)) return;
     } else {
@@ -714,6 +716,7 @@ static void co_read(int asked)
         return;
     }
     Vw.co_skip[0] = 0;
+    if (asked && testing() && getenv("SRS_TEST_CPW_CO_DELAY_MS")) g_usleep((gulong)atoi(getenv("SRS_TEST_CPW_CO_DELAY_MS")) * 1000);   /* tests: a slow read */
     memset(&r, 0, sizeof r);
     gtune_cpu_co(&r);
     Vw.co = r;
@@ -843,6 +846,8 @@ const char *cpw_gate_why(int kind)
     else if (kind == 1 && !sv->boost_write_ok) snprintf(b, sizeof b, "Changes are greyed: %s", sv->boost_why);
     if (b[0]) return b;
     if (other_holds()) snprintf(b, sizeof b, "Changes are greyed: live CPU changes are held by another SRS window or command; end them there first.");
+    else if (g_atomic_int_get(&g_check_run))
+        snprintf(b, sizeof b, "Change CPU settings between tests: Check this CO is running on the Curve Optimizer tab; wait for it or press Stop check there.");
     else if (V.blocked) snprintf(b, sizeof b, "Change CPU settings between tests: %s", V.blocked_why);
     else if (V.open && kind == 0 && !V.s.lim_ok) snprintf(b, sizeof b, "Limits are not available in this session: %s", V.s.lim_why[0] ? V.s.lim_why : "the service did not say why");
     else if (V.open && kind == 1 && !V.s.boost_ok) snprintf(b, sizeof b, "Boost, EPP and highest clocks are not available in this session: %s", V.s.boost_why[0] ? V.s.boost_why : "the service did not say why");
@@ -1024,6 +1029,7 @@ int cpw_closing(void)
     g_mutex_unlock(&W.mu);
     return r;
 }
+void cpw_check_running(int running) { g_atomic_int_set(&g_check_run, running ? 1 : 0); }
 void cpw_co_refresh(void)
 {
     if (!W.th) return;

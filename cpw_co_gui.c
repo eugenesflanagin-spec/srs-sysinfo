@@ -9,14 +9,17 @@
  *   through cpw_apply_co (cpw_gui.c's worker: toward 0 first). The table is greyed while another load runs (ctune_write_blocked: a CO search,
  *   a check, the Core Cycler ...; the service's cpu-session-active is the backstop).
  *
- *   [Check this CO]: on the values in use now and the ticked cores (by default the cores whose value differs from their start value), C's
- *   clock-stretch check (cpk_start, CPK_STRETCH; CPK_ASK is asked here and started again with asked = 1), then the Core Cycler's Standard
- *   set (cc_start). It writes nothing; the live session stays open (its heartbeat runs from the main loop). Requests IR-6 / IR-14 (the
- *   owners' front ends) are not provided, so this page wires itself what those front ends would (the brief's fallback): bench.lock for
- *   the whole run (bench_lock_take / _release, as cmd_cycle; taken again while C's check runs, because the main window's load_ui_update
- *   lets go of this process's bench.lock while none of ITS loads runs), lg_blocked(LG_CYCLER) before cc_start, the run polled from the
- *   main loop, "Stop it / Keep running" when the window's close button is pressed during the Core Cycler part (C's own question covers
- *   its check), and the run stopped when the window closes, SRS quits and on SIGTERM / SIGHUP / SIGINT (cpwc_closed, cpwc_shutdown).
+ *   [Check this CO]: on the values in use now and the ticked cores (by default the cores whose value differs from their start value), the
+ *   Checks tab's clock-stretch check (C's cpk_start, CPK_STRETCH; CPK_ASK is asked here and started again with asked = 1), then the Core
+ *   Cycler's Standard set (cc_start). It writes nothing; the live session stays open (its heartbeat runs from the main loop). Requests IR-6 /
+ *   IR-14 (the owners' front ends) are not provided, so this page wires itself what those front ends would (the brief's fallback): the load
+ *   test terms (read from SRSDEF.ini, the same words), bench.lock for the whole run (bench_lock_take / _release, as cmd_cycle; the main
+ *   window counts a CPU check as a load, so it keeps it), the Core Cycler part started in the same tick the clock-stretch part ends (no
+ *   hand-over without an owner lock; the CO reading goes with it only if it has come), lg_blocked(LG_CYCLER) + lg_ask(LG_CYCLER) and the
+ *   own window's benchmark before cc_start, D's Apply greyed on every D tab for the whole run (cpw_check_running), the run polled from the
+ *   main loop, "Stop it / Keep running" when the window's close button is pressed during the Core Cycler part (C's own question covers its
+ *   check), and the run stopped when the window closes, SRS quits and on SIGTERM / SIGHUP / SIGINT (cpwc_closed, cpwc_shutdown). A wrong
+ *   result or a machine-check error in the clock-stretch part ends the run: the Core Cycler part does not start.
  *   cpk_* and cc_* are called from the GTK thread only (cpk_start's gate thread; one cc_* caller), except cc_stop for the Stop button,
  *   which runs in a thread of its own while the main thread calls no cc_* (as the Core Cycler tab does).
  *
@@ -24,11 +27,13 @@
 #define _GNU_SOURCE
 #include "cpw_gui.h"
 #include "bench.h"
+#include "burner.h"         /* burn_gpu_running */
 #include "cpu_agree.h"
 #include "cpu_checks.h"
 #include "cpu_loads.h"
 #include "cpu_tuning_gui.h"
 #include "cycler.h"
+#include "gpu_tune.h"       /* gtune_ini_path */
 #include "load_gate.h"
 #include "sec.h"
 
@@ -37,11 +42,11 @@
 #include <unistd.h>
 
 #define LOCK_NAME "Check this CO"   /* bench.lock's test name while the run goes */
-#define TICK_MS 250
-#define CO_WAIT_MS 6000             /* the CO reading for the Core Cycler's record: at most this long after C's check */
+#define TICK_MS 50                  /* short: the Core Cycler part starts within this of the end of the clock-stretch part */
+#define TERMS_VER 1                 /* gui_gtk.c's load test terms version (its terms_ok is static there; this page reads the same key) */
 
-enum { RUN_NONE, RUN_STRETCH, RUN_COWAIT, RUN_CYCLER };
-static const char *const run_word[] = { "none", "stretch", "cowait", "cycler" };
+enum { RUN_NONE, RUN_STRETCH, RUN_CYCLER };
+static const char *const run_word[] = { "none", "stretch", "cycler" };
 
 static struct {
     GtkWidget *page, *grid, *range, *reason, *info, *wnote, *apply, *check, *stop, *wstatus, *wdetails;
@@ -57,7 +62,10 @@ static struct {
     int n, cores[CT_MAX_CORES];
     cc_cfg cfg;                   /* the Core Cycler part's settings (its verdict colour is judged on them) */
     guint tid;
-    int co_gen0; gint64 co_until;
+    int co_gen0;
+    int asked_pid;                /* the other process's bench.lock the user said Yes to at the start (not asked about again) */
+    int took_lock;                /* this run took bench.lock (finish lets go of it only then, and only while it still names this run) */
+    int ntick;
     char sw[900];                 /* the clock-stretch part's words (status line) */
     char sdet[2400];              /* ... and its details */
     int sev;                      /* 0 fine, 1 orange, 2 red */
@@ -67,6 +75,25 @@ static struct {
 } P;
 
 static int testing(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
+
+/* (fix round 1, I4) the load test terms: gui_gtk.c's terms_ok / terms_dialog are static there (A's lines, not edited), so this page reads the
+   same SRSDEF.ini key ("Accepted Load Test Terms", written by gui_gtk.c's settings_save) and shows the same words; it never writes the key */
+#define TERMS_HEAD "Stress tests and benchmarks: use at your own risk"
+#define TERMS_TEXT "Stress tests and benchmarks push the processor, the graphics card, the memory, the drives and the power supply " \
+    "to their limits. That can bring out faults and cause crashes, freezes, lost or damaged data, or overheating - " \
+    "more so with an overclock or undervolt. Save your work and close other programs first.\n\n" \
+    "SRS is provided as is, WITHOUT ANY WARRANTY, as its licence (the GNU General Public License) says. The authors " \
+    "are not responsible for any damage, data loss or other harm that comes from using these tools.\n\n" \
+    "This is a plain-English summary, not legal advice; the licence text is what counts.\n"
+static int terms_agreed(void)
+{
+    char p[1100];
+    GKeyFile *kf = g_key_file_new();
+    int v = 0;
+    if (gtune_ini_path(p, sizeof p) && g_key_file_load_from_file(kf, p, G_KEY_FILE_NONE, NULL)) v = g_key_file_get_integer(kf, "SRSDEF", "Accepted Load Test Terms", NULL);
+    g_key_file_free(kf);
+    return v >= TERMS_VER;
+}
 static const cpw_view *VV(void) { return cpw_view_get(); }
 static void finish(const char *why_stopped);
 static void cc_finish(void);
@@ -259,13 +286,26 @@ static void on_apply(GtkButton *b, gpointer d)
 /* ================================================================ Check this CO */
 static void tick_remove(void) { if (P.tid) { g_source_remove(P.tid); P.tid = 0; } }
 
-/* bench.lock is this process's while the run goes (the main window's load_ui_update lets go of it while none of ITS loads runs, which
-   does not know C's check): taken again when it is not this process's. bench_lock_take keeps another live holder's line to put back */
+/* bench.lock this run holds: taken once at the start, and again when the Core Cycler part starts if the main window let go of it in the
+   instant between the two parts (its load_ui_update keeps it while a CPU check or the Core Cycler runs). bench_lock_take keeps another live
+   holder's line to put back */
 static void lock_hold(void)
 {
     int pid = 0;
     bench_lock_other(NULL, 0, &pid);
     if (pid != (int)getpid()) bench_lock_take(LOCK_NAME);
+    P.took_lock = 1;
+}
+/* a benchmark of THIS SRS window holds bench.lock (lg_* count only another process's): its test name, "" = none */
+static const char *own_bench(void)
+{
+    static char who[100];
+    int pid = 0;
+    who[0] = 0;
+    bench_lock_other(who, sizeof who, &pid);
+    if (pid != (int)getpid() || !strcmp(who, LOCK_NAME)) return "";
+    if (!who[0]) snprintf(who, sizeof who, "a benchmark");
+    return who;
 }
 
 static const char *stretch_word(const cpk_stretch_row *r)
@@ -277,17 +317,19 @@ static const char *stretch_word(const cpk_stretch_row *r)
            r->verdict == CPK_STRETCH_SEEN ? "stretching" : "not measured";
 }
 
-/* C's check has ended: its verdicts (cpk_stretch_rows) and its result rule (cpk_result), kept for the status line */
-static void stretch_take(const cpk_status *st)
+/* C's check has ended: its verdicts (cpk_stretch_rows) and its result rule (cpk_result), kept for the status line. 1 = a wrong result or a
+   machine-check error (the run does not go on to the Core Cycler part: fix round 1, M2) */
+static int stretch_take(const cpk_status *st)
 {
     cpk_stretch_row *r = calloc(CT_MAX_CORES, sizeof *r);
     char msg[600] = "", w[600];
-    int n = r ? cpk_stretch_rows(st->pts, st->npts, r, CT_MAX_CORES) : 0, i, res;
+    int n = r ? cpk_stretch_rows(st->pts, st->npts, r, CT_MAX_CORES) : 0, i, res, fault = st->wrong;
     size_t l = (size_t)snprintf(P.sw, sizeof P.sw, "clock stretch:");
     P.sdet[0] = 0;
     for (i = 0; i < n && l < sizeof P.sw; i++) {
         l += (size_t)snprintf(P.sw + l, sizeof P.sw - l, "%s core %d %s", i ? "," : "", r[i].core, stretch_word(&r[i]));
         if (r[i].mce > 0 && l < sizeof P.sw) l += (size_t)snprintf(P.sw + l, sizeof P.sw - l, " (%d machine-check error%s)", r[i].mce, r[i].mce == 1 ? "" : "s");
+        if (r[i].wrong || r[i].mce > 0) fault = 1;
         cpk_stretch_words(&r[i], w, sizeof w);
         snprintf(P.sdet + strlen(P.sdet), sizeof P.sdet - strlen(P.sdet), "%sClock stretch, core %d: %s", P.sdet[0] ? "\n" : "", r[i].core, w);
     }
@@ -298,6 +340,8 @@ static void stretch_take(const cpk_status *st)
     if (msg[0]) snprintf(P.sdet + strlen(P.sdet), sizeof P.sdet - strlen(P.sdet), "%sCPU check: %s", P.sdet[0] ? "\n" : "", msg);
     free(r);
     cpk_release_points();   /* M-9: the points are not kept (this page keeps the words) */
+    if (fault) P.sev = 2;
+    return fault;
 }
 
 static void cycler_start(void)
@@ -307,17 +351,34 @@ static void cycler_start(void)
     char why[300];
     int i;
     if (cpw_closing() || P.stopping) { finish(P.stop_why[0] ? P.stop_why : "SRS is closing or the window closed"); return; }
-    if (lg_blocked(LG_CYCLER, why, sizeof why)) {   /* what the Core Cycler tab's Start looks at (another heavy load came meanwhile) */
+    /* what the Core Cycler tab's Start looks at (cycler_may_start, lg_blocked, the bench.lock question): another load may have come */
+    if (own_bench()[0] || burn_gpu_running()) snprintf(why, sizeof why, "%s is running in this SRS window", own_bench()[0] ? own_bench() : "Stress & Burnin's GPU part");
+    else if (!lg_blocked(LG_CYCLER, why, sizeof why)) why[0] = 0;
+    if (why[0]) {
         snprintf(P.sw + strlen(P.sw), sizeof P.sw - strlen(P.sw), "; the Core Cycler part did not start: %s", why);
         if (P.sev < 1) P.sev = 1;
         finish(NULL);
         return;
     }
+    if (lg_ask(LG_CYCLER, why, sizeof why) && !(bench_lock_other(NULL, 0, &i) && i == P.asked_pid && P.asked_pid > 0)) {
+        /* another process's benchmark (not the one the user already said Yes to) holds bench.lock: ask, as the Core Cycler tab does */
+        char q[500], a[360];
+        snprintf(a, sizeof a, "%s", why);
+        cap_first(a);
+        snprintf(q, sizeof q, "%s Start the Core Cycler part anyway?", a);
+        if (!cpw_ask_here("Another load is running", q, "No", "Yes, start it") || cpw_closing() || P.stopping) {
+            snprintf(P.sw + strlen(P.sw), sizeof P.sw - strlen(P.sw), "; the Core Cycler part was not started (you chose not to run it beside the other load)");
+            if (P.sev < 1) P.sev = 1;
+            finish(NULL);
+            return;
+        }
+    }
     cc_cfg_default(cfg);
     cfg->preset = CC_STANDARD;   /* the Standard set: every load this CPU can run, one thread */
     cfg->ncores = P.n;
     for (i = 0; i < P.n; i++) cfg->cores[i] = P.cores[i];
-    cc_co_reading(v->co_gen != P.co_gen0 && v->co.state != COS_UNREAD ? &v->co : NULL);   /* A's CO read, made for this run */
+    lock_hold();   /* bench.lock back first, if the main window let go of it in the instant between the parts: never the Core Cycler without it */
+    cc_co_reading(v->co_gen != P.co_gen0 && v->co.state != COS_UNREAD ? &v->co : NULL);   /* A's CO read made for this run, if it has come (no wait) */
     if (cc_start(cfg, why, sizeof why)) {
         snprintf(P.sw + strlen(P.sw), sizeof P.sw - strlen(P.sw), "; the Core Cycler part did not start: %s", why);
         if (P.sev < 1) P.sev = 1;
@@ -325,31 +386,32 @@ static void cycler_start(void)
         return;
     }
     P.run = RUN_CYCLER;
-    lock_hold();
 }
 
 static gpointer stopper_main(gpointer d) { (void)d; cc_stop(); g_atomic_int_set(&P.stopper_done, 1); return NULL; }
 
 static gboolean run_tick(gpointer d)
 {
+    int show;
     (void)d;
+    show = ++P.ntick % (250 / TICK_MS) == 0;   /* the page's words about 4 times a second */
     if (P.run == RUN_STRETCH) {
         cpk_status st;
         if (cpk_tick(&st)) {
-            lock_hold();
-            snprintf(P.status, sizeof P.status, "Running: C's clock-stretch check - %s", st.status);
-            cpwc_refresh();
+            if (show) {
+                snprintf(P.status, sizeof P.status, "Running: the clock stretch check - %s", st.status);
+                cpwc_refresh();
+            }
             return G_SOURCE_CONTINUE;
         }
-        stretch_take(&st);
+        if (stretch_take(&st)) {   /* (fix round 1, M2) a wrong result or a machine-check error: the run ends here */
+            snprintf(P.sw + strlen(P.sw), sizeof P.sw - strlen(P.sw), "; the Core Cycler part was not started: the clock stretch check found a wrong result or "
+                     "a machine-check error, so this CO is not stable");
+            finish(NULL);
+            return G_SOURCE_CONTINUE;
+        }
         if (st.stopped || P.stopping || cpw_closing()) { finish(P.stop_why[0] ? P.stop_why : "it was stopped"); return G_SOURCE_CONTINUE; }
-        P.run = RUN_COWAIT;
-        P.co_until = g_get_monotonic_time() + (gint64)CO_WAIT_MS * 1000;
-    }
-    if (P.run == RUN_COWAIT) {
-        lock_hold();
-        if (VV()->co_gen == P.co_gen0 && g_get_monotonic_time() < P.co_until) return G_SOURCE_CONTINUE;
-        cycler_start();
+        cycler_start();   /* (fix round 1, C1) in the same tick: no hand-over without an owner lock */
         cpwc_refresh();
         return G_SOURCE_CONTINUE;
     }
@@ -361,9 +423,10 @@ static gboolean run_tick(gpointer d)
             P.stopper = NULL;
         }
         if (cc_tick(&cs)) {
-            lock_hold();
-            snprintf(P.status, sizeof P.status, "Running: the Core Cycler's Standard set - %s", cs.status);
-            cpwc_refresh();
+            if (show) {
+                snprintf(P.status, sizeof P.status, "Running: the Core Cycler's Standard set - %s", cs.status);
+                cpwc_refresh();
+            }
             return G_SOURCE_CONTINUE;
         }
         cc_finish();
@@ -399,10 +462,14 @@ static void cc_finish(void)
 /* the run is over (stopped: why, or NULL): bench.lock let go, the words on the page */
 static void finish(const char *stopped)
 {
-    char now[400], list[200] = "";
-    int i;
+    char now[400], list[200] = "", who[100] = "";
+    int i, pid = 0;
+    if (testing()) fprintf(stderr, "SRS-TEST: check this co: over\n");
     tick_remove();
-    bench_lock_release();
+    bench_lock_other(who, sizeof who, &pid);
+    if (P.took_lock && pid == (int)getpid() && !strcmp(who, LOCK_NAME)) bench_lock_release();   /* only the lock this run took (another benchmark's stays) */
+    P.took_lock = 0;
+    cpw_check_running(0);
     for (i = 0; i < P.n; i++) snprintf(list + strlen(list), sizeof list - strlen(list), "%s%d", i ? (i == P.n - 1 ? " and " : ", ") : "", P.cores[i]);
     snprintf(P.status, sizeof P.status, "Check this CO on core%s %s: %s%s%s.%s", P.n == 1 ? "" : "s", list, P.sw[0] ? P.sw : "nothing ran",
              stopped ? "; stopped: " : "", stopped ? stopped : "", P.sdet[0] ? " Details below." : "");
@@ -428,8 +495,7 @@ static void run_stop(int wait, const char *why)
         if (wait) ctw_checks_stop();   /* C's: asks the check to stop and waits for it (its record says "stopped") */
         else cpk_stop();
         if (wait) { cpk_status st; cpk_tick(&st); stretch_take(&st); finish(P.stop_why); }
-    } else if (P.run == RUN_COWAIT) finish(P.stop_why);
-    else if (P.run == RUN_CYCLER) {
+    } else if (P.run == RUN_CYCLER) {
         if (wait) {
             if (P.stopper) { g_thread_join(P.stopper); P.stopper = NULL; }
             else cc_stop();
@@ -466,21 +532,25 @@ static void on_check(GtkButton *b, gpointer d)
     for (i = 0; i < CL_N; i++) if (cc.loads & (1u << i)) nl++;
     secs = cc_step_seconds(&cc, nl) * nl * c.ncores;
     ssecs = (testing() && getenv("SRS_TEST_CPUSEE_SECS") ? atoi(getenv("SRS_TEST_CPUSEE_SECS")) : CPK_STRETCH_SECS) * c.ncores;
-    snprintf(q, sizeof q, "Check this CO on core%s %s: C's clock-stretch check (about %d s), then the Core Cycler's Standard set (about %d minute%s).\n"
+    if (!terms_agreed()) {   /* (fix round 1, I4) as the Core Cycler tab's Start: nothing starts before the load test terms are agreed */
+        cpw_ask_here("Load test terms", TERMS_HEAD "\n" TERMS_TEXT "\nAgree to them first with Options > Load test terms... (or the question the Start of a Stress & Burnin or "
+                     "benchmark page asks). Check this CO does not start until you agree.", "OK", "");
+        snprintf(P.status, sizeof P.status, "Not started: the load test terms were not agreed (Options > Load test terms...).");
+        P.sev = 1;
+        cpwc_refresh();
+        return;
+    }
+    snprintf(q, sizeof q, "Check this CO on core%s %s: the clock stretch check of the Checks tab (about %d s), then the Core Cycler's Standard set (about %d minute%s).\n"
              "It runs CPU loads on the values in use now and changes no CPU setting. The live session (if any) stays open. Save your work first.",
              c.ncores == 1 ? "" : "s", list, ssecs, (secs + 59) / 60, (secs + 59) / 60 == 1 ? "" : "s");
     if (!cpw_ask_here("Check this CO", q, "Cancel", "Start")) { snprintf(P.status, sizeof P.status, "Not started."); P.sev = 0; cpwc_refresh(); return; }
     if (cpw_closing() || P.run) return;
-    {   /* a benchmark of THIS SRS window holds bench.lock (lg_* count only another process's): refused, as the Core Cycler tab's Start does */
-        char who[100] = "";
-        int pid = 0;
-        bench_lock_other(who, sizeof who, &pid);
-        if (pid == (int)getpid()) {
-            snprintf(P.status, sizeof P.status, "Not started: %s is running in this SRS window; wait for it or press Stop on its page.", who[0] ? who : "a benchmark");
-            P.sev = 1;
-            cpwc_refresh();
-            return;
-        }
+    if (own_bench()[0] || burn_gpu_running()) {   /* a load of THIS SRS window (lg_* count only another process's bench.lock): refused, as the Core Cycler tab's Start */
+        snprintf(P.status, sizeof P.status, "Not started: %s is running in this SRS window; wait for it or press Stop on its page.",
+                 own_bench()[0] ? own_bench() : "Stress & Burnin's GPU part");
+        P.sev = 1;
+        cpwc_refresh();
+        return;
     }
     why[0] = 0;
     rc = cpk_start(&c, why, sizeof why);   /* C's gate: cpu-check.lock, lg_blocked, lg_ask */
@@ -495,13 +565,17 @@ static void on_check(GtkButton *b, gpointer d)
             return;
         }
         c.asked = 1;
+        bench_lock_other(NULL, 0, &P.asked_pid);   /* (that holder is not asked about again at the Core Cycler part) */
         why[0] = 0;
         rc = cpk_start(&c, why, sizeof why);
     }
     if (rc != 0) { snprintf(P.status, sizeof P.status, "Not started: %s", why[0] ? why : "the check could not start"); P.sev = 1; cpwc_refresh(); return; }
-    bench_lock_take(LOCK_NAME);   /* after cpk_start: taken first, it would hide the other holder from lg_ask */
+    if (testing()) fprintf(stderr, "SRS-TEST: check this co: begun\n");
+    lock_hold();   /* bench.lock after cpk_start: taken first, it would hide the other holder from lg_ask */
+    cpw_check_running(1);   /* every D tab's Apply is greyed for the whole run, the worker refuses a queued change */
     P.run = RUN_STRETCH;
     P.had_run = 1;
+    if (!c.asked) P.asked_pid = 0;
     P.stopping = 0;
     P.stop_why[0] = P.sw[0] = P.sdet[0] = P.details[0] = 0;
     P.sev = 0;
@@ -510,7 +584,7 @@ static void on_check(GtkButton *b, gpointer d)
     vals_text(P.vals0, sizeof P.vals0);
     P.co_gen0 = VV()->co_gen;
     cpw_co_refresh();   /* A's CO read for the Core Cycler's record, made while C's check runs (the values do not change meanwhile) */
-    snprintf(P.status, sizeof P.status, "Running: C's clock-stretch check...");
+    snprintf(P.status, sizeof P.status, "Running: the clock stretch check...");
     P.tid = g_timeout_add(TICK_MS, run_tick, NULL);
     cpwc_refresh();
 }
@@ -522,7 +596,7 @@ static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer d)
 {
     (void)w; (void)e; (void)d;
     if (P.run == RUN_STRETCH) { run_stop(0, "the window was closed"); return FALSE; }   /* C asked and the user chose Stop */
-    if (P.run != RUN_CYCLER && P.run != RUN_COWAIT) return FALSE;
+    if (P.run != RUN_CYCLER) return FALSE;
     if (!cpw_ask_here("Check this CO is still running", "Stop it and close the window, or keep it running and stay here?", "Keep running", "Stop it")) return TRUE;
     run_stop(1, "the window was closed");
     return FALSE;
@@ -568,7 +642,7 @@ GtkWidget *cpw_co_page(void)
     gtk_box_pack_start(GTK_BOX(box), head("Check this CO"), FALSE, FALSE, 0);
     {
         GtkWidget *d = wrap();
-        gtk_label_set_text(GTK_LABEL(d), "On the ticked cores and the values in use now: C's clock-stretch check, then the Core Cycler's Standard set. "
+        gtk_label_set_text(GTK_LABEL(d), "On the ticked cores and the values in use now: the clock stretch check of the Checks tab, then the Core Cycler's Standard set. "
                                          "It changes no CPU setting; a live session stays open.");
         gtk_box_pack_start(GTK_BOX(box), d, FALSE, FALSE, 0);
     }

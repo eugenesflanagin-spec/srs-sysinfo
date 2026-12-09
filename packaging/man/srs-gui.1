@@ -228,7 +228,9 @@ read, which is not made on its own while another SMU program runs); a value abov
 sets a CO above 0"), except the core's own start value, and a value below the floor says "lowest \-30 (the administrator's limit)".
 \fBApply\fR sends only the cores that change, those moving toward 0 first, and asks first as on the Limits tab. \fBCheck this CO\fR runs,
 on the ticked cores (at first the cores SRS changed) and the values in use, the clock\-stretch check and then the Core Cycler's Standard
-set; it writes nothing and a live session stays open. While it runs Apply is greyed and the other SRS loads see it; another program's
+set (the Core Cycler part starts as the clock\-stretch part ends, and not at all after a wrong result or a machine\-check error); it needs
+the load test terms agreed, writes nothing, and a live session stays open. While it runs Apply is greyed on the Limits and Curve Optimizer
+tabs and the other SRS loads see it; another program's
 benchmark is a question; \fBStop check\fR ends it; closing the window during the Core Cycler part asks "Stop it" or "Keep running"; closing
 the window, quitting SRS, \fBBack to BIOS values\fR, SIGTERM, SIGHUP and SIGINT stop it (its record says "stopped"). The verdict of
 each core is shown on the page. The table is greyed with the reason while a CO search or another SRS load runs. Profiles: the values in
