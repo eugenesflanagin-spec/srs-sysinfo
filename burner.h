@@ -81,6 +81,8 @@ typedef struct {
     int nthreads;
     burn_thread th[BURN_MAXCPU];
     double per_cpu_user[BURN_MAXCPU], per_cpu_sys[BURN_MAXCPU], per_cpu_mhz[BURN_MAXCPU];
+    char live_note[600];       /* 4.0 chain D: the live CPU settings the run had (live_note.h), sampled on a helper thread at the start and every
+                                  10 s (the last sample is the end's); "" = none or not asked yet. burn_render never asks the service */
 } burn_status;
 
 int  burn_ncpu(void);

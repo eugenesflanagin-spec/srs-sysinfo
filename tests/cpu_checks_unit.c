@@ -2214,32 +2214,68 @@ static void t_cpk_result_boost_no_rows(void)
 }
 
 /* 4.0 chain D, Task 16: the made-up service status of a live CPU session (core 3 CO -28, PPT 120 W) is this stub (cpu-checks-unit does not link
-   cpu_tune.c, so live_note.h's weak ctune_live_note is this one while a test turns it on) */
-static int stub_live;
+   cpu_tune.c, so live_note.h's weak ctune_live_note is this one). Mode 0 = no session, 1 = live, 2 = live at the first question only (the session
+   ended during the run), 3 = the service cannot be read ("unknown") */
+static int stub_live, stub_calls;
 #define STUB_NOTE "live CPU settings in effect: core 3 CO -28, PPT 120 W"
-const char *ctune_live_note(void) { return stub_live ? STUB_NOTE : ""; }
+#define STUB_UNKNOWN "CPU settings: unknown (SRS could not read the service: no answer)"
+const char *ctune_live_note(void)
+{
+    stub_calls++;
+    if (stub_live == 1 || (stub_live == 2 && stub_calls == 1)) return STUB_NOTE;
+    return stub_live == 3 ? STUB_UNKNOWN : "";
+}
 
-/* every report of a CPU check (Boost, Clock stretch, Voltage-frequency, Efficiency) ends with the one note line, and without a session is as before */
+/* every report of a CPU check (Boost, Clock stretch, Voltage-frequency, Efficiency) prints its OWN note (from its status) as one last line, and nothing
+   about the service at draw time: an old stock result viewed while a session is live carries no note */
 static void t_cpk_live_note(void)
 {
     static cpk_status st;
     static const int kinds[4] = { CPK_BOOST, CPK_STRETCH, CPK_VF, CPK_EFF };
     int k;
     for (k = 0; k < 4; k++) {
-        char *plain, *live, want[8192];
+        char *plain, *own, *stock, want[8192];
         memset(&st, 0, sizeof st);
         st.kind = kinds[k];
         snprintf(st.status, sizeof st.status, "made-up status");
         stub_live = 0;
         plain = cpk_report_text(&st);
-        stub_live = 1;
-        live = cpk_report_text(&st);
-        stub_live = 0;
+        stub_live = 1; stub_calls = 0;
+        stock = cpk_report_text(&st);   /* a result with no note, drawn while a session is live */
+        CHECK(stub_calls == 0, "t_cpk_live_note: drawing a report never asks the service");
+        snprintf(st.live_note, sizeof st.live_note, "%s", STUB_NOTE);
+        stub_live = 0;                  /* ... and one that had a live session, drawn after it ended */
+        own = cpk_report_text(&st);
         snprintf(want, sizeof want, "%s\n%s\n", plain ? plain : "", STUB_NOTE);
         CHECK(plain && !strstr(plain, "live CPU settings"), "t_cpk_live_note: no session: no note (every kind)");
-        CHECK(plain && live && !strcmp(live, want), "t_cpk_live_note: a live session: the same report plus one note line at its end (every kind)");
-        free(plain);
-        free(live);
+        CHECK(plain && stock && !strcmp(stock, plain), "t_cpk_live_note: an old stock result drawn while a session is live: no note, byte for byte as before (every kind)");
+        CHECK(plain && own && !strcmp(own, want), "t_cpk_live_note: a result that had a live session, drawn after it ended: the same report plus its note line (every kind)");
+        free(plain); free(own); free(stock);
+    }
+}
+
+static void t_cpk_live_note_run(void)
+{
+    cpk_cfg c;
+    cpk_status st;
+    char why[200] = "";
+    int m;
+    for (m = 0; m < 4; m++) {   /* none / live / live at the start only / unknown */
+        static const int mode[4] = { 0, 1, 2, 3 };
+        stub_live = mode[m]; stub_calls = 0;
+        cfg_boost(&c);
+        if (cpk_start(&c, why, sizeof why)) { CHECK(0, "t_cpk_live_note_run: starts"); return; }
+        CHECK(run_to_end(&st, 15), "t_cpk_live_note_run: ends");
+        stub_live = 0;
+        if (m == 0) CHECK(!st.live_note[0], "t_cpk_live_note_run: no session: an empty note");
+        if (m == 1) CHECK(!strcmp(st.live_note, STUB_NOTE), "t_cpk_live_note_run: a live session at the start and the end: its note");
+        if (m == 2) CHECK(strstr(st.live_note, "live CPU settings changed during the run") && strstr(st.live_note, "at the end none"), "t_cpk_live_note_run: a session that ended during the run: says the settings changed, and how");
+        if (m == 3) CHECK(!strcmp(st.live_note, STUB_UNKNOWN), "t_cpk_live_note_run: unknown: the unknown note");
+        {
+            char *rep = cpk_report_text(&st);
+            CHECK(rep && (st.live_note[0] ? strstr(rep, st.live_note) != NULL : !strstr(rep, "live CPU settings")), "t_cpk_live_note_run: the report carries exactly the run's note");
+            free(rep);
+        }
     }
 }
 
@@ -2304,6 +2340,7 @@ int main(void)
     t_cpk_cppc_order();
     t_cpk_result_boost_no_rows();
     t_cpk_live_note();
+    t_cpk_live_note_run();
     t_cpk_boost_rows();
     t_cpk_not_built();
     t_cpk_run_short();

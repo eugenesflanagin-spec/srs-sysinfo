@@ -204,6 +204,8 @@ static char *record_body(const cc_status *st, const cc_cfg *c, const char *state
     j_str(f, st->co_changed);
     fprintf(f, ",\"co_resume_line\":");
     j_str(f, st->co_resume_line);
+    fprintf(f, ",\"live_note\":");
+    j_str(f, st->live_note);
     fprintf(f, ",\"rows\":[");
     for (i = 0; i < st->nrows; i++) {
         const cc_row *r = &st->row[i];
@@ -403,6 +405,7 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int ru
         }
         tj_text(tj_key(buf, "co_changed"), st->co_changed, sizeof st->co_changed);
         tj_text(tj_key(buf, "co_resume_line"), st->co_resume_line, sizeof st->co_resume_line);
+        tj_text(tj_key(buf, "live_note"), st->live_note, sizeof st->live_note);   /* absent in a record from before 4.0 chain D: "" */
         rows = tj_key(buf, "rows");
         for (i = 0; i < CT_MAX_CORES; i++) {
             const char *r = tj_at(rows, i);
@@ -819,6 +822,19 @@ static void late_wait(void)
     if (stopping()) { pthread_mutex_lock(&g_mu); g.st.late_skipped = 1; pthread_mutex_unlock(&g_mu); }
 }
 
+/* 4.0 chain D: the run's live-CPU-settings note, sampled on the run's own thread (never in a window callback): at the start (merged with what
+   a resumed run's record already says) and at the end */
+static int g_resumed;
+static void live_sample(int at_end)
+{
+    char t[600];
+    snprintf(t, sizeof t, "%s", srs_live_note());
+    pthread_mutex_lock(&g_mu);
+    if (at_end || g_resumed) srs_live_merge(g.st.live_note, sizeof g.st.live_note, g.st.live_note, t);
+    else snprintf(g.st.live_note, sizeof g.st.live_note, "%s", t);
+    pthread_mutex_unlock(&g_mu);
+}
+
 static void finish(void)
 {
     int i, stopped = stopping(), nfail = 0;
@@ -829,6 +845,7 @@ static void finish(void)
     poll_mce(0);
     poll_mce(1);   /* the open block too, or the last report is lost */
     if (g.mw) { mce_close(g.mw); g.mw = NULL; }
+    live_sample(1);
     pthread_mutex_lock(&g_mu);
     for (i = 0; i < g.st.nrows; i++) {
         cc_row *r = &g.st.row[i];
@@ -862,6 +879,7 @@ static void *ctl_main(void *arg)
 {
     int ri, first = g.start_row;
     (void)arg;
+    live_sample(0);
     for (;;) {
         int left = 0;
         for (ri = first; ri < g.st.nrows && !stopping(); ri++)
@@ -1101,6 +1119,7 @@ static int start_run(const cc_cfg *c, char *why, size_t n)
     if (others_running(why, n) || prepare(c, why, n)) return -1;
     pthread_mutex_lock(&g_mu);
     memset(&g.st, 0, sizeof g.st);
+    g_resumed = 0;
     if (g.cfg.ncores == 0)
         for (i = 0; i < g.nall; i++) g.order[g.st.nrows++] = i;
     else
@@ -1144,6 +1163,7 @@ static int resume_run(char *why, size_t n)
     if (prepare(&rc, why, n)) { close(fd); return -1; }
     pthread_mutex_lock(&g_mu);
     g.st = rs;
+    g_resumed = 1;
     g.st.running = 0;
     for (i = 0; i < g.st.nrows; i++) {
         cc_row *r = &g.st.row[i];
@@ -1256,7 +1276,7 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
     /* what the record says (cc_record_get): a run going (this process's or another SRS's), or one cut short - never "passed" */
     int live = !st->running && st->rec_kind == CC_REC_LIVE, going = st->running || (live && st->rec_own),
         cut = !st->running && (st->rec_kind == CC_REC_CRASH || st->rec_kind == CC_REC_ABORTED || st->rec_kind == CC_REC_UNSURE);
-    const char *ln = going || live ? "" : srs_live_note();   /* 4.0 chain D: live CPU settings (a finished report only: the window redraws this every second) */
+    const char *ln = going || live ? "" : st->live_note;   /* 4.0 chain D: the run's own note (never asked at draw time) */
     for (l = 0; l < CL_N; l++)
         if (c && (c->loads & (1u << l)) && cl_available(l)) {
             snprintf(loads + strlen(loads), sizeof loads - strlen(loads), "%s%s", nl ? ", " : "", cl_name[l]);
@@ -1427,7 +1447,7 @@ void cc_render(srs_out *o, const cc_status *st, const cc_cfg *c)
         /* (owner, 3.1.99-2 hands-on) a cut-short wait for late errors makes the pass less certain too: orange, not green */
         ncav = !st->errors_checked || st->log_lost || st->shared_mce || st->other_mce || st->late_skipped ||
                st->crashes_untied || st->stops_untied || nskip;   /* (release check S1, N1) */
-        so_f(o, ncav ? C_ORANGE : C_GREEN, "every tested core passed at its present CO%s.", ln[0] ? SRS_LIVE_WITH : "");
+        so_f(o, ncav ? C_ORANGE : C_GREEN, "every tested core passed at its present CO%s.", srs_live_kind(ln) == 1 ? SRS_LIVE_WITH : "");
     }
     if (!going && !live) {   /* the caveats, on the verdict's own line (the tab shows that line) */
         if (!st->errors_checked) so_t(o, C_GRAY, " Machine-check errors were not checked, so a pass is less certain.");

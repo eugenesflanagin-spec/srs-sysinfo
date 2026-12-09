@@ -763,6 +763,40 @@ static void finish(int state, const char *why);
 
 static int side_configured(const burn_cfg *c) { return c->mem_workers > 0 || c->sync_workers > 0 || c->disk_workers > 0; }
 
+/* 4.0 chain D: the run's live-CPU-settings samples. The service answer takes a round trip, so it is asked on a short-lived helper thread (one at a time),
+   never on the window's thread: at the start, every 10 s while it runs, and when it ends. burn_tick copies the first and the last answer into the status */
+static pthread_mutex_t g_live_mu = PTHREAD_MUTEX_INITIALIZER;
+static char g_live_first[600], g_live_last[600];
+static int g_live_have, g_live_gen, g_live_busy;
+static double g_live_at;
+static void *live_thr(void *a)
+{
+    char t[600];
+    int gen = (int)(long)a;
+    snprintf(t, sizeof t, "%s", srs_live_note());
+    pthread_mutex_lock(&g_live_mu);
+    if (gen == g_live_gen) {
+        if (!g_live_have) { snprintf(g_live_first, sizeof g_live_first, "%s", t); g_live_have = 1; }
+        snprintf(g_live_last, sizeof g_live_last, "%s", t);
+    }
+    g_live_busy = 0;
+    pthread_mutex_unlock(&g_live_mu);
+    return NULL;
+}
+static void live_ask(double t)
+{
+    pthread_t th;
+    int gen;
+    pthread_mutex_lock(&g_live_mu);
+    if (g_live_busy) { pthread_mutex_unlock(&g_live_mu); return; }
+    g_live_busy = 1;
+    gen = g_live_gen;
+    g_live_at = t;
+    pthread_mutex_unlock(&g_live_mu);
+    if (pthread_create(&th, NULL, live_thr, (void *)(long)gen) == 0) pthread_detach(th);
+    else { pthread_mutex_lock(&g_live_mu); g_live_busy = 0; pthread_mutex_unlock(&g_live_mu); }
+}
+
 int burn_start(const burn_cfg *c)
 {
     int i;
@@ -820,6 +854,10 @@ int burn_start(const burn_cfg *c)
     g_gpu_bad = 0;
     g_t0 = g_phase_t0 = g_last_tick = now_s();
     g_state = BURN_RUNNING;
+    pthread_mutex_lock(&g_live_mu);   /* 4.0 chain D: a new run, a new note */
+    g_live_gen++; g_live_have = 0; g_live_first[0] = g_live_last[0] = 0;
+    pthread_mutex_unlock(&g_live_mu);
+    live_ask(g_t0);
     __atomic_store_n(&g_active, 1, __ATOMIC_SEQ_CST);
     if (gpu_busy()) {   /* a GPU test took the GPU at the same moment (it checks burn_active() after its claim): it wins */
         finish(BURN_IDLE, "[CPU Burnin] not started: a GPU test is running");
@@ -848,6 +886,7 @@ static void finish(int state, const char *why)
     for (i = 0; i < g_naux; i++) if (g_aux[i].started) { pthread_join(g_aux[i].tid, NULL); g_aux[i].started = 0; }
     g_state = state;
     __atomic_store_n(&g_active, 0, __ATOMIC_SEQ_CST);
+    live_ask(now_s());   /* 4.0 chain D: the end's sample (the helper thread; the summary of this tick uses the last one in) */
     snprintf(g_status, sizeof g_status, "%s", why);
 }
 
@@ -869,6 +908,7 @@ void burn_tick(burn_status *st)
     memset(st, 0, sizeof *st);
     gpu_check();
     if (burn_active()) {
+        if (!g_live_have || t - g_live_at >= 10.0) live_ask(t);   /* 4.0 chain D: every 10 s, on a helper thread */
         g_nsamp++;
         g_sum.cpu_load += s.cpu_load; g_sum.cpu_mhz += s.cpu_mhz; g_sum.cpu_temp += s.cpu_temp;
         g_sum.sio_temp += s.sio_temp; g_sum.gpu_temp += s.gpu_temp; g_sum.gpu_load += s.gpu_load; g_sum.gpu_mhz += s.gpu_mhz;
@@ -999,6 +1039,9 @@ void burn_tick(burn_status *st)
         }
         if (n) { memcpy(pc, cc, sizeof(cpustat) * (size_t)n); havepc = 1; }
     }
+    pthread_mutex_lock(&g_live_mu);   /* 4.0 chain D: the run's note, as the helper thread has it (no service call here) */
+    if (g_live_have) srs_live_merge(st->live_note, sizeof st->live_note, g_live_first, g_live_last);
+    pthread_mutex_unlock(&g_live_mu);
     g_last_tick = t;
 }
 
@@ -1009,15 +1052,6 @@ static void fmt_hms(double s, char *b, size_t n)
 {
     long t = s < 0 ? 0 : (long)s;
     snprintf(b, n, "%02ld:%02ld:%02ld", t / 3600, (t / 60) % 60, t % 60);
-}
-
-/* 4.0 chain D: the note of a FINISHED run, asked of the service once per run (the window redraws the report every second; the note is a round trip) */
-static const char *burn_live_note(double elapsed)
-{
-    static double at = -1;
-    static char note[500];
-    if (at != elapsed) { snprintf(note, sizeof note, "%s", srs_live_note()); at = elapsed; }
-    return note;
 }
 
 /* The Burnin / Stress summary: status, the Current / Overall Average / Rolling Average / Maximum
@@ -1031,7 +1065,7 @@ void burn_render(srs_out *o, const burn_status *st)
     static const char *const fmt[7] = { "%.1f%%", "%.0f MHz", "%.1f°C", "%.1f°C", "%.0f%%", "%.1f°C", "%.0f MHz" };
     char a[64], b[64];
     int i;
-    const char *ln = st->state >= BURN_PASS ? burn_live_note(st->elapsed) : "";   /* 4.0 chain D: live CPU settings (a finished run only) */
+    const char *ln = st->state >= BURN_PASS ? st->live_note : "";   /* 4.0 chain D: the run's own note (never asked at draw time) */
     double vs[7][4] = {
         { st->cur.cpu_load, st->avg.cpu_load, st->roll.cpu_load, st->max.cpu_load },
         { st->cur.cpu_mhz, st->avg.cpu_mhz, st->roll.cpu_mhz, st->max.cpu_mhz },
@@ -1044,7 +1078,7 @@ void burn_render(srs_out *o, const burn_status *st)
     fmt_hms(st->elapsed, a, sizeof a);
     fmt_hms(st->remaining > 0 ? st->remaining : 0, b, sizeof b);
     so_t(o, C_LABEL, "Status"); so_tab(o);
-    so_b(o, st->state == BURN_FAIL ? C_RED : st->state == BURN_PASS ? C_GREEN : C_ORANGE, st->state == BURN_PASS && ln[0] ? "Pass" SRS_LIVE_WITH : states[st->state >= 0 && st->state <= 5 ? st->state : 0]);
+    so_b(o, st->state == BURN_FAIL ? C_RED : st->state == BURN_PASS ? C_GREEN : C_ORANGE, st->state == BURN_PASS && srs_live_kind(ln) == 1 ? "Pass" SRS_LIVE_WITH : states[st->state >= 0 && st->state <= 5 ? st->state : 0]);
     so_tab(o); so_t(o, C_LABEL, "Elapsed"); so_tab(o); so_t(o, C_BLACK, a); so_tab(o); so_t(o, C_LABEL, "Remaining  "); so_t(o, C_BLACK, b); so_par(o);
     so_t(o, C_GRAY, st->status); so_par(o);
     if (st->gpu_msg[0]) { so_t(o, C_LABEL, "GPU Load  "); so_t(o, st->gpu_bad ? C_RED : C_GRAY, st->gpu_msg); so_par(o); }

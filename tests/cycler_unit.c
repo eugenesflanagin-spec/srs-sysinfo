@@ -1095,50 +1095,100 @@ static void t_cc_co(void)
 
 /* owner (3.1.99-2): a cut-short wait for late errors makes the all-pass verdict orange, not green; the grey note stays */
 /* 4.0 chain D, Task 16: the made-up service status of a live CPU session (core 3 CO -28, PPT 120 W) is this stub - cycler-unit does not link
-   cpu_tune.c, so the weak ctune_live_note of live_note.h is this one while a test turns it on */
-static int stub_live;
+   cpu_tune.c, so the weak ctune_live_note of live_note.h is this one. Mode 0 = no session, 1 = live, 2 = live at the first question only (the session
+   ended during the run), 3 = the service cannot be read ("unknown") */
+static int stub_live, stub_calls;
 #define STUB_NOTE "live CPU settings in effect: core 3 CO -28, PPT 120 W"
-const char *ctune_live_note(void) { return stub_live ? STUB_NOTE : ""; }
+#define STUB_UNKNOWN "CPU settings: unknown (SRS could not read the service: no answer)"
+const char *ctune_live_note(void)
+{
+    stub_calls++;
+    if (stub_live == 1 || (stub_live == 2 && stub_calls == 1)) return STUB_NOTE;
+    return stub_live == 3 ? STUB_UNKNOWN : "";
+}
 
-/* the report with the two additions of a live session taken out must be the report without one, byte for byte */
+static void pass_status(cc_status *st, cc_cfg *c)
+{
+    cc_tree(0);
+    cfg_of(c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+    memset(st, 0, sizeof *st);
+    st->phase = 2;
+    st->nrows = 1;
+    st->row[0].core = 0;
+    st->row[0].state = CC_PASS;
+    st->row[0].failed_load = -1;
+    st->row[0].co = st->row[0].co_next = CS_CO_NONE;
+    st->errors_checked = 1;
+}
+
+/* the report draws the run's OWN note (cc_status.live_note); it never asks the service */
 static void t_cc_live_note(void)
 {
     static cc_status st;
     cc_cfg c;
     char *plain, *live, *cut, *p;
     puts("== t_cc_live_note");
-    cc_tree(0);
-    cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
-    memset(&st, 0, sizeof st);
-    st.phase = 2;
-    st.nrows = 1;
-    st.row[0].core = 0;
-    st.row[0].state = CC_PASS;
-    st.row[0].failed_load = -1;
-    st.row[0].co = st.row[0].co_next = CS_CO_NONE;
-    st.errors_checked = 1;
+    pass_status(&st, &c);
     stub_live = 0;
     plain = render(&st, &c);
     CHECK(plain && !strstr(plain, "live CPU settings") && strstr(verdict_of(plain), "every tested core passed at its present CO."),
-          "no live session: no note, the green verdict as before");
-    stub_live = 1;
+          "no session: no note, the green verdict as before");
+    stub_live = 1; stub_calls = 0;   /* an older STOCK record viewed / copied while a session is live: its status has no note */
+    cut = render(&st, &c);
+    CHECK(stub_calls == 0, "drawing a report never asks the service");
+    CHECK(cut && plain && !strcmp(cut, plain) && cc_verdict_color(&st, &c) == C_GREEN, "an old stock record drawn while a session is live: no note, no suffix, byte for byte as before");
+    free(cut);
+    stub_live = 0;                   /* a run that HAD a live session, drawn after the session ended */
+    snprintf(st.live_note, sizeof st.live_note, "%s", STUB_NOTE);
     live = render(&st, &c);
-    stub_live = 0;
-    CHECK(live && strstr(live, STUB_NOTE), "a live session: the report carries the note");
-    CHECK(live && strstr(verdict_of(live), "every tested core passed at its present CO with the live CPU settings."), "a green verdict says \"with the live CPU settings\"");
+    CHECK(live && strstr(live, STUB_NOTE), "a run made with a live session, drawn after it ended: the report keeps its note");
+    CHECK(live && strstr(verdict_of(live), "every tested core passed at its present CO with the live CPU settings."), "... and a green verdict says \"with the live CPU settings\"");
     CHECK(live && cc_verdict_color(&st, &c) == C_GREEN, "(the verdict is still green)");
     cut = live ? strdup(live) : NULL;
     if (cut && (p = strstr(cut, " with the live CPU settings"))) memmove(p, p + strlen(" with the live CPU settings"), strlen(p + strlen(" with the live CPU settings")) + 1);
     if (cut && (p = strstr(cut, STUB_NOTE))) *p = 0;
     CHECK(cut && plain && !strcmp(cut, plain), "with both additions taken out the report is the one without a session, byte for byte");
-    free(plain); free(live); free(cut);
-    /* a run still going redraws every second: no question to the service then (the stub would show it) */
-    stub_live = 1;
+    free(cut); free(live);
+    snprintf(st.live_note, sizeof st.live_note, "%s", STUB_UNKNOWN);   /* the service could not be read */
+    live = render(&st, &c);
+    CHECK(live && strstr(live, STUB_UNKNOWN) && !strstr(live, "with the live CPU settings"), "an \"unknown\" note: the line is shown, never the green suffix");
+    free(live);
+    snprintf(st.live_note, sizeof st.live_note, "live CPU settings changed during the run: at the start core 3 CO -28; at the end none");
+    live = render(&st, &c);
+    CHECK(live && strstr(live, "changed during the run") && strstr(verdict_of(live), "with the live CPU settings."), "settings that changed during the run: the line says so, the verdict says \"with the live CPU settings\"");
+    free(live);
     st.running = 1;
     live = render(&st, &c);
-    stub_live = 0;
-    CHECK(live && !strstr(live, "live CPU settings"), "a run still going: no note yet (finished reports only)");
+    CHECK(live && !strstr(live, "live CPU settings"), "a run still going: no note yet");
     free(live);
+    free(plain);
+}
+
+/* the note is sampled on the run's own thread, at its start and end, and kept in the record */
+static void t_cc_live_note_run(void)
+{
+    cc_cfg c;
+    cc_status st, rs;
+    char why[200] = "";
+    int m;
+    puts("== t_cc_live_note_run");
+    for (m = 0; m < 3; m++) {   /* none / live / live at the start only */
+        stub_live = m; stub_calls = 0;
+        cc_tree(0);
+        cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+        CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+        CHECK(run_to_end(&st, 30), "ends");
+        stub_live = 0;
+        CHECK(cc_record_get(&rs, NULL, NULL) == 1, "the record is read back");
+        if (m == 0) CHECK(!st.live_note[0] && !rs.live_note[0], "no session: no note, in the status or the record");
+        if (m == 1) CHECK(!strcmp(st.live_note, STUB_NOTE) && !strcmp(rs.live_note, STUB_NOTE), "a live session throughout: its note, in the status and kept in the record");
+        if (m == 2) CHECK(strstr(rs.live_note, "changed during the run") && strstr(rs.live_note, "at the end none"), "a session that ended during the run: the record says the settings changed");
+        {
+            char *rep = render(&rs, &c);
+            CHECK(rep && !!strstr(rep, "with the live CPU settings") == (m != 0) && !!strstr(rep, "live CPU settings") == (m != 0), "the kept record draws its own label");
+            free(rep);
+        }
+    }
 }
 
 static void t_cc_verdict_color(void)
@@ -2227,6 +2277,7 @@ int main(void)
     t_cc_co();
     t_cc_verdict_color();
     t_cc_live_note();
+    t_cc_live_note_run();
     t_cc_untied_crash();
     t_cc_unsure_no_core();
     t_cc_co_line_long();

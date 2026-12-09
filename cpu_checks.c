@@ -572,6 +572,7 @@ static struct {
     int step, load;             /* the step loading now (load -1 = between steps) */
     double step_t0, step_left;
     char status[200], warn[160], end_why[200], mce_warn[200], other_warn[100];
+    char live_note[600];        /* 4.0 chain D: see live_sample */
     int stopped, wrong, mce_total;
     cpk_point *pts; int npts, cap;
     int stride, seen[CPK_MAX_STEPS + 2], last[CPK_MAX_STEPS + 2];   /* M-9: decimation (see cpk_plan_points) */
@@ -1338,7 +1339,7 @@ static char *stretch_report_text(const cpk_status *st)
     if (!nr) fputs("(no rows)\n", f);
     fputs("\nThe PM table's clocks are worked out at a 100 MHz base clock (checked on a Ryzen 7 7800X3D, C-1) and are shown multiplied by the measured eCLK.\n"
           "Machine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
-    srs_live_note_file(f);   /* 4.0 chain D (IR-10): live CPU settings, one line at the end */
+    srs_live_note_file(f, st->live_note);   /* 4.0 chain D (IR-10): the run's own live CPU settings note, one line at the end */
     fclose(f);
     return buf;
 }
@@ -1364,7 +1365,7 @@ static char *vf_report_text(const cpk_status *st)
         fprintf(f, "%s\n", w);
     }
     fputs("\nMachine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
-    srs_live_note_file(f);   /* 4.0 chain D (IR-10): live CPU settings, one line at the end */
+    srs_live_note_file(f, st->live_note);   /* 4.0 chain D (IR-10): the run's own live CPU settings note, one line at the end */
     fclose(f);
     free(v);
     return buf;
@@ -1397,7 +1398,7 @@ static char *eff_report_text(const cpk_status *st)
         }
     } else fprintf(f, "No score: %s.\n", st->eff.why[0] ? st->eff.why : cpk_eff_why(st->eff_rc));
     fputs("\nMachine checks are placed by when SRS read their line from the kernel log, not by when the error happened.\n", f);
-    srs_live_note_file(f);   /* 4.0 chain D (IR-10): live CPU settings, one line at the end */
+    srs_live_note_file(f, st->live_note);   /* 4.0 chain D (IR-10): the run's own live CPU settings note, one line at the end */
     fclose(f);
     return buf;
 }
@@ -1439,7 +1440,7 @@ char *cpk_report_text(const cpk_status *st)
     fputs("\nMachine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n"
           "One read just after a step starts or just before it ends (or after the last load) is marked \"around the step boundary\".\n"
           "A machine check the kernel logs more than about 1 s late may be counted in a later step's row.\n", f);
-    srs_live_note_file(f);   /* 4.0 chain D (IR-10): live CPU settings, one line at the end */
+    srs_live_note_file(f, st->live_note);   /* 4.0 chain D (IR-10): the run's own live CPU settings note, one line at the end */
     fclose(f);
     return buf;
 }
@@ -1515,6 +1516,17 @@ static void end_marker(int step, double step_t0, int wrong, int did_not_run, int
     pthread_mutex_unlock(&g.mcmu);
 }
 
+/* 4.0 chain D: the check's live-CPU-settings note, sampled on its runner thread (never a window callback): at the start and at the end */
+static void live_sample(int at_end)
+{
+    char t[600];
+    snprintf(t, sizeof t, "%s", srs_live_note());
+    pthread_mutex_lock(&g.mu);
+    if (at_end) srs_live_merge(g.live_note, sizeof g.live_note, g.live_note, t);
+    else snprintf(g.live_note, sizeof g.live_note, "%s", t);
+    pthread_mutex_unlock(&g.mu);
+}
+
 static void *runner(void *arg)
 {
     cpk_boost_row rows[CT_MAX_CORES];
@@ -1522,6 +1534,7 @@ static void *runner(void *arg)
     int k, nr, nsr = 0, last_step = 0, sampler_ok;
     double last_t0 = 0;
     (void)arg;
+    live_sample(0);
     sampler_ok = !pthread_create(&g.sth, NULL, sampler, NULL);
     for (k = 1; k <= g.nsteps; k++) {
         ctest_req rq;
@@ -1677,6 +1690,7 @@ static void *runner(void *arg)
     pthread_mutex_lock(&g.mcmu);
     if (g.mc) { mcm_close(g.mc); g.mc = NULL; }
     pthread_mutex_unlock(&g.mcmu);
+    live_sample(1);
     pthread_mutex_lock(&g.mu);
     if (g.lock_fd >= 0) { close(g.lock_fd); g.lock_fd = -1; }   /* let go when the check ends, not at the next tick */
     g.running = 0;
@@ -1842,6 +1856,7 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     pthread_mutex_lock(&g.mu);
     g.kind = c->kind; g.nsel = nsel; g.nsteps = nsteps; g.secs = secs;
     memcpy(g.st_load, sl, nsteps * sizeof sl[0]); memcpy(g.st_lo, slo, nsteps * sizeof slo[0]); memcpy(g.st_hi, shi, nsteps * sizeof shi[0]);
+    g.live_note[0] = 0;   /* 4.0 chain D: a new check, a new note */
     g.passes = 0; g.eff_rc = -3; memset(&g.eff, 0, sizeof g.eff); g.eff.per_joule = -1;
     snprintf(g.co_line, sizeof g.co_line, "%s", c->co_line);
     g.lock_fd = fd;
@@ -1886,6 +1901,7 @@ int cpk_tick(cpk_status *st)
     snprintf(st->end_why, sizeof st->end_why, "%s", g.end_why);
     st->stopped = g.stopped; st->wrong = g.wrong;
     st->passes = g.passes; st->eff_rc = g.eff_rc; st->eff = g.eff;
+    snprintf(st->live_note, sizeof st->live_note, "%s", g.live_note);
     st->npts = g.npts; st->pts = g.pts;
     pthread_mutex_unlock(&g.mu);
     return st->running;

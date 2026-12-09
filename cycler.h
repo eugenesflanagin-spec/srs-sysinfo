@@ -83,6 +83,8 @@ typedef struct {
                                    run at ("" = not resumed, or nothing read then); co_line stays the run's start */
     int rec_kind;               /* cc_record_get only: CC_REC_* */
     int rec_own;                /* cc_record_get only, CC_REC_LIVE: 1 = the run is this process's own (0 = another SRS) */
+    char live_note[600];        /* 4.0 chain D: the live CPU settings the run had (live_note.h), sampled on the run's own thread at its start
+                                   and end and kept in the run record; "" = none, or a record from before this build. Never asked at draw time */
 } cc_status;
 
 /* what a run record says (cc_status.rec_kind from cc_record_get) */

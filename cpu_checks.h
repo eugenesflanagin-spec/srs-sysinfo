@@ -119,6 +119,7 @@ typedef struct {
     /* task 8: Efficiency. passes: whole passes of the fixed workload (all threads); eff_rc / eff: cpk_eff's answer, set when the
        check ends (0 = a score; -1 = no power; -2 = the run was not complete: stopped, wrong result, did not run; -3 = not run) */
     double passes; int eff_rc; cpk_eff_run eff;
+    char live_note[600];   /* 4.0 chain D: the live CPU settings the check had (live_note.h), sampled on the runner thread at its start and end; "" = none */
 } cpk_status;
 
 #define CPK_ASK (-2)

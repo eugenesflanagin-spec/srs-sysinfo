@@ -8,6 +8,7 @@
 #define SRS_LIVE_NOTE_H
 
 #include <stdio.h>
+#include <string.h>
 
 #if defined(__linux__)
 const char *ctune_live_note(void) __attribute__((weak));
@@ -20,11 +21,30 @@ static inline const char *srs_live_note(void)
 static inline const char *srs_live_note(void) { return ""; }
 #endif
 
-/* the note as the last line of a text report written to f (a blank line, then the note); nothing when no live CPU settings are in effect */
-static inline void srs_live_note_file(FILE *f)
+/* the note t (a run's own, from its status) as the last line of a text report written to f (a blank line, then the note); nothing when it is empty */
+static inline void srs_live_note_file(FILE *f, const char *t)
 {
-    const char *t = srs_live_note();
-    if (t[0]) fprintf(f, "\n%s\n", t);
+    if (t && t[0]) fprintf(f, "\n%s\n", t);
+}
+
+/* what a note says: 1 = live settings were in effect, 0 = none (empty), -1 = unknown ("CPU settings: unknown (...)"). Only 1 earns SRS_LIVE_WITH */
+static inline int srs_live_kind(const char *t)
+{
+    if (!t || !t[0]) return 0;
+    return !strncmp(t, "live CPU settings", 17) ? 1 : -1;
+}
+
+/* the note of a run from what it said at its start (a) and at its end (b); either may be "". The same -> that. Neither live -> the unknown one, if any.
+   Otherwise the settings changed during the run, and the text says what each end was */
+static inline void srs_live_merge(char *out, size_t n, const char *a, const char *b)
+{
+    char x[700];
+    static const char pre[] = "live CPU settings in effect: ";
+    const char *pa = !strncmp(a, pre, sizeof pre - 1) ? a + sizeof pre - 1 : a, *pb = !strncmp(b, pre, sizeof pre - 1) ? b + sizeof pre - 1 : b;
+    if (!strcmp(a, b)) snprintf(x, sizeof x, "%s", a);
+    else if (srs_live_kind(a) < 1 && srs_live_kind(b) < 1) snprintf(x, sizeof x, "%s", b[0] ? b : a);
+    else snprintf(x, sizeof x, "live CPU settings changed during the run: at the start %s; at the end %s", a[0] ? pa : "none", b[0] ? pb : "none");
+    snprintf(out, n, "%s", x);
 }
 
 /* what a green verdict adds when the note is not empty */

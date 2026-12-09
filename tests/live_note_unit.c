@@ -12,18 +12,29 @@
 #include "sec.h"
 #include <stdio.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
 static int checks, fails;
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; printf("  FAIL  %s  (%s:%d)\n", msg, __FILE__, __LINE__); } else printf("  ok    %s\n", msg); } while (0)
 
-static int stub_live;
+/* mode 0 = no session, 1 = live, 2 = live at the first question only (the session ended during the run), 3 = the service cannot be read */
+static int stub_live, stub_calls;
 #define STUB_NOTE "live CPU settings in effect: core 3 CO -28, PPT 120 W"
-const char *ctune_live_note(void) { return stub_live ? STUB_NOTE : ""; }
+#define STUB_UNKNOWN "CPU settings: unknown (SRS could not read the service: no answer)"
+const char *ctune_live_note(void)
+{
+    stub_calls++;
+    if (stub_live == 1 || (stub_live == 2 && stub_calls == 1)) return STUB_NOTE;
+    return stub_live == 3 ? STUB_UNKNOWN : "";
+}
 
 /* the units this one links burner.c / bench.c without (the item tables sec_core.c names; as tests/cycler_unit.c) */
 int gpu_busy(void) { return 0; }
+int gtr_running(int *pid, char *run, size_t rn) { if (pid) *pid = 0; if (rn) run[0] = 0; return 0; }
+void gpu_claim_text(const char *who, char *buf, size_t n) { (void)who; if (n) buf[0] = 0; }
+const char *gpu_claim_holder(void) { return NULL; }
 const srs_item sec_tools[1], sec_cpu[1], sec_machine[1], sec_sensors[1], sec_storage[1], sec_network[1], sec_os[1], sec_gpu[1], sec_bus[1], sec_siv[1];
 
 static char *burn_text(const burn_status *st)
@@ -54,7 +65,7 @@ static void t_burn(void)
     static burn_status st;
     char *plain, *live, *row;
     int s;
-    puts("== t_burn (Stress & Burnin)");
+    puts("== t_burn (Stress & Burnin: the report draws the run's own note)");
     memset(&st, 0, sizeof st);
     st.nthreads = 1;
     st.th[0].cpu = 0;
@@ -62,44 +73,75 @@ static void t_burn(void)
     snprintf(st.status, sizeof st.status, "made-up run");
     for (s = BURN_PASS; s <= BURN_STOPPED; s += s == BURN_PASS ? 1 : 2) {   /* Pass, then Stopped */
         st.state = s;
-        st.elapsed = 10 + s;   /* the finished run's note is asked once per run (its elapsed time names it): another run here */
+        st.live_note[0] = 0;
         stub_live = 0;
         plain = burn_text(&st);
-        st.elapsed += 0.5;
-        stub_live = 1;
+        stub_live = 1; stub_calls = 0;   /* an older stock result drawn while a session is live: its status has no note */
         live = burn_text(&st);
-        stub_live = 0;
-        CHECK(plain && !strstr(plain, "live CPU settings"), s == BURN_PASS ? "Pass, no session: no note" : "Stopped, no session: no note");
-        CHECK(live && strstr(live, STUB_NOTE), s == BURN_PASS ? "Pass, live session: the report carries the note" : "Stopped, live session: the report carries the note");
+        CHECK(stub_calls == 0 && live && plain && !strcmp(live, plain) && !strstr(plain, "live CPU settings"),
+              "a stock result drawn while a session is live: no note, no suffix, byte for byte as before; the service is not asked");
+        free(live);
+        stub_live = 0;                   /* a run made with a live session, drawn after it ended */
+        snprintf(st.live_note, sizeof st.live_note, "%s", STUB_NOTE);
+        live = burn_text(&st);
+        CHECK(live && strstr(live, STUB_NOTE), s == BURN_PASS ? "Pass, a live session: the report keeps its note" : "Stopped, a live session: the report keeps its note");
         row = live ? strdup(live) : NULL;
         if (row) row[strcspn(row, "\n")] = 0;
         CHECK(row && !!strstr(row, "Pass with the live CPU settings") == (s == BURN_PASS), "only a green Pass says \"with the live CPU settings\" (on the Status row)");
         free(row);
-        /* the elapsed time differs by the half second (not shown: whole seconds), so everything below the Status row is the same text */
         CHECK(plain && live && same_but_status_and_note(plain, live), "below its Status row the report is the one without a session, byte for byte, plus the note's paragraph");
         free(plain); free(live);
     }
-    st.state = BURN_FAIL;
-    st.elapsed = 40;
-    stub_live = 1;
+    st.state = BURN_PASS;
+    snprintf(st.live_note, sizeof st.live_note, "%s", STUB_UNKNOWN);
     live = burn_text(&st);
-    stub_live = 0;
+    row = live ? strdup(live) : NULL;
+    if (row) row[strcspn(row, "\n")] = 0;
+    CHECK(live && strstr(live, STUB_UNKNOWN) && row && !strstr(row, "live CPU settings"), "an \"unknown\" note: the line is shown, the Pass is not labelled live");
+    free(row); free(live);
+    st.state = BURN_FAIL;
+    snprintf(st.live_note, sizeof st.live_note, "%s", STUB_NOTE);
+    live = burn_text(&st);
     CHECK(live && strstr(live, STUB_NOTE) && !strstr(live, "with the live CPU settings"), "Fail: the note, and no \"with the live CPU settings\" (a fail is not a green verdict)");
     free(live);
-    st.state = BURN_RUNNING;   /* redrawn every second: the service is not asked while it runs */
-    stub_live = 1;
+    st.state = BURN_RUNNING;
     live = burn_text(&st);
-    stub_live = 0;
-    CHECK(live && !strstr(live, "live CPU settings"), "still running: no note yet (finished reports only)");
+    CHECK(live && !strstr(live, "live CPU settings"), "still running: no note drawn");
     free(live);
-    st.state = BURN_PASS;      /* the window redraws a finished run every second: the service is asked once for it, not at every redraw */
-    st.elapsed = 50;
-    stub_live = 1;
-    live = burn_text(&st);
-    stub_live = 0;
-    plain = burn_text(&st);    /* the same run again, the stub now saying nothing: the one answer is kept */
-    CHECK(live && plain && !strcmp(live, plain) && strstr(plain, STUB_NOTE), "a finished run is redrawn: the same note, the service not asked again");
-    free(live); free(plain);
+}
+
+/* a real 1 s run on CPU 0: the note is asked on a helper thread (the stub counts the asks), at the start and again at the end */
+static void t_burn_run(void)
+{
+    int m;
+    puts("== t_burn_run (a 1 s run: the note is sampled during it, never at draw time)");
+    for (m = 0; m < 3; m++) {   /* none / live throughout / live at the start only */
+        burn_cfg c;
+        burn_status st;
+        double t0 = 0;
+        int i, n = 0;
+        burn_cfg_default(&c);
+        for (i = 0; i < BURN_MAXCPU; i++) c.enabled[i] = i == 0;
+        c.workload = BURN_WL_WHETSTONE;
+        c.burn_s = 1; c.cool_s = 0; c.cycles = 1; c.gpu_follow = 0;
+        stub_live = m; stub_calls = 0;
+        CHECK(burn_start(&c) == 0, "starts (1 s, one CPU)");
+        do { burn_tick(&st); usleep(100000); t0 += 0.1; } while ((st.state == BURN_RUNNING || st.state == BURN_COOLING) && t0 < 15);
+        for (i = 0; i < 40; i++) { burn_tick(&st); usleep(50000); }   /* the end's sample comes back from its helper thread */
+        n = stub_calls;
+        stub_live = 0;
+        CHECK(st.state == BURN_PASS && n >= 2, "ended Pass; the service was asked at the start and at the end");
+        for (i = 0; i < 5; i++) burn_tick(&st);
+        CHECK(stub_calls == n, "(and not again afterwards: a finished run's report never asks)");
+        if (m == 0) CHECK(!st.live_note[0], "no session: no note");
+        if (m == 1) CHECK(!strcmp(st.live_note, STUB_NOTE), "a live session throughout: its note");
+        if (m == 2) CHECK(strstr(st.live_note, "changed during the run") && strstr(st.live_note, "at the end none"), "a session that ended during the run: the note says the settings changed");
+        {
+            char *rep = burn_text(&st);
+            CHECK(rep && !!strstr(rep, "live CPU settings") == (m != 0), "the report carries exactly the run's note");
+            free(rep);
+        }
+    }
 }
 
 static void bfn(srs_out *o, void *ctx)
@@ -156,12 +198,16 @@ int main(void)
     char *d = mkdtemp(tmpl), cmd[300];
     if (!d) return 2;
     setenv("HOME", d, 1);
+    setenv("XDG_STATE_HOME", d, 1);
+    setenv("XDG_RUNTIME_DIR", d, 1);
+    setenv("SRS_TEST_BENCH_LOCK", "/tmp/live-note-unit-nolock", 1);
     unsetenv("XDG_CACHE_HOME");
     snprintf(cmd, sizeof cmd, "%s/.cache", d);
     mkdir(cmd, 0700);
     snprintf(cmd, sizeof cmd, "%s/.cache/srs", d);
     mkdir(cmd, 0700);
     t_burn();
+    t_burn_run();
     t_bench();
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", d);
     if (system(cmd)) return 2;
