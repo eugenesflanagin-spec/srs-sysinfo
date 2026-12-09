@@ -2,7 +2,7 @@ id	category	title	bucket	group	needs_root	linux_source	siv_content
 about	tuning	About SRS	LINUX	siv	no	internal: program version/build; uname; /etc/os-release; hwdata *.ids	SIV version, release date, copyright, build/host info
 acpi-buses	hardware	ACPI PCI root buses	LINUX	machine	no	/sys/bus/acpi/devices/PNP0A08:00; /sys/class/pci_bus	ACPI PCI root bridges and bus ranges
 acpi-dev	hardware	ACPI devices	LINUX	machine	no	/sys/bus/acpi/devices	ACPI namespace devices (HID, path, status)
-acpi-ec	hardware	ACPI embedded controller	LINUX	machine	yes	/sys/bus/acpi/devices/PNP0C09:00 (EC registers not read)	EC register dump (ECACPI)
+acpi-ec	hardware	ACPI embedded controller	LINUX	machine	yes	/sys/bus/acpi/devices/PNP0C09:00; ec.bin (opt-in, srs-root with ec_sys read-only)	EC register dump (ECACPI)
 acpi-eval	hardware	ACPI method evaluation	LINUX	machine	yes	/proc/acpi/call (never written)	evaluates ACPI methods and shows results
 acpi-hal	hardware	ACPI HAL	LINUX	machine	no	/sys/firmware/acpi; /sys/module/acpi/parameters	ACPI HAL/platform summary
 acpi-int	hardware	ACPI interrupts and GPEs	LINUX	machine	no	/sys/firmware/acpi/interrupts; /proc/interrupts	
@@ -282,7 +282,7 @@ mega-raid	windows	LSI MegaRAID	ABSENT	storage	no	PCI vendor 1000	MegaRAID config
 mem-heap	windows	Memory heap	LINUX	os	no	/proc/self/smaps; /proc/self/status	process heaps
 mem-map	windows	Memory mapping	LINUX	os	no	/proc/self/maps	module memory map
 memory	hardware	Memory	LINUX	machine	no	/proc/meminfo; /sys/devices/system/memory; edac	physical memory, speed, usage
-mem-tweak	hardware	Memory timings	LINUX	machine	yes	SMBIOS type 17 (SMN timings not read)	memory timing registers (UMC)
+mem-tweak	hardware	Memory timings	LINUX	machine	yes	umc.txt cache (srs-root, ryzen_smu SMN reads); ryzen_smu pm_table; spd5118 eeprom	memory timing registers (UMC)
 menus	tuning	Menus	LINUX	siv	no	internal: section registry	menu structure
 metrics	windows	System metrics	WINONLY	os	no	none; nearest kscreen-doctor -o	GetSystemMetrics values
 microcode	hardware	Microcode	LINUX	cpu	no	/sys/devices/system/cpu/cpu*/microcode	microcode revision/update info

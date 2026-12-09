@@ -16,6 +16,7 @@
 #include "burnerd_api.h"
 #include "burnerd_boot.h"
 #include "burnerd_cpu.h"
+#include "burnerd_hwread.h"   /* 4.0 chain C: the CPU hardware reads */
 #include "burnerd_nvidia.h"
 #include "burner_nvplan.h"
 #include "burner_card.h"
@@ -44,7 +45,13 @@
 static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1",
                                     "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1",
                                     "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1",
-                                    "cpu-co-read-v1", "cpu-co-tune-v1", "cpu-boost-tune-v1" };
+                                    "cpu-co-read-v1", "cpu-co-tune-v1",
+                                    /* 4.0 chain C (protocol 1.8): cpu_pm_read (the PM table, once a second per user) and umc_read (one
+                                       memory channel's named UMC registers); task 10: msr_read (msr-read-v1); task 11: ec_read (ec-read-v1,
+                                       the EC's 256 registers, read only) */
+                                    "cpu-pm-read-v1", "umc-read-v1", "msr-read-v1", "ec-read-v1",
+                                    /* 4.0 chain D (protocol 1.9): cpu_boost_set */
+                                    "cpu-boost-tune-v1" };
 
 /* ------------------------------------------------------------------ the answer buffer */
 static void put(bd_buf *o, const char *s, size_t l)
@@ -238,6 +245,7 @@ static void a_status(bd_buf *o, bd_ctx *ctx)
     bb_status_json(o, ctx->uid);
     bcp_status_json(o, ctx->uid);   /* (4.0) the CPU CO session: "cpu" */
     reset_watch_json(o, NULL);
+    bhr_status(o);   /* 4.0 chain C, task 10: "hw_read":{"msr_cpus":N} (the MSR descriptors systemd handed over) */
     {   /* 3.0 RTM (owner F6): CoolerControl and the graphics cards' fans, as the service decides it (only it can read
            CoolerControl's settings file, mode 0600): "none", "reads-only" (the fan may be changed), "controls", "unknown" */
         char ccm[1200], ccg[200];
@@ -479,6 +487,7 @@ void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
     else if (rq.method == BDM_VF_SNAPSHOT) bd_nv_snapshot(ctx, &rq, o);
     else if (rq.method == BDM_CPU_CO_READ) a_cpu_co(o, ctx);
     else if (BDM_IS_CPU(rq.method)) bcp_answer(ctx, &rq, o);   /* (4.0 chain A Task 7) the CPU CO session (burnerd_cpu.c) */
+    else if (BDM_IS_HWREAD(rq.method)) bhr_answer(ctx, &rq, o);
     else if (BDM_IS_CPU_TUNE(rq.method)) bcp_dispatch_ext(ctx, &rq, o);   /* (4.0 chain D Task 6) the same session's boost / limits (A's bcp_ext) */
     else {
         bc_card cards[BC_MAXGPU];

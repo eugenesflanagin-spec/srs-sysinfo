@@ -20,8 +20,8 @@ SRS has four programs:
 
 So `srs-gui -save` and `sysreport-search -save` do the same thing.
 
-> **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`, `cycle`,
-> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists` and `explain`.
+> **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`, `cycle`, `co-search`, `memtest`,
+> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cpu` (4.0), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists` and `explain`.
 
 > **zsh users:** quote anything with square brackets: `sysreport-search '-save=[cpuid]'`.
 > Without quotes zsh treats `[...]` as a file pattern and says "no matches found".
@@ -47,6 +47,10 @@ sysreport-search find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|a
 sysreport-search devices [--bus pci|usb|all]
 sysreport-search burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load NAME] [--limit C] [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
 sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps] [--threads one|both|cycle] [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
+sysreport-search co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool] [--accept-current-co] [--yes]
+sysreport-search co-search agree [--show | --withdraw]  |  co-search status  |  co-search --check-write CORE
+sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--no-redact] [--yes]
+sysreport-search memtest --list-profiles | --import FILE.cfg --print | --discard-record [--yes]
 sysreport-search bench ac|as|dd|dw|ec|ep|lc|lp|pc|pp [--seconds S] [--yes]
 sysreport-search ipi [--cpus N] [--rounds R] [--yes]
 sysreport-search latency [--max MB] [--yes]
@@ -87,6 +91,10 @@ sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]   (3.1, read only)
 sysreport-search explain --line TEXT [--line TEXT ...] [--json] | --entries [--json] [--data DIR]
+sysreport-search cpu status [--json]                                                (4.0, read only)
+sysreport-search cpu monitor [--once|--count N] [--interval S] [--json|--csv] [--pm-index LIST]   (4.0, read only)
+sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]   (4.0, a CPU load: asks first)
+sysreport-search cpu mce [--follow]                                                (4.0, read only)
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
 sysreport-search gpu-top|big-top [--list|--dump|--gpu-metrics|--drm-info|--pp-table|--process|--xdna|--smi|--tui] [-J] [--device N [--wake]] [--pc] [--interval MS] [-n COUNT]
 
@@ -94,6 +102,7 @@ srs-gui [--gui-open=WHAT[,WHAT...]] [--gui-tray | --tray] [--gui-classic | --gui
 srs-gui --power-recorder
 srs-root [--user NAME]
 srs-root --acpi-eval METHOD [ARG...]
+srs-root --ec-sys load|unload|status                (4.0, read only: the EC reader)
 srs-root -h | --help
 /usr/lib/srs/srs-burnerd --setup [--user NAME] [--accept-agreement=1] [--accept-cpu-agreement=V] | --remove [--user NAME]   (3.0; as root: pkexec)
 /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV|sclk-ceiling=MHZ|allow-lact-override=0|1|cpu-co-floor=N|cpu-ppt-max=W|cpu-tdc-max=A|cpu-edc-max=A|cpu-tctl-max=C|NAME=default [--i-accept-the-risk]   (as root: pkexec)
@@ -111,7 +120,7 @@ Prints the usage text: every command, `-save`, `--list`, `guide`, the load comma
 `srs-gui` start options. Exit code 0.
 
 ```
-usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
+usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -141,6 +150,16 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]
         Core Cycler: tests one physical core at a time under checked loads (the rest of the CPU idles) and says which
         core is not stable at its Curve Optimizer setting; Ctrl+C stops it; --resume continues a run a crash cut short
+  co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool]
+            [--accept-current-co] [--yes]  |  co-search agree [--show | --withdraw]  |  co-search status
+            |  co-search --check-write CORE
+        CO Search (4.0): finds, core by core, how far each Curve Optimizer value can go down and still pass the checked
+        loads, through SRS's service (srs-burnerd); every value is put back when it ends. Needs the CPU agreement
+        (co-search agree). Ctrl+C stops it; --resume continues after a crash or a Stop; exit 3 = a safety stop or start values not confirmed back
+  memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB]
+          [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--yes]  |  --list-profiles  |  --import FILE.cfg --print
+        Memory Test (4.0): tests the RAM with software test patterns; Ctrl+C stops it; --resume continues a run a crash cut short;
+        exit 0 green, 1 errors found, 3 less certain, 130 stopped, 2 not started
   bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]
         Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);
         asks first, --yes starts at once
@@ -296,6 +315,20 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Problems and errors (3.1): the PC's warnings and errors from the kernel log and the journal, repeats
         grouped, each explained in plain words or marked unknown; --line explains one line from any PC;
         --entries lists the explanations. Read only; identifiers removed unless --no-redact
+  cpu status [--json]
+  cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]
+  cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]
+  cpu mce [--follow]
+        CPU views (4.0). status: what can be read on this PC and why not (driver, PM table fields, the CO read, SRS's GPU
+        service and its CPU abilities, MSR CPUs, ec_sys, the machine-check log); reads no hardware. monitor: the CPU
+        Monitor's sample every second (never faster: the PM table is read at most once a second) until Ctrl+C; --pm-index
+        adds raw PM table floats, labelled raw, not interpreted. checks: CPU loads that watch what the CPU does under
+        them; asks first, --yes starts at once; another SRS load refuses it (exit 3); Ctrl+C stops it; the table is
+        saved to ~/.cache/srs/cpu-check-*.txt. mce: the kernel log's machine-check reports since boot, counted per core,
+        bank and kind in plain words; a log this user cannot read, lost lines or a wrapped log are said, never shown as
+        no errors; --follow keeps reading and prints each new report.
+        Exit codes: 0 done, nothing found; 1 a check found something or mce saw errors; 2 usage; 3 not possible here,
+        refused by the load gate, or not read completely; 130 a check was interrupted
   update-lists [--list] [--yes]
         download fresh pci.ids, usb.ids and pnp.ids from their official sources into
         ~/.local/share/srs/lists (no root); SRS then uses the newer of these and the system's copies.
@@ -305,7 +338,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         count the primes up to the limit, checked against the known count (default 1e9, all threads);
         asks first, --yes starts at once
 
-srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|gputune-vrm|cudatoolkit|loadterms|sensors|idlookup|find|explain]
+srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|gputune-vrm|cputune|cudatoolkit|loadterms|sensors|idlookup|find|explain]
         open those panels / tools at start (also SRS_OPEN=...), --gui-tray start in the tray
         --gui-classic start in the classic SIV-style main window, --gui-new in the new one
         --gui-open=power-cost the Power & Cost page; --power-recorder record its history with no window
@@ -330,7 +363,7 @@ The part in brackets describes how your copy was built.
 
 ### `--list`
 
-Lists every item SRS knows (562 lines), one per line:
+Lists every item SRS knows (569 lines), one per line:
 
 ```
 about                tuning    linux         siv      About SRS
@@ -1836,7 +1869,7 @@ the temperature stop off, and `--seconds nan` never ended.
 
 `burn` starts at once: it is the burn-in itself, and you choose its threads, time and temperature
 limit on the command line. So does `cycle` (3.2, the Core Cycler): you choose its time, loads and cores on the
-command line. **Every benchmark asks first** - `bench`, `ipi`, `latency`, `pi`,
+command line. `memtest` (4.0) starts at once too unless there is a warning to answer or another benchmark runs (see its section). **While a Memory Test runs** (4.0), `burn`, every benchmark and the GPU commands (`bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`) do not start: they exit 2 with `<command>: not started - a Memory Test run is going in this or another SRS window; wait for it or press Stop on its page.` (see `memtest`, "One load at a time"). `gpu --list`, `gpu-burn --list` and `<command> --help` still work when that is the **only** argument. **Every benchmark asks first** - `bench`, `ipi`, `latency`, `pi`,
 `crypto`, `prime` and the ones below - on the terminal (stderr): what it runs, about how long, how
 many CPU threads it keeps busy and (SRS Pi) how much memory it needs, then `Start now? [y/N]`.
 Only `y` starts it. `--yes` (or `-y`) starts it without the question, for scripts. Without a
@@ -1876,7 +1909,7 @@ crypto: not started
 | `--threads N` / `--cpus none` | `--cpus none` (2.7): no CPU load, only the side loads below | |
 | `--mode same\|swap` | `same`: each worker stays on its CPU. `swap`: workers move between CPUs (affinity test). | same |
 | `--load NAME` | What each worker runs (2.7): `whetstone` (score in MWIPS), `matmul` (checked double-precision matrix multiply with the CPU's widest vector units - AVX-512 or AVX2 with FMA, or SSE2 - GFLOPS, the hottest), `sha256` (checked SHA-256 hashing, MB/s) or `sqrt` (checked square roots, millions per second). A wrong result from `matmul`, `sha256` or `sqrt` fails the run. | whetstone |
-| `--memory N` / `--memory-mb MB` | N workers (0-32) that each write their own block of MB megabytes and read it back, over and over; a wrong value fails the run. All together at most 75 % of the free memory (more is refused, exit 2). | 0 / 256 |
+| `--memory N` / `--memory-mb MB` | N workers (0-32) that each write their own block of MB megabytes and read it back, over and over; a wrong value fails the run. All together at most 75 % of the free memory (more is refused, exit 2). For a thorough memory check use Memory Test (`memtest`, 4.0): `burn --help` says so too. | 0 / 256 |
 | `--sync N` | N workers (0-16) that rewrite 64 KB of a file and flush it to the disk, over and over | 0 |
 | `--disk N` / `--disk-mb MB` | N workers (0-16) that each write a file of MB megabytes over and over (data that cannot be compressed, flushed every 16 MB). Needs that much free space plus 1 GB. An SSD wears with every write: a fast NVMe drive can take 1-2 TB in 15 minutes, so keep `--seconds` short. A folder in `/tmp` fills the RAM instead. | 0 / 1024 |
 | `--disk-dir DIR` | Folder for the sync and disk files. They have no name there and are gone when the run ends. | `~/.cache/srs` |
@@ -1936,7 +1969,7 @@ core is not stable at its Curve Optimizer (CO) or voltage setting. A wrong resul
 finished pass for 10 s), a machine-check error the kernel logs for one of the core's CPUs, or a crash fails that core;
 the run then goes on with the next core. Before the run it reads each core's CO from the CPU (read only, through
 SRS's GPU service; [User Guide 9.24](USER-GUIDE.md#the-co-read-from-the-cpu)) and prints the CO line. **It changes no
-CPU setting** (letting SRS find each core's best CO is planned for 3.3).
+CPU setting**: finding each core's best CO is [`co-search`](#co-search---find-each-cores-curve-optimizer) (4.0).
 
 ```
 sysreport-search cycle [--preset quick|standard|overnight] [--minutes N] [--loads int,fp,avx2,avx512,sha,steps]
@@ -2025,6 +2058,329 @@ sysreport-search cycle --preset standard --threads cycle # the longer test, each
 sysreport-search cycle --minutes 10 --cores 2 --loads avx512,steps   # core 2 again, after its CO was changed
 sysreport-search cycle --resume                          # go on after the PC restarted during a run
 ```
+
+### `co-search` - find each core's Curve Optimizer
+
+New in 4.0. In the window this is the **CO Search (4.0)** tab ([User Guide 9.25](USER-GUIDE.md#925-co-search)). It finds,
+core by core, how far each core's Curve Optimizer (CO) can go down (undervolt) and still pass the checked loads, and
+prints one value per core to type into the BIOS. **It writes the CPU:** every value goes through SRS's GPU service
+(`srs-burnerd`), which reads each write back on every core and puts the start values back when the search ends; the
+command line never sends an SMU command itself. It writes only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and
+all 8 cores; anywhere else it says why and writes nothing. **Use at your own risk: a core with too little voltage can
+crash or restart the PC. Save your work first.** It needs the CPU agreement (below) and the `ryzen_smu` driver.
+
+```
+sysreport-search co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait]
+                           [--ignore-smu-tool] [--accept-current-co] [--yes]
+sysreport-search co-search agree [--show | --withdraw]
+sysreport-search co-search status
+sysreport-search co-search --check-write CORE [--yes] [--ignore-smu-tool] [--accept-current-co]
+```
+
+| Option / word | Meaning | Default |
+|---|---|---|
+| (none) | Start a search: print the limits, the time estimate and the "tested on one PC" and risk sentences, then ask **YES** in a terminal (without a terminal it needs `--yes`) | |
+| `agree` | Show the CPU agreement and accept it: type **I ACCEPT** in a terminal (once per user; it is kept in `SRSDEF.ini`, key `CPU Tuning Agreement`). `--show` only shows it, `--withdraw` takes your acceptance back. **`--yes` never accepts it** and nothing runs without it | |
+| `status` | The service's CPU block in plain words: the agreement, the floor, whether this CPU may be written and why not, the session, the last return, an earlier boot's record | |
+| `--check-write CORE` | A small first check of the write path: begin a session, move CORE **one step toward 0** (never away), read every core and print the raw answers, wait 2 s, end the session and read every core again. Refused when the core's CO is 0 or above. Takes the same locks as a search | |
+| `--cores LIST` | Only these cores, in this order: the **Core** numbers of the report (not Linux CPU numbers) | every core |
+| `--floor N` | A lowest CO of your own, -50 to -1, **stricter** (closer to 0) than the service's floor | the service's floor (-30) |
+| `--resume` | Continue a search that a crash of the PC, a closed SRS or a Stop cut short (never a safety stop). It prints the same limits, warnings and questions as a start | |
+| `--start-over` | Set the unfinished record aside (`co-search-run.cleared.json`; an earlier one is kept as `co-search-run.cleared-DATE-TIME.json`) and begin a new search; also the way on after a safety stop | |
+| `--skip-late-wait` | Do not wait at the end for errors the kernel reports late (the result is then less certain) | wait |
+| `--ignore-smu-tool` | Carry on although another program that sends SMU commands (ZenTune, ZenSMU, RyzenAdj, ...) runs. It answers only a warning that was shown, and only for the programs that warning named: one that starts after the question is asked about again, naming it (nothing is written meanwhile). The result is then orange, never green. In a terminal you are asked instead: type `CARRY ON` | |
+| `--accept-current-co` | Answers only the question "the CPU still holds the last session's test values" (after a kexec, or a damaged earlier record) that this very run is asked: the present values become the start values (the result is then orange) | |
+| `--yes` (`-y`) | Start without the YES question (also when another SRS benchmark runs: it warns). It does not accept the agreement and does not carry on past an SMU program | |
+
+A plain `co-search` with a record of a crash, a Stop, a safety stop or one that cannot be used prints what it found and
+**starts nothing** (a safety stop needs `--start-over`). Another SRS benchmark (`bench.lock`) is asked about as for `cycle`;
+a Core Cycler run, a CPU check, Memory Test or an SRS Burner search refuses (exit 2). **Ctrl+C**, SIGTERM or SIGHUP stop
+the search, wait for the service to put the values back and report. A signal the command was started with ignored stays
+ignored: `nohup sysreport-search co-search --yes &` goes on when the terminal closes (stop it then with `kill -TERM`).
+
+Output: the limits and estimate, one line each time the step changes, the table (Core, CPUs, BIOS CO, Testing, Best so
+far, Result, Errors, Top clock, Max temp), the line `For your BIOS  Core 0: -29, Core 1: -24, ...`, the reasons a result is
+less certain, the verdict, and `Summary saved to ~/.cache/srs/co-search-YYYYMMDD-HHMMSS.txt`. When the start values are
+**not confirmed back** it prints a loud `WARNING` (check every core's CO; restart the PC) and no "type these in" line.
+
+Exit codes, checked in this order: **3** = a **safety stop** (a core's CO was not what SRS set, a read failed, the service
+stopped for safety; never resumed), or the search ended while the start values were **not confirmed back** (also a core 0 that started at 0 and was put back to 0: a read of 0 cannot be told from no answer; owner ruling 2026-12-07) - then check
+every core's CO and restart the PC; **130** = stopped (Ctrl+C, SIGTERM, SIGHUP, a Stop, a refusal that can be retried: resumable);
+**2** = not started or a usage error (no agreement, no YES, a question that needs its flag, another load running, a begin the service gave no readable answer to: a begin writes nothing, and `--check-write` says the same);
+**1** = finished but not every searched core has a found value (unstable at its BIOS value, a BIOS CO above 0, not
+confirmed after two crashes) or something makes the result less certain (an SMU program carried on, start values taken
+as found, errors not tied to a core, the wait skipped, a crash charged); **0** = finished, every searched core has a
+found value and nothing makes it less certain.
+
+Files: the search record `~/.local/state/srs/co-search-run.json` (mode 0600) and the lock `co-search.lock` beside it
+(`$XDG_STATE_HOME/srs` when that is set); the summary of each search `~/.cache/srs/co-search-YYYYMMDD-HHMMSS.txt`. The
+service's side: `/etc/srs-burner/cpu.conf` (see [`srs-burnerd`](#srs-burnerd---srs-burners-gpu-service-30)).
+
+Examples:
+
+```
+sysreport-search co-search agree                         # once: read the agreement, type I ACCEPT
+pkexec /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=1   # once: the administrator's acceptance (V = srs-burnerd --cpu-agreement-version)
+sysreport-search co-search --check-write 7               # the first small check: core 7, one step toward 0
+sysreport-search co-search                               # every core
+sysreport-search co-search --cores 2,5 --floor -25       # two cores, never below -25
+sysreport-search co-search --resume                      # after the PC restarted during a search
+```
+
+### `memtest` - Memory Test
+
+New in 4.0. In the window this is the **Memory Test** tab. It tests the PC's RAM with software test patterns (random
+data, March, moving inversions, wide moves, a refresh hold ...) on worker threads, checks every word it reads back, and
+watches the kernel for machine-check and ECC (EDAC) reports at the same time. It runs in a separate engine process
+(`sysreport-search --memtest-engine`, started by the command), so a crash of the test never takes SRS with it. A profile
+says which tests, in which order, how many cycles. **No real result is claimed beyond what ran**: a pass that is less
+certain (a step skipped, the area not fully locked, a Resume, the kernel log unreadable ...) is orange, and every such
+reason is printed.
+
+```
+sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE.srsmt|FILE.cfg] [--cycles N] [--time-pct P]
+                         [--workers N] [--memory-gb G | --per-worker-mb MB] [--headroom-mb MB] [--stop-on-error]
+                         [--no-lock] [--resume] [--skip-late-wait] [--no-redact] [--yes]
+sysreport-search memtest --list-profiles
+sysreport-search memtest --import FILE.cfg --print
+sysreport-search memtest --discard-record [--yes]
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--profile P` | A built-in profile, a `.srsmt` or TestMem5 `.cfg` file, or the file name of a profile in `~/.config/srs/memtest/` | `standard` |
+| `--cycles N` | Cycles, 0 to 9999 (0 = until Ctrl+C; such a run can only end orange, exit 130: use a count for a pass) | the profile's |
+| `--time-pct P` | Time scale in percent, 1 to 10000 | the profile's |
+| `--workers N` | Worker threads, 0 = one per allowed CPU | the profile's |
+| `--memory-gb G` | Memory to test in total, in GB (GiB) | automatic: the free memory less the headroom |
+| `--per-worker-mb MB` | Memory per worker, in MB (MiB). Not together with `--memory-gb` (exit 2) | automatic |
+| `--headroom-mb MB` | Memory left to the desktop, at least 2048 MB, a tenth of the RAM or the profile's, whichever is largest | automatic |
+| `--stop-on-error` | Stop at the first error found | off |
+| `--no-lock` | Do not lock the area in RAM (the run is then orange: Linux may move parts of it to swap) | off |
+| `--resume` | Continue a run that a crash, a restart or a closed SRS cut short. Takes no other run option except `--skip-late-wait` and `--yes` | |
+| `--skip-late-wait` | Skip the wait for late errors (up to 5 minutes, the kernel's check interval); the result is then orange | |
+| `--no-redact` | Keep identifiers (host name, serials, MAC and IP addresses, user name) in the saved report; without it the saved report `~/.cache/srs/memtest-DATE-TIME.txt` has them removed, like `-save` | redacted |
+| `--yes` | Answer the warnings and the other-load question with yes. **Counts as agreeing to the "Use at your own risk" notice** | |
+| `--list-profiles` | The five built-in profiles and the `.srsmt` files in `~/.config/srs/memtest/`, then exit 0 | |
+| `--import FILE.cfg --print` | Show how a TestMem5 `.cfg` file reads in SRS (what each step becomes, what is approximated or not used) and exit 0. **Runs nothing.** Without `--print` the command exits 2 | |
+| `--discard-record` | Remove the run record when it is damaged, finished or cut short (a cut-short one needs `--yes`: the record is the evidence that a test was cut short). Never a record of another PC or user | |
+
+At Start it prints the four boxes of the window as text (Processor, Memory, Tests, Run; the Run line ends with "about N min (an estimate)" for all the cycles, test steps only: the wait for late errors, up to 5 minutes, comes on top), then one line each time a step
+begins and the controller's log lines as they come: the first 100 error lines in full ("ERROR step 2 Random data, cycle
+1, worker 0 ... bit 46 ..."), then only counts. At the end it prints the report (the same text as the window's **Copy
+report**) and saves it to `~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt`.
+
+**Before it starts.** Refusals (exit 2, "not started", with the reason): not an x86-64 CPU, an unreadable profile, no
+step SRS can run, memory or cycles out of range, a run record that cannot be written, a Memory Test or another heavy SRS load already running (a Core Cycler
+run, a CO search, a CPU check, Stress & Burnin, a GPU test, an SRS Burner search: the reason names it and says where to
+stop it), and test settings (`SRS_TEST_*` variables) found outside test mode. Warnings (printed; they need your OK, or
+`--yes`): less than half the RAM would be tested, the area cannot be fully locked, the PC runs on battery, the DIMMs are
+above 70 C, memory-heavy programs run (a virtual machine, Steam, Wine, another memory tester, or a browser above 4 GB; a name match under 100 MB, an idle background service for example, is not listed), a step is not available, the profile has notes. When another SRS **benchmark**
+holds `bench.lock`, the question is "Start anyway?": without a terminal it exits 2 and starts nothing, and `--yes`
+prints a warning and starts. Without a terminal and without `--yes`, warnings also mean "not started" (exit 2). A size above the automatic one is a
+warning too ("this leaves only N MB for the desktop - it may freeze or close programs"). **`--resume` shows the same
+warnings as a start**, worked out for the profile and sizes saved in the record, this PC as it is now and the free memory
+now; it asks, or needs `--yes`, and without either it prints the warnings, exits 2 and starts nothing. While the test area
+is being set up SRS stops taking memory when less than 512 MB is free (also with `--no-lock`): the run ends orange, "stopped
+to protect the desktop (only N MB left)".
+
+**Records.** The run record `memtest-run.json` is written before every step, and the command tells these kinds of
+record apart:
+
+| Kind | What it is | `memtest` | `memtest --resume` | `--discard-record` |
+|---|---|---|---|---|
+| none, finished or stopped | there is nothing to continue; the last result is the report | starts a new run | "nothing to resume", exit 2 | removes the record (finished) |
+| **cut short** | the PC restarted (a crash), SRS ended without Stop, or SRS cannot tell which | **not replaced**: reports it, prints the hint `sysreport-search memtest --resume` and exits 2 | continues the run (below) | needs `--yes`: the record is the evidence that a test was cut short |
+| **DAMAGED** | cut off, or its rows do not match its profile: shown as "no result" | refused, exit 2, says why | refused, exit 2 | removes it |
+| **FOREIGN** | written by **another PC or user** (a shared or synced state folder, a file left by `sudo`) | refused, exit 2, names the file | refused, exit 2 | **never touched**, exit 2: it is not SRS's to remove |
+| **LIVE** | a Memory Test is going in another SRS window or terminal | refused, exit 2 ("one run per PC") | refused, exit 2 | not removed, exit 2: stop that run first |
+
+`--discard-record` also refuses (exit 2) when the record file is a symbolic link, not a plain file, or owned by another
+user, and it holds the run lock while it removes, so a run that starts at that moment never loses its fresh record.
+`--resume` refuses, with the reason, when the installed RAM, the DIMM count, the CPU, the profile saved with the run or
+SRS itself changed since the run began, when a Memory Test is already running or the load gate blocks the start, or when the position saved in the record is out of range. A Resume goes on with the next step after a crash (the step that was running is
+red for good: "PC restarted during this test") and runs a step again after SRS ended without Stop (a second time it
+fails: "SRS itself stopped twice during this test"). What a Resume cannot watch makes the result orange, with the reason:
+"machine checks not watched across the restart", "EDAC not watched across the restart", "the installed memory or CPU
+could not be compared at Resume" (MemTotal or the CPU name unreadable; the DIMM count is still compared). A last-level
+cache size that could not be read (1 GB assumed) is printed as information only and does not make a pass less certain.
+
+**Stop.** Ctrl+C (also SIGTERM and SIGHUP; a signal the command was started with ignored, as by `nohup`, stays ignored)
+ends the step the engine is in and keeps the results so far. This usually takes 1 to 3 s and at most about 6.5 s; the
+command says so when it begins to stop.
+
+**The watchdog.** The test process reports a heartbeat at least once a second while it works. A worker that gives no sign
+of life for **10 s** (also during a refresh hold: the workers send a heartbeat then too) fails its step as "test stopped
+responding"; the test process is ended and a new one carries on with the rest. Linux's out-of-memory killer ending the
+test (`oom_score_adj` 1000) is told apart from a crash of the test process, and the result is orange for the first and
+red for the second.
+
+**One load at a time (the load gate).** `memtest` does not start while another SRS load that must not run beside it is
+going: a Memory Test, a Core Cycler run, a CO search, a CPU check, Stress & Burnin, a GPU test or an SRS Burner search
+(exit 2, `memtest: not started - <the load, and where to stop it>`). It **asks** when another SRS **benchmark** holds
+`bench.lock` ("Start anyway?"; no terminal: exit 2; `--yes` warns and starts). A live CPU settings session does not stop
+it. The other way round, while a Memory Test runs (here or in a window), `burn`, every benchmark and the GPU commands exit
+2 with `<command>: not started - a Memory Test run is going in this or another SRS window; wait for it or press Stop on
+its page.`; only `gpu --list`, `gpu-burn --list` and `<command> --help`, when that is the command's **only** argument,
+still work. Programs outside SRS (games, virtual machines, other memory testers) only produce a warning.
+
+**The saved report is redacted by default** (host name, serials, MAC and IP addresses and your user name are removed,
+as for `-save`; `--no-redact` keeps them). The report block printed to the terminal is masked the same way (unless `--no-redact`); the four boxes and the log lines above it are not.
+
+**Exit codes.** The exit code is never cleaner than the verdict:
+
+| Code | Meaning |
+|---|---|
+| 0 | Green: every step ran, 0 errors, nothing less certain |
+| 1 | Red: errors found, a step failed or hung, machine-check or ECC errors, a PC restart during a test, a page taken away. **Also after a stop**: a failure is never hidden by Ctrl+C |
+| 3 | Orange, or no verdict at all: no error found, but the pass is less certain (a step skipped or cut short, not fully locked, a Resume, the late-error wait skipped, the kernel log or ECC not readable ...) |
+| 130 | Stopped by Ctrl+C, SIGTERM or SIGHUP, and **not red**; the record says "stopped" |
+| 2 | Not started (a refusal, no OK, no terminal), or a usage error |
+
+Examples (the first needs about 8 minutes on 20 GB):
+
+```
+sysreport-search memtest                                   # the standard profile; asks only when there are warnings
+sysreport-search memtest --profile light --workers 8       # a shorter check on 8 threads
+sysreport-search memtest --profile my-ram.srsmt --cycles 5 --yes
+sysreport-search memtest --import their-profile.cfg --print    # how a TestMem5 profile would run; nothing runs
+sysreport-search memtest --resume                          # go on after the PC restarted during a run
+```
+
+Files: the run record `~/.local/state/srs/memtest-run.json` and the lock `memtest.lock` (`$XDG_STATE_HOME/srs` when that
+is set); your profiles `~/.config/srs/memtest/*.srsmt`; the report of each run `~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt`.
+
+### `cpu` - the CPU views (4.0): status, monitor, checks and machine checks
+
+**In plain words.** `cpu` is the command-line side of the CPU Tuning views. `cpu status` says what SRS can read on this PC
+and why not. `cpu monitor` prints what holds the CPU back, every second. `cpu checks` runs a CPU load that watches what the
+CPU does under it (it asks first). `cpu mce` counts the machine-check reports in the kernel log. Everything but `checks`
+is read only: nothing is changed and nothing is sent anywhere; `checks` only loads the CPU, after you say yes.
+
+```
+sysreport-search cpu status [--json]
+sysreport-search cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]
+sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]
+sysreport-search cpu mce [--follow]
+```
+
+**Exit codes of `cpu`** (an exit status is never cleaner than what was read):
+
+| Code | Meaning |
+|---|---|
+| 0 | Done, nothing found (`status`: the ryzen_smu driver's folder and the kernel log could both be read; `monitor`: everything asked was read) |
+| 1 | A check found something (a wrong result, a machine-check error, clock stretching), or `mce` saw errors |
+| 2 | Usage error; also `checks` without `--yes` and without a terminal, or answering No to its question |
+| 3 | Not possible here, or refused by the load gate (the reason is printed); also a result that is not complete: machine checks that could not be watched, a step that could not run, stretching that could not be measured, no Efficiency score, a PM table or kernel log that could not be read |
+| 130 | A check was stopped with Ctrl+C, SIGTERM or SIGHUP |
+
+#### `cpu status`
+
+What can be read on this PC, and why not: the ryzen_smu driver (its folder, the PM table version, whether `pm_table`
+is readable by your user, and each PM table field as "read", "read (not checked on a real CPU yet)", "not read (waits
+for a check on a real CPU)" (a row that is not confirmed for this table; none on a Ryzen 7000 desktop since the 2026-12-07 check) or "not mapped"), the Curve Optimizer read, SRS's GPU service (not set up, an older one that
+cannot make every CPU read, or running, with its four CPU abilities `cpu-pm-read-v1`, `msr-read-v1`, `umc-read-v1`,
+`ec-read-v1` and "MSR CPUs passed": how many `/dev/cpu/N/msr` devices systemd handed the service), `ec_sys` (loaded or
+not, read-only or writing allowed, and whether SRS loaded it) and whether the machine-check log can be read. It opens no
+`pm_table`, reads no MSR and no EC register. When srs-root's marker says SRS loaded the EC reader, the last line is the
+unload line `SRS loaded the EC reader for this view. Unload it now: pkexec srs-root --ec-sys unload`; a module another
+program loaded, a module loaded again by someone else, or a marker left with no module never gets that line. `--json`
+prints one object (`driver`, `co`, `service`, `ec_sys`, `machine_checks`). Exit 0 when the ryzen_smu driver's folder and the kernel log could both be read; 3 when either could not (the report is still printed in full); 2 usage error. The GPU service and `ec_sys` are optional parts, reported either way, and machine-check reports counted are not an error here (`cpu mce` gives the verdict).
+
+#### `cpu monitor`
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--once` | One sample | |
+| `--count N` | N samples (not with `--once`) | until Ctrl+C |
+| `--interval S` | Seconds between samples; below 1 s it is raised to 1 s with a note (the PM table is read at most once a second per user, across SRS's programs: a protection against power side-channel reads; `SRS_DEBUG_PM=1` says when the shared limit file cannot be used and each program keeps the rule alone) | 1 |
+| `--json` | One JSON object per line (`pm_ok`, `pm_age_s`: 0 = the table was read for this sample, `limiter` (`unknown`, `ppt` / `tdc` / `edc` / `thm`, `none` only when all four limits were read, else `partial (N of 4 read)`; the CSV column says the same), `use`, per-`cores`, `fields` with each state `ok` / `not_read` / `not_mapped` / `out_of_range`) | text |
+| `--csv` | A header, then one row per core; an empty cell is "not read", never 0 | text |
+| `--pm-index LIST` | Add the PM table's raw floats at those indices (`2,3,61-63`; 0 up to the table's size), labelled "raw, not interpreted" | off |
+
+The sample is the CPU Monitor page's (what holds the CPU back, the measured base clock, per core the cpufreq clock, the
+SMU's effective clock, voltage, temperature, boost rank and Curve Optimizer). The Curve Optimizer is read once at the
+start, through SRS's GPU service. `--pm-index` is for the owner's check on a real CPU (step C-1): `pm_table` is readable by
+every user, so it shows nothing new; the values come from the same read as the sample (never a second one), a NaN or an
+infinity is `null` in `--json` with its bits (`"bits":"0x7FC00000"`), and the raw values never make a field that waits
+for that check appear: PPT still reads `not_read` beside a raw value at index 3. An index beyond the table is refused
+(exit 2) before anything is read. Exit 0 every sample was read, 3 the PM table (or the raw values) could not be read
+(printed with the reason), 2 usage error. Ctrl+C or SIGTERM ends it.
+
+#### `cpu checks`
+
+| Check | What it does |
+|---|---|
+| `boost` | Boost by core count: 1 to N busy cores in CPPC order, one pinned thread per core (15 s a step) |
+| `stretch` | Clock stretch & frequency: one core at a time, the timed chain (10 s a core). The requested clock (PM table) is compared with the timed chain and with the effective clock; the smaller gap decides, so both must show it (the effective clock also counts sleep, so alone it gives at most "possible stretching"). Under 1.5 % no stretching seen, 1.5 % possible stretching, 3 % or more stretching (exit 1 for either) |
+| `vf` | The V/F picture: the observed voltage against clock under light to heavy loads (8 s a load). A slope is printed only from at least 5 readings with the core awake (effective clock at least 95 % of its requested clock) spanning at least 300 MHz (10th to 90th percentile); otherwise "no slope: not enough spread in clock to fit a slope (the core sat at its boost ceiling ...)". The run record's `vf` rows carry `no_slope` (`narrow`, `few_points`, `unconfirmed` or empty), `fit_points` and `spread_mhz` |
+| `efficiency` | Passes per joule of a fixed workload (60 s); needs the package-power row, confirmed on a Ryzen 7 7800X3D (2026-12-07), so it runs there; on a table where that row is not confirmed it is refused (exit 3) |
+
+| Option | Meaning |
+|---|---|
+| `--cores LIST` | Only these cores ("Core N", as `cpu monitor` names them; a core that does not exist is a usage error) |
+| `--secs N` | Seconds per step, 1 to 600 (each check has its own default) |
+| `--yes` | Start without asking |
+
+It asks first: `This runs a CPU load for about N minutes. Save your work first. Start? [y/N]`. Without a terminal it
+needs `--yes` (exit 2: "needs --yes when not run in a terminal"). The load gate is looked at before anything is asked:
+
+- another SRS load running (a Core Cycler run, Stress & Burnin, a GPU test, a Burner search, a memory test, a CO search, or
+  another CPU check) refuses the check: its words are printed and the exit status is 3;
+- another program's SRS benchmark (`bench.lock`) asks `<the other load> is running. Start anyway? [y/N]` at a terminal;
+  without one it exits 3 with the words, unless `--yes` was given (then it starts and says so).
+
+While it runs, each step is printed as it starts. `Warning: another program is using N % CPU: results will be lower` is printed
+when the median of the last 5 one-second readings of the CPU busy outside the check is 10 % or more; SRS's own processes
+(`srs-gui`, another `sysreport-search` such as `cpu monitor`, `srs-burnerd`) are not counted. It never stops the check. At the end the table is printed and saved to
+`~/.cache/srs/cpu-check-*.txt`, then a `Result:` line says why the exit status is not 0. Ctrl+C, SIGTERM or SIGHUP stops it: the
+rows so far are kept and the exit status is 130 (1 if a wrong result had already been found). A clock basis that is not
+confirmed (the eCLK is not 100 MHz while a table's clock basis is open; the Ryzen 7000 desktop table is confirmed 100 MHz based, C-1, 2026-12-07) is said in the table ("unconfirmed"),
+never shown as a firm percentage, and is never exit 0: V/F and Efficiency exit 3 then. The Checks tab of the CPU Tuning
+window uses the same rule (one function), so its colour is never worse than the exit status says. Exit 0 done, nothing found;
+1 a wrong result, a machine-check error or stretching; 3 not possible, refused, or not complete (machine checks not
+watched, a step that could not run, stretching that could not be measured, no score, an unconfirmed clock basis, a boost run
+with no rows); 2 usage; 130 stopped.
+
+#### `cpu mce`
+
+| Option | Meaning | Default |
+|---|---|---|
+| (none) | Print the counts since boot, then exit | |
+| `--follow` | Keep reading the kernel log and print each new report as it arrives, with the new totals; Ctrl+C (or SIGTERM) ends it | off |
+
+It is the same as the **Machine Checks** item (User Guide: [Machine Checks](SECTIONS/processors.md#machine-checks)).
+The counts are per core, per bank (the CPU's error-report slot for one unit) and per kind (corrected;
+uncorrected or deferred; logged but not decoded), each in plain words. In this version a deferred error is counted
+with the uncorrected ones. Reports that are not one core's (the shared L3 cache, the memory controller, other shared
+units) are counted under "Not one core's". The kernel log is read as your own user (`/dev/kmsg`). It never says "no
+errors" when the log was not fully read:
+
+- where only root may read the log (`kernel.dmesg_restrict=1`) it says "Not checked: the kernel log cannot be read by this user" and exits 3;
+- when the kernel log overran it says "some kernel lines were lost: errors may have been missed";
+- when the log has wrapped it says "since the oldest kernel line still kept" instead of "since boot";
+- when more than 20 000 machine-check lines were logged it says "counts from the newest lines only".
+
+```
+$ sysreport-search cpu mce
+Counted  since boot
+Corrected errors  3  (the hardware fixed it)
+Uncorrected or deferred  0
+
+Per core
+Core 3  3 corrected
+
+Per bank (unit)
+Bank 3 (Decode Unit)  3 corrected - the part of a core that decodes instructions
+
+Newest reports (newest first)
+Core 3: corrected error in the Decode Unit (bank 3) - the part of a core that decodes instructions; the hardware fixed it
+...
+```
+
+Exit code 1: at least one machine-check error was seen (whether or not the log was read completely); 3: not checked, or
+not read completely (lost lines, a wrapped log, counts from the newest lines only) and no error seen; 0: the log was read completely and holds none; 2: a
+bad option or no subcommand. `--follow` ended by Ctrl+C or SIGTERM exits by the same rule (1 once errors were seen).
 
 ### `bench` - Dhrystone and Whetstone
 
@@ -2777,6 +3133,7 @@ The menu entries use: `--gui-open=stressburn` (SRS Stress & Burnin),
 pkexec srs-root            # or: sudo srs-root
 sudo srs-root --user NAME  # collect for another user (used by the boot unit)
 pkexec srs-root --acpi-eval METHOD [ARG...]   # evaluate one ACPI method (2.4; what the window's ACPI method evaluation runs)
+pkexec srs-root --ec-sys load|unload|status   # the EC reader for EC Registers (live) (4.0; read only)
 srs-root --help            # the usage text (also -h); needs no root
 ```
 
@@ -2785,7 +3142,7 @@ else root itself) and puts it into that user's `~/.cache/srs/root/`. It must run
 
 **What it checks first (2.6).** Before it creates or changes anything, srs-root checks its arguments and
 that it is root. Only these forms are accepted: no arguments, `--user NAME` (exactly one name),
-`--acpi-eval METHOD [ARG...]`, and `-h` / `--help`. Anything else - an unknown option, `--user` with no
+`--acpi-eval METHOD [ARG...]`, `--ec-sys load|unload|status` (4.0) and `-h` / `--help`. Anything else - an unknown option, `--user` with no
 name, a stray word - prints the usage text and exits 2. Started without root it says
 `srs-root: needs root (use: pkexec srs-root). Nothing was changed.` and exits 2. (Before 2.6 all of
 these ran a full collection anyway, which without root overwrote the good cached files with
@@ -2809,9 +3166,18 @@ to the file it points at (this closes a symlink issue that was there since the h
 |---|---|
 | 0 | Done (or `--help`) |
 | 2 | Wrong arguments, not root, or no such user; `--acpi-eval`: a method or argument that is not allowed. Nothing was changed |
-| 3 | `--acpi-eval`: the `acpi_call` module is not installed |
+| 3 | `--acpi-eval`: the `acpi_call` module is not installed; `--ec-sys`: `ec_sys` could not be loaded, came up writable (it is unloaded again at once), or could not be unloaded (in use, or another program turned writing on: the command to unload it by hand is printed) |
 | 4 | Another srs-root did not finish within 3 minutes; nothing was collected this time |
 | 5 | The data was collected but could not be put into the cache; the earlier data is unchanged |
+
+**`--ec-sys load|unload|status` (4.0).** The EC reader for the live **EC Registers (live)** item; it collects nothing else.
+`load` runs `modprobe --first-time ec_sys write_support=0` (read only: SRS never writes the EC, not even its bank register 0xFF)
+and writes the mark `/run/srs-ec-sys.loaded` with the module's inode number, so the mark names that very copy; a module that
+came up writable is unloaded again at once (exit 3), and an `ec_sys` that is already loaded is left as it is. `unload` removes the
+module only when the mark names the copy loaded now (only what SRS loaded; a module you loaded, or one loaded again by someone else,
+is left alone and the stale mark removed); a module that someone turned writing on in is left loaded, the mark removed, exit 3, with
+`sudo modprobe -r ec_sys` for you to run. `status` prints `ec_sys: loaded` or `not loaded`, `write_support` and whether the mark is
+SRS's. srs-gui offers `unload` when it quits and the mark is SRS's.
 
 A collection prints one line per step:
 
@@ -2822,7 +3188,6 @@ srs-root: smart
 srs-root: acpi-tables
 srs-root: lspci
 srs-root: msrs
-srs-root: rapl
 srs-root: umc
 srs-root: aod
 srs-root: ebda
@@ -2838,7 +3203,7 @@ Since 2.4 it also collects (each only where it applies; files in `~/.cache/srs/r
 | `umc.txt` | AMD Ryzen 7000 / 9000 desktop: memory controller (UMC) registers, read through the ryzen_smu driver's `smn` file (an address written there only selects what is read: 4 bytes, never the 8-byte form that writes; each value read twice under `/run/srs-smn.lock`). Without the driver: a "not read" line |
 | `intel-imc.txt` | Intel Core 6th gen to Core Ultra (experimental): the memory controller's timing registers, read by `sysreport-search intel-imc-dump` (MCHBAR mapped read-only from `/dev/mem`, aligned 32-bit reads; the window is never switched on) |
 | `aod.bin`, `aod.txt` | AMD: the BIOS's AOD table (memory settings), named by an SSDT; read from `/dev/mem` only when the kernel allows it (`iomem=relaxed` on kernels with IO_STRICT_DEVMEM), else `aod.txt` says why; without it, the page reads `/sys/kernel/aod_voltages/full_raw` when QTuxTimings' `aod_voltages` module is loaded (never loaded by SRS; `SRS_AOD_SYSFS` overrides the path for tests) |
-| `rapl.txt` | AMD: the package and per-core energy counters, read twice one second apart |
+| (`rapl.txt`) | SRS 2.4 to 3.2 only: AMD's package and per-core energy counters. Since 4.0 SRS does not read them (PLATYPUS) and removes an old file |
 | `ebda.txt`, `ebda.bin` | The BIOS Data Area's EBDA pointer (0x40E) and, when there is one, the EBDA (below 0xA0000, at most 64 KiB) |
 | `vbios-<pci>.bin` | Each AMD GPU's VBIOS, copied from the driver's memory (debugfs `amdgpu_vbios`); the GPU's ROM is not touched |
 | `gpio.txt` | The kernel's GPIO table (debugfs `gpio`) |
@@ -2891,12 +3256,12 @@ tuning agreement is accepted**. Full details: `man 8 srs-burnerd`.
 |---|---|
 | `--setup` | Put a user on the service's list (`/etc/srs-burner/srs-burnerd.conf`, `allowed_uids`) and switch it on (`systemctl enable --now srs-burnerd.socket`). Needs root: `pkexec` puts the user who typed it on the list. Without `--accept-agreement` it prints the agreement and leaves changes locked (an agreement accepted earlier is kept). **On a PC with an NVIDIA card** (only there) it also writes the unit's NVIDIA drop-in `/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf`: the NVIDIA device files only while the agreement is not accepted, and also `CAP_SYS_ADMIN` once it is (untested on real cards; see `man 8 srs-burnerd`, NVIDIA). It writes the file only when it changes, then runs `systemctl daemon-reload` and `systemctl try-restart srs-burnerd.service`; if either fails it prints a WARNING and the next `--setup` runs both again (a note `.srs-burnerd-reload-pending` in the drop-in's folder). On a PC without an NVIDIA card it removes a drop-in left from earlier. If the drop-in cannot be written or removed it prints a WARNING and the set-up goes on (exit 0) |
 | `--accept-agreement=1` | With `--setup`: accept the GPU tuning agreement (version 1, the one this build shows; another number is refused): writes `agreement = 1` into the settings file and unlocks changes |
-| `--accept-cpu-agreement=V` | (4.0; the text is a DRAFT until approved) With `--setup`: accept the CPU Curve Optimizer agreement for the service (V = the version `--cpu-agreement-version` prints; another number is refused). It is written into its own file, `/etc/srs-burner/cpu.conf` (`cpu_agreement = V`), never into the two older files, so SRS 3.2.0 keeps trusting them if you go back. Alone it runs the normal set-up (user, socket) without the GPU agreement text and the "changes stay locked" notice, leaves GPU tuning as it was and **switches nothing off** (not Tux Burner, not another CPU tool: you stop those yourself). The floor and every other line already in `cpu.conf` stay byte for byte. A `cpu.conf` that is not trusted is not changed |
+| `--accept-cpu-agreement=V` | (4.0) With `--setup`: accept the CPU Curve Optimizer agreement for the service (V = the version `--cpu-agreement-version` prints; another number is refused). It is written into its own file, `/etc/srs-burner/cpu.conf` (`cpu_agreement = V`), never into the two older files, so SRS 3.2.0 keeps trusting them if you go back. Alone it runs the normal set-up (user, socket) without the GPU agreement text and the "changes stay locked" notice, leaves GPU tuning as it was and **switches nothing off** (not Tux Burner, not another CPU tool: you stop those yourself). The floor and every other line already in `cpu.conf` stay byte for byte. A `cpu.conf` that is not trusted is not changed |
 | `--user NAME` | With `--setup`: the user to allow (default: the one who ran pkexec or sudo). With `--remove`: take only that user off the list |
 | `--remove` | First remove the unit's NVIDIA drop-in, if there is one (and its folder when empty; then `systemctl daemon-reload`; a WARNING if it cannot), then switch the service off (`systemctl disable --now srs-burnerd.socket`, `systemctl stop srs-burnerd.service`) and delete its settings file (a limits file stays) and the start-up profile it kept (`/var/lib/srs-burnerd/boot-profile`, `tuned`). If a tuning session was open (its record `session` is there after the stop) it prints a WARNING - the card keeps the values SRS was trying, its start values are not put back, restart the PC - and removes that record, so a later `--setup` does not write to the card by itself; with `--user` only that user's start-up profile - the running service drops it too: a start-up profile of a user who is no longer on the list is nobody's, it is removed at the next request and the other users can choose their own. Removing the package (not an update) runs `--remove` too, when the service was set up: the list of allowed users and the accepted agreement are deleted, so after a reinstall `--setup` and the agreement are needed again; it says what stays (a limits file, the notes in `/var/lib/srs-burnerd`) |
 | `--set-limit NAME=VALUE` | Move a limit in `/etc/srs-burner/limits.conf`: `voltage-floor=MV` (-500 .. 0, default -110), `sclk-ceiling=MHZ` (0 .. 5000, default 1000) or `allow-lact-override=0|1` (whether "test anyway" while LACT runs is honoured; default 0), or `NAME=default`. Needs root. Stricter: done at once. Past the default: a strong warning, and nothing changes without `--i-accept-the-risk`. No power-limit setting exists |
 | `--agreement`, `--limits` | Print the agreement; print the limits in force and where they come from (4.0: also the CPU floor `cpu-co-floor` and whether the CPU agreement is accepted) |
-| `--cpu-agreement`, `--cpu-agreement-version` | (4.0) Print the CPU Curve Optimizer agreement (a draft until approved); print its version number alone |
+| `--cpu-agreement`, `--cpu-agreement-version` | (4.0) Print the CPU Curve Optimizer agreement; print its version number alone |
 | `cpu-co-floor=N` (of `--set-limit`) | (4.0) The CPU Curve Optimizer floor in `/etc/srs-burner/cpu.conf` (`cpu_co_floor`), the deepest value a CPU search may write: -50 .. 0, default -30. Below -30 needs `--i-accept-the-risk` and shows the strong warning; `-30` or `default` removes the line. It never goes into `limits.conf` (the window's Limits dialog has only the three GPU limits). `--remove` takes `cpu_agreement` out of `cpu.conf`, keeps the floor and every other line there as it keeps `limits.conf`, warns "a CPU session is open; restart the PC to be sure the BIOS values are back" when one was open, and drops the `cpu-co-session` / `cpu-co-prev` records |
 | `cpu-ppt-max=W`, `cpu-tdc-max=A`, `cpu-edc-max=A`, `cpu-tctl-max=C` (of `--set-limit`) | (4.0) The highest PBO limits the service sets, kept in `/etc/srs-burner/cpu.conf` (`cpu_ppt_max`, `cpu_tdc_max`, `cpu_edc_max`, `cpu_tctl_max`), never in `limits.conf`. PPT / TDC / EDC take 10 .. 1000 (defaults 1000 W / 500 A / 500 A); above the default (TDC and EDC only) it shows the strong warning and needs `--i-accept-the-risk`, a lower value needs nothing. Tctl takes 60 .. 115, never needs the flag, and the service never lets it go above the CPU's fused maximum (read when a CPU session begins; no line = the fused maximum). The floors are fixed in the program (40 W / 30 A / 40 A / 60 C): a value below one is refused, and a `cpu.conf` holding one is not trusted. `default` removes the line. These commands and `--limits` send nothing to the SMU. `--limits` also prints `co-ceiling 0 (fixed)`; `--remove` keeps these lines |
 | `--paths` | Print the socket, settings and limits files and system folder it uses, and whether it is a release or a test build |
@@ -2916,7 +3281,7 @@ unknown field or method is refused by name):
 
 | Request | Answer |
 |---|---|
-| `{"method":"status"}` | `service`, `version`, `build`, `protocol_major` 1, `protocol_minor` 9 (4.0; a client checks `>= 7` for the CPU CO session, `>= 9` for boost, and the capability words), `capabilities` (`srs-burnerd-v1`, `gpu-capabilities-v1`, `gpu-telemetry-v1`, `amd-tuning-v1`, `amd-lact-gate-v1`, `amd-sclk-ceiling-v1`, `amd-limits-file-v1`, `gpu-reset-defaults-v1`, `tuning-session-v1`, `gpu-reset-events-v1`, `start-values-v1`, `boot-profile-v1`, `fan-curve-v1`, `nvidia-tuning-v1`, `cpu-co-read-v1`, `cpu-co-tune-v1`, `cpu-boost-tune-v1`), `mode` (`tuning` / `read-only`), `agreement_version`, `agreement_accepted`, `writes_locked` (`null`, or `code` and `why`); `session`, `last_return`, `reset_watch` (`source`, `listening`, `why_not`, `events_seen`, `resets`, `events_lost`, `quiet_wait_s`, `writes_wait_s`, and - an added field, protocol 1.2 unchanged - `start_id`: a new random id each time the service starts, so a client sees a restart even when the counts were 0 before and after; an older service has none). Added in the same way (new in 3.0): `last_return` has `session_id`, the public id of the session that return was of (16 hex digits; `tuning_session_begin` answers it as `id`; it is never the secret session name), so a client can tell its own return's outcome from another session's. Protocol 1.3 (the start-up profile): `boot_profile` (`null`, or `name`, `pci`, the four ids, `values`, `state` `on` / `off`, `why_off`, `yours`, `done_this_boot`, `skipped_this_boot` (skipped once in this boot after an unclean shutdown), `last`) and `unclean_shutdown` (`null`, or `{}`: this start of the service found that an earlier boot ended without a clean stop while SRS had changed a card; no boot id is given) |
+| `{"method":"status"}` | `service`, `version`, `build`, `protocol_major` 1, `protocol_minor` 9 (4.0; a client checks the minor it needs - `>= 7` for the CPU CO session, `>= 8` for the CPU reads, `>= 9` for boost - and the capability words), `capabilities` (`srs-burnerd-v1`, `gpu-capabilities-v1`, `gpu-telemetry-v1`, `amd-tuning-v1`, `amd-lact-gate-v1`, `amd-sclk-ceiling-v1`, `amd-limits-file-v1`, `gpu-reset-defaults-v1`, `tuning-session-v1`, `gpu-reset-events-v1`, `start-values-v1`, `boot-profile-v1`, `fan-curve-v1`, `nvidia-tuning-v1`, `cpu-co-read-v1`, `cpu-co-tune-v1`, `cpu-pm-read-v1`, `umc-read-v1`, `msr-read-v1`, `ec-read-v1`, `cpu-boost-tune-v1`), `mode` (`tuning` / `read-only`), `agreement_version`, `agreement_accepted`, `writes_locked` (`null`, or `code` and `why`); `session`, `last_return`, `reset_watch` (`source`, `listening`, `why_not`, `events_seen`, `resets`, `events_lost`, `quiet_wait_s`, `writes_wait_s`, and - an added field, protocol 1.2 unchanged - `start_id`: a new random id each time the service starts, so a client sees a restart even when the counts were 0 before and after; an older service has none). Added in the same way (new in 3.0): `last_return` has `session_id`, the public id of the session that return was of (16 hex digits; `tuning_session_begin` answers it as `id`; it is never the secret session name), so a client can tell its own return's outcome from another session's. Protocol 1.3 (the start-up profile): `boot_profile` (`null`, or `name`, `pci`, the four ids, `values`, `state` `on` / `off`, `why_off`, `yours`, `done_this_boot`, `skipped_this_boot` (skipped once in this boot after an unclean shutdown), `last`) and `unclean_shutdown` (`null`, or `{}`: this start of the service found that an earlier boot ended without a clean stop while SRS had changed a card; no boot id is given); protocol 1.8 (4.0): `hw_read` (`msr_cpus`: how many CPUs' MSR files systemd handed the service) |
 | `{"method":"gpu_capabilities"}` (optional `"pci":"0000:03:00.0"`, `"wake":true`) | `gpu_count`, `lact_running`, and per card: identity (PCI address and ids), `overdrive`, `tuning` (`writable` / `read-only`), `can_change`, the values now on the card with the driver's ranges, the power limit with its range and factory value, and for AMD cards with an OverDrive table the `limits` (floor -110, suggested -110, ceiling +1000, suggested cap +500, or the limits file's values; `null` with `limits_error` when that file cannot be used) |
 | `{"method":"gpu_telemetry"}` (optional `pci`, `wake`) | per card: edge and hotspot temperature, power draw, core clock, core voltage, fan speed |
 | (NVIDIA cards in `gpu_capabilities`, protocol 1.5) | an `nvidia` block: `untested` true, `nvml` (`ok`, `unavailable` with `why`, `not-read` for a sleeping card, `not-asked`), `name`, `core_offset` and `memory_offset` (`current_mhz`, `range_mhz` from NVML), `clock_lock` (`range_mhz`: the supported clocks; `srs_min_mhz` / `srs_max_mhz`: the lock SRS set in this boot; `readable` false), `limited_by_mask` (NVML's clock event reasons), `can_change`, `limits` (`core_offset_ceiling_mhz` 300, `core_offset_suggested_cap_mhz` 150, `memory_offset_ceiling_mhz` 1000, `power_ceiling` the default limit, `curve` read only); the power limit is in `power_limit` (NVML's management limit, its constraints and its default) |
@@ -2924,7 +3289,11 @@ unknown field or method is refused by name):
 | `{"method":"cpu_co_session_begin"}` (optional `co_floor` -50 .. 0, `ignore_smu_tool`, `accept_current`; 4.0, chain A; protocol 1.7, `cpu-co-tune-v1`) | begins the one CPU CO session (separate from the GPU's tuning session). Refused, in this order: `no-cpu-agreement` / `cpu-conf-bad` (nothing touches the SMU before these), `cpu-return-failed` (the last session's start values could not be confirmed back in this boot - until a retry of that return succeeds -, or a record that cannot be trusted, or its record is still kept: restart the PC; the kept record is never overwritten), `cpu-session-active` / `cpu-session-returning`, `smu-tool-running` (another SMU program runs, named; begin again with `"ignore_smu_tool":true` when the user chooses to carry on), `cpu-read-only` (why: not Zen 4 desktop Raphael with one CCD and all 8 cores), `co-unreadable`, `cpu-co-not-reset` (fix round 1: a core still reads the last session's test value - after a kexec, say -, `not_reset` names them (`core`, `co`); or the last record was damaged, `record_damaged` true; begin again with `"accept_current":true` when the user chooses to keep the current values as the start values. The record's whole evidence is logged on every such choice and before any clear; the record's owner or root clears it by that choice, another user's choice begins but keeps it (not asked again in that service run); an unusable `cpu-co-prev` counts as damaged), `state-unwritable`. Answer: `session` (32 hex digits), `id` (16, public), `floor` (cpu.conf's, made stricter by `co_floor` only), `cap` 0, `start` (`core`, `co`: every core's value now), `smu_tools` (`null` or the program the user carried on with), `kept_on_disk` |
 | `{"method":"cpu_co_set","session":"...","core":3,"co":-28}` (optional `ignore_smu_tool`) | one core's CO. Refused: `no-session`, `not-yours`, `no-such-core`, `outside-limits` (below the floor or above 0 - except the core's own start value, which is always allowed; a positive value, and any value for a core whose start value is positive, never), `smu-tool-new` (a program that was not there at begin), `smu-tool-locked` (ZenSMU's or linux-ryzen-undervolt's lock held for 5 s; names it. Only a plain file owned by root is such a lock: a FIFO, a folder, a link or another owner's file there is not, and is named once in the log), `state-unwritable` (the record is written before every SMU write; nothing is sent without it). Answer: `core`, `co`, `readback` (every core, read back after the set); `unconfirmed` [0] and `note` when core 0 is expected at 0 and reads 0 ("not confirmed"). Safety stops (the session ends, the start values go back at once): `readback-mismatch`, `write-failed`, each with `returned` (true = every core reads its start value again), `differs` (`core`, `want`, `got`), `cores` |
 | `{"method":"cpu_co_heartbeat","session":"..."}` | `{"state":"open"}` (every 5 s; any request naming the session counts, also when it ends). With no heartbeat for 20 s the service's thread gives the session up and puts the start values back AT ONCE, with no client (the outcome in `status` `cpu.last_return`). A return that failed leaves the session `returning` (every request naming it: `cpu-session-returning`) and is tried again every 30 s for 10 min. A restart of the service in the same boot brings the session back from its record (its client has the heartbeat time to answer; a session whose return had failed is tried again at once); a stop (SIGTERM) leaves it and writes nothing |
-| `{"method":"cpu_co_session_end","session":"..."}` | always puts the start values back: `returned` true and `cores`, or `returned` false and `why` ("restart the PC to get the BIOS values back"; also when another tool's lock stays held: the return waits at most 3 s for the locks in all and never writes while one is held by a root process; a lock whose every holder is positively identified - /proc/locks read to its end, a live pid, its REAL uid - as not root never blocks the return: it is ignored and logged; a dead pid, an unreadable or cut-short /proc/locks or any doubt counts as held; a set still refuses any holder); `unconfirmed` / `note` as above. `status` shows `cpu` (4.0, protocol 1.7): `agreement`, `floor`, `floor_source`, `write` (`ok` / `read-only`, the CPU's write gate checked WITHOUT reading the CO: status never sends an SMU command) and `write_why`, `session` (`null` or `state` `open` / `returning`, `uid`, `id`, `floor`, `cap`, `cores` with `core`, `start`, `cur`), `last_return` (`null` or `id`, `ok`, `why`, `at_boot_s`, and `unconfirmed` / `note`), `earlier_boot` (`null`, or the record of an EARLIER boot - the PC went down while SRS had changed a CO, kept as `/var/lib/srs-burnerd/cpu-co-prev`, never written back; SRS checks at the next begin that the values are back -: `boot`, `uid`, `id`, `core` and `co` (the last write it names; `null` when none), `phase` (`open` / `writing` / `applied` / `returning`), `start` and `cur` (`core`, `co`), `time` (its last change, UTC); cleared when the same user begins a new session, or by a begin with `accept_current`). `last_return` may carry `saved` false and `saved_why` ("state not saved (disk full?)": the start values were written, the state folder could not be) |
+| `{"method":"cpu_co_session_end","session":"..."}` | always puts the start values back: `returned` true and `cores`, or `returned` false and `why` ("restart the PC to get the BIOS values back"; also when another tool's lock stays held: the return waits at most 3 s for the locks in all and never writes while one is held by a root process; a lock whose every holder is positively identified - /proc/locks read to its end, a live pid, its REAL uid - as not root never blocks the return: it is ignored and logged; a dead pid, an unreadable or cut-short /proc/locks or any doubt counts as held; a set still refuses any holder); `unconfirmed` / `note` as above. `status` shows `cpu` (4.0, protocol 1.7): `agreement`, `floor`, `floor_source`, `write` (`ok` / `read-only`, the CPU's write gate checked WITHOUT reading the CO: status never sends an SMU command) and `write_why`, `session` (`null` or `state` `open` / `returning`, `uid`, `id`, `floor`, `cap`, `cores` with `core`, `start`, `cur`), `last_return` (`null` or `id`, `ok`, `why`, `at_boot_s`, `unconfirmed` / `note`, and - an ADDED field, protocol minor 7 unchanged; a reader that does not know it ignores it, an older service has none - `core0_unconfirmed`: `true` only when the session moved Core 0 (wrote it, or tried to: a set that timed out or got no answer counts, the service may have written it) to a value other than its start value, Core 0's start value was 0 and the return's read of 0 cannot be told from no answer; `ok` can still be `true` then, and a reader must NOT call the start values confirmed back; SRS's window and command line show red / say "NOT confirmed back", the owner ruling of 2026-12-07 "core-0-at-0 = not confirmed back"; otherwise `false`), `earlier_boot` (`null`, or the record of an EARLIER boot - the PC went down while SRS had changed a CO, kept as `/var/lib/srs-burnerd/cpu-co-prev`, never written back; SRS checks at the next begin that the values are back -: `boot`, `uid`, `id`, `core` and `co` (the last write it names; `null` when none), `phase` (`open` / `writing` / `applied` / `returning`), `start` and `cur` (`core`, `co`), `time` (its last change, UTC); cleared when the same user begins a new session, or by a begin with `accept_current`). `last_return` may carry `saved` false and `saved_why` ("state not saved (disk full?)": the start values were written, the state folder could not be) |
+| `{"method":"cpu_pm_read"}` (no fields; protocol 1.8, `cpu-pm-read-v1`, 4.0) | the ryzen_smu driver's PM table, raw: `version`, `codename`, `n` floats (`floats`, as text) and `age_ms`; READ only, no agreement. At most one fresh read a second **for each user** (the peer's user id): a second ask within the second gets the same answer and its age. Under SRS's one SMU lock. Without the driver, or when the table cannot be read, the answer is a refusal with a sentence (a driver loaded after the service started: restart the service once) |
+| `{"method":"umc_read","channel":N}` (protocol 1.8, `umc-read-v1`, 4.0) | the named memory-controller (UMC) registers of channel N (`channel`, `channels`, `regs`: `name`, `off`, `value`, and `unstable` for a word whose two reads disagreed three times), `age_ms`. The request names a channel, never an address; only the named offsets 0x50000 - 0x50FFC of SRS's own list are read, each word twice, selected with a 4-byte write to the driver's `smn` file (an 8-byte write, a real write, has no code path). One SMN user at a time with srs-root (`/run/srs-smn.lock`, at most 2 s, then "busy"), then the SMU lock; cached one second per channel for the whole PC |
+| `{"method":"msr_read"}` (optional `"msr":"0xC0010015"`; protocol 1.8, `msr-read-v1`, 4.0) | one MSR of SRS's compiled list, or the whole named list, on every CPU whose `/dev/cpu/N/msr` systemd opened read-only and handed over (`OpenFile=`, systemd 253 or newer): `msrs` (`msr`, `name`, `cpus` with the value or "not readable" per CPU) and `age_ms`. An MSR that is not on the list is refused before any file is touched. The list has no register that holds a kernel or physical address and no RAPL energy MSR (0xC0010299 - 0xC001029B; PLATYPUS). At most one fresh read of each MSR a second per user; a machine-check bank register only one at a time. The service has no capability, and a read-only descriptor cannot write |
+| `{"method":"ec_read"}` (no fields; protocol 1.8, `ec-read-v1`, 4.0) | the embedded controller's 256 registers (`bytes`, hex text; `write_support` true / false / null; `warning` when `ec_sys` was loaded with writing allowed, a warning, not a refusal) and `age_ms`, read through debugfs (`ec0/io`) opened read-only, 4 registers at a time; a read still running after 5 s is `partial`, never shown as a full reading. At most one fresh read a second for the whole PC. `ec_sys` not loaded: `not-here` "the EC reader (ec_sys) is not loaded" (`pkexec srs-root --ec-sys load` loads it read only). Never a write, never a bank switch |
 | `{"method":"cpu_boost_set","session":"...",...}` (at least one of `boost` true / false, `epp` a word, `max_mhz` 100 .. 10000 with optional `core`; `ignore_pstate_tool`; 4.0, chain D; protocol 1.9, `cpu-boost-tune-v1`) | boost, the energy preference (EPP) and each core's highest clock in the SAME CPU session as the CO: the kernel's own power files, no SMU message, no new agreement beyond the CPU agreement. Every check before any write; then each item: the record synced first, the write, the whole power state read back and compared. Refused with nothing written: `no-session`, `not-yours`, `cpu-session-returning`, `boost-read-only` (the power files cannot be read or written, passive mode, no boost switch), `epp-locked` (the PC's EPP is locked: performance governor, or a start EPP SRS cannot put back), `epp-unknown`, `no-such-core`, `outside-limits` ("Core N: X MHz is outside A MHz .. B MHz (its lowest clock and the top in effect now / after the boost change[, boost is off]); only its start value (S MHz) may be set outside them. Nothing was written"), `max-start-unknown` (boost was off at the start: the kernel hides the start request, so the highest clock is not changed; boost and EPP still can be), `pstate-tool-running` / `pstate-tool-new` (another program changes the kernel's power settings; `"ignore_pstate_tool":true` to carry on), `state-unwritable`, `sysfs-refused` (the kernel refused, nothing changed: the session stays open). A mismatch or a failed write that changed something ends the session with `readback-mismatch` / `write-failed`, `returned`, `differs` (`item`, `want`, `got`; a value that could not be read always differs) and `kinds`. Answer: `boost` (0/1), `epp`, `epp_locked`, `epp_why`, `cores` (`core`, `max_mhz`, `min_mhz`, `top_mhz`). `cpu_co_session_begin` also answers `boost` (the same object, or `null`), `boost_why` and `boost_code` (`null`, `cpu-boost-not-reset` - an earlier boot's session had changed boost / EPP / a highest clock and the kernel still shows those test values, or they cannot be compared now; begin again with `"accept_current":true` to keep the current values -, `boost-read-only` or `state-unwritable`), and `limits` null until the limits step. The return (end, safety stop, watchdog, restart, retries; no client request) is CO first, then the clocks: the highest clocks that differ from their start, EPP, boost, a settle (up to 1 s per try, a failed read never counts, a missing nominal clock makes the try not clean), the highest clocks still off once more; up to 3 tries; `last_return.kinds` = `{"kind":"co"}`, then `{"kind":"boost","ok","tries","touched"[,"why"][,"saved":false]}`; a failed kind says "restart the PC to get the BIOS values back" and does not stop the others. `status` "cpu" gains `boost` (`write` ok / read-only, `why`, `start` and `cur` as `{"boost","epp","cores":[{"core","max_mhz"}]}` or `null`, `epp_locked`, `epp_why`) and `agreement_needed`; `earlier_boot` gains `boost` (`null` for an A-format record, else `touched`, `start`, `cur`, `write`). Nothing is written at start; there is no boot apply for any CPU value |
 | `{"method":"gpu_vf_snapshot","pci":"..."}` | an NVIDIA card's voltage / clock curve, READ only (NVAPI): `shaped`, `points` (`index`, `type`, `voltage_based`, `voltage_mv`, `clock_mhz`, `base_clock_mhz`, `offset_mhz`). Needs the accepted GPU tuning agreement (`no-agreement`): it loads NVAPI as root and calls undocumented entry points. `curve-unavailable` without NVAPI, and when another NVIDIA card sits on the same PCI bus number in another PCI domain or NVAPI lists two cards on that bus (NVAPI tells cards apart by the bus number only); an offset change still works then, and its note says the curve could not be checked. There is no curve write: Tux Burner's `gpu_apply_vf_offsets` is an unknown method |
 | `gpu_apply_locked_core_clock` (`core_lock_min_mhz`, `core_lock_max_mhz`) | NVIDIA: lock the core clock (inside the supported clocks); SRS keeps its own record (`/var/lib/srs-burnerd/nv-lock-PCI`, this boot): NVML cannot read a lock back. The record is written first: if it cannot be, no lock is set (`write-failed`; with no state folder at all `state-unwritable`) |
@@ -3066,11 +3435,12 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 
 | Code | Meaning |
 |---|---|
-| 0 | Success; `find` found matches; `burn` passed; `explain` read the logs or explained a line |
-| 1 | `find` found no matches; lookup or benchmark failed; `burn` failed; `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed; `burner agree`: other words typed |
-| 3 | `explain --line`: no line was explained (SRS does not know them yet) |
-| 2 | Usage error (missing or unknown argument, bad value); `find` found no report folder; `burn` had nothing to run; a benchmark was not started (answered No, or no terminal and no `--yes`); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, the service would refuse it, LACT names no profile for `restore lact`); `burner agree` without a terminal |
-| 130 | `burn` stopped with Ctrl+C |
+| 0 | Success; `find` found matches; `burn` passed; `memtest` green; `explain` read the logs or explained a line; `co-search` finished, every searched core found and nothing makes it less certain |
+| 1 | `co-search` finished but a core has no found value or something makes the result less certain; `find` found no matches; lookup or benchmark failed; `burn` failed; `memtest` red (errors found, also after a stop); `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed; `burner agree`: other words typed |
+| 3 | Defined per command. `explain --line`: no line was explained (SRS does not know them yet). `co-search` (4.0): a **safety stop** (a core's CO was not what SRS set, a read failed, the service stopped for safety; not resumed), or the search ended with the start values **not confirmed back** (check every core's CO; restart the PC). `memtest` (4.0): orange or no verdict (no error found, but the pass is less certain) |
+| 2 | Usage error (missing or unknown argument, bad value); `co-search` did not start (no agreement, no YES, a question that needs its flag, another load running); `find` found no report folder; `burn` had nothing to run; a benchmark or `memtest` was not started (answered No, or no terminal and no `--yes`, or a refusal); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, the service would refuse it, LACT names no profile for `restore lact`); `burner agree` without a terminal |
+| 130 | `burn` stopped with Ctrl+C; `co-search` stopped (Ctrl+C, a signal, a Stop; resumable); `memtest` stopped by Ctrl+C, SIGTERM or SIGHUP and not red |
+| (`cpu`) | `cpu` has its own codes: 0 done, nothing found; 1 a check found something or `mce` saw errors; 2 usage; 3 not possible here, refused by the load gate or not read completely; 130 a check was interrupted - see [`cpu`](#cpu---the-cpu-views-40-status-monitor-checks-and-machine-checks) |
 | 10-15 | `gpu-burn --json` only: 10 stopped, 11 FAIL (compute errors, or wrong values read back from video memory), 12 could not start, 13 ended early (with `--load vram` also a run too short to read every part back), 14 a GPU reset in the kernel log (`--watch-kernel`), 15 the temperature limit - see [`gpu-burn`](#gpu-burn---gpu-burnin) |
 
 ## Environment variables

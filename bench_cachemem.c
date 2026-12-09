@@ -12,6 +12,7 @@
 #endif
 #include "bench_cachemem.h"
 #include "bench.h"
+#include "cpu_pm.h"   /* 4.0: the PM table reader (SRS_RSMU_DIR, never the real driver in a test) */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -793,26 +794,19 @@ static double base_clock_mhz(void)
    directory (tests). */
 static void fclk(char *out, size_t n)
 {
-    const char *dir = getenv("SRS_RSMU_DIR");
-    char p[PATH_MAX];
-    unsigned char raw[4];
+    char why[200];
+    const char *dir = cpm_report_dir(why, sizeof why);   /* 4.0: SRS_RSMU_DIR, and never the real driver in a test */
     float t[2048];
     uint32_t ver;
-    size_t got;
-    FILE *f;
-    if (!dir || !*dir) dir = "/sys/kernel/ryzen_smu_drv";
-    snprintf(p, sizeof p, "%s/pm_table_version", dir);
-    if (!(f = fopen(p, "rb"))) { snprintf(out, n, "not shown (the ryzen_smu driver is not loaded)"); return; }
-    got = fread(raw, 1, 4, f);
-    fclose(f);
+    ssize_t got;
+    if (!dir) { snprintf(out, n, "not shown (%s)", why); return; }
+    got = cpm_read_file(dir, "pm_table_version", &ver, 4);
+    if (got < 0) { snprintf(out, n, "not shown (the ryzen_smu driver is not loaded)"); return; }
     if (got != 4) { snprintf(out, n, "not shown (ryzen_smu table version not readable)"); return; }
-    memcpy(&ver, raw, 4);
     if (ver != 0x540104u) { snprintf(out, n, "not shown (ryzen_smu table version 0x%06X is not known)", (unsigned)ver); return; }
-    snprintf(p, sizeof p, "%s/pm_table", dir);
-    if (!(f = fopen(p, "rb"))) { snprintf(out, n, "not shown (ryzen_smu table not readable)"); return; }
-    got = fread(t, 1, sizeof t, f);
-    fclose(f);
-    if (got < 79 * sizeof(float) || !(t[70] >= 400 && t[70] <= 4000)) { snprintf(out, n, "not shown (no FCLK in the ryzen_smu table)"); return; }
+    got = cpm_read_file(dir, "pm_table", t, sizeof t);
+    if (got < 0) { snprintf(out, n, "not shown (ryzen_smu table not readable)"); return; }
+    if ((size_t)got < 79 * sizeof(float) || !(t[70] >= 400 && t[70] <= 4000)) { snprintf(out, n, "not shown (no FCLK in the ryzen_smu table)"); return; }
     snprintf(out, n, "%.0f MHz", t[70]);
 }
 

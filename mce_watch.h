@@ -16,6 +16,12 @@ typedef struct {
     long long t_us;     /* kernel time of the block's first line in microseconds (0 = plain text, no time) */
 } mce_event;
 
+/* The unit class of a report (Memory Test, 4.0; chain C's monitor uses it too). shared == 0 = CORE (one core's own unit);
+   the memory controller (what "Unified Memory Controller") = MEM; no CPU or no unit named = UNTIED (cannot be tied to
+   anything); everything else (L3, Coherent Station, PIE, ...) = FABRIC. Pure: it never changes the event. */
+enum { MCE_C_MEM, MCE_C_FABRIC, MCE_C_CORE, MCE_C_UNTIED };
+int mce_class(const mce_event *e);
+
 typedef struct mce_watch mce_watch;
 
 /* Starts reading the kernel log from now on. NULL + a plain sentence in why when it cannot be read
@@ -30,6 +36,16 @@ int mce_flush(mce_watch *w, mce_event *ev, int max);
    report may have been missed). 0 = none. Tests: SRS_TEST_CYCLER_KMSG_OVERRUN=1 (with SRS_TEST_CYCLER_KMSG) makes the
    first mce_poll count one. */
 int mce_lost(const mce_watch *w);
+/* The kernel's hardware-poison lines ("Memory failure: 0x...: ..." - the pattern ^Memory failure: 0x[0-9a-f]+: , a superset
+   of data/explain/cpu.txt's mem-hardware-memory-failure entry) read by the last mce_poll: pfn and kernel time in
+   microseconds (t_us may be NULL; 0 for a plain-text line). Returns the number stored (at most max). The lines are kept in
+   a side queue of 32; a line beyond it is counted in mce_memfail_lost() (running total). The queue is cleared at the start
+   of every mce_poll (mce_flush reads nothing and leaves it), so call this right after the poll (memtest_sys.h's
+   mtest_mce_poll does both); lines the next poll clears before they were handed out are added to mce_memfail_lost too. These lines never reach
+   the machine-check parser: mce_poll / mce_flush results are the same with or without them. Only a watch (mce_open) sees
+   them; mce_parse_text does not. */
+int mce_memfail(mce_watch *w, unsigned long long *pfn, long long *t_us, int max);
+int mce_memfail_lost(const mce_watch *w);
 void mce_close(mce_watch *w);
 /* The same from text: raw /dev/kmsg records ("6,1234,5678,-;...") or plain lines; lines starting "#" are ignored.
    Everything in the text is complete. Returns the events stored in ev (at most max). */

@@ -19,6 +19,7 @@
 
 #define MW_QUEUE 128
 #define MW_QUIET_US 1000000LL
+#define MW_MEMFAIL 32            /* hwpoison lines kept per poll; more are counted */
 
 /* the block being read, and where finished events go.
  * Block start = the decoder's own class line (Corrected / Uncorrected / Deferred), which the kernel prints just before the
@@ -175,6 +176,31 @@ static int mw_feed(mw_parser *p, const char *line)
     return mw_line(p, line, 0);
 }
 
+int mce_class(const mce_event *e)
+{
+    if (!e) return MCE_C_UNTIED;
+    if (!e->shared) return MCE_C_CORE;
+    if (!strcmp(e->what, "Unified Memory Controller")) return MCE_C_MEM;
+    if (e->cpu < 0 || !e->what[0]) return MCE_C_UNTIED;
+    return MCE_C_FABRIC;
+}
+
+/* The one pinned pattern (a superset of data/explain/cpu.txt's mem-hardware-memory-failure match): the prefix form
+ *     ^Memory failure: 0x[0-9a-f]+:<space>
+ * at the start of a message; 1 and the pfn. mce_watch.c does not load the explain data. */
+static int mw_memfail_line(const char *m, unsigned long long *pfn)
+{
+    static const char pre[] = "Memory failure: 0x";
+    const char *q;
+    char *end;
+    if (strncmp(m, pre, sizeof pre - 1)) return 0;
+    q = m + sizeof pre - 1;
+    for (end = (char *)q; (*end >= '0' && *end <= '9') || (*end >= 'a' && *end <= 'f'); end++) {}
+    if (end == q || end[0] != ':' || end[1] != ' ') return 0;
+    *pfn = strtoull(q, NULL, 16);
+    return 1;
+}
+
 int mce_parse_text(const char *text, mce_event *ev, int max)
 {
     mw_parser p;
@@ -206,6 +232,8 @@ struct mce_watch {
     int skip;               /* the current over-long line is being dropped */
     long long last_us;      /* monotonic time of the last machine-check line (other log lines do not count) */
     int lost;               /* times the kernel log overran (EPIPE: lines were lost before SRS read them) */
+    struct { unsigned long long pfn; long long t_us; } mf[MW_MEMFAIL];   /* "Memory failure" lines of the last poll */
+    int nmf, mf_lost, mf_read;  /* mf_read: how many of them mce_memfail has handed out since the poll */
     int fake_overrun;       /* test hook SRS_TEST_CYCLER_KMSG_OVERRUN=1: the first read counts as an overrun */
 };
 
@@ -263,6 +291,18 @@ static int mw_drain(mce_watch *w, mce_event *ev, int max);
 
 static void mw_take(mce_watch *w, const char *line)
 {
+    {   /* hwpoison lines are not machine-check lines: kept on the side, then fed on (mw_line drops them) */
+        char msg[512];
+        long long t = 0;
+        int prio;
+        unsigned long long pfn;
+        const char *m = ex_kmsg_line(line, msg, sizeof msg, &prio, &t) ? msg : line;
+        if (m == line) t = 0;
+        if (mw_memfail_line(m, &pfn)) {
+            if (w->nmf < MW_MEMFAIL) { w->mf[w->nmf].pfn = pfn; w->mf[w->nmf].t_us = t; w->nmf++; }
+            else w->mf_lost++;
+        }
+    }
     if (mw_feed(&w->p, line)) w->last_us = mw_now();
     w->nq = w->p.n;
 }
@@ -271,6 +311,8 @@ int mce_poll(mce_watch *w, mce_event *ev, int max)
 {
     if (!w || !ev || max <= 0) return 0;
     if (w->fake_overrun) { w->fake_overrun = 0; w->lost++; }
+    w->mf_lost += w->nmf - w->mf_read;   /* lines of the last poll nobody read: counted as lost, never dropped silently */
+    w->nmf = w->mf_read = 0;
     for (;;) {
         char raw[8300];
         ssize_t r = read(w->fd, raw, sizeof raw - 1);
@@ -331,6 +373,21 @@ static int mw_drain(mce_watch *w, mce_event *ev, int max)
 }
 
 int mce_lost(const mce_watch *w) { return w ? w->lost : 0; }
+
+int mce_memfail(mce_watch *w, unsigned long long *pfn, long long *t_us, int max)
+{
+    int i, n;
+    if (!w || !pfn || max <= 0) return 0;
+    n = w->nmf < max ? w->nmf : max;
+    for (i = 0; i < n; i++) {
+        pfn[i] = w->mf[i].pfn;
+        if (t_us) t_us[i] = w->mf[i].t_us;
+    }
+    if (n > w->mf_read) w->mf_read = n;
+    return n;
+}
+
+int mce_memfail_lost(const mce_watch *w) { return w ? w->mf_lost : 0; }
 
 void mce_close(mce_watch *w)
 {

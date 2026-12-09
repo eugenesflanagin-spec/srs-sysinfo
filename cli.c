@@ -37,7 +37,7 @@ static double opt_num(const char *v)
 #endif
 
 static const char *USAGE =
-    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,co-search,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
+    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
 
 static const char *HELP =
     "SIV-style search for the native system report (srs-sysreport).\n"
@@ -70,6 +70,17 @@ static const char *HELP =
     "        [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]\n"
     "        Core Cycler: tests one physical core at a time under checked loads (the rest of the CPU idles) and says which\n"
     "        core is not stable at its Curve Optimizer setting; Ctrl+C stops it; --resume continues a run a crash cut short\n"
+    "  co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool]\n"
+    "            [--accept-current-co] [--yes]  |  co-search agree [--show | --withdraw]  |  co-search status\n"
+    "            |  co-search --check-write CORE\n"
+    "        CO Search (4.0): finds, core by core, how far each Curve Optimizer value can go down and still pass the checked\n"
+    "        loads, through SRS's service (srs-burnerd); every value is put back when it ends. Needs the CPU agreement\n"
+    "        (co-search agree). Ctrl+C stops it; --resume continues after a crash or a Stop; exit 3 = a safety stop or start values not confirmed back\n"
+    "  memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB]\n"
+    "          [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--no-redact] [--yes]  |  --list-profiles\n"
+    "          |  --import FILE.cfg --print  |  --discard-record [--yes]\n"
+    "        Memory Test (4.0): tests the RAM with software test patterns; Ctrl+C stops it; --resume continues a run a crash cut short;\n"
+    "        exit 0 green, 1 errors found, 3 less certain, 130 stopped, 2 not started\n"
     "  bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]\n"
     "        Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);\n"
     "        asks first, --yes starts at once\n"
@@ -224,6 +235,20 @@ static const char *HELP =
     "        Problems and errors (3.1): the PC's warnings and errors from the kernel log and the journal, repeats\n"
     "        grouped, each explained in plain words or marked unknown; --line explains one line from any PC;\n"
     "        --entries lists the explanations. Read only; identifiers removed unless --no-redact\n"
+    "  cpu status [--json]\n"
+    "  cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]\n"
+    "  cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]\n"
+    "  cpu mce [--follow]\n"
+    "        CPU views (4.0). status: what can be read on this PC and why not (driver, PM table fields, the CO read, SRS's GPU\n"
+    "        service and its CPU abilities, MSR CPUs, ec_sys, the machine-check log); reads no hardware. monitor: the CPU\n"
+    "        Monitor's sample every second (never faster: the PM table is read at most once a second) until Ctrl+C; --pm-index\n"
+    "        adds raw PM table floats, labelled raw, not interpreted. checks: CPU loads that watch what the CPU does under\n"
+    "        them; asks first, --yes starts at once; another SRS load refuses it (exit 3); Ctrl+C stops it; the table is\n"
+    "        saved to ~/.cache/srs/cpu-check-*.txt. mce: the kernel log's machine-check reports since boot, counted per core,\n"
+    "        bank and kind in plain words; a log this user cannot read, lost lines or a wrapped log are said, never shown as\n"
+    "        no errors; --follow keeps reading and prints each new report.\n"
+    "        Exit codes: 0 done, nothing found; 1 a check found something or mce saw errors; 2 usage; 3 not possible here,\n"
+    "        refused by the load gate, or not read completely; 130 a check was interrupted\n"
     "  update-lists [--list] [--yes]\n"
     "        download fresh pci.ids, usb.ids and pnp.ids from their official sources into\n"
     "        ~/.local/share/srs/lists (no root); SRS then uses the newer of these and the system's copies.\n"
@@ -485,6 +510,7 @@ static int cmd_burn(int argc, char **argv)
                  "              square roots). A wrong result from matmul, sha256 or sqrt fails the run.\n"
                  "  --memory N  N workers that each write a block of memory and read it back (--memory-mb, default 256 MB each;\n"
                  "              at most 75 % of the free memory in all). A wrong value read back fails the run.\n"
+                 "              For a thorough memory check use Memory Test.\n"
                  "  --sync N    N workers that rewrite 64 KB of a file and flush it to the disk, over and over\n"
                  "  --disk N    N workers that each write a file of --disk-mb MB (default 1024) over and over, flushed every 16 MB.\n"
                  "              An SSD wears with every write: a fast NVMe drive can take 1-2 TB in 15 minutes - run it briefly.\n"
@@ -832,7 +858,7 @@ static int cmd_cycle(int argc, char **argv)
 
 /* ---- co-search (4.0 chain A, Task 12): the CO search on the command line, through cor_* (co_run.h) and ctune_* (cpu_tune.h). The
    writes go through srs-burnerd only; nothing here sends an SMU command. Exit codes (first match wins): 3 a safety stop, 130 stopped
-   (a signal, a Stop, a refusal that passes: resumable), 2 not started / usage, 1 finished but not every searched core has a found
+   (a signal, a Stop, a refusal that can be retried: resumable), 2 not started / usage, 1 finished but not every searched core has a found
    value with nothing making it less certain (also an orange result), 0 finished and certain. ---- */
 #include "co_run.h"
 #include "cpu_tune.h"
@@ -873,7 +899,7 @@ static int co_help(void)
          "  --start-over  clear that record (it is kept aside) and begin a new search\n"
          "  --skip-late-wait   do not wait at the end for late errors (the result is then less certain)\n"
          "  --ignore-smu-tool  carry on although another program that sends SMU commands is running (your choice, written in the\n"
-         "                report). In a terminal you are asked instead: type CARRY ON\n"
+         "                report), for the programs the warning named only: one that starts later is asked about again. In a terminal you are asked instead: type CARRY ON\n"
          "  --accept-current-co  answers ONLY the question \"the CPU still holds the last session's test values\" (or a damaged earlier\n"
          "                record) that this very run is asked: the present values then become the start values\n"
          "  --yes         start without the YES question. It does not accept the agreement and does not carry on past an SMU program\n"
@@ -882,8 +908,8 @@ static int co_help(void)
          "  values back and reports.\n"
          "  Exit codes: 0 finished, every searched core found and nothing makes the result less certain; 1 finished but not every\n"
          "  core has a found value (unstable at its BIOS value, BIOS CO above 0, not confirmed after two crashes) or something makes\n"
-         "  the result less certain; 3 a safety stop (never resumed), or the start values not confirmed back (check every core's CO; restart the PC); 130 stopped (Ctrl+C, a signal), resumable; 2 not started or a\n"
-         "  usage error.");
+         "  the result less certain; 3 a safety stop (never resumed), or the start values not confirmed back (also core 0 started at 0 and put back to 0; check every core's CO; restart the PC); 130 stopped (Ctrl+C, a signal), resumable; 2 not started or a\n"
+         "  usage error (also a begin the service gave no readable answer to: a begin writes nothing).");
     return 0;
 }
 
@@ -996,7 +1022,9 @@ static int cmd_co_search_status(int argc, char **argv)
     printf("CO writes on this CPU: %s%s%s\n", sv.write_ok ? "allowed" : "read only", sv.write_why[0] ? " - " : "", sv.write_why);
     if (sv.sess_open) printf("A CO session is open (%s)%s\n", sv.sess_mine ? "yours" : "another program's", sv.sess_returning ? ", being put back" : "");
     else printf("No CO session is open.\n");
-    if (sv.last_have) printf("The last session's values %s%s%s\n", sv.last_ok ? "were confirmed back" : "were NOT confirmed back", sv.last_why[0] ? ": " : ".", sv.last_why);
+    if (sv.last_have && sv.last_ok && sv.last_core0_unconf)   /* round 2: the service itself says Core 0 cannot be confirmed - never "confirmed back" */
+        printf("The last session's values were NOT confirmed back: %s\n", CTU_CORE0_WORDS);
+    else if (sv.last_have) printf("The last session's values %s%s%s\n", sv.last_ok ? "were confirmed back" : "were NOT confirmed back", sv.last_why[0] ? ": " : ".", sv.last_why);
     if (sv.prev) printf("An earlier boot's session was not ended before the PC went down (Core %d at CO %d, phase %s).\n", sv.prev_core, sv.prev_co, sv.prev_phase);
     if (ctune_tools(run, sizeof run, boot, sizeof boot) != 0 || run[0] || boot[0]) {
         printf("SMU programs running now: %s\n", run[0] ? run : "none found");
@@ -1005,9 +1033,11 @@ static int cmd_co_search_status(int argc, char **argv)
     memset(&old, 0, sizeof old);
     have = cor_record_get(&old, NULL, &crashed);
     if (have == 1)
-        printf("Search record: %s\n", old.rec_kind == COR_REC_DONE ? "the last search finished" : old.rec_kind == COR_REC_STOPPED ? "stopped (--resume goes on)" :
+        printf("Search record: %s%s\n", old.rec_kind == COR_REC_DONE ? "the last search finished" : old.rec_kind == COR_REC_STOPPED ? "stopped (--resume goes on)" :
                old.rec_kind == COR_REC_SAFETY ? "a safety stop (not resumed; --start-over begins again)" : old.rec_kind == COR_REC_LIVE ? "a search is going now" :
-               old.rec_kind == COR_REC_CRASH ? "the PC went down during a search (--resume or --start-over)" : "a search was cut short (--resume or --start-over)");
+               old.rec_kind == COR_REC_CRASH ? "the PC went down during a search (--resume or --start-over)" : "a search was cut short (--resume or --start-over)",
+               old.began && !old.returned && (old.rec_kind == COR_REC_DONE || old.rec_kind == COR_REC_STOPPED || old.rec_kind == COR_REC_SAFETY) ?
+               "; its start values were NOT confirmed back (check every core's CO, or reboot)" : "");
     else if (have < 0) printf("Search record: %s\n", old.status);
     else printf("Search record: none\n");
     return 0;
@@ -1059,7 +1089,7 @@ static int co_answer_current(const cor_status *st, int flag_ok, int *typed)
 /* a quit signal the command was started with ignored (nohup's SIGHUP) stays ignored, as in cycle (release check S4) */
 static void co_signals(void) { cycle_signals(); }
 
-typedef struct { int skip, ignore, accept, smu_ok; } co_flags;
+typedef struct { int skip, ignore, accept, smu_ok; char smu_names[96]; } co_flags;   /* smu_names: the programs the user was shown (the choice covers only them) */
 
 /* Start or Resume, to the end. Every question (an SMU program, the CPU not reset / a damaged record) is answered at most once per kind in this
    run, by the user's typed words or by the flag meant for exactly it. Returns the exit code. */
@@ -1072,18 +1102,21 @@ static int co_go(int resume, cor_cfg *c, const cor_cfg *reccfg, const co_flags *
     int last_core = -2, last_load = -2, last_set = -2, last_phase = -9, last_began = -1, by_signal = 0, running, said_lost = 0, said_earlier = 0;
     int asked_smu = 0, asked_cur = 0, tries;
     int smu_ok = resume ? fl->smu_ok : 0;   /* the user's answer on an SMU program, once the warning was shown (flag or typed) */
+    char smu_names[96];                     /* ... for exactly the programs that warning named */
+    snprintf(smu_names, sizeof smu_names, "%s", resume ? fl->smu_names : "");
     for (tries = 0; tries < 4; tries++) {
         int rc;
         co_signals();   /* before the run exists */
         if (g_int) { fprintf(stderr, "co-search: not %s - stopped by a signal before it began.\n", resume ? "resumed" : "started"); return 130; }
         if (resume) {
-            if (smu_ok) cor_resume_ignore_smu_tool(1);   /* consumed by every cor_resume: armed again for each */
+            if (smu_ok) cor_resume_ignore_smu_tool(smu_names);   /* consumed by every cor_resume: armed again for each */
             rc = cor_resume(why, sizeof why);
             if (rc && strstr(why, "SMU commands") && !asked_smu) {   /* the stop was smu-tool-new: the user decides (R-g), Resume never answers it */
                 asked_smu = 1;
                 fprintf(stderr, "WARNING: %s\n", why);
                 if (fl->ignore || co_typed("Type CARRY ON to resume with it running (your choice, written in the report; anything else: not resumed): ", "CARRY ON")) {
                     smu_ok = 1;
+                    cor_resume_ask_tools(smu_names, sizeof smu_names);   /* the programs the warning above named */
                     continue;
                 }
                 fprintf(stderr, "co-search: not resumed - close that program, or pass --ignore-smu-tool (or type CARRY ON in a terminal) to resume with it running.\n");
@@ -1126,7 +1159,11 @@ static int co_go(int resume, cor_cfg *c, const cor_cfg *reccfg, const co_flags *
             if (st.ask == CTUNE_ASK_SMU_TOOL && !asked_smu) {
                 asked_smu = 1;
                 yes = co_answer_smu(&st, fl->ignore);
-                if (yes) { if (resume) smu_ok = 1; else c->ignore_smu_tool = 1; continue; }
+                if (yes) {
+                    if (resume) { smu_ok = 1; snprintf(smu_names, sizeof smu_names, "%s", st.ask_tools); }
+                    else { c->ignore_smu_tool = 1; snprintf(c->answered_tools, sizeof c->answered_tools, "%s", st.ask_tools); }
+                    continue;
+                }
             } else if (st.ask == CTUNE_ASK_CURRENT && !asked_cur) {
                 asked_cur = 1;
                 yes = co_answer_current(&st, fl->accept, &typed);
@@ -1225,7 +1262,7 @@ static void co_print_start(const cor_cfg *c, const cs_read *co, int floor_eff, c
            "(%d); near the first failure it tests 1 at a time; a value that fails is backed off 2 counts and tested again with the Standard set,\n"
            "never above the core's BIOS value (and never above 0). Then every found value is tested together.\n"
            "Time: about %s for %d core%s, plus the wait for late errors (a core that fails early takes much less; repeats add to it).\n"
-           "Tested on one PC: this was tried by its author on a single PC with a single kind of processor; yours may behave differently.\n"
+           "Tested on one PC: the CO read and a first CO write (one core, one step toward 0 and back) were checked on one real PC (a Ryzen 7 7800X3D). Yours may behave differently.\n"
            "Changing the CO is at your own risk, as in the agreement you accepted: a core with too little voltage can crash or restart the PC and\n"
            "unsaved work can be lost. SRS puts the values back when the search ends; a full restart brings back the BIOS values.\n",
            cl[0] ? cl : "-", floor_eff, t, n, n == 1 ? "" : "s");
@@ -1267,7 +1304,7 @@ static int co_check_write(int core, const co_flags *fl, int yes)
     want = start + 1;
     if (lg_blocked(LG_CO_SEARCH, why, sizeof why)) { fprintf(stderr, "co-search: not started - %s\n", why); return 2; }
     printf("--check-write: Core %d goes from CO %d to CO %d (one step toward 0), every core is read, SRS waits 2 s, then it is put back to CO %d and every core is read again.\n"
-           "Tested on one PC. Changing the CO is at your own risk, as in the agreement you accepted.\n", core, start, want, start);
+           "Tested on one PC: the CO read and a first CO write (one core, one step toward 0 and back) were checked on one real PC (a Ryzen 7 7800X3D). Changing the CO is at your own risk, as in the agreement you accepted.\n", core, start, want, start);
     {   /* the SMU-tool warning first: the flag / CARRY ON answer only a warning that was shown (I-3) */
         char run[160] = "", boot[300] = "";
         if (ctune_tools(run, sizeof run, boot, sizeof boot) == 1 && run[0]) {
@@ -1290,12 +1327,13 @@ static int co_check_write(int core, const co_flags *fl, int yes)
     cycle_signals();
     memset(&s, 0, sizeof s);
     for (;;) {
-        rc = ctune_begin_accept(&s, smu_ok, 0, asked_cur == 1);
+        rc = ctune_begin_accept(&s, smu_ok ? smu_run : NULL, 0, asked_cur == 1);   /* the choice covers only the programs the warning named */
         if (rc == CTUNE_REFUSED && s.ask == CTUNE_ASK_SMU_TOOL && !asked_smu) {
             asked_smu = 1;
             fprintf(stderr, "WARNING: %s\n", s.msg);
             if (!fl->ignore && !co_typed("Type CARRY ON to go on with it running (anything else: not started): ", "CARRY ON")) { asked_smu = 2; break; }
             smu_ok = 1;
+            snprintf(smu_run, sizeof smu_run, "%s", s.ask_tools);   /* the programs this question named */
             continue;
         }
         if (rc == CTUNE_REFUSED && s.ask == CTUNE_ASK_CURRENT && !asked_cur) {
@@ -1311,7 +1349,8 @@ static int co_check_write(int core, const co_flags *fl, int yes)
                 s.ask == CTUNE_ASK_SMU_TOOL ? " Close that program, or pass --ignore-smu-tool to go on with it running." :
                 s.ask == CTUNE_ASK_CURRENT ? " Pass --accept-current-co (a terminal asks CONTINUE) to keep the CPU's present values as the start values." : "");
         if (rc == CTUNE_UNKNOWN) fprintf(stderr, "co-search: the service gave no readable answer to the begin. If it began a session it puts the start values back about 20 s after the last heartbeat; check every core's CO.\n");
-        ret = rc == CTUNE_UNKNOWN ? 3 : 2;
+        if (s.open || (s.pub[0] && !s.returned)) { session_open = 1; ret = 3; goto out; }   /* a session began and is not confirmed ended: out: ends it; never a lesser code */
+        ret = 2;   /* a begin writes nothing: "not started" is 2 here as in co-search, also when the answer was unreadable (the note above says what to check) */
         goto out;
     }
     session_open = 1;
@@ -1388,7 +1427,7 @@ static int cmd_co_search(int argc, char **argv)
     cor_cfg c, rec;
     cor_status old;
     ct_core all[CT_MAX_CORES];
-    co_flags fl = { 0, 0, 0, 0 };
+    co_flags fl = { 0, 0, 0, 0, "" };
     char why[400], who[100], what[300];
     int i, nall, resume = 0, start_over = 0, yes = 0, have, crashed = 0, pid = 0, floor_set = 0, check = 0, check_core = -1, rc;
     const char *cores = NULL;
@@ -1505,7 +1544,7 @@ static int cmd_co_search(int argc, char **argv)
                 return 2;
             }
             if (run[0]) {   /* warn, don't refuse: the choice is the user's, only after the warning above */
-                if (fl.ignore || co_typed("Type CARRY ON to resume with it running (your choice, written in the report; anything else: not resumed): ", "CARRY ON")) fl.smu_ok = 1;
+                if (fl.ignore || co_typed("Type CARRY ON to resume with it running (your choice, written in the report; anything else: not resumed): ", "CARRY ON")) { fl.smu_ok = 1; snprintf(fl.smu_names, sizeof fl.smu_names, "%s", run); }
                 else {
                     fprintf(stderr, "co-search: not resumed - %s is running. Close it, or pass --ignore-smu-tool (a terminal asks CARRY ON) to resume with it running.\n", run);
                     return 2;
@@ -1548,6 +1587,7 @@ static int cmd_co_search(int argc, char **argv)
                 return 2;
             }
             c.ignore_smu_tool = 1;
+            snprintf(c.answered_tools, sizeof c.answered_tools, "%s", run);   /* only the programs the warning named */
         }   /* with no program seen, --ignore-smu-tool waits for the service's own question (co_go) */
         if (start_over) {
             cor_record_clear();
@@ -1740,6 +1780,12 @@ static int cmd_cachemem(int argc, char **argv)
     if (rc < 0) fprintf(stderr, "cachemem: could not allocate the test memory\n");
     return rc == 0 ? 0 : 1;
 }
+
+/* memtest (4.0): the Memory Test; memtest_cli.c holds the command, the engine child is "--memtest-engine" (below) */
+#include "memtest.h"
+#include "memtest_engine.h"
+#include "load_gate.h"   /* lg_blocked: the load block below (Task 11) */
+static int cmd_memtest(int argc, char **argv) { return mtest_cli_main(argc, argv, g_risk, ask_start); }
 
 /* storage --dir FOLDER ... - explicit runs only; asks first */
 static int cmd_storage(int argc, char **argv)
@@ -5522,6 +5568,773 @@ static int cmd_gpu_tune(int argc, char **argv)
     return 0;
 }
 
+/* ---- cpu (SRS 4.0 "see everything", chain C): `cpu status | monitor | checks | mce`. Reads only, except that `checks` runs
+   user-started CPU loads (cpu_checks.c) after asking. status: what can be read on this PC and why not; monitor: the CPU
+   Monitor's sample (cpu_mon.c), once or every second; checks: the four CPU checks; mce: the machine-check monitor
+   (mce_monitor.c). Exit codes (C's own row of the CLI reference): 0 done, nothing found; 1 a check found something (stretching,
+   a wrong result, a machine-check error) or mce saw errors; 2 usage; 3 not possible here, or refused by the load gate, or a
+   result that is not complete (never cleaner than what was read); 130 a check was interrupted. ---- */
+#include "mce_monitor.h"
+#include "cpu_checks.h"
+#include "cpu_hwread.h"
+#include "cpu_mon.h"
+#include "cpu_pm.h"
+#include "load_gate.h"
+#include "run_record.h"
+#include "tjson.h"
+#include <sys/stat.h>
+
+static const char *const cpu_usage =
+    "usage: sysreport-search cpu status [--json]\n"
+    "       sysreport-search cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]\n"
+    "       sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]\n"
+    "       sysreport-search cpu mce [--follow]\n"
+    "  status   what can be read on this PC and why not (4.0): the ryzen_smu driver, the PM table version and which of its fields\n"
+    "           are read, the Curve Optimizer read, SRS's GPU service and its four CPU abilities, the MSR CPUs it was handed,\n"
+    "           ec_sys and the machine-check log. Reads nothing from the hardware itself (no PM table read, no MSR, no EC).\n"
+    "  monitor  the CPU Monitor's sample (what holds the CPU back, per-core clocks, voltage, temperature), every second until\n"
+    "           Ctrl+C, or --once / --count N. --interval S is clamped to 1 s or more: the PM table is read at most once a\n"
+    "           second. --json is one object per line, --csv one row per core. --pm-index 2,3,61-63 adds the PM table's raw\n"
+    "           floats at those indices, labelled \"raw, not interpreted\" (the table is readable by every user; it never makes a\n"
+    "           field that waits for the owner's check appear).\n"
+    "  checks   boost (Boost by core count), stretch (Clock stretch & frequency), vf (V/F picture), efficiency: CPU loads that\n"
+    "           watch what the CPU does under them. It asks first (\"Start? [y/N]\"), or --yes. --secs N is the seconds per step,\n"
+    "           --cores LIST only those cores (\"Core N\"). Another SRS load running refuses it (exit 3); another program's\n"
+    "           benchmark asks \"Start anyway?\" (no terminal: exit 3, unless --yes). The table is printed and saved to\n"
+    "           ~/.cache/srs/cpu-check-*.txt. Ctrl+C stops it.\n"
+    "  mce      machine-check reports in the kernel log since boot (4.0): counted per core, per bank (unit) and per kind,\n"
+    "           each in plain words. A log this user cannot read, lost lines and a wrapped log are said, never shown as\n"
+    "           \"no errors\". --follow keeps reading and prints every new report as it arrives (Ctrl+C ends it)\n"
+    "  Read only (/dev/kmsg as this user). Exit status: 0 done, nothing found; 1 a check found something (stretching, a wrong\n"
+    "  result, a machine-check error) or mce saw errors; 2 usage; 3 not possible here, refused by the load gate, or not read\n"
+    "  completely (never cleaner than the result); 130 a check was interrupted.";
+
+static volatile sig_atomic_t cpu_stop;
+static void cpu_on_sig(int sig) { (void)sig; cpu_stop = 1; }
+
+/* a quit signal the command was started with ignored (nohup's SIGHUP, SIGINT in a background job) stays ignored, as in cycle */
+static void cpu_signals(void)
+{
+    static const int qs[3] = { SIGINT, SIGTERM, SIGHUP };
+    int i;
+    cpu_stop = 0;
+    for (i = 0; i < 3; i++) {
+        struct sigaction old, sa;
+        if (sigaction(qs[i], NULL, &old) == 0 && old.sa_handler == SIG_IGN) continue;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = cpu_on_sig;
+        sigaction(qs[i], &sa, NULL);
+    }
+}
+
+static void cpu_nap(double s)   /* sleeps s seconds in short slices; ends early on a stop signal */
+{
+    while (s > 0 && !cpu_stop) {
+        double d = s > 0.1 ? 0.1 : s;
+        struct timespec ts;
+        ts.tv_sec = 0;
+        ts.tv_nsec = (long)(d * 1e9);
+        nanosleep(&ts, NULL);
+        s -= d;
+    }
+}
+
+static double cpu_mono(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+static int cpu_is_test(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
+
+/* the made-up /sys of a test (cpu_topo.c's rule: SRS_TESTING=1 and an absolute SRS_TEST_SYSFS_ROOT), else "" */
+static const char *cpu_sysroot(void)
+{
+    const char *r = getenv("SRS_TEST_SYSFS_ROOT");
+    if (!cpu_is_test() || !r || r[0] != '/' || !r[1] || strlen(r) >= 200) return "";
+    return r;
+}
+
+/* JSON out (stdout) */
+static void cj_str(const char *s)
+{
+    putchar('"');
+    for (; s && *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') { putchar('\\'); putchar(c); }
+        else if (c < 0x20) printf("\\u%04x", c);
+        else putchar(c);
+    }
+    putchar('"');
+}
+static void cj_bool(int b) { fputs(b ? "true" : "false", stdout); }
+
+/* a decimal list "2,3,61-63" -> ascending-as-given indices (at most cap). 0 = ok; -1 = a bad list (a number, a range backwards,
+   an empty item, a negative one, more than cap) */
+static int cpu_parse_list(const char *s, int *out, int cap, int *n, int max_value)
+{
+    *n = 0;
+    if (!s || !*s) return -1;
+    for (;;) {
+        char *e;
+        long a, b;
+        if (*s < '0' || *s > '9') return -1;
+        a = strtol(s, &e, 10);
+        b = a;
+        if (*e == '-') {
+            s = e + 1;
+            if (*s < '0' || *s > '9') return -1;
+            b = strtol(s, &e, 10);
+        }
+        if (a > max_value || b > max_value || b < a) return -1;
+        for (; a <= b; a++) { if (*n >= cap) return -1; out[(*n)++] = (int)a; }
+        if (!*e) return 0;
+        if (*e != ',') return -1;
+        s = e + 1;
+    }
+}
+
+/* ---- mce ---- */
+
+/* the exit status of what the log said: 1 = errors seen; 3 = the log was not read completely (or at all) and none were seen;
+   0 = read completely, none */
+static int cpu_mce_exit(const mcm_counts *k)
+{
+    const mcm_n *t = &k->total, *s = &k->shared;
+    int errs = t->corrected + t->uncorr_or_deferred + t->uncorrected + t->deferred + t->undecoded +
+               s->corrected + s->uncorr_or_deferred + s->uncorrected + s->deferred + s->undecoded;
+    if (errs > 0) return 1;
+    if (!k->checked || k->lost || k->wrapped || k->trimmed) return 3;
+    return 0;
+}
+
+static int cmd_cpu_mce(int argc, char **argv)
+{
+    int i, follow = 0, rc;
+    ct_core c[CT_MAX_CORES];
+    static mcm_counts k;
+    mcm *m;
+    srs_out o;
+    int n;
+    for (i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--follow")) follow = 1;
+        else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { puts(cpu_usage); return 0; }
+        else { fprintf(stderr, "cpu mce: unknown option '%s'\n%s\n", argv[i], cpu_usage); return 2; }
+    }
+    n = ct_cores(c, CT_MAX_CORES);
+    m = mcm_open(c, n > 0 ? n : 0, &k);
+    memset(&o, 0, sizeof o);
+    so_text_init(&o, stdout);
+    mcm_render(&o, &k);
+    fflush(stdout);
+    if (!m) return 3;   /* not checked: the reason is on the page above */
+    if (follow) {
+        struct sigaction sa;
+        int lost = k.lost;
+        static mcm_counts prev;
+        prev = k;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = cpu_on_sig;
+        sigaction(SIGINT, &sa, NULL);
+        sigaction(SIGTERM, &sa, NULL);
+        printf("\nFollowing the kernel log for new machine-check reports (Ctrl+C ends it)...\n");
+        fflush(stdout);
+        while (!cpu_stop) {
+            int more;
+            struct timespec ts = { 0, 250 * 1000000L };
+            nanosleep(&ts, NULL);
+            more = mcm_poll(m, &k);
+            {   /* which reports are new: the newest-first list is not in time order (a header no block matched always comes last),
+                   so compare it with the previous list report by report */
+                int j, q, used[MCM_LAST] = { 0 }, isnew[MCM_LAST] = { 0 }, nnew = 0;
+                for (j = 0; j < k.nlast; j++) {
+                    int hit = 0;
+                    for (q = 0; q < prev.nlast && !hit; q++)
+                        if (!used[q] && prev.last[q].kind == k.last[j].kind && prev.last[q].ev.cpu == k.last[j].ev.cpu &&
+                            prev.last[q].ev.bank == k.last[j].ev.bank && prev.last[q].ev.t_us == k.last[j].ev.t_us &&
+                            !strcmp(prev.last[q].ev.what, k.last[j].ev.what)) { used[q] = 1; hit = 1; }
+                    if (!hit) { isnew[j] = 1; nnew++; }
+                }
+                if (more > 0 || nnew > 0) {
+                    char b[600], tm[16];
+                    time_t now = time(NULL);
+                    struct tm lt;
+                    if (localtime_r(&now, &lt)) strftime(tm, sizeof tm, "%H:%M:%S", &lt); else snprintf(tm, sizeof tm, "--:--:--");
+                    for (j = k.nlast - 1; j >= 0; j--)   /* oldest of the new ones first */
+                        if (isnew[j]) { mcm_line(&k.last[j], b, sizeof b); printf("%s  %s\n", tm, b); }
+                    if (more > nnew) printf("%s  (%d more not listed: see the totals)\n", tm, more - nnew);
+                    printf("%s  totals now: %d corrected, %d uncorrected or deferred, %d logged but not decoded\n", tm,
+                           k.total.corrected, k.total.uncorr_or_deferred + k.total.uncorrected + k.total.deferred, k.total.undecoded);
+                    fflush(stdout);
+                }
+                prev = k;
+            }
+            if (k.lost > lost) {
+                printf("Some kernel lines were lost: errors may have been missed.\n");
+                fflush(stdout);
+                lost = k.lost;
+            }
+        }
+    }
+    mcm_close(m);
+    rc = cpu_mce_exit(&k);
+    if (rc == 3) fprintf(stderr, "cpu mce: exit 3: the kernel log was not read completely, so \"no errors\" cannot be said (see above)\n");
+    return rc;
+}
+
+/* ---- status ---- */
+
+static const char *const cpu_c_caps[4] = { "cpu-pm-read-v1", "msr-read-v1", "umc-read-v1", "ec-read-v1" };
+
+#define CPU_NOT_READ "not read (waits for a check on a real CPU)"
+static const char *cpu_field_word(int state, int checked)
+{
+    if (state == CPM_OK) return checked ? "read" : "read (not checked on a real CPU yet)";
+    if (state == CPM_NOT_READ) return CPU_NOT_READ;
+    if (state == CPM_OUT_OF_RANGE) return "out of range";
+    return "not mapped";
+}
+
+static int cmd_cpu_status(int argc, char **argv)
+{
+    int i, json = 0, drv = 0, readable = -1, gate_core = -1, gate_fab = -1, ncore, svc_caps[4] = { 0, 0, 0, 0 }, co_cap = 0, msr_cpus = -1;
+    int ec_loaded = 0, ec_wp = -1, ec_srs, pre, running = 0, older = 0, mce_ok = 0, mce_errs = 0;
+    unsigned ver = 0;
+    int cn = -1;
+    char dirwhy[200] = "", hwhy[200] = "", gcw[200] = "", gfw[200] = "", cdn[100] = "", pmp[420], svc_state[16] = "", svc_msg[500] = "",
+         svc_ver[40] = "", line[300] = "", ecp[300], wpb[16] = "", mwhy[200] = "";
+    const char *dir;
+    ct_core cores[CT_MAX_CORES];
+    gtune_status *gs;
+    cs_read *co;
+    mcm_counts *mk;
+    mcm *mm;
+    int proto_major = -1, proto_minor = -1;
+    for (i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--json")) json = 1;
+        else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { puts(cpu_usage); return 0; }
+        else { fprintf(stderr, "cpu status: unknown option '%s'\n%s\n", argv[i], cpu_usage); return 2; }
+    }
+    ncore = ct_cores(cores, CT_MAX_CORES);
+    /* the driver and its PM table's header: stat only, pm_table is never opened */
+    dir = cpm_report_dir(dirwhy, sizeof dirwhy);
+    if (dir) {
+        if (cpm_read_header(dir, &ver, &cn, hwhy, sizeof hwhy) == 0) {
+            drv = 1;
+            if (cn >= 0) { char num[16]; snprintf(num, sizeof num, "%d", cn); cpm_codename_text(num, cdn, sizeof cdn); }
+            snprintf(pmp, sizeof pmp, "%s/pm_table", dir);
+            readable = access(pmp, R_OK) == 0;
+            if (ver) {
+                gate_core = cpm_gate(ver, ncore > 0 ? ncore : 0, gcw, sizeof gcw) == 0;
+                gate_fab = cpm_gate_fabric(ver, cn, gfw, sizeof gfw) == 0;
+            }
+        }
+    } else snprintf(hwhy, sizeof hwhy, "%s", dirwhy);
+    /* the Curve Optimizer read: the checks that need no root */
+    co = calloc(1, sizeof *co);
+    pre = co ? cs_precheck(cpu_sysroot(), co) : 0;
+    if (co) cs_line(co, line, sizeof line);
+    /* SRS's GPU service */
+    gs = calloc(1, sizeof *gs);
+    if (gs) {
+        gtune_read(gs, 0);
+        switch (gs->svc.state) {
+        case GSD_ABSENT: snprintf(svc_state, sizeof svc_state, "not-set-up");
+            snprintf(svc_msg, sizeof svc_msg, "not set up: SRS's GPU service is not installed or not running (SRS Burner page, Setup)"); break;
+        case GSD_DOWN: snprintf(svc_state, sizeof svc_state, "not-running");
+            snprintf(svc_msg, sizeof svc_msg, "not running: the socket is there, but nobody answers"); break;
+        case GSD_DENIED: snprintf(svc_state, sizeof svc_state, "denied");
+            snprintf(svc_msg, sizeof svc_msg, "does not serve this user: %s", gs->svc.msg); break;
+        case GSD_BAD: snprintf(svc_state, sizeof svc_state, "no-answer"); snprintf(svc_msg, sizeof svc_msg, "%s", gs->svc.msg); break;
+        case GSD_OLD: snprintf(svc_state, sizeof svc_state, "older"); older = 1;
+            snprintf(svc_msg, sizeof svc_msg, "older: %s", gs->svc.msg); break;
+        case GSD_UNCHECKED: snprintf(svc_state, sizeof svc_state, "not-asked");
+            snprintf(svc_msg, sizeof svc_msg, "not asked: test mode, no test socket named"); break;
+        default: snprintf(svc_state, sizeof svc_state, "running"); running = 1; break;
+        }
+        if (running) {   /* its status answer: the capability words and what systemd handed it */
+            char *reply = NULL;
+            snprintf(svc_ver, sizeof svc_ver, "%s", gs->svc.version);
+            if (gtune_bd_send(gs->svc.socket, "{\"method\":\"status\"}\n", 3200, &reply) == 0 && reply) {
+                const char *res = tj_key(reply, "result"), *caps = res ? tj_key(res, "capabilities") : NULL, *hw = res ? tj_key(res, "hw_read") : NULL;
+                int v = 0;
+                for (i = 0; i < 4; i++) svc_caps[i] = caps && tj_has(caps, cpu_c_caps[i]);
+                co_cap = caps && tj_has(caps, "cpu-co-read-v1");
+                if (hw && tj_num(tj_key(hw, "msr_cpus"), &v)) msr_cpus = v;
+                if (res && tj_num(tj_key(res, "protocol_major"), &v)) proto_major = v;
+                if (res && tj_num(tj_key(res, "protocol_minor"), &v)) proto_minor = v;
+            }
+            free(reply);
+            for (i = 0; i < 4; i++) if (!svc_caps[i]) older = 1;
+            if (older) {
+                snprintf(svc_state, sizeof svc_state, "older");
+                snprintf(svc_msg, sizeof svc_msg, "older: the SRS GPU service running (version %s, protocol %d.%d) cannot make every CPU read this SRS can ask for; "
+                         "it is replaced at its next start", svc_ver, proto_major, proto_minor < 0 ? 0 : proto_minor);
+            } else snprintf(svc_msg, sizeof svc_msg, "running (version %s, protocol %d.%d)", svc_ver, proto_major, proto_minor);
+        }
+    }
+    /* ec_sys: the module and whose it is (srs-root's marker names the instance it loaded) */
+    {
+        char mp[300], pp[340], b[16];
+        struct stat st;
+        snprintf(mp, sizeof mp, "%s/sys/module/ec_sys", cpu_sysroot());
+        ec_loaded = !stat(mp, &st) && S_ISDIR(st.st_mode);
+        if (ec_loaded) {
+            snprintf(pp, sizeof pp, "%s/parameters/write_support", mp);
+            if (rd_str(pp, b, sizeof b)) { snprintf(wpb, sizeof wpb, "%s", b); ec_wp = (b[0] == 'Y' || b[0] == 'y' || b[0] == '1') ? 1 : (b[0] == 'N' || b[0] == 'n' || b[0] == '0') ? 0 : -1; }
+        }
+        ec_srs = chr_ec_loaded_by_srs(ecp, sizeof ecp);
+    }
+    /* the machine-check log: readable or not (the counts are `cpu mce`'s) */
+    mk = calloc(1, sizeof *mk);
+    mm = mk ? mcm_open(cores, ncore > 0 ? ncore : 0, mk) : NULL;
+    if (mk) {
+        mce_ok = mm != NULL && mk->checked;
+        snprintf(mwhy, sizeof mwhy, "%s", mk->why);
+        mce_errs = mk->total.corrected + mk->total.uncorr_or_deferred + mk->total.uncorrected + mk->total.deferred + mk->total.undecoded;
+    }
+    if (mm) mcm_close(mm);
+
+    if (json) {
+        int nf = 0, nc = 0;
+        const cpm_field *f = drv && ver ? cpm_fields(ver, &nf) : NULL;
+        const cpm_cfield *cf = drv && ver ? cpm_cfields(ver, &nc) : NULL;
+        printf("{\"driver\":{\"state\":\"%s\",\"dir\":", drv ? "found" : dir ? "missing" : "not-asked");
+        cj_str(dir ? dir : "");
+        printf(",\"why\":"); cj_str(drv ? "" : hwhy);
+        printf(",\"codename\":"); if (cn >= 0) printf("%d", cn); else fputs("null", stdout);
+        printf(",\"codename_text\":"); cj_str(cdn);
+        printf(",\"pm_table_version\":"); if (drv && ver) printf("\"0x%06X\"", ver); else fputs("null", stdout);
+        printf(",\"pm_table_readable\":"); if (readable < 0) fputs("null", stdout); else cj_bool(readable);
+        printf(",\"core_fields\":"); if (gate_core < 0) fputs("null", stdout); else { printf("{\"ok\":"); cj_bool(gate_core); printf(",\"why\":"); cj_str(gcw); putchar('}'); }
+        printf(",\"fabric_fields\":"); if (gate_fab < 0) fputs("null", stdout); else { printf("{\"ok\":"); cj_bool(gate_fab); printf(",\"why\":"); cj_str(gfw); putchar('}'); }
+        printf(",\"fields\":[");
+        for (i = 0; f && i < nf; i++) {
+            printf("%s{\"key\":", i ? "," : ""); cj_str(f[i].key);
+            printf(",\"label\":"); cj_str(f[i].label);
+            printf(",\"state\":"); cj_str(cpu_field_word(cpm_field_state(ver, f[i].id), f[i].checked));
+            putchar('}');
+        }
+        printf("],\"core_columns\":[");
+        for (i = 0; cf && i < nc; i++) {
+            printf("%s{\"key\":", i ? "," : ""); cj_str(cf[i].key);
+            printf(",\"label\":"); cj_str(cf[i].label);
+            printf(",\"state\":"); cj_str(cpu_field_word(cf[i].prov ? CPM_NOT_READ : CPM_OK, cf[i].checked));
+            putchar('}');
+        }
+        printf("]},\"co\":{\"readable_here\":"); cj_bool(pre == 1);
+        printf(",\"line\":"); cj_str(line);
+        printf(",\"why\":"); cj_str(co ? co->why : "");
+        printf("},\"service\":{\"state\":\"%s\",\"message\":", svc_state[0] ? svc_state : "unknown");
+        cj_str(svc_msg);
+        printf(",\"version\":"); cj_str(svc_ver);
+        printf(",\"protocol\":"); if (proto_major >= 0) printf("\"%d.%d\"", proto_major, proto_minor < 0 ? 0 : proto_minor); else fputs("null", stdout);
+        printf(",\"capabilities\":{");
+        for (i = 0; i < 4; i++) { printf("%s\"%s\":", i ? "," : "", cpu_c_caps[i]); cj_bool(svc_caps[i]); }
+        printf(",\"cpu-co-read-v1\":"); cj_bool(co_cap);
+        printf("},\"msr_cpus\":"); if (msr_cpus >= 0) printf("%d", msr_cpus); else fputs("null", stdout);
+        printf("},\"ec_sys\":{\"loaded\":"); cj_bool(ec_loaded);
+        printf(",\"write_support\":"); if (ec_loaded && wpb[0]) cj_str(wpb); else fputs("null", stdout);
+        printf(",\"loaded_by_srs\":"); cj_bool(ec_srs);
+        printf(",\"unload\":"); if (ec_srs) cj_str("pkexec srs-root --ec-sys unload"); else fputs("null", stdout);
+        printf("},\"machine_checks\":{\"readable\":"); cj_bool(mce_ok);
+        printf(",\"why\":"); cj_str(mce_ok ? "" : mwhy);
+        printf(",\"errors_since_boot\":"); if (mce_ok) printf("%d", mce_errs); else fputs("null", stdout);
+        printf(",\"lost\":%d,\"wrapped\":", mk ? mk->lost : 0); cj_bool(mk && mk->wrapped);
+        puts("}}");
+    } else {
+        int nf = 0, nc = 0;
+        const cpm_field *f = drv && ver ? cpm_fields(ver, &nf) : NULL;
+        const cpm_cfield *cf = drv && ver ? cpm_cfields(ver, &nc) : NULL;
+        puts("What SRS can read on this PC (4.0). Nothing is changed and nothing is sent anywhere.\n");
+        puts("ryzen_smu driver (the PM table and the Curve Optimizer)");
+        if (!dir) printf("  not asked: %s\n", dirwhy);
+        else if (!drv) printf("  not available: %s\n", hwhy);
+        else {
+            printf("  found: %s\n", dir);
+            if (cdn[0]) printf("  CPU family (driver codename): %s\n", cdn);
+            if (ver) printf("  PM table version: 0x%06X\n", ver); else puts("  PM table version: not known");
+            printf("  pm_table readable as you: %s\n", readable ? "yes" : "no (SRS then asks its GPU service)");
+            if (gate_core >= 0) printf("  per-core fields: %s\n", gate_core ? "can be decoded for this PC" : gcw);
+            if (gate_fab >= 0) printf("  fabric clocks (FCLK / UCLK / MCLK): %s\n", gate_fab ? "can be decoded for this PC" : gfw);
+            if (f) {
+                puts("  PM table fields:");
+                for (i = 0; i < nf; i++) printf("    %-34s %s\n", f[i].label, cpu_field_word(cpm_field_state(ver, f[i].id), f[i].checked));
+                for (i = 0; cf && i < nc; i++) printf("    %-34s %s\n", cf[i].label, cpu_field_word(cf[i].prov ? CPM_NOT_READ : CPM_OK, cf[i].checked));
+                puts("  Not mapped: SoC power and current, VDDIO_MEM, per-core power and C0, tjmax, fmax.");
+            } else if (ver) puts("  PM table fields: none are known for this version");
+        }
+        puts("\nCurve Optimizer (CO) read");
+        if (pre == 1) printf("  can be asked for: %s (read through SRS's GPU service, read only)\n", co && co->family[0] ? co->family : "this CPU family");
+        else printf("  %s\n", line[0] ? line : "not known");
+        puts("\nSRS's GPU service (the reads that need root)");
+        printf("  %s\n", svc_msg[0] ? svc_msg : "state not known");
+        if (running || older) {
+            puts("  CPU abilities:");
+            for (i = 0; i < 4; i++) printf("    %-16s %s\n", cpu_c_caps[i], svc_caps[i] ? "yes" : "no");
+            printf("    %-16s %s\n", "cpu-co-read-v1", co_cap ? "yes" : "no");
+            if (older) puts("  Restart the service to take the newer one: pkexec systemctl restart srs-burnerd (or SRS Burner page, Setup).");
+        }
+        if (running && msr_cpus >= 0) {
+            printf("\nMSR CPUs passed: %d%s\n", msr_cpus, msr_cpus ? " (systemd handed the service these /dev/cpu/N/msr devices, read only)"
+                   : " (none: systemd 253 or newer and the msr driver are needed)");
+        } else puts("\nMSR CPUs passed: not known (the service is not running, or is an older one)");
+        puts("\nec_sys (the embedded controller's reader)");
+        if (!ec_loaded) puts("  not loaded. To read the EC (EC Registers (live)): pkexec srs-root --ec-sys load");
+        else {
+            printf("  loaded, %s\n", ec_wp == 0 ? "read-only (write_support off)" : ec_wp == 1 ? "writing allowed by another program or setting; SRS still only reads" : "write_support not known");
+            puts(ec_srs ? "  SRS loaded it." : "  Not loaded by SRS: left alone.");
+        }
+        puts("\nMachine checks (the kernel log)");
+        if (mce_ok) {
+            printf("  readable: %d machine-check report%s since boot%s (sysreport-search cpu mce shows them)\n", mce_errs, mce_errs == 1 ? "" : "s",
+                   mk && mk->wrapped ? " (since the oldest kernel line still kept)" : "");
+            if (mk && mk->lost) puts("  Some kernel lines were lost: errors may have been missed.");
+        } else printf("  not checked: %s\n", mwhy[0] ? mwhy : "the kernel log could not be read");
+        if (ec_srs) printf("\n%s\n", CHR_EC_UNLOAD_LINE);
+    }
+    free(co);
+    free(gs);
+    free(mk);
+    /* exit status (the CLI reference): 0 = what this command asks first was read: the ryzen_smu driver's folder and the kernel log. 3 =
+       one of them could not be (the report is still printed). The GPU service and ec_sys are optional parts, reported either way;
+       machine-check reports counted are a count, not an error here (`cpu mce` has the verdict) */
+    return drv && mce_ok ? 0 : 3;
+}
+
+/* ---- monitor ---- */
+
+/* the PM table's raw floats right after a sample: from the limiter's cache (the sample read it less than a second ago), else
+   through the GPU service. 0 = t[0..*n-1]; -1 = why */
+static int cpu_raw_table(float *t, int max, int *n, int *age_ms, char *why, size_t wn)
+{
+    const char *dir = cpm_report_dir(why, wn);
+    double age = -1;
+    int eacces = 0;
+    *n = 0;
+    *age_ms = -1;
+    if (!dir) return -1;
+    if (cpm_read_table_aged(dir, t, max, n, &eacces, why, wn, &age) == 0) { *age_ms = age > 0 ? (int)(age * 1000.0) : 0; return 0; }
+    if (eacces) {
+        chr_status st;
+        unsigned ver;
+        if (chr_pm_read(&ver, t, max, n, &st) == 0) { *age_ms = st.age_ms > 0 ? st.age_ms : 0; return 0; }
+        snprintf(why, wn, "pm_table not readable as this user; %s", st.why);
+    }
+    return -1;
+}
+
+static unsigned cpu_fbits(float v) { unsigned u; memcpy(&u, &v, 4); return u; }
+
+#define CPU_RAW_CAP 1024
+#define CPU_RAW_FLOATS 16384
+
+static int cmd_cpu_monitor(int argc, char **argv)
+{
+    int i, once = 0, count = 0, json = 0, csv = 0, nidx = 0, n = 0, pm_missing = 0, nothing = 0, raw_failed = 0, rc_bad = 0;
+    double interval = 1.0, next = 0;
+    int idx[CPU_RAW_CAP];
+    static cpm_sample s;
+    srs_out o;
+    cs_read *co;
+    float *raw = NULL;
+    for (i = 3; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!strcmp(a, "-h") || !strcmp(a, "--help")) { puts(cpu_usage); return 0; }
+        else if (!strcmp(a, "--once")) once = 1;
+        else if (!strcmp(a, "--json")) json = 1;
+        else if (!strcmp(a, "--csv")) csv = 1;
+        else if (!strcmp(a, "--count") || !strcmp(a, "--interval") || !strcmp(a, "--pm-index")) {
+            char *e;
+            if (!v) { fprintf(stderr, "cpu monitor: %s needs a value\n", a); return 2; }
+            i++;
+            if (!strcmp(a, "--count")) {
+                long c = strtol(v, &e, 10);
+                if (!*v || *e || c < 1 || c > 1000000) { fprintf(stderr, "cpu monitor: --count needs a whole number, 1 or more (got '%s')\n", v); return 2; }
+                count = (int)c;
+            } else if (!strcmp(a, "--interval")) {
+                interval = strtod(v, &e);
+                if (!*v || *e || !isfinite(interval) || interval <= 0 || interval > 3600) {
+                    fprintf(stderr, "cpu monitor: --interval needs seconds above 0 and up to 3600 (got '%s')\n", v);
+                    return 2;
+                }
+            } else if (cpu_parse_list(v, idx, CPU_RAW_CAP, &nidx, CPU_RAW_FLOATS - 1) != 0) {
+                fprintf(stderr, "cpu monitor: --pm-index needs a list such as 2,3,61-63 (indices 0 to %d, at most %d of them; got '%s')\n",
+                        CPU_RAW_FLOATS - 1, CPU_RAW_CAP, v);
+                return 2;
+            }
+        } else { fprintf(stderr, "cpu monitor: unknown option '%s'\n%s\n", a, cpu_usage); return 2; }
+    }
+    if (json && csv) return usage_error("cpu monitor: --json and --csv do not go together");
+    if (once && count) return usage_error("cpu monitor: --once and --count do not go together");
+    if (once) count = 1;
+    if (interval < CPM_READ_MIN_S) {   /* PLATYPUS: the PM table is read at most once a second */
+        if (!once)
+            fprintf(stderr, "cpu monitor: --interval %g s is shorter than 1 s: the PM table is read at most once a second (a protection\n"
+                            "against power side-channel reads), so the samples are 1 s apart.\n", interval);
+        interval = CPM_READ_MIN_S;
+    }
+    if (nidx) {   /* an index beyond the table is refused before any read: pm_table's size is known without opening it */
+        char w[200], p[420];
+        const char *dir = cpm_report_dir(w, sizeof w);
+        struct stat st;
+        if (dir) {
+            snprintf(p, sizeof p, "%s/pm_table", dir);
+            if (!stat(p, &st) && st.st_size >= 4) {
+                long nf = (long)(st.st_size / 4);
+                for (i = 0; i < nidx; i++)
+                    if (idx[i] >= nf) { fprintf(stderr, "cpu monitor: --pm-index %d is outside the PM table (it has %ld values, 0 to %ld)\n", idx[i], nf, nf - 1); return 2; }
+            }
+        }
+        raw = malloc(CPU_RAW_FLOATS * sizeof *raw);
+        if (!raw) { fputs("cpu monitor: out of memory\n", stderr); return 3; }
+    }
+    cpu_signals();
+    co = calloc(1, sizeof *co);
+    if (co && !nidx) gtune_cpu_co(co);   /* the Curve Optimizer, once (read only, through SRS's GPU service): each sample shows it. Not with --pm-index: the C-1 tool sends no SMU message beyond the PM table read */
+    memset(&o, 0, sizeof o);
+    so_text_init(&o, stdout);
+    for (n = 0; !cpu_stop && (!count || n < count); n++) {
+        double w;
+        int rc, got = 0, rn = 0, age_ms = -1;
+        char rwhy[300] = "";
+        if (n) { double now = cpu_mono(); if (next > now) cpu_nap(next - now); }
+        if (cpu_stop) break;
+        if ((w = cpm_read_wait_s(NULL)) > 0) cpu_nap(w + 0.01);   /* the limiter allows a real read only after its wait */
+        if (cpu_stop) break;
+        rc = cpm_sample_read(NULL, cpu_sysroot(), &s);
+        next = s.t_s + interval;
+        if (rc < 0) nothing = 1;
+        if (!s.pm_ok) pm_missing = 1;
+        if (nidx) {
+            got = cpu_raw_table(raw, CPU_RAW_FLOATS, &rn, &age_ms, rwhy, sizeof rwhy) == 0;
+            if (got) {
+                for (i = 0; i < nidx; i++)
+                    if (idx[i] >= rn) { fprintf(stderr, "cpu monitor: --pm-index %d is outside the PM table (it has %d values, 0 to %d)\n", idx[i], rn, rn - 1); rc_bad = 1; break; }
+                if (rc_bad) break;
+            } else raw_failed = 1;
+        }
+        if (json) {
+            char *js = cpm_sample_json(&s, co);
+            size_t l;
+            if (!js) { fputs("cpu monitor: out of memory\n", stderr); free(raw); free(co); return 3; }
+            l = strlen(js);
+            if (nidx && l > 0 && js[l - 1] == '}') {
+                printf("%.*s,\"raw\":{\"label\":\"raw, not interpreted\",", (int)(l - 1), js);
+                if (got) {
+                    printf("\"n\":%d,\"age_ms\":%d,\"values\":[", rn, age_ms);
+                    for (i = 0; i < nidx; i++) {
+                        printf("%s{\"index\":%d,\"value\":", i ? "," : "", idx[i]);
+                        if (isfinite(raw[idx[i]])) printf("%.9g", (double)raw[idx[i]]); else fputs("null", stdout);
+                        printf(",\"bits\":\"0x%08X\"}", cpu_fbits(raw[idx[i]]));
+                    }
+                    puts("]}}");
+                } else { printf("\"why\":"); cj_str(rwhy); puts("}}"); }
+            } else puts(js);
+            free(js);
+        } else if (csv) {
+            if (n == 0) puts("t_s,pm_ok,limiter,ppt_use,tdc_use,edc_use,thm_use,tctl,core,cpu,mhz,cur_mhz,volt,temp,rank,co");
+            for (i = 0; i < s.ncore; i++) {
+                int k, coval = 0;
+                double mhz = cpm_core_mhz(&s, CPMC_CLK_EFF, i);
+                { char lw[64]; printf("%.3f,%d,%s", s.t_s, s.pm_ok, s.limiter >= CPM_LIM_PPT ? cpm_limiter_word(s.limiter) : cpm_limiter_state(&s, lw, sizeof lw)); }
+                for (k = 0; k < 4; k++) { if (s.use[k] >= 0) printf(",%.1f", s.use[k]); else putchar(','); }
+                if (s.tctl >= 0) printf(",%.1f", s.tctl); else putchar(',');
+                printf(",%d,%d", s.core[i], s.cpu0[i]);
+                if (mhz >= 0) printf(",%.0f", mhz); else putchar(',');
+                if (s.cur_mhz[i] >= 0) printf(",%d", s.cur_mhz[i]); else putchar(',');
+                if (s.pm_ok && s.pm.chave[CPMC_VOLT][i] == CPM_OK) printf(",%.3f", s.pm.c[CPMC_VOLT][i]); else putchar(',');
+                if (s.pm_ok && s.pm.chave[CPMC_TEMP][i] == CPM_OK) printf(",%.1f", s.pm.c[CPMC_TEMP][i]); else putchar(',');
+                if (s.rank[i] >= 0) printf(",%d", s.rank[i]); else putchar(',');
+                if (co && co->state == COS_OK && cs_co_of(co, s.core[i], &coval)) printf(",%d", coval); else putchar(',');
+                putchar('\n');
+            }
+            if (!s.ncore || !s.pm_ok) printf("# not read: %s\n", s.pm_why[0] ? s.pm_why : "no core could be read");
+            if (nidx) {
+                if (got) {
+                    printf("# raw, not interpreted (PM table values at the asked indices):");
+                    for (i = 0; i < nidx; i++) {
+                        if (isfinite(raw[idx[i]])) printf(" [%d]=%.9g", idx[i], (double)raw[idx[i]]); else printf(" [%d]=not-a-number(0x%08X)", idx[i], cpu_fbits(raw[idx[i]]));
+                    }
+                    putchar('\n');
+                } else printf("# raw, not interpreted: not read: %s\n", rwhy);
+            }
+        } else {
+            if (n) puts("");
+            printf("--- sample %d (t = %.1f s) ---\n", n + 1, s.t_s);
+            cpm_render_monitor(&o, &s, co);
+            fflush(stdout);
+            if (nidx) {
+                if (got) {
+                    printf("\nRaw PM table values (raw, not interpreted; %s):\n", age_ms > 0 ? "from the PM table read a moment ago" : "read now");
+                    for (i = 0; i < nidx; i++) {
+                        if (isfinite(raw[idx[i]])) printf("  [%d]  %.9g\n", idx[i], (double)raw[idx[i]]);
+                        else printf("  [%d]  not a number (0x%08X)\n", idx[i], cpu_fbits(raw[idx[i]]));
+                    }
+                } else printf("\nRaw PM table values (raw, not interpreted): not read: %s\n", rwhy);
+            }
+        }
+        fflush(stdout);
+        if (rc < 0 && s.pm_why[0]) fprintf(stderr, "cpu monitor: nothing could be read: %s\n", s.pm_why);
+        else if (!s.pm_ok && s.pm_why[0] && !json && !csv) fprintf(stderr, "cpu monitor: the PM table was not read: %s\n", s.pm_why);
+    }
+    free(raw);
+    free(co);
+    if (rc_bad) return 2;
+    return nothing || pm_missing || raw_failed ? 3 : 0;
+}
+
+/* ---- checks ---- */
+
+/* ask a yes / no question on the terminal; 1 = yes */
+static int cpu_ask(const char *q)
+{
+    char ans[16];
+    fputs(q, stderr);
+    fflush(stderr);
+    return fgets(ans, sizeof ans, stdin) && (ans[0] == 'y' || ans[0] == 'Y');
+}
+
+/* "0,2,3-5" into core numbers; 0 = ok. Every number must be a core of this PC (those given are never silently dropped) */
+static int cpu_parse_cores(const char *s, int *out, int *n, const ct_core *all, int nall, char *err, size_t en)
+{
+    int i, j;
+    if (cpu_parse_list(s, out, CT_MAX_CORES, n, 1023) != 0) {
+        snprintf(err, en, "cpu checks: --cores needs a list of core numbers such as 0,2,3-5 (got '%s')", s);
+        return -1;
+    }
+    for (i = 0; i < *n; i++) {
+        for (j = 0; j < nall && all[j].index != out[i]; j++) ;
+        if (j == nall) { snprintf(err, en, "cpu checks: Core %d does not exist on this PC (see sysreport-search cpu monitor)", out[i]); return -1; }
+    }
+    return 0;
+}
+
+static int cmd_cpu_checks(int argc, char **argv)
+{
+    cpk_cfg c;
+    cpk_status st;
+    ct_core all[CT_MAX_CORES];
+    char why[300], err[300], ask_why[300] = "", path[600], last[200] = "", lastw[200] = "", res[1500];
+    int i, nall, yes = 0, tty, rc, nsel, steps = 0, secs, minutes, stopping = 0, kind = -1, saved;
+    const char *kinds[4] = { "boost", "stretch", "vf", "efficiency" }, *list = NULL;
+    char *report;
+    long sv = 0;
+    memset(&c, 0, sizeof c);
+    for (i = 3; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!strcmp(a, "-h") || !strcmp(a, "--help")) { puts(cpu_usage); return 0; }
+        else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
+        else if (!strcmp(a, "--cores") || !strcmp(a, "--secs")) {
+            char *e;
+            if (!v) { fprintf(stderr, "cpu checks: %s needs a value\n", a); return 2; }
+            i++;
+            if (!strcmp(a, "--cores")) list = v;
+            else {
+                sv = strtol(v, &e, 10);
+                if (!*v || *e || sv < 1 || sv > CPK_MAX_SECS) {
+                    fprintf(stderr, "cpu checks: --secs needs a whole number of seconds per step, 1 to %d (got '%s')\n", CPK_MAX_SECS, v);
+                    return 2;
+                }
+                c.secs = (int)sv;
+            }
+        } else if (a[0] == '-') { fprintf(stderr, "cpu checks: unknown option '%s'\n%s\n", a, cpu_usage); return 2; }
+        else if (kind >= 0) { fprintf(stderr, "cpu checks: one check at a time (got '%s' after %s)\n", a, kinds[kind]); return 2; }
+        else if (!strcmp(a, "boost")) kind = CPK_BOOST;
+        else if (!strcmp(a, "stretch")) kind = CPK_STRETCH;
+        else if (!strcmp(a, "vf")) kind = CPK_VF;
+        else if (!strcmp(a, "efficiency") || !strcmp(a, "eff")) kind = CPK_EFF;
+        else { fprintf(stderr, "cpu checks: unknown check '%s' (boost, stretch, vf or efficiency)\n", a); return 2; }
+    }
+    if (kind < 0) { fprintf(stderr, "cpu checks: which check? boost, stretch, vf or efficiency\n%s\n", cpu_usage); return 2; }
+    c.kind = kind;
+    nall = ct_cores(all, CT_MAX_CORES);
+    if (list) {
+        if (cpu_parse_cores(list, c.cores, &c.ncores, all, nall > 0 ? nall : 0, err, sizeof err)) { fprintf(stderr, "%s\n", err); return 2; }
+    }
+    nsel = c.ncores > 0 ? c.ncores : nall > 0 ? nall : 1;
+    /* how long: the steps (cpk_start builds the same list) x the seconds per step */
+    secs = c.secs > 0 ? c.secs : kind == CPK_STRETCH ? CPK_STRETCH_SECS : kind == CPK_VF ? CPK_VF_SECS : kind == CPK_EFF ? CPK_EFF_SECS : CPK_BOOST_SECS;
+    steps = kind == CPK_EFF ? 1 : kind == CPK_VF ? 2 + nsel + (cl_available(CL_AVX2) ? nsel : 0) + (cl_available(CL_AVX512) ? 1 : 0) : nsel;
+    minutes = (steps * secs + 59) / 60;
+    if (minutes < 1) minutes = 1;
+    tty = isatty(0);
+    /* the gate, looked at before anything is asked (cpk_start is the real gate and runs it again): another SRS load refuses at
+       once (exit 3); another program's benchmark is a question */
+    if (lg_blocked(LG_CPU_CHECK, why, sizeof why)) { fprintf(stderr, "cpu checks: not started: %s\n", why); return 3; }
+    if (rr_lock_busy("cpu-check.lock")) { fprintf(stderr, "cpu checks: not started: a CPU check is already running (in another SRS window?)\n"); return 3; }
+    lg_ask(LG_CPU_CHECK, ask_why, sizeof ask_why);
+    if (!yes && !tty) {
+        if (ask_why[0]) { fprintf(stderr, "cpu checks: not started: %s\n  Run it in a terminal to be asked, or pass --yes to start anyway.\n", ask_why); return 3; }
+        fprintf(stderr, "cpu checks: needs --yes when not run in a terminal (it runs a CPU load for about %d minute%s)\n", minutes, minutes == 1 ? "" : "s");
+        return 2;
+    }
+    if (!yes) {
+        char q[300];
+        snprintf(q, sizeof q, "This runs a CPU load for about %d minute%s. Save your work first. Start? [y/N] ", minutes, minutes == 1 ? "" : "s");
+        if (!cpu_ask(q)) { fprintf(stderr, "cpu checks: not started\n"); return 2; }
+        if (ask_why[0]) {
+            snprintf(q, sizeof q, "%s Start anyway? [y/N] ", ask_why);
+            if (!cpu_ask(q)) { fprintf(stderr, "cpu checks: not started\n"); return 2; }
+        }
+    } else if (ask_why[0]) printf("Note: %s Starting anyway because of --yes.\n", ask_why);
+    c.asked = ask_why[0] != 0;
+    if (kind == CPK_EFF) {   /* Efficiency's history keeps the Curve Optimizer line (read only, once) */
+        cs_read *co = calloc(1, sizeof *co);
+        if (co) { gtune_cpu_co(co); cs_line(co, c.co_line, sizeof c.co_line); free(co); }
+    }
+    cpu_signals();
+    for (;;) {
+        rc = cpk_start(&c, why, sizeof why);
+        if (rc == CPK_ASK) {   /* another program started a benchmark after the first look: ask now */
+            char q[400];
+            if (!yes && !tty) { fprintf(stderr, "cpu checks: not started: %s\n  Run it in a terminal to be asked, or pass --yes to start anyway.\n", why); return 3; }
+            if (!yes) {
+                snprintf(q, sizeof q, "%s Start anyway? [y/N] ", why);
+                if (!cpu_ask(q)) { fprintf(stderr, "cpu checks: not started\n"); return 2; }
+            } else printf("Note: %s Starting anyway because of --yes.\n", why);
+            c.asked = 1;
+            continue;
+        }
+        break;
+    }
+    if (rc != 0) { fprintf(stderr, "cpu checks: not started: %s\n", why); return 3; }
+    /* run: print each step as it starts and each warning once; Ctrl+C asks the check to stop and waits for it to end */
+    for (;;) {
+        int running = cpk_tick(&st);
+        if (cpu_stop && !stopping) { cpk_stop(); stopping = 1; fprintf(stderr, "\nStopping (Ctrl+C)...\n"); }
+        if (running && st.status[0] && strcmp(st.status, last)) { printf("%s\n", st.status); fflush(stdout); snprintf(last, sizeof last, "%s", st.status); }
+        if (running && st.warn[0] && strcmp(st.warn, lastw)) { printf("Warning: %s\n", st.warn); fflush(stdout); snprintf(lastw, sizeof lastw, "%s", st.warn); }
+        if (!running) break;
+        { struct timespec ts = { 0, 100 * 1000000L }; nanosleep(&ts, NULL); }
+    }
+    report = cpk_report_text(&st);
+    printf("\n%s", report ? report : "(the table could not be made: out of memory)\n");
+    free(report);
+    saved = cpk_save(&st, path, sizeof path);
+    if (saved == 0) printf("\nSaved to %s\n", path);
+    else fprintf(stderr, "\ncpu checks: the table could not be saved to ~/.cache/srs (%s)\n", strerror(errno));
+    rc = cpk_result(&st, res, sizeof res, "\n", NULL);
+    if (st.stopped) printf("\nStopped: the rows so far are above.\n");
+    if (res[0]) printf("\nResult: %s%s", rc == 0 ? "" : rc == 1 ? "found something:\n" : rc == 3 ? "not complete:\n" : "", res);
+    else if (rc == 0) printf("\nResult: done, nothing found.\n");
+    if (rc == 0 && saved != 0) rc = 3;
+    fflush(stdout);
+    return rc;
+}
+
+static int cmd_cpu(int argc, char **argv)
+{
+    if (argc >= 3 && (!strcmp(argv[2], "-h") || !strcmp(argv[2], "--help"))) { puts(cpu_usage); return 0; }
+    if (argc >= 3 && !strcmp(argv[2], "mce")) return cmd_cpu_mce(argc, argv);
+    if (argc >= 3 && !strcmp(argv[2], "status")) return cmd_cpu_status(argc, argv);
+    if (argc >= 3 && !strcmp(argv[2], "monitor")) return cmd_cpu_monitor(argc, argv);
+    if (argc >= 3 && !strcmp(argv[2], "checks")) return cmd_cpu_checks(argc, argv);
+    fprintf(stderr, "cpu: %s\n%s\n", argc >= 3 ? "unknown subcommand" : "a subcommand is needed", cpu_usage);
+    return 2;
+}
+
 #include "bench_gpucompare.h"
 
 /* gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] */
@@ -6045,7 +6858,7 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
         ct_nap(left > 1 ? 1.0 : (double)left);
     }
     for (;;) {   /* begin, with the questions the service may ask (each at most once) */
-        rc = ctune_begin_accept(&s, smu_ok, 0, accept_cur);
+        rc = ctune_begin_accept(&s, smu_ok ? ct_ans_smu : NULL, 0, accept_cur);   /* (SYNC) A now takes the exact program names the user answered for */
         if (rc == CTUNE_REFUSED && s.ask == CTUNE_ASK_SMU_TOOL && !asked_smu) {
             char r2[160] = "", b2[300] = "";
             asked_smu = 1;
@@ -7565,6 +8378,7 @@ static void ex_red(char *s)   /* SRS's redaction and this page's extra masking, 
     char *r;
     if (!srs_redact || !s) return;
     if ((r = srs_redact_text(s))) { snprintf(s, strlen(s) + 1, "%s", r); free(r); }
+    else if (errno == ENOMEM) { size_t i; for (i = 0; s[i]; i++) if (s[i] != '\n') s[i] = 'X'; return; }   /* not checked: all masked */
     ex_redact_more(s);
 }
 
@@ -7820,6 +8634,7 @@ static int cmd_explain(int argc, char **argv)
     ex_free(&own);
     return rc;
 }
+
 #endif
 
 int srs_cli_main(int argc, char **argv)
@@ -7868,18 +8683,24 @@ int srs_cli_main(int argc, char **argv)
         return srs_save(items, file);
     }
 #ifdef __linux__
+    if (!strcmp(cmd, "--memtest-engine")) return mtk_engine_main(argc, argv);   /* the Memory Test's engine child (stdin/stdout pipes) */
     {   /* the commands that load the PC: one at a time across SRS processes (bench.lock, see bench.h) */
         static const char *const load[] = { "burn", "bench", "ipi", "latency", "pi", "crypto", "prime", "cachemem", "storage",
                                             "os-latency", "compute", "work", "net", "gpu", "gpu-burn", "gpu-compare", NULL };
         int k, is_load = 0, help = 0, yes = 0, rc;
         for (k = 0; load[k]; k++) if (!strcmp(cmd, load[k])) is_load = 1;
         for (k = 2; k < argc; k++) {
-            if (!strcmp(argv[k], "-h") || !strcmp(argv[k], "--help")) help = 1;
             if (!strcmp(argv[k], "--yes") || !strcmp(argv[k], "-y")) yes = 1;
         }
+        /* help starts no load, but only as the command's sole argument: a "--help" that is an option's value must not skip the gate */
+        help = argc == 3 && (!strcmp(argv[2], "-h") || !strcmp(argv[2], "--help"));
         if (is_load && !help) {
             char who[100], what[300];
             int pid = 0;
+            if (!(argc == 3 && (!strcmp(cmd, "gpu") || !strcmp(cmd, "gpu-burn")) && !strcmp(argv[2], "--list")) && lg_blocked(!strcmp(cmd, "burn") ? LG_STRESS : !strncmp(cmd, "gpu", 3) ? LG_GPU : LG_BENCH, what, sizeof what)) {   /* 4.0: not beside a heavy load */
+                fprintf(stderr, "%s: not started - %s\n", cmd, what);
+                return 2;
+            }
             if (bench_lock_other(who, sizeof who, &pid)) {
                 snprintf(what, sizeof what, "another SRS benchmark (%s, PID %d) is running; two loads at once skew each other's results.", who, pid);
                 if (yes) fprintf(stderr, "%s: warning - %s Starting anyway (--yes).\n", cmd, what);
@@ -7905,6 +8726,7 @@ int srs_cli_main(int argc, char **argv)
     if (!strcmp(cmd, "burn")) return cmd_burn(argc, argv);
     if (!strcmp(cmd, "cycle")) return cmd_cycle(argc, argv);
     if (!strcmp(cmd, "co-search")) return cmd_co_search(argc, argv);
+    if (!strcmp(cmd, "memtest")) { srs_redact = redact_opt != 0; return cmd_memtest(argc, argv); }   /* the saved report is redacted unless --no-redact */
     if (!strcmp(cmd, "bench") || !strcmp(cmd, "ipi") || !strcmp(cmd, "latency")) return cmd_bench(argc, argv);
     if (!strcmp(cmd, "pi") || !strcmp(cmd, "crypto") || !strcmp(cmd, "prime")) return cmd_bench2(argc, argv);
     if (!strcmp(cmd, "cachemem")) return cmd_cachemem(argc, argv);
@@ -7917,6 +8739,7 @@ int srs_cli_main(int argc, char **argv)
     if (!strcmp(cmd, "gpu-burn")) return cmd_gpu_burn(argc, argv);
     if (!strcmp(cmd, "gpu-compare")) return cmd_gpu_compare(argc, argv);
     if (!strcmp(cmd, "gpu-tune") || !strcmp(cmd, "burner")) return cmd_gpu_tune(argc, argv);
+    if (!strcmp(cmd, "cpu")) return cmd_cpu(argc, argv);   /* 4.0: cpu status | monitor | checks | mce */
     if (!strcmp(cmd, "cpu-tune")) return cmd_cpu_tune(argc, argv);
     if (!strcmp(cmd, "cuda-toolkit")) return cmd_cuda_toolkit(argc, argv);
     if (!strcmp(cmd, "gpu-top") || !strcmp(cmd, "big-top")) return cmd_gpu_top(argc, argv);   /* big-top: the window's name since 2.5 */

@@ -27,6 +27,9 @@ items need the optional `ryzen_smu`, `zenergy` or `k10temp` drivers. Many pages 
 - [AMD THM registers @ second die](#amd-thm-registers--second-die) `amd-thm-1`
 - [AMD Temperatures](#amd-temperatures) `amd-tmp`
 - [CPU Table](#cpu-table) `cpu`
+- [CPU Monitor](#cpu-monitor) `cpu-monitor`
+- [Machine Checks](#machine-checks) `machine-checks`
+- [MSR Viewer](#msr-viewer) `msr-view`
 - [CPU Description](#cpu-description) `cpu-bits`
 - [CPU Clocks](#cpu-clocks) `cpu-clocks`
 - [CPU Export](#cpu-export) `cpu-export`
@@ -197,7 +200,7 @@ package and the driver gives one table, so there is nothing to show.
 
 **In plain words.** Version information about the SMU (the CPU's built-in power-management processor)
 and the `ryzen_smu` driver that talks to it. SRS shows this part without root; the root flag is for the
-SMU mailbox commands, which SRS never sends.
+SMU mailbox commands, which this page never sends.
 
 **What you see.**
 
@@ -210,7 +213,7 @@ SMU mailbox commands, which SRS never sends.
 | PM table version | Layout version of the PM table, in hex and decimal (`pm_table_version`, a binary 32-bit value) | You need this to know what each [PM table](#amd-pm-table) slot means. |
 | PM table size | Size of the PM table in bytes (`pm_table_size`, a binary 64-bit value) | Should match the table dump. |
 
-A closing note says this page is read-only and sends no SMU commands; the Core Cycler's CO read (3.2) sends one read message per core through srs-burnerd ([Core Cycler](tools.md#core-cycler)).
+A closing note says this page is read-only and sends no SMU commands. Two other features talk to the SMU through srs-burnerd, never this page: the Core Cycler's CO read (3.2) sends one read message per core ([Core Cycler](tools.md#core-cycler)), and the CO Search (4.0) writes one core's CO at a time, after the CPU agreement ([CO Search](tools.md#co-search)); A's CO path sends only RSMU 0xD5 and 0x06.
 
 **Healthy / typical values.** On the author's 7800X3D: drv_version 0.1.7, codename 20 (Raphael), mp1_if_version 2,
 pm_table_version 0x00540104 (5505284), pm_table_size 1704. A field shows `-` when the driver does not
@@ -310,6 +313,100 @@ nothing is listed.
 plus the explanatory note. The page refreshes every 2 seconds in the window.
 
 **Where Linux gets it.** `k10temp` hwmon.
+
+---
+## CPU Monitor  
+`cpu-monitor` - Linux data
+
+**In plain words.** One page that shows what the CPU is doing right now and, when it is not running as fast as it could, **what is holding it back**: a power limit, a current limit, the temperature limit, or none of them. It also shows each core's clock, voltage, temperature and boost rank. It only reads; it never changes anything and needs no root. The window refreshes it every second. (SRS 4.0.)
+
+**What you see.**
+- **What holds the CPU back** - four lines: **Package power (PPT)**, **Current (TDC)**, **Peak current (EDC)** and **Temperature (THM, Tctl)**. Each reads "value of limit unit (use %)", where use = value / limit x 100. Then **Held back by**: the limit whose use is 95 % or more, for example "PPT (142 of 142 W)"; if none is, "Not held by a power, current or temperature limit (the boost curve, Fmax or the load decides)"; if SRS cannot read the limits, "not known". The temperature limit is compared with k10temp **Tctl**, the control temperature.
+- **Clocks and policy** - the measured **base clock (eCLK)** and its factor against 100 MHz, the frequency driver (for example `amd-pstate-epp`) and the **energy performance preference** (EPP).
+- **Per core** - one row per physical core ("Core 3 (CPU 3)"): the **clock now** from cpufreq, the **effective clock**, **requested clock**, **voltage** and **temperature** from the SMU's PM table, and the core's **rank** (the CPPC preferred-core ranking, or `amd_pstate_highest_perf` when the kernel gives no ranking; `-` when neither). **Power** and **C0** (time spent running) read "not mapped": the PM table has no checked place for them yet.
+- **From the SMU PM table** - every field SRS knows for the table, one line each, then "SoC power / current" and "Memory voltage (VDDIO_MEM)" as "not mapped".
+
+**How to read the marks.** A field SRS has not yet compared with a real CPU of that kind carries **(not checked on a real CPU yet)**. A field SRS builds but will not show until that comparison reads **not read (waits for a check on a real CPU)**. The PPT, TDC, EDC and THM limits were confirmed on a Ryzen 7 7800X3D (2026-12-07) and show numbers, so **Held back by** works there; the SoC VDDP voltage is not confirmed (the BIOS says Auto) and carries the first mark. A value the table gives that makes no sense reads "out of range" and is never used for the limiter.
+
+**Clock rule.** The cpufreq "clock now" is measured (APERF/MPERF x the TSC rate), so it already includes a raised base clock (BCLK or eCLK) and is never scaled. The SMU clocks (effective, requested) are worked out by the PM table at a 100 MHz base clock (checked on a Ryzen 7 7800X3D, 2026-12-07), so they are multiplied by the measured base clock.
+
+**The PM table.** Read as your own user through the ryzen_smu driver (read-only). When it cannot be read as you, the page says "pm_table not readable as this user" and why. In a test run without a made-up folder (`SRS_RSMU_DIR`), nothing real is read: "test mode: the real CPU is never read". If the driver is missing the page says "needs the ryzen_smu driver" and shows no SMU number.
+
+**Where Linux gets it.** `/sys/devices/system/cpu/cpuN/cpufreq/` (`scaling_cur_freq`, `amd_pstate_prefcore_ranking`, `amd_pstate_highest_perf`, `energy_performance_preference`, `scaling_driver`), k10temp `temp*_input` (Tctl), the CPPC nominal frequency and TSC for the base clock, and `/sys/kernel/ryzen_smu_drv/pm_table`.
+
+---
+## Machine Checks  
+`machine-checks` - Linux data
+
+**In plain words.** A machine check is the CPU telling the kernel that its own hardware found an error: a bit that came out wrong in a cache, the memory controller or a core's execution unit. Most are **corrected** (the hardware fixed it and nothing was lost) and are only a warning sign; a few are not. This page counts every one the kernel has logged **since boot**, per core, per bank (the CPU's error-report slot for one unit) and per kind, each in plain words. It only reads the kernel log; it never changes anything. (SRS 4.0.)
+
+**What you see.**
+- **Counted** - "since boot". If the kernel log has wrapped (its oldest line is no longer the first line of the boot) it says "since the oldest kernel line still kept" instead; if more than 20 000 machine-check lines were logged it says "counts from the newest lines only". Both mean older reports are not in the counts.
+- **Corrected errors**, **Uncorrected or deferred** and **Logged but not decoded** - the totals. *Uncorrected* means the hardware could not fix it; *deferred* means bad data was found and marked, to be dealt with when something uses it. **In this version deferred errors are counted with uncorrected ones** ("(deferred errors are counted with uncorrected ones in this version)"); the two will be counted separately when the kernel-log reader reports them separately. *Logged but not decoded* is a "Machine check events logged" line that no decoded report ever followed: the kernel noted an error but did not say which core or unit, and it may have been corrected or not, so it is never counted as harmless.
+- **Per core** - "Core 3  2 corrected" for each core that had an error. A report that is not one core's (the shared L3 cache, the memory controller, other shared units, or a report that could not be tied to a core) is counted under **Not one core's** and never against the CPU that happened to be the one to report it.
+- **Per bank (unit)** - "Bank 3 (Decode Unit)  2 corrected, 1 uncorrected or deferred - the part of a core that decodes instructions". Bank numbers differ between CPU families; the unit name is what the kernel decoded.
+- **Newest reports** - up to 16, newest first, each as one sentence: "Core 3: corrected error in the Decode Unit (bank 3) - the part of a core that decodes instructions; the hardware fixed it".
+
+**Never "no errors" when the log was not fully read.** If this user may not read the kernel log (`kernel.dmesg_restrict=1`) the page says "Not checked: the kernel log cannot be read by this user" and how to read it. If the kernel log overran, it says "some kernel lines were lost: errors may have been missed". A wrapped or trimmed log is said as above. Only a log read completely, with nothing in it, says "no machine-check errors in the kernel log since boot".
+
+**Healthy / typical values.** None at all, or a single corrected error now and then. Many corrected errors in the same bank, the same core again and again, any "uncorrected or deferred" error, or errors together with crashes or freezes point to a stability problem; on a tuned PC a Curve Optimizer value, PBO setting or memory overclock that is a little too far is a common cause. A core that shows up again and again is the core to give a milder Curve Optimizer value. Errors in the Unified Memory Controller point to the memory (try the RAM at default speed, then run a memory test).
+
+**Live.** The page is a snapshot of the kernel log when it is shown. The same counts follow the log live in the CPU Tuning window while it is open, and on the command line with `sysreport-search cpu mce --follow`, which prints each new report as it arrives. Either rebuilds the counts from the whole kept log each time the log has been quiet for a second, so a burst of reports is never counted twice. On the command line `cpu mce` exits 1 when it saw errors, 3 when the kernel log was not read (or not read completely) and none were seen, and 0 only when the whole log was read and holds none.
+
+**Where Linux gets it.** `/dev/kmsg` (the kernel log), read as your own user, read only. The lines are the kernel's machine-check decoder's own (`mce:` and `[Hardware Error]` lines, from the `edac_mce_amd` module on AMD); the plain words are the ones in Problems and errors (see its entries `mce-amd-corrected` and `mce-amd-detail`).
+
+---
+## MSR Viewer  
+`msr-view` - Linux data
+
+**In plain words.** MSRs (model-specific registers) are the CPU's own settings and counters: the
+P-state table, whether boost is on, the clock counters, the machine-check banks. This page (4.0)
+reads a fixed list of them **now**, on every CPU, through SRS's GPU service, and shows each value in
+hex, with the fields MSR Setup knows decoded in plain words. Nothing is ever written to an MSR.
+
+**What you see.**
+- **CPUs read** - how many CPUs the service could read (one per `/dev/cpu/N/msr` systemd handed it).
+- One row per register: its number and name, then **one value with "(all N CPUs)"** when every CPU
+  has the same value (`0xC0010015 HWCR  0x0000000009000011 (all 16 CPUs)`), or **one value per CPU**,
+  four to a line, when they differ (`0x00000010 TSC  CPU 0 0x..., CPU 1 0x...`).
+- Under a register MSR Setup knows: its fields in plain words, the same words as on
+  [MSR Setup](#msr-setup) - "Core Performance Boost: on (HWCR CpbDis bit 25 = 0)", a P-state's MHz,
+  SVM in EFER, CPPC switched on, the CPPC levels and request, the P-state limit and status. When the
+  CPUs have different values, each distinct value is decoded with its raw value in brackets.
+- **"not readable"** - the CPU does not have that register (the read failed). It is never shown as 0.
+- When the service cannot read MSRs, one line says why, and the list from the last
+  **Run as root** (srs-root's `msrs.txt`, see [MSRs](#msrs)) is shown instead, marked as such,
+  without the rows SRS never shows (an address such as APIC_BASE, the RAPL energy counters;
+  "Registers SRS does not show (an address or the RAPL energy counters) are left out."):
+  - SRS's GPU service is not set up or not running, or is an older one (replaced at its next start);
+  - "MSR reads are not set up in SRS's GPU service (it needs systemd 253 or newer): load the msr
+    driver (Run as root does it, or `sudo modprobe msr`), then restart SRS's GPU service" - the
+    `msr` driver was not loaded when the service started, or systemd is older than 253.
+
+**The list.** Only registers with a public name (Linux's `msr-index.h` and `mce.h`), 35 of them on
+this page: TSC, PATCH_LEVEL, MPERF, APERF, MCG_CAP, MCG_STATUS, EFER, SYSCFG, HWCR, the P-state
+limit, control and status, PSTATE_DEF_0 .. 7, HW_PSTATE_STATUS, CPPC_CAP1, CPPC_ENABLE, CPPC_CAP2,
+CPPC_REQUEST and the ten named core-configuration registers (LS_CFG, IC_CFG, DC_CFG, TW_CFG,
+DR0_ADDR_MASK, FP_CFG, DE_CFG, BU_CFG2, EX_CFG, BP_CFG). The machine-check bank registers (MCA0_CTL ..
+MCA31_SYND2, 13 named ones per bank) are on the service's list too, asked one at a time; they are
+not shown here ([Machine Checks](#machine-checks) explains what the kernel logged). **Never read:**
+any register that holds a kernel or physical address (APIC_BASE, the MCA address registers, IBS,
+the system-call entry points and others), the performance counters, and the RAPL energy counters
+(0xC0010299 - 0xC001029B).
+
+**Read only when you look.** Reading an MSR wakes its CPU for a moment (the kernel runs the read
+on that CPU), which disturbs its idle state and clock readings. So the registers are read only
+when this page is made or refreshed by you: never by the CPU Monitor, a check or a timer. And SRS's GPU service reads
+each register at most once a second for each user: a refresh within the second shows the values it
+read a moment ago ("Read: up to N ms ago").
+
+**Checked on real hardware (reads only).** One PC (2026-12-06): all 16 threads were read, the 35 named registers on each, with no address register and no RAPL counter in the list. That was a read-only check; nothing was written.
+
+**Where Linux gets it.** `/dev/cpu/N/msr` (the `msr` driver). Opening it needs root's
+CAP_SYS_RAWIO, which SRS's GPU service does not have: systemd opens each file **read-only** and
+hands it to the service (`OpenFile=`, systemd 253 or newer; `DeviceAllow=char-cpu/msr r`), and
+loads the `msr` driver first (`modprobe@msr.service`). A read-only descriptor cannot write an MSR.
+On a PC where this does not work, Run as root's list is the fallback.
 
 ---
 ## CPU Table  
@@ -577,7 +674,7 @@ with `nosmt`. Frequency driver `acpi-cpufreq` on a Zen 2+ Ryzen: amd_pstate is n
 `cpu-smu` - Linux data - Needs root data
 
 **In plain words.** The same SMU version page as [AMD SMU](#amd-smu). SIV uses this item for SMU
-mailbox results; SRS shows the read-only version data and never sends mailbox commands.
+mailbox results; SRS shows the read-only version data, and this item never sends mailbox commands (the CO Search, a separate feature, does: [CO Search](tools.md#co-search)).
 
 **What you see.** Identical to [AMD SMU](#amd-smu): driver version, codename, SMU firmware version, MP1
 interface version, PM table version and size, and the read-only note.
@@ -847,7 +944,6 @@ and one column per CPU with the 64-bit value in hex (`n/a` if unreadable). The r
 
 | Name | What it holds |
 |---|---|
-| APIC_BASE | Where the interrupt controller lives; bit 8 marks the boot CPU. |
 | MPERF / APERF | Two counters: fixed-rate and actual-rate cycles. Their ratio is the true average clock. |
 | EFER | Extended features in use (64-bit mode, NX, SVM enabled). |
 | HWCR | AMD hardware configuration (boost lock, TSC behaviour ...). |
@@ -865,13 +961,11 @@ separators (`n/a` stays `n/a`), and the registers people read as numbers get ext
 | Line | What it shows |
 |---|---|
 | `APERF / MPERF` | The two clock counters' ratio: the CPU's average clock against its nominal clock since the counters began (1.000 = at the nominal clock, above 1 = boosting). Where SRS reads the nominal clock (ACPI CPPC `nominal_freq`, taken at the measured base clock on a BCLK / eCLK PC), an **average clock** line in MHz follows; SRS never guesses a clock. |
-| `CORE_ENERGY_STAT`, `PKG_ENERGY_STAT` | The energy counters also in **joules**, using the energy unit of `RAPL_PWR_UNIT` (bits 12:8, 1/2^N J; usually 1/2^16 J = 15.3 uJ). They are 32-bit counters that wrap to 0 after 2^32 units (65,536 J with 1/2^16 J), so one reading is the energy since the last wrap; MSR Setup turns two readings into watts. |
 | `current P-state`, `P-state asked for`, `highest P-state number allowed`, `current limit` | The P-state numbers in `PSTATE_STATUS`, `PSTATE_CONTROL` and `PSTATE_CURRENT_LIMIT` (P0 is the fastest; boost clocks above P0 are not counted). *Current P-state*: the one in effect now. *P-state asked for*: the last one asked for, before any limit. *Highest P-state number allowed*: the slowest one the CPU may use. *Current limit*: the fastest one it may use right now. |
 | `highest`, `nominal`, `lowest non-linear`, `lowest perf` | The four byte fields of `CPPC_CAP1`, on the CPU's own 0-255 performance scale. |
 | `max`, `min`, `desired perf`, `energy preference (EPP)` | The four byte fields of `CPPC_REQUEST`: what the OS asks for (EPP 0 = performance ... 255 = power saving). |
-| `energy unit` | `RAPL_PWR_UNIT`'s energy-status unit as 1/2^N J. |
 
-Registers made of bit fields (APIC_BASE, EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal
+Registers made of bit fields (EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal
 for completeness; their flags and fields are decoded in [MSR Setup](#msr-setup). Where the field positions come from:
 Linux's `msr-index.h` (CPPC), `intel_rapl_common.c` (the energy unit and the 32-bit counter); the P-state fields from
 AMD's *Processor Programming Reference (PPR) for AMD Family 19h Model 61h, Revision B1* (document 56713, Rev 3.05,
@@ -886,8 +980,7 @@ Under the tables, **What the registers are** explains each one in plain English 
 points at [MSR Setup](#msr-setup) for the decoded values.
 
 **Healthy / typical values.** On the author's PC most registers are identical on every CPU (EFER
-0000000000009d01, CPPC_ENABLE 1). APIC_BASE differs only on CPU-0 (the boot CPU). MPERF, APERF, energy
-counters and CPPC_CAP1 differ per CPU, which is expected.
+0000000000009d01, CPPC_ENABLE 1). MPERF, APERF and CPPC_CAP1 differ per CPU, which is expected.
 
 **Unusual values and what they suggest.** All `n/a`: the `msr` kernel module is not loaded (see
 [MSR Setup](#msr-setup)), or Secure Boot / kernel lockdown blocks MSR access.
@@ -905,6 +998,8 @@ WRMSR instructions. They hold settings and counters that normal programs never s
 read mean, in plain English. Everything comes from the root cache that **Menu > Run as root** writes
 once (`~/.cache/srs/root/msrs.txt`); SRS never writes any register.
 
+**4.0:** SRS no longer reads the RAPL energy MSRs (`RAPL_PWR_UNIT`, `CORE_ENERGY_STAT`, `PKG_ENERGY_STAT`, 0xC0010299 - 0xC001029B), the PLATYPUS rule, and Run as root removes an old `rapl.txt`. Rows an older srs-root cached are filtered out before anything is shown: no RAPL row, energy unit or watts appears in MSRs or MSR Setup, whatever the file holds (MSR Setup says "RAPL energy counters: not read (owner rule: RAPL is never read)"), and an address register (APIC_BASE) is left out the same way. Live power is on Power & Cost and Sensors > Power status.
+
 **What you see.**
 - **msr driver** - built into the kernel or a module, and whether `/dev/cpu/N/msr` is there.
 - **cpuid driver**, **Running as root now**, **Access** (root only, read through srs-root, never written).
@@ -913,10 +1008,8 @@ once (`~/.cache/srs/root/msrs.txt`); SRS never writes any register.
 - **Decoded** (CPU 0, raw hex in brackets): each **P-state** (enabled or not, and its MHz from AMD's
   PStateDef: CpuFid[7:0] / CpuDfsId[13:8] x 200), **Core Performance Boost** (HWCR CpbDis, bit 25),
   **AMD-V (SVM) in EFER** (SVME bit 12: on = the kernel or a hypervisor has enabled SVM), **CPPC**
-  (CPPC_ENABLE), the **RAPL** energy and time units, and (2.4) **Package power** and **Core power**:
-  srs-root reads the energy counters twice, one second apart (`rapl.txt`), so the page shows the watts
-  of the whole package and of each CPU while Run as root ran - a little above idle, since Run as root
-  itself was busy. Live power: Power & Cost, Sensors > Power status.
+  (CPPC_ENABLE), and the line **RAPL energy counters: not read (owner rule: RAPL is never read)**. Package power and Core power
+  (2.4 to 3.2, from `rapl.txt`) are no longer shown, even from an old file. Live power: Power & Cost, Sensors > Power status.
 - **CPPC capabilities per CPU** - CPPC_CAP1's highest, nominal, lowest nonlinear and lowest performance
   for every CPU, highest first with a rank: the CPUs the scheduler prefers (amd_pstate preferred cores).
 - Voltages are not shown: the VID encoding of newer AMD CPUs (SVI3) could not be checked.
@@ -930,8 +1023,7 @@ off. No cache: run Menu > Run as root once. `module not loaded`: srs-root loads 
 (Secure Boot) can block it.
 
 **Where Linux gets it.** `/dev/cpu/N/msr` (read by srs-root as root), `/lib/modules/<kernel>/modules.builtin`,
-the cache `~/.cache/srs/root/msrs.txt`, `rapl.txt` (AMD: PKG_ENERGY_STAT and CORE_ENERGY_STAT read twice,
-one second apart) and `collected.txt`.
+the cache `~/.cache/srs/root/msrs.txt`, `rapl.txt` (only from an older srs-root, 2.4 to 3.2; since 4.0 not made) and `collected.txt`.
 
 ---
 ## IBM/Cyrix MSRs  

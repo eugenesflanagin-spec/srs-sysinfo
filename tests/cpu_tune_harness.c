@@ -41,6 +41,7 @@ static void sess(const ctune_session *s)
     printf(",\"open\":%d,\"pub\":", s->open); jstr(s->pub);
     printf(",\"floor\":%d,\"cap\":%d,\"n\":%d,\"tools\":", s->floor, s->cap, s->n); jstr(s->tools);
     printf(",\"code\":"); jstr(s->code);
+    printf(",\"ask_tools\":"); jstr(s->ask_tools);
     printf(",\"msg\":"); jstr(s->msg);
     printf(",\"returned\":%d,\"ask\":%d,\"record_damaged\":%d,\"unsaved\":%d,\"saved_why\":", s->returned, s->ask, s->record_damaged, s->unsaved);
     jstr(s->saved_why);
@@ -94,13 +95,15 @@ int main(void)
         if (!nw) continue;
         printf("{\"cmd\":"); jstr(w[0]);
         if (!strcmp(w[0], "begin")) {
-            int ign = 0, acc = 0, fl = 0;
+            int acc = 0, fl = 0;
+            char ans[CT_TOOLS_MAX] = "";
             for (i = 1; i < nw; i++) {
-                if (!strcmp(w[i], "ignore")) ign = 1;
+                if (!strcmp(w[i], "ignore")) gtune_cpu_co_writer(ans, sizeof ans);   /* the user was shown what runs now */
+                else if (!strncmp(w[i], "answered=", 9)) snprintf(ans, sizeof ans, "%s", w[i] + 9);
                 else if (!strcmp(w[i], "accept")) acc = 1;
                 else if (!strcmp(w[i], "floor") && i + 1 < nw) fl = atoi(w[++i]);
             }
-            rc = ctune_begin_accept(s, ign, fl, acc);
+            rc = ctune_begin_accept(s, ans, fl, acc);
             printf(",\"rc\":%d", rc); sess(s);
         } else if (!strcmp(w[0], "set") && nw >= 3) {
             memset(rb, 0, sizeof *rb);
@@ -120,7 +123,7 @@ int main(void)
             printf(",\"last_have\":%d,\"last_ok\":%d,\"last_id\":", v->last_have, v->last_ok); jstr(v->last_id);
             printf(",\"last_why\":"); jstr(v->last_why);
             printf(",\"last_unsaved\":%d,\"last_saved_why\":", v->last_unsaved); jstr(v->last_saved_why);
-            printf(",\"last_unconfirmed\":%d,\"prev\":%d,\"prev_core\":%d,\"prev_co\":%d,\"prev_phase\":", v->last_unconfirmed, v->prev, v->prev_core, v->prev_co);
+            printf(",\"last_core0_unconf\":%d,\"last_unconfirmed\":%d,\"prev\":%d,\"prev_core\":%d,\"prev_co\":%d,\"prev_phase\":", v->last_core0_unconf, v->last_unconfirmed, v->prev, v->prev_core, v->prev_co);
             jstr(v->prev_phase);
             printf(",\"prev_id\":"); jstr(v->prev_id);
             printf(",\"prev_time\":"); jstr(v->prev_time);
@@ -147,6 +150,7 @@ int main(void)
             const char *h = "", *t = ctune_agreement_par(atoi(w[1]), &h);
             printf(",\"head\":"); jstr(t ? h : ""); printf(",\"text\":"); jstr(t ? t : "");
         } else if (!strcmp(w[0], "cancel")) { ctune_cancel(s); }
+        else if (!strcmp(w[0], "covered") && nw > 2) printf(",\"rc\":%d", ctune_tools_covered(w[1], w[2]));
         else if (!strcmp(w[0], "isreal") && nw > 2) printf(",\"rc\":%d", ctune_sock_is_real(w[1], w[2]));
         else if (!strcmp(w[0], "sleep") && nw > 1) usleep((useconds_t)atoi(w[1]) * 1000);
 #ifdef CTUNE_D_HARNESS

@@ -39,6 +39,7 @@
 #include "burner_profile.h"
 #include "burner_live.h"
 #include "burner_expert.h"
+#include "cpu_hwread.h"
 #include "tjson.h"
 
 #include <ftw.h>
@@ -127,6 +128,27 @@ static void make_root(void)
     put_file("sys/class/drm/card1/device/vendor", "0x1002\n", 7);
     put_file("sys/class/drm/card1/device/power/runtime_status", "active\n", 7);
     put_file("sys/class/drm/card1/device/hwmon/hwmon1/temp1_label", "junction\n", 9);
+    {   /* 4.0 chain C: a made-up Ryzen 7000 and its ryzen_smu folder, so cpu_pm_read and umc_read reach their readers; "smn" is a
+           plain scratch file here (a select lands in it and is read back), the lock file is there */
+        static const char ci[] = "vendor_id\t: AuthenticAMD\ncpu family\t: 25\nmodel\t\t: 97\n";
+        static const unsigned char ver[4] = { 0x04, 0x01, 0x54, 0x00 };
+        static float pm[426];
+        mk("sys/kernel/ryzen_smu_drv");
+        put_file("proc/cpuinfo", ci, sizeof ci - 1);
+        put_file("sys/kernel/ryzen_smu_drv/codename", "20\n", 3);
+        put_file("sys/kernel/ryzen_smu_drv/pm_table_version", ver, 4);
+        put_file("sys/kernel/ryzen_smu_drv/pm_table", pm, sizeof pm);
+        put_file("sys/kernel/ryzen_smu_drv/smn", "", 0);
+        put_file("run/srs-smn.lock", "", 0);
+    }
+    {   /* 4.0 chain C, task 11: a made-up EC (ec_sys loaded read-only), so ec_read reaches its reader */
+        static unsigned char io[256];
+        int k;
+        for (k = 0; k < 256; k++) io[k] = (unsigned char)(k ^ 0x5A);
+        mk("sys/kernel/debug/ec"); mk("sys/kernel/debug/ec/ec0"); mk("sys/module"); mk("sys/module/ec_sys"); mk("sys/module/ec_sys/parameters");
+        put_file("sys/kernel/debug/ec/ec0/io", io, sizeof io);
+        put_file("sys/module/ec_sys/parameters/write_support", "N\n", 2);
+    }
 }
 
 static const char od0[] = "OD_SCLK_OFFSET:\n300Mhz\nOD_MCLK:\n0: 676Mhz\n1: 1375MHz\nOD_VDDGFX_OFFSET:\n-110mV\nOD_RANGE:\n"
@@ -149,7 +171,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t i;
     if (size > BD_MAX_LINE + 16) return 0;
     if (!bd_parse((const char *)data, size, &rq, err, sizeof err)) {
-        if (rq.method < BDM_STATUS || (rq.method > BDM_CPU_SESSION_END && !BDM_IS_CPU_TUNE(rq.method))) abort();   /* RQ-D7: chain D's two methods */   /* (4.0 Task 7: the CPU CO session's four are the last) */
+        if (rq.method < BDM_STATUS || (rq.method > BDM_EC_READ && !BDM_IS_CPU_TUNE(rq.method))) abort();   /* (4.0: chain A's four CPU CO session methods, then chain C's four reads, ec_read the last of the enum; RQ-D7: chain D's two methods) */
         /* (4.0 Task 7) the CPU CO session: "Core N" and a value in range, never a card, a name or a message; a session named */
         if (BDM_IS_CPU(rq.method) && (rq.has_pci || rq.wake || rq.has_name || rq.co_core < 0 || rq.co_core > 255 || rq.co_value < -50 || rq.co_value > 50 ||
                                       (rq.has_co_floor && (rq.co_floor < -50 || rq.co_floor > 0)) || (rq.ignore_smu_tool != 0 && rq.ignore_smu_tool != 1))) abort();
@@ -158,6 +180,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if ((rq.accept_current != 0 && rq.accept_current != 1) || (rq.accept_current && rq.method != BDM_CPU_SESSION_BEGIN)) abort();   /* (Task 8 fix round 1) */
         if (!BDM_IS_CPU(rq.method) && ((rq.co_core && rq.method != BDM_CPU_BOOST_SET) || rq.co_value || rq.has_co_floor ||
                                        (rq.ignore_smu_tool && rq.method != BDM_CPU_LIMITS_SET))) abort();   /* RQ-D7: a core goes with cpu_boost_set, ignore_smu_tool with cpu_limits_set */
+        /* 4.0 chain C: the four hardware reads name no card, no session, nothing to wake; umc_read names a channel 0 .. 15 and
+           nothing else; no other request carries a channel */
+        if (BDM_IS_HWREAD(rq.method) && (rq.has_pci || rq.wake || rq.has_session || rq.has_name || rq.want.override_lact)) abort();
+        if (rq.method == BDM_UMC_READ && (!rq.has_channel || rq.channel < 0 || rq.channel > BD_UMC_MAX_CHANNEL)) abort();
+        if (rq.method != BDM_UMC_READ && (rq.has_channel || rq.channel)) abort();
+        /* task 10: only msr_read carries an MSR, and only one of the allow-list - never a denied one (RAPL, an address) */
+        if (rq.has_msr && (rq.method != BDM_MSR_READ || !chr_msr_allowed(rq.msr) || chr_msr_denied(rq.msr) || !chr_msr_name(rq.msr))) abort();
+        if (!rq.has_msr && rq.msr) abort();
+        /* task 11: ec_read carries no field at all (never a register, a bank or a value) */
+        if (rq.method == BDM_EC_READ && (rq.has_channel || rq.has_msr || rq.has_pci || rq.wake || rq.has_session || rq.has_name)) abort();
         {   /* RQ-D7, chain D's own checks (Task 7): cpu_boost_set / cpu_limits_set name a session, never a card, a name or a CO; each field in its range */
             int li, anylim = 0;
             for (li = 0; li < CS_LIM_N; li++) anylim |= rq.has_lim[li];

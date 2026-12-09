@@ -595,6 +595,7 @@ static int activated_fd(void)
     int fd = 3, yes = 0;
     socklen_t l = sizeof yes;
     if (!pid || !fds || atol(pid) != (long)getpid()) return -1;
+    fds = bhr_take_open_files(fds, getenv("LISTEN_FDNAMES"));
     unsetenv("LISTEN_PID"); unsetenv("LISTEN_FDS"); unsetenv("LISTEN_FDNAMES");
     if (strcmp(fds, "1")) { logf_("systemd handed over %s sockets; srs-burnerd expects exactly one", fds); return -2; }
     if (fstat(fd, &st) || !S_ISSOCK(st.st_mode) || getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &yes, &l) || !yes) {
@@ -1358,7 +1359,7 @@ static void print_agreement(FILE *f)
 
 _Static_assert(BD_CPU_AGREEMENT_VERSION == CPU_AGREEMENT_VERSION, "the service and the window must show and require the same CPU agreement");
 
-/* (3.3, Task 6) the CPU agreement: DRAFT until the owner approves it (cpu_agree.h) */
+/* (3.3, Task 6) the CPU agreement (cpu_agree.h; version 1, approved by the owner 2026-12-08) */
 static void print_cpu_agreement(FILE *f)
 {
     int i;
@@ -1974,7 +1975,7 @@ static void usage(FILE *f)
         "      --accept-agreement=V\n"
         "                     accept the GPU tuning agreement (V = %d, the version this build shows): unlocks changes\n"
         "      --accept-cpu-agreement=V\n"
-        "                     accept the CPU CO agreement (V = %d, the version this build shows; a DRAFT text until approved): writes\n"
+        "                     accept the CPU CO agreement (V = %d, the version this build shows): writes\n"
         "                     the CPU file. Alone it leaves GPU tuning as it was and switches no program off\n"
         "  --remove           switch the service off and remove its settings and the start-up profile it keeps\n"
         "                     (--user NAME: only that user, and that user's start-up profile)\n"
@@ -1983,7 +1984,7 @@ static void usage(FILE *f)
         "                     (default 0), cpu-co-floor=N (-50 .. 0, default %d; the CPU file), or NAME=default; as root.\n"
         "      --i-accept-the-risk   needed to move a limit past its default (a strong warning is shown)\n"
         "  --agreement        print the GPU tuning agreement\n"
-        "  --cpu-agreement    print the CPU CO agreement (a draft)\n"
+        "  --cpu-agreement    print the CPU CO agreement\n"
         "  --cpu-agreement-version\n"
         "                     print the CPU agreement's version number\n"
         "  --limits           print the limits in force\n"

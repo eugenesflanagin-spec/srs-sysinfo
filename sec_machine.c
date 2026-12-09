@@ -14,6 +14,8 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
+#include "cpu_pm.h"   /* 4.0: the PM table reader (SRS_RSMU_DIR, never the real driver in a test) */
+#include "cpu_hwread.h"   /* 4.0 chain C: the UMC Registers item through SRS's GPU service */
 #include "srs.h"   /* plat_test_path (tests on a made-up "/") */
 #include "runenv.h"
 #include "mem_timings.h"
@@ -3052,21 +3054,22 @@ static void mt_pmt_read(mt_pmt *p)
         { 0x621100, 0xFFFF00, 0x11C, 0x12C, 0x13C, 0xD8, 0x434, 0x40C, 0x414, 0xC0, 0 },   /* Ryzen 9000 (Granite Ridge), 1 CCD */
         { 0x621200, 0xFFFF00, 0x11C, 0x12C, 0x13C, 0xD8, 0x434, 0x40C, 0x414, 0xC0, 0 },   /* 2 CCDs */
     };
-    const char *dir = getenv("SRS_RSMU_DIR");
-    char path[600];
+    char why[200];
+    const char *dir = cpm_report_dir(why, sizeof why);   /* 4.0: SRS_RSMU_DIR, and never the real driver in a test */
     unsigned char *t = NULL;
     int n, i;
     unsigned ver = 0;
-    FILE *f;
+    ssize_t got;
     memset(p, 0, sizeof *p);
-    if (!dir || !*dir) dir = "/sys/kernel/ryzen_smu_drv";
-    snprintf(path, sizeof path, "%s/pm_table_version", dir);
-    if (!(f = fopen(path, "rb"))) return;
-    if (fread(&ver, 1, 4, f) != 4) ver = 0;
-    fclose(f);
+    if (!dir) return;
+    got = cpm_read_file(dir, "pm_table_version", &ver, 4);
+    if (got < 0) return;
+    if (got != 4) ver = 0;
     p->ver = ver;
-    snprintf(path, sizeof path, "%s/pm_table", dir);
-    if ((n = rd_all(path, (char **)&t)) <= 0) { free(t); return; }
+    if (!(t = malloc(65536))) return;
+    got = cpm_read_file(dir, "pm_table", t, 65536);   /* open / read, as rd_all read the whole file */
+    n = (int)got;
+    if (n <= 0) { free(t); return; }
     for (i = 0; i < (int)(sizeof L / sizeof L[0]); i++)
         if ((ver & L[i].mask) == L[i].v && n >= L[i].vddp + 4) {
 #define PF(dst, off) do { if ((off) >= 0 && (off) + 4 <= n) memcpy(&(dst), t + (off), 4); } while (0)
@@ -3396,6 +3399,121 @@ static void s_mem_tweak(srs_out *o)
     so_board_footer(o);
 }
 
+/* [umc-regs] 4.0 (chain C, task 9): the memory controller's (UMC) NAMED registers of each channel, read by SRS's GPU service
+   (srs-burnerd umc_read: SRS names a channel, never an address; cpu_hwread.c chr_umc_named is the only list read - ruling C1-5,
+   no whole-range grid). A word whose two reads disagreed three times is marked, never shown as a number. It renders on the GTK
+   main thread: each channel waits at most CHR_ITEM_WAIT_MS (fix round 1), then says "try again" */
+static void s_umc_regs(srs_out *o)
+{
+    chr_umc u;
+    chr_status st;
+    int ch, nch = 2, i, shown = 0;
+    so_head(o, "UMC Registers");
+    so_note(o, "The AMD memory controller's (UMC) registers that have a public name, per memory channel (4.0). SRS's GPU service "
+               "reads them through the ryzen_smu driver's SMN interface: it only selects a register (a 4-byte request) and reads it "
+               "back, each word twice; it never writes one. Only named registers are read (ZenStates-Core's DDR5 list and Linux's "
+               "EDAC names), never the words between them. 0x50000 .. 0x50030 are the DIMMs' address map, not an error address.");
+    so_note(o, "Channels: SRS's GPU service offers 2 on Ryzen 7000 / 9000 desktop (AM5); srs-root's Memory Timings read tries 0-3 "
+               "and keeps what answers.");
+    for (ch = 0; ch < nch && ch < CHR_UMC_MAXCH; ch++) {
+        char t[80], off[16], v[16];
+        if (chr_umc_read_within(ch, CHR_ITEM_WAIT_MS, &u, &st)) {
+            so_kv(o, ch ? "Next channel" : "Not read", C_ORANGE, st.why);
+            break;
+        }
+        if (u.nch > 0) nch = u.nch;
+        if (shown++) so_par(o);
+        snprintf(t, sizeof t, "Channel %d", ch);
+        so_b(o, C_VALUE, t);
+        so_par(o);
+        if (u.age_ms > 0) so_note(o, "(from SRS's GPU service's reading of under a second ago)");
+        so_row(o, 4, (const char *const[]){ "Register", "Offset", "Value", "Field names (ZenStates-Core)" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL });
+        for (i = 0; i < u.n; i++) {
+            const chr_umc_reg *r = chr_umc_reg_of(u.off[i]);
+            snprintf(off, sizeof off, "0x%05X", u.off[i]);
+            if (u.ok[i]) snprintf(v, sizeof v, "0x%08X", u.v[i]);
+            so_row(o, 4, (const char *const[]){ r ? r->name : "-", off, u.ok[i] ? v : "changed while being read", r && r->fields[0] ? r->fields : "-" },
+                   (const int[]){ C_LABEL, C_GRAY, u.ok[i] ? C_VALUE : C_ORANGE, C_GRAY });
+        }
+    }
+}
+
+/* [ec-live] 4.0 (chain C, task 11): the embedded controller's 256 registers, live, read by SRS's GPU service (srs-burnerd ec_read;
+   ec_sys loaded read-only by `pkexec srs-root --ec-sys load`). SRS never writes the EC - not even the bank register 0xFF, which belongs
+   to the board's own EC driver: the page shows whichever bank the EC is on. On each Refresh in the same SRS process the registers
+   that changed since the previous reading are listed and marked (a cached reading of under a second ago keeps the last marks). It
+   renders on the GTK main thread: it waits at most CHR_EC_ITEM_WAIT_MS. When the service cannot read it, srs-root's one-shot ec.bin
+   (Options > Read the embedded controller) is shown instead, labelled not live. Whenever srs-root's marker says SRS loaded ec_sys,
+   the page ends with the line that tells how to unload it (owner answer Q6) */
+static void ec_grid(srs_out *o, const unsigned char *b, int n, const unsigned char *mark)
+{
+    char line[120];
+    int r, k, p;
+    p = snprintf(line, sizeof line, "     ");   /* fixed columns: " XX " or " XX*" (changed) */
+    for (k = 0; k < 16; k++) p += snprintf(line + p, sizeof line - (size_t)p, " %02X ", k);
+    so_m(o, C_LABEL, line); so_par(o);
+    for (r = 0; r < n; r += 16) {
+        p = snprintf(line, sizeof line, "0x%02X ", r);
+        for (k = 0; k < 16 && r + k < n; k++)
+            p += snprintf(line + p, sizeof line - (size_t)p, " %02X%c", b[r + k], mark && mark[r + k] ? '*' : ' ');
+        so_m(o, C_VALUE, line); so_par(o);
+    }
+}
+
+static void s_ec_live(srs_out *o)
+{
+    static unsigned char prev[256], was[256], changed[256];   /* was: the values before the reading that changed them */
+    static int have_prev, nchanged;
+    chr_ec e;
+    chr_status st;
+    so_head(o, "EC Registers (live)");
+    so_note(o, "The embedded controller's (EC) 256 registers as they are now (4.0): fans, temperatures, battery and keyboard state, "
+               "whatever the board maker put there. SRS's GPU service reads them through the kernel's ec_sys module, loaded read-only; "
+               "SRS never writes the EC and never switches its register bank (register 0xFF): it shows whichever bank the EC is on. "
+               "Refresh to read again: the registers that changed since the last reading are listed and marked with *.");
+    if (chr_ec_read_within(CHR_EC_ITEM_WAIT_MS, &e, &st)) {
+        const char *ef = so_root_file("ec.bin");
+        char *d = NULL;
+        int n = ef ? rd_all(ef, &d) : -1;
+        so_kv(o, "Not read", C_ORANGE, st.why);
+        if (strstr(st.why, "(ec_sys) is not loaded")) so_kv(o, "Load it", C_TEAL, CHR_EC_LOAD_CMD);
+        so_par(o);
+        if (n > 0) {
+            so_b(o, C_VALUE, "EC registers - not live: from the last Run as root");
+            so_par(o);
+            ec_grid(o, (const unsigned char *)d, n < 256 ? n : 256, NULL);
+        } else so_note(o, "There is no EC copy from Run as root either (Menu > Options > Read the embedded controller, then Run as root).");
+        free(d);
+    } else {
+        int i, fresh = e.age_ms == 0;
+        so_kv(o, "Write support", e.write_support == 1 ? C_ORANGE : e.write_support == 0 ? C_VALUE : C_GRAY,
+              e.write_support == 1 ? "ON (ec_sys allows writing)" : e.write_support == 0 ? "off (ec_sys was loaded read-only)" : "not known");
+        if (e.write_support == 1) so_kv(o, "Warning", C_ORANGE, CHR_EC_WARNING);
+        if (!fresh) so_kvf(o, "Read", C_GRAY, "%d ms ago (SRS's GPU service reads the EC at most once a second)", e.age_ms);
+        if (fresh) {   /* a new reading: compare it with the last one of this SRS process */
+            nchanged = 0;
+            for (i = 0; i < 256; i++) { changed[i] = have_prev && prev[i] != e.b[i]; nchanged += changed[i]; }
+            memcpy(was, prev, sizeof was);
+        }
+        so_par(o);
+        ec_grid(o, e.b, 256, changed);
+        so_par(o);
+        so_kv(o, "0xFF", C_GRAY, "bank register: SRS only reads it");
+        if (!have_prev) so_note(o, "Refresh to see which registers change.");
+        else if (!nchanged) so_kv(o, "Changed since the last read", C_VALUE, "none");
+        else {
+            char line[400];
+            int p = 0, shown = 0;
+            for (i = 0; i < 256 && shown < 24; i++)
+                if (changed[i]) { p += snprintf(line + p, sizeof line - (size_t)p, "%s0x%02X: %02X -> %02X", shown ? ", " : "", i, was[i], e.b[i]); shown++; }
+            if (nchanged > shown) snprintf(line + p, sizeof line - (size_t)p, ", and %d more", nchanged - shown);
+            so_kv(o, "Changed since the last read", C_ORANGE, line);
+        }
+        if (fresh) { memcpy(prev, e.b, sizeof prev); have_prev = 1; }
+    }
+    if (chr_ec_loaded_by_srs(NULL, 0)) { so_par(o); so_m(o, C_ORANGE, CHR_EC_UNLOAD_LINE); so_par(o); }
+}
+
 /* ======================================================================
  * table
  * ====================================================================== */
@@ -3410,6 +3528,7 @@ const srs_item sec_machine[] = {
     { "spd-temp", "hardware", "SPD thermal", B_LINUX, 0, "/sys/class/hwmon (spd5118) temp1_*", s_spd_temp, 2000, "machine" },
     { "memory", "hardware", "Memory", B_LINUX, 0, "/proc/meminfo; /sys/devices/system/memory; edac", s_memory, 1000, "machine" },
     { "mem-tweak", "hardware", "Memory timings", B_LINUX, 1, "umc.txt cache (srs-root, ryzen_smu SMN reads); ryzen_smu pm_table; spd5118 eeprom", s_mem_tweak, 0, "machine" },
+    { "umc-regs", "hardware", "UMC Registers", B_LINUX, 0, "srs-burnerd umc_read (ryzen_smu SMN select and read, named registers only; read-only)", s_umc_regs, 0, "machine" },
     { "physical", "hardware", "Physical memory map", B_LINUX, 0, "/sys/firmware/memmap; iomem.txt cache", s_physical, 0, "machine" },
     { "bios-make", "hardware", "BIOS maker", B_LINUX, 0, "/sys/class/dmi/id/bios_*; dmidecode.txt cache", s_bios_make, 0, "machine" },
     { "bios-tables", "hardware", "BIOS / SMBIOS tables", B_LINUX, 1, "/sys/firmware/dmi/tables (sizes); dmidecode.txt cache", s_bios_tables, 0, "machine" },
@@ -3433,6 +3552,7 @@ const srs_item sec_machine[] = {
     { "acpi-wmi", "hardware", "ACPI WMI (PNP0C14) methods", B_LINUX, 0, "/sys/bus/wmi/devices", s_acpi_wmi, 0, "machine" },
     { "acpi-pdx", "hardware", "ACPI extension (PDX)", B_LINUX, 0, "/sys/bus/acpi/devices (vendor HIDs)", s_acpi_pdx, 0, "machine" },
     { "acpi-ec", "hardware", "ACPI embedded controller", B_LINUX, 1, "/sys/bus/acpi/devices/PNP0C09:00; ec.bin (opt-in, srs-root with ec_sys read-only)", s_acpi_ec, 0, "machine" },
+    { "ec-live", "hardware", "EC Registers (live)", B_LINUX, 0, "srs-burnerd ec_read (ec_sys debugfs io, read only; srs-root --ec-sys load); ec.bin (srs-root) when not readable", s_ec_live, 0, "machine" },
     { "acpi-eval", "hardware", "ACPI method evaluation", B_LINUX, 1, "Tools > ACPI method evaluation (acpi_call, as root); acpi-calls.txt log", s_acpi_eval, 0, "machine" },
     { "acpi-methods", "hardware", "ACPI methods", B_LINUX, 1, "acpi-tables/DSDT, SSDT* cache (AML MethodOp scan)", s_acpi_methods, 0, "machine" },
     { "acpi-ipf", "hardware", "ACPI IPF (Intel Platform Framework) methods", B_ABSENT, 0, "/sys/bus/acpi/devices (probe INTC1040-1043)", s_acpi_ipf, 0, "machine" },

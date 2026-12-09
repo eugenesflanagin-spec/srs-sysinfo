@@ -11,6 +11,12 @@ Documentation=man:srs-burnerd(8)
 Requires=srs-burnerd.socket
 # ordering only: LACT, when it is installed, is up before this service looks at the cards
 After=srs-burnerd.socket lactd.service
+# 4.0 chain C (msr_read, see the block in [Service]): the msr driver is loaded before this service starts, because systemd drops
+# DeviceAllow=char-cpu/msr silently when "cpu/msr" is not in /proc/devices at the start (systemd.resource-control(5) advises
+# exactly this). Wants= only: without modprobe@.service, or when msr cannot load, the service starts anyway and msr_read says how
+# to fix it.
+Wants=modprobe@msr.service
+After=modprobe@msr.service
 
 [Service]
 Type=notify
@@ -20,12 +26,13 @@ Restart=on-failure
 RestartSec=2
 UMask=0077
 # Hardening. Capabilities: NONE (on a PC with an NVIDIA card and an accepted agreement the drop-in below adds one). The
-# service writes only these files of an AMD card: its OverDrive table pp_od_clk_voltage, hwmon power1_cap and three
-# OverDrive fan files (gpu_od/fan_ctrl/fan_curve, fan_zero_rpm_enable and fan_zero_rpm_stop_temperature, see
-# ReadWritePaths= below). All of them are owned by root with mode 0644 (the fan files checked with stat on an
+# service writes only the files listed in the ReadWritePaths= blocks below; each block's comment says what it adds. The
+# AMD card's block: its OverDrive table pp_od_clk_voltage, hwmon power1_cap and three OverDrive fan files
+# (gpu_od/fan_ctrl/fan_curve, fan_zero_rpm_enable and fan_zero_rpm_stop_temperature). All the files are owned by root
+# with mode 0644 (the AMD card's fan files checked with stat on an
 # RX 9070 XT, Linux 7.4), so root may write them without CAP_DAC_OVERRIDE, and the amdgpu driver's store functions make
 # no capability check of their own (amdgpu_pm.c, Linux 7.4). (Not yet confirmed on a running unit.) It reads /sys, /proc
-# (LACT's process name, the boot's id) and its two files in /etc/srs-burner; besides the cards it writes only its state
+# (LACT's process name, the boot's id) and its files in /etc/srs-burner; besides those blocks it writes only its state
 # folder: /etc stays read-only (set-up and --set-limit run outside this unit, through pkexec).
 NoNewPrivileges=yes
 CapabilityBoundingSet=
@@ -57,8 +64,8 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # power1_cap there, never pwm1 or pwm1_enable). systemd resolves the link /sys/class/drm/cardN/device once, when the service starts, to the card's
 # folder in the PCI tree and binds those paths writable; a card number with no card (or no such file or folder)
 # is skipped ("-"). Everything else stays read-only: the rest of the card's PCI folder (config, remove, reset, rom,
-# power, the other files of gpu_od, which srs-burnerd only reads), the other PCI devices, and the CPU (but for the two
-# ryzen_smu command files below), memory, ACPI (LNXSYSTM), PNP, PMU, IOMMU, platform and virtual folders. (A card number that belongs to a firmware
+# power, the other files of gpu_od, which srs-burnerd only reads), the other PCI devices, and the CPU (but for the files
+# the ReadWritePaths= blocks list), memory, ACPI (LNXSYSTM), PNP, PMU, IOMMU, platform and virtual folders. (A card number that belongs to a firmware
 # framebuffer, not a PCI card, normally has neither; srs-burnerd writes these files only on AMD PCI cards - an NVIDIA card
 # is changed through NVML, see below.) A card that appears
 # after the start is not writable until the service starts again. systemd does not expand patterns such as pci*
@@ -85,18 +92,302 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # and chroot removed by ~@privileged) and RestrictNamespaces=yes. So while the NVIDIA drop-in exists, NEVER add @mount to
 # SystemCallFilter=, NEVER remove the SystemCallFilter=~@privileged line and NEVER remove RestrictNamespaces=yes
 # (tests/burnerd-nvidia-test.sh checks these lines).
-# 3.2 (cpu_co_read, the Core Cycler's CO column): the ryzen_smu driver's two command files, smu_args and rsmu_cmd (root,
-# mode 0644, like the cards' files: no capability needed). srs-burnerd writes there ONLY the read message of its own
-# per-family table (cpu_smu.c: RSMU 0xD5 on Zen 4 Raphael), one core's mask at a time, and reads the answer back; it
-# never sends a CO write (SRS 3.2 has none). "-": skipped when the driver is not loaded when the service starts. The
+# The CPU's Curve Optimizer (3.2 reads it for the Core Cycler's CO column; 4.0 adds the CO Search's one write): the ryzen_smu
+# driver's two command files, smu_args and rsmu_cmd (root, mode 0644, like the cards' files: no capability needed). Through
+# them A's CO path writes only RSMU 0xD5 (read one core's CO) and 0x06 (set one core's CO), one core's mask at a time, each
+# set read back on every core (cpu_smu.c; the never-list and the per-codename table are checked first). "-": skipped when the
+# driver is not loaded when the service starts. The
 # service keeps running once started (an idle connection is closed, the service is not), so a driver loaded later (a
 # modprobe, a DKMS update) is writable only after "sudo systemctl restart srs-burnerd.service" or a restart of the PC;
 # until then the CO read says so ("read-only here: the ryzen_smu driver was loaded after SRS's GPU service started -
-# restart it once ..."). mp1_smu_cmd, hsmp_smu_cmd, smn and pm_table stay read-only. (One
+# restart it once ..."). mp1_smu_cmd, hsmp_smu_cmd and pm_table stay read-only; smn: see chain C's block below. (One
 # ReadWritePaths= line: they are its last two entries.)
 # The kernel's tunables under /proc are read-only as ProtectKernelTunables= would make them.
 ReadOnlyPaths=/sys /proc/sys /proc/sysrq-trigger -/proc/irq -/proc/acpi -/proc/fs -/proc/bus
 ReadWritePaths=-/sys/class/drm/card0/device/pp_od_clk_voltage -/sys/class/drm/card0/device/hwmon -/sys/class/drm/card0/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card0/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card0/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card1/device/pp_od_clk_voltage -/sys/class/drm/card1/device/hwmon -/sys/class/drm/card1/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card1/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card1/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card2/device/pp_od_clk_voltage -/sys/class/drm/card2/device/hwmon -/sys/class/drm/card2/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card2/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card2/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card3/device/pp_od_clk_voltage -/sys/class/drm/card3/device/hwmon -/sys/class/drm/card3/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card3/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card3/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card4/device/pp_od_clk_voltage -/sys/class/drm/card4/device/hwmon -/sys/class/drm/card4/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card4/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card4/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card5/device/pp_od_clk_voltage -/sys/class/drm/card5/device/hwmon -/sys/class/drm/card5/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card5/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card5/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card6/device/pp_od_clk_voltage -/sys/class/drm/card6/device/hwmon -/sys/class/drm/card6/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card6/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card6/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card7/device/pp_od_clk_voltage -/sys/class/drm/card7/device/hwmon -/sys/class/drm/card7/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card7/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card7/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card8/device/pp_od_clk_voltage -/sys/class/drm/card8/device/hwmon -/sys/class/drm/card8/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card8/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card8/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card9/device/pp_od_clk_voltage -/sys/class/drm/card9/device/hwmon -/sys/class/drm/card9/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card9/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card9/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card10/device/pp_od_clk_voltage -/sys/class/drm/card10/device/hwmon -/sys/class/drm/card10/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card10/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card10/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card11/device/pp_od_clk_voltage -/sys/class/drm/card11/device/hwmon -/sys/class/drm/card11/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card11/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card11/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card12/device/pp_od_clk_voltage -/sys/class/drm/card12/device/hwmon -/sys/class/drm/card12/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card12/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card12/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card13/device/pp_od_clk_voltage -/sys/class/drm/card13/device/hwmon -/sys/class/drm/card13/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card13/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card13/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card14/device/pp_od_clk_voltage -/sys/class/drm/card14/device/hwmon -/sys/class/drm/card14/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card14/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card14/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card15/device/pp_od_clk_voltage -/sys/class/drm/card15/device/hwmon -/sys/class/drm/card15/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card15/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card15/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/kernel/ryzen_smu_drv/smu_args -/sys/kernel/ryzen_smu_drv/rsmu_cmd
+# 4.0 chain C (umc_read, the UMC Registers item; read only): the ryzen_smu driver's smn file (root, mode 0644, like the two
+# above: no capability needed).
+# 4-byte writes only (a select); an 8-byte write would be a real SMN write, and srs-burnerd has no code path that makes one: burnerd_hwread.c bhr_smn_read32
+# It selects only the named memory-controller registers of
+# cpu_hwread.c (the client names a channel, never an address), each read twice, one SMN user at a time with srs-root: first
+# srs-root's lock file /run/srs-smn.lock (opened read-only for flock, so ProtectSystem=strict's read-only /run is enough; made
+# by the srs-smn.conf tmpfiles entry), then its own SMU lock. "-": skipped when the driver is not loaded when the service starts
+# (umc_read then says "read-only here: ... restart it once"). Its own line: systemd merges ReadWritePaths= lines, so 3.2's
+# line above stays as it was.
+ReadWritePaths=-/sys/kernel/ryzen_smu_drv/smn
+# 4.0 chain C (msr_read, the MSR Viewer item; read only): the msr driver's file of each CPU, /dev/cpu/N/msr, N = 0 .. 255.
+# Opening it needs CAP_SYS_RAWIO (the kernel checks it in msr_open, at open only), which this service does not have and never
+# gets. So systemd opens each file READ-ONLY (OpenFile=, systemd 253 or newer) and hands the descriptors over, named msrN;
+# srs-burnerd keeps only a descriptor named msrN that is char 202:N opened read-only, closes anything else, and reads only the
+# MSRs of its own compiled list (cpu_hwread.c: named MSRs only; never one that holds a kernel or physical address, never the
+# RAPL energy counters). A read-only descriptor cannot write an MSR (the kernel refuses a write on it with EBADF). "graceful":
+# a CPU that does not exist, or the msr driver not loaded, is skipped; msr_read then says "load the msr driver ..., then restart
+# SRS's GPU service". On an older systemd the OpenFile= lines are unknown keys that systemd logs and ignores.
+# DeviceAllow=char-cpu/msr r: systemd opens these files from inside this unit's cgroup, whose device policy (closed, from
+# PrivateDevices=yes) would refuse char 202:N. "r" allows reading only and adds no capability; the private /dev still has no
+# msr node, so the service cannot open one itself.
+DeviceAllow=char-cpu/msr r
+OpenFile=/dev/cpu/0/msr:msr0:read-only,graceful
+OpenFile=/dev/cpu/1/msr:msr1:read-only,graceful
+OpenFile=/dev/cpu/2/msr:msr2:read-only,graceful
+OpenFile=/dev/cpu/3/msr:msr3:read-only,graceful
+OpenFile=/dev/cpu/4/msr:msr4:read-only,graceful
+OpenFile=/dev/cpu/5/msr:msr5:read-only,graceful
+OpenFile=/dev/cpu/6/msr:msr6:read-only,graceful
+OpenFile=/dev/cpu/7/msr:msr7:read-only,graceful
+OpenFile=/dev/cpu/8/msr:msr8:read-only,graceful
+OpenFile=/dev/cpu/9/msr:msr9:read-only,graceful
+OpenFile=/dev/cpu/10/msr:msr10:read-only,graceful
+OpenFile=/dev/cpu/11/msr:msr11:read-only,graceful
+OpenFile=/dev/cpu/12/msr:msr12:read-only,graceful
+OpenFile=/dev/cpu/13/msr:msr13:read-only,graceful
+OpenFile=/dev/cpu/14/msr:msr14:read-only,graceful
+OpenFile=/dev/cpu/15/msr:msr15:read-only,graceful
+OpenFile=/dev/cpu/16/msr:msr16:read-only,graceful
+OpenFile=/dev/cpu/17/msr:msr17:read-only,graceful
+OpenFile=/dev/cpu/18/msr:msr18:read-only,graceful
+OpenFile=/dev/cpu/19/msr:msr19:read-only,graceful
+OpenFile=/dev/cpu/20/msr:msr20:read-only,graceful
+OpenFile=/dev/cpu/21/msr:msr21:read-only,graceful
+OpenFile=/dev/cpu/22/msr:msr22:read-only,graceful
+OpenFile=/dev/cpu/23/msr:msr23:read-only,graceful
+OpenFile=/dev/cpu/24/msr:msr24:read-only,graceful
+OpenFile=/dev/cpu/25/msr:msr25:read-only,graceful
+OpenFile=/dev/cpu/26/msr:msr26:read-only,graceful
+OpenFile=/dev/cpu/27/msr:msr27:read-only,graceful
+OpenFile=/dev/cpu/28/msr:msr28:read-only,graceful
+OpenFile=/dev/cpu/29/msr:msr29:read-only,graceful
+OpenFile=/dev/cpu/30/msr:msr30:read-only,graceful
+OpenFile=/dev/cpu/31/msr:msr31:read-only,graceful
+OpenFile=/dev/cpu/32/msr:msr32:read-only,graceful
+OpenFile=/dev/cpu/33/msr:msr33:read-only,graceful
+OpenFile=/dev/cpu/34/msr:msr34:read-only,graceful
+OpenFile=/dev/cpu/35/msr:msr35:read-only,graceful
+OpenFile=/dev/cpu/36/msr:msr36:read-only,graceful
+OpenFile=/dev/cpu/37/msr:msr37:read-only,graceful
+OpenFile=/dev/cpu/38/msr:msr38:read-only,graceful
+OpenFile=/dev/cpu/39/msr:msr39:read-only,graceful
+OpenFile=/dev/cpu/40/msr:msr40:read-only,graceful
+OpenFile=/dev/cpu/41/msr:msr41:read-only,graceful
+OpenFile=/dev/cpu/42/msr:msr42:read-only,graceful
+OpenFile=/dev/cpu/43/msr:msr43:read-only,graceful
+OpenFile=/dev/cpu/44/msr:msr44:read-only,graceful
+OpenFile=/dev/cpu/45/msr:msr45:read-only,graceful
+OpenFile=/dev/cpu/46/msr:msr46:read-only,graceful
+OpenFile=/dev/cpu/47/msr:msr47:read-only,graceful
+OpenFile=/dev/cpu/48/msr:msr48:read-only,graceful
+OpenFile=/dev/cpu/49/msr:msr49:read-only,graceful
+OpenFile=/dev/cpu/50/msr:msr50:read-only,graceful
+OpenFile=/dev/cpu/51/msr:msr51:read-only,graceful
+OpenFile=/dev/cpu/52/msr:msr52:read-only,graceful
+OpenFile=/dev/cpu/53/msr:msr53:read-only,graceful
+OpenFile=/dev/cpu/54/msr:msr54:read-only,graceful
+OpenFile=/dev/cpu/55/msr:msr55:read-only,graceful
+OpenFile=/dev/cpu/56/msr:msr56:read-only,graceful
+OpenFile=/dev/cpu/57/msr:msr57:read-only,graceful
+OpenFile=/dev/cpu/58/msr:msr58:read-only,graceful
+OpenFile=/dev/cpu/59/msr:msr59:read-only,graceful
+OpenFile=/dev/cpu/60/msr:msr60:read-only,graceful
+OpenFile=/dev/cpu/61/msr:msr61:read-only,graceful
+OpenFile=/dev/cpu/62/msr:msr62:read-only,graceful
+OpenFile=/dev/cpu/63/msr:msr63:read-only,graceful
+OpenFile=/dev/cpu/64/msr:msr64:read-only,graceful
+OpenFile=/dev/cpu/65/msr:msr65:read-only,graceful
+OpenFile=/dev/cpu/66/msr:msr66:read-only,graceful
+OpenFile=/dev/cpu/67/msr:msr67:read-only,graceful
+OpenFile=/dev/cpu/68/msr:msr68:read-only,graceful
+OpenFile=/dev/cpu/69/msr:msr69:read-only,graceful
+OpenFile=/dev/cpu/70/msr:msr70:read-only,graceful
+OpenFile=/dev/cpu/71/msr:msr71:read-only,graceful
+OpenFile=/dev/cpu/72/msr:msr72:read-only,graceful
+OpenFile=/dev/cpu/73/msr:msr73:read-only,graceful
+OpenFile=/dev/cpu/74/msr:msr74:read-only,graceful
+OpenFile=/dev/cpu/75/msr:msr75:read-only,graceful
+OpenFile=/dev/cpu/76/msr:msr76:read-only,graceful
+OpenFile=/dev/cpu/77/msr:msr77:read-only,graceful
+OpenFile=/dev/cpu/78/msr:msr78:read-only,graceful
+OpenFile=/dev/cpu/79/msr:msr79:read-only,graceful
+OpenFile=/dev/cpu/80/msr:msr80:read-only,graceful
+OpenFile=/dev/cpu/81/msr:msr81:read-only,graceful
+OpenFile=/dev/cpu/82/msr:msr82:read-only,graceful
+OpenFile=/dev/cpu/83/msr:msr83:read-only,graceful
+OpenFile=/dev/cpu/84/msr:msr84:read-only,graceful
+OpenFile=/dev/cpu/85/msr:msr85:read-only,graceful
+OpenFile=/dev/cpu/86/msr:msr86:read-only,graceful
+OpenFile=/dev/cpu/87/msr:msr87:read-only,graceful
+OpenFile=/dev/cpu/88/msr:msr88:read-only,graceful
+OpenFile=/dev/cpu/89/msr:msr89:read-only,graceful
+OpenFile=/dev/cpu/90/msr:msr90:read-only,graceful
+OpenFile=/dev/cpu/91/msr:msr91:read-only,graceful
+OpenFile=/dev/cpu/92/msr:msr92:read-only,graceful
+OpenFile=/dev/cpu/93/msr:msr93:read-only,graceful
+OpenFile=/dev/cpu/94/msr:msr94:read-only,graceful
+OpenFile=/dev/cpu/95/msr:msr95:read-only,graceful
+OpenFile=/dev/cpu/96/msr:msr96:read-only,graceful
+OpenFile=/dev/cpu/97/msr:msr97:read-only,graceful
+OpenFile=/dev/cpu/98/msr:msr98:read-only,graceful
+OpenFile=/dev/cpu/99/msr:msr99:read-only,graceful
+OpenFile=/dev/cpu/100/msr:msr100:read-only,graceful
+OpenFile=/dev/cpu/101/msr:msr101:read-only,graceful
+OpenFile=/dev/cpu/102/msr:msr102:read-only,graceful
+OpenFile=/dev/cpu/103/msr:msr103:read-only,graceful
+OpenFile=/dev/cpu/104/msr:msr104:read-only,graceful
+OpenFile=/dev/cpu/105/msr:msr105:read-only,graceful
+OpenFile=/dev/cpu/106/msr:msr106:read-only,graceful
+OpenFile=/dev/cpu/107/msr:msr107:read-only,graceful
+OpenFile=/dev/cpu/108/msr:msr108:read-only,graceful
+OpenFile=/dev/cpu/109/msr:msr109:read-only,graceful
+OpenFile=/dev/cpu/110/msr:msr110:read-only,graceful
+OpenFile=/dev/cpu/111/msr:msr111:read-only,graceful
+OpenFile=/dev/cpu/112/msr:msr112:read-only,graceful
+OpenFile=/dev/cpu/113/msr:msr113:read-only,graceful
+OpenFile=/dev/cpu/114/msr:msr114:read-only,graceful
+OpenFile=/dev/cpu/115/msr:msr115:read-only,graceful
+OpenFile=/dev/cpu/116/msr:msr116:read-only,graceful
+OpenFile=/dev/cpu/117/msr:msr117:read-only,graceful
+OpenFile=/dev/cpu/118/msr:msr118:read-only,graceful
+OpenFile=/dev/cpu/119/msr:msr119:read-only,graceful
+OpenFile=/dev/cpu/120/msr:msr120:read-only,graceful
+OpenFile=/dev/cpu/121/msr:msr121:read-only,graceful
+OpenFile=/dev/cpu/122/msr:msr122:read-only,graceful
+OpenFile=/dev/cpu/123/msr:msr123:read-only,graceful
+OpenFile=/dev/cpu/124/msr:msr124:read-only,graceful
+OpenFile=/dev/cpu/125/msr:msr125:read-only,graceful
+OpenFile=/dev/cpu/126/msr:msr126:read-only,graceful
+OpenFile=/dev/cpu/127/msr:msr127:read-only,graceful
+OpenFile=/dev/cpu/128/msr:msr128:read-only,graceful
+OpenFile=/dev/cpu/129/msr:msr129:read-only,graceful
+OpenFile=/dev/cpu/130/msr:msr130:read-only,graceful
+OpenFile=/dev/cpu/131/msr:msr131:read-only,graceful
+OpenFile=/dev/cpu/132/msr:msr132:read-only,graceful
+OpenFile=/dev/cpu/133/msr:msr133:read-only,graceful
+OpenFile=/dev/cpu/134/msr:msr134:read-only,graceful
+OpenFile=/dev/cpu/135/msr:msr135:read-only,graceful
+OpenFile=/dev/cpu/136/msr:msr136:read-only,graceful
+OpenFile=/dev/cpu/137/msr:msr137:read-only,graceful
+OpenFile=/dev/cpu/138/msr:msr138:read-only,graceful
+OpenFile=/dev/cpu/139/msr:msr139:read-only,graceful
+OpenFile=/dev/cpu/140/msr:msr140:read-only,graceful
+OpenFile=/dev/cpu/141/msr:msr141:read-only,graceful
+OpenFile=/dev/cpu/142/msr:msr142:read-only,graceful
+OpenFile=/dev/cpu/143/msr:msr143:read-only,graceful
+OpenFile=/dev/cpu/144/msr:msr144:read-only,graceful
+OpenFile=/dev/cpu/145/msr:msr145:read-only,graceful
+OpenFile=/dev/cpu/146/msr:msr146:read-only,graceful
+OpenFile=/dev/cpu/147/msr:msr147:read-only,graceful
+OpenFile=/dev/cpu/148/msr:msr148:read-only,graceful
+OpenFile=/dev/cpu/149/msr:msr149:read-only,graceful
+OpenFile=/dev/cpu/150/msr:msr150:read-only,graceful
+OpenFile=/dev/cpu/151/msr:msr151:read-only,graceful
+OpenFile=/dev/cpu/152/msr:msr152:read-only,graceful
+OpenFile=/dev/cpu/153/msr:msr153:read-only,graceful
+OpenFile=/dev/cpu/154/msr:msr154:read-only,graceful
+OpenFile=/dev/cpu/155/msr:msr155:read-only,graceful
+OpenFile=/dev/cpu/156/msr:msr156:read-only,graceful
+OpenFile=/dev/cpu/157/msr:msr157:read-only,graceful
+OpenFile=/dev/cpu/158/msr:msr158:read-only,graceful
+OpenFile=/dev/cpu/159/msr:msr159:read-only,graceful
+OpenFile=/dev/cpu/160/msr:msr160:read-only,graceful
+OpenFile=/dev/cpu/161/msr:msr161:read-only,graceful
+OpenFile=/dev/cpu/162/msr:msr162:read-only,graceful
+OpenFile=/dev/cpu/163/msr:msr163:read-only,graceful
+OpenFile=/dev/cpu/164/msr:msr164:read-only,graceful
+OpenFile=/dev/cpu/165/msr:msr165:read-only,graceful
+OpenFile=/dev/cpu/166/msr:msr166:read-only,graceful
+OpenFile=/dev/cpu/167/msr:msr167:read-only,graceful
+OpenFile=/dev/cpu/168/msr:msr168:read-only,graceful
+OpenFile=/dev/cpu/169/msr:msr169:read-only,graceful
+OpenFile=/dev/cpu/170/msr:msr170:read-only,graceful
+OpenFile=/dev/cpu/171/msr:msr171:read-only,graceful
+OpenFile=/dev/cpu/172/msr:msr172:read-only,graceful
+OpenFile=/dev/cpu/173/msr:msr173:read-only,graceful
+OpenFile=/dev/cpu/174/msr:msr174:read-only,graceful
+OpenFile=/dev/cpu/175/msr:msr175:read-only,graceful
+OpenFile=/dev/cpu/176/msr:msr176:read-only,graceful
+OpenFile=/dev/cpu/177/msr:msr177:read-only,graceful
+OpenFile=/dev/cpu/178/msr:msr178:read-only,graceful
+OpenFile=/dev/cpu/179/msr:msr179:read-only,graceful
+OpenFile=/dev/cpu/180/msr:msr180:read-only,graceful
+OpenFile=/dev/cpu/181/msr:msr181:read-only,graceful
+OpenFile=/dev/cpu/182/msr:msr182:read-only,graceful
+OpenFile=/dev/cpu/183/msr:msr183:read-only,graceful
+OpenFile=/dev/cpu/184/msr:msr184:read-only,graceful
+OpenFile=/dev/cpu/185/msr:msr185:read-only,graceful
+OpenFile=/dev/cpu/186/msr:msr186:read-only,graceful
+OpenFile=/dev/cpu/187/msr:msr187:read-only,graceful
+OpenFile=/dev/cpu/188/msr:msr188:read-only,graceful
+OpenFile=/dev/cpu/189/msr:msr189:read-only,graceful
+OpenFile=/dev/cpu/190/msr:msr190:read-only,graceful
+OpenFile=/dev/cpu/191/msr:msr191:read-only,graceful
+OpenFile=/dev/cpu/192/msr:msr192:read-only,graceful
+OpenFile=/dev/cpu/193/msr:msr193:read-only,graceful
+OpenFile=/dev/cpu/194/msr:msr194:read-only,graceful
+OpenFile=/dev/cpu/195/msr:msr195:read-only,graceful
+OpenFile=/dev/cpu/196/msr:msr196:read-only,graceful
+OpenFile=/dev/cpu/197/msr:msr197:read-only,graceful
+OpenFile=/dev/cpu/198/msr:msr198:read-only,graceful
+OpenFile=/dev/cpu/199/msr:msr199:read-only,graceful
+OpenFile=/dev/cpu/200/msr:msr200:read-only,graceful
+OpenFile=/dev/cpu/201/msr:msr201:read-only,graceful
+OpenFile=/dev/cpu/202/msr:msr202:read-only,graceful
+OpenFile=/dev/cpu/203/msr:msr203:read-only,graceful
+OpenFile=/dev/cpu/204/msr:msr204:read-only,graceful
+OpenFile=/dev/cpu/205/msr:msr205:read-only,graceful
+OpenFile=/dev/cpu/206/msr:msr206:read-only,graceful
+OpenFile=/dev/cpu/207/msr:msr207:read-only,graceful
+OpenFile=/dev/cpu/208/msr:msr208:read-only,graceful
+OpenFile=/dev/cpu/209/msr:msr209:read-only,graceful
+OpenFile=/dev/cpu/210/msr:msr210:read-only,graceful
+OpenFile=/dev/cpu/211/msr:msr211:read-only,graceful
+OpenFile=/dev/cpu/212/msr:msr212:read-only,graceful
+OpenFile=/dev/cpu/213/msr:msr213:read-only,graceful
+OpenFile=/dev/cpu/214/msr:msr214:read-only,graceful
+OpenFile=/dev/cpu/215/msr:msr215:read-only,graceful
+OpenFile=/dev/cpu/216/msr:msr216:read-only,graceful
+OpenFile=/dev/cpu/217/msr:msr217:read-only,graceful
+OpenFile=/dev/cpu/218/msr:msr218:read-only,graceful
+OpenFile=/dev/cpu/219/msr:msr219:read-only,graceful
+OpenFile=/dev/cpu/220/msr:msr220:read-only,graceful
+OpenFile=/dev/cpu/221/msr:msr221:read-only,graceful
+OpenFile=/dev/cpu/222/msr:msr222:read-only,graceful
+OpenFile=/dev/cpu/223/msr:msr223:read-only,graceful
+OpenFile=/dev/cpu/224/msr:msr224:read-only,graceful
+OpenFile=/dev/cpu/225/msr:msr225:read-only,graceful
+OpenFile=/dev/cpu/226/msr:msr226:read-only,graceful
+OpenFile=/dev/cpu/227/msr:msr227:read-only,graceful
+OpenFile=/dev/cpu/228/msr:msr228:read-only,graceful
+OpenFile=/dev/cpu/229/msr:msr229:read-only,graceful
+OpenFile=/dev/cpu/230/msr:msr230:read-only,graceful
+OpenFile=/dev/cpu/231/msr:msr231:read-only,graceful
+OpenFile=/dev/cpu/232/msr:msr232:read-only,graceful
+OpenFile=/dev/cpu/233/msr:msr233:read-only,graceful
+OpenFile=/dev/cpu/234/msr:msr234:read-only,graceful
+OpenFile=/dev/cpu/235/msr:msr235:read-only,graceful
+OpenFile=/dev/cpu/236/msr:msr236:read-only,graceful
+OpenFile=/dev/cpu/237/msr:msr237:read-only,graceful
+OpenFile=/dev/cpu/238/msr:msr238:read-only,graceful
+OpenFile=/dev/cpu/239/msr:msr239:read-only,graceful
+OpenFile=/dev/cpu/240/msr:msr240:read-only,graceful
+OpenFile=/dev/cpu/241/msr:msr241:read-only,graceful
+OpenFile=/dev/cpu/242/msr:msr242:read-only,graceful
+OpenFile=/dev/cpu/243/msr:msr243:read-only,graceful
+OpenFile=/dev/cpu/244/msr:msr244:read-only,graceful
+OpenFile=/dev/cpu/245/msr:msr245:read-only,graceful
+OpenFile=/dev/cpu/246/msr:msr246:read-only,graceful
+OpenFile=/dev/cpu/247/msr:msr247:read-only,graceful
+OpenFile=/dev/cpu/248/msr:msr248:read-only,graceful
+OpenFile=/dev/cpu/249/msr:msr249:read-only,graceful
+OpenFile=/dev/cpu/250/msr:msr250:read-only,graceful
+OpenFile=/dev/cpu/251/msr:msr251:read-only,graceful
+OpenFile=/dev/cpu/252/msr:msr252:read-only,graceful
+OpenFile=/dev/cpu/253/msr:msr253:read-only,graceful
+OpenFile=/dev/cpu/254/msr:msr254:read-only,graceful
+OpenFile=/dev/cpu/255/msr:msr255:read-only,graceful
+# 4.0 chain C (ec_read, the EC Registers (live) item; read only): the EC is read through debugfs, ec_sys's file
+# /sys/kernel/debug/ec/ec0/io, opened read-only, 256 bytes, closed at once. Nothing is added for it: root owns the file (mode 0400
+# with write_support=0), so no capability is needed; ReadOnlyPaths=/sys above keeps it read-only; PrivateNetwork='s private /sys
+# gets the host's debugfs mount bound back in (Task 1 research, item 9). ec_sys is loaded only by srs-root --ec-sys load
+# (write_support=0; ProtectKernelModules= keeps this service from loading it) and unloaded again after use. SRS never writes the EC.
 # ==== chain D (4.0 CPU writes): the kernel's power files ====
 # This block adds cpufreq write paths and so overrides the older header lines "Capabilities: NONE ... writes only these files of an AMD card"
 # and "the CPU (but for the two ryzen_smu command files below)" for these files. srs-burnerd's CPU tuning session may change, and only

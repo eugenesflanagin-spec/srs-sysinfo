@@ -63,7 +63,10 @@ int  srs_save(const char *items, const char *file); /* "-save" ; items like "[cp
    host name are masked (same length, X) in everything the producers emit */
 extern int srs_redact;
 const char *srs_redact_host(void);                  /* host name, masked when srs_redact */
-char *srs_redact_text(const char *s);                /* masked copy (malloc) when srs_redact and something matched, else NULL */
+char *srs_redact_text(const char *s);                /* masked copy (malloc) when srs_redact and something matched, else NULL. errno is set to 0
+                                                        for "nothing matched" (or redaction off) and to ENOMEM when it ran out of memory: then
+                                                        the text was NOT checked and must never be copied or shown as it is (review M-7).
+                                                        Test hook (SRS_TESTING=1 only): SRS_TEST_REDACT_OOM=1 makes every call fail so */
 
 /* user guide (guide.c): item -> section anchor (NULL unknown; NULL/"" id = guide start); open it
    with the PDF viewer / browser (dry_run: only put the command line into msg). 1 ok, 0 msg = why not */

@@ -1,0 +1,28 @@
+# SYNTHETIC: written from the kernel's mce_amd.c decoder format; no machine-check was copied from a real PC.
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+# four headers first (a burst), then their four blocks, then one header with no block
+mce: [Hardware Error]: Machine check events logged
+mce: [Hardware Error]: Machine check events logged
+mce: [Hardware Error]: Machine check events logged
+mce: [Hardware Error]: Machine check events logged
+[Hardware Error]: Corrected error, no action required.
+[Hardware Error]: CPU:3 (19:61:2) MC3_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9820000000010150
+[Hardware Error]: IPID: 0x000300b020049600
+[Hardware Error]: Decode Unit Ext. Error Code: 1
+[Hardware Error]: cache level: RESV, tx: GEN, mem-tx: RESV
+[Hardware Error]: Corrected error, no action required.
+[Hardware Error]: CPU:2 (19:61:2) MC3_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9820000000010150
+[Hardware Error]: IPID: 0x000300b020049600
+[Hardware Error]: Decode Unit Ext. Error Code: 1
+[Hardware Error]: cache level: RESV, tx: GEN, mem-tx: RESV
+[Hardware Error]: Corrected error, no action required.
+[Hardware Error]: CPU:7 (19:61:2) MC4_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9820000000000005
+[Hardware Error]: IPID: 0x000300b020049600
+[Hardware Error]: L3 Cache Ext. Error Code: 5
+[Hardware Error]: cache level: RESV, tx: GEN, mem-tx: RESV
+[Hardware Error]: Uncorrected, software containable error.
+[Hardware Error]: CPU:1 (19:61:2) MC5_STATUS[-|UE|MiscV|-|-|-|-|-|-|-]: 0xb820000000010150
+[Hardware Error]: IPID: 0x000300b020049600
+[Hardware Error]: Execution Unit Ext. Error Code: 2
+[Hardware Error]: cache level: RESV, tx: GEN, mem-tx: RESV
+mce: [Hardware Error]: Machine check events logged

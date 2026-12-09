@@ -1,0 +1,7 @@
+# SYNTHETIC: one Load Store Unit block on CPU 2 (a per-core unit), /dev/kmsg records; numbers invented.
+4,3301,7200100000,-;mce: [Hardware Error]: Machine check events logged
+3,3302,7200200000,-;[Hardware Error]: Corrected error, no action required.
+3,3303,7200200100,-;[Hardware Error]: CPU:2 (19:61:2) MC0_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9820000000000001
+3,3304,7200200200,-;[Hardware Error]: IPID: 0x000000b020010000
+3,3305,7200200300,-;[Hardware Error]: Load Store Unit Ext. Error Code: 1
+3,3306,7200200400,-;[Hardware Error]: cache level: L1, tx: DATA, mem-tx: DRD

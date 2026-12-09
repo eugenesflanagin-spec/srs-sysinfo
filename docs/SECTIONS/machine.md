@@ -86,6 +86,7 @@ Some ideas come up again and again in this group. Read these once and the rest i
 - [Dell BIOS](#dell-bios) `dell-bios`
 - [DIMMs](#dimms) `dimms`
 - [DIMM status/temperatures](#dimm-statustemperatures) `dimm-status`
+- [EC Registers (live)](#ec-registers-live) `ec-live`
 - [Firmware](#firmware) `firmware`
 - [Firmware interface table](#firmware-interface-table) `f-w-table`
 - [Hardware summary](#hardware-summary) `hardware`
@@ -104,6 +105,7 @@ Some ideas come up again and again in this group. Read these once and the rest i
 - [TPM device](#tpm-device) `tpm-device`
 - [UEFI data](#uefi-data) `uefi-data`
 - [UEFI information](#uefi-information) `uefi-info`
+- [UMC Registers](#umc-registers) `umc-regs`
 
 ---
 ## ACPI PCI root buses  
@@ -240,7 +242,7 @@ lid events will not work. Changed `ec_*` values usually come from a kernel comma
 
 **Where Linux gets it.** `/sys/bus/acpi/devices/PNP0C09:00` and
 `/sys/module/acpi/parameters/ec_*`; the dump from `/sys/kernel/debug/ec/ec0/io` (root, `ec_sys`
-module), copied by srs-root into `ec.bin`.
+module), copied by srs-root into `ec.bin`. The live registers, read again on each Refresh: [EC Registers (live)](#ec-registers-live) (4.0).
 
 ---
 ## ACPI method evaluation  
@@ -1289,6 +1291,61 @@ alarms none. Under heavy load DDR5 typically runs 40-55 °C.
 description (the SPD data) and contains a temperature sensor.
 
 ---
+## EC Registers (live)  
+`ec-live` - Linux data
+
+**In plain words.** The embedded controller (EC) is a small helper chip on the board that looks
+after fans, temperatures, the battery and the keyboard (what it holds depends on the board maker).
+This page (4.0) shows its 256 registers as they are now, as a 16 x 16 grid of bytes. Press
+**Refresh** to read them again: the registers that changed since the last reading are listed
+and marked with `*`, so you can watch a fan or a temperature register move. It is the live
+version of the one-shot copy on [ACPI embedded controller](#acpi-embedded-controller).
+
+**What you see.**
+- **Write support**: "off (ec_sys was loaded read-only)", the normal case. "ON" means another
+  program or setting loaded the kernel's EC reader with writing allowed: the page then warns
+  "ec_sys was loaded with writing allowed by another program or setting; SRS still only reads".
+- The grid: one row per 16 registers (`0x00` .. `0xF0`), columns `00` .. `0F`. A byte marked
+  `*` changed since the previous reading in this SRS window.
+- **0xFF**: "bank register: SRS only reads it". Some boards show a different set of registers
+  depending on this register (a "bank"). SRS never switches banks: it shows whichever bank the EC
+  is on. Switching belongs to the board's own EC driver.
+- **Changed since the last read**: each changed register with its old and new value
+  (`0x42: 19 -> 1A`), "none", or "Refresh to see which registers change" on the first reading.
+- "Read: N ms ago": SRS's GPU service reads the EC at most once a second for the whole PC; a
+  second Refresh within that second shows the same reading.
+- When the EC cannot be read, one line says why, with the cure: "the EC reader (ec_sys) is not
+  loaded" (**Load it: `pkexec srs-root --ec-sys load`**), SRS's GPU service not set up or older,
+  the kernel refusing debugfs (kernel lockdown), or an EC that answers too slowly (SRS stops after
+  about 5 seconds and shows nothing of a partial reading). Below it, the copy from the last **Run as
+  root** is shown when there is one, labelled "not live: from the last Run as root".
+- **When SRS loaded the reader**, the page ends with "SRS loaded the EC reader for this view.
+  Unload it now: pkexec srs-root --ec-sys unload". A reader you loaded yourself is never offered
+  for unloading.
+
+**Loading and unloading the reader.** The registers are read through the kernel module `ec_sys`,
+which is not loaded normally. `pkexec srs-root --ec-sys load` loads it read-only
+(`write_support=0`) and leaves the mark `/run/srs-ec-sys.loaded`, which names that very copy of the
+module; `pkexec srs-root --ec-sys unload` unloads it again, but only when the mark names the copy
+loaded now (so only what SRS loaded: if the module was removed and loaded again by someone else,
+srs-root leaves it alone and removes the old mark). If another program turned writing on in the
+meantime, srs-root leaves the module loaded, removes the mark and tells you how to unload it by
+hand. `srs-root --ec-sys status` says whether it is loaded, its write_support and whether SRS
+loaded it. If the module is already loaded (by you, or built into the kernel), srs-root changes
+nothing.
+
+**Read only.** SRS never writes a register of the EC, not even the bank register. On a few
+machines (mostly laptops) reading certain EC registers clears a pending event such as a battery or
+key notification, which may then be missed once; that is why the page reads only when you open or
+refresh it, and at most once a second.
+
+**Checked on real hardware (reads only).** One PC (2026-12-06): `ec_sys` was loaded read only (`write_support` N, the mark naming that copy), the registers were read for 60 seconds with no gaps, and the module was unloaded cleanly; loading it again gave a new copy and a matching mark each time.
+
+**Where Linux gets it.** srs-burnerd's `ec_read` (SRS's GPU service; Setup on the SRS Burner page)
+reads `/sys/kernel/debug/ec/ec0/io` (debugfs, root only, the `ec_sys` module) and
+`/sys/module/ec_sys/parameters/write_support`.
+
+---
 ## Firmware  
 `firmware` - Linux data
 
@@ -1987,3 +2044,49 @@ en-US, Boot Loader GRUB 2.16, BootCurrent Boot0001 ("UEFI OS", the Linux entry),
 **Where Linux gets it.** `/sys/firmware/efi/fw_platform_size` and efivars `SecureBoot`,
 `SetupMode`, `AuditMode`, `DeployedMode`, `Timeout`, `PlatformLang`, `OsIndicationsSupported`,
 `BootCurrent`, `BootOrder`, `Boot####`, and the systemd `Loader*` / `StubInfo` variables.
+
+---
+## UMC Registers  
+`umc-regs` - Linux data
+
+**In plain words.** The memory controller inside an AMD Ryzen 7000 or 9000 desktop CPU (the
+**UMC**, Unified Memory Controller) keeps its settings in registers: the memory clock ratio, the
+timings, the refresh rate, how the memory sticks are mapped. This page (4.0) shows the raw value of
+every one of those registers that has a public name, for each memory channel. It is the expert view
+behind [Memory timings](#memory-timings): that page decodes the timings into numbers; this one shows
+the words they come from.
+
+**What you see.**
+- One block per memory channel ("Channel 0", "Channel 1"): AM5 desktop CPUs have two.
+- One row per register: its **name** (Linux's EDAC name such as `UMCCH_ECC_CTRL` where Linux has
+  one, else a plain label such as "Timings: CL, RAS, RCD"), its **offset** (`0x50204`), its
+  **value** (`0x2626601E`) and the **field names** ZenStates-Core gives the parts of that word
+  (`RCDWR RCDRD RAS CL`).
+- "changed while being read" instead of a value: the two reads of that word gave different values
+  three times in a row (another program was using the same driver at that moment). It is never
+  shown as a number.
+- When the registers cannot be read, one line says why: SRS's GPU service is not set up or not
+  running, an older GPU service that is replaced at its next start, the ryzen_smu driver not
+  loaded or loaded after the service started ("restart it once"), "srs-root is reading the memory
+  controller; try again in a few seconds", or a CPU this read is not made for yet ("UMC registers
+  are read only on Ryzen 7000 / 9000 desktop so far").
+
+**Only named registers, only read.** SRS reads only the registers on its own list: the ones
+ZenStates-Core's DDR5 list names and the ones Linux's EDAC driver names, 57 in all. It never reads
+the words between them, because no public source says that reading them is harmless (some
+hardware clears a register when it is read). The service picks the addresses itself from that
+list: SRS only says which channel. `0x50000` .. `0x50030` describe how system addresses map to the
+memory sticks (an address map, not the address of an error).
+
+**How it is read (SMN).** SRS's GPU service (srs-burnerd, root) asks the ryzen_smu driver: it
+writes the register's 4-byte address to the driver's SMN file, which only **selects** the register
+the driver then reads, and reads the value back, twice per word. The 8-byte form that would write a
+register is never used. It waits for srs-root's own memory-controller read first (the lock file
+`/run/srs-smn.lock`, at most 2 s), so the two never mix. Answers are kept for one second per
+channel, so asking again at once reads nothing new.
+
+**Checked on real hardware (reads only).** One PC (2026-12-06): both channels were read, the timings (CL, RCD, RP, RAS) and the memory clock agreed with the Memory timings page, and no word was marked "changed while being read".
+
+**Where Linux gets it.** srs-burnerd's `umc_read` (SRS's GPU service; Setup on the SRS Burner page),
+through `/sys/kernel/ryzen_smu_drv` (the ryzen_smu driver). Register names: ZenStates-Core
+(`Dictionaries/DDR5Dictionary.cs`) and Linux `drivers/edac/amd64_edac.h` (facts only, no code copied).

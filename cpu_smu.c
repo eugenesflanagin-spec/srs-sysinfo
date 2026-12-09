@@ -59,7 +59,9 @@ static const char *const codenames[] = {
    4.0 (chain A Task 5): the set message, on the Raphael row only - RSMU 0x06 SetDldoPsmMargin (CS_MSG_SET_CO), from
    ZenStates-Core Zen4Settings.cs (869b7e8) and its commit 1df927e (2022-11-01, "the range is different on Raphael, -40 is
    successfully set"), ZenSMU zen4_desktop (e5ebbd4) and its log on a Ryzen 7 7800X3D; corrected history (ZenStates-Core
-   sent MP1 0x35 on Raphael in 2022-11..2024-03 and again since 2c957d7) in cpu_smu_msgs.c. write_ok = 1 there only
+   sent MP1 0x35 on Raphael in 2022-11..2024-03 and again since 2c957d7) in cpu_smu_msgs.c. The set was checked on a Ryzen 7
+   7800X3D on 2026-12-08 (chain A Task 16 Stage A): core 7 -25 -> -24 -> -25, every core read back, only core 7 changed.
+   write_ok = 1 there only
    (desktop Raphael; cs_write_gate adds one CCD with all 8 cores, no Dragon Range and no disabled CCD). Every other row: 0, 0. */
 static const cs_family families[] = {
     { 12, "Vermeer", "Zen 3", 0x7C, CS_ARG_CCD_CORE, 0, 0, 0 },

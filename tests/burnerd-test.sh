@@ -216,8 +216,8 @@ V=$("$BIN" --cpu-agreement-version)
 [ -n "$V" ] && [ "$V" = "$(sed -n 's/^#define CPU_AGREEMENT_VERSION \([0-9][0-9]*\).*/\1/p' "$SRCD/cpu_agree.h")" ] \
     && ok "cpu-agreement-version: srs-burnerd --cpu-agreement-version prints the number in cpu_agree.h ($V); every test below reads it from there" || bad "--cpu-agreement-version: '$V'"
 "$BIN" --cpu-agreement >"$TMP/ca" 2>&1; rc=$?
-[ $rc = 0 ] && grep -q "SRS CO agreement, version $V" "$TMP/ca" && grep -q "DRAFT, NOT YET APPROVED" "$TMP/ca" && grep -q "How to undo" "$TMP/ca" && grep -q "Tested on one PC" "$TMP/ca" \
-    && grep -q -- "--setup --accept-cpu-agreement=$V" "$TMP/ca" && ok "--cpu-agreement prints the (draft) text and how to accept it, with the build's version" || { bad "--cpu-agreement: exit $rc"; cat "$TMP/ca"; }
+[ $rc = 0 ] && grep -q "SRS CO agreement, version $V" "$TMP/ca" && grep -q "The CO Search changes the Curve Optimizer" "$TMP/ca" && ! grep -q "DRAFT" "$TMP/ca" && grep -q "How to undo" "$TMP/ca" && grep -q "Tested on one PC" "$TMP/ca" \
+    && grep -q -- "--setup --accept-cpu-agreement=$V" "$TMP/ca" && ok "--cpu-agreement prints the approved text (no DRAFT marker) and how to accept it, with the build's version" || { bad "--cpu-agreement: exit $rc"; cat "$TMP/ca"; }
 [ "$(grep -c '==== chain D:' "$SRCD/srs_burnerd.c")" = 3 ] && ok "anchors-present: the three chain D anchors are in srs_burnerd.c" || bad "chain D anchors: $(grep -c '==== chain D:' "$SRCD/srs_burnerd.c")"
 [ "$(grep -c 'cpu-co-floor' "$SRCD/burner_plan.c")" = 0 ] && ! grep -q 'cpu-co-floor\|cpu_co_floor' "$SRCD/gpu_tune_gui.c" "$SRCD/gpu_tune.c" \
     && ok "gpu-limits-dialog-unchanged (static part): burner_plan.c and the GPU window's code never name cpu-co-floor (the dialog's three rows come from bp_limit_names, which the unit checks)" || bad "cpu-co-floor leaked into the GPU limits code"
@@ -388,7 +388,10 @@ import re, sys
 t = open(sys.argv[1]).read()
 rw = [l for l in t.splitlines() if l.startswith("ReadWritePaths=")]
 ro = [l for l in t.splitlines() if l.startswith("ReadOnlyPaths=")]
-# RQ-D5: chain D adds a second ReadWritePaths= line (its cpufreq files); A's line stays the first
+# 4.0: chain C's and chain D's own ReadWritePaths= lines (systemd merges them); A's line stays the first, then C's, then D's (contract order)
+# chain C: its line holds the ryzen_smu smn file only
+assert len(rw) == 3 and rw[1] == "ReadWritePaths=-/sys/kernel/ryzen_smu_drv/smn", rw[1:]
+rw = [rw[0], rw[2]]   # RQ-D5: chain D's cpufreq line is checked below as the second line
 assert len(rw) == 2 and len(ro) == 1 and "/sys " in ro[0] + " "
 paths = rw[0].split("=", 1)[1].split()
 # RQ-D5 (chain D): the second line holds exactly D's 33 cpufreq files (boost, policy0..15 EPP and scaling_max_freq) and nothing else
@@ -413,8 +416,9 @@ if python3 -I "$TMP/unit-check.py" "$HERE/../srs-burnerd.service.in" >/dev/null 
 else
     bad "RQ-D5 self-test: the unit check did not behave (real unit must pass, planted path must fail with an AssertionError)"
 fi
-jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] >= 7 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.7 or later (4.0: never == 7, later chains raise it), read-only (no agreement), test build"
-jsok "$TMP/st.json" 'd["result"]["capabilities"][:16] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1", "cpu-co-read-v1", "cpu-co-tune-v1"]' "status: the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile, the fan, NVIDIA (untested), the CPU's CO read (3.2), the CPU CO session (4.0; later chains append theirs)"
+jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] >= 9 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.9 or newer (contract: minor >= own; chain D sets 9), read-only (no agreement), test build"
+jsok "$TMP/st.json" '["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1", "cpu-co-read-v1", "cpu-co-tune-v1"][:16] == d["result"]["capabilities"][:16]' "status: the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile, the fan, NVIDIA (untested), the CPU's CO read (3.2), the CPU CO session (4.0; later chains append theirs)"
+jsok "$TMP/st.json" 'set(["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1", "cpu-co-read-v1", "cpu-co-tune-v1", "cpu-pm-read-v1", "umc-read-v1", "msr-read-v1", "ec-read-v1", "cpu-boost-tune-v1"]) <= set(d["result"]["capabilities"])' "status: (at least) the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile, the fan, NVIDIA (untested), the CPU's CO read (3.2), the CPU CO session, the PM table, UMC, MSR and EC reads, the CPU boost session (4.0)"
 jsok "$TMP/st.json" 'd["result"]["writes_locked"]["code"] == "no-agreement"' "status: changes locked, no agreement"
 jsok "$TMP/st.json" 'd["result"]["session"] is None and d["result"]["profile"] is None and d["result"]["boot_profile"] is None and d["result"]["unclean_shutdown"] is None and d["result"]["version"] == d["result"]["build"]' "status: no session, no profile, no start-up profile, no unclean shutdown seen"
 ask '{"method":"gpu_capabilities"}' >"$TMP/c.json"

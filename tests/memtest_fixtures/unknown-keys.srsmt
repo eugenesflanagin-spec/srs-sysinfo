@@ -1,0 +1,9 @@
+[Profile]
+Name=Unknown keys
+Foo=1
+Cycles=1
+Sequence=0
+
+[Step0]
+Test=random
+Colour=blue

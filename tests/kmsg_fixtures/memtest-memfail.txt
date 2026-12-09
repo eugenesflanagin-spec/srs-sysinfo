@@ -1,0 +1,6 @@
+# SYNTHETIC: the three sample forms of data/explain/cpu.txt (mem-hardware-memory-failure) as /dev/kmsg records; the
+# process name and numbers are invented.
+3,3401,7300100000,-;Memory failure: 0x2c4d1: recovery action for clean LRU page: Recovered
+3,3402,7300250000,-;Memory failure: 0x2c4d1: recovery action for dirty LRU page: Failed
+3,3403,7300375000,-;Memory failure: 0x2c4d1: Sending SIGBUS to qemu-system-x86:4321 due to hardware memory corruption
+6,3404,7300400000,-;usb 1-4: not a memory failure line

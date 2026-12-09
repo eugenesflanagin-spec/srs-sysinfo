@@ -247,6 +247,38 @@ out=$(pty "$TMP/ans" "$BIN" co-search --cores 0 --floor -12); has "carried on wi
 has "EXIT 1" "  ... exit 1 (orange)"
 rm -rf "$R/proc/4242"
 
+echo "== I-1: the choice covers only the programs the user was shown (RyzenAdj starts after the answer, before the begin)"
+holdgo() {   # holdgo: wait for the run to stop before its begin (SRS_TEST_CO_HOLD_BEGIN), start RyzenAdj, let it go
+    local i
+    for i in $(seq 1 400); do [ -f "$TMP/hold.ready" ] && break; sleep 0.05; done
+    [ -f "$TMP/hold.ready" ] || bad "the run never reached its begin"
+    mkdir -p "$R/proc/4343"; printf 'ryzenadj\0--stapm-limit=1\0' >"$R/proc/4343/cmdline"
+    : >"$TMP/hold.go"
+}
+fresh; rm -f "$TMP"/hold.*; mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+printf 'Type YES\tYES\nCARRY ON\tCARRY ON\nRyzenAdj\tno\n' >"$TMP/ans"
+SRS_TEST_CO_HOLD_BEGIN=$TMP/hold pty "$TMP/ans" "$BIN" co-search --cores 0 --floor -12 >"$TMP/i1p.out" 2>&1 &
+HP=$!
+holdgo
+wait "$HP"
+out=$(cat "$TMP/i1p.out")
+has "EXIT 2" "a terminal: CARRY ON typed for ZenTune, RyzenAdj starts: the new question is asked, 'no' typed: exit 2"
+has "RyzenAdj" "  ... the new question names RyzenAdj"
+has "not started" "  ... not started"
+[ "$(sets)" = 0 ] && ok "  ... nothing written" || bad "a write after the unanswered program started"
+cosis "-10 -10 -10 -10 -10 -10 -10 -10" "  ... every core at its start value"
+fresh; rm -f "$TMP"/hold.*; mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+SRS_TEST_CO_HOLD_BEGIN=$TMP/hold "$BIN" co-search --yes --cores 0 --floor -12 --ignore-smu-tool </dev/null >"$TMP/i1f.out" 2>&1 &
+HP=$!
+holdgo
+wait "$HP"; rc=$?
+out=$(cat "$TMP/i1f.out")
+[ $rc = 1 ] && ok "--ignore-smu-tool: the new question is shown, the flag answers it, the search runs ORANGE (exit 1)" || bad "flag run: exit $rc: $out"
+grep -n "WARNING: another program.*RyzenAdj" <<<"$out" >/dev/null && ok "  ... the warning naming RyzenAdj was shown before it ran" || bad "  ... no warning naming RyzenAdj: $out"
+has "carried on with" "  ... the report says it carried on"
+has "RyzenAdj" "  ... naming both programs"
+rm -rf "$R/proc/4242" "$R/proc/4343"
+
 echo "== Ctrl+C stops it (exit 130, start values back, record stopped); --resume finishes it"
 fresh; SRS_TEST_CYCLER_SECS=20 "$DFLSIG" INT,HUP,TERM "$BIN" co-search --yes --cores 0 --floor -12 </dev/null >"$TMP/o1" 2>&1 &
 P=$!
@@ -344,6 +376,21 @@ for _ in $(seq 1 100); do grep -q "^Core 0 " "$TMP/o5" && break; sleep 0.2; done
 kill -INT $P; wait $P; rc=$?; P=
 [ $rc = 3 ] && ok "a stopped search whose return is not confirmed: exit 3 (not 130)" || bad "keep-session stop: $rc: $(cat "$TMP/o5")"
 grep -q "NOT confirmed back" "$TMP/o5" && ok "  ... the WARNING line" || bad "  ... no warning"
+
+echo "== owner ruling 2026-12-07: core-0-at-0 = not confirmed back (core 0 starts at 0, the BIOS default)"
+fresh; fakeco_core 0 0; out=$(co --yes --cores 0,1 --floor -2); rc=$?
+[ $rc = 3 ] && ok "core 0 at CO 0, searched: exit 3 (not 1)" || bad "core 0 at 0: exit $rc: $out"
+has "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told apart from no answer, so SRS can't confirm Core 0 is back. Check Core 0 in the BIOS, or reboot: a reboot always puts the BIOS values back." "  ... the owner's sentence"
+has "NOT confirmed back" "  ... the loud WARNING"
+hasnt "For your BIOS" "  ... and no 'type these in' line"
+out=$(co status); rc=$?
+[ $rc = 0 ] && ok "co-search status right after: exit 0" || bad "status: $rc $out"
+has "were NOT confirmed back: Core 0 started at 0 (the BIOS default)" "  ... the service's last_return core0_unconfirmed: never \"confirmed back\", the owner's sentence"
+hasnt "were confirmed back" "  ... and not 'confirmed back'"
+has "its start values were NOT confirmed back" "  ... the 'Search record' line mentions the unconfirmed return"
+fresh; fakeco_core 0 0; out=$(co --yes --cores 1 --floor -12); rc=$?
+[ $rc = 0 ] || [ $rc = 1 ] && ok "a search that does not write core 0: not affected (exit $rc)" || bad "core 1 only: exit $rc: $out"
+hasnt "Core 0 started at 0" "  ... no word about core 0"
 
 echo "== a stop for smu-tool-new: --resume needs --ignore-smu-tool or a typed CARRY ON"
 smu_stop() {   # a run cut short because a program started mid-search

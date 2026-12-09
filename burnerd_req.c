@@ -15,6 +15,7 @@
  * PenguinBurner's author confirms that licence for the daemon. */
 #include "burnerd_req.h"
 #include "burner_card.h"
+#include "cpu_hwread.h"   /* 4.0 chain C, task 10: the MSR allow-list (chr_msr_allowed) */
 
 #include <errno.h>
 #include <stdio.h>
@@ -169,6 +170,11 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     { BDM_CPU_SET, "cpu_co_set", { "session", "core", "co", "ignore_smu_tool", NULL }, "session" },
     { BDM_CPU_HEARTBEAT, "cpu_co_heartbeat", { "session", NULL }, "session" },
     { BDM_CPU_SESSION_END, "cpu_co_session_end", { "session", NULL }, "session" },
+    /* 4.0 chain C: the CPU hardware reads (burnerd_hwread.c), read only; umc_read names a channel, never an address */
+    { BDM_CPU_PM_READ, "cpu_pm_read", { NULL }, NULL },
+    { BDM_MSR_READ, "msr_read", { "msr", NULL }, NULL },
+    { BDM_UMC_READ, "umc_read", { "channel", NULL }, "channel" },
+    { BDM_EC_READ, "ec_read", { NULL }, NULL },
     /* 4.0 (chain D Task 6): the same CPU session's limits (Task 11) and boost / EPP / highest clock; words and numbers only */
     { BDM_CPU_LIMITS_SET, "cpu_limits_set", { "session", "ppt_w", "tdc_a", "edc_a", "tctl_c", "ignore_smu_tool", NULL }, "session" },
     { BDM_CPU_BOOST_SET, "cpu_boost_set", { "session", "boost", "epp", "max_mhz", "core", "ignore_pstate_tool", NULL }, "session" },
@@ -279,8 +285,8 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
              "gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings, "
              "gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, tuning_session_end, set_boot_profile, "
              "clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan, gpu_vf_snapshot, "
-             "gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, cpu_co_read, cpu_limits_set, cpu_boost_set, cpu_co_session_begin, cpu_co_set, cpu_co_heartbeat "
-             "and cpu_co_session_end)", w);
+             "gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, cpu_co_read, cpu_pm_read, msr_read, umc_read, ec_read, "
+             "cpu_co_session_begin, cpu_co_set, cpu_co_heartbeat, cpu_co_session_end, cpu_limits_set and cpu_boost_set)", w);
     }
     rq->method = methods[m].id;
     rq->fan_full_c = rq->zero_stop_c = BF_NONE;
@@ -368,6 +374,19 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
         } else if (!strcmp(x->key, "accept_current")) {   /* (4.0 Task 8 fix round 1) */
             if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field accept_current must be true or false");
             rq->accept_current = x->type == JV_TRUE;
+        } else if (!strcmp(x->key, "msr")) {   /* 4.0 chain C, task 10: msr_read's MSR - text "0x" + 1 .. 8 hex digits, of the allow-list only */
+            size_t l = x->type == JV_STR ? strlen(x->str) : 0;
+            unsigned v = 0;
+            if (l < 3 || l > 10 || x->str[0] != '0' || x->str[1] != 'x' || strspn(x->str + 2, "0123456789abcdefABCDEF") != l - 2)
+                FAIL("the field msr must be one MSR as text: 0x and 1 to 8 hex digits, such as \"0xC0010015\"");
+            for (j = 2; x->str[j]; j++) v = v << 4 | (unsigned)hexval((unsigned char)x->str[j]);
+            if (!chr_msr_allowed(v))   /* ruling C1-3: the named list only; RAPL, kernel and physical addresses never */
+                FAIL("the field msr: 0x%08X is not an MSR SRS reads (SRS reads only its own list of named MSRs: never one that holds an address, never RAPL)", v);
+            rq->msr = v;
+            rq->has_msr = 1;
+        } else if (!strcmp(x->key, "channel")) {   /* 4.0 chain C: umc_read's memory channel, a number only (never an address) */
+            if (!int_field(x, 0, BD_UMC_MAX_CHANNEL, &rq->channel)) FAIL("the field channel must be a whole number, a memory channel (0 .. %d)", BD_UMC_MAX_CHANNEL);
+            rq->has_channel = 1;
         } else if (!strcmp(x->key, "power_limit_w")) {
             if (!int_field(x, 1, 100000, &rq->want.power_w)) FAIL("the field power_limit_w must be a whole number of watts (1 .. 100000)");
             rq->want.has_power = 1;
@@ -423,6 +442,7 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
             FAIL("the field fan_full_c is required: the temperature where the curve reaches full speed, as the user typed it to confirm the curve");
     }
     if (rq->method == BDM_VF_SNAPSHOT && !rq->has_pci) FAIL("the field pci is required: gpu_vf_snapshot reads one card's curve");
+    if (rq->method == BDM_UMC_READ && !rq->has_channel) FAIL("the field channel is required: umc_read reads one memory channel (0, 1, ...), never an address");
     if (rq->method == BDM_SESSION_END && !rq->restore) FAIL("the field restore is required: \"start\" or \"keep\"");
     if (BDM_IS_SESSION(rq->method) && rq->method != BDM_SESSION_BEGIN && !rq->has_session) FAIL("the field session is required");
     if (BDM_IS_CPU(rq->method) && rq->method != BDM_CPU_SESSION_BEGIN && !rq->has_session) FAIL("the field session is required");

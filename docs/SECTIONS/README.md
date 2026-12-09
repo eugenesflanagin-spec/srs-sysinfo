@@ -3,7 +3,7 @@
 I wanted a Linux version of SIV (System Information Viewer) for myself, so I built one and set out to improve on it along the way. SRS is free and open source for the Linux and open-source community. (SRS is an independent project, not affiliated with SIV or its author.) SIV is the work of Ray Hinchliffe, RH Software (rh-software.com).
 ## How to use this reference
 
-This reference explains **every item SRS can show** - all 562 of them - one by one. For each item it
+This reference explains **every item SRS can show** - all 569 of them - one by one. For each item it
 says, in this order:
 
 1. **In plain words** - what it is, in one to three short sentences.
@@ -58,7 +58,7 @@ The groups are in the same order as SRS's Menu.
 | Graphics / Monitors / Audio | 52 | [graphics.md](graphics.md) | Graphics & Audio |
 | Buses / Devices (part 1) | 65 | [buses-1.md](buses-1.md) | USB & PCI devices |
 | Buses / Devices (part 2) | 63 | [buses-2.md](buses-2.md) | USB & PCI devices |
-| Tools | 43 | [tools.md](tools.md) | Benchmarks & Stress; Tools |
+| Tools | 44 | [tools.md](tools.md) | Benchmarks & Stress; Tools |
 | SRS (SIV items) | 60 | [srs-items.md](srs-items.md) | Tools |
 
 ## Every item
@@ -85,6 +85,7 @@ The groups are in the same order as SRS's Menu.
 | [CPUID](processors.md#cpuid) | `cpuid` | Linux data |
 | [CPUID Leaf 0](processors.md#cpuid-leaf-0) | `cpuid-000` | Linux data |
 | [CPU Idle Levels](processors.md#cpu-idle-levels) | `cpu-levels` | Linux data |
+| [CPU Monitor](processors.md#cpu-monitor) | `cpu-monitor` | Linux data |
 | [CPU OC Data](processors.md#cpu-oc-data) | `cpu-oc-data` | Not present on most PCs - Needs root data |
 | [CPU Summary](processors.md#cpu-summary) | `cpus` | Linux data |
 | [CPU SMU](processors.md#cpu-smu) | `cpu-smu` | Linux data - Needs root data |
@@ -94,9 +95,11 @@ The groups are in the same order as SRS's Menu.
 | [CPU Voltages](processors.md#cpu-voltages) | `cpu-volts` | Linux data |
 | [CPUID Features](processors.md#cpuid-features) | `features` | Linux data |
 | [Hypervisor](processors.md#hypervisor) | `hypervisor` | Linux data |
+| [Machine Checks](processors.md#machine-checks) | `machine-checks` | Linux data |
 | [Microcode](processors.md#microcode) | `microcode` | Linux data |
 | [MSRs](processors.md#msrs) | `msrs` | Linux data - Needs root data |
 | [MSR Setup](processors.md#msr-setup) | `msr-setup` | Linux data - Needs root data |
+| [MSR Viewer](processors.md#msr-viewer) | `msr-view` | Linux data |
 | [IBM/Cyrix MSRs](processors.md#ibmcyrix-msrs) | `msrs-ibm` | Not present on most PCs - Needs root data |
 | [NexGen NXOP](processors.md#nexgen-nxop) | `nexgen-nxop` | Not present on most PCs |
 | [Nodes](processors.md#nodes) | `nodes` | Linux data |
@@ -157,6 +160,7 @@ The groups are in the same order as SRS's Menu.
 | [DIMMs](machine.md#dimms) | `dimms` | Linux data - Needs root data |
 | [DIMM status/temperatures](machine.md#dimm-statustemperatures) | `dimm-status` | Linux data |
 | [Firmware](machine.md#firmware) | `firmware` | Linux data |
+| [EC Registers (live)](machine.md#ec-registers-live) | `ec-live` | Linux data |
 | [Firmware interface table](machine.md#firmware-interface-table) | `f-w-table` | Not present on most PCs |
 | [Hardware summary](machine.md#hardware-summary) | `hardware` | Linux data |
 | [HECI (Intel ME) status](machine.md#heci-intel-me-status) | `heci-status` | Not present on most PCs |
@@ -168,6 +172,7 @@ The groups are in the same order as SRS's Menu.
 | [Physical memory map](machine.md#physical-memory-map) | `physical` | Linux data |
 | [SPD (DIMMs)](machine.md#spd-dimms) | `spd` | Linux data |
 | [SPD thermal](machine.md#spd-thermal) | `spd-temp` | Linux data |
+| [UMC Registers](machine.md#umc-registers) | `umc-regs` | Linux data |
 | [System CMOS](machine.md#system-cmos) | `system-cmos` | Linux data |
 | [System EBDA](machine.md#system-ebda) | `system-ebda` | Linux data - Needs root data |
 | [BIOS IDs](machine.md#bios-ids) | `system-ids` | Linux data - Needs root data |
@@ -612,6 +617,8 @@ The groups are in the same order as SRS's Menu.
 | [ALL Devices](tools.md#all-devices) | `all-dev` | Linux data |
 | [Stress & Burnin (CPU and GPU)](tools.md#stress--burnin-cpu-and-gpu) | `burnin` | Linux data |
 | [Core Cycler](tools.md#core-cycler) | `core-cycler` | Linux data |
+| [CO Search](tools.md#co-search) | `co-search` | Linux data |
+| [Memory Test](tools.md#memory-test) | `memory-test` | Linux data |
 | [CPU Stress](tools.md#cpu-stress) | `cpu-stress` | Linux data |
 
 ### SRS (SIV items)

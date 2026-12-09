@@ -46,17 +46,27 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
               service's words (no-session, outside-limits, no-such-core, cpu-session-active). It writes nothing anywhere. It is the
               OLD service for chain D's client (4.0 Task 7): cpu_boost_set and cpu_limits_set are answered "unknown method" (the 1.7 sentence)
 
+    v18       (4.0, D's SYNC; L1) chain C's service before chain D: cpu17's one-session play plus protocol 1.8 and chain C's four read words
+              (cpu-pm-read-v1, umc-read-v1, msr-read-v1, ec-read-v1); cpu_boost_set and cpu_limits_set are answered "unknown method" in the
+              1.8 service's own sentence (burnerd_req.c on 4.0-dev before D). C's four reads themselves are not played (logged and refused)
+
     cpu19     (4.0 chain D, Task 8 fix round 1) cpu17 plus protocol 1.9 (cpu-boost-tune-v1): the begin answer carries a boost block (LOG.bbegin,
               if present, holds a JSON object merged into the begin result: boost, boost_why, boost_code), status "cpu" carries the "boost" block
               and agreement_needed, and cpu_boost_set is answered from LOG.bset (one JSON answer per line, used up in order, the last one repeats; default: a good
               whole-state answer). LOG.st2 makes every SECOND status request an error (D's own status request comes second); LOG.lastbad makes
               last_return not ok; LOG.sbad makes the session's cores unreadable. Every request is logged: the tests read the log. It writes nothing anywhere
 
-    v16       (4.0 Task 9) a 3.2 service (protocol 1.6, cpu-co-read-v1): status has no "cpu" block, cpu_co_read is answered, and the
-              four CPU session methods are answered as that service did, with the real 3.2 text "unknown method: ..."
-              (burnerd_req.c), code bad-request. Logs every request; touches nothing
+    v16       (4.0, A Task 9 and chain C) a 3.2 service (protocol 1.6, cpu-co-read-v1): status has no "cpu" block,
+              cpu_co_read is answered (no driver), and every request it does not know (the four CPU session methods,
+              cpu_pm_read, umc_read, ...) gets the real 3.2 text "unknown method: ..." (burnerd_req.c), code bad-request, as a
+              service running from before an update does until its next start. Logs every request; touches nothing
 
-In every mode but tuning, locked, cpu17 and v16 (which answers cpu_co_read and refuses the four CPU methods), any request other than "status" and "gpu_capabilities" is logged and refused: the
+    co        (4.0 chain C, task 14) a running service that answers cpu_co_read with a made-up Raphael reading (core 0 -25, core 1 -20)
+              after FAKE_CO_DELAY_S seconds (default 0), so a test can show the window never waits for it; every request is logged and
+              anything but status, gpu_capabilities and cpu_co_read is refused
+
+In every mode but tuning, locked, cpu17, v18, v16 (which answers cpu_co_read and refuses every 1.7 / 1.8 method) and co, any request
+other than "status" and "gpu_capabilities" is logged and refused: the
 test then fails, because SRS may only ever send those two there. Prints "ready" when it listens; ends on SIGTERM.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -360,8 +370,9 @@ def main():
             res = {
                 "service": "something-else" if mode == "foreign" else "srs-burnerd",
                 "version": SRS_VERSION + "@CUT@" if mode == "hostile" else "2.98.0" if mode == "otherver" else SRS_VERSION, "build": SRS_VERSION,
-                "protocol_major": 2 if mode == "old" else 1, "protocol_minor": 2 if tuning else 0,
-                "capabilities": TUNE_CAPS if tuning else CAPS + ["nvidia-tuning-v1"] if mode == "nvhostile" else CAPS,
+                "protocol_major": 2 if mode == "old" else 1, "protocol_minor": 2 if tuning else 6 if mode == "v16" else 0,
+                "capabilities": TUNE_CAPS if tuning else CAPS + ["nvidia-tuning-v1"] if mode == "nvhostile" else
+                CAPS + ["cpu-co-read-v1"] if mode == "v16" else CAPS,
                 "mode": "@HOSTILE@" if mode == "hostile" else "tuning" if mode == "tuning" else "read-only",
                 "writes_locked": {"code": "no-agreement", "why": "changes are locked: the GPU tuning agreement has not been accepted for "
                                   "this service"} if mode == "locked" else None,
@@ -372,6 +383,11 @@ def main():
             if mode == "cpu17":   # (4.0) protocol 1.7: the CPU CO session
                 res["protocol_minor"] = 7
                 res["capabilities"] = CAPS + ["cpu-co-read-v1", "cpu-co-tune-v1"]
+                with lock:
+                    res["cpu"] = cpu_status()
+            if mode == "v18":   # (4.0, D's SYNC) protocol 1.8: chain C's service, before chain D
+                res["protocol_minor"] = 8
+                res["capabilities"] = CAPS + ["cpu-co-read-v1", "cpu-co-tune-v1", "cpu-pm-read-v1", "umc-read-v1", "msr-read-v1", "ec-read-v1"]
                 with lock:
                     res["cpu"] = cpu_status()
             if mode == "cpu19":   # (4.0 chain D) protocol 1.9
@@ -413,7 +429,7 @@ def main():
                     "gpu_apply_power_limit, gpu_apply_settings, gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, "
                     "tuning_session_end, set_boot_profile, clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm, "
                     "gpu_reset_fan, gpu_vf_snapshot, gpu_apply_locked_core_clock, gpu_reset_locked_core_clock and cpu_co_read)" % method}
-        if mode == "cpu17" and method == "cpu_co_heartbeat" and os.path.exists(log + ".hb"):   # (Task 9) the next heartbeats are answered with this code
+        if mode in ("cpu17", "v18") and method == "cpu_co_heartbeat" and os.path.exists(log + ".hb"):   # (Task 9) the next heartbeats are answered with this code
             with open(log + ".hb", encoding="utf-8") as f:
                 code = f.read().strip()
             return {"ok": False, "code": code, "error": "the fake service answers every heartbeat with " + code}
@@ -424,7 +440,14 @@ def main():
                     "tuning_session_end, set_boot_profile, clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm, "
                     "gpu_reset_fan, gpu_vf_snapshot, gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, cpu_co_read, "
                     "cpu_co_session_begin, cpu_co_set, cpu_co_heartbeat and cpu_co_session_end)" % method}
-        if mode == "cpu17" and method in CPU_METHODS:
+        if mode == "v18" and method in ("cpu_limits_set", "cpu_boost_set"):   # (4.0, D's SYNC) the 1.8 service's own "unknown method" sentence
+            return {"ok": False, "code": "bad-request", "error": "unknown method: %s (this srs-burnerd knows status, gpu_capabilities, "
+                    "gpu_telemetry, gpu_reset_events, gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, "
+                    "gpu_apply_power_limit, gpu_apply_settings, gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, "
+                    "tuning_session_end, set_boot_profile, clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm, "
+                    "gpu_reset_fan, gpu_vf_snapshot, gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, cpu_co_read, cpu_pm_read, "
+                    "msr_read, umc_read, ec_read, cpu_co_session_begin, cpu_co_set, cpu_co_heartbeat and cpu_co_session_end)" % method}
+        if mode in ("cpu17", "v18") and method in CPU_METHODS:
             with lock:
                 return cpu_answer(req, method)
         if mode == "cpu19" and (method in CPU_METHODS or method == "cpu_boost_set"):   # (4.0 chain D)
@@ -455,6 +478,18 @@ def main():
         if tuning:
             with lock:
                 return change(req, card, log, mode, allow_lact)
+        if mode == "co" and method == "cpu_co_read":
+            threading.Event().wait(float(os.environ.get("FAKE_CO_DELAY_S", "0")))
+            return {"ok": True, "result": {"state": "ok", "codename": 20, "family": "Raphael", "layout_verified": True, "tries": 1, "busy": "",
+                                           "why": "", "cores": [{"core": 0, "co": -25}, {"core": 1, "co": -20}],
+                                           "raw": [{"core": 0, "word": "0xFFFFFFE7"}, {"core": 1, "word": "0xFFFFFFEC"}]}}
+        if mode == "v16" and method != "cpu_co_read":   # srs-burnerd 1.6's own words for a method it does not know
+            return {"ok": False, "code": "bad-request", "error": "unknown method: %s (this srs-burnerd knows status, gpu_capabilities, "
+                    "gpu_telemetry, gpu_reset_events, gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, "
+                    "gpu_apply_power_limit, gpu_apply_settings, gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, "
+                    "tuning_session_end, set_boot_profile, clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, "
+                    "gpu_apply_zero_rpm, gpu_reset_fan, gpu_vf_snapshot, gpu_apply_locked_core_clock, gpu_reset_locked_core_clock "
+                    "and cpu_co_read)" % str(method)[:40]}
         return {"ok": False, "error": f"REFUSED by the fake service: {method}", "code": "bad-request"}
 
     def serve(conn):

@@ -1,0 +1,12 @@
+# SYNTHETIC: two memory-controller blocks as the kernel decoder prints them (/dev/kmsg records); numbers invented.
+4,3101,7000100000,-;mce: [Hardware Error]: Machine check events logged
+3,3102,7000200000,-;[Hardware Error]: Corrected error, no action required.
+3,3103,7000200100,-;[Hardware Error]: CPU:5 (19:61:2) MC16_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9c20000000000001
+3,3104,7000200200,-;[Hardware Error]: IPID: 0x0000009600350f00
+3,3105,7000200300,-;[Hardware Error]: Unified Memory Controller Ext. Error Code: 0
+3,3106,7000200400,-;[Hardware Error]: cache level: RESV, tx: GEN, mem-tx: RESV
+4,3107,7000300000,-;mce: [Hardware Error]: Machine check events logged
+3,3108,7000400000,-;[Hardware Error]: Corrected error, no action required.
+3,3109,7000400100,-;[Hardware Error]: CPU:5 (19:61:2) MC16_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9c20000000000002
+3,3110,7000400200,-;[Hardware Error]: IPID: 0x0000009600350f00
+3,3111,7000400300,-;[Hardware Error]: Unified Memory Controller Ext. Error Code: 1

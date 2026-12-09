@@ -165,7 +165,9 @@ static struct {
     int resuming;               /* this run is a Resume of the record in rs (read under the run lock by cor_resume; the controller frees it) */
     struct rec_s *rs;
     int rs_strict;              /* the start values must read exactly the record's (same boot): a difference refuses, never co_changed */
-    int resume_ignore;          /* cor_resume_ignore_smu_tool: the user's Continue for the next cor_resume only */
+    int resume_ignore;          /* cor_resume_ignore_smu_tool: the user's Continue for the next cor_resume only ... */
+    char resume_answered[96];   /* ... for exactly these programs */
+    char resume_ask[96];        /* the programs the last Resume refusal about an SMU program named */
     int ab_core, ab_value, ab_n;   /* the step SRS itself went down on (same boot), and how often: a second time charges it (3.2 (c)) */
     char end_code[48];          /* the service's code of the refusal that stopped the search (smu-tool-new: Resume asks) */
     int crashes_late;           /* untied crashes with every core at its new value (final run, late wait, the end after it): 2 = not confirmed */
@@ -937,10 +939,13 @@ static int end_session(char *back, size_t bn)
         if (!returned) nap(0.5);
     }
     if (!returned) snprintf(back, bn, "the start values are not confirmed back: %s", g_sess->msg[0] ? g_sess->msg : "no answer");
-    else if (g_sess->unsaved)
+    else if (g_sess->unconfirmed && g.wrote_core0) {
+        /* owner ruling 2026-12-07: core-0-at-0 = not confirmed back. The service says "returned" with its V3 note; a read of 0 on core 0 cannot be told
+           from no answer, so the client never calls it confirmed: exit 3, red, and the record carries returned 0 for every window of this boot */
+        returned = 0;
+        snprintf(back, bn, "%s", CTU_CORE0_WORDS);
+    } else if (g_sess->unsaved)
         snprintf(back, bn, "the start values are back, but the service could not save its state (%s)", g_sess->saved_why);
-    else if (g_sess->unconfirmed && g.wrote_core0)
-        snprintf(back, bn, "Core 0 reads CO 0, which SRS cannot tell apart from an unanswered read on this PC");
     return returned;
 }
 
@@ -1033,9 +1038,11 @@ static int write_core(int i, int v, int prev, const char *phase, int set)
         g.st.unconfirmed = 1;
         pthread_mutex_unlock(&g_mu);
     }
+    /* round 3: Core 0 counts as written when the set was SENT and moved it off its start value - also one that timed out or got no answer (the
+       service may have written it) - but never a set that was refused, not sent or met no session (the service did not write it either) */
+    if (core == 0 && k >= 0 && v != g_sess->start[k] && rc != CTUNE_REFUSED && rc != CTUNE_NOT_SENT && rc != CTUNE_LOST) g.wrote_core0 = 1;
     pthread_mutex_unlock(&s_mu);
     progress();
-    if (rc == CTUNE_OK && core == 0) g.wrote_core0 = 1;
     if (rc != CTUNE_OK && lost_end()) return -1;
     switch (rc) {
     case CTUNE_OK:
@@ -1576,11 +1583,11 @@ static int session_begin(void)
     int tries;
     for (tries = 0; ; tries++) {
         pthread_mutex_lock(&s_mu);   /* (a retry never re-sends the user's answers: any question is asked afresh) */
-        rc = ctune_begin_accept(g_sess, tries ? 0 : g.cfg.ignore_smu_tool, g.cfg.co_floor, 0);
+        rc = ctune_begin_accept(g_sess, tries || !g.cfg.ignore_smu_tool ? NULL : g.cfg.answered_tools, g.cfg.co_floor, 0);
         /* (fix round 2 / 3) a Start's or a Resume's Continue on "the CPU still holds the last session's test values" / "the record was damaged": sent only
            when the service asks EXACTLY the question the user answered (same cores, same values, same damaged flag); else asked anew */
         if (rc == CTUNE_REFUSED && !tries && g.consent.have && g_sess->ask == CTUNE_ASK_CURRENT && consent_matches()) {
-            rc = ctune_begin_accept(g_sess, g.cfg.ignore_smu_tool, g.cfg.co_floor, 1);
+            rc = ctune_begin_accept(g_sess, g.cfg.ignore_smu_tool ? g.cfg.answered_tools : NULL, g.cfg.co_floor, 1);
             if (rc == CTUNE_OK) {   /* M-10: the start values were taken as found, not proven to be the BIOS values: never green */
                 pthread_mutex_lock(&g_mu);
                 g.st.accepted_current = 1;
@@ -1621,6 +1628,7 @@ static int session_begin(void)
         pthread_mutex_lock(&g_mu);
         g.st.not_started = 1;
         g.st.ask = g_sess->ask;
+        snprintf(g.st.ask_tools, sizeof g.st.ask_tools, "%s", g_sess->ask == CTUNE_ASK_SMU_TOOL ? g_sess->ask_tools : "");
         snprintf(g.st.end_why, sizeof g.st.end_why, "%s", g_sess->msg[0] ? g_sess->msg : g_sess->code[0] ? g_sess->code : "the session did not begin");
         if (rc == CTUNE_UNKNOWN)
             snprintf(g.st.back_why, sizeof g.st.back_why, "the service gave no readable answer to the begin; if it began a session, it puts "
@@ -1722,6 +1730,8 @@ static void finish(int began)
     for (i = 0; i < g.st.nrows; i++) g.st.row[i].set = -1;
     if (kind == COR_REC_SAFETY) snprintf(g.st.status, sizeof g.st.status, "Stopped (safety): %s", g.end_why);
     else if (kind == COR_REC_STOPPED) snprintf(g.st.status, sizeof g.st.status, "Stopped%s%s", g.end_why[0] ? ": " : ".", g.end_why);
+    else if (began && !returned)   /* M-3: no values to type into the BIOS while the CO values are in doubt */
+        snprintf(g.st.status, sizeof g.st.status, "Finished, but the start values are NOT confirmed back: check every core's CO before using any value from this search.");
     else snprintf(g.st.status, sizeof g.st.status, "Finished: %s", g.st.table[0] ? g.st.table : "no core has a found value");
     pthread_mutex_unlock(&g_mu);
     if (began) {
@@ -1764,7 +1774,7 @@ static void *ctl_main(void *arg)
         pthread_mutex_unlock(&g_mu);
         return NULL;
     }
-    if (!pr && g.resuming && g.hold_begin[0]) {   /* test hook SRS_TEST_CO_HOLD_BEGIN: between the Resume's checks and its begin */
+    if (!pr && g.hold_begin[0]) {   /* test hook SRS_TEST_CO_HOLD_BEGIN: between a Start's or Resume's checks and its begin (a program can start in between) */
         char f[320];
         FILE *x;
         double t0 = now_s();
@@ -2087,6 +2097,22 @@ int cor_start(const cor_cfg *c, char *why, size_t n)
     }
     if (!g_sess && !(g_sess = calloc(1, sizeof *g_sess))) { snprintf(why, n, "Out of memory."); return -1; }
     if ((fd = lock_and_gate(why, n)) < 0) { memset(&g.consent, 0, sizeof g.consent); return -1; }
+    {   /* M-1: the record again, under the run lock, as Resume does: another window may have stopped (or safety-stopped) a search since this
+           front end read "no record". Its record is the only evidence of that search; a Start never writes over it unseen */
+        rec_t *r = calloc(1, sizeof *r);
+        char w[300] = "";
+        int rc = r ? rec_load(r, 1, w, sizeof w) : -1;
+        int fine = r && (rc == 0 || (rc > 0 && r->kind == COR_REC_DONE));
+        free(r);
+        if (!fine) {
+            if (!r) snprintf(why, n, "Out of memory.");
+            else snprintf(why, n, "An unfinished or unusable CO search record is there now (another window may have stopped a search): look at the "
+                          "CO Search page, then Resume or Start over.%s%s", w[0] ? " " : "", w);
+            memset(&g.consent, 0, sizeof g.consent);
+            close(fd);
+            return -1;
+        }
+    }
     {
         cor_cfg c2 = *c;
         c2.accept_current = 0;   /* (the Continue goes through g.consent: only on the same question) */
@@ -2236,7 +2262,10 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
                               r->mce ? C_RED : C_BLACK, C_TEAL });
     }
     so_par(o);
-    if (st->table[0]) {
+    if (st->table[0] && st->began && !st->returned && !st->running) {   /* M-3: as the window, which shows no result then */
+        so_t(o, C_RED, "No values to type into the BIOS: the start values are not confirmed back. Check every core's CO first (restart the PC if they differ).");
+        so_par(o);
+    } else if (st->table[0]) {
         so_t(o, C_LABEL, "For your BIOS  ");
         so_m(o, C_VALUE, st->table);
         so_par(o);
@@ -2273,7 +2302,7 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
                           "Core Cycler.");
     else if (nbad) so_f(o, C_RED, "%d core%s unstable at your BIOS value - raise %s.", nbad, nbad == 1 ? " is" : "s are", nbad == 1 ? "it" : "them");
     else if (!nfound) so_t(o, C_BLACK, "no core has a found value.");
-    else so_t(o, caveat ? C_ORANGE : C_GREEN, "every searched core has a found value.");
+    else so_t(o, caveat ? (st->began && !st->returned ? C_RED : C_ORANGE) : C_GREEN, "every searched core has a found value.");   /* start values not confirmed back: red */
     if (!st->running && !st->not_started && !cut) {
         if (!st->errors_checked) so_t(o, C_GRAY, " Machine-check errors were not checked, so the result is less certain.");
         if (st->log_lost) so_t(o, C_ORANGE, " Some kernel log lines were lost - errors may have been missed.");
@@ -2402,6 +2431,7 @@ int cor_record_get(cor_status *st, cor_cfg *cfg, int *crashed)
     rows_fill(&r->cs, r, o);
     o->rec_kind = r->kind;
     o->rec_own = r->own;
+    o->rec_same_boot = rr_boot_kind(r->boot_id, r->btime) == RR_SAME;
     o->began = 1;
     o->returned = r->returned;
     o->stopped = r->kind == COR_REC_STOPPED || r->kind == COR_REC_SAFETY;
@@ -2499,6 +2529,7 @@ static int resume_run(char *why, size_t n)
     char w[300] = "";
     unsigned loads = 0;
     int fd, rc, ign, acc;
+    char answered[96];
     if (n) why[0] = 0;
     if (collect(why, n)) return -1;
     if (!g_sess && !(g_sess = calloc(1, sizeof *g_sess))) { snprintf(why, n, "Out of memory."); return -1; }
@@ -2515,6 +2546,7 @@ static int resume_run(char *why, size_t n)
     else if (!strcmp(r->end_code, "smu-tool-new") && !g.resume_ignore) {   /* R-g: the user decides, Resume never answers it */
         char run[160] = "", boot[300] = "";
         ctune_tools(run, sizeof run, boot, sizeof boot);
+        snprintf(g.resume_ask, sizeof g.resume_ask, "%s", run);
         if (run[0])
             snprintf(why, n, "The search stopped because another program that sends SMU commands started: %s is running now. The driver's command "
                      "buffer (smu_args) has no lock between programs, so a command of each could mix and change a wrong value. Close it, or "
@@ -2523,6 +2555,7 @@ static int resume_run(char *why, size_t n)
     if (!why[0]) cfg_check(&r->cfg, &loads, why, n);
     if (why[0]) { free(r); close(fd); return -1; }
     ign = g.resume_ignore;
+    snprintf(answered, sizeof answered, "%s", g.resume_answered);
     /* (I-3, fix round 2) only right after that question at the last Resume, and only for the same record */
     pthread_mutex_lock(&g_mu);
     acc = g.resume_accept && g.latch_resume_current && g.q_latch.have && !strcmp(g.q_latch.svc_id, r->svc_id) &&
@@ -2531,9 +2564,11 @@ static int resume_run(char *why, size_t n)
     if (acc) g.consent = g.q_latch;   /* sent by the begin only for exactly that question (consent_matches) */
     pthread_mutex_unlock(&g_mu);
     g.resume_ignore = 0;   /* used by this Resume only */
+    g.resume_answered[0] = 0;
     {
         cor_cfg c = r->cfg;
         c.ignore_smu_tool = ign;
+        snprintf(c.answered_tools, sizeof c.answered_tools, "%s", answered);
         c.accept_current = 0;   /* (the Continue goes through g.consent: only on the same question) */
         return launch(fd, &c, loads, r, why, n);   /* (launch owns r from here: the controller frees it) */
     }
@@ -2569,11 +2604,17 @@ int cor_resume_accept_current(int yes)
     return rc;
 }
 
-int cor_resume_ignore_smu_tool(int yes)
+int cor_resume_ignore_smu_tool(const char *answered)
 {
     int was = g.resume_ignore;
-    g.resume_ignore = yes ? 1 : 0;
+    g.resume_ignore = answered && answered[0] ? 1 : 0;
+    snprintf(g.resume_answered, sizeof g.resume_answered, "%s", answered ? answered : "");
     return was;
+}
+
+void cor_resume_ask_tools(char *out, size_t n)
+{
+    snprintf(out, n, "%s", g.resume_ask);
 }
 
 void cor_record_clear(void)
@@ -2588,9 +2629,27 @@ void cor_record_clear(void)
     if (cor_active() || (fd = rr_lock_take(LOCK_NAME)) < 0) return;   /* never another window's live record */
     {   /* (review M-3) kept aside, not removed: the only evidence of a session that may not be back */
         char aside[600];
+        struct stat sb, ob;
         rr_state_path(path, sizeof path, REC_NAME, 0);
         rr_state_path(aside, sizeof aside, REC_ASIDE, 0);
-        if (rename(path, aside) && errno != ENOENT) { /* left in place: the next search's first record replaces it */ }
+        if (!stat(path, &sb)) {
+            if (!stat(aside, &ob)) {   /* M-8: an earlier set-aside record is never replaced: it keeps the date and time of its last change in its name */
+                char stamp[40], nm[120], older[600];
+                struct tm tm;
+                time_t t = ob.st_mtime;
+                int k;
+                localtime_r(&t, &tm);
+                strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tm);
+                for (k = 1; k < 100; k++) {
+                    if (k == 1) snprintf(nm, sizeof nm, "co-search-run.cleared-%s.json", stamp);
+                    else snprintf(nm, sizeof nm, "co-search-run.cleared-%s-%d.json", stamp, k);
+                    rr_state_path(older, sizeof older, nm, 0);
+                    if (access(older, F_OK)) break;
+                }
+                if (rename(aside, older)) { /* cannot be kept: the new one then replaces it, as before */ }
+            }
+            if (rename(path, aside) && errno != ENOENT) { /* left in place: the next search's first record replaces it */ }
+        }
     }
     close(fd);
 }

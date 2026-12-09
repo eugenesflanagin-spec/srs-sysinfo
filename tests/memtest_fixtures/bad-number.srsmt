@@ -1,0 +1,8 @@
+[Profile]
+Name=Bad number
+Cycles=1
+Sequence=3
+
+[Step3]
+Test=random
+ChunkMB=abc

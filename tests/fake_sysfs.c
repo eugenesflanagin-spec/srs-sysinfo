@@ -90,7 +90,7 @@
  * smu-set-wrong-core (stored on the next core, mask + 0x00100000), smu-set-off-by-one (co + 1 stored), smu-set-busy
  * (status 0xFC, nothing stored); one-shot / delayed forms, because FAKE_SYSFS_FAULT is read from the service's own
  * environment and cannot change mid-run: smu-set-wrong-core-once, smu-set-ignore-once, smu-set-busy-once (only the first
- * set), smu-set-ignore-after-N (every set after the N-th is ignored). smu-foreign-after-N:MASK:CO: another program sets
+ * set), smu-set-ignore-after-N (every set after the N-th is ignored), smu-set-ignore-at-N (only the N-th set is ignored). smu-foreign-after-N:MASK:CO: another program sets
  * that core after the N-th command (a parallel SMU tool, or a sleep that brought the BIOS value back), logged on fake_co as
  * "foreign ok". The read refused = OK + mask echoed (V3): smu-read-echo-core0 (0xD5 for mask 0 answers OK with the
  * arguments unchanged, so it reads 0x00000000 = "CO 0"), smu-read-echo-mask:MASK (the same for another core),
@@ -179,9 +179,10 @@ static int d_netpath(const char *rel)
 }
 enum { S_VO, S_SOFF, S_SMIN, S_SMAX, S_MMIN, S_MMAX };
 
+static int init_ready;   /* the GTK thread and a sampler thread can both be in their first hooked call: publish the pointers once, all of them */
 static void init(void)
 {
-    if (r_write) return;
+    if (__atomic_load_n(&init_ready, __ATOMIC_ACQUIRE)) return;
     r_open = (open_fn)dlsym(RTLD_NEXT, "open");
     r_open64 = (open_fn)dlsym(RTLD_NEXT, "open64");
     r_openat = (openat_fn)dlsym(RTLD_NEXT, "openat");
@@ -189,6 +190,7 @@ static void init(void)
     r_writev = (writev_fn)dlsym(RTLD_NEXT, "writev");
     r_close = (close_fn)dlsym(RTLD_NEXT, "close");
     r_write = (write_fn)dlsym(RTLD_NEXT, "write");
+    __atomic_store_n(&init_ready, 1, __ATOMIC_RELEASE);
 }
 
 static const char *root(void) { const char *r = getenv("FAKE_SYSFS_ROOT"); return r && r[0] == '/' && strlen(r) > 1 ? r : NULL; }
@@ -213,11 +215,11 @@ static int commit_err(void)
 
 static void logline(const char *path, const char *text, size_t tl, const char *result)
 {
-    const char *lf = getenv("FAKE_SYSFS_LOG"), *r = root();
+    const char *lf = getenv("FAKE_SYSFS_LOG"), *r = root(), *alert = getenv("FAKE_SYSFS_ALERT_LOG");   /* C's gate: FORBIDDEN / BLOCKED lines also go here */
     char line[1200];
     size_t n = 0, i;
     int fd;
-    if (!lf) return;
+    if (!lf && !alert) return;
     if (r && !strncmp(path, r, strlen(r))) path += strlen(r) + (path[strlen(r)] == '/');
     n = (size_t)snprintf(line, sizeof line, "%s\t", path);
     for (i = 0; i < tl && n + 4 < sizeof line; i++) {
@@ -228,8 +230,11 @@ static void logline(const char *path, const char *text, size_t tl, const char *r
     }
     n += (size_t)snprintf(line + n, sizeof line - n, "\t%s\n", result);
     inside++;
-    fd = r_open(lf, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-    if (fd >= 0) { if (r_write(fd, line, n) < 0) { /* nothing to do */ } r_close(fd); }
+    if (lf && (fd = r_open(lf, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600)) >= 0) { if (r_write(fd, line, n) < 0) { /* nothing to do */ } r_close(fd); }
+    if (alert && (!strcmp(result, "FORBIDDEN") || !strcmp(result, "BLOCKED")) && (fd = r_open(alert, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600)) >= 0) {
+        if (r_write(fd, line, n) < 0) { /* nothing to do */ }
+        r_close(fd);
+    }
     inside--;
 }
 
@@ -779,10 +784,10 @@ static void smu_exec(const char *dir, const char *cmdpath, unsigned op)
            written (the real answer after a set is not documented: SRS gets nothing to believe but the read-back) */
         unsigned mask = arg0 & 0xFFF00000u, target = mask;
         long co = (long)(short)(unsigned short)(arg0 & 0xFFFFu), val = co;
-        const char *ia = fault_arg("smu-set-ignore-after-"), *what;
+        const char *ia = fault_arg("smu-set-ignore-after-"), *iat = fault_arg("smu-set-ignore-at-"), *what;
         int k = ++smu_sets;
         if (fault("smu-set-busy") || (fault("smu-set-busy-once") && k == 1)) { status = 0xFC; what = "busy"; }
-        else if (fault("smu-set-ignore") || (fault("smu-set-ignore-once") && k == 1) || (ia && k > atoi(ia))) what = "ignored";
+        else if (fault("smu-set-ignore") || (fault("smu-set-ignore-once") && k == 1) || (ia && k > atoi(ia)) || (iat && k == atoi(iat))) what = "ignored";
         else {
             if (fault("smu-set-wrong-core") || (fault("smu-set-wrong-core-once") && k == 1)) target = mask + 0x00100000u;   /* the next core */
             if (fault("smu-set-off-by-one")) val = co + 1;
@@ -920,6 +925,7 @@ static int is_real_guarded(const char *p)
 }
 
 /* 0 = not ours (go on to libc); else the fd to hand back (>= 0) or -1 with errno */
+int fhc_open(int dirfd, const char *rpath, int flags, int *handled); int fhc_write(int fd, const void *buf, size_t n, ssize_t *ret);   /* 4.0 chain C: tests/fake_hw_c.c */
 static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
 {
     const char *r = root();
@@ -939,9 +945,10 @@ static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
             return -1;
         }
     }
+    { int hc = fhc_open(dirfd, rpath, flags, handled); if (*handled) return hc; }   /* 4.0 chain C: made-up SMN (tests/fake_hw_c.c) */
     if ((flags & O_ACCMODE) == O_RDONLY) {   /* reads go to the plain files - except od-read-fails-on-N (RTM fix F1 L5) */
         const char *f = getenv("FAKE_SYSFS_FAULT"), *at = f ? strstr(f, "od-read-fails-on-") : NULL;
-        static int reads;
+        static int reads;   /* (only a made-up od-read-fails-on-N test counts it, single-threaded) */
         const char *b2 = strrchr(rpath, '/');
         if (!at || strcmp(b2 ? b2 + 1 : rpath, "pp_od_clk_voltage")) return 0;
         pthread_mutex_lock(&lk);
@@ -1114,6 +1121,7 @@ ssize_t write(int fd, const void *buf, size_t n)
     char path[512];
     init();
     if (inside) return r_write(fd, buf, n);
+    { ssize_t hr; if (fhc_write(fd, buf, n, &hr)) return hr; }   /* 4.0 chain C: made-up SMN (tests/fake_hw_c.c) */
     if (fake_hw_d_write) { ssize_t dw = d_write(fd, buf, n); if (dw != -2) return dw; }   /* IR-8: chain D's write hook (d_write) */
     pthread_mutex_lock(&lk);
     k = find_tracked(fd);

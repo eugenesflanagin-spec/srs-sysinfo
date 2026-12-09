@@ -33,6 +33,11 @@ static unsigned long long __rdtsc(void) { return 0; }
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
+#include "cpu_pm.h"   /* 4.0: the PM table map and reader */
+#include "cpu_mon.h"   /* 4.0: the CPU monitor sample */
+#include "cpu_topo.h"
+#include "mce_monitor.h"   /* 4.0: the machine-check monitor */
+#include "cpu_hwread.h"   /* 4.0: the MSR Viewer through SRS's GPU service (task 10) */
 
 #define SYSCPU "/sys/devices/system/cpu"
 
@@ -903,29 +908,26 @@ static void s_amd_cpu(srs_out *o)
     }
 }
 
-/* AMD SMU via the ryzen_smu driver (read-only attributes) */
-#define RSMU "/sys/kernel/ryzen_smu_drv"
+/* AMD SMU via the ryzen_smu driver (read-only attributes; the folder is cpm_report_dir's, 4.0) */
 
-/* 2.6.0: the ryzen_smu driver's codename number as a name, e.g. "20" -> "20 (Raphael: Ryzen 7000, Zen 4)".
-   The numbers are the driver's own list (enum smu_processor_codename in its smu.h, leogx9r / amkillam fork);
-   the products in brackets are the usual retail families. Unknown numbers stay as they are. */
-static void smu_codename_text(const char *num, char *out, size_t sz)
+/* the codename as a name: cpm_codename_text (cpu_pm.c, 4.0; the same list 2.6.0 had here) */
+
+/* a ryzen_smu attribute's first line, trimmed (as rd_str gives it), read with open / read through cpu_pm.c; 1 = read */
+static int rsmu_str(const char *dir, const char *name, char *buf, size_t sz)
 {
-    static const char *const names[] = {
-        NULL, "Colfax: Threadripper 1000/2000, Zen / Zen+", "Renoir: Ryzen 4000 APU, Zen 2", "Picasso: Ryzen 3000 APU, Zen+",
-        "Matisse: Ryzen 3000, Zen 2", "Threadripper", "Castle Peak: Threadripper 3000, Zen 2", "Raven Ridge: Ryzen 2000 APU, Zen",
-        "Raven Ridge 2: Zen", "Summit Ridge: Ryzen 1000, Zen", "Pinnacle Ridge: Ryzen 2000, Zen+", "Rembrandt: Ryzen 6000 mobile, Zen 3+",
-        "Vermeer: Ryzen 5000, Zen 3", "Van Gogh: Steam Deck APU, Zen 2", "Cezanne: Ryzen 5000 APU, Zen 3", "Milan: EPYC 7003, Zen 3",
-        "Dali: Zen", "Lucienne: Ryzen 5000 mobile, Zen 2", "Naples: EPYC 7001, Zen", "Chagall: Threadripper PRO 5000, Zen 3",
-        "Raphael: Ryzen 7000, Zen 4", "Phoenix: Ryzen 7040 / 8000G, Zen 4", "Strix Point: Ryzen AI 300, Zen 5",
-        "Granite Ridge: Ryzen 9000, Zen 5", "Hawk Point: Ryzen 8040, Zen 4", "Storm Peak: Threadripper 7000, Zen 4",
-        "Strix Halo: Ryzen AI Max, Zen 5" };
-    char *e;
-    long n = strtol(num, &e, 10);
-    if (*num && (*e == 0 || *e == '\n') && n > 0 && n < (long)(sizeof names / sizeof names[0]) && names[n])
-        snprintf(out, sz, "%ld (%s)", n, names[n]);
-    else snprintf(out, sz, "%s", *num ? num : "-");
+    ssize_t n = cpm_read_file(dir, name, buf, sz - 1);
+    char *nl;
+    size_t l, i = 0;
+    if (n <= 0) { buf[0] = 0; return 0; }
+    buf[n] = 0;
+    if ((nl = strchr(buf, '\n'))) nl[1] = 0;
+    l = strlen(buf);
+    while (l && isspace((unsigned char)buf[l - 1])) buf[--l] = 0;
+    while (buf[i] && isspace((unsigned char)buf[i])) i++;
+    if (i) memmove(buf, buf + i, l - i + 1);
+    return 1;
 }
+
 static void s_amd_smu(srs_out *o)
 {
     static const int tabs[] = { 220 };
@@ -933,21 +935,21 @@ static void s_amd_smu(srs_out *o)
     static const char *const attrs[] = { "drv_version", "codename", "version", "mp1_if_version", "pm_table_version", "pm_table_size", NULL };
     static const char *const labels[] = { "Driver version", "Codename", "SMU firmware version", "MP1 interface version", "PM table version", "PM table size", NULL };
     int i;
+    char why[200], msg[300];
+    const char *dir = cpm_report_dir(why, sizeof why);   /* 4.0: SRS_RSMU_DIR, and never the real driver in a test */
     so_siv_header(o, "AMD SMU");
     so_tabs(o, tabs, 1);
-    if (!path_exists(RSMU)) { so_err(o, "ryzen_smu driver not loaded (/sys/kernel/ryzen_smu_drv absent)"); return; }
+    if (!dir) { so_err(o, why); return; }
+    if (!path_exists(dir)) { snprintf(msg, sizeof msg, "ryzen_smu driver not loaded (%s absent)", dir); so_err(o, msg); return; }
     for (i = 0; attrs[i]; i++) {
-        char p[256], v[128] = "";
-        snprintf(p, sizeof p, RSMU "/%s", attrs[i]);
+        char v[128] = "";
         if (!strcmp(attrs[i], "pm_table_version") || !strcmp(attrs[i], "pm_table_size")) {
             unsigned char raw[16];
-            FILE *f = fopen(p, "rb");
-            size_t n = f ? fread(raw, 1, sizeof raw, f) : 0;
-            if (f) fclose(f);
+            ssize_t n = cpm_read_file(dir, attrs[i], raw, sizeof raw);
             if (n == 4) { unsigned x; memcpy(&x, raw, 4); snprintf(v, sizeof v, "0x%08X (%u)", x, x); }
             else if (n == 8) { unsigned long long x; memcpy(&x, raw, 8); snprintf(v, sizeof v, "%llu bytes", x); }
-        } else rd_str(p, v, sizeof v);
-        if (!strcmp(attrs[i], "codename")) { char t[128]; smu_codename_text(v, t, sizeof t); snprintf(v, sizeof v, "%s", t); }
+        } else rsmu_str(dir, attrs[i], v, sizeof v);
+        if (!strcmp(attrs[i], "codename")) { char t[128]; cpm_codename_text(v, t, sizeof t); snprintf(v, sizeof v, "%s", t); }
         so_kv(o, labels[i], C_BLACK, *v ? v : "-");
     }
     so_par(o);
@@ -970,40 +972,17 @@ static double base_clock_mhz(double *tsc_out, double *nom_out)
 }
 
 /* FCLK / UCLK / MCLK in MHz from the PM table: 1 if this table layout is known and the values make
-   sense. Known: Zen 4 desktop (Raphael, ryzen_smu codename 20; PM table 0x5401xx): floats 70 / 74 / 78. */
+   sense. Known: Zen 4 desktop (Raphael, ryzen_smu codename 20; PM table 0x5401xx): floats 70 / 74 / 78.
+   The map and the reader are cpu_pm.c's (4.0); the gate here is the one this function always had: any 0x5401xx table, no
+   core-count limit, so FCLK / UCLK / MCLK still show on 12- and 16-core Ryzen 7000. The gate runs on the header, before
+   pm_table is read (no SMU transfer for an unknown layout), as before 4.0. */
 static int smu_fabric_clocks(double *fclk, double *uclk, double *mclk, char *why, size_t wn)
 {
-    const char *dir = getenv("SRS_RSMU_DIR");
-    char p[400], cn[32] = "";
-    unsigned ver = 0;
-    unsigned char raw[4];
-    float t[128];
-    size_t got;
-    FILE *f;
-    if (!dir || !*dir) dir = RSMU;
-    snprintf(p, sizeof p, "%s/pm_table", dir);
-    if (!path_exists(p)) { snprintf(why, wn, "needs the ryzen_smu driver (%s)", dir); return 0; }
-    snprintf(p, sizeof p, "%s/pm_table_version", dir);
-    if ((f = fopen(p, "rb"))) { if (fread(raw, 1, 4, f) == 4) memcpy(&ver, raw, 4); fclose(f); }
-    snprintf(p, sizeof p, "%s/codename", dir);
-    rd_str(p, cn, sizeof cn);
-    if (!((ver & 0xFFFF00u) == 0x540100u || (!ver && atoi(cn) == 20))) {
-        char t[128];
-        smu_codename_text(cn, t, sizeof t);
-        snprintf(why, wn, "PM table layout not known (codename %s, version 0x%06X)", t, ver);
-        return 0;
-    }
-    snprintf(p, sizeof p, "%s/pm_table", dir);
-    if (!(f = fopen(p, "rb"))) { snprintf(why, wn, "pm_table not readable"); return 0; }
-    got = fread(t, 1, sizeof t, f);
-    fclose(f);
-    if (got < 79 * sizeof(float)) { snprintf(why, wn, "pm_table too short"); return 0; }
-    *fclk = t[70]; *uclk = t[74]; *mclk = t[78];
-    if (!(*fclk >= 400 && *fclk <= 4000 && *uclk >= 400 && *uclk <= 4000 && *mclk >= 400 && *mclk <= 4500 &&
-          (fabs(*uclk - *mclk) < 5 || fabs(*uclk * 2 - *mclk) < 5))) {
-        snprintf(why, wn, "PM table values out of range (layout differs)");
-        return 0;
-    }
+    const char *dir = cpm_report_dir(why, wn);
+    cpm_vals v;
+    if (!dir) return 0;
+    if (cpm_load_fabric(dir, &v, why, wn) != 0) return 0;   /* the layout gate runs before pm_table is read */
+    *fclk = v.v[CPMF_FCLK]; *uclk = v.v[CPMF_UCLK]; *mclk = v.v[CPMF_MCLK];
     return 1;
 }
 
@@ -1013,14 +992,12 @@ static int smu_fabric_clocks(double *fclk, double *uclk, double *mclk, char *why
    271 VCORE (V, telemetry), 275 VID (V, requested), 301-308 core voltage, 309-316 core temperature, 317-324 core
    effective clock (GHz). Checked on a 7800X3D against the Super-I/O Vcore, k10temp Tctl and cpufreq; indices as
    listed by QTuxTimings / TuxTimings (facts only). Every value is range-checked: < 0 = not valid. */
-#define PMC_MAXC 8
+#define PMC_MAXC CPM_MAXC
 typedef struct {
     double ppt, ppt_lim, hotspot, vcore, vid;
     int ncore;
     double cv[PMC_MAXC], ct[PMC_MAXC], cf[PMC_MAXC];
 } pm_cpu;
-
-static double pmc_in(const float *t, int i, double lo, double hi) { return t[i] >= lo && t[i] <= hi ? t[i] : -1; }
 
 static int physical_cores(void)
 {
@@ -1032,42 +1009,30 @@ static int physical_cores(void)
     return n;
 }
 
+/* a decoded field as this file's code always had it: the value, or -1 = not valid / not mapped */
+static double pmc_v(const cpm_vals *v, int id) { return v->have[id] == CPM_OK ? v->v[id] : -1; }
+
 static int pm_cpu_read(pm_cpu *o, char *why, size_t wn)
 {
-    const char *dir = getenv("SRS_RSMU_DIR");
-    char p[400];
-    unsigned char raw[4];
-    unsigned ver = 0;
-    static float t[1024];
-    size_t got;
-    FILE *f;
-    int i, n;
+    const char *dir = cpm_report_dir(why, wn);
+    int n, i;
+    cpm_vals v;
     memset(o, 0, sizeof *o);
-    if (!dir || !*dir) dir = RSMU;
-    snprintf(p, sizeof p, "%s/pm_table", dir);
-    if (!path_exists(p)) { snprintf(why, wn, "needs the ryzen_smu driver (%s)", dir); return 0; }
-    snprintf(p, sizeof p, "%s/pm_table_version", dir);
-    if ((f = fopen(p, "rb"))) { if (fread(raw, 1, 4, f) == 4) memcpy(&ver, raw, 4); fclose(f); }
+    if (!dir) return 0;
     n = physical_cores();
-    if (ver != 0x540104u) { snprintf(why, wn, "not known for PM table version 0x%06X (only 0x540104, Zen 4 desktop, is checked)", ver); return 0; }
-    if (n < 1 || n > PMC_MAXC) { snprintf(why, wn, "not known for %d cores with this table (its per-core lists have %d places)", n, PMC_MAXC); return 0; }
-    snprintf(p, sizeof p, "%s/pm_table", dir);
-    if (!(f = fopen(p, "rb"))) { snprintf(why, wn, "pm_table not readable"); return 0; }
-    got = fread(t, 1, sizeof t, f);
-    fclose(f);
-    if (got < 325 * sizeof(float)) { snprintf(why, wn, "pm_table too short"); return 0; }
-    o->ppt_lim = pmc_in(t, 2, 10, 1000);
-    o->ppt = pmc_in(t, 3, 0, 1000);
-    o->hotspot = pmc_in(t, 11, 1, 125);
-    o->vcore = pmc_in(t, 271, 0.2, 1.7);
-    o->vid = pmc_in(t, 275, 0.2, 1.7);
+    if (cpm_load(dir, n, &v, why, wn) != 0) return 0;   /* the version / core gates run before pm_table is read */
+    o->ppt_lim = pmc_v(&v, CPMF_PPT_LIMIT);
+    o->ppt = pmc_v(&v, CPMF_PPT);
+    o->hotspot = pmc_v(&v, CPMF_HOTSPOT);
+    o->vcore = pmc_v(&v, CPMF_VCORE);
+    o->vid = pmc_v(&v, CPMF_VID);
     o->ncore = n;
     for (i = 0; i < n; i++) {
-        o->cv[i] = pmc_in(t, 301 + i, 0.2, 1.7);
-        o->ct[i] = pmc_in(t, 309 + i, 1, 125);
-        o->cf[i] = pmc_in(t, 317 + i, 0.05, 7.5);   /* 0 = the core slept the whole interval */
+        o->cv[i] = v.chave[CPMC_VOLT][i] == CPM_OK ? v.c[CPMC_VOLT][i] : -1;
+        o->ct[i] = v.chave[CPMC_TEMP][i] == CPM_OK ? v.c[CPMC_TEMP][i] : -1;
+        /* 0 = the core slept the whole interval: shown "resting (0)", as before (below 0.05 GHz was never shown as a clock) */
+        o->cf[i] = v.chave[CPMC_CLK_EFF][i] == CPM_OK && v.c[CPMC_CLK_EFF][i] >= 0.05 ? v.c[CPMC_CLK_EFF][i] : -1;
     }
-    if (o->vcore < 0 && o->ppt < 0 && o->hotspot < 0) { snprintf(why, wn, "PM table values out of range (layout differs)"); return 0; }
     return 1;
 }
 
@@ -1211,17 +1176,19 @@ static void s_amd_pmt_layout(srs_out *o)
     unsigned char raw[8] = { 0 };
     unsigned ver = 0;
     unsigned long long sz = 0;
-    FILE *f;
-    char codename[64] = "";
+    char codename[64] = "", why[200], p[400];
+    const char *dir = cpm_report_dir(why, sizeof why);   /* 4.0: SRS_RSMU_DIR, and never the real driver in a test */
     so_siv_header(o, "AMD PM Table layout");
     so_tabs(o, tabs, 1);
-    if (!path_exists(RSMU "/pm_table")) { so_err(o, "ryzen_smu pm_table not available"); return; }
-    if ((f = fopen(RSMU "/pm_table_version", "rb"))) { if (fread(raw, 1, 4, f) == 4) memcpy(&ver, raw, 4); fclose(f); }
-    if ((f = fopen(RSMU "/pm_table_size", "rb"))) { if (fread(raw, 1, 8, f) == 8) memcpy(&sz, raw, 8); fclose(f); }
-    rd_str(RSMU "/codename", codename, sizeof codename);
+    if (!dir) { so_err(o, why); return; }
+    snprintf(p, sizeof p, "%s/pm_table", dir);
+    if (!path_exists(p)) { so_err(o, "ryzen_smu pm_table not available"); return; }
+    if (cpm_read_file(dir, "pm_table_version", raw, 4) == 4) memcpy(&ver, raw, 4);   /* the header only: pm_table is not read */
+    if (cpm_read_file(dir, "pm_table_size", raw, 8) == 8) memcpy(&sz, raw, 8);
+    rsmu_str(dir, "codename", codename, sizeof codename);
     {
         char t[128];
-        smu_codename_text(codename, t, sizeof t);
+        cpm_codename_text(codename, t, sizeof t);
         so_kv(o, "ryzen_smu codename", C_VALUE, t);
     }
     so_kvf(o, "PM table version", C_BLACK, "0x%06X", ver);
@@ -1236,15 +1203,18 @@ static void s_amd_pmt(srs_out *o)
 {
     static const int tabs[] = { 80, 160, 280, 360, 440, 560, 640, 720, 840, 920, 1000 };
     unsigned char *buf;
-    FILE *f;
     size_t n, i;
+    ssize_t got;
+    char why[200], p[400];
+    const char *dir = cpm_report_dir(why, sizeof why);   /* 4.0: SRS_RSMU_DIR, and never the real driver in a test */
     so_siv_header(o, "AMD PM Table (SMU power-management table, raw floats)");
-    if (!path_exists(RSMU "/pm_table")) { so_err(o, "ryzen_smu pm_table not available"); return; }
-    f = fopen(RSMU "/pm_table", "rb");
-    if (!f) { so_err(o, "pm_table not readable as this user"); return; }
+    if (!dir) { so_err(o, why); return; }
+    snprintf(p, sizeof p, "%s/pm_table", dir);
+    if (!path_exists(p)) { so_err(o, "ryzen_smu pm_table not available"); return; }
     buf = malloc(65536);
-    n = buf ? fread(buf, 1, 65536, f) : 0;
-    fclose(f);
+    got = buf ? cpm_read_file(dir, "pm_table", buf, 65536) : 0;   /* open / read, up to 64 KiB as before */
+    if (got < 0) { free(buf); so_err(o, "pm_table not readable as this user"); return; }
+    n = (size_t)got;
     so_tabs(o, tabs, 11);
     so_f(o, C_TEAL, "%zu bytes, %zu values; layout depends on pm_table_version (see AMD SMU)", n, n / 4);
     so_par(o); so_par(o);
@@ -1443,10 +1413,8 @@ static void s_cpu_tweak(srs_out *o)
      arch/x86/kernel/cpu/aperfmperf.c, v6.12: "BusyMHz = delta_APERF / delta_MPERF * freq_base"); a clock in MHz only
      where SRS reads the nominal clock (ACPI CPPC nominal_freq, which the kernel works out at a 100 MHz base clock, times
      cpu_clock_ratio() for the measured BCLK / eCLK - MPERF counts at the TSC rate, which includes it), never a made-up one;
-   - CORE_ENERGY_STAT / PKG_ENERGY_STAT: joules, in units of 1/2^ESU J where ESU = RAPL_PWR_UNIT bits 12:8, the counter
-     being bits 31:0 (Linux drivers/powercap/intel_rapl_common.c, v6.12: ENERGY_UNIT_MASK 0x1F00, ENERGY_UNIT_OFFSET 8,
-     ENERGY_STATUS_MASK 0xffffffff; intel_rapl_msr.c's rapl_msr_priv_amd reads MSR_AMD_RAPL_POWER_UNIT 0xc0010299 and
-     MSR_AMD_PKG_ENERGY_STATUS 0xc001029b with them) - a 32-bit counter, so it wraps;
+   - (4.0: the RAPL energy counters, 0xC0010299 - 0xC001029B, are never read or shown: the PLATYPUS owner rule; rows an older
+     srs-root cached are filtered out by msrs_allowed_rows() before any decode;)
    - PSTATE_CURRENT_LIMIT (MSRC001_0061): PstateMaxVal bits 6:4 and CurPstateLimit bits 2:0; PSTATE_CONTROL
      (MSRC001_0062) PstateCmd bits 2:0; PSTATE_STATUS (MSRC001_0063) CurPstate bits 2:0. Checked against AMD's own
      register definitions: PPR for AMD Family 19h Model 61h, Revision B1 (Zen 4 desktop; document 56713 Rev 3.05, Mar 8
@@ -1458,7 +1426,7 @@ static void s_cpu_tweak(srs_out *o)
    - CPPC_CAP1 / CPPC_REQUEST: the byte fields as arch/x86/include/asm/msr-index.h (v6.12) defines them and
      drivers/cpufreq/amd-pstate.c uses them: CAP1 lowest [7:0], lowest non-linear [15:8], nominal [23:16], highest
      [31:24]; REQ max [7:0], min [15:8], desired [23:16], energy-performance preference [31:24];
-   - the bit-field registers (APIC_BASE, EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS): decimal too, with a
+   - the bit-field registers (EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS): decimal too, with a
      note that MSR Setup decodes their fields.
    Read from the same srs-root cache (msrs.txt); "n/a" stays n/a. Nothing is ever written to an MSR. */
 #define MD_ROWS 32
@@ -1520,6 +1488,29 @@ static int md_hex(const mdrow *r, int cpu, unsigned long long *out)
     return 1;
 }
 
+/* 4.0: srs-root's msrs.txt without the rows SRS does not show: the header line, then each row whose MSR is on SRS's own list
+   (chr_msr_allowed). Never APIC_BASE (an address) or the RAPL energy counters (owner rule, PLATYPUS) - whatever an older srs-root
+   cached. txt is cut up (strtok); returns malloc'd text (NULL = out of memory) and *left = the rows left out */
+static char *msrs_allowed_rows(char *txt, int *left)
+{
+    size_t L = strlen(txt), w = 0;
+    char *keep = malloc(L + 2), *line, *save = NULL;
+    int first = 1;
+    *left = 0;
+    if (!keep) return NULL;
+    for (line = strtok_r(txt, "\n", &save); line; line = strtok_r(NULL, "\n", &save), first = 0) {
+        char *e;
+        unsigned long m = strtoul(line, &e, 16);
+        if (!first && (strncmp(line, "0x", 2) || e == line + 2 || (*e != ' ' && *e != '\t') || m > 0xFFFFFFFFul || !chr_msr_allowed((unsigned)m))) {
+            (*left)++;
+            continue;
+        }
+        w += (size_t)snprintf(keep + w, L + 2 - w, "%s\n", line);   /* L + 2: a last row with no newline in txt gets one here */
+    }
+    keep[w] = 0;
+    return keep;
+}
+
 static void msr_decimal(srs_out *o, const char *text)
 {
     static mdrow rows[MD_ROWS];
@@ -1527,7 +1518,7 @@ static void msr_decimal(srs_out *o, const char *text)
     static char lab[MD_LINES][40];
     char hdr[MD_CPUS][16], *t, *save = NULL, *line;
     int nrow = 0, ncpu = 0, w[MD_CPUS], r, c, nl = 0, l;
-    const mdrow *pu = NULL, *ap = NULL, *mp = NULL;
+    const mdrow *ap = NULL, *mp = NULL;
     double nominal = 0;
     if (!text || !(t = strdup(text))) return;
     line = strtok_r(t, "\n", &save);
@@ -1550,7 +1541,6 @@ static void msr_decimal(srs_out *o, const char *text)
     free(t);
     if (!nrow || !ncpu) return;
     for (r = 0; r < nrow; r++) {
-        if (!strcmp(rows[r].name, "RAPL_PWR_UNIT")) pu = &rows[r];
         if (!strcmp(rows[r].name, "APERF")) ap = &rows[r];
         if (!strcmp(rows[r].name, "MPERF")) mp = &rows[r];
     }
@@ -1567,18 +1557,13 @@ static void msr_decimal(srs_out *o, const char *text)
         nl++; } while (0)
     for (r = 0; r < nrow && nl + 6 < MD_LINES; r++) {
         const mdrow *x = &rows[r];
-        unsigned long long v, u;
-        int energy = !strcmp(x->name, "CORE_ENERGY_STAT") || !strcmp(x->name, "PKG_ENERGY_STAT");
+        unsigned long long v;
         MD_NEWLINE(x->name);
         for (c = 0; c < ncpu; c++)
             if (md_hex(x, c, &v)) {
                 char d[40];
                 md_sep(v, d, sizeof d);
-                if (energy && md_hex(pu, c, &u)) {
-                    char j[40];
-                    md_sepf((double)(v & 0xffffffffULL) / (double)(1ULL << ((u >> 8) & 0x1f)), 2, j, sizeof j);
-                    snprintf(all[nl][c], 48, "%s (%s J)", d, j);
-                } else snprintf(all[nl][c], 48, "%s", d);
+                snprintf(all[nl][c], 48, "%s", d);
             }
         nl++;
         if (x == ap && mp) {   /* the ratio (and the clock where the nominal clock is known) */
@@ -1612,7 +1597,7 @@ static void msr_decimal(srs_out *o, const char *text)
             MD_FIELD("  min perf", 8, 0xffULL, "%llu");
             MD_FIELD("  desired perf", 16, 0xffULL, "%llu");
             MD_FIELD("  energy preference (EPP)", 24, 0xffULL, "%llu");
-        } else if (!strcmp(x->name, "RAPL_PWR_UNIT")) MD_FIELD("  energy unit", 8, 0x1fULL, "1/2^%llu J");
+        }
     }
 #undef MD_FIELD
 #undef MD_NEWLINE
@@ -1636,11 +1621,9 @@ static void msr_decimal(srs_out *o, const char *text)
         snprintf(b, sizeof b, "Average clock = APERF / MPERF x the nominal clock %s MHz (ACPI CPPC nominal_freq, at the measured base clock).", d);
         so_note(o, b);
     }
-    so_note(o, "CORE_ENERGY_STAT and PKG_ENERGY_STAT are 32-bit counters in units of 1/2^N J (N = RAPL_PWR_UNIT bits 12:8): they wrap to 0 "
-               "after 2^32 units (65,536 J with 1/2^16 J), so one reading is the energy since the last wrap, not since start-up. "
-               "MSR Setup turns two readings into watts.");
+    so_note(o, "The RAPL energy counters are not shown: SRS never reads them (owner rule, PLATYPUS), and rows an older srs-root cached are left out.");
     so_note(o, "P-states: P0 is the fastest, a higher number is slower. CPPC perf values are on the CPU's own 0-255 scale.");
-    so_note(o, "Registers made of bit fields (APIC_BASE, EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal "
+    so_note(o, "Registers made of bit fields (EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal "
                "for completeness; their flags and fields are decoded in MSR Setup (msr-setup).");
 }
 
@@ -1652,7 +1635,6 @@ static void s_msrs(srs_out *o)
     so_tabs(o, tabs, 1);
     if (cache) {
         static const char *const what[][2] = {
-            { "APIC_BASE", "where this CPU's interrupt controller sits, and whether it is the boot CPU" },
             { "MPERF / APERF", "clock counters: their ratio is the real average clock against the base clock" },
             { "EFER", "extended features in use: long mode, no-execute, AMD-V (SVM)" },
             { "HWCR", "hardware configuration: boost (CPB) disable bit and other switches" },
@@ -1662,12 +1644,20 @@ static void s_msrs(srs_out *o)
             { "HW_PSTATE_STATUS", "the hardware P-state in effect" },
             { "CPPC_CAP1", "CPPC performance levels: highest, nominal, lowest non-linear, lowest" },
             { "CPPC_ENABLE / REQUEST", "CPPC switched on, and the performance range the OS asks for" },
-            { "RAPL_PWR_UNIT", "units of the energy counters (MSR Setup shows them)" },
-            { "CORE / PKG_ENERGY_STAT", "energy counters per core and per package; MSR Setup turns two readings into watts" },
+            { "RAPL energy counters", "not read (owner rule: RAPL is never read)" },
         };
-        char *t;
+        char *t, *kept;
         size_t k;
-        if (rd_all(cache, &t) >= 0) { so_lines(o, C_BLACK, t); msr_decimal(o, t); free(t); }   /* 3.1: the decimal table under the hex one */
+        int left = 0;
+        if (rd_all(cache, &t) >= 0) {
+            if ((kept = msrs_allowed_rows(t, &left))) {
+                so_lines(o, C_BLACK, kept);
+                msr_decimal(o, kept);   /* 3.1: the decimal table under the hex one */
+                if (left) so_note(o, "Registers SRS does not show (an address or the RAPL energy counters) are left out.");
+                free(kept);
+            }
+            free(t);
+        }
         so_par(o);
         so_head(o, "What the registers are");
         for (k = 0; k < sizeof what / sizeof what[0]; k++) so_kv(o, what[k][0], C_GRAY, what[k][1]);
@@ -1690,6 +1680,64 @@ static const msrrow *msr_find(const msrrow *r, int n, const char *name)
     for (i = 0; i < n; i++) if (!strcmp(r[i].name, name)) return &r[i];
     return NULL;
 }
+/* MSR Setup's decoders of one register (4.0, task 10: shared with the MSR Viewer, [msr-view]): b = the decoded fields of value
+   v of MSR msr in plain words; the return value is the colour to show them in, -1 = no decoder for this MSR (b is ""). family:
+   the CPU family on an AMD CPU, -1 on any other vendor (the P-state MHz layout is family 17h / 19h's; SVM in EFER is AMD's).
+   The service never decodes: only SRS does, here */
+static int msr_fields(int family, unsigned msr, unsigned long long v, char *b, size_t n)
+{
+    b[0] = 0;
+    if (msr >= 0xC0010064u && msr <= 0xC001006Bu) {   /* PSTATE_DEF_n: CpuFid[7:0], CpuDfsId[13:8], MHz = Fid / Dfs x 200 */
+        unsigned fid = (unsigned)(v & 0xff), dfs = (unsigned)((v >> 8) & 0x3f);
+        if (!(v >> 63)) { snprintf(b, n, "not used"); return C_GRAY; }
+        if (family != 0x17 && family != 0x19) { snprintf(b, n, "enabled; MHz not decoded for this CPU family yet"); return C_VALUE; }
+        if (dfs) { snprintf(b, n, "enabled, %u MHz (FID %u / DFS %u x 200)", fid * 200 / dfs, fid, dfs); return C_GREEN; }
+        snprintf(b, n, "enabled, divider 0 - not decoded");
+        return C_ORANGE;
+    }
+    switch (msr) {
+    case 0xC0010015u:   /* HWCR */
+        snprintf(b, n, "%s (HWCR CpbDis bit 25 = %llu)", (v >> 25 & 1) ? "off - boost disabled" : "on", v >> 25 & 1);
+        return (v >> 25 & 1) ? C_ORANGE : C_GREEN;
+    case 0xC0000080u:   /* EFER: SVM is AMD's; Intel's VMX is not in EFER */
+        if (family < 0) return -1;
+        snprintf(b, n, "%s (SVME bit 12 = %llu)", (v >> 12 & 1) ? "on - the kernel or a hypervisor has enabled SVM on this CPU" : "off on this CPU right now",
+                 v >> 12 & 1);
+        return C_VALUE;
+    case 0xC00102B1u:   /* CPPC_ENABLE */
+        snprintf(b, n, "%s (CPPC_ENABLE bit 0)", (v & 1) ? "enabled" : "not enabled");
+        return C_VALUE;
+    case 0xC0010061u:   /* PSTATE_CURRENT_LIMIT (the MSRs item's decimal table reads the same fields) */
+        snprintf(b, n, "highest P-state number allowed P%llu, current limit P%llu", (v >> 4) & 7, v & 7);
+        return C_VALUE;
+    case 0xC0010062u: snprintf(b, n, "P-state asked for: P%llu", v & 7); return C_VALUE;
+    case 0xC0010063u: snprintf(b, n, "current P-state: P%llu", v & 7); return C_VALUE;
+    case 0xC00102B0u:   /* CPPC_CAP1 */
+        snprintf(b, n, "highest perf %llu, nominal %llu, lowest non-linear %llu, lowest %llu", v >> 24 & 0xff, v >> 16 & 0xff, v >> 8 & 0xff, v & 0xff);
+        return C_VALUE;
+    case 0xC00102B3u:   /* CPPC_REQUEST */
+        snprintf(b, n, "max perf %llu, min %llu, desired %llu, energy preference (EPP) %llu", v & 0xff, v >> 8 & 0xff, v >> 16 & 0xff, v >> 24 & 0xff);
+        return C_VALUE;
+    default:
+        return -1;
+    }
+}
+
+/* the label MSR Setup shows msr_fields' words under */
+static const char *msr_field_label(unsigned msr, char *b, size_t n)
+{
+    if (msr >= 0xC0010064u && msr <= 0xC001006Bu) snprintf(b, n, "P-state P%u", msr - 0xC0010064u);
+    else if (msr == 0xC0010015u) snprintf(b, n, "Core Performance Boost");
+    else if (msr == 0xC0000080u) snprintf(b, n, "AMD-V (SVM) in EFER");
+    else if (msr == 0xC00102B1u) snprintf(b, n, "CPPC");
+    else if (msr == 0xC0010061u) snprintf(b, n, "P-state limits");
+    else if (msr == 0xC0010062u || msr == 0xC0010063u) snprintf(b, n, "P-state");
+    else if (msr == 0xC00102B0u) snprintf(b, n, "CPPC levels");
+    else if (msr == 0xC00102B3u) snprintf(b, n, "CPPC request");
+    else snprintf(b, n, "Decoded");
+    return b;
+}
+
 static void s_msr_setup(srs_out *o)
 {
     static const int tabs[] = { 230 };
@@ -1701,7 +1749,7 @@ static void s_msr_setup(srs_out *o)
     mf = *mfp ? mfp : NULL;
     cf = *cfp ? cfp : NULL;
     static msrrow rows[32];
-    int nrow = 0, ncpu = 0, cols[256], i, builtin = 0, amd = 0, pdec = 0;
+    int nrow = 0, ncpu = 0, cols[256], i, builtin = 0, fam = -1;
     struct utsname u;
     so_siv_header(o, "MSR Setup");
     so_tabs(o, tabs, 1);
@@ -1724,6 +1772,12 @@ static void s_msr_setup(srs_out *o)
         so_note(o, "No MSR cache yet. Read them once with Menu > Run as root (one password prompt, read-only); then this page decodes them.");
         free(txt);
         return;
+    }
+    {   /* 4.0: never a RAPL row (owner rule, PLATYPUS), whatever an older srs-root cached */
+        int left = 0;
+        char *kept = msrs_allowed_rows(txt, &left);
+        free(txt);
+        if (!(txt = kept)) return;
     }
     {   /* parse: header "MSR Name CPU-a CPU-b ..." (in the file's order), then one row per MSR */
         char *save = NULL, *line = strtok_r(txt, "\n", &save);
@@ -1757,70 +1811,29 @@ static void s_msr_setup(srs_out *o)
     {
         kvp ci[40];
         int nci = cpuinfo_cpu(0, ci, 40);
-        int fam = atoi(kv_get(ci, nci, "cpu family"));
-        amd = strstr(kv_get(ci, nci, "vendor_id"), "AMD") != NULL;
         /* PStateDef with CpuFid[7:0] / CpuDfsId[13:8] x 200 MHz is the family 17h / 19h (Zen 1-4) layout, checked on
-           a 7800X3D; other families (Zen 5 = 1Ah) encode it differently, so their raw value is shown undecoded */
-        pdec = amd && (fam == 0x17 || fam == 0x19);
+           a 7800X3D; other families (Zen 5 = 1Ah) encode it differently, so their raw value is shown undecoded (msr_fields) */
+        if (strstr(kv_get(ci, nci, "vendor_id"), "AMD")) fam = atoi(kv_get(ci, nci, "cpu family"));
     }
-    for (i = 0; i < 8; i++) {   /* P-state definitions */
-        char nm[24];
+    for (i = 0; i < 8; i++) {   /* P-state definitions (msr_fields: shared with the MSR Viewer) */
+        char nm[24], lbl[40], fb[160];
         const msrrow *r;
+        int col;
         snprintf(nm, sizeof nm, "PSTATE_DEF_%d", i);
         if (!(r = msr_find(rows, nrow, nm)) || !r->have[0]) continue;
-        {
-            unsigned long long v = r->v[0];
-            unsigned fid = (unsigned)(v & 0xff), dfs = (unsigned)((v >> 8) & 0x3f);
-            char lbl[40];
-            snprintf(lbl, sizeof lbl, "P-state P%d", i);
-            if (!(v >> 63)) so_kvf(o, lbl, C_GRAY, "not used (0x%016llx)", v);
-            else if (!pdec) so_kvf(o, lbl, C_VALUE, "enabled; MHz not decoded for this CPU family yet (0x%016llx)", v);
-            else if (dfs) so_kvf(o, lbl, C_GREEN, "enabled, %u MHz (FID %u / DFS %u x 200) (0x%016llx)", fid * 200 / dfs, fid, dfs, v);
-            else so_kvf(o, lbl, C_ORANGE, "enabled, divider 0 - not decoded (0x%016llx)", v);
-        }
+        if ((col = msr_fields(fam, 0xC0010064u + (unsigned)i, r->v[0], fb, sizeof fb)) >= 0)
+            so_kvf(o, msr_field_label(0xC0010064u + (unsigned)i, lbl, sizeof lbl), col, "%s (0x%016llx)", fb, r->v[0]);
     }
     {
-        const msrrow *r = msr_find(rows, nrow, "HWCR");
-        if (r && r->have[0]) so_kvf(o, "Core Performance Boost", (r->v[0] >> 25 & 1) ? C_ORANGE : C_GREEN, "%s (HWCR CpbDis bit 25 = %llu) (0x%016llx)",
-                                     (r->v[0] >> 25 & 1) ? "off - boost disabled" : "on", r->v[0] >> 25 & 1, r->v[0]);
-        r = amd ? msr_find(rows, nrow, "EFER") : NULL;   /* SVM is AMD's; Intel's VMX is not in EFER */
-        if (r && r->have[0]) so_kvf(o, "AMD-V (SVM) in EFER", C_VALUE, "%s (SVME bit 12 = %llu) (0x%016llx)",
-                                     (r->v[0] >> 12 & 1) ? "on - the kernel or a hypervisor has enabled SVM on this CPU" : "off on this CPU right now",
-                                     r->v[0] >> 12 & 1, r->v[0]);
-        r = msr_find(rows, nrow, "CPPC_ENABLE");
-        if (r && r->have[0]) so_kvf(o, "CPPC", C_VALUE, "%s (CPPC_ENABLE bit 0) (0x%016llx)", (r->v[0] & 1) ? "enabled" : "not enabled", r->v[0]);
-        r = msr_find(rows, nrow, "RAPL_PWR_UNIT");
-        if (r && r->have[0]) {
-            unsigned eu = (unsigned)((r->v[0] >> 8) & 0x1f), tu = (unsigned)((r->v[0] >> 16) & 0xf);
-            so_kvf(o, "RAPL energy unit", C_VALUE, "1/2^%u J = %.2f uJ, time unit 1/2^%u s (0x%016llx)", eu, 1e6 / (double)(1ULL << eu), tu, r->v[0]);
-            {   /* 2.4: srs-root reads the counters twice, one second apart (rapl.txt): watts at that moment */
-                const char *rf = so_root_file("rapl.txt");
-                char *t = NULL, *ln, *save = NULL, cw[1024] = "";
-                double secs = 0, unit = 1.0 / (double)(1ULL << eu), pkg = -1, csum = 0;
-                int nc = 0;
-                if (rf && rd_all(rf, &t) > 0) {
-                    for (ln = strtok_r(t, "\n", &save); ln; ln = strtok_r(NULL, "\n", &save)) {
-                        unsigned long long a, b;
-                        int cpu;
-                        if (sscanf(ln, "seconds %lf", &secs) == 1) continue;
-                        if (secs <= 0) continue;
-                        if (sscanf(ln, "package %llu %llu", &a, &b) == 2 && b) pkg = (double)((b - a) & 0xFFFFFFFFULL) * unit / secs;
-                        else if (sscanf(ln, "cpu%d %llu %llu", &cpu, &a, &b) == 3 && b) {
-                            double w = (double)((b - a) & 0xFFFFFFFFULL) * unit / secs;
-                            size_t l = strlen(cw);
-                            csum += w; nc++;
-                            snprintf(cw + l, sizeof cw - l, "%sCPU-%d %.2f", l ? ", " : "", cpu, w);
-                        }
-                    }
-                }
-                free(t);
-                if (pkg >= 0) {
-                    so_kvf(o, "Package power", C_VALUE, "%.1f W while srs-root ran (energy counter read twice, %.2f s apart)", pkg, secs);
-                    if (nc) so_kvf(o, "Core power", C_VALUE, "%.2f W in all; per CPU (W): %s", csum, cw);
-                    so_kv(o, "", C_GRAY, "Taken while Run as root was busy, so a little above idle. Live power: Power & Cost, Sensors > Power status.");
-                } else so_kv(o, "Energy counters", C_GRAY, "a counter alone means nothing: the next Run as root reads them twice for watts (live: Power & Cost)");
-            }
-        }
+        static const struct { const char *name; unsigned msr; } dec[] = { { "HWCR", 0xC0010015u }, { "EFER", 0xC0000080u }, { "CPPC_ENABLE", 0xC00102B1u } };
+        const msrrow *r;
+        char lbl[40], fb[160];
+        size_t k;
+        int col;
+        for (k = 0; k < sizeof dec / sizeof dec[0]; k++)
+            if ((r = msr_find(rows, nrow, dec[k].name)) && r->have[0] && (col = msr_fields(fam, dec[k].msr, r->v[0], fb, sizeof fb)) >= 0)
+                so_kvf(o, msr_field_label(dec[k].msr, lbl, sizeof lbl), col, "%s (0x%016llx)", fb, r->v[0]);
+        so_kv(o, "RAPL energy counters", C_GRAY, "not read (owner rule: RAPL is never read)");   /* PLATYPUS: no energy unit, no watts from an old cache */
     }
     {   /* CPPC_CAP1 per CPU, ordered by highest performance like the kernel's amd_pstate preferred-core ranking */
         const msrrow *r = msr_find(rows, nrow, "CPPC_CAP1");
@@ -2090,6 +2103,116 @@ static void s_numa_speeds(srs_out *o)
     }
 }
 
+/* [cpu-monitor] 4.0: the CPU Monitor page (cpu_mon.c): limits and what holds the CPU back, per core clock / voltage /
+   temperature / rank, EPP, eCLK. Read as this user; the PM table through cpm_report_dir (SRS_RSMU_DIR; never the real driver in a test) */
+static void s_cpu_monitor(srs_out *o)
+{
+    cpm_sample s;
+    const char *ts = getenv("SRS_TESTING"), *tr = getenv("SRS_TEST_SYSFS_ROOT");
+    /* tests: a made-up /sys (SRS_TESTING=1 and an absolute SRS_TEST_SYSFS_ROOT, as cpu_topo.c's rule), so the item does not depend on this PC's cores */
+    cpm_sample_read(NULL, ts && !strcmp(ts, "1") && tr && tr[0] == '/' && tr[1] && strlen(tr) < 200 ? tr : "", &s);
+    cpm_render_monitor(o, &s, NULL);
+}
+
+/* [machine-checks] 4.0: machine-check reports in the kernel log since boot, per core, bank and kind, in plain words (mce_monitor.c).
+   Read as this user (/dev/kmsg), once per rendering; a log this user cannot read, lost lines and a wrapped log are said, never "none" */
+/* [msr-view] 4.0 (task 10): the MSR Viewer - every named MSR of SRS's list (cpu_hwread.c) on every CPU, read NOW by SRS's GPU
+   service through the read-only descriptors systemd opened for it, in hex, with MSR Setup's decoders (msr_fields). ON DEMAND
+   ONLY (ruling C1-7): each MSR read wakes its CPU, so this item (refresh 0) is the only caller of chr_msr_read(_within) - never the
+   Monitor, a check, a sampler or a timer. When the service cannot read them, srs-root's list from the last Run as root */
+static void s_msr_view(srs_out *o)
+{
+    chr_msr *m;
+    chr_status st;
+    int n = 0, i, c, fam = -1;
+    so_head(o, "MSR Viewer");
+    so_note(o, "Model-specific registers on every CPU, read just now by SRS's GPU service (4.0): only SRS's own list of named "
+               "registers, never one that holds a kernel or physical address and never the RAPL energy counters. systemd opens the "
+               "msr files read-only for the service, so it cannot write an MSR. Each read wakes its CPU for a moment, so they are "
+               "read only when this page is made or refreshed.");
+    if (!(m = calloc(CHR_MSR_NAMED, sizeof *m))) { so_kv(o, "Not read", C_ORANGE, "out of memory"); return; }
+    if (chr_msr_read_within(0, CHR_MSR_ITEM_WAIT_MS, m, CHR_MSR_NAMED, &n, &st)) {
+        char *txt = NULL;
+        const char *mf = so_root_file("msrs.txt");
+        so_kv(o, "Not read", C_ORANGE, st.why);
+        so_par(o);
+        if (mf && rd_all(mf, &txt) > 0) {
+            /* fix round 1 (review I2): only the rows SRS shows - the header line, then each row whose MSR is on SRS's list
+               (chr_msr_allowed): never APIC_BASE (an address) or the RAPL energy counters (PLATYPUS), whatever the file holds */
+            int left = 0;
+            char *keep = msrs_allowed_rows(txt, &left);
+            if (keep) {
+                so_head(o, "From the last Run as root (srs-root's MSR list)");
+                so_lines(o, C_BLACK, keep);
+                if (left) so_note(o, "Registers SRS does not show (an address or the RAPL energy counters) are left out.");
+                so_note(o, "Read once by srs-root (Menu > Run as root), not now. Decoded: MSR Setup (msr-setup).");
+                free(keep);
+            }
+        } else so_note(o, "There is no MSR cache from Run as root either (Menu > Run as root reads them once, read-only).");
+        free(txt);
+        free(m);
+        return;
+    }
+    {
+        kvp ci[40];
+        int nci = cpuinfo_cpu(0, ci, 40);
+        if (strstr(kv_get(ci, nci, "vendor_id"), "AMD")) fam = atoi(kv_get(ci, nci, "cpu family"));
+    }
+    so_kvf(o, "CPUs read", C_VALUE, "%d", n ? m[0].ncpu : 0);
+    if (st.age_ms > 0) so_kvf(o, "Read", C_GRAY, "up to %d ms ago (SRS's GPU service reads each MSR at most once a second per user)", st.age_ms);
+    so_par(o);
+    for (i = 0; i < n; i++) {
+        const chr_msr *r = &m[i];
+        char key[64], line[200], fb[200], lbl[48];
+        unsigned long long dv[4] = { 0 };
+        int nd = 0, nok = 0, same = 1, d, col;
+        snprintf(key, sizeof key, "0x%08X %s", r->msr, r->name);
+        for (c = 0; c < r->ncpu; c++) if (r->ok[c]) { if (nok++ && r->v[c] != dv[0]) same = 0; if (nok == 1) dv[0] = r->v[c]; }
+        if (r->ncpu && nok == r->ncpu && same) so_kvf(o, key, C_VALUE, "0x%016llX (all %d CPUs)", dv[0], r->ncpu);
+        else if (!nok) so_kvf(o, key, C_GRAY, "not readable (all %d CPUs: this CPU does not have it)", r->ncpu);
+        else {   /* one value per CPU, four to a line */
+            size_t l = 0;
+            int on = 0;
+            line[0] = 0;
+            for (c = 0; c < r->ncpu; c++) {
+                char cell[48];
+                if (r->ok[c]) snprintf(cell, sizeof cell, "CPU %d 0x%016llX", r->cpu[c], r->v[c]);
+                else snprintf(cell, sizeof cell, "CPU %d not readable", r->cpu[c]);
+                l = strlen(line);
+                snprintf(line + l, sizeof line - l, "%s%s", on ? ", " : "", cell);
+                if (++on == 4 || c == r->ncpu - 1) { so_kv(o, key, C_VALUE, line); key[0] = 0; line[0] = 0; on = 0; }
+            }
+        }
+        for (nd = 0, c = 0; c < r->ncpu; c++) {   /* the decoded fields of each distinct value (at most four) */
+            if (!r->ok[c]) continue;
+            for (d = 0; d < nd && dv[d] != r->v[c]; d++) {}
+            if (d == nd && nd < 4) dv[nd++] = r->v[c];
+        }
+        for (d = 0; d < nd; d++) {
+            if ((col = msr_fields(fam, r->msr, dv[d], fb, sizeof fb)) < 0) break;
+            snprintf(line, sizeof line, "  %s", msr_field_label(r->msr, lbl, sizeof lbl));
+            if (nd > 1) so_kvf(o, line, col, "%s (0x%016llX)", fb, dv[d]);
+            else so_kv(o, line, col, fb);
+        }
+    }
+    so_par(o);
+    so_note(o, "\"not readable\": the CPU does not have that register (the read failed), so no number is shown. Raw values only; "
+               "the CPU's machine-check banks (MCAn_*) are on SRS's list too, asked one register at a time, and are not shown here: "
+               "Machine Checks (machine-checks) explains the reports the kernel logged.");
+    free(m);
+}
+
+static void s_machine_checks(srs_out *o)
+{
+    ct_core c[CT_MAX_CORES];
+    mcm_counts k;
+    int n = ct_cores(c, CT_MAX_CORES);
+    mcm *m = mcm_open(c, n > 0 ? n : 0, &k);
+    so_head(o, "Machine Checks");
+    mcm_render(o, &k);
+    mcm_close(m);
+}
+
 const srs_item sec_cpu[] = {
     { "cpus", "hardware", "CPU Summary", B_LINUX, 0, "/proc/cpuinfo", s_cpus, 0, "cpu" },
     { "cpu", "xxb", "CPU Table", B_LINUX, 0, "/sys/devices/system/cpu, cpufreq, amd_pstate", s_cpu, 2000, "cpu" },
@@ -2106,6 +2229,9 @@ const srs_item sec_cpu[] = {
     { "cpu-clocks", "hardware", "CPU Clocks", B_LINUX, 0, "cpufreq", s_cpu_speeds, 1000, "cpu" },
     { "cpu-timer", "hardware", "CPU Timers", B_LINUX, 0, "clocksource, TSC", s_cpu_timer, 0, "cpu" },
     { "cpu-volts", "hardware", "CPU Voltages", B_LINUX, 0, "Super-I/O hwmon in0", s_cpu_volts, 1000, "cpu" },
+    { "cpu-monitor", "hardware", "CPU Monitor", B_LINUX, 0, "cpufreq, k10temp, ryzen_smu PM table (read-only)", s_cpu_monitor, 1000, "cpu" },
+    { "machine-checks", "hardware", "Machine Checks", B_LINUX, 0, "/dev/kmsg (the kernel log, read-only)", s_machine_checks, 0, "cpu" },
+    { "msr-view", "hardware", "MSR Viewer", B_LINUX, 0, "srs-burnerd msr_read (/dev/cpu/*/msr, read-only descriptors)", s_msr_view, 0, "cpu" },
     { "microcode", "hardware", "Microcode", B_LINUX, 0, "/sys/devices/system/cpu/cpu*/microcode", s_microcode, 0, "cpu" },
     { "speculation", "windows", "Speculation Control", B_LINUX, 0, "/sys/devices/system/cpu/vulnerabilities", s_speculation, 0, "cpu" },
     { "turbo-boost", "hardware", "Turbo Boost", B_LINUX, 0, "cpufreq boost, amd_pstate", s_turbo, 0, "cpu" },

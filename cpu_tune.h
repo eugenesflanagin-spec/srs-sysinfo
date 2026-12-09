@@ -106,6 +106,8 @@ enum { CTUNE_HB_LIVE = 0, CTUNE_HB_OVER = 10, CTUNE_HB_RETRY = 11 };
 /* ctune_return_check's */
 enum { CTUNE_CHECK_UNREAD = -1, CTUNE_CHECK_BACK = 0, CTUNE_CHECK_NOT = 1, CTUNE_CHECK_HELD = 2 };
 
+/* owner ruling 2026-12-07: core-0-at-0 = not confirmed back - the one sentence every front end uses */
+#define CTU_CORE0_WORDS "Core 0 started at 0 (the BIOS default) and a read of 0 can't be told apart from no answer, so SRS can't confirm Core 0 is back. Check Core 0 in the BIOS, or reboot: a reboot always puts the BIOS values back."
 /* chain D (Task 8): one set of every value SRS can change - start, now, profile and comparison alike */
 typedef struct {
     int n, core[CT_MAX_CORES], co[CT_MAX_CORES];   /* CS_CO_NONE = not known / not set */
@@ -133,6 +135,7 @@ typedef struct {
     int hb_fail;                    /* heartbeats in a row that got no usable answer */
     char reason[400];               /* a safety stop's own sentence, kept when a later ctune_return_check confirms the return */
     char carry_tools[96];           /* the SMU programs the user chose Continue for (kept until the next refusal that is not the not-reset question) */
+    char ask_tools[96];             /* a CTUNE_ASK_SMU_TOOL refusal: the programs the question names (what a Continue answers); "" when not read */
     long long carry_ms;             /* CLOCK_MONOTONIC ms of that ANSWER (it expires 120 s later, never extended); 0 = none */
     /* ---- chain D (Task 8, RQ-D11): what the live CPU writes add. A's memset at a begin makes all of this 0, and 0 is a real value
        (boost off, CO 0): read v_start / v_cur only when dinit / boost_ok say they hold something ---- */
@@ -161,7 +164,9 @@ typedef struct {
     int proto_minor;                /* the service's protocol minor (GTN_NONE = not said) */
     int have_tune;                  /* the service says cpu-co-tune-v1 (1.7) */
     int sess_returning;             /* the open session is being returned (the service takes no more requests for it) */
-    int last_have, last_unsaved; char last_saved_why[300]; int last_unconfirmed;   /* status cpu.last_return (saved:false, unconfirmed) */
+    int last_have, last_unsaved; char last_saved_why[300]; int last_unconfirmed;
+    int last_core0_unconf;          /* (round 2) status last_return core0_unconfirmed: Core 0 moved by the session, started at 0, the return read ambiguous */
+      /* status cpu.last_return (saved:false, unconfirmed) */
     char prev_id[17];               /* the earlier boot's session */
     int prev_cur[CT_MAX_CORES];     /* ... and the values its cores had (index-aligned with prev_core_l) */
     char prev_raw[2048];            /* (Task 11) the earlier_boot object's own text, for chain D's earlier-boot words (co_run.h
@@ -185,9 +190,17 @@ int  ctune_status(ctune_svc *s);
 /* begin a session. co_floor: the user's own tighter floor (-50 .. -1; 0 = not sent, the service's own floor). 0 = open (s->open, token,
    start values); 1 = refused (code / msg / s->ask: for "old-service" the older-service sentence); 2 = not sent ("no-service" with
    "not set up or not running"); 4 = sent, no whole answer (the service gives an unseen session up after 20 s of silence) */
-int  ctune_begin(ctune_session *s, int ignore_smu_tool, int co_floor);
+int  ctune_begin(ctune_session *s, const char *answered, int co_floor);
 /* the same with the user's answer to a cpu-co-not-reset / record_damaged question (Continue: accept_current = 1) */
-int  ctune_begin_accept(ctune_session *s, int ignore_smu_tool, int co_floor, int accept_current);
+int  ctune_begin_accept(ctune_session *s, const char *answered, int co_floor, int accept_current);
+/* answered: the SMU programs the user was SHOWN and chose Continue for (", " separated, exact names; NULL or "" = no answer). The begin sends
+   ignore_smu_tool only while every program running now is one of them; after the begin, the service's smu_tools must be covered too. When
+   a program is not (it started after the question), the session is ended at once (nothing is written by a begin) and the refusal is
+   CTUNE_REFUSED with ask = CTUNE_ASK_SMU_TOOL, code "smu-tool-running" and ask_tools = every program now running, so the question is asked
+   again, naming it. A name that starts with "unknown" is never covered. */
+#define CT_TOOLS_MAX 96
+/* 1 = every name of list is an exact whole name of answered (and none starts with "unknown") */
+int  ctune_tools_covered(const char *list, const char *answered);
 /* set Core `core` to `co`. 0 ok (rb = every core read back; unconfirmed in s); 1 refused (s->ask may be CTUNE_ASK_SMU_TOOL: call again
    with ignore_smu_tool = 1 after the user chose Continue); 2 not sent; 3 a safety stop (the session is over); 4 no whole answer (the
    session's state is unknown, or the service still holds the session after a stop (open = 1): end it); 5 the service has no such session

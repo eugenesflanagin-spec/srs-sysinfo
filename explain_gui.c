@@ -15,6 +15,7 @@
 #include "sec.h"
 #include "srs.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -253,15 +254,18 @@ static void on_device(GtkButton *b, gpointer d)
     if (G->devitem[0] && G->open_item) G->open_item(G->devitem);
 }
 
-static void red(char *s, size_t n)   /* always: SRS's redaction plus IP addresses and the user's name */
+static int red(char *s, size_t n)   /* always: SRS's redaction plus IP addresses and the user's name; -1 = out of memory, s is NOT masked (review M-7) */
 {
     int was = srs_redact;
     char *r;
     srs_redact = 1;
+    errno = 0;
     r = srs_redact_text(s);
     srs_redact = was;
+    if (!r && errno == ENOMEM) return -1;
     if (r) { snprintf(s, n, "%s", r); free(r); }
     ex_redact_more(s);
+    return 0;
 }
 
 static void on_copy(GtkButton *b, gpointer d)
@@ -280,7 +284,13 @@ static void on_copy(GtkButton *b, gpointer d)
     snprintf(G->copytext, sizeof G->copytext, "Log line (seen %d time%s; identifiers removed by SRS: host name, serials, MAC and IP addresses, user name):\n%s\n\n"
              "SRS %s - Problems and errors:\n%s", cnt, cnt == 1 ? "" : "s", line, SRS_VERSION, t);
     g_free(t);
-    red(G->copytext, sizeof G->copytext);
+    if (red(G->copytext, sizeof G->copytext)) {   /* nothing is copied */
+        G->copytext[0] = 0;
+        gtk_label_set_text(GTK_LABEL(G->copied), "Copy failed - nothing was copied (out of memory)");
+        gtk_widget_show(G->copied);
+        return;
+    }
+    gtk_label_set_text(GTK_LABEL(G->copied), "Copied - identifiers removed");
     gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), G->copytext, -1);
     gtk_widget_show(G->copied);
 }

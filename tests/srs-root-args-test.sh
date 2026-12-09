@@ -147,6 +147,72 @@ else
     R 0 "usage: pkexec srs-root" "PKEXEC_UID / SUDO_UID from the caller's environment are not used when not root" "${D[@]}" PKEXEC_UID=0 SUDO_UID=0 -- --help
     [ -z "$(find "$T" -mindepth 1 -maxdepth 1 ! -name home)" ] && [ ! -e "$H/.cache/srs/root.new" ] && ok "none of these runs left a file behind" || bad "files were left behind: $(ls -A "$T")"
 
+    echo "== 4.0 (task 11): --ec-sys load|unload|status, on a made-up root (SRS_ROOT_TEST_ROOT; the dry run never runs modprobe)"
+    E=$T/ecroot; MK=$E/run/srs-ec-sys.loaded; MOD=$E/sys/module/ec_sys
+    # ecstate none|N|Y [marker|marker-other|marker-empty]: the made-up ec_sys module (with its write_support) and SRS's marker.
+    # Fix round 1 (review I1): the marker holds the inode number of sys/module/ec_sys when SRS loaded it ("marker": this module's;
+    # "marker-other": another number, as after a reload by someone else; "marker-empty": the first version's empty marker)
+    ecstate() {
+        rm -rf "$E"; mkdir -p "$E/run" "$E/sys/module"
+        [ "$1" = none ] || { mkdir -p "$MOD/parameters"; printf '%s\n' "$1" >"$MOD/parameters/write_support"; }
+        case ${2:-} in
+            marker) if [ -d "$MOD" ]; then stat -c %i "$MOD" >"$MK"; else echo 4242 >"$MK"; fi ;;
+            marker-other) echo $(( $(stat -c %i "$E/sys/module") + 7 )) >"$MK" ;;
+            marker-empty) : >"$MK" ;;
+        esac
+        EFP=$(fp "$E")
+    }
+    EC=(SRS_ROOT_TEST_DRYRUN=1 SRS_ROOT_TEST_ROOT=$E)
+    RE() {   # RE WANT-EXIT WANT-TEXT TITLE -- ARGS...: R, and the made-up root is as it was
+        local w=$1 t=$2 ti=$3; shift 3
+        R "$w" "$t" "$ti" "${EC[@]}" "$@"
+        [ "$(fp "$E")" = "$EFP" ] || bad "$ti: the made-up root was changed"
+    }
+    ecstate none
+    RE 2 "--ec-sys needs one of: load, unload, status" "--ec-sys bogus: exit 2" -- --ec-sys bogus
+    [ ! -e "$MK" ] && [ ! -e "$MOD" ] && ok "... and nothing created (no marker, no module)" || bad "--ec-sys bogus created something"
+    RE 2 "--ec-sys needs one of: load, unload, status" "--ec-sys with no word: exit 2" -- --ec-sys
+    RE 2 "--ec-sys needs one of: load, unload, status" "--ec-sys load with an extra word: exit 2" -- --ec-sys load now
+    RE 2 "--ec-sys needs one of: load, unload, status" "--ec-sys LOAD (case matters): exit 2" -- --ec-sys LOAD
+    R 2 "needs root (use: pkexec srs-root). Nothing was changed." "--ec-sys load, not root and no dry run: refused" SRS_ROOT_TEST_ROOT=$E -- --ec-sys load
+    RE 0 "would load ec_sys write_support=0" "--ec-sys load (dry run), not loaded: would load ec_sys write_support=0" -- --ec-sys load
+    RE 0 "not loaded by SRS: left alone" "--ec-sys unload (dry run) without the marker: not loaded by SRS: left alone" -- --ec-sys unload
+    RE 0 "ec_sys: not loaded" "--ec-sys status: not loaded" -- --ec-sys status
+    ecstate N
+    RE 0 "already loaded (not by SRS); write_support=N; nothing was changed" "--ec-sys load, loaded by someone else: nothing changed, its write_support printed" -- --ec-sys load
+    RE 0 "not loaded by SRS: left alone" "--ec-sys unload, loaded by someone else (no marker): left alone" -- --ec-sys unload
+    ecstate Y
+    RE 0 "write_support=Y" "--ec-sys load, loaded by someone else with writing allowed: nothing changed, write_support=Y printed" -- --ec-sys load
+    RE 0 "SRS still only reads" "... with the warning" -- --ec-sys load
+    ecstate N marker
+    RE 0 "would unload ec_sys (SRS loaded it) and remove" "--ec-sys unload (dry run) with the marker: would unload" -- --ec-sys unload
+    RE 0 "already loaded by SRS; write_support=N" "--ec-sys load with the marker: already loaded by SRS" -- --ec-sys load
+    RE 0 "marker: $MK" "--ec-sys status: names the marker" -- --ec-sys status
+    RE 0 "write_support: N" "--ec-sys status: write_support" -- --ec-sys status
+    ecstate Y marker
+    RE 3 "SRS no longer treats this module as its own" "--ec-sys unload, SRS's module but write_support=Y (turned on by another program): left alone, exit 3" -- --ec-sys unload
+    RE 3 "would remove the marker" "... the marker would be removed (ruling: never offered again)" -- --ec-sys unload
+    RE 3 "sudo modprobe -r ec_sys" "... and says how to unload it by hand" -- --ec-sys unload
+    echo "-- fix round 1 (I1): the marker names the module instance SRS loaded"
+    ecstate N marker-other
+    RE 0 "ec_sys was loaded again by another program since SRS loaded it: left alone" "unload, a marker of another instance: the module is left alone" -- --ec-sys unload
+    RE 0 "would remove the marker" "... and only the stale marker would go" -- --ec-sys unload
+    RE 0 "already loaded (not by SRS); write_support=N; nothing was changed" "load, a marker of another instance: not SRS's, nothing changed" -- --ec-sys load
+    RE 0 "would remove the marker" "... the stale marker would go" -- --ec-sys load
+    RE 0 "marker: stale" "status, a marker of another instance: stale, not SRS's" -- --ec-sys status
+    ecstate N marker-empty
+    RE 0 "left alone" "unload, an empty marker (no instance recorded): left alone" -- --ec-sys unload
+    ecstate N marker
+    # removed and loaded again by someone else: a new folder, a new inode (the old one is moved aside, so its number stays in use)
+    mv "$MOD" "$E/gone-ec_sys"; mkdir -p "$MOD/parameters"; echo N >"$MOD/parameters/write_support"
+    [ "$(cat "$MK")" != "$(stat -c %i "$MOD")" ] || bad "the made-up reload kept the inode number"
+    EFP=$(fp "$E")
+    RE 0 "ec_sys was loaded again by another program since SRS loaded it: left alone" "reload: SRS's module removed by hand and loaded again by someone else: never unloaded as SRS's" -- --ec-sys unload
+    RE 0 "already loaded (not by SRS)" "reload: load does not call it SRS's" -- --ec-sys load
+    ecstate none marker
+    RE 0 "would remove the marker" "--ec-sys unload, a stale marker (ec_sys not loaded): only the marker would go" -- --ec-sys unload
+    RE 0 "would load ec_sys write_support=0" "--ec-sys load, a stale marker: would load" -- --ec-sys load
+
     echo "== install_cache: a finished collection replaces the cache (run here as this user, on throw-away folders)"
     FN=$(sed -n '/^install_cache() {$/,/^}$/p' "$SCRIPT")
     [ -n "$FN" ] && ok "install_cache copied out of srs-root.sh ($(wc -l <<<"$FN") lines)" || bad "install_cache not found"
@@ -182,6 +248,16 @@ else
     mknew; ic "$O" "$T/new"; rc=$?
     [ $rc = 0 ] && [ "$(stat -c %a "$O")" = 700 ] && ok "the cache folder is the user's alone (mode 700)" || bad "mode: $(stat -c %a "$O" 2>&1)"
 fi
+
+echo "== 4.0 (task 11): --ec-sys in the script's text"
+grep -q '^  --ec-sys)' "$SCRIPT" && [ "$(grep -n '^  --ec-sys)' "$SCRIPT" | cut -d: -f1)" -lt "$(grep -n 'srs-root: needs root (use: pkexec srs-root)' "$SCRIPT" | head -1 | cut -d: -f1)" ] \
+    && ok "--ec-sys's words are checked in the argument block, before the root check" || bad "--ec-sys is not checked in the argument block"
+bad_mp=$(grep -nE '(^|[;&|{( ])modprobe( +--first-time)? +ec_sys' "$SCRIPT" | grep -v '^ *[0-9]*: *#' | grep -vE 'modprobe( --first-time)? ec_sys write_support=0')
+[ -z "$bad_mp" ] && [ "$(grep -cE 'modprobe( --first-time)? ec_sys write_support=0' "$SCRIPT")" -ge 2 ] && ok "every load of ec_sys is modprobe ec_sys write_support=0" || { bad "an ec_sys load without write_support=0:"; printf '        %s\n' "$bad_mp"; }
+grep -q 'stat -c %i "$mod" > "$mark"' "$SCRIPT" && ok "fix round 1: the marker records the instance (the inode number of sys/module/ec_sys)" || bad "the marker does not record the instance"
+grep -q 'modprobe --first-time ec_sys write_support=0 ||' "$SCRIPT" && ok "--ec-sys load uses --first-time (a module another program loaded meanwhile is never marked as SRS's)" || bad "--ec-sys load without --first-time"
+! grep -nE 'write_support=(1|Y|y|true)' "$SCRIPT" | grep -v '^ *[0-9]*: *#' | grep -q . && ok "srs-root never loads ec_sys with writing allowed" || bad "write_support=1 in srs-root.sh"
+! grep -nE 'of=[^ ]*ec0/io|>+ *"?[^ ]*ec0/io|tee [^|]*ec0/io' "$SCRIPT" | grep -q . && ok "nothing in srs-root writes the EC's io file" || bad "a write to ec0/io"
 
 srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 echo "== 3.1: the kernel log is saved twice, plain and with its levels"

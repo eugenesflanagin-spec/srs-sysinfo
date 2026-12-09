@@ -1,0 +1,12 @@
+# SYNTHETIC: written from the kernel's mce_amd.c decoder format; no machine-check was copied from a real PC.
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+# a block in the undecoded form with no class line (corrected, then not corrected), and one class line followed by two CPU lines
+mce: [Hardware Error]: Machine check events logged
+[Hardware Error]: CPU 3: Machine Check: 0 Bank 4: 9c20000000000001
+mce: [Hardware Error]: Machine check events logged
+[Hardware Error]: CPU 2: Machine Check: 0 Bank 0: b820000000010150
+mce: [Hardware Error]: Machine check events logged
+[Hardware Error]: Corrected error, no action required.
+[Hardware Error]: CPU:3 (19:61:2) MC3_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9820000000010150
+[Hardware Error]: CPU:2 (19:61:2) MC3_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9820000000010150
+[Hardware Error]: Decode Unit Ext. Error Code: 1

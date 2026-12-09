@@ -64,7 +64,16 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_CPU_SESSION_BEGIN,       /* cpu_co_session_begin       [co_floor] [ignore_smu_tool] [accept_current] */
        BDM_CPU_SET,                 /* cpu_co_set                 session, core, co [ignore_smu_tool] */
        BDM_CPU_HEARTBEAT,           /* cpu_co_heartbeat           session */
-       BDM_CPU_SESSION_END };       /* cpu_co_session_end         session  (always puts the start values back) */
+       BDM_CPU_SESSION_END,         /* cpu_co_session_end         session  (always puts the start values back) */
+       /* 4.0 chain C (protocol 1.8; burnerd_hwread.c): the CPU hardware reads, READ only, no agreement needed. The client never
+          names an address: umc_read takes a channel number, the others take nothing (msr_read: one MSR of the service's own
+          list from task 10 on; ec_read never a register) */
+       BDM_CPU_PM_READ,             /* cpu_pm_read                (no fields): the PM table, at most one fresh read per user a second */
+       BDM_MSR_READ,                /* msr_read                   [msr]: one MSR of the allow-list, or the named list (task 10) */
+       BDM_UMC_READ,                /* umc_read                   channel: one memory channel's named UMC registers */
+       BDM_EC_READ };               /* ec_read                    (no fields): the EC's 256 registers, READ only (task 11) */
+#define BDM_IS_HWREAD(m) ((m) >= BDM_CPU_PM_READ && (m) <= BDM_EC_READ)
+#define BD_UMC_MAX_CHANNEL 15       /* umc_read's "channel": 0 .. 15 here; the service then checks the CPU's own count */
 #define BDM_IS_WRITE(m) (((m) >= BDM_APPLY_VOLTAGE && (m) <= BDM_RESET_DEFAULTS) || (m) == BDM_APPLY_LOCK || (m) == BDM_RESET_LOCK)
 #define BDM_IS_SESSION(m) ((m) >= BDM_SESSION_BEGIN && (m) <= BDM_SESSION_END)
 #define BDM_IS_BOOT(m) ((m) >= BDM_BOOT_SET && (m) <= BDM_BOOT_APPLY)
@@ -114,6 +123,10 @@ typedef struct {
     int accept_current;             /* (4.0 Task 8 fix round 1) begin "accept_current": the user saw that the CPU may still have the
                                        last session's test CO values (cpu-co-not-reset) and chose to keep the current values as the
                                        start values (true / false) */
+    /* 4.0 chain C */
+    int has_channel, channel;       /* umc_read: "channel", 0 .. BD_UMC_MAX_CHANNEL (required) */
+    int has_msr;                    /* msr_read (task 10): "msr", "0x" + 1 .. 8 hex digits, only an MSR of cpu_hwread.c's allow-list */
+    unsigned msr;                   /* ... the MSR (0 with has_msr 0 = the named list) */
     /* (4.0 chain D Task 6) cpu_limits_set (Task 11) and cpu_boost_set; plain whole numbers and words only */
     int has_lim[CS_LIM_N], lim[CS_LIM_N];   /* cpu_limits_set "ppt_w" 1..5000, "tdc_a" / "edc_a" 1..2000, "tctl_c" 30..115 */
     int has_boost, boost;           /* cpu_boost_set "boost": true / false */

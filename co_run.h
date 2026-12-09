@@ -105,6 +105,10 @@ typedef struct {
     int cores[CT_MAX_CORES];        /* "Core N" in the order to search them */
     int co_floor;                   /* the user's own tighter floor (-50 .. -1), 0 = the service's floor */
     int ignore_smu_tool;            /* the user's Continue on "another SMU program is running" - for this start's begin only */
+    char answered_tools[96];        /* ... for exactly these programs: the names the user was SHOWN (", " separated, exact). A program running at
+                                       the begin that is not in the list (it started after the question) is not covered: the session is ended
+                                       at once, nothing written, and the question comes back (not_started, ask = CTUNE_ASK_SMU_TOOL, ask_tools). ""
+                                       with ignore_smu_tool 1 covers nothing */
     int accept_current;             /* the user's Continue on CTUNE_ASK_CURRENT - for this start's begin only (never kept). Only right
                                        after a START (not a Resume) that ended not_started with that question (ask == CTUNE_ASK_CURRENT):
                                        on any other start cor_start REFUSES it (-1, why says so) - never dropped silently. It is sent only
@@ -139,6 +143,7 @@ typedef struct {
     /* ---- (Task 10) beyond the plan's struct ---- */
     int not_started;                /* the session never began (end_why says why; ask may name a question): nothing was written */
     int ask;                        /* CTUNE_ASK_* of a begin refused with a question (Continue = cor_start again with the answer) */
+    char ask_tools[96];             /* ask == CTUNE_ASK_SMU_TOOL: the programs the question names = what a Continue answers (answered_tools) */
     int other_mce;                  /* machine-check errors on cores not in this search */
     int late_unjudged;              /* errors tied to a searched core that came after the search had ended (never green) */
     int late_skipped;               /* the wait for late errors was cut short */
@@ -157,6 +162,7 @@ typedef struct {
     int accepted_current;           /* M-10 (Task 12 fix round 1): the begin was answered with accept_current - the start values were taken as found, not
                                        proven to be the BIOS values: never green, orange with that reason. Likewise a search that carried on
                                        with another SMU program running (tools): orange, never green */
+    int rec_same_boot;              /* (Task 13 fix round 1) cor_record_get: the record was written in THIS boot (the window shows an unconfirmed return red) */
     char earlier_boot[400];         /* cor_earlier_text of the service's earlier-boot record of this search's session (the PC went down
                                        before SRS put the start values back): shown orange, never green; "" = none */
 } cor_status;
@@ -262,7 +268,11 @@ int  cor_resume(char *why, size_t n);
    accept_current only when the service asks EXACTLY the same question again (else the question is asked anew, not_started + ask).
    Every cor_resume clears it, also one that returns -1, and so does cor_record_clear: never kept. yes = 0: Cancel */
 int  cor_resume_accept_current(int yes);
-int  cor_resume_ignore_smu_tool(int yes);   /* the user's Continue when the stop was smu-tool-new (R-g): used by the next cor_resume only */
+/* the user's Continue on SMU programs at a Resume (R-g, and the begin's own question): answered = the programs the user was shown, exact names
+   (cor_resume_ask_tools, or the start dialog's own list); NULL / "" = not armed. Used by the next cor_resume only. Returns 1 when it was armed before */
+int  cor_resume_ignore_smu_tool(const char *answered);
+/* the programs the last cor_resume refusal about an SMU program named (what the user is asked about); "" = none. The front end passes it back */
+void cor_resume_ask_tools(char *out, size_t n);
 void cor_record_clear(void);                /* Start over: the record set aside as co-search-run.cleared.json (the evidence is kept; never
                                                while a search runs here or in another window) */
 
