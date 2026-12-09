@@ -61,7 +61,7 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_CPU_CO_READ,             /* cpu_co_read                (no fields): every core's CO, READ only (3.2, protocol 1.6) */
        /* the CPU CO session (4.0 chain A Task 7; burnerd_cpu.c): one session at a time, separate from the GPU's. The client
           names only "Core N" and a value - never a message ID or a core mask (the service builds them from its own table) */
-       BDM_CPU_SESSION_BEGIN,       /* cpu_co_session_begin       [co_floor] [ignore_smu_tool] [accept_current] */
+       BDM_CPU_SESSION_BEGIN,       /* cpu_co_session_begin       [co_floor] [ignore_smu_tool] [accept_current] [accept_current_limits (D)] */
        BDM_CPU_SET,                 /* cpu_co_set                 session, core, co [ignore_smu_tool] */
        BDM_CPU_HEARTBEAT,           /* cpu_co_heartbeat           session */
        BDM_CPU_SESSION_END,         /* cpu_co_session_end         session  (always puts the start values back) */
@@ -134,6 +134,9 @@ typedef struct {
     int has_max, max_mhz;           /* "max_mhz": 100 .. 10000, the highest clock of "core" (none: of every core, in order) */
     int has_core;                   /* "core" was given (cpu_boost_set: Core N as cpu_topo numbers it; co_core holds it) */
     int ignore_pstate_tool;         /* the user saw that another program changes the kernel's power settings and chose to carry on */
+    int accept_current_limits;      /* (chain D Task 12 fix round 1, I-3) begin "accept_current_limits": the user saw that a PBO limit may still read the
+                                       last session's test value (cpu-limits-not-reset) and chose to keep the current limits as the start values. Only
+                                       this field accepts the current limits and clears the limits evidence (cpu-limits-prev); accept_current does not */
 } bd_request;
 enum { BD_RESTORE_NONE, BD_RESTORE_START, BD_RESTORE_KEEP };
 

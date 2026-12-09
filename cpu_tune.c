@@ -491,6 +491,7 @@ static int begin_once(ctune_session *s, int ignore_smu_tool, int co_floor, int a
     if (co_floor < 0 && co_floor >= CS_CO_MIN) l += (size_t)snprintf(req + l, sizeof req - l, ",\"co_floor\":%d", co_floor);
     if (ignore_smu_tool) l += (size_t)snprintf(req + l, sizeof req - l, ",\"ignore_smu_tool\":true");
     if (accept_current) l += (size_t)snprintf(req + l, sizeof req - l, ",\"accept_current\":true");
+    l += ctd_begin_extra(req + l, sizeof req - l);   /* chain D: accept_current_limits (Task 12 fix round 1, I-3) */
     snprintf(req + l, sizeof req - l, "}\n");
     if ((rc = ct_call(req, CTU_WAIT_BEGIN_MS, &line, s->code, sizeof s->code, s->msg, sizeof s->msg))) return rc;
     if (!answer_ok(line, &ok)) {
@@ -761,7 +762,10 @@ int ctune_heartbeat(ctune_session *s)
     return CTUNE_HB_RETRY;
 }
 
-int ctune_end(ctune_session *s)
+/* (4.0 integrator, named exception: the wait is a parameter so chain D's limit sessions share this end) */
+int ctune_end(ctune_session *s) { return ctune_end_wait(s, CTU_WAIT_END_MS); }
+
+int ctune_end_wait(ctune_session *s, int wait_ms)
 {
     char *line = NULL, c[48] = "", req[160], why[400] = "";
     int rc, ok = 0;
@@ -773,7 +777,7 @@ int ctune_end(ctune_session *s)
         return 1;
     }
     snprintf(req, sizeof req, "{\"method\":\"cpu_co_session_end\",\"session\":\"%s\"}\n", s->token);
-    rc = ct_call(req, CTU_WAIT_END_MS, &line, s->code, sizeof s->code, s->msg, sizeof s->msg);
+    rc = ct_call(req, wait_ms, &line, s->code, sizeof s->code, s->msg, sizeof s->msg);
     if (rc == CTUNE_NOT_SENT) {
         snprintf(s->msg + strlen(s->msg), sizeof s->msg - strlen(s->msg), ". The session could not be ended from here: the service puts the start values back by itself "
                                                                            "20 s after the last heartbeat, but SRS cannot confirm that they are back");
@@ -1857,7 +1861,8 @@ void ctune_names_add(char *answered, size_t n, const char *names)
 
 /* ====================================================================================================================================
  * chain D (Task 12): the PBO limits - PPT (W), TDC and EDC (A), Tctl (C). Appended; everything below is D's. See cpu_tune.h.
- * The waits come from the service's own constants (headers only: nothing of the service is linked in here).
+ * The waits come from the service's own constants (headers only: nothing of the service is linked in here). The headers are included here,
+ * at the start of D's block, and not in A's include block at the top: A's lines are A's.
  * ==================================================================================================================================== */
 #include "burnerd_cpu.h"   /* BCP_TOOL_WAIT_MS, BCP_RETURN_MAX_MS, BCP_RETURN_LOCK_MS */
 #include "cpw_limits.h"    /* CPW_PM_READ_WAIT_MS (CS_TRIES from cpu_smu.h) */
@@ -1881,18 +1886,77 @@ static const int ctd_lmin_req[CS_LIM_N] = { 1, 1, 1, 30 };
 
 const char *ctune_lim_name(int i) { return i >= 0 && i < CS_LIM_N ? ctd_lname[i] : ""; }
 const char *ctune_lim_unit(int i) { return i >= 0 && i < CS_LIM_N ? ctd_lunit[i] : ""; }
+const char *ctune_lim_key(int i) { return i >= 0 && i < CS_LIM_N ? ctd_lkey[i] : ""; }
+int ctune_lim_range(int i, int *lo, int *hi)
+{
+    if (i < 0 || i >= CS_LIM_N) return -1;
+    if (lo) *lo = ctd_lmin_req[i];
+    if (hi) *hi = ctd_lmax_req[i];
+    return 0;
+}
+
+/* (test mode only) SRS_TEST_CPUTUNE_WAIT_PCT=1..100 shortens D's limit waits by that share, so a test can show which wait a slow answer needs */
+static int ctd_wait_scaled(int ms)
+{
+    const char *e = testing_on() ? getenv("SRS_TEST_CPUTUNE_WAIT_PCT") : NULL;
+    int pct = e ? atoi(e) : 100;
+    if (pct < 1 || pct > 100) pct = 100;
+    return (int)((long long)ms * pct / 100);
+}
 
 int ctune_set_wait_ms(int nlim)
 {
     if (nlim < 1) nlim = 1;
     if (nlim > CS_LIM_N) nlim = CS_LIM_N;
-    return CTU_LIM_SET_BASE_MS + nlim * (BCP_TOOL_WAIT_MS + CTU_LIM_READ_MS);   /* 1: 30 s, 4: 75 s */
+    /* the request itself (1: 30 s, 4: 75 s), plus (fix round 1, I-1) the return the service runs INSIDE a safety-stop answer before it answers
+       (bcp_return_now: A's end of the CO and clocks, CTU_WAIT_END_MS, and the limits' return, CTU_LIM_RET_MS): 1 limit 119 s, 4 limits 164 s */
+    return ctd_wait_scaled(CTU_LIM_SET_BASE_MS + nlim * (BCP_TOOL_WAIT_MS + CTU_LIM_READ_MS) + CTU_WAIT_END_MS + CTU_LIM_RET_MS);
 }
 
 int ctune_return_wait_ms(const ctune_session *s)
 {
     /* A's end wait covers the CO and the clocks; a session that sent a limit may write all four back (any that reads differently from its start) */
-    return CTU_WAIT_END_MS + (s && s->dinit && s->lim_touched ? CTU_LIM_RET_MS : 0);   /* 30 s, or 89 s */
+    if (!(s && s->dinit && s->lim_touched)) return CTU_WAIT_END_MS;   /* A's own wait, as it is */
+    return ctd_wait_scaled(CTU_WAIT_END_MS + CTU_LIM_RET_MS);   /* 89 s */
+}
+
+/* (fix round 1, I-3) the begin's accept_current_limits: set by ctune_begin_accept_lim for the one begin it makes (per thread) */
+static __thread int ctd_accept_lim;
+int ctd_begin_extra(char *b, size_t n)
+{
+    int r;
+    if (!ctd_accept_lim || !n) return 0;
+    r = snprintf(b, n, ",\"accept_current_limits\":true");
+    return r > 0 && (size_t)r < n ? r : 0;
+}
+int ctune_begin_accept_lim(ctune_session *s, const char *answered, int co_floor, int accept_current, int accept_limits)
+{
+    int rc;
+    ctd_accept_lim = accept_limits ? 1 : 0;
+    rc = ctune_begin_accept(s, answered, co_floor, accept_current);
+    ctd_accept_lim = 0;
+    return rc;
+}
+
+/* (fix round 1, I-5) the service's whole last cpu_limits_set answer (never cut): one copy for the process, under a lock */
+static pthread_mutex_t ctd_ans_mu = PTHREAD_MUTEX_INITIALIZER;
+static char *ctd_ans;
+static void ctd_ans_keep(const char *line)
+{
+    char *c = line ? strdup(line) : NULL;
+    if (c) c[strcspn(c, "\r\n")] = 0;
+    pthread_mutex_lock(&ctd_ans_mu);
+    free(ctd_ans);
+    ctd_ans = c;
+    pthread_mutex_unlock(&ctd_ans_mu);
+}
+char *ctune_lim_answer_dup(void)
+{
+    char *c;
+    pthread_mutex_lock(&ctd_ans_mu);
+    c = ctd_ans ? strdup(ctd_ans) : NULL;
+    pthread_mutex_unlock(&ctd_ans_mu);
+    return c;
 }
 
 static void ctd_lim_clear(ctune_session *s)
@@ -1900,7 +1964,7 @@ static void ctd_lim_clear(ctune_session *s)
     int i;
     s->lim_ok = 0;
     s->lim_ask = 0;
-    s->lim_code[0] = s->lim_why[0] = s->tjmax_source[0] = s->lim_raw[0] = 0;
+    s->lim_code[0] = s->lim_why[0] = s->tjmax_source[0] = 0;
     s->lim_ro = 0;
     s->tjmax = -1;
     s->lim_touched = 0;
@@ -2012,7 +2076,7 @@ static int ctd_lim_cap(void)
 }
 
 /* "PPT 120 W, TDC 80 A" of the items asked (lim[i] >= 0), or of all four when all = 1 */
-static void ctd_lim_text(char *b, size_t n, const int lim[CS_LIM_N], int all)
+void ctune_lim_text(char *b, size_t n, const int lim[CS_LIM_N], int all)
 {
     int i;
     size_t l = 0;
@@ -2068,11 +2132,10 @@ int ctune_limits_set(ctune_session *s, const int lim[CS_LIM_N], int ignore_smu_t
     for (i = 0; i < CS_LIM_N; i++) if (lim[i] >= 0) l += (size_t)snprintf(req + l, sizeof req - l, ",\"%s\":%d", ctd_lreq[i], lim[i]);
     if (ignore_smu_tool) l += (size_t)snprintf(req + l, sizeof req - l, ",\"ignore_smu_tool\":true");
     snprintf(req + l, sizeof req - l, "}\n");
-    ctd_lim_text(asked, sizeof asked, lim, 0);
+    ctune_lim_text(asked, sizeof asked, lim, 0);
     s->lim_touched = 1;   /* from here on the service may have written a limit: the end waits for the limits' return */
     if ((rc = ct_call(req, ctune_set_wait_ms(n), &line, s->code, sizeof s->code, s->msg, sizeof s->msg))) return rc;
-    cpy(s->lim_raw, sizeof s->lim_raw, line);
-    s->lim_raw[strcspn(s->lim_raw, "\r\n")] = 0;
+    ctd_ans_keep(line);   /* (I-5) the whole answer, as it came */
     if (!answer_ok(line, &ok)) {
         unreadable(s->code, sizeof s->code, s->msg, sizeof s->msg, "a limit change");
         free(line);
@@ -2131,12 +2194,13 @@ int ctune_limits_set(ctune_session *s, const int lim[CS_LIM_N], int ignore_smu_t
     if (is_obj(ap) && ctd_lim_obj(ap, s->lim_applied)) {   /* refused after part of this request was written: say what WAS applied */
         int done[CS_LIM_N];
         char t[160];
-        for (i = 0; i < CS_LIM_N; i++) {
-            done[i] = s->lim_applied[i] == s->v_start.lim[i] && s->v_cur.lim[i] < 0 ? -1 : s->lim_applied[i];
-            if (done[i] >= 0) s->v_cur.lim[i] = s->lim_applied[i];
+        for (i = 0; i < CS_LIM_N; i++) {   /* (fix round 1, M5) only THIS request's limits that were written (asked, and moved to the asked value) */
+            int before = s->v_cur.lim[i] >= 0 ? s->v_cur.lim[i] : s->v_start.lim[i];
+            done[i] = lim[i] >= 0 && s->lim_applied[i] == lim[i] && before != lim[i] ? lim[i] : -1;
+            if (done[i] >= 0 || s->v_cur.lim[i] >= 0) s->v_cur.lim[i] = s->lim_applied[i];
         }
         s->lim_applied_have = 1;
-        ctd_lim_text(t, sizeof t, done, 0);
+        ctune_lim_text(t, sizeof t, done, 0);
         cpy(s->applied, sizeof s->applied, t);
     }
     free(line);
@@ -2187,6 +2251,14 @@ static int ctd_pm_limits(double v[CS_LIM_N], int fresh, char *why, size_t n)
     return got == CS_LIM_N ? 0 : 1;
 }
 
+int ctune_read_limits_f(double v[CS_LIM_N], int fresh, char *why, size_t n)
+{
+    char w[300] = "";
+    int rc = ctd_pm_limits(v, fresh, w, sizeof w);
+    if (n) cpy(why, n, w);
+    return rc;
+}
+
 int ctune_read_limits(int lim[CS_LIM_N], int fresh, char *why, size_t n)
 {
     double v[CS_LIM_N];
@@ -2195,57 +2267,4 @@ int ctune_read_limits(int lim[CS_LIM_N], int fresh, char *why, size_t n)
     for (i = 0; i < CS_LIM_N; i++) lim[i] = v[i] >= 0 ? (int)lround(v[i]) : -1;
     if (n) cpy(why, n, w);
     return rc;
-}
-
-/* ---- the end, with the limits' return in its wait */
-int ctune_end_d(ctune_session *s)
-{
-    char *line = NULL, c[48] = "", req[160], why[400] = "";
-    int rc, ok = 0;
-    const char *res;
-    if (!s->dinit || !s->lim_touched) return ctune_end(s);   /* no limit was sent in this session: A's end as it is */
-    clear_report(s);
-    if (!s->open && !(s->pub[0] && !s->returned)) {
-        cpy(s->code, sizeof s->code, "no-session");
-        cpy(s->msg, sizeof s->msg, "no CPU CO session is open here");
-        return 1;
-    }
-    snprintf(req, sizeof req, "{\"method\":\"cpu_co_session_end\",\"session\":\"%s\"}\n", s->token);
-    rc = ct_call(req, ctune_return_wait_ms(s), &line, s->code, sizeof s->code, s->msg, sizeof s->msg);
-    if (rc == CTUNE_NOT_SENT) {
-        snprintf(s->msg + strlen(s->msg), sizeof s->msg - strlen(s->msg), ". The session could not be ended from here: the service puts the start values back by itself "
-                                                                           "20 s after the last heartbeat, but SRS cannot confirm that they are back");
-        return 1;
-    }
-    if (rc == CTUNE_UNKNOWN || !answer_ok(line, &ok)) {   /* the end may have run: the status decides */
-        char keep[700];
-        cpy(keep, sizeof keep, s->msg[0] ? s->msg : "SRS could not read the service's answer to the end of the session");
-        free(line);
-        s->open = 0;
-        if (ctune_return_check(s) == CTUNE_CHECK_BACK) return 0;
-        snprintf(keep + strlen(keep), sizeof keep - strlen(keep), ". %s", s->msg);
-        cpy(s->msg, sizeof s->msg, keep);
-        return 1;
-    }
-    if (ok) {
-        res = tj_key(line, "result");
-        s->returned = flag(res, "returned");
-        take_return_extras(s, res);
-        s->open = 0;
-        if (s->returned) { free(line); return 0; }
-        tj_text(tj_key(res, "why"), why, sizeof why);
-        cpy(s->code, sizeof s->code, "return-not-confirmed");
-        cpy(s->msg, sizeof s->msg, why[0] ? why : "the start values are not confirmed back");
-        free(line);
-        return ctune_return_check(s) == CTUNE_CHECK_BACK ? 0 : 1;
-    }
-    take_error(s, line);
-    tj_text(tj_key(line, "code"), c, sizeof c);
-    free(line);
-    if (!strcmp(c, "no-session") || !strcmp(c, "not-yours") || !strcmp(c, "cpu-session-returning")) {
-        s->open = 0;
-        s->returning = !strcmp(c, "cpu-session-returning");
-        return ctune_return_check(s) == CTUNE_CHECK_BACK ? 0 : 1;
-    }
-    return 1;
 }

@@ -993,7 +993,7 @@ restarted. A message ID, a core or a value in the request is an unknown field;
 a CO write goes only through the CPU CO session below (4.0).
 .TP
 .B cpu_co_session_begin
-(4.0, chain A) [co_floor -50..0] [ignore_smu_tool] [accept_current]: begins the one CPU CO session (separate from the GPU's). It needs the
+(4.0, chain A) [co_floor -50..0] [ignore_smu_tool] [accept_current] [accept_current_limits (chain D: the limits' own answer, see cpu_limits_set)]: begins the one CPU CO session (separate from the GPU's). It needs the
 CPU agreement in
 .I cpu.conf
 (no-cpu-agreement, cpu-conf-bad; nothing touches the SMU before these), no session after a return that failed in this boot (until a
@@ -1122,8 +1122,8 @@ administrator's maximum from cpu.conf; Tctl never above its start value), floor 
 change; a maximum of 0 is never "no maximum": nothing above the start value); or null with "limits_why" and "limits_code"
 (limits-read-only: no confirmed limit message for this CPU; limits-unreadable: no ryzen_smu driver, a PM table version SRS does not know -
 then the table is not read at all - or a limit out of range; cpu-limits-not-reset: an earlier boot's session had changed the limits and ANY
-limit it changed still reads its test value (a partial reset asks too) - the PC did not reset them, as after a kexec; restart the PC, or begin again with accept_current true
-to keep the current values as the start values; state-unwritable). The limits part depends only on the CPU and that reading, not on the
+limit it changed still reads its test value (a partial reset asks too) - the PC did not reset them, as after a kexec; restart the PC, or begin again with accept_current_limits true
+to keep the current values as the start values - accept_current alone does not answer this one, so each record has its own answer; state-unwritable). The limits part depends only on the CPU and that reading, not on the
 boost part: a session whose boost part is null can still change limits; the CO and boost parts work whatever the limits part says. Every check runs before any write. Refused, nothing written: no-session,
 not-yours, cpu-session-returning, no-cpu-agreement (the CPU agreement of THIS build, version 2: an acceptance of version 1 unlocks no
 limit), limits-read-only, limits-unreadable, outside-limits ("PPT 39 W is outside the limits for it: lowest 40 W, highest 1000 W ...";
@@ -1143,7 +1143,7 @@ limit) - in the order PPT, TDC, EDC, Tctl, each write read back on all four, up 
 cannot be read. A session that changed no limit writes none (last_return.kinds: {"kind":"lim","skipped":true}). The record keeps
 the limits tier on its own: lim_start, lim_cur, lim_touched and lim_write (all or none, with or without the boost lines); a record without
 it - from a build before the limits - means "limits not touched". An earlier boot's limits tier that changed a limit is kept as evidence
-(cpu-limits-prev, root's only) until a begin's reading shows the PC reset them, or its owner or root chooses accept_current. No SMU "get" message is ever sent for the limits, and status, earlier_boot and \-\-limits never read the PM table.
+(cpu-limits-prev, root's only) until a begin's reading shows the PC reset them, or its owner or root chooses accept_current_limits (accept_current never clears it). No SMU "get" message is ever sent for the limits, and status, earlier_boot and \-\-limits never read the PM table.
 .TP
 .B gpu_apply_locked_core_clock
 core_lock_min_mhz, core_lock_max_mhz: lock the core clock.

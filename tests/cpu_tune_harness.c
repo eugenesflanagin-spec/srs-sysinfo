@@ -86,7 +86,11 @@ static void dsess(const ctune_session *s)
 #undef LARR
     printf(",\"lim_applied_have\":%d,\"lim_differs\":[", s->lim_applied_have);
     for (i = 0; i < s->lim_differs_n; i++) { printf("%s[", i ? "," : ""); jstr(s->lim_differs_what[i]); printf(",%d,%d]", s->lim_differs_want[i], s->lim_differs_got[i]); }
-    printf("],\"lim_raw\":"); jstr(s->lim_raw);
+    {   /* (fix round 1, I-5) the service's whole last answer */
+        char *a = ctune_lim_answer_dup();
+        printf("],\"lim_raw\":"); jstr(a ? a : "");
+        free(a);
+    }
 }
 #endif
 
@@ -179,7 +183,7 @@ int main(void)
             rc = ctune_set(s, atoi(w[1]), atoi(w[2]), 0, rb);
             if (rc == CTUNE_OK) ctune_cur_co(s, atoi(w[1]), rb);
             printf(",\"rc\":%d", rc); sess(s); dsess(s);
-        } else if (!strcmp(w[0], "dbegin")) { rc = ctune_begin_accept(s, 0, 0, nw > 1 && !strcmp(w[1], "accept")); printf(",\"rc\":%d", rc); sess(s); dsess(s); }
+        } else if (!strcmp(w[0], "dbegin")) { rc = ctune_begin_accept_lim(s, 0, 0, nw > 1 && !strcmp(w[1], "accept"), nw > 1 && !strcmp(w[nw - 1], "acceptlim")); printf(",\"rc\":%d", rc); sess(s); dsess(s); }
         else if (!strcmp(w[0], "dshow")) { sess(s); dsess(s); }
         else if (!strcmp(w[0], "taketest") && nw >= 2) {   /* taketest JSON-without-spaces: the begin boost block parser on its own */
             char *t = line + strlen(w[0]) + 1;
@@ -226,7 +230,7 @@ int main(void)
             for (k = 0; k < CS_LIM_N; k++) printf("%s%d", k ? "," : "", l[k]);
             printf("],\"why\":"); jstr(why);
         } else if (!strcmp(w[0], "waits") && nw > 1) printf(",\"set\":%d,\"ret\":%d,\"touched\":%d", ctune_set_wait_ms(atoi(w[1])), ctune_return_wait_ms(s), s->lim_touched);
-        else if (!strcmp(w[0], "dend")) { rc = ctune_end_d(s); printf(",\"rc\":%d", rc); sess(s); dsess(s); }
+        else if (!strcmp(w[0], "dend")) { rc = ctune_end_wait(s, ctune_return_wait_ms(s)); printf(",\"rc\":%d", rc); sess(s); dsess(s); }
         else if (!strcmp(w[0], "statuslim")) {   /* (Task 12) ctune_status_d's limits members */
             int k;
             memset(v, 0, sizeof *v);

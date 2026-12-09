@@ -2835,7 +2835,7 @@ static void d_lim_cur_from(const cpw_limits *L, int *cur)
 /* ------------------------------------------------------------------ (fix round 1, I-2) an earlier boot's limits as evidence: a kexec (or any restart
    that does not reset the SMU) keeps SRS's test limits, and the next begin would take them as start values. Kept in D's own state file beside A's
    records (whole, synced, 0600, root's only), bound to the boot it was kept in and its owner; dropped only after a real comparison showed no test
-   value, or by its owner's / root's accept_current (another user's accept_current begins but keeps it), as the boost evidence */
+   value, or by its owner's / root's accept_current_limits (another user's accept_current_limits begins but keeps it), as the boost evidence */
 #define D_LPREV_NAME "cpu-limits-prev"
 static struct { int have, damaged; unsigned uid, ack[8]; int nack; int lstart[CS_LIM_N], lcur[CS_LIM_N]; char lwrite[24]; } DLP;
 static void d_lprev_save(void)
@@ -2884,7 +2884,7 @@ static void d_lprev_load(void)
     if (bad) {
         memset(&DLP, 0, sizeof DLP);
         DLP.damaged = 1;
-        slog(3, "the earlier boot's limits evidence %s cannot be trusted (%s): the next begin needs accept_current to change limits", D_LPREV_NAME, why[0] ? why : "not valid");
+        slog(3, "the earlier boot's limits evidence %s cannot be trusted (%s): the next begin needs accept_current_limits to change limits", D_LPREV_NAME, why[0] ? why : "not valid");
     } else { DLP.have = 1; DLP.uid = (unsigned)u; }
     free(buf);
 }
@@ -2960,22 +2960,22 @@ static void d_lim_begin(bd_buf *o, const bd_ctx *ctx, const bd_request *rq)
             if (DLP.have || DLP.damaged) { size_t l = strlen(why); snprintf(why + l, sizeof why - l, "; also, an earlier boot's CPU session had changed the limits and they cannot be compared now: the evidence is kept"); }
         } else if (DLP.have || DLP.damaged) {   /* (fix round 1, I-2) an earlier boot's limits: compared with this reading */
             int was_hit = DLP.damaged ? 1 : d_lprev_hit(&L, hit, sizeof hit), acked = d_lacked(ctx->uid);
-            if (was_hit && !rq->accept_current && !acked) {
+            if (was_hit && !rq->accept_current_limits && !acked) {   /* (Task 12 fix round 1, I-3) only the limits' own answer; accept_current never covers them */
                 code = "cpu-limits-not-reset";
                 if (DLP.damaged)
                     snprintf(why, sizeof why, "cpu-limits-not-reset: the earlier boot's limits record (%s) cannot be trusted, so SRS cannot check that the PC reset the "
-                                              "PBO limits. Restart the PC, or begin again with \"accept_current\": true to keep the current values as the start values", D_LPREV_NAME);
+                                              "PBO limits. Restart the PC, or begin again with \"accept_current_limits\": true to keep the current values as the start values", D_LPREV_NAME);
                 else
                     snprintf(why, sizeof why, "cpu-limits-not-reset: the CPU's PBO limits still read the last session's test values (%s) - the PC did not reset them "
                                               "(a restart that keeps the CPU powered, such as kexec, keeps them). Restart the PC, or begin again with "
-                                              "\"accept_current\": true to keep the current values as the start values", hit);
+                                              "\"accept_current_limits\": true to keep the current values as the start values", hit);
             } else if (!was_hit) d_lprev_clear("the PM table no longer shows its test values");
-            else if (rq->accept_current && (ctx->uid == DLP.uid || ctx->uid == 0 || DLP.damaged)) {
-                slog(4, "user id %u chose to keep the current PBO limits as the start values (accept_current)%s%s", ctx->uid, hit[0] ? ": " : "", hit);
-                d_lprev_clear("its owner or root chose accept_current");
+            else if (rq->accept_current_limits && (ctx->uid == DLP.uid || ctx->uid == 0 || DLP.damaged)) {
+                slog(4, "user id %u chose to keep the current PBO limits as the start values (accept_current_limits)%s%s", ctx->uid, hit[0] ? ": " : "", hit);
+                d_lprev_clear("its owner or root chose accept_current_limits");
             } else {
                 if (!acked && DLP.nack < 8) DLP.ack[DLP.nack++] = ctx->uid;
-                slog(4, "user id %u chose accept_current over the earlier boot's limits evidence%s%s: it stays its owner's (user id %u)", ctx->uid, hit[0] ? ": " : "", hit, DLP.uid);
+                slog(4, "user id %u chose accept_current_limits over the earlier boot's limits evidence%s%s: it stays its owner's (user id %u)", ctx->uid, hit[0] ? ": " : "", hit, DLP.uid);
             }
         }
         if (!code) {

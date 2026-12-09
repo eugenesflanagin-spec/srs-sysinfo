@@ -178,6 +178,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (BDM_IS_CPU(rq.method) && rq.method != BDM_CPU_SESSION_BEGIN && !rq.has_session) abort();
         if (rq.has_co_floor && rq.method != BDM_CPU_SESSION_BEGIN) abort();
         if ((rq.accept_current != 0 && rq.accept_current != 1) || (rq.accept_current && rq.method != BDM_CPU_SESSION_BEGIN)) abort();   /* (Task 8 fix round 1) */
+        if ((rq.accept_current_limits != 0 && rq.accept_current_limits != 1) || (rq.accept_current_limits && rq.method != BDM_CPU_SESSION_BEGIN)) abort();   /* (chain D Task 12 fix round 1, I-3) */
         if (!BDM_IS_CPU(rq.method) && ((rq.co_core && rq.method != BDM_CPU_BOOST_SET) || rq.co_value || rq.has_co_floor ||
                                        (rq.ignore_smu_tool && rq.method != BDM_CPU_LIMITS_SET))) abort();   /* RQ-D7: a core goes with cpu_boost_set, ignore_smu_tool with cpu_limits_set */
         /* 4.0 chain C: the four hardware reads name no card, no session, nothing to wake; umc_read names a channel 0 .. 15 and
@@ -790,7 +791,7 @@ int main(int argc, char **argv)
                                               "\"errors\":", "\"max\":{", "\"format\":\"srs-burner-run\",",
                                               "\"format\":\"srs-burner-profile\",", "\"format\":\"srs-burner-result\",", "\"amd\":{", "\"name\":\"x\",",
                                               "profiles:\n", "  ", "\nuid = 0\n", "applying = ", "state = on", "\"tier\":\"balanced\",",
-                                              "\"core\":", "\"co\":", "\"co_floor\":", "\"ignore_smu_tool\":true,", "\"accept_current\":true,", "cpu_co_", "\nphase = writing\n", ":-50," };
+                                              "\"core\":", "\"co\":", "\"co_floor\":", "\"ignore_smu_tool\":true,", "\"accept_current\":true,", "\"accept_current_limits\":true,", "cpu_co_", "\nphase = writing\n", ":-50," };
         unsigned j = rnext() % (unsigned)ns;
         size_t n = lens[j], k, edits = 1 + rnext() % 6;
         memcpy(buf, seeds[j], n);

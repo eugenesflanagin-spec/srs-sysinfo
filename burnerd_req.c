@@ -166,7 +166,7 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     /* 3.2: every CPU core's Curve Optimizer value, read only; no fields (no message ID from the client) */
     { BDM_CPU_CO_READ, "cpu_co_read", { NULL }, NULL },
     /* 4.0 (chain A Task 7): the CPU CO session; "Core N" and a value only - never a message ID or a core mask */
-    { BDM_CPU_SESSION_BEGIN, "cpu_co_session_begin", { "co_floor", "ignore_smu_tool", "accept_current", NULL }, NULL },
+    { BDM_CPU_SESSION_BEGIN, "cpu_co_session_begin", { "co_floor", "ignore_smu_tool", "accept_current", "accept_current_limits", NULL }, NULL },   /* (chain D Task 12 fix round 1, I-3: accept_current_limits) */
     { BDM_CPU_SET, "cpu_co_set", { "session", "core", "co", "ignore_smu_tool", NULL }, "session" },
     { BDM_CPU_HEARTBEAT, "cpu_co_heartbeat", { "session", NULL }, "session" },
     { BDM_CPU_SESSION_END, "cpu_co_session_end", { "session", NULL }, "session" },
@@ -409,6 +409,9 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
         } else if (!strcmp(x->key, "ignore_pstate_tool")) {
             if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field ignore_pstate_tool must be true or false");
             rq->ignore_pstate_tool = x->type == JV_TRUE;
+        } else if (!strcmp(x->key, "accept_current_limits")) {   /* (4.0 chain D Task 12 fix round 1, I-3) begin only: the limits' own answer */
+            if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field accept_current_limits must be true or false");
+            rq->accept_current_limits = x->type == JV_TRUE;
         } else {   /* the four ids */
             unsigned *id = !strcmp(x->key, "vendor_id") ? &rq->vendor_id : !strcmp(x->key, "device_id") ? &rq->device_id :
                            !strcmp(x->key, "subsystem_vendor_id") ? &rq->sub_vendor : &rq->sub_device;

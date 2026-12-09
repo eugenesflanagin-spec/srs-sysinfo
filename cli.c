@@ -6410,10 +6410,11 @@ static int ct_help(void)
          "                curve follows the CPU temperature). In a terminal you are asked instead: type CARRY ON. Lowering a limit needs nothing\n"
          "  --ack-crash   acknowledge the text about an earlier boot's session that was not ended (in a terminal: type CONTINUE)\n"
          "  --accept-current-co  answers only the CO question this very run is asked: the CPU still holds the last session's test values (or its record was damaged)\n"
-         "  --accept-current-boost  answers only the boost question: the CPU's power settings still read the last session's test values\n"
+         "  --accept-current-boost  answers only the boost question: the CPU's power settings still read the last session's test values. The service clears\n"
+         "                the CO and boost records with one answer, so when both are pending both texts are shown and both answers are needed\n"
          "  --accept-current-limits  answers only the limits question: a limit still reads the last session's test value (the PC did not reset it, as after a kexec).\n"
-         "                The service clears every such record with one answer, so when more questions are pending each text is shown and each needs its own answer\n"
-         "                (its flag, or typed in a terminal)\n"
+         "                It is the limits' own answer (the service's accept_current_limits): the CO and boost answers never accept the limits, and this one never\n"
+         "                answers theirs. Questions asked inside a session keep its heartbeat going while you think\n"
          "  --no-mce-watch-ok  answers only \"the machine-check watch cannot be read here\" (for example kernel.dmesg_restrict=1) when no terminal can be asked\n"
          "  --yes         start without the YES question (it also answers \"another benchmark runs\"). It never accepts the agreement, passes a program warning or\n"
          "                answers a machine-check warning (that is --no-mce-watch-ok)\n"
@@ -6538,19 +6539,6 @@ static void ct_print_values(const char *title, const ctune_values *v)
     }
 }
 
-/* (Task 12) "PPT 120 W, TDC 80 A" of the items >= 0 (all four with "not read" when all = 1) */
-static void ct_lim_text(char *b, size_t n, const int lim[CS_LIM_N], int all)
-{
-    int i;
-    size_t l = 0;
-    if (n) b[0] = 0;
-    for (i = 0; i < CS_LIM_N; i++) {
-        if (lim[i] < 0 && !all) continue;
-        if (lim[i] < 0) l += (size_t)snprintf(b + l, l < n ? n - l : 0, "%s%s not read", l ? ", " : "", ctune_lim_name(i));
-        else l += (size_t)snprintf(b + l, l < n ? n - l : 0, "%s%s %d %s", l ? ", " : "", ctune_lim_name(i), lim[i], ctune_lim_unit(i));
-    }
-}
-
 static void ct_json_str(const char *s)
 {
     putchar('"');
@@ -6560,6 +6548,25 @@ static void ct_json_str(const char *s)
         else putchar(*s);
     }
     putchar('"');
+}
+
+/* (Task 12) "name":{"ppt":N|null,...} (null for the whole object when obj = 0 and nothing is known, or when force is 0 and all four are -1) */
+static void ct_json_lim(const char *name, const int a[CS_LIM_N], int force, int comma)
+{
+    int i, any = 0;
+    for (i = 0; i < CS_LIM_N; i++) any |= a[i] >= 0;
+    printf("%s\"%s\":", comma ? "," : "", name);
+    if (!force && !any) { printf("null"); return; }
+    printf("{");
+    for (i = 0; i < CS_LIM_N; i++) { printf("%s\"%s\":", i ? "," : "", ctune_lim_key(i)); if (a[i] < 0) printf("null"); else printf("%d", a[i]); }
+    printf("}");
+}
+/* (fix round 1, M6) "1000 W", or "not known" */
+static const char *ct_lim_v(char *b, size_t n, int v, int i)
+{
+    if (v < 0) snprintf(b, n, "not known");
+    else snprintf(b, n, "%d %s", v, ctune_lim_unit(i));
+    return b;
 }
 
 static int cmd_ct_status(const ct_flags *fl)
@@ -6597,12 +6604,10 @@ static int cmd_ct_status(const ct_flags *fl)
         for (i = 0, uv = 0; i < CT_MAX_CORES; i++) if (v.max_mhz[i] > 0) printf("%s{\"core\":%d,\"kernel_mhz\":%d,\"real_mhz\":%.0f}", uv++ ? "," : "", i, v.max_mhz[i], ctune_real_mhz(v.max_mhz[i]));
         printf("],\"co\":[");
         for (i = 0, uv = 0; i < CT_MAX_CORES; i++) if (v.co[i] != CS_CO_NONE) printf("%s{\"core\":%d,\"co\":%d}", uv++ ? "," : "", i, v.co[i]);
-        printf("],\"limits\":{\"now\":");   /* (Task 12) */
-        if (lr < 0) printf("null"); else { printf("{"); for (i = 0; i < CS_LIM_N; i++) { printf("%s\"%s\":", i ? "," : "", i == 0 ? "ppt" : i == 1 ? "tdc" : i == 2 ? "edc" : "tctl"); if (lnow[i] < 0) printf("null"); else printf("%d", lnow[i]); } printf("}"); }
+        printf("],\"limits\":{");   /* (Task 12) */
+        ct_json_lim("now", lnow, lr >= 0, 0);
         printf(",\"now_why\":"); ct_json_str(lwhy);
-#define CT_LJ(name, a) do { printf(",\"" name "\":"); if ((a)[0] < 0 && (a)[1] < 0 && (a)[2] < 0 && (a)[3] < 0) printf("null"); else { printf("{"); for (i = 0; i < CS_LIM_N; i++) { printf("%s\"%s\":", i ? "," : "", i == 0 ? "ppt" : i == 1 ? "tdc" : i == 2 ? "edc" : "tctl"); if ((a)[i] < 0) printf("null"); else printf("%d", (a)[i]); } printf("}"); } } while (0)
-        CT_LJ("start", sv.lim_start); CT_LJ("cur", sv.lim_cur); CT_LJ("max", sv.lim_max); CT_LJ("floor", sv.lim_floor);
-#undef CT_LJ
+        ct_json_lim("start", sv.lim_start, 0, 1); ct_json_lim("cur", sv.lim_cur, 0, 1); ct_json_lim("max", sv.lim_max, 0, 1); ct_json_lim("floor", sv.lim_floor, 0, 1);
         printf(",\"tjmax\":null,\"tjmax_source\":"); ct_json_str(sv.tjmax_source);
         printf(",\"tctl_rule\":\"only lower than its start value\",\"service_has_limits\":%s}", sv.have_lim ? "true" : "false");
         printf("},\"session\":{\"open\":%s,\"mine\":%s,\"returning\":%s},", sv.sess_open ? "true" : "false", sv.sess_mine ? "true" : "false", sv.sess_returning ? "true" : "false");
@@ -6629,11 +6634,13 @@ static int cmd_ct_status(const ct_flags *fl)
     ct_print_values("Now:", &v);
     /* (Task 12) the PBO limits: now (the user's own read of the PM table), the open session's start, the service's highest and lowest values */
     if (lr < 0) printf("  Limits now: not read - %s\n", lwhy);
-    else { ct_lim_text(lt, sizeof lt, lnow, 1); printf("  Limits now: %s%s%s%s\n", lt, lr > 0 ? " (" : "", lr > 0 ? lwhy : "", lr > 0 ? ")" : ""); }
+    else { ctune_lim_text(lt, sizeof lt, lnow, 1); printf("  Limits now: %s%s%s%s\n", lt, lr > 0 ? " (" : "", lr > 0 ? lwhy : "", lr > 0 ? ")" : ""); }
     if (!sr && sv.have_lim) {
-        printf("  The service allows: highest PPT %d W, TDC %d A, EDC %d A; lowest PPT %d W, TDC %d A, EDC %d A, Tctl %d C\n", sv.lim_max[0], sv.lim_max[1], sv.lim_max[2],
-               sv.lim_floor[0], sv.lim_floor[1], sv.lim_floor[2], sv.lim_floor[3]);
-        if (sv.lim_start[0] >= 0) { ct_lim_text(lt, sizeof lt, sv.lim_start, 1); printf("  The open session's start values: %s\n", lt); }
+        char x[7][32];
+        printf("  The service allows: highest PPT %s, TDC %s, EDC %s; lowest PPT %s, TDC %s, EDC %s, Tctl %s\n", ct_lim_v(x[0], 32, sv.lim_max[0], 0),
+               ct_lim_v(x[1], 32, sv.lim_max[1], 1), ct_lim_v(x[2], 32, sv.lim_max[2], 2), ct_lim_v(x[3], 32, sv.lim_floor[0], 0), ct_lim_v(x[4], 32, sv.lim_floor[1], 1),
+               ct_lim_v(x[5], 32, sv.lim_floor[2], 2), ct_lim_v(x[6], 32, sv.lim_floor[3], 3));
+        if (sv.lim_start[0] >= 0) { ctune_lim_text(lt, sizeof lt, sv.lim_start, 1); printf("  The open session's start values: %s\n", lt); }
     }
     printf("  Tctl: only lower than its start value (SRS reads no fused maximum, Tjmax, on this CPU)\n");
     if (rr > 0 && why[0]) printf("  (part not read: %s)\n", why);
@@ -6664,6 +6671,37 @@ static void ct_step_pause(void)
 }
 typedef int (*ct_body)(ctune_session *s, ct_job *j, void *arg);   /* 0 done, 1 refused, 2 nothing sent, 3 a safety stop / the session was lost */
 
+/* (fix round 1, I-4) a question asked while a session is open: typed in a terminal (as co_typed), but the heartbeat goes on from here while the
+   user thinks, so a slow answer never loses the session. 1 = the word was typed; 0 = anything else, no terminal, Ctrl+C, or the session ended
+   meanwhile (s->open = 0: the caller says so) */
+static int ct_typed_hb(ctune_session *s, const char *prompt, const char *word)
+{
+    char line[80];
+    double next;
+    if (!isatty(0)) return 0;
+    if (!s || !s->open) return co_typed(prompt, word);
+    fputs(prompt, stdout);
+    fflush(stdout);
+    next = ct_now() + ct_hb_s();
+    for (;;) {
+        struct pollfd p;
+        int r;
+        p.fd = 0; p.events = POLLIN; p.revents = 0;
+        r = poll(&p, 1, 100);
+        if (r > 0) break;
+        if (r < 0 && errno != EINTR) return 0;
+        if (g_int) return 0;
+        if (ct_now() >= next) {
+            int hb = ctune_heartbeat(s);
+            next = ct_now() + ct_hb_s();
+            if (hb == CTUNE_HB_OVER) { fprintf(stderr, "\ncpu-tune: the session ended while waiting for the answer: %s\n", s->msg[0] ? s->msg : "the service ended it"); return 0; }
+        }
+    }
+    if (!fgets(line, sizeof line, stdin)) return 0;
+    line[strcspn(line, "\r\n")] = 0;
+    return !strcmp(line, word);
+}
+
 /* one CO set; 0 ok, else the exit code (the session may be over: s->open says) */
 static int ct_do_co(ctune_session *s, ct_job *j, int core, int val)
 {
@@ -6679,7 +6717,7 @@ static int ct_do_co(ctune_session *s, ct_job *j, int core, int val)
             ctune_tools(run, sizeof run, boot, sizeof boot);
             if (run[0] && ctune_names_covered(run, ct_ans_smu)) { ignore = 1; continue; }   /* only programs the user already answered for */
             fprintf(stderr, "WARNING: %s\n", s->msg);
-            if (ct_fl->ignore_smu || co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: stop): ", "CARRY ON")) {
+            if (ct_fl->ignore_smu || ct_typed_hb(s, "Type CARRY ON to go on with it running (your choice, written in the report; anything else: stop): ", "CARRY ON")) {
                 ignore = 1;
                 ctune_names_add(ct_ans_smu, sizeof ct_ans_smu, run[0] ? run : "another SMU program");
                 ct_add_carried(run[0] ? run : "another SMU program");
@@ -6719,7 +6757,7 @@ static int ct_do_boost(ctune_session *s, ct_job *j, int boost, const char *epp, 
             ctune_programs(pst2, sizeof pst2, cool2, sizeof cool2);
             if (pst2[0] && ctune_names_covered(pst2, ct_ans_ps)) { ignore = 1; continue; }
             fprintf(stderr, "WARNING: %s\n", s->msg);
-            if (ct_fl->ignore_pstate || co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: stop): ", "CARRY ON")) {
+            if (ct_fl->ignore_pstate || ct_typed_hb(s, "Type CARRY ON to go on with it running (your choice, written in the report; anything else: stop): ", "CARRY ON")) {
                 ignore = 1;
                 ctune_names_add(ct_ans_ps, sizeof ct_ans_ps, pst2[0] ? pst2 : "a kernel-power program");
                 ct_add_carried(pst2[0] ? pst2 : "a kernel-power program");
@@ -6752,14 +6790,16 @@ static int ct_do_boost(ctune_session *s, ct_job *j, int boost, const char *epp, 
 /* (Task 12) the limits of one request (lim[i] < 0 = leave) in ONE cpu_limits_set; 0 ok, else the exit code. Before it: the CoolerControl question when a limit
    is RAISED above its start value (R-11; lowering needs nothing). The SMU-program question is asked before EVERY limit change (M13): the request goes
    without ignore_smu_tool first, and only the answer to THIS warning sends it again with it - never a standing answer */
+static int ct_lim_sent;   /* (fix round 1, M2) 1 = the last ct_do_lim was sent and applied (0 after a Ctrl+C that sent nothing) */
 static int ct_do_lim(ctune_session *s, ct_job *j, const int lim[CS_LIM_N])
 {
     static ctune_values rb;
-    int rc, ignore = 0, asked = 0, i, raise = 0;
+    int rc, ignore = 0, asked = 0, i, raise = 0, cool_ok = 0;
     char what[160], got[200];
+    ct_lim_sent = 0;
     if (g_int) return 0;   /* Ctrl+C: no further step */
     ct_step_pause();
-    ct_lim_text(what, sizeof what, lim, 0);
+    ctune_lim_text(what, sizeof what, lim, 0);
     for (i = 0; i < CS_LIM_N; i++) if (lim[i] >= 0 && (s->v_start.lim[i] < 0 || lim[i] > s->v_start.lim[i])) raise = 1;   /* a start not known counts as raised */
     if (raise) {
         char pst[300] = "", cool[200] = "";
@@ -6769,12 +6809,12 @@ static int ct_do_lim(ctune_session *s, ct_job *j, const int lim[CS_LIM_N])
                 fprintf(stderr, "WARNING: SRS could not check whether CoolerControl runs (%s). If it does: CoolerControl controls your CPU fans. Higher limits make more heat; "
                                 "check that its CPU fan curve follows the CPU temperature.\n", cool);
             else fprintf(stderr, "WARNING: %s: CoolerControl controls your CPU fans. Higher limits make more heat; check that its CPU fan curve follows the CPU temperature.\n", cool);
-            if (!ct_fl->ignore_cooler && !co_typed("Type CARRY ON to raise the limit with CoolerControl in charge of the fans (your choice, written in the report; anything else: not sent): ", "CARRY ON")) {
+            if (!ct_fl->ignore_cooler && !ct_typed_hb(s, "Type CARRY ON to raise the limit with CoolerControl in charge of the fans (your choice, written in the report; anything else: not sent): ", "CARRY ON")) {
                 fprintf(stderr, "cpu-tune: %s was not sent - a limit raised above its start value while CoolerControl controls the fans. Check its CPU fan curve, then pass "
                                 "--ignore-cooler (a terminal asks CARRY ON).\n", what);
-                return 2;
+                return s->open ? 2 : 3;
             }
-            ct_add_carried("CoolerControl (a limit raised)");
+            cool_ok = 1;   /* (M4) said in the report only once the change was really sent */
         }
     }
     for (;;) {
@@ -6785,19 +6825,21 @@ static int ct_do_lim(ctune_session *s, ct_job *j, const int lim[CS_LIM_N])
             ctune_tools(run, sizeof run, boot, sizeof boot);
             fprintf(stderr, "WARNING: Another SMU program is running (%s). A limit change while it runs can restart the PC at once. Stop it first, or carry on?\n",
                     run[0] ? run : "another SMU program");
-            if (ct_fl->ignore_smu || co_typed("Type CARRY ON to make this limit change with it running (your choice, written in the report; anything else: not sent): ", "CARRY ON")) {
+            if (ct_fl->ignore_smu || ct_typed_hb(s, "Type CARRY ON to make this limit change with it running (your choice, written in the report; anything else: not sent): ", "CARRY ON")) {
                 ignore = 1;
                 ct_add_carried(run[0] ? run : "another SMU program");
                 continue;
             }
             fprintf(stderr, "cpu-tune: %s was not sent - %s is running. Close it, or pass --ignore-smu-tool (a terminal asks CARRY ON).\n", what, run[0] ? run : "another SMU program");
-            return 2;
+            return s->open ? 2 : 3;
         }
         break;
     }
+    if (cool_ok && (rc == CTUNE_OK || rc == CTUNE_STOPPED || rc == CTUNE_UNKNOWN || s->lim_applied_have)) ct_add_carried("CoolerControl (a limit raised)");
     if (rc == CTUNE_OK) {
+        ct_lim_sent = 1;
         j->changes = 1;
-        ct_lim_text(got, sizeof got, rb.lim, 1);
+        ctune_lim_text(got, sizeof got, rb.lim, 1);
         printf("Set %s.\nRead back (all four): %s\n", what, got);
         fflush(stdout);
         return 0;
@@ -6814,6 +6856,9 @@ static int ct_do_lim(ctune_session *s, ct_job *j, const int lim[CS_LIM_N])
     return 1;
 }
 
+/* (Task 12) the end with D's wait (A's own wait when no limit was sent: ctune_return_wait_ms) */
+static int ct_end(ctune_session *s) { return ctune_end_wait(s, ctune_return_wait_ms(s)); }
+
 /* (Task 12) how long to keep asking the service's status for a return: A's 20 s, or the limits' return (ctune_return_wait_ms) when a limit was sent */
 static double ct_return_budget_s(const ctune_session *s) { return s->dinit && s->lim_touched ? ctune_return_wait_ms(s) / 1000.0 : 20.0; }
 
@@ -6825,7 +6870,7 @@ static int ct_finish(ctune_session *s)
     if (s->open) {
         int cr = CTUNE_CHECK_NOT;
         fprintf(stderr, "cpu-tune: putting the start values back (the service may take a while%s)...\n", s->dinit && s->lim_touched ? "; with the limits about 10 s, at worst a minute and a half" : "");
-        er = ctune_end_d(s);   /* (Task 12) its wait scales with the limits' return */
+        er = ct_end(s);   /* (Task 12) its wait scales with the limits' return */
         if (er && !s->open && !s->returned) cr = ctune_return_check(s);   /* what the status says now (unread = keep asking within the budget, when limits were sent) */
         t_end = ct_now() + ct_return_budget_s(s);
         while (er && cr != CTUNE_CHECK_BACK && cr != CTUNE_CHECK_HELD && (s->returning || (cr == CTUNE_CHECK_UNREAD && s->dinit && s->lim_touched)) && ct_now() < t_end) {
@@ -6833,14 +6878,14 @@ static int ct_finish(ctune_session *s)
             cr = ctune_return_check(s);
         }
         if (cr == CTUNE_CHECK_BACK) er = 0;
-        if (er && s->open) er = ctune_end_d(s);
+        if (er && s->open) er = ct_end(s);
         (void)er;
     } else if (s->pub[0] && !s->returned) {
         t_end = ct_now() + ct_return_budget_s(s);
         while (!s->returned && ct_now() < t_end) {
             int cr = ctune_return_check(s);
             if (cr == CTUNE_CHECK_BACK) break;
-            if (cr == CTUNE_CHECK_HELD) ctune_end_d(s);
+            if (cr == CTUNE_CHECK_HELD) ct_end(s);
             if (!s->returning && cr != CTUNE_CHECK_HELD && cr != CTUNE_CHECK_UNREAD) break;
             usleep(500000);
         }
@@ -6871,7 +6916,7 @@ static void ct_hold(ctune_session *s, const ct_flags *fl, int *ret)
                 while (!s->returned && ct_now() < t_end) {
                     int cr = ctune_return_check(s);
                     if (cr == CTUNE_CHECK_BACK || (!s->returning && cr != CTUNE_CHECK_HELD && cr != CTUNE_CHECK_UNREAD)) break;
-                    if (cr == CTUNE_CHECK_HELD) ctune_end_d(s);
+                    if (cr == CTUNE_CHECK_HELD) ct_end(s);
                     usleep(500000);
                 }
                 ct_ended_early = 1;
@@ -6901,14 +6946,13 @@ static int ct_yes_or_say(const char *what, int yes)
     return 0;
 }
 
-/* (Task 12) one answer per pending question before accept_current is sent: the service clears every record (CO, boost, limits) with that ONE switch, so
-   each pending record's text is shown and needs its own answer (its flag, or CONTINUE typed). 1 = answered */
-static int ct_accept_ask(const char *text, int flag, const char *prompt)
+/* (Task 12) the limits' own question (cpu-limits-not-reset), answered by --accept-current-limits or CONTINUE typed. Since fix round 1 (I-3) the service
+   takes the limits only from begin's accept_current_limits, never from accept_current: each record has its own answer. 1 = answered */
+static int ct_accept_ask(ctune_session *s, const char *text, int flag, const char *prompt)
 {
     fprintf(stderr, "WARNING: %s\n", text);
-    return flag || co_typed(prompt, "CONTINUE");
+    return flag || ct_typed_hb(s, prompt, "CONTINUE");   /* (fix round 1, I-4) asked after a begin: the session's heartbeat goes on meanwhile */
 }
-#define CT_LIM_ALSO "the same answer also clears the record of the last session's PBO limits, so the PC's present PPT, TDC, EDC and Tctl become the start values too"
 
 /* one changing command, start to finish. need_co / need_boost: which write gates apply; need_lim (Task 12): 0 none, 1 the command changes limits (its gates
    apply; no limits part = not started, exit 2), 2 a profile that may (the not-reset question is asked; the body refuses a limit step without a limits part);
@@ -6920,7 +6964,7 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
     static ctune_values vend;
     ct_job job;
     char why[500], what[300], run[160] = "", boot[300] = "", pst[300] = "", cool[200] = "";
-    int r, ret = 0, locked = 0, began = 0, asked_smu = 0, asked_cur = 0, asked_b = 0, asked_l = 0, accept_cur = 0, smu_ok = 0, rebegun = 0, rc, i;
+    int r, ret = 0, locked = 0, began = 0, asked_smu = 0, asked_cur = 0, asked_b = 0, asked_l = 0, accept_cur = 0, accept_lim = 0, smu_ok = 0, rebegun = 0, rc, i;
     memset(&s, 0, sizeof s);
     memset(&job, 0, sizeof job);
     ct_carried[0] = 0;
@@ -7005,7 +7049,8 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
         ct_nap(left > 1 ? 1.0 : (double)left);
     }
     for (;;) {   /* begin, with the questions the service may ask (each at most once) */
-        rc = ctune_begin_accept(&s, smu_ok ? ct_ans_smu : NULL, 0, accept_cur);   /* (SYNC) A now takes the exact program names the user answered for */
+        rc = ctune_begin_accept_lim(&s, smu_ok ? ct_ans_smu : NULL, 0, accept_cur, accept_lim);   /* (SYNC) A now takes the exact program names the user answered for;
+                                                                                                  (Task 12 fix round 1, I-3) accept_lim = the limits' own answer */
         if (rc == CTUNE_REFUSED && s.ask == CTUNE_ASK_SMU_TOOL && !asked_smu) {
             char r2[160] = "", b2[300] = "";
             asked_smu = 1;
@@ -7025,8 +7070,6 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
                                 "become the start values too.\n", sv.prev_set.boost ? "on" : "off");
                 yes_co = fl->accept_boost || co_typed("Type CONTINUE to keep the present boost values as start values too (anything else: not started): ", "CONTINUE");
             }
-            if (yes_co && sv.prev_lim_touched)   /* (Task 12) ... and the limits' record (the earlier boot changed a limit) */
-                yes_co = ct_accept_ask(CT_LIM_ALSO ".", fl->accept_lim, "Type CONTINUE to keep the present limits as start values too (anything else: not started): ");
             if (yes_co) { accept_cur = 1; continue; }
             asked_cur = 2;
         }
@@ -7034,9 +7077,7 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
             int yes_b;
             asked_b = 1;
             fprintf(stderr, "WARNING: %s\n", s.boost_why);
-            yes_b = fl->accept_boost || co_typed("Type CONTINUE to keep the present boost values as the start values (anything else: not started): ", "CONTINUE");
-            if (yes_b && s.lim_ask)   /* (Task 12) the same accept_current clears the limits' record too: its own text and answer */
-                yes_b = ct_accept_ask(s.lim_why, fl->accept_lim, "Type CONTINUE to keep the present limits as start values too (anything else: not started): ");
+            yes_b = fl->accept_boost || ct_typed_hb(&s, "Type CONTINUE to keep the present boost values as the start values (anything else: not started): ", "CONTINUE");
             if (yes_b) {
                 if (ctune_end(&s) != 0) {   /* the session must be confirmed ended before a new one begins; never release the lock while the service may hold it */
                     began = 1;
@@ -7048,16 +7089,12 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
                 continue;
             }
         }
-        if (rc == CTUNE_OK && need_lim && !s.lim_ok && s.lim_ask && !accept_cur && !asked_l) {   /* (Task 12) the limits part was left out: a limit still reads
+        if (rc == CTUNE_OK && need_lim && !s.lim_ok && s.lim_ask && !accept_lim && !asked_l) {   /* (Task 12) the limits part was left out: a limit still reads
                                                                                                  the last session's test value (cpu-limits-not-reset) */
-            int yes_l;
             asked_l = 1;
-            yes_l = ct_accept_ask(s.lim_why, fl->accept_lim, "Type CONTINUE to keep the present limits as the start values (anything else: not started): ");
-            if (yes_l && s.boost_ask && !s.boost_ok)   /* the same accept_current clears the boost record too */
-                yes_l = ct_accept_ask(s.boost_why, fl->accept_boost, "Type CONTINUE to keep the present boost values as start values too (anything else: not started): ");
-            if (yes_l) {
-                if (ctune_end_d(&s) != 0) { began = 1; ret = 1; goto finish; }   /* confirmed ended before a new begin (never release the lock while it may be held) */
-                accept_cur = 1;
+            if (ct_accept_ask(&s, s.lim_why, fl->accept_lim, "Type CONTINUE to keep the present limits as the start values (anything else: not started): ")) {
+                if (ct_end(&s) != 0) { began = 1; ret = 1; goto finish; }   /* confirmed ended before a new begin (never release the lock while it may be held) */
+                accept_lim = 1;   /* only accept_current_limits: the CO and boost records are not answered by it (I-3) */
                 rebegun = 1;
                 continue;
             }
@@ -7088,7 +7125,7 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
     }
     if (need_lim && s.lim_ok) {   /* the bounds that apply to the limits, from the begin answer */
         char st[200];
-        ct_lim_text(st, sizeof st, s.v_start.lim, 1);
+        ctune_lim_text(st, sizeof st, s.v_start.lim, 1);
         printf("Limits at the start: %s. Each may go from its lowest to its highest value: PPT %d to %d W, TDC %d to %d A, EDC %d to %d A, Tctl %d to %d C\n"
                "(Tctl only lower than its start value: SRS reads no fused maximum on this CPU).\n", st, s.lim_floor[0], s.lim_max[0], s.lim_floor[1], s.lim_max[1],
                s.lim_floor[2], s.lim_max[2], s.lim_floor[3], s.v_start.lim[3] >= 0 && (s.lim_max[3] < 0 || s.lim_max[3] > s.v_start.lim[3]) ? s.v_start.lim[3] : s.lim_max[3]);
@@ -7132,6 +7169,7 @@ out:
         } else printf("(the values could not be read again: %s; only the service says they are back)\n", rw);
         if (ct_carried[0]) printf("Report: carried on with %s running (your choice).\n", ct_carried);
         if (accept_cur) printf("Report: kept the CPU's present values as the start values (your choice).\n");
+        if (accept_lim) printf("Report: kept the CPU's present PBO limits as the start values (your choice).\n");
         if (ret == 4) printf("WARNING: the start values are NOT confirmed back: restart the PC (a full restart brings back the BIOS values).\n");
         else if (ret == 3 && ct_ended_early) printf("The hold ended early (the service ended it); your start values are back.\n");
         else if (ret == 3) printf("The service stopped the change for safety; the start values are back.\n");
@@ -7163,14 +7201,13 @@ static int ct_parse(const char *cmd, int argc, char **argv, int from, unsigned a
         else if (!strcmp(a, "--ignore-cooler")) fl->ignore_cooler = 1;            /* (Task 12) */
         else if (!strcmp(a, "--accept-current-limits")) fl->accept_lim = 1;
         else if ((allow & CTO_LIM) && (!strcmp(a, "--ppt") || !strcmp(a, "--tdc") || !strcmp(a, "--edc") || !strcmp(a, "--tctl"))) {
-            static const char *const opt[CS_LIM_N] = { "--ppt", "--tdc", "--edc", "--tctl" };
-            static const int lo[CS_LIM_N] = { 1, 1, 1, 30 }, hi[CS_LIM_N] = { 5000, 2000, 2000, 115 };   /* the protocol's ranges; the service's own bounds are narrower */
             char *e;
             long n;
-            int k;
-            for (k = 0; k < CS_LIM_N && strcmp(a, opt[k]); k++) ;
+            int k, lo = 0, hi = 0;
+            for (k = 0; k < CS_LIM_N && strcmp(a + 2, ctune_lim_key(k)); k++) ;   /* "--ppt" -> ppt */
+            ctune_lim_range(k, &lo, &hi);   /* the protocol's ranges (one table, cpu_tune.c); the service's own bounds are narrower */
             n = v ? strtol(v, &e, 10) : 0;
-            if (!v || *e || n < lo[k] || n > hi[k]) { snprintf(b, sizeof b, "%s: %s %s (%d to %d)", cmd, opt[k], k == 0 ? "W" : k == 3 ? "C" : "A", lo[k], hi[k]); return usage_error(b); }
+            if (!v || *e || n < lo || n > hi) { snprintf(b, sizeof b, "%s: %s %s (%d to %d)", cmd, a, ctune_lim_unit(k), lo, hi); return usage_error(b); }
             fl->lim[k] = (int)n; i++;
         }
         else if ((allow & CTO_FOR) && !strcmp(a, "--for")) {
@@ -7327,7 +7364,7 @@ static int cmd_ct_set_limits(int argc, char **argv)
     for (i = 0; i < CS_LIM_N; i++) { a.lim[i] = fl.lim[i]; if (fl.lim[i] >= 0) n++; }
     if (!n) return ct_usage("set-limits: nothing to change - give --ppt, --tdc, --edc or --tctl");
     if ((r = ct_need_agreement("set-limits"))) return r;
-    ct_lim_text(what, sizeof what, a.lim, 0);
+    ctune_lim_text(what, sizeof what, a.lim, 0);
     snprintf(plan, sizeof plan, "set-limits: sets %s in one request (the service writes PPT, TDC, EDC, Tctl in that order, each read back on all four), then holds until Ctrl+C%s.",
              what, fl.for_min ? " or --for" : ", SIGTERM or the 24 h cap");
     return ct_engine("set-limits", &fl, 0, 0, 1, 1, plan, ct_body_lim, &a);
@@ -7405,6 +7442,7 @@ static int ct_body_start(ctune_session *s, ct_job *j, void *arg)
     (void)j;
     ctune_values_clear(&a->got);
     for (i = 0; i < s->n; i++) if (s->core[i] >= 0 && s->core[i] < CT_MAX_CORES) { a->got.co[s->core[i]] = s->start[i]; a->got.core[i] = s->core[i]; }
+    if (s->dinit && s->lim_ok) for (i = 0; i < CS_LIM_N; i++) a->got.lim[i] = s->v_start.lim[i];   /* (fix round 1) the limits' start values too */
     a->got.n = s->n;
     if (s->dinit && s->boost_ok) { a->got.boost = s->v_start.boost; snprintf(a->got.epp, sizeof a->got.epp, "%s", s->v_start.epp); for (i = 0; i < CT_MAX_CORES; i++) a->got.max_mhz[i] = s->v_start.max_mhz[i]; }
     a->ok = 1;
@@ -7462,10 +7500,18 @@ static int cmd_ct_profile(int argc, char **argv)
             if (cpw_prof_load(fl.pos[0], &p, why, sizeof why)) { fprintf(stderr, "cpu-tune profile compare: %s\n", why); return 2; }
             r = ct_load_fit(fl.pos[0], &p, "compare");
             if (r == 1) printf("(This profile does not fit this CPU: it would not be applied.)\n");
+            static ctune_svc sv;
+            static ctune_values st;
+            int have_st = 0;
             ctune_read_now(&now, NULL, why, sizeof why);
-            cpw_prof_compare_text(&p, NULL, &now, b, sizeof b);
+            ctune_read_limits(now.lim, 0, why, sizeof why);   /* (fix round 1) the limits now */
+            ctune_values_clear(&st);
+            memset(&sv, 0, sizeof sv);
+            if (!ctune_status_d(&sv) && sv.lim_start[0] >= 0) { for (i = 0; i < CS_LIM_N; i++) st.lim[i] = sv.lim_start[i]; have_st = 1; }   /* an open session's start limits */
+            cpw_prof_compare_text(&p, have_st ? &st : NULL, &now, b, sizeof b);
             fputs(b, stdout);
-            printf("(BIOS = the start values of a session; shown as - when no session of this command is open. Nothing was changed.)\n");
+            printf("(BIOS = the start values of a session: the limits show an open session's start values, everything else - when no session of this command is open. "
+                   "Nothing was changed.)\n");
             return 0;
         }
         if (!strcmp(sub, "save")) {
@@ -7485,6 +7531,7 @@ static int cmd_ct_profile(int argc, char **argv)
             } else {
                 static ctune_values nv;
                 if (ctune_read_now(&nv, NULL, why, sizeof why) < 0) { fprintf(stderr, "cpu-tune profile save: the values cannot be read - %s\n", why); return 2; }
+                if (ctune_read_limits(nv.lim, 0, why, sizeof why) < 0) printf("Note: the PBO limits are not saved: %s\n", why);   /* (fix round 1) the limits now too */
                 vals = &nv;
             }
             note[0] = 0;
@@ -7603,6 +7650,33 @@ static int ct_body_cw_boost(ctune_session *s, ct_job *j, void *arg)
 /* (Task 12; contract §9 D-3, AM-4, M12) check-write limits only LOWERS: each limit one small step down from its start value, one at a time (PPT -10 W, TDC -5 A,
    EDC -5 A, Tctl -1 C), all four read back after each step, 2 s idle, then all back to their start values in one request. A limit whose step would go
    below its lowest value, that is read only, or whose start is not known is skipped with the reason. The session's end puts everything back in any case */
+/* (fix round 1, I-5) the raw words of D-3: the four limits as the PM table holds them (fresh, NOT rounded, with each float's 32-bit word) and the
+   service's whole answer to the last request */
+static void ct_lim_raw(void)
+{
+    double v[CS_LIM_N];
+    char why[300], *a;
+    int i;
+    if (ctune_read_limits_f(v, 1, why, sizeof why) < 0) printf("Raw PM table limits: not read - %s\n", why);
+    else {
+        printf("Raw PM table limits (not rounded; the float's 32-bit word):");
+        for (i = 0; i < CS_LIM_N; i++) {
+            if (v[i] < 0) { printf("%s %s not read", i ? "," : "", ctune_lim_name(i)); continue; }
+            {
+                float f = (float)v[i];
+                unsigned w = 0;
+                memcpy(&w, &f, sizeof w < sizeof f ? sizeof w : sizeof f);
+                printf("%s %s %.3f %s (0x%08X)", i ? "," : "", ctune_lim_name(i), v[i], ctune_lim_unit(i), w);
+            }
+        }
+        printf("\n");
+    }
+    a = ctune_lim_answer_dup();
+    printf("Raw answer: %s\n", a ? a : "(no answer)");
+    free(a);
+    fflush(stdout);
+}
+
 static int ct_body_cw_lim(ctune_session *s, ct_job *j, void *arg)
 {
     static const int step[CS_LIM_N] = { 10, 5, 5, 1 };
@@ -7618,17 +7692,23 @@ static int ct_body_cw_lim(ctune_session *s, ct_job *j, void *arg)
         }
         printf("check-write: %s %d %s -> %d %s (one small step down) ...\n", ctune_lim_name(i), st, ctune_lim_unit(i), want, ctune_lim_unit(i));
         one[i] = want;
-        if ((ret = ct_do_lim(s, j, one))) return ret;
-        printf("Raw answer: %s\n", s->lim_raw);
+        if ((ret = ct_do_lim(s, j, one))) { ct_lim_raw(); return ret; }   /* (I-5) the raw words after a failure too */
+        if (!ct_lim_sent) break;   /* (M2) Ctrl+C before it was sent: nothing of this step to show */
+        ct_lim_raw();
         back[i] = st;
         any = 1;
     }
-    if (!any) { printf("No limit could be tried.\n"); return 0; }
+    if (!any) {
+        if (g_int) return 0;
+        fprintf(stderr, "cpu-tune check-write limits: nothing was checked - every limit was skipped (see above). This is not a pass.\n");   /* (M1) */
+        return 2;
+    }
     if (g_int) return 0;   /* Ctrl+C: the end puts every limit back */
     ct_idle("the lowered limits", 2.0);
+    if (g_int) return 0;
     printf("check-write: every limit back to its start value ...\n");
-    if ((ret = ct_do_lim(s, j, back))) return ret;
-    printf("Raw answer: %s\n", s->lim_raw);
+    if ((ret = ct_do_lim(s, j, back))) { ct_lim_raw(); return ret; }
+    if (ct_lim_sent) ct_lim_raw();
     return 0;
 }
 

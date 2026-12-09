@@ -114,7 +114,7 @@ hold() {   # hold OUTFILE ARGS...: a hold in the background with default signals
 PTYRUN=$TMP/ptyrun.py
 cat >"$PTYRUN" <<'EOF'
 import os, pty, sys, select, time
-answers = [l.rstrip("\n").split("\t", 1) for l in open(sys.argv[1]) if l.strip()]
+answers = [l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if l.strip()]   # KEY<TAB>ANSWER[<TAB>DELAY_S] (Task 12 fix round 1: a slow answer)
 pid, fd = pty.fork()
 if pid == 0:
     os.execv(sys.argv[2], sys.argv[2:])
@@ -127,6 +127,7 @@ while time.time() - t0 < 60:
         if not d: break
         out += d
         if i < len(answers) and answers[i][0].encode() in out:
+            if len(answers[i]) > 2: time.sleep(float(answers[i][2]))
             os.write(fd, (answers[i][1] + "\n").encode()); out += b"<<typed " + answers[i][1].encode() + b">>\n"; i += 1
     else:
         try:
@@ -606,6 +607,9 @@ is "$(grep -c 'Read back (all four)' <<<"$out")" 5 "all four limits read back af
 has "Read back (all four): PPT 78 W, TDC 75 A, EDC 150 A, Tctl 89 C" "  ... after the PPT step"
 has "Read back (all four): PPT 78 W, TDC 70 A, EDC 145 A, Tctl 88 C" "  ... after the Tctl step"
 has "Raw answer" "the raw words are printed"; has "Waiting 2 s" "the 2 s idle"
+has "PPT 78.000 W (0x429C0000)" "(I-5) the raw PM table words after each step: not rounded, with the float's 32-bit word"
+is "$(grep -c 'Raw PM table limits' <<<"$out")" 5 "(I-5) the raw PM table limits after each of the 4 steps and after the way back"
+has '{"ok":true,"result":{"limits":{"ppt":78' "(I-5) the service's whole answer, as it came"
 is "$(alllim)" "$S88" "every limit at its start value afterwards"
 limfresh; pmtab 45 75 150 89
 out=$(tn check-write limits --yes); rc=$?
@@ -613,6 +617,16 @@ is "$rc" 0 "PPT 45 W at the start (10 W above its lowest, 40 W): exit 0"
 has "PPT is not tried" "  ... PPT is skipped with the reason (below its lowest)"
 is "$(lsetl | head -3 | tr '\n' ' ')" "tdc 70 edc 145 tctl 88 " "  ... the other three are lowered"
 is "$(alllim)" "45 75 150 89" "  ... and all back"
+limfresh; pmtab 45 32 42 60
+out=$(tn check-write limits --yes); rc=$?
+is "$rc" 2 "(M1) every limit at or near its lowest value: nothing checked, exit 2 (not a pass)"; has "nothing was checked" "  ... said in words"
+is "$(lsets)" 0 "  ... no limit written"
+limfresh FAKE_SYSFS_FAULT=smu-lim-ignore
+out=$(tn check-write limits --yes); rc=$?
+is "$rc" 3 "(I-5) a step that fails (the made-up SMU ignores it): exit 3"
+has "Raw PM table limits (not rounded" "  ... the raw PM table words are printed after the failure"
+has '"code":"readback-mismatch"' "  ... and the service's whole answer"
+is "$(alllim)" "$S88" "  ... every limit at its start value"
 
 echo "== (Task 12) lim-tool-again (M13): a ZenTune carried on with at begin; every limit change asks again"
 limfresh; mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
@@ -634,7 +648,8 @@ rm -rf "$R/proc/4242"
 
 echo "== (Task 12) profile-limits: a profile with PPT 70 applies in plan order (CO toward 0, limits lowered, CO away)"
 limfresh; tn profile save p7 --from now >/dev/null
-printf '[Limits]\nppt_w = 70\n' >>"$PROFDIR/p7.srscpu"
+grep -q '^ppt_w = 88' "$PROFDIR/p7.srscpu" && grep -q '^tctl_c = 89' "$PROFDIR/p7.srscpu" && ok "(fix round 1) profile save --from now writes the limits" || bad "no limits in the saved profile: $(cat "$PROFDIR/p7.srscpu")"
+sed -i 's/^ppt_w = .*/ppt_w = 70/' "$PROFDIR/p7.srscpu"
 stop; fakeco_core 1 -3; fakeco_core 2 -20; svc SRS_TEST_CPUSEE_PM_MIN_MS=0
 out=$(tn profile apply p7 --for 1 --yes); rc=$?
 is "$rc" 0 "apply --for 1: exit 0"
@@ -674,10 +689,54 @@ out=$(tn set-limits --ppt 80 --for 1 --yes --ack-crash); rc=$?
 is "$rc" 2 "the question unanswered: exit 2"; has "--accept-current-limits" "  ... the words name the flag"; has "PPT reads 120" "  ... and what the service found"
 is "$(lsets)" 0 "  ... no limit written"
 out=$(tn set-limits --ppt 80 --for 1 --yes --ack-crash --accept-current-co --accept-current-boost); rc=$?
-is "$rc" 2 "the CO and boost flags do not answer the limits question (exit 2)"
+is "$rc" 2 "the CO and boost flags do not answer the limits question (exit 2)"; is "$(lsets)" 0 "  ... and no limit was written"
 out=$(tn set-limits --ppt 80 --for 1 --yes --ack-crash --accept-current-limits); rc=$?
-is "$rc" 0 "with --accept-current-limits: it runs"; has "kept the CPU's present values as the start values" "  ... the report says so"
+is "$rc" 0 "with --accept-current-limits: it runs"; has "kept the CPU's present PBO limits as the start values" "  ... the report says so"
 is "$(lsetl | tr '\n' ' ')" "ppt 80 ppt 120 " "  ... PPT 80, then back to 120 (the present value taken as start)"
+
+echo "== (Task 12 fix round 1) profile save --from start and compare carry the limits"
+limfresh; out=$(tn profile save ps --from start --yes); rc=$?
+is "$rc" 0 "save --from start: exit 0"
+grep -q '^ppt_w = 88' "$PROFDIR/ps.srscpu" && grep -q '^edc_a = 150' "$PROFDIR/ps.srscpu" && ok "  ... the session's start limits are in the file" || bad "no limits: $(cat "$PROFDIR/ps.srscpu")"
+hold "$TMP/hc" set-limits --ppt 120 --yes
+out=$(tn profile compare ps); rc=$?
+is "$rc" 0 "compare during a hold: exit 0"
+grep -qE '^PPT \(W\) +88 +88 +120' <<<"$out" && ok "  ... PPT: profile 88, BIOS (the open session's start) 88, now 120" || bad "compare: $out"
+kill -TERM $P; wait $P; P=
+is "$(alllim)" "$S88" "  ... the hold ended, every limit back"
+
+echo "== (Task 12 fix round 1, I-1) a safety stop whose return inside the answer outlasts the old wait still exits 3"
+# A profile: Core 1 -12 -> -10 (toward 0, first), then PPT 80 (lowered). The made-up SMU ignores the limit message (a safety stop) and holds every
+# CO write 4 s (smu-set-pause-ms), so the stop's own return - Core 1 back to -12 - takes over 4 s INSIDE the cpu_limits_set answer.
+limfresh; tn profile save p8 --from now >/dev/null
+sed -i 's/^ppt_w = .*/ppt_w = 80/' "$PROFDIR/p8.srscpu"
+stop; fakeco_core 1 -12; svc SRS_TEST_CPUSEE_PM_MIN_MS=0 FAKE_SYSFS_FAULT=smu-lim-ignore,smu-set-pause-ms:4000
+out=$(SRS_TEST_CPUTUNE_WAIT_PCT=6 tn profile apply p8 --for 1 --yes); rc=$?
+is "$rc" 3 "WAIT_PCT=6 (the old one-limit wait, 30 s, would be 1.8 s; the new 119 s is 7.1 s): exit 3, a safety stop - not 1 \"not confirmed\""
+has "stopped by the service (a safety stop)" "  ... the limit step was a safety stop"
+is "$(alllim)" "$S88" "  ... every limit at its start value"; is "$(cos)" "-10 -12 -10 -10 -10 -10 -10 -10" "  ... Core 1 back at -12"
+
+echo "== (Task 12 fix round 1, I-4) a slow answer to a question in the session keeps the session (the heartbeat goes on)"
+limfresh; mkdir -p "$R/proc/102"; printf 'coolercontrold\n' >"$R/proc/102/comm"; printf '/usr/bin/coolercontrold\0' >"$R/proc/102/cmdline"
+printf 'Type YES\tYES\nType CARRY ON to raise the limit\tCARRY ON\t5\n' >"$TMP/ans"
+: >"$LOG"; out=$(pty "$TMP/ans" "$BIN" cpu-tune set-limits --ppt 120 --for 1)
+has "EXIT 0" "CoolerControl's question answered after 5 s (the service gives a session up after 3 s here): exit 0"
+is "$(lsetl | tr '\n' ' ')" "ppt 120 ppt 88 " "  ... PPT 120 was applied, then put back"
+hasnt "session ended while waiting" "  ... the session was never lost"
+
+echo "== (Task 12 fix round 1, I-6) declining a question in the session sends nothing and the session still returns"
+printf 'Type YES\tYES\nType CARRY ON to raise the limit\tno\n' >"$TMP/ans"
+: >"$LOG"; out=$(pty "$TMP/ans" "$BIN" cpu-tune set-limits --ppt 120 --for 1)
+has "EXIT 2" "CoolerControl's question declined in a terminal: exit 2"; has "was not sent" "  ... said"
+is "$(lsets)" 0 "  ... no limit written"; has "The service confirmed the start values are back" "  ... and the session ended and returned"
+hasnt "CoolerControl (a limit raised)" "  ... (M4) and the report does not claim a carry-on with CoolerControl"
+rm -rf "$R/proc/102"
+limfresh; mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+printf 'Type YES\tYES\nnot started)\tCARRY ON\nType CARRY ON to make this limit change\tno\n' >"$TMP/ans"
+: >"$LOG"; out=$(pty "$TMP/ans" "$BIN" cpu-tune set-limits --ppt 80 --for 1)
+has "EXIT 2" "the per-change SMU question (M13) declined: exit 2"; has "was not sent" "  ... said"
+is "$(lsets)" 0 "  ... no limit written"; has "The service confirmed the start values are back" "  ... and the session ended and returned"
+rm -rf "$R/proc/4242"
 
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "cpu-tune-cli: ALL OK" || echo "cpu-tune-cli: FAILED"

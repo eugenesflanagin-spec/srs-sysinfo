@@ -223,7 +223,8 @@ int bcp_test_stub_dispatched(void);
                 tjmax:null,tjmax_source:"none",max,floor,read_only} | null + "limits_why" + "limits_code" (limits-read-only /
                 limits-unreadable / cpu-limits-not-reset / state-unwritable). No fused Tjmax is mapped (IR-16): Tctl only lower than its
                 start value (R-10). An earlier boot's limits tier that changed a limit is evidence (cpu-limits-prev): while ANY limit it
-                changed still reads its test value, limits are null with cpu-limits-not-reset unless accept_current (owner / root clear it).
+                changed still reads its test value, limits are null with cpu-limits-not-reset unless accept_current_limits (owner / root clear it;
+                accept_current alone never accepts the limits nor clears their evidence - Task 12 fix round 1, I-3).
    cpu_limits_set  session, [ppt_w] [tdc_a] [edc_a] [tctl_c] [ignore_smu_tool]: cpu_allowed (agreement v2), every check first (read-only,
                 outside the floor / cpu.conf maximum but the start value, Tctl above start, smu-tool-new, smu-tool-running asked again
                 before EVERY limit change, M13), then per limit (PPT, TDC, EDC, Tctl; one already at its value skipped): the tool locks,

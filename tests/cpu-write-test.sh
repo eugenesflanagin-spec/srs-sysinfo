@@ -588,9 +588,9 @@ hcmd dbegin
 r 'd["rc"] == 0 and d["lim_ok"] == 1 and d["lim_code"] == "" and d["lim_ask"] == 0 and d["vstart_lim"] == [88, 75, 150, 89] and d["vcur_lim"] == [-1, -1, -1, -1] and d["tjmax"] == -1 and d["tjmax_source"] == "none" and d["lim_max"] == [1000, 500, 500, 89] and d["lim_floor"] == [40, 30, 40, 60] and d["lim_ro"] == 0 and d["lim_touched"] == 0' \
     "begin: the limits block (start 88 W, 75 A, 150 A, 89 C; tjmax not read: -1 / none; Tctl's highest = its start value; the floors), nothing set yet"
 hcmd "waits 1"
-r 'd["set"] == 30000 and d["ret"] == 30000 and d["touched"] == 0' "the waits: one limit 30 s; no limit sent yet, so the end waits as A's (30 s)"
+r 'd["set"] == 119000 and d["ret"] == 30000 and d["touched"] == 0' "the waits: one limit 119 s (30 s for the request + 89 s for the return a safety stop runs before it answers, I-1); no limit sent yet, so the end waits as A's (30 s)"
 hcmd "waits 4"
-r 'd["set"] == 75000' "four limits in one request: 75 s (15 s + 4 x (5 s of lock waits + 10 s for one read of the four limits))"
+r 'd["set"] == 164000' "four limits in one request: 164 s (15 s + 4 x (5 s of lock waits + 10 s for one read of the four limits) + 30 s + 59 s for a safety stop's return)"
 hcmd "lset 120 -1 -1 -1"
 r 'd["rc"] == 0 and d["rb_lim"] == [120, 75, 150, 89] and d["vcur_lim"] == [120, -1, -1, -1] and d["lim_cap"] == 1 and d["lim_touched"] == 1 and d["open"] == 1 and "120" in d["lim_raw"]' \
     "PPT 120: ok; all four read back (120, 75, 150, 89); cur holds PPT only; the service's word cpu-limits-tune-v1 was checked; the raw answer is kept"
@@ -602,9 +602,13 @@ r 'd["rc"] == 0 and d["lim"] == [120, 75, 150, 89]' "the user's own read of the 
 hcmd "lset -1 -1 -1 90"
 r 'd["rc"] == 1 and d["code"] == "outside-limits" and "only lower than the start value" in d["msg"] and d["open"] == 1' "Tctl 90 (above its start value 89): the service's outside-limits words, the session stays"
 hcmd dend
-r 'd["rc"] == 0 and d["returned"] == 1 and d["open"] == 0' "end (the scaled wait): returned"
+r 'd["rc"] == 0 and d["returned"] == 1 and d["open"] == 0' "end (ctune_end_wait with the scaled wait): returned"
 [ "$(alllim)" = "88 75 150 89" ] && grep -q 'set ppt 88' "$LOG" && ok "(the end put PPT back to 88)" || bad "after the end: $(alllim)"
 hend
+
+echo "== (Task 12 fix round 1, I-1) the test hook SRS_TEST_CPUTUNE_WAIT_PCT scales D's waits only in test mode"
+printf '%s\n' "waits 1" | env SRS_TEST_CPUTUNE_WAIT_PCT=10 "$HARN" >"$TMP/w.json" 2>/dev/null
+js "$TMP/w.json" 1 'd["set"] == 11900 and d["ret"] == 30000' && ok "WAIT_PCT=10: one limit 11.9 s; A's end wait untouched (30 s)" || { bad "the scaled waits"; cat "$TMP/w.json"; }
 
 echo "== (Task 12) drift-limits: a limit changed by hand is named; nothing is written"
 hstart "${LENV[@]}"
@@ -670,6 +674,10 @@ hcmd "lset 120 80 -1 -1"
 r 'd["rc"] == 1 and d["lim_applied_have"] == 1 and d["lim_applied"] == [120, 75, 150, 89] and "Nothing more was sent" in d["msg"] and "PPT 120 W" in d["applied"] and d["vcur_lim"][0] == 120 and d["open"] == 1 and d["lim_touched"] == 1' \
     "a refusal after PPT was written: applied (120, 75, 150, 89) is kept and named, \"Nothing more was sent\", cur holds PPT 120"
 grep '"method":"cpu_limits_set"' "$FLOG" | grep -q '"ppt_w":120,"tdc_a":80' && ok "(one request with both limits, in the service's order)" || { bad "the request"; grep cpu_limits_set "$FLOG"; }
+lscen; hcmd "lset 100 -1 -1 -1"
+lscript '{"ok":false,"code":"state-unwritable","error":"x. Nothing more was sent; the limit written before it in this request is applied and read back (\"applied\")","applied":{"ppt":100,"tdc":80,"edc":150,"tctl":89}}'
+hcmd "lset -1 80 140 -1"
+r 'd["rc"] == 1 and d["applied"] == "TDC 80 A" and d["vcur_lim"][0] == 100 and d["vcur_lim"][1] == 80' "(M5) applied names only THIS request's limits (TDC 80 A), not PPT 100 W from an earlier request"
 lscen; lscript '{"ok":false,"code":"readback-mismatch","error":"after PPT 120 W the four limits do not read as expected: TDC reads 120.0 A (want 75); the CPU session has ended and its start values are put back","returned":true,"differs":[{"what":"tdc","want":75,"got":120},{"what":"edc","want":150,"got":null}]}'
 hcmd "lset 120 -1 -1 -1"
 r 'd["rc"] == 3 and d["open"] == 0 and d["returned"] == 1 and d["lim_differs"] == [["tdc", 75, 120], ["edc", 150, -1]]' "a safety stop: 3, the session is over, the start values are back, differs (TDC want 75 got 120, EDC got null = -1)"
@@ -688,6 +696,10 @@ lscen; echo '{"limits":null,"limits_why":"an earlier boot session had changed th
 hcmd end; hcmd dbegin
 r 'd["rc"] == 0 and d["lim_ok"] == 0 and d["lim_ask"] == 1 and d["lim_code"] == "cpu-limits-not-reset" and "PPT reads 120" in d["lim_why"]' "cpu-limits-not-reset: no limits part, the question (lim_ask), never answered by the client"
 [ "$(grep -c accept_current "$FLOG")" = 0 ] && ok "(no accept_current was sent)" || bad "accept_current was sent"
+hcmd end; hcmd "dbegin accept"
+[ "$(grep -c '"accept_current":true' "$FLOG")" = 1 ] && [ "$(grep -c accept_current_limits "$FLOG")" = 0 ] && ok "(I-3) the CO / boost answer sends accept_current only, never accept_current_limits" || { bad "accept fields"; grep begin "$FLOG"; }
+hcmd end; hcmd "dbegin acceptlim"
+[ "$(grep -c '"accept_current_limits":true' "$FLOG")" = 1 ] && [ "$(grep -c '"accept_current":true' "$FLOG")" = 1 ] && ok "(I-3) the limits' own answer sends accept_current_limits (and no extra accept_current)" || { bad "accept_current_limits"; grep begin "$FLOG"; }
 hcmd statuslim
 r 'd["rc"] == 0 and d["have_lim"] == 1 and d["lim_write_ok"] == 1 and d["lim_max"] == [1000, 500, 500, -1] and d["tjmax_source"] == "none" and d["lim_start"] == [88, 75, 150, 89]' "status: the word, limits write ok, max (Tctl null = -1), tjmax_source, the session's start"
 hcmd end

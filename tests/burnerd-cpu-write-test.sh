@@ -1076,11 +1076,16 @@ jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "cpu-limits-not-reset"' "c
 cend
 [ -z "$(lsets_since 0)" ] && [ "$(pmv ppt)" = 120 ] && ok "no limit was written (nothing at start, nothing at end)" || { bad "a limit write"; lsets_since 0; }
 [ -e "$ST/cpu-limits-prev" ] && ok "the evidence is kept (cpu-limits-prev)" || bad "the evidence is gone"
-begin '"accept_current":true'
-jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 120 and d["result"]["limits_code"] is None' "begin with accept_current: the current values (PPT 120) are the start values"
-[ ! -e "$ST/cpu-limits-prev" ] && ok "the owner's accept_current clears the evidence" || bad "the evidence stayed"
+begin '"accept_current":true'   # (Task 12 fix round 1, I-3) the CO / boost answer alone does not accept the limits
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"] is None and d["result"]["limits_code"] == "cpu-limits-not-reset" and "accept_current_limits" in d["result"]["limits_why"]' \
+    "(I-3) begin with accept_current only: limits stay null with cpu-limits-not-reset (the why names accept_current_limits)"
+[ -e "$ST/cpu-limits-prev" ] && ok "(I-3) ... and accept_current does not clear the limits evidence" || bad "accept_current cleared cpu-limits-prev"
 cend
-[ "$(pmv ppt)" = 120 ] && [ -z "$(lsets_since 0)" ] && ok "end: nothing to put back (PPT 120 is now the start value)" || bad "after accept_current: $(alllim)"
+begin '"accept_current_limits":true'
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 120 and d["result"]["limits_code"] is None' "begin with accept_current_limits: the current values (PPT 120) are the start values"
+[ ! -e "$ST/cpu-limits-prev" ] && ok "the owner's accept_current_limits clears the evidence" || bad "the evidence stayed"
+cend
+[ "$(pmv ppt)" = 120 ] && [ -z "$(lsets_since 0)" ] && ok "end: nothing to put back (PPT 120 is now the start value)" || bad "after accept_current_limits: $(alllim)"
 stop; rm -f "$ST"/cpu-*
 
 echo "== (Task 11 fix round 1, I-2 correction) restart-new-boot-lim-partial: PPT and TDC changed, only TDC reset -> still asks"
@@ -1097,8 +1102,8 @@ lset '"ppt_w":110'
 jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "cpu-limits-not-reset"' "cpu_limits_set: cpu-limits-not-reset"
 cend
 [ -z "$(lsets_since 0)" ] && [ "$(alllim)" = "120 75 150 89" ] && ok "no limit was written" || { bad "a limit write"; lsets_since 0; }
-begin '"accept_current":true'
-jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 120 and d["result"]["limits"]["tdc"] == 75' "accept_current: the current values (PPT 120, TDC 75) are the start values"
+begin '"accept_current_limits":true'
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 120 and d["result"]["limits"]["tdc"] == 75' "accept_current_limits: the current values (PPT 120, TDC 75) are the start values"
 cend; stop; rm -f "$ST"/cpu-*
 
 echo "== (Task 11 fix round 1, I-2) restart-new-boot-lim-reset: values that differ from the earlier boot's are a real reset"

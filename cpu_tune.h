@@ -164,7 +164,6 @@ typedef struct {
     int lim_applied_have, lim_applied[CS_LIM_N];  /* a refusal after part of a request: the four limits as read back ("applied") */
     int lim_differs_n, lim_differs_want[CS_LIM_N], lim_differs_got[CS_LIM_N];   /* a safety stop: what differed (got -1 = not read) */
     char lim_differs_what[CS_LIM_N][8];
-    char lim_raw[300];              /* the service's last cpu_limits_set answer, as it came (the raw words check-write prints) */
 } ctune_session;
 
 typedef struct {
@@ -233,6 +232,9 @@ int  ctune_heartbeat(ctune_session *s);
 /* end it: the start values back. 0 = the service says every core reads its start value again (check s->unsaved: its state may not have been
    saved); 1 = not confirmed (msg). After "returned": false it reads status last_return for the same id first, and only then says so. */
 int  ctune_end(ctune_session *s);
+/* (4.0 integrator, named exception: the wait is a parameter so chain D's limit sessions share this end) ctune_end with its answer wait in ms;
+   ctune_end(s) is ctune_end_wait(s, A's own end wait) */
+int  ctune_end_wait(ctune_session *s, int wait_ms);
 /* read status once more for the session's id: CTUNE_CHECK_BACK (0) when last_return is that session's and says ok (s->returned = 1);
    CTUNE_CHECK_NOT (1) not yet / not confirmed (msg; returning = 1 = the service is still working, poll again); CTUNE_CHECK_HELD (2) the
    service still holds the session open: s->open = 1, end it again; CTUNE_CHECK_UNREAD (-1) status not read (msg). The CHECK values are
@@ -331,14 +333,27 @@ int  ctune_limits_set(ctune_session *s, const int lim[CS_LIM_N], int ignore_smu_
    1 s at most twice), so a read right after a set or a return never shows the old value. lim[i] -1 = not read. 0 = all four read, 1 = part, -1 = none
    (why says why). Reads only */
 int  ctune_read_limits(int lim[CS_LIM_N], int fresh, char *why, size_t n);
-/* the client's waits, from the service's own constants (cpw_limits.h, burnerd_cpu.h): set_wait = the wait for one cpu_limits_set of nlim limits;
-   return_wait = the wait for the end of this session (A's end wait, plus the limits' return when a limit was sent in it) */
+/* the client's waits, from the service's own constants (cpw_limits.h, burnerd_cpu.h): set_wait = the wait for one cpu_limits_set of nlim limits,
+   including the return the service runs inside a safety-stop answer (1 limit 119 s, 4 limits 164 s); return_wait = the wait for the end of this session (A's end wait, plus the limits' return when a limit was sent in it) */
 int  ctune_set_wait_ms(int nlim);
 int  ctune_return_wait_ms(const ctune_session *s);
-/* ctune_end with the wait ctune_return_wait_ms(s) (A's own ctune_end when no limit was sent in this session). Same return values as ctune_end */
-int  ctune_end_d(ctune_session *s);
-/* "PPT", "TDC", "EDC", "Tctl" and "W", "A", "A", "C" ("" for anything else) */
+/* the end of a session with D's waits: ctune_end_wait(s, ctune_return_wait_ms(s)) */
+/* "PPT", "TDC", "EDC", "Tctl"; "W", "A", "A", "C"; the protocol keys "ppt", "tdc", "edc", "tctl" ("" for anything else) */
 const char *ctune_lim_name(int i);
 const char *ctune_lim_unit(int i);
+const char *ctune_lim_key(int i);
+/* the protocol's range of limit i (PPT 1..5000 W, TDC / EDC 1..2000 A, Tctl 30..115 C; the service's own bounds are narrower). 0, or -1 for no such limit */
+int  ctune_lim_range(int i, int *lo, int *hi);
+/* "PPT 120 W, TDC 80 A" of the items >= 0 (all four, "not read" for -1, when all = 1) */
+void ctune_lim_text(char *b, size_t n, const int lim[CS_LIM_N], int all);
+/* the four limits as ctune_read_limits reads them, NOT rounded (the PM table's floats; -1 = not read) */
+int  ctune_read_limits_f(double v[CS_LIM_N], int fresh, char *why, size_t n);
+/* (fix round 1, I-5) a copy of the service's whole last cpu_limits_set answer (malloc'd: free it), NULL = none yet */
+char *ctune_lim_answer_dup(void);
+/* (fix round 1, I-3) begin with the user's answers: accept_current (the CO and boost records) and accept_limits (the limits record, "accept_current_limits":
+   the service never takes the limits from accept_current). Otherwise as ctune_begin_accept */
+int  ctune_begin_accept_lim(ctune_session *s, const char *answered, int co_floor, int accept_current, int accept_limits);
+/* A's begin request's one call line for chain D: appends D's begin fields to b (bytes written) */
+int  ctd_begin_extra(char *b, size_t n);
 
 #endif
