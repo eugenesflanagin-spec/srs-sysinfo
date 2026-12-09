@@ -760,12 +760,16 @@ static unsigned rnext(void) { rnd = rnd * 6364136223846793005ULL + 1442695040888
 
 int main(int argc, char **argv)
 {
-    static unsigned char seeds[128][4096];   /* (3.0 phase 10 triple check: 64 left the newest seeds out) */
-    size_t lens[128];
+    /* (3.0 phase 10 triple check: 64 left the newest seeds out; 4.0 SYNC: 128 did again once A, C and D's seeds met - 166 -
+       so the limit is 512 and a corpus larger than that is an error, never a silent cut) */
+    enum { FZ_MAXSEEDS = 512 };
+    static unsigned char seeds[FZ_MAXSEEDS][4096];
+    size_t lens[FZ_MAXSEEDS];
     int ns = 0, i, mutate = 0, first = 1;
     long runs = 0;
     if (argc > 2 && !strcmp(argv[1], "--mutate")) { mutate = atoi(argv[2]); first = 3; }
-    for (i = first; i < argc && ns < 128; i++) {
+    if (argc - first > FZ_MAXSEEDS) { fprintf(stderr, "fuzz replay: %d seed files, more than the %d it holds: raise FZ_MAXSEEDS\n", argc - first, FZ_MAXSEEDS); return 2; }
+    for (i = first; i < argc && ns < FZ_MAXSEEDS; i++) {
         FILE *f = fopen(argv[i], "rb");
         if (!f) { fprintf(stderr, "cannot read %s\n", argv[i]); return 2; }
         lens[ns] = fread(seeds[ns], 1, sizeof seeds[ns], f);

@@ -285,8 +285,8 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
              "gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings, "
              "gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, tuning_session_end, set_boot_profile, "
              "clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan, gpu_vf_snapshot, "
-             "gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, cpu_co_read, cpu_pm_read, msr_read, umc_read, ec_read, "
-             "cpu_co_session_begin, cpu_co_set, cpu_co_heartbeat, cpu_co_session_end, cpu_limits_set and cpu_boost_set)", w);
+             "gpu_apply_locked_core_clock, gpu_reset_locked_core_clock, cpu_limits_set, cpu_boost_set, cpu_co_read, cpu_pm_read, msr_read, "
+             "umc_read, ec_read, cpu_co_session_begin, cpu_co_set, cpu_co_heartbeat and cpu_co_session_end)", w);
     }
     rq->method = methods[m].id;
     rq->fan_full_c = rq->zero_stop_c = BF_NONE;
