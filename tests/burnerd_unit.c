@@ -1333,6 +1333,49 @@ static void t_bcp_record_lim(void)
     if (l_rec("co,lim,boost,epp,max", "lim", "ppt:120", LT, why, sizeof why, NULL)) { printf("  FAIL  t_bcp_record_lim: the whole tier after the refusals: %s\n", why); fails++; }
     bcp_register_ext(NULL);
 }
+/* (chain D Task 11 fix round 1, I-1) the limits tier on its own: lim_start, lim_cur, lim_touched, lim_write (all or none), with or without the boost
+   tier; a record of the first Task 11 build (lim_start + lim_cur beside the boost lines, which speak for them) is still read */
+static void t_bcp_record_lim_own(void)
+{
+    static const char *const L4 = "lim_start = 88,75,150,89\nlim_cur = 120,75,150,89\nlim_touched = 1\nlim_write = ppt:120\n";
+    static const struct { const char *extra; } bad[] = {
+        { "lim_start = 88,75,150,89\nlim_cur = 120,75,150,89\nlim_write = ppt:120\n" },                                   /* lim_touched missing */
+        { "lim_start = 88,75,150,89\nlim_cur = 120,75,150,89\nlim_touched = 1\n" },                                       /* lim_write missing */
+        { "lim_start = 88,75,150,89\nlim_cur = 120,75,150,89\nlim_touched = 1\nlim_touched = 1\nlim_write = ppt:120\n" },
+        { "lim_start = 88,75,150,89\nlim_cur = 120,75,150,89\nlim_touched = 2\nlim_write = ppt:120\n" },
+        { "lim_start = 88,75,150,89\nlim_cur = 120,75,150,89\nlim_touched = 1\nlim_write = tctl:116\n" },
+        { "lim_start = 88,75,150,89\nlim_cur = 120,75,150,89\nlim_touched = 1\nlim_write = boost:0\n" },
+        { "lim_start = 88,75,150,89\nlim_cur = 88,75,150,89\nlim_touched = 0\nlim_write = ppt:120\n" },                 /* a write, not touched */
+        { "lim_start = 88,75,150,89\nlim_touched = 1\nlim_write = -\n" },
+        { "lim_start = 88,75,150,89\nlim_cur = 120,75,150,89\n" },                                                       /* the first build's pair, no boost lines */
+    };
+    char b[4096], why[300];
+    unsigned kinds = 0;
+    size_t k;
+    bcp_register_ext(&cpw_bcp_ext);
+    rec_build(b, sizeof b, -1, -1, NULL, NULL, L4);
+    checks++;   /* without the boost tier (a session whose boost part was null): trusted, touched co (A's) and lim */
+    if (cpw_record_touched(b, &kinds, why, sizeof why) || kinds != (CPW_K_CO | CPW_K_LIM)) { printf("  FAIL  t_bcp_record_lim_own: no boost tier: %s (%u)\n", why, kinds); fails++; }
+    rec_build(b, sizeof b, -1, -1, NULL, NULL, "lim_start = 88,75,150,89\nlim_cur = 88,75,150,89\nlim_touched = 0\nlim_write = -\n");
+    checks++;
+    if (cpw_record_touched(b, &kinds, why, sizeof why) || (kinds & CPW_K_LIM)) { printf("  FAIL  t_bcp_record_lim_own: not touched: %s (%u)\n", why, kinds); fails++; }
+    checks++;   /* beside the boost tier (whose touched names no lim): both */
+    if (l_rec("co,boost,epp,max", "max", "max:0:4000000", L4, why, sizeof why, &kinds) || kinds != (CPW_K_CO | CPW_K_LIM | CPW_K_BOOST | CPW_K_EPP | CPW_K_MAX)) {
+        printf("  FAIL  t_bcp_record_lim_own: beside the boost tier: %s (%u)\n", why, kinds); fails++;
+    }
+    checks++;   /* the boost lines naming lim beside the new tier: refused (only the first build's pair lets them speak for the limits) */
+    if (l_rec("co,lim,boost,epp,max", "max", "max:0:4000000", L4, why, sizeof why, NULL) != -1) { printf("  FAIL  t_bcp_record_lim_own: boost touched lim beside the new tier accepted\n"); fails++; }
+    for (k = 0; k < sizeof bad / sizeof bad[0]; k++) {
+        rec_build(b, sizeof b, -1, -1, NULL, NULL, bad[k].extra);
+        checks++;
+        if (bcp_record_ok(b, why, sizeof why) != -1 || !why[0]) { printf("  FAIL  t_bcp_record_lim_own: accepted: %s\n", bad[k].extra); fails++; }
+    }
+    checks++;   /* the first Task 11 build's record (boost touched lim + write lim + the pair): still read, lim touched */
+    if (l_rec("co,lim,boost", "lim", "ppt:120", "lim_start = 88,75,150,89\nlim_cur = 120,75,150,89\n", why, sizeof why, &kinds) || !(kinds & CPW_K_LIM)) {
+        printf("  FAIL  t_bcp_record_lim_own: the first build's format: %s (%u)\n", why, kinds); fails++;
+    }
+    bcp_register_ext(NULL);
+}
 #undef DTOK
 /* (chain D Task 7) an unreadable value never reads as "the same": 0 against 0 (two clocks nobody could read) differs */
 static void t_khz_differs(void)
@@ -1770,7 +1813,7 @@ int main(void)
     t_parse_cpu_methods(); t_bcp_record_ok(); t_dispatch_ext(); t_begin_no_thread();
     t_cpu_conf_limits_ok(); t_cpu_conf_limits_bad(); t_cpu_conf_a_file(); t_cpu_conf_a_fixtures();   /* chain D Task 5 */
     t_parse_cpu_boost(); t_bcp_record_d_keys(); t_bcp_record_a_format(); t_bcp_record_tier_boost_only(); t_touched_kinds();   /* chain D Task 6 */
-    t_parse_cpu_limits(); t_bcp_record_lim();   /* chain D Task 11 */
+    t_parse_cpu_limits(); t_bcp_record_lim(); t_bcp_record_lim_own();   /* chain D Task 11 (+ fix round 1) */
     t_khz_differs(); t_unknown_method_names_d();   /* chain D Task 7 */
     printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
     return fails ? 1 : 0;

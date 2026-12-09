@@ -13,8 +13,14 @@ The CPU session's limits side: `cpu_limits_set` (4.0 CPU writes, chain D, Task 1
   until the user says to carry on for that change: "a limit change while it runs can restart the PC at once".
 - **Return order: the CO first, then the limits, then the clocks.** The return writes back every limit that reads differently
   from its start value, also one SRS did not ask for. `last_return.kinds` gains `lim` between `co` and `boost`.
-- **The record** gains the limits (`lim_start`, `lim_cur`). A record from an older build has none: its limits count as not
-  touched, and nothing is written for them.
+- **The record** gains the limits as a tier of their own (`lim_start`, `lim_cur`, `lim_touched`, `lim_write`). A record from an
+  older build has none: its limits count as not touched, and nothing is written for them.
+- **Limits do not need boost.** A session whose boost part is missing (no boost switch, for example) can still change limits.
+- **After a restart that did not reset the CPU** (such as kexec), the limits may still hold the last session's test values. The
+  next session then says `cpu-limits-not-reset` and does not change limits. Restart the PC, or begin with "accept current" to keep
+  the values the CPU has now as the start values. The CO and boost parts still work.
+- **A request cut short says what was already done.** When one limit was set and the next is refused, the answer lists the limits
+  as they are now ("applied") and says "nothing more was sent".
 - **Status and earlier boot.** `status` "cpu" gains `limits` (can they be changed, the highest and lowest values, the start and
   current values). `earlier_boot` gains `limits`. Neither reads the PM table, and neither does `srs-burnerd --limits`.
 - No SMU "get" message is ever sent for the limits.

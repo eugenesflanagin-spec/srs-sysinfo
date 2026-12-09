@@ -1468,10 +1468,12 @@ typedef struct {
     /* (Task 11) the limits tier (all or none, only beside the boost tier): PPT W, TDC A, EDC A, Tctl C - whole numbers, CS_LIM_* order */
     int lhave;
     int lstart[CS_LIM_N], lcur[CS_LIM_N];
+    int ltouched;                               /* (fix round 1, I-1) lim_touched: SRS wrote a limit in this session */
+    char lwrite[24];                            /* lim_write: the last limit write ("ppt:120"; "" = none) */
 } d_tier;
 
 /* the live tier (its session: pub = A's S.pub), the highest clocks SRS asked for in this run (0 = none), D writes made */
-static struct { char pub[BS_PUB_LEN + 1]; d_tier t; long req[CT_MAX_CORES]; int nwrites; char why[400]; } DS;
+static struct { char pub[BS_PUB_LEN + 1]; d_tier t; long req[CT_MAX_CORES]; int nwrites; char why[400]; int lwrites, lcn; } DS;   /* (lwrites, lcn: Task 11 fix round 1 - limit writes made, the codename cached at begin) */
 /* the record check's scratch (rec_key / rec_final), the last trusted record's tier (RL_ok: set by every trusted check), and an
    earlier boot's tier kept as evidence for the next begin (load(0)) */
 static d_tier RP, RL, DPREV;
@@ -1485,10 +1487,14 @@ enum { DK_N = sizeof d_keys / sizeof d_keys[0] };
 
 static long d_mhz(long khz) { return (khz + 500) / 1000; }
 static int d_live(void) { return DS.t.have && S.state != CP_NONE && DS.pub[0] && !strcmp(DS.pub, S.pub); }
-/* (Task 11) the limits part, at the end of D's block */
+/* (Task 11 fix round 1, I-1) the session has a limits part (with or without a boost part) */
+static int d_llive(void) { return DS.t.lhave && S.state != CP_NONE && DS.pub[0] && !strcmp(DS.pub, S.pub); }
+static void d_lim_put(bd_buf *rec, const d_tier *t);/* (Task 11) the limits part, at the end of D's block */
 static int d_lim_parse(const char *val, int *v);
 static int d_lim_what(const char *v);
-static void d_lim_begin(bd_buf *o, int okb);
+static void d_lim_begin(bd_buf *o, const bd_ctx *ctx, const bd_request *rq);
+static int d_codename(void);
+static void d_lprev_keep(void);
 static void d_limits_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
 static int d_lim_ret(const char *reason, bd_buf *kinds);
 static void d_lim_status(bd_buf *o, int live, const d_tier *t);
@@ -1540,9 +1546,12 @@ static void d_max_list(char *b, size_t n, const long *v, int cnt)
 static void d_tier_put(bd_buf *rec, const d_tier *t);
 static void d_rec_put(bd_buf *rec)
 {
-    if (!d_live()) return;   /* a tier of another (ended) session is never written into this one's record */
-    if (S.co_touched) DS.t.touched |= CPW_K_CO;
-    d_tier_put(rec, &DS.t);
+    /* a tier of another (ended) session is never written into this one's record */
+    if (d_live()) {
+        if (S.co_touched) DS.t.touched |= CPW_K_CO;
+        d_tier_put(rec, &DS.t);
+    }
+    if (d_llive()) d_lim_put(rec, &DS.t);   /* (Task 11 fix round 1, I-1) the limits tier, on its own */
 }
 static void d_tier_put(bd_buf *rec, const d_tier *t)
 {
@@ -1560,8 +1569,6 @@ static void d_tier_put(bd_buf *rec, const d_tier *t)
     cpw_touched_text(t->touched, tw, sizeof tw);
     bd_putf(rec, "touched = %s\nwrite_kind = %s\nwrite_what = %s\npstools = %s\n", tw, t->wkind[0] ? t->wkind : "-", t->wwhat[0] ? t->wwhat : "-",
             t->pstools[0] ? t->pstools : "-");
-    if (t->lhave)   /* (Task 11) the limits tier */
-        bd_putf(rec, "lim_start = %d,%d,%d,%d\nlim_cur = %d,%d,%d,%d\n", t->lstart[0], t->lstart[1], t->lstart[2], t->lstart[3], t->lcur[0], t->lcur[1], t->lcur[2], t->lcur[3]);
 }
 
 static int d_w4_code(const char *w)
@@ -1637,11 +1644,19 @@ static int d_rec_key(const char *key, const char *val, char *why, size_t n)
     int k;
     unsigned u;
     for (k = 0; k < DK_N && strcmp(d_keys[k], key); k++) ;
-    if (k == DK_N && (!strcmp(key, "lim_start") || !strcmp(key, "lim_cur"))) {   /* (Task 11) the limits tier */
-        unsigned bit = key[4] == 's' ? 1u : 2u;
+    if (k == DK_N && (!strcmp(key, "lim_start") || !strcmp(key, "lim_cur") || !strcmp(key, "lim_touched") || !strcmp(key, "lim_write"))) {   /* (Task 11) the limits tier */
+        unsigned bit = !strcmp(key, "lim_start") ? 1u : !strcmp(key, "lim_cur") ? 2u : !strcmp(key, "lim_touched") ? 4u : 8u;
         if (RP_lseen & bit) { snprintf(why, n, "the line %s appears twice", key); return -1; }
         RP_lseen |= bit;
-        if (!d_lim_parse(val, bit == 1u ? RP.lstart : RP.lcur)) { snprintf(why, n, "the line %s is not four limits (PPT, TDC, EDC, Tctl) SRS writes", key); return -1; }
+        if (bit <= 2u && !d_lim_parse(val, bit == 1u ? RP.lstart : RP.lcur)) { snprintf(why, n, "the line %s is not four limits (PPT, TDC, EDC, Tctl) SRS writes", key); return -1; }
+        if (bit == 4u) {
+            if (strcmp(val, "0") && strcmp(val, "1")) { snprintf(why, n, "the line lim_touched is not 0 or 1"); return -1; }
+            RP.ltouched = val[0] - '0';
+        }
+        if (bit == 8u) {
+            if (strcmp(val, "-") && (strlen(val) >= sizeof RP.lwrite || d_lim_what(val) < 0)) { snprintf(why, n, "the line lim_write is not a limit SRS writes"); return -1; }
+            snprintf(RP.lwrite, sizeof RP.lwrite, "%s", val);
+        }
         return 0;
     }
     if (k == DK_N) { snprintf(why, n, "the line %.24s is not known", key); return -1; }
@@ -1680,39 +1695,66 @@ static int d_rec_key(const char *key, const char *val, char *why, size_t n)
 static int d_rec_final(char *why, size_t n)
 {
     int rc = 0, k;
-    unsigned seen = RP_seen;
+    unsigned seen = RP_seen, ls = RP_lseen;
     RL_ok = 0;
-    if (RP_lseen && !seen) {   /* (Task 11) the limits tier needs the boost tier (touched / write_kind / write_what live there) */
-        snprintf(why, n, "the limits lines (lim_start, lim_cur) are there without the boost lines");
+    /* (Task 11 fix round 1, I-1) the limits tier is its own: none, or all four lines (lim_start, lim_cur, lim_touched, lim_write). A record of
+       the first Task 11 build has only lim_start / lim_cur beside the boost tier, whose touched / write_kind / write_what then speak for them */
+    if (ls && ls != 15u && ls != 3u) {
+        static const char *const lk[] = { "lim_start", "lim_cur", "lim_touched", "lim_write" };
+        for (k = 0; k < 4 && (ls & (1u << k)); k++) ;
+        snprintf(why, n, "chain D's limits lines are not complete: %s is missing", lk[k]);
         rc = -1;
-    } else if (RP_lseen && RP_lseen != 3u) {
-        snprintf(why, n, "chain D's limits lines are not complete: %s is missing", RP_lseen & 1u ? "lim_cur" : "lim_start");
+    } else if (ls == 3u && seen != (1u << DK_N) - 1) {
+        snprintf(why, n, "the limits lines (lim_start, lim_cur) are there without lim_touched / lim_write and without the boost lines");
         rc = -1;
-    } else if (!seen) { memset(&RL, 0, sizeof RL); RL_ok = 1; }   /* A's format: no boost tier (touched = co only) */
-    else if (seen != (1u << DK_N) - 1) {
+    } else if (ls == 15u && RP.lwrite[0] && strcmp(RP.lwrite, "-") && !RP.ltouched) {
+        snprintf(why, n, "the last limit write is there, but lim_touched says no limit was written");
+        rc = -1;
+    } else if (seen && seen != (1u << DK_N) - 1) {
         for (k = 0; k < DK_N && (seen & (1u << k)); k++) ;
         snprintf(why, n, "chain D's boost lines are not complete: %s is missing", d_keys[k]);
         rc = -1;
-    } else if (RP_nec != RP.ne || memcmp(RP_ecpu_cur, RP.ecpu, sizeof(int) * (size_t)RP.ne)) {
+    } else if (seen && (RP_nec != RP.ne || memcmp(RP_ecpu_cur, RP.ecpu, sizeof(int) * (size_t)RP.ne))) {
         snprintf(why, n, "the current EPP line does not name the same policies as the start EPP line");
         rc = -1;
-    } else if (RP_nmc != RP.nm) {
+    } else if (seen && RP_nmc != RP.nm) {
         snprintf(why, n, "the current highest clocks do not name the same cores as the start ones");
         rc = -1;
     } else {
         char kk[8] = "-";
-        if (strcmp(RP.wwhat, "-")) d_parse_what(RP.wwhat, kk, sizeof kk);
-        unsigned wk = !strcmp(kk, "boost") ? CPW_K_BOOST : !strcmp(kk, "epp") ? CPW_K_EPP : !strcmp(kk, "max") ? CPW_K_MAX : 0;
-        if (!strcmp(kk, "lim")) wk = CPW_K_LIM;
-        if (strcmp(kk, RP.wkind)) { snprintf(why, n, "the last boost write's kind and value do not agree"); rc = -1; }
-        else if (wk && !(RP.touched & wk)) { snprintf(why, n, "the last boost write's kind is not among the touched kinds"); rc = -1; }   /* (fix round 1, M-6) */
-        else if ((RP.touched & CPW_K_LIM) && RP_lseen != 3u) { snprintf(why, n, "the touched line names lim, but the limits lines are not there"); rc = -1; }   /* (Task 11) */
+        unsigned wk = 0;
+        if (seen) {
+            if (strcmp(RP.wwhat, "-")) d_parse_what(RP.wwhat, kk, sizeof kk);
+            wk = !strcmp(kk, "boost") ? CPW_K_BOOST : !strcmp(kk, "epp") ? CPW_K_EPP : !strcmp(kk, "max") ? CPW_K_MAX : !strcmp(kk, "lim") ? CPW_K_LIM : 0;
+        }
+        if (seen && strcmp(kk, RP.wkind)) { snprintf(why, n, "the last boost write's kind and value do not agree"); rc = -1; }
+        else if (seen && wk && !(RP.touched & wk)) { snprintf(why, n, "the last boost write's kind is not among the touched kinds"); rc = -1; }   /* (fix round 1, M-6) */
+        else if (seen && (RP.touched & CPW_K_LIM) && ls != 3u) { snprintf(why, n, "the boost lines' touched names lim, but the limits lines of that format are not there"); rc = -1; }
+        else if (seen && wk == CPW_K_LIM && ls != 3u) { snprintf(why, n, "the boost lines name a limit write, but the limits lines of that format are not there"); rc = -1; }
         else {
-            RL = RP;
-            RL.have = 1;
-            RL.lhave = RP_lseen == 3u;
-            if (!strcmp(RL.wkind, "-")) RL.wkind[0] = 0;
-            if (!strcmp(RL.wwhat, "-")) RL.wwhat[0] = 0;
+            d_tier lp = RP;
+            if (!seen) memset(&RL, 0, sizeof RL);   /* no boost tier (A's format, or a session whose boost part was null) */
+            else {
+                RL = RP;
+                RL.have = 1;
+                if (!strcmp(RL.wkind, "-")) RL.wkind[0] = 0;
+                if (!strcmp(RL.wwhat, "-")) RL.wwhat[0] = 0;
+            }
+            RL.lhave = ls != 0;
+            RL.ltouched = 0;
+            RL.lwrite[0] = 0;
+            if (ls) {
+                memcpy(RL.lstart, lp.lstart, sizeof RL.lstart);
+                memcpy(RL.lcur, lp.lcur, sizeof RL.lcur);
+                if (ls == 15u) {
+                    RL.ltouched = lp.ltouched;
+                    if (strcmp(lp.lwrite, "-")) snprintf(RL.lwrite, sizeof RL.lwrite, "%s", lp.lwrite);
+                } else {   /* the first Task 11 format: the boost lines speak for the limits; the live tier holds them in the limits' own fields */
+                    RL.ltouched = (lp.touched & CPW_K_LIM) != 0;
+                    if (!strcmp(lp.wkind, "lim")) { snprintf(RL.lwrite, sizeof RL.lwrite, "%s", lp.wwhat); RL.wkind[0] = RL.wwhat[0] = 0; }
+                    RL.touched &= ~(unsigned)CPW_K_LIM;
+                }
+            }
             RL_ok = 1;
         }
     }
@@ -1726,7 +1768,10 @@ int cpw_record_touched(const char *text, unsigned *kinds, char *why, size_t n)
 {
     int rc = bcp_record_ok(text, why, n);
     *kinds = 0;
-    if (!rc) *kinds = ext == &cpw_bcp_ext && RL_ok && RL.have ? RL.touched : CPW_K_CO;
+    if (!rc) {
+        *kinds = ext == &cpw_bcp_ext && RL_ok && RL.have ? RL.touched : CPW_K_CO;
+        if (ext == &cpw_bcp_ext && RL_ok && RL.lhave && RL.ltouched) *kinds |= CPW_K_LIM;   /* (Task 11 fix round 1) the limits tier's own marker */
+    }
     return rc;
 }
 
@@ -2021,7 +2066,7 @@ static void d_begin(const bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     bd_jstr(o, okb ? "" : why);
     bd_puts(o, ",\"boost_code\":");   /* (fix round 1, M-7) a machine word for the client */
     if (okb) bd_puts(o, "null"); else bd_jstr(o, code);
-    d_lim_begin(o, okb);   /* (Task 11) */
+    d_lim_begin(o, ctx, rq);   /* (Task 11; fix round 1, I-1: whatever the boost part says) */
     free(s);
 }
 
@@ -2475,18 +2520,27 @@ static void d_load(int same_boot)
 {
     if (same_boot) {
         memset(&DS, 0, sizeof DS);
-        if (RL_ok && RL.have) {
+        if (RL_ok && (RL.have || RL.lhave)) {
             DS.t = RL;
             snprintf(DS.pub, sizeof DS.pub, "%s", S.pub);
-            DS.nwrites = (DS.t.touched & D_ALL_KINDS) ? 1 : 0;
-            slog(4, "CPU session %s: its boost part comes back with it (boost %d at the start, touched: %s%s)", S.pub, DS.t.boost_start, DS.t.touched & CPW_K_BOOST ? "boost " : "",
-                 DS.t.touched & (CPW_K_EPP | CPW_K_MAX) ? "EPP/highest clock" : "");
+            DS.nwrites = (DS.t.touched & D_ALL_KINDS) ? 1 : 0;   /* boost / EPP / highest-clock writes only (fix round 1, M-8) */
+            DS.lwrites = DS.t.ltouched ? 1 : 0;
+            if (RL.have)
+                slog(4, "CPU session %s: its boost part comes back with it (boost %d at the start, touched: %s%s)", S.pub, DS.t.boost_start, DS.t.touched & CPW_K_BOOST ? "boost " : "",
+                     DS.t.touched & (CPW_K_EPP | CPW_K_MAX) ? "EPP/highest clock" : "");
+            if (RL.lhave) {
+                DS.lcn = d_codename();   /* (M3) read once, here, for the restored session */
+                slog(4, "CPU session %s: its limits part comes back with it (start PPT %d W, TDC %d A, EDC %d A, Tctl %d C; %s)", S.pub, DS.t.lstart[0], DS.t.lstart[1],
+                     DS.t.lstart[2], DS.t.lstart[3], DS.t.ltouched ? "a limit was changed" : "no limit changed");
+            }
         }
         return;
     }
+    if (RL_ok && RL.lhave && RL.ltouched) d_lprev_keep();   /* (Task 11 fix round 1, I-2) the limits evidence, on its own */
     if (RL_ok && RL.have && (RL.touched & D_ALL_KINDS)) {   /* (fix round 1) else an older evidence stays as it is */
         DPREV = RL;
-        DPREV.lhave = 0;   /* (Task 11) the boost evidence only: the limits are shown from cpu-co-prev (earlier_boot), never compared at begin */
+        DPREV.lhave = DPREV.ltouched = 0;   /* (Task 11) the boost evidence only: the limits keep their own (cpu-limits-prev) */
+        DPREV.lwrite[0] = 0;
         DPREV.touched &= ~(unsigned)CPW_K_LIM;
         if (!strcmp(DPREV.wkind, "lim")) DPREV.wkind[0] = DPREV.wwhat[0] = 0;
         dprev_damaged = 0;
@@ -2509,7 +2563,7 @@ static struct { long long at; int reading; int comparable; char why[400]; int ep
 static void d_snap(void)
 {
     pthread_mutex_lock(&dsn_mu);
-    DSN.have = d_live();
+    DSN.have = d_live() || d_llive();   /* (Task 11 fix round 1) a session may have a limits part without a boost part */
     if (DSN.have) { DSN.t = DS.t; snprintf(DSN.pub, sizeof DSN.pub, "%s", DS.pub); }
     else memset(&DSN, 0, sizeof DSN);
     pthread_mutex_unlock(&dsn_mu);
@@ -2600,7 +2654,7 @@ static void d_status(bd_buf *o, unsigned uid)
         live = snap.state != CP_NONE && !strcmp(snap.pub, pub);
         pthread_mutex_unlock(&snap_mu);
     }
-    if (live) for (k = 0; k < t.ne; k++) if (t.estart[k] < 0 && !epp_locked) {
+    if (live && t.have) for (k = 0; k < t.ne; k++) if (t.estart[k] < 0 && !epp_locked) {
         epp_locked = 1;
         snprintf(epp_why, sizeof epp_why, "this PC's EPP at the session's start is not one SRS can put back");
     }
@@ -2609,9 +2663,9 @@ static void d_status(bd_buf *o, unsigned uid)
     bd_puts(o, ",\"why\":");
     bd_jstr(o, wok ? "" : wwhy);
     bd_puts(o, ",\"start\":");
-    if (live) d_tier_json(o, &t, 0); else bd_puts(o, "null");
+    if (live && t.have) d_tier_json(o, &t, 0); else bd_puts(o, "null");
     bd_puts(o, ",\"cur\":");
-    if (live) d_tier_json(o, &t, 1); else bd_puts(o, "null");
+    if (live && t.have) d_tier_json(o, &t, 1); else bd_puts(o, "null");
     bd_putf(o, ",\"epp_locked\":%s,\"epp_why\":", epp_locked ? "true" : "false");
     bd_jstr(o, epp_locked ? epp_why : "");
     bd_putf(o, "},\"agreement_needed\":%d", BD_CPU_AGREEMENT_VERSION);
@@ -2659,7 +2713,7 @@ static void d_earlier(bd_buf *o, const char *rec_text)
     int first = 1;
     d_lim_earlier(o, rec_text);   /* (Task 11) "limits" first: the boost part below returns early */
     if (!rec_text || !d_earlier_parse(rec_text, &t)) { bd_puts(o, ",\"boost\":null"); return; }
-    cpw_touched_text(t.touched, tw, sizeof tw);
+    cpw_touched_text(t.touched & ~(unsigned)CPW_K_LIM, tw, sizeof tw);   /* (fix round 1, Minor 6) no limit data in the boost object */
     bd_puts(o, ",\"boost\":{\"touched\":[");
     if (strcmp(tw, "-")) for (tok = strtok_r(tw, ",", &sv); tok; tok = strtok_r(NULL, ",", &sv)) { bd_puts(o, first ? "\"" : ",\""); bd_puts(o, tok); bd_puts(o, "\""); first = 0; }
     bd_puts(o, "],\"start\":");
@@ -2667,7 +2721,7 @@ static void d_earlier(bd_buf *o, const char *rec_text)
     bd_puts(o, ",\"cur\":");
     d_tier_json(o, &t, 1);
     bd_puts(o, ",\"write\":");
-    if (strcmp(t.wwhat, "-")) bd_jstr(o, t.wwhat); else bd_puts(o, "null");
+    if (strcmp(t.wwhat, "-") && (!strcmp(t.wkind, "boost") || !strcmp(t.wkind, "epp") || !strcmp(t.wkind, "max"))) bd_jstr(o, t.wwhat); else bd_puts(o, "null");
     bd_puts(o, "}");
 }
 
@@ -2715,6 +2769,28 @@ static void d_lim_obj(bd_buf *o, const int *v)
 {
     bd_putf(o, "{\"ppt\":%d,\"tdc\":%d,\"edc\":%d,\"tctl\":%d}", v[0], v[1], v[2], v[3]);
 }
+/* the record's limits tier (fix round 1, I-1: its own touched marker and last write): lim_start, lim_cur, lim_touched, lim_write */
+static void d_lim_put(bd_buf *rec, const d_tier *t)
+{
+    bd_putf(rec, "lim_start = %d,%d,%d,%d\nlim_cur = %d,%d,%d,%d\nlim_touched = %d\nlim_write = %s\n", t->lstart[0], t->lstart[1], t->lstart[2], t->lstart[3],
+            t->lcur[0], t->lcur[1], t->lcur[2], t->lcur[3], t->ltouched ? 1 : 0, t->lwrite[0] ? t->lwrite : "-");
+}
+/* a refusal after nothing, or after part, of a request was written (fix round 1, M1): the sentence ends "Nothing was sent", or "Nothing more was
+   sent" with "applied" (the four limits as read back after the limits already written) */
+static void d_lim_refuse(bd_buf *o, const char *code, const char *base, int napplied)
+{
+    char msg[1200];
+    if (!napplied) { snprintf(msg, sizeof msg, "%s. Nothing was sent", base); bd_error(o, code, msg); return; }
+    snprintf(msg, sizeof msg, "%s. Nothing more was sent; the limit%s written before it in this request %s applied and read back (\"applied\")", base,
+             napplied == 1 ? "" : "s", napplied == 1 ? "is" : "are");
+    bd_puts(o, "{\"ok\":false,\"error\":");
+    bd_jstr(o, msg);
+    bd_puts(o, ",\"code\":");
+    bd_jstr(o, code);
+    bd_puts(o, ",\"applied\":");
+    d_lim_obj(o, DS.t.lcur);
+    bd_puts(o, "}\n");
+}
 static int d_codename(void)
 {
     cs_read *p = malloc(sizeof *p);
@@ -2756,51 +2832,166 @@ static void d_lim_cur_from(const cpw_limits *L, int *cur)
 }
 
 /* ------------------------------------------------------------------ begin: the four start limits (one cpw_pm_limits), the tier on disk */
-static void d_lim_begin(bd_buf *o, int okb)
+/* ------------------------------------------------------------------ (fix round 1, I-2) an earlier boot's limits as evidence: a kexec (or any restart
+   that does not reset the SMU) keeps SRS's test limits, and the next begin would take them as start values. Kept in D's own state file beside A's
+   records (whole, synced, 0600, root's only), bound to the boot it was kept in and its owner; dropped only after a real comparison showed no test
+   value, or by its owner's / root's accept_current (another user's accept_current begins but keeps it), as the boost evidence */
+#define D_LPREV_NAME "cpu-limits-prev"
+static struct { int have, damaged; unsigned uid, ack[8]; int nack; int lstart[CS_LIM_N], lcur[CS_LIM_N]; char lwrite[24]; } DLP;
+static void d_lprev_save(void)
+{
+    bd_buf b = { 0 };
+    bd_puts(&b, "# srs-burnerd: an earlier boot's CPU session had changed the PBO limits (the evidence). Root's only.\n");
+    bd_putf(&b, "boot = %s\nuid = %u\n", bs_boot_id(), DLP.uid);
+    bd_putf(&b, "lim_start = %d,%d,%d,%d\nlim_cur = %d,%d,%d,%d\nlim_write = %s\n", DLP.lstart[0], DLP.lstart[1], DLP.lstart[2], DLP.lstart[3],
+            DLP.lcur[0], DLP.lcur[1], DLP.lcur[2], DLP.lcur[3], DLP.lwrite[0] ? DLP.lwrite : "-");
+    if (!b.b || b.full || !bs_boot_id()[0] || bs_state_put(D_LPREV_NAME, b.b))
+        slog(3, "the earlier boot's limits evidence could not be written to the state folder (%s): it is kept in memory for this run only", strerror(errno));
+    bd_buf_free(&b);
+}
+static void d_lprev_clear(const char *why)
+{
+    if (DLP.have || DLP.damaged) slog(4, "the earlier boot's limits evidence (%s) is cleared: %s", D_LPREV_NAME, why);
+    memset(&DLP, 0, sizeof DLP);
+    bs_state_drop(D_LPREV_NAME);
+}
+/* read cpu-limits-prev when the memory holds none (a later start of the service in the same boot) */
+static void d_lprev_load(void)
+{
+    char *buf, *line, *sv = NULL, why[300] = "";
+    int g, bad = 0, seen = 0;
+    long long u = 0;
+    if (DLP.have || DLP.damaged || !(buf = malloc(4096))) return;
+    g = bs_state_get(D_LPREV_NAME, buf, 4096, why, sizeof why);
+    if (g == 0) { free(buf); return; }
+    if (g < 0) bad = 1;
+    for (line = g > 0 ? strtok_r(buf, "\n", &sv) : NULL; line && !bad; line = strtok_r(NULL, "\n", &sv)) {
+        char *eq = strstr(line, " = ");
+        if (line[0] == '#') continue;
+        if (!eq) { bad = 1; break; }
+        *eq = 0;
+        if (!strcmp(line, "boot")) { size_t l = strlen(eq + 3); bad = (seen & 1) || l < 8 || l >= 64 || strspn(eq + 3, "0123456789abcdef-") != l; seen |= 1; }
+        else if (!strcmp(line, "uid")) { bad = (seen & 2) || !whole(eq + 3, 0, 4294967294LL, &u); seen |= 2; }
+        else if (!strcmp(line, "lim_start")) { bad = (seen & 4) || !d_lim_parse(eq + 3, DLP.lstart); seen |= 4; }
+        else if (!strcmp(line, "lim_cur")) { bad = (seen & 8) || !d_lim_parse(eq + 3, DLP.lcur); seen |= 8; }
+        else if (!strcmp(line, "lim_write")) {
+            bad = (seen & 16) || (strcmp(eq + 3, "-") && (strlen(eq + 3) >= sizeof DLP.lwrite || d_lim_what(eq + 3) < 0));
+            if (!bad && strcmp(eq + 3, "-")) snprintf(DLP.lwrite, sizeof DLP.lwrite, "%s", eq + 3);
+            seen |= 16;
+        } else bad = 1;
+    }
+    if (!bad && seen != 31) bad = 1;
+    if (bad) {
+        memset(&DLP, 0, sizeof DLP);
+        DLP.damaged = 1;
+        slog(3, "the earlier boot's limits evidence %s cannot be trusted (%s): the next begin needs accept_current to change limits", D_LPREV_NAME, why[0] ? why : "not valid");
+    } else { DLP.have = 1; DLP.uid = (unsigned)u; }
+    free(buf);
+}
+/* does the reading still show the earlier boot's test limits? 1 = every limit that boot changed (lim_cur differs from lim_start, or the write
+   in flight) still reads its test value; 0 = not (a real reset), or that boot changed none. hit = the words */
+static int d_lprev_hit(const cpw_limits *L, char *hit, size_t n)
+{
+    int i, cand = 0, wi = d_lim_what(DLP.lwrite[0] ? DLP.lwrite : "-"), wv = 0;
+    size_t l = 0;
+    hit[0] = 0;
+    if (wi >= 0) wv = atoi(strchr(DLP.lwrite, ':') + 1);
+    for (i = 0; i < CS_LIM_N; i++) {
+        int t1 = DLP.lcur[i] != DLP.lstart[i], t2 = wi == i && wv != DLP.lstart[i];
+        if (!t1 && !t2) continue;
+        cand++;
+        if (L->v[i] < 0) return 0;
+        if (!(t1 && cs_lim_match(L->v[i], DLP.lcur[i])) && !(t2 && cs_lim_match(L->v[i], wv))) return 0;   /* this one was reset */
+        if (l < n) l += (size_t)snprintf(hit + l, n - l, "%s%s reads %.0f %s", l ? ", " : "", d_lname[i], L->v[i], d_lunit[i]);
+    }
+    return cand > 0;
+}
+/* d_load(0): the earlier boot's limits tier (RL: trusted, touched) becomes the evidence; an older evidence is replaced */
+static void d_lprev_keep(void)
+{
+    memset(&DLP, 0, sizeof DLP);
+    DLP.have = 1;
+    DLP.uid = prev.have ? prev.r.uid : 0;   /* (A's prev_set ran just before: the record's owner) */
+    memcpy(DLP.lstart, RL.lstart, sizeof DLP.lstart);
+    memcpy(DLP.lcur, RL.lcur, sizeof DLP.lcur);
+    snprintf(DLP.lwrite, sizeof DLP.lwrite, "%s", RL.lwrite);
+    d_lprev_save();
+    slog(4, "the earlier boot's CPU session had changed the PBO limits (start PPT %d / TDC %d / EDC %d / Tctl %d, last read %d / %d / %d / %d): nothing is written now; "
+            "the next begin checks that the PC reset them", RL.lstart[0], RL.lstart[1], RL.lstart[2], RL.lstart[3], RL.lcur[0], RL.lcur[1], RL.lcur[2], RL.lcur[3]);
+}
+static int d_lacked(unsigned uid)
+{
+    int a;
+    for (a = 0; a < DLP.nack; a++) if (DLP.ack[a] == uid) return 1;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ begin: the four start limits (one cpw_pm_limits), the tier on disk. The limits
+   part depends only on the CPU (confirmed limit rows) and a reading of them (fix round 1, I-1: not on the boost part) */
+static void d_lim_begin(bd_buf *o, const bd_ctx *ctx, const bd_request *rq)
 {
     bd_cpu_gates g;
     cpw_limits L;
-    char why[400] = "";
+    char why[600] = "", hit[200] = "";
     const char *code = NULL;
     int cn, i, any = 0, first = 1;
     memset(&DL, 0, sizeof DL);
     __atomic_store_n(&d_tj_begun, 1, __ATOMIC_SEQ_CST);   /* (status reads it without cpu_mu) */
     cpw_pm_limits_progress(C.progress);   /* (a read can wait for the PM table's limiter: the service's watchdog hears from it) */
-    if (!okb) {
+    DS.lcn = cn = d_codename();   /* (fix round 1, M3) cached for the session: the return never depends on reading it again */
+    for (i = 0; i < CS_LIM_N; i++) any |= cs_lim_ok(cn, i);
+    d_lprev_load();
+    if (!any) {
         code = "limits-read-only";
-        snprintf(why, sizeof why, "this CPU session has no boost part, and the limits share its lines in the session's record (touched, write_kind, "
-                                  "write_what): PPT, TDC, EDC and Tctl are not changed in this session");
+        snprintf(why, sizeof why, "this CPU (%s) has no confirmed limit messages: PPT, TDC, EDC and Tctl are read-only", cs_codename_name(cn) ? cs_codename_name(cn) : "an unknown family");
     } else {
-        cn = d_codename();
-        for (i = 0; i < CS_LIM_N; i++) any |= cs_lim_ok(cn, i);
-        if (!any) {
-            code = "limits-read-only";
-            snprintf(why, sizeof why, "this CPU (%s) has no confirmed limit messages: PPT, TDC, EDC and Tctl are read-only", cs_codename_name(cn) ? cs_codename_name(cn) : "an unknown family");
-        } else {
-            if (C.progress) C.progress();
-            if (cpw_pm_limits(C.root, &L) || L.v[0] < 0 || L.v[1] < 0 || L.v[2] < 0 || L.v[3] < 0) {
-                code = "limits-unreadable";
-                if (L.state == COS_OK) {
-                    for (i = 0; i < CS_LIM_N && L.v[i] >= 0; i++) ;
-                    snprintf(why, sizeof why, "the PM table's %s limit could not be read (out of range or not mapped), so SRS has no start values: the limits are not changed in this session", d_lname[i]);
-                } else snprintf(why, sizeof why, "the limits could not be read from the PM table (%s), so SRS has no start values: the limits are not changed in this session", L.why);
+        if (C.progress) C.progress();
+        if (cpw_pm_limits(C.root, &L) || L.v[0] < 0 || L.v[1] < 0 || L.v[2] < 0 || L.v[3] < 0) {
+            code = "limits-unreadable";
+            if (L.state == COS_OK) {
+                for (i = 0; i < CS_LIM_N && L.v[i] >= 0; i++) ;
+                snprintf(why, sizeof why, "the PM table's %s limit could not be read (out of range or not mapped), so SRS has no start values: the limits are not changed in this session", d_lname[i]);
+            } else snprintf(why, sizeof why, "the limits could not be read from the PM table (%s), so SRS has no start values: the limits are not changed in this session", L.why);
+            if (DLP.have || DLP.damaged) { size_t l = strlen(why); snprintf(why + l, sizeof why - l, "; also, an earlier boot's CPU session had changed the limits and they cannot be compared now: the evidence is kept"); }
+        } else if (DLP.have || DLP.damaged) {   /* (fix round 1, I-2) an earlier boot's limits: compared with this reading */
+            int was_hit = DLP.damaged ? 1 : d_lprev_hit(&L, hit, sizeof hit), acked = d_lacked(ctx->uid);
+            if (was_hit && !rq->accept_current && !acked) {
+                code = "cpu-limits-not-reset";
+                if (DLP.damaged)
+                    snprintf(why, sizeof why, "cpu-limits-not-reset: the earlier boot's limits record (%s) cannot be trusted, so SRS cannot check that the PC reset the "
+                                              "PBO limits. Restart the PC, or begin again with \"accept_current\": true to keep the current values as the start values", D_LPREV_NAME);
+                else
+                    snprintf(why, sizeof why, "cpu-limits-not-reset: the CPU's PBO limits still read the last session's test values (%s) - the PC did not reset them "
+                                              "(a restart that keeps the CPU powered, such as kexec, keeps them). Restart the PC, or begin again with "
+                                              "\"accept_current\": true to keep the current values as the start values", hit);
+            } else if (!was_hit) d_lprev_clear("the PM table no longer shows its test values");
+            else if (rq->accept_current && (ctx->uid == DLP.uid || ctx->uid == 0 || DLP.damaged)) {
+                slog(4, "user id %u chose to keep the current PBO limits as the start values (accept_current)%s%s", ctx->uid, hit[0] ? ": " : "", hit);
+                d_lprev_clear("its owner or root chose accept_current");
             } else {
-                for (i = 0; i < CS_LIM_N; i++) DS.t.lstart[i] = DS.t.lcur[i] = (int)(L.v[i] + 0.5);
-                for (i = 0; i < CS_LIM_N && DS.t.lstart[i] >= 1 && DS.t.lstart[i] <= d_lhi[i]; i++) ;
-                if (i < CS_LIM_N) {
-                    code = "limits-unreadable";
-                    snprintf(why, sizeof why, "the PM table's %s limit reads %.1f, which is not a limit SRS can keep: the limits are not changed in this session", d_lname[i], L.v[i]);
-                } else {
-                    DS.t.lhave = 1;
-                    if (rec_write()) {   /* the start values must be on disk before any limit write */
-                        DS.t.lhave = 0;
-                        code = "state-unwritable";
-                        snprintf(why, sizeof why, "the session's record could not be written with the limits part (the state folder): PPT, TDC, EDC and Tctl are not changed in this session");
-                    }
+                if (!acked && DLP.nack < 8) DLP.ack[DLP.nack++] = ctx->uid;
+                slog(4, "user id %u chose accept_current over the earlier boot's limits evidence%s%s: it stays its owner's (user id %u)", ctx->uid, hit[0] ? ": " : "", hit, DLP.uid);
+            }
+        }
+        if (!code) {
+            for (i = 0; i < CS_LIM_N; i++) DS.t.lstart[i] = DS.t.lcur[i] = (int)(L.v[i] + 0.5);
+            for (i = 0; i < CS_LIM_N && DS.t.lstart[i] >= 1 && DS.t.lstart[i] <= d_lhi[i]; i++) ;
+            if (i < CS_LIM_N) {
+                code = "limits-unreadable";
+                snprintf(why, sizeof why, "the PM table's %s limit reads %.1f, which is not a limit SRS can keep: the limits are not changed in this session", d_lname[i], L.v[i]);
+            } else {
+                DS.t.lhave = 1;
+                DS.t.ltouched = 0;
+                DS.t.lwrite[0] = 0;
+                if (!DS.pub[0]) snprintf(DS.pub, sizeof DS.pub, "%s", S.pub);   /* (a session without a boost part) */
+                if (rec_write()) {   /* the start values must be on disk before any limit write */
+                    DS.t.lhave = 0;
+                    code = "state-unwritable";
+                    snprintf(why, sizeof why, "the session's record could not be written with the limits part (the state folder): PPT, TDC, EDC and Tctl are not changed in this session");
                 }
             }
-            if (C.progress) C.progress();
         }
+        if (C.progress) C.progress();
     }
     if (code) {
         memset(DS.t.lstart, 0, sizeof DS.t.lstart);
@@ -2815,12 +3006,12 @@ static void d_lim_begin(bd_buf *o, int okb)
         return;
     }
     gates_get(&g);
-    cn = d_codename();
     bd_putf(o, ",\"limits\":{\"ppt\":%d,\"tdc\":%d,\"edc\":%d,\"tctl\":%d,\"tjmax\":null,\"tjmax_source\":\"none\",\"max\":", DS.t.lstart[0], DS.t.lstart[1], DS.t.lstart[2], DS.t.lstart[3]);
-    {   /* the highest each may be set to: the administrator's maximum; Tctl never above its start value (no fused maximum is read: R-10) */
+    {   /* the highest each may be set to: the administrator's maximum (none set: its start value - fail closed, M4); Tctl never above its start value
+           (no fused maximum is read: R-10) */
         int mx[CS_LIM_N], fl[CS_LIM_N];
-        for (i = 0; i < CS_LIM_N; i++) { mx[i] = g.lim_max[i]; fl[i] = bd_lim_floor(i); }
-        if (mx[CS_LIM_TCTL] <= 0 || mx[CS_LIM_TCTL] > DS.t.lstart[CS_LIM_TCTL]) mx[CS_LIM_TCTL] = DS.t.lstart[CS_LIM_TCTL];
+        for (i = 0; i < CS_LIM_N; i++) { mx[i] = g.lim_max[i] > 0 ? g.lim_max[i] : DS.t.lstart[i]; fl[i] = bd_lim_floor(i); }
+        if (mx[CS_LIM_TCTL] > DS.t.lstart[CS_LIM_TCTL]) mx[CS_LIM_TCTL] = DS.t.lstart[CS_LIM_TCTL];
         d_lim_obj(o, mx);
         bd_puts(o, ",\"floor\":");
         d_lim_obj(o, fl);
@@ -2859,12 +3050,11 @@ static void d_lim_stop_answer(bd_ctx *ctx, const char *code, char *msg, size_t m
     snprintf(ctx->log, sizeof ctx->log, "user %u: CPU %s: %s; the session ended, the start values %s", ctx->uid, wname, code, last.ok ? "are back" : "are NOT confirmed back (restart the PC)");
 }
 /* one limit (cpu_mu held). 0 = applied; 1 = refused, nothing sent, the session stays (answer in o); -1 = a safety stop, the session ended */
-static int d_lim_item(bd_ctx *ctx, int i, int v, bd_buf *o)
+static int d_lim_item(bd_ctx *ctx, int i, int v, int napplied, bd_buf *o)
 {
     cpw_limits L;
-    char sw[300], wname[48], old_wk[8], old_ww[48], why[600], msg[1200];
-    int fds[8], ex[CS_LIM_N], rc, match = 0, got_ok = 0, k;
-    unsigned old_t = DS.t.touched;
+    char sw[300], wname[48], old_lw[24], why[600], msg[1200];
+    int fds[8], ex[CS_LIM_N], rc, match = 0, got_ok = 0, k, old_lt = DS.t.ltouched;
     memset(&L, 0, sizeof L);
     cpw_pm_limits_progress(C.progress);
     snprintf(wname, sizeof wname, "%s %d %s", d_lname[i], v, d_lunit[i]);
@@ -2872,32 +3062,29 @@ static int d_lim_item(bd_ctx *ctx, int i, int v, bd_buf *o)
     ex[i] = v;
     if (locks_take(fds, clk_ms(CLOCK_MONOTONIC) + BCP_TOOL_WAIT_MS, 0, why, sizeof why)) {
         snprintf(msg, sizeof msg, "%s. Try again when it has finished", why);
-        bd_error(o, "smu-tool-locked", msg);
+        d_lim_refuse(o, "smu-tool-locked", msg, napplied);
         return 1;
     }
     if (__atomic_load_n(&stop_req, __ATOMIC_SEQ_CST)) {
         locks_let_go(fds);
-        bd_error(o, "busy", "srs-burnerd is stopping: nothing was sent; the CPU session and its record stay as they are");
+        d_lim_refuse(o, "busy", "srs-burnerd is stopping; the CPU session and its record stay as they are", napplied);
         return 1;
     }
-    /* the kind marked touched and the record synced BEFORE the SMU write: a crash in between still returns the limits */
-    snprintf(old_wk, sizeof old_wk, "%s", DS.t.wkind);
-    snprintf(old_ww, sizeof old_ww, "%s", DS.t.wwhat);
-    DS.t.touched |= CPW_K_LIM;
-    snprintf(DS.t.wkind, sizeof DS.t.wkind, "lim");
-    snprintf(DS.t.wwhat, sizeof DS.t.wwhat, "%s:%d", d_lkey[i], v);
+    /* the limits marked touched and the record synced BEFORE the SMU write: a crash in between still returns the limits */
+    snprintf(old_lw, sizeof old_lw, "%s", DS.t.lwrite);
+    DS.t.ltouched = 1;
+    snprintf(DS.t.lwrite, sizeof DS.t.lwrite, "%s:%d", d_lkey[i], v);
     if (rec_write()) {
-        DS.t.touched = old_t;
-        snprintf(DS.t.wkind, sizeof DS.t.wkind, "%s", old_wk);
-        snprintf(DS.t.wwhat, sizeof DS.t.wwhat, "%s", old_ww);
+        DS.t.ltouched = old_lt;
+        snprintf(DS.t.lwrite, sizeof DS.t.lwrite, "%s", old_lw);
         locks_let_go(fds);
-        bd_error(o, "state-unwritable", "the CPU session's record could not be written to the service's state folder; without it no limit is written "
-                                        "(a restart could not put the start values back). Nothing was sent");
+        d_lim_refuse(o, "state-unwritable", "the CPU session's record could not be written to the service's state folder; without it no limit is written "
+                                            "(a restart could not put the start values back)", napplied);
         return 1;
     }
     if (C.progress) C.progress();
     rc = cs_smu_lim_set(C.root, i, v, sw, sizeof sw);
-    DS.nwrites++;
+    DS.lwrites++;   /* (fix round 1, M-8) not the boost path's count */
     if (C.progress) C.progress();
     if (rc != CS_NOT_SENT) {   /* all four limits, read back from the PM table, until they read the expected vector (at least one whole read) */
         long long t0 = clk_ms(CLOCK_MONOTONIC);
@@ -2937,22 +3124,23 @@ static void d_limits_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 {
     bd_cpu_gates g;
     char msg[1200], why[400], busy[96], newp[96], run[96];
-    int cn, i;
+    int cn, i, napplied = 0;
     if (!cpu_allowed(&g, o)) return;   /* the agreement of THIS build (v2) and cpu.conf, again: v1 unlocks no limit write */
-    if (!d_live() || !DS.t.lhave) {
+    if (!d_llive()) {
         snprintf(msg, sizeof msg, "this CPU session has no limits part, so PPT, TDC, EDC and Tctl are not changed in it%s%s", DL.why[0] ? ": " : "", DL.why);
         bd_error(o, DL.code[0] ? DL.code : "limits-unreadable", msg);
         return;
     }
-    cn = d_codename();
+    cn = DS.lcn;   /* (fix round 1, M3) the codename cached at begin */
     for (i = 0; i < CS_LIM_N; i++) if (rq->has_lim[i] && !d_lim_wok(cn, i, why, sizeof why)) { bd_error(o, "limits-read-only", why); return; }
     for (i = 0; i < CS_LIM_N; i++) {   /* every item checked before ANY write; a limit's own start value is always allowed (its return) */
         int v = rq->lim[i], fl = bd_lim_floor(i), mx = g.lim_max[i];
         if (!rq->has_lim[i] || v == DS.t.lstart[i]) continue;
-        if (v < fl || (mx > 0 && v > mx)) {
-            char hi[48];
+        /* (fix round 1, M4) fail closed: no maximum in force (0 or less) for PPT / TDC / EDC = nothing above the start value. Tctl's own rule is below */
+        if (v < fl || (mx > 0 && v > mx) || (mx <= 0 && i != CS_LIM_TCTL && v > DS.t.lstart[i])) {
+            char hi[64];
             if (mx > 0) snprintf(hi, sizeof hi, "highest %d %s", mx, d_lunit[i]);
-            else snprintf(hi, sizeof hi, "highest its start value");
+            else snprintf(hi, sizeof hi, "highest its start value, as no maximum is in force");
             snprintf(msg, sizeof msg, "%s %d %s is outside the limits for it: lowest %d %s, %s (srs-burnerd --limits shows them); only its start value "
                                       "(%d %s) may be set outside them. Nothing was written", d_lname[i], v, d_lunit[i], fl, d_lunit[i], hi, DS.t.lstart[i], d_lunit[i]);
             bd_error(o, "outside-limits", msg);
@@ -2990,7 +3178,8 @@ static void d_limits_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     if (run[0] || newp[0]) slog(4, "CPU session %s: a limit change while %s%s%s runs: the user chose to carry on", S.pub, run, run[0] && newp[0] ? ", " : "", newp);
     for (i = 0; i < CS_LIM_N; i++) {   /* PPT, TDC, EDC, Tctl; a limit already at its value is not written */
         if (!rq->has_lim[i] || rq->lim[i] == DS.t.lcur[i]) continue;
-        if (d_lim_item(ctx, i, rq->lim[i], o)) return;
+        if (d_lim_item(ctx, i, rq->lim[i], napplied, o)) return;
+        napplied++;
     }
     bd_puts(o, "{\"ok\":true,\"result\":{\"limits\":");
     d_lim_obj(o, DS.t.lcur);
@@ -3009,13 +3198,13 @@ static int d_lim_ret(const char *reason, bd_buf *kinds)
     long long t0 = clk_ms(CLOCK_MONOTONIC), lock_end = t0 + BCP_RETURN_LOCK_MS;
     char why[600] = "", w[600], sw[300];
     memset(&L, 0, sizeof L);
-    if (!d_live() || !DS.t.lhave) return 0;   /* no limits part: nothing of it to put back (and no "lim" entry) */
-    if (!(DS.t.touched & CPW_K_LIM)) {
+    if (!d_llive()) return 0;   /* no limits part: nothing of it to put back (and no "lim" entry) */
+    if (!DS.t.ltouched) {
         bd_puts(kinds, ",{\"kind\":\"lim\",\"ok\":true,\"tries\":0,\"skipped\":true}");
         slog(5, "CPU limits return (%s), session %s: SRS changed no limit: nothing to put back", reason, S.pub);
         return 0;
     }
-    cn = d_codename();
+    cn = DS.lcn;   /* (fix round 1, M3) cached at begin (or at a same-boot restore): the return reads no codename file */
     cpw_pm_limits_progress(C.progress);
     for (t = 1; t <= BCP_RETURN_TRIES && !clean; t++) {
         int reliable, impossible = -1, lockfail = 0;
@@ -3031,8 +3220,7 @@ static int d_lim_ret(const char *reason, bd_buf *kinds)
             /* the other tools' locks around each write and its read-back only (a few seconds at most: well under ZenSMU's own 5 s wait); never a
                write while another tool's root-owned lock is held */
             if (locks_take(fds, lock_end, 1, w, sizeof w)) { snprintf(why, sizeof why, "%s", w); lockfail = 1; break; }
-            snprintf(DS.t.wkind, sizeof DS.t.wkind, "lim");
-            snprintf(DS.t.wwhat, sizeof DS.t.wwhat, "%s:%d", d_lkey[i], DS.t.lstart[i]);
+            snprintf(DS.t.lwrite, sizeof DS.t.lwrite, "%s:%d", d_lkey[i], DS.t.lstart[i]);
             if (rec_write()) {   /* the start value is written ANYWAY (the safe direction), said loudly, as A's return does */
                 if (!recfail) slog(3, "CPU limits return (%s), session %s: the state folder could not be written (disk full?): the start values are written anyway", reason, S.pub);
                 recfail = 1;
@@ -3059,7 +3247,7 @@ static int d_lim_ret(const char *reason, bd_buf *kinds)
                 }
         }
     }
-    if (clean && !strcmp(DS.t.wkind, "lim")) DS.t.wkind[0] = DS.t.wwhat[0] = 0;
+    if (clean) DS.t.lwrite[0] = 0;
     bd_putf(kinds, ",{\"kind\":\"lim\",\"ok\":%s,\"tries\":%d", clean ? "true" : "false", tries);
     if (recfail) bd_puts(kinds, ",\"saved\":false");
     if (!clean) { bd_puts(kinds, ",\"why\":"); bd_jstr(kinds, why[0] ? why : "not confirmed"); }
@@ -3106,8 +3294,8 @@ static void d_lim_status(bd_buf *o, int live, const d_tier *t)
    (never a guess: a line that does not read gives null; a record without the tier - A's format, or a build before Task 11 - gives null) */
 static void d_lim_earlier(bd_buf *o, const char *rec_text)
 {
-    char *b, *line, *sv = NULL, wk[16] = "", ww[48] = "";
-    int st[CS_LIM_N], cu[CS_LIM_N], seen = 0, ok = 1;
+    char *b, *line, *sv = NULL, wk[16] = "", ww[48] = "", lw[48] = "";
+    int st[CS_LIM_N], cu[CS_LIM_N], seen = 0, ok = 1, lt = -1;
     unsigned touched = 0;
     if (!rec_text || !(b = strdup(rec_text))) { bd_puts(o, ",\"limits\":null"); return; }
     for (line = strtok_r(b, "\n", &sv); line && ok; line = strtok_r(NULL, "\n", &sv)) {
@@ -3119,9 +3307,14 @@ static void d_lim_earlier(bd_buf *o, const char *rec_text)
         else if (!strcmp(line, "touched")) { ok = !cpw_touched_parse(eq + 3, &touched); seen |= 4; }
         else if (!strcmp(line, "write_kind")) snprintf(wk, sizeof wk, "%s", eq + 3);
         else if (!strcmp(line, "write_what")) snprintf(ww, sizeof ww, "%s", eq + 3);
+        else if (!strcmp(line, "lim_touched")) { ok = !strcmp(eq + 3, "0") || !strcmp(eq + 3, "1"); lt = eq[3] - '0'; seen |= 8; }
+        else if (!strcmp(line, "lim_write")) { snprintf(lw, sizeof lw, "%s", eq + 3); seen |= 16; }
     }
     free(b);
-    if (!ok || seen != 7) { bd_puts(o, ",\"limits\":null"); return; }
+    /* (fix round 1, I-1) the limits tier's own lines (lim_touched, lim_write); a record of the first Task 11 build: the boost lines' touched / write */
+    if (ok && (seen & 24) == 24) { touched = lt == 1 ? CPW_K_LIM : 0; snprintf(wk, sizeof wk, "%s", strcmp(lw, "-") ? "lim" : "-"); snprintf(ww, sizeof ww, "%s", lw); seen |= 4; }
+    else if ((seen & 24) || (seen & 4) != 4) ok = 0;
+    if (!ok || (seen & 7) != 7) { bd_puts(o, ",\"limits\":null"); return; }
     bd_putf(o, ",\"limits\":{\"touched\":%s,\"start\":", touched & CPW_K_LIM ? "true" : "false");
     d_lim_obj(o, st);
     bd_puts(o, ",\"cur\":");

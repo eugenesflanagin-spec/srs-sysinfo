@@ -1119,16 +1119,20 @@ kernel no longer shows the test values. SRS never writes a CPU value at boot or 
 the SMU's limit messages (Zen 4 Raphael only). The begin answer carries "limits": the four start values read from the PM table (ppt, tdc,
 edc, tctl), tjmax (null: this CPU's PM table has no fused maximum SRS reads) with tjmax_source "none", max (what each may be set to: the
 administrator's maximum from cpu.conf; Tctl never above its start value), floor (40 W, 30 A, 40 A, 60 C) and read_only (limits SRS will not
-change); or null with "limits_why" and "limits_code" (limits-read-only: no confirmed limit message for this CPU, or the session has no boost
-part, whose record lines the limits share; limits-unreadable: no ryzen_smu driver, a PM table version SRS does not know - then the table
-is not read at all - or a limit out of range; state-unwritable). Every check runs before any write. Refused, nothing written: no-session,
+change; a maximum of 0 is never "no maximum": nothing above the start value); or null with "limits_why" and "limits_code"
+(limits-read-only: no confirmed limit message for this CPU; limits-unreadable: no ryzen_smu driver, a PM table version SRS does not know -
+then the table is not read at all - or a limit out of range; cpu-limits-not-reset: an earlier boot's session had changed the limits and the
+PM table still reads its test values - the PC did not reset them, as after a kexec; restart the PC, or begin again with accept_current true
+to keep the current values as the start values; state-unwritable). The limits part depends only on the CPU and that reading, not on the
+boost part: a session whose boost part is null can still change limits; the CO and boost parts work whatever the limits part says. Every check runs before any write. Refused, nothing written: no-session,
 not-yours, cpu-session-returning, no-cpu-agreement (the CPU agreement of THIS build, version 2: an acceptance of version 1 unlocks no
 limit), limits-read-only, limits-unreadable, outside-limits ("PPT 39 W is outside the limits for it: lowest 40 W, highest 1000 W ...";
 a limit's own start value is always allowed; Tctl only lower than the start value, as no fused maximum is read), smu-tool-new (an SMU
 program started since the session began), smu-tool-running (the session began beside an SMU program and it still runs: "a limit change
 while it runs can restart the PC at once" - asked again before EVERY limit change; ignore_smu_tool true to carry on for that change),
-smu-tool-locked, state-unwritable. Then each asked limit in the order PPT, TDC, EDC, Tctl (one already at its value is skipped): the
-record is synced first (lim marked as touched, write_kind lim, write_what such as ppt:120), the limit message, and ALL FOUR limits read
+smu-tool-locked, state-unwritable (when a limit of the same request was already written, such a refusal carries "applied" - the four
+limits as read back - and says "Nothing more was sent"). Then each asked limit in the order PPT, TDC, EDC, Tctl (one already at its value is skipped): the
+record is synced first (lim_touched 1, lim_write such as ppt:120), the limit message, and ALL FOUR limits read
 back from the PM table (two agreeing reads; every 50 ms for up to a second, at least one whole read). Only real reads count: the PM table
 is read at most once a second (the shared limiter), so a read-back waits for a fresh table - about two seconds per limit on a real PC. A
 value outside the PM table's range reads as "not read", never as a match. Any difference in any of the four (a firmware clamp too) or a
@@ -1137,8 +1141,9 @@ whole return at once. Answer: {"limits":{"ppt","tdc","edc","tctl"}} as read back
 the clocks: each limit whose READ value differs from its start value - also one SRS did not ask for (a value that landed in the wrong
 limit) - in the order PPT, TDC, EDC, Tctl, each write read back on all four, up to 3 tries; only the start values; all of them when they
 cannot be read. A session that changed no limit writes none (last_return.kinds: {"kind":"lim","skipped":true}). The record keeps
-lim_start and lim_cur (all or none, only beside the boost lines); a record without them - from a build before the limits - means "limits
-not touched". No SMU "get" message is ever sent for the limits, and status, earlier_boot and \-\-limits never read the PM table.
+the limits tier on its own: lim_start, lim_cur, lim_touched and lim_write (all or none, with or without the boost lines); a record without
+it - from a build before the limits - means "limits not touched". An earlier boot's limits tier that changed a limit is kept as evidence
+(cpu-limits-prev, root's only) until a begin's reading shows the PC reset them, or its owner or root chooses accept_current. No SMU "get" message is ever sent for the limits, and status, earlier_boot and \-\-limits never read the PM table.
 .TP
 .B gpu_apply_locked_core_clock
 core_lock_min_mhz, core_lock_max_mhz: lock the core clock.

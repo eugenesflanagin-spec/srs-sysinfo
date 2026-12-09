@@ -775,7 +775,7 @@ jsok "$TMP/b.json" '(L := d["result"]["limits"]) is not None and d["ok"] is True
     "begin: limits {ppt 88, tdc 75, edc 150, tctl 89}, tjmax null (no fused field: R-10), limits_code null"
 jsok "$TMP/b.json" '(L := d["result"]["limits"]) is not None and L["max"] == {"ppt": 1000, "tdc": 500, "edc": 500, "tctl": 89} and L["floor"] == {"ppt": 40, "tdc": 30, "edc": 40, "tctl": 60} and L["read_only"] == []' \
     "begin: max (Tctl = its start value, as no fused maximum is read), floor, nothing read-only"
-[ "$(recv lim_start)" = "88,75,150,89" ] && [ "$(recv lim_cur)" = "88,75,150,89" ] && [ "$(recv touched)" = "-" ] && ok "the record holds the limits tier: lim_start = lim_cur = 88,75,150,89; touched -" || { bad "the record after begin"; rec; }
+[ "$(recv lim_start)" = "88,75,150,89" ] && [ "$(recv lim_cur)" = "88,75,150,89" ] && [ "$(recv lim_touched)" = 0 ] && [ "$(recv lim_write)" = "-" ] && [ "$(recv touched)" = "-" ] && ok "the record holds the limits tier: lim_start = lim_cur = 88,75,150,89, lim_touched 0, lim_write -; touched -" || { bad "the record after begin"; rec; }
 [ "$(pmreads)" = 2 ] && ok "lim-tjmax-once (H2): the begin made ONE limits read (two agreeing real table reads) and no other" || bad "PM reads at begin: $(pmreads)"
 status
 jsok "$TMP/st.json" '(L := d["result"]["cpu"]["limits"]) is not None and L["tjmax_source"] == "none" and L["tjmax"] is None and L["start"] == {"ppt": 88, "tdc": 75, "edc": 150, "tctl": 89} and L["cur"] == L["start"]' "status in the session: tjmax_source none, start = cur = the begin's values"
@@ -787,10 +787,10 @@ lset '"ppt_w":120'
 jsok "$TMP/l.json" 'd["ok"] is True and d["result"]["limits"] == {"ppt": 120, "tdc": 75, "edc": 150, "tctl": 89}' "PPT 120: ok; all four limits read back (120, 75, 150, 89)"
 [ "$(lsets_since "$n0" | wc -l)" = 1 ] && lsets_since "$n0" | grep -q 'status 0x01 set ppt 120' && ok "one limit set line: set ppt 120" || { bad "the limit set lines"; lsets_since "$n0"; }
 [ "$(alllim)" = "120 75 150 89" ] && ok "the made-up PM table reads PPT 120 (the others unchanged)" || bad "PM table after the set: $(alllim)"
-t=$(recv touched)
-case ",$t," in *,lim,*) ok "record: touched has lim ($t)";; *) bad "touched lacks lim: $t";; esac
-[ "$(recv lim_cur)" = "120,75,150,89" ] && [ "$(recv lim_start)" = "88,75,150,89" ] && [ "$(recv write_kind)" = lim ] && [ "$(recv write_what)" = "ppt:120" ] \
-    && ok "record: lim_cur 120,75,150,89, lim_start unchanged, write_kind lim, write_what ppt:120 (the applied write)" || { bad "record after the set"; rec; }
+[ "$(recv lim_touched)" = 1 ] && ok "record: lim_touched 1 (the limits tier's own marker)" || { bad "lim_touched $(recv lim_touched)"; rec; }
+t=$(recv touched); case ",$t," in *,lim,*) bad "the boost lines' touched names lim: $t";; *) ok "the boost lines' touched does not name lim ($t)";; esac
+[ "$(recv lim_cur)" = "120,75,150,89" ] && [ "$(recv lim_start)" = "88,75,150,89" ] && [ "$(recv lim_write)" = "ppt:120" ] && [ "$(recv write_kind)" = "-" ] && [ "$(recv write_what)" = "-" ] \
+    && ok "record: lim_cur 120,75,150,89, lim_start unchanged, lim_write ppt:120 (the applied write); the boost lines untouched (write_kind -, write_what -)" || { bad "record after the set"; rec; }
 [ -z "$(tail -n +$((n0 + 1)) "$LOG" | grep 'rsmu_cmd' | grep -vE '	0x5[6-9] arg ')" ] && ok "no SMU message but the limit set (no \"get\" message: the read-back is the PM table)" || { bad "another SMU message during the set"; tail -n +$((n0 + 1)) "$LOG" | grep rsmu_cmd; }
 r1=$(pmreads)
 status
@@ -1001,7 +1001,7 @@ driver; cpufreq; pmtab 88 75 150 89   # the PC restarted: the made-up SMU, cpufr
 : >"$LOG"
 lstart || exit 1
 status
-jsok "$TMP/st.json" '(e := d["result"]["cpu"]["earlier_boot"]) is not None and e["core"] == 3 and e["co"] == -28 and e["limits"]["start"] == {"ppt": 88, "tdc": 75, "edc": 150, "tctl": 89} and e["limits"]["cur"]["ppt"] == 120 and e["limits"]["touched"] is True and e["boost"]["cur"]["boost"] == 0 and e["boost"]["touched"][:3] == ["co", "lim", "boost"]' \
+jsok "$TMP/st.json" '(e := d["result"]["cpu"]["earlier_boot"]) is not None and e["core"] == 3 and e["co"] == -28 and e["limits"]["start"] == {"ppt": 88, "tdc": 75, "edc": 150, "tctl": 89} and e["limits"]["cur"]["ppt"] == 120 and e["limits"]["touched"] is True and e["boost"]["cur"]["boost"] == 0 and e["boost"]["touched"][:2] == ["co", "boost"] and "lim" not in e["boost"]["touched"]' \
     "earlier_boot: Core 3 at -28 (A's), limits start 88 / cur PPT 120 (touched), boost cur 0 (D's)"
 [ "$(nlines)" = 0 ] && [ "$(pmreads)" = 0 ] && ok "nothing written and no PM read at start" || { bad "a write or a PM read at start"; cat "$LOG"; }
 begin
@@ -1018,6 +1018,82 @@ jsok "$TMP/st.json" 'd["result"]["cpu"]["session"]["state"] == "open" and d["res
     "the same-boot restart: the session is back with its limits tier (start 88 / 89, cur 120 / 80)"
 waitfor 10 is_alllim "$S88" && waitfor 3 no_rec && ok "no heartbeat: the watchdog puts PPT and Tctl back (read from the restored tier), the record is gone" || bad "restart-same-boot-lim: $(alllim)"
 stop; rm -f "$ST"/cpu-*
+
+echo "== (Task 11 fix round 1, I-1) lim-boost-null: a session whose boost part is null still sets and returns a limit"
+lfresh; rm -f "$CF/boost"; lstart || exit 1   # no boost switch: boost-read-only
+begin
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["boost"] is None and d["result"]["boost_code"] == "boost-read-only" and d["result"]["limits"]["ppt"] == 88 and d["result"]["limits_code"] is None' \
+    "begin without a boost switch: boost null (boost-read-only), the limits block all the same"
+lset '"ppt_w":120'
+jsok "$TMP/l.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 120' "PPT 120: ok, read back"
+[ -z "$(recv boost_start)" ] && [ "$(recv lim_touched)" = 1 ] && [ "$(recv lim_write)" = "ppt:120" ] && [ "$(recv lim_cur)" = "120,75,150,89" ] \
+    && ok "the record: no boost tier; the limits tier with its own lim_touched 1 and lim_write ppt:120" || { bad "the record of a limits-only session"; rec; }
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["limits"]["cur"]["ppt"] == 120 and d["result"]["cpu"]["boost"]["start"] is None' "status: limits.cur PPT 120, boost.start null"
+crash
+lstart SRS_BURNERD_TEST_HEARTBEAT_MS=3000 || exit 1
+waitfor 10 is_alllim "$S88" && waitfor 3 no_rec && ok "a same-boot restart of a limits-only session: the watchdog puts PPT back, the record is gone" || bad "limits-only restart: $(alllim)"
+status
+jsok "$TMP/st.json" '[k["kind"] for k in d["result"]["cpu"]["last_return"]["kinds"]] == ["co", "lim"] and all(k["ok"] for k in d["result"]["cpu"]["last_return"]["kinds"])' "last_return.kinds: co, lim (no boost part, no boost entry)"
+begin; lset '"tdc_a":80'; cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end of a limits-only session: returned"
+[ "$(alllim)" = "$S88" ] && ok "TDC back at 75" || bad "limits: $(alllim)"
+stop; rm -f "$ST"/cpu-*
+
+echo "== (Task 11 fix round 1, M-8) the kernel-power program warning after a limit write"
+lfresh; lstart || exit 1
+mkdir -p "$R/proc/4300"; printf '/usr/libexec/power-profiles-daemon\0' >"$R/proc/4300/cmdline"
+begin; lset '"ppt_w":120'
+bset '"boost":false'
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "pstate-tool-running" and "is running" in d["error"]' "power-profiles-daemon there from the start: pstate-tool-running after a limit write (a limit write is not a power-settings change)"
+cend; rm -rf "$R/proc/4300"
+
+echo "== (Task 11 fix round 1, M1) a request cut short after a limit was applied says so"
+lfresh; lstart SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER=5 || exit 1   # begin: A's record, the boost tier, the limits tier; PPT: before and after; TDC's record write fails
+begin; n0=$(nlines); lset '"ppt_w":120,"tdc_a":80'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "state-unwritable" and d["applied"] == {"ppt": 120, "tdc": 75, "edc": 150, "tctl": 89} and "Nothing more was sent" in d["error"] and "Nothing was sent" not in d["error"]' \
+    "PPT applied, TDC's record write fails: state-unwritable with applied (PPT 120, TDC 75 ...) and \"Nothing more was sent\""
+[ "$(pmv ppt)" = 120 ] && [ "$(pmv tdc)" = 75 ] && [ "$(lsets_since "$n0" | wc -l)" = 1 ] && ok "the made-up SMU: PPT 120, TDC untouched (one set line)" || { bad "after the cut-short request: $(alllim)"; lsets_since "$n0"; }
+cend
+[ "$(alllim)" = "$S88" ] && ok "end puts PPT back (written anyway, the record cannot be saved)" || bad "limits: $(alllim)"
+stop; rm -f "$ST"/cpu-*
+
+echo "== (Task 11 fix round 1, I-2) restart-new-boot-lim-not-reset: an earlier boot's test limits still in the CPU"
+lfresh; lstart || exit 1
+begin; bset '"boost":false'; lset '"ppt_w":120'
+crash; newboot
+driver; cpufreq   # cpufreq and the CO are back at their start values, but the PM table still holds PPT 120 (the SMU was not reset: a kexec)
+: >"$LOG"
+lstart || exit 1
+status
+jsok "$TMP/st.json" '(e := d["result"]["cpu"]["earlier_boot"]) is not None and "lim" not in e["boost"]["touched"] and e["boost"]["write"] == "boost:0" and e["limits"]["write"] == "ppt:120" and e["limits"]["touched"] is True' \
+    "(Minor 6) earlier_boot.boost carries no limit data (touched without lim, write boost:0); earlier_boot.limits has the limit write ppt:120"
+begin
+jsok "$TMP/b.json" 'd["ok"] is True and isinstance(d["result"]["boost"], dict) and d["result"]["limits"] is None and d["result"]["limits_code"] == "cpu-limits-not-reset" and "did not reset" in d["result"]["limits_why"] and "PPT reads 120" in d["result"]["limits_why"]' \
+    "begin: the CO and boost parts open; limits null with cpu-limits-not-reset (PPT reads 120: the PC did not reset it)"
+lset '"ppt_w":110'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "cpu-limits-not-reset"' "cpu_limits_set in that session: cpu-limits-not-reset"
+cend
+[ -z "$(lsets_since 0)" ] && [ "$(pmv ppt)" = 120 ] && ok "no limit was written (nothing at start, nothing at end)" || { bad "a limit write"; lsets_since 0; }
+[ -e "$ST/cpu-limits-prev" ] && ok "the evidence is kept (cpu-limits-prev)" || bad "the evidence is gone"
+begin '"accept_current":true'
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 120 and d["result"]["limits_code"] is None' "begin with accept_current: the current values (PPT 120) are the start values"
+[ ! -e "$ST/cpu-limits-prev" ] && ok "the owner's accept_current clears the evidence" || bad "the evidence stayed"
+cend
+[ "$(pmv ppt)" = 120 ] && [ -z "$(lsets_since 0)" ] && ok "end: nothing to put back (PPT 120 is now the start value)" || bad "after accept_current: $(alllim)"
+stop; rm -f "$ST"/cpu-*
+
+echo "== (Task 11 fix round 1, I-2) restart-new-boot-lim-reset: values that differ from the earlier boot's are a real reset"
+lfresh; lstart || exit 1
+begin; lset '"ppt_w":120'
+crash; newboot
+driver; cpufreq; pmtab 95 75 150 89   # the PC reset the limits (here to another BIOS value, not the test value 120)
+: >"$LOG"
+lstart || exit 1
+begin
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 95 and d["result"]["limits_code"] is None' "begin: no question; the limits block reads PPT 95 as its start"
+[ ! -e "$ST/cpu-limits-prev" ] && ok "the evidence is cleared after a real comparison" || bad "the evidence stayed after a reset"
+cend; stop; rm -f "$ST"/cpu-*
 
 echo "== (Task 11) restart-same-boot-older-record (M3): a record without the limits tier (as a build before Task 11 wrote it)"
 stop; fresh; rm -f "$ST"/cpu-*; rm -f "$PMT" "$SMU/pm_table_version"; lstart SRS_BURNERD_TEST_HEARTBEAT_MS=3000 || exit 1

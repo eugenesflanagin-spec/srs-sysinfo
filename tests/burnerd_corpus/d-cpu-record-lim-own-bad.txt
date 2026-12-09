@@ -1,0 +1,18 @@
+# srs-burnerd CPU CO session (chain D: the boost tier lines)
+boot = 0123abcd-4567-89ab-cdef-000000000007
+uid = 1000
+token = 0123456789abcdef0123456789abcdef
+pub = 0123456789abcdef
+floor = -30
+cap = 0
+start = 0:-10,1:-10,2:-10,3:-10,4:-10,5:-10,6:-10,7:-10
+cur = 0:-10,1:-10,2:-10,3:-10,4:-10,5:-10,6:-10,7:-10
+phase = open
+write_core = -1
+write_co = 0
+hb_boot_ms = 0
+tools = -
+lim_start = 88,75,150,89
+lim_cur = 88,75,150,89
+lim_touched = 0
+lim_write = edc:140
