@@ -955,6 +955,16 @@ wait-idle 60
 pause 1200
 mark s4
 dump
+prof-press save-current
+wait-dialog-title Save current values 30
+dialog-type 0 cur
+dialog-press Save
+wait-prof cur 30
+prof-press save-bios
+wait-dialog-title Save BIOS values 30
+dialog-type 0 start
+dialog-press Save
+wait-prof start 30
 back
 wait-closed 120
 pause 1000
@@ -996,6 +1006,45 @@ is "$(alllim)" "$S88" "  ... every limit back"
 is "$(rd boost)" 1 "  ... boost back on"
 no_session && ok "  ... no session in status" || bad "  ... a session is still open"
 is "$(noauto)" 0 "no-startup: after an apply, no autostart file, unit or timer in the made-up HOME"
+for want in "ppt_w = 70" "core1 = -20" "core2 = -5" "boost = off"; do   # in the session: Save current = what SRS set
+    grep -qxF -- "$want" "$PROFDIR/cur.srscpu" 2>/dev/null && ok "Save current in the session: $want" || bad "Save current in the session: no '$want'"
+done
+for want in "ppt_w = 88" "core1 = -10" "core2 = -10" "boost = on"; do   # ... and Save BIOS values = the session's start values
+    grep -qxF -- "$want" "$PROFDIR/start.srscpu" 2>/dev/null && ok "Save BIOS values in the session: $want" || bad "Save BIOS values in the session: no '$want'"
+done
+
+echo "== profiles-equal-not-checked: TDC starts at 600 A, above the service's highest: a copy that changes only PPT is not greyed, and only PPT is sent"
+fresh; pmtab 88 600 150 89; rm -rf "$PROFDIR"
+{ profhead p70; printf '[Limits]\nppt_w = 70\ntdc_a = 600\n'; } | profw p70
+script pq <<'EOF'
+wait-view 30
+wait-co 30
+wait-prof-cpu 30
+wait-prof p70 30
+pause 2500
+prof-select p70
+pause 300
+mark q1
+dump
+prof-press apply
+wait-dialog-title Apply profile 30
+dialog-press Apply
+wait-note Applied profile 120
+wait-idle 60
+pause 800
+mark q2
+dump
+back
+wait-closed 120
+quit
+EOF
+gui pq
+L=$TMP/gui-pq.log
+blk "$L" q1 >"$TMP/q1"; blk "$L" q2 >"$TMP/q2"
+has "$TMP/q1" "prof-apply: enabled" "TDC 600 equals the value now (no step): Apply is not greyed for it"
+has "$TMP/q2" "note: Applied profile \"p70\": 1 step (PPT 70 W)" "  ... one step: PPT 70 W"
+is "$(wseq | cut -d, -f1)" "ppt 70" "  ... the made-up hardware: PPT 70 first"
+grep -qE 'set tdc ' "$LOG" && bad "  ... a TDC write" || ok "  ... no TDC write"
 
 echo "== profiles-other-cpu: a profile made on another CPU: Apply greyed with the reason; Load into the tables sends nothing"
 fresh; rm -rf "$PROFDIR"

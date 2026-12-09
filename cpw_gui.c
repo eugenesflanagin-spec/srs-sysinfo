@@ -731,10 +731,11 @@ static void do_prof(const job_t *j)
             char n0[700], rng[24];
             snprintf(n0, sizeof n0, "%s", Vw.note);
             if (i > 1) snprintf(rng, sizeof rng, "steps 1-%d", i); else snprintf(rng, sizeof rng, "step 1");
-            if (!i) snprintf(Vw.note, sizeof Vw.note, "%s No step of the profile was applied. Nothing more was sent.", n0);
-            else if (S.open) snprintf(Vw.note, sizeof Vw.note, "%s Applied before it stopped: %s (%s); %s live until Back to BIOS values. Nothing more was sent.",
+            /* ("Nothing more was sent" comes before the list, so a long list cannot cut it off) */
+            if (!i) snprintf(Vw.note, sizeof Vw.note, "%s Nothing more was sent. No step of the profile was applied.", n0);
+            else if (S.open) snprintf(Vw.note, sizeof Vw.note, "%s Nothing more was sent. Applied before it stopped: %s (%s); %s live until Back to BIOS values.",
                                       n0, rng, done, i > 1 ? "they stay" : "it stays");
-            else snprintf(Vw.note, sizeof Vw.note, "%s The profile's %s (%s) had been applied; the session is over (see above). Nothing more was sent.", n0, rng, done);
+            else snprintf(Vw.note, sizeof Vw.note, "%s Nothing more was sent. The profile's %s (%s) had been applied; the session is over (see above).", n0, rng, done);
             post_view(NULL, 0);
             return;
         }

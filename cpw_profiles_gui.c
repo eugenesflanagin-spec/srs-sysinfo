@@ -139,10 +139,12 @@ static const char *strip_grey(const char *g) { return !strncmp(g, "Changes are g
 /* 1 = Apply may go; 0 = why says why not */
 static int fit_why(const cpw_profile *p, char *why, size_t n)
 {
+    static ctune_values s0, nw;
     const cpw_view *v = VV();
     const char *g;
     int i, lo, hi, st, fl, has_l = 0, has_b = 0, has_c = 0;
     why[0] = 0;
+    vals_get(&s0, &nw);   /* a value equal to the value now gives no step (cpw_prof_plan): it is never sent, so it is not checked */
     if (!v->cpu_ok) {
         if (v->co_skip[0]) snprintf(why, n, "this CPU is not identified yet: its CO is not read while another SMU program runs (%s)", v->co_skip);
         else snprintf(why, n, "this CPU is not identified yet (SRS reads its CO first)");
@@ -159,7 +161,7 @@ static int fit_why(const cpw_profile *p, char *why, size_t n)
     /* the service's bounds (L-decision 5): each limit within the service's range; Tctl only lower than its start value (no fused Tjmax) */
     for (i = 0; i < CS_LIM_N; i++) {
         int w = p->v.lim[i];
-        if (w == -1) continue;
+        if (w == -1 || w == nw.lim[i]) continue;
         if (v->open && v->s.dinit && (v->s.lim_ro & (1u << i))) { snprintf(why, n, "%s is read-only in this session", ctune_lim_name(i)); return 0; }
         st = cpwl_start(i);
         if (st < 0) {   /* no start value: nothing to return to, so the session would have no limits part (as the Limits tab) */
@@ -174,7 +176,7 @@ static int fit_why(const cpw_profile *p, char *why, size_t n)
     }
     for (i = 0; i < CT_MAX_CORES; i++) {
         int w = p->v.co[i], hs;
-        if (w == CS_CO_NONE) continue;
+        if (w == CS_CO_NONE || w == nw.co[i]) continue;
         hs = cpwc_start(i, &st);
         if (hs && w == st) continue;   /* a core's own start value: always (L2) */
         if (hs && st > 0) { snprintf(why, n, "core %d starts at +%d (positive): SRS never writes it", i, st); return 0; }
