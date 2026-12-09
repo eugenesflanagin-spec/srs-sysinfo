@@ -138,9 +138,18 @@ int gb_software_only(int so);
 enum { GB_ROCM_ASK = 0,    /* nobody chose yet: nothing is opened on that pair */
        GB_ROCM_ALLOW,      /* "Carry on anyway" / --allow-rocm-opencl-rdna4 */
        GB_ROCM_AVOID };    /* "Use another platform" / --skip-rocm-opencl-rdna4 */
-/* 1 = this OpenCL platform + device is ROCm on RDNA4. Text only (no OpenCL call): the platform's name / vendor / version and the
-   device's name (ROCm gives the gfx id, "gfx1201") and, when known, its board name (cl_amd_device_attribute_query). NULL = "" */
-int  gb_rocm_rdna4_match(const char *plat_name, const char *plat_vendor, const char *plat_version, const char *dev_name, const char *board_name);
+/* 1 = this OpenCL platform + device is ROCm on RDNA4, or cannot be told from it. No OpenCL call: the platform's name / vendor / version,
+   the device's name and board name, and gc_major (gb_rocm_gc_major, -1 = unknown). The kernel's word wins; without it the name decides
+   (gfx12xx, RX 9070 / 9060 ...). FAIL SAFE: on the ROCm platform a device that is not clearly another generation (a gfx id that is not
+   gfx12, or a kernel GC major other than 12) counts as RDNA4 - a missed card would mean no warning */
+int  gb_rocm_rdna4_match(const char *plat_name, const char *plat_vendor, const char *plat_version, const char *dev_name, const char *board_name, int gc_major);
+/* the kernel's own word for the card's graphics generation, read only: <root>/sys/bus/pci/devices/<pci>/ip_discovery/die/0/GC/0/major
+   (12 = RDNA4). -1 = no PCI address or no such file. root "" = the real /sys; a test passes a made-up tree */
+int  gb_rocm_gc_major(const char *root, const char *pci);
+const char *gb_rocm_sysfs_root(void);                /* "" = the real /sys; the made-up root of a test (SRS_TESTING=1 + absolute SRS_TEST_SYSFS_ROOT) */
+/* 1 = a start was refused only because the user has not chosen yet (the command line then may ask on a terminal) */
+int  gb_rocm_pending(void);
+void gb_rocm_pending_set(int v);
 void gb_rocm_choice_set(int choice);
 int  gb_rocm_choice(void);
 const char *gb_rocm_warning(void);                   /* the plain-English question, one text for window and command line */

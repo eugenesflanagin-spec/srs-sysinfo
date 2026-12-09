@@ -5709,14 +5709,32 @@ says so (and if OpenCL was the only back end you ticked, nothing runs).
 <strong>Carry on anyway</strong> runs ROCm OpenCL as before. Either way
 the saved report has a "ROCm OpenCL" line saying which you chose. To
 find the platform SRS only asks the OpenCL drivers for their names and
-the card's name; it does not open the card for work until you have
-chosen. Rusticl, Mesa Clover, other makers' drivers and older Radeon
-cards are not asked. On the command line <code>gpu-compare</code>
-refuses (exit 2) unless you pass <code>--allow-rocm-opencl-rdna4</code>
-(carry on) or <code>--skip-rocm-opencl-rdna4</code> (use another
-platform); <code>--yes</code> does not answer this question. GPU Burnin
-with the OpenCL back end asks the same way (its window dialog, and the
-same two flags on <code>gpu-burn</code>).</p>
+the card's PCI address, and reads the card's graphics generation from
+the kernel (read only:
+<code>/sys/bus/pci/devices/&lt;address&gt;/ip_discovery/die/0/GC/0/major</code>,
+12 = RDNA4); it does not open the card for work until you have chosen.
+If the kernel does not say, the card's name decides (gfx12xx, RX 9070 /
+9060), and <strong>on ROCm's platform a card SRS cannot classify is
+treated as RDNA4 and warned about</strong> - a needless question is
+better than a missed one. Rusticl, Mesa Clover, other makers' drivers
+and cards the kernel says are older are not asked. On the command line,
+when you work at a terminal and give no flag, <code>gpu-compare</code>
+and <code>gpu-burn</code> ask (after their normal start question): type
+<code>CARRY ON</code> to use ROCm OpenCL, or <code>OTHER</code> (or just
+Enter) to use another platform; <code>--yes</code> does
+<strong>not</strong> answer this question. Without a terminal (a script,
+a pipe) they refuse with exit 2 unless you pass
+<code>--allow-rocm-opencl-rdna4</code> (carry on) or
+<code>--skip-rocm-opencl-rdna4</code> (use another platform). GPU Burnin
+with the OpenCL back end - also with the <strong>Auto</strong> back end
+when Vulkan, HIP and CUDA find no GPU, so OpenCL would be used - asks
+the same way: a window dialog in Stress &amp; Burnin, and the same flags
+on <code>gpu-burn</code>. Your answer belongs to that one run only; the
+next run asks again. SRS Burner's searches
+(<code>burner search ... --backend opencl</code>) take the same two
+flags and pass them to every step's <code>gpu-burn</code>; without one,
+the first step is refused and the search stops (the Burner window
+searches on Vulkan, so it never asks).</p>
 <p><strong>Safety:</strong> Run asks first, naming the back ends, the
 GPU and the time (about 20 seconds per back end at the defaults) and
 that the GPU works at full load; an unstable GPU overclock or undervolt
@@ -48215,6 +48233,17 @@ s)</td>
 <td>GPU Burnin's back end: vulkan (default), hip, cuda, opencl</td>
 </tr>
 <tr>
+<td><code>--allow-rocm-opencl-rdna4</code> /
+<code>--skip-rocm-opencl-rdna4</code></td>
+<td>(4.0) With <code>--backend opencl</code> on an RDNA4 card: your
+answer to the ROCm OpenCL warning, passed to every step's
+<code>gpu-burn</code> (carry on / use another OpenCL platform). Without
+one, the first step is refused by <code>gpu-burn</code> ("not started",
+with the warning) and the search stops there; nothing was opened on
+ROCm. The SRS Burner window searches on Vulkan only, so it never
+asks</td>
+</tr>
+<tr>
 <td><code>--limit C</code></td>
 <td>The temperature limit, 50 to 100 °C (default 95): the hotspot
 (junction) when the card has that sensor, else the edge. 3.1: 101 up to
@@ -51737,9 +51766,15 @@ line</td>
 (gfx12xx). ROCm OpenCL has hung the GPU on this kind of card (the screen
 goes black for a moment, the run is lost), so without this flag - or
 <code>--skip-rocm-opencl-rdna4</code> - a run on that platform and card
-is refused with exit 2, <code>not started</code>, and nothing (no
-context, no queue) is opened on it. The report says it was used by your
-choice. Only that platform on that card is affected</td>
+does not start: on a terminal (stdin and stderr) <code>gpu-burn</code>
+asks (type <code>CARRY ON</code>, or <code>OTHER</code> / Enter for
+another platform; <code>--yes</code> does not answer it; never with
+<code>--json</code>), else it exits 2, <code>not started</code>, and in
+both cases nothing (no context, no queue) is opened on it before the
+answer. The card is told by the kernel's graphics generation (read only,
+GC major 12), else by its name; an unclassifiable card on ROCm's
+platform counts as RDNA4. The report says it was used by your choice.
+Only that platform on that card is affected</td>
 </tr>
 <tr>
 <td><code>--skip-rocm-opencl-rdna4</code></td>
@@ -52208,12 +52243,14 @@ address (default: the first discrete GPU)</td>
 goes black for a moment, the run is lost). The comparison lists the
 platforms and cards first (names only, nothing is opened); when it finds
 ROCm OpenCL on an RDNA4 card and neither this flag nor
-<code>--skip-rocm-opencl-rdna4</code> is given, it prints "ROCm OpenCL
-has hung the GPU on this PC before ... Use another platform instead, or
-carry on?" with both flags and exits 2, <code>not started</code> - also
-when <code>--yes</code> is given, because <code>--yes</code> answers the
-start question, not this one. The saved report says ROCm OpenCL on RDNA4
-was used by your choice</td>
+<code>--skip-rocm-opencl-rdna4</code> is given, it asks on a terminal
+(after its start question: type <code>CARRY ON</code>, or
+<code>OTHER</code> / Enter for another platform), else it prints "ROCm
+OpenCL has hung the GPU on this PC before ... Use another platform
+instead, or carry on?" with both flags and exits 2,
+<code>not started</code> - also when <code>--yes</code> is given,
+because <code>--yes</code> answers the start question, not this one. The
+saved report says ROCm OpenCL on RDNA4 was used by your choice</td>
 </tr>
 <tr>
 <td><code>--skip-rocm-opencl-rdna4</code></td>

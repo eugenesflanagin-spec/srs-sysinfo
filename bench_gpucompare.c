@@ -226,7 +226,7 @@ static int rocm_gate(cx *x, char *why, size_t wn)
     if (x->c.software_only) return 0;   /* the test mode never opens a real device (every open() refuses it) */
     for (c = 0; c < r->ncol; c++) if (r->col[c].shown && r->col[c].info.rocm_rdna4) any = 1;
     if (!any) return 0;
-    if (ch == GB_ROCM_ASK) { snprintf(why, wn, "%s", gb_rocm_refusal()); return -3; }
+    if (ch == GB_ROCM_ASK) { gb_rocm_pending_set(1); snprintf(why, wn, "%s", gb_rocm_refusal()); return -3; }
     for (c = 0; c < r->ncol; c++) {
         gpucmp_col *k = &r->col[c];
         if (!k->shown || !k->info.rocm_rdna4) continue;
@@ -234,7 +234,7 @@ static int rocm_gate(cx *x, char *why, size_t wn)
         if (ch == GB_ROCM_AVOID) {
             int o2, other = 0;
             for (o2 = 0; o2 < r->ncol; o2++)
-                if (o2 != c && r->col[o2].shown && r->col[o2].backend == GB_OPENCL && !r->col[o2].info.rocm_rdna4 && !strcmp(r->col[o2].info.pci, k->info.pci)) other = 1;
+                if (o2 != c && r->col[o2].shown && r->col[o2].backend == GB_OPENCL && !r->col[o2].info.rocm_rdna4 && k->info.pci[0] && !strcmp(r->col[o2].info.pci, k->info.pci)) other = 1;
             snprintf(k->rocm_note + strlen(k->rocm_note), sizeof k->rocm_note - strlen(k->rocm_note), "; %s",
                      other ? "the other OpenCL platform's column is the OpenCL result" : "no other OpenCL platform has this GPU, so there is no OpenCL result");
             k->skip = 1;

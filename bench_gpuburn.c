@@ -852,11 +852,16 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
             int alt = -1;
             if (!p->rocm_rdna4) { pick[m2++] = pick[i]; continue; }
             seen = 1;
-            if (ch == GB_ROCM_ASK) { if (why) snprintf(why, wn, "%s", gb_rocm_refusal()); gpu_release(); return -1; }
+            if (ch == GB_ROCM_ASK) { gb_rocm_pending_set(1); if (why) snprintf(why, wn, "%s", gb_rocm_refusal()); gpu_release(); return -1; }
             if (ch == GB_ROCM_ALLOW) { pick[m2++] = pick[i]; continue; }
             for (k2 = 0; k2 < n && alt < 0; k2++)
                 if (!list[k2].rocm_rdna4 && !list[k2].is_cpu && p->pci[0] && !strcmp(list[k2].pci, p->pci)) alt = k2;
-            if (alt >= 0) pick[m2++] = alt;
+            if (alt >= 0) {   /* once only: two ROCm entries (or --device all with both platforms listed) must not burn one card twice */
+                int dup = 0, q;
+                for (q = 0; q < m2; q++) if (pick[q] == alt) dup = 1;
+                for (q = i + 1; q < nw; q++) if (pick[q] == alt) dup = 1;
+                if (!dup) pick[m2++] = alt;
+            }
         }
         if (seen) {
             snprintf(rocmmsg, sizeof rocmmsg, "%s", gb_rocm_report_line(ch));

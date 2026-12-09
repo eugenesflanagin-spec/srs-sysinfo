@@ -212,9 +212,6 @@ static int cl_list(gb_info *out, int max, char *why, size_t wn)
             a->GetDeviceInfo(devs[d], 0x101F, sizeof mem, &mem, NULL);
             a->GetDeviceInfo(devs[d], 0x1032, sizeof fp, &fp, NULL);
             a->GetDeviceInfo(devs[d], 0x1030, sizeof ext - 1, ext, NULL);
-            if (has(pname, "amd") || has(pname, "rocm")) a->GetDeviceInfo(devs[d], 0x4038, sizeof board - 1, board, NULL);   /* CL_DEVICE_BOARD_NAME_AMD */
-            /* 4.0: only names are read here - no context, queue or program on ROCm + RDNA4 before the user chose (see cl_open) */
-            o->rocm_rdna4 = gb_rocm_rdna4_match(pname, pvend, pver, dname, board);
             o->backend = GB_OPENCL;
             o->index = g_nslots;
             g_slots[g_nslots].plat = plats[p];
@@ -238,6 +235,10 @@ static int cl_list(gb_info *out, int max, char *why, size_t wn)
                 snprintf(o->pci, sizeof o->pci, "%04x:%02x:%02x.%x", pci[0] & 0xffff, pci[1] & 0xff, pci[2] & 0x1f, pci[3] & 7);
             else if (!a->GetDeviceInfo(devs[d], 0x4037, sizeof topo, topo, NULL) && *(unsigned *)topo == 1)   /* AMD topology */
                 snprintf(o->pci, sizeof o->pci, "0000:%02x:%02x.%x", topo[21], topo[22] & 0x1f, topo[23] & 7);
+            if (has(pname, "amd") || has(pname, "rocm")) a->GetDeviceInfo(devs[d], 0x4038, sizeof board - 1, board, NULL);   /* CL_DEVICE_BOARD_NAME_AMD */
+            /* 4.0: only names (and the kernel's read-only GC major for the card's PCI address) are read here - no context, queue or
+               program on ROCm + RDNA4 before the user chose (see cl_open) */
+            o->rocm_rdna4 = gb_rocm_rdna4_match(pname, pvend, pver, dname, board, gb_rocm_gc_major(gb_rocm_sysfs_root(), o->pci));
             n++;
         }
     }
@@ -283,6 +284,7 @@ static int cl_open(gb_ctx **cp, const gb_info *d, int so, char *why, size_t wn)
     /* 4.0 (owner): ROCm OpenCL on an RDNA4 card has hung the GPU. Nothing is created on it - not a context, not a queue - until the
        user chose "carry on" (every caller asks first; this is the last line, so no path can skip the question) */
     if (d->rocm_rdna4 && gb_rocm_choice() != GB_ROCM_ALLOW) {
+        gb_rocm_pending_set(gb_rocm_choice() == GB_ROCM_ASK);
         snprintf(why, wn, "%s", gb_rocm_choice() == GB_ROCM_AVOID ? "ROCm OpenCL on an RDNA4 card was not used (your choice: another platform)"
                                                                   : "ROCm OpenCL on an RDNA4 card needs your choice first (it has hung the GPU on this PC before); nothing was opened");
         return -1;

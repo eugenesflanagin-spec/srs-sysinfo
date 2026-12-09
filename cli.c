@@ -7,6 +7,7 @@
 #include "sec.h"
 #endif
 #include <strings.h>
+#include "gpu_backend.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -615,6 +616,25 @@ static int cmd_burn(int argc, char **argv)
 #include "bench.h"
 
 /* ask before a benchmark starts: 1 = yes. Without a terminal it does not start (pass --yes). */
+/* 4.0 (owner): ROCm OpenCL on an RDNA4 card has hung the GPU. On a terminal (stdin and stderr) the command asks - the answer is typed,
+   the default is the safe one, --yes does not answer it. Not on a terminal: 0 (the caller prints the refusal). 1 = answered (the choice is
+   set; run again) */
+static int rocm_cli_ask(const char *cmd)
+{
+    char ans[64];
+    if (!gb_rocm_pending() || !isatty(0) || !isatty(2)) return 0;
+    fprintf(stderr, "%s: %s\n  Type CARRY ON to use ROCm OpenCL anyway, or OTHER (or just press Enter) to use another platform: ", cmd, gb_rocm_warning());
+    fflush(stderr);
+    if (!fgets(ans, sizeof ans, stdin)) return 0;
+    {
+        char *e = ans + strlen(ans);
+        while (e > ans && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ')) *--e = 0;
+    }
+    gb_rocm_pending_set(0);
+    gb_rocm_choice_set(!strcasecmp(ans, "carry on") || !strcasecmp(ans, "carry on anyway") ? GB_ROCM_ALLOW : GB_ROCM_AVOID);
+    return 1;
+}
+
 static int ask_start(const char *cmd, const char *what)
 {
     char ans[16];
@@ -2639,6 +2659,7 @@ static int cmd_gpu_burn(int argc, char **argv)
     why[0] = 0;
     if (jx.k) c.verdict = gpuburn_kernel_verdict;   /* asked before the report file and the history line are written */
     rc = bench_gpuburn(&c, json ? NULL : &o, &g_gpu_cancel, why, sizeof why);   /* --json: standard output is the JSON alone */
+    if (rc == -1 && !json && rocm_cli_ask("gpu-burn")) { why[0] = 0; rc = bench_gpuburn(&c, &o, &g_gpu_cancel, why, sizeof why); }   /* 4.0: asked, then again with the answer */
     if (jx.tty && !jx.nl) fputc('\n', stderr);
     if (jx.k && !jx.judged) {   /* nothing ran (not started): no wait, but what the log said so far still counts */
         kw_poll(jx.k);
@@ -3565,7 +3586,8 @@ static int cmd_burner_search(int argc, char **argv)
     static const char usage[] =
         "usage: sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N]\n"
         "                                     [--margin MV] [--final-check S] [--final-load S] [--final-pause S]\n"
-        "                                     [--backend B] [--limit C [--accept-high-limit]] [--override-lact] [--confirm to=MV]\n"
+        "                                     [--backend B [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]] [--limit C [--accept-high-limit]]\n"
+        "                                     [--override-lact] [--confirm to=MV]\n"
         "                                     [--without-service-watch] [--plan] [--yes] [--events]\n"
         "       sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--drop PCT]\n"
         "                                     [--margin MHZ] [--seconds N] [the final-check and other options above]\n"
@@ -3793,6 +3815,8 @@ static int cmd_burner_search(int argc, char **argv)
         else if (!strcmp(a, "--final-load")) { if (!plan_int(a, v, 1, 3600, &o.c.final_on_s)) return 2; }
         else if (!strcmp(a, "--final-pause")) { if (!plan_int(a, v, 0, 600, &o.c.final_off_s)) return 2; }
         else if (!strcmp(a, "--limit")) { if (!plan_int(a, v, 50, 110, &o.limit_c)) return 2; }   /* 3.1: above 100 see gtr_search */
+        else if (!strcmp(a, "--allow-rocm-opencl-rdna4")) o.rocm_choice = GB_ROCM_ALLOW;   /* 4.0: passed to every step test (gpu-burn) */
+        else if (!strcmp(a, "--skip-rocm-opencl-rdna4")) o.rocm_choice = GB_ROCM_AVOID;
         else if (!strcmp(a, "--backend")) {
             if (strcmp(v, "vulkan") && strcmp(v, "hip") && strcmp(v, "cuda") && strcmp(v, "opencl")) { fprintf(stderr, "burner search: --backend vulkan, hip, cuda or opencl\n"); return 2; }
             snprintf(o.backend, sizeof o.backend, "%s", v);
@@ -6419,6 +6443,7 @@ static int cmd_gpu_compare(int argc, char **argv)
     g_gpu_cancel = 0;
     why[0] = 0;
     rc = bench_gpucompare(&c, NULL, &o, &g_gpu_cancel, why, sizeof why);
+    if (rc == -3 && rocm_cli_ask("gpu-compare")) { why[0] = 0; rc = bench_gpucompare(&c, NULL, &o, &g_gpu_cancel, why, sizeof why); }   /* 4.0: asked, then again with the answer */
     signal(SIGINT, SIG_DFL);
     if (rc < 0 && why[0]) fprintf(stderr, "gpu-compare: %s%s\n", rc == -1 ? "not started - " : "", why);
     if (strstr(list, gb_name[GB_CUDA])) cuda_toolkit_hint();

@@ -60,21 +60,49 @@ static int ci_has(const char *s, const char *w)
     return 0;
 }
 
-/* RDNA4 = gfx12xx (gfx1200, gfx1201, gfx12-generic): "gfx12" followed by a digit or '-', at the start of a word */
-static int is_gfx12(const char *s)
+/* a gfx id in the text: "gfx" + digits (or "gfx12-generic") at the start of a word (not inside another word). *is12 = it is gfx12xx
+   (gfx1200, gfx1201, gfx12-generic). Returns 1 when there is one */
+static int gfx_id(const char *s, int *is12)
 {
     const char *p = s;
+    *is12 = 0;
     if (!s) return 0;
-    while ((p = strstr(p, "gfx12"))) {
-        if ((p == s || p[-1] == ' ' || p[-1] == ':' || p[-1] == '_') && ((p[5] >= '0' && p[5] <= '9') || p[5] == '-')) return 1;
-        p += 5;
+    while ((p = strstr(p, "gfx"))) {
+        int word = p == s || !((p[-1] >= 'a' && p[-1] <= 'z') || (p[-1] >= 'A' && p[-1] <= 'Z') || (p[-1] >= '0' && p[-1] <= '9'));
+        if (word && p[3] >= '0' && p[3] <= '9') {
+            *is12 = p[3] == '1' && p[4] == '2' && ((p[5] >= '0' && p[5] <= '9') || p[5] == '-');
+            return 1;
+        }
+        p += 3;
     }
     return 0;
 }
 
-int gb_rocm_rdna4_match(const char *pn, const char *pv, const char *pver, const char *dn, const char *board)
+int gb_rocm_gc_major(const char *root, const char *pci)
 {
-    int rocm, rdna4;
+    char path[400], b[16] = "";
+    FILE *f;
+    if (!pci || !pci[0] || strchr(pci, '/') || strstr(pci, "..")) return -1;
+    snprintf(path, sizeof path, "%s/sys/bus/pci/devices/%s/ip_discovery/die/0/GC/0/major", root ? root : "", pci);
+    if (!(f = fopen(path, "r"))) return -1;
+    if (!fgets(b, sizeof b, f)) b[0] = 0;
+    fclose(f);
+    return b[0] >= '0' && b[0] <= '9' ? atoi(b) : -1;
+}
+
+const char *gb_rocm_sysfs_root(void)
+{
+    const char *t = getenv("SRS_TESTING"), *r = getenv("SRS_TEST_SYSFS_ROOT");
+    return t && !strcmp(t, "1") && r && r[0] == '/' ? r : "";
+}
+
+static int g_rocm_pending;
+int gb_rocm_pending(void) { return g_rocm_pending; }
+void gb_rocm_pending_set(int v) { g_rocm_pending = v; }
+
+int gb_rocm_rdna4_match(const char *pn, const char *pv, const char *pver, const char *dn, const char *board, int gc_major)
+{
+    int rocm, id, is12;
     if (!pn) pn = "";
     if (!pv) pv = "";
     if (!pver) pver = "";
@@ -85,8 +113,12 @@ int gb_rocm_rdna4_match(const char *pn, const char *pv, const char *pver, const 
     if (ci_has(pn, "rusticl") || ci_has(pn, "clover") || ci_has(pn, "pocl") || ci_has(pn, "portable") || ci_has(pv, "mesa")) return 0;
     rocm = ci_has(pn, "amd accelerated parallel processing") || ci_has(pn, "rocm") || ci_has(pver, "amd-app");
     if (!rocm) return 0;
-    rdna4 = is_gfx12(dn) || ci_has(board, "rx 9070") || ci_has(board, "rx 9060") || ci_has(board, "r9700") || ci_has(board, "r9600");
-    return rdna4;
+    if (gc_major >= 0) return gc_major == 12;   /* the kernel's own word */
+    if (ci_has(board, "rx 9070") || ci_has(board, "rx 9060") || ci_has(board, "r9700") || ci_has(board, "r9600")) return 1;
+    id = gfx_id(dn, &is12);
+    if (id) return is12;
+    /* ROCm platform, no kernel word, a name that is not a gfx id: cannot be told from RDNA4 - warn */
+    return 1;
 }
 
 void gb_rocm_choice_set(int c) { g_rocm_choice = c == GB_ROCM_ALLOW || c == GB_ROCM_AVOID ? c : GB_ROCM_ASK; }
