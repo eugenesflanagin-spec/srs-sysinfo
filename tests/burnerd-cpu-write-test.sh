@@ -5,7 +5,9 @@
 # that never ends the session (sysfs-refused), the safety stop (readback-mismatch: the whole return at once), the return of every
 # kind SRS touched in the owner's order (CO first, then the clocks: highest clocks -> EPP -> boost -> one more highest-clock pass),
 # only the kinds SRS touched, the CO search path untouched, the watchdog, a restart in the same boot, an earlier boot (no write at
-# start; a reading that still shows a test value needs accept_current), a failed return tried again, cpu_limits_set "not-yet".
+# start; a reading that still shows a test value needs accept_current), a failed return tried again.
+# (Task 11) The PBO limits in the same session: cpu_limits_set, the read-back of all four limits from a made-up PM table (0x540104) through
+# chain C's reader, the return order CO -> limits -> clocks, the limits tier of the record, earlier_boot and status "limits".
 #
 #   tests/burnerd-cpu-write-test.sh SRS-BURNERD-DTEST FAKE-SYSFS.SO FAKE-CPUFREQ      (tests/burnerd-write-test.sh runs it at its end)
 #
@@ -149,8 +151,9 @@ begin
 jsok "$TMP/b.json" 'd["ok"] is True and isinstance(d["result"]["boost"], dict) and d["result"]["boost"]["boost"] == 1 and d["result"]["boost"]["epp"] == "balance_performance" and d["result"]["boost"]["epp_locked"] is False' \
     "begin: the boost block (boost 1, EPP balance_performance, not locked)"
 jsok "$TMP/b.json" '[(c["core"], c["max_mhz"], c["top_mhz"], c["min_mhz"]) for c in d["result"]["boost"]["cores"]] == [(i, 5053, 5053, 2983) for i in range(8)]' "begin: the 8 cores' highest clock 5053 MHz (top 5053, lowest 2983)"
-jsok "$TMP/b.json" 'd["result"]["limits"] is None and d["result"]["limits_why"] == "not in this build yet" and "start" in d["result"] and d["result"]["kept_on_disk"] is True' \
-    "begin: \"limits\":null, \"limits_why\":\"not in this build yet\", and A's members as before"
+jsok "$TMP/b.json" 'd["result"]["limits"] is None and d["result"]["limits_code"] == "limits-unreadable" and "PM table" in d["result"]["limits_why"] and "start" in d["result"] and d["result"]["kept_on_disk"] is True' \
+    "begin without a PM table: \"limits\":null, limits_code limits-unreadable (the why names the PM table), and A's members as before"
+[ -z "$(recv lim_start)" ] && [ -z "$(recv lim_cur)" ] && ok "... and the record has no limits tier" || { bad "a limits tier without start values"; rec; }
 [ "$(recv boost_start)" = 1 ] && [ "$(recv touched)" = "-" ] && [ "$(recv max_start)" = "0:5053000,1:5053000,2:5053000,3:5053000,4:5053000,5:5053000,6:5053000,7:5053000" ] \
     && [ "$(recv epp_start | tr ',' '\n' | grep -c ':balance_performance$')" = 16 ] && [ "$(recv write_kind)" = "-" ] && [ "$(recv pstools)" = "-" ] \
     && ok "the record holds the boost tier: boost_start 1, the 16 policies' EPP, the 8 highest clocks, touched -, write_kind -, pstools -" || { bad "the record after begin"; rec; }
@@ -336,10 +339,10 @@ jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: r
 [ "$(tail -n +$((n0 + 1)) "$LOG" | grep -c 'rsmu_cmd	0x06')" = 0 ] && [ "$(co_of 4)" = -20 ] && ok "no CO written (bcp_co_touched is 0): Core 4 stays at the other program's -20" || { bad "a CO write in a boost-only session's return"; tail -n +$((n0 + 1)) "$LOG"; }
 driver
 
-echo "== limits-not-yet"
+echo "== limits-unreadable (Task 11: no PM table in the made-up driver, so no start values)"
 begin; n0=$(nlines)
 ask "{\"method\":\"cpu_limits_set\",\"session\":\"$TOKEN\",\"ppt_w\":120}" >"$TMP/l.json"
-jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "not-yet" and "comes with the limits step of this build" in d["error"]' "cpu_limits_set: not-yet"
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "limits-unreadable" and "no limits part" in d["error"]' "cpu_limits_set without start values: limits-unreadable"
 [ "$(nlines)" = "$n0" ] && ok "... nothing written" || bad "cpu_limits_set wrote"
 ask '{"method":"cpu_boost_set","session":"0123456789abcdef0123456789abcdef","boost":false}' >"$TMP/s.json"
 jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "no-session"' "cpu_boost_set naming another session: no-session (A's check)"
@@ -728,6 +731,310 @@ if [ -n "$DPID" ]; then   # a bounded stop of OUR service (recorded PID only)
     wait "$DPID" 2>/dev/null; DPID=
 fi
 stop; rm -f "$ST"/cpu-*; fresh
+
+# ======================================================================================================== chain D Task 11: the PBO limits
+# The made-up PM table: tests/fake_hw_d.c's limit handler rewrites the four LIMIT floats of ROOT's pm_table (C's indexes: PPT 2,
+# TDC 8, EDC 61, Tctl 10) when a limit is stored, so chain C's reader decodes what the made-up SMU stored. The service's reads
+# are counted through its test hook (SRS_TEST_CPUTUNE_PMLOG: one line per real table read; the made-up driver logs no reads).
+PMT=$SMU/pm_table
+PMLOG=$TMP/pmreads.log
+pmtab() {   # pmtab PPT TDC EDC TCTL [VERSION]: 426 floats (0x6A8 bytes); VCORE / PPT / hotspot sane, the four limits at C's indexes
+    python3 -I - "$PMT" "$SMU/pm_table_version" "$1" "$2" "$3" "$4" "${5:-0x540104}" <<'EOF'
+import struct, sys
+t = [0.0] * 426
+t[3], t[11], t[271], t[275] = 45.0, 52.0, 1.10, 1.10
+t[2], t[8], t[61], t[10] = (float(x) for x in sys.argv[3:7])
+open(sys.argv[1], "wb").write(struct.pack("<426f", *t))
+open(sys.argv[2], "wb").write(struct.pack("<I", int(sys.argv[7], 0)))
+EOF
+}
+pmv() { python3 -I -c 'import struct, sys
+t = struct.unpack("<426f", open(sys.argv[1], "rb").read()[:1704])
+v = t[{"ppt": 2, "tdc": 8, "edc": 61, "tctl": 10}[sys.argv[2]]]
+print(int(v) if v == int(v) else v)' "$PMT" "$1" 2>/dev/null; }
+alllim() { echo "$(pmv ppt) $(pmv tdc) $(pmv edc) $(pmv tctl)"; }
+is_alllim() { [ "$(alllim)" = "$1" ]; }
+lset() { ask "{\"method\":\"cpu_limits_set\",\"session\":\"$TOKEN\",$1}" >"$TMP/l.json"; }
+lsets_since() { tail -n +$(($1 + 1)) "$LOG" | grep -E '	status 0x[0-9A-F]+ (set|ignored|busy) (ppt|tdc|edc|tctl) '; }
+pmreads() { if [ -f "$PMLOG" ]; then wc -l <"$PMLOG"; else echo 0; fi; }
+lstart() { rm -f "$PMLOG"; start SRS_TEST_CPUSEE_PM_MIN_MS=0 SRS_TEST_CPUTUNE_PMLOG="$PMLOG" "$@"; }   # [ENV=VALUE...]: the limiter's second shortened (test hook)
+lfresh() { stop; fresh; rm -f "$ST"/cpu-*; pmtab 88 75 150 89; }
+S88="88 75 150 89"
+
+echo "== (Task 11) status-limits: before the first begin"
+lfresh; lstart || exit 1
+status
+jsok "$TMP/st.json" '(L := d["result"]["cpu"]["limits"]) is not None and L["write"] == "ok" and L["why"] == "" and L["tjmax"] is None and L["tjmax_source"] == "not-read-yet" and L["start"] is None and L["cur"] is None and L["floor"] == {"ppt": 40, "tdc": 30, "edc": 40, "tctl": 60} and L["max"] == {"ppt": 1000, "tdc": 500, "edc": 500, "tctl": None}' \
+    "status: cpu.limits (write ok, tjmax null with tjmax_source not-read-yet, start / cur null, the floors in code, the administrator's maxima: Tctl no line = null)"
+jsok "$TMP/st.json" '(c := d["result"]["capabilities"]) is not None and "cpu-limits-tune-v1" in c and c.index("cpu-limits-tune-v1") == c.index("cpu-boost-tune-v1") + 1 and d["result"]["protocol_minor"] >= 9' "caps: cpu-limits-tune-v1 right after cpu-boost-tune-v1; protocol_minor >= 9"
+[ "$(pmreads)" = 0 ] && ok "status read no PM table" || bad "status read the PM table ($(pmreads))"
+
+echo "== (Task 11) begin-lim: the limits block from the PM table (PPT 88 W, TDC 75 A, EDC 150 A, Tctl 89 C)"
+begin
+jsok "$TMP/b.json" '(L := d["result"]["limits"]) is not None and d["ok"] is True and (L["ppt"], L["tdc"], L["edc"], L["tctl"]) == (88, 75, 150, 89) and L["tjmax"] is None and L["tjmax_source"] == "none" and d["result"]["limits_code"] is None and d["result"]["limits_why"] == ""' \
+    "begin: limits {ppt 88, tdc 75, edc 150, tctl 89}, tjmax null (no fused field: R-10), limits_code null"
+jsok "$TMP/b.json" '(L := d["result"]["limits"]) is not None and L["max"] == {"ppt": 1000, "tdc": 500, "edc": 500, "tctl": 89} and L["floor"] == {"ppt": 40, "tdc": 30, "edc": 40, "tctl": 60} and L["read_only"] == []' \
+    "begin: max (Tctl = its start value, as no fused maximum is read), floor, nothing read-only"
+[ "$(recv lim_start)" = "88,75,150,89" ] && [ "$(recv lim_cur)" = "88,75,150,89" ] && [ "$(recv touched)" = "-" ] && ok "the record holds the limits tier: lim_start = lim_cur = 88,75,150,89; touched -" || { bad "the record after begin"; rec; }
+[ "$(pmreads)" = 2 ] && ok "lim-tjmax-once (H2): the begin made ONE limits read (two agreeing real table reads) and no other" || bad "PM reads at begin: $(pmreads)"
+status
+jsok "$TMP/st.json" '(L := d["result"]["cpu"]["limits"]) is not None and L["tjmax_source"] == "none" and L["tjmax"] is None and L["start"] == {"ppt": 88, "tdc": 75, "edc": 150, "tctl": 89} and L["cur"] == L["start"]' "status in the session: tjmax_source none, start = cur = the begin's values"
+[ "$(pmreads)" = 2 ] && ok "lim-tjmax-once: a status request makes no PM read" || bad "status read the PM table: $(pmreads)"
+
+echo "== (Task 11) lim-set-ok: PPT 120"
+n0=$(nlines)
+lset '"ppt_w":120'
+jsok "$TMP/l.json" 'd["ok"] is True and d["result"]["limits"] == {"ppt": 120, "tdc": 75, "edc": 150, "tctl": 89}' "PPT 120: ok; all four limits read back (120, 75, 150, 89)"
+[ "$(lsets_since "$n0" | wc -l)" = 1 ] && lsets_since "$n0" | grep -q 'status 0x01 set ppt 120' && ok "one limit set line: set ppt 120" || { bad "the limit set lines"; lsets_since "$n0"; }
+[ "$(alllim)" = "120 75 150 89" ] && ok "the made-up PM table reads PPT 120 (the others unchanged)" || bad "PM table after the set: $(alllim)"
+t=$(recv touched)
+case ",$t," in *,lim,*) ok "record: touched has lim ($t)";; *) bad "touched lacks lim: $t";; esac
+[ "$(recv lim_cur)" = "120,75,150,89" ] && [ "$(recv lim_start)" = "88,75,150,89" ] && [ "$(recv write_kind)" = lim ] && [ "$(recv write_what)" = "ppt:120" ] \
+    && ok "record: lim_cur 120,75,150,89, lim_start unchanged, write_kind lim, write_what ppt:120 (the applied write)" || { bad "record after the set"; rec; }
+[ -z "$(tail -n +$((n0 + 1)) "$LOG" | grep 'rsmu_cmd' | grep -vE '	0x5[6-9] arg ')" ] && ok "no SMU message but the limit set (no \"get\" message: the read-back is the PM table)" || { bad "another SMU message during the set"; tail -n +$((n0 + 1)) "$LOG" | grep rsmu_cmd; }
+r1=$(pmreads)
+status
+[ "$(pmreads)" = "$r1" ] && ok "lim-tjmax-once: a status request between sets makes no PM read" || bad "status between sets read the PM table"
+mv "$PMT" "$PMT.real"; mkfifo "$PMT"                       # a trap: anything that opens pm_table now blocks (no writer)
+timeout 10 $CL ask "$SOCK" '{"method":"status"}' >"$TMP/st2.json" 2>/dev/null; rc=$?
+exec 8<>"$PMT"; exec 8>&-                                   # release a reader if there was one (a read-write open never blocks)
+rm -f "$PMT"; mv "$PMT.real" "$PMT"
+[ $rc = 0 ] && jsok "$TMP/st2.json" 'd["ok"] is True and d["result"]["cpu"]["limits"]["cur"]["ppt"] == 120' "lim-tjmax-once: with pm_table a FIFO trap, status still answers at once (it never opens the table)" || bad "status blocked on the pm_table trap (rc $rc)"
+mv "$PMT" "$PMT.real"; mkfifo "$PMT"
+: >"$TMP/lim-pmlog"
+timeout 10 env LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$TMP/limits-smu.log" SRS_TEST_CPUTUNE_PMLOG="$TMP/lim-pmlog" "$BIN" --limits >"$TMP/limits.out" 2>&1; rc=$?
+exec 8<>"$PMT"; exec 8>&-
+rm -f "$PMT"; mv "$PMT.real" "$PMT"
+[ $rc = 0 ] && [ ! -s "$TMP/lim-pmlog" ] && grep -q 'cpu-tctl-max' "$TMP/limits.out" && ! grep -qE 'ryzen_smu|pm_table|rsmu_cmd|smu_args' "$TMP/limits-smu.log" 2>/dev/null \
+    && ok "lim-tjmax-once: the --limits process with pm_table a FIFO trap: exits 0 at once, no PM read, no SMU file opened" || { bad "--limits (rc $rc)"; cat "$TMP/limits.out"; cat "$TMP/limits-smu.log" 2>/dev/null | head; }
+grep -q 'only lower' "$TMP/limits.out" && ok "--limits says Tctl is only lowered from its start value (no fused maximum is read)" || { bad "--limits Tctl line"; grep -i tctl "$TMP/limits.out"; }
+: >"$TMP/ctl.log"   # the control: the same shim DOES log a write to a ROOT-PREFIXED SMU file (the service's own paths), so the checks above can fail
+env LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$TMP/ctl.log" SRS_TEST_SYSFS_ROOT="$R" python3 -I -c 'import os, sys
+fd = os.open(sys.argv[1], os.O_WRONLY); os.write(fd, bytes(24)); os.close(fd)' "$SMU/smu_args" 2>/dev/null   # (one process opens and writes: the shim tracks the fd)
+grep -q 'smu_args' "$TMP/ctl.log" && ok "... control: a planted write to the root-prefixed smu_args IS in the made-up SMU log" || { bad "control: the planted root-prefixed SMU write was not logged"; cat "$TMP/ctl.log"; }
+n0=$(nlines)
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is True' "end: returned true"
+[ "$(alllim)" = "$S88" ] && lsets_since "$n0" | grep -q 'set ppt 88' && [ "$(lsets_since "$n0" | wc -l)" = 1 ] && ok "end: PPT written back to 88 (one limit write: only the one that differs); every limit at its start" || { bad "after end: $(alllim)"; lsets_since "$n0"; }
+status
+jsok "$TMP/st.json" '[k["kind"] for k in d["result"]["cpu"]["last_return"]["kinds"]] == ["co", "lim", "boost"] and all(k["ok"] for k in d["result"]["cpu"]["last_return"]["kinds"]) and d["result"]["cpu"]["last_return"]["kinds"][1].get("skipped") is None' \
+    "last_return.kinds: co, lim (ok, not skipped), boost - in that order"
+no_rec && ok "the record is gone" || { bad "the record stayed"; rec; }
+
+echo "== (Task 11) lim-not-touched: a session with the limits tier but no limit write"
+begin; n0=$(nlines)
+cend
+[ -z "$(lsets_since "$n0")" ] && ok "no limit write at end" || bad "a limit write in a session that changed none"
+status
+jsok "$TMP/st.json" '(k := d["result"]["cpu"]["last_return"]["kinds"]) is not None and [x["kind"] for x in k] == ["co", "lim", "boost"] and k[1].get("skipped") is True' "last_return: lim skipped (not touched)"
+
+echo "== (Task 11) lim-no-tjmax / lim-lower-tctl: Tctl only lower than its start value (89 C)"
+begin; n0=$(nlines)
+lset '"tctl_c":89'
+jsok "$TMP/l.json" 'd["ok"] is True and d["result"]["limits"]["tctl"] == 89' "Tctl 89 (its start value): ok"
+[ -z "$(lsets_since "$n0")" ] && ok "... nothing written (already at that value)" || bad "a write for the value it already had"
+lset '"tctl_c":85'
+jsok "$TMP/l.json" 'd["ok"] is True and d["result"]["limits"]["tctl"] == 85' "Tctl 85: ok"
+lset '"tctl_c":80'
+jsok "$TMP/l.json" 'd["ok"] is True and d["result"]["limits"]["tctl"] == 80' "Tctl 80: ok (lower)"
+[ "$(pmv tctl)" = 80 ] && ok "the made-up PM table reads Tctl 80" || bad "Tctl reads $(pmv tctl)"
+n1=$(nlines)
+lset '"tctl_c":90'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "outside-limits" and "only lower than the start value" in d["error"] and "89" in d["error"]' "Tctl 90: outside-limits, \"only lower than the start value\" (89 C)"
+[ "$(nlines)" = "$n1" ] && ok "... nothing written" || bad "a write for Tctl 90"
+lset '"tctl_c":89'
+jsok "$TMP/l.json" 'd["ok"] is True and d["result"]["limits"]["tctl"] == 89' "Tctl back to its start value 89: allowed"
+cend
+jsok "$TMP/e.json" 'd["result"]["returned"] is True' "end: returned"
+
+echo "== (Task 11) lim-floor and the administrator's maximum"
+begin; n0=$(nlines)
+lset '"ppt_w":39'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "outside-limits" and "lowest 40 W" in d["error"]' "PPT 39: outside-limits, \"lowest 40 W\""
+lset '"tdc_a":501'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "outside-limits" and "highest 500 A" in d["error"]' "TDC 501: outside-limits, \"highest 500 A\" (the default maximum)"
+lset '"ppt_w":120,"edc_a":39'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "outside-limits" and "EDC" in d["error"]' "PPT 120 + EDC 39 in one request: refused before ANY write"
+[ "$(nlines)" = "$n0" ] && ok "... nothing written by the three refusals" || { bad "a refused request wrote"; lsets_since "$n0"; }
+cend
+
+echo "== (Task 11) lim-agreement-v1: limit writes need the agreement of this build"
+begin
+printf 'cpu_agreement = 1\n' >| "$CPUC"
+n0=$(nlines)
+lset '"ppt_w":120'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "no-cpu-agreement"' "agreement version 1 in cpu.conf: cpu_limits_set refused (no-cpu-agreement)"
+[ "$(nlines)" = "$n0" ] && ok "... nothing written" || bad "a write under agreement 1"
+printf 'cpu_agreement = %s\n' "$V" >| "$CPUC"
+cend
+
+echo "== (Task 11) lim-high-legal (M16): a PPT limit of 1000 W decodes; 1000 -> 990 -> back"
+lfresh; pmtab 1000 75 150 89; lstart || exit 1
+begin
+jsok "$TMP/b.json" 'd["result"]["limits"]["ppt"] == 1000' "begin: PPT 1000 W read (C's range covers it)"
+lset '"ppt_w":990'
+jsok "$TMP/l.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 990' "PPT 990: set and read back"
+[ "$(pmv ppt)" = 990 ] && ok "the made-up PM table reads 990" || bad "PPT reads $(pmv ppt)"
+cend
+jsok "$TMP/e.json" 'd["result"]["returned"] is True' "end: returned"
+[ "$(pmv ppt)" = 1000 ] && ok "PPT back at 1000" || bad "PPT after end: $(pmv ppt)"
+
+echo "== (Task 11) lim-pm-unknown-version: a PM table version SRS does not know"
+lfresh; pmtab 88 75 150 89 0x540105; lstart || exit 1
+begin
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"] is None and d["result"]["limits_code"] == "limits-unreadable" and "0x540105" in d["result"]["limits_why"] and isinstance(d["result"]["boost"], dict)' \
+    "begin: the session opens (CO, boost) with limits null, limits-unreadable naming version 0x540105"
+[ "$(pmreads)" = 0 ] && ok "... and the table itself was never read (the version gate comes first: no SMU transfer)" || bad "the table was read: $(pmreads)"
+n0=$(nlines)
+lset '"ppt_w":120'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "limits-unreadable"' "cpu_limits_set: limits-unreadable"
+[ -z "$(lsets_since "$n0")" ] && ok "... no set line" || bad "a limit set on an unknown table"
+cend
+
+echo "== (Task 11) lim-ignored: the SMU says OK and stores nothing"
+lfresh; lstart FAKE_SYSFS_FAULT=smu-lim-ignore || exit 1
+begin; lset '"ppt_w":120'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "readback-mismatch" and d["returned"] is True and {"what": "ppt", "want": 120, "got": 88} in d["differs"]' "readback-mismatch, returned:true, differs names PPT (want 120, got 88)"
+[ "$(alllim)" = "$S88" ] && ok "every limit at its start value" || bad "limits: $(alllim)"
+lset '"ppt_w":120'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "no-session"' "the session is gone (no-session)"
+no_rec && ok "the record is gone" || bad "the record stayed"
+
+echo "== (Task 11) lim-clamp (owner Q-D3): a firmware clamp is a mismatch"
+lfresh; lstart FAKE_SYSFS_FAULT=smu-lim-clamp:ppt:200 || exit 1
+begin; lset '"ppt_w":300'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "readback-mismatch" and {"what": "ppt", "want": 300, "got": 200} in d["differs"] and d["returned"] is True' "PPT 300 stored as 200: readback-mismatch (want 300, got 200), returned"
+[ "$(alllim)" = "$S88" ] && ok "PPT written back to 88" || bad "limits: $(alllim)"
+
+echo "== (Task 11) lim-wrong-field (H1): the value lands in TDC"
+lfresh; lstart FAKE_SYSFS_FAULT=smu-lim-wrong-field-once || exit 1
+begin; n0=$(nlines); lset '"ppt_w":120'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "readback-mismatch" and {"what": "tdc", "want": 75, "got": 120} in d["differs"] and d["returned"] is True' "readback-mismatch names TDC (want 75, got 120: a limit SRS did not ask for), returned:true"
+[ "$(alllim)" = "$S88" ] && lsets_since "$n0" | grep -q 'set tdc 75' && ok "after the return TDC reads its START value 75: the return wrote TDC though SRS never asked for it" || { bad "after the wrong field: $(alllim)"; lsets_since "$n0"; }
+
+echo "== (Task 11) lim-out-of-range (#47): a read-back outside the PM table's range is \"not read\", never a match"
+lfresh; lstart FAKE_SYSFS_FAULT=smu-lim-wrong-field-once || exit 1
+begin; n0=$(nlines); lset '"edc_a":140'   # the value lands in Tctl: 140 C, above the THM limit row's top (115), so C's reader marks it out of range
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "readback-mismatch" and {"what": "tctl", "want": 89, "got": None} in d["differs"] and {"what": "edc", "want": 140, "got": 150} in d["differs"] and d["returned"] is True' \
+    "readback-mismatch: Tctl not read (got null: out of range), EDC want 140 got 150; returned:true"
+[ "$(alllim)" = "$S88" ] && lsets_since "$n0" | grep -q 'set tctl 89' && ok "the return wrote Tctl back to 89 (an unreadable limit counts as differing); every limit at its start" || { bad "after the out-of-range read-back: $(alllim)"; lsets_since "$n0"; }
+
+echo "== (Task 11) lim-foreign-args: another program's argument lands before SRS's command"
+lfresh; lstart || exit 1
+c0=$(grep -c 'smu_args' "$LOG"); begin; nb=$(( $(grep -c 'smu_args' "$LOG") - c0 )); cend; stop
+lfresh; lstart FAKE_SYSFS_FAULT=smu-foreign-args-after-$((nb + 1)):0x00030D40 || exit 1   # 200 000 mW = 200 W, on the command after the begin's
+begin; n0=$(nlines); lset '"ppt_w":120'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "readback-mismatch" and {"what": "ppt", "want": 120, "got": 200} in d["differs"] and d["returned"] is True' "readback-mismatch naming PPT (want 120, got 200: the other program's value), returned"
+tail -n +$((n0 + 1)) "$LOG" | grep -q 'foreign ok' && ok "... the foreign argument did land (the fault fired)" || bad "the foreign argument did not land (nb $nb)"
+[ "$(alllim)" = "$S88" ] && ok "every limit reads its start value" || bad "limits: $(alllim)"
+
+echo "== (Task 11) lim-tool-ask-again (M13): every limit change asks again while the SMU program runs"
+lfresh; lstart || exit 1
+mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+begin '"ignore_smu_tool":true'
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 88' "begin beside ZenTune with ignore_smu_tool: the limits block"
+n0=$(nlines)
+lset '"ppt_w":120'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "smu-tool-running" and "ZenTune" in d["error"] and "can restart the PC at once" in d["error"]' "without the flag: smu-tool-running naming ZenTune, \"can restart the PC at once\""
+[ "$(nlines)" = "$n0" ] && ok "... nothing written" || bad "a write without the flag"
+lset '"ppt_w":120,"ignore_smu_tool":true'
+jsok "$TMP/l.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 120' "with ignore_smu_tool: it runs"
+lset '"ppt_w":110'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "smu-tool-running"' "the next limit change asks again"
+cend; rm -rf "$R/proc/4242"
+[ "$(alllim)" = "$S88" ] && ok "end: every limit back" || bad "limits: $(alllim)"
+
+echo "== (Task 11) lim-read-only-family: Granite Ridge"
+lfresh; echo 23 >"$SMU/codename"; lstart || exit 1
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["limits"]["write"] == "read-only" and d["result"]["cpu"]["limits"]["why"] != ""' "status: limits.write read-only, with a reason"
+begin
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "cpu-read-only"' "begin: cpu-read-only (A's write gate), so no limits part exists"
+n0=$(nlines)
+ask '{"method":"cpu_limits_set","session":"0123456789abcdef0123456789abcdef","ppt_w":120}' >"$TMP/l.json"
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "no-session"' "cpu_limits_set: no-session"
+[ -z "$(lsets_since "$n0")" ] && ok "no limit set line on Granite Ridge" || bad "a limit set on Granite Ridge"
+echo 20 >"$SMU/codename"
+
+echo "== (Task 11) lim-limiter: the PM table's once-a-second limiter as shipped (no test shortening): only real reads count"
+lfresh; rm -f "$PMLOG"; start SRS_TEST_CPUTUNE_PMLOG="$PMLOG" || exit 1
+begin
+jsok "$TMP/b.json" 'd["result"]["limits"]["ppt"] == 88' "begin under the 1 s limiter: the limits block"
+ask '{"method":"cpu_pm_read"}' >"$TMP/pm.json"    # chain C's reader fills the shared one-second slot just before the set
+r0=$(pmreads); t0=$(date +%s%N)
+lset '"ppt_w":120,"tdc_a":80'
+t1=$(date +%s%N)
+jsok "$TMP/l.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 120 and d["result"]["limits"]["tdc"] == 80' "PPT 120 + TDC 80 under the 1 s limiter: both set and read back from REAL reads"
+[ "$(pmreads)" -ge $((r0 + 4)) ] && [ $(( (t1 - t0) / 1000000 )) -ge 1500 ] && ok "... each read-back waited for fresh tables: $(( $(pmreads) - r0 )) real reads, $(( (t1 - t0) / 1000000 )) ms" || bad "the read-back did not wait for real reads ($(( $(pmreads) - r0 )) reads, $(( (t1 - t0) / 1000000 )) ms)"
+cend
+jsok "$TMP/e.json" 'd["result"]["returned"] is True' "end under the 1 s limiter: returned"
+[ "$(alllim)" = "$S88" ] && ok "every limit back" || bad "limits: $(alllim)"
+
+echo "== (Task 11) gui-dies-all-kinds (M2): CO -> PPT -> Tctl -> highest clock -> boost, no client request"
+lfresh; lstart SRS_BURNERD_TEST_HEARTBEAT_MS=1000 || exit 1
+begin; cset 3 -28; lset '"ppt_w":120'; lset '"tctl_c":80'; bset '"boost":false'; bset '"max_mhz":4000,"core":2'
+jsok "$TMP/s.json" 'd["ok"] is True' "the five changes are in (CO, PPT, Tctl, boost, highest clock)"
+n0=$(nlines)
+co3() { [ "$(co_of 3)" = -10 ]; }
+waitfor 3 is_boost 1 && waitfor 3 co3 && waitfor 3 is_allmax "$S5053" && waitfor 3 is_alllim "$S88" && ok "within 3 s: CO -10, PPT 88, Tctl 89, boost 1, every highest clock at its start" || bad "gui dies: $(co_of 3) / $(alllim) / $(rd boost) / $(allmax)"
+order "the watchdog's log order: CO -> PPT -> Tctl -> highest clock -> boost" "$n0" 'rsmu_cmd	0x06' 'set ppt 88' 'set tctl 89' 'policy2/scaling_max_freq	5053000	ok' 'cpufreq/boost	1	ok'
+waitfor 3 no_rec
+status
+jsok "$TMP/st.json" '[k["kind"] for k in d["result"]["cpu"]["last_return"]["kinds"]] == ["co", "lim", "boost"] and all(k["ok"] for k in d["result"]["cpu"]["last_return"]["kinds"])' "last_return.kinds: co, lim, boost - all ok, in that order"
+
+echo "== (Task 11) return-fails-limits: a limit that cannot be put back does not block the other kinds"
+lfresh; lstart FAKE_SYSFS_FAULT=smu-lim-ignore-after-1 || exit 1
+begin; cset 3 -28; lset '"ppt_w":120'; bset '"boost":false'
+jsok "$TMP/l.json" 'd["ok"] is True' "PPT 120 is in (the first limit set works)"
+cend
+jsok "$TMP/e.json" 'd["ok"] is True and d["result"]["returned"] is False and "restart the PC" in d["result"]["why"]' "end: returned false, \"restart the PC\""
+status
+jsok "$TMP/st.json" '(k := d["result"]["cpu"]["last_return"]["kinds"]) is not None and [x["kind"] for x in k] == ["co", "lim", "boost"] and k[0]["ok"] is True and k[1]["ok"] is False and "why" in k[1] and k[2]["ok"] is True' "last_return.kinds: co ok, lim ok:false (with a why), boost ok"
+[ "$(co_of 3)" = -10 ] && [ "$(rd boost)" = 1 ] && [ "$(pmv ppt)" = 120 ] && ok "CO and boost are back; PPT still 120 (the made-up SMU ignores the return's writes)" || bad "after the failed limit return: $(co_of 3) / $(rd boost) / $(pmv ppt)"
+stop; rm -f "$ST"/cpu-*
+
+echo "== (Task 11) restart-new-boot-all-kinds: earlier_boot names CO, the limits and boost; nothing is written at start"
+lfresh; lstart || exit 1
+begin; cset 3 -28; lset '"ppt_w":120'; bset '"boost":false'
+crash; newboot
+driver; cpufreq; pmtab 88 75 150 89   # the PC restarted: the made-up SMU, cpufreq and PM table are back at their start values
+: >"$LOG"
+lstart || exit 1
+status
+jsok "$TMP/st.json" '(e := d["result"]["cpu"]["earlier_boot"]) is not None and e["core"] == 3 and e["co"] == -28 and e["limits"]["start"] == {"ppt": 88, "tdc": 75, "edc": 150, "tctl": 89} and e["limits"]["cur"]["ppt"] == 120 and e["limits"]["touched"] is True and e["boost"]["cur"]["boost"] == 0 and e["boost"]["touched"][:3] == ["co", "lim", "boost"]' \
+    "earlier_boot: Core 3 at -28 (A's), limits start 88 / cur PPT 120 (touched), boost cur 0 (D's)"
+[ "$(nlines)" = 0 ] && [ "$(pmreads)" = 0 ] && ok "nothing written and no PM read at start" || { bad "a write or a PM read at start"; cat "$LOG"; }
+begin
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 88' "the next begin opens normally (limits from the PM table: 88)"
+cend; stop; rm -f "$ST"/cpu-*
+
+echo "== (Task 11) restart-same-boot-lim: a SIGKILL after a limit change; the same boot brings the limits tier back and the watchdog returns it"
+lfresh; lstart SRS_BURNERD_TEST_HEARTBEAT_MS=3000 || exit 1
+begin; lset '"ppt_w":120'; lset '"tctl_c":80'
+crash
+lstart SRS_BURNERD_TEST_HEARTBEAT_MS=3000 || exit 1
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["session"]["state"] == "open" and d["result"]["cpu"]["limits"]["start"] == {"ppt": 88, "tdc": 75, "edc": 150, "tctl": 89} and d["result"]["cpu"]["limits"]["cur"] == {"ppt": 120, "tdc": 75, "edc": 150, "tctl": 80}' \
+    "the same-boot restart: the session is back with its limits tier (start 88 / 89, cur 120 / 80)"
+waitfor 10 is_alllim "$S88" && waitfor 3 no_rec && ok "no heartbeat: the watchdog puts PPT and Tctl back (read from the restored tier), the record is gone" || bad "restart-same-boot-lim: $(alllim)"
+stop; rm -f "$ST"/cpu-*
+
+echo "== (Task 11) restart-same-boot-older-record (M3): a record without the limits tier (as a build before Task 11 wrote it)"
+stop; fresh; rm -f "$ST"/cpu-*; rm -f "$PMT" "$SMU/pm_table_version"; lstart SRS_BURNERD_TEST_HEARTBEAT_MS=3000 || exit 1
+begin; cset 3 -28; bset '"boost":false'
+[ -z "$(recv lim_start)" ] && [ -n "$(recv boost_start)" ] && ok "the record: A's keys and the boost tier, no limits tier" || { bad "the record"; rec; }
+crash
+pmtab 120 75 150 89   # now the PM table is there (and PPT is not at 88): this build could read limits, but the record says SRS changed none
+n0=0; : >"$LOG"
+lstart SRS_BURNERD_TEST_HEARTBEAT_MS=3000 || exit 1
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["session"]["state"] == "open" and d["result"]["cpu"]["limits"]["start"] is None' "the same-boot restart restores the session (limits: none in it)"
+co3() { [ "$(co_of 3)" = -10 ]; }
+waitfor 10 is_boost 1 && waitfor 3 co3 && waitfor 3 no_rec && ok "no heartbeat: CO and boost returned" || bad "older record: $(co_of 3) / $(rd boost)"
+[ -z "$(lsets_since 0)" ] && [ "$(pmv ppt)" = 120 ] && ok "no limit written (a kind SRS never touched is never written)" || { bad "a limit write for an older record"; lsets_since 0; }
+status
+jsok "$TMP/st.json" '[k["kind"] for k in d["result"]["cpu"]["last_return"]["kinds"]] == ["co", "boost"]' "last_return.kinds: co, boost (no lim entry: the session had no limits part)"
+stop; rm -f "$ST"/cpu-* "$PMT" "$SMU/pm_table_version"
 
 echo "== no-forbidden"
 stop

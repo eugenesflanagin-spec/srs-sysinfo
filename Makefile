@@ -164,10 +164,10 @@ $(NATIVE)/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDR
 # home folder), with srs-burnerd.socket and srs-burnerd.service; nothing switches them on but "srs-burnerd --setup".
 # (3.0: NVIDIA - burnerd_nvidia.c, burner_nvml.c, burner_nvplan.c; NVML and NVAPI are loaded at run time with dlopen, never
 # linked: -ldl for glibc older than 2.34. Untested on real NVIDIA cards)
-BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c tjson.c cpu_smu_msgs.c burnerd_cpu.c cpu_pm.c cpu_hwread.c burnerd_hwread.c cpu_pstate.c cpu_pstate_w.c
+BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c tjson.c cpu_smu_msgs.c burnerd_cpu.c cpu_pm.c cpu_hwread.c burnerd_hwread.c cpu_pstate.c cpu_pstate_w.c cpw_limits.c
 # (3.2: cpu_smu.c, the CPU's SMU read only - cpu_co_read - over cpu_topo.c; tjson.c is in BURNERD and in each test's own list)
-BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c burnerd_cpu.c cpu_pm.c cpu_hwread.c burnerd_hwread.c cpu_pstate.c cpu_pstate_w.c
-BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burnerd_session.h burnerd_boot.h burnerd_watch.h burnerd_nvidia.h burner_card.h burner_plan.h burner_nvplan.h burner_nvml.h burner_fan.h srs.h cpu_smu.h cpu_topo.h tjson.h cpu_agree.h cpu_smu_msgs.h burnerd_cpu.h cpu_pm.h cpu_hwread.h burnerd_hwread.h cpu_pstate.h
+BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burnerd_nvidia.c burner_card.c burner_plan.c burner_nvplan.c burner_nvml.c burner_fan.c cpu_smu.c cpu_topo.c cpu_smu_msgs.c burnerd_cpu.c cpu_pm.c cpu_hwread.c burnerd_hwread.c cpu_pstate.c cpu_pstate_w.c cpw_limits.c
+BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burnerd_session.h burnerd_boot.h burnerd_watch.h burnerd_nvidia.h burner_card.h burner_plan.h burner_nvplan.h burner_nvml.h burner_fan.h srs.h cpu_smu.h cpu_topo.h tjson.h cpu_agree.h cpu_smu_msgs.h burnerd_cpu.h cpu_pm.h cpu_hwread.h burnerd_hwread.h cpu_pstate.h cpw_limits.h
 BD_HARDEN  := -fstack-protector-strong -fstack-clash-protection -fPIE
 BD_LDHARD  := -pie -Wl,-z,relro,-z,now
 burnerd: $(NATIVE)/srs-burnerd

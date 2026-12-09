@@ -523,14 +523,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                 int r2 = bcp_record_ok(t, cw, sizeof cw);
                 if ((r2 != 0 && r2 != -1) || (r2 && !cw[0])) abort();
                 {   /* chain D's lines (Task 7): the same text read with D's ext registered - a trusted record names only kinds this build can return
-                       (never "lim"), CO first; nothing of D is kept for the next input */
+                       (Task 11: "lim" too, and only with the limits tier), CO first; nothing of D is kept for the next input */
                     unsigned kinds = 0xff;
                     char cw2[300] = "";
                     bcp_register_ext(&cpw_bcp_ext);
                     r2 = cpw_record_touched(t, &kinds, cw2, sizeof cw2);
                     bcp_register_ext(NULL);
-                    if ((r2 != 0 && r2 != -1) || (r2 && !cw2[0]) || (r2 == 0 && ((kinds & ~(unsigned)(CPW_K_CO | CPW_K_BOOST | CPW_K_EPP | CPW_K_MAX))))) abort();
+                    if ((r2 != 0 && r2 != -1) || (r2 && !cw2[0]) || (r2 == 0 && ((kinds & ~(unsigned)(CPW_K_CO | CPW_K_LIM | CPW_K_BOOST | CPW_K_EPP | CPW_K_MAX))))) abort();
                     if (r2 == -1 && kinds != 0) abort();
+                    if (r2 == 0 && (kinds & CPW_K_LIM) && (!strstr(t, "lim_start = ") || !strstr(t, "lim_cur = "))) abort();   /* (Task 11) lim only with its tier */
                 }
             }
             free(fmt);

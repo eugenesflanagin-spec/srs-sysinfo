@@ -20,6 +20,7 @@
 
 #define BD_PROTOCOL_MAJOR 1
 #define BD_PROTOCOL_MINOR 9         /* 1.9 (chain D, RQ-D1): cpu_boost_set (boost, EPP, the highest clock in the CPU session; cpu-boost-tune-v1;
+                                       Task 11, inside 1.9: cpu_limits_set, the PBO limits, cpu-limits-tune-v1, status "cpu" gains "limits";
                                        status "cpu" gains "boost" and "agreement_needed"; earlier_boot gains "boost"; last_return.kinds gains "boost");
                                        1.8 (4.0 chain C): cpu_pm_read, msr_read, umc_read, ec_read (the CPU hardware reads, READ only;
                                        cpu-pm-read-v1, umc-read-v1, msr-read-v1 (task 10), ec-read-v1 (task 11);

@@ -196,8 +196,8 @@ int bcp_test_stub_dispatched(void);
    in the SAME CPU session, through the extension points above (D's functions are appended to burnerd_cpu.c; with nothing registered
    A behaves byte for byte as before).
    begin        stores the kernel's power state (cpw_ps_read) as the boost tier's START RECORD, writes it to the record, answers
-                "boost":{...}|null (+ "boost_why") and "limits":null + "limits_why" (limits: Task 11). The session opens for CO
-                whatever the boost tier says.
+                "boost":{...}|null (+ "boost_why"), and the limits part (Task 11, below). The session opens for CO whatever the boost
+                tier says.
    cpu_boost_set  session, [boost] [epp] [max_mhz [core]] [ignore_pstate_tool]: the checks first (all items, before any write),
                 then per item (boost, EPP, highest clock; max_mhz without core = every core in order): the kind marked touched and
                 the record synced (nothing is written if that fails), the write, the WHOLE state read back and compared with
@@ -216,7 +216,22 @@ int bcp_test_stub_dispatched(void);
                 {"boost","epp","cores":[{"core","max_mhz"}]},"cur":(same),"epp_locked","epp_why"},"agreement_needed":N. D's own snapshot (taken at
                 the end of each hook, under cpu_mu); the power files are read at most once a second; start / cur are null unless A's session is
                 open or returning. earlier_boot gains "boost":null (A's record) | {"touched":[...],"start","cur","write"} (earlier hook).
-   return       the settle after SRS's own boost return fails closed when the nominal clock cannot be read (that try is not clean) */
+   return       the settle after SRS's own boost return fails closed when the nominal clock cannot be read (that try is not clean)
+   (Task 11, cpu-limits-tune-v1) the PBO limits in the same session, only beside the boost tier (they share its touched / write_kind /
+   write_what lines):
+   begin        one cpw_pm_limits (cpw_limits.c: chain C's reader under cs_smu_lock, two agreeing REAL reads) gives the four start limits;
+                the limits tier (lim_start, lim_cur) is written before any limit write. "limits":{ppt,tdc,edc,tctl,tjmax:null,
+                tjmax_source:"none",max,floor,read_only} | null + "limits_why" + "limits_code" (limits-read-only / limits-unreadable /
+                state-unwritable). No fused Tjmax is mapped (IR-16): Tctl only lower than its start value (R-10).
+   cpu_limits_set  session, [ppt_w] [tdc_a] [edc_a] [tctl_c] [ignore_smu_tool]: cpu_allowed (agreement v2), every check first (read-only,
+                outside the floor / cpu.conf maximum but the start value, Tctl above start, smu-tool-new, smu-tool-running asked again
+                before EVERY limit change, M13), then per limit (PPT, TDC, EDC, Tctl; one already at its value skipped): the tool locks,
+                touched += lim and the record synced, cs_smu_lim_set, all four read back (every 50 ms for up to 1 s, at least one whole
+                read); a difference in any of them or a set error is a safety stop (bcp_return_now; "differs":[{what,want,got}]).
+   the return   between A's CO pass and the clocks (owner M2): each limit whose READ value differs from its start, in order, each write
+                read back on all four; up to 3 tries; only the start values. last_return.kinds gains {"kind":"lim",...}.
+   status       "limits":{write,why,max,floor,tjmax:null,tjmax_source,start,cur}: no PM read; tjmax_source "not-read-yet" until the
+                first begin of this run, then "none". earlier_boot gains "limits" (touched, start, cur, write) or null */
 enum { CPW_K_CO = 1, CPW_K_LIM = 2, CPW_K_BOOST = 4, CPW_K_EPP = 8, CPW_K_MAX = 16 };   /* the touched kinds */
 /* (Task 7, carried Minor) two clocks in kHz differ: true when either was not READ (0 or less) or they are more than the tolerance apart */
 int cpw_khz_differs(long want, long got);

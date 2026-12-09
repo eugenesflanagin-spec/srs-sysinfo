@@ -126,8 +126,9 @@ SRS_ONLY_METHODS = [
     ("msr_read", {}, "msr-read-v1"),
     ("umc_read", {"channel": 0}, "umc-read-v1"),
     ("ec_read", {}, "ec-read-v1"),
-    # chain D (protocol 1.9; cpu_limits_set and its word cpu-limits-tune-v1 follow with the limits step)
+    # chain D (protocol 1.9): cpu_boost_set; cpu_limits_set (Task 11, the PBO limits in the same session)
     ("cpu_boost_set", {"session": "0" * 32, "boost": False}, "cpu-boost-tune-v1"),
+    ("cpu_limits_set", {"session": "0" * 32, "ppt_w": 120}, "cpu-limits-tune-v1"),
 ]
 
 

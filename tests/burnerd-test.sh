@@ -625,8 +625,8 @@ cmp -s "$LIMF" "$TMP/limits.keep2" && ok "limits.conf stays byte-identical (cmp)
 # -- set-tctl-parse-bound (H2)
 rm -f "$CPUC"
 "$BIN" --set-limit cpu-tctl-max=90 >"$TMP/c1" 2>&1; rc=$?
-[ $rc = 0 ] && [ "$(dline tctl)" = "cpu_tctl_max = 90" ] && grep -q "never allows Tctl above the CPU's fused maximum; it reads it when a CPU session begins" "$TMP/c1" && ! grep -q "RAISE\|i-accept" "$TMP/c1" \
-    && ok "set-tctl-parse-bound: cpu-tctl-max=90 is accepted without the risk flag and says the fused maximum is read when a CPU session begins" || { bad "tctl 90: exit $rc"; cat "$TMP/c1" "$CPUC"; }
+[ $rc = 0 ] && [ "$(dline tctl)" = "cpu_tctl_max = 90" ] && grep -q "only lower than its value when the session begins (SRS reads no fused maximum)" "$TMP/c1" && ! grep -q "RAISE\|i-accept" "$TMP/c1" \
+    && ok "set-tctl-parse-bound: cpu-tctl-max=90 is accepted without the risk flag and says a session sets Tctl only lower than its start value (no fused maximum is read; Task 11)" || { bad "tctl 90: exit $rc"; cat "$TMP/c1" "$CPUC"; }
 "$BIN" --set-limit cpu-tctl-max=115 >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(dline tctl)" = "cpu_tctl_max = 115" ] && ok "=115 (the parse bound) is accepted" || bad "tctl 115: exit $rc"
 "$BIN" --set-limit cpu-tctl-max=90 >/dev/null 2>&1
@@ -652,6 +652,11 @@ if [ -f "$SHIM" ]; then
     # the control: the same shim DOES log an SMU access when something reads the driver (proves the log can fail)
     : >"$DL"; env LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$DR" FAKE_SYSFS_LOG="$DL" SRS_TEST_SYSFS_ROOT="$DR" cat /sys/kernel/ryzen_smu_drv/codename >/dev/null 2>&1
     [ -s "$DL" ] && grep -q 'ryzen_smu' "$DL" && ok "... control: the shim's log does record an open of the made-up ryzen_smu files" || bad "H2 control: the shim logged nothing for an SMU open"
+    # (D Task 11, the Task 5 obligation) a second control on a ROOT-PREFIXED path, as the service and --set-limit spell them: a planted write
+    # to the made-up smu_args under the same shim IS logged, so "no ryzen_smu line" above cannot pass because such paths go unlogged
+    : >"$DL"; env LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$DR" FAKE_SYSFS_LOG="$DL" SRS_TEST_SYSFS_ROOT="$DR" python3 -I -c 'import os, sys
+fd = os.open(sys.argv[1], os.O_WRONLY); os.write(fd, bytes(24)); os.close(fd)' "$DR/sys/kernel/ryzen_smu_drv/smu_args" >/dev/null 2>&1
+    grep -q 'ryzen_smu_drv/smu_args' "$DL" && ok "... control: a planted write to the root-prefixed smu_args IS in the shim's log" || bad "H2 control: a planted root-prefixed SMU write was not logged"
     rm -f "$CPUC"
 else bad "H2: $SHIM is missing (make test-burnerd builds it)"; fi
 # H2 (static, wider): no function that --set-limit / --limits runs reaches an SMU, PM-table or tool-lock call; and the writes are switched on only after them
@@ -666,10 +671,10 @@ W=$(grep -n 'cs_smu_writes_enable()' "$SRCD/srs_burnerd.c" | tail -1 | cut -d: -
 printf 'cpu_ppt_max = 150\ncpu_tctl_max = 85\n' >| "$CPUC"
 "$BIN" --limits >"$TMP/ll" 2>&1
 grep -q "cpu-ppt-max *150 W *(file)" "$TMP/ll" && grep -q "cpu-tdc-max *500 A *(default)" "$TMP/ll" && grep -q "cpu-edc-max *500 A *(default)" "$TMP/ll" && grep -q "cpu-tctl-max *85 C *(file)" "$TMP/ll" \
-    && grep -q "cpu-co-floor" "$TMP/ll" && grep -q "co-ceiling *0 (fixed)" "$TMP/ll" && grep -q "reads when a CPU session begins" "$TMP/ll" \
-    && ok "limits-listing: --limits lists the four keys with their sources, cpu-co-floor and \"co-ceiling 0 (fixed)\"; Tctl says the fused maximum is read when a CPU session begins" || { bad "limits-listing"; cat "$TMP/ll"; }
+    && grep -q "cpu-co-floor" "$TMP/ll" && grep -q "co-ceiling *0 (fixed)" "$TMP/ll" && grep -q "only lower than its value when a CPU session begins (SRS reads no fused maximum)" "$TMP/ll" \
+    && ok "limits-listing: --limits lists the four keys with their sources, cpu-co-floor and \"co-ceiling 0 (fixed)\"; Tctl says it is only lowered from its start value (Task 11)" || { bad "limits-listing"; cat "$TMP/ll"; }
 rm -f "$CPUC"; "$BIN" --limits >"$TMP/ll2" 2>&1
-grep -q "cpu-tctl-max *no line *(default).*read when a CPU session begins" "$TMP/ll2" && ok "... Tctl with no line: \"read when a CPU session begins\"" || { bad "tctl no line"; cat "$TMP/ll2"; }
+grep -q "cpu-tctl-max *no line *(default).*only lower than its value when a CPU session begins" "$TMP/ll2" && ok "... Tctl with no line: \"only lower than its value when a CPU session begins\"" || { bad "tctl no line"; cat "$TMP/ll2"; }
 # a cpu_*_max below its floor in the file: the file is not trusted (every CPU write refused), --limits says why
 printf 'cpu_agreement = %s\ncpu_ppt_max = 30\n' "$V" >| "$CPUC"
 "$BIN" --limits >"$TMP/lf" 2>&1

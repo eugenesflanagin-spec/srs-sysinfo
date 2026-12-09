@@ -24,6 +24,11 @@
 #   STATIC   d-return-writers: D's return (burnerd_cpu.c, from "the return (after A's CO pass" to "a restart:") calls only the three
 #            cpw_ps_return_* writers (the START RECORD), never a cpw_ps_set_* writer (self-test on a planted copy); d-max-allowed: D's
 #            cpu_boost_set checks every highest clock with cpw_ps_max_allowed and the core's START value (Task 4's obligation).
+# Task 11 (the PBO limits):
+#   STATIC   d-lim-reader: cpw_pm_limits is D's only PM-table read (chain C's cpm_* in C's gated order, under cs_smu_lock), called only from
+#            the begin, cpu_limits_set and the return - never from status, earlier_boot or the record code; cpw_limits.c sends no SMU
+#            message (no "get"); the limits return writes only the start values (DS.t.lstart). Self-tests on three planted copies.
+#   The suite log (d-suite-log above) now holds the limit sets too; its no-FORBIDDEN / BLOCKED / INTERLEAVED rule covers them.
 # No SMU, no MSR, no load: the unit uses the made-up SMU only.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -281,6 +286,34 @@ else
 fi
 # the service unit starts only the daemon: no ExecStartPre / ExecStartPost / ExecStart that applies a CPU value
 if grep -E '^Exec' srs-burnerd.service.in | grep -qiE 'cpu|boost|pstate|apply|limit|co_|--set'; then fail "no-boot-apply: srs-burnerd.service.in runs something at start that names cpu / boost / apply / limit:"; grep -E '^Exec' srs-burnerd.service.in; else ok "  srs-burnerd.service.in: no Exec line applies a CPU value"; fi
+
+# ---- Task 11: the PBO limits. ONE PM-table reader for D (cpw_pm_limits, through chain C's cpm_* under cs_smu_lock); no SMU "get" message;
+# the limits return writes only the start values; no PM read from status, earlier_boot or the record code
+lim_fn() { sed -n "/^static [a-z].* $2(.*[^;]\$/,/^}/p" "$1"; }   # $1 = a burnerd_cpu.c, $2 = a function name: its body (not its forward declaration)
+lim_check() {   # $1 = a burnerd_cpu.c, $2 = a cpw_limits.c; prints what is wrong (nothing = good)
+    d_blk=$(sed -n '/==== chain D (4.0 CPU writes) Task 6/,$p' "$1")
+    [ -n "$d_blk" ] || { echo "D's block not found in $1"; return; }
+    printf '%s\n' "$d_blk" | grep -nE 'cpm_[a-z_]*\(|pm_table|cs_smu_send\(' | sed 's/^/D block of burnerd_cpu.c reads the PM table or sends a raw SMU message itself: /'
+    for f in d_lim_begin d_lim_item d_lim_ret; do lim_fn "$1" "$f" | grep -q 'cpw_pm_limits(C.root' || echo "$f does not read the limits through cpw_pm_limits"; done
+    n=$(printf '%s\n' "$d_blk" | grep -c 'cpw_pm_limits(C.root')
+    m=0; for f in d_lim_begin d_lim_item d_lim_ret; do m=$((m + $(lim_fn "$1" "$f" | grep -c 'cpw_pm_limits(C.root'))); done
+    [ "$n" = "$m" ] || echo "cpw_pm_limits is called outside a begin, a cpu_limits_set and the return ($n calls, $m in those three)"
+    for f in d_status d_lim_status d_earlier d_lim_earlier d_rec_key d_rec_final d_snap; do lim_fn "$1" "$f" | grep -qE 'cpw_pm_limits|cs_smu' && echo "$f reads the PM table or touches the SMU"; done
+    lim_fn "$1" d_lim_ret | grep -n 'cs_smu_lim_set(' | grep -v 'cs_smu_lim_set(C.root, i, DS.t.lstart\[i\]' | sed 's/^/the limits return writes something other than a start value: /'
+    lim_fn "$1" d_lim_ret | grep -q 'cs_smu_lim_set(C.root, i, DS.t.lstart\[i\]' || echo "the limits return does not write the start values"
+    grep -nE 'cs_smu_(send|set|lim_set|read)|rsmu_cmd|smu_args|open\(|fopen\(' "$2" | grep -vE 'open\(f, O_WRONLY \| O_CREAT \| O_APPEND' | grep -vE '^[0-9]+:[[:space:]]*(/\*|//|\*( |$))' | sed 's/^/cpw_limits.c sends to the SMU or opens a file itself: /'
+    for c in cpm_read_header cpm_gate cpm_read_table_aged cpm_decode cpm_get cs_smu_lock cs_smu_unlock; do grep -q "$c(" "$2" || echo "cpw_limits.c does not call $c"; done
+}
+bad=$(lim_check burnerd_cpu.c cpw_limits.c)
+if [ -z "$bad" ]; then ok "d-lim-reader: cpw_pm_limits (chain C's header -> gate -> table -> decode -> cpm_get, under cs_smu_lock) is D's only PM-table read; called only by the begin, cpu_limits_set and the return; status / earlier_boot / record code read nothing; cpw_limits.c sends no SMU message (no \"get\"); the limits return writes only DS.t.lstart"
+else fail "d-lim-reader:"; echo "$bad"; fi
+sed '/^static void d_lim_status/,/^}/s|    gates_get(&g);|    gates_get(\&g); { cpw_limits PL; cpw_pm_limits(C.root, \&PL); }|' burnerd_cpu.c >"$tmp/burnerd_cpu.lim1.c"
+if [ -n "$(lim_check "$tmp/burnerd_cpu.lim1.c" cpw_limits.c)" ]; then ok "  self-test: the check fires on a planted PM read in d_lim_status (scratch copy)"; else fail "  self-test: no hit on a planted PM read in d_lim_status"; fi
+sed '/^static int d_lim_ret/,/^}/s|cs_smu_lim_set(C.root, i, DS.t.lstart\[i\]|cs_smu_lim_set(C.root, i, DS.t.lcur[i]|' burnerd_cpu.c >"$tmp/burnerd_cpu.lim2.c"
+if [ -n "$(lim_check "$tmp/burnerd_cpu.lim2.c" cpw_limits.c)" ]; then ok "  self-test: ... and on a planted return write of the current value (scratch copy)"; else fail "  self-test: no hit on a planted lcur write in the return"; fi
+sed 's|^\(    \*lo = t0 - age;.*\)$|\1 { unsigned o2 = 0, s2 = 0; char w2[8]; cs_smu_send(dir, 0, 0, 0x5D, 0, \&o2, \&s2, w2, 8); }|' cpw_limits.c >"$tmp/cpw_limits.planted.c"
+cmp -s cpw_limits.c "$tmp/cpw_limits.planted.c" && fail "  self-test: the plant in cpw_limits.c did not apply (the anchor line moved)"
+if [ -n "$(lim_check burnerd_cpu.c "$tmp/cpw_limits.planted.c")" ]; then ok "  self-test: ... and on a planted SMU message in cpw_limits.c (scratch copy)"; else fail "  self-test: no hit on a planted cs_smu_send in cpw_limits.c"; fi
 
 [ "$fails" -eq 0 ] && { echo "never-list test: ALL OK"; exit 0; }
 echo "never-list test: $fails FAILED"; exit 1

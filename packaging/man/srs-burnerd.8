@@ -824,11 +824,11 @@ a refusal has
 Read requests:
 .TP
 .B status
-version, protocol (1.9; a client checks the minor it needs - 1.7 for the CPU CO session, 1.8 for the CPU reads, 1.9 for boost - and the abilities), abilities
+version, protocol (1.9; a client checks the minor it needs - 1.7 for the CPU CO session, 1.8 for the CPU reads, 1.9 for boost - and the abilities; the limits came later inside 1.9, so a client checks cpu-limits-tune-v1 for them), abilities
 .RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ", " amd-tuning-v1 ", "
 .BR amd-lact-gate-v1 ", " amd-sclk-ceiling-v1 ", " amd-limits-file-v1 ", " gpu-reset-defaults-v1 ", "
 .BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ", " boot-profile-v1 ", " fan-curve-v1 ", "
-.BR nvidia-tuning-v1 ", " cpu-co-read-v1 ", " cpu-co-tune-v1 ", " cpu-pm-read-v1 ", " umc-read-v1 ", " msr-read-v1 ", " ec-read-v1 ", " cpu-boost-tune-v1 ),
+.BR nvidia-tuning-v1 ", " cpu-co-read-v1 ", " cpu-co-tune-v1 ", " cpu-pm-read-v1 ", " umc-read-v1 ", " msr-read-v1 ", " ec-read-v1 ", " cpu-boost-tune-v1 ", " cpu-limits-tune-v1 ),
 the start-up profile
 .RB ( """boot_profile""" ", null when none) and " """unclean_shutdown"""
 (null, or {} when an earlier boot ended without a clean stop after a change by SRS; no boot id is given or logged;
@@ -1038,9 +1038,10 @@ returned true and cores, or returned false with why ("restart the PC to get the 
 shows "cpu" (protocol 1.7): agreement, floor, floor_source, write (ok or read-only: the CPU's write gate checked without
 reading the CO, so status never sends an SMU command) and write_why, session (state open or returning, uid, id, floor, cap,
 cores with start and cur), last_return (also core0_unconfirmed, an added field with the protocol minor unchanged: true only when the session moved Core 0 - a set that timed out or got no answer counts - to a value other than its start value, Core 0 started at 0 and the return's read of 0 cannot be told from no answer; ok may still be true, but the start values are then NOT confirmed back), earlier_boot (null, or the record of an EARLIER boot: boot, uid, id, core and co of
-its last write, phase, start, cur, time in UTC; 4.0 chain D: boost, null for a record of the CO only, or touched, start and cur
+its last write, phase, start, cur, time in UTC; 4.0 chain D: limits, null for a record without them, or touched (true or false), start and cur
+(ppt, tdc, edc, tctl) and write (the last limit write, such as "ppt:120", or null); and boost, null for a record of the CO only, or touched, start and cur
 (boost, epp, cores with max_mhz) and write), and boost (protocol 1.9: write ok or read-only with why, start and cur - null with no
-session -, epp_locked and epp_why; write and epp_locked come from a cached reading of the kernel's power files, at most once a second, no SMU command and no lock held during the read), and agreement_needed (the CPU agreement version this build needs). When the state folder cannot be written during a return (a full disk), the
+session -, epp_locked and epp_why; write and epp_locked come from a cached reading of the kernel's power files, at most once a second, no SMU command and no lock held during the read), agreement_needed (the CPU agreement version this build needs), and limits (cpu-limits-tune-v1: write ok or read-only with why; max, the administrator's highest PPT, TDC, EDC and Tctl, tctl null when cpu.conf has no line; floor, the lowest in code; tjmax null and tjmax_source "not-read-yet" before the first session of this service run, then "none" - this CPU's PM table has no fused maximum SRS reads; start and cur, null with no session or no limits part. Status never reads the PM table for it). When the state folder cannot be written during a return (a full disk), the
 start values are written anyway, said loudly, and the answer and last_return carry saved false and saved_why ("state not
 saved (disk full?)"; also when the record could not be removed afterwards: it stays, a new session is refused, and the next start
 checks the cores again). Progress is noted for systemd's watchdog after every record write and every set. When the read stays
@@ -1104,13 +1105,40 @@ epp_why, cores with max_mhz, min_mhz, top_mhz). The begin answer carries "boost"
 (null, or cpu-boost-not-reset when an earlier boot's session had changed these settings and the kernel still shows its test values and
 the earlier boot's record cannot be compared or accept_current was not given; boost-read-only; state-unwritable); a null "boost" leaves
 the CO part of the session working. The RETURN (end, safety stop, no heartbeat for 20 s, the restart, the retries) needs no client request: A's
-CO pass first, then the limits (a later step), then the clocks: every highest clock that differs from its start, EPP, boost, a wait until the
+CO pass first, then the limits (cpu_limits_set below), then the clocks: every highest clock that differs from its start, EPP, boost, a wait until the
 kernel has raised the clocks again (at most 1 s per try; a failed or unreadable reading never counts as settled, and a missing nominal clock
 makes that try not clean), and every highest clock still off its start once more; up to 3 tries; only the START values. last_return.kinds lists
-{"kind":"co"} then {"kind":"boost","ok","tries","touched"[,"why"][,"saved":false]}; a failed kind is said loudly with "restart the PC to get
+{"kind":"co"}, then {"kind":"lim",...} when the session has a limits part, then {"kind":"boost","ok","tries","touched"[,"why"][,"saved":false]}; a failed kind is said loudly with "restart the PC to get
 the BIOS values back" and the other kinds still return. A service restart in the same boot brings the boost tier back with the session; a record of
 an earlier boot is shown (earlier_boot.boost: touched, start, cur, write) and NOTHING is written at start: the next begin checks that the
 kernel no longer shows the test values. SRS never writes a CPU value at boot or at start-up.
+.TP
+.B cpu_limits_set
+(4.0, chain D; protocol 1.9, ability cpu-limits-tune-v1) session, then at least one of ppt_w (watts, 1 .. 5000), tdc_a and edc_a (amperes,
+1 .. 2000) and tctl_c (degrees C, 30 .. 115), and ignore_smu_tool: the PBO limits, in the SAME CPU session as the CO and boost, through
+the SMU's limit messages (Zen 4 Raphael only). The begin answer carries "limits": the four start values read from the PM table (ppt, tdc,
+edc, tctl), tjmax (null: this CPU's PM table has no fused maximum SRS reads) with tjmax_source "none", max (what each may be set to: the
+administrator's maximum from cpu.conf; Tctl never above its start value), floor (40 W, 30 A, 40 A, 60 C) and read_only (limits SRS will not
+change); or null with "limits_why" and "limits_code" (limits-read-only: no confirmed limit message for this CPU, or the session has no boost
+part, whose record lines the limits share; limits-unreadable: no ryzen_smu driver, a PM table version SRS does not know - then the table
+is not read at all - or a limit out of range; state-unwritable). Every check runs before any write. Refused, nothing written: no-session,
+not-yours, cpu-session-returning, no-cpu-agreement (the CPU agreement of THIS build, version 2: an acceptance of version 1 unlocks no
+limit), limits-read-only, limits-unreadable, outside-limits ("PPT 39 W is outside the limits for it: lowest 40 W, highest 1000 W ...";
+a limit's own start value is always allowed; Tctl only lower than the start value, as no fused maximum is read), smu-tool-new (an SMU
+program started since the session began), smu-tool-running (the session began beside an SMU program and it still runs: "a limit change
+while it runs can restart the PC at once" - asked again before EVERY limit change; ignore_smu_tool true to carry on for that change),
+smu-tool-locked, state-unwritable. Then each asked limit in the order PPT, TDC, EDC, Tctl (one already at its value is skipped): the
+record is synced first (lim marked as touched, write_kind lim, write_what such as ppt:120), the limit message, and ALL FOUR limits read
+back from the PM table (two agreeing reads; every 50 ms for up to a second, at least one whole read). Only real reads count: the PM table
+is read at most once a second (the shared limiter), so a read-back waits for a fresh table - about two seconds per limit on a real PC. A
+value outside the PM table's range reads as "not read", never as a match. Any difference in any of the four (a firmware clamp too) or a
+set error is a safety stop: readback-mismatch or write-failed, with returned, differs (what, want, got; got null when not read) and the
+whole return at once. Answer: {"limits":{"ppt","tdc","edc","tctl"}} as read back. The RETURN puts the limits back after the CO and before
+the clocks: each limit whose READ value differs from its start value - also one SRS did not ask for (a value that landed in the wrong
+limit) - in the order PPT, TDC, EDC, Tctl, each write read back on all four, up to 3 tries; only the start values; all of them when they
+cannot be read. A session that changed no limit writes none (last_return.kinds: {"kind":"lim","skipped":true}). The record keeps
+lim_start and lim_cur (all or none, only beside the boost lines); a record without them - from a build before the limits - means "limits
+not touched". No SMU "get" message is ever sent for the limits, and status, earlier_boot and \-\-limits never read the PM table.
 .TP
 .B gpu_apply_locked_core_clock
 core_lock_min_mhz, core_lock_max_mhz: lock the core clock.
@@ -1303,8 +1331,8 @@ is needed, a lower value needs nothing. The floors are fixed in the program: 40 
 and a
 .I cpu.conf
 that holds one is not trusted (every CPU change is refused). Tctl takes 60 .. 115 and never needs the risk flag: it is only a bound on what the
-service accepts, and the service never lets Tctl go above the CPU's fused maximum, which it reads when a CPU session begins (no line = the fused
-maximum). \-\-set\-limit and \-\-limits only read and write
+service accepts, and a CPU session sets Tctl only lower than its value when the session begins: SRS reads no fused maximum on this CPU
+(no line = no bound but that). \-\-set\-limit and \-\-limits only read and write
 .I cpu.conf
 and send nothing to the SMU. There is no co-ceiling setting: the Curve Optimizer is never written above 0
 .RB ( \-\-limits
@@ -1470,7 +1498,7 @@ NUL byte, at most 4096 bytes, and only the keys above. Otherwise the service ref
 .B \-\-limits
 says why, and
 .BR \-\-set\-limit " and " \-\-setup
-leave it as it is. Missing: no CPU agreement, floor \-30, every limit at its default (1000 W / 500 A / 500 A; Tctl: the CPU's fused maximum). A value is digits only (no sign, no leading 0). The two older files never hold any of these keys.
+leave it as it is. Missing: no CPU agreement, floor \-30, every limit at its default (1000 W / 500 A / 500 A; Tctl: no line, so only lower than its value when a session begins). A value is digits only (no sign, no leading 0). The two older files never hold any of these keys.
 .TP
 .I /var/lib/srs-burnerd/session
 .TQ

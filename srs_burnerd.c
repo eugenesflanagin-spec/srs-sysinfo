@@ -443,8 +443,9 @@ static void d_cpu_limits_print(int agr)
         if (i == CS_LIM_TCTL) {
             char vv[24];
             snprintf(vv, sizeof vv, "%d %s", l.lim_max[i], unit[i]);
-            if (l.lim_set[i]) printf("  %-19s %-9s (file) %s; never above the CPU's fused maximum, which it reads when a CPU session begins\n", bd_lim_name(i), vv, what[i]);
-            else printf("  %-19s %-9s (default) %s: the CPU's fused maximum, read when a CPU session begins\n", bd_lim_name(i), "no line", what[i]);
+            /* (Task 11) this CPU's PM table has no fused-maximum field SRS reads (IR-16): a session sets Tctl only lower than its start value */
+            if (l.lim_set[i]) printf("  %-19s %-9s (file) %s; and only lower than its value when a CPU session begins (SRS reads no fused maximum)\n", bd_lim_name(i), vv, what[i]);
+            else printf("  %-19s %-9s (default) %s: only lower than its value when a CPU session begins (SRS reads no fused maximum)\n", bd_lim_name(i), "no line", what[i]);
         } else {
             char vv[24];
             snprintf(vv, sizeof vv, "%d %s", l.lim_max[i], unit[i]);
@@ -1872,8 +1873,8 @@ static int do_set_cpu_lim(int which, const char *val, int risk)
     snprintf(num, sizeof num, "%ld", v);
     if (bd_cpu_conf_put(bd_lim_key(which), dflt || (which != CS_LIM_TCTL && v == bd_lim_default(which)) ? NULL : num)) return 1;
     if (which == CS_LIM_TCTL) {
-        if (dflt) printf("srs-burnerd's Tctl limit line is removed: it uses the CPU's fused maximum, which it reads when a CPU session begins.\n");
-        else printf("srs-burnerd's Tctl limit: %s %ld C (%s). srs-burnerd never allows Tctl above the CPU's fused maximum; it reads it when a CPU session begins.\n", nm, v, P.cpu_conf);
+        if (dflt) printf("srs-burnerd's Tctl limit line is removed: a CPU session sets Tctl only lower than its value when the session begins (SRS reads no fused maximum).\n");
+        else printf("srs-burnerd's Tctl limit: %s %ld C (%s). A CPU session also sets Tctl only lower than its value when the session begins (SRS reads no fused maximum).\n", nm, v, P.cpu_conf);
     } else if (dflt || v == bd_lim_default(which)) printf("srs-burnerd's %s is back at its default (%d %s).\n", nm, bd_lim_default(which), unit[which]);
     else printf("srs-burnerd's CPU limit: %s %ld %s (%s). The service uses it from its next request.\n", nm, v, unit[which], P.cpu_conf);
     return 0;

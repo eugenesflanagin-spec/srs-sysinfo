@@ -1112,7 +1112,7 @@ static ssize_t d_write(int fd, const void *buf, size_t n)
     pthread_mutex_unlock(&lk);
     if (kind == 6 || kind == 7) return -2;
     if (kind == 5 && (n != 4 || cs_never_hit(CS_MB_RSMU, le32((const unsigned char *)buf)))) return -2;
-    return fake_hw_d_write(fd, kind ? tp : NULL, kind, buf, n);
+    { ssize_t dr = fake_hw_d_write(fd, kind ? tp : NULL, kind, buf, n); if (kind == 5 && dr != -2) { pthread_mutex_lock(&lk); pend_args = 0; pthread_mutex_unlock(&lk); } return dr; }   /* (D Task 11, named test-fake exception) a command D's hook ran ends the pending smu_args too: no false INTERLEAVED */
 }
 
 ssize_t write(int fd, const void *buf, size_t n)

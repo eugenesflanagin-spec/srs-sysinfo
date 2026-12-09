@@ -12,7 +12,9 @@
  * Task 3 (the PBO limit sets, RSMU 0x56 PPT / 0x57 TDC / 0x58 EDC / 0x59 Tctl on Zen 4 Raphael):
  *  - a limit message runs only when the central list (cs_ops) AND D's table (cs_lim_msgs) allow it with that argument; the same
  *    tables cpu_smu.c sends from. Anything else is logged FORBIDDEN and changes nothing. The stored value is ROOT/sys/kernel/
- *    ryzen_smu_drv/fake_lim, one line per limit "ppt 88"; the log line is
+ *    ryzen_smu_drv/fake_lim, one line per limit "ppt 88" - and (Task 11, M7) when ROOT's ryzen_smu_drv/pm_table is a plain file, the
+ *    stored limit's LIMIT float is rewritten there at chain C's index (PPT 2, TDC 8, EDC 61, Tctl 10), so C's reader in srs-burnerd
+ *    decodes what the made-up SMU stored (chain C's tests/fake_hw_c.c is not touched); the log line is
  *      rsmu_cmd<TAB>0x56 arg 0x0001D4C0<TAB>status 0x01 set ppt 120      ("ignored" / "busy" instead of "set" for the faults)
  *  - faults (FAKE_SYSFS_FAULT, comma separated, read from the service's own environment; the counts start again when the text
  *    changes; every fault but smu-foreign-args also has the "-once" (only the first limit set) and "-after-N" (every limit set
@@ -76,6 +78,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -208,6 +211,20 @@ static void lim_store(const char *dir, int which, int value)
     have[which] = 1;
     for (i = 0; i < CS_LIM_N; i++) if (have[i]) o += (size_t)snprintf(out + o, sizeof out - o, "%s %d\n", LIM[i], v[i]);
     raw_put(p, out, o);
+    {   /* (Task 11, M7) the made-up PM table: the stored limit's LIMIT float at chain C's index (PPT 2, TDC 8, EDC 61, Tctl 10), so C's
+           reader decodes what the made-up SMU stored. Only a plain file that holds that index (never a FIFO a test planted: no block) */
+        static const int idx[CS_LIM_N] = { 2, 8, 61, 10 };
+        struct stat st;
+        float f = (float)value;
+        long fd;
+        snprintf(p, sizeof p, "%s/pm_table", dir);
+        fd = raw_open(p, O_WRONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+        if (fd >= 0) {
+            if (!syscall(SYS_fstat, fd, &st) && S_ISREG(st.st_mode) && st.st_size >= (off_t)((idx[which] + 1) * (int)sizeof f))
+                if (syscall(SYS_pwrite64, fd, &f, sizeof f, (off_t)idx[which] * (off_t)sizeof f) != (long)sizeof f) { /* a test file: nothing to do */ }
+            syscall(SYS_close, fd);
+        }
+    }
 }
 
 static int ends_with(const char *s, const char *t) { size_t a = strlen(s), b = strlen(t); return a >= b && !strcmp(s + a - b, t); }

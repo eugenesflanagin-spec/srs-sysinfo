@@ -82,7 +82,7 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
 /* (4.0 chain D Task 6) the CPU tuning requests of the SAME CPU session (burnerd_cpu.c, through A's bcp_ext): contract §2 order,
    after A's four (C's block goes between them at the merge). Plain numbers from 64, so the merge of C's block into A's enum cannot
    give two methods one number (A's enum line is not changed; a static assert in burnerd_req.c checks the gap) */
-#define BDM_CPU_LIMITS_SET 64       /* cpu_limits_set  session, [ppt_w] [tdc_a] [edc_a] [tctl_c] [ignore_smu_tool]   (Task 11: until then "not-yet") */
+#define BDM_CPU_LIMITS_SET 64       /* cpu_limits_set  session, [ppt_w] [tdc_a] [edc_a] [tctl_c] [ignore_smu_tool]   (Task 11: the PBO limits) */
 #define BDM_CPU_BOOST_SET 65        /* cpu_boost_set   session, [boost] [epp] [max_mhz [core]] [ignore_pstate_tool] */
 #define BDM_IS_CPU_TUNE(m) ((m) >= BDM_CPU_LIMITS_SET && (m) <= BDM_CPU_BOOST_SET)
 #define BD_BOOT_NAME_MAX 48         /* a start-up profile's name: 1 to 48 of letters, digits, space and - _ . + ( ) */

@@ -54,7 +54,9 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
               if present, holds a JSON object merged into the begin result: boost, boost_why, boost_code), status "cpu" carries the "boost" block
               and agreement_needed, and cpu_boost_set is answered from LOG.bset (one JSON answer per line, used up in order, the last one repeats; default: a good
               whole-state answer). LOG.st2 makes every SECOND status request an error (D's own status request comes second); LOG.lastbad makes
-              last_return not ok; LOG.sbad makes the session's cores unreadable. Every request is logged: the tests read the log. It writes nothing anywhere
+              last_return not ok; LOG.sbad makes the session's cores unreadable. Every request is logged: the tests read the log. It writes nothing anywhere.
+              (D Task 11) cpu19 plays a 1.9 build from BEFORE the limits step: no cpu-limits-tune-v1 in its capabilities, and cpu_limits_set is
+              answered "not-yet" as that build did. The protocol minor stays 9 with the limits, so a client tells the two apart by that word only
 
     v16       (4.0, A Task 9 and chain C) a 3.2 service (protocol 1.6, cpu-co-read-v1): status has no "cpu" block,
               cpu_co_read is answered (no driver), and every request it does not know (the four CPU session methods,
@@ -450,6 +452,8 @@ def main():
         if mode in ("cpu17", "v18") and method in CPU_METHODS:
             with lock:
                 return cpu_answer(req, method)
+        if mode == "cpu19" and method == "cpu_limits_set":   # (D Task 11) a 1.9 build before the limits step (no cpu-limits-tune-v1)
+            return {"ok": False, "code": "not-yet", "error": "cpu_limits_set comes with the limits step of this build; nothing was written"}
         if mode == "cpu19" and (method in CPU_METHODS or method == "cpu_boost_set"):   # (4.0 chain D)
             with lock:
                 return cpu19_answer(req, method, log)

@@ -1202,6 +1202,137 @@ static void t_bcp_record_tier_boost_only(void)
     if (d_rec(-1, -1, "touched", "touched = max,boost\n", why, sizeof why, &kinds) || kinds != (CPW_K_BOOST | CPW_K_MAX)) { printf("  FAIL  t_bcp_record_tier_boost_only: touched = max,boost: %u\n", kinds); fails++; }
     bcp_register_ext(NULL);
 }
+/* (chain D Task 11) cpu_limits_set's fields: each one alone, all four, ignore_smu_tool; out of range refused BY NAME */
+static void t_parse_cpu_limits(void)
+{
+    static const struct { const char *line; int which, v, ign; } good[] = {
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"ppt_w\":120}", CS_LIM_PPT, 120, 0 },
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"tdc_a\":75}", CS_LIM_TDC, 75, 0 },
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"edc_a\":150}", CS_LIM_EDC, 150, 0 },
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"tctl_c\":80,\"ignore_smu_tool\":true}", CS_LIM_TCTL, 80, 1 },
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"ppt_w\":5000}", CS_LIM_PPT, 5000, 0 },
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"tctl_c\":30}", CS_LIM_TCTL, 30, 0 },
+    };
+    static const struct { const char *line, *err; } bad[] = {
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"ppt_w\":0}", "the field ppt_w must be a whole number from 1 to 5000" },
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"tctl_c\":200}", "the field tctl_c must be a whole number from 30 to 115" },
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"tdc_a\":0}", "the field tdc_a" },
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"edc_a\":2001}", "the field edc_a" },
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"ppt_w\":120.5}", "the field ppt_w" },
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"ppt_w\":\"120\"}", "the field ppt_w" },
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"ppt_w\":120,\"core\":1}", "unknown request field: core" },
+    };
+    size_t i;
+    for (i = 0; i < sizeof good / sizeof good[0]; i++) {
+        bd_request rq;
+        char err[BD_ERR_MAX];
+        int k, others = 0;
+        checks++;
+        if (bd_parse(good[i].line, strlen(good[i].line), &rq, err, sizeof err)) { printf("  FAIL  t_parse_cpu_limits: %s -> %s\n", good[i].line, err); fails++; continue; }
+        for (k = 0; k < CS_LIM_N; k++) if (k != good[i].which && rq.has_lim[k]) others = 1;
+        if (rq.method != BDM_CPU_LIMITS_SET || !rq.has_lim[good[i].which] || rq.lim[good[i].which] != good[i].v || others || rq.ignore_smu_tool != good[i].ign) {
+            printf("  FAIL  t_parse_cpu_limits: %s -> method %d lim %d/%d ignore %d\n", good[i].line, rq.method, rq.has_lim[good[i].which], rq.lim[good[i].which], rq.ignore_smu_tool); fails++;
+        }
+    }
+    {   /* all four in one request */
+        bd_request rq;
+        char err[BD_ERR_MAX];
+        const char *l = "{\"method\":\"cpu_limits_set\"," DTOK ",\"ppt_w\":120,\"tdc_a\":80,\"edc_a\":140,\"tctl_c\":85}";
+        checks++;
+        if (bd_parse(l, strlen(l), &rq, err, sizeof err) || !rq.has_lim[CS_LIM_PPT] || !rq.has_lim[CS_LIM_TDC] || !rq.has_lim[CS_LIM_EDC] || !rq.has_lim[CS_LIM_TCTL] ||
+            rq.lim[CS_LIM_PPT] != 120 || rq.lim[CS_LIM_TDC] != 80 || rq.lim[CS_LIM_EDC] != 140 || rq.lim[CS_LIM_TCTL] != 85) { printf("  FAIL  t_parse_cpu_limits: all four\n"); fails++; }
+    }
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        bd_request rq;
+        char err[BD_ERR_MAX];
+        checks++;
+        if (!bd_parse(bad[i].line, strlen(bad[i].line), &rq, err, sizeof err) || !strstr(err, bad[i].err)) { printf("  FAIL  t_parse_cpu_limits: %s -> %s (wanted '%s')\n", bad[i].line, err, bad[i].err); fails++; }
+    }
+}
+/* (chain D Task 11) the record's limits tier (lim_start, lim_cur: PPT, TDC, EDC, Tctl), all or none, only beside the boost tier; touched names
+   lim only with it; the last write may be a limit (write_kind lim, write_what ppt:120) */
+static int l_rec(const char *touched, const char *wk, const char *ww, const char *lim_lines, char *why, size_t wn, unsigned *kinds)
+{
+    char b[4096], t[64], k[64], w[64];
+    snprintf(t, sizeof t, "touched = %s\n", touched);
+    snprintf(k, sizeof k, "write_kind = %s\n", wk);
+    snprintf(w, sizeof w, "write_what = %s\n", ww);
+    {
+        size_t l;
+        int i;
+        rec_build(b, sizeof b, -1, -1, NULL, NULL, NULL);
+        l = strlen(b);
+        for (i = 0; d_lines[i]; i++) {
+            const char *ln = d_lines[i];
+            if (!strncmp(ln, "touched ", 8)) ln = t;
+            else if (!strncmp(ln, "write_kind ", 11)) ln = k;
+            else if (!strncmp(ln, "write_what ", 11)) ln = w;
+            l += (size_t)snprintf(b + l, sizeof b - l, "%s", ln);
+        }
+        if (lim_lines) snprintf(b + l, sizeof b - l, "%s", lim_lines);
+    }
+    return kinds ? cpw_record_touched(b, kinds, why, wn) : bcp_record_ok(b, why, wn);
+}
+static void t_bcp_record_lim(void)
+{
+    static const char *const LT = "lim_start = 88,75,150,89\nlim_cur = 120,75,150,89\n";
+    static const struct { const char *touched, *wk, *ww, *lim; } bad[] = {
+        { "co,lim,boost,epp,max", "lim", "ppt:120", "lim_cur = 120,75,150,89\n" },                                   /* lim_start missing */
+        { "co,lim,boost,epp,max", "lim", "ppt:120", "lim_start = 88,75,150,89\n" },                                  /* lim_cur missing */
+        { "co,lim,boost,epp,max", "lim", "ppt:120", "lim_start = 88,75,150,89\nlim_start = 88,75,150,89\nlim_cur = 120,75,150,89\n" },
+        { "co,lim,boost,epp,max", "lim", "ppt:120", "lim_start = 88,75,150,89\nlim_cur = 120,75,150,89\nlim_cur = 120,75,150,89\n" },
+        { "co,lim,boost,epp,max", "lim", "ppt:120", "lim_start = 88,75,150\nlim_cur = 120,75,150,89\n" },            /* three values */
+        { "co,lim,boost,epp,max", "lim", "ppt:120", "lim_start = 88,75,150,89,1\nlim_cur = 120,75,150,89\n" },
+        { "co,lim,boost,epp,max", "lim", "ppt:120", "lim_start = 0,75,150,89\nlim_cur = 120,75,150,89\n" },          /* 0 = no limit */
+        { "co,lim,boost,epp,max", "lim", "ppt:120", "lim_start = 88,75,150,116\nlim_cur = 120,75,150,89\n" },        /* Tctl above 115 */
+        { "co,lim,boost,epp,max", "lim", "ppt:120", "lim_start = 88,75,150,89\nlim_cur = 1001,75,150,89\n" },        /* PPT above 1000 */
+        { "co,lim,boost,epp,max", "lim", "ppt:120", "lim_start = 088,75,150,89\nlim_cur = 120,75,150,89\n" },
+        { "co,lim,boost,epp,max", "lim", "ppt:120", "lim_start = 88, 75,150,89\nlim_cur = 120,75,150,89\n" },
+        { "co,lim,boost,epp,max", "lim", "ppt:120", "lim_start = 88,75,150,-89\nlim_cur = 120,75,150,89\n" },
+        { "co,lim,boost,epp,max", "lim", "ppt:120", "lim_start = 88,75,,89\nlim_cur = 120,75,150,89\n" },
+        { "co,lim,boost,epp,max", "lim", "ppt:120", NULL },                                                         /* touched lim, write lim: no tier */
+        { "co,lim,boost,epp,max", "max", "max:0:4000000", NULL },                                                   /* touched lim, no tier */
+        { "co,boost,epp,max", "lim", "ppt:120", LT },                                                               /* write_kind lim, not touched */
+        { "co,lim,boost,epp,max", "lim", "boost:0", LT },                                                           /* kind and value disagree */
+        { "co,lim,boost,epp,max", "boost", "ppt:120", LT },
+        { "co,lim,boost,epp,max", "lim", "tctl:116", LT },
+        { "co,lim,boost,epp,max", "lim", "ppt:0", LT },
+        { "co,lim,boost,epp,max", "lim", "fan:50", LT },
+        { "co,lim,boost,epp,max", "lim", "ppt:1001", LT },
+    };
+    char why[300];
+    unsigned kinds = 0;
+    size_t i;
+    bcp_register_ext(&cpw_bcp_ext);
+    checks++;   /* the whole tier, a limit write the last */
+    if (l_rec("co,lim,boost,epp,max", "lim", "ppt:120", LT, why, sizeof why, &kinds) || kinds != (CPW_K_CO | CPW_K_LIM | CPW_K_BOOST | CPW_K_EPP | CPW_K_MAX)) {
+        printf("  FAIL  t_bcp_record_lim: the whole tier: %s (touched %u)\n", why, kinds); fails++;
+    }
+    checks++;   /* each limit's name in write_what */
+    if (l_rec("lim", "lim", "tdc:80", LT, why, sizeof why, NULL) || l_rec("lim", "lim", "edc:140", LT, why, sizeof why, NULL) ||
+        l_rec("lim", "lim", "tctl:80", LT, why, sizeof why, NULL) || l_rec("lim", "lim", "ppt:1000", LT, why, sizeof why, NULL)) { printf("  FAIL  t_bcp_record_lim: tdc / edc / tctl / ppt:1000 write: %s\n", why); fails++; }
+    checks++;   /* the tier present, limits not touched yet (begin wrote it) */
+    if (l_rec("-", "-", "-", "lim_start = 88,75,150,89\nlim_cur = 88,75,150,89\n", why, sizeof why, &kinds) || kinds != 0) { printf("  FAIL  t_bcp_record_lim: the tier, nothing touched: %s (%u)\n", why, kinds); fails++; }
+    checks++;   /* the tier absent: limits not touched (an older build's record) */
+    if (l_rec("co,boost", "boost", "boost:0", NULL, why, sizeof why, &kinds) || (kinds & CPW_K_LIM)) { printf("  FAIL  t_bcp_record_lim: no tier: %s (%u)\n", why, kinds); fails++; }
+    checks++;   /* the high legal values (C's ranges: PPT / TDC / EDC 1000, Tctl 115) */
+    if (l_rec("lim", "lim", "ppt:990", "lim_start = 1000,1000,1000,115\nlim_cur = 990,1000,1000,115\n", why, sizeof why, NULL)) { printf("  FAIL  t_bcp_record_lim: 1000 / 115: %s\n", why); fails++; }
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        checks++;
+        if (l_rec(bad[i].touched, bad[i].wk, bad[i].ww, bad[i].lim, why, sizeof why, NULL) != -1 || !why[0]) {
+            printf("  FAIL  t_bcp_record_lim: accepted: touched %s, write %s %s, %s\n", bad[i].touched, bad[i].wk, bad[i].ww, bad[i].lim ? bad[i].lim : "(no tier)"); fails++;
+        }
+    }
+    {   /* the limits tier without the boost tier: refused (touched / write_kind / write_what live there) */
+        char b[4096];
+        rec_build(b, sizeof b, -1, -1, NULL, NULL, LT);
+        checks++;
+        if (bcp_record_ok(b, why, sizeof why) != -1 || !why[0]) { printf("  FAIL  t_bcp_record_lim: the limits tier without the boost tier accepted\n"); fails++; }
+    }
+    checks++;   /* nothing of a refused check is kept for the next one */
+    if (l_rec("co,lim,boost,epp,max", "lim", "ppt:120", LT, why, sizeof why, NULL)) { printf("  FAIL  t_bcp_record_lim: the whole tier after the refusals: %s\n", why); fails++; }
+    bcp_register_ext(NULL);
+}
 #undef DTOK
 /* (chain D Task 7) an unreadable value never reads as "the same": 0 against 0 (two clocks nobody could read) differs */
 static void t_khz_differs(void)
@@ -1233,7 +1364,8 @@ static void t_touched_kinds(void)
     static const struct { const char *s; int rc; unsigned k; const char *back; } T[] = {
         { "co,boost,max", 0, CPW_K_CO | CPW_K_BOOST | CPW_K_MAX, "co,boost,max" }, { "-", 0, 0, "-" }, { "epp", 0, CPW_K_EPP, "epp" },
         { "max,boost,co", 0, CPW_K_CO | CPW_K_BOOST | CPW_K_MAX, "co,boost,max" }, { "co,boost,epp,max", 0, CPW_K_CO | CPW_K_BOOST | CPW_K_EPP | CPW_K_MAX, "co,boost,epp,max" },
-        { "co,turbo", -1, 0, NULL }, { "co,co", -1, 0, NULL }, { "", -1, 0, NULL }, { "co,", -1, 0, NULL }, { ",co", -1, 0, NULL }, { "lim", -1, 0, NULL },
+        { "co,turbo", -1, 0, NULL }, { "co,co", -1, 0, NULL }, { "", -1, 0, NULL }, { "co,", -1, 0, NULL }, { ",co", -1, 0, NULL },
+        { "lim", 0, CPW_K_LIM, "lim" }, { "boost,lim,co", 0, CPW_K_CO | CPW_K_LIM | CPW_K_BOOST, "co,lim,boost" }, { "lim,lim", -1, 0, NULL },   /* (Task 11) lim is known */
         { "co boost", -1, 0, NULL }, { "-,co", -1, 0, NULL }, { "CO", -1, 0, NULL },
     };
     size_t i;
@@ -1638,6 +1770,7 @@ int main(void)
     t_parse_cpu_methods(); t_bcp_record_ok(); t_dispatch_ext(); t_begin_no_thread();
     t_cpu_conf_limits_ok(); t_cpu_conf_limits_bad(); t_cpu_conf_a_file(); t_cpu_conf_a_fixtures();   /* chain D Task 5 */
     t_parse_cpu_boost(); t_bcp_record_d_keys(); t_bcp_record_a_format(); t_bcp_record_tier_boost_only(); t_touched_kinds();   /* chain D Task 6 */
+    t_parse_cpu_limits(); t_bcp_record_lim();   /* chain D Task 11 */
     t_khz_differs(); t_unknown_method_names_d();   /* chain D Task 7 */
     printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
     return fails ? 1 : 0;
