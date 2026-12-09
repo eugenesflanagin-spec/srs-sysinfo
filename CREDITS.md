@@ -253,7 +253,7 @@ register is shown only when two sources agree on it. ZenSMU's MIT notice is repr
 | ZenTune | the idea of a tabbed layout for a CPU tuning window | idea only, no code |
 | OCTool | the idea list of what a CPU tuning window can show, and what it must never do | ideas only, no code |
 | PLATYPUS (Lipp et al., 2020; CVE-2020-8694, CVE-2020-8695, CVE-2020-12912) | the reason SRS offers no RAPL energy MSR and reads the PM table at most once a second per user | published research, credited |
-| Cross-checks only, not used for any table position: SMUDebugTool (GPL-3.0), Saku Overclock.Core by Erruar (AGPL-3.0), LibreHardwareMonitor (MPL-2.0), TuxTimings (GPL-3.0), zenthusiast (GPL-2.0-or-later), ZenSMU issue #3 (a public 7950X3D table dump) | corroboration of the PM table map | facts only |
+| Cross-checks only, not used for any table position: SMUDebugTool (GPL-3.0), Saku Overclock.Core by Erruar (AGPL-3.0), LibreHardwareMonitor (MPL-2.0), TuxTimings (GPL-3.0), zenthusiast (GPL-2.0-or-later), ZenSMU issue #3 (a public 7950X3D table dump) | corroboration of the PM table map (cross-checks only for the table map; the one exception is zenthusiast, used as a second source for the limit positions, see the CO Search section) | facts only |
 
 ### CPU writes (4.0): live limits, boost, EPP, highest clock, manual CO, profiles (`cpu_smu.c`, `cpw_limits.c`, `cpu_pstate.c`, `cpu_pstate_w.c`, `cpu_profile.c`, the `cpw_*_gui.c` pages)
 

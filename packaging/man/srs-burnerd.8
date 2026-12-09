@@ -86,7 +86,7 @@ is there too); without it every CPU change request is refused (no\-cpu\-agreemen
 .B WARNING. Changing the CPU's Curve Optimizer is at your own risk:
 a core with too little voltage can crash or restart the PC and lose unsaved work; a full restart brings back the BIOS values.
 .PP
-(4.0, chain D) The same CPU session also carries the
+(4.0) The same CPU session also carries the
 .B live CPU settings
 of the CPU Tuning window and of
 .BR "sysreport-search cpu\-tune" :
@@ -104,7 +104,7 @@ agreement for these is
 an acceptance of version 1 in cpu.conf unlocks none of them. Every change is read back (a limit takes about 2 s, because the
 PM table is read at most once a second); any difference, a firmware clamp included, is a safety stop. Only the CPU that
 passes the same write check as the CO (one CCD, all 8 cores, Zen 4 Raphael) gets any of this; others are read only. The
-service never writes an MSR, a fan or a voltage, and has no unit, timer or autostart that applies anything at boot.
+service never writes an MSR or a fan and never sends a voltage message, and has no unit, timer or autostart that applies anything at boot.
 .SH WHAT IT CHECKS BEFORE EVERY CHANGE
 In this order; the first one that fails refuses the whole request and nothing is written:
 .IP 1. 4
@@ -783,7 +783,7 @@ the drop-in cannot be written or removed, \-\-setup prints a WARNING and goes on
 removes it first; \-\-setup on a PC without an NVIDIA card removes it too, and so does removing the package (the
 folder goes too when it is empty). An AMD-only PC never gets it. Everything else in the unit stays.
 .PP
-(4.0, chain D) The unit's own ReadWritePaths= has one more block for the live CPU settings: the kernel's cpufreq files
+(4.0) The unit's own ReadWritePaths= has one more block for the live CPU settings: the kernel's cpufreq files
 (the global
 .IR boost ,
 and per policy
@@ -1025,7 +1025,7 @@ restarted. A message ID, a core or a value in the request is an unknown field;
 a CO write goes only through the CPU CO session below (4.0).
 .TP
 .B cpu_co_session_begin
-(4.0, chain A) [co_floor -50..0] [ignore_smu_tool] [accept_current] [accept_current_limits (chain D: the limits' own answer, see cpu_limits_set)]: begins the one CPU CO session (separate from the GPU's). It needs the
+(4.0, chain A) [co_floor -50..0] [ignore_smu_tool] [accept_current] [accept_current_limits (the limits' own answer, see cpu_limits_set)]: begins the one CPU CO session (separate from the GPU's). It needs the
 CPU agreement in
 .I cpu.conf
 (no-cpu-agreement, cpu-conf-bad; nothing touches the SMU before these), no session after a return that failed in this boot (until a
@@ -1070,7 +1070,7 @@ returned true and cores, or returned false with why ("restart the PC to get the 
 shows "cpu" (protocol 1.7): agreement, floor, floor_source, write (ok or read-only: the CPU's write gate checked without
 reading the CO, so status never sends an SMU command) and write_why, session (state open or returning, uid, id, floor, cap,
 cores with start and cur), last_return (also core0_unconfirmed, an added field with the protocol minor unchanged: true only when the session moved Core 0 - a set that timed out or got no answer counts - to a value other than its start value, Core 0 started at 0 and the return's read of 0 cannot be told from no answer; ok may still be true, but the start values are then NOT confirmed back), earlier_boot (null, or the record of an EARLIER boot: boot, uid, id, core and co of
-its last write, phase, start, cur, time in UTC; 4.0 chain D: limits, null for a record without them, or touched (true or false), start and cur
+its last write, phase, start, cur, time in UTC; 4.0: limits, null for a record without them, or touched (true or false), start and cur
 (ppt, tdc, edc, tctl) and write (the last limit write, such as "ppt:120", or null); and boost, null for a record of the CO only, or touched, start and cur
 (boost, epp, cores with max_mhz) and write), and boost (protocol 1.9: write ok or read-only with why, start and cur - null with no
 session -, epp_locked and epp_why; write and epp_locked come from a cached reading of the kernel's power files, at most once a second, no SMU command and no lock held during the read), agreement_needed (the CPU agreement version this build needs), and limits (cpu-limits-tune-v1: write ok or read-only with why; max, the administrator's highest PPT, TDC, EDC and Tctl, tctl null when cpu.conf has no line; floor, the lowest in code; tjmax null and tjmax_source "not-read-yet" before the first session of this service run, then "none" - this CPU's PM table has no fused maximum SRS reads; start and cur, null with no session or no limits part. Status never reads the PM table for it). When the state folder cannot be written during a return (a full disk), the
@@ -1119,7 +1119,7 @@ for the whole PC. It never writes the EC and never switches its register bank. W
 .BR srs-root (1)).
 .TP
 .B cpu_boost_set
-(4.0, chain D; protocol 1.9, ability cpu-boost-tune-v1) session, then at least one of boost (true or false), epp (a word: performance,
+(4.0; protocol 1.9, ability cpu-boost-tune-v1) session, then at least one of boost (true or false), epp (a word: performance,
 balance_performance, balance_power or power) and max_mhz (100 .. 10000; with core N one core's highest clock as cpu_co_read numbers
 the cores, else every core in order), and ignore_pstate_tool: boost, the energy preference and each core's highest clock, in the SAME CPU
 session as the CO (the kernel's own power files, no SMU message). Every check runs before any write; then each item in turn: the record
@@ -1146,7 +1146,7 @@ an earlier boot is shown (earlier_boot.boost: touched, start, cur, write) and NO
 kernel no longer shows the test values. SRS never writes a CPU value at boot or at start-up.
 .TP
 .B cpu_limits_set
-(4.0, chain D; protocol 1.9, ability cpu-limits-tune-v1) session, then at least one of ppt_w (watts, 1 .. 5000), tdc_a and edc_a (amperes,
+(4.0; protocol 1.9, ability cpu-limits-tune-v1) session, then at least one of ppt_w (watts, 1 .. 5000), tdc_a and edc_a (amperes,
 1 .. 2000) and tctl_c (degrees C, 30 .. 115), and ignore_smu_tool: the PBO limits, in the SAME CPU session as the CO and boost, through
 the SMU's limit messages (Zen 4 Raphael only). The begin answer carries "limits": the four start values read from the PM table (ppt, tdc,
 edc, tctl), tjmax (null: this CPU's PM table has no fused maximum SRS reads) with tjmax_source "none", max (what each may be set to: the
@@ -1280,7 +1280,7 @@ take only this user off the list, and remove this user's start-up profile (the r
 the service stays on for the others (and the NVIDIA drop-in, if any, keeps the form the agreement calls for).
 .TP
 .B \-\-accept\-cpu\-agreement=\fIV\fR
-(4.0; version 1 of the text is approved; version 2, a DRAFT until the owner approves it, widens it to manual Curve Optimizer values, the PBO limits, boost, the energy preference, the highest clock and profiles, and a version 1 acceptance in cpu.conf no longer unlocks any CPU change: accept the new text) With
+(4.0; version 1 of the text is approved; version 2, a draft until approved, widens it to manual Curve Optimizer values, the PBO limits, boost, the energy preference, the highest clock and profiles, and a version 1 acceptance in cpu.conf no longer unlocks any CPU change: accept the new text) With
 .BR \-\-setup :
 accept the CPU Curve Optimizer agreement (V = the version this build shows,
 .B srs-burnerd \-\-cpu\-agreement\-version
@@ -1573,7 +1573,7 @@ that cannot be used is moved to
 .IR cpu-co-bad ,
 and the next begin needs accept_current too (nothing can be compared); otherwise it is left as it is, status says so
 (last_return), and no CPU session begins (restart the PC; remove it by hand if it stays after the restart).
-(Chain D) The same record carries the boost tier and the limits tier of the live CPU settings (each all or none; a record without a
+The same record carries the boost tier and the limits tier of the live CPU settings (each all or none; a record without a
 tier means that kind was not touched). Evidence of an earlier boot's boost, EPP or highest-clock changes is kept in
 .I cpu-boost-prev
 and of its limits in

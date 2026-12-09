@@ -35,7 +35,7 @@ The 4.0 "see everything" chain: a CPU Tuning window and five new report items th
 - The RAPL energy MSRs (0xC0010299 - 0xC001029B) are not offered anywhere, and the PM table is read at most once a second per user (PLATYPUS, the 2020 power side-channel attack). That holds across SRS's programs: the CPU Tuning window, `cpu monitor`, the reports and the checks of one user share one real read a second through a small private file in `$XDG_RUNTIME_DIR/srs` (a second program within the second gets the first one's copy and its age). Where that folder cannot be used each program keeps the rule alone (never faster) and says so with `SRS_DEBUG_PM=1`. It cannot stop a program that reads the world-readable `pm_table` itself, and SRS's GPU service keeps its own once-a-second answer for each user (never dropping a user's slot younger than a second: it answers "busy, try again" instead).
 - Per-core power and C0 read "not mapped" for the PM table: no checked place in it yet.
 - The backend layer (one library for the GUI, the CLI and the service) is deferred out of 4.0.
-- No part of this chain writes a CPU setting; CPU writes arrive with chain D (4.0).
+- No part of this chain writes a CPU setting; CPU writes arrive with the CPU writes (4.0).
 
 ### Credits
 

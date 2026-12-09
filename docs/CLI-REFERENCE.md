@@ -2432,7 +2432,7 @@ four limits can take 10 s or more. The command waits up to 119 s for a change of
 15 s per limit for the change, plus up to 89 s for the return the service runs before it answers a safety stop. The end
 waits up to 89 s when a limit was changed (the service may write all four back, each read back).
 
-Tested on one PC: the agreement says so, and it is true for this command too. Its limits, boost, EPP, highest-clock, manual CO
+Its limits, boost, EPP, highest-clock, manual CO
 and profile steps have run on made-up hardware only so far (the made-up SMU, PM table and kernel power files of the test suite);
 the first real-CPU check is pending. **Check this CO** is a window feature ([User Guide 9.27.5](USER-GUIDE.md#9275-curve-optimizer));
 the command line has `check-write` instead. Bounds, warnings and what SRS never does: [User Guide 9.27.8](USER-GUIDE.md#9278-the-cpu-agreement-and-limits).

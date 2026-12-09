@@ -6502,7 +6502,7 @@ is not confirmed (the BIOS says Auto) and keeps "(not checked on a real CPU yet)
 
 **The live changes (4.0) have not yet been tried on a real CPU.** The PBO limits, boost, the energy preference (EPP), the highest
 clock, a core's CO set by hand, "Check this CO" and profiles ran so far on made-up hardware only (a made-up SMU, PM table and kernel power
-files). The first real-CPU check is pending, and each step of it needs the owner's OK. The CPU agreement says the same
+files). The first real-CPU check is pending, and each first real-CPU check is done by hand, with your OK at that moment. The CPU agreement says the same
 ([9.27.8](#9278-the-cpu-agreement-and-limits)). Until then, treat every change as a first try on your PC.
 
 #### 9.27.1 Monitor
@@ -6801,7 +6801,7 @@ accepts it once for the service: `pkexec srs-burnerd --setup --accept-cpu-agreem
 step** dialog; `srs-burnerd --cpu-agreement-version` prints the number). Accepting switches nothing off. Version 2 widens the text of version 1
 (the CO Search) to manual CO values, the four limits, boost, EPP, the highest clock and profiles. It says that lower limits slow the CPU, that
 higher ones make more heat, that SRS never raises a voltage, a boost clock or the scalar, that everything is back after a restart, that a
-profile is applied only when you press Apply, and that it was tested on one PC. **An acceptance of version 1 unlocks no change at all**, the
+profile is applied only when you press Apply, and that it was tested on one PC (that last sentence waits for the owner's real-PC steps: it is the owner's decision before release). **An acceptance of version 1 unlocks no change at all**, the
 CO Search included: you and the administrator accept the new text once. The administrator's acceptance lives in
 `/etc/srs-burner/cpu.conf`, a file of its own, so SRS 3.2.0 keeps trusting its older files. The command line shows and accepts it with
 `sysreport-search cpu-tune agree` (the same agreement as `co-search agree`).
@@ -6819,7 +6819,7 @@ CO Search included: you and the administrator accept the new text once. The admi
 - Only the CPU the CO Search also writes gets any change: Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and all 8 cores. Everything else
   shows the reason and stays read only.
 
-**The warnings and choices.** SRS warns and lets you decide; it refuses only what could not be put back. Another program that sends SMU
+**The warnings and choices.** SRS warns and lets you decide. What it refuses: a CPU that is not the tested one, a missing agreement, a value outside the bounds below, a change while another SRS load runs, and anything that could not be put back. Another program that sends SMU
 commands (ZenTune, ZenSMU, RyzenAdj): for a limit change the warning says "a limit change while it runs can restart the PC at once", and
 it is asked again before every limit change. A program that changes the kernel's power settings (power-profiles-daemon, tuned, TLP).
 CoolerControl, when you raise a limit. Another program's benchmark. A machine-check error just before (the 15-second wait). Each
