@@ -685,6 +685,9 @@ stop
 
 echo "== the CPU's Curve Optimizer read (3.2: tests/burnerd-co-test.sh)"
 "$HERE/burnerd-co-test.sh" "$BIN" "$SHIM" || fail=1
+
+echo "== the CPU's Curve Optimizer session (4.0: tests/burnerd-co-write-test.sh)"
+"$HERE/burnerd-co-write-test.sh" "$BIN" "$SHIM" || fail=1
 echo "== the CPU hardware reads (4.0 chain C: tests/burnerd-hwread-test.sh)"; "$HERE/burnerd-hwread-test.sh" "$BIN" "$SHIM" "$CLI" || fail=1
 
 rows=$(echo $rows | tr ' ' '\n' | sort -n | uniq | paste -sd' ')

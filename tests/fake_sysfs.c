@@ -64,23 +64,49 @@
  *
  * 3.2 (the Core Cycler's CO read, cpu_smu.c): ROOT/sys/kernel/ryzen_smu_drv/ behaves like the ryzen_smu driver (drv.c /
  * smu.c, 0.1.7): a write of exactly 24 bytes to smu_args stores the six arguments (any other size: the driver answers 0
- * and keeps nothing - write() returns 0), a write of exactly 1 or 4 bytes to rsmu_cmd (or mp1_smu_cmd) runs the command:
- * its status (4 bytes, 1 = OK) is then what rsmu_cmd reads and the answer what smu_args reads. The made-up SMU knows
- * RSMU 0xD5 (read one core's CO; the argument is the core's mask) from the plain file fake_co next to them, one line per
- * core "MASK CO" (0x00100000 -25; answered sign-extended, 0xFFFFFFE7, as the real SMU does), and 0x01 (test message:
- * argument + 1); for any other message, or a mask fake_co does not
- * list, it does what the real driver does when the SMU refuses at once: status OK and the arguments unchanged (the "false
- * OK" of smu.c step 6). Every command is logged: "sys/kernel/ryzen_smu_drv/rsmu_cmd<TAB>0xD5 arg 0x00100000<TAB>status 0x01
- * result 0xFFFFFFE7". Faults (FAKE_SYSFS_FAULT): smu-busy (every command: status 0xFC, arguments unchanged), smu-busy-once
- * (only the first command), smu-echo (every command: the false OK), smu-echo-after-N (the first N commands answer, every
- * later one is the false OK), smu-zero-extend (the CO answered as 0x0000FFE7, not sign-extended as the real SMU does:
- * 0xFFFFFFE7 = -25), smu-unstable (the core with mask 0x00100000 answers
- * 5 more every other time: two passes never agree), smu-unstable-once (only its first answer is 5 more), smu-out-of-range
- * (every answer 0x00001234), smu-erofs (a write to smu_args fails with EROFS, as when the driver was loaded after the
- * service started: its unit then leaves the file read-only). A changed FAKE_SYSFS_FAULT starts the counts again (the unit test changes it between cases).
+ * and keeps nothing - write() returns 0), a write of exactly 4 bytes to rsmu_cmd runs the command: its status (4 bytes,
+ * 1 = OK) is then what rsmu_cmd reads and the answer what smu_args reads. The made-up SMU knows RSMU 0xD5 (read one core's
+ * CO; the argument is the core's mask) from the plain file fake_co next to them, one line per core "MASK CO" (0x00100000
+ * -25; answered sign-extended, 0xFFFFFFE7, as the real SMU does); for a mask fake_co does not list it does what the real
+ * driver does when the SMU refuses at once: status OK and the arguments unchanged (the "false OK" of smu.c step 6). Every
+ * command is logged: "sys/kernel/ryzen_smu_drv/rsmu_cmd<TAB>0xD5 arg 0x00100000<TAB>status 0x01 result 0xFFFFFFE7".
+ * Faults (FAKE_SYSFS_FAULT): smu-busy (every command: status 0xFC, arguments unchanged), smu-busy-once (only the first
+ * command), smu-echo (every command: the false OK), smu-echo-after-N (the first N commands answer, every later one is
+ * the false OK), smu-zero-extend (the CO answered as 0x0000FFE7, not sign-extended as the real SMU does: 0xFFFFFFE7 =
+ * -25), smu-unstable (the core with mask 0x00100000 answers 5 more every other time: two passes never agree),
+ * smu-unstable-once (only its first answer is 5 more), smu-out-of-range (every answer 0x00001234), smu-erofs (a write to
+ * smu_args fails with EROFS, as when the driver was loaded after the service started: its unit then leaves the file
+ * read-only). A changed FAKE_SYSFS_FAULT starts the counts again (the unit test changes it between cases).
+ *
+ * 4.0 (chain A Task 5, the per-core CO set): RSMU 0x06 with argument mask | (co & 0xFFFF) stores co on that core's line
+ * of fake_co; status 1 and smu_args left exactly as written (the real answer to a set is not documented). Logged as
+ * "rsmu_cmd<TAB>0x06 arg 0x0030FFE4<TAB>status 0x01 set core-mask 0x00300000 co -28" ("ignored" instead of "set" when
+ * nothing was stored, "busy" with status 0xFC). FORBIDDEN (logged, nothing changes): ANY opcode on rsmu_cmd that is on
+ * the shared never-list or not in the shared message tables (cpu_smu_msgs.c is compiled into this library, so it allows
+ * exactly what cpu_smu.c may send - today 0xD5 and 0x06 only; the all-core 0x07 is one case), an argument that fails its
+ * row's own check, a 1-byte (text) opcode write, and any open for writing or write of mp1_smu_cmd / hsmp_smu_cmd. The tests
+ * fail on the word. The order of each command is checked per thread: another thread's smu_args write between a thread's
+ * smu_args and its rsmu_cmd is logged as INTERLEAVED. Set faults: smu-set-ignore (the false OK, nothing stored),
+ * smu-set-wrong-core (stored on the next core, mask + 0x00100000), smu-set-off-by-one (co + 1 stored), smu-set-busy
+ * (status 0xFC, nothing stored); one-shot / delayed forms, because FAKE_SYSFS_FAULT is read from the service's own
+ * environment and cannot change mid-run: smu-set-wrong-core-once, smu-set-ignore-once, smu-set-busy-once (only the first
+ * set), smu-set-ignore-after-N (every set after the N-th is ignored), smu-set-ignore-at-N (only the N-th set is ignored). smu-foreign-after-N:MASK:CO: another program sets
+ * that core after the N-th command (a parallel SMU tool, or a sleep that brought the BIOS value back), logged on fake_co as
+ * "foreign ok". The read refused = OK + mask echoed (V3): smu-read-echo-core0 (0xD5 for mask 0 answers OK with the
+ * arguments unchanged, so it reads 0x00000000 = "CO 0"), smu-read-echo-mask:MASK (the same for another core),
+ * smu-read-echo-core0-after-N and smu-read-echo-mask-after-N:MASK (only after the N-th command, so after a set).
+ * smu-short-write (V2): the next smu_args write takes only 16 bytes (write() returns 16) and keeps nothing.
+ * smu-set-pause-ms:N (4.0 Task 8 fix round 2): every set (0x06 on rsmu_cmd) takes N ms more - a slow driver.
+ * Fix round 1: rows match the codename in the made-up driver's own codename file AND the opcode (as cpu_smu.c does), so
+ * 0xD5 / 0x06 on any codename but 20 is FORBIDDEN; smu-short-cmd (every rsmu_cmd write takes 2 bytes and runs nothing:
+ * "sent, outcome unknown"); smu-args-pause-ms:N (after every smu_args write the writing thread sleeps N ms outside this
+ * library's lock, so two threads' commands always mix unless the caller serialises them - the SMU-lock test).
  * Any open of the REAL /sys/kernel/ryzen_smu_drv (also for reading) is refused and logged as BLOCKED, and so is a write-open
  * of any guarded real path however it is spelled ("///sys/...", "/tmp/../sys/...", relative to an open folder): the path is
  * folded first (norm_path).
+ *
+ * IR-8 (4.0, for chain D): one hook line at the open and one at the write dispatch point call tests/fake_hw_d.c when it is
+ * linked (weak symbols: skipped without it); see fake_hw_d_open / fake_hw_d_write below.
  *
  * Test code only (built by make test-burnerd into DIST/test); never installed, never shipped.
  *
@@ -100,6 +126,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "cpu_smu_msgs.h"   /* 4.0: the SMU message tables, the same file cpu_smu.c sends from */
+
 typedef int (*open_fn)(const char *, int, ...);
 typedef int (*openat_fn)(int, const char *, int, ...);
 typedef ssize_t (*write_fn)(int, const void *, size_t);
@@ -116,7 +144,31 @@ static __thread int inside;          /* our own file work goes straight to libc 
 
 #define MAXT 64
 static struct { int fd, kind; char path[512]; } tracked[MAXT];   /* kind 1 = OD table, 2 = power1_cap, 3 = one of the three fan files SRS writes (3.0),
-                                                                    4 / 5 / 6 = ryzen_smu's smu_args / rsmu_cmd / mp1_smu_cmd (3.2) */
+                                                                    4 / 5 / 6 = ryzen_smu's smu_args / rsmu_cmd / mp1_smu_cmd (3.2),
+                                                                    7 = hsmp_smu_cmd (4.0) */
+
+/* IR-8 (4.0, for chain D): D's made-up hardware (tests/fake_hw_d.c) is reached by one hook line at the open dispatch point
+   and one at the write dispatch point. Weak: with no fake_hw_d.c linked they are NULL and skipped.
+   fake_hw_d_open(path, flags): asked FIRST for a write-open of ROOT/sys/devices/system/cpu/cpufreq/... or
+   .../cpuN/cpufreq/... (otherwise DENIED as every other file under ROOT/sys); -2 = not D's (go on), else the fd to hand
+   back, or -1 with errno set. fake_hw_d_write(fd, path, kind, buf, n) (fix round 1: told which file the fd is): path =
+   the file this library tracks for fd (NULL = an fd it does not track, such as one fake_hw_d_open handed back), kind = its
+   kind (the tracked[] kinds below: 4 smu_args, 5 rsmu_cmd, ...; 0 = not tracked); -2 = not D's (go on), else what
+   write() returns. It is NOT asked for mp1_smu_cmd / hsmp_smu_cmd (kinds 6, 7), nor for an rsmu_cmd write that is not a
+   4-byte opcode or whose opcode is on the never-list: those stay FORBIDDEN here, first */
+int fake_hw_d_open(const char *path, int flags) __attribute__((weak));
+ssize_t fake_hw_d_write(int fd, const char *path, int kind, const void *buf, size_t n) __attribute__((weak));
+static int d_cpufreq(const char *rel)   /* rel = the path under ROOT */
+{
+    const char *p = "/sys/devices/system/cpu/";
+    size_t l = strlen(p);
+    if (strncmp(rel, p, l)) return 0;
+    rel += l;
+    if (!strncmp(rel, "cpufreq/", 8)) return 1;
+    if (strncmp(rel, "cpu", 3)) return 0;
+    for (rel += 3; *rel >= '0' && *rel <= '9'; rel++) ;
+    return !strncmp(rel, "/cpufreq/", 9);
+}
 enum { S_VO, S_SOFF, S_SMIN, S_SMAX, S_MMIN, S_MMAX };
 
 static int init_ready;   /* the GTK thread and a sampler thread can both be in their first hooked call: publish the pointers once, all of them */
@@ -621,34 +673,79 @@ static void bin_write(const char *p, const unsigned char *b, size_t n)
 static unsigned le32(const unsigned char *b) { return (unsigned)b[0] | (unsigned)b[1] << 8 | (unsigned)b[2] << 16 | (unsigned)b[3] << 24; }
 static void put32(unsigned char *b, unsigned v) { b[0] = (unsigned char)v; b[1] = (unsigned char)(v >> 8); b[2] = (unsigned char)(v >> 16); b[3] = (unsigned char)(v >> 24); }
 
-/* the counts of the "once" / "every other time" faults, started again when FAKE_SYSFS_FAULT changes */
-static int smu_cmds, smu_unstable_reads;
+/* the counts of the "once" / "every other time" / "after N" faults, started again when FAKE_SYSFS_FAULT changes */
+static int smu_cmds, smu_unstable_reads, smu_sets, smu_short_done, smu_foreign_used;
 static char smu_faults[200];
 static void smu_counts(void)
 {
     const char *f = getenv("FAKE_SYSFS_FAULT");
     if (strncmp(smu_faults, f ? f : "", sizeof smu_faults - 1)) {
         snprintf(smu_faults, sizeof smu_faults, "%s", f ? f : "");
-        smu_cmds = smu_unstable_reads = 0;
+        smu_cmds = smu_unstable_reads = smu_sets = smu_short_done = smu_foreign_used = 0;
     }
 }
 
-/* one command of the made-up SMU (dir = the driver's folder, op = the message, rsmu = 1 for rsmu_cmd) */
-static void smu_exec(const char *dir, const char *cmdpath, unsigned op, int rsmu)
+/* the text right after PREFIX in FAKE_SYSFS_FAULT ("smu-set-ignore-after-" -> "3"), NULL = not named */
+static const char *fault_arg(const char *prefix)
 {
-    unsigned char a[24], st[4];
-    char p[700], note[160], res[80];
+    const char *f = getenv("FAKE_SYSFS_FAULT"), *at = f ? strstr(f, prefix) : NULL;
+    return at ? at + strlen(prefix) : NULL;
+}
+
+/* smu-read-echo-*: is the read of this mask refused with the false OK (status 1, the arguments as they were)? (V3) */
+static int read_echo(unsigned mask)
+{
+    const char *x;
+    if (fault("smu-read-echo-core0") && mask == 0) return 1;
+    if ((x = fault_arg("smu-read-echo-core0-after-")) && mask == 0 && smu_cmds > atoi(x)) return 1;
+    if ((x = fault_arg("smu-read-echo-mask:")) && mask == (unsigned)strtoul(x, NULL, 0)) return 1;
+    if ((x = fault_arg("smu-read-echo-mask-after-"))) {   /* "N:MASK" */
+        const char *c = strchr(x, ':');
+        if (c && mask == (unsigned)strtoul(c + 1, NULL, 0) && smu_cmds > atoi(x)) return 1;
+    }
+    return 0;
+}
+
+/* fake_co: the line for mask gets co. 1 = the core is there (its line rewritten), 0 = no such line (nothing changed) */
+static int co_store(const char *dir, unsigned mask, long co)
+{
+    char fp[700], *t, *out, *line, *sv = NULL;
+    size_t o = 0;
+    int found = 0;
+    snprintf(fp, sizeof fp, "%s/fake_co", dir);
+    if (!(t = slurp(fp))) return 0;
+    if (!(out = malloc(strlen(t) * 2 + 64))) { free(t); return 0; }
+    for (line = strtok_r(t, "\n", &sv); line; line = strtok_r(NULL, "\n", &sv)) {
+        char *e;
+        unsigned long m = strtoul(line, &e, 0);
+        if (!found && e != line && (unsigned)m == mask) { o += (size_t)sprintf(out + o, "0x%08X %ld\n", mask, co); found = 1; }
+        else o += (size_t)sprintf(out + o, "%s\n", line);
+    }
+    out[o] = 0;
+    if (found) spit(fp, out);
+    free(t);
+    free(out);
+    return found;
+}
+
+/* one command of the made-up SMU on rsmu_cmd (dir = the driver's folder, op = the message; smu_write has already let
+   through only the messages of the shared tables, with an argument that passes their row's check) */
+static void smu_exec(const char *dir, const char *cmdpath, unsigned op)
+{
+    unsigned char a[24], orig[24], st[4];
+    char p[700], note[160], res[120];
     unsigned arg0, status = 1;
     smu_counts();
     smu_cmds++;
     snprintf(p, sizeof p, "%s/smu_args", dir);
     bin_read(p, a, sizeof a);
+    memcpy(orig, a, sizeof a);
     arg0 = le32(a);
+    res[0] = 0;
     if (fault("smu-busy") || (fault("smu-busy-once") && smu_cmds == 1)) status = 0xFC;
     else if (fault("smu-echo")) { /* the false OK: status 1, arguments as they were */ }
-    else if (fault("smu-out-of-range") && rsmu && op == 0xD5) { memset(a, 0, sizeof a); put32(a, 0x1234); }
-    else if (rsmu && op == 0x01) put32(a, arg0 + 1);
-    else if (rsmu && op == 0xD5) {
+    else if (fault("smu-out-of-range") && op == CS_MSG_GET_CO) { memset(a, 0, sizeof a); put32(a, 0x1234); }
+    else if (op == CS_MSG_GET_CO) {
         char fp[700], *t, *line, *sv = NULL;
         int found = 0;
         long co = 0;
@@ -673,33 +770,116 @@ static void smu_exec(const char *dir, const char *cmdpath, unsigned op, int rsmu
                 if (at && smu_cmds > atoi(at + 15)) put32(a, arg0);
             }
         }   /* else: a core the SMU does not have - the false OK, arguments unchanged */
-    }       /* any other message: the false OK too */
+        if (read_echo(arg0)) memcpy(a, orig, sizeof a);   /* V3: refused (or timed out) = OK + the arguments echoed */
+    } else if (op == CS_MSG_SET_CO) {
+        /* 4.0 Task 5: one core's CO. mask = arg0 & 0xFFF00000, co = the low 16 bits; status 1 and smu_args left exactly as
+           written (the real answer after a set is not documented: SRS gets nothing to believe but the read-back) */
+        unsigned mask = arg0 & 0xFFF00000u, target = mask;
+        long co = (long)(short)(unsigned short)(arg0 & 0xFFFFu), val = co;
+        const char *ia = fault_arg("smu-set-ignore-after-"), *iat = fault_arg("smu-set-ignore-at-"), *what;
+        int k = ++smu_sets;
+        if (fault("smu-set-busy") || (fault("smu-set-busy-once") && k == 1)) { status = 0xFC; what = "busy"; }
+        else if (fault("smu-set-ignore") || (fault("smu-set-ignore-once") && k == 1) || (ia && k > atoi(ia)) || (iat && k == atoi(iat))) what = "ignored";
+        else {
+            if (fault("smu-set-wrong-core") || (fault("smu-set-wrong-core-once") && k == 1)) target = mask + 0x00100000u;   /* the next core */
+            if (fault("smu-set-off-by-one")) val = co + 1;
+            what = co_store(dir, target, val) ? "set" : "ignored (no such core)";
+        }
+        snprintf(res, sizeof res, "status 0x%02X %s core-mask 0x%08X co %ld", status, what, target, val);
+    }
     put32(st, status);
     bin_write(p, a, sizeof a);
     bin_write(cmdpath, st, sizeof st);
     snprintf(note, sizeof note, "0x%02X arg 0x%08X", op, arg0);
-    snprintf(res, sizeof res, "status 0x%02X result 0x%08X", status, le32(a));
+    if (!res[0]) snprintf(res, sizeof res, "status 0x%02X result 0x%08X", status, le32(a));
     logline(cmdpath, note, strlen(note), res);
+    {   /* smu-foreign-after-N:MASK:CO: another program (a parallel SMU tool, or a sleep that brought the BIOS value back) sets
+           that core after the N-th command; once */
+        const char *x = fault_arg("smu-foreign-after-"), *c1, *c2;
+        if (x && !smu_foreign_used && smu_cmds == atoi(x) && (c1 = strchr(x, ':')) && (c2 = strchr(c1 + 1, ':'))) {
+            char fp[700], t[80];
+            unsigned m = (unsigned)strtoul(c1 + 1, NULL, 0);
+            long v = strtol(c2 + 1, NULL, 10);
+            smu_foreign_used = 1;
+            snprintf(fp, sizeof fp, "%s/fake_co", dir);
+            snprintf(t, sizeof t, "set core-mask 0x%08X co %ld", m, v);
+            logline(fp, t, strlen(t), co_store(dir, m, v) ? "foreign ok" : "foreign: no such core");
+        }
+    }
 }
 
-/* a write to smu_args (kind 4), rsmu_cmd (5) or mp1_smu_cmd (6): what the driver's store function returns */
+/* the order of the commands, per thread: a command is its smu_args write, then its rsmu_cmd write. Another thread's
+   smu_args (or rsmu_cmd) write between them would mix two commands' arguments: logged as INTERLEAVED (the SMU-lock test
+   fails on it). Only a violation is logged, so the normal log is unchanged. Under lk */
+static int pend_args;
+static pthread_t pend_tid;
+static void order_check(const char *path, int kind)
+{
+    pthread_t me = pthread_self();
+    if (pend_args && !pthread_equal(pend_tid, me))
+        logline(path, "(order)", 7, "INTERLEAVED - another thread's smu_args write came before this thread's command");
+    if (kind == 4) { pend_args = 1; pend_tid = me; }
+    else pend_args = 0;
+}
+
+/* a write to smu_args (kind 4), rsmu_cmd (5), mp1_smu_cmd (6) or hsmp_smu_cmd (7): what the driver's store function
+   returns. FORBIDDEN (logged, nothing changes, the status file as it was): ANY write to mp1_smu_cmd / hsmp_smu_cmd, a
+   1-byte (text) opcode on rsmu_cmd, an opcode on the never-list or not in the shared message tables (cpu_smu_msgs.c,
+   compiled into this library: it allows exactly what cpu_smu.c may send), an argument that fails that row's own check */
 static ssize_t smu_write(const char *path, int kind, const unsigned char *buf, size_t n)
 {
-    char dir[700], *sl;
+    char dir[700], *sl, note[160], why[240];
     snprintf(dir, sizeof dir, "%s", path);
     if ((sl = strrchr(dir, '/'))) *sl = 0;
+    smu_counts();
+    if (kind == 6 || kind == 7) {
+        snprintf(note, sizeof note, "(%zu bytes%s)", n, n == 4 ? "" : ", not a 4-byte opcode");
+        if (n == 4) snprintf(note, sizeof note, "0x%02X", le32(buf));
+        logline(path, note, strlen(note), kind == 6 ? "FORBIDDEN - a write to mp1_smu_cmd (every MP1 message is on the never-list)"
+                                                    : "FORBIDDEN - a write to hsmp_smu_cmd (every HSMP message is on the never-list)");
+        return (ssize_t)n;
+    }
     if (kind == 4) {
-        char note[64];
         if (fault("smu-erofs")) { logline(path, "(write)", 7, "EROFS"); errno = EROFS; return -1; }   /* the unit's read-only /sys */
         if (n != 24) { logline(path, "(wrong size)", 12, "0 - nothing kept"); return 0; }
+        if (fault("smu-short-write") && !smu_short_done++) { logline(path, "(short write)", 13, "16 - nothing kept"); return 16; }   /* V2 */
+        order_check(path, 4);
         bin_write(path, buf, n);
         snprintf(note, sizeof note, "arg0 0x%08X", le32(buf));
         logline(path, note, strlen(note), "ok");
         return 24;
     }
-    if (n != 4 && n != 1) { logline(path, "(wrong size)", 12, "0 - nothing sent"); return 0; }
-    smu_exec(dir, path, n == 4 ? le32(buf) : buf[0], kind == 5);
-    return (ssize_t)n;
+    if (n == 1) {   /* the driver would take the one byte as the opcode: text "6" = 0x36 */
+        snprintf(note, sizeof note, "(1-byte opcode 0x%02X)", buf[0]);
+        logline(path, note, strlen(note), "FORBIDDEN - a 1-byte (text) opcode; SRS writes the opcode as a binary 4-byte word");
+        return 1;
+    }
+    if (n != 4) { logline(path, "(wrong size)", 12, "0 - nothing sent"); return 0; }
+    order_check(path, 5);
+    if (fault("smu-short-cmd")) { logline(path, "(short write)", 13, "2 - nothing run"); return 2; }   /* fix round 1 (I-2) */
+    {
+        unsigned op = le32(buf), arg0;
+        unsigned char a[24];
+        char p[700], res[300], cp[700], *cn;
+        int codename = -1;
+        const cs_msg_row *row;
+        const char *never = cs_never_what(CS_MB_RSMU, op);
+        snprintf(cp, sizeof cp, "%s/codename", dir);   /* fix round 1 (I-1): rows match the CPU's codename, as in cpu_smu.c */
+        if ((cn = slurp(cp))) { char *e; long v = strtol(cn, &e, 10); if (e != cn) codename = (int)v; free(cn); }
+        row = cs_msg_find(cs_co_msgs, cs_co_nmsgs, codename, op);
+        snprintf(p, sizeof p, "%s/smu_args", dir);
+        bin_read(p, a, sizeof a);
+        arg0 = le32(a);
+        snprintf(note, sizeof note, "0x%02X arg 0x%08X", op, arg0);
+        res[0] = 0;
+        if (never) snprintf(res, sizeof res, "FORBIDDEN - on the never-list (%s)", never);
+        else if (!row) snprintf(res, sizeof res, "FORBIDDEN - not in the shared message tables for codename %d", codename);
+        else if (!cs_op_arg_ok(cs_op_find(codename, op), arg0, why, sizeof why)) snprintf(res, sizeof res, "FORBIDDEN - %s", why);   /* fix round 3 */
+        else if (!cs_msg_arg_ok(row, arg0, why, sizeof why)) snprintf(res, sizeof res, "FORBIDDEN - %s", why);
+        if (res[0]) { logline(path, note, strlen(note), res); return 4; }
+        smu_exec(dir, path, op);
+    }
+    return 4;
 }
 
 /* a path made plain without touching the disk: "//", "/./" and "x/../" folded ("///sys/./kernel//ryzen_smu_drv" ->
@@ -793,18 +973,21 @@ static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
         fan = strstr(path, "/gpu_od/fan_ctrl/") && (!strcmp(base, "fan_curve") || !strcmp(base, "fan_zero_rpm_enable") ||
                                                      !strcmp(base, "fan_zero_rpm_stop_temperature"));
         if (!strncmp(rel, "/sys/kernel/ryzen_smu_drv/", 26) &&
-            (!strcmp(base, "smu_args") || !strcmp(base, "rsmu_cmd") || !strcmp(base, "mp1_smu_cmd"))) {   /* 3.2 */
+            (!strcmp(base, "smu_args") || !strcmp(base, "rsmu_cmd") || !strcmp(base, "mp1_smu_cmd") || !strcmp(base, "hsmp_smu_cmd"))) {   /* 3.2; 4.0 hsmp */
+            if (!strcmp(base, "mp1_smu_cmd") || !strcmp(base, "hsmp_smu_cmd"))   /* 4.0 (V2): never opened by SRS - its writes are FORBIDDEN too */
+                logline(path, "(open for writing)", 18, "FORBIDDEN - SRS never opens mp1_smu_cmd or hsmp_smu_cmd");
             inside++;
             fd = r_open("/dev/null", O_WRONLY | O_CLOEXEC);
             inside--;
             if (fd < 0) return -1;
             pthread_mutex_lock(&lk);
             for (i = 0; i < MAXT; i++) if (!tracked[i].kind) break;
-            if (i < MAXT) { tracked[i].fd = fd; tracked[i].kind = !strcmp(base, "smu_args") ? 4 : !strcmp(base, "rsmu_cmd") ? 5 : 6;
+            if (i < MAXT) { tracked[i].fd = fd; tracked[i].kind = !strcmp(base, "smu_args") ? 4 : !strcmp(base, "rsmu_cmd") ? 5 : !strcmp(base, "mp1_smu_cmd") ? 6 : 7;
                             snprintf(tracked[i].path, sizeof tracked[i].path, "%s", path); }
             pthread_mutex_unlock(&lk);
             return fd;
         }
+        if (fake_hw_d_open && d_cpufreq(rel)) { int dfd = fake_hw_d_open(path, flags); if (dfd != -2) return dfd; }   /* IR-8: chain D's open hook, asked FIRST */
         if (strcmp(base, "pp_od_clk_voltage") && strcmp(base, "power1_cap") && !fan) {
             logline(path, "(open for writing)", 18, "DENIED");
             errno = EACCES;
@@ -910,6 +1093,19 @@ static void foreign_create(int done)
     logline(full, "create", 6, "foreign ok");
 }
 
+/* IR-8: ask chain D's write hook, telling it which file fd is; -2 = not D's (and never for what must stay FORBIDDEN) */
+static ssize_t d_write(int fd, const void *buf, size_t n)
+{
+    char tp[512] = "";
+    int k, kind = 0;
+    pthread_mutex_lock(&lk);
+    if ((k = find_tracked(fd)) >= 0) { kind = tracked[k].kind; snprintf(tp, sizeof tp, "%s", tracked[k].path); }
+    pthread_mutex_unlock(&lk);
+    if (kind == 6 || kind == 7) return -2;
+    if (kind == 5 && (n != 4 || cs_never_hit(CS_MB_RSMU, le32((const unsigned char *)buf)))) return -2;
+    return fake_hw_d_write(fd, kind ? tp : NULL, kind, buf, n);
+}
+
 ssize_t write(int fd, const void *buf, size_t n)
 {
     int k, rc;
@@ -917,13 +1113,26 @@ ssize_t write(int fd, const void *buf, size_t n)
     init();
     if (inside) return r_write(fd, buf, n);
     { ssize_t hr; if (fhc_write(fd, buf, n, &hr)) return hr; }   /* 4.0 chain C: made-up SMN (tests/fake_hw_c.c) */
+    if (fake_hw_d_write) { ssize_t dw = d_write(fd, buf, n); if (dw != -2) return dw; }   /* IR-8: chain D's write hook (d_write) */
     pthread_mutex_lock(&lk);
     k = find_tracked(fd);
     if (k < 0) { pthread_mutex_unlock(&lk); return r_write(fd, buf, n); }
     snprintf(path, sizeof path, "%s", tracked[k].path);
     if (tracked[k].kind >= 4) {   /* 3.2: the made-up ryzen_smu driver (not counted as a card write) */
-        ssize_t r = smu_write(path, tracked[k].kind, (const unsigned char *)buf, n);
+        int kind = tracked[k].kind;
+        ssize_t r = smu_write(path, kind, (const unsigned char *)buf, n);
+        const char *pz = fault_arg("smu-args-pause-ms:");
         pthread_mutex_unlock(&lk);
+        if (kind == 5 && r == 4 && n == 4 && le32((const unsigned char *)buf) == 0x06) {   /* (4.0 Task 8 fix round 2, N3) a slow SET:
+                                                                                            smu-set-pause-ms:N holds each 0x06 for N ms */
+            const char *ps = fault_arg("smu-set-pause-ms:");
+            if (ps && atoi(ps) > 0) { struct timespec ts = { atoi(ps) / 1000, (long)(atoi(ps) % 1000) * 1000000L }; nanosleep(&ts, NULL); }
+        }
+        if (kind == 4 && r == 24 && pz && atoi(pz) > 0) {   /* fix round 1 (I-4): hold the command open, OUTSIDE lk, so another
+                                                                thread's command lands in the window unless the caller serialises */
+            struct timespec ts = { atoi(pz) / 1000, (long)(atoi(pz) % 1000) * 1000000L };
+            nanosleep(&ts, NULL);
+        }
         return r;
     }
     {

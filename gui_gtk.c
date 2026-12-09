@@ -34,6 +34,11 @@
 #include "gpu_tune_quick_gui.h"
 #include "explain_gui.h"
 #include "cycler_gui.h"
+#include "co_search_gui.h"   /* 4.0 chain A: the CO Search tab */
+#include "co_run.h"          /* cor_active: one load at a time */
+#include "memtest_gui.h"
+#include "memtest.h"   /* mtest_active: one load at a time */
+#include "load_gate.h"   /* lg_ask(LG_MEMTEST): another SRS's benchmark is asked about */
 #include "cpu_tuning_gui.h"   /* 4.0: the CPU Tuning window */
 #include "cycler.h"   /* cc_active: one load at a time */
 #include <glib-unix.h>   /* g_unix_signal_add: SIGTERM / SIGHUP / SIGINT end a Core Cycler run as Stop does */
@@ -116,7 +121,7 @@ static int g_classic_session;  /* this run started in the classic (SIV-style) ma
 #define TS_MAXBLK 16
 static int g_opt_sort = 1;     /* Options > Sortable tables (SRSDEF.ini "Sortable Tables") */
 
-typedef enum { W_SECTION, W_IDLOOKUP, W_FIND, W_BURN, W_BENCH, W_HOME, W_CYCLER } wkind;   /* W_CYCLER: the Core Cycler tab (cycler_gui.c) */
+typedef enum { W_SECTION, W_IDLOOKUP, W_FIND, W_BURN, W_BENCH, W_HOME, W_CYCLER, W_COSEARCH, W_MEMTEST } wkind;   /* W_CYCLER: the Core Cycler tab (cycler_gui.c); W_COSEARCH (4.0 A): the CO Search tab (co_search_gui.c); W_MEMTEST (4.0 B): the Memory Test tab (memtest_gui.c) */
 enum { BK_BENCH, BK_IPI, BK_LAT, BK_PI, BK_CRYPTO, BK_PRIME, BK_CACHEMEM, BK_STORAGE, BK_OSLAT, BK_COMPUTE, BK_WORK, BK_NET, BK_GPU, BK_GPUBURN, BK_GPUCOMPARE, BK_LAST = BK_GPUCOMPARE };
 /* BK_GPUBURN stays for its result file and guide item: since 2.3.1 GPU Burnin is part of the Stress & Burnin window (W_BURN) */
 /* --gui-open / menu / launcher names of the 2.2 benchmark windows (the older ones are listed where they are used) */
@@ -991,6 +996,7 @@ static void settings_load(void)
                 if (e2) g_error_free(e2);
             }
         }
+        memtest_settings_load(kf);   /* 4.0: [Memory Test] Profile, Recent TM5 1 .. 10 */
         g_free(c);
         g_free(gc);
     }
@@ -1042,6 +1048,7 @@ static void settings_save(void)
     g_key_file_set_string(kf, "SRSDEF", "Theme", g_theme == TH_DARK ? "Dark" : g_theme == TH_SYSTEM ? "System" : "Light");
     g_key_file_set_integer(kf, "SRSDEF", "Text Size", g_text_pct);
     g_key_file_set_integer(kf, "SRSDEF", "Update Interval", g_update_ms);
+    memtest_settings_save(kf);   /* 4.0: [Memory Test] */
     g_key_file_save_to_file(kf, g_ini, NULL);
     g_key_file_free(kf);
 }
@@ -1256,6 +1263,8 @@ static void on_destroy(GtkWidget *wid, gpointer data)
     if (w->scratch) g_object_unref(w->scratch);
     if (w->kind == W_BURN && burn_active()) { burn_stop(); burn_tick(&w->st); burn_saved(w); }
     if (w->kind == W_CYCLER) cycler_tab_stop();   /* 3.2: closing the tab stops its run (in a thread: the window keeps answering) */
+    if (w->kind == W_COSEARCH) co_search_tab_stop();   /* 4.0 A: the same (cor_stop returns at once; the tab's tick collects the end) */
+    if (w->kind == W_MEMTEST) memtest_tab_stop();   /* 4.0: the same for Memory Test */
     if (w->kind == W_BURN && w->gb_live[0]) g_unlink(w->gb_live);   /* GPU Burnin's live-status file (the run is over) */
     if (w->kind == W_BENCH && w->running && w->cancelp) *w->cancelp = 1;   /* closing the window stops the run */
     if (w->jobw) *w->jobw = NULL;
@@ -2426,6 +2435,7 @@ static int gb_live_read(const char *path, gb_live *l)
 static void burn_sens(swin *w);
 static int g_bench_busy;
 static void load_ui_update(void);
+static const char *gate_why(int kind);   /* 4.0: lg_blocked's reason for a page of that kind, NULL = free */
 static int load_lock_ok(GtkWindow *parent);
 /* the summary, then (when this window started the built-in GPU Burnin) its live page or its result */
 static void render_burn(swin *w)
@@ -2476,7 +2486,7 @@ static gboolean burn_timer(gpointer data)
     w->hist[3][w->nhist] = w->st.cur.gpu_temp;
     w->nhist++;
     render_burn(w);
-    gtk_widget_set_sensitive(w->b_start, !burn_active() && !g_bench_busy && !cc_active());
+    gtk_widget_set_sensitive(w->b_start, !burn_active() && !g_bench_busy && !cc_active() && !cor_active() && !mtest_active() && !gate_why(LG_STRESS));   /* as load_ui_update: no flicker beside a heavy load */
     gtk_widget_set_sensitive(w->b_stop, burn_active());
     burn_sens(w);
     gtk_widget_queue_draw(w->plot);
@@ -2811,11 +2821,26 @@ static void on_burn_start(GtkWidget *x, gpointer data)
     char gpuask[1600] = "";
     (void)x;
     if (g_bench_busy) { gtk_widget_error_bell(w->win); return; }
-    if (cc_active()) {   /* 3.2: the Core Cycler needs the other cores idle */
+    if (cc_active() || mtest_active()) {   /* 3.2: the Core Cycler needs the other cores idle (4.0: and Memory Test the memory and every thread) */
         gtk_widget_error_bell(w->win);
-        snprintf(w->st.status, sizeof w->st.status, "Not started: the Core Cycler is running - wait for it or press Stop on its tab");
+        snprintf(w->st.status, sizeof w->st.status, "Not started: %s is running - wait for it or press Stop on its tab", cc_active() ? "the Core Cycler" : "Memory Test");
         render_burn(w);
         return;
+    }
+    if (cor_active()) {   /* 4.0 A: so does the CO search */
+        gtk_widget_error_bell(w->win);
+        snprintf(w->st.status, sizeof w->st.status, "Not started: the CO search is running - wait for it or press Stop on its tab");
+        render_burn(w);
+        return;
+    }
+    {   /* 4.0: a heavy load in any SRS process (a Memory Test or Core Cycler in another window, a CO search, a CPU check, a Burner search) */
+        const char *hw = gate_why(LG_STRESS);
+        if (hw) {
+            gtk_widget_error_bell(w->win);
+            snprintf(w->st.status, sizeof w->st.status, "Not started: %s", hw);
+            render_burn(w);
+            return;
+        }
     }
     if (!terms_ok(GTK_WINDOW(w->win))) {
         snprintf(w->st.status, sizeof w->st.status, "Not started: the load test terms were not agreed (Terms... below the controls)");
@@ -3383,25 +3408,45 @@ static const char *load_running(void)
     if (g_bench_busy) return g_load_name ? g_load_name : "A benchmark";
     if (burn_active()) return "Stress & Burnin";
     if (cc_active()) return "Core Cycler";   /* 3.2 */
+    if (cor_active()) return "CO Search";   /* 4.0 A */
+    if (mtest_active()) return "Memory Test";   /* 4.0 */
     return NULL;
 }
+
+/* 4.0 (Task 11): is a heavy load running in ANY SRS process (this window's other pages, another window, the command line)?
+   lg_blocked's plain reason for a page of that kind, first letter capital; NULL = free. This is a READ of the lock files:
+   it never decides whether this process holds bench.lock (load_running, this process's own loads, does: L10) */
+static const char *gate_why(int kind)
+{
+    static char b[320];
+    if (!lg_blocked(kind, b, sizeof b)) return NULL;
+    if (b[0] >= 'a' && b[0] <= 'z') b[0] = (char)(b[0] - 'a' + 'A');
+    return b;
+}
+/* the load kind of a Benchmarks & Stress page: the GPU pages are GPU tests, every other one a benchmark */
+static int bk_kind(int sub) { return sub == BK_GPU || sub == BK_GPUBURN || sub == BK_GPUCOMPARE ? LG_GPU : LG_BENCH; }
 
 /* the Run / Start buttons of every page that is not the running one: greyed with the reason in the tooltip */
 static void load_ui_update(void)
 {
     const char *busy = load_running();
-    char tip[200];
+    char tip[320];
     guint i;
     if (busy) snprintf(tip, sizeof tip, "%s is running - wait for it or press Stop on its page", busy);
     for (i = 0; g_wins && i < g_wins->len; i++) {
         swin *w = g_ptr_array_index(g_wins, i);
+        const char *hw = NULL;   /* a heavy load somewhere else (4.0) */
+        char wtip[320];
         if (w->kind == W_BENCH && w->bm_run && !w->running) {
-            gtk_widget_set_sensitive(w->bm_run, !busy);
-            gtk_widget_set_tooltip_text(w->bm_run, busy ? tip : NULL);
-            if (w->bm_runall) { gtk_widget_set_sensitive(w->bm_runall, !busy); gtk_widget_set_tooltip_text(w->bm_runall, busy ? tip : NULL); }
+            if (!busy && (hw = gate_why(bk_kind(w->sub)))) snprintf(wtip, sizeof wtip, "%s", hw);
+            gtk_widget_set_sensitive(w->bm_run, !busy && !hw);
+            gtk_widget_set_tooltip_text(w->bm_run, busy ? tip : hw ? wtip : NULL);
+            if (w->bm_runall) { gtk_widget_set_sensitive(w->bm_runall, !busy && !hw); gtk_widget_set_tooltip_text(w->bm_runall, busy ? tip : hw ? wtip : NULL); }
         } else if (w->kind == W_BURN && w->b_start && !burn_active()) {
-            gtk_widget_set_sensitive(w->b_start, !g_bench_busy && !cc_active());
-            gtk_widget_set_tooltip_text(w->b_start, g_bench_busy || cc_active() ? tip : NULL);
+            int own = g_bench_busy || cc_active() || cor_active() || mtest_active();
+            if (!own && (hw = gate_why(LG_STRESS))) snprintf(wtip, sizeof wtip, "%s", hw);
+            gtk_widget_set_sensitive(w->b_start, !own && !hw);
+            gtk_widget_set_tooltip_text(w->b_start, own ? tip : hw ? wtip : NULL);
         }
     }
     if (!busy) bench_lock_release();   /* this process's bench.lock, when its run is over (Stress & Burnin ends on its own) */
@@ -3413,6 +3458,8 @@ static void load_ui_update(void)
             if (!b || w->running) continue;
             pages++;
             if (gtk_widget_get_sensitive(b)) live++;
+            fprintf(stderr, "SRS-TEST: gate %s start=%d tip=%s\n", w->kind == W_BURN ? "stressburn" : bk_result(w->sub, -1),
+                    gtk_widget_get_sensitive(b) ? 1 : 0, gtk_widget_get_tooltip_text(b) ? gtk_widget_get_tooltip_text(b) : "");
         }
         fprintf(stderr, "SRS-TEST: load %s other-pages=%d pressable=%d\n", busy ? busy : "none", pages, live);
     }
@@ -3915,13 +3962,25 @@ static void on_bench_run(GtkWidget *x, gpointer data)
     benchjob *j;
     GThread *th;
     (void)x;
-    if (w->running || g_bench_busy || burn_active() || burn_gpu_running() || cc_active()) {
+    if (w->running || g_bench_busy || burn_active() || burn_gpu_running() || cc_active() || cor_active() || mtest_active()) {
         gtk_widget_error_bell(w->win);
-        gtk_label_set_text(GTK_LABEL(w->bm_status), cc_active() ? "Not started - the Core Cycler is running; wait for it or press Stop on its tab"
+        gtk_label_set_text(GTK_LABEL(w->bm_status), cor_active() ? "Not started - the CO search is running; wait for it or press Stop on its tab"
+                           : mtest_active() ? "Not started - Memory Test is running; wait for it or press Stop on its tab"
+                           : cc_active() ? "Not started - the Core Cycler is running; wait for it or press Stop on its tab"
                            : burn_active() ? "Not started - Stress & Burnin is running"
                            : burn_gpu_running() ? "Not started - the GPU part of Stress & Burnin is still ending; try again in a moment"
                                                                   : "Not started - another benchmark is running; wait for it to finish");
         return;
+    }
+    {   /* 4.0: a heavy load in any SRS process (another window's Memory Test or Core Cycler, a CO search, a CPU check, a Burner search) */
+        const char *hw = gate_why(bk_kind(w->sub));
+        if (hw) {
+            char msg[360];
+            gtk_widget_error_bell(w->win);
+            snprintf(msg, sizeof msg, "Not started - %s", hw);
+            gtk_label_set_text(GTK_LABEL(w->bm_status), msg);
+            return;
+        }
     }
     if (!terms_ok(GTK_WINDOW(w->win))) {
         gtk_label_set_text(GTK_LABEL(w->bm_status), "Not started - the load test terms were not agreed (Terms... below the controls)");
@@ -4314,6 +4373,17 @@ static void on_bench_run(GtkWidget *x, gpointer data)
         } else {   /* crypto, cache & memory */
             gtk_spin_button_update(GTK_SPIN_BUTTON(w->bm_secs));
             j->secs = gtk_spin_button_get_value(GTK_SPIN_BUTTON(w->bm_secs));
+        }
+    }
+    {   /* 4.0: the last look, after the questions (a heavy load may have started in another window meanwhile) */
+        const char *hw = gate_why(bk_kind(w->sub));
+        if (hw) {
+            char msg[360];
+            snprintf(msg, sizeof msg, "Not started - %s", hw);
+            gtk_label_set_text(GTK_LABEL(w->bm_status), msg);
+            g_free(j->dir);
+            g_free(j);
+            return;
         }
     }
     w->running = 1;
@@ -5552,8 +5622,8 @@ static void ctk_install(GtkWindow *parent)
     const char *t;
     GtkWidget *d;
     int ok, rc;
-    if (g_bench_busy || burn_active() || cc_active()) {
-        ctk_msg(parent, GTK_MESSAGE_WARNING, "Not now: a benchmark or burn-in is running.",
+    if (g_bench_busy || burn_active() || cc_active() || cor_active() || gate_why(LG_BENCH)) {   /* 4.0: and a heavy load in any SRS process (A: the CO search) */
+        ctk_msg(parent, GTK_MESSAGE_WARNING, "Not now: a benchmark, burn-in or other heavy load is running.",
                 "Let it finish (or stop it), then install the toolkit. A package install while the GPU is under test can change the results or the libraries in use.");
         return;
     }
@@ -5600,7 +5670,7 @@ static void ctk_install(GtkWindow *parent)
         gtk_widget_destroy(d);
     }
     if (!ok) { ctk_msg(parent, GTK_MESSAGE_INFO, "Nothing was installed.", ctk_later_hint()); return; }
-    if (g_bench_busy || burn_active() || cc_active()) { ctk_msg(parent, GTK_MESSAGE_WARNING, "Not started: a benchmark or burn-in started meanwhile.", NULL); return; }
+    if (g_bench_busy || burn_active() || cc_active() || cor_active() || gate_why(LG_BENCH)) { ctk_msg(parent, GTK_MESSAGE_WARNING, "Not started: a benchmark, burn-in or other heavy load started meanwhile.", NULL); return; }
     if (ctk_dry_run()) {
         snprintf(res, sizeof res, "SRS_CTK_DRY_RUN is set, so nothing ran. It would run: %s %s%s%s", t ? (ctk_root_tool() ? ctk_root_tool() : "sudo") : "pkexec", pl.cmd,
                  t ? " in " : "", t ? t : "");
@@ -7078,7 +7148,7 @@ static int cat_of_id(const char *id)
                                 !strcmp(base, "bench-history") || !strcmp(base, "cache-memory") || !strcmp(base, "storage-bench") ||
                                 !strcmp(base, "os-latency") || !strcmp(base, "cpu-compute") || !strcmp(base, "everyday-work") ||
                                 !strcmp(base, "net-bench") || !strcmp(base, "gpu-bench") || !strcmp(base, "gpu-burnin") || !strcmp(base, "gpu-compare") ||
-                                !strcmp(base, "burnin") || !strcmp(base, "cpu-stress") || !strcmp(base, "core-cycler"))) return CAT_BENCH;
+                                !strcmp(base, "burnin") || !strcmp(base, "cpu-stress") || !strcmp(base, "core-cycler") || !strcmp(base, "co-search") || !strcmp(base, "memory-test"))) return CAT_BENCH;
     return CAT_TOOLS;
 }
 
@@ -7182,7 +7252,7 @@ static swin *tab_find(int cat, const char *id, int *index)
    build_bench), into the tab's box. "on" = converted; the others still open their window. ---- */
 typedef struct { const char *id; wkind k; int sub, on; } toolitem;
 static const toolitem g_toolitems[] = {
-    { "burnin", W_BURN, 3, 1 },             { "core-cycler", W_CYCLER, 0, 1 },           { "benchmark", W_BENCH, BK_BENCH, 1 },        { "cache-memory", W_BENCH, BK_CACHEMEM, 1 },
+    { "burnin", W_BURN, 3, 1 },             { "core-cycler", W_CYCLER, 0, 1 },           { "co-search", W_COSEARCH, 0, 1 },   { "memory-test", W_MEMTEST, 0, 1 },   { "benchmark", W_BENCH, BK_BENCH, 1 },        { "cache-memory", W_BENCH, BK_CACHEMEM, 1 },
     { "storage-bench", W_BENCH, BK_STORAGE, 1 }, { "os-latency", W_BENCH, BK_OSLAT, 1 },   { "cpu-compute", W_BENCH, BK_COMPUTE, 1 },
     { "everyday-work", W_BENCH, BK_WORK, 1 }, { "net-bench", W_BENCH, BK_NET, 1 },         { "gpu-bench", W_BENCH, BK_GPU, 1 },
     { "gpu-compare", W_BENCH, BK_GPUCOMPARE, 1 }, { "srs-pi", W_BENCH, BK_PI, 1 },          { "crypto-bench", W_BENCH, BK_CRYPTO, 1 },
@@ -7211,11 +7281,15 @@ static int tool_busy(const swin *t)
     if (t->kind == W_BURN) return burn_active() || burn_gpu_running();
     if (t->kind == W_BENCH) return t->running && t->cancelp;
     if (t->kind == W_CYCLER) return cycler_tab_busy();
+    if (t->kind == W_COSEARCH) return co_search_tab_busy();
+    if (t->kind == W_MEMTEST) return memtest_tab_busy();
     return 0;
 }
 static void tool_stop(swin *t)
 {
     if (t->kind == W_CYCLER) cycler_tab_stop();   /* 3.2: never blocks; SRS waits for it after the main loop (cycler_tab_shutdown) */
+    else if (t->kind == W_COSEARCH) co_search_tab_stop();   /* 4.0 A: never blocks (co_search_tab_shutdown waits after the main loop) */
+    else if (t->kind == W_MEMTEST) memtest_tab_stop();   /* 4.0: the same (memtest_tab_shutdown) */
     else if (t->kind == W_BURN) { burn_stop(); burn_tick(&t->st); burn_saved(t); }
     else if (t->kind == W_BENCH && t->running && t->cancelp) *t->cancelp = 1;
 }
@@ -7232,6 +7306,7 @@ static int tool_leave_guard(swin *t, const char *where)
         fprintf(stderr, "SRS-TEST: leave guard: %s is still running -> %s\n", title, stop ? "stop" : "keep");
         if (!stop) return 1;
         tool_stop(t);
+        if (t->kind == W_COSEARCH && (!strncmp(where, "close", 5) || !strncmp(where, "quit", 4))) { co_search_tab_close_when_done(g_home->w->win); return 1; }
         return 0;
     }
     d = gtk_message_dialog_new(GTK_WINDOW(g_home->w->win), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
@@ -7243,6 +7318,8 @@ static int tool_leave_guard(swin *t, const char *where)
     gtk_widget_destroy(d);
     if (r != GTK_RESPONSE_OK) return 1;
     tool_stop(t);
+    /* 4.0 A: a CO search's window stays until its start values are confirmed back (a not confirmed return must be seen) */
+    if (t->kind == W_COSEARCH && (!strncmp(where, "close", 5) || !strncmp(where, "quit", 4))) { co_search_tab_close_when_done(g_home->w->win); return 1; }
     return 0;
 }
 /* a running tool tab on page cat (-1 = any page) */
@@ -7307,12 +7384,98 @@ static int cycler_may_start(GtkWindow *parent, char *why, size_t n)
     if (!load_lock_ok(parent)) { snprintf(why, n, "another SRS benchmark is running (see bench.lock); wait for it."); return 0; }
     return 1;
 }
+/* 4.0: what the Memory Test tab needs of this window (memtest_gui.h). The same-window checks of cycler_may_start stay; the cycler's
+   own bench.lock question is replaced by lg_ask(LG_MEMTEST): another SRS's benchmark is asked about once, naming it */
+static int memtest_may_start(GtkWindow *parent, char *why, size_t n)
+{
+    char gw[400], q[500];
+    if (g_bench_busy || burn_active() || burn_gpu_running()) {
+        snprintf(why, n, "%s is running; wait for it or press Stop on its page.",
+                 burn_active() || burn_gpu_running() ? "Stress & Burnin" : g_load_name ? g_load_name : "A benchmark");
+        return 0;
+    }
+    if (gtr_running(NULL, NULL, 0)) { snprintf(why, n, "An SRS Burner search is running - wait for it or press Stop on its page."); return 0; }
+    if (!terms_ok(parent)) { snprintf(why, n, "the load test terms were not agreed (Terms... below the controls)."); return 0; }
+    if (lg_ask(LG_MEMTEST, gw, sizeof gw)) {
+        const char *t = getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") ? getenv("SRS_TEST_CONFIRM_ANSWER") : NULL;   /* tests: yes / no without a click */
+        int ok;
+        snprintf(q, sizeof q, "%s Start anyway?", gw);
+        if (t) { fprintf(stderr, "SRS-TEST: confirm: memtest-ask: %s -> %s\n", q, t); ok = !strcmp(t, "yes"); }
+        else {
+            GtkWidget *d;
+            /* MNEMONIC-MENU: memtest-ask */
+            d = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", q);
+            gtk_dialog_add_button(GTK_DIALOG(d), "Cancel", GTK_RESPONSE_CANCEL);
+            gtk_dialog_add_button(GTK_DIALOG(d), "Start anyway", GTK_RESPONSE_YES);
+            /* MNEMONIC-END */
+            gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Two loads at once skew each other's results (and add up the heat). "
+                                                     "Wait for the other one to finish, or start anyway.");
+            gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
+            ok = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_YES;
+            gtk_widget_destroy(d);
+        }
+        if (!ok) { snprintf(why, n, "you chose not to start while another SRS benchmark is running."); return 0; }
+    }
+    return 1;
+}
+static void memtest_changed(int running)
+{
+    if (running) bench_lock_take("Memory Test");   /* released by load_ui_update once nothing runs */
+    load_ui_update();
+}
+static void memtest_guide(void)
+{
+    swin *w = g_home ? tab_find(CAT_BENCH, "memory-test", NULL) : NULL;
+    if (getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") && getenv("SRS_TEST_GUIDE_STANDIN")) {   /* tests: say where the guide would open */
+        const char *id = w ? guide_item(w) : NULL, *an = id ? srs_guide_anchor(id) : NULL;
+        fprintf(stderr, "SRS-TEST: guide: %s -> %s\n", id ? id : "-", an ? an : "-");
+        return;
+    }
+    open_guide(w);
+}
+static void memtest_save_settings(void) { settings_save(); }
+/* a masked copy of a report as Options > Redact masks saved reports (Save report and Copy report of Memory Test) */
+static char *memtest_redacted(const char *txt)
+{
+    char *r;
+    int prev = srs_redact;   /* put back as it was, never a hard 0 */
+    srs_redact = g_opt_redact;
+    r = srs_redact_text(txt);
+    srs_redact = prev;
+    if (r) return r;
+    {   /* NULL is "nothing to mask" or out of memory (the fail-open line closed in save_masked): tell them apart, as it does */
+        void *probe = g_try_malloc(1);
+        if (!probe) return NULL;
+        g_free(probe);
+    }
+    return g_strdup(txt);
+}
 static void cycler_changed(int running)
 {
     if (running) bench_lock_take("Core Cycler");   /* released by load_ui_update once nothing runs */
     load_ui_update();
 }
 static void cycler_guide(void) { open_guide(g_home ? tab_find(CAT_BENCH, "core-cycler", NULL) : NULL); }
+/* 4.0 A: what the CO Search tab needs of this window (co_search_gui.h). Another process's bench.lock is NOT refused here: the tab's Start asks
+   first (lg_ask), as the matrix says; the other loads of this window are */
+static int co_may_start(GtkWindow *parent, char *why, size_t n)
+{
+    if (g_bench_busy || burn_active() || burn_gpu_running()) {
+        snprintf(why, n, "%s is running; wait for it or press Stop on its page.",
+                 burn_active() || burn_gpu_running() ? "Stress & Burnin" : g_load_name ? g_load_name : "A benchmark");
+        return 0;
+    }
+    if (gtr_running(NULL, NULL, 0)) { snprintf(why, n, "An SRS Burner search is running - wait for it or press Stop on its page."); return 0; }
+    if (!terms_ok(parent)) { snprintf(why, n, "the load test terms were not agreed (Terms... below the controls)."); return 0; }
+    return 1;
+}
+static void co_changed(int running)
+{
+    if (running) bench_lock_take("CO Search");   /* released by load_ui_update once nothing runs */
+    load_ui_update();
+}
+static void co_guide(void) { open_guide(g_home ? tab_find(CAT_BENCH, "co-search", NULL) : NULL); }
+static void co_gates(void) { load_ui_update(); }
 static GtkWidget *header_menu_new(void);
 /* tests: Menu > Copy This Tab, as its click does (the header menu built and its entry activated) */
 static int cycler_menu_copy(void)
@@ -7340,12 +7503,14 @@ static int cycler_menu_copy(void)
    hangs never sees the signal - SRS then needs SIGKILL (the record stays "running", as after any kill) */
 static gboolean on_quit_signal(gpointer d)
 {
-    int sig = GPOINTER_TO_INT(d), chk = ctw_checks_busy(), run = cycler_tab_running() || chk;
+    int sig = GPOINTER_TO_INT(d), chk = ctw_checks_busy(), run = cycler_tab_running() || memtest_tab_running() || chk, corun = co_search_tab_running();
     if (getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1"))
-        fprintf(stderr, "SRS-TEST: signal %d: %s\n", sig, run ? (chk ? "stopping a CPU check" : "stopping the Core Cycler run") : "no Core Cycler run, default action");
-    if (run) {
+        fprintf(stderr, "SRS-TEST: signal %d: %s\n", sig, run ? (chk ? "stopping a CPU check" : "stopping the Core Cycler / Memory Test run") : corun ? "stopping the CO search" : "no Core Cycler run, default action");
+    if (run || corun) {
         cycler_tab_shutdown();
-        ctw_checks_stop();   /* 4.0: a CPU check of the CPU Tuning window ends as Stop ends it (its record says "stopped") */
+        co_search_tab_shutdown();   /* 4.0 A: the record says "stopped" (the wait for the service runs in a thread of its own) */
+        memtest_tab_shutdown();   /* 4.0 B */
+        ctw_checks_stop();   /* 4.0 C: a CPU check of the CPU Tuning window ends as Stop ends it (its record says "stopped") */
         perf_tray_shutdown();   /* take the meter icons off the tray */
     }
     fflush(NULL);
@@ -7373,13 +7538,27 @@ static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
     gtk_style_context_add_class(gtk_widget_get_style_context(page), "srs-compact");
     g_object_set_data(G_OBJECT(page), "swin", t);
     t->page = page;
-    if (t->kind == W_CYCLER) {   /* 3.2: the Core Cycler: its own controls, table and buttons (cycler_gui.c) */
+    if (t->kind == W_COSEARCH) {   /* 4.0 A: the CO Search: its own controls, table and buttons (co_search_gui.c) */
+        static const co_search_hooks h = { co_may_start, co_changed, load_running, co_guide, clip_redacted, cycler_menu_copy, co_gates };
+        GtkWidget *cy, *ctl;
+        co_search_tab_hooks(&h);
+        cy = co_search_tab_build();
+        if ((ctl = g_object_get_data(G_OBJECT(cy), "srs-controls"))) terms_notice(ctl);
+        gtk_box_pack_start(GTK_BOX(page), cy, TRUE, TRUE, 0);
+    } else if (t->kind == W_CYCLER) {   /* 3.2: the Core Cycler: its own controls, table and buttons (cycler_gui.c) */
         static const cycler_hooks h = { cycler_may_start, cycler_changed, load_running, cycler_guide, clip_redacted, cycler_menu_copy };
         GtkWidget *cy, *ctl;
         cycler_tab_hooks(&h);
         cy = cycler_tab_build();
         if ((ctl = g_object_get_data(G_OBJECT(cy), "srs-controls"))) terms_notice(ctl);
         gtk_box_pack_start(GTK_BOX(page), cy, TRUE, TRUE, 0);
+    } else if (t->kind == W_MEMTEST) {   /* 4.0: Memory Test: its own controls, boxes, log and buttons (memtest_gui.c) */
+        static const memtest_hooks h = { memtest_may_start, memtest_changed, load_running, memtest_guide, clip_redacted, cycler_menu_copy, memtest_save_settings, memtest_redacted };
+        GtkWidget *mt, *ctl;
+        memtest_tab_hooks(&h);
+        mt = memtest_tab_build();
+        if ((ctl = g_object_get_data(G_OBJECT(mt), "srs-controls"))) terms_notice(ctl);
+        gtk_box_pack_start(GTK_BOX(page), mt, TRUE, TRUE, 0);
     } else {
         {   /* the controls scroll sideways in a narrow window instead of widening it; the results below get the rest */
             GtkWidget *ctl = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2), *sc = gtk_scrolled_window_new(NULL, NULL);
@@ -7463,7 +7642,12 @@ static int srs_quit_ok(void)
 {
     swin *t = g_home ? bench_running_tab() : NULL;
     if (t && tool_leave_guard(t, "quit SRS")) return 0;
-    return !(ctw_checks_busy() && ctwc_ask_stop("quit SRS"));   /* 4.0: a CPU check of the CPU Tuning window asks too */
+    if (g_home && !t && co_search_tab_running()) {   /* M-7: a CO search's Stop is already being collected: the window waits, as on close (never gone before the red line can show) */
+        gtk_window_present(GTK_WINDOW(g_home->w->win));
+        co_search_tab_close_when_done(g_home->w->win);
+        return 0;
+    }
+    return !(ctw_checks_busy() && ctwc_ask_stop("quit SRS"));   /* 4.0 C: a CPU check of the CPU Tuning window asks too */
 }
 
 /* closing (or hiding) the new main window while a tool tab runs: 1 = keep the window */
@@ -7472,8 +7656,10 @@ static int home_close_guard(GtkWidget *win)
     swin *t;
     const char *where = g_opt_close_tray && tray_active() ? "hide the window" : "close SRS";
     if (!g_home || win != g_home->w->win) return 0;
-    if ((t = bench_running_tab()) && tool_leave_guard(t, where)) return 1;
-    return ctw_checks_busy() && ctwc_ask_stop(where);   /* 4.0: a running CPU check asks too (Stop it / Keep running) */
+    t = bench_running_tab();
+    if (!t && co_search_tab_running()) return 1;   /* a CO search's Stop is being collected: the window waits */
+    if (t && tool_leave_guard(t, where)) return 1;
+    return ctw_checks_busy() && ctwc_ask_stop(where);   /* 4.0 C: a running CPU check asks too (Stop it / Keep running) */
 }
 
 /* the IR Blaster tab: greyed while no dongle is plugged in (its Remotes view checks every 2 s) */
@@ -8437,7 +8623,7 @@ static void on_hmenu(GtkMenuItem *mi, gpointer d)
     const char *t = d;
     swin *tab = home_cur_tab();
     (void)mi;
-    if (!strcmp(t, "copy")) { if (tab && tab->kind == W_CYCLER) cycler_tab_copy(); else if (tab && pr_is(tab)) tab_copy(tab); else if (tab) copy_all(tab); }
+    if (!strcmp(t, "copy")) { if (tab && tab->kind == W_CYCLER) cycler_tab_copy(); else if (tab && tab->kind == W_COSEARCH) co_search_tab_copy(); else if (tab && tab->kind == W_MEMTEST) memtest_tab_copy(); else if (tab && pr_is(tab)) tab_copy(tab); else if (tab) copy_all(tab); }
     else if (!strcmp(t, "quit")) { if (g_main && srs_quit_ok()) gtk_widget_destroy(g_main->win); }
     else if (!strcmp(t, "about")) open_item("about");
     else if (!strcmp(t, "guide")) open_guide(tab);
@@ -9147,6 +9333,8 @@ int main(int argc, char **argv)
     }
     gtk_main();
     cycler_tab_shutdown();   /* 3.2: a Core Cycler Stop under way ends first, so its record says "stopped" */
+    co_search_tab_shutdown();   /* 4.0 A: so does a CO search */
+    memtest_tab_shutdown();   /* 4.0: the same for Memory Test */
     ctw_shutdown();   /* 4.0: the CPU Tuning window's sampler stops */
     ctw_exit_offer();   /* 4.0: an ec_sys SRS loaded: Unload it? (only SRS's own marker) */
     perf_tray_shutdown();   /* take the meter icons off the tray */

@@ -26,12 +26,13 @@ Restart=on-failure
 RestartSec=2
 UMask=0077
 # Hardening. Capabilities: NONE (on a PC with an NVIDIA card and an accepted agreement the drop-in below adds one). The
-# service writes only these files of an AMD card: its OverDrive table pp_od_clk_voltage, hwmon power1_cap and three
-# OverDrive fan files (gpu_od/fan_ctrl/fan_curve, fan_zero_rpm_enable and fan_zero_rpm_stop_temperature, see
-# ReadWritePaths= below). All of them are owned by root with mode 0644 (the fan files checked with stat on an
+# service writes only the files listed in the ReadWritePaths= blocks below; each block's comment says what it adds. The
+# AMD card's block: its OverDrive table pp_od_clk_voltage, hwmon power1_cap and three OverDrive fan files
+# (gpu_od/fan_ctrl/fan_curve, fan_zero_rpm_enable and fan_zero_rpm_stop_temperature). All the files are owned by root
+# with mode 0644 (the AMD card's fan files checked with stat on an
 # RX 9070 XT, Linux 7.4), so root may write them without CAP_DAC_OVERRIDE, and the amdgpu driver's store functions make
 # no capability check of their own (amdgpu_pm.c, Linux 7.4). (Not yet confirmed on a running unit.) It reads /sys, /proc
-# (LACT's process name, the boot's id) and its two files in /etc/srs-burner; besides the cards it writes only its state
+# (LACT's process name, the boot's id) and its files in /etc/srs-burner; besides those blocks it writes only its state
 # folder: /etc stays read-only (set-up and --set-limit run outside this unit, through pkexec).
 NoNewPrivileges=yes
 CapabilityBoundingSet=
@@ -63,8 +64,8 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # power1_cap there, never pwm1 or pwm1_enable). systemd resolves the link /sys/class/drm/cardN/device once, when the service starts, to the card's
 # folder in the PCI tree and binds those paths writable; a card number with no card (or no such file or folder)
 # is skipped ("-"). Everything else stays read-only: the rest of the card's PCI folder (config, remove, reset, rom,
-# power, the other files of gpu_od, which srs-burnerd only reads), the other PCI devices, and the CPU (but for the two
-# ryzen_smu command files below), memory, ACPI (LNXSYSTM), PNP, PMU, IOMMU, platform and virtual folders. (A card number that belongs to a firmware
+# power, the other files of gpu_od, which srs-burnerd only reads), the other PCI devices, and the CPU (but for the files
+# the ReadWritePaths= blocks list), memory, ACPI (LNXSYSTM), PNP, PMU, IOMMU, platform and virtual folders. (A card number that belongs to a firmware
 # framebuffer, not a PCI card, normally has neither; srs-burnerd writes these files only on AMD PCI cards - an NVIDIA card
 # is changed through NVML, see below.) A card that appears
 # after the start is not writable until the service starts again. systemd does not expand patterns such as pci*
@@ -91,10 +92,11 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # and chroot removed by ~@privileged) and RestrictNamespaces=yes. So while the NVIDIA drop-in exists, NEVER add @mount to
 # SystemCallFilter=, NEVER remove the SystemCallFilter=~@privileged line and NEVER remove RestrictNamespaces=yes
 # (tests/burnerd-nvidia-test.sh checks these lines).
-# 3.2 (cpu_co_read, the Core Cycler's CO column): the ryzen_smu driver's two command files, smu_args and rsmu_cmd (root,
-# mode 0644, like the cards' files: no capability needed). srs-burnerd writes there ONLY the read message of its own
-# per-family table (cpu_smu.c: RSMU 0xD5 on Zen 4 Raphael), one core's mask at a time, and reads the answer back; it
-# never sends a CO write (SRS 3.2 has none). "-": skipped when the driver is not loaded when the service starts. The
+# The CPU's Curve Optimizer (3.2 reads it for the Core Cycler's CO column; 4.0 adds the CO Search's one write): the ryzen_smu
+# driver's two command files, smu_args and rsmu_cmd (root, mode 0644, like the cards' files: no capability needed). Through
+# them A's CO path writes only RSMU 0xD5 (read one core's CO) and 0x06 (set one core's CO), one core's mask at a time, each
+# set read back on every core (cpu_smu.c; the never-list and the per-codename table are checked first). "-": skipped when the
+# driver is not loaded when the service starts. The
 # service keeps running once started (an idle connection is closed, the service is not), so a driver loaded later (a
 # modprobe, a DKMS update) is writable only after "sudo systemctl restart srs-burnerd.service" or a restart of the PC;
 # until then the CO read says so ("read-only here: the ryzen_smu driver was loaded after SRS's GPU service started -

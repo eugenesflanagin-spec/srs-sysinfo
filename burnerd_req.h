@@ -18,13 +18,15 @@
 #include <stddef.h>
 
 #define BD_MAX_LINE 65536           /* the longest request line, without its newline */
+#define BD_ERR_MAX 1024             /* (4.0) the refusal sentence's buffer in bd_answer: the unknown-method sentence names every method */
 
 /* the methods of this version. Four only read; six change an AMD card (design 2.10, phase 3); three hold a tuning
    session (phase 5); three keep the start-up profile (3.0 profiles); three change the card's fan (3.0: the OverDrive fan
    curve and zero RPM, never while LACT runs or is set to start - they take no "test anyway"); one reads an NVIDIA card's curve and
    two lock / unlock its core clock (3.0); one reads every CPU core's Curve Optimizer value (3.2, cpu_smu.c: no fields - the
    service picks the SMU message from its own table, the client cannot name one; read only, no agreement needed). Every other
-   method of the design (a curve write, a CO write, ...) is an unknown method here and is refused like any other unknown name */
+   method of the design (a curve write, ...) is an unknown method here and is refused like any other unknown name. From 4.0
+   (chain A Task 7) four more hold a CPU CO session (burnerd_cpu.c); they take "Core N" and a value, never a message or a mask */
 enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_RESET_EVENTS,            /* gpu_reset_events           [pci] [since_boot_s]: the reset watch's events (phase 5) */
        BDM_APPLY_VOLTAGE,           /* gpu_apply_voltage_offset   voltage_offset_mv */
@@ -55,6 +57,12 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_APPLY_LOCK,              /* gpu_apply_locked_core_clock core_lock_min_mhz, core_lock_max_mhz */
        BDM_RESET_LOCK,              /* gpu_reset_locked_core_clock the clock lock removed (NVML's reset) */
        BDM_CPU_CO_READ,             /* cpu_co_read                (no fields): every core's CO, READ only (3.2, protocol 1.6) */
+       /* the CPU CO session (4.0 chain A Task 7; burnerd_cpu.c): one session at a time, separate from the GPU's. The client
+          names only "Core N" and a value - never a message ID or a core mask (the service builds them from its own table) */
+       BDM_CPU_SESSION_BEGIN,       /* cpu_co_session_begin       [co_floor] [ignore_smu_tool] [accept_current] */
+       BDM_CPU_SET,                 /* cpu_co_set                 session, core, co [ignore_smu_tool] */
+       BDM_CPU_HEARTBEAT,           /* cpu_co_heartbeat           session */
+       BDM_CPU_SESSION_END,         /* cpu_co_session_end         session  (always puts the start values back) */
        /* 4.0 chain C (protocol 1.8; burnerd_hwread.c): the CPU hardware reads, READ only, no agreement needed. The client never
           names an address: umc_read takes a channel number, the others take nothing (msr_read: one MSR of the service's own
           list from task 10 on; ec_read never a register) */
@@ -68,6 +76,7 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
 #define BDM_IS_SESSION(m) ((m) >= BDM_SESSION_BEGIN && (m) <= BDM_SESSION_END)
 #define BDM_IS_BOOT(m) ((m) >= BDM_BOOT_SET && (m) <= BDM_BOOT_APPLY)
 #define BDM_IS_FAN(m) ((m) >= BDM_APPLY_FAN_CURVE && (m) <= BDM_RESET_FAN)
+#define BDM_IS_CPU(m) ((m) >= BDM_CPU_SESSION_BEGIN && (m) <= BDM_CPU_SESSION_END)
 #define BD_BOOT_NAME_MAX 48         /* a start-up profile's name: 1 to 48 of letters, digits, space and - _ . + ( ) */
 #define BD_TOKEN_LEN 32             /* a session's name: 32 lower-case hex digits, made by the service (getrandom) */
 
@@ -96,6 +105,16 @@ typedef struct {
     int fan_full_c;                 /* ... "fan_full_c": the typed confirmation (BF_NONE = not given) */
     int has_zero, zero_rpm;         /* gpu_apply_zero_rpm: "zero_rpm" */
     int zero_stop_c;                /* ... "zero_rpm_stop_c" (BF_NONE = leave it) */
+    /* the CPU CO session (4.0, Task 7): plain whole numbers only */
+    int co_core;                    /* cpu_co_set "core": "Core N" as cpu_co_read lists it, 0 .. 255 */
+    int co_value;                   /* cpu_co_set "co": -50 .. 50 here (the service refuses a positive value and anything
+                                       outside the session's floor / cap itself) */
+    int has_co_floor, co_floor;     /* cpu_co_session_begin "co_floor": -50 .. 0; it can only make cpu.conf's floor stricter */
+    int ignore_smu_tool;            /* begin / set "ignore_smu_tool": the user saw the warning that another SMU program runs and
+                                       chose to carry on (true / false) */
+    int accept_current;             /* (4.0 Task 8 fix round 1) begin "accept_current": the user saw that the CPU may still have the
+                                       last session's test CO values (cpu-co-not-reset) and chose to keep the current values as the
+                                       start values (true / false) */
     /* 4.0 chain C */
     int has_channel, channel;       /* umc_read: "channel", 0 .. BD_UMC_MAX_CHANNEL (required) */
     int has_msr;                    /* msr_read (task 10): "msr", "0x" + 1 .. 8 hex digits, only an MSR of cpu_hwread.c's allow-list */
@@ -111,5 +130,19 @@ const char *bd_method_name(int method);
    "agreement = V". Returns how many users (0 = nobody), or -1 when the file must not be trusted (why says why; file
    names it). *agreement = V, or 0 */
 int bd_parse_settings(char *buf, unsigned *uids, int max, int *agreement, const char *file, char *why, size_t n);
+/* (3.3, Task 6) the CPU file /etc/srs-burner/cpu.conf: "cpu_agreement = V" and "cpu_co_floor = N" (each at most once, N from
+   -50 to 0), and four keys reserved for 4.0's chain D - cpu_ppt_max, cpu_tdc_max, cpu_edc_max, cpu_tctl_max - each at most
+   once as a whole number, their values ignored here, so this parser trusts a cpu.conf D wrote. Anything else: the file is not
+   trusted. buf is changed in place (and must not hold a NUL: the service refuses such a file before it gets here).
+   *agreement = V, or 0; *floor = N, or BP_CPU_FLOOR_DEFAULT with *floor_set = 0. 0 = trusted; -1 = not (why says which line
+   and names file). A new file, because 3.2 services refuse any key they do not know in the two old ones */
+int bd_parse_cpu_conf(char *buf, int *agreement, int *floor, int *floor_set, const char *file, char *why, size_t n);
+/* is the version read from cpu.conf the one this build needs (need = BD_CPU_AGREEMENT_VERSION)? 1 = yes; 0 = no, why =
+   "the CPU agreement is not accepted" (none) or "not accepted (version A; this build needs N)" */
+int bd_cpu_agreement_ok(int accepted, int need, char *why, size_t n);
+/* the text of cpu.conf with the line of key set to value (NULL = removed; a missing line is added last). Every other line stays
+   byte for byte - chain D's four limit lines included. Writes at most outn bytes (no NUL) to out and returns their count,
+   or -1 when out is too small. bd_cpu_conf_put in srs_burnerd.c reads the file under the trust checks, calls this, and writes */
+int bd_cpu_conf_edit(const char *in, size_t inlen, const char *key, const char *value, char *out, size_t outn);
 
 #endif

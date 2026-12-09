@@ -1,3 +1,6 @@
 Made-up kernel log lines for tests/gpu-burn-json-test.sh (gpu-burn --watch-kernel, SRS_TESTING=1 SRS_TEST_KMSG=<file>).
 The wording follows the drivers' messages; the numbers, process IDs and PCI addresses are invented.
 Lines are in /dev/kmsg form ("priority,sequence,time,flags;message") except old-format.txt (dmesg form).
+
+memtest-umc.txt, memtest-l3.txt, memtest-core.txt, memtest-memfail.txt: made-up machine-check blocks (memory controller x2, L3, Load Store Unit
+on CPU 2) and the three "Memory failure" forms of data/explain/cpu.txt, in /dev/kmsg form with times, for tests/memtest_unit.c (mce_class, mce_memfail).

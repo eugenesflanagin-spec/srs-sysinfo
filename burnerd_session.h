@@ -119,5 +119,14 @@ long bs_state_owner(void);
 int  bs_state_put(const char *name, const char *body);
 int  bs_state_get(const char *name, char *buf, size_t n, char *why, size_t wn);
 void bs_state_drop(const char *name);
+/* (4.0 Task 8) a record renamed in the state folder (rename(2): whole, at once; replaces a record called to; the folder synced):
+   0 = done, -1 = not (nothing kept on disk, or an error: errno). And a record's last change (lstat's st_mtime, seconds since
+   1970; a rename keeps it): 0 = *sec set, -1 = no such record */
+int  bs_state_rename(const char *from, const char *to);
+int  bs_state_mtime(const char *name, long long *sec);
+/* (4.0, Task 7) bytes random bytes (getrandom; at most BD_TOKEN_LEN / 2) as 2 * bytes lower-case hex digits and a 0 in t:
+   the token of a session (BD_TOKEN_LEN / 2 bytes) and its public id (BS_PUB_LEN / 2). *ok = 0 when no random numbers came.
+   The GPU session and the CPU CO session (burnerd_cpu.c) both use it */
+void bs_new_hex(char *t, size_t bytes, int *ok);
 
 #endif

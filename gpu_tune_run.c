@@ -11,6 +11,7 @@
 #define _GNU_SOURCE
 #include "gpu_tune_run.h"
 #include "cycler.h"   /* cc_running_anywhere: 3.2, a search waits for a Core Cycler run */
+#include "load_gate.h"   /* 4.0: lg_blocked(LG_BURNER_SEARCH) - a CO search, Memory Test, a CPU check (contract section 7) */
 #include "runenv.h"
 #include "burner_agree.h"
 #include "bench_gpuburn.h"
@@ -2154,6 +2155,10 @@ int gtr_search(const gtr_opts *o)
     /* 3.2: one load at a time across SRS processes - a crash during the search must never be blamed on the core the Core
        Cycler is testing (its run lock is checked AFTER this search's own lock is held: one of the two always sees the other) */
     if (!o->plan_only && cc_running_anywhere()) BAIL(CC_RUNNING_WHY);
+    if (!o->plan_only) {   /* 4.0 (Task 10): the cross-chain gate, also under this search's lock (its own row is never probed) */
+        char gw[300];
+        if (lg_blocked(LG_BURNER_SEARCH, gw, sizeof gw)) BAIL(gw);
+    }
     if (!(x->st = calloc(1, sizeof *x->st))) BAIL("out of memory");
     gtune_read(x->st, 0);
     x->idx = o->pci[0] ? gtune_find_pci(x->st, o->pci) : gtune_pick(x->st);

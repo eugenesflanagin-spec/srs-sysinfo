@@ -1,0 +1,10 @@
+[Profile]
+Name=Unknown test
+Cycles=1
+Sequence=0,1
+
+[Step0]
+Test=random
+
+[Step1]
+Test=hammer

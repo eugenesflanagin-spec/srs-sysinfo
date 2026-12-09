@@ -1,0 +1,1 @@
+{"method":"cpu_co_set","session":"0123456789abcdef0123456789abcdef","core":256,"co":51,"ignore_smu_tool":false}

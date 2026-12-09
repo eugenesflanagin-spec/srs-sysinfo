@@ -2,7 +2,7 @@
 
 [Back to the section index](README.md) - [Glossary](../GLOSSARY.md)
 
-**Where to find these items (SRS 2.2).** In the main window they are on two pages. **Benchmarks & Stress** (Alt+=) has (2.3.1) one tab per tool - Stress & Burnin (CPU and GPU), (2.6, 3.0) the SRS Burner (GPU Tuning) tab, (3.2) the Core Cycler tab, CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute, Everyday work, Network, GPU Benchmark, GPU Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and Memory latency - with its controls and live results, compact sections at the top that jump to them, and the benchmark history tab. **Tools** (Alt+Backspace) has buttons for Device ID Lookup, Find in a system report, Save Report, Run as root, the Classic view, (2.4) Update hardware lists and ACPI method evaluation (User Guide 9.21 and 9.22), and (2.5) **The Big Top**, the live window for the whole PC and each graphics card (also Ctrl+G; it is a window, not a report item: see [User Guide 6.13](../USER-GUIDE.md#613-the-big-top-live-pc-and-gpu-activity) and [6.14](../USER-GUIDE.md#614-the-performance-tab-a-task-manager)); its **All N items** lists the other items of this group. Since 2.5 the pages with a **Threads** setting (SRS Pi, Prime Sieve, CPU Compute, Everyday Work, Cache & Memory, Crypto) and Stress & Burnin have an **All Cores (Max)** toggle (Alt+X): every logical CPU for this run, without changing a saved setting ([User Guide 9.0](../USER-GUIDE.md#90-use-at-your-own-risk)). In the main window **Ctrl+F** is the search box and **Ctrl+Shift+F** opens Find. You can also type an item's name or id into the search box (Ctrl+F). The rest of this introduction describes the classic view (Menu -> Classic View), with its Menu and panel buttons.
+**Where to find these items (SRS 2.2).** In the main window they are on two pages. **Benchmarks & Stress** (Alt+=) has (2.3.1) one tab per tool - Stress & Burnin (CPU and GPU), (2.6, 3.0) the SRS Burner (GPU Tuning) tab, (3.2) the Core Cycler tab, (4.0) the CO Search tab, the Memory Test tab, CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute, Everyday work, Network, GPU Benchmark, GPU Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and Memory latency - with its controls and live results, compact sections at the top that jump to them, and the benchmark history tab. **Tools** (Alt+Backspace) has buttons for Device ID Lookup, Find in a system report, Save Report, Run as root, the Classic view, (2.4) Update hardware lists and ACPI method evaluation (User Guide 9.21 and 9.22), and (2.5) **The Big Top**, the live window for the whole PC and each graphics card (also Ctrl+G; it is a window, not a report item: see [User Guide 6.13](../USER-GUIDE.md#613-the-big-top-live-pc-and-gpu-activity) and [6.14](../USER-GUIDE.md#614-the-performance-tab-a-task-manager)); its **All N items** lists the other items of this group. Since 2.5 the pages with a **Threads** setting (SRS Pi, Prime Sieve, CPU Compute, Everyday Work, Cache & Memory, Crypto) and Stress & Burnin have an **All Cores (Max)** toggle (Alt+X): every logical CPU for this run, without changing a saved setting ([User Guide 9.0](../USER-GUIDE.md#90-use-at-your-own-risk)). In the main window **Ctrl+F** is the search box and **Ctrl+Shift+F** opens Find. You can also type an item's name or id into the search box (Ctrl+F). The rest of this introduction describes the classic view (Menu -> Classic View), with its Menu and panel buttons.
 
 This group holds the things you *do* with SRS rather than the things it simply reads: CPU benchmarks,
 the Stress & Burnin load test (CPU and GPU), a core-to-core delay test, a memory latency test, and the
@@ -62,6 +62,8 @@ memory it needs). Saving a report (`-save`) only shows the last stored result.
 - [ALL Devices](#all-devices) `all-dev`
 - [Stress & Burnin (CPU and GPU)](#stress--burnin-cpu-and-gpu) `burnin`
 - [Core Cycler](#core-cycler) `core-cycler`
+- [CO Search](#co-search) `co-search`
+- [Memory Test](#memory-test) `memory-test`
 - [CPU Stress](#cpu-stress) `cpu-stress`
 
 ---
@@ -1947,8 +1949,8 @@ middle of a game or a long job.
 rest of the CPU stays idle, and the table says which core passed and which failed. Use it after changing AMD's
 **Curve Optimizer** (CO) per core, or any other per-core voltage setting: a core that is not stable at its setting
 usually fails when it runs alone at its highest boost clock, which an all-core load never reaches. The Core Cycler
-tests and reads each core's CO from the CPU (read only) - it changes no CPU setting (letting SRS find each core's best
-CO is planned for 3.3). Use at your own risk: the first Start
+tests and reads each core's CO from the CPU (read only) - it changes no CPU setting (finding each core's best CO is the
+separate [CO Search](#co-search), new in 4.0). Use at your own risk: the first Start
 asks you to agree to the load test terms (user guide 9.0). The saved item shows the last run's table. It never
 starts a run. How to use it, step by step: [User Guide 9.24](../USER-GUIDE.md#924-core-cycler).
 
@@ -2036,6 +2038,193 @@ in a game, or when a light job starts. That is why the Core Cycler loads one cor
 the **CPUs** are shown together because they differ: Linux usually numbers the first thread of every core first and
 the second threads after them, so core 3 of an 8-core CPU with SMT is CPUs 3 and 11. The kernel's error messages name
 the CPU; the BIOS's per-core CO list goes by core. On a CPU with two CCDs or with disabled cores, compare the numbering with your BIOS's per-core list before you change a value (SRS was tested on made-up cores only).
+
+---
+## CO Search  
+`co-search` - Linux data
+
+**In plain words.** (New in 4.0.) Finds, core by core, how far your AMD Curve Optimizer (CO) can go down and still pass
+SRS's checked loads, and gives you one value per core to type into the BIOS. SRS lowers each core's CO step by step
+through its GPU service (`srs-burnerd`; the window and the command line never write the CPU themselves), tests every
+value, goes back two counts from the first failure, and then tests all found values together. It puts every core back at
+its start value when it ends. Nothing stays changed; a full restart brings back the BIOS values. It asks first (the CPU
+agreement, once; its limits; any SMU program running, and your choice then covers only the programs it named; another benchmark) and it never starts from a saved report.
+SRS writes the CO only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and all 8 cores; elsewhere it says why not
+and reads only. Use at your own risk, save your work first. Step by step: [User Guide 9.25](../USER-GUIDE.md#925-co-search).
+
+**What you see in a report.** `Status Not run here`, where the tab is (Benchmarks & Stress > CO Search), the command
+line, and where the last search's record is (`sysreport-search co-search status`). A saved report never starts a search
+and never asks the service (a section may be drawn on the window's own thread).
+
+**What you see in the tab** (Benchmarks & Stress, right after the Core Cycler; `srs-gui --gui-open=co-search`).
+
+| Part | What it shows |
+|---|---|
+| CPU line, CO line | The CPU and the CO read from it ("CO (read from the CPU): all-core -10"), or why not (no driver, no service, a CPU SRS does not write, another SMU program running). |
+| Lowest CO, **Change...** | The deepest value a search may use: -30 by default, the service's limit (`cpu-co-floor`, -50 to 0). **Change...** asks for the administrator password; below -30 shows a strong warning and asks for **I ACCEPT**. |
+| Steps / Loads / Estimate | "2, then 1 near a failure; back-off never above the BIOS value", the fixed loads as text, and "About ... for 8 cores" (an upper bound). |
+| **Start search...**, **Stop**, **Skip the wait**, **Copy report**, **Guide** | Start asks first (agreement, Administrator step, then the start dialog). Stop puts the values back and keeps the results. |
+| Banner | After a crash, a Stop or a safety stop: what happened, with **Resume** and **Start over** (not Resume after a safety stop), and **Dismiss**. |
+| Table | **Core**, **CPUs**, **BIOS CO**, **Testing**, **Best so far**, **Result**, **Errors**, **Top clock**, **Max temp**. |
+| Result line | "Result: Core 0: -29, Core 1: -24, ... - type these into the BIOS (Curve Optimizer, per core)." Only when every start value is confirmed back. |
+| Verdict | Green, orange (less certain) or red ("Check the CO values": the start values are not confirmed back, in every window of the same boot). |
+
+**How a search goes.** Each core's own BIOS value is tested first (Standard set); then it goes down 2 at a time with the
+Quick set; at the first failure SRS tests 1 step above it; the failed value is not used - the core goes back 2 counts,
+never above its BIOS value, and that value is tested with the Standard set; at the end every found value is applied
+together and each core is tested in turn (a failure raises that core 2). Only the core under test is ever moved. The
+loads are fixed: every checked load the CPU can run (Integer, Floating point, AVX2, AVX-512, SHA-256, Idle-to-load
+steps), one thread of the core, its sibling idle. A Quick step is about 2 minutes, a Standard one about 6; 8 cores take
+about 6 hours 24 minutes from BIOS values of -10 to the default lowest CO of -30 (the command's own estimate; about 4 hours 30
+minutes from -25), shorter when cores fail early, longer with repeats. The start dialog shows the estimate for your PC.
+
+**The one write.** SRS's CO path through the SMU writes only two messages: RSMU 0xD5 (read one core's CO) and RSMU 0x06 (set
+it), from public sources (CREDITS); it never sends the all-core message 0x07. Every set is read back on every core; a mismatch, an unreliable read-back or a set error
+ends the search with the start values put back. The service writes a record before every set, and gives the start values
+back by itself when the window sends no heartbeat for 20 seconds. A positive CO is never written.
+
+**Pass and fail.** Green: every searched core has a found value and nothing makes it less certain. Orange: for example
+another SMU program was running and you carried on, the start values were taken as found after a kexec, a crash could
+not be tied to a core, the late-error wait was skipped, errors came from shared parts or from cores not searched, a core
+was not searched (BIOS CO above 0), or a core is unstable at its BIOS value. Red: the start values were not confirmed
+back. A safety stop (a core's CO was not what SRS set, a read failed, the service stopped for
+safety) is not resumed: look at the cause, then Start over.
+
+**After a crash.** The search record (`~/.local/state/srs/co-search-run.json`) is written before every change and test.
+Resume charges the crash to the value being written or tested (the less negative one when it is unclear), backs that
+core off 2 (never above its BIOS value) and goes on; if the CO changed meanwhile it says so. A crash that cannot be tied
+to a core makes the result orange. A second one with every core at its new value ends the search "not confirmed".
+
+**Healthy / typical values.** Found values below your BIOS values (the deeper, the more voltage was left over), a core now and then at or
+near its BIOS value, and a green verdict with the late-error wait done. The values are a result of one short test:
+type them in and run a longer Core Cycler pass (9.24) before you rely on them.
+
+**Unusual values and what they suggest.** A core "unstable at your BIOS value": its present BIOS CO is already too low -
+raise it in the BIOS. Every core at your lowest CO: the limit stopped the search, not the cores. An orange verdict says
+why in plain words under the table. A red "Check the CO values": restart the PC.
+
+**Files.** `~/.local/state/srs/co-search-run.json` (and `co-search-run.cleared.json` after Start over; an earlier one is kept as `co-search-run.cleared-DATE-TIME.json`) and `co-search.lock`
+(`$XDG_STATE_HOME/srs` when set); `~/.cache/srs/co-search-YYYYMMDD-HHMMSS.txt` per search; the user's agreement in
+`SRSDEF.ini` (`CPU Tuning Agreement`); the service's side in `/etc/srs-burner/cpu.conf`.
+
+**Command line.** `sysreport-search co-search [--cores LIST] [--floor N] [--resume | --start-over] [--skip-late-wait]
+[--ignore-smu-tool] [--accept-current-co] [--yes]`, `co-search agree`, `co-search status`, `co-search --check-write CORE`.
+Exit codes: 0 finished and certain, 1 finished but orange or a core without a value, 2 not started, **3 a safety stop
+(or start values not confirmed back)**, 130 stopped. See [CLI reference](../CLI-REFERENCE.md#co-search---find-each-cores-curve-optimizer).
+
+**Known limits.** Tested on one PC (the CO read and a first one-core CO write checked on a Ryzen 7 7800X3D); a Raphael with fewer than 8 cores in its
+CCD, a two-CCD CPU and Dragon Range are read only; a busy SMU mailbox can hang the ryzen_smu driver, so stop other SMU
+tools first (the shared buffer works both ways); on core 0 a start value of 0 cannot be confirmed back (red, exit 3: check Core 0 in the BIOS or reboot); a positive
+CO has never been seen; do not suspend the PC during a search. (Stress & Burnin, the benchmarks and GPU Compute do not start beside a search, in
+this or another SRS window: they say why.)
+
+---
+## Memory Test  
+`memory-test` - Linux data
+
+**In plain words.** A test for the RAM itself (new in 4.0). It fills most of the free memory with test patterns, reads
+every value back and counts each one that is wrong, while it watches the kernel for machine-check and ECC (EDAC)
+reports. Use it after you change a memory setting in the BIOS (EXPO / XMP, a timing, the memory voltage, FCLK, the SoC
+voltage, the reference clock). It changes no setting. The tests are SRS's own; SRS can open TestMem5 profile files and
+lay its own tests out the way that profile does, but **its tests are not TestMem5's and results are not comparable with
+TestMem5's**. Use at your own risk: the first Start asks you to agree to the load test terms (user guide 9.0), and a
+memory setting that is not stable can freeze or restart the PC, so save your work first. The saved item shows the last
+run's report. It never starts a run. How to use it, step by step: [User Guide 9.26](../USER-GUIDE.md#926-memory-test).
+
+**What you see in a report.** Not run yet: `Status Not run yet`, where to run it (`Benchmarks & Stress > Memory Test
+(4.0)`) and the command line. After a run, the same text as the tab's **Copy report**, in these blocks:
+- **Header:** the profile (name and where it came from), the memory tested and how much of it was locked, the CPU, the
+  DIMMs and their timings as read at the start (and "timings changed since the run began" at a Resume), the kernel and
+  SRS versions, and, after a cut-short run, the record's status.
+- **Processor / Memory / Tests / Status:** the four boxes as text: the workers, the largest cache (with "assumed: not
+  readable" when SRS used its 1 GB fallback - information, not a reason a pass is less certain), the memory per worker
+  and what is left to the desktop, the sequence, and time, cycle and errors.
+- **Steps:** one row per step of the sequence, per cycle: `done`, `FAIL`, `CRASH`, `skipped`, `running` /
+  `interrupted` or `waiting` / `not run`, with its errors and the reason.
+- **Errors:** the error records listed (at most 256 per step and 4096 per run; a report read back from a saved record has the first 256), then counts; it says "The first N errors listed, M in total".
+- **Summary:** errors per test, cycle (the last 100 cycles) and worker, read errors against stored errors, distinct
+  addresses, time to first error, whether it is "the same bit every time", and the bit lanes.
+- **Machine checks and ECC:** machine-check errors by kind (memory controller, fabric or cache, one CPU core, not tied to
+  anything), "Memory failure" lines, pages the kernel took away, and the ECC (EDAC) counts per labelled module.
+- **What makes this result less certain:** every orange reason, always printed, also under a red verdict.
+- **What SRS can't say**, then the **Verdict** and the **hints**.
+
+| Error column | Meaning |
+|---|---|
+| Cycle / Step / Test | When it happened: the cycle, the step of the profile and SRS's test (and, for an opened TestMem5 profile, the TestMem5 test it stands for). |
+| Worker / CPU | The worker thread and the CPU it is pinned to. |
+| Offset / Address | The offset in that worker's area, and the address in the test process. **No physical address** (it would need root). |
+| Read / Expected / XOR | The wrong value read, the value written, and which bits differ. |
+| Bits | Each flipped bit (0-63) with its direction, 0 to 1 or 1 to 0. |
+| Kind | `read error` (a re-read was right: the read path or signal timing) or `stored wrong` (a re-read was wrong twice: the write, the cell or its retention). |
+| Seen before | "n-th time at this offset": the same place again. |
+
+**What you see in the tab** (Benchmarks & Stress, after the CO Search). The **Profile** drop-down (Quick, Light, Standard,
+Heavy, Extreme, "Extreme, until Stop", your own `.srsmt` files, recent TestMem5 files, Open TM5 profile..., Open SRS
+profile...), **(i)** (the steps; Duplicate and Open folder), **Open TM5 profile...**,
+**Guide** (next to it; also F1), **Start**, **Stop**, **Skip the wait**, **More options**
+(Memory in GB with 0 = Auto, Cycles, Stop at first error, Leave one thread for the desktop), the **Processor**,
+**Memory**, **Tests** (one numbered cell per step: grey waiting, blue running, green done, red errors, hatched skipped) and
+**Status** boxes, the **Log** (the first 100 error lines in red), **Details** (the error table, errors per test and cycle,
+the 64-cell **bit-lane chart**, machine checks, ECC, the TestMem5 mapping notes), **Copy report**, **Save report**
+and the verdict in words and colour. Warnings are yellow lines under the top row; **Start** asks once with the
+list. A banner shows when the last run was cut short (Resume / Start over / Dismiss), is damaged (Discard), belongs to
+another PC or user (the reason only: SRS never touches it) or is going in another SRS window. **Start** is greyed, with
+the reason as its tooltip, while another SRS load that must not run beside it is going.
+
+**The verdict colours.**
+
+| Colour | Wording | When |
+|---|---|---|
+| Green | `PASS - 3 cycles, 0 errors` | Every step ran in every cycle, no error of any kind, the area fully locked and never swapped, the kernel log read in full, no ECC count rose, the late-error wait done. |
+| Orange | `No errors found, but ...` | Nothing wrong was found, but a pass is less certain; each reason is named: stopped early, a step or cycle did not run, a step skipped as not available, the area not fully locked or swapped, the area reduced by the safety net, "late-error wait skipped (errors the kernel logs later are not counted)" (Skip the wait), the kernel log unreadable or overrun, the ECC counts unreadable or only partly watched, a worker that could not be pinned, the out-of-memory killer, or a Resume. |
+| Red | `FAIL - ...` | Any compare error, a machine-check error of any kind, an ECC count that rose, a "Memory failure" line or a page taken away, a hang ("test stopped responding") or a crash of the test process, a PC restart during a step. Red stays red after a stop. |
+
+After a red result: plain hints (timings or voltage too tight; the refresh; the read path; one place; a btrfs scrub reminder).
+
+**Healthy / typical values.** Green: `PASS`, 0 errors, 0 machine-check errors, "none" in the ECC lines (or "EDAC: not
+present" on memory without ECC), the area locked in full, and `Time to first error: no error`. Run a profile that fits
+what you changed: Quick or Light between tuning steps, Standard as the everyday check, Heavy or Extreme before you call a
+setting stable.
+
+**Unusual values and what they suggest.**
+- Random single bits in the bandwidth-heavy steps (random data, block move, wide move): usually a timing or voltage that
+  is a little too tight (VDD / VDDQ, tRFC, secondary timings). Loosen the last change and test again.
+- Errors only in the **refresh hold**: tREFI too long or tRFC too short, or hot DIMMs (the report shows the hottest DIMM
+  temperature it read; above 85 C a warning line is added, and DDR5 doubles its refresh rate there).
+- Errors only with all workers, none with fewer: the memory controller or the fabric (VSOC, FCLK) rather than the DIMMs.
+- The same bit or address again and again: one place (one chip, one contact, one signal line). SRS cannot tell which DIMM
+  from here; test with one DIMM at a time. A **bit lane** is one of the 64 data lines as the CPU counts them; the board
+  routes the wires in its own order (**swizzle**), so a lane number is not a chip number.
+- `read error` only: the memory held the right value and the read came back wrong once: read path or signal timing.
+- A machine-check error "from CPU core N": not the memory; test that core with the Core Cycler.
+- `CRASH` ("PC restarted during this test"): the memory setting is probably not stable. After a crash the CPU settings
+  (Curve Optimizer, reference clock) can be the cause too.
+- A `FAIL` with "test stopped responding": a worker gave no sign of life for 10 seconds; the PC is usually in trouble, not
+  just the RAM.
+- Orange "the area was not fully locked": the lock limit (`ulimit -l`) is below the test size; raise it (user guide 9.26)
+  or close programs.
+
+**Where Linux gets it.** The CPU and caches: `/proc/cpuinfo`, `/sys/devices/system/cpu/cpu0/cache/index*`, and the CPUs this
+process may run on. The memory: `/proc/meminfo` (`MemTotal`, `MemAvailable`), `/proc/pressure/memory`, the test process's
+`/proc/PID/status` (`VmSwap`, counted only while `VmLck` does not cover the whole area), and the lock limit `RLIMIT_MEMLOCK`. Battery: `/sys/class/power_supply`; memory-hungry
+programs: the process list in `/proc`. DIMM timings: SRS's Memory Timings reader. DIMM temperatures: the
+`spd5118` hwmon sensors. Machine-check and "Memory failure" lines: the kernel log (`/dev/kmsg`, read only), the AMD
+decoder's wording; the wait for late errors follows
+`/sys/devices/system/machinecheck/machinecheck0/check_interval` (at most 5 minutes). ECC counts:
+`/sys/devices/system/edac/mc/mc*/dimm*/dimm_label`, `dimm_ce_count`, `dimm_ue_count` (read every 5 s and at the end; at
+most 64 modules are watched and the rest are named). The tests: SRS's own code in a separate process, one worker pinned to
+each CPU. The run record: `~/.local/state/srs/memtest-run.json` (and `memtest.lock`); your profiles
+`~/.config/srs/memtest/*.srsmt`; the report of each run `~/.cache/srs/memtest-YYYYMMDD-HHMMSS.txt`.
+
+**Background.** Memory can fail in ways a simple pattern misses: a cell that cannot hold a 1 next to a neighbour that
+holds a 0, a refresh that is too slow, a timing that is a little too tight only at full speed. So the tests differ on
+purpose: some write and verify one pattern, some move data with the widest vector instructions the CPU has, some visit
+words in random order, and one leaves the memory alone so that only the refresh keeps it alive. Every verify has to read
+the RAM, not the CPU cache, so for a small chunk SRS flushes the cache first. **ECC** (error-correcting code) memory
+fixes some errors by itself and counts them; **EDAC** is the kernel's name for reading those counts; DDR5 also has
+**on-die ECC** inside each chip that corrects single-bit cell errors without telling anyone. **mlock** is how a program
+asks Linux to keep memory in RAM and never move it to swap. Words: [Glossary](../GLOSSARY.md).
 
 ---
 ## CPU Stress  

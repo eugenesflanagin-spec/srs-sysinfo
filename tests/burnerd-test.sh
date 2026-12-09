@@ -209,6 +209,173 @@ allow "$ME, $OTHER"
 "$BIN" --remove --user "$(id -un)" >/dev/null 2>&1
 grep -Eq "^allowed_uids = $OTHER$" "$CONF" && ok "--remove --user: only that user is taken off the list" || { bad "--remove --user"; cat "$CONF"; }
 
+echo "== (3.3, Task 6) the CPU agreement, cpu.conf (its own file) and the cpu-co-floor limit"
+CD=$(dirname "$CONF"); CPUC=$CD/cpu.conf; LIMF=$CD/limits.conf
+SRCD=$(cd "$HERE/.." && pwd)
+V=$("$BIN" --cpu-agreement-version)
+[ -n "$V" ] && [ "$V" = "$(sed -n 's/^#define CPU_AGREEMENT_VERSION \([0-9][0-9]*\).*/\1/p' "$SRCD/cpu_agree.h")" ] \
+    && ok "cpu-agreement-version: srs-burnerd --cpu-agreement-version prints the number in cpu_agree.h ($V); every test below reads it from there" || bad "--cpu-agreement-version: '$V'"
+"$BIN" --cpu-agreement >"$TMP/ca" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "SRS CO agreement, version $V" "$TMP/ca" && grep -q "The CO Search changes the Curve Optimizer" "$TMP/ca" && ! grep -q "DRAFT" "$TMP/ca" && grep -q "How to undo" "$TMP/ca" && grep -q "Tested on one PC" "$TMP/ca" \
+    && grep -q -- "--setup --accept-cpu-agreement=$V" "$TMP/ca" && ok "--cpu-agreement prints the approved text (no DRAFT marker) and how to accept it, with the build's version" || { bad "--cpu-agreement: exit $rc"; cat "$TMP/ca"; }
+[ "$(grep -c '==== chain D:' "$SRCD/srs_burnerd.c")" = 3 ] && ok "anchors-present: the three chain D anchors are in srs_burnerd.c" || bad "chain D anchors: $(grep -c '==== chain D:' "$SRCD/srs_burnerd.c")"
+[ "$(grep -c 'cpu-co-floor' "$SRCD/burner_plan.c")" = 0 ] && ! grep -q 'cpu-co-floor\|cpu_co_floor' "$SRCD/gpu_tune_gui.c" "$SRCD/gpu_tune.c" \
+    && ok "gpu-limits-dialog-unchanged (static part): burner_plan.c and the GPU window's code never name cpu-co-floor (the dialog's three rows come from bp_limit_names, which the unit checks)" || bad "cpu-co-floor leaked into the GPU limits code"
+
+# -- set-cpu-floor-leaves-limits
+allow "$ME"; rm -f "$CPUC"
+printf 'voltage_floor_mv = -120\n' >| "$LIMF"; chmod 644 "$LIMF"; cp "$LIMF" "$TMP/limits.keep"
+"$BIN" --set-limit cpu-co-floor=-35 >"$TMP/cf1" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "MOVE THE CPU CURVE OPTIMIZER FLOOR TO -35" "$TMP/cf1" && grep -q "i-accept-the-risk" "$TMP/cf1" && [ ! -e "$CPUC" ] \
+    && ok "cpu-co-floor=-35 without --i-accept-the-risk: the strong warning, refused, nothing written" || { bad "floor -35 without the flag: exit $rc"; cat "$TMP/cf1"; }
+"$BIN" --set-limit cpu-co-floor=-25 >"$TMP/cf2" 2>&1; rc=$?
+[ $rc = 0 ] && grep -qx "cpu_co_floor = -25" "$CPUC" && ! grep -q "MOVE THE CPU" "$TMP/cf2" && [ "$(stat -c %a "$CPUC")" = 644 ] \
+    && ok "cpu-co-floor=-25 (stricter) without the flag: accepted at once, no warning, cpu.conf mode 644" || { bad "floor -25: exit $rc"; cat "$TMP/cf2" "$CPUC"; }
+"$BIN" --set-limit cpu-co-floor=-40 --i-accept-the-risk >"$TMP/cf3" 2>&1; rc=$?
+[ $rc = 0 ] && grep -qx "cpu_co_floor = -40" "$CPUC" && [ "$(grep -c '^cpu_co_floor' "$CPUC")" = 1 ] && grep -q "pkexec .* --set-limit cpu-co-floor=default" "$TMP/cf3" \
+    && ok "set-cpu-floor: cpu-co-floor=-40 --i-accept-the-risk: cpu.conf holds cpu_co_floor = -40 (once), the warning names the way back" || { bad "floor -40 with the flag: exit $rc"; cat "$TMP/cf3" "$CPUC"; }
+cmp -s "$LIMF" "$TMP/limits.keep" && ok "set-cpu-floor-leaves-limits: limits.conf is byte-identical (cmp)" || bad "limits.conf changed by --set-limit cpu-co-floor"
+! grep -q 'cpu' "$CONF" && ok "... and the settings file srs-burnerd.conf holds no CPU key (3.2 services keep trusting it)" || bad "a cpu key in srs-burnerd.conf"
+"$BIN" --limits >"$TMP/cl" 2>&1
+grep -q "cpu-co-floor *-40 *(file)" "$TMP/cl" && grep -q "voltage-floor *-120 mV *(file)" "$TMP/cl" && grep -q "CPU agreement *the CPU agreement is not accepted" "$TMP/cl" \
+    && ok "--limits lists cpu-co-floor and its source (file), the GPU limits as before, and that the CPU agreement is not accepted" || { bad "--limits"; cat "$TMP/cl"; }
+for bad_v in -51 1 abc "" 5; do
+    "$BIN" --set-limit "cpu-co-floor=$bad_v" --i-accept-the-risk >/dev/null 2>&1; rc=$?
+    [ $rc = 2 ] || bad "cpu-co-floor=$bad_v was not refused with exit 2 (exit $rc)"
+done
+grep -qx "cpu_co_floor = -40" "$CPUC" && ok "cpu-co-floor out of -50 .. 0, a word, or nothing: refused (exit 2), the file as it was" || bad "a bad cpu-co-floor changed the file"
+"$BIN" --set-limit cpu-co-floor=-50 --i-accept-the-risk >/dev/null 2>&1; grep -qx "cpu_co_floor = -50" "$CPUC" && ok "cpu-co-floor=-50 (the lowest) is accepted with the flag" || bad "floor -50"
+"$BIN" --set-limit cpu-co-floor=0 >/dev/null 2>&1; grep -qx "cpu_co_floor = 0" "$CPUC" && ok "cpu-co-floor=0 (no undervolt at all) is accepted without the flag" || bad "floor 0"
+"$BIN" --set-limit cpu-co-floor=default >"$TMP/cf4" 2>&1; rc=$?
+[ $rc = 0 ] && [ ! -e "$CPUC" ] && ok "cpu-co-floor=default with nothing else in the file: the line goes and so does the file" || { bad "floor default: exit $rc"; cat "$TMP/cf4"; ls "$CD"; }
+"$BIN" --set-limit cpu-co-floor=-30 >/dev/null 2>&1; [ ! -e "$CPUC" ] && ok "cpu-co-floor=-30 is the default: no line is kept" || bad "floor -30 left a line"
+# (Task 7, M2 of the Task 6 review) an administrator's cpu.conf that holds only comments is not removed when nothing was taken out of it
+printf '# my own note about the CPU file\n' >| "$CPUC"; chmod 644 "$CPUC"; cp "$CPUC" "$TMP/cpu.m2"
+"$BIN" --set-limit cpu-co-floor=default >"$TMP/m2" 2>&1; rc=$?
+[ $rc = 0 ] && cmp -s "$CPUC" "$TMP/cpu.m2" && ok "M2: cpu-co-floor=default on a comment-only cpu.conf: nothing to take out, the file stays byte for byte" || { bad "M2: exit $rc"; ls -l "$CD"; cat "$TMP/m2"; }
+"$BIN" --set-limit cpu-co-floor=-25 >/dev/null 2>&1; "$BIN" --set-limit cpu-co-floor=default >/dev/null 2>&1
+[ -e "$CPUC" ] && grep -q "my own note" "$CPUC" && ! grep -q cpu_co_floor "$CPUC" && ok "... a line taken out again leaves the comment (and the file) as the administrator wrote it" || { bad "M2: comment lost"; ls -l "$CD"; }
+rm -f "$CPUC"
+# (Task 7, M4) one writer of cpu.conf at a time: the settings folder is locked (flock) around the read, the edit and the rename
+python3 -I -c 'import fcntl,os,sys,time
+d = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY); fcntl.flock(d, fcntl.LOCK_EX); open(sys.argv[2], "w").write("held"); time.sleep(1.5)' "$CD" "$TMP/m4.held" &
+M4P=$!
+for i in $(seq 1 100); do [ -f "$TMP/m4.held" ] && break; sleep 0.02; done
+t0=$(date +%s%N)
+"$BIN" --set-limit cpu-co-floor=-25 >"$TMP/m4" 2>&1; rc=$?
+t1=$(date +%s%N)
+wait "$M4P" 2>/dev/null
+[ $rc = 0 ] && grep -qx "cpu_co_floor = -25" "$CPUC" && [ $(( (t1 - t0) / 1000000 )) -ge 1000 ] \
+    && ok "M4: --set-limit cpu-co-floor waits while another writer holds the settings folder's lock, then writes ($(( (t1 - t0) / 1000000 )) ms)" \
+    || { bad "M4: exit $rc after $(( (t1 - t0) / 1000000 )) ms"; cat "$TMP/m4"; }
+rm -f "$CPUC"
+cmp -s "$LIMF" "$TMP/limits.keep" && ok "... limits.conf still byte-identical" || bad "limits.conf changed"
+"$BIN" --set-limit voltage-floor=-90 >/dev/null 2>&1; [ ! -e "$CPUC" ] && grep -qx "voltage_floor_mv = -90" "$LIMF" && ok "a GPU limit still goes to limits.conf and never makes a cpu.conf" || bad "GPU --set-limit"
+rm -f "$LIMF"
+
+# -- the trust checks of cpu.conf: the same ones as load_limits (each one a test)
+printf 'cpu_co_floor = -40\n' >| "$CPUC"; chmod 644 "$CPUC"
+"$BIN" --limits >"$TMP/t0" 2>&1; grep -q "cpu-co-floor *-40" "$TMP/t0" && ok "a root-owned, plain, 644 cpu.conf with a known key is trusted" || { bad "trusted cpu.conf"; cat "$TMP/t0"; }
+cpu_untrusted() {   # cpu_untrusted WORDS LABEL: --limits says the CPU file cannot be used, with the words; --set-limit leaves it alone
+    "$BIN" --limits >"$TMP/t1" 2>&1
+    grep -q "The CPU file cannot be used" "$TMP/t1" && grep -q -- "$1" "$TMP/t1" && ok "cpu.conf: $2" || { bad "cpu.conf: $2"; cat "$TMP/t1"; }
+    "$BIN" --set-limit cpu-co-floor=-25 >"$TMP/t2" 2>&1; rc=$?
+    [ $rc = 1 ] && grep -q "It is not changed" "$TMP/t2" && ok "... and --set-limit cpu-co-floor leaves it as it is (exit 1)" || { bad "set-limit on an untrusted cpu.conf: exit $rc"; cat "$TMP/t2"; }
+}
+chmod 664 "$CPUC"; cpu_untrusted "writable by root only" "writable by others: not trusted"
+chmod 646 "$CPUC"; cpu_untrusted "writable by root only" "writable by anybody (o+w): not trusted"
+chmod 644 "$CPUC"
+SRS_BURNERD_TEST_OWNER_UID=$OTHER "$BIN" --limits >"$TMP/t3" 2>&1
+grep -q "must belong to root" "$TMP/t3" && ok "cpu.conf (and its folder) not owned by root: not trusted" || { bad "owner check"; cat "$TMP/t3"; }
+mv "$CPUC" "$CPUC.x"; ln -s "$CPUC.x" "$CPUC"; cpu_untrusted "symbolic link" "a symbolic link: not trusted"; rm -f "$CPUC" "$CPUC.x"
+mkdir "$CPUC"; cpu_untrusted "not a plain file" "a directory (not a regular file): not trusted"; rmdir "$CPUC"
+printf 'cpu_co_floor = -4\0-0\n' >| "$CPUC"; chmod 644 "$CPUC"; cpu_untrusted "NUL byte" "a NUL byte: not trusted"
+python3 -I -c "print('# ' + 'x' * 5000 + '\ncpu_co_floor = -40')" >| "$CPUC"; cpu_untrusted "too long" "over the size bound (4096 bytes): not trusted"
+printf 'cpu_co_floor = -40\ncpu_foo = 1\n' >| "$CPUC"; cpu_untrusted "does not know" "an unknown key: not trusted"
+printf 'cpu_co_floor = -40\ncpu_co_floor = -40\n' >| "$CPUC"; cpu_untrusted "once" "a duplicate key: not trusted"
+printf 'cpu_co_floor = -60\n' >| "$CPUC"; cpu_untrusted "from -50 to 0" "a floor out of range: not trusted"
+"$BIN" --setup --user "$(id -un)" --accept-cpu-agreement=$V >/dev/null 2>&1; rc=$?
+[ $rc = 1 ] && grep -qx "cpu_co_floor = -60" "$CPUC" && ok "--setup --accept-cpu-agreement on an untrusted cpu.conf: refused (exit 1), the file not touched" || bad "setup on an untrusted cpu.conf: exit $rc"
+# (Task 7, M3 of the Task 6 review) never half applied: the CPU file is checked BEFORE srs-burnerd.conf is written
+cp "$CONF" "$TMP/conf.m3"
+"$BIN" --setup --user "$(id -un)" --accept-agreement=1 --accept-cpu-agreement=$V >"$TMP/m3" 2>&1; rc=$?
+[ $rc = 1 ] && cmp -s "$CONF" "$TMP/conf.m3" && grep -qx "cpu_co_floor = -60" "$CPUC" && grep -q "Nothing was changed" "$TMP/m3" \
+    && ok "M3: --setup --accept-agreement --accept-cpu-agreement on an untrusted cpu.conf: refused before anything is written (srs-burnerd.conf byte-identical)" \
+    || { bad "M3: setup half applied: exit $rc"; cat "$TMP/m3"; diff "$TMP/conf.m3" "$CONF"; }
+rm -f "$CPUC"
+
+# -- the version is checked against this build's, and a different one is refused at set-up
+"$BIN" --setup --user "$(id -un)" --accept-cpu-agreement=$((V + 1)) >"$TMP/sv" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "CPU CO agreement version $V, not $((V + 1))" "$TMP/sv" && [ ! -e "$CPUC" ] && ok "--accept-cpu-agreement with another version than this build's: refused (exit 2), nothing written" || { bad "other version: exit $rc"; cat "$TMP/sv"; }
+"$BIN" --accept-cpu-agreement=$V --limits >/dev/null 2>&1; [ $? = 2 ] && ok "--accept-cpu-agreement without --setup: refused" || bad "--accept-cpu-agreement without --setup"
+
+# -- setup-cpu-only (F13)
+TBD2=$TMP/tb2-systemctl; mkdir -p "$TBD2"; printf 'tux-burnerd.service\n' >"$TBD2/enabled"; printf 'tux-burnerd.service\n' >"$TBD2/active"
+rm -f "$CONF" "$CPUC"; : >"$SCLOG"
+FAKE_SYSTEMCTL_DIR=$TBD2 "$BIN" --setup --user "$(id -un)" --accept-cpu-agreement=$V >"$TMP/sc" 2>&1; rc=$?
+[ $rc = 0 ] && grep -Eq "^allowed_uids = $ME$" "$CONF" && grep -qx "cpu_agreement = $V" "$CPUC" && [ "$(stat -c %a "$CPUC")" = 644 ] \
+    && ok "setup-cpu-only: allows the user, writes cpu.conf (cpu_agreement = $V, mode 644)" || { bad "setup-cpu-only: exit $rc"; cat "$TMP/sc" "$CONF"; }
+grep -q "The CPU CO agreement (version $V) is accepted; GPU tuning stays as it was" "$TMP/sc" && ! grep -q "CHANGES STAY LOCKED" "$TMP/sc" && ! grep -q "GPU TUNING IS AT YOUR OWN RISK" "$TMP/sc" \
+    && ! grep -q "Tux Burner" "$TMP/sc" && ok "... prints that the CPU agreement is accepted and GPU tuning stays as it was; no GPU text, no lock notice, no Tux Burner note" || { bad "setup-cpu-only text"; cat "$TMP/sc"; }
+[ "$(cat "$SCLOG")" = "fake-systemctl.sh enable --now -- srs-burnerd.socket" ] && grep -qx "tux-burnerd.service" "$TBD2/enabled" \
+    && ok "... the fake systemctl log shows only the socket enable: no disable, no is-enabled probe, Tux Burner untouched" || { bad "setup-cpu-only systemctl calls"; cat "$SCLOG"; }
+! grep -q cpu "$CONF" && ok "... srs-burnerd.conf holds no CPU key" || bad "cpu key in srs-burnerd.conf"
+# with --accept-agreement too: both texts, both files
+rm -f "$CONF" "$CPUC"; : >"$SCLOG"
+"$BIN" --setup --user "$(id -un)" --accept-agreement=1 --accept-cpu-agreement=$V >"$TMP/sb" 2>&1; rc=$?
+[ $rc = 0 ] && grep -qx "agreement = 1" "$CONF" && grep -qx "cpu_agreement = $V" "$CPUC" && grep -q "CPU CO agreement (version $V) is accepted too" "$TMP/sb" \
+    && ok "both agreements in one set-up: each in its own file" || { bad "both agreements: exit $rc"; cat "$TMP/sb"; }
+# a set-up without it leaves cpu.conf alone, an existing floor and the agreement stay
+printf 'cpu_agreement = %s\ncpu_co_floor = -35\n' "$V" >| "$CPUC"; cp "$CPUC" "$TMP/cpu.keep"
+"$BIN" --setup --user "$(id -un)" >/dev/null 2>&1
+cmp -s "$CPUC" "$TMP/cpu.keep" && ok "a plain --setup leaves cpu.conf byte for byte" || bad "plain --setup changed cpu.conf"
+"$BIN" --setup --user "$(id -un)" --accept-cpu-agreement=$V >/dev/null 2>&1
+cmp -s "$CPUC" "$TMP/cpu.keep" && ok "--setup --accept-cpu-agreement again: the floor stays and nothing else changes" || { bad "setup again"; cat "$CPUC"; }
+
+# -- 3.2 compatibility: the two old files never got a CPU key through any of it
+rm -f "$CONF" "$CPUC" "$LIMF"
+"$BIN" --setup --user "$(id -un)" --accept-agreement=1 --accept-cpu-agreement=$V >/dev/null 2>&1
+"$BIN" --set-limit cpu-co-floor=-45 --i-accept-the-risk >/dev/null 2>&1
+"$BIN" --set-limit sclk-ceiling=900 >/dev/null 2>&1
+! grep -q 'cpu' "$CONF" "$LIMF" && grep -qx "sclk_ceiling_mhz = 900" "$LIMF" && grep -qx "cpu_co_floor = -45" "$CPUC" \
+    && ok "3.2 downgrade: after set-up, both agreements and both kinds of limit, srs-burnerd.conf and limits.conf hold no CPU key; cpu.conf holds them" || { bad "old files carry a CPU key"; cat "$CONF" "$LIMF"; }
+rm -f "$LIMF"
+
+# -- conf-keeps-d-lines (IR-3 a, d)
+printf 'cpu_agreement = %s\ncpu_co_floor = -30\ncpu_ppt_max = 150\ncpu_tdc_max = 100\ncpu_edc_max = 150\ncpu_tctl_max = 85\n' "$V" >| "$CPUC"
+dlines() { grep -E '^cpu_(ppt|tdc|edc|tctl)_max = ' "$CPUC"; }
+dlines >"$TMP/d.keep"
+[ "$(wc -l <"$TMP/d.keep")" = 4 ] || bad "the D lines fixture"
+"$BIN" --set-limit cpu-co-floor=-35 --i-accept-the-risk >/dev/null 2>&1
+dlines >"$TMP/d.1"; cmp -s "$TMP/d.keep" "$TMP/d.1" && grep -qx "cpu_co_floor = -35" "$CPUC" && ok "conf-keeps-d-lines: after --set-limit cpu-co-floor=-35, chain D's four lines are byte-identical (150 / 100 / 150 / 85)" || { bad "D lines after --set-limit"; cat "$CPUC"; }
+"$BIN" --setup --user "$(id -un)" --accept-cpu-agreement=$V >/dev/null 2>&1
+dlines >"$TMP/d.2"; cmp -s "$TMP/d.keep" "$TMP/d.2" && ok "... and after --setup --accept-cpu-agreement" || { bad "D lines after --setup"; cat "$CPUC"; }
+"$BIN" --set-limit cpu-co-floor=default >/dev/null 2>&1
+dlines >"$TMP/d.2b"; cmp -s "$TMP/d.keep" "$TMP/d.2b" && ! grep -q cpu_co_floor "$CPUC" && ok "... and after cpu-co-floor=default (the floor's line goes, D's stay)" || { bad "D lines after default"; cat "$CPUC"; }
+"$BIN" --set-limit cpu-co-floor=-35 --i-accept-the-risk >/dev/null 2>&1
+"$BIN" --remove >"$TMP/dr" 2>&1; rc=$?
+dlines >"$TMP/d.3"; cmp -s "$TMP/d.keep" "$TMP/d.3" && grep -qx "cpu_co_floor = -35" "$CPUC" && ! grep -q cpu_agreement "$CPUC" && grep -q "kept" "$TMP/dr" \
+    && ok "... and after --remove: cpu_agreement is gone, the floor and D's lines stay, and --remove says what it kept" || { bad "D lines after --remove: exit $rc"; cat "$TMP/dr" "$CPUC"; }
+
+# -- remove-cpu (F13)
+BPC=$TMP/bp-cpu; mkdir -p "$BPC"; chmod 700 "$BPC"
+printf 'cpu_agreement = %s\ncpu_co_floor = -35\n' "$V" >| "$CPUC"
+"$BIN" --setup --user "$(id -un)" >/dev/null 2>&1; : >"$SCLOG"
+SRS_BURNERD_STATE=$BPC "$BIN" --remove >"$TMP/rc1" 2>&1; rc=$?
+[ $rc = 0 ] && ! grep -q cpu_agreement "$CPUC" && grep -qx "cpu_co_floor = -35" "$CPUC" && grep -q "CPU CO agreement is removed" "$TMP/rc1" && grep -q "is kept" "$TMP/rc1" \
+    && ! grep -q "CPU session is open" "$TMP/rc1" && ok "remove-cpu: --remove takes cpu_agreement out of cpu.conf and keeps cpu_co_floor, and says so; no session, no session warning" || { bad "remove-cpu: exit $rc"; cat "$TMP/rc1" "$CPUC"; }
+printf 'cpu_agreement = %s\ncpu_co_floor = -35\n' "$V" >| "$CPUC"
+"$BIN" --setup --user "$(id -un)" >/dev/null 2>&1
+printf 'core = 2\n' >"$BPC/cpu-co-session"; printf 'prev = 0\n' >"$BPC/cpu-co-prev"; printf 'bad = 0\n' >"$BPC/cpu-co-bad"; chmod 600 "$BPC/cpu-co-session" "$BPC/cpu-co-prev" "$BPC/cpu-co-bad"
+SRS_BURNERD_STATE=$BPC "$BIN" --remove >"$TMP/rc2" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "a CPU session is open; restart the PC to be sure the BIOS values are back" "$TMP/rc2" && ! grep -qi "CO session" "$TMP/rc2" && [ ! -e "$BPC/cpu-co-session" ] && [ ! -e "$BPC/cpu-co-prev" ] && [ ! -e "$BPC/cpu-co-bad" ] \
+    && grep -q "CPU session records the service kept (cpu-co-session, cpu-co-prev, cpu-co-bad) are removed" "$TMP/rc2" \
+    && ok "remove-cpu: with an open CPU session it warns (\"a CPU session is open; restart the PC ...\") and drops cpu-co-session, cpu-co-prev and (Task 8) cpu-co-bad, saying so" || { bad "remove-cpu with a session: exit $rc"; cat "$TMP/rc2"; ls "$BPC"; }
+rm -f "$CPUC"; "$BIN" --setup --user "$(id -un)" --accept-cpu-agreement=$V >/dev/null 2>&1
+"$BIN" --remove >/dev/null 2>&1; [ ! -e "$CPUC" ] && ok "remove-cpu: a cpu.conf that held only the agreement goes with it" || bad "cpu.conf left with nothing in it"
+rm -rf "$BPC" "$TBD2" "$CPUC" "$LIMF" "$CONF"; allow "$ME"
+FP0=$(fingerprint)
+
 echo "== the three read requests"
 allow "$ME"
 start || exit 1
@@ -236,7 +403,8 @@ assert smu == ["-/sys/kernel/ryzen_smu_drv/smu_args", "-/sys/kernel/ryzen_smu_dr
 assert all(p.startswith("-/sys/class/drm/card") for p in paths if p not in smu)
 PYU
 jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] >= 8 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.8 or newer (contract: minor >= own), read-only (no agreement), test build"
-jsok "$TMP/st.json" 'set(["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1", "cpu-co-read-v1", "cpu-pm-read-v1", "umc-read-v1", "msr-read-v1", "ec-read-v1"]) <= set(d["result"]["capabilities"])' "status: (at least) the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile, the fan, NVIDIA (untested), the CPU's CO read (3.2), the PM table, UMC, MSR and EC reads (4.0)"
+jsok "$TMP/st.json" '["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1", "cpu-co-read-v1", "cpu-co-tune-v1"][:16] == d["result"]["capabilities"][:16]' "status: the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile, the fan, NVIDIA (untested), the CPU's CO read (3.2), the CPU CO session (4.0; later chains append theirs)"
+jsok "$TMP/st.json" 'set(["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1", "cpu-co-read-v1", "cpu-co-tune-v1", "cpu-pm-read-v1", "umc-read-v1", "msr-read-v1", "ec-read-v1"]) <= set(d["result"]["capabilities"])' "status: (at least) the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile, the fan, NVIDIA (untested), the CPU's CO read (3.2), the CPU CO session, the PM table, UMC, MSR and EC reads (4.0)"
 jsok "$TMP/st.json" 'd["result"]["writes_locked"]["code"] == "no-agreement"' "status: changes locked, no agreement"
 jsok "$TMP/st.json" 'd["result"]["session"] is None and d["result"]["profile"] is None and d["result"]["boot_profile"] is None and d["result"]["unclean_shutdown"] is None and d["result"]["version"] == d["result"]["build"]' "status: no session, no profile, no start-up profile, no unclean shutdown seen"
 ask '{"method":"gpu_capabilities"}' >"$TMP/c.json"

@@ -37,7 +37,7 @@ static double opt_num(const char *v)
 #endif
 
 static const char *USAGE =
-    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
+    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
 
 static const char *HELP =
     "SIV-style search for the native system report (srs-sysreport).\n"
@@ -70,6 +70,17 @@ static const char *HELP =
     "        [--cores 0,2,3] [--resume] [--skip-late-wait] [--yes]\n"
     "        Core Cycler: tests one physical core at a time under checked loads (the rest of the CPU idles) and says which\n"
     "        core is not stable at its Curve Optimizer setting; Ctrl+C stops it; --resume continues a run a crash cut short\n"
+    "  co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool]\n"
+    "            [--accept-current-co] [--yes]  |  co-search agree [--show | --withdraw]  |  co-search status\n"
+    "            |  co-search --check-write CORE\n"
+    "        CO Search (4.0): finds, core by core, how far each Curve Optimizer value can go down and still pass the checked\n"
+    "        loads, through SRS's service (srs-burnerd); every value is put back when it ends. Needs the CPU agreement\n"
+    "        (co-search agree). Ctrl+C stops it; --resume continues after a crash or a Stop; exit 3 = a safety stop or start values not confirmed back\n"
+    "  memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB]\n"
+    "          [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--no-redact] [--yes]  |  --list-profiles\n"
+    "          |  --import FILE.cfg --print  |  --discard-record [--yes]\n"
+    "        Memory Test (4.0): tests the RAM with software test patterns; Ctrl+C stops it; --resume continues a run a crash cut short;\n"
+    "        exit 0 green, 1 errors found, 3 less certain, 130 stopped, 2 not started\n"
     "  bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]\n"
     "        Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);\n"
     "        asks first, --yes starts at once\n"
@@ -499,6 +510,7 @@ static int cmd_burn(int argc, char **argv)
                  "              square roots). A wrong result from matmul, sha256 or sqrt fails the run.\n"
                  "  --memory N  N workers that each write a block of memory and read it back (--memory-mb, default 256 MB each;\n"
                  "              at most 75 % of the free memory in all). A wrong value read back fails the run.\n"
+                 "              For a thorough memory check use Memory Test.\n"
                  "  --sync N    N workers that rewrite 64 KB of a file and flush it to the disk, over and over\n"
                  "  --disk N    N workers that each write a file of --disk-mb MB (default 1024) over and over, flushed every 16 MB.\n"
                  "              An SSD wears with every write: a fast NVMe drive can take 1-2 TB in 15 minutes - run it briefly.\n"
@@ -621,6 +633,7 @@ static int ask_start(const char *cmd, const char *what)
 #include "cpu_topo.h"
 #include "cpu_smu.h"
 #include "gpu_tune.h"
+#include "load_gate.h"
 
 static int cycle_usage(const char *msg)
 {
@@ -843,6 +856,752 @@ static int cmd_cycle(int argc, char **argv)
     return rc;
 }
 
+/* ---- co-search (4.0 chain A, Task 12): the CO search on the command line, through cor_* (co_run.h) and ctune_* (cpu_tune.h). The
+   writes go through srs-burnerd only; nothing here sends an SMU command. Exit codes (first match wins): 3 a safety stop, 130 stopped
+   (a signal, a Stop, a refusal that can be retried: resumable), 2 not started / usage, 1 finished but not every searched core has a found
+   value with nothing making it less certain (also an orange result), 0 finished and certain. ---- */
+#include "co_run.h"
+#include "cpu_tune.h"
+#include "cpu_agree.h"
+#include "run_record.h"
+static int burner_ask(const char *prompt, char *out, size_t n);
+
+static const char co_usage_args[] = "[--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool] "
+                                    "[--accept-current-co] [--yes]";
+
+static int co_usage(const char *msg)
+{
+    char b[400];
+    snprintf(b, sizeof b, "co-search: %s", msg);
+    return usage_error(b);
+}
+
+static int co_help(void)
+{
+    puts("usage: sysreport-search co-search " "[--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool]\n"
+         "                                 [--accept-current-co] [--yes]\n"
+         "       sysreport-search co-search agree [--show | --withdraw]\n"
+         "       sysreport-search co-search status\n"
+         "       sysreport-search co-search --check-write CORE [--yes] [--ignore-smu-tool] [--accept-current-co]\n"
+         "  CO search: finds, core by core, how far each core's Curve Optimizer (CO) can go down (undervolt) and still pass the\n"
+         "  checked loads. Every value is written by SRS's service (srs-burnerd) and put back when the search ends. The loads and\n"
+         "  threads are fixed: every checked load this CPU can run, one thread per core, its sibling idle.\n"
+         "  The first pass goes down 2 at a time; near the first failure SRS tests 1 at a time; a value that fails is backed off 2\n"
+         "  counts and tested again (never above the core's BIOS value, and never above 0).\n"
+         "  agree         show the agreement and accept it: type " CPU_AGREEMENT_WORDS " (needs a terminal; once per user). --show only shows it,\n"
+         "                --withdraw takes your acceptance back. Nothing runs without it, and --yes never accepts it.\n"
+         "  status        the service's CPU block in plain words\n"
+         "  --check-write CORE   a first, small check of the write path: begin a session, move CORE one step toward 0 (never away\n"
+         "                from it), read every core and print the raw answers, wait 2 s, end the session and read every core again\n"
+         "  --cores       only these cores, in this order (\"Core N\" as the report names them; default every core)\n"
+         "  --floor N     a lowest CO of your own, -50 to -1, stricter (closer to 0) than the service's floor (default -30)\n"
+         "  --resume      continue a search that a crash of the PC, a closed SRS or a Stop cut short (never a safety stop)\n"
+         "  --start-over  clear that record (it is kept aside) and begin a new search\n"
+         "  --skip-late-wait   do not wait at the end for late errors (the result is then less certain)\n"
+         "  --ignore-smu-tool  carry on although another program that sends SMU commands is running (your choice, written in the\n"
+         "                report), for the programs the warning named only: one that starts later is asked about again. In a terminal you are asked instead: type CARRY ON\n"
+         "  --accept-current-co  answers ONLY the question \"the CPU still holds the last session's test values\" (or a damaged earlier\n"
+         "                record) that this very run is asked: the present values then become the start values\n"
+         "  --yes         start without the YES question. It does not accept the agreement and does not carry on past an SMU program\n"
+         "  A plain co-search with a crash, stopped, safety-stop or unusable record prints its text and starts nothing (a safety stop: --start-over). Starting asks YES in a terminal;\n"
+         "  without a terminal it needs --yes. Ctrl+C (or SIGTERM / SIGHUP) stops the search, waits for the service to put the\n"
+         "  values back and reports.\n"
+         "  Exit codes: 0 finished, every searched core found and nothing makes the result less certain; 1 finished but not every\n"
+         "  core has a found value (unstable at its BIOS value, BIOS CO above 0, not confirmed after two crashes) or something makes\n"
+         "  the result less certain; 3 a safety stop (never resumed), or the start values not confirmed back (also core 0 started at 0 and put back to 0; check every core's CO; restart the PC); 130 stopped (Ctrl+C, a signal), resumable; 2 not started or a\n"
+         "  usage error (also a begin the service gave no readable answer to: a begin writes nothing).");
+    return 0;
+}
+
+/* the words of the CO agreement and a terminal: what ask_start's y/N cannot say */
+static int co_typed(const char *prompt, const char *word)
+{
+    char line[80];
+    if (!isatty(0)) return 0;
+    if (!burner_ask(prompt, line, sizeof line)) return 0;
+    return !strcmp(line, word);
+}
+
+static int co_agreed(void)
+{
+    return ctune_agreement_get(NULL, 0) == CPU_AGREEMENT_VERSION;
+}
+
+static int co_need_agreement(void)
+{
+    if (co_agreed()) return 0;
+    fprintf(stderr, "co-search: not started - you have not accepted the CPU Curve Optimizer agreement (once per user). Run\n"
+                    "  sysreport-search co-search agree\nin a terminal, where you type " CPU_AGREEMENT_WORDS ". --yes does not accept it.\n");
+    return 2;
+}
+
+static void co_print_agreement(void)
+{
+    const char *head, *t;
+    int i;
+    printf("%s\n\n", CPU_AGREEMENT_TITLE);
+    for (i = 0; (t = ctune_agreement_par(i, &head)); i++) printf("%s%s%s\n\n", head && *head ? head : "", head && *head ? " " : "", t);
+}
+
+static int cmd_co_search_agree(int argc, char **argv)
+{
+    static const char usage[] =
+        "usage: sysreport-search co-search agree [--show | --withdraw]\n"
+        "  (none)      show the CPU Curve Optimizer agreement and accept it: type " CPU_AGREEMENT_WORDS " (needs a terminal)\n"
+        "  --show      only show it, and whether you have accepted it\n"
+        "  --withdraw  take your acceptance back: SRS's window and command line start no CO search until you accept it again\n"
+        "Accepting is stored for you (SRSDEF.ini \"CPU Tuning Agreement\"). SRS's service also needs the administrator's acceptance once:\n"
+        "pkexec /usr/lib/srs/srs-burnerd --setup " CPU_ACCEPT_OPT "\n"
+        "Exit codes: 0 accepted (or shown), 1 not accepted (other words typed), 2 no terminal or a wrong option.";
+    char date[40], line[80];
+    int show = 0, withdraw = 0, i, v;
+    for (i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { puts(usage); return 0; }
+        else if (!strcmp(argv[i], "--show")) show = 1;
+        else if (!strcmp(argv[i], "--withdraw")) withdraw = 1;
+        else { fprintf(stderr, "co-search agree: unknown option '%s'\n%s\n", argv[i], usage); return 2; }
+    }
+    if (show && withdraw) return co_usage("agree: --show and --withdraw do not go together");
+    date[0] = 0;
+    v = ctune_agreement_get(date, sizeof date);
+    if (withdraw) {
+        if (ctune_agreement_withdraw()) { fprintf(stderr, "co-search agree: SRSDEF.ini could not be written\n"); return 2; }
+        puts("Your acceptance of the CPU Curve Optimizer agreement is withdrawn: no CO search starts until you accept it again.");
+        return 0;
+    }
+    co_print_agreement();
+    if (show) {
+        printf("You %s this agreement%s%s.\n", v == CPU_AGREEMENT_VERSION ? "have accepted" : "have NOT accepted", v == CPU_AGREEMENT_VERSION && date[0] ? " on " : "",
+               v == CPU_AGREEMENT_VERSION ? date : "");
+        return 0;
+    }
+    if (v == CPU_AGREEMENT_VERSION) {
+        printf("You accepted this agreement%s%s. Nothing to do (--withdraw takes it back).\n", date[0] ? " on " : "", date);
+        return 0;
+    }
+    if (!isatty(0)) {
+        fprintf(stderr, "co-search agree: not accepted - this needs a terminal, where you type " CPU_AGREEMENT_WORDS ". Run\n"
+                        "  sysreport-search co-search agree\nin a terminal.\n");
+        return 2;
+    }
+    if (!burner_ask("\nType " CPU_AGREEMENT_WORDS " to accept (anything else: not accepted): ", line, sizeof line) || strcmp(line, CPU_AGREEMENT_WORDS)) {
+        puts("Not accepted. Nothing was changed.");
+        return 1;
+    }
+    if (ctune_agreement_set()) { fprintf(stderr, "co-search agree: SRSDEF.ini could not be written; not accepted\n"); return 2; }
+    puts("Accepted. The CO search may now be started (each start still shows its warnings and asks).");
+    return 0;
+}
+
+static int cmd_co_search_status(int argc, char **argv)
+{
+    ctune_svc sv;
+    cor_status old;
+    char run[160] = "", boot[300] = "", date[40] = "";
+    int i, have, crashed = 0, v;
+    for (i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+            puts("usage: sysreport-search co-search status\n  the SRS service's CPU block, your agreement, the SMU programs found and the search record, in plain words.\n"
+                 "  Exit codes: 0 read, 1 the service could not be read, 2 a wrong option.");
+            return 0;
+        }
+        fprintf(stderr, "co-search status: unknown option '%s'\n", argv[i]);
+        return 2;
+    }
+    memset(&sv, 0, sizeof sv);
+    v = ctune_agreement_get(date, sizeof date);
+    printf("Your agreement: %s%s%s\n", v == CPU_AGREEMENT_VERSION ? "accepted" : "not accepted (sysreport-search co-search agree)",
+           v == CPU_AGREEMENT_VERSION && date[0] ? " on " : "", v == CPU_AGREEMENT_VERSION ? date : "");
+    if (ctune_status(&sv)) {
+        printf("SRS's service: cannot be used for the CPU - %s\n", sv.msg[0] ? sv.msg : "no answer");
+        return 1;
+    }
+    printf("SRS's service: running (protocol 1.%d)\n", sv.proto_minor);
+    printf("Agreement in the service (the administrator's): %s\n", sv.agreement ? "accepted" : "not accepted (pkexec /usr/lib/srs/srs-burnerd --setup " CPU_ACCEPT_OPT ")");
+    printf("Lowest CO allowed (floor): %d (%s)\n", sv.floor, sv.floor_source[0] ? sv.floor_source : "default");
+    printf("CO writes on this CPU: %s%s%s\n", sv.write_ok ? "allowed" : "read only", sv.write_why[0] ? " - " : "", sv.write_why);
+    if (sv.sess_open) printf("A CO session is open (%s)%s\n", sv.sess_mine ? "yours" : "another program's", sv.sess_returning ? ", being put back" : "");
+    else printf("No CO session is open.\n");
+    if (sv.last_have && sv.last_ok && sv.last_core0_unconf)   /* round 2: the service itself says Core 0 cannot be confirmed - never "confirmed back" */
+        printf("The last session's values were NOT confirmed back: %s\n", CTU_CORE0_WORDS);
+    else if (sv.last_have) printf("The last session's values %s%s%s\n", sv.last_ok ? "were confirmed back" : "were NOT confirmed back", sv.last_why[0] ? ": " : ".", sv.last_why);
+    if (sv.prev) printf("An earlier boot's session was not ended before the PC went down (Core %d at CO %d, phase %s).\n", sv.prev_core, sv.prev_co, sv.prev_phase);
+    if (ctune_tools(run, sizeof run, boot, sizeof boot) != 0 || run[0] || boot[0]) {
+        printf("SMU programs running now: %s\n", run[0] ? run : "none found");
+        printf("SMU programs enabled at boot: %s\n", boot[0] ? boot : "none found");
+    }
+    memset(&old, 0, sizeof old);
+    have = cor_record_get(&old, NULL, &crashed);
+    if (have == 1)
+        printf("Search record: %s%s\n", old.rec_kind == COR_REC_DONE ? "the last search finished" : old.rec_kind == COR_REC_STOPPED ? "stopped (--resume goes on)" :
+               old.rec_kind == COR_REC_SAFETY ? "a safety stop (not resumed; --start-over begins again)" : old.rec_kind == COR_REC_LIVE ? "a search is going now" :
+               old.rec_kind == COR_REC_CRASH ? "the PC went down during a search (--resume or --start-over)" : "a search was cut short (--resume or --start-over)",
+               old.began && !old.returned && (old.rec_kind == COR_REC_DONE || old.rec_kind == COR_REC_STOPPED || old.rec_kind == COR_REC_SAFETY) ?
+               "; its start values were NOT confirmed back (check every core's CO, or reboot)" : "");
+    else if (have < 0) printf("Search record: %s\n", old.status);
+    else printf("Search record: none\n");
+    return 0;
+}
+
+/* the colour order of the exit code (first match wins; see the comment above) */
+static int co_exit_code(const cor_status *st, int by_signal)
+{
+    if (st->safety_stop || (st->began && !st->returned)) return 3;   /* I-1: the start values not confirmed back is as serious as a safety stop */
+    if (by_signal || st->stopped) return 130;
+    if (st->not_started) return 2;
+    return cor_verdict_color(st) == C_GREEN ? 0 : 1;
+}
+
+static void co_line(const cor_status *st, const cor_cfg *c, const ct_core *k, int nk)
+{
+    char cpus[64] = "", v[40] = "";
+    int i, j;
+    (void)c;
+    if (st->phase == CSR_PH_LATE) { printf("Waiting for late errors, %.0f s left\n", ceil(st->late_left_s)); return; }
+    if (st->cur_core < 0 || st->cur_load < 0) { printf("%s\n", st->status); return; }
+    for (i = 0; i < nk; i++)
+        if (k[i].index == st->cur_core)
+            for (j = 0; j < k[i].ncpu; j++) snprintf(cpus + strlen(cpus), sizeof cpus - strlen(cpus), "%s%d", j ? "," : "", k[i].cpu[j]);
+    for (i = 0; i < st->nrows; i++)
+        if (st->row[i].core == st->cur_core && st->row[i].now_testing != CS_CO_NONE) snprintf(v, sizeof v, "  CO %d", st->row[i].now_testing);
+    printf("Core %d (CPUs %s)  %s  %s%s%s  %.0f s left\n", st->cur_core, cpus, cl_name[st->cur_load], st->phase == CSR_PH_FINAL ? "final run" :
+           st->cur_set == CSR_STANDARD ? "Standard set" : "Quick set", v, st->phase == CSR_PH_FINAL ? "  (all found values together)" : "", ceil(st->step_left_s));
+}
+
+/* the service's question, in words, and the answer: 1 = the user chose Continue (a terminal, typed words; or the flag that answers exactly this
+   question, once) */
+static int co_answer_smu(const cor_status *st, int flag_ok)
+{
+    fprintf(stderr, "WARNING: %s\n", st->end_why[0] ? st->end_why : "another program that sends SMU commands is running or started");
+    if (flag_ok) return 1;
+    if (co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: not started): ", "CARRY ON")) return 1;
+    return 0;
+}
+static int co_answer_current(const cor_status *st, int flag_ok, int *typed)
+{
+    fprintf(stderr, "WARNING: %s\n", st->end_why[0] ? st->end_why : "the CPU still holds the last session's test values");
+    *typed = 0;
+    if (flag_ok) return 1;
+    if (co_typed("Type CONTINUE to keep the CPU's present values as this search's start values (anything else: not started): ", "CONTINUE")) { *typed = 1; return 1; }
+    return 0;
+}
+
+/* a quit signal the command was started with ignored (nohup's SIGHUP) stays ignored, as in cycle (release check S4) */
+static void co_signals(void) { cycle_signals(); }
+
+typedef struct { int skip, ignore, accept, smu_ok; char smu_names[96]; } co_flags;   /* smu_names: the programs the user was shown (the choice covers only them) */
+
+/* Start or Resume, to the end. Every question (an SMU program, the CPU not reset / a damaged record) is answered at most once per kind in this
+   run, by the user's typed words or by the flag meant for exactly it. Returns the exit code. */
+static int co_go(int resume, cor_cfg *c, const cor_cfg *reccfg, const co_flags *fl, const ct_core *all, int nall)
+{
+    cor_status st;
+    srs_out o;
+    char why[400], path[1100];
+    const cor_cfg *rc_cfg = resume ? reccfg : c;
+    int last_core = -2, last_load = -2, last_set = -2, last_phase = -9, last_began = -1, by_signal = 0, running, said_lost = 0, said_earlier = 0;
+    int asked_smu = 0, asked_cur = 0, tries;
+    int smu_ok = resume ? fl->smu_ok : 0;   /* the user's answer on an SMU program, once the warning was shown (flag or typed) */
+    char smu_names[96];                     /* ... for exactly the programs that warning named */
+    snprintf(smu_names, sizeof smu_names, "%s", resume ? fl->smu_names : "");
+    for (tries = 0; tries < 4; tries++) {
+        int rc;
+        co_signals();   /* before the run exists */
+        if (g_int) { fprintf(stderr, "co-search: not %s - stopped by a signal before it began.\n", resume ? "resumed" : "started"); return 130; }
+        if (resume) {
+            if (smu_ok) cor_resume_ignore_smu_tool(smu_names);   /* consumed by every cor_resume: armed again for each */
+            rc = cor_resume(why, sizeof why);
+            if (rc && strstr(why, "SMU commands") && !asked_smu) {   /* the stop was smu-tool-new: the user decides (R-g), Resume never answers it */
+                asked_smu = 1;
+                fprintf(stderr, "WARNING: %s\n", why);
+                if (fl->ignore || co_typed("Type CARRY ON to resume with it running (your choice, written in the report; anything else: not resumed): ", "CARRY ON")) {
+                    smu_ok = 1;
+                    cor_resume_ask_tools(smu_names, sizeof smu_names);   /* the programs the warning above named */
+                    continue;
+                }
+                fprintf(stderr, "co-search: not resumed - close that program, or pass --ignore-smu-tool (or type CARRY ON in a terminal) to resume with it running.\n");
+                return 2;
+            }
+        } else rc = cor_start(c, why, sizeof why);
+        if (rc) { fprintf(stderr, "co-search: not started - %s\n", why); return 2; }
+        for (;;) {
+            running = cor_tick(&st);
+            if (g_int && running && !by_signal) {
+                by_signal = 1;
+                fprintf(stderr, "co-search: stopping - waiting for the service to put the start values back (this can take a while)...\n");
+                cor_stop();   /* never from the handler; returns at once */
+                running = cor_tick(&st);
+            }
+            if (st.earlier[0] && !said_earlier) {   /* an earlier session of this window that was not confirmed back: said before the session begins */
+                said_earlier = 1;
+                printf("Note: %s\n", st.earlier);
+                fflush(stdout);
+            }
+            if (st.co_changed[0] && resume && last_began < 1 && st.began) { printf("%s\n", st.co_changed); fflush(stdout); }
+            if (st.began != last_began) { last_began = st.began; if (st.began) { printf("%s\n", resume ? "Resuming." : "The search has begun."); fflush(stdout); } }
+            if (running && st.began && (st.cur_core != last_core || st.cur_load != last_load || st.cur_set != last_set || st.phase != last_phase)) {
+                co_line(&st, rc_cfg, all, nall);
+                last_core = st.cur_core; last_load = st.cur_load; last_set = st.cur_set; last_phase = st.phase;
+                fflush(stdout);
+            }
+            if (running && st.log_lost && st.errors_checked && !said_lost) {
+                printf("Some kernel log lines were lost - machine-check errors may have been missed.\n");
+                fflush(stdout);
+                said_lost = 1;
+            }
+            if (!running) break;
+            if (fl->skip) cor_skip_late_wait();
+            usleep(200000);
+        }
+        if (st.not_started && st.ask && !by_signal) {   /* a question: the user decides (a terminal, or the flag for exactly this question) */
+            int yes = 0, typed;
+            c->accept_current = 0;   /* a Start's Continue is for the one question it answered: a different one is asked afresh */
+            if (st.ask == CTUNE_ASK_SMU_TOOL && !asked_smu) {
+                asked_smu = 1;
+                yes = co_answer_smu(&st, fl->ignore);
+                if (yes) {
+                    if (resume) { smu_ok = 1; snprintf(smu_names, sizeof smu_names, "%s", st.ask_tools); }
+                    else { c->ignore_smu_tool = 1; snprintf(c->answered_tools, sizeof c->answered_tools, "%s", st.ask_tools); }
+                    continue;
+                }
+            } else if (st.ask == CTUNE_ASK_CURRENT && !asked_cur) {
+                asked_cur = 1;
+                yes = co_answer_current(&st, fl->accept, &typed);
+                if (yes) {
+                    if (resume) { if (cor_resume_accept_current(1) == 0) continue; }
+                    else { c->accept_current = 1; continue; }   /* only right after this run's own question, and only for exactly it */
+                }
+            } else if (st.ask == CTUNE_ASK_RETRY) fprintf(stderr, "WARNING: %s\n", st.end_why);
+            else fprintf(stderr, "WARNING: %s\n", st.end_why);
+            cor_cancel_ask();
+            fprintf(stderr, "co-search: not %s - %s%s\n", resume ? "resumed" : "started", st.ask == CTUNE_ASK_SMU_TOOL ?
+                    "close that program, or pass --ignore-smu-tool (a terminal asks CARRY ON) to go on with it running." :
+                    st.ask == CTUNE_ASK_CURRENT ? "pass --accept-current-co (a terminal asks CONTINUE) to keep the CPU's present values as the start values." :
+                    "try again later.", "");
+            return 2;
+        }
+        break;
+    }
+    putchar('\n');
+    if (fl->accept && !asked_cur) fprintf(stderr, "co-search: --accept-current-co was not needed: the service did not ask that question.\n");
+    if (st.not_started && !by_signal) {
+        fprintf(stderr, "co-search: not %s - %s\n", resume ? "resumed" : "started", st.end_why[0] ? st.end_why : st.status);
+        if (st.back_why[0]) fprintf(stderr, "%s\n", st.back_why);
+        return 2;
+    }
+    so_text_init(&o, stdout);
+    cor_render(&o, &st, rc_cfg);
+    if (o.col) putchar('\n');
+    if (st.began && !st.returned) printf("WARNING: the start values are NOT confirmed back%s%s. Check every core's CO (restart the PC if they differ).\n", st.back_why[0] ? ": " : "", st.back_why);
+    if (cor_save_summary(&st, rc_cfg, path, sizeof path) == 0) printf("Summary saved to %s\n", path);
+    fflush(stdout);
+    return co_exit_code(&st, by_signal);
+}
+
+/* the cores of --cores, checked against this CPU's */
+static int co_parse_cores(const char *list, cor_cfg *c, const ct_core *all, int nall, char *why, size_t wn)
+{
+    char *tmp = strdup(list), *t, *sv = NULL;
+    int j;
+    if (!tmp) { snprintf(why, wn, "out of memory"); return -1; }
+    c->ncores = 0;
+    for (t = strtok_r(tmp, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) {
+        char *e;
+        long n = strtol(t, &e, 10);
+        int found = 0, dup = 0;
+        for (j = 0; j < nall; j++) if (all[j].index == n) found = 1;
+        if (*e || !found) { snprintf(why, wn, "core \"%.40s\" does not exist on this CPU", t); free(tmp); return -1; }
+        for (j = 0; j < c->ncores; j++) if (c->cores[j] == n) dup = 1;
+        if (!dup && c->ncores < CT_MAX_CORES) c->cores[c->ncores++] = (int)n;
+    }
+    free(tmp);
+    if (!c->ncores) { snprintf(why, wn, "--cores names no core"); return -1; }
+    return 0;
+}
+
+static void co_hours(double s, char *b, size_t n)
+{
+    int m = (int)(s / 60 + 0.5);
+    if (m >= 60) snprintf(b, n, "%d h %02d min", m / 60, m % 60);
+    else snprintf(b, n, "%d min", m < 1 ? 1 : m);
+}
+
+/* the lowest CO this search will use: the user's own, else the service's floor, else the default */
+static int co_floor_eff(int user_floor)
+{
+    ctune_svc sv;
+    if (user_floor) return user_floor;
+    memset(&sv, 0, sizeof sv);
+    if (ctune_status(&sv) == 0 && sv.floor) return sv.floor;
+    return CSR_FLOOR_DEFAULT;
+}
+
+/* what the user is told before every start: the limits, the time, the honesty line */
+static void co_print_start(const cor_cfg *c, const cs_read *co, int floor_eff, const ct_core *all, int nall)
+{
+    cc_cfg q;
+    char t[40], cl[200] = "";
+    double qs, ss, total = 0;
+    int nl = __builtin_popcount(c->loads), i, j, n = c->ncores ? c->ncores : nall, l, k = 0;
+    memset(&q, 0, sizeof q);
+    q.preset = CC_QUICK; q.loads = c->loads;
+    qs = (double)cc_step_seconds(&q, nl) * nl;
+    q.preset = CC_STANDARD;
+    ss = (double)cc_step_seconds(&q, nl) * nl;
+    for (i = 0; i < n; i++) {
+        int core = c->ncores ? c->cores[i] : all[i].index, b = -10;
+        for (j = 0; co && j < co->n; j++) if (co->core[j] == core) b = co->co[j];
+        if (b > 0) continue;
+        { int steps = (b - floor_eff + 1) / 2; total += ss + qs * ((steps > 0 ? steps : 0) + 2) + 2 * ss; }   /* the BIOS check, the steps and a refine, the confirm and a back-off or two */
+        total += ss;                                                  /* its turn in the final run */
+    }
+    for (l = 0; l < CL_N; l++) if (c->loads & (1u << l)) snprintf(cl + strlen(cl), sizeof cl - strlen(cl), "%s%s", k++ ? ", " : "", cl_name[l]);
+    co_hours(total, t, sizeof t);
+    printf("CO search (4.0): finds how far each core's Curve Optimizer can go down and still pass the checked loads.\n"
+           "Loads: %s - one thread per core, its sibling idle (fixed). The first pass goes down 2 at a time from the core's BIOS value to the floor\n"
+           "(%d); near the first failure it tests 1 at a time; a value that fails is backed off 2 counts and tested again with the Standard set,\n"
+           "never above the core's BIOS value (and never above 0). Then every found value is tested together.\n"
+           "Time: about %s for %d core%s, plus the wait for late errors (a core that fails early takes much less; repeats add to it).\n"
+           "Tested on one PC: the CO read and a first CO write (one core, one step toward 0 and back) were checked on one real PC (a Ryzen 7 7800X3D). Yours may behave differently.\n"
+           "Changing the CO is at your own risk, as in the agreement you accepted: a core with too little voltage can crash or restart the PC and\n"
+           "unsaved work can be lost. SRS puts the values back when the search ends; a full restart brings back the BIOS values.\n",
+           cl[0] ? cl : "-", floor_eff, t, n, n == 1 ? "" : "s");
+}
+
+static void co_warn_smu(const char *run)
+{
+    printf("WARNING: another program that sends SMU commands is running: %s. It and SRS share the driver's command buffer (smu_args), which has no lock\n"
+           "between programs, so two commands can mix and change the wrong core's value. Close it before the search.\n", run);
+}
+
+/* --check-write CORE: Task 16's Stage A. Begin a session, move CORE one step toward 0, read every core, wait 2 s, end it, read every core again.
+   The session is ended on every path after the begin. */
+static int co_check_write(int core, const co_flags *fl, int yes)
+{
+    static ctune_session s;
+    static cs_read co, after, mid;
+    char why[400], who[100], what[300], raw[4400];
+    char smu_run[160] = "";
+    int smu_ok = 0, i, idx = -1, start, want, rc, lockfd = -1, pid = 0, r, ret = 0, asked_smu = 0, asked_cur = 0, mismatch = 0, ended = 0, session_open = 0;
+    double t0;
+    if ((r = co_need_agreement())) return r;
+    memset(&co, 0, sizeof co);
+    gtune_cpu_co(&co);
+    {
+        char line[400];
+        cs_line(&co, line, sizeof line);
+        printf("%s\n", line);
+    }
+    if (co.state != COS_OK) { fprintf(stderr, "co-search: not started - the CO cannot be read%s%s.\n", co.why[0] ? ": " : "", co.why); return 2; }
+    if (!co.layout_ok) { fprintf(stderr, "co-search: not started - this CPU is read-only for SRS: core numbering not verified on this CPU's layout.\n"); return 2; }
+    for (i = 0; i < co.n; i++) if (co.core[i] == core) idx = i;
+    if (idx < 0) { fprintf(stderr, "co-search: core %d does not exist on this CPU.\n", core); return 2; }
+    start = co.co[idx];
+    if (start >= 0) {
+        fprintf(stderr, "co-search: not started - Core %d is at CO %d. --check-write moves a core one step toward 0 (the safe direction) and a core at 0 or above has no step that way.\n", core, start);
+        return 2;
+    }
+    want = start + 1;
+    if (lg_blocked(LG_CO_SEARCH, why, sizeof why)) { fprintf(stderr, "co-search: not started - %s\n", why); return 2; }
+    printf("--check-write: Core %d goes from CO %d to CO %d (one step toward 0), every core is read, SRS waits 2 s, then it is put back to CO %d and every core is read again.\n"
+           "Tested on one PC: the CO read and a first CO write (one core, one step toward 0 and back) were checked on one real PC (a Ryzen 7 7800X3D). Changing the CO is at your own risk, as in the agreement you accepted.\n", core, start, want, start);
+    {   /* the SMU-tool warning first: the flag / CARRY ON answer only a warning that was shown (I-3) */
+        char run[160] = "", boot[300] = "";
+        if (ctune_tools(run, sizeof run, boot, sizeof boot) == 1 && run[0]) {
+            co_warn_smu(run);
+            snprintf(smu_run, sizeof smu_run, "%s", run);
+        }
+    }
+    if (lg_ask(LG_CO_SEARCH, what, sizeof what)) printf("WARNING: %s\n", what);
+    if (!yes && !co_typed("Type YES to go on (anything else: not started): ", "YES")) {
+        fprintf(stderr, "co-search: not started - %s\n", isatty(0) ? "YES was not typed." : "nothing is asked without a terminal: type YES in a terminal, or pass --yes (it does not accept the agreement).");
+        return 2;
+    }
+    if (smu_run[0]) {
+        if (fl->ignore || co_typed("Type CARRY ON to go on with it running (anything else: not started): ", "CARRY ON")) smu_ok = 1;
+        else { fprintf(stderr, "co-search: not started - %s is running. Close it, or pass --ignore-smu-tool (a terminal asks CARRY ON).\n", smu_run); return 2; }
+    }
+    if ((lockfd = rr_lock_take("co-search.lock")) < 0) { fprintf(stderr, "co-search: not started - a CO search is going in this or another SRS window; wait for it or press Stop on its page.\n"); return 2; }
+    if (lg_blocked(LG_CO_SEARCH, why, sizeof why)) { close(lockfd); fprintf(stderr, "co-search: not started - %s\n", why); return 2; }
+    bench_lock_take("co-search");
+    cycle_signals();
+    memset(&s, 0, sizeof s);
+    for (;;) {
+        rc = ctune_begin_accept(&s, smu_ok ? smu_run : NULL, 0, asked_cur == 1);   /* the choice covers only the programs the warning named */
+        if (rc == CTUNE_REFUSED && s.ask == CTUNE_ASK_SMU_TOOL && !asked_smu) {
+            asked_smu = 1;
+            fprintf(stderr, "WARNING: %s\n", s.msg);
+            if (!fl->ignore && !co_typed("Type CARRY ON to go on with it running (anything else: not started): ", "CARRY ON")) { asked_smu = 2; break; }
+            smu_ok = 1;
+            snprintf(smu_run, sizeof smu_run, "%s", s.ask_tools);   /* the programs this question named */
+            continue;
+        }
+        if (rc == CTUNE_REFUSED && s.ask == CTUNE_ASK_CURRENT && !asked_cur) {
+            asked_cur = 1;
+            fprintf(stderr, "WARNING: %s\n", s.msg);
+            if (fl->accept || co_typed("Type CONTINUE to keep the CPU's present values as the start values (anything else: not started): ", "CONTINUE")) continue;
+            asked_cur = 2;
+        }
+        break;
+    }
+    if (rc != CTUNE_OK) {
+        fprintf(stderr, "co-search: not started - %s%s\n", s.msg[0] ? s.msg : "the service did not begin a session",
+                s.ask == CTUNE_ASK_SMU_TOOL ? " Close that program, or pass --ignore-smu-tool to go on with it running." :
+                s.ask == CTUNE_ASK_CURRENT ? " Pass --accept-current-co (a terminal asks CONTINUE) to keep the CPU's present values as the start values." : "");
+        if (rc == CTUNE_UNKNOWN) fprintf(stderr, "co-search: the service gave no readable answer to the begin. If it began a session it puts the start values back about 20 s after the last heartbeat; check every core's CO.\n");
+        if (s.open || (s.pub[0] && !s.returned)) { session_open = 1; ret = 3; goto out; }   /* a session began and is not confirmed ended: out: ends it; never a lesser code */
+        ret = 2;   /* a begin writes nothing: "not started" is 2 here as in co-search, also when the answer was unreadable (the note above says what to check) */
+        goto out;
+    }
+    session_open = 1;
+    for (i = 0; i < s.n; i++) if (s.core[i] == core) idx = i;
+    if (idx < 0 || s.start[idx] != start) {   /* the session's own start values are the truth */
+        fprintf(stderr, "co-search: --check-write stopped before any write: the session reports Core %d at %d, not the %d read before.\n", core, idx >= 0 ? s.start[idx] : 0, start);
+        ret = 1;
+        goto out;
+    }
+    printf("Session begun (start values noted). Core %d: CO %d -> %d ...\n", core, start, want);
+    fflush(stdout);
+    rc = ctune_set(&s, core, want, 0, &mid);
+    if (rc != CTUNE_OK) {
+        fprintf(stderr, "co-search: the write was %s: %s\n", rc == CTUNE_STOPPED ? "stopped by the service (a safety stop)" : "not confirmed", s.msg);
+        ret = rc == CTUNE_STOPPED ? 3 : 1;
+        if (rc == CTUNE_STOPPED) {
+            session_open = s.open; if (!s.open) ended = 1;
+            if (!s.returned) printf("WARNING: the start values are NOT confirmed back: %s. Check every core's CO (restart the PC if they differ).\n", s.msg[0] ? s.msg : "no confirmation");
+        }
+    } else {
+        memset(&after, 0, sizeof after);
+        gtune_cpu_co(&after);
+        cs_line(&after, raw, sizeof raw);
+        printf("After the write: %s\n", raw);
+        raw[0] = 0;
+        cs_raw_text(&after, raw, sizeof raw);
+        printf("Raw answers (each core's first 32-bit word, 0xFFFFFFF6 = -10): %s\n", raw[0] ? raw : "none");
+        if (after.state != COS_OK) mismatch = 1;
+        for (i = 0; i < s.n && !mismatch; i++) {
+            int k, got = CS_CO_NONE;
+            for (k = 0; k < after.n; k++) if (after.core[k] == s.core[i]) got = after.co[k];
+            if (got != (s.core[i] == core ? want : s.start[i])) { mismatch = 1; printf("MISMATCH: Core %d reads %d, expected %d.\n", s.core[i], got, s.core[i] == core ? want : s.start[i]); }
+        }
+        printf("Waiting 2 s with nothing running ...\n");
+        fflush(stdout);
+        for (t0 = 0; t0 < 2.0 && !g_int; t0 += 0.1) usleep(100000);
+        if (mismatch) ret = 1;   /* the write did not land as asked; the end below says whether the values are back (then 3) */
+        else if (g_int) ret = 130;
+    }
+out:
+    if (session_open && !ended) {
+        int er = ctune_end(&s), k;
+        for (k = 0; er && k < 40 && s.returning; k++) {   /* the service is still putting the values back: poll, bounded */
+            usleep(500000);
+            if (ctune_return_check(&s) == CTUNE_CHECK_BACK) { er = 0; break; }
+        }
+        if (er && s.open) er = ctune_end(&s);
+        if (er || !s.returned) ret = 3;   /* the start values not confirmed back: never turned into a lesser code */
+        if (!s.returned) printf("WARNING: the start values are NOT confirmed back: %s. Check every core's CO (restart the PC if they differ).\n", s.msg[0] ? s.msg : "no confirmation");
+        else printf("Session ended: the service confirmed every core back at its start value.\n");
+        if (s.unsaved) printf("(The service could not save its state file: %s)\n", s.saved_why);
+    }
+    if (session_open) {
+        memset(&after, 0, sizeof after);
+        gtune_cpu_co(&after);
+        raw[0] = 0;
+        cs_raw_text(&after, raw, sizeof raw);
+        cs_line(&after, who, sizeof who);
+        printf("Every core now: %s\nRaw answers: %s\n", who, raw[0] ? raw : "none");
+        for (i = 0; i < s.n; i++) {
+            int k, got = CS_CO_NONE;
+            for (k = 0; k < after.n; k++) if (after.core[k] == s.core[i]) got = after.co[k];
+            if (after.state != COS_OK || got != s.start[i]) { printf("MISMATCH: Core %d reads %d, its start value was %d.\n", s.core[i], got, s.start[i]); ret = 3; }
+        }
+        if (ret == 0) printf("--check-write: ok.\n");
+    }
+    if (lockfd >= 0) { bench_lock_release(); close(lockfd); }
+    (void)pid;
+    return ret;
+}
+
+static int cmd_co_search(int argc, char **argv)
+{
+    cor_cfg c, rec;
+    cor_status old;
+    ct_core all[CT_MAX_CORES];
+    co_flags fl = { 0, 0, 0, 0, "" };
+    char why[400], who[100], what[300];
+    int i, nall, resume = 0, start_over = 0, yes = 0, have, crashed = 0, pid = 0, floor_set = 0, check = 0, check_core = -1, rc;
+    const char *cores = NULL;
+    if (argc >= 3 && !strcmp(argv[2], "agree")) return cmd_co_search_agree(argc, argv);
+    if (argc >= 3 && !strcmp(argv[2], "status")) return cmd_co_search_status(argc, argv);
+    cor_cfg_default(&c);
+    nall = ct_cores(all, CT_MAX_CORES);
+    for (i = 2; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!strcmp(a, "--help") || !strcmp(a, "-h")) return co_help();
+        if (!strcmp(a, "--resume")) resume = 1;
+        else if (!strcmp(a, "--start-over")) start_over = 1;
+        else if (!strcmp(a, "--skip-late-wait")) fl.skip = 1;
+        else if (!strcmp(a, "--ignore-smu-tool")) fl.ignore = 1;
+        else if (!strcmp(a, "--accept-current-co")) fl.accept = 1;
+        else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
+        else if (!strcmp(a, "--cores") && v) { cores = v; i++; }
+        else if (!strcmp(a, "--floor") && v) {
+            char *e;
+            long f = strtol(v, &e, 10);
+            if (*e || f < CS_CO_MIN || f > -1) { char b[120]; snprintf(b, sizeof b, "--floor must be a whole number from %d to -1", CS_CO_MIN); return co_usage(b); }
+            c.co_floor = (int)f; floor_set = 1; i++;
+        }
+        else if (!strcmp(a, "--check-write") && v) {
+            char *e;
+            long n = strtol(v, &e, 10);
+            if (*e || n < 0 || n > 255) return co_usage("--check-write needs a core number");
+            check = 1; check_core = (int)n; i++;
+        }
+        else {
+            char b[300];
+            snprintf(b, sizeof b, "unknown option or missing value \"%.60s\" (%s)", a, co_usage_args);
+            return co_usage(b);
+        }
+    }
+    if (resume && start_over) return co_usage("use either --resume or --start-over, not both");
+    if (check && (resume || start_over || cores || floor_set || fl.skip))
+        return co_usage("--check-write takes no --resume, --start-over, --cores, --floor or --skip-late-wait");
+    if (resume && (cores || floor_set))
+        return co_usage("--resume continues the search as it was set up; it takes no --cores or --floor");
+    if (cores) {
+        why[0] = 0;
+        if (co_parse_cores(cores, &c, all, nall, why, sizeof why)) return co_usage(why);
+    }
+    if (floor_set) {   /* stricter only: closer to 0 than the service's floor (when the service says it) */
+        ctune_svc sv;
+        memset(&sv, 0, sizeof sv);
+        if (ctune_status(&sv) == 0 && sv.floor && c.co_floor < sv.floor) {
+            snprintf(why, sizeof why, "--floor can only be stricter than the service's floor (%d), not lower", sv.floor);
+            return co_usage(why);
+        }
+    }
+    if (check) return co_check_write(check_core, &fl, yes);
+    if ((rc = co_need_agreement())) return rc;
+
+    memset(&old, 0, sizeof old);
+    memset(&rec, 0, sizeof rec);
+    have = cor_record_get(&old, &rec, &crashed);
+    if (have == 1 && old.rec_kind == COR_REC_LIVE) {
+        fprintf(stderr, "co-search: not started - a CO search is going in this or another SRS window. Stop it there first (one search per PC).\n");
+        return 2;
+    }
+    if (resume) {
+        if (have < 0) { fprintf(stderr, "co-search: not resumed - %s\n", old.status); return 2; }
+        if (have == 0 || old.rec_kind == COR_REC_DONE) {
+            fprintf(stderr, "co-search: nothing to resume - there is no stopped or interrupted CO search (the last one finished).\n");
+            return 2;
+        }
+        if (old.rec_kind == COR_REC_SAFETY) {
+            fprintf(stderr, "co-search: not resumed - a safety stop is not resumed%s%s. Look at the cause, then start over: sysreport-search co-search --start-over\n",
+                    old.end_why[0] ? ": " : "", old.end_why);
+            return 2;
+        }
+    } else if (!start_over) {
+        const char *how = "";
+        if (have < 0) {
+            fprintf(stderr, "co-search: not started - %s\n      --start-over clears that record (it is kept aside) and starts a new search.\n", old.status);
+            return 2;
+        }
+        if (have == 1 && old.rec_kind != COR_REC_DONE) {
+            how = old.rec_kind == COR_REC_SAFETY ? "A safety stop is not resumed: look at the cause, then --start-over begins a new search." :
+                  "--resume continues it; --start-over clears it (kept aside) and begins a new search.";
+            printf("The last CO search was not finished%s%s\n", old.end_why[0] ? ": " : ".", old.end_why);
+            if (old.crash_text[0]) printf("%s\n", old.crash_text);
+            if (old.earlier_boot[0]) printf("%s\n", old.earlier_boot);
+            if (old.co_changed[0]) printf("%s\n", old.co_changed);
+            printf("%s\n", how);
+            fprintf(stderr, "co-search: not started - a CO search record is there (see above).\n");
+            return 2;
+        }
+    }
+    if (resume) {   /* the record's own settings; its words first */
+        if (old.crash_text[0]) printf("%s\n", old.crash_text);
+        if (old.earlier_boot[0]) printf("%s\n", old.earlier_boot);
+        if (old.end_why[0] && old.rec_kind == COR_REC_STOPPED) printf("The search was stopped: %s\n", old.end_why);
+        if (lg_blocked(LG_CO_SEARCH, why, sizeof why)) { fprintf(stderr, "co-search: not resumed - %s\n", why); return 2; }
+        {   /* the same start steps as a Start (limits, the SMU-tool warning, the bench.lock question), then YES, then the SMU choice */
+            cs_read co;
+            char run[160] = "", boot[300] = "";
+            int benched;
+            memset(&co, 0, sizeof co);
+            gtune_cpu_co(&co);
+            co_print_start(&rec, &co, co_floor_eff(rec.co_floor), all, nall);
+            if (ctune_tools(run, sizeof run, boot, sizeof boot) == 1 && (run[0] || boot[0])) {
+                if (run[0]) co_warn_smu(run);
+                if (boot[0] && strncmp(boot, "unknown", 7))
+                    printf("Note: enabled at boot to set CO or power values: %s. The BIOS values SRS reads may be that program's values, and the search puts those back.\n", boot);
+            }
+            benched = lg_ask(LG_CO_SEARCH, what, sizeof what);
+            if (benched) printf("WARNING: %s\n", what);
+            if (!yes && !co_typed("Type YES to resume the search (anything else: not resumed): ", "YES")) {
+                fprintf(stderr, "co-search: not resumed - %s%s%s\n", isatty(0) ? "YES was not typed." : "nothing is asked without a terminal: type YES in a terminal, or pass --yes (it does not accept the agreement, and it does not carry on past an SMU program).",
+                        benched ? " " : "", benched ? what : "");
+                return 2;
+            }
+            if (run[0]) {   /* warn, don't refuse: the choice is the user's, only after the warning above */
+                if (fl.ignore || co_typed("Type CARRY ON to resume with it running (your choice, written in the report; anything else: not resumed): ", "CARRY ON")) { fl.smu_ok = 1; snprintf(fl.smu_names, sizeof fl.smu_names, "%s", run); }
+                else {
+                    fprintf(stderr, "co-search: not resumed - %s is running. Close it, or pass --ignore-smu-tool (a terminal asks CARRY ON) to resume with it running.\n", run);
+                    return 2;
+                }
+            }
+        }
+    } else {
+        cs_read co;
+        char run[160] = "", boot[300] = "", line[400], lgwhy[300];
+        int floor_eff = co_floor_eff(c.co_floor), benched;
+        memset(&co, 0, sizeof co);
+        gtune_cpu_co(&co);   /* each core's CO as it reads now, through SRS's service; read only */
+        cs_line(&co, line, sizeof line);
+        printf("%s\n", line);
+        if (co.state == COS_OK && !co.layout_ok) {
+            fprintf(stderr, "co-search: not started - this CPU is read-only for SRS (the service only writes the tested layout): core numbering not verified on this CPU's layout.\n");
+            return 2;
+        }
+        if (co.state != COS_OK) {
+            fprintf(stderr, "co-search: not started - the CPU's CO cannot be read%s%s.\n", co.why[0] ? ": " : "", co.why);
+            return 2;
+        }
+        if (lg_blocked(LG_CO_SEARCH, lgwhy, sizeof lgwhy)) { fprintf(stderr, "co-search: not started - %s\n", lgwhy); return 2; }
+        co_print_start(&c, &co, floor_eff, all, nall);
+        if (ctune_tools(run, sizeof run, boot, sizeof boot) == 1 && (run[0] || boot[0])) {
+            if (run[0]) co_warn_smu(run);
+            if (boot[0] && strncmp(boot, "unknown", 7))
+                printf("Note: enabled at boot to set CO or power values: %s. The BIOS values SRS reads may be that program's values, and the search puts those back.\n", boot);
+        }
+        benched = lg_ask(LG_CO_SEARCH, what, sizeof what);
+        if (benched) printf("WARNING: %s\n", what);
+        if (!yes && !co_typed("Type YES to start the CO search (anything else: not started): ", "YES")) {
+            fprintf(stderr, "co-search: not started - %s%s%s\n", isatty(0) ? "YES was not typed." : "nothing is asked without a terminal: type YES in a terminal, or pass --yes (it does not accept the agreement, and it does not carry on past an SMU program).",
+                    benched ? " " : "", benched ? what : "");
+            return 2;
+        }
+        if (run[0]) {   /* warn, don't refuse: the user chooses, after the warning above; the choice goes into the report */
+            if (!fl.ignore && !co_typed("Type CARRY ON to go on with it running (your choice, written in the report; anything else: not started): ", "CARRY ON")) {
+                fprintf(stderr, "co-search: not started - %s is running. Close it, or pass --ignore-smu-tool (a terminal asks CARRY ON) to go on with it running (your choice, written in the report).\n", run);
+                return 2;
+            }
+            c.ignore_smu_tool = 1;
+            snprintf(c.answered_tools, sizeof c.answered_tools, "%s", run);   /* only the programs the warning named */
+        }   /* with no program seen, --ignore-smu-tool waits for the service's own question (co_go) */
+        if (start_over) {
+            cor_record_clear();
+            printf("The old record was set aside (co-search-run.cleared.json).\n");
+            if (cor_record_get(NULL, NULL, NULL) != 0) { fprintf(stderr, "co-search: not started - the old record could not be cleared (a search may be going in another SRS window).\n"); return 2; }
+        }
+    }
+    (void)pid; (void)who;
+    bench_lock_take("co-search");
+    rc = co_go(resume, &c, &rec, &fl, all, nall);
+    bench_lock_release();
+    return rc;
+}
+
 /* ask with the shared benchmark question (bench_ask_text), wrapped for a terminal: 1 = start */
 static int ask_bench(const char *cmd, const bench_ask *a)
 {
@@ -1021,6 +1780,12 @@ static int cmd_cachemem(int argc, char **argv)
     if (rc < 0) fprintf(stderr, "cachemem: could not allocate the test memory\n");
     return rc == 0 ? 0 : 1;
 }
+
+/* memtest (4.0): the Memory Test; memtest_cli.c holds the command, the engine child is "--memtest-engine" (below) */
+#include "memtest.h"
+#include "memtest_engine.h"
+#include "load_gate.h"   /* lg_blocked: the load block below (Task 11) */
+static int cmd_memtest(int argc, char **argv) { return mtest_cli_main(argc, argv, g_risk, ask_start); }
 
 /* storage --dir FOLDER ... - explicit runs only; asks first */
 static int cmd_storage(int argc, char **argv)
@@ -3079,6 +3844,13 @@ static int cmd_burner_search(int argc, char **argv)
         fprintf(stderr, "burner search: not started - the Core Cycler is running; wait for it or stop it in its window or terminal\n"
                         "Nothing was changed.\n");
         return 2;
+    }
+    {   /* 4.0 (Task 10): the cross-chain gate (a CO search, Memory Test, a CPU check); gtr_search checks again under its lock */
+        char gw[300];
+        if (lg_blocked(LG_BURNER_SEARCH, gw, sizeof gw)) {
+            fprintf(stderr, "burner search: not started - %s\nNothing was changed.\n", gw);
+            return 2;
+        }
     }
     if (!o.events) {   /* the plan first, so the warning names the numbers; then the warning, then the question */
         gtr_opts p = o;
@@ -6839,18 +7611,24 @@ int srs_cli_main(int argc, char **argv)
         return srs_save(items, file);
     }
 #ifdef __linux__
+    if (!strcmp(cmd, "--memtest-engine")) return mtk_engine_main(argc, argv);   /* the Memory Test's engine child (stdin/stdout pipes) */
     {   /* the commands that load the PC: one at a time across SRS processes (bench.lock, see bench.h) */
         static const char *const load[] = { "burn", "bench", "ipi", "latency", "pi", "crypto", "prime", "cachemem", "storage",
                                             "os-latency", "compute", "work", "net", "gpu", "gpu-burn", "gpu-compare", NULL };
         int k, is_load = 0, help = 0, yes = 0, rc;
         for (k = 0; load[k]; k++) if (!strcmp(cmd, load[k])) is_load = 1;
         for (k = 2; k < argc; k++) {
-            if (!strcmp(argv[k], "-h") || !strcmp(argv[k], "--help")) help = 1;
             if (!strcmp(argv[k], "--yes") || !strcmp(argv[k], "-y")) yes = 1;
         }
+        /* help starts no load, but only as the command's sole argument: a "--help" that is an option's value must not skip the gate */
+        help = argc == 3 && (!strcmp(argv[2], "-h") || !strcmp(argv[2], "--help"));
         if (is_load && !help) {
             char who[100], what[300];
             int pid = 0;
+            if (!(argc == 3 && (!strcmp(cmd, "gpu") || !strcmp(cmd, "gpu-burn")) && !strcmp(argv[2], "--list")) && lg_blocked(!strcmp(cmd, "burn") ? LG_STRESS : !strncmp(cmd, "gpu", 3) ? LG_GPU : LG_BENCH, what, sizeof what)) {   /* 4.0: not beside a heavy load */
+                fprintf(stderr, "%s: not started - %s\n", cmd, what);
+                return 2;
+            }
             if (bench_lock_other(who, sizeof who, &pid)) {
                 snprintf(what, sizeof what, "another SRS benchmark (%s, PID %d) is running; two loads at once skew each other's results.", who, pid);
                 if (yes) fprintf(stderr, "%s: warning - %s Starting anyway (--yes).\n", cmd, what);
@@ -6875,6 +7653,8 @@ int srs_cli_main(int argc, char **argv)
     }
     if (!strcmp(cmd, "burn")) return cmd_burn(argc, argv);
     if (!strcmp(cmd, "cycle")) return cmd_cycle(argc, argv);
+    if (!strcmp(cmd, "co-search")) return cmd_co_search(argc, argv);
+    if (!strcmp(cmd, "memtest")) { srs_redact = redact_opt != 0; return cmd_memtest(argc, argv); }   /* the saved report is redacted unless --no-redact */
     if (!strcmp(cmd, "bench") || !strcmp(cmd, "ipi") || !strcmp(cmd, "latency")) return cmd_bench(argc, argv);
     if (!strcmp(cmd, "pi") || !strcmp(cmd, "crypto") || !strcmp(cmd, "prime")) return cmd_bench2(argc, argv);
     if (!strcmp(cmd, "cachemem")) return cmd_cachemem(argc, argv);

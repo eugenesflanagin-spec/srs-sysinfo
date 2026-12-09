@@ -581,6 +581,16 @@ static void page_fill(int cat)
                     g_hash_table_add(seen, (gpointer)"core-cycler");
                     g_ptr_array_add(want, g_strdup("core-cycler"));
                 }
+                /* 4.0 A: the CO Search right after the Core Cycler (tab 4 of Benchmarks & Stress) */
+                if (!strcmp(g_toolitems[k].id, "burnin") && tool_item("co-search") && !g_hash_table_contains(seen, "co-search")) {
+                    g_hash_table_add(seen, (gpointer)"co-search");
+                    g_ptr_array_add(want, g_strdup("co-search"));
+                }
+                /* 4.0 B: Memory Test after the CO Search (tab 5 of Benchmarks & Stress) */
+                if (!strcmp(g_toolitems[k].id, "burnin") && tool_item("memory-test") && !g_hash_table_contains(seen, "memory-test")) {
+                    g_hash_table_add(seen, (gpointer)"memory-test");
+                    g_ptr_array_add(want, g_strdup("memory-test"));
+                }
             }
     }
     for (i = 0; ps->tabs && i < ps->tabs->len; i++) {

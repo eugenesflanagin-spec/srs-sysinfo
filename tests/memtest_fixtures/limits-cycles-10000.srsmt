@@ -1,0 +1,6 @@
+[Profile]
+Name=Limit
+Sequence=0
+Cycles=10000
+[Step0]
+Test=random

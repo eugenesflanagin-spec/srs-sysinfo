@@ -333,10 +333,10 @@ for kv in "PPT|140 W" "TDC|108 A" "EDC|161 A" "THM|90 °C"; do
 done
 has "$TMP/r1" "ro profiles boost: on | shown" "Profiles: boost in effect"
 has "$TMP/r1" "ro profiles epp: balance_performance | shown" "Profiles: EPP in effect"
-has "$TMP/r1" "ro co open-search: absent" "Curve Optimizer: 'Open CO Search' is absent by default (no co-search item on this branch)"
+has "$TMP/r1" "ro co open-search: present" "Curve Optimizer: 'Open CO Search' shows by default (the co-search item exists since chain A was merged)"
 has "$TMP/r1" "ro co line: CO: needs the ryzen_smu driver" "Curve Optimizer: the 3.2 line (no driver in the made-up root)"
 has "$TMP/r1" "ro profiles co: CO: needs the ryzen_smu driver" "Profiles: the CO in effect says why it is not read"
-grep -q "^ro buttons: 0" "$TMP/r1" && ok "Limits, Curve Optimizer and Profiles hold no button here (nothing looks like a change control)" || bad "buttons on the read-only tabs: $(grep '^ro buttons' "$TMP/r1")"
+grep -q "^ro buttons: 1" "$TMP/r1" && has "$TMP/r1" "ro co open-search-label: Open CO Search" "  ... the plain 'Open CO Search' label" && ok "Limits, Curve Optimizer and Profiles hold one button, Open CO Search (it only switches tabs; nothing looks like a change control)" || bad "buttons on the read-only tabs: $(grep '^ro buttons' "$TMP/r1")"
 grep -q "^ro mnemonics: 0" "$TMP/r1" && ok "no Alt+letter label on the three tabs' bodies" || bad "mnemonics: $(grep '^ro mnemonics' "$TMP/r1")"
 gui rono "$GUI" "wait 1800
 dump
@@ -390,7 +390,7 @@ tab 4
 dump
 quit" SRS_BURNERD_SOCKET="$COSOCK"
 sect "$TMP/gui-conos.log" 1 >"$TMP/q3"
-has "$TMP/q3" "ro co open-search: absent" "without the hook and without a co-search item: no 'Open CO Search'"
+has "$TMP/q3" "ro co open-search: present" "without the test hook: 'Open CO Search' shows because the co-search item exists (chain A merged)"
 grep -q '"cpu_co_read"' "$COLOG" && ok "the service was asked cpu_co_read" || bad "no cpu_co_read in the service's log"
 badm=$(python3 -I - "$COLOG" <<'PY'
 import json, sys

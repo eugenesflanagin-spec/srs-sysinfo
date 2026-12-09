@@ -1,0 +1,12 @@
+ Fixture Wide Hex @srs-tests (TM5 file tm5-wide-hex.cfg)
+ SRS's tests, laid out like this TestMem5 profile - not the same tests as TestMem5.
+ Sequence 0,1  x 1 cycle, time x1 (100 %)     2 workers, up to 256 MB each
+   Step 0  SimpleTest PM 0, P0 0x2, P1 0x1F00000001, Par 0, whole area      -> Fixed pattern 0x0000000100000002, whole area                   approximated
+   Step 1  MirrorMove, Parameter 1                                          -> Block move, shift 1 line                                       approximated
+ Mapped as-is: sequence, cycles, time scale, chunk sizes, workers (Cores=2), window 256 MB per worker (limit), lock step 8 MB.
+ Not used: Channels, Interleave Type, DIMM width, Operation Block, Capable, Debug Level, Language, DLL Name, window position, header lines.
+ Test0 Pattern Param1=0x1F00000001: upper bits not used
+ Tests 2-3 are defined but not in the sequence.
+ This profile limits memory per worker (256 MB); SRS checks against your RAM before the start.
+ No random-data steps.
+ Use SRS's Heavy or Extreme for a sign-off run.

@@ -112,6 +112,91 @@ CASES = [
 ]
 
 
+# (4.0) the methods only srs-burnerd has: Tux Burner's service has no counterpart, so they are never in its recorded answers
+# (tests/burnerd_conformance/tux-burnerd.json is never edited for them). Chain A's four (the CPU CO session, protocol 1.7);
+# chains C and D append theirs, in that order. For each, srs-burnerd must know the method (never "unknown method"), and its
+# status must give the protocol minor of this source tree (BD_PROTOCOL_MINOR) and each method's capability word
+SRS_ONLY_METHODS = [
+    ("cpu_co_session_begin", {}, "cpu-co-tune-v1"),
+    ("cpu_co_set", {"session": "0" * 32, "core": 3, "co": -20}, "cpu-co-tune-v1"),
+    ("cpu_co_heartbeat", {"session": "0" * 32}, "cpu-co-tune-v1"),
+    ("cpu_co_session_end", {"session": "0" * 32}, "cpu-co-tune-v1"),
+    # chain C (protocol 1.8): the four CPU hardware reads, READ only (umc_read names a channel, never an address)
+    ("cpu_pm_read", {}, "cpu-pm-read-v1"),
+    ("msr_read", {}, "msr-read-v1"),
+    ("umc_read", {"channel": 0}, "umc-read-v1"),
+    ("ec_read", {}, "ec-read-v1"),
+]
+
+
+def source_minor():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "burnerd_api.h")) as h:
+        return int(re.search(r"^#define BD_PROTOCOL_MINOR (\d+)", h.read(), re.M).group(1))
+
+
+def srs_only(binary, shim, scratch):
+    """srs-burnerd answers every SRS-only method (known, never "unknown method"); status names the source tree's protocol
+    minor and the capability words; none of the methods is a Tux Burner case. Returns the number of failures"""
+    fails = 0
+    tux = set(c["tb"]["method"] for c in CASES)
+    work = tempfile.mkdtemp(prefix="o.", dir=scratch)
+    root = os.path.join(work, "root")
+    build_fixture(root, {})
+    sock = os.path.join(work, "sock")
+    etc = os.path.join(work, "etc", "srs-burner")
+    os.makedirs(etc)
+    os.chmod(etc, 0o755)
+    open(os.path.join(etc, "srs-burnerd.conf"), "w").write("allowed_uids = %d\n" % os.getuid())
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("TUX_BURNER", "SRS_", "LD_PRELOAD", "FAKE_SYSFS", "NOTIFY_SOCKET"))}
+    env.update({"LD_PRELOAD": shim, "FAKE_SYSFS_ROOT": root, "FAKE_SYSFS_LOG": os.path.join(work, "writes.log"), "SRS_TESTING": "1",
+                "SRS_TEST_SYSFS_ROOT": root, "SRS_BURNERD_SOCKET": sock, "SRS_BURNERD_CONFIG": os.path.join(etc, "srs-burnerd.conf")})
+    errlog = open(os.path.join(work, "service.log"), "wb")
+    p = subprocess.Popen([binary], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errlog)
+    try:
+        for _ in range(400):
+            if os.path.exists(sock):
+                try:
+                    socket.socket(socket.AF_UNIX).connect(sock)
+                    break
+                except OSError:
+                    pass
+            if p.poll() is not None:
+                sys.exit("srs did not start: %s" % open(os.path.join(work, "service.log")).read()[-2000:])
+            time.sleep(0.02)
+        st = ask(sock, {"method": "status"}).get("result", {})
+        want = source_minor()
+        if st.get("protocol_minor") == want:
+            print("  ok    status: protocol 1.%d, as BD_PROTOCOL_MINOR in burnerd_api.h" % want)
+        else:
+            print("  FAIL  status: protocol_minor %s, but burnerd_api.h says %d" % (st.get("protocol_minor"), want))
+            fails += 1
+        for m, fields, cap in SRS_ONLY_METHODS:
+            req = {"method": m}
+            req.update(fields)
+            ans = ask(sock, req)
+            bad = []
+            if m in tux:
+                bad.append("it is a Tux Burner case")
+            if "unknown method" in ans.get("error", ""):
+                bad.append("srs-burnerd does not know it: " + ans.get("error", "")[:120])
+            if cap not in st.get("capabilities", []):
+                bad.append("status has no capability word " + cap)
+            if bad:
+                print("  FAIL  SRS-only method %s: %s" % (m, "; ".join(bad)))
+                fails += 1
+            else:
+                print("  ok    SRS-only method %-30s known (%s), %s, not a Tux Burner case" % (m, classify_srs(ans), cap))
+    finally:
+        p.send_signal(signal.SIGTERM)
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+    shutil.rmtree(work)
+    return fails
+
+
 def classify_tb(ans):
     if ans.get("ok"):
         return "ok"
@@ -333,6 +418,8 @@ def main():
                 print("  ok    %-46s %-14s %s" % (c["name"], s["class"], "|".join(s["writes"]) or "(no write)"))
             if c["div"]:
                 rows.append((c["name"], ref["class"], "|".join(ref["writes"]) or "-", s["class"], "|".join(s["writes"]) or "-", "; ".join(sorted(set(c["div"].values())))))
+        print("\nSRS-only methods (no Tux Burner counterpart; tux-burnerd.json is never edited for them):")
+        fails += srs_only(os.path.abspath(a.srs), os.path.abspath(a.shim), scratch)
         print("\ndeclared differences (srs-burnerd vs Tux Burner's service):")
         for r in rows:
             print("  - %s: Tux Burner %s [%s], SRS %s [%s]. Why: %s" % r)

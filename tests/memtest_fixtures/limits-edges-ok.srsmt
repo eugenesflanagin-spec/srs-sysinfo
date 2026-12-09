@@ -1,0 +1,11 @@
+[Profile]
+Name=Limit
+Sequence=0
+Cycles=9999
+Time=10000
+Workers=1024
+[Step0]
+Test=random
+ChunkMB=65536
+Wait=600
+Time=1

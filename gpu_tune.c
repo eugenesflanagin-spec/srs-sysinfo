@@ -2011,6 +2011,16 @@ int gtune_agreement_set(void)
 
 int gtune_agreement_withdraw(void) { return agree_write(NULL); }
 
+/* 4.0 (A-T9): the same strict reader and the same careful writer for another key of [SRSDEF] (cpu_tune.c's CPU agreement); nothing about
+   the GPU agreement or any other key changes. get: the version of "KEY = V, DATE" (0 = none or not a version), date its day; put: write
+   the value (NULL = remove the key), 0 = written, -1 = not */
+int gtune_ini_ver_get(const char *key, char *date, size_t n) { return ver_get(key, date, n); }
+int gtune_ini_put(const char *key, const char *value)
+{
+    if (!key || strpbrk(key, "\r\n=[") || (value && strpbrk(value, "\r\n"))) return -1;   /* never a line of its own */
+    return ini_write(key, value);
+}
+
 /* 3.0: Options > Show expert GPU pages (burner_expert.h): "Expert GPU Pages = <version>, <date>" */
 #define EXPERT_KEY "Expert GPU Pages"
 int gtune_expert_get(char *date, size_t n) { return ver_get(EXPERT_KEY, date, n) == BE_EXPERT_VERSION ? BE_EXPERT_VERSION : 0; }

@@ -38,6 +38,7 @@
 #include "gpu_tune_run.h"
 #include "runenv.h"
 #include "cycler.h"   /* cc_active, cc_running_anywhere: 3.2, one load at a time */
+#include "load_gate.h"   /* 4.0: lg_blocked(LG_BURNER_SEARCH) - a CO search, Memory Test, a CPU check */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -1325,6 +1326,13 @@ static void on_start(GtkButton *b, gpointer d)
         gtk_widget_set_visible(S->why, TRUE);
         return;
     }
+    if (lg_blocked(LG_BURNER_SEARCH, why, sizeof why)) {   /* 4.0 (Task 10): the cross-chain gate (a CO search, Memory Test ...) */
+        char line[440];
+        snprintf(line, sizeof line, "Not started - %s", why);
+        gtk_label_set_text(GTK_LABEL(S->why), line);
+        gtk_widget_set_visible(S->why, TRUE);
+        return;
+    }
     if (gtr_running(NULL, NULL, 0)) {   /* (3.0 phase 8 triple check: said, not a button that does nothing) */
         refresh(S);
         if (!S->following) {
@@ -2062,6 +2070,7 @@ int gtune_search_begin(GtkWidget *page, int start, int to, int seconds, int fina
         snprintf(why, wn, "the Core Cycler is running; wait for it or press Stop on its tab");
         return -1;
     }
+    if (lg_blocked(LG_BURNER_SEARCH, why, wn)) return -1;   /* 4.0 (Task 10): the cross-chain gate (a CO search, Memory Test ...) */
     if (g_sdlg) { snprintf(why, wn, "a dialog of a search page is open: close it first"); return -1; }
     if (!saved) { snprintf(why, wn, "tick \"I have saved my work and closed other programs\" first"); return -1; }
     refresh(S);   /* the page's own ranges and reasons, for this card now */

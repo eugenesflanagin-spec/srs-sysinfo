@@ -21,6 +21,7 @@
 #define _GNU_SOURCE
 #include "cycler_gui.h"
 #include "cycler.h"
+#include "load_gate.h"   /* 4.0: lg_blocked(LG_CYCLER) - the CO search, Memory Test, a CPU check */
 #include "cpu_loads.h"
 #include "cpu_topo.h"
 #include "cpu_smu.h"
@@ -29,6 +30,7 @@
 #include "gpu_tune_run.h"   /* gtr_running: Start waits for an SRS Burner search (here or in another SRS) */
 #include "sec.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -298,7 +300,9 @@ static const char *blocked(char *tip, size_t n)
     if (other) snprintf(tip, n, "%s is running - wait for it or press Stop on its page", other);
     else if (gtr_running(NULL, NULL, 0)) snprintf(tip, n, "An SRS Burner search is running - wait for it or press Stop on its page");
     else if (cc_running_anywhere()) snprintf(tip, n, "A Core Cycler run is going in another SRS window - stop it there first (one run per PC)");
-    else return NULL;
+    else if (lg_blocked(LG_CYCLER, tip, n)) {   /* 4.0 (Task 10): a CO search, Memory Test, a CPU check (this or another SRS window) */
+        if (n) tip[0] = (char)toupper((unsigned char)tip[0]);
+    } else return NULL;
     return tip;
 }
 
@@ -663,7 +667,7 @@ static void find_label(GtkWidget *w, gpointer d)
 {
     const char **hit = d;
     if (*hit) return;
-    if (GTK_IS_LABEL(w) && gtk_widget_get_visible(w) && g_str_has_prefix(gtk_label_get_text(GTK_LABEL(w)), "Not started - the Core Cycler")) *hit = gtk_label_get_text(GTK_LABEL(w));
+    if (GTK_IS_LABEL(w) && gtk_widget_get_visible(w) && g_str_has_prefix(gtk_label_get_text(GTK_LABEL(w)), "Not started - ")) *hit = gtk_label_get_text(GTK_LABEL(w));
     if (GTK_IS_CONTAINER(w)) gtk_container_forall(GTK_CONTAINER(w), find_label, d);
 }
 /* tests: SRS Burner's Find / Test while a run goes - Quick tune's way in (gtune_search_begin) and the search page's Start */
@@ -683,7 +687,7 @@ static void gpu_gate(void)
     if (!(b = find_under(sp, NULL, "!search-start"))) { fprintf(g_tlog, "gpu-gate: no Start button\n"); return; }
     gtk_button_clicked(GTK_BUTTON(b));
     find_label(sp, &said);
-    fprintf(g_tlog, "gpu-gate: search Start: %s\n", said ? said : "(no Core Cycler line)");
+    fprintf(g_tlog, "gpu-gate: search Start: %s\n", said ? said : "(no \"Not started\" line)");
 }
 static void tdump(void)
 {

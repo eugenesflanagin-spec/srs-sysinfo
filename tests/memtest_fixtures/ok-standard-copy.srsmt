@@ -1,0 +1,49 @@
+; SRS Memory Test profile - a copy of the built-in Standard
+[Profile]
+Format=srs-memtest-1
+Name=Standard
+Author=SRS
+Description=The everyday check: about 9 min on 17 GB (measured on a 7800X3D, DDR5-6000; the 2 x 30 s refresh hold per cycle is fixed time, the other steps grow with size). Same shape as TestMem5's Default.
+Cycles=3            ; 0 = until Stop
+Time=100            ; percent
+Workers=0
+Sequence=1,2,3,4,5,1,0
+
+[Memory]
+PerWorkerMaxMB=0
+HeadroomMB=0
+LockGranMB=0
+Lock=1
+HugePages=1
+
+[Step0]
+Test=fade
+Time=100
+Wait=30
+Pattern=0x5555555555555555
+
+[Step1]
+Test=random
+Time=100
+ChunkMB=16
+Seed=0x1E5F0000ABCD
+
+[Step2]
+Test=random-inv
+Time=100
+ChunkMB=32
+Seed=0x1E5F0000ABCE
+
+[Step3]
+Test=block-move
+Time=100
+Shift=0
+
+[Step4]
+Test=wide-move
+Time=100
+
+[Step5]
+Test=block-move
+Time=100
+Shift=512

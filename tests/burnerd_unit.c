@@ -9,6 +9,7 @@
 #include "burner_plan.h"
 #include "burner_nvplan.h"
 #include "burnerd_nvidia.h"
+#include "burnerd_cpu.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -479,6 +480,447 @@ static void nvplan_tests(const bc_card *base, const bp_limits *L)
 #undef NW
 }
 
+
+/* ------------------------------------------------------------------ Task 6 (3.3): cpu.conf, the CPU agreement and the CPU floor */
+#define CV BD_CPU_AGREEMENT_VERSION
+static int cpu_parse(const char *text, int *agr, int *fl, int *fset, char *why, size_t n)
+{
+    char b[1024];
+    snprintf(b, sizeof b, "%s", text);
+    why[0] = 0;
+    return bd_parse_cpu_conf(b, agr, fl, fset, "cpu.conf", why, n);
+}
+
+static void t_cpu_conf_ok(void)
+{
+    char t[200], why[300];
+    int agr = -1, fl = 7, fs = -1;
+    snprintf(t, sizeof t, "cpu_agreement = %d\ncpu_co_floor = -40\n", CV);
+    checks++;
+    if (cpu_parse(t, &agr, &fl, &fs, why, sizeof why) || agr != CV || fl != -40 || fs != 1) { printf("  FAIL  t_cpu_conf_ok: %d %d %d (%s)\n", agr, fl, fs, why); fails++; }
+    /* nothing in it: no agreement, the default floor, not set */
+    checks++;
+    if (cpu_parse("# a comment\n\n", &agr, &fl, &fs, why, sizeof why) || agr != 0 || fl != BP_CPU_FLOOR_DEFAULT || fs != 0) { printf("  FAIL  t_cpu_conf_ok: an empty file (%d %d %d)\n", agr, fl, fs); fails++; }
+    /* the limits are -50 .. 0 */
+    checks++;
+    if (cpu_parse("cpu_co_floor = -50\n", &agr, &fl, &fs, why, sizeof why) || fl != -50 || !fs ||
+        cpu_parse("cpu_co_floor = 0\n", &agr, &fl, &fs, why, sizeof why) || fl != 0 || !fs) { printf("  FAIL  t_cpu_conf_ok: the floor's ends\n"); fails++; }
+}
+
+static void t_cpu_conf_reserved(void)
+{
+    static const char *const keys[] = { "cpu_ppt_max", "cpu_tdc_max", "cpu_edc_max", "cpu_tctl_max" };
+    static const char *const vals[] = { "150", "100", "150", "85" };
+    char t[400], why[300];
+    int agr, fl, fs, i;
+    t[0] = 0;
+    for (i = 0; i < 4; i++) snprintf(t + strlen(t), sizeof t - strlen(t), "%s = %s\n", keys[i], vals[i]);
+    checks++;
+    if (cpu_parse(t, &agr, &fl, &fs, why, sizeof why) || agr != 0 || fs != 0) { printf("  FAIL  t_cpu_conf_reserved: chain D's four lines are not trusted (%s)\n", why); fails++; }
+    for (i = 0; i < 4; i++) {
+        char one[100];
+        snprintf(one, sizeof one, "%s = %s\n%s = %s\n", keys[i], vals[i], keys[i], vals[i]);
+        checks++;
+        if (!cpu_parse(one, &agr, &fl, &fs, why, sizeof why) || !why[0]) { printf("  FAIL  t_cpu_conf_reserved: a second %s is accepted\n", keys[i]); fails++; }
+        snprintf(one, sizeof one, "%s = 1x\n", keys[i]);
+        checks++;
+        if (!cpu_parse(one, &agr, &fl, &fs, why, sizeof why)) { printf("  FAIL  t_cpu_conf_reserved: %s = 1x is accepted\n", keys[i]); fails++; }
+    }
+    /* A and D's lines together, as D writes them */
+    snprintf(t, sizeof t, "cpu_agreement = %d\ncpu_co_floor = -35\ncpu_ppt_max = 150\ncpu_tctl_max = 85\n", CV);
+    checks++;
+    if (cpu_parse(t, &agr, &fl, &fs, why, sizeof why) || agr != CV || fl != -35) { printf("  FAIL  t_cpu_conf_reserved: A's lines with D's (%s)\n", why); fails++; }
+}
+
+static void t_cpu_conf_version_param(void)
+{
+    char t[100], why[300];
+    int agr, fl, fs;
+    /* the file's version is compared with the build's, never with a literal */
+    checks++;
+    if (!bd_cpu_agreement_ok(CV, CV, why, sizeof why) || why[0]) { printf("  FAIL  t_cpu_conf_version_param: the build's own version is not accepted\n"); fails++; }
+    checks++;
+    if (bd_cpu_agreement_ok(0, CV, why, sizeof why) || !strstr(why, "not accepted")) { printf("  FAIL  t_cpu_conf_version_param: none is accepted (%s)\n", why); fails++; }
+    checks++;
+    snprintf(t, sizeof t, "cpu_agreement = %d\n", CV + 1);
+    if (cpu_parse(t, &agr, &fl, &fs, why, sizeof why) || agr != CV + 1 || bd_cpu_agreement_ok(agr, CV, why, sizeof why) || !strstr(why, "not accepted (version")) {
+        printf("  FAIL  t_cpu_conf_version_param: a newer version is accepted (%s)\n", why); fails++;
+    }
+#if BD_CPU_AGREEMENT_VERSION == 2
+    /* the test build with the macro at 2: "cpu_agreement = 1" reads as not accepted, naming both numbers */
+    checks++;
+    if (cpu_parse("cpu_agreement = 1\n", &agr, &fl, &fs, why, sizeof why) || agr != 1 || bd_cpu_agreement_ok(agr, CV, why, sizeof why) ||
+        strcmp(why, "not accepted (version 1; this build needs 2)")) { printf("  FAIL  t_cpu_conf_version_param: version 1 at 2: '%s'\n", why); fails++; }
+#else
+    checks++;
+    snprintf(t, sizeof t, "cpu_agreement = %d\n", CV);
+    if (cpu_parse(t, &agr, &fl, &fs, why, sizeof why) || !bd_cpu_agreement_ok(agr, CV, why, sizeof why)) { printf("  FAIL  t_cpu_conf_version_param: the file's version at the build's\n"); fails++; }
+    checks++;
+    bd_cpu_agreement_ok(CV + 1, CV, why, sizeof why);
+    snprintf(t, sizeof t, "not accepted (version %d; this build needs %d)", CV + 1, CV);
+    if (strcmp(why, t)) { printf("  FAIL  t_cpu_conf_version_param: the sentence '%s'\n", why); fails++; }
+#endif
+}
+
+static void t_cpu_conf_bad(void)
+{
+    static const struct { const char *text, *why; } B[] = {
+        { "cpu_co_floor = -30\ncpu_co_floor = -30\n", "once" },
+        { "cpu_agreement = 1\ncpu_agreement = 1\n", "once" },
+        { "cpu_co_floor = -51\n", "-50" },
+        { "cpu_co_floor = 1\n", "-50" },
+        { "cpu_foo = 1\n", "does not know" },
+        { "cpu_agreement = 0\n", "version" },
+        { "cpu_agreement = 1 x\n", "version" },
+        { "cpu_co_floor = -30 x\n", "-50" },
+        { "cpu_co_floor =\n", "-50" },
+        { "cpu_co_floor\n", "name = value" },
+        { "agreement = 1\n", "does not know" },           /* the GPU's keys are not this file's */
+        { "voltage_floor_mv = -100\n", "does not know" },
+        { "allowed_uids = 1000\n", "does not know" },
+    };
+    size_t i;
+    char why[300];
+    int agr, fl, fs;
+    for (i = 0; i < sizeof B / sizeof B[0]; i++) {
+        checks++;
+        if (!cpu_parse(B[i].text, &agr, &fl, &fs, why, sizeof why) || !strstr(why, B[i].why) || !strstr(why, "cpu.conf")) {
+            printf("  FAIL  t_cpu_conf_bad %zu: '%s' -> '%s' (wanted '%s')\n", i, B[i].text, why, B[i].why); fails++;
+        }
+    }
+}
+
+/* 3.2 compatibility: no new key in the two old files. A 3.2 settings file and a 3.2 limits file read exactly as before,
+   and the new key of the CPU file is refused in both */
+static void t_settings_unchanged(void)
+{
+    char s32[] = "# srs-burnerd settings (SRS Burner, the GPU service of SRS). Written by \"srs-burnerd --setup\";\nallowed_uids = 1000, 1001\nagreement = 1\n";
+    char l32[] = "# srs-burnerd limits (SRS Burner).\nvoltage_floor_mv = -130\nsclk_ceiling_mhz = 1200\nallow_lact_override = 1\n";
+    char l32b[] = "voltage_floor_mv = -130\ncpu_co_floor = -40\n", s32b[] = "allowed_uids = 1000\ncpu_agreement = 1\n";
+    unsigned u[8];
+    int ag = -1, k;
+    char why[300];
+    bp_limits L;
+    checks++;
+    k = bd_parse_settings(s32, u, 8, &ag, "x", why, sizeof why);
+    if (k != 2 || u[0] != 1000 || u[1] != 1001 || ag != 1) { printf("  FAIL  t_settings_unchanged: a 3.2 settings file (%d, %d)\n", k, ag); fails++; }
+    checks++;
+    if (bp_limits_parse(l32, &L, why, sizeof why) || L.floor_mv != -130 || L.ceiling_mhz != 1200 || !L.allow_lact_override || strcmp(L.floor_source, "file")) {
+        printf("  FAIL  t_settings_unchanged: a 3.2 limits file (%s)\n", why); fails++;
+    }
+    /* the CPU keys are in neither */
+    checks++;
+    if (!bp_limits_parse(l32b, &L, why, sizeof why)) { printf("  FAIL  t_limits_rejects_cpu_key: cpu_co_floor in limits.conf is accepted\n"); fails++; }
+    checks++;
+    ag = 0;
+    if (bd_parse_settings(s32b, u, 8, &ag, "x", why, sizeof why) != -1) { printf("  FAIL  t_limits_rejects_cpu_key: cpu_agreement in srs-burnerd.conf is accepted\n"); fails++; }
+    {   /* the three limits the window's dialog loops over are the same three as in 3.2, and the CPU floor is not among them */
+        int i, bad = BP_LIM_N != 3;
+        for (i = 0; i < BP_LIM_N; i++) if (strstr(bp_limit_names[i], "cpu")) bad = 1;
+        checks++;
+        if (bad) { printf("  FAIL  t_settings_unchanged: bp_limit_names changed\n"); fails++; }
+    }
+}
+
+/* the one writer's text editing (bd_cpu_conf_put reads the file, calls this, writes): other lines stay byte for byte */
+static void t_conf_put(void)
+{
+    char out[1024], in[400], want[400];
+    int n;
+    snprintf(in, sizeof in, "# my note\ncpu_agreement = %d\ncpu_ppt_max = 150\n  cpu_tctl_max   =   85  \n", CV);
+    n = bd_cpu_conf_edit(in, strlen(in), "cpu_co_floor", "-40", out, sizeof out);
+    snprintf(want, sizeof want, "%scpu_co_floor = -40\n", in);
+    checks++;
+    if (n != (int)strlen(want) || memcmp(out, want, (size_t)n)) { printf("  FAIL  t_conf_put: a new line goes last, the others stay: '%.*s'\n", n, out); fails++; }
+    /* change it in place */
+    snprintf(in, sizeof in, "cpu_co_floor = -40\ncpu_ppt_max = 150\n");
+    n = bd_cpu_conf_edit(in, strlen(in), "cpu_co_floor", "-35", out, sizeof out);
+    checks++;
+    if (n != (int)strlen("cpu_co_floor = -35\ncpu_ppt_max = 150\n") || memcmp(out, "cpu_co_floor = -35\ncpu_ppt_max = 150\n", (size_t)n)) { printf("  FAIL  t_conf_put: change in place: '%.*s'\n", n, out); fails++; }
+    /* remove it; the other lines are untouched, also a D line with odd blanks */
+    snprintf(in, sizeof in, "a = 1\ncpu_co_floor = -40\n  cpu_tctl_max   =   85  \n");
+    n = bd_cpu_conf_edit(in, strlen(in), "cpu_co_floor", NULL, out, sizeof out);
+    checks++;
+    if (n != (int)strlen("a = 1\n  cpu_tctl_max   =   85  \n") || memcmp(out, "a = 1\n  cpu_tctl_max   =   85  \n", (size_t)n)) { printf("  FAIL  t_conf_put: remove: '%.*s'\n", n, out); fails++; }
+    /* a missing line removed: unchanged; a file with no final newline gets one before the new line */
+    n = bd_cpu_conf_edit("x = 1", 5, "cpu_co_floor", NULL, out, sizeof out);
+    checks++;
+    if (n != 5 || memcmp(out, "x = 1", 5)) { printf("  FAIL  t_conf_put: removing a missing line changed the text\n"); fails++; }
+    n = bd_cpu_conf_edit("x = 1", 5, "cpu_co_floor", "-40", out, sizeof out);
+    checks++;
+    if (n != (int)strlen("x = 1\ncpu_co_floor = -40\n") || memcmp(out, "x = 1\ncpu_co_floor = -40\n", (size_t)n)) { printf("  FAIL  t_conf_put: no final newline\n"); fails++; }
+    /* key names that only start like it are other keys */
+    n = bd_cpu_conf_edit("cpu_co_floor_x = 1\n", 19, "cpu_co_floor", NULL, out, sizeof out);
+    checks++;
+    if (n != 19) { printf("  FAIL  t_conf_put: a longer key name was removed\n"); fails++; }
+    /* too small an output buffer: refused, not cut */
+    checks++;
+    if (bd_cpu_conf_edit("x = 1\n", 6, "cpu_co_floor", "-40", out, 8) != -1) { printf("  FAIL  t_conf_put: a small buffer\n"); fails++; }
+}
+
+
+/* the one floor formatter: the GPU floor's words are 3.0's (the window's dialog shows them), the CPU's are its own, both end in
+   the way back with THEIR limit name; the CPU floor loosens only below -30 */
+static void t_floor_warning(void)
+{
+    char a[1600], b[1600], c[1600];
+    bp_limit_warning(a, sizeof a, BP_LIM_FLOOR, -130, "/usr/lib/srs/srs-burnerd");
+    bp_floor_warning(b, sizeof b, BP_FLOOR_GPU, -130, "voltage-floor", "/usr/lib/srs/srs-burnerd");
+    bp_floor_warning(c, sizeof c, BP_FLOOR_CPU, -40, "cpu-co-floor", "/usr/lib/srs/srs-burnerd");
+    checks++;
+    if (strcmp(a, b) || !strstr(a, "MOVE THE UNDERVOLT FLOOR TO -130 mV?  (default -110 mV)") || !strstr(a, "--set-limit voltage-floor=default") ||
+        !strstr(a, "outside its factory\nsettings may not be covered")) { printf("  FAIL  t_floor_warning: the GPU floor's words changed:\n%s", a); fails++; }
+    checks++;
+    if (!strstr(c, "MOVE THE CPU CURVE OPTIMIZER FLOOR TO -40?  (default -30)") || !strstr(c, "--set-limit cpu-co-floor=default") || !strstr(c, "the CPU outside its factory")) {
+        printf("  FAIL  t_floor_warning: the CPU floor's words:\n%s", c); fails++;
+    }
+    checks++;
+    if (!bp_floor_loosens(BP_FLOOR_CPU, -31) || bp_floor_loosens(BP_FLOOR_CPU, -30) || bp_floor_loosens(BP_FLOOR_CPU, -25) || !bp_floor_loosens(BP_FLOOR_GPU, -111) ||
+        bp_floor_loosens(BP_FLOOR_GPU, -110)) { printf("  FAIL  t_floor_warning: bp_floor_loosens\n"); fails++; }
+}
+
+/* ------------------------------------------------------------------ (3.3, Task 7) the CPU CO session's requests and record */
+/* one CPU request: accepted (want_err NULL; method and the fields checked) or refused with a sentence holding want_err */
+static void creq(const char *line, const char *want_err, int method, int core, int co, int has_floor, int floor, int ign)
+{
+    bd_request rq;
+    char err[800];
+    int rc = bd_parse(line, strlen(line), &rq, err, sizeof err);
+    checks++;
+    if (want_err) {
+        if (!rc || !strstr(err, want_err)) { printf("  FAIL  %s -> %s (wanted a refusal with '%s')\n", line, rc ? err : "accepted", want_err); fails++; }
+        return;
+    }
+    if (rc || rq.method != method || (core >= 0 && (rq.co_core != core || rq.co_value != co)) || rq.has_co_floor != has_floor ||
+        (has_floor && rq.co_floor != floor) || rq.ignore_smu_tool != ign) {
+        printf("  FAIL  %s -> %s (method %d core %d co %d floor %d/%d ignore %d)\n", line, rc ? err : "accepted", rq.method, rq.co_core, rq.co_value,
+               rq.has_co_floor, rq.co_floor, rq.ignore_smu_tool);
+        fails++;
+    }
+}
+#define TOK "\"session\":\"0123456789abcdef0123456789abcdef\""
+static void t_parse_cpu_methods(void)
+{
+    bd_request rq;
+    char err[800];
+    static const char *const names[] = { "cpu_co_read", "cpu_co_session_begin", "cpu_co_set", "cpu_co_heartbeat", "cpu_co_session_end", NULL };
+    int i;
+    creq("{\"method\":\"cpu_co_session_begin\"}", NULL, BDM_CPU_SESSION_BEGIN, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_session_begin\",\"co_floor\":-20,\"ignore_smu_tool\":true}", NULL, BDM_CPU_SESSION_BEGIN, -1, 0, 1, -20, 1);
+    creq("{\"method\":\"cpu_co_session_begin\",\"co_floor\":0}", NULL, BDM_CPU_SESSION_BEGIN, -1, 0, 1, 0, 0);
+    creq("{\"method\":\"cpu_co_session_begin\",\"co_floor\":-50,\"ignore_smu_tool\":false}", NULL, BDM_CPU_SESSION_BEGIN, -1, 0, 1, -50, 0);
+    creq("{\"method\":\"cpu_co_session_begin\",\"co_floor\":1}", "the field co_floor", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_session_begin\",\"co_floor\":-51}", "the field co_floor", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_session_begin\",\"co_floor\":-20.5}", "the field co_floor", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_session_begin\",\"co_floor\":\"-20\"}", "the field co_floor", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_session_begin\",\"ignore_smu_tool\":1}", "the field ignore_smu_tool", 0, -1, 0, 0, 0, 0);
+    /* (Task 8 fix round 1, I1) accept_current: begin only, true / false */
+    creq("{\"method\":\"cpu_co_session_begin\",\"accept_current\":1}", "the field accept_current", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_session_begin\",\"accept_current\":\"yes\"}", "the field accept_current", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":3,\"co\":-28,\"accept_current\":true}", "unknown request field: accept_current", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_heartbeat\"," TOK ",\"accept_current\":true}", "unknown request field: accept_current", 0, -1, 0, 0, 0, 0);
+    {
+        const char *const ok_lines[] = { "{\"method\":\"cpu_co_session_begin\",\"accept_current\":true}", "{\"method\":\"cpu_co_session_begin\",\"accept_current\":false}",
+                                         "{\"method\":\"cpu_co_session_begin\"}" };
+        int want[3] = { 1, 0, 0 }, j;
+        for (j = 0; j < 3; j++) {
+            int rc2 = bd_parse(ok_lines[j], strlen(ok_lines[j]), &rq, err, sizeof err);
+            checks++;
+            if (rc2 || rq.method != BDM_CPU_SESSION_BEGIN || rq.accept_current != want[j]) { printf("  FAIL  %s -> %s (accept_current %d)\n", ok_lines[j], rc2 ? err : "accepted", rq.accept_current); fails++; }
+        }
+    }
+    creq("{\"method\":\"cpu_co_session_begin\"," TOK "}", "unknown request field: session", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_session_begin\",\"mask\":0}", "unknown request field: mask", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_session_begin\",\"msg\":6}", "unknown request field: msg", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":3,\"co\":-28}", NULL, BDM_CPU_SET, 3, -28, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":0,\"co\":50,\"ignore_smu_tool\":true}", NULL, BDM_CPU_SET, 0, 50, 0, 0, 1);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":255,\"co\":-50}", NULL, BDM_CPU_SET, 255, -50, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\",\"core\":3,\"co\":-28}", "the field session is required", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"co\":-28}", "the field core is required", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":3}", "the field co is required", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":3,\"co\":51}", "the field co must", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":3,\"co\":-51}", "the field co must", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":-1,\"co\":-28}", "the field core must", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":256,\"co\":-28}", "the field core must", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":3.0,\"co\":-28}", "the field core must", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":\"3\",\"co\":-28}", "the field core must", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":3,\"co\":-2e1}", "the field co must", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":3,\"co\":-28,\"mask\":0}", "unknown request field: mask", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\"," TOK ",\"core\":3,\"co\":-28,\"co_floor\":-20}", "unknown request field: co_floor", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_set\",\"session\":\"0123\",\"core\":3,\"co\":-28}", "the field session must", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_heartbeat\"," TOK "}", NULL, BDM_CPU_HEARTBEAT, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_heartbeat\"}", "the field session is required", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_heartbeat\"," TOK ",\"core\":1}", "unknown request field: core", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_session_end\"," TOK "}", NULL, BDM_CPU_SESSION_END, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_session_end\"}", "the field session is required", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_session_end\"," TOK ",\"restore\":\"keep\"}", "unknown request field: restore", 0, -1, 0, 0, 0, 0);
+    creq("{\"method\":\"cpu_co_read\",\"core\":2,\"co\":-30}", "unknown request field", 0, -1, 0, 0, 0, 0);
+    checks++;
+    if (!(BDM_IS_CPU(BDM_CPU_SESSION_BEGIN) && BDM_IS_CPU(BDM_CPU_SET) && BDM_IS_CPU(BDM_CPU_HEARTBEAT) && BDM_IS_CPU(BDM_CPU_SESSION_END)) ||
+        BDM_IS_CPU(BDM_CPU_CO_READ) || BDM_CPU_SESSION_BEGIN != BDM_CPU_CO_READ + 1 || BDM_IS_WRITE(BDM_CPU_SET) || BDM_IS_SESSION(BDM_CPU_SET)) {
+        printf("  FAIL  t_parse_cpu_methods: the BDM_* values / BDM_IS_CPU range\n"); fails++;
+    }
+    /* F23: the unknown-method sentence names every method, the four CPU ones included - also after a long unknown name, in a
+       buffer of bd_answer's size (BD_ERR_MAX) */
+    {
+        char e2[BD_ERR_MAX];
+        const char *lng = "{\"method\":\"cpu_co_this_is_a_very_long_method_xyz\"}";   /* (a 41-letter name: shown cut at 40 + "...") */
+        checks++;
+        if (!bd_parse(lng, strlen(lng), &rq, e2, sizeof e2) || !strstr(e2, "unknown method: cpu_co_this_is_a_very_long_method_xy")) { printf("  FAIL  unknown method: %s\n", e2); fails++; }
+        for (i = 0; names[i]; i++) {
+            checks++;
+            if (!strstr(e2, names[i])) { printf("  FAIL  the unknown-method sentence does not name %s: %s\n", names[i], e2); fails++; }
+        }
+        checks++;
+        if (strlen(e2) + 1 >= sizeof e2 || !strstr(e2, "cpu_co_session_end)")) { printf("  FAIL  the unknown-method sentence is cut (%zu bytes)\n", strlen(e2)); fails++; }
+    }
+    (void)err;
+}
+
+/* the record cpu-co-session (key = value lines): every field once, each well formed */
+static const char *const rec_lines[] = {
+    "boot = 0123abcd-4567-89ab-cdef-0123456789ab\n", "uid = 1000\n", "token = 0123456789abcdef0123456789abcdef\n", "pub = 0123456789abcdef\n",
+    "floor = -30\n", "cap = 0\n", "start = 0:-10,1:-10,2:-10,3:-10,4:-10,5:-35,6:3,7:-10\n",
+    "cur = 0:-10,1:-10,2:-10,3:-28,4:-10,5:-35,6:3,7:-10\n", "phase = applied\n", "write_core = 3\n", "write_co = -28\n",
+    "hb_boot_ms = 123456\n", "tools = ZenTune, RyzenAdj\n", NULL };
+static void rec_build(char *b, size_t n, int skip, int dup, const char *swap_key, const char *swap_line, const char *extra)
+{
+    size_t l = (size_t)snprintf(b, n, "# srs-burnerd CPU CO session\n");
+    int i;
+    for (i = 0; rec_lines[i]; i++) {
+        const char *ln = rec_lines[i];
+        if (i == skip) continue;
+        if (swap_key && !strncmp(ln, swap_key, strlen(swap_key)) && ln[strlen(swap_key)] == ' ') ln = swap_line;
+        l += (size_t)snprintf(b + l, n - l, "%s", ln);
+        if (i == dup) l += (size_t)snprintf(b + l, n - l, "%s", ln);
+    }
+    if (extra) snprintf(b + l, n - l, "%s", extra);
+}
+static void rec_want(const char *what, int want, int skip, int dup, const char *key, const char *line, const char *extra)
+{
+    char b[4096], why[300] = "";
+    int r;
+    rec_build(b, sizeof b, skip, dup, key, line, extra);
+    r = bcp_record_ok(b, why, sizeof why);
+    checks++;
+    if (r != want || (r && !why[0])) { printf("  FAIL  t_bcp_record_ok %s: %d (%s), wanted %d\n", what, r, why, want); fails++; }
+}
+static void t_bcp_record_ok(void)
+{
+    static const struct { const char *key, *line; } bad[] = {
+        { "boot", "boot = ../etc\n" }, { "boot", "boot = \n" }, { "uid", "uid = x\n" }, { "uid", "uid = 4294967295\n" }, { "uid", "uid = -1\n" },
+        { "token", "token = 0123\n" }, { "token", "token = 0123456789ABCDEF0123456789ABCDEF\n" }, { "pub", "pub = 0123456789abcdeg\n" },
+        { "floor", "floor = 1\n" }, { "floor", "floor = -51\n" }, { "floor", "floor = x\n" }, { "cap", "cap = 1\n" }, { "cap", "cap = -31\n" },
+        { "start", "start = 0:-10,0:-10\n" }, { "start", "start = 0:-60,1:-10,2:-10,3:-10,4:-10,5:-35,6:3,7:-10\n" }, { "start", "start = \n" },
+        { "start", "start = 0:-10,1:-10,2:-10,3:-10,4:-10,5:-35,6:3,7:-10,\n" }, { "start", "start = 1:-10,0:-10,2:-10,3:-10,4:-10,5:-35,6:3,7:-10\n" },
+        { "cur", "cur = 0:-10,1:-10,2:-10,3:-28,4:-10,5:-35,6:3\n" }, { "cur", "cur = 0:-10,1:-10,2:-10,3:-31,4:-10,5:-35,6:3,7:-10\n" },
+        { "cur", "cur = 0:-10,1:-10,2:-10,3:-28,4:-10,5:-35,6:-5,7:-10\n" }, { "cur", "cur = 0:-10,1:-10,2:-10,3:2,4:-10,5:-35,6:3,7:-10\n" },
+        { "cur", "cur = 0:-10,1:-10,2:-10,3:-28,4:-10,5:-35,8:3,7:-10\n" }, { "phase", "phase = done\n" }, { "write_core", "write_core = 9\n" },
+        { "write_core", "write_core = -1\n" }, { "write_co", "write_co = 5\n" }, { "write_co", "write_co = -51\n" }, { "hb_boot_ms", "hb_boot_ms = -1\n" },
+        { "hb_boot_ms", "hb_boot_ms = 12x\n" }, { "tools", "tools = a;b\n" },
+        { "start", "start = ,0:-10,1:-10,2:-10,3:-10,4:-10,5:-35,6:3,7:-10\n" },   /* (fix round 1, M3: a leading comma) */ { "tools", "tools = \n" }, { "uid", "uid=1000\n" },
+    };
+    char b[4096], why[300];
+    size_t k;
+    int i;
+    rec_want("good", 0, -1, -1, NULL, NULL, NULL);
+    rec_want("no tools (-)", 0, -1, -1, "tools", "tools = -\n", NULL);
+    rec_want("phase writing", 0, -1, -1, "phase", "phase = writing\n", NULL);
+    rec_want("(Task 8) phase returning, the return's own write named (the kept evidence of a failed return)", 0, -1, -1, "phase", "phase = returning\n", NULL);
+    {   /* phase open, no write yet: write_core -1, write_co 0, cur = start */
+        static const char open_rec[] = "boot = 0123abcd-4567-89ab-cdef-0123456789ab\nuid = 1000\ntoken = 0123456789abcdef0123456789abcdef\n"
+            "pub = 0123456789abcdef\nfloor = -30\ncap = 0\nstart = 0:-10,1:-10\ncur = 0:-10,1:-10\nphase = open\nwrite_core = -1\n"
+            "write_co = 0\nhb_boot_ms = 0\ntools = -\n";
+        checks++;
+        if (bcp_record_ok(open_rec, why, sizeof why)) { printf("  FAIL  t_bcp_record_ok: phase open: %s\n", why); fails++; }
+    }
+    for (i = 0; rec_lines[i]; i++) {
+        char what[64];
+        snprintf(what, sizeof what, "without line %d", i);
+        rec_want(what, -1, i, -1, NULL, NULL, NULL);
+        snprintf(what, sizeof what, "line %d twice", i);
+        rec_want(what, -1, -1, i, NULL, NULL, NULL);
+    }
+    for (k = 0; k < sizeof bad / sizeof bad[0]; k++) rec_want(bad[k].line, -1, -1, -1, bad[k].key, bad[k].line, NULL);
+    rec_want("an unknown key", -1, -1, -1, NULL, NULL, "colour = red\n");
+    rec_want("a line that is not name = value", -1, -1, -1, NULL, NULL, "just words\n");
+    /* phase open with a write named, or writing without a core: not one this service writes */
+    rec_build(b, sizeof b, -1, -1, "phase", "phase = open\n", NULL);
+    checks++;
+    if (bcp_record_ok(b, why, sizeof why) != -1) { printf("  FAIL  t_bcp_record_ok: phase open with write_core 3 accepted\n"); fails++; }
+    checks++;
+    if (bcp_record_ok("", why, sizeof why) != -1 || bcp_record_ok("# only a comment\n", why, sizeof why) != -1) { printf("  FAIL  t_bcp_record_ok: an empty record\n"); fails++; }
+    /* (IR-2 c) the stub ext's key: unknown without the ext; with it, accepted, refused, and rec_final's all-or-none */
+    rec_want("the stub's key, no ext registered", -1, -1, -1, NULL, NULL, "stub_key = 1\n");
+    bcp_register_ext(bcp_test_stub_ext());
+    rec_want("the stub's key, ext registered", 0, -1, -1, NULL, NULL, "stub_key = 1\n");
+    rec_want("the stub's key refused by it", -1, -1, -1, NULL, NULL, "stub_key = 2\n");
+    rec_want("the stub's rec_final (no stub_key)", -1, -1, -1, NULL, NULL, NULL);
+    {   /* (fix round 1, M2) a record refused early, after the stub saw its key, must not leave that key counted for the next one */
+        char b2[4096];
+        rec_build(b2, sizeof b2, -1, -1, "boot", "boot = ../etc\n", NULL);
+        memmove(b2 + 13, b2, strlen(b2) + 1);
+        memcpy(b2, "stub_key = 1\n", 13);
+        checks++;
+        if (bcp_record_ok(b2, why, sizeof why) != -1) { printf("  FAIL  t_bcp_record_ok: the early-refused record was trusted\n"); fails++; }
+        rec_want("the good record WITHOUT stub_key, right after", -1, -1, -1, NULL, NULL, NULL);
+    }
+    bcp_register_ext(NULL);
+    rec_want("good again after the ext is gone", 0, -1, -1, NULL, NULL, NULL);
+}
+
+/* (Task 8 fix round 1, M1) no watchdog thread running: begin is refused (busy) before anything touches the SMU - a session nothing
+   could time out is never opened */
+static void unit_cpu_gates(bd_cpu_gates *g) { g->conf_ok = 1; g->floor = BP_CPU_FLOOR_DEFAULT; snprintf(g->floor_source, sizeof g->floor_source, "default"); g->agreement = BD_CPU_AGREEMENT_VERSION; }
+static void t_begin_no_thread(void)
+{
+    bcp_conf cc;
+    bd_ctx ctx;
+    bd_request rq;
+    bd_buf o = { 0 };
+    char err[200];
+    const char *line = "{\"method\":\"cpu_co_session_begin\"}";
+    memset(&cc, 0, sizeof cc);
+    cc.root = "/nonexistent/srs-unit-root";
+    cc.gates = unit_cpu_gates;
+    cc.test_build = 1;
+    bcp_configure(&cc);
+    bcp_forget_all();
+    memset(&ctx, 0, sizeof ctx);
+    ctx.uid = 1000;
+    checks++;
+    if (bd_parse(line, strlen(line), &rq, err, sizeof err)) { printf("  FAIL  t_begin_no_thread: parse %s\n", err); fails++; return; }
+    bcp_answer(&ctx, &rq, &o);
+    if (!o.b || !strstr(o.b, "\"code\":\"busy\"") || !strstr(o.b, "watchdog")) { printf("  FAIL  t_begin_no_thread: %s\n", o.b ? o.b : "(nothing)"); fails++; }
+    bd_buf_free(&o);
+    bcp_configure(NULL);
+}
+
+/* (IR-2 b) bcp_dispatch_ext: A's session check first; a wrong token never reaches the ext */
+static void t_dispatch_ext(void)
+{
+    bd_ctx ctx;
+    bd_request rq;
+    bd_buf o = { 0 };
+    char err[300];
+    const char *line = "{\"method\":\"cpu_co_heartbeat\"," TOK "}";
+    memset(&ctx, 0, sizeof ctx);
+    ctx.uid = 1000;
+    bcp_forget_all();
+    bcp_register_ext(bcp_test_stub_ext());
+    if (bd_parse(line, strlen(line), &rq, err, sizeof err)) { printf("  FAIL  t_dispatch_ext: %s\n", err); fails++; return; }
+    bcp_dispatch_ext(&ctx, &rq, &o);
+    checks++;
+    if (!o.b || !strstr(o.b, "\"ok\":false") || !strstr(o.b, "\"code\":\"no-session\"") || bcp_test_stub_dispatched() != 0) {
+        printf("  FAIL  t_dispatch_ext: a wrong token: %s (stub called %d times)\n", o.b ? o.b : "(nothing)", bcp_test_stub_dispatched()); fails++;
+    }
+    checks++;
+    if (bcp_co_touched() != 0) { printf("  FAIL  t_dispatch_ext: bcp_co_touched without a session\n"); fails++; }
+    bcp_register_ext(NULL);
+    bd_buf_free(&o);
+}
+#undef TOK
+
 int main(void)
 {
     static char big[BD_MAX_LINE + 10];
@@ -863,6 +1305,8 @@ int main(void)
                 { printf("  FAIL  coolercontrol config %zu: %d '%s' (%s), wanted %d '%s'\n", i, r, g, w, C[i].want, C[i].names); fails++; }
         }
     }
+    t_cpu_conf_ok(); t_cpu_conf_reserved(); t_cpu_conf_version_param(); t_cpu_conf_bad(); t_settings_unchanged(); t_conf_put(); t_floor_warning();
+    t_parse_cpu_methods(); t_bcp_record_ok(); t_dispatch_ext(); t_begin_no_thread();
     printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
     return fails ? 1 : 0;
 }

@@ -15,6 +15,7 @@
  * PenguinBurner's author confirms that licence for the daemon. */
 #include "burnerd_api.h"
 #include "burnerd_boot.h"
+#include "burnerd_cpu.h"
 #include "burnerd_hwread.h"   /* 4.0 chain C: the CPU hardware reads */
 #include "burnerd_nvidia.h"
 #include "burner_nvplan.h"
@@ -38,11 +39,12 @@
    gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan. nvidia-tuning-v1 (3.0, protocol 1.5; untested on real hardware):
    an NVIDIA card's offsets, power limit (never above factory) and clock lock through NVML, and its curve READ
    (gpu_vf_snapshot). The profiles themselves are the user's files; the service keeps only the start-up one. cpu-co-read-v1
-   (3.2, protocol 1.6): cpu_co_read, every CPU core's Curve Optimizer value (cpu_smu.c; read only, no agreement) */
+   (3.2, protocol 1.6): cpu_co_read, every CPU core's Curve Optimizer value (cpu_smu.c; read only, no agreement). cpu-co-tune-v1
+   (4.0, protocol 1.7): the CPU CO session (burnerd_cpu.c; the CPU agreement) and status "cpu" */
 static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1",
                                     "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1",
                                     "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1",
-                                    "cpu-co-read-v1",
+                                    "cpu-co-read-v1", "cpu-co-tune-v1",
                                     /* 4.0 chain C (protocol 1.8): cpu_pm_read (the PM table, once a second per user) and umc_read (one
                                        memory channel's named UMC registers); task 10: msr_read (msr-read-v1); task 11: ec_read (ec-read-v1,
                                        the EC's 256 registers, read only) */
@@ -238,6 +240,7 @@ static void a_status(bd_buf *o, bd_ctx *ctx)
     else { puts_(o, "{\"code\":"); jstr(o, code); puts_(o, ",\"why\":"); jstr(o, why); puts_(o, "}"); }
     bs_status_json(o, ctx->uid);
     bb_status_json(o, ctx->uid);
+    bcp_status_json(o, ctx->uid);   /* (4.0) the CPU CO session: "cpu" */
     reset_watch_json(o, NULL);
     bhr_status(o);   /* 4.0 chain C, task 10: "hw_read":{"msr_cpus":N} (the MSR descriptors systemd handed over) */
     {   /* 3.0 RTM (owner F6): CoolerControl and the graphics cards' fans, as the service decides it (only it can read
@@ -467,7 +470,7 @@ static void a_cpu_co(bd_buf *o, bd_ctx *ctx)
 void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
 {
     bd_request rq;
-    char err[200];
+    char err[BD_ERR_MAX];   /* (4.0, Task 7) the unknown-method sentence names every method: it outgrew 200 bytes */
     o->n = 0;
     o->full = 0;
     ctx->log[0] = 0;
@@ -480,6 +483,7 @@ void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
     else if (BDM_IS_BOOT(rq.method)) bb_answer(ctx, &rq, o);
     else if (rq.method == BDM_VF_SNAPSHOT) bd_nv_snapshot(ctx, &rq, o);
     else if (rq.method == BDM_CPU_CO_READ) a_cpu_co(o, ctx);
+    else if (BDM_IS_CPU(rq.method)) bcp_answer(ctx, &rq, o);   /* (4.0 chain A Task 7) the CPU CO session (burnerd_cpu.c) */
     else if (BDM_IS_HWREAD(rq.method)) bhr_answer(ctx, &rq, o);
     else {
         bc_card cards[BC_MAXGPU];

@@ -22,6 +22,10 @@
  *   srs-burnerd --set-limit NAME=VALUE [--i-accept-the-risk]
  *                                   move a limit (voltage-floor in mV, sclk-ceiling in MHz, allow-lact-override=0|1, or
  *                                   NAME=default); loosening one past its default needs --i-accept-the-risk
+ *   srs-burnerd --setup --accept-cpu-agreement=V
+ *                                   (3.3) also, or alone: accept the CPU Curve Optimizer agreement (its own file,
+ *                                   /etc/srs-burner/cpu.conf, which no 3.2 service reads); alone it switches nothing off
+ *   srs-burnerd --cpu-agreement | --cpu-agreement-version
  *   srs-burnerd --agreement | --limits | --paths | --version | --help
  *
  * Who may connect: the socket is mode 0666 and the real gate is the caller's user id from the kernel (SO_PEERCRED),
@@ -57,15 +61,19 @@
  * PenguinBurner's author confirms that licence for the daemon. */
 #define _GNU_SOURCE
 #define BURNER_AGREE_TEXT
+#define CPU_AGREE_TEXT
 #include "burner_agree.h"
+#include "cpu_agree.h"
 #include "burnerd_api.h"
 #include "burnerd_req.h"
 #include "burnerd_session.h"
+#include "burnerd_cpu.h"
 #include "burnerd_boot.h"
 #include "burnerd_watch.h"
 #include "burnerd_nvidia.h"
 #include "burner_card.h"
 #include "burner_nvml.h"
+#include "cpu_smu.h"
 #include "srs.h"
 
 #include <dirent.h>
@@ -82,6 +90,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <linux/capability.h>
+#include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -96,6 +105,7 @@
 #define BD_CONFDIR "/etc/srs-burner"
 #define BD_CONFIG BD_CONFDIR "/srs-burnerd.conf"
 #define BD_LIMITS_NAME "limits.conf"
+#define BD_CPU_NAME "cpu.conf"      /* (3.3, Task 6) the CPU agreement and floor: its own file, so 3.2 services keep trusting theirs */
 #define BD_PROGRAM "/usr/lib/srs/srs-burnerd"
 #define BD_TB_SOCKET "/run/tux-burnerd.sock"
 #define BD_STATE "/var/lib/srs-burnerd"   /* StateDirectory= of the unit: root's only (0700) */
@@ -114,7 +124,7 @@ static const char *const systemctl_paths[] = { "/usr/bin/systemctl", "/bin/syste
 
 typedef struct {
     char root[200];                 /* in front of /sys, /proc, /run/lactd.sock: "" = the real system */
-    char socket[108], config[220], confdir[220], limits[240], tb_socket[300], systemctl[220];
+    char socket[108], config[220], confdir[220], limits[240], cpu_conf[240], tb_socket[300], systemctl[220];
     char state[220];                /* the state folder (tuning session, "how it was") */
     char uevents[220];              /* the test build only: a text file of kernel device events instead of the netlink socket */
     int test;                       /* the test build, run by a test (SRS_TESTING=1) */
@@ -162,6 +172,7 @@ static int paths_init(char *why, size_t n)
     snprintf(P.config, sizeof P.config, "%s", BD_CONFIG);
     snprintf(P.confdir, sizeof P.confdir, "%s", BD_CONFDIR);
     snprintf(P.limits, sizeof P.limits, "%s/%s", BD_CONFDIR, BD_LIMITS_NAME);
+    snprintf(P.cpu_conf, sizeof P.cpu_conf, "%s/%s", BD_CONFDIR, BD_CPU_NAME);
     snprintf(P.tb_socket, sizeof P.tb_socket, "%s", BD_TB_SOCKET);
     for (k = 0; k < sizeof systemctl_paths / sizeof systemctl_paths[0]; k++)
         if (!access(systemctl_paths[k], X_OK)) { snprintf(P.systemctl, sizeof P.systemctl, "%s", systemctl_paths[k]); break; }
@@ -195,6 +206,7 @@ static int paths_init(char *why, size_t n)
         snprintf(P.confdir, sizeof P.confdir, "%s", conf);
         if ((slash = strrchr(P.confdir, '/')) && slash != P.confdir) *slash = 0;
         snprintf(P.limits, sizeof P.limits, "%s/%s", P.confdir, BD_LIMITS_NAME);
+        snprintf(P.cpu_conf, sizeof P.cpu_conf, "%s/%s", P.confdir, BD_CPU_NAME);
         snprintf(P.tb_socket, sizeof P.tb_socket, "%s%s", P.root, BD_TB_SOCKET);
         P.systemctl[0] = 0;   /* never the real systemctl from the test build */
         if (sc && sc[0] == '/' && strlen(sc) < sizeof P.systemctl) snprintf(P.systemctl, sizeof P.systemctl, "%s", sc);
@@ -316,39 +328,84 @@ static int load_allowed(unsigned *uids, int max, int *agreement, char *why, size
     return count;
 }
 
+/* (3.3, Task 6) one root-owned file of the settings folder, read under the checks the limits file always had - the folder is
+   root's alone, the file opens without following a link (a symbolic link is refused), is a plain file, belongs to root, is
+   writable by nobody else, is read whole within the size bound (4096 bytes) and holds no NUL byte. label names it in the
+   sentences ("limits file", "CPU file"). 0 = read (buf, NUL-terminated, got bytes); 1 = not there (the folder or the file); -1 =
+   not usable (why). load_limits and load_cpu_conf both use it, so the two cannot differ */
+static int read_trusted(const char *path, const char *label, char *buf, size_t bufsz, size_t *got_out, char *why, size_t n)
+{
+    struct stat st;
+    char w2[300];
+    int fd, d;
+    ssize_t r;
+    size_t got = 0;
+    why[0] = 0;
+    *got_out = 0;
+    if ((d = dir_ok(w2, sizeof w2)) < 0) { snprintf(why, n, "%s", w2[0] ? w2 : "the settings folder cannot be checked"); return -1; }
+    if (!d) return 1;
+    if ((fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY | O_NONBLOCK)) < 0) {
+        if (errno == ENOENT) return 1;
+        snprintf(why, n, errno == ELOOP ? "the %s %s is a symbolic link" : "the %s %s cannot be read", label, path);
+        return -1;
+    }
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { close(fd); snprintf(why, n, "the %s %s is not a plain file", label, path); return -1; }
+    if ((long)st.st_uid != P.owner_uid || (st.st_mode & 022)) {
+        close(fd);
+        snprintf(why, n, "the %s %s must belong to root and be writable by root only", label, path);
+        return -1;
+    }
+    r = 0;
+    while (got < bufsz - 1 && ((r = read(fd, buf + got, bufsz - 1 - got)) > 0 || (r < 0 && errno == EINTR))) if (r > 0) got += (size_t)r;
+    close(fd);
+    if (r < 0) { snprintf(why, n, "the %s %s cannot be read", label, path); return -1; }   /* (triage #34: fail closed) */
+    if (got >= bufsz - 1) { snprintf(why, n, "the %s %s is too long", label, path); return -1; }
+    buf[got] = 0;
+    if (memchr(buf, 0, got)) { snprintf(why, n, "the %s %s holds a NUL byte", label, path); return -1; }
+    *got_out = got;
+    return 0;
+}
+
 /* the limits file (design 2.6): absent = the defaults; present = it must pass the same checks as the settings file and
    hold only known values, otherwise every write is refused. 0 = usable (L filled), -1 = not (why) */
 static int load_limits(bp_limits *L, char *why, size_t n)
 {
-    struct stat st;
     char buf[4097], w2[300];
-    int fd, d;
-    ssize_t r;
-    size_t got = 0;
+    size_t got;
+    int rc;
     bp_limits_default(L);
-    why[0] = 0;
-    if ((d = dir_ok(w2, sizeof w2)) < 0) { snprintf(why, n, "%s", w2[0] ? w2 : "the settings folder cannot be checked"); return -1; }
-    if (!d) return 0;
-    if ((fd = open(P.limits, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY | O_NONBLOCK)) < 0) {
-        if (errno == ENOENT) return 0;
-        snprintf(why, n, errno == ELOOP ? "the limits file %s is a symbolic link" : "the limits file %s cannot be read", P.limits);
-        return -1;
-    }
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { close(fd); snprintf(why, n, "the limits file %s is not a plain file", P.limits); return -1; }
-    if ((long)st.st_uid != P.owner_uid || (st.st_mode & 022)) {
-        close(fd);
-        snprintf(why, n, "the limits file %s must belong to root and be writable by root only", P.limits);
-        return -1;
-    }
-    r = 0;
-    while (got < sizeof buf - 1 && ((r = read(fd, buf + got, sizeof buf - 1 - got)) > 0 || (r < 0 && errno == EINTR))) if (r > 0) got += (size_t)r;
-    close(fd);
-    if (r < 0) { snprintf(why, n, "the limits file %s cannot be read", P.limits); return -1; }   /* (triage #34: fail closed) */
-    if (got >= sizeof buf - 1) { snprintf(why, n, "the limits file %s is too long", P.limits); return -1; }
-    buf[got] = 0;
-    if (memchr(buf, 0, got)) { snprintf(why, n, "the limits file %s holds a NUL byte", P.limits); return -1; }
+    if ((rc = read_trusted(P.limits, "limits file", buf, sizeof buf, &got, why, n))) return rc < 0 ? -1 : 0;
     if (bp_limits_parse(buf, L, w2, sizeof w2)) { snprintf(why, n, "%s (%s)", w2, P.limits); bp_limits_default(L); return -1; }
     return 0;
+}
+
+/* (3.3, Task 6) the CPU file /etc/srs-burner/cpu.conf: absent = no CPU agreement, the default floor; present = the same trust
+   checks as the limits file and only known keys (bd_parse_cpu_conf), otherwise every CPU write is refused. *agreement = the
+   version in it (0 = none); *floor = the CPU CO floor in force (counts), *floor_set 1 when the file sets it. 0 = usable, -1 = not */
+static int load_cpu_conf(int *agreement, int *floor, int *floor_set, char *why, size_t n)
+{
+    char buf[4097], w2[300];
+    size_t got;
+    int rc;
+    *agreement = 0;
+    *floor = BP_CPU_FLOOR_DEFAULT;
+    *floor_set = 0;
+    if ((rc = read_trusted(P.cpu_conf, "CPU file", buf, sizeof buf, &got, why, n))) return rc < 0 ? -1 : 0;
+    if (bd_parse_cpu_conf(buf, agreement, floor, floor_set, P.cpu_conf, w2, sizeof w2)) {
+        snprintf(why, n, "%s", w2);
+        *agreement = 0; *floor = BP_CPU_FLOOR_DEFAULT; *floor_set = 0;
+        return -1;
+    }
+    /* ==== chain D: cpu.conf limits parse (bd_parse_cpu_conf_lim) ==== */
+    return 0;
+}
+
+/* (4.0, Task 7) the CPU part of the gates alone (the CPU CO session reads cpu.conf for every request; it never needs the GPU's) */
+static void svc_cpu_gates(bd_cpu_gates *c)
+{
+    int fs;
+    c->conf_ok = !load_cpu_conf(&c->agreement, &c->floor, &fs, c->conf_why, sizeof c->conf_why);
+    snprintf(c->floor_source, sizeof c->floor_source, "%s", fs ? "file" : "default");
 }
 
 /* the gates for one request (bd_api calls it, and again under the write lock) */
@@ -360,6 +417,7 @@ static void svc_gates(bd_gates *g)
     if (load_allowed(uids, BD_MAX_UIDS, &agr, why, sizeof why) > 0) g->agreement = agr;
     else g->agreement = 0;
     g->limits_ok = !load_limits(&g->limits, g->limits_why, sizeof g->limits_why);
+    svc_cpu_gates(&g->cpu);   /* (3.3) the CPU part: cpu.conf. A GPU request never looks at it */
 }
 
 /* 1 = this user may use the service. code/msg: the refusal */
@@ -560,6 +618,16 @@ static void slot_busy(int k, int busy)
     pthread_mutex_unlock(&conn_lock);
 }
 
+/* (4.0, Task 7 fix round 1, I5) the CPU CO session's return at work: "still working" for the watchdog (making_progress) */
+static void svc_progress(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    pthread_mutex_lock(&conn_lock);
+    last_progress = (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    pthread_mutex_unlock(&conn_lock);
+}
+
 typedef struct { int fd, slot; unsigned uid; } conn_arg;
 
 /* one connection of a user who passed the list at the door; the list is checked again before every answer */
@@ -679,6 +747,13 @@ static void on_signal(int s) { (void)s; stop_now = 1; }
    every request, and a stop is SIGTERM's job (systemd's) */
 static volatile sig_atomic_t hup_seen;
 static void on_hup(int s) { (void)s; hup_seen = 1; }
+#ifdef SRS_BURNERD_TEST
+/* the test build only: SIGUSR2 asks for the CPU session's whole return (bcp_return_soon: Task 8 - run by the CPU session's thread,
+   so this loop keeps feeding systemd's watchdog), as chain D's safety stops call bcp_return_now (tests/burnerd-co-write-test.sh
+   ext-return-now). The release build has no such signal */
+static volatile sig_atomic_t usr2_seen;
+static void on_usr2(int s) { (void)s; usr2_seen = 1; }
+#endif
 
 /* is the pool still working? Not when every connection being served has been stuck in one answer (a sysfs read that
    hangs) for BD_STUCK_MS and nothing was answered in that time: then the watchdog is not fed, and systemd restarts us */
@@ -804,16 +879,26 @@ static int serve(void)
     sigaddset(&block, SIGTERM);
     sigaddset(&block, SIGINT);
     sigaddset(&block, SIGHUP);
+#ifdef SRS_BURNERD_TEST
+    sigaddset(&block, SIGUSR2);
+#endif
     pthread_sigmask(SIG_BLOCK, &block, &open_mask);
     sigdelset(&open_mask, SIGTERM);
     sigdelset(&open_mask, SIGINT);
     sigdelset(&open_mask, SIGHUP);
+#ifdef SRS_BURNERD_TEST
+    sigdelset(&open_mask, SIGUSR2);
+#endif
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_signal;
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
     sa.sa_handler = on_hup;
     sigaction(SIGHUP, &sa, NULL);
+#ifdef SRS_BURNERD_TEST
+    sa.sa_handler = on_usr2;
+    sigaction(SIGUSR2, &sa, NULL);
+#endif
     signal(SIGPIPE, SIG_IGN);
     pthread_attr_init(&at);
     pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
@@ -837,6 +922,34 @@ static int serve(void)
             fprintf(stderr, "<3>srs-burnerd: the reset watch is not available: %s. Writes still wait 15 s after the service starts before an "
                             "automatic return, but a GPU reset is not seen\n", why);
         bs_configure(&bc);
+        {   /* (4.0 chain A Task 7) the CPU CO session: its root, the state folder's owner, the heartbeat time and cpu.conf's gates.
+               (Task 8) bcp_load and its thread follow bs_load / bs_start_thread below */
+            bcp_conf cc;
+            memset(&cc, 0, sizeof cc);
+            cc.root = P.root;
+            cc.owner_uid = P.owner_uid;
+            cc.heartbeat_ms = P.heartbeat_ms;
+            cc.test_build = P.test;
+            cc.gates = svc_cpu_gates;
+            cc.progress = svc_progress;
+            cc.lock_owner_uid = P.owner_uid;   /* (the test build: the test's user stands in for root; the release build ignores it) */
+#ifdef SRS_BURNERD_TEST
+            if (P.test) {   /* the test build only: another stand-in owner of the tools' lock files, and record writes that fail */
+                const char *lo = getenv("SRS_BURNERD_TEST_LOCK_OWNER_UID"), *rf = getenv("SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER");
+                const char *rt = getenv("SRS_BURNERD_TEST_CPU_RETRY_MS");   /* (Task 8) a failed return tried again this often */
+                if (lo && *lo >= '0' && *lo <= '9') cc.lock_owner_uid = atol(lo);
+                if (rf && atoi(rf) > 0) cc.test_rec_fail_after = atoi(rf);
+                if (rt && atoi(rt) > 0) cc.test_retry_ms = atoi(rt);
+            }
+#endif
+            bcp_configure(&cc);
+#ifdef SRS_BURNERD_TEST
+            {   /* the test build only: chain D's extension points with the test stub (tests/bcp_ext_stub.c) */
+                const char *x = getenv("SRS_BURNERD_TEST_EXT");
+                if (P.test && x && !strcmp(x, "1")) bcp_register_ext(bcp_test_stub_ext());
+            }
+#endif
+        }
         /* 3.0, NVIDIA: NVML is asked only for an NVIDIA card the card reader finds (bc_nv_fill), loaded only then; the
            test build loads only its stand-in (none named: nothing) */
         bn_configure(P.test, P.test ? P.nvml_lib : NULL, P.test ? P.nvapi_lib : NULL);
@@ -844,15 +957,18 @@ static int serve(void)
         bn_lost = rw_note_lost;
         bc_nv_fill = bd_nv_fill;
         bs_load();
+        bcp_load();   /* (4.0 Task 8) the CPU CO session's records: this boot's goes on, an earlier boot's becomes cpu-co-prev */
         bd_write_fan_load(P.root);   /* (3.0 phase 10 triple check: fan-staged survives a restart in the same boot) */
         bb_set_allowed(uid_listed);
         bb_load();   /* the start-up profile and its guards (3.0): an unclean end of the last boot, an apply that never ended */
         if (bs_start_thread()) fprintf(stderr, "<3>srs-burnerd: the tuning session's thread did not start: a silent client's card is NOT put back\n");
+        if (bcp_start_thread()) fprintf(stderr, "<3>srs-burnerd: the CPU CO session's thread did not start: a silent client's CPU is NOT put back\n");
     }
     logf_("SRS %s, GPU tuning service (changes locked until the agreement is accepted); listening on %s%s%s%s", SRS_VERSION, own ? P.socket : "the socket from systemd",
           P.test ? " (TEST BUILD, made-up /sys at " : "", P.test ? P.root : "", P.test ? ")" : "");
     if (P.test) logf_("ready");
-    sd_notify_("READY=1\nSTATUS=serving: 5 read, 8 write, 3 session, 3 start-up profile and 3 fan requests (AMD; NVIDIA untested), limits from " BD_CONFDIR "/" BD_LIMITS_NAME);
+    sd_notify_("READY=1\nSTATUS=serving: 5 read, 8 write, 3 session, 3 start-up profile and 3 fan requests (AMD; NVIDIA untested), the CPU's CO read and "
+               "4 CPU CO session requests (4.0), limits from " BD_CONFDIR "/" BD_LIMITS_NAME);
     while (!stop_now) {
         struct pollfd pf = { lfd, POLLIN, 0 };
         struct timespec ts, *tp = NULL;
@@ -871,6 +987,9 @@ static int serve(void)
         }
         if (ppoll(&pf, 1, tp, &open_mask) <= 0) {
             if (hup_seen) { hup_seen = 0; logf_("SIGHUP: ignored (nothing to reload: the settings and the limits are read again at every request; stop the service with SIGTERM)"); }
+#ifdef SRS_BURNERD_TEST
+            if (usr2_seen) { usr2_seen = 0; bcp_return_soon("test (SIGUSR2)"); }   /* (Task 8: the CPU thread runs it, never this loop) */
+#endif
             continue;
         }
         if ((c = accept4(lfd, NULL, NULL, SOCK_CLOEXEC)) < 0) continue;
@@ -879,6 +998,7 @@ static int serve(void)
     sd_notify_("STOPPING=1");
     close(lfd);
     bs_stop_thread();   /* a return that runs now ends first (it holds the write lock); an open session stays on disk */
+    bcp_stop_thread();  /* (4.0 Task 8) the same for the CPU CO session: its record stays, nothing is written at the stop */
     /* a change that runs now is finished (or set back) first: it is never cut off half-way by the exit - with the reset
        watch still listening, so a GPU reset during that drain still stops its next write (triage #24: before, the watch
        was stopped first) */
@@ -1035,6 +1155,90 @@ static int write_config(const unsigned *uids, int n, int agreement)
     return write_atomic(P.config, body, l);
 }
 
+/* (3.3, Task 6; IR-3 b) the one writer of cpu.conf: sets the line of KEY to VALUE (NULL = removes that line), and every other line
+   stays byte for byte - chain D's cpu_ppt_max / cpu_tdc_max / cpu_edc_max / cpu_tctl_max included. The file as it is must pass the
+   same trust checks as when the service reads it (read_trusted, bd_parse_cpu_conf): one that does not is NOT changed - fix or
+   remove it by hand (its why is printed). The result must pass bd_parse_cpu_conf too, so a bad key or value is refused here and
+   never written. Written whole, synced and renamed in (write_atomic); a file with no line left is removed. 0 = done, -1 = not */
+int bd_cpu_conf_put(const char *key, const char *value);
+static const char cpu_conf_head[] =
+    "# srs-burnerd CPU settings (SRS CO Search, 4.0). Written by \"srs-burnerd --setup --accept-cpu-agreement=V\" and\n"
+    "# \"srs-burnerd --set-limit cpu-co-floor=N\"; see man 8 srs-burnerd. A line srs-burnerd does not know makes it refuse every\n"
+    "# CPU change. cpu_agreement: the version of the CPU agreement accepted by an administrator. cpu_co_floor: the deepest\n"
+    "# Curve Optimizer value it writes, -50 .. 0 (missing: -30). The older files (srs-burnerd.conf, limits.conf) hold none of these.\n";
+/* (the settings folder is locked: bd_cpu_conf_put) */
+static int cpu_conf_put_locked(const char *key, const char *value)
+{
+    char in[4097], out[4400], chk[4400], why[300], w2[300], *l, *sv = NULL;
+    size_t got = 0, hl = strlen(cpu_conf_head);
+    int rc, n, a, f, fs, keys = 0;
+    rc = read_trusted(P.cpu_conf, "CPU file", in, sizeof in, &got, why, sizeof why);
+    if (rc < 0) {
+        fprintf(stderr, "srs-burnerd: %s. It is not changed; fix it, or remove it (then the CPU agreement is asked for again)\n", why);
+        return -1;
+    }
+    if (rc == 0 && bd_parse_cpu_conf(memcpy(chk, in, got + 1), &a, &f, &fs, P.cpu_conf, w2, sizeof w2)) {
+        fprintf(stderr, "srs-burnerd: %s. It is not changed; fix it, or remove it\n", w2);
+        return -1;
+    }
+    if (rc == 1) {
+        if (!value) return 0;   /* (Task 7, M2) no file, nothing to take out: nothing is written */
+        got = hl;
+        memcpy(in, cpu_conf_head, got);   /* (a new file starts with its comment) */
+    }
+    n = bd_cpu_conf_edit(in, got, key, value, out, sizeof out - 1);
+    if (n < 0 || n > 4000) { fprintf(stderr, "srs-burnerd: the CPU file would be too long; nothing was written\n"); return -1; }
+    if (!value && (size_t)n == got && !memcmp(out, in, got)) return 0;   /* (M2) no such line: the file stays as it is, byte for byte */
+    memcpy(chk, out, (size_t)n);
+    chk[n] = 0;
+    if (bd_parse_cpu_conf(chk, &a, &f, &fs, P.cpu_conf, w2, sizeof w2)) { fprintf(stderr, "srs-burnerd: not written: %s\n", w2); return -1; }
+    memcpy(chk, out, (size_t)n);
+    chk[n] = 0;
+    for (l = strtok_r(chk, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) {
+        while (*l == ' ' || *l == '\t') l++;
+        if (*l && *l != '#') keys++;
+    }
+    /* nothing is left but srs-burnerd's own comment: no file. (M2) An administrator's own comments are kept: the file stays */
+    if (!keys && (!n || ((size_t)n == hl && !memcmp(out, cpu_conf_head, hl)))) {
+        if (unlink(P.cpu_conf) && errno != ENOENT) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.cpu_conf, strerror(errno)); return -1; }
+        return 0;
+    }
+    return write_atomic(P.cpu_conf, out, (size_t)n);
+}
+
+int bd_cpu_conf_put(const char *key, const char *value)
+{
+    struct stat st;
+    char why[300] = "";
+    int dfd, rc, waited = 0;
+    /* (Task 7, M4) one writer at a time: the settings folder itself is locked (flock on its open folder - cpu.conf is replaced by a
+       rename, so a lock on the file would not hold), up to 10 s, around the read, the edit and the rename */
+    if (lstat(P.confdir, &st)) {
+        if (!value) return 0;   /* no folder: nothing to take out */
+        if (mkdir(P.confdir, 0755) && errno != EEXIST) { fprintf(stderr, "srs-burnerd: cannot make %s: %s\n", P.confdir, strerror(errno)); return -1; }
+    }
+    if (dir_ok(why, sizeof why) <= 0) { fprintf(stderr, "srs-burnerd: %s\n", why[0] ? why : "the settings folder cannot be checked"); return -1; }
+    if ((dfd = open(P.confdir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) {
+        fprintf(stderr, "srs-burnerd: cannot open %s: %s\n", P.confdir, strerror(errno));
+        return -1;
+    }
+    while (flock(dfd, LOCK_EX | LOCK_NB)) {
+        struct timespec nap = { 0, 50 * 1000000L };
+        if ((errno != EWOULDBLOCK && errno != EINTR) || waited >= 10000) {
+            fprintf(stderr, "srs-burnerd: %s: another srs-burnerd is changing the settings folder %s; nothing was written. Try again in a moment\n",
+                    errno == EWOULDBLOCK || errno == EINTR ? "busy" : strerror(errno), P.confdir);
+            close(dfd);
+            return -1;
+        }
+        nanosleep(&nap, NULL);
+        waited += 50;
+    }
+    rc = cpu_conf_put_locked(key, value);
+    flock(dfd, LOCK_UN);
+    close(dfd);
+    return rc;
+}
+
 /* the agreement (design 4.3), shown by --agreement and by --setup; the window and "burner agree" show the same text
    (burner_agree.h), here wrapped at 112 columns */
 static void print_wrapped(FILE *f, const char *head, const char *text)
@@ -1068,6 +1272,19 @@ static void print_agreement(FILE *f)
     for (i = 0; burner_agreement[i].text; i++) { print_wrapped(f, burner_agreement[i].head, burner_agreement[i].text); fputc('\n', f); }
     fprintf(f, "Accepting it here unlocks changes through SRS's GPU service (srs-burnerd) for the users on its list. Each user\n"
                "accepts it once more in the window (Unlock GPU tuning...) or with: sysreport-search burner agree\n");
+}
+
+_Static_assert(BD_CPU_AGREEMENT_VERSION == CPU_AGREEMENT_VERSION, "the service and the window must show and require the same CPU agreement");
+
+/* (3.3, Task 6) the CPU agreement (cpu_agree.h; version 1, approved by the owner 2026-12-08) */
+static void print_cpu_agreement(FILE *f)
+{
+    int i;
+    fprintf(f, "%s  (SRS CO agreement, version %d)\n\n", CPU_AGREEMENT_TITLE, CPU_AGREEMENT_VERSION);
+    for (i = 0; cpu_agreement[i].text; i++) { print_wrapped(f, cpu_agreement[i].head, cpu_agreement[i].text); fputc('\n', f); }
+    fprintf(f, "Accepting it here allows SRS's service (srs-burnerd) to change the CPU's Curve Optimizer for the users on its list. It\n"
+               "switches no other program off: stop other tools that change the CPU's settings yourself. Each user accepts it once\n"
+               "more in the window (CO Search, 4.0).\n");
 }
 
 /* the user to allow: --user NAME, else the one who asked through pkexec or sudo */
@@ -1256,7 +1473,10 @@ static void nv_dropin_for(int agr)
                        "Delete it by hand, then: systemctl daemon-reload");
 }
 
-static int do_setup(const char *name, int accept)
+/* --setup with only --accept-cpu-agreement (no --accept-agreement): no GPU text, no GPU lock notice, no Tux Burner switch-off */
+static int cpu_only_setup(int accept, int cpu_accept) { return accept < 0 && cpu_accept >= 0; }
+
+static int do_setup(const char *name, int accept, int cpu_accept)
 {
     unsigned uids[BD_MAX_UIDS];
     char why[300], nm[64];
@@ -1266,6 +1486,11 @@ static int do_setup(const char *name, int accept)
     if (accept >= 0 && accept != BD_AGREEMENT_VERSION) {
         fprintf(stderr, "srs-burnerd: this srs-burnerd shows the GPU tuning agreement version %d, not %d. Read it first: %s --agreement\n",
                 BD_AGREEMENT_VERSION, accept, BD_PROGRAM);
+        return 2;
+    }
+    if (cpu_accept >= 0 && cpu_accept != BD_CPU_AGREEMENT_VERSION) {
+        fprintf(stderr, "srs-burnerd: this srs-burnerd shows the CPU CO agreement version %d, not %d. Read it first: %s --cpu-agreement\n",
+                BD_CPU_AGREEMENT_VERSION, cpu_accept, BD_PROGRAM);
         return 2;
     }
     if (setup_user(name, &uid, nm, sizeof nm)) return 2;
@@ -1278,9 +1503,24 @@ static int do_setup(const char *name, int accept)
     }
     if (accept == BD_AGREEMENT_VERSION) agr = accept;
     else if (agr != BD_AGREEMENT_VERSION) agr = 0;   /* an older (or unknown) version is not kept: it unlocks nothing */
+    if (cpu_accept == BD_CPU_AGREEMENT_VERSION) {   /* (Task 7, M3) the CPU file is checked BEFORE anything is written: never half applied */
+        int ca, cf, cfs;
+        char cw[300];
+        if (load_cpu_conf(&ca, &cf, &cfs, cw, sizeof cw)) {
+            fprintf(stderr, "srs-burnerd: %s. It is not changed; fix it, or remove it. Nothing was changed (the settings file neither)\n", cw);
+            return 1;
+        }
+    }
     if (write_config(uids, n, agr)) return 1;
     nv_dropin_for(agr);
-    if (!tb_switch_off(accept == BD_AGREEMENT_VERSION) && !stat(P.tb_socket, &st))
+    if (cpu_accept == BD_CPU_AGREEMENT_VERSION) {   /* (3.3) the CPU agreement: cpu.conf, written whole; the floor and chain D's lines stay */
+        char v[16];
+        snprintf(v, sizeof v, "%d", cpu_accept);
+        if (bd_cpu_conf_put("cpu_agreement", v)) return 1;
+    }
+    /* (F13) only the CPU agreement accepted: the set-up (user, socket) is the normal one, but it touches no program of the GPU's:
+       Tux Burner's service is neither named nor switched off */
+    if (!cpu_only_setup(accept, cpu_accept) && !tb_switch_off(accept == BD_AGREEMENT_VERSION) && !stat(P.tb_socket, &st))
         printf("Note: Tux Burner's service is running too (%s). Two GPU services must not change the same card, so "
                "srs-burnerd refuses every change while it runs. To stop it: sudo systemctl disable --now tux-burnerd.service\n", P.tb_socket);
     if (run_systemctl(sc_on)) {
@@ -1289,6 +1529,11 @@ static int do_setup(const char *name, int accept)
         return 1;
     }
     printf("SRS's GPU service (srs-burnerd) is set up for user %s (user id %u).\n", nm, (unsigned)uid);
+    if (cpu_only_setup(accept, cpu_accept)) {
+        printf("The CPU CO agreement (version %d) is accepted; GPU tuning stays as it was. Nothing was switched off: stop other tools that change "
+               "the CPU's settings yourself.\nTo take the CPU agreement back: pkexec %s --remove\n", CPU_AGREEMENT_VERSION, BD_PROGRAM);
+        return 0;
+    }
     if (agr == BD_AGREEMENT_VERSION)
         printf("The GPU tuning agreement (version %d) is accepted: the service may change AMD settings (and NVIDIA settings, untested),\n"
                "inside its limits (%s --limits shows them). To switch it off again: pkexec %s --remove\n", agr, BD_PROGRAM, BD_PROGRAM);
@@ -1298,6 +1543,9 @@ static int do_setup(const char *name, int accept)
         printf("\nTo accept it: pkexec %s --setup --accept-agreement=%d\nTo switch the service off again: pkexec %s --remove\n",
                BD_PROGRAM, BD_AGREEMENT_VERSION, BD_PROGRAM);
     }
+    if (cpu_accept == BD_CPU_AGREEMENT_VERSION)
+        printf("The CPU CO agreement (version %d) is accepted too: the service may change the CPU's Curve Optimizer, inside its floor "
+               "(%s --limits shows it).\n", CPU_AGREEMENT_VERSION, BD_PROGRAM);
     return 0;
 }
 
@@ -1351,6 +1599,38 @@ static int session_warn_drop(void)
     return ret;
 }
 
+/* (3.3, Task 6) --remove, the CPU's part: an open CPU session is warned about first (the service is stopped, so nothing puts the
+   cores back by itself); its records (cpu-co-session, cpu-co-prev and - Task 8 - cpu-co-bad) are dropped and said so; cpu_agreement goes out of cpu.conf and
+   everything else in it - cpu_co_floor and chain D's four limit lines - stays, as limits.conf stays, and that is said. The word is
+   "a CPU session", not "a CO session": chain D's settings live in the same session */
+static void cpu_remove_part(void)
+{
+    static const char *const recs[] = { "cpu-co-session", "cpu-co-prev", "cpu-co-bad" };
+    char p[300], why[300], l1[300];
+    int agr, fl, fs, k, had_session = 0, dropped = 0;
+    if (P.state[0]) {
+        snprintf(p, sizeof p, "%s/%s", P.state, recs[0]);
+        had_session = !access(p, F_OK);
+        if (had_session)
+            fprintf(stderr, "srs-burnerd: WARNING: a CPU session is open; restart the PC to be sure the BIOS values are back. Stopping the service "
+                            "ends it, and the processor may keep the values SRS was trying until the PC restarts.\n");
+        for (k = 0; k < 3; k++) {
+            snprintf(p, sizeof p, "%s/%s", P.state, recs[k]);
+            if (access(p, F_OK)) continue;
+            if (unlink(p)) fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", p, strerror(errno));
+            else dropped++;
+        }
+        if (dropped) printf("The CPU session records the service kept (%s, %s, %s) are removed.\n", recs[0], recs[1], recs[2]);
+    }
+    snprintf(l1, sizeof l1, "%s", P.cpu_conf);
+    if (load_cpu_conf(&agr, &fl, &fs, why, sizeof why)) { fprintf(stderr, "srs-burnerd: %s. It is left as it is.\n", why); return; }
+    if (agr <= 0) return;
+    if (bd_cpu_conf_put("cpu_agreement", NULL)) return;
+    if (!access(l1, F_OK))
+        printf("The CPU CO agreement is removed from %s. What else is in it (cpu_co_floor and the other limit lines) is kept, as limits.conf is kept.\n", l1);
+    else printf("The CPU CO agreement is removed (%s is gone: it held nothing else).\n", l1);
+}
+
 static int do_remove(const char *name)
 {
     unsigned uids[BD_MAX_UIDS];
@@ -1376,6 +1656,7 @@ static int do_remove(const char *name)
     if (run_systemctl(sc_off)) fprintf(stderr, "srs-burnerd: systemctl disable --now srs-burnerd.socket failed\n");
     if (run_systemctl(sc_stop)) fprintf(stderr, "srs-burnerd: systemctl stop srs-burnerd.service failed\n");
     open_session = session_warn_drop();   /* after the stop: a service that stops keeps an open session's record on disk */
+    cpu_remove_part();
     if (unlink(P.config) && errno != ENOENT) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.config, strerror(errno)); return 1; }
     rmdir(P.confdir);   /* only when empty: a limits file stays (it is the administrator's own choice) */
     boot_record_drop((unsigned)-1);
@@ -1405,11 +1686,58 @@ static int do_limits(void)
            "                      change needs a typed confirmation. There is no setting for it.\n");
     printf("Defaults: voltage-floor %d mV, sclk-ceiling %+d MHz. Every value must also lie in the card's own driver range.\n",
            BP_DEFAULT_FLOOR_MV, BP_DEFAULT_CEILING_MHZ);
+    {   /* (3.3, Task 6) the CPU's, from its own file (cpu.conf); the GPU limits file above holds none of it */
+        int agr, fl, fs;
+        if (load_cpu_conf(&agr, &fl, &fs, why, sizeof why))
+            printf("The CPU file cannot be used, so srs-burnerd refuses every CPU change:\n  %s\n", why);
+        else {
+            printf("srs-burnerd's CPU limits (%s)\n", P.cpu_conf);
+            printf("  cpu-co-floor        %d         (%s) the deepest Curve Optimizer value it writes (%d .. 0)\n", fl, fs ? "file" : "default", BP_CPU_FLOOR_LOWEST);
+            /* ==== chain D: --limits listing ==== */
+            if (bd_cpu_agreement_ok(agr, BD_CPU_AGREEMENT_VERSION, why, sizeof why))
+                printf("  CPU agreement       accepted (version %d)\n", agr);
+            else printf("  CPU agreement       %s: CPU changes stay locked (pkexec %s --setup %s)\n", why, BD_PROGRAM, CPU_ACCEPT_OPT);
+        }
+    }
     return 0;
 }
 
 /* --set-limit voltage-floor=-130 | sclk-ceiling=1200 | allow-lact-override=1 | NAME=default. Moving a limit past its default needs
    --i-accept-the-risk (the window asks for the typed confirmation first, design 4.4); making it stricter does not */
+/* (3.3, Task 6) --set-limit cpu-co-floor=N | default: the CPU's Curve Optimizer floor, in cpu.conf (never limits.conf: a 3.2 service
+   would distrust that file). -50 .. 0, default -30; below the default needs --i-accept-the-risk and the strong warning, like the
+   GPU floor (the administrator's limit only: a window may ask for a stricter floor for one search, never a deeper one) */
+static int do_set_cpu_floor(const char *val, int risk)
+{
+    char why[300], warn[1600], num[16];
+    int dflt = !strcmp(val, "default"), agr, fl, fs;
+    long v = BP_CPU_FLOOR_DEFAULT;
+    char *e;
+    if (!dflt) {
+        errno = 0;
+        v = strtol(val, &e, 10);
+        if (errno || e == val || *e) { fprintf(stderr, "srs-burnerd: cpu-co-floor needs a whole number or 'default'\n"); return 2; }
+        if (v > 0 || v < BP_CPU_FLOOR_LOWEST) { fprintf(stderr, "srs-burnerd: cpu-co-floor must be %d .. 0\n", BP_CPU_FLOOR_LOWEST); return 2; }
+    }
+    if (load_cpu_conf(&agr, &fl, &fs, why, sizeof why)) {
+        fprintf(stderr, "srs-burnerd: %s. It is not changed; fix it, or remove it\n", why);
+        return 1;
+    }
+    if (!dflt && bp_floor_loosens(BP_FLOOR_CPU, (int)v)) {
+        bp_floor_warning(warn, sizeof warn, BP_FLOOR_CPU, (int)v, "cpu-co-floor", BD_PROGRAM);
+        fputs(warn, stdout);
+        if (!risk) {
+            fprintf(stderr, "srs-burnerd: not changed. To confirm, run it again with --i-accept-the-risk\n");
+            return 1;
+        }
+    }
+    snprintf(num, sizeof num, "%ld", v);
+    if (bd_cpu_conf_put("cpu_co_floor", dflt || v == BP_CPU_FLOOR_DEFAULT ? NULL : num)) return 1;
+    if (dflt || v == BP_CPU_FLOOR_DEFAULT) printf("srs-burnerd's CPU floor is back at its default (cpu-co-floor %d).\n", BP_CPU_FLOOR_DEFAULT);
+    else printf("srs-burnerd's CPU floor: cpu-co-floor %ld (%s). The service uses it from its next request.\n", v, P.cpu_conf);
+    return 0;
+}
+
 static int do_set_limit(const char *spec, int risk)
 {
     bp_limits L;
@@ -1419,14 +1747,16 @@ static int do_set_limit(const char *spec, int risk)
     long v = 0;
     size_t l;
     const char *nm;
-    if (!eq) { fprintf(stderr, "srs-burnerd: --set-limit needs NAME=VALUE: voltage-floor=MV, sclk-ceiling=MHZ or allow-lact-override=0|1 (or NAME=default)\n"); return 2; }
+    if (!eq) { fprintf(stderr, "srs-burnerd: --set-limit needs NAME=VALUE: voltage-floor=MV, sclk-ceiling=MHZ, allow-lact-override=0|1 or cpu-co-floor=N (or NAME=default)\n"); return 2; }
+    if ((size_t)(eq - spec) == 12 && !strncmp(spec, "cpu-co-floor", 12)) return do_set_cpu_floor(eq + 1, risk);
+    /* ==== chain D: --set-limit cpu-*-max routing ==== */
     is_lact = (size_t)(eq - spec) == 19 && !strncmp(spec, "allow-lact-override", 19);
     if ((size_t)(eq - spec) == 13 && !strncmp(spec, "voltage-floor", 13)) is_floor = 1;
     else if ((size_t)(eq - spec) == 12 && !strncmp(spec, "sclk-ceiling", 12)) is_floor = 0;
     else if (is_lact) is_floor = 0;
     else {
-        fprintf(stderr, "srs-burnerd: unknown limit '%.*s'. There are three: voltage-floor (mV), sclk-ceiling (MHz) and "
-                        "allow-lact-override (0 or 1). The power limit has no setting: it is never above the card's own maximum.\n", (int)(eq - spec), spec);
+        fprintf(stderr, "srs-burnerd: unknown limit '%.*s'. There are four: voltage-floor (mV), sclk-ceiling (MHz), "
+                        "allow-lact-override (0 or 1) and cpu-co-floor (the CPU's Curve Optimizer floor). The power limit has no setting: it is never above the card's own maximum.\n", (int)(eq - spec), spec);
         return 2;
     }
     nm = is_floor ? "voltage-floor" : is_lact ? "allow-lact-override" : "sclk-ceiling";
@@ -1484,8 +1814,9 @@ static int do_set_limit(const char *spec, int risk)
 static void usage(FILE *f)
 {
     fprintf(f,
-        "usage: srs-burnerd [--setup [--user NAME] [--accept-agreement=V] | --remove [--user NAME] |\n"
-        "                    --set-limit NAME=VALUE [--i-accept-the-risk] | --agreement | --limits | --paths | --version | --help]\n"
+        "usage: srs-burnerd [--setup [--user NAME] [--accept-agreement=V] [--accept-cpu-agreement=V] | --remove [--user NAME] |\n"
+        "                    --set-limit NAME=VALUE [--i-accept-the-risk] | --agreement | --cpu-agreement |\n"
+        "                    --cpu-agreement-version | --limits | --paths | --version | --help]\n"
         "\n"
         "srs-burnerd is SRS Burner's GPU service: a small root service that SRS's window and command line ask over\n"
         "the socket %s. It reads the cards' settings, ranges and live readings, and it is the only part of SRS that\n"
@@ -1501,26 +1832,32 @@ static void usage(FILE *f)
         "      --user NAME    the user to allow (default: the user who ran pkexec or sudo)\n"
         "      --accept-agreement=V\n"
         "                     accept the GPU tuning agreement (V = %d, the version this build shows): unlocks changes\n"
+        "      --accept-cpu-agreement=V\n"
+        "                     accept the CPU CO agreement (V = %d, the version this build shows): writes\n"
+        "                     the CPU file. Alone it leaves GPU tuning as it was and switches no program off\n"
         "  --remove           switch the service off and remove its settings and the start-up profile it keeps\n"
         "                     (--user NAME: only that user, and that user's start-up profile)\n"
         "  --set-limit NAME=VALUE\n"
         "                     voltage-floor=MV (default %d), sclk-ceiling=MHZ (default %d), allow-lact-override=0|1\n"
-        "                     (default 0), or NAME=default; as root.\n"
+        "                     (default 0), cpu-co-floor=N (-50 .. 0, default %d; the CPU file), or NAME=default; as root.\n"
         "      --i-accept-the-risk   needed to move a limit past its default (a strong warning is shown)\n"
         "  --agreement        print the GPU tuning agreement\n"
+        "  --cpu-agreement    print the CPU CO agreement\n"
+        "  --cpu-agreement-version\n"
+        "                     print the CPU agreement's version number\n"
         "  --limits           print the limits in force\n"
         "  --paths            print the socket and files this program uses\n"
         "  --version          print the version\n"
         "\n"
         "Installing SRS never switches the service on. See man 8 srs-burnerd.\n", BD_SOCKET, BD_PROGRAM, BD_AGREEMENT_VERSION,
-        BP_DEFAULT_FLOOR_MV, BP_DEFAULT_CEILING_MHZ);
+        BD_CPU_AGREEMENT_VERSION, BP_DEFAULT_FLOOR_MV, BP_DEFAULT_CEILING_MHZ, BP_CPU_FLOOR_DEFAULT);
 }
 
 int main(int argc, char **argv)
 {
     char why[300];
     const char *user = NULL, *limit = NULL;
-    int i, setup = 0, rem = 0, paths = 0, agreement = 0, limits = 0, risk = 0, accept = -1;
+    int i, setup = 0, rem = 0, paths = 0, agreement = 0, cpu_agr = 0, limits = 0, risk = 0, accept = -1, cpu_accept = -1;
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(stdout); return 0; }
         else if (!strcmp(argv[i], "--version")) { printf("srs-burnerd (SRS) %s%s, protocol %d.%d, GPU tuning agreement version %d\n", SRS_VERSION, TEST_BUILD ? " TEST BUILD" : "", BD_PROTOCOL_MAJOR, BD_PROTOCOL_MINOR, BD_AGREEMENT_VERSION); return 0; }
@@ -1528,6 +1865,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--remove")) rem = 1;
         else if (!strcmp(argv[i], "--paths")) paths = 1;
         else if (!strcmp(argv[i], "--agreement")) agreement = 1;
+        else if (!strcmp(argv[i], "--cpu-agreement")) cpu_agr = 1;
+        else if (!strcmp(argv[i], "--cpu-agreement-version")) { printf("%d\n", CPU_AGREEMENT_VERSION); return 0; }   /* (IR-4: the tests read V from here) */
         else if (!strcmp(argv[i], "--limits")) limits = 1;
         else if (!strcmp(argv[i], "--i-accept-the-risk")) risk = 1;
         else if (!strncmp(argv[i], "--accept-agreement=", 19)) {
@@ -1538,17 +1877,26 @@ int main(int argc, char **argv)
             if (errno || e == argv[i] + 19 || *e || v < 0 || v > 1000000) { fprintf(stderr, "srs-burnerd: --accept-agreement needs a version number\n"); return 2; }
             accept = (int)v;
         }
+        else if (!strncmp(argv[i], "--accept-cpu-agreement=", 23)) {
+            char *e;
+            long v;
+            errno = 0;
+            v = strtol(argv[i] + 23, &e, 10);
+            if (errno || e == argv[i] + 23 || *e || v < 0 || v > 1000000) { fprintf(stderr, "srs-burnerd: --accept-cpu-agreement needs a version number\n"); return 2; }
+            cpu_accept = (int)v;
+        }
         else if (!strcmp(argv[i], "--set-limit") && i + 1 < argc) limit = argv[++i];
         else if (!strncmp(argv[i], "--set-limit=", 12)) limit = argv[i] + 12;
         else if (!strcmp(argv[i], "--user") && i + 1 < argc) user = argv[++i];
         else { fprintf(stderr, "srs-burnerd: unknown option '%s'\n", argv[i]); usage(stderr); return 2; }
     }
-    if (setup + rem + paths + agreement + limits + (limit != NULL) > 1 || (user && !setup && !rem) || (accept >= 0 && !setup) ||
+    if (setup + rem + paths + agreement + cpu_agr + limits + (limit != NULL) > 1 || (user && !setup && !rem) || (accept >= 0 && !setup) || (cpu_accept >= 0 && !setup) ||
         (risk && !limit)) { usage(stderr); return 2; }
     if (agreement) { print_agreement(stdout); printf("\nTo accept it: pkexec %s --setup --accept-agreement=%d\n", BD_PROGRAM, BD_AGREEMENT_VERSION); return 0; }
+    if (cpu_agr) { print_cpu_agreement(stdout); printf("\nTo accept it: pkexec %s --setup %s\n", BD_PROGRAM, CPU_ACCEPT_OPT); return 0; }
     if (paths_init(why, sizeof why)) { fprintf(stderr, "srs-burnerd: %s\n", why); return 2; }
     if (paths) {
-        printf("socket    %s\nsettings  %s\nlimits    %s\nstate     %s\nresets    %s\nsystem    %s\nsystemctl %s\nnvidia    %s (drop-in %s)\nbuild     %s\n", P.socket, P.config, P.limits,
+        printf("socket    %s\nsettings  %s\nlimits    %s\ncpu       %s\nstate     %s\nresets    %s\nsystem    %s\nsystemctl %s\nnvidia    %s (drop-in %s)\nbuild     %s\n", P.socket, P.config, P.limits, P.cpu_conf,
                P.state[0] ? P.state : "(none: kept in memory only)", P.test ? P.uevents : "the kernel's device events (netlink uevent)",
                P.root[0] ? P.root : "the real /sys", P.systemctl[0] ? P.systemctl : "(not found)",
                P.test ? (P.nvml_lib[0] ? P.nvml_lib : "(no stand-in NVML: nothing is loaded)") : "libnvidia-ml.so.1, libnvidia-api.so.1 (only for an NVIDIA card)",
@@ -1564,8 +1912,9 @@ int main(int argc, char **argv)
         return 2;
     }
     umask(022);
-    if (setup) return do_setup(user, accept);
+    if (setup) return do_setup(user, accept, cpu_accept);
     if (rem) return do_remove(user);
     if (limit) return do_set_limit(limit, risk);
+    cs_smu_writes_enable();   /* 4.0: the only place SMU writes are switched on (cpu_smu.c; make test-co-search checks it) */
     return serve();
 }

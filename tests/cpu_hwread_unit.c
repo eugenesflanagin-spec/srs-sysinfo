@@ -144,11 +144,11 @@ static void t_parse(void)
     req("{\"method\":\"ec_read\",\"off\":1}", "unknown request field: off", 0, "t_parse: ec_read takes no offset");
     req("{\"method\":\"smn_read\",\"addr\":\"0x50204\"}", "unknown method", 0, "t_parse: a raw SMN read is an unknown method");
     req("{\"method\":\"umc_write\",\"channel\":0}", "unknown method", 0, "t_parse: a UMC write is an unknown method");
-    req("{\"method\":\"nope\"}", "cpu_co_read, cpu_pm_read, msr_read, umc_read and ec_read)", 0, "t_parse: the unknown-method sentence lists the four reads");
+    req("{\"method\":\"nope\"}", "cpu_co_read, cpu_pm_read, msr_read, umc_read, ec_read, cpu_co_session_begin", 0, "t_parse: the unknown-method sentence lists the four reads (before chain A's four CPU session names, which end it)");
     CHECK(BDM_IS_HWREAD(BDM_CPU_PM_READ) && BDM_IS_HWREAD(BDM_MSR_READ) && BDM_IS_HWREAD(BDM_UMC_READ) && BDM_IS_HWREAD(BDM_EC_READ) &&
-          !BDM_IS_HWREAD(BDM_CPU_CO_READ) && !BDM_IS_HWREAD(BDM_STATUS) && BDM_CPU_PM_READ == BDM_CPU_CO_READ + 1 &&
+          !BDM_IS_HWREAD(BDM_CPU_CO_READ) && !BDM_IS_HWREAD(BDM_STATUS) && BDM_CPU_PM_READ == BDM_CPU_SESSION_END + 1 &&
           BDM_MSR_READ == BDM_CPU_PM_READ + 1 && BDM_UMC_READ == BDM_MSR_READ + 1 && BDM_EC_READ == BDM_UMC_READ + 1,
-          "t_parse: BDM_IS_HWREAD is the four, in order, right after cpu_co_read");
+          "t_parse: BDM_IS_HWREAD is the four, in order, right after chain A's CPU session block (contract section 2: A, C, D)");
     CHECK(!strcmp(bd_method_name(BDM_CPU_PM_READ), "cpu_pm_read") && !strcmp(bd_method_name(BDM_MSR_READ), "msr_read") &&
           !strcmp(bd_method_name(BDM_UMC_READ), "umc_read") && !strcmp(bd_method_name(BDM_EC_READ), "ec_read"), "t_parse: the wire names");
 }

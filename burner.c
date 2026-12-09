@@ -2,6 +2,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "burner.h"
+#include "load_gate.h"   /* lg_blocked: not beside a heavy load (4.0) */
 #include "bench_gpu.h"   /* gpu_busy(): the CPU burner does not start while a GPU burn-in / benchmark runs */
 #include "sec.h"
 #include "srs.h"           /* plat_test_path (tests on a made-up "/") */
@@ -770,6 +771,10 @@ int burn_start(const burn_cfg *c)
         gpu_claim_text(gpu_claim_holder(), t, sizeof t);
         snprintf(g_status, sizeof g_status, "[CPU Burnin] not started: %s", t);
         return -1;
+    }
+    {   /* 4.0: not while a heavy load runs (Core Cycler, CO search, Memory Test, CPU check, Burner search) in any SRS process */
+        char t[300];
+        if (lg_blocked(LG_STRESS, t, sizeof t)) { snprintf(g_status, sizeof g_status, "[CPU Burnin] not started: %s", t); return -1; }
     }
     gpu_check();
     if (g_gpu_pid) {   /* the GPU part of the last run has not ended yet (it gets killed after a grace time) */
