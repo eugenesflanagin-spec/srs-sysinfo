@@ -15,6 +15,10 @@
  * change beside an SMU program) are modal dialogs on the GTK thread; the worker waits for the answer. When SRS quits, every question still
  * open is answered "no" and the session ends (cpw_shutdown).
  *
+ * The worker also reads the CO (A's gtune_cpu_co, through the service; up to ~3 s) when the window opens, after a session ends, once a minute
+ * while no session is open (a session's own values come from the service's answers), and when the Curve Optimizer page asks
+ * (cpw_co_refresh, a Check run): V.co / V.co_gen (Task 14).
+ *
  * Tests (SRS_TESTING=1 and gtd_test_hooks_ok(1)): SRS_TEST_CPW_SCRIPT=FILE + SRS_TEST_CPW_LOG=FILE drive the pages; SRS_TEST_CPUTUNE_HB_MS
  * is the heartbeat interval; SRS_TEST_PKEXEC=/FILE is the pkexec (tests/fake-pkexec.sh).
  *
@@ -64,6 +68,7 @@ static struct {
     int shown;                    /* a window is open: probe */
     int done_gen, want_gen;       /* cpw_shutdown: the end job it waits for */
     int win_gen;                  /* the open window's generation (0 = none) */
+    int co_due;                   /* (Task 14) read the CO (gtune_cpu_co) between jobs */
 } W;
 
 /* the worker's own state */
@@ -75,6 +80,7 @@ static char ans_smu[200];         /* the SMU programs answered in this session (
 static char ans_ps[300];          /* the kernel-power programs answered in this session (a program not in it always shows its warning) */
 static int accepted_cur, accepted_lim;
 static long long seen_mce_s;      /* the wall time of the machine-check line the quiet wait counts from */
+static long long co_read_ms;      /* (Task 14) when the CO was last read (monotonic ms; 0 = never) */
 static int prev_left;
 
 /* the GTK thread's state */
@@ -691,6 +697,18 @@ static void probe(int n)
     Vw.ps_ok = root && cpw_ps_read(root, &Vw.ps) >= 0 && Vw.ps.usable;
     Vw.drift[0] = 0;
     if (S.open && ctune_drift(&S, Vw.drift, sizeof Vw.drift) == 0) Vw.drift[0] = 0;
+    if (!S.open && (!co_read_ms || mono_ms() - co_read_ms > 60000)) { g_mutex_lock(&W.mu); W.co_due = 1; g_mutex_unlock(&W.mu); }   /* once a minute */
+    post_view(NULL, 0);
+}
+/* (Task 14) A's CO read through the service (bounded, ~3 s): the values before a session, and the Core Cycler's CO line */
+static void co_read(void)
+{
+    static cs_read r;
+    memset(&r, 0, sizeof r);
+    gtune_cpu_co(&r);
+    Vw.co = r;
+    Vw.co_gen++;
+    co_read_ms = mono_ms();
     post_view(NULL, 0);
 }
 
@@ -701,16 +719,18 @@ static gpointer worker(gpointer d)
     (void)d;
     for (;;) {
         job_t *j = NULL;
-        int hb = 0, pr = 0;
+        int hb = 0, pr = 0, co = 0;
         g_mutex_lock(&W.mu);
         for (;;) {
             if ((j = g_queue_pop_head(&W.q))) { W.running = 1; break; }
             if (W.hb_due) { W.hb_due = 0; hb = 1; break; }
+            if (W.co_due && W.shown && !W.quit) { W.co_due = 0; co = 1; break; }
             if (W.shown && !W.quit && mono_ms() >= next) { pr = 1; break; }
             g_cond_wait_until(&W.cv, &W.mu, g_get_monotonic_time() + 200000);
         }
         g_mutex_unlock(&W.mu);
         if (hb) { hb_now(); post_view(NULL, 0); continue; }
+        if (co) { co_read(); continue; }
         if (pr) { probe(n++); next = mono_ms() + CPW_PROBE_MS; continue; }
         Vw.busy = 1;
         post_view(NULL, 0);
@@ -722,7 +742,7 @@ static gpointer worker(gpointer d)
         else if (j->kind == J_QUIET_OPEN) { ctune_quiet_open(); prev_left = 0; }
         else if (j->kind == J_QUIET_CLOSE) ctune_quiet_close();
         Vw.busy = 0;
-        if (j->kind == J_CHANGE || j->kind == J_END) n = 0;   /* read the status again at once */
+        if (j->kind == J_CHANGE || j->kind == J_END) { n = 0; if (!S.open) { g_mutex_lock(&W.mu); W.co_due = 1; g_mutex_unlock(&W.mu); } }   /* read the status (and, with no session, the CO) again at once */
         next = 0;
         post_view(NULL, 0);
         g_mutex_lock(&W.mu);
@@ -874,7 +894,7 @@ static void bar_refresh(bar_t *b)
     else gtk_widget_hide(b->choices);
 }
 
-static void on_back(GtkButton *bt, gpointer d) { (void)bt; (void)d; cpw_back_to_start(cpw_get()); }
+static void on_back(GtkButton *bt, gpointer d) { (void)bt; (void)d; cpwc_back(); cpw_back_to_start(cpw_get()); }   /* (a Check run stops: its values are going) */
 static void on_dismiss(GtkButton *bt, gpointer d) { (void)bt; (void)d; dismissed = 1; refresh_all(); }
 static void bar_gone(GtkWidget *w, gpointer d) { (void)w; if (g_bars) g_ptr_array_remove(g_bars, d); g_free(d); }
 
@@ -895,7 +915,7 @@ GtkWidget *cpw_bar_new(void)
     b->banner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     b->ban_text = lbl();
     gtk_box_pack_start(GTK_BOX(b->banner), b->ban_text, TRUE, TRUE, 0);
-    /* MNEMONIC-MENU: cpu-tuning-limits */
+    /* MNEMONIC-MENU: cpu-tuning-limits, cpu-tuning-co (the bar is on both tabs) */
     b->dismiss = gtk_button_new_with_mnemonic("D_ismiss");
     gtk_box_pack_start(GTK_BOX(b->banner), b->dismiss, FALSE, FALSE, 0);
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -936,7 +956,7 @@ static void refresh_all(void)
 {
     guint i;
     for (i = 0; g_bars && i < g_bars->len; i++) bar_refresh(g_bars->pdata[i]);
-    if (ctw_window()) cpwl_refresh();
+    if (ctw_window()) { cpwl_refresh(); cpwc_refresh(); }
     if (g_cb) g_cb(g_cb_arg);
 }
 
@@ -984,6 +1004,35 @@ int cpw_apply_co(cpw_ctx *c, const int *core, const int *co, int n, GtkWindow *p
 }
 int cpw_back_to_start(cpw_ctx *c) { (void)c; return simple_job(J_END); }   /* never gated: queued behind a running job */
 
+/* (Task 14) the page's own stop check: SRS quits or the window closed (nothing new begins then) */
+int cpw_closing(void)
+{
+    int r;
+    if (!W.th) return !ctw_window();
+    g_mutex_lock(&W.mu);
+    r = W.quit || !W.win_gen || !ctw_window();
+    g_mutex_unlock(&W.mu);
+    return r;
+}
+void cpw_co_refresh(void)
+{
+    if (!W.th) return;
+    g_mutex_lock(&W.mu);
+    W.co_due = 1;
+    g_cond_broadcast(&W.cv);
+    g_mutex_unlock(&W.mu);
+}
+/* (Task 14) a question on the GTK thread, in the same dialog as the worker's (the test script can answer it). 1 = yes */
+int cpw_ask_here(const char *title, const char *text, const char *no, const char *yes)
+{
+    GtkWidget *box, *d;
+    if (cpw_closing()) return 0;
+    d = dlg_new(title, &box, no, yes);
+    dlg_text(box, title, 1);
+    dlg_text(box, text, 0);
+    return dlg_run(d) == GTK_RESPONSE_OK && !cpw_closing();
+}
+
 /* the heartbeat's tick: the main loop only raises the flag (a hung main loop raises nothing) */
 static int hb_ms(void)
 {
@@ -1006,6 +1055,7 @@ void cpw_shutdown(void)
 {
     gint64 until;
     int want;
+    cpwc_shutdown();   /* (Task 14) a Check this CO run stops first (its record says "stopped"), before the start values go back */
     if (!W.th) return;
     g_mutex_lock(&W.mu);
     if (W.quit) { g_mutex_unlock(&W.mu); return; }
@@ -1045,6 +1095,7 @@ static void on_win_destroy(GtkWidget *w, gpointer d)
 {
     (void)w;
     if (GPOINTER_TO_INT(d) != g_win_gen) return;
+    cpwc_closed();   /* (Task 14) a Check this CO run stops (waits), before the start values go back */
     cpwl_closed();
     g_mutex_lock(&W.mu);
     W.shown = 0;
@@ -1070,12 +1121,14 @@ void cpw_pages_install(void)
             gtk_box_pack_start(GTK_BOX(box), cpw_limits_page(), FALSE, FALSE, 0);
             ctw_ro_hide(CTW_TAB_LIMITS, 1);   /* D's controls are here: C's limit and boost rows and its "(4.0)" line go (M6, M9) */
         }
+        if (tabs[i] == CTW_TAB_CO) gtk_box_pack_start(GTK_BOX(box), cpw_co_page(), FALSE, FALSE, 0);   /* (Task 14) under C's read-only table and its Open CO Search */
     }
     g_win_gen++;
     g_signal_connect(w, "destroy", G_CALLBACK(on_win_destroy), GINT_TO_POINTER(g_win_gen));
     simple_job(J_QUIET_OPEN);   /* the quiet watch opens with the window (M15): its kept-log scan sees a machine check from before */
     g_mutex_lock(&W.mu);
     W.shown = 1;
+    W.co_due = 1;   /* (Task 14) the CO as the window opens */
     W.win_gen = g_win_gen;
     g_cond_broadcast(&W.cv);
     g_mutex_unlock(&W.mu);
@@ -1159,6 +1212,7 @@ static void tdump(void)
     fprintf(g_tlog, "gate boost: %s\n", cpw_gate_why(1));
     fprintf(g_tlog, "quiet: %d %s\n", V.quiet, V.quiet_why);
     cpwl_dump(g_tlog);
+    cpwc_dump(g_tlog);
     if (lb) walk_vis(lb, g_tlog, "vis: ");
     if (w) {
         gtk_window_get_size(GTK_WINDOW(w), &ww, &h);
@@ -1223,7 +1277,7 @@ static gboolean script_tick(gpointer d)
         else if (!strcmp(cmd, "wait-mce")) done = V.quiet > 0;
         else if (!strcmp(cmd, "wait-file")) done = access(txt, F_OK) == 0;
         else if (!strcmp(cmd, "wait-banner")) done = V.crash[0] != 0;
-        else { fprintf(g_tlog, "script: unknown wait %s\n", cmd); return G_SOURCE_CONTINUE; }
+        else if (!cpwc_wait(cmd, txt, &done)) { fprintf(g_tlog, "script: unknown wait %s\n", cmd); return G_SOURCE_CONTINUE; }
         if (!done && tries++ < secs * 10) { g_tl--; return G_SOURCE_CONTINUE; }
         fprintf(g_tlog, "%s: %s after %.1f s\n", cmd, done ? "yes" : "NO (timed out)", tries / 10.0);
         tries = 0;
@@ -1269,7 +1323,7 @@ static gboolean script_tick(gpointer d)
     else if (!strcmp(cmd, "close")) { if (ctw_window()) gtk_widget_destroy(ctw_window()); }
     else if (!strcmp(cmd, "quit")) { fprintf(g_tlog, "script: quit\n"); fflush(g_tlog); quit_srs(); return G_SOURCE_REMOVE; }
     else if (!strcmp(cmd, "touch")) { FILE *f = fopen(a1, "w"); if (f) fclose(f); }
-    else if (!cpwl_script(cmd, a1, rest, g_tlog)) fprintf(g_tlog, "script: unknown command %s\n", cmd);
+    else if (!cpwc_script(cmd, a1, rest, g_tlog) && !cpwl_script(cmd, a1, rest, g_tlog)) fprintf(g_tlog, "script: unknown command %s\n", cmd);
     fflush(g_tlog);
     return G_SOURCE_CONTINUE;
 }

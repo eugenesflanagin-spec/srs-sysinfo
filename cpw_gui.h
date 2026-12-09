@@ -14,6 +14,9 @@
  * flag that the worker serves (between jobs, and while a job waits for the user's answer to a question); a set counts as a heartbeat at
  * the service. A hung window therefore stops heartbeating, and the service puts the start values back (R-21, M17).
  *
+ * The Curve Optimizer page (cpw_co_gui.c, Task 14): a per-core CO table (Apply through cpw_apply_co) and "Check this CO" (C's clock-stretch
+ * check, then the Core Cycler's Standard set, on the values in use; it writes nothing).
+ *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_CPW_GUI_H
 #define SRS_CPW_GUI_H
@@ -58,6 +61,9 @@ typedef struct {
     int agreed;                              /* this user accepted the CPU agreement of this build (read in the worker) */
     double ratio;                            /* the real clock per kernel MHz (ctune_real_mhz, read in the worker; 0 = not read yet) */
     char choices[300];                       /* the programs the user chose to carry on with in this session (said in the report line) */
+    /* (Task 14) A's CO read (gtune_cpu_co, in the worker): the values before a session, and the Core Cycler's CO line of a Check run */
+    int co_gen;                              /* goes up with every reading (0 = none yet) */
+    cs_read co;
 } cpw_view;
 const cpw_view *cpw_view_get(void);
 /* why a change of this kind cannot be made now ("" = it can): kind 0 limits, 1 boost / EPP / highest clock, 2 CO */
@@ -71,5 +77,19 @@ int  cpwl_script(const char *cmd, const char *a1, const char *rest, FILE *log);
 void cpwl_refresh(void);
 void cpwl_closed(void);
 void cpw_test_click(GtkWidget *b);   /* a button pressed from its own source, so the dialog it opens runs while the script goes on */
+
+/* ---- Task 14: the Curve Optimizer page (cpw_co_gui.c): the per-core table and Check this CO ---- */
+GtkWidget *cpw_co_page(void);
+void cpwc_refresh(void);
+void cpwc_closed(void);      /* the window is going: a Check run is stopped and waited for, bench.lock let go */
+void cpwc_shutdown(void);    /* quit / SIGTERM / SIGHUP / SIGINT (cpw_shutdown): the same, before the session ends */
+void cpwc_back(void);        /* Back to BIOS values was pressed: a Check run stops (the values it checks are going) */
+int  cpw_closing(void);      /* 1 = SRS quits or the window closed: nothing new begins (Task 13's stop checks, for the page) */
+void cpw_co_refresh(void);   /* the worker reads the CO again (gtune_cpu_co); V.co_gen goes up when it has */
+int  cpw_ask_here(const char *title, const char *text, const char *no, const char *yes);   /* a question on the GTK thread: 1 = yes */
+/* tests: the page's lines, its script commands (co, co-tick, co-press, co-closewin; 1 = handled) and waits (wait-co, wait-check-phase, wait-check-done) */
+void cpwc_dump(FILE *f);
+int  cpwc_script(const char *cmd, const char *a1, const char *rest, FILE *log);
+int  cpwc_wait(const char *cmd, const char *txt, int *done);
 
 #endif

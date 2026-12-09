@@ -114,7 +114,7 @@ GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.
 # chain D's CPU Tuning pages (4.0 Task 13). NOT in GUIX: cpw_gui.c defines ctw_install_pages, which C's header declares weak, so a build that
 # also links tests/ctw_hook_probe.c (C's probe) would silently keep D's definition and lose the probe's. GUIXD goes only into the real srs-gui
 # links below (the release build and the native one); C's own test builds stay C-only
-GUIXD    := cpw_gui.c cpw_limits_gui.c
+GUIXD    := cpw_gui.c cpw_limits_gui.c cpw_co_gui.c
 GUIXDHDRS := cpw_gui.h
 GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h cycler_gui.h co_search_gui.h agree_dialog.h memtest_gui.h cpu_tuning_gui.h
 $(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) $(GUIXD) $(GUIXDHDRS) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)

@@ -6484,8 +6484,9 @@ Full details of every setting and what it does: [tools.md](SECTIONS/tools.md#mem
 
 **In plain words:** one window (new in 4.0) that shows what the CPU is doing right now and what is holding it back: its
 power, current and temperature limits, the voltage and clock of every core, and whether the CPU has reported any machine-check
-errors. The **Limits** tab can also change the CPU's PBO limits, boost, the energy preference and the highest clock **live**:
-until you press **Back to BIOS values**, close the window or quit SRS, and never past a restart (see 9.27.4).
+errors. The **Limits** tab can also change the CPU's PBO limits, boost, the energy preference and the highest clock **live**, and
+the **Curve Optimizer** tab each core's CO: until you press **Back to BIOS values**, close the window or quit SRS, and never past a
+restart (see 9.27.4 and 9.27.5).
 
 Open: the **Tools** page -> **CPU Tuning...**, or `srs-gui --gui-open=cputune`. One window at a time: opening it again brings
 it to the front. The tabs are Monitor, Per core, Checks, Limits, Curve Optimizer and Profiles. **Guide** at the bottom opens
@@ -6608,11 +6609,55 @@ service puts the start values back by itself within about 20 seconds. SIGTERM, S
 
 #### 9.27.5 Curve Optimizer
 
-The Curve Optimizer value of every core, read from the CPU by SRS's GPU service (the same read as the Per core tab and the Core
-Cycler, [9.24](#924-core-cycler)), in a background thread when the window opens and at most once a minute after that; the window
-never waits for it ("CO: reading..." until it answers). The line above the table says whether the values are all-core or per core;
-a CO that cannot be read says why ("CO: needs the ryzen_smu driver", another SMU program running) and shows no number. The button
-**Open CO Search** appears only when this SRS has the CO search (Benchmarks & Stress); it takes you there.
+**In plain words:** this tab shows each core's Curve Optimizer (CO) value and lets you change it for a while, the same live way as the
+Limits tab (9.27.4): the start values come back with **Back to BIOS values**, when the window closes, when SRS quits, or after a restart.
+**Check this CO** then tests the values in use with two CPU loads. It changes nothing.
+
+**What it shows.** At the top, the CO of every core as read from the CPU by SRS's GPU service (the same read as the Per core tab and the
+Core Cycler, [9.24](#924-core-cycler)), in a background thread when the window opens and at most once a minute after that; the window
+never waits for it ("CO: reading..." until it answers). A CO that cannot be read says why ("CO: needs the ryzen_smu driver", another SMU
+program running) and shows no number. **Open CO Search** appears only when this SRS has the CO search; it takes you to its tab on
+Benchmarks & Stress. The search has no second copy here.
+
+**Set the CO by hand (live; gone after a restart).** One row per core:
+
+- **Start (BIOS)**: the value before SRS changed anything.
+- **Now**: the value in use (what SRS set, or the start value).
+- **Set to**: the value you want. It runs from the session floor to 0. The floor is the lowest the administrator allows (-30 unless
+  `/etc/srs-burner/cpu.conf` says otherwise); SRS's service says it. Below it the cell says "lowest -30 (the administrator's limit)".
+- A value above 0 is refused in the cell: "SRS never sets a CO above 0". The one exception is the core's own start value, which the
+  cell always takes (even below the floor): that is the core's way back. A core that starts above 0 is never written at all.
+- **Check**: the cores Check this CO tests. At first these are the cores SRS changed.
+
+Press **Apply**. Only the cores whose value changes are sent, and those moving toward 0 go first. A refused cell sends nothing and the
+line under the table says which core and why. The first Apply asks the same questions as on the Limits tab (the CPU agreement, the
+administrator step, another SMU program, another program's benchmark, the machine-check wait). The session bar then says, for example,
+"Live changes since 10:02: core 3 CO -12".
+
+**When the table is greyed** the line under it says why, in the same words as the Limits tab: SRS's GPU service is missing or older,
+this CPU is read-only for SRS, another SRS load runs (for example "Change CPU settings between tests: a CO search is going ..."), or
+another window or command holds live changes. Back to BIOS values is never greyed for your own changes.
+
+**Check this CO.** It runs, on the ticked cores and the values in use now:
+
+1. the **Clock stretch** check of the Checks tab (9.27.3), 10 s a core;
+2. then the **Core Cycler's Standard** set (9.24), about 6 minutes a core.
+
+SRS asks first and says how long it takes. It writes no CPU setting, and a live session stays open the whole time (its "still here"
+message keeps going). While it runs:
+
+- **Apply** is greyed, and during the first part the Checks tab shows its check running;
+- other SRS loads see it and wait (for example, Stress & Burnin's Start is greyed and names it);
+- another program's benchmark is a question ("... Start the check anyway?"), never a refusal;
+- **Stop check** ends it;
+- closing the window during the Core Cycler part asks **Stop it** or **Keep running** (the Checks tab asks during its own part);
+- closing the window, quitting SRS, SIGTERM, SIGHUP and SIGINT stop it, and its record says "stopped". Then the start values come back.
+- **Back to BIOS values** stops it too: the values it was testing are going.
+
+The result is on the page: the clock-stretch verdict of each core ("no stretching seen", "possible stretching", "stretching" or "not
+measured"), then the Core Cycler's ("core 3 passed", or "FAILED" with the reason), with the details below. A run whose values changed
+while it ran says so. Check this CO is greyed, with the reason, while another load that a CPU check cannot run beside is going (a CO
+search, Memory Test, the Core Cycler ...).
 
 #### 9.27.6 Profiles
 

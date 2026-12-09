@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 . "$(dirname "$0")/private-bus.sh"   # a private D-Bus session bus, never the desktop's
-# tests/cpu-write-gui-test.sh - chain D Task 13: the CPU Tuning window's shared session bar and its Limits page, as shipped (chain C's window
+# tests/cpu-write-gui-test.sh - chain D Tasks 13-14: the CPU Tuning window's shared session bar, its Limits page and its Curve Optimizer page (the
+# per-core table, Check this CO; CW_GUI_ONLY=co runs only those cases), as shipped (chain C's window
 # with chain D's pages), under Xvfb on a private bus, against srs-burnerd's D TEST build (srs-burnerd-dtest, SRS_BURNERD_TEST_EXT=d) on the
 # made-up SMU, PM table and cpufreq tree: a Ryzen 7 7800X3D-like PC (8 cores x 2 threads, one CCD, CO -10, PPT 88 W / TDC 75 A / EDC 150 A /
 # Tctl 89 C, boost on). The window heartbeats every second (SRS_TEST_CPUTUNE_HB_MS); the service gives a session up after 3 s without one.
@@ -173,7 +174,7 @@ start() {
     local tag=$1; shift
     rm -f "$TMP/gui-$tag.log"
     "$DFLSIG" INT,HUP,TERM env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_PKEXEC=$HERE/fake-pkexec.sh FAKE_PKEXEC_LOG=$PKLOG "$@" \
-        "SRS_TEST_CPW_SCRIPT=$TMP/script-$tag" "SRS_TEST_CPW_LOG=$TMP/gui-$tag.log" timeout 300 "$GUI" --gui-new --gui-open=cputune >"$TMP/gui-$tag.out" 2>&1 & GPID=$!
+        "SRS_TEST_CPW_SCRIPT=$TMP/script-$tag" "SRS_TEST_CPW_LOG=$TMP/gui-$tag.log" timeout 300 "$GUI" --gui-new --gui-open="${CW_OPEN:-cputune}" >"$TMP/gui-$tag.out" 2>&1 & GPID=$!
     for i in $(seq 1 120); do [ -s "$TMP/gui-$tag.log" ] && return 0; kill -0 "$GPID" 2>/dev/null || break; sleep 0.25; done
     bad "$tag: the CPU Tuning window never ran D's script (no pages, or the window ended)"
     kill -9 "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null; GPID=
@@ -194,6 +195,392 @@ hasnt() { grep -qF -- "$2" "$1" && { bad "$3 ('$2' is there)"; sed 's/^/        
 is() { [ "$1" = "$2" ] && ok "$3" || bad "$3 (got \"$1\", want \"$2\")"; }
 waitfor() { local i; for i in $(seq 1 $(( ${3:-15} * 5 ))); do grep -qF -- "$2" "$1" 2>/dev/null && return 0; sleep 0.2; done; return 1; }
 script() { cat >|"$TMP/script-$1"; }
+
+# ======================================================================================================================
+# chain D Task 14: the Curve Optimizer page (cpw_co_gui.c): the per-core table and "Check this CO". CW_GUI_ONLY=co runs only these cases.
+fakeco_core() { awk -v m="0x00$1""00000" -v v="$2" '$1 == m { $2 = v } { print }' "$SMU/fake_co" >|"$SMU/fake_co.new" && mv "$SMU/fake_co.new" "$SMU/fake_co"; }
+cosets() { grep 'set core-mask' "$LOG" | sed -E 's/.*set core-mask (0x[0-9A-F]+) co (-?[0-9]+).*/\1 \2/'; }
+masks() { cosets | awk '{print $1}' | sort -u | tr '\n' ' '; }
+CCREC=$XDG_STATE_HOME/srs/core-cycler-run.json; CKREC=$XDG_STATE_HOME/srs/cpu-check-run.json
+co_cases() {
+echo "== co-table: 8 rows at the start values; core 3 to -12 + Apply: one set, the bar says 'core 3 CO -12'"
+fresh; rm -f "$CCREC" "$CKREC"
+script ct <<'EOF'
+wait-view 30
+wait-co 30
+pause 1000
+mark t0
+dump
+co 3 -12
+co-press apply
+wait-open 60
+wait-idle 30
+pause 1200
+mark t1
+dump
+back
+wait-closed 60
+quit
+EOF
+gui ct
+blk "$TMP/gui-ct.log" t0 >"$TMP/t0"; blk "$TMP/gui-ct.log" t1 >"$TMP/t1"
+is "$(grep -cE '^co row [0-7]: start -10 \| now -10 \| set -10 \| \| input' "$TMP/t0")" 8 "8 rows, each at its start value -10, each an input"
+has "$TMP/t0" "co-range: (-30 .. 0)" "the range from the service: the session floor -30 to 0"
+has "$TMP/t0" "co-apply: enabled" "Apply can be pressed"
+has "$TMP/t1" "core 3 CO -12" "after Apply the bar says core 3 CO -12"
+has "$TMP/t1" "co row 3: start -10 | now -12 |" "  ... and the table: core 3 now -12"
+is "$(cosets | tr '\n' ' ')" "0x00300000 -12 0x00300000 -10 " "the made-up SMU: one set (core 3 -12), then the return (-10)"
+is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "every core back at -10"
+
+echo "== co-positive-cell: typing 3 shows the refusal; nothing is sent"
+fresh
+script cp <<'EOF'
+wait-view 30
+wait-co 30
+pause 1000
+co 2 3
+co-press apply
+pause 1500
+mark p1
+dump
+quit
+EOF
+gui cp
+blk "$TMP/gui-cp.log" p1 >"$TMP/p1"
+has "$TMP/p1" "co row 2: start -10 | now -10 | set 3 | SRS never sets a CO above 0 |" "core 2 at 3: the cell says SRS never sets a CO above 0"
+has "$TMP/p1" "co-note: Not sent - core 2: SRS never sets a CO above 0" "  ... Apply sends nothing, and says why"
+is "$(cosets | grep -c .)" 0 "  ... no CO set in the made-up SMU's log"
+no_session && ok "  ... no session begun" || bad "  ... a session was begun"
+
+echo "== co-positive-start (L2): a core whose start value is +2 accepts +2 (its own start value, the return of that core); +3 is refused"
+fresh; fakeco_core 5 2
+script cq <<'EOF'
+wait-view 30
+wait-co 30
+pause 1000
+mark q0
+dump
+co 5 2
+pause 300
+mark q1
+dump
+co 5 3
+pause 300
+mark q2
+dump
+co-press apply
+pause 1500
+mark q3
+dump
+quit
+EOF
+gui cq
+for m in q0 q1 q2 q3; do blk "$TMP/gui-cq.log" $m >"$TMP/$m"; done
+has "$TMP/q0" "co row 5: start 2 | now 2 | set 2 | |" "core 5 starts at +2 (the made-up SMU)"
+has "$TMP/q1" "co row 5: start 2 | now 2 | set 2 | | input" "+2 typed in core 5: accepted (its own start value)"
+has "$TMP/q2" "co row 5: start 2 | now 2 | set 3 | SRS never sets a CO above 0 |" "+3 in core 5: refused in the cell"
+has "$TMP/q3" "co-note: Not sent - core 5: SRS never sets a CO above 0" "  ... Apply sends nothing"
+is "$(cosets | grep -c .)" 0 "  ... no CO set"
+
+echo "== co-floor-cell: -31 with the floor -30 shows 'lowest -30 (the administrator's limit)'; a core's own start value below the floor is accepted"
+fresh; fakeco_core 6 -40
+script cf <<'EOF'
+wait-view 30
+wait-co 30
+pause 1000
+co 1 -31
+co 6 -40
+pause 300
+mark f1
+dump
+co-press apply
+pause 1500
+mark f2
+dump
+quit
+EOF
+gui cf
+blk "$TMP/gui-cf.log" f1 >"$TMP/f1"; blk "$TMP/gui-cf.log" f2 >"$TMP/f2"
+has "$TMP/f1" "co row 1: start -10 | now -10 | set -31 | lowest -30 (the administrator's limit) |" "core 1 at -31: lowest -30 (the administrator's limit)"
+has "$TMP/f1" "co row 6: start -40 | now -40 | set -40 | |" "core 6 starts at -40 (below the floor): its own start value is accepted"
+has "$TMP/f2" "co-note: Not sent - core 1: lowest -30 (the administrator's limit)" "  ... Apply sends nothing, and says why"
+is "$(cosets | grep -c .)" 0 "  ... no CO set"
+
+echo "== co-order: core 0 -5 (from -10) and core 1 -20: core 0 (toward 0) is written first"
+fresh
+script co <<'EOF'
+wait-view 30
+wait-co 30
+pause 1000
+co 1 -20
+co 0 -5
+co-press apply
+wait-open 60
+wait-idle 30
+pause 1200
+mark o1
+dump
+back
+wait-closed 60
+quit
+EOF
+gui co
+has "$TMP/gui-co.log" "core 0 CO -5, core 1 CO -20" "the bar: core 0 CO -5, core 1 CO -20"
+is "$(cosets | head -2 | tr '\n' ' ')" "0x00000000 -5 0x00100000 -20 " "the made-up SMU: core 0 -5 first (toward 0), then core 1 -20"
+is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "  ... every core back after Back to BIOS values"
+
+echo "== check-this-co: C's clock-stretch check, then the Core Cycler's Standard set on core 3 (1 s loads); the session stays open, nothing else is written"
+fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"
+script ck <<'EOF'
+wait-view 30
+wait-co 30
+pause 1000
+co 3 -12
+co-press apply
+wait-open 60
+wait-idle 30
+pause 1200
+mark k0
+dump
+co-press check
+wait-dialog-title Check this CO 30
+mark k0d
+dialog
+dialog-press Start
+wait-check-phase stretch 30
+mark k1
+dump
+wait-check-phase cycler 90
+pause 1200
+mark k2
+dump
+wait-check-done 120
+pause 1200
+mark k3
+dump
+back
+wait-closed 60
+quit
+EOF
+gui ck SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
+for m in k0 k0d k1 k2 k3; do blk "$TMP/gui-ck.log" $m >"$TMP/$m"; done
+has "$TMP/k0" "co row 3: start -10 | now -12 | set -12 | | input | tick on" "the tick: core 3 (its value differs from its start value) is ticked"
+has "$TMP/k0" "co row 0: start -10 | now -10 | set -10 | | input | tick off" "  ... core 0 is not"
+has "$TMP/k0d" "text: Check this CO on core 3" "the question names the cores"
+has "$TMP/k1" "co-run: stretch" "C's clock-stretch check runs first"
+has "$TMP/k1" "checks running: 1" "  ... and C's Checks tab shows a check running"
+has "$TMP/k1" "co-apply: greyed" "  ... Apply is greyed during it"
+has "$TMP/k2" "co-run: cycler" "then the Core Cycler's Standard set"
+has "$TMP/k2" "co-apply: greyed" "  ... Apply is greyed during it"
+has "$TMP/k2" "co-check: greyed" "  ... and Check this CO"
+has "$TMP/k2" "session: open" "  ... the session is open during the run"
+has "$TMP/k3" "co-run: none" "the run ended"
+has "$TMP/k3" "co-status: Check this CO on core 3: clock stretch: core 3 " "the verdict: clock stretch per core"
+has "$TMP/k3" "; Core Cycler Standard: core 3 passed" "  ... then the Core Cycler's verdict"
+has "$TMP/k3" "session: open" "the session is still open after the run"
+has "$TMP/k3" "core 3 CO -12" "  ... with core 3 at -12"
+has "$TMP/k3" "co-apply: enabled" "  ... and Apply can be pressed again"
+grep -q '"stretch"' "$CKREC" 2>/dev/null && ok "cpu-check-run.json has the stretch result" || bad "cpu-check-run.json: $(head -c 300 "$CKREC" 2>/dev/null)"
+grep -q '"state":"done"' "$CCREC" 2>/dev/null && ok "core-cycler-run.json: done" || bad "core-cycler-run.json: $(head -c 300 "$CCREC" 2>/dev/null)"
+grep -q '"preset":1' "$CCREC" 2>/dev/null && ok "  ... the Standard preset" || bad "  ... preset: $(grep -o '"preset":[0-9]*' "$CCREC")"
+is "$(masks)" "0x00300000 " "no other core was written (only core 3: -12 and its return)"
+is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "every core back after Back to BIOS values"
+[ -s "$SRS_TEST_BENCH_LOCK" ] && bad "bench.lock still there: $(cat "$SRS_TEST_BENCH_LOCK")" || ok "bench.lock let go after the run"
+
+echo "== check-this-co-gates (M8): during the run Stress & Burnin's Start is greyed naming the load; C's Checks tab shows the check; bench.lock is held"
+fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"
+script cg <<EOF
+wait-view 30
+wait-co 30
+pause 1000
+co-tick 0 on
+co-tick 1 on
+co-tick 2 on
+co-tick 3 on
+co-press check
+wait-dialog-title Check this CO 30
+dialog-press Start
+wait-check-phase stretch 30
+pause 2500
+mark g1
+dump
+touch $TMP/go-cg1
+wait-check-phase cycler 90
+pause 2500
+mark g2
+dump
+touch $TMP/go-cg2
+wait-check-done 180
+pause 1500
+quit
+EOF
+CW_OPEN=stressburn,cputune start cg SRS_TEST_BENCH_AUTO=none SRS_TEST_TERMS_ANSWER=agree SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
+for _ in $(seq 1 600); do [ -e "$TMP/go-cg1" ] && break; sleep 0.1; done
+bl1=$(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null); gl1=$(grep "SRS-TEST: gate stressburn" "$TMP/gui-cg.out" | tail -1)
+for _ in $(seq 1 900); do [ -e "$TMP/go-cg2" ] && break; sleep 0.1; done
+bl2=$(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null); gl2=$(grep "SRS-TEST: gate stressburn" "$TMP/gui-cg.out" | tail -1)
+finish cg
+blk "$TMP/gui-cg.log" g1 >"$TMP/g1"; blk "$TMP/gui-cg.log" g2 >"$TMP/g2"
+has "$TMP/g1" "co-run: stretch" "(the stretch check of 4 cores runs)"
+has "$TMP/g1" "checks running: 1" "C's Checks tab shows a check running"
+[[ "$gl1" == *"start=0"* && "$gl1" == *"CPU check is going"* ]] && ok "during the stretch check: Stress & Burnin's Start is greyed, naming a CPU check" || bad "Stress & Burnin during the stretch check: ${gl1:-no gate line}"
+[[ "$bl1" == *"Check this CO"* ]] && ok "  ... bench.lock is held by the run (after more than 2 s of it)" || bad "  ... bench.lock: '$bl1'"
+has "$TMP/g2" "co-run: cycler" "(the Core Cycler part runs)"
+[[ "$gl2" == *"start=0"* && "$gl2" == *"Core Cycler"* ]] && ok "during the Core Cycler part: Stress & Burnin's Start is greyed, naming the Core Cycler" || bad "Stress & Burnin during the Core Cycler part: ${gl2:-no gate line}"
+[[ "$bl2" == *"Check this CO"* ]] && ok "  ... bench.lock still held" || bad "  ... bench.lock: '$bl2'"
+is "$(cosets | grep -c .)" 0 "the check wrote nothing"
+
+echo "== check-this-co-sigterm (M8): SIGTERM during the run stops it within 2 s, its record says stopped, the start values are back"
+fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"
+script cs <<EOF
+wait-view 30
+wait-co 30
+pause 1000
+co 3 -12
+co-press apply
+wait-open 60
+wait-idle 30
+pause 1000
+co-tick 0 on
+co-press check
+wait-dialog-title Check this CO 30
+dialog-press Start
+wait-check-phase cycler 90
+touch $TMP/go-cs
+pause 60000
+EOF
+start cs SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
+for _ in $(seq 1 900); do [ -e "$TMP/go-cs" ] && break; sleep 0.1; done
+pid=$(srs_pid); t0=$(date +%s%N); [ -n "$pid" ] && kill -TERM "$pid"
+st=""; for _ in $(seq 1 100); do grep -q '"state":"stopped"' "$CCREC" 2>/dev/null && { st=$(( ($(date +%s%N) - t0) / 1000000 )); break; }; sleep 0.02; done
+wait "$GPID" 2>/dev/null; GPID=
+srs_glib_check "$TMP/gui-cs.out" "check-sigterm" || fail=1
+[ -n "$st" ] && [ "$st" -le 2000 ] && ok "SIGTERM: the Core Cycler record says stopped after $st ms (at most 2 s)" || bad "SIGTERM: core-cycler-run.json '${st:-never}' ms: $(head -c 200 "$CCREC" 2>/dev/null)"
+has "$TMP/gui-cs.out" "SRS-TEST: cpu writes: shutdown done" "  ... D's shutdown ran"
+is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "  ... the session's start values are back"
+no_session && ok "  ... no session in status" || bad "  ... a session is still open"
+lock_free && ok "  ... cpu-write.lock is free" || bad "  ... cpu-write.lock still held"
+[ -s "$SRS_TEST_BENCH_LOCK" ] && bad "  ... bench.lock still there: $(cat "$SRS_TEST_BENCH_LOCK")" || ok "  ... bench.lock let go"
+
+echo "== check-this-co-close: the close button during the Core Cycler part asks Stop it / Keep running; Keep stays, Stop stops it and closes"
+fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"
+script cw <<'EOF'
+wait-view 30
+wait-co 30
+pause 1000
+co 3 -12
+co-press apply
+wait-open 60
+wait-idle 30
+pause 1000
+co-tick 0 on
+co-press check
+wait-dialog-title Check this CO 30
+dialog-press Start
+wait-check-phase cycler 90
+co-closewin
+wait-dialog-title Check this CO is still running 30
+mark w1
+dialog
+dialog-press Keep
+pause 1000
+mark w2
+dump
+co-closewin
+wait-dialog-title Check this CO is still running 30
+dialog-press Stop
+wait-note Back to BIOS values 60
+pause 1000
+mark w3
+dump
+quit
+EOF
+gui cw SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
+for m in w1 w2 w3; do blk "$TMP/gui-cw.log" $m >"$TMP/$m"; done
+has "$TMP/w1" "text: Stop it and close the window, or keep it running and stay here?" "the close button asks Stop it / Keep running"
+has "$TMP/w2" "window: open" "Keep running: the window stays"
+has "$TMP/w2" "co-run: cycler" "  ... and the run goes on"
+has "$TMP/w3" "window: (none)" "Stop it: the window closes"
+grep -q '"state":"stopped"' "$CCREC" 2>/dev/null && ok "  ... the Core Cycler record says stopped" || bad "  ... core-cycler-run.json: $(head -c 200 "$CCREC" 2>/dev/null)"
+is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "  ... and the start values are back"
+[ -s "$SRS_TEST_BENCH_LOCK" ] && bad "  ... bench.lock still there: $(cat "$SRS_TEST_BENCH_LOCK")" || ok "  ... bench.lock let go"
+
+echo "== check-this-co-ask: another process holds bench.lock: C's CPK_ASK makes the window ask; No starts nothing"
+fresh; rm -f "$CCREC" "$CKREC"; sleep 120 & K=$!
+echo "$K Crypto Benchmark" >|"$SRS_TEST_BENCH_LOCK"
+script ca <<'EOF'
+wait-view 30
+wait-co 30
+pause 1000
+co-tick 3 on
+co-press check
+wait-dialog-title Check this CO 30
+dialog-press Start
+wait-dialog-title Another load is running 30
+mark a1
+dialog
+dialog-press No
+wait-idle 30
+pause 1000
+mark a2
+dump
+quit
+EOF
+gui ca SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1
+blk "$TMP/gui-ca.log" a1 >"$TMP/a1"; blk "$TMP/gui-ca.log" a2 >"$TMP/a2"
+has "$TMP/a1" "Crypto Benchmark" "the question names the other load (C's CPK_ASK words)"
+has "$TMP/a1" "Start the check anyway?" "  ... and asks"
+has "$TMP/a2" "co-status: Not started" "No: not started"
+has "$TMP/a2" "co-run: none" "  ... nothing runs"
+[ -e "$CKREC" ] && bad "  ... cpu-check-run.json was written" || ok "  ... no CPU check record"
+[ -e "$CCREC" ] && bad "  ... core-cycler-run.json was written" || ok "  ... no Core Cycler record"
+grep -q "^$K Crypto Benchmark" "$SRS_TEST_BENCH_LOCK" && ok "  ... bench.lock is still the other process's" || bad "  ... bench.lock: $(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null)"
+unhold; rm -f "$SRS_TEST_BENCH_LOCK"
+
+echo "== greyed-during-search: a held co-search.lock greys the table with the helper's words"
+fresh
+holdlock "$XDG_STATE_HOME/srs/co-search.lock" "co-search"
+script cl <<'EOF'
+wait-view 30
+wait-co 30
+pause 2500
+dump
+quit
+EOF
+gui cl
+unhold; rm -f "$XDG_STATE_HOME/srs/co-search.lock"
+has "$TMP/gui-cl.log" "co-reason: Change CPU settings between tests: a CO search is going in this or another SRS window" "the reason line: the load gate's words (a CO search)"
+has "$TMP/gui-cl.log" "co row 3: start -10 | now -10 | set -10 | | greyed" "  ... the cells are greyed"
+has "$TMP/gui-cl.log" "co-apply: greyed" "  ... Apply is greyed"
+has "$TMP/gui-cl.log" "co-check: greyed" "  ... Check this CO is greyed (a CPU check cannot run beside a CO search)"
+
+echo "== open-co-search: C's button on the Curve Optimizer tab switches to the CO Search tab of Benchmarks & Stress (no second search UI)"
+# (it ends by SIGTERM, not by the script's quit: destroying SRS's main window after its CO Search tab was opened while the CPU Tuning window is
+# up logs Gtk-CRITICAL gtk_widget_get_visible in that window's dispose, also on 763aa68 with --gui-open=cputune,co-search - not this page)
+fresh
+script cx <<EOF
+wait-view 30
+pause 1000
+mark x0
+dump
+co-press open-co-search
+pause 2000
+mark x1
+dump
+touch $TMP/go-cx
+pause 60000
+EOF
+start cx
+for _ in $(seq 1 300); do [ -e "$TMP/go-cx" ] && break; sleep 0.1; done
+pid=$(srs_pid); [ -n "$pid" ] && kill -TERM "$pid"
+wait "$GPID" 2>/dev/null; GPID=
+srs_glib_check "$TMP/gui-cx.out" "cx" || fail=1
+blk "$TMP/gui-cx.log" x0 >"$TMP/x0"; blk "$TMP/gui-cx.log" x1 >"$TMP/x1"
+has "$TMP/x0" "co-search-button: Open CO Search" "C's 'Open CO Search' button is on the tab"
+is "$(grep -c '^co-search-ui:' "$TMP/x0")" 0 "  ... and D adds no search controls of its own"
+has "$TMP/x1" "main: bench | tab 4 CO Search" "pressing it shows Benchmarks & Stress, tab 4: CO Search"
+}
+if [ "${CW_GUI_ONLY:-}" = co ]; then co_cases; srs_rt_check || fail=1; [ $fail = 0 ] && echo "cpu-write-gui: ALL OK" || echo "cpu-write-gui: FAILED"; exit $fail; fi
 
 # ======================================================================================================================
 echo "== limits-page, no-double-limits (M6), shown-only (M9), width: the shipped window (C's window with D's pages)"
@@ -1034,6 +1421,8 @@ finish le
 blk "$TMP/gui-le.log" l1 >"$TMP/l1"
 has "$TMP/l1" "note: Not started - the session could not be ended before a new one" "the failed end is said"
 is "$(lsetl | grep -c 'ppt 80')" 0 "  ... PPT 80 was never written"
+
+co_cases
 
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "cpu-write-gui: ALL OK" || echo "cpu-write-gui: FAILED"
