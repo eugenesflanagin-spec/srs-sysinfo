@@ -57,6 +57,7 @@ export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD
 export SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent
 export SRS_TEST_BENCH_LOCK=$TMP/bench.lock SRS_TEST_CPUTUNE_MINUTE_S=1 SRS_TEST_CPUTUNE_HB_MS=1000 SRS_TEST_CPUSEE_PM_MIN_MS=0
 export SRS_TEST_CPUTUNE_KMSG=$KM SRS_TEST_CPUTUNE_KMSG_KEPT=$KK SRS_TEST_CPUTUNE_QUIET_MS=4000
+export SRS_BASE_CLOCK_MHZ=104   # (fix round 1, I-3) the base clock is made up too: never the real PC's TSC, cpuinfo or acpi_cppc
 V=$("$SBIN" --cpu-agreement-version)   # IR-4: never a literal
 [ -n "$V" ] || { echo "ABORT: the service did not say its CPU agreement version"; exit 2; }
 printf 'allowed_uids = %s\n' "$(id -u)" >| "$CONF"; chmod 644 "$CONF"
@@ -523,12 +524,35 @@ has "$TMP/gui-gr3.log" "apply-limits: greyed" "  ... Apply limits greyed"
 fresh; stopsvc; conf none; svc
 gdump gr4 SRS_TEST_PKEXEC=
 has "$TMP/gui-gr4.log" "gate limits: Changes are greyed: SRS's service has not been given the administrator's acceptance of the CPU agreement yet, and pkexec is not installed to ask for it. In a terminal: sudo /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=$V" "no administrator acceptance and no pkexec: greyed, with how to give it"
-fresh; ini none
-gdump gr5
-has "$TMP/gui-gr5.log" "lim-info: Apply asks you to accept the CPU agreement (version $V) first." "no agreement: its line (Apply asks; as the CO Search tab)"
-fresh; ini old
-gdump gr6
-has "$TMP/gui-gr6.log" "lim-info: Apply asks you to accept the CPU agreement (version $V) first." "a v1 agreement counts as none: its line"
+agdecline() { script "$1" <<'EOF'
+wait-view 30
+pause 1500
+mark a0
+dump
+set PPT 80
+press apply-limits
+wait-dialog 30
+mark a1
+dialog
+dialog-press Cancel
+wait-idle 30
+mark a2
+dump
+quit
+EOF
+gui "$1"; }
+for k in "gr5|none|no agreement" "gr6|old|a v1 agreement (it counts as none)"; do
+    tg=${k%%|*}; r=${k#*|}; how=${r%%|*}; wh=${r#*|}
+    fresh; ini "$how"
+    agdecline "$tg"
+    blk "$TMP/gui-$tg.log" a0 >"$TMP/$tg-0"; blk "$TMP/gui-$tg.log" a1 >"$TMP/$tg-1"; blk "$TMP/gui-$tg.log" a2 >"$TMP/$tg-2"
+    has "$TMP/$tg-0" "lim-info: Apply asks you to accept the CPU agreement (version $V) first." "$wh: its line (ruling: Apply asks, as the CO Search tab)"
+    has "$TMP/$tg-0" "apply-limits: enabled" "  ... Apply is enabled"
+    has "$TMP/$tg-1" "dialog: Unlock CPU changes" "  ... pressing it opens the agreement dialog"
+    has "$TMP/$tg-2" "note: Not started - the CPU agreement was not accepted." "  ... declining it: not started"
+    is "$(lsets)" 0 "  ... no limit written"; is "$(cfw)" 0 "  ... no cpufreq write"
+    no_session && ok "  ... no session begun" || bad "  ... a session was begun"
+done
 fresh nopm
 script gr7 <<'EOF'
 wait-view 30
@@ -902,6 +926,114 @@ hasnt "$TMP/gui-nr2.log" "dialog: The CPU still holds test values" "  ... the CO
 grep -q "chose to keep the current PBO limits as the start values (accept_current_limits)" "$TMP/daemon.log" && ok "  ... the limits answer sends accept_current_limits" || bad "no accept_current_limits in the service's log"
 is "$(lsetl | head -1)" "ppt 80" "  ... PPT 80 was written after the answer"
 is "$(pmv ppt)" 120 "  ... and the end put back the present value kept as the start value (120)"
+
+# ======================================================================================================================
+echo "== (fix round 1, I-3) highest clock: all cores, the real MHz at the made-up 104 MHz base clock, the cpufreq write and the return"
+fresh
+script mx <<'EOF'
+wait-view 30
+pause 1500
+mark x0
+dump
+maxall 4500
+pause 300
+mark x1
+dump
+press apply-boost
+wait-note Set every core's highest clock 4500 MHz 60
+mark x2
+dump
+back
+wait-closed 60
+quit
+EOF
+gui mx
+L=$TMP/gui-mx.log
+blk "$L" x0 >"$TMP/x0"; blk "$L" x1 >"$TMP/x1"; blk "$L" x2 >"$TMP/x2"
+has "$TMP/x0" "max: 5053 | MHz (about 5255 MHz at your 104 MHz base clock)" "the brief's line: [5053] MHz (about 5255 MHz at your 104 MHz base clock)"
+has "$TMP/x1" "max: 4500 | MHz (about 4680 MHz at your 104 MHz base clock)" "  ... and it follows the value (4500 kernel MHz = 4680 real MHz)"
+has "$TMP/x2" "core 0 highest clock 4500 MHz" "the bar names the change"
+[ "$(grep -c 'scaling_max_freq	4500000' "$LOG")" -ge 1 ] && ok "the made-up cpufreq tree got 4500000 kHz" || bad "no 4500000 write: $(grep scaling_max_freq "$LOG" | head -3)"
+is "$(for p in $(seq 0 15); do rd policy$p/scaling_max_freq; done | sort -u | tr '\n' ' ')" "5053000 " "after Back to BIOS values every highest clock is 5053000 again"
+
+# ======================================================================================================================
+echo "== (fix round 1, I-1) a change that waits (here: the machine-check wait after a question) never begins after the window closes or SIGTERM"
+qstop() {   # qstop TAG close|sigterm
+    fresh; mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
+    script "$1" <<EOF
+wait-view 30
+pause 1500
+set PPT 80
+press apply-limits
+wait-dialog-title Another SMU program 30
+touch $TMP/go-$1
+wait-file $TMP/go-$1b 30
+dialog-press Carry on
+pause 800
+$([ "$2" = close ] && echo close || echo "touch $TMP/go-$1c")
+pause $([ "$2" = close ] && echo 6000 || echo 60000)
+dump
+quit
+EOF
+    start "$1"
+    for _ in $(seq 1 300); do [ -e "$TMP/go-$1" ] && break; sleep 0.1; done
+    mceline 0 >>"$KM"; touch "$TMP/go-$1b"
+    if [ "$2" = sigterm ]; then
+        for _ in $(seq 1 300); do [ -e "$TMP/go-$1c" ] && break; sleep 0.1; done
+        kill -TERM "$(srs_pid)"; wait "$GPID" 2>/dev/null; GPID=
+        srs_glib_check "$TMP/gui-$1.out" "$1" || fail=1
+    else finish "$1"; fi
+    sleep 5   # (the made-up quiet wait is 4 s: a change that went on would have written by now)
+    is "$(lsets)" 0 "$2 while the change waited: no limit written"
+    grep -qE 'CPU (CO|boost|limits) return \(' "$TMP/daemon.log" && bad "  ... a session was begun (the service returned one): $(grep -E 'return \(' "$TMP/daemon.log" | head -2)" || ok "  ... no session was begun (the service returned none)"
+    no_session && ok "  ... no session in status" || bad "  ... a session is open"
+    lock_free && ok "  ... cpu-write.lock is free" || bad "  ... cpu-write.lock still held"
+    rm -rf "$R/proc/4242"
+}
+qstop qs1 close
+qstop qs2 sigterm
+
+# ======================================================================================================================
+echo "== (fix round 1, I-2) the end before a new begin fails (the service lost the session): the lock is not stranded"
+fresh
+"$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune set-limits --ppt 120 --yes </dev/null >"$TMP/hl.out" 2>&1 & P=$!
+waitfor "$TMP/hl.out" "Holding these values" 60 || bad "the limits hold did not start: $(cat "$TMP/hl.out")"
+kill -9 "$P"; wait "$P" 2>/dev/null; P=
+kill -9 "$DPID"; wait "$DPID" 2>/dev/null; DPID=
+printf '0123abcd-4567-89ab-cdef-000000004270\n' >"$R/proc/sys/kernel/random/boot_id"   # kexec: PPT still reads 120
+svc
+script le <<EOF
+wait-view 30
+pause 1500
+set PPT 80
+press apply-limits
+wait-dialog-title An earlier session 60
+dialog-press Go on
+wait-dialog-title The limits still hold test values 60
+touch $TMP/go-le
+wait-file $TMP/go-le2 60
+dialog-press Keep
+wait-idle 120
+pause 1500
+mark l1
+dump
+touch $TMP/go-le3
+wait-file $TMP/go-le4 90
+quit
+EOF
+start le
+for _ in $(seq 1 600); do [ -e "$TMP/go-le" ] && break; sleep 0.1; done
+stopsvc; rm -rf "$ST"; mkdir -p "$ST"; chmod 700 "$ST"; svc   # a new service that knows no session: the end answers no-session
+touch "$TMP/go-le2"
+for _ in $(seq 1 1500); do [ -e "$TMP/go-le3" ] && break; sleep 0.1; done
+lock_free && ok "while the window is still open: cpu-write.lock is not stranded" || bad "while the window is open: cpu-write.lock still held"
+out=$(timeout 60 "$SRS" cpu-tune set-boost --boost off --yes --for 1 </dev/null 2>&1)
+grep -qF "another SRS window or command holds a live CPU session" <<<"$out" && bad "the CLI is locked out: $out" || ok "  ... the command line can begin a session again"
+touch "$TMP/go-le4"
+finish le
+blk "$TMP/gui-le.log" l1 >"$TMP/l1"
+has "$TMP/l1" "note: Not started - the session could not be ended before a new one" "the failed end is said"
+is "$(lsetl | grep -c 'ppt 80')" 0 "  ... PPT 80 was never written"
 
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "cpu-write-gui: ALL OK" || echo "cpu-write-gui: FAILED"

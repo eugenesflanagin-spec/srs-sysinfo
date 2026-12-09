@@ -12455,9 +12455,9 @@ installed, another SRS load is running ("Change CPU settings between
 tests"), or another SRS window or command holds live changes. Back to
 BIOS values is never greyed for your own changes.</p>
 <p><strong>If SRS stops answering.</strong> The window tells SRS's
-service every second that it is still there. If the window hangs or is
-killed, the service puts the start values back by itself within about 20
-seconds. SIGTERM, SIGHUP and SIGINT end the changes first.</p>
+service every 5 seconds that it is still there. If the window hangs or
+is killed, the service puts the start values back by itself within about
+20 seconds. SIGTERM, SIGHUP and SIGINT end the changes first.</p>
 <h4 id="user-guide--9275-curve-optimizer">9.27.5 Curve Optimizer</h4>
 <p>The Curve Optimizer value of every core, read from the CPU by SRS's
 GPU service (the same read as the Per core tab and the Core Cycler, <a

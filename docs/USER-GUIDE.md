@@ -6603,7 +6603,7 @@ so both say "not read". AMD is expected to lock the boost clock on X3D CPUs; SRS
 the administrator's acceptance is missing and pkexec is not installed, another SRS load is running ("Change CPU settings between tests"),
 or another SRS window or command holds live changes. Back to BIOS values is never greyed for your own changes.
 
-**If SRS stops answering.** The window tells SRS's service every second that it is still there. If the window hangs or is killed, the
+**If SRS stops answering.** The window tells SRS's service every 5 seconds that it is still there. If the window hangs or is killed, the
 service puts the start values back by itself within about 20 seconds. SIGTERM, SIGHUP and SIGINT end the changes first.
 
 #### 9.27.5 Curve Optimizer

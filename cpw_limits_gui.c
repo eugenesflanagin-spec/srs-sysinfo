@@ -88,7 +88,16 @@ static int bounds(int i, int *lo, int *hi)
 }
 
 static void on_spin(GtkSpinButton *s, gpointer d) { (void)s; if (!L.filling) L.edited[GPOINTER_TO_INT(d)] = 1; }
-static void on_max(GtkSpinButton *s, gpointer d) { (void)s; (void)d; if (!L.filling) L.max_edited = 1; }
+static void max_note(void)
+{
+    const cpw_view *v = cpw_view_get();
+    char t[160];
+    int n = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(L.max_spin));
+    if (n > 0 && v->ratio > 0) snprintf(t, sizeof t, "MHz (about %.0f MHz at your %.0f MHz base clock)", n * v->ratio, 100 * v->ratio);
+    else snprintf(t, sizeof t, "MHz");
+    gtk_label_set_text(GTK_LABEL(L.max_note), t);
+}
+static void on_max(GtkSpinButton *s, gpointer d) { (void)s; (void)d; if (!L.filling) L.max_edited = 1; max_note(); }   /* the real MHz follows the value at once */
 static void on_boost(GtkToggleButton *b, gpointer d) { (void)b; (void)d; if (!L.filling) L.boost_edited = 1; }
 static void on_epp(GtkComboBox *c, gpointer d) { (void)c; (void)d; if (!L.filling) L.epp_edited = 1; }
 
@@ -304,7 +313,7 @@ void cpwl_refresh(void)
     const cpw_view *v = cpw_view_get();
     const char *gl, *gb;
     char t[900];
-    int i, greyed, any_range = 1, lo, hi, n;
+    int i, greyed, any_range = 1, lo, hi;
     if (!L.page) return;
     L.filling = 1;
     if (v->open != L.was_open) { memset(L.edited, 0, sizeof L.edited); L.max_edited = L.boost_edited = L.epp_edited = 0; L.was_open = v->open; }
@@ -368,13 +377,11 @@ void cpwl_refresh(void)
         if (eg) snprintf(t, sizeof t, "(greyed: %s)", v->ps_ok && v->ps.epp_lock_gov ? "the 'performance' governor holds EPP at performance" : v->ps.epp_why[0] ? v->ps.epp_why : "EPP cannot be set now");
         else t[0] = 0;
         gtk_label_set_text(GTK_LABEL(L.epp_note), t);
+        /* (I-5 ruling) the highest clock's bounds come from the kernel's cpufreq files as this user reads them: the service exposes none, and checks every value */
         if (v->ps_ok && v->ps.n > 0 && v->ps.min_khz[0] > 0 && v->ps.top_khz[0] > 0) { mlo = (int)(v->ps.min_khz[0] / 1000); mhi = (int)(v->ps.top_khz[0] / 1000); }
         if (mhi > mlo) gtk_spin_button_set_range(GTK_SPIN_BUTTON(L.max_spin), mlo, mhi);
         if (!L.max_edited && m > 0) gtk_spin_button_set_value(GTK_SPIN_BUTTON(L.max_spin), m);
-        n = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(L.max_spin));
-        if (n > 0 && v->ratio > 0) snprintf(t, sizeof t, "MHz (about %.0f MHz at your %.0f MHz base clock)", n * v->ratio, 100 * v->ratio);
-        else snprintf(t, sizeof t, "MHz");
-        gtk_label_set_text(GTK_LABEL(L.max_note), t);
+        max_note();
         gtk_widget_set_sensitive(L.b_on, !gb[0]);
         gtk_widget_set_sensitive(L.b_off, !gb[0]);
         gtk_widget_set_sensitive(L.epp, !gb[0] && !eg);

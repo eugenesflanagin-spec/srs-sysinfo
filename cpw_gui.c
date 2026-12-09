@@ -320,8 +320,22 @@ static void job_end(void)
     accepted_cur = accepted_lim = 0;
 }
 
+/* (fix round 1, I-1 / M3) the change must not go on: SRS quits, its window closed, or Back to BIOS values (an END) is queued behind it.
+   Checked right before the begin and before every set, and in the quiet wait */
+static int stop_asked(const job_t *j)
+{
+    GList *l;
+    int stop;
+    g_mutex_lock(&W.mu);
+    stop = W.quit || !j || j->gen != W.win_gen;
+    for (l = W.q.head; l && !stop; l = l->next) if (((job_t *)l->data)->kind == J_END) stop = 1;
+    g_mutex_unlock(&W.mu);
+    return stop;
+}
+static const char *stop_words(void) { return "SRS is closing, the window closed, or Back to BIOS values was pressed"; }
+
 /* the machine-check quiet wait before a write (the heartbeat goes on). 0 = go on, -1 = not started */
-static int quiet_wait(void)
+static int quiet_wait(const job_t *j)
 {
     for (;;) {
         int left = ctune_quiet_left();
@@ -333,8 +347,8 @@ static int quiet_wait(void)
             add_carried("an unwatched kernel log");
             return 0;
         }
+        if (stop_asked(j)) return -1;
         g_mutex_lock(&W.mu);
-        if (W.quit) { g_mutex_unlock(&W.mu); return -1; }
         g_cond_wait_until(&W.cv, &W.mu, g_get_monotonic_time() + 500000);
         if (W.hb_due && S.open) { W.hb_due = 0; g_mutex_unlock(&W.mu); hb_now(); } else g_mutex_unlock(&W.mu);
     }
@@ -406,8 +420,9 @@ static int flow_begin(const job_t *j)
         snprintf(t, sizeof t, "%s\nChange CPU settings anyway?", why);
         if (!choice("Another load is running", t, "No", "Yes")) { say(0, "Not started - you chose not to change CPU settings now: %s", why); goto refused; }
     }
-    if (quiet_wait()) { say(0, "Not started - the machine-check wait was not passed."); goto refused; }
+    if (quiet_wait(j)) { say(0, "Not started - %s.", stop_asked(j) ? stop_words() : "the machine-check wait was not passed"); goto refused; }
     for (;;) {
+        if (stop_asked(j)) { say(0, "Not started - %s.", stop_words()); if (S.open) { end_session(); return -1; } goto refused; }
         rc = ctune_begin_accept_lim(&S, smu_ok ? ans_smu : NULL, 0, accepted_cur, accepted_lim);
         if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_SMU_TOOL && !asked_smu) {
             asked_smu = 1;
@@ -434,7 +449,7 @@ static int flow_begin(const job_t *j)
         if (rc == CTUNE_OK && j->what == K_BOOST && !S.boost_ok && S.boost_ask && !accepted_cur && !asked_b) {
             asked_b = 1;
             if (choice("Boost still holds test values", S.boost_why, "Cancel", "Keep them as start values")) {
-                if (ctune_end(&S) != 0) { say(1, "Not started - the session could not be ended before a new one: %s. Press Back to BIOS values.", S.msg); return -1; }
+                if (ctune_end(&S) != 0) { end_session(); say(1, "Not started - the session could not be ended before a new one: %s.%s", S.msg, S_locked ? " Press Back to BIOS values." : ""); return -1; }
                 accepted_cur = 1;
                 continue;
             }
@@ -442,7 +457,7 @@ static int flow_begin(const job_t *j)
         if (rc == CTUNE_OK && j->what == K_LIM && !S.lim_ok && S.lim_ask && !accepted_lim && !asked_l) {
             asked_l = 1;
             if (choice("The limits still hold test values", S.lim_why, "Cancel", "Keep them as start values")) {
-                if (ctune_end_wait(&S, ctune_return_wait_ms(&S)) != 0) { say(1, "Not started - the session could not be ended before a new one: %s. Press Back to BIOS values.", S.msg); return -1; }
+                if (ctune_end_wait(&S, ctune_return_wait_ms(&S)) != 0) { end_session(); say(1, "Not started - the session could not be ended before a new one: %s.%s", S.msg, S_locked ? " Press Back to BIOS values." : ""); return -1; }
                 accepted_lim = 1;   /* only the limits' own answer (accept_current_limits) */
                 continue;
             }
@@ -466,10 +481,33 @@ static int flow_begin(const job_t *j)
         localtime_r(&now, &tm);
         snprintf(Vw.since, sizeof Vw.since, "%02d:%02d", tm.tm_hour, tm.tm_min);
     }
+    post_view(NULL, 0);   /* (fix round 1, M1) the bar shows the session and Back while the first change is written */
     return 0;
 refused:
     if (!S.open) { ctune_write_unlock(); S_locked = 0; }
     return -1;
+}
+
+/* (fix round 1, M2) nothing of this session is changed yet */
+static int session_unchanged(void)
+{
+    int i;
+    if (!S.dinit) return 1;
+    if (S.v_cur.boost >= 0 || S.v_cur.epp[0]) return 0;
+    for (i = 0; i < CS_LIM_N; i++) if (S.v_cur.lim[i] >= 0) return 0;
+    for (i = 0; i < CT_MAX_CORES; i++) if (S.v_cur.co[i] != CS_CO_NONE || S.v_cur.max_mhz[i] >= 0) return 0;
+    return S.lim_touched == 0;
+}
+/* a change declined (or stopped) after the begin: a session with nothing changed yet is ended, so nothing is held */
+static void declined(void)
+{
+    if (S.open && session_unchanged()) {
+        char n[700];
+        snprintf(n, sizeof n, "%s", Vw.note);
+        end_session();
+        snprintf(Vw.note, sizeof Vw.note, "%s Nothing was changed, so the session was ended.", n);
+        post_view(NULL, 0);
+    }
 }
 
 static const char *rc_word(int rc)
@@ -498,11 +536,12 @@ static void do_lim(const job_t *j)
         if (cool[0]) {
             snprintf(t, sizeof t, "%s%s: CoolerControl controls your CPU fans. Higher limits make more heat; check that its CPU fan curve follows the CPU temperature.",
                      !strncmp(cool, "unknown", 7) ? "SRS could not check whether CoolerControl runs " : "", cool);
-            if (!choice("CoolerControl and a higher limit", t, "Cancel", "Carry on anyway")) { say(0, "%s was not sent - a limit raised while CoolerControl controls the fans.", what); return; }
+            if (!choice("CoolerControl and a higher limit", t, "Stop it myself first", "Carry on anyway")) { say(0, "%s was not sent - a limit raised while CoolerControl controls the fans.", what); declined(); return; }
             cool_ok = 1;
         }
     }
     for (;;) {
+        if (stop_asked(j)) { say(0, "%s was not sent - %s.", what, stop_words()); return; }
         rc = ctune_limits_set(&S, j->lim, ignore, &rb);   /* without ignore_smu_tool first: the question comes before EVERY limit change (M13) */
         if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_SMU_TOOL && !asked) {
             asked = 1;
@@ -510,6 +549,7 @@ static void do_lim(const job_t *j)
             snprintf(t, sizeof t, "Another SMU program is running (%s). A limit change while it runs can restart the PC at once. Stop it first, or carry on?", run[0] ? run : "another SMU program");
             if (choice("A limit change beside another SMU program", t, "Stop it myself first", "Carry on anyway")) { ignore = 1; add_carried(run[0] ? run : "another SMU program"); continue; }
             say(0, "%s was not sent - %s is running.", what, run[0] ? run : "another SMU program");
+            declined();
             return;
         }
         break;
@@ -532,6 +572,7 @@ static void do_boost(const job_t *j)
     if (j->epp[0]) snprintf(what + strlen(what), sizeof what - strlen(what), "%sEPP %s", what[0] ? ", " : "", j->epp);
     if (j->max_mhz > 0) snprintf(what + strlen(what), sizeof what - strlen(what), "%s%s highest clock %d MHz", what[0] ? ", " : "", j->core >= 0 ? "one core's" : "every core's", j->max_mhz);
     for (;;) {
+        if (stop_asked(j)) { say(0, "%s was not sent - %s.", what, stop_words()); return; }
         rc = ctune_boost_set(&S, j->boost, j->epp[0] ? j->epp : NULL, j->max_mhz, j->core, ignore, &rb);
         if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_PSTATE_TOOL && !asked) {
             asked = 1;
@@ -545,6 +586,7 @@ static void do_boost(const job_t *j)
                 continue;
             }
             say(0, "%s was not sent - you chose to stop %s yourself first.", what, pst[0] ? pst : "the other program");
+            declined();
             return;
         }
         break;
@@ -565,12 +607,16 @@ static void do_co(const job_t *j)
             if ((pass == 0) != (cur == CS_CO_NONE || v >= cur)) continue;
             snprintf(what, sizeof what, "Core %d CO %d", c, v);
             for (;;) {
+                if (stop_asked(j)) { say(0, "%s was not sent - %s.", what, stop_words()); return; }
                 rc = ctune_set(&S, c, v, ignore, &rb);
                 if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_SMU_TOOL && !asked) {
                     asked = 1;
                     ctune_tools(run, sizeof run, boot, sizeof boot);
                     if (run[0] && ctune_names_covered(run, ans_smu)) { ignore = 1; continue; }
                     if (choice("Another SMU program", S.msg, "Stop it myself first", "Carry on anyway")) { ignore = 1; add_carried(run[0] ? run : "another SMU program"); continue; }
+                    say(0, "%s was not sent - you chose to stop %s yourself first.", what, run[0] ? run : "the SMU program");
+                    declined();
+                    return;
                 }
                 break;
             }
@@ -583,6 +629,7 @@ static void do_co(const job_t *j)
 static void job_change(const job_t *j)
 {
     char why[400], t[500];
+    if (stop_asked(j)) { say(0, "Not started - %s.", stop_words()); return; }
     if (!S.open) {
         if (flow_begin(j)) return;
     } else {
@@ -591,7 +638,7 @@ static void job_change(const job_t *j)
             snprintf(t, sizeof t, "%s\nChange CPU settings anyway?", why);
             if (!choice("Another load is running", t, "No", "Yes")) { say(0, "Not sent - you chose not to change CPU settings now: %s", why); return; }
         }
-        if (quiet_wait()) { say(0, "Not sent - the machine-check wait was not passed."); return; }
+        if (quiet_wait(j)) { say(0, "Not sent - %s.", stop_asked(j) ? stop_words() : "the machine-check wait was not passed"); return; }
     }
     if (j->what == K_LIM) do_lim(j);
     else if (j->what == K_BOOST) do_boost(j);
@@ -728,6 +775,7 @@ static void post_view(const char *note, int red)
     vmsg *m = g_new0(vmsg, 1);
     if (note) { snprintf(Vw.note, sizeof Vw.note, "%s", note); Vw.note_red = red; }
     snprintf(Vw.choices, sizeof Vw.choices, "%s", carried);
+    Vw.locked = S_locked;
     m->v = Vw;
     m->s = S;
     m->open = S.open;
@@ -806,7 +854,7 @@ static void markup(GtkWidget *l, const char *color, const char *t)
 static void bar_refresh(bar_t *b)
 {
     char t[1200];
-    int held = V.open || (V.s.pub[0] && !V.s.returned && (V.s.open || V.s.returning));
+    int held = V.open || (V.s.pub[0] && !V.s.returned && (V.s.open || V.s.returning || V.locked));
     if (V.crash[0] && !dismissed) { markup(b->ban_text, "#c01c28", V.crash); gtk_widget_show_all(b->banner); }
     else gtk_widget_hide(b->banner);
     if (V.open) live_text(t, sizeof t);
@@ -961,7 +1009,17 @@ void cpw_shutdown(void)
     if (!W.th) return;
     g_mutex_lock(&W.mu);
     if (W.quit) { g_mutex_unlock(&W.mu); return; }
-    want = W.done_gen + 1 + (int)g_queue_get_length(&W.q);   /* every END already queued, and this one */
+    {   /* (fix round 1, I-1) a change not started yet is dropped: nothing new begins or is written once SRS quits */
+        GList *l, *nx;
+        int ends = 0;
+        for (l = W.q.head; l; l = nx) {
+            nx = l->next;
+            if (((job_t *)l->data)->kind == J_CHANGE) { g_free(l->data); g_queue_delete_link(&W.q, l); }
+            else if (((job_t *)l->data)->kind == J_END) ends++;
+        }
+        want = W.done_gen + 1 + ends;   /* every END already queued, and this one */
+    }
+    W.win_gen = 0;
     {
         job_t *j = g_new0(job_t, 1);
         j->kind = J_END;
