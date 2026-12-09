@@ -389,8 +389,8 @@ OpenFile=/dev/cpu/255/msr:msr255:read-only,graceful
 # gets the host's debugfs mount bound back in (Task 1 research, item 9). ec_sys is loaded only by srs-root --ec-sys load
 # (write_support=0; ProtectKernelModules= keeps this service from loading it) and unloaded again after use. SRS never writes the EC.
 # ==== chain D (4.0 CPU writes): the kernel's power files ====
-# This block adds cpufreq write paths and so overrides the older header lines "Capabilities: NONE ... writes only these files of an AMD card"
-# and "the CPU (but for the two ryzen_smu command files below)" for these files. srs-burnerd's CPU tuning session may change, and only
+# This block adds cpufreq write paths; the header lines "writes only the files listed in the ReadWritePaths= blocks below" and
+# "the CPU (but for the files the ReadWritePaths= blocks list)" cover it (IR-9, done on 4.0-dev). srs-burnerd's CPU tuning session may change, and only
 # in the kernel's amd_pstate active mode: the global boost switch (cpufreq/boost), each policy's energy_performance_preference (EPP)
 # and each policy's scaling_max_freq (a core's highest clock). One policy per CPU thread, policy0 .. policy15 (one Raphael CCD with
 # 8 cores has 16 threads). Files only, no folder; the kernel's cpufreq files are owned by root with mode 0644, so no capability is needed (not yet confirmed on a running unit).

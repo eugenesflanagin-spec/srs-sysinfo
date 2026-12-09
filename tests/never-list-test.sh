@@ -100,10 +100,14 @@ if [ -n "$bad" ]; then fail "a D source opens a pwm file for writing:"; echo "$b
 # ---- static (4): the service unit
 svc=srs-burnerd.service.in
 if grep -q '^PrivateDevices=yes' "$svc"; then ok "$svc keeps PrivateDevices=yes"; else fail "$svc lost PrivateDevices=yes"; fi
-if grep -v '^[[:space:]]*#' "$svc" | grep -E 'DeviceAllow|/dev/|^DevicePolicy' >/dev/null; then
-    fail "$svc grants a /dev path or a device (an active DeviceAllow, DevicePolicy or /dev/ line):"; grep -v '^[[:space:]]*#' "$svc" | grep -E 'DeviceAllow|/dev/|^DevicePolicy'
+# (SYNC 4.0-dev) chain C's msr_read hands each CPU's MSR file over READ-ONLY: exactly "DeviceAllow=char-cpu/msr r" and
+# "OpenFile=/dev/cpu/N/msr:msrN:read-only,graceful" (N = 0 .. 255) are C's and allowed; any other device or /dev line still fails
+devlines=$(grep -v '^[[:space:]]*#' "$svc" | grep -E 'DeviceAllow|/dev/|^DevicePolicy' | grep -vxE 'DeviceAllow=char-cpu/msr r|OpenFile=/dev/cpu/([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])/msr:msr([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]):read-only,graceful')
+badmsr=$(grep -E '^OpenFile=/dev/cpu/' "$svc" | sed -E 's|^OpenFile=/dev/cpu/([0-9]+)/msr:msr([0-9]+):.*|\1 \2|' | awk '$1 != $2')
+if [ -n "$devlines" ] || [ -n "$badmsr" ]; then
+    fail "$svc grants a /dev path or a device beyond chain C's read-only MSR files (an active DeviceAllow, DevicePolicy or /dev/ line):"; echo "$devlines$badmsr"
 else
-    ok "$svc grants no /dev path and no device"
+    ok "$svc grants no /dev path and no device but chain C's read-only MSR hand-over (DeviceAllow=char-cpu/msr r, OpenFile= ...:read-only)"
 fi
 # the folder grants, outside chain D's block: no cpufreq, msr, fan or /dev path (D's limits go through the RSMU files A already grants)
 sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" >"$tmp/svc_outside.txt"
@@ -134,16 +138,16 @@ else
     fail "  a path of the block is a folder or another file"
 fi
 if grep -c '^[[:space:]]*ReadWritePaths=' "$tmp/svc_d.txt" | grep -qx 1; then ok "  one ReadWritePaths= line in the block"; else fail "  the block must have exactly one ReadWritePaths= line"; fi
-if grep -q 'Capabilities: NONE \.\.\. writes only these files of an AMD card' "$tmp/svc_d.txt" && grep -q 'the CPU (but for the two ryzen_smu command files below)' "$tmp/svc_d.txt" && grep -q 'adds cpufreq write paths and so overrides the older header lines' "$tmp/svc_d.txt"; then
-    ok "  its comment says it adds cpufreq write paths and names the two older header lines it overrides"
+if grep -q 'This block adds cpufreq write paths' "$tmp/svc_d.txt" && grep -q 'writes only the files listed in the ReadWritePaths= blocks below' "$tmp/svc_d.txt" && grep -q 'the CPU (but for the files the ReadWritePaths= blocks list)' "$tmp/svc_d.txt"; then
+    ok "  its comment says it adds cpufreq write paths and quotes the two header lines that cover it (IR-9)"
 else
-    fail "  the block's comment must say \"adds cpufreq write paths and so overrides the older header lines\" and quote both header lines"
+    fail "  the block's comment must say \"This block adds cpufreq write paths\" and quote both header lines that cover it (IR-9)"
 fi
-# the older header lines are still there, unedited (IR-9 asks for them to be updated, not D)
-if sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" | grep -q 'Capabilities: NONE (on a PC with an NVIDIA card' && sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" | grep -q 'writes only these files of an AMD card' && sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" | grep -q 'the CPU (but for the two'; then
-    ok "  the older header lines are untouched (IR-9)"
+# the header lines outside D's block name every ReadWritePaths= block (IR-9: updated on 4.0-dev, never by D)
+if sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" | grep -q 'Capabilities: NONE (on a PC with an NVIDIA card' && sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" | grep -q 'writes only the files listed in the ReadWritePaths= blocks below' && sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" | grep -q 'the CPU (but for the files'; then
+    ok "  the header lines cover every ReadWritePaths= block (IR-9, done on 4.0-dev)"
 else
-    fail "  an older header line was edited (IR-9 is the integrator's)"
+    fail "  a header line no longer covers the ReadWritePaths= blocks (IR-9 is the integrator's)"
 fi
 # a self-test: the check must fire on a planted folder grant
 sed 's|-/sys/devices/system/cpu/cpufreq/boost |-/sys/devices/system/cpu/cpufreq /sys/devices/system/cpu/cpufreq/boost |' "$tmp/svc_d.txt" >"$tmp/svc_planted.txt"
@@ -248,7 +252,9 @@ inst_check() {   # $1 = an install root; prints what is wrong (nothing = good)
     find "$root" \( -type f -o -type l \) \( -path '*systemd*' -o -path '*autostart*' -o -path '*.wants*' -o -path '*cron*' -o -path '*udev*' -o -path '*init.d*' -o -path '*/etc/*' -o -path '*tmpfiles.d*' -o -path '*sysctl.d*' -o -path '*modules-load.d*' -o -path '*generator*' \) 2>/dev/null | sed "s|^$root||" | sort | while read -r f; do
         case "$f" in
             /usr/lib/systemd/system/srs-burnerd.service|/usr/lib/systemd/system/srs-burnerd.socket|/usr/lib/systemd/system/srs-root@.service) ;;
-            *) echo "an installed start-up file that is not one of the three known units: $f" ;;
+            /usr/lib/tmpfiles.d/srs-smn.conf)   # (SYNC 4.0-dev) chain C's SMN lock file: one active line, an empty root-only file, no CPU value
+                [ "$(grep -v '^[[:space:]]*#' "$root$f" | grep -v '^[[:space:]]*$')" = "f /run/srs-smn.lock 0600 root root -" ] || echo "chain C's srs-smn.conf does more than make its empty lock file: $f" ;;
+            *) echo "an installed start-up file that is not one of the three known units (or chain C's SMN lock file): $f" ;;
         esac
     done
     find "$root" -type f -iname '*cpu*' \( -path '*systemd*' -o -path '*autostart*' \) 2>/dev/null | sed "s|^$root|a CPU unit or autostart file: |"
@@ -256,7 +262,7 @@ inst_check() {   # $1 = an install root; prints what is wrong (nothing = good)
 inst=$tmp/inst
 if make -s install-system DESTDIR="$inst" >"$tmp/inst.out" 2>&1; then
     bad=$(inst_check "$inst")
-    if [ -z "$bad" ] && [ -f "$inst/usr/lib/systemd/system/srs-burnerd.service" ]; then ok "no-boot-apply: make install-system installs only the three known units; no CPU unit, no autostart file, nothing under etc"; else fail "no-boot-apply: make install-system:"; echo "$bad"; fi
+    if [ -z "$bad" ] && [ -f "$inst/usr/lib/systemd/system/srs-burnerd.service" ]; then ok "no-boot-apply: make install-system installs only the three known units and chain C's SMN lock-file entry; no CPU unit, no autostart file, nothing under etc"; else fail "no-boot-apply: make install-system:"; echo "$bad"; fi
     mkdir -p "$inst/usr/lib/systemd/system" "$inst/etc/xdg/autostart"
     : >"$inst/usr/lib/systemd/system/srs-cpu-boost-apply.service"; : >"$inst/etc/xdg/autostart/srs-cpu.desktop"
     if [ -n "$(inst_check "$inst")" ]; then ok "  self-test: the install check fires on a planted CPU unit and autostart file (scratch copy)"; else fail "  self-test: the install check did NOT fire"; fi
@@ -266,6 +272,10 @@ if make -s install-system DESTDIR="$inst" >"$tmp/inst.out" 2>&1; then
         : >"$tmp/inst2/$d/srs.conf"
         if [ -n "$(inst_check "$tmp/inst2")" ]; then ok "  self-test: the install check fires on a planted file in $d"; else fail "  self-test: the install check did NOT fire on $d"; fi
     done
+    rm -rf "$tmp/inst2"; mkdir -p "$tmp/inst2/usr/lib/tmpfiles.d"; cp packaging/tmpfiles/srs-smn.conf "$tmp/inst2/usr/lib/tmpfiles.d/"
+    if [ -z "$(inst_check "$tmp/inst2")" ]; then ok "  self-test: chain C's srs-smn.conf as shipped passes"; else fail "  self-test: the shipped srs-smn.conf is refused"; fi
+    echo 'w /sys/devices/system/cpu/cpufreq/boost - - - - 0' >>"$tmp/inst2/usr/lib/tmpfiles.d/srs-smn.conf"
+    if [ -n "$(inst_check "$tmp/inst2")" ]; then ok "  self-test: the install check fires on an srs-smn.conf with a planted second line (a boot-time cpufreq write)"; else fail "  self-test: the install check did NOT fire on a planted line in srs-smn.conf"; fi
 else
     fail "no-boot-apply: make install-system DESTDIR failed:"; tail -5 "$tmp/inst.out"
 fi
