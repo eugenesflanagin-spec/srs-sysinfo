@@ -12589,7 +12589,9 @@ under a new name. Only a file is written.</td>
 <td>Saves the start values: those of the live session, or, with no live
 change, the values now. A CO above 0 is saved as "not set", with a note
 in the file and on the page: SRS never sets a CO above 0. Greyed while
-another SRS window or command holds live changes.</td>
+another SRS window or command holds live changes, and after the PC went
+down while SRS had values set (the values now may still be test values).
+Both Save buttons are greyed while a change is being applied.</td>
 </tr>
 <tr>
 <td><strong>Show / compare</strong></td>
@@ -12602,7 +12604,11 @@ in order. Nothing is sent.</td>
 <td><strong>Apply</strong></td>
 <td>Shows the comparison and the steps first. Then it asks the same
 questions as a manual Apply (9.27.4) and sends one step at a time. Each
-step is read back.</td>
+step is read back. CoolerControl is asked about once per Apply; another
+SMU program is asked about before every limit change. If the steps are
+no longer the ones you confirmed (a value changed in between), nothing
+is sent and the page says "The plan changed since you confirmed it -
+check it again".</td>
 </tr>
 <tr>
 <td><strong>Rename...</strong>, <strong>Delete...</strong></td>

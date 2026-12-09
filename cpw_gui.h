@@ -118,7 +118,13 @@ GtkWidget *cpw_profiles_page(void);
 /* apply a profile: ONE job in the worker - the session's questions as a manual Apply (for every kind the profile holds), then the steps of
    cpw_prof_plan on the session's values, one at a time, each with its own questions; it stops at the first refusal or safety stop and
    names the step. 0 = started, -1 = not (a job runs, or the window is closing) */
-int  cpw_apply_profile(cpw_ctx *c, const cpw_profile *p, GtkWindow *parent);
+#define CPW_PLAN_MAX (CS_LIM_N + 2 * CT_MAX_CORES + 2)   /* the most steps a profile can plan */
+/* (fix round 1, I-1) steps / nsteps: the plan the user confirmed. The worker plans again on the session's values; a plan that differs stops
+   BEFORE the first send ("The plan changed since you confirmed it - check it again"), nothing sent */
+int  cpw_apply_profile(cpw_ctx *c, const cpw_profile *p, const cpw_step *steps, int nsteps, GtkWindow *parent);
+/* (fix round 1, I-1 / M5) the ONE "now" of a session, for the worker's plan and the page's preview alike: what SRS set (v_cur), else the
+   start value; a kind the session has no part for stays "not known" */
+void cpw_values_now(const ctune_session *s, ctune_values *now);
 /* questions on the GTK thread in the worker's dialog style (the test script can answer them). 1 = yes */
 int  cpw_ask_name(const char *title, const char *text, const char *yes, const char *initial, char *out, size_t n);   /* a name typed into an entry */
 int  cpw_ask_mono(const char *title, const char *text, const char *mono, const char *no, const char *yes);         /* mono: a table in a fixed-width font */

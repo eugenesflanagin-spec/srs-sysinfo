@@ -33,7 +33,7 @@
 #include <sys/stat.h>
 
 #define STARTUP_WORDS "Profiles are applied only when you press Apply. Nothing is applied at start-up; for values every start, type them into the BIOS."
-#define PLAN_MAX (CS_LIM_N + 2 * CT_MAX_CORES + 2)
+#define PLAN_MAX CPW_PLAN_MAX
 
 enum { COL_NAME, COL_FITS, COL_SAVED, NCOL };
 
@@ -92,8 +92,36 @@ static void vals_get(ctune_values *st, ctune_values *nw)
     int core[CT_MAX_CORES], k = 0, i, x;
     ctune_values_clear(st);
     ctune_values_clear(nw);
-    if (v->open && v->s.n > 0) for (i = 0; i < v->s.n && k < CT_MAX_CORES; i++) core[k++] = v->s.core[i];
-    else if (v->co.state == COS_OK) for (i = 0; i < v->co.n && k < CT_MAX_CORES; i++) core[k++] = v->co.core[i];
+    if (v->open && v->s.n > 0) {   /* (fix round 1, I-1 / M5) in a session: the worker's own "now" (cpw_values_now), so the preview plans what it will */
+        const ctune_session *s = &v->s;
+        cpw_values_now(s, nw);
+        for (i = 0; i < s->n && i < CT_MAX_CORES; i++) {
+            st->core[i] = s->core[i];
+            if (s->core[i] >= 0 && s->core[i] < CT_MAX_CORES) st->co[s->core[i]] = s->start[i];
+        }
+        st->n = s->n;
+        if (s->dinit && s->lim_ok) for (i = 0; i < CS_LIM_N; i++) st->lim[i] = s->v_start.lim[i];
+        if (s->dinit && s->boost_ok) {
+            st->boost = s->v_start.boost;
+            snprintf(st->epp, sizeof st->epp, "%s", s->v_start.epp);
+            for (i = 0; i < CT_MAX_CORES; i++) st->max_mhz[i] = s->v_start.max_mhz[i];
+        }
+        /* a kind the session has no part for (Apply is greyed then, cpw_gate_why): Save takes the values the window reads */
+        for (i = 0; i < CS_LIM_N; i++) {
+            if (nw->lim[i] == -1 && cpwl_now(i, &x)) nw->lim[i] = x;
+            if (st->lim[i] == -1) st->lim[i] = cpwl_start(i);
+        }
+        if (!(s->dinit && s->boost_ok) && v->ps_ok) {
+            st->boost = nw->boost = v->ps.boost;
+            snprintf(st->epp, sizeof st->epp, "%s", v->ps.epp_mixed ? "" : v->ps.epp);
+            snprintf(nw->epp, sizeof nw->epp, "%s", st->epp);
+            for (i = 0; i < v->ps.n && i < CT_MAX_CORES; i++)
+                if (v->ps.core[i] >= 0 && v->ps.core[i] < CT_MAX_CORES && v->ps.max_khz[i] > 0) st->max_mhz[v->ps.core[i]] = nw->max_mhz[v->ps.core[i]] = (int)((v->ps.max_khz[i] + 500) / 1000);
+        }
+        return;
+    }
+    /* no session: the values the window reads now (the start values of the next session) */
+    if (v->co.state == COS_OK) for (i = 0; i < v->co.n && k < CT_MAX_CORES; i++) core[k++] = v->co.core[i];
     for (i = 0; i < k; i++) {
         int c = core[i];
         st->core[i] = nw->core[i] = c;
@@ -104,17 +132,9 @@ static void vals_get(ctune_values *st, ctune_values *nw)
     st->n = nw->n = k;
     for (i = 0; i < CS_LIM_N; i++) {
         st->lim[i] = cpwl_start(i);
-        if (v->open && v->s.dinit && v->s.v_cur.lim[i] >= 0) nw->lim[i] = v->s.v_cur.lim[i];
-        else if (cpwl_now(i, &x)) nw->lim[i] = x;
+        if (cpwl_now(i, &x)) nw->lim[i] = x;
     }
-    if (v->open && v->s.dinit && v->s.boost_ok) {
-        const ctune_values *a = &v->s.v_start, *c = &v->s.v_cur;
-        st->boost = a->boost;
-        snprintf(st->epp, sizeof st->epp, "%s", a->epp);
-        nw->boost = c->boost >= 0 ? c->boost : a->boost;
-        snprintf(nw->epp, sizeof nw->epp, "%s", c->epp[0] ? c->epp : a->epp);
-        for (i = 0; i < CT_MAX_CORES; i++) { st->max_mhz[i] = a->max_mhz[i]; nw->max_mhz[i] = c->max_mhz[i] >= 0 ? c->max_mhz[i] : a->max_mhz[i]; }
-    } else if (v->ps_ok) {   /* no boost part in a session: the kernel's files as read now */
+    if (v->ps_ok) {   /* the kernel's files as read now */
         st->boost = nw->boost = v->ps.boost;
         snprintf(st->epp, sizeof st->epp, "%s", v->ps.epp_mixed ? "" : v->ps.epp);
         snprintf(nw->epp, sizeof nw->epp, "%s", st->epp);
@@ -187,13 +207,14 @@ static int fit_why(const cpw_profile *p, char *why, size_t n)
 }
 
 /* the comparison and the plan, as the command line shows them (Show / compare, and Apply's question). The number of steps (-1 = refused) */
-static int preview(const cpw_profile *p, char *b, size_t n)
+static int preview(const cpw_profile *p, char *b, size_t n, cpw_step *s)   /* s: PLAN_MAX steps (the plan), or NULL */
 {
     static ctune_values st, nw;
-    static cpw_step s[PLAN_MAX];
+    static cpw_step own[PLAN_MAX];
     char why[300];
     size_t l;
     int k;
+    if (!s) s = own;
     vals_get(&st, &nw);
     cpw_prof_compare_text(p, &st, &nw, b, n);
     l = strlen(b);
@@ -301,6 +322,12 @@ static int save_ok(int bios, char *why, size_t n)
     const cpw_view *v = VV();
     why[0] = 0;
     if (!v->cpu_ok) { snprintf(why, n, "Save is greyed until SRS has identified this CPU (it reads its CO first)%s%s%s", v->co_skip[0] ? "; the CO is not read while " : "", v->co_skip, v->co_skip[0] ? " runs" : ""); return 0; }
+    if (v->busy) { snprintf(why, n, "Save is greyed while a change is being applied (the values are moving)"); return 0; }   /* (fix round 1, M1) */
+    if (bios && !v->open && v->have_svc && !v->svc_rc && v->sv.prev) {   /* (fix round 1, I-2) an earlier session's record: the CPU may still hold its test values */
+        snprintf(why, n, "Save BIOS values is greyed: the PC went down while SRS had values set, so the values now may be test values, not the BIOS values. "
+                         "A restart brings the BIOS values back; the next Apply also checks that the values are back");
+        return 0;
+    }
     if (bios && !v->open && (v->other || (v->have_svc && !v->svc_rc && v->sv.sess_open))) {
         snprintf(why, n, "Save BIOS values is greyed: another SRS window or command holds a live CPU session, so the values now are not the BIOS values");
         return 0;
@@ -351,7 +378,7 @@ static void on_compare(GtkButton *b, gpointer d)
     size_t l;
     (void)b; (void)d;
     if (!p) return;
-    preview(p, G.cmp_t, sizeof G.cmp_t);
+    preview(p, G.cmp_t, sizeof G.cmp_t, NULL);
     l = strlen(G.cmp_t);
     snprintf(G.cmp_t + l, sizeof G.cmp_t - l, "(BIOS = the start values: the live session's, or, with none, the values now. Nothing was changed.)");
     cpwp_refresh();
@@ -362,13 +389,14 @@ static void on_apply(GtkButton *b, gpointer d)
     static cpw_profile pp;
     const cpw_profile *p = selected();
     static char mono[9000];
+    static cpw_step steps[PLAN_MAX];
     char why[400], text[900];
     int k;
     (void)b; (void)d;
     if (!p) return;
     pp = *p;
     if (!fit_why(&pp, why, sizeof why)) { page_note(0, "Not started - %s.", why); return; }
-    k = preview(&pp, mono, sizeof mono);
+    k = preview(&pp, mono, sizeof mono, steps);
     if (k < 0) { page_note(1, "Not started - the profile's steps cannot be planned."); return; }
     if (k == 0) { page_note(0, "Nothing to change: every value of the profile is already set."); return; }
     snprintf(text, sizeof text, "Profile \"%s\": its values against the BIOS values and the values now, then the steps in the order they run (safe steps first). "
@@ -376,7 +404,7 @@ static void on_apply(GtkButton *b, gpointer d)
              "step. The values stay live until Back to BIOS values, closing this window or quitting SRS, and never past a restart.", pp.name);
     if (!cpw_ask_mono("Apply profile", text, mono, "Cancel", "Apply")) { page_note(0, "Not started - cancelled."); return; }
     page_note(0, "%s", "");
-    if (cpw_apply_profile(cpw_get(), &pp, NULL)) page_note(0, "Not started - a change is already under way.");
+    if (cpw_apply_profile(cpw_get(), &pp, steps, k, NULL)) page_note(0, "Not started - a change is already under way.");   /* the confirmed steps go with it (I-1) */
 }
 
 static void on_rename(GtkButton *b, gpointer d)

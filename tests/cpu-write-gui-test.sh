@@ -1278,6 +1278,106 @@ hasnt "$TMP/z1" "prof row one |" "  ... and no longer one"
 has "$TMP/z2" "prof list: 0" "Delete: the list is empty"
 [ ! -e "$PROFDIR/two.srscpu" ] && ok "  ... the file is gone" || bad "  ... two.srscpu is still there"
 is "$(wseq)" "" "nothing was written"
+
+echo "== (fix round 1, I-1) the plan changes between confirm and run (PPT drifts to 70 in the made-up PM table): it stops before the first send"
+fresh; rm -rf "$PROFDIR"
+{ profhead p70; printf '[Limits]\nppt_w = 70\n'; } | profw p70
+script pv <<EOF
+wait-view 30
+wait-co 30
+wait-prof-cpu 30
+wait-prof p70 30
+pause 2000
+prof-select p70
+prof-press apply
+wait-dialog-title Apply profile 30
+mark v0
+dialog
+touch $TMP/go-pv
+wait-file $TMP/go-pv2 30
+dialog-press Apply
+wait-note The plan changed 120
+wait-idle 60
+pause 800
+mark v1
+dump
+quit
+EOF
+start pv
+for _ in $(seq 1 600); do [ -e "$TMP/go-pv" ] && break; sleep 0.1; done
+pmtab 70 75 150 89   # PPT now reads 70: the worker's plan has no step, the confirmed one had "PPT 70 W"
+touch "$TMP/go-pv2"
+finish pv
+L=$TMP/gui-pv.log
+blk "$L" v0 >"$TMP/v0"; blk "$L" v1 >"$TMP/v1"
+has "$TMP/v0" "1. PPT 70 W" "the confirmed plan: 1. PPT 70 W"
+has "$TMP/v1" "The plan changed since you confirmed it - check it again" "the worker's plan differs: it says so"
+has "$TMP/v1" "Nothing was sent." "  ... Nothing was sent"
+is "$(lsets)" 0 "  ... no limit set in the made-up SMU's log"
+no_session && ok "  ... the session with no change was ended" || bad "  ... a session is still open"
+lock_free && ok "  ... cpu-write.lock is free" || bad "  ... cpu-write.lock still held"
+
+echo "== (fix round 1, I-2) an earlier session's record (a kexec-like restart kept PPT 120): Save BIOS values is greyed with the reason"
+fresh; rm -rf "$PROFDIR"
+"$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune set-limits --ppt 120 --yes </dev/null >"$TMP/hp.out" 2>&1 & P=$!
+waitfor "$TMP/hp.out" "Holding these values" 60 || bad "the limits hold did not start: $(cat "$TMP/hp.out")"
+kill -9 "$P"; wait "$P" 2>/dev/null; P=
+kill -9 "$DPID"; wait "$DPID" 2>/dev/null; DPID=
+printf '0123abcd-4567-89ab-cdef-000000004280\n' >"$R/proc/sys/kernel/random/boot_id"   # kexec: PPT still reads 120
+svc
+script pk <<'EOF'
+wait-view 30
+wait-co 30
+wait-prof-cpu 30
+pause 2500
+mark k1
+dump
+prof-press save-bios
+quit
+EOF
+gui pk
+L=$TMP/gui-pk.log
+blk "$L" k1 >"$TMP/k1"
+grep -q '^earlier-json: .' "$TMP/k1" && ok "the earlier session's record is there (status earlier_boot)" || bad "no earlier session's record in the view"
+has "$TMP/k1" "prof-save-bios: greyed" "Save BIOS values is greyed"
+has "$TMP/k1" "prof-reason: Save BIOS values is greyed: the PC went down while SRS had values set, so the values now may be test values" "  ... with the reason"
+has "$TMP/k1" "prof-save-current: enabled" "  ... Save current stays (it saves the values now, as it says)"
+has "$L" "prof-press save-bios: greyed" "  ... pressing it does nothing"
+[ -e "$PROFDIR" ] && [ -n "$(ls "$PROFDIR" 2>/dev/null)" ] && bad "  ... a profile was written" || ok "  ... no profile written"
+
+echo "== (fix round 1, M2) a profile raising PPT and TDC beside CoolerControl asks the CoolerControl question once"
+fresh; mkdir -p "$R/proc/102"; printf 'coolercontrold\n' >"$R/proc/102/comm"; printf '/usr/bin/coolercontrold\0' >"$R/proc/102/cmdline"
+rm -rf "$PROFDIR"
+{ profhead up; printf '[Limits]\nppt_w = 120\ntdc_a = 80\n'; } | profw up
+script pc <<'EOF'
+wait-view 30
+wait-co 30
+wait-prof-cpu 30
+wait-prof up 30
+pause 2000
+prof-select up
+prof-press apply
+wait-dialog-title Apply profile 30
+dialog-press Apply
+wait-dialog-title CoolerControl and a higher limit 60
+dialog
+dialog-press Carry on
+wait-note Applied profile 60
+wait-idle 60
+pause 800
+mark c1
+dump
+back
+wait-closed 120
+quit
+EOF
+gui pc
+L=$TMP/gui-pc.log
+blk "$L" c1 >"$TMP/c1"
+is "$(grep -c '^dialog: CoolerControl and a higher limit' "$L")" 1 "the CoolerControl question came"
+has "$TMP/c1" "note: Applied profile \"up\": 2 steps (PPT 120 W, TDC 80 A)" "  ... once: both raising steps were applied after one answer"
+is "$(lsetl | head -2 | tr '\n' ' ')" "ppt 120 tdc 80 " "  ... the made-up SMU: PPT 120, then TDC 80 (one request each)"
+is "$(alllim)" "$S88" "  ... Back to BIOS values: every limit back"
 }
 if [ "${CW_GUI_ONLY:-}" = prof ]; then prof_cases; srs_rt_check || fail=1; [ $fail = 0 ] && echo "cpu-write-gui: ALL OK" || echo "cpu-write-gui: FAILED"; exit $fail; fi
 

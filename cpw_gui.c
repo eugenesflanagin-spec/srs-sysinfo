@@ -58,6 +58,7 @@ typedef struct {
     int n, cores[CT_MAX_CORES], cos[CT_MAX_CORES];
     int p_co, p_lim, p_boost;     /* (Task 15) K_PROF: the kinds the profile holds */
     cpw_profile prof;             /* (Task 15) K_PROF: a copy of the profile */
+    int pn; cpw_step psteps[CPW_PLAN_MAX];   /* (fix round 1, I-1) K_PROF: the plan the user confirmed */
 } job_t;
 /* (Task 15) the kinds a change touches: a profile can hold all three */
 static int j_lim(const job_t *j) { return j->what == K_LIM || (j->what == K_PROF && j->p_lim); }
@@ -540,18 +541,22 @@ static void set_failed(const char *what, int rc)
 
 /* one limits request with its questions (CoolerControl on a raise, the SMU program before EVERY limit change); what names it in the words.
    0 = applied (rb), -1 = not sent or not applied (said) */
-static int lim_send(const job_t *j, const int lim[CS_LIM_N], const char *what, ctune_values *rb)
+/* cool_once (fix round 1, M2; NULL = a manual Apply): a profile apply asks the CoolerControl question once; after "Carry on anyway" *cool_once
+   is 1 and its later raising steps do not ask again (the SMU question, M13, is still asked before EVERY limit change) */
+static int lim_send(const job_t *j, const int lim[CS_LIM_N], const char *what, ctune_values *rb, int *cool_once)
 {
     char run[160] = "", boot[300] = "", pst[300] = "", cool[200] = "", t[800];
     int rc, ignore = 0, asked = 0, i, raise = 0, cool_ok = 0;
     for (i = 0; i < CS_LIM_N; i++) if (lim[i] >= 0 && (S.v_start.lim[i] < 0 || lim[i] > S.v_start.lim[i])) raise = 1;
-    if (raise) {   /* R-11: CoolerControl when a limit is RAISED (lowering asks nothing) */
+    if (raise && cool_once && *cool_once) cool_ok = 1;   /* this profile apply was answered already */
+    else if (raise) {   /* R-11: CoolerControl when a limit is RAISED (lowering asks nothing) */
         ctune_programs(pst, sizeof pst, cool, sizeof cool);
         if (cool[0]) {
             snprintf(t, sizeof t, "%s%s: CoolerControl controls your CPU fans. Higher limits make more heat; check that its CPU fan curve follows the CPU temperature.",
                      !strncmp(cool, "unknown", 7) ? "SRS could not check whether CoolerControl runs " : "", cool);
             if (!choice("CoolerControl and a higher limit", t, "Stop it myself first", "Carry on anyway")) { say(0, "%s was not sent - a limit raised while CoolerControl controls the fans.", what); declined(); return -1; }
             cool_ok = 1;
+            if (cool_once) *cool_once = 1;
         }
     }
     for (;;) {
@@ -578,7 +583,7 @@ static void do_lim(const job_t *j)
     static ctune_values rb;
     char what[160], got[200];
     ctune_lim_text(what, sizeof what, j->lim, 0);
-    if (lim_send(j, j->lim, what, &rb)) return;
+    if (lim_send(j, j->lim, what, &rb, NULL)) return;
     ctune_lim_text(got, sizeof got, rb.lim, 1);
     say(0, "Set %s. Read back: %s.", what, got);
 }
@@ -662,43 +667,51 @@ static void do_co(const job_t *j)
     say(0, "Set the CO of %d core%s.", j->n, j->n == 1 ? "" : "s");
 }
 
-/* (Task 15) the session's values now, as the worker knows them: what SRS set (v_cur), else the start values. A value the session has no part
-   for stays "not known" (the planner then takes the careful side) */
-static void sess_values(ctune_values *now)
+/* (Task 15; fix round 1, M5: shared with the page's preview) a session's values now: what SRS set (v_cur), else the start values. A value the
+   session has no part for stays "not known" (the planner then takes the careful side). Reads only the struct it is given */
+void cpw_values_now(const ctune_session *s, ctune_values *now)
 {
     int i;
     ctune_values_clear(now);
-    for (i = 0; i < S.n && i < CT_MAX_CORES; i++) {
-        int c = S.core[i];
+    for (i = 0; i < s->n && i < CT_MAX_CORES; i++) {
+        int c = s->core[i];
         now->core[i] = c;
         if (c < 0 || c >= CT_MAX_CORES) continue;
-        now->co[c] = S.dinit && S.v_cur.co[c] != CS_CO_NONE ? S.v_cur.co[c] : S.start[i];
+        now->co[c] = s->dinit && s->v_cur.co[c] != CS_CO_NONE ? s->v_cur.co[c] : s->start[i];
     }
-    now->n = S.n;
-    if (!S.dinit) return;
-    if (S.lim_ok) for (i = 0; i < CS_LIM_N; i++) now->lim[i] = S.v_cur.lim[i] >= 0 ? S.v_cur.lim[i] : S.v_start.lim[i];
-    if (S.boost_ok) {
-        now->boost = S.v_cur.boost >= 0 ? S.v_cur.boost : S.v_start.boost;
-        snprintf(now->epp, sizeof now->epp, "%s", S.v_cur.epp[0] ? S.v_cur.epp : S.v_start.epp);
-        for (i = 0; i < CT_MAX_CORES; i++) now->max_mhz[i] = S.v_cur.max_mhz[i] >= 0 ? S.v_cur.max_mhz[i] : S.v_start.max_mhz[i];
+    now->n = s->n;
+    if (!s->dinit) return;
+    if (s->lim_ok) for (i = 0; i < CS_LIM_N; i++) now->lim[i] = s->v_cur.lim[i] >= 0 ? s->v_cur.lim[i] : s->v_start.lim[i];
+    if (s->boost_ok) {
+        now->boost = s->v_cur.boost >= 0 ? s->v_cur.boost : s->v_start.boost;
+        snprintf(now->epp, sizeof now->epp, "%s", s->v_cur.epp[0] ? s->v_cur.epp : s->v_start.epp);
+        for (i = 0; i < CT_MAX_CORES; i++) now->max_mhz[i] = s->v_cur.max_mhz[i] >= 0 ? s->v_cur.max_mhz[i] : s->v_start.max_mhz[i];
     }
+}
+/* (fix round 1, I-1) two plans are the same steps in the same order */
+static int same_plan(const cpw_step *a, int na, const cpw_step *b, int nb)
+{
+    int i;
+    if (na != nb) return 0;
+    for (i = 0; i < na; i++)
+        if (a[i].kind != b[i].kind || a[i].idx != b[i].idx || (a[i].kind == CPW_STEP_EPP ? strcmp(a[i].epp, b[i].epp) != 0 : a[i].value != b[i].value)) return 0;
+    return 1;
 }
 
 /* (Task 15) a profile: its steps in the SAFE-FIRST order (R-9: CO toward 0, limits lowered, CO away from 0, limits raised, boost, EPP, the
    highest clocks), planned on the session's own values, one request per step, each with its own questions. It stops at the first refusal, a
    declined question or a safety stop, and names the step; what was applied before stays live until Back to BIOS values */
-#define PROF_STEPS (CS_LIM_N + 2 * CT_MAX_CORES + 2)
+#define PROF_STEPS CPW_PLAN_MAX
 static void do_prof(const job_t *j)
 {
     static ctune_values now, rb;
     static cpw_step st[PROF_STEPS];
     const cpw_profile *p = &j->prof;
     char why[300], what[300], one[120], done[900] = "";
-    int n, i, r;
-    sess_values(&now);
+    int n, i, r, cool_once = 0;
+    cpw_values_now(&S, &now);
     n = cpw_prof_plan(p, &now, st, PROF_STEPS, why, sizeof why);
     if (n < 0) { say(1, "Profile \"%s\" was not applied - %s. Nothing was sent.", p->name, why); declined(); return; }
-    if (n == 0) { say(0, "Profile \"%s\": nothing to change - every value of the profile is already set.", p->name); declined(); return; }
     for (i = 0; i < n; i++) {   /* a step whose kind has no part in this session: refused before the first step (never a send) */
         int lim = st[i].kind == CPW_STEP_LIM, bst = st[i].kind == CPW_STEP_BOOST || st[i].kind == CPW_STEP_EPP || st[i].kind == CPW_STEP_MAX;
         if ((lim && !(S.dinit && S.lim_ok)) || (bst && !(S.dinit && S.boost_ok))) {
@@ -709,6 +722,12 @@ static void do_prof(const job_t *j)
             return;
         }
     }
+    if (!same_plan(st, n, j->psteps, j->pn)) {   /* (fix round 1, I-1) never a step the user did not see: nothing is sent */
+        say(0, "Profile \"%s\" was not applied. The plan changed since you confirmed it - check it again (Show / compare shows the new steps). Nothing was sent.", p->name);
+        declined();
+        return;
+    }
+    if (n == 0) { say(0, "Profile \"%s\": nothing to change - every value of the profile is already set.", p->name); declined(); return; }
     for (i = 0; i < n; i++) {
         cpw_step_text(&st[i], one, sizeof one);
         snprintf(what, sizeof what, "Profile \"%s\", step %d of %d (%s)", p->name, i + 1, n, one);
@@ -719,7 +738,7 @@ static void do_prof(const job_t *j)
             int l[CS_LIM_N] = { -1, -1, -1, -1 };
             if (st[i].idx < 0 || st[i].idx >= CS_LIM_N) { say(1, "%s: a limit this build does not know.", what); r = -1; break; }
             l[st[i].idx] = st[i].value;
-            r = lim_send(j, l, what, &rb);
+            r = lim_send(j, l, what, &rb, &cool_once);
             break;
         }
         case CPW_STEP_BOOST: r = boost_send(j, st[i].value, NULL, -1, -1, what, &rb); break;
@@ -1131,13 +1150,17 @@ int cpw_apply_co(cpw_ctx *c, const int *core, const int *co, int n, GtkWindow *p
     j->n = i;
     return change_job(j);
 }
-int cpw_apply_profile(cpw_ctx *c, const cpw_profile *p, GtkWindow *parent)
+int cpw_apply_profile(cpw_ctx *c, const cpw_profile *p, const cpw_step *steps, int nsteps, GtkWindow *parent)
 {
-    job_t *j = g_new0(job_t, 1);
+    job_t *j;
     int i;
     (void)c; (void)parent;
+    if (nsteps < 0 || nsteps > CPW_PLAN_MAX || (nsteps && !steps)) return -1;
+    j = g_new0(job_t, 1);
     j->kind = J_CHANGE; j->what = K_PROF;
     j->prof = *p;
+    j->pn = nsteps;
+    for (i = 0; i < nsteps; i++) j->psteps[i] = steps[i];
     for (i = 0; i < CT_MAX_CORES; i++) { if (p->v.co[i] != CS_CO_NONE) j->p_co = 1; if (p->v.max_mhz[i] != -1) j->p_boost = 1; }
     for (i = 0; i < CS_LIM_N; i++) if (p->v.lim[i] != -1) j->p_lim = 1;
     if (p->v.boost != -1 || p->v.epp[0]) j->p_boost = 1;

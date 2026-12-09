@@ -6680,9 +6680,9 @@ saved. The files are in `~/.config/srs/cpu-profiles/`, the same ones `sysreport-
 | Button | What it does |
 |---|---|
 | **Save current...** | Saves the values in effect now (with this window's live changes) under a new name. Only a file is written. |
-| **Save BIOS values...** | Saves the start values: those of the live session, or, with no live change, the values now. A CO above 0 is saved as "not set", with a note in the file and on the page: SRS never sets a CO above 0. Greyed while another SRS window or command holds live changes. |
+| **Save BIOS values...** | Saves the start values: those of the live session, or, with no live change, the values now. A CO above 0 is saved as "not set", with a note in the file and on the page: SRS never sets a CO above 0. Greyed while another SRS window or command holds live changes, and after the PC went down while SRS had values set (the values now may still be test values). Both Save buttons are greyed while a change is being applied. |
 | **Show / compare** | Shows the profile against the BIOS values and the values now (Setting, Profile, BIOS, Now: the same table as `cpu-tune profile compare`), then the steps Apply would run, in order. Nothing is sent. |
-| **Apply** | Shows the comparison and the steps first. Then it asks the same questions as a manual Apply (9.27.4) and sends one step at a time. Each step is read back. |
+| **Apply** | Shows the comparison and the steps first. Then it asks the same questions as a manual Apply (9.27.4) and sends one step at a time. Each step is read back. CoolerControl is asked about once per Apply; another SMU program is asked about before every limit change. If the steps are no longer the ones you confirmed (a value changed in between), nothing is sent and the page says "The plan changed since you confirmed it - check it again". |
 | **Rename...**, **Delete...** | Change the file only. |
 | **Load into the tables** | Puts the profile's values into the **Set to** cells of the Limits and Curve Optimizer tabs. Nothing is sent: check them there and press that tab's Apply. A value that does not fit a cell is named. |
 

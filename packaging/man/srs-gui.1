@@ -239,7 +239,9 @@ as \fBsysreport\-search cpu\-tune profile\fR): \fBSave current...\fR and \fBSave
 saved as "not set", with a note); \fBShow / compare\fR shows the command line's Setting / Profile / BIOS / Now table and the steps in
 order; \fBApply\fR shows them first, asks the same questions as a manual Apply, then sends one step at a time in the safe order (CO
 toward 0, limits lowered, CO away from 0, limits raised, then boost, EPP and the highest clocks) and stops at the first refusal or
-safety stop, naming the step ("Nothing more was sent"; the steps before it stay live until \fBBack to BIOS values\fR); a profile made
+safety stop, naming the step ("Nothing more was sent"; the steps before it stay live until \fBBack to BIOS values\fR); steps that are no
+longer the ones confirmed send nothing ("The plan changed since you confirmed it \- check it again"); CoolerControl is asked about once per
+Apply; \fBSave BIOS values...\fR is greyed after the PC went down while SRS had values set; a profile made
 on another CPU, a value outside the service's range (Tctl only lower than its start value) or limits that cannot be changed now grey
 \fBApply\fR with the reason; \fBRename...\fR and \fBDelete...\fR change the file only; \fBLoad into the tables\fR fills the Limits and
 Curve Optimizer tabs' Set to cells and sends nothing. Profiles are applied only when you press Apply: nothing is applied at start\-up
