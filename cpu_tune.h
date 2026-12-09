@@ -353,6 +353,8 @@ char *ctune_lim_answer_dup(void);
 /* (fix round 1, I-3) begin with the user's answers: accept_current (the CO and boost records) and accept_limits (the limits record, "accept_current_limits":
    the service never takes the limits from accept_current). Otherwise as ctune_begin_accept */
 int  ctune_begin_accept_lim(ctune_session *s, const char *answered, int co_floor, int accept_current, int accept_limits);
+/* (final review M-3) the same plus accept_boost ("accept_current_boost": the boost record's own answer; the only answer that clears a damaged one) */
+int  ctune_begin_accept_all(ctune_session *s, const char *answered, int co_floor, int accept_current, int accept_limits, int accept_boost);
 /* A's begin request's one call line for chain D: appends D's begin fields to b (bytes written) */
 int  ctd_begin_extra(char *b, size_t n);
 

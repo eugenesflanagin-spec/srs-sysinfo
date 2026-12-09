@@ -1025,7 +1025,7 @@ restarted. A message ID, a core or a value in the request is an unknown field;
 a CO write goes only through the CPU CO session below (4.0).
 .TP
 .B cpu_co_session_begin
-(4.0, chain A) [co_floor -50..0] [ignore_smu_tool] [accept_current] [accept_current_limits (the limits' own answer, see cpu_limits_set)]: begins the one CPU CO session (separate from the GPU's). It needs the
+(4.0, chain A) [co_floor -50..0] [ignore_smu_tool] [accept_current] [accept_current_limits (the limits' own answer, see cpu_limits_set)] [accept_current_boost (the boost record's own answer; the only answer that clears a damaged boost record)]: begins the one CPU CO session (separate from the GPU's). It needs the
 CPU agreement in
 .I cpu.conf
 (no-cpu-agreement, cpu-conf-bad; nothing touches the SMU before these), no session after a return that failed in this boot (until a
@@ -1162,7 +1162,7 @@ limit), limits-read-only, limits-unreadable, outside-limits ("PPT 39 W is outsid
 a limit's own start value is always allowed; Tctl only lower than the start value, as no fused maximum is read), smu-tool-new (an SMU
 program started since the session began), smu-tool-running (the session began beside an SMU program and it still runs: "a limit change
 while it runs can restart the PC at once" - asked again before EVERY limit change; ignore_smu_tool true to carry on for that change),
-smu-tool-locked, state-unwritable (when a limit of the same request was already written, such a refusal carries "applied" - the four
+smu-tool-locked, limit-not-sent (the service's own checks refused that limit at that moment, before any message went to the SMU: nothing was written and the session stays open, a refusal and not a safety stop), state-unwritable (when a limit of the same request was already written, such a refusal carries "applied" - the four
 limits as read back - and says "Nothing more was sent"). Then each asked limit in the order PPT, TDC, EDC, Tctl (one already at its value is skipped): the
 record is synced first (lim_touched 1, lim_write such as ppt:120), the limit message, and ALL FOUR limits read
 back from the PM table (two agreeing reads; every 50 ms for up to a second, at least one whole read). Only real reads count: the PM table
@@ -1579,7 +1579,7 @@ tier means that kind was not touched). Evidence of an earlier boot's boost, EPP 
 and of its limits in
 .I cpu-limits-prev
 (0600, root's only, with the boot and the owner's uid), until a begin's reading shows the PC reset them or the owner (or root)
-chooses accept_current (boost) or accept_current_limits (limits). Nothing is ever written at the service's start.
+chooses accept_current (boost; a damaged boost record only accept_current_boost) or accept_current_limits (limits). A choice made while the power files cannot be compared clears nothing. Nothing is ever written at the service's start.
 .TP
 .I /var/lib/srs-burnerd/fan-staged
 the cards marked fan-staged in this boot, with the boot's id (0600; see THE FAN); removed when no card is marked.

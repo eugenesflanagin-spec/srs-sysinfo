@@ -1920,22 +1920,36 @@ int ctune_return_wait_ms(const ctune_session *s)
     return ctd_wait_scaled(CTU_WAIT_END_MS + CTU_LIM_RET_MS);   /* 89 s */
 }
 
-/* (fix round 1, I-3) the begin's accept_current_limits: set by ctune_begin_accept_lim for the one begin it makes (per thread) */
-static __thread int ctd_accept_lim;
+/* (fix round 1, I-3) the begin's accept_current_limits and (final review M-3) accept_current_boost: set by ctune_begin_accept_all for the one begin it makes (per thread) */
+static __thread int ctd_accept_lim, ctd_accept_boost;
 int ctd_begin_extra(char *b, size_t n)
 {
-    int r;
-    if (!ctd_accept_lim || !n) return 0;
-    r = snprintf(b, n, ",\"accept_current_limits\":true");
-    return r > 0 && (size_t)r < n ? r : 0;
+    int l = 0, r;
+    if (!n) return 0;
+    if (ctd_accept_lim) {
+        r = snprintf(b + l, n - (size_t)l, ",\"accept_current_limits\":true");
+        if (r < 0 || (size_t)r >= n - (size_t)l) return 0;
+        l += r;
+    }
+    if (ctd_accept_boost) {
+        r = snprintf(b + l, n - (size_t)l, ",\"accept_current_boost\":true");
+        if (r < 0 || (size_t)r >= n - (size_t)l) return 0;
+        l += r;
+    }
+    return l;
 }
-int ctune_begin_accept_lim(ctune_session *s, const char *answered, int co_floor, int accept_current, int accept_limits)
+int ctune_begin_accept_all(ctune_session *s, const char *answered, int co_floor, int accept_current, int accept_limits, int accept_boost)
 {
     int rc;
     ctd_accept_lim = accept_limits ? 1 : 0;
+    ctd_accept_boost = accept_boost ? 1 : 0;
     rc = ctune_begin_accept(s, answered, co_floor, accept_current);
-    ctd_accept_lim = 0;
+    ctd_accept_lim = ctd_accept_boost = 0;
     return rc;
+}
+int ctune_begin_accept_lim(ctune_session *s, const char *answered, int co_floor, int accept_current, int accept_limits)
+{
+    return ctune_begin_accept_all(s, answered, co_floor, accept_current, accept_limits, 0);
 }
 
 /* (fix round 1, I-5) the service's whole last cpu_limits_set answer (never cut): one copy for the process, under a lock */
@@ -2095,6 +2109,7 @@ int ctune_limits_set(ctune_session *s, const int lim[CS_LIM_N], int ignore_smu_t
     const char *res, *ap, *df, *e;
     int rc, ok = 0, i, n = 0, bad = 0, got[CS_LIM_N];
     size_t l;
+    ctd_ans_keep(NULL);   /* (final review I-1) a failed call must never show an older step's raw answer */
     if (rb) ctune_values_clear(rb);
     clear_report(s);
     s->applied[0] = 0;

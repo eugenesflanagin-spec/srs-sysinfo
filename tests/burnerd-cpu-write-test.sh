@@ -439,9 +439,13 @@ jsok "$TMP/b.json" 'd["result"]["boost"] is None and d["result"]["boost_code"] =
     "a begin that cannot compare (passive mode): boost:null, the reason, the evidence kept"
 cend
 [ -e "$ST/cpu-boost-prev" ] && ok "... cpu-boost-prev is still there" || bad "an uncompared begin dropped the evidence"
+begin '"accept_current":true'   # (final review M-2) the owner answers, but nothing could be compared: the evidence must stay
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["boost"] is None' "(M-2) the owner's accept_current while the power files cannot be compared: still boost:null"
+cend
+[ -e "$ST/cpu-boost-prev" ] && ok "(M-2) ... and cpu-boost-prev is KEPT (nothing was compared, so nothing is cleared)" || bad "(M-2) an accept_current with nothing compared cleared the evidence"
 cpufreq boost=0   # active again, still the test value
 begin
-jsok "$TMP/b.json" 'd["result"]["boost"] is None and d["result"]["boost_code"] == "cpu-boost-not-reset"' "active mode again, boost still 0: still cpu-boost-not-reset"
+jsok "$TMP/b.json" 'd["result"]["boost"] is None and d["result"]["boost_code"] == "cpu-boost-not-reset"' "active mode again, boost still 0: still cpu-boost-not-reset (M-2: no acknowledgement was recorded either)"
 cend
 cpufreq   # boost 1 again: the kernel's own value
 begin
@@ -490,10 +494,17 @@ echo "   a cpu-boost-prev that cannot be trusted"
 stop; printf 'boot = x\nboost_start = 7\n' >"$ST/cpu-boost-prev"; chmod 600 "$ST/cpu-boost-prev"; start || exit 1
 begin
 jsok "$TMP/b.json" 'd["result"]["boost"] is None and d["result"]["boost_code"] == "cpu-boost-not-reset" and "cannot be trusted" in d["result"]["boost_why"]' "a damaged cpu-boost-prev: boost:null (nothing can be compared), never \"no evidence\""
+jsok "$TMP/b.json" 'd["result"]["boost_code"] == "cpu-boost-not-reset" and "accept_current_boost" in d["result"]["boost_why"]' "(M-3) ... and the why names accept_current_boost, its own answer"
 cend; begin '"accept_current":true'
-jsok "$TMP/b.json" 'isinstance(d["result"]["boost"], dict)' "accept_current: the boost block"
+jsok "$TMP/b.json" 'd["result"]["boost"] is None and d["result"]["boost_code"] == "cpu-boost-not-reset"' "(M-3) accept_current (the CO question's answer) does NOT clear a damaged boost record: still boost:null"
 cend
-[ ! -e "$ST/cpu-boost-prev" ] && ok "... and the damaged file is dropped" || bad "the damaged cpu-boost-prev stayed"
+[ -e "$ST/cpu-boost-prev" ] && ok "(M-3) ... the damaged file stays until its own question is answered" || bad "(M-3) accept_current dropped the damaged cpu-boost-prev"
+begin '"accept_current":true,"accept_current_boost":true'
+jsok "$TMP/b.json" 'isinstance(d["result"]["boost"], dict)' "accept_current_boost: the boost block"
+cend
+[ ! -e "$ST/cpu-boost-prev" ] && ok "... and the damaged file is dropped by its own answer" || bad "the damaged cpu-boost-prev stayed"
+begin '"accept_current_boost":"yes"'
+jsok "$TMP/b.json" 'd["ok"] is False and "accept_current_boost must be true or false" in d["error"]' "accept_current_boost must be true or false"
 
 echo "== (fix round 1, I-2) boost off at the start: the highest clock is not changed"
 stop; rm -f "$ST/cpu-co-session" "$ST/cpu-co-prev" "$ST/cpu-boost-prev"; fresh; cpufreq boost=0; start || exit 1
@@ -900,6 +911,23 @@ lset '"ppt_w":120'
 jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "no-session"' "the session is gone (no-session)"
 no_rec && ok "the record is gone" || bad "the record stayed"
 
+echo "== (final review M-4) lim-not-sent: refused before any write (the precheck fails at that moment) is a refusal, never a safety stop"
+lfresh; lstart || exit 1
+begin
+n0=$(nlines)
+echo 99 >"$SMU/codename"   # after the begin: the driver's codename file now names a CPU SRS does not know, so the precheck refuses the message
+lset '"ppt_w":120'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "limit-not-sent" and "stays open" in d["error"] and "Nothing was sent" in d["error"]' "(M-4) limit-not-sent: a refusal that says the session stays open"
+[ -z "$(lsets_since "$n0")" ] && ok "(M-4) ... no limit was written" || { bad "a write"; lsets_since "$n0"; }
+status
+jsok "$TMP/st.json" 'd["result"]["cpu"]["session"]["state"] == "open" and d["result"]["cpu"]["limits"]["cur"] == {"ppt": 88, "tdc": 75, "edc": 150, "tctl": 89}' "(M-4) ... the session is still open, limits as at the start"
+echo 20 >"$SMU/codename"
+lset '"ppt_w":120'
+jsok "$TMP/l.json" 'd["ok"] is True' "(M-4) the same change once the driver reads right again: applied (the session was never ended)"
+cend
+[ "$(alllim)" = "$S88" ] && ok "end: every limit back" || bad "limits: $(alllim)"
+stop; rm -f "$ST"/cpu-*
+
 echo "== (Task 11) lim-clamp (owner Q-D3): a firmware clamp is a mismatch"
 lfresh; lstart FAKE_SYSFS_FAULT=smu-lim-clamp:ppt:200 || exit 1
 begin; lset '"ppt_w":300'
@@ -1019,6 +1047,16 @@ jsok "$TMP/st.json" 'd["result"]["cpu"]["session"]["state"] == "open" and d["res
 waitfor 10 is_alllim "$S88" && waitfor 3 no_rec && ok "no heartbeat: the watchdog puts PPT and Tctl back (read from the restored tier), the record is gone" || bad "restart-same-boot-lim: $(alllim)"
 stop; rm -f "$ST"/cpu-*
 
+echo "== (final review, Task 11 parked) restart-same-boot-lim-codename: the codename cannot be read at the restore, then can: the return still puts the limits back"
+lfresh; lstart SRS_BURNERD_TEST_HEARTBEAT_MS=3000 || exit 1
+begin; lset '"ppt_w":120'
+crash
+mv "$SMU/codename" "$SMU/codename.gone"
+lstart SRS_BURNERD_TEST_HEARTBEAT_MS=3000 || exit 1
+mv "$SMU/codename.gone" "$SMU/codename"   # readable again before the watchdog (3 s) returns the session
+waitfor 12 is_alllim "$S88" && waitfor 3 no_rec && ok "the restore's codename read failed (-1), the return asked again and put PPT back" || bad "codename retry: $(alllim)"
+stop; rm -f "$ST"/cpu-*
+
 echo "== (Task 11 fix round 1, I-1) lim-boost-null: a session whose boost part is null still sets and returns a limit"
 lfresh; rm -f "$CF/boost"; lstart || exit 1   # no boost switch: boost-read-only
 begin
@@ -1086,6 +1124,34 @@ jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 120 and 
 [ ! -e "$ST/cpu-limits-prev" ] && ok "the owner's accept_current_limits clears the evidence" || bad "the evidence stayed"
 cend
 [ "$(pmv ppt)" = 120 ] && [ -z "$(lsets_since 0)" ] && ok "end: nothing to put back (PPT 120 is now the start value)" || bad "after accept_current_limits: $(alllim)"
+stop; rm -f "$ST"/cpu-*
+
+echo "== (final review) cpu-limits-prev is reloaded after a same-boot service restart, and a damaged one is asked about"
+lfresh; lstart || exit 1
+begin; lset '"ppt_w":120'
+crash; newboot
+driver; cpufreq   # the PM table still holds PPT 120 (a kexec)
+lstart || exit 1; stop; lstart || exit 1   # the service started twice in this boot
+begin
+jsok "$TMP/b.json" 'd["result"]["limits"] is None and d["result"]["limits_code"] == "cpu-limits-not-reset"' "after another service start in the same boot: the limits evidence was reloaded (still cpu-limits-not-reset)"
+cend
+[ -e "$ST/cpu-limits-prev" ] && ok "  ... cpu-limits-prev is still there" || bad "the evidence was lost at a restart"
+stop; printf 'boot = x\nlim_start = 7\n' >"$ST/cpu-limits-prev"; chmod 600 "$ST/cpu-limits-prev"   # a damaged file
+lstart || exit 1
+begin
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["limits"] is None and d["result"]["limits_code"] == "cpu-limits-not-reset" and "cannot be trusted" in d["result"]["limits_why"]' \
+    "a damaged cpu-limits-prev: limits null with its own question (never silently cleared, never an endless block)"
+lset '"ppt_w":110'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "cpu-limits-not-reset"' "  ... cpu_limits_set is refused while it is open"
+cend
+begin '"accept_current":true'
+jsok "$TMP/b.json" 'd["result"]["limits"] is None and d["result"]["limits_code"] == "cpu-limits-not-reset"' "  ... the CO / boost answer does not clear it"
+cend
+[ -e "$ST/cpu-limits-prev" ] && ok "  ... the damaged file stays" || bad "accept_current cleared the damaged cpu-limits-prev"
+begin '"accept_current_limits":true'
+jsok "$TMP/b.json" 'isinstance(d["result"]["limits"], dict) and d["result"]["limits_code"] is None' "  ... its own answer (accept_current_limits) opens the limits part"
+cend
+[ ! -e "$ST/cpu-limits-prev" ] && ok "  ... and clears it" || bad "the damaged file stayed after its own answer"
 stop; rm -f "$ST"/cpu-*
 
 echo "== (Task 11 fix round 1, I-2 correction) restart-new-boot-lim-partial: PPT and TDC changed, only TDC reset -> still asks"

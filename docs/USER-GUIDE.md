@@ -6645,6 +6645,8 @@ was applied and "Nothing more was sent". What was applied goes back with everyth
 **If SRS stops answering.** The window tells SRS's service every 5 seconds that it is still there. If the window hangs or is killed, the
 service puts the start values back by itself within about 20 seconds. SIGTERM, SIGHUP and SIGINT end the changes first.
 
+**Quitting while values are being put back.** When SRS quits, or the window closes, while changes are in place, the start values go back first. After a PBO limit change this can take a few minutes, because each limit is checked after it is written. If it takes longer than a moment, a small window "Putting the start values back..." shows how long SRS has been waiting, and SRS closes by itself when the service has confirmed the values. Wait for it. If SRS is closed by force instead, the service still puts the values back on its own, within about 20 seconds.
+
 #### 9.27.5 Curve Optimizer
 
 **In plain words:** this tab shows each core's Curve Optimizer (CO) value and lets you change it for a while, the same live way as the

@@ -1048,7 +1048,11 @@ static int cmd_co_search_status(int argc, char **argv)
     if (sv.last_have && sv.last_ok && sv.last_core0_unconf)   /* round 2: the service itself says Core 0 cannot be confirmed - never "confirmed back" */
         printf("The last session's values were NOT confirmed back: %s\n", CTU_CORE0_WORDS);
     else if (sv.last_have) printf("The last session's values %s%s%s\n", sv.last_ok ? "were confirmed back" : "were NOT confirmed back", sv.last_why[0] ? ": " : ".", sv.last_why);
-    if (sv.prev) printf("An earlier boot's session was not ended before the PC went down (Core %d at CO %d, phase %s).\n", sv.prev_core, sv.prev_co, sv.prev_phase);
+    if (sv.prev) {   /* (final review M-1) the words name what was set (CO, limits, boost), never "Core -1" */
+        char cs[700];
+        ctune_crash_sentence(sv.prev_raw[0] ? sv.prev_raw : NULL, cs, sizeof cs);
+        printf("An earlier boot's session was not ended before the PC went down (phase %s). %s\n", sv.prev_phase, cs);
+    }
     if (ctune_tools(run, sizeof run, boot, sizeof boot) != 0 || run[0] || boot[0]) {
         printf("SMU programs running now: %s\n", run[0] ? run : "none found");
         printf("SMU programs enabled at boot: %s\n", boot[0] ? boot : "none found");
@@ -6374,8 +6378,8 @@ static int cmd_cpu(int argc, char **argv)
    status and the check-write helpers - through ctune_* (cpu_tune.h) and cpw_prof_* (cpu_profile.h). A live change exists only while a session holds it,
    so every command that changes something HOLDS in the foreground (heartbeat from this loop, never a helper thread) until Ctrl+C, SIGTERM, --for or the
    24 h cap, then ends the session, releases cpu-write.lock and prints every value again. Nothing here writes the SMU or /sys (srs-burnerd does).
-   Exit codes (precedence 4 > 3 > 1): 0 held (or helper done), start values back; 1 refused / a load is running / a program or value refused;
-   2 not started or usage; 3 a safety stop (start values back); 4 the start values are NOT confirmed back (restart the PC). ---- */
+   Exit codes (precedence 3 > 1): 0 held (or helper done), start values back; 1 refused / a load is running / a program or value refused;
+   2 not started or usage; 3 a safety stop (start values back) or the start values are NOT confirmed back (restart the PC): one code, as co-search's. ---- */
 #include "cpu_profile.h"
 
 #define CT_HOLD_MAX_MIN 1440
@@ -6454,8 +6458,8 @@ static int ct_help(void)
          "  Exit codes: 0 held (or the helper ran), start values back; 1 refused (the service's words), a load is running (change CPU settings between tests), another\n"
          "  command holds a live CPU session, or a value was refused; 2 not started or a usage error (no agreement, a question needs a terminal, read-only CPU,\n"
          "  limits not available in the session);\n"
-         "  3 a safety stop (the service put the start values back); 4 the start values are NOT confirmed back (restart the PC). Precedence 4 > 3 > 1. Ctrl+C and\n"
-         "  SIGTERM are the normal end of a hold (exit 0), not 130.");
+         "  3 a safety stop, or the start values are NOT confirmed back (the words say which; if not confirmed back, restart the PC) - one code, as co-search uses it.\n"
+         "  Precedence 3 > 1. Ctrl+C and SIGTERM are the normal end of a hold (exit 0), not 130.");
     return 0;
 }
 
@@ -6486,7 +6490,7 @@ static double ct_hb_s(void)
     return v > 0 ? v / 1000.0 : 5.0;
 }
 
-/* exit-code precedence 4 > 3 > 1 > 2 > 0 */
+/* exit-code precedence 4 > 3 > 1 > 2 > 0 inside the engine; ct_engine reports 4 as 3 (final review R-1: co-search has one code for both) */
 static int ct_rank(int c) { return c == 4 ? 5 : c == 3 ? 4 : c == 1 ? 3 : c == 2 ? 2 : 0; }
 static int ct_worse(int a, int b) { return ct_rank(b) > ct_rank(a) ? b : a; }
 
@@ -6683,7 +6687,11 @@ static int cmd_ct_status(const ct_flags *fl)
         else printf("No CPU session is open.\n");
         if (sv.last_have) printf("The last session's values %s%s%s%s\n", sv.last_ok ? "were confirmed back" : "were NOT confirmed back", sv.prev_kinds[0] ? " (" : "", sv.prev_kinds, sv.prev_kinds[0] ? ")" : "");
         if (sv.last_have && sv.last_why[0]) printf("  %s\n", sv.last_why);
-        if (sv.prev) printf("An earlier boot's session was not ended before the PC went down (Core %d at CO %d, phase %s).\n", sv.prev_core, sv.prev_co, sv.prev_phase);
+        if (sv.prev) {   /* (final review M-1) the words name what was set (CO, limits, boost), never "Core -1" */
+        char cs[700];
+        ctune_crash_sentence(sv.prev_raw[0] ? sv.prev_raw : NULL, cs, sizeof cs);
+        printf("An earlier boot's session was not ended before the PC went down (phase %s). %s\n", sv.prev_phase, cs);
+    }
     }
     printf("Drift (another program changing what SRS set): only checked while a session is held\n");
     printf("%s\n", live[0] ? live : "No live CPU settings in effect.");
@@ -6996,7 +7004,7 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
     static ctune_values vend;
     ct_job job;
     char why[500], what[300], run[160] = "", boot[300] = "", pst[300] = "", cool[200] = "";
-    int r, ret = 0, locked = 0, began = 0, asked_smu = 0, asked_cur = 0, asked_b = 0, asked_l = 0, accept_cur = 0, accept_lim = 0, smu_ok = 0, rebegun = 0, rc, i;
+    int r, ret = 0, locked = 0, began = 0, asked_smu = 0, asked_cur = 0, asked_b = 0, asked_l = 0, accept_cur = 0, accept_lim = 0, accept_bst = 0, smu_ok = 0, rebegun = 0, rc, i;
     memset(&s, 0, sizeof s);
     memset(&job, 0, sizeof job);
     ct_carried[0] = 0;
@@ -7032,8 +7040,10 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
            "Tested on one PC. Changing these is at your own risk, as in the agreement you accepted: a bad value can crash or restart the PC and unsaved work can be lost.\n", plan, sv.floor,
            need_lim ? "; each PBO limit between its lowest and highest value (shown when the session begins), Tctl only lower than its start value" : "");
     if (sv.prev) {   /* an earlier boot's session that was not ended: its text must be acknowledged */
-        printf("WARNING: an earlier session (before the last restart) was not ended before the PC went down: Core %d was at CO %d (phase %s)%s%s. Its values may still be set.\n",
-               sv.prev_core, sv.prev_co, sv.prev_phase, sv.prev_time[0] ? ", " : "", sv.prev_time);
+        char cs[700];   /* (final review M-1) what was set, in words: CO, limits and boost, never "Core -1" */
+        ctune_crash_sentence(sv.prev_raw[0] ? sv.prev_raw : NULL, cs, sizeof cs);
+        printf("WARNING: an earlier session (before the last restart) was not ended before the PC went down (phase %s)%s%s. %s Its values may still be set.\n",
+               sv.prev_phase, sv.prev_time[0] ? ", " : "", sv.prev_time, cs);
         if (!fl->ack_crash && !co_typed("Type CONTINUE to go on (anything else: not started): ", "CONTINUE")) {
             fprintf(stderr, "cpu-tune %s: not started - acknowledge the earlier session: pass --ack-crash (a terminal asks CONTINUE).\n", cmd);
             ret = 2; goto out;
@@ -7081,7 +7091,7 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
         ct_nap(left > 1 ? 1.0 : (double)left);
     }
     for (;;) {   /* begin, with the questions the service may ask (each at most once) */
-        rc = ctune_begin_accept_lim(&s, smu_ok ? ct_ans_smu : NULL, 0, accept_cur, accept_lim);   /* (SYNC) A now takes the exact program names the user answered for;
+        rc = ctune_begin_accept_all(&s, smu_ok ? ct_ans_smu : NULL, 0, accept_cur, accept_lim, accept_bst);   /* (SYNC) A now takes the exact program names the user answered for;
                                                                                                   (Task 12 fix round 1, I-3) accept_lim = the limits' own answer */
         if (rc == CTUNE_REFUSED && s.ask == CTUNE_ASK_SMU_TOOL && !asked_smu) {
             char r2[160] = "", b2[300] = "";
@@ -7101,11 +7111,12 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
                 fprintf(stderr, "WARNING: the same answer also clears the record of the last session's boost values (boost was %s then), so the PC's present boost, EPP and highest clocks "
                                 "become the start values too.\n", sv.prev_set.boost ? "on" : "off");
                 yes_co = fl->accept_boost || co_typed("Type CONTINUE to keep the present boost values as start values too (anything else: not started): ", "CONTINUE");
+                if (yes_co) accept_bst = 1;
             }
             if (yes_co) { accept_cur = 1; continue; }
             asked_cur = 2;
         }
-        if (rc == CTUNE_OK && need_boost && !s.boost_ok && s.boost_ask && !accept_cur && !asked_b) {   /* the boost part was left out: the CPU still holds the last session's boost values */
+        if (rc == CTUNE_OK && need_boost && !s.boost_ok && s.boost_ask && !accept_bst && !asked_b) {   /* (final review M-3) a boost record that cannot be read has only this question; the CO answer never covers it */   /* the boost part was left out: the CPU still holds the last session's boost values */
             int yes_b;
             asked_b = 1;
             fprintf(stderr, "WARNING: %s\n", s.boost_why);
@@ -7117,6 +7128,7 @@ static int ct_engine(const char *cmd, const ct_flags *fl, int need_co, int need_
                     goto finish;
                 }
                 accept_cur = 1;
+                accept_bst = 1;
                 rebegun = 1;
                 continue;
             }
@@ -7210,7 +7222,7 @@ out:
     }
     if (locked) ctune_write_unlock();   /* after the session ended, on every path */
     ctune_quiet_close();
-    return ret;
+    return ret == 4 ? 3 : ret;   /* (final review R-1) as co-search's exit code: ONE code 3 for a safety stop and for start values not confirmed back; the words above say which */
 }
 
 /* ---- parsing ---- */

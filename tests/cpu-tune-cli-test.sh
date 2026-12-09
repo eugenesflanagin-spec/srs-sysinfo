@@ -344,6 +344,10 @@ printf '0123abcd-4567-89ab-cdef-000000004242\n' >"$R/proc/sys/kernel/random/boot
 svc
 want 2 "earlier" -- set-boost --boost off --for 1 --yes
 is "$(cfw)" 0 "  ... nothing written"
+hasnt "Core -1" "(final review M-1) a boost-only crash: the warning never says \"Core -1\""
+hasnt "at CO -1" "  ... nor \"CO -1\""
+has "boost off" "  ... it names what was set (boost off)"
+out=$(tn status); has "An earlier boot's session was not ended" "  ... status says so too"; hasnt "Core -1" "  ... without \"Core -1\""
 out=$(tn set-boost --boost off --for 1 --yes --ack-crash); rc=$?
 is "$rc" 0 "with --ack-crash it runs"
 
@@ -426,7 +430,7 @@ is "$(rd policy1/scaling_max_freq)" 5053000 "the highest clock is back"
 echo "== return-fails-exit: a failing return"
 fresh FAKE_SYSFS_FAULT=sysfs-eio-unchanged-after-1 SRS_BURNERD_TEST_CPU_RETRY_MS=500
 out=$(tn set-boost --boost off --for 1 --yes); rc=$?
-is "$rc" 4 "exit 4"; has "restart the PC" "the output says restart the PC"
+is "$rc" 3 "exit 3 (final review R-1: one code, as co-search, for start values not confirmed back)"; has "restart the PC" "the output says restart the PC"; has "NOT confirmed back" "  ... and says NOT confirmed back (the words tell it from a safety stop)"
 echo "== a command that was refused or ended clean has no 4"
 fresh; out=$(tn set-boost --boost off --for 1 --yes); is "$?" 0 "clean run: 0"
 
@@ -527,10 +531,10 @@ is "$(sets)" 0 "  ... nothing written"
 out=$(tn set-co 2=-9 --for 1 --yes --ack-crash --accept-current-co --accept-current-boost); rc=$?
 is "$rc" 0 "both flags: it runs"; has "kept the CPU's present values as the start values" "  ... and the report says so"
 
-echo "== M-12: precedence 4 > 3 in one run: a safety stop whose return then fails"
+echo "== M-12: a safety stop whose return then fails: still one code 3, and the words say NOT confirmed back"
 fresh FAKE_SYSFS_FAULT=sysfs-max-off-by-mhz-once,sysfs-eio-unchanged-after-1 SRS_BURNERD_TEST_CPU_RETRY_MS=500
 out=$(tn set-boost --max-mhz 4000 --core 1 --for 1 --yes); rc=$?
-is "$rc" 4 "exit 4, not 3"
+is "$rc" 3 "exit 3"; has "NOT confirmed back" "  ... the words say the start values are not confirmed back, not just a safety stop"
 
 # ======================================================================================================== chain D Task 12: the PBO limits
 # The made-up PM table (C's indexes: PPT 2, TDC 8, EDC 61, Tctl 10), rewritten by tests/fake_hw_d.c when the made-up SMU stores a limit.
@@ -627,6 +631,40 @@ is "$rc" 3 "(I-5) a step that fails (the made-up SMU ignores it): exit 3"
 has "Raw PM table limits (not rounded" "  ... the raw PM table words are printed after the failure"
 has '"code":"readback-mismatch"' "  ... and the service's whole answer"
 is "$(alllim)" "$S88" "  ... every limit at its start value"
+
+echo "== (final review I-1) check-write limits: the service gives no answer to the TDC step after PPT worked - never PPT's raw answer under TDC"
+cat >"$TMP/dropproxy.py" <<'EOF'
+import os, socket, sys, threading
+listen, real, drop_nth = sys.argv[1], sys.argv[2], int(sys.argv[3])
+cnt = [0]; lock = threading.Lock()
+if os.path.exists(listen): os.unlink(listen)
+srv = socket.socket(socket.AF_UNIX); srv.bind(listen); srv.listen(8)
+def one(c):
+    try:
+        f = c.makefile("rb"); req = f.readline()
+        r = socket.socket(socket.AF_UNIX); r.connect(real); r.sendall(req)
+        rf = r.makefile("rb"); ans = rf.readline(); r.close()
+        drop = False
+        if b"cpu_limits_set" in req:
+            with lock:
+                cnt[0] += 1; drop = cnt[0] == drop_nth
+        if not drop: c.sendall(ans)
+    except Exception: pass
+    finally: c.close()
+while True:
+    c, _ = srv.accept(); threading.Thread(target=one, args=(c,), daemon=True).start()
+EOF
+limfresh
+python3 "$TMP/dropproxy.py" "$TMP/run/proxy.sock" "$SOCK" 2 & XP=$!
+for _ in $(seq 1 50); do [ -S "$TMP/run/proxy.sock" ] && break; sleep 0.1; done
+out=$(SRS_BURNERD_SOCKET="$TMP/run/proxy.sock" tn check-write limits --yes); rc=$?
+kill -9 $XP 2>/dev/null; wait $XP 2>/dev/null
+[ "$rc" != 0 ] && ok "a step with no answer: not exit 0 (exit $rc)" || bad "exit 0 after a dropped answer: $out"
+is "$(grep -c '^Raw answer: {' <<<"$out")" 1 "  ... only ONE raw answer is printed (PPT's, which came)"
+has "Raw answer: (no answer)" "  ... the TDC step says there was no answer, not PPT's words"
+tdc_at=$(grep -n 'TDC .* -> ' <<<"$out" | head -1 | cut -d: -f1); first_raw=$(grep -n '^Raw answer: {' <<<"$out" | head -1 | cut -d: -f1)
+[ -n "$tdc_at" ] && [ -n "$first_raw" ] && [ "$first_raw" -lt "$tdc_at" ] && ok "  ... the one raw answer comes before the TDC step began" || bad "  ... raw answer order: $out"
+is "$(alllim)" "$S88" "  ... every limit at its start value afterwards (the session's return)"
 
 echo "== (Task 12) lim-tool-again (M13): a ZenTune carried on with at begin; every limit change asks again"
 limfresh; mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"

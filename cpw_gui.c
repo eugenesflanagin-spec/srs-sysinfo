@@ -85,7 +85,7 @@ static cpw_view Vw;               /* the worker's view, copied to the GTK thread
 static char carried[300];         /* the programs the user chose to carry on with in this session (the report line) */
 static char ans_smu[200];         /* the SMU programs answered in this session (a CO set beside them asks no more; a LIMIT change always asks, M13) */
 static char ans_ps[300];          /* the kernel-power programs answered in this session (a program not in it always shows its warning) */
-static int accepted_cur, accepted_lim;
+static int accepted_cur, accepted_lim, accepted_bst;
 static long long seen_mce_s;      /* the wall time of the machine-check line the quiet wait counts from */
 static long long co_read_ms;      /* (Task 14) when the CO was last read (monotonic ms; 0 = never) */
 static gint g_check_run;          /* (Task 14 fix round 1, C1) a Check this CO run is going (g_atomic: set on the GTK thread, read by the worker) */
@@ -331,7 +331,7 @@ static void job_end(void)
                            carried[0] ? " In that session you carried on with " : "", carried, carried[0] ? " running (your choice)." : "");
     else say(1, "The start values are NOT confirmed back: %s. Check every value (restart the PC if they differ).", S.msg[0] ? S.msg : "no confirmation");
     carried[0] = ans_smu[0] = ans_ps[0] = 0;
-    accepted_cur = accepted_lim = 0;
+    accepted_cur = accepted_lim = accepted_bst = 0;
 }
 
 /* (fix round 1, I-1 / M3) the change must not go on: SRS quits, its window closed, or Back to BIOS values (an END) is queued behind it.
@@ -382,7 +382,7 @@ static int flow_begin(const job_t *j)
     static ctune_svc sv;
     char why[700], t[2000], run[160] = "", boot[300] = "", pst[300] = "", cool[200] = "", out[400] = "";
     int rc, asked_smu = 0, asked_cur = 0, asked_b = 0, asked_l = 0, smu_ok = 0, r;
-    accepted_cur = accepted_lim = 0;
+    accepted_cur = accepted_lim = accepted_bst = 0;
     ans_smu[0] = ans_ps[0] = carried[0] = 0;
     if (ctune_agreement_get(NULL, 0) != CPU_AGREEMENT_VERSION) {   /* this user's own acceptance (the v2 text) */
         r = ask(Q_AGREE, NULL, NULL, NULL, NULL, out, sizeof out);
@@ -437,7 +437,7 @@ static int flow_begin(const job_t *j)
     if (quiet_wait(j)) { say(0, "Not started - %s.", stop_asked(j) ? stop_words() : "the machine-check wait was not passed"); goto refused; }
     for (;;) {
         if (stop_asked(j)) { say(0, "Not started - %s.", stop_words()); if (S.open) { end_session(); return -1; } goto refused; }
-        rc = ctune_begin_accept_lim(&S, smu_ok ? ans_smu : NULL, 0, accepted_cur, accepted_lim);
+        rc = ctune_begin_accept_all(&S, smu_ok ? ans_smu : NULL, 0, accepted_cur, accepted_lim, accepted_bst);
         if (rc == CTUNE_REFUSED && S.ask == CTUNE_ASK_SMU_TOOL && !asked_smu) {
             asked_smu = 1;
             if (!choice("Another SMU program", S.msg, "Stop it myself first", "Carry on anyway")) break;
@@ -454,17 +454,19 @@ static int flow_begin(const job_t *j)
                     snprintf(t, sizeof t, "The same answer also clears the record of the last session's boost values (boost was %s then), so the PC's present boost, EPP "
                              "and highest clocks become the start values too.", sv.prev_set.boost ? "on" : "off");
                     if (!choice("The last session's boost values", t, "Cancel", "Keep them as start values")) break;
+                    accepted_bst = 1;
                 }
                 accepted_cur = 1;
                 continue;
             }
             break;
         }
-        if (rc == CTUNE_OK && j_boost(j) && !S.boost_ok && S.boost_ask && !accepted_cur && !asked_b) {
+        if (rc == CTUNE_OK && j_boost(j) && !S.boost_ok && S.boost_ask && !accepted_bst && !asked_b) {   /* (final review M-3) its own question when the record cannot be read */
             asked_b = 1;
             if (choice("Boost still holds test values", S.boost_why, "Cancel", "Keep them as start values")) {
                 if (ctune_end(&S) != 0) { end_session(); say(1, "Not started - the session could not be ended before a new one: %s.%s", S.msg, S_locked ? " Press Back to BIOS values." : ""); return -1; }
                 accepted_cur = 1;
+                accepted_bst = 1;
                 continue;
             }
         }
@@ -1263,6 +1265,50 @@ static gboolean hb_tick(gpointer d)
 }
 static gboolean ui_tick(gpointer d) { (void)d; if (ctw_window()) refresh_all(); return G_SOURCE_CONTINUE; }
 
+/* (final review M-5) the note SRS shows while a quit waits for the start values to go back: a modal window, so nothing else is clicked meanwhile */
+static int note_after_ms(void)
+{
+    const char *e = testing() ? getenv("SRS_TEST_CPW_NOTE_MS") : NULL;
+    return e && atoi(e) >= 0 && e[0] ? atoi(e) : 1500;
+}
+static GtkWidget *note_new(GtkWidget **bar, GtkWidget **lab)
+{
+    GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL), *b = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8), *h, *t;
+    gtk_window_set_title(GTK_WINDOW(w), "Putting the start values back");
+    if (top()) gtk_window_set_transient_for(GTK_WINDOW(w), top());
+    gtk_window_set_modal(GTK_WINDOW(w), TRUE);
+    gtk_window_set_deletable(GTK_WINDOW(w), FALSE);
+    gtk_window_set_resizable(GTK_WINDOW(w), FALSE);
+    gtk_window_set_position(GTK_WINDOW(w), GTK_WIN_POS_CENTER);
+    gtk_container_set_border_width(GTK_CONTAINER(b), 16);
+    h = gtk_label_new(NULL);
+    gtk_label_set_markup(GTK_LABEL(h), "<b>Putting the start values back...</b>");
+    gtk_label_set_xalign(GTK_LABEL(h), 0);
+    t = gtk_label_new("SRS is putting your CPU settings back to what they were before it changed them, and checking that they are back.\n"
+                      "This can take a few minutes when a PBO limit was changed. SRS closes by itself when it is done; please wait.");
+    gtk_label_set_xalign(GTK_LABEL(t), 0);
+    gtk_label_set_line_wrap(GTK_LABEL(t), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(t), 60);
+    *bar = gtk_progress_bar_new();
+    *lab = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(*lab), 0);
+    gtk_box_pack_start(GTK_BOX(b), h, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(b), t, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(b), *bar, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(b), *lab, FALSE, FALSE, 0);
+    gtk_container_add(GTK_CONTAINER(w), b);
+    gtk_widget_show_all(w);
+    return w;
+}
+static void note_tick(GtkWidget *bar, GtkWidget *lab, gint64 secs)
+{
+    char t[80];
+    if (!bar || !lab) return;
+    gtk_progress_bar_pulse(GTK_PROGRESS_BAR(bar));
+    snprintf(t, sizeof t, "Waiting for the service: %lld s", (long long)secs);
+    gtk_label_set_text(GTK_LABEL(lab), t);
+}
+
 void cpw_shutdown(void)
 {
     gint64 until;
@@ -1290,12 +1336,34 @@ void cpw_shutdown(void)
     W.quit = 1;   /* every open question is answered "no"; nothing new is queued */
     W.shown = 0;
     g_cond_broadcast(&W.cv);
-    /* bounded: a set under way (its own wait) and the end with the limits' return */
+    /* bounded: a set under way (its own wait) and the end with the limits' return. The return itself is not shortened or skipped. (final review M-5) When it
+       takes longer than a moment, a small window says so and is kept alive from this loop (a pulse and the seconds), so SRS does not look hung while it waits */
     until = g_get_monotonic_time() + (gint64)(ctune_return_wait_ms(&V.s) + (V.busy ? ctune_set_wait_ms(CS_LIM_N) : 0) + 5000) * 1000;
-    while (W.done_gen < want) {
-        int jobs_left = g_queue_get_length(&W.q) > 0 || W.running;
-        if (!jobs_left) break;
-        if (!g_cond_wait_until(&W.cv, &W.mu, until)) break;
+    {
+        gint64 t_begin = g_get_monotonic_time(), after = (gint64)note_after_ms() * 1000;
+        GtkWidget *note = NULL, *bar = NULL, *lab = NULL;
+        while (W.done_gen < want) {
+            gint64 now, slice;
+            int jobs_left = g_queue_get_length(&W.q) > 0 || W.running;
+            if (!jobs_left) break;
+            now = g_get_monotonic_time();
+            if (now >= until) break;
+            slice = now + 100000 < until ? now + 100000 : until;
+            g_cond_wait_until(&W.cv, &W.mu, slice);   /* FALSE = this slice ended: look again (the overall bound is `until`) */
+            if (W.done_gen >= want) break;
+            if (g_get_monotonic_time() - t_begin < after || !gdk_display_get_default()) continue;
+            g_mutex_unlock(&W.mu);   /* the window is drawn and the events it needs are handled with the worker free to go on */
+            if (!note) { note = note_new(&bar, &lab); if (testing()) fprintf(stderr, "SRS-TEST: cpu writes: shutdown note shown\n"); }
+            note_tick(bar, lab, (g_get_monotonic_time() - t_begin) / 1000000);
+            while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+            g_mutex_lock(&W.mu);
+        }
+        if (note) {
+            g_mutex_unlock(&W.mu);
+            gtk_widget_destroy(note);
+            while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+            g_mutex_lock(&W.mu);
+        }
     }
     g_mutex_unlock(&W.mu);
     if (testing()) fprintf(stderr, "SRS-TEST: cpu writes: shutdown done\n");

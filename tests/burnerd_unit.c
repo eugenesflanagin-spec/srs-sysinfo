@@ -1280,6 +1280,36 @@ static void t_parse_accept_lim(void)
         if (!bd_parse(bad[i].line, strlen(bad[i].line), &rq, err, sizeof err) || !strstr(err, bad[i].err)) { printf("  FAIL  t_parse_accept_lim: %s -> %s (wanted '%s')\n", bad[i].line, err, bad[i].err); fails++; }
     }
 }
+/* (chain D final review M-3) begin's accept_current_boost: begin only, true / false, independent of accept_current and accept_current_limits */
+static void t_parse_accept_boost(void)
+{
+    static const struct { const char *line; int acc, accb; } good[] = {
+        { "{\"method\":\"cpu_co_session_begin\",\"accept_current_boost\":true}", 0, 1 },
+        { "{\"method\":\"cpu_co_session_begin\",\"accept_current_boost\":false}", 0, 0 },
+        { "{\"method\":\"cpu_co_session_begin\",\"accept_current\":true,\"accept_current_boost\":true,\"accept_current_limits\":true}", 1, 1 },
+        { "{\"method\":\"cpu_co_session_begin\"}", 0, 0 },
+    };
+    static const struct { const char *line, *err; } bad[] = {
+        { "{\"method\":\"cpu_co_session_begin\",\"accept_current_boost\":1}", "the field accept_current_boost must be true or false" },
+        { "{\"method\":\"cpu_co_session_begin\",\"accept_current_boost\":\"yes\"}", "the field accept_current_boost" },
+        { "{\"method\":\"cpu_boost_set\"," DTOK ",\"boost\":false,\"accept_current_boost\":true}", "unknown request field: accept_current_boost" },
+        { "{\"method\":\"cpu_limits_set\"," DTOK ",\"ppt_w\":80,\"accept_current_boost\":true}", "unknown request field: accept_current_boost" },
+    };
+    size_t i;
+    for (i = 0; i < sizeof good / sizeof good[0]; i++) {
+        bd_request rq;
+        char err[BD_ERR_MAX];
+        checks++;
+        if (bd_parse(good[i].line, strlen(good[i].line), &rq, err, sizeof err) || rq.method != BDM_CPU_SESSION_BEGIN || rq.accept_current != good[i].acc ||
+            rq.accept_current_boost != good[i].accb) { printf("  FAIL  t_parse_accept_boost: %s\n", good[i].line); fails++; }
+    }
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        bd_request rq;
+        char err[BD_ERR_MAX];
+        checks++;
+        if (!bd_parse(bad[i].line, strlen(bad[i].line), &rq, err, sizeof err) || !strstr(err, bad[i].err)) { printf("  FAIL  t_parse_accept_boost: %s -> %s (wanted '%s')\n", bad[i].line, err, bad[i].err); fails++; }
+    }
+}
 /* (chain D Task 11) the record's limits tier (lim_start, lim_cur: PPT, TDC, EDC, Tctl), all or none, only beside the boost tier; touched names
    lim only with it; the last write may be a limit (write_kind lim, write_what ppt:120) */
 static int l_rec(const char *touched, const char *wk, const char *ww, const char *lim_lines, char *why, size_t wn, unsigned *kinds)
@@ -1846,6 +1876,7 @@ int main(void)
     t_parse_cpu_boost(); t_bcp_record_d_keys(); t_bcp_record_a_format(); t_bcp_record_tier_boost_only(); t_touched_kinds();   /* chain D Task 6 */
     t_parse_cpu_limits(); t_bcp_record_lim(); t_bcp_record_lim_own();   /* chain D Task 11 (+ fix round 1) */
     t_parse_accept_lim();   /* chain D Task 12 fix round 1 (I-3) */
+    t_parse_accept_boost();   /* chain D final review (M-3) */
     t_khz_differs(); t_unknown_method_names_d();   /* chain D Task 7 */
     printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
     return fails ? 1 : 0;

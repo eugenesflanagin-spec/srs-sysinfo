@@ -12576,6 +12576,15 @@ back with everything else.</p>
 service every 5 seconds that it is still there. If the window hangs or
 is killed, the service puts the start values back by itself within about
 20 seconds. SIGTERM, SIGHUP and SIGINT end the changes first.</p>
+<p><strong>Quitting while values are being put back.</strong> When SRS
+quits, or the window closes, while changes are in place, the start
+values go back first. After a PBO limit change this can take a few
+minutes, because each limit is checked after it is written. If it takes
+longer than a moment, a small window "Putting the start values back..."
+shows how long SRS has been waiting, and SRS closes by itself when the
+service has confirmed the values. Wait for it. If SRS is closed by force
+instead, the service still puts the values back on its own, within about
+20 seconds.</p>
 <h4 id="user-guide--9275-curve-optimizer">9.27.5 Curve Optimizer</h4>
 <p><strong>In plain words:</strong> this tab shows each core's Curve
 Optimizer (CO) value and lets you change it for a while, the same live
@@ -46907,7 +46916,7 @@ sysreport-search cpu status [--json]                                            
 sysreport-search cpu monitor [--once|--count N] [--interval S] [--json|--csv] [--pm-index LIST]   (4.0, read only)
 sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]   (4.0, a CPU load: asks first)
 sysreport-search cpu mce [--follow]                                                (4.0, read only)
-sysreport-search cpu-tune status | agree | set-co | set-limits | set-boost | profile ... | check-write ...   (4.0, CHANGES the CPU, live: asks first; exit 3 = safety stop, 4 = start values not confirmed back)
+sysreport-search cpu-tune status | agree | set-co | set-limits | set-boost | profile ... | check-write ...   (4.0, CHANGES the CPU, live: asks first; exit 3 = safety stop or start values not confirmed back)
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
 sysreport-search gpu-top|big-top [--list|--dump|--gpu-metrics|--drm-info|--pp-table|--process|--xdna|--smi|--tui] [-J] [--device N [--wake]] [--pc] [--interval MS] [-n COUNT]
 
@@ -51817,7 +51826,10 @@ CONTINUE instead.</td>
 <tr>
 <td><code>--accept-current-co</code>,
 <code>--accept-current-boost</code></td>
-<td>The same, for the CO question and the boost question.</td>
+<td>The same, for the CO question and the boost question. A boost record
+the service cannot read (a damaged file) is never cleared by the CO
+answer: it has its own boost question, answered only by
+<code>--accept-current-boost</code> (or CONTINUE at the prompt).</td>
 </tr>
 <tr>
 <td><code>--yes</code></td>
@@ -51859,14 +51871,16 @@ the start values go back.</p>
 (from now, or the session's start values with
 <code>--from start</code>), and <code>profile compare</code> shows them
 now and, while a session is open, at its start.</p>
-<p>Exit codes, checked in this order: <strong>4</strong> = the start
-values are NOT confirmed back (restart the PC); <strong>3</strong> = a
-safety stop (the service put the start values back); <strong>1</strong>
-= refused (the service's words), a load is running, or another command
-holds a live CPU session; <strong>2</strong> = not started or a usage
-error (no agreement, a question that needs a terminal or its flag,
-limits not available, a read-only CPU); <strong>0</strong> = held (or
-the check ran) and the start values are back.</p>
+<p>Exit codes, checked in this order: <strong>3</strong> = a safety stop
+(the service put the start values back) <strong>or</strong> the start
+values are NOT confirmed back (the words printed say which; if they are
+not confirmed back, restart the PC). It is one code, the same as
+<code>co-search</code> uses for the two; <strong>1</strong> = refused
+(the service's words), a load is running, or another command holds a
+live CPU session; <strong>2</strong> = not started or a usage error (no
+agreement, a question that needs a terminal or its flag, limits not
+available, a read-only CPU); <strong>0</strong> = held (or the check
+ran) and the start values are back.</p>
 <pre><code>sysreport-search cpu-tune status
 sysreport-search cpu-tune set-limits --ppt 120 --for 10 --yes      # PPT 120 W for ten minutes, then back
 sysreport-search cpu-tune check-write limits --yes                 # each limit one small step down, then back</code></pre>
@@ -54038,10 +54052,13 @@ field, and there is no CO write</td>
 <tr>
 <td><code>{"method":"cpu_co_session_begin"}</code> (optional
 <code>co_floor</code> -50 .. 0, <code>ignore_smu_tool</code>,
-<code>accept_current</code>, and <code>accept_current_limits</code> (the
+<code>accept_current</code>, <code>accept_current_limits</code> (the
 limits' own answer to <code>cpu-limits-not-reset</code>, see
-<code>cpu_limits_set</code>); 4.0, chain A; protocol 1.7,
-<code>cpu-co-tune-v1</code>)</td>
+<code>cpu_limits_set</code>) and <code>accept_current_boost</code> (the
+boost record's own answer: the only answer that clears a boost record
+that is damaged; one that can be read is still cleared by
+<code>accept_current</code> after its own question); 4.0, chain A;
+protocol 1.7, <code>cpu-co-tune-v1</code>)</td>
 <td>begins the one CPU CO session (separate from the GPU's tuning
 session). Refused, in this order: <code>no-cpu-agreement</code> /
 <code>cpu-conf-bad</code> (nothing touches the SMU before these),
@@ -54321,19 +54338,22 @@ start value"), <code>smu-tool-new</code>, <code>smu-tool-running</code>
 (the session began beside an SMU program that still runs: "a limit
 change while it runs can restart the PC at once" - asked again before
 EVERY limit change; <code>"ignore_smu_tool":true</code> carries on for
-that change), <code>smu-tool-locked</code>,
-<code>state-unwritable</code> (after a limit of the same request was
-already written, the refusal carries <code>applied</code> - the four
-limits as read back - and says "Nothing more was sent"). Then each limit
-in the order PPT, TDC, EDC, Tctl (one already at its value is skipped):
-the record synced first (<code>lim_touched</code> 1,
-<code>lim_write</code> such as <code>ppt:120</code>), the limit message,
-ALL FOUR limits read back from the PM table (two agreeing real reads;
-every 50 ms for up to 1 s, at least one whole read; the PM table is read
-at most once a second, so on a real PC a read-back waits about 2 s per
-limit). A value outside the PM table's range never matches. Any
-difference in any of the four (a firmware clamp too) or a set error ends
-the session: <code>readback-mismatch</code> / <code>write-failed</code>,
+that change), <code>smu-tool-locked</code>, <code>limit-not-sent</code>
+(the service's own checks refused that limit at that moment, before any
+message went to the SMU: nothing was written and the session stays open;
+it is a refusal, never a safety stop), <code>state-unwritable</code>
+(after a limit of the same request was already written, the refusal
+carries <code>applied</code> - the four limits as read back - and says
+"Nothing more was sent"). Then each limit in the order PPT, TDC, EDC,
+Tctl (one already at its value is skipped): the record synced first
+(<code>lim_touched</code> 1, <code>lim_write</code> such as
+<code>ppt:120</code>), the limit message, ALL FOUR limits read back from
+the PM table (two agreeing real reads; every 50 ms for up to 1 s, at
+least one whole read; the PM table is read at most once a second, so on
+a real PC a read-back waits about 2 s per limit). A value outside the PM
+table's range never matches. Any difference in any of the four (a
+firmware clamp too) or a set error ends the session:
+<code>readback-mismatch</code> / <code>write-failed</code>,
 <code>returned</code>, <code>differs</code> (<code>what</code>,
 <code>want</code>, <code>got</code>; <code>got</code> <code>null</code>
 when not read), <code>kinds</code>. Answer:

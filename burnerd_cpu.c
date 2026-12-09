@@ -2010,11 +2010,14 @@ static void d_begin(const bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     cpw_ps_state *s = malloc(sizeof *s);
     char why[600] = "", hit[300] = "";
     const char *code = "boost-read-only";
-    int okb = 0, was_hit = 0, checked = 0, comparable = 0, pending, acked;
+    int okb = 0, was_hit = 0, checked = 0, comparable = 0, pending, acked, bacc;
     memset(&DS, 0, sizeof DS);
     d_prev_load();
     pending = DPREV.have || dprev_damaged;
     acked = d_acked(ctx->uid);
+    /* (final review M-3) the boost evidence's own answer: a record that can be read is still answered by accept_current (the clients ask its question
+       first), but a DAMAGED one only by accept_current_boost - the CO question's answer never clears a record whose values nobody has seen */
+    bacc = dprev_damaged ? rq->accept_current_boost : (rq->accept_current || rq->accept_current_boost);
     if (s && cpw_ps_read(C.root, s) >= 0 && s->usable && s->ok && d_in_grant(s) && s->boost >= 0) comparable = 1;
     if (pending && comparable && !dprev_damaged) { checked = 1; was_hit = d_prev_hit(s, hit, sizeof hit); }
     if (!s) snprintf(why, sizeof why, "out of memory");
@@ -2022,16 +2025,16 @@ static void d_begin(const bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         if (!s->usable || !s->ok) snprintf(why, sizeof why, "%s", s->why[0] ? s->why : "the CPU's power files could not be read");
         else if (!d_in_grant(s)) snprintf(why, sizeof why, "this PC has a CPU beyond policy%d, the last power file srs-burnerd may write", CPW_MAX_POLICY);
         else snprintf(why, sizeof why, "this PC has no boost switch (cpufreq/boost)");
-        if (pending && !rq->accept_current && !acked) {
+        if (pending && !bacc && !acked) {
             size_t l = strlen(why);
             snprintf(why + l, sizeof why - l, "; also, an earlier boot's CPU session had changed these settings and they cannot be compared now: the evidence is kept");
             code = "cpu-boost-not-reset";
         }
-    } else if (pending && (dprev_damaged || was_hit) && !rq->accept_current && !acked) {
+    } else if (pending && (dprev_damaged || was_hit) && !bacc && !acked) {
         code = "cpu-boost-not-reset";
         if (dprev_damaged)
             snprintf(why, sizeof why, "cpu-boost-not-reset: the earlier boot's boost record (%s) cannot be trusted, so SRS cannot check that the kernel's power "
-                                      "settings were reset. Begin again with \"accept_current\": true to keep the current values as the start values", D_PREV_NAME);
+                                      "settings were reset. Begin again with \"accept_current_boost\": true to keep the current values as the start values", D_PREV_NAME);
         else
             snprintf(why, sizeof why, "cpu-boost-not-reset: the CPU's power settings still read the last session's test values (%s) - normally a restart puts "
                                       "the kernel's own values back. Begin again with \"accept_current\": true to keep the current values as the start values", hit);
@@ -2051,12 +2054,12 @@ static void d_begin(const bd_ctx *ctx, const bd_request *rq, bd_buf *o)
        the current values (accept_current); another user's accept_current begins but KEEPS it (acknowledged for that user in this run) */
     if (pending) {
         if (checked && !was_hit) d_prev_clear("the kernel no longer shows its test values");
-        else if (rq->accept_current && (ctx->uid == dprev_uid || ctx->uid == 0 || dprev_damaged)) {
+        else if (bacc && comparable && (ctx->uid == dprev_uid || ctx->uid == 0 || dprev_damaged)) {   /* (final review M-2) cleared only when the power files WERE compared */
             slog(4, "user id %u chose to keep the current power settings as the start values (accept_current)%s%s", ctx->uid, hit[0] ? ": " : "", hit);
             d_prev_clear("its owner or root chose accept_current");
-        } else if (rq->accept_current || acked) {
-            if (!acked && dprev_nack < 8) dprev_ack[dprev_nack++] = ctx->uid;
-            slog(4, "user id %u chose accept_current over the earlier boot's boost evidence%s%s: it stays its owner's (user id %u)", ctx->uid, hit[0] ? ": " : "", hit, dprev_uid);
+        } else if (bacc || acked) {
+            if (!acked && comparable && dprev_nack < 8) dprev_ack[dprev_nack++] = ctx->uid;   /* (M-2) nothing was compared: no acknowledgement either */
+            slog(4, "user id %u chose to keep the current values over the earlier boot's boost evidence%s%s: it stays its owner's (user id %u)", ctx->uid, hit[0] ? ": " : "", hit, dprev_uid);
         } else slog(4, "user id %u: CPU session begun without its boost part: %s", ctx->uid, checked ? hit : "the reading could not be compared");
     }
     snprintf(DS.why, sizeof DS.why, "%s", okb ? "" : why);
@@ -3121,9 +3124,19 @@ static int d_lim_item(bd_ctx *ctx, int i, int v, int napplied, bd_buf *o)
     }
     if (C.progress) C.progress();
     rc = cs_smu_lim_set(C.root, i, v, sw, sizeof sw);
+    if (rc == CS_NOT_SENT) {   /* (final review M-4) refused before any write (the precheck or the gate): the SMU got nothing, so this is a refusal, not a safety stop;
+                                  the record goes back to what it said (the return writes only what READS differently, so a record left marked would be harmless too) */
+        DS.t.ltouched = old_lt;
+        snprintf(DS.t.lwrite, sizeof DS.t.lwrite, "%s", old_lw);
+        if (rec_write()) slog(3, "CPU session %s: %s was not sent, and the record could not be put back as it was (it still names the limit: harmless, the return compares readings)", S.pub, wname);
+        locks_let_go(fds);
+        snprintf(msg, sizeof msg, "%s was not sent: %s. The CPU session stays open", wname, sw[0] ? sw : "the service refused it");
+        d_lim_refuse(o, "limit-not-sent", msg, napplied);
+        return 1;
+    }
     DS.lwrites++;   /* (fix round 1, M-8) not the boost path's count */
     if (C.progress) C.progress();
-    if (rc != CS_NOT_SENT) {   /* all four limits, read back from the PM table, until they read the expected vector (at least one whole read) */
+    {   /* all four limits, read back from the PM table, until they read the expected vector (at least one whole read) */
         long long t0 = clk_ms(CLOCK_MONOTONIC);
         for (;;) {
             got_ok = !cpw_pm_limits(C.root, &L);
@@ -3153,7 +3166,7 @@ static int d_lim_item(bd_ctx *ctx, int i, int v, int napplied, bd_buf *o)
                 }
             if (l < sizeof msg) snprintf(msg + l, sizeof msg - l, " the CPU session has ended and its start values are put back");
         }
-        d_lim_stop_answer(ctx, code, msg, sizeof msg, wname, rc != CS_NOT_SENT, &L, got_ok, ex, o);
+        d_lim_stop_answer(ctx, code, msg, sizeof msg, wname, 1, &L, got_ok, ex, o);
         return -1;
     }
 }
@@ -3242,6 +3255,7 @@ static int d_lim_ret(const char *reason, bd_buf *kinds)
         return 0;
     }
     cn = DS.lcn;   /* (fix round 1, M3) cached at begin (or at a same-boot restore): the return reads no codename file */
+    if (cn < 0) cn = DS.lcn = d_codename();   /* (final review, Task 11 parked) the read at a same-boot restore failed: every try asks again, never "impossible" for good */
     cpw_pm_limits_progress(C.progress);
     for (t = 1; t <= BCP_RETURN_TRIES && !clean; t++) {
         int reliable, impossible = -1, lockfail = 0;

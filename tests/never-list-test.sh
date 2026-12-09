@@ -223,8 +223,10 @@ if [ -n "$dlog" ] && [ -s "$dlog" ]; then
     if grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$dlog" >/dev/null 2>&1; then fail "d-suite-log: a FORBIDDEN / BLOCKED / INTERLEAVED line:"; grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$dlog" | head
     else ok "d-suite-log: no FORBIDDEN, BLOCKED or INTERLEAVED line in burnerd-cpu-write-test's whole made-up log"; fi
     if grep -q 'cpufreq/boost' "$dlog" && grep -q 'energy_performance_preference' "$dlog" && grep -q 'scaling_max_freq' "$dlog"; then ok "  its log holds boost, EPP and highest-clock writes"; else fail "  its log lacks the boost / EPP / highest-clock writes"; fi
-elif [ -n "$dlog" ]; then
-    echo "skip  d-suite-log: $dlog is not there yet (make test-burnerd runs tests/burnerd-cpu-write-test.sh, which checks its own log)"
+elif [ -n "$dlog" ]; then   # (final review M-7) never a silent skip: a missing log is a failed check, with the way to make it
+    fail "d-suite-log: $dlog is not there (or is empty). Run 'make test-burnerd' first: it runs tests/burnerd-cpu-write-test.sh, which writes this log"
+else
+    fail "d-suite-log: no log was given (4th argument). Run 'make test-cpu-write' (it passes dist/test/burnerd-cpu-write.log after 'make test-burnerd')"
 fi
 d_ret_block() { sed -n '/the return (after A.s CO pass/,/a restart: the tier comes back/p' "$1"; }
 d_ret_check() {   # $1 = a burnerd_cpu.c; prints what is wrong (nothing = good)

@@ -27,6 +27,13 @@ CPU writes (4.0): the CPU Tuning window's Limits, Curve Optimizer and Profiles t
 
 - A running CPU check (Checks tab) now counts as a load in the main window, so the benchmark lock is no longer dropped while it runs.
 - The user guide, README and man pages no longer call the CPU Tuning window read only.
+- `check-write limits` no longer prints an earlier step's raw service answer under a step that got no answer.
+- After a crash of the PC in a session that changed only limits or boost, the warning (`cpu-tune`, `co-search status`) names what was set instead of "Core -1 was at CO -1".
+- `cpu-tune` exit code 3 now covers both "a safety stop" and "the start values are NOT confirmed back" (as `co-search` always did); the printed words say which. The separate code 4 is gone.
+- A boost record the service cannot read gets its own question (`--accept-current-boost`); the CO question's answer no longer clears it. An answer given while the power files cannot be compared clears nothing.
+- A limit that the service refuses before any message goes to the SMU (`limit-not-sent`) leaves the session open; only a limit that was sent and then read back wrong, or failed, is a safety stop.
+- Quitting SRS while the start values are being put back shows a small "Putting the start values back..." window instead of freezing for a few minutes.
+- If the CPU model cannot be read when the service restarts inside a session, each try of the limits return reads it again instead of failing for good.
 
 ### Known limits
 

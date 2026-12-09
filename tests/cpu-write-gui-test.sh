@@ -1553,12 +1553,13 @@ wait-note Set boost off 60
 touch $TMP/go-st
 pause 60000
 EOF
-start st
+start st SRS_TEST_CPW_NOTE_MS=0
 waitfor "$TMP/gui-st.log" "touch" 90 && for _ in $(seq 1 50); do [ -e "$TMP/go-st" ] && break; sleep 0.1; done
 pid=$(srs_pid); [ -n "$pid" ] && kill -TERM "$pid"
 wait "$GPID" 2>/dev/null; GPID=
 srs_glib_check "$TMP/gui-st.out" "sigterm" || fail=1
 has "$TMP/gui-st.out" "SRS-TEST: cpu writes: shutdown done" "SIGTERM: D's shutdown ran (off the main thread, waited for the end)"
+has "$TMP/gui-st.out" "SRS-TEST: cpu writes: shutdown note shown" "(final review M-5) the quit waited behind a small \"Putting the start values back\" window (the test shows it at once)"
 is "$(alllim)" "$S88" "  ... every limit back"; is "$(rd boost)" 1 "  ... boost back on"
 no_session && ok "  ... no session in status" || bad "  ... a session is still open"
 lock_free && ok "  ... cpu-write.lock is free" || bad "  ... cpu-write.lock still held"
