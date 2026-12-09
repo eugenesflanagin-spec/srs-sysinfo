@@ -28,7 +28,7 @@ HDRS      := srs.h
 SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.c sec_sensors.c sec_storage.c sec_network.c \
              sec_os.c sec_gpu.c sec_bus.c sec_tools.c sec_siv.c burner.c bench.c bench_pi.c bench_crypto.c \
              bench_prime.c bench_cachemem.c bench_storage.c bench_os.c bench_compute.c bench_work.c bench_net.c \
-             bench_gpu.c bench_gpuburn.c bench_gpucompare.c gpu_vk.c gpu_backend.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c cuda_toolkit.c guide.c cpu_clock.c \
+             bench_gpu.c bench_gpuburn.c bench_gpucompare.c gpu_vk.c gpu_backend.c gpu_rocm.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c cuda_toolkit.c guide.c cpu_clock.c \
              gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_nvplan.c burner_fan.c burner_live.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c burner_expert.c burner_expert_out.c explain.c cpu_topo.c mce_watch.c cpu_loads.c cycler.c cpu_smu.c core_test.c run_record.c load_gate.c co_search.c cpu_smu_msgs.c cpu_tune.c co_run.c \
              memtest_profile.c memtest_algo.c memtest_fault.c memtest_sys.c memtest_engine.c memtest.c memtest_cli.c \
              cpu_pm.c cpu_mon.c mce_monitor.c cpu_hwread.c cpu_hwread_client.c cpu_checks.c cpu_pstate.c cpu_profile.c
@@ -334,14 +334,14 @@ test-find: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIS
 # runs of 5 s, 2 threads, nice 19; SRS_TEST_SKIP_LAVAPIPE=1 skips it). The page is in tests/burner-search-gui-test.sh.
 # 3.0 phase 9 triple check: GPU Burnin's VRAM load (worker_vram, its controller, the pattern, the fill size) through a FAKE
 # back end in host memory (tests/gpuburn_vram_unit.c: no Vulkan, no GPU)
-$(DIST)/test/gpuburn-vram-unit: tests/gpuburn_vram_unit.c bench_gpuburn.c bench_gpuburn.h gpuburn_vram.h gpu_backend.h shaders/gpu/vram_pat.comp
+$(DIST)/test/gpuburn-vram-unit: tests/gpuburn_vram_unit.c bench_gpuburn.c gpu_rocm.c bench_gpuburn.h gpuburn_vram.h gpu_backend.h shaders/gpu/vram_pat.comp
 	@mkdir -p $(DIST)/test
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/gpuburn_vram_unit.c bench_gpuburn.c -lpthread
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/gpuburn_vram_unit.c bench_gpuburn.c gpu_rocm.c -lpthread
 # 4.0 (owner 2026-12-09): ROCm OpenCL on an RDNA4 card - the detection from made-up strings, gb_opencl.open's refusal before the
 # choice and GPU Compute's gate on made-up columns (tests/gpu_rocm_unit.c: no OpenCL, no Vulkan, no GPU; the OpenCL library is pointed at a missing file)
-$(DIST)/test/gpu-rocm-unit: tests/gpu_rocm_unit.c bench_gpucompare.c bench_gpucompare.h gpu_backend.c gpu_backend.h gpuburn_cl.c gpu_kernels.h
+$(DIST)/test/gpu-rocm-unit: tests/gpu_rocm_unit.c bench_gpucompare.c bench_gpucompare.h gpu_backend.c gpu_rocm.c gpu_backend.h gpuburn_cl.c gpu_kernels.h
 	@mkdir -p $(DIST)/test
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/gpu_rocm_unit.c gpu_backend.c gpuburn_cl.c -lpthread -ldl -lm
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/gpu_rocm_unit.c gpu_backend.c gpu_rocm.c gpuburn_cl.c -lpthread -ldl -lm
 .PHONY: test-rocm
 test-rocm: $(DIST)/test/gpu-rocm-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpu-rocm-unit

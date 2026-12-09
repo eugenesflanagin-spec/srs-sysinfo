@@ -187,13 +187,13 @@ int main(int argc, char **argv)
 }
 C
 SECS=$(make -s -C "$SRC" --no-print-directory --eval 'srs-print-secs:; @echo $(SECS)' srs-print-secs)
-GPUSRC="gpu_vk.c gpu_backend.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c bench_gpu.c bench_gpuburn.c bench_gpucompare.c"
+GPUSRC="gpu_vk.c gpu_backend.c gpu_rocm.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c bench_gpu.c bench_gpuburn.c bench_gpucompare.c"
 SAN="-fsanitize=address,undefined -fno-omit-frame-pointer"
 CF="-std=c11 -Wall -Wextra -Wno-format-truncation -DSRS_HAVE_SECTIONS -D_DEFAULT_SOURCE -pthread -I$SRC"
 : > "$TMP/build.log"
 ( cd "$SRC" && for f in $GPUSRC; do nice /usr/bin/gcc $CF -O1 -g $SAN -c -o "$TMP/${f%.c}.o" "$f" || exit 1; done ) 2>>"$TMP/build.log"
 if [ -f "$TMP/bench_gpucompare.o" ]; then
-    ( cd "$SRC" && nice /usr/bin/gcc $CF -O1 $SAN -DSRS_NO_MAIN -o "$TMP/harness" "$TMP/harness.c" core.c cli.c plat_posix.c $(printf '%s\n' $SECS | grep -vE '^(bench_gpu|gpu_vk|gpu_backend|gpuburn_)') "$TMP"/gpu_vk.o "$TMP"/gpu_backend.o "$TMP"/gpuburn_*.o "$TMP"/bench_gpu*.o -lm ) 2>>"$TMP/build.log"
+    ( cd "$SRC" && nice /usr/bin/gcc $CF -O1 $SAN -DSRS_NO_MAIN -o "$TMP/harness" "$TMP/harness.c" core.c cli.c plat_posix.c $(printf '%s\n' $SECS | grep -vE '^(bench_gpu|gpu_vk|gpu_backend|gpu_rocm|gpuburn_)') "$TMP"/gpu_vk.o "$TMP"/gpu_backend.o "$TMP"/gpu_rocm.o "$TMP"/gpuburn_*.o "$TMP"/bench_gpu*.o -lm ) 2>>"$TMP/build.log"
 fi
 if [ -x "$TMP/harness" ]; then
     grep -E "gpu|bench_gpu.*warning" "$TMP/build.log" | grep -q "warning" && { grep warning "$TMP/build.log" | head; bad "compiler warnings"; } || ok "built, no warnings"

@@ -40,6 +40,7 @@ typedef struct { int fp64; } stub_mod;
 typedef struct { int fp64, plain; } stub_prog;
 
 static long n_launch[8], n_blas, n_null, n_ptx, n_rtc, n_clbuild[2];
+static long n_cl_ctx;   /* 4.0: OpenCL contexts created (clCreateContext): none may exist before the user chose ROCm on RDNA4 */
 static long n_ctx_new, n_ctx_del, n_ev_new, n_ev_del;   /* contexts and events made / destroyed (a leak shows as a difference) */
 static long n_rtc_w64, n_rtc_plain, n_cl_w64, n_cl_plain, n_cl_copy, n_cl_rw, n_evrec, n_evq, n_cl_profq;   /* 2.6: builds asked for 64-wide waves / of the plain text, clEnqueueCopyBuffer, read + write, event records / queries, kernels queued on the profiling queue */
 /* gemm_b: GPU Burnin's register-blocked kernel (hipRTC and OpenCL source, and the built-in PTX since 2.4) */
@@ -59,7 +60,7 @@ __attribute__((destructor)) static void stub_report(void)
     int i;
     if (!f || !*f || !(o = fopen(f, "a"))) return;
     for (i = 0; i < 6; i++) fprintf(o, "launch %s %ld\n", kname[i], n_launch[i]);
-    fprintf(o, "blas %ld\n", n_blas);
+    fprintf(o, "blas %ld\nclctx %ld\n", n_blas, n_cl_ctx);
     fprintf(o, "ctxcreate %ld\nctxdestroy %ld\nevcreate %ld\nevdestroy %ld\n", n_ctx_new, n_ctx_del, n_ev_new, n_ev_del);
     fprintf(o, "ptxload %ld\nrtccompile %ld\nclbuild32 %ld\nclbuild64 %ld\n", n_ptx, n_rtc, n_clbuild[0], n_clbuild[1]);
     fprintf(o, "rtcwave64 %ld\nrtcplain %ld\nclwave64 %ld\nclplain %ld\nclcopy %ld\nclrw %ld\nevrecord %ld\nevquery %ld\nprofq %ld\n", n_rtc_w64, n_rtc_plain, n_cl_w64, n_cl_plain, n_cl_copy, n_cl_rw, n_evrec, n_evq, n_cl_profq);
@@ -453,7 +454,7 @@ EXPORT int clGetDeviceInfo(void *d, unsigned w, size_t n, void *v, size_t *r)
     int fp64 = getenv("STUB_CL_FP64") && atoi(getenv("STUB_CL_FP64"));
     (void)d;
     switch (w) {
-    case 0x102B: return put_str("SRS test stub OpenCL GPU", n, v, r);
+    case 0x102B: { const char *dn = getenv("STUB_CL_DEVICE"); return put_str(dn && *dn ? dn : "SRS test stub OpenCL GPU", n, v, r); }   /* STUB_CL_DEVICE (4.0): the device name, e.g. gfx1201 */
     case 0x102D: return put_str("stub 1.0", n, v, r);
     case 0x1000: return put_u64(4, n, v, r);   /* CL_DEVICE_TYPE_GPU */
     case 0x101F: return put_u64((uint64_t)512 << 20, n, v, r);
@@ -462,7 +463,7 @@ EXPORT int clGetDeviceInfo(void *d, unsigned w, size_t n, void *v, size_t *r)
     default: return -30;   /* CL_INVALID_VALUE: no PCI address etc. */
     }
 }
-EXPORT void *clCreateContext(const void *pr, unsigned n, void *const *d, void *cb, void *u, int *e) { (void)pr; (void)n; (void)d; (void)cb; (void)u; if (e) *e = 0; return &g_ctx; }
+EXPORT void *clCreateContext(const void *pr, unsigned n, void *const *d, void *cb, void *u, int *e) { (void)pr; (void)n; (void)d; (void)cb; (void)u; n_cl_ctx++; if (e) *e = 0; return &g_ctx; }
 EXPORT int clReleaseContext(void *c) { (void)c; return 0; }
 EXPORT void *clCreateCommandQueue(void *c, void *d, uint64_t p, int *e) { (void)c; (void)d; if (e) *e = 0; return (p & 2) ? &g_q : &g_qplain; }
 EXPORT int clReleaseCommandQueue(void *q) { (void)q; return 0; }

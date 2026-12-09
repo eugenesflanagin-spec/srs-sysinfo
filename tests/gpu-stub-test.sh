@@ -323,14 +323,15 @@ then ok "opencl compare, busy events: every wait ended, 504 launches counted and
 
 echo "== opencl (AMD ROCm platform): FP32 own kernels are built with the 64-wide-wave option; a refusal falls back"
 AMDP="STUB_CL_PLATFORM=AMD Accelerated Parallel Processing"
-run_cli "${CLENV[@]}" "$AMDP" STUB_CL_FP64=1 -- gpu-compare --backends opencl --seconds 0.1 --yes
+AMDD="STUB_CL_DEVICE=gfx1100"   # 4.0: an RDNA3 name, so the stub is not taken for ROCm on an RDNA4 card (that is asked about; see below)
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" STUB_CL_FP64=1 -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && no_abort && [ "$(count clwave64)" = 1 ] && [ "$(count clplain)" = 0 ] && [ "$(count clbuild64)" = 1 ] && [ "$(count clcopy)" = 0 ] \
     && grep -q "^Test *OpenCL (ROCm)" <<<"$OUT" && grep -q "how it ran *FP32 own kernels built for 64-wide waves" <<<"$OUT"
 then ok "opencl ROCm: the FP32 program asked for 64-wide waves, the FP64 one did not, transfers stay read / write"; else bad "opencl ROCm wave64: rc=$RC $LOG $(grep 'how it ran' <<<"$OUT")"; fi
 grep -q "extra checks" <<<"$OUT" && bad "  ... the .dbg note shown for a platform version without .dbg" || ok "  ... no \".dbg\" note for the version \"OpenCL 3.0 stub\" (3.1.1)"
 # 3.1.1 (owner): Arch's ROCm OpenCL reports "OpenCL 2.1 AMD-APP.dbg (3686.0)" - a runtime built with extra checks; the
 # report says so in one line, without claiming a measured difference
-run_cli "${CLENV[@]}" "$AMDP" "STUB_CL_PLATFORM_VERSION=OpenCL 2.1 AMD-APP.dbg (3686.0)" -- gpu-compare --backends opencl --seconds 0.1 --yes
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "STUB_CL_PLATFORM_VERSION=OpenCL 2.1 AMD-APP.dbg (3686.0)" -- gpu-compare --backends opencl --seconds 0.1 --yes
 tr '\n' ' ' <<<"$OUT" | tr -s ' ' | grep -q "note this OpenCL runtime is built with extra checks (\".dbg\" in its version; Arch's normal ROCm OpenCL package, for one, is built this way); builds without them may be a little faster" \
     && grep -q "OpenCL 2.1 AMD-APP.dbg (3686.0)" <<<"$OUT" \
     && ok "opencl ROCm, platform version \"OpenCL 2.1 AMD-APP.dbg (3686.0)\": the one-line note on the .dbg build (3.1.1)" || bad "  .dbg note: rc=$RC $(grep -A1 'software' <<<"$OUT" | head -4)"
@@ -338,23 +339,38 @@ tr '\n' ' ' <<<"$OUT" | tr -s ' ' | grep -q "note this OpenCL runtime is built w
 run_cli "${CLENV[@]}" SRS_CLBLAST_LIB=/nonexistent/libclblast.so -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && grep -q "no vendor GEMM library" <<<"$OUT" && ! tr '\n' ' ' <<<"$OUT" | tr -s ' ' | grep -q "Matrix multiply uses .* matrices: enough to compare"
 then ok "opencl without CLBlast: no vendor library, so no matrix size note (3.1.1)"; else bad "  no-library matrix note: rc=$RC $(grep -iE 'software|matrix multiply uses' <<<"$OUT" | head -3)"; fi
-run_cli "${CLENV[@]}" "$AMDP" STUB_CL_NO_WAVE64=1 -- gpu-compare --backends opencl --seconds 0.1 --yes
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" STUB_CL_NO_WAVE64=1 -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && no_abort && [ "$(count clbuild32)" = 3 ] && [ "$(count clwave64)" = 2 ] && [ "$(count clplain)" = 1 ] && ! grep -q "failed\|WRONG" <<<"$OUT" \
     && grep -q "how it ran *the compiler refused the option for 64-wide waves; FP32 own kernels use its default wave width \[the first refusal: the OpenCL kernel did not build (OpenCL error -43" <<<"$OUT" \
     && ! grep -q "refused the tuned kernel text" <<<"$OUT" && grep -q "^FP32 matrix multiply, own kernel (GFLOPS) *[0-9]" <<<"$OUT"
 then ok "opencl ROCm, option refused: the hinted text is kept without it (third try), nothing failed, the column says so and why"; else bad "opencl ROCm option refused: rc=$RC $LOG $(grep -E 'how it ran|failed' <<<"$OUT" | head -3)"; fi
-run_cli "${CLENV[@]}" "$AMDP" STUB_CL_NO_HINTS=1 -- gpu-compare --backends opencl --seconds 0.1 --yes
+
+echo "== opencl (AMD ROCm platform) on an RDNA4 card (4.0): asked about before anything is opened (a FAKE runtime: no GPU)"
+RDNA4=("$AMDP" STUB_CL_DEVICE=gfx1201 STUB_CL_PLATFORM_VERSION="OpenCL 2.1 AMD-APP (3686.0)")
+run_cli "${CLENV[@]}" "${RDNA4[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes </dev/null
+if [ $RC = 2 ] && grep -q "ROCm OpenCL has hung the GPU on this PC before" <<<"$OUT" && grep -q -e "--allow-rocm-opencl-rdna4" <<<"$OUT" && [ "$(count clctx)" = 0 ]
+then ok "gpu-compare --yes, no flag, no terminal: refused with the question, exit 2"; else bad "rdna4 compare refusal: rc=$RC $(head -3 <<<"$OUT")"; fi
+[ "$(count clctx)" = 0 ] && ok "  ... no OpenCL context was created before the choice (stub log: clctx 0)" || bad "  ... a context was created before the choice"
+run_cli "${CLENV[@]}" "${RDNA4[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes --skip-rocm-opencl-rdna4 </dev/null
+[ "$(count clctx)" = 0 ] && ok "  ... --skip-rocm-opencl-rdna4: no context created (rc=$RC)" || bad "  ... --skip-rocm-opencl-rdna4 still opened a context"
+run_cli "${CLENV[@]}" "${RDNA4[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes --allow-rocm-opencl-rdna4 </dev/null
+if [ $RC = 0 ] && grep -q "used by the user's choice" <<<"$OUT" && [ "$(count clctx)" -ge 1 ]; then ok "--allow-rocm-opencl-rdna4: it runs (a context only now), and the report says it was the user's choice"; else bad "rdna4 allow: rc=$RC $(head -3 <<<"$OUT")"; fi
+run_cli "${CLENV[@]}" "${RDNA4[@]}" -- gpu-burn --backend opencl --seconds 1 --yes </dev/null
+if [ $RC = 2 ] && grep -q "ROCm OpenCL has hung the GPU" <<<"$OUT"; then ok "gpu-burn --backend opencl --yes, no flag: refused, exit 2"; else bad "rdna4 burn refusal: rc=$RC $(head -3 <<<"$OUT")"; fi
+run_cli "${CLENV[@]}" "${RDNA4[@]}" -- gpu-burn --backend opencl --seconds 1 --yes --skip-rocm-opencl-rdna4 </dev/null
+if [ $RC = 2 ] && grep -q "no other OpenCL platform" <<<"$OUT"; then ok "gpu-burn with --skip-rocm-opencl-rdna4 and no other platform: says so, does not run"; else bad "rdna4 burn skip: rc=$RC $(head -3 <<<"$OUT")"; fi
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" STUB_CL_NO_HINTS=1 -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && no_abort && [ "$(count clbuild32)" = 2 ] && [ "$(count clwave64)" = 2 ] && [ "$(count clplain)" = 1 ] && ! grep -q "failed\|WRONG" <<<"$OUT" \
     && grep -q "how it ran *FP32 own kernels built for 64-wide waves.*; the compiler refused the tuned kernel text (FP32); the plain text was built instead" <<<"$OUT"
 then ok "opencl ROCm, hinted text refused: the plain text is built with the option (second try), still 64 wide"; else bad "opencl ROCm hints refused: rc=$RC $LOG $(grep -E 'how it ran|failed' <<<"$OUT" | head -3)"; fi
-run_cli "${CLENV[@]}" "$AMDP" STUB_CL_NO_HINTS=1 STUB_CL_NO_WAVE64=1 -- gpu-compare --backends opencl --seconds 0.1 --yes
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" STUB_CL_NO_HINTS=1 STUB_CL_NO_WAVE64=1 -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && no_abort && [ "$(count clbuild32)" = 4 ] && [ "$(count clplain)" = 2 ] && ! grep -q "failed\|WRONG" <<<"$OUT" && grep -q "^FP32 matrix multiply, own kernel (GFLOPS) *[0-9]" <<<"$OUT"
 then ok "opencl ROCm, both refused: the fourth try (plain text, no option) is the build before 2.6"; else bad "opencl ROCm both refused: rc=$RC $LOG $(grep -E 'how it ran|failed' <<<"$OUT" | head -3)"; fi
-run_cli "${CLENV[@]}" "$AMDP" SRS_GPU_WAVE=32 -- gpu-compare --backends opencl --seconds 0.1 --yes
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" SRS_GPU_WAVE=32 -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && [ "$(count clwave64)" = 0 ] && [ "$(count clbuild32)" = 1 ]; then ok "opencl ROCm, SRS_GPU_WAVE=32: no option"; else bad "opencl ROCm SRS_GPU_WAVE=32: rc=$RC $LOG"; fi
-run_cli "${CLENV[@]}" "$AMDP" -- gpu-burn --backend opencl --seconds 1 --yes
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" -- gpu-burn --backend opencl --seconds 1 --yes
 if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && [ "$(count clwave64)" = 0 ] && [ "$(count clbuild32)" = 1 ] && [ "$(count clplain)" = 1 ] && [ "$(count gemm_b)" -gt 0 ]; then ok "opencl ROCm burn: gemm_b, the plain text, no 64-wide-wave option (unchanged)"; else bad "opencl ROCm burn: rc=$RC $LOG"; fi
-run_cli "${CLENV[@]}" "$AMDP" SRS_GPUBURN_SIMPLE=1 -- gpu-burn --backend opencl --seconds 1 --yes
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" SRS_GPUBURN_SIMPLE=1 -- gpu-burn --backend opencl --seconds 1 --yes
 if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && [ "$(count clwave64)" = 0 ] && [ "$(count clbuild32)" = 1 ] && [ "$(count clplain)" = 1 ] && [ "$(count gemm_r)" -gt 0 ]; then ok "opencl ROCm burn, simple kernel: gemm_r from the plain text, no 64-wide-wave option"; else bad "opencl ROCm burn simple: rc=$RC $LOG"; fi
 run_cli "${CLENV[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && [ "$(count clwave64)" = 0 ] && [ "$(count clplain)" = 0 ] && [ "$(count clbuild32)" = 1 ] && [ "$(count clcopy)" = 0 ] && [ "$(count profq)" -gt 0 ] && ! grep -q "how it ran" <<<"$OUT"
