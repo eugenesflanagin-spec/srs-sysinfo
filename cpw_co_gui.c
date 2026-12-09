@@ -14,8 +14,9 @@
  *   Cycler's Standard set (cc_start). It writes nothing; the live session stays open (its heartbeat runs from the main loop). Requests IR-6 /
  *   IR-14 (the owners' front ends) are not provided, so this page wires itself what those front ends would (the brief's fallback): the load
  *   test terms (read from SRSDEF.ini, the same words), bench.lock for the whole run (bench_lock_take / _release, as cmd_cycle; the main
- *   window counts a CPU check as a load, so it keeps it), the Core Cycler part started in the same tick the clock-stretch part ends (no
- *   hand-over without an owner lock; the CO reading goes with it only if it has come), lg_blocked(LG_CYCLER) + lg_ask(LG_CYCLER) and the
+ *   window counts a CPU check as a load, so it keeps it), the Core Cycler part started in the same main-loop callback that sees the
+ *   clock-stretch part end (near that end the callback holds the main loop, at most HOLD_MAX_MS, so the main window's 1 s load_ui_update
+ *   cannot let go of bench.lock in the instant when neither part counts as running; the CO reading goes with it only if it has come), lg_blocked(LG_CYCLER) + lg_ask(LG_CYCLER) and the
  *   own window's benchmark before cc_start, D's Apply greyed on every D tab for the whole run (cpw_check_running), the run polled from the
  *   main loop, "Stop it / Keep running" when the window's close button is pressed during the Core Cycler part (C's own question covers its
  *   check), and the run stopped when the window closes, SRS quits and on SIGTERM / SIGHUP / SIGINT (cpwc_closed, cpwc_shutdown). A wrong
@@ -42,7 +43,11 @@
 #include <unistd.h>
 
 #define LOCK_NAME "Check this CO"   /* bench.lock's test name while the run goes */
-#define TICK_MS 50                  /* short: the Core Cycler part starts within this of the end of the clock-stretch part */
+#define TICK_MS 50                  /* the run's poll */
+#define HOLD_EARLY_S 0.3            /* (fix round 2) the hand-over hold starts this long before the last clock-stretch step should end ... */
+#define HOLD_MAX_MS 1500            /* ... and holds the main loop at most this long (then the next tick holds again) ... */
+#define HOLD_LATE_S 2.0             /* ... but never later than this after the step should have ended (a check that runs on, its watchdog
+                                       included, is waited for by the normal ticks: the window is never frozen for long) */
 #define TERMS_VER 1                 /* gui_gtk.c's load test terms version (its terms_ok is static there; this page reads the same key) */
 
 enum { RUN_NONE, RUN_STRETCH, RUN_CYCLER };
@@ -66,6 +71,8 @@ static struct {
     int asked_pid;                /* the other process's bench.lock the user said Yes to at the start (not asked about again) */
     int took_lock;                /* this run took bench.lock (finish lets go of it only then, and only while it still names this run) */
     int ntick;
+    double step_secs;             /* seconds per clock-stretch step (C's default, or its test hook) */
+    int last_step; gint64 last_t0;   /* when this page first saw the last clock-stretch step (monotonic us) */
     char sw[900];                 /* the clock-stretch part's words (status line) */
     char sdet[2400];              /* ... and its details */
     int sev;                      /* 0 fine, 1 orange, 2 red */
@@ -293,8 +300,20 @@ static void lock_hold(void)
 {
     int pid = 0;
     bench_lock_other(NULL, 0, &pid);
-    if (pid != (int)getpid()) bench_lock_take(LOCK_NAME);
+    if (pid != (int)getpid()) {
+        if (testing() && P.run) fprintf(stderr, "SRS-TEST: check this co: bench.lock taken again (it was %s)\n", pid ? "another process's" : "gone");
+        bench_lock_take(LOCK_NAME);
+    }
     P.took_lock = 1;
+}
+/* bench.lock let go: only the lock this run took, and only while it still names this run (another benchmark's line stays) */
+static void lock_let_go(void)
+{
+    char who[100] = "";
+    int pid = 0;
+    bench_lock_other(who, sizeof who, &pid);
+    if (P.took_lock && pid == (int)getpid() && !strcmp(who, LOCK_NAME)) bench_lock_release();
+    P.took_lock = 0;
 }
 /* a benchmark of THIS SRS window holds bench.lock (lg_* count only another process's): its test name, "" = none */
 static const char *own_bench(void)
@@ -398,12 +417,29 @@ static gboolean run_tick(gpointer d)
     if (P.run == RUN_STRETCH) {
         cpk_status st;
         if (cpk_tick(&st)) {
+            /* (fix round 2) the hand-over without a moment of "no load running": the main window's load_ui_update (a 1 s main-loop timer)
+               lets go of this process's bench.lock whenever none of ITS loads runs, and C's check stops counting as one the moment its
+               runner ends, before this page's next tick. So near the end of the last step this tick holds the main loop (at most
+               HOLD_MAX_MS) until the check has ended, and starts the Core Cycler part in the same callback: load_ui_update cannot run in
+               between, so bench.lock stays this run's. If the check runs past the hold, the next tick holds again, up to HOLD_LATE_S after
+               the step should have ended; after that the normal ticks wait for it, and cycler_start takes bench.lock back if it went */
+            if (st.nsteps > 0 && st.step == st.nsteps && !P.stopping) {
+                gint64 now = g_get_monotonic_time();
+                if (P.last_step != st.step) { P.last_step = st.step; P.last_t0 = now; }
+                if (now >= P.last_t0 + (gint64)((P.step_secs - HOLD_EARLY_S) * G_USEC_PER_SEC) &&
+                    now < P.last_t0 + (gint64)((P.step_secs + HOLD_LATE_S) * G_USEC_PER_SEC)) {
+                    gint64 until = now + (gint64)HOLD_MAX_MS * 1000;
+                    while (cpk_active() && g_get_monotonic_time() < until) g_usleep(1000);
+                    if (!cpk_active() && !cpk_tick(&st)) goto ended;
+                }
+            }
             if (show) {
                 snprintf(P.status, sizeof P.status, "Running: the clock stretch check - %s", st.status);
                 cpwc_refresh();
             }
             return G_SOURCE_CONTINUE;
         }
+ended:
         if (stretch_take(&st)) {   /* (fix round 1, M2) a wrong result or a machine-check error: the run ends here */
             snprintf(P.sw + strlen(P.sw), sizeof P.sw - strlen(P.sw), "; the Core Cycler part was not started: the clock stretch check found a wrong result or "
                      "a machine-check error, so this CO is not stable");
@@ -462,13 +498,11 @@ static void cc_finish(void)
 /* the run is over (stopped: why, or NULL): bench.lock let go, the words on the page */
 static void finish(const char *stopped)
 {
-    char now[400], list[200] = "", who[100] = "";
-    int i, pid = 0;
+    char now[400], list[200] = "";
+    int i;
     if (testing()) fprintf(stderr, "SRS-TEST: check this co: over\n");
     tick_remove();
-    bench_lock_other(who, sizeof who, &pid);
-    if (P.took_lock && pid == (int)getpid() && !strcmp(who, LOCK_NAME)) bench_lock_release();   /* only the lock this run took (another benchmark's stays) */
-    P.took_lock = 0;
+    lock_let_go();
     cpw_check_running(0);
     for (i = 0; i < P.n; i++) snprintf(list + strlen(list), sizeof list - strlen(list), "%s%d", i ? (i == P.n - 1 ? " and " : ", ") : "", P.cores[i]);
     snprintf(P.status, sizeof P.status, "Check this CO on core%s %s: %s%s%s.%s", P.n == 1 ? "" : "s", list, P.sw[0] ? P.sw : "nothing ran",
@@ -519,7 +553,7 @@ static void on_check(GtkButton *b, gpointer d)
     cpk_cfg c;
     cc_cfg cc;
     char why[300], q[1200], list[200] = "", a[360];
-    int rc, i, nl = 0, secs, ssecs;
+    int rc, i, nl = 0, secs, ssecs, pre;
     (void)b; (void)d;
     if (P.run || cpw_closing()) return;
     memset(&c, 0, sizeof c);
@@ -531,7 +565,8 @@ static void on_check(GtkButton *b, gpointer d)
     cc.preset = CC_STANDARD;
     for (i = 0; i < CL_N; i++) if (cc.loads & (1u << i)) nl++;
     secs = cc_step_seconds(&cc, nl) * nl * c.ncores;
-    ssecs = (testing() && getenv("SRS_TEST_CPUSEE_SECS") ? atoi(getenv("SRS_TEST_CPUSEE_SECS")) : CPK_STRETCH_SECS) * c.ncores;
+    P.step_secs = testing() && getenv("SRS_TEST_CPUSEE_SECS") && atof(getenv("SRS_TEST_CPUSEE_SECS")) > 0 ? atof(getenv("SRS_TEST_CPUSEE_SECS")) : CPK_STRETCH_SECS;
+    ssecs = (int)(P.step_secs * c.ncores + 0.5);
     if (!terms_agreed()) {   /* (fix round 1, I4) as the Core Cycler tab's Start: nothing starts before the load test terms are agreed */
         cpw_ask_here("Load test terms", TERMS_HEAD "\n" TERMS_TEXT "\nAgree to them first with Options > Load test terms... (or the question the Start of a Stress & Burnin or "
                      "benchmark page asks). Check this CO does not start until you agree.", "OK", "");
@@ -553,6 +588,11 @@ static void on_check(GtkButton *b, gpointer d)
         return;
     }
     why[0] = 0;
+    /* (fix round 2) bench.lock BEFORE cpk_start whenever no other process holds it: cpk_start takes cpu-check.lock first and returns only after
+       its topology read and threads (tens of ms), so taken afterwards the run would hold its owner lock without bench.lock for that long.
+       With another process's bench.lock it is taken only after the user's Yes below: taken first, it would hide that holder from lg_ask */
+    if (!bench_lock_other(NULL, 0, NULL)) lock_hold();
+    pre = P.took_lock;
     rc = cpk_start(&c, why, sizeof why);   /* C's gate: cpu-check.lock, lg_blocked, lg_ask */
     if (rc == CPK_ASK) {   /* warn, don't refuse: ask, naming the other load, and start again with asked = 1 */
         snprintf(a, sizeof a, "%s", why);
@@ -566,12 +606,20 @@ static void on_check(GtkButton *b, gpointer d)
         }
         c.asked = 1;
         bench_lock_other(NULL, 0, &P.asked_pid);   /* (that holder is not asked about again at the Core Cycler part) */
+        lock_hold();   /* the user said Yes: bench.lock now, before cpu-check.lock (its holder's line is put back at the end) */
+        pre = P.took_lock;
         why[0] = 0;
         rc = cpk_start(&c, why, sizeof why);
     }
-    if (rc != 0) { snprintf(P.status, sizeof P.status, "Not started: %s", why[0] ? why : "the check could not start"); P.sev = 1; cpwc_refresh(); return; }
-    if (testing()) fprintf(stderr, "SRS-TEST: check this co: begun\n");
-    lock_hold();   /* bench.lock after cpk_start: taken first, it would hide the other holder from lg_ask */
+    if (rc != 0) {
+        lock_let_go();
+        snprintf(P.status, sizeof P.status, "Not started: %s", why[0] ? why : "the check could not start");
+        P.sev = 1;
+        cpwc_refresh();
+        return;
+    }
+    if (testing()) fprintf(stderr, "SRS-TEST: check this co: begun (bench.lock taken %s cpu-check.lock)\n", pre ? "before" : "after");
+    lock_hold();   /* (already this run's; a no-op unless something let go of it) */
     cpw_check_running(1);   /* every D tab's Apply is greyed for the whole run, the worker refuses a queued change */
     P.run = RUN_STRETCH;
     P.had_run = 1;
@@ -583,6 +631,8 @@ static void on_check(GtkButton *b, gpointer d)
     memcpy(P.cores, c.cores, sizeof P.cores);
     vals_text(P.vals0, sizeof P.vals0);
     P.co_gen0 = VV()->co_gen;
+    P.last_step = 0;
+    P.last_t0 = 0;
     cpw_co_refresh();   /* A's CO read for the Core Cycler's record, made while C's check runs (the values do not change meanwhile) */
     snprintf(P.status, sizeof P.status, "Running: the clock stretch check...");
     P.tid = g_timeout_add(TICK_MS, run_tick, NULL);

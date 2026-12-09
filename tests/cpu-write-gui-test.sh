@@ -588,12 +588,20 @@ def held(path):   # read /proc/locks only (a probe that took the lock could dist
         return int(any(l.split()[5] == key for l in open("/proc/locks") if len(l.split()) > 5))
     except OSError:
         return 0
-while not os.path.exists(sys.argv[4]):
+def own():
     try:
-        b = open(sys.argv[3]).read().strip()
+        return open(sys.argv[3]).read().strip().endswith("Check this CO")
     except OSError:
-        b = ""
-    print("%.3f %d %d %s" % (time.time(), held(sys.argv[1]), held(sys.argv[2]), "own" if b.endswith("Check this CO") else "other"), flush=True)
+        return False
+# (fix round 2) one sample takes a few ms (two reads of /proc/locks), so its lock state and the bench.lock text are not read at the same
+# moment. bench.lock is read BEFORE and AFTER the locks, and the sample counts as "lost" only when both reads miss the run's line: the
+# run's first and last moments (an owner lock taken or let go within the sample) then cannot look like a loss, while a loss that lasts
+# the whole sample still shows
+while not os.path.exists(sys.argv[4]):
+    b1 = own()
+    ck, cc = held(sys.argv[1]), held(sys.argv[2])
+    b2 = own()
+    print("%.3f %d %d %s" % (time.time(), ck, cc, "own" if b1 or b2 else "other"), flush=True)
     time.sleep(0.02)
 PY2
 script ch <<EOF
@@ -646,13 +654,31 @@ set -- $res
 [ "${1:-}" = gap ] && [ "$4" = 0 ] && ok "  ... never both at once" || bad "  ... both locks at once: $res"
 [ "${1:-}" = gap ] && [ "$6" = 0 ] && ok "  ... bench.lock names the run in every sample while a part runs ($8 samples)" || bad "  ... bench.lock: $res"
 has "$TMP/gui-ch.out" "SRS-TEST: check this co: begun" "(the run began)"
+hasnt "$TMP/gui-ch.out" "SRS-TEST: check this co: bench.lock taken again" "(fix round 2) bench.lock was never let go during the run (the Core Cycler part did not have to take it back)"
+has "$TMP/gui-ch.out" "SRS-TEST: check this co: begun (bench.lock taken before cpu-check.lock)" "(fix round 2) bench.lock was this run's before the check took its own lock (no first moment without it)"
 has "$TMP/h1" "co-run: stretch" "(the clock stretch part)"
 has "$TMP/h2" "co-run: cycler" "the Core Cycler part started although the slow CO read had not come (no wait)"
 has "$TMP/gui-ch.log" "press apply-limits: greyed" "the Limits tab's Apply could not be pressed during the run"
 is "$(lsets)" 0 "  ... no limit was written"
 grep -q '"co":-1000' "$CCREC" 2>/dev/null || grep -q '"co_line":"CO: not read' "$CCREC" 2>/dev/null && ok "  ... the Core Cycler record says the CO was not read (it had not come)" || bad "  ... core-cycler-run.json: $(head -c 300 "$CCREC")"
-gb=$(sed -n '/SRS-TEST: check this co: begun/,/SRS-TEST: check this co: over/p' "$TMP/gui-ch.out" | grep "SRS-TEST: gate " | grep -v stressburn)
-[ -n "$gb" ] && ! grep -q "start=1" <<<"$gb" && ok "(C1) during the whole run the benchmark page's Run could not be pressed ($(grep -c . <<<"$gb") readings)" || bad "(C1) the benchmark page during the run: ${gb:-no gate line}"
+# (fix round 2) the main window prints one block of gate lines a second, ended by "SRS-TEST: load NAME" (NAME = the load it counts as running).
+# Every block of the run must show no pressable Run page and a load. The one exception is a LAST block with "load none" after the Core Cycler
+# part was seen running: that engine stops counting as running in its own thread, up to one 50 ms tick before this page prints "over", and
+# then no load of the run is left (Run may be pressed). A "load none" anywhere earlier, at the hand-over included, still fails
+gres=$(sed -n '/SRS-TEST: check this co: begun/,/SRS-TEST: check this co: over/p' "$TMP/gui-ch.out" | python3 -I -c '
+import sys
+blocks, cur = [], []
+for l in sys.stdin:
+    if l.startswith("SRS-TEST: gate ") and "stressburn" not in l: cur.append("start=1" in l)
+    elif l.startswith("SRS-TEST: load "):
+        blocks.append((l.split()[2], any(cur))); cur = []
+seen_cc = False; bad = []
+for i, (load, press) in enumerate(blocks):
+    if load == "Core": seen_cc = True
+    tail = i == len(blocks) - 1 and load == "none" and seen_cc
+    if (press or load == "none") and not tail: bad.append("%d:%s%s" % (i, load, "+pressable" if press else ""))
+print("blocks %d bad %s tail %s" % (len(blocks), ",".join(bad) or "-", "yes" if blocks and blocks[-1][0] == "none" else "no"))')
+[[ "$gres" == "blocks "* && "$gres" != "blocks 0 "* && "$gres" == *" bad - "* ]] && ok "(C1) during the whole run the benchmark pages' Run could not be pressed and a load was always counted ($gres)" || bad "(C1) the benchmark pages during the run: $gres"
 
 echo "== check-this-co-red (M2): a machine-check error in the clock stretch part ends the run: the Core Cycler part does not start"
 fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"
@@ -757,6 +783,7 @@ byl=$(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null)
 finish cy
 blk "$TMP/gui-cy.log" y1 >"$TMP/y1"
 [[ "$byl" == *"Check this CO"* ]] && ok "Yes: the run holds bench.lock while it goes" || bad "Yes: bench.lock during the run: '$byl'"
+has "$TMP/gui-cy.out" "SRS-TEST: check this co: begun (bench.lock taken before cpu-check.lock)" "  ... taken after the Yes, before the check's own lock (fix round 2)"
 has "$TMP/y1" "; Core Cycler Standard: core 3 passed" "  ... both parts ran"
 grep -q "^$K Crypto Benchmark" "$SRS_TEST_BENCH_LOCK" && ok "  ... at the end the other process's bench.lock line is back" || bad "  ... bench.lock after the run: $(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null)"
 unhold; rm -f "$SRS_TEST_BENCH_LOCK"
