@@ -103,6 +103,16 @@ static void test_sysfs(void)
     CHECK(gb_rocm_gc_major(root, "0000:09:00.0") == -1, "no such card: unknown");
     CHECK(gb_rocm_gc_major(root, "") == -1 && gb_rocm_gc_major(root, NULL) == -1, "no PCI address: unknown");
     CHECK(gb_rocm_gc_major(root, "../../x") == -1, "a PCI address with .. or / is refused");
+    {
+        static const char *const bad[] = { "0000:03:00.8", "0000:03:00.", "000:03:00.0", "00000:03:00.0", "0000:3:00.0", "0000-03-00.0", "0000:03:00.0/", "0000:03:00.0 ",
+                                           "0000:0g:00.0", "0000:03:00.0\n", "..:..:..:.", "0000:03:00.00", "0000/03/00.0" };
+        size_t k;
+        int all = 1;
+        for (k = 0; k < sizeof bad / sizeof *bad; k++) if (gb_rocm_gc_major(root, bad[k]) != -1) { printf("        not refused: [%s]\n", bad[k]); all = 0; }
+        CHECK(all, "only xxxx:xx:xx.x (4 hex : 2 hex : 2 hex . 0-7) is accepted; 13 bad strings give -1");
+        mk(root, "0000:0A:00.7", "12\n");
+        CHECK(gb_rocm_gc_major(root, "0000:0A:00.7") == 12, "upper-case hex and function 7 are accepted");
+    }
     CHECK(gb_rocm_gc_major("/nonexistent-srs-root", "0000:03:00.0") == -1, "no sysfs file at all: unknown");
     unsetenv("SRS_TESTING"); setenv("SRS_TEST_SYSFS_ROOT", root, 1);
     CHECK(!strcmp(gb_rocm_sysfs_root(), ""), "the made-up root is used only with SRS_TESTING=1");

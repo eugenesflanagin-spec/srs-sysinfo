@@ -2715,7 +2715,7 @@ edge and hotspot temperature, power and clock; the full result follows at the en
 first** (the GPU, the back end, the time, high power and heat, the overclock / undervolt warning,
 the temperature limit); `--yes` (`-y`) starts at once; without a terminal and without `--yes` it
 does not start (exit code 2). Before you say yes it starts no HIP, CUDA or OpenCL runtime; to name
-the GPU in the question it reads only Vulkan's device list (like `vulkaninfo`, no work is sent). It
+the GPU in the question it reads only Vulkan's device list (like `vulkaninfo`, no work is sent; the Stress & Burnin window, for the OpenCL or Auto back end, also lists the other back ends' devices by name in a separate process to find ROCm OpenCL on an RDNA4 card - nothing is opened). It
 ends by itself at the temperature limit, on a driver error, when the GPU stops answering or when a
 piece of work takes more than 2 s; Ctrl+C stops it. A driver call that never comes back is waited
 for 15 s after the end, then the run ends ("the GPU driver did not come back"). A card that reports

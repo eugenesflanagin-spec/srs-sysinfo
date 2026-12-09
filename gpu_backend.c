@@ -78,11 +78,25 @@ static int gfx_id(const char *s, int *is12)
     return 0;
 }
 
+/* strictly "xxxx:xx:xx.x": 4 hex, colon, 2 hex, colon, 2 hex, dot, one digit 0-7 - nothing else reaches a file name */
+static int pci_addr_ok(const char *s)
+{
+    static const char fmt[] = "hhhh:hh:hh.d";
+    size_t i;
+    if (!s || strlen(s) != sizeof fmt - 1) return 0;
+    for (i = 0; fmt[i]; i++) {
+        char c = s[i];
+        if (fmt[i] == 'h' ? !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) :
+            fmt[i] == 'd' ? !(c >= '0' && c <= '7') : c != fmt[i]) return 0;
+    }
+    return 1;
+}
+
 int gb_rocm_gc_major(const char *root, const char *pci)
 {
     char path[400], b[16] = "";
     FILE *f;
-    if (!pci || !pci[0] || strchr(pci, '/') || strstr(pci, "..")) return -1;
+    if (!pci_addr_ok(pci)) return -1;
     snprintf(path, sizeof path, "%s/sys/bus/pci/devices/%s/ip_discovery/die/0/GC/0/major", root ? root : "", pci);
     if (!(f = fopen(path, "r"))) return -1;
     if (!fgets(b, sizeof b, f)) b[0] = 0;
