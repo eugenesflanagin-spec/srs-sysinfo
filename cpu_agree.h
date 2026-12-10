@@ -25,7 +25,9 @@
 #define CPU_STR(x) CPU_STR_(x)
 /* the administrator's option, built from the version above, for every text that names it */
 #define CPU_ACCEPT_OPT "--accept-cpu-agreement=" CPU_STR(CPU_AGREEMENT_VERSION)
-#define CPU_AGREEMENT_TITLE "Changing the CPU's Curve Optimizer is at your own risk"
+/* (owner 2026-12-10) the title names the CPU's settings (the agreement covers the limits, boost, EPP and highest clocks too since version 2);
+   text only: acceptance is keyed to the version number, so it stays version 2 and nobody accepts again */
+#define CPU_AGREEMENT_TITLE "Changing the CPU's settings is at your own risk"
 #define CPU_AGREEMENT_WORDS "I ACCEPT"      /* what the user types to unlock */
 
 /* the paragraphs: a bold lead-in (may be "") and the text. NULL-terminated. Only in the files that show it (they define

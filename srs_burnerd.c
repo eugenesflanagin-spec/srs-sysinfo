@@ -98,6 +98,7 @@
 #include <sys/types.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <syslog.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1366,7 +1367,7 @@ _Static_assert(BD_CPU_AGREEMENT_VERSION == CPU_AGREEMENT_VERSION, "the service a
 static void print_cpu_agreement(FILE *f)
 {
     int i;
-    fprintf(f, "%s  (SRS CO agreement, version %d)\n\n", CPU_AGREEMENT_TITLE, CPU_AGREEMENT_VERSION);
+    fprintf(f, "%s  (SRS CPU agreement, version %d)\n\n", CPU_AGREEMENT_TITLE, CPU_AGREEMENT_VERSION);
     for (i = 0; cpu_agreement[i].text; i++) { print_wrapped(f, cpu_agreement[i].head, cpu_agreement[i].text); fputc('\n', f); }
     /* (release, owner 2026-12-10, D-1 answer b) "the CPU settings this agreement covers" (was: "the CPU's Curve Optimizer"). Acceptance is keyed to
        the version number only (cpu.conf cpu_agreement = V, SRSDEF.ini "V, date"), so this text changes in place: still version 2 */
@@ -1693,17 +1694,61 @@ static int session_warn_drop(void)
    stop of the service (SIGTERM) still writes nothing: the record stays and the next start in the same boot returns it (bcp_load + the
    watchdog). 0 = no session of this boot, 1 = its start values are back, -1 = not confirmed back (why) */
 #define BD_REMOVE_RETURN_MS 30000
-static int cpu_remove_return(char *why, size_t wn)
+/* (review M-e) a srs-burnerd that still answers on the service's socket (one started by hand, outside systemd): 1 = something accepted a
+   connection, so --remove never writes beside it */
+static int socket_answers(void)
+{
+    struct sockaddr_un sa;
+    int fd, ok;
+    if (!P.socket[0] || strlen(P.socket) >= sizeof sa.sun_path) return 0;
+    if ((fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) < 0) return 0;
+    memset(&sa, 0, sizeof sa);
+    sa.sun_family = AF_UNIX;
+    memcpy(sa.sun_path, P.socket, strlen(P.socket) + 1);
+    ok = connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0;
+    close(fd);
+    return ok;
+}
+/* (review M-b) the return's own lines ("<5>srs-burnerd: ...") go to the system log (journalctl -t srs-burnerd), as the service's do - never to
+   the removal's terminal; the test build writes them to <state>/cpu-remove.log instead (never the real journal) */
+static void forward_log(FILE *t)
+{
+    char line[1200], p[320];
+    FILE *tl = NULL;
+    if (!t) return;
+    rewind(t);
+    if (P.test) { snprintf(p, sizeof p, "%s/cpu-remove.log", P.state); tl = fopen(p, "a"); }
+    else openlog("srs-burnerd", LOG_PID, LOG_DAEMON);
+    while (fgets(line, sizeof line, t)) {
+        char *m = line;
+        int prio = LOG_NOTICE;
+        line[strcspn(line, "\n")] = 0;
+        if (m[0] == '<' && m[1] >= '0' && m[1] <= '7' && m[2] == '>') { prio = m[1] - '0'; m += 3; }
+        if (!strncmp(m, "srs-burnerd: ", 13)) m += 13;
+        if (!*m) continue;
+        if (tl) fprintf(tl, "<%d>%s\n", prio, m);
+        else syslog(prio, "srs-burnerd --remove: %s", m);
+    }
+    if (tl) fclose(tl);
+    else closelog();
+}
+#define REMOVE_LOG_WHERE (P.test ? "cpu-remove.log in the state folder" : "the system log: journalctl -t srs-burnerd")
+static int cpu_remove_return(char *why, size_t wn, int *flags)
 {
     bs_conf bc;
     bcp_conf cc;
-    int r, fd, saved = -1;
+    int r, saved = -1;
+    FILE *t = NULL;
     if (wn) why[0] = 0;
+    *flags = 0;
     if (!P.state[0]) return 0;   /* no state folder: no record to return from */
-    /* the service's own log lines ("<5>srs-burnerd: ...", the state folder's checks, bcp_load's "it goes on, 20 s") are for the journal, not for
-       the terminal of a package removal: muted here; the outcome is said by cpu_remove_part (with the return's reason when it fails) */
+    if (socket_answers()) {   /* (review M-e) */
+        snprintf(why, wn, "a srs-burnerd still answers on %s (one started by hand?), so SRS did not try (it never writes beside a running service)", P.socket);
+        return -1;
+    }
+    /* the service's own log lines are for the system log, not the terminal of a package removal: collected here and forwarded (forward_log) */
     fflush(stderr);
-    if ((fd = open("/dev/null", O_WRONLY | O_CLOEXEC)) >= 0) { saved = fcntl(2, F_DUPFD_CLOEXEC, 3); if (saved >= 0) dup2(fd, 2); close(fd); }
+    if ((t = tmpfile())) { saved = fcntl(2, F_DUPFD_CLOEXEC, 3); if (saved >= 0) dup2(fileno(t), 2); }
     memset(&bc, 0, sizeof bc);
     bc.root = P.root;
     bc.state_dir = P.state;
@@ -1729,10 +1774,18 @@ static int cpu_remove_return(char *why, size_t wn)
     bcp_configure(&cc);
     bcp_register_ext(cpw_bcp_ext_pick(P.test));
     bcp_load();
+    if (bcp_session_loaded()) {   /* (review M-a) a removal can wait here: say so first */
+        printf("Putting an open CPU session's start values back (this can take up to a minute)...\n");
+        fflush(stdout);
+    }
     cs_smu_writes_enable();   /* the return writes the start values back (only they: ret_start); --remove is srs-burnerd's own main too */
-    r = bcp_remove_return(BD_REMOVE_RETURN_MS, why, wn);
+    r = bcp_remove_return(BD_REMOVE_RETURN_MS, why, wn, flags);
     fflush(stderr);
     if (saved >= 0) { dup2(saved, 2); close(saved); }
+    forward_log(t);
+    if (t) fclose(t);
+    if (r < 0 && wn && strlen(why) + 80 < wn)   /* (review M-b) say where the details are */
+        snprintf(why + strlen(why), wn - strlen(why), " (details: %s)", REMOVE_LOG_WHERE);
     return r;
 }
 
@@ -1742,31 +1795,36 @@ static int cpu_remove_return(char *why, size_t wn)
    "a CPU session", not "a CO session": chain D's settings live in the same session */
 static void cpu_remove_part(int stopped)
 {
-    static const char *const recs[] = { "cpu-co-session", "cpu-co-prev", "cpu-co-bad" };
-    char p[300], why[300], l1[300], rwhy[600];
-    int agr, fl, fs, k, had_session = 0, dropped = 0, ret;
+    /* (review M-d) also the limits and boost evidence an earlier boot's record leaves when --remove loads it (bcp_load -> load_earlier) */
+    static const char *const recs[] = { "cpu-co-session", "cpu-co-prev", "cpu-co-bad", "cpu-limits-prev", "cpu-boost-prev" };
+    char p[300], why[300], l1[300], rwhy[900], names[200] = "";
+    int agr, fl, fs, k, had_session = 0, dropped = 0, ret, flags = 0;
     /* only with the service stopped: its return and this one must never send SMU messages side by side (smu_args has no lock between programs) */
-    if (stopped) ret = cpu_remove_return(rwhy, sizeof rwhy);
+    if (stopped) ret = cpu_remove_return(rwhy, sizeof rwhy, &flags);
     else { ret = -1; snprintf(rwhy, sizeof rwhy, "the service could not be stopped, so SRS did not try (it never writes beside a running service)"); }
     if (ret < 0 && P.state[0]) {   /* no session at all: nothing to say */
         snprintf(p, sizeof p, "%s/%s", P.state, recs[0]);
         if (access(p, F_OK)) ret = 0;
     }
-    if (ret > 0) printf("A CPU session of SRS was open: its start values (CO, limits, boost and highest clocks) were put back and read back before the service was removed.\n");
+    if (ret > 0) {   /* (review M-c) what really happened */
+        printf("A CPU session of SRS was open: its start values (CO, limits, boost and highest clocks) were put back and read back before the service was removed.%s\n",
+               flags & 1 ? " Core 0 reads 0 either way, so its own value is not confirmed (the other cores are)." : "");
+        if (flags & 2) printf("Its record could not be removed after the return; it is removed now with the other records.\n");
+    }
     if (P.state[0]) {
         snprintf(p, sizeof p, "%s/%s", P.state, recs[0]);
         had_session = !access(p, F_OK);
-        if (had_session || ret < 0)
+        if (ret < 0 || (had_session && ret == 0))   /* (a record SRS could not take as this boot's session: nothing was put back) */
             fprintf(stderr, "srs-burnerd: WARNING: a CPU session is open%s%s; restart the PC to be sure the BIOS values are back. Removing the service "
                             "ends it, and the processor may keep the values SRS was trying until the PC restarts.\n", ret < 0 ? " and putting its start values back did not succeed: " : "",
                     ret < 0 ? rwhy : "");
-        for (k = 0; k < 3; k++) {
+        for (k = 0; k < (int)(sizeof recs / sizeof recs[0]); k++) {
             snprintf(p, sizeof p, "%s/%s", P.state, recs[k]);
             if (access(p, F_OK)) continue;
             if (unlink(p)) fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", p, strerror(errno));
-            else dropped++;
+            else { dropped++; snprintf(names + strlen(names), sizeof names - strlen(names), "%s%s", names[0] ? ", " : "", recs[k]); }
         }
-        if (dropped) printf("The CPU session records the service kept (%s, %s, %s) are removed.\n", recs[0], recs[1], recs[2]);
+        if (dropped) printf("The CPU session records the service kept (%s) are removed.\n", names);
     }
     snprintf(l1, sizeof l1, "%s", P.cpu_conf);
     if (load_cpu_conf(&agr, &fl, &fs, why, sizeof why)) { fprintf(stderr, "srs-burnerd: %s. It is left as it is.\n", why); return; }

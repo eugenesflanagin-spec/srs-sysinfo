@@ -275,7 +275,7 @@ gui agr
 L=$TMP/gui-agr.log
 blk "$L" d1 >"$TMP/a1"
 has "$TMP/a1" "dialog: Unlock the CO search" "Start opens the agreement dialog first"
-has "$TMP/a1" "Changing the CPU's Curve Optimizer is at your own risk" "  ... with the CPU agreement's heading"
+has "$TMP/a1" "Changing the CPU's settings is at your own risk" "  ... with the CPU agreement's heading"
 has "$TMP/a1" "Tested on one PC." "  ... and its paragraphs"
 has "$TMP/a1" "button: _Unlock the CO search (greyed)" "  ... Unlock is greyed at first"
 has "$TMP/a1" "text: Type I ACCEPT (in capital letters) to unlock:" "  ... the words to type"

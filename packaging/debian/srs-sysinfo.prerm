@@ -54,7 +54,7 @@ if [ "$1" = remove ]; then
     echo "srs-sysinfo: WARNING: a CPU session of SRS was still open and its start values were not confirmed back. Nothing puts a CPU session's values (CO, limits, boost, highest clocks) back once SRS is removed:"
     echo "  restart the PC to be sure the BIOS values are back."
   fi
-  for srs_rec in cpu-co-session cpu-co-prev cpu-co-bad; do   # named, never deleted silently (cpu-co-prev / cpu-co-bad are crash evidence)
+  for srs_rec in cpu-co-session cpu-co-prev cpu-co-bad cpu-limits-prev cpu-boost-prev; do   # named, never deleted silently (the -prev / cpu-co-bad files are crash evidence)
     if [ -e "$srs_state/$srs_rec" ]; then
       if rm -f "$srs_state/$srs_rec" 2>/dev/null; then
         echo "srs-sysinfo: the CPU session record $srs_state/$srs_rec was removed."

@@ -1252,6 +1252,8 @@ order "  ... in the return's order: CO, then the limits, then the clocks" 0 'rsm
 no_rec && ok "  ... the record is gone" || { bad "  ... the record stayed"; rec; }
 grep -qx 'fake-systemctl.sh stop -- srs-burnerd.service' "$TMP/systemctl.log" && ok "  ... after the service was stopped (systemctl stop)" || { bad "  ... systemctl calls"; cat "$TMP/systemctl.log"; }
 grep -q '^<[0-9]>srs-burnerd:' "$TMP/rm-ok.err" && { bad "  ... the service's journal lines reached the removal's terminal"; cat "$TMP/rm-ok.err"; } || ok "  ... no raw journal lines (<5>srs-burnerd: ...) on the removal's terminal"
+grep -q "^Putting an open CPU session's start values back (this can take up to a minute)\.\.\.$" "$TMP/rm-ok.out" && ok "  ... (review M-a) it says first that it puts the values back (a removal can wait here)" || { bad "  ... no first line"; cat "$TMP/rm-ok.out"; }
+grep -qE 'CPU (limits|CO|boost) return' "$ST/cpu-remove.log" 2>/dev/null && ok "  ... (review M-b) the return's own lines went to the log (test build: cpu-remove.log; the release build: the system log)" || { bad "  ... the return's log lines"; head "$ST/cpu-remove.log" 2>/dev/null; }
 echo "== remove-returns: systemctl stop fails - no return beside a service that may still run; the warning says why"
 stop; lfresh; lstart || exit 1
 begin; lset '"ppt_w":120'
@@ -1261,6 +1263,13 @@ rmrun scfail FAKE_SYSTEMCTL_DIR="$TMP/scfail"
 [ -z "$(grep -E '	(set|ignored|busy) (ppt|tdc|edc|tctl) |rsmu_cmd	0x5[6-9]' "$LOG")" ] && ok "the stop failed: no limit written by --remove" || { bad "a write beside a service that was not stopped"; grep -E 'rsmu_cmd|set ' "$LOG" | head; }
 grep -q 'the service could not be stopped, so SRS did not try' "$TMP/rm-scfail.err" && grep -q 'restart the PC' "$TMP/rm-scfail.err" && ok "  ... the warning says why (the service could not be stopped) and to restart the PC" || { bad "  ... the warning"; cat "$TMP/rm-scfail.err"; }
 rm -rf "$TMP/scfail"
+echo "== (review M-e) remove-returns: a srs-burnerd still answers on the socket (started by hand) - no return beside it; the warning says why"
+stop; lfresh; lstart || exit 1
+begin; lset '"ppt_w":120'
+rmrun live
+[ -z "$(grep -E '	(set|ignored|busy) ppt 88' "$LOG")" ] && [ "$(pmv ppt)" = 120 ] && ok "a live service on the socket: --remove wrote nothing (PPT still 120: the live service owns the session)" || { bad "--remove wrote beside a live service"; grep 'ppt' "$LOG" | head; }
+grep -q 'still answers on .*so SRS did not try' "$TMP/rm-live.err" && ok "  ... and the warning names it" || { bad "  ... the warning"; cat "$TMP/rm-live.err"; }
+cend; stop
 echo "== remove-returns: no state folder (the service was never set up) - nothing about it on the terminal"
 stop; lfresh
 rmrun nostate SRS_BURNERD_STATE="$TMP/no-such-state"
@@ -1274,6 +1283,7 @@ rmrun fail FAKE_SYSFS_FAULT=smu-lim-ignore
 t1=$(date +%s)
 [ "$RMRC" = 0 ] && ok "--remove still removes the service: exit 0" || { bad "--remove: exit $RMRC"; cat "$TMP/rm-fail.err"; }
 grep -q 'WARNING: a CPU session is open and putting its start values back did not succeed' "$TMP/rm-fail.err" && grep -q 'restart the PC to be sure the BIOS values are back' "$TMP/rm-fail.err" \
+    && grep -q '(details: cpu-remove.log in the state folder)' "$TMP/rm-fail.err" \
     && ok "  ... the warning: the return did not succeed, restart the PC" || { bad "  ... the warning"; cat "$TMP/rm-fail.err"; }
 grep -q 'were put back and read back' "$TMP/rm-fail.out" && bad "  ... it claimed the values were put back" || ok "  ... and it does not claim they were put back"
 [ $((t1 - t0)) -le 75 ] && ok "  ... bounded: --remove ended after $((t1 - t0)) s (no new try after 30 s; a try under way ends)" || bad "  ... --remove took $((t1 - t0)) s"

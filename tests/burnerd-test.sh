@@ -216,7 +216,7 @@ V=$("$BIN" --cpu-agreement-version)
 [ -n "$V" ] && [ "$V" = "$(sed -n 's/^#define CPU_AGREEMENT_VERSION \([0-9][0-9]*\).*/\1/p' "$SRCD/cpu_agree.h")" ] \
     && ok "cpu-agreement-version: srs-burnerd --cpu-agreement-version prints the number in cpu_agree.h ($V); every test below reads it from there" || bad "--cpu-agreement-version: '$V'"
 "$BIN" --cpu-agreement >"$TMP/ca" 2>&1; rc=$?
-[ $rc = 0 ] && grep -q "SRS CO agreement, version $V" "$TMP/ca" && grep -q "The CO Search changes the Curve Optimizer" "$TMP/ca" && ! grep -q "DRAFT" "$TMP/ca" && grep -q "How to undo" "$TMP/ca" && grep -q "Tested on one PC" "$TMP/ca" \
+[ $rc = 0 ] && grep -q "SRS CPU agreement, version $V" "$TMP/ca" && grep -q "Changing the CPU's settings is at your own risk" "$TMP/ca" && grep -q "The CO Search changes the Curve Optimizer" "$TMP/ca" && ! grep -q "DRAFT" "$TMP/ca" && grep -q "How to undo" "$TMP/ca" && grep -q "Tested on one PC" "$TMP/ca" \
     && grep -q -- "--setup --accept-cpu-agreement=$V" "$TMP/ca" && ok "--cpu-agreement prints the approved text (no DRAFT marker) and how to accept it, with the build's version" || { bad "--cpu-agreement: exit $rc"; cat "$TMP/ca"; }
 [ "$(grep -c '==== chain D:' "$SRCD/srs_burnerd.c")" = 3 ] && ok "anchors-present: the three chain D anchors are in srs_burnerd.c" || bad "chain D anchors: $(grep -c '==== chain D:' "$SRCD/srs_burnerd.c")"
 [ "$(grep -c 'cpu-co-floor' "$SRCD/burner_plan.c")" = 0 ] && ! grep -q 'cpu-co-floor\|cpu_co_floor' "$SRCD/gpu_tune_gui.c" "$SRCD/gpu_tune.c" \
@@ -369,8 +369,14 @@ printf 'cpu_agreement = %s\ncpu_co_floor = -35\n' "$V" >| "$CPUC"
 printf 'core = 2\n' >"$BPC/cpu-co-session"; printf 'prev = 0\n' >"$BPC/cpu-co-prev"; printf 'bad = 0\n' >"$BPC/cpu-co-bad"; chmod 600 "$BPC/cpu-co-session" "$BPC/cpu-co-prev" "$BPC/cpu-co-bad"
 SRS_BURNERD_STATE=$BPC "$BIN" --remove >"$TMP/rc2" 2>&1; rc=$?
 [ $rc = 0 ] && grep -q "a CPU session is open; restart the PC to be sure the BIOS values are back" "$TMP/rc2" && ! grep -qi "CO session" "$TMP/rc2" && [ ! -e "$BPC/cpu-co-session" ] && [ ! -e "$BPC/cpu-co-prev" ] && [ ! -e "$BPC/cpu-co-bad" ] \
-    && grep -q "CPU session records the service kept (cpu-co-session, cpu-co-prev, cpu-co-bad) are removed" "$TMP/rc2" \
-    && ok "remove-cpu: with an open CPU session it warns (\"a CPU session is open; restart the PC ...\") and drops cpu-co-session, cpu-co-prev and (Task 8) cpu-co-bad, saying so" || { bad "remove-cpu with a session: exit $rc"; cat "$TMP/rc2"; ls "$BPC"; }
+    && grep -qE "CPU session records the service kept \(cpu-co-session(, cpu-co-prev)?, cpu-co-bad\) are removed" "$TMP/rc2" \
+    && ok "remove-cpu: with an open CPU session it warns (\"a CPU session is open; restart the PC ...\") and drops cpu-co-session, cpu-co-prev and (Task 8) cpu-co-bad, naming the records it removed (review M-d: an unusable cpu-co-prev is first moved to cpu-co-bad by the load)" || { bad "remove-cpu with a session: exit $rc"; cat "$TMP/rc2"; ls "$BPC"; }
+printf 'cpu_agreement = %s\ncpu_co_floor = -35\n' "$V" >| "$CPUC"
+"$BIN" --setup --user "$(id -un)" >/dev/null 2>&1
+printf 'uid = 0\n' >"$BPC/cpu-limits-prev"; printf 'uid = 0\n' >"$BPC/cpu-boost-prev"; chmod 600 "$BPC/cpu-limits-prev" "$BPC/cpu-boost-prev"
+SRS_BURNERD_STATE=$BPC "$BIN" --remove >"$TMP/rc3" 2>&1; rc=$?
+[ $rc = 0 ] && [ ! -e "$BPC/cpu-limits-prev" ] && [ ! -e "$BPC/cpu-boost-prev" ] && grep -q "CPU session records the service kept (cpu-limits-prev, cpu-boost-prev) are removed" "$TMP/rc3" \
+    && ok "(review M-d) remove-cpu: the limits and boost evidence (cpu-limits-prev, cpu-boost-prev) go too, named" || { bad "remove-cpu, D's evidence: exit $rc"; cat "$TMP/rc3"; ls "$BPC"; }
 rm -f "$CPUC"; "$BIN" --setup --user "$(id -un)" --accept-cpu-agreement=$V >/dev/null 2>&1
 "$BIN" --remove >/dev/null 2>&1; [ ! -e "$CPUC" ] && ok "remove-cpu: a cpu.conf that held only the agreement goes with it" || bad "cpu.conf left with nothing in it"
 rm -rf "$BPC" "$TBD2" "$CPUC" "$LIMF" "$CONF"; allow "$ME"

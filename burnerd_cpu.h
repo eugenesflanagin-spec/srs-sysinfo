@@ -129,7 +129,8 @@ void bcp_return_soon(const char *reason);
    then chain D's limits, then the clocks), tried again every second; no new try begins after max_ms (a try under way always ends: it is
    never cut off half-way). 0 = no session of this boot, 1 = its start values are back (the record is dropped), -1 = NOT confirmed back
    (why; the record stays as the evidence). Never called by the running service: a plain stop (SIGTERM) writes nothing (see above) */
-int  bcp_remove_return(int max_ms, char *why, size_t n);
+int  bcp_remove_return(int max_ms, char *why, size_t n, int *flags);   /* flags (may be NULL): 1 = core 0 not confirmed (V3), 2 = the record could not be removed */
+int  bcp_session_loaded(void);   /* 1 = a session of this boot was loaded (bcp_load): --remove says "Putting ... back" first */
 /* the four requests (rq->method is BDM_IS_CPU) */
 void bcp_answer(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
 /* status: ,"cpu":{"agreement":A,"floor":F,"floor_source":"...","write":"ok"|"read-only","write_why":"...","session":null|

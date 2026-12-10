@@ -1293,12 +1293,23 @@ void bcp_load(void)
 }
 
 /* ------------------------------------------------------------------ (release ruling 2026-12-10) --remove: a bounded return first */
-int bcp_remove_return(int max_ms, char *why, size_t wn)
+int bcp_session_loaded(void)
+{
+    int r;
+    if (!C.configured) return 0;
+    mu_lock();
+    r = S.state != CP_NONE;
+    mu_unlock();
+    return r;
+}
+
+int bcp_remove_return(int max_ms, char *why, size_t wn, int *flags)
 {
     static ret_res rr;              /* (the removing process's only caller, under cpu_mu) */
     long long end = clk_ms(CLOCK_MONOTONIC) + (max_ms > 0 ? max_ms : 30000);
     int tries = 0, ok;
     if (wn) why[0] = 0;
+    if (flags) *flags = 0;
     if (!C.configured) return 0;
     mu_lock();
     if (S.state == CP_NONE) { mu_unlock(); return 0; }   /* no session of this boot (an earlier boot's record is only evidence: never written) */
@@ -1317,6 +1328,7 @@ int bcp_remove_return(int max_ms, char *why, size_t wn)
         if (S.state == CP_NONE) break;
     }
     ok = S.state == CP_NONE && last.have && last.ok;
+    if (flags) *flags = (ok && last.unconfirmed ? 1 : 0) | (ok && (last.unsaved & 2) ? 2 : 0);   /* (review M-c) core 0 not confirmed; record left */
     if (!ok && wn) snprintf(why, wn, "%s", last.why[0] ? last.why : rr.why[0] ? rr.why : "the start values could not be confirmed back");
     if (!ok && S.state != CP_NONE) memset(&S, 0, sizeof S);   /* (the record stays on disk as the evidence; --remove says what it does with it) */
     mu_unlock();
