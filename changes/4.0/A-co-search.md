@@ -33,7 +33,7 @@ The pieces, in the order they were built:
 **The CPU agreement, `cpu.conf` and the service's set-up options.**
 
 - **`srs-burnerd` has a CPU agreement of its own** (version 1): `srs-burnerd --cpu-agreement`
-  prints it, `--cpu-agreement-version` prints its version, `pkexec srs-burnerd --setup --accept-cpu-agreement=V` accepts it for
+  prints it, `--cpu-agreement-version` prints its version, `pkexec /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=V` accepts it for
   the service. It is written into a new file, `/etc/srs-burner/cpu.conf`, and **never into `srs-burnerd.conf` or `limits.conf`**,
   so going back to SRS 3.2.0 keeps those two files trusted. Given alone it runs the normal set-up and switches nothing off.
 - **The CPU floor**: `--set-limit cpu-co-floor=N` (-50 .. 0, default -30; below -30 needs `--i-accept-the-risk` and the strong

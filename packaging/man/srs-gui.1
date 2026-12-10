@@ -221,7 +221,7 @@ program or a sleep changed a value SRS set; "held by another SRS window or comma
 After a restart the BIOS values are back.", which srs\-burnerd also writes to the system log for Problems and errors); \fBPBO limits\fR (PPT, TDC,
 EDC, Tctl: Start (BIOS), Now, Set to, each range from SRS's GPU service; Tctl only lower than its start value) with \fBApply limits\fR; \fBBoost &
 power plan\fR (boost, EPP, the highest clock of all cores or one core) with \fBApply\fR; \fBShown only\fR (Fmax and the PBO scalar: "not read", no
-input). The first Apply asks the CPU agreement and the administrator step (pkexec srs\-burnerd \-\-setup \-\-accept\-cpu\-agreement=2), warns about
+input). The first Apply asks the CPU agreement and the administrator step (pkexec /usr/lib/srs/srs\-burnerd \-\-setup \-\-accept\-cpu\-agreement=2), warns about
 another SMU program, a kernel\-power program and CoolerControl on a raise (\fBStop it myself first\fR or \fBCarry on anyway\fR; beside an SMU program
 every limit change asks again), asks when another program's benchmark runs, and waits 15 s after a machine\-check error. Apply is greyed with the
 reason when the service is missing or older, the CPU is read\-only, another SRS load runs, or another window or command holds live changes. Every

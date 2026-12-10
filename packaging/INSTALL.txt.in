@@ -46,15 +46,24 @@ Install system-wide (recommended: /usr/local)
       | sudo tee /etc/systemd/system/srs-root@.service >/dev/null
     sudo systemctl daemon-reload
 
-  GPU service (srs-burnerd, optional; the only part of SRS that changes GPU settings, at your own
-  risk: see man 8 srs-burnerd). Its program must sit in a root-owned place and its unit names that path:
+  SRS's service (srs-burnerd, optional; the only part of SRS that changes GPU settings and, since 4.0,
+  CPU settings - Curve Optimizer, PBO limits, boost, EPP, highest clocks - always only for a while and put
+  back; at your own risk: see man 8 srs-burnerd). Its program must sit in a root-owned place and its unit
+  names that path:
     sudo install -Dm755 usr/lib/srs/srs-burnerd /usr/local/lib/srs/srs-burnerd
     sudo install -Dm644 usr/lib/systemd/system/srs-burnerd.socket /etc/systemd/system/srs-burnerd.socket
     sed 's|/usr/lib/srs/srs-burnerd|/usr/local/lib/srs/srs-burnerd|' usr/lib/systemd/system/srs-burnerd.service \
       | sudo tee /etc/systemd/system/srs-burnerd.service >/dev/null
+    sudo install -Dm644 usr/lib/tmpfiles.d/srs-smn.conf /etc/tmpfiles.d/srs-smn.conf
+    sudo systemd-tmpfiles --create /etc/tmpfiles.d/srs-smn.conf
     sudo systemctl daemon-reload
+  (srs-smn.conf makes /run/srs-smn.lock at every boot: the lock that keeps the service's memory-controller
+  reads and srs-root's Memory Timings read apart. The service cannot make it itself.)
     pkexec /usr/local/lib/srs/srs-burnerd --setup      (switches it on for you; --remove switches it off)
-    pkexec /usr/local/lib/srs/srs-burnerd --setup --accept-agreement=1   (unlocks changes; read --agreement first)
+    pkexec /usr/local/lib/srs/srs-burnerd --setup --accept-agreement=1   (unlocks GPU changes; read --agreement first)
+    pkexec /usr/local/lib/srs/srs-burnerd --setup --accept-cpu-agreement=2
+                                   (unlocks CPU changes; read --cpu-agreement first. Each user also accepts it once
+                                    in SRS: the CPU Tuning window, or sysreport-search cpu-tune agree)
   On a PC with an NVIDIA card (only there; NVIDIA support is UNTESTED on real cards, please report what you see)
   --setup also writes a drop-in for the unit, /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf: the
   NVIDIA device files, and the capability CAP_SYS_ADMIN only once the agreement is accepted (man 8 srs-burnerd,
@@ -65,13 +74,15 @@ Install system-wide (recommended: /usr/local)
 
 Uninstall: if you set up the GPU service, first run
     pkexec /usr/local/lib/srs/srs-burnerd --remove
-  (switches it off and deletes its settings, the start-up profile and the NVIDIA drop-in). A tarball has no
+  (switches it off and deletes its settings, the start-up profile and the NVIDIA drop-in; an open CPU session
+  of SRS has its start values put back first). A tarball has no
   remove hook, so if you skipped that step delete /etc/srs-burner and
   /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf by hand, then: sudo systemctl daemon-reload.
-  Either way two things stay until you delete them: a limits file in /etc/srs-burner (if you set one with
-  --set-limit) and the service's notes in /var/lib/srs-burnerd: sudo rm -r /etc/srs-burner /var/lib/srs-burnerd
+  Either way two things stay until you delete them: the limits in /etc/srs-burner (limits.conf, and the
+  limit lines of cpu.conf, if you set them with --set-limit) and the service's notes in /var/lib/srs-burnerd: sudo rm -r /etc/srs-burner /var/lib/srs-burnerd
   If SRS changed the graphics card since the PC was started, the card keeps those values until the PC restarts.
-  Then remove the same files from /usr/local and /etc/systemd/system (see the file list in this tarball).
+  Then remove the same files from /usr/local and /etc/systemd/system (see the file list in this tarball),
+  and /etc/tmpfiles.d/srs-smn.conf.
 
 Licence: SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General
 Public License v3.0 or later (GPL-3.0-or-later); the text is in the file LICENSE.

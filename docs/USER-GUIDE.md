@@ -6828,7 +6828,7 @@ CPU is still held back. A restart that does not reset the CPU (kexec, a warm reb
 before the next session, once for each of the CO, the boost settings and the limits, and each answer covers only its own part.
 
 **The CPU agreement, version 2.** Before the first change SRS shows the agreement (tick the box and type **I ACCEPT**), and an administrator
-accepts it once for the service: `pkexec srs-burnerd --setup --accept-cpu-agreement=2` (the window does it for you after an **Administrator
+accepts it once for the service: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=2` (the window does it for you after an **Administrator
 step** dialog; `srs-burnerd --cpu-agreement-version` prints the number). Accepting switches nothing off. Version 2 widens the text of version 1
 (the CO Search) to manual CO values, the four limits, boost, EPP, the highest clock and profiles. It says that lower limits slow the CPU, that
 higher ones make more heat, that SRS never raises a voltage, a boost clock or the scalar, that everything is back after a restart, that a
