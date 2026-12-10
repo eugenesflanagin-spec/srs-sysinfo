@@ -6432,7 +6432,8 @@ static int ct_help(void)
          "  set-boost     --boost on|off, --epp performance|balance_performance|balance_power|power (not under the performance governor),\n"
          "                --max-mhz N (kernel MHz, 100 MHz base) for every core or for --core C\n"
          "  set-limits    --ppt W, --tdc A, --edc A, --tctl C in one request (the service writes them in that order, each read back on all four). Each stays within its\n"
-         "                lowest and highest value (status shows them); Tctl only lower than its start value (no fused maximum is read on this CPU)\n"
+         "                lowest and highest value (status shows them; PPT, TDC, EDC: up to the maximum or the start value, whichever is higher); Tctl only lower\n"
+         "                than its start value (no fused maximum is read on this CPU)\n"
          "  profile       .srscpu files of CO, limits, boost, EPP and highest clocks; one is applied only when you ask (never at start, never on another CPU); safe steps first\n"
          "  check-write   small checks that go only in the safe direction, read everything, idle 2 s and end: co CORE = one step toward 0 and back; boost = boost off and\n"
          "                on, then the core's highest clock minus 100 MHz and back, then one EPP change and back (only when EPP is not locked);\n"
@@ -6678,6 +6679,7 @@ static int cmd_ct_status(const ct_flags *fl)
                ct_lim_v(x[5], 32, sv.lim_floor[2], 2), ct_lim_v(x[6], 32, sv.lim_floor[3], 3));
         if (sv.lim_start[0] >= 0) { ctune_lim_text(lt, sizeof lt, sv.lim_start, 1); printf("  The open session's start values: %s\n", lt); }
     }
+    printf("  PPT, TDC, EDC: also up to a session's start value when that is higher (lowering from the start is always allowed)\n");
     printf("  Tctl: only lower than its start value (SRS reads no fused maximum, Tjmax, on this CPU)\n");
     if (rr > 0 && why[0]) printf("  (part not read: %s)\n", why);
     if (rr < 0) printf("  not read - %s\n", why);

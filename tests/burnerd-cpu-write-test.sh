@@ -754,7 +754,8 @@ pmtab() {   # pmtab PPT TDC EDC TCTL [VERSION]: 426 floats (0x6A8 bytes); VCORE 
 import struct, sys
 t = [0.0] * 426
 t[3], t[11], t[271], t[275] = 45.0, 52.0, 1.10, 1.10
-t[2], t[8], t[61], t[10] = (float(x) for x in sys.argv[3:7])
+# a value "w0x447A0001" is the float of that raw 32-bit word (the BIOS "Motherboard" 1000 W / 1000 A is 0x447A0001 = 1000.00006, release fix)
+t[2], t[8], t[61], t[10] = (struct.unpack("<f", struct.pack("<I", int(x[1:], 16)))[0] if x.startswith("w0x") else float(x) for x in sys.argv[3:7])
 open(sys.argv[1], "wb").write(struct.pack("<426f", *t))
 open(sys.argv[2], "wb").write(struct.pack("<I", int(sys.argv[7], 0)))
 EOF
@@ -889,6 +890,29 @@ jsok "$TMP/l.json" 'd["ok"] is True and d["result"]["limits"]["ppt"] == 990' "PP
 cend
 jsok "$TMP/e.json" 'd["result"]["returned"] is True' "end: returned"
 [ "$(pmv ppt)" = 1000 ] && ok "PPT back at 1000" || bad "PPT after end: $(pmv ppt)"
+
+echo "== (release ruling 2026-12-10) lim-start-top: BIOS \"Motherboard\" limits (raw word 0x447A0001 = 1000.00006): PPT / TDC / EDC may go up to max(maximum, start)"
+lfresh; pmtab w0x447A0001 w0x447A0001 w0x447A0001 89; lstart || exit 1
+begin
+jsok "$TMP/b.json" '(L := d["result"]["limits"])["ppt"] == 1000 and L["tdc"] == 1000 and L["edc"] == 1000 and L["tctl"] == 89' "begin: 0x447A0001 reads as PPT 1000 W, TDC 1000 A, EDC 1000 A (in range: the release fix)"
+jsok "$TMP/b.json" 'd["result"]["limits"]["max"] == {"ppt": 1000, "tdc": 1000, "edc": 1000, "tctl": 89}' "begin: max = max(the default maximum, the start value): TDC / EDC 1000 A (not 500), Tctl its start"
+lset '"tdc_a":995'
+jsok "$TMP/l.json" 'd["ok"] is True and d["result"]["limits"]["tdc"] == 995' "TDC 995 A (above the 500 A maximum, below the 1000 A start): allowed, set and read back"
+lset '"edc_a":700'
+jsok "$TMP/l.json" 'd["ok"] is True and d["result"]["limits"]["edc"] == 700' "EDC 700 A: allowed"
+n1=$(nlines)
+lset '"tdc_a":1001'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "outside-limits" and "highest 1000 A (its start value)" in d["error"]' "TDC 1001 A (above max(500, 1000)): outside-limits, \"highest 1000 A (its start value)\""
+lset '"tctl_c":90'
+jsok "$TMP/l.json" 'd["ok"] is False and d["code"] == "outside-limits" and "only lower than the start value" in d["error"]' "Tctl 90: still only lower than its start value (89 C)"
+[ "$(nlines)" = "$n1" ] && ok "... nothing written by the two refusals" || { bad "a refused request wrote"; lsets_since "$n1"; }
+cend
+jsok "$TMP/e.json" 'd["result"]["returned"] is True' "end: returned"
+[ "$(alllim)" = "1000.0000610351562 1000 1000 89" ] && ok "every limit back at its start value (PPT never written: still the raw word; TDC / EDC written back as 1000)" || bad "after end: $(alllim)"
+lfresh; pmtab 88 75 150 89; lstart || exit 1
+begin
+jsok "$TMP/b.json" 'd["result"]["limits"]["max"] == {"ppt": 1000, "tdc": 500, "edc": 500, "tctl": 89}' "a start below the maximum: max stays the maximum (1000 W, 500 A, 500 A)"
+cend
 
 echo "== (Task 11) lim-pm-unknown-version: a PM table version SRS does not know"
 lfresh; pmtab 88 75 150 89 0x540105; lstart || exit 1

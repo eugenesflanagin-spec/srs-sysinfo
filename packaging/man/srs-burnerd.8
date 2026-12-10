@@ -1159,7 +1159,8 @@ to keep the current values as the start values - accept_current alone does not a
 boost part: a session whose boost part is null can still change limits; the CO and boost parts work whatever the limits part says. Every check runs before any write. Refused, nothing written: no-session,
 not-yours, cpu-session-returning, no-cpu-agreement (the CPU agreement of THIS build, version 2: an acceptance of version 1 unlocks no
 limit), limits-read-only, limits-unreadable, outside-limits ("PPT 39 W is outside the limits for it: lowest 40 W, highest 1000 W ...";
-a limit's own start value is always allowed; Tctl only lower than the start value, as no fused maximum is read), smu-tool-new (an SMU
+a limit's own start value is always allowed; PPT, TDC and EDC go up to the maximum or the session's start value, whichever is higher, so a BIOS
+"Motherboard" start of 1000 A can still be lowered; Tctl only lower than the start value, as no fused maximum is read), smu-tool-new (an SMU
 program started since the session began), smu-tool-running (the session began beside an SMU program and it still runs: "a limit change
 while it runs can restart the PC at once" - asked again before EVERY limit change; ignore_smu_tool true to carry on for that change),
 smu-tool-locked, limit-not-sent (the service's own checks refused that limit at that moment, before any message went to the SMU: nothing was written and the session stays open, a refusal and not a safety stop), state-unwritable (when a limit of the same request was already written, such a refusal carries "applied" - the four
@@ -1369,7 +1370,8 @@ and a
 .I cpu.conf
 that holds one is not trusted (every CPU change is refused). Tctl takes 60 .. 115 and never needs the risk flag: it is only a bound on what the
 service accepts, and a CPU session sets Tctl only lower than its value when the session begins: SRS reads no fused maximum on this CPU
-(no line = no bound but that). \-\-set\-limit and \-\-limits only read and write
+(no line = no bound but that). A CPU session may set PPT, TDC and EDC up to the maximum or up to their value when the session begins,
+whichever is higher: lowering from the start value is always allowed. \-\-set\-limit and \-\-limits only read and write
 .I cpu.conf
 and send nothing to the SMU. There is no co-ceiling setting: the Curve Optimizer is never written above 0
 .RB ( \-\-limits

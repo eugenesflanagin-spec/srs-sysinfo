@@ -82,7 +82,12 @@ static int bounds(int i, int *lo, int *hi)
     const cpw_view *v = cpw_view_get();
     int st = start_lim(i);
     if (v->open && v->s.dinit && v->s.lim_ok) { *lo = v->s.lim_floor[i]; *hi = v->s.lim_max[i]; }
-    else if (v->have_svc && !v->svc_rc && v->sv.have_lim) { *lo = v->sv.lim_floor[i]; *hi = v->sv.lim_max[i]; }
+    else if (v->have_svc && !v->svc_rc && v->sv.have_lim) {
+        *lo = v->sv.lim_floor[i]; *hi = v->sv.lim_max[i];
+        /* (release ruling 2026-12-10) status gives the administrator's maximum; a session also allows up to its start value when that is higher
+           (the begin answer's max says so once a session is open) */
+        if (i != CS_LIM_TCTL && *hi > 0 && st > *hi) *hi = st;
+    }
     else return -1;
     if (i == CS_LIM_TCTL && st >= 0 && (*hi < 0 || *hi > st)) *hi = st;
     return *lo > 0 && *hi >= *lo ? 0 : -1;

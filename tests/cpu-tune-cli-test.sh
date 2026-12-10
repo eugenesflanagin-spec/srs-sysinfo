@@ -547,7 +547,8 @@ pmtab() {   # pmtab PPT TDC EDC TCTL [VERSION]
 import struct, sys
 t = [0.0] * 426
 t[3], t[11], t[271], t[275] = 45.0, 52.0, 1.10, 1.10
-t[2], t[8], t[61], t[10] = (float(x) for x in sys.argv[3:7])
+# a value "w0x447A0001" is the float of that raw 32-bit word (the BIOS "Motherboard" 1000 W / 1000 A is 0x447A0001 = 1000.00006, release fix)
+t[2], t[8], t[61], t[10] = (struct.unpack("<f", struct.pack("<I", int(x[1:], 16)))[0] if x.startswith("w0x") else float(x) for x in sys.argv[3:7])
 open(sys.argv[1], "wb").write(struct.pack("<426f", *t))
 open(sys.argv[2], "wb").write(struct.pack("<I", int(sys.argv[7], 0)))
 EOF
@@ -632,6 +633,26 @@ is "$rc" 3 "(I-5) a step that fails (the made-up SMU ignores it): exit 3"
 has "Raw PM table limits (not rounded" "  ... the raw PM table words are printed after the failure"
 has '"code":"readback-mismatch"' "  ... and the service's whole answer"
 is "$(alllim)" "$S88" "  ... every limit at its start value"
+
+echo "== (release fix) BIOS \"Motherboard\" limits: PPT / TDC / EDC start at the raw word 0x447A0001 (1000.00006), Tctl 89 C; default maxima 1000 W / 500 A / 500 A"
+MB=w0x447A0001
+limfresh; pmtab $MB $MB $MB 89
+out=$(tn status); rc=$?
+is "$rc" 0 "status: exit 0"
+has "Limits now: PPT 1000 W, TDC 1000 A, EDC 1000 A, Tctl 89 C" "status: 0x447A0001 reads as 1000 (in range, not \"not read\")"
+has "also up to a session's start value when that is higher" "status: the start-value rule for PPT, TDC, EDC is said"
+out=$(tn check-write limits --yes); rc=$?
+is "$rc" 0 "check-write limits from 1000 W / 1000 A / 1000 A: exit 0 (lowering from the start is allowed above the 500 A maximum)"
+has "PPT 1000 W, TDC 1000 A, EDC 1000 A, Tctl 89 C" "  ... the start values read as 1000"
+has "TDC 30 to 1000 A, EDC 40 to 1000 A" "  ... the begin answer's highest TDC / EDC is the start value (1000 A), not the 500 A maximum"
+is "$(lsetl | head -4 | tr '\n' ' ')" "ppt 990 tdc 995 edc 995 tctl 88 " "  ... 4 lowering sets, one at a time: PPT -10 W, TDC -5 A, EDC -5 A, Tctl -1 C"
+is "$(lsetl | tail -n +5 | tr '\n' ' ')" "ppt 1000 tdc 1000 edc 1000 tctl 89 " "  ... then 4 returns, back to the start values"
+hasnt "outside-limits" "  ... no step was refused"
+is "$(alllim)" "1000 1000 1000 89" "  ... every limit at its start value afterwards"
+limfresh; pmtab $MB $MB $MB 89
+out=$(tn set-limits --tdc 700 --for 1 --yes); rc=$?
+is "$rc" 0 "set-limits TDC 700 A from a start of 1000 A (above the 500 A maximum, below the start): exit 0"
+is "$(lsetl | tr '\n' ' ')" "tdc 700 tdc 1000 " "  ... TDC 700, then the return to 1000"
 
 echo "== (final review I-1) check-write limits: the service gives no answer to the TDC step after PPT worked - never PPT's raw answer under TDC"
 cat >"$TMP/dropproxy.py" <<'EOF'

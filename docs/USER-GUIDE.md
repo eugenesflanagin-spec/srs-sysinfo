@@ -6835,6 +6835,8 @@ CO Search included: you and the administrator accept the new text once. The admi
 - The service's maximums are in `cpu.conf`: PPT 1000 W, TDC 500 A, EDC 500 A by default (`srs-burnerd --set-limit cpu-ppt-max=W`, `cpu-tdc-max=A`,
   `cpu-edc-max=A`); a lower maximum needs nothing, a higher one (only TDC and EDC can go there) needs `--i-accept-the-risk`.
   `srs-burnerd --limits` lists them. The lowest values are fixed in the program: 40 W, 30 A, 40 A, 60 C.
+- **Lowering from the start value is always allowed.** PPT, TDC and EDC may go up to the maximum or up to their start value, whichever is
+  higher. So with the BIOS limits set to "Motherboard" (1000 W, 1000 A, 1000 A) you can still lower TDC to 700 A although the maximum is 500 A.
 - **Tctl only goes lower than its start value** (the CPU's temperature limit at the start of the session), never above it. SRS reads no fused
   maximum (Tjmax) on this CPU, so it has nothing higher to trust. A limit's own start value is always allowed: that is its way back.
 - The CO runs from the session floor (-30 unless the administrator sets another, `--set-limit cpu-co-floor=N`, -50 to 0) up to 0. **A

@@ -452,6 +452,8 @@ static void d_cpu_limits_print(int agr)
             printf("  %-19s %-9s (%s) %s\n", bd_lim_name(i), vv, l.lim_set[i] ? "file" : "default", what[i]);
         }
     }
+    /* (release ruling 2026-12-10, owner-approved) a session's own start value is a top too: lowering from it is always allowed */
+    printf("  %-19s %-9s PPT, TDC and EDC may also be set up to their value when a CPU session begins, when that is higher (e.g. the BIOS \"Motherboard\" 1000 A)\n", "", "");
     printf("  co-ceiling          0 (fixed) SRS never writes a Curve Optimizer value above 0\n");
     if (agr > 0 && agr < BD_CPU_AGREEMENT_VERSION)
         printf("  CPU agreement text  you accepted an older text (version %d); accept the new one (version %d) to unlock CPU changes again\n", agr, BD_CPU_AGREEMENT_VERSION);

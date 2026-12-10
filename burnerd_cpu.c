@@ -2799,6 +2799,14 @@ static int d_lim_what(const char *v)
     }
     return -1;
 }
+/* (release ruling 2026-12-10, owner-approved) the highest PPT / TDC / EDC this session may set: the administrator's maximum, or the session's
+   start value when that is higher (a lowering from the BIOS start is always allowed; above the start value the window and the command warn
+   first). Tctl keeps its own rule (only lower than its start value: R-10). mx <= 0 (no maximum in force) stays as it is: the callers fail closed */
+static int d_lim_top(int i, int mx)
+{
+    if (i == CS_LIM_TCTL || mx <= 0 || !DS.t.lhave) return mx;
+    return DS.t.lstart[i] > mx ? DS.t.lstart[i] : mx;
+}
 static void d_lim_obj(bd_buf *o, const int *v)
 {
     bd_putf(o, "{\"ppt\":%d,\"tdc\":%d,\"edc\":%d,\"tctl\":%d}", v[0], v[1], v[2], v[3]);
@@ -3047,10 +3055,10 @@ static void d_lim_begin(bd_buf *o, const bd_ctx *ctx, const bd_request *rq)
     }
     gates_get(&g);
     bd_putf(o, ",\"limits\":{\"ppt\":%d,\"tdc\":%d,\"edc\":%d,\"tctl\":%d,\"tjmax\":null,\"tjmax_source\":\"none\",\"max\":", DS.t.lstart[0], DS.t.lstart[1], DS.t.lstart[2], DS.t.lstart[3]);
-    {   /* the highest each may be set to: the administrator's maximum (none set: its start value - fail closed, M4); Tctl never above its start value
-           (no fused maximum is read: R-10) */
+    {   /* the highest each may be set to: the administrator's maximum, or the start value when that is higher (d_lim_top, release ruling 2026-12-10;
+           none set: its start value - fail closed, M4); Tctl never above its start value (no fused maximum is read: R-10) */
         int mx[CS_LIM_N], fl[CS_LIM_N];
-        for (i = 0; i < CS_LIM_N; i++) { mx[i] = g.lim_max[i] > 0 ? g.lim_max[i] : DS.t.lstart[i]; fl[i] = bd_lim_floor(i); }
+        for (i = 0; i < CS_LIM_N; i++) { mx[i] = g.lim_max[i] > 0 ? d_lim_top(i, g.lim_max[i]) : DS.t.lstart[i]; fl[i] = bd_lim_floor(i); }
         if (mx[CS_LIM_TCTL] > DS.t.lstart[CS_LIM_TCTL]) mx[CS_LIM_TCTL] = DS.t.lstart[CS_LIM_TCTL];
         d_lim_obj(o, mx);
         bd_puts(o, ",\"floor\":");
@@ -3184,12 +3192,15 @@ static void d_limits_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     cn = DS.lcn;   /* (fix round 1, M3) the codename cached at begin */
     for (i = 0; i < CS_LIM_N; i++) if (rq->has_lim[i] && !d_lim_wok(cn, i, why, sizeof why)) { bd_error(o, "limits-read-only", why); return; }
     for (i = 0; i < CS_LIM_N; i++) {   /* every item checked before ANY write; a limit's own start value is always allowed (its return) */
-        int v = rq->lim[i], fl = bd_lim_floor(i), mx = g.lim_max[i];
+        int v = rq->lim[i], fl = bd_lim_floor(i), mx = d_lim_top(i, g.lim_max[i]);
         if (!rq->has_lim[i] || v == DS.t.lstart[i]) continue;
-        /* (fix round 1, M4) fail closed: no maximum in force (0 or less) for PPT / TDC / EDC = nothing above the start value. Tctl's own rule is below */
+        /* (fix round 1, M4) fail closed: no maximum in force (0 or less) for PPT / TDC / EDC = nothing above the start value. Tctl's own rule is below.
+           (release ruling 2026-12-10, owner-approved) PPT / TDC / EDC may go up to max(the administrator's maximum, the start value): lowering from the
+           start value is always allowed, also when the BIOS start (e.g. "Motherboard", 1000 A) is above the maximum */
         if (v < fl || (mx > 0 && v > mx) || (mx <= 0 && i != CS_LIM_TCTL && v > DS.t.lstart[i])) {
-            char hi[64];
-            if (mx > 0) snprintf(hi, sizeof hi, "highest %d %s", mx, d_lunit[i]);
+            char hi[96];
+            if (mx > 0 && i != CS_LIM_TCTL && mx == DS.t.lstart[i] && mx > g.lim_max[i]) snprintf(hi, sizeof hi, "highest %d %s (its start value)", mx, d_lunit[i]);
+            else if (mx > 0) snprintf(hi, sizeof hi, "highest %d %s", mx, d_lunit[i]);
             else snprintf(hi, sizeof hi, "highest its start value, as no maximum is in force");
             snprintf(msg, sizeof msg, "%s %d %s is outside the limits for it: lowest %d %s, %s (srs-burnerd --limits shows them); only its start value "
                                       "(%d %s) may be set outside them. Nothing was written", d_lname[i], v, d_lunit[i], fl, d_lunit[i], hi, DS.t.lstart[i], d_lunit[i]);
