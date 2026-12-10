@@ -692,6 +692,45 @@ sect "$TMP/gui-ckstretch2.log" 1 >"$TMP/s2"
 grep -E '^checks row ' "$TMP/s2" | grep -q "not measured" && bad "a row says not measured although the PM table has the requested clock (clk_req, C-1)" || ok "the requested clock is read from the PM table (clk_req 317+i, confirmed at C-1): no row says \"not measured\""
 [ "$(grep -cE '^checks row ' "$TMP/s2")" = 2 ] && ok "  ... both cores have a row with a verdict" || bad "the stretch rows: $(grep '^checks row' "$TMP/s2")"
 
+echo "== (release, owner 2026-12-10) Checks on a made-up 8-core CPU: all 8 result rows show; a taller window gives a taller table (and plot)"
+R8=$TMP/sysfs8
+cp -r "$R" "$R8"; rm -rf "$R8"/sys/devices/system/cpu/cpu[0-9]*
+for i in $(seq 0 15); do
+    c=$R8/sys/devices/system/cpu/cpu$i
+    mkdir -p "$c/topology" "$c/cpufreq" "$c/cache/index3"
+    echo $((i % 8)) >|"$c/topology/core_id"; echo 0 >|"$c/topology/physical_package_id"; echo 0 >|"$c/topology/die_id"
+    echo "$((i % 8)),$((i % 8 + 8))" >|"$c/topology/thread_siblings_list"; echo 0 >|"$c/cache/index3/id"
+    echo 4400000 >|"$c/cpufreq/scaling_cur_freq"; echo amd-pstate-epp >|"$c/cpufreq/scaling_driver"
+    echo balance_performance >|"$c/cpufreq/energy_performance_preference"; echo 5700000 >|"$c/cpufreq/scaling_max_freq"
+    echo $((200 + i % 8)) >|"$c/cpufreq/amd_pstate_prefcore_ranking"
+done
+tbl() { sed -n 's/^checks table: rows \([0-9]*\), fully visible \([0-9]*\), height \([0-9]*\), tooltip column \(-*[0-9]*\)$/\1 \2 \3 \4/p' "$1"; }
+for kind in 1 2; do
+    name=$([ $kind = 1 ] && echo stretch || echo vf)
+    rm -f "$REC"
+    gui ck8$name "$GUI" "tab 2
+wait 400
+ck $kind
+startans yes
+ckstart
+ckwait 50
+wait 700
+dump
+winheight 1150
+wait 1500
+dump
+quit" $CK SRS_TEST_SYSFS_ROOT=$R8
+    sect "$TMP/gui-ck8$name.log" 1 >"$TMP/k8a"; sect "$TMP/gui-ck8$name.log" 2 >"$TMP/k8b"
+    read -r n1 f1 h1 tc1 <<<"$(tbl "$TMP/k8a")"; read -r n2 f2 h2 tc2 <<<"$(tbl "$TMP/k8b")"
+    [ "${n1:-0}" = 8 ] && [ "${f1:-0}" = 8 ] && ok "$name, 8 cores, default window size: all 8 result rows inside the table (height ${h1} px)" || { bad "$name: table '$(grep '^checks table' "$TMP/k8a")'"; grep -E '^checks (row|status|result)' "$TMP/k8a" | head -12; }
+    [ -n "$h2" ] && [ -n "$h1" ] && [ "$h2" -gt "$h1" ] && [ "${f2:-0}" = 8 ] && ok "  ... a taller window: a taller table (${h1} -> ${h2} px), all 8 rows still shown" || bad "  ... after the window grew: '$(grep '^checks table' "$TMP/k8b")' (before: height ${h1:-?})"
+    [ "${tc1:--1}" -ge 0 ] && ok "  ... the Details column's whole text is the row's tooltip" || bad "  ... no tooltip column (${tc1:-none})"
+    if [ $kind = 2 ]; then
+        p1=$(sed -n 's/^checks plot height: //p' "$TMP/k8a"); p2=$(sed -n 's/^checks plot height: //p' "$TMP/k8b")
+        [ -n "$p1" ] && [ "$p1" -ge 220 ] && [ -n "$p2" ] && [ "$p2" -gt "$p1" ] && ok "  ... the V/F plot grows too (${p1} -> ${p2} px, at least 220)" || bad "  ... the V/F plot: ${p1:-not shown} -> ${p2:-not shown} px"
+    fi
+done
+
 echo "== a wrong result is red and never green"
 rm -f "$REC"
 gui ckwrong "$GUI" "tab 2

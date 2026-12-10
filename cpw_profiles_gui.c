@@ -487,7 +487,13 @@ GtkWidget *cpw_profiles_page(void)
     sw = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(sw), GTK_SHADOW_IN);
-    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), 110);
+    {   /* (release, owner 2026-12-10) at least 5 profiles and the header, measured from the list's own font (no fixed pixel count) */
+        PangoLayout *pl = gtk_widget_create_pango_layout(G.view, "Xg");
+        int pw = 0, ph = 0;
+        pango_layout_get_pixel_size(pl, &pw, &ph);
+        g_object_unref(pl);
+        gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), (ph + 5) * 6 + 10);
+    }
     gtk_container_add(GTK_CONTAINER(sw), G.view);
     gtk_box_pack_start(GTK_BOX(box), sw, FALSE, FALSE, 0);
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);

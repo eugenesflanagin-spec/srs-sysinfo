@@ -159,17 +159,38 @@ static void say(GtkWidget *l, const char *text, int sev)
 static const char *word_of(int sev) { return sev >= 2 ? "red" : sev == 1 ? "orange" : sev < 0 ? "green" : "default"; }
 
 /* ---------------------------------------------------------------- the table */
+/* (release, owner 2026-12-10: "only ~4 rows in a short box ... the Details column runs off the right edge") the result table takes the
+   page's spare height (at least CK_MIN_ROWS rows: 8 cores and the header, measured from the font, never a fixed pixel count), and its
+   Details column ends at its own edge ("...") with the whole text as the row's tooltip */
+#define CK_MIN_ROWS 8
+#define CK_HIST_MIN_ROWS 4
+#define CK_DETAILS_MIN_W 220
+/* one row's height from the tree's own font: the text, the cell's padding (2 + 2) and the grid line; the header about one row more */
+static int tree_row_h(GtkWidget *tree)
+{
+    PangoLayout *l = gtk_widget_create_pango_layout(tree, "Xg");
+    int w = 0, h = 0, vs = 0;
+    pango_layout_get_pixel_size(l, &w, &h);
+    g_object_unref(l);
+    gtk_widget_style_get(tree, "vertical-separator", &vs, NULL);
+    return h + 4 + vs + 1;
+}
+static void tree_min_rows(GtkWidget *tree, GtkWidget *sc, int rows)
+{
+    int rh = tree_row_h(tree);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sc), rh * (rows + 1) + 10);   /* + the header (a row and its border) */
+}
 
 static void table_reset(int n, const char *const *hdr)
 {
     GList *cols, *k;
-    GType *types = g_new(GType, n + 1);
+    GType *types = g_new(GType, n + 2);
     int i;
-    for (i = 0; i <= n; i++) types[i] = G_TYPE_STRING;
+    for (i = 0; i <= n + 1; i++) types[i] = G_TYPE_STRING;
     cols = gtk_tree_view_get_columns(GTK_TREE_VIEW(C.tree));
     for (k = cols; k; k = k->next) gtk_tree_view_remove_column(GTK_TREE_VIEW(C.tree), GTK_TREE_VIEW_COLUMN(k->data));
     g_list_free(cols);
-    C.store = gtk_list_store_newv(n + 1, types);
+    C.store = gtk_list_store_newv(n + 2, types);   /* the cells, the row's colour (n), the Details tooltip as markup (n + 1) */
     g_free(types);
     gtk_tree_view_set_model(GTK_TREE_VIEW(C.tree), GTK_TREE_MODEL(C.store));
     g_object_unref(C.store);
@@ -177,9 +198,18 @@ static void table_reset(int n, const char *const *hdr)
         GtkCellRenderer *r = gtk_cell_renderer_text_new();
         GtkTreeViewColumn *c = gtk_tree_view_column_new_with_attributes(hdr[i], r, "text", i, "foreground", n, NULL);
         gtk_tree_view_column_set_resizable(c, TRUE);
+        if (i == n - 1 && !strcmp(hdr[i], "Details")) {   /* (release, owner 2026-12-10) the long Details text ends at the column's edge with "..."
+                                                               (one line a row, so 8 cores fit; wrapping made each row several lines tall), and the
+                                                               whole text is the row's tooltip */
+            g_object_set(r, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
+            gtk_tree_view_column_set_expand(c, TRUE);
+            gtk_tree_view_column_set_min_width(c, CK_DETAILS_MIN_W);
+        }
         gtk_tree_view_append_column(GTK_TREE_VIEW(C.tree), c);
     }
     C.ncols = n;
+    /* ... and the whole Details text as the row's tooltip (Copy result / Copy report are unchanged) */
+    gtk_tree_view_set_tooltip_column(GTK_TREE_VIEW(C.tree), n > 0 && !strcmp(hdr[n - 1], "Details") ? n + 1 : -1);
 }
 static void table_row(int sev, const char *const *cells)
 {
@@ -188,6 +218,11 @@ static void table_row(int sev, const char *const *cells)
     gtk_list_store_append(C.store, &it);
     for (i = 0; i < C.ncols; i++) gtk_list_store_set(C.store, &it, i, cells[i], -1);
     gtk_list_store_set(C.store, &it, C.ncols, sev_color(sev), -1);
+    if (C.ncols > 0) {   /* the tooltip column is markup: the text escaped */
+        char *m = g_markup_escape_text(cells[C.ncols - 1] ? cells[C.ncols - 1] : "", -1);
+        gtk_list_store_set(C.store, &it, C.ncols + 1, m, -1);
+        g_free(m);
+    }
 }
 
 static void cell_num(char *b, size_t n, double v, int d, const char *unit)
@@ -903,13 +938,16 @@ GtkWidget *ctwc_checks_page(void)
     gtk_box_pack_start(GTK_BOX(box), C.result, FALSE, FALSE, 0);
     C.tree = gtk_tree_view_new();
     gtk_tree_view_set_grid_lines(GTK_TREE_VIEW(C.tree), GTK_TREE_VIEW_GRID_LINES_HORIZONTAL);
-    C.tree_sc = scrolled_tree(C.tree, 110);
-    gtk_box_pack_start(GTK_BOX(box), C.tree_sc, FALSE, FALSE, 0);
+    C.tree_sc = scrolled_tree(C.tree, 0);
+    tree_min_rows(C.tree, C.tree_sc, CK_MIN_ROWS);
+    gtk_widget_set_vexpand(C.tree_sc, TRUE);
+    gtk_box_pack_start(GTK_BOX(box), C.tree_sc, TRUE, TRUE, 0);   /* the spare height: shared with the plot when it shows (Boost, V/F) */
     C.plot = gtk_drawing_area_new();
-    gtk_widget_set_size_request(C.plot, -1, 220);
+    gtk_widget_set_size_request(C.plot, -1, 220);   /* at least 220 px; it grows with the window (owner 2026-12-10: "even full screen ...") */
+    gtk_widget_set_vexpand(C.plot, TRUE);
     g_signal_connect(C.plot, "draw", G_CALLBACK(plot_draw), NULL);
     gtk_widget_set_no_show_all(C.plot, TRUE);
-    gtk_box_pack_start(GTK_BOX(box), C.plot, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), C.plot, TRUE, TRUE, 0);
     C.cmp_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_pack_start(GTK_BOX(C.cmp_box), gtk_label_new("Compare with:"), FALSE, FALSE, 0);
     C.cmp = gtk_combo_box_text_new();
@@ -920,9 +958,10 @@ GtkWidget *ctwc_checks_page(void)
     gtk_widget_set_no_show_all(C.hist_lbl, TRUE);
     gtk_box_pack_start(GTK_BOX(box), C.hist_lbl, FALSE, FALSE, 0);
     C.hist_tree = gtk_tree_view_new();
-    C.hist_sc = scrolled_tree(C.hist_tree, 90);
+    C.hist_sc = scrolled_tree(C.hist_tree, 0);
+    tree_min_rows(C.hist_tree, C.hist_sc, CK_HIST_MIN_ROWS);
     gtk_widget_set_no_show_all(C.hist_sc, TRUE);
-    gtk_box_pack_start(GTK_BOX(box), C.hist_sc, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), C.hist_sc, TRUE, TRUE, 0);   /* shares the spare height with the result table */
     for (i = 0; i < CK_N; i++) g_signal_connect(C.radio[i], "toggled", G_CALLBACK(on_radio), GINT_TO_POINTER(i));
     g_signal_connect(C.start, "clicked", G_CALLBACK(on_start), NULL);
     g_signal_connect(C.stop, "clicked", G_CALLBACK(on_stop), NULL);
@@ -1058,6 +1097,7 @@ void ctwc_dump(FILE *f)
     }
     fprintf(f, "checks plot: %s %d points drawn\n", C.plot_kind == CPK_BOOST ? "boost" : C.plot_kind == CPK_VF ? "vf" : "none", C.plot_drawn);
     fprintf(f, "checks plot visible: %d\n", gtk_widget_get_visible(C.plot) ? 1 : 0);
+    if (gtk_widget_get_visible(C.plot)) fprintf(f, "checks plot height: %d\n", gtk_widget_get_allocated_height(C.plot));
     fprintf(f, "checks hist rows: %d\n", C.nhist);
     for (i = 0; i < C.nhist; i++) fprintf(f, "checks hist %d: %.4g | %.1f W\n", i, C.hist[i].per_joule, C.hist[i].avg_w);
     {
@@ -1065,12 +1105,28 @@ void ctwc_dump(FILE *f)
         fprintf(f, "checks compare: %s\n", a ? a : "(none)");
         g_free(a);
     }
+    if (C.tree && C.store) {   /* (release) the result table: its rows, how many are fully inside its own view, its height; the Details tooltip */
+        GdkRectangle vis, ra;
+        GtkTreeIter ti;
+        int n = 0, full = 0;
+        gtk_tree_view_get_visible_rect(GTK_TREE_VIEW(C.tree), &vis);
+        for (ok = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(C.store), &ti); ok; ok = gtk_tree_model_iter_next(GTK_TREE_MODEL(C.store), &ti)) {
+            GtkTreePath *tp = gtk_tree_model_get_path(GTK_TREE_MODEL(C.store), &ti);
+            gtk_tree_view_get_background_area(GTK_TREE_VIEW(C.tree), tp, NULL, &ra);   /* in bin-window coordinates */
+            gtk_tree_path_free(tp);
+            n++;
+            if (ra.height > 0 && ra.y >= 0 && ra.y + ra.height <= vis.height) full++;
+        }
+        fprintf(f, "checks table: rows %d, fully visible %d, height %d, tooltip column %d\n", n, full, gtk_widget_get_allocated_height(C.tree_sc),
+                gtk_tree_view_get_tooltip_column(GTK_TREE_VIEW(C.tree)));
+    }
     if (C.stop_ms >= 0) fprintf(f, "checks stop-took-ms: %d\n", C.stop_ms);
     if (C.saved_note[0]) fprintf(f, "checks saved: %s\n", C.saved_note);
     if (C.have_copied) fprintf(f, "checks copied: %s\n", C.copied_first);
 }
 
-/* script commands: ck K, ckstart, ckstop, cksave, ckcopy, compare N, startans / askans yes|no, closeans stop|keep, closewin, ckwait SECS. 1 = handled */
+/* script commands: ck K, ckstart, ckstop, cksave, ckcopy, compare N, startans / askans yes|no, closeans stop|keep, closewin, ckwait SECS,
+   winheight PX (the CPU Tuning window resized to that height). 1 = handled */
 static gint64 g_ckwait_until;
 int ctwc_script(const char *cmd, const char *arg)
 {
@@ -1086,6 +1142,7 @@ int ctwc_script(const char *cmd, const char *arg)
     else if (!strcmp(cmd, "closeans")) g_ans_close = !strcmp(arg, "stop");
     else if (!strcmp(cmd, "closewin")) { GtkWidget *w = ctw_window(); if (w) gtk_window_close(GTK_WINDOW(w)); }
     else if (!strcmp(cmd, "ckwait")) g_ckwait_until = g_get_monotonic_time() + (gint64)atoi(arg) * G_USEC_PER_SEC;
+    else if (!strcmp(cmd, "winheight")) { GtkWidget *w = ctw_window(); int wd = 0, ht = 0; if (w) { gtk_window_get_size(GTK_WINDOW(w), &wd, &ht); gtk_window_resize(GTK_WINDOW(w), wd, atoi(arg)); } }
     else return 0;
     return 1;
 }
