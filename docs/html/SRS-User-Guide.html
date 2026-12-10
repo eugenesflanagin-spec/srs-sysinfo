@@ -5731,53 +5731,65 @@ happened.</li>
 </ul>
 <p>Compare results only between alike SRS builds and the same driver and
 runtime versions; the page lists each column's version.</p>
-<p><strong>ROCm OpenCL on an RDNA4 card (4.0).</strong> On some PCs
-ROCm's OpenCL platform (the "OpenCL (ROCm)" column) has hung the
-graphics card - on the author's Radeon RX 9070 XT it did twice: the
-screen goes black for a moment, the card is reset, and the run is lost.
-So when GPU Compute finds that platform on an <strong>RDNA4</strong>
-card (the Radeon RX 9000 series, "gfx12xx"), it <strong>warns you before
-it opens anything on it</strong> and lets you choose: "ROCm OpenCL has
-hung the GPU on this PC before (the screen may go black for a moment and
-the run is lost). Use another platform instead, or carry on?" with two
-buttons. <strong>Use another platform</strong> leaves the ROCm OpenCL
-column out ("not run") and keeps the other OpenCL platform for the same
-card, such as Rusticl, when there is one; when there is none the report
-says so (and if OpenCL was the only back end you ticked, nothing runs).
-<strong>Carry on anyway</strong> runs ROCm OpenCL as before. Either way
-the saved report has a "ROCm OpenCL" line saying which you chose. To
-find the platform SRS only asks the OpenCL drivers for their names and
-the card's PCI address, and reads the card's graphics generation from
-the kernel (read only:
+<p><strong>ROCm (HIP and OpenCL) on an RDNA4 card (4.0).</strong> On
+RDNA4 cards (the Radeon RX 9000 series, "gfx12xx") ROCm compute has hung
+the graphics card on the author's Radeon RX 9070 XT: first through
+ROCm's OpenCL platform (the "OpenCL (ROCm)" column), then through ROCm's
+HIP (the "ROCm / HIP" column) in a run where the OpenCL column had been
+left out. The screen goes black for a moment, the card is fully reset
+and what is in video memory is lost. So whenever ROCm - HIP or ROCm's
+OpenCL - would run on an <strong>RDNA4</strong> card, SRS <strong>warns
+you before it opens anything on it</strong> and lets you make one choice
+for every ROCm path on that card: "On RDNA4 cards (Radeon RX 9000), ROCm
+compute has hung the GPU and caused a full GPU reset on this PC (the
+screen goes black for a moment and what is in video memory is lost). The
+Vulkan back end runs the same work safely on these cards." The window's
+dialog, "ROCm (HIP and OpenCL) on this graphics card", has two buttons.
+<strong>Skip ROCm on this card</strong> leaves both ROCm columns out
+("not run"; HIP is not even started) and the run goes on with Vulkan,
+and with another OpenCL platform for the same card such as Rusticl, or
+CUDA, where there is one; GPU Burnin with the HIP or OpenCL back end
+then runs on the Vulkan back end instead (an OpenCL run first takes
+another OpenCL platform's entry for that card when there is one). If
+nothing else was ticked, nothing runs. <strong>Carry on anyway</strong>
+runs ROCm as before. Either way the saved report has a "ROCm on RDNA4"
+line saying which you chose. SRS tells the card from the kernel's
+graphics generation (read only:
 <code>/sys/bus/pci/devices/&lt;address&gt;/ip_discovery/die/0/GC/0/major</code>,
-12 = RDNA4); it does not open the card for work until you have chosen.
-If the kernel does not say, the card's name decides (gfx12xx, RX 9070 /
-9060), and <strong>on ROCm's platform a card SRS cannot classify is
-treated as RDNA4 and warned about</strong> - a needless question is
+12 = RDNA4): for HIP it reads that before HIP is started, so asking or
+skipping never starts ROCm's HIP; for OpenCL it asks the OpenCL drivers
+for their names and the card's PCI address. If the kernel does not say,
+the card's name decides (gfx12xx, RX 9070 / 9060), and <strong>a card
+SRS cannot classify is treated as RDNA4 and warned about</strong> (an
+AMD card, or one whose maker cannot be read) - a needless question is
 better than a missed one. Rusticl, Mesa Clover, other makers' drivers
-and cards the kernel says are older are not asked. The window looks by
-starting a small helper program that lists the platforms; if it has not
-answered after 10 seconds (a stalled OpenCL driver) SRS stops that
-helper and, because it could not check, <strong>shows the warning as if
-ROCm OpenCL on an RDNA4 card were there</strong> - SRS waits up to 10
-seconds for the check and the window is greyed meanwhile. On the command
-line, when you work at a terminal and give no flag,
-<code>gpu-compare</code> and <code>gpu-burn</code> ask (after their
-normal start question): type <code>CARRY ON</code> to use ROCm OpenCL,
-or <code>OTHER</code> (or just Enter) to use another platform;
+and cards the kernel says are older are not asked; CUDA through ZLUDA
+(which runs on ROCm's HIP) on such a card is held back the same way. For
+OpenCL the window looks by starting a small helper program that lists
+the platforms; if it has not answered after 10 seconds (a stalled OpenCL
+driver) SRS stops that helper and, because it could not check,
+<strong>shows the warning as if ROCm on an RDNA4 card were
+there</strong> - SRS waits up to 10 seconds for the check and the window
+is greyed meanwhile. On the command line, when you work at a terminal
+and give no flag, <code>gpu-compare</code> and <code>gpu-burn</code> ask
+(after their normal start question): type <code>CARRY ON</code> to use
+ROCm, or <code>SKIP</code> (or just Enter) to skip ROCm on that card;
 <code>--yes</code> does <strong>not</strong> answer this question.
 Without a terminal (a script, a pipe) they refuse with exit 2 unless you
-pass <code>--allow-rocm-opencl-rdna4</code> (carry on) or
-<code>--skip-rocm-opencl-rdna4</code> (use another platform). GPU Burnin
-with the OpenCL back end - also with the <strong>Auto</strong> back end
-when Vulkan, HIP and CUDA find no GPU, so OpenCL would be used - asks
-the same way: a window dialog in Stress &amp; Burnin, and the same flags
-on <code>gpu-burn</code>. Your answer belongs to that one run only; the
-next run asks again. SRS Burner's searches
-(<code>burner search ... --backend opencl</code>) take the same two
-flags and pass them to every step's <code>gpu-burn</code>; without one,
-the first step is refused and the search stops (the Burner window
-searches on Vulkan, so it never asks).</p>
+pass <code>--allow-rocm-rdna4</code> (carry on) or
+<code>--skip-rocm-rdna4</code> (skip ROCm on that card); the earlier
+names <code>--allow-rocm-opencl-rdna4</code> and
+<code>--skip-rocm-opencl-rdna4</code> still work and mean the same, now
+for HIP too. GPU Burnin with the HIP or OpenCL back end - also with the
+<strong>Auto</strong> back end when Vulkan finds no GPU, so HIP or
+OpenCL would be used - asks the same way: a window dialog in Stress
+&amp; Burnin, and the same flags on <code>gpu-burn</code>. Your answer
+belongs to that one run only; the next run asks again. SRS Burner's
+searches (<code>burner search ... --backend hip</code> or
+<code>opencl</code>) take the same two flags and pass them to every
+step's <code>gpu-burn</code>; without one, the first step is refused and
+the search stops (the Burner window searches on Vulkan, so it never
+asks).</p>
 <p><strong>Safety:</strong> Run asks first, naming the back ends, the
 GPU and the time (about 20 seconds per back end at the defaults) and
 that the GPU works at full load; an unstable GPU overclock or undervolt
@@ -12413,20 +12425,24 @@ does and how long it takes), press <strong>Start</strong>, and read the
 result. The result comes first in plain words: one headline ("No clock
 stretching on any core.", "Core 7: possible stretching (5.5 % under,
 timed chain only).", "The clock falls from 5,150 MHz with 1 busy core to
-4,850 MHz with 8.") and one line per core or step with its numbers; when
-another program kept the CPU busy it adds "Another program used 35 % of
-the CPU during this check, so these numbers are lower than they should
-be. Run it again when the PC is idle." The table below holds every
-number (its rows grow with the window; a long Details cell ends with
-"..." and shows in full as a tooltip), and <strong>Copy result</strong>
-/ <strong>Save result</strong> give the whole report. SRS asks first:
-"This runs a CPU load for about N minutes. Save your work first."
-Closing the CPU Tuning window, or closing, hiding to the tray or
-quitting SRS's main window, during a check asks <strong>Stop it</strong>
-or <strong>Keep running</strong>, and SIGTERM, SIGHUP or SIGINT stop it
-as Stop does (the record says "stopped"). When live CPU settings are in
-effect (a CPU Tuning session holds changed CO values, PBO limits, boost,
-EPP or highest clocks), this report ends with a line saying so.</p>
+4,850 MHz with 8.") and one line per core or step with its numbers. A
+wrong result or machine-check errors are the headline instead, before
+anything else ("FAILED: core 5 logged 2 machine-check errors.", "FAILED:
+core 3 gave a wrong result."); a run where no core finished its step
+says "No result: no core finished its step."; when another program kept
+the CPU busy it adds "Another program used 35 % of the CPU during this
+check, so these numbers are lower than they should be. Run it again when
+the PC is idle." The table below holds every number (its rows grow with
+the window; a long Details cell ends with "..." and shows in full as a
+tooltip), and <strong>Copy result</strong> / <strong>Save
+result</strong> give the whole report. SRS asks first: "This runs a CPU
+load for about N minutes. Save your work first." Closing the CPU Tuning
+window, or closing, hiding to the tray or quitting SRS's main window,
+during a check asks <strong>Stop it</strong> or <strong>Keep
+running</strong>, and SIGTERM, SIGHUP or SIGINT stop it as Stop does
+(the record says "stopped"). When live CPU settings are in effect (a CPU
+Tuning session holds changed CO values, PBO limits, boost, EPP or
+highest clocks), this report ends with a line saying so.</p>
 <ul>
 <li><strong>Boost by core count</strong>: 1, 2, 3 ... all cores loaded
 one after another (best core first), 15 s each; a row per step (average
@@ -12620,9 +12636,9 @@ values back within about 20 seconds. If the service is stopped and never
 started again before the PC restarts, the values stay as SRS set them
 until that restart. Removing SRS, or
 <code>pkexec /usr/lib/srs/srs-burnerd --remove</code>, is different: it
-puts an open session's start values back first (tried again for up to 30
-seconds; a try that has begun is finished) and only warns "restart the
-PC" if that does not succeed.</p>
+puts an open session's start values back first (no new try after 30 s;
+one under way finishes, so it can take about a minute) and only warns
+"restart the PC" if that does not succeed.</p>
 <p><strong>Quitting while values are being put back.</strong> When SRS
 quits, or the window closes, while changes are in place, the start
 values go back first. After a PBO limit change this can take a few
@@ -12727,7 +12743,7 @@ testing are going.</li>
 can start in between.</p>
 <p><strong>The result</strong> is on the page, verdict first, one line
 per core, and under it what each test found:</p>
-<pre><code>Core 7: PASSED - no errors in either test.
+<pre><code>Core 7: PASSED - no errors on this core in either test.
  - Clock stretch check (10 s): the core ran at full speed (5149 MHz asked, 5107 MHz worked); no machine checks.
  - Core Cycler, Standard set (6 min): no errors, no machine checks, highest 65 °C.
  This check did not change your CO values.</code></pre>
@@ -12740,9 +12756,10 @@ certain: clock stretching could not be measured on this CPU,
 machine-check errors could not be checked or could not be tied to a
 core, or the wait for errors the kernel reports late was cut short.</li>
 <li><strong>FAILED</strong>: which test found what, and after how long,
-for example "the Core Cycler found a wrong result in its AVX2 load after
-42 s". What to do: raise this core's CO by 1 or 2 steps toward 0 and
-check again.</li>
+for example "the Core Cycler reported: wrong result in its AVX2 load
+after 42 s". Cores that share a verdict are on one line ("Cores 1-7: NOT
+FINISHED - ..."). What to do: raise this core's CO by 1 or 2 steps
+toward 0 and check again.</li>
 <li><strong>STOPPED</strong>: the run was stopped (Stop check, Back to
 BIOS values, the window closed, SRS quit) before the core had its
 result.</li>
@@ -15318,9 +15335,10 @@ change, fan notes). The administrator's acceptance of the CPU agreement
 goes out of <code>cpu.conf</code> with the rest. If a CPU session (CPU
 Tuning, <code>cpu-tune</code> or the CO Search) was still open, the
 removal first puts its start values back (CO, limits, boost, highest
-clocks; each read back; tried again for up to 30 seconds) and says so;
-only if that does not succeed does it warn: restart the PC to be sure
-the BIOS values are back. Delete them if you like:
+clocks; each read back; tried again; no new try after 30 s; one under
+way finishes, so it can take about a minute) and says so; only if that
+does not succeed does it warn: restart the PC to be sure the BIOS values
+are back. Delete them if you like:
 <code>sudo rm -r /etc/srs-burner /var/lib/srs-burnerd</code> (on Debian
 / Ubuntu <code>sudo apt purge srs-sysinfo</code> does it).</li>
 <li><strong>The graphics card keeps SRS's values until the PC
@@ -46967,8 +46985,8 @@ sysreport-search compute [--threads N] [--seconds S] [--tests sgemm,dgemm,...] [
 sysreport-search work [--threads N] [--seconds S] [--only compress,sort,hash,text,interp] [--libs zlib,zstd,lz4,xz] [--single | --all-threads-only] [--part-kib K] [--yes]
 sysreport-search net [--local] [--internet] [--seconds S] [--streams N] [--samples N] [--max-mb MB] [-4|-6] [--server URL] [--hosts HOST[:PORT],...] [--yes] [--yes-internet]
 sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp64,int32,read,write,copy,upload,download,latency] [--mem-mib M] [--list] [--yes]
-sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel] [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]
-sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]
+sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
+sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
 sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]          (gpu-tune = burner)
 sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock] [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
 sysreport-search burner agree [--show | --withdraw]                               (3.0)
@@ -47111,7 +47129,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         ~15 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once
   gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]
            [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]
-           [--json-live] [--watch-kernel] [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]
+           [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
         GPU Burnin: repeated matrix multiplications at full GPU load, compute errors counted
         (0 = PASS), live temperature / power / clock; stops at the temperature limit (default
         100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages
@@ -47124,12 +47142,13 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         patterns and read back, every value compared (it stops at the first wrong value: FAIL), then
         a bandwidth probe (the median of timed runs of copies); Vulkan only
   gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
-              [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]
+              [--allow-rocm-rdna4 | --skip-rocm-rdna4]
         GPU Compute comparison: the same tests (matrix multiply with the own kernel and the vendor
         library, multiply-add, copy, upload / download, launch time) through every installed back end
         on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes starts at once.
-        ROCm&#39;s OpenCL platform on an RDNA4 card has hung the GPU: without one of the two flags the run is
-        refused (exit 2) as soon as that platform is found, and nothing is opened on it (4.0)
+        ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU: without one of the two flags the run is
+        refused (exit 2) as soon as ROCm would run on such a card, and nothing is opened on it (4.0;
+        the earlier names --allow-rocm-opencl-rdna4 / --skip-rocm-opencl-rdna4 still work)
   burner status [--json] [--pci ADDR | --all] [--wake]      (gpu-tune status is the same command)
         SRS Burner (GPU Tuning), read-only: what the graphics card is set to right now (voltage offset, clock
         offset, memory clock, power limit), the driver&#39;s ranges, the limits and state of SRS&#39;s GPU service
@@ -48911,15 +48930,18 @@ s)</td>
 <td>GPU Burnin's back end: vulkan (default), hip, cuda, opencl</td>
 </tr>
 <tr>
-<td><code>--allow-rocm-opencl-rdna4</code> /
-<code>--skip-rocm-opencl-rdna4</code></td>
-<td>(4.0) With <code>--backend opencl</code> on an RDNA4 card: your
-answer to the ROCm OpenCL warning, passed to every step's
-<code>gpu-burn</code> (carry on / use another OpenCL platform). Without
-one, the first step is refused by <code>gpu-burn</code> ("not started",
-with the warning) and the search stops there; nothing was opened on
-ROCm. The SRS Burner window searches on Vulkan only, so it never
-asks</td>
+<td><code>--allow-rocm-rdna4</code> /
+<code>--skip-rocm-rdna4</code></td>
+<td>(4.0) With <code>--backend hip</code> or <code>opencl</code> on an
+RDNA4 card: your answer to the ROCm (HIP and OpenCL) warning, passed to
+every step's <code>gpu-burn</code> (carry on / skip ROCm on that card:
+the step runs on the Vulkan back end, or on another OpenCL platform's
+entry for that card). The earlier names
+<code>--allow-rocm-opencl-rdna4</code> /
+<code>--skip-rocm-opencl-rdna4</code> still work. Without one, the first
+step is refused by <code>gpu-burn</code> ("not started", with the
+warning) and the search stops there; nothing was opened on ROCm. The SRS
+Burner window searches on Vulkan only, so it never asks</td>
 </tr>
 <tr>
 <td><code>--limit C</code></td>
@@ -51666,7 +51688,12 @@ thread per core (15 s a step)</td>
 chain and with the effective clock; the smaller gap decides, so both
 must show it (the effective clock also counts sleep, so alone it gives
 at most "possible stretching"). Under 1.5 % no stretching seen, 1.5 %
-possible stretching, 3 % or more stretching (exit 1 for either)</td>
+possible stretching, 3 % or more stretching (exit 1 for either). The
+requested clock is worked out at a 100 MHz base clock and multiplied by
+the eCLK; the effective clock is measured, already real MHz. An
+effective clock more than 1 % <strong>above</strong> the requested clock
+is not used (the row says so) and the timed chain alone then gives at
+most "possible stretching" (4.0 release fix)</td>
 </tr>
 <tr>
 <td><code>vf</code></td>
@@ -51738,13 +51765,14 @@ line says why the exit status is not 0. Ctrl+C, SIGTERM or SIGHUP stops
 it: the rows so far are kept and the exit status is 130 (1 if a wrong
 result had already been found). A clock basis that is not confirmed (the
 eCLK is not 100 MHz while a table's clock basis is open; the Ryzen 7000
-desktop table is confirmed 100 MHz based, C-1, 2026-12-07) is said in
-the table ("unconfirmed"), never shown as a firm percentage, and is
-never exit 0: V/F and Efficiency exit 3 then. The Checks tab of the CPU
-Tuning window uses the same rule (one function), so its colour is never
-worse than the exit status says. Exit 0 done, nothing found; 1 a wrong
-result, a machine-check error or stretching; 3 not possible, refused, or
-not complete (machine checks not watched, a step that could not run,
+desktop table's requested clock is confirmed 100 MHz based, C-1,
+2026-12-07; its effective clock is real MHz) is said in the table
+("unconfirmed"), never shown as a firm percentage, and is never exit 0:
+V/F and Efficiency exit 3 then. The Checks tab of the CPU Tuning window
+uses the same rule (one function), so its colour is never worse than the
+exit status says. Exit 0 done, nothing found; 1 a wrong result, a
+machine-check error or stretching; 3 not possible, refused, or not
+complete (machine checks not watched, a step that could not run,
 stretching that could not be measured, no score, an unconfirmed clock
 basis, a boost run with no rows); 2 usage; 130 stopped.</p>
 <h4 id="cli-reference--cpu-mce"><code>cpu mce</code></h4>
@@ -51892,14 +51920,17 @@ instead.</td>
 </tr>
 <tr>
 <td><code>--allow-raise</code></td>
-<td>Set PPT, TDC or EDC <strong>above</strong> its start value (the
-value when the session began, normally the BIOS value). It is allowed,
-but without this switch it is warned about first, naming the start value
-and the new one ("WARNING: this raises a limit ABOVE its start value
-...: PPT from 88 W (its start value) to 120 W"); in a terminal you type
-CARRY ON, without a terminal nothing is sent (exit 2). A profile that
-raises limits asks once, before its first step. Lowering never asks.
-<code>--yes</code> never answers it.</td>
+<td>(The warning is SRS's own, in this command and the window; the
+service itself enforces only lowest .. max(the administrator's maximum,
+the start value), and Tctl never above its start value.) Set PPT, TDC or
+EDC <strong>above</strong> its start value (the value when the session
+began, normally the BIOS value). It is allowed, but without this switch
+it is warned about first, naming the start value and the new one
+("WARNING: this raises a limit ABOVE its start value ...: PPT from 88 W
+(its start value) to 120 W"); in a terminal you type CARRY ON, without a
+terminal nothing is sent (exit 2). A profile that raises limits asks
+once, before its first step. Lowering never asks. <code>--yes</code>
+never answers it.</td>
 </tr>
 <tr>
 <td><code>--ignore-cooler</code></td>
@@ -52496,7 +52527,7 @@ $ sysreport-search gpu --only fp32,read,upload --seconds 0.5</code></pre>
 <pre><code>sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR]
                           [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C]
                           [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]
-                          [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]</code></pre>
+                          [--allow-rocm-rdna4 | --skip-rocm-rdna4]</code></pre>
 <p>Keeps the GPU fully busy with large matrix multiplications and counts
 every result that differs from the first one (0 = PASS). On a terminal a
 live line shows the time, GFLOPS, the error count, edge and hotspot
@@ -52508,18 +52539,18 @@ and without <code>--yes</code> it does not start (exit code 2). Before
 you say yes it starts no HIP, CUDA or OpenCL runtime; to name the GPU in
 the question it reads only Vulkan's device list (like
 <code>vulkaninfo</code>, no work is sent; the Stress &amp; Burnin
-window, for the OpenCL or Auto back end, also lists the other back ends'
-devices by name in a separate process to find ROCm OpenCL on an RDNA4
-card - nothing is opened). It ends by itself at the temperature limit,
-on a driver error, when the GPU stops answering or when a piece of work
-takes more than 2 s; Ctrl+C stops it. A driver call that never comes
-back is waited for 15 s after the end, then the run ends ("the GPU
-driver did not come back"). A card that reports no temperature is shown
-with "no temperature sensor: limit not active". <strong>It never changes
-clocks, voltages or fans.</strong> It never burns a software renderer
-such as llvmpipe as a GPU: the default and <code>--device all</code>
-skip it, and with only a software renderer in Vulkan it does not start
-(exit 2).</p>
+window, for the OpenCL or Auto back end, also lists the OpenCL devices
+by name in a separate process to find ROCm on an RDNA4 card, and for HIP
+reads the card's graphics generation from /sys - nothing is opened). It
+ends by itself at the temperature limit, on a driver error, when the GPU
+stops answering or when a piece of work takes more than 2 s; Ctrl+C
+stops it. A driver call that never comes back is waited for 15 s after
+the end, then the run ends ("the GPU driver did not come back"). A card
+that reports no temperature is shown with "no temperature sensor: limit
+not active". <strong>It never changes clocks, voltages or fans.</strong>
+It never burns a software renderer such as llvmpipe as a GPU: the
+default and <code>--device all</code> skip it, and with only a software
+renderer in Vulkan it does not start (exit 2).</p>
 <table>
 <thead>
 <tr>
@@ -52620,26 +52651,36 @@ line</td>
 (2.6): a GPU reset or ring timeout there fails the run. See below</td>
 </tr>
 <tr>
-<td><code>--allow-rocm-opencl-rdna4</code></td>
-<td>(4.0) Carry on with ROCm's OpenCL platform on an RDNA4 card
-(gfx12xx). ROCm OpenCL has hung the GPU on this kind of card (the screen
-goes black for a moment, the run is lost), so without this flag - or
-<code>--skip-rocm-opencl-rdna4</code> - a run on that platform and card
+<td><code>--allow-rocm-rdna4</code></td>
+<td>(4.0) Carry on with ROCm (HIP and OpenCL) on an RDNA4 card
+(gfx12xx). On RDNA4 cards (Radeon RX 9000) ROCm compute has hung the GPU
+and caused a full GPU reset on this PC (the screen goes black for a
+moment and what is in video memory is lost), first through ROCm's
+OpenCL, then through HIP. So without this flag - or
+<code>--skip-rocm-rdna4</code> - a HIP or ROCm OpenCL run on such a card
 does not start: on a terminal (stdin and stderr) <code>gpu-burn</code>
-asks (type <code>CARRY ON</code>, or <code>OTHER</code> / Enter for
-another platform; <code>--yes</code> does not answer it; never with
+asks (type <code>CARRY ON</code>, or <code>SKIP</code> / Enter to skip
+ROCm on that card; <code>--yes</code> does not answer it; never with
 <code>--json</code>), else it exits 2, <code>not started</code>, and in
-both cases nothing (no context, no queue) is opened on it before the
-answer. The card is told by the kernel's graphics generation (read only,
-GC major 12), else by its name; an unclassifiable card on ROCm's
-platform counts as RDNA4. The report says it was used by your choice.
-Only that platform on that card is affected</td>
+both cases nothing (no context, no queue, no HIP start) is opened on it
+before the answer. The card is told by the kernel's graphics generation
+(read only, GC major 12; for HIP before HIP is started), else by its
+name; an unclassifiable card counts as RDNA4. CUDA through ZLUDA (which
+runs on HIP) on such a card is held back the same way. The report says
+it was used by your choice. <code>--allow-rocm-opencl-rdna4</code> (the
+earlier name) still works and now covers HIP too</td>
 </tr>
 <tr>
-<td><code>--skip-rocm-opencl-rdna4</code></td>
-<td>(4.0) Use another OpenCL platform (for example Rusticl) for an RDNA4
-card instead of ROCm's; with none, <code>gpu-burn</code> does not start
-and says so. The report says another platform was used</td>
+<td><code>--skip-rocm-rdna4</code></td>
+<td>(4.0) Skip ROCm (HIP and OpenCL) on an RDNA4 card: with
+<code>--backend opencl</code> another OpenCL platform's entry for that
+card (for example Rusticl) is used when there is one, otherwise - and
+always with <code>--backend hip</code> - the run goes to the Vulkan back
+end for that card (HIP is never started); when Vulkan cannot take it
+either, <code>gpu-burn</code> does not start and says why. The report
+says ROCm was skipped and which back end ran.
+<code>--skip-rocm-opencl-rdna4</code> (the earlier name) still
+works</td>
 </tr>
 </tbody>
 </table>
@@ -53096,28 +53137,33 @@ address (default: the first discrete GPU)</td>
 <td>Start without asking</td>
 </tr>
 <tr>
-<td><code>--allow-rocm-opencl-rdna4</code></td>
-<td>(4.0) Carry on with ROCm's OpenCL platform on an RDNA4 card
-(gfx12xx). ROCm OpenCL has hung the GPU on this kind of card (the screen
-goes black for a moment, the run is lost). The comparison lists the
-platforms and cards first (names only, nothing is opened); when it finds
-ROCm OpenCL on an RDNA4 card and neither this flag nor
-<code>--skip-rocm-opencl-rdna4</code> is given, it asks on a terminal
-(after its start question: type <code>CARRY ON</code>, or
-<code>OTHER</code> / Enter for another platform), else it prints "ROCm
-OpenCL has hung the GPU on this PC before ... Use another platform
-instead, or carry on?" with both flags and exits 2,
-<code>not started</code> - also when <code>--yes</code> is given,
+<td><code>--allow-rocm-rdna4</code></td>
+<td>(4.0) Carry on with ROCm (HIP and OpenCL) on an RDNA4 card
+(gfx12xx). On RDNA4 cards ROCm compute has hung the GPU and caused a
+full GPU reset on this PC (the screen goes black for a moment and what
+is in video memory is lost). The comparison tells the card first - for
+HIP from the kernel's graphics generation in /sys before HIP is started,
+for OpenCL from the platform and card names (nothing is opened); when
+ROCm would run on an RDNA4 card and neither this flag nor
+<code>--skip-rocm-rdna4</code> is given, it asks on a terminal (after
+its start question: type <code>CARRY ON</code>, or <code>SKIP</code> /
+Enter to skip ROCm on that card), else it prints "On RDNA4 cards (Radeon
+RX 9000), ROCm compute has hung the GPU ..." with both flags and exits
+2, <code>not started</code> - also when <code>--yes</code> is given,
 because <code>--yes</code> answers the start question, not this one. The
-saved report says ROCm OpenCL on RDNA4 was used by your choice</td>
+saved report says ROCm on RDNA4 was used by your choice.
+<code>--allow-rocm-opencl-rdna4</code> (the earlier name) still works
+and now covers HIP too</td>
 </tr>
 <tr>
-<td><code>--skip-rocm-opencl-rdna4</code></td>
-<td>(4.0) Use another platform instead: the ROCm OpenCL column is not
-run (its cells say "not run") and the report says so, and whether
-another OpenCL platform's column (such as Rusticl) is the OpenCL result
-or there is none for this GPU. The other back ends run as usual; with
-only that column chosen, nothing runs (exit 2)</td>
+<td><code>--skip-rocm-rdna4</code></td>
+<td>(4.0) Skip ROCm on that card: the ROCm / HIP column (HIP is not even
+started) and the ROCm OpenCL column are not run (their cells say "not
+run") and the report says so, and whether another OpenCL platform's
+column (such as Rusticl) is the OpenCL result or there is none for this
+GPU. Vulkan and the other back ends run as usual; with only ROCm columns
+chosen, nothing runs (exit 2). <code>--skip-rocm-opencl-rdna4</code>
+(the earlier name) still works</td>
 </tr>
 </tbody>
 </table>
@@ -53433,14 +53479,16 @@ stop it with Ctrl+C or SIGTERM.</td>
 <td><code>--gpu-burn-child</code>, <code>--gpu-compare-child</code>,
 <code>--gpu-rocm-check</code>, <code>--gpu-rocm-check-auto</code>,
 <code>--rocm-opencl-rdna4 allow|skip</code>,
-<code>--test-rocm-pre-check</code></td>
+<code>--test-rocm-pre-check</code>, <code>--test-rocm-dialog</code></td>
 <td>Internal: SRS starts its own helper processes with these (the GPU
 load and the GPU Compute comparison in a process of their own; 4.0: the
-ROCm OpenCL check on RDNA4 cards, which only lists the OpenCL platform
-and device names and opens nothing, and the answer to "use ROCm OpenCL
-on this RDNA4 card?" handed to the run's own child).
-<code>--test-rocm-pre-check</code> works only in the tests
-(<code>SRS_TESTING=1</code>). Not meant to be typed by hand.</td>
+ROCm check on RDNA4 cards, which only lists the OpenCL platform and
+device names and opens nothing - for HIP the card is read from /sys, no
+helper - and the answer to "use ROCm (HIP and OpenCL) on this RDNA4
+card?" handed to the run's own child).
+<code>--test-rocm-pre-check</code> and <code>--test-rocm-dialog</code>
+work only in the tests (<code>SRS_TESTING=1</code>). Not meant to be
+typed by hand.</td>
 </tr>
 <tr>
 <td>any other argument</td>
@@ -55301,17 +55349,18 @@ says which processor fixes and features a BIOS has. SRS 2.6 shows it
 from the SMBIOS tables after Run as root once. <em>See: <a
 href="#sections-machine">machine</a>.</em></li>
 <li><strong>Agreement (CPU CO)</strong> - (4.0) the "Changing the CPU's
-Curve Optimizer is at your own risk" text (version 1): what changes (the
-CPU's Curve Optimizer, core by core, through its SMU, until undone or
-the PC restarts), what can go wrong, the warranty, your responsibility,
-how it is undone and that it was tried on one PC. Version 2 (4.0), a
-draft until approved, widens it to manual Curve Optimizer values, the
-power / current / temperature limits, boost, the energy preference, the
-highest clock and profiles; an acceptance of version 1 no longer unlocks
-any CPU change, you accept the new text. Like the GPU agreement it is
-accepted twice, by you in the window and by an administrator for the
-service (<code>srs-burnerd --setup --accept-cpu-agreement=V</code>, kept
-in <code>/etc/srs-burner/cpu.conf</code>, a file of its own so a 3.2
+settings is at your own risk" text (until the 4.0 release its title
+named only the Curve Optimizer). Version 1: what changes (the CPU's
+Curve Optimizer, core by core, through its SMU, until undone or the PC
+restarts), what can go wrong, the warranty, your responsibility, how it
+is undone and that it was tried on one PC. Version 2 (4.0), a draft
+until approved, widens it to manual Curve Optimizer values, the power /
+current / temperature limits, boost, the energy preference, the highest
+clock and profiles; an acceptance of version 1 no longer unlocks any CPU
+change, you accept the new text. Like the GPU agreement it is accepted
+twice, by you in the window and by an administrator for the service
+(<code>srs-burnerd --setup --accept-cpu-agreement=V</code>, kept in
+<code>/etc/srs-burner/cpu.conf</code>, a file of its own so a 3.2
 service keeps trusting its files). Accepting it switches nothing off.
 <code>srs-burnerd --cpu-agreement</code> prints it.</li>
 <li><strong>AGM (arithmetic-geometric mean), Gauss-Legendre</strong> - a
