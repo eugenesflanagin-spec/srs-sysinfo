@@ -1,3 +1,8 @@
 dist/
 *.o
 dist-*/
+
+# internal review notes and reports (never part of the source; release check S2)
+review/
+prerelease-report.md
+release-fix-report.md
