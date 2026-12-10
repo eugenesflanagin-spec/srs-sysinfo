@@ -1264,7 +1264,10 @@ at the right end of the tab row lists every processor item that can show
 something on this PC.</em></p>
 <ol type="1">
 <li><strong>The heading:</strong> the topic and one sentence about what
-it is.</li>
+it is. The Processor page's heading also has a <strong>CPU
+Tuning...</strong> button (4.0) that opens the CPU Tuning window (<a
+href="#user-guide--927-cpu-tuning">9.27</a>), the same as the Tools page's; opening
+it changes nothing.</li>
 <li><strong>Key facts</strong> as tiles (for example Model, Cores, Speed
 now, Busy, Temperature on the Processor page). They update while the
 page is open; hover over a tile for an explanation and the full
@@ -12314,7 +12317,9 @@ SRS, and never past a restart (see 9.27.4 to 9.27.6; the agreement, the
 bounds and what SRS never does are in 9.27.8). Nothing is applied at
 start-up.</p>
 <p>Open: the <strong>Tools</strong> page -&gt; <strong>CPU
-Tuning...</strong>, or <code>srs-gui --gui-open=cputune</code>. One
+Tuning...</strong>, also the <strong>CPU Tuning...</strong> button at
+the top right of the <strong>Processor</strong> page (4.0), or
+<code>srs-gui --gui-open=cputune</code>. Opening it changes nothing. One
 window at a time: opening it again brings it to the front. The tabs are
 Monitor, Per core, Checks, Limits, Curve Optimizer and Profiles.
 <strong>Guide</strong> at the bottom opens this section; <strong>Copy
@@ -12522,6 +12527,16 @@ fused maximum on this CPU. Press <strong>Apply limits</strong>. SRS
 reads all four limits back after each one it sets. A difference in any
 of them, also one the firmware made (it clamped a value), is a safety
 stop: every start value goes back at once.</p>
+<p><strong>Raising a limit above its start value.</strong> Lowering a
+limit never asks. Setting PPT, TDC or EDC <strong>above</strong> its
+start value (the value the CPU had when the session began, normally the
+BIOS value) is allowed, but SRS asks first: "Raise a limit above its
+start value?" names each one, for example "This sets PPT from 88 W (its
+start value) to 120 W". <strong>Raise it</strong> sends it; <strong>Do
+not raise</strong> sends nothing. A profile that raises limits asks
+once, before its first step. On the command line the same warning is
+shown; type CARRY ON in a terminal, or pass <code>--allow-raise</code>
+in a script.</p>
 <p><strong>If a limit still holds the last session's value.</strong>
 After a restart that does not reset the CPU (kexec, or a warm reboot
 where the limits stayed as SRS set them) the CPU may still hold SRS's
@@ -12581,6 +12596,18 @@ back with everything else.</p>
 service every 5 seconds that it is still there. If the window hangs or
 is killed, the service puts the start values back by itself within about
 20 seconds. SIGTERM, SIGHUP and SIGINT end the changes first.</p>
+<p><strong>If SRS's service is stopped.</strong> A plain stop of the
+service (<code>systemctl stop srs-burnerd.service</code>) writes nothing
+to the CPU: the session's record stays. The next start of the service in
+the same boot (the socket starts it again at SRS's next request) picks
+the session up and, as nobody answers for it any more, puts the start
+values back within about 20 seconds. If the service is stopped and never
+started again before the PC restarts, the values stay as SRS set them
+until that restart. Removing SRS, or
+<code>pkexec /usr/lib/srs/srs-burnerd --remove</code>, is different: it
+puts an open session's start values back first (tried again for up to 30
+seconds; a try that has begun is finished) and only warns "restart the
+PC" if that does not succeed.</p>
 <p><strong>Quitting while values are being put back.</strong> When SRS
 quits, or the window closes, while changes are in place, the start
 values go back first. After a PBO limit change this can take a few
@@ -12653,17 +12680,17 @@ minutes a core.</li>
 </ol>
 <p>SRS asks first and says how long it takes. SRS starts the two checks
 itself, from this page (4.0), not through the Start buttons of the
-Checks tab or the Core Cycler tab. So the results are kept on this page
-("Details below."), not on those tabs. Quitting SRS from its main window
-during the run does not ask: the run is stopped and its record says
-"stopped". Like every stress test, it needs the load test terms agreed
-(Options &gt; Load test terms...); without them it shows the terms and
-starts nothing. It writes no CPU setting, and a live session stays open
-the whole time (its "still here" message keeps going). The Core Cycler
-part starts the moment the clock stretch part ends, so another load
-cannot slip in between. If the clock stretch part finds a wrong result
-or a machine-check error, the run ends there: this CO is not stable, and
-the Core Cycler part does not start. While it runs:</p>
+Checks tab or the Core Cycler tab. So the results are kept on this page,
+not on those tabs. Quitting SRS from its main window during the run does
+not ask: the run is stopped and its record says "stopped". Like every
+stress test, it needs the load test terms agreed (Options &gt; Load test
+terms...); without them it shows the terms and starts nothing. It writes
+no CPU setting, and a live session stays open the whole time (its "still
+here" message keeps going). The Core Cycler part starts the moment the
+clock stretch part ends, so another load cannot slip in between. If the
+clock stretch part finds a wrong result or a machine-check error, the
+run ends there: this CO is not stable, and the Core Cycler part does not
+start. While it runs:</p>
 <ul>
 <li><strong>Apply</strong> is greyed on every tab that changes CPU
 settings (Limits and Curve Optimizer), and during the first part the
@@ -12682,11 +12709,35 @@ it, and its record says "stopped". Then the start values come back.</li>
 testing are going.</li>
 </ul>
 <p>SRS holds the benchmark lock for the whole run, so no other SRS load
-can start in between. The result is on the page: the clock-stretch
-verdict of each core ("no stretching seen", "possible stretching",
-"stretching" or "not measured"), then the Core Cycler's ("core 3
-passed", or "FAILED" with the reason), with the details below. A run
-whose values changed while it ran says so. Check this CO is greyed, with
+can start in between.</p>
+<p><strong>The result</strong> is on the page, verdict first, one line
+per core, and under it what each test found:</p>
+<pre><code>Core 7: PASSED - no errors in either test.
+ - Clock stretch check (10 s): the core ran at full speed (5149 MHz asked, 5107 MHz worked); no machine checks.
+ - Core Cycler, Standard set (6 min): no errors, no machine checks, highest 65 °C.
+ This check did not change your CO values.</code></pre>
+<ul>
+<li><strong>PASSED</strong>: neither test found an error. "PASSED, with
+a note" adds that the clock stretch check saw the core run below the
+clock it asked for (clock stretching), a sign its CO may be a little too
+low. A <strong>Note:</strong> line under a pass says what makes it less
+certain: clock stretching could not be measured on this CPU,
+machine-check errors could not be checked or could not be tied to a
+core, or the wait for errors the kernel reports late was cut short.</li>
+<li><strong>FAILED</strong>: which test found what, and after how long,
+for example "the Core Cycler found a wrong result in its AVX2 load after
+42 s". What to do: raise this core's CO by 1 or 2 steps toward 0 and
+check again.</li>
+<li><strong>STOPPED</strong>: the run was stopped (Stop check, Back to
+BIOS values, the window closed, SRS quit) before the core had its
+result.</li>
+<li><strong>NOT FINISHED</strong>: the clock stretch check found no
+error, but the Core Cycler part was not run (the reason is given, for
+example another load you chose not to run it beside).</li>
+</ul>
+<p>If your CPU values changed while the check ran (a change, Back to
+BIOS values, or the session ended), a note under the result says so: the
+result may not be for the values you set. Check this CO is greyed, with
 the reason, while another load that a CPU check cannot run beside is
 going (a CO search, Memory Test, the Core Cycler ...). It does not start
 beside a benchmark that runs in this SRS window.</p>
@@ -12737,12 +12788,13 @@ in order. Nothing is sent.</td>
 <tr>
 <td><strong>Apply</strong></td>
 <td>Shows the comparison and the steps first. Then it asks the same
-questions as a manual Apply (9.27.4) and sends one step at a time. Each
-step is read back. CoolerControl is asked about once per Apply; another
-SMU program is asked about before every limit change. If the steps are
-no longer the ones you confirmed (a value changed in between), nothing
-is sent and the page says "The plan changed since you confirmed it -
-check it again".</td>
+questions as a manual Apply (9.27.4) and sends one step at a time. A
+profile that raises a limit above its start value asks once, before the
+first step. Each step is read back. CoolerControl is asked about once
+per Apply; another SMU program is asked about before every limit change.
+If the steps are no longer the ones you confirmed (a value changed in
+between), nothing is sent and the page says "The plan changed since you
+confirmed it - check it again".</td>
 </tr>
 <tr>
 <td><strong>Rename...</strong>, <strong>Delete...</strong></td>
@@ -12934,8 +12986,8 @@ own part.</p>
 <p><strong>The CPU agreement, version 2.</strong> Before the first
 change SRS shows the agreement (tick the box and type <strong>I
 ACCEPT</strong>), and an administrator accepts it once for the service:
-<code>pkexec srs-burnerd --setup --accept-cpu-agreement=2</code> (the
-window does it for you after an <strong>Administrator step</strong>
+<code>pkexec /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=2</code>
+(the window does it for you after an <strong>Administrator step</strong>
 dialog; <code>srs-burnerd --cpu-agreement-version</code> prints the
 number). Accepting switches nothing off. Version 2 widens the text of
 version 1 (the CO Search) to manual CO values, the four limits, boost,
@@ -12963,6 +13015,11 @@ needs nothing, a higher one (only TDC and EDC can go there) needs
 <code>--i-accept-the-risk</code>. <code>srs-burnerd --limits</code>
 lists them. The lowest values are fixed in the program: 40 W, 30 A, 40
 A, 60 C.</li>
+<li><strong>Lowering from the start value is always allowed.</strong>
+PPT, TDC and EDC may go up to the maximum or up to their start value,
+whichever is higher. So with the BIOS limits set to "Motherboard" (1000
+W, 1000 A, 1000 A) you can still lower TDC to 700 A although the maximum
+is 500 A.</li>
 <li><strong>Tctl only goes lower than its start value</strong> (the
 CPU's temperature limit at the start of the session), never above it.
 SRS reads no fused maximum (Tjmax) on this CPU, so it has nothing higher
@@ -15243,9 +15300,12 @@ files in <code>/etc/srs-burner</code> (<code>limits.conf</code> from
 lowest CO and other CPU limits) and the service's notes in
 <code>/var/lib/srs-burnerd</code> (how each card was before SRS's first
 change, fan notes). The administrator's acceptance of the CPU agreement
-goes out of <code>cpu.conf</code> with the rest, and if a CO Search
-session was still open the removal warns: restart the PC to be sure the
-BIOS CO values are back. Delete them if you like:
+goes out of <code>cpu.conf</code> with the rest. If a CPU session (CPU
+Tuning, <code>cpu-tune</code> or the CO Search) was still open, the
+removal first puts its start values back (CO, limits, boost, highest
+clocks; each read back; tried again for up to 30 seconds) and says so;
+only if that does not succeed does it warn: restart the PC to be sure
+the BIOS values are back. Delete them if you like:
 <code>sudo rm -r /etc/srs-burner /var/lib/srs-burnerd</code> (on Debian
 / Ubuntu <code>sudo apt purge srs-sysinfo</code> does it).</li>
 <li><strong>The graphics card keeps SRS's values until the PC
@@ -51753,7 +51813,7 @@ sysreport-search cpu-tune set-limits [--ppt W] [--tdc A] [--edc A] [--tctl C] [-
 sysreport-search cpu-tune set-boost [--boost on|off] [--epp WORD] [--max-mhz N [--core C]] [--for MINUTES] [COMMON]
 sysreport-search cpu-tune profile list | show NAME | compare NAME | save NAME [--from now|start] | apply NAME | rename OLD NEW | delete NAME
 sysreport-search cpu-tune check-write co CORE | boost [--core C] | limits [COMMON]
-COMMON = [--ignore-smu-tool] [--ignore-pstate-tool] [--ignore-cooler] [--ack-crash] [--accept-current-co]
+COMMON = [--ignore-smu-tool] [--ignore-pstate-tool] [--ignore-cooler] [--allow-raise] [--ack-crash] [--accept-current-co]
          [--accept-current-boost] [--accept-current-limits] [--no-mce-watch-ok] [--yes]</code></pre>
 <p>A change lives only while a session holds it. So <code>set-co</code>,
 <code>set-limits</code>, <code>set-boost</code> and
@@ -51787,8 +51847,10 @@ and the PBO scalar are not read (no PM field).</td>
 <code>--edc</code> amperes, <code>--tctl</code> degrees C. All in one
 request; the service writes them in the order PPT, TDC, EDC, Tctl and
 reads all four back after each. Each limit stays between its lowest and
-highest value. <strong>Tctl only goes lower</strong> than its start
-value: SRS reads no fused maximum (Tjmax) on this CPU.</td>
+highest value; for PPT, TDC and EDC the highest is the administrator's
+maximum or the session's start value, whichever is higher (lowering from
+the start is always allowed). <strong>Tctl only goes lower</strong> than
+its start value: SRS reads no fused maximum (Tjmax) on this CPU.</td>
 </tr>
 <tr>
 <td><code>check-write limits</code></td>
@@ -51810,6 +51872,17 @@ asked again before <strong>every</strong> change: "Another SMU program
 is running (ZenTune). A limit change while it runs can restart the PC at
 once. Stop it first, or carry on?" In a terminal you type CARRY ON
 instead.</td>
+</tr>
+<tr>
+<td><code>--allow-raise</code></td>
+<td>Set PPT, TDC or EDC <strong>above</strong> its start value (the
+value when the session began, normally the BIOS value). It is allowed,
+but without this switch it is warned about first, naming the start value
+and the new one ("WARNING: this raises a limit ABOVE its start value
+...: PPT from 88 W (its start value) to 120 W"); in a terminal you type
+CARRY ON, without a terminal nothing is sent (exit 2). A profile that
+raises limits asks once, before its first step. Lowering never asks.
+<code>--yes</code> never answers it.</td>
 </tr>
 <tr>
 <td><code>--ignore-cooler</code></td>
@@ -53340,6 +53413,19 @@ Only one process records at a time (a lock file beside the database);
 stop it with Ctrl+C or SIGTERM.</td>
 </tr>
 <tr>
+<td><code>--gpu-burn-child</code>, <code>--gpu-compare-child</code>,
+<code>--gpu-rocm-check</code>, <code>--gpu-rocm-check-auto</code>,
+<code>--rocm-opencl-rdna4 allow|skip</code>,
+<code>--test-rocm-pre-check</code></td>
+<td>Internal: SRS starts its own helper processes with these (the GPU
+load and the GPU Compute comparison in a process of their own; 4.0: the
+ROCm OpenCL check on RDNA4 cards, which only lists the OpenCL platform
+and device names and opens nothing, and the answer to "use ROCm OpenCL
+on this RDNA4 card?" handed to the run's own child).
+<code>--test-rocm-pre-check</code> works only in the tests
+(<code>SRS_TESTING=1</code>). Not meant to be typed by hand.</td>
+</tr>
+<tr>
 <td>any other argument</td>
 <td>Run as the command line (<code>srs-gui -save</code> =
 <code>sysreport-search -save</code>).</td>
@@ -54062,8 +54148,8 @@ limits' own answer to <code>cpu-limits-not-reset</code>, see
 <code>cpu_limits_set</code>) and <code>accept_current_boost</code> (the
 boost record's own answer: the only answer that clears a boost record
 that is damaged; one that can be read is still cleared by
-<code>accept_current</code> after its own question); 4.0, chain A;
-protocol 1.7, <code>cpu-co-tune-v1</code>)</td>
+<code>accept_current</code> after its own question); 4.0; protocol 1.7,
+<code>cpu-co-tune-v1</code>)</td>
 <td>begins the one CPU CO session (separate from the GPU's tuning
 session). Refused, in this order: <code>no-cpu-agreement</code> /
 <code>cpu-conf-bad</code> (nothing touches the SMU before these),
@@ -54314,9 +54400,11 @@ messages (Zen 4 Raphael only). <code>cpu_co_session_begin</code> answers
 <code>tctl</code>), <code>tjmax</code> <code>null</code> with
 <code>tjmax_source</code> <code>"none"</code> (this CPU's PM table has
 no fused maximum SRS reads, so Tctl is only ever lowered),
-<code>max</code> (the administrator's maxima from <code>cpu.conf</code>;
-Tctl never above its start value), <code>floor</code> (40 W, 30 A, 40 A,
-60 C), <code>read_only</code> (limits SRS will not change); or
+<code>max</code> (the administrator's maxima from <code>cpu.conf</code>,
+or for PPT / TDC / EDC the session's start value when that is higher -
+so a BIOS "Motherboard" start of 1000 A can still be lowered; Tctl never
+above its start value), <code>floor</code> (40 W, 30 A, 40 A, 60 C),
+<code>read_only</code> (limits SRS will not change); or
 <code>null</code> with <code>limits_why</code> and
 <code>limits_code</code> (<code>limits-read-only</code>: no confirmed
 limit message; <code>limits-unreadable</code>: no driver, a PM table
@@ -54338,19 +54426,21 @@ Refused with nothing written: <code>no-session</code>,
 version 1 unlocks no limit), <code>limits-read-only</code>,
 <code>limits-unreadable</code>, <code>outside-limits</code> ("PPT 39 W
 is outside the limits for it: lowest 40 W, highest 1000 W ..."; a
-limit's own start value is always allowed; Tctl "only lower than the
-start value"), <code>smu-tool-new</code>, <code>smu-tool-running</code>
-(the session began beside an SMU program that still runs: "a limit
-change while it runs can restart the PC at once" - asked again before
-EVERY limit change; <code>"ignore_smu_tool":true</code> carries on for
-that change), <code>smu-tool-locked</code>, <code>limit-not-sent</code>
-(the service's own checks refused that limit at that moment, before any
-message went to the SMU: nothing was written and the session stays open;
-it is a refusal, never a safety stop), <code>state-unwritable</code>
-(after a limit of the same request was already written, the refusal
-carries <code>applied</code> - the four limits as read back - and says
-"Nothing more was sent"). Then each limit in the order PPT, TDC, EDC,
-Tctl (one already at its value is skipped): the record synced first
+limit's own start value is always allowed; PPT / TDC / EDC go up to the
+maximum or the start value, whichever is higher ("highest 1000 A (its
+start value)"); Tctl "only lower than the start value"),
+<code>smu-tool-new</code>, <code>smu-tool-running</code> (the session
+began beside an SMU program that still runs: "a limit change while it
+runs can restart the PC at once" - asked again before EVERY limit
+change; <code>"ignore_smu_tool":true</code> carries on for that change),
+<code>smu-tool-locked</code>, <code>limit-not-sent</code> (the service's
+own checks refused that limit at that moment, before any message went to
+the SMU: nothing was written and the session stays open; it is a
+refusal, never a safety stop), <code>state-unwritable</code> (after a
+limit of the same request was already written, the refusal carries
+<code>applied</code> - the four limits as read back - and says "Nothing
+more was sent"). Then each limit in the order PPT, TDC, EDC, Tctl (one
+already at its value is skipped): the record synced first
 (<code>lim_touched</code> 1, <code>lim_write</code> such as
 <code>ppt:120</code>), the limit message, ALL FOUR limits read back from
 the PM table (two agreeing real reads; every 50 ms for up to 1 s, at
@@ -57012,11 +57102,11 @@ of SRS Burner's Try a setting page (3.0): it shows SRS's GPU service's
 undervolt floor, core clock ceiling and whether <em>Test anyway</em> may
 be used while LACT runs, with where each comes from, and changes them
 with the administrator password
-(<code>pkexec srs-burnerd --set-limit</code>, once per changed limit). A
-limit past its default shows the service's strong warning and needs the
-tick and I ACCEPT typed exactly; a stricter one or the default a normal
-confirmation. The window never writes the limits file and keeps no
-password. <em>See: <a
+(<code>pkexec /usr/lib/srs/srs-burnerd --set-limit</code>, once per
+changed limit). A limit past its default shows the service's strong
+warning and needs the tick and I ACCEPT typed exactly; a stricter one or
+the default a normal confirmation. The window never writes the limits
+file and keeps no password. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
