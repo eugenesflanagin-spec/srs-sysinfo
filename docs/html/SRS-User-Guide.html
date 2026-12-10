@@ -5492,7 +5492,11 @@ The first GPU and All GPUs skip it, and picking it says it is not a GPU.
 On the command line, <code>sysreport-search gpu-burn --list</code> lists
 the devices of every back end - that starts each runtime (ROCm / HIP,
 CUDA, OpenCL) but runs no work on a GPU;
-<code>--list --backend vulkan</code> reads only Vulkan's list.</p>
+<code>--list --backend vulkan</code> reads only Vulkan's list. On a PC
+with an RDNA4 card (4.0) ROCm's HIP and CUDA through ZLUDA are not
+started for the list unless you add <code>--allow-rocm-rdna4</code>:
+they say "not started (ROCm on RDNA4: use --allow-rocm-rdna4 to list
+it)".</p>
 <p><strong>Reading the result.</strong> <strong>PASS</strong> = no wrong
 result in the whole run. <strong>FAIL</strong> = at least one wrong
 result: errors usually mean too much overclock or undervolt, too high a
@@ -5764,9 +5768,13 @@ SRS cannot classify is treated as RDNA4 and warned about</strong> (an
 AMD card, or one whose maker cannot be read) - a needless question is
 better than a missed one. Rusticl, Mesa Clover, other makers' drivers
 and cards the kernel says are older are not asked; CUDA through ZLUDA
-(which runs on ROCm's HIP) on such a card is held back the same way. For
-OpenCL the window looks by starting a small helper program that lists
-the platforms; if it has not answered after 10 seconds (a stalled OpenCL
+(which runs on ROCm's HIP: its start is a HIP start) on such a card is
+held back the same way - SRS knows the CUDA library is ZLUDA's from the
+file alone and tells the card from /sys before ZLUDA is started. With
+<strong>Carry on anyway</strong> ROCm starts on every AMD card in the
+PC, not only the tested one (that is how ROCm starts). For OpenCL the
+window looks by starting a small helper program that lists the
+platforms; if it has not answered after 10 seconds (a stalled OpenCL
 driver) SRS stops that helper and, because it could not check,
 <strong>shows the warning as if ROCm on an RDNA4 card were
 there</strong> - SRS waits up to 10 seconds for the check and the window
@@ -52619,7 +52627,11 @@ are already at or near their own maximum; you accept that risk)</td>
 <td><code>--list</code></td>
 <td>List the devices of each installed back end (or only
 <code>--backend</code>'s) and exit. This starts each runtime but runs no
-work</td>
+work. (4.0) On a PC with an RDNA4 card, ROCm's HIP and CUDA through
+ZLUDA are not started for the list unless
+<code>--allow-rocm-rdna4</code> is given; their lines say "not started
+(ROCm on RDNA4: use --allow-rocm-rdna4 to list it)" (Vulkan and OpenCL
+are listed as before)</td>
 </tr>
 <tr>
 <td><code>--pci ADDR</code></td>
@@ -52666,9 +52678,12 @@ both cases nothing (no context, no queue, no HIP start) is opened on it
 before the answer. The card is told by the kernel's graphics generation
 (read only, GC major 12; for HIP before HIP is started), else by its
 name; an unclassifiable card counts as RDNA4. CUDA through ZLUDA (which
-runs on HIP) on such a card is held back the same way. The report says
-it was used by your choice. <code>--allow-rocm-opencl-rdna4</code> (the
-earlier name) still works and now covers HIP too</td>
+runs on HIP) on such a card is held back the same way, also told from
+/sys before ZLUDA's <code>cuInit</code> (SRS knows ZLUDA's library from
+the file). With this flag ROCm starts on every AMD card in the PC. The
+report says it was used by your choice.
+<code>--allow-rocm-opencl-rdna4</code> (the earlier name) still works
+and now covers HIP too</td>
 </tr>
 <tr>
 <td><code>--skip-rocm-rdna4</code></td>
