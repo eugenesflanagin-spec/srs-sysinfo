@@ -1700,6 +1700,10 @@ static int cpu_remove_return(char *why, size_t wn)
     int r, fd, saved = -1;
     if (wn) why[0] = 0;
     if (!P.state[0]) return 0;   /* no state folder: no record to return from */
+    /* the service's own log lines ("<5>srs-burnerd: ...", the state folder's checks, bcp_load's "it goes on, 20 s") are for the journal, not for
+       the terminal of a package removal: muted here; the outcome is said by cpu_remove_part (with the return's reason when it fails) */
+    fflush(stderr);
+    if ((fd = open("/dev/null", O_WRONLY | O_CLOEXEC)) >= 0) { saved = fcntl(2, F_DUPFD_CLOEXEC, 3); if (saved >= 0) dup2(fd, 2); close(fd); }
     memset(&bc, 0, sizeof bc);
     bc.root = P.root;
     bc.state_dir = P.state;
@@ -1724,14 +1728,11 @@ static int cpu_remove_return(char *why, size_t wn)
 #endif
     bcp_configure(&cc);
     bcp_register_ext(cpw_bcp_ext_pick(P.test));
-    /* bcp_load's own lines speak to a service that goes on ("if its client does not answer within 20 s ..."): not shown here */
-    fflush(stderr);
-    if ((fd = open("/dev/null", O_WRONLY | O_CLOEXEC)) >= 0) { saved = fcntl(2, F_DUPFD_CLOEXEC, 3); if (saved >= 0) dup2(fd, 2); close(fd); }
     bcp_load();
-    fflush(stderr);
-    if (saved >= 0) { dup2(saved, 2); close(saved); }
     cs_smu_writes_enable();   /* the return writes the start values back (only they: ret_start); --remove is srs-burnerd's own main too */
     r = bcp_remove_return(BD_REMOVE_RETURN_MS, why, wn);
+    fflush(stderr);
+    if (saved >= 0) { dup2(saved, 2); close(saved); }
     return r;
 }
 
@@ -1739,12 +1740,18 @@ static int cpu_remove_return(char *why, size_t wn)
    cores back by itself); its records (cpu-co-session, cpu-co-prev and - Task 8 - cpu-co-bad) are dropped and said so; cpu_agreement goes out of cpu.conf and
    everything else in it - cpu_co_floor and chain D's four limit lines - stays, as limits.conf stays, and that is said. The word is
    "a CPU session", not "a CO session": chain D's settings live in the same session */
-static void cpu_remove_part(void)
+static void cpu_remove_part(int stopped)
 {
     static const char *const recs[] = { "cpu-co-session", "cpu-co-prev", "cpu-co-bad" };
     char p[300], why[300], l1[300], rwhy[600];
     int agr, fl, fs, k, had_session = 0, dropped = 0, ret;
-    ret = cpu_remove_return(rwhy, sizeof rwhy);
+    /* only with the service stopped: its return and this one must never send SMU messages side by side (smu_args has no lock between programs) */
+    if (stopped) ret = cpu_remove_return(rwhy, sizeof rwhy);
+    else { ret = -1; snprintf(rwhy, sizeof rwhy, "the service could not be stopped, so SRS did not try (it never writes beside a running service)"); }
+    if (ret < 0 && P.state[0]) {   /* no session at all: nothing to say */
+        snprintf(p, sizeof p, "%s/%s", P.state, recs[0]);
+        if (access(p, F_OK)) ret = 0;
+    }
     if (ret > 0) printf("A CPU session of SRS was open: its start values (CO, limits, boost and highest clocks) were put back and read back before the service was removed.\n");
     if (P.state[0]) {
         snprintf(p, sizeof p, "%s/%s", P.state, recs[0]);
@@ -1775,7 +1782,7 @@ static int do_remove(const char *name)
     unsigned uids[BD_MAX_UIDS];
     char why[300], nm[64];
     uid_t uid;
-    int n, i, k = 0, open_session;
+    int n, i, k = 0, open_session, stopped;
     if (name) {   /* take one user off the list; the last one switches the service off */
         int agr;
         if (setup_user(name, &uid, nm, sizeof nm)) return 2;
@@ -1792,10 +1799,11 @@ static int do_remove(const char *name)
     /* the drop-in first (3.0 phase 11 triple check: before, a settings file that could not be removed ended --remove before
        it was reached); the service is stopped below, so it is not restarted for it */
     if (nv_dropin_sync(0, 0)) fprintf(stderr, "srs-burnerd: WARNING: the unit's NVIDIA drop-in (%s) could not be removed; delete it by hand, then: systemctl daemon-reload\n", P.dropin);
-    if (run_systemctl(sc_off)) fprintf(stderr, "srs-burnerd: systemctl disable --now srs-burnerd.socket failed\n");
-    if (run_systemctl(sc_stop)) fprintf(stderr, "srs-burnerd: systemctl stop srs-burnerd.service failed\n");
+    stopped = 1;
+    if (run_systemctl(sc_off)) { fprintf(stderr, "srs-burnerd: systemctl disable --now srs-burnerd.socket failed\n"); stopped = 0; }
+    if (run_systemctl(sc_stop)) { fprintf(stderr, "srs-burnerd: systemctl stop srs-burnerd.service failed\n"); stopped = 0; }
     open_session = session_warn_drop();   /* after the stop: a service that stops keeps an open session's record on disk */
-    cpu_remove_part();
+    cpu_remove_part(stopped);
     if (unlink(P.config) && errno != ENOENT) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.config, strerror(errno)); return 1; }
     rmdir(P.confdir);   /* only when empty: a limits file stays (it is the administrator's own choice) */
     boot_record_drop((unsigned)-1);

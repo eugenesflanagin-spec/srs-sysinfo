@@ -6656,7 +6656,7 @@ service puts the start values back by itself within about 20 seconds. SIGTERM, S
 session's record stays. The next start of the service in the same boot (the socket starts it again at SRS's next request) picks the
 session up and, as nobody answers for it any more, puts the start values back within about 20 seconds. If the service is stopped and
 never started again before the PC restarts, the values stay as SRS set them until that restart. Removing SRS, or
-`pkexec /usr/lib/srs/srs-burnerd --remove`, is different: it puts an open session's start values back first (within about 30 seconds)
+`pkexec /usr/lib/srs/srs-burnerd --remove`, is different: it puts an open session's start values back first (tried again for up to 30 seconds; a try that has begun is finished)
 and only warns "restart the PC" if that does not succeed.
 
 **Quitting while values are being put back.** When SRS quits, or the window closes, while changes are in place, the start values go back first. After a PBO limit change this can take a few minutes, because each limit is checked after it is written. If it takes longer than a moment, a small window "Putting the start values back..." shows how long SRS has been waiting, and SRS closes by itself when the service has confirmed the values. Wait for it. If SRS is closed by force instead, the service still puts the values back on its own, within about 20 seconds.
@@ -7540,8 +7540,8 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
   from `--set-limit`, and `cpu.conf` with the CPU's lowest CO and other CPU limits) and the service's notes in
   `/var/lib/srs-burnerd` (how each card was before SRS's first change, fan notes). The administrator's acceptance of the
   CPU agreement goes out of `cpu.conf` with the rest. If a CPU session (CPU Tuning, `cpu-tune` or the CO Search) was
-  still open, the removal first puts its start values back (CO, limits, boost, highest clocks; each read back, within
-  about 30 seconds) and says so; only if that does not succeed does it warn: restart the PC to be sure the BIOS values
+  still open, the removal first puts its start values back (CO, limits, boost, highest clocks; each read back; tried again for up to
+  30 seconds) and says so; only if that does not succeed does it warn: restart the PC to be sure the BIOS values
   are back. Delete them if you like: `sudo rm -r /etc/srs-burner /var/lib/srs-burnerd` (on Debian / Ubuntu
   `sudo apt purge srs-sysinfo` does it).
 - **The graphics card keeps SRS's values until the PC restarts.** If SRS changed the card since the PC was started (a

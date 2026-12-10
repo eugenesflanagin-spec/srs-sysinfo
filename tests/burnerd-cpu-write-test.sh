@@ -1251,6 +1251,20 @@ grep -q 'WARNING: a CPU session is open' "$TMP/rm-ok.err" && { bad "  ... it sti
 order "  ... in the return's order: CO, then the limits, then the clocks" 0 'rsmu_cmd	0x06' 'set ppt 88' 'cpufreq/boost	1	ok'
 no_rec && ok "  ... the record is gone" || { bad "  ... the record stayed"; rec; }
 grep -qx 'fake-systemctl.sh stop -- srs-burnerd.service' "$TMP/systemctl.log" && ok "  ... after the service was stopped (systemctl stop)" || { bad "  ... systemctl calls"; cat "$TMP/systemctl.log"; }
+grep -q '^<[0-9]>srs-burnerd:' "$TMP/rm-ok.err" && { bad "  ... the service's journal lines reached the removal's terminal"; cat "$TMP/rm-ok.err"; } || ok "  ... no raw journal lines (<5>srs-burnerd: ...) on the removal's terminal"
+echo "== remove-returns: systemctl stop fails - no return beside a service that may still run; the warning says why"
+stop; lfresh; lstart || exit 1
+begin; lset '"ppt_w":120'
+stop
+mkdir -p "$TMP/scfail"; : >"$TMP/scfail/fail"
+rmrun scfail FAKE_SYSTEMCTL_DIR="$TMP/scfail"
+[ -z "$(grep -E '	(set|ignored|busy) (ppt|tdc|edc|tctl) |rsmu_cmd	0x5[6-9]' "$LOG")" ] && ok "the stop failed: no limit written by --remove" || { bad "a write beside a service that was not stopped"; grep -E 'rsmu_cmd|set ' "$LOG" | head; }
+grep -q 'the service could not be stopped, so SRS did not try' "$TMP/rm-scfail.err" && grep -q 'restart the PC' "$TMP/rm-scfail.err" && ok "  ... the warning says why (the service could not be stopped) and to restart the PC" || { bad "  ... the warning"; cat "$TMP/rm-scfail.err"; }
+rm -rf "$TMP/scfail"
+echo "== remove-returns: no state folder (the service was never set up) - nothing about it on the terminal"
+stop; lfresh
+rmrun nostate SRS_BURNERD_STATE="$TMP/no-such-state"
+[ "$RMRC" = 0 ] && ! grep -qi 'state folder\|CPU session' "$TMP/rm-nostate.err" && ok "no state folder: exit 0, nothing said about a state folder or a CPU session" || { bad "--remove without a state folder (exit $RMRC)"; cat "$TMP/rm-nostate.err"; }
 echo "== remove-returns: a return that fails (the made-up SMU ignores the limit message) - the warning stays; bounded"
 stop; lfresh; lstart || exit 1
 begin; lset '"ppt_w":120'

@@ -1321,12 +1321,13 @@ out of
 and keeps everything else in it (the CPU floor, the four limit lines) as it keeps the limits file, and says so; the file goes
 only when nothing but srs-burnerd's own comment is left in it (an administrator's own comments keep it). Two writers of
 .I cpu.conf
-never mix: each holds a lock on the settings folder (flock) while it reads, edits and renames the file. (Release ruling
-2026-12-10) When a CPU session of this boot was open (its record
+never mix: each holds a lock on the settings folder (flock) while it reads, edits and renames the file. (4.0) When a CPU
+session of this boot was open (its record
 .I cpu-co-session
 is in the state folder after the stop), it first puts that session's start values back itself, as a start of the service
 would: the same return, in the order CO, then limits, then boost, EPP and the highest clocks, each read back; tried again every
-second, and no new try begins after 30 s (a try under way is never cut off). Then it says "its start values (CO, limits, boost and
+second, and no new try begins after 30 s (a try under way is never cut off); only when the socket and the service were stopped
+(if systemctl fails it does not try: it never writes beside a running service). Then it says "its start values (CO, limits, boost and
 highest clocks) were put back and read back". If that return does not succeed it prints a WARNING: "a CPU session is open and putting
 its start values back did not succeed: ...; restart the PC to be sure the BIOS values are back". An earlier boot's record is only
 evidence and is never written back. It then removes the records
