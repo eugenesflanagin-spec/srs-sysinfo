@@ -193,17 +193,15 @@ double cpk_target_mhz(int highest_perf, int nominal_perf, double nominal_mhz, do
 
 /* the PM table's requested clock of core index k, real MHz on the basis cpm_core_mhz uses; -1 = none. Only a "clk_req" row of
    the table's own version counts (C1-2: 317+i, confirmed at C-1): never 325 or scaling_cur_freq */
-static double req_mhz_of(const cpm_sample *s, int k)
+double cpk_req_mhz(const cpm_sample *s, int k)
 {
     const cpm_cfield *cf;
-    double v;
     if (!s->pm_ok || k < 0 || k >= CPM_MAXC) return -1;
     cf = cpm_cfield_by_key(s->pm.version, "clk_req");
-    if (!cf || cf->id < 0 || cf->id >= CPMC_N || s->pm.chave[cf->id][k] != CPM_OK) return -1;
-    v = s->pm.c[cf->id][k];
-    if (v < 0.05) return -1;
-    return v * 1000.0 * (cpmc_per_100(CPMC_CLK_REQ) && s->pm_clk_100 && s->ratio > 0 ? s->ratio : 1.0);
+    if (!cf || cf->id != CPMC_CLK_REQ) return -1;
+    return cpm_core_mhz(s, CPMC_CLK_REQ, k);   /* (review M-g) the one place the basis is applied (cpmc_per_100) */
 }
+#define req_mhz_of cpk_req_mhz
 
 static double gap_pct(double got, double want)   /* 1 - got / want in %, never below 0; -1 = a side missing */
 {

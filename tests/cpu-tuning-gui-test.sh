@@ -765,6 +765,51 @@ quit" $CK SRS_TEST_CYCLER_FAULT=int
 sect "$TMP/gui-ckwrong.log" 1 >"$TMP/w1"
 grep -qE "^checks result: .*(wrong result|WRONG RESULT).*color=red" "$TMP/w1" && ok "a wrong result: the result line is red" || { bad "wrong result line"; grep '^checks' "$TMP/w1"; }
 grep -E '^checks row ' "$TMP/w1" | grep -q "color=green" && bad "a wrong result with a green row" || ok "  ... no row is green"
+grep -qE "^checks result: FAILED: with [0-9]+ busy cores? the load gave a wrong result" "$TMP/w1" && ok "(review I-1) the wrong result is the headline: \"FAILED: with N busy cores the load gave a wrong result\"" \
+    || bad "the wrong-result headline: $(grep '^checks result' "$TMP/w1")"
+
+echo "== (review I-1) machine-check errors during a stretch run are the headline; a stopped stretch run never blames the CPU"
+rm -f "$REC" "$TMP/ckmce.done"; : >|"$TMP/kmsg-mce"
+# the machine checks are appended again and again (new sequence numbers each time) while the window runs, so some land inside a
+# step whatever the window's start-up time; the loop ends when the window has ended
+( seq0=0; while [ ! -e "$TMP/ckmce.done" ] && [ $seq0 -lt 4000 ]; do
+    python3 -I - "$HERE/fixtures/mce-zen4-mixed.txt" "$seq0" >>"$TMP/kmsg-mce" <<'PY2'
+import sys
+seq = int(sys.argv[2])
+for l in open(sys.argv[1]).read().splitlines():
+    if not l or l.startswith("#"): continue
+    print("6,%d,%d,-;%s" % (seq, 1000000 + seq * 1000, l)); seq += 1
+PY2
+    seq0=$((seq0 + 100)); sleep 0.4; done ) & MPID=$!
+gui ckmce "$GUI" "tab 2
+wait 400
+ck 1
+startans yes
+ckstart
+ckwait 40
+wait 700
+dump
+quit" $CK SRS_TEST_CPUSEE_SECS=3 SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-mce
+: >"$TMP/ckmce.done"; wait "$MPID" 2>/dev/null
+sect "$TMP/gui-ckmce.log" 1 >"$TMP/m1"
+grep -qE "^checks result: FAILED: (core [01] logged [0-9]+ machine-check errors?|machine-check errors were logged during the check)" "$TMP/m1" && ok "machine checks: \"FAILED: core N logged N machine-check errors\" comes first" \
+    || bad "the machine-check headline: $(grep '^checks result' "$TMP/m1")"
+grep -E '^checks result: ' "$TMP/m1" | grep -q "No clock stretching on any core" && grep -E '^checks result: ' "$TMP/m1" | grep -qv "^checks result: FAILED" && bad "  ... it opens with \"No clock stretching\"" || ok "  ... it never opens with \"No clock stretching on any core\""
+rm -f "$REC"
+gui ckstopst "$GUI" "tab 2
+wait 400
+ck 1
+startans yes
+ckstart
+wait 2000
+ckstop
+ckwait 10
+wait 500
+dump
+quit" SRS_TEST_CPUSEE_SECS=30
+sect "$TMP/gui-ckstopst.log" 1 >"$TMP/t2"
+grep -qE "^checks result: (Stopped|No result)" "$TMP/t2" && ! grep -q "could not be measured on this CPU" "$TMP/t2" && ok "a stopped stretch run: \"Stopped ...\" / \"No result ...\", never \"could not be measured on this CPU\"" \
+    || bad "the stopped stretch result: $(grep '^checks result' "$TMP/t2")"
 
 echo "== the gate: Start is greyed with the reason while another load holds a lock; polled every 2 s"
 holdflock() {   # holdflock NAME: a child takes flock on the run lock NAME (as run_record.c does) until killed

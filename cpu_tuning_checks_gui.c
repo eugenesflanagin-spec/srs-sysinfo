@@ -608,17 +608,36 @@ static const char *lim_plain(int l)
     return l == CPM_LIM_PPT ? "package power (PPT)" : l == CPM_LIM_TDC ? "current (TDC)" : l == CPM_LIM_EDC ? "peak current (EDC)" :
            l == CPM_LIM_THM ? "temperature (Tctl)" : l == CPM_LIM_NONE ? "no limit (the boost curve)" : "not known";
 }
+/* (review I-1) a wrong result or machine-check errors are THE headline: "FAILED: core 3 gave a wrong result; core 5 logged 2 machine-check
+   errors." unit: "core" or "busy cores" (Boost's steps); id: the core or the step's busy count */
+static void fail_add(char *f, size_t n, const char *unit, int id, int wrong, int mce)
+{
+    int core = !strcmp(unit, "core");
+    if (!wrong && mce <= 0) return;
+    addf(f, n, "%s", f[0] ? "; " : "FAILED: ");
+    if (core) {   /* "core 3 gave a wrong result", "core 5 logged 2 machine-check errors", or both */
+        addf(f, n, "core %d", id);
+        if (wrong) addf(f, n, " gave a wrong result%s", mce > 0 ? " and" : "");
+        if (mce > 0) addf(f, n, " logged %d machine-check error%s", mce, mce == 1 ? "" : "s");
+    } else {      /* Boost's step: "with 3 busy cores the load gave a wrong result", "with 3 busy cores 2 machine-check errors were logged" */
+        addf(f, n, "with %d busy core%s", id, id == 1 ? "" : "s");
+        if (wrong) addf(f, n, " the load gave a wrong result%s", mce > 0 ? " and" : "");
+        if (mce > 0) addf(f, n, " %d machine-check error%s %s logged", mce, mce == 1 ? "" : "s", mce == 1 ? "was" : "were");
+    }
+}
 static void plain_result(int kind, const cpk_status *st, char *out, size_t n)
 {
-    char head[400] = "", lines[2400] = "";
+    char head[400] = "", lines[2400] = "", fail[1200] = "";
     int i;
     out[0] = 0;
     if (kind == CPK_STRETCH) {
         cpk_stretch_row *r = calloc(CT_MAX_CORES, sizeof *r);
-        int nr = r ? cpk_stretch_rows(st->pts, st->npts, r, CT_MAX_CORES) : 0, nseen = 0, nmaybe = 0, nnm = 0, worst = -1;
+        int nr = r ? cpk_stretch_rows(st->pts, st->npts, r, CT_MAX_CORES) : 0, nseen = 0, nmaybe = 0, nnm = 0, nunrun = 0, worst = -1;
         fake_gap(r, nr);
         for (i = 0; i < nr; i++) {
             double g = cpk_stretch_gap(&r[i]);
+            fail_add(fail, sizeof fail, "core", r[i].core, r[i].wrong, r[i].mce);
+            if (r[i].did_not_run || r[i].stopped_early) nunrun++;
             if (r[i].verdict == CPK_STRETCH_SEEN) nseen++;
             else if (r[i].verdict == CPK_MAYBE_STRETCH) nmaybe++;
             else if (r[i].verdict == CPK_NOT_MEASURED) nnm++;
@@ -636,13 +655,13 @@ static void plain_result(int kind, const cpk_status *st, char *out, size_t n)
             if (r[i].mce > 0) addf(lines, sizeof lines, "; %d machine-check error%s", r[i].mce, r[i].mce == 1 ? "" : "s");
             addf(lines, sizeof lines, ".");
         }
-        if (!nr) snprintf(head, sizeof head, "No result: no core finished its step.");
+        if (!nr || nunrun == nr) snprintf(head, sizeof head, "No result: no core finished its step%s.", st->stopped ? " (the check was stopped)" : "");
         else if (worst >= 0) {
             double g = cpk_stretch_gap(&r[worst]);
             snprintf(head, sizeof head, "Core %d: %s (%.1f %% under%s)%s.", r[worst].core, r[worst].verdict == CPK_STRETCH_SEEN ? "stretching" : "possible stretching",
                      g, r[worst].gap_a < 0 && r[worst].gap_b >= 0 ? ", timed chain only" : "",
                      nseen + nmaybe > 1 ? "; see the other cores below" : "");
-        } else if (nnm == nr) snprintf(head, sizeof head, "Clock stretching could not be measured on this CPU.");
+        } else if (nnm == nr) snprintf(head, sizeof head, "Clock stretching could not be measured on this CPU (its PM table has no confirmed requested clock).");
         else snprintf(head, sizeof head, "No clock stretching on any core.");
         free(r);
     } else if (kind == CPK_BOOST) {
@@ -650,6 +669,7 @@ static void plain_result(int kind, const cpk_status *st, char *out, size_t n)
         int nr = r ? cpk_boost_rows(st->pts, st->npts, r, CT_MAX_CORES) : 0, first = -1, last = -1;
         for (i = 0; i < nr; i++) {
             if (!r[i].did_not_run && r[i].avg_mhz > 0) { if (first < 0) first = i; last = i; }
+            fail_add(fail, sizeof fail, "busy", r[i].nbusy, r[i].wrong, r[i].mce);
             addf(lines, sizeof lines, "%s%d busy core%s: ", lines[0] ? "\n" : "", r[i].nbusy, r[i].nbusy == 1 ? "" : "s");
             if (r[i].did_not_run) { addf(lines, sizeof lines, "did not run."); continue; }
             if (r[i].avg_mhz > 0) addf(lines, sizeof lines, "average %.0f MHz, lowest %.0f MHz", r[i].avg_mhz, r[i].min_mhz);
@@ -668,6 +688,7 @@ static void plain_result(int kind, const cpk_status *st, char *out, size_t n)
         int nv = v ? cpk_vf(st->pts, st->npts, v, CT_MAX_CORES) : -1, best = -1;
         for (i = 0; i < nv; i++) {
             addf(lines, sizeof lines, "%sCore %d: ", lines[0] ? "\n" : "", v[i].core);
+            fail_add(fail, sizeof fail, "core", v[i].core, v[i].wrong, v[i].mce);
             if (v[i].wrong) { addf(lines, sizeof lines, "a wrong result."); continue; }
             if (v[i].top_mhz > 0) { addf(lines, sizeof lines, "highest %.0f MHz at %.3f V", v[i].top_mhz, v[i].top_v); if (best < 0 || v[i].top_mhz > v[best].top_mhz) best = i; }
             else addf(lines, sizeof lines, "no highest clock");
@@ -682,6 +703,9 @@ static void plain_result(int kind, const cpk_status *st, char *out, size_t n)
         free(v);
     } else if (kind == CPK_EFF) {
         const cpk_eff_run *x = &st->eff;
+        if (st->wrong) addf(fail, sizeof fail, "FAILED: the workload gave a wrong result");
+        if (x->mce > 0) addf(fail, sizeof fail, "%s%d machine-check error%s %s logged", fail[0] ? "; " : "FAILED: ", x->mce, x->mce == 1 ? "" : "s",
+                             x->mce == 1 ? "was" : "were");
         if (st->eff_rc == 0 && x->per_joule > 0) {
             snprintf(head, sizeof head, "%.4g passes per joule.", x->per_joule);
             addf(lines, sizeof lines, "%.0f passes in %.0f s, %.0f J, %.1f W on average", x->passes, x->secs, x->joules, x->avg_w);
@@ -689,7 +713,15 @@ static void plain_result(int kind, const cpk_status *st, char *out, size_t n)
             addf(lines, sizeof lines, ".");
         } else snprintf(head, sizeof head, "No score: %s.", st->stopped ? "the run was stopped" : st->wrong ? "a wrong result" : x->why[0] ? x->why : cpk_eff_why(st->eff_rc));
     }
-    snprintf(out, n, "%s%s%s", head, lines[0] ? "\n" : "", lines);
+    if (!fail[0]) {   /* (a wrong result or machine checks the rows do not tie to a core or step: still the headline) */
+        if (st->wrong) snprintf(fail, sizeof fail, "FAILED: a load gave a wrong result or stopped responding");
+        else for (i = 0; i < st->npts; i++)
+            if (st->pts[i].mce > 0) { snprintf(fail, sizeof fail, "FAILED: machine-check errors were logged during the check"); break; }
+    }
+    /* (review I-1) a wrong result or machine checks are THE headline, then the per-core (per-step) lines; the check's own headline
+       (stretch / boost / V/F / score) only when there is none */
+    if (fail[0]) snprintf(out, n, "%s.%s%s", fail, lines[0] ? "\n" : "", lines);
+    else snprintf(out, n, "%s%s%s", head, lines[0] ? "\n" : "", lines);
     {   /* another program's CPU use, in plain words */
         const char *w = strstr(st->warn, "another program is using ");
         double o;

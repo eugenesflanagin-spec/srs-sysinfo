@@ -167,6 +167,9 @@ typedef struct { int core; double req_mhz, eff_mhz, work_mhz, rep_mhz, gap_a, ga
 int    cpk_stretch_verdict(double gap_a_pct, double gap_b_pct);
 double cpk_stretch_gap(const cpk_stretch_row *r);                   /* the gap that decides the verdict (the smaller known one), -1 = none */
 int    cpk_stretch_rows(const cpk_point *p, int n, cpk_stretch_row *rows, int max);   /* pure; one row per step, in step order */
+/* a core's REQUESTED clock in real MHz from the sample's PM table (clk_req 317+i on the 100 MHz basis x the eCLK ratio, through cpm_core_mhz);
+   -1 = no such field in this table or not read */
+double cpk_req_mhz(const cpm_sample *s, int k);
 /* highest_perf -> real MHz on one basis: nominal_mhz (CPPC nominal_freq, a 100 MHz-basis figure) * highest / nominal_perf *
    ratio (cpu_clock_ratio(): eCLK / 100). -1 when an input is missing */
 double cpk_target_mhz(int highest_perf, int nominal_perf, double nominal_mhz, double ratio);

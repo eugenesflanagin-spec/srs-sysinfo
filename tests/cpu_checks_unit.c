@@ -966,6 +966,19 @@ static void t_stretch_eclk_raw_c11(void)
     cpk_stretch_row r[2];
     char w[1200];
     int n;
+    {   /* (review M-g) the request through cpk_req_mhz (req_mhz_of) with the raw 317 float at eCLK 102: x 1.0197; the effective clock never */
+        static cpm_sample cs;
+        memset(&cs, 0, sizeof cs);
+        cs.pm_ok = 1; cs.pm.version = 0x540104; cs.ratio = 1.0197; cs.pm_clk_100 = 1;
+        cs.pm.chave[CPMC_CLK_REQ][0] = cs.pm.chave[CPMC_CLK_EFF][0] = CPM_OK;
+        cs.pm.c[CPMC_CLK_REQ][0] = 5.0499; cs.pm.c[CPMC_CLK_EFF][0] = 5.1579;
+        CHECK(fabs(cpk_req_mhz(&cs, 0) - 5.0499 * 1000.0 * 1.0197) < 0.5 && fabs(cpm_core_mhz(&cs, CPMC_CLK_EFF, 0) - 5157.9) < 0.5,
+              "t_stretch_eclk_raw_c11: cpk_req_mhz (raw 317 = 5.0499 at eCLK 102) = 5149 MHz; the effective clock (raw 325) stays 5158");
+        cs.ratio = 1.04;
+        CHECK(fabs(cpk_req_mhz(&cs, 0) - 5251.9) < 0.5, "t_stretch_eclk_raw_c11: at eCLK 104 the same raw 317 gives 5252 MHz");
+        cs.pm.version = 0x540105;
+        CHECK(cpk_req_mhz(&cs, 0) < 0, "t_stretch_eclk_raw_c11: a PM table version without clk_req gives -1");
+    }
     st_raw(p, 5.1579 * 1000.0, 5124);
     n = cpk_stretch_rows(p, 3, r, 2);
     cpk_stretch_words(&r[0], w, sizeof w);
