@@ -6563,7 +6563,12 @@ power and C0 have no checked place in it yet. The requested clock is the table's
 
 #### 9.27.3 Checks
 
-Four timed CPU checks, one at a time. Pick one (each says what it does and how long it takes), press **Start**, and read the table.
+Four timed CPU checks, one at a time. Pick one (each says what it does and how long it takes), press **Start**, and read the result.
+The result comes first in plain words: one headline ("No clock stretching on any core.", "Core 7: possible stretching (5.5 % under,
+timed chain only).", "The clock falls from 5,150 MHz with 1 busy core to 4,850 MHz with 8.") and one line per core or step with its
+numbers; when another program kept the CPU busy it adds "Another program used 35 % of the CPU during this check, so these numbers are
+lower than they should be. Run it again when the PC is idle." The table below holds every number (its rows grow with the window; a
+long Details cell ends with "..." and shows in full as a tooltip), and **Copy result** / **Save result** give the whole report.
 SRS asks first: "This runs a CPU load for about N minutes. Save your work first." Closing the CPU Tuning window, or closing, hiding to the tray or quitting SRS's main window, during a check asks **Stop it** or
 **Keep running**, and SIGTERM, SIGHUP or SIGINT stop it as Stop does (the record says "stopped"). When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 

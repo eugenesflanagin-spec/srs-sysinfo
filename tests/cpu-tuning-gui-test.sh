@@ -87,7 +87,7 @@ PY
 export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_TEST_CPUSEE_KMSG=$TMP/kmsg SRS_RSMU_DIR=$TMP/pm
 
 echo "== Xvfb and the private bus"
-Xvfb -displayfd 3 -screen 0 1600x1200x24 -nolisten tcp 3>"$TMP/xvfb.fd" >"$TMP/xvfb.log" 2>&1 & XPID=$!
+Xvfb -displayfd 3 -screen 0 1600x1800x24 -nolisten tcp 3>"$TMP/xvfb.fd" >"$TMP/xvfb.log" 2>&1 & XPID=$!
 for i in $(seq 1 100); do [ -s "$TMP/xvfb.fd" ] && break; kill -0 "$XPID" 2>/dev/null || break; sleep 0.1; done
 dn=$(head -n1 "$TMP/xvfb.fd" 2>/dev/null | tr -cd '0-9')
 [ -n "$dn" ] || { bad "Xvfb did not start"; cat "$TMP/xvfb.log"; exit 1; }
@@ -656,6 +656,8 @@ has "$TMP/b2" "checks stop: sensitive" "  ... Stop is available"
 n=$(grep -cE '^checks row [0-9]+: [12] \|' "$TMP/b3")
 [ "$n" = 2 ] && ok "Boost with 1-second steps fills 2 rows (1 and 2 busy cores)" || { bad "Boost rows: $n"; grep '^checks' "$TMP/b3"; }
 has "$TMP/b3" "checks running: 0" "the check ended"
+grep -qE "^checks result: (The clock falls from [0-9]+ MHz with 1 busy core to [0-9]+ MHz with 2\.|[0-9]+ MHz with 1 busy core\.) / 1 busy core: average [0-9]+ MHz, lowest [0-9]+ MHz; held back by " "$TMP/b3" \
+    && ok "(release, item 12) Boost's result in plain words first: the headline, then one line per step" || bad "Boost's plain result: $(grep '^checks result' "$TMP/b3")"
 grep -qE "^checks status: .*finished" "$TMP/b3" && ok "the status line says finished" || bad "status: $(grep '^checks status' "$TMP/b3")"
 grep -qE "^checks plot: boost [2-9][0-9]* points drawn" "$TMP/b3" && ok "the Boost plot (cairo) drew its points" || bad "plot: $(grep '^checks plot' "$TMP/b3")"
 grep -E '^checks row [0-9]+: ' "$TMP/b3" | grep -q "color=green" && bad "a Boost row is green" || ok "no Boost row is green (a clean-looking row is plain)"
@@ -678,6 +680,8 @@ sect "$TMP/gui-ckstretch.log" 1 >"$TMP/s1"
 grep -E '^checks row [0-9]+: Core 0 ' "$TMP/s1" | grep -q "stretching.*color=red" && ok "Core 0 (made-up gap 4 %): \"stretching\", red" || { bad "Core 0's row"; grep '^checks' "$TMP/s1"; }
 grep -E '^checks row [0-9]+: Core 1 ' "$TMP/s1" | grep -qE "(stretching).*color=" && ! grep -E '^checks row [0-9]+: Core 1 ' "$TMP/s1" | grep -q "not measured" && ok "Core 1 (the request is read from the PM table, clk_req 317+i, confirmed at C-1): a verdict, not \"not measured\"" || { bad "Core 1's row"; grep '^checks row' "$TMP/s1"; }
 grep -q "^checks result: .*color=red" "$TMP/s1" && ok "the result line is red (stretching found)" || bad "result: $(grep '^checks result' "$TMP/s1")"
+grep -qE "^checks result: Core 0: stretching \(4\.0 % under\)[.;][^/]* / Core [01]: [0-9]+ MHz asked" "$TMP/s1" && ok "(release, item 12) verdict first: \"Core 0: stretching (4.0 % under).\", then one line per core with its numbers" \
+    || bad "the plain stretch result: $(grep '^checks result' "$TMP/s1")"
 rm -f "$REC"
 gui ckstretch2 "$GUI" "tab 2
 wait 400
@@ -691,8 +695,23 @@ quit" $CK
 sect "$TMP/gui-ckstretch2.log" 1 >"$TMP/s2"
 grep -E '^checks row ' "$TMP/s2" | grep -q "not measured" && bad "a row says not measured although the PM table has the requested clock (clk_req, C-1)" || ok "the requested clock is read from the PM table (clk_req 317+i, confirmed at C-1): no row says \"not measured\""
 [ "$(grep -cE '^checks row ' "$TMP/s2")" = 2 ] && ok "  ... both cores have a row with a verdict" || bad "the stretch rows: $(grep '^checks row' "$TMP/s2")"
+grep -qE "^checks result: (No clock stretching on any core\.|Core [01]: (possible )?stretching \([0-9.]+ % under[^)]*\)[^/]*) / Core [01]: [0-9]+ MHz asked, [0-9]+ MHz worked \(timed chain\), [0-9]+ MHz effective - " "$TMP/s2" \
+    && ok "(release, item 12) a headline first (no stretching, or the worst core), then asked / worked / effective per core (the made-up chain runs on this busy test PC)" || bad "the plain result: $(grep '^checks result' "$TMP/s2")"
+rm -f "$REC"
+gui ckother "$GUI" "tab 2
+wait 400
+ck 1
+startans yes
+ckstart
+ckwait 40
+wait 700
+dump
+quit" $CK SRS_TEST_CPUSEE_OTHER_PCT=35
+sect "$TMP/gui-ckother.log" 1 >"$TMP/s3"
+grep -qF "Another program used 35 % of the CPU during this check, so these numbers are lower than they should be. Run it again when the PC is idle." "$TMP/s3" \
+    && ok "(release, item 12) another program's CPU use in plain words: 35 %, numbers lower, run it again when idle" || bad "the background-load sentence: $(grep '^checks \(result\|warn\)' "$TMP/s3")"
 
-echo "== (release, owner 2026-12-10) Checks on a made-up 8-core CPU: all 8 result rows show; a taller window gives a taller table (and plot)"
+echo "== (release, owner 2026-12-10) Checks on a made-up 8-core CPU: all 8 result rows show; a taller window gives a taller table"
 R8=$TMP/sysfs8
 cp -r "$R" "$R8"; rm -rf "$R8"/sys/devices/system/cpu/cpu[0-9]*
 for i in $(seq 0 15); do
@@ -716,7 +735,7 @@ ckstart
 ckwait 50
 wait 700
 dump
-winheight 1150
+winheight 1700
 wait 1500
 dump
 quit" $CK SRS_TEST_SYSFS_ROOT=$R8
@@ -727,7 +746,8 @@ quit" $CK SRS_TEST_SYSFS_ROOT=$R8
     [ "${tc1:--1}" -ge 0 ] && ok "  ... the Details column's whole text is the row's tooltip" || bad "  ... no tooltip column (${tc1:-none})"
     if [ $kind = 2 ]; then
         p1=$(sed -n 's/^checks plot height: //p' "$TMP/k8a"); p2=$(sed -n 's/^checks plot height: //p' "$TMP/k8b")
-        [ -n "$p1" ] && [ "$p1" -ge 220 ] && [ -n "$p2" ] && [ "$p2" -gt "$p1" ] && ok "  ... the V/F plot grows too (${p1} -> ${p2} px, at least 220)" || bad "  ... the V/F plot: ${p1:-not shown} -> ${p2:-not shown} px"
+        [ "$p1" = 220 ] && [ "$p2" = 220 ] && ok "  ... the V/F plot keeps its 220 px (the table takes the spare height)" || bad "  ... the V/F plot: ${p1:-not shown} -> ${p2:-not shown} px"
+        grep -qE "^checks plot: vf [1-9][0-9]* points drawn" "$TMP/k8a" && ok "  ... and it is drawn at the default window size (above the table)" || bad "  ... the V/F plot was not drawn: $(grep '^checks plot' "$TMP/k8a")"
     fi
 done
 
@@ -928,7 +948,7 @@ wait 800
 dump
 quit" $CK SRS_BASE_CLOCK_MHZ=104
 sect "$TMP/gui-ckvf104.log" 1 >"$TMP/v4"
-grep -qE "^checks result: Done: nothing wrong was found" "$TMP/v4" && ! grep -q "unconfirmed" "$TMP/v4" && ok "V/F at eCLK 104: a firm result, no unconfirmed-basis words (the basis was decided at C-1)" || { bad "V/F at eCLK 104 result: $(grep '^checks result' "$TMP/v4")"; }
+grep -qE "^checks result: [0-9]+ cores? observed; the highest clock was [0-9]+ MHz at [0-9.]+ V \(core [0-9]+\)\. / Core [0-9]+: highest " "$TMP/v4" && ! grep -q "unconfirmed" "$TMP/v4" && ok "V/F at eCLK 104: a firm result, no unconfirmed-basis words (the basis was decided at C-1)" || { bad "V/F at eCLK 104 result: $(grep '^checks result' "$TMP/v4")"; }
 rm -f "$REC"
 gui ckeff "$GUI" "tab 2
 wait 400
@@ -945,6 +965,7 @@ dump
 quit" $CK SRS_TEST_CPUSEE_EFF_LAX=1   # no confirmation hook: PPT is confirmed at C-1, so Efficiency starts by itself
 sect "$TMP/gui-ckeff.log" 1 >"$TMP/e1"; sect "$TMP/gui-ckeff.log" 2 >"$TMP/e2"
 grep -qE "^checks row 0: [0-9.e+-]+ \|" "$TMP/e1" && ok "Efficiency: a score row (passes per joule)" || { bad "Efficiency row"; grep '^checks' "$TMP/e1"; }
+grep -qE "^checks result: [0-9.e+-]+ passes per joule\. / [0-9]+ passes in [0-9]+ s, [0-9]+ J, [0-9.]+ W on average" "$TMP/e1" && ok "(release, item 12) Efficiency's result in plain words first" || bad "Efficiency's plain result: $(grep '^checks result' "$TMP/e1")"
 chg=$(grep -E '^checks row 0: ' "$TMP/e1" | awk -F' [|] ' '{print $6}')
 case "$chg" in *%*) bad "the first run's Change cell shows a % with nothing to compare: '$chg' ($(grep '^checks row 0' "$TMP/e1"))";; *) ok "  ... the first run's Change cell has no % ('$chg': nothing earlier to compare with)";; esac
 grep -E '^checks row 0: ' "$TMP/e2" | grep -qE "[+-][0-9.]+ %" && ok "the second run shows a % against the first" || { bad "second run's %"; grep '^checks' "$TMP/e2"; }

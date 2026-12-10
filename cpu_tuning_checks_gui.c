@@ -25,6 +25,7 @@
 #include "load_gate.h"
 
 #include <math.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -590,9 +591,116 @@ static void layout_for(int kind)
     gtk_widget_set_visible(C.hist_sc, kind == CPK_EFF);
 }
 
+/* (release, owner-approved result style, item 12) the result in plain words, verdict first: one headline, one line per core (or per step)
+   with its numbers, then another program's CPU use in plain words. The table, Copy result and Save result stay complete as they were */
+static void addf(char *b, size_t n, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void addf(char *b, size_t n, const char *fmt, ...)
+{
+    va_list ap;
+    size_t l = strlen(b);
+    if (l + 1 >= n) return;
+    va_start(ap, fmt);
+    vsnprintf(b + l, n - l, fmt, ap);
+    va_end(ap);
+}
+static const char *lim_plain(int l)
+{
+    return l == CPM_LIM_PPT ? "package power (PPT)" : l == CPM_LIM_TDC ? "current (TDC)" : l == CPM_LIM_EDC ? "peak current (EDC)" :
+           l == CPM_LIM_THM ? "temperature (Tctl)" : l == CPM_LIM_NONE ? "no limit (the boost curve)" : "not known";
+}
+static void plain_result(int kind, const cpk_status *st, char *out, size_t n)
+{
+    char head[400] = "", lines[2400] = "";
+    int i;
+    out[0] = 0;
+    if (kind == CPK_STRETCH) {
+        cpk_stretch_row *r = calloc(CT_MAX_CORES, sizeof *r);
+        int nr = r ? cpk_stretch_rows(st->pts, st->npts, r, CT_MAX_CORES) : 0, nseen = 0, nmaybe = 0, nnm = 0, worst = -1;
+        fake_gap(r, nr);
+        for (i = 0; i < nr; i++) {
+            double g = cpk_stretch_gap(&r[i]);
+            if (r[i].verdict == CPK_STRETCH_SEEN) nseen++;
+            else if (r[i].verdict == CPK_MAYBE_STRETCH) nmaybe++;
+            else if (r[i].verdict == CPK_NOT_MEASURED) nnm++;
+            if ((r[i].verdict == CPK_STRETCH_SEEN || r[i].verdict == CPK_MAYBE_STRETCH) && (worst < 0 || g > cpk_stretch_gap(&r[worst]))) worst = i;
+            addf(lines, sizeof lines, "%sCore %d: ", lines[0] ? "\n" : "", r[i].core);
+            if (r[i].did_not_run) { addf(lines, sizeof lines, "did not run."); continue; }
+            if (r[i].wrong) { addf(lines, sizeof lines, "its timed load stopped answering (a wrong result)."); continue; }
+            if (r[i].req_mhz > 0) addf(lines, sizeof lines, "%.0f MHz asked", r[i].req_mhz);
+            if (r[i].work_mhz > 0) addf(lines, sizeof lines, ", %.0f MHz worked (timed chain)", r[i].work_mhz);
+            if (r[i].eff_mhz > 0 && !r[i].eff_unusable) addf(lines, sizeof lines, ", %.0f MHz effective", r[i].eff_mhz);
+            addf(lines, sizeof lines, " - %s", r[i].verdict == CPK_NO_STRETCH ? "no stretching" : r[i].verdict == CPK_MAYBE_STRETCH ? "possible stretching" :
+                 r[i].verdict == CPK_STRETCH_SEEN ? "stretching" : "not measured");
+            if ((r[i].verdict == CPK_MAYBE_STRETCH || r[i].verdict == CPK_STRETCH_SEEN) && g >= 0) addf(lines, sizeof lines, " (%.1f %% under)", g);
+            if (r[i].eff_unusable) addf(lines, sizeof lines, "; the effective clock read %.1f %% above the asked clock and was not used", r[i].eff_over_pct);
+            if (r[i].mce > 0) addf(lines, sizeof lines, "; %d machine-check error%s", r[i].mce, r[i].mce == 1 ? "" : "s");
+            addf(lines, sizeof lines, ".");
+        }
+        if (!nr) snprintf(head, sizeof head, "No result: no core finished its step.");
+        else if (worst >= 0) {
+            double g = cpk_stretch_gap(&r[worst]);
+            snprintf(head, sizeof head, "Core %d: %s (%.1f %% under%s)%s.", r[worst].core, r[worst].verdict == CPK_STRETCH_SEEN ? "stretching" : "possible stretching",
+                     g, r[worst].gap_a < 0 && r[worst].gap_b >= 0 ? ", timed chain only" : "",
+                     nseen + nmaybe > 1 ? "; see the other cores below" : "");
+        } else if (nnm == nr) snprintf(head, sizeof head, "Clock stretching could not be measured on this CPU.");
+        else snprintf(head, sizeof head, "No clock stretching on any core.");
+        free(r);
+    } else if (kind == CPK_BOOST) {
+        cpk_boost_row *r = calloc(CT_MAX_CORES, sizeof *r);
+        int nr = r ? cpk_boost_rows(st->pts, st->npts, r, CT_MAX_CORES) : 0, first = -1, last = -1;
+        for (i = 0; i < nr; i++) {
+            if (!r[i].did_not_run && r[i].avg_mhz > 0) { if (first < 0) first = i; last = i; }
+            addf(lines, sizeof lines, "%s%d busy core%s: ", lines[0] ? "\n" : "", r[i].nbusy, r[i].nbusy == 1 ? "" : "s");
+            if (r[i].did_not_run) { addf(lines, sizeof lines, "did not run."); continue; }
+            if (r[i].avg_mhz > 0) addf(lines, sizeof lines, "average %.0f MHz, lowest %.0f MHz", r[i].avg_mhz, r[i].min_mhz);
+            else addf(lines, sizeof lines, "clock not read");
+            addf(lines, sizeof lines, "; held back by %s%s%s.", lim_plain(r[i].limiter), r[i].wrong ? "; a WRONG RESULT" : "",
+                 r[i].mce > 0 ? "; machine-check errors" : "");
+        }
+        if (first >= 0 && last > first)
+            snprintf(head, sizeof head, "The clock falls from %.0f MHz with %d busy core%s to %.0f MHz with %d.", r[first].avg_mhz, r[first].nbusy,
+                     r[first].nbusy == 1 ? "" : "s", r[last].avg_mhz, r[last].nbusy);
+        else if (first >= 0) snprintf(head, sizeof head, "%.0f MHz with %d busy core%s.", r[first].avg_mhz, r[first].nbusy, r[first].nbusy == 1 ? "" : "s");
+        else snprintf(head, sizeof head, "No result: no step finished.");
+        free(r);
+    } else if (kind == CPK_VF) {
+        cpk_vf_core *v = calloc(CT_MAX_CORES, sizeof *v);
+        int nv = v ? cpk_vf(st->pts, st->npts, v, CT_MAX_CORES) : -1, best = -1;
+        for (i = 0; i < nv; i++) {
+            addf(lines, sizeof lines, "%sCore %d: ", lines[0] ? "\n" : "", v[i].core);
+            if (v[i].wrong) { addf(lines, sizeof lines, "a wrong result."); continue; }
+            if (v[i].top_mhz > 0) { addf(lines, sizeof lines, "highest %.0f MHz at %.3f V", v[i].top_mhz, v[i].top_v); if (best < 0 || v[i].top_mhz > v[best].top_mhz) best = i; }
+            else addf(lines, sizeof lines, "no highest clock");
+            if (!v[i].no_slope && v[i].slope_mv_per_100mhz == v[i].slope_mv_per_100mhz) addf(lines, sizeof lines, ", %.1f mV per 100 MHz", v[i].slope_mv_per_100mhz);
+            else addf(lines, sizeof lines, ", no slope (not enough spread in the clocks)");
+            addf(lines, sizeof lines, "%s.", v[i].mce > 0 ? "; machine-check errors" : "");
+        }
+        if (nv < 0) snprintf(head, sizeof head, "No result: the per-core voltage was not read.");
+        else if (best >= 0) snprintf(head, sizeof head, "%d core%s observed; the highest clock was %.0f MHz at %.3f V (core %d).", nv, nv == 1 ? "" : "s",
+                                     v[best].top_mhz, v[best].top_v, v[best].core);
+        else snprintf(head, sizeof head, "No result: no core reached a clock SRS could read.");
+        free(v);
+    } else if (kind == CPK_EFF) {
+        const cpk_eff_run *x = &st->eff;
+        if (st->eff_rc == 0 && x->per_joule > 0) {
+            snprintf(head, sizeof head, "%.4g passes per joule.", x->per_joule);
+            addf(lines, sizeof lines, "%.0f passes in %.0f s, %.0f J, %.1f W on average", x->passes, x->secs, x->joules, x->avg_w);
+            if (x->avg_mhz > 0) addf(lines, sizeof lines, ", %.0f MHz", x->avg_mhz);
+            addf(lines, sizeof lines, ".");
+        } else snprintf(head, sizeof head, "No score: %s.", st->stopped ? "the run was stopped" : st->wrong ? "a wrong result" : x->why[0] ? x->why : cpk_eff_why(st->eff_rc));
+    }
+    snprintf(out, n, "%s%s%s", head, lines[0] ? "\n" : "", lines);
+    {   /* another program's CPU use, in plain words */
+        const char *w = strstr(st->warn, "another program is using ");
+        double o;
+        if (w && sscanf(w, "another program is using %lf", &o) == 1)
+            addf(out, n, "\nAnother program used %.0f %% of the CPU during this check, so these numbers are lower than they should be. Run it again when the PC is idle.", o);
+    }
+}
+
 static void show_status(const cpk_status *st, int live)
 {
-    char msg[1500], line[700];
+    char msg[1500], line[4600];
     int rc, sev;
     say(C.warn, st->warn[0] ? st->warn : "", st->warn[0] ? 1 : 0);
     if (live) {
@@ -603,13 +711,15 @@ static void show_status(const cpk_status *st, int live)
     say(C.status, st->status, st->wrong ? 2 : 0);
     rc = check_result(st, msg, sizeof msg);
     sev = rc == 1 ? 2 : rc ? 1 : 0;
-    if (rc == 1) snprintf(line, sizeof line, "Found something: %s", msg);
-    else if (rc == 130) snprintf(line, sizeof line, "Stopped: the rows so far are kept; nothing is concluded from a partial run.");
-    else if (rc == 3) snprintf(line, sizeof line, "Not complete: %s", msg);
-    else snprintf(line, sizeof line, "Done: nothing wrong was found.");
-    {   /* trim the trailing space of the last reason */
-        size_t l = strlen(line);
-        while (l && line[l - 1] == ' ') line[--l] = 0;
+    if (rc == 130) snprintf(line, sizeof line, "Stopped: the rows so far are kept; nothing is concluded from a partial run.");
+    else {   /* (release, item 12) verdict first in plain words; the rule's own reason after it when it found something or is not complete */
+        char plain[3000];
+        plain_result(st->kind, st, plain, sizeof plain);
+        if (rc == 1 || rc == 3) {
+            size_t l = strlen(msg);
+            while (l && msg[l - 1] == ' ') msg[--l] = 0;
+            snprintf(line, sizeof line, "%s\n%s %s", plain, rc == 1 ? "Found:" : "Not complete:", msg);
+        } else snprintf(line, sizeof line, "%s", plain);
     }
     say(C.result, line, sev);
 }
@@ -936,18 +1046,19 @@ GtkWidget *ctwc_checks_page(void)
     gtk_box_pack_start(GTK_BOX(box), C.status, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), C.warn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), C.result, FALSE, FALSE, 0);
+    /* (release, owner 2026-12-10: "just make the core table on that page expandable") the plot (Boost, V/F) keeps its 220 px and sits above
+       the table, so it is on screen at the window's default size; the result table below takes every spare pixel of the window */
+    C.plot = gtk_drawing_area_new();
+    gtk_widget_set_size_request(C.plot, -1, 220);
+    g_signal_connect(C.plot, "draw", G_CALLBACK(plot_draw), NULL);
+    gtk_widget_set_no_show_all(C.plot, TRUE);
+    gtk_box_pack_start(GTK_BOX(box), C.plot, FALSE, FALSE, 0);
     C.tree = gtk_tree_view_new();
     gtk_tree_view_set_grid_lines(GTK_TREE_VIEW(C.tree), GTK_TREE_VIEW_GRID_LINES_HORIZONTAL);
     C.tree_sc = scrolled_tree(C.tree, 0);
     tree_min_rows(C.tree, C.tree_sc, CK_MIN_ROWS);
     gtk_widget_set_vexpand(C.tree_sc, TRUE);
-    gtk_box_pack_start(GTK_BOX(box), C.tree_sc, TRUE, TRUE, 0);   /* the spare height: shared with the plot when it shows (Boost, V/F) */
-    C.plot = gtk_drawing_area_new();
-    gtk_widget_set_size_request(C.plot, -1, 220);   /* at least 220 px; it grows with the window (owner 2026-12-10: "even full screen ...") */
-    gtk_widget_set_vexpand(C.plot, TRUE);
-    g_signal_connect(C.plot, "draw", G_CALLBACK(plot_draw), NULL);
-    gtk_widget_set_no_show_all(C.plot, TRUE);
-    gtk_box_pack_start(GTK_BOX(box), C.plot, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), C.tree_sc, TRUE, TRUE, 0);   /* the window's spare height */
     C.cmp_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_pack_start(GTK_BOX(C.cmp_box), gtk_label_new("Compare with:"), FALSE, FALSE, 0);
     C.cmp = gtk_combo_box_text_new();
@@ -1045,7 +1156,9 @@ static void dump_label(FILE *f, const char *key, GtkWidget *l)
     const char *p = l ? g_object_get_data(G_OBJECT(l), "plain") : NULL;
     int sev = l ? GPOINTER_TO_INT(g_object_get_data(G_OBJECT(l), "sev")) : 0;
     if (l && gtk_label_get_text(GTK_LABEL(l)) && !p) p = gtk_label_get_text(GTK_LABEL(l));
-    fprintf(f, "checks %s: %s | color=%s\n", key, p ? p : "", word_of(sev));
+    fprintf(f, "checks %s: ", key);
+    for (; p && *p; p++) { if (*p == '\n') fputs(" / ", f); else fputc(*p, f); }   /* (item 12) a several-line result on one dump line */
+    fprintf(f, " | color=%s\n", word_of(sev));
 }
 
 void ctwc_dump(FILE *f)
