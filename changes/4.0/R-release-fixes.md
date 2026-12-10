@@ -13,7 +13,8 @@ Release fixes (4.0): found by the hands-on test on a Ryzen 7 7800X3D and by the 
   hung the GPU and caused a full GPU reset on this PC ..."), and the flags are now `--allow-rocm-rdna4` / `--skip-rocm-rdna4`
   (the earlier `-opencl-` names still work). CUDA through ZLUDA is decided from /sys before ZLUDA's cuInit (a HIP start), as HIP
   is, and `gpu-burn --list` starts neither on an RDNA4 card without `--allow-rocm-rdna4`. Because they start ROCm on every
-  AMD card, the question comes when any AMD card in the PC is RDNA4 (also when another card is tested) and names that card.
+  AMD card, the question comes when any AMD card in the PC is RDNA4 (also when another card is tested) and names that card - for
+  ROCm's OpenCL too (one rule for all ROCm; its platform names are still listed without a context).
 
 ### Changed
 
