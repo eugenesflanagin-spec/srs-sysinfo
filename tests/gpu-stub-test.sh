@@ -426,6 +426,13 @@ if [ -x "$GUIBIN" ]; then
     # a check child that crashes (signal) is not "no ROCm on RDNA4": it could not check, so the warning shows (fail safe)
     pre "$AMDP" "$AMDD" STUB_CL_CRASH=1 -- 
     if grep -q "rocm pre-check: 1" <<<"$PRE" && grep -q "SRS-TEST: rocm check child crashed: could not check, the warning is shown" <<<"$PRE"; then ok "a check child killed by a signal: result 1, the warning is shown (fail safe)"; else bad "pre-check crash: $PRE"; fi
+    # an embedded tab is closed (Ctrl+W frees its swin; the main window lives on) while the check waits: -1 too, no crash; no window needed
+    rm -f "$TMP/stall3.pid"
+    pre "$AMDP" "$AMDD" STUB_CL_STALL=30 STUB_CL_PIDFILE="$TMP/stall3.pid" SRS_TEST_ROCM_CHECK_MS=3000 -- auto tab
+    if grep -q "rocm pre-check: -1" <<<"$PRE" && ! grep -qiE "CRITICAL|Segmentation|core dumped|AddressSanitizer" <<<"$PRE"; then ok "the tab closed during the wait (the window did not): -1, no crash"; else bad "pre-check tab closed: $PRE"; fi
+    # could not check (no thread / no /proc/self/exe) = 1, the warning shows
+    pre "$AMDP" "$AMDD" SRS_TEST_ROCM_NO_THREAD=1 --
+    if grep -q "rocm pre-check: 1" <<<"$PRE" && grep -q "could not start (no thread)" <<<"$PRE"; then ok "no thread to run the check: result 1 (fail safe), the warning shows"; else bad "pre-check no thread: $PRE"; fi
     # the window is closed (delete-event / tray Exit / quit) while the check waits: -1 = the caller must return at once; no crash
     if command -v Xvfb >/dev/null; then
         XD=$(mktemp -d "$TMP/xv.XXXXXX"); Xvfb -displayfd 3 -screen 0 800x600x24 -nolisten tcp 3>"$XD/fd" >/dev/null 2>&1 & XVP=$!

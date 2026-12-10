@@ -2821,7 +2821,7 @@ static int gb_child_argv(swin *w, int back, int dev, const char *pci, int prec, 
 }
 
 static int rocm_ask_user(void);        /* 4.0: ROCm OpenCL on RDNA4: Use another platform (0) / Carry on anyway (1) */
-static int rocm_rdna4_listed(int autob, GtkWidget *win);
+static int rocm_rdna4_listed(int autob, GtkWidget *win, swin *w);
 static void on_burn_start(GtkWidget *x, gpointer data)
 {
     swin *w = data;
@@ -2969,7 +2969,7 @@ static void on_burn_start(GtkWidget *x, gpointer data)
         /* 4.0 (owner): ROCm OpenCL on RDNA4 has hung the GPU: ask before anything is opened on it, whenever OpenCL could be used (picked,
            or Auto falling through to it). The answer belongs to this run (its child's command line) and to nothing else */
         if (back == GB_OPENCL || back < 0) {
-            int rl = rocm_rdna4_listed(back < 0, w->win);
+            int rl = rocm_rdna4_listed(back < 0, w->win, w);
             if (rl < 0) return;   /* the window was closed while the check ran: w is freed, touch nothing */
             if (rl) rchoice = rocm_ask_user() ? GB_ROCM_ALLOW : GB_ROCM_AVOID;
         }
@@ -3760,7 +3760,7 @@ static int gpu_rocm_check_main(int autob)
    thread keeps the main loop turning, so a stalled OpenCL enumeration never freezes the window. Result: 1 = ROCm on RDNA4 is listed, OR
    the check could not be made (stalled and stopped, could not start): fail safe, the warning is shown as if it were there; 0 = checked, none.
    While it waits, the window is greyed so the controls are not used twice (as srs_spawn_pumped asks of its caller).
-   -1 = the window (win) was destroyed during the wait (close button, tray Exit, quit): the caller's swin is freed, it must return at once.
+   -1 = the window (win) or the tab (w: an embedded tab's swin is freed with its page, the main window lives on) was destroyed during the wait (close button, tray Exit, quit): the caller's swin is freed, it must return at once.
    A child that crashed (a signal) or ended with any status but 0 (none) / 7 (found) also counts as "could not check": 1. */
 #define ROCM_CHECK_MS 10000
 typedef struct { char **argv; int ms; int st; gboolean ok, timed_out; gint done; } rocm_chk;
@@ -3775,8 +3775,11 @@ static gpointer rocm_chk_thread(gpointer d)
     g_main_context_wakeup(NULL);
     return NULL;
 }
+/* tests: SRS_TEST_ROCM_NO_THREAD=1 makes the thread start "fail" (the thread is still started and joined, so nothing is left running) */
+static int getenv_thread_fail(void) { return getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") && getenv("SRS_TEST_ROCM_NO_THREAD"); }
 static gboolean test_destroy_idle(gpointer w) { gtk_widget_destroy(GTK_WIDGET(w)); return G_SOURCE_REMOVE; }   /* tests only */
-static int rocm_rdna4_listed(int autob, GtkWidget *win)
+static gboolean test_tab_gone_idle(gpointer w) { g_ptr_array_remove(g_wins, w); return G_SOURCE_REMOVE; }   /* tests only: what on_destroy does to a closed tab */
+static int rocm_rdna4_listed(int autob, GtkWidget *win, swin *w)
 {
     int had_win = win != NULL;
     char *exe = g_file_read_link("/proc/self/exe", NULL);
@@ -3785,17 +3788,24 @@ static int rocm_rdna4_listed(int autob, GtkWidget *win)
     GThread *t;
     const char *tm = getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") ? getenv("SRS_TEST_ROCM_CHECK_MS") : NULL;   /* tests: a short limit */
     int hit;
-    if (!exe) return 0;
+    if (!exe) {   /* could not check: the warning shows */
+        if (getenv("SRS_TESTING")) fprintf(stderr, "SRS-TEST: rocm check could not start (no /proc/self/exe): could not check, the warning is shown\n");
+        return 1;
+    }
     argv[0] = exe; argv[1] = (char *)(autob ? "--gpu-rocm-check-auto" : "--gpu-rocm-check"); argv[2] = NULL;
     memset(&r, 0, sizeof r);
     r.argv = argv;
     r.ms = tm && atoi(tm) > 0 ? atoi(tm) : ROCM_CHECK_MS;
-    if (!(t = g_thread_try_new("srs-rocm-check", rocm_chk_thread, &r, NULL))) { g_free(exe); return 0; }
+    if (getenv_thread_fail() || !(t = g_thread_try_new("srs-rocm-check", rocm_chk_thread, &r, NULL))) {   /* could not check: the warning shows */
+        if (getenv("SRS_TESTING")) fprintf(stderr, "SRS-TEST: rocm check could not start (no thread): could not check, the warning is shown\n");
+        g_free(exe);
+        return 1;
+    }
     if (win) { g_object_add_weak_pointer(G_OBJECT(win), (gpointer *)&win); gtk_widget_set_sensitive(win, FALSE); }
     while (!g_atomic_int_get(&r.done)) g_main_context_iteration(NULL, TRUE);
     g_thread_join(t);
     if (win) { gtk_widget_set_sensitive(win, TRUE); g_object_remove_weak_pointer(G_OBJECT(win), (gpointer *)&win); }
-    if (had_win && !win) { g_free(exe); return -1; }
+    if ((had_win && !win) || (w && !(g_wins && g_ptr_array_find(g_wins, w, NULL)))) { g_free(exe); return -1; }
     if (!r.ok) {   /* stalled and stopped, or could not start: could not check */
         if (getenv("SRS_TESTING")) fprintf(stderr, "SRS-TEST: rocm check %s (%d ms): could not check, the warning is shown\n", r.timed_out ? "timed out" : "did not run", r.ms);
         g_free(exe);
@@ -9385,12 +9395,19 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "--gpu-rocm-check-auto")) return gpu_rocm_check_main(1);   /* 4.0: lists OpenCL names only, opens nothing */
     if (argc > 1 && !strcmp(argv[1], "--test-rocm-pre-check") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1")) {   /* tests: the GUI's pre-check alone, no window */
         GtkWidget *tw = NULL;
+        swin *tabw = NULL;
+        if (argc > 3 && !strcmp(argv[3], "tab")) {   /* an embedded tab: its swin is freed (removed from g_wins) while the window lives on */
+            tabw = g_new0(swin, 1);
+            g_wins = g_ptr_array_new();
+            g_ptr_array_add(g_wins, tabw);
+            g_timeout_add(400, test_tab_gone_idle, tabw);
+        }
         if (argc > 3 && !strcmp(argv[3], "window") && gtk_init_check(&argc, &argv)) {   /* a window that is closed while the check waits (close button / tray Exit / quit) */
             tw = gtk_window_new(GTK_WINDOW_TOPLEVEL);
             gtk_widget_show(tw);
             g_timeout_add(400, test_destroy_idle, tw);
         }
-        printf("rocm pre-check: %d\n", rocm_rdna4_listed(argc > 2 && !strcmp(argv[2], "auto"), tw));
+        printf("rocm pre-check: %d\n", rocm_rdna4_listed(argc > 2 && !strcmp(argv[2], "auto"), tw, tabw));
         return 0;
     }
     if (argc > 1 && !strcmp(argv[1], "--tray")) { static char gt[] = "--gui-tray"; argv[1] = gt; }   /* srs-gui --tray = --gui-tray */
