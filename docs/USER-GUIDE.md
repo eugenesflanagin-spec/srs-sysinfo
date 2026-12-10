@@ -6645,13 +6645,6 @@ was applied and "Nothing more was sent". What was applied goes back with everyth
 **If SRS stops answering.** The window tells SRS's service every 5 seconds that it is still there. If the window hangs or is killed, the
 service puts the start values back by itself within about 20 seconds. SIGTERM, SIGHUP and SIGINT end the changes first.
 
-**Quitting while values are being put back.** When SRS quits, or the window closes, while changes are in place, the start values go back first. After a PBO limit change this can take a few minutes, because each limit is checked after it is written. If it takes longer than a moment, a small window "Putting the start values back..." shows how long SRS has been waiting, and SRS closes by itself when the service has confirmed the values. Wait for it. If SRS is closed by force instead, the service still puts the values back on its own, within about 20 seconds.
-
-#### 9.27.5 Curve Optimizer
-
-**In plain words:** this tab shows each core's Curve Optimizer (CO) value and lets you change it for a while, the same live way as the
-Limits tab (9.27.4): the start values come back with **Back to BIOS values**, when the window closes, when SRS quits, or after a restart.
-**Check this CO** then tests the values in use with two CPU loads. It changes nothing.
 **If SRS's service is stopped.** A plain stop of the service (`systemctl stop srs-burnerd.service`) writes nothing to the CPU: the
 session's record stays. The next start of the service in the same boot (the socket starts it again at SRS's next request) picks the
 session up and, as nobody answers for it any more, puts the start values back within about 20 seconds. If the service is stopped and
@@ -6659,6 +6652,13 @@ never started again before the PC restarts, the values stay as SRS set them unti
 `pkexec /usr/lib/srs/srs-burnerd --remove`, is different: it puts an open session's start values back first (within about 30 seconds)
 and only warns "restart the PC" if that does not succeed.
 
+**Quitting while values are being put back.** When SRS quits, or the window closes, while changes are in place, the start values go back first. After a PBO limit change this can take a few minutes, because each limit is checked after it is written. If it takes longer than a moment, a small window "Putting the start values back..." shows how long SRS has been waiting, and SRS closes by itself when the service has confirmed the values. Wait for it. If SRS is closed by force instead, the service still puts the values back on its own, within about 20 seconds.
+
+#### 9.27.5 Curve Optimizer
+
+**In plain words:** this tab shows each core's Curve Optimizer (CO) value and lets you change it for a while, the same live way as the
+Limits tab (9.27.4): the start values come back with **Back to BIOS values**, when the window closes, when SRS quits, or after a restart.
+**Check this CO** then tests the values in use with two CPU loads. It changes nothing.
 
 **What it shows.** At the top, the CO of every core as read from the CPU by SRS's GPU service (the same read as the Per core tab and the
 Core Cycler, [9.24](#924-core-cycler)), in a background thread when the window opens and at most once a minute after that; the window

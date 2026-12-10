@@ -1687,8 +1687,6 @@ static int session_warn_drop(void)
     return ret;
 }
 
-/* (3.3, Task 6) --remove, the CPU's part: an open CPU session is warned about first (the service is stopped, so nothing puts the
-   cores back by itself); its records (cpu-co-session, cpu-co-prev and - Task 8 - cpu-co-bad) are dropped and said so; cpu_agreement goes out of cpu.conf and
 /* (release ruling 2026-12-10, owner-approved; Fable B1) --remove returns an open CPU session of THIS boot first: with the service
    stopped, this process loads the session's record as a start of the service would (bcp_load) and runs the same return (CO, then the
    limits, then boost / EPP / the highest clocks), tried again for at most BD_REMOVE_RETURN_MS (a try under way is never cut off). A plain
@@ -1737,6 +1735,8 @@ static int cpu_remove_return(char *why, size_t wn)
     return r;
 }
 
+/* (3.3, Task 6) --remove, the CPU's part: an open CPU session is warned about first (the service is stopped, so nothing puts the
+   cores back by itself); its records (cpu-co-session, cpu-co-prev and - Task 8 - cpu-co-bad) are dropped and said so; cpu_agreement goes out of cpu.conf and
    everything else in it - cpu_co_floor and chain D's four limit lines - stays, as limits.conf stays, and that is said. The word is
    "a CPU session", not "a CO session": chain D's settings live in the same session */
 static void cpu_remove_part(void)
@@ -1749,9 +1749,10 @@ static void cpu_remove_part(void)
     if (P.state[0]) {
         snprintf(p, sizeof p, "%s/%s", P.state, recs[0]);
         had_session = !access(p, F_OK);
-        if (had_session)
-            fprintf(stderr, "srs-burnerd: WARNING: a CPU session is open; restart the PC to be sure the BIOS values are back. Stopping the service "
-                            "ends it, and the processor may keep the values SRS was trying until the PC restarts.\n");
+        if (had_session || ret < 0)
+            fprintf(stderr, "srs-burnerd: WARNING: a CPU session is open%s%s; restart the PC to be sure the BIOS values are back. Removing the service "
+                            "ends it, and the processor may keep the values SRS was trying until the PC restarts.\n", ret < 0 ? " and putting its start values back did not succeed: " : "",
+                    ret < 0 ? rwhy : "");
         for (k = 0; k < 3; k++) {
             snprintf(p, sizeof p, "%s/%s", P.state, recs[k]);
             if (access(p, F_OK)) continue;

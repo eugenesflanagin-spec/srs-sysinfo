@@ -3160,8 +3160,8 @@ Every `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu
 | `--gui-classic` | Start in the classic view: SIV's main window with its button row, every item in its own panel (as in SRS 1.1). |
 | `--gui-new` | Start in the main window with the sidebar, even when **Start in classic view** is on. |
 | `--power-recorder` | Record **Power & Cost** history with no window, following the page's Recording setting (Off / For a set time / Always). Used by the optional systemd user service that **Power & Cost -> Setup -> Keep recording when SRS is closed** writes. Only one process records at a time (a lock file beside the database); stop it with Ctrl+C or SIGTERM. |
-| any other argument | Run as the command line (`srs-gui -save` = `sysreport-search -save`). |
 | `--gpu-burn-child`, `--gpu-compare-child`, `--gpu-rocm-check`, `--gpu-rocm-check-auto`, `--rocm-opencl-rdna4 allow\|skip`, `--test-rocm-pre-check` | Internal: SRS starts its own helper processes with these (the GPU load and the GPU Compute comparison in a process of their own; 4.0: the ROCm OpenCL check on RDNA4 cards, which only lists the OpenCL platform and device names and opens nothing, and the answer to "use ROCm OpenCL on this RDNA4 card?" handed to the run's own child). `--test-rocm-pre-check` works only in the tests (`SRS_TESTING=1`). Not meant to be typed by hand. |
+| any other argument | Run as the command line (`srs-gui -save` = `sysreport-search -save`). |
 
 `WHAT` can be any item id from `--list` (e.g. `sensors`, `processors`, `pci-bus`, `processor:4`),
 or one of these tool names:

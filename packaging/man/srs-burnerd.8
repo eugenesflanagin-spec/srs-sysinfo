@@ -1324,8 +1324,12 @@ only when nothing but srs-burnerd's own comment is left in it (an administrator'
 never mix: each holds a lock on the settings folder (flock) while it reads, edits and renames the file. (Release ruling
 2026-12-10) When a CPU session of this boot was open (its record
 .I cpu-co-session
-is in the state folder) it prints a WARNING first: "a CPU session is open; restart the PC to be sure the BIOS values are back";
-it then removes the records
+is in the state folder after the stop), it first puts that session's start values back itself, as a start of the service
+would: the same return, in the order CO, then limits, then boost, EPP and the highest clocks, each read back; tried again every
+second, and no new try begins after 30 s (a try under way is never cut off). Then it says "its start values (CO, limits, boost and
+highest clocks) were put back and read back". If that return does not succeed it prints a WARNING: "a CPU session is open and putting
+its start values back did not succeed: ...; restart the PC to be sure the BIOS values are back". An earlier boot's record is only
+evidence and is never written back. It then removes the records
 .IR cpu-co-session ", " cpu-co-prev " and " cpu-co-bad
 and says so.
 First of all it removes the unit's NVIDIA drop-in
