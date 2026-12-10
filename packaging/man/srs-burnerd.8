@@ -83,7 +83,7 @@ kept in
 (the CPU floor,
 .BR "\-\-set\-limit cpu\-co\-floor=N" ,
 is there too); without it every CPU change request is refused (no\-cpu\-agreement) and the service only reads.
-.B WARNING. Changing the CPU's Curve Optimizer is at your own risk:
+.B WARNING. Changing the CPU's settings is at your own risk:
 a core with too little voltage can crash or restart the PC and lose unsaved work; a full restart brings back the BIOS values.
 .PP
 (4.0) The same CPU session also carries the
@@ -1327,7 +1327,9 @@ session of this boot was open (its record
 is in the state folder after the stop), it first puts that session's start values back itself, as a start of the service
 would: the same return, in the order CO, then limits, then boost, EPP and the highest clocks, each read back; tried again every
 second, and no new try begins after 30 s (a try under way is never cut off); only when the socket and the service were stopped
-(if systemctl fails it does not try: it never writes beside a running service). Then it says "its start values (CO, limits, boost and
+(if systemctl fails, or a srs-burnerd still answers on the socket - one started by hand - it does not try: it never writes beside a running
+service). It first prints "Putting an open CPU session's start values back (this can take up to a minute)..."; the return's own lines go to
+the system log (journalctl \-t srs\-burnerd). Then it says "its start values (CO, limits, boost and
 highest clocks) were put back and read back". If that return does not succeed it prints a WARNING: "a CPU session is open and putting
 its start values back did not succeed: ...; restart the PC to be sure the BIOS values are back". An earlier boot's record is only
 evidence and is never written back. It then removes the records

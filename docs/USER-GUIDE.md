@@ -6566,7 +6566,8 @@ power and C0 have no checked place in it yet. The requested clock is the table's
 Four timed CPU checks, one at a time. Pick one (each says what it does and how long it takes), press **Start**, and read the result.
 The result comes first in plain words: one headline ("No clock stretching on any core.", "Core 7: possible stretching (5.5 % under,
 timed chain only).", "The clock falls from 5,150 MHz with 1 busy core to 4,850 MHz with 8.") and one line per core or step with its
-numbers; when another program kept the CPU busy it adds "Another program used 35 % of the CPU during this check, so these numbers are
+numbers. A wrong result or machine-check errors are the headline instead, before anything else ("FAILED: core 5 logged 2 machine-check
+errors.", "FAILED: core 3 gave a wrong result."); a run where no core finished its step says "No result: no core finished its step."; when another program kept the CPU busy it adds "Another program used 35 % of the CPU during this check, so these numbers are
 lower than they should be. Run it again when the PC is idle." The table below holds every number (its rows grow with the window; a
 long Details cell ends with "..." and shows in full as a tooltip), and **Copy result** / **Save result** give the whole report.
 SRS asks first: "This runs a CPU load for about N minutes. Save your work first." Closing the CPU Tuning window, or closing, hiding to the tray or quitting SRS's main window, during a check asks **Stop it** or
@@ -6661,7 +6662,7 @@ service puts the start values back by itself within about 20 seconds. SIGTERM, S
 session's record stays. The next start of the service in the same boot (the socket starts it again at SRS's next request) picks the
 session up and, as nobody answers for it any more, puts the start values back within about 20 seconds. If the service is stopped and
 never started again before the PC restarts, the values stay as SRS set them until that restart. Removing SRS, or
-`pkexec /usr/lib/srs/srs-burnerd --remove`, is different: it puts an open session's start values back first (tried again for up to 30 seconds; a try that has begun is finished)
+`pkexec /usr/lib/srs/srs-burnerd --remove`, is different: it puts an open session's start values back first (no new try after 30 s; one under way finishes, so it can take about a minute)
 and only warns "restart the PC" if that does not succeed.
 
 **Quitting while values are being put back.** When SRS quits, or the window closes, while changes are in place, the start values go back first. After a PBO limit change this can take a few minutes, because each limit is checked after it is written. If it takes longer than a moment, a small window "Putting the start values back..." shows how long SRS has been waiting, and SRS closes by itself when the service has confirmed the values. Wait for it. If SRS is closed by force instead, the service still puts the values back on its own, within about 20 seconds.
@@ -6727,7 +6728,7 @@ SRS holds the benchmark lock for the whole run, so no other SRS load can start i
 **The result** is on the page, verdict first, one line per core, and under it what each test found:
 
 ```
-Core 7: PASSED - no errors in either test.
+Core 7: PASSED - no errors on this core in either test.
  - Clock stretch check (10 s): the core ran at full speed (5149 MHz asked, 5107 MHz worked); no machine checks.
  - Core Cycler, Standard set (6 min): no errors, no machine checks, highest 65 °C.
  This check did not change your CO values.
@@ -6737,7 +6738,7 @@ Core 7: PASSED - no errors in either test.
   asked for (clock stretching), a sign its CO may be a little too low. A **Note:** line under a pass says what makes it less certain:
   clock stretching could not be measured on this CPU, machine-check errors could not be checked or could not be tied to a core, or the
   wait for errors the kernel reports late was cut short.
-- **FAILED**: which test found what, and after how long, for example "the Core Cycler found a wrong result in its AVX2 load after 42 s".
+- **FAILED**: which test found what, and after how long, for example "the Core Cycler reported: wrong result in its AVX2 load after 42 s". Cores that share a verdict are on one line ("Cores 1-7: NOT FINISHED - ...").
   What to do: raise this core's CO by 1 or 2 steps toward 0 and check again.
 - **STOPPED**: the run was stopped (Stop check, Back to BIOS values, the window closed, SRS quit) before the core had its result.
 - **NOT FINISHED**: the clock stretch check found no error, but the Core Cycler part was not run (the reason is given, for example
@@ -7565,8 +7566,8 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
   from `--set-limit`, and `cpu.conf` with the CPU's lowest CO and other CPU limits) and the service's notes in
   `/var/lib/srs-burnerd` (how each card was before SRS's first change, fan notes). The administrator's acceptance of the
   CPU agreement goes out of `cpu.conf` with the rest. If a CPU session (CPU Tuning, `cpu-tune` or the CO Search) was
-  still open, the removal first puts its start values back (CO, limits, boost, highest clocks; each read back; tried again for up to
-  30 seconds) and says so; only if that does not succeed does it warn: restart the PC to be sure the BIOS values
+  still open, the removal first puts its start values back (CO, limits, boost, highest clocks; each read back; tried again;
+  no new try after 30 s; one under way finishes, so it can take about a minute) and says so; only if that does not succeed does it warn: restart the PC to be sure the BIOS values
   are back. Delete them if you like: `sudo rm -r /etc/srs-burner /var/lib/srs-burnerd` (on Debian / Ubuntu
   `sudo apt purge srs-sysinfo` does it).
 - **The graphics card keeps SRS's values until the PC restarts.** If SRS changed the card since the PC was started (a

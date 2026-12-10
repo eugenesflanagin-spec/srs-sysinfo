@@ -241,7 +241,7 @@ the load test terms agreed, writes nothing, and a live session stays open. While
 tabs and the other SRS loads see it; another program's
 benchmark is a question; \fBStop check\fR ends it; closing the window during the Core Cycler part asks "Stop it" or "Keep running"; closing
 the window, quitting SRS, \fBBack to BIOS values\fR, SIGTERM, SIGHUP and SIGINT stop it (its record says "stopped"). The result is
-shown verdict first, one line per core ("Core 7: PASSED - no errors in either test.", "FAILED - ..." with what to do, "STOPPED", "NOT
+shown verdict first, one line per core ("Core 7: PASSED - no errors on this core in either test.", "FAILED - ..." with what to do, "STOPPED", "NOT
 FINISHED"), then what each test found. The table is greyed with the reason while a CO search or another SRS load runs. Profiles: the values in
 effect now (CO per core, the four limits, boost, EPP), the same session bar, and the saved CPU profiles (\fI~/.config/srs/cpu\-profiles/\fR,
 as \fBsysreport\-search cpu\-tune profile\fR): \fBSave current...\fR and \fBSave BIOS values...\fR write a file only (a CO above 0 is
