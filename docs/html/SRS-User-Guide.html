@@ -53966,10 +53966,12 @@ needs <code>--i-accept-the-risk</code> and shows the strong warning;
 into <code>limits.conf</code> (the window's Limits dialog has only the
 three GPU limits). <code>--remove</code> takes
 <code>cpu_agreement</code> out of <code>cpu.conf</code>, keeps the floor
-and every other line there as it keeps <code>limits.conf</code>, warns
-"a CPU session is open; restart the PC to be sure the BIOS values are
-back" when one was open, and drops the <code>cpu-co-session</code> /
-<code>cpu-co-prev</code> records</td>
+and every other line there as it keeps <code>limits.conf</code>, first
+puts an open CPU session of this boot back (the service's return, CO,
+limits, clocks; only once the service is stopped; no new try after 30
+s), warns "a CPU session is open ...; restart the PC to be sure the BIOS
+values are back" only when that does not succeed, and drops the
+<code>cpu-co-session</code> / <code>cpu-co-prev</code> records</td>
 </tr>
 <tr>
 <td><code>cpu-ppt-max=W</code>, <code>cpu-tdc-max=A</code>,

@@ -1736,8 +1736,8 @@ static int cpu_remove_return(char *why, size_t wn)
     return r;
 }
 
-/* (3.3, Task 6) --remove, the CPU's part: an open CPU session is warned about first (the service is stopped, so nothing puts the
-   cores back by itself); its records (cpu-co-session, cpu-co-prev and - Task 8 - cpu-co-bad) are dropped and said so; cpu_agreement goes out of cpu.conf and
+/* (3.3, Task 6) --remove, the CPU's part: (release ruling 2026-12-10) an open CPU session of this boot is put back first (cpu_remove_return,
+   only when the service was stopped); only when that does not succeed is it warned about (restart the PC); its records (cpu-co-session, cpu-co-prev and - Task 8 - cpu-co-bad) are dropped and said so; cpu_agreement goes out of cpu.conf and
    everything else in it - cpu_co_floor and chain D's four limit lines - stays, as limits.conf stays, and that is said. The word is
    "a CPU session", not "a CO session": chain D's settings live in the same session */
 static void cpu_remove_part(int stopped)
@@ -2121,6 +2121,7 @@ int main(int argc, char **argv)
     if (setup) return do_setup(user, accept, cpu_accept);
     if (rem) return do_remove(user);
     if (limit) return do_set_limit(limit, risk);
-    cs_smu_writes_enable();   /* 4.0: the only place SMU writes are switched on (cpu_smu.c; make test-co-search checks it) */
+    cs_smu_writes_enable();   /* 4.0: SMU writes are switched on only in srs-burnerd's own main: here, and in --remove's return (cpu_remove_return,
+                                 the start values only, with the service stopped); make test-co-search checks that no other file calls it */
     return serve();
 }

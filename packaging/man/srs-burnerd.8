@@ -1609,7 +1609,9 @@ its %preun) runs
 when the service was set up: the service is switched off, the list of allowed users with the accepted agreement, the
 start-up profile and the unit's NVIDIA drop-in
 .I /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf
-are deleted, and an open tuning session is warned about. A later install starts again from nothing: set up the
+are deleted, an open CPU session of this boot has its start values put back first (see
+.BR \-\-remove ),
+and an open graphics-card tuning session is warned about. A later install starts again from nothing: set up the
 service and accept the agreement again. Before that, the hook says when SRS changed a graphics card since the PC was
 started: the card keeps those values until the PC restarts, because nothing puts them back once SRS is gone. Two
 things stay, and the hook names them with the command to delete them: a limits file in
