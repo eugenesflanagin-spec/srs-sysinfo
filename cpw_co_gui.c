@@ -73,7 +73,7 @@ static struct {
     char sdet[2400];              /* ... and its details */
     /* (release, owner 2026-12-10) the result in plain words, verdict first, one line per core: what each part found, per ticked core (k = the
        core's place in cores[]) */
-    struct { int have, verdict, wrong, mce, did_not_run, stopped_early; double req, work, gap; } st[CT_MAX_CORES];
+    struct { int have, verdict, wrong, mce, did_not_run, stopped_early, eff_unusable; double req, work, gap, eff_over; } st[CT_MAX_CORES];
     struct { int have, state, mce, temp, failed_load; double after; char why[96]; } cr[CT_MAX_CORES];
     int st_fault;                 /* the clock-stretch part found a wrong result or a machine-check error (the Core Cycler part did not run) */
     int cc_ran, cc_errs_checked;  /* the Core Cycler part ran; it could read the kernel log (machine checks checked) */
@@ -83,7 +83,7 @@ static struct {
     int sev;                      /* 0 fine, 1 orange, 2 red */
     char vals0[400];              /* the values in use when the run began */
     GThread *stopper; int stopper_done;
-    char status[1400]; char details[4000];
+    char status[4096]; char details[4096];   /* (review I-2) 8 cores and their Notes fit; repeated verdicts are grouped (compose) */
 } P;
 
 static int testing(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
@@ -351,6 +351,7 @@ static int stretch_take(const cpk_status *st)
                 P.st[k].have = 1; P.st[k].verdict = r[i].verdict; P.st[k].wrong = r[i].wrong; P.st[k].mce = r[i].mce;
                 P.st[k].did_not_run = r[i].did_not_run; P.st[k].stopped_early = r[i].stopped_early;
                 P.st[k].req = r[i].req_mhz; P.st[k].work = r[i].work_mhz > 0 ? r[i].work_mhz : r[i].eff_mhz; P.st[k].gap = cpk_stretch_gap(&r[i]);
+                P.st[k].eff_unusable = r[i].eff_unusable; P.st[k].eff_over = r[i].eff_over_pct;
             }
         }
         cpk_stretch_words(&r[i], w, sizeof w);
@@ -528,7 +529,8 @@ static void add(char *b, size_t n, const char *fmt, ...)
 static void compose(const char *stopped)
 {
     char st_d[40], cc_d[40], what[400];
-    int k, multi = P.n > 1, npass = 0, nm = 0, nmw = 0;
+    static char vl[CT_MAX_CORES][700];   /* each core's verdict, without its "Core N: " (grouped below when cores share it: review I-2) */
+    int k, j, multi = P.n > 1, npass = 0, nm = 0, nmw = 0;
     gint64 st_end = P.t_cc0 ? P.t_cc0 : P.t_end;
     dur_text(st_d, sizeof st_d, secs_between(P.t_st0, st_end) / (P.n > 1 ? P.n : 1));   /* one core at a time: each core's share */
     dur_text(cc_d, sizeof cc_d, secs_between(P.t_cc0, P.t_end));
@@ -545,36 +547,33 @@ static void compose(const char *stopped)
             if (st_fail && P.st[k].wrong) snprintf(what, sizeof what, "the clock stretch check got no answer from its timed load on this core");
             else if (st_fail) snprintf(what, sizeof what, "the clock stretch check saw %d machine-check error%s on this core", P.st[k].mce, P.st[k].mce == 1 ? "" : "s");
             else {
-                snprintf(what, sizeof what, "the Core Cycler found %s%s", P.cr[k].why[0] ? "a " : "an error", P.cr[k].why);
+                snprintf(what, sizeof what, "the Core Cycler reported: %s", P.cr[k].why[0] ? P.cr[k].why : "an error");
                 if (P.cr[k].failed_load >= 0 && P.cr[k].failed_load < CL_N) add(what, sizeof what, " in its %s load", cl_name[P.cr[k].failed_load]);
                 if (P.cr[k].after >= 1) { char t[40]; dur_text(t, sizeof t, P.cr[k].after); add(what, sizeof what, " after %s", t); }
                 else if (P.cr[k].after >= 0) add(what, sizeof what, " in its first second");
             }
-            add(P.status, sizeof P.status, "%sCore %d: FAILED - %s. What to do: raise this core's CO by 1 or 2 steps toward 0 and check again.",
-                P.status[0] ? "\n" : "", c, what);
+            snprintf(vl[k], sizeof vl[k], "FAILED - %s. What to do: raise this core's CO by 1 or 2 steps toward 0 and check again.", what);
         } else if (st_ok && cc_pass) {
             npass++;
             if (P.st[k].verdict == CPK_NOT_MEASURED) nm++;
             if (P.st[k].mce < 0) nmw++;   /* (cpk_result's "machine checks were not watched in a step": the pass is orange) */
             if (P.st[k].verdict == CPK_STRETCH_SEEN)
-                add(P.status, sizeof P.status, "%sCore %d: PASSED, with a note - no errors in either test, but the core ran %.1f %% below the clock it asked "
-                    "for (clock stretching), a sign its CO may be a little too low.", P.status[0] ? "\n" : "", c, P.st[k].gap > 0 ? P.st[k].gap : 0);
+                snprintf(vl[k], sizeof vl[k], "PASSED, with a note - no errors on this core, but it ran %.1f %% below the clock it asked "
+                    "for (clock stretching), a sign its CO may be a little too low.", P.st[k].gap > 0 ? P.st[k].gap : 0);
             else if (P.st[k].verdict == CPK_MAYBE_STRETCH)
-                add(P.status, sizeof P.status, "%sCore %d: PASSED, with a note - no errors in either test; the clock stretch check saw possible clock stretching "
-                    "(%.1f %%).", P.status[0] ? "\n" : "", c, P.st[k].gap > 0 ? P.st[k].gap : 0);
-            else add(P.status, sizeof P.status, "%sCore %d: PASSED - no errors in either test.", P.status[0] ? "\n" : "", c);
+                snprintf(vl[k], sizeof vl[k], "PASSED, with a note - no errors on this core; the clock stretch check saw possible clock stretching "
+                    "(%.1f %%).", P.st[k].gap > 0 ? P.st[k].gap : 0);
+            else snprintf(vl[k], sizeof vl[k], "PASSED - no errors on this core in either test.");
         } else if (stopped) {
-            add(P.status, sizeof P.status, "%sCore %d: STOPPED - %s before %s finished, so there is no result for this core.", P.status[0] ? "\n" : "", c,
-                stopped, P.cc_ran ? "the Core Cycler part" : "the clock stretch check");
+            snprintf(vl[k], sizeof vl[k], "STOPPED - %s before %s finished, so there is no result.", stopped, P.cc_ran ? "the Core Cycler part" : "the clock stretch check");
         } else if (st_ok && !P.cc_ran) {
-            add(P.status, sizeof P.status, "%sCore %d: NOT FINISHED - the clock stretch check found no error, but the Core Cycler part was not run: %s.",
-                P.status[0] ? "\n" : "", c, P.cc_skip[0] ? P.cc_skip : "SRS could not start it");
+            snprintf(vl[k], sizeof vl[k], "NOT FINISHED - the clock stretch check found no error, but the Core Cycler part was not run: %s.",
+                     P.cc_skip[0] ? P.cc_skip : "SRS could not start it");
         } else if (P.cr[k].have && P.cr[k].state == CC_SKIP) {
-            add(P.status, sizeof P.status, "%sCore %d: NOT FINISHED - the Core Cycler skipped this core: %s.", P.status[0] ? "\n" : "", c,
-                P.cr[k].why[0] ? P.cr[k].why : "it could not be loaded");
+            snprintf(vl[k], sizeof vl[k], "NOT FINISHED - the Core Cycler skipped it: %s.", P.cr[k].why[0] ? P.cr[k].why : "it could not be loaded");
         } else {
-            add(P.status, sizeof P.status, "%sCore %d: NO RESULT - %s.", P.status[0] ? "\n" : "", c,
-                P.st[k].have && P.st[k].did_not_run ? "the clock stretch check could not run on this core" : "the check did not finish on this core");
+            snprintf(vl[k], sizeof vl[k], "NO RESULT - %s.", P.st[k].have && P.st[k].did_not_run ? "the clock stretch check could not run on it" :
+                     "the check did not finish on it");
         }
         /* the details: what each test found (with several cores, each line names its core) */
         if (P.st[k].have && !P.st[k].did_not_run) {
@@ -590,6 +589,9 @@ static void compose(const char *stopped)
                     add(ln, sizeof ln, " (%.0f MHz asked, %.0f MHz worked)", P.st[k].req, P.st[k].work);
                 if (P.st[k].mce > 0) add(ln, sizeof ln, "; %d machine-check error%s.", P.st[k].mce, P.st[k].mce == 1 ? "" : "s");
                 else add(ln, sizeof ln, "%s", P.st[k].mce == 0 ? "; no machine checks." : ".");
+                if (P.st[k].eff_unusable)   /* (review M-h) the C11 rule dropped the effective clock: say so, it is why the verdict is capped */
+                    add(ln, sizeof ln, " The effective clock read %.1f %% above the asked clock, so it was not used; the timed chain alone gives at most "
+                        "\"possible stretching\".", P.st[k].eff_over);
             }
             if (multi) add(P.details, sizeof P.details, "%s- Core %d, clock stretch check (%s): %s", P.details[0] ? "\n" : "", c, st_d, ln);
             else add(P.details, sizeof P.details, "%s- Clock stretch check (%s): %s", P.details[0] ? "\n" : "", st_d, ln);
@@ -608,6 +610,22 @@ static void compose(const char *stopped)
             if (multi) add(P.details, sizeof P.details, "%s- Core %d, Core Cycler, Standard set (%s): %s", P.details[0] ? "\n" : "", c, cc_d, ln);
             else add(P.details, sizeof P.details, "%s- Core Cycler, Standard set (%s): %s", P.details[0] ? "\n" : "", cc_d, ln);
         }
+    }
+    for (k = 0; k < P.n; k++) {   /* the verdict lines, cores that share a verdict on one line ("Cores 1-7: NOT FINISHED - ...") */
+        int seen = 0, cnt = 0, run_start = -1, prev = -2;
+        char who[200] = "";
+        for (j = 0; j < k; j++) if (!strcmp(vl[j], vl[k])) seen = 1;
+        if (seen) continue;
+        for (j = k; j < P.n; j++) {
+            if (strcmp(vl[j], vl[k])) continue;
+            cnt++;
+            if (P.cores[j] == prev + 1 && run_start >= 0) { prev = P.cores[j]; continue; }
+            if (run_start >= 0 && prev > run_start) add(who, sizeof who, "-%d", prev);
+            add(who, sizeof who, "%s%d", who[0] ? ", " : "", P.cores[j]);
+            run_start = prev = P.cores[j];
+        }
+        if (run_start >= 0 && prev > run_start) add(who, sizeof who, "-%d", prev);
+        add(P.status, sizeof P.status, "%s%s %s: %s", P.status[0] ? "\n" : "", cnt > 1 ? "Cores" : "Core", who, vl[k]);
     }
     {   /* (a PASS that is not green says why, in plain words: the Core Cycler's caveats, and a clock stretch check that could not measure) */
         if (npass) {

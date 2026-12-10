@@ -437,7 +437,7 @@ has "$TMP/k2" "co-apply: greyed" "  ... Apply is greyed during it"
 has "$TMP/k2" "co-check: greyed" "  ... and Check this CO"
 has "$TMP/k2" "session: open" "  ... the session is open during the run"
 has "$TMP/k3" "co-run: none" "the run ended"
-has "$TMP/k3" "co-status: Core 3: PASSED - no errors in either test." "the result, verdict first in plain words: \"Core 3: PASSED - no errors in either test.\""
+has "$TMP/k3" "co-status: Core 3: PASSED - no errors on this core in either test." "the result, verdict first in plain words: \"Core 3: PASSED - no errors on this core in either test.\""
 has "$TMP/k3" "co-details: - Clock stretch check (" "  ... then what the clock stretch check found"
 has "$TMP/k3" "- Core Cycler, Standard set (" "  ... and what the Core Cycler's Standard set found"
 cores "$TMP/k3" | grep -q 'Standard set ([0-9]* s): no errors, no machine checks' && ok "  ... \"no errors, no machine checks\"" || bad "  ... the Core Cycler line: $(cores "$TMP/k3")"
@@ -617,7 +617,7 @@ quit
 EOF
 gui cb SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
 blk "$TMP/gui-cb.log" b1 >"$TMP/b1"; blk "$TMP/gui-cb.log" b2 >"$TMP/b2"
-has "$TMP/b1" "co-status: Core 3: STOPPED - Stop was pressed before the Core Cycler part finished, so there is no result for this core." "Stop check: \"Core 3: STOPPED - Stop was pressed ...\", no result"
+has "$TMP/b1" "co-status: Core 3: STOPPED - Stop was pressed before the Core Cycler part finished, so there is no result." "Stop check: \"Core 3: STOPPED - Stop was pressed ...\", no result"
 cores "$TMP/b1" | grep -q 'PASSED' && bad "  ... a stopped run says PASSED" || ok "  ... never PASSED"
 printf '%s\n' "---- STOPPED (b1)" "$(cores "$TMP/b1")" >>"$TMP/co-wording.txt"
 has "$TMP/b1" "co-run: none" "  ... nothing runs"
@@ -765,6 +765,8 @@ co-tick 2 on
 co-tick 3 on
 co-tick 4 on
 co-tick 5 on
+co-tick 6 on
+co-tick 7 on
 co-press check
 wait-dialog-title Check this CO 30
 dialog-press Start
@@ -790,8 +792,10 @@ finish cr
 blk "$TMP/gui-cr.log" r1 >"$TMP/r1"
 grep -qE '^(co-status: )?Core [0-9]: FAILED - the clock stretch check saw [0-9]+ machine-check errors? on this core\. What to do: raise this core.s CO by 1 or 2 steps toward 0 and check again\.' "$TMP/r1" \
     && ok "a machine-check error in the clock stretch part: \"Core N: FAILED - the clock stretch check saw N machine-check errors on this core. What to do: ...\"" || bad "the FAILED line: $(cores "$TMP/r1")"
-has "$TMP/r1" "NOT FINISHED - the clock stretch check found no error, but the Core Cycler part was not run: the clock stretch check found an error on another core, so the run ended there." \
-    "  ... the other cores: NOT FINISHED, with the reason"
+grep -qE "^(co-status: )?Cores? [0-9, -]+: NOT FINISHED - the clock stretch check found no error, but the Core Cycler part was not run: the clock stretch check found an error on another core, so the run ended there\.$" "$TMP/r1" && ok "  ... the other cores: one grouped NOT FINISHED line, with the reason (review I-2)" || bad "the grouped NOT FINISHED line: $(cores "$TMP/r1")"
+is "$(grep -c 'NOT FINISHED' "$TMP/r1")" 1 "  ... one NOT FINISHED line for all of those cores"
+is "$(cores "$TMP/r1" | grep -cE '^(co-status: )?Cores? [0-9]')" 2 "  ... (review I-2) all 8 cores ticked: two verdict lines (FAILED + the grouped NOT FINISHED), nothing cut"
+grep -qE '^(co-status: )?Cores? [0-9, -]+: NOT FINISHED .*so the run ended there\.$' "$TMP/r1" && ok "  ... the NOT FINISHED line ends whole (\"... so the run ended there.\")" || bad "  ... the NOT FINISHED line was cut"
 cores "$TMP/r1" | grep -q 'PASSED' && bad "  ... a core says PASSED" || ok "  ... no core says PASSED"
 printf '%s\n' "---- FAILED in the clock stretch part (r1)" "$(cores "$TMP/r1")" >>"$TMP/co-wording.txt"
 [ -e "$CCREC" ] && bad "  ... core-cycler-run.json was written: $(head -c 200 "$CCREC")" || ok "  ... the Core Cycler part never started (no record)"
@@ -833,6 +837,45 @@ is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "  ... the session's start values 
 no_session && ok "  ... no session in status" || bad "  ... a session is still open"
 [ -s "$SRS_TEST_BENCH_LOCK" ] && bad "  ... bench.lock still there: $(cat "$SRS_TEST_BENCH_LOCK")" || ok "  ... bench.lock let go"
 
+echo "== (review I-2) check-this-co-8: all 8 cores, Back to BIOS values during the run: one grouped STOPPED line and the whole values-changed Note"
+fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"
+script c8 <<'EOF'
+wait-view 30
+wait-co 30
+pause 1000
+co 3 -12
+co-press apply
+wait-open 60
+wait-idle 30
+pause 1000
+co-tick 0 on
+co-tick 1 on
+co-tick 2 on
+co-tick 4 on
+co-tick 5 on
+co-tick 6 on
+co-tick 7 on
+co-press check
+wait-dialog-title Check this CO 30
+dialog-press Start
+wait-check-phase stretch 30
+pause 1500
+back
+wait-check-done 60
+wait-closed 60
+pause 1200
+mark e8
+dump
+quit
+EOF
+gui c8 SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
+blk "$TMP/gui-c8.log" e8 >"$TMP/e8"
+has "$TMP/e8" "co-status: Cores 0-7: STOPPED - Back to BIOS values was pressed (the values it checked are going) before the clock stretch check finished, so there is no result." \
+    "8 cores stopped: one line, \"Cores 0-7: STOPPED - ...\""
+grep -qxF "Note: your CPU values changed while the check ran (you applied a change, pressed Back to BIOS values, or the session ended), so this result may not be for the values you set." "$TMP/e8" \
+    && ok "  ... and the values-changed Note is there whole (nothing cut)" || bad "  ... the Note: $(cores "$TMP/e8")"
+printf '%s\n' "---- 8 cores STOPPED by Back to BIOS values (e8)" "$(cores "$TMP/e8")" >>"$TMP/co-wording.txt"
+
 echo "== (release, owner 2026-12-10) check-this-co-fail-cycler: a machine-check error in the Core Cycler part: \"Core 3: FAILED\" with what to do"
 fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"
 script cf2 <<EOF
@@ -862,7 +905,7 @@ for l in open(sys.argv[1]).read().splitlines():
 PY2
 finish cf2
 blk "$TMP/gui-cf2.log" f1 >"$TMP/f1"
-has "$TMP/f1" "co-status: Core 3: FAILED - the Core Cycler found a machine-check error" "\"Core 3: FAILED - the Core Cycler found a machine-check error ...\""
+has "$TMP/f1" "co-status: Core 3: FAILED - the Core Cycler reported: machine-check error" "\"Core 3: FAILED - the Core Cycler reported: machine-check error ...\""
 has "$TMP/f1" "What to do: raise this core's CO by 1 or 2 steps toward 0 and check again." "  ... with what to do"
 cores "$TMP/f1" | grep -q 'PASSED' && bad "  ... it says PASSED" || ok "  ... never PASSED"
 printf '%s\n' "---- FAILED in the Core Cycler part (f1)" "$(cores "$TMP/f1")" >>"$TMP/co-wording.txt"
@@ -896,7 +939,7 @@ finish cy
 blk "$TMP/gui-cy.log" y1 >"$TMP/y1"
 [[ "$byl" == *"Check this CO"* ]] && ok "Yes: the run holds bench.lock while it goes" || bad "Yes: bench.lock during the run: '$byl'"
 has "$TMP/gui-cy.out" "SRS-TEST: check this co: begun (bench.lock taken before cpu-check.lock)" "  ... taken after the Yes, before the check's own lock (fix round 2)"
-has "$TMP/y1" "co-status: Core 3: PASSED - no errors in either test." "  ... both parts ran: Core 3: PASSED"
+has "$TMP/y1" "co-status: Core 3: PASSED - no errors on this core in either test." "  ... both parts ran: Core 3: PASSED"
 grep -q "^$K Crypto Benchmark" "$SRS_TEST_BENCH_LOCK" && ok "  ... at the end the other process's bench.lock line is back" || bad "  ... bench.lock after the run: $(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null)"
 unhold; rm -f "$SRS_TEST_BENCH_LOCK"
 
