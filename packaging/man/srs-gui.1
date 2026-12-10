@@ -207,7 +207,7 @@ floor / ceiling\fR says whether the kernel has fpsflow's debugfs.patch (two root
 \fBDriver power details\fR shows what limits the card, its power limits, temperatures and the full gpu_metrics. None
 of the three changes anything. Tested on made-up system files only.
 .PP
-\fBCPU Tuning\fR (new in 4.0; the Tools page button \fBCPU Tuning...\fR, \fB\-\-gui\-open=cputune\fR) is a window with the tabs Monitor,
+\fBCPU Tuning\fR (new in 4.0; the Tools page button \fBCPU Tuning...\fR, the same button at the top of the Processor page, \fB\-\-gui\-open=cputune\fR; opening it changes nothing) is a window with the tabs Monitor,
 Per core, Checks (the four CPU checks: boost by core count, clock stretch and frequency, V/F picture, efficiency; Start asks first, and SIGTERM, SIGHUP or SIGINT stop a running check), Limits, Curve Optimizer and Profiles, a \fBGuide\fR button (user guide 9.27) and \fBCopy report\fR (the CPU
 monitor and machine\-check report as text). It only reads, except the live changes on the Limits and Curve Optimizer tabs (below). Monitor: the power (PPT), current (TDC, EDC) and temperature (THM)
 limits with their use, VCORE, SoC, FCLK / UCLK / MCLK, the base clock (eCLK), "Held back by", a chart of the last 600 readings

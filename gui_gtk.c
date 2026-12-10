@@ -8072,6 +8072,32 @@ static void home_go(int cat)
     if (r) gtk_list_box_select_row(GTK_LIST_BOX(g_home->side), r);
 }
 
+/* tests only (tests/cpu-tuning-gui-test.sh, its script command "procbtn"; cpu_tuning_gui.c reaches it through a weak declaration): the main window
+   goes to the Processor page and its "CPU Tuning..." button is clicked as a user would. 1 = clicked (shown on the page), 0 = not there or not shown */
+static GtkWidget *test_find_named(GtkWidget *w, const char *name)
+{
+    GList *l, *k;
+    GtkWidget *hit = NULL;
+    if (!w) return NULL;
+    if (!g_strcmp0(gtk_widget_get_name(w), name)) return w;
+    if (!GTK_IS_CONTAINER(w)) return NULL;
+    l = gtk_container_get_children(GTK_CONTAINER(w));
+    for (k = l; k && !hit; k = k->next) hit = test_find_named(k->data, name);
+    g_list_free(l);
+    return hit;
+}
+int srs_test_proc_cputune(void)
+{
+    GtkWidget *b;
+    if (!getenv("SRS_TESTING") || strcmp(getenv("SRS_TESTING"), "1") || !g_home) return 0;
+    home_go(CAT_CPU);
+    while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+    b = test_find_named(g_home->w->win, "srs-proc-cputune");
+    if (!b || !gtk_widget_get_mapped(b) || !gtk_widget_is_sensitive(b)) return 0;
+    gtk_button_clicked(GTK_BUTTON(b));
+    return 1;
+}
+
 static int g_side_back;   /* home_go back to the Benchmarks & Stress page after "Keep running" */
 static void on_side_row(GtkListBox *lb, GtkListBoxRow *row, gpointer d)
 {
@@ -8514,6 +8540,18 @@ static GtkWidget *build_cat_page(int cat)
         if (!tight) gtk_box_pack_start(GTK_BOX(v), l, FALSE, FALSE, 0);
         else { gtk_widget_set_tooltip_text(v, d->blurb); gtk_widget_destroy(l); }
         gtk_box_pack_start(GTK_BOX(tr), v, TRUE, TRUE, 0);
+    }
+    if (cat == CAT_CPU) {   /* (4.0, owner 2026-12-10) the CPU Tuning window from the Processor page too: the same plain launcher as the Tools page's
+                               (on_launch "cputune": ctw_open, which brings an open window to the front). In the header, so it shows with the tabs and
+                               with All items alike */
+        /* no Alt+letter: the page shares the window with the item tabs' buttons (tools/check-mnemonics.py, item-tab), which already use every
+           letter of "CPU Tuning" - as Reset view, it is reached with the mouse or Tab */
+        GtkWidget *b = gtk_button_new_with_label("CPU Tuning...");
+        gtk_widget_set_name(b, "srs-proc-cputune");
+        gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(b, "Open the CPU Tuning window. Nothing is changed by opening it.");
+        g_signal_connect(b, "clicked", G_CALLBACK(on_launch), (gpointer)"cputune");
+        gtk_box_pack_end(GTK_BOX(tr), b, FALSE, FALSE, 0);
     }
     gtk_box_pack_start(GTK_BOX(head), tr, FALSE, FALSE, 0);
     if (cat != CAT_BENCH && cat != CAT_TOOLS) {

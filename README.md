@@ -450,7 +450,7 @@ logs, the Explain an Error... entries, the searches' temperature limit above 100
   - **ACPI method evaluation** (2.4, Tools page, for experts) - evaluates one ACPI method you type, as
     root, through the `acpi_call` module, and logs every call. Off until you accept a warning once:
     **this can change hardware state**.
-  - **CPU Tuning** (4.0, Tools page > **CPU Tuning...**, or `srs-gui --gui-open=cputune`; `sysreport-search cpu ...`) - one
+  - **CPU Tuning** (4.0, Tools page > **CPU Tuning...** or the same button on the Processor page, or `srs-gui --gui-open=cputune`; `sysreport-search cpu ...`) - one
     window that shows what the CPU is doing and what holds it back: the tabs **Monitor** (power, current and temperature
     limits with their use, "Held back by", voltages, FCLK / UCLK / MCLK, the base clock, a chart of the last 600 readings and a
     machine-check strip), **Per core** (clock, voltage, temperature, power, C0, Curve Optimizer, CPPC rank), **Checks** (four timed CPU

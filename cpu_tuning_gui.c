@@ -931,6 +931,7 @@ static void quit_srs(void)
     if (!n) gtk_main_quit();
 }
 
+int srs_test_proc_cputune(void) __attribute__((weak));   /* gui_gtk.c's (tests only); absent in a build without the main window */
 static gboolean script_tick(gpointer d)
 {
     char *l, cmd[32] = "", a1[200] = "";
@@ -956,6 +957,10 @@ static gboolean script_tick(gpointer d)
     else if (!strcmp(cmd, "guide") && G.guide) gtk_button_clicked(GTK_BUTTON(G.guide));
     else if (!strcmp(cmd, "close") && G.win) gtk_widget_destroy(G.win);
     else if (!strcmp(cmd, "open")) ctw_open(NULL);
+    else if (!strcmp(cmd, "procbtn")) {   /* (4.0, owner 2026-12-10) the Processor page's "CPU Tuning..." button, clicked (gui_gtk.c) */
+        fprintf(g_tlog, "procbtn: %s\n", srs_test_proc_cputune && srs_test_proc_cputune() ? "clicked" : "not found");
+        fflush(g_tlog);
+    }
     else if (!strcmp(cmd, "closemain")) {   /* SRS's main window gets its close button (delete-event) */
         GList *l = gtk_window_list_toplevels(), *k;
         for (k = l; k; k = k->next) if (k->data != (gpointer)G.win && GTK_IS_WINDOW(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data))) { gtk_window_close(GTK_WINDOW(k->data)); break; }

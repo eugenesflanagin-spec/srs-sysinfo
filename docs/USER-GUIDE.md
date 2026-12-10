@@ -643,7 +643,8 @@ Each page has three parts:
 **All 36 items** at the right end of the tab row lists every processor item that can show
 something on this PC.*
 
-1. **The heading:** the topic and one sentence about what it is.
+1. **The heading:** the topic and one sentence about what it is. The Processor page's heading also has a **CPU Tuning...**
+   button (4.0) that opens the CPU Tuning window ([9.27](#927-cpu-tuning)), the same as the Tools page's; opening it changes nothing.
 2. **Key facts** as tiles (for example Model, Cores, Speed now, Busy, Temperature on the Processor
    page). They update while the page is open; hover over a tile for an explanation and the full
    value.
@@ -6509,8 +6510,8 @@ errors. The **Limits** tab can also change the CPU's PBO limits, boost, the ener
 **Curve Optimizer** tab each core's CO, and the **Profiles** tab applies a saved set of them: until you press **Back to BIOS values**,
 close the window or quit SRS, and never past a restart (see 9.27.4 to 9.27.6; the agreement, the bounds and what SRS never does are in 9.27.8). Nothing is applied at start-up.
 
-Open: the **Tools** page -> **CPU Tuning...**, or `srs-gui --gui-open=cputune`. One window at a time: opening it again brings
-it to the front. The tabs are Monitor, Per core, Checks, Limits, Curve Optimizer and Profiles. **Guide** at the bottom opens
+Open: the **Tools** page -> **CPU Tuning...**, also the **CPU Tuning...** button at the top right of the **Processor** page (4.0),
+or `srs-gui --gui-open=cputune`. Opening it changes nothing. One window at a time: opening it again brings it to the front. The tabs are Monitor, Per core, Checks, Limits, Curve Optimizer and Profiles. **Guide** at the bottom opens
 this section; **Copy report** copies the CPU monitor and the machine-check report as text, masked by **Options > Redact** like every other copy.
 The window reads once a second while it is shown, and nothing while it is hidden or closed.
 

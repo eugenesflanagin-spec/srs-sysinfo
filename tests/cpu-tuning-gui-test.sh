@@ -157,6 +157,25 @@ has "$TMP/o2" "not mapped for this PM table" "Per core says what a \"-\" means: 
 has "$L" "script: quit" "the script closed the window and SRS"
 grep -q "SRS-TEST: cpu tuning sampler stopped" "$TMP/gui-open.out" && ok "closing the window stopped the sampler (the SRS-TEST line)" || bad "no 'sampler stopped' line"
 
+echo "== (4.0, owner 2026-12-10) the Processor page's CPU Tuning... button opens the same window (and brings an open one to the front)"
+gui proc "$GUI" "wait 1500
+close
+wait 600
+dump
+procbtn
+wait 1500
+dump
+procbtn
+wait 600
+dump
+quit"
+L=$TMP/gui-proc.log
+sect "$L" 1 >"$TMP/pb1"; sect "$L" 2 >"$TMP/pb2"; sect "$L" 3 >"$TMP/pb3"
+has "$TMP/pb1" "window: (none)" "(the CPU Tuning window was closed first)"
+is_n=$(grep -c '^procbtn: clicked' "$L"); [ "$is_n" = 2 ] && ok "the Processor page shows a CPU Tuning... button (mapped, sensitive) and it was clicked twice" || { bad "procbtn: $(grep '^procbtn' "$L")"; }
+has "$TMP/pb2" "window: SRS - CPU Tuning (4.0)" "  ... the click opened the CPU Tuning window"
+has "$TMP/pb3" "window: SRS - CPU Tuning (4.0)" "  ... a second click with the window open keeps the one window (ctw_open brings it to the front)"
+
 echo "== the numbers, the limiter line and Copy report (the test hook has nothing left to unlock, so none is set)"
 gui conf "$GUI" "wait 1800
 dump
