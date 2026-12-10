@@ -240,17 +240,25 @@ wait-view 30
 pause 1000
 co-press open-co-search
 pause 1500
+popup
 touch $TMP/go-cy
-pause 4000
+wait-tooltip 8
 quit
 EOF
 start cy
 for _ in $(seq 1 300); do [ -e "$TMP/go-cy" ] && break; sleep 0.1; done
 wid=$(DISPLAY=$d timeout 10 xdotool search --onlyvisible --name "SRS System Information" 2>/dev/null | head -1)
-for _ in 1 2 3; do   # the pointer moves over the header bar's buttons: a tooltip comes up after its delay
-    for x in 1100 1130 1160 1190; do DISPLAY=$d timeout 5 xdotool mousemove --window "$wid" $x 20; sleep 0.25; done
+for rep in $(seq 1 8); do   # the pointer moves over the header bar until the window's script sees a tooltip (then it quits at once)
+    for x in 1100 1130 1160 1190; do
+        grep -q "^wait-tooltip: " "$TMP/gui-cy.log" 2>/dev/null && break 2
+        DISPLAY=$d timeout 5 xdotool mousemove --window "$wid" $x $((20 + (rep % 3) * 12)); sleep 0.25
+    done
 done
 finish cy
+has "$TMP/gui-cy.out" "SRS-TEST: quit leaves GTK's own window alone: GtkWindow" "  ... a popup toplevel (as a menu's) was up at the quit and was left alone (only SRS's normal windows are destroyed)"
+if grep -q "^wait-tooltip: yes" "$TMP/gui-cy.log"; then
+    has "$TMP/gui-cy.out" "SRS-TEST: quit leaves GTK's own window alone: GtkTooltipWindow" "  ... a tooltip window was on screen at the quit, and the quit left it alone"
+else echo "  note  no tooltip came up in this run (Xvfb has no window manager; a pointer tooltip is not certain): only the popup check above was exercised"; fi
 is "$(grep -c 'CRITICAL' "$TMP/gui-cy.out")" 0 "  ... no Gtk-CRITICAL after the script's quit with a tooltip showing"
 }
 co_cases() {

@@ -5756,14 +5756,15 @@ and cards the kernel says are older are not asked. The window looks by
 starting a small helper program that lists the platforms; if it has not
 answered after 10 seconds (a stalled OpenCL driver) SRS stops that
 helper and, because it could not check, <strong>shows the warning as if
-ROCm OpenCL on an RDNA4 card were there</strong> - the window stays
-usable meanwhile. On the command line, when you work at a terminal and
-give no flag, <code>gpu-compare</code> and <code>gpu-burn</code> ask
-(after their normal start question): type <code>CARRY ON</code> to use
-ROCm OpenCL, or <code>OTHER</code> (or just Enter) to use another
-platform; <code>--yes</code> does <strong>not</strong> answer this
-question. Without a terminal (a script, a pipe) they refuse with exit 2
-unless you pass <code>--allow-rocm-opencl-rdna4</code> (carry on) or
+ROCm OpenCL on an RDNA4 card were there</strong> - SRS waits up to 10
+seconds for the check and the window is greyed meanwhile. On the command
+line, when you work at a terminal and give no flag,
+<code>gpu-compare</code> and <code>gpu-burn</code> ask (after their
+normal start question): type <code>CARRY ON</code> to use ROCm OpenCL,
+or <code>OTHER</code> (or just Enter) to use another platform;
+<code>--yes</code> does <strong>not</strong> answer this question.
+Without a terminal (a script, a pipe) they refuse with exit 2 unless you
+pass <code>--allow-rocm-opencl-rdna4</code> (carry on) or
 <code>--skip-rocm-opencl-rdna4</code> (use another platform). GPU Burnin
 with the OpenCL back end - also with the <strong>Auto</strong> back end
 when Vulkan, HIP and CUDA find no GPU, so OpenCL would be used - asks

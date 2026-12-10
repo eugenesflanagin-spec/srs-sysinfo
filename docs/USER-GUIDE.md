@@ -3228,7 +3228,7 @@ graphics generation from the kernel (read only: `/sys/bus/pci/devices/<address>/
 RDNA4); it does not open the card for work until you have chosen. If the kernel does not say, the card's name decides
 (gfx12xx, RX 9070 / 9060), and **on ROCm's platform a card SRS cannot classify is treated as RDNA4 and warned about** - a
 needless question is better than a missed one. Rusticl, Mesa Clover, other makers' drivers and cards the kernel says are
-older are not asked. The window looks by starting a small helper program that lists the platforms; if it has not answered after 10 seconds (a stalled OpenCL driver) SRS stops that helper and, because it could not check, **shows the warning as if ROCm OpenCL on an RDNA4 card were there** - the window stays usable meanwhile. On the command line, when you work at a terminal and give no flag, `gpu-compare` and `gpu-burn` ask
+older are not asked. The window looks by starting a small helper program that lists the platforms; if it has not answered after 10 seconds (a stalled OpenCL driver) SRS stops that helper and, because it could not check, **shows the warning as if ROCm OpenCL on an RDNA4 card were there** - SRS waits up to 10 seconds for the check and the window is greyed meanwhile. On the command line, when you work at a terminal and give no flag, `gpu-compare` and `gpu-burn` ask
 (after their normal start question): type `CARRY ON` to use ROCm OpenCL, or `OTHER` (or just Enter) to use another
 platform; `--yes` does **not** answer this question. Without a terminal (a script, a pipe) they refuse with exit 2 unless you
 pass `--allow-rocm-opencl-rdna4` (carry on) or `--skip-rocm-opencl-rdna4` (use another platform). GPU Burnin with the OpenCL

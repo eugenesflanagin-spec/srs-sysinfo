@@ -416,11 +416,25 @@ if [ -x "$GUIBIN" ]; then
     }
     pre "${RDNA4[@]}" -- ; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "ROCm on a gfx1201 card: listed (1)" || bad "pre-check rdna4: $PRE"
     pre "$AMDP" "$AMDD" -- ; grep -q "rocm pre-check: 0" <<<"$PRE" && ok "ROCm on an RDNA3 card: not listed (0)" || bad "pre-check rdna3: $PRE"
-    pre "$AMDP" "$AMDD" STUB_CL_STALL=30 SRS_TEST_ROCM_CHECK_MS=1500 -- 
+    rm -f "$TMP/stall.pid"
+    pre "$AMDP" "$AMDD" STUB_CL_STALL=30 STUB_CL_PIDFILE="$TMP/stall.pid" SRS_TEST_ROCM_CHECK_MS=1500 -- 
     if grep -q "rocm pre-check: 1" <<<"$PRE" && grep -q "SRS-TEST: rocm check timed out (1500 ms): could not check, the warning is shown" <<<"$PRE" && [ "$PRE_MS" -lt 8000 ]; then
         ok "a stalled enumeration: stopped after the limit (${PRE_MS} ms), result 1 = could not check, the warning is shown (fail safe)"
     else bad "pre-check stall: ${PRE_MS} ms: $PRE"; fi
-    if pgrep -f "gpu-rocm-check" >/dev/null 2>&1 && pgrep -f "$GUIBIN --gpu-rocm-check" >/dev/null 2>&1; then bad "the stalled check child is still running"; else ok "  ... and its child was killed (none of this test's checks left)"; fi
+    spid=$(cat "$TMP/stall.pid" 2>/dev/null)
+    if [ -n "$spid" ] && ! kill -0 "$spid" 2>/dev/null; then ok "  ... and the stalled check child (PID $spid) was killed"; else bad "the stalled check child is still running or its PID was not recorded (${spid:-none})"; fi
+    # a check child that crashes (signal) is not "no ROCm on RDNA4": it could not check, so the warning shows (fail safe)
+    pre "$AMDP" "$AMDD" STUB_CL_CRASH=1 -- 
+    if grep -q "rocm pre-check: 1" <<<"$PRE" && grep -q "SRS-TEST: rocm check child crashed: could not check, the warning is shown" <<<"$PRE"; then ok "a check child killed by a signal: result 1, the warning is shown (fail safe)"; else bad "pre-check crash: $PRE"; fi
+    # the window is closed (delete-event / tray Exit / quit) while the check waits: -1 = the caller must return at once; no crash
+    if command -v Xvfb >/dev/null; then
+        XD=$(mktemp -d "$TMP/xv.XXXXXX"); Xvfb -displayfd 3 -screen 0 800x600x24 -nolisten tcp 3>"$XD/fd" >/dev/null 2>&1 & XVP=$!
+        for _ in $(seq 1 100); do [ -s "$XD/fd" ] && break; sleep 0.1; done
+        xn=$(head -n1 "$XD/fd" | tr -cd '0-9')
+        pre "$AMDP" "$AMDD" STUB_CL_STALL=30 STUB_CL_PIDFILE="$TMP/stall2.pid" SRS_TEST_ROCM_CHECK_MS=3000 GDK_BACKEND=x11 DISPLAY=:$xn -- auto window
+        if grep -q "rocm pre-check: -1" <<<"$PRE" && ! grep -qiE "CRITICAL|Segmentation|core dumped|AddressSanitizer" <<<"$PRE"; then ok "the window closed during the wait: -1 (the caller returns without touching its window), no crash"; else bad "pre-check window closed: $PRE"; fi
+        kill "$XVP" 2>/dev/null; wait "$XVP" 2>/dev/null
+    else echo "  skip  no Xvfb for the window-closed check"; fi
 else echo "  skip  no srs-gui next to the CLI ($GUIBIN)"; fi
 
 echo "== the stub itself aborts on a NULL launch (the test can see the bug)"

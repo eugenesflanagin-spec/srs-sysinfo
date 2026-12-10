@@ -76,6 +76,7 @@ ctw_thr   *ctw_worker_start(const char *name, GThreadFunc f, gpointer arg, ctw_t
 void       ctw_worker_done(ctw_thr *t, const char *what);
 /* the window and its one copy path (the Checks tab copies its result through it: Options > Redact, fail closed without the hook) */
 GtkWidget *ctw_window(void);
+int ctw_own_toplevel(gpointer w);   /* 1 = a normal window SRS built (not a tooltip, menu, popup or tray plug): what the test quit loops may destroy */
 int        ctw_copy_text(const char *text);   /* 0 = copied; -1 = NOTHING copied and the window said "Copy failed" (redaction ran out of memory) */
 /* the Checks tab (cpu_tuning_checks_gui.c): its body, the tab was shown (look at the gate now), the window closed, the window's close button
    (1 = stay: a check runs and the user chose Keep running) */

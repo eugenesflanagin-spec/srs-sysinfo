@@ -1,0 +1,25 @@
+### Verdict: Needs fixes
+(one Important item must be fixed: use-after-free window in the ROCm worker wait, plus the crashed-child fail-safe gap)
+
+### Critical
+None.
+
+### Important
+1. gui_gtk.c:3775-3800 (rocm_rdna4_listed) / 2972 (caller) - use-after-free if the window is closed during the wait.
+   The nested `g_main_context_iteration` loop now keeps the main loop running for up to 10 s. Greying the window does not stop delete-event (WM close), the tray Exit (on_tray_exit, 5282, destroys g_main->win) or `--gui quit`. on_destroy (1262-1287) does `g_free(w)`. The weak pointer only protects `win` inside rocm_rdna4_listed; the caller on_burn_start then goes on with `w` (w->gp_pci, gb_child_argv(w,...), render_burn(w), w->st...) = use of freed swin. Before this change g_spawn_sync blocked, so it could not happen. Scenario: stalled OpenCL runtime, user clicks Start, then closes the window (or tray Exit) during the 10 s -> crash / heap corruption on exit. Fix: have rocm_rdna4_listed report "window gone" (e.g. return -1 when the weak pointer was cleared) and make on_burn_start `return` at once without touching `w`; or take a reference and re-check `w` is still in g_wins.
+2. gui_gtk.c:3796-3799 - a crashed child is not fail-safe. srs_spawn_bounded returns TRUE with a signal wait status when the child dies (e.g. SIGSEGV inside a broken ROCm library while listing); the code then computes `hit = WIFEXITED && status==7` = 0 = "no ROCm RDNA4", no warning, and the run goes on to open ROCm OpenCL. The brief says a crashed child must show the warning. Fix: treat `!WIFEXITED(st) || (WEXITSTATUS(st) != 0 && != 7)` as 1 (could not check). Add a stub test (child killed by a signal -> 1).
+
+### Minor
+1. docs/USER-GUIDE.md (ROCm paragraph) says "the window stays usable meanwhile" but the code greys the main window (gui_gtk.c:3787). Reword ("stays responsive, the controls are greyed").
+2. srs_own_toplevel is duplicated verbatim in cpu_tuning_gui.c:906 and cpw_gui.c:1515 (static). Also exact-GtkWindow includes GtkMenu / combo popup toplevels (GTK_WINDOW_POPUP), which the loops still destroy; same class of hazard, only if a menu is open at quit. Consider excluding popup-type windows, or share one helper.
+3. tests/cpu-write-gui-test.sh cx2_case does not assert a tooltip was actually on screen (pointer coordinates 1100-1190,20 are a guess about the header bar); the case could pass vacuously on another layout. The report says it was red before the fix (18583 lines), so it worked here; a log line from a "tooltip shown" probe would make it robust.
+4. tests/gpu-stub-test.sh child-gone check requires both pgrep patterns to match to fail; harmless but loose. The stall test relies on a 1.5 s real wait and `PRE_MS < 8000`; fine.
+5. gui_gtk.c:9372-9379: the comment "4.0: lists OpenCL names only, opens nothing" was moved after the new test-hook block, so it now sits on the closing brace; cosmetic.
+6. srs_load_terms_ok() reads the in-memory g_terms (loaded at start) where cpw_co_gui used to re-read SRSDEF.ini each Check. Same process, so Options > Load test terms updates it at once; only another SRS instance changing the key mid-session differs. Acceptable.
+
+### Strengths
+- Conclusion (1) is credible: quit_srs / srs_own_toplevel exist only in the two test files, reached only via the script `quit` command in script_tick (SRS_TESTING script timers, cpu_tuning_gui.c:957, cpw_gui.c:1614). Real paths are a single `gtk_widget_destroy` of the main window (Ctrl+Q gui_gtk.c:8931, on_tray_exit 5282 used by pt_quit); none walk the toplevel list. Filter correctly excludes GtkTooltipWindow and GtkTrayIcon (subclasses, not exact GtkWindow); dialogs kept. The test now ends with a real xdotool Ctrl+Q and asserts 0 CRITICAL.
+- Worker thread touches no GTK: only srs_spawn_bounded (pure GLib/POSIX), atomic `done` flag, g_main_context_wakeup; thread joined before `r`/argv on the stack go out of scope (no UAF there). Child is killed with kill(pid, SIGKILL) on its own PID and reaped (perf_autostart.c:330-380), no pattern kill. Timeout and spawn failure return 1 (fail safe); thread-creation failure returns 0 (old no-warning behaviour only if the thread cannot start; acceptable but see Important 2 for the same logic). The check child only lists names (never opens a context); nothing opens ROCm before rocm_ask_user.
+- Terms accessor: wording byte-identical to the removed copy (verified: old HEAD+"\n"+TEXT(trailing \n)+"\nAgree" equals new "%s\n%s\n\nAgree"); dialog text unchanged (g_terms_ask re-appended); key only written by settings_save; read-only API.
+- Item 4: gtk_window_close sends delete-event, so on_delete / ctwc_close_guard and then the destroy handler run; the test asserts the new "SRS-TEST: ... delete-event: closing" line and keeps the state assertions. Log line gated by SRS_TESTING.
+- No unrelated source changes; no hostname or private data in the diff (grep clean). Stub STUB_CL_STALL and the test hook `--test-rocm-pre-check` require SRS_TESTING=1. Docs/changes updated.

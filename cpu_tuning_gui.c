@@ -901,9 +901,13 @@ static void dump(void)
     fflush(g_tlog);
 }
 
-/* a window SRS built (a GtkWindow or a dialog): never GTK's own toplevels (the tooltip window, the tray icon's plug), which GTK keeps pointers to -
-   destroying one made the main window's hide log thousands of Gtk-CRITICAL (pre-release item 1) */
-static int srs_own_toplevel(gpointer w) { return GTK_IS_WINDOW(w) && (G_OBJECT_TYPE(w) == GTK_TYPE_WINDOW || GTK_IS_DIALOG(w)); }
+/* a normal window SRS built (a GtkWindow or a dialog of type TOPLEVEL): never GTK's own toplevels (the tooltip window, menus and combo popups - type
+   POPUP - and the tray icon's plug), which GTK keeps pointers to: destroying one made the main window's hide log thousands of Gtk-CRITICAL.
+   The one test for the test-only quit loops here and in cpw_gui.c */
+int ctw_own_toplevel(gpointer w)
+{
+    return GTK_IS_WINDOW(w) && (G_OBJECT_TYPE(w) == GTK_TYPE_WINDOW || GTK_IS_DIALOG(w)) && gtk_window_get_window_type(GTK_WINDOW(w)) == GTK_WINDOW_TOPLEVEL;
+}
 /* tests: SRS's main window closes, so the exit path runs. Destroying one window can destroy others (and gtk_window_list_toplevels does not
    hold a reference): each window is referenced first and skipped when it is already being destroyed (fix round 1, review I-1: this
    loop used the list after a window in it had been freed, and crashed about one run in ten) */
@@ -912,8 +916,11 @@ static void quit_srs(void)
     GList *l, *k, *keep = NULL;
     int n = 0;
     l = gtk_window_list_toplevels();
-    for (k = l; k; k = k->next)
-        if (k->data != (gpointer)G.win && srs_own_toplevel(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data))) keep = g_list_prepend(keep, g_object_ref(k->data));
+    for (k = l; k; k = k->next) {
+        if (k->data != (gpointer)G.win && GTK_IS_WINDOW(k->data) && !ctw_own_toplevel(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data)))
+            if (getenv("SRS_TESTING")) fprintf(stderr, "SRS-TEST: quit leaves GTK's own window alone: %s\n", G_OBJECT_TYPE_NAME(k->data));   /* tooltip, popup, tray plug */
+        if (k->data != (gpointer)G.win && ctw_own_toplevel(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data))) keep = g_list_prepend(keep, g_object_ref(k->data));
+    }
     g_list_free(l);
     for (k = keep; k; k = k->next) {
         GtkWidget *w = k->data;

@@ -1510,16 +1510,16 @@ static void tdump(void)
     fflush(g_tlog);
 }
 
-/* a window SRS built (a GtkWindow or a dialog): never GTK's own toplevels (the tooltip window, the tray icon's plug), which GTK keeps pointers to -
-   destroying one made the main window's hide log thousands of Gtk-CRITICAL (pre-release item 1) */
-static int srs_own_toplevel(gpointer w) { return GTK_IS_WINDOW(w) && (G_OBJECT_TYPE(w) == GTK_TYPE_WINDOW || GTK_IS_DIALOG(w)); }
 static void quit_srs(void)
 {
     GList *l, *k, *keep = NULL;
     int n = 0;
     l = gtk_window_list_toplevels();
-    for (k = l; k; k = k->next)
-        if (k->data != (gpointer)ctw_window() && srs_own_toplevel(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data))) keep = g_list_prepend(keep, g_object_ref(k->data));
+    for (k = l; k; k = k->next) {
+        if (k->data != (gpointer)ctw_window() && GTK_IS_WINDOW(k->data) && !ctw_own_toplevel(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data)))
+            if (getenv("SRS_TESTING")) fprintf(stderr, "SRS-TEST: quit leaves GTK's own window alone: %s\n", G_OBJECT_TYPE_NAME(k->data));   /* tooltip, popup, tray plug */
+        if (k->data != (gpointer)ctw_window() && ctw_own_toplevel(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data))) keep = g_list_prepend(keep, g_object_ref(k->data));
+    }
     g_list_free(l);
     for (k = keep; k; k = k->next) {
         GtkWidget *w = k->data;
@@ -1566,6 +1566,11 @@ static gboolean script_tick(gpointer d)
         else if (!strcmp(cmd, "wait-quiet")) done = V.quiet == 0;
         else if (!strcmp(cmd, "wait-mce")) done = V.quiet > 0;
         else if (!strcmp(cmd, "wait-file")) done = access(txt, F_OK) == 0;
+        else if (!strcmp(cmd, "wait-tooltip")) {   /* a GtkTooltipWindow is shown (GTK's, not ours): the quit that follows must leave it alone */
+            GList *tl = gtk_window_list_toplevels(), *tk;
+            for (tk = tl; tk; tk = tk->next) if (!strcmp(G_OBJECT_TYPE_NAME(tk->data), "GtkTooltipWindow") && gtk_widget_get_visible(GTK_WIDGET(tk->data))) done = 1;
+            g_list_free(tl);
+        }
         else if (!strcmp(cmd, "wait-banner")) done = V.crash[0] != 0;
         else if (!cpwc_wait(cmd, txt, &done) && !cpwp_wait(cmd, txt, &done)) { fprintf(g_tlog, "script: unknown wait %s\n", cmd); return G_SOURCE_CONTINUE; }
         if (!done && tries++ < secs * 10) { g_tl--; return G_SOURCE_CONTINUE; }
@@ -1609,6 +1614,10 @@ static gboolean script_tick(gpointer d)
     } else if (!strcmp(cmd, "dismiss")) {
         bar_t *b = g_bars && g_bars->len ? g_bars->pdata[0] : NULL;
         if (b) gtk_button_clicked(GTK_BUTTON(b->dismiss));
+    } else if (!strcmp(cmd, "popup")) {   /* a GTK-style popup toplevel (as a menu's): the quit must leave it alone */
+        GtkWidget *pw = gtk_window_new(GTK_WINDOW_POPUP);
+        gtk_window_set_default_size(GTK_WINDOW(pw), 40, 20);
+        gtk_widget_show(pw);
     } else if (!strcmp(cmd, "stall")) g_usleep((gulong)atoi(a1) * 1000);   /* the main loop hangs (M17): no heartbeat tick runs */
     else if (!strcmp(cmd, "close")) { if (ctw_window()) gtk_window_close(GTK_WINDOW(ctw_window())); }   /* as the close button: delete-event first (C's close question, D's handler), then the destroy */
     else if (!strcmp(cmd, "quit")) { fprintf(g_tlog, "script: quit\n"); fflush(g_tlog); quit_srs(); return G_SOURCE_REMOVE; }
