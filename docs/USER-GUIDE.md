@@ -3236,8 +3236,11 @@ address. If the kernel does not say, the card's name decides (gfx12xx, RX 9070 /
 treated as RDNA4 and warned about** (an AMD card, or one whose maker cannot be read) - a needless question is better than a
 missed one. Rusticl, Mesa Clover, other makers' drivers and cards the kernel says are older are not asked; CUDA through ZLUDA
 (which runs on ROCm's HIP: its start is a HIP start) on such a card is held back the same way - SRS knows the CUDA library is
-ZLUDA's from the file alone and tells the card from /sys before ZLUDA is started. With **Carry on anyway** ROCm starts on every
-AMD card in the PC, not only the tested one (that is how ROCm starts). For OpenCL the window looks by starting a small helper program that lists the platforms; if it has not answered after 10 seconds (a stalled OpenCL driver) SRS stops that helper and, because it could not check, **shows the warning as if ROCm on an RDNA4 card were there** - SRS waits up to 10 seconds for the check and the window is greyed meanwhile. On the command line, when you work at a terminal and give no flag, `gpu-compare` and `gpu-burn` ask
+ZLUDA's from the file alone and tells the card from /sys before ZLUDA is started. ROCm's HIP (and ZLUDA) start
+on every AMD card in the PC, not only the tested one, so for them SRS asks whenever **any** AMD card in the PC is RDNA4 (or
+cannot be told) - also when you test another card, such as an integrated GPU - and the question names that card ("ROCm starts
+on every AMD card in the PC, so it would also start on the card at PCI 0000:03:00.0 (RDNA4)"). With **Carry on anyway** ROCm
+starts on every AMD card in the PC. For OpenCL the window looks by starting a small helper program that lists the platforms; if it has not answered after 10 seconds (a stalled OpenCL driver) SRS stops that helper and, because it could not check, **shows the warning as if ROCm on an RDNA4 card were there** - SRS waits up to 10 seconds for the check and the window is greyed meanwhile. On the command line, when you work at a terminal and give no flag, `gpu-compare` and `gpu-burn` ask
 (after their normal start question): type `CARRY ON` to use ROCm, or `SKIP` (or just Enter) to skip ROCm on that card;
 `--yes` does **not** answer this question. Without a terminal (a script, a pipe) they refuse with exit 2 unless you
 pass `--allow-rocm-rdna4` (carry on) or `--skip-rocm-rdna4` (skip ROCm on that card); the earlier names
