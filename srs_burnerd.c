@@ -1368,9 +1368,11 @@ static void print_cpu_agreement(FILE *f)
     int i;
     fprintf(f, "%s  (SRS CO agreement, version %d)\n\n", CPU_AGREEMENT_TITLE, CPU_AGREEMENT_VERSION);
     for (i = 0; cpu_agreement[i].text; i++) { print_wrapped(f, cpu_agreement[i].head, cpu_agreement[i].text); fputc('\n', f); }
-    fprintf(f, "Accepting it here allows SRS's service (srs-burnerd) to change the CPU's Curve Optimizer for the users on its list. It\n"
-               "switches no other program off: stop other tools that change the CPU's settings yourself. Each user accepts it once\n"
-               "more in the window (CO Search, 4.0).\n");
+    /* (release, owner 2026-12-10, D-1 answer b) "the CPU settings this agreement covers" (was: "the CPU's Curve Optimizer"). Acceptance is keyed to
+       the version number only (cpu.conf cpu_agreement = V, SRSDEF.ini "V, date"), so this text changes in place: still version 2 */
+    fprintf(f, "Accepting it here allows SRS's service (srs-burnerd) to change the CPU settings this agreement covers for the users on its\n"
+               "list. It switches no other program off: stop other tools that change the CPU's settings yourself. Each user accepts it\n"
+               "once more in SRS (the CPU Tuning or CO Search window, or sysreport-search cpu-tune agree).\n");
 }
 
 /* the user to allow: --user NAME, else the one who asked through pkexec or sudo */

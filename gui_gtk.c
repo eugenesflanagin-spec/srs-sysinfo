@@ -3775,7 +3775,8 @@ static gpointer rocm_chk_thread(gpointer d)
     g_main_context_wakeup(NULL);
     return NULL;
 }
-/* tests: SRS_TEST_ROCM_NO_THREAD=1 makes the thread start "fail" (the thread is still started and joined, so nothing is left running) */
+/* tests: SRS_TEST_ROCM_NO_THREAD=1 makes the thread start "fail": no thread is started at all (the check returns before g_thread_try_new,
+   as a real failure to create one would), so nothing is left running and the warning shows */
 static int getenv_thread_fail(void) { return getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") && getenv("SRS_TEST_ROCM_NO_THREAD"); }
 static gboolean test_destroy_idle(gpointer w) { gtk_widget_destroy(GTK_WIDGET(w)); return G_SOURCE_REMOVE; }   /* tests only */
 static gboolean test_tab_gone_idle(gpointer w) { g_ptr_array_remove(g_wins, w); return G_SOURCE_REMOVE; }   /* tests only: what on_destroy does to a closed tab */
@@ -8594,8 +8595,10 @@ static GtkWidget *build_cat_page(int cat)
                 "Ctrl+G or the button beside the search. Only reads; changes nothing on the card.", "The _Big Top...", "gputop",
                 "Open The Big Top window (GPU Top)"));
             grid_add3(fb, launcher("CPU Tuning (4.0)", "Live CPU limits (power, current, temperature) and what holds the CPU back, a power and clock chart, "
-                "each core's clock, voltage, temperature and Curve Optimizer, and the machine-check count since boot.",
-                "Only reads; changes nothing on the CPU. Needs the ryzen\x5fsmu driver for the SMU numbers.", "CPU _Tuning...", "cputune",
+                "each core's clock, voltage, temperature and Curve Optimizer, and the machine-check count since boot. It can also change the "
+                "Curve Optimizer, the limits, boost and the highest clock for a while (put back at the end).",
+                "Opening it changes nothing; changes need the CPU agreement and your Apply. Needs the ryzen\x5fsmu driver for the SMU numbers.",
+                "CPU _Tuning...", "cputune",
                 "Open the CPU Tuning window. Nothing is changed by opening it."));
             grid_add3(fb, launcher("Device ID Lookup", "Turn a PCI or USB ID such as 1002:7550 into the maker and product name.",
                 "Ctrl+L. Also: double-click a device line on any page.", "Loo_kup...", "idlookup", "Open the Device ID Lookup window"));
