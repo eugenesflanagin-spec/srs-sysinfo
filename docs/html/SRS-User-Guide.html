@@ -12410,14 +12410,23 @@ real CPU yet.</p>
 <h4 id="user-guide--9273-checks">9.27.3 Checks</h4>
 <p>Four timed CPU checks, one at a time. Pick one (each says what it
 does and how long it takes), press <strong>Start</strong>, and read the
-table. SRS asks first: "This runs a CPU load for about N minutes. Save
-your work first." Closing the CPU Tuning window, or closing, hiding to
-the tray or quitting SRS's main window, during a check asks <strong>Stop
-it</strong> or <strong>Keep running</strong>, and SIGTERM, SIGHUP or
-SIGINT stop it as Stop does (the record says "stopped"). When live CPU
-settings are in effect (a CPU Tuning session holds changed CO values,
-PBO limits, boost, EPP or highest clocks), this report ends with a line
-saying so.</p>
+result. The result comes first in plain words: one headline ("No clock
+stretching on any core.", "Core 7: possible stretching (5.5 % under,
+timed chain only).", "The clock falls from 5,150 MHz with 1 busy core to
+4,850 MHz with 8.") and one line per core or step with its numbers; when
+another program kept the CPU busy it adds "Another program used 35 % of
+the CPU during this check, so these numbers are lower than they should
+be. Run it again when the PC is idle." The table below holds every
+number (its rows grow with the window; a long Details cell ends with
+"..." and shows in full as a tooltip), and <strong>Copy result</strong>
+/ <strong>Save result</strong> give the whole report. SRS asks first:
+"This runs a CPU load for about N minutes. Save your work first."
+Closing the CPU Tuning window, or closing, hiding to the tray or
+quitting SRS's main window, during a check asks <strong>Stop it</strong>
+or <strong>Keep running</strong>, and SIGTERM, SIGHUP or SIGINT stop it
+as Stop does (the record says "stopped"). When live CPU settings are in
+effect (a CPU Tuning session holds changed CO values, PBO limits, boost,
+EPP or highest clocks), this report ends with a line saying so.</p>
 <ul>
 <li><strong>Boost by core count</strong>: 1, 2, 3 ... all cores loaded
 one after another (best core first), 15 s each; a row per step (average
@@ -12435,13 +12444,19 @@ called stretching only when both measures show it. A gap under 1.5 % is
 "no stretching seen", 1.5 % is "possible stretching" (orange), 3 % or
 more is "stretching" (red, often a Curve Optimizer value too far
 negative; nothing is changed). With the effective clock alone (no chain
-result) the most it says is "possible stretching". The
-<strong>Gap</strong> column shows the deciding gap. Where a PM table has
-no confirmed requested clock the verdict is "not measured" (orange),
-never "no stretching seen". (Before the owner's check C-2 the larger gap
-decided; on a 7800X3D at CO -25 that called seven of eight cores
-"possible stretching" although the chain was within 1.1 % of the request
-on every core.)</li>
+result) the most it says is "possible stretching". The requested clock
+is worked out at a 100 MHz base clock and multiplied by the measured
+eCLK; the effective clock is measured and already real MHz (4.0 release
+fix: it was multiplied too, read about 2 % high at eCLK 102 and hid real
+stretching). An effective clock more than 1 % <strong>above</strong> the
+requested clock cannot be right (the two are on different bases): it is
+then not used, the row says so, and the timed chain alone says at most
+"possible stretching". The <strong>Gap</strong> column shows the
+deciding gap. Where a PM table has no confirmed requested clock the
+verdict is "not measured" (orange), never "no stretching seen". (Before
+the owner's check C-2 the larger gap decided; on a 7800X3D at CO -25
+that called seven of eight cores "possible stretching" although the
+chain was within 1.1 % of the request on every core.)</li>
 <li><strong>V/F picture</strong>: each core under light and heavy loads,
 8 s a step; a row and a plot of the voltage the CPU used at each clock
 it reached. It is what the PM table reported, not the SMU's own curve,
@@ -19171,10 +19186,12 @@ makes no sense reads "out of range" and is never used for the
 limiter.</p>
 <p><strong>Clock rule.</strong> The cpufreq "clock now" is measured
 (APERF/MPERF x the TSC rate), so it already includes a raised base clock
-(BCLK or eCLK) and is never scaled. The SMU clocks (effective,
-requested) are worked out by the PM table at a 100 MHz base clock
-(checked on a Ryzen 7 7800X3D, 2026-12-07), so they are multiplied by
-the measured base clock.</p>
+(BCLK or eCLK) and is never scaled. The SMU's requested clock is worked
+out by the PM table at a 100 MHz base clock (checked on a Ryzen 7
+7800X3D, 2026-12-07), so it is multiplied by the measured base clock;
+the SMU's effective clock is measured and already real MHz, so it is
+shown as it is (4.0 release fix: before, it was multiplied too and read
+about 2 % high at eCLK 102).</p>
 <p><strong>The PM table.</strong> Read as your own user through the
 ryzen_smu driver (read-only). When it cannot be read as you, the page
 says "pm_table not readable as this user" and why. In a test run without
