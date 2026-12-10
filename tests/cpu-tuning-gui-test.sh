@@ -332,6 +332,29 @@ quit" SRS_TEST_CTW_PROBE="$PROBE" SRS_TEST_REDACT_OOM=1
     echo amd-pstate-epp >|"$d0"
 else echo "  skip  the Redact test (no host name, or one longer than 17 characters: the probe would not fit the driver name)"; fi
 
+echo "== (release fix) BIOS \"Motherboard\" limits: PPT / TDC / EDC at the raw word 0x447A0001 (1000.00006), Tctl 89 C - numbers, never \"out of range\""
+cp -r "$TMP/pm" "$TMP/pm-mb"
+python3 -I - "$TMP/pm-mb" <<'PY'
+import struct, sys
+f = open(sys.argv[1] + "/pm_table", "r+b")
+for i in (2, 8, 61):
+    f.seek(i * 4); f.write(struct.pack("<I", 0x447A0001))   # the SMU's own "1000" under "Motherboard": one float step above 1000.0
+f.seek(10 * 4); f.write(struct.pack("<f", 89.0))
+f.close()
+PY
+gui mb "$GUI" "wait 2600
+dump
+quit" SRS_RSMU_DIR=$TMP/pm-mb
+sect "$TMP/gui-mb.log" 1 >"$TMP/mb1"
+for kv in "PPT|55.5 W of 1000 W" "TDC|49.0 A of 1000 A" "EDC|72.0 A of 1000 A" "THM|51.0 °C of 89 °C"; do
+    k=${kv%%|*}; want=${kv#*|}
+    t=$(val "$TMP/mb1" "tile $k"); case "$t" in "$want"*) ok "Monitor: $k reads '$t'";; *) bad "Monitor: $k is '$t' (want '$want ...')";; esac
+    grep -q "^ro limits $k: $want" "$TMP/mb1" && ok "  ... the Limits page: $k reads '$want ...'" || bad "  ... the Limits page's $k row: $(grep "^ro limits $k:" "$TMP/mb1")"
+done
+grep -qi "out of range" "$TMP/mb1" && bad "an \"out of range\" in the window: $(grep -i 'out of range' "$TMP/mb1" | head -3)" || ok "no \"out of range\" anywhere in the window"
+t=$(val "$TMP/mb1" held-back)
+case "$t" in "Not held by a power, current or temperature limit"*) ok "Held back by: all four limits read and checked (4 of 4), none near: the green line";; *) bad "Held back by: '$t'";; esac
+
 echo "== task 14: Limits, Curve Optimizer and Profiles (read only)"
 gui ro "$GUI" "wait 1800
 dump

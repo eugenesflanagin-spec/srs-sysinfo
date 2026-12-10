@@ -215,6 +215,27 @@ PY
 out=$(SRS_RSMU_DIR=$TMP/pmnan cli cpu monitor --once --json --pm-index 5,6 </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && jsok "$out" 'd["raw"]["values"][0]["value"] is None and d["raw"]["values"][1]["value"] is None and d["raw"]["values"][0]["bits"] == "0x7FC00000"' "a NaN / infinity in the table: null in --json (still strict JSON), the bits kept" || bad "NaN: exit $rc: $out"
 out=$(SRS_RSMU_DIR=$TMP/pmnan cli cpu monitor --once --pm-index 5 </dev/null 2>&1); has "$out" "not a number" "  ... and in text, said"
+echo "== (release fix) BIOS \"Motherboard\" limits: PPT / TDC / EDC at the raw word 0x447A0001 (1000.00006), Tctl 89 C"
+python3 -I - "$PM" "$TMP/pmmb" <<'PY'
+import shutil, struct, sys
+shutil.copytree(sys.argv[1], sys.argv[2])
+f = open(sys.argv[2] + "/pm_table", "r+b")
+for i in (2, 8, 61):
+    f.seek(i * 4); f.write(struct.pack("<I", 0x447A0001))
+f.seek(10 * 4); f.write(struct.pack("<f", 89.0)); f.close()
+PY
+out=$(SRS_RSMU_DIR=$TMP/pmmb cli cpu monitor --once </dev/null 2>&1); rc=$?
+[ $rc = 0 ] && ok "monitor --once: exit 0" || bad "monitor --once: exit $rc"
+hasnt "$out" "out of range" "  ... no \"out of range\" (the limits read as numbers)"
+for r in "Package power (PPT)" "Current (TDC)" "Peak current (EDC)"; do
+    l=$(grep -F -- "$r " <<<"$out" | head -1)
+    [[ "$l" == *"of 1000 "* && "$l" != *"not read"* && "$l" != *"not known"* ]] && ok "  ... \"$l\"" || bad "  ... the $r row: '$l'"
+done
+has "$out" "of 1000 W" "  ... PPT: of 1000 W"; has "$out" "of 1000 A" "  ... TDC / EDC: of 1000 A"
+hasnt "$out" "1 of 4 read" "  ... Held back by is not \"1 of 4 read\""
+out=$(SRS_RSMU_DIR=$TMP/pmmb cli cpu monitor --once --json </dev/null 2>&1); rc=$?
+[ $rc = 0 ] && jsok "$out" 'all([f for f in d["fields"] if f["key"] == k][0]["state"] == "ok" for k in ("ppt_limit", "tdc_limit", "edc_limit", "thm_limit")) and all(d["use"][k] is not None for k in ("ppt", "tdc", "edc", "thm"))' \
+    "  ... --json: the four limit fields \"ok\" and use.ppt / tdc / edc / thm all numbers (4 of 4)" || bad "--json: exit $rc: $(head -c 400 <<<"$out")"
 echo "== monitor --pm-index sends no SMU message beyond the PM table read (the CO is read only by a plain monitor)"
 for i in 0 1 2 3; do printf '0x00%d00000 -25\n' "$i"; done >"$SMU/fake_co"
 python3 -I "$HERE/fdpass-launch.py" --socket "$SOCK" --file "$R/dev/cpu/0/msr:msr0" -- \
