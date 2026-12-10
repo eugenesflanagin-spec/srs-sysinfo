@@ -190,6 +190,8 @@ finish() {
 gui() { start "$@"; finish "$1"; }
 srs_pid() { pgrep -P "$GPID" | head -1; }   # the window's own process (GPID is the timeout around it)
 blk() { awk -v n="$2" '$0 == "> mark " n {on=1; next} /^> mark /{on=0} on' "$1"; }
+# (release, owner 2026-12-10) the Check this CO result block of a dump: co-status, co-details and the details' further lines
+cores() { sed -n '/^co-status:/,/^co-search-button:/p' "$1" | grep -v '^co-search-button:'; }
 has() { grep -qF -- "$2" "$1" && ok "$3" || { bad "$3 (no '$2')"; sed 's/^/        /' "$1" | head -60; }; }
 hasnt() { grep -qF -- "$2" "$1" && { bad "$3 ('$2' is there)"; sed 's/^/        /' "$1" | head -60; } || ok "$3"; }
 is() { [ "$1" = "$2" ] && ok "$3" || bad "$3 (got \"$1\", want \"$2\")"; }
@@ -435,8 +437,14 @@ has "$TMP/k2" "co-apply: greyed" "  ... Apply is greyed during it"
 has "$TMP/k2" "co-check: greyed" "  ... and Check this CO"
 has "$TMP/k2" "session: open" "  ... the session is open during the run"
 has "$TMP/k3" "co-run: none" "the run ended"
-has "$TMP/k3" "co-status: Check this CO on core 3: clock stretch: core 3 " "the verdict: clock stretch per core"
-has "$TMP/k3" "; Core Cycler Standard: core 3 passed" "  ... then the Core Cycler's verdict"
+has "$TMP/k3" "co-status: Core 3: PASSED - no errors in either test." "the result, verdict first in plain words: \"Core 3: PASSED - no errors in either test.\""
+has "$TMP/k3" "co-details: - Clock stretch check (" "  ... then what the clock stretch check found"
+has "$TMP/k3" "- Core Cycler, Standard set (" "  ... and what the Core Cycler's Standard set found"
+cores "$TMP/k3" | grep -q 'Standard set ([0-9]* s): no errors, no machine checks' && ok "  ... \"no errors, no machine checks\"" || bad "  ... the Core Cycler line: $(cores "$TMP/k3")"
+has "$TMP/k3" "This check did not change your CO values." "  ... and that the check changed no CO value"
+cores "$TMP/k3" | grep -iqE 'fail|ended early|did not start|not started|Finished:' && bad "a PASS shows a failed-sounding word or the Core Cycler's own status line: $(cores "$TMP/k3")" \
+    || ok "  ... a PASS shows no \"fail\", \"ended early\", \"did not start\" and no Core Cycler status line"
+printf '%s\n' "---- PASS (k3)" "$(cores "$TMP/k3")" >>"$TMP/co-wording.txt"
 has "$TMP/k3" "session: open" "the session is still open after the run"
 has "$TMP/k3" "core 3 CO -12" "  ... with core 3 at -12"
 has "$TMP/k3" "co-apply: enabled" "  ... and Apply can be pressed again"
@@ -609,11 +617,15 @@ quit
 EOF
 gui cb SRS_TEST_CYCLER_SECS=1 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
 blk "$TMP/gui-cb.log" b1 >"$TMP/b1"; blk "$TMP/gui-cb.log" b2 >"$TMP/b2"
-has "$TMP/b1" "stopped: Stop was pressed" "Stop check: the run ends, and the line says it was stopped"
+has "$TMP/b1" "co-status: Core 3: STOPPED - Stop was pressed before the Core Cycler part finished, so there is no result for this core." "Stop check: \"Core 3: STOPPED - Stop was pressed ...\", no result"
+cores "$TMP/b1" | grep -q 'PASSED' && bad "  ... a stopped run says PASSED" || ok "  ... never PASSED"
+printf '%s\n' "---- STOPPED (b1)" "$(cores "$TMP/b1")" >>"$TMP/co-wording.txt"
 has "$TMP/b1" "co-run: none" "  ... nothing runs"
 has "$TMP/b1" "session: open" "  ... the session stays open"
 has "$TMP/b1" "core 3 CO -12" "  ... with core 3 at -12"
-has "$TMP/b2" "stopped: Back to BIOS values was pressed" "Back to BIOS values during a run: the run stops and says why"
+has "$TMP/b2" "Core 3: STOPPED - Back to BIOS values was pressed" "Back to BIOS values during a run: \"Core 3: STOPPED - Back to BIOS values was pressed ...\""
+has "$TMP/b2" "Note: your CPU values changed while the check ran" "  ... and the plain note that the values changed during the check"
+printf '%s\n' "---- STOPPED by Back to BIOS values (b2)" "$(cores "$TMP/b2")" >>"$TMP/co-wording.txt"
 has "$TMP/b2" "session: none" "  ... and the session ended"
 grep -q '"state":"stopped"' "$CCREC" 2>/dev/null && ok "  ... the Core Cycler record says stopped" || bad "  ... core-cycler-run.json: $(head -c 200 "$CCREC" 2>/dev/null)"
 is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "  ... every core back at its start value"
@@ -776,8 +788,12 @@ for l in open(sys.argv[1]).read().splitlines():
 PY2
 finish cr
 blk "$TMP/gui-cr.log" r1 >"$TMP/r1"
-has "$TMP/r1" "the Core Cycler part was not started: the clock stretch check found a wrong result or a machine-check error" "a machine-check error in the clock stretch part: the run ends, and the line says why"
-has "$TMP/r1" "machine-check error" "  ... the verdict names the machine-check errors"
+grep -qE '^(co-status: )?Core [0-9]: FAILED - the clock stretch check saw [0-9]+ machine-check errors? on this core\. What to do: raise this core.s CO by 1 or 2 steps toward 0 and check again\.' "$TMP/r1" \
+    && ok "a machine-check error in the clock stretch part: \"Core N: FAILED - the clock stretch check saw N machine-check errors on this core. What to do: ...\"" || bad "the FAILED line: $(cores "$TMP/r1")"
+has "$TMP/r1" "NOT FINISHED - the clock stretch check found no error, but the Core Cycler part was not run: the clock stretch check found an error on another core, so the run ended there." \
+    "  ... the other cores: NOT FINISHED, with the reason"
+cores "$TMP/r1" | grep -q 'PASSED' && bad "  ... a core says PASSED" || ok "  ... no core says PASSED"
+printf '%s\n' "---- FAILED in the clock stretch part (r1)" "$(cores "$TMP/r1")" >>"$TMP/co-wording.txt"
 [ -e "$CCREC" ] && bad "  ... core-cycler-run.json was written: $(head -c 200 "$CCREC")" || ok "  ... the Core Cycler part never started (no record)"
 [ -s "$SRS_TEST_BENCH_LOCK" ] && bad "  ... bench.lock still there" || ok "  ... bench.lock let go"
 
@@ -817,6 +833,41 @@ is "$(cos)" "-10 -10 -10 -10 -10 -10 -10 -10" "  ... the session's start values 
 no_session && ok "  ... no session in status" || bad "  ... a session is still open"
 [ -s "$SRS_TEST_BENCH_LOCK" ] && bad "  ... bench.lock still there: $(cat "$SRS_TEST_BENCH_LOCK")" || ok "  ... bench.lock let go"
 
+echo "== (release, owner 2026-12-10) check-this-co-fail-cycler: a machine-check error in the Core Cycler part: \"Core 3: FAILED\" with what to do"
+fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"
+script cf2 <<EOF
+wait-view 30
+wait-co 30
+pause 1000
+co-tick 3 on
+co-press check
+wait-dialog-title Check this CO 30
+dialog-press Start
+wait-check-phase cycler 90
+touch $TMP/go-cf2
+wait-check-done 120
+pause 1000
+mark f1
+dump
+quit
+EOF
+start cf2 SRS_TEST_CYCLER_SECS=2 SRS_TEST_CPUSEE_SECS=1 SRS_TEST_CYCLER_KMSG=$TMP/cckmsg SRS_TEST_CPUSEE_KMSG=$TMP/ckkmsg
+for _ in $(seq 1 900); do [ -e "$TMP/go-cf2" ] && break; sleep 0.1; done
+python3 -I - "$HERE/fixtures/mce-zen4-mixed.txt" >>"$TMP/cckmsg" <<'PY2'
+import sys
+seq = 0
+for l in open(sys.argv[1]).read().splitlines():
+    if not l or l.startswith("#"): continue
+    print("6,%d,%d,-;%s" % (seq, 1000000 + seq * 1000, l)); seq += 1
+PY2
+finish cf2
+blk "$TMP/gui-cf2.log" f1 >"$TMP/f1"
+has "$TMP/f1" "co-status: Core 3: FAILED - the Core Cycler found a machine-check error" "\"Core 3: FAILED - the Core Cycler found a machine-check error ...\""
+has "$TMP/f1" "What to do: raise this core's CO by 1 or 2 steps toward 0 and check again." "  ... with what to do"
+cores "$TMP/f1" | grep -q 'PASSED' && bad "  ... it says PASSED" || ok "  ... never PASSED"
+printf '%s\n' "---- FAILED in the Core Cycler part (f1)" "$(cores "$TMP/f1")" >>"$TMP/co-wording.txt"
+[ -n "${CW_WORDING_OUT:-}" ] && cp "$TMP/co-wording.txt" "$CW_WORDING_OUT" 2>/dev/null
+
 echo "== check-this-co-ask-yes (M1): another process holds bench.lock; Yes, start it: the run goes on beside it, and its bench.lock line comes back"
 fresh; rm -f "$CCREC" "$CKREC"; : >"$TMP/cckmsg"; : >"$TMP/ckkmsg"; sleep 120 & K=$!
 echo "$K Crypto Benchmark" >|"$SRS_TEST_BENCH_LOCK"
@@ -845,7 +896,7 @@ finish cy
 blk "$TMP/gui-cy.log" y1 >"$TMP/y1"
 [[ "$byl" == *"Check this CO"* ]] && ok "Yes: the run holds bench.lock while it goes" || bad "Yes: bench.lock during the run: '$byl'"
 has "$TMP/gui-cy.out" "SRS-TEST: check this co: begun (bench.lock taken before cpu-check.lock)" "  ... taken after the Yes, before the check's own lock (fix round 2)"
-has "$TMP/y1" "; Core Cycler Standard: core 3 passed" "  ... both parts ran"
+has "$TMP/y1" "co-status: Core 3: PASSED - no errors in either test." "  ... both parts ran: Core 3: PASSED"
 grep -q "^$K Crypto Benchmark" "$SRS_TEST_BENCH_LOCK" && ok "  ... at the end the other process's bench.lock line is back" || bad "  ... bench.lock after the run: $(cat "$SRS_TEST_BENCH_LOCK" 2>/dev/null)"
 unhold; rm -f "$SRS_TEST_BENCH_LOCK"
 
@@ -1426,7 +1477,7 @@ prof-select up
 prof-press apply
 wait-dialog-title Apply profile 30
 dialog-press Apply
-wait-dialog-title Raise a limit above its start value 60
+wait-dialog-title Raise a limit above its start value? 60
 mark c0
 dialog
 dialog-press Raise it
@@ -1504,7 +1555,7 @@ wait-view 30
 pause 1500
 set PPT 120
 press apply-limits
-wait-dialog-title Raise a limit above its start value 60
+wait-dialog-title Raise a limit above its start value? 60
 dialog-press Raise it
 wait-open 60
 pause 1500
@@ -1540,7 +1591,7 @@ pause 1500
 set PPT 120
 set TDC 80
 press apply-limits
-wait-dialog-title Raise a limit above its start value 60
+wait-dialog-title Raise a limit above its start value? 60
 dialog-press Raise it
 wait-note Applied before it stopped 60
 mark r1
@@ -1563,7 +1614,7 @@ wait-view 30
 pause 1500
 set PPT 120
 press apply-limits
-wait-dialog-title Raise a limit above its start value 60
+wait-dialog-title Raise a limit above its start value? 60
 dialog-press Raise it
 wait-open 60
 boost off
@@ -1594,7 +1645,7 @@ wait-view 30
 pause 1500
 set PPT 120
 press apply-limits
-wait-dialog-title Raise a limit above its start value 60
+wait-dialog-title Raise a limit above its start value? 60
 dialog-press Raise it
 wait-open 60
 boost off
@@ -1622,7 +1673,7 @@ wait-view 30
 pause 1500
 set PPT 120
 press apply-limits
-wait-dialog-title Raise a limit above its start value 60
+wait-dialog-title Raise a limit above its start value? 60
 dialog-press Raise it
 wait-open 60
 boost off
@@ -1653,7 +1704,7 @@ wait-view 30
 pause 1500
 set PPT 120
 press apply-limits
-wait-dialog-title Raise a limit above its start value 60
+wait-dialog-title Raise a limit above its start value? 60
 dialog-press Raise it
 wait-open 60
 stall 7000
@@ -1926,7 +1977,7 @@ wait-view 30
 pause 1500
 set PPT 120
 press apply-limits
-wait-dialog-title Raise a limit above its start value 60
+wait-dialog-title Raise a limit above its start value? 60
 dialog-press Raise it
 wait-dialog-title CoolerControl and a higher limit 30
 mark k1
@@ -1954,7 +2005,7 @@ wait-view 30
 pause 1500
 set EDC 160
 press apply-limits
-wait-dialog-title Raise a limit above its start value 30
+wait-dialog-title Raise a limit above its start value? 30
 mark d1
 dialog
 dialog-press Do not raise

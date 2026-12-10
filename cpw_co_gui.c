@@ -39,6 +39,7 @@
 #include "load_terms_gui.h"
 #include "sec.h"
 
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -68,8 +69,17 @@ static struct {
     int took_lock;                /* this run took bench.lock (finish lets go of it only then, and only while it still names this run) */
     int ntick;
     double step_secs;             /* seconds per clock-stretch step (C's default, or its test hook): the question's estimate */
-    char sw[900];                 /* the clock-stretch part's words (status line) */
+    char sw[900];                 /* the clock-stretch part's words (the old one-line verdict; kept for the SRS-TEST log only) */
     char sdet[2400];              /* ... and its details */
+    /* (release, owner 2026-12-10) the result in plain words, verdict first, one line per core: what each part found, per ticked core (k = the
+       core's place in cores[]) */
+    struct { int have, verdict, wrong, mce, did_not_run, stopped_early; double req, work, gap; } st[CT_MAX_CORES];
+    struct { int have, state, mce, temp, failed_load; double after; char why[96]; } cr[CT_MAX_CORES];
+    int st_fault;                 /* the clock-stretch part found a wrong result or a machine-check error (the Core Cycler part did not run) */
+    int cc_ran, cc_errs_checked;  /* the Core Cycler part ran; it could read the kernel log (machine checks checked) */
+    int cc_log_lost, cc_shared, cc_other, cc_late_cut;   /* what makes the Core Cycler's pass less certain (its own verdict's caveats) */
+    char cc_skip[320];            /* why the Core Cycler part did not run ("" = it ran, or the stretch part stopped the run) */
+    gint64 t_st0, t_cc0, t_end;   /* when each part began, when the run ended (monotonic, microseconds) */
     int sev;                      /* 0 fine, 1 orange, 2 red */
     char vals0[400];              /* the values in use when the run began */
     GThread *stopper; int stopper_done;
@@ -305,6 +315,14 @@ static const char *own_bench(void)
     return who;
 }
 
+/* the place of core c in the ticked cores (cores[]), -1 = not ticked */
+static int core_pos(int c)
+{
+    int k;
+    for (k = 0; k < P.n; k++) if (P.cores[k] == c) return k;
+    return -1;
+}
+
 static const char *stretch_word(const cpk_stretch_row *r)
 {
     if (r->did_not_run) return "did not run";
@@ -327,6 +345,14 @@ static int stretch_take(const cpk_status *st)
         l += (size_t)snprintf(P.sw + l, sizeof P.sw - l, "%s core %d %s", i ? "," : "", r[i].core, stretch_word(&r[i]));
         if (r[i].mce > 0 && l < sizeof P.sw) l += (size_t)snprintf(P.sw + l, sizeof P.sw - l, " (%d machine-check error%s)", r[i].mce, r[i].mce == 1 ? "" : "s");
         if (r[i].wrong || r[i].mce > 0) fault = 1;
+        {
+            int k = core_pos(r[i].core);
+            if (k >= 0) {
+                P.st[k].have = 1; P.st[k].verdict = r[i].verdict; P.st[k].wrong = r[i].wrong; P.st[k].mce = r[i].mce;
+                P.st[k].did_not_run = r[i].did_not_run; P.st[k].stopped_early = r[i].stopped_early;
+                P.st[k].req = r[i].req_mhz; P.st[k].work = r[i].work_mhz > 0 ? r[i].work_mhz : r[i].eff_mhz; P.st[k].gap = cpk_stretch_gap(&r[i]);
+            }
+        }
         cpk_stretch_words(&r[i], w, sizeof w);
         snprintf(P.sdet + strlen(P.sdet), sizeof P.sdet - strlen(P.sdet), "%sClock stretch, core %d: %s", P.sdet[0] ? "\n" : "", r[i].core, w);
     }
@@ -338,6 +364,7 @@ static int stretch_take(const cpk_status *st)
     free(r);
     cpk_release_points();   /* M-9: the points are not kept (this page keeps the words) */
     if (fault) P.sev = 2;
+    P.st_fault = fault;
     return fault;
 }
 
@@ -353,6 +380,7 @@ static void cycler_start(void)
     else if (!lg_blocked(LG_CYCLER, why, sizeof why)) why[0] = 0;
     if (why[0]) {
         snprintf(P.sw + strlen(P.sw), sizeof P.sw - strlen(P.sw), "; the Core Cycler part did not start: %s", why);
+        snprintf(P.cc_skip, sizeof P.cc_skip, "%s", why);
         if (P.sev < 1) P.sev = 1;
         finish(NULL);
         return;
@@ -365,6 +393,7 @@ static void cycler_start(void)
         snprintf(q, sizeof q, "%s Start the Core Cycler part anyway?", a);
         if (!cpw_ask_here("Another load is running", q, "No", "Yes, start it") || cpw_closing() || P.stopping) {
             snprintf(P.sw + strlen(P.sw), sizeof P.sw - strlen(P.sw), "; the Core Cycler part was not started (you chose not to run it beside the other load)");
+            snprintf(P.cc_skip, sizeof P.cc_skip, "you chose not to run it beside the other load");
             if (P.sev < 1) P.sev = 1;
             finish(NULL);
             return;
@@ -378,11 +407,14 @@ static void cycler_start(void)
     cc_co_reading(v->co_gen != P.co_gen0 && v->co.state != COS_UNREAD ? &v->co : NULL);   /* A's CO read made for this run, if it has come (no wait) */
     if (cc_start(cfg, why, sizeof why)) {
         snprintf(P.sw + strlen(P.sw), sizeof P.sw - strlen(P.sw), "; the Core Cycler part did not start: %s", why);
+        snprintf(P.cc_skip, sizeof P.cc_skip, "%s", why);
         if (P.sev < 1) P.sev = 1;
         finish(NULL);
         return;
     }
     P.run = RUN_CYCLER;
+    P.cc_ran = 1;
+    P.t_cc0 = g_get_monotonic_time();
 }
 
 static gpointer stopper_main(gpointer d) { (void)d; cc_stop(); g_atomic_int_set(&P.stopper_done, 1); return NULL; }
@@ -404,6 +436,7 @@ static gboolean run_tick(gpointer d)
         if (stretch_take(&st)) {   /* (fix round 1, M2) a wrong result or a machine-check error: the run ends here */
             snprintf(P.sw + strlen(P.sw), sizeof P.sw - strlen(P.sw), "; the Core Cycler part was not started: the clock stretch check found a wrong result or "
                      "a machine-check error, so this CO is not stable");
+            snprintf(P.cc_skip, sizeof P.cc_skip, "the clock stretch check found an error on another core, so the run ended there");
             finish(NULL);
             return G_SOURCE_CONTINUE;
         }
@@ -451,29 +484,164 @@ static void cc_finish(void)
     }
     snprintf(P.sw + strlen(P.sw), sizeof P.sw - strlen(P.sw), "; %s", t);
     snprintf(P.sdet + strlen(P.sdet), sizeof P.sdet - strlen(P.sdet), "%sCore Cycler: %s", P.sdet[0] ? "\n" : "", cs.status);
+    P.cc_errs_checked = cs.errors_checked;
+    P.cc_log_lost = cs.errors_checked && cs.log_lost;
+    P.cc_shared = cs.shared_mce;
+    P.cc_other = cs.other_mce;
+    P.cc_late_cut = cs.late_skipped;
+    for (i = 0; i < cs.nrows; i++) {
+        const cc_row *r = &cs.row[i];
+        int k = core_pos(r->core);
+        if (k < 0) continue;
+        P.cr[k].have = 1; P.cr[k].state = r->state; P.cr[k].mce = r->mce; P.cr[k].temp = r->max_temp_c;
+        P.cr[k].failed_load = r->failed_load; P.cr[k].after = r->failed_after_s;
+        snprintf(P.cr[k].why, sizeof P.cr[k].why, "%s", r->why);
+    }
     if (col == C_RED) P.sev = 2;
     else if (col != C_GREEN && P.sev < 1) P.sev = 1;
     finish(cs.stopped ? (P.stop_why[0] ? P.stop_why : "Stop was pressed") : NULL);
 }
 
+/* a time in plain words: "10 s", "4 min", "1 h 5 min" */
+static void dur_text(char *b, size_t n, double s)
+{
+    long t = s > 0 ? (long)(s + 0.5) : 0;
+    if (t < 90) snprintf(b, n, "%ld s", t);
+    else if (t < 3600) snprintf(b, n, "%ld min", (t + 30) / 60);
+    else snprintf(b, n, "%ld h %ld min", t / 3600, (t % 3600 + 30) / 60);
+}
+static double secs_between(gint64 a, gint64 b) { return a > 0 && b > a ? (double)(b - a) / 1e6 : 0; }
+static void add(char *b, size_t n, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void add(char *b, size_t n, const char *fmt, ...)
+{
+    va_list ap;
+    size_t l = strlen(b);
+    if (l + 1 >= n) return;
+    va_start(ap, fmt);
+    vsnprintf(b + l, n - l, fmt, ap);
+    va_end(ap);
+}
+
+/* (release, owner 2026-12-10: "semi confusing") the result in plain words, verdict first, one line per core, in P.status; what each test found in
+   P.details. A PASS never shows "failed", "ended early", "did not start" or the Core Cycler's own status line. stopped: why the run was stopped,
+   or NULL */
+static void compose(const char *stopped)
+{
+    char st_d[40], cc_d[40], what[400];
+    int k, multi = P.n > 1, npass = 0, nm = 0;
+    gint64 st_end = P.t_cc0 ? P.t_cc0 : P.t_end;
+    dur_text(st_d, sizeof st_d, secs_between(P.t_st0, st_end) / (P.n > 1 ? P.n : 1));   /* one core at a time: each core's share */
+    dur_text(cc_d, sizeof cc_d, secs_between(P.t_cc0, P.t_end));
+    P.status[0] = P.details[0] = 0;
+    for (k = 0; k < P.n; k++) {
+        int c = P.cores[k], st_ok, st_fail, cc_pass, cc_fail;
+        st_fail = P.st[k].have && (P.st[k].wrong || P.st[k].mce > 0);
+        st_ok = P.st[k].have && !st_fail && !P.st[k].did_not_run && !P.st[k].stopped_early;
+        cc_pass = P.cr[k].have && P.cr[k].state == CC_PASS;
+        cc_fail = P.cr[k].have && P.cr[k].state == CC_FAIL;
+        what[0] = 0;
+        /* the verdict line */
+        if (st_fail || cc_fail) {
+            if (st_fail && P.st[k].wrong) snprintf(what, sizeof what, "the clock stretch check got no answer from its timed load on this core");
+            else if (st_fail) snprintf(what, sizeof what, "the clock stretch check saw %d machine-check error%s on this core", P.st[k].mce, P.st[k].mce == 1 ? "" : "s");
+            else {
+                snprintf(what, sizeof what, "the Core Cycler found %s%s", P.cr[k].why[0] ? "a " : "an error", P.cr[k].why);
+                if (P.cr[k].failed_load >= 0 && P.cr[k].failed_load < CL_N) add(what, sizeof what, " in its %s load", cl_name[P.cr[k].failed_load]);
+                if (P.cr[k].after >= 1) { char t[40]; dur_text(t, sizeof t, P.cr[k].after); add(what, sizeof what, " after %s", t); }
+                else if (P.cr[k].after >= 0) add(what, sizeof what, " in its first second");
+            }
+            add(P.status, sizeof P.status, "%sCore %d: FAILED - %s. What to do: raise this core's CO by 1 or 2 steps toward 0 and check again.",
+                P.status[0] ? "\n" : "", c, what);
+        } else if (st_ok && cc_pass) {
+            npass++;
+            if (P.st[k].verdict == CPK_NOT_MEASURED) nm++;
+            if (P.st[k].verdict == CPK_STRETCH_SEEN)
+                add(P.status, sizeof P.status, "%sCore %d: PASSED, with a note - no errors in either test, but the core ran %.1f %% below the clock it asked "
+                    "for (clock stretching), a sign its CO may be a little too low.", P.status[0] ? "\n" : "", c, P.st[k].gap > 0 ? P.st[k].gap : 0);
+            else if (P.st[k].verdict == CPK_MAYBE_STRETCH)
+                add(P.status, sizeof P.status, "%sCore %d: PASSED, with a note - no errors in either test; the clock stretch check saw possible clock stretching "
+                    "(%.1f %%).", P.status[0] ? "\n" : "", c, P.st[k].gap > 0 ? P.st[k].gap : 0);
+            else add(P.status, sizeof P.status, "%sCore %d: PASSED - no errors in either test.", P.status[0] ? "\n" : "", c);
+        } else if (stopped) {
+            add(P.status, sizeof P.status, "%sCore %d: STOPPED - %s before %s finished, so there is no result for this core.", P.status[0] ? "\n" : "", c,
+                stopped, P.cc_ran ? "the Core Cycler part" : "the clock stretch check");
+        } else if (st_ok && !P.cc_ran) {
+            add(P.status, sizeof P.status, "%sCore %d: NOT FINISHED - the clock stretch check found no error, but the Core Cycler part was not run: %s.",
+                P.status[0] ? "\n" : "", c, P.cc_skip[0] ? P.cc_skip : "SRS could not start it");
+        } else if (P.cr[k].have && P.cr[k].state == CC_SKIP) {
+            add(P.status, sizeof P.status, "%sCore %d: NOT FINISHED - the Core Cycler skipped this core: %s.", P.status[0] ? "\n" : "", c,
+                P.cr[k].why[0] ? P.cr[k].why : "it could not be loaded");
+        } else {
+            add(P.status, sizeof P.status, "%sCore %d: NO RESULT - %s.", P.status[0] ? "\n" : "", c,
+                P.st[k].have && P.st[k].did_not_run ? "the clock stretch check could not run on this core" : "the check did not finish on this core");
+        }
+        /* the details: what each test found (with several cores, each line names its core) */
+        if (P.st[k].have && !P.st[k].did_not_run) {
+            char ln[600] = "";
+            if (P.st[k].wrong) add(ln, sizeof ln, "its timed load stopped answering (a wrong result).");
+            else if (P.st[k].stopped_early) add(ln, sizeof ln, "stopped before the end of this core's step.");
+            else {
+                if (P.st[k].verdict == CPK_NO_STRETCH) add(ln, sizeof ln, "the core ran at full speed");
+                else if (P.st[k].verdict == CPK_MAYBE_STRETCH) add(ln, sizeof ln, "possible clock stretching (%.1f %% below the clock asked for)", P.st[k].gap);
+                else if (P.st[k].verdict == CPK_STRETCH_SEEN) add(ln, sizeof ln, "clock stretching: the core ran %.1f %% below the clock asked for", P.st[k].gap);
+                else add(ln, sizeof ln, "clock stretching could not be measured on this CPU (no confirmed requested clock)");
+                if (P.st[k].verdict != CPK_NOT_MEASURED && P.st[k].req > 0 && P.st[k].work > 0)
+                    add(ln, sizeof ln, " (%.0f MHz asked, %.0f MHz worked)", P.st[k].req, P.st[k].work);
+                if (P.st[k].mce > 0) add(ln, sizeof ln, "; %d machine-check error%s.", P.st[k].mce, P.st[k].mce == 1 ? "" : "s");
+                else add(ln, sizeof ln, "%s", P.st[k].mce == 0 ? "; no machine checks." : ".");
+            }
+            if (multi) add(P.details, sizeof P.details, "%s- Core %d, clock stretch check (%s): %s", P.details[0] ? "\n" : "", c, st_d, ln);
+            else add(P.details, sizeof P.details, "%s- Clock stretch check (%s): %s", P.details[0] ? "\n" : "", st_d, ln);
+        }
+        if (P.cr[k].have) {
+            char ln[600] = "";
+            if (P.cr[k].state == CC_PASS) {
+                add(ln, sizeof ln, "no errors");
+                if (!P.cc_errs_checked) add(ln, sizeof ln, ", machine checks not checked (the kernel log could not be read)");
+                else if (!P.cr[k].mce) add(ln, sizeof ln, ", no machine checks");
+                if (P.cr[k].temp >= 0) add(ln, sizeof ln, ", highest %d \u00b0C", P.cr[k].temp);
+                add(ln, sizeof ln, ".");
+            } else if (P.cr[k].state == CC_FAIL) add(ln, sizeof ln, "%s.", what[0] ? what : "an error");
+            else if (P.cr[k].state == CC_SKIP) add(ln, sizeof ln, "skipped (%s).", P.cr[k].why[0] ? P.cr[k].why : "not run");
+            else add(ln, sizeof ln, "not finished%s%s%s.", P.cr[k].why[0] ? " (" : "", P.cr[k].why, P.cr[k].why[0] ? ")" : "");
+            if (multi) add(P.details, sizeof P.details, "%s- Core %d, Core Cycler, Standard set (%s): %s", P.details[0] ? "\n" : "", c, cc_d, ln);
+            else add(P.details, sizeof P.details, "%s- Core Cycler, Standard set (%s): %s", P.details[0] ? "\n" : "", cc_d, ln);
+        }
+    }
+    {   /* (a PASS that is not green says why, in plain words: the Core Cycler's caveats, and a clock stretch check that could not measure) */
+        if (npass) {
+            if (nm) add(P.status, sizeof P.status, "\nNote: clock stretching could not be measured on this CPU (no confirmed requested clock), so the clock "
+                        "stretch check looked for errors only.");
+            if (P.cc_ran && !P.cc_errs_checked) add(P.status, sizeof P.status, "\nNote: machine-check errors could not be checked (the kernel log "
+                                                    "could not be read), so a pass is less certain.");
+            if (P.cc_log_lost) add(P.status, sizeof P.status, "\nNote: some kernel log lines were lost, so an error may have been missed.");
+            if (P.cc_shared) add(P.status, sizeof P.status, "\nNote: %d machine-check error%s could not be tied to a core, so a pass is less certain.",
+                                 P.cc_shared, P.cc_shared == 1 ? "" : "s");
+            if (P.cc_other) add(P.status, sizeof P.status, "\nNote: %d machine-check error%s came from cores not in this check.", P.cc_other,
+                                P.cc_other == 1 ? "" : "s");
+            if (P.cc_late_cut) add(P.status, sizeof P.status, "\nNote: the wait for errors the kernel reports late was cut short, so an error may "
+                                   "still show up later.");
+        }
+    }
+    if (!P.n) snprintf(P.status, sizeof P.status, "Check this CO: nothing ran.");
+    if (P.details[0]) add(P.details, sizeof P.details, "\nThis check did not change your CO values.");
+}
+
 /* the run is over (stopped: why, or NULL): bench.lock let go, the words on the page */
 static void finish(const char *stopped)
 {
-    char now[400], list[200] = "";
-    int i;
-    if (testing()) fprintf(stderr, "SRS-TEST: check this co: over\n");
+    char now[400];
+    if (testing()) fprintf(stderr, "SRS-TEST: check this co: over (%s)\n", P.sw);
     tick_remove();
     lock_let_go();
     cpw_check_running(0);
-    for (i = 0; i < P.n; i++) snprintf(list + strlen(list), sizeof list - strlen(list), "%s%d", i ? (i == P.n - 1 ? " and " : ", ") : "", P.cores[i]);
-    snprintf(P.status, sizeof P.status, "Check this CO on core%s %s: %s%s%s.%s", P.n == 1 ? "" : "s", list, P.sw[0] ? P.sw : "nothing ran",
-             stopped ? "; stopped: " : "", stopped ? stopped : "", P.sdet[0] ? " Details below." : "");
+    P.t_end = g_get_monotonic_time();
+    compose(stopped);
     vals_text(now, sizeof now);
     if (strcmp(now, P.vals0))
-        snprintf(P.status + strlen(P.status), sizeof P.status - strlen(P.status), " The CPU's values changed during the check (a change, Back to BIOS values, or the "
-                 "session ended), so the result may not be for the values you set.");
+        add(P.status, sizeof P.status, "\nNote: your CPU values changed while the check ran (you applied a change, pressed Back to BIOS values, or the session "
+            "ended), so this result may not be for the values you set.");
     if (stopped && P.sev < 1) P.sev = 1;
-    snprintf(P.details, sizeof P.details, "%s", P.sdet);
     P.run = RUN_NONE;
     P.stopping = 0;
     P.stop_why[0] = 0;
@@ -598,7 +766,12 @@ static void on_check(GtkButton *b, gpointer d)
     P.had_run = 1;
     if (!c.asked) P.asked_pid = 0;
     P.stopping = 0;
-    P.stop_why[0] = P.sw[0] = P.sdet[0] = P.details[0] = 0;
+    P.stop_why[0] = P.sw[0] = P.sdet[0] = P.details[0] = P.cc_skip[0] = 0;
+    memset(P.st, 0, sizeof P.st);
+    memset(P.cr, 0, sizeof P.cr);
+    P.st_fault = P.cc_ran = P.cc_errs_checked = P.cc_log_lost = P.cc_shared = P.cc_other = P.cc_late_cut = 0;
+    P.t_st0 = g_get_monotonic_time();
+    P.t_cc0 = P.t_end = 0;
     P.sev = 0;
     P.n = c.ncores;
     memcpy(P.cores, c.cores, sizeof P.cores);

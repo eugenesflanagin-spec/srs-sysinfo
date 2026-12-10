@@ -6701,7 +6701,7 @@ another window or command holds live changes. Back to BIOS values is never greye
 2. then the **Core Cycler's Standard** set (9.24), about 6 minutes a core.
 
 SRS asks first and says how long it takes. SRS starts the two checks itself, from this page (4.0), not through the Start buttons of the Checks tab or the Core Cycler tab. So
-the results are kept on this page ("Details below."), not on those tabs. Quitting SRS from its main window during the run does not
+the results are kept on this page, not on those tabs. Quitting SRS from its main window during the run does not
 ask: the run is stopped and its record says "stopped". Like every stress test, it needs the load test terms agreed (Options > Load test terms...);
 without them it shows the terms and starts nothing. It writes no CPU setting, and a live session stays open the whole time (its "still
 here" message keeps going). The Core Cycler part starts the moment the clock stretch part ends, so another load cannot slip in between.
@@ -6717,9 +6717,29 @@ part does not start. While it runs:
 - closing the window, quitting SRS, SIGTERM, SIGHUP and SIGINT stop it, and its record says "stopped". Then the start values come back.
 - **Back to BIOS values** stops it too: the values it was testing are going.
 
-SRS holds the benchmark lock for the whole run, so no other SRS load can start in between. The result is on the page: the clock-stretch verdict of each core ("no stretching seen", "possible stretching", "stretching" or "not
-measured"), then the Core Cycler's ("core 3 passed", or "FAILED" with the reason), with the details below. A run whose values changed
-while it ran says so. Check this CO is greyed, with the reason, while another load that a CPU check cannot run beside is going (a CO
+SRS holds the benchmark lock for the whole run, so no other SRS load can start in between.
+
+**The result** is on the page, verdict first, one line per core, and under it what each test found:
+
+```
+Core 7: PASSED - no errors in either test.
+ - Clock stretch check (10 s): the core ran at full speed (5149 MHz asked, 5107 MHz worked); no machine checks.
+ - Core Cycler, Standard set (6 min): no errors, no machine checks, highest 65 °C.
+ This check did not change your CO values.
+```
+
+- **PASSED**: neither test found an error. "PASSED, with a note" adds that the clock stretch check saw the core run below the clock it
+  asked for (clock stretching), a sign its CO may be a little too low. A **Note:** line under a pass says what makes it less certain:
+  clock stretching could not be measured on this CPU, machine-check errors could not be checked or could not be tied to a core, or the
+  wait for errors the kernel reports late was cut short.
+- **FAILED**: which test found what, and after how long, for example "the Core Cycler found a wrong result in its AVX2 load after 42 s".
+  What to do: raise this core's CO by 1 or 2 steps toward 0 and check again.
+- **STOPPED**: the run was stopped (Stop check, Back to BIOS values, the window closed, SRS quit) before the core had its result.
+- **NOT FINISHED**: the clock stretch check found no error, but the Core Cycler part was not run (the reason is given, for example
+  another load you chose not to run it beside).
+
+If your CPU values changed while the check ran (a change, Back to BIOS values, or the session ended), a note under the result says so:
+the result may not be for the values you set. Check this CO is greyed, with the reason, while another load that a CPU check cannot run beside is going (a CO
 search, Memory Test, the Core Cycler ...). It does not start beside a benchmark that runs in this SRS window.
 
 #### 9.27.6 Profiles
