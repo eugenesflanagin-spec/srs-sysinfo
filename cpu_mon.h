@@ -6,8 +6,9 @@
  * the limiter rule (R-j) names what holds the CPU back. No MSR is read here (MSRs are on demand only, never in a loop).
  *
  * Clock basis (Task 1 item 5): scaling_cur_freq is APERF/MPERF x the measured TSC rate, so it already includes the base
- * clock and is never scaled. The SMU (PM table) clocks are on a 100 MHz basis (decided at C-1 on a 7800X3D,
- * 2026-12-07: cpm_sample.pm_clk_100 = 1), so they are multiplied by cpu_clock_ratio().
+ * clock and is never scaled. The SMU's requested clock (PM table 317+i) is on a 100 MHz basis (decided at C-1 on a 7800X3D,
+ * 2026-12-07: cpm_sample.pm_clk_100 = 1), so it is multiplied by cpu_clock_ratio(); the SMU's effective clock (325+i) is measured
+ * and already real MHz, never multiplied (release fix 2026-12-10, C11: cpmc_per_100).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_CPU_MON_H
@@ -35,7 +36,7 @@ typedef struct {
     double use[4];                      /* PPT TDC EDC THM use %, -1 = not known */
     int limiter;                        /* CPM_LIM_* */
     double tctl;                        /* k10temp Tctl in degrees C, -1 = not found (the THM limit applies to Tctl) */
-    int pm_clk_100;                     /* 1 = the PM clocks are on a 100 MHz basis (decided at C-1: 1) */
+    int pm_clk_100;                     /* 1 = the PM requested clock is on a 100 MHz basis (decided at C-1: 1); see cpmc_per_100 */
     double limit_value[4], limit_limit[4];   /* the value / limit each use came from (-1 = not read), for "142 of 142 W" */
     double pm_age_s;                    /* PLATYPUS: the PM table's age (0 = read for this sample; > 0 = the limiter's cached table
                                            of that many seconds ago); -1 = no table */
@@ -68,6 +69,9 @@ const char *cpm_limiter_word(int lim);
 const char *cpm_limiter_state(const cpm_sample *s, char *b, size_t n);
 /* the PM column cpmc of core k as real MHz as shown (the clock columns, CPMC_CLK_EFF and CPMC_CLK_REQ; a resting core, a bad state: -1) */
 double cpm_core_mhz(const cpm_sample *s, int cpmc, int k);
+/* 1 = that per-core PM clock is worked out at a 100 MHz base clock and is multiplied by the eCLK ratio (CPMC_CLK_REQ); 0 = it is
+   already real MHz (CPMC_CLK_EFF, measured). The one place the basis is decided */
+int cpmc_per_100(int cpmc);
 struct srs_out; struct cs_read_s;
 /* the [cpu-monitor] page; co: the CO read (NULL = none shown) */
 void   cpm_render_monitor(struct srs_out *o, const cpm_sample *s, const struct cs_read_s *co);

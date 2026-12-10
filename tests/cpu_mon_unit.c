@@ -180,6 +180,22 @@ static void t_cpm_held_back(void)
     CHECK(cpm_held_back_with(&s, 0, b, sizeof b) == CPM_HELD_CLEAN, "t_cpm_held_back: a full read stays clean on the real rows");
 }
 
+/* (release fix 2026-12-10, C11) the owner's raw PM floats at eCLK 102 (ratio 1.0197): raw 317 = 5.0499, raw 325 = 5.1579, the real clock
+   5151 (scaling_cur_freq, perf). Both clocks must come out within 0.5 % of it and of each other (the bug showed the effective clock at 5260) */
+static void t_cpm_eclk_raw_c11(void)
+{
+    static cpm_sample s;
+    double e, q;
+    memset(&s, 0, sizeof s);
+    s.pm_ok = 1; s.ratio = 1.0197; s.pm_clk_100 = 1;
+    s.pm.chave[CPMC_CLK_REQ][0] = s.pm.chave[CPMC_CLK_EFF][0] = CPM_OK;
+    s.pm.c[CPMC_CLK_REQ][0] = 5.0499f; s.pm.c[CPMC_CLK_EFF][0] = 5.1579f;
+    e = cpm_core_mhz(&s, CPMC_CLK_EFF, 0); q = cpm_core_mhz(&s, CPMC_CLK_REQ, 0);
+    CHECK(fabs(e / 5151.0 - 1) < 0.005, "t_cpm_eclk_raw_c11: the effective clock is within 0.5 % of the real 5151 MHz (was 5260)");
+    CHECK(fabs(q / 5151.0 - 1) < 0.005, "t_cpm_eclk_raw_c11: the requested clock is within 0.5 % of the real 5151 MHz");
+    CHECK(fabs(e / q - 1) < 0.005, "t_cpm_eclk_raw_c11: the two are within 0.5 % of each other on a busy core");
+}
+
 static void t_cpm_eclk(void)
 {
     cpm_sample s;
@@ -193,10 +209,15 @@ static void t_cpm_eclk(void)
     s.pm_clk_100 = 0;
     CHECK(NEAR(cpm_core_mhz(&s, CPMC_CLK_EFF, 0), 5000.0), "t_cpm_eclk: pm_clk_100 = 0 shows the table's figure as it is");
     cpm_sample_read(pmd, root, &s);
-    CHECK(s.pm_clk_100 == 1 && NEAR(cpm_core_mhz(&s, CPMC_CLK_EFF, 0), 4680.0), "t_cpm_eclk: C-1 decided the PM clock is 100 MHz based: a sample has pm_clk_100 = 1 and index 325's 4.5 GHz shows x 1.04 = 4680 MHz");
+    CHECK(s.pm_clk_100 == 1 && NEAR(cpm_core_mhz(&s, CPMC_CLK_EFF, 0), 4500.0), "t_cpm_eclk: (release fix C11) index 325, the effective clock, is measured and already real MHz: 4.5 GHz shows 4500 MHz at eCLK 104 (never x 1.04)");
+    s.pm.chave[CPMC_CLK_REQ][0] = CPM_OK; s.pm.c[CPMC_CLK_REQ][0] = 4.5;
+    CHECK(NEAR(cpm_core_mhz(&s, CPMC_CLK_REQ, 0), 4680.0), "t_cpm_eclk: index 317, the requested clock, is on the 100 MHz basis (C-1): 4.5 GHz shows x 1.04 = 4680 MHz");
     s.pm.chave[CPMC_CLK_EFF][0] = CPM_OK; s.pm.c[CPMC_CLK_EFF][0] = 5.0;
+    s.pm.c[CPMC_CLK_REQ][0] = 5.0;
     s.pm_clk_100 = 1;
-    CHECK(NEAR(cpm_core_mhz(&s, CPMC_CLK_EFF, 0), 5200.0), "t_cpm_eclk: a 100-MHz-basis figure of 5.0 GHz is shown x 1.04 = 5200 MHz");
+    CHECK(NEAR(cpm_core_mhz(&s, CPMC_CLK_REQ, 0), 5200.0) && NEAR(cpm_core_mhz(&s, CPMC_CLK_EFF, 0), 5000.0),
+          "t_cpm_eclk: 5.0 GHz: the requested clock x 1.04 = 5200 MHz, the effective clock as it is, 5000 MHz");
+    CHECK(cpmc_per_100(CPMC_CLK_REQ) == 1 && cpmc_per_100(CPMC_CLK_EFF) == 0, "t_cpm_eclk: the basis is per field (cpmc_per_100: requested 1, effective 0)");
     s.pm.c[CPMC_CLK_EFF][0] = 0.0;
     CHECK(cpm_core_mhz(&s, CPMC_CLK_EFF, 0) < 0, "t_cpm_eclk: a resting core (0) has no clock");
     CHECK(cpm_core_mhz(&s, CPMC_VOLT, 0) < 0, "t_cpm_eclk: only the effective clock column has MHz");
@@ -405,7 +426,7 @@ static void t_cpm_json_shape(void)
     v = tj_key(j, "cores");
     CHECK(v && tj_at(v, 2) && !tj_at(v, 3), "t_cpm_json_shape: cores[] has 3 elements");
     v = tj_key(tj_at(tj_key(j, "cores"), 0), "mhz");
-    CHECK(v && tj_num(v, &n) && n == 4680, "t_cpm_json_shape: cores[0].mhz = 4680 (index 325 = 4.5 GHz x the 100 MHz basis x eCLK 1.04; C-1)");
+    CHECK(v && tj_num(v, &n) && n == 4500, "t_cpm_json_shape: cores[0].mhz = 4500 (index 325 = 4.5 GHz, the effective clock, already real MHz: release fix C11)");
     v = tj_key(tj_at(tj_key(j, "fields"), 0), "checked");
     CHECK(v != NULL, "t_cpm_json_shape: fields[0].checked");
     v = tj_key(tj_at(tj_key(j, "fields"), 3), "state");
@@ -428,6 +449,7 @@ int main(void)
     t_cpm_limiter();
     t_cpm_held_back();
     t_cpm_eclk();
+    t_cpm_eclk_raw_c11();
     t_cpm_unchecked_mark();
     t_cpm_provisional_not_read();
     t_cpm_thm_from_tctl();

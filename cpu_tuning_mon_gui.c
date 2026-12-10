@@ -7,8 +7,9 @@
  * a minute, never while another SMU program runs).
  *
  * Never shown as clean or green: an unread PM table, a provisional row ("not read (waits for a check on a real CPU)"), a field not
- * checked on a real CPU yet (grey), a kernel log that was not read, lost, wrapped or trimmed. The PM clock is on a 100 MHz basis
- * (checked on a Ryzen 7 7800X3D, C-1) and is multiplied by the measured eCLK ratio.
+ * checked on a real CPU yet (grey), a kernel log that was not read, lost, wrapped or trimmed. The PM requested clock is on a 100 MHz
+ * basis (checked on a Ryzen 7 7800X3D, C-1) and is multiplied by the measured eCLK ratio; the PM effective clock is already real MHz
+ * (release fix C11: cpmc_per_100).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
@@ -530,7 +531,7 @@ GtkWidget *ctwm_monitor_page(void)
     g_signal_connect(M.chart, "draw", G_CALLBACK(chart_draw), NULL);
     gtk_box_pack_start(GTK_BOX(box), M.chart, TRUE, TRUE, 0);
     cap = lbl("The last 600 readings (10 minutes). Power is the package power (PPT) in watts; the clock is the average of the cores that were not resting, "
-              "as the SMU table gives it, worked out at a 100 MHz base clock and multiplied by the measured base clock (eCLK). "
+              "the effective clock as the SMU table measures it (already real MHz, whatever the base clock). "
               "Without the SMU table the cpufreq clock is drawn instead.", "dim-label");
     gtk_label_set_line_wrap(GTK_LABEL(cap), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(cap), 100);

@@ -3,6 +3,7 @@ Release fixes (4.0): found by the hands-on test on a Ryzen 7 7800X3D and by the 
 ### Fixed
 
 - **PPT, TDC and EDC limits under the BIOS "Motherboard" setting.** The SMU stores those 1000 W / 1000 A limits as 1000.00006 (the float word `0x447A0001`, one step above 1000), and SRS took that as out of range: `cpu-tune status` said "PPT not read, TDC not read, EDC not read", the CPU monitor and the CPU Tuning window said "out of range", and a CPU session had no limits part ("limits-unreadable"). A limit row now accepts up to 0.01 above its top (every view rounds to whole watts and amperes); 1000.5 stays out of range.
+- **The SMU's effective clock read about 2 % high at eCLK 102** (4 % at eCLK 104). Only the requested clock (PM table 317+i) is worked out at a 100 MHz base clock and needs the eCLK factor; the effective clock (325+i) is measured and already real MHz, but SRS multiplied both. So the clock stretch check could not see stretching below about 3.5 % (its effective-clock gap was clamped to 0), "reaches X of Y MHz" said 102 %, and Boost, V/F, Efficiency, the CPU Tuning monitor's effective clock and `cpu monitor` were overstated. Fixed (the basis is now per field), with a backstop: an effective clock more than 1 % above the requested clock is not used (the row says so), and the timed chain alone then says at most "possible stretching".
 - The CPU Tuning launcher on the Tools page no longer says "Only reads; changes nothing on the CPU": opening the window changes nothing, and changes need the CPU agreement and your Apply.
 
 ### Changed

@@ -157,7 +157,9 @@ enum { CPK_NO_STRETCH, CPK_MAYBE_STRETCH, CPK_STRETCH_SEEN, CPK_NOT_MEASURED };
 enum { CPK_SRC_NONE, CPK_SRC_PM, CPK_SRC_CPUFREQ, CPK_SRC_MIXED };   /* MIXED: a step with readings of both */
 typedef struct { int core; double req_mhz, eff_mhz, work_mhz, rep_mhz, gap_a, gap_b, target_mhz, best_mhz; int verdict, mce;
                  int wrong, did_not_run, stopped_early, mce_missed, mce_boundary, eff_src,
-                 best_src, pm_clk_100; double ratio; } cpk_stretch_row;   /* best_src: where best_mhz came from; ratio / pm_clk_100: the eCLK
+                 best_src, pm_clk_100; double ratio;
+                 int eff_unusable; double eff_over_pct; } cpk_stretch_row;   /* eff_unusable: (C11 rule) the effective clock read eff_over_pct % above the
+                 requested clock (> 1 %), so measure (a) was not used and the chain alone gives at most "possible stretching" */   /* best_src: where best_mhz came from; ratio / pm_clk_100: the eCLK
                  ratio and whether the PM clock is known to be 100 MHz based (the basis the frequency % and gap (b) rest on) */
 /* -1 = that measure missing. C-2 (the owner's check, 2026-12-07): each measure is an upper bound on the stretching (the effective
    clock 325+i counts the time the core slept, the chain the time another program took the core), so the SMALLER known gap decides:

@@ -928,7 +928,7 @@ static void sp(cpk_point *p, int step, int b, double eff, int cur, double req, d
     if (eff > 0) {
         p->s.pm_ok = 1;
         p->s.pm.chave[CPMC_CLK_EFF][b] = CPM_OK;
-        p->s.pm.c[CPMC_CLK_EFF][b] = eff / 1000.0 / (clk100 && ratio > 0 ? ratio : 1.0);   /* so cpm_core_mhz gives eff back */
+        p->s.pm.c[CPMC_CLK_EFF][b] = eff / 1000.0;   /* (release fix C11) the effective clock is real MHz in the table: never divided by the ratio */
     }
 }
 
@@ -947,6 +947,46 @@ static void t_stretch_verdicts(void)
     CHECK(cpk_stretch_verdict(0.5, 3.5) == CPK_NO_STRETCH && cpk_stretch_verdict(2.0, 0.1) == CPK_NO_STRETCH, "t_stretch_verdicts: both measures known: the smaller gap decides (one measure alone is not agreement)");
     CHECK(cpk_stretch_verdict(2.3, 1.6) == CPK_MAYBE_STRETCH && cpk_stretch_verdict(4.0, 3.1) == CPK_STRETCH_SEEN, "t_stretch_verdicts: both above an edge: that verdict");
     CHECK(cpk_stretch_verdict(0, -1) == CPK_NO_STRETCH && cpk_stretch_verdict(-1, 0) == CPK_NO_STRETCH, "t_stretch_verdicts: a gap of 0 is a measure, not a missing one");
+}
+
+/* (release fix 2026-12-10, C11) the owner's raw PM floats at eCLK 102 (run B of the debug report): raw 317 = 5.0499, raw 325 = 5.1579, real
+   clock 5151, chain 5124, target 5153. The effective clock goes in as the table holds it (real MHz), the request as req_mhz_of gives it
+   (317 x 1000 x 1.0197); never built by dividing by the ratio */
+static void st_raw(cpk_point *p, double eff, double chain)
+{
+    double ratio = 1.0197, req = 5.0499 * 1000.0 * ratio;
+    sp(&p[0], 1, 1, eff, 5151, req, ratio, 1); sp(&p[1], 1, 1, eff, 5151, req, ratio, 1);
+    p[0].target_mhz[1] = p[1].target_mhz[1] = 5153;
+    sp(&p[2], 1, 1, 0, 900, req, ratio, 1);
+    p[2].load = -1; p[2].work_mhz[1] = chain;
+}
+static void t_stretch_eclk_raw_c11(void)
+{
+    cpk_point p[4];
+    cpk_stretch_row r[2];
+    char w[1200];
+    int n;
+    st_raw(p, 5.1579 * 1000.0, 5124);
+    n = cpk_stretch_rows(p, 3, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(n == 1 && r[0].verdict == CPK_NO_STRETCH && !r[0].eff_unusable && r[0].gap_a >= 0 && r[0].gap_a < 0.5,
+          "t_stretch_eclk_raw_c11: the owner's idle-ish run: no stretching, the effective clock is used (0.2 % above the request is no stretching)");
+    CHECK(strstr(w, "reaches 5,158 of 5,153 MHz") != NULL, "t_stretch_eclk_raw_c11: \"reaches 5,158 of 5,153 MHz\" (the real clock; was 5,260 x the ratio)");
+    st_raw(p, 5.0499 * 1000.0 * 1.0197 * 0.97, 4995);   /* a real 3 % stretch: both measures show it */
+    n = cpk_stretch_rows(p, 3, r, 2);
+    CHECK(n == 1 && r[0].verdict != CPK_NO_STRETCH && r[0].gap_a > 2.5, "t_stretch_eclk_raw_c11: a real 3 % stretch is called (gap (a) about 3 %, was 1.1 % and \"no stretching seen\")");
+    /* the C11 rule (controller's ruling): an effective clock more than 1 % above the request is not used */
+    st_raw(p, 5260, 5124);
+    n = cpk_stretch_rows(p, 3, r, 2);
+    cpk_stretch_words(&r[0], w, sizeof w);
+    CHECK(n == 1 && r[0].gap_a == -1 && r[0].eff_unusable && r[0].eff_over_pct > 2.0 && strstr(w, "so it was not used"),
+          "t_stretch_eclk_raw_c11: rule: effective 5260 against requested 5149 (+2.1 %): gap (a) not used, and the row says why");
+    st_raw(p, 5260, 5149.4 * 0.945);   /* the owner's Core 7: the chain 5.5 % under, the effective clock not under */
+    n = cpk_stretch_rows(p, 3, r, 2);
+    CHECK(n == 1 && r[0].verdict == CPK_MAYBE_STRETCH, "t_stretch_eclk_raw_c11: rule: the chain alone 5.5 % under gives \"possible stretching\", never \"stretching\"");
+    st_raw(p, 5158, 5124);
+    n = cpk_stretch_rows(p, 3, r, 2);
+    CHECK(n == 1 && !r[0].eff_unusable && r[0].gap_a >= 0, "t_stretch_eclk_raw_c11: rule: effective 5158 against 5149 (+0.2 %) is not triggered");
 }
 
 static void t_stretch_rows(void)
@@ -973,10 +1013,10 @@ static void t_stretch_rows(void)
     n = cpk_stretch_rows(p, 3, r, 4);
     CHECK(n == 1 && r[0].gap_a == -1 && NEAR(r[0].gap_b, 0.2) && r[0].verdict == CPK_NO_STRETCH && r[0].eff_src == CPK_SRC_CPUFREQ,
           "t_stretch_rows: no PM clock: gap_a -1, gap_b alone decides; the clock shown is cpufreq's (gap_a never uses it)");
-    /* a clock above its request is no stretching: the gap stops at 0 (so -1 stays "missing") */
-    sp(&p[0], 1, 1, 5100, 4900, 5000, 1.0, 0); sp(&p[1], 1, 1, 5100, 4900, 5000, 1.0, 0);
+    /* a clock (up to 1 %) above its request is no stretching: the gap stops at 0 (so -1 stays "missing"); more than 1 % above: the C11 rule */
+    sp(&p[0], 1, 1, 5040, 4900, 5000, 1.0, 0); sp(&p[1], 1, 1, 5040, 4900, 5000, 1.0, 0);
     n = cpk_stretch_rows(p, 2, r, 4);
-    CHECK(n == 1 && NEAR(r[0].gap_a, 0) && r[0].verdict == CPK_NO_STRETCH, "t_stretch_rows: above its request: gap 0, NO");
+    CHECK(n == 1 && NEAR(r[0].gap_a, 0) && r[0].verdict == CPK_NO_STRETCH && !r[0].eff_unusable, "t_stretch_rows: 0.8 % above its request: gap 0, NO");
     /* wrong, did not run, stopped early reach the row; a step that did not run is never a clean row */
     sp(&p[0], 1, 1, 4990, 4900, 5000, 1.0, 0);
     sp(&p[1], 1, 1, 0, 900, 5000, 1.0, 0); p[1].load = -1; p[1].did_not_run = 1;
@@ -1444,7 +1484,7 @@ static void vp(cpk_point *p, int step, int load, int c, double mhz, double v, do
     p->s.ratio = ratio; p->s.pm_clk_100 = clk100;
     for (i = 0; i < 2; i++) { p->req_mhz[i] = -1; p->target_mhz[i] = -1; }
     p->s.pm.chave[CPMC_CLK_EFF][c] = CPM_OK;
-    p->s.pm.c[CPMC_CLK_EFF][c] = mhz / 1000.0 / (clk100 && ratio > 0 ? ratio : 1.0);
+    p->s.pm.c[CPMC_CLK_EFF][c] = mhz / 1000.0;   /* (release fix C11) real MHz in the table */
     if (v >= 0) { p->s.pm.chave[CPMC_VOLT][c] = CPM_OK; p->s.pm.c[CPMC_VOLT][c] = v; }
 }
 
@@ -2359,6 +2399,7 @@ int main(void)
     t_cpk_worker();
     t_stretch_verdicts();
     t_stretch_rows();
+    t_stretch_eclk_raw_c11();
     t_stretch_b_basis();
     t_stretch_eclk104();
     t_freq_target_eclk104();

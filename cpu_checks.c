@@ -202,7 +202,7 @@ static double req_mhz_of(const cpm_sample *s, int k)
     if (!cf || cf->id < 0 || cf->id >= CPMC_N || s->pm.chave[cf->id][k] != CPM_OK) return -1;
     v = s->pm.c[cf->id][k];
     if (v < 0.05) return -1;
-    return v * 1000.0 * (s->pm_clk_100 && s->ratio > 0 ? s->ratio : 1.0);
+    return v * 1000.0 * (cpmc_per_100(CPMC_CLK_REQ) && s->pm_clk_100 && s->ratio > 0 ? s->ratio : 1.0);
 }
 
 static double gap_pct(double got, double want)   /* 1 - got / want in %, never below 0; -1 = a side missing */
@@ -266,10 +266,15 @@ int cpk_stretch_rows(const cpk_point *p, int n, cpk_stretch_row *rows, int max)
         r->best_src = bpm && bcpu ? CPK_SRC_MIXED : bpm ? CPK_SRC_PM : bcpu ? CPK_SRC_CPUFREQ : CPK_SRC_NONE;
         r->ratio = ratio; r->pm_clk_100 = pm100;
         if (npair) r->gap_a = gap_pct(pe / npair, pr / npair);
+        /* (release fix 2026-12-10, C11; controller's ruling) a busy core's effective clock more than 1 % ABOVE its requested clock cannot be:
+           the two are on different bases (a PM table or eCLK behaviour SRS does not know). Measure (a) is then not used, and the chain alone
+           never says more than "possible stretching" (the chain also drops for time another program took the core) */
+        if (npair && pe / npair > pr / npair * 1.01) { r->eff_over_pct = (pe / pr - 1.0) * 100.0; r->gap_a = -1; r->eff_unusable = 1; }
         r->gap_b = gap_pct(work, r->rep_mhz);   /* the chain against the REQUESTED clock only: no request, no measure */
         if (fabs(ratio - 1.0) > 1e-6 && !pm100) r->gap_b = -1;   /* eCLK != 100 and the PM clock's basis unconfirmed: the request is on that basis, the chain is real: waits for C-1 */
         /* a step that did not run, or whose chain stopped responding, is never a clean row, whatever its gaps */
         r->verdict = r->did_not_run || r->wrong || r->stopped_early ? CPK_NOT_MEASURED : cpk_stretch_verdict(r->gap_a, r->gap_b);
+        if (r->eff_unusable && r->verdict == CPK_STRETCH_SEEN) r->verdict = CPK_MAYBE_STRETCH;
         last = step;
         nr++;
     }
@@ -285,7 +290,7 @@ static void mhz_commas(char *b, size_t n, double v)   /* 5040.4 -> "5,040" */
 
 void cpk_stretch_words(const cpk_stretch_row *r, char *out, size_t n)
 {
-    char a[32], t[32], clause[320], fr[160], hint[160] = "", src[40] = "";
+    char a[32], t[32], clause[320], fr[160], hint[400] = "", src[40] = "";
     if (!n) return;
     if (r->did_not_run) { snprintf(out, n, "did not run: no result for this core."); return; }
     if (r->stopped_early) { snprintf(out, n, "Stopped early (a partial step): no result for this core."); return; }
@@ -322,6 +327,9 @@ void cpk_stretch_words(const cpk_stretch_row *r, char *out, size_t n)
     if (r->best_src == CPK_SRC_PM) snprintf(src, sizeof src, " Clock: the PM table's.");
     else if (r->best_src == CPK_SRC_CPUFREQ) snprintf(src, sizeof src, " Clock: cpufreq's.");
     else if (r->best_src == CPK_SRC_MIXED) snprintf(src, sizeof src, " Clock: mixed (the PM table's and cpufreq's).");
+    if (r->eff_unusable)   /* (C11 rule) */
+        snprintf(hint + strlen(hint), sizeof hint - strlen(hint), " The effective clock read %.1f %% above the requested clock, so it was not used (its "
+                 "basis does not fit this PC); the timed chain alone gives at most \"possible stretching\".", r->eff_over_pct);
     snprintf(out, n, "%s%s%s %s.%s", r->stopped_early ? "Stopped early (a partial step). " : "", clause, hint, fr, src);
 }
 
@@ -1337,7 +1345,8 @@ static char *stretch_report_text(const cpk_status *st)
                 r[i].stopped_early ? "; stopped early (a partial step)" : "");
     }
     if (!nr) fputs("(no rows)\n", f);
-    fputs("\nThe PM table's clocks are worked out at a 100 MHz base clock (checked on a Ryzen 7 7800X3D, C-1) and are shown multiplied by the measured eCLK.\n"
+    fputs("\nThe PM table's requested clock is worked out at a 100 MHz base clock (checked on a Ryzen 7 7800X3D) and is shown multiplied by the measured eCLK;\n"
+          "its effective clock is measured and already real MHz.\n"
           "Machine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
     srs_live_note_file(f, st->live_note);   /* 4.0 chain D (IR-10): the run's own live CPU settings note, one line at the end */
     fclose(f);
