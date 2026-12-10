@@ -592,6 +592,7 @@ static int cuda_available(char *h, size_t n)
     if (h) snprintf(h, n, "%s", ok ? "" : rt_missing(1, refused, mb, sizeof mb));
     return ok;
 }
+int gb_cuda_zluda(void) { gb_cuda_state st; return gb_cuda_probe(&st, 0) && st.zluda; }   /* 4.0: dlopen only, never cuInit */
 static int hip_list(gb_info *o, int m, char *w, size_t n) { return rt_list_x(0, o, m, w, n); }
 static int cuda_list(gb_info *o, int m, char *w, size_t n) { return rt_list_x(1, o, m, w, n); }
 
@@ -1144,6 +1145,7 @@ const gb_ops gb_cuda = { GB_CUDA, cuda_available, cuda_list, cuda_open, rt_close
 #else   /* not 64-bit Linux */
 int gb_rt_bind_check(int cuda, char *d, size_t n) { (void)cuda; snprintf(d, n, "64-bit Linux only"); return -1; }
 int gb_cuda_probe(gb_cuda_state *st, int recheck) { (void)recheck; memset(st, 0, sizeof *st); return 0; }
+int gb_cuda_zluda(void) { return 0; }
 static int na_av(char *h, size_t n) { if (h) snprintf(h, n, "64-bit Linux only"); return 0; }
 static int na_list(gb_info *o, int m, char *w, size_t n) { (void)o; (void)m; if (w) snprintf(w, n, "64-bit Linux only"); return -1; }
 const gb_ops gb_hip = { GB_HIP, na_av, na_list, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };

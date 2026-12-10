@@ -24,7 +24,8 @@
  *                                           GPU runtime that breaks in the middle of a run
  *                         STUB_EVENT_FAIL_AFTER=n  the event creations after the n-th fail (error 2, out of memory), as a
  *                                           driver out of resources (3.0 RTM final fixes p2-F23: contexts counted)
- *                         STUB_LOG=file     write the launch counts here at exit
+ *                         STUB_LOG=file     write the launch counts here at exit (also hipinit / cuinit: the runtime starts)
+ * Built with -DSTUB_ZLUDA it carries ZLUDA's marker string, so SRS takes it for ZLUDA's libcuda (CUDA on ROCm's HIP).
  * Built by the test as a shared object; nothing here is part of SRS itself. Written for SRS. */
 #define _GNU_SOURCE
 #include <math.h>
@@ -44,6 +45,11 @@ typedef struct { int fp64, plain; } stub_prog;
 static long n_launch[8], n_blas, n_null, n_ptx, n_rtc, n_clbuild[2];
 static long n_cl_ctx;   /* 4.0: OpenCL contexts created (clCreateContext): none may exist before the user chose ROCm on RDNA4 */
 static long n_hip_init; /* 4.0 (2026-12-10): hipInit calls: HIP is never started when /sys already says the card is RDNA4 and nobody allowed ROCm */
+static long n_cu_init;  /* 4.0 (fix round 2, R-1): cuInit calls - with STUB_ZLUDA built in, ZLUDA's cuInit is a hipInit and is counted the same way */
+#ifdef STUB_ZLUDA
+/* built with -DSTUB_ZLUDA: the file carries ZLUDA's marker, so SRS takes this libcuda for ZLUDA's (gpuburn_rt.c is_zluda_file) */
+__attribute__((used)) static const char zluda_marker[] = "ZLUDA_stub_for_SRS_tests";
+#endif
 static long n_ctx_new, n_ctx_del, n_ev_new, n_ev_del;   /* contexts and events made / destroyed (a leak shows as a difference) */
 static long n_rtc_w64, n_rtc_plain, n_cl_w64, n_cl_plain, n_cl_copy, n_cl_rw, n_evrec, n_evq, n_cl_profq;   /* 2.6: builds asked for 64-wide waves / of the plain text, clEnqueueCopyBuffer, read + write, event records / queries, kernels queued on the profiling queue */
 /* gemm_b: GPU Burnin's register-blocked kernel (hipRTC and OpenCL source, and the built-in PTX since 2.4) */
@@ -63,7 +69,7 @@ __attribute__((destructor)) static void stub_report(void)
     int i;
     if (!f || !*f || !(o = fopen(f, "a"))) return;
     for (i = 0; i < 6; i++) fprintf(o, "launch %s %ld\n", kname[i], n_launch[i]);
-    fprintf(o, "blas %ld\nclctx %ld\nhipinit %ld\n", n_blas, n_cl_ctx, n_hip_init);
+    fprintf(o, "blas %ld\nclctx %ld\nhipinit %ld\ncuinit %ld\n", n_blas, n_cl_ctx, n_hip_init, n_cu_init);
     fprintf(o, "ctxcreate %ld\nctxdestroy %ld\nevcreate %ld\nevdestroy %ld\n", n_ctx_new, n_ctx_del, n_ev_new, n_ev_del);
     fprintf(o, "ptxload %ld\nrtccompile %ld\nclbuild32 %ld\nclbuild64 %ld\n", n_ptx, n_rtc, n_clbuild[0], n_clbuild[1]);
     fprintf(o, "rtcwave64 %ld\nrtcplain %ld\nclwave64 %ld\nclplain %ld\nclcopy %ld\nclrw %ld\nevrecord %ld\nevquery %ld\nprofq %ld\n", n_rtc_w64, n_rtc_plain, n_cl_w64, n_cl_plain, n_cl_copy, n_cl_rw, n_evrec, n_evq, n_cl_profq);
@@ -136,7 +142,7 @@ static void mat_mul(const void *a, const void *b, void *dst, int n, int es)
 }
 
 /* ---------------------------------------------------------------- the runtime (CUDA driver + HIP) */
-EXPORT int cuInit(unsigned f) { (void)f; return 0; }
+EXPORT int cuInit(unsigned f) { (void)f; n_cu_init++; return 0; }
 EXPORT int hipInit(unsigned f) { (void)f; n_hip_init++; return 0; }
 EXPORT int cuDeviceGetCount(int *n) { *n = 1; return 0; }
 EXPORT int hipGetDeviceCount(int *n) { *n = 1; return 0; }

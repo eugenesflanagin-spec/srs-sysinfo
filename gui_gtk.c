@@ -2829,9 +2829,7 @@ static int rocm_burn_check(int back, const char *pci, GtkWidget *win, swin *w)
 {
     if (back == GB_HIP) return gb_rocm_card_rdna4(pci && pci[0] ? pci : NULL);
     if (back == GB_CUDA) {   /* CUDA through ZLUDA runs on ROCm's HIP: the same question (gb_cuda_probe: dlopen only, no cuInit) */
-        gb_cuda_state cs;
-        memset(&cs, 0, sizeof cs);
-        return gb_cuda_probe(&cs, 0) && cs.zluda && gb_rocm_card_rdna4(pci && pci[0] ? pci : NULL);
+        return gb_cuda_zluda() && gb_rocm_card_rdna4(pci && pci[0] ? pci : NULL);
     }
     if (back == GB_OPENCL || back < 0) return rocm_rdna4_listed(back < 0, win, w);
     return 0;
@@ -3769,7 +3767,7 @@ static int gpu_rocm_check_main(int autob)
         for (i = 0; i < 3; i++) {
             int k;
             if (!gb_table[order[i]]->available(hint, sizeof hint)) continue;
-            if (order[i] == GB_HIP && gb_rocm_card_rdna4(NULL)) { fflush(NULL); _exit(7); }   /* Auto would reach ROCm's HIP on an RDNA4 card */
+            if (gb_rocm_hip_backend(order[i]) && gb_rocm_card_rdna4(NULL)) { fflush(NULL); _exit(7); }   /* Auto would reach ROCm's HIP (or ZLUDA's CUDA on it) on an RDNA4 card: not started */
             n = gb_table[order[i]]->list(l, GB_LISTMAX, why, sizeof why);
             for (k = 0; k < n; k++) if (!l[k].is_cpu) { fflush(NULL); _exit(l[k].rocm_rdna4 ? 7 : 0); }   /* (CUDA through ZLUDA on RDNA4 is ROCm too) */
         }
@@ -3908,7 +3906,7 @@ static int gpu_compare_child_main(int argc, char **argv)
 {
     gpucmp_cfg c;
     struct sigaction sa;
-    char why[300] = "";
+    char why[1024] = "";   /* (fix round 2, R-4: the ROCm refusal is about 470 bytes) */
     const char *whyfile = NULL, *t;
     pthread_t th;
     int i, rc;
@@ -9409,7 +9407,7 @@ static int gpu_burn_child_main(int argc, char **argv)
     gpuburn_cfg c;
     srs_out o;
     struct sigaction sa;
-    char why[300] = "";
+    char why[1024] = "";   /* (fix round 2, R-4: the ROCm refusal is about 470 bytes) */
     int i, rc;
     gpuburn_cfg_default(&c);
     for (i = 2; i + 1 < argc; i += 2) {

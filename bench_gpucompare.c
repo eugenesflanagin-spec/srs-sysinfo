@@ -199,23 +199,26 @@ static int build_columns(cx *x, char *why, size_t wn)
         if (x->c.software_only) { add_missing(x, b, "left out: software renderers only"); continue; }
         set_stage_text("Starting the %s back end", gb_name[b]);   /* (the window's crash retry reads this to leave the right back end out) */
         if (!gb_table[b]->available(w, sizeof w)) { add_missing(x, b, w); continue; }   /* (dlopen only: no runtime start) */
-        /* 4.0 (owner 2026-12-10): ROCm's HIP hung an RDNA4 card. The card is told from /sys first, so asking or skipping needs no HIP start */
-        if (b == GB_HIP && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_card_rdna4(pci)) {
+        /* 4.0 (owner 2026-12-10): ROCm's HIP hung an RDNA4 card. The card is told from /sys first, so asking or skipping needs no HIP start -
+           for HIP and for CUDA through ZLUDA, whose cuInit is a hipInit (fix round 2, R-1) */
+        if (gb_rocm_hip_backend(b) && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_card_rdna4(pci)) {
+            const char *what = b == GB_HIP ? "ROCm's HIP was not started" : "CUDA through ZLUDA (on ROCm's HIP) was not started";
             if (gb_rocm_choice() == GB_ROCM_ASK) { x->rocm_hip_ask = 1; continue; }   /* rocm_gate asks */
             if (x->r->ncol < GPUCMP_MAXCOL) {   /* skipped by the user's choice: a column that says so, never started */
                 gpucmp_col *k = &x->r->col[x->r->ncol++];
                 memset(k, 0, sizeof *k);
                 k->shown = k->skip = 1;
-                k->backend = GB_HIP;
-                k->info.backend = GB_HIP;
+                k->backend = b;
+                k->info.backend = b;
                 k->info.rocm_rdna4 = 1;
-                snprintf(k->info.label, sizeof k->info.label, "%s", gb_name[GB_HIP]);
+                k->info.zluda = b == GB_CUDA;
+                snprintf(k->info.label, sizeof k->info.label, "%s", b == GB_HIP ? gb_name[GB_HIP] : "CUDA (ZLUDA)");
                 snprintf(k->info.pci, sizeof k->info.pci, "%s", pci);
                 snprintf(k->info.device, sizeof k->info.device, "not used (ROCm on an RDNA4 card)");
                 snprintf(k->info.kind, sizeof k->info.kind, "GPU");
-                snprintf(k->info.runtime, sizeof k->info.runtime, "ROCm's HIP was not started");
+                snprintf(k->info.runtime, sizeof k->info.runtime, "%s", what);
                 k->info.has_lib = 1;   /* (not "no vendor GEMM library": nothing was looked at) */
-                snprintf(k->rocm_note, sizeof k->rocm_note, "%s; ROCm's HIP was not started", gb_rocm_report_line(GB_ROCM_AVOID));
+                snprintf(k->rocm_note, sizeof k->rocm_note, "%s; %s", gb_rocm_report_line(GB_ROCM_AVOID), what);
             }
             continue;
         }

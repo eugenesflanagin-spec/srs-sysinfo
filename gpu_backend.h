@@ -147,6 +147,12 @@ enum { GB_ROCM_ASK = 0,    /* nobody chose yet: nothing is opened on that pair *
    (gfx12xx, RX 9070 / 9060 ...). FAIL SAFE: on the ROCm platform a device that is not clearly another generation (a gfx id that is not
    gfx12, or a kernel GC major other than 12) counts as RDNA4 - a missed card would mean no warning */
 int  gb_rocm_rdna4_match(const char *plat_name, const char *plat_vendor, const char *plat_version, const char *dev_name, const char *board_name, int gc_major);
+/* 1 = the CUDA library SRS would use is ZLUDA's (CUDA translated to ROCm's HIP), known after dlopen alone - no cuInit (gpuburn_rt.c,
+   gb_cuda_probe) */
+int  gb_cuda_zluda(void);
+/* 1 = back end b runs on ROCm's HIP runtime: HIP itself, or CUDA through ZLUDA. Such a back end is classified from /sys before it is
+   listed (its list starts the runtime: hipInit / ZLUDA's cuInit) */
+static inline int gb_rocm_hip_backend(int b) { return b == GB_HIP || (b == GB_CUDA && gb_cuda_zluda()); }
 /* a HIP device (or ZLUDA's CUDA device, which runs on HIP): the same rule, ROCm by definition; pci = what the runtime said ("" = unknown) */
 int  gb_rocm_hip_rdna4(const char *pci, const char *dev_name);
 /* from /sys alone (no GPU runtime): 1 = the card at pci is RDNA4 (GC major 12), or an AMD card / a PCI address whose generation cannot

@@ -104,19 +104,21 @@ int gb_rocm_card_rdna4(const char *pci)
     char path[400], cls[32], ven[32];
     DIR *d;
     struct dirent *e;
-    int hit = 0;
+    int hit = 0, seen = 0;
     if (pci && *pci) return card_rdna4(root, pci);
     snprintf(path, sizeof path, "%s/sys/bus/pci/devices", root);
     if (!(d = opendir(path))) return 1;   /* cannot look: fail safe */
     while (!hit && (e = readdir(d))) {
         if (!pci_addr_ok(e->d_name)) continue;
+        seen++;
         pci_attr(root, e->d_name, "class", cls, sizeof cls);
         pci_attr(root, e->d_name, "vendor", ven, sizeof ven);
+        if (!cls[0] || !ven[0]) { hit = 1; break; }   /* (fix round 2, R-3) a device that cannot be read: fail safe */
         if (strncmp(cls, "0x03", 4) || strcmp(ven, "0x1002")) continue;   /* AMD display controllers only */
         hit = card_rdna4(root, e->d_name);
     }
     closedir(d);
-    return hit;
+    return hit || !seen;   /* (R-3) a PCI folder with no device in it cannot be told either: fail safe */
 }
 
 int gb_rocm_hip_rdna4(const char *pci, const char *dev_name)

@@ -20,6 +20,7 @@
 const gb_ops gb_vulkan = { GB_VULKAN, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 const gb_ops gb_hip = { GB_HIP, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 const gb_ops gb_cuda = { GB_CUDA, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+int gb_cuda_zluda(void) { return 0; }   /* (gpuburn_rt.c is not linked here: no ZLUDA) */
 int gb_rt_bind_check(int cuda, char *d, size_t n) { (void)cuda; (void)d; (void)n; return -1; }
 const char *bench_build_tag(void) { return ""; }
 void bench_history_add(const char *a, const char *b, const char *c) { (void)a; (void)b; (void)c; }
@@ -258,6 +259,15 @@ static void test_hip(void)
     mkattr(r2, "0000:01:00.0", "vendor", "0x10de\n"); mkattr(r2, "0000:01:00.0", "class", "0x030000\n");
     setenv("SRS_TEST_SYSFS_ROOT", r2, 1);
     CHECK(!gb_rocm_card_rdna4(NULL), "an RDNA3 card and an NVIDIA card only: no AMD card is RDNA4");
+    {   /* (fix round 2, R-3) a device whose class or vendor cannot be read, and a PCI folder with no device: fail safe */
+        char d[600];
+        snprintf(d, sizeof d, "mkdir -p '%s/sys/bus/pci/devices/0000:07:00.0'", r2);
+        if (system(d)) abort();
+        CHECK(gb_rocm_card_rdna4(NULL), "FAIL SAFE: a device entry whose class / vendor cannot be read counts as RDNA4 (not skipped)");
+        snprintf(d, sizeof d, "rm -rf '%s/sys/bus/pci/devices/'* && test -d '%s/sys/bus/pci/devices'", r2, r2);
+        if (system(d)) abort();
+        CHECK(gb_rocm_card_rdna4(NULL), "FAIL SAFE: a PCI folder that opens but holds no device counts as RDNA4");
+    }
     setenv("SRS_TEST_SYSFS_ROOT", "/nonexistent-srs-root", 1);
     CHECK(gb_rocm_card_rdna4(NULL), "FAIL SAFE: the PCI folder cannot be read: counts as RDNA4");
     setenv("SRS_TEST_SYSFS_ROOT", root, 1);
