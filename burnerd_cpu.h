@@ -52,7 +52,8 @@
  * afterwards - it stays, a begin is refused, the next start checks the cores again). Progress (the service's watchdog) is noted
  * after every record write and every set. Its own records never touch the GPU's.
  * SIGTERM (bcp_stop_thread): the thread stops, a request at work ends first, later ones are refused; the record stays, nothing is
- * written.
+ * written (the next start of the service in this boot returns it: bcp_load + the watchdog). srs-burnerd --remove is the one place
+ * that returns a session with the service stopped (bcp_remove_return, release ruling 2026-12-10).
  *
  * The return (ret_start; End, a safety stop, bcp_return_now, and Task 8's watchdog): up to 3 tries of - the tools' locks; a read
  * of every core; a set of each core whose READ value differs from its start value (falling back to cur and the last write's
@@ -123,6 +124,12 @@ void bcp_stop_thread(void);
 /* (Task 8) the thread puts the open session's start values back at its next step (within 0.1 s); reason must stay valid (a
    string literal). The test build's SIGUSR2 uses it, so the service's main loop never runs a return itself */
 void bcp_return_soon(const char *reason);
+/* (release ruling 2026-12-10, owner-approved) srs-burnerd --remove (and so the packages' removal scripts): with the service stopped and
+   after bcp_load, a session of THIS boot (open, or its return still being tried) is returned at once - the same return (ret_start: CO,
+   then chain D's limits, then the clocks), tried again every second; no new try begins after max_ms (a try under way always ends: it is
+   never cut off half-way). 0 = no session of this boot, 1 = its start values are back (the record is dropped), -1 = NOT confirmed back
+   (why; the record stays as the evidence). Never called by the running service: a plain stop (SIGTERM) writes nothing (see above) */
+int  bcp_remove_return(int max_ms, char *why, size_t n);
 /* the four requests (rq->method is BDM_IS_CPU) */
 void bcp_answer(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
 /* status: ,"cpu":{"agreement":A,"floor":F,"floor_source":"...","write":"ok"|"read-only","write_why":"...","session":null|

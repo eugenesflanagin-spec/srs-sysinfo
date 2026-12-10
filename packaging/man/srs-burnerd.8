@@ -98,7 +98,11 @@ and
 .BR cpu_boost_set ,
 and two abilities, cpu\-limits\-tune\-v1 and cpu\-boost\-tune\-v1 (protocol 1.9). Everything is live: it is never kept across a
 restart, there is no boot-time apply, and the start values come back, in the order CO, then limits, then clocks, when the
-session ends, when the client's heartbeat stops for 20 s, after a safety stop and after a restart of the service. The CPU
+session ends, when the client's heartbeat stops for 20 s, after a safety stop, after a restart of the service and at
+.BR \-\-remove .
+A plain stop of the service (SIGTERM, "systemctl stop") writes nothing: the session's record stays, and the next start of the
+service in the same boot (the socket starts it at the next request) restores the session and, as no client sends its
+heartbeat, returns it within 20 s. A stop with no later start leaves the values as SRS set them until the PC restarts. The CPU
 agreement for these is
 .BR "version 2" :
 an acceptance of version 1 in cpu.conf unlocks none of them. Every change is read back (a limit takes about 2 s, because the
@@ -1317,7 +1321,8 @@ out of
 and keeps everything else in it (the CPU floor, the four limit lines) as it keeps the limits file, and says so; the file goes
 only when nothing but srs-burnerd's own comment is left in it (an administrator's own comments keep it). Two writers of
 .I cpu.conf
-never mix: each holds a lock on the settings folder (flock) while it reads, edits and renames the file. When a CPU session was open (its record
+never mix: each holds a lock on the settings folder (flock) while it reads, edits and renames the file. (Release ruling
+2026-12-10) When a CPU session of this boot was open (its record
 .I cpu-co-session
 is in the state folder) it prints a WARNING first: "a CPU session is open; restart the PC to be sure the BIOS values are back";
 it then removes the records

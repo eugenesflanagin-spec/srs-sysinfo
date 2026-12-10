@@ -1687,13 +1687,63 @@ static int session_warn_drop(void)
 
 /* (3.3, Task 6) --remove, the CPU's part: an open CPU session is warned about first (the service is stopped, so nothing puts the
    cores back by itself); its records (cpu-co-session, cpu-co-prev and - Task 8 - cpu-co-bad) are dropped and said so; cpu_agreement goes out of cpu.conf and
+/* (release ruling 2026-12-10, owner-approved; Fable B1) --remove returns an open CPU session of THIS boot first: with the service
+   stopped, this process loads the session's record as a start of the service would (bcp_load) and runs the same return (CO, then the
+   limits, then boost / EPP / the highest clocks), tried again for at most BD_REMOVE_RETURN_MS (a try under way is never cut off). A plain
+   stop of the service (SIGTERM) still writes nothing: the record stays and the next start in the same boot returns it (bcp_load + the
+   watchdog). 0 = no session of this boot, 1 = its start values are back, -1 = not confirmed back (why) */
+#define BD_REMOVE_RETURN_MS 30000
+static int cpu_remove_return(char *why, size_t wn)
+{
+    bs_conf bc;
+    bcp_conf cc;
+    int r, fd, saved = -1;
+    if (wn) why[0] = 0;
+    if (!P.state[0]) return 0;   /* no state folder: no record to return from */
+    memset(&bc, 0, sizeof bc);
+    bc.root = P.root;
+    bc.state_dir = P.state;
+    bc.owner_uid = P.owner_uid;
+    bc.heartbeat_ms = P.heartbeat_ms;
+    bc.test_build = P.test;
+    bc.gates = svc_gates;
+    bs_configure(&bc);
+    memset(&cc, 0, sizeof cc);
+    cc.root = P.root;
+    cc.owner_uid = P.owner_uid;
+    cc.heartbeat_ms = P.heartbeat_ms;
+    cc.test_build = P.test;
+    cc.gates = svc_cpu_gates;
+    cc.lock_owner_uid = P.owner_uid;
+#ifdef SRS_BURNERD_TEST
+    if (P.test) {   /* the test build only: the same stand-ins as serve() */
+        const char *lo = getenv("SRS_BURNERD_TEST_LOCK_OWNER_UID"), *rt = getenv("SRS_BURNERD_TEST_CPU_RETRY_MS");
+        if (lo && *lo >= '0' && *lo <= '9') cc.lock_owner_uid = atol(lo);
+        if (rt && atoi(rt) > 0) cc.test_retry_ms = atoi(rt);
+    }
+#endif
+    bcp_configure(&cc);
+    bcp_register_ext(cpw_bcp_ext_pick(P.test));
+    /* bcp_load's own lines speak to a service that goes on ("if its client does not answer within 20 s ..."): not shown here */
+    fflush(stderr);
+    if ((fd = open("/dev/null", O_WRONLY | O_CLOEXEC)) >= 0) { saved = fcntl(2, F_DUPFD_CLOEXEC, 3); if (saved >= 0) dup2(fd, 2); close(fd); }
+    bcp_load();
+    fflush(stderr);
+    if (saved >= 0) { dup2(saved, 2); close(saved); }
+    cs_smu_writes_enable();   /* the return writes the start values back (only they: ret_start); --remove is srs-burnerd's own main too */
+    r = bcp_remove_return(BD_REMOVE_RETURN_MS, why, wn);
+    return r;
+}
+
    everything else in it - cpu_co_floor and chain D's four limit lines - stays, as limits.conf stays, and that is said. The word is
    "a CPU session", not "a CO session": chain D's settings live in the same session */
 static void cpu_remove_part(void)
 {
     static const char *const recs[] = { "cpu-co-session", "cpu-co-prev", "cpu-co-bad" };
-    char p[300], why[300], l1[300];
-    int agr, fl, fs, k, had_session = 0, dropped = 0;
+    char p[300], why[300], l1[300], rwhy[600];
+    int agr, fl, fs, k, had_session = 0, dropped = 0, ret;
+    ret = cpu_remove_return(rwhy, sizeof rwhy);
+    if (ret > 0) printf("A CPU session of SRS was open: its start values (CO, limits, boost and highest clocks) were put back and read back before the service was removed.\n");
     if (P.state[0]) {
         snprintf(p, sizeof p, "%s/%s", P.state, recs[0]);
         had_session = !access(p, F_OK);

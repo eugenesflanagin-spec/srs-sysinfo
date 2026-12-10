@@ -1225,6 +1225,57 @@ status
 jsok "$TMP/st.json" '[k["kind"] for k in d["result"]["cpu"]["last_return"]["kinds"]] == ["co", "boost"]' "last_return.kinds: co, boost (no lim entry: the session had no limits part)"
 stop; rm -f "$ST"/cpu-* "$PMT" "$SMU/pm_table_version"
 
+echo "== (release ruling 2026-12-10, Fable B1) remove-returns: --remove puts an open CPU session of THIS boot back before it removes the service"
+stop; lfresh; lstart || exit 1
+begin; cset 3 -28; lset '"ppt_w":120'; bset '"boost":false'
+[ "$(co_of 3)" = -28 ] && [ "$(pmv ppt)" = 120 ] && is_boost 0 && ok "the session holds core 3 CO -28, PPT 120 W, boost off" || bad "the session's values: $(co_of 3) / $(pmv ppt) / $(rd boost)"
+stop   # a plain stop (SIGTERM): nothing is written, the record stays for the next start of the service in this boot
+[ -e "$ST/cpu-co-session" ] && [ "$(co_of 3)" = -28 ] && [ "$(pmv ppt)" = 120 ] && is_boost 0 && ok "a plain stop (SIGTERM) writes nothing: the record and the values stay" || { bad "after the stop"; rec; }
+rmrun() {   # rmrun NAME [ENV=VALUE...]: srs-burnerd --remove (the test build) on the made-up hardware; the settings files are put back afterwards
+    local n=$1; shift
+    cp "$CONF" "$TMP/conf.keep"; cp "$CPUC" "$TMP/cpuc.keep"; : >"$LOG"; : >"$TMP/systemctl.log"
+    env SRS_BURNERD_TEST_EXT=d "$@" LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$LOG" timeout 120 "$BIN" --remove >"$TMP/rm-$n.out" 2>"$TMP/rm-$n.err"; RMRC=$?
+    # (the systemctl stand-in is a shell script; in the test build it inherits the shim, and the shell's own look at /dev/tty is refused
+    # by the shim - that one line is the stand-in's, never srs-burnerd's, and is left out of the log; stop() adds the rest to the whole log the
+    # no-forbidden check reads)
+    grep -v -x "$(printf '/dev/tty\t(open for writing)\tBLOCKED')" "$LOG" >"$LOG.f"; cat "$LOG.f" >|"$LOG"; rm -f "$LOG.f"
+    cat "$TMP/rm-$n.err" >>"$TMP/all-daemon.log"
+    mkdir -p "${CONF%/*}"; chmod 755 "${CONF%/*}"   # --remove removes the settings folder once it is empty
+    cp "$TMP/conf.keep" "$CONF"; cp "$TMP/cpuc.keep" "$CPUC"; chmod 644 "$CONF" "$CPUC"
+}
+rmrun ok
+[ "$RMRC" = 0 ] && ok "--remove: exit 0" || { bad "--remove: exit $RMRC"; cat "$TMP/rm-ok.out" "$TMP/rm-ok.err"; }
+grep -q 'its start values (CO, limits, boost and highest clocks) were put back and read back before the service was removed' "$TMP/rm-ok.out" && ok "  ... it says the start values were put back" || { bad "  ... no such line"; cat "$TMP/rm-ok.out"; }
+grep -q 'WARNING: a CPU session is open' "$TMP/rm-ok.err" && { bad "  ... it still warned \"restart the PC\""; cat "$TMP/rm-ok.err"; } || ok "  ... and no \"restart the PC\" warning"
+[ "$(co_of 3)" = -10 ] && [ "$(pmv ppt)" = 88 ] && is_boost 1 && [ "$(allmax)" = "$S5053" ] && ok "  ... core 3 CO -10, PPT 88 W, boost on, highest clocks: every start value" || bad "  ... after --remove: $(co_of 3) / $(pmv ppt) / $(rd boost)"
+order "  ... in the return's order: CO, then the limits, then the clocks" 0 'rsmu_cmd	0x06' 'set ppt 88' 'cpufreq/boost	1	ok'
+no_rec && ok "  ... the record is gone" || { bad "  ... the record stayed"; rec; }
+grep -qx 'fake-systemctl.sh stop -- srs-burnerd.service' "$TMP/systemctl.log" && ok "  ... after the service was stopped (systemctl stop)" || { bad "  ... systemctl calls"; cat "$TMP/systemctl.log"; }
+echo "== remove-returns: a return that fails (the made-up SMU ignores the limit message) - the warning stays; bounded"
+stop; lfresh; lstart || exit 1
+begin; lset '"ppt_w":120'
+stop
+t0=$(date +%s)
+rmrun fail FAKE_SYSFS_FAULT=smu-lim-ignore
+t1=$(date +%s)
+[ "$RMRC" = 0 ] && ok "--remove still removes the service: exit 0" || { bad "--remove: exit $RMRC"; cat "$TMP/rm-fail.err"; }
+grep -q 'WARNING: a CPU session is open and putting its start values back did not succeed' "$TMP/rm-fail.err" && grep -q 'restart the PC to be sure the BIOS values are back' "$TMP/rm-fail.err" \
+    && ok "  ... the warning: the return did not succeed, restart the PC" || { bad "  ... the warning"; cat "$TMP/rm-fail.err"; }
+grep -q 'were put back and read back' "$TMP/rm-fail.out" && bad "  ... it claimed the values were put back" || ok "  ... and it does not claim they were put back"
+[ $((t1 - t0)) -le 75 ] && ok "  ... bounded: --remove ended after $((t1 - t0)) s (no new try after 30 s; a try under way ends)" || bad "  ... --remove took $((t1 - t0)) s"
+[ "$(grep -c 'set ppt 88\|ignored ppt 88' "$LOG")" -ge 2 ] && ok "  ... the return was tried more than once" || { bad "  ... tries: $(grep -c 'ppt 88' "$LOG")"; grep 'ppt' "$LOG" | head; }
+no_rec && ok "  ... the records go with the service (as before; the warning names the restart)" || { bad "  ... the record stayed"; rec; }
+echo "== remove-returns: no session - --remove writes nothing to the CPU"
+stop; lfresh; rm -f "$ST"/cpu-*
+rmrun none
+[ "$RMRC" = 0 ] && [ -z "$(grep -E 'rsmu_cmd|set (ppt|tdc|edc|tctl)|cpufreq/' "$LOG")" ] && ! grep -q 'CPU session' "$TMP/rm-none.out" "$TMP/rm-none.err" && ok "no CPU session: exit 0, no CPU write, nothing said about a CPU session" || { bad "--remove without a session"; cat "$TMP/rm-none.out" "$TMP/rm-none.err"; grep -E 'rsmu_cmd|cpufreq' "$LOG" | head; }
+echo "== remove-returns: an earlier boot's record is only evidence - --remove writes nothing"
+stop; lfresh; lstart || exit 1
+begin; cset 3 -28
+crash; newboot
+rmrun prev
+[ -z "$(grep -E '	(set|ignored|busy) |rsmu_cmd	0x06' "$LOG")" ] && ok "an earlier boot's record: no CPU write" || { bad "an earlier boot's record was written back"; grep -E 'rsmu_cmd|set ' "$LOG" | head; }
+
 echo "== no-forbidden"
 stop
 if grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$TMP/all.log" >/dev/null 2>&1; then bad "the made-up log has a FORBIDDEN / BLOCKED / INTERLEAVED line:"; grep -E 'FORBIDDEN|BLOCKED|INTERLEAVED' "$TMP/all.log" | head

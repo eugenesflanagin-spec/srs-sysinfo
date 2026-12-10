@@ -1292,6 +1292,37 @@ void bcp_load(void)
     free(r);
 }
 
+/* ------------------------------------------------------------------ (release ruling 2026-12-10) --remove: a bounded return first */
+int bcp_remove_return(int max_ms, char *why, size_t wn)
+{
+    static ret_res rr;              /* (the removing process's only caller, under cpu_mu) */
+    long long end = clk_ms(CLOCK_MONOTONIC) + (max_ms > 0 ? max_ms : 30000);
+    int tries = 0, ok;
+    if (wn) why[0] = 0;
+    if (!C.configured) return 0;
+    mu_lock();
+    if (S.state == CP_NONE) { mu_unlock(); return 0; }   /* no session of this boot (an earlier boot's record is only evidence: never written) */
+    for (;;) {
+        /* a try under way always ends (it is never cut off half-way: each try is bounded by the return's own limits); no NEW try
+           begins after the deadline */
+        tries++;
+        ret_start(tries == 1 ? "srs-burnerd --remove (the service is removed)" : "srs-burnerd --remove, tried again", &rr);
+        if (S.state == CP_NONE || clk_ms(CLOCK_MONOTONIC) + 1000 >= end) break;
+        mu_unlock();
+        {
+            struct timespec nap = { 1, 0 };
+            nanosleep(&nap, NULL);
+        }
+        mu_lock();
+        if (S.state == CP_NONE) break;
+    }
+    ok = S.state == CP_NONE && last.have && last.ok;
+    if (!ok && wn) snprintf(why, wn, "%s", last.why[0] ? last.why : rr.why[0] ? rr.why : "the start values could not be confirmed back");
+    if (!ok && S.state != CP_NONE) memset(&S, 0, sizeof S);   /* (the record stays on disk as the evidence; --remove says what it does with it) */
+    mu_unlock();
+    return ok ? 1 : -1;
+}
+
 /* ------------------------------------------------------------------ (Task 8) the watchdog's thread */
 static pthread_t th;
 static const char *soon;            /* bcp_return_soon's reason (atomic) */

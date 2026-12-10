@@ -6652,6 +6652,13 @@ service puts the start values back by itself within about 20 seconds. SIGTERM, S
 **In plain words:** this tab shows each core's Curve Optimizer (CO) value and lets you change it for a while, the same live way as the
 Limits tab (9.27.4): the start values come back with **Back to BIOS values**, when the window closes, when SRS quits, or after a restart.
 **Check this CO** then tests the values in use with two CPU loads. It changes nothing.
+**If SRS's service is stopped.** A plain stop of the service (`systemctl stop srs-burnerd.service`) writes nothing to the CPU: the
+session's record stays. The next start of the service in the same boot (the socket starts it again at SRS's next request) picks the
+session up and, as nobody answers for it any more, puts the start values back within about 20 seconds. If the service is stopped and
+never started again before the PC restarts, the values stay as SRS set them until that restart. Removing SRS, or
+`pkexec /usr/lib/srs/srs-burnerd --remove`, is different: it puts an open session's start values back first (within about 30 seconds)
+and only warns "restart the PC" if that does not succeed.
+
 
 **What it shows.** At the top, the CO of every core as read from the CPU by SRS's GPU service (the same read as the Per core tab and the
 Core Cycler, [9.24](#924-core-cycler)), in a background thread when the window opens and at most once a minute after that; the window
@@ -7525,8 +7532,10 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
   and accept the agreement again. Two things stay, and the removal says so: the limits files in `/etc/srs-burner` (`limits.conf`
   from `--set-limit`, and `cpu.conf` with the CPU's lowest CO and other CPU limits) and the service's notes in
   `/var/lib/srs-burnerd` (how each card was before SRS's first change, fan notes). The administrator's acceptance of the
-  CPU agreement goes out of `cpu.conf` with the rest, and if a CO Search session was still open the removal warns:
-  restart the PC to be sure the BIOS CO values are back. Delete them if you like: `sudo rm -r /etc/srs-burner /var/lib/srs-burnerd` (on Debian / Ubuntu
+  CPU agreement goes out of `cpu.conf` with the rest. If a CPU session (CPU Tuning, `cpu-tune` or the CO Search) was
+  still open, the removal first puts its start values back (CO, limits, boost, highest clocks; each read back, within
+  about 30 seconds) and says so; only if that does not succeed does it warn: restart the PC to be sure the BIOS values
+  are back. Delete them if you like: `sudo rm -r /etc/srs-burner /var/lib/srs-burnerd` (on Debian / Ubuntu
   `sudo apt purge srs-sysinfo` does it).
 - **The graphics card keeps SRS's values until the PC restarts.** If SRS changed the card since the PC was started (a
   kept trial, a start-up profile), removing SRS does not put the card back - the removal says so. Restart the PC to get
