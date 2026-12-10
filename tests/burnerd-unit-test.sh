@@ -6,7 +6,7 @@
 #   - exactly one DeviceAllow=, "char-cpu/msr r" (read only, no "w", no other device);
 #   - Wants=modprobe@msr.service and After=modprobe@msr.service in [Unit] (ruling C1-4: systemd drops a DeviceAllow=char-<group>
 #     whose group is not in /proc/devices when the unit starts, so msr is loaded first);
-#   - 3.2's comment sentence carries "smn: see chain C's block below" (F14);
+#   - 3.2's comment sentence carries "smn: see the umc_read block below" (F14);
 #   - systemd-analyze verify clean, and systemd-analyze security --offline exposure not above 3.2's 1.1 (each when present;
 #     both run on a scratch copy with @LIBDIR@ filled in and ExecStart= pointing at a scratch program - nothing is installed,
 #     started or reloaded, the real system's units are not touched).
@@ -61,7 +61,7 @@ ro = " ".join(l.split("=", 1)[1] for l in keys("ReadOnlyPaths"))
 check("msr" not in ro, "an msr path in ReadOnlyPaths=")
 check(not any(k.startswith(("CapabilityBoundingSet=CAP", "AmbientCapabilities=CAP")) for k in lines), "a capability")
 check(not re.search(r"(?m)^(PrivateDevices=no|ProtectKernelModules=no|DevicePolicy=auto)", t), "a loosened line")
-check("pm_table stay read-only; smn: see chain C's block below." in t, "F14's sentence")
+check("pm_table stay read-only; smn: see the umc_read block below." in t, "F14's sentence")
 check(all(l.split("=", 1)[1].split()[1:] == ["r"] for l in keys("DeviceAllow")), "DeviceAllow= with an access other than r (no w, no m)")
 PY
 

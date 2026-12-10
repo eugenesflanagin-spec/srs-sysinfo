@@ -115,15 +115,15 @@ else
     ok "$svc grants no /dev path and no device but chain C's read-only MSR hand-over (DeviceAllow=char-cpu/msr r, OpenFile= ...:read-only)"
 fi
 # the folder grants, outside chain D's block: no cpufreq, msr, fan or /dev path (D's limits go through the RSMU files A already grants)
-sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" >"$tmp/svc_outside.txt"
+sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" >"$tmp/svc_outside.txt"
 if grep -v '^[[:space:]]*#' "$tmp/svc_outside.txt" | grep -E '^[[:space:]]*(ReadWritePaths|BindPaths|InaccessiblePaths)=' | grep -E 'cpufreq|/msr|hwmon/[^ ]*/pwm|(^|[= ])-?/dev(/| |$)' >/dev/null; then
     fail "$svc's folder grants outside chain D's block name cpufreq, msr, a fan file or /dev"
 else
     ok "$svc's folder grants outside chain D's block name no cpufreq, msr, fan or /dev path (D's limits go through the RSMU files A already grants)"
 fi
 # ... and the block itself: Task 4 (unit-cpufreq-paths)
-sed -n '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/p' "$svc" >"$tmp/svc_d.txt"
-if [ -s "$tmp/svc_d.txt" ]; then ok "unit-cpufreq-paths: chain D's block is in $svc"; else fail "unit-cpufreq-paths: chain D's block (# ==== chain D (4.0 CPU writes) ... # ==== end chain D ====) is missing from $svc"; fi
+sed -n '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/p' "$svc" >"$tmp/svc_d.txt"
+if [ -s "$tmp/svc_d.txt" ]; then ok "unit-cpufreq-paths: chain D's block is in $svc"; else fail "unit-cpufreq-paths: the CPU-writes block (# ==== 4.0 CPU writes: the kernel's power files ==== ... # ==== end of the 4.0 CPU writes block ====) is missing from $svc"; fi
 grep -v '^#' "$tmp/svc_d.txt" | grep -E '^[[:space:]]*ReadWritePaths=' | sed 's/^[[:space:]]*ReadWritePaths=//' | tr ' ' '\n' | grep . >"$tmp/svc_paths.txt"
 { echo "-/sys/devices/system/cpu/cpufreq/boost"
   n=0; while [ $n -lt 16 ]; do
@@ -149,7 +149,7 @@ else
     fail "  the block's comment must say \"This block adds cpufreq write paths\" and quote both header lines that cover it (IR-9)"
 fi
 # the header lines outside D's block name every ReadWritePaths= block (IR-9: updated on 4.0-dev, never by D)
-if sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" | grep -q 'Capabilities: NONE (on a PC with an NVIDIA card' && sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" | grep -q 'writes only the files listed in the ReadWritePaths= blocks below' && sed '/^# ==== chain D (4.0 CPU writes)/,/^# ==== end chain D ====/d' "$svc" | grep -q 'the CPU (but for the files'; then
+if sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'Capabilities: NONE (on a PC with an NVIDIA card' && sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'writes only the files listed in the ReadWritePaths= blocks below' && sed '/^# ==== 4.0 CPU writes: the kernel.s power files ====/,/^# ==== end of the 4.0 CPU writes block ====/d' "$svc" | grep -q 'the CPU (but for the files'; then
     ok "  the header lines cover every ReadWritePaths= block (IR-9, done on 4.0-dev)"
 else
     fail "  a header line no longer covers the ReadWritePaths= blocks (IR-9 is the integrator's)"
