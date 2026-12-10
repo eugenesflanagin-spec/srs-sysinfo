@@ -6391,6 +6391,7 @@ typedef struct {
     const char *pos[8];
     int npos;
     int ignore_cooler, accept_lim, lim[CS_LIM_N];   /* (Task 12) --ignore-cooler, --accept-current-limits, --ppt / --tdc / --edc / --tctl (-1 = leave) */
+    int allow_raise;                                 /* (release ruling 2026-12-10) --allow-raise: answers "a limit above its start value" */
 } ct_flags;
 enum { CTO_COMMON = 1, CTO_BOOST = 2, CTO_CORE = 4, CTO_FROM = 8, CTO_JSON = 16, CTO_SHOW = 32, CTO_FOR = 64, CTO_LIM = 128 };
 
@@ -6416,7 +6417,7 @@ static int ct_help(void)
          "       sysreport-search cpu-tune check-write co CORE [COMMON]\n"
          "       sysreport-search cpu-tune check-write boost [--core C] [COMMON]\n"
          "       sysreport-search cpu-tune check-write limits [COMMON]\n"
-         "  COMMON = [--ignore-smu-tool] [--ignore-pstate-tool] [--ignore-cooler] [--ack-crash] [--accept-current-co] [--accept-current-boost]\n"
+         "  COMMON = [--ignore-smu-tool] [--ignore-pstate-tool] [--ignore-cooler] [--allow-raise] [--ack-crash] [--accept-current-co] [--accept-current-boost]\n"
          "           [--accept-current-limits] [--no-mce-watch-ok] [--yes]\n"
          "  Changes the CPU while this command runs: Curve Optimizer (CO), the PBO limits (PPT, TDC, EDC, Tctl), boost, the energy performance preference (EPP)\n"
          "  and a core's highest clock. SRS's service\n"
@@ -6443,6 +6444,8 @@ static int ct_help(void)
          "  --ignore-smu-tool / --ignore-pstate-tool  carry on although another program that sends SMU commands / changes the kernel's power settings runs (your\n"
          "                choice, written in the report). In a terminal you are asked instead: type CARRY ON. --yes never answers these. A LIMIT change beside an SMU\n"
          "                program asks again before every change (\"a limit change while it runs can restart the PC at once\"); --ignore-smu-tool answers each of them\n"
+         "  --allow-raise  set PPT, TDC or EDC ABOVE its start value (the BIOS value when the session began) without the question. Lowering never asks.\n"
+         "                Without it a raise is warned about first, naming the start value and the new one; in a terminal you type CARRY ON. --yes never answers it\n"
          "  --ignore-cooler  raise a limit above its start value although CoolerControl runs or is enabled (it controls your CPU fans: check that its CPU fan\n"
          "                curve follows the CPU temperature). In a terminal you are asked instead: type CARRY ON. Lowering a limit needs nothing\n"
          "  --ack-crash   acknowledge the text about an earlier boot's session that was not ended (in a terminal: type CONTINUE)\n"
@@ -6833,6 +6836,21 @@ static int ct_do_boost(ctune_session *s, ct_job *j, int boost, const char *epp, 
    is RAISED above its start value (R-11; lowering needs nothing). The SMU-program question is asked before EVERY limit change (M13): the request goes
    without ignore_smu_tool first, and only the answer to THIS warning sends it again with it - never a standing answer */
 static int ct_lim_sent;   /* (fix round 1, M2) 1 = the last ct_do_lim was sent and applied (0 after a Ctrl+C that sent nothing) */
+/* (release ruling 2026-12-10, owner-approved) a request that sets PPT, TDC or EDC ABOVE the session's start value (the BIOS value) is allowed - the user
+   decides - but warned about first, naming the start value and the new one (up: ctune_lim_raised's text). --allow-raise answers it; else a terminal
+   is asked (CARRY ON); without a terminal nothing is sent. Lowering never asks. ct_raise_answered: a profile apply asks once for all its raising steps.
+   0 = go on */
+static int ct_raise_answered;
+static int ct_raise_ask(ctune_session *s, const char *up)
+{
+    fprintf(stderr, "WARNING: this raises a limit ABOVE its start value (the value the CPU had when the session began, normally the BIOS value): %s. "
+                    "A higher limit lets the CPU draw more power and make more heat. It is put back at the end of the session.\n", up);
+    if (ct_fl->allow_raise || ct_typed_hb(s, "Type CARRY ON to raise it (your choice; anything else: not sent): ", "CARRY ON")) {
+        ct_raise_answered = 1;
+        return 0;
+    }
+    return 1;
+}
 static int ct_do_lim(ctune_session *s, ct_job *j, const int lim[CS_LIM_N])
 {
     static ctune_values rb;
@@ -6842,6 +6860,13 @@ static int ct_do_lim(ctune_session *s, ct_job *j, const int lim[CS_LIM_N])
     if (g_int) return 0;   /* Ctrl+C: no further step */
     ct_step_pause();
     ctune_lim_text(what, sizeof what, lim, 0);
+    if (!ct_raise_answered) {   /* (release ruling 2026-12-10) PPT / TDC / EDC above the session's start value: allowed, but warned about first */
+        char up[300];
+        if (ctune_lim_raised(up, sizeof up, lim, s->v_start.lim) && (rc = ct_raise_ask(s, up)) != 0) {
+            fprintf(stderr, "cpu-tune: %s was not sent - a limit above its start value needs your answer. Pass --allow-raise (a terminal asks CARRY ON).\n", what);
+            return s->open ? 2 : 3;
+        }
+    }
     for (i = 0; i < CS_LIM_N; i++) if (lim[i] >= 0 && (s->v_start.lim[i] < 0 || lim[i] > s->v_start.lim[i])) raise = 1;   /* a start not known counts as raised */
     if (raise) {
         char pst[300] = "", cool[200] = "";
@@ -7245,6 +7270,7 @@ static int ct_parse(const char *cmd, int argc, char **argv, int from, unsigned a
         else if (!strcmp(a, "--accept-current-boost")) fl->accept_boost = 1;
         else if (!strcmp(a, "--no-mce-watch-ok")) fl->no_mce = 1;
         else if (!strcmp(a, "--ignore-cooler")) fl->ignore_cooler = 1;            /* (Task 12) */
+        else if (!strcmp(a, "--allow-raise")) fl->allow_raise = 1;                /* (release ruling 2026-12-10) */
         else if (!strcmp(a, "--accept-current-limits")) fl->accept_lim = 1;
         else if ((allow & CTO_LIM) && (!strcmp(a, "--ppt") || !strcmp(a, "--tdc") || !strcmp(a, "--edc") || !strcmp(a, "--tctl"))) {
             char *e;
@@ -7460,6 +7486,17 @@ static int ct_body_apply(ctune_session *s, ct_job *j, void *arg)
             fprintf(stderr, "cpu-tune profile apply: refused - the plan changes EPP to %s, but EPP cannot be changed now: %s\n", st[i].epp, s->epp_why[0] ? s->epp_why : "it is locked by the governor");
             return 1;
         }
+    {   /* (release ruling 2026-12-10) a profile that raises PPT / TDC / EDC above the start value: one warning naming each, before ANY step */
+        int up[CS_LIM_N] = { -1, -1, -1, -1 };
+        char t[300];
+        for (i = 0; i < n; i++) if (st[i].kind == CPW_STEP_LIM && st[i].idx >= 0 && st[i].idx < CS_LIM_N) up[st[i].idx] = st[i].value;
+        ct_raise_answered = 0;
+        if (ctune_lim_raised(t, sizeof t, up, s->v_start.lim) && ct_raise_ask(s, t)) {
+            fprintf(stderr, "cpu-tune profile apply: not applied - the profile raises a limit above its start value and that needs your answer. Pass --allow-raise "
+                            "(a terminal asks CARRY ON). Nothing was sent.\n");
+            return 2;
+        }
+    }
     for (i = 0; i < n; i++) {
         switch (st[i].kind) {
         case CPW_STEP_CO: ret = ct_do_co(s, j, st[i].idx, st[i].value); break;

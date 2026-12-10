@@ -6609,6 +6609,12 @@ comes from SRS's service, never from the window. Tctl can only go lower than its
 Press **Apply limits**. SRS reads all four limits back after each one it sets. A difference in any of them, also one the firmware
 made (it clamped a value), is a safety stop: every start value goes back at once.
 
+**Raising a limit above its start value.** Lowering a limit never asks. Setting PPT, TDC or EDC **above** its start value (the value
+the CPU had when the session began, normally the BIOS value) is allowed, but SRS asks first: "Raise a limit above its start value?"
+names each one, for example "This sets PPT from 88 W (its start value) to 120 W". **Raise it** sends it; **Do not raise** sends
+nothing. A profile that raises limits asks once, before its first step. On the command line the same warning is shown; type CARRY ON
+in a terminal, or pass `--allow-raise` in a script.
+
 **If a limit still holds the last session's value.** After a restart that does not reset the CPU (kexec, or a warm reboot where the
 limits stayed as SRS set them) the CPU may still hold SRS's test values. SRS then asks first: the limits are not changed until you
 restart the PC, or answer **keep the values the CPU has now as the start values**. That answer is the limits' own: the answers to the
@@ -6731,7 +6737,7 @@ saved. The files are in `~/.config/srs/cpu-profiles/`, the same ones `sysreport-
 | **Save current...** | Saves the values in effect now (with this window's live changes) under a new name. Only a file is written. |
 | **Save BIOS values...** | Saves the start values: those of the live session, or, with no live change, the values now. A CO above 0 is saved as "not set", with a note in the file and on the page: SRS never sets a CO above 0. Greyed while another SRS window or command holds live changes, and after the PC went down while SRS had values set (the values now may still be test values). Both Save buttons are greyed while a change is being applied. |
 | **Show / compare** | Shows the profile against the BIOS values and the values now (Setting, Profile, BIOS, Now: the same table as `cpu-tune profile compare`), then the steps Apply would run, in order. Nothing is sent. |
-| **Apply** | Shows the comparison and the steps first. Then it asks the same questions as a manual Apply (9.27.4) and sends one step at a time. Each step is read back. CoolerControl is asked about once per Apply; another SMU program is asked about before every limit change. If the steps are no longer the ones you confirmed (a value changed in between), nothing is sent and the page says "The plan changed since you confirmed it - check it again". |
+| **Apply** | Shows the comparison and the steps first. Then it asks the same questions as a manual Apply (9.27.4) and sends one step at a time. A profile that raises a limit above its start value asks once, before the first step. Each step is read back. CoolerControl is asked about once per Apply; another SMU program is asked about before every limit change. If the steps are no longer the ones you confirmed (a value changed in between), nothing is sent and the page says "The plan changed since you confirmed it - check it again". |
 | **Rename...**, **Delete...** | Change the file only. |
 | **Load into the tables** | Puts the profile's values into the **Set to** cells of the Limits and Curve Optimizer tabs. Nothing is sent: check them there and press that tab's Apply. A value that does not fit a cell is named. |
 

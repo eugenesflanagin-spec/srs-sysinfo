@@ -2102,6 +2102,20 @@ void ctune_lim_text(char *b, size_t n, const int lim[CS_LIM_N], int all)
     }
 }
 
+int ctune_lim_raised(char *b, size_t n, const int lim[CS_LIM_N], const int start[CS_LIM_N])
+{
+    int i, k = 0;
+    size_t l = 0;
+    if (n) b[0] = 0;
+    for (i = 0; i < CS_LIM_N; i++) {
+        if (i == CS_LIM_TCTL || lim[i] < 0 || (start[i] >= 0 && lim[i] <= start[i])) continue;
+        if (start[i] < 0) l += (size_t)snprintf(b + l, l < n ? n - l : 0, "%s%s to %d %s (its start value is not known)", l ? ", " : "", ctd_lname[i], lim[i], ctd_lunit[i]);
+        else l += (size_t)snprintf(b + l, l < n ? n - l : 0, "%s%s from %d %s (its start value) to %d %s", l ? ", " : "", ctd_lname[i], start[i], ctd_lunit[i], lim[i], ctd_lunit[i]);
+        k++;
+    }
+    return k;
+}
+
 /* ---- cpu_limits_set */
 int ctune_limits_set(ctune_session *s, const int lim[CS_LIM_N], int ignore_smu_tool, ctune_values *rb)
 {

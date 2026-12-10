@@ -219,7 +219,9 @@ was not made says why and is never shown as 0 or as clean. Limits (4.0, live cha
 "Live changes since 10:02: PPT 120 W, boost off" with \fBBack to BIOS values\fR, never greyed for the window's own changes; a yellow line when another
 program or a sleep changed a value SRS set; "held by another SRS window or command"; a red banner after a crash, "The PC went down while SRS had set: ...
 After a restart the BIOS values are back.", which srs\-burnerd also writes to the system log for Problems and errors); \fBPBO limits\fR (PPT, TDC,
-EDC, Tctl: Start (BIOS), Now, Set to, each range from SRS's GPU service; Tctl only lower than its start value) with \fBApply limits\fR; \fBBoost &
+EDC, Tctl: Start (BIOS), Now, Set to, each range from SRS's GPU service; Tctl only lower than its start value) with \fBApply limits\fR (PPT, TDC or
+EDC set above its start value asks first, "Raise a limit above its start value?" naming the start value and the new one: \fBRaise it\fR or \fBDo not
+raise\fR; a profile asks once, before its first step; lowering never asks); \fBBoost &
 power plan\fR (boost, EPP, the highest clock of all cores or one core) with \fBApply\fR; \fBShown only\fR (Fmax and the PBO scalar: "not read", no
 input). The first Apply asks the CPU agreement and the administrator step (pkexec /usr/lib/srs/srs\-burnerd \-\-setup \-\-accept\-cpu\-agreement=2), warns about
 another SMU program, a kernel\-power program and CoolerControl on a raise (\fBStop it myself first\fR or \fBCarry on anyway\fR; beside an SMU program

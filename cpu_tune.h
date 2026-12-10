@@ -346,6 +346,11 @@ const char *ctune_lim_key(int i);
 int  ctune_lim_range(int i, int *lo, int *hi);
 /* "PPT 120 W, TDC 80 A" of the items >= 0 (all four, "not read" for -1, when all = 1) */
 void ctune_lim_text(char *b, size_t n, const int lim[CS_LIM_N], int all);
+/* (release ruling 2026-12-10, owner-approved) the PPT / TDC / EDC items of lim (>= 0) that go ABOVE the session's start value (start[i]; a start of -1,
+   not known, counts as above: the careful side). b = "PPT from 88 W (its start value) to 120 W, TDC from 75 A (its start value) to 80 A":
+   the text of those items, for the warning the window and the command show before such a request. Tctl never counts (the service sets it only lower).
+   Returns how many there are (0 = nothing raised above its start value: no warning) */
+int  ctune_lim_raised(char *b, size_t n, const int lim[CS_LIM_N], const int start[CS_LIM_N]);
 /* the four limits as ctune_read_limits reads them, NOT rounded (the PM table's floats; -1 = not read) */
 int  ctune_read_limits_f(double v[CS_LIM_N], int fresh, char *why, size_t n);
 /* (fix round 1, I-5) a copy of the service's whole last cpu_limits_set answer (malloc'd: free it), NULL = none yet */

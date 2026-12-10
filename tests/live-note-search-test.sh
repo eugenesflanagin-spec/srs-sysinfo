@@ -113,7 +113,7 @@ echo "== a search report beside a live CPU session (core 3 CO -28, PPT 120 W)"
 "$SRS" cpu-tune profile save pln --from now </dev/null >/dev/null 2>&1
 sed -i -e 's/^ppt_w = .*/ppt_w = 120/' -e 's/^core3 = .*/core3 = -28/' "$PROFDIR/pln.srscpu"
 grep -q '^core3 = -28' "$PROFDIR/pln.srscpu" && grep -q '^ppt_w = 120' "$PROFDIR/pln.srscpu" && ok "a profile with core 3 CO -28 and PPT 120 W" || bad "the profile: $(cat "$PROFDIR/pln.srscpu" 2>&1)"
-"$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune profile apply pln --for 60 --yes </dev/null >"$TMP/hold" 2>&1 &
+"$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune profile apply pln --for 60 --yes --allow-raise </dev/null >"$TMP/hold" 2>&1 &
 P=$!
 for i in $(seq 1 75); do grep -q "Holding these values" "$TMP/hold" 2>/dev/null && break; sleep 0.2; done
 grep -q "Holding these values" "$TMP/hold" && ok "the CPU session is held" || { bad "no hold: $(cat "$TMP/hold")"; }

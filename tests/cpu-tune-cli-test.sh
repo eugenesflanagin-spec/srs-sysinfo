@@ -158,7 +158,7 @@ echo "== help"
 out=$("$BIN" cpu-tune --help 2>&1); rc=$?
 [ $rc = 0 ] && ok "--help exits 0" || bad "--help: $rc"
 for f in set-co set-limits set-boost profile status agree check-write --for --ignore-smu-tool --ignore-pstate-tool --ack-crash --yes --accept-current-co --boost --epp --max-mhz --core --json \
-         --ppt --tdc --edc --tctl --ignore-cooler --accept-current-limits "check-write limits"; do has "$f" "--help lists $f"; done
+         --ppt --tdc --edc --tctl --ignore-cooler --allow-raise --accept-current-limits "check-write limits"; do has "$f" "--help lists $f"; done
 hasnt "later step" "--help no longer says limits come later"
 for c in "Exit codes: 0 held" "; 1 refused" "; 2 not started" "3 a safety stop, or the start values are NOT confirmed back"; do has "$c" "--help has the exit-code row: $c"; done
 hasnt "4 the start values" "--help has no exit code 4 any more (one code 3, as co-search)"
@@ -576,7 +576,7 @@ python3 -I -c 'import json,sys; d=json.loads(sys.stdin.read()); L=d["cpu"]["limi
 is "$(lsets)" 0 "status: no limit write"
 
 echo "== (Task 12) set-limits-hold: PPT 120 for 2 minutes (2 s), then back"
-limfresh; out=$(tn set-limits --ppt 120 --for 2 --yes); rc=$?
+limfresh; out=$(tn set-limits --ppt 120 --for 2 --yes --allow-raise); rc=$?
 is "$rc" 0 "exit 0"
 has "Holding these values" "the hold line"; has "PPT 120 W" "the change is printed"; has "read back" "  ... with its read-back"
 has "Tctl only lower than its start value" "the bounds that apply are printed (Tctl only lower)"
@@ -585,21 +585,49 @@ is "$(alllim)" "$S88" "every limit at its start value afterwards"
 has "Limits: PPT 88 W, TDC 75 A, EDC 150 A, Tctl 89 C" "the end prints the limits again"
 hasnt "MISMATCH" "no mismatch"
 
+echo "== (release ruling 2026-12-10) raise-warning: a limit ABOVE its start value is warned about first (allowed: the user decides); lowering never asks"
+limfresh; out=$(tn set-limits --ppt 120 --for 1 --yes); rc=$?
+is "$rc" 2 "PPT 88 -> 120 without --allow-raise and no terminal: exit 2"
+has "raises a limit ABOVE its start value" "  ... the warning"; has "PPT from 88 W (its start value) to 120 W" "  ... naming the start value and the new one"
+has "--allow-raise" "  ... and the flag"; hasnt "Holding these values" "  ... no hold"
+is "$(lsets)" 0 "  ... no limit written"; is "$(alllim)" "$S88" "  ... every limit at its start value"
+out=$(tn set-limits --ppt 120 --tdc 70 --for 1 --yes --allow-raise); rc=$?
+is "$rc" 0 "with --allow-raise: it runs"; has "PPT from 88 W (its start value) to 120 W" "  ... the warning is still shown"; hasnt "TDC from" "  ... it names only the raised limit (TDC 70 is a lowering)"
+is "$(lsetl | head -2 | tr '\n' ' ')" "ppt 120 tdc 70 " "  ... PPT 120 and TDC 70 written"
+: >"$LOG"; out=$(tn set-limits --ppt 80 --tdc 70 --edc 140 --tctl 85 --for 1 --yes); rc=$?
+is "$rc" 0 "lowering all four: no question, exit 0"; hasnt "ABOVE its start value" "  ... and no warning"
+printf 'Type YES\tYES\nType CARRY ON to raise it\tCARRY ON\n' >"$TMP/ans"
+: >"$LOG"; out=$(pty "$TMP/ans" "$BIN" cpu-tune set-limits --edc 160 --for 1)
+has "EXIT 0" "a terminal: CARRY ON typed to the raise question: exit 0"; has "EDC from 150 A (its start value) to 160 A" "  ... the question named EDC 150 -> 160"
+is "$(lsetl | head -1)" "edc 160" "  ... EDC 160 written after the answer"
+printf 'Type YES\tYES\nType CARRY ON to raise it\tno\n' >"$TMP/ans"
+: >"$LOG"; out=$(pty "$TMP/ans" "$BIN" cpu-tune set-limits --edc 160 --for 1)
+has "EXIT 2" "a terminal: the raise question declined: exit 2"; has "was not sent" "  ... said"; is "$(lsets)" 0 "  ... no limit written"
+tn profile save pr --from now >/dev/null
+sed -i -e 's/^ppt_w = .*/ppt_w = 120/' -e 's/^tdc_a = .*/tdc_a = 80/' "$PROFDIR/pr.srscpu"
+: >"$LOG"; out=$(tn profile apply pr --for 1 --yes); rc=$?
+is "$rc" 2 "a profile raising PPT and TDC without --allow-raise: exit 2"; has "PPT from 88 W (its start value) to 120 W, TDC from 75 A (its start value) to 80 A" "  ... ONE warning naming both"
+has "Nothing was sent" "  ... nothing sent"; is "$(lsets)" 0 "  ... no limit written"; is "$(sets)" 0 "  ... no CO written either (asked before the first step)"
+: >"$LOG"; out=$(tn profile apply pr --for 1 --yes --allow-raise); rc=$?
+is "$rc" 0 "the same profile with --allow-raise: exit 0"; is "$(grep -c 'raises a limit ABOVE' <<<"$out")" 1 "  ... the warning once, not once per step"
+is "$(lsetl | head -2 | tr '\n' ' ')" "ppt 120 tdc 80 " "  ... PPT 120 and TDC 80 written"
+is "$(alllim)" "$S88" "  ... and all back at the end"
+
 echo "== (Task 12) cooler-raise (R-11): CoolerControl running, PPT raised above its start value"
 limfresh; mkdir -p "$R/proc/102"; printf 'coolercontrold\n' >"$R/proc/102/comm"; printf '/usr/bin/coolercontrold\0' >"$R/proc/102/cmdline"
-out=$(tn set-limits --ppt 120 --for 1 --yes); rc=$?
+out=$(tn set-limits --ppt 120 --for 1 --yes --allow-raise); rc=$?
 is "$rc" 2 "without --ignore-cooler and no terminal: exit 2"
 has "CoolerControl controls your CPU fans. Higher limits make more heat; check that its CPU fan curve follows the CPU temperature." "  ... the warning, in the brief's words"
 has "--ignore-cooler" "  ... and it names the flag"
 is "$(lsets)" 0 "  ... no limit written"; is "$(alllim)" "$S88" "  ... every limit at its start value"
-out=$(tn set-limits --ppt 120 --for 1 --yes --ignore-cooler); rc=$?
+out=$(tn set-limits --ppt 120 --for 1 --yes --ignore-cooler --allow-raise); rc=$?
 is "$rc" 0 "with --ignore-cooler: it runs"; has "carried on with" "  ... the report says what was carried on with"
 : >"$LOG"; out=$(tn set-limits --ppt 80 --for 1 --yes); rc=$?
 is "$rc" 0 "lowering PPT needs nothing: exit 0"; hasnt "CoolerControl controls" "  ... and no CoolerControl warning"
 is "$(lsetl | head -1)" "ppt 80" "  ... PPT 80 was written"
 rm -rf "$R/proc/102"
 limfresh; mkdir -p "$R/etc/systemd/system/multi-user.target.wants"; ln -s /usr/lib/systemd/system/coolercontrold.service "$R/etc/systemd/system/multi-user.target.wants/coolercontrold.service"
-want 2 "CoolerControl controls your CPU fans" -- set-limits --tdc 80 --for 1 --yes
+want 2 "CoolerControl controls your CPU fans" -- set-limits --tdc 80 --for 1 --yes --allow-raise
 is "$(lsets)" 0 "CoolerControl only enabled at boot: asked too, nothing written"
 rm -rf "$R/etc/systemd/system/multi-user.target.wants"
 
@@ -731,7 +759,7 @@ is "$(lsets)" 0 "no limit written"
 
 echo "== (Task 12) a request cut short: PPT written, TDC refused (state-unwritable): what WAS applied is printed"
 limfresh SRS_BURNERD_TEST_CPU_REC_FAIL_AFTER=5
-out=$(tn set-limits --ppt 120 --tdc 80 --for 1 --yes); rc=$?
+out=$(tn set-limits --ppt 120 --tdc 80 --for 1 --yes --allow-raise); rc=$?
 is "$rc" 1 "exit 1 (refused)"
 has "Applied before it stopped (it goes back with the session's return): PPT 120 W" "the applied limit is printed"
 has "Nothing more was sent" "  ... and the service's words"
@@ -739,7 +767,7 @@ is "$(lsetl | head -1)" "ppt 120" "  ... PPT 120 was written, TDC was not"
 is "$(alllim)" "$S88" "  ... and the return put PPT back"
 
 echo "== (Task 12) cpu-limits-not-reset: the PC kept the last session's limit after a restart (kexec)"
-limfresh; hold "$TMP/hl" set-limits --ppt 120 --yes
+limfresh; hold "$TMP/hl" set-limits --ppt 120 --yes --allow-raise
 kill -9 $P; wait $P 2>/dev/null; P=
 kill -9 "$DPID"; wait "$DPID" 2>/dev/null; DPID=
 printf '0123abcd-4567-89ab-cdef-000000004245\n' >"$R/proc/sys/kernel/random/boot_id"
@@ -758,7 +786,7 @@ echo "== (Task 12 fix round 1) profile save --from start and compare carry the l
 limfresh; out=$(tn profile save ps --from start --yes); rc=$?
 is "$rc" 0 "save --from start: exit 0"
 grep -q '^ppt_w = 88' "$PROFDIR/ps.srscpu" && grep -q '^edc_a = 150' "$PROFDIR/ps.srscpu" && ok "  ... the session's start limits are in the file" || bad "no limits: $(cat "$PROFDIR/ps.srscpu")"
-hold "$TMP/hc" set-limits --ppt 120 --yes
+hold "$TMP/hc" set-limits --ppt 120 --yes --allow-raise
 out=$(tn profile compare ps); rc=$?
 is "$rc" 0 "compare during a hold: exit 0"
 grep -qE '^PPT \(W\) +88 +88 +120' <<<"$out" && ok "  ... PPT: profile 88, BIOS (the open session's start) 88, now 120" || bad "compare: $out"
@@ -778,14 +806,14 @@ is "$(alllim)" "$S88" "  ... every limit at its start value"; is "$(cos)" "-10 -
 
 echo "== (Task 12 fix round 1, I-4) a slow answer to a question in the session keeps the session (the heartbeat goes on)"
 limfresh; mkdir -p "$R/proc/102"; printf 'coolercontrold\n' >"$R/proc/102/comm"; printf '/usr/bin/coolercontrold\0' >"$R/proc/102/cmdline"
-printf 'Type YES\tYES\nType CARRY ON to raise the limit\tCARRY ON\t5\n' >"$TMP/ans"
+printf 'Type YES\tYES\nType CARRY ON to raise it\tCARRY ON\nType CARRY ON to raise the limit\tCARRY ON\t5\n' >"$TMP/ans"
 : >"$LOG"; out=$(pty "$TMP/ans" "$BIN" cpu-tune set-limits --ppt 120 --for 1)
 has "EXIT 0" "CoolerControl's question answered after 5 s (the service gives a session up after 3 s here): exit 0"
 is "$(lsetl | tr '\n' ' ')" "ppt 120 ppt 88 " "  ... PPT 120 was applied, then put back"
 hasnt "session ended while waiting" "  ... the session was never lost"
 
 echo "== (Task 12 fix round 1, I-6) declining a question in the session sends nothing and the session still returns"
-printf 'Type YES\tYES\nType CARRY ON to raise the limit\tno\n' >"$TMP/ans"
+printf 'Type YES\tYES\nType CARRY ON to raise it\tCARRY ON\nType CARRY ON to raise the limit\tno\n' >"$TMP/ans"
 : >"$LOG"; out=$(pty "$TMP/ans" "$BIN" cpu-tune set-limits --ppt 120 --for 1)
 has "EXIT 2" "CoolerControl's question declined in a terminal: exit 2"; has "was not sent" "  ... said"
 is "$(lsets)" 0 "  ... no limit written"; has "The service confirmed the start values are back" "  ... and the session ended and returned"
@@ -807,7 +835,7 @@ nolive=$(printf '%s\n' "$out" | wc -l)
 tn profile save p16 --from now >/dev/null
 sed -i -e 's/^ppt_w = .*/ppt_w = 120/' -e 's/^core3 = .*/core3 = -28/' "$PROFDIR/p16.srscpu"
 grep -q '^core3 = -28' "$PROFDIR/p16.srscpu" && ok "a profile with core 3 CO -28 and PPT 120 W" || bad "the profile has no core3 line: $(cat "$PROFDIR/p16.srscpu")"
-hold "$TMP/h16" profile apply p16 --for 60 --yes
+hold "$TMP/h16" profile apply p16 --for 60 --yes --allow-raise
 out=$("$BIN" "${PR[@]}" </dev/null 2>&1); rc=$?
 is "$rc" 0 "a held session: the benchmark runs beside it"
 has "live CPU settings in effect: core 3 CO -28, PPT 120 W" "  ... its report ends with the note (the service's own words)"

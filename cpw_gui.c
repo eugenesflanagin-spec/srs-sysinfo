@@ -545,10 +545,26 @@ static void set_failed(const char *what, int rc)
    0 = applied (rb), -1 = not sent or not applied (said) */
 /* cool_once (fix round 1, M2; NULL = a manual Apply): a profile apply asks the CoolerControl question once; after "Carry on anyway" *cool_once
    is 1 and its later raising steps do not ask again (the SMU question, M13, is still asked before EVERY limit change) */
-static int lim_send(const job_t *j, const int lim[CS_LIM_N], const char *what, ctune_values *rb, int *cool_once)
+/* (release ruling 2026-12-10, owner-approved) PPT / TDC / EDC set ABOVE the session's start value (the BIOS value): allowed, but the user confirms
+   first in a dialog that names the start value and the new one (up: ctune_lim_raised's text). Lowering never asks. 1 = go on */
+#define RAISE_TITLE "Raise a limit above its start value?"
+static int raise_ok(const char *up)
+{
+    char t[700];
+    snprintf(t, sizeof t, "This sets %s. That is above the value the CPU had when the session began (normally the BIOS value). A higher limit lets "
+                          "the CPU draw more power and make more heat. It is put back at the end of the session (Back to BIOS values).", up);
+    return choice(RAISE_TITLE, t, "Do not raise", "Raise it");
+}
+/* raise_once (NULL = a manual Apply: asked here): a profile apply asks once before its first step (do_prof) and passes 1 */
+static int lim_send(const job_t *j, const int lim[CS_LIM_N], const char *what, ctune_values *rb, int *cool_once, const int *raise_once)
 {
     char run[160] = "", boot[300] = "", pst[300] = "", cool[200] = "", t[800];
     int rc, ignore = 0, asked = 0, i, raise = 0, cool_ok = 0;
+    if (!(raise_once && *raise_once) && ctune_lim_raised(t, sizeof t, lim, S.v_start.lim) && !raise_ok(t)) {
+        say(0, "%s was not sent - you chose not to raise a limit above its start value.", what);
+        declined();
+        return -1;
+    }
     for (i = 0; i < CS_LIM_N; i++) if (lim[i] >= 0 && (S.v_start.lim[i] < 0 || lim[i] > S.v_start.lim[i])) raise = 1;
     if (raise && cool_once && *cool_once) cool_ok = 1;   /* this profile apply was answered already */
     else if (raise) {   /* R-11: CoolerControl when a limit is RAISED (lowering asks nothing) */
@@ -585,7 +601,7 @@ static void do_lim(const job_t *j)
     static ctune_values rb;
     char what[160], got[200];
     ctune_lim_text(what, sizeof what, j->lim, 0);
-    if (lim_send(j, j->lim, what, &rb, NULL)) return;
+    if (lim_send(j, j->lim, what, &rb, NULL, NULL)) return;
     ctune_lim_text(got, sizeof got, rb.lim, 1);
     say(0, "Set %s. Read back: %s.", what, got);
 }
@@ -710,7 +726,7 @@ static void do_prof(const job_t *j)
     static cpw_step st[PROF_STEPS];
     const cpw_profile *p = &j->prof;
     char why[300], what[300], one[120], done[900] = "";
-    int n, i, r, cool_once = 0;
+    int n, i, r, cool_once = 0, raise_once = 0;
     cpw_values_now(&S, &now);
     n = cpw_prof_plan(p, &now, st, PROF_STEPS, why, sizeof why);
     if (n < 0) { say(1, "Profile \"%s\" was not applied - %s. Nothing was sent.", p->name, why); declined(); return; }
@@ -730,6 +746,15 @@ static void do_prof(const job_t *j)
         return;
     }
     if (n == 0) { say(0, "Profile \"%s\": nothing to change - every value of the profile is already set.", p->name); declined(); return; }
+    {   /* (release ruling 2026-12-10) a profile that raises PPT / TDC / EDC above the start value: ONE question naming each, before any step */
+        int up[CS_LIM_N] = { -1, -1, -1, -1 };
+        char t[300];
+        for (i = 0; i < n; i++) if (st[i].kind == CPW_STEP_LIM && st[i].idx >= 0 && st[i].idx < CS_LIM_N) up[st[i].idx] = st[i].value;
+        if (ctune_lim_raised(t, sizeof t, up, S.v_start.lim)) {
+            if (!raise_ok(t)) { say(0, "Profile \"%s\" was not applied - you chose not to raise a limit above its start value. Nothing was sent.", p->name); declined(); return; }
+            raise_once = 1;
+        }
+    }
     for (i = 0; i < n; i++) {
         cpw_step_text(&st[i], one, sizeof one);
         snprintf(what, sizeof what, "Profile \"%s\", step %d of %d (%s)", p->name, i + 1, n, one);
@@ -740,7 +765,7 @@ static void do_prof(const job_t *j)
             int l[CS_LIM_N] = { -1, -1, -1, -1 };
             if (st[i].idx < 0 || st[i].idx >= CS_LIM_N) { say(1, "%s: a limit this build does not know.", what); r = -1; break; }
             l[st[i].idx] = st[i].value;
-            r = lim_send(j, l, what, &rb, &cool_once);
+            r = lim_send(j, l, what, &rb, &cool_once, &raise_once);
             break;
         }
         case CPW_STEP_BOOST: r = boost_send(j, st[i].value, NULL, -1, -1, what, &rb); break;

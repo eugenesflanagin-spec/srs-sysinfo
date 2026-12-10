@@ -1386,7 +1386,7 @@ lock_free && ok "  ... cpu-write.lock is free" || bad "  ... cpu-write.lock stil
 
 echo "== (fix round 1, I-2) an earlier session's record (a kexec-like restart kept PPT 120): Save BIOS values is greyed with the reason"
 fresh; rm -rf "$PROFDIR"
-"$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune set-limits --ppt 120 --yes </dev/null >"$TMP/hp.out" 2>&1 & P=$!
+"$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune set-limits --ppt 120 --yes --allow-raise </dev/null >"$TMP/hp.out" 2>&1 & P=$!
 waitfor "$TMP/hp.out" "Holding these values" 60 || bad "the limits hold did not start: $(cat "$TMP/hp.out")"
 kill -9 "$P"; wait "$P" 2>/dev/null; P=
 kill -9 "$DPID"; wait "$DPID" 2>/dev/null; DPID=
@@ -1426,6 +1426,10 @@ prof-select up
 prof-press apply
 wait-dialog-title Apply profile 30
 dialog-press Apply
+wait-dialog-title Raise a limit above its start value 60
+mark c0
+dialog
+dialog-press Raise it
 wait-dialog-title CoolerControl and a higher limit 60
 dialog
 dialog-press Carry on
@@ -1441,6 +1445,8 @@ EOF
 gui pc
 L=$TMP/gui-pc.log
 blk "$L" c1 >"$TMP/c1"
+is "$(grep -c '^dialog: Raise a limit above its start value' "$L")" 1 "(release ruling) the raise question came once for the whole profile, before any step"
+has "$L" "This sets PPT from 88 W (its start value) to 120 W, TDC from 75 A (its start value) to 80 A." "  ... naming both start values and the new ones"
 is "$(grep -c '^dialog: CoolerControl and a higher limit' "$L")" 1 "the CoolerControl question came"
 has "$TMP/c1" "note: Applied profile \"up\": 2 steps (PPT 120 W, TDC 80 A)" "  ... once: both raising steps were applied after one answer"
 is "$(lsetl | head -2 | tr '\n' ' ')" "ppt 120 tdc 80 " "  ... the made-up SMU: PPT 120, then TDC 80 (one request each)"
@@ -1498,6 +1504,8 @@ wait-view 30
 pause 1500
 set PPT 120
 press apply-limits
+wait-dialog-title Raise a limit above its start value 60
+dialog-press Raise it
 wait-open 60
 pause 1500
 mark a1
@@ -1532,6 +1540,8 @@ pause 1500
 set PPT 120
 set TDC 80
 press apply-limits
+wait-dialog-title Raise a limit above its start value 60
+dialog-press Raise it
 wait-note Applied before it stopped 60
 mark r1
 dump
@@ -1553,6 +1563,8 @@ wait-view 30
 pause 1500
 set PPT 120
 press apply-limits
+wait-dialog-title Raise a limit above its start value 60
+dialog-press Raise it
 wait-open 60
 boost off
 press apply-boost
@@ -1582,6 +1594,8 @@ wait-view 30
 pause 1500
 set PPT 120
 press apply-limits
+wait-dialog-title Raise a limit above its start value 60
+dialog-press Raise it
 wait-open 60
 boost off
 press apply-boost
@@ -1608,6 +1622,8 @@ wait-view 30
 pause 1500
 set PPT 120
 press apply-limits
+wait-dialog-title Raise a limit above its start value 60
+dialog-press Raise it
 wait-open 60
 boost off
 press apply-boost
@@ -1637,6 +1653,8 @@ wait-view 30
 pause 1500
 set PPT 120
 press apply-limits
+wait-dialog-title Raise a limit above its start value 60
+dialog-press Raise it
 wait-open 60
 stall 7000
 wait-note The service ended the session 30
@@ -1908,6 +1926,8 @@ wait-view 30
 pause 1500
 set PPT 120
 press apply-limits
+wait-dialog-title Raise a limit above its start value 60
+dialog-press Raise it
 wait-dialog-title CoolerControl and a higher limit 30
 mark k1
 dialog
@@ -1927,6 +1947,38 @@ has "$TMP/gui-cc.log" "CoolerControl controls your CPU fans. Higher limits make 
 is "$(grep -c '^dialog: CoolerControl and a higher limit' "$TMP/gui-cc.log")" 1 "  ... lowering (PPT 80) asks nothing"
 is "$(lsetl | tr '\n' ' ')" "ppt 120 ppt 80 ppt 88 " "  ... PPT 120, PPT 80, then the return"
 rm -rf "$R/proc/102"
+echo "== (release ruling 2026-12-10) raise-dialog: a limit ABOVE its start value is confirmed first; [Do not raise] sends nothing; lowering never asks"
+fresh
+script rd <<'EOF'
+wait-view 30
+pause 1500
+set EDC 160
+press apply-limits
+wait-dialog-title Raise a limit above its start value 30
+mark d1
+dialog
+dialog-press Do not raise
+wait-note you chose not to raise 30
+mark d2
+dump
+set EDC 140
+press apply-limits
+wait-note Set EDC 140 60
+mark d3
+dump
+back
+wait-closed 60
+quit
+EOF
+gui rd
+L=$TMP/gui-rd.log
+blk "$L" d1 >"$TMP/d1"; blk "$L" d2 >"$TMP/d2"
+has "$TMP/d1" "dialog: Raise a limit above its start value?" "raising EDC 150 -> 160: the question"
+has "$TMP/d1" "This sets EDC from 150 A (its start value) to 160 A." "  ... naming the start value and the new one"
+has "$TMP/d1" "button: Do not raise" "  ... [Do not raise]"; has "$TMP/d1" "button: Raise it" "  ... [Raise it]"
+has "$TMP/d2" "note: EDC 160 A was not sent - you chose not to raise a limit above its start value." "[Do not raise]: not sent, said in the note"
+is "$(grep -c '^dialog: Raise a limit above its start value' "$L")" 1 "  ... lowering EDC to 140 asked nothing"
+is "$(lsetl | tr '\n' ' ')" "edc 140 edc 150 " "  ... the made-up SMU: only EDC 140, then the return (EDC 160 never sent)"
 fresh; mkdir -p "$R/proc/4242"; printf 'python3\0/opt/zentune/src/Assets/daemon/daemon.py\0' >"$R/proc/4242/cmdline"
 script zt <<'EOF'
 wait-view 30
@@ -2073,7 +2125,7 @@ t2 = re.sub(r'(?m)^(core ?3 *= *|core_3 *= *|3 *= *)-?\d+', lambda m: m.group(1)
 open(sys.argv[1], "w").write(t2)
 PY
     grep -qE '(^|[^0-9])-28' "$PF" || bad "the profile has no core 3 line to edit: $(cat "$PF")"
-    "$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune profile apply pc --yes </dev/null >"$TMP/papply.out" 2>&1 & P=$!
+    "$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune profile apply pc --yes --allow-raise </dev/null >"$TMP/papply.out" 2>&1 & P=$!
     waitfor "$TMP/papply.out" "Holding these values" 60 || bad "the profile hold did not start: $(cat "$TMP/papply.out")"
     kill -9 "$P"; wait "$P" 2>/dev/null; P=
     kill -9 "$DPID"; wait "$DPID" 2>/dev/null; DPID=
@@ -2254,7 +2306,7 @@ qstop qs2 sigterm
 # ======================================================================================================================
 echo "== (fix round 1, I-2) the end before a new begin fails (the service lost the session): the lock is not stranded"
 fresh
-"$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune set-limits --ppt 120 --yes </dev/null >"$TMP/hl.out" 2>&1 & P=$!
+"$DFLSIG" INT,HUP,TERM "$SRS" cpu-tune set-limits --ppt 120 --yes --allow-raise </dev/null >"$TMP/hl.out" 2>&1 & P=$!
 waitfor "$TMP/hl.out" "Holding these values" 60 || bad "the limits hold did not start: $(cat "$TMP/hl.out")"
 kill -9 "$P"; wait "$P" 2>/dev/null; P=
 kill -9 "$DPID"; wait "$DPID" 2>/dev/null; DPID=
