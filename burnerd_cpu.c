@@ -404,7 +404,7 @@ out:
     if (ext && ext->rec_final) {   /* D's all-or-none check - at EVERY end of a check, also an early refusal: D resets what its
                                       rec_key kept there (fix round 1, M2) */
         char w2[300] = "";
-        if (ext->rec_final(w2, sizeof w2) && !rc) { snprintf(why, wn, "%s", w2[0] ? w2 : "chain D's part of the record is not complete"); rc = -1; }
+        if (ext->rec_final(w2, sizeof w2) && !rc) { snprintf(why, wn, "%s", w2[0] ? w2 : "the record's limits / boost part is not complete"); rc = -1; }
     }
     free(buf);
     return rc;
@@ -598,7 +598,7 @@ after_co:
     if (co_ok && !d_ok) {
         char tmp[900];
         snprintf(tmp, sizeof tmp, "%s", r->why);
-        snprintf(r->why, sizeof r->why, "%s; chain D's part of the return did NOT succeed (see the log); restart the PC to get the BIOS values back", tmp);
+        snprintf(r->why, sizeof r->why, "%s; the return of the limits, boost and highest clocks did NOT succeed (see the log); restart the PC to get the BIOS values back", tmp);
     }
     free(last.kinds);
     memset(&last, 0, sizeof last);
@@ -1733,7 +1733,7 @@ static int d_rec_final(char *why, size_t n)
     if (ls && ls != 15u && ls != 3u) {
         static const char *const lk[] = { "lim_start", "lim_cur", "lim_touched", "lim_write" };
         for (k = 0; k < 4 && (ls & (1u << k)); k++) ;
-        snprintf(why, n, "chain D's limits lines are not complete: %s is missing", lk[k]);
+        snprintf(why, n, "the record's limits lines are not complete: %s is missing", lk[k]);
         rc = -1;
     } else if (ls == 3u && seen != (1u << DK_N) - 1) {
         snprintf(why, n, "the limits lines (lim_start, lim_cur) are there without lim_touched / lim_write and without the boost lines");
@@ -1743,7 +1743,7 @@ static int d_rec_final(char *why, size_t n)
         rc = -1;
     } else if (seen && seen != (1u << DK_N) - 1) {
         for (k = 0; k < DK_N && (seen & (1u << k)); k++) ;
-        snprintf(why, n, "chain D's boost lines are not complete: %s is missing", d_keys[k]);
+        snprintf(why, n, "the record's boost lines are not complete: %s is missing", d_keys[k]);
         rc = -1;
     } else if (seen && (RP_nec != RP.ne || memcmp(RP_ecpu_cur, RP.ecpu, sizeof(int) * (size_t)RP.ne))) {
         snprintf(why, n, "the current EPP line does not name the same policies as the start EPP line");

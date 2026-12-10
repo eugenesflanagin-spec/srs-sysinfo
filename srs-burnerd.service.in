@@ -6,12 +6,12 @@
 # @LIBDIR@ is filled in by "make install-system" (the service's fixed, root-owned path). See man 8 srs-burnerd.
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 [Unit]
-Description=SRS Burner GPU service (srs-burnerd)
+Description=SRS service for GPU and CPU tuning (srs-burnerd)
 Documentation=man:srs-burnerd(8)
 Requires=srs-burnerd.socket
 # ordering only: LACT, when it is installed, is up before this service looks at the cards
 After=srs-burnerd.socket lactd.service
-# 4.0 chain C (msr_read, see the block in [Service]): the msr driver is loaded before this service starts, because systemd drops
+# 4.0 (msr_read, see the block in [Service]): the msr driver is loaded before this service starts, because systemd drops
 # DeviceAllow=char-cpu/msr silently when "cpu/msr" is not in /proc/devices at the start (systemd.resource-control(5) advises
 # exactly this). Wants= only: without modprobe@.service, or when msr cannot load, the service starts anyway and msr_read says how
 # to fix it.
@@ -100,12 +100,12 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # service keeps running once started (an idle connection is closed, the service is not), so a driver loaded later (a
 # modprobe, a DKMS update) is writable only after "sudo systemctl restart srs-burnerd.service" or a restart of the PC;
 # until then the CO read says so ("read-only here: the ryzen_smu driver was loaded after SRS's GPU service started -
-# restart it once ..."). mp1_smu_cmd, hsmp_smu_cmd and pm_table stay read-only; smn: see chain C's block below. (One
+# restart it once ..."). mp1_smu_cmd, hsmp_smu_cmd and pm_table stay read-only; smn: see the umc_read block below. (One
 # ReadWritePaths= line: they are its last two entries.)
 # The kernel's tunables under /proc are read-only as ProtectKernelTunables= would make them.
 ReadOnlyPaths=/sys /proc/sys /proc/sysrq-trigger -/proc/irq -/proc/acpi -/proc/fs -/proc/bus
 ReadWritePaths=-/sys/class/drm/card0/device/pp_od_clk_voltage -/sys/class/drm/card0/device/hwmon -/sys/class/drm/card0/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card0/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card0/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card1/device/pp_od_clk_voltage -/sys/class/drm/card1/device/hwmon -/sys/class/drm/card1/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card1/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card1/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card2/device/pp_od_clk_voltage -/sys/class/drm/card2/device/hwmon -/sys/class/drm/card2/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card2/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card2/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card3/device/pp_od_clk_voltage -/sys/class/drm/card3/device/hwmon -/sys/class/drm/card3/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card3/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card3/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card4/device/pp_od_clk_voltage -/sys/class/drm/card4/device/hwmon -/sys/class/drm/card4/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card4/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card4/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card5/device/pp_od_clk_voltage -/sys/class/drm/card5/device/hwmon -/sys/class/drm/card5/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card5/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card5/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card6/device/pp_od_clk_voltage -/sys/class/drm/card6/device/hwmon -/sys/class/drm/card6/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card6/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card6/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card7/device/pp_od_clk_voltage -/sys/class/drm/card7/device/hwmon -/sys/class/drm/card7/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card7/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card7/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card8/device/pp_od_clk_voltage -/sys/class/drm/card8/device/hwmon -/sys/class/drm/card8/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card8/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card8/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card9/device/pp_od_clk_voltage -/sys/class/drm/card9/device/hwmon -/sys/class/drm/card9/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card9/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card9/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card10/device/pp_od_clk_voltage -/sys/class/drm/card10/device/hwmon -/sys/class/drm/card10/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card10/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card10/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card11/device/pp_od_clk_voltage -/sys/class/drm/card11/device/hwmon -/sys/class/drm/card11/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card11/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card11/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card12/device/pp_od_clk_voltage -/sys/class/drm/card12/device/hwmon -/sys/class/drm/card12/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card12/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card12/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card13/device/pp_od_clk_voltage -/sys/class/drm/card13/device/hwmon -/sys/class/drm/card13/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card13/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card13/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card14/device/pp_od_clk_voltage -/sys/class/drm/card14/device/hwmon -/sys/class/drm/card14/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card14/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card14/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/class/drm/card15/device/pp_od_clk_voltage -/sys/class/drm/card15/device/hwmon -/sys/class/drm/card15/device/gpu_od/fan_ctrl/fan_curve -/sys/class/drm/card15/device/gpu_od/fan_ctrl/fan_zero_rpm_enable -/sys/class/drm/card15/device/gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature -/sys/kernel/ryzen_smu_drv/smu_args -/sys/kernel/ryzen_smu_drv/rsmu_cmd
-# 4.0 chain C (umc_read, the UMC Registers item; read only): the ryzen_smu driver's smn file (root, mode 0644, like the two
+# 4.0 (umc_read, the UMC Registers item; read only): the ryzen_smu driver's smn file (root, mode 0644, like the two
 # above: no capability needed).
 # 4-byte writes only (a select); an 8-byte write would be a real SMN write, and srs-burnerd has no code path that makes one: burnerd_hwread.c bhr_smn_read32
 # It selects only the named memory-controller registers of
@@ -115,7 +115,7 @@ ReadWritePaths=-/sys/class/drm/card0/device/pp_od_clk_voltage -/sys/class/drm/ca
 # (umc_read then says "read-only here: ... restart it once"). Its own line: systemd merges ReadWritePaths= lines, so 3.2's
 # line above stays as it was.
 ReadWritePaths=-/sys/kernel/ryzen_smu_drv/smn
-# 4.0 chain C (msr_read, the MSR Viewer item; read only): the msr driver's file of each CPU, /dev/cpu/N/msr, N = 0 .. 255.
+# 4.0 (msr_read, the MSR Viewer item; read only): the msr driver's file of each CPU, /dev/cpu/N/msr, N = 0 .. 255.
 # Opening it needs CAP_SYS_RAWIO (the kernel checks it in msr_open, at open only), which this service does not have and never
 # gets. So systemd opens each file READ-ONLY (OpenFile=, systemd 253 or newer) and hands the descriptors over, named msrN;
 # srs-burnerd keeps only a descriptor named msrN that is char 202:N opened read-only, closes anything else, and reads only the
@@ -383,12 +383,12 @@ OpenFile=/dev/cpu/252/msr:msr252:read-only,graceful
 OpenFile=/dev/cpu/253/msr:msr253:read-only,graceful
 OpenFile=/dev/cpu/254/msr:msr254:read-only,graceful
 OpenFile=/dev/cpu/255/msr:msr255:read-only,graceful
-# 4.0 chain C (ec_read, the EC Registers (live) item; read only): the EC is read through debugfs, ec_sys's file
+# 4.0 (ec_read, the EC Registers (live) item; read only): the EC is read through debugfs, ec_sys's file
 # /sys/kernel/debug/ec/ec0/io, opened read-only, 256 bytes, closed at once. Nothing is added for it: root owns the file (mode 0400
 # with write_support=0), so no capability is needed; ReadOnlyPaths=/sys above keeps it read-only; PrivateNetwork='s private /sys
 # gets the host's debugfs mount bound back in (Task 1 research, item 9). ec_sys is loaded only by srs-root --ec-sys load
 # (write_support=0; ProtectKernelModules= keeps this service from loading it) and unloaded again after use. SRS never writes the EC.
-# ==== chain D (4.0 CPU writes): the kernel's power files ====
+# ==== 4.0 CPU writes: the kernel's power files ====
 # This block adds cpufreq write paths; the header lines "writes only the files listed in the ReadWritePaths= blocks below" and
 # "the CPU (but for the files the ReadWritePaths= blocks list)" cover it (IR-9, done on 4.0-dev). srs-burnerd's CPU tuning session may change, and only
 # in the kernel's amd_pstate active mode: the global boost switch (cpufreq/boost), each policy's energy_performance_preference (EPP)
@@ -396,7 +396,7 @@ OpenFile=/dev/cpu/255/msr:msr255:read-only,graceful
 # 8 cores has 16 threads). Files only, no folder; the kernel's cpufreq files are owned by root with mode 0644, so no capability is needed (not yet confirmed on a running unit).
 # Never scaling_governor, scaling_min_freq, a policy's own boost file, cpuN/online or any other file (tests/never-list-test.sh checks it).
 ReadWritePaths=-/sys/devices/system/cpu/cpufreq/boost -/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy1/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy1/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy2/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy2/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy3/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy3/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy4/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy5/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy5/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy6/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy7/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy8/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy8/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy9/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy9/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy10/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy10/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy11/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy11/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy12/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy12/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy13/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy13/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy14/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy14/scaling_max_freq -/sys/devices/system/cpu/cpufreq/policy15/energy_performance_preference -/sys/devices/system/cpu/cpufreq/policy15/scaling_max_freq
-# ==== end chain D ====
+# ==== end of the 4.0 CPU writes block ====
 # its state folder (/var/lib/srs-burnerd, root's only): the open tuning session and "how it was" per card, each with the
 # boot's id, so a restart of the service keeps them (3.0 phase 5)
 StateDirectory=srs-burnerd

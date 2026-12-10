@@ -3,7 +3,7 @@
 # The socket is mode 0666 on purpose: the service itself checks the caller's user id against that list.
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 [Unit]
-Description=SRS Burner GPU service socket (srs-burnerd)
+Description=SRS service for GPU and CPU tuning, socket (srs-burnerd)
 Documentation=man:srs-burnerd(8)
 
 [Socket]

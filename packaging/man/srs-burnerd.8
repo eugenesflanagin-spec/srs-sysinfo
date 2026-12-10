@@ -1029,7 +1029,7 @@ restarted. A message ID, a core or a value in the request is an unknown field;
 a CO write goes only through the CPU CO session below (4.0).
 .TP
 .B cpu_co_session_begin
-(4.0, chain A) [co_floor -50..0] [ignore_smu_tool] [accept_current] [accept_current_limits (the limits' own answer, see cpu_limits_set)] [accept_current_boost (the boost record's own answer; the only answer that clears a damaged boost record)]: begins the one CPU CO session (separate from the GPU's). It needs the
+(4.0) [co_floor -50..0] [ignore_smu_tool] [accept_current] [accept_current_limits (the limits' own answer, see cpu_limits_set)] [accept_current_boost (the boost record's own answer; the only answer that clears a damaged boost record)]: begins the one CPU CO session (separate from the GPU's). It needs the
 CPU agreement in
 .I cpu.conf
 (no-cpu-agreement, cpu-conf-bad; nothing touches the SMU before these), no session after a return that failed in this boot (until a

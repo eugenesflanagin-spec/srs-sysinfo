@@ -150,7 +150,7 @@ for f in %{buildroot}%{_datadir}/applications/*.desktop; do desktop-file-validat
 # changed a graphics card in this start of the PC, afterwards what stays (the limits
 # files in /etc/srs-burner: limits.conf and cpu.conf, the notes in /var/lib/srs-burnerd) and how to delete it.
 # The acceptance of the CPU agreement (cpu_agreement in cpu.conf) goes with the service,
-# and an open CPU session (CO Search) is warned about.
+# and an open CPU session has its start values put back by --remove (a warning if that fails).
 # The same steps as packaging/arch/srs-sysinfo.install and
 # packaging/debian/srs-sysinfo.prerm (tests/package-hooks-test.sh).
 # 4.0: /run/srs-smn.lock (srs-root and SRS's GPU service read the memory
@@ -198,11 +198,11 @@ if [ $1 -eq 0 ]; then
   fi
   rm -f "$srs_state/boot-profile" "$srs_state/tuned" "$srs_state/session" 2>/dev/null || :
   srs_cpu=$srs_conf/cpu.conf
-  # (4.0) the CPU Curve Optimizer (CO Search) part, for when the program was missing or --remove stopped early: an open CPU session is warned
+  # (4.0) the CPU part, for when the program was missing or --remove stopped early (--remove itself puts an open CPU session's start values back first): an open CPU session is warned
   # about (the program's own warning already came when it ran), its records go, and the acceptance of the CPU agreement goes out of cpu.conf
   # (else a later install would find it accepted without the administrator being asked); the limit lines and any comment stay, as limits.conf stays (the file goes only when nothing is left in it)
   if [ -e "$srs_state/cpu-co-session" ]; then
-    echo "srs-sysinfo: WARNING: a CPU session (CO Search) of SRS was still open. Nothing puts the CPU's CO values back once SRS is removed:"
+    echo "srs-sysinfo: WARNING: a CPU session of SRS was still open and its start values were not confirmed back. Nothing puts a CPU session's values (CO, limits, boost, highest clocks) back once SRS is removed:"
     echo "  restart the PC to be sure the BIOS values are back."
   fi
   for srs_rec in cpu-co-session cpu-co-prev cpu-co-bad; do   # named, never deleted silently (cpu-co-prev / cpu-co-bad are crash evidence)

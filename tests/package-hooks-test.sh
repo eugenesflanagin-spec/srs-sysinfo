@@ -168,7 +168,7 @@ for kind in arch deb rpm; do
     fresh conf cpuagr cpufloor cpusess noprog
     run $kind $sh
     [ $rc = 0 ] && ! grep -q 'cpu_agreement' "$T/etc/srs-burner/cpu.conf" && grep -q 'cpu_co_floor = -20' "$T/etc/srs-burner/cpu.conf" && [ ! -e "$T/state/cpu-co-session" ] \
-        && has "a CPU session (CO Search) of SRS was still open" && has "restart the PC to be sure the BIOS values are back" && has "acceptance of the CPU agreement was removed from $T/etc/srs-burner/cpu.conf" \
+        && has "a CPU session of SRS was still open and its start values were not confirmed back" && has "(CO, limits, boost, highest clocks)" && has "restart the PC to be sure the BIOS values are back" && has "acceptance of the CPU agreement was removed from $T/etc/srs-burner/cpu.conf" \
         && has "kept: $T/etc/srs-burner (limits files an administrator set" \
         && ok "CPU part, no srs-burnerd program: the hook itself warns, drops the records and the agreement line; the floor stays and is named" || { bad "CPU part (no program): exit $rc"; show; cat "$T/etc/srs-burner/cpu.conf"; }
 
