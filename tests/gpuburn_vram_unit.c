@@ -65,6 +65,7 @@ void gpu_claim_hung(void) {}
 void gpu_claim_text(const char *who, char *buf, size_t n) { (void)who; snprintf(buf, n, "busy"); }
 int gb_find_by_pci(const gb_info *l, int n, const char *pci) { int i; for (i = 0; i < n; i++) if (!strcmp(l[i].pci, pci)) return i; return -1; }
 int gb_cuda_zluda(void) { return 0; }   /* (gpuburn_rt.c is not linked here: no ZLUDA) */
+int gb_software_only(int so) { return so; }   /* (gpu_backend.c is not linked here; gpuburn_list asks it) */
 const char *const gb_name[GB_N] = { "Vulkan", "ROCm / HIP", "CUDA", "OpenCL" };
 
 /* ---------------------------------------------------------------- the fake back end (host memory, the real pattern) */
