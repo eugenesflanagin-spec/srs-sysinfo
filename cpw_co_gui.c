@@ -528,7 +528,7 @@ static void add(char *b, size_t n, const char *fmt, ...)
 static void compose(const char *stopped)
 {
     char st_d[40], cc_d[40], what[400];
-    int k, multi = P.n > 1, npass = 0, nm = 0;
+    int k, multi = P.n > 1, npass = 0, nm = 0, nmw = 0;
     gint64 st_end = P.t_cc0 ? P.t_cc0 : P.t_end;
     dur_text(st_d, sizeof st_d, secs_between(P.t_st0, st_end) / (P.n > 1 ? P.n : 1));   /* one core at a time: each core's share */
     dur_text(cc_d, sizeof cc_d, secs_between(P.t_cc0, P.t_end));
@@ -555,6 +555,7 @@ static void compose(const char *stopped)
         } else if (st_ok && cc_pass) {
             npass++;
             if (P.st[k].verdict == CPK_NOT_MEASURED) nm++;
+            if (P.st[k].mce < 0) nmw++;   /* (cpk_result's "machine checks were not watched in a step": the pass is orange) */
             if (P.st[k].verdict == CPK_STRETCH_SEEN)
                 add(P.status, sizeof P.status, "%sCore %d: PASSED, with a note - no errors in either test, but the core ran %.1f %% below the clock it asked "
                     "for (clock stretching), a sign its CO may be a little too low.", P.status[0] ? "\n" : "", c, P.st[k].gap > 0 ? P.st[k].gap : 0);
@@ -612,6 +613,8 @@ static void compose(const char *stopped)
         if (npass) {
             if (nm) add(P.status, sizeof P.status, "\nNote: clock stretching could not be measured on this CPU (no confirmed requested clock), so the clock "
                         "stretch check looked for errors only.");
+            if (nmw) add(P.status, sizeof P.status, "\nNote: machine checks were not watched during part of the clock stretch check, so a "
+                         "pass is less certain.");
             if (P.cc_ran && !P.cc_errs_checked) add(P.status, sizeof P.status, "\nNote: machine-check errors could not be checked (the kernel log "
                                                     "could not be read), so a pass is less certain.");
             if (P.cc_log_lost) add(P.status, sizeof P.status, "\nNote: some kernel log lines were lost, so an error may have been missed.");
