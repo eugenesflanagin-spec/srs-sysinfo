@@ -40,6 +40,7 @@
 #include "memtest.h"   /* mtest_active: one load at a time */
 #include "load_gate.h"   /* lg_ask(LG_MEMTEST): another SRS's benchmark is asked about */
 #include "cpu_tuning_gui.h"   /* 4.0: the CPU Tuning window */
+#include "load_terms_gui.h"   /* the load test terms, shared read-only with chain D's Check this CO */
 void cpw_shutdown(void) __attribute__((weak));   /* 4.0 D (cpw_gui.h): weak, so C's test builds without D's pages link */
 int cpw_check_active(void) __attribute__((weak));   /* 4.0 D (cpw_gui.h): weak, as cpw_shutdown (C's test builds have no D pages) */
 #include "cycler.h"   /* cc_active: one load at a time */
@@ -1068,8 +1069,11 @@ static const char g_terms_text[] =
     "more so with an overclock or undervolt. Save your work and close other programs first.\n\n"
     "SRS is provided as is, WITHOUT ANY WARRANTY, as its licence (the GNU General Public License) says. The authors "
     "are not responsible for any damage, data loss or other harm that comes from using these tools.\n\n"
-    "This is a plain-English summary, not legal advice; the licence text is what counts.\n\n"
-    "Do you agree to use the stress tests and benchmarks on these terms? Nothing starts until you agree.";
+    "This is a plain-English summary, not legal advice; the licence text is what counts.";
+static const char g_terms_ask[] = "\n\nDo you agree to use the stress tests and benchmarks on these terms? Nothing starts until you agree.";
+const char *srs_load_terms_head(void) { return g_terms_head; }
+const char *srs_load_terms_text(void) { return g_terms_text; }
+int srs_load_terms_ok(void) { return g_terms >= TERMS_VER; }
 /* 1 = agreed. from_menu: Options entry - "I Disagree" withdraws an earlier yes */
 static int terms_dialog(GtkWindow *parent, int from_menu)
 {
@@ -1081,7 +1085,7 @@ static int terms_dialog(GtkWindow *parent, int from_menu)
     } else {
         GtkWidget *d = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", g_terms_head);
         gtk_window_set_title(GTK_WINDOW(d), "Load test terms");
-        gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s%s", g_terms_text,
+        gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s%s%s", g_terms_text, g_terms_ask,
             from_menu ? (g_terms >= TERMS_VER ? "\n\nYou agreed earlier. I Disagree withdraws it: the Start and Run buttons ask again."
                                               : "\n\nYou have not agreed yet.") : "");
         gtk_dialog_add_buttons(GTK_DIALOG(d), "I _Disagree", GTK_RESPONSE_REJECT, "I _Agree", GTK_RESPONSE_ACCEPT, NULL);
@@ -2817,7 +2821,7 @@ static int gb_child_argv(swin *w, int back, int dev, const char *pci, int prec, 
 }
 
 static int rocm_ask_user(void);        /* 4.0: ROCm OpenCL on RDNA4: Use another platform (0) / Carry on anyway (1) */
-static int rocm_rdna4_listed(int autob);
+static int rocm_rdna4_listed(int autob, GtkWidget *win);
 static void on_burn_start(GtkWidget *x, gpointer data)
 {
     swin *w = data;
@@ -2965,7 +2969,7 @@ static void on_burn_start(GtkWidget *x, gpointer data)
         /* 4.0 (owner): ROCm OpenCL on RDNA4 has hung the GPU: ask before anything is opened on it, whenever OpenCL could be used (picked,
            or Auto falling through to it). The answer belongs to this run (its child's command line) and to nothing else */
         if (back == GB_OPENCL || back < 0) {
-            int rl = rocm_rdna4_listed(back < 0);
+            int rl = rocm_rdna4_listed(back < 0, w->win);
             if (rl) rchoice = rocm_ask_user() ? GB_ROCM_ALLOW : GB_ROCM_AVOID;
         }
         if (sync && timed) { secs = c.burn_s + 30; c.gpu_follow = 1; snprintf(when, sizeof when, "during each CPU burn phase (it pauses while the CPUs cool)"); }
@@ -3751,16 +3755,47 @@ static int gpu_rocm_check_main(int autob)
     fflush(NULL);
     _exit(0);
 }
-static int rocm_rdna4_listed(int autob)
+/* The check child runs in a worker thread (srs_spawn_bounded: killed by its own PID when it does not end in ROCM_CHECK_MS) while the GTK
+   thread keeps the main loop turning, so a stalled OpenCL enumeration never freezes the window. Result: 1 = ROCm on RDNA4 is listed, OR
+   the check could not be made (stalled and stopped, could not start): fail safe, the warning is shown as if it were there; 0 = checked, none.
+   While it waits, the window is greyed so the controls are not used twice (as srs_spawn_pumped asks of its caller). */
+#define ROCM_CHECK_MS 10000
+typedef struct { char **argv; int ms; int st; gboolean ok, timed_out; gint done; } rocm_chk;
+static gpointer rocm_chk_thread(gpointer d)
+{
+    rocm_chk *r = d;
+    GError *ge = NULL;
+    r->ok = srs_spawn_bounded(r->argv, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, r->ms, NULL, NULL, &r->st, &ge);
+    r->timed_out = !r->ok && ge && strstr(ge->message, "did not end within") != NULL;
+    if (ge) g_error_free(ge);
+    g_atomic_int_set(&r->done, 1);
+    g_main_context_wakeup(NULL);
+    return NULL;
+}
+static int rocm_rdna4_listed(int autob, GtkWidget *win)
 {
     char *exe = g_file_read_link("/proc/self/exe", NULL);
     char *argv[3];
-    gint st = 0;
+    rocm_chk r;
+    GThread *t;
+    const char *tm = getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") ? getenv("SRS_TEST_ROCM_CHECK_MS") : NULL;   /* tests: a short limit */
     int hit;
     if (!exe) return 0;
     argv[0] = exe; argv[1] = (char *)(autob ? "--gpu-rocm-check-auto" : "--gpu-rocm-check"); argv[2] = NULL;
-    if (!g_spawn_sync(NULL, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &st, NULL)) { g_free(exe); return 0; }
-    hit = WIFEXITED(st) && WEXITSTATUS(st) == 7;
+    memset(&r, 0, sizeof r);
+    r.argv = argv;
+    r.ms = tm && atoi(tm) > 0 ? atoi(tm) : ROCM_CHECK_MS;
+    if (!(t = g_thread_try_new("srs-rocm-check", rocm_chk_thread, &r, NULL))) { g_free(exe); return 0; }
+    if (win) { g_object_add_weak_pointer(G_OBJECT(win), (gpointer *)&win); gtk_widget_set_sensitive(win, FALSE); }
+    while (!g_atomic_int_get(&r.done)) g_main_context_iteration(NULL, TRUE);
+    g_thread_join(t);
+    if (win) { gtk_widget_set_sensitive(win, TRUE); g_object_remove_weak_pointer(G_OBJECT(win), (gpointer *)&win); }
+    if (!r.ok) {   /* stalled and stopped, or could not start: could not check */
+        if (getenv("SRS_TESTING")) fprintf(stderr, "SRS-TEST: rocm check %s (%d ms): could not check, the warning is shown\n", r.timed_out ? "timed out" : "did not run", r.ms);
+        g_free(exe);
+        return 1;
+    }
+    hit = WIFEXITED(r.st) && WEXITSTATUS(r.st) == 7;
     g_free(exe);
     return hit;
 }
@@ -9337,7 +9372,11 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "--gpu-burn-child")) return gpu_burn_child_main(argc, argv);   /* Stress & Burnin's GPU part */
     if (argc > 1 && !strcmp(argv[1], "--gpu-compare-child")) return gpu_compare_child_main(argc, argv);   /* 2.6.0: GPU Compute comparison */
     if (argc > 1 && !strcmp(argv[1], "--gpu-rocm-check")) return gpu_rocm_check_main(0);
-    if (argc > 1 && !strcmp(argv[1], "--gpu-rocm-check-auto")) return gpu_rocm_check_main(1);   /* 4.0: lists OpenCL names only, opens nothing */
+    if (argc > 1 && !strcmp(argv[1], "--gpu-rocm-check-auto")) return gpu_rocm_check_main(1);
+    if (argc > 1 && !strcmp(argv[1], "--test-rocm-pre-check") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1")) {   /* tests: the GUI's pre-check alone, no window */
+        printf("rocm pre-check: %d\n", rocm_rdna4_listed(argc > 2 && !strcmp(argv[2], "auto"), NULL));
+        return 0;
+    }   /* 4.0: lists OpenCL names only, opens nothing */
     if (argc > 1 && !strcmp(argv[1], "--tray")) { static char gt[] = "--gui-tray"; argv[1] = gt; }   /* srs-gui --tray = --gui-tray */
     if (argc > 1 && strncmp(argv[1], "--g", 3)) return srs_cli_main(argc, argv);   /* CLI mode, like SIV64X -save */
     if (argc > 1 && !strcmp(argv[1], "--gui-scan-empty")) return scan_empty_main();   /* child of the main window */

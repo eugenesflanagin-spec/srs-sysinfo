@@ -30,6 +30,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -438,7 +439,15 @@ static int put_str(const char *s, size_t n, void *v, size_t *r)
 }
 static int put_u64(uint64_t x, size_t n, void *v, size_t *r) { if (r) *r = 8; if (v) { if (n < 8) return -30; memcpy(v, &x, 8); } return 0; }
 
-EXPORT int clGetPlatformIDs(unsigned n, void **p, unsigned *np) { if (np) *np = 1; if (p && n) p[0] = &g_plat; return 0; }
+/* STUB_CL_STALL=SECONDS (4.0): the platform enumeration hangs that long (a stalled OpenCL runtime), to check that the GUI's ROCm pre-check is bounded */
+EXPORT int clGetPlatformIDs(unsigned n, void **p, unsigned *np)
+{
+    const char *st = getenv("STUB_CL_STALL");
+    if (st && atoi(st) > 0) sleep((unsigned)atoi(st));
+    if (np) *np = 1;
+    if (p && n) p[0] = &g_plat;
+    return 0;
+}
 EXPORT int clGetPlatformInfo(void *p, unsigned w, size_t n, void *v, size_t *r)
 {
     (void)p;

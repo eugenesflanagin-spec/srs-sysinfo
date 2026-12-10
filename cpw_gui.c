@@ -1510,13 +1510,16 @@ static void tdump(void)
     fflush(g_tlog);
 }
 
+/* a window SRS built (a GtkWindow or a dialog): never GTK's own toplevels (the tooltip window, the tray icon's plug), which GTK keeps pointers to -
+   destroying one made the main window's hide log thousands of Gtk-CRITICAL (pre-release item 1) */
+static int srs_own_toplevel(gpointer w) { return GTK_IS_WINDOW(w) && (G_OBJECT_TYPE(w) == GTK_TYPE_WINDOW || GTK_IS_DIALOG(w)); }
 static void quit_srs(void)
 {
     GList *l, *k, *keep = NULL;
     int n = 0;
     l = gtk_window_list_toplevels();
     for (k = l; k; k = k->next)
-        if (k->data != (gpointer)ctw_window() && GTK_IS_WINDOW(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data))) keep = g_list_prepend(keep, g_object_ref(k->data));
+        if (k->data != (gpointer)ctw_window() && srs_own_toplevel(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data))) keep = g_list_prepend(keep, g_object_ref(k->data));
     g_list_free(l);
     for (k = keep; k; k = k->next) {
         GtkWidget *w = k->data;
@@ -1607,7 +1610,7 @@ static gboolean script_tick(gpointer d)
         bar_t *b = g_bars && g_bars->len ? g_bars->pdata[0] : NULL;
         if (b) gtk_button_clicked(GTK_BUTTON(b->dismiss));
     } else if (!strcmp(cmd, "stall")) g_usleep((gulong)atoi(a1) * 1000);   /* the main loop hangs (M17): no heartbeat tick runs */
-    else if (!strcmp(cmd, "close")) { if (ctw_window()) gtk_widget_destroy(ctw_window()); }
+    else if (!strcmp(cmd, "close")) { if (ctw_window()) gtk_window_close(GTK_WINDOW(ctw_window())); }   /* as the close button: delete-event first (C's close question, D's handler), then the destroy */
     else if (!strcmp(cmd, "quit")) { fprintf(g_tlog, "script: quit\n"); fflush(g_tlog); quit_srs(); return G_SOURCE_REMOVE; }
     else if (!strcmp(cmd, "touch")) { FILE *f = fopen(a1, "w"); if (f) fclose(f); }
     else if (!cpwc_script(cmd, a1, rest, g_tlog) && !cpwl_script(cmd, a1, rest, g_tlog) && !cpwp_script(cmd, a1, rest, g_tlog)) fprintf(g_tlog, "script: unknown command %s\n", cmd);

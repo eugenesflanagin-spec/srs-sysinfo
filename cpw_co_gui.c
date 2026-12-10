@@ -36,6 +36,7 @@
 #include "cycler.h"
 #include "gpu_tune.h"       /* gtune_ini_path */
 #include "load_gate.h"
+#include "load_terms_gui.h"
 #include "sec.h"
 
 #include <stdlib.h>
@@ -44,7 +45,6 @@
 
 #define LOCK_NAME "Check this CO"   /* bench.lock's test name while the run goes */
 #define TICK_MS 50                  /* the run's poll */
-#define TERMS_VER 1                 /* gui_gtk.c's load test terms version (its terms_ok is static there; this page reads the same key) */
 
 enum { RUN_NONE, RUN_STRETCH, RUN_CYCLER };
 static const char *const run_word[] = { "none", "stretch", "cycler" };
@@ -78,24 +78,7 @@ static struct {
 
 static int testing(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
 
-/* (fix round 1, I4) the load test terms: gui_gtk.c's terms_ok / terms_dialog are static there (A's lines, not edited), so this page reads the
-   same SRSDEF.ini key ("Accepted Load Test Terms", written by gui_gtk.c's settings_save) and shows the same words; it never writes the key */
-#define TERMS_HEAD "Stress tests and benchmarks: use at your own risk"
-#define TERMS_TEXT "Stress tests and benchmarks push the processor, the graphics card, the memory, the drives and the power supply " \
-    "to their limits. That can bring out faults and cause crashes, freezes, lost or damaged data, or overheating - " \
-    "more so with an overclock or undervolt. Save your work and close other programs first.\n\n" \
-    "SRS is provided as is, WITHOUT ANY WARRANTY, as its licence (the GNU General Public License) says. The authors " \
-    "are not responsible for any damage, data loss or other harm that comes from using these tools.\n\n" \
-    "This is a plain-English summary, not legal advice; the licence text is what counts.\n"
-static int terms_agreed(void)
-{
-    char p[1100];
-    GKeyFile *kf = g_key_file_new();
-    int v = 0;
-    if (gtune_ini_path(p, sizeof p) && g_key_file_load_from_file(kf, p, G_KEY_FILE_NONE, NULL)) v = g_key_file_get_integer(kf, "SRSDEF", "Accepted Load Test Terms", NULL);
-    g_key_file_free(kf);
-    return v >= TERMS_VER;
-}
+/* the load test terms: gui_gtk.c owns the words and the SRSDEF.ini key; this page reads them through load_terms_gui.h and never writes the key */
 static const cpw_view *VV(void) { return cpw_view_get(); }
 static void finish(const char *why_stopped);
 static void cc_finish(void);
@@ -545,9 +528,11 @@ static void on_check(GtkButton *b, gpointer d)
     secs = cc_step_seconds(&cc, nl) * nl * c.ncores;
     P.step_secs = testing() && getenv("SRS_TEST_CPUSEE_SECS") && atof(getenv("SRS_TEST_CPUSEE_SECS")) > 0 ? atof(getenv("SRS_TEST_CPUSEE_SECS")) : CPK_STRETCH_SECS;
     ssecs = (int)(P.step_secs * c.ncores + 0.5);
-    if (!terms_agreed()) {   /* (fix round 1, I4) as the Core Cycler tab's Start: nothing starts before the load test terms are agreed */
-        cpw_ask_here("Load test terms", TERMS_HEAD "\n" TERMS_TEXT "\nAgree to them first with Options > Load test terms... (or the question the Start of a Stress & Burnin or "
-                     "benchmark page asks). Check this CO does not start until you agree.", "OK", "");
+    if (!srs_load_terms_ok()) {   /* (fix round 1, I4) as the Core Cycler tab's Start: nothing starts before the load test terms are agreed */
+        char *tq = g_strdup_printf("%s\n%s\n\nAgree to them first with Options > Load test terms... (or the question the Start of a Stress & Burnin or "
+                     "benchmark page asks). Check this CO does not start until you agree.", srs_load_terms_head(), srs_load_terms_text());
+        cpw_ask_here("Load test terms", tq, "OK", "");
+        g_free(tq);
         snprintf(P.status, sizeof P.status, "Not started: the load test terms were not agreed (Options > Load test terms...).");
         P.sev = 1;
         cpwc_refresh();

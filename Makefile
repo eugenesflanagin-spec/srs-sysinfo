@@ -117,7 +117,7 @@ GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.
 # links below (the release build and the native one); C's own test builds stay C-only
 GUIXD    := cpw_gui.c cpw_limits_gui.c cpw_co_gui.c cpw_profiles_gui.c
 GUIXDHDRS := cpw_gui.h
-GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h cycler_gui.h co_search_gui.h agree_dialog.h memtest_gui.h cpu_tuning_gui.h
+GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h cycler_gui.h co_search_gui.h agree_dialog.h memtest_gui.h cpu_tuning_gui.h load_terms_gui.h
 $(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) $(GUIXD) $(GUIXDHDRS) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
 	@mkdir -p $(@D)
 	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) -s -o $@ gui_gtk.c $(GUIX) $(GUIXD) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl

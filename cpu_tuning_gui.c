@@ -326,8 +326,11 @@ static void on_destroy(GtkWidget *w, gpointer d)
 /* the close button: a running check asks "Stop it / Keep running" (as the Core Cycler tab does); TRUE = the window stays */
 static gboolean on_delete(GtkWidget *w, GdkEvent *e, gpointer d)
 {
+    int stay;
     (void)w; (void)e; (void)d;
-    return ctwc_close_guard() ? TRUE : FALSE;
+    stay = ctwc_close_guard() ? TRUE : FALSE;
+    if (getenv("SRS_TESTING")) fprintf(stderr, "SRS-TEST: cpu tuning window delete-event: %s\n", stay ? "kept open" : "closing");   /* tests: the close button's path ran */
+    return stay;
 }
 
 static void on_guide(GtkButton *b, gpointer d)
@@ -898,6 +901,9 @@ static void dump(void)
     fflush(g_tlog);
 }
 
+/* a window SRS built (a GtkWindow or a dialog): never GTK's own toplevels (the tooltip window, the tray icon's plug), which GTK keeps pointers to -
+   destroying one made the main window's hide log thousands of Gtk-CRITICAL (pre-release item 1) */
+static int srs_own_toplevel(gpointer w) { return GTK_IS_WINDOW(w) && (G_OBJECT_TYPE(w) == GTK_TYPE_WINDOW || GTK_IS_DIALOG(w)); }
 /* tests: SRS's main window closes, so the exit path runs. Destroying one window can destroy others (and gtk_window_list_toplevels does not
    hold a reference): each window is referenced first and skipped when it is already being destroyed (fix round 1, review I-1: this
    loop used the list after a window in it had been freed, and crashed about one run in ten) */
@@ -907,7 +913,7 @@ static void quit_srs(void)
     int n = 0;
     l = gtk_window_list_toplevels();
     for (k = l; k; k = k->next)
-        if (k->data != (gpointer)G.win && GTK_IS_WINDOW(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data))) keep = g_list_prepend(keep, g_object_ref(k->data));
+        if (k->data != (gpointer)G.win && srs_own_toplevel(k->data) && gtk_widget_get_visible(GTK_WIDGET(k->data))) keep = g_list_prepend(keep, g_object_ref(k->data));
     g_list_free(l);
     for (k = keep; k; k = k->next) {
         GtkWidget *w = k->data;

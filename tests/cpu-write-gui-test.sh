@@ -202,6 +202,57 @@ fakeco_core() { awk -v m="0x00$1""00000" -v v="$2" '$1 == m { $2 = v } { print }
 cosets() { grep 'set core-mask' "$LOG" | sed -E 's/.*set core-mask (0x[0-9A-F]+) co (-?[0-9]+).*/\1 \2/'; }
 masks() { cosets | awk '{print $1}' | sort -u | tr '\n' ' '; }
 CCREC=$XDG_STATE_HOME/srs/core-cycler-run.json; CKREC=$XDG_STATE_HOME/srs/cpu-check-run.json
+cx_case() {
+echo "== open-co-search: C's button on the Curve Optimizer tab switches to the CO Search tab of Benchmarks & Stress (no second search UI)"
+# it ends by a normal quit: Ctrl+Q in SRS's main window (gui_gtk.c's own path: gtk_widget_destroy of the main window) with the CO Search tab opened
+# beside the CPU Tuning window - no Gtk-CRITICAL (a test-only quit that destroyed GTK's own tooltip window used to flood it; see cx2_case)
+fresh
+script cx <<EOF
+wait-view 30
+pause 1000
+mark x0
+dump
+co-press open-co-search
+pause 2000
+mark x1
+dump
+touch $TMP/go-cx
+pause 60000
+EOF
+start cx
+for _ in $(seq 1 300); do [ -e "$TMP/go-cx" ] && break; sleep 0.1; done
+wid=$(DISPLAY=$d timeout 10 xdotool search --onlyvisible --name "SRS System Information" 2>/dev/null | head -1)
+DISPLAY=$d timeout 10 xdotool windowfocus "$wid" key --clearmodifiers ctrl+q
+finish cx
+blk "$TMP/gui-cx.log" x0 >"$TMP/x0"; blk "$TMP/gui-cx.log" x1 >"$TMP/x1"
+has "$TMP/x0" "co-search-button: Open CO Search" "C's 'Open CO Search' button is on the tab"
+is "$(grep -c '^co-search-ui:' "$TMP/x0")" 0 "  ... and D adds no search controls of its own"
+has "$TMP/x1" "main: bench | tab 4 CO Search" "pressing it shows Benchmarks & Stress, tab 4: CO Search"
+is "$(grep -c 'CRITICAL' "$TMP/gui-cx.out")" 0 "  ... and the Ctrl+Q quit logged no Gtk-CRITICAL (not one)"
+}
+# the script's own quit (cpw_gui.c / cpu_tuning_gui.c quit_srs) with a tooltip on screen: it must destroy SRS's windows only, never GTK's own
+# tooltip window (GtkTooltip keeps a pointer to it: destroying it made the main window's hide log thousands of Gtk-CRITICAL, integrator item 1)
+cx2_case() {
+echo "== quit-with-tooltip: the test quit with the CO Search tab open, the CPU Tuning window up and a tooltip showing: no Gtk-CRITICAL"
+fresh
+script cy <<EOF
+wait-view 30
+pause 1000
+co-press open-co-search
+pause 1500
+touch $TMP/go-cy
+pause 4000
+quit
+EOF
+start cy
+for _ in $(seq 1 300); do [ -e "$TMP/go-cy" ] && break; sleep 0.1; done
+wid=$(DISPLAY=$d timeout 10 xdotool search --onlyvisible --name "SRS System Information" 2>/dev/null | head -1)
+for _ in 1 2 3; do   # the pointer moves over the header bar's buttons: a tooltip comes up after its delay
+    for x in 1100 1130 1160 1190; do DISPLAY=$d timeout 5 xdotool mousemove --window "$wid" $x 20; sleep 0.25; done
+done
+finish cy
+is "$(grep -c 'CRITICAL' "$TMP/gui-cy.out")" 0 "  ... no Gtk-CRITICAL after the script's quit with a tooltip showing"
+}
 co_cases() {
 echo "== co-table: 8 rows at the start values; core 3 to -12 + Apply: one set, the bar says 'core 3 CO -12'"
 fresh; rm -f "$CCREC" "$CKREC"
@@ -924,33 +975,8 @@ has "$TMP/gui-cl.log" "co row 3: start -10 | now -10 | set -10 | | greyed" "  ..
 has "$TMP/gui-cl.log" "co-apply: greyed" "  ... Apply is greyed"
 has "$TMP/gui-cl.log" "co-check: greyed" "  ... Check this CO is greyed (a CPU check cannot run beside a CO search)"
 
-echo "== open-co-search: C's button on the Curve Optimizer tab switches to the CO Search tab of Benchmarks & Stress (no second search UI)"
-# (it ends by SIGTERM, not by the script's quit: destroying SRS's main window after its CO Search tab was opened while the CPU Tuning window is
-# up logs Gtk-CRITICAL gtk_widget_get_visible in that window's dispose, also on 763aa68 with --gui-open=cputune,co-search; Ctrl+Q, the tray's
-# Exit and the --gui quit command reach it too. Pre-existing, tracked in ~/Documents/srs-40/status.md, "2026-12-09 - integrator follow-up
-# (from D Task 14 review I3)")
-fresh
-script cx <<EOF
-wait-view 30
-pause 1000
-mark x0
-dump
-co-press open-co-search
-pause 2000
-mark x1
-dump
-touch $TMP/go-cx
-pause 60000
-EOF
-start cx
-for _ in $(seq 1 300); do [ -e "$TMP/go-cx" ] && break; sleep 0.1; done
-pid=$(srs_pid); [ -n "$pid" ] && kill -TERM "$pid"
-wait "$GPID" 2>/dev/null; GPID=
-srs_glib_check "$TMP/gui-cx.out" "cx" || fail=1
-blk "$TMP/gui-cx.log" x0 >"$TMP/x0"; blk "$TMP/gui-cx.log" x1 >"$TMP/x1"
-has "$TMP/x0" "co-search-button: Open CO Search" "C's 'Open CO Search' button is on the tab"
-is "$(grep -c '^co-search-ui:' "$TMP/x0")" 0 "  ... and D adds no search controls of its own"
-has "$TMP/x1" "main: bench | tab 4 CO Search" "pressing it shows Benchmarks & Stress, tab 4: CO Search"
+cx_case
+cx2_case
 }
 # ======================================================================================================================
 # chain D Task 15: the Profiles page (cpw_profiles_gui.c): save, compare, apply in the safe order, load into the tables, rename, delete.
@@ -1414,6 +1440,7 @@ is "$(alllim)" "$S88" "  ... Back to BIOS values: every limit back"
 }
 if [ "${CW_GUI_ONLY:-}" = prof ]; then prof_cases; srs_rt_check || fail=1; [ $fail = 0 ] && echo "cpu-write-gui: ALL OK" || echo "cpu-write-gui: FAILED"; exit $fail; fi
 
+if [ "${CW_GUI_ONLY:-}" = cx ]; then cx_case; cx2_case; srs_rt_check || fail=1; [ $fail = 0 ] && echo "cpu-write-gui: ALL OK" || echo "cpu-write-gui: FAILED"; exit $fail; fi   # only the open-co-search case
 if [ "${CW_GUI_ONLY:-}" = co ]; then co_cases; srs_rt_check || fail=1; [ $fail = 0 ] && echo "cpu-write-gui: ALL OK" || echo "cpu-write-gui: FAILED"; exit $fail; fi
 
 # ======================================================================================================================
@@ -1533,6 +1560,7 @@ gui wc
 L=$TMP/gui-wc.log
 blk "$L" w1 >"$TMP/w1"
 has "$TMP/w1" "PPT 120 W, boost off" "the bar: PPT 120 W, boost off"
+has "$TMP/gui-wc.out" "SRS-TEST: cpu tuning window delete-event: closing" "  ... the close went through the delete-event path (C's close question, then D's destroy handler), not a direct destroy"
 is "$(alllim)" "$S88" "after the close: every limit back"
 is "$(rd boost)" 1 "  ... boost back on"
 no_session && ok "  ... no session in status" || bad "  ... a session is still open"

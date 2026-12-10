@@ -19,6 +19,7 @@
 set -u
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 BIN=${1:-}
+GUIBIN=${2:-$(dirname "${1:-/nonexistent/x}")/srs-gui}   # 4.0: srs-gui, for its ROCm pre-check (skipped when it is not there)
 [ -x "$BIN" ] || { echo "usage: $0 SYSREPORT-SEARCH"; exit 2; }
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -401,6 +402,26 @@ run_cli "${CLENV[@]}" STUB_CL_PLATFORM=rusticl -- gpu-burn --backend opencl --se
 if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && [ "$(count profq)" -gt 0 ] && [ "$(count clcopy)" = 0 ] && [ "$(count clplain)" = 1 ] && [ "$(count gemm_b)" -gt 0 ]; then ok "opencl Rusticl burn: every kernel on the profiling queue, the plain text"; else bad "opencl Rusticl burn: rc=$RC $LOG"; fi
 run_cli "${CLENV[@]}" SRS_CL_TIMING=host -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && [ "$(count profq)" = 0 ] && grep -q "how it ran *timed on the host" <<<"$OUT" && ! grep -q "failed\|WRONG" <<<"$OUT"; then ok "opencl, SRS_CL_TIMING=host on another driver: host timing"; else bad "opencl host timing: rc=$RC $LOG"; fi
+
+echo "== the GUI's ROCm pre-check is bounded (4.0, a FAKE runtime: a stalled OpenCL enumeration must not freeze the window)"
+if [ -x "$GUIBIN" ]; then
+    pre() {   # pre ENV... -- [auto]   sets PRE (stdout+stderr) and PRE_MS (how long it took)
+        local extra=() t0
+        while [ "$1" != -- ]; do extra+=("$1"); shift; done
+        shift
+        t0=$(date +%s%N)
+        PRE=$(env -u SRS_GPU_SOFTWARE_ONLY -u WAYLAND_DISPLAY SRS_TESTING=1 "${CLENV[@]}" VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent VK_LOADER_DRIVERS_DISABLE='*' \
+            SRS_CUDA_LIB=/nonexistent/libcuda.so SRS_HIP_LIB=/nonexistent/libamdhip64.so "${extra[@]}" timeout 60 "$GUIBIN" --test-rocm-pre-check "$@" 2>&1)
+        PRE_MS=$(( ($(date +%s%N) - t0) / 1000000 ))
+    }
+    pre "${RDNA4[@]}" -- ; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "ROCm on a gfx1201 card: listed (1)" || bad "pre-check rdna4: $PRE"
+    pre "$AMDP" "$AMDD" -- ; grep -q "rocm pre-check: 0" <<<"$PRE" && ok "ROCm on an RDNA3 card: not listed (0)" || bad "pre-check rdna3: $PRE"
+    pre "$AMDP" "$AMDD" STUB_CL_STALL=30 SRS_TEST_ROCM_CHECK_MS=1500 -- 
+    if grep -q "rocm pre-check: 1" <<<"$PRE" && grep -q "SRS-TEST: rocm check timed out (1500 ms): could not check, the warning is shown" <<<"$PRE" && [ "$PRE_MS" -lt 8000 ]; then
+        ok "a stalled enumeration: stopped after the limit (${PRE_MS} ms), result 1 = could not check, the warning is shown (fail safe)"
+    else bad "pre-check stall: ${PRE_MS} ms: $PRE"; fi
+    if pgrep -f "gpu-rocm-check" >/dev/null 2>&1 && pgrep -f "$GUIBIN --gpu-rocm-check" >/dev/null 2>&1; then bad "the stalled check child is still running"; else ok "  ... and its child was killed (none of this test's checks left)"; fi
+else echo "  skip  no srs-gui next to the CLI ($GUIBIN)"; fi
 
 echo "== the stub itself aborts on a NULL launch (the test can see the bug)"
 cat > "$TMP/nulllaunch.c" <<'C'

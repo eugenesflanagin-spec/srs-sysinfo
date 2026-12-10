@@ -9,3 +9,4 @@
   that platform and card before you chose (`gb_opencl.open` refuses it as the last line). Only ROCm's platform on an
   RDNA4 (gfx12xx) card is affected; Rusticl, Mesa Clover, PoCL, NVIDIA, Intel and older AMD cards are not. The saved
   report has a "ROCm OpenCL" line saying whether it was used by your choice or another platform was used.
+  The window's check for that platform is bounded (10 seconds, off the window's main thread); a stalled OpenCL driver is stopped and, because the check could not be made, the warning is shown as if ROCm OpenCL on RDNA4 were present.
