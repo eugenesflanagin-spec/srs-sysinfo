@@ -153,6 +153,8 @@ int  gb_cuda_zluda(void);
 /* 1 = back end b runs on ROCm's HIP runtime: HIP itself, or CUDA through ZLUDA. Such a back end is classified from /sys before it is
    listed (its list starts the runtime: hipInit / ZLUDA's cuInit) */
 static inline int gb_rocm_hip_backend(int b) { return b == GB_HIP || (b == GB_CUDA && gb_cuda_zluda()); }
+/* 1 = this OpenCL platform is ROCm's (AMD's own runtime; never Rusticl, Clover, PoCL or another maker's). No OpenCL call: names only */
+int  gb_rocm_platform(const char *plat_name, const char *plat_vendor, const char *plat_version);
 /* a HIP device (or ZLUDA's CUDA device, which runs on HIP): the same rule, ROCm by definition; pci = what the runtime said ("" = unknown) */
 int  gb_rocm_hip_rdna4(const char *pci, const char *dev_name);
 /* from /sys alone (no GPU runtime): 1 = the card at pci is RDNA4 (GC major 12), or an AMD card / a PCI address whose generation cannot

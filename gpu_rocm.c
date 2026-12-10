@@ -153,6 +153,15 @@ static int g_rocm_pending;
 int gb_rocm_pending(void) { return g_rocm_pending; }
 void gb_rocm_pending_set(int v) { g_rocm_pending = v; }
 
+int gb_rocm_platform(const char *pn, const char *pv, const char *pver)
+{
+    if (!pn) pn = "";
+    if (!pv) pv = "";
+    if (!pver) pver = "";
+    if (ci_has(pn, "rusticl") || ci_has(pn, "clover") || ci_has(pn, "pocl") || ci_has(pn, "portable") || ci_has(pv, "mesa")) return 0;
+    return ci_has(pn, "amd accelerated parallel processing") || ci_has(pn, "rocm") || ci_has(pver, "amd-app");
+}
+
 int gb_rocm_rdna4_match(const char *pn, const char *pv, const char *pver, const char *dn, const char *board, int gc_major)
 {
     int rocm, id, is12;

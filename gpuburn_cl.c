@@ -239,6 +239,9 @@ static int cl_list(gb_info *out, int max, char *why, size_t wn)
             /* 4.0: only names (and the kernel's read-only GC major for the card's PCI address) are read here - no context, queue or
                program on ROCm + RDNA4 before the user chose (see cl_open) */
             o->rocm_rdna4 = gb_rocm_rdna4_match(pname, pvend, pver, dname, board, gb_rocm_gc_major(gb_rocm_sysfs_root(), o->pci));
+            /* (fix round 4, ruling: one rule for all ROCm) a ROCm context starts ROCr on every AMD card, so ROCm's OpenCL device on
+               any card is asked about too when an RDNA4 card (or one that cannot be told) is in the PC; listing these names stays allowed */
+            if (!o->rocm_rdna4 && gb_rocm_platform(pname, pvend, pver) && gb_rocm_any_rdna4()) o->rocm_rdna4 = 1;
             n++;
         }
     }

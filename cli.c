@@ -2602,7 +2602,8 @@ static int cmd_gpu_burn(int argc, char **argv)
             if (n == 0) { printf(" no device%s%s\n", why[0] ? " - " : "", why); continue; }
             putchar('\n');
             for (k = 0; k < n; k++)
-                printf("  %d  %s  (%s, %s%s%s)\n", k, l[k].device, l[k].label, l[k].kind, l[k].runtime[0] ? ", " : "", l[k].runtime);
+                printf("  %d  %s  (%s, %s%s%s)%s\n", k, l[k].device, l[k].label, l[k].kind, l[k].runtime[0] ? ", " : "", l[k].runtime,
+                       l[k].rocm_rdna4 ? "  - ROCm on RDNA4: asked before use" : "");   /* (fix round 4: OpenCL names are listed, nothing opened) */
         }
         return 0;
     }

@@ -485,6 +485,24 @@ if [ $RC = 2 ] && grep -q "would also start on the card at PCI 0000:03:00.0 (RDN
 run_cli "${ZENV[@]}" "${MIX[@]}" -- gpu-compare --backends cuda --seconds 0.1 --yes --allow-rocm-rdna4 </dev/null
 [ $RC = 0 ] && [ "$(zcount cuinit)" -ge 1 ] && ok "  ... with --allow-rocm-rdna4: ZLUDA runs (cuinit > 0)" || bad "mixed zluda allow: rc=$RC zcuinit=$(zcount cuinit)"
 
+echo "== (fix round 4, one rule for all ROCm) ROCm's OpenCL on the RDNA3 card, an RDNA4 card beside it: asked too; other platforms run"
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "${MIX[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes </dev/null
+if [ $RC = 2 ] && grep -q "so it would also start on the card at PCI 0000:03:00.0 (RDNA4)" <<<"$OUT" && [ "$(count clctx)" = 0 ]
+then ok "gpu-compare --backends opencl (ROCm, RDNA3 device): asked, the RDNA4 card named, no context (clctx 0)"; else bad "mixed rocm-cl compare: rc=$RC clctx=$(count clctx) $(head -3 <<<"$OUT")"; fi
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "${MIX[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes --skip-rocm-rdna4 </dev/null
+[ "$(count clctx)" = 0 ] && ok "  ... --skip-rocm-rdna4: no context on any card (clctx 0, rc=$RC)" || bad "mixed rocm-cl skip: clctx=$(count clctx)"
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "${MIX[@]}" -- gpu-burn --backend opencl --seconds 1 --yes --skip-rocm-rdna4 </dev/null
+if [ $RC = 2 ] && grep -q "no other OpenCL platform has this GPU, and the Vulkan back end could not take over" <<<"$OUT" && [ "$(count clctx)" = 0 ]
+then ok "  ... gpu-burn --backend opencl --skip-rocm-rdna4: no context, the Vulkan back end tried instead"; else bad "mixed rocm-cl burn skip: rc=$RC clctx=$(count clctx) $(head -3 <<<"$OUT")"; fi
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "${MIX[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes --allow-rocm-rdna4 </dev/null
+[ $RC = 0 ] && [ "$(count clctx)" -ge 1 ] && ok "  ... --allow-rocm-rdna4: it runs (a context only now)" || bad "mixed rocm-cl allow: rc=$RC clctx=$(count clctx)"
+run_cli "${CLENV[@]}" STUB_CL_PLATFORM=rusticl "${MIX[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes </dev/null
+if [ $RC = 0 ] && [ "$(count clctx)" -ge 1 ] && ! grep -q "ROCm on RDNA4" <<<"$OUT"; then ok "  ... Rusticl on the same PC: not asked, it runs (another OpenCL platform still runs)"; else bad "mixed rusticl: rc=$RC clctx=$(count clctx) $(head -3 <<<"$OUT")"; fi
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "${MIX[@]}" -- gpu-burn --list --backend opencl </dev/null
+if [ $RC = 0 ] && grep -q "ROCm on RDNA4: asked before use" <<<"$OUT" && [ "$(count clctx)" = 0 ]; then ok "  ... gpu-burn --list: ROCm's OpenCL device is listed by name (12-09 ruling) and marked \"asked before use\"; no context"; else bad "mixed rocm-cl list: rc=$RC $OUT"; fi
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" -- gpu-compare --backends opencl --seconds 0.1 --yes </dev/null
+[ $RC = 0 ] && ! grep -q "ROCm on RDNA4" <<<"$OUT" && ok "  ... ROCm's OpenCL on a PC with no RDNA4 card: not asked, as before" || bad "rocm-cl rdna3-only: rc=$RC $(head -3 <<<"$OUT")"
+
 echo "== gpu-burn --list on an RDNA4 card (fix round 2, R-2): HIP and ZLUDA are not started without --allow-rocm-rdna4"
 run_cli "${ZENV[@]}" "${R4[@]}" SRS_HIP_LIB="$STUB" SRS_HIP_RTC="$STUB" SRS_HIP_BLAS="$STUB" -- gpu-burn --list </dev/null
 if [ $RC = 0 ] && grep -q "^ROCm / HIP: not started (ROCm on RDNA4: use --allow-rocm-rdna4 to list it)" <<<"$OUT" && grep -q "^CUDA: not started (ROCm on RDNA4: use --allow-rocm-rdna4 to list it)" <<<"$OUT" \
@@ -502,7 +520,7 @@ if [ -x "$GUIBIN" ]; then
         while [ "$1" != -- ]; do extra+=("$1"); shift; done
         shift
         t0=$(date +%s%N)
-        PRE=$(env -u SRS_GPU_SOFTWARE_ONLY -u WAYLAND_DISPLAY SRS_TESTING=1 "${CLENV[@]}" VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent VK_LOADER_DRIVERS_DISABLE='*' \
+        PRE=$(env -u SRS_GPU_SOFTWARE_ONLY -u WAYLAND_DISPLAY SRS_TESTING=1 SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna3" "${CLENV[@]}" VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent VK_LOADER_DRIVERS_DISABLE='*' \
             SRS_CUDA_LIB=/nonexistent/libcuda.so SRS_HIP_LIB=/nonexistent/libamdhip64.so "${extra[@]}" timeout 60 "$GUIBIN" --test-rocm-pre-check "$@" 2>&1)
         PRE_MS=$(( ($(date +%s%N) - t0) / 1000000 ))
     }
@@ -510,6 +528,7 @@ if [ -x "$GUIBIN" ]; then
     pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4" -- hip; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "GPU Burnin with HIP on an RDNA4 card (from /sys, no HIP start): asked (1)" || bad "pre-check hip rdna4: $PRE"
     pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4" -- hip ffff:ff:1f.7; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "  ... the picked card's PCI address: asked (1)" || bad "pre-check hip rdna4 pci: $PRE"
     pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna3" -- hip; grep -q "rocm pre-check: 0" <<<"$PRE" && ok "  ... HIP on an RDNA3 card: not asked (0)" || bad "pre-check hip rdna3: $PRE"
+    pre "$AMDP" "$AMDD" SRS_TEST_SYSFS_ROOT="$TMP/sys-mixed" --; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "  ... (fix round 4) ROCm's OpenCL on an RDNA3 card with an RDNA4 card beside it: asked (1)" || bad "pre-check rocm-cl mixed: $PRE"
     pre SRS_TEST_SYSFS_ROOT="$TMP/sys-mixed" -- hip ffff:ff:1f.7; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "  ... (F-1) the RDNA3 card picked, an RDNA4 card beside it: asked (1)" || bad "pre-check hip mixed: $PRE"
     mkdir -p "$TMP/zluda"; cp "$STUB" "$TMP/zluda/libcuda.so"   # a libcuda whose path says ZLUDA (is_zluda_file): CUDA on ROCm's HIP
     pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4" SRS_CUDA_LIB="$TMP/zluda/libcuda.so" -- cuda; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "GPU Burnin with CUDA through ZLUDA on an RDNA4 card: asked (1), no cuInit" || bad "pre-check zluda rdna4: $PRE"
