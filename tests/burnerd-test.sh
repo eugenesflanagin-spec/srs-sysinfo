@@ -649,8 +649,9 @@ if [ -f "$SHIM" ]; then
     if [ $rc1 = 0 ] && [ $rc2 = 0 ] && [ $rc3 = 0 ] && ! printf '%s\n%s\n%s\n' "$l1" "$l2" "$l3" | grep -qE 'ryzen_smu|rsmu_cmd|smu_args|pm_table|mp1_smu|BLOCKED|FORBIDDEN'; then
         ok "H2 at run time: --set-limit cpu-ppt-max, --set-limit cpu-tctl-max and --limits under fake-sysfs.so on a made-up ryzen_smu tree: no SMU file was opened (log has no ryzen_smu line)"
     else bad "H2: an SMU file was touched by --set-limit / --limits (rc $rc1 $rc2 $rc3)"; printf '%s\n%s\n%s\n' "$l1" "$l2" "$l3" | head; fi
-    # the control: the same shim DOES log an SMU access when something reads the driver (proves the log can fail)
-    : >"$DL"; env LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$DR" FAKE_SYSFS_LOG="$DL" SRS_TEST_SYSFS_ROOT="$DR" cat /sys/kernel/ryzen_smu_drv/codename >/dev/null 2>&1
+    # the control: the same shim DOES log an SMU access when something reads the driver (proves the log can fail). The read is of the REAL path
+    # on purpose (the shim BLOCKS and logs it), so it runs without FAKE_SYSFS_ALERT_LOG: the gate's alert list must stay for unplanned opens only
+    : >"$DL"; env -u FAKE_SYSFS_ALERT_LOG LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$DR" FAKE_SYSFS_LOG="$DL" SRS_TEST_SYSFS_ROOT="$DR" cat /sys/kernel/ryzen_smu_drv/codename >/dev/null 2>&1
     [ -s "$DL" ] && grep -q 'ryzen_smu' "$DL" && ok "... control: the shim's log does record an open of the made-up ryzen_smu files" || bad "H2 control: the shim logged nothing for an SMU open"
     # (D Task 11, the Task 5 obligation) a second control on a ROOT-PREFIXED path, as the service and --set-limit spell them: a planted write
     # to the made-up smu_args under the same shim IS logged, so "no ryzen_smu line" above cannot pass because such paths go unlogged
