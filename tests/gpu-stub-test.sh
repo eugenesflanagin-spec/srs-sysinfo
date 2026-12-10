@@ -36,6 +36,13 @@ if gcc -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o "$STUB" "$SRC/test
 else cat "$TMP/stub.log"; bad "gpu_stub.c does not build cleanly"; exit 1; fi
 if [ "${SRS_GPU_SOFTWARE_ONLY:-}" != "" ]; then echo "  note  SRS_GPU_SOFTWARE_ONLY is set in your environment; it is removed for these runs"; fi
 
+# 4.0 (2026-12-10): HIP devices are told RDNA4 or not from /sys (the stub's HIP device is at PCI ffff:ff:1f.7). Every run gets a
+# made-up /sys where that card is RDNA3 (GC 11), so the HIP tests below are not held back; the RDNA4 tests pass the GC 12 tree.
+mksys() {   # mksys DIR GC_MAJOR
+    local d="$1/sys/bus/pci/devices/ffff:ff:1f.7"
+    mkdir -p "$d/ip_discovery/die/0/GC/0"; echo 0x1002 >"$d/vendor"; echo 0x030000 >"$d/class"; echo "$2" >"$d/ip_discovery/die/0/GC/0/major"
+}
+mksys "$TMP/sys-rdna3" 11; mksys "$TMP/sys-rdna4" 12
 # run_cli ENV... -- ARGS...   sets OUT (stdout+stderr), RC, LOG (launch counts), and checks which GPU libraries were loaded
 n=0
 run_cli() {
@@ -47,7 +54,7 @@ run_cli() {
     OUT=$(env -u SRS_GPU_SOFTWARE_ONLY \
         SRS_CUDA_LIB="$STUB" SRS_CUDA_RTC="$STUB" SRS_CUDA_BLAS="$STUB" SRS_HIP_LIB="$STUB" SRS_HIP_RTC="$STUB" SRS_HIP_BLAS="$STUB" \
         SRS_OPENCL_LIB=/nonexistent/libOpenCL.so SRS_CLBLAST_LIB=/nonexistent/libclblast.so VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent VK_LOADER_DRIVERS_DISABLE='*' \
-        DISABLE_MANGOHUD=1 STUB_LOG="$TMP/stub.log.$n" LD_DEBUG=libs LD_DEBUG_OUTPUT="$TMP/ld.$n" "${extra[@]}" \
+        DISABLE_MANGOHUD=1 STUB_LOG="$TMP/stub.log.$n" LD_DEBUG=libs LD_DEBUG_OUTPUT="$TMP/ld.$n" SRS_TESTING=1 SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna3" "${extra[@]}" \
         timeout 300 nice -n 15 "$BIN" "$@" 2>&1)
     RC=$?
     LOG=$(cat "$TMP/stub.log.$n" 2>/dev/null)
@@ -349,7 +356,7 @@ then ok "opencl ROCm, option refused: the hinted text is kept without it (third 
 echo "== opencl (AMD ROCm platform) on an RDNA4 card (4.0): asked about before anything is opened (a FAKE runtime: no GPU)"
 RDNA4=("$AMDP" STUB_CL_DEVICE=gfx1201 STUB_CL_PLATFORM_VERSION="OpenCL 2.1 AMD-APP (3686.0)")
 run_cli "${CLENV[@]}" "${RDNA4[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes </dev/null
-if [ $RC = 2 ] && grep -q "ROCm OpenCL has hung the GPU on this PC before" <<<"$OUT" && grep -q -e "--allow-rocm-opencl-rdna4" <<<"$OUT" && [ "$(count clctx)" = 0 ]
+if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU and caused a full GPU reset on this PC" <<<"$OUT" && grep -q -e "--allow-rocm-rdna4" <<<"$OUT" && grep -q -e "--skip-rocm-rdna4" <<<"$OUT" && [ "$(count clctx)" = 0 ]
 then ok "gpu-compare --yes, no flag, no terminal: refused with the question, exit 2"; else bad "rdna4 compare refusal: rc=$RC $(head -3 <<<"$OUT")"; fi
 [ "$(count clctx)" = 0 ] && ok "  ... no OpenCL context was created before the choice (stub log: clctx 0)" || bad "  ... a context was created before the choice"
 run_cli "${CLENV[@]}" "${RDNA4[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes --skip-rocm-opencl-rdna4 </dev/null
@@ -357,9 +364,9 @@ run_cli "${CLENV[@]}" "${RDNA4[@]}" -- gpu-compare --backends opencl --seconds 0
 run_cli "${CLENV[@]}" "${RDNA4[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes --allow-rocm-opencl-rdna4 </dev/null
 if [ $RC = 0 ] && grep -q "used by the user's choice" <<<"$OUT" && [ "$(count clctx)" -ge 1 ]; then ok "--allow-rocm-opencl-rdna4: it runs (a context only now), and the report says it was the user's choice"; else bad "rdna4 allow: rc=$RC $(head -3 <<<"$OUT")"; fi
 run_cli "${CLENV[@]}" "${RDNA4[@]}" -- gpu-burn --backend opencl --seconds 1 --yes </dev/null
-if [ $RC = 2 ] && grep -q "ROCm OpenCL has hung the GPU" <<<"$OUT"; then ok "gpu-burn --backend opencl --yes, no flag: refused, exit 2"; else bad "rdna4 burn refusal: rc=$RC $(head -3 <<<"$OUT")"; fi
+if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU" <<<"$OUT"; then ok "gpu-burn --backend opencl --yes, no flag: refused, exit 2"; else bad "rdna4 burn refusal: rc=$RC $(head -3 <<<"$OUT")"; fi
 run_cli "${CLENV[@]}" "${RDNA4[@]}" -- gpu-burn --backend opencl --seconds 1 --yes --skip-rocm-opencl-rdna4 </dev/null
-if [ $RC = 2 ] && grep -q "no other OpenCL platform" <<<"$OUT"; then ok "gpu-burn with --skip-rocm-opencl-rdna4 and no other platform: says so, does not run"; else bad "rdna4 burn skip: rc=$RC $(head -3 <<<"$OUT")"; fi
+if [ $RC = 2 ] && grep -q "no other OpenCL platform has this GPU, and the Vulkan back end could not take over" <<<"$OUT" && [ "$(count clctx)" = 0 ]; then ok "gpu-burn with --skip-rocm-opencl-rdna4 (the earlier name), no other platform and no Vulkan driver here: tries Vulkan, says so, does not run"; else bad "rdna4 burn skip: rc=$RC $(head -3 <<<"$OUT")"; fi
 run_cli "${CLENV[@]}" "$AMDP" "$AMDD" STUB_CL_NO_HINTS=1 -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && no_abort && [ "$(count clbuild32)" = 2 ] && [ "$(count clwave64)" = 2 ] && [ "$(count clplain)" = 1 ] && ! grep -q "failed\|WRONG" <<<"$OUT" \
     && grep -q "how it ran *FP32 own kernels built for 64-wide waves.*; the compiler refused the tuned kernel text (FP32); the plain text was built instead" <<<"$OUT"
@@ -403,6 +410,33 @@ if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && [ "$(count profq)" -gt 0 ] && [ "$
 run_cli "${CLENV[@]}" SRS_CL_TIMING=host -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && [ "$(count profq)" = 0 ] && grep -q "how it ran *timed on the host" <<<"$OUT" && ! grep -q "failed\|WRONG" <<<"$OUT"; then ok "opencl, SRS_CL_TIMING=host on another driver: host timing"; else bad "opencl host timing: rc=$RC $LOG"; fi
 
+echo "== ROCm's HIP on an RDNA4 card (4.0, 2026-12-10: HIP hung the owner's RX 9070 XT after ROCm's OpenCL had been skipped; a FAKE runtime: no GPU)"
+R4=(SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4")
+HIPONLY=(SRS_CUDA_LIB=/nonexistent/libcuda.so)
+run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes </dev/null
+if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU" <<<"$OUT" && grep -q -e "--allow-rocm-rdna4" <<<"$OUT" && [ "$(count hipinit)" = 0 ] && [ "$(count evcreate)" = 0 ]
+then ok "gpu-compare --backends hip, no flag, no terminal: refused with the question, exit 2; HIP never started (stub log: hipinit 0, evcreate 0)"; else bad "hip rdna4 compare refusal: rc=$RC hipinit=$(count hipinit) $(head -3 <<<"$OUT")"; fi
+run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes --skip-rocm-rdna4 </dev/null
+if [ $RC = 2 ] && grep -q "nothing is left to run" <<<"$OUT" && [ "$(count hipinit)" = 0 ] && [ "$(count evcreate)" = 0 ] && [ "$(count gemm_r)" = 0 ]
+then ok "  ... --skip-rocm-rdna4: no HIP call at all (hipinit 0, no event, no launch); HIP alone chosen, so nothing is left to run, exit 2"; else bad "hip rdna4 compare skip: rc=$RC hipinit=$(count hipinit) $LOG $(head -3 <<<"$OUT")"; fi
+run_cli "${R4[@]}" -- gpu-compare --backends hip,cuda --seconds 0.1 --yes --skip-rocm-rdna4 </dev/null
+if [ $RC = 0 ] && [ "$(count hipinit)" = 0 ] && grep -q "ROCm on RDNA4.*not used, by the user's choice" <<<"$OUT" && grep -q "^FP32 matrix multiply, own kernel (GFLOPS) *not run *[0-9]" <<<"$OUT"
+then ok "  ... with CUDA beside it: CUDA runs, the HIP column says ROCm was not used by the user's choice, HIP never started"; else bad "hip rdna4 compare skip + cuda: rc=$RC hipinit=$(count hipinit) $(grep -iE 'rocm|not used|FP32 matrix' <<<"$OUT" | head -4)"; fi
+run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes --allow-rocm-rdna4 </dev/null
+if [ $RC = 0 ] && grep -q "used by the user's choice" <<<"$OUT" && [ "$(count hipinit)" -ge 1 ] && [ "$(count gemm_r)" -gt 0 ]
+then ok "  ... --allow-rocm-rdna4: HIP runs, and the report says it was the user's choice"; else bad "hip rdna4 compare allow: rc=$RC $LOG $(head -3 <<<"$OUT")"; fi
+run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes --allow-rocm-opencl-rdna4 </dev/null
+[ $RC = 0 ] && [ "$(count gemm_r)" -gt 0 ] && ok "  ... the earlier name --allow-rocm-opencl-rdna4 allows HIP too (one choice for every ROCm path)" || bad "hip rdna4 compare, old allow name: rc=$RC"
+run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-burn --backend hip --seconds 1 --yes </dev/null
+if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU" <<<"$OUT" && [ "$(count hipinit)" = 0 ]; then ok "gpu-burn --backend hip, no flag: refused, exit 2, HIP never started"; else bad "hip rdna4 burn refusal: rc=$RC hipinit=$(count hipinit) $(head -3 <<<"$OUT")"; fi
+run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-burn --backend hip --seconds 1 --yes --skip-rocm-rdna4 </dev/null
+if [ $RC = 2 ] && grep -q "ROCm's HIP was not started, and the Vulkan back end could not take over" <<<"$OUT" && [ "$(count hipinit)" = 0 ] && [ "$(count evcreate)" = 0 ]
+then ok "gpu-burn --backend hip --skip-rocm-rdna4: no HIP call, the Vulkan back end is tried instead (no Vulkan driver here, so it says so)"; else bad "hip rdna4 burn skip: rc=$RC hipinit=$(count hipinit) $(head -3 <<<"$OUT")"; fi
+run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-burn --backend hip --seconds 1 --yes --allow-rocm-rdna4 </dev/null
+if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && grep -q "used by the user's choice" <<<"$OUT" && [ "$(count gemm_b)" -gt 0 ]; then ok "gpu-burn --backend hip --allow-rocm-rdna4: runs, PASS, the report says it was the user's choice"; else bad "hip rdna4 burn allow: rc=$RC $(tail -3 <<<"$OUT")"; fi
+run_cli "${HIPONLY[@]}" -- gpu-burn --backend hip --seconds 1 --yes </dev/null
+[ $RC = 0 ] && ! grep -q "ROCm on RDNA4" <<<"$OUT" && ok "the same HIP device on an RDNA3 card (GC 11): no question, it runs" || bad "hip on rdna3 held back: rc=$RC $(head -3 <<<"$OUT")"
+
 echo "== the GUI's ROCm pre-check is bounded (4.0, a FAKE runtime: a stalled OpenCL enumeration must not freeze the window)"
 if [ -x "$GUIBIN" ]; then
     pre() {   # pre ENV... -- [auto]   sets PRE (stdout+stderr) and PRE_MS (how long it took)
@@ -415,6 +449,9 @@ if [ -x "$GUIBIN" ]; then
         PRE_MS=$(( ($(date +%s%N) - t0) / 1000000 ))
     }
     pre "${RDNA4[@]}" -- ; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "ROCm on a gfx1201 card: listed (1)" || bad "pre-check rdna4: $PRE"
+    pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4" -- hip; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "GPU Burnin with HIP on an RDNA4 card (from /sys, no HIP start): asked (1)" || bad "pre-check hip rdna4: $PRE"
+    pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4" -- hip ffff:ff:1f.7; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "  ... the picked card's PCI address: asked (1)" || bad "pre-check hip rdna4 pci: $PRE"
+    pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna3" -- hip; grep -q "rocm pre-check: 0" <<<"$PRE" && ok "  ... HIP on an RDNA3 card: not asked (0)" || bad "pre-check hip rdna3: $PRE"
     pre "$AMDP" "$AMDD" -- ; grep -q "rocm pre-check: 0" <<<"$PRE" && ok "ROCm on an RDNA3 card: not listed (0)" || bad "pre-check rdna3: $PRE"
     rm -f "$TMP/stall.pid"
     pre "$AMDP" "$AMDD" STUB_CL_STALL=30 STUB_CL_PIDFILE="$TMP/stall.pid" SRS_TEST_ROCM_CHECK_MS=1500 -- 
@@ -442,6 +479,17 @@ if [ -x "$GUIBIN" ]; then
         if grep -q "rocm pre-check: -1" <<<"$PRE" && ! grep -qiE "CRITICAL|Segmentation|core dumped|AddressSanitizer" <<<"$PRE"; then ok "the window closed during the wait: -1 (the caller returns without touching its window), no crash"; else bad "pre-check window closed: $PRE"; fi
         kill "$XVP" 2>/dev/null; wait "$XVP" 2>/dev/null
     else echo "  skip  no Xvfb for the window-closed check"; fi
+    # the question itself (built as the run shows it, under Xvfb; nothing waits for an answer)
+    if command -v Xvfb >/dev/null; then
+        XD=$(mktemp -d "$TMP/xv.XXXXXX"); Xvfb -displayfd 3 -screen 0 800x600x24 -nolisten tcp 3>"$XD/fd" >/dev/null 2>&1 & XVP=$!
+        for _ in $(seq 1 100); do [ -s "$XD/fd" ] && break; sleep 0.1; done
+        xn=$(head -n1 "$XD/fd" | tr -cd '0-9')
+        DLG=$(env -u WAYLAND_DISPLAY SRS_TESTING=1 GDK_BACKEND=x11 DISPLAY=:$xn timeout 30 "$GUIBIN" --test-rocm-dialog 2>&1)
+        kill "$XVP" 2>/dev/null; wait "$XVP" 2>/dev/null
+        if grep -qx "title: ROCm (HIP and OpenCL) on this graphics card" <<<"$DLG" && grep -q "^text: On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on this PC" <<<"$DLG" \
+           && grep -qx "button: _Skip ROCm on this card" <<<"$DLG" && grep -qx "button: _Carry on anyway" <<<"$DLG" && grep -q "neither ROCm's HIP nor ROCm's OpenCL runs on it" <<<"$DLG"
+        then ok "the window's question: \"ROCm (HIP and OpenCL) on this graphics card\", the concrete warning, Skip ROCm on this card / Carry on anyway"; else bad "the ROCm dialog: $DLG"; fi
+    else echo "  skip  no Xvfb for the dialog check"; fi
 else echo "  skip  no srs-gui next to the CLI ($GUIBIN)"; fi
 
 echo "== the stub itself aborts on a NULL launch (the test can see the bug)"

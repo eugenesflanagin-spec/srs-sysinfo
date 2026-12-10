@@ -2820,8 +2820,17 @@ static int gb_child_argv(swin *w, int back, int dev, const char *pci, int prec, 
     return 1;
 }
 
-static int rocm_ask_user(void);        /* 4.0: ROCm OpenCL on RDNA4: Use another platform (0) / Carry on anyway (1) */
+static int rocm_ask_user(void);        /* 4.0: ROCm (HIP and OpenCL) on RDNA4: Skip ROCm on this card (0) / Carry on anyway (1) */
 static int rocm_rdna4_listed(int autob, GtkWidget *win, swin *w);
+/* 4.0: GPU Burnin's start: does the back end (back, -1 = Auto) reach ROCm on an RDNA4 card? HIP: from /sys alone (pci = the picked
+   card, "" = any AMD card), no HIP start; OpenCL and Auto: the bounded check child (rocm_rdna4_listed); others: 0. -1 = the window or
+   tab was closed during the check */
+static int rocm_burn_check(int back, const char *pci, GtkWidget *win, swin *w)
+{
+    if (back == GB_HIP) return gb_rocm_card_rdna4(pci && pci[0] ? pci : NULL);
+    if (back == GB_OPENCL || back < 0) return rocm_rdna4_listed(back < 0, win, w);
+    return 0;
+}
 static void on_burn_start(GtkWidget *x, gpointer data)
 {
     swin *w = data;
@@ -2937,7 +2946,7 @@ static void on_burn_start(GtkWidget *x, gpointer data)
     w->gb_used = 0;
     if (gb) {
         char hint[300], devname[300], bk[80], why[300], pci[16] = "", when[200];
-        int rchoice = GB_ROCM_ASK;   /* 4.0: ROCm OpenCL on RDNA4: this run's answer */
+        int rchoice = GB_ROCM_ASK;   /* 4.0: ROCm (HIP and OpenCL) on RDNA4: this run's answer */
         int sel = gtk_combo_box_get_active(GTK_COMBO_BOX(w->gp_dev)), back = gtk_combo_box_get_active(GTK_COMBO_BOX(w->gb_back)) - 1;
         int dev = sel <= 0 ? -1 : sel == 1 ? GPUBURN_ALL : sel - 2, prec = gtk_combo_box_get_active(GTK_COMBO_BOX(w->gb_prec)) == 1 ? GP_FP64 : GP_FP32;
         int sync = cpu && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w->b_gbsync));
@@ -2966,10 +2975,11 @@ static void on_burn_start(GtkWidget *x, gpointer data)
                 dev = -1;
             }
         }
-        /* 4.0 (owner): ROCm OpenCL on RDNA4 has hung the GPU: ask before anything is opened on it, whenever OpenCL could be used (picked,
-           or Auto falling through to it). The answer belongs to this run (its child's command line) and to nothing else */
-        if (back == GB_OPENCL || back < 0) {
-            int rl = rocm_rdna4_listed(back < 0, w->win, w);
+        /* 4.0 (owner): ROCm (HIP and OpenCL) on RDNA4 has hung the GPU: ask before anything is opened on it, whenever HIP or OpenCL could
+           be used (picked, or Auto falling through to them). HIP is told from /sys alone (no HIP start); OpenCL from its platform list in a
+           child. The answer belongs to this run (its child's command line) and to nothing else */
+        {
+            int rl = rocm_burn_check(back, pci, w->win, w);
             if (rl < 0) return;   /* the window was closed while the check ran: w is freed, touch nothing */
             if (rl) rchoice = rocm_ask_user() ? GB_ROCM_ALLOW : GB_ROCM_AVOID;
         }
@@ -3688,22 +3698,28 @@ static int gpucmp_run_child_once(benchjob *j, const gpucmp_cfg *c, int rchoice, 
     return rc;
 }
 
-/* 4.0 (owner): ROCm OpenCL on an RDNA4 card has hung the GPU. The question, from any thread: 1 = Carry on anyway, 0 = Use another
-   platform. Tests: SRS_TEST_ROCM_ANSWER=allow|skip answers without a window (a dialog would wait for ever) */
+/* 4.0 (owner): ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU. The question, from any thread: 1 = Carry on anyway, 0 = Skip
+   ROCm on this card. Tests: SRS_TEST_ROCM_ANSWER=allow|skip answers without a window (a dialog would wait for ever) */
 typedef struct { GMutex mu; GCond cv; int done, carry; } rocm_ask;
+static GtkWidget *rocm_dialog_new(void)   /* the question's dialog (also built alone by srs-gui --test-rocm-dialog) */
+{
+    GtkWidget *m = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", gb_rocm_warning());
+    gtk_window_set_title(GTK_WINDOW(m), "ROCm (HIP and OpenCL) on this graphics card");
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m),
+        "Skip ROCm on this card: neither ROCm's HIP nor ROCm's OpenCL runs on it. The run goes on with the Vulkan back end (and another "
+        "OpenCL platform such as Rusticl, or CUDA, where there is one), and the report says ROCm was skipped.\n\n"
+        "Carry on anyway: ROCm (HIP and OpenCL) is used. If the GPU hangs, the screen goes black for a moment and what is in video memory "
+        "is lost.\n\n"
+        "Your choice is written in the saved report.");
+    gtk_dialog_add_button(GTK_DIALOG(m), "_Skip ROCm on this card", GTK_RESPONSE_CANCEL);
+    gtk_dialog_add_button(GTK_DIALOG(m), "_Carry on anyway", GTK_RESPONSE_OK);
+    gtk_dialog_set_default_response(GTK_DIALOG(m), GTK_RESPONSE_CANCEL);
+    return m;
+}
 static gboolean rocm_ask_idle(gpointer p)
 {
     rocm_ask *a = p;
-    GtkWidget *m = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", gb_rocm_warning());
-    gtk_window_set_title(GTK_WINDOW(m), "ROCm OpenCL on this graphics card");
-    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m),
-        "Use another platform: ROCm's OpenCL is left out for this card and another OpenCL platform (such as Rusticl) is used when there is one; "
-        "if there is none, SRS says so and does not run that test.\n\n"
-        "Carry on anyway: ROCm's OpenCL is used. If the GPU hangs, the screen may go black for a moment and the run is lost.\n\n"
-        "Your choice is written in the saved report.");
-    gtk_dialog_add_button(GTK_DIALOG(m), "_Use another platform", GTK_RESPONSE_CANCEL);
-    gtk_dialog_add_button(GTK_DIALOG(m), "_Carry on anyway", GTK_RESPONSE_OK);
-    gtk_dialog_set_default_response(GTK_DIALOG(m), GTK_RESPONSE_CANCEL);
+    GtkWidget *m = rocm_dialog_new();
     a->carry = gtk_dialog_run(GTK_DIALOG(m)) == GTK_RESPONSE_OK;
     gtk_widget_destroy(m);
     g_mutex_lock(&a->mu);
@@ -3733,7 +3749,8 @@ static int rocm_ask_user(void)
 }
 
 /* srs-gui --gpu-rocm-check: a process of its own that lists the OpenCL platforms and devices (names only, nothing opened) and
-   exits 7 when one is ROCm on an RDNA4 card, else 0. Never in the test mode (a real list is a real runtime start) */
+   exits 7 when one is ROCm on an RDNA4 card, else 0. Never in the test mode (a real list is a real runtime start). With Auto, HIP is
+   told from /sys (no HIP start): HIP available and an RDNA4 card (or one that cannot be told) = 7 */
 static int gpu_rocm_check_main(int autob)
 {
     gb_info l[GB_LISTMAX];
@@ -3746,8 +3763,9 @@ static int gpu_rocm_check_main(int autob)
         for (i = 0; i < 3; i++) {
             int k;
             if (!gb_table[order[i]]->available(hint, sizeof hint)) continue;
+            if (order[i] == GB_HIP && gb_rocm_card_rdna4(NULL)) { fflush(NULL); _exit(7); }   /* Auto would reach ROCm's HIP on an RDNA4 card */
             n = gb_table[order[i]]->list(l, GB_LISTMAX, why, sizeof why);
-            for (k = 0; k < n; k++) if (!l[k].is_cpu) { fflush(NULL); _exit(0); }
+            for (k = 0; k < n; k++) if (!l[k].is_cpu) { fflush(NULL); _exit(l[k].rocm_rdna4 ? 7 : 0); }   /* (CUDA through ZLUDA on RDNA4 is ROCm too) */
         }
     }
     if (!gb_opencl.available(hint, sizeof hint)) return 0;
@@ -3832,7 +3850,7 @@ static int gpucmp_run_child(benchjob *j, const gpucmp_cfg *c0, char *why, size_t
         int b, hit = -1;
         st[0] = 0;
         rc = gpucmp_run_child_once(j, &c, rchoice, why, wn, st, sizeof st);
-        if (rc == -3 && !j->cancel && rchoice == GB_ROCM_ASK) {   /* ROCm OpenCL on RDNA4, found and not opened: ask, then run again with the answer */
+        if (rc == -3 && !j->cancel && rchoice == GB_ROCM_ASK) {   /* ROCm (HIP or OpenCL) on RDNA4, found and not opened: ask, then run again with the answer */
             rchoice = rocm_ask_user() ? GB_ROCM_ALLOW : GB_ROCM_AVOID;
             if (getenv("SRS_TEST_BENCH_AUTO")) fprintf(stderr, "SRS-TEST: gpucompare rocm choice %s\n", rchoice == GB_ROCM_ALLOW ? "allow" : "skip");
             tries--;
@@ -9448,7 +9466,22 @@ int main(int argc, char **argv)
             gtk_widget_show(tw);
             g_timeout_add(400, test_destroy_idle, tw);
         }
-        printf("rocm pre-check: %d\n", rocm_rdna4_listed(argc > 2 && !strcmp(argv[2], "auto"), tw, tabw));
+        if (argc > 2 && !strcmp(argv[2], "hip")) printf("rocm pre-check: %d\n", rocm_burn_check(GB_HIP, argc > 3 ? argv[3] : "", NULL, NULL));   /* 4.0: HIP, from /sys */
+        else printf("rocm pre-check: %d\n", rocm_rdna4_listed(argc > 2 && !strcmp(argv[2], "auto"), tw, tabw));
+        return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "--test-rocm-dialog") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") && gtk_init_check(&argc, &argv)) {
+        /* tests: the ROCm question's dialog, built as the run shows it, its texts and buttons printed (nothing waits for an answer) */
+        GtkWidget *m = rocm_dialog_new(), *area = gtk_dialog_get_action_area(GTK_DIALOG(m));
+        GList *bl = gtk_container_get_children(GTK_CONTAINER(area)), *it;
+        gchar *pt = NULL, *st = NULL;
+        g_object_get(m, "text", &pt, "secondary-text", &st, NULL);
+        printf("title: %s\ntext: %s\nsecondary: %s\n", gtk_window_get_title(GTK_WINDOW(m)), pt ? pt : "", st ? st : "");
+        for (it = bl; it; it = it->next) if (GTK_IS_BUTTON(it->data)) printf("button: %s\n", gtk_button_get_label(GTK_BUTTON(it->data)));
+        g_list_free(bl);
+        g_free(pt);
+        g_free(st);
+        gtk_widget_destroy(m);
         return 0;
     }
     if (argc > 1 && !strcmp(argv[1], "--tray")) { static char gt[] = "--gui-tray"; argv[1] = gt; }   /* srs-gui --tray = --gui-tray */

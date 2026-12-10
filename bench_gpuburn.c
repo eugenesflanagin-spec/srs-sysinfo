@@ -585,7 +585,7 @@ typedef struct {
     char noverdict[300];              /* why a run whose own numbers passed gets no verdict ("" = none; 3.0 RTM final fixes:
                                          the set-up ate the run, F15, or c.verdict's lost kernel-log lines, F8) */
     char pcis[GPUBURN_MAXDEV * 17];   /* every device of the run (F16) */
-    char rocm[300];                   /* 4.0: ROCm OpenCL on RDNA4: the user's choice, as the report says it ("" = not that pair) */
+    char rocm[300];                   /* 4.0: ROCm (HIP and OpenCL) on RDNA4: the user's choice, as the report says it ("" = not that pair) */
     int rc;
 } bx;
 
@@ -663,7 +663,7 @@ static void gburn_render_vram(srs_out *o, bx *x)
     }
     so_par(o);
     so_kvf(o, "Settings", C_VALUE, "temperature limit %.0f °C; pieces of about %.0f ms of GPU time", x->c.limit_c, PIECE_S * 1000);
-    if (x->rocm[0]) so_kv(o, "ROCm OpenCL", C_ORANGE, x->rocm);
+    if (x->rocm[0]) so_kv(o, "ROCm on RDNA4", C_ORANGE, x->rocm);
     so_kv(o, "Run", C_GRAY, x->when);
     so_kv(o, "Build", C_GRAY, bench_build_tag());
     so_note(o, "How it works: most of the free video memory is filled with changing patterns, part by part; each part is read back, "
@@ -735,7 +735,7 @@ static void gburn_render(srs_out *o, void *ctx)
     }
     so_par(o);
     so_kvf(o, "Settings", C_VALUE, "temperature limit %.0f °C; pieces of about %.0f ms of GPU time", x->c.limit_c, PIECE_S * 1000);
-    if (x->rocm[0]) so_kv(o, "ROCm OpenCL", C_ORANGE, x->rocm);
+    if (x->rocm[0]) so_kv(o, "ROCm on RDNA4", C_ORANGE, x->rocm);
     so_kv(o, "Run", C_GRAY, x->when);
     so_kv(o, "Build", C_GRAY, bench_build_tag());
     so_note(o, "How it works: the first matrix multiplication is the reference; every later one is compared with it on the GPU. "
@@ -793,6 +793,8 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
     bx *x;
     int backend, n, nw, i, rc = 0, abandoned = 0;
     char nostartmsg[160] = "", rocmmsg[300] = "";
+    int vk_fallback = 0;               /* 4.0: ROCm on RDNA4 skipped by the user's choice: the run went to the Vulkan back end */
+    char fbwhy[100] = "";              /* ... and why ROCm's own back end could not run it */
     int pick[GPUBURN_MAXDEV];
     gpuburn_cfg c = *cfg;
     char lw[240];
@@ -815,38 +817,48 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
     if (!gpu_claim("GPU Burnin", &who)) { if (why) gpu_claim_text(who, why, wn); return -1; }
     if (burn_active()) { gpu_release(); if (why) snprintf(why, wn, "Stress & Burnin is running; start the GPU test when it has finished"); return -1; }   /* it started at the same moment */
     if ((backend = pick_backend(c.backend, c.software_only, lw, sizeof lw)) < 0) { if (why) snprintf(why, wn, "%s", lw); gpu_release(); return -1; }
-    if (!gb_table[backend]->available(lw, sizeof lw)) { if (why) snprintf(why, wn, "%s: %s", gb_name[backend], lw); gpu_release(); return -1; }
+    /* 4.0 (owner): ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU (MES hang, MODE1 reset). Without the user's choice nothing is
+       opened on it. "Skip ROCm on this card" swaps an OpenCL entry for another OpenCL platform's entry of the same GPU (found by its PCI
+       address) and runs everything else on the Vulkan back end (vk_fallback: the GPU is found there by its PCI address). HIP is told from
+       /sys before it is started (gb_rocm_card_rdna4), so asking or skipping never starts HIP */
+#define FB_FAIL(...) do { if (why) { char fb_[300]; snprintf(fb_, sizeof fb_, __VA_ARGS__); \
+        if (vk_fallback) snprintf(why, wn, "not started - %s; %s, and the Vulkan back end could not take over: %s", gb_rocm_report_line(GB_ROCM_AVOID), fbwhy, fb_); \
+        else snprintf(why, wn, "%s", fb_); } gpu_release(); return -1; } while (0)
+again:
+    if (!gb_table[backend]->available(lw, sizeof lw)) FB_FAIL("%s: %s", gb_name[backend], lw);
+    if (backend == GB_HIP && !c.software_only && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_card_rdna4(c.device >= 0 ? NULL : c.device_pci)) {
+        if (gb_rocm_choice() == GB_ROCM_ASK) { gb_rocm_pending_set(1); if (why) snprintf(why, wn, "%s", gb_rocm_refusal()); gpu_release(); return -1; }
+        snprintf(fbwhy, sizeof fbwhy, "ROCm's HIP was not started");
+        snprintf(rocmmsg, sizeof rocmmsg, "%s; %s, so GPU Burnin ran on the Vulkan back end", gb_rocm_report_line(GB_ROCM_AVOID), fbwhy);
+        backend = GB_VULKAN;
+        vk_fallback = 1;
+        if (c.device >= 0) c.device = -1;   /* a HIP list index means nothing to Vulkan: the first GPU (or the picked PCI address) */
+        goto again;
+    }
     n = gb_table[backend]->list(list, GPUBURN_MAXDEV, lw, sizeof lw);
-    if (n <= 0) { if (why) snprintf(why, wn, "%s: %s", gb_name[backend], lw[0] ? lw : "no device found"); gpu_release(); return -1; }
+    if (n <= 0) FB_FAIL("%s: %s", gb_name[backend], lw[0] ? lw : "no device found");
     nw = 0;
     if (c.device == GPUBURN_ALL) {   /* every GPU; a CPU / software device only in the test mode */
         for (i = 0; i < n && nw < GPUBURN_MAXDEV; i++) if (c.software_only || !list[i].is_cpu) pick[nw++] = i;
-        if (!nw) { if (why) snprintf(why, wn, "%s lists no GPU (only a software renderer, which GPU Burnin does not burn)", gb_name[backend]); gpu_release(); return -1; }
+        if (!nw) FB_FAIL("%s lists no GPU (only a software renderer, which GPU Burnin does not burn)", gb_name[backend]);
     } else {
         int d = c.device;
         if (d < 0 && c.device_pci[0]) {   /* the GPU the user picked, found in this back end's own list by its PCI address */
-            if ((d = gb_find_by_pci(list, n, c.device_pci)) < 0) {
-                if (why) snprintf(why, wn, "%s does not list the GPU you picked (PCI %s); choose \"The first GPU\" or the Vulkan back end", gb_name[backend], c.device_pci);
-                gpu_release();
-                return -1;
-            }
+            if ((d = gb_find_by_pci(list, n, c.device_pci)) < 0)
+                FB_FAIL("%s does not list the GPU you picked (PCI %s); choose \"The first GPU\" or the Vulkan back end", gb_name[backend], c.device_pci);
         } else if (d < 0) {
             for (i = 0; i < n; i++) if (!list[i].is_cpu) { d = i; break; }
             if (d < 0 && c.software_only) d = 0;
-            if (d < 0) { if (why) snprintf(why, wn, "%s lists no GPU (only a software renderer, which GPU Burnin does not burn)", gb_name[backend]); gpu_release(); return -1; }
+            if (d < 0) FB_FAIL("%s lists no GPU (only a software renderer, which GPU Burnin does not burn)", gb_name[backend]);
         }
-        if (d >= n) { if (why) snprintf(why, wn, "%s has no device %d (found %d)", gb_name[backend], d, n); gpu_release(); return -1; }
-        if (list[d].is_cpu && !c.software_only) {
-            if (why) snprintf(why, wn, "%s is a CPU / software renderer, not a GPU; GPU Burnin does not burn it", list[d].device);
-            gpu_release();
-            return -1;
-        }
+        if (d >= n) FB_FAIL("%s has no device %d (found %d)", gb_name[backend], d, n);
+        if (list[d].is_cpu && !c.software_only) FB_FAIL("%s is a CPU / software renderer, not a GPU; GPU Burnin does not burn it", list[d].device);
         pick[nw++] = d;
     }
-    /* 4.0 (owner): ROCm OpenCL on an RDNA4 card has hung the GPU. Without the user's choice nothing is opened on it; "use another
-       platform" swaps it for another OpenCL platform's entry of the same GPU (found by its PCI address), or leaves it out */
-    if (backend == GB_OPENCL && !c.software_only) {
+#undef FB_FAIL
+    if (!c.software_only && !vk_fallback) {   /* the entries the list marked (ROCm's OpenCL, HIP, CUDA through ZLUDA) */
         int k2, ch = gb_rocm_choice(), seen = 0, m2 = 0;
+        char skipped_pci[16] = "";
         for (i = 0; i < nw; i++) {
             const gb_info *p = &list[pick[i]];
             int alt = -1;
@@ -854,7 +866,8 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
             seen = 1;
             if (ch == GB_ROCM_ASK) { gb_rocm_pending_set(1); if (why) snprintf(why, wn, "%s", gb_rocm_refusal()); gpu_release(); return -1; }
             if (ch == GB_ROCM_ALLOW) { pick[m2++] = pick[i]; continue; }
-            for (k2 = 0; k2 < n && alt < 0; k2++)
+            if (!skipped_pci[0]) snprintf(skipped_pci, sizeof skipped_pci, "%s", p->pci);
+            for (k2 = 0; k2 < n && alt < 0 && backend == GB_OPENCL; k2++)
                 if (!list[k2].rocm_rdna4 && !list[k2].is_cpu && p->pci[0] && !strcmp(list[k2].pci, p->pci)) alt = k2;
             if (alt >= 0) {   /* once only: two ROCm entries (or --device all with both platforms listed) must not burn one card twice */
                 int dup = 0, q;
@@ -865,10 +878,13 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
         }
         if (seen) {
             snprintf(rocmmsg, sizeof rocmmsg, "%s", gb_rocm_report_line(ch));
-            if (ch == GB_ROCM_AVOID && !m2) {
-                if (why) snprintf(why, wn, "not started - no other OpenCL platform has this GPU: %s", gb_rocm_report_line(GB_ROCM_AVOID));
-                gpu_release();
-                return -1;
+            if (ch == GB_ROCM_AVOID && !m2) {   /* nothing left in this back end: the same GPU on the Vulkan back end */
+                snprintf(fbwhy, sizeof fbwhy, "%s", backend == GB_OPENCL ? "no other OpenCL platform has this GPU" : "ROCm was not opened");
+                snprintf(rocmmsg, sizeof rocmmsg, "%s; %s, so GPU Burnin ran on the Vulkan back end", gb_rocm_report_line(GB_ROCM_AVOID), fbwhy);
+                backend = GB_VULKAN;
+                vk_fallback = 1;
+                if (c.device != GPUBURN_ALL) { c.device = -1; snprintf(c.device_pci, sizeof c.device_pci, "%s", skipped_pci); }
+                goto again;
             }
         }
         nw = m2;

@@ -556,6 +556,9 @@ static int rt_list_x(int cuda, gb_info *out, int max, char *why, size_t wn)
         }
         snprintf(o->kind, sizeof o->kind, "GPU");
         o->zluda = r->zluda;
+        /* 4.0 (owner 2026-12-10): ROCm's HIP hung an RDNA4 card (MES hang, MODE1 reset) as ROCm's OpenCL had. HIP is ROCm, and ZLUDA's
+           CUDA runs on HIP: such a device on an RDNA4 card (or one that cannot be told from it) is never opened before the user chose */
+        if (!cuda || r->zluda) o->rocm_rdna4 = gb_rocm_hip_rdna4(o->pci, o->device);
         o->has_lib = r->have_blas;
         o->fp16 = o->fp64 = 1;
         snprintf(o->runtime, sizeof o->runtime, "%s %s (driver %s)%s%s", cuda ? "CUDA" : "HIP", vr, vd,
@@ -621,6 +624,13 @@ static int rt_open(rt_api *r, gb_ctx **cp, const gb_info *d, char *why, size_t w
     gb_ctx *c;
     int e, dev = d->index;
     char eb[160];
+    /* 4.0: ROCm (HIP, or CUDA through ZLUDA) on an RDNA4 card: nothing - not a device, not an event - before the user chose */
+    if (d->rocm_rdna4 && gb_rocm_choice() != GB_ROCM_ALLOW) {
+        gb_rocm_pending_set(gb_rocm_choice() == GB_ROCM_ASK);
+        snprintf(why, wn, "%s", gb_rocm_choice() == GB_ROCM_AVOID ? "ROCm on an RDNA4 card was not used (your choice: skip ROCm on this card)"
+                                                                 : "ROCm on an RDNA4 card needs your choice first (it has hung the GPU on this PC before); nothing was opened");
+        return -1;
+    }
     if (!rt_bind(r->cuda)) { char mb[400]; snprintf(why, wn, "%s", r->lib ? "the runtime library is too old or damaged" : rt_missing(r->cuda, r->refused, mb, sizeof mb)); return -1; }
     if ((e = r->Init(0))) { snprintf(why, wn, "%s", err_text(r, e, eb, sizeof eb)); return -1; }
     if (!(c = calloc(1, sizeof *c))) { snprintf(why, wn, "out of memory"); return -1; }

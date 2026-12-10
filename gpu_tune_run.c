@@ -1083,8 +1083,8 @@ static int step_argv(gtr_ctx *x, int seconds, char **av, char buf[][64])
     A("--limit"); A("%d", x->o->limit_c);
     if (x->o->limit_c > 100) A("--accept-high-limit");   /* 3.1: checked against the card's own critical point before the search began */
     if (x->mem_limit > 0 && x->mem_limit != x->o->limit_c) { A("--mem-limit"); A("%d", x->mem_limit); }
-    if (x->o->rocm_choice == GB_ROCM_ALLOW) A("--allow-rocm-opencl-rdna4");   /* 4.0: the user's answer, passed to every step */
-    else if (x->o->rocm_choice == GB_ROCM_AVOID) A("--skip-rocm-opencl-rdna4");
+    if (x->o->rocm_choice == GB_ROCM_ALLOW) A("--allow-rocm-rdna4");   /* 4.0: the user's answer, passed to every step */
+    else if (x->o->rocm_choice == GB_ROCM_AVOID) A("--skip-rocm-rdna4");
     if (x->ax == BS_AX_VRAM) { A("--load"); A("vram"); }   /* 3.0 phase 9: GPU Burnin's checked VRAM pattern load and its bandwidth probe */
     if (x->ax == BS_AX_VRAM && x->probe_reps > 0) { A("--probe-reps"); A("%d", x->probe_reps); }   /* (triple check: the same probe in every step) */
     if (!(testing() && getenv("SRS_TEST_STEP_NO_PCI") && !strcmp(getenv("SRS_TEST_STEP_NO_PCI"), "1"))) { A("--pci"); A("%s", x->pci); }

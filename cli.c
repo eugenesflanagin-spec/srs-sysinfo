@@ -134,7 +134,7 @@ static const char *HELP =
     "        ~15 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once\n"
     "  gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]\n"
     "           [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]\n"
-    "           [--json-live] [--watch-kernel] [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]\n"
+    "           [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]\n"
     "        GPU Burnin: repeated matrix multiplications at full GPU load, compute errors counted\n"
     "        (0 = PASS), live temperature / power / clock; stops at the temperature limit (default\n"
     "        100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages\n"
@@ -147,12 +147,13 @@ static const char *HELP =
     "        patterns and read back, every value compared (it stops at the first wrong value: FAIL), then\n"
     "        a bandwidth probe (the median of timed runs of copies); Vulkan only\n"
     "  gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]\n"
-    "              [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]\n"
+    "              [--allow-rocm-rdna4 | --skip-rocm-rdna4]\n"
     "        GPU Compute comparison: the same tests (matrix multiply with the own kernel and the vendor\n"
     "        library, multiply-add, copy, upload / download, launch time) through every installed back end\n"
     "        on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes starts at once.\n"
-    "        ROCm's OpenCL platform on an RDNA4 card has hung the GPU: without one of the two flags the run is\n"
-    "        refused (exit 2) as soon as that platform is found, and nothing is opened on it (4.0)\n"
+    "        ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU: without one of the two flags the run is\n"
+    "        refused (exit 2) as soon as ROCm would run on such a card, and nothing is opened on it (4.0;\n"
+    "        the earlier names --allow-rocm-opencl-rdna4 / --skip-rocm-opencl-rdna4 still work)\n"
     "  burner status [--json] [--pci ADDR | --all] [--wake]      (gpu-tune status is the same command)\n"
     "        SRS Burner (GPU Tuning), read-only: what the graphics card is set to right now (voltage offset, clock\n"
     "        offset, memory clock, power limit), the driver's ranges, the limits and state of SRS's GPU service\n"
@@ -616,14 +617,14 @@ static int cmd_burn(int argc, char **argv)
 #include "bench.h"
 
 /* ask before a benchmark starts: 1 = yes. Without a terminal it does not start (pass --yes). */
-/* 4.0 (owner): ROCm OpenCL on an RDNA4 card has hung the GPU. On a terminal (stdin and stderr) the command asks - the answer is typed,
+/* 4.0 (owner): ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU. On a terminal (stdin and stderr) the command asks - the answer is typed,
    the default is the safe one, --yes does not answer it. Not on a terminal: 0 (the caller prints the refusal). 1 = answered (the choice is
    set; run again) */
 static int rocm_cli_ask(const char *cmd)
 {
     char ans[64];
     if (!gb_rocm_pending() || !isatty(0) || !isatty(2)) return 0;
-    fprintf(stderr, "%s: %s\n  Type CARRY ON to use ROCm OpenCL anyway, or OTHER (or just press Enter) to use another platform: ", cmd, gb_rocm_warning());
+    fprintf(stderr, "%s: %s\n  Type CARRY ON to use ROCm anyway, or SKIP (or just press Enter) to skip ROCm (HIP and OpenCL) on this card: ", cmd, gb_rocm_warning());
     fflush(stderr);
     if (!fgets(ans, sizeof ans, stdin)) return 0;
     {
@@ -2497,9 +2498,11 @@ static int cmd_gpu_burn(int argc, char **argv)
         "  --list        list the devices of each installed back end and exit (starts each runtime;\n"
         "                runs no work on a GPU)\n"
         "  --yes         start without asking\n"
-        "  --allow-rocm-opencl-rdna4  carry on with ROCm's OpenCL platform on an RDNA4 card (4.0): it has hung the GPU on this PC\n"
-        "                before (the screen may go black for a moment and the run is lost), so without this flag the run is\n"
-        "                refused (exit 2) and nothing is opened on it; --skip-rocm-opencl-rdna4 uses another OpenCL platform instead\n"
+        "  --allow-rocm-rdna4  carry on with ROCm (HIP and OpenCL) on an RDNA4 card (4.0): it has hung the GPU on this PC\n"
+        "                before (a full GPU reset: the screen goes black for a moment, video memory is lost), so without this\n"
+        "                flag the run is refused (exit 2) and nothing is opened on it; --skip-rocm-rdna4 leaves ROCm out on that\n"
+        "                card: another OpenCL platform's entry, or else the Vulkan back end, runs on it (the report says so).\n"
+        "                The earlier names --allow-rocm-opencl-rdna4 / --skip-rocm-opencl-rdna4 still work\n"
         "  --json        for programs: print one JSON object on standard output when the run is over\n"
         "                (nothing else goes there) and use the exit codes below; needs --yes\n"
         "  --json-live   --json, plus one JSON line every half second while it runs\n"
@@ -2519,7 +2522,7 @@ static int cmd_gpu_burn(int argc, char **argv)
     gpuburn_cfg c;
     gpuburn_result res;
     gbj_ctx jx = { 0 };
-    char why[300], what[1200], dev[300], bk[80], kwhy[300] = "", ksum[300] = "";
+    char why[1000], what[1200], dev[300], bk[80], kwhy[300] = "", ksum[300] = "";
     int i, yes = 0, list = 0, rc, hot = 0, json = 0, dev_set = 0, watch = 0, kev = 0;
     gpuburn_cfg_default(&c);
     memset(&res, 0, sizeof res);
@@ -2550,8 +2553,7 @@ static int cmd_gpu_burn(int argc, char **argv)
         }
         else if (!strcmp(a, "--list")) list = 1;
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
-        else if (!strcmp(a, "--allow-rocm-opencl-rdna4")) gb_rocm_choice_set(GB_ROCM_ALLOW);
-        else if (!strcmp(a, "--skip-rocm-opencl-rdna4")) gb_rocm_choice_set(GB_ROCM_AVOID);
+        else if (gb_rocm_flag(a) >= 0) gb_rocm_choice_set(gb_rocm_flag(a));   /* 4.0: --allow- / --skip-rocm-rdna4 (and the pre-release -opencl- names) */
         else if (!strcmp(a, "--accept-high-limit")) hot = 1;
         else if (!strcmp(a, "--json")) json = 1;
         else if (!strcmp(a, "--json-live")) json = jx.live = 1;
@@ -3590,7 +3592,7 @@ static int cmd_burner_search(int argc, char **argv)
     static const char usage[] =
         "usage: sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N]\n"
         "                                     [--margin MV] [--final-check S] [--final-load S] [--final-pause S]\n"
-        "                                     [--backend B [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]] [--limit C [--accept-high-limit]]\n"
+        "                                     [--backend B [--allow-rocm-rdna4 | --skip-rocm-rdna4]] [--limit C [--accept-high-limit]]\n"
         "                                     [--override-lact] [--confirm to=MV]\n"
         "                                     [--without-service-watch] [--plan] [--yes] [--events]\n"
         "       sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--drop PCT]\n"
@@ -3819,8 +3821,7 @@ static int cmd_burner_search(int argc, char **argv)
         else if (!strcmp(a, "--final-load")) { if (!plan_int(a, v, 1, 3600, &o.c.final_on_s)) return 2; }
         else if (!strcmp(a, "--final-pause")) { if (!plan_int(a, v, 0, 600, &o.c.final_off_s)) return 2; }
         else if (!strcmp(a, "--limit")) { if (!plan_int(a, v, 50, 110, &o.limit_c)) return 2; }   /* 3.1: above 100 see gtr_search */
-        else if (!strcmp(a, "--allow-rocm-opencl-rdna4")) o.rocm_choice = GB_ROCM_ALLOW;   /* 4.0: passed to every step test (gpu-burn) */
-        else if (!strcmp(a, "--skip-rocm-opencl-rdna4")) o.rocm_choice = GB_ROCM_AVOID;
+        else if (gb_rocm_flag(a) >= 0) o.rocm_choice = gb_rocm_flag(a);   /* 4.0: passed to every step test (gpu-burn); old and new names */
         else if (!strcmp(a, "--backend")) {
             if (strcmp(v, "vulkan") && strcmp(v, "hip") && strcmp(v, "cuda") && strcmp(v, "opencl")) { fprintf(stderr, "burner search: --backend vulkan, hip, cuda or opencl\n"); return 2; }
             snprintf(o.backend, sizeof o.backend, "%s", v);
@@ -7860,20 +7861,23 @@ static int cmd_gpu_compare(int argc, char **argv)
 {
     static const char usage[] =
         "usage: sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]\n"
-        "                                    [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]\n"
+        "                                    [--allow-rocm-rdna4 | --skip-rocm-rdna4]\n"
         "  --backends L  the back ends to compare (comma-separated; default: every installed one);\n"
         "                --backend B is the same for one\n"
         "  --seconds S   GPU time per test, 0.1..60 (default 1)\n"
         "  --device N    the Vulkan device that names the GPU (see gpu --list); the other back ends\n"
         "                use the same GPU, found by its PCI address (default: the first discrete GPU)\n"
         "  --yes         start without asking\n"
-        "  --allow-rocm-opencl-rdna4  carry on with ROCm's OpenCL platform on an RDNA4 card (4.0): it has hung the GPU on this PC\n"
-        "                before (the screen may go black for a moment and the run is lost). Without this flag (or the next one)\n"
-        "                the run is refused with exit 2 as soon as that platform is found, and nothing is opened on it\n"
-        "  --skip-rocm-opencl-rdna4   use another OpenCL platform for that card instead (the saved report says so)";
+        "  --allow-rocm-rdna4  carry on with ROCm (HIP and OpenCL) on an RDNA4 card (4.0): it has hung the GPU on this PC\n"
+        "                before (a full GPU reset: the screen goes black for a moment, video memory is lost). Without this flag\n"
+        "                (or the next one) the run is refused with exit 2 as soon as ROCm would run on such a card, and nothing\n"
+        "                is opened on it (HIP is not even started: the card is told from /sys)\n"
+        "  --skip-rocm-rdna4   leave ROCm's HIP and OpenCL columns out for that card (Vulkan and any other OpenCL platform still\n"
+        "                run; the saved report says so). The earlier names --allow-rocm-opencl-rdna4 /\n"
+        "                --skip-rocm-opencl-rdna4 still work";
     srs_out o;
     gpucmp_cfg c;
-    char why[300], what[1400], list[200] = "", hint[300], dev[300] = "the default GPU";
+    char why[1000], what[1400], list[200] = "", hint[300], dev[300] = "the default GPU";
     int i, yes = 0, rc, nb = 0;
     gpucmp_cfg_default(&c);
     so_text_init(&o, stdout);
@@ -7886,8 +7890,7 @@ static int cmd_gpu_compare(int argc, char **argv)
         if (!strcmp(a, "--seconds")) c.seconds = opt_num(v);
         else if (!strcmp(a, "--device")) { if (!gpu_parse_device("gpu-compare", v, &c.device)) return 2; }
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
-        else if (!strcmp(a, "--allow-rocm-opencl-rdna4")) gb_rocm_choice_set(GB_ROCM_ALLOW);
-        else if (!strcmp(a, "--skip-rocm-opencl-rdna4")) gb_rocm_choice_set(GB_ROCM_AVOID);
+        else if (gb_rocm_flag(a) >= 0) gb_rocm_choice_set(gb_rocm_flag(a));   /* 4.0: --allow- / --skip-rocm-rdna4 (and the pre-release -opencl- names) */
         else if (!strcmp(a, "--backends") || !strcmp(a, "--backend")) {
             char buf[256], *t, *sp;
             snprintf(buf, sizeof buf, "%s", v);

@@ -1,15 +1,16 @@
-/* gpu_rocm.c - ROCm OpenCL on an RDNA4 card (SRS 4.0, owner 2026-12-09): the detection, the user's choice, the warning text and the
- * report lines. Self-contained (no back end, no OpenCL / Vulkan call), so every program and test that links bench_gpuburn.c,
+/* gpu_rocm.c - ROCm (HIP and OpenCL) on an RDNA4 card (SRS 4.0, owner 2026-12-09; HIP too since 2026-12-10, after ROCm's HIP hung
+ * the owner's RX 9070 XT while ROCm's OpenCL had been left out): the detection, the user's choice, the warning text and the report lines. Self-contained (no back end, no OpenCL / Vulkan call), so every program and test that links bench_gpuburn.c,
  * bench_gpucompare.c, gpu_backend.c or gpuburn_cl.c can link it alone. Declared in gpu_backend.h.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "gpu_backend.h"
 
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* ---------------------------------------------------------------- 4.0: ROCm OpenCL on RDNA4 */
+/* ---------------------------------------------------------------- 4.0: ROCm (HIP and OpenCL) on RDNA4 */
 static int g_rocm_choice = GB_ROCM_ASK;
 
 static int ci_has(const char *s, const char *w)
@@ -72,6 +73,58 @@ int gb_rocm_gc_major(const char *root, const char *pci)
     return b[0] >= '0' && b[0] <= '9' ? atoi(b) : -1;
 }
 
+/* one line of <root>/sys/bus/pci/devices/<pci>/<what> into b ("" when it cannot be read) */
+static void pci_attr(const char *root, const char *pci, const char *what, char *b, size_t n)
+{
+    char path[400];
+    FILE *f;
+    b[0] = 0;
+    if (!pci_addr_ok(pci)) return;
+    snprintf(path, sizeof path, "%s/sys/bus/pci/devices/%s/%s", root ? root : "", pci, what);
+    if (!(f = fopen(path, "r"))) return;
+    if (!fgets(b, (int)n, f)) b[0] = 0;
+    fclose(f);
+    b[strcspn(b, "\n")] = 0;
+}
+
+/* one card: the kernel's GC major decides (12 = RDNA4); without it, a card that is not AMD's (its vendor file says another vendor) is not
+   it, and anything else (AMD's, or nothing readable) counts as RDNA4: fail safe */
+static int card_rdna4(const char *root, const char *pci)
+{
+    char v[32];
+    int gc = gb_rocm_gc_major(root, pci);
+    if (gc >= 0) return gc == 12;
+    pci_attr(root, pci, "vendor", v, sizeof v);
+    return !(v[0] && strcmp(v, "0x1002"));
+}
+
+int gb_rocm_card_rdna4(const char *pci)
+{
+    const char *root = gb_rocm_sysfs_root();
+    char path[400], cls[32], ven[32];
+    DIR *d;
+    struct dirent *e;
+    int hit = 0;
+    if (pci && *pci) return card_rdna4(root, pci);
+    snprintf(path, sizeof path, "%s/sys/bus/pci/devices", root);
+    if (!(d = opendir(path))) return 1;   /* cannot look: fail safe */
+    while (!hit && (e = readdir(d))) {
+        if (!pci_addr_ok(e->d_name)) continue;
+        pci_attr(root, e->d_name, "class", cls, sizeof cls);
+        pci_attr(root, e->d_name, "vendor", ven, sizeof ven);
+        if (strncmp(cls, "0x03", 4) || strcmp(ven, "0x1002")) continue;   /* AMD display controllers only */
+        hit = card_rdna4(root, e->d_name);
+    }
+    closedir(d);
+    return hit;
+}
+
+int gb_rocm_hip_rdna4(const char *pci, const char *dev_name)
+{
+    /* HIP is ROCm by definition: the same rule as ROCm's OpenCL platform, the PCI address's GC major first */
+    return gb_rocm_rdna4_match("ROCm HIP", "", "", dev_name, dev_name, gb_rocm_gc_major(gb_rocm_sysfs_root(), pci));
+}
+
 const char *gb_rocm_sysfs_root(void)
 {
     const char *t = getenv("SRS_TESTING"), *r = getenv("SRS_TEST_SYSFS_ROOT");
@@ -105,26 +158,34 @@ int gb_rocm_rdna4_match(const char *pn, const char *pv, const char *pver, const 
 
 void gb_rocm_choice_set(int c) { g_rocm_choice = c == GB_ROCM_ALLOW || c == GB_ROCM_AVOID ? c : GB_ROCM_ASK; }
 int gb_rocm_choice(void) { return g_rocm_choice; }
-const char *gb_rocm_flag_allow(void) { return "--allow-rocm-opencl-rdna4"; }
-const char *gb_rocm_flag_skip(void) { return "--skip-rocm-opencl-rdna4"; }
+const char *gb_rocm_flag_allow(void) { return "--allow-rocm-rdna4"; }
+const char *gb_rocm_flag_skip(void) { return "--skip-rocm-rdna4"; }
+int gb_rocm_flag(const char *a)
+{
+    if (!a) return -1;
+    if (!strcmp(a, "--allow-rocm-rdna4") || !strcmp(a, "--allow-rocm-opencl-rdna4")) return GB_ROCM_ALLOW;   /* the 4.0 pre-release name still works */
+    if (!strcmp(a, "--skip-rocm-rdna4") || !strcmp(a, "--skip-rocm-opencl-rdna4")) return GB_ROCM_AVOID;
+    return -1;
+}
 
 const char *gb_rocm_warning(void)
 {
-    return "ROCm OpenCL has hung the GPU on this PC before (the screen may go black for a moment and the run is lost). "
-           "Use another platform instead, or carry on?";
+    return "On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on this PC (the screen goes black for "
+           "a moment and what is in video memory is lost). The Vulkan back end runs the same work safely on these cards. "
+           "Skip ROCm (HIP and OpenCL) on this card, or carry on with it?";
 }
 
 const char *gb_rocm_report_line(int choice)
 {
-    if (choice == GB_ROCM_ALLOW) return "ROCm OpenCL on an RDNA4 card was used by the user's choice (it has hung the GPU on this PC before)";
-    if (choice == GB_ROCM_AVOID) return "ROCm OpenCL on an RDNA4 card was not used, by the user's choice; another platform was used where there is one";
+    if (choice == GB_ROCM_ALLOW) return "ROCm (HIP and OpenCL) on an RDNA4 card was used by the user's choice (it has hung the GPU on this PC before)";
+    if (choice == GB_ROCM_AVOID) return "ROCm (HIP and OpenCL) on an RDNA4 card was not used, by the user's choice; Vulkan (and another OpenCL platform, where there is one) was used instead";
     return "";
 }
 
 const char *gb_rocm_refusal(void)
 {
-    static char b[700];
-    snprintf(b, sizeof b, "%s\nNot started. To carry on with ROCm OpenCL pass %s; to use another platform pass %s (or leave OpenCL out).",
+    static char b[900];
+    snprintf(b, sizeof b, "%s\nNot started. To carry on with ROCm pass %s; to skip ROCm (HIP and OpenCL) on this card pass %s (the Vulkan back end is used instead).",
              gb_rocm_warning(), gb_rocm_flag_allow(), gb_rocm_flag_skip());
     return b;
 }

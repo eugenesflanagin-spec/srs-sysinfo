@@ -173,7 +173,7 @@ static void test_gate(void)
 {
     static gpucmp_result r;
     cx x;
-    char why[400];
+    char why[900];
     int rc;
     puts("== GPU Compute's gate (made-up columns)");
     memset(&x, 0, sizeof x);
@@ -181,7 +181,7 @@ static void test_gate(void)
     fill(&r, 1, 1);
     gb_rocm_choice_set(GB_ROCM_ASK);
     rc = rocm_gate(&x, why, sizeof why);
-    CHECK(rc == -3 && strstr(why, "hung the GPU") && strstr(why, "--allow-rocm-opencl-rdna4") && strstr(why, "--skip-rocm-opencl-rdna4"), "no choice: -3 with the question and both flags");
+    CHECK(rc == -3 && strstr(why, "hung the GPU") && strstr(why, "--allow-rocm-rdna4") && strstr(why, "--skip-rocm-rdna4") && strstr(why, "ROCm (HIP and OpenCL)"), "no choice: -3 with the question and both flags");
     CHECK(!r.col[1].skip && !r.col[1].rocm_note[0], "no choice: nothing marked");
     fill(&r, 1, 1);
     gb_rocm_choice_set(GB_ROCM_AVOID);
@@ -221,12 +221,88 @@ static void test_gate(void)
     gb_rocm_choice_set(GB_ROCM_ASK);
 }
 
+/* 4.0 (owner 2026-12-10): ROCm's HIP hung the owner's RX 9070 XT after ROCm's OpenCL had been skipped: HIP is classified too, from /sys */
+static void mkattr(const char *root, const char *pci, const char *name, const char *val)
+{
+    char d[500], f[560];
+    FILE *fp;
+    snprintf(d, sizeof d, "mkdir -p '%s/sys/bus/pci/devices/%s'", root, pci);
+    if (system(d)) abort();
+    snprintf(f, sizeof f, "%s/sys/bus/pci/devices/%s/%s", root, pci, name);
+    if (!(fp = fopen(f, "w"))) abort();
+    fputs(val, fp);
+    fclose(fp);
+}
+static void test_hip(void)
+{
+    char root[] = "/tmp/srs-rocm-unit-XXXXXX", r2[] = "/tmp/srs-rocm-unit-XXXXXX", cmd[300];
+    static gpucmp_result r;
+    cx x;
+    char why[900];
+    int rc;
+    puts("== HIP on an RDNA4 card (4.0, 2026-12-10): told from /sys, no HIP call");
+    if (!mkdtemp(root) || !mkdtemp(r2)) { puts("  FAIL  mkdtemp"); fails++; return; }
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+    mk(root, "0000:03:00.0", "12\n"); mkattr(root, "0000:03:00.0", "vendor", "0x1002\n"); mkattr(root, "0000:03:00.0", "class", "0x030000\n");   /* RX 9070 XT */
+    mk(root, "0000:0e:00.0", "10\n"); mkattr(root, "0000:0e:00.0", "vendor", "0x1002\n"); mkattr(root, "0000:0e:00.0", "class", "0x038000\n");   /* Raphael iGPU */
+    mkattr(root, "0000:01:00.0", "vendor", "0x10de\n"); mkattr(root, "0000:01:00.0", "class", "0x030000\n");   /* an NVIDIA card: no GC file */
+    mkattr(root, "0000:05:00.0", "vendor", "0x1002\n"); mkattr(root, "0000:05:00.0", "class", "0x030000\n");   /* AMD, no GC file */
+    CHECK(gb_rocm_card_rdna4("0000:03:00.0"), "GC 12: RDNA4");
+    CHECK(!gb_rocm_card_rdna4("0000:0e:00.0"), "GC 10 (an iGPU): not it");
+    CHECK(!gb_rocm_card_rdna4("0000:01:00.0"), "another vendor's card without a GC file: not it");
+    CHECK(gb_rocm_card_rdna4("0000:05:00.0"), "FAIL SAFE: an AMD card whose GC major cannot be read counts as RDNA4");
+    CHECK(gb_rocm_card_rdna4("0000:09:00.0"), "FAIL SAFE: a PCI address with nothing readable counts as RDNA4");
+    CHECK(gb_rocm_card_rdna4(NULL) && gb_rocm_card_rdna4(""), "no PCI address: any AMD display controller that is RDNA4 counts");
+    mk(r2, "0000:0a:00.0", "11\n"); mkattr(r2, "0000:0a:00.0", "vendor", "0x1002\n"); mkattr(r2, "0000:0a:00.0", "class", "0x030000\n");
+    mkattr(r2, "0000:01:00.0", "vendor", "0x10de\n"); mkattr(r2, "0000:01:00.0", "class", "0x030000\n");
+    setenv("SRS_TEST_SYSFS_ROOT", r2, 1);
+    CHECK(!gb_rocm_card_rdna4(NULL), "an RDNA3 card and an NVIDIA card only: no AMD card is RDNA4");
+    setenv("SRS_TEST_SYSFS_ROOT", "/nonexistent-srs-root", 1);
+    CHECK(gb_rocm_card_rdna4(NULL), "FAIL SAFE: the PCI folder cannot be read: counts as RDNA4");
+    setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+    CHECK(gb_rocm_hip_rdna4("0000:03:00.0", "AMD Radeon Graphics"), "a HIP device on the GC 12 card: marked");
+    CHECK(!gb_rocm_hip_rdna4("0000:0e:00.0", "AMD Radeon Graphics"), "a HIP device on the GC 10 card: not marked");
+    CHECK(gb_rocm_hip_rdna4("", "AMD Radeon RX 9070 XT"), "no PCI address: the RX 9070 name marks it");
+    CHECK(!gb_rocm_hip_rdna4("", "gfx1100"), "no PCI address, a gfx1100 name: not marked");
+    CHECK(gb_rocm_hip_rdna4("", "SRS test stub GPU"), "FAIL SAFE: no PCI address and a name that says nothing: marked");
+    CHECK(gb_rocm_flag("--allow-rocm-rdna4") == GB_ROCM_ALLOW && gb_rocm_flag("--allow-rocm-opencl-rdna4") == GB_ROCM_ALLOW
+          && gb_rocm_flag("--skip-rocm-rdna4") == GB_ROCM_AVOID && gb_rocm_flag("--skip-rocm-opencl-rdna4") == GB_ROCM_AVOID && gb_rocm_flag("--yes") == -1,
+          "the new flags and the earlier -opencl- names give the same choice");
+    CHECK(strstr(gb_rocm_warning(), "On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on this PC") &&
+          strstr(gb_rocm_warning(), "The Vulkan back end runs the same work safely on these cards."), "the warning says what happened and that Vulkan is safe");
+    puts("== GPU Compute's gate with HIP");
+    memset(&x, 0, sizeof x);
+    x.r = &r;
+    fill(&r, 0, 0);
+    x.rocm_hip_ask = 1;   /* build_columns: HIP would run on an RDNA4 card, nobody chose: HIP not started */
+    gb_rocm_choice_set(GB_ROCM_ASK);
+    rc = rocm_gate(&x, why, sizeof why);
+    CHECK(rc == -3 && strstr(why, "hung the GPU"), "HIP not started for want of a choice: -3, the question");
+    x.rocm_hip_ask = 0;
+    fill(&r, 0, 0);
+    {
+        gpucmp_col *c = &r.col[r.ncol++];
+        c->shown = 1; c->backend = GB_HIP; c->info.backend = GB_HIP; c->info.rocm_rdna4 = 1;
+        snprintf(c->info.label, sizeof c->info.label, "ROCm / HIP"); snprintf(c->info.pci, sizeof c->info.pci, "0000:03:00.0");
+    }
+    gb_rocm_choice_set(GB_ROCM_AVOID);
+    rc = rocm_gate(&x, why, sizeof why);
+    CHECK(rc == 0 && r.col[1].skip && !r.col[0].skip && strstr(r.col[1].rocm_note, "was not opened") && !strstr(r.col[1].rocm_note, "OpenCL platform has"),
+          "skip: a listed HIP column is skipped and its note names HIP, not OpenCL; Vulkan still runs");
+    gb_rocm_choice_set(GB_ROCM_ASK);
+    unsetenv("SRS_TESTING"); unsetenv("SRS_TEST_SYSFS_ROOT");
+    snprintf(cmd, sizeof cmd, "rm -rf '%s' '%s'", root, r2);
+    if (system(cmd)) puts("  (could not remove the temp trees)");
+}
+
 int main(void)
 {
     test_match();
     test_sysfs();
     test_open();
     test_gate();
+    test_hip();
     printf("%s\n", fails ? "FAILED" : "all ok");
     return fails ? 1 : 0;
 }

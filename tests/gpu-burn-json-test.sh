@@ -185,9 +185,13 @@ echo "== build the fake GPU runtime"
 STUB=$TMP/libgpustub.so
 if gcc -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o "$STUB" "$SRC/tests/gpu_stub.c" -lm 2>"$TMP/stub.log" && [ ! -s "$TMP/stub.log" ]; then ok "gpu_stub.c built, no warnings"
 else cat "$TMP/stub.log"; bad "gpu_stub.c does not build cleanly"; exit 1; fi
+# 4.0 (2026-12-10): HIP on an RDNA4 card is asked about first, told from /sys (with SRS_TESTING=1, the same made-up root as the sensors):
+# there the fake device's card is RDNA3 (GC 11), so these runs are not held back
+rdna3() { local d=$TMP/sysroot/sys/bus/pci/devices/ffff:ff:1f.7; mkdir -p "$d/ip_discovery/die/0/GC/0"; echo 0x1002 >"$d/vendor"; echo 0x030000 >"$d/class"; echo 11 >"$d/ip_discovery/die/0/GC/0/major"; }
+rdna3
 BASE=(-u SRS_GPU_SOFTWARE_ONLY SRS_HIP_LIB=$STUB SRS_HIP_RTC=$STUB SRS_HIP_BLAS=$STUB SRS_CUDA_LIB=/nonexistent/libcuda.so SRS_CUDA_RTC=/nonexistent/libnvrtc.so
       SRS_OPENCL_LIB=/nonexistent/libOpenCL.so SRS_CLBLAST_LIB=/nonexistent/libclblast.so VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent
-      VK_LOADER_DRIVERS_DISABLE='*')
+      VK_LOADER_DRIVERS_DISABLE='*' SRS_TESTING=1)
 SPCI=ffff:ff:1f.7   # the address the fake runtime gives its device
 
 echo "== fake HIP: a clean run, the GPU chosen by --pci"
@@ -218,7 +222,7 @@ run hip-hot -- --backend hip --seconds 5 --yes --json
 want 15 "104 C at a 100 C limit: exit 15, not a stability verdict" 'd["result"] == "ended-early" and d["exit"] == 15 and d["end"] == "temperature-limit" and "104" in d["reason"] and d["errors"] == 0 and d["seconds"] < 4.5'
 run hip-hot-plain -- --backend hip --seconds 5 --yes
 [ "$RC" = 1 ] && ok "the same without --json: exit 1" || bad "plain temperature run: exit $RC"
-rm -rf "$TMP/sysroot/sys"
+rm -rf "$TMP/sysroot/sys"; rdna3
 
 echo "== kernel watch with a known card (fake HIP, PCI $SPCI)"
 FIX=$SRC/tests/kmsg_fixtures

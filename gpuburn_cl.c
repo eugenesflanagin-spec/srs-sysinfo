@@ -285,7 +285,7 @@ static int cl_open(gb_ctx **cp, const gb_info *d, int so, char *why, size_t wn)
        user chose "carry on" (every caller asks first; this is the last line, so no path can skip the question) */
     if (d->rocm_rdna4 && gb_rocm_choice() != GB_ROCM_ALLOW) {
         gb_rocm_pending_set(gb_rocm_choice() == GB_ROCM_ASK);
-        snprintf(why, wn, "%s", gb_rocm_choice() == GB_ROCM_AVOID ? "ROCm OpenCL on an RDNA4 card was not used (your choice: another platform)"
+        snprintf(why, wn, "%s", gb_rocm_choice() == GB_ROCM_AVOID ? "ROCm OpenCL on an RDNA4 card was not used (your choice: skip ROCm on this card)"
                                                                   : "ROCm OpenCL on an RDNA4 card needs your choice first (it has hung the GPU on this PC before); nothing was opened");
         return -1;
     }
