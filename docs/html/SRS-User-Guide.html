@@ -5770,22 +5770,26 @@ better than a missed one. Rusticl, Mesa Clover, other makers' drivers
 and cards the kernel says are older are not asked; CUDA through ZLUDA
 (which runs on ROCm's HIP: its start is a HIP start) on such a card is
 held back the same way - SRS knows the CUDA library is ZLUDA's from the
-file alone and tells the card from /sys before ZLUDA is started. With
-<strong>Carry on anyway</strong> ROCm starts on every AMD card in the
-PC, not only the tested one (that is how ROCm starts). For OpenCL the
-window looks by starting a small helper program that lists the
-platforms; if it has not answered after 10 seconds (a stalled OpenCL
-driver) SRS stops that helper and, because it could not check,
-<strong>shows the warning as if ROCm on an RDNA4 card were
-there</strong> - SRS waits up to 10 seconds for the check and the window
-is greyed meanwhile. On the command line, when you work at a terminal
-and give no flag, <code>gpu-compare</code> and <code>gpu-burn</code> ask
-(after their normal start question): type <code>CARRY ON</code> to use
-ROCm, or <code>SKIP</code> (or just Enter) to skip ROCm on that card;
-<code>--yes</code> does <strong>not</strong> answer this question.
-Without a terminal (a script, a pipe) they refuse with exit 2 unless you
-pass <code>--allow-rocm-rdna4</code> (carry on) or
-<code>--skip-rocm-rdna4</code> (skip ROCm on that card); the earlier
+file alone and tells the card from /sys before ZLUDA is started. ROCm's
+HIP (and ZLUDA) start on every AMD card in the PC, not only the tested
+one, so for them SRS asks whenever <strong>any</strong> AMD card in the
+PC is RDNA4 (or cannot be told) - also when you test another card, such
+as an integrated GPU - and the question names that card ("ROCm starts on
+every AMD card in the PC, so it would also start on the card at PCI
+0000:03:00.0 (RDNA4)"). With <strong>Carry on anyway</strong> ROCm
+starts on every AMD card in the PC. For OpenCL the window looks by
+starting a small helper program that lists the platforms; if it has not
+answered after 10 seconds (a stalled OpenCL driver) SRS stops that
+helper and, because it could not check, <strong>shows the warning as if
+ROCm on an RDNA4 card were there</strong> - SRS waits up to 10 seconds
+for the check and the window is greyed meanwhile. On the command line,
+when you work at a terminal and give no flag, <code>gpu-compare</code>
+and <code>gpu-burn</code> ask (after their normal start question): type
+<code>CARRY ON</code> to use ROCm, or <code>SKIP</code> (or just Enter)
+to skip ROCm on that card; <code>--yes</code> does <strong>not</strong>
+answer this question. Without a terminal (a script, a pipe) they refuse
+with exit 2 unless you pass <code>--allow-rocm-rdna4</code> (carry on)
+or <code>--skip-rocm-rdna4</code> (skip ROCm on that card); the earlier
 names <code>--allow-rocm-opencl-rdna4</code> and
 <code>--skip-rocm-opencl-rdna4</code> still work and mean the same, now
 for HIP too. GPU Burnin with the HIP or OpenCL back end - also with the
@@ -52680,10 +52684,13 @@ before the answer. The card is told by the kernel's graphics generation
 name; an unclassifiable card counts as RDNA4. CUDA through ZLUDA (which
 runs on HIP) on such a card is held back the same way, also told from
 /sys before ZLUDA's <code>cuInit</code> (SRS knows ZLUDA's library from
-the file). With this flag ROCm starts on every AMD card in the PC. The
-report says it was used by your choice.
-<code>--allow-rocm-opencl-rdna4</code> (the earlier name) still works
-and now covers HIP too</td>
+the file). HIP and ZLUDA start ROCm on every AMD card in the PC, so the
+question comes whenever any AMD card in the PC is RDNA4 (or cannot be
+told), also when another card is tested, and it names that card ("... so
+it would also start on the card at PCI 0000:03:00.0 (RDNA4)"); with this
+flag ROCm starts on every AMD card in the PC. The report says it was
+used by your choice. <code>--allow-rocm-opencl-rdna4</code> (the earlier
+name) still works and now covers HIP too</td>
 </tr>
 <tr>
 <td><code>--skip-rocm-rdna4</code></td>
