@@ -11,7 +11,8 @@ Release fixes (4.0): found by the hands-on test on a Ryzen 7 7800X3D and by the 
   and the SRS Burner step tests; HIP is classified from /sys before it is started, so asking or skipping never starts it; skipping
   runs that card on Vulkan (and other OpenCL platforms). The text is concrete ("On RDNA4 cards (Radeon RX 9000), ROCm compute has
   hung the GPU and caused a full GPU reset on this PC ..."), and the flags are now `--allow-rocm-rdna4` / `--skip-rocm-rdna4`
-  (the earlier `-opencl-` names still work).
+  (the earlier `-opencl-` names still work). CUDA through ZLUDA is decided from /sys before ZLUDA's cuInit (a HIP start), as HIP
+  is, and `gpu-burn --list` starts neither on an RDNA4 card without `--allow-rocm-rdna4`.
 
 ### Changed
 

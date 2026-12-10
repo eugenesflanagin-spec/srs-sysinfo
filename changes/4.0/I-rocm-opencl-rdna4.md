@@ -12,7 +12,8 @@
   Rusticl, still run); GPU Burnin then uses another OpenCL platform's entry for that card or else the Vulkan back end. The answer
   is per run. The card is told by the kernel's graphics generation (read only; GC major 12) - for HIP before HIP is started, so
   asking or skipping never starts it - else by name; an unclassifiable card is treated as RDNA4. CUDA through ZLUDA (which runs on
-  HIP) on such a card is held back too. `burner search --backend hip|opencl` takes the two flags and passes them to every step.
+  HIP) on such a card is held back too, decided before ZLUDA's cuInit. `gpu-burn --list` does not start HIP or ZLUDA on an RDNA4
+  card without `--allow-rocm-rdna4`. `burner search --backend hip|opencl` takes the two flags and passes them to every step.
   SRS never creates a context, queue or HIP device on that card before you chose (every back end's open refuses it as the last
   line). Rusticl, Mesa Clover, PoCL, NVIDIA, Intel and older AMD cards are not affected. The saved report has a "ROCm on RDNA4"
   line saying whether ROCm was used by your choice or skipped.
