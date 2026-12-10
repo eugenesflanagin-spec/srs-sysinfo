@@ -133,7 +133,10 @@ static int in_range(double x, double lo, double hi) { return x >= lo && x <= hi;
 /* IR-17: the four limit rows are valid above lo (0 W / A / C is no limit), hi inclusive; every other row is lo..hi inclusive
    (a PPT of 0 W and a core clock of 0 GHz are real readings) */
 static int lo_open(int id) { return id == CPMF_PPT_LIMIT || id == CPMF_TDC_LIMIT || id == CPMF_EDC_LIMIT || id == CPMF_THM_LIMIT; }
-static int f_in_range(const cpm_field *f, double x) { return in_range(x, f->lo, f->hi) && !(lo_open(f->id) && x <= f->lo); }
+/* the SMU writes the BIOS "Motherboard" 1000 W / 1000 A limits as the float word 0x447A0001 (1000.00006), one ULP above 1000.0f:
+   a limit row's top is inclusive up to CPM_LIM_EPS above hi (every consumer rounds to whole W / A / C and matches within 0.5) */
+#define CPM_LIM_EPS 0.01
+static int f_in_range(const cpm_field *f, double x) { return in_range(x, f->lo, f->hi + (lo_open(f->id) ? CPM_LIM_EPS : 0)) && !(lo_open(f->id) && x <= f->lo); }
 
 int cpm_gate(unsigned version, int ncore, char *why, size_t wn)
 {

@@ -481,6 +481,16 @@ static void t_cpm_limit_ranges(void)
     }
     /* integrator ruling (D's research): a public 7950X3D dump shows TDC / EDC limits of 1000.000 A under the BIOS "Motherboard"
        PBO setting, so 1000 A is in range and just above it is not; the TDC / EDC values keep 0 .. 500 A */
+    {   /* the real 7800X3D table under "Motherboard" (2026-12-10): 0x447A0001 = 1000.00006, one float step above 1000.0f */
+        unsigned w = 0x447A0001u;
+        memcpy(&t[2], &w, 4); memcpy(&t[8], &w, 4); memcpy(&t[61], &w, 4);
+        CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0, "t_cpm_limit_ranges: 0x447A0001 limits decode");
+        for (i = 0; i < 3; i++) {
+            x = -1;
+            snprintf(msg, sizeof msg, "t_cpm_limit_ranges: id %d at 0x447A0001 (1000.00006, the SMU's own 1000) is CPM_OK", L[i].id);
+            CHECK(cpm_get(&v, L[i].id, &x) == CPM_OK && NEAR(x, 1000), msg);
+        }
+    }
     t[8] = 1000.5f; t[61] = 1000.5f;
     CHECK(cpm_decode(0x540104, t, 1024, 8, &v, why, sizeof why) == 0 && cpm_get(&v, CPMF_TDC_LIMIT, &x) == CPM_OUT_OF_RANGE &&
           cpm_get(&v, CPMF_EDC_LIMIT, &x) == CPM_OUT_OF_RANGE, "t_cpm_limit_ranges: TDC / EDC limit 1000.5 A is out of range");
