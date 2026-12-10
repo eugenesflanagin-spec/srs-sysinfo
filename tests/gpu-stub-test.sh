@@ -43,6 +43,10 @@ mksys() {   # mksys DIR GC_MAJOR
     mkdir -p "$d/ip_discovery/die/0/GC/0"; echo 0x1002 >"$d/vendor"; echo 0x030000 >"$d/class"; echo "$2" >"$d/ip_discovery/die/0/GC/0/major"
 }
 mksys "$TMP/sys-rdna3" 11; mksys "$TMP/sys-rdna4" 12
+# (fix round 3, F-1) the tested card (the stub's, ffff:ff:1f.7) is RDNA3, and an RDNA4 card sits beside it at 0000:03:00.0
+mksys "$TMP/sys-mixed" 11
+mkdir -p "$TMP/sys-mixed/sys/bus/pci/devices/0000:03:00.0/ip_discovery/die/0/GC/0"; echo 0x1002 >"$TMP/sys-mixed/sys/bus/pci/devices/0000:03:00.0/vendor"
+echo 0x030000 >"$TMP/sys-mixed/sys/bus/pci/devices/0000:03:00.0/class"; echo 12 >"$TMP/sys-mixed/sys/bus/pci/devices/0000:03:00.0/ip_discovery/die/0/GC/0/major"
 # run_cli ENV... -- ARGS...   sets OUT (stdout+stderr), RC, LOG (launch counts), and checks which GPU libraries were loaded
 n=0
 run_cli() {
@@ -50,19 +54,21 @@ run_cli() {
     while [ "$1" != -- ]; do extra+=("$1"); shift; done
     shift
     n=$((n + 1))
-    rm -f "$TMP/ld.$n".* "$TMP/stub.log.$n"
+    rm -f "$TMP/ld.$n".* "$TMP/stub.log.$n" "$TMP/zstub.log.$n"
     OUT=$(env -u SRS_GPU_SOFTWARE_ONLY \
         SRS_CUDA_LIB="$STUB" SRS_CUDA_RTC="$STUB" SRS_CUDA_BLAS="$STUB" SRS_HIP_LIB="$STUB" SRS_HIP_RTC="$STUB" SRS_HIP_BLAS="$STUB" \
         SRS_OPENCL_LIB=/nonexistent/libOpenCL.so SRS_CLBLAST_LIB=/nonexistent/libclblast.so VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent VK_LOADER_DRIVERS_DISABLE='*' \
-        DISABLE_MANGOHUD=1 STUB_LOG="$TMP/stub.log.$n" LD_DEBUG=libs LD_DEBUG_OUTPUT="$TMP/ld.$n" SRS_TESTING=1 SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna3" "${extra[@]}" \
+        DISABLE_MANGOHUD=1 STUB_LOG="$TMP/stub.log.$n" STUB_ZLUDA_LOG="$TMP/zstub.log.$n" LD_DEBUG=libs LD_DEBUG_OUTPUT="$TMP/ld.$n" SRS_TESTING=1 SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna3" "${extra[@]}" \
         timeout 300 nice -n 15 "$BIN" "$@" 2>&1)
     RC=$?
     LOG=$(cat "$TMP/stub.log.$n" 2>/dev/null)
+    ZLOG=$(cat "$TMP/zstub.log.$n" 2>/dev/null)   # (fix round 3, F-3) the ZLUDA-built stub's own counts
     local other
     other=$(cat "$TMP/ld.$n".* 2>/dev/null | grep "calling init" | grep -iE 'libcuda|libnvidia|libamdhip|libhsa|librocm|libhiprtc|libnvrtc|libcublas|libhipblas|libOpenCL|libclblast|libRusticl|libpocl|zluda' | grep -v "$STUB")
     if [ -n "$other" ]; then bad "a real GPU runtime library was loaded: $other"; fi
 }
 count() { sed -n "s/^launch $1 //p;s/^$1 //p" <<<"$LOG" | head -1; }
+zcount() { local v; v=$(sed -n "s/^launch $1 //p;s/^$1 //p" <<<"$ZLOG" | head -1); echo "${v:-0}"; }   # the ZLUDA stub's count (0 when it never wrote: not even loaded)
 no_abort() { ! grep -q "NULL FUNCTION HANDLE\|core dumped\|Segmentation" <<<"$OUT" && [ "$RC" != 134 ] && [ "$RC" != 139 ]; }
 
 echo "== the Vulkan loader skips NVIDIA's Vulkan driver without an NVIDIA card (3.0 RTM final fixes F1; a stand-in libvulkan that only records)"
@@ -445,31 +451,45 @@ if gcc -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -DSTUB_ZLUDA -o "$ZST
 then ok "a fake libcuda that SRS takes for ZLUDA's built (its marker), the plain one has none"; else bad "the ZLUDA stub: $(head -3 "$TMP/zstub.log")"; fi
 ZENV=(SRS_CUDA_LIB="$ZSTUB" SRS_CUDA_RTC="$ZSTUB" SRS_CUDA_BLAS="$ZSTUB" SRS_HIP_LIB=/nonexistent/libamdhip64.so)
 run_cli "${ZENV[@]}" "${R4[@]}" -- gpu-compare --backends cuda --seconds 0.1 --yes </dev/null
-if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU" <<<"$OUT" && [ "$(count cuinit)" = 0 ] && [ "$(count evcreate)" = 0 ]
-then ok "gpu-compare --backends cuda (ZLUDA), no flag: refused with the question, exit 2; ZLUDA never started (cuinit 0)"; else bad "zluda compare refusal: rc=$RC cuinit=$(count cuinit) $(head -3 <<<"$OUT")"; fi
+if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU" <<<"$OUT" && [ "$(zcount cuinit)" = 0 ] && [ "$(zcount evcreate)" = 0 ]
+then ok "gpu-compare --backends cuda (ZLUDA), no flag: refused with the question, exit 2; ZLUDA never started (cuinit 0)"; else bad "zluda compare refusal: rc=$RC cuinit=$(zcount cuinit) $(head -3 <<<"$OUT")"; fi
 run_cli "${ZENV[@]}" "${R4[@]}" -- gpu-compare --backends cuda --seconds 0.1 --yes --skip-rocm-rdna4 </dev/null
-if [ $RC = 2 ] && grep -q "nothing is left to run" <<<"$OUT" && [ "$(count cuinit)" = 0 ]; then ok "  ... --skip-rocm-rdna4: cuinit 0, nothing else chosen, exit 2"; else bad "zluda compare skip: rc=$RC cuinit=$(count cuinit) $(head -3 <<<"$OUT")"; fi
+if [ $RC = 2 ] && grep -q "nothing is left to run" <<<"$OUT" && [ "$(zcount cuinit)" = 0 ]; then ok "  ... --skip-rocm-rdna4: cuinit 0, nothing else chosen, exit 2"; else bad "zluda compare skip: rc=$RC cuinit=$(zcount cuinit) $(head -3 <<<"$OUT")"; fi
 run_cli "${ZENV[@]}" "${R4[@]}" SRS_HIP_LIB="$STUB" SRS_HIP_RTC="$STUB" SRS_HIP_BLAS="$STUB" -- gpu-compare --backends hip,cuda --seconds 0.1 --yes --skip-rocm-rdna4 </dev/null
-if [ $RC = 2 ] && [ "$(count cuinit)" = 0 ] && [ "$(count hipinit)" = 0 ]; then ok "  ... HIP and ZLUDA both skipped: neither started (hipinit 0, cuinit 0)"; else bad "zluda+hip skip: rc=$RC cuinit=$(count cuinit) hipinit=$(count hipinit)"; fi
+if [ $RC = 2 ] && [ -n "$ZLOG" ] && [ "$(zcount cuinit)" = 0 ] && [ "$(count hipinit)" = 0 ]; then ok "  ... HIP and ZLUDA both skipped: neither started (hipinit 0, cuinit 0)"; else bad "zluda+hip skip: rc=$RC cuinit=$(zcount cuinit) hipinit=$(count hipinit)"; fi
 run_cli "${ZENV[@]}" "${R4[@]}" -- gpu-compare --backends cuda --seconds 0.1 --yes --allow-rocm-rdna4 </dev/null
-if [ $RC = 0 ] && [ "$(count cuinit)" -ge 1 ] && grep -q "used by the user's choice" <<<"$OUT"; then ok "  ... --allow-rocm-rdna4: ZLUDA's CUDA runs (cuinit > 0), the report says it was the user's choice"; else bad "zluda compare allow: rc=$RC cuinit=$(count cuinit) $(head -3 <<<"$OUT")"; fi
+if [ $RC = 0 ] && [ "$(zcount cuinit)" -ge 1 ] && grep -q "used by the user's choice" <<<"$OUT"; then ok "  ... --allow-rocm-rdna4: ZLUDA's CUDA runs (cuinit > 0), the report says it was the user's choice"; else bad "zluda compare allow: rc=$RC cuinit=$(zcount cuinit) $(head -3 <<<"$OUT")"; fi
 run_cli "${ZENV[@]}" -- gpu-compare --backends cuda --seconds 0.1 --yes </dev/null
-[ $RC = 0 ] && [ "$(count cuinit)" -ge 1 ] && ok "  ... the same ZLUDA on an RDNA3 card (GC 11): no question, it runs" || bad "zluda on rdna3: rc=$RC $(head -3 <<<"$OUT")"
+[ $RC = 0 ] && [ "$(zcount cuinit)" -ge 1 ] && ok "  ... the same ZLUDA on an RDNA3 card (GC 11): no question, it runs" || bad "zluda on rdna3: rc=$RC $(head -3 <<<"$OUT")"
 run_cli "${ZENV[@]}" "${R4[@]}" -- gpu-burn --backend cuda --seconds 1 --yes </dev/null
-if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU" <<<"$OUT" && [ "$(count cuinit)" = 0 ]; then ok "gpu-burn --backend cuda (ZLUDA), no flag: refused, cuinit 0"; else bad "zluda burn refusal: rc=$RC cuinit=$(count cuinit) $(head -3 <<<"$OUT")"; fi
+if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU" <<<"$OUT" && [ "$(zcount cuinit)" = 0 ]; then ok "gpu-burn --backend cuda (ZLUDA), no flag: refused, cuinit 0"; else bad "zluda burn refusal: rc=$RC cuinit=$(zcount cuinit) $(head -3 <<<"$OUT")"; fi
 run_cli "${ZENV[@]}" "${R4[@]}" -- gpu-burn --backend cuda --seconds 1 --yes --skip-rocm-rdna4 </dev/null
-if [ $RC = 2 ] && grep -q "CUDA through ZLUDA (on ROCm's HIP) was not started, and the Vulkan back end could not take over" <<<"$OUT" && [ "$(count cuinit)" = 0 ]
-then ok "  ... --skip-rocm-rdna4: cuinit 0, the Vulkan back end is tried instead (no Vulkan driver here, so it says so)"; else bad "zluda burn skip: rc=$RC cuinit=$(count cuinit) $(head -3 <<<"$OUT")"; fi
+if [ $RC = 2 ] && grep -q "CUDA through ZLUDA (on ROCm's HIP) was not started, and the Vulkan back end could not take over" <<<"$OUT" && [ "$(zcount cuinit)" = 0 ]
+then ok "  ... --skip-rocm-rdna4: cuinit 0, the Vulkan back end is tried instead (no Vulkan driver here, so it says so)"; else bad "zluda burn skip: rc=$RC cuinit=$(zcount cuinit) $(head -3 <<<"$OUT")"; fi
 run_cli "${ZENV[@]}" "${R4[@]}" -- gpu-burn --backend auto --seconds 1 --yes </dev/null
-if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU" <<<"$OUT" && [ "$(count cuinit)" = 0 ]; then ok "  ... --backend auto reaching ZLUDA's CUDA: refused, cuinit 0"; else bad "zluda auto: rc=$RC cuinit=$(count cuinit) $(head -3 <<<"$OUT")"; fi
+if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU" <<<"$OUT" && [ "$(zcount cuinit)" = 0 ]; then ok "  ... --backend auto reaching ZLUDA's CUDA: refused, cuinit 0"; else bad "zluda auto: rc=$RC cuinit=$(zcount cuinit) $(head -3 <<<"$OUT")"; fi
 run_cli "${ZENV[@]}" "${R4[@]}" -- gpu-burn --backend cuda --seconds 1 --yes --allow-rocm-rdna4 </dev/null
-if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && [ "$(count cuinit)" -ge 1 ]; then ok "  ... --allow-rocm-rdna4: runs (cuinit > 0), PASS"; else bad "zluda burn allow: rc=$RC cuinit=$(count cuinit) $(tail -3 <<<"$OUT")"; fi
+if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && [ "$(zcount cuinit)" -ge 1 ]; then ok "  ... --allow-rocm-rdna4: runs (cuinit > 0), PASS"; else bad "zluda burn allow: rc=$RC cuinit=$(zcount cuinit) $(tail -3 <<<"$OUT")"; fi
+
+echo "== (fix round 3, F-1) the tested card is RDNA3, an RDNA4 card is beside it: hipInit / ZLUDA's cuInit would start ROCm on it too"
+MIX=(SRS_TEST_SYSFS_ROOT="$TMP/sys-mixed")
+run_cli "${HIPONLY[@]}" "${MIX[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes </dev/null
+if [ $RC = 2 ] && grep -q "ROCm starts on every AMD card in the PC, so it would also start on the card at PCI 0000:03:00.0 (RDNA4)" <<<"$OUT" && [ "$(count hipinit)" = 0 ]
+then ok "gpu-compare --backends hip on the RDNA3 card: asked, the question names the RDNA4 card beside it; hipinit 0"; else bad "mixed hip compare: rc=$RC hipinit=$(count hipinit) $(head -3 <<<"$OUT")"; fi
+run_cli "${HIPONLY[@]}" "${MIX[@]}" -- gpu-burn --backend hip --pci ffff:ff:1f.7 --seconds 1 --yes --skip-rocm-rdna4 </dev/null
+if [ $RC = 2 ] && grep -q "ROCm's HIP was not started" <<<"$OUT" && [ "$(count hipinit)" = 0 ]; then ok "  ... gpu-burn --backend hip --pci (the RDNA3 card) --skip-rocm-rdna4: hipinit 0, Vulkan tried instead"; else bad "mixed hip burn skip: rc=$RC hipinit=$(count hipinit) $(head -3 <<<"$OUT")"; fi
+run_cli "${ZENV[@]}" "${MIX[@]}" -- gpu-burn --backend cuda --pci ffff:ff:1f.7 --seconds 1 --yes --skip-rocm-rdna4 </dev/null
+if [ $RC = 2 ] && [ -n "$ZLOG" ] && [ "$(zcount cuinit)" = 0 ]; then ok "  ... the same with CUDA through ZLUDA: cuinit 0 (ZLUDA stub's own count)"; else bad "mixed zluda burn skip: rc=$RC zcuinit=$(zcount cuinit) $(head -3 <<<"$OUT")"; fi
+run_cli "${ZENV[@]}" "${MIX[@]}" -- gpu-compare --backends cuda --seconds 0.1 --yes </dev/null
+if [ $RC = 2 ] && grep -q "would also start on the card at PCI 0000:03:00.0 (RDNA4)" <<<"$OUT" && [ "$(zcount cuinit)" = 0 ]; then ok "  ... gpu-compare with ZLUDA on the RDNA3 card: asked, cuinit 0"; else bad "mixed zluda compare: rc=$RC zcuinit=$(zcount cuinit) $(head -3 <<<"$OUT")"; fi
+run_cli "${ZENV[@]}" "${MIX[@]}" -- gpu-compare --backends cuda --seconds 0.1 --yes --allow-rocm-rdna4 </dev/null
+[ $RC = 0 ] && [ "$(zcount cuinit)" -ge 1 ] && ok "  ... with --allow-rocm-rdna4: ZLUDA runs (cuinit > 0)" || bad "mixed zluda allow: rc=$RC zcuinit=$(zcount cuinit)"
 
 echo "== gpu-burn --list on an RDNA4 card (fix round 2, R-2): HIP and ZLUDA are not started without --allow-rocm-rdna4"
 run_cli "${ZENV[@]}" "${R4[@]}" SRS_HIP_LIB="$STUB" SRS_HIP_RTC="$STUB" SRS_HIP_BLAS="$STUB" -- gpu-burn --list </dev/null
 if [ $RC = 0 ] && grep -q "^ROCm / HIP: not started (ROCm on RDNA4: use --allow-rocm-rdna4 to list it)" <<<"$OUT" && grep -q "^CUDA: not started (ROCm on RDNA4: use --allow-rocm-rdna4 to list it)" <<<"$OUT" \
-   && [ "$(count hipinit)" = 0 ] && [ "$(count cuinit)" = 0 ] && grep -q "^Vulkan:" <<<"$OUT"
-then ok "--list: HIP and CUDA (ZLUDA) say \"not started (ROCm on RDNA4: use --allow-rocm-rdna4 to list it)\"; Vulkan is listed as before; hipinit 0, cuinit 0"; else bad "--list rdna4: rc=$RC hipinit=$(count hipinit) cuinit=$(count cuinit) $OUT"; fi
+   && [ "$(count hipinit)" = 0 ] && [ -n "$ZLOG" ] && [ "$(zcount cuinit)" = 0 ] && grep -q "^Vulkan:" <<<"$OUT"
+then ok "--list: HIP and CUDA (ZLUDA) say \"not started (ROCm on RDNA4: use --allow-rocm-rdna4 to list it)\"; Vulkan is listed as before; hipinit 0, cuinit 0"; else bad "--list rdna4: rc=$RC hipinit=$(count hipinit) cuinit=$(zcount cuinit) $OUT"; fi
 run_cli "${ZENV[@]}" "${R4[@]}" SRS_HIP_LIB="$STUB" SRS_HIP_RTC="$STUB" SRS_HIP_BLAS="$STUB" -- gpu-burn --list --allow-rocm-rdna4 </dev/null
 if [ $RC = 0 ] && grep -q "SRS test stub GPU" <<<"$OUT" && [ "$(count hipinit)" -ge 1 ] && ! grep -q "not started (ROCm on RDNA4" <<<"$OUT"; then ok "  ... with --allow-rocm-rdna4: listed (the runtimes start)"; else bad "--list allow: rc=$RC $OUT"; fi
 run_cli -- gpu-burn --list --backend hip </dev/null
@@ -490,6 +510,7 @@ if [ -x "$GUIBIN" ]; then
     pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4" -- hip; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "GPU Burnin with HIP on an RDNA4 card (from /sys, no HIP start): asked (1)" || bad "pre-check hip rdna4: $PRE"
     pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4" -- hip ffff:ff:1f.7; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "  ... the picked card's PCI address: asked (1)" || bad "pre-check hip rdna4 pci: $PRE"
     pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna3" -- hip; grep -q "rocm pre-check: 0" <<<"$PRE" && ok "  ... HIP on an RDNA3 card: not asked (0)" || bad "pre-check hip rdna3: $PRE"
+    pre SRS_TEST_SYSFS_ROOT="$TMP/sys-mixed" -- hip ffff:ff:1f.7; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "  ... (F-1) the RDNA3 card picked, an RDNA4 card beside it: asked (1)" || bad "pre-check hip mixed: $PRE"
     mkdir -p "$TMP/zluda"; cp "$STUB" "$TMP/zluda/libcuda.so"   # a libcuda whose path says ZLUDA (is_zluda_file): CUDA on ROCm's HIP
     pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4" SRS_CUDA_LIB="$TMP/zluda/libcuda.so" -- cuda; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "GPU Burnin with CUDA through ZLUDA on an RDNA4 card: asked (1), no cuInit" || bad "pre-check zluda rdna4: $PRE"
     pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4" SRS_CUDA_LIB="$STUB" -- cuda; grep -q "rocm pre-check: 0" <<<"$PRE" && ok "  ... a CUDA that is not ZLUDA's: not asked (0)" || bad "pre-check cuda not zluda: $PRE"
@@ -525,10 +546,10 @@ if [ -x "$GUIBIN" ]; then
         XD=$(mktemp -d "$TMP/xv.XXXXXX"); Xvfb -displayfd 3 -screen 0 800x600x24 -nolisten tcp 3>"$XD/fd" >/dev/null 2>&1 & XVP=$!
         for _ in $(seq 1 100); do [ -s "$XD/fd" ] && break; sleep 0.1; done
         xn=$(head -n1 "$XD/fd" | tr -cd '0-9')
-        DLG=$(env -u WAYLAND_DISPLAY SRS_TESTING=1 GDK_BACKEND=x11 DISPLAY=:$xn timeout 30 "$GUIBIN" --test-rocm-dialog 2>&1)
+        DLG=$(env -u WAYLAND_DISPLAY SRS_TESTING=1 SRS_TEST_SYSFS_ROOT="$TMP/sys-mixed" GDK_BACKEND=x11 DISPLAY=:$xn timeout 30 "$GUIBIN" --test-rocm-dialog 2>&1)
         kill "$XVP" 2>/dev/null; wait "$XVP" 2>/dev/null
         if grep -qx "title: ROCm (HIP and OpenCL) on this graphics card" <<<"$DLG" && grep -q "^text: On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on this PC" <<<"$DLG" \
-           && grep -qx "button: _Skip ROCm on this card" <<<"$DLG" && grep -qx "button: _Carry on anyway" <<<"$DLG" && grep -q "neither ROCm's HIP nor ROCm's OpenCL (nor CUDA through ZLUDA, which runs on HIP) runs on it" <<<"$DLG"
+           && grep -q "so it would also start on the card at PCI 0000:03:00.0 (RDNA4)" <<<"$DLG" && grep -qx "button: _Skip ROCm on this card" <<<"$DLG" && grep -qx "button: _Carry on anyway" <<<"$DLG" && grep -q "neither ROCm's HIP nor ROCm's OpenCL (nor CUDA through ZLUDA, which runs on HIP) runs on it" <<<"$DLG"
         then ok "the window's question: \"ROCm (HIP and OpenCL) on this graphics card\", the concrete warning, Skip ROCm on this card / Carry on anyway"; else bad "the ROCm dialog: $DLG"; fi
     else echo "  skip  no Xvfb for the dialog check"; fi
 else echo "  skip  no srs-gui next to the CLI ($GUIBIN)"; fi

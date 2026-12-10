@@ -98,14 +98,15 @@ static int card_rdna4(const char *root, const char *pci)
     return !(v[0] && strcmp(v, "0x1002"));
 }
 
-int gb_rocm_card_rdna4(const char *pci)
+/* the whole-PC scan: 1 = some AMD display controller is RDNA4 or cannot be told (fail safe); where (may be NULL) = which, in words */
+static int scan_any(char *where, size_t wn)
 {
     const char *root = gb_rocm_sysfs_root();
     char path[400], cls[32], ven[32];
     DIR *d;
     struct dirent *e;
     int hit = 0, seen = 0;
-    if (pci && *pci) return card_rdna4(root, pci);
+    if (where && wn) where[0] = 0;
     snprintf(path, sizeof path, "%s/sys/bus/pci/devices", root);
     if (!(d = opendir(path))) return 1;   /* cannot look: fail safe */
     while (!hit && (e = readdir(d))) {
@@ -113,13 +114,28 @@ int gb_rocm_card_rdna4(const char *pci)
         seen++;
         pci_attr(root, e->d_name, "class", cls, sizeof cls);
         pci_attr(root, e->d_name, "vendor", ven, sizeof ven);
-        if (!cls[0] || !ven[0]) { hit = 1; break; }   /* (fix round 2, R-3) a device that cannot be read: fail safe */
+        if (!cls[0] || !ven[0]) {   /* (fix round 2, R-3) a device that cannot be read: fail safe */
+            hit = 1;
+            if (where && wn) snprintf(where, wn, "the PCI device %s (it cannot be read, so it counts as RDNA4)", e->d_name);
+            break;
+        }
         if (strncmp(cls, "0x03", 4) || strcmp(ven, "0x1002")) continue;   /* AMD display controllers only */
-        hit = card_rdna4(root, e->d_name);
+        if ((hit = card_rdna4(root, e->d_name)) && where && wn) {
+            if (gb_rocm_gc_major(root, e->d_name) == 12) snprintf(where, wn, "the card at PCI %s (RDNA4)", e->d_name);
+            else snprintf(where, wn, "the AMD card at PCI %s (its generation cannot be read, so it counts as RDNA4)", e->d_name);
+        }
     }
     closedir(d);
     return hit || !seen;   /* (R-3) a PCI folder with no device in it cannot be told either: fail safe */
 }
+
+int gb_rocm_card_rdna4(const char *pci)
+{
+    if (pci && *pci) return card_rdna4(gb_rocm_sysfs_root(), pci);
+    return scan_any(NULL, 0);
+}
+
+int gb_rocm_any_rdna4(void) { return scan_any(NULL, 0); }
 
 int gb_rocm_hip_rdna4(const char *pci, const char *dev_name)
 {
@@ -172,9 +188,15 @@ int gb_rocm_flag(const char *a)
 
 const char *gb_rocm_warning(void)
 {
-    return "On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on this PC (the screen goes black for "
-           "a moment and what is in video memory is lost). The Vulkan back end runs the same work safely on these cards. "
-           "Skip ROCm (HIP and OpenCL) on this card, or carry on with it?";
+    static _Thread_local char b[900];
+    char where[200];
+    /* (fix round 3, F-1) ROCm starts on every AMD card in the PC: name the RDNA4 card it would reach, whichever card is tested */
+    scan_any(where, sizeof where);
+    snprintf(b, sizeof b, "On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on this PC (the screen "
+             "goes black for a moment and what is in video memory is lost). The Vulkan back end runs the same work safely on these cards.%s%s%s "
+             "Skip ROCm (HIP and OpenCL) on this card, or carry on with it?",
+             where[0] ? " ROCm starts on every AMD card in the PC, so it would also start on " : "", where, where[0] ? "." : "");
+    return b;
 }
 
 const char *gb_rocm_report_line(int choice)
@@ -186,7 +208,7 @@ const char *gb_rocm_report_line(int choice)
 
 const char *gb_rocm_refusal(void)
 {
-    static char b[900];
+    static _Thread_local char b[1400];
     snprintf(b, sizeof b, "%s\nNot started. To carry on with ROCm pass %s; to skip ROCm (HIP and OpenCL) on this card pass %s (the Vulkan back end is used instead).",
              gb_rocm_warning(), gb_rocm_flag_allow(), gb_rocm_flag_skip());
     return b;

@@ -201,7 +201,7 @@ static int build_columns(cx *x, char *why, size_t wn)
         if (!gb_table[b]->available(w, sizeof w)) { add_missing(x, b, w); continue; }   /* (dlopen only: no runtime start) */
         /* 4.0 (owner 2026-12-10): ROCm's HIP hung an RDNA4 card. The card is told from /sys first, so asking or skipping needs no HIP start -
            for HIP and for CUDA through ZLUDA, whose cuInit is a hipInit (fix round 2, R-1) */
-        if (gb_rocm_hip_backend(b) && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_card_rdna4(pci)) {
+        if (gb_rocm_hip_backend(b) && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_any_rdna4()) {   /* (F-1: hipInit reaches every AMD card) */
             const char *what = b == GB_HIP ? "ROCm's HIP was not started" : "CUDA through ZLUDA (on ROCm's HIP) was not started";
             if (gb_rocm_choice() == GB_ROCM_ASK) { x->rocm_hip_ask = 1; continue; }   /* rocm_gate asks */
             if (x->r->ncol < GPUCMP_MAXCOL) {   /* skipped by the user's choice: a column that says so, never started */

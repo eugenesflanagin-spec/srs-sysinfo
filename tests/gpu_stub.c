@@ -25,7 +25,8 @@
  *                         STUB_EVENT_FAIL_AFTER=n  the event creations after the n-th fail (error 2, out of memory), as a
  *                                           driver out of resources (3.0 RTM final fixes p2-F23: contexts counted)
  *                         STUB_LOG=file     write the launch counts here at exit (also hipinit / cuinit: the runtime starts)
- * Built with -DSTUB_ZLUDA it carries ZLUDA's marker string, so SRS takes it for ZLUDA's libcuda (CUDA on ROCm's HIP).
+ * Built with -DSTUB_ZLUDA it carries ZLUDA's marker string, so SRS takes it for ZLUDA's libcuda (CUDA on ROCm's HIP), and it writes
+ * its counts to STUB_ZLUDA_LOG when that is set (so they never mix with the plain stub's).
  * Built by the test as a shared object; nothing here is part of SRS itself. Written for SRS. */
 #define _GNU_SOURCE
 #include <math.h>
@@ -65,6 +66,10 @@ static double fake_ms(void)
 __attribute__((destructor)) static void stub_report(void)
 {
     const char *f = getenv("STUB_LOG");
+#ifdef STUB_ZLUDA
+    /* (fix round 3, F-3) the ZLUDA build keeps its own counts, so a run with both stubs loaded reads ZLUDA's cuInit, not HIP's */
+    if (getenv("STUB_ZLUDA_LOG") && *getenv("STUB_ZLUDA_LOG")) f = getenv("STUB_ZLUDA_LOG");
+#endif
     FILE *o;
     int i;
     if (!f || !*f || !(o = fopen(f, "a"))) return;

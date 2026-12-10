@@ -204,7 +204,7 @@ int gpuburn_list(int backend, gb_info *out, int max, char *why, size_t wn)
     if (backend < 0 || backend >= GB_N) return -1;
     if (!gb_table[backend]->available(hint, sizeof hint)) { if (why) snprintf(why, wn, "%s", hint); return -1; }
     /* 4.0 (fix round 2, R-2): HIP or CUDA through ZLUDA on an RDNA4 card is not started for a list either unless ROCm was allowed */
-    if (gb_rocm_hip_backend(backend) && !gb_software_only(0) && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_card_rdna4(NULL)) {
+    if (gb_rocm_hip_backend(backend) && !gb_software_only(0) && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_any_rdna4()) {
         if (why) snprintf(why, wn, "not started (ROCm on RDNA4: use %s to list it)", gb_rocm_flag_allow());
         return -1;
     }
@@ -764,7 +764,7 @@ static int pick_backend(int want, int software_only, char *why, size_t wn)
         char w[200];
         if (!gb_table[order[i]]->available(w, sizeof w)) continue;
         /* 4.0: Auto reaching HIP on an RDNA4 card (told from /sys): HIP is not started here; gpuburn_run's gate asks or skips */
-        if (gb_rocm_hip_backend(order[i]) && !software_only && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_card_rdna4(NULL)) return order[i];   /* (and ZLUDA's CUDA: R-1) */
+        if (gb_rocm_hip_backend(order[i]) && !software_only && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_any_rdna4()) return order[i];   /* (and ZLUDA's CUDA: R-1) */
         n = gb_table[order[i]]->list(l, GPUBURN_MAXDEV, w, sizeof w);
         for (k = 0; k < n; k++) if (software_only || !l[k].is_cpu) return order[i];
     }
@@ -833,7 +833,7 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
         else snprintf(why, wn, "%s", fb_); } gpu_release(); return -1; } while (0)
 again:
     if (!gb_table[backend]->available(lw, sizeof lw)) FB_FAIL("%s: %s", gb_name[backend], lw);
-    if (!c.software_only && gb_rocm_hip_backend(backend) && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_card_rdna4(c.device >= 0 ? NULL : c.device_pci)) {
+    if (!c.software_only && gb_rocm_hip_backend(backend) && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_any_rdna4()) {   /* (F-1: any card) */
         if (gb_rocm_choice() == GB_ROCM_ASK) { gb_rocm_pending_set(1); if (why) snprintf(why, wn, "%s", gb_rocm_refusal()); gpu_release(); return -1; }
         snprintf(fbwhy, sizeof fbwhy, "%s", backend == GB_HIP ? "ROCm's HIP was not started" : "CUDA through ZLUDA (on ROCm's HIP) was not started");
         snprintf(rocmmsg, sizeof rocmmsg, "%s; %s, so GPU Burnin ran on the Vulkan back end", gb_rocm_report_line(GB_ROCM_AVOID), fbwhy);

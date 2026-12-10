@@ -159,6 +159,9 @@ int  gb_rocm_hip_rdna4(const char *pci, const char *dev_name);
    be read (fail safe); pci "" or NULL = any AMD display controller in the PC is (or the folder cannot be read). Decides whether HIP
    would run on an RDNA4 card before HIP is started */
 int  gb_rocm_card_rdna4(const char *pci);
+/* (fix round 3, F-1) the whole PC, whatever card is tested: 1 = some AMD card is RDNA4 or cannot be told. hipInit and ZLUDA's cuInit
+   start ROCm on EVERY AMD card, so HIP and ZLUDA's CUDA are gated on this, not on the tested card */
+int  gb_rocm_any_rdna4(void);
 /* the kernel's own word for the card's graphics generation, read only: <root>/sys/bus/pci/devices/<pci>/ip_discovery/die/0/GC/0/major
    (12 = RDNA4). -1 = no PCI address or no such file. root "" = the real /sys; a test passes a made-up tree */
 int  gb_rocm_gc_major(const char *root, const char *pci);

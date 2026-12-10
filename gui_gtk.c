@@ -2423,7 +2423,7 @@ static void gb_live_render(const gpuburn_snap *s, srs_out *o);
 typedef struct gb_live_s {
     unsigned magic, size;
     int done, rc;                 /* rc: bench_gpuburn's return (0 PASS, 1 stopped, 2 FAIL, -1 not started, -2 ended early) */
-    char why[300];
+    char why[1024];               /* (fix round 3, F-2: the ROCm refusal is about 570 bytes; the reader checks size == sizeof) */
     gpuburn_snap snap;
 } gb_live;
 
@@ -2457,7 +2457,7 @@ static void render_burn(swin *w)
         if (have && !l.done && w->st.gpu_running) gb_live_render(&l.snap, &o);
         else if (w->st.gpu_running) so_note(&o, "GPU Burnin is starting...");
         else if (have && l.done && l.rc == -1) {
-            char b[400];
+            char b[1100];
             snprintf(b, sizeof b, "GPU Burnin did not start: %s", l.why[0] ? l.why : "see ~/.cache/srs/gpu-load.log");
             so_err(&o, b);
         } else {
@@ -2822,14 +2822,15 @@ static int gb_child_argv(swin *w, int back, int dev, const char *pci, int prec, 
 
 static int rocm_ask_user(void);        /* 4.0: ROCm (HIP and OpenCL) on RDNA4: Skip ROCm on this card (0) / Carry on anyway (1) */
 static int rocm_rdna4_listed(int autob, GtkWidget *win, swin *w);
-/* 4.0: GPU Burnin's start: does the back end (back, -1 = Auto) reach ROCm on an RDNA4 card? HIP: from /sys alone (pci = the picked
-   card, "" = any AMD card), no HIP start; CUDA: only when it is ZLUDA's (on ROCm's HIP), then as HIP; OpenCL and Auto: the bounded
+/* 4.0: GPU Burnin's start: does the back end (back, -1 = Auto) reach ROCm on an RDNA4 card? HIP: from /sys alone (any AMD card in
+   the PC: hipInit reaches all of them; pci is not used), no HIP start; CUDA: only when it is ZLUDA's (on ROCm's HIP), then as HIP; OpenCL and Auto: the bounded
    check child (rocm_rdna4_listed); others: 0. -1 = the window or tab was closed during the check */
 static int rocm_burn_check(int back, const char *pci, GtkWidget *win, swin *w)
 {
-    if (back == GB_HIP) return gb_rocm_card_rdna4(pci && pci[0] ? pci : NULL);
+    (void)pci;   /* (fix round 3, F-1) HIP / ZLUDA start ROCm on every AMD card: any RDNA4 card in the PC counts, not only the picked one */
+    if (back == GB_HIP) return gb_rocm_any_rdna4();
     if (back == GB_CUDA) {   /* CUDA through ZLUDA runs on ROCm's HIP: the same question (gb_cuda_probe: dlopen only, no cuInit) */
-        return gb_cuda_zluda() && gb_rocm_card_rdna4(pci && pci[0] ? pci : NULL);
+        return gb_cuda_zluda() && gb_rocm_any_rdna4();
     }
     if (back == GB_OPENCL || back < 0) return rocm_rdna4_listed(back < 0, win, w);
     return 0;
@@ -3393,7 +3394,7 @@ typedef struct {
     double secs, limit, size_mb;
     long max;
     size_t digits;
-    char *dir, why[300];
+    char *dir, why[1024];   /* (fix round 3, F-2: the whole ROCm refusal) */
     volatile int cancel;
 } benchjob;
 
@@ -3539,20 +3540,20 @@ static gboolean bench_done(gpointer data)
         if (w->bm_stop) gtk_widget_set_sensitive(w->bm_stop, FALSE);
         if (w->commit_id) { g_source_remove(w->commit_id); w->commit_id = 0; }   /* a live refresh still waiting */
         if (j->sub == BK_GPU || j->sub == BK_GPUCOMPARE) {
-            char b[400];
+            char b[1200];
             snprintf(b, sizeof b, "%s%s", j->rc == 0 ? "Finished" : j->rc == 1 ? "Stopped - the rows not measured stay empty" :
                                           j->rc == 2 ? "Finished - a result was WRONG (see the table)" :
                                           j->rc == -1 ? "Not started: " : "The GPU failed during the run: ", j->rc < 0 ? j->why : "");
             if (j->rc >= 0 && j->why[0]) { size_t l = strlen(b); snprintf(b + l, sizeof b - l, " - note: %s", j->why); }   /* 2.6.0: a back end left out */
             gtk_label_set_text(GTK_LABEL(w->bm_status), b);
         } else if (j->sub == BK_STORAGE || j->sub == BK_NET) {
-            char b[400];
+            char b[1200];
             snprintf(b, sizeof b, "%s%s", j->rc == 0 ? "Finished" : j->rc == 1 ? "Stopped - the rows not measured stay empty" :
                                           j->rc == -1 ? "Not started: " : "Finished with an error: ", j->rc < 0 ? j->why : "");
             gtk_label_set_text(GTK_LABEL(w->bm_status), b);
         } else if (j->stopped) gtk_label_set_text(GTK_LABEL(w->bm_status), "Stopped - the empty cells were not measured");
         else if (j->rc == -4) {
-            char b[400];
+            char b[1200];
             snprintf(b, sizeof b, "Not started: %s", j->why);
             gtk_label_set_text(GTK_LABEL(w->bm_status), b);
         }
@@ -3561,7 +3562,7 @@ static gboolean bench_done(gpointer data)
                                                     j->rc == 1 ? "Finished - the result is WRONG (see Check)" : "Finished");
         out_begin(w, &o, &g, NULL);
         if ((j->sub == BK_GPU || j->sub == BK_GPUCOMPARE) && j->rc == -1) {   /* not started: say why, then the last finished result */
-            char b[400];
+            char b[1200];
             snprintf(b, sizeof b, "Not started: %s. The last finished result is below.", j->why);
             so_err(&o, b);
             so_par(&o);
@@ -3570,7 +3571,7 @@ static gboolean bench_done(gpointer data)
                    j->sub == BK_GPUCOMPARE) {
             if (!bench_show_last(name, &o)) so_note(&o, "No result yet.");
         } else if (j->rc == -4) {
-            char b[400];
+            char b[1200];
             snprintf(b, sizeof b, "Not started: %s. The last finished result is below.", j->why);
             so_err(&o, b);
             so_par(&o);
@@ -3767,7 +3768,7 @@ static int gpu_rocm_check_main(int autob)
         for (i = 0; i < 3; i++) {
             int k;
             if (!gb_table[order[i]]->available(hint, sizeof hint)) continue;
-            if (gb_rocm_hip_backend(order[i]) && gb_rocm_card_rdna4(NULL)) { fflush(NULL); _exit(7); }   /* Auto would reach ROCm's HIP (or ZLUDA's CUDA on it) on an RDNA4 card: not started */
+            if (gb_rocm_hip_backend(order[i]) && gb_rocm_any_rdna4()) { fflush(NULL); _exit(7); }   /* Auto would reach ROCm's HIP (or ZLUDA's CUDA on it) on an RDNA4 card: not started */
             n = gb_table[order[i]]->list(l, GB_LISTMAX, why, sizeof why);
             for (k = 0; k < n; k++) if (!l[k].is_cpu) { fflush(NULL); _exit(l[k].rocm_rdna4 ? 7 : 0); }   /* (CUDA through ZLUDA on RDNA4 is ROCm too) */
         }
