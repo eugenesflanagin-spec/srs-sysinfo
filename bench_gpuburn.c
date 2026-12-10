@@ -758,6 +758,8 @@ static int pick_backend(int want, int software_only, char *why, size_t wn)
         gb_info l[GPUBURN_MAXDEV];
         char w[200];
         if (!gb_table[order[i]]->available(w, sizeof w)) continue;
+        /* 4.0: Auto reaching HIP on an RDNA4 card (told from /sys): HIP is not started here; gpuburn_run's gate asks or skips */
+        if (order[i] == GB_HIP && !software_only && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_card_rdna4(NULL)) return GB_HIP;
         n = gb_table[order[i]]->list(l, GPUBURN_MAXDEV, w, sizeof w);
         for (k = 0; k < n; k++) if (software_only || !l[k].is_cpu) return order[i];
     }

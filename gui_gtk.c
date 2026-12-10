@@ -2823,11 +2823,16 @@ static int gb_child_argv(swin *w, int back, int dev, const char *pci, int prec, 
 static int rocm_ask_user(void);        /* 4.0: ROCm (HIP and OpenCL) on RDNA4: Skip ROCm on this card (0) / Carry on anyway (1) */
 static int rocm_rdna4_listed(int autob, GtkWidget *win, swin *w);
 /* 4.0: GPU Burnin's start: does the back end (back, -1 = Auto) reach ROCm on an RDNA4 card? HIP: from /sys alone (pci = the picked
-   card, "" = any AMD card), no HIP start; OpenCL and Auto: the bounded check child (rocm_rdna4_listed); others: 0. -1 = the window or
-   tab was closed during the check */
+   card, "" = any AMD card), no HIP start; CUDA: only when it is ZLUDA's (on ROCm's HIP), then as HIP; OpenCL and Auto: the bounded
+   check child (rocm_rdna4_listed); others: 0. -1 = the window or tab was closed during the check */
 static int rocm_burn_check(int back, const char *pci, GtkWidget *win, swin *w)
 {
     if (back == GB_HIP) return gb_rocm_card_rdna4(pci && pci[0] ? pci : NULL);
+    if (back == GB_CUDA) {   /* CUDA through ZLUDA runs on ROCm's HIP: the same question (gb_cuda_probe: dlopen only, no cuInit) */
+        gb_cuda_state cs;
+        memset(&cs, 0, sizeof cs);
+        return gb_cuda_probe(&cs, 0) && cs.zluda && gb_rocm_card_rdna4(pci && pci[0] ? pci : NULL);
+    }
     if (back == GB_OPENCL || back < 0) return rocm_rdna4_listed(back < 0, win, w);
     return 0;
 }
@@ -3706,8 +3711,9 @@ static GtkWidget *rocm_dialog_new(void)   /* the question's dialog (also built a
     GtkWidget *m = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, "%s", gb_rocm_warning());
     gtk_window_set_title(GTK_WINDOW(m), "ROCm (HIP and OpenCL) on this graphics card");
     gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m),
-        "Skip ROCm on this card: neither ROCm's HIP nor ROCm's OpenCL runs on it. The run goes on with the Vulkan back end (and another "
-        "OpenCL platform such as Rusticl, or CUDA, where there is one), and the report says ROCm was skipped.\n\n"
+        "Skip ROCm on this card: neither ROCm's HIP nor ROCm's OpenCL (nor CUDA through ZLUDA, which runs on HIP) runs on it. The run goes "
+        "on with the Vulkan back end (and another OpenCL platform such as Rusticl, or NVIDIA's CUDA, where there is one), and the report "
+        "says ROCm was skipped.\n\n"
         "Carry on anyway: ROCm (HIP and OpenCL) is used. If the GPU hangs, the screen goes black for a moment and what is in video memory "
         "is lost.\n\n"
         "Your choice is written in the saved report.");
@@ -9467,6 +9473,7 @@ int main(int argc, char **argv)
             g_timeout_add(400, test_destroy_idle, tw);
         }
         if (argc > 2 && !strcmp(argv[2], "hip")) printf("rocm pre-check: %d\n", rocm_burn_check(GB_HIP, argc > 3 ? argv[3] : "", NULL, NULL));   /* 4.0: HIP, from /sys */
+        else if (argc > 2 && !strcmp(argv[2], "cuda")) printf("rocm pre-check: %d\n", rocm_burn_check(GB_CUDA, argc > 3 ? argv[3] : "", NULL, NULL));   /* ZLUDA's CUDA */
         else printf("rocm pre-check: %d\n", rocm_rdna4_listed(argc > 2 && !strcmp(argv[2], "auto"), tw, tabw));
         return 0;
     }

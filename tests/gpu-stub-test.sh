@@ -436,6 +436,8 @@ run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-burn --backend hip --seconds 1 --yes -
 if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && grep -q "used by the user's choice" <<<"$OUT" && [ "$(count gemm_b)" -gt 0 ]; then ok "gpu-burn --backend hip --allow-rocm-rdna4: runs, PASS, the report says it was the user's choice"; else bad "hip rdna4 burn allow: rc=$RC $(tail -3 <<<"$OUT")"; fi
 run_cli "${HIPONLY[@]}" -- gpu-burn --backend hip --seconds 1 --yes </dev/null
 [ $RC = 0 ] && ! grep -q "ROCm on RDNA4" <<<"$OUT" && ok "the same HIP device on an RDNA3 card (GC 11): no question, it runs" || bad "hip on rdna3 held back: rc=$RC $(head -3 <<<"$OUT")"
+run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-burn --backend auto --seconds 1 --yes </dev/null
+if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU" <<<"$OUT" && [ "$(count hipinit)" = 0 ]; then ok "gpu-burn --backend auto (no Vulkan GPU here) reaching HIP on an RDNA4 card: refused, HIP never started (hipinit 0)"; else bad "auto rdna4: rc=$RC hipinit=$(count hipinit) $(head -3 <<<"$OUT")"; fi
 
 echo "== the GUI's ROCm pre-check is bounded (4.0, a FAKE runtime: a stalled OpenCL enumeration must not freeze the window)"
 if [ -x "$GUIBIN" ]; then
@@ -452,6 +454,9 @@ if [ -x "$GUIBIN" ]; then
     pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4" -- hip; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "GPU Burnin with HIP on an RDNA4 card (from /sys, no HIP start): asked (1)" || bad "pre-check hip rdna4: $PRE"
     pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4" -- hip ffff:ff:1f.7; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "  ... the picked card's PCI address: asked (1)" || bad "pre-check hip rdna4 pci: $PRE"
     pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna3" -- hip; grep -q "rocm pre-check: 0" <<<"$PRE" && ok "  ... HIP on an RDNA3 card: not asked (0)" || bad "pre-check hip rdna3: $PRE"
+    mkdir -p "$TMP/zluda"; cp "$STUB" "$TMP/zluda/libcuda.so"   # a libcuda whose path says ZLUDA (is_zluda_file): CUDA on ROCm's HIP
+    pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4" SRS_CUDA_LIB="$TMP/zluda/libcuda.so" -- cuda; grep -q "rocm pre-check: 1" <<<"$PRE" && ok "GPU Burnin with CUDA through ZLUDA on an RDNA4 card: asked (1), no cuInit" || bad "pre-check zluda rdna4: $PRE"
+    pre SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna4" SRS_CUDA_LIB="$STUB" -- cuda; grep -q "rocm pre-check: 0" <<<"$PRE" && ok "  ... a CUDA that is not ZLUDA's: not asked (0)" || bad "pre-check cuda not zluda: $PRE"
     pre "$AMDP" "$AMDD" -- ; grep -q "rocm pre-check: 0" <<<"$PRE" && ok "ROCm on an RDNA3 card: not listed (0)" || bad "pre-check rdna3: $PRE"
     rm -f "$TMP/stall.pid"
     pre "$AMDP" "$AMDD" STUB_CL_STALL=30 STUB_CL_PIDFILE="$TMP/stall.pid" SRS_TEST_ROCM_CHECK_MS=1500 -- 
@@ -487,7 +492,7 @@ if [ -x "$GUIBIN" ]; then
         DLG=$(env -u WAYLAND_DISPLAY SRS_TESTING=1 GDK_BACKEND=x11 DISPLAY=:$xn timeout 30 "$GUIBIN" --test-rocm-dialog 2>&1)
         kill "$XVP" 2>/dev/null; wait "$XVP" 2>/dev/null
         if grep -qx "title: ROCm (HIP and OpenCL) on this graphics card" <<<"$DLG" && grep -q "^text: On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on this PC" <<<"$DLG" \
-           && grep -qx "button: _Skip ROCm on this card" <<<"$DLG" && grep -qx "button: _Carry on anyway" <<<"$DLG" && grep -q "neither ROCm's HIP nor ROCm's OpenCL runs on it" <<<"$DLG"
+           && grep -qx "button: _Skip ROCm on this card" <<<"$DLG" && grep -qx "button: _Carry on anyway" <<<"$DLG" && grep -q "neither ROCm's HIP nor ROCm's OpenCL (nor CUDA through ZLUDA, which runs on HIP) runs on it" <<<"$DLG"
         then ok "the window's question: \"ROCm (HIP and OpenCL) on this graphics card\", the concrete warning, Skip ROCm on this card / Carry on anyway"; else bad "the ROCm dialog: $DLG"; fi
     else echo "  skip  no Xvfb for the dialog check"; fi
 else echo "  skip  no srs-gui next to the CLI ($GUIBIN)"; fi

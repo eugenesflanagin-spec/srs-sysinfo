@@ -8,7 +8,7 @@
 # GPU Compute comparison (available()) loads nothing on such a PC: it only looks. The device list and a run load ZLUDA's
 # libcuda (the "CUDA (ZLUDA)" back end the owner uses on purpose). With an NVIDIA card the names load as before.
 #
-# SAFETY: no real library is looked up or loaded. The harness (tests/cuda_libs_harness.c, gpuburn_rt.c alone) runs with
+# SAFETY: no real library is looked up or loaded. The harness (tests/cuda_libs_harness.c, gpuburn_rt.c with gpu_rocm.c, which it needs since 4.0) runs with
 # SRS_TESTING=1 and SRS_TEST_CUDA_DIRS = made-up folders (the ONLY folders searched then) or SRS_TEST_CUDA_CONF = a made-up
 # ld.so.conf (replaces /etc/ld.so.conf and the system folders; LD_LIBRARY_PATH then points at made-up folders), SRS_PCI_SYSFS = a made-up PCI
 # tree; the "libraries" are copies of the fake GPU runtime (tests/gpu_stub.c), ZLUDA's ones with ZLUDA's marker added.
@@ -29,7 +29,7 @@ ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
 
 echo "== build the harness and the fake libraries"
-if nice -n 15 gcc -std=c11 -Wall -Wextra -Wno-format-truncation -D_GNU_SOURCE -O1 -g -I"$SRC" -o "$TMP/h" "$SRC/tests/cuda_libs_harness.c" "$SRC/gpuburn_rt.c" -ldl -lpthread 2>"$TMP/b.log" && [ ! -s "$TMP/b.log" ] &&
+if nice -n 15 gcc -std=c11 -Wall -Wextra -Wno-format-truncation -D_GNU_SOURCE -O1 -g -I"$SRC" -o "$TMP/h" "$SRC/tests/cuda_libs_harness.c" "$SRC/gpuburn_rt.c" "$SRC/gpu_rocm.c" -ldl -lpthread 2>"$TMP/b.log" && [ ! -s "$TMP/b.log" ] &&
    nice -n 15 gcc -O1 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o "$TMP/libgpustub.so" "$SRC/tests/gpu_stub.c" -lm 2>>"$TMP/b.log" && [ ! -s "$TMP/b.log" ]; then ok "harness and stub built, no warnings"
 else cat "$TMP/b.log"; bad "does not build cleanly"; exit 1; fi
 grep -aqi zluda "$TMP/libgpustub.so" && { bad "the plain stub already carries a ZLUDA name"; exit 1; }

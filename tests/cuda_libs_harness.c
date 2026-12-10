@@ -1,5 +1,5 @@
 /* tests/cuda_libs_harness.c - the CUDA back end's library rule (gpuburn_rt.c, 3.0 RTM M12) driven alone, for
- * tests/cuda-libs-test.sh: which libcuda / libnvrtc / libcublas file it may load, and when. Linked with gpuburn_rt.c
+ * tests/cuda-libs-test.sh: which libcuda / libnvrtc / libcublas file it may load, and when. Linked with gpuburn_rt.c (and gpu_rocm.c)
  * only; the test points SRS_TEST_CUDA_DIRS (with SRS_TESTING=1) at made-up library folders and SRS_PCI_SYSFS at a
  * made-up PCI tree, so no real library is ever looked up.
  *

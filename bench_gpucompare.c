@@ -197,6 +197,7 @@ static int build_columns(cx *x, char *why, size_t wn)
         /* 2.6.0: no software renderer exists for HIP / CUDA, and probing their runtimes can crash (ROCm 10.1's HIP does,
            under ZLUDA's cuInit too); the GUI's child process reads this step to name - and leave out - a back end that crashed */
         if (x->c.software_only) { add_missing(x, b, "left out: software renderers only"); continue; }
+        set_stage_text("Starting the %s back end", gb_name[b]);   /* (the window's crash retry reads this to leave the right back end out) */
         if (!gb_table[b]->available(w, sizeof w)) { add_missing(x, b, w); continue; }   /* (dlopen only: no runtime start) */
         /* 4.0 (owner 2026-12-10): ROCm's HIP hung an RDNA4 card. The card is told from /sys first, so asking or skipping needs no HIP start */
         if (b == GB_HIP && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_card_rdna4(pci)) {
@@ -218,7 +219,6 @@ static int build_columns(cx *x, char *why, size_t wn)
             }
             continue;
         }
-        set_stage_text("Starting the %s back end", gb_name[b]);
         n = gb_table[b]->list(oth, GB_LISTMAX, w, sizeof w);
         if (n <= 0) { add_missing(x, b, w[0] ? w : "no device found"); continue; }
         for (k = 0; k < n; k++) {
