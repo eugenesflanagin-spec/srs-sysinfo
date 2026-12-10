@@ -64,8 +64,8 @@ sysreport-search compute [--threads N] [--seconds S] [--tests sgemm,dgemm,...] [
 sysreport-search work [--threads N] [--seconds S] [--only compress,sort,hash,text,interp] [--libs zlib,zstd,lz4,xz] [--single | --all-threads-only] [--part-kib K] [--yes]
 sysreport-search net [--local] [--internet] [--seconds S] [--streams N] [--samples N] [--max-mb MB] [-4|-6] [--server URL] [--hosts HOST[:PORT],...] [--yes] [--yes-internet]
 sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp64,int32,read,write,copy,upload,download,latency] [--mem-mib M] [--list] [--yes]
-sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel] [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]
-sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]
+sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
+sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
 sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]          (gpu-tune = burner)
 sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock] [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
 sysreport-search burner agree [--show | --withdraw]                               (3.0)
@@ -213,7 +213,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         ~15 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once
   gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]
            [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]
-           [--json-live] [--watch-kernel] [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]
+           [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
         GPU Burnin: repeated matrix multiplications at full GPU load, compute errors counted
         (0 = PASS), live temperature / power / clock; stops at the temperature limit (default
         100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages
@@ -226,12 +226,13 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         patterns and read back, every value compared (it stops at the first wrong value: FAIL), then
         a bandwidth probe (the median of timed runs of copies); Vulkan only
   gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
-              [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]
+              [--allow-rocm-rdna4 | --skip-rocm-rdna4]
         GPU Compute comparison: the same tests (matrix multiply with the own kernel and the vendor
         library, multiply-add, copy, upload / download, launch time) through every installed back end
         on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes starts at once.
-        ROCm's OpenCL platform on an RDNA4 card has hung the GPU: without one of the two flags the run is
-        refused (exit 2) as soon as that platform is found, and nothing is opened on it (4.0)
+        ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU: without one of the two flags the run is
+        refused (exit 2) as soon as ROCm would run on such a card, and nothing is opened on it (4.0;
+        the earlier names --allow-rocm-opencl-rdna4 / --skip-rocm-opencl-rdna4 still work)
   burner status [--json] [--pci ADDR | --all] [--wake]      (gpu-tune status is the same command)
         SRS Burner (GPU Tuning), read-only: what the graphics card is set to right now (voltage offset, clock
         offset, memory clock, power limit), the driver's ranges, the limits and state of SRS's GPU service
@@ -1151,7 +1152,7 @@ are removed at a search's start. The run record is written when the session open
 | `--final-check S` | The final check's seconds of load at the suggestion (default 600; 0 = none, "not checked"). At most 7200 s and at most 60 load cycles: when it would need more, make each load longer (`--final-load`) |
 | `--final-load S` / `--final-pause S` | Its cycles (default 60 / 15; load 1 to 3600 s, pause 0 to 600 s) |
 | `--backend B` | GPU Burnin's back end: vulkan (default), hip, cuda, opencl |
-| `--allow-rocm-opencl-rdna4` / `--skip-rocm-opencl-rdna4` | (4.0) With `--backend opencl` on an RDNA4 card: your answer to the ROCm OpenCL warning, passed to every step's `gpu-burn` (carry on / use another OpenCL platform). Without one, the first step is refused by `gpu-burn` ("not started", with the warning) and the search stops there; nothing was opened on ROCm. The SRS Burner window searches on Vulkan only, so it never asks |
+| `--allow-rocm-rdna4` / `--skip-rocm-rdna4` | (4.0) With `--backend hip` or `opencl` on an RDNA4 card: your answer to the ROCm (HIP and OpenCL) warning, passed to every step's `gpu-burn` (carry on / skip ROCm on that card: the step runs on the Vulkan back end, or on another OpenCL platform's entry for that card). The earlier names `--allow-rocm-opencl-rdna4` / `--skip-rocm-opencl-rdna4` still work. Without one, the first step is refused by `gpu-burn` ("not started", with the warning) and the search stops there; nothing was opened on ROCm. The SRS Burner window searches on Vulkan only, so it never asks |
 | `--limit C` | The temperature limit, 50 to 100 °C (default 95): the hotspot (junction) when the card has that sensor, else the edge. 3.1: 101 up to the card's own critical temperature minus 5 °C (at most 110) with `--accept-high-limit`; without a critical temperature at most 100. The window's *Temperature limit* box is the same setting |
 | `--accept-high-limit` | (3.1) Allow a `--limit` above 100 °C: the card is near its own throttle and critical point there, and SRS only stops at the value you set. In the VRAM search (GPU Burnin watches the memory's own sensor only with its VRAM load) the memory's limit is capped the same way at the memory's own critical temperature minus 5 °C (never below 100 °C), and `--plan` says so |
 | `--override-lact` | While LACT runs: test anyway (only when the administrator allows it) |
@@ -2780,7 +2781,7 @@ See [tools.md](SECTIONS/tools.md#gpu-benchmark).
 sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR]
                           [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C]
                           [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]
-                          [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]
+                          [--allow-rocm-rdna4 | --skip-rocm-rdna4]
 ```
 
 Keeps the GPU fully busy with large matrix multiplications and counts every result that differs
@@ -2789,7 +2790,7 @@ edge and hotspot temperature, power and clock; the full result follows at the en
 first** (the GPU, the back end, the time, high power and heat, the overclock / undervolt warning,
 the temperature limit); `--yes` (`-y`) starts at once; without a terminal and without `--yes` it
 does not start (exit code 2). Before you say yes it starts no HIP, CUDA or OpenCL runtime; to name
-the GPU in the question it reads only Vulkan's device list (like `vulkaninfo`, no work is sent; the Stress & Burnin window, for the OpenCL or Auto back end, also lists the other back ends' devices by name in a separate process to find ROCm OpenCL on an RDNA4 card - nothing is opened). It
+the GPU in the question it reads only Vulkan's device list (like `vulkaninfo`, no work is sent; the Stress & Burnin window, for the OpenCL or Auto back end, also lists the OpenCL devices by name in a separate process to find ROCm on an RDNA4 card, and for HIP reads the card's graphics generation from /sys - nothing is opened). It
 ends by itself at the temperature limit, on a driver error, when the GPU stops answering or when a
 piece of work takes more than 2 s; Ctrl+C stops it. A driver call that never comes back is waited
 for 15 s after the end, then the run ends ("the GPU driver did not come back"). A card that reports
@@ -2814,8 +2815,8 @@ voltages or fans.** It never burns a software renderer such as llvmpipe as a GPU
 | `--json` | For programs (2.6): print **one JSON object** on standard output when the run is over - nothing else is written there, the usual report still goes to `~/.cache/srs/bench-gpuburn.txt` - and use the exit codes of the table below. Needs `--yes` |
 | `--json-live` | `--json`, plus one JSON line every half second while it runs (`"event":"sample"`); the result object is the last line |
 | `--watch-kernel` | Also watch the kernel log during the run and for 5 seconds after it (2.6): a GPU reset or ring timeout there fails the run. See below |
-| `--allow-rocm-opencl-rdna4` | (4.0) Carry on with ROCm's OpenCL platform on an RDNA4 card (gfx12xx). ROCm OpenCL has hung the GPU on this kind of card (the screen goes black for a moment, the run is lost), so without this flag - or `--skip-rocm-opencl-rdna4` - a run on that platform and card does not start: on a terminal (stdin and stderr) `gpu-burn` asks (type `CARRY ON`, or `OTHER` / Enter for another platform; `--yes` does not answer it; never with `--json`), else it exits 2, `not started`, and in both cases nothing (no context, no queue) is opened on it before the answer. The card is told by the kernel's graphics generation (read only, GC major 12), else by its name; an unclassifiable card on ROCm's platform counts as RDNA4. The report says it was used by your choice. Only that platform on that card is affected |
-| `--skip-rocm-opencl-rdna4` | (4.0) Use another OpenCL platform (for example Rusticl) for an RDNA4 card instead of ROCm's; with none, `gpu-burn` does not start and says so. The report says another platform was used |
+| `--allow-rocm-rdna4` | (4.0) Carry on with ROCm (HIP and OpenCL) on an RDNA4 card (gfx12xx). On RDNA4 cards (Radeon RX 9000) ROCm compute has hung the GPU and caused a full GPU reset on this PC (the screen goes black for a moment and what is in video memory is lost), first through ROCm's OpenCL, then through HIP. So without this flag - or `--skip-rocm-rdna4` - a HIP or ROCm OpenCL run on such a card does not start: on a terminal (stdin and stderr) `gpu-burn` asks (type `CARRY ON`, or `SKIP` / Enter to skip ROCm on that card; `--yes` does not answer it; never with `--json`), else it exits 2, `not started`, and in both cases nothing (no context, no queue, no HIP start) is opened on it before the answer. The card is told by the kernel's graphics generation (read only, GC major 12; for HIP before HIP is started), else by its name; an unclassifiable card counts as RDNA4. CUDA through ZLUDA (which runs on HIP) on such a card is held back the same way. The report says it was used by your choice. `--allow-rocm-opencl-rdna4` (the earlier name) still works and now covers HIP too |
+| `--skip-rocm-rdna4` | (4.0) Skip ROCm (HIP and OpenCL) on an RDNA4 card: with `--backend opencl` another OpenCL platform's entry for that card (for example Rusticl) is used when there is one, otherwise - and always with `--backend hip` - the run goes to the Vulkan back end for that card (HIP is never started); when Vulkan cannot take it either, `gpu-burn` does not start and says why. The report says ROCm was skipped and which back end ran. `--skip-rocm-opencl-rdna4` (the earlier name) still works |
 
 With `--device all`, a card that cannot start is marked in the table and a `note -` line says how many;
 the exit code comes from the cards that ran (all of them failing to start = 1, ended early).
@@ -3010,8 +3011,8 @@ no sleep in SRS's wait loop for the first 2 ms; run it on a quiet PC.
 | `--seconds S` | GPU time per test, 0.1-60 (default 1) |
 | `--device N` | The Vulkan device that fixes "the GPU" (numbers from `gpu --list`); the others use the card at the same PCI address (default: the first discrete GPU) |
 | `--yes` | Start without asking |
-| `--allow-rocm-opencl-rdna4` | (4.0) Carry on with ROCm's OpenCL platform on an RDNA4 card (gfx12xx). ROCm OpenCL has hung the GPU on this kind of card (the screen goes black for a moment, the run is lost). The comparison lists the platforms and cards first (names only, nothing is opened); when it finds ROCm OpenCL on an RDNA4 card and neither this flag nor `--skip-rocm-opencl-rdna4` is given, it asks on a terminal (after its start question: type `CARRY ON`, or `OTHER` / Enter for another platform), else it prints "ROCm OpenCL has hung the GPU on this PC before ... Use another platform instead, or carry on?" with both flags and exits 2, `not started` - also when `--yes` is given, because `--yes` answers the start question, not this one. The saved report says ROCm OpenCL on RDNA4 was used by your choice |
-| `--skip-rocm-opencl-rdna4` | (4.0) Use another platform instead: the ROCm OpenCL column is not run (its cells say "not run") and the report says so, and whether another OpenCL platform's column (such as Rusticl) is the OpenCL result or there is none for this GPU. The other back ends run as usual; with only that column chosen, nothing runs (exit 2) |
+| `--allow-rocm-rdna4` | (4.0) Carry on with ROCm (HIP and OpenCL) on an RDNA4 card (gfx12xx). On RDNA4 cards ROCm compute has hung the GPU and caused a full GPU reset on this PC (the screen goes black for a moment and what is in video memory is lost). The comparison tells the card first - for HIP from the kernel's graphics generation in /sys before HIP is started, for OpenCL from the platform and card names (nothing is opened); when ROCm would run on an RDNA4 card and neither this flag nor `--skip-rocm-rdna4` is given, it asks on a terminal (after its start question: type `CARRY ON`, or `SKIP` / Enter to skip ROCm on that card), else it prints "On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU ..." with both flags and exits 2, `not started` - also when `--yes` is given, because `--yes` answers the start question, not this one. The saved report says ROCm on RDNA4 was used by your choice. `--allow-rocm-opencl-rdna4` (the earlier name) still works and now covers HIP too |
+| `--skip-rocm-rdna4` | (4.0) Skip ROCm on that card: the ROCm / HIP column (HIP is not even started) and the ROCm OpenCL column are not run (their cells say "not run") and the report says so, and whether another OpenCL platform's column (such as Rusticl) is the OpenCL result or there is none for this GPU. Vulkan and the other back ends run as usual; with only ROCm columns chosen, nothing runs (exit 2). `--skip-rocm-opencl-rdna4` (the earlier name) still works |
 
 Exit code 0 when it ran and every result was right, 1 when it was stopped, a result was wrong or
 a GPU failed, 2 when it did not start (bad option, not confirmed, none of the chosen back ends
@@ -3161,7 +3162,7 @@ Every `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu
 | `--gui-classic` | Start in the classic view: SIV's main window with its button row, every item in its own panel (as in SRS 1.1). |
 | `--gui-new` | Start in the main window with the sidebar, even when **Start in classic view** is on. |
 | `--power-recorder` | Record **Power & Cost** history with no window, following the page's Recording setting (Off / For a set time / Always). Used by the optional systemd user service that **Power & Cost -> Setup -> Keep recording when SRS is closed** writes. Only one process records at a time (a lock file beside the database); stop it with Ctrl+C or SIGTERM. |
-| `--gpu-burn-child`, `--gpu-compare-child`, `--gpu-rocm-check`, `--gpu-rocm-check-auto`, `--rocm-opencl-rdna4 allow\|skip`, `--test-rocm-pre-check` | Internal: SRS starts its own helper processes with these (the GPU load and the GPU Compute comparison in a process of their own; 4.0: the ROCm OpenCL check on RDNA4 cards, which only lists the OpenCL platform and device names and opens nothing, and the answer to "use ROCm OpenCL on this RDNA4 card?" handed to the run's own child). `--test-rocm-pre-check` works only in the tests (`SRS_TESTING=1`). Not meant to be typed by hand. |
+| `--gpu-burn-child`, `--gpu-compare-child`, `--gpu-rocm-check`, `--gpu-rocm-check-auto`, `--rocm-opencl-rdna4 allow\|skip`, `--test-rocm-pre-check`, `--test-rocm-dialog` | Internal: SRS starts its own helper processes with these (the GPU load and the GPU Compute comparison in a process of their own; 4.0: the ROCm check on RDNA4 cards, which only lists the OpenCL platform and device names and opens nothing - for HIP the card is read from /sys, no helper - and the answer to "use ROCm (HIP and OpenCL) on this RDNA4 card?" handed to the run's own child). `--test-rocm-pre-check` and `--test-rocm-dialog` work only in the tests (`SRS_TESTING=1`). Not meant to be typed by hand. |
 | any other argument | Run as the command line (`srs-gui -save` = `sysreport-search -save`). |
 
 `WHAT` can be any item id from `--list` (e.g. `sensors`, `processors`, `pci-bus`, `processor:4`),

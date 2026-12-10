@@ -94,11 +94,13 @@ comparison have \fBRun All\fR. On Crypto, CPU Compute and Everyday
 Work it also skips the 1\-thread pass (only the all\-threads column runs; the 1\-thread cells say
 "skipped").
 .PP
-\fBROCm OpenCL on an RDNA4 card (4.0).\fR ROCm's OpenCL platform has hung the GPU on this kind of card (the screen goes
-black for a moment and the run is lost). When the GPU Compute comparison, or Stress & Burnin with the OpenCL back end,
-finds that platform on an RDNA4 card (gfx12xx; Stress & Burnin's Auto back end too, when Vulkan, HIP and CUDA find no GPU), it shows a warning before anything is opened on it: \fBUse another
-platform\fR (the ROCm OpenCL column is left out and another OpenCL platform, such as Rusticl, is used when there is one)
-or \fBCarry on anyway\fR. Your choice is written in the saved report and belongs to that run only. Other platforms and older cards are not asked.
+\fBROCm (HIP and OpenCL) on an RDNA4 card (4.0).\fR On RDNA4 cards (Radeon RX 9000) ROCm compute has hung the GPU and
+caused a full GPU reset on this PC (the screen goes black for a moment and what is in video memory is lost), through ROCm's
+OpenCL and through HIP. When the GPU Compute comparison, or Stress & Burnin with the HIP or OpenCL back end, would run ROCm on
+an RDNA4 card (gfx12xx; Stress & Burnin's Auto back end too, when Vulkan finds no GPU), it shows one warning for every ROCm path
+on that card before anything is opened on it (HIP is not even started: the card is read from /sys): \fBSkip ROCm on this
+card\fR (the ROCm / HIP and ROCm OpenCL columns are left out; Vulkan, and another OpenCL platform such as Rusticl, run; GPU
+Burnin runs on the Vulkan back end instead) or \fBCarry on anyway\fR. Your choice is written in the saved report and belongs to that run only. Other platforms and older cards are not asked.
 .PP
 \fBPower & Cost\fR (new in 2.2) estimates how much power the whole PC draws at the wall, with a
 likely range: the processor (zenergy, amd_energy or a readable RAPL counter) and the graphics card
@@ -342,10 +344,10 @@ record Power & Cost history with no window, following the recording setting on t
 the optional systemd user service ~/.config/systemd/user/srs-power-recorder.service, which the
 page's Setup tab writes and removes). Only one process records at a time.
 .TP
-.BR \-\-gpu\-burn\-child ", " \-\-gpu\-compare\-child ", " \-\-gpu\-rocm\-check ", " \-\-gpu\-rocm\-check\-auto ", " \-\-rocm\-opencl\-rdna4 " allow|skip, " \-\-test\-rocm\-pre\-check
-Internal: SRS starts its own helper processes with these (the GPU load and the GPU Compute comparison; 4.0: the ROCm OpenCL
-check on RDNA4 cards, which only lists the OpenCL names and opens nothing, and the run's answer to the ROCm OpenCL question
-for its own child). \-\-test\-rocm\-pre\-check works only in the tests (SRS_TESTING=1). Not meant to be typed by hand.
+.BR \-\-gpu\-burn\-child ", " \-\-gpu\-compare\-child ", " \-\-gpu\-rocm\-check ", " \-\-gpu\-rocm\-check\-auto ", " \-\-rocm\-opencl\-rdna4 " allow|skip, " \-\-test\-rocm\-pre\-check ", " \-\-test\-rocm\-dialog
+Internal: SRS starts its own helper processes with these (the GPU load and the GPU Compute comparison; 4.0: the ROCm
+check on RDNA4 cards, which only lists the OpenCL names and opens nothing, and the run's answer to the ROCm (HIP and OpenCL)
+question for its own child). \-\-test\-rocm\-pre\-check and \-\-test\-rocm\-dialog work only in the tests (SRS_TESTING=1). Not meant to be typed by hand.
 .TP
 .BR \-\-help ", " \-\-version
 Print the command-line help or the version and exit (these are shared with

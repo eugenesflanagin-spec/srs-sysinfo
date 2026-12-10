@@ -3216,27 +3216,34 @@ an update (or a rollback) of that runtime.
 Compare results only between alike SRS builds and the same driver and runtime versions; the page
 lists each column's version.
 
-**ROCm OpenCL on an RDNA4 card (4.0).** On some PCs ROCm's OpenCL platform (the "OpenCL (ROCm)" column) has hung the
-graphics card - on the author's Radeon RX 9070 XT it did twice: the screen goes black for a moment, the card is reset,
-and the run is lost. So when GPU Compute finds that platform on an **RDNA4** card (the Radeon RX 9000 series, "gfx12xx"),
-it **warns you before it opens anything on it** and lets you choose: "ROCm OpenCL has hung the GPU on this PC before (the
-screen may go black for a moment and the run is lost). Use another platform instead, or carry on?" with two buttons.
-**Use another platform** leaves the ROCm OpenCL column out ("not run") and keeps the other OpenCL platform for the same
-card, such as Rusticl, when there is one; when there is none the report says so (and if OpenCL was the only back end you
-ticked, nothing runs). **Carry on anyway** runs ROCm OpenCL as before. Either way the saved report has a "ROCm OpenCL" line
-saying which you chose. To find the platform SRS only asks the OpenCL drivers for their names and the card's PCI address, and reads the card's
-graphics generation from the kernel (read only: `/sys/bus/pci/devices/<address>/ip_discovery/die/0/GC/0/major`, 12 =
-RDNA4); it does not open the card for work until you have chosen. If the kernel does not say, the card's name decides
-(gfx12xx, RX 9070 / 9060), and **on ROCm's platform a card SRS cannot classify is treated as RDNA4 and warned about** - a
-needless question is better than a missed one. Rusticl, Mesa Clover, other makers' drivers and cards the kernel says are
-older are not asked. The window looks by starting a small helper program that lists the platforms; if it has not answered after 10 seconds (a stalled OpenCL driver) SRS stops that helper and, because it could not check, **shows the warning as if ROCm OpenCL on an RDNA4 card were there** - SRS waits up to 10 seconds for the check and the window is greyed meanwhile. On the command line, when you work at a terminal and give no flag, `gpu-compare` and `gpu-burn` ask
-(after their normal start question): type `CARRY ON` to use ROCm OpenCL, or `OTHER` (or just Enter) to use another
-platform; `--yes` does **not** answer this question. Without a terminal (a script, a pipe) they refuse with exit 2 unless you
-pass `--allow-rocm-opencl-rdna4` (carry on) or `--skip-rocm-opencl-rdna4` (use another platform). GPU Burnin with the OpenCL
-back end - also with the **Auto** back end when Vulkan, HIP and CUDA find no GPU, so OpenCL would be used - asks the same way:
-a window dialog in Stress & Burnin, and the same flags on `gpu-burn`. Your answer belongs to that one run only; the next run asks
-again. SRS Burner's searches (`burner search ... --backend opencl`) take the same two flags and pass them to every step's
-`gpu-burn`; without one, the first step is refused and the search stops (the Burner window searches on Vulkan, so it never asks).
+**ROCm (HIP and OpenCL) on an RDNA4 card (4.0).** On RDNA4 cards (the Radeon RX 9000 series, "gfx12xx") ROCm compute has
+hung the graphics card on the author's Radeon RX 9070 XT: first through ROCm's OpenCL platform (the "OpenCL (ROCm)" column),
+then through ROCm's HIP (the "ROCm / HIP" column) in a run where the OpenCL column had been left out. The screen goes black for
+a moment, the card is fully reset and what is in video memory is lost. So whenever ROCm - HIP or ROCm's OpenCL - would run on an
+**RDNA4** card, SRS **warns you before it opens anything on it** and lets you make one choice for every ROCm path on that card:
+"On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on this PC (the screen goes black for
+a moment and what is in video memory is lost). The Vulkan back end runs the same work safely on these cards." The window's
+dialog, "ROCm (HIP and OpenCL) on this graphics card", has two buttons. **Skip ROCm on this card** leaves both ROCm columns out
+("not run"; HIP is not even started) and the run goes on with Vulkan, and with another OpenCL platform for the same card such as
+Rusticl, or CUDA, where there is one; GPU Burnin with the HIP or OpenCL back end then runs on the Vulkan back end instead (an
+OpenCL run first takes another OpenCL platform's entry for that card when there is one). If nothing else was ticked, nothing
+runs. **Carry on anyway** runs ROCm as before. Either way the saved report has a "ROCm on RDNA4" line saying which you chose.
+SRS tells the card from the kernel's graphics generation (read only:
+`/sys/bus/pci/devices/<address>/ip_discovery/die/0/GC/0/major`, 12 = RDNA4): for HIP it reads that before HIP is started,
+so asking or skipping never starts ROCm's HIP; for OpenCL it asks the OpenCL drivers for their names and the card's PCI
+address. If the kernel does not say, the card's name decides (gfx12xx, RX 9070 / 9060), and **a card SRS cannot classify is
+treated as RDNA4 and warned about** (an AMD card, or one whose maker cannot be read) - a needless question is better than a
+missed one. Rusticl, Mesa Clover, other makers' drivers and cards the kernel says are older are not asked; CUDA through ZLUDA
+(which runs on ROCm's HIP) on such a card is held back the same way. For OpenCL the window looks by starting a small helper program that lists the platforms; if it has not answered after 10 seconds (a stalled OpenCL driver) SRS stops that helper and, because it could not check, **shows the warning as if ROCm on an RDNA4 card were there** - SRS waits up to 10 seconds for the check and the window is greyed meanwhile. On the command line, when you work at a terminal and give no flag, `gpu-compare` and `gpu-burn` ask
+(after their normal start question): type `CARRY ON` to use ROCm, or `SKIP` (or just Enter) to skip ROCm on that card;
+`--yes` does **not** answer this question. Without a terminal (a script, a pipe) they refuse with exit 2 unless you
+pass `--allow-rocm-rdna4` (carry on) or `--skip-rocm-rdna4` (skip ROCm on that card); the earlier names
+`--allow-rocm-opencl-rdna4` and `--skip-rocm-opencl-rdna4` still work and mean the same, now for HIP too. GPU Burnin with the
+HIP or OpenCL back end - also with the **Auto** back end when Vulkan finds no GPU, so HIP or OpenCL would be used - asks the
+same way: a window dialog in Stress & Burnin, and the same flags on `gpu-burn`. Your answer belongs to that one run only; the
+next run asks again. SRS Burner's searches (`burner search ... --backend hip` or `opencl`) take the same two flags and pass
+them to every step's `gpu-burn`; without one, the first step is refused and the search stops (the Burner window searches on
+Vulkan, so it never asks).
 
 **Safety:** Run asks first, naming the back ends, the GPU and the time (about 20 seconds per back
 end at the defaults) and that the GPU works at full load; an unstable GPU overclock or undervolt

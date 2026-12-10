@@ -666,7 +666,7 @@ you see.
     srs-gui net [--local] [--internet] [--seconds S] [--streams N] [--yes] [--yes-internet]
     srs-gui gpu [--device N] [--seconds S] [--only TESTS] [--list] [--yes]
     srs-gui gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--limit C] [--accept-high-limit] [--yes]
-                     [--json] [--json-live] [--watch-kernel] [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]   for programs: JSON result, exit codes 0 / 10-15, GPU resets in the kernel log
+                     [--json] [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]   for programs: JSON result, exit codes 0 / 10-15, GPU resets in the kernel log
     srs-gui burner status [--json] [--pci ADDR | --all] [--wake]   SRS Burner, read-only: what the card is set to, "Modified from stock", SRS's GPU service, LACT
     srs-gui burner plan [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory] ...
                      what SRS's GPU service would write, by its own checks; changes nothing (gpu-tune = burner)
@@ -682,7 +682,7 @@ you see.
     srs-gui burner startup status | on NAME [--yes] | off | run   a checked profile applied after every login (off by default)
     srs-gui burner vrm [--json]          Power stages (VRM), detection only: a large warning first, every time (expert pages)
     srs-gui burner expert [status|on|off] | clock-limits [--json] | power-details [--json] [--pci ADDR]   the expert GPU pages, read only
-    srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] [--allow-rocm-opencl-rdna4 | --skip-rocm-opencl-rdna4]
+    srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
     srs-gui cuda-toolkit [--check|--install|--ask-again|--never-ask]   the optional NVIDIA CUDA toolkit
     srs-gui update-lists [--list] [--yes]   newest pci.ids / usb.ids / pnp.ids into ~/.local/share/srs/lists
     srs-gui explain [--prev-boot|--since 24h|7d] [--all] [--json]   (3.1) the PC's warnings and errors, explained in plain words
