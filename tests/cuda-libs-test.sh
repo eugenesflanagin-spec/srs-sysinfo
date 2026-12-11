@@ -55,14 +55,14 @@ mk_gc "$TMP/sys-gc11" 11; mk_gc "$TMP/sys-gc12" 12
 
 STRACE=$(command -v strace || true)
 REAL='libcuda|libnvcuda|libnvrtc|libcublas|libnvidia|zluda'
-# h DIRS PCI MODE   sets OUT and LOADED (what the harness had mapped), and checks the traces
+# h DIRS PCI MODE [avoid]   sets OUT and LOADED (what the harness had mapped), and checks the traces
 n=0
 h() {
     n=$((n + 1))
     local pre=()
     [ -n "$STRACE" ] && pre=("$STRACE" -f -qq -e trace=open,openat,openat2 -o "$TMP/st.$n")
     OUT=$(env -i PATH="$PATH" HOME="$HOME" SRS_TESTING=1 SRS_TEST_SYSFS_ROOT="${ROCM_SYS:-$TMP/sys-gc11}" SRS_TEST_CUDA_DIRS="$1" SRS_PCI_SYSFS="$2" STUB_LOG="$TMP/stub.$n" \
-          LD_DEBUG=libs LD_DEBUG_OUTPUT="$TMP/ld.$n" ${EXTRA:-} "${pre[@]}" "$TMP/h" "$3" 2>&1)
+          LD_DEBUG=libs LD_DEBUG_OUTPUT="$TMP/ld.$n" ${EXTRA:-} "${pre[@]}" "$TMP/h" "$3" ${4:-} 2>&1)
     LOADED=$(sed -n 's/^LOADED|//p' <<<"$OUT" | sed "s|^$F/||" | LC_ALL=C sort | tr '\n' ' ')
     local real
     real=$(cat "$TMP/ld.$n".* 2>/dev/null | grep "calling init" | grep -iE "$REAL" | grep -v "$F/")
@@ -101,6 +101,15 @@ ROCM_SYS=$TMP/sys-gc12 h "$F/zl" "$TMP/pci-amd" list
 if grep -q '^LIST|-1|||not started (ROCm on RDNA4 needs your choice first); nothing was opened$' <<<"$OUT" && grep -qx 'PENDING|1' <<<"$OUT" \
    && ! grep -q "^cuinit [1-9]" "$TMP/stub.$n" 2>/dev/null; then ok "  ... an RDNA4 card (GC 12) in the PC, no choice: the list refuses before cuInit, the question pending"
 else bad "  ... list on GC 12: $OUT / $(cat "$TMP/stub.$n" 2>/dev/null | tr '\n' ' ')"; fi
+# the same gate on the other two branches: HIP itself (cuda=0), and the user's choice "skip ROCm" (the AVOID message, nothing pending)
+ROCM_SYS=$TMP/sys-gc12 h "$F/zl" "$TMP/pci-amd" hiplist
+if grep -q '^LIST|-1|||not started (ROCm on RDNA4 needs your choice first); nothing was opened$' <<<"$OUT" && grep -qx 'PENDING|1' <<<"$OUT" \
+   && ! grep -q "^hipinit [1-9]\|^cuinit [1-9]" "$TMP/stub.$n" 2>/dev/null; then ok "  ... the same for HIP's own list (an RDNA4 card, no choice): refused before hipInit, pending"
+else bad "  ... hiplist on GC 12: $OUT / $(cat "$TMP/stub.$n" 2>/dev/null | tr '\n' ' ')"; fi
+ROCM_SYS=$TMP/sys-gc12 h "$F/zl" "$TMP/pci-amd" list avoid
+if grep -q '^LIST|-1|||ROCm on RDNA4 was not used (your choice: skip ROCm)$' <<<"$OUT" && grep -qx 'PENDING|0' <<<"$OUT" && ! grep -q "^cuinit [1-9]" "$TMP/stub.$n" 2>/dev/null; then
+    ok "  ... the choice \"skip ROCm\" set: the list says so, nothing opened, no question pending"
+else bad "  ... list, skip ROCm, GC 12: $OUT / $(cat "$TMP/stub.$n" 2>/dev/null | tr '\n' ' ')"; fi
 
 echo "== ZLUDA's libcuda with NVIDIA's own libnvrtc and libcublas (the CUDA toolkit installed next to ZLUDA)"
 h "$F/zlcuda:$F/nv" "$TMP/pci-amd" list

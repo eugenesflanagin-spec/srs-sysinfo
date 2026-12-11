@@ -29,11 +29,11 @@ mksys() {   # mksys DIR GC_MAJOR
 }
 mksys "$TMP/sys-rdna4" 12; mksys "$TMP/sys-rdna3" 11
 
-# the stand-in clinfo (the cross-vendor one: its help names --list); STANDIN_LOG gets one line per run: its arguments
+# the stand-in clinfo (the cross-vendor one: its help says "only list the platforms and devices by name"); STANDIN_LOG gets one line per run: its arguments
 mkdir -p "$TMP/sb" "$TMP/path"
 cat >"$TMP/sb/clinfo" <<'SH'
 #!/bin/sh
-# made-up clinfo for tests/report-clinfo-test.sh (the cross-vendor clinfo's option: --list, -l  only list the platforms and devices by name)
+# made-up clinfo for tests/report-clinfo-test.sh (the cross-vendor clinfo's help: --list, -l  only list the platforms and devices by name)
 echo "args:$*" >>"$STANDIN_LOG"
 if [ "${1:-}" = -l ]; then
     printf 'Platform #0: AMD Accelerated Parallel Processing\n `-- Device #0: gfx1201\nPlatform #1: rusticl\n `-- Device #0: AMD Radeon RX 9070 XT (radeonsi, gfx1201, LLVM 21.1.6, DRM 3.64, 7.4.0)\n'
@@ -43,10 +43,12 @@ else
 fi
 SH
 # the same, but a clinfo without --list (as ROCm's own /opt/rocm/bin/clinfo): never run on an RDNA4 PC
-sed 's/--list, -l  only list/(no list option)/' "$TMP/sb/clinfo" >"$TMP/sb/clinfo-rocm"
-grep -q -e "--list" "$TMP/sb/clinfo-rocm" && { echo "the second stand-in still says --list"; exit 1; }
+sed 's/only list the platforms and devices by name/(no list option)/' "$TMP/sb/clinfo" >"$TMP/sb/clinfo-rocm"
+grep -q "only list the platforms" "$TMP/sb/clinfo-rocm" && { echo "the second stand-in still has the help sentence"; exit 1; }
+# a clinfo that only has a look-alike option (--list-devices) but not the real help sentence: not the cross-vendor one either
+sed 's/only list the platforms and devices by name/(options: --list-devices)/' "$TMP/sb/clinfo" >"$TMP/sb/clinfo-lookalike"
 for t in clinfo vulkaninfo glxinfo eglinfo; do printf '#!/bin/sh\necho "%s looked up by name" >>"%s"\n' "$t" "$TMP/path-$t.log" >"$TMP/path/$t"; done
-chmod +x "$TMP/sb/clinfo" "$TMP/sb/clinfo-rocm" "$TMP/path/"*
+chmod +x "$TMP/sb/clinfo" "$TMP/sb/clinfo-rocm" "$TMP/sb/clinfo-lookalike" "$TMP/path/"*
 export STANDIN_LOG=$TMP/standin.log
 
 # page ITEM SYS [CLINFO]   sets OUT (the saved page) and ARGS (what the stand-in was run with, one line per run)
@@ -70,8 +72,15 @@ if [ -z "$ARGS" ] && grep -q "version not read here (ROCm on RDNA4: see the Open
 
 echo "== an RDNA4 card, and the clinfo there has no names-only list (as ROCm's own clinfo)"
 page opencl "$TMP/sys-rdna4" "$TMP/sb/clinfo-rocm"
-if [ -z "$ARGS" ] && grep -q "not run: /usr/bin/clinfo, the cross-vendor clinfo whose -l lists names only, is not installed" <<<"$OUT" \
-   && grep -q "ROCm on RDNA4: the full clinfo output is not read here" <<<"$OUT"; then ok "clinfo is not run at all, and the page says so and why"; else bad "RDNA4, no -l: [$ARGS] $OUT"; fi
+if [ -z "$ARGS" ] && grep -q "not run: /usr/bin/clinfo is not the cross-vendor clinfo (it has no names-only -l)" <<<"$OUT" \
+   && ! grep -q "is not installed" <<<"$OUT" && grep -q "ROCm on RDNA4: the full clinfo output is not read here" <<<"$OUT"; then ok "clinfo is not run at all, and the page says it is not the cross-vendor one, and why"; else bad "RDNA4, no -l: [$ARGS] $OUT"; fi
+page opencl "$TMP/sys-rdna4" "$TMP/sb/clinfo-lookalike"
+if [ -z "$ARGS" ] && grep -q "is not the cross-vendor clinfo" <<<"$OUT"; then ok "a look-alike option (--list-devices) is not taken for the names-only list"; else bad "look-alike: [$ARGS] $OUT"; fi
+page opencl "$TMP/sys-rdna4" "$TMP/sb/none-such"
+if [ -z "$ARGS" ] && grep -q "not run: /usr/bin/clinfo, the cross-vendor clinfo whose -l lists names only, is not installed" <<<"$OUT"; then ok "no clinfo file at all: the page says it is not installed"; else bad "RDNA4, missing: [$ARGS] $OUT"; fi
+printf '#!/bin/sh\nexit 127\n# only list the platforms and devices by name\n' >"$TMP/sb/clinfo-broken"; chmod +x "$TMP/sb/clinfo-broken"
+page opencl "$TMP/sys-rdna4" "$TMP/sb/clinfo-broken"
+if grep -q "clinfo -l could not be run" <<<"$OUT" && grep -q "ROCm on RDNA4: the full clinfo output is not read here" <<<"$OUT" && ! grep -q "not installed" <<<"$OUT"; then ok "the names-only run itself failing: \"could not be run\", with the RDNA4 note"; else bad "RDNA4, run fails: $OUT"; fi
 
 echo "== no RDNA4 card (GC 11): plain clinfo, as before"
 page opencl "$TMP/sys-rdna3" "$TMP/sb/clinfo"

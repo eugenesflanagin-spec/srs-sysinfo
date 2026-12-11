@@ -271,7 +271,7 @@ The 3.2.1 list (D1-D6), small fixes from the 3.2.0 release check, first on this 
   the BIOS at -25 / -26 / -27 / -27 / -26 / -25 / -25 / -25, core 7 went from -25 to -24 and back to -25, every core was read
   before, between and after, only core 7 changed (raw `0xFFFFFFE7` -> `0xFFFFFFE8` -> `0xFFFFFFE7`), every core read its start
   value at the end and no machine-check error was logged.
-- A short **search** on the same PC on 2026-12-08 (`sysreport-search co-search --cores 7 --floor -28`, the owner watching, 27
+- A short **search** on the same PC on 2026-12-08 (`sysreport-search co-search --cores 7 --floor -28`, the author watching, 27
   minutes with the wait for late errors): core 7 passed -25 (Standard), -27 and -28 (Quick) and -28 again (Standard), so it was
   found at -28, the floor it was given; 0 machine-check errors; every core read its start value at the end. A full 8-core
   search has not yet run on real hardware.

@@ -3,7 +3,7 @@
  * only; the test points SRS_TEST_CUDA_DIRS (with SRS_TESTING=1) at made-up library folders and SRS_PCI_SYSFS at a
  * made-up PCI tree, so no real library is ever looked up.
  *
- *   cuda_libs_harness avail | list | probe
+ *   cuda_libs_harness avail | list | hiplist | probe [avoid]     (avoid = the user's choice "skip ROCm" is set first)
  *
  * Prints AVAIL|rc|hint, LIST|n|label|runtime|why, PROBE|libcuda|zluda|nvrtc|path, then LOADED|path for every shared
  * object in this process whose path has "cuda", "nvrtc", "cublas" or "gpustub" in it (dl_iterate_phdr: what is mapped).
@@ -44,10 +44,11 @@ int main(int argc, char **argv)
 {
     const char *m = argc > 1 ? argv[1] : "";
     char h[600] = "";
+    if (argc > 2 && !strcmp(argv[2], "avoid")) gb_rocm_choice_set(GB_ROCM_AVOID);
     if (!strcmp(m, "avail")) printf("AVAIL|%d|%s\n", gb_cuda.available(h, sizeof h), h);
-    else if (!strcmp(m, "list")) {
+    else if (!strcmp(m, "list") || !strcmp(m, "hiplist")) {
         gb_info l[4];
-        int n = gb_cuda.list(l, 4, h, sizeof h);
+        int n = (m[0] == 'h' ? gb_hip : gb_cuda).list(l, 4, h, sizeof h);
         printf("LIST|%d|%s|%s|%s\n", n, n > 0 ? l[0].label : "", n > 0 ? l[0].runtime : "", h);
         printf("PENDING|%d\n", gb_rocm_pending());   /* (release check N6) set by the list's own ROCm gate */
     } else if (!strcmp(m, "probe")) {

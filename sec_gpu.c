@@ -24,6 +24,8 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <limits.h>
 #include <stdio.h>
@@ -105,14 +107,16 @@ static const char *g_cl_seam;   /* the test's clinfo stand-in (cl_pick), NULL ou
 static int run_seam(char **out, const char *const argv[])
 {
     size_t cap = 1 << 16, got = 0;
-    int fd[2], st;
+    int fd[2], st = 0;
     pid_t pid;
     char *b = calloc(1, cap);
     *out = b;
     if (!b || pipe(fd)) return -1;
     if ((pid = fork()) < 0) { close(fd[0]); close(fd[1]); return -1; }
     if (!pid) {
+        int nul = open("/dev/null", O_WRONLY);
         dup2(fd[1], 1);
+        if (nul >= 0) dup2(nul, 2);
         close(fd[0]);
         close(fd[1]);
         execv(argv[0], (char *const *)argv);
@@ -121,13 +125,15 @@ static int run_seam(char **out, const char *const argv[])
     close(fd[1]);
     for (;;) {
         ssize_t r = read(fd[0], b + got, cap - 1 - got);
+        if (r < 0 && errno == EINTR) continue;
         if (r <= 0) break;
         got += (size_t)r;
         if (got >= cap - 1) break;
     }
     b[got] = 0;
     close(fd[0]);
-    waitpid(pid, &st, 0);
+    while (waitpid(pid, &st, 0) < 0)
+        if (errno != EINTR) return -1;
     return WIFEXITED(st) && WEXITSTATUS(st) != 127 ? WEXITSTATUS(st) : -1;
 }
 static const char *tool(tool_cache *c, int secs)
@@ -155,13 +161,15 @@ static tool_cache T_VK = { A_VK, NULL, 0, 0 }, T_GLX = { A_GLX, NULL, 0, 0 }, T_
    every platform, ROCm's included (its "NULL platform behavior" part; ROCm's own /opt/rocm/bin/clinfo even builds a kernel), and
    ROCm compute has hung RDNA4 cards. So on a PC where gb_rocm_any_rdna4() is true (an AMD card is RDNA4, or cannot be told) the report
    runs only the cross-vendor clinfo's names-only list, "/usr/bin/clinfo -l" (platform and device names, the OpenCL loader's query -
-   the approved exception), and only when that file is the cross-vendor one: its bytes hold "--list" (ROCm's clinfo has no -l and no
-   such word). Otherwise clinfo is not run at all, and the page says why. On a PC with no RDNA4 card nothing changes.
-   Test seam: with SRS_TESTING set, only SRS_TEST_CLINFO (an absolute path, SRS_TESTING=1 and a made-up root SRS_TEST_SYSFS_ROOT) is
+   the approved exception), and only when that file is the cross-vendor one: its bytes hold its help sentence "only list the platforms and
+   devices by name" (the text of -l / --list; ROCm's clinfo has no -l and no such sentence). Otherwise clinfo is not run at all, and the page says why. On a PC with no RDNA4 card nothing changes.
+   Test seam: with SRS_TESTING=1 set, only SRS_TEST_CLINFO (an absolute path, SRS_TESTING=1 and a made-up root SRS_TEST_SYSFS_ROOT) is
    ever run, in both cases; without it clinfo counts as not installed - a test never runs the real clinfo */
 #define CL_RDNA4_NOTE "ROCm on RDNA4: the full clinfo output is not read here, because clinfo creates OpenCL contexts and ROCm compute has " \
                       "hung RDNA4 cards; run clinfo yourself to see it."
+#define CL_LIST_HELP "only list the platforms and devices by name"
 enum { CL_NONE, CL_FULL, CL_NAMES };
+static int g_cl_missing;   /* cl_pick: 1 = /usr/bin/clinfo (or the stand-in) cannot be run at all, 0 = it is there but is not the cross-vendor one */
 /* 1 = the file's bytes hold needle (read only, at most 64 MB) */
 static int file_has(const char *path, const char *needle)
 {
@@ -185,16 +193,18 @@ static int file_has(const char *path, const char *needle)
 static int cl_pick(tool_cache **tc, int *rdna4)
 {
     const char *t = getenv("SRS_TESTING"), *e = NULL;
-    int test = t != NULL;
+    int test = t && !strcmp(t, "1");
     *rdna4 = gb_rocm_any_rdna4();
     *tc = NULL;
+    g_cl_missing = 1;
     if (test) {
-        e = !strcmp(t, "1") && gb_rocm_sysfs_root()[0] ? getenv("SRS_TEST_CLINFO") : NULL;
+        e = gb_rocm_sysfs_root()[0] ? getenv("SRS_TEST_CLINFO") : NULL;
         if (!e || e[0] != '/') return CL_NONE;
         A_CL[0] = A_CLL[0] = g_cl_seam = e;
     }
     if (!*rdna4) { *tc = &T_CL; return CL_FULL; }
-    if (access(A_CLL[0], X_OK) || !file_has(A_CLL[0], "--list")) return CL_NONE;
+    g_cl_missing = access(A_CLL[0], X_OK) != 0;
+    if (g_cl_missing || !file_has(A_CLL[0], CL_LIST_HELP)) return CL_NONE;
     *tc = &T_CLL;
     return CL_NAMES;
 }
@@ -2140,16 +2150,23 @@ static void s_opencl(srs_out *o)
     so_tabs(o, tabs, 1);
     mode = cl_pick(&tc, &r4);
     if (mode == CL_NONE && r4) {   /* 4.0: an RDNA4 PC (or one that cannot be told) without the names-only clinfo: nothing is run */
-        so_kv(o, "clinfo", C_GRAY, "not run: /usr/bin/clinfo, the cross-vendor clinfo whose -l lists names only, is not installed");
+        so_kv(o, "clinfo", C_GRAY, g_cl_missing ? "not run: /usr/bin/clinfo, the cross-vendor clinfo whose -l lists names only, is not installed"
+                                                : "not run: /usr/bin/clinfo is not the cross-vendor clinfo (it has no names-only -l)");
         so_par(o);
         so_note(o, CL_RDNA4_NOTE);
         return;
     }
     t = tc ? tool(tc, 20) : NULL;
+    if (!t && mode == CL_NAMES) {   /* the names-only run itself failed: say so, with the same note */
+        so_kv(o, "clinfo", C_GRAY, "not run: /usr/bin/clinfo -l could not be run");
+        so_par(o);
+        so_note(o, CL_RDNA4_NOTE);
+        return;
+    }
     if (!t) { so_kv(o, "clinfo", C_GRAY, "not installed"); return; }
     if (mode == CL_NAMES) {   /* "Platform #0: NAME" / " +-- Device #0: NAME" / " `-- Device #1: NAME" */
         int np = 0;
-        if (*t) so_kv(o, "clinfo", C_ORANGE, "names only (clinfo -l): an AMD card in this PC is RDNA4, or cannot be told");
+        if (*t) so_kv(o, "clinfo", C_ORANGE, "names only (clinfo -l): a graphics card in this PC is RDNA4, or the PC's cards cannot be told (SRS then stays on the safe side)");
         for (p = t; (p = next_line(p, l, sizeof l));) if (!strncmp(l, "Platform #", 10)) np++;
         if (!*t) so_kv(o, "clinfo", C_ORANGE, "no output (no OpenCL platform?)");
         else so_kvf(o, "Platforms", C_TEAL, "%d", np);

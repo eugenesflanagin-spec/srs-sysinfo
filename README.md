@@ -931,7 +931,7 @@ window page has two entries with the same Alt+letter.
 | `tests/bench-gpu-test.sh` | GPU Benchmarks on lavapipe only (software Vulkan; refuses any real GPU), ASan + UBSan, Vulkan layouts, shaders, Stop, CLI |
 | `tests/bench-work-test.sh` | Everyday Work known answers, round trips, "not installed" path, Stop, CLI (ASan + UBSan) |
 | `tests/bench-os-test.sh` | OS Latency engine and CLI test (tiny runs, throw-away HOME; `make test-bench` runs all bench tests) |
-| `tests/report-clinfo-test.sh` | (4.0) `make test-reports`: the OpenCL and DirectX pages on a made-up /sys with an RDNA4 card run only `clinfo -l` and say why, and plain `clinfo` without one; a stand-in clinfo, never the real one |
+| `tests/report-clinfo-test.sh` | (4.0) `make test-reports`: on a made-up /sys with an RDNA4 card the OpenCL page runs only `clinfo -l` and says why and the DirectX page none, and with no RDNA4 card plain `clinfo` runs; a stand-in clinfo, never the real one |
 | `tests/item-count-check.sh` | `make check-items` (also in `make test-reports`, 3.1.1): the number of items the docs and the package descriptions name is the one `sysreport-search --list` gives |
 | `gui_gtk.c` | the GTK GUI; `core.c` / `cli.c` the lookup / find engine and CLI |
 | `mem_timings.c` | Memory Timings (2.4): AMD UMC, PM table, AOD and SPD decoding, Intel memory controller reading (experimental) |

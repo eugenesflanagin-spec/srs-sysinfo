@@ -528,8 +528,8 @@ check-licence:
 # Options > Redact on by default also over an older SRSDEF.ini (tests/redact-test.sh: read-only items, a made-up CMOS
 # image, this PC's identifiers compared inside a throw-away folder and never printed), and the virtual machine / sandbox
 # notice of a saved report on made-up machines (tests/runenv-test.sh, RTM review L83). 3.1: the MSRs item's decimal table from a
-# made-up srs-root cache, its redaction unchanged (tests/msr-decimal-test.sh). 4.0: the OpenCL and DirectX pages on a made-up /sys
-# with an RDNA4 card run only "clinfo -l" and say why, and plain clinfo without one (tests/report-clinfo-test.sh: a stand-in clinfo,
+# made-up srs-root cache, its redaction unchanged (tests/msr-decimal-test.sh). 4.0: on a made-up /sys
+# with an RDNA4 card the OpenCL page runs only "clinfo -l" and says why and the DirectX page none, and plain clinfo without one (tests/report-clinfo-test.sh: a stand-in clinfo,
 # never the real one). No GPU, no service, no load.
 test-reports: native
 	tests/item-count-check.sh $(NATIVE)/sysreport-search
