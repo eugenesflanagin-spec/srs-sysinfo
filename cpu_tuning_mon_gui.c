@@ -330,7 +330,8 @@ static void strip_update(const mcm_counts *k, int have_k)
     if (!have_k) { snprintf(t, sizeof t, "Machine checks: reading the kernel log..."); col = GREY; }
     else if (!k->checked) { snprintf(t, sizeof t, "Machine checks: not checked - %s", k->why[0] ? k->why : "the kernel log was not read"); col = C_WARN; }
     else {
-        const char *since = k->wrapped ? "since the oldest kept line" : k->trimmed ? "(newest lines only)" :
+        const char *since = k->wrapped && k->journal_pending ? "since the oldest kept line, for now (reading the journal...)" :
+                            k->wrapped ? "since the oldest kept line" : k->trimmed ? "(newest lines only)" :
                             k->journal ? "since boot (kernel log and journal)" : "since boot";   /* (n4) which source was read */
         int nd = k->total.undecoded, sev = k->total.uncorr_or_deferred + k->total.uncorrected + k->total.deferred;
         if (k->total.uncorrected || k->total.deferred)
@@ -346,12 +347,16 @@ static void strip_update(const mcm_counts *k, int have_k)
     bad = have_k && k->checked ? k->total.corrected + k->total.uncorr_or_deferred + k->total.uncorrected + k->total.deferred + k->total.undecoded : 0;
     shown = have_k && k->checked ? k->nlast : 0;
     M.strip_nev = shown;
+    /* (n4, fix round 1 I-1) first what the journal did with a wrapped log (before the list, so a long list cannot cut it off),
+       then one of: not read / no reports / the newest reports */
+    if (have_k && k->checked && k->wrapped && k->journal_pending)
+        snprintf(ev, sizeof ev, "The kernel log has wrapped; this boot's older lines are being read from the systemd journal.\n");
+    else if (have_k && k->checked && k->wrapped && k->journal_why[0])
+        snprintf(ev, sizeof ev, "The kernel log has wrapped and %s.\n", k->journal_why);
     if (!have_k || !k->checked) snprintf(ev, sizeof ev, "%s", have_k ? "The kernel log was not read, so SRS cannot say whether there were machine-check errors." : "");
-    else if (!shown) snprintf(ev, sizeof ev, "No machine-check reports in the kernel log lines that were read%s.", k->journal ? " (and the systemd journal's older ones)" : "");
-    if (have_k && k->checked && k->wrapped && k->journal_why[0])   /* (n4) why the journal could not fill the gap */
-        snprintf(ev + strlen(ev), sizeof ev - strlen(ev), "%sThe kernel log has wrapped and %s.", ev[0] ? "\n" : "", k->journal_why);
+    else if (!shown) snprintf(ev + strlen(ev), sizeof ev - strlen(ev), "No machine-check reports in the kernel log lines that were read%s.", k->journal ? " (and the systemd journal's older ones)" : "");
     else {
-        snprintf(ev, sizeof ev, "Newest first%s:\n", bad > shown ? " (the newest ones shown)" : "");
+        snprintf(ev + strlen(ev), sizeof ev - strlen(ev), "Newest first%s:\n", bad > shown ? " (the newest ones shown)" : "");
         for (i = 0; i < shown && strlen(ev) < sizeof ev - 420; i++) {
             char one[400];
             mcm_line(&k->last[i], one, sizeof one);
@@ -922,6 +927,12 @@ void ctwm_dump(FILE *f)
     { int i, g = 0; for (i = 0; i < T_N; i++) g += M.dim || M.tile_grey[i]; fprintf(f, "status: %s\ndim: %d\ntiles-grey: %d\n", M.status_txt, M.dim, g); }
     fprintf(f, "mce: %s\nmce-color: %s\nmce-events: %d\nmce-expanded: %d\n", M.strip_txt_shown, M.strip_col, M.strip_nev,
             M.strip ? gtk_expander_get_expanded(GTK_EXPANDER(M.strip)) : 0);
+    {   /* (fix round 1, I-1) the text under the strip, its line breaks as " / " */
+        const char *e = M.strip_events ? gtk_label_get_text(GTK_LABEL(M.strip_events)) : "";
+        fputs("mce-events-text: ", f);
+        for (; e && *e; e++) { if (*e == '\n') { if (e[1]) fputs(" / ", f); } else fputc(*e, f); }
+        fputc('\n', f);
+    }
     fprintf(f, "chart: n=%d ppt=%.1f clk=%.0f src=%d\n", M.hn, M.hn ? M.ppt[(M.hhead - 1 + NHIST) % NHIST] : -1.0, M.hn ? M.clk[(M.hhead - 1 + NHIST) % NHIST] : -1.0, M.clk_src);
     if (!M.store) { fprintf(f, "rows: 0\n"); return; }
     n = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(M.store), NULL);
