@@ -3191,16 +3191,23 @@ an update (or a rollback) of that runtime.
   cuBLASLt runs on hipBLASLt). It takes FP16 numbers in and out and adds up in FP32, as programs that
   use the matrix units do. Vulkan says "not available: SRS has no matrix-unit kernel for Vulkan yet",
   OpenCL "not available: OpenCL has no access to the matrix units", and a column without the library
-  says it is not installed. Like every row it is checked against the reference result. On ROCm it
-  runs behind the same ROCm-on-RDNA4 question as the rest of the column (see below): the library is
-  only loaded after your choice.
-- **FP16 library** (4.1, a line under a ROCm / HIP or CUDA (ZLUDA) column): SRS reads the vendor
-  library's own kernel files (it only reads files; nothing is run) and, when the library has **no
-  matrix-unit kernels for your card**, says so - for example "rocBLAS has no matrix-unit kernels for
-  gfx1201, so the FP16 vendor-library row runs on the vector units, about as fast as FP32; hipBLASLt
+  says it is not installed ("not available: hipBLASLt is not installed"). When the library offers
+  nothing for this multiply on your card the cell says "hipBLASLt has no algorithm for this FP16
+  matrix multiply on this card"; like the hipBLAS rows, the check of its result needs ROCm's runtime
+  compiler (hipRTC). Like every row it is checked against the reference result. On ROCm it runs
+  behind the same ROCm-on-RDNA4 question as the rest of the column (see below): the library is
+  loaded only when this row runs, after your choice, never for the device list. Under ZLUDA the CUDA
+  column's cuBLASLt runs on hipBLASLt, and its cuBLAS (the vendor library rows) on rocBLAS.
+- **FP16 library** (4.1, a line under a ROCm / HIP or CUDA (ZLUDA) column): SRS reads the names of
+  rocBLAS's kernel files and the kernel names listed in them (it only reads files; no GPU work, no
+  library is loaded for it) and, when **every FP16 file for your card is one of rocBLAS's generic
+  "fallback" files and none of their kernels uses the matrix units**, says so - for example "rocBLAS has no matrix-unit kernels for
+  gfx1201 (only generic fallback kernels), so the FP16 vendor-library row runs on the vector units, about as fast as FP32; hipBLASLt
   has them (see the matrix-unit row)". ZLUDA's cuBLAS runs on rocBLAS, so the line shows under
-  CUDA (ZLUDA) too. When the files show matrix-unit kernels, or SRS cannot tell, nothing is said. The
-  "small size" note under the table is shown only when no column has this line.
+  CUDA (ZLUDA) too. When the files show matrix-unit kernels, when they are tuned files without matrix
+  units (a card that has none), or when SRS cannot read them, nothing is said. The line says only what
+  the files show, never why. The "small size" note under the table is shown only when no column has
+  this line.
 - **"this OpenCL runtime is built with extra checks"** (3.1.1): shown under an OpenCL column whose
   platform version contains ".dbg", such as Arch's ROCm OpenCL ("OpenCL 2.1 AMD-APP.dbg (3686.0)").
   ROCm adds ".dbg" when its runtime was built with its extra checks switched on, as Arch's normal
@@ -3211,7 +3218,13 @@ an update (or a rollback) of that runtime.
   of FP16 numbers at once ([packed maths](GLOSSARY.md)), between the FP32 and FP64 chains. On
   Radeon RX 7000 and 9000 cards AMD rates FP16 and FP32 vector maths the same, so about the FP32
   speed is normal there; FP16 is much faster only on the card's matrix units (the matrix-unit row).
-  A note under the table says so whenever this row ran.
+  A note under the table says so whenever this row ran. On ROCm / HIP and OpenCL SRS compiles this
+  small FP16 program on your PC; on CUDA it is built in (no compiler needed) for cards of compute
+  capability 5.3 and newer (ZLUDA reports 8.5). It is a program of its own, so a driver or compiler
+  without FP16 costs only this cell, which says why ("this OpenCL driver has no FP16 (cl_khr_fp16)",
+  "hipRTC refused the FP16 kernel (...)", "FP16 arithmetic needs compute capability 5.3 or newer (this
+  one: 5.0)"); the other rows run as before. The ROCm OpenCL upload and download stay plain read /
+  write calls (4.1 checked: on a quiet PC they measured 98-99 % of Vulkan).
 - **how it ran** (a line under the table, new in 2.6): shown when a back end's kernels were built,
   or its copies made, in a special way so that the comparison is fair. A graphics card runs its
   threads in groups called *waves*. The Vulkan driver builds its programs for 64 threads per wave,

@@ -37,15 +37,16 @@ int gb_libscan(int lib, const char *lib_dir, const char *gfx, int *n_kernels, in
 /* the line for gb_info.lib_note (size on): blas = the library the FP16 vendor-library row calls ("rocBLAS", or "rocBLAS (under ZLUDA's
    cuBLAS)"), blas_dir / lt_dir = the folders of the loaded rocBLAS / hipBLASLt (NULL or "" = not found; hipBLASLt is only looked for on
    disk, never loaded here). Written only when the rocBLAS scan counted kernels and none of them uses the matrix units:
-     GB_LIBSCAN_NO_MX_FMT (blas, gfx); then GB_LIBSCAN_FALLBACK_TAIL only when it is PROVEN from the files - every kernel file the
-     scan read for gfx has "_fallback_" in its name (4.1 Step 2: a kernel count alone does not say "fallback"); then GB_LIBSCAN_LT_HAS
-     when the hipBLASLt scan counted matrix-unit kernels for gfx.
+     GB_LIBSCAN_NO_MX_FMT (blas, gfx) - and only when it is PROVEN from the files that they are generic fallback kernels: every
+     FP16 kernel file the scan read for gfx has "_fallback_" in its name (a kernel count alone never says "fallback"; tuned files
+     without matrix units, e.g. gfx1030, write nothing) - then GB_LIBSCAN_LT_HAS when the hipBLASLt scan counted matrix-unit
+     kernels for gfx.
    Everything else (matrix-unit kernels found, cannot tell) writes "" - never a guess */
 void gb_libscan_note(const char *blas, const char *blas_dir, const char *lt_dir, const char *gfx, char *out, size_t on);
 
 /* the agreed texts (bench_gpucompare.c shows the line as "FP16 library"; the guide quotes them) */
-#define GB_LIBSCAN_NO_MX_FMT "%s has no matrix-unit kernels for %s, so the FP16 vendor-library row runs on the vector units, about as fast as FP32"
-#define GB_LIBSCAN_FALLBACK_TAIL " (its kernel files for this card are all generic \"fallback\" ones)"
+#define GB_LIBSCAN_NO_MX_FMT "%s has no matrix-unit kernels for %s (only generic fallback kernels), so the FP16 vendor-library row runs on " \
+                             "the vector units, about as fast as FP32"
 #define GB_LIBSCAN_LT_HAS "; hipBLASLt has them (see the matrix-unit row)"
 
 #endif

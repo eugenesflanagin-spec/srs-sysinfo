@@ -921,6 +921,10 @@ window page has two entries with the same Alt+letter.
 | `cpu_clock.c` | the measured base clock (BCLK / eCLK) behind the CPU speed lines (2.6) |
 | `srs-root.sh`, `srs-root@.service`, `tests/srs-root-args-test.sh` | the root helper and its boot unit; the test checks its argument and root checks, a dry run and the hand-over step as a normal user on throw-away folders (never as root, never a real collection) |
 | `gpu_kernels_ptx.inc`, `tools/gen-cuda-ptx.sh` | the CUDA kernels of `gpu_kernels.h` pre-compiled to PTX with clang (`make cuda-ptx`), loaded instead of compiling with NVRTC |
+| `gpu_fill.h` | (4.1) the input matrices of every matrix-multiply test: one pattern for all back ends and the fake runtime, FP16 exact up to 8192 x 8192 |
+| `gpu_libscan.c` | (4.1) the "FP16 library" line: reads rocBLAS's / hipBLASLt's kernel file names and listed kernels for the card (no GPU, no library loaded) |
+| `tools/gpu-isa-check.sh` | (4.1, developers) compiles SRS's own HIP and OpenCL kernel text offline with ROCm's clang (no GPU, no runtime) and checks that the FP16 chain is packed; SKIP without ROCm's clang |
+| `tools/vk-isa-dump.c` | (4.1, developers, not built by default) shows the Vulkan driver's machine code of SRS's shaders without running them (pipelines only; refuses to start unless Mesa's drm-shim stands in for the card, or `--real-device` is given) |
 | `cuda_toolkit.c` | the optional NVIDIA CUDA toolkit: detection, explanation, install command per distribution, "don't ask again", checks before an install |
 | `tests/gpu-stub-test.sh`, `tests/gpu_stub.c` | HIP / CUDA / OpenCL back ends against a fake runtime (no GPU), and the built-in PTX checked offline |
 | `tests/cuda-toolkit-test.sh` | the NVIDIA CUDA toolkit question and install with fake package managers (nothing installed), Xvfb GUI check |

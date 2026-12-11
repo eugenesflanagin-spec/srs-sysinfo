@@ -11,7 +11,7 @@ GPU Compute comparison (4.1): the matrix-unit and packed FP16 rows in the report
   the same, so about the FP32 speed is normal; FP16 is faster only on the matrix units. The rows of 4.0 keep their names and
   order.
 - **An "FP16 library" line under a ROCm / HIP or CUDA (ZLUDA) column** when the vendor library's own kernel files have no
-  matrix-unit kernels for the card, for example "rocBLAS has no matrix-unit kernels for gfx1201, so the FP16 vendor-library row
+  matrix-unit kernels for the card, for example "rocBLAS has no matrix-unit kernels for gfx1201 (only generic fallback kernels), so the FP16 vendor-library row
   runs on the vector units, about as fast as FP32; hipBLASLt has them (see the matrix-unit row)". SRS only reads the files
   (nothing is run, no library is loaded for it); when the files show matrix-unit kernels, or it cannot tell, nothing is said.
 - **Large matrices (optional; off by default, so results stay comparable).** Window: a **Large matrices** drop-down next to
