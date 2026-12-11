@@ -483,7 +483,20 @@ if [ $RC = 2 ] && [ -n "$ZLOG" ] && [ "$(zcount cuinit)" = 0 ]; then ok "  ... t
 run_cli "${ZENV[@]}" "${MIX[@]}" -- gpu-compare --backends cuda --seconds 0.1 --yes </dev/null
 if [ $RC = 2 ] && grep -q "would also start on the card at PCI 0000:03:00.0 (RDNA4)" <<<"$OUT" && [ "$(zcount cuinit)" = 0 ]; then ok "  ... gpu-compare with ZLUDA on the RDNA3 card: asked, cuinit 0"; else bad "mixed zluda compare: rc=$RC zcuinit=$(zcount cuinit) $(head -3 <<<"$OUT")"; fi
 run_cli "${ZENV[@]}" "${MIX[@]}" -- gpu-compare --backends cuda --seconds 0.1 --yes --allow-rocm-rdna4 </dev/null
-[ $RC = 0 ] && [ "$(zcount cuinit)" -ge 1 ] && ok "  ... with --allow-rocm-rdna4: ZLUDA runs (cuinit > 0)" || bad "mixed zluda allow: rc=$RC zcuinit=$(zcount cuinit)"
+if [ $RC = 0 ] && [ "$(zcount cuinit)" -ge 1 ] && grep -q "ROCm on RDNA4.*used by the user's choice" <<<"$OUT"; then ok "  ... with --allow-rocm-rdna4: ZLUDA runs (cuinit > 0), and (fix round 5, I-1) the report says ROCm was used by the user's choice"
+else bad "mixed zluda allow: rc=$RC zcuinit=$(zcount cuinit) $(grep -i 'rocm' <<<"$OUT" | head -3)"; fi
+echo "== (fix round 5, I-1) allowed on the mixed PC: HIP / ZLUDA on the RDNA3 card still start ROCm on the RDNA4 card, so the report says so"
+run_cli "${HIPONLY[@]}" "${MIX[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes --allow-rocm-rdna4 </dev/null
+if [ $RC = 0 ] && [ "$(count hipinit)" -ge 1 ] && [ "$(count gemm_r)" -gt 0 ] && grep -q "ROCm on RDNA4.*used by the user's choice" <<<"$OUT"
+then ok "gpu-compare --backends hip --allow-rocm-rdna4 on the RDNA3 card: HIP runs, the report has the \"used by the user's choice\" line"; else bad "mixed hip compare allow: rc=$RC hipinit=$(count hipinit) $(grep -i 'rocm' <<<"$OUT" | head -3)"; fi
+run_cli "${HIPONLY[@]}" "${MIX[@]}" -- gpu-burn --backend hip --pci ffff:ff:1f.7 --seconds 1 --yes --allow-rocm-rdna4 </dev/null
+if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && [ "$(count gemm_b)" -gt 0 ] && grep -q "ROCm on RDNA4.*used by the user's choice" <<<"$OUT"
+then ok "  ... gpu-burn --backend hip --pci (the RDNA3 card) --allow-rocm-rdna4: PASS, the report has the line"; else bad "mixed hip burn allow: rc=$RC $(grep -iE 'rocm|PASS|FAIL' <<<"$OUT" | head -3)"; fi
+run_cli "${ZENV[@]}" "${MIX[@]}" -- gpu-burn --backend cuda --pci ffff:ff:1f.7 --seconds 1 --yes --allow-rocm-rdna4 </dev/null
+if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && [ "$(zcount cuinit)" -ge 1 ] && grep -q "ROCm on RDNA4.*used by the user's choice" <<<"$OUT"
+then ok "  ... the same with CUDA through ZLUDA: PASS, cuinit > 0, the report has the line"; else bad "mixed zluda burn allow: rc=$RC cuinit=$(zcount cuinit) $(grep -iE 'rocm|PASS|FAIL' <<<"$OUT" | head -3)"; fi
+run_cli "${HIPONLY[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes --allow-rocm-rdna4 </dev/null
+[ $RC = 0 ] && ! grep -q "ROCm on RDNA4" <<<"$OUT" && ok "  ... no RDNA4 card in the PC: --allow-rocm-rdna4 adds no ROCm line" || bad "rdna3-only allow line: rc=$RC $(grep -i rocm <<<"$OUT" | head -3)"
 
 echo "== (fix round 4, one rule for all ROCm) ROCm's OpenCL on the RDNA3 card, an RDNA4 card beside it: asked too; other platforms run"
 run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "${MIX[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes </dev/null
@@ -512,6 +525,23 @@ run_cli "${ZENV[@]}" "${R4[@]}" SRS_HIP_LIB="$STUB" SRS_HIP_RTC="$STUB" SRS_HIP_
 if [ $RC = 0 ] && grep -q "SRS test stub GPU" <<<"$OUT" && [ "$(count hipinit)" -ge 1 ] && ! grep -q "not started (ROCm on RDNA4" <<<"$OUT"; then ok "  ... with --allow-rocm-rdna4: listed (the runtimes start)"; else bad "--list allow: rc=$RC $OUT"; fi
 run_cli -- gpu-burn --list --backend hip </dev/null
 [ $RC = 0 ] && grep -q "SRS test stub GPU" <<<"$OUT" && ok "  ... on an RDNA3 card: HIP listed as before" || bad "--list rdna3: rc=$RC $OUT"
+
+echo "== (fix round 5, I-2) SRS_GPU_SOFTWARE_ONLY=1: GPU Burnin never starts HIP or CUDA (no software renderer exists for them), as GPU Compute"
+SO=(SRS_GPU_SOFTWARE_ONLY=1)
+run_cli "${ZENV[@]}" "${R4[@]}" "${SO[@]}" SRS_HIP_LIB="$STUB" SRS_HIP_RTC="$STUB" SRS_HIP_BLAS="$STUB" -- gpu-burn --list </dev/null
+if [ $RC = 0 ] && grep -q "^ROCm / HIP: left out - software renderers only" <<<"$OUT" && grep -q "^CUDA: left out - software renderers only" <<<"$OUT" && [ -n "$LOG" ] && [ "$(count hipinit)" = 0 ] && [ "$(zcount cuinit)" = 0 ]
+then ok "gpu-burn --list on an RDNA4 card: HIP and CUDA (ZLUDA) \"left out - software renderers only\"; hipinit 0, cuinit 0"; else bad "software-only --list: rc=$RC hipinit=$(count hipinit) cuinit=$(zcount cuinit) $OUT"; fi
+run_cli "${HIPONLY[@]}" "${R4[@]}" "${SO[@]}" -- gpu-burn --list --backend hip --allow-rocm-rdna4 </dev/null
+if [ $RC = 0 ] && grep -q "^ROCm / HIP: left out - software renderers only" <<<"$OUT" && [ -n "$LOG" ] && [ "$(count hipinit)" = 0 ]; then ok "  ... --list --backend hip --allow-rocm-rdna4: still left out, hipinit 0"; else bad "software-only --list allow: rc=$RC hipinit=$(count hipinit) $OUT"; fi
+run_cli "${HIPONLY[@]}" "${SO[@]}" -- gpu-burn --list --backend hip </dev/null
+if [ $RC = 0 ] && grep -q "^ROCm / HIP: left out - software renderers only" <<<"$OUT" && [ -n "$LOG" ] && [ "$(count hipinit)" = 0 ]; then ok "  ... on an RDNA3 card too: left out, hipinit 0"; else bad "software-only --list rdna3: rc=$RC hipinit=$(count hipinit) $OUT"; fi
+run_cli "${HIPONLY[@]}" "${R4[@]}" "${SO[@]}" -- gpu-burn --backend hip --seconds 1 --yes </dev/null
+if [ $RC = 2 ] && grep -q "no software renderer exists for HIP / CUDA" <<<"$OUT" && [ -n "$LOG" ] && [ "$(count hipinit)" = 0 ] && ! grep -q "ROCm compute has hung the GPU" <<<"$OUT"
+then ok "  ... gpu-burn --backend hip --yes: not started, exit 2, no question needed; hipinit 0"; else bad "software-only burn hip: rc=$RC hipinit=$(count hipinit) $(head -3 <<<"$OUT")"; fi
+run_cli "${ZENV[@]}" "${R4[@]}" "${SO[@]}" -- gpu-burn --backend cuda --seconds 1 --yes </dev/null
+if [ $RC = 2 ] && grep -q "no software renderer exists for HIP / CUDA" <<<"$OUT" && [ "$(zcount cuinit)" = 0 ]; then ok "  ... gpu-burn --backend cuda (ZLUDA) --yes: not started, exit 2; cuinit 0"; else bad "software-only burn zluda: rc=$RC cuinit=$(zcount cuinit) $(head -3 <<<"$OUT")"; fi
+run_cli "${HIPONLY[@]}" "${R4[@]}" "${SO[@]}" -- gpu-burn --backend auto --seconds 1 --yes --allow-rocm-rdna4 </dev/null
+if [ $RC = 2 ] && [ -n "$LOG" ] && [ "$(count hipinit)" = 0 ]; then ok "  ... gpu-burn --backend auto (no Vulkan here), even with --allow-rocm-rdna4: HIP not picked, hipinit 0, exit 2"; else bad "software-only auto: rc=$RC hipinit=$(count hipinit) $(head -3 <<<"$OUT")"; fi
 
 echo "== the GUI's ROCm pre-check is bounded (4.0, a FAKE runtime: a stalled OpenCL enumeration must not freeze the window)"
 if [ -x "$GUIBIN" ]; then

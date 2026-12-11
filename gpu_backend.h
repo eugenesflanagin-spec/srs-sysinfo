@@ -131,6 +131,10 @@ int gb_cuda_probe(gb_cuda_state *st, int recheck);
    only looks for the file (nothing is loaded), and only ZLUDA's libcuda / libnvrtc / libcublas are ever loaded
    (gpuburn_rt.c) */
 int gb_software_only(int so);
+/* 4.0 (fix round 5, I-2): in the test mode HIP and CUDA are never listed, picked or started - by GPU Burnin (gpuburn_list,
+   Auto, the run) and GPU Compute alike: no software renderer exists for them, and listing them would start hipInit / cuInit
+   (ZLUDA's cuInit is a hipInit) without the ROCm-on-RDNA4 choice. The reason the device list and the run give */
+#define GB_SOFTWARE_ONLY_NO_RT "left out - software renderers only (no software renderer exists for HIP / CUDA)"
 
 /* ---- 4.0: ROCm (HIP and OpenCL) on an RDNA4 card (owner, 2026-12-09; HIP since 2026-12-10) ----
    ROCm compute has hung the GPU on this kind of card (MES hang, MODE1 reset: the screen goes black for a moment, video memory is lost):

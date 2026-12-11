@@ -529,8 +529,10 @@ static int rt_available_x(int cuda, char *hint, size_t hn)
 static int rt_list_x(int cuda, gb_info *out, int max, char *why, size_t wn)
 {
     rt_api *r = &g_rt[cuda];
-    int n = 0, i, e, ver = 0, dver = 0;
+    int n = 0, i, e, ver = 0, dver = 0, any_r4 = 0;
     char eb[160], vr[48], vd[48];
+    /* (fix round 5, I-2) a second line behind every caller's gate: the test mode never starts HIP or CUDA, not even for a list */
+    if (gb_software_only(0)) { snprintf(why, wn, "%s", GB_SOFTWARE_ONLY_NO_RT); return -1; }
     if (!rt_bind(cuda)) { char mb[400]; snprintf(why, wn, "%s", r->lib ? "the runtime library is too old or damaged" : rt_missing(cuda, r->refused, mb, sizeof mb)); return -1; }
     if ((e = r->Init(0))) { snprintf(why, wn, "%s could not start: %s", cuda ? "CUDA" : "HIP", err_text(r, e, eb, sizeof eb)); return -1; }
     if ((e = r->DeviceGetCount(&n))) { snprintf(why, wn, "%s", err_text(r, e, eb, sizeof eb)); return -1; }
@@ -539,6 +541,10 @@ static int rt_list_x(int cuda, gb_info *out, int max, char *why, size_t wn)
     if (r->RuntimeGetVersion) r->RuntimeGetVersion(&ver);
     version_text(cuda, dver, vd, sizeof vd);
     version_text(cuda, ver ? ver : dver, vr, sizeof vr);
+    /* (fix round 5, I-1: one rule for all ROCm, as ROCm's OpenCL in gpuburn_cl.c) hipInit / ZLUDA's cuInit start ROCm on EVERY AMD card,
+       so with an RDNA4 card (or one that cannot be told) anywhere in the PC every HIP / ZLUDA device is marked: an allowed run then
+       carries the "used by the user's choice" report line, whichever card it tested. /sys only, read once for the whole list */
+    if (!cuda || r->zluda) any_r4 = gb_rocm_any_rdna4();
     for (i = 0; i < n && i < max; i++) {
         gb_info *o = &out[i];
         size_t mem = 0;
@@ -558,7 +564,7 @@ static int rt_list_x(int cuda, gb_info *out, int max, char *why, size_t wn)
         o->zluda = r->zluda;
         /* 4.0 (owner 2026-12-10): ROCm's HIP hung an RDNA4 card (MES hang, MODE1 reset) as ROCm's OpenCL had. HIP is ROCm, and ZLUDA's
            CUDA runs on HIP: such a device on an RDNA4 card (or one that cannot be told from it) is never opened before the user chose */
-        if (!cuda || r->zluda) o->rocm_rdna4 = gb_rocm_hip_rdna4(o->pci, o->device);
+        if (!cuda || r->zluda) o->rocm_rdna4 = any_r4 || gb_rocm_hip_rdna4(o->pci, o->device);
         o->has_lib = r->have_blas;
         o->fp16 = o->fp64 = 1;
         snprintf(o->runtime, sizeof o->runtime, "%s %s (driver %s)%s%s", cuda ? "CUDA" : "HIP", vr, vd,

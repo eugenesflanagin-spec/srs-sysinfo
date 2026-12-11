@@ -2828,6 +2828,7 @@ static int rocm_rdna4_listed(int autob, GtkWidget *win, swin *w);
 static int rocm_burn_check(int back, const char *pci, GtkWidget *win, swin *w)
 {
     (void)pci;   /* (fix round 3, F-1) HIP / ZLUDA start ROCm on every AMD card: any RDNA4 card in the PC counts, not only the picked one */
+    if (gb_software_only(0)) return 0;   /* (fix round 5, I-2) the test mode never starts HIP, CUDA or a real OpenCL device: nothing to ask (as the check child) */
     if (back == GB_HIP) return gb_rocm_any_rdna4();
     if (back == GB_CUDA) {   /* CUDA through ZLUDA runs on ROCm's HIP: the same question (gb_cuda_probe: dlopen only, no cuInit) */
         return gb_cuda_zluda() && gb_rocm_any_rdna4();
