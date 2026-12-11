@@ -356,16 +356,17 @@ static int rebuild(mcm *m)
 
 /* ---------- (n4) a wrapped kernel log, completed from the systemd journal ---------- */
 
-typedef struct { char *p; size_t len, cap; int n; } jtext;
+typedef struct { char *p; size_t len, cap; int n, oom; } jtext;
 
 static void jt_add(jtext *j, const char *line)
 {
     size_t l = strlen(line);
+    if (j->oom) return;
     if (j->len + l + 2 > j->cap) {
         size_t nc = j->cap ? j->cap * 2 : 65536;
         char *x;
         while (nc < j->len + l + 2) nc *= 2;
-        if (!(x = realloc(j->p, nc))) return;
+        if (!(x = realloc(j->p, nc))) { j->oom = 1; return; }   /* a dropped line: the gap is not filled (fix round 1, M-4) */
         j->p = x;
         j->cap = nc;
     }
@@ -392,102 +393,162 @@ static void journal_entry(jread *r, const char *json, long long before_us)
     if (us < 0) { if (mcm_wanted(msg)) r->untimed = 1; return; }
     if (us == 0) r->saw0 = 1;
     if (us > r->top) r->top = us;
+    /* (M-5) a line with the very same microsecond as the kernel log's oldest kept record is taken from the kernel log, never from
+       the journal: a machine-check line the ring dropped at exactly that microsecond (a burst right at the wrap) is not counted */
     if (us >= before_us || !mcm_wanted(msg)) return;   /* the kernel log still holds it (or it is no machine-check line) */
     snprintf(rec, sizeof rec, "%d,0,%lld,-;%s", prio >= 0 ? prio : 6, us, msg);   /* as a /dev/kmsg record: the same matching */
     jt_add(&r->keep, rec);
 }
 
-/* journalctl -k -b 0 -o json (or the test's stand-in), its lines read as they come; 1 = the journal filled the gap and its older
-   machine-check lines are in front of the kept text; 0 = it did not (m->cur.journal_why says why) */
-static int journal_fill(mcm *m)
+struct mcm_jr { int filled; jtext keep; char why[200]; };
+
+/* the journalctl to run: the absolute paths first (M-2); "" = none there (then the user's PATH is searched) */
+static const char *journalctl_path(void)
+{
+    if (access("/usr/bin/journalctl", X_OK) == 0) return "/usr/bin/journalctl";
+    if (access("/bin/journalctl", X_OK) == 0) return "/bin/journalctl";
+    return "";
+}
+
+mcm_jr *mcm_journal_read(long long before_us)
 {
     const char *argv[] = { "journalctl", "-k", "-b", "0", "-o", "json", "--no-pager", "-q",
                            "--output-fields=MESSAGE,PRIORITY,_SOURCE_MONOTONIC_TIMESTAMP", NULL };
-    const char *prog = "journalctl";
-    char *buf = NULL, *why = m->cur.journal_why;
-    size_t wn = sizeof m->cur.journal_why, cap = 1 << 16, used = 0, total = 0;
-    int pfd[2], st = 0, secs = MCM_JOURNAL_SECS, timed_out = 0, too_big = 0;
-    long long t0 = now_ms();
+    /* (M-1) a small fixed environment: no colours inside the JSON (SYSTEMD_COLORS=1 colours the keys), no pager, the C locale */
+    char pathv[600] = "PATH=/usr/bin:/bin";
+    char *envp[] = { pathv, "LC_ALL=C", "SYSTEMD_COLORS=0", "NO_COLOR=1", "SYSTEMD_PAGER=", "SYSTEMD_LESS=", NULL };
+    const char *prog;
+    char *buf = NULL, *why;
+    size_t wn, cap = 1 << 16, used = 0, total = 0;
+    int pfd[2], st = 0, secs = MCM_JOURNAL_SECS, timed_out = 0, too_big = 0, broken = 0, reaped = 0, search = 0;
+    long long t0 = now_ms(), deadline;
     jread r;
     pid_t pid;
+    mcm_jr *j = calloc(1, sizeof *j);
+    if (!j) return NULL;
+    why = j->why; wn = sizeof j->why;
     memset(&r, 0, sizeof r);
     r.top = -1;
+    prog = journalctl_path();
     if (testing()) {   /* a stand-in program only; the real journal is never read in a test */
         const char *h = getenv("SRS_TEST_CPUSEE_JOURNALCTL"), *ts = getenv("SRS_TEST_CPUSEE_JOURNAL_SECS");
-        if (!h || h[0] != '/') { snprintf(why, wn, "test mode: the systemd journal is never read"); return 0; }
+        if (!h || h[0] != '/') { snprintf(why, wn, "test mode: the systemd journal is never read"); return j; }
         prog = h;
         if (ts && atoi(ts) > 0) secs = atoi(ts);
     }
-    if (pipe2(pfd, O_CLOEXEC)) { snprintf(why, wn, "the systemd journal could not be read (%s)", strerror(errno)); return 0; }
+    if (!prog[0]) {   /* not in /usr/bin or /bin: the user's own PATH (it runs as the user either way) */
+        const char *up = getenv("PATH");
+        prog = "journalctl";
+        search = 1;
+        if (up && *up) snprintf(pathv, sizeof pathv, "PATH=%s", up);
+    }
+    deadline = t0 + (long long)secs * 1000;
+    if (pipe2(pfd, O_CLOEXEC)) { snprintf(why, wn, "the systemd journal could not be read (%s)", strerror(errno)); return j; }
     pid = fork();
-    if (pid < 0) { close(pfd[0]); close(pfd[1]); snprintf(why, wn, "the systemd journal could not be read (%s)", strerror(errno)); return 0; }
+    if (pid < 0) { close(pfd[0]); close(pfd[1]); snprintf(why, wn, "the systemd journal could not be read (%s)", strerror(errno)); return j; }
     if (!pid) {
-        int dn = open("/dev/null", O_RDWR);
+        int dn = open("/dev/null", O_RDWR | O_CLOEXEC);   /* (M-3) its own descriptor closes at exec; 0 and 2 are copies */
         dup2(pfd[1], 1);
         if (dn >= 0) { dup2(dn, 0); dup2(dn, 2); }
-        execvp(prog, (char *const *)argv);
+        if (search) execvpe(prog, (char *const *)argv, envp);
+        else execve(prog, (char *const *)argv, envp);
         _exit(127);
     }
     close(pfd[1]);
-    if (!(buf = malloc(cap))) { kill(pid, SIGKILL); close(pfd[0]); waitpid(pid, &st, 0); snprintf(why, wn, "out of memory"); return 0; }
-    buf[0] = 0;
-    for (;;) {
+    if (!(buf = malloc(cap))) broken = 1;
+    else buf[0] = 0;
+    while (buf) {
         struct pollfd pf = { pfd[0], POLLIN, 0 };
-        long long left = (long long)secs * 1000 - (now_ms() - t0);
+        long long left = deadline - now_ms();
         ssize_t l;
         int pr;
         if (left <= 0 || (pr = poll(&pf, 1, (int)left)) == 0) { timed_out = 1; break; }
-        if (pr < 0) { if (errno == EINTR) continue; break; }
+        if (pr < 0) { if (errno == EINTR) continue; broken = 1; break; }
         if (used + 4096 > cap) {
             char *x;
             if (cap >= (1u << 20)) used = 0;   /* one line over 1 MB: dropped (a kernel line is far shorter) */
-            else { cap *= 2; if (!(x = realloc(buf, cap))) break; buf = x; }
+            else { cap *= 2; if (!(x = realloc(buf, cap))) { broken = 1; break; } buf = x; }
         }
         l = read(pfd[0], buf + used, cap - used - 1);
         if (l < 0 && errno == EINTR) continue;
-        if (l <= 0) break;
+        if (l < 0) { broken = 1; break; }
+        if (l == 0) break;
         used += (size_t)l;
         total += (size_t)l;
         buf[used] = 0;
         {
             char *s = buf, *nl;
-            while ((nl = strchr(s, '\n'))) { *nl = 0; journal_entry(&r, s, m->first_us); s = nl + 1; }
+            while ((nl = strchr(s, '\n'))) { *nl = 0; journal_entry(&r, s, before_us); s = nl + 1; }
             used = strlen(s);
             memmove(buf, s, used + 1);
         }
         if (total > (64u << 20)) { too_big = 1; break; }
     }
-    if (timed_out || too_big) kill(pid, SIGKILL);   /* our own child, by its PID */
     close(pfd[0]);
     free(buf);
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-    if (WIFEXITED(st) && WEXITSTATUS(st) == 127) snprintf(why, wn, "there is no journalctl on this PC (not a systemd system?)");
+    /* (I-3) the child's whole life is bounded by the same deadline: after the end of its output it may not linger */
+    if (!timed_out && !too_big && !broken)
+        for (;;) {
+            pid_t w = waitpid(pid, &st, WNOHANG);
+            if (w == pid) { reaped = 1; break; }
+            if (w < 0 && errno != EINTR) { reaped = 1; st = 0; break; }
+            if (now_ms() >= deadline) { timed_out = 1; break; }
+            { struct timespec ts = { 0, 20 * 1000000L }; nanosleep(&ts, NULL); }
+        }
+    if (!reaped) {
+        kill(pid, SIGKILL);   /* our own child, by its PID */
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    }
+    if (!timed_out && !too_big && WIFEXITED(st) && WEXITSTATUS(st) == 127) snprintf(why, wn, "there is no journalctl on this PC (not a systemd system?)");
     else if (timed_out) snprintf(why, wn, "reading the systemd journal took longer than %d s and was stopped", secs);
     else if (too_big) snprintf(why, wn, "this boot's kernel lines in the systemd journal are more than 64 MB");
+    else if (broken || r.keep.oom) snprintf(why, wn, "the systemd journal could not be read to the end (out of memory or a read error)");
     else if (!r.entries) snprintf(why, wn, "the systemd journal gave no kernel lines of this boot (it may not keep them, or this user may not read them: that needs the systemd-journal or wheel group)");
     else if (r.untimed) snprintf(why, wn, "a machine-check line in the systemd journal has no kernel time stamp, so it cannot be placed");
     else if (!r.saw0) snprintf(why, wn, "the systemd journal does not reach back to the start of this boot either");
-    else if (r.top < m->first_us) snprintf(why, wn, "the systemd journal does not reach the kernel log's oldest line");
-    else {   /* filled: the journal's older machine-check lines go in front of the kept ones */
-        if (r.keep.n) {
-            size_t nl = r.keep.len + m->len;
-            char *x = malloc(nl + 1);
-            if (!x) { free(r.keep.p); snprintf(why, wn, "out of memory"); return 0; }
-            memcpy(x, r.keep.p, r.keep.len);
-            if (m->len) memcpy(x + r.keep.len, m->text, m->len);
-            x[nl] = 0;
-            free(m->text);
-            m->text = x;
-            m->len = nl;
-            m->cap = nl + 1;
-            m->nlines += r.keep.n;
-        }
-        free(r.keep.p);
-        why[0] = 0;
-        return 1;
-    }
+    else if (r.top < before_us) snprintf(why, wn, "the systemd journal does not reach the kernel log's oldest line");
+    else { j->filled = 1; j->keep = r.keep; return j; }
     free(r.keep.p);
-    return 0;
+    return j;
+}
+
+void mcm_journal_free(mcm_jr *j) { if (j) { free(j->keep.p); free(j); } }
+
+long long mcm_first_us(const mcm *m) { return m ? m->first_us : -1; }
+int mcm_wants_journal(const mcm *m) { return m && m->cur.checked && m->cur.wrapped && m->first_us >= 0 && !m->cur.journal; }
+
+int mcm_journal_apply(mcm *m, mcm_jr *j, mcm_counts *out)
+{
+    int ok = 0;
+    if (!m) { mcm_journal_free(j); return 0; }
+    if (!j) snprintf(m->cur.journal_why, sizeof m->cur.journal_why, "out of memory");
+    else if (!j->filled) snprintf(m->cur.journal_why, sizeof m->cur.journal_why, "%s", j->why);
+    else {   /* filled: the journal's older machine-check lines go in front of the kept ones */
+        size_t nl = j->keep.len + m->len;
+        char *x = j->keep.n ? malloc(nl + 1) : NULL;
+        if (j->keep.n && !x) snprintf(m->cur.journal_why, sizeof m->cur.journal_why, "out of memory");
+        else {
+            if (x) {
+                memcpy(x, j->keep.p, j->keep.len);
+                if (m->len) memcpy(x + j->keep.len, m->text, m->len);
+                x[nl] = 0;
+                free(m->text);
+                m->text = x;
+                m->len = nl;
+                m->cap = nl + 1;
+                m->nlines += j->keep.n;
+            }
+            m->cur.journal_why[0] = 0;
+            m->cur.wrapped = 0;
+            m->cur.journal = 1;
+            ok = 1;
+        }
+    }
+    mcm_journal_free(j);
+    m->prev_n = rebuild(m);   /* the counts from the whole kept text again (never added to) */
+    m->cur.lost = m->lost;
+    if (out) *out = m->cur;
+    return ok;
 }
 
 mcm *mcm_open(const ct_core *c, int n, mcm_counts *out) { return mcm_open_opts(c, n, out, 0); }
@@ -546,10 +607,8 @@ mcm *mcm_open_opts(const ct_core *c, int n, mcm_counts *out, int flags)
     }
     m->cur.checked = 1;
     read_log(m);
-    if (m->cur.wrapped && (flags & MCM_OPEN_JOURNAL) && m->first_us >= 0 && journal_fill(m)) {   /* (n4) the gap filled: since boot */
-        m->cur.wrapped = 0;
-        m->cur.journal = 1;
-    }
+    if ((flags & MCM_OPEN_JOURNAL) && mcm_wants_journal(m))   /* (n4) the gap filled from the journal: since boot */
+        mcm_journal_apply(m, mcm_journal_read(m->first_us), NULL);
     m->prev_n = rebuild(m);   /* at open: everything since the oldest record (and, n4, the journal's older lines) */
     m->dirty = 0;
     m->cur.lost = m->lost;
@@ -623,7 +682,8 @@ void mcm_render(srs_out *o, const mcm_counts *k)
         return;
     }
     if (k->wrapped) {
-        if (k->journal_why[0]) snprintf(b, sizeof b, "since the oldest kernel line still kept (the kernel log has wrapped: earlier lines are gone, and %s)", k->journal_why);
+        if (k->journal_pending) snprintf(b, sizeof b, "since the oldest kernel line still kept, for now (the kernel log has wrapped; this boot's older lines are being read from the systemd journal...)");
+        else if (k->journal_why[0]) snprintf(b, sizeof b, "since the oldest kernel line still kept (the kernel log has wrapped: earlier lines are gone, and %s)", k->journal_why);
         else snprintf(b, sizeof b, "since the oldest kernel line still kept (the kernel log has wrapped: earlier lines are gone)");
         so_kv(o, "Counted", C_ORANGE, b);
     } else if (k->journal && !k->trimmed)   /* (n4) which source: the kernel log, and the journal for what it no longer holds */
