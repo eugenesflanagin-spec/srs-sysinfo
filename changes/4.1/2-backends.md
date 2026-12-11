@@ -22,8 +22,9 @@ GPU Compute's ROCm / HIP, CUDA (also through ZLUDA) and OpenCL back ends (4.1): 
   offers nothing for the card: "not available: hipBLASLt has no algorithm for this FP16 matrix multiply on this card".
 - **"FP16 library" line under the ROCm / HIP and CUDA (ZLUDA) columns** when the FP16 vendor library has no matrix-unit kernels
   for the card. SRS reads only the names of rocBLAS's kernel files and the kernel names listed in them - no GPU, no library
-  loaded for it - and writes the line only when every FP16 file for the card is one of rocBLAS's generic "fallback" files and
-  none of their kernels uses the matrix units. On the author's PC (rocBLAS of ROCm 7 on Arch, RX 9070 XT): 91 FP16 kernels for
+  loaded for it; the card's id (gfx1201 ...) is the one ROCm itself uses, from the kernel's KFD topology in /sys - and writes the
+  line only when every FP16 file for the card is one of rocBLAS's generic "fallback" files and
+  none of their kernels uses the matrix units. On the author's PC (rocBLAS 10.2 and hipBLASLt 10.2 as Arch packages them, RX 9070 XT): 91 FP16 kernels for
   gfx1201, none with matrix units; hipBLASLt has 4,363 matrix-unit FP16 kernels for gfx1201. The line says only that, never why.
 - For developers: `tools/gpu-isa-check.sh [gfx1201]` compiles SRS's own HIP and OpenCL kernel text offline with ROCm's clang
   (no GPU, no runtime) and checks it, and that the FP16 chain is packed; `make cuda-ptx` now also writes the FP16 module
@@ -63,7 +64,7 @@ Exact texts (cell reasons; `GB_*` from gpu_backend.h / gpu_libscan.h where agree
 ### USER-GUIDE.md section 9.19 GPU Compute - suggested additions
 
 - Under the FP16 chain row: on ROCm / HIP and OpenCL SRS compiles the FP16 code on your PC; on CUDA it is built in for cards of
-  compute capability 5.3 and newer (NVIDIA desktop cards from the GTX 10 series on; ZLUDA reports 8.5). A driver
+  compute capability 5.3 and newer (NVIDIA desktop cards from the GTX 10 series on - verify before quoting; ZLUDA reports 8.5). A driver
   without FP16 shows "not available" with the reason in that one cell; the other rows run as before.
 - Under the matrix-unit row: the library is hipBLASLt (ROCm / HIP) or cuBLASLt (CUDA). Under ZLUDA the CUDA column's cuBLASLt
   runs on hipBLASLt, and its cuBLAS (the "vendor library" rows) on rocBLAS.
