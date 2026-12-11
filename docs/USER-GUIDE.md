@@ -6904,8 +6904,8 @@ window's Profiles tab only on made-up hardware (the details are under **Tested o
 CO Search included: you and the administrator accept the new text once. The administrator's acceptance lives in
 `/etc/srs-burner/cpu.conf`, a file of its own, so SRS 3.2.0 keeps trusting its older files. The command line shows and accepts it with
 `sysreport-search cpu-tune agree` (the same agreement as `co-search agree`). The agreement's text is long: on a screen too low for all
-of it (a 1080-pixel screen or smaller) the text scrolls, with a scroll bar, the mouse wheel or Page Up / Page Down, and the tick box,
-the I ACCEPT field and the buttons stay below it, always in view (4.0.1; in 4.0.0 the window was taller than such a screen).
+of it (often a 1080-pixel one, depending on the font) the text scrolls, with a scroll bar, the mouse wheel or Page Up / Page Down, and the
+tick box, the I ACCEPT field and the buttons stay below it, always in view (4.0.1; in 4.0.0 the window could be taller than the screen).
 
 **The bounds.** Every value is checked by the service, never only by the window.
 
