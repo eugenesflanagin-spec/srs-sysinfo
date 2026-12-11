@@ -3704,7 +3704,8 @@ static int gpucmp_run_child_once(benchjob *j, const gpucmp_cfg *c, int rchoice, 
 }
 
 /* 4.0 (owner): ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU. The question, from any thread: 1 = Carry on anyway, 0 = Skip
-   ROCm on this card. Tests: SRS_TEST_ROCM_ANSWER=allow|skip answers without a window (a dialog would wait for ever) */
+   ROCm on this card. Tests: SRS_TEST_ROCM_ANSWER=allow|skip answers without a window (a dialog would wait for ever), only with
+   SRS_TESTING=1 like the other test hooks (release check N7) */
 typedef struct { GMutex mu; GCond cv; int done, carry; } rocm_ask;
 static GtkWidget *rocm_dialog_new(void)   /* the question's dialog (also built alone by srs-gui --test-rocm-dialog) */
 {
@@ -3736,7 +3737,7 @@ static gboolean rocm_ask_idle(gpointer p)
 }
 static int rocm_ask_user(void)
 {
-    const char *t = getenv("SRS_TEST_ROCM_ANSWER");
+    const char *tm = getenv("SRS_TESTING"), *t = tm && !strcmp(tm, "1") ? getenv("SRS_TEST_ROCM_ANSWER") : NULL;
     rocm_ask a;
     if (t && *t) return !strcmp(t, "allow");
     memset(&a, 0, sizeof a);
