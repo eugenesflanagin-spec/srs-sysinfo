@@ -581,7 +581,7 @@ card (the memory clock is put back as it was: a search never lowers it); then th
     pkexec /usr/lib/srs/srs-burnerd --remove                      switches it off again
     pkexec /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=V   (4.0) accepts the CPU Curve Optimizer agreement (V from
                                                                         `srs-burnerd --cpu-agreement-version`); it switches nothing off
-                                                                        (version 2, a draft text until approved, also covers the CPU limits, boost and profiles;
+                                                                        (version 2, the current text, also covers the CPU limits, boost and profiles;
                                                                         a version 1 acceptance no longer unlocks any CPU change)
     pkexec /usr/lib/srs/srs-burnerd --set-limit cpu-ppt-max=W | cpu-tdc-max=A | cpu-edc-max=A | cpu-tctl-max=C   (4.0) the highest PBO limits it sets (`cpu.conf`);
                                                                         above the default needs --i-accept-the-risk, lower needs nothing
@@ -747,7 +747,7 @@ reads every core back after every set. The client names only "Core N" and a valu
 value is never written; this CO path never sends the all-core message (0x07), anything on MP1 or HSMP, or any message
 but 0xD5 / 0x06 (its never-list is checked first on every send); it records every set first, stops at any mismatch and puts
 the start values back, by itself when the window sends no heartbeat for 20 seconds. The CO Search's write is only 0xD5 / 0x06.
-**CPU Tuning's live changes** (4.0) go through the same CPU session and need the CPU agreement version 2 (a draft until approved; a version 1 acceptance
+**CPU Tuning's live changes** (4.0) go through the same CPU session and need the CPU agreement version 2 (the current text; a version 1 acceptance
 unlocks nothing): the manual CO (the same 0x06, never above 0), the PBO limits (one RSMU message each, 0x56 to 0x59 for PPT, TDC, EDC and
 Tctl, read back from the PM table; no SMU "get" message) and boost, the energy preference and a core's highest clock (the kernel's own
 cpufreq files, with a block of `ReadWritePaths=` in the unit; no capability). Never sent, and no code path for it: an all-core CO, a PBO scalar,
