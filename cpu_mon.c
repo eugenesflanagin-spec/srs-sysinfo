@@ -336,7 +336,7 @@ static void cell_state(const cpm_sample *s, int cpmc, int k, char *b, size_t n)
     switch (s->pm.chave[cpmc][k]) {
     case CPM_OK:
         v = s->pm.c[cpmc][k];
-        if (cpmc == CPMC_CLK_EFF) {
+        if (cpmc == CPMC_CLK_EFF || cpmc == CPMC_CLK_REQ) {
             double m = cpm_core_mhz(s, cpmc, k);
             if (m < 0) snprintf(b, n, "resting (0)"); else snprintf(b, n, "%.0f MHz", m);
         } else if (cpmc == CPMC_VOLT) snprintf(b, n, "%.3f V", v);
@@ -349,10 +349,36 @@ static void cell_state(const cpm_sample *s, int cpmc, int k, char *b, size_t n)
     }
 }
 
+int cpm_percore_shown(const cpm_sample *s, int pcol)
+{
+    int k, n;
+    /* per-core power and C0: no PM table SRS knows has a checked place for them, so no core ever has a value */
+    if (pcol != CPM_PCOL_REQ || !s || !s->pm_ok) return 0;
+    n = s->ncore < CPM_MAXC ? s->ncore : CPM_MAXC;
+    for (k = 0; k < n; k++) if (s->pm.chave[CPMC_CLK_REQ][k] == CPM_OK) return 1;
+    return 0;
+}
+
+void cpm_percore_hidden(const cpm_sample *s, char *b, size_t n)
+{
+    int req = cpm_percore_shown(s, CPM_PCOL_REQ), pw = cpm_percore_shown(s, CPM_PCOL_POWER), c0 = cpm_percore_shown(s, CPM_PCOL_C0);
+    b[0] = 0;
+    if (!pw || !c0)   /* (today always both) no PM table SRS knows has a checked place for them */
+        snprintf(b, n, "%s not shown: no core has a value for %s (no PM table SRS knows has a checked place for %s yet).",
+                 !pw && !c0 ? "Per-core power and C0 are" : !pw ? "Per-core power is" : "C0 is", !pw && !c0 ? "them" : "it", !pw && !c0 ? "them" : "it");
+    if (!req) {
+        size_t l = strlen(b);
+        snprintf(b + l, n - l, "%sThe requested clock is not shown: no core has a value for it in this reading%s.", l ? " " : "",
+                 s && s->pm_ok ? "" : " (the PM table was not read)");
+    }
+}
+
 void cpm_render_monitor(struct srs_out *o, const cpm_sample *s, const struct cs_read_s *co)
 {
-    static const int tabs[] = { 130, 230, 360, 450, 560, 640, 700, 800, 880 };
-    int i, nf, withco = co && co->state == COS_OK;
+    /* the per-core table's columns and their widths (pixels; text = 1 column a 7 px): Power, C0 and Requested only when a core has
+       a value for them (n2), CO only with a CO read; the tab stops follow the columns that are shown */
+    static const int width[10] = { 130, 100, 130, 90, 110, 80, 60, 100, 80, 0 };
+    int i, nf, withco = co && co->state == COS_OK, col[10], ncol = 0, tabs[10], x = 0, req = cpm_percore_shown(s, CPM_PCOL_REQ);
     char b[256];
     const cpm_field *f;
     so_siv_header(o, "CPU Monitor");
@@ -374,28 +400,42 @@ void cpm_render_monitor(struct srs_out *o, const cpm_sample *s, const struct cs_
     so_par(o);
     so_b(o, C_VALUE, "Per core");
     so_par(o);
-    so_tabs(o, tabs, 9);
+    for (i = 0; i < 10; i++) {
+        if (i == 5 && !cpm_percore_shown(s, CPM_PCOL_POWER)) continue;
+        if (i == 6 && !cpm_percore_shown(s, CPM_PCOL_C0)) continue;
+        if (i == 7 && !req) continue;
+        if (i == 9 && !withco) continue;
+        col[ncol++] = i;
+    }
+    for (i = 0; i + 1 < ncol; i++) { x += width[col[i]]; tabs[i] = x; }
+    so_tabs(o, tabs, ncol - 1);
     {
-        const char *h[10] = { "Core", "Clock now (cpufreq)", "Effective (SMU)", "Voltage", "Temperature", "Power", "C0", "Requested", "Rank", "CO" };
-        so_row(o, withco ? 10 : 9, h, (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL });
+        static const char *const h[10] = { "Core", "Clock now (cpufreq)", "Effective (SMU)", "Voltage", "Temperature", "Power", "C0", "Requested", "Rank", "CO" };
+        const char *cells[10];
+        int cl[10];
+        for (i = 0; i < ncol; i++) { cells[i] = h[col[i]]; cl[i] = C_LABEL; }
+        so_row(o, ncol, cells, cl);
     }
     for (i = 0; i < s->ncore; i++) {
+        static const int color[10] = { C_LABEL, C_BLACK, C_BLACK, C_BLACK, C_BLACK, C_GRAY, C_GRAY, C_BLACK, C_ORANGE, C_BLACK };
         char c[10][110];
         const char *cells[10];
-        int j, coval;
+        int j, coval, cl[10];
         snprintf(c[0], sizeof c[0], "Core %d (CPU %d)", s->core[i], s->cpu0[i]);
         if (s->cur_mhz[i] >= 0) snprintf(c[1], sizeof c[1], "%d MHz", s->cur_mhz[i]); else snprintf(c[1], sizeof c[1], "-");
         cell_state(s, CPMC_CLK_EFF, i, c[2], sizeof c[2]);
         cell_state(s, CPMC_VOLT, i, c[3], sizeof c[3]);
         cell_state(s, CPMC_TEMP, i, c[4], sizeof c[4]);
-        snprintf(c[5], sizeof c[5], "%s", S_UNMAPPED);   /* per-core power, C0 and the requested clock have no checked place in the table */
+        snprintf(c[5], sizeof c[5], "%s", S_UNMAPPED);   /* per-core power and C0 have no checked place in the table (never shown today) */
         snprintf(c[6], sizeof c[6], "%s", S_UNMAPPED);
-        snprintf(c[7], sizeof c[7], "%s", S_UNMAPPED);
+        cell_state(s, CPMC_CLK_REQ, i, c[7], sizeof c[7]);   /* clk_req = 317+i (C-1), as the CPU Tuning window's Per core table shows it */
         if (s->rank[i] >= 0) snprintf(c[8], sizeof c[8], "%d", s->rank[i]); else snprintf(c[8], sizeof c[8], "-");
         if (withco && cs_co_of(co, s->core[i], &coval)) snprintf(c[9], sizeof c[9], "%d", coval); else snprintf(c[9], sizeof c[9], "-");
-        for (j = 0; j < 10; j++) cells[j] = c[j];
-        so_row(o, withco ? 10 : 9, cells, (const int[]){ C_LABEL, C_BLACK, C_BLACK, C_BLACK, C_BLACK, C_GRAY, C_GRAY, C_GRAY, C_ORANGE, C_BLACK });
+        for (j = 0; j < ncol; j++) { cells[j] = c[col[j]]; cl[j] = color[col[j]]; }
+        so_row(o, ncol, cells, cl);
     }
+    cpm_percore_hidden(s, b, sizeof b);
+    if (b[0]) so_note(o, b);
     so_par(o);
     so_b(o, C_VALUE, "From the SMU PM table");
     so_par(o);
@@ -413,8 +453,11 @@ void cpm_render_monitor(struct srs_out *o, const cpm_sample *s, const struct cs_
                "reading)\" is a second Tctl reading, from the SMU itself and read at a different moment (and about 1.5 °C lower even "
                "at the same moment), so the two temperatures can differ. A field marked \"not checked on a real CPU yet\" has not "
                "been compared with real hardware; \"not read\" means SRS will not show it until it has been.");
-    so_note(o, "Clocks: cpufreq's current clock is measured (APERF/MPERF x the TSC rate) and already includes the base clock. "
-               "The SMU's requested clock is worked out at a 100 MHz base clock (checked on a Ryzen 7 7800X3D), so it is multiplied by the measured base clock (eCLK); the SMU's effective clock is measured and already real MHz.");
+    /* (n3) only the clocks that are shown are explained: the effective clock with a PM table, the requested clock with its column */
+    snprintf(b, sizeof b, "Clocks: cpufreq's current clock is measured (APERF/MPERF x the TSC rate) and already includes the base clock%s",
+             s->pm_ok ? "; the SMU's effective clock is measured too and is already real MHz." : ".");
+    so_note(o, b);
+    if (req) so_note(o, "The SMU's requested clock is worked out at a 100 MHz base clock (checked on a Ryzen 7 7800X3D), so it is multiplied by the measured base clock (eCLK).");
 }
 
 /* ---------------------------------------------------------------- JSON */

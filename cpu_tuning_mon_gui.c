@@ -40,6 +40,7 @@ static const char *const tile_cap[T_N] = { "Package power (PPT)", "Current (TDC)
 static const char *const tile_key[T_N] = { "PPT", "TDC", "EDC", "THM", "VCORE", "SoC", "FCLK/UCLK/MCLK", "eCLK" };
 
 enum { PC_CORE, PC_EFF, PC_REQ, PC_VOLT, PC_TEMP, PC_POWER, PC_C0, PC_CO, PC_RANK, PC_THR, PC_N };
+#define PC_CAPTION "Grey = not checked on a real CPU yet. \xE2\x98\x85 = the preferred core (the highest CPPC rank). Click a heading to sort."
 static const char *const pc_title[PC_N] = { "Core", "Effective clock", "Requested clock", "Voltage", "Temperature", "Power", "C0 %", "CO", "CPPC rank", "Threads" };
 
 typedef struct { cs_read r; char writer[64]; ctw_thr *thr; } co_job;
@@ -70,6 +71,7 @@ static struct {
     /* Per core */
     GtkListStore *store;
     GtkWidget *view, *co_btn, *co_line, *caption;
+    GtkTreeViewColumn *pcol[PC_N];             /* (n2) Requested, Power and C0 are shown only while a core has a value for them */
     cs_read co;
     char co_note[200];
     int co_busy, co_asked;
@@ -599,7 +601,8 @@ static gboolean pc_tooltip(GtkWidget *w, gint x, gint y, gboolean kb, GtkTooltip
     m = gtk_tree_view_get_model(GTK_TREE_VIEW(w));
     if (gtk_tree_model_get_iter(m, &it, p)) {
         gtk_tree_model_get(m, &it, col, &v, -1);
-        if (v && !strcmp(v, "-") && (col == PC_REQ || col == PC_POWER || col == PC_C0)) { gtk_tooltip_set_text(tip, "not mapped for this PM table"); ok = TRUE; }
+        if (v && !strcmp(v, "-") && col == PC_REQ) { gtk_tooltip_set_text(tip, "not read for this core in this reading"); ok = TRUE; }
+        else if (v && !strcmp(v, "-") && (col == PC_POWER || col == PC_C0)) { gtk_tooltip_set_text(tip, "not mapped for this PM table"); ok = TRUE; }
         else if (col == PC_CO) {
             char line[300];
             cs_line(&CO.co, line, sizeof line);
@@ -664,6 +667,8 @@ GtkWidget *ctwm_percore_page(void)
         gtk_tree_view_column_set_resizable(c, TRUE);
         gtk_tree_view_column_set_sort_column_id(c, i);
         gtk_tree_view_append_column(GTK_TREE_VIEW(M.view), c);
+        M.pcol[i] = c;
+        if (i == PC_REQ || i == PC_POWER || i == PC_C0) gtk_tree_view_column_set_visible(c, FALSE);   /* until a reading has a value for them */
         gtk_tree_sortable_set_sort_func(GTK_TREE_SORTABLE(M.store), i, sort_cmp, GINT_TO_POINTER(i), NULL);
     }
     gtk_widget_set_has_tooltip(M.view, TRUE);
@@ -674,8 +679,7 @@ GtkWidget *ctwm_percore_page(void)
     gtk_widget_set_vexpand(sc, TRUE);
     gtk_widget_set_size_request(sc, 300, 200);
     gtk_box_pack_start(GTK_BOX(box), sc, TRUE, TRUE, 0);
-    M.caption = lbl("A \"-\" means not mapped for this PM table: per-core power and C0 have no checked place in it yet. "
-                    "Grey = not checked on a real CPU yet. \xE2\x98\x85 = the preferred core (the highest CPPC rank). Click a heading to sort.", "dim-label");
+    M.caption = lbl(PC_CAPTION, "dim-label");
     gtk_label_set_line_wrap(GTK_LABEL(M.caption), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(M.caption), 100);
     gtk_box_pack_start(GTK_BOX(box), M.caption, FALSE, FALSE, 0);
@@ -695,6 +699,19 @@ GtkWidget *ctwm_percore_page(void)
     M.nrows = 0;
     co_line_show();
     return box;
+}
+
+/* (n2) Requested, Power and C0 only while a core has a value for them (cpu_mon.c's one rule, cpm_percore_shown), and the caption says
+   which are left out and why */
+static void percore_columns(const cpm_sample *s)
+{
+    char hid[300], cap[600];
+    if (M.pcol[PC_REQ]) gtk_tree_view_column_set_visible(M.pcol[PC_REQ], cpm_percore_shown(s, CPM_PCOL_REQ));
+    if (M.pcol[PC_POWER]) gtk_tree_view_column_set_visible(M.pcol[PC_POWER], cpm_percore_shown(s, CPM_PCOL_POWER));
+    if (M.pcol[PC_C0]) gtk_tree_view_column_set_visible(M.pcol[PC_C0], cpm_percore_shown(s, CPM_PCOL_C0));
+    cpm_percore_hidden(s, hid, sizeof hid);
+    snprintf(cap, sizeof cap, "%s%s%s", hid, hid[0] ? " " : "", PC_CAPTION);
+    if (M.caption) gtk_label_set_text(GTK_LABEL(M.caption), cap);
 }
 
 static void core_cells(const cpm_sample *s, int i, char t[PC_N][120], const char *g[PC_N])
@@ -740,6 +757,7 @@ static void percore_update(const cpm_sample *s)
     GtkTreeIter it;
     int i, j;
     if (!M.store) return;
+    percore_columns(s);
     if (M.nrows != s->ncore) {   /* the core count changed (first sample): rebuild */
         gtk_list_store_clear(M.store);
         for (i = 0; i < s->ncore; i++) { gtk_list_store_append(M.store, &it); gtk_list_store_set(M.store, &it, PC_N * 2, i, -1); }
@@ -905,14 +923,17 @@ void ctwm_dump(FILE *f)
     if (!M.store) { fprintf(f, "rows: 0\n"); return; }
     n = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(M.store), NULL);
     fprintf(f, "rows: %d\ncolumns:", n);
-    for (i = 0; i < PC_N; i++) fprintf(f, " [%s]", pc_title[i]);
+    for (i = 0; i < PC_N; i++) if (!M.pcol[i] || gtk_tree_view_column_get_visible(M.pcol[i])) fprintf(f, " [%s]", pc_title[i]);   /* (n2) the columns shown */
     fprintf(f, "\n");
     for (i = 0; i < n && gtk_tree_model_iter_nth_child(GTK_TREE_MODEL(M.store), &it, NULL, i); i++) {
+        int first = 1;
         fprintf(f, "row %d:", i);
         for (j = 0; j < PC_N; j++) {
             char *v = NULL, *g = NULL;
+            if (M.pcol[j] && !gtk_tree_view_column_get_visible(M.pcol[j])) continue;   /* a hidden column's cells are not on screen */
             gtk_tree_model_get(GTK_TREE_MODEL(M.store), &it, j, &v, PC_N + j, &g, -1);
-            fprintf(f, "%s %s%s", j ? " |" : "", v ? v : "", g ? "~" : "");
+            fprintf(f, "%s %s%s", first ? "" : " |", v ? v : "", g ? "~" : "");
+            first = 0;
             g_free(v);
             g_free(g);
         }

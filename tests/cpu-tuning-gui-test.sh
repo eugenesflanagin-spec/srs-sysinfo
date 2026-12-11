@@ -12,7 +12,8 @@
 #     deferred" from an empty log, green only then
 #   - t_ctw_reasons: no driver: the cure sentence and no number; a restricted kernel log: "not checked", never green; test mode
 #     without SRS_RSMU_DIR: "test mode: the real CPU is never read" and no BLOCKED line in the fake log (fake-sysfs.so)
-#   - Per core: 2 rows; the CO column "needs the ryzen_smu driver"; the star on the best CPPC rank; "-" with "not mapped for this PM table"
+#   - Per core: 2 rows; the CO column "needs the ryzen_smu driver"; the star on the best CPPC rank; (4.0.1, owner note n2) Power and C0 %
+#     left out (no core has a value; the caption says so); the Requested clock column shown when one core has a value, left out when none has
 #   - no sampling while the window is hidden or paused; closing the window stops the sampler
 #   - Copy report and Guide; closing SRS: the ec_sys question only with the made-up marker (No runs nothing, Yes runs the stand-in
 #     fake-pkexec.sh with srs-root --ec-sys unload); without the marker no question
@@ -147,13 +148,14 @@ has "$TMP/o1" "chart: n=$n ppt=55.5 " "  ... the PPT (confirmed at C-1) is on th
 s1=$(val "$TMP/o1" samples); [ -n "$s1" ] && [ "$s1" -ge 2 ] && ok "the window sampled $s1 times in 2.6 s (once a second)" || bad "samples: '$s1'"
 has "$TMP/o2" "current tab: 1" "the Per core tab"
 has "$TMP/o2" "rows: 2" "Per core: 2 rows on the 2 x 2 made-up topology"
-has "$TMP/o2" "columns: [Core] [Effective clock] [Requested clock] [Voltage] [Temperature] [Power] [C0 %] [CO] [CPPC rank] [Threads]" "Per core: the columns"
+has "$TMP/o2" "columns: [Core] [Effective clock] [Requested clock] [Voltage] [Temperature] [CO] [CPPC rank] [Threads]" "Per core: the columns (4.0.1, n2: Power and C0 % are left out, no core has a value for them)"
 grep -qE '^row [01]: Core 0 \| 4[34][0-9][0-9] MHz \| 4[34][0-9][0-9] MHz \| 1\.301 V \| 40\.5 ' "$TMP/o2" && ok "  ... core 0: the SMU effective clock (index 325: 4.325 GHz x this PC's eCLK ratio, about 4.4 GHz) and the requested clock (317, clk_req, 4.317 GHz x the ratio), voltage 1.301 V, temperature 40.5" || { bad "core 0's row"; grep '^row' "$TMP/o2"; }
 grep -E '^row [01]: Core 0 ' "$TMP/o2" | grep -q "needs the ryzen_smu driver" && ok "  ... the CO column: needs the ryzen_smu driver (the made-up root has none)" || { bad "the CO column"; grep '^row' "$TMP/o2"; }
 grep -E '^row [01]: Core 1 ' "$TMP/o2" | grep -qF "★ 236" && ok "  ... the star on the best CPPC rank (core 1, 236)" || { bad "the star"; grep '^row' "$TMP/o2"; }
 grep -E '^row [01]: Core 0 ' "$TMP/o2" | grep -qF "★" && bad "  ... core 0 is starred" || ok "  ... core 0 (rank 196) is not starred"
 grep -E '^row [01]: Core 0 ' "$TMP/o2" | grep -q "| 0,2$" && ok "  ... the threads of core 0: 0,2" || bad "the threads"
-has "$TMP/o2" "not mapped for this PM table" "Per core says what a \"-\" means: not mapped for this PM table (power and C0)"
+has "$TMP/o2" "caption: Per-core power and C0 are not shown: no core has a value for them (no PM table SRS knows has a checked place for them yet)." "Per core says which columns are left out and why (n2)"
+hasnt "$TMP/o2" "The requested clock is not shown" "  ... the requested clock is shown (both cores have one), so the caption does not say it is left out"
 has "$L" "script: quit" "the script closed the window and SRS"
 grep -q "SRS-TEST: cpu tuning sampler stopped" "$TMP/gui-open.out" && ok "closing the window stopped the sampler (the SRS-TEST line)" || bad "no 'sampler stopped' line"
 
@@ -193,6 +195,31 @@ t=$(val "$TMP/c2" "copied-held")
 case "$t" in "Held back by"*"Not held by a power, current or temperature limit"*) ok "Copy report: the same rule (I-4): $t";; *) bad "Copy report's Held back by line: '$t'";; esac
 grep -qE '^chart: n=[0-9]+ ppt=55\.5 ' "$TMP/c1" && ok "  ... with the confirmed PPT (55.5 W) on it" || bad "the chart's PPT: $(grep '^chart' "$TMP/c1")"
 
+echo "== (4.0.1, owner note n2) the Requested clock column: shown when one core has a value, left out when none has"
+for v in one none; do
+    rm -rf "$TMP/pm-$v"; cp -r "$TMP/pm" "$TMP/pm-$v"
+    python3 -I - "$TMP/pm-$v/pm_table" "$v" <<'PY'
+import struct, sys
+f = open(sys.argv[1], "r+b")
+f.seek(317 * 4); f.write(struct.pack("<f", 99.0))                          # core 0's requested clock: out of range (no value)
+if sys.argv[2] == "none": f.seek(318 * 4); f.write(struct.pack("<f", 99.0))  # ... and core 1's
+f.close()
+PY
+    gui "req$v" "$GUI" "wait 1800
+tab 1
+wait 700
+dump
+quit" SRS_RSMU_DIR=$TMP/pm-$v
+    sect "$TMP/gui-req$v.log" 1 >"$TMP/q-$v"
+done
+has "$TMP/q-one" "columns: [Core] [Effective clock] [Requested clock] [Voltage]" "one core with a requested clock: the Requested clock column is shown"
+grep -E '^row [01]: Core 0 ' "$TMP/q-one" | grep -qE '^row [01]: Core 0 \| [^|]+ \| -~ \| ' && ok "  ... core 0 (no value) shows \"-\" in it" || { bad "core 0's Requested cell"; grep '^row' "$TMP/q-one"; }
+grep -E '^row [01]: Core 1 ' "$TMP/q-one" | grep -qE '^row [01]: Core 1 \| [^|]+ \| [0-9]+ MHz \| ' && ok "  ... core 1 shows its requested clock" || { bad "core 1's Requested cell"; grep '^row' "$TMP/q-one"; }
+hasnt "$TMP/q-one" "The requested clock is not shown" "  ... and the caption does not say it is left out"
+hasnt "$TMP/q-none" "[Requested clock]" "no core with a requested clock: the column is left out"
+has "$TMP/q-none" "columns: [Core] [Effective clock] [Voltage] [Temperature] [CO] [CPPC rank] [Threads]" "  ... the columns shown"
+has "$TMP/q-none" "The requested clock is not shown: no core has a value for it in this reading." "  ... and the caption says so"
+
 echo "== t_ctw_reasons: no driver, a restricted kernel log, test mode without SRS_RSMU_DIR"
 gui nodrv "$GUI" "wait 1800
 dump
@@ -203,6 +230,8 @@ hasnt "$TMP/n1" "1.271" "  ... and no number"
 hasnt "$TMP/n1" " W of " "  ... no limit number either"
 t=$(val "$TMP/n1" "tile PPT"); [ "$t" = "not read" ] && ok "  ... the limit tile says 'not read'" || bad "PPT tile: '$t'"
 has "$TMP/n1" "held-back: not known" "  ... Held back by: not known"
+hasnt "$TMP/n1" "[Requested clock]" "  ... Per core: no PM table, so no Requested clock column (n2)"
+has "$TMP/n1" "The requested clock is not shown: no core has a value for it in this reading (the PM table was not read)." "  ... and the caption says why"
 gui eperm "$GUI" "wait 1800
 dump
 quit" SRS_TEST_CPUSEE_KMSG_EPERM=1
