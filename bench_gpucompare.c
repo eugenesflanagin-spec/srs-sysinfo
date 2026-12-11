@@ -263,7 +263,11 @@ static int rocm_gate(cx *x, char *why, size_t wn)
                     if (o2 != c && r->col[o2].shown && r->col[o2].backend == GB_OPENCL && !r->col[o2].info.rocm_rdna4 && k->info.pci[0] && !strcmp(r->col[o2].info.pci, k->info.pci)) other = 1;
                 snprintf(k->rocm_note + strlen(k->rocm_note), sizeof k->rocm_note - strlen(k->rocm_note), "; %s",
                          other ? "the other OpenCL platform's column is the OpenCL result" : "no other OpenCL platform has this GPU, so there is no OpenCL result");
-            } else snprintf(k->rocm_note + strlen(k->rocm_note), sizeof k->rocm_note - strlen(k->rocm_note), "; %s was not opened", k->info.label);
+            } else {   /* (the label is copied first: one snprintf from k->info into k->rocm_note trips -Wrestrict, both in one struct) */
+                char tail[sizeof k->info.label + 24];
+                snprintf(tail, sizeof tail, "; %s was not opened", k->info.label);
+                snprintf(k->rocm_note + strlen(k->rocm_note), sizeof k->rocm_note - strlen(k->rocm_note), "%s", tail);
+            }
             k->skip = 1;
         }
     }
