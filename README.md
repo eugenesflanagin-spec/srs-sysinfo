@@ -375,7 +375,8 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     20 s), and says in red "Check the CO values" when it cannot confirm the start values are back. A safety stop is not
     resumed; the command line's exit code 3. It writes only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and all
     8 cores, and is read only elsewhere. Tested on made-up cores and a made-up ryzen_smu driver. One CO write step (one core, one step toward 0, returned and read
-    back) was checked on one real PC, a Ryzen 7 7800X3D, on 2026-12-08; the full search has not been run on real hardware. Stop other SMU tools first: the driver's command
+    back) was checked on one real PC, a Ryzen 7 7800X3D, on 2026-12-08, and searches started and ended there put every core back to its start
+    value; a full 8-core search has not been run on real hardware. Stop other SMU tools first: the driver's command
     buffer is shared and a busy mailbox can hang it.
   - **Memory Test** (4.0, Benchmarks & Stress tab after the CO Search; `sysreport-search memtest`) - tests the **RAM itself**
     with SRS's own test patterns and says whether a memory setting (EXPO / XMP, a timing, VSOC, FCLK, the reference clock)
@@ -466,7 +467,14 @@ logs, the Explain an Error... entries, the searches' temperature limit above 100
     window, quitting SRS, the command ending, a hung window after about 20 s, a safety stop, a restart), nothing is applied at start-up, and
     there is no "keep" choice. Every write goes through SRS's GPU service after the CPU agreement (version 2), only on a Zen 4 desktop Ryzen
     7000 (Raphael) with one CCD and all 8 cores, and is read back; a difference puts the start values back. Fmax, the PBO scalar and a fused
-    Tjmax are "not read" and never set. **Tested on one PC:** these controls ran on made-up hardware only so far (the same 0x06 CO message was checked once by the CO Search); the first real-CPU check is pending.
+    Tjmax are "not read" and never set. **Tested on one PC** (a Ryzen 7 7800X3D; the automated tests use made-up hardware): each control
+    ran there in its safe direction, read back, with the start values back at the end - a core's CO one step toward 0 and back
+    (`cpu-tune check-write co`) and several cores' CO set by hand on the tab; PPT, TDC, EDC and Tctl each one step lower and back
+    (`check-write limits`); boost off and on; one core's highest clock 100 MHz lower and back; a one-step profile saved, compared and
+    applied with `cpu-tune profile`; Check this CO (core 7 in the window, cores 1, 4 and 5 with the same two checks from the command
+    line). Not checked on a real CPU: the EPP (the `performance` governor locks it), raising a limit, the Profiles tab and Back to BIOS
+    values in the window, and the automatic returns after a hung window, a stopped or removed service, a crash or a kexec (made-up
+    hardware only).
     User guide 9.27 (9.27.8: the agreement, the bounds and what SRS never does).
 - Live sections (sensors, clocks, counters, GPU, disk performance) refresh on a timer.
 - Hot-keys (classic view): Ctrl+F Find, Ctrl+L Lookup, Ctrl+D ALL Dev, Ctrl+M Menu, Ctrl+S Save, Ctrl+H Highlight,
@@ -747,7 +755,9 @@ boost-override, overclock-mode, frequency or voltage message, anything on MP1 or
 a Tctl above its start value, an MSR write, a fan write, a boot-time apply. Every value is checked by the service against bounds (the
 administrator's maximums in `cpu.conf`, fixed floors), every change is read back, and the start values come back in the order CO, limits, clocks
 when the session ends, the heartbeat stops for 20 s or a safety stop happens. Warn, don't refuse: another SMU program, a kernel-power program and
-CoolerControl are warned about and you decide. Tested on one PC: these controls on made-up hardware only so far (the same 0x06 CO message was checked once by the CO Search); the first real-CPU check is pending.
+CoolerControl are warned about and you decide. Tested on one PC (a Ryzen 7 7800X3D): the manual CO, each of the four limits one step lower,
+boost, one core's highest clock and a one-step profile went through this session there, each read back, and the session's normal end put the
+start values back. The EPP, and the returns after a lost heartbeat, a stop of the service, `--remove`, a crash or a kexec, ran on made-up hardware only.
 **CPU Tuning** (4.0) adds four more read questions to `srs-burnerd`
 (`cpu_pm_read`, `umc_read`, `msr_read`, `ec_read`) and they only read: the PM table (at most once a second per user, across SRS's programs through a private file in `$XDG_RUNTIME_DIR/srs`), the named
 memory-controller registers (SRS names a channel, never an address; the driver's `smn` file gets only the 4-byte select), the MSRs

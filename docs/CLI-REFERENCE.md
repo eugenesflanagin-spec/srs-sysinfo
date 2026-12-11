@@ -2438,9 +2438,12 @@ four limits can take 10 s or more. The command waits up to 119 s for a change of
 15 s per limit for the change, plus up to 89 s for the return the service runs before it answers a safety stop. The end
 waits up to 89 s when a limit was changed (the service may write all four back, each read back).
 
-`cpu-tune set-limits` and its siblings: the limits, boost, EPP, highest-clock, manual CO
-and profile steps have run on made-up hardware only so far (the made-up SMU, PM table and kernel power files of the test suite);
-the first real-CPU check is pending. **Check this CO** is a window feature ([User Guide 9.27.5](USER-GUIDE.md#9275-curve-optimizer));
+`cpu-tune set-limits` and its siblings: tested on one PC. The automated tests use a made-up SMU, PM table and kernel power
+files; on a real Ryzen 7 7800X3D `check-write co` (core 7, -25 to -24 and back), `check-write limits` (PPT 1000 to 990 W, TDC and
+EDC 1000 to 995 A, Tctl 89 to 88 C, each read back, all back to the BIOS values), boost off and on, one core's highest clock
+(5053 to 4953 MHz and back) and `profile save` / `compare` / `apply --for 1` (a one-step plan) ran, each read back, with the start
+values back at the end. Not checked on a real CPU: the EPP (the `performance` governor locked it), raising a limit, and the
+returns after a hung command (no heartbeat), a stopped or removed service, a crash or a kexec. **Check this CO** is a window feature ([User Guide 9.27.5](USER-GUIDE.md#9275-curve-optimizer));
 the command line has `check-write` instead. Bounds, warnings and what SRS never does: [User Guide 9.27.8](USER-GUIDE.md#9278-the-cpu-agreement-and-limits).
 
 Questions in the middle of a session (CoolerControl, the SMU program, the limits question) keep the session's heartbeat

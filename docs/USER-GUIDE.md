@@ -2116,9 +2116,15 @@ what was tried; in short, not tried on real hardware so far:
   kernel log, and 1 second per check step. Checked on a real Ryzen 7 7800X3D (reads 2026-12-06 on a busy PC; the owner's BIOS answers and Boost by
   core count 2026-12-07): the MSRs on all 16 threads, the memory controller's timings and clocks, the voltages, FCLK / UCLK /
   MCLK, the read-only EC reader (loaded, read and unloaded), the power, current and temperature limits and values, the
-  Tctl-like index, the clock basis, and Boost by core count. Not yet: the other three CPU checks on a real CPU, the SoC
-  VDDP voltage (the BIOS says Auto, so there is no number to compare with), per-core power and C0, Intel CPUs
-  and other AMD families, and the `ec_sys` and MSR paths on a systemd older than 253.
+  Tctl-like index, the clock basis, and all four CPU checks (Boost by core count first, then Clock stretch & frequency, V/F
+  picture and Efficiency, 0 machine-check errors). Its **live changes** on the same PC: a core's CO one step toward 0 and
+  back and several cores' CO set by hand; PPT, TDC, EDC and Tctl each one step lower and back; boost off and on; one core's
+  highest clock 100 MHz lower and back; a one-step profile with `cpu-tune profile` (save, compare, apply); Check this CO;
+  each read back, the start values back when the session ended (details in [9.27.8](#9278-the-cpu-agreement-and-limits)).
+  Not yet: the EPP (the `performance` governor locks it), raising a limit, the Profiles tab and Back to BIOS values in the
+  window, the automatic returns after a hung window, a stopped or removed service, a crash or a kexec, the SoC VDDP voltage
+  (the BIOS says Auto, so there is no number to compare with), per-core power and C0, Intel CPUs and other AMD families,
+  and the `ec_sys` and MSR paths on a systemd older than 253.
 - **Installing and removing the packages** (3.0): the removal steps that switch SRS's GPU service off and delete its
   list of allowed users were tried with copies of the hooks on made-up folders, not on a real system.
 
@@ -6536,10 +6542,13 @@ values, the "THM / Tctl" reading and the clock basis, so they now show numbers a
 is not confirmed (the BIOS says Auto) and keeps "(not checked on a real CPU yet)". All four checks have run on the same Ryzen 7
 7800X3D (2026-12-07); the Curve Optimizer values read from the CPU matched the BIOS settings.
 
-**The live changes (4.0) have not yet been tried on a real CPU.** The PBO limits, boost, the energy preference (EPP), the highest
-clock, a core's CO set by hand, "Check this CO" and profiles ran so far on made-up hardware only (a made-up SMU, PM table and kernel power
-files). The first real-CPU check is pending, and SRS's CPU writes are new in 4.0: check your values in the window before you rely on them. The CPU agreement says the same
-([9.27.8](#9278-the-cpu-agreement-and-limits)). Until then, treat every change as a first try on your PC.
+**The live changes (4.0) on a real CPU.** On the same Ryzen 7 7800X3D each live change ran once in its safe direction and was read
+back, and the start values came back when the session ended: a core's CO set by hand, the four PBO limits (each one step lower), boost,
+one core's highest clock, a profile from the command line and "Check this CO". The energy preference (EPP), raising a limit, the
+Profiles tab's buttons and **Back to BIOS values**, and the automatic returns (a hung window, a stopped or removed service, a crash, a
+kexec) have run on made-up hardware only (a made-up SMU, PM table and kernel power files). SRS's CPU writes are new in 4.0 and were
+checked on one PC: check your values in the window before you rely on them, and treat every change as a first try on your PC. The
+details are in [9.27.8](#9278-the-cpu-agreement-and-limits).
 
 #### 9.27.1 Monitor
 
@@ -6878,7 +6887,8 @@ accepts it once for the service: `pkexec /usr/lib/srs/srs-burnerd --setup --acce
 step** dialog; `srs-burnerd --cpu-agreement-version` prints the number). Accepting switches nothing off. Version 2 widens the text of version 1
 (the CO Search) to manual CO values, the four limits, boost, EPP, the highest clock and profiles. It says that lower limits slow the CPU, that
 higher ones make more heat, that SRS never raises a voltage, a boost clock or the scalar, that everything is back after a restart, that a
-profile is applied only when you press Apply, and that it was tested on one PC. SRS's own CPU-write controls have so far been checked on made-up hardware; the first real-CPU checks are still to come. **An acceptance of version 1 unlocks no change at all**, the
+profile is applied only when you press Apply, and that it was tested on one PC (a Ryzen 7 7800X3D; what was checked there is under
+**Tested on one PC** below). **An acceptance of version 1 unlocks no change at all**, the
 CO Search included: you and the administrator accept the new text once. The administrator's acceptance lives in
 `/etc/srs-burner/cpu.conf`, a file of its own, so SRS 3.2.0 keeps trusting its older files. The command line shows and accepts it with
 `sysreport-search cpu-tune agree` (the same agreement as `co-search agree`).
@@ -6919,10 +6929,25 @@ X3D CPUs.
 No SMU "get" message: the limits are read from the PM table. Nothing on the MP1 or HSMP mailboxes. No positive CO. No Tctl above its start
 value. No write to a CPU register (MSR). No fan write. No boot-time apply. The tests check these on made-up hardware and in the source.
 
-**Tested on one PC.** SRS's CPU writes were built and tested on made-up hardware. The CO read and one CO write step were checked on one real PC
-(a Ryzen 7 7800X3D). The limits, boost, EPP, the highest clock, manual CO, Check this CO and profiles have not yet been tried on a real CPU:
-the first real-CPU check is pending. Another CPU, a board or a firmware may behave differently, which is why every write is read back and a
-difference puts the start values back.
+**Tested on one PC.** SRS's CPU writes were built and tested on made-up hardware, then checked on one real PC (a Ryzen 7 7800X3D, BIOS
+limits at "Motherboard"), each step read back and every start value back at the end of its session:
+
+- **Curve Optimizer by hand:** `cpu-tune check-write co 7` moved core 7 from -25 to -24 and back, only core 7 moved, no machine-check
+  error; several cores set at once on the Curve Optimizer tab were held by the session and put back at its end.
+- **Limits:** `cpu-tune check-write limits` lowered PPT from 1000 to 990 W, TDC and EDC from 1000 to 995 A and Tctl from 89 to 88 C, one
+  at a time, read back on all four each time, then all back to the BIOS values; no machine-check error. Reading the limits from the PM
+  table was checked too.
+- **Boost and the highest clock:** boost off and on again; core 7's highest clock from 5053 to 4953 MHz and back.
+- **Profiles:** `cpu-tune profile save`, `compare` and `apply --for 1` with a one-step plan (PPT 990 W).
+- **Check this CO:** core 7 in the window passed; the same two checks from the command line on cores 1, 4 and 5 passed.
+- **The CO Search:** its first CO write step (one core, one step toward 0 and back) and searches started and ended; a full search of all
+  cores to a result has not run there.
+
+**Not checked on a real CPU** (made-up hardware only): the energy preference (EPP; the `performance` governor locks it on that PC),
+raising a limit, the Profiles tab's buttons and **Back to BIOS values** in the window, and the returns that run without a normal end -
+after a hung window (no heartbeat for 20 s), after the service is stopped, at `srs-burnerd --remove`, after a crash or restart in the
+middle of a session, and after a kexec. Another CPU, a board or a firmware may behave differently, which is why every write is read back
+and a difference puts the start values back.
 
 **Words.** PPT, TDC, EDC, Tctl, Tjmax, EPP, boost, highest clock, start values, drift and CPU profile are in the [glossary](GLOSSARY.md).
 
@@ -7403,8 +7428,9 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   bypass its lock.
 - **CPU Tuning live changes (4.0) limits.** Limits, boost, EPP, the highest clock, manual CO, Check this CO and profiles work only on the
   same Zen 4 desktop Ryzen 7000 (Raphael, one CCD, all 8 cores) as the CO Search, with the `ryzen_smu` driver; the kernel's power files
-  too (only the tested family). **Tested on one PC:** these ran on made-up hardware only so far, and the first real-CPU check is pending
-  ([9.27.8](#9278-the-cpu-agreement-and-limits)). Tctl can only be lowered from its start value, and Fmax and the PBO scalar read "not
+  too (only the tested family). **Tested on one PC:** each ran once in its safe direction on a Ryzen 7 7800X3D; the EPP, raising a
+  limit, the Profiles tab and Back to BIOS values in the window, and the returns after a hung window, a stopped or removed service, a
+  crash or a kexec ran on made-up hardware only ([9.27.8](#9278-the-cpu-agreement-and-limits)). Tctl can only be lowered from its start value, and Fmax and the PBO scalar read "not
   read": this CPU's PM table has no field SRS reads for them, so SRS has no fused maximum (Tjmax) either. The EPP cannot be changed under the
   `performance` governor, and on a PC whose start EPP SRS cannot write back. A limit that the firmware clamps counts as a mismatch: the
   start values go back. The machine-check quiet wait (15 s) needs a kernel log SRS can read; it runs in SRS's window or command, not in the

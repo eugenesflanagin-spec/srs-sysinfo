@@ -37,7 +37,7 @@ CPU writes (4.0): the CPU Tuning window's Limits, Curve Optimizer and Profiles t
 
 ### Known limits
 
-- **Tested on one PC:** the live changes have run on made-up hardware only so far (a made-up SMU, PM table and cpufreq tree); the first real-CPU check is pending. Another CPU, board or firmware may behave differently.
+- **Tested on one PC:** the automated tests use a made-up SMU, PM table and cpufreq tree; on a real CPU the live changes were checked on one Ryzen 7 7800X3D (see Checked on real hardware). Not checked on a real CPU: the EPP (locked there by the `performance` governor), raising a limit, the Profiles tab and **Back to BIOS values** in the window, and the automatic returns after a hung window (no heartbeat), a stop of the service, `srs-burnerd --remove`, a crash or restart in the middle of a session, and a kexec - those ran on made-up hardware only. Another CPU, board or firmware may behave differently.
 - The four limit set messages (RSMU 0x56 to 0x59) come from one lineage of sources (ZenStates-Core, ZenSMU, Universal x86 Tuning Utility); no second independent source shows them. That is why each one is read back and a difference puts the start values back. No SMU "get" message exists.
 - The EPP is locked under the `performance` governor (and where the start EPP cannot be put back).
 - A firmware clamp counts as a mismatch: the start values go back.
@@ -53,4 +53,13 @@ CPU writes (4.0): the CPU Tuning window's Limits, Curve Optimizer and Profiles t
 
 ### Checked on real hardware
 
-- Not yet. The limits, boost, EPP, highest clock, manual CO, Check this CO and profiles are pending their first real-CPU check (owner steps D-2 to D-6; each needs his OK at that moment). The CO read and one CO write step on one Ryzen 7 7800X3D were checked in the CO Search's own check (see its entry).
+Checked on one Ryzen 7 7800X3D (ASUS TUF X870-PRO, BIOS limits at "Motherboard"), by the owner on the 4.0 pre-release builds (3.99.8 and 3.99.9); every step was read back and every start value came back at the end of its session:
+
+- **Manual CO:** `cpu-tune check-write co 7` moved core 7 from -25 to -24 and back; only core 7 moved, 0 machine-check errors. Several cores' CO set by hand at once on the Curve Optimizer tab: the session held them, and its end put the start values back.
+- **Limits:** `cpu-tune check-write limits` lowered each limit one step - PPT 1000 to 990 W, TDC 1000 to 995 A, EDC 1000 to 995 A, Tctl 89 to 88 C - each read back on all four, then all back to the BIOS values (1000 / 1000 / 1000 / 89), 0 machine-check errors. Reading the four limits from the PM table was checked too.
+- **Boost and highest clock:** boost off and on again, read back; core 7's highest clock from 5053 to 4953 MHz and back.
+- **Profiles:** `cpu-tune profile save`, `compare` and `apply --for 1` with a one-step plan (PPT 990 W), read back, the start values back at the end.
+- **Check this CO:** core 7 in the window passed (the owner watching); the same two checks (clock stretch, then the Core Cycler's Standard set) from the command line on cores 1, 4 and 5 passed.
+- **Checks:** Boost by core count, Clock stretch & frequency, V/F picture and Efficiency all ran on 3.99.9, 0 machine-check errors.
+- **The service's return** at the normal end of a session (every step above), and the CPU agreement version 2 accepted by the user and the administrator.
+- **Not checked on real hardware:** the EPP (the `performance` governor locks it), raising a limit, the Profiles tab's buttons and **Back to BIOS values** in the window, and the returns after a hung window, a stop of the service, `--remove`, a crash or restart mid-session and a kexec. The CO read and the CO Search's own first write are in the CO Search's entry; a full CO Search to a result was not run.
