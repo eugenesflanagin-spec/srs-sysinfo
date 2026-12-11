@@ -1467,7 +1467,9 @@ table says why). Stop works. This benchmark never changes clocks, voltages or fa
 
 **Healthy / typical values.** Measured by the author on one real card only. First for CUDA through
 ZLUDA: a Radeon RX 9070 XT with ZLUDA (preview build, no NVRTC), 2026-10-29 - own-kernel FP32 matrix multiply 5377 GFLOPS, cuBLAS FP32 16392, cuBLAS FP16 77046, own-kernel FP64 860; cuBLAS FP64
-"not available". Then all back ends, 2026-11-23, same card, SRS 2.6.0, 10 s per test (Vulkan = 100%): own-kernel FP32
+"not available". (2026-12-11: the same cuBLAS FP16 row measured about 11,000 GFLOPS on the same card. ZLUDA 7-preview.21 and .23
+pass cuBLAS's FP16 multiply to rocBLAS, which has only generic fallback kernels for gfx1201 in the installed rocBLAS 10.2 and in the
+earlier 10.1 package; which ZLUDA version gave the 2026-10-29 figure is not known.) Then all back ends, 2026-11-23, same card, SRS 2.6.0, 10 s per test (Vulkan = 100%): own-kernel FP32
 matrix multiply Vulkan 5888 GFLOPS, CUDA (ZLUDA) 91%, OpenCL (Rusticl) 69%, ROCm / HIP 61%, OpenCL (ROCm) 58%;
 FP32 multiply-add chain Vulkan 52375, ROCm / HIP 78%, OpenCL (ROCm) 75%, Rusticl 65%, ZLUDA 40%; upload about
 53 to 56 GB/s and download about 52 GB/s on every back end; launch round trip 17 to 40 µs. Other GPUs were not

@@ -3267,6 +3267,11 @@ an update (or a rollback) of that runtime.
   matrix multiply, vendor library** row says "not available: cuBLAS on this driver does not support
   FP64 matrix multiply" - expected, not a fault. On the author's Radeon RX 9070 XT with ZLUDA every
   other CUDA row ran (2026-10-29: own-kernel FP32 matrix multiply 5377 GFLOPS, cuBLAS FP32 16392, cuBLAS FP16 77046, own-kernel FP64 860 GFLOPS).
+  Note (2026-12-11): on the same card the cuBLAS FP16 row now measures about 11,000 GFLOPS. ZLUDA
+  7-preview.21 and .23 pass cuBLAS's FP16 multiply to rocBLAS, and rocBLAS has only its generic
+  fallback kernels for this card (gfx1201), both in the installed rocBLAS 10.2 and in the earlier
+  10.1 package (checked in the Arch Linux Archive). Which ZLUDA version gave the 2026-10-29 figure is
+  not known, so that figure is not explained yet.
 - **ROCm / HIP** still needs its runtime compiler (hipRTC, part of ROCm) for its own-kernel rows
   and, for the error check, its library rows; without it they say so and are not run.
 - **FP64 on OpenCL**: some OpenCL drivers (often Mesa's Rusticl) have no double precision. The
