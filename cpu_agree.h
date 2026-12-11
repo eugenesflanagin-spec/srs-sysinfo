@@ -3,6 +3,9 @@
  *
  * APPROVED: the owner approved these words as version 1 on 2026-12-08 (plan 3.3, Task 16 Step 0, owner Q2 / F27). They are
  * frozen: any change of the words bumps CPU_AGREEMENT_VERSION, and every user and administrator then accepts again.
+ * (owner ruling 2026-12-10, 4.0 release) a FACTUAL update of what was checked on the real PC (the "Tested on one PC." paragraph,
+ * after the owner's CPU-write checks on the Ryzen 7 7800X3D) is not a new agreement: acceptance is keyed to the version number
+ * only (SRSDEF.ini and cpu.conf keep the number, never the text), so it stays version 2 and nobody accepts again.
  *
  * Two acceptances use it, kept apart on purpose, as the GPU agreement's two:
  *   - the user's own, per user, in SRSDEF.ini (written by the CO Search window, a later task);
@@ -50,8 +53,9 @@ static const struct { const char *head, *text; } cpu_agreement[] = {
     { "How to undo.", "When a search ends, or the SRS window it was started from closes, SRS's service puts every core back to "
           "the value it had when the search began. If a value cannot be put back as it was, SRS says so. Nothing is kept "
           "across a restart: a full restart of the PC brings back the values of your BIOS." },
-    { "Tested on one PC.", "Reading the CO was checked by its author on one PC (a Ryzen 7 7800X3D). Changing it has so far run "
-          "only on made-up hardware in tests. SRS writes only to "
+    { "Tested on one PC.", "Reading the CO and changing it were checked by its author on one PC (a Ryzen 7 7800X3D): one core "
+          "moved one step and back, and several cores set by hand, each read back and put back to its start value at the end. A "
+          "full search of all cores has not yet run there. SRS writes only to "
           "the processors it knows how to write to, and shows the others read-only. Yours may behave differently." },
     /* ==== chain D (4.0 CPU writes, Task 5): version 2 widens the text. The paragraphs below are appended; the owner approves the
        whole text at step D-1. No paragraph about fans. ==== */
