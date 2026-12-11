@@ -39,7 +39,7 @@ GPU Benchmark and the Vulkan back end (4.1): FP16 packed pairs and one value at 
   precision) by science programs. In **GFLOPS** - billions of operations per second. Most gaming cards do FP64 at only a small
   fraction of their FP32 speed; that is normal. A card or driver without FP16 or FP64 says "not supported".
   FP16 is measured two ways:
-  - **FP16 multiply-add (packed pairs)** - two FP16 values per instruction, the way FP16 is meant to be used on most cards. This
+  - **FP16 multiply-add (packed pairs)** - two FP16 values per instruction. This
     is the FP16 test SRS has always had (only the name is new in 4.1), so older results compare with it.
   - **FP16 multiply-add (one value at a time)** - the same work with one FP16 value per instruction. Next to the packed row it
     shows what working on pairs gains on your card.
@@ -77,9 +77,12 @@ GPU Benchmark and the Vulkan back end (4.1): FP16 packed pairs and one value at 
 
 ### GLOSSARY.md
 
-- **Packed maths (FP16 pairs)** - two FP16 numbers kept side by side in one 32-bit register and worked on by one instruction. On
-  most GPUs that doubles the FP16 speed; Radeon RX 7000 / 9000 get the same doubling for FP32 another way, so there FP16 and FP32
+- **Packed maths (FP16 pairs)** - two FP16 numbers kept side by side in one 32-bit register and worked on by one instruction, so
+  one instruction does two FP16 sums. Radeon RX 7000 / 9000 also do two FP32 sums at a time (another way), so there FP16 and FP32
   end up equal.
+
+  (Owner check: whether to add how other makers' cards behave - not verified here; NVIDIA's gaming cards are said to run
+  non-matrix FP16 at the FP32 rate.)
 
 ### History line (bench-history.tsv)
 

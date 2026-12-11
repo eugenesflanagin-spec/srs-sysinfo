@@ -30,10 +30,6 @@ const char *const gpu_test_name[GT_N] = {
 };
 const int gpu_test_order[GT_N] = { GT_FP32, GT_FP16, GT_FP16S, GT_FP64, GT_INT32, GT_READ, GT_WRITE, GT_COPY, GT_UPLOAD, GT_DOWNLOAD, GT_LATENCY };
 
-/* the multiply-add tests (run by run_arith; GFLOPS / GIOPS) */
-static int is_arith(int t) { return t == GT_FP32 || t == GT_FP16 || t == GT_FP16S || t == GT_FP64 || t == GT_INT32; }
-static int is_fp16(int t) { return t == GT_FP16 || t == GT_FP16S; }
-
 void gpu_cfg_default(gpu_cfg *c)
 {
     memset(c, 0, sizeof *c);
@@ -47,6 +43,10 @@ void gpu_cfg_default(gpu_cfg *c)
 
 static const char *volatile g_stage = "";
 const char *gpu_stage(void) { return g_stage; }
+
+/* the multiply-add tests (run by run_arith; GFLOPS / GIOPS) */
+static int is_arith(int t) { return t == GT_FP32 || t == GT_FP16 || t == GT_FP16S || t == GT_FP64 || t == GT_INT32; }
+static int is_fp16(int t) { return t == GT_FP16 || t == GT_FP16S; }
 
 enum { R_NOTRUN, R_OK, R_WRONG, R_UNSUPPORTED, R_STOPPED, R_FAILED };
 typedef struct { double v; int state; char note[256]; } gres;
@@ -419,7 +419,7 @@ static void fmt_res(const gx *x, int t, char *b, size_t n, int *col)
 
 static void gpu_render(srs_out *o, void *c)
 {
-    static const int tabs[] = { 300, 460 }, tabs2[] = { 210 };
+    static const int tabs[] = { 340, 500 }, tabs2[] = { 210 };   /* 4.1: 340 (was 300) for "FP16 multiply-add (one value at a time)" */
     gx *x = c;
     const gpu_dev *d = &x->g.info;
     int t, k;

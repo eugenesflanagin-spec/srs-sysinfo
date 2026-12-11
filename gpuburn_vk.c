@@ -187,7 +187,8 @@ static int prep_gemm(gb_ctx *c, int prec, int fast, size_t n, double *work, unsi
                  n, n, n, (double)bytes / 1048576.0, (double)c->g.max_storage / 1048576.0);
         return GBP_UNSUPPORTED;
     }
-    if (c->cmp) {   /* 4.1: four matrices in video memory (A, B, the result, the reference); ask the driver what is free first */
+    if (c->cmp && n > 1024) {   /* 4.1, a large matrix in the comparison: four matrices in video memory (A, B, the result, the reference);
+                                   ask the driver what is free first (the 1024 rows run as in 4.0) */
         double fr = 0, hp = 0, need = 4.0 * (double)bytes + 16.0 * 1048576.0;
         if (gvk_vram_free(&c->g, &fr, &hp) && need > fr * 0.9) {
             snprintf(c->err, sizeof c->err, "not run at %zu: it needs about %.2f GiB of free video memory and the driver reports %.2f GiB free",
