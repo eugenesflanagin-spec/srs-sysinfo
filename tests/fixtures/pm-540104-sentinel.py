@@ -6,7 +6,7 @@
 #
 #   python3 -I tests/fixtures/pm-540104-sentinel.py OUTDIR     (writes OUTDIR/pm_table, pm_table_version, pm_table_size, codename)
 #
-# The indices are the research note's (~/Documents/srs-40-octool/research-pm-map.md, sections 2 and 10) and the task 3 brief's;
+# The indices are those of cpu_pm.c's row table (from the project's PM table research, gathered from public sources);
 # tests/cpu_pm_unit.c (t_cpm_sentinels) holds the same values and checks each field against them.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.

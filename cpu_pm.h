@@ -9,7 +9,7 @@
  * The gates run on the header (pm_table_version, codename) BEFORE pm_table is read: an unknown layout costs no SMU transfer
  * (every pm_table read makes the driver fetch a fresh table from the SMU).
  *
- * Three kinds of row (task 3, research note ~/Documents/srs-40-octool/research-pm-map.md sections 2 and 10, rulings C1-1/C1-6):
+ * Three kinds of row (4.0: the project's PM table research from public sources, not in the repository; rulings C1-1/C1-6):
  *   checked:     the nine fields of 2.6.0 and, since the C-1 confirmation commit (2026-12-07, a Ryzen 7 7800X3D), PPT limit / PPT
  *                (2 / 3), TDC limit / TDC (8 / 9), EDC limit / EDC (61 / 62) and THM limit (10): prov = 0, checked = 1, the C-1 result in source;
  *   MAPPED:      both named sources agree (VDDCR_SOC 52, VDD_MISC 57, CLDO_VDDP 268); shown, checked = 0 until step C-1;

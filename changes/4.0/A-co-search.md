@@ -41,7 +41,7 @@ The pieces, in the order they were built:
 - **`--remove`** takes the CPU agreement out of `cpu.conf`, keeps the floor and every other line there, warns when a CPU session
   was open and drops its records. The Arch, Debian and RPM removal steps do the same without the program (and name `cpu.conf` among what stays).
 - `cpu.conf` is trusted only under the same checks as `limits.conf`; its writer keeps every line it does not own byte for byte
-  (chain D's `cpu_ppt_max`, `cpu_tdc_max`, `cpu_edc_max`, `cpu_tctl_max` included).
+  (the CPU limits' `cpu_ppt_max`, `cpu_tdc_max`, `cpu_edc_max`, `cpu_tctl_max` included).
 - Tests: `t_cpu_conf_*`, `t_settings_unchanged`, `t_conf_put`, `t_floor_warning`, a fuzz target and six `a-cpu-conf-*` seeds, and the
   cpu.conf section of `tests/burnerd-test.sh`.
 
@@ -94,7 +94,7 @@ The pieces, in the order they were built:
 - `co-unreadable` is told apart from `cpu-read-only` by a typed reason, no longer by the words of the message.
 - Tests: `tests/burnerd-co-write-test.sh` (gui-dies, heartbeat-keeps, return-fails, cpu-session-returning, the retry,
   restart-same-boot, not-yours and root's exemption, sigterm, restart-new-boot, earlier-boot-writing / -cleared, an untrusted
-  record, status-1.7, unknown-method-list, the watchdog ping during a return, a stalled and an oversized `/proc/locks`, chain D's
+  record, status-1.7, unknown-method-list, the watchdog ping during a return, a stalled and an oversized `/proc/locks`, the CPU writes'
   hooks with the stub), `cs_write_gate_r` / `cs_write_static` in `cpu_smu_unit`, the SRS-only methods in
   `tests/burnerd-conformance.py`, `hold-cpu` in `tests/burnerd-client.py`, a `cpu17` mode in `tests/fake-srs-burnerd.py`, twelve
   more `a-cpu-*` fuzz seeds.
@@ -136,7 +136,7 @@ The pieces, in the order they were built:
   value); errors on shared parts or on cores not searched make the result less certain (never green).
 - **Warn, don't refuse.** A question at the session's begin (another SMU program, a CPU that still holds the last test values)
   goes back to the window or the command line; the runner never answers it. A program that starts during the search stops it
-  with the start values back; the search can be resumed (Task 11) once the user has decided.
+  with the start values back; the search can be resumed once the user has decided.
 - **The heartbeat follows progress.** It beats every 5 s only while the search made progress in the last 15 s: a search stuck in
   a write or a test stops beating, and the service puts the start values back by itself within 35 s.
 - **One load at a time, both ways.** The search starts only through the load gate (`lg_blocked`): not beside Stress & Burnin or
@@ -145,7 +145,7 @@ The pieces, in the order they were built:
   lock) now refuse while a CO search, Memory Test or a CPU check runs; the Core Cycler's Start tooltip says why. Their 3.2
   sentences are kept.
 - **Known limit (R-m).** Stress & Burnin, the benchmarks and GPU Compute started in ANOTHER SRS window are refused during a CO
-  search only once their own start paths use the load gate (chain B). Until then the gate sees Stress & Burnin and GPU tests of
+  search only once their own start paths use the load gate (with the Memory Test). Until then the gate sees Stress & Burnin and GPU tests of
   the SAME window only, and another window's benchmark only through its `bench.lock` (the window and the command line ask first).
 - Tests: the runner's part of `tests/co_search_unit.c` (`dist/test/co-run-unit`, whole searches against srs-burnerd's test build
   on the made-up SMU), `t_cc_co_search_gate` in `tests/cycler_unit.c`, and the CO-search and Memory-Test lock cases in
@@ -187,7 +187,8 @@ The pieces, in the order they were built:
   same Continue / Cancel question as Start; the answer is used once, only for that record and only if the service asks exactly the
   same question again (any other question, another record, or a Resume refused in between asks again). Resume takes the run lock before it reads the record. Start
   over sets the record aside (`co-search-run.cleared.json`; an earlier one is kept as `co-search-run.cleared-DATE-TIME.json`) rather than deleting it. A Start re-reads the record under the run lock, so a search another window stopped is never written over unseen.
-- **For chain D:** one function builds A's sentence about an earlier boot, with a hook for D's words after A's CO words.
+- **For the CPU limits and boost:** one function builds the CO search's sentence about an earlier boot, with a hook for their words
+  after the CO words.
 - Tests: `t_charge_*`, `t_crash_*`, `t_resume_*`, `t_record_*`, `t_unsure_rules`, `t_no_resume_after_safety` and the earlier-boot
   hook tests in `tests/co_search_unit.c` (`dist/test/co-run-unit`): a crash of the PC is the 3.2 recipe (the search's process ends
   at the named step, the service is killed, the record and the service get another boot id, the made-up SMU its BIOS values).
@@ -250,7 +251,7 @@ The 3.2.1 list (D1-D6), small fixes from the 3.2.0 release check, first on this 
 - **The search time:** about 6 h 24 min for 8 cores from BIOS values of -10 to the default lowest CO of -30 (about 4 h 30 min from -25); early failures shorten it, repeats add to it.
 - **Suspend during a search** was not tested; do not suspend the PC.
 - **R-m:** Stress & Burnin, the benchmarks and GPU Compute started in another SRS window are held back only by `bench.lock`
-  (SRS asks first). Closed when chain B (Memory Test) merged: they now refuse to start beside a CO search in any SRS window.
+  (SRS asks first). Closed with the Memory Test, in the same release: they now refuse to start beside a CO search in any SRS window.
 - Not built: the "Problems and errors" page does not yet have a CO line for an earlier boot's record (IR-7); the tab and the
   command line show it themselves.
 

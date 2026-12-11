@@ -9,7 +9,7 @@
  *                        and turns its answers or refusals into a chr_status sentence (gtune_cpu_co's refusal map, the same
  *                        words). It never names an address: umc_read takes a channel number, cpu_pm_read takes nothing.
  *
- * The UMC list (research note ~/Documents/srs-40-octool/research-pm-map.md, section 7): every offset of the note's table (the
+ * The UMC list (the project's research notes, gathered from public sources; not in the repository): every offset of its table (the
  * field names of ZenStates-Core's Dictionaries/DDR5Dictionary.cs, irusanov/ZenStates-Core, GPL-3.0; facts only, no code) and
  * the names of Linux's drivers/edac/amd64_edac.h (UMCCH_*). Read-to-clear is NOT CONFIRMED for the words between them, so no
  * unnamed word is ever read (no whole-range read). 0x50000 .. 0x50030 describe how system addresses map to the DIMMs (an

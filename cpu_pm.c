@@ -5,7 +5,7 @@
  * FCLK / UCLK / MCLK (MHz), 271 VCORE (V, telemetry), 275 VID (V, requested), 301-308 core voltage, 309-316 core temperature,
  * 317-324 core effective clock (GHz). Checked on a 7800X3D against the Super-I/O Vcore, k10temp Tctl and cpufreq; indices as
  * listed by QTuxTimings / TuxTimings (facts only). The driver has no lock around the PM buffer, so every value is range-checked.
- * Task 3 adds the rows of the research note (~/Documents/srs-40-octool/research-pm-map.md, sections 2 and 10; index = byte
+ * 4.0 adds the rows of the project's PM table research (public sources; the note is not in the repository; index = byte
  * offset / 4; the table is 0x6A8 bytes = 426 floats): MAPPED rows (both named sources agree), checked = 0 until step C-1, and
  * PROVISIONAL rows (ruling C1-1: ZenSMU plus a source that is not a ZenStates-Core copy plus the ZenSMU-#3 dump agree), which
  * cpm_get() reports CPM_NOT_READ until a commit after C-1 clears prov (cpu_pm.h). Source short names as in the note's section 1:
@@ -33,7 +33,8 @@
 
 #define SRC "checked on a Ryzen 7 7800X3D (2.6.0); QTuxTimings / TuxTimings index list (facts)"
 #define PROV "was provisional in 4.0 (C1-1): "
-/* the C-1 results (status-C.md, 2026-12-06 C-1 and 2026-12-07 owner answers + C-2 check 1), cited in each unlocked row's source */
+/* the C-1 results (the checks on a Ryzen 7 7800X3D of 2026-12-06 and 2026-12-07: the author's BIOS answers and check C-2 1), cited in each
+   unlocked row's source */
 #define C1_PPT_LIM "C-1 2026-12-07: index 2 = 1000 W = the BIOS PBO \"Motherboard\" value (owner) - PASS; "
 #define C1_PPT "C-1 2026-12-07: index 3 rises with load 35.0 -> 71.5 W (90.1 W vs [cpu-volts] PPT under load 2026-12-06), index 7 reads 0 - PASS; "
 #define C1_TDC_LIM "C-1 2026-12-07: index 8 = 1000 A = the BIOS PBO \"Motherboard\" value (owner) - PASS; "
