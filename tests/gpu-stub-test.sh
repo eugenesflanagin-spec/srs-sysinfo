@@ -43,10 +43,10 @@ if [ "${SRS_GPU_SOFTWARE_ONLY:-}" != "" ]; then echo "  note  SRS_GPU_SOFTWARE_O
 
 # 4.0 (2026-12-10): HIP devices are told RDNA4 or not from /sys (the stub's HIP device is at PCI ffff:ff:1f.7). Every run gets a
 # made-up /sys where that card is RDNA3 (GC 11), so the HIP tests below are not held back; the RDNA4 tests pass the GC 12 tree.
-mksys() {   # mksys DIR GC_MAJOR   (4.1: minor 0, revision 0 too, so the library file scan can name the card: gfx1100 / gfx1200)
-    local d="$1/sys/bus/pci/devices/ffff:ff:1f.7"
+mksys() {   # mksys DIR GC_MAJOR   (4.1: also a KFD topology node for the card, so the library file scan can name it: gfx1100 / gfx1200)
+    local d="$1/sys/bus/pci/devices/ffff:ff:1f.7" k="$1/sys/class/kfd/kfd/topology/nodes/1"
     mkdir -p "$d/ip_discovery/die/0/GC/0"; echo 0x1002 >"$d/vendor"; echo 0x030000 >"$d/class"; echo "$2" >"$d/ip_discovery/die/0/GC/0/major"
-    echo 0 >"$d/ip_discovery/die/0/GC/0/minor"; echo 0 >"$d/ip_discovery/die/0/GC/0/revision"
+    mkdir -p "$k"; printf 'location_id %d\ndomain %d\ngfx_target_version %d0000\n' $(( (0xff << 8) | (0x1f << 3) | 7 )) 0xffff "$2" >"$k/properties"
 }
 mksys "$TMP/sys-rdna3" 11; mksys "$TMP/sys-rdna4" 12
 # (fix round 3, F-1) the tested card (the stub's, ffff:ff:1f.7) is RDNA3, and an RDNA4 card sits beside it at 0000:03:00.0

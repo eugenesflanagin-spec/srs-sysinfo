@@ -122,11 +122,13 @@ int main(int argc, char **argv)
     unsetenv("ROCBLAS_TENSILE_LIBPATH");
     unsetenv("SRS_TEST_LIBSCAN_NO_ZLIB");
 
-    puts("== the card's gfx id from the kernel's IP discovery folder (a made-up /sys)");
+    puts("== the card's gfx id: KFD's topology (the id ROCm uses), else the kernel's IP discovery for graphics core 12 (a made-up /sys)");
     { char root[1100]; snprintf(root, sizeof root, "%s/sys", src);
-      CHECK(!gb_libscan_gfx(root, "0000:03:00.0", gfx, sizeof gfx) && !strcmp(gfx, "gfx1201"), "GC 12.0.1 -> gfx1201 (%s)", gfx);
-      CHECK(!gb_libscan_gfx(root, "0000:04:00.0", gfx, sizeof gfx) && !strcmp(gfx, "gfx90a"), "GC 9.0.10 -> gfx90a (stepping in hex) (%s)", gfx);
-      CHECK(gb_libscan_gfx(root, "0000:05:00.0", gfx, sizeof gfx) == -1 && !gfx[0], "no revision file: unknown (-1, empty)");
+      CHECK(!gb_libscan_gfx(root, "0000:03:00.0", gfx, sizeof gfx) && !strcmp(gfx, "gfx1201"), "KFD node: domain 0, location_id 768 (03:00.0), gfx_target_version 120001 -> gfx1201 (%s)", gfx);
+      CHECK(!gb_libscan_gfx(root, "0000:06:00.0", gfx, sizeof gfx) && !strcmp(gfx, "gfx1101"), "KFD says 110001 where IP discovery says 11.0.3: KFD wins -> gfx1101 (%s)", gfx);
+      CHECK(!gb_libscan_gfx(root, "0000:07:00.0", gfx, sizeof gfx) && !strcmp(gfx, "gfx1200"), "no KFD node, IP discovery GC 12.0.0 -> gfx1200 (%s)", gfx);
+      CHECK(gb_libscan_gfx(root, "0000:04:00.0", gfx, sizeof gfx) == -1 && !gfx[0], "no KFD node, IP discovery GC 9.0.10 (not core 12): unknown, never spelled from the IP version");
+      CHECK(gb_libscan_gfx(root, "0000:05:00.0", gfx, sizeof gfx) == -1 && !gfx[0], "no KFD node, no revision file: unknown (-1, empty)");
       CHECK(gb_libscan_gfx(root, "0000:09:00.0", gfx, sizeof gfx) == -1, "no such card: unknown");
       CHECK(gb_libscan_gfx(root, "../../..", gfx, sizeof gfx) == -1 && gb_libscan_gfx(root, "", gfx, sizeof gfx) == -1 && gb_libscan_gfx(root, NULL, gfx, sizeof gfx) == -1,
             "a PCI address that is not one (../../.., empty, NULL): refused"); }
@@ -207,6 +209,9 @@ int main(int argc, char **argv)
         CHECK(!gb_libscan(GB_LIB_ROCBLAS, lib, "gfx1100", &k, &m, why, sizeof why) && k == 3 && m == 2, "3 kernels, 2 matrix-unit; _MIAV0 is not one (k %d, mx %d %s)", k, m, why); }
 
     puts("== this PC's own libraries (information only; decides nothing)");
+    {   char g2[32];
+        if (!gb_libscan_gfx("", "0000:03:00.0", g2, sizeof g2)) printf("  info  this PC's card at 0000:03:00.0 (if any): %s\n", g2);
+    }
     {   const char *const dirs[] = { "/opt/rocm/lib", NULL };
         const char *const gfxs[] = { "gfx1201", "gfx1100", NULL };
         int i, j;

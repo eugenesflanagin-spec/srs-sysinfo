@@ -56,20 +56,60 @@ static int rd_num(const char *path, int *v)
     return 0;
 }
 
+/* the gfx id ROCm itself uses for the card: KFD's topology, <root>/sys/class/kfd/kfd/topology/nodes/N/properties, the node whose
+   domain and location_id (bus << 8 | device << 3 | function) are pci's; gfx_target_version = major * 10000 + minor * 100 + stepping
+   (120001 = gfx1201). File reads only (/dev/kfd is never opened). 0 = written, -1 = no such node */
+static int kfd_gfx(const char *root, const char *pci, char *gfx, size_t gn)
+{
+    char p[512], line[160];
+    unsigned dom, bus, dev, fn;
+    DIR *d;
+    struct dirent *e;
+    int hit = -1;
+    if (sscanf(pci, "%x:%x:%x.%x", &dom, &bus, &dev, &fn) != 4 || bus > 255 || dev > 31 || fn > 7) return -1;
+    snprintf(p, sizeof p, "%s/sys/class/kfd/kfd/topology/nodes", root ? root : "");
+    if (!(d = opendir(p))) return -1;
+    while (hit < 0 && (e = readdir(d))) {
+        FILE *f;
+        long gtv = -1, loc = -1, dm = -1;
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+        snprintf(p, sizeof p, "%s/sys/class/kfd/kfd/topology/nodes/%s/properties", root ? root : "", e->d_name);
+        if (!(f = fopen(p, "re"))) continue;
+        while (fgets(line, sizeof line, f)) {
+            char k[64];
+            long v;
+            if (sscanf(line, "%63s %ld", k, &v) != 2) continue;
+            if (!strcmp(k, "gfx_target_version")) gtv = v;
+            else if (!strcmp(k, "location_id")) loc = v;
+            else if (!strcmp(k, "domain")) dm = v;
+        }
+        fclose(f);
+        if (gtv > 0 && loc == (long)((bus << 8) | (dev << 3) | fn) && dm == (long)dom && (gtv / 100) % 100 <= 9 && gtv % 100 <= 15) {
+            snprintf(gfx, gn, "gfx%ld%ld%lx", gtv / 10000, (gtv / 100) % 100, gtv % 100);
+            hit = 0;
+        }
+    }
+    closedir(d);
+    return hit;
+}
+
 int gb_libscan_gfx(const char *root, const char *pci, char *gfx, size_t gn)
 {
     char p[512];
     int mj, mn, rv;
     if (gfx && gn) gfx[0] = 0;
     if (!gfx || gn < 8 || !pci_ok(pci)) return -1;
+    /* first the id ROCm uses (KFD). The graphics core's IP version is not guaranteed to spell the same id for every part, so the
+       IP-discovery reading below is only a fallback, and only for graphics core 12 (RDNA4), checked on the author's RX 9070 XT:
+       IP 12.0.1, KFD 120001 = gfx1201 */
+    if (!kfd_gfx(root, pci, gfx, gn)) return 0;
     snprintf(p, sizeof p, "%s/sys/bus/pci/devices/%s/ip_discovery/die/0/GC/0/major", root ? root : "", pci);
     if (rd_num(p, &mj)) return -1;
     snprintf(p, sizeof p, "%s/sys/bus/pci/devices/%s/ip_discovery/die/0/GC/0/minor", root ? root : "", pci);
     if (rd_num(p, &mn)) return -1;
     snprintf(p, sizeof p, "%s/sys/bus/pci/devices/%s/ip_discovery/die/0/GC/0/revision", root ? root : "", pci);
     if (rd_num(p, &rv)) return -1;
-    /* LLVM's names: major and minor in decimal, the stepping as one hex digit (9.0.10 = gfx90a, 12.0.1 = gfx1201) */
-    if (mj < 1 || mn > 9 || rv > 15) return -1;
+    if (mj != 12 || mn > 9 || rv > 15) return -1;
     snprintf(gfx, gn, "gfx%d%d%x", mj, mn, rv);
     return 0;
 }

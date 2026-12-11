@@ -1,0 +1,5 @@
+cpu_cores_count 0
+simd_count 64
+location_id 768
+domain 0
+gfx_target_version 120001
