@@ -33735,9 +33735,10 @@ by the translation layers below".</li>
 <p>In the GUI the checks show as ticked or empty boxes.</p>
 <p><strong>Healthy / typical values.</strong> On the author's PC: Vulkan
 1.4.363, OpenGL 4.6, OpenGL ES 3.2, EGL 1.5, OpenCL "OpenCL 2.1 AMD-APP
-(3581.0)". System DXVK, VKD3D-Proton, Wine's vkd3d and WineD3D are all
-found; the per-user DXVK and VKD3D-Proton folders are not (normal, they
-are optional).</p>
+(3581.0)" (before 4.0; with its RDNA4 card 4.0 shows "version not read
+here (ROCm on RDNA4: see the OpenCL page)"). System DXVK, VKD3D-Proton,
+Wine's vkd3d and WineD3D are all found; the per-user DXVK and
+VKD3D-Proton folders are not (normal, they are optional).</p>
 <p><strong>Unusual values and what they suggest.</strong></p>
 <ul>
 <li>No translation layers at all: Windows games can still run through
@@ -36235,19 +36236,23 @@ included (its "NULL platform behavior" part; ROCm's own
 <code>clinfo</code> even builds a small kernel), and ROCm compute has
 hung RDNA4 cards (Radeon RX 9000; see GPU Compute's ROCm warning). So
 when an AMD card in the PC is RDNA4 - or its generation cannot be read,
-which counts the same - the page runs only
-<code>/usr/bin/clinfo -l</code>, the cross-vendor clinfo's list of
-platform and device names only, and shows <strong>clinfo</strong> "names
-only (clinfo -l): ...", <strong>Platforms</strong>, and each
-<strong>Platform</strong> with its devices' <strong>Name</strong> rows.
-The note at the end says why, in one line: "ROCm on RDNA4: the full
-clinfo output is not read here, because clinfo creates OpenCL contexts
-and ROCm compute has hung RDNA4 cards; run clinfo yourself to see it."
-SRS uses <code>/usr/bin/clinfo</code> only when it is the cross-vendor
-one (the file names its <code>--list</code> option); without it - for
-example with only ROCm's <code>/opt/rocm/bin/clinfo</code>, which has no
-names-only list - clinfo is not run at all and the page says "not run"
-and why. On a PC with no RDNA4 card nothing changes.</p>
+which counts the same, and likewise when the PC's cards cannot be told
+at all (for example the PCI list cannot be read; SRS then stays on the
+safe side) - the page runs only <code>/usr/bin/clinfo -l</code>, the
+cross-vendor clinfo's list of platform and device names only, and shows
+<strong>clinfo</strong> "names only (clinfo -l): ...",
+<strong>Platforms</strong>, and each <strong>Platform</strong> with its
+devices' <strong>Name</strong> rows. The note at the end says why, in
+one line: "ROCm on RDNA4: the full clinfo output is not read here,
+because clinfo creates OpenCL contexts and ROCm compute has hung RDNA4
+cards; run clinfo yourself to see it." SRS uses
+<code>/usr/bin/clinfo</code> only when it is the cross-vendor one (the
+file holds the help sentence "only list the platforms and devices by
+name"); without it - when <code>/usr/bin/clinfo</code> is missing or is
+another clinfo, for example with only ROCm's
+<code>/opt/rocm/bin/clinfo</code>, which has no names-only list - clinfo
+is not run at all and the page says "not run" and why. On a PC with no
+RDNA4 card nothing changes.</p>
 <p><strong>Healthy / typical values.</strong> On the author's PC there
 are 2 platforms (the full rows below are from before 4.0; with its RX
 9070 XT, an RDNA4 card, 4.0 shows their names only):</p>
@@ -55218,6 +55223,19 @@ which the CUDA back end looks for <code>libcuda</code> /
 <code>libnvrtc</code> / <code>libcublas</code> (colon-separated), with
 <code>SRS_PCI_SYSFS</code> as the PCI device list that says whether the
 PC has an NVIDIA card (3.0)</td>
+</tr>
+<tr>
+<td><code>SRS_TEST_CLINFO</code></td>
+<td>Tests only, with <code>SRS_TESTING=1</code> (and a made-up root in
+<code>SRS_TEST_SYSFS_ROOT</code>): the absolute path of a stand-in
+<code>clinfo</code> that the report's OpenCL and DirectX pages run
+instead of the PC's own; without it a test never runs clinfo (4.0)</td>
+</tr>
+<tr>
+<td><code>SRS_TEST_ROCM_ANSWER</code></td>
+<td>Tests only, with <code>SRS_TESTING=1</code>: <code>allow</code> or
+<code>skip</code> answers the GUI's ROCm-on-RDNA4 question without a
+window (4.0)</td>
 </tr>
 <tr>
 <td><code>SRS_TEST_CUDA_CONF</code></td>
