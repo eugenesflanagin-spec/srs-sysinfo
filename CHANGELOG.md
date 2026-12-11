@@ -4,6 +4,197 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## 4.0.0 - 2026-12-11
+
+SRS 4.0 can **change the CPU** for the first time, live and always undone: a per-core **CO Search** that finds how far
+each core's Curve Optimizer (CO) can go down, and a **CPU Tuning** window (and `sysreport-search cpu-tune`) that sets the
+PBO limits, boost, a core's highest clock and each core's CO by hand. It also adds a **Memory Test**, five new read-only
+CPU and board items, and a warning before ROCm runs on an RDNA4 graphics card. Every CPU change goes through SRS's service
+(`srs-burnerd`), is read back, and the start values come back when the session ends; nothing is applied at start-up. CPU
+changes are written only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD and all 8 cores; every other CPU is read only.
+
+What was tested, and where. Everything below was built and tested with SRS's automated tests on made-up hardware (a
+made-up SMU, PM table, ryzen_smu driver, cpufreq tree, MSRs, EC, kernel logs and memory areas, and the service's test
+build). On the owner's PC (Ryzen 7 7800X3D, ASUS X870 board, RX 9070 XT) these were also checked for real: the CPU
+readings (MSRs, the memory controller's timings, voltages, clocks, the EC reader, the PBO limits and the clock basis) and
+all four CPU checks; the CO read; a first CO write (one core one step toward 0 and back) and a short CO Search on one core;
+the CPU Tuning changes, each once in its safe direction and read back - several cores' CO set by hand, PPT, TDC, EDC and
+Tctl each one step lower, boost off and on, one core's highest clock 100 MHz lower, a one-step profile from the command
+line, and Check this CO - each with the start values back when the session ended; the CPU agreement version 2 accepted;
+Memory Test Quick, Light and Standard (PASS, 0 errors); and the RDNA4 ROCm warning in the window. **Not checked on real
+hardware:** the energy preference (EPP; the `performance` governor locked it on that PC), raising a limit, the Profiles tab's
+buttons and Back to BIOS values in the window, a full 8-core CO Search, the automatic returns after a hung window, a stopped
+or removed service, a crash or restart in the middle of a session and a kexec; a real memory error, ECC report or crash
+with Resume, the Heavy and Extreme memory profiles, a TestMem5 profile; the RDNA4 ROCm question in a terminal; any other CPU,
+board or graphics card.
+
+### Added
+
+- **CO Search** (Benchmarks & Stress, the tab after the Core Cycler; item `co-search`; `sysreport-search co-search`). It
+  finds, core by core, how far each core's CO can go down and still pass the Core Cycler's checked loads (one thread of the
+  core, its sibling idle), and gives one value per core to type into the BIOS. Each core's BIOS value is tested first
+  (Standard set), then the core goes down 2 at a time (Quick), the first failure is refined with a step of 1, a back-off of
+  2 counts that never goes above the core's BIOS value is tested (Standard), and at the end all found values are tested
+  together, followed by a wait for late machine-check errors. About 6 h 24 min for 8 cores from BIOS values of -10 to the
+  default lowest CO of -30 (the start dialog shows the estimate for your PC). Options: `agree`, `status`,
+  `--check-write CORE` (one step toward 0 and back), `--cores`, `--floor`, `--resume`, `--start-over`, `--skip-late-wait`,
+  `--ignore-smu-tool`, `--accept-current-co`, `--yes`.
+  - **One write, through the service.** SRS sets one core's CO at a time with RSMU 0x06 and reads every core back after
+    every set; the window and the command line never write the SMU themselves. The CO path sends only 0xD5 (read) and 0x06
+    (set one core) and never the all-core message (0x07), anything on MP1 or HSMP, or a positive CO; a shared never-list
+    is checked first on every send. `srs-burnerd --set-limit cpu-co-floor=N` sets the lowest CO the service writes
+    (default -30; below -30 needs `--i-accept-the-risk`).
+  - **Crash, Stop and Resume.** A record is written before every change, so a crash is charged to the value being
+    written or tested and **Resume** goes on; a **safety stop** (exit code 3) is not resumed. When the window dies the
+    service puts the start values back by itself (no heartbeat for 20 s); a return that failed is tried again every 30 s
+    for 10 minutes. A red "Check the CO values" shows in every SRS window of the same boot when the start values could
+    not be confirmed back. Core 0 moved and put back to 0 cannot be confirmed (an unanswered read also gives 0), so such a
+    search ends red.
+  - **Warn, don't refuse:** another SMU program (ZenTune, ZenSMU, RyzenAdj, ...; named by the service itself), a CPU that
+    still holds the last session's test values after a kexec, and another benchmark each come back as a question; a
+    search that carried on past one is never green.
+- **CPU Tuning window** (Tools page > **CPU Tuning...**, the same button on the Processor page, or
+  `srs-gui --gui-open=cputune`). Tabs: **Monitor** (the power, current and temperature limits and their use, "Held back
+  by", voltages, FCLK / UCLK / MCLK, the base clock, a chart of the last 600 readings and a machine-check strip), **Per
+  core** (clocks, voltage, temperature, power, C0, CO, CPPC rank), **Checks** (four timed CPU checks: Boost by core
+  count, Clock stretch & frequency, V/F picture, Efficiency; each asks first and says its result first, in plain words),
+  **Limits**, **Curve Optimizer** and **Profiles**. Opening the window changes nothing; a reading that was not made
+  says why and is never shown as 0 or as clean.
+- **Live CPU settings** (the Limits, Curve Optimizer and Profiles tabs, and `sysreport-search cpu-tune status | agree |
+  set-co | set-limits | set-boost | profile | check-write`):
+  - **Limits:** PPT, TDC, EDC and Tctl (Tctl only lower than its start value), each read back from the PM table; a
+    difference, a firmware clamp too, is a safety stop that puts every start value back. Lowering from the start value is
+    always allowed; going above it asks first ("Raise a limit above its start value?", or `--allow-raise` / a typed
+    CARRY ON on the command line). Fmax, the PBO scalar and a fused Tjmax are shown as "not read" and are never set.
+  - **Boost & power plan:** boost on or off, the energy preference (EPP) and the highest clock of all cores or one core,
+    through the kernel's own cpufreq files (the service's unit lists them in `ReadWritePaths=`; still no capability).
+  - **Curve Optimizer by hand:** each core's CO, never above 0, the cores moving toward 0 first; **Check this CO** runs the
+    clock-stretch check and then the Core Cycler's Standard set on the values in use and says the result per core in plain
+    words ("Core 7: PASSED - ...").
+  - **Profiles** in `~/.config/srs/cpu-profiles/NAME.srscpu`: save, compare, apply (only when you press Apply, never at
+    start-up, never on another CPU; the safe steps first, the plan you confirmed is the plan that runs), rename, delete,
+    load into the tables.
+  - Everything is **live**: the start values come back on Back to BIOS values, closing the window, quitting SRS, the end of
+    the command, a hung window after about 20 s, a safety stop, a restart of the PC (the BIOS values), and `srs-burnerd --remove`
+    (also run by the package removal); nothing is kept. A session bar shows what is set, drift in yellow, and after a crash a
+    red banner. The command line holds the values in the foreground until Ctrl+C or `--for`; exit code 3 means a safety stop
+    or start values not confirmed back.
+  - Warnings, never refusals: another SMU program, a kernel-power program (power-profiles-daemon, tuned, TLP ...),
+    CoolerControl when a limit is raised, another program's benchmark; after a machine-check error Apply waits 15 s. After a
+    restart that did not reset the CPU (kexec, a warm reboot) the next session asks once each for the CO, the boost settings
+    and the limits (`--accept-current-co`, `--accept-current-boost`, `--accept-current-limits`).
+  - **Bounds** in `/etc/srs-burner/cpu.conf`: `cpu_ppt_max`, `cpu_tdc_max`, `cpu_edc_max`, `cpu_tctl_max`
+    (`srs-burnerd --set-limit cpu-ppt-max=W` and the others; defaults 1000 W, 500 A, 500 A; a higher maximum needs
+    `--i-accept-the-risk`), fixed floors (40 W, 30 A, 40 A, 60 C).
+  - A **live-settings note** ("live CPU settings in effect: core 3 CO -28, PPT 120 W") ends the reports of the Core Cycler,
+    Memory Test, CPU checks, Stress & Burnin, the GPU tests, the benchmarks and an SRS Burner search; a green verdict says
+    "with the live CPU settings" only when such settings were in effect.
+- **The CPU agreement** ("Changing the CPU's settings is at your own risk", version 2), accepted twice: by you (type
+  I ACCEPT; `sysreport-search cpu-tune agree`, `co-search agree` or the window) and by an administrator for the service
+  (`pkexec /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=2`), kept in `/etc/srs-burner/cpu.conf`, a file of its
+  own. It covers the CO Search, the manual CO, the limits, boost, EPP, the highest clock and profiles. Accepting it switches
+  nothing off.
+- **Memory Test** (Benchmarks & Stress after the CO Search; item `memory-test`; `sysreport-search memtest`). SRS's own 12
+  memory tests (own address, walking ones and zeros, fixed pattern, March, moving inversions, random data, random and
+  inverse, block move, wide move, random order, row hopping, refresh hold) in a separate process on pinned worker threads,
+  each on its own locked area; every wrong word is read again to tell a read error from a stored one. Five built-in
+  profiles (Quick about 1.5 min on 14 GB, Light about 4 min on 16 GB, Standard about 9 min on 17 GB, measured on a Ryzen 7
+  7800X3D with DDR5-6000; Heavy about 70 min and Extreme about 6.5 h on 20 GB are estimates), your own `.srsmt` files, and
+  a TestMem5 `.cfg` file opened as a layout for SRS's own tests (not comparable with TestMem5's results; no TestMem5 file is
+  shipped). The kernel is watched for machine-check, "Memory failure" and ECC (EDAC) reports; a safety net gives memory
+  back to the desktop when it runs short. Green only when nothing less certain happened, orange with every reason named, red
+  for any error; exit codes 0 / 1 / 3 / 130 / 2. A run record lets **Resume** go on after a crash. The report is saved,
+  redacted by default, to `~/.cache/srs/`. While a Memory Test runs, the other heavy SRS loads do not start.
+- **Five read-only items:** **CPU Monitor** (`cpu-monitor`: what holds the CPU back, from the SMU's PM table), **Machine
+  Checks** (`machine-checks`: the kernel's machine-check reports per core, bank and kind), **MSR Viewer** (`msr-view`: 35
+  named MSRs on every CPU, read by the service through descriptors systemd opens read-only), **UMC Registers**
+  (`umc-regs`: the memory controller's named registers per channel) and **EC Registers (live)** (`ec-live`: the embedded
+  controller's 256 registers through `ec_sys`, loaded read only on request with `pkexec srs-root --ec-sys load` and offered
+  for unloading when SRS quits). Command line: `sysreport-search cpu status | monitor | checks | mce`. The service gains
+  four read requests (`cpu_pm_read`, `umc_read`, `msr_read`, `ec_read`); the PM table is read at most once a second per
+  user, and the RAPL energy counters are never read (PLATYPUS). SRS now has 569 report items.
+- **A warning before ROCm runs on an RDNA4 card** (GPU Compute, GPU Burnin, `gpu-compare`, `gpu-burn`, the SRS Burner step
+  tests). On an RX 9070 XT, ROCm compute (HIP and ROCm's OpenCL) has hung the GPU and caused a full GPU reset. When any AMD
+  card in the PC is RDNA4, SRS asks before anything ROCm is started and names the card: **Skip ROCm on this card** /
+  **Carry on anyway** in the window; on the command line `--skip-rocm-rdna4` or `--allow-rocm-rdna4` (the earlier
+  `-opencl-` names still work), a typed answer on a terminal, and a refusal (exit 2) in a script; `--yes` does not answer
+  it. Skipping runs that card on Vulkan and other OpenCL platforms; CUDA through ZLUDA is decided the same way, before
+  ZLUDA starts. The card is told by its graphics generation in `/sys`, so asking or skipping never starts ROCm.
+- The generic tarball's INSTALL.txt sets up `srs-smn.conf` (the memory-controller read lock) and names the CPU agreement
+  step.
+
+### Changed
+
+- **Removing SRS puts an open CPU session back first:** `srs-burnerd --remove` (and so the Arch, Debian and RPM package
+  removal) runs the session's return (CO, then the limits, then boost, EPP and the highest clocks, each read back) before it
+  removes the service, and warns "restart the PC" only when that fails. A plain stop of the service writes nothing; its
+  next start in the same boot puts the values back within 20 s.
+- The service's protocol is 1.9 (new: the CPU CO session, the CPU readings, `cpu_boost_set`, `cpu_limits_set`); its units
+  are described as "SRS service for GPU and CPU tuning". The memory controller's `smn` file is writable for the 4-byte
+  register select only (a lock file `/run/srs-smn.lock`, shared with srs-root).
+- Run as root no longer reads the RAPL energy MSRs; MSR Setup shows no RAPL watts any more (live power: Power & Cost,
+  Sensors > Power status).
+- The Fake PM tables, Memory Timings and Cache & Memory benchmark pages read the ryzen_smu driver through the same reader
+  as the other CPU pages.
+- One load gate for all SRS loads: the CO Search, the Core Cycler, the Memory Test, the CPU checks, Stress & Burnin, the
+  benchmarks and the GPU tests know about each other, also across SRS windows and the command line. CPU changes wait
+  between tests ("Change CPU settings between tests"); End, Back to BIOS values and every return are never refused.
+- `burn --help` ends with "For a thorough memory check use Memory Test."
+
+### Fixed
+
+- **PPT, TDC and EDC under the BIOS "Motherboard" setting** (found on the owner's PC): the SMU stores those 1000 W / 1000 A
+  limits as 1000.00006, which SRS took as out of range ("PPT not read", no limits part in a CPU session). A limit now
+  accepts up to 0.01 above its top.
+- **The SMU's effective clock read about 2 % high at a base clock of 102 MHz** (4 % at 104): only the requested clock needs
+  the base-clock factor, and SRS applied it to both. The clock stretch check, Boost, V/F, Efficiency, the monitor and
+  `cpu monitor` were overstated; fixed, with a backstop when the effective clock reads above the requested one.
+- **A lowering of TDC or EDC from a "Motherboard" 1000 A was refused** above the default maximum of 500 A; a value up to
+  the session's start value is now always allowed.
+- **ROCm's HIP on an RDNA4 card was not covered** by the first version of the ROCm warning (skipping ROCm's OpenCL still
+  ran the HIP column, which hung the GPU on the owner's PC); the choice now covers every ROCm path on the card.
+- The CPU checks, from the owner's real runs: the clock stretch verdict takes the smaller of its two measures (seven of
+  eight healthy cores were called "possible stretching"), the V/F slope is fitted only on readings with the core awake,
+  and SRS's own processes and short spikes no longer raise the "another program is using the CPU" warning.
+- The Memory Test, from the owner's first real runs: the lock figures after the area was reduced, a false swap warning,
+  time estimates (worked out per kind of test, cycles no longer counted twice), and programs listed only by name while
+  they use under 100 MB.
+- Smaller fixes from the release checks: the Tools page's CPU Tuning launcher no longer says "Only reads"; the CPU
+  agreement's title names the CPU's settings, not only the Curve Optimizer (still version 2, no new acceptance); quitting
+  SRS while start values are being put back shows a small "Putting the start values back..." window instead of freezing; a
+  running CPU check now holds the benchmark lock; hiding identifiers that runs out of memory fails closed everywhere; a
+  cached `msrs.txt` without a final newline no longer overruns a buffer.
+
+### Known limits
+
+- **One PC.** Everything on real hardware ran on one Ryzen 7 7800X3D with one RX 9070 XT. Another CPU, board, firmware or
+  graphics card may behave differently; that is why every CPU write is read back and a difference puts the start values
+  back.
+- CPU writes only on a one-CCD desktop Zen 4 Raphael with all 8 cores; Dragon Range laptops, Raphael with fewer than 8
+  cores, two-CCD CPUs and other families are read only, with the reason shown. A positive CO has never been seen on real
+  hardware and is never searched or written.
+- The four limit messages (RSMU 0x56 to 0x59) come from one lineage of public sources, with no second independent source;
+  that is why each one is read back. A limit takes about 2 s to read back, a four-limit change 10 s or more.
+- The ryzen_smu driver has one command buffer for every program, and a busy SMU mailbox can hang it: stop other SMU tools
+  (ZenTune, ZenSMU, RyzenAdj) before a CO Search or a CPU change. Do not suspend the PC during a search.
+- The EPP is locked under the `performance` governor. Tctl can only be lowered. Fmax, the PBO scalar and Tjmax are not read.
+- Reading MSRs needs systemd 253 or newer and the `msr` driver; a driver loaded after the service started is seen only
+  after `sudo systemctl restart srs-burnerd.service`. Per-core power and C0 are "not mapped"; some PM table fields carry
+  "(not checked on a real CPU yet)"; a deferred machine-check error is counted with the uncorrected ones.
+- The Memory Test shows no physical address and cannot name a DIMM without ECC; times were calibrated on one PC; in a Snap
+  or Flatpak, or with a low `ulimit -l`, the area may not be fully locked (orange at best). x86-64 only.
+
+### Credits
+
+- Facts only, no code copied: ZenStates-Core (Ivan Rusanov), ZenSMU (Braulio Oliveira, MIT; its notice is in CREDITS.md),
+  RyzenAdj, the Universal x86 Tuning Utility, zenthusiast, ryzen_smu (leogx9r and amkillam), the Linux kernel's cpufreq,
+  amd-pstate, `msr`, `ec_sys`, EDAC and `mce_amd` sources and documentation, systemd's documentation and AMD's public PPR.
+  Ideas only: CoreCycler by sp00n (one core at a time), ZenTune (the tabbed layout), OCTool (the idea list), TestMem5 by
+  Serj (a profile-driven sequence and its `.cfg` layout), memtest86 / memtest86+ and stressapptest. MurmurHash3's `fmix64`
+  by Austin Appleby (public domain). Full list: CREDITS.md.
+
+The detailed notes of each part are in `changes/4.0/`.
+
 ## 3.2.0 - 2026-12-05
 
 The Core Cycler: a test for one CPU core at a time, to find the core that is not stable at its Curve Optimizer (CO)
