@@ -95,8 +95,8 @@
         <p>Also new: a Memory Test with SRS's own 12 tests, five read-only items (CPU Monitor, Machine Checks, MSR
         Viewer, UMC Registers, EC Registers (live)), and a warning before ROCm runs on an RDNA4 graphics card.</p>
         <p>Tested on one PC: automated tests on made-up hardware, and on a Ryzen 7 7800X3D the CPU readings and
-        checks, the CO read and a first CO write, each CPU Tuning change once in its safe direction (start values
-        back at the end), and three Memory Test runs (PASS). Not tried there: the energy preference, raising a
+        checks, the CO read and a first CO write, and the CPU Tuning changes (the manual CO, each limit one step
+        lower, boost, a core's highest clock, a profile; read back, start values back at the end), and three Memory Test runs (PASS). Not tried there: the energy preference, raising a
         limit, a full 8-core CO Search, and the returns after a crash, a stopped service or a kexec.</p>
       </description>
     </release>

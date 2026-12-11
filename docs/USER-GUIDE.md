@@ -6542,8 +6542,8 @@ values, the "THM / Tctl" reading and the clock basis, so they now show numbers a
 is not confirmed (the BIOS says Auto) and keeps "(not checked on a real CPU yet)". All four checks have run on the same Ryzen 7
 7800X3D (2026-12-07); the Curve Optimizer values read from the CPU matched the BIOS settings.
 
-**The live changes (4.0) on a real CPU.** On the same Ryzen 7 7800X3D each live change ran once in its safe direction and was read
-back, and the start values came back when the session ended: a core's CO set by hand, the four PBO limits (each one step lower), boost,
+**The live changes (4.0) on a real CPU.** On the same Ryzen 7 7800X3D these live changes ran and were read back,
+and the start values came back when the session ended: a core's CO one step toward 0 and back and several cores' CO set by hand, the four PBO limits (each one step lower), boost,
 one core's highest clock, a profile from the command line and "Check this CO". The energy preference (EPP), raising a limit, the
 Profiles tab's buttons and **Back to BIOS values**, and the automatic returns (a hung window, a stopped or removed service, a crash, a
 kexec) have run on made-up hardware only (a made-up SMU, PM table and kernel power files). SRS's CPU writes are new in 4.0 and were
@@ -7428,7 +7428,8 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   bypass its lock.
 - **CPU Tuning live changes (4.0) limits.** Limits, boost, EPP, the highest clock, manual CO, Check this CO and profiles work only on the
   same Zen 4 desktop Ryzen 7000 (Raphael, one CCD, all 8 cores) as the CO Search, with the `ryzen_smu` driver; the kernel's power files
-  too (only the tested family). **Tested on one PC:** each ran once in its safe direction on a Ryzen 7 7800X3D; the EPP, raising a
+  too (only the tested family). **Tested on one PC:** the manual CO, the limits (one step lower), boost, the highest clock, a profile from the command
+  line and Check this CO ran on a Ryzen 7 7800X3D; the EPP, raising a
   limit, the Profiles tab and Back to BIOS values in the window, and the returns after a hung window, a stopped or removed service, a
   crash or a kexec ran on made-up hardware only ([9.27.8](#9278-the-cpu-agreement-and-limits)). Tctl can only be lowered from its start value, and Fmax and the PBO scalar read "not
   read": this CPU's PM table has no field SRS reads for them, so SRS has no fused maximum (Tjmax) either. The EPP cannot be changed under the

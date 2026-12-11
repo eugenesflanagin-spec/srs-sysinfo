@@ -18,7 +18,7 @@ made-up SMU, PM table, ryzen_smu driver, cpufreq tree, MSRs, EC, kernel logs and
 build). On the owner's PC (Ryzen 7 7800X3D, ASUS X870 board, RX 9070 XT) these were also checked for real: the CPU
 readings (MSRs, the memory controller's timings, voltages, clocks, the EC reader, the PBO limits and the clock basis) and
 all four CPU checks; the CO read; a first CO write (one core one step toward 0 and back) and a short CO Search on one core;
-the CPU Tuning changes, each once in its safe direction and read back - several cores' CO set by hand, PPT, TDC, EDC and
+the CPU Tuning changes, read back - a core's CO one step toward 0 and back, several cores' CO set by hand, PPT, TDC, EDC and
 Tctl each one step lower, boost off and on, one core's highest clock 100 MHz lower, a one-step profile from the command
 line, and Check this CO - each with the start values back when the session ended; the CPU agreement version 2 accepted;
 Memory Test Quick, Light and Standard (PASS, 0 errors); and the RDNA4 ROCm warning in the window. **Not checked on real
@@ -142,6 +142,9 @@ board or graphics card.
 - `burn --help` ends with "For a thorough memory check use Memory Test."
 
 ### Fixed
+
+Found while 4.0 was built, reviewed and tried on the owner's PC; every one is in a feature new in 4.0, so none
+was ever in a released version.
 
 - **PPT, TDC and EDC under the BIOS "Motherboard" setting** (found on the owner's PC): the SMU stores those 1000 W / 1000 A
   limits as 1000.00006, which SRS took as out of range ("PPT not read", no limits part in a CPU session). A limit now

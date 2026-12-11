@@ -467,8 +467,8 @@ logs, the Explain an Error... entries, the searches' temperature limit above 100
     window, quitting SRS, the command ending, a hung window after about 20 s, a safety stop, a restart), nothing is applied at start-up, and
     there is no "keep" choice. Every write goes through SRS's GPU service after the CPU agreement (version 2), only on a Zen 4 desktop Ryzen
     7000 (Raphael) with one CCD and all 8 cores, and is read back; a difference puts the start values back. Fmax, the PBO scalar and a fused
-    Tjmax are "not read" and never set. **Tested on one PC** (a Ryzen 7 7800X3D; the automated tests use made-up hardware): each control
-    ran there in its safe direction, read back, with the start values back at the end - a core's CO one step toward 0 and back
+    Tjmax are "not read" and never set. **Tested on one PC** (a Ryzen 7 7800X3D; the automated tests use made-up hardware): these ran
+    there, read back, with the start values back at the end - a core's CO one step toward 0 and back
     (`cpu-tune check-write co`) and several cores' CO set by hand on the tab; PPT, TDC, EDC and Tctl each one step lower and back
     (`check-write limits`); boost off and on; one core's highest clock 100 MHz lower and back; a one-step profile saved, compared and
     applied with `cpu-tune profile`; Check this CO (core 7 in the window, cores 1, 4 and 5 with the same two checks from the command
