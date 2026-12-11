@@ -98,9 +98,13 @@ Work it also skips the 1\-thread pass (only the all\-threads column runs; the 1\
 caused a full GPU reset on this PC (the screen goes black for a moment and what is in video memory is lost), through ROCm's
 OpenCL and through HIP. When the GPU Compute comparison, or Stress & Burnin with the HIP or OpenCL back end, would run ROCm on
 an RDNA4 card (gfx12xx; Stress & Burnin's Auto back end too, when Vulkan finds no GPU), it shows one warning for every ROCm path
-on that card before anything is opened on it (HIP is not even started: the card is read from /sys): \fBSkip ROCm on this
+before HIP, CUDA through ZLUDA or a ROCm OpenCL context is started (HIP and ZLUDA are not even started: the card is read from
+/sys; ROCm's OpenCL platform names are still listed, by the OpenCL loader's query, before the question): \fBSkip ROCm on this
 card\fR (the ROCm / HIP and ROCm OpenCL columns are left out; Vulkan, and another OpenCL platform such as Rusticl, run; GPU
-Burnin runs on the Vulkan back end instead) or \fBCarry on anyway\fR. Your choice is written in the saved report and belongs to that run only. Other platforms and older cards are not asked.
+Burnin runs on the Vulkan back end instead) or \fBCarry on anyway\fR. Your choice is written in the saved report, with the RDNA4 card that caused the question, and belongs to that run only. ROCm
+starts on every AMD card in the PC, so the warning comes whenever any AMD card in the PC is RDNA4 (or cannot be told), whichever
+card is tested, and names that card. Other OpenCL platforms are not asked, and older cards are not asked unless an RDNA4 card is
+also in the PC.
 .PP
 \fBPower & Cost\fR (new in 2.2) estimates how much power the whole PC draws at the wall, with a
 likely range: the processor (zenergy, amd_energy or a readable RAPL counter) and the graphics card

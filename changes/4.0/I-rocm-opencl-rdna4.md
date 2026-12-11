@@ -15,6 +15,11 @@
   HIP) on such a card is held back too, decided before ZLUDA's cuInit. `gpu-burn --list` does not start HIP or ZLUDA on an RDNA4
   card without `--allow-rocm-rdna4`. `burner search --backend hip|opencl` takes the two flags and passes them to every step.
   SRS never creates a context, queue or HIP device on that card before you chose (every back end's open refuses it as the last
-  line). Rusticl, Mesa Clover, PoCL, NVIDIA, Intel and older AMD cards are not affected. The saved report has a "ROCm on RDNA4"
-  line saying whether ROCm was used by your choice or skipped.
+  line): the choice comes before hipInit, ZLUDA's cuInit and any ROCm OpenCL context; ROCm's OpenCL platform and device names
+  are still listed before it (the OpenCL loader's platform query). ROCm starts on every AMD card in the PC, so the question comes
+  whenever any AMD card in the PC is RDNA4 (or cannot be told), whichever card is tested, and names that card. Rusticl, Mesa
+  Clover, PoCL, NVIDIA and Intel are not affected, and older AMD cards are not asked unless an RDNA4 card is also in the PC. The
+  saved report has a "ROCm on RDNA4" line saying whether ROCm was used by your choice or skipped, and naming the RDNA4 card that
+  caused the question. In `gpu-burn --list` a device ROCm on RDNA4 covers ends in "ROCm on RDNA4: asked before use" ("allowed
+  (your choice)" / "skipped (your choice)" with the flags).
   The window's check for the OpenCL platform is bounded (up to 10 seconds, the window greyed meanwhile; a check that crashes counts as could not check too); a stalled OpenCL driver is stopped and, because the check could not be made, the warning is shown as if ROCm on RDNA4 were present.

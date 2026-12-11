@@ -115,11 +115,14 @@ board or graphics card.
   user, and the RAPL energy counters are never read (PLATYPUS). SRS now has 569 report items.
 - **A warning before ROCm runs on an RDNA4 card** (GPU Compute, GPU Burnin, `gpu-compare`, `gpu-burn`, the SRS Burner step
   tests). On an RX 9070 XT, ROCm compute (HIP and ROCm's OpenCL) has hung the GPU and caused a full GPU reset. When any AMD
-  card in the PC is RDNA4, SRS asks before anything ROCm is started and names the card: **Skip ROCm on this card** /
+  card in the PC is RDNA4 - whichever card is tested - SRS asks before HIP, ZLUDA or a ROCm OpenCL context is started and
+  names that card (ROCm's OpenCL platform names are still listed before the question): **Skip ROCm on this card** /
   **Carry on anyway** in the window; on the command line `--skip-rocm-rdna4` or `--allow-rocm-rdna4` (the earlier
   `-opencl-` names still work), a typed answer on a terminal, and a refusal (exit 2) in a script; `--yes` does not answer
   it. Skipping runs that card on Vulkan and other OpenCL platforms; CUDA through ZLUDA is decided the same way, before
-  ZLUDA starts. The card is told by its graphics generation in `/sys`, so asking or skipping never starts ROCm.
+  ZLUDA starts. The card is told by its graphics generation in `/sys`, so asking or skipping never starts HIP or ZLUDA.
+  Older AMD cards are not asked unless an RDNA4 card is also in the PC. The report's "ROCm on RDNA4" line says what you chose
+  and names the card; `gpu-burn --list` marks the devices it covers ("asked before use", or your choice).
 - The generic tarball's INSTALL.txt sets up `srs-smn.conf` (the memory-controller read lock) and names the CPU agreement
   step.
 

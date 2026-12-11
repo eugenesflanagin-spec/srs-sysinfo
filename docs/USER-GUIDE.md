@@ -3059,7 +3059,10 @@ first GPU and All GPUs skip it, and picking it says it is not a GPU. On the comm
 `sysreport-search gpu-burn --list` lists the devices of every back end - that starts each runtime
 (ROCm / HIP, CUDA, OpenCL) but runs no work on a GPU; `--list --backend vulkan` reads only Vulkan's
 list. On a PC with an RDNA4 card (4.0) ROCm's HIP and CUDA through ZLUDA are not started for the list unless you add
-`--allow-rocm-rdna4`: they say "not started (ROCm on RDNA4: use --allow-rocm-rdna4 to list it)".
+`--allow-rocm-rdna4`: they say "not started (ROCm on RDNA4: use --allow-rocm-rdna4 to list it)". ROCm's OpenCL devices are
+listed by name (nothing is opened); a listed device that the ROCm question covers - on such a PC every ROCm OpenCL device, and
+with `--allow-rocm-rdna4` every HIP and ZLUDA device, whichever card it is on - ends in "ROCm on RDNA4: asked before use"
+("allowed (your choice)" with `--allow-rocm-rdna4`, "skipped (your choice)" with `--skip-rocm-rdna4`).
 
 **Reading the result.** **PASS** = no wrong result in the whole run. **FAIL** = at least one
 wrong result: errors usually mean too much overclock or undervolt, too high a temperature, a weak
@@ -3234,18 +3237,22 @@ dialog, "ROCm (HIP and OpenCL) on this graphics card", has two buttons. **Skip R
 ("not run"; HIP is not even started) and the run goes on with Vulkan, and with another OpenCL platform for the same card such as
 Rusticl, or CUDA, where there is one; GPU Burnin with the HIP or OpenCL back end then runs on the Vulkan back end instead (an
 OpenCL run first takes another OpenCL platform's entry for that card when there is one). If nothing else was ticked, nothing
-runs. **Carry on anyway** runs ROCm as before. Either way the saved report has a "ROCm on RDNA4" line saying which you chose.
+runs. **Carry on anyway** runs ROCm as before. Either way the saved report has a "ROCm on RDNA4" line saying which you chose
+and naming the RDNA4 card that caused the question ("... asked because of the card at PCI 0000:03:00.0 (RDNA4)").
 SRS tells the card from the kernel's graphics generation (read only:
 `/sys/bus/pci/devices/<address>/ip_discovery/die/0/GC/0/major`, 12 = RDNA4): for HIP it reads that before HIP is started,
 so asking or skipping never starts ROCm's HIP; for OpenCL it asks the OpenCL drivers for their names and the card's PCI
-address. If the kernel does not say, the card's name decides (gfx12xx, RX 9070 / 9060), and **a card SRS cannot classify is
+address. So the choice comes before HIP or ZLUDA is started and before any ROCm OpenCL context; the OpenCL platform and device
+names (ROCm's too) are read before it, through the OpenCL loader's platform query. If the kernel does not say, the card's name decides (gfx12xx, RX 9070 / 9060), and **a card SRS cannot classify is
 treated as RDNA4 and warned about** (an AMD card, or one whose maker cannot be read) - a needless question is better than a
-missed one. Rusticl, Mesa Clover, other makers' drivers and cards the kernel says are older are not asked; CUDA through ZLUDA
+missed one. Rusticl, Mesa Clover and other makers' drivers are not asked, and cards the kernel says are older are not asked
+unless an RDNA4 card is also in the PC (see below); CUDA through ZLUDA
 (which runs on ROCm's HIP: its start is a HIP start) on such a card is held back the same way - SRS knows the CUDA library is
 ZLUDA's from the file alone and tells the card from /sys before ZLUDA is started. ROCm - HIP, ZLUDA and ROCm's OpenCL
 alike - starts on every AMD card in the PC, not only the tested one, so SRS asks whenever **any** AMD card in the PC is RDNA4 (or
 cannot be told) - also when you test another card, such as an integrated GPU - and the question names that card ("ROCm starts
-on every AMD card in the PC, so it would also start on the card at PCI 0000:03:00.0 (RDNA4)"). With **Carry on anyway** ROCm
+on every AMD card in the PC, so it would also start on the card at PCI 0000:03:00.0 (RDNA4)"; on a PC with one AMD card,
+"ROCm would start on the card at PCI 0000:03:00.0 (RDNA4)"). With **Carry on anyway** ROCm
 starts on every AMD card in the PC. For OpenCL the window looks by starting a small helper program that lists the platforms; if it has not answered after 10 seconds (a stalled OpenCL driver) SRS stops that helper and, because it could not check, **shows the warning as if ROCm on an RDNA4 card were there** - SRS waits up to 10 seconds for the check and the window is greyed meanwhile. On the command line, when you work at a terminal and give no flag, `gpu-compare` and `gpu-burn` ask
 (after their normal start question): type `CARRY ON` to use ROCm, or `SKIP` (or just Enter) to skip ROCm on that card;
 `--yes` does **not** answer this question. Without a terminal (a script, a pipe) they refuse with exit 2 unless you

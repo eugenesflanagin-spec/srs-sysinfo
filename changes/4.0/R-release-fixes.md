@@ -15,6 +15,14 @@ Release fixes (4.0): found by the hands-on test on a Ryzen 7 7800X3D and by the 
   is, and `gpu-burn --list` starts neither on an RDNA4 card without `--allow-rocm-rdna4`. Because they start ROCm on every
   AMD card, the question comes when any AMD card in the PC is RDNA4 (also when another card is tested) and names that card - for
   ROCm's OpenCL too (one rule for all ROCm; its platform names are still listed without a context).
+- **ROCm on RDNA4, the last details.** On a PC with an RDNA4 card and an older AMD card, a run you allowed on the older card
+  through HIP or CUDA through ZLUDA now also writes the "ROCm on RDNA4: used by the user's choice" report line (ROCm starts on
+  the RDNA4 card too). The report line and the question name the RDNA4 card that caused them ("asked because of the card at PCI
+  0000:03:00.0 (RDNA4)"); on a PC with one AMD card the question says "ROCm would start on the card at ..." (no "also"). The
+  `gpu-burn --list` mark says "asked before use", "allowed (your choice)" or "skipped (your choice)" as the flags say. With the
+  test variable `SRS_GPU_SOFTWARE_ONLY=1` GPU Burnin no longer lists or starts HIP or CUDA at all (GPU Compute already left
+  them out), so that mode can never start HIP without the question. The benchmark window's status line wraps, so a long
+  refusal no longer widens the window.
 
 ### Changed
 
