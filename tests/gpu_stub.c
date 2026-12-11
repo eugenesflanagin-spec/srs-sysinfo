@@ -25,6 +25,14 @@
  *                         STUB_EVENT_FAIL_AFTER=n  the event creations after the n-th fail (error 2, out of memory), as a
  *                                           driver out of resources (3.0 RTM final fixes p2-F23: contexts counted)
  *                         STUB_LOG=file     write the launch counts here at exit (also hipinit / cuinit: the runtime starts)
+ * 4.1: the FP16 multiply-add chain fma_h2 (hipRTC text "STUBCODE FP16", the built-in sm_53 PTX, OpenCL), counted apart from the other
+ * builds (rtc16, ptxload16, clbuild16) so the 2.6 build counts stay what they were; cuDeviceGetAttribute (STUB_CUDA_CC=5.0: an old card);
+ * the matrix-unit libraries hipBLASLt / cuBLASLt (hipblasLt* / cublasLt*: computed on the host, counted as ltcreate / ltheur / ltmatmul);
+ * rocblas_create_handle (only so a test can point gpu_libscan at this file's folder). Switches: STUB_RTC_FP16_FAIL=1, STUB_PTX16_FAIL=1,
+ * STUB_CL_FP16_BUILD_FAIL=1 (the FP16 program alone is refused), STUB_CL_NO_FP16=1 (the OpenCL device lists no cl_khr_fp16),
+ * STUB_LT_NO_ALGO=1 (the heuristic offers nothing), STUB_LT_UNSUP=1 (the multiply answers NOT_SUPPORTED).
+ * Built with -DSTUB_LT it writes its counts to STUB_LT_LOG when that is set (the test loads such a copy as the Lt library, so its counts
+ * never mix with the runtime's and "never loaded" shows as no file).
  * Built with -DSTUB_ZLUDA it carries ZLUDA's marker string, so SRS takes it for ZLUDA's libcuda (CUDA on ROCm's HIP), and it writes
  * its counts to STUB_ZLUDA_LOG when that is set (so they never mix with the plain stub's).
  * Built by the test as a shared object; nothing here is part of SRS itself. Written for SRS. */
@@ -40,8 +48,8 @@
 #define EXPORT __attribute__((visibility("default")))
 
 typedef struct { const char *name; int fp64; } stub_fn;
-typedef struct { int fp64; } stub_mod;
-typedef struct { int fp64, plain; } stub_prog;
+typedef struct { int fp64, h2; } stub_mod;
+typedef struct { int fp64, plain, h2; } stub_prog;
 
 static long n_launch[8], n_blas, n_null, n_ptx, n_rtc, n_clbuild[2];
 static long n_cl_ctx;   /* 4.0: OpenCL contexts created (clCreateContext): none may exist before the user chose ROCm on RDNA4 */
@@ -53,9 +61,12 @@ __attribute__((used)) static const char zluda_marker[] = "ZLUDA_stub_for_SRS_tes
 #endif
 static long n_ctx_new, n_ctx_del, n_ev_new, n_ev_del;   /* contexts and events made / destroyed (a leak shows as a difference) */
 static long n_rtc_w64, n_rtc_plain, n_cl_w64, n_cl_plain, n_cl_copy, n_cl_rw, n_evrec, n_evq, n_cl_profq;   /* 2.6: builds asked for 64-wide waves / of the plain text, clEnqueueCopyBuffer, read + write, event records / queries, kernels queued on the profiling queue */
-/* gemm_b: GPU Burnin's register-blocked kernel (hipRTC and OpenCL source, and the built-in PTX since 2.4) */
-static const char *const kname[6] = { "gemm_r", "fma_r", "copy_u4", "cmp_u32", "tick", "gemm_b" };
-static stub_fn g_fn[2][6];
+static long n_rtc16, n_rtc16_w64, n_ptx16, n_clbuild16, n_cl16_w64;   /* 4.1: the FP16 multiply-add program's builds (hipRTC, PTX, OpenCL) */
+static long n_lt_create, n_lt_heur, n_lt_matmul;                         /* 4.1: hipBLASLt / cuBLASLt */
+/* gemm_b: GPU Burnin's register-blocked kernel (hipRTC and OpenCL source, and the built-in PTX since 2.4); fma_h2 (4.1): the FP16 chain */
+#define NK 7
+static const char *const kname[NK] = { "gemm_r", "fma_r", "copy_u4", "cmp_u32", "tick", "gemm_b", "fma_h2" };
+static stub_fn g_fn[2][NK];
 
 static double fake_ms(void)
 {
@@ -70,10 +81,16 @@ __attribute__((destructor)) static void stub_report(void)
     /* (fix round 3, F-3) the ZLUDA build keeps its own counts, so a run with both stubs loaded reads ZLUDA's cuInit, not HIP's */
     if (getenv("STUB_ZLUDA_LOG") && *getenv("STUB_ZLUDA_LOG")) f = getenv("STUB_ZLUDA_LOG");
 #endif
+#ifdef STUB_LT
+    /* 4.1: the copy loaded as hipBLASLt / cuBLASLt keeps its own counts; with no STUB_LT_LOG it writes nothing */
+    f = getenv("STUB_LT_LOG");
+#endif
     FILE *o;
     int i;
     if (!f || !*f || !(o = fopen(f, "a"))) return;
-    for (i = 0; i < 6; i++) fprintf(o, "launch %s %ld\n", kname[i], n_launch[i]);
+    for (i = 0; i < NK; i++) fprintf(o, "launch %s %ld\n", kname[i], n_launch[i]);
+    fprintf(o, "rtc16 %ld\nrtc16wave64 %ld\nptxload16 %ld\nclbuild16 %ld\nclwave64_16 %ld\nltcreate %ld\nltheur %ld\nltmatmul %ld\n",
+            n_rtc16, n_rtc16_w64, n_ptx16, n_clbuild16, n_cl16_w64, n_lt_create, n_lt_heur, n_lt_matmul);
     fprintf(o, "blas %ld\nclctx %ld\nhipinit %ld\ncuinit %ld\n", n_blas, n_cl_ctx, n_hip_init, n_cu_init);
     fprintf(o, "ctxcreate %ld\nctxdestroy %ld\nevcreate %ld\nevdestroy %ld\n", n_ctx_new, n_ctx_del, n_ev_new, n_ev_del);
     fprintf(o, "ptxload %ld\nrtccompile %ld\nclbuild32 %ld\nclbuild64 %ld\n", n_ptx, n_rtc, n_clbuild[0], n_clbuild[1]);
@@ -182,6 +199,16 @@ EXPORT int cuModuleLoadData(void **m, const void *code)
 {
     const char *t = code;
     stub_mod *s;
+    if (strstr(t, ".entry fma_h2(")) {   /* 4.1: the FP16 chain's own PTX module: sm_53 and the packed instruction */
+        if (getenv("STUB_PTX_FAIL") || getenv("STUB_PTX16_FAIL")) return 218;
+        if (strncmp(t, "//", 2) || !strstr(t, "\n.target sm_53\n") || !strstr(t, "fma.rn.f16x2") || strstr(t, ".entry gemm_r(")) return 218;
+        n_ptx16++;
+        s = calloc(1, sizeof *s);
+        s->h2 = 1;
+        *m = s;
+        return 0;
+    }
+    if (strstr(t, "STUBCODE FP16")) { s = calloc(1, sizeof *s); s->h2 = 1; *m = s; return 0; }   /* hipRTC's FP16 program */
     if (strstr(t, ".entry")) {   /* PTX text */
         static const char *const want[5] = { ".entry gemm_r(", ".entry fma_r(", ".entry copy_u4(", ".entry cmp_u32(", ".entry tick(" };
         int i;
@@ -190,7 +217,7 @@ EXPORT int cuModuleLoadData(void **m, const void *code)
         for (i = 0; i < 5; i++) if (!strstr(t, want[i])) return 218;
         n_ptx++;
     }
-    s = malloc(sizeof *s);
+    s = calloc(1, sizeof *s);
     s->fp64 = strstr(t, "FP64") != NULL;
     *m = s;
     return 0;
@@ -203,7 +230,8 @@ EXPORT int cuModuleGetFunction(void **f, void *m, const char *name)
 {
     int fp = ((stub_mod *)m)->fp64, i;
     const char *no = getenv("STUB_NO_FN");
-    for (i = 0; i < 6; i++)
+    if (((stub_mod *)m)->h2 != !strcmp(name, "fma_h2")) return 500;   /* fma_h2 only in the FP16 module, and only it there */
+    for (i = 0; i < NK; i++)
         if (!strcmp(name, kname[i])) {
             g_fn[fp][i].name = kname[i];
             g_fn[fp][i].fp64 = fp;
@@ -257,7 +285,7 @@ static void gemm_b_exec(const void *A, const void *B, void *C, int n, int fp64)
 static void stub_exec(const stub_fn *f, void **a)
 {
     int i;
-    for (i = 0; i < 6; i++) if (!strcmp(f->name, kname[i])) n_launch[i]++;
+    for (i = 0; i < NK; i++) if (!strcmp(f->name, kname[i])) n_launch[i]++;
     if (!strcmp(f->name, "gemm_r")) {
         mat_mul(*(void **)a[0], *(void **)a[1], *(void **)a[2], *(int *)a[3], f->fp64 ? 8 : 4);
     } else if (!strcmp(f->name, "gemm_b")) {
@@ -279,6 +307,15 @@ static void stub_exec(const stub_fn *f, void **a)
             unsigned sum = 0;
             for (k = 0; k < 8; k++) sum += (k ? g * km[k] + k : g + seed) & 255u;
             if (f->fp64) ((double *)o)[g] = sum; else ((float *)o)[g] = (float)sum;
+        }
+    } else if (!strcmp(f->name, "fma_h2")) {   /* 4.1: 16 FP16 values per thread, each below 64, the chain gives them back */
+        static const unsigned km[16] = { 1, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53 };
+        unsigned seed = *(unsigned *)a[6], nn = *(unsigned *)a[7], g, k;
+        float *o = *(float **)a[0];
+        for (g = 0; g < nn; g++) {
+            unsigned sum = 0;
+            for (k = 0; k < 16; k++) sum += (k ? g * km[k] + k : g + seed) & 63u;
+            o[g] = (float)sum;
         }
     } else if (!strcmp(f->name, "copy_u4")) {
         memcpy(*(void **)a[1], *(void **)a[0], (size_t)*(unsigned *)a[2] * 16);
@@ -350,6 +387,17 @@ EXPORT int hipEventElapsedTime(float *ms, void *a, void *b) { return cuEventElap
 EXPORT int cuEventDestroy_v2(void *e) { free(e); n_ev_del++; return 0; }
 EXPORT int hipEventDestroy(void *e) { free(e); return 0; }
 EXPORT const char *hipGetErrorString(int e) { (void)e; return "stub error"; }
+/* 4.1: the compute capability (75 = major, 76 = minor); STUB_CUDA_CC=5.0 is a card without FP16 arithmetic */
+EXPORT int cuDeviceGetAttribute(int *v, int attr, int d)
+{
+    const char *cc = getenv("STUB_CUDA_CC");
+    int mj = 8, mn = 6;
+    (void)d;
+    if (cc && *cc) { mj = atoi(cc); mn = strchr(cc, '.') ? atoi(strchr(cc, '.') + 1) : 0; }
+    if (attr == 75) { *v = mj; return 0; }
+    if (attr == 76) { *v = mn; return 0; }
+    return 1;   /* CUDA_ERROR_INVALID_VALUE */
+}
 EXPORT int cuGetErrorString(int e, const char **s) { (void)e; *s = "stub error"; return 0; }
 
 /* ---------------------------------------------------------------- the runtime compiler (NVRTC / hipRTC) */
@@ -358,6 +406,7 @@ static int rtc_create(void **p, const char *src)
     stub_prog *s = malloc(sizeof *s);
     s->fp64 = strstr(src, "#define REAL double") != NULL;
     s->plain = strstr(src, "#define GK_PLAIN 1") != NULL;
+    s->h2 = strstr(src, "KERNEL void fma_h2(") != NULL;
     *p = s;
     return 0;
 }
@@ -365,6 +414,14 @@ static int rtc_create(void **p, const char *src)
 static int rtc_compile(void *p, int n, const char **o)
 {
     int w64 = n > 0 && o && o[0] && strstr(o[0], "wavefrontsize64");
+    if (((stub_prog *)p)->h2) {   /* 4.1: counted apart */
+        n_rtc16++;
+        if (w64) n_rtc16_w64++;
+        if (getenv("STUB_RTC_FAIL") || getenv("STUB_RTC_FP16_FAIL")) return 6;
+        if (w64 && getenv("STUB_RTC_NO_WAVE64")) return 6;
+        if (!((stub_prog *)p)->plain && getenv("STUB_RTC_NO_HINTS")) return 6;
+        return 0;
+    }
     n_rtc++;
     if (w64) n_rtc_w64++;
     if (((stub_prog *)p)->plain) n_rtc_plain++;
@@ -374,7 +431,7 @@ static int rtc_compile(void *p, int n, const char **o)
     return 0;
 }
 static int rtc_size(void *p, size_t *n) { (void)p; *n = 16; return 0; }
-static int rtc_code(void *p, char *b) { strcpy(b, ((stub_prog *)p)->fp64 ? "STUBCODE FP64" : "STUBCODE FP32"); return 0; }
+static int rtc_code(void *p, char *b) { strcpy(b, ((stub_prog *)p)->h2 ? "STUBCODE FP16" : ((stub_prog *)p)->fp64 ? "STUBCODE FP64" : "STUBCODE FP32"); return 0; }
 static int rtc_logsize(void *p, size_t *n) { (void)p; *n = 40; return 0; }
 static int rtc_log(void *p, char *b) { (void)p; strcpy(b, "stub: the test compiler said no"); return 0; }
 static int rtc_destroy(void **p) { free(*p); *p = NULL; return 0; }
@@ -422,9 +479,67 @@ GEMM_SIG(hipblasDgemm, double) { if (dgemm_unsup()) return 7; GEMM_BODY(8) }
 GEMM_SIG(cublasHgemm, uint16_t) GEMM_BODY(2)
 GEMM_SIG(hipblasHgemm, uint16_t) GEMM_BODY(2)
 
+/* ---------------------------------------------------------------- 4.1: hipBLASLt / cuBLASLt (the matrix-unit row) */
+typedef struct { uint64_t rows, cols; int64_t ld; int type; } lt_layout;
+static int lt_create(void **h) { n_lt_create++; *h = malloc(8); return 0; }
+static int lt_destroy(void *h) { free(h); return 0; }
+static int lt_desc_create(void **d, int ct, int st) { int *x = malloc(2 * sizeof *x); x[0] = ct; x[1] = st; *d = x; return 0; }
+static int lt_layout_create(void **l, int type, uint64_t r, uint64_t c, int64_t ld) { lt_layout *x = malloc(sizeof *x); x->rows = r; x->cols = c; x->ld = ld; x->type = type; *l = x; return 0; }
+static int lt_pref_create(void **p) { *p = malloc(8); return 0; }
+static int lt_pref_set(void *p, int a, const void *b, size_t n) { (void)p; (void)b; return a == 1 && n == 8 ? 0 : 3; }
+/* the result array in the library's own layout: hipBLASLt's algo is 24 bytes, cuBLASLt's 64; workspaceSize follows, then the status */
+static int lt_heur(int cu, int *desc, int want, void *res, int *got)
+{
+    size_t algo = cu ? 64 : 24;
+    uint64_t ws = (uint64_t)1 << 20;
+    n_lt_heur++;
+    *got = 0;
+    if (desc[0] != (cu ? 68 : 2) || desc[1] != 0) return cu ? 15 : 7;   /* FP32 compute, FP32 scale, or nothing */
+    if (getenv("STUB_LT_NO_ALGO") || want < 1) return 0;
+    memset(res, 0, algo + 32);
+    ((unsigned char *)res)[0] = 0x5a;
+    memcpy((char *)res + algo, &ws, sizeof ws);
+    *got = 1;
+    return 0;
+}
+static int lt_matmul(int cu, const void *alpha, const void *a, lt_layout *la, const void *b, const void *beta, void *d, const void *algo, void *ws, size_t wsz)
+{
+    n_lt_matmul++;
+    if (getenv("STUB_LT_UNSUP")) return cu ? 15 : 7;
+    if (*(const float *)alpha != 1.0f || *(const float *)beta != 0.0f || !algo || ((const unsigned char *)algo)[0] != 0x5a || (wsz && !ws) || la->type != 2) return 3;
+    return blas_gemm((int)la->rows, a, b, d, 2) ? 13 : 0;
+}
+EXPORT int hipblasLtCreate(void **h) { return lt_create(h); }
+EXPORT int cublasLtCreate(void **h) { return lt_create(h); }
+EXPORT int hipblasLtDestroy(void *h) { return lt_destroy(h); }
+EXPORT int cublasLtDestroy(void *h) { return lt_destroy(h); }
+EXPORT int hipblasLtMatmulDescCreate(void **d, int ct, int st) { return lt_desc_create(d, ct, st); }
+EXPORT int cublasLtMatmulDescCreate(void **d, int ct, int st) { return lt_desc_create(d, ct, st); }
+EXPORT int hipblasLtMatmulDescDestroy(void *d) { free(d); return 0; }
+EXPORT int cublasLtMatmulDescDestroy(void *d) { free(d); return 0; }
+EXPORT int hipblasLtMatrixLayoutCreate(void **l, int t, uint64_t r, uint64_t c, int64_t ld) { return lt_layout_create(l, t, r, c, ld); }
+EXPORT int cublasLtMatrixLayoutCreate(void **l, int t, uint64_t r, uint64_t c, int64_t ld) { return lt_layout_create(l, t, r, c, ld); }
+EXPORT int hipblasLtMatrixLayoutDestroy(void *l) { free(l); return 0; }
+EXPORT int cublasLtMatrixLayoutDestroy(void *l) { free(l); return 0; }
+EXPORT int hipblasLtMatmulPreferenceCreate(void **p) { return lt_pref_create(p); }
+EXPORT int cublasLtMatmulPreferenceCreate(void **p) { return lt_pref_create(p); }
+EXPORT int hipblasLtMatmulPreferenceDestroy(void *p) { free(p); return 0; }
+EXPORT int cublasLtMatmulPreferenceDestroy(void *p) { free(p); return 0; }
+EXPORT int hipblasLtMatmulPreferenceSetAttribute(void *p, int a, const void *b, size_t n) { return lt_pref_set(p, a, b, n); }
+EXPORT int cublasLtMatmulPreferenceSetAttribute(void *p, int a, const void *b, size_t n) { return lt_pref_set(p, a, b, n); }
+#define HEUR_SIG(name) EXPORT int name(void *h, void *d, void *A, void *B, void *C, void *D, void *p, int want, void *res, int *got)
+HEUR_SIG(hipblasLtMatmulAlgoGetHeuristic) { (void)h; (void)A; (void)B; (void)C; (void)D; (void)p; return lt_heur(0, d, want, res, got); }
+HEUR_SIG(cublasLtMatmulAlgoGetHeuristic) { (void)h; (void)A; (void)B; (void)C; (void)D; (void)p; return lt_heur(1, d, want, res, got); }
+#define LTMM_SIG(name) EXPORT int name(void *h, void *dsc, const void *al, const void *A, void *Ad, const void *B, void *Bd, const void *be, \
+                                       const void *C, void *Cd, void *D, void *Dd, const void *algo, void *ws, size_t wsz, void *st)
+LTMM_SIG(hipblasLtMatmul) { (void)h; (void)dsc; (void)Bd; (void)C; (void)Cd; (void)Dd; (void)st; return lt_matmul(0, al, A, Ad, B, be, D, algo, ws, wsz); }
+LTMM_SIG(cublasLtMatmul) { (void)h; (void)dsc; (void)Bd; (void)C; (void)Cd; (void)Dd; (void)st; return lt_matmul(1, al, A, Ad, B, be, D, algo, ws, wsz); }
+/* 4.1: only its address matters (gpuburn_rt.c finds rocBLAS's folder through it for the library file scan) */
+EXPORT int rocblas_create_handle(void **h) { *h = NULL; return 0; }
+
 /* ---------------------------------------------------------------- OpenCL (one platform, one GPU device) + CLBlast */
 typedef struct { int magic; void *p; size_t n; } cl_buf;
-typedef struct { int fp64, plain; } cl_prog;
+typedef struct { int fp64, plain, h2; } cl_prog;
 typedef struct { stub_fn fn; unsigned char val[8][16]; } cl_kern;
 typedef struct { uint64_t t0, t1; } cl_ev;
 #define BUF_MAGIC 0x5742
@@ -487,7 +602,11 @@ EXPORT int clGetDeviceInfo(void *d, unsigned w, size_t n, void *v, size_t *r)
     case 0x1000: return put_u64(4, n, v, r);   /* CL_DEVICE_TYPE_GPU */
     case 0x101F: return put_u64((uint64_t)512 << 20, n, v, r);
     case 0x1032: return put_u64(fp64 ? 0x3f : 0, n, v, r);   /* CL_DEVICE_DOUBLE_FP_CONFIG */
-    case 0x1030: return put_str(fp64 ? "cl_khr_byte_addressable_store cl_khr_fp64" : "cl_khr_byte_addressable_store", n, v, r);
+    case 0x1030: {   /* 4.1: cl_khr_fp16 unless STUB_CL_NO_FP16=1 */
+        char ext[128];
+        snprintf(ext, sizeof ext, "cl_khr_byte_addressable_store%s%s", fp64 ? " cl_khr_fp64" : "", getenv("STUB_CL_NO_FP16") ? "" : " cl_khr_fp16");
+        return put_str(ext, n, v, r);
+    }
     default: return -30;   /* CL_INVALID_VALUE: no PCI address etc. */
     }
 }
@@ -542,6 +661,7 @@ EXPORT void *clCreateProgramWithSource(void *c, unsigned n, const char **src, co
     (void)c; (void)n; (void)l;
     p->fp64 = strstr(src[0], "#define REAL double") != NULL;
     p->plain = strstr(src[0], "#define GK_PLAIN 1") != NULL;
+    p->h2 = strstr(src[0], "KERNEL void fma_h2(") != NULL && strstr(src[0], "cl_khr_fp16") != NULL;
     if (e) *e = 0;
     return p;
 }
@@ -549,6 +669,14 @@ EXPORT int clBuildProgram(void *p, unsigned n, void *const *d, const char *o, vo
 {
     int w64 = o && strstr(o, "wavefrontsize64");
     (void)n; (void)d; (void)cb; (void)u;
+    if (((cl_prog *)p)->h2) {   /* 4.1: the FP16 program, counted apart */
+        n_clbuild16++;
+        if (w64) n_cl16_w64++;
+        if (getenv("STUB_CL_BUILD_FAIL") || getenv("STUB_CL_FP16_BUILD_FAIL")) return -11;
+        if (w64 && getenv("STUB_CL_NO_WAVE64")) return -43;
+        if (!((cl_prog *)p)->plain && getenv("STUB_CL_NO_HINTS")) return -11;
+        return 0;
+    }
     n_clbuild[((cl_prog *)p)->fp64]++;
     if (w64) n_cl_w64++;
     if (((cl_prog *)p)->plain) n_cl_plain++;
@@ -563,7 +691,8 @@ EXPORT int clReleaseProgram(void *p) { free(p); return 0; }
 EXPORT void *clCreateKernel(void *p, const char *name, int *e)
 {
     int i;
-    for (i = 0; i < 6; i++)
+    if (((cl_prog *)p)->h2 != !strcmp(name, "fma_h2")) { if (e) *e = -46; return NULL; }   /* 4.1: fma_h2 only in the FP16 program */
+    for (i = 0; i < NK; i++)
         if (!strcmp(name, kname[i])) {
             cl_kern *k = calloc(1, sizeof *k);
             k->fn.name = kname[i];
