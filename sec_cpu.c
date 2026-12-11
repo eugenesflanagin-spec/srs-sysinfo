@@ -2207,7 +2207,7 @@ static void s_machine_checks(srs_out *o)
     ct_core c[CT_MAX_CORES];
     mcm_counts k;
     int n = ct_cores(c, CT_MAX_CORES);
-    mcm *m = mcm_open(c, n > 0 ? n : 0, &k);
+    mcm *m = mcm_open_opts(c, n > 0 ? n : 0, &k, MCM_OPEN_JOURNAL);   /* (n4) a wrapped log: the journal's older lines too */
     so_head(o, "Machine Checks");
     mcm_render(o, &k);
     mcm_close(m);

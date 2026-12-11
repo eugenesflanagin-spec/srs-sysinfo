@@ -330,7 +330,8 @@ static void strip_update(const mcm_counts *k, int have_k)
     if (!have_k) { snprintf(t, sizeof t, "Machine checks: reading the kernel log..."); col = GREY; }
     else if (!k->checked) { snprintf(t, sizeof t, "Machine checks: not checked - %s", k->why[0] ? k->why : "the kernel log was not read"); col = C_WARN; }
     else {
-        const char *since = k->wrapped ? "since the oldest kept line" : k->trimmed ? "(newest lines only)" : "since boot";
+        const char *since = k->wrapped ? "since the oldest kept line" : k->trimmed ? "(newest lines only)" :
+                            k->journal ? "since boot (kernel log and journal)" : "since boot";   /* (n4) which source was read */
         int nd = k->total.undecoded, sev = k->total.uncorr_or_deferred + k->total.uncorrected + k->total.deferred;
         if (k->total.uncorrected || k->total.deferred)
             snprintf(t, sizeof t, "Machine checks %s: %d corrected, %d uncorrected, %d deferred", since, k->total.corrected, k->total.uncorrected, k->total.deferred);
@@ -346,7 +347,9 @@ static void strip_update(const mcm_counts *k, int have_k)
     shown = have_k && k->checked ? k->nlast : 0;
     M.strip_nev = shown;
     if (!have_k || !k->checked) snprintf(ev, sizeof ev, "%s", have_k ? "The kernel log was not read, so SRS cannot say whether there were machine-check errors." : "");
-    else if (!shown) snprintf(ev, sizeof ev, "No machine-check reports in the kernel log lines that were read.");
+    else if (!shown) snprintf(ev, sizeof ev, "No machine-check reports in the kernel log lines that were read%s.", k->journal ? " (and the systemd journal's older ones)" : "");
+    if (have_k && k->checked && k->wrapped && k->journal_why[0])   /* (n4) why the journal could not fill the gap */
+        snprintf(ev + strlen(ev), sizeof ev - strlen(ev), "%sThe kernel log has wrapped and %s.", ev[0] ? "\n" : "", k->journal_why);
     else {
         snprintf(ev, sizeof ev, "Newest first%s:\n", bad > shown ? " (the newest ones shown)" : "");
         for (i = 0; i < shown && strlen(ev) < sizeof ev - 420; i++) {

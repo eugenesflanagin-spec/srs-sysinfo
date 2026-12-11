@@ -290,6 +290,30 @@ mkrec "$HERE/fixtures/mce-zen4-mixed.txt" 1234 >|"$TMP/kmsg-wrapped"
 : >"$TMP/kmsg-wrapped-empty"; printf '6,1234,1,-;nothing to see\n' >"$TMP/kmsg-wrapped-empty"
 out=$(SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped-empty cli cpu mce </dev/null 2>&1); rc=$?
 [ $rc = 3 ] && has "$out" "since the oldest kernel line still kept" "a wrapped log and no error seen: exit 3, not \"since boot\"" || bad "mce, wrapped: exit $rc: $out"
+# 4.0.1 (owner note n4): a wrapped log completed from the systemd journal - through a stand-in journalctl only (never the real one)
+# (the stand-ins' shell runs without fake-sysfs.so: bash itself opens /dev/tty at its start, which the fake logs as BLOCKED)
+printf '#!/usr/bin/env -S -u LD_PRELOAD /bin/sh\ncat "%s"\n' "$TMP/journal.json" >|"$TMP/journalctl-standin"; chmod 755 "$TMP/journalctl-standin"
+printf '#!/usr/bin/env -S -u LD_PRELOAD /bin/sh\nexit 0\n' >|"$TMP/journalctl-none"; chmod 755 "$TMP/journalctl-none"
+printf '6,1234,5000000,-;nothing to see\n' >|"$TMP/kmsg-wrapped-late"
+{ echo '{"MESSAGE":"Linux version 0.0 (made up)","PRIORITY":"5","_SOURCE_MONOTONIC_TIMESTAMP":"0"}'
+  echo '{"MESSAGE":"a later line","PRIORITY":"6","_SOURCE_MONOTONIC_TIMESTAMP":"9000000"}'; } >|"$TMP/journal.json"
+out=$(SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped-late SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-standin cli cpu mce </dev/null 2>&1); rc=$?
+[ $rc = 0 ] && has "$out" "since boot (the kernel log has wrapped, so its earlier lines were read from the systemd journal)" "n4: a wrapped log, the journal from the boot's first line: exit 0, since boot, and which source" || bad "mce, wrapped + journal: exit $rc: $out"
+has "$out" "no machine-check errors since boot (in the kernel log and the systemd journal)" "  ... the clean line names both sources"
+python3 -I - "$HERE/fixtures/mce-zen4-mixed.txt" >>"$TMP/journal.json" <<'PY2'
+import json, sys
+i = 0
+for l in open(sys.argv[1]).read().splitlines():
+    if not l or l.startswith("#"): continue
+    print(json.dumps({"MESSAGE": l, "PRIORITY": "4", "_SOURCE_MONOTONIC_TIMESTAMP": str(100000 + i * 1000)})); i += 1
+PY2
+out=$(SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped-late SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-standin cli cpu mce </dev/null 2>&1); rc=$?
+[ $rc = 1 ] && has "$out" "Corrected errors  5" "n4: machine checks only in the journal's older lines: counted (exit 1, the fixture's 5 corrected)" || { bad "mce, journal's older lines: exit $rc"; head -20 <<<"$out"; }
+out=$(SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped-late SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-none cli cpu mce </dev/null 2>&1); rc=$?
+[ $rc = 3 ] && has "$out" "since the oldest kernel line still kept" "n4: a journal this user cannot read: still exit 3, since the oldest kept line" || bad "mce, no journal: exit $rc: $out"
+has "$out" "systemd-journal" "  ... and it says why (the systemd-journal group)"
+out=$(SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped-late SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-standin cli cpu status --json </dev/null 2>&1); rc=$?
+jsok "$out" 'd["machine_checks"]["journal"] is True and d["machine_checks"]["wrapped"] is False and d["machine_checks"]["errors_since_boot"] >= 5' "n4: cpu status --json: journal true, wrapped false, the journal's errors counted"
 cp "$TMP/kmsg-mixed" "$TMP/kmsg-follow"
 SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-follow SRS_TEST_CPUSEE_QUIET_MS=200 timeout 12 env LD_PRELOAD=$SHIM FAKE_SYSFS_ROOT=$R FAKE_SYSFS_LOG=$LOG "$BIN" cpu mce --follow >"$TMP/follow.out" 2>&1 </dev/null & K=$!
 for i in $(seq 1 40); do grep -q "Following the kernel log" "$TMP/follow.out" 2>/dev/null && break; sleep 0.25; done

@@ -239,6 +239,24 @@ sect "$TMP/gui-eperm.log" 1 >"$TMP/e1"
 has "$TMP/e1" "mce: Machine checks: not checked - " "a restricted kernel log: not checked"
 hasnt "$TMP/e1" "0 corrected" "  ... never 0 corrected"
 has "$TMP/e1" "mce-color: orange" "  ... and not green"
+# 4.0.1 (owner note n4): a wrapped kernel log is completed from the systemd journal (a stand-in journalctl only, never the real one)
+printf '6,1234,5000000,-;nothing to see\n' >|"$TMP/kmsg-wrapped"
+printf '%s\n' '{"MESSAGE":"Linux version 0.0 (made up)","PRIORITY":"5","_SOURCE_MONOTONIC_TIMESTAMP":"0"}' \
+    '{"MESSAGE":"a later line","PRIORITY":"6","_SOURCE_MONOTONIC_TIMESTAMP":"9000000"}' >|"$TMP/journal.json"
+printf '#!/bin/sh\ncat "%s"\n' "$TMP/journal.json" >|"$TMP/journalctl-standin"; chmod 755 "$TMP/journalctl-standin"
+printf '#!/bin/sh\nexit 0\n' >|"$TMP/journalctl-none"; chmod 755 "$TMP/journalctl-none"
+gui jrnl "$GUI" "wait 1800
+dump
+quit" SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-standin
+sect "$TMP/gui-jrnl.log" 1 >"$TMP/j1"
+has "$TMP/j1" "mce: Machine checks since boot (kernel log and journal): 0 corrected, 0 uncorrected or deferred" "n4: a wrapped kernel log and a journal from the boot: since boot, and which source"
+has "$TMP/j1" "mce-color: green" "  ... green (the whole boot was read)"
+gui jrnlno "$GUI" "wait 1800
+dump
+quit" SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-none
+sect "$TMP/gui-jrnlno.log" 1 >"$TMP/j2"
+has "$TMP/j2" "mce: Machine checks since the oldest kept line: 0 corrected" "n4: a journal this user cannot read: since the oldest kept line"
+has "$TMP/j2" "mce-color: orange" "  ... and not green"
 if [ -n "$SHIM" ]; then
     : >|"$TMP/fake.log"
     gui testmode "$GUI" "wait 1800

@@ -174,7 +174,7 @@ static gpointer samp_main(gpointer p)
             for (j = 0; j < CT_MAX_SMT; j++) m->cpus[i][j] = j < cores[i].ncpu ? cores[i].cpu[j] : -1;
         }
         read_sys(sp->root, m, cores, nc);
-        if (!opened) { mc = mcm_open(cores, nc, &k); opened = 1; }   /* from the oldest kernel line: the counts since boot */
+        if (!opened) { mc = mcm_open_opts(cores, nc, &k, MCM_OPEN_JOURNAL); opened = 1; }   /* from the oldest kernel line (a wrapped log: the journal before it, n4): the counts since boot */
         else if (mc) mcm_poll(mc, &k);
         m->have_k = 1;
         m->k = k;
