@@ -757,7 +757,7 @@ administrator's maximums in `cpu.conf`, fixed floors), every change is read back
 when the session ends, the heartbeat stops for 20 s or a safety stop happens. Warn, don't refuse: another SMU program, a kernel-power program and
 CoolerControl are warned about and you decide. Tested on one PC (a Ryzen 7 7800X3D): the manual CO, each of the four limits one step lower,
 boost, one core's highest clock and a one-step profile went through this session there, each read back, and the session's normal end put the
-start values back. The EPP, and the returns after a lost heartbeat, a stop of the service, `--remove`, a crash or a kexec, ran on made-up hardware only.
+start values back. The EPP, raising a limit, and the returns after a lost heartbeat, a stop of the service, `--remove`, a crash or a kexec, ran on made-up hardware only.
 **CPU Tuning** (4.0) adds four more read questions to `srs-burnerd`
 (`cpu_pm_read`, `umc_read`, `msr_read`, `ec_read`) and they only read: the PM table (at most once a second per user, across SRS's programs through a private file in `$XDG_RUNTIME_DIR/srs`), the named
 memory-controller registers (SRS names a channel, never an address; the driver's `smn` file gets only the 4-byte select), the MSRs
