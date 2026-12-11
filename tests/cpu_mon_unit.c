@@ -261,8 +261,12 @@ static void t_cpm_provisional_not_read(void)
         snprintf(m, sizeof m, "t_cpm_c1_confirmed: %s shows %s, no \"not read\", no unchecked mark (prov 0, checked 1)", keys[i], want[i]);
         CHECK(f && f->prov == 0 && f->checked == 1 && f->alt_index == -1 && line_has(r, f->label, want[i]) && !line_has(r, f->label, NOTREAD) && !line_has(r, f->label, UNCHK), m);
     }
-    CHECK(line_has(r, cpm_field_by_key(0x540104, "hotspot")->label, "71") && !strcmp(cpm_field_by_key(0x540104, "hotspot")->label, "THM / Tctl"),
-          "t_cpm_c1_confirmed: index 11 is labelled THM / Tctl");
+    CHECK(line_has(r, cpm_field_by_key(0x540104, "hotspot")->label, "71") && !strcmp(cpm_field_by_key(0x540104, "hotspot")->label, "THM (the SMU's own reading)"),
+          "t_cpm_c1_confirmed: index 11 is labelled THM (the SMU's own reading) (4.0.1, owner note n1: was \"THM / Tctl\")");
+    /* 4.0.1 (owner note n1): two temperatures, each named by its source - the limit line is k10temp's Tctl, the PM row the SMU's own */
+    CHECK(line_has(r, "Temperature (k10temp Tctl, THM limit)", " of ") && !strstr(r, "THM / Tctl") && !strstr(r, "(THM, Tctl)") &&
+          strstr(r, "compares k10temp's Tctl") && strstr(r, "a second Tctl reading, from the SMU itself"),
+          "t_cpm_c1_confirmed: the limit line says k10temp Tctl, the PM row says the SMU's own reading, and the note explains both (n1)");
     CHECK(!line_has(r, "Held back by", "not known"), "t_cpm_c1_confirmed: \"Held back by\" knows its limits now");
     CHECK(cpm_cfield_by_key(0x540104, "clk_req") && cpm_cfield_by_key(0x540104, "clk_req")->index0 == 317 &&
           cpm_cfield_by_key(0x540104, "clk_eff")->index0 == 325, "t_cpm_c1_confirmed: clk_req = 317+i, clk_eff = 325+i");

@@ -35,7 +35,7 @@
 #define C_BAD "#d64545"
 
 enum { T_PPT, T_TDC, T_EDC, T_THM, T_VCORE, T_SOC, T_FAB, T_ECLK, T_N };
-static const char *const tile_cap[T_N] = { "Package power (PPT)", "Current (TDC)", "Peak current (EDC)", "Temperature (THM, Tctl)", "Core voltage (VCORE)",
+static const char *const tile_cap[T_N] = { "Package power (PPT)", "Current (TDC)", "Peak current (EDC)", "Temperature (k10temp Tctl, THM limit)", "Core voltage (VCORE)",
                                            "SoC voltage", "FCLK / UCLK / MCLK", "Base clock (eCLK)" };
 static const char *const tile_key[T_N] = { "PPT", "TDC", "EDC", "THM", "VCORE", "SoC", "FCLK/UCLK/MCLK", "eCLK" };
 

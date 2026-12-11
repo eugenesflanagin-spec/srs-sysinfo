@@ -235,7 +235,7 @@ static void field_text(const cpm_sample *s, const cpm_field *f, char *b, size_t 
     }
 }
 
-static const char *const lim_label[4] = { "Package power (PPT)", "Current (TDC)", "Peak current (EDC)", "Temperature (THM, Tctl)" };
+static const char *const lim_label[4] = { "Package power (PPT)", "Current (TDC)", "Peak current (EDC)", "Temperature (k10temp Tctl, THM limit)" };
 static const char *const lim_unit[4] = { "W", "A", "A", "°C" };
 
 static void limit_line(srs_out *o, const cpm_sample *s, int i)
@@ -409,8 +409,10 @@ void cpm_render_monitor(struct srs_out *o, const cpm_sample *s, const struct cs_
     }
     so_par(o);
     so_note(o, "The Held back by line names the limit whose use is at 95 % or more: use = value / limit x 100. The temperature "
-               "limit applies to k10temp Tctl. A field marked \"not checked on a real CPU yet\" has not been compared with real "
-               "hardware; \"not read\" means SRS will not show it until it has been.");
+               "line compares k10temp's Tctl (the kernel's k10temp driver) with the THM limit. The PM table's \"THM (the SMU's own "
+               "reading)\" is a second Tctl reading, from the SMU itself and read at a different moment (and about 1.5 °C lower even "
+               "at the same moment), so the two temperatures can differ. A field marked \"not checked on a real CPU yet\" has not "
+               "been compared with real hardware; \"not read\" means SRS will not show it until it has been.");
     so_note(o, "Clocks: cpufreq's current clock is measured (APERF/MPERF x the TSC rate) and already includes the base clock. "
                "The SMU's requested clock is worked out at a 100 MHz base clock (checked on a Ryzen 7 7800X3D), so it is multiplied by the measured base clock (eCLK); the SMU's effective clock is measured and already real MHz.");
 }
