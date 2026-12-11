@@ -4,6 +4,71 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## 4.0.1 - 2026-12-11
+
+Fixes the CPU agreement window, which was too tall for a 1080-pixel screen (the known limit of 4.0.0), and makes six screens
+in the CPU views say plainly what they show. The display notes come from testing 4.0.0 on a Ryzen 7 7800X3D. Nothing here
+changes what SRS reads or writes on the CPU. Checked with SRS's automated tests on made-up hardware; the agreement window
+was also checked on a virtual screen at 768, 1080 and 1440 pixels tall. It has not yet been tried on a real 1080-pixel
+desktop, and no GPU benchmark, GPU load or CPU change was run for this version.
+
+### Fixed
+
+- **The agreement window fits the screen.** The CPU agreement (the first Apply in CPU Tuning, and the CO Search tab) was
+  about 1,090 pixels tall and did not scroll, so on a 1080-pixel screen its **Cancel** and **Unlock CPU changes** buttons sat
+  below the bottom edge, and on a 768- or 900-pixel screen the tick box and the `I ACCEPT` field too. That was the known limit
+  of 4.0.0, and it is gone. The agreement's text now scrolls (up and down only) and the window is never taller than the
+  screen the SRS window is on allows; the tick box, the field and the buttons stay below the text, always in view. A scroll
+  bar shows when the text does not fit, and Page Up / Page Down scroll it from anywhere in the window. On a screen tall
+  enough for all of it the window looks as before, with no scroll bar. The GPU tuning agreement (**Unlock GPU tuning...**)
+  uses the same window and is fixed too. Nothing else changes: **Cancel** is still the default, Escape still cancels, and
+  Enter in the field still goes ahead only when the box is ticked and `I ACCEPT` is typed.
+- **Two different temperatures were both called "Tctl".** The CPU Monitor page and the CPU Tuning window's report showed
+  "Temperature (THM, Tctl) 55.0 of 89 °C" at the top and "THM / Tctl 47.8°C" in the PM table part. They are two readings
+  from two sources, taken at different moments: the top line is the kernel's k10temp driver's Tctl against the THM limit,
+  the lower one is the SMU's own figure (about 1.5 °C lower even at the same moment). They are now named so: "Temperature
+  (k10temp Tctl, THM limit)" and "THM (the SMU's own reading)", and the note under the page says why the two can differ.
+  `sysreport-search cpu status` and `cpu monitor --json` use the new name of that row too.
+- **Per core columns that only said "not mapped".** The Power, C0 and Requested columns read "not mapped" for every core on
+  the 7800X3D. A column is now shown only when at least one core has a value for it, in the CPU Monitor page (and
+  `sysreport-search cpu monitor`) and in the CPU Tuning window's Per core tab alike; a line under the table says which were
+  left out and why. The text page now also reads the requested clock from the PM table, as the window always did, so on a
+  Ryzen 7000 desktop the Requested column is back with numbers; per-core power and C0 stay out until a PM table has a
+  checked place for them.
+- **The note under the CPU Monitor page explained a column that was not there.** It explained the SMU's requested clock
+  even when that column said "not mapped". It now explains only the clocks that are shown: the requested clock only while
+  its column is there, the SMU's effective clock only when the PM table was read.
+- **Machine checks "since the oldest kernel line still kept" a quarter of an hour after boot.** On some PCs the kernel keeps
+  only a small log, and it had already wrapped 15 minutes after boot on the owner's PC, so the machine-check counts could
+  not cover the whole boot. When the kernel log has wrapped, SRS now also reads this boot's kernel lines from the systemd
+  journal (`journalctl -k -b 0`, as you, read only, at most 10 seconds) and counts the journal's lines that are older than
+  the kernel log's oldest line, so nothing is counted twice, and it says which source it used. Only when the journal
+  reaches back to the first line of the boot is that "since boot"; when it cannot fill the gap (for example you are not in
+  the systemd-journal or wheel group, or there is no journalctl) it stays "since the oldest kernel line still kept" and
+  says why. This covers the Machine Checks item, the CPU Tuning window's machine-check line and Copy report,
+  `sysreport-search cpu mce` (exit 0 now when the journal filled the gap and holds none) and `cpu status` (its JSON has a
+  new `journal` field). In the window the journal is read in the background: the kernel log's counts show first, with
+  "for now (reading the journal...)", and update when the journal's part is in. The CPU checks are unchanged: they count
+  only what is logged during a run.
+- A clean build again with `-O3 -march=znver4`, LTO and `_FORTIFY_SOURCE=3` (the owner's PC's packaging flags): the one
+  "may be used uninitialized" warning (the Curve Optimizer page of CPU Tuning, a false alarm) is gone. Nothing changes in
+  what SRS does.
+
+### Changed
+
+- **"Machine checks: none during the run."** The results of the four CPU checks (Boost by core count, Clock stretch &
+  frequency, V/F picture, Efficiency) explained how machine checks are placed in a step but never said there were none.
+  Each result now ends with one line: "Machine checks: none during the run." when every reading was watched and none was
+  logged, or "Machine checks: not watched for all of the run, so SRS cannot say there were none." when part of the run was
+  not watched. When some were logged the headline and the rows say so, as before. The same line is in the window, Copy
+  result, Save result and `sysreport-search cpu checks`.
+- **Clock stretch says its order.** Clock stretch & frequency runs and lists the cores best-ranked core first (the CPPC
+  order, for example 1, 5, 3, 4, 0, 2, 7, 6), and now says so: in its line in the Checks tab and at the top of its result.
+- Device name lists: hwdata v0.414 is still the newest release (checked on 2026-12-11), so the AppImage's pinned copies are
+  unchanged.
+
+The detailed notes of each part are in `changes/4.0.1/`.
+
 ## 4.0.0 - 2026-12-11
 
 SRS 4.0 can **change the CPU** for the first time, live and always undone: a per-core **CO Search** that finds how far
