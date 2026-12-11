@@ -8665,7 +8665,7 @@ static GtkWidget *build_cat_page(int cat)
             grid_add3(fb, launcher("GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL", "Runs the same GPU work through every compute back end "
                 "you have installed, on the same graphics card, side by side: SRS's own kernel and the vendor's library (hipBLAS, cuBLAS, "
                 "CLBlast), the fastest marked and each as a percentage of Vulkan.",
-                "Full GPU load for about 20 seconds per back end. Asks first. Back ends that are not installed say so.",
+                "Full GPU load for about 25 seconds per back end (more with large matrices). Asks first. Back ends that are not installed say so.",
                 "GPU Com_parison...", "gpucompare", "Open the GPU Compute comparison window. Nothing runs until you press Run and confirm."));
             grid_add3(fb, launcher("SRS Burner (GPU Tuning)", "What the graphics card is set to right now (voltage offset, clock offset, memory "
                 "clock, power limit) with an orange \"Modified from stock\" badge, and, once you accept the agreement, Try a setting.",

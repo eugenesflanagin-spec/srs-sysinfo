@@ -5347,10 +5347,9 @@ FP32 speed; that is normal. A card or driver without FP16 or FP64 says
 "not supported". FP16 is measured two ways (4.1):</p>
 <ul>
 <li><strong>FP16 multiply-add (packed pairs)</strong> - two FP16 values
-per instruction (<a href="#glossary">packed maths</a>), the way FP16
-is meant to be used on most cards. This is the FP16 test SRS has always
-had (only the name is new in 4.1), so older results compare with
-it.</li>
+per instruction (<a href="#glossary">packed maths</a>). This is the
+FP16 test SRS has always had (only the name is new in 4.1), so older
+results compare with it.</li>
 <li><strong>FP16 multiply-add (one value at a time)</strong> (test word
 <code>fp16s</code>) - the same work with one FP16 value per instruction.
 Next to the packed row it shows what working on pairs gains on your
@@ -5361,9 +5360,9 @@ stays one value at a time.</li>
 </ul>
 <p>On Radeon RX 7000 and 9000 cards packed FP16 comes out about as fast
 as FP32, and the page says why: AMD rates FP16 and FP32 vector maths the
-same on these cards (they can run FP32 two at a time as well); FP16 is
-much faster only on the card's <a href="#glossary">matrix units</a>,
-which this page does not use (see the matrix-unit row of <a
+same on these cards (they run FP32 two at a time as well); FP16 is much
+faster only on the card's <a href="#glossary">matrix units</a>, which
+this page does not use (see the matrix-unit row of <a
 href="#user-guide--919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl">GPU
 Compute</a>).</p></li>
 <li><p><strong>INT32 multiply-add</strong> - whole-number maths, in
@@ -5390,8 +5389,7 @@ lanes or its link has dropped to a slower speed. A <strong>WRONG
 RESULT</strong> means the GPU computed something wrong - usually too
 much overclock or undervolt, too much heat, or a faulty card; run <a
 href="#user-guide--918-gpu-burnin">GPU Burnin</a> to check. FP16 packed pairs at
-about the FP32 speed is normal on Radeon RX 7000 / 9000 (see above); on
-a Radeon RX 6000 or older, packed FP16 is usually about twice FP32. In
+about the FP32 speed is normal on Radeon RX 7000 / 9000 (see above). In
 the <a href="#user-guide--910-benchmark-history">Benchmark History</a>
 <code>fp16</code> has always meant packed pairs; the new test writes
 <code>fp16s</code> (4.1), which older lines never contain.</p>
@@ -5734,8 +5732,7 @@ at once (<a href="#glossary">packed maths</a>), between the FP32 and
 FP64 chains. On Radeon RX 7000 and 9000 cards AMD rates FP16 and FP32
 vector maths the same, so about the FP32 speed is normal there; FP16 is
 much faster only on the card's matrix units (the matrix-unit row). A
-note under the table says so whenever this row ran. On older Radeon
-cards (RX 6000) packed FP16 is usually about twice the FP32 speed.</li>
+note under the table says so whenever this row ran.</li>
 <li><strong>how it ran</strong> (a line under the table, new in 2.6):
 shown when a back end's kernels were built, or its copies made, in a
 special way so that the comparison is fair. A graphics card runs its

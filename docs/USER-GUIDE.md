@@ -2947,7 +2947,7 @@ says whether Vulkan is installed. When live CPU settings are in effect (a CPU Tu
   fraction of their FP32 speed; that is normal. A card or driver without FP16 or FP64 says "not
   supported". FP16 is measured two ways (4.1):
   - **FP16 multiply-add (packed pairs)** - two FP16 values per instruction
-    ([packed maths](GLOSSARY.md)), the way FP16 is meant to be used on most cards. This is the FP16
+    ([packed maths](GLOSSARY.md)). This is the FP16
     test SRS has always had (only the name is new in 4.1), so older results compare with it.
   - **FP16 multiply-add (one value at a time)** (test word `fp16s`) - the same work with one FP16
     value per instruction. Next to the packed row it shows what working on pairs gains on your card.
@@ -2956,7 +2956,7 @@ says whether Vulkan is installed. When live CPU settings are in effect (a CPU Tu
     this one really stays one value at a time.
 
   On Radeon RX 7000 and 9000 cards packed FP16 comes out about as fast as FP32, and the page says
-  why: AMD rates FP16 and FP32 vector maths the same on these cards (they can run FP32 two at a time
+  why: AMD rates FP16 and FP32 vector maths the same on these cards (they run FP32 two at a time
   as well); FP16 is much faster only on the card's [matrix units](GLOSSARY.md), which this page does
   not use (see the matrix-unit row of [GPU Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl)).
 - **INT32 multiply-add** - whole-number maths, in **GIOPS** (billions per second).
@@ -2977,8 +2977,7 @@ using the GPU. Upload / download well below what the slot should give can mean t
 slot with fewer lanes or its link has dropped to a slower speed. A **WRONG RESULT** means the GPU
 computed something wrong - usually too much overclock or undervolt, too much heat, or a faulty
 card; run [GPU Burnin](#918-gpu-burnin) to check. FP16 packed pairs at about the FP32 speed is
-normal on Radeon RX 7000 / 9000 (see above); on a Radeon RX 6000 or older, packed FP16 is usually
-about twice FP32. In the [Benchmark History](#910-benchmark-history) `fp16` has always meant packed
+normal on Radeon RX 7000 / 9000 (see above). In the [Benchmark History](#910-benchmark-history) `fp16` has always meant packed
 pairs; the new test writes `fp16s` (4.1), which older lines never contain.
 
 **Safety:** Run **asks first**, naming the GPU and the time (about 15 seconds at the defaults),
@@ -3212,8 +3211,7 @@ an update (or a rollback) of that runtime.
   of FP16 numbers at once ([packed maths](GLOSSARY.md)), between the FP32 and FP64 chains. On
   Radeon RX 7000 and 9000 cards AMD rates FP16 and FP32 vector maths the same, so about the FP32
   speed is normal there; FP16 is much faster only on the card's matrix units (the matrix-unit row).
-  A note under the table says so whenever this row ran. On older Radeon cards (RX 6000) packed FP16
-  is usually about twice the FP32 speed.
+  A note under the table says so whenever this row ran.
 - **how it ran** (a line under the table, new in 2.6): shown when a back end's kernels were built,
   or its copies made, in a special way so that the comparison is fair. A graphics card runs its
   threads in groups called *waves*. The Vulkan driver builds its programs for 64 threads per wave,

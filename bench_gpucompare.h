@@ -59,7 +59,7 @@ typedef struct {
     int tiny;                  /* tests: tiny sizes */
     int large_n;               /* 4.1: the large-matrix rows: 0 = off (default: results stay comparable with every earlier one), 4096,
                                   8192, or GPUCMP_LARGE_AUTO (-1: 8192 when every tested card is a graphics card of its own with 8 GiB
-                                  or more, 4096 with 3 GiB or more, else none). Tests (tiny): any value but 0 means 128 */
+                                  or more, 4096 with 3 GiB or more, else none). Tests (tiny): 8192 means 256, any other value but 0 means 128 */
 } gpucmp_cfg;
 
 typedef struct {

@@ -459,12 +459,16 @@ static void fmt_val(char *b, size_t n, int row, double v)
     else snprintf(b, n, v >= 100 ? "%.0f" : "%.2f", v);
 }
 
-/* the column that is fastest in a row (-1 none); latency: the lowest */
-static int fastest(const gpucmp_result *r, int row)
+static double row_size(const cx *x, int row);
+/* the column that is fastest in a row (-1 none); latency: the lowest. 4.1: a large row compares only the cells that ran at the
+   size in the row's title */
+static int fastest(const cx *x, int row)
 {
+    const gpucmp_result *r = x->r;
     int c, best = -1;
     for (c = 0; c < r->ncol; c++) {
         if (!r->col[c].shown || r->col[c].state[row] != CS_OK) continue;
+        if (row >= GC_N_BASE && r->col[c].size[row] > 0 && r->col[c].size[row] != row_size(x, row)) continue;
         if (best < 0 || (row == GC_LATENCY ? r->col[c].v[row] < r->col[best].v[row] : r->col[c].v[row] > r->col[best].v[row])) best = c;
     }
     return best;
@@ -508,7 +512,7 @@ static void cmp_render(srs_out *o, void *ctx)
     for (c = 0; c < r->ncol; c++) { cells[c + 1] = r->col[c].info.label; colors[c + 1] = C_LABEL; }
     so_row(o, r->ncol + 1, cells, colors);
     for (row = 0; row < GC_N; row++) {
-        int best = fastest(r, row), any = 0;
+        int best = fastest(x, row), any = 0;
         char head[200];
         for (c = 0; c < r->ncol; c++) if (r->col[c].shown && r->col[c].state[row] != CS_NOTRUN) any = 1;
         if (!any) continue;
@@ -650,7 +654,13 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
     if ((rc = rocm_gate(x, why ? why : x->fail, why ? wn : sizeof x->fail))) { g_stage = ""; free(x); if (!res) free(r); gpu_release(); return rc; }
     /* 4.1: the large-matrix rows (off by default, so a result stays comparable with every earlier one) */
     x->large = x->c.large_n == GPUCMP_LARGE_AUTO ? large_auto(x) : x->c.large_n == 4096 || x->c.large_n == 8192 ? x->c.large_n : 0;
-    if (x->large && x->c.tiny) x->large = 128;   /* (tests: tiny sizes) */
+    if (x->large && x->c.tiny) x->large = x->large == 8192 ? 256 : 128;   /* (tests: tiny sizes; 8192 = two doublings from 64, so the climb's in-between step runs) */
+    {   /* tests only (SRS_TESTING=1): a made-up "FP16 library" line for the HIP / CUDA columns, as the library scan would write it */
+        const char *tt = getenv("SRS_TESTING"), *tl = getenv("SRS_TEST_GPUCMP_LIBNOTE");
+        if (tt && !strcmp(tt, "1") && tl && *tl)
+            for (c = 0; c < r->ncol; c++) if (r->col[c].shown && (r->col[c].backend == GB_HIP || r->col[c].backend == GB_CUDA))
+                snprintf(r->col[c].info.lib_note, sizeof r->col[c].info.lib_note, "%s", tl);
+    }
     if (x->large) x->nrows = GC_N;
     for (c = 0; c < r->ncol && !(cancel && *cancel) && !x->failed; c++) {   /* a hung or lost GPU is not touched again */
         gpucmp_col *col = &r->col[c];
