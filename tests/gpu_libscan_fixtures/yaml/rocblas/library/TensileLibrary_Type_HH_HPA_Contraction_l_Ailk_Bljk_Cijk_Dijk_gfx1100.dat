@@ -1,0 +1,6 @@
+# a made-up rocBLAS index in text form (YAML-like), for tests/gpu_libscan_unit.c: names run to the first byte that cannot be in one
+solutions:
+- name: Cijk_Ailk_Bljk_HHS_BH_MT128x128x16_MI16x16x16x1_SN_TT4_64_WG32_4_1
+  kernel: Cijk_Ailk_Bljk_HHS_BH_MT128x128x16_MI16x16x16x1_SN_TT4_64_WG32_4_1
+- name: Cijk_Ailk_Bljk_HHS_BH_MT64x64x16_MI16x16x16x1_SN_TT2_32_WG32_4_1
+- name: Cijk_Ailk_Bljk_HHS_BH_MT64x64x8_SN_MIAV0_FMA_TT4_4_WG16_16_1

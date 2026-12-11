@@ -21,6 +21,7 @@
 #include "gpu_backend.h"
 #include "gpu_kernels.h"
 #include "gpu_fill.h"
+#include "gpu_libscan.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -577,6 +578,16 @@ static int rt_list_x(int cuda, gb_info *out, int max, char *why, size_t wn)
         if (!cuda || r->zluda) o->rocm_rdna4 = any_r4 || gb_rocm_hip_rdna4(o->pci, o->device);
         o->has_lib = r->have_blas;
         o->fp16 = o->fp64 = 1;
+        /* 4.1: does the FP16 vendor-library row's library have matrix-unit kernels for this card? Told from its kernel files alone
+           (gpu_libscan.h: file reads, no runtime call, hipBLASLt never loaded here). HIP's hipBLAS and ZLUDA's cuBLAS both run on rocBLAS:
+           its folder is the one of the rocBLAS the loaded GEMM library pulled in (under ZLUDA libcublas is in /usr/lib, rocBLAS in
+           /opt/rocm/lib), found through a rocBLAS function (rocblas-auxiliary.h) */
+        if ((!cuda || r->zluda) && r->have_blas) {
+            void *rb = dlsym(r->blas, "rocblas_create_handle");
+            char dir[PATH_MAX], gfx[32];
+            if (rb && !gb_libscan_dir_of(rb, dir, sizeof dir) && !gb_libscan_gfx(gb_rocm_sysfs_root(), o->pci, gfx, sizeof gfx))
+                gb_libscan_note(cuda ? "rocBLAS (under ZLUDA's cuBLAS)" : "rocBLAS", dir, dir, gfx, o->lib_note, sizeof o->lib_note);
+        }
         snprintf(o->runtime, sizeof o->runtime, "%s %s (driver %s)%s%s", cuda ? "CUDA" : "HIP", vr, vd,
                  r->zluda ? ", translated to AMD by ZLUDA" : "",
                  cuda ? (r->have_rtc ? "; own kernels built in (PTX), NVRTC as fallback" : "; own kernels built in (PTX), no NVRTC")
