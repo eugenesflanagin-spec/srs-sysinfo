@@ -726,7 +726,7 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
     bench_save_render("gpucompare", cmp_render, x, o);
     {
-        char params[900], resl[4000];
+        char params[4096], resl[8192];   /* 4.1: room for GPUCMP_MAXCOL columns with the large results (about 330 bytes each) */
         size_t pl, rl;
         snprintf(params, sizeof params, "seconds=%.1f matrix=%.0f mem=%.0fMiB", x->c.seconds, x->gemm_n, x->mem_bytes / 1048576.0);
         pl = strlen(params);   /* 4.1: only when large matrices were asked for (an old line has no large=, so it is never read as one) */
