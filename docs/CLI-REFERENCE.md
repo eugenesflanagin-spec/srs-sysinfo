@@ -2377,12 +2377,13 @@ errors" when the log was not fully read:
 - when the kernel log overran it says "some kernel lines were lost: errors may have been missed";
 - when the log has wrapped (on some PCs the kernel's log is small and wraps minutes after boot) SRS reads this boot's
   kernel lines from the systemd journal (`journalctl -k -b 0 -o json`, as your user, read only, at most 10 s) and counts
-  the journal's lines that are older than the kernel log's oldest kept line, so nothing is counted twice (4.0.1). Only
+  the journal's lines that are older than the kernel log's oldest kept line, so nothing is counted twice (4.0.1; as far as
+  the journal kept them). Only
   when the journal reaches back to the boot's first kernel line does it say "since boot (the kernel log has wrapped, so its
   earlier lines were read from the systemd journal)". Otherwise it says "since the oldest kernel line still kept" instead
   of "since boot", and why the journal could not fill the gap (for example "the systemd journal gave no kernel lines of
-  this boot that this user can read (reading them needs the systemd-journal or wheel group)", or "there is no journalctl
-  on this PC");
+  this boot (it may not keep them, or this user may not read them: that needs the systemd-journal or wheel group)", or
+  "there is no journalctl on this PC");
 - when more than 20 000 machine-check lines were logged it says "counts from the newest lines only".
 
 ```

@@ -464,7 +464,7 @@ static int journal_fill(mcm *m)
     if (WIFEXITED(st) && WEXITSTATUS(st) == 127) snprintf(why, wn, "there is no journalctl on this PC (not a systemd system?)");
     else if (timed_out) snprintf(why, wn, "reading the systemd journal took longer than %d s and was stopped", secs);
     else if (too_big) snprintf(why, wn, "this boot's kernel lines in the systemd journal are more than 64 MB");
-    else if (!r.entries) snprintf(why, wn, "the systemd journal gave no kernel lines of this boot that this user can read (reading them needs the systemd-journal or wheel group)");
+    else if (!r.entries) snprintf(why, wn, "the systemd journal gave no kernel lines of this boot (it may not keep them, or this user may not read them: that needs the systemd-journal or wheel group)");
     else if (r.untimed) snprintf(why, wn, "a machine-check line in the systemd journal has no kernel time stamp, so it cannot be placed");
     else if (!r.saw0) snprintf(why, wn, "the systemd journal does not reach back to the start of this boot either");
     else if (r.top < m->first_us) snprintf(why, wn, "the systemd journal does not reach the kernel log's oldest line");

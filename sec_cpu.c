@@ -2230,7 +2230,7 @@ const srs_item sec_cpu[] = {
     { "cpu-timer", "hardware", "CPU Timers", B_LINUX, 0, "clocksource, TSC", s_cpu_timer, 0, "cpu" },
     { "cpu-volts", "hardware", "CPU Voltages", B_LINUX, 0, "Super-I/O hwmon in0", s_cpu_volts, 1000, "cpu" },
     { "cpu-monitor", "hardware", "CPU Monitor", B_LINUX, 0, "cpufreq, k10temp, ryzen_smu PM table (read-only)", s_cpu_monitor, 1000, "cpu" },
-    { "machine-checks", "hardware", "Machine Checks", B_LINUX, 0, "/dev/kmsg (the kernel log, read-only)", s_machine_checks, 0, "cpu" },
+    { "machine-checks", "hardware", "Machine Checks", B_LINUX, 0, "/dev/kmsg (the kernel log, read-only; when it has wrapped, journalctl -k -b 0)", s_machine_checks, 0, "cpu" },
     { "msr-view", "hardware", "MSR Viewer", B_LINUX, 0, "srs-burnerd msr_read (/dev/cpu/*/msr, read-only descriptors)", s_msr_view, 0, "cpu" },
     { "microcode", "hardware", "Microcode", B_LINUX, 0, "/sys/devices/system/cpu/cpu*/microcode", s_microcode, 0, "cpu" },
     { "speculation", "windows", "Speculation Control", B_LINUX, 0, "/sys/devices/system/cpu/vulnerabilities", s_speculation, 0, "cpu" },

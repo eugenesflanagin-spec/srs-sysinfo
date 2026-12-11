@@ -6844,7 +6844,7 @@ or on their page); the window has no item of its own. All of them only read. The
 | Item | What it shows | Where it reads from |
 |---|---|---|
 | **CPU Monitor** (`cpu-monitor`) | What holds the CPU back, the base clock, each core's clock, voltage, temperature and rank | The SMU's PM table (as you; through SRS's GPU service when your user cannot read it), cpufreq, k10temp |
-| **Machine Checks** (`machine-checks`) | Machine-check reports since boot, per core, bank and kind | The kernel log, as you |
+| **Machine Checks** (`machine-checks`) | Machine-check reports since boot, per core, bank and kind | The kernel log, as you (when it has wrapped, also the systemd journal's copy, 4.0.1) |
 | **MSR Viewer** (`msr-view`) | The CPU's named model-specific registers (MSRs), on every CPU, decoded | SRS's GPU service, on request only |
 | **UMC Registers** (`umc-regs`) | Every named memory-controller (UMC) register of each memory channel, raw, with its field names | SRS's GPU service |
 | **EC Registers (live)** (`ec-live`) | The embedded controller's 256 registers as a 16 x 16 grid, with the ones that changed since the last Refresh marked | SRS's GPU service, through the kernel's `ec_sys` module |

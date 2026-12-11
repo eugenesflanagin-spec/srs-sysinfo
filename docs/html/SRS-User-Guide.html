@@ -12969,7 +12969,8 @@ cannot read it), cpufreq, k10temp</td>
 <tr>
 <td><strong>Machine Checks</strong> (<code>machine-checks</code>)</td>
 <td>Machine-check reports since boot, per core, bank and kind</td>
-<td>The kernel log, as you</td>
+<td>The kernel log, as you (when it has wrapped, also the systemd
+journal's copy, 4.0.1)</td>
 </tr>
 <tr>
 <td><strong>MSR Viewer</strong> (<code>msr-view</code>)</td>
@@ -19363,16 +19364,17 @@ first line of the boot: 15 minutes after boot on the owner's PC). Then
 SRS reads this boot's kernel lines from the <strong>systemd
 journal</strong> (<code>journalctl -k -b 0</code>, as you, read only)
 and counts the journal's lines that are older than the kernel log's
-oldest kept line, so nothing is counted twice; when the journal reaches
-back to the first line of the boot it says "since boot (the kernel log
-has wrapped, so its earlier lines were read from the systemd journal)"
-(4.0.1). When the journal cannot fill the gap it says "since the oldest
-kernel line still kept" and why (for example "the systemd journal gave
-no kernel lines of this boot that this user can read (reading them needs
-the systemd-journal or wheel group)", or "there is no journalctl on this
-PC"). If more than 20 000 machine-check lines were logged it says
-"counts from the newest lines only". Both of those mean older reports
-are not in the counts.</li>
+oldest kept line, so nothing is counted twice (as far as the journal
+kept them: lines the journal itself missed cannot be counted); when the
+journal reaches back to the first line of the boot it says "since boot
+(the kernel log has wrapped, so its earlier lines were read from the
+systemd journal)" (4.0.1). When the journal cannot fill the gap it says
+"since the oldest kernel line still kept" and why (for example "the
+systemd journal gave no kernel lines of this boot (it may not keep them,
+or this user may not read them: that needs the systemd-journal or wheel
+group)", or "there is no journalctl on this PC"). If more than 20 000
+machine-check lines were logged it says "counts from the newest lines
+only". Both of those mean older reports are not in the counts.</li>
 <li><strong>Corrected errors</strong>, <strong>Uncorrected or
 deferred</strong> and <strong>Logged but not decoded</strong> - the
 totals. <em>Uncorrected</em> means the hardware could not fix it;
@@ -52001,13 +52003,14 @@ wraps minutes after boot) SRS reads this boot's kernel lines from the
 systemd journal (<code>journalctl -k -b 0 -o json</code>, as your user,
 read only, at most 10 s) and counts the journal's lines that are older
 than the kernel log's oldest kept line, so nothing is counted twice
-(4.0.1). Only when the journal reaches back to the boot's first kernel
-line does it say "since boot (the kernel log has wrapped, so its earlier
-lines were read from the systemd journal)". Otherwise it says "since the
-oldest kernel line still kept" instead of "since boot", and why the
-journal could not fill the gap (for example "the systemd journal gave no
-kernel lines of this boot that this user can read (reading them needs
-the systemd-journal or wheel group)", or "there is no journalctl on this
+(4.0.1; as far as the journal kept them). Only when the journal reaches
+back to the boot's first kernel line does it say "since boot (the kernel
+log has wrapped, so its earlier lines were read from the systemd
+journal)". Otherwise it says "since the oldest kernel line still kept"
+instead of "since boot", and why the journal could not fill the gap (for
+example "the systemd journal gave no kernel lines of this boot (it may
+not keep them, or this user may not read them: that needs the
+systemd-journal or wheel group)", or "there is no journalctl on this
 PC");</li>
 <li>when more than 20 000 machine-check lines were logged it says
 "counts from the newest lines only".</li>
