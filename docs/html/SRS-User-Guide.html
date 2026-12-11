@@ -13075,15 +13075,18 @@ version 1 (the CO Search) to manual CO values, the four limits, boost,
 EPP, the highest clock and profiles. It says that lower limits slow the
 CPU, that higher ones make more heat, that SRS never raises a voltage, a
 boost clock or the scalar, that everything is back after a restart, that
-a profile is applied only when you press Apply, and that it was tested
-on one PC (a Ryzen 7 7800X3D; what was checked there is under
-<strong>Tested on one PC</strong> below). <strong>An acceptance of
-version 1 unlocks no change at all</strong>, the CO Search included: you
-and the administrator accept the new text once. The administrator's
-acceptance lives in <code>/etc/srs-burner/cpu.conf</code>, a file of its
-own, so SRS 3.2.0 keeps trusting its older files. The command line shows
-and accepts it with <code>sysreport-search cpu-tune agree</code> (the
-same agreement as <code>co-search agree</code>).</p>
+a profile is applied only when you press Apply, and what was tested: on
+one PC (a Ryzen 7 7800X3D) the Curve Optimizer, lowering the limits,
+boost and the highest clock, and applying a profile from the command
+line; the energy preference, raising a limit and the window's Profiles
+tab only on made-up hardware (the details are under <strong>Tested on
+one PC</strong> below). <strong>An acceptance of version 1 unlocks no
+change at all</strong>, the CO Search included: you and the
+administrator accept the new text once. The administrator's acceptance
+lives in <code>/etc/srs-burner/cpu.conf</code>, a file of its own, so
+SRS 3.2.0 keeps trusting its older files. The command line shows and
+accepts it with <code>sysreport-search cpu-tune agree</code> (the same
+agreement as <code>co-search agree</code>).</p>
 <p><strong>The bounds.</strong> Every value is checked by the service,
 never only by the window.</p>
 <ul>
@@ -55519,9 +55522,11 @@ restarts), what can go wrong, the warranty, your responsibility, how it
 is undone and that it was tried on one PC. Version 2 (4.0), the current
 agreement, widens it to manual Curve Optimizer values, the power /
 current / temperature limits, boost, the energy preference, the highest
-clock and profiles; an acceptance of version 1 no longer unlocks any CPU
-change, you accept the new text. Like the GPU agreement it is accepted
-twice, by you in the window and by an administrator for the service
+clock and profiles, and says which of them were tested on one PC (a
+Ryzen 7 7800X3D) and which only on made-up hardware; an acceptance of
+version 1 no longer unlocks any CPU change, you accept the new text.
+Like the GPU agreement it is accepted twice, by you in the window and by
+an administrator for the service
 (<code>srs-burnerd --setup --accept-cpu-agreement=V</code>, kept in
 <code>/etc/srs-burner/cpu.conf</code>, a file of its own so a 3.2
 service keeps trusting its files). Accepting it switches nothing off.
