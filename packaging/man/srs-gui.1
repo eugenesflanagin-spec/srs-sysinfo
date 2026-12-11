@@ -104,7 +104,8 @@ card\fR (the ROCm / HIP and ROCm OpenCL columns are left out; Vulkan, and anothe
 Burnin runs on the Vulkan back end instead) or \fBCarry on anyway\fR. Your choice is written in the saved report, with the RDNA4 card that caused the question, and belongs to that run only. ROCm
 starts on every AMD card in the PC, so the warning comes whenever any AMD card in the PC is RDNA4 (or cannot be told), whichever
 card is tested, and names that card. Other OpenCL platforms are not asked, and older cards are not asked unless an RDNA4 card is
-also in the PC.
+also in the PC. On such a PC the report's OpenCL page runs only \fBclinfo \-l\fR (the platform and device names), because a full
+\fBclinfo\fR creates OpenCL contexts on every platform, ROCm's too; the page says so.
 .PP
 \fBPower & Cost\fR (new in 2.2) estimates how much power the whole PC draws at the wall, with a
 likely range: the processor (zenergy, amd_energy or a readable RAPL counter) and the graphics card

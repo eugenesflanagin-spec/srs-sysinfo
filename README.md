@@ -918,7 +918,7 @@ window page has two entries with the same Alt+letter.
 | `cuda_toolkit.c` | the optional NVIDIA CUDA toolkit: detection, explanation, install command per distribution, "don't ask again", checks before an install |
 | `tests/gpu-stub-test.sh`, `tests/gpu_stub.c` | HIP / CUDA / OpenCL back ends against a fake runtime (no GPU), and the built-in PTX checked offline |
 | `tests/cuda-toolkit-test.sh` | the NVIDIA CUDA toolkit question and install with fake package managers (nothing installed), Xvfb GUI check |
-| `tests/cuda-libs-test.sh`, `tests/cuda_libs_harness.c` | which CUDA library files SRS may load and when (NVIDIA's own only with an NVIDIA card, ZLUDA's found by file), on made-up folders; no real library is loaded |
+| `tests/cuda-libs-test.sh`, `tests/cuda_libs_harness.c` | which CUDA library files SRS may load and when (NVIDIA's own only with an NVIDIA card, ZLUDA's found by file), on made-up folders; no real library is loaded. 4.0: ZLUDA's device list itself refuses before cuInit when a made-up /sys has an RDNA4 card and no choice was made |
 | `gpu_tune_gui_dlg.h`, `tests/gui_hooks_unit.c` | the one way the SRS Burner pages run a dialog (safe when the window goes while it is up) and the gate of their test scripts; the unit test checks that gate without a window |
 | `tests/package-hooks-test.sh` | the three packages' removal steps for SRS's GPU service (Arch install hook, Debian prerm / postrm, RPM `%preun`) on made-up folders (nothing installed or removed) |
 | `tests/release-info-test.sh` | the release workflow's first check (`packaging/release-info.sh`): release notes too long, a changelog heading that still says "unreleased" |
@@ -931,6 +931,7 @@ window page has two entries with the same Alt+letter.
 | `tests/bench-gpu-test.sh` | GPU Benchmarks on lavapipe only (software Vulkan; refuses any real GPU), ASan + UBSan, Vulkan layouts, shaders, Stop, CLI |
 | `tests/bench-work-test.sh` | Everyday Work known answers, round trips, "not installed" path, Stop, CLI (ASan + UBSan) |
 | `tests/bench-os-test.sh` | OS Latency engine and CLI test (tiny runs, throw-away HOME; `make test-bench` runs all bench tests) |
+| `tests/report-clinfo-test.sh` | (4.0) `make test-reports`: the OpenCL and DirectX pages on a made-up /sys with an RDNA4 card run only `clinfo -l` and say why, and plain `clinfo` without one; a stand-in clinfo, never the real one |
 | `tests/item-count-check.sh` | `make check-items` (also in `make test-reports`, 3.1.1): the number of items the docs and the package descriptions name is the one `sysreport-search --list` gives |
 | `gui_gtk.c` | the GTK GUI; `core.c` / `cli.c` the lookup / find engine and CLI |
 | `mem_timings.c` | Memory Timings (2.4): AMD UMC, PM table, AOD and SPD decoding, Intel memory controller reading (experimental) |

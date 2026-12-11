@@ -126,7 +126,7 @@ board or graphics card.
 - **The report's OpenCL page on a PC with an RDNA4 card runs only `clinfo -l`** (platform and device names), because a full
   `clinfo` creates OpenCL contexts on every platform, ROCm's too; the page says so in one line, and the DirectX page leaves
   its OpenCL version out there. Without the cross-vendor `/usr/bin/clinfo` (ROCm's own clinfo has no `-l`) clinfo is not run
-  at all. With no RDNA4 card nothing changes.
+  at all. With no RDNA4 card (and a readable PCI list) nothing changes.
 - The generic tarball's INSTALL.txt sets up `srs-smn.conf` (the memory-controller read lock) and names the CPU agreement
   step.
 

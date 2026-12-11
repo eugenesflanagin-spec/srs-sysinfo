@@ -8,8 +8,8 @@
 # SAFETY: the real clinfo is never run. sysreport-search runs with SRS_TESTING=1, a made-up /sys (SRS_TEST_SYSFS_ROOT: one AMD
 # display controller, GC 12 = RDNA4 or GC 11 = RDNA3) and SRS_TEST_CLINFO = a stand-in script that records its arguments and
 # prints made-up output; in the test mode sec_gpu.c runs nothing else as clinfo. As a second line a "clinfo" first in PATH
-# fails the test if anything ever looked clinfo up by name, and vulkaninfo / glxinfo / eglinfo are stand-ins too (the DirectX
-# page), so no GPU runtime starts. No GPU, no service, no root.
+# fails the test if anything ever looked clinfo up by name. The DirectX page's vulkaninfo / glxinfo / eglinfo are not started on a
+# made-up root (plat_run_capture), and stand-ins wait first in PATH all the same, so no GPU runtime starts. No GPU, no service, no root.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
@@ -84,5 +84,5 @@ echo "== the test mode without a stand-in runs no clinfo"
 page opencl "$TMP/sys-rdna3"
 if [ -z "$ARGS" ] && grep -q "not installed" <<<"$OUT"; then ok "SRS_TESTING=1 and no SRS_TEST_CLINFO: \"not installed\", nothing run"; else bad "no stand-in: [$ARGS] $OUT"; fi
 
-if [ -s "$TMP/path-clinfo.log" ]; then bad "clinfo was looked up by name in PATH (the real one would have run)"; else ok "nothing looked clinfo up by name (vulkaninfo, glxinfo and eglinfo, which the DirectX page runs, were stand-ins)"; fi
+if [ -s "$TMP/path-clinfo.log" ]; then bad "clinfo was looked up by name in PATH (the real one would have run)"; else ok "nothing looked clinfo up by name (vulkaninfo, glxinfo and eglinfo start nothing on a made-up root; stand-ins wait first in PATH all the same)"; fi
 exit $fail

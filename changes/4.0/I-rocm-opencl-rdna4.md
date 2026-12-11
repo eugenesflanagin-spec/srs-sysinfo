@@ -23,3 +23,7 @@
   caused the question. In `gpu-burn --list` a device ROCm on RDNA4 covers ends in "ROCm on RDNA4: asked before use" ("allowed
   (your choice)" / "skipped (your choice)" with the flags).
   The window's check for the OpenCL platform is bounded (up to 10 seconds, the window greyed meanwhile; a check that crashes counts as could not check too); a stalled OpenCL driver is stopped and, because the check could not be made, the warning is shown as if ROCm on RDNA4 were present.
+- **The report's OpenCL page on a PC with an RDNA4 card runs only `clinfo -l`** (platform and device names), because a full
+  `clinfo` creates OpenCL contexts on every platform, ROCm's too; the page says so in one line, and the DirectX page leaves its
+  OpenCL version out there. Without the cross-vendor `/usr/bin/clinfo` (ROCm's own clinfo has no `-l`) clinfo is not run at
+  all. With no RDNA4 card (and a readable PCI list) nothing changes.
