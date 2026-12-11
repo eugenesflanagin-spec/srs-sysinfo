@@ -897,7 +897,7 @@ void cpwc_refresh(void)
     const cpw_view *v = VV();
     const char *gate;
     char t[900];
-    int core[CT_MAX_CORES], n, i, fl, have_fl, greyed, st, nw, any_known = 1;
+    int core[CT_MAX_CORES], n, i, fl = 0, have_fl, greyed, st, nw, any_known = 1;
     static const char *const sev_col[3] = { NULL, "#d9730d", "#c01c28" };
     if (!P.page) return;
     P.filling = 1;
