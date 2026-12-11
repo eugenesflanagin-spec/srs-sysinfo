@@ -16,8 +16,9 @@
  * 0 .. 7, all 8 cores of the CCD present (ruling V1: only then is a core's slot in the mask proven to be its core_id);
  * cs_write_gate says so and cs_smu_set checks the same again by itself. Only srs-burnerd calls cs_smu_set (never the
  * window or the command line). Checked on a Ryzen 7 7800X3D (Zen 4 Raphael, one CCD) for the read (-25 while -25 was
- * applied and -10 after the BIOS was set to -10); the set is from public sources and is proven on a real CPU only by
- * the owner's hands-on test.
+ * applied and -10 after the BIOS was set to -10); the set is from public sources and was checked on the same CPU by the
+ * owner's hands-on tests (one core one step toward 0 and back on 2026-12-08, then the 4.0 CPU-write checks: several cores
+ * set by hand, each read back and returned).
  *
  * Message IDs (facts, credited in CREDITS.md and the guide; no code copied; the set message's sources are in
  * cpu_smu_msgs.c): RSMU 0xD5 for Zen 4 Raphael / Dragon Range

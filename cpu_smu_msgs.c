@@ -12,8 +12,8 @@
  *     RSMU 0x06 on Raphael 2022-09..2022-11 and 2024-03..2026-05, MP1 0x35 in 2022-11..2024-03 (inherited from Zen 3,
  *     then zeroed as "untested") and again since 2c957d7 (2026-05, no reason given). ZenSMU zen4_desktop sends RSMU 0x06
  *     first (rsmu_then_mp1(0x06, 0x35), e5ebbd4) and its log on a Ryzen 7 7800X3D (2026-12-04/05) shows core 3 at -25
- *     as 0x0030FFE7. UXTU (c6fa182) and RyzenAdj (44438e1, Dragon Range) use RSMU 0x06 too. Not yet checked by SRS on a
- *     real CPU: Task 16 Stage A is that proof.
+ *     as 0x0030FFE7. UXTU (c6fa182) and RyzenAdj (44438e1, Dragon Range) use RSMU 0x06 too. Checked by SRS on a real
+ *     CPU (Ryzen 7 7800X3D): one core one step toward 0 and back on 2026-12-08 (Task 16 Stage A), then the 4.0 CPU-write checks.
  *   - The argument: (ccd << 28) | (core_in_ccd << 20) | (co & 0xFFFF), core_in_ccd 0..7, args 1-5 = 0; bits 27:24 (the CCX, 0 on
  *     Zen 4), 23 and 19:16 are 0 (UXTU sets 19:16 for a negative value; ZenStates-Core, ZenSMU and the log do not).
  *   - The never-list: research-set-co-verify.md Q3 (ZenStates-Core Zen4Settings.cs at 869b7e8; ZenStates-Core issue

@@ -795,8 +795,9 @@ and per policy
 and
 .IR scaling_max_freq ,
 for up to 16 policies), files only, no folder, each with a leading "-" so a missing one is not an error. They add no
-capability, no device and no system call. (Not yet checked in a running unit on a real PC: the tests run on made-up
-files.) A unit file without the block cannot write them: boost, EPP and the highest clock then show as read only
+capability, no device and no system call. (Checked in the running unit on one real PC, a Ryzen 7 7800X3D: boost and one
+core's scaling_max_freq were written through them and read back. The EPP file was not, because the performance governor
+locked it there; the tests run on made-up files.) A unit file without the block cannot write them: boost, EPP and the highest clock then show as read only
 (boost-read-only).
 .PP
 At its start the service drops CAP_SYS_ADMIN again (capset of its effective, permitted and inheritable sets; the
