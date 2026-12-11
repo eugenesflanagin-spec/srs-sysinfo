@@ -72,6 +72,13 @@ double cpm_core_mhz(const cpm_sample *s, int cpmc, int k);
 /* 1 = that per-core PM clock is worked out at a 100 MHz base clock and is multiplied by the eCLK ratio (CPMC_CLK_REQ); 0 = it is
    already real MHz (CPMC_CLK_EFF, measured). The one place the basis is decided */
 int cpmc_per_100(int cpmc);
+/* 4.0.1 (owner note n2): the per-core columns that a PM table may or may not fill - the requested clock (clk_req, 317+i), per-core
+   power and C0. ONE rule for the [cpu-monitor] page and the CPU Tuning window's Per core table: a column is shown when at least one
+   core has a value for it in this sample, and left out when none has. No PM table SRS knows has a checked place for per-core power
+   or C0 yet, so those two are 0 today. cpm_percore_hidden: the sentence that says which of them were left out ("" = none) */
+enum { CPM_PCOL_REQ, CPM_PCOL_POWER, CPM_PCOL_C0, CPM_PCOL_N };
+int    cpm_percore_shown(const cpm_sample *s, int pcol);
+void   cpm_percore_hidden(const cpm_sample *s, char *b, size_t n);
 struct srs_out; struct cs_read_s;
 /* the [cpu-monitor] page; co: the CO read (NULL = none shown) */
 void   cpm_render_monitor(struct srs_out *o, const cpm_sample *s, const struct cs_read_s *co);

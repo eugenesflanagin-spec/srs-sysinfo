@@ -291,6 +291,247 @@ static void t_mcm_wrapped(void)
     free(t);
 }
 
+/* 4.0.1 (owner note n4): a wrapped kernel log is completed from the systemd journal - only with MCM_OPEN_JOURNAL, only through the
+   test's stand-in program (never the real journalctl), only the journal's lines older than the kernel log's oldest kept line (no line
+   counted twice), and "since boot" only when the journal reaches back to the boot's first line; otherwise wrapped stays and why says why */
+static int tot(const mcm_counts *k) { return k->total.corrected + k->total.uncorr_or_deferred + k->total.uncorrected + k->total.deferred + k->total.undecoded; }
+static char jpath[300], jctl[300], jargs[300];
+/* the made-up journal: a first line at time 0 (if boot0), the fixture's lines at 0.1 s + i ms (older than the kernel log's oldest
+   record, 2.234 s), and (if overlap) the same lines again at the kernel log's own times (what the kernel log still holds) */
+static void mkjournal(const char *text, int boot0, int overlap)
+{
+    FILE *f = fopen(jpath, "w");
+    char *c = strdup(text), *l, *sv = NULL;
+    long long i = 0;
+    if (!f) { free(c); return; }
+    if (boot0) fputs("{\"MESSAGE\":\"Linux version 0.0 (made up)\",\"PRIORITY\":\"5\",\"_SOURCE_MONOTONIC_TIMESTAMP\":\"0\"}\n", f);
+    for (l = strtok_r(c, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) {
+        if (!*l || *l == '#') continue;
+        fprintf(f, "{\"MESSAGE\":\"%s\",\"PRIORITY\":\"4\",\"_SOURCE_MONOTONIC_TIMESTAMP\":\"%lld\"}\n", l, 100000 + i * 1000);
+        if (overlap) fprintf(f, "{\"MESSAGE\":\"%s\",\"PRIORITY\":\"4\",\"_SOURCE_MONOTONIC_TIMESTAMP\":\"%lld\"}\n", l, 1000000 + (1234 + i) * 1000);
+        i++;
+    }
+    free(c);
+    fclose(f);
+}
+static void standin(const char *body)   /* the stand-in journalctl: writes its arguments down, then body */
+{
+    char t[1200];
+    FILE *f;
+    snprintf(t, sizeof t, "#!/bin/sh\nprintf '%%s\\n' \"$*\" >> '%s'\n%s\n", jargs, body);
+    if ((f = fopen(jctl, "w"))) { fputs(t, f); fclose(f); }
+    chmod(jctl, 0755);
+    unlink(jargs);
+    setenv("SRS_TEST_CPUSEE_JOURNALCTL", jctl, 1);
+}
+static void t_mcm_journal(void)
+{
+    char *t = slurp("tests/fixtures/mce-zen4-mixed.txt"), *r, cat[400], *a;
+    mcm_counts k;
+    mcm *m;
+    int base;
+    snprintf(jpath, sizeof jpath, "%s/journal.json", dir);
+    snprintf(jctl, sizeof jctl, "%s/journalctl-standin.sh", dir);
+    snprintf(jargs, sizeof jargs, "%s/journalctl.args", dir);
+    snprintf(cat, sizeof cat, "exec cat '%s'", jpath);
+    usehook(t, 0);   /* the whole log: the counts to compare with */
+    m = mcm_open(cores, 8, &k); base = tot(&k); mcm_close(m);
+    CHECK(base >= 4, "t_mcm_journal: the fixture has machine checks");
+
+    /* not wrapped: the journal is never asked */
+    standin(cat);
+    mkjournal(t, 1, 1);
+    m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+    CHECK(k.wrapped == 0 && k.journal == 0 && access(jargs, F_OK) != 0, "t_mcm_journal: a log that has not wrapped: the journal is not read");
+    mcm_close(m);
+
+    /* wrapped, the journal reaches back to the boot and up to the kernel log: since boot, each line once */
+    usehook(t, 1234);
+    m = mcm_open(cores, 8, &k);
+    CHECK(k.wrapped == 1 && k.journal == 0 && access(jargs, F_OK) != 0, "t_mcm_journal: mcm_open (no MCM_OPEN_JOURNAL, the CPU checks): wrapped, the journal is not read");
+    mcm_close(m);
+    m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+    CHECK(m && k.checked && k.wrapped == 0 && k.journal == 1 && !k.journal_why[0], "t_mcm_journal: wrapped + a journal from the boot's first line: journal 1, wrapped 0");
+    CHECK(tot(&k) == 2 * base, "t_mcm_journal: the journal's older copy and the kernel log's lines are both counted, the overlap once (2 x, not 3 x)");
+    a = access(jargs, F_OK) == 0 ? slurp(jargs) : strdup("");
+    CHECK(has(a, "-k -b 0 -o json --no-pager -q --output-fields=MESSAGE,PRIORITY,_SOURCE_MONOTONIC_TIMESTAMP"), "t_mcm_journal: journalctl -k -b 0 -o json (this boot's kernel lines, read only)");
+    free(a);
+    r = render(&k);
+    CHECK(has(r, "since boot (the kernel log has wrapped, so its earlier lines were read from the systemd journal)") && !has(r, "oldest kernel line still kept"),
+          "t_mcm_journal: the page says since boot and which source (the kernel log, and the journal for its earlier lines)");
+    free(r);
+    mcm_close(m);
+
+    /* a journal without the older lines' machine checks but from the boot: since boot, the kernel log's own counts */
+    put(jpath, "{\"MESSAGE\":\"Linux version 0.0\",\"PRIORITY\":\"5\",\"_SOURCE_MONOTONIC_TIMESTAMP\":\"0\"}\n"
+               "{\"MESSAGE\":\"a later line\",\"PRIORITY\":\"6\",\"_SOURCE_MONOTONIC_TIMESTAMP\":\"9000000\"}\n", "w");
+    m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+    CHECK(k.journal == 1 && k.wrapped == 0 && tot(&k) == base, "t_mcm_journal: nothing older in the journal: since boot, the kernel log's counts");
+    mcm_close(m);
+    usehook("nothing to see here\n", 1234);
+    m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+    r = render(&k);
+    CHECK(k.journal == 1 && tot(&k) == 0 && has(r, "no machine-check errors since boot (in the kernel log and the systemd journal)"),
+          "t_mcm_journal: no machine checks anywhere: the clean line names both sources");
+    free(r); mcm_close(m);
+    usehook(t, 1234);
+
+    /* the journal cannot fill the gap: wrapped stays, the reason is said, never "since boot" */
+    standin("exit 0");   /* a user outside the systemd-journal group: no kernel lines at all */
+    m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+    r = render(&k);
+    CHECK(k.wrapped == 1 && k.journal == 0 && has(k.journal_why, "systemd-journal") && has(r, "since the oldest kernel line still kept") &&
+          has(r, "systemd-journal") && !has(r, "since boot"), "t_mcm_journal: no readable journal: still since the oldest kept line, and why (the systemd-journal group)");
+    CHECK(tot(&k) == base, "t_mcm_journal: ... the kernel log's own counts");
+    free(r); mcm_close(m);
+    standin(cat);
+    mkjournal(t, 0, 1);   /* the journal starts later than the boot too */
+    m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+    CHECK(k.wrapped == 1 && k.journal == 0 && has(k.journal_why, "does not reach back to the start of this boot") && tot(&k) == base,
+          "t_mcm_journal: a journal that starts after the boot: not used, wrapped, why");
+    mcm_close(m);
+    put(jpath, "{\"MESSAGE\":\"Linux version 0.0\",\"PRIORITY\":\"5\",\"_SOURCE_MONOTONIC_TIMESTAMP\":\"0\"}\n"
+               "{\"MESSAGE\":\"an early line\",\"PRIORITY\":\"6\",\"_SOURCE_MONOTONIC_TIMESTAMP\":\"5000\"}\n", "w");
+    m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+    CHECK(k.wrapped == 1 && has(k.journal_why, "does not reach the kernel log's oldest line"), "t_mcm_journal: a journal that ends before the kernel log's oldest line: not used");
+    mcm_close(m);
+    /* fix round 1 (M-7): lines that are not JSON, a JSON line with no MESSAGE and a line over 1 MB are skipped; the rest still fills */
+    {   /* the junk first, then a good journal */
+        char *good;
+        mkjournal(t, 1, 1);
+        good = slurp(jpath);
+        {
+            FILE *f = fopen(jpath, "w");
+            int q;
+            if (f) {
+                fputs("not json at all\n{\"PRIORITY\":\"6\"}\n{broken\n{\"MESSAGE\":\"", f);
+                for (q = 0; q < (3 << 19); q++) fputc('x', f);
+                fputs("\",\"_SOURCE_MONOTONIC_TIMESTAMP\":\"1\"}\n", f);
+                fputs(good, f);
+                fclose(f);
+            }
+        }
+        free(good);
+        m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+        CHECK(k.journal == 1 && k.wrapped == 0 && tot(&k) == 2 * base, "t_mcm_journal: (M-7) not-JSON lines, a line with no MESSAGE and a 1.5 MB line are skipped; the rest still fills");
+        mcm_close(m);
+    }
+    /* an untimed machine-check line cannot be placed: not filled */
+    put(jpath, "{\"MESSAGE\":\"Linux version 0.0\",\"PRIORITY\":\"5\",\"_SOURCE_MONOTONIC_TIMESTAMP\":\"0\"}\n"
+               "{\"MESSAGE\":\"[Hardware Error]: Corrected error, no action required.\",\"PRIORITY\":\"4\"}\n"
+               "{\"MESSAGE\":\"a later line\",\"PRIORITY\":\"6\",\"_SOURCE_MONOTONIC_TIMESTAMP\":\"9000000\"}\n", "w");
+    m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+    CHECK(k.wrapped == 1 && has(k.journal_why, "no kernel time stamp"), "t_mcm_journal: (M-7) a machine-check line without a time stamp: not filled, said");
+    mcm_close(m);
+    /* (M-1) the child gets a small fixed environment: no colours, no pager, the C locale, none of ours */
+    {
+        char body[700], envf[320], *e;
+        snprintf(envf, sizeof envf, "%s/journalctl.env", dir);
+        snprintf(body, sizeof body, "env > '%s'\nexec cat '%s'", envf, jpath);
+        mkjournal(t, 1, 1);
+        standin(body);
+        setenv("SYSTEMD_COLORS", "1", 1);
+        m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+        unsetenv("SYSTEMD_COLORS");
+        e = access(envf, F_OK) == 0 ? slurp(envf) : strdup("");
+        CHECK(k.journal == 1 && has(e, "SYSTEMD_COLORS=0") && has(e, "LC_ALL=C") && has(e, "SYSTEMD_PAGER=") && !has(e, "SRS_TESTING") && !has(e, "SYSTEMD_COLORS=1"),
+              "t_mcm_journal: (M-1) journalctl runs with SYSTEMD_COLORS=0, LC_ALL=C, no pager and none of the caller's environment");
+        free(e);
+        mcm_close(m);
+    }
+    /* (I-1 of the review, I-3) output closed, then the child lingers: the whole run is still bounded by the time limit */
+    {
+        char body[500];
+        time_t t0;
+        mkjournal(t, 1, 1);
+        snprintf(body, sizeof body, "cat '%s'\nexec 1>&-\nexec sleep 6", jpath);
+        standin(body);
+        setenv("SRS_TEST_CPUSEE_JOURNAL_SECS", "1", 1);
+        t0 = time(NULL);
+        m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+        CHECK(time(NULL) - t0 < 4 && k.wrapped == 1 && has(k.journal_why, "longer than 1 s"), "t_mcm_journal: (I-3) a journalctl that closes its output and lingers is stopped at the time limit (not waited for)");
+        mcm_close(m);
+        unsetenv("SRS_TEST_CPUSEE_JOURNAL_SECS");
+    }
+    /* more than 64 MB: stopped, not filled */
+    {
+        char body[500];
+        snprintf(body, sizeof body, "exec head -c 70000000 /dev/zero");
+        standin(body);
+        m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+        CHECK(k.wrapped == 1 && has(k.journal_why, "more than 64 MB"), "t_mcm_journal: (M-7) more than 64 MB of journal: stopped, not filled, said");
+        mcm_close(m);
+    }
+    /* (I-2) the two-part use a window makes: open without the journal, read it on another thread, apply it */
+    {
+        mcm_jr *jr;
+        standin(cat);
+        mkjournal(t, 1, 1);
+        m = mcm_open(cores, 8, &k);
+        CHECK(mcm_wants_journal(m) && mcm_first_us(m) == 1000000 + 1234 * 1000, "t_mcm_journal: (I-2) mcm_wants_journal on a wrapped log; mcm_first_us is its oldest record's time");
+        jr = mcm_journal_read(mcm_first_us(m));
+        CHECK(mcm_journal_apply(m, jr, &k) == 1 && k.journal == 1 && k.wrapped == 0 && tot(&k) == 2 * base && !mcm_wants_journal(m),
+              "t_mcm_journal: (I-2) read, then applied: the same counts as mcm_open_opts, and it is not asked again");
+        mcm_poll(m, &k);
+        CHECK(k.journal == 1 && tot(&k) == 2 * base, "t_mcm_journal: (I-2) ... and a later poll keeps them");
+        mcm_close(m);
+        standin("exit 0");
+        m = mcm_open(cores, 8, &k);
+        CHECK(mcm_journal_apply(m, mcm_journal_read(mcm_first_us(m)), &k) == 0 && k.wrapped == 1 && has(k.journal_why, "systemd-journal") && tot(&k) == base,
+              "t_mcm_journal: (I-2) a journal that cannot fill: applied as the reason, the kernel log's counts");
+        mcm_close(m);
+        k.journal_pending = 1;
+        {
+            char *r = render(&k);
+            CHECK(has(r, "being read from the systemd journal") && !has(r, "since boot"), "t_mcm_journal: (I-2) while the journal is read: \"for now\", never since boot");
+            free(r);
+        }
+    }
+    /* (re-review N-1) a reading that did not happen (no thread): the kernel log's counts, and that reason */
+    standin(cat);
+    mkjournal(t, 1, 1);
+    m = mcm_open(cores, 8, &k);
+    CHECK(mcm_journal_apply(m, mcm_journal_not_read("no worker thread could be started to read the systemd journal"), &k) == 0 && k.wrapped == 1 &&
+          tot(&k) == base && has(k.journal_why, "no worker thread") && !has(k.journal_why, "out of memory"),
+          "t_mcm_journal: (N-1) no thread to read the journal: the kernel log's counts and \"no worker thread\", not \"out of memory\"");
+    mcm_close(m);
+    /* (re-review N-3) the caller's standard input closed while journalctl is started: it still gets 0 (/dev/null), 1 (the pipe) and 2 */
+    {
+        char body[500];
+        int saved;
+        mcm_jr *jr;
+        snprintf(body, sizeof body, "[ -r /dev/stdin ] && [ -w /dev/stderr ] || exit 3\nread x < /dev/stdin\nexec cat '%s'", jpath);
+        standin(body);
+        mkjournal(t, 1, 1);
+        m = mcm_open(cores, 8, &k);
+        fflush(stdout);
+        saved = dup(0);
+        close(0);
+        jr = mcm_journal_read(mcm_first_us(m));   /* (the pipe's read end takes fd 0 here) */
+        dup2(saved, 0); close(saved);
+        CHECK(mcm_journal_apply(m, jr, &k) == 1 && k.journal == 1, "t_mcm_journal: (N-3) with the caller's fd 0 closed, journalctl still has stdin (/dev/null) and stderr: filled");
+        mcm_close(m);
+    }
+    standin("exit 127");
+    m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+    CHECK(k.wrapped == 1 && has(k.journal_why, "no journalctl"), "t_mcm_journal: no journalctl: wrapped, said");
+    mcm_close(m);
+    standin("exec sleep 5");
+    setenv("SRS_TEST_CPUSEE_JOURNAL_SECS", "1", 1);
+    {
+        time_t t0 = time(NULL);
+        m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+        CHECK(k.wrapped == 1 && has(k.journal_why, "longer than 1 s") && time(NULL) - t0 < 4, "t_mcm_journal: a journal that does not answer: stopped after the time limit, wrapped, said");
+        mcm_close(m);
+    }
+    unsetenv("SRS_TEST_CPUSEE_JOURNAL_SECS");
+    unsetenv("SRS_TEST_CPUSEE_JOURNALCTL");
+    m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
+    CHECK(k.wrapped == 1 && has(k.journal_why, "test mode"), "t_mcm_journal: test mode without the stand-in: the real journal is never read");
+    mcm_close(m);
+    free(t);
+}
+
 static void t_mcm_restricted(void)
 {
     mcm_counts k;
@@ -473,6 +714,7 @@ int main(void)
     t_mcm_quiet_time();
     t_mcm_since_boot();
     t_mcm_wrapped();
+    t_mcm_journal();
     t_mcm_restricted();
     t_mcm_lost();
     t_mcm_last_order();

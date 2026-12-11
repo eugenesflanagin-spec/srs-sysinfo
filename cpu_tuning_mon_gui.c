@@ -35,11 +35,12 @@
 #define C_BAD "#d64545"
 
 enum { T_PPT, T_TDC, T_EDC, T_THM, T_VCORE, T_SOC, T_FAB, T_ECLK, T_N };
-static const char *const tile_cap[T_N] = { "Package power (PPT)", "Current (TDC)", "Peak current (EDC)", "Temperature (THM, Tctl)", "Core voltage (VCORE)",
+static const char *const tile_cap[T_N] = { "Package power (PPT)", "Current (TDC)", "Peak current (EDC)", "Temperature (k10temp Tctl, THM limit)", "Core voltage (VCORE)",
                                            "SoC voltage", "FCLK / UCLK / MCLK", "Base clock (eCLK)" };
 static const char *const tile_key[T_N] = { "PPT", "TDC", "EDC", "THM", "VCORE", "SoC", "FCLK/UCLK/MCLK", "eCLK" };
 
 enum { PC_CORE, PC_EFF, PC_REQ, PC_VOLT, PC_TEMP, PC_POWER, PC_C0, PC_CO, PC_RANK, PC_THR, PC_N };
+#define PC_CAPTION "Grey = not checked on a real CPU yet. \xE2\x98\x85 = the preferred core (the highest CPPC rank). Click a heading to sort."
 static const char *const pc_title[PC_N] = { "Core", "Effective clock", "Requested clock", "Voltage", "Temperature", "Power", "C0 %", "CO", "CPPC rank", "Threads" };
 
 typedef struct { cs_read r; char writer[64]; ctw_thr *thr; } co_job;
@@ -70,6 +71,7 @@ static struct {
     /* Per core */
     GtkListStore *store;
     GtkWidget *view, *co_btn, *co_line, *caption;
+    GtkTreeViewColumn *pcol[PC_N];             /* (n2) Requested, Power and C0 are shown only while a core has a value for them */
     cs_read co;
     char co_note[200];
     int co_busy, co_asked;
@@ -328,7 +330,9 @@ static void strip_update(const mcm_counts *k, int have_k)
     if (!have_k) { snprintf(t, sizeof t, "Machine checks: reading the kernel log..."); col = GREY; }
     else if (!k->checked) { snprintf(t, sizeof t, "Machine checks: not checked - %s", k->why[0] ? k->why : "the kernel log was not read"); col = C_WARN; }
     else {
-        const char *since = k->wrapped ? "since the oldest kept line" : k->trimmed ? "(newest lines only)" : "since boot";
+        const char *since = k->wrapped && k->journal_pending ? "since the oldest kept line, for now (reading the journal...)" :
+                            k->wrapped ? "since the oldest kept line" : k->trimmed ? "(newest lines only)" :
+                            k->journal ? "since boot (kernel log and journal)" : "since boot";   /* (n4) which source was read */
         int nd = k->total.undecoded, sev = k->total.uncorr_or_deferred + k->total.uncorrected + k->total.deferred;
         if (k->total.uncorrected || k->total.deferred)
             snprintf(t, sizeof t, "Machine checks %s: %d corrected, %d uncorrected, %d deferred", since, k->total.corrected, k->total.uncorrected, k->total.deferred);
@@ -343,10 +347,16 @@ static void strip_update(const mcm_counts *k, int have_k)
     bad = have_k && k->checked ? k->total.corrected + k->total.uncorr_or_deferred + k->total.uncorrected + k->total.deferred + k->total.undecoded : 0;
     shown = have_k && k->checked ? k->nlast : 0;
     M.strip_nev = shown;
+    /* (n4, fix round 1 I-1) first what the journal did with a wrapped log (before the list, so a long list cannot cut it off),
+       then one of: not read / no reports / the newest reports */
+    if (have_k && k->checked && k->wrapped && k->journal_pending)
+        snprintf(ev, sizeof ev, "The kernel log has wrapped; this boot's older lines are being read from the systemd journal.\n");
+    else if (have_k && k->checked && k->wrapped && k->journal_why[0])
+        snprintf(ev, sizeof ev, "The kernel log has wrapped and %s.\n", k->journal_why);
     if (!have_k || !k->checked) snprintf(ev, sizeof ev, "%s", have_k ? "The kernel log was not read, so SRS cannot say whether there were machine-check errors." : "");
-    else if (!shown) snprintf(ev, sizeof ev, "No machine-check reports in the kernel log lines that were read.");
+    else if (!shown) snprintf(ev + strlen(ev), sizeof ev - strlen(ev), "No machine-check reports in the kernel log lines that were read%s.", k->journal ? " (and the systemd journal's older ones)" : "");
     else {
-        snprintf(ev, sizeof ev, "Newest first%s:\n", bad > shown ? " (the newest ones shown)" : "");
+        snprintf(ev + strlen(ev), sizeof ev - strlen(ev), "Newest first%s:\n", bad > shown ? " (the newest ones shown)" : "");
         for (i = 0; i < shown && strlen(ev) < sizeof ev - 420; i++) {
             char one[400];
             mcm_line(&k->last[i], one, sizeof one);
@@ -599,7 +609,8 @@ static gboolean pc_tooltip(GtkWidget *w, gint x, gint y, gboolean kb, GtkTooltip
     m = gtk_tree_view_get_model(GTK_TREE_VIEW(w));
     if (gtk_tree_model_get_iter(m, &it, p)) {
         gtk_tree_model_get(m, &it, col, &v, -1);
-        if (v && !strcmp(v, "-") && (col == PC_REQ || col == PC_POWER || col == PC_C0)) { gtk_tooltip_set_text(tip, "not mapped for this PM table"); ok = TRUE; }
+        if (v && !strcmp(v, "-") && col == PC_REQ) { gtk_tooltip_set_text(tip, "not read for this core in this reading"); ok = TRUE; }
+        else if (v && !strcmp(v, "-") && (col == PC_POWER || col == PC_C0)) { gtk_tooltip_set_text(tip, "not mapped for this PM table"); ok = TRUE; }
         else if (col == PC_CO) {
             char line[300];
             cs_line(&CO.co, line, sizeof line);
@@ -664,6 +675,8 @@ GtkWidget *ctwm_percore_page(void)
         gtk_tree_view_column_set_resizable(c, TRUE);
         gtk_tree_view_column_set_sort_column_id(c, i);
         gtk_tree_view_append_column(GTK_TREE_VIEW(M.view), c);
+        M.pcol[i] = c;
+        if (i == PC_REQ || i == PC_POWER || i == PC_C0) gtk_tree_view_column_set_visible(c, FALSE);   /* until a reading has a value for them */
         gtk_tree_sortable_set_sort_func(GTK_TREE_SORTABLE(M.store), i, sort_cmp, GINT_TO_POINTER(i), NULL);
     }
     gtk_widget_set_has_tooltip(M.view, TRUE);
@@ -674,8 +687,7 @@ GtkWidget *ctwm_percore_page(void)
     gtk_widget_set_vexpand(sc, TRUE);
     gtk_widget_set_size_request(sc, 300, 200);
     gtk_box_pack_start(GTK_BOX(box), sc, TRUE, TRUE, 0);
-    M.caption = lbl("A \"-\" means not mapped for this PM table: per-core power and C0 have no checked place in it yet. "
-                    "Grey = not checked on a real CPU yet. \xE2\x98\x85 = the preferred core (the highest CPPC rank). Click a heading to sort.", "dim-label");
+    M.caption = lbl(PC_CAPTION, "dim-label");
     gtk_label_set_line_wrap(GTK_LABEL(M.caption), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(M.caption), 100);
     gtk_box_pack_start(GTK_BOX(box), M.caption, FALSE, FALSE, 0);
@@ -695,6 +707,19 @@ GtkWidget *ctwm_percore_page(void)
     M.nrows = 0;
     co_line_show();
     return box;
+}
+
+/* (n2) Requested, Power and C0 only while a core has a value for them (cpu_mon.c's one rule, cpm_percore_shown), and the caption says
+   which are left out and why */
+static void percore_columns(const cpm_sample *s)
+{
+    char hid[300], cap[600];
+    if (M.pcol[PC_REQ]) gtk_tree_view_column_set_visible(M.pcol[PC_REQ], cpm_percore_shown(s, CPM_PCOL_REQ));
+    if (M.pcol[PC_POWER]) gtk_tree_view_column_set_visible(M.pcol[PC_POWER], cpm_percore_shown(s, CPM_PCOL_POWER));
+    if (M.pcol[PC_C0]) gtk_tree_view_column_set_visible(M.pcol[PC_C0], cpm_percore_shown(s, CPM_PCOL_C0));
+    cpm_percore_hidden(s, hid, sizeof hid);
+    snprintf(cap, sizeof cap, "%s%s%s", hid, hid[0] ? " " : "", PC_CAPTION);
+    if (M.caption) gtk_label_set_text(GTK_LABEL(M.caption), cap);
 }
 
 static void core_cells(const cpm_sample *s, int i, char t[PC_N][120], const char *g[PC_N])
@@ -740,6 +765,7 @@ static void percore_update(const cpm_sample *s)
     GtkTreeIter it;
     int i, j;
     if (!M.store) return;
+    percore_columns(s);
     if (M.nrows != s->ncore) {   /* the core count changed (first sample): rebuild */
         gtk_list_store_clear(M.store);
         for (i = 0; i < s->ncore; i++) { gtk_list_store_append(M.store, &it); gtk_list_store_set(M.store, &it, PC_N * 2, i, -1); }
@@ -901,18 +927,27 @@ void ctwm_dump(FILE *f)
     { int i, g = 0; for (i = 0; i < T_N; i++) g += M.dim || M.tile_grey[i]; fprintf(f, "status: %s\ndim: %d\ntiles-grey: %d\n", M.status_txt, M.dim, g); }
     fprintf(f, "mce: %s\nmce-color: %s\nmce-events: %d\nmce-expanded: %d\n", M.strip_txt_shown, M.strip_col, M.strip_nev,
             M.strip ? gtk_expander_get_expanded(GTK_EXPANDER(M.strip)) : 0);
+    {   /* (fix round 1, I-1) the text under the strip, its line breaks as " / " */
+        const char *e = M.strip_events ? gtk_label_get_text(GTK_LABEL(M.strip_events)) : "";
+        fputs("mce-events-text: ", f);
+        for (; e && *e; e++) { if (*e == '\n') { if (e[1]) fputs(" / ", f); } else fputc(*e, f); }
+        fputc('\n', f);
+    }
     fprintf(f, "chart: n=%d ppt=%.1f clk=%.0f src=%d\n", M.hn, M.hn ? M.ppt[(M.hhead - 1 + NHIST) % NHIST] : -1.0, M.hn ? M.clk[(M.hhead - 1 + NHIST) % NHIST] : -1.0, M.clk_src);
     if (!M.store) { fprintf(f, "rows: 0\n"); return; }
     n = gtk_tree_model_iter_n_children(GTK_TREE_MODEL(M.store), NULL);
     fprintf(f, "rows: %d\ncolumns:", n);
-    for (i = 0; i < PC_N; i++) fprintf(f, " [%s]", pc_title[i]);
+    for (i = 0; i < PC_N; i++) if (!M.pcol[i] || gtk_tree_view_column_get_visible(M.pcol[i])) fprintf(f, " [%s]", pc_title[i]);   /* (n2) the columns shown */
     fprintf(f, "\n");
     for (i = 0; i < n && gtk_tree_model_iter_nth_child(GTK_TREE_MODEL(M.store), &it, NULL, i); i++) {
+        int first = 1;
         fprintf(f, "row %d:", i);
         for (j = 0; j < PC_N; j++) {
             char *v = NULL, *g = NULL;
+            if (M.pcol[j] && !gtk_tree_view_column_get_visible(M.pcol[j])) continue;   /* a hidden column's cells are not on screen */
             gtk_tree_model_get(GTK_TREE_MODEL(M.store), &it, j, &v, PC_N + j, &g, -1);
-            fprintf(f, "%s %s%s", j ? " |" : "", v ? v : "", g ? "~" : "");
+            fprintf(f, "%s %s%s", first ? "" : " |", v ? v : "", g ? "~" : "");
+            first = 0;
             g_free(v);
             g_free(g);
         }

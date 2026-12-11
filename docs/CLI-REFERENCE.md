@@ -330,8 +330,9 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         adds raw PM table floats, labelled raw, not interpreted. checks: CPU loads that watch what the CPU does under
         them; asks first, --yes starts at once; another SRS load refuses it (exit 3); Ctrl+C stops it; the table is
         saved to ~/.cache/srs/cpu-check-*.txt. mce: the kernel log's machine-check reports since boot, counted per core,
-        bank and kind in plain words; a log this user cannot read, lost lines or a wrapped log are said, never shown as
-        no errors; --follow keeps reading and prints each new report.
+        bank and kind in plain words (a wrapped log: its older lines from the systemd journal); a log this user cannot
+        read, lost lines or a wrapped log the journal cannot fill are said, never shown as no errors; --follow keeps
+        reading and prints each new report.
         Exit codes: 0 done, nothing found; 1 a check found something or mce saw errors; 2 usage; 3 not possible here,
         refused by the load gate, or not read completely; 130 a check was interrupted
   update-lists [--list] [--yes]
@@ -2293,7 +2294,7 @@ not, read-only or writing allowed, and whether SRS loaded it) and whether the ma
 `pm_table`, reads no MSR and no EC register. When srs-root's marker says SRS loaded the EC reader, the last line is the
 unload line `SRS loaded the EC reader for this view. Unload it now: pkexec srs-root --ec-sys unload`; a module another
 program loaded, a module loaded again by someone else, or a marker left with no module never gets that line. `--json`
-prints one object (`driver`, `co`, `service`, `ec_sys`, `machine_checks`). Exit 0 when the ryzen_smu driver's folder and the kernel log could both be read; 3 when either could not (the report is still printed in full); 2 usage error. The GPU service and `ec_sys` are optional parts, reported either way, and machine-check reports counted are not an error here (`cpu mce` gives the verdict).
+prints one object (`driver`, `co`, `service`, `ec_sys`, `machine_checks`; 4.0.1: `machine_checks.journal` is true when the kernel log had wrapped and the systemd journal filled the gap, as `cpu mce` does). Exit 0 when the ryzen_smu driver's folder and the kernel log could both be read; 3 when either could not (the report is still printed in full); 2 usage error. The GPU service and `ec_sys` are optional parts, reported either way, and machine-check reports counted are not an error here (`cpu mce` gives the verdict).
 
 #### `cpu monitor`
 
@@ -2307,7 +2308,12 @@ prints one object (`driver`, `co`, `service`, `ec_sys`, `machine_checks`). Exit 
 | `--pm-index LIST` | Add the PM table's raw floats at those indices (`2,3,61-63`; 0 up to the table's size), labelled "raw, not interpreted" | off |
 
 The sample is the CPU Monitor page's (what holds the CPU back, the measured base clock, per core the cpufreq clock, the
-SMU's effective clock, voltage, temperature, boost rank and Curve Optimizer). The Curve Optimizer is read once at the
+SMU's effective clock, voltage, temperature, the SMU's requested clock, boost rank and Curve Optimizer). (4.0.1) The text's
+per-core table shows the **Requested**, **Power** and **C0** columns only when at least one core has a value for them, and a
+line under it says which were left out and why; per-core power and C0 have no checked place in any PM table SRS knows yet, so
+they are left out today. The note under the page explains only the clocks that are shown. The temperature line is named
+"Temperature (k10temp Tctl, THM limit)" (k10temp's Tctl against the THM limit); the PM table's own reading of it is the row
+"THM (the SMU's own reading)", read at a different moment, so the two can differ by a few degrees. The Curve Optimizer is read once at the
 start, through SRS's GPU service. `--pm-index` is for the owner's check on a real CPU (step C-1): `pm_table` is readable by
 every user, so it shows nothing new; the values come from the same read as the sample (never a second one), a NaN or an
 infinity is `null` in `--json` with its bits (`"bits":"0x7FC00000"`), and the raw values never make a field that waits
@@ -2320,7 +2326,7 @@ for that check appear: PPT still reads `not_read` beside a raw value at index 3.
 | Check | What it does |
 |---|---|
 | `boost` | Boost by core count: 1 to N busy cores in CPPC order, one pinned thread per core (15 s a step) |
-| `stretch` | Clock stretch & frequency: one core at a time, the timed chain (10 s a core). The requested clock (PM table) is compared with the timed chain and with the effective clock; the smaller gap decides, so both must show it (the effective clock also counts sleep, so alone it gives at most "possible stretching"). Under 1.5 % no stretching seen, 1.5 % possible stretching, 3 % or more stretching (exit 1 for either). The requested clock is worked out at a 100 MHz base clock and multiplied by the eCLK; the effective clock is measured, already real MHz. An effective clock more than 1 % **above** the requested clock is not used (the row says so) and the timed chain alone then gives at most "possible stretching" (4.0 release fix) |
+| `stretch` | Clock stretch & frequency: one core at a time, best-ranked core first (the CPPC order; the result lists the cores in that order, 4.0.1), the timed chain (10 s a core). The requested clock (PM table) is compared with the timed chain and with the effective clock; the smaller gap decides, so both must show it (the effective clock also counts sleep, so alone it gives at most "possible stretching"). Under 1.5 % no stretching seen, 1.5 % possible stretching, 3 % or more stretching (exit 1 for either). The requested clock is worked out at a 100 MHz base clock and multiplied by the eCLK; the effective clock is measured, already real MHz. An effective clock more than 1 % **above** the requested clock is not used (the row says so) and the timed chain alone then gives at most "possible stretching" (4.0 release fix) |
 | `vf` | The V/F picture: the observed voltage against clock under light to heavy loads (8 s a load). A slope is printed only from at least 5 readings with the core awake (effective clock at least 95 % of its requested clock) spanning at least 300 MHz (10th to 90th percentile); otherwise "no slope: not enough spread in clock to fit a slope (the core sat at its boost ceiling ...)". The run record's `vf` rows carry `no_slope` (`narrow`, `few_points`, `unconfirmed` or empty), `fit_points` and `spread_mhz` |
 | `efficiency` | Passes per joule of a fixed workload (60 s); needs the package-power row, confirmed on a Ryzen 7 7800X3D (2026-12-07), so it runs there; on a table where that row is not confirmed it is refused (exit 3) |
 
@@ -2341,7 +2347,10 @@ needs `--yes` (exit 2: "needs --yes when not run in a terminal"). The load gate 
 While it runs, each step is printed as it starts. `Warning: another program is using N % CPU: results will be lower` is printed
 when the median of the last 5 one-second readings of the CPU busy outside the check is 10 % or more; SRS's own processes
 (`srs-gui`, another `sysreport-search` such as `cpu monitor`, `srs-burnerd`) are not counted. It never stops the check. At the end the table is printed and saved to
-`~/.cache/srs/cpu-check-*.txt`, then a `Result:` line says why the exit status is not 0. Ctrl+C, SIGTERM or SIGHUP stops it: the
+`~/.cache/srs/cpu-check-*.txt`, then a `Result:` line says why the exit status is not 0. Under the table one line sums up the
+run's machine checks (4.0.1): "Machine checks: none during the run." when every reading was watched and none was logged,
+"Machine checks: not watched for all of the run, so SRS cannot say there were none." when part of the run was not watched;
+when some were logged the rows and the result say so. Ctrl+C, SIGTERM or SIGHUP stops it: the
 rows so far are kept and the exit status is 130 (1 if a wrong result had already been found). A clock basis that is not
 confirmed (the eCLK is not 100 MHz while a table's clock basis is open; the Ryzen 7000 desktop table's requested clock is confirmed 100 MHz based, C-1, 2026-12-07; its effective clock is real MHz) is said in the table ("unconfirmed"),
 never shown as a firm percentage, and is never exit 0: V/F and Efficiency exit 3 then. The Checks tab of the CPU Tuning
@@ -2366,7 +2375,15 @@ errors" when the log was not fully read:
 
 - where only root may read the log (`kernel.dmesg_restrict=1`) it says "Not checked: the kernel log cannot be read by this user" and exits 3;
 - when the kernel log overran it says "some kernel lines were lost: errors may have been missed";
-- when the log has wrapped it says "since the oldest kernel line still kept" instead of "since boot";
+- when the log has wrapped (on some PCs the kernel's log is small and wraps minutes after boot) SRS reads this boot's
+  kernel lines from the systemd journal (`journalctl -k -b 0 -o json`, as your user, read only, at most 10 s) and counts
+  the journal's lines that are older than the kernel log's oldest kept line, so nothing is counted twice (4.0.1; as far as
+  the journal kept them). Only
+  when the journal reaches back to the boot's first kernel line does it say "since boot (the kernel log has wrapped, so its
+  earlier lines were read from the systemd journal)". Otherwise it says "since the oldest kernel line still kept" instead
+  of "since boot", and why the journal could not fill the gap (for example "the systemd journal gave no kernel lines of
+  this boot (it may not keep them, or this user may not read them: that needs the systemd-journal or wheel group)", or
+  "there is no journalctl on this PC");
 - when more than 20 000 machine-check lines were logged it says "counts from the newest lines only".
 
 ```
@@ -2387,7 +2404,7 @@ Core 3: corrected error in the Decode Unit (bank 3) - the part of a core that de
 ```
 
 Exit code 1: at least one machine-check error was seen (whether or not the log was read completely); 3: not checked, or
-not read completely (lost lines, a wrapped log, counts from the newest lines only) and no error seen; 0: the log was read completely and holds none; 2: a
+not read completely (lost lines, a wrapped log the journal could not fill, counts from the newest lines only) and no error seen; 0: the log was read completely (a wrapped log: with the journal's older lines, 4.0.1) and holds none; 2: a
 bad option or no subcommand. `--follow` ended by Ctrl+C or SIGTERM exits by the same rule (1 once errors were seen).
 
 ### `cpu-tune` - live CPU settings: CO, PBO limits, boost, EPP, highest clock (4.0)

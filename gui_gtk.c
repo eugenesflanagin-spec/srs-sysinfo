@@ -47,6 +47,7 @@ int cpw_check_active(void) __attribute__((weak));   /* 4.0 D (cpw_gui.h): weak, 
 #include <glib-unix.h>   /* g_unix_signal_add: SIGTERM / SIGHUP / SIGINT end a Core Cycler run as Stop does */
 #include "gpu_tune_run.h"   /* gtr_running: an SRS Burner search (the Core Cycler waits for it) */
 #include "explain.h"
+#include "mce_monitor.h"   /* 4.0.1: the Machine Checks item's journal reading (srs_mce_async) */
 #include "burner_search.h"
 #include "gui_ir.h"
 #include "ir.h"
@@ -1910,6 +1911,73 @@ static const ex_report *pr_async(void)
     }
     g_thread_unref(th);
     if (getenv("SRS_TEST_PROBLEMS_COPY") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1")) g_timeout_add(300, pr_test_copy, NULL);
+    return NULL;
+}
+
+/* ---- 4.0.1 (fix round 1, I-2): the Machine Checks item reads the systemd journal (when the kernel log has wrapped) in a worker
+   thread, never on the main loop. The item (sec_cpu.c) asks srs_mce_async(): NULL while a reading runs (it shows the kernel log's
+   counts and says the journal is being read); when the reading ends every window with the item is drawn again from its result. */
+static struct { mcm_counts k; int running, fresh; } g_mc;
+static int mc_is(const swin *w) { return w->kind == W_SECTION && !strcmp(w->id, "machine-checks"); }
+static gboolean mc_done(gpointer d)
+{
+    guint i;
+    g_mc.k = *(mcm_counts *)d;
+    g_free(d);
+    g_mc.running = 0;
+    g_mc.fresh = 1;   /* the renders below take this result; any later one (Refresh, a new panel) reads again */
+    for (i = 0; i < g_wins->len; i++) {
+        swin *x = g_ptr_array_index(g_wins, i);
+        if (!mc_is(x) || (x->embedded && !x->rendered)) continue;
+        render(x);
+        x->rendered = 1;
+        if (x->commit_id) { g_source_remove(x->commit_id); commit_idle(x); }
+    }
+    g_mc.fresh = 0;
+    {   /* tests (SRS_TESTING=1, SRS_TEST_MCE_REPORT=FILE): the item's text once the worker's reading is in, then SRS ends */
+        const char *t = getenv("SRS_TESTING"), *fn = getenv("SRS_TEST_MCE_REPORT");
+        FILE *f;
+        if (t && !strcmp(t, "1") && fn && (f = fopen(fn, "w"))) {
+            for (i = 0; i < g_wins->len; i++) {
+                swin *x = g_ptr_array_index(g_wins, i);
+                GtkTextIter a, e;
+                char *txt;
+                if (!mc_is(x) || !x->buf || !x->rendered) continue;
+                gtk_text_buffer_get_bounds(x->buf, &a, &e);
+                txt = gtk_text_buffer_get_text(x->buf, &a, &e, FALSE);
+                fprintf(f, "---report %s\n%s\n", x->embedded ? "tab" : "panel", txt);
+                g_free(txt);
+            }
+            fprintf(f, "---end\n");
+            fclose(f);
+            exit(0);
+        }
+    }
+    return G_SOURCE_REMOVE;
+}
+static gpointer mc_run(gpointer d)
+{
+    mcm_counts *k = d;
+    ct_core c[CT_MAX_CORES];
+    int n = ct_cores(c, CT_MAX_CORES);
+    mcm_close(mcm_open_opts(c, n > 0 ? n : 0, k, MCM_OPEN_JOURNAL));
+    g_idle_add(mc_done, k);
+    return NULL;
+}
+static const mcm_counts *mc_async(void)
+{
+    mcm_counts *k;
+    GThread *th;
+    if (g_mc.fresh) return &g_mc.k;
+    if (g_mc.running) return NULL;
+    k = g_new0(mcm_counts, 1);
+    g_mc.running = 1;
+    if (!(th = g_thread_try_new("srs-mce-journal", mc_run, k, NULL))) {
+        snprintf(k->why, sizeof k->why, "no worker thread could be started to read the systemd journal");
+        g_idle_add(mc_done, k);
+        return NULL;
+    }
+    g_thread_unref(th);
     return NULL;
 }
 
@@ -9509,6 +9577,7 @@ int main(int argc, char **argv)
     }
     gethostname(g_host, sizeof g_host);
     srs_problems_async = pr_async;   /* 3.1: Problems and errors' report reads its logs in a worker thread */
+    srs_mce_async = mc_async;        /* 4.0.1: the Machine Checks item reads the journal in a worker thread */
     /* GTK_THEME (e.g. adw-gtk3-dark) would override the in-app theme choice: remember it for
        "Follow desktop", then let the Theme option drive Adwaita light / dark for this process */
     if (getenv("GTK_THEME")) snprintf(g_env_theme, sizeof g_env_theme, "%s", getenv("GTK_THEME"));

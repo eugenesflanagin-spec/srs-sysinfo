@@ -196,6 +196,62 @@ static void t_cpm_eclk_raw_c11(void)
     CHECK(fabs(e / q - 1) < 0.005, "t_cpm_eclk_raw_c11: the two are within 0.5 % of each other on a busy core");
 }
 
+/* 4.0.1 (owner note n2 / n3): the per-core columns Requested, Power and C0 are shown only while a core has a value for them (the one
+   rule, cpm_percore_shown, for the text page and the window), the page says which were left out, and the clock note explains only
+   the clocks that are shown */
+static int header_has(const char *r, const char *col)   /* the per-core table's heading line has this column */
+{
+    char *c = strdup(r), *l, *sv = NULL;
+    int hit = 0;
+    for (l = strtok_r(c, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv))
+        if (strstr(l, "Clock now (cpufreq)") && strstr(l, col)) hit = 1;
+    free(c);
+    return hit;
+}
+static void t_cpm_percore_cols(void)
+{
+    static cpm_sample s;
+    float t[1024];
+    char *r;
+    int k;
+    mkpm(t);
+    CHECK(cpm_sample_read(pmd, root, &s) == 0 && s.pm_ok && s.ncore == 3, "t_cpm_percore_cols: the made-up table reads (3 cores)");
+    /* every core has a requested clock: shown; per-core power and C0: no table has them, so never */
+    CHECK(cpm_percore_shown(&s, CPM_PCOL_REQ) && !cpm_percore_shown(&s, CPM_PCOL_POWER) && !cpm_percore_shown(&s, CPM_PCOL_C0),
+          "t_cpm_percore_cols: every core has a requested clock: Requested shown; Power and C0 never (no checked place in any table)");
+    r = render(&s);
+    CHECK(header_has(r, "Requested") && !header_has(r, "Power") && !header_has(r, "C0"), "t_cpm_percore_cols: the heading has Requested, not Power or C0");
+    CHECK(line_has(r, "Core 0 (CPU 0)", "4888 MHz") && !strstr(r, "not mapped  "), "t_cpm_percore_cols: core 0's requested clock (4.7 GHz x 1.04 = 4888 MHz), no \"not mapped\" cells");
+    CHECK(strstr(r, "Per-core power and C0 are not shown: no core has a value for them") && !strstr(r, "The requested clock is not shown"),
+          "t_cpm_percore_cols: the page says Power and C0 were left out, and not the requested clock");
+    CHECK(strstr(r, "The SMU's requested clock is worked out at a 100 MHz base clock") && strstr(r, "the SMU's effective clock is measured too"),
+          "t_cpm_percore_cols: (n3) the note explains the requested clock while its column is shown");
+    free(r);
+    /* one core has a value: still shown, the other core's cell says why it has none */
+    for (k = 0; k < s.ncore; k++) s.pm.chave[CPMC_CLK_REQ][k] = CPM_OUT_OF_RANGE;
+    s.pm.chave[CPMC_CLK_REQ][1] = CPM_OK;
+    CHECK(cpm_percore_shown(&s, CPM_PCOL_REQ), "t_cpm_percore_cols: one core with a requested clock: the column is shown");
+    r = render(&s);
+    CHECK(header_has(r, "Requested") && line_has(r, "Core 0 (CPU 0)", "out of range") && line_has(r, "Core 1 (CPU 1)", "4992 MHz"),
+          "t_cpm_percore_cols: ... core 0 says out of range, core 1 has its clock (4.8 GHz x 1.04)");
+    free(r);
+    /* no core has a value: the column and its note go, the page says it was left out */
+    s.pm.chave[CPMC_CLK_REQ][1] = CPM_NOT_MAPPED;
+    CHECK(!cpm_percore_shown(&s, CPM_PCOL_REQ), "t_cpm_percore_cols: no core with a requested clock: the column is left out");
+    r = render(&s);
+    CHECK(!header_has(r, "Requested") && header_has(r, "Effective (SMU)") && header_has(r, "Rank"), "t_cpm_percore_cols: ... the heading has no Requested (the other columns stay)");
+    CHECK(strstr(r, "The requested clock is not shown: no core has a value for it in this reading.") != NULL, "t_cpm_percore_cols: ... the page says so");
+    CHECK(!strstr(r, "requested clock is worked out") && strstr(r, "the SMU's effective clock is measured too"),
+          "t_cpm_percore_cols: (n3) ... and the note no longer explains the requested clock (the effective clock still is)");
+    free(r);
+    /* no PM table: neither SMU clock is explained */
+    s.pm_ok = 0;
+    r = render(&s);
+    CHECK(!header_has(r, "Requested") && strstr(r, "(the PM table was not read)") && !strstr(r, "requested clock is worked out") && !strstr(r, "effective clock is measured"),
+          "t_cpm_percore_cols: no PM table: no Requested column, the reason, and no SMU clock explained");
+    free(r);
+}
+
 static void t_cpm_eclk(void)
 {
     cpm_sample s;
@@ -261,8 +317,12 @@ static void t_cpm_provisional_not_read(void)
         snprintf(m, sizeof m, "t_cpm_c1_confirmed: %s shows %s, no \"not read\", no unchecked mark (prov 0, checked 1)", keys[i], want[i]);
         CHECK(f && f->prov == 0 && f->checked == 1 && f->alt_index == -1 && line_has(r, f->label, want[i]) && !line_has(r, f->label, NOTREAD) && !line_has(r, f->label, UNCHK), m);
     }
-    CHECK(line_has(r, cpm_field_by_key(0x540104, "hotspot")->label, "71") && !strcmp(cpm_field_by_key(0x540104, "hotspot")->label, "THM / Tctl"),
-          "t_cpm_c1_confirmed: index 11 is labelled THM / Tctl");
+    CHECK(line_has(r, cpm_field_by_key(0x540104, "hotspot")->label, "71") && !strcmp(cpm_field_by_key(0x540104, "hotspot")->label, "THM (the SMU's own reading)"),
+          "t_cpm_c1_confirmed: index 11 is labelled THM (the SMU's own reading) (4.0.1, owner note n1: was \"THM / Tctl\")");
+    /* 4.0.1 (owner note n1): two temperatures, each named by its source - the limit line is k10temp's Tctl, the PM row the SMU's own */
+    CHECK(line_has(r, "Temperature (k10temp Tctl, THM limit)", " of ") && !strstr(r, "THM / Tctl") && !strstr(r, "(THM, Tctl)") &&
+          strstr(r, "compares k10temp's Tctl") && strstr(r, "a second Tctl reading, from the SMU itself"),
+          "t_cpm_c1_confirmed: the limit line says k10temp Tctl, the PM row says the SMU's own reading, and the note explains both (n1)");
     CHECK(!line_has(r, "Held back by", "not known"), "t_cpm_c1_confirmed: \"Held back by\" knows its limits now");
     CHECK(cpm_cfield_by_key(0x540104, "clk_req") && cpm_cfield_by_key(0x540104, "clk_req")->index0 == 317 &&
           cpm_cfield_by_key(0x540104, "clk_eff")->index0 == 325, "t_cpm_c1_confirmed: clk_req = 317+i, clk_eff = 325+i");
@@ -450,6 +510,7 @@ int main(void)
     t_cpm_held_back();
     t_cpm_eclk();
     t_cpm_eclk_raw_c11();
+    t_cpm_percore_cols();
     t_cpm_unchecked_mark();
     t_cpm_provisional_not_read();
     t_cpm_thm_from_tctl();
