@@ -2202,12 +2202,24 @@ static void s_msr_view(srs_out *o)
     free(m);
 }
 
+/* (fix round 1, I-2) srs-gui sets this hook: the journal (journalctl may take seconds) is never read on its main loop */
+const mcm_counts *(*srs_mce_async)(void);
+
 static void s_machine_checks(srs_out *o)
 {
     ct_core c[CT_MAX_CORES];
     mcm_counts k;
     int n = ct_cores(c, CT_MAX_CORES);
-    mcm *m = mcm_open_opts(c, n > 0 ? n : 0, &k, MCM_OPEN_JOURNAL);   /* (n4) a wrapped log: the journal's older lines too */
+    mcm *m;
+    if (o->gui && srs_mce_async) {   /* the window: the kernel log here (fast), the journal's part from the window's worker thread */
+        const mcm_counts *full;
+        m = mcm_open(c, n > 0 ? n : 0, &k);
+        if (mcm_wants_journal(m)) {
+            if ((full = srs_mce_async()) && full->checked) k = *full;   /* the reading that just ended */
+            else if (full) snprintf(k.journal_why, sizeof k.journal_why, "%s", full->why[0] ? full->why : "the systemd journal could not be read");
+            else k.journal_pending = 1;                /* still reading: the kernel log's counts, and it says so */
+        }
+    } else m = mcm_open_opts(c, n > 0 ? n : 0, &k, MCM_OPEN_JOURNAL);   /* (n4) a wrapped log: the journal's older lines too */
     so_head(o, "Machine Checks");
     mcm_render(o, &k);
     mcm_close(m);
