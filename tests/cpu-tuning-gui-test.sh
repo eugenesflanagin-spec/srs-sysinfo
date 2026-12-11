@@ -694,6 +694,7 @@ has "$TMP/b1" "checks kinds: Boost by core count | Clock stretch & frequency | V
 for k in 0 1 2 3; do
     grep -qE "^checks desc $k: .*about [0-9]+ minute" "$TMP/b1" && ok "  ... check $k has its line with how long it takes (about N minutes)" || bad "check $k's line: $(grep "^checks desc $k" "$TMP/b1")"
 done
+grep -qE "^checks desc 1: Loads one core at a time, best-ranked core first, " "$TMP/b1" && ok "  ... (4.0.1, owner note n6) Clock stretch's line says best-ranked core first" || bad "check 1's line: $(grep "^checks desc 1" "$TMP/b1")"
 has "$TMP/b1" "checks start: sensitive" "Start is available when nothing else runs"
 has "$TMP/b1" "checks stop: greyed" "Stop is greyed when nothing runs"
 grep -qF "SRS-TEST: question: This runs a CPU load for about 1 minute. Save your work first." "$TMP/gui-ckboost.out" && ok "Start asks first: \"This runs a CPU load for about 1 minute. Save your work first.\"" || bad "the ask-first words: $(grep 'SRS-TEST: question' "$TMP/gui-ckboost.out")"
@@ -705,6 +706,7 @@ n=$(grep -cE '^checks row [0-9]+: [12] \|' "$TMP/b3")
 has "$TMP/b3" "checks running: 0" "the check ended"
 grep -qE "^checks result: (The clock falls from [0-9]+ MHz with 1 busy core to [0-9]+ MHz with 2\.|[0-9]+ MHz with 1 busy core\.) / 1 busy core: average [0-9]+ MHz, lowest [0-9]+ MHz; held back by " "$TMP/b3" \
     && ok "(release, item 12) Boost's result in plain words first: the headline, then one line per step" || bad "Boost's plain result: $(grep '^checks result' "$TMP/b3")"
+grep -qE "^checks result: .* / Machine checks: none during the run\." "$TMP/b3" && ok "  ... (4.0.1, owner note n5) and \"Machine checks: none during the run.\" (an empty made-up log)" || bad "the machine-check line: $(grep '^checks result' "$TMP/b3")"
 grep -qE "^checks status: .*finished" "$TMP/b3" && ok "the status line says finished" || bad "status: $(grep '^checks status' "$TMP/b3")"
 grep -qE "^checks plot: boost [2-9][0-9]* points drawn" "$TMP/b3" && ok "the Boost plot (cairo) drew its points" || bad "plot: $(grep '^checks plot' "$TMP/b3")"
 grep -E '^checks row [0-9]+: ' "$TMP/b3" | grep -q "color=green" && bad "a Boost row is green" || ok "no Boost row is green (a clean-looking row is plain)"
@@ -1041,6 +1043,7 @@ dump
 quit" $CK SRS_BASE_CLOCK_MHZ=104
 sect "$TMP/gui-ckvf104.log" 1 >"$TMP/v4"
 grep -qE "^checks result: [0-9]+ cores? observed; the highest clock was [0-9]+ MHz at [0-9.]+ V \(core [0-9]+\)\. / Core [0-9]+: highest " "$TMP/v4" && ! grep -q "unconfirmed" "$TMP/v4" && ok "V/F at eCLK 104: a firm result, no unconfirmed-basis words (the basis was decided at C-1)" || { bad "V/F at eCLK 104 result: $(grep '^checks result' "$TMP/v4")"; }
+grep -qE "^checks result: .* / Machine checks: none during the run\." "$TMP/v4" && ok "  ... (4.0.1, owner note n5) the V/F result says \"Machine checks: none during the run.\"" || bad "V/F's machine-check line: $(grep '^checks result' "$TMP/v4")"
 rm -f "$REC"
 gui ckeff "$GUI" "tab 2
 wait 400

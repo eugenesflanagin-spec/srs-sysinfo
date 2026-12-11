@@ -678,6 +678,49 @@ static void t_cpk_did_not_run(void)
     }
 }
 
+/* 4.0.1 (owner note n5): every check's result says the run's machine checks in one line - "none during the run" only when every reading
+   was watched and none was logged, "not watched for all of the run" when part was not, and nothing new when some were logged (the rows
+   and the headline say so). (n6) Clock stretch's text says its cores are listed best-ranked first */
+static void t_cpk_mce_line(void)
+{
+    static cpk_status st;
+    static const int kinds[4] = { CPK_BOOST, CPK_STRETCH, CPK_VF, CPK_EFF };
+    cpk_point *p = calloc(3, sizeof *p);
+    int k, i;
+    if (!p) { CHECK(0, "t_cpk_mce_line: memory"); return; }
+    memset(&st, 0, sizeof st);
+    CHECK(!strcmp(cpk_mce_line(&st), ""), "t_cpk_mce_line: no readings: no line (never \"none\")");
+    for (k = 0; k < 4; k++) {
+        char *tx, m[200];
+        memset(&st, 0, sizeof st);
+        st.kind = kinds[k];
+        snprintf(st.status, sizeof st.status, "made-up status");
+        for (i = 0; i < 3; i++) { memset(&p[i], 0, sizeof p[i]); p[i].step = 1; p[i].load = i < 2 ? 0 : -1; p[i].mce = 0; }
+        st.pts = p; st.npts = 3;
+        tx = cpk_report_text(&st);
+        snprintf(m, sizeof m, "t_cpk_mce_line: kind %d, every reading watched, none logged: \"Machine checks: none during the run.\" (and the placing note kept)", kinds[k]);
+        CHECK(tx && strstr(tx, "\nMachine checks: none during the run.\n") && strstr(tx, "Machine checks are placed"), m);
+        free(tx);
+        p[1].mce = -1;   /* part of the run not watched */
+        tx = cpk_report_text(&st);
+        snprintf(m, sizeof m, "t_cpk_mce_line: kind %d, a reading not watched: \"not watched for all of the run\", never \"none\"", kinds[k]);
+        CHECK(tx && strstr(tx, "Machine checks: not watched for all of the run, so SRS cannot say there were none.") && !strstr(tx, "none during the run"), m);
+        free(tx);
+        p[1].mce = 2;    /* some logged: the existing words, no new line */
+        tx = cpk_report_text(&st);
+        snprintf(m, sizeof m, "t_cpk_mce_line: kind %d, machine checks logged: no \"none\" and no \"not watched\" summary line", kinds[k]);
+        CHECK(tx && !strstr(tx, "none during the run") && !strstr(tx, "not watched for all of the run") && !strcmp(cpk_mce_line(&st), ""), m);
+        if (kinds[k] == CPK_STRETCH) {
+            p[1].mce = 0;
+            free(tx);
+            tx = cpk_report_text(&st);
+            CHECK(tx && strstr(tx, "One core at a time, best-ranked core first (the CPPC order"), "t_cpk_mce_line: (n6) Clock stretch's text says the cores come best-ranked first");
+        }
+        free(tx);
+    }
+    free(p);
+}
+
 /* M-2: a machine check in the middle of step 1 is step 1's, even when the log never goes quiet before the step ends; one
    that reaches the log right after a step starts is "around the step boundary" */
 static void t_cpk_mce_edge(void)
@@ -716,6 +759,7 @@ static void t_cpk_mce_edge(void)
         {
             char *tx = cpk_report_text(&st);
             CHECK(tx && strstr(tx, "around the step boundary"), "t_cpk_mce_edge: the text says \"around the step boundary\"");
+            CHECK(tx && !strstr(tx, "none during the run"), "t_cpk_mce_edge: (n5) a run with machine checks never says \"none during the run\"");
             CHECK(tx && strstr(tx, "more than about 1 s late") && strstr(tx, "later step's row") && strstr(tx, "when SRS read"),
                   "t_cpk_mce_edge: the footer says a check logged more than about 1 s late may be in a later step's row (placed by when SRS read it)");
             free(tx);
@@ -2407,6 +2451,7 @@ int main(void)
     t_cpk_mce_lost();
     t_cpk_did_not_run();
     t_cpk_mce_edge();
+    t_cpk_mce_line();
     t_pm_hammer();
     t_pm_check_reads();
     t_cpk_worker();

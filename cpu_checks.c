@@ -1305,6 +1305,23 @@ static void cell_num(char *b, size_t n, double v, int d, const char *unit)
     for (c = b; *c; c++) if (*c == ',') *c = '.';
 }
 
+const char *cpk_mce_line(const cpk_status *st)
+{
+    int i, sum = 0, unwatched = 0;
+    if (!st || st->npts <= 0 || !st->pts) return "";
+    for (i = 0; i < st->npts; i++) { if (st->pts[i].mce < 0) unwatched = 1; else sum += st->pts[i].mce; }
+    if (sum > 0) return "";   /* the rows and the headline say so */
+    return unwatched ? "Machine checks: not watched for all of the run, so SRS cannot say there were none."
+                     : "Machine checks: none during the run.";
+}
+
+/* (n5) the run's machine-check line, then the start of the closing notes: "\n<line>\n" or "\n" */
+static void mce_line_file(FILE *f, const cpk_status *st)
+{
+    const char *l = cpk_mce_line(st);
+    fprintf(f, "\n%s%s", l, l[0] ? "\n" : "");
+}
+
 static char *stretch_report_text(const cpk_status *st)
 {
     cpk_stretch_row r[CT_MAX_CORES];
@@ -1316,8 +1333,9 @@ static char *stretch_report_text(const cpk_status *st)
     fprintf(f, "%s (4.0)\n%s\n", kind_name(st->kind), st->status);
     if (st->warn[0]) fprintf(f, "Warning: %s\n", st->warn);
     nr = cpk_stretch_rows(st->pts, st->npts, r, CT_MAX_CORES);
-    fputs("\nOne core at a time, one thread, its sibling idle. Each core's requested clock (the PM table's) is compared with two\n"
-          "measures of the clock it delivered: the timed chain (the work the core actually did) and the PM table's effective clock.\n"
+    fputs("\nOne core at a time, best-ranked core first (the CPPC order: the highest rank first; equal or no rank by core number),\n"
+          "one thread, its sibling idle. Each core's requested clock (the PM table's) is compared with two measures of the clock it\n"
+          "delivered: the timed chain (the work the core actually did) and the PM table's effective clock.\n"
           "Both read low for other reasons too (the effective clock counts the time the core slept, the chain the time another\n"
           "program took the core), so the smaller gap decides: a core is called stretching only when both measures show it.\n"
           "Under 1.5 % is \"no stretching seen\", 1.5 % \"possible stretching\", 3 % or more \"stretching\". The effective clock alone\n"
@@ -1343,7 +1361,8 @@ static char *stretch_report_text(const cpk_status *st)
                 r[i].stopped_early ? "; stopped early (a partial step)" : "");
     }
     if (!nr) fputs("(no rows)\n", f);
-    fputs("\nThe PM table's requested clock is worked out at a 100 MHz base clock (checked on a Ryzen 7 7800X3D) and is shown multiplied by the measured eCLK;\n"
+    mce_line_file(f, st);
+    fputs("The PM table's requested clock is worked out at a 100 MHz base clock (checked on a Ryzen 7 7800X3D) and is shown multiplied by the measured eCLK;\n"
           "its effective clock is measured and already real MHz.\n"
           "Machine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
     srs_live_note_file(f, st->live_note);   /* 4.0 chain D (IR-10): the run's own live CPU settings note, one line at the end */
@@ -1371,7 +1390,8 @@ static char *vf_report_text(const cpk_status *st)
         cpk_vf_words(&v[i], w, sizeof w);
         fprintf(f, "%s\n", w);
     }
-    fputs("\nMachine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
+    mce_line_file(f, st);
+    fputs("Machine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n", f);
     srs_live_note_file(f, st->live_note);   /* 4.0 chain D (IR-10): the run's own live CPU settings note, one line at the end */
     fclose(f);
     free(v);
@@ -1404,7 +1424,8 @@ static char *eff_report_text(const cpk_status *st)
             free(h);
         }
     } else fprintf(f, "No score: %s.\n", st->eff.why[0] ? st->eff.why : cpk_eff_why(st->eff_rc));
-    fputs("\nMachine checks are placed by when SRS read their line from the kernel log, not by when the error happened.\n", f);
+    mce_line_file(f, st);
+    fputs("Machine checks are placed by when SRS read their line from the kernel log, not by when the error happened.\n", f);
     srs_live_note_file(f, st->live_note);   /* 4.0 chain D (IR-10): the run's own live CPU settings note, one line at the end */
     fclose(f);
     return buf;
@@ -1444,7 +1465,8 @@ char *cpk_report_text(const cpk_status *st)
                 r[i].stopped_early ? "  stopped early (a partial step)" : "");
     }
     if (!nr) fputs("(no rows)\n", f);
-    fputs("\nMachine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n"
+    mce_line_file(f, st);
+    fputs("Machine checks are placed in a step by when SRS read their line from the kernel log, not by when the error happened.\n"
           "One read just after a step starts or just before it ends (or after the last load) is marked \"around the step boundary\".\n"
           "A machine check the kernel logs more than about 1 s late may be counted in a later step's row.\n", f);
     srs_live_note_file(f, st->live_note);   /* 4.0 chain D (IR-10): the run's own live CPU settings note, one line at the end */
