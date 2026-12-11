@@ -196,6 +196,10 @@ was ever in a released version.
   "(not checked on a real CPU yet)"; a deferred machine-check error is counted with the uncorrected ones.
 - The Memory Test shows no physical address and cannot name a DIMM without ECC; times were calibrated on one PC; in a Snap
   or Flatpak, or with a low `ulimit -l`, the area may not be fully locked (orange at best). x86-64 only.
+- The CPU agreement window is taller than a 1080-pixel screen and does not scroll, so its buttons can sit below the
+  bottom edge (on a 768- or 900-pixel screen the tick box and field too): tick the box, type `I ACCEPT` and press
+  Enter (Escape cancels), move the window with Meta + drag, or use `sysreport-search cpu-tune agree`. A scrolling
+  window comes in 4.0.1.
 
 ### Credits
 
