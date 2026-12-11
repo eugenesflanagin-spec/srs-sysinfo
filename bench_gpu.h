@@ -4,7 +4,8 @@
  * "not available" and everything else works as before.
  *
  * Measures, on one Vulkan device the user picks:
- *   - FP32, FP16, FP64 fused multiply-add and INT32 multiply-add throughput (GFLOPS / GIOPS)
+ *   - FP32, FP16, FP64 fused multiply-add and INT32 multiply-add throughput (GFLOPS / GIOPS); FP16 twice (4.1): packed pairs
+ *     (f16vec2, as it always was) and one value at a time (scalar float16_t)
  *   - VRAM read, write and copy bandwidth (GB/s)
  *   - host-to-device (upload) and device-to-host (download) transfer speed (GB/s, PCIe)
  *   - dispatch latency: the round trip of an empty dispatch (us)
@@ -22,9 +23,17 @@
 #include "sec.h"
 #include <stddef.h>
 
-enum { GT_FP32, GT_FP16, GT_FP64, GT_INT32, GT_READ, GT_WRITE, GT_COPY, GT_UPLOAD, GT_DOWNLOAD, GT_LATENCY, GT_N };
-extern const char *const gpu_test_id[GT_N];     /* "fp32", "fp16", ... "latency" (CLI --tests words) */
+/* 4.1: GT_FP16S (FP16 one value at a time) is added at the END, so the bit (1u << GT_*) of every older test stays where it was;
+   gpu_test_order is the order the tests run and are shown in (fp16s right after fp16) */
+enum { GT_FP32, GT_FP16, GT_FP64, GT_INT32, GT_READ, GT_WRITE, GT_COPY, GT_UPLOAD, GT_DOWNLOAD, GT_LATENCY, GT_FP16S, GT_N };
+extern const char *const gpu_test_id[GT_N];     /* "fp32", "fp16", ... "latency", "fp16s" (CLI --only words; also the history line's ids) */
 extern const char *const gpu_test_name[GT_N];   /* "FP32 multiply-add", ... (table rows) */
+extern const int gpu_test_order[GT_N];          /* GT_* in the order they run and are shown */
+/* 4.1: the note under the result when the fp16s row ran (the packed fp16 row's note is GB_FP16_NOTE_PACKED / GB_FP16_NOTE_SAME_RATE,
+   gpu_backend.h). Before it was shown, RADV's machine code was checked (tools/vk-isa-dump.c): fma16s stays one value at a time
+   (v_fma_f16), fma16 is packed (v_pk_fma_f16) */
+#define GPU_FP16S_NOTE "FP16 one value at a time does the same FP16 work without pairs (one FP16 value per instruction); next to the " \
+                       "packed row it shows what working on pairs gains on this card."
 
 /* device types, as Vulkan reports them */
 enum { GPU_OTHER, GPU_INTEGRATED, GPU_DISCRETE, GPU_VIRTUAL, GPU_CPU };
