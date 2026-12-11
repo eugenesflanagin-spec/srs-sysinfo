@@ -528,7 +528,9 @@ check-licence:
 # Options > Redact on by default also over an older SRSDEF.ini (tests/redact-test.sh: read-only items, a made-up CMOS
 # image, this PC's identifiers compared inside a throw-away folder and never printed), and the virtual machine / sandbox
 # notice of a saved report on made-up machines (tests/runenv-test.sh, RTM review L83). 3.1: the MSRs item's decimal table from a
-# made-up srs-root cache, its redaction unchanged (tests/msr-decimal-test.sh). No GPU, no service, no load.
+# made-up srs-root cache, its redaction unchanged (tests/msr-decimal-test.sh). 4.0: the OpenCL and DirectX pages on a made-up /sys
+# with an RDNA4 card run only "clinfo -l" and say why, and plain clinfo without one (tests/report-clinfo-test.sh: a stand-in clinfo,
+# never the real one). No GPU, no service, no load.
 test-reports: native
 	tests/item-count-check.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
@@ -536,6 +538,7 @@ test-reports: native
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msr-decimal-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-oom-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msrs-nonewline-test.sh $(NATIVE)/sysreport-search
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/report-clinfo-test.sh $(NATIVE)/sysreport-search
 .PHONY: test-reports
 
 # 3.1.1 (review F8 of 3.1.0): the item count the docs and the package descriptions name is the one sysreport-search --list

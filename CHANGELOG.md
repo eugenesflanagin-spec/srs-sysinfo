@@ -123,6 +123,10 @@ board or graphics card.
   ZLUDA starts. The card is told by its graphics generation in `/sys`, so asking or skipping never starts HIP or ZLUDA.
   Older AMD cards are not asked unless an RDNA4 card is also in the PC. The report's "ROCm on RDNA4" line says what you chose
   and names the card; `gpu-burn --list` marks the devices it covers ("asked before use", or your choice).
+- **The report's OpenCL page on a PC with an RDNA4 card runs only `clinfo -l`** (platform and device names), because a full
+  `clinfo` creates OpenCL contexts on every platform, ROCm's too; the page says so in one line, and the DirectX page leaves
+  its OpenCL version out there. Without the cross-vendor `/usr/bin/clinfo` (ROCm's own clinfo has no `-l`) clinfo is not run
+  at all. With no RDNA4 card nothing changes.
 - The generic tarball's INSTALL.txt sets up `srs-smn.conf` (the memory-controller read lock) and names the CPU agreement
   step.
 

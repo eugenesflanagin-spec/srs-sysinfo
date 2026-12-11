@@ -3243,7 +3243,10 @@ SRS tells the card from the kernel's graphics generation (read only:
 `/sys/bus/pci/devices/<address>/ip_discovery/die/0/GC/0/major`, 12 = RDNA4): for HIP it reads that before HIP is started,
 so asking or skipping never starts ROCm's HIP; for OpenCL it asks the OpenCL drivers for their names and the card's PCI
 address. So the choice comes before HIP or ZLUDA is started and before any ROCm OpenCL context; the OpenCL platform and device
-names (ROCm's too) are read before it, through the OpenCL loader's platform query. If the kernel does not say, the card's name decides (gfx12xx, RX 9070 / 9060), and **a card SRS cannot classify is
+names (ROCm's too) are read before it, through the OpenCL loader's platform query. The system report follows the same line
+without asking: on a PC where an AMD card is RDNA4 (or cannot be told) its **OpenCL** page runs only `clinfo -l`, the
+platform and device names, because a full `clinfo` creates OpenCL contexts on every platform, ROCm's included; the page says
+so ("ROCm on RDNA4: the full clinfo output is not read here, ..."), and you can run `clinfo` yourself to see the rest. If the kernel does not say, the card's name decides (gfx12xx, RX 9070 / 9060), and **a card SRS cannot classify is
 treated as RDNA4 and warned about** (an AMD card, or one whose maker cannot be read) - a needless question is better than a
 missed one. Rusticl, Mesa Clover and other makers' drivers are not asked, and cards the kernel says are older are not asked
 unless an RDNA4 card is also in the PC (see below); CUDA through ZLUDA

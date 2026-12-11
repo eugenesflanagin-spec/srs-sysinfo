@@ -8,7 +8,8 @@
  * Sources: amdgpu sysfs under /sys/class/drm/card<N>/device (read only), the card's hwmon,
  * /sys/class/drm/card<N>-<conn> connectors (EDID decoded here), /usr/share/hwdata/pnp.ids,
  * /usr/share/libdrm/amdgpu.ids, /proc/asound, /proc/bus/input/devices, and read-only query
- * tools (vulkaninfo --summary, glxinfo -B, clinfo, drm_info, wpctl, aplay, lsusb, lsblk).
+ * tools (vulkaninfo --summary, glxinfo -B, clinfo, drm_info, wpctl, aplay, lsusb, lsblk). 4.0: on a PC with an RDNA4 card
+ * (or one that cannot be told) only the names-only list "/usr/bin/clinfo -l" is run: see cl_pick.
  * Safety: never writes sysfs; never touches i2c/DDC (bus names only); no GPU load.
  * SMU-backed attributes that are not plain sensors (pp_features, pp_power_profile_mode,
  * gpu_od/...) are deliberately not read. gpu_metrics: only its 4-byte header is decoded.
@@ -18,6 +19,7 @@
 #include "srs.h"
 #include "sec.h"
 #include "gpu_tune.h"
+#include "gpu_backend.h"   /* gb_rocm_any_rdna4, gb_rocm_sysfs_root (4.0: the report's clinfo on an RDNA4 PC) */
 #include "lists.h"
 
 #include <ctype.h>
@@ -29,6 +31,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -89,12 +92,44 @@ static int have_cmd(const char *c)
     static const char *const dirs[] = { "/usr/bin", "/usr/local/bin", "/bin", "/opt/rocm/bin", NULL };
     char p[512];
     int i;
+    if (c[0] == '/') return access(c, X_OK) == 0;   /* (4.0) a full path: that file only */
     for (i = 0; dirs[i]; i++) { snprintf(p, sizeof p, "%s/%s", dirs[i], c); if (access(p, X_OK) == 0) return 1; }
     return 0;
 }
 
 /* cached tool outputs (re-run after 10 s) */
 typedef struct { const char *const *argv; char *out; time_t t; int rc; } tool_cache;
+static const char *g_cl_seam;   /* the test's clinfo stand-in (cl_pick), NULL outside the test mode */
+/* 4.0: run the test's clinfo stand-in (an absolute path the test gave: never a program of this PC). A test on a made-up root starts
+   no program through plat_run_capture, so the stand-in is started here, directly; the test bounds the whole run with its timeout */
+static int run_seam(char **out, const char *const argv[])
+{
+    size_t cap = 1 << 16, got = 0;
+    int fd[2], st;
+    pid_t pid;
+    char *b = calloc(1, cap);
+    *out = b;
+    if (!b || pipe(fd)) return -1;
+    if ((pid = fork()) < 0) { close(fd[0]); close(fd[1]); return -1; }
+    if (!pid) {
+        dup2(fd[1], 1);
+        close(fd[0]);
+        close(fd[1]);
+        execv(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+    close(fd[1]);
+    for (;;) {
+        ssize_t r = read(fd[0], b + got, cap - 1 - got);
+        if (r <= 0) break;
+        got += (size_t)r;
+        if (got >= cap - 1) break;
+    }
+    b[got] = 0;
+    close(fd[0]);
+    waitpid(pid, &st, 0);
+    return WIFEXITED(st) && WEXITSTATUS(st) != 127 ? WEXITSTATUS(st) : -1;
+}
 static const char *tool(tool_cache *c, int secs)
 {
     time_t now = time(NULL);
@@ -102,7 +137,7 @@ static const char *tool(tool_cache *c, int secs)
     free(c->out);
     c->out = NULL;
     if (!have_cmd(!strcmp(c->argv[0], "env") ? c->argv[3] : c->argv[0])) { c->rc = -1; c->t = now; c->out = calloc(1, 1); return NULL; }
-    c->rc = run_to(&c->out, secs, c->argv);
+    c->rc = g_cl_seam && c->argv[0] == g_cl_seam ? run_seam(&c->out, c->argv) : run_to(&c->out, secs, c->argv);
     c->t = now;
     return c->rc < 0 ? NULL : c->out;
 }
@@ -110,10 +145,59 @@ static const char *tool(tool_cache *c, int secs)
 static const char *const A_VK[] = { "env", "VK_LOADER_LAYERS_DISABLE=~implicit~", "DISABLE_MANGOHUD=1", "vulkaninfo", "--summary", NULL };
 static const char *const A_GLX[] = { "glxinfo", "-B", NULL };
 static const char *const A_EGL[] = { "eglinfo", "-B", NULL };
-static const char *const A_CL[] = { "clinfo", NULL };
+static const char *A_CL[] = { "clinfo", NULL };               /* [0]: the test seam's stand-in in the test mode (cl_pick) */
+static const char *A_CLL[] = { "/usr/bin/clinfo", "-l", NULL };   /* names only (4.0, an RDNA4 PC); [0] as A_CL's */
 static const char *const A_DRM[] = { "drm_info", NULL };
 static tool_cache T_VK = { A_VK, NULL, 0, 0 }, T_GLX = { A_GLX, NULL, 0, 0 }, T_EGL = { A_EGL, NULL, 0, 0 },
-                  T_CL = { A_CL, NULL, 0, 0 }, T_DRM = { A_DRM, NULL, 0, 0 };
+                  T_CL = { A_CL, NULL, 0, 0 }, T_CLL = { A_CLL, NULL, 0, 0 }, T_DRM = { A_DRM, NULL, 0, 0 };
+
+/* 4.0 (release check F3; the controller's ruling of 2026-12-10, until the owner answers): plain clinfo creates OpenCL contexts on
+   every platform, ROCm's included (its "NULL platform behavior" part; ROCm's own /opt/rocm/bin/clinfo even builds a kernel), and
+   ROCm compute has hung RDNA4 cards. So on a PC where gb_rocm_any_rdna4() is true (an AMD card is RDNA4, or cannot be told) the report
+   runs only the cross-vendor clinfo's names-only list, "/usr/bin/clinfo -l" (platform and device names, the OpenCL loader's query -
+   the approved exception), and only when that file is the cross-vendor one: its bytes hold "--list" (ROCm's clinfo has no -l and no
+   such word). Otherwise clinfo is not run at all, and the page says why. On a PC with no RDNA4 card nothing changes.
+   Test seam: with SRS_TESTING set, only SRS_TEST_CLINFO (an absolute path, SRS_TESTING=1 and a made-up root SRS_TEST_SYSFS_ROOT) is
+   ever run, in both cases; without it clinfo counts as not installed - a test never runs the real clinfo */
+#define CL_RDNA4_NOTE "ROCm on RDNA4: the full clinfo output is not read here, because clinfo creates OpenCL contexts and ROCm compute has " \
+                      "hung RDNA4 cards; run clinfo yourself to see it."
+enum { CL_NONE, CL_FULL, CL_NAMES };
+/* 1 = the file's bytes hold needle (read only, at most 64 MB) */
+static int file_has(const char *path, const char *needle)
+{
+    char buf[16384];
+    size_t nl = strlen(needle), have = 0, got;
+    long total = 0;
+    int hit = 0;
+    FILE *f;
+    if (!nl || nl >= sizeof buf / 2 || !(f = fopen(path, "rb"))) return 0;
+    while (!hit && total < 64L * 1024 * 1024 && (got = fread(buf + have, 1, sizeof buf - have, f)) > 0) {
+        total += (long)got;
+        have += got;
+        if (memmem(buf, have, needle, nl)) hit = 1;
+        else if (have >= nl) { memmove(buf, buf + have - (nl - 1), nl - 1); have = nl - 1; }
+    }
+    fclose(f);
+    return hit;
+}
+/* which clinfo the OpenCL and DirectX pages may run: CL_FULL (plain clinfo, *tc = T_CL), CL_NAMES (clinfo -l, *tc = T_CLL) or
+   CL_NONE (*tc = NULL: on an RDNA4 PC with no names-only clinfo, or a test without its stand-in); *rdna4 = the PC's answer */
+static int cl_pick(tool_cache **tc, int *rdna4)
+{
+    const char *t = getenv("SRS_TESTING"), *e = NULL;
+    int test = t != NULL;
+    *rdna4 = gb_rocm_any_rdna4();
+    *tc = NULL;
+    if (test) {
+        e = !strcmp(t, "1") && gb_rocm_sysfs_root()[0] ? getenv("SRS_TEST_CLINFO") : NULL;
+        if (!e || e[0] != '/') return CL_NONE;
+        A_CL[0] = A_CLL[0] = g_cl_seam = e;
+    }
+    if (!*rdna4) { *tc = &T_CL; return CL_FULL; }
+    if (access(A_CLL[0], X_OK) || !file_has(A_CLL[0], "--list")) return CL_NONE;
+    *tc = &T_CLL;
+    return CL_NAMES;
+}
 
 /* find "key" in text at line start (after whitespace), copy value after the first ':' or '=' */
 static int find_val(const char *text, const char *key, char *v, size_t sz)
@@ -1803,8 +1887,14 @@ static void s_directx(srs_out *o)
     if (t && find_val(t, "OpenGL ES profile version string", v, sizeof v)) so_kv(o, "OpenGL ES", C_VALUE, v);
     t = tool(&T_EGL, 10);
     if (t && find_val(t, "EGL version string", v, sizeof v)) so_kv(o, "EGL", C_VALUE, v);
-    t = tool(&T_CL, 20);
-    if (t && find_val(t, "Platform Version", v, sizeof v)) so_kv(o, "OpenCL", C_VALUE, v);
+    {
+        tool_cache *tc;
+        int r4, m = cl_pick(&tc, &r4);
+        if (m == CL_FULL) {
+            t = tool(tc, 20);
+            if (t && find_val(t, "Platform Version", v, sizeof v)) so_kv(o, "OpenCL", C_VALUE, v);
+        } else if (r4) so_kv(o, "OpenCL", C_GRAY, "version not read here (ROCm on RDNA4: see the OpenCL page)");
+    }
     so_kv(o, "DirectX", C_ORANGE, "Windows API - on Linux provided by the translation layers below");
     so_par(o);
     translation_layers(o);
@@ -2044,11 +2134,36 @@ static void s_opencl(srs_out *o)
                                         "Max memory allocation", "Local memory size", "Version", "Device OpenCL C version", "Driver version", "Profile", NULL };
     const char *t, *p;
     char l[1024], pver[128] = "";
-    int i;
+    int i, r4, mode;
+    tool_cache *tc;
     so_siv_header(o, "OpenCL Information");
     so_tabs(o, tabs, 1);
-    t = tool(&T_CL, 20);
+    mode = cl_pick(&tc, &r4);
+    if (mode == CL_NONE && r4) {   /* 4.0: an RDNA4 PC (or one that cannot be told) without the names-only clinfo: nothing is run */
+        so_kv(o, "clinfo", C_GRAY, "not run: /usr/bin/clinfo, the cross-vendor clinfo whose -l lists names only, is not installed");
+        so_par(o);
+        so_note(o, CL_RDNA4_NOTE);
+        return;
+    }
+    t = tc ? tool(tc, 20) : NULL;
     if (!t) { so_kv(o, "clinfo", C_GRAY, "not installed"); return; }
+    if (mode == CL_NAMES) {   /* "Platform #0: NAME" / " +-- Device #0: NAME" / " `-- Device #1: NAME" */
+        int np = 0;
+        if (*t) so_kv(o, "clinfo", C_ORANGE, "names only (clinfo -l): an AMD card in this PC is RDNA4, or cannot be told");
+        for (p = t; (p = next_line(p, l, sizeof l));) if (!strncmp(l, "Platform #", 10)) np++;
+        if (!*t) so_kv(o, "clinfo", C_ORANGE, "no output (no OpenCL platform?)");
+        else so_kvf(o, "Platforms", C_TEAL, "%d", np);
+        for (p = t; (p = next_line(p, l, sizeof l));) {
+            char *s = l, *c;
+            while (*s == ' ' || *s == '\t') s++;
+            if (!strncmp(s, "Platform #", 10) && (c = strstr(s, ": "))) { so_par(o); so_kv(o, "Platform", C_PURPLE, c + 2); }
+            else if ((c = strstr(s, "Device #")) && (c = strstr(c, ": "))) so_kv(o, "Name", C_BLACK, c + 2);
+        }
+        so_par(o);
+        so_note(o, CL_RDNA4_NOTE);
+        so_note(o, "Source: /usr/bin/clinfo -l (platform and device names only, read only). ICDs: /etc/OpenCL/vendors.");
+        return;
+    }
     if (!*t) { so_kv(o, "clinfo", C_ORANGE, "no output (no OpenCL platform?)"); return; }
     p = t;
     while ((p = next_line(p, l, sizeof l))) {

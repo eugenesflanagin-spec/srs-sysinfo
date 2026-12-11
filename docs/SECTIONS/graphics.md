@@ -162,7 +162,7 @@ Below the table: **GFX busy** and **Memory busy** in percent (live, refreshed ev
 - **Vulkan device API** - Vulkan version of the first device, with its name.
 - **OpenGL** / **OpenGL ES** - core profile and ES versions from `glxinfo`.
 - **EGL** - EGL version from `eglinfo` (EGL connects OpenGL to windows on Wayland).
-- **OpenCL** - platform version of the first OpenCL platform, from `clinfo`.
+- **OpenCL** - platform version of the first OpenCL platform, from `clinfo`. On a PC where an AMD card is RDNA4 (or cannot be told) it reads "version not read here (ROCm on RDNA4: see the OpenCL page)" and `clinfo` is not run for this page (4.0, see [OpenCL](#opencl)).
 - **DirectX** - always "Windows API - on Linux provided by the translation layers below".
 - Translation layers, each with `[=]` (found) or `[_]` (not found) and the path that was checked:
   - DXVK (Direct3D 8/9/10/11 to Vulkan) - `/usr/share/dxvk`
@@ -180,7 +180,7 @@ In the GUI the checks show as ticked or empty boxes.
 - No translation layers at all: Windows games can still run through Steam's Proton (it brings its own copies), but plain Wine will fall back to the slower WineD3D.
 - "vulkaninfo not installed": install `vulkan-tools`.
 
-**Where Linux gets it.** `vulkaninfo --summary`, `glxinfo -B`, `eglinfo -B`, `clinfo`, and file checks on the paths above.
+**Where Linux gets it.** `vulkaninfo --summary`, `glxinfo -B`, `eglinfo -B`, `clinfo` (not on a PC with an RDNA4 card), and file checks on the paths above.
 
 **Background.** Wine and Proton turn Windows API calls into Linux ones. For graphics, DXVK and VKD3D-Proton translate Direct3D calls into Vulkan calls, which is usually fast enough that games run close to native speed.
 
@@ -1226,7 +1226,9 @@ You can open `monitors:DP-3` to show only one output. The last line gives the da
 
 A note at the end names the source (`clinfo`) and the ICD folder. If `clinfo` is missing it says "not installed"; if it prints nothing: "no output (no OpenCL platform?)". Both kinds of `clinfo` are understood (2.4): ROCm's (`/opt/rocm/bin/clinfo`, "Key:  value") and the cross-vendor one most distributions ship (`/usr/bin/clinfo`, "Key   value"), whose key names are mapped onto the same rows; each platform shows its own version, and clinfo's lines about the NULL platform at the end are skipped.
 
-**Healthy / typical values.** On the author's PC there are 2 platforms:
+**On a PC with an RDNA4 card (4.0).** A full `clinfo` creates OpenCL contexts on every platform, ROCm's included (its "NULL platform behavior" part; ROCm's own `clinfo` even builds a small kernel), and ROCm compute has hung RDNA4 cards (Radeon RX 9000; see GPU Compute's ROCm warning). So when an AMD card in the PC is RDNA4 - or its generation cannot be read, which counts the same - the page runs only `/usr/bin/clinfo -l`, the cross-vendor clinfo's list of platform and device names (the OpenCL loader's query, no context), and shows **clinfo** "names only (clinfo -l): ...", **Platforms**, and each **Platform** with its devices' **Name** rows. The note at the end says why, in one line: "ROCm on RDNA4: the full clinfo output is not read here, because clinfo creates OpenCL contexts and ROCm compute has hung RDNA4 cards; run clinfo yourself to see it." SRS uses `/usr/bin/clinfo` only when it is the cross-vendor one (the file names its `--list` option); without it - for example with only ROCm's `/opt/rocm/bin/clinfo`, which has no names-only list - clinfo is not run at all and the page says "not run" and why. On a PC with no RDNA4 card nothing changes.
+
+**Healthy / typical values.** On the author's PC there are 2 platforms (the full rows below are from before 4.0; with its RX 9070 XT, an RDNA4 card, 4.0 shows their names only):
 - **AMD Accelerated Parallel Processing** (ROCm), OpenCL 2.1 platform: RX 9070 XT, 32 compute units, 2400 MHz, global memory 17095983104 bytes (15.92 GiB), max allocation about 14.5 GB, local memory 65536, name `gfx1201`, OpenCL C 2.0, driver 3581.0, FULL_PROFILE.
 - **rusticl** (Mesa), OpenCL 3.1: 64 compute units, global memory 17179869184 bytes, max allocation 2147483647 (2 GiB), OpenCL C 1.2, EMBEDDED_PROFILE.
 
@@ -1237,7 +1239,7 @@ The two drivers count compute units differently: the RX 9070 XT has 64 compute u
 - Programs fail with "out of resources" on large jobs under rusticl: its 2 GiB maximum allocation is lower; use the ROCm platform for those.
 - Platform listed but 0 devices: the driver cannot access the GPU, often because your user is not in the `render` group, or `/dev/kfd` is missing for ROCm.
 
-**Where Linux gets it.** `clinfo`, which loads every ICD in `/etc/OpenCL/vendors`.
+**Where Linux gets it.** `clinfo`, which loads every ICD in `/etc/OpenCL/vendors` (on a PC with an RDNA4 card only `/usr/bin/clinfo -l`, the names).
 
 ---
 ## RSR info
