@@ -87,9 +87,10 @@ cell "FP32 matrix multiply, own kernel, 256 x 256" | grep -q "not available" && 
 has "not run at 256: one multiply at 64 already took 0.10 s here, so 256 would take about 6.4 s; SRS keeps each piece of GPU work under half a second" \
     && ok "the reason names both sizes and times" || bad "guard reason: $(grep 'not run at' <<<"$OUT" | head -2)"
 [ $RC = 0 ] && ok "exit 0 (a guarded cell is not an error)" || bad "rc=$RC"
-# the stub's HIP back end has no gb_ops.ref_secs (until the back ends add it), so the in-between size's time is the guard's own
-# estimate: 0.03 s at 64 -> 0.36 s at 128 (8 x 1.5), and 256 would be 4.3 s: the in-between prep ran, the second step stops
-run STUB_MS=30 -- --matrix-large 8192
+# the in-between size's time is the reference multiply of its prep (gb_ops.ref_secs; made up here as 0.36 s, so the test does not
+# depend on whether the back end has ref_secs or on the host's speed): 0.03 s at 64 lets 128 be tried, and 256 would then be
+# 2.9 s: the in-between prep ran, the second step stops
+run STUB_MS=30 SRS_TEST_GPUCMP_REF_S=0.36 -- --matrix-large 8192
 has "not run at 256: one multiply at 128 already took 0.36 s here, so 256 would take about 2.9 s" && ok "the climb ran its in-between step (128) and stopped at the second (256)" \
     || bad "second step: $(grep 'not run at\|256 x 256' <<<"$OUT" | head -3)"
 run STUB_MS=2 -- --matrix-large 8192

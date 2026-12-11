@@ -315,6 +315,7 @@ static int measure_large(cx *x, const gb_ops *ops, gb_ctx *ctx, gpucmp_col *col,
         if (rc == GBP_UNSUPPORTED) { set_cell(col, row, CS_NA, 0, ops->error(ctx)); return 0; }
         if (rc) { set_cell(col, row, CS_FAILED, 0, ops->error(ctx)); return rc == GBP_ERROR ? 0 : rc; }
         r = ops->ref_secs ? ops->ref_secs(ctx) : 0;
+        if (test_mib("SRS_TEST_GPUCMP_REF_S") >= 0) r = test_mib("SRS_TEST_GPUCMP_REF_S");   /* tests only: a made-up in-between time (seconds) */
         ops->release(ctx);
         t = r > 0 ? r : est;
         p = q;
