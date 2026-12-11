@@ -3690,8 +3690,9 @@ keeps them; SRS confirms only on your click.
    Tick *I have read this and I accept the risk* **and** type `I ACCEPT` exactly, in capital letters; only then can
    you press **Unlock GPU tuning**. **Cancel** is the default button. Enter in the I ACCEPT field unlocks too, but
    only once the box is ticked and the words are right - otherwise it never cancels: it says what is missing ("Not
-   yet: tick the box above and type I ACCEPT exactly (capital letters) ..."). Enter anywhere else cancels. On the
-   command line: `sysreport-search burner agree`.
+   yet: tick the box above and type I ACCEPT exactly (capital letters) ..."). Enter anywhere else cancels. On a
+   screen too low for the whole text, the agreement's text scrolls (Page Up / Page Down work too) and the tick box,
+   the field and the buttons stay below it, always in view (4.0.1). On the command line: `sysreport-search burner agree`.
 
    ![The agreement (Cancel is the default; Unlock stays grey until the box is ticked and I ACCEPT is typed)](images/burner-agreement.png)
 
@@ -6902,7 +6903,9 @@ limits, boost and the highest clock, and applying a profile from the command lin
 window's Profiles tab only on made-up hardware (the details are under **Tested on one PC** below). **An acceptance of version 1 unlocks no change at all**, the
 CO Search included: you and the administrator accept the new text once. The administrator's acceptance lives in
 `/etc/srs-burner/cpu.conf`, a file of its own, so SRS 3.2.0 keeps trusting its older files. The command line shows and accepts it with
-`sysreport-search cpu-tune agree` (the same agreement as `co-search agree`).
+`sysreport-search cpu-tune agree` (the same agreement as `co-search agree`). The agreement's text is long: on a screen too low for all
+of it (often a 1080-pixel one, depending on the font) the text scrolls, with a scroll bar, the mouse wheel or Page Up / Page Down, and the
+tick box, the I ACCEPT field and the buttons stay below it, always in view (4.0.1; in 4.0.0 the window could be taller than the screen).
 
 **The bounds.** Every value is checked by the service, never only by the window.
 
