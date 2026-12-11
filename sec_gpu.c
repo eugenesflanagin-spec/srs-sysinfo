@@ -157,11 +157,11 @@ static const char *const A_DRM[] = { "drm_info", NULL };
 static tool_cache T_VK = { A_VK, NULL, 0, 0 }, T_GLX = { A_GLX, NULL, 0, 0 }, T_EGL = { A_EGL, NULL, 0, 0 },
                   T_CL = { A_CL, NULL, 0, 0 }, T_CLL = { A_CLL, NULL, 0, 0 }, T_DRM = { A_DRM, NULL, 0, 0 };
 
-/* 4.0 (release check F3; the owner's decision of 2026-12-11: the names-only list stays on RDNA4 PCs): plain clinfo creates OpenCL contexts on
+/* 4.0 (release check F3; the names-only clinfo list on PCs with an RDNA4 card, kept for 4.0.0: see the release notes): plain clinfo creates OpenCL contexts on
    every platform, ROCm's included (its "NULL platform behavior" part; ROCm's own /opt/rocm/bin/clinfo even builds a kernel), and
    ROCm compute has hung RDNA4 cards. So on a PC where gb_rocm_any_rdna4() is true (an AMD card is RDNA4, or cannot be told) the report
    runs only the cross-vendor clinfo's names-only list, "/usr/bin/clinfo -l" (platform and device names, the OpenCL loader's query -
-   the one exception the owner kept), and only when that file is the cross-vendor one: its bytes hold its help sentence "only list the platforms and
+   the one exception), and only when that file is the cross-vendor one: its bytes hold its help sentence "only list the platforms and
    devices by name" (the text of -l / --list; ROCm's clinfo has no -l and no such sentence). Otherwise clinfo is not run at all, and the page says why. On a PC with no RDNA4 card nothing changes.
    Test seam: with SRS_TESTING=1 set, only SRS_TEST_CLINFO (an absolute path, SRS_TESTING=1 and a made-up root SRS_TEST_SYSFS_ROOT) is
    ever run, in both cases; without it clinfo counts as not installed - a test never runs the real clinfo */
