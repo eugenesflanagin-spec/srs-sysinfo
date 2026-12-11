@@ -487,6 +487,31 @@ static void t_mcm_journal(void)
             free(r);
         }
     }
+    /* (re-review N-1) a reading that did not happen (no thread): the kernel log's counts, and that reason */
+    standin(cat);
+    mkjournal(t, 1, 1);
+    m = mcm_open(cores, 8, &k);
+    CHECK(mcm_journal_apply(m, mcm_journal_not_read("no worker thread could be started to read the systemd journal"), &k) == 0 && k.wrapped == 1 &&
+          tot(&k) == base && has(k.journal_why, "no worker thread") && !has(k.journal_why, "out of memory"),
+          "t_mcm_journal: (N-1) no thread to read the journal: the kernel log's counts and \"no worker thread\", not \"out of memory\"");
+    mcm_close(m);
+    /* (re-review N-3) the caller's standard input closed while journalctl is started: it still gets 0 (/dev/null), 1 (the pipe) and 2 */
+    {
+        char body[500];
+        int saved;
+        mcm_jr *jr;
+        snprintf(body, sizeof body, "[ -r /dev/stdin ] && [ -w /dev/stderr ] || exit 3\nread x < /dev/stdin\nexec cat '%s'", jpath);
+        standin(body);
+        mkjournal(t, 1, 1);
+        m = mcm_open(cores, 8, &k);
+        fflush(stdout);
+        saved = dup(0);
+        close(0);
+        jr = mcm_journal_read(mcm_first_us(m));   /* (the pipe's read end takes fd 0 here) */
+        dup2(saved, 0); close(saved);
+        CHECK(mcm_journal_apply(m, jr, &k) == 1 && k.journal == 1, "t_mcm_journal: (N-3) with the caller's fd 0 closed, journalctl still has stdin (/dev/null) and stderr: filled");
+        mcm_close(m);
+    }
     standin("exit 127");
     m = mcm_open_opts(cores, 8, &k, MCM_OPEN_JOURNAL);
     CHECK(k.wrapped == 1 && has(k.journal_why, "no journalctl"), "t_mcm_journal: no journalctl: wrapped, said");

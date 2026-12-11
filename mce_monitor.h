@@ -93,6 +93,9 @@ long long mcm_first_us(const mcm *m);
 mcm_jr   *mcm_journal_read(long long before_us);
 int       mcm_journal_apply(mcm *m, mcm_jr *j, mcm_counts *out);
 void      mcm_journal_free(mcm_jr *j);
+/* (re-review N-1) a reading that did not happen, with its reason (for example no thread to run it): applied, it keeps the kernel
+   log's counts and says why */
+mcm_jr   *mcm_journal_not_read(const char *why);
 /* (I-2) the srs-gui hook for the Machine Checks item: the counts with the journal's part, read in a worker thread (NULL while that
    runs; the item then shows the kernel log's counts and says the journal is being read, and the window draws it again when done).
    Without the hook (the command line, -save) the item reads the journal itself */

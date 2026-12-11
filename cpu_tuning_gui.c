@@ -197,7 +197,11 @@ static gpointer samp_main(gpointer p)
                 jj->before_us = mcm_first_us(mc);
                 jj->refs = 2;
                 if ((th = g_thread_try_new("srs-ctw-journal", jjob_main, jj, NULL))) g_thread_unref(th);
-                else { jj->refs = 1; jj->res = NULL; g_atomic_int_set(&jj->done, 1); }
+                else {   /* (re-review N-1) no thread: the kernel log's counts stay, and the reason says what happened */
+                    jj->refs = 1;
+                    jj->res = mcm_journal_not_read("no worker thread could be started to read the systemd journal");
+                    g_atomic_int_set(&jj->done, 1);
+                }
             }
         } else if (mc) mcm_poll(mc, &k);
         if (jj && g_atomic_int_get(&jj->done)) {   /* the journal's part is in: put it in front of the kernel log's lines */

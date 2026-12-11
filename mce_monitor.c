@@ -447,9 +447,18 @@ mcm_jr *mcm_journal_read(long long before_us)
     pid = fork();
     if (pid < 0) { close(pfd[0]); close(pfd[1]); snprintf(why, wn, "the systemd journal could not be read (%s)", strerror(errno)); return j; }
     if (!pid) {
-        int dn = open("/dev/null", O_RDWR | O_CLOEXEC);   /* (M-3) its own descriptor closes at exec; 0 and 2 are copies */
-        dup2(pfd[1], 1);
-        if (dn >= 0) { dup2(dn, 0); dup2(dn, 2); }
+        int dn;
+        /* (re-review N-3) 0, 1 and 2 explicitly, whatever the caller had closed: the pipe onto 1 first (if it already IS 1, dup2
+           does nothing, so its close-on-exec flag is cleared by hand), then /dev/null (opened after that, so never on 1) onto 0
+           and 2, and its own descriptor closed when it is none of them */
+        if (pfd[1] == 1) fcntl(1, F_SETFD, 0);
+        else dup2(pfd[1], 1);
+        dn = open("/dev/null", O_RDWR);
+        if (dn >= 0) {
+            if (dn != 0) dup2(dn, 0);
+            if (dn != 2) dup2(dn, 2);
+            if (dn > 2) close(dn);
+        }
         if (search) execvpe(prog, (char *const *)argv, envp);
         else execve(prog, (char *const *)argv, envp);
         _exit(127);
@@ -513,6 +522,13 @@ mcm_jr *mcm_journal_read(long long before_us)
 }
 
 void mcm_journal_free(mcm_jr *j) { if (j) { free(j->keep.p); free(j); } }
+
+mcm_jr *mcm_journal_not_read(const char *why)
+{
+    mcm_jr *j = calloc(1, sizeof *j);
+    if (j) snprintf(j->why, sizeof j->why, "%s", why ? why : "the systemd journal was not read");
+    return j;
+}
 
 long long mcm_first_us(const mcm *m) { return m ? m->first_us : -1; }
 int mcm_wants_journal(const mcm *m) { return m && m->cur.checked && m->cur.wrapped && m->first_us >= 0 && !m->cur.journal; }
