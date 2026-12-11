@@ -92,11 +92,12 @@ cat > "$TMP/ptxdump.c" <<'C'
 #include <stdio.h>
 #include <string.h>
 #include "gpu_kernels_ptx.inc"
-int main(int c, char **v) { (void)c; fputs(strcmp(v[1], "64") ? gk_ptx_fp32 : gk_ptx_fp64, stdout); return 0; }
+int main(int c, char **v) { (void)c; fputs(!strcmp(v[1], "16") ? gk_ptx_fp16 : strcmp(v[1], "64") ? gk_ptx_fp32 : gk_ptx_fp64, stdout); return 0; }
 C
 if gcc -Wall -Wextra -I"$SRC" -o "$TMP/ptxdump" "$TMP/ptxdump.c" 2>"$TMP/pd.log" && [ ! -s "$TMP/pd.log" ]; then
     # what the NVRTC source declares: kernel names in order and their parameter count
-    want=$(grep -oE 'KERNEL (FAST_ATTR )?void [a-z0-9_]*\([^)]*\)' "$SRC/gpu_kernels.h" | sed -E 's/KERNEL (FAST_ATTR )?void ([a-z0-9_]*)\((.*)\)/\2 \3/' | awk '{n=split(substr($0, index($0," ")+1), a, ","); print $1, n}')
+    # (4.1: fma_h2, the FP16 chain, is a module of its own: checked below)
+    want=$(grep -oE 'KERNEL (FAST_ATTR )?void [a-z0-9_]*\([^)]*\)' "$SRC/gpu_kernels.h" | sed -E 's/KERNEL (FAST_ATTR )?void ([a-z0-9_]*)\((.*)\)/\2 \3/' | awk '{n=split(substr($0, index($0," ")+1), a, ","); print $1, n}' | grep -v '^fma_h2 ')
     for pr in 32 64; do
         "$TMP/ptxdump" $pr > "$TMP/k$pr.ptx"
         real=$([ $pr = 64 ] && echo f64 || echo f32)
@@ -115,6 +116,16 @@ if gcc -Wall -Wextra -I"$SRC" -o "$TMP/ptxdump" "$TMP/ptxdump.c" 2>"$TMP/pd.log"
         [ $pr = 64 ] && { grep -q 'fma\.rn\.f64' "$TMP/k$pr.ptx" && ok "PTX FP64: uses fma.rn.f64" || bad "PTX FP64: no fma.rn.f64"; }
     done
     grep -q 'ld\.global\.v4' "$TMP/k32.ptx" && ok "PTX: copy_u4 moves 16 bytes per load (v4)" || bad "PTX: copy_u4 not vectorised"
+    # 4.1: the FP16 multiply-add chain's own module (sm_53: FP16 arithmetic)
+    "$TMP/ptxdump" 16 > "$TMP/k16.ptx"
+    { grep -q "SRS own kernels, FP16 multiply-add chain (packed pairs)" "$TMP/k16.ptx" && sed -n 1,12p "$TMP/k16.ptx" | grep -qx '.version 6.0' && sed -n 1,12p "$TMP/k16.ptx" | grep -qx '.target sm_53' && grep -qx '.address_size 64' "$TMP/k16.ptx"; } \
+        && ok "PTX FP16: .version 6.0, .target sm_53, .address_size 64" || bad "PTX FP16 header: $(sed -n 1,12p "$TMP/k16.ptx" | grep '^\.')"
+    have=$(awk '/^\.visible \.entry /{n=$3; sub(/\(.*/, "", n); c=0; inp=1; next} inp && /\.param /{c++} inp && /^\)/{print n, c; inp=0}' "$TMP/k16.ptx")
+    [ "$have" = "fma_h2 8" ] && ok "PTX FP16: one entry, fma_h2 with 8 parameters (as the NVRTC source declares it)" || bad "PTX FP16 entries: [$have]"
+    types=$(awk '/^\.visible \.entry /{n=$3; sub(/\(.*/, "", n); inp=1; next} inp && /\.param /{printf "%s:%s ", n, $2} inp && /^\)/{inp=0}' "$TMP/k16.ptx")
+    [ "$types" = "fma_h2:.u64 fma_h2:.f32 fma_h2:.f32 fma_h2:.f32 fma_h2:.f32 fma_h2:.u32 fma_h2:.u32 fma_h2:.u32 " ] && ok "PTX FP16: parameters as fma_r's FP32 ones (pointer, four float, three u32): the FP32 launch" || bad "PTX FP16 types: $types"
+    grep -qE '^\s*(call|\.extern|\.func)' "$TMP/k16.ptx" && bad "PTX FP16 calls an outside function" || ok "PTX FP16: self-contained"
+    grep -q 'fma\.rn\.f16x2' "$TMP/k16.ptx" && ! grep -qE '^\s*fma\.rn\.f16\s' "$TMP/k16.ptx" && ok "PTX FP16: packed fma.rn.f16x2, no one-value fma.rn.f16" || bad "PTX FP16: not packed"
     # the binary carries the same text
     grep -aqF "$(sed -n '/\.entry fma_r(/,/^)/p' "$TMP/k64.ptx" | head -3 | tr -d '\n')" <(tr -d '\n' < "$BIN") && ok "the program file carries the built-in PTX" || bad "the built-in PTX is not in $BIN"
 else cat "$TMP/pd.log"; bad "gpu_kernels_ptx.inc does not compile cleanly"; fi
