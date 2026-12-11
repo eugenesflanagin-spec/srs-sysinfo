@@ -202,7 +202,8 @@ int srs_agreement_dialog_ex(GtkWindow *parent, const char *title, const char *he
         if (sh > i) {
             gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(sw), FALSE);
             gtk_box_set_child_packing(GTK_BOX(box), sw, TRUE, TRUE, 0, GTK_PACK_START);   /* a taller window shows more of the text */
-        }
+        } else   /* it fits: the text area never gives up height (the "Not yet" line makes the window taller, as in 4.0.0) */
+            gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), sh);
     }
     /* MNEMONIC-END */
     r = gtd_run(&dl, hold, cur);
