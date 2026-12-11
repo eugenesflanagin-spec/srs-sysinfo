@@ -264,7 +264,7 @@ int cpk_stretch_rows(const cpk_point *p, int n, cpk_stretch_row *rows, int max)
         r->best_src = bpm && bcpu ? CPK_SRC_MIXED : bpm ? CPK_SRC_PM : bcpu ? CPK_SRC_CPUFREQ : CPK_SRC_NONE;
         r->ratio = ratio; r->pm_clk_100 = pm100;
         if (npair) r->gap_a = gap_pct(pe / npair, pr / npair);
-        /* (release fix 2026-12-10, C11; controller's ruling) a busy core's effective clock more than 1 % ABOVE its requested clock cannot be:
+        /* (release fix 2026-12-10, C11) a busy core's effective clock more than 1 % ABOVE its requested clock cannot be:
            the two are on different bases (a PM table or eCLK behaviour SRS does not know). Measure (a) is then not used, and the chain alone
            never says more than "possible stretching" (the chain also drops for time another program took the core) */
         if (npair && pe / npair > pr / npair * 1.01) { r->eff_over_pct = (pe / pr - 1.0) * 100.0; r->gap_a = -1; r->eff_unusable = 1; }

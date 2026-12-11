@@ -1032,7 +1032,7 @@ static void t_stretch_eclk_raw_c11(void)
     st_raw(p, 5.0499 * 1000.0 * 1.0197 * 0.97, 4995);   /* a real 3 % stretch: both measures show it */
     n = cpk_stretch_rows(p, 3, r, 2);
     CHECK(n == 1 && r[0].verdict != CPK_NO_STRETCH && r[0].gap_a > 2.5, "t_stretch_eclk_raw_c11: a real 3 % stretch is called (gap (a) about 3 %, was 1.1 % and \"no stretching seen\")");
-    /* the C11 rule (controller's ruling): an effective clock more than 1 % above the request is not used */
+    /* the C11 rule: an effective clock more than 1 % above the request is not used */
     st_raw(p, 5260, 5124);
     n = cpk_stretch_rows(p, 3, r, 2);
     cpk_stretch_words(&r[0], w, sizeof w);
