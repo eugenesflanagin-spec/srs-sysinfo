@@ -36237,16 +36237,15 @@ hung RDNA4 cards (Radeon RX 9000; see GPU Compute's ROCm warning). So
 when an AMD card in the PC is RDNA4 - or its generation cannot be read,
 which counts the same - the page runs only
 <code>/usr/bin/clinfo -l</code>, the cross-vendor clinfo's list of
-platform and device names (the OpenCL loader's query, no context), and
-shows <strong>clinfo</strong> "names only (clinfo -l): ...",
-<strong>Platforms</strong>, and each <strong>Platform</strong> with its
-devices' <strong>Name</strong> rows. The note at the end says why, in
-one line: "ROCm on RDNA4: the full clinfo output is not read here,
-because clinfo creates OpenCL contexts and ROCm compute has hung RDNA4
-cards; run clinfo yourself to see it." SRS uses
-<code>/usr/bin/clinfo</code> only when it is the cross-vendor one (the
-file names its <code>--list</code> option); without it - for example
-with only ROCm's <code>/opt/rocm/bin/clinfo</code>, which has no
+platform and device names only, and shows <strong>clinfo</strong> "names
+only (clinfo -l): ...", <strong>Platforms</strong>, and each
+<strong>Platform</strong> with its devices' <strong>Name</strong> rows.
+The note at the end says why, in one line: "ROCm on RDNA4: the full
+clinfo output is not read here, because clinfo creates OpenCL contexts
+and ROCm compute has hung RDNA4 cards; run clinfo yourself to see it."
+SRS uses <code>/usr/bin/clinfo</code> only when it is the cross-vendor
+one (the file names its <code>--list</code> option); without it - for
+example with only ROCm's <code>/opt/rocm/bin/clinfo</code>, which has no
 names-only list - clinfo is not run at all and the page says "not run"
 and why. On a PC with no RDNA4 card nothing changes.</p>
 <p><strong>Healthy / typical values.</strong> On the author's PC there
