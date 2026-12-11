@@ -6,7 +6,8 @@
 #      and names the step; the GPU is free again (Run can be pressed).
 #   2. A normal run on software renderers only (SRS_GPU_SOFTWARE_ONLY=1, lavapipe): finishes through the child.
 #   3. Stop during a run: the child is told to stop (SIGTERM) and the page says Stopped.
-#   4. A back end that crashes while STARTING (SRS_TEST_GPUCMP_CRASH=cuda) is left out and the run retried once without it.
+#   4. A back end that crashes while STARTING (SRS_TEST_GPUCMP_CRASH=cuda) is left out and the run retried once without it
+#      (CUDA = the fake runtime of tests/gpu_stub.c, so it counts as installed; never the real libcuda).
 #   5. A decimal-comma language keeps the seconds' fraction; 6. (4.1) the Large matrices drop-down reaches the child (--matrix-large).
 # Under Xvfb, throw-away HOME; never a real GPU: Vulkan is pinned to lavapipe (Mesa's software renderer), so the real
 # GPU's Vulkan driver is not even loaded for the device list, and SRS_GPU_SOFTWARE_ONLY=1 leaves HIP, CUDA and OpenCL out.
@@ -67,7 +68,16 @@ grep -q "stop pressed" "$TMP/log" && ok "Stop pressed" || bad "Stop not pressed"
 [ -n "$line" ] && grep -q " run=1 " <<<"$line" && ok "back to idle after Stop: ${line#*status=}" | cut -c1-150 || bad "not idle after Stop: $line"
 
 echo "== 4. a back end crashes while STARTING (as CUDA under ZLUDA + ROCm 10.1 did): retried without it"
-run 0 SRS_TEST_GPUCMP_CRASH=cuda
+# CUDA must count as installed, or the window never ticks it and nothing crashes. Since 3.0 (private-bus.sh) a test never sees the
+# real libcuda (ZLUDA's on an AMD PC), so CUDA's library is the FAKE runtime of tests/gpu_stub.c (plain build, not ZLUDA, so no ROCm
+# question). The window only dlopen's it to see that it is there; the first child crashes on purpose before any GPU code runs, and the
+# retry runs without CUDA. The CUDA toolkit question is switched off for this run (it is asked only with an NVIDIA card in the PC).
+STUB=$TMP/libgpustub.so
+if gcc -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o "$STUB" "$(dirname "$0")/gpu_stub.c" -lm 2>"$TMP/stub.log" && [ ! -s "$TMP/stub.log" ]; then
+    printf '[SRSDEF]\nTheme=Light\nAsk CUDA Toolkit=0\n[Tabs]\nLineup=Expert\nLayout=side\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    run 0 SRS_TEST_GPUCMP_CRASH=cuda SRS_CUDA_LIB="$STUB" STUB_LOG=/dev/null
+    printf '[SRSDEF]\nTheme=Light\n[Tabs]\nLineup=Expert\nLayout=side\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+else cat "$TMP/stub.log"; bad "gpu_stub.c does not build cleanly"; line=; alive=1; fi
 grep -q "SRS-TEST: gpucompare retry without CUDA" "$TMP/log" && ok "retried without CUDA" || { bad "no retry without CUDA"; grep SRS-TEST "$TMP/log" | tail -4; }
 grep -qi "finished" <<<"$line" && grep -q "CUDA crashed while starting" <<<"$line" && ok "finished; status names the back end left out" || bad "status after retry: $line"
 [ $alive = 1 ] && ok "the SRS window survived" || bad "SRS itself died"
