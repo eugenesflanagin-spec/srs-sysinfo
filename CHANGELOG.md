@@ -170,7 +170,8 @@ was ever in a released version.
   time estimates (worked out per kind of test, cycles no longer counted twice), and programs listed only by name while
   they use under 100 MB.
 - Smaller fixes from the release checks: the Tools page's CPU Tuning launcher no longer says "Only reads"; the CPU
-  agreement's title names the CPU's settings, not only the Curve Optimizer (still version 2, no new acceptance); quitting
+  agreement's title names the CPU's settings, not only the Curve Optimizer, and its "What was tested." part says which
+  controls ran on the real PC and which only on made-up hardware (still version 2, no new acceptance); quitting
   SRS while start values are being put back shows a small "Putting the start values back..." window instead of freezing; a
   running CPU check now holds the benchmark lock; hiding identifiers that runs out of memory fails closed everywhere; a
   cached `msrs.txt` without a final newline no longer overruns a buffer.

@@ -6897,8 +6897,9 @@ accepts it once for the service: `pkexec /usr/lib/srs/srs-burnerd --setup --acce
 step** dialog; `srs-burnerd --cpu-agreement-version` prints the number). Accepting switches nothing off. Version 2 widens the text of version 1
 (the CO Search) to manual CO values, the four limits, boost, EPP, the highest clock and profiles. It says that lower limits slow the CPU, that
 higher ones make more heat, that SRS never raises a voltage, a boost clock or the scalar, that everything is back after a restart, that a
-profile is applied only when you press Apply, and that it was tested on one PC (a Ryzen 7 7800X3D; what was checked there is under
-**Tested on one PC** below). **An acceptance of version 1 unlocks no change at all**, the
+profile is applied only when you press Apply, and what was tested: on one PC (a Ryzen 7 7800X3D) the Curve Optimizer, lowering the
+limits, boost and the highest clock, and applying a profile from the command line; the energy preference, raising a limit and the
+window's Profiles tab only on made-up hardware (the details are under **Tested on one PC** below). **An acceptance of version 1 unlocks no change at all**, the
 CO Search included: you and the administrator accept the new text once. The administrator's acceptance lives in
 `/etc/srs-burner/cpu.conf`, a file of its own, so SRS 3.2.0 keeps trusting its older files. The command line shows and accepts it with
 `sysreport-search cpu-tune agree` (the same agreement as `co-search agree`).

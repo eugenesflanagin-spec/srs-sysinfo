@@ -6,6 +6,8 @@
  * (owner ruling 2026-12-10, 4.0 release) a FACTUAL update of what was checked on the real PC (the "Tested on one PC." paragraph,
  * after the owner's CPU-write checks on the Ryzen 7 7800X3D) is not a new agreement: acceptance is keyed to the version number
  * only (SRSDEF.ini and cpu.conf keep the number, never the text), so it stays version 2 and nobody accepts again.
+ * (owner approved 2026-12-11, 4.0 release) the same holds for the "What was tested." paragraph: it now names what ran on the
+ * Ryzen 7 7800X3D and what only on made-up hardware (the owner's real-hardware checks of 2026-12-10); still version 2.
  *
  * Two acceptances use it, kept apart on purpose, as the GPU agreement's two:
  *   - the user's own, per user, in SRSDEF.ini (written by the CO Search window, a later task);
@@ -75,8 +77,10 @@ static const struct { const char *head, *text; } cpu_agreement[] = {
           "also puts the start values back when the session ends or the SRS window closes; if a value cannot be put back, SRS "
           "says so." },
     { "Profiles.", "A saved profile is applied only when you press Apply. It is never applied at start-up and never by itself." },
-    { "What was tested.", "These controls were tested on one PC (Ryzen 7 7800X3D). Another processor may behave differently, "
-          "and SRS shows the ones it does not know how to write to as read-only." },
+    { "What was tested.", "These controls were tested on one PC (Ryzen 7 7800X3D): the Curve Optimizer, lowering the limits, "
+          "boost and the highest clock, and applying a profile from the command line. The energy preference, raising a limit and "
+          "the window's Profiles tab were tested only on made-up hardware. Another processor may behave differently, and SRS "
+          "shows the ones it does not know how to write to as read-only." },
     { NULL, NULL }
 };
 #endif

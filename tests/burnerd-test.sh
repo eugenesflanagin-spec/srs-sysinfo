@@ -596,8 +596,10 @@ rm -rf "$CPUC" "$LIMF"; allow "$ME"
 echo "== (4.0 chain D, Task 5) CPU agreement 2 and the PBO limit keys of cpu.conf"
 [ "$V" = 2 ] && ok "agreement version is 2 (CPU_AGREEMENT_VERSION = BD_CPU_AGREEMENT_VERSION)" || bad "the CPU agreement version is '$V', not 2"
 "$BIN" --cpu-agreement 2>&1 | tr '\n' ' ' | sed -E 's/ +/ /g' >"$TMP/ca2"   # (the text is wrapped at 112 columns: one line for the greps)
-grep -q "tested on one PC (Ryzen 7 7800X3D)" "$TMP/ca2" && grep -q "never raises a voltage, a boost clock or the scalar" "$TMP/ca2" && grep -q "only when you press Apply" "$TMP/ca2" \
-    && grep -q "After a full restart of the PC" "$TMP/ca2" && grep -q "kexec or a soft reboot" "$TMP/ca2" && grep -q "if a value cannot be put back, SRS says so" "$TMP/ca2" && grep -q "Boost, the energy preference and the highest clock are kept by Linux" "$TMP/ca2" && ! grep -qi "fan" "$TMP/ca2" && ok "agreement 2 text: widened, one tested PC, no fan paragraph" || { bad "agreement 2 text"; cat "$TMP/ca2"; }
+grep -q "tested on one PC (Ryzen 7 7800X3D)" "$TMP/ca2" \
+    && grep -qF "What was tested. These controls were tested on one PC (Ryzen 7 7800X3D): the Curve Optimizer, lowering the limits, boost and the highest clock, and applying a profile from the command line. The energy preference, raising a limit and the window's Profiles tab were tested only on made-up hardware. Another processor may behave differently, and SRS shows the ones it does not know how to write to as read-only." "$TMP/ca2" \
+    && grep -q "never raises a voltage, a boost clock or the scalar" "$TMP/ca2" && grep -q "only when you press Apply" "$TMP/ca2" \
+    && grep -q "After a full restart of the PC" "$TMP/ca2" && grep -q "kexec or a soft reboot" "$TMP/ca2" && grep -q "if a value cannot be put back, SRS says so" "$TMP/ca2" && grep -q "Boost, the energy preference and the highest clock are kept by Linux" "$TMP/ca2" && ! grep -qi "fan" "$TMP/ca2" && ok "agreement 2 text: widened, one tested PC (what ran there, what only on made-up hardware: owner 2026-12-11), no fan paragraph" || { bad "agreement 2 text"; cat "$TMP/ca2"; }
 dline() { grep -E "^cpu_$1_max = " "$CPUC"; }
 # -- agreement-v1-not-enough
 printf 'cpu_agreement = 1\n' >| "$CPUC"; chmod 644 "$CPUC"
