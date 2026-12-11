@@ -64,6 +64,10 @@ typedef struct {
                                   for the card, or the scan could not tell (never a guess) */
 } gb_info;
 
+/* 4.1: the longest one piece of GPU work may take in the comparison's large rows (one tenth of the 5 s watchdog): the front end's
+   doubling rule (bench_gpucompare.c) and Vulkan's per-multiply check (gpuburn_vk.c) both use it */
+#define GPUCMP_PIECE_MAX_S 0.5
+
 typedef struct gb_ctx gb_ctx;
 
 typedef struct {

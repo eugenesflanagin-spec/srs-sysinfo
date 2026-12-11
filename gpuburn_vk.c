@@ -8,7 +8,6 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
-#include "bench_gpucompare.h"
 #include "gpu_backend.h"
 #include "gpu_fill.h"
 #include "gpu_vk.h"
@@ -179,7 +178,8 @@ static int prep_gemm(gb_ctx *c, int prec, int fast, size_t n, double *work, unsi
     n = n / 16 * 16;
     if (n < 16) n = 16;
     /* whole numbers up to 2048 are exact in half precision: with gpu_fill.h's patterns every FP16 result stays below that up to
-       GK_FILL_FP16_MAX (4.1, the comparison's large rows). GPU Burnin keeps 4.0's cap of 2048, so its load is unchanged */
+       GK_FILL_FP16_MAX (4.1, the comparison's large rows). Every other caller keeps 4.0's cap of 2048 (GPU Burnin itself runs FP32 / FP64
+       only, bench_gpuburn.c) */
     if (prec == GP_FP16 && n > (c->cmp ? (size_t)GK_FILL_FP16_MAX : 2048)) n = c->cmp ? (size_t)GK_FILL_FP16_MAX : 2048;
     bytes = n * n * es;
     if (bytes > c->g.max_storage) {
