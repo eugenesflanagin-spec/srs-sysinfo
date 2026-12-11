@@ -12,6 +12,7 @@
 #include "bench_gpucompare.h"
 #include "burner.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,6 +61,27 @@ void gpucmp_cfg_default(gpucmp_cfg *c)
     c->device = -1;
 }
 
+/* 4.1: the "up to about N seconds" of the question before a run (command line and window): every 1024 row costs its GPU time and
+   about half as much again (warm-up, the reference multiply, the checks); a large row costs the same plus its preparation (the host
+   fills two matrices, two uploads and one reference multiply: about 1 s at 4096, 3 s at 8192; Auto counts as 8192) */
+double gpucmp_estimate_s(int nb, double secs, int large_n)
+{
+    double t = GC_N_BASE * nb * secs * 1.5 + 3;
+    if (large_n) t += (GC_N - GC_N_BASE) * nb * (secs * 1.5 + (large_n == 4096 ? 1 : 3));
+    return t;
+}
+
+/* 4.1: the --matrix-large word: "off" 0, "4096", "8192", "auto" GPUCMP_LARGE_AUTO; -2 = not one of them */
+int gpucmp_large_parse(const char *v)
+{
+    if (!v) return -2;
+    if (!strcmp(v, "off") || !strcmp(v, "0")) return 0;
+    if (!strcmp(v, "4096")) return 4096;
+    if (!strcmp(v, "8192")) return 8192;
+    if (!strcmp(v, "auto")) return GPUCMP_LARGE_AUTO;
+    return -2;
+}
+
 #ifdef __linux__
 static const char *volatile g_stage = "";
 static char g_stage_buf[2][200];   /* two buffers: the GUI timer reads one while the next is written */
@@ -104,7 +126,10 @@ typedef struct {
     volatile int *cancel;
     int wrong, failed, stopped;
     int rocm_hip_ask;          /* 4.0: HIP would run on an RDNA4 card (from /sys) and nobody chose yet: HIP was not started at all */
-    int nrows;                 /* 4.1: the rows this run takes on: GC_N_BASE (the large-matrix pass is not built in yet: Phase 0) */
+    int nrows;                 /* 4.1: the rows this run takes on: GC_N_BASE, or GC_N with the large-matrix rows */
+    int large;                 /* 4.1: the large size this run asks for (0 = none; the tests' tiny mode: 128) */
+    char large_why[200];       /* 4.1: Auto: which size it chose and why ("" when not Auto) */
+    double rep_s[GC_N];        /* 4.1: seconds of one multiply in this column's timed cell of the row (0 = not measured) */
     char when[32], fail[200];
 } cx;
 
@@ -119,12 +144,12 @@ static void set_cell(gpucmp_col *col, int row, int state, double v, const char *
 static int measure(cx *x, const gb_ops *ops, gb_ctx *ctx, gpucmp_col *col, int row)
 {
     const rowdef *d = &rows[row];
-    double work = 0, secs = 0, tot_w = 0, tot_s = 0, size = 0, t_end;
+    double work = 0, secs = 0, tot_w = 0, tot_s = 0, tot_r = 0, size = 0, t_end;
     unsigned maxreps = 1, reps = 1;
     long wrong = 0, w;
     int rc;
     switch (d->kind) {
-    case GK_GEMM: size = x->gemm_n; break;
+    case GK_GEMM: size = row >= GC_N_BASE ? x->large : x->gemm_n; break;
     case GK_FMA: size = x->fma_groups; break;
     case GK_LATENCY: size = x->lat_rounds; break;
     default: size = x->mem_bytes;
@@ -132,6 +157,7 @@ static int measure(cx *x, const gb_ops *ops, gb_ctx *ctx, gpucmp_col *col, int r
     rc = ops->prep(ctx, d->kind, d->prec, d->variant, (size_t)size, &work, &maxreps);
     if (rc == GBP_UNSUPPORTED) { set_cell(col, row, CS_NA, 0, ops->error(ctx)); return 0; }
     if (rc) { set_cell(col, row, CS_FAILED, 0, ops->error(ctx)); return rc == GBP_ERROR ? 0 : rc; }
+    if (d->kind == GK_GEMM && work > 0) col->size[row] = floor(cbrt(work / 2) + 0.5);   /* 4.1: the side that runs (a back end may round it) */
     /* from here a run() that says "not supported" (a GEMM library that took the size in prep but not a bigger one) marks
        this one cell "not available": only GBP_HUNG / GBP_LOST end the column */
 #define RUN_FAIL(rc) do { set_cell(col, row, (rc) == GBP_UNSUPPORTED ? CS_NA : CS_FAILED, 0, ops->error(ctx)); ops->release(ctx); \
@@ -168,6 +194,7 @@ static int measure(cx *x, const gb_ops *ops, gb_ctx *ctx, gpucmp_col *col, int r
             if (secs <= 0) secs = 1e-9;
             tot_w += work * reps;
             tot_s += secs;
+            tot_r += reps;
             gpu += secs;
         }
     }
@@ -175,10 +202,126 @@ static int measure(cx *x, const gb_ops *ops, gb_ctx *ctx, gpucmp_col *col, int r
 #undef RUN_FAIL
     if (x->cancel && *x->cancel) { set_cell(col, row, CS_STOPPED, 0, NULL); ops->release(ctx); return 0; }
     if (wrong) set_cell(col, row, CS_WRONG, 0, "the GPU returned a wrong result");
-    else if (tot_s > 0) set_cell(col, row, CS_OK, tot_w / tot_s / 1e9, NULL);
+    else if (tot_s > 0) { set_cell(col, row, CS_OK, tot_w / tot_s / 1e9, NULL); if (tot_r > 0) x->rep_s[row] = tot_s / tot_r; }
     else set_cell(col, row, CS_FAILED, 0, "no piece of work finished");
     ops->release(ctx);
     return 0;
+}
+
+/* ---------------------------------------------------------------- 4.1: large matrices */
+/* tests only (SRS_TESTING=1): a made-up number in MiB from the environment, else -1 */
+static double test_mib(const char *name)
+{
+    const char *t = getenv("SRS_TESTING"), *v = getenv(name);
+    if (!t || strcmp(t, "1") || !v || !*v) return -1;
+    return atof(v);
+}
+
+/* the card's video memory as the column's list said it (bytes, 0 = unknown); tests: SRS_TEST_GPUCMP_VRAM_MIB */
+static double col_vram(const gpucmp_col *k)
+{
+    double t = test_mib("SRS_TEST_GPUCMP_VRAM_MIB");
+    return t >= 0 ? t * 1048576.0 : k->info.mem_bytes;
+}
+
+/* MemAvailable from /proc/meminfo in bytes, 0 = unknown; tests: SRS_TEST_GPUCMP_HOST_MIB */
+static double host_avail(void)
+{
+    double t = test_mib("SRS_TEST_GPUCMP_HOST_MIB"), kb = 0;
+    char line[200];
+    FILE *f;
+    if (t >= 0) return t * 1048576.0;
+    if (!(f = fopen("/proc/meminfo", "r"))) return 0;
+    while (fgets(line, sizeof line, f)) if (sscanf(line, "MemAvailable: %lf kB", &kb) == 1) break;
+    fclose(f);
+    return kb * 1024.0;
+}
+
+/* Auto: 8192 when every column that runs is the same graphics card of its own with 8 GiB or more (a card sold as 8 GB shows a little
+   less: 7.5 counts), 4096 with 3 GiB (2.75) or more, else none - integrated and shared-memory GPUs, or memory not known, get none.
+   Only Vulkan tells "a card of its own" (gb_info.discrete); tests: SRS_TEST_GPUCMP_DISCRETE=1 */
+static int large_auto(cx *x)
+{
+    const char *tt = getenv("SRS_TESTING"), *td = getenv("SRS_TEST_GPUCMP_DISCRETE");
+    int c, any = 0, disc = tt && !strcmp(tt, "1") && td && !strcmp(td, "1"), unknown = 0;
+    double low = 0;
+    for (c = 0; c < x->r->ncol; c++) {
+        const gpucmp_col *k = &x->r->col[c];
+        double m;
+        if (!k->shown || k->skip) continue;
+        any = 1;
+        if (k->info.discrete) disc = 1;
+        m = col_vram(k);
+        if (m <= 0) unknown = 1;
+        else if (!low || m < low) low = m;
+    }
+    if (!any || !disc || unknown) {
+        snprintf(x->large_why, sizeof x->large_why, "Auto chose none: %s", !any ? "no back end runs" : !disc ? "the GPU is not a graphics card of its own (or SRS cannot tell: only Vulkan says so)" : "the card's video memory is not known");
+        return 0;
+    }
+    if (low >= 7.5 * 1073741824.0) { snprintf(x->large_why, sizeof x->large_why, "Auto chose 8192 (%.1f GiB of video memory)", low / 1073741824.0); return 8192; }
+    if (low >= 2.75 * 1073741824.0) { snprintf(x->large_why, sizeof x->large_why, "Auto chose 4096 (%.1f GiB of video memory)", low / 1073741824.0); return 4096; }
+    snprintf(x->large_why, sizeof x->large_why, "Auto chose none: %.1f GiB of video memory is less than 3 GiB", low / 1073741824.0);
+    return 0;
+}
+
+/* one large row in an open column. Before anything is sent to the GPU at the new size: the row's 1024 cell must be OK, the memory must
+   be there, and the size climbs one doubling at a time - the next size is tried only when 8 x (one multiply at the size before) x 1.5
+   is at most GPUCMP_PIECE_MAX_S (one tenth of the 5 s watchdog, which is not raised). The time at 1024 is the timed cell's; at 2048 and
+   4096 it is the reference multiply of a prep at that size (gb_ops.ref_secs; a back end without it: the estimate itself, which keeps
+   the margin). Returns as measure() does */
+static int measure_large(cx *x, const gb_ops *ops, gb_ctx *ctx, gpucmp_col *col, int row)
+{
+    const rowdef *d = &rows[row];
+    int base = gpucmp_row_base(row), n = x->large, p = (int)x->gemm_n, vk = col->backend == GB_VULKAN;
+    double es = d->prec == GP_FP16 && !vk ? 2 : 4;   /* (Vulkan keeps its FP16 inputs as float) */
+    double t = x->rep_s[base], vram = col_vram(col), avail = host_avail(), need, hneed;
+    char note[220];
+    if (col->state[base] != CS_OK) {   /* nothing at 1024: nothing bigger (a "not available" keeps its reason) */
+        if (col->state[base] == CS_NA) set_cell(col, row, CS_NA, 0, col->note[base]);
+        else set_cell(col, row, CS_NA, 0, GPUCMP_NA_LARGE_BASE);
+        return 0;
+    }
+    /* memory, from numbers SRS already has (no new runtime call): the device holds A, B, C and the reference (4 n^2), a library may
+       make padded copies (6 n^2 in all) and needs a workspace (256 MiB; none in the tests' tiny mode); the host fills A and B and reads
+       back C (3 n^2; Vulkan twice: its host-visible staging buffers) and keeps half of what is free for everything else */
+    need = 6.0 * n * n * es + (x->c.tiny ? 0 : 256.0 * 1048576.0);
+    hneed = 3.0 * n * n * es * (vk ? 2 : 1);
+    if (vram <= 0 && x->c.large_n != 4096) { snprintf(note, sizeof note, GPUCMP_NA_LARGE_VRAM_UNKNOWN, n); set_cell(col, row, CS_NA, 0, note); return 0; }
+    if (vram > 0 && need > vram * 0.5) {
+        snprintf(note, sizeof note, GPUCMP_NA_LARGE_VRAM_FMT, n, need / 1073741824.0, vram / 1073741824.0);
+        set_cell(col, row, CS_NA, 0, note);
+        return 0;
+    }
+    if (avail > 0 && avail < 2 * hneed) {
+        snprintf(note, sizeof note, GPUCMP_NA_LARGE_HOST_FMT, n, 2 * hneed / 1073741824.0, avail / 1073741824.0);
+        set_cell(col, row, CS_NA, 0, note);
+        return 0;
+    }
+    if (t <= 0) { set_cell(col, row, CS_NA, 0, GPUCMP_NA_LARGE_BASE); return 0; }
+    while (p < n) {
+        int q = p * 2 > n ? n : p * 2, rc;
+        double f = (double)q / p, est = t * f * f * f * 1.5, work = 0, r;
+        unsigned maxreps = 1;
+        if (est > GPUCMP_PIECE_MAX_S) {
+            double g = (double)n / p;
+            snprintf(note, sizeof note, GPUCMP_NA_LARGE_SLOW_FMT, n, p, t, n, t * g * g * g);
+            set_cell(col, row, CS_NA, 0, note);
+            return 0;
+        }
+        if (q == n) break;   /* the row itself is the next step */
+        set_stage_text("%s: %s - checking %d x %d first", col->info.label, gpucmp_row_name[row], q, q);
+        rc = ops->prep(ctx, d->kind, d->prec, d->variant, (size_t)q, &work, &maxreps);   /* its reference multiply is the timing */
+        if (rc == GBP_UNSUPPORTED) { set_cell(col, row, CS_NA, 0, ops->error(ctx)); return 0; }
+        if (rc) { set_cell(col, row, CS_FAILED, 0, ops->error(ctx)); return rc == GBP_ERROR ? 0 : rc; }
+        r = ops->ref_secs ? ops->ref_secs(ctx) : 0;
+        if (test_mib("SRS_TEST_GPUCMP_REF_S") >= 0) r = test_mib("SRS_TEST_GPUCMP_REF_S");   /* tests only: a made-up in-between time (seconds) */
+        ops->release(ctx);
+        t = r > 0 ? r : est;
+        p = q;
+        if (x->cancel && *x->cancel) { set_cell(col, row, CS_STOPPED, 0, NULL); return 0; }
+    }
+    return measure(x, ops, ctx, col, row);
 }
 
 /* ---------------------------------------------------------------- columns */
@@ -317,15 +460,30 @@ static void fmt_val(char *b, size_t n, int row, double v)
     else snprintf(b, n, v >= 100 ? "%.0f" : "%.2f", v);
 }
 
-/* the column that is fastest in a row (-1 none); latency: the lowest */
-static int fastest(const gpucmp_result *r, int row)
+static double row_size(const cx *x, int row);
+/* the column that is fastest in a row (-1 none); latency: the lowest. 4.1: a large row compares only the cells that ran at the
+   size in the row's title */
+static int fastest(const cx *x, int row)
 {
+    const gpucmp_result *r = x->r;
     int c, best = -1;
     for (c = 0; c < r->ncol; c++) {
         if (!r->col[c].shown || r->col[c].state[row] != CS_OK) continue;
+        if (row >= GC_N_BASE && r->col[c].size[row] > 0 && r->col[c].size[row] != row_size(x, row)) continue;
         if (best < 0 || (row == GC_LATENCY ? r->col[c].v[row] < r->col[best].v[row] : r->col[c].v[row] > r->col[best].v[row])) best = c;
     }
     return best;
+}
+
+/* 4.1: the side a large row is titled with: the size asked for, or - when no column ran it at that size - the one most columns ran */
+static double row_size(const cx *x, int row)
+{
+    const gpucmp_result *r = x->r;
+    int c;
+    if (row < GC_N_BASE) return 0;
+    for (c = 0; c < r->ncol; c++) if (r->col[c].shown && r->col[c].state[row] == CS_OK && r->col[c].size[row] == x->large) return x->large;
+    for (c = 0; c < r->ncol; c++) if (r->col[c].shown && r->col[c].state[row] == CS_OK && r->col[c].size[row] > 0) return r->col[c].size[row];
+    return x->large;
 }
 
 static void cmp_render(srs_out *o, void *ctx)
@@ -336,22 +494,30 @@ static void cmp_render(srs_out *o, void *ctx)
     int colors[GPUCMP_MAXCOL + 2];
     cx *x = ctx;
     gpucmp_result *r = x->r;
-    int c, row, vk = -1;
-    char buf[GPUCMP_MAXCOL][48];
+    int c, row, vk = -1, first = 360, any_note = 0, fp16_ran = 0, any_lib = 0;
+    char buf[GPUCMP_MAXCOL][48], tb[160];
     so_siv_header(o, "GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL on the same GPU");
     for (c = 0; c < r->ncol; c++) if (r->col[c].shown && r->col[c].backend == GB_VULKAN) vk = c;
-    for (c = 0; c <= r->ncol; c++) tabs[c] = 360 + c * 150;   /* the longest row name with its unit is about 50 characters */
+    for (row = 0; row < GC_N; row++) {   /* 4.1: the first column as wide as the longest title shown (about 7 px a character) */
+        int any = 0, w;
+        for (c = 0; c < r->ncol; c++) if (r->col[c].shown && r->col[c].state[row] != CS_NOTRUN) any = 1;
+        if (!any) continue;
+        gpucmp_row_title(row, row_size(x, row), tb, sizeof tb);
+        w = (int)(strlen(tb) + strlen(gpucmp_row_unit[row]) + 6) * 7;
+        if (w > first) first = w;
+    }
+    for (c = 0; c <= r->ncol; c++) tabs[c] = first + c * 150;
     so_tabs(o, tabs, r->ncol + 1);
     cells[0] = "Test";
     colors[0] = C_LABEL;
     for (c = 0; c < r->ncol; c++) { cells[c + 1] = r->col[c].info.label; colors[c + 1] = C_LABEL; }
     so_row(o, r->ncol + 1, cells, colors);
     for (row = 0; row < GC_N; row++) {
-        int best = fastest(r, row), any = 0;
-        char head[120];
+        int best = fastest(x, row), any = 0;
+        char head[200];
         for (c = 0; c < r->ncol; c++) if (r->col[c].shown && r->col[c].state[row] != CS_NOTRUN) any = 1;
         if (!any) continue;
-        snprintf(head, sizeof head, "%s (%s)", gpucmp_row_name[row], gpucmp_row_unit[row]);
+        snprintf(head, sizeof head, "%s (%s)", gpucmp_row_title(row, row_size(x, row), tb, sizeof tb), gpucmp_row_unit[row]);
         cells[0] = head;
         colors[0] = C_TEAL;
         for (c = 0; c < r->ncol; c++) {
@@ -363,7 +529,8 @@ static void cmp_render(srs_out *o, void *ctx)
             case CS_OK: {
                 char v[24], pc[24] = "";
                 fmt_val(v, sizeof v, row, k->v[row]);
-                if (vk >= 0 && c != vk && r->col[vk].state[row] == CS_OK && k->v[row] > 0 && r->col[vk].v[row] > 0)
+                if (vk >= 0 && c != vk && r->col[vk].state[row] == CS_OK && k->v[row] > 0 && r->col[vk].v[row] > 0
+                    && (row < GC_N_BASE || k->size[row] == r->col[vk].size[row]))   /* (a large cell is compared only at the same size) */
                     snprintf(pc, sizeof pc, " (%.0f%%)", (row == GC_LATENCY ? r->col[vk].v[row] / k->v[row] : k->v[row] / r->col[vk].v[row]) * 100.0);
                 snprintf(b, 48, "%s%s%s", v, pc, c == best ? " *" : "");
                 break;
@@ -387,39 +554,58 @@ static void cmp_render(srs_out *o, void *ctx)
     for (c = 0; c < r->ncol; c++) {
         const gpucmp_col *k = &r->col[c];
         if (!k->shown) { so_kvf(o, k->info.label, C_GRAY, "%s", k->hint); continue; }   /* the hint says "not installed - ..." or why there is no device */
+        if (k->info.has_lib) any_lib = 1;
+        if (k->state[GC_FMA16] == CS_OK) fp16_ran = 1;
         so_kvf(o, k->info.label, C_VALUE, "%s (%s)", k->info.device, k->info.kind);
         so_kvf(o, "  software", C_GRAY, "%s%s", k->info.runtime, k->info.has_lib ? "" : "; no vendor GEMM library");
         if (k->rocm_note[0]) so_kv(o, "  ROCm on RDNA4", C_ORANGE, k->rocm_note);
         if (k->tune[0]) so_kv(o, "  how it ran", C_GRAY, k->tune);
+        if (k->info.lib_note[0] && !k->skip) { so_kv(o, GPUCMP_LIB_LABEL, C_GRAY, k->info.lib_note); any_note = 1; }   /* 4.1: from the library's own files */
         if (gpucmp_dbg_runtime(k->info.backend, k->info.runtime))   /* 3.1.1 (owner): Arch's ROCm OpenCL says "AMD-APP.dbg (3686.0)" */
             so_kv(o, "  note", C_GRAY, "this OpenCL runtime is built with extra checks (\".dbg\" in its version; Arch's normal ROCm OpenCL "
                                       "package, for one, is built this way); builds without them may be a little faster (not measured)");
         if (k->aborted[0]) so_kv(o, "  ended early", C_RED, k->aborted);
         for (row = 0; row < GC_N; row++) {
             int r2, again = 0;
-            if ((k->state[row] == CS_FAILED || k->state[row] == CS_WRONG) && k->note[row][0]) so_kvf(o, "  problem", C_RED, "%s: %s", gpucmp_row_name[row], k->note[row]);
+            gpucmp_row_title(row, row_size(x, row), tb, sizeof tb);
+            if ((k->state[row] == CS_FAILED || k->state[row] == CS_WRONG) && k->note[row][0]) so_kvf(o, "  problem", C_RED, "%s: %s", tb, k->note[row]);
             else if (k->state[row] == CS_NA && k->note[row][0]) {   /* why a test is not available (said once per reason) */
                 for (r2 = 0; r2 < row; r2++) if (k->state[r2] == CS_NA && !strcmp(k->note[r2], k->note[row])) again = 1;
-                if (!again) so_kvf(o, "  not available", C_GRAY, "%s: %s", gpucmp_row_name[row], k->note[row]);
-            }
+                if (!again) so_kvf(o, "  not available", C_GRAY, "%s: %s", tb, k->note[row]);
+            } else if (k->state[row] == CS_OK && row >= GC_N_BASE && k->size[row] > 0 && k->size[row] != row_size(x, row))   /* 4.1: a back end that rounded or capped */
+                so_kvf(o, "  size", C_GRAY, "%s: ran at %.0f x %.0f here (this back end's limit or rounding)", gpucmp_row_name[gpucmp_row_base(row)], k->size[row], k->size[row]);
         }
     }
-    so_kvf(o, "Sizes", C_VALUE, "matrices %.0f x %.0f; %.0f MiB memory tests; %.1f s of GPU time per test", x->gemm_n, x->gemm_n, x->mem_bytes / 1048576.0, x->c.seconds);
+    {   /* 4.1: the large-matrix part of the Sizes line */
+        char lg[260] = "";
+        if (x->large) snprintf(lg, sizeof lg, "; large matrices %d x %d%s%s%s", x->large, x->large, x->large_why[0] ? " (" : "", x->large_why, x->large_why[0] ? ")" : "");
+        else if (x->large_why[0]) snprintf(lg, sizeof lg, "; large matrices: %s", x->large_why);
+        so_kvf(o, "Sizes", C_VALUE, "matrices %.0f x %.0f%s; %.0f MiB memory tests; %.1f s of GPU time per test", x->gemm_n, x->gemm_n, lg, x->mem_bytes / 1048576.0, x->c.seconds);
+    }
     so_kv(o, "Run", C_GRAY, x->when);
     so_kv(o, "Build", C_GRAY, bench_build_tag());
     so_note(o, "* = fastest in the row. (%) = that column's speed compared with Vulkan (above 100% = faster than Vulkan; for the launch round trip, "
-               "above 100% = quicker). Own kernel = SRS's plain kernel, the same work on every back end; vendor library = hipBLAS, cuBLAS or CLBlast. "
-               "Every result is checked; a wrong one is shown as an error.");
-    /* 3.1.1 (owner, from a report of 2026-12-03): the FP16 vendor library rows at 1024 x 1024 were far below the card's
-       matrix-unit (WMMA) peak and looked like a fault. The size stays (the comparison's own kernels need it): it is said */
-    {   /* 3.1.1 (release check N4): only when a shown column has a vendor library - else there are no library rows to explain */
-        char sz[400];
-        int any_lib = 0;
-        for (c = 0; c < r->ncol; c++) if (r->col[c].shown && r->col[c].info.has_lib) any_lib = 1;
-        if (any_lib) snprintf(sz, sizeof sz, "Matrix multiply uses %.0f x %.0f matrices: enough to compare the back ends, but too small to keep a big "
-                 "graphics card busy. So the vendor library rows - FP16 most of all, which can use the card's matrix units - come out well "
-                 "below the card's rated peak. That is the small size, not a fault.", x->gemm_n, x->gemm_n);
-        if (any_lib) so_note(o, sz);
+               "above 100% = quicker). Own kernel = SRS's plain kernel, the same work on every back end; vendor library = hipBLAS, cuBLAS or CLBlast; "
+               "matrix units = hipBLASLt or cuBLASLt, which can use the card's matrix units. Every result is checked; a wrong one is shown as an error.");
+    if (fp16_ran) {   /* 4.1: why FP16 multiply-add is about as fast as FP32 on Radeon RX 7000 / 9000 cards */
+        int same = 0;
+        for (c = 0; c < r->ncol; c++) {
+            const gpucmp_col *k = &r->col[c];
+            if (k->shown && k->state[GC_FMA16] == CS_OK && gb_fp16_same_rate(k->info.pci[0] ? gb_rocm_gc_major(gb_rocm_sysfs_root(), k->info.pci) : -1, k->info.device)) same = 1;
+        }
+        so_note(o, same ? GB_FP16_NOTE_SAME_RATE : GB_FP16_NOTE_PACKED);
+    }
+    /* 3.1.1 (owner, from a report of 2026-12-03): the FP16 vendor library rows at 1024 x 1024 were far below the card's matrix-unit peak.
+       4.1: when the library's own files show it has no matrix-unit kernels for the card, the "FP16 library" line under the column says
+       so instead, and this note is left out; otherwise it says what the size does (not that the size is the whole story) */
+    if (any_lib && !any_note) {
+        char sz[500];
+        if (x->large) snprintf(sz, sizeof sz, "The 1024 x 1024 rows are enough to compare the back ends but small for a big graphics card; the "
+                 "large-matrix rows show the same tests at %d x %d, where the vendor libraries usually come closer to the card's rated peak.", x->large, x->large);
+        else snprintf(sz, sizeof sz, "Matrix multiply uses %.0f x %.0f matrices: enough to compare the back ends, but too small to keep a big "
+                 "graphics card busy, so the vendor library rows can come out well below the card's rated peak. The large-matrix rows (Large "
+                 "matrices / --matrix-large) run the same tests at 4096 or 8192.", x->gemm_n, x->gemm_n);
+        so_note(o, sz);
     }
     so_note(o, "Compare results only between alike SRS builds and the same GPU driver and runtime versions: an update of either can change them. "
                "1 GB = 1,000,000,000 bytes; GFLOPS = billions of floating-point operations per second (a multiply-add counts as 2).");
@@ -467,6 +653,16 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
     g_stage = "Looking for the GPU back ends";
     if (build_columns(x, why ? why : x->fail, why ? wn : sizeof x->fail)) { g_stage = ""; free(x); if (!res) free(r); gpu_release(); return -1; }
     if ((rc = rocm_gate(x, why ? why : x->fail, why ? wn : sizeof x->fail))) { g_stage = ""; free(x); if (!res) free(r); gpu_release(); return rc; }
+    /* 4.1: the large-matrix rows (off by default, so a result stays comparable with every earlier one) */
+    x->large = x->c.large_n == GPUCMP_LARGE_AUTO ? large_auto(x) : x->c.large_n == 4096 || x->c.large_n == 8192 ? x->c.large_n : 0;
+    if (x->large && x->c.tiny) x->large = x->large == 8192 ? 256 : 128;   /* (tests: tiny sizes; 8192 = two doublings from 64, so the climb's in-between step runs) */
+    {   /* tests only (SRS_TESTING=1): a made-up "FP16 library" line for the HIP / CUDA columns, as the library scan would write it */
+        const char *tt = getenv("SRS_TESTING"), *tl = getenv("SRS_TEST_GPUCMP_LIBNOTE");
+        if (tt && !strcmp(tt, "1") && tl && *tl)
+            for (c = 0; c < r->ncol; c++) if (r->col[c].shown && (r->col[c].backend == GB_HIP || r->col[c].backend == GB_CUDA))
+                snprintf(r->col[c].info.lib_note, sizeof r->col[c].info.lib_note, "%s", tl);
+    }
+    if (x->large) x->nrows = GC_N;
     for (c = 0; c < r->ncol && !(cancel && *cancel) && !x->failed; c++) {   /* a hung or lost GPU is not touched again */
         gpucmp_col *col = &r->col[c];
         const gb_ops *ops;
@@ -489,13 +685,17 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
             continue;
         }
         if (ops->compare) ops->compare(ctx);   /* the comparison's way of building, timing and copying (gpu_backend.h) */
+        memset(x->rep_s, 0, sizeof x->rep_s);
         mem = col->info.mem_bytes;
         if (mem > 0 && x->mem_bytes * 4 > mem && !x->c.tiny) x->mem_bytes = mem / 4;
         for (row = 0; row < x->nrows; row++) {
             int rc2;
             if (cancel && *cancel) { x->stopped = 1; break; }
-            set_stage_text("%s: %s", col->info.label, gpucmp_row_name[row]);
-            rc2 = measure(x, ops, ctx, col, row);
+            {
+                char tb[160];
+                set_stage_text("%s: %s", col->info.label, gpucmp_row_title(row, row >= GC_N_BASE ? x->large : 0, tb, sizeof tb));
+            }
+            rc2 = row >= GC_N_BASE ? measure_large(x, ops, ctx, col, row) : measure(x, ops, ctx, col, row);
             if (rc2) {   /* hung or lost: this GPU is not touched again */
                 snprintf(col->aborted, sizeof col->aborted, "%s", ops->error(ctx));
                 snprintf(x->fail, sizeof x->fail, "%s: %s", col->info.label, col->aborted);
@@ -524,9 +724,11 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
     bench_save_render("gpucompare", cmp_render, x, o);
     {
-        char params[900], resl[900];
+        char params[900], resl[4000];
         size_t pl, rl;
         snprintf(params, sizeof params, "seconds=%.1f matrix=%.0f mem=%.0fMiB", x->c.seconds, x->gemm_n, x->mem_bytes / 1048576.0);
+        pl = strlen(params);   /* 4.1: only when large matrices were asked for (an old line has no large=, so it is never read as one) */
+        if (x->c.large_n) snprintf(params + pl, sizeof params - pl, " large=%s%d", x->c.large_n == GPUCMP_LARGE_AUTO ? "auto:" : "", x->large);
         resl[0] = 0;
         for (c = 0; c < r->ncol; c++) {
             const gpucmp_col *k = &r->col[c];
@@ -538,6 +740,16 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
             snprintf(resl + rl, sizeof resl - rl, "%s%s gemm32 %.0f gflops, fma32 %.0f gflops, copy %.1f GB/s, latency %.1f us", rl ? "; " : "", k->info.label,
                      k->state[GC_GEMM32_OWN] == CS_OK ? k->v[GC_GEMM32_OWN] : 0.0, k->state[GC_FMA32] == CS_OK ? k->v[GC_FMA32] : 0.0,
                      k->state[GC_COPY] == CS_OK ? k->v[GC_COPY] : 0.0, k->state[GC_LATENCY] == CS_OK ? k->v[GC_LATENCY] : 0.0);
+#define HV(row) (k->state[row] == CS_OK ? k->v[row] : 0.0)
+            /* 4.1: the FP16 story in the log too - new keys only, so an old line can never be compared with a new one by mistake */
+            rl = strlen(resl);
+            snprintf(resl + rl, sizeof resl - rl, ", fma16 %.0f gflops, gemm16lib %.0f gflops, gemm16mx %.0f gflops", HV(GC_FMA16), HV(GC_GEMM16_LIB), HV(GC_GEMM16_MX));
+            if (x->large) {
+                rl = strlen(resl);
+                snprintf(resl + rl, sizeof resl - rl, ", large %d: gemm32 %.0f gflops, gemm32lib %.0f gflops, gemm16 %.0f gflops, gemm16lib %.0f gflops, gemm16mx %.0f gflops",
+                         x->large, HV(GC_GEMM32_OWN_L), HV(GC_GEMM32_LIB_L), HV(GC_GEMM16_OWN_L), HV(GC_GEMM16_LIB_L), HV(GC_GEMM16_MX_L));
+            }
+#undef HV
         }
         rl = strlen(resl);
         snprintf(resl + rl, sizeof resl - rl, "%s", x->failed ? " FAILED" : x->stopped ? " STOPPED" : x->wrong ? " WRONG" : "");

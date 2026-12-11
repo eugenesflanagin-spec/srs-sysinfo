@@ -7,6 +7,7 @@
 #   2. A normal run on software renderers only (SRS_GPU_SOFTWARE_ONLY=1, lavapipe): finishes through the child.
 #   3. Stop during a run: the child is told to stop (SIGTERM) and the page says Stopped.
 #   4. A back end that crashes while STARTING (SRS_TEST_GPUCMP_CRASH=cuda) is left out and the run retried once without it.
+#   5. A decimal-comma language keeps the seconds' fraction; 6. (4.1) the Large matrices drop-down reaches the child (--matrix-large).
 # Under Xvfb, throw-away HOME; never a real GPU: Vulkan is pinned to lavapipe (Mesa's software renderer), so the real
 # GPU's Vulkan driver is not even loaded for the device list, and SRS_GPU_SOFTWARE_ONLY=1 leaves HIP, CUDA and OpenCL out.
 #
@@ -79,6 +80,18 @@ if locale -a 2>/dev/null | grep -qi '^de_DE\.utf-\?8$'; then
     grep -q "SRS-TEST: gpucompare child got seconds=0\.500$" "$TMP/log" && ok "the child reads 0.5 s" || bad "the child read: $(grep -o 'got seconds=.*' "$TMP/log" | head -1)"
     [ -n "$line" ] && ! grep -qi "crashed\|failed during" <<<"$line" && ok "and the run finishes" || bad "the de_DE run did not finish cleanly: $line"
 else echo "  skip  no de_DE.UTF-8 locale on this system"; fi
+
+echo "== 6. (4.1) the Large matrices drop-down: remembered in SRSDEF.ini and handed to the child as --matrix-large"
+grep -q "SRS-TEST: gpucompare child got matrix-large=0$" "$TMP/log" && ok "Off (the default): the child gets 0" || bad "default large: $(grep -o 'got matrix-large=.*' "$TMP/log" | head -1)"
+printf '[SRSDEF]\nTheme=Light\nGPU Compare Large Matrices=2\n[Tabs]\nLineup=Expert\nLayout=side\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+run 0
+grep -q "SRS-TEST: gpucompare child got matrix-large=8192$" "$TMP/log" && ok "8192 remembered from SRSDEF.ini reaches the child" || bad "large 8192: $(grep -o 'got matrix-large=.*' "$TMP/log" | head -1)"
+[ -n "$line" ] && ! grep -qi "crashed\|failed during" <<<"$line" && ok "and the run finishes (lavapipe is slow, so the doubling guard leaves the large cells out)" || bad "large run: $line"
+grep -q "large matrices 8192 x 8192" "$HOME/.cache/srs/bench-gpucompare.txt" 2>/dev/null && ok "the saved page names the large size" || bad "saved page: $(grep -i 'Sizes' "$HOME/.cache/srs/bench-gpucompare.txt" 2>/dev/null)"
+printf '[SRSDEF]\nTheme=Light\nGPU Compare Large Matrices=3\n[Tabs]\nLineup=Expert\nLayout=side\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+run 0
+grep -q "SRS-TEST: gpucompare child got matrix-large=-1$" "$TMP/log" && ok "Auto reaches the child as -1" || bad "large auto: $(grep -o 'got matrix-large=.*' "$TMP/log" | head -1)"
+printf '[SRSDEF]\nTheme=Light\n[Tabs]\nLineup=Expert\nLayout=side\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 
 srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "gpucompare-child-test: all passed" || echo "gpucompare-child-test: SOME FAILED"
