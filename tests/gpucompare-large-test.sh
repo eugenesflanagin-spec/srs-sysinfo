@@ -10,7 +10,7 @@
 #   pattern B of gpu_fill.h at the large size (SRS_TEST_FILL_B=1: every result still right); a bad value is refused.
 # SAFETY as tests/gpu-stub-test.sh: HIP / CUDA = the stub, OpenCL and Vulkan = files that do not exist, every run traced with
 # LD_DEBUG=libs (FAIL if a real GPU runtime library loaded); a made-up /sys with an RDNA3 card, so the ROCm-on-RDNA4 question is not
-# asked. Video and system memory are made up through SRS_TEST_GPUCMP_VRAM_MIB / _HOST_MIB / _DISCRETE (SRS_TESTING=1 only).
+# asked. Video and system memory are made up through SRS_TEST_GPUCMP_VRAM_MIB / _HOST_MIB / _DISCRETE (SRS_TESTING=1 with SRS_TEST_GPUCMP_TINY only: the program ignores them outside the tiny mode).
 #   tests/gpucompare-large-test.sh SYSREPORT-SEARCH      (make test-bench passes the path)
 set -u
 SRC=$(cd "$(dirname "$0")/.." && pwd)

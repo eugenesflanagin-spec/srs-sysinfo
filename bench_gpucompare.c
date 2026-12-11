@@ -209,25 +209,27 @@ static int measure(cx *x, const gb_ops *ops, gb_ctx *ctx, gpucmp_col *col, int r
 }
 
 /* ---------------------------------------------------------------- 4.1: large matrices */
-/* tests only (SRS_TESTING=1): a made-up number in MiB from the environment, else -1 */
-static double test_mib(const char *name)
+/* tests only: a made-up number in MiB (or seconds) from the environment, else -1. These switches can turn the large rows' time and memory
+   guards off, so they count only in the tests' tiny mode (SRS_TESTING=1 and SRS_TEST_GPUCMP_TINY, cli.c: the large rows are then 128
+   or 256, far too small to matter on any card) - never with SRS_TESTING=1 alone, never at a real 4096 / 8192 */
+static double test_mib(const cx *x, const char *name)
 {
     const char *t = getenv("SRS_TESTING"), *v = getenv(name);
-    if (!t || strcmp(t, "1") || !v || !*v) return -1;
+    if (!x->c.tiny || !t || strcmp(t, "1") || !v || !*v) return -1;
     return atof(v);
 }
 
 /* the card's video memory as the column's list said it (bytes, 0 = unknown); tests: SRS_TEST_GPUCMP_VRAM_MIB */
-static double col_vram(const gpucmp_col *k)
+static double col_vram(const cx *x, const gpucmp_col *k)
 {
-    double t = test_mib("SRS_TEST_GPUCMP_VRAM_MIB");
+    double t = test_mib(x, "SRS_TEST_GPUCMP_VRAM_MIB");
     return t >= 0 ? t * 1048576.0 : k->info.mem_bytes;
 }
 
 /* MemAvailable from /proc/meminfo in bytes, 0 = unknown; tests: SRS_TEST_GPUCMP_HOST_MIB */
-static double host_avail(void)
+static double host_avail(const cx *x)
 {
-    double t = test_mib("SRS_TEST_GPUCMP_HOST_MIB"), kb = 0;
+    double t = test_mib(x, "SRS_TEST_GPUCMP_HOST_MIB"), kb = 0;
     char line[200];
     FILE *f;
     if (t >= 0) return t * 1048576.0;
@@ -239,11 +241,11 @@ static double host_avail(void)
 
 /* Auto: 8192 when every column that runs is the same graphics card of its own with 8 GiB or more (a card sold as 8 GB shows a little
    less: 7.5 counts), 4096 with 3 GiB (2.75) or more, else none - integrated and shared-memory GPUs, or memory not known, get none.
-   Only Vulkan tells "a card of its own" (gb_info.discrete); tests: SRS_TEST_GPUCMP_DISCRETE=1 */
+   Only Vulkan tells "a card of its own" (gb_info.discrete); tests (tiny mode only, as test_mib): SRS_TEST_GPUCMP_DISCRETE=1 */
 static int large_auto(cx *x)
 {
     const char *tt = getenv("SRS_TESTING"), *td = getenv("SRS_TEST_GPUCMP_DISCRETE");
-    int c, any = 0, disc = tt && !strcmp(tt, "1") && td && !strcmp(td, "1"), unknown = 0;
+    int c, any = 0, disc = x->c.tiny && tt && !strcmp(tt, "1") && td && !strcmp(td, "1"), unknown = 0;
     double low = 0;
     for (c = 0; c < x->r->ncol; c++) {
         const gpucmp_col *k = &x->r->col[c];
@@ -251,7 +253,7 @@ static int large_auto(cx *x)
         if (!k->shown || k->skip) continue;
         any = 1;
         if (k->info.discrete) disc = 1;
-        m = col_vram(k);
+        m = col_vram(x, k);
         if (m <= 0) unknown = 1;
         else if (!low || m < low) low = m;
     }
@@ -275,7 +277,7 @@ static int measure_large(cx *x, const gb_ops *ops, gb_ctx *ctx, gpucmp_col *col,
     const rowdef *d = &rows[row];
     int base = gpucmp_row_base(row), n = x->large, p = (int)x->gemm_n, vk = col->backend == GB_VULKAN;
     double es = d->prec == GP_FP16 && !vk ? 2 : 4;   /* (Vulkan keeps its FP16 inputs as float) */
-    double t = x->rep_s[base], vram = col_vram(col), avail = host_avail(), need, hneed;
+    double t = x->rep_s[base], vram = col_vram(x, col), avail = host_avail(x), need, hneed;
     char note[220];
     if (col->state[base] != CS_OK) {   /* nothing at 1024: nothing bigger (a "not available" keeps its reason) */
         if (col->state[base] == CS_NA) set_cell(col, row, CS_NA, 0, col->note[base]);
@@ -315,7 +317,7 @@ static int measure_large(cx *x, const gb_ops *ops, gb_ctx *ctx, gpucmp_col *col,
         if (rc == GBP_UNSUPPORTED) { set_cell(col, row, CS_NA, 0, ops->error(ctx)); return 0; }
         if (rc) { set_cell(col, row, CS_FAILED, 0, ops->error(ctx)); return rc == GBP_ERROR ? 0 : rc; }
         r = ops->ref_secs ? ops->ref_secs(ctx) : 0;
-        if (test_mib("SRS_TEST_GPUCMP_REF_S") >= 0) r = test_mib("SRS_TEST_GPUCMP_REF_S");   /* tests only: a made-up in-between time (seconds) */
+        if (test_mib(x, "SRS_TEST_GPUCMP_REF_S") >= 0) r = test_mib(x, "SRS_TEST_GPUCMP_REF_S");   /* tests (tiny mode) only: a made-up in-between time (s) */
         ops->release(ctx);
         t = r > 0 ? r : est;
         p = q;
