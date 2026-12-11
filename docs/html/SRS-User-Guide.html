@@ -33,7 +33,7 @@ community. (SRS is an independent project, not affiliated with SIV or its author
 <section class="doc" id="user-guide">
 <h1 id="user-guide--srs-system-information---user-guide">SRS System Information -
 User Guide</h1>
-<p>Version 3.2.0. Package <code>srs-sysinfo</code>. Programs:
+<p>Version 4.0.0. Package <code>srs-sysinfo</code>. Programs:
 <code>srs-gui</code>, <code>sysreport-search</code>,
 <code>srs-root</code>, <code>srs-sysreport</code>, and the GPU service
 <code>/usr/lib/srs/srs-burnerd</code>.</p>
@@ -3965,11 +3965,23 @@ owner's BIOS answers and Boost by core count 2026-12-07): the MSRs on
 all 16 threads, the memory controller's timings and clocks, the
 voltages, FCLK / UCLK / MCLK, the read-only EC reader (loaded, read and
 unloaded), the power, current and temperature limits and values, the
-Tctl-like index, the clock basis, and Boost by core count. Not yet: the
-other three CPU checks on a real CPU, the SoC VDDP voltage (the BIOS
-says Auto, so there is no number to compare with), per-core power and
-C0, Intel CPUs and other AMD families, and the <code>ec_sys</code> and
-MSR paths on a systemd older than 253.</li>
+Tctl-like index, the clock basis, and all four CPU checks (Boost by core
+count first, then Clock stretch &amp; frequency, V/F picture and
+Efficiency, 0 machine-check errors). Its <strong>live changes</strong>
+on the same PC: a core's CO one step toward 0 and back and several
+cores' CO set by hand; PPT, TDC, EDC and Tctl each one step lower and
+back; boost off and on; one core's highest clock 100 MHz lower and back;
+a one-step profile with <code>cpu-tune profile</code> (save, compare,
+apply); Check this CO; each read back, the start values back when the
+session ended (details in <a
+href="#user-guide--9278-the-cpu-agreement-and-limits">9.27.8</a>). Not yet: the EPP
+(the <code>performance</code> governor locks it), raising a limit, the
+Profiles tab and Back to BIOS values in the window, the automatic
+returns after a hung window, a stopped or removed service, a crash or a
+kexec, the SoC VDDP voltage (the BIOS says Auto, so there is no number
+to compare with), per-core power and C0, Intel CPUs and other AMD
+families, and the <code>ec_sys</code> and MSR paths on a systemd older
+than 253.</li>
 <li><strong>Installing and removing the packages</strong> (3.0): the
 removal steps that switch SRS's GPU service off and delete its list of
 allowed users were tried with copies of the hooks on made-up folders,
@@ -12365,15 +12377,19 @@ voltage is not confirmed (the BIOS says Auto) and keeps "(not checked on
 a real CPU yet)". All four checks have run on the same Ryzen 7 7800X3D
 (2026-12-07); the Curve Optimizer values read from the CPU matched the
 BIOS settings.</p>
-<p><strong>The live changes (4.0) have not yet been tried on a real
-CPU.</strong> The PBO limits, boost, the energy preference (EPP), the
-highest clock, a core's CO set by hand, "Check this CO" and profiles ran
-so far on made-up hardware only (a made-up SMU, PM table and kernel
-power files). The first real-CPU check is pending, and SRS's CPU writes
-are new in 4.0: check your values in the window before you rely on them.
-The CPU agreement says the same (<a
-href="#user-guide--9278-the-cpu-agreement-and-limits">9.27.8</a>). Until then, treat
-every change as a first try on your PC.</p>
+<p><strong>The live changes (4.0) on a real CPU.</strong> On the same
+Ryzen 7 7800X3D each live change ran once in its safe direction and was
+read back, and the start values came back when the session ended: a
+core's CO set by hand, the four PBO limits (each one step lower), boost,
+one core's highest clock, a profile from the command line and "Check
+this CO". The energy preference (EPP), raising a limit, the Profiles
+tab's buttons and <strong>Back to BIOS values</strong>, and the
+automatic returns (a hung window, a stopped or removed service, a crash,
+a kexec) have run on made-up hardware only (a made-up SMU, PM table and
+kernel power files). SRS's CPU writes are new in 4.0 and were checked on
+one PC: check your values in the window before you rely on them, and
+treat every change as a first try on your PC. The details are in <a
+href="#user-guide--9278-the-cpu-agreement-and-limits">9.27.8</a>.</p>
 <h4 id="user-guide--9271-monitor">9.27.1 Monitor</h4>
 <ul>
 <li><strong>The limits.</strong> Package power (PPT), current (TDC, peak
@@ -13040,15 +13056,14 @@ EPP, the highest clock and profiles. It says that lower limits slow the
 CPU, that higher ones make more heat, that SRS never raises a voltage, a
 boost clock or the scalar, that everything is back after a restart, that
 a profile is applied only when you press Apply, and that it was tested
-on one PC. SRS's own CPU-write controls have so far been checked on
-made-up hardware; the first real-CPU checks are still to come.
-<strong>An acceptance of version 1 unlocks no change at all</strong>,
-the CO Search included: you and the administrator accept the new text
-once. The administrator's acceptance lives in
-<code>/etc/srs-burner/cpu.conf</code>, a file of its own, so SRS 3.2.0
-keeps trusting its older files. The command line shows and accepts it
-with <code>sysreport-search cpu-tune agree</code> (the same agreement as
-<code>co-search agree</code>).</p>
+on one PC (a Ryzen 7 7800X3D; what was checked there is under
+<strong>Tested on one PC</strong> below). <strong>An acceptance of
+version 1 unlocks no change at all</strong>, the CO Search included: you
+and the administrator accept the new text once. The administrator's
+acceptance lives in <code>/etc/srs-burner/cpu.conf</code>, a file of its
+own, so SRS 3.2.0 keeps trusting its older files. The command line shows
+and accepts it with <code>sysreport-search cpu-tune agree</code> (the
+same agreement as <code>co-search agree</code>).</p>
 <p><strong>The bounds.</strong> Every value is checked by the service,
 never only by the window.</p>
 <ul>
@@ -13118,12 +13133,41 @@ above its start value. No write to a CPU register (MSR). No fan write.
 No boot-time apply. The tests check these on made-up hardware and in the
 source.</p>
 <p><strong>Tested on one PC.</strong> SRS's CPU writes were built and
-tested on made-up hardware. The CO read and one CO write step were
-checked on one real PC (a Ryzen 7 7800X3D). The limits, boost, EPP, the
-highest clock, manual CO, Check this CO and profiles have not yet been
-tried on a real CPU: the first real-CPU check is pending. Another CPU, a
-board or a firmware may behave differently, which is why every write is
-read back and a difference puts the start values back.</p>
+tested on made-up hardware, then checked on one real PC (a Ryzen 7
+7800X3D, BIOS limits at "Motherboard"), each step read back and every
+start value back at the end of its session:</p>
+<ul>
+<li><strong>Curve Optimizer by hand:</strong>
+<code>cpu-tune check-write co 7</code> moved core 7 from -25 to -24 and
+back, only core 7 moved, no machine-check error; several cores set at
+once on the Curve Optimizer tab were held by the session and put back at
+its end.</li>
+<li><strong>Limits:</strong> <code>cpu-tune check-write limits</code>
+lowered PPT from 1000 to 990 W, TDC and EDC from 1000 to 995 A and Tctl
+from 89 to 88 C, one at a time, read back on all four each time, then
+all back to the BIOS values; no machine-check error. Reading the limits
+from the PM table was checked too.</li>
+<li><strong>Boost and the highest clock:</strong> boost off and on
+again; core 7's highest clock from 5053 to 4953 MHz and back.</li>
+<li><strong>Profiles:</strong> <code>cpu-tune profile save</code>,
+<code>compare</code> and <code>apply --for 1</code> with a one-step plan
+(PPT 990 W).</li>
+<li><strong>Check this CO:</strong> core 7 in the window passed; the
+same two checks from the command line on cores 1, 4 and 5 passed.</li>
+<li><strong>The CO Search:</strong> its first CO write step (one core,
+one step toward 0 and back) and searches started and ended; a full
+search of all cores to a result has not run there.</li>
+</ul>
+<p><strong>Not checked on a real CPU</strong> (made-up hardware only):
+the energy preference (EPP; the <code>performance</code> governor locks
+it on that PC), raising a limit, the Profiles tab's buttons and
+<strong>Back to BIOS values</strong> in the window, and the returns that
+run without a normal end - after a hung window (no heartbeat for 20 s),
+after the service is stopped, at <code>srs-burnerd --remove</code>,
+after a crash or restart in the middle of a session, and after a kexec.
+Another CPU, a board or a firmware may behave differently, which is why
+every write is read back and a difference puts the start values
+back.</p>
 <p><strong>Words.</strong> PPT, TDC, EDC, Tctl, Tjmax, EPP, boost,
 highest clock, start values, drift and CPU profile are in the <a
 href="#glossary">glossary</a>.</p>
@@ -14788,8 +14832,10 @@ boost, EPP, the highest clock, manual CO, Check this CO and profiles
 work only on the same Zen 4 desktop Ryzen 7000 (Raphael, one CCD, all 8
 cores) as the CO Search, with the <code>ryzen_smu</code> driver; the
 kernel's power files too (only the tested family). <strong>Tested on one
-PC:</strong> these ran on made-up hardware only so far, and the first
-real-CPU check is pending (<a
+PC:</strong> each ran once in its safe direction on a Ryzen 7 7800X3D;
+the EPP, raising a limit, the Profiles tab and Back to BIOS values in
+the window, and the returns after a hung window, a stopped or removed
+service, a crash or a kexec ran on made-up hardware only (<a
 href="#user-guide--9278-the-cpu-agreement-and-limits">9.27.8</a>). Tctl can only be
 lowered from its start value, and Fmax and the PBO scalar read "not
 read": this CPU's PM table has no field SRS reads for them, so SRS has
@@ -42327,7 +42373,7 @@ same line is in the GPU Information item and on the Try a setting page
 <td><strong>GPU Service</strong></td>
 <td>SRS's GPU service (<code>srs-burnerd</code>): <em>not installed</em>
 / <em>installed, not set up (or not running)</em> / <em>srs-burnerd
-3.2.0 running (changes allowed, inside its limits)</em> / <em>...
+4.0.0 running (changes allowed, inside its limits)</em> / <em>...
 (changes locked: the agreement is not accepted)</em> / <em>... (changes
 locked: its limits file cannot be used)</em> / <em>running, but it does
 not serve this user</em> / <em>running, but not set up for any user</em>
@@ -47281,7 +47327,7 @@ window runs it in a child process to find the items that have nothing to
 show on this PC, only on Options &gt; Check now or Check daily; it never
 runs the network items or Ping.</p>
 <h3 id="cli-reference----version"><code>--version</code></h3>
-<pre><code>sysreport-search 3.2.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+<pre><code>sysreport-search 4.0.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
 Independent project, not affiliated with SIV or its author.
@@ -47406,7 +47452,7 @@ sysreport-search &#39;-save=[all]=full-report.txt&#39;
 sysreport-search &#39;-save=[all]=for-forum.txt&#39;               # identifiers masked (the default)
 sysreport-search &#39;-save=[all]=my-own-copy.txt&#39; --no-redact   # everything, for yourself</code></pre>
 <p>Output starts with a header and then each item:</p>
-<pre><code>srs-gui - System Report Search V3.2.0 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
+<pre><code>srs-gui - System Report Search V4.0.0 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
 Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and machine IDs. To keep them: add --no-redact to the -save command, or untick Menu &gt; Options &gt; Redact identifiers in the window.
 
 [cpuid]  [hardware]
@@ -47916,8 +47962,8 @@ class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--c
 <span id="cli-reference--cb16-7"><a href="#cli-reference--cb16-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-8"><a href="#cli-reference--cb16-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-9"><a href="#cli-reference--cb16-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;nvidia&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;3.2.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;3.2.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-11"><a href="#cli-reference--cb16-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.7&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.0.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-11"><a href="#cli-reference--cb16-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.9&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-12"><a href="#cli-reference--cb16-12" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-13"><a href="#cli-reference--cb16-13" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-14"><a href="#cli-reference--cb16-14" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;active_values&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
@@ -51992,14 +52038,21 @@ limit and 164 s for four: 15 s plus 15 s per limit for the change, plus
 up to 89 s for the return the service runs before it answers a safety
 stop. The end waits up to 89 s when a limit was changed (the service may
 write all four back, each read back).</p>
-<p><code>cpu-tune set-limits</code> and its siblings: the limits, boost,
-EPP, highest-clock, manual CO and profile steps have run on made-up
-hardware only so far (the made-up SMU, PM table and kernel power files
-of the test suite); the first real-CPU check is pending. <strong>Check
-this CO</strong> is a window feature (<a
-href="#user-guide--9275-curve-optimizer">User Guide 9.27.5</a>); the
-command line has <code>check-write</code> instead. Bounds, warnings and
-what SRS never does: <a
+<p><code>cpu-tune set-limits</code> and its siblings: tested on one PC.
+The automated tests use a made-up SMU, PM table and kernel power files;
+on a real Ryzen 7 7800X3D <code>check-write co</code> (core 7, -25 to
+-24 and back), <code>check-write limits</code> (PPT 1000 to 990 W, TDC
+and EDC 1000 to 995 A, Tctl 89 to 88 C, each read back, all back to the
+BIOS values), boost off and on, one core's highest clock (5053 to 4953
+MHz and back) and <code>profile save</code> / <code>compare</code> /
+<code>apply --for 1</code> (a one-step plan) ran, each read back, with
+the start values back at the end. Not checked on a real CPU: the EPP
+(the <code>performance</code> governor locked it), raising a limit, and
+the returns after a hung command (no heartbeat), a stopped or removed
+service, a crash or a kexec. <strong>Check this CO</strong> is a window
+feature (<a href="#user-guide--9275-curve-optimizer">User Guide
+9.27.5</a>); the command line has <code>check-write</code> instead.
+Bounds, warnings and what SRS never does: <a
 href="#user-guide--9278-the-cpu-agreement-and-limits">User Guide
 9.27.8</a>.</p>
 <p>Questions in the middle of a session (CoolerControl, the SMU program,
