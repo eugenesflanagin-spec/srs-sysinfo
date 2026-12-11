@@ -142,7 +142,9 @@ for be in cuda hip; do
         if [ $RC = 0 ] && no_abort; then ok "cuda compare, no NVRTC: exit 0, no NULL launch"; else bad "cuda compare, no NVRTC: rc=$RC $(tail -3 <<<"$OUT")"; fi
         for k in gemm_r fma_r copy_u4 cmp_u32 tick blas ptxload; do [ "$(count $k)" -gt 0 ] || bad "cuda compare, no NVRTC: $k never ran: $LOG"; done
         [ "$(count rtccompile)" = 0 ] && ok "cuda compare, no NVRTC: own kernels (all five) and cuBLAS rows ran from the built-in PTX" || bad "rtc used: $LOG"
-        [ "$(grep 'not available' <<<"$OUT" | grep -vc 'FP16 matrix multiply, own kernel')" = 0 ] && grep -q "not available *FP16 matrix multiply, own kernel: FP16 is measured through the GEMM library only" <<<"$OUT" \
+        # (4.1 Phase 0: the two new FP16 rows - matrix units, packed multiply-add chain - are not built for CUDA yet, so they are "not
+        # available" here too; the back-end work narrows this again)
+        [ "$(grep 'not available' <<<"$OUT" | grep -vcE 'FP16 matrix multiply, own kernel|FP16 matrix multiply, vendor library, matrix units|FP16 multiply-add chain, packed pairs')" = 0 ] && grep -q "not available *FP16 matrix multiply, own kernel: FP16 is measured through the GEMM library only" <<<"$OUT" \
             && ok "cuda compare, no NVRTC: only the FP16 own-kernel row (never offered) is not available" || bad "cuda compare, no NVRTC rows: $(grep -E 'not available|failed' <<<"$OUT" | head -5)"
         grep -q "own kernels built in (PTX), no NVRTC" <<<"$OUT" && ok "cuda compare, no NVRTC: the software line says the kernels are built in" || bad "software line: $(grep software <<<"$OUT")"
         ! grep -q "WRONG\|failed" <<<"$OUT" && ok "cuda compare, no NVRTC: nothing wrong or failed" || bad "$(grep -E 'WRONG|failed' <<<"$OUT" | head -3)"

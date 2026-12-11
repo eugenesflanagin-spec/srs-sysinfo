@@ -187,7 +187,7 @@ static int f_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
     }
     return GBP_OK;
 }
-static const gb_ops fake = { GB_VULKAN, f_av, f_list, f_open, f_close, f_prep, f_run, f_release, f_err, NULL, NULL };
+static const gb_ops fake = { GB_VULKAN, f_av, f_list, f_open, f_close, f_prep, f_run, f_release, f_err, NULL, NULL, NULL, NULL };
 const gb_ops *const gb_table[GB_N] = { &fake, &fake, &fake, &fake };
 
 static void reset(int parts, double part_ms)

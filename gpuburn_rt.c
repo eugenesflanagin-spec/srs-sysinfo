@@ -940,6 +940,7 @@ static int rt_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
     c->kind = kind; c->prec = prec; c->variant = variant; c->prep_wrong = 0; c->verified = 0; c->seed = 0; c->err[0] = 0;
     *work = 0; *maxreps = 1;
     if (c->dead) { snprintf(c->err, sizeof c->err, "the GPU stopped answering earlier in this run"); return GBP_LOST; }
+    if (variant == GV_MX) { snprintf(c->err, sizeof c->err, GB_MX_NA_LIB_FMT, r->cuda ? "cuBLASLt" : "hipBLASLt"); return GBP_UNSUPPORTED; }   /* 4.1 Phase 0: not built in yet */
     c->ready = 1;
     switch (kind) {
     case GK_GEMM: {
@@ -1154,8 +1155,8 @@ static int rt_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
     return GBP_ERROR;
 }
 
-const gb_ops gb_hip = { GB_HIP, hip_available, hip_list, hip_open, rt_close, rt_prep, rt_run, rt_release, rt_error, rt_note, rt_compare };
-const gb_ops gb_cuda = { GB_CUDA, cuda_available, cuda_list, cuda_open, rt_close, rt_prep, rt_run, rt_release, rt_error, rt_note, rt_compare };
+const gb_ops gb_hip = { GB_HIP, hip_available, hip_list, hip_open, rt_close, rt_prep, rt_run, rt_release, rt_error, rt_note, rt_compare, NULL, NULL };
+const gb_ops gb_cuda = { GB_CUDA, cuda_available, cuda_list, cuda_open, rt_close, rt_prep, rt_run, rt_release, rt_error, rt_note, rt_compare, NULL, NULL };
 
 #else   /* not 64-bit Linux */
 int gb_rt_bind_check(int cuda, char *d, size_t n) { (void)cuda; snprintf(d, n, "64-bit Linux only"); return -1; }
@@ -1163,6 +1164,6 @@ int gb_cuda_probe(gb_cuda_state *st, int recheck) { (void)recheck; memset(st, 0,
 int gb_cuda_zluda(void) { return 0; }
 static int na_av(char *h, size_t n) { if (h) snprintf(h, n, "64-bit Linux only"); return 0; }
 static int na_list(gb_info *o, int m, char *w, size_t n) { (void)o; (void)m; if (w) snprintf(w, n, "64-bit Linux only"); return -1; }
-const gb_ops gb_hip = { GB_HIP, na_av, na_list, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
-const gb_ops gb_cuda = { GB_CUDA, na_av, na_list, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const gb_ops gb_hip = { GB_HIP, na_av, na_list, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const gb_ops gb_cuda = { GB_CUDA, na_av, na_list, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 #endif

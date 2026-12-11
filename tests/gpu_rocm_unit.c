@@ -17,9 +17,9 @@
 #include <unistd.h>
 
 /* --- stand-ins for everything else bench_gpucompare.c and gpu_backend.c link against: nothing here starts a GPU --- */
-const gb_ops gb_vulkan = { GB_VULKAN, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
-const gb_ops gb_hip = { GB_HIP, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
-const gb_ops gb_cuda = { GB_CUDA, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const gb_ops gb_vulkan = { GB_VULKAN, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const gb_ops gb_hip = { GB_HIP, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const gb_ops gb_cuda = { GB_CUDA, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 int gb_cuda_zluda(void) { return 0; }   /* (gpuburn_rt.c is not linked here: no ZLUDA) */
 int gb_rt_bind_check(int cuda, char *d, size_t n) { (void)cuda; (void)d; (void)n; return -1; }
 const char *bench_build_tag(void) { return ""; }

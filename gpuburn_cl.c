@@ -595,6 +595,7 @@ static int cl_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
     c->kind = kind; c->prec = prec; c->variant = variant; c->prep_wrong = 0; c->verified = 0; c->seed = 0; c->err[0] = 0;
     *work = 0; *maxreps = 1;
     if (c->dead) { snprintf(c->err, sizeof c->err, "the GPU stopped answering earlier in this run"); return GBP_LOST; }
+    if (variant == GV_MX) { snprintf(c->err, sizeof c->err, "%s", GB_MX_NA_OPENCL); return GBP_UNSUPPORTED; }   /* 4.1 Phase 0: never the own kernel under that name */
     c->ready = 1;
     switch (kind) {
     case GK_GEMM: {
@@ -857,11 +858,11 @@ plain_xfer:
     return GBP_ERROR;
 }
 
-const gb_ops gb_opencl = { GB_OPENCL, cl_available, cl_list, cl_open, cl_close, cl_prep, cl_run, cl_release, cl_error, cl_note, cl_compare };
+const gb_ops gb_opencl = { GB_OPENCL, cl_available, cl_list, cl_open, cl_close, cl_prep, cl_run, cl_release, cl_error, cl_note, cl_compare, NULL, NULL };
 
 #else   /* not 64-bit Linux */
 int gb_cl_bind_check(char *d, size_t n) { snprintf(d, n, "64-bit Linux only"); return -1; }
 static int na_av(char *h, size_t n) { if (h) snprintf(h, n, "64-bit Linux only"); return 0; }
 static int na_list(gb_info *o, int m, char *w, size_t n) { (void)o; (void)m; if (w) snprintf(w, n, "64-bit Linux only"); return -1; }
-const gb_ops gb_opencl = { GB_OPENCL, na_av, na_list, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const gb_ops gb_opencl = { GB_OPENCL, na_av, na_list, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 #endif

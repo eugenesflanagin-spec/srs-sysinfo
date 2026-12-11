@@ -18,12 +18,40 @@
 #include <string.h>
 #include <time.h>
 
+/* (4.1: designated initializers, each entry beside its row's name. A row added to the enum needs its entry in all three tables -
+   name, unit and rows[] below: a missing one is a NULL name and a zero-filled rowdef, i.e. an FP32 own-kernel multiply) */
 const char *const gpucmp_row_name[GC_N] = {
-    "FP32 matrix multiply, own kernel", "FP32 matrix multiply, vendor library", "FP16 matrix multiply, own kernel", "FP16 matrix multiply, vendor library",
-    "FP64 matrix multiply, own kernel", "FP64 matrix multiply, vendor library", "FP32 multiply-add chain (peak)", "FP64 multiply-add chain (peak)",
-    "Video memory copy", "Upload (system to video memory)", "Download (video to system memory)", "Kernel launch round trip (lower is better)"
+    [GC_GEMM32_OWN] = "FP32 matrix multiply, own kernel", [GC_GEMM32_LIB] = "FP32 matrix multiply, vendor library",
+    [GC_GEMM16_OWN] = "FP16 matrix multiply, own kernel", [GC_GEMM16_LIB] = "FP16 matrix multiply, vendor library",
+    [GC_GEMM16_MX] = "FP16 matrix multiply, vendor library, matrix units",
+    [GC_GEMM64_OWN] = "FP64 matrix multiply, own kernel", [GC_GEMM64_LIB] = "FP64 matrix multiply, vendor library",
+    [GC_FMA32] = "FP32 multiply-add chain (peak)", [GC_FMA16] = "FP16 multiply-add chain, packed pairs (peak)", [GC_FMA64] = "FP64 multiply-add chain (peak)",
+    [GC_COPY] = "Video memory copy", [GC_UPLOAD] = "Upload (system to video memory)", [GC_DOWNLOAD] = "Download (video to system memory)",
+    [GC_LATENCY] = "Kernel launch round trip (lower is better)",
+    [GC_GEMM32_OWN_L] = "FP32 matrix multiply, own kernel, large matrices", [GC_GEMM32_LIB_L] = "FP32 matrix multiply, vendor library, large matrices",
+    [GC_GEMM16_OWN_L] = "FP16 matrix multiply, own kernel, large matrices", [GC_GEMM16_LIB_L] = "FP16 matrix multiply, vendor library, large matrices",
+    [GC_GEMM16_MX_L] = "FP16 matrix multiply, vendor library, matrix units, large matrices"
 };
-const char *const gpucmp_row_unit[GC_N] = { "GFLOPS", "GFLOPS", "GFLOPS", "GFLOPS", "GFLOPS", "GFLOPS", "GFLOPS", "GFLOPS", "GB/s", "GB/s", "GB/s", "µs" };
+const char *const gpucmp_row_unit[GC_N] = {
+    [GC_GEMM32_OWN] = "GFLOPS", [GC_GEMM32_LIB] = "GFLOPS", [GC_GEMM16_OWN] = "GFLOPS", [GC_GEMM16_LIB] = "GFLOPS", [GC_GEMM16_MX] = "GFLOPS",
+    [GC_GEMM64_OWN] = "GFLOPS", [GC_GEMM64_LIB] = "GFLOPS", [GC_FMA32] = "GFLOPS", [GC_FMA16] = "GFLOPS", [GC_FMA64] = "GFLOPS",
+    [GC_COPY] = "GB/s", [GC_UPLOAD] = "GB/s", [GC_DOWNLOAD] = "GB/s", [GC_LATENCY] = "µs",
+    [GC_GEMM32_OWN_L] = "GFLOPS", [GC_GEMM32_LIB_L] = "GFLOPS", [GC_GEMM16_OWN_L] = "GFLOPS", [GC_GEMM16_LIB_L] = "GFLOPS", [GC_GEMM16_MX_L] = "GFLOPS"
+};
+
+static const int large_base[GC_N - GC_N_BASE] = {
+    [GC_GEMM32_OWN_L - GC_N_BASE] = GC_GEMM32_OWN, [GC_GEMM32_LIB_L - GC_N_BASE] = GC_GEMM32_LIB, [GC_GEMM16_OWN_L - GC_N_BASE] = GC_GEMM16_OWN,
+    [GC_GEMM16_LIB_L - GC_N_BASE] = GC_GEMM16_LIB, [GC_GEMM16_MX_L - GC_N_BASE] = GC_GEMM16_MX
+};
+int gpucmp_row_base(int row) { return row >= GC_N_BASE && row < GC_N ? large_base[row - GC_N_BASE] : row; }
+
+const char *gpucmp_row_title(int row, double n, char *b, size_t bn)
+{
+    if (row < 0 || row >= GC_N) { snprintf(b, bn, "?"); return b; }
+    if (row < GC_N_BASE || n <= 0) snprintf(b, bn, "%s", gpucmp_row_name[row]);
+    else snprintf(b, bn, "%s, %.0f x %.0f", gpucmp_row_name[gpucmp_row_base(row)], n, n);
+    return b;
+}
 
 void gpucmp_cfg_default(gpucmp_cfg *c)
 {
@@ -59,9 +87,14 @@ static double now_s(void)
 
 typedef struct { int kind, prec, variant; } rowdef;
 static const rowdef rows[GC_N] = {
-    { GK_GEMM, GP_FP32, GV_OWN }, { GK_GEMM, GP_FP32, GV_LIB }, { GK_GEMM, GP_FP16, GV_OWN }, { GK_GEMM, GP_FP16, GV_LIB },
-    { GK_GEMM, GP_FP64, GV_OWN }, { GK_GEMM, GP_FP64, GV_LIB }, { GK_FMA, GP_FP32, GV_OWN }, { GK_FMA, GP_FP64, GV_OWN },
-    { GK_COPY, GP_FP32, GV_OWN }, { GK_UPLOAD, GP_FP32, GV_OWN }, { GK_DOWNLOAD, GP_FP32, GV_OWN }, { GK_LATENCY, GP_FP32, GV_OWN }
+    [GC_GEMM32_OWN] = { GK_GEMM, GP_FP32, GV_OWN }, [GC_GEMM32_LIB] = { GK_GEMM, GP_FP32, GV_LIB },
+    [GC_GEMM16_OWN] = { GK_GEMM, GP_FP16, GV_OWN }, [GC_GEMM16_LIB] = { GK_GEMM, GP_FP16, GV_LIB }, [GC_GEMM16_MX] = { GK_GEMM, GP_FP16, GV_MX },
+    [GC_GEMM64_OWN] = { GK_GEMM, GP_FP64, GV_OWN }, [GC_GEMM64_LIB] = { GK_GEMM, GP_FP64, GV_LIB },
+    [GC_FMA32] = { GK_FMA, GP_FP32, GV_OWN }, [GC_FMA16] = { GK_FMA, GP_FP16, GV_OWN }, [GC_FMA64] = { GK_FMA, GP_FP64, GV_OWN },
+    [GC_COPY] = { GK_COPY, GP_FP32, GV_OWN }, [GC_UPLOAD] = { GK_UPLOAD, GP_FP32, GV_OWN }, [GC_DOWNLOAD] = { GK_DOWNLOAD, GP_FP32, GV_OWN },
+    [GC_LATENCY] = { GK_LATENCY, GP_FP32, GV_OWN },
+    [GC_GEMM32_OWN_L] = { GK_GEMM, GP_FP32, GV_OWN }, [GC_GEMM32_LIB_L] = { GK_GEMM, GP_FP32, GV_LIB }, [GC_GEMM16_OWN_L] = { GK_GEMM, GP_FP16, GV_OWN },
+    [GC_GEMM16_LIB_L] = { GK_GEMM, GP_FP16, GV_LIB }, [GC_GEMM16_MX_L] = { GK_GEMM, GP_FP16, GV_MX }
 };
 
 typedef struct {
@@ -71,6 +104,7 @@ typedef struct {
     volatile int *cancel;
     int wrong, failed, stopped;
     int rocm_hip_ask;          /* 4.0: HIP would run on an RDNA4 card (from /sys) and nobody chose yet: HIP was not started at all */
+    int nrows;                 /* 4.1: the rows this run takes on: GC_N_BASE (the large-matrix pass is not built in yet: Phase 0) */
     char when[32], fail[200];
 } cx;
 
@@ -429,6 +463,7 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
     x->mem_bytes = x->c.tiny ? 1048576.0 : 256.0 * 1048576.0;
     x->lat_rounds = x->c.tiny ? 10 : 500;
     x->fma_groups = x->c.tiny ? 16 : 4096;
+    x->nrows = GC_N_BASE;
     g_stage = "Looking for the GPU back ends";
     if (build_columns(x, why ? why : x->fail, why ? wn : sizeof x->fail)) { g_stage = ""; free(x); if (!res) free(r); gpu_release(); return -1; }
     if ((rc = rocm_gate(x, why ? why : x->fail, why ? wn : sizeof x->fail))) { g_stage = ""; free(x); if (!res) free(r); gpu_release(); return rc; }
@@ -443,20 +478,20 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
             /* (fix round 5) a short line: the whole report line (with the card it names) is the column's "ROCm on RDNA4" row; a
                copy cut at 189 bytes ended in the middle of the card's name */
             snprintf(col->aborted, sizeof col->aborted, "not used: ROCm on RDNA4 was skipped by the user's choice (see the ROCm on RDNA4 line)");
-            for (row = 0; row < GC_N; row++) col->state[row] = CS_SKIPPED;
+            for (row = 0; row < x->nrows; row++) col->state[row] = CS_SKIPPED;
             continue;
         }
         ops = gb_table[col->backend];
         set_stage_text("%s: opening", col->info.label);
         if (ops->open(&ctx, &col->info, x->c.software_only, w, sizeof w)) {
             snprintf(col->aborted, sizeof col->aborted, "%.190s", w);
-            for (row = 0; row < GC_N; row++) col->state[row] = CS_FAILED;
+            for (row = 0; row < x->nrows; row++) col->state[row] = CS_FAILED;
             continue;
         }
         if (ops->compare) ops->compare(ctx);   /* the comparison's way of building, timing and copying (gpu_backend.h) */
         mem = col->info.mem_bytes;
         if (mem > 0 && x->mem_bytes * 4 > mem && !x->c.tiny) x->mem_bytes = mem / 4;
-        for (row = 0; row < GC_N; row++) {
+        for (row = 0; row < x->nrows; row++) {
             int rc2;
             if (cancel && *cancel) { x->stopped = 1; break; }
             set_stage_text("%s: %s", col->info.label, gpucmp_row_name[row]);
@@ -476,7 +511,7 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
             gpucmp_col *col = &r->col[c];
             int any = 0;
             if (!col->shown) continue;
-            for (row = 0; row < GC_N; row++) if (col->state[row] == CS_NOTRUN) { col->state[row] = CS_SKIPPED; any = 1; }
+            for (row = 0; row < x->nrows; row++) if (col->state[row] == CS_NOTRUN) { col->state[row] = CS_SKIPPED; any = 1; }
             if (any && !col->aborted[0]) snprintf(col->aborted, sizeof col->aborted, "not run: the GPU failed earlier in this run (%.150s)", x->fail);
         }
     if (cancel && *cancel) x->stopped = 1;

@@ -13,6 +13,7 @@
 #define GPU_BACKEND_H
 
 #include <stddef.h>
+#include <string.h>
 
 enum { GB_VULKAN, GB_HIP, GB_CUDA, GB_OPENCL, GB_N };
 #define GB_LISTMAX 32               /* most devices one list() call returns */
@@ -28,7 +29,15 @@ enum { GK_GEMM, GK_FMA, GK_COPY, GK_UPLOAD, GK_DOWNLOAD, GK_LATENCY,
    closing check of the load: the last pattern of every part is read back too) */
 #define GB_VRAM_CHECK_ONLY 0x40000000u
 enum { GP_FP32, GP_FP16, GP_FP64, GP_INT32 };
-enum { GV_OWN, GV_LIB, GV_FAST };           /* own kernel / vendor library (hipBLAS, cuBLAS, CLBlast) / GPU Burnin's register-blocked kernel (HIP, OpenCL) */
+/* GK_FMA takes GP_FP32, GP_FP64 and (4.1) GP_FP16: FP16 is PACKED PAIRS on every back end - 8 half2 chains per thread, values kept
+   below 64 ("& 63") so every step is exact in half precision, the sum widened to float; 64 flops per thread per step, the host
+   check of shaders/gpu/fma16.comp (16 values, mask 63). Vulkan: shaders/gpu/fma16.comp; HIP / CUDA / OpenCL: kernel fma_h2, a third
+   program built only for this test (a compiler or driver without FP16 costs only this cell: GBP_UNSUPPORTED with a reason) */
+enum { GV_OWN, GV_LIB, GV_FAST,             /* own kernel / vendor library (hipBLAS, cuBLAS, CLBlast) / GPU Burnin's register-blocked kernel (HIP, OpenCL) */
+       GV_MX };                             /* 4.1: vendor library through its matrix-unit path - hipBLASLt (HIP), cuBLASLt (CUDA; under ZLUDA it
+                                               runs on hipBLASLt): GK_GEMM, GP_FP16 only, FP16 in and out, FP32 accumulate. Loaded in prep
+                                               (after open, i.e. after the ROCm-on-RDNA4 choice), never in available() / list(). Vulkan and
+                                               OpenCL answer GBP_UNSUPPORTED with GB_MX_NA_VULKAN / GB_MX_NA_OPENCL */
 
 /* what prep returns */
 enum { GBP_OK = 0, GBP_UNSUPPORTED = 1, GBP_ERROR = -1, GBP_HUNG = -2, GBP_LOST = -3 };
@@ -49,6 +58,10 @@ typedef struct {
     int zluda;                 /* CUDA call translated to AMD by ZLUDA */
     int rocm_rdna4;            /* 4.0: ROCm on an RDNA4 (gfx12xx) card - ROCm's OpenCL platform, a HIP device, or CUDA through ZLUDA (which runs on
                                   HIP): no context or queue before the user chose (gb_rocm_*) */
+    char lib_note[320];        /* 4.1: what the library file scan (gpu_libscan.h) found about the FP16 vendor library, one plain-English line
+                                  shown under the column as "FP16 library" (GB_LIBSCAN_NO_MX_FMT ...). Filled by list() (HIP, CUDA through ZLUDA):
+                                  file reads only, no runtime call, no gate needed. "" = nothing to say: the library has matrix-unit kernels
+                                  for the card, or the scan could not tell (never a guess) */
 } gb_info;
 
 typedef struct gb_ctx gb_ctx;
@@ -83,6 +96,15 @@ typedef struct {
        end build its own kernels the tuned way (64-wide waves, the hinted text), time on the host or make its transfers as GPU
        copies. Without the call (GPU Burnin) everything is built, timed and queued exactly as before 2.6 */
     void (*compare)(gb_ctx *c);
+    /* 4.1, optional (may be NULL): the wall seconds that the reference multiply of the last successful GK_GEMM prep took - the one
+       multiply prep runs to get the result every run is checked against, from submit until it finished (host clock; its upload and its
+       check are not included). 0 = not known. The comparison's large-matrix pass reads it to decide whether the next doubling of the
+       size may be tried (bench_gpucompare.c: 8 x t x 1.5 <= GPUCMP_PIECE_MAX_S) */
+    double (*ref_secs)(gb_ctx *c);
+    /* 4.1, optional (may be NULL): how this back end made its GK_UPLOAD / GK_DOWNLOAD transfers in the comparison, one word for the history
+       line's "xfer=" key: "plain" (blocking read / write from malloc'd memory, 4.0's way), "copy" (a GPU copy from a system-memory buffer),
+       "mapped" (read / write through a mapped, pinned buffer), "fastq" (plain, on the queue without profiling). NULL or "" = not said */
+    const char *(*xfer)(gb_ctx *c);
 } gb_ops;
 
 /* Waiting for a kernel launch (HIP, CUDA, OpenCL): these have no wait with a time limit, so SRS asks "finished?" in a
@@ -188,6 +210,33 @@ const char *gb_rocm_refusal(void);
 
 /* which device of back end b is the one at PCI address pci (any back end), else -1 */
 int gb_find_by_pci(const gb_info *l, int n, const char *pci);
+
+/* ---- 4.1: texts every back end and both GPU pages share (so the window, the command line and the guide say the same) ---- */
+/* the reason in the GV_MX cell of a back end without a matrix-unit path */
+#define GB_MX_NA_VULKAN "SRS has no matrix-unit kernel for Vulkan yet"
+#define GB_MX_NA_OPENCL "OpenCL has no access to the matrix units"
+#define GB_MX_NA_LIB_FMT "%s is not installed"                       /* "hipBLASLt", "cuBLASLt" */
+/* the reason in a FP16 multiply-add cell that cannot run */
+#define GB_FMA16_NA_CL_EXT "this OpenCL driver has no FP16 (cl_khr_fp16)"
+#define GB_FMA16_NA_REFUSED_FMT "%s refused the FP16 kernel"          /* "hipRTC", "NVRTC", "the OpenCL compiler", "the CUDA driver" */
+#define GB_FMA16_NA_CUDA_SM "FP16 arithmetic needs compute capability 5.3 or newer"
+/* the note under an FP16 multiply-add row (GPU Benchmark and the comparison; shown only when an FP16 row ran). GB_FP16_NOTE_SAME_RATE when
+   gb_fp16_same_rate() says so, else GB_FP16_NOTE_PACKED */
+#define GB_FP16_NOTE_PACKED "FP16 multiply-add here works on packed pairs (two FP16 values per instruction)."
+#define GB_FP16_NOTE_SAME_RATE "FP16 multiply-add here works on packed pairs (two FP16 values per instruction). On Radeon RX 7000 and 9000 cards " \
+                               "AMD rates FP16 and FP32 vector maths the same, so about 1x the FP32 speed is normal; FP16 is faster only on " \
+                               "the card's matrix units."
+/* 1 = an AMD card of the RDNA3 / RDNA4 generations (Radeon RX 7000 / 9000), whose FP16 vector rate equals its FP32 one: gc_major from
+   gb_rocm_gc_major() (11 or 12; -1 = unknown), else the device name ("Radeon RX 7..." / "Radeon RX 9...", "gfx11..." / "gfx12...") */
+static inline int gb_fp16_same_rate(int gc_major, const char *dev_name)
+{
+    const char *p;
+    if (gc_major >= 0) return gc_major == 11 || gc_major == 12;
+    if (!dev_name) return 0;
+    if ((p = strstr(dev_name, "gfx")) && p[3] == '1' && (p[4] == '1' || p[4] == '2') && p[5] >= '0' && p[5] <= '9') return 1;
+    if ((p = strstr(dev_name, "Radeon RX ")) && (p[10] == '7' || p[10] == '9') && p[11] >= '0' && p[11] <= '9') return 1;
+    return 0;
+}
 
 /* ---- kernels that HIP, CUDA and OpenCL share (gpu_kernels.h) ---- */
 #endif

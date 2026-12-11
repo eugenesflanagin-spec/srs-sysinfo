@@ -430,6 +430,7 @@ static int vk_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
     *work = 0; *maxreps = 1;
     if (variant == GV_LIB) { snprintf(c->err, sizeof c->err, "Vulkan has no vendor library, only its own kernels"); return GBP_UNSUPPORTED; }
     if (variant == GV_FAST && kind != GK_GEMM) return GBP_UNSUPPORTED;
+    if (variant == GV_MX) { snprintf(c->err, sizeof c->err, "%s", GB_MX_NA_VULKAN); return GBP_UNSUPPORTED; }   /* 4.1: no matrix-unit kernel (cooperative matrix: 4.2) */
     if (c->g.abandoned || c->g.lost) { snprintf(c->err, sizeof c->err, "%s", c->g.err); return GBP_LOST; }
     switch (kind) {
     case GK_GEMM: rc = prep_gemm(c, prec, variant == GV_FAST, n, work, maxreps); break;
@@ -618,10 +619,10 @@ static int vk_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
     return GBP_ERROR;
 }
 
-const gb_ops gb_vulkan = { GB_VULKAN, vk_available, vk_list, vk_open, vk_close, vk_prep, vk_run, vk_release, vk_error, NULL, NULL };
+const gb_ops gb_vulkan = { GB_VULKAN, vk_available, vk_list, vk_open, vk_close, vk_prep, vk_run, vk_release, vk_error, NULL, NULL, NULL, NULL };
 
 #else
 static int na_av(char *h, size_t n) { if (h) snprintf(h, n, "Linux only"); return 0; }
 static int na_list(gb_info *o, int m, char *w, size_t n) { (void)o; (void)m; if (w) snprintf(w, n, "Linux only"); return -1; }
-const gb_ops gb_vulkan = { GB_VULKAN, na_av, na_list, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+const gb_ops gb_vulkan = { GB_VULKAN, na_av, na_list, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 #endif

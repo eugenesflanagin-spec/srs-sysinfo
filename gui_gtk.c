@@ -4397,7 +4397,7 @@ static void on_bench_run(GtkWidget *x, gpointer data)
             "%.1f s of GPU time per test and back end: up to about %.0f seconds at full GPU load.\n\n"
             "ROCm / HIP, CUDA and OpenCL start their own runtimes when it begins. An unstable GPU overclock or undervolt can "
             "crash the PC or the display driver under this load. SRS never changes clocks, voltages or fans. Stop ends the run at once.",
-            list, devname, secs, GC_N * nb * secs * 1.5 + 3);
+            list, devname, secs, GC_N_BASE * nb * secs * 1.5 + 3);
         ok = bench_test_yes() || gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_YES;
         gtk_widget_destroy(d);
         if (!ok || w->running || g_bench_busy || burn_active()) return;

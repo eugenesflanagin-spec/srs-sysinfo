@@ -7931,7 +7931,7 @@ static int cmd_gpu_compare(int argc, char **argv)
              "vendor library, multiply-add, memory copy, upload, download, launch time) through %s on %s,\n"
              "about %.1f s of GPU time per test and back end - up to about %.0f s in all, at full GPU load.\n"
              "HIP, CUDA and OpenCL start their own runtimes. An unstable GPU overclock or undervolt can crash the PC under this load.",
-             list, dev, c.seconds, GC_N * nb * c.seconds * 1.5 + 3);
+             list, dev, c.seconds, GC_N_BASE * nb * c.seconds * 1.5 + 3);
     if (!yes && !ask_start("gpu-compare", what)) return 2;
     signal(SIGINT, on_int_gpu);
     g_gpu_cancel = 0;
