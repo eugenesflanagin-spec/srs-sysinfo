@@ -34,13 +34,19 @@ echo "== build the fake GPU runtime"
 STUB=$TMP/libgpustub.so
 if gcc -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o "$STUB" "$SRC/tests/gpu_stub.c" -lm 2>"$TMP/stub.log" && [ ! -s "$TMP/stub.log" ]; then ok "gpu_stub.c built, no warnings"
 else cat "$TMP/stub.log"; bad "gpu_stub.c does not build cleanly"; exit 1; fi
+# 4.1: a copy built to stand in for hipBLASLt / cuBLASLt (the matrix-unit row). It writes its counts to its own log, and only when it was
+# loaded at all: "never loaded" = no log file, which is what the ROCm-on-RDNA4 question must leave behind until the user chose
+LTSTUB=$TMP/libgpustub.so.lt
+if gcc -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -DSTUB_LT -o "$LTSTUB" "$SRC/tests/gpu_stub.c" -lm 2>"$TMP/ltstub.log" && [ ! -s "$TMP/ltstub.log" ]; then ok "the stand-in matrix-unit library (gpu_stub.c -DSTUB_LT) built"
+else cat "$TMP/ltstub.log"; bad "the stand-in matrix-unit library does not build cleanly"; exit 1; fi
 if [ "${SRS_GPU_SOFTWARE_ONLY:-}" != "" ]; then echo "  note  SRS_GPU_SOFTWARE_ONLY is set in your environment; it is removed for these runs"; fi
 
 # 4.0 (2026-12-10): HIP devices are told RDNA4 or not from /sys (the stub's HIP device is at PCI ffff:ff:1f.7). Every run gets a
 # made-up /sys where that card is RDNA3 (GC 11), so the HIP tests below are not held back; the RDNA4 tests pass the GC 12 tree.
-mksys() {   # mksys DIR GC_MAJOR
-    local d="$1/sys/bus/pci/devices/ffff:ff:1f.7"
+mksys() {   # mksys DIR GC_MAJOR   (4.1: also a KFD topology node for the card, so the library file scan can name it: gfx1100 / gfx1200)
+    local d="$1/sys/bus/pci/devices/ffff:ff:1f.7" k="$1/sys/class/kfd/kfd/topology/nodes/1"
     mkdir -p "$d/ip_discovery/die/0/GC/0"; echo 0x1002 >"$d/vendor"; echo 0x030000 >"$d/class"; echo "$2" >"$d/ip_discovery/die/0/GC/0/major"
+    mkdir -p "$k"; printf 'location_id %d\ndomain %d\ngfx_target_version %d0000\n' $(( (0xff << 8) | (0x1f << 3) | 7 )) 0xffff "$2" >"$k/properties"
 }
 mksys "$TMP/sys-rdna3" 11; mksys "$TMP/sys-rdna4" 12
 # (fix round 3, F-1) the tested card (the stub's, ffff:ff:1f.7) is RDNA3, and an RDNA4 card sits beside it at 0000:03:00.0
@@ -54,21 +60,25 @@ run_cli() {
     while [ "$1" != -- ]; do extra+=("$1"); shift; done
     shift
     n=$((n + 1))
-    rm -f "$TMP/ld.$n".* "$TMP/stub.log.$n" "$TMP/zstub.log.$n"
-    OUT=$(env -u SRS_GPU_SOFTWARE_ONLY \
+    rm -f "$TMP/ld.$n".* "$TMP/stub.log.$n" "$TMP/zstub.log.$n" "$TMP/ltstub.log.$n"
+    OUT=$(env -u SRS_GPU_SOFTWARE_ONLY -u SRS_TEST_FILL_B -u ROCBLAS_TENSILE_LIBPATH \
         SRS_CUDA_LIB="$STUB" SRS_CUDA_RTC="$STUB" SRS_CUDA_BLAS="$STUB" SRS_HIP_LIB="$STUB" SRS_HIP_RTC="$STUB" SRS_HIP_BLAS="$STUB" \
+        SRS_HIP_BLASLT="$LTSTUB" SRS_CUDA_BLASLT="$LTSTUB" STUB_LT_LOG="$TMP/ltstub.log.$n" \
         SRS_OPENCL_LIB=/nonexistent/libOpenCL.so SRS_CLBLAST_LIB=/nonexistent/libclblast.so VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent VK_LOADER_DRIVERS_DISABLE='*' \
         DISABLE_MANGOHUD=1 STUB_LOG="$TMP/stub.log.$n" STUB_ZLUDA_LOG="$TMP/zstub.log.$n" LD_DEBUG=libs LD_DEBUG_OUTPUT="$TMP/ld.$n" SRS_TESTING=1 SRS_TEST_SYSFS_ROOT="$TMP/sys-rdna3" "${extra[@]}" \
         timeout 300 nice -n 15 "$BIN" "$@" 2>&1)
     RC=$?
     LOG=$(cat "$TMP/stub.log.$n" 2>/dev/null)
     ZLOG=$(cat "$TMP/zstub.log.$n" 2>/dev/null)   # (fix round 3, F-3) the ZLUDA-built stub's own counts
+    LTLOG=$(cat "$TMP/ltstub.log.$n" 2>/dev/null)   # 4.1: the stand-in hipBLASLt / cuBLASLt's counts ("" = it was never loaded)
+    LTLOADED=$(cat "$TMP/ld.$n".* 2>/dev/null | grep "calling init" | grep -c "$LTSTUB")
     local other
-    other=$(cat "$TMP/ld.$n".* 2>/dev/null | grep "calling init" | grep -iE 'libcuda|libnvidia|libamdhip|libhsa|librocm|libhiprtc|libnvrtc|libcublas|libhipblas|libOpenCL|libclblast|libRusticl|libpocl|zluda' | grep -v "$STUB")
+    other=$(cat "$TMP/ld.$n".* 2>/dev/null | grep "calling init" | grep -iE 'libcuda|libnvidia|libamdhip|libhsa|librocm|librocblas|libhiprtc|libnvrtc|libcublas|libhipblas|libOpenCL|libclblast|libRusticl|libpocl|zluda' | grep -v "$STUB")
     if [ -n "$other" ]; then bad "a real GPU runtime library was loaded: $other"; fi
 }
 count() { sed -n "s/^launch $1 //p;s/^$1 //p" <<<"$LOG" | head -1; }
 zcount() { local v; v=$(sed -n "s/^launch $1 //p;s/^$1 //p" <<<"$ZLOG" | head -1); echo "${v:-0}"; }   # the ZLUDA stub's count (0 when it never wrote: not even loaded)
+ltcount() { local v; v=$(sed -n "s/^$1 //p" <<<"$LTLOG" | head -1); echo "${v:-0}"; }   # 4.1: the stand-in matrix-unit library's count (0 = never loaded)
 no_abort() { ! grep -q "NULL FUNCTION HANDLE\|core dumped\|Segmentation" <<<"$OUT" && [ "$RC" != 134 ] && [ "$RC" != 139 ]; }
 
 echo "== the Vulkan loader skips NVIDIA's Vulkan driver without an NVIDIA card (3.0 RTM final fixes F1; a stand-in libvulkan that only records)"
@@ -92,11 +102,12 @@ cat > "$TMP/ptxdump.c" <<'C'
 #include <stdio.h>
 #include <string.h>
 #include "gpu_kernels_ptx.inc"
-int main(int c, char **v) { (void)c; fputs(strcmp(v[1], "64") ? gk_ptx_fp32 : gk_ptx_fp64, stdout); return 0; }
+int main(int c, char **v) { (void)c; fputs(!strcmp(v[1], "16") ? gk_ptx_fp16 : strcmp(v[1], "64") ? gk_ptx_fp32 : gk_ptx_fp64, stdout); return 0; }
 C
 if gcc -Wall -Wextra -I"$SRC" -o "$TMP/ptxdump" "$TMP/ptxdump.c" 2>"$TMP/pd.log" && [ ! -s "$TMP/pd.log" ]; then
     # what the NVRTC source declares: kernel names in order and their parameter count
-    want=$(grep -oE 'KERNEL (FAST_ATTR )?void [a-z0-9_]*\([^)]*\)' "$SRC/gpu_kernels.h" | sed -E 's/KERNEL (FAST_ATTR )?void ([a-z0-9_]*)\((.*)\)/\2 \3/' | awk '{n=split(substr($0, index($0," ")+1), a, ","); print $1, n}')
+    # (4.1: fma_h2, the FP16 chain, is a module of its own: checked below)
+    want=$(grep -oE 'KERNEL (FAST_ATTR )?void [a-z0-9_]*\([^)]*\)' "$SRC/gpu_kernels.h" | sed -E 's/KERNEL (FAST_ATTR )?void ([a-z0-9_]*)\((.*)\)/\2 \3/' | awk '{n=split(substr($0, index($0," ")+1), a, ","); print $1, n}' | grep -v '^fma_h2 ')
     for pr in 32 64; do
         "$TMP/ptxdump" $pr > "$TMP/k$pr.ptx"
         real=$([ $pr = 64 ] && echo f64 || echo f32)
@@ -115,6 +126,16 @@ if gcc -Wall -Wextra -I"$SRC" -o "$TMP/ptxdump" "$TMP/ptxdump.c" 2>"$TMP/pd.log"
         [ $pr = 64 ] && { grep -q 'fma\.rn\.f64' "$TMP/k$pr.ptx" && ok "PTX FP64: uses fma.rn.f64" || bad "PTX FP64: no fma.rn.f64"; }
     done
     grep -q 'ld\.global\.v4' "$TMP/k32.ptx" && ok "PTX: copy_u4 moves 16 bytes per load (v4)" || bad "PTX: copy_u4 not vectorised"
+    # 4.1: the FP16 multiply-add chain's own module (sm_53: FP16 arithmetic)
+    "$TMP/ptxdump" 16 > "$TMP/k16.ptx"
+    { grep -q "SRS own kernels, FP16 multiply-add chain (packed pairs)" "$TMP/k16.ptx" && sed -n 1,12p "$TMP/k16.ptx" | grep -qx '.version 6.0' && sed -n 1,12p "$TMP/k16.ptx" | grep -qx '.target sm_53' && grep -qx '.address_size 64' "$TMP/k16.ptx"; } \
+        && ok "PTX FP16: .version 6.0, .target sm_53, .address_size 64" || bad "PTX FP16 header: $(sed -n 1,12p "$TMP/k16.ptx" | grep '^\.')"
+    have=$(awk '/^\.visible \.entry /{n=$3; sub(/\(.*/, "", n); c=0; inp=1; next} inp && /\.param /{c++} inp && /^\)/{print n, c; inp=0}' "$TMP/k16.ptx")
+    [ "$have" = "fma_h2 8" ] && ok "PTX FP16: one entry, fma_h2 with 8 parameters (as the NVRTC source declares it)" || bad "PTX FP16 entries: [$have]"
+    types=$(awk '/^\.visible \.entry /{n=$3; sub(/\(.*/, "", n); inp=1; next} inp && /\.param /{printf "%s:%s ", n, $2} inp && /^\)/{inp=0}' "$TMP/k16.ptx")
+    [ "$types" = "fma_h2:.u64 fma_h2:.f32 fma_h2:.f32 fma_h2:.f32 fma_h2:.f32 fma_h2:.u32 fma_h2:.u32 fma_h2:.u32 " ] && ok "PTX FP16: parameters as fma_r's FP32 ones (pointer, four float, three u32): the FP32 launch" || bad "PTX FP16 types: $types"
+    grep -qE '^\s*(call|\.extern|\.func)' "$TMP/k16.ptx" && bad "PTX FP16 calls an outside function" || ok "PTX FP16: self-contained"
+    grep -q 'fma\.rn\.f16x2' "$TMP/k16.ptx" && ! grep -qE '^\s*fma\.rn\.f16\s' "$TMP/k16.ptx" && ok "PTX FP16: packed fma.rn.f16x2, no one-value fma.rn.f16" || bad "PTX FP16: not packed"
     # the binary carries the same text
     grep -aqF "$(sed -n '/\.entry fma_r(/,/^)/p' "$TMP/k64.ptx" | head -3 | tr -d '\n')" <(tr -d '\n' < "$BIN") && ok "the program file carries the built-in PTX" || bad "the built-in PTX is not in $BIN"
 else cat "$TMP/pd.log"; bad "gpu_kernels_ptx.inc does not compile cleanly"; fi
@@ -142,9 +163,8 @@ for be in cuda hip; do
         if [ $RC = 0 ] && no_abort; then ok "cuda compare, no NVRTC: exit 0, no NULL launch"; else bad "cuda compare, no NVRTC: rc=$RC $(tail -3 <<<"$OUT")"; fi
         for k in gemm_r fma_r copy_u4 cmp_u32 tick blas ptxload; do [ "$(count $k)" -gt 0 ] || bad "cuda compare, no NVRTC: $k never ran: $LOG"; done
         [ "$(count rtccompile)" = 0 ] && ok "cuda compare, no NVRTC: own kernels (all five) and cuBLAS rows ran from the built-in PTX" || bad "rtc used: $LOG"
-        # (4.1 Phase 0: the two new FP16 rows - matrix units, packed multiply-add chain - are not built for CUDA yet, so they are "not
-        # available" here too; the back-end work narrows this again)
-        [ "$(grep 'not available' <<<"$OUT" | grep -vcE 'FP16 matrix multiply, own kernel|FP16 matrix multiply, vendor library, matrix units|FP16 multiply-add chain, packed pairs')" = 0 ] && grep -q "not available *FP16 matrix multiply, own kernel: FP16 is measured through the GEMM library only" <<<"$OUT" \
+        # (4.1: the two new FP16 rows run here too - the chain from the built-in sm_53 PTX, the matrix units through the stand-in cuBLASLt)
+        [ "$(grep 'not available' <<<"$OUT" | grep -vc 'FP16 matrix multiply, own kernel')" = 0 ] && grep -q "not available *FP16 matrix multiply, own kernel: FP16 is measured through the GEMM library only" <<<"$OUT" \
             && ok "cuda compare, no NVRTC: only the FP16 own-kernel row (never offered) is not available" || bad "cuda compare, no NVRTC rows: $(grep -E 'not available|failed' <<<"$OUT" | head -5)"
         grep -q "own kernels built in (PTX), no NVRTC" <<<"$OUT" && ok "cuda compare, no NVRTC: the software line says the kernels are built in" || bad "software line: $(grep software <<<"$OUT")"
         ! grep -q "WRONG\|failed" <<<"$OUT" && ok "cuda compare, no NVRTC: nothing wrong or failed" || bad "$(grep -E 'WRONG|failed' <<<"$OUT" | head -3)"
@@ -558,6 +578,85 @@ run_cli "${ZENV[@]}" "${R4[@]}" "${SO[@]}" -- gpu-burn --backend cuda --seconds 
 if [ $RC = 2 ] && grep -q "no software renderer exists for HIP / CUDA" <<<"$OUT" && [ -n "$ZLOG" ] && [ "$(zcount cuinit)" = 0 ]; then ok "  ... gpu-burn --backend cuda (ZLUDA) --yes: not started, exit 2; cuinit 0"; else bad "software-only burn zluda: rc=$RC cuinit=$(zcount cuinit) $(head -3 <<<"$OUT")"; fi
 run_cli "${HIPONLY[@]}" "${R4[@]}" "${SO[@]}" -- gpu-burn --backend auto --seconds 1 --yes --allow-rocm-rdna4 </dev/null
 if [ $RC = 2 ] && [ -n "$LOG" ] && [ "$(count hipinit)" = 0 ]; then ok "  ... gpu-burn --backend auto (no Vulkan here), even with --allow-rocm-rdna4: HIP not picked, hipinit 0, exit 2"; else bad "software-only auto: rc=$RC hipinit=$(count hipinit) $(head -3 <<<"$OUT")"; fi
+
+# ---- 4.1: the FP16 multiply-add chain (packed pairs, fma_h2), the matrix-unit row (hipBLASLt / cuBLASLt), the FP16 inputs above 4096
+FMA16="FP16 multiply-add chain, packed pairs (peak)"; MX="FP16 matrix multiply, vendor library, matrix units"
+echo "== 4.1 hip, gpu-compare: the FP16 chain is built by hipRTC as its own program, the matrix-unit row runs through hipBLASLt"
+run_cli "${HIPENV[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes
+if [ $RC = 0 ] && no_abort && grep -q "^$FMA16 (GFLOPS) *[0-9]" <<<"$OUT" && grep -q "^$MX (GFLOPS) *[0-9]" <<<"$OUT" && ! grep -q "WRONG\|failed" <<<"$OUT" \
+   && [ "$(count fma_h2)" -gt 0 ] && [ "$(count rtc16)" = 1 ] && [ "$(count rtc16wave64)" = 1 ] && [ "$(count rtccompile)" = 2 ] && [ "$(ltcount ltcreate)" -ge 1 ] && [ "$(ltcount ltmatmul)" -gt 0 ]
+then ok "hip compare: \"$FMA16\" and \"$MX\" have speeds, results checked; the FP16 program is one more build (64 wide), the FP32 / FP64 builds unchanged (2)"
+else bad "hip 4.1 rows: rc=$RC rtc16=$(count rtc16) lt=$(ltcount ltcreate)/$(ltcount ltmatmul) $(grep -E 'FP16|failed|WRONG' <<<"$OUT" | head -5)"; fi
+run_cli "${HIPENV[@]}" SRS_GPU_WAVE=32 -- gpu-compare --backends hip --seconds 0.1 --yes
+[ $RC = 0 ] && [ "$(count rtc16)" = 1 ] && [ "$(count rtc16wave64)" = 0 ] && grep -q "^$FMA16 (GFLOPS) *[0-9]" <<<"$OUT" && ok "  ... SRS_GPU_WAVE=32: the FP16 program without the option too" || bad "hip FP16 wave32: rtc16=$(count rtc16) w64=$(count rtc16wave64)"
+run_cli "${HIPENV[@]}" STUB_RTC_FP16_FAIL=1 -- gpu-compare --backends hip --seconds 0.1 --yes
+if [ $RC = 0 ] && no_abort && grep -q "not available *$FMA16: hipRTC refused the FP16 kernel (the kernel did not compile: stub: the test compiler said no" <<<"$OUT" && [ "$(count fma_h2)" = 0 ] \
+   && grep -q "^FP32 multiply-add chain (peak) (GFLOPS) *[0-9]" <<<"$OUT" && grep -q "^FP64 multiply-add chain (peak) (GFLOPS) *[0-9]" <<<"$OUT" && ! grep -q "failed\|WRONG" <<<"$OUT" && [ "$(count rtc16)" = 4 ]
+then ok "hip, hipRTC refuses the FP16 text (all four tries): only that cell is \"not available\" with the reason; FP32 / FP64 chains run"
+else bad "hip FP16 refused: rc=$RC rtc16=$(count rtc16) $(grep -E 'multiply-add|failed' <<<"$OUT" | head -4)"; fi
+run_cli "${HIPENV[@]}" SRS_HIP_RTC=/nonexistent/libhiprtc.so -- gpu-compare --backends hip --seconds 0.1 --yes
+if [ $RC = 0 ] && grep -q "not available *$MX: hipBLASLt needs the runtime compiler (libhiprtc) for the error check" <<<"$OUT" && [ "$(ltcount ltmatmul)" = 0 ]
+then ok "hip, no compiler: the matrix-unit row needs the error check too (hipBLASLt not run unchecked)"; else bad "hip MX no rtc: $(grep -E 'matrix units' <<<"$OUT") lt=$(ltcount ltmatmul)"; fi
+run_cli "${HIPENV[@]}" SRS_HIP_BLASLT=/nonexistent/libhipblaslt.so -- gpu-compare --backends hip --seconds 0.1 --yes
+if [ $RC = 0 ] && grep -q "not available *$MX: hipBLASLt is not installed" <<<"$OUT" && [ -z "$LTLOG" ] && ! grep -q "failed" <<<"$OUT"
+then ok "hip, no hipBLASLt: \"hipBLASLt is not installed\" (not available, nothing failed)"; else bad "hip no Lt: $(grep 'matrix units' <<<"$OUT")"; fi
+run_cli "${HIPENV[@]}" STUB_LT_NO_ALGO=1 -- gpu-compare --backends hip --seconds 0.1 --yes
+if [ $RC = 0 ] && grep -q "not available *$MX: hipBLASLt has no algorithm for this FP16 matrix multiply on this card" <<<"$OUT" && [ "$(ltcount ltmatmul)" = 0 ] && ! grep -q "failed" <<<"$OUT"
+then ok "hip, hipBLASLt offers no algorithm: not available, never run"; else bad "hip Lt no algo: $(grep 'matrix units' <<<"$OUT")"; fi
+run_cli "${HIPENV[@]}" STUB_LT_UNSUP=1 -- gpu-compare --backends hip --seconds 0.1 --yes
+if [ $RC = 0 ] && grep -q "not available *$MX: hipBLASLt on this driver does not support this FP16 matrix multiply" <<<"$OUT" && ! grep -q "failed" <<<"$OUT"
+then ok "hip, hipBLASLt answers NOT_SUPPORTED: not available (not failed)"; else bad "hip Lt unsupported: $(grep -E 'matrix units|failed' <<<"$OUT")"; fi
+run_cli "${HIPENV[@]}" SRS_TEST_FILL_B=1 -- gpu-compare --backends hip --seconds 0.1 --yes
+if [ $RC = 0 ] && grep -q "^FP16 matrix multiply, vendor library (GFLOPS) *[0-9]" <<<"$OUT" && grep -q "^$MX (GFLOPS) *[0-9]" <<<"$OUT" && ! grep -q "WRONG\|failed" <<<"$OUT"
+then ok "hip, inputs in pattern B (gpu_fill.h, mod 17; SRS_TEST_FILL_B=1): the FP16 library and matrix-unit rows check out"; else bad "hip pattern B: $(grep -E 'FP16 matrix|WRONG|failed' <<<"$OUT" | head -4)"; fi
+
+echo "== 4.1 cuda, gpu-compare: the FP16 chain from the built-in sm_53 PTX (never NVRTC), the matrix-unit row through cuBLASLt"
+run_cli SRS_HIP_LIB=/nonexistent/libamdhip64.so -- gpu-compare --backends cuda --seconds 0.1 --yes
+if [ $RC = 0 ] && grep -q "^$FMA16 (GFLOPS) *[0-9]" <<<"$OUT" && grep -q "^$MX (GFLOPS) *[0-9]" <<<"$OUT" && [ "$(count ptxload16)" = 1 ] && [ "$(count rtc16)" = 0 ] && [ "$(ltcount ltmatmul)" -gt 0 ] && ! grep -q "WRONG\|failed" <<<"$OUT"
+then ok "cuda: both new rows have speeds; the FP16 module is the built-in PTX (ptxload16 1, NVRTC 0)"; else bad "cuda 4.1 rows: ptx16=$(count ptxload16) rtc16=$(count rtc16) lt=$(ltcount ltmatmul) $(grep -E 'FP16|failed' <<<"$OUT" | head -4)"; fi
+run_cli SRS_HIP_LIB=/nonexistent/libamdhip64.so STUB_CUDA_CC=5.0 -- gpu-compare --backends cuda --seconds 0.1 --yes
+if [ $RC = 0 ] && grep -q "not available *$FMA16: FP16 arithmetic needs compute capability 5.3 or newer (this one: 5.0)" <<<"$OUT" && [ "$(count ptxload16)" = 0 ] && ! grep -q "failed" <<<"$OUT"
+then ok "cuda, a compute capability 5.0 card: the FP16 chain is not available, the sm_53 module never loaded"; else bad "cuda cc 5.0: $(grep 'multiply-add chain, packed' <<<"$OUT") ptx16=$(count ptxload16)"; fi
+run_cli SRS_HIP_LIB=/nonexistent/libamdhip64.so STUB_PTX16_FAIL=1 -- gpu-compare --backends cuda --seconds 0.1 --yes
+if [ $RC = 0 ] && grep -q "not available *$FMA16: the CUDA driver refused the FP16 kernel (stub error (error 218))" <<<"$OUT" && [ "$(count rtc16)" = 0 ] && grep -q "^FP32 multiply-add chain (peak) (GFLOPS) *[0-9]" <<<"$OUT"
+then ok "cuda, the driver refuses the FP16 PTX: not available with its error; NVRTC is not tried for it; FP32 runs"; else bad "cuda ptx16 refused: $(grep 'multiply-add' <<<"$OUT") rtc16=$(count rtc16)"; fi
+run_cli SRS_HIP_LIB=/nonexistent/libamdhip64.so SRS_CUDA_BLASLT=/nonexistent/libcublasLt.so -- gpu-compare --backends cuda --seconds 0.1 --yes
+grep -q "not available *$MX: cuBLASLt is not installed" <<<"$OUT" && [ -z "$LTLOG" ] && ok "cuda, no cuBLASLt: \"cuBLASLt is not installed\"" || bad "cuda no Lt: $(grep 'matrix units' <<<"$OUT")"
+
+echo "== 4.1 opencl: the FP16 chain needs cl_khr_fp16; OpenCL has no matrix-unit row"
+run_cli "${CLENV[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes
+if [ $RC = 0 ] && grep -q "^$FMA16 (GFLOPS) *[0-9]" <<<"$OUT" && [ "$(count clbuild16)" = 1 ] && [ "$(count clbuild32)" = 1 ] && [ "$(count fma_h2)" -gt 0 ] && grep -q "not available *$MX: OpenCL has no access to the matrix units" <<<"$OUT" && ! grep -q "WRONG\|failed" <<<"$OUT"
+then ok "opencl: the FP16 chain runs from its own program (clbuild16 1; the FP32 build count unchanged), the matrix-unit row says OpenCL has no access"; else bad "opencl 4.1: clbuild16=$(count clbuild16) $(grep -E 'FP16|failed' <<<"$OUT" | head -4)"; fi
+run_cli "${CLENV[@]}" STUB_CL_NO_FP16=1 -- gpu-compare --backends opencl --seconds 0.1 --yes
+if [ $RC = 0 ] && grep -q "not available *$FMA16: this OpenCL driver has no FP16 (cl_khr_fp16)" <<<"$OUT" && [ "$(count clbuild16)" = 0 ] && ! grep -q "failed" <<<"$OUT"
+then ok "opencl, no cl_khr_fp16: not available with the reason, never built"; else bad "opencl no fp16: $(grep 'packed pairs' <<<"$OUT") clbuild16=$(count clbuild16)"; fi
+run_cli "${CLENV[@]}" STUB_CL_FP16_BUILD_FAIL=1 -- gpu-compare --backends opencl --seconds 0.1 --yes
+if [ $RC = 0 ] && grep -q "not available *$FMA16: the OpenCL compiler refused the FP16 kernel (OpenCL error -11)" <<<"$OUT" && grep -q "^FP32 multiply-add chain (peak) (GFLOPS) *[0-9]" <<<"$OUT" && ! grep -q "failed" <<<"$OUT"
+then ok "opencl, the compiler refuses the FP16 program: only that cell, with the error"; else bad "opencl fp16 refused: $(grep 'multiply-add' <<<"$OUT")"; fi
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" -- gpu-compare --backends opencl --seconds 0.1 --yes
+[ $RC = 0 ] && [ "$(count clwave64_16)" = 1 ] && [ "$(count clwave64)" = 1 ] && grep -q "^$FMA16 (GFLOPS) *[0-9]" <<<"$OUT" && ok "opencl ROCm: the FP16 program is built 64 wide too (its own count; the FP32 one still 1)" || bad "opencl ROCm fp16 wave64: $(count clwave64_16) $(count clwave64)"
+
+echo "== 4.1 the matrix-unit library is never loaded before the ROCm-on-RDNA4 choice (ASK / SKIP: not loaded; ALLOW: used)"
+run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes </dev/null
+if [ $RC = 2 ] && [ -z "$LTLOG" ] && [ "$LTLOADED" = 0 ] && [ "$(count hipinit)" = 0 ]; then ok "hip, no choice yet (ASK): hipBLASLt never loaded (Lt counters 0, not in the loader's trace), hipinit 0"
+else bad "hip ASK Lt: rc=$RC ltloaded=$LTLOADED lt=[$LTLOG]"; fi
+run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes --skip-rocm-rdna4 </dev/null
+[ -z "$LTLOG" ] && [ "$LTLOADED" = 0 ] && ok "  ... SKIP: not loaded either" || bad "hip SKIP Lt: ltloaded=$LTLOADED"
+run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes --allow-rocm-rdna4 </dev/null
+[ $RC = 0 ] && [ "$(ltcount ltcreate)" -ge 1 ] && grep -q "^$MX (GFLOPS) *[0-9]" <<<"$OUT" && ok "  ... ALLOW: loaded in prep and used (ltcreate $(ltcount ltcreate))" || bad "hip ALLOW Lt: rc=$RC lt=$(ltcount ltcreate)"
+run_cli "${ZENV[@]}" "${R4[@]}" -- gpu-compare --backends cuda --seconds 0.1 --yes </dev/null
+if [ $RC = 2 ] && [ -z "$LTLOG" ] && [ "$LTLOADED" = 0 ] && [ "$(zcount cuinit)" = 0 ]; then ok "CUDA through ZLUDA, ASK: cuBLASLt never loaded, cuinit 0"; else bad "zluda ASK Lt: rc=$RC ltloaded=$LTLOADED"; fi
+run_cli "${ZENV[@]}" "${R4[@]}" -- gpu-compare --backends cuda --seconds 0.1 --yes --allow-rocm-rdna4 </dev/null
+[ $RC = 0 ] && [ "$(ltcount ltmatmul)" -gt 0 ] && grep -q "^$FMA16 (GFLOPS) *[0-9]" <<<"$OUT" && ok "  ... ALLOW: ZLUDA's cuBLASLt (stand-in) runs the matrix-unit row, the sm_53 FP16 chain runs" || bad "zluda ALLOW 4.1: rc=$RC lt=$(ltcount ltmatmul)"
+
+echo "== 4.1 the FP16 library file scan under the HIP column (the stub's folder is the \"rocBLAS\" folder; a fallback-only index for gfx1100)"
+mkdir -p "$TMP/rocblas/library"
+printf 'solutions:\n- name: Cijk_Ailk_Bljk_HB_GB_MT64x64x8_SN_FMA_MIAV0_TT4_4_WG16_16_1\n' >"$TMP/rocblas/library/TensileLibrary_Type_HH_Contraction_l_Ailk_Bljk_Cijk_Dijk_fallback_gfx1100.dat"
+run_cli "${HIPENV[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes
+if grep -q "FP16 library" <<<"$OUT"; then
+    tr '\n' ' ' <<<"$OUT" | tr -s ' ' | grep -q "rocBLAS has no matrix-unit kernels for gfx1100 (only generic fallback kernels)" && ok "the HIP column carries the line (gfx1100 from the made-up /sys)" || bad "lib note: $(grep -A1 'FP16 library' <<<"$OUT")"
+else echo "  skip  the comparison does not show gb_info.lib_note yet (agent 3's part); the scan itself: make test-rocm (gpu-libscan-unit)"; fi
+rm -rf "$TMP/rocblas"
 
 echo "== the GUI's ROCm pre-check is bounded (4.0, a FAKE runtime: a stalled OpenCL enumeration must not freeze the window)"
 if [ -x "$GUIBIN" ]; then

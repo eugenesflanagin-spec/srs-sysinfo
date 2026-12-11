@@ -11,6 +11,7 @@
 #endif
 #include "gpu_backend.h"
 #include "gpu_kernels.h"
+#include "gpu_fill.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -274,6 +275,11 @@ struct gb_ctx {
     void *host, *ha, *hb;
     int verified;
     char err[240];
+    /* 4.1 */
+    int has_fp16;               /* the device lists cl_khr_fp16 */
+    cl_h prog_h2, k_h2;         /* the FP16 multiply-add chain's own program (fma_h2), NULL until used */
+    int xfer_n, xfer_copies;    /* uploads / downloads run in this column, and how many of them as GPU copies (gb_ops.xfer) */
+    double ref_s;               /* gb_ops.ref_secs: wall seconds of the last GK_GEMM prep's reference multiply, 0 = not known */
 };
 
 static void seterr(gb_ctx *c, int e, const char *what) { snprintf(c->err, sizeof c->err, "%s failed (OpenCL error %d)", what, e); }
@@ -304,6 +310,7 @@ static int cl_open(gb_ctx **cp, const gb_info *d, int so, char *why, size_t wn)
         a->GetDeviceInfo(c->dev, 0x1032, sizeof fp, &fp, NULL);
         a->GetDeviceInfo(c->dev, 0x1030, sizeof ext - 1, ext, NULL);
         c->has_fp64 = fp != 0 || strstr(ext, "cl_khr_fp64") != NULL;
+        c->has_fp16 = strstr(ext, "cl_khr_fp16") != NULL;   /* 4.1: the FP16 multiply-add chain */
     }
     c->ctx = a->CreateContext(NULL, 1, &c->dev, NULL, NULL, &e);
     if (!c->ctx || e) { snprintf(why, wn, "could not open the OpenCL device (error %d)", e); free(c); return -1; }
@@ -338,6 +345,8 @@ static void cl_close(gb_ctx *c)
         cl_h *k[] = { &c->k_gemm, &c->k_fma, &c->k_copy, &c->k_cmp, &c->k_tick, &c->k_gemmb };
         for (i = 0; i < 6; i++) if (*k[i]) c->a->ReleaseKernel(*k[i]);
         for (i = 0; i < 2; i++) if (c->prog[i]) c->a->ReleaseProgram(c->prog[i]);
+        if (c->k_h2) c->a->ReleaseKernel(c->k_h2);
+        if (c->prog_h2) c->a->ReleaseProgram(c->prog_h2);
         if (c->qfast) c->a->ReleaseQueue(c->qfast);
         c->a->ReleaseQueue(c->q);
         c->a->ReleaseContext(c->ctx);
@@ -426,6 +435,47 @@ static int build(gb_ctx *c, int fp64)
 out:
     free(src);
     return rc;
+}
+
+/* 4.1: the FP16 multiply-add chain (fma_h2, gpu_kernels.h), a program of its own, built only for that test: a device without
+   cl_khr_fp16 or a compiler that refuses it costs only that cell (GBP_UNSUPPORTED with the reason). On AMD's ROCm OpenCL, for the
+   comparison, 64 wide like the FP32 kernels (the option and the loop hint tried independently, gk_try); elsewhere one try */
+static int build_h2(gb_ctx *c)
+{
+    cl_api *a = c->a;
+    char *src = NULL, last[200] = "";
+    const char *sp;
+    int e = 0, t, opt = 0, plain = !c->compare, tuned = c->compare && c->is_amd, w64 = tuned && gk_want_wave64();
+    if (c->k_h2) return GBP_OK;
+    if (!c->has_fp16) { snprintf(c->err, sizeof c->err, "%s", GB_FMA16_NA_CL_EXT); return GBP_UNSUPPORTED; }
+    for (t = 0; !c->prog_h2 && (tuned ? gk_try(t, w64, &opt, &plain) : t == 0); t++) {
+        free(src);
+        if (!(src = gk_source_h2(GKD_OPENCL, plain))) { snprintf(c->err, sizeof c->err, "out of memory"); return GBP_ERROR; }
+        sp = src;
+        e = 0;
+        c->prog_h2 = a->CreateProgram(c->ctx, 1, &sp, NULL, &e);
+        if (!c->prog_h2 || e) { seterr(c, e, "creating the FP16 program"); c->prog_h2 = NULL; free(src); return GBP_ERROR; }
+        if ((e = a->BuildProgram(c->prog_h2, 1, &c->dev, opt ? "-Wf," GK_WAVE64_OPT : "", NULL, NULL))) {
+            char log[300] = "";
+            size_t ll;
+            if (a->GetBuildInfo(c->prog_h2, c->dev, 0x1183, sizeof log - 1, log, NULL)) log[0] = 0;
+            log[sizeof log - 1] = 0;
+            for (ll = strlen(log); ll && (log[ll - 1] == '\n' || log[ll - 1] == ' ' || log[ll - 1] == '\r'); ll--) log[ll - 1] = 0;
+            snprintf(last, sizeof last, "OpenCL error %d%s%.150s", e, log[0] ? ": " : "", log);   /* the last, plainest try's */
+            a->ReleaseProgram(c->prog_h2);
+            c->prog_h2 = NULL;
+        }
+    }
+    free(src);
+    if (!c->prog_h2) {
+        char w[60];
+        snprintf(w, sizeof w, GB_FMA16_NA_REFUSED_FMT, "the OpenCL compiler");
+        snprintf(c->err, sizeof c->err, "%s (%.170s)", w, last);
+        return GBP_UNSUPPORTED;
+    }
+    c->k_h2 = a->CreateKernel(c->prog_h2, "fma_h2", &e);
+    if (!c->k_h2 || e) { if (c->k_h2) a->ReleaseKernel(c->k_h2); c->k_h2 = NULL; seterr(c, e, "finding the FP16 kernel"); return GBP_ERROR; }
+    return GBP_OK;
 }
 
 static int mk(gb_ctx *c, cl_h *m, size_t n)
@@ -542,17 +592,6 @@ static double mget(const void *m, size_t i, size_t es)
     return (double)((const float *)m)[i];
 }
 
-static void fill_mat(void *m, size_t n, size_t es, int which)
-{
-    size_t i, k;
-    for (i = 0; i < n; i++)
-        for (k = 0; k < n; k++) {
-            int v = ((i * 5 + k * 3 + (size_t)which) % 7) < 3;
-            if (es == 8) ((double *)m)[i * n + k] = v;
-            else if (es == 2) ((uint16_t *)m)[i * n + k] = v ? 0x3C00 : 0;
-            else ((float *)m)[i * n + k] = (float)v;
-        }
-}
 
 /* one GEMM into dst; ev (may be NULL) receives its event */
 static int gemm_once(gb_ctx *c, cl_h dst, cl_h *ev)
@@ -595,7 +634,8 @@ static int cl_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
     c->kind = kind; c->prec = prec; c->variant = variant; c->prep_wrong = 0; c->verified = 0; c->seed = 0; c->err[0] = 0;
     *work = 0; *maxreps = 1;
     if (c->dead) { snprintf(c->err, sizeof c->err, "the GPU stopped answering earlier in this run"); return GBP_LOST; }
-    if (variant == GV_MX) { snprintf(c->err, sizeof c->err, "%s", GB_MX_NA_OPENCL); return GBP_UNSUPPORTED; }   /* 4.1 Phase 0: never the own kernel under that name */
+    if (variant == GV_MX) { snprintf(c->err, sizeof c->err, "%s", GB_MX_NA_OPENCL); return GBP_UNSUPPORTED; }   /* 4.1: never the own kernel under that name */
+    c->ref_s = 0;
     c->ready = 1;
     switch (kind) {
     case GK_GEMM: {
@@ -613,19 +653,23 @@ static int cl_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
         if (variant == GV_FAST) { n = n / 64 * 64; if (n < 64) n = 64; }
         n = n / 16 * 16;
         if (n < 16) n = 16;
-        if (prec == GP_FP16 && n > 2048) n = 2048;
+        if (prec == GP_FP16 && n > GK_FILL_FP16_MAX) n = GK_FILL_FP16_MAX;   /* 4.1: was 2048 (gpu_fill.h: exact up to 8192) */
         bytes = n * n * es;
         c->n = n; c->es = es; c->bytes = bytes;
         if ((rc = mk(c, &c->ba, bytes)) || (rc = mk(c, &c->bb, bytes)) || (rc = mk(c, &c->bc, bytes)) || (rc = mk(c, &c->bref, bytes)) || (rc = mk(c, &c->bcnt, 64))) break;
         c->ha = malloc(bytes); c->hb = malloc(bytes); c->host = malloc(bytes);
         if (!c->ha || !c->hb || !c->host) { snprintf(c->err, sizeof c->err, "out of memory"); rc = GBP_ERROR; break; }
-        fill_mat(c->ha, n, es, 0);
-        fill_mat(c->hb, n, es, 1);
+        gk_fill(c->ha, n, es, 0);   /* 4.1: gpu_fill.h (pattern A up to 4096, B above: FP16 stays exact) */
+        gk_fill(c->hb, n, es, 1);
         if ((rc = wr(c, c->ba, c->ha, bytes)) || (rc = wr(c, c->bb, c->hb, bytes))) break;
-        if ((rc = gemm_once(c, c->bref, &ev))) break;
-        rc = span(c, ev, ev, &s);
-        rel_ev(c, ev);
-        if (rc) break;
+        {
+            double t0 = now_s();   /* 4.1: the reference multiply's wall time, submit to finished (gb_ops.ref_secs) */
+            if ((rc = gemm_once(c, c->bref, &ev))) break;
+            rc = span(c, ev, ev, &s);
+            rel_ev(c, ev);
+            if (rc) break;
+            c->ref_s = now_s() - t0;
+        }
         if ((rc = rd(c, c->host, c->bref, bytes))) break;
         for (t = 0; t < 64; t++) {   /* the first result is the reference: check a spread of its entries on the host */
             size_t row = (size_t)t * 2654435761u % n, q = (size_t)t * 40503u % n;
@@ -640,16 +684,16 @@ static int cl_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
     }
     case GK_FMA: {
         int fp64 = prec == GP_FP64;
-        if (prec != GP_FP32 && prec != GP_FP64) { rc = GBP_UNSUPPORTED; break; }
+        if (prec != GP_FP32 && prec != GP_FP64 && prec != GP_FP16) { rc = GBP_UNSUPPORTED; break; }
         if (variant != GV_OWN) { rc = GBP_UNSUPPORTED; break; }
         if (fp64 && !c->has_fp64) { snprintf(c->err, sizeof c->err, "this OpenCL driver has no FP64 (double precision)"); rc = GBP_UNSUPPORTED; break; }
-        if ((rc = build(c, fp64))) break;
+        if ((rc = prec == GP_FP16 ? build_h2(c) : build(c, fp64))) break;   /* 4.1: FP16 = packed pairs, its own program */
         c->gx = (unsigned)(n ? n : 1024);
         c->nthreads = (size_t)c->gx * 64;
         if ((rc = mk(c, &c->ba, c->nthreads * (fp64 ? 8 : 4)))) break;
-        c->host = malloc(c->nthreads * (fp64 ? 8 : 4));
+        c->host = malloc(c->nthreads * (fp64 ? 8 : 4));   /* FP16: one float per thread */
         if (!c->host) { snprintf(c->err, sizeof c->err, "out of memory"); rc = GBP_ERROR; break; }
-        *work = 32.0 * (double)c->nthreads;
+        *work = (prec == GP_FP16 ? 64.0 : 32.0) * (double)c->nthreads;
         *maxreps = 1u << 22;
         rc = GBP_OK;
         break;
@@ -753,22 +797,23 @@ static int cl_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
         unsigned seed = ++c->seed, nn = (unsigned)c->nthreads, g, k;
         float mf[4] = { 2.0f, 1.0f, 0.5f, -0.5f };
         double md[4] = { 2.0, 1.0, 0.5, -0.5 };
-        cl_h ev = NULL;
+        cl_h ev = NULL, kf = c->prec == GP_FP16 ? c->k_h2 : c->k_fma;   /* 4.1: fma_h2 takes the FP32 arguments, its own check */
         size_t as = fp64 ? 8 : 4;
+        uint32_t nv = c->prec == GP_FP16 ? 16 : 8, mask = c->prec == GP_FP16 ? 63 : 255;
         int e = 0;
-        e |= setarg(c, c->k_fma, 0, sizeof(cl_h), &c->ba);
-        for (i = 0; i < 4; i++) e |= setarg(c, c->k_fma, 1 + i, as, fp64 ? (const void *)&md[i] : (const void *)&mf[i]);
-        e |= setarg(c, c->k_fma, 5, sizeof reps, &reps) | setarg(c, c->k_fma, 6, sizeof seed, &seed) | setarg(c, c->k_fma, 7, sizeof nn, &nn);
+        e |= setarg(c, kf, 0, sizeof(cl_h), &c->ba);
+        for (i = 0; i < 4; i++) e |= setarg(c, kf, 1 + i, as, fp64 ? (const void *)&md[i] : (const void *)&mf[i]);
+        e |= setarg(c, kf, 5, sizeof reps, &reps) | setarg(c, kf, 6, sizeof seed, &seed) | setarg(c, kf, 7, sizeof nn, &nn);
         if (e) return GBP_ERROR;
         c->t0 = now_s();
-        if ((rc = enq(c, c->k_fma, (size_t)c->gx * 64, 1, 64, 1, &ev)) || (rc = span(c, ev, ev, secs))) { rel_ev(c, ev); return rc; }
+        if ((rc = enq(c, kf, (size_t)c->gx * 64, 1, 64, 1, &ev)) || (rc = span(c, ev, ev, secs))) { rel_ev(c, ev); return rc; }
         rel_ev(c, ev);
         if ((rc = rd(c, c->host, c->ba, c->nthreads * as))) return rc;
         for (g = 0; g < nn; g++) {
             uint32_t sum = 0;
-            static const uint32_t km[8] = { 1, 3, 5, 7, 11, 13, 17, 19 };
+            static const uint32_t km[16] = { 1, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53 };   /* as gpuburn_vk.c's k_mul */
             double got = fp64 ? ((const double *)c->host)[g] : (double)((const float *)c->host)[g];
-            for (k = 0; k < 8; k++) sum += (k ? g * km[k] + k : g + seed) & 255u;
+            for (k = 0; k < nv; k++) sum += (k ? g * km[k] + k : g + seed) & mask;
             if (got != (double)sum) (*wrong)++;
         }
         return GBP_OK;
@@ -812,6 +857,7 @@ static int cl_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
             rel_ev(c, ev);
             if (rc) return rc;
             c->xfer_pinned = 1;
+            c->xfer_n++; c->xfer_copies++;
             if (!c->verified) {   /* once per workload, through the other path (a blocking read): what arrived is what was sent */
                 c->verified = 1;
                 if ((rc = rd(c, c->ha, c->kind == GK_UPLOAD ? c->ba : c->bh, c->bytes))) return rc;
@@ -823,6 +869,7 @@ plain_xfer:
         t0 = now_s();
         for (i = 0; i < reps; i++) if ((rc = c->kind == GK_UPLOAD ? wr(c, c->ba, c->host, c->bytes) : rd(c, c->ha, c->ba, c->bytes))) return rc;
         *secs = now_s() - t0;
+        c->xfer_n++;
         if (!c->verified) {
             c->verified = 1;
             if (c->kind == GK_UPLOAD && (rc = rd(c, c->ha, c->ba, c->bytes))) return rc;
@@ -858,7 +905,14 @@ plain_xfer:
     return GBP_ERROR;
 }
 
-const gb_ops gb_opencl = { GB_OPENCL, cl_available, cl_list, cl_open, cl_close, cl_prep, cl_run, cl_release, cl_error, cl_note, cl_compare, NULL, NULL };
+/* 4.1: gb_ops.ref_secs / .xfer. Transfers: "copy" when every upload / download of this column was a GPU copy through the system-memory
+   buffer (Rusticl, see cl_prep), "plain" when they were blocking read / write from malloc'd memory (every other driver - ROCm's too:
+   its 4.0 way, unchanged, since the 2026-12-11 quiet-PC run measured it at 98-99 % of Vulkan), "" before any ran. A column where the
+   driver refused the copy part of the time counts as "plain" (it was not all copies) */
+static double cl_ref_secs(gb_ctx *c) { return c->ref_s; }
+static const char *cl_xfer(gb_ctx *c) { return !c->xfer_n ? "" : c->xfer_copies == c->xfer_n ? "copy" : "plain"; }
+
+const gb_ops gb_opencl = { GB_OPENCL, cl_available, cl_list, cl_open, cl_close, cl_prep, cl_run, cl_release, cl_error, cl_note, cl_compare, cl_ref_secs, cl_xfer };
 
 #else   /* not 64-bit Linux */
 int gb_cl_bind_check(char *d, size_t n) { snprintf(d, n, "64-bit Linux only"); return -1; }

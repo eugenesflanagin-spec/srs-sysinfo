@@ -20,6 +20,8 @@
 #endif
 #include "gpu_backend.h"
 #include "gpu_kernels.h"
+#include "gpu_fill.h"
+#include "gpu_libscan.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -442,6 +444,98 @@ int gb_rt_bind_check(int cuda, char *detail, size_t dn)
     return 0;
 }
 
+/* ---------------------------------------------------------------- 4.1: the matrix-unit library (GV_MX)
+   hipBLASLt (HIP) / cuBLASLt (CUDA; ZLUDA's runs on hipBLASLt). Loaded ONLY by rt_prep of a GV_MX workload - after open(), so after the
+   ROCm-on-RDNA4 choice - never by available(), list() or the bind checks (gb_rt_bind_check, gb_cuda_probe): those run before the choice.
+   Every symbol is needed for the row, none for the back end: a missing library or symbol makes only that cell "not available".
+   The call values are the installed headers' (no guess):
+     hipBLASLt 1.5 (/opt/rocm/include/hipblaslt/hipblaslt.h, hipblas-common.h, hip/library_types.h): HIPBLAS_COMPUTE_32F = 2,
+       HIP_R_16F = 2, HIP_R_32F = 0, HIPBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES = 1 (uint64_t), HIPBLAS_STATUS_NOT_SUPPORTED = 7;
+       hipblasLtMatmulAlgo_t = { uint8_t data[16]; size_t max_workspace_bytes; } (24 bytes), hipblasLtMatmulHeuristicResult_t = 56 bytes
+       (algo, size_t workspaceSize, hipblasStatus_t state, float wavesCount, int reserved[4]) - checked with offsetof against the header.
+     cuBLASLt: no NVIDIA header on this PC (no CUDA toolkit; it must not be installed next to ZLUDA); the values are those of ZLUDA
+       v7-preview.23's cuda_types (generated from NVIDIA's cublasLt.h / cublas_api.h / library_types.h): CUBLAS_COMPUTE_32F = 68,
+       CUDA_R_16F = 2, CUDA_R_32F = 0, CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES = 1, CUBLAS_STATUS_NOT_SUPPORTED = 15;
+       cublasLtMatmulAlgo_t = { uint64_t data[8]; } (64 bytes), cublasLtMatmulHeuristicResult_t = 96 bytes (same fields after it).
+   Matrix layouts: column-major, one n x n FP16 layout for A, B, C and D; no transpose (both default to N); FP32 accumulate, alpha /
+   beta FP32. Row-major C = A * B is column-major C' = B' * A': B is passed first, as for hipblasHgemm (gemm_once). */
+typedef struct { uint8_t data[16]; size_t max_ws; } lt_algo_hip;
+typedef struct { lt_algo_hip algo; size_t ws; int state; float waves; int reserved[4]; } lt_heur_hip;
+typedef struct { uint64_t data[8]; } lt_algo_cu;
+typedef struct { lt_algo_cu algo; size_t ws; int state; float waves; int reserved[4]; } lt_heur_cu;
+_Static_assert(sizeof(lt_algo_hip) == 24 && sizeof(lt_heur_hip) == 56 && offsetof(lt_heur_hip, ws) == 24 && offsetof(lt_heur_hip, state) == 32,
+               "hipblasLtMatmulHeuristicResult_t layout (hipblaslt.h)");
+_Static_assert(sizeof(lt_algo_cu) == 64 && sizeof(lt_heur_cu) == 96 && offsetof(lt_heur_cu, ws) == 64, "cublasLtMatmulHeuristicResult_t layout");
+#define LT_COMPUTE_32F(cuda) ((cuda) ? 68 : 2)
+#define LT_R_16F 2
+#define LT_R_32F 0
+#define LT_PREF_MAX_WORKSPACE 1
+#define LT_NOT_SUPPORTED(cuda) ((cuda) ? 15 : 7)
+#define LT_WORKSPACE ((uint64_t)32 << 20)   /* the most workspace the library may ask for (32 MiB) */
+
+typedef struct {
+    int tried, ok;
+    void *lib;
+    char path[PATH_MAX], why[160];
+    int (*Create)(void **);
+    int (*Destroy)(void *);
+    int (*DescCreate)(void **, int, int);
+    int (*DescDestroy)(void *);
+    int (*LayoutCreate)(void **, int, uint64_t, uint64_t, int64_t);
+    int (*LayoutDestroy)(void *);
+    int (*PrefCreate)(void **);
+    int (*PrefDestroy)(void *);
+    int (*PrefSet)(void *, int, const void *, size_t);
+    int (*Heuristic)(void *, void *, void *, void *, void *, void *, void *, int, void *, int *);
+    int (*Matmul)(void *, void *, const void *, const void *, void *, const void *, void *, const void *, const void *, void *, void *, void *,
+                  const void *, void *, size_t, void *);
+} lt_api;
+static lt_api g_lt[2];   /* [0] hipBLASLt, [1] cuBLASLt */
+
+/* under g_bind_mu; the runtime is bound (rt_open). Tests (SRS_TESTING=1) and the software-only mode load only the file SRS_HIP_BLASLT /
+   SRS_CUDA_BLASLT names (one that does not exist = "not installed"); CUDA's library goes through cu_load like libcublas (ZLUDA's on a
+   PC without an NVIDIA card) */
+static int lt_bind_once(int cuda)
+{
+    lt_api *l = &g_lt[cuda];
+    const char *env = getenv(cuda ? "SRS_CUDA_BLASLT" : "SRS_HIP_BLASLT"), *tm = getenv("SRS_TESTING"), *only[2] = { NULL, NULL };
+    const char *const hip_lt[] = { "libhipblaslt.so.1", "libhipblaslt.so", "/opt/rocm/lib/libhipblaslt.so.1", "/opt/rocm/lib/libhipblaslt.so", NULL };
+    static const char *const cu_lt[] = { "libcublasLt.so.13", "libcublasLt.so.12", "libcublasLt.so.11", "libcublasLt.so", NULL };
+    int test_only = (tm && !strcmp(tm, "1")) || gb_software_only(0);
+    char refused[PATH_MAX] = "";
+    const char *miss = NULL;
+    if (l->tried) return l->ok;
+    l->tried = 1;
+    if (env && *env) { only[0] = env; l->lib = open_one(only, l->path, sizeof l->path); }
+    else if (cuda) l->lib = cu_load(cu_lt, test_only, l->path, sizeof l->path, refused, sizeof refused);
+    else if (!test_only) l->lib = open_one(hip_lt, l->path, sizeof l->path);
+    if (!l->lib) { snprintf(l->why, sizeof l->why, GB_MX_NA_LIB_FMT, cuda ? "cuBLASLt" : "hipBLASLt"); return 0; }
+#define LSYM(field, hn, cn) do { if (!(*(void **)&l->field = dlsym(l->lib, cuda ? (cn) : (hn))) && !miss) miss = cuda ? (cn) : (hn); } while (0)
+    LSYM(Create, "hipblasLtCreate", "cublasLtCreate");
+    LSYM(Destroy, "hipblasLtDestroy", "cublasLtDestroy");
+    LSYM(DescCreate, "hipblasLtMatmulDescCreate", "cublasLtMatmulDescCreate");
+    LSYM(DescDestroy, "hipblasLtMatmulDescDestroy", "cublasLtMatmulDescDestroy");
+    LSYM(LayoutCreate, "hipblasLtMatrixLayoutCreate", "cublasLtMatrixLayoutCreate");
+    LSYM(LayoutDestroy, "hipblasLtMatrixLayoutDestroy", "cublasLtMatrixLayoutDestroy");
+    LSYM(PrefCreate, "hipblasLtMatmulPreferenceCreate", "cublasLtMatmulPreferenceCreate");
+    LSYM(PrefDestroy, "hipblasLtMatmulPreferenceDestroy", "cublasLtMatmulPreferenceDestroy");
+    LSYM(PrefSet, "hipblasLtMatmulPreferenceSetAttribute", "cublasLtMatmulPreferenceSetAttribute");
+    LSYM(Heuristic, "hipblasLtMatmulAlgoGetHeuristic", "cublasLtMatmulAlgoGetHeuristic");
+    LSYM(Matmul, "hipblasLtMatmul", "cublasLtMatmul");
+#undef LSYM
+    if (miss) { snprintf(l->why, sizeof l->why, "%s (%.100s) lacks %.40s", cuda ? "cuBLASLt" : "hipBLASLt", l->path, miss); return 0; }
+    l->ok = 1;
+    return 1;
+}
+static int lt_bind(int cuda)
+{
+    int ok;
+    pthread_mutex_lock(&g_bind_mu);
+    ok = lt_bind_once(cuda);
+    pthread_mutex_unlock(&g_bind_mu);
+    return ok;
+}
+
 /* the NVIDIA CUDA toolkit question (cuda_toolkit.c): is libcuda there, is it ZLUDA, is NVRTC there and which version.
    dlopen / dlsym and nvrtcVersion only (a plain function of the compiler library): never starts a GPU runtime (no cuInit),
    the same as available(). In the test mode (SRS_GPU_SOFTWARE_ONLY=1) it loads nothing unless SRS_CUDA_LIB names the
@@ -576,6 +670,16 @@ static int rt_list_x(int cuda, gb_info *out, int max, char *why, size_t wn)
         if (!cuda || r->zluda) o->rocm_rdna4 = any_r4 || gb_rocm_hip_rdna4(o->pci, o->device);
         o->has_lib = r->have_blas;
         o->fp16 = o->fp64 = 1;
+        /* 4.1: does the FP16 vendor-library row's library have matrix-unit kernels for this card? Told from its kernel files alone
+           (gpu_libscan.h: file reads, no runtime call, hipBLASLt never loaded here). HIP's hipBLAS and ZLUDA's cuBLAS both run on rocBLAS:
+           its folder is the one of the rocBLAS the loaded GEMM library pulled in (under ZLUDA libcublas is in /usr/lib, rocBLAS in
+           /opt/rocm/lib), found through a rocBLAS function (rocblas-auxiliary.h) */
+        if ((!cuda || r->zluda) && r->have_blas) {
+            void *rb = dlsym(r->blas, "rocblas_create_handle");
+            char dir[PATH_MAX], gfx[32];
+            if (rb && !gb_libscan_dir_of(rb, dir, sizeof dir) && !gb_libscan_gfx(gb_rocm_sysfs_root(), o->pci, gfx, sizeof gfx))
+                gb_libscan_note(cuda ? "rocBLAS (under ZLUDA's cuBLAS)" : "rocBLAS", dir, dir, gfx, o->lib_note, sizeof o->lib_note);
+        }
         snprintf(o->runtime, sizeof o->runtime, "%s %s (driver %s)%s%s", cuda ? "CUDA" : "HIP", vr, vd,
                  r->zluda ? ", translated to AMD by ZLUDA" : "",
                  cuda ? (r->have_rtc ? "; own kernels built in (PTX), NVRTC as fallback" : "; own kernels built in (PTX), no NVRTC")
@@ -627,6 +731,12 @@ struct gb_ctx {
     int compare;                /* opened by the GPU Compute comparison (gb_ops.compare): the tuned builds, the launch wait without sleep */
     int tune[2];                /* how module [fp64] was built for the comparison (HIP): GKT_* bits (gpu_kernels.h), 0 otherwise */
     char err[240], refused[160], note[480];   /* refused: what the compiler said the first time it refused a tuned build */
+    /* 4.1 */
+    void *mod_h2, *fn_h2;       /* the FP16 multiply-add chain's own module (fma_h2: HIP hipRTC, CUDA the built-in sm_53 PTX); NULL until used */
+    void *lt, *lt_desc, *lt_lay, *lt_pref, *lt_ws;   /* the matrix-unit row (GV_MX): the library's handle, descriptors and workspace */
+    size_t lt_ws_bytes;
+    union { lt_heur_hip h; lt_heur_cu c; unsigned char pad[256]; } lt_res;   /* the algorithm the library picked (its own layout) */
+    double ref_s;               /* gb_ops.ref_secs: wall seconds of the last GK_GEMM prep's reference multiply, 0 = not known */
 };
 
 static void seterr(gb_ctx *c, int e, const char *what)
@@ -686,11 +796,20 @@ static void rt_release(gb_ctx *c)
     if (!c->dead) {
         void **p[] = { &c->a, &c->b, &c->c, &c->ref, &c->cnt };
         size_t i;
+        lt_api *l = &g_lt[r->cuda ? 1 : 0];
         for (i = 0; i < sizeof p / sizeof *p; i++) if (*p[i]) r->Free(*p[i]);
         if (c->blas) r->BlasDestroy(c->blas);
+        /* 4.1: the matrix-unit library's objects (made only after it bound, so its functions are there) */
+        if (c->lt_ws) r->Free(c->lt_ws);
+        if (c->lt_pref) l->PrefDestroy(c->lt_pref);
+        if (c->lt_lay) l->LayoutDestroy(c->lt_lay);
+        if (c->lt_desc) l->DescDestroy(c->lt_desc);
+        if (c->lt) l->Destroy(c->lt);
     }
     c->a = c->b = c->c = c->ref = c->cnt = NULL;
     c->blas = NULL;
+    c->lt = c->lt_desc = c->lt_lay = c->lt_pref = c->lt_ws = NULL;
+    c->lt_ws_bytes = 0;
     free(c->ha); free(c->hb); free(c->host);
     c->ha = c->hb = c->host = NULL;
     c->ready = 0;
@@ -703,6 +822,7 @@ static void rt_close(gb_ctx *c)
     rt_release(c);
     if (!c->dead) {   /* a hung GPU may still be using these: leave them */
         for (i = 0; i < 2; i++) if (c->mod[i]) c->r->ModuleUnload(c->mod[i]);
+        if (c->mod_h2) c->r->ModuleUnload(c->mod_h2);
         if (c->ev0) c->r->EventDestroy(c->ev0);
         if (c->ev1) c->r->EventDestroy(c->ev1);
         if (c->cuctx) c->r->CtxDestroy(c->cuctx);
@@ -715,7 +835,7 @@ static const char *rt_error(gb_ctx *c) { return c->err; }
 /* ---------------------------------------------------------------- own kernels */
 /* compile the kernel text with hipRTC / NVRTC and load it. plain = 1: the text without the compiler hints (gpu_kernels.h);
    wave64 = 1: ask AMD's compiler for 64-wide waves. On failure c->err says why and *mod stays NULL */
-static int rtc_build(gb_ctx *c, int fp64, int plain, int wave64, void **mod, const char *ptxerr)
+static int rtc_build(gb_ctx *c, int fp64, int plain, int wave64, void **mod, const char *ptxerr, int h2)
 {
     rt_api *r = c->r;
     char *src = NULL, *code = NULL, *log = NULL;
@@ -724,7 +844,7 @@ static int rtc_build(gb_ctx *c, int fp64, int plain, int wave64, void **mod, con
     size_t sz = 0, ls = 0;
     int e, rc = GBP_ERROR;
     *mod = NULL;
-    if (!(src = gk_source(GKD_CUDA_HIP, fp64, plain))) { snprintf(c->err, sizeof c->err, "out of memory"); return GBP_ERROR; }
+    if (!(src = h2 ? gk_source_h2(GKD_CUDA_HIP, plain) : gk_source(GKD_CUDA_HIP, fp64, plain))) { snprintf(c->err, sizeof c->err, "out of memory"); return GBP_ERROR; }
     if ((e = r->RtcCreate(&prog, src, "srs_kernels.cu", 0, NULL, NULL))) { seterr(c, e, "kernel compiler"); goto out; }
     if ((e = r->RtcCompile(prog, wave64 ? 1 : 0, wave64 ? opts : NULL))) {
         r->RtcLogSize(prog, &ls);
@@ -767,7 +887,7 @@ static int build_module(gb_ctx *c, int fp64)
                           "see Options > NVIDIA CUDA toolkit", ptxerr);
             return GBP_UNSUPPORTED;
         }
-        if (rtc_build(c, fp64, 0, 0, &mod, ptxerr)) goto out;   /* no hint in the text is for NVRTC (no __AMDGCN__), no option */
+        if (rtc_build(c, fp64, 0, 0, &mod, ptxerr, 0)) goto out;   /* no hint in the text is for NVRTC (no __AMDGCN__), no option */
     } else {
         /* HIP, for the GPU Compute comparison: the FP32 kernels are built for 64-wide waves, as the Vulkan driver builds
            its compute shaders (gpu_kernels.h, GK_WAVE64_OPT), and from the hinted text. Not FP64 (limited by the hardware's
@@ -776,10 +896,10 @@ static int build_module(gb_ctx *c, int fp64)
            Every other caller (GPU Burnin): the plain text, no option, one try - exactly the build before 2.6. */
         int w64 = c->compare && !fp64 && c->variant != GV_FAST && gk_want_wave64(), t, opt = 0, plain = 1;
         if (!r->have_rtc) { snprintf(c->err, sizeof c->err, "the runtime compiler (libhiprtc) is not installed, so the own kernels cannot be built"); return GBP_UNSUPPORTED; }
-        if (!c->compare) { if (rtc_build(c, fp64, 1, 0, &mod, ptxerr)) goto out; }
+        if (!c->compare) { if (rtc_build(c, fp64, 1, 0, &mod, ptxerr, 0)) goto out; }
         else {
             for (t = 0; !mod && gk_try(t, w64, &opt, &plain); t++)
-                if (rtc_build(c, fp64, plain, opt, &mod, ptxerr) && !c->refused[0]) snprintf(c->refused, sizeof c->refused, "%.150s", c->err);
+                if (rtc_build(c, fp64, plain, opt, &mod, ptxerr, 0) && !c->refused[0]) snprintf(c->refused, sizeof c->refused, "%.150s", c->err);
             if (!mod) goto out;
             tune = gk_tune_bits(w64, opt, plain);
             c->err[0] = 0;   /* what an earlier try said is not this context's last error */
@@ -804,6 +924,87 @@ out:
     }
     if (mod) r->ModuleUnload(mod);
     return rc;
+}
+
+/* 4.1: the FP16 multiply-add chain (fma_h2, gpu_kernels.h), a module of its own, so a compiler or driver without FP16 costs only that
+   cell (GBP_UNSUPPORTED with the reason). CUDA: the built-in PTX for sm_53 only (NVRTC is never given this text), and only on a device
+   of compute capability 5.3 or newer when the driver says which (cuDeviceGetAttribute, looked up here: optional). HIP: hipRTC, for the
+   comparison 64 wide like the FP32 kernels (the option and the loop hint tried independently, gk_try) */
+static int build_h2(gb_ctx *c)
+{
+    rt_api *r = c->r;
+    void *mod = NULL, *f = NULL;
+    char eb[160], last[160];
+    int e;
+    if (c->fn_h2) return GBP_OK;
+    if (r->cuda) {
+        int (*attr)(int *, int, int) = NULL;
+        int dev = c->dev, mj = -1, mn = -1;
+        *(void **)&attr = dlsym(r->lib, "cuDeviceGetAttribute");   /* 75 / 76 = CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR / _MINOR */
+        if (r->DeviceGet) r->DeviceGet(&dev, c->dev);
+        if (attr && !attr(&mj, 75, dev) && !attr(&mn, 76, dev) && mj >= 0 && (mj < 5 || (mj == 5 && mn < 3))) {
+            snprintf(c->err, sizeof c->err, "%s (this one: %d.%d)", GB_FMA16_NA_CUDA_SM, mj, mn);
+            return GBP_UNSUPPORTED;
+        }
+        if ((e = r->ModuleLoadData(&mod, gk_ptx_fp16))) {
+            char w[60];
+            snprintf(w, sizeof w, GB_FMA16_NA_REFUSED_FMT, "the CUDA driver");
+            snprintf(c->err, sizeof c->err, "%s (%.150s)", w, err_text(r, e, eb, sizeof eb));
+            return GBP_UNSUPPORTED;
+        }
+    } else {
+        int w64 = c->compare && gk_want_wave64(), t, opt = 0, plain = !c->compare;
+        if (!r->have_rtc) { snprintf(c->err, sizeof c->err, "the runtime compiler (libhiprtc) is not installed, so the own kernels cannot be built"); return GBP_UNSUPPORTED; }
+        if (!c->compare) rtc_build(c, 0, 1, 0, &mod, "", 1);
+        else for (t = 0; !mod && gk_try(t, w64, &opt, &plain); t++) rtc_build(c, 0, plain, opt, &mod, "", 1);
+        if (!mod) {   /* what the compiler said to the last, plainest try (no option, no hint) */
+            char w[60];
+            snprintf(w, sizeof w, GB_FMA16_NA_REFUSED_FMT, "hipRTC");
+            snprintf(last, sizeof last, "%.150s", c->err);
+            snprintf(c->err, sizeof c->err, "%s (%.170s)", w, last);
+            return GBP_UNSUPPORTED;
+        }
+        c->err[0] = 0;
+    }
+    if ((e = r->ModuleGetFunction(&f, mod, "fma_h2")) || !f) {
+        if (e) seterr(c, e, "finding the FP16 kernel"); else snprintf(c->err, sizeof c->err, "the GPU runtime returned no kernel (internal error)");
+        r->ModuleUnload(mod);
+        return GBP_ERROR;
+    }
+    c->mod_h2 = mod;
+    c->fn_h2 = f;
+    return GBP_OK;
+}
+
+static int dmalloc(gb_ctx *c, void **p, size_t n);
+
+/* 4.1: the matrix-unit row's library objects for the prepared n x n FP16 matrices (GV_MX): handle, an FP32-accumulate descriptor, one
+   FP16 layout, a preference with LT_WORKSPACE, the library's first choice of algorithm and its workspace. GBP_UNSUPPORTED when the
+   library offers nothing for this case (or says NOT_SUPPORTED) */
+static int lt_setup(gb_ctx *c)
+{
+    rt_api *r = c->r;
+    lt_api *l = &g_lt[r->cuda ? 1 : 0];
+    const char *nm = r->cuda ? "cuBLASLt" : "hipBLASLt";
+    uint64_t ws = LT_WORKSPACE;
+    int e, got = 0, st;
+    size_t need;
+    if ((e = l->Create(&c->lt)) || !c->lt) { c->lt = NULL; snprintf(c->err, sizeof c->err, "starting %s failed (status %d)", nm, e); return e == LT_NOT_SUPPORTED(r->cuda) ? GBP_UNSUPPORTED : GBP_ERROR; }
+    if ((e = l->DescCreate(&c->lt_desc, LT_COMPUTE_32F(r->cuda), LT_R_32F)) || (e = l->LayoutCreate(&c->lt_lay, LT_R_16F, c->n, c->n, (int64_t)c->n)) ||
+        (e = l->PrefCreate(&c->lt_pref)) || (e = l->PrefSet(c->lt_pref, LT_PREF_MAX_WORKSPACE, &ws, sizeof ws))) {
+        snprintf(c->err, sizeof c->err, "%s refused the FP16 matrix multiply set-up (status %d)", nm, e);
+        return e == LT_NOT_SUPPORTED(r->cuda) ? GBP_UNSUPPORTED : GBP_ERROR;
+    }
+    memset(&c->lt_res, 0, sizeof c->lt_res);
+    e = l->Heuristic(c->lt, c->lt_desc, c->lt_lay, c->lt_lay, c->lt_lay, c->lt_lay, c->lt_pref, 1, &c->lt_res, &got);
+    st = r->cuda ? c->lt_res.c.state : c->lt_res.h.state;
+    if (e && e != LT_NOT_SUPPORTED(r->cuda)) { snprintf(c->err, sizeof c->err, "%s could not pick an algorithm (status %d)", nm, e); return GBP_ERROR; }
+    if (e || got < 1 || st) { snprintf(c->err, sizeof c->err, "%s has no algorithm for this FP16 matrix multiply on this card", nm); return GBP_UNSUPPORTED; }
+    need = r->cuda ? c->lt_res.c.ws : c->lt_res.h.ws;
+    if (need > LT_WORKSPACE) need = LT_WORKSPACE;
+    if (need && dmalloc(c, &c->lt_ws, need)) return GBP_ERROR;
+    c->lt_ws_bytes = need;
+    return GBP_OK;
 }
 
 /* what the comparison shows under the column (gb_ops.note) */
@@ -882,17 +1083,6 @@ static double mget(const void *m, size_t i, size_t es)
     return (double)((const float *)m)[i];
 }
 
-static void fill_mat(void *m, size_t n, size_t es, int which)
-{
-    size_t i, k;
-    for (i = 0; i < n; i++)
-        for (k = 0; k < n; k++) {
-            int v = ((i * 5 + k * 3 + (size_t)which) % 7) < 3;
-            if (es == 8) ((double *)m)[i * n + k] = v;
-            else if (es == 2) ((uint16_t *)m)[i * n + k] = v ? 0x3C00 : 0;
-            else ((float *)m)[i * n + k] = (float)v;
-        }
-}
 
 /* one GEMM of the prepared matrices into dst */
 static int gemm_once(gb_ctx *c, void *dst)
@@ -914,6 +1104,17 @@ static int gemm_once(gb_ctx *c, void *dst)
             return GBP_UNSUPPORTED;
         }
         if (e) { seterr(c, e, "the GEMM library"); return GBP_ERROR; }
+        return GBP_OK;
+    } else if (c->variant == GV_MX) {   /* 4.1: hipBLASLt / cuBLASLt, FP16 in and out, FP32 accumulate; B first (see lt_setup) */
+        lt_api *l = &g_lt[r->cuda ? 1 : 0];
+        const float f1 = 1.0f, f0 = 0.0f;
+        const void *algo = r->cuda ? (const void *)&c->lt_res.c.algo : (const void *)&c->lt_res.h.algo;
+        e = l->Matmul(c->lt, c->lt_desc, &f1, c->b, c->lt_lay, c->a, c->lt_lay, &f0, dst, c->lt_lay, dst, c->lt_lay, algo, c->lt_ws, c->lt_ws_bytes, NULL);
+        if (e == LT_NOT_SUPPORTED(r->cuda)) {
+            snprintf(c->err, sizeof c->err, "%s on this driver does not support this FP16 matrix multiply", r->cuda ? (r->zluda ? "cuBLASLt (ZLUDA)" : "cuBLASLt") : "hipBLASLt");
+            return GBP_UNSUPPORTED;
+        }
+        if (e) { snprintf(c->err, sizeof c->err, "the matrix-unit library (%s) failed (status %d)", r->cuda ? "cuBLASLt" : "hipBLASLt", e); return GBP_ERROR; }
         return GBP_OK;
     } else if (c->variant == GV_FAST) {
         void *args[4] = { &c->a, &c->b, &dst, &n };
@@ -940,7 +1141,7 @@ static int rt_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
     c->kind = kind; c->prec = prec; c->variant = variant; c->prep_wrong = 0; c->verified = 0; c->seed = 0; c->err[0] = 0;
     *work = 0; *maxreps = 1;
     if (c->dead) { snprintf(c->err, sizeof c->err, "the GPU stopped answering earlier in this run"); return GBP_LOST; }
-    if (variant == GV_MX) { snprintf(c->err, sizeof c->err, GB_MX_NA_LIB_FMT, r->cuda ? "cuBLASLt" : "hipBLASLt"); return GBP_UNSUPPORTED; }   /* 4.1 Phase 0: not built in yet */
+    c->ref_s = 0;
     c->ready = 1;
     switch (kind) {
     case GK_GEMM: {
@@ -948,38 +1149,44 @@ static int rt_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
         int t;
         if (prec == GP_INT32) { rc = GBP_UNSUPPORTED; break; }
         if (variant == GV_OWN && prec == GP_FP16) { snprintf(c->err, sizeof c->err, "FP16 is measured through the GEMM library only"); rc = GBP_UNSUPPORTED; break; }
+        /* 4.1: the matrix-unit library (hipBLASLt / cuBLASLt), FP16 only, loaded here - after open, so after the ROCm-on-RDNA4 choice */
+        if (variant == GV_MX && prec != GP_FP16) { snprintf(c->err, sizeof c->err, "the matrix-unit row is FP16 only"); rc = GBP_UNSUPPORTED; break; }
+        if (variant == GV_MX && !lt_bind(r->cuda)) { snprintf(c->err, sizeof c->err, "%s", g_lt[r->cuda ? 1 : 0].why); rc = GBP_UNSUPPORTED; break; }
         if (variant == GV_FAST && ((!r->cuda && !r->have_rtc) || (prec != GP_FP32 && prec != GP_FP64))) {
             snprintf(c->err, sizeof c->err, "the register-blocked kernel is for FP32 and FP64 only"); rc = GBP_UNSUPPORTED; break;
         }
         if (variant == GV_LIB && !r->have_blas) { snprintf(c->err, sizeof c->err, "%s is not installed", r->cuda ? "cuBLAS" : "hipBLAS"); rc = GBP_UNSUPPORTED; break; }
         /* the error check (cmp_u32) is one of our own kernels, so the library variant needs the module too
            (CUDA has it built in; HIP has to compile it) */
-        if (variant == GV_LIB && !r->cuda && !r->have_rtc) {
-            snprintf(c->err, sizeof c->err, "%s needs the runtime compiler (%s) for the error check, and it is not installed", r->cuda ? "cuBLAS" : "hipBLAS", r->cuda ? "libnvrtc" : "libhiprtc");
+        if ((variant == GV_LIB || variant == GV_MX) && !r->cuda && !r->have_rtc) {
+            snprintf(c->err, sizeof c->err, "%s needs the runtime compiler (%s) for the error check, and it is not installed",
+                     variant == GV_MX ? (r->cuda ? "cuBLASLt" : "hipBLASLt") : r->cuda ? "cuBLAS" : "hipBLAS", r->cuda ? "libnvrtc" : "libhiprtc");
             rc = GBP_UNSUPPORTED; break;
         }
-        if ((rc = build_module(c, variant != GV_LIB && prec == GP_FP64))) break;
+        if ((rc = build_module(c, variant != GV_LIB && variant != GV_MX && prec == GP_FP64))) break;
         if (variant == GV_FAST && !c->fn_gemmb[prec == GP_FP64]) {
             snprintf(c->err, sizeof c->err, "the register-blocked kernel did not load"); rc = GBP_UNSUPPORTED; break;
         }
         if (variant == GV_FAST) { n = n / 64 * 64; if (n < 64) n = 64; }
         n = n / 16 * 16;
         if (n < 16) n = 16;
-        if (prec == GP_FP16 && n > 2048) n = 2048;
+        if (prec == GP_FP16 && n > GK_FILL_FP16_MAX) n = GK_FILL_FP16_MAX;   /* 4.1: was 2048 (gpu_fill.h: exact up to 8192) */
         bytes = n * n * es;
         c->n = n; c->es = es; c->bytes = bytes;
         if ((rc = dmalloc(c, &c->a, bytes)) || (rc = dmalloc(c, &c->b, bytes)) || (rc = dmalloc(c, &c->c, bytes)) ||
             (rc = dmalloc(c, &c->ref, bytes)) || (rc = dmalloc(c, &c->cnt, 64))) break;
         if (variant == GV_LIB && (e = r->BlasCreate(&c->blas))) { seterr(c, e, "starting the GEMM library"); rc = GBP_ERROR; break; }
+        if (variant == GV_MX && (rc = lt_setup(c))) break;
         c->ha = malloc(bytes); c->hb = malloc(bytes); c->host = malloc(bytes);
         if (!c->ha || !c->hb || !c->host) { snprintf(c->err, sizeof c->err, "out of memory"); rc = GBP_ERROR; break; }
-        fill_mat(c->ha, n, es, 0);
-        fill_mat(c->hb, n, es, 1);
+        gk_fill(c->ha, n, es, 0);   /* 4.1: gpu_fill.h (pattern A up to 4096, B above: FP16 stays exact) */
+        gk_fill(c->hb, n, es, 1);
         if ((e = r->HtoD(c->a, c->ha, bytes)) || (e = r->HtoD(c->b, c->hb, bytes))) { seterr(c, e, "copying the matrices"); rc = GBP_ERROR; break; }
-        if ((rc = gemm_once(c, c->ref)) || (rc = timed_begin(c))) break;
         {
-            double s;
+            double s, t0 = now_s();   /* 4.1: the reference multiply's wall time, submit to finished (gb_ops.ref_secs) */
+            if ((rc = gemm_once(c, c->ref)) || (rc = timed_begin(c))) break;
             if ((rc = timed_end(c, &s))) break;
+            c->ref_s = now_s() - t0;
         }
         if ((e = r->DtoH(c->host, c->ref, bytes))) { seterr(c, e, "reading the first result"); rc = GBP_ERROR; break; }
         for (t = 0; t < 64; t++) {   /* the first result is the reference: check a spread of its entries on the host */
@@ -995,15 +1202,15 @@ static int rt_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
     }
     case GK_FMA: {
         int fp64 = prec == GP_FP64;
-        if (prec != GP_FP32 && prec != GP_FP64) { rc = GBP_UNSUPPORTED; break; }
+        if (prec != GP_FP32 && prec != GP_FP64 && prec != GP_FP16) { rc = GBP_UNSUPPORTED; break; }
         if (variant != GV_OWN) { snprintf(c->err, sizeof c->err, "no library variant for plain multiply-add"); rc = GBP_UNSUPPORTED; break; }
-        if ((rc = build_module(c, fp64))) break;
+        if ((rc = prec == GP_FP16 ? build_h2(c) : build_module(c, fp64))) break;   /* 4.1: FP16 = packed pairs, its own module */
         c->gx = (int)(n ? n : 1024);
         c->nthreads = (size_t)c->gx * 64;
-        if ((rc = dmalloc(c, &c->a, c->nthreads * (fp64 ? 8 : 4)))) break;
+        if ((rc = dmalloc(c, &c->a, c->nthreads * (fp64 ? 8 : 4)))) break;   /* FP16: one float per thread */
         c->host = malloc(c->nthreads * (fp64 ? 8 : 4));
         if (!c->host) { snprintf(c->err, sizeof c->err, "out of memory"); rc = GBP_ERROR; break; }
-        *work = 32.0 * (double)c->nthreads;
+        *work = (prec == GP_FP16 ? 64.0 : 32.0) * (double)c->nthreads;
         *maxreps = 1u << 22;
         rc = GBP_OK;
         break;
@@ -1091,13 +1298,14 @@ static int rt_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
         double md[4] = { 2.0, 1.0, 0.5, -0.5 };
         void *args[8] = { &c->a, fp64 ? (void *)&md[0] : (void *)&mf[0], fp64 ? (void *)&md[1] : (void *)&mf[1], fp64 ? (void *)&md[2] : (void *)&mf[2],
                           fp64 ? (void *)&md[3] : (void *)&mf[3], &reps, &seed, &nn };
-        if ((rc = timed_begin(c)) || (rc = launch(c, c->fn_fma[fp64], (unsigned)c->gx, 1, 64, 1, args)) || (rc = timed_end(c, secs))) return rc;
+        int h2 = c->prec == GP_FP16;   /* 4.1: fma_h2 takes the FP32 arguments (float multipliers), its own check */
+        if ((rc = timed_begin(c)) || (rc = launch(c, h2 ? c->fn_h2 : c->fn_fma[fp64], (unsigned)c->gx, 1, 64, 1, args)) || (rc = timed_end(c, secs))) return rc;
         if ((e = r->DtoH(c->host, c->a, c->nthreads * (fp64 ? 8 : 4)))) { seterr(c, e, "reading the results"); return GBP_ERROR; }
         for (g = 0; g < nn; g++) {
-            uint32_t sum = 0;
-            static const uint32_t km[8] = { 1, 3, 5, 7, 11, 13, 17, 19 };
+            uint32_t sum = 0, nv = h2 ? 16 : 8, mask = h2 ? 63 : 255;
+            static const uint32_t km[16] = { 1, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53 };   /* as gpuburn_vk.c's k_mul */
             double got = fp64 ? ((const double *)c->host)[g] : (double)((const float *)c->host)[g];
-            for (k = 0; k < 8; k++) sum += (k ? g * km[k] + k : g + seed) & 255u;
+            for (k = 0; k < nv; k++) sum += (k ? g * km[k] + k : g + seed) & mask;
             if (got != (double)sum) (*wrong)++;
         }
         return GBP_OK;
@@ -1155,8 +1363,12 @@ static int rt_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
     return GBP_ERROR;
 }
 
-const gb_ops gb_hip = { GB_HIP, hip_available, hip_list, hip_open, rt_close, rt_prep, rt_run, rt_release, rt_error, rt_note, rt_compare, NULL, NULL };
-const gb_ops gb_cuda = { GB_CUDA, cuda_available, cuda_list, cuda_open, rt_close, rt_prep, rt_run, rt_release, rt_error, rt_note, rt_compare, NULL, NULL };
+/* 4.1: gb_ops.ref_secs / .xfer - HIP and CUDA always copy with blocking hipMemcpyHtoD / DtoH (cuMemcpy...) from malloc'd memory */
+static double rt_ref_secs(gb_ctx *c) { return c->ref_s; }
+static const char *rt_xfer(gb_ctx *c) { (void)c; return "plain"; }
+
+const gb_ops gb_hip = { GB_HIP, hip_available, hip_list, hip_open, rt_close, rt_prep, rt_run, rt_release, rt_error, rt_note, rt_compare, rt_ref_secs, rt_xfer };
+const gb_ops gb_cuda = { GB_CUDA, cuda_available, cuda_list, cuda_open, rt_close, rt_prep, rt_run, rt_release, rt_error, rt_note, rt_compare, rt_ref_secs, rt_xfer };
 
 #else   /* not 64-bit Linux */
 int gb_rt_bind_check(int cuda, char *d, size_t n) { (void)cuda; snprintf(d, n, "64-bit Linux only"); return -1; }

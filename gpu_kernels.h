@@ -207,6 +207,62 @@ static const char gk_body_fast[] =
     "    for (i = 0; i < 4; i++) for (j = 0; j < 4; j++) C[(long)(row0 + ty + 16 * i) * n + col0 + tx + 16 * j] = acc[i][j];\n"
     "}\n";
 
+/* 4.1: the FP16 multiply-add chain of the GPU Compute comparison (GK_FMA, GP_FP16; gpu_backend.h), the same work as the Vulkan shader
+   shaders/gpu/fma16.comp: 8 PACKED PAIRS of FP16 values (16 values) per thread, a -> 2a + 1 -> (2a + 1) / 2 - 1/2 = a with every value
+   below 64 ("& 63"), so every step is exact in half precision; the sum widened to float (one float out per thread). 64 flops per thread
+   per loop step (8 pairs x 2 multiply-adds x 2 values x 2 flops). The host check is the Vulkan one: value k of thread g starts at
+   (k ? g * k_mul[k] + k : g + seed) & 63, k_mul = 1, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, and the chain gives it back.
+   The parameters have the shape of fma_r with REAL = float (pointer, four floats, three unsigned): no half-precision argument, so the
+   launch is the FP32 one. Its own program (gk_source_h2): a compiler or driver without FP16 costs only this cell.
+     OpenCL  half2 + fma() (cl_khr_fp16)
+     HIP     clang's _Float16 vector of 2 + __builtin_elementwise_fma (no hip_fp16.h needed)
+     PTX     the same text through clang for .target sm_53 (fma.rn.f16x2 needs it): gpu_kernels_ptx.inc's gk_ptx_fp16
+   NVRTC (CUDA's fallback compiler) is never given this text: CUDA's FP16 chain is the built-in PTX or nothing.
+   tools/gpu-isa-check.sh compiles the HIP and OpenCL text for gfx1201 without a GPU and checks for v_pk_fma_f16. */
+static const char gk_h2_cl[] =
+    "#pragma OPENCL EXTENSION cl_khr_fp16 : enable\n"
+    "typedef half2 H2;\ntypedef float2 F2;\n"
+    "#define H2V(x, y) ((half2)((half)(x), (half)(y)))\n#define H2S(f) ((half2)((half)(f)))\n"
+    "#define H2FMA(a, b, c) fma(a, b, c)\n#define H2F(a) convert_float2(a)\n";
+static const char gk_h2_clang[] =
+    "typedef _Float16 H2 __attribute__((ext_vector_type(2)));\ntypedef float F2 __attribute__((ext_vector_type(2)));\n"
+    "#define H2V(x, y) (H2){ (_Float16)(x), (_Float16)(y) }\n#define H2S(f) (H2){ (_Float16)(f), (_Float16)(f) }\n"
+    "#define H2FMA(a, b, c) __builtin_elementwise_fma(a, b, c)\n#define H2F(a) __builtin_convertvector(a, F2)\n";
+static const char gk_body_h2[] =
+    "#if !defined(GK_PLAIN) && (defined(__AMDGCN__) || defined(GK_PTX))\n#define H2_UNROLL _Pragma(\"unroll 4\")\n#else\n#define H2_UNROLL\n#endif\n"
+    "KERNEL void fma_h2(GLOBAL float *o, float m1f, float c1f, float m2f, float c2f, unsigned iters, unsigned seed, unsigned n)\n"
+    "{\n"
+    "    unsigned g = GID_X, i;\n"
+    "    H2 m1 = H2S(m1f), c1 = H2S(c1f), m2 = H2S(m2f), c2 = H2S(c2f);\n"
+    "    H2 a0 = H2V((g + seed) & 63u, (g * 3u + 1u) & 63u), a1 = H2V((g * 5u + 2u) & 63u, (g * 7u + 3u) & 63u);\n"
+    "    H2 a2 = H2V((g * 11u + 4u) & 63u, (g * 13u + 5u) & 63u), a3 = H2V((g * 17u + 6u) & 63u, (g * 19u + 7u) & 63u);\n"
+    "    H2 a4 = H2V((g * 23u + 8u) & 63u, (g * 29u + 9u) & 63u), a5 = H2V((g * 31u + 10u) & 63u, (g * 37u + 11u) & 63u);\n"
+    "    H2 a6 = H2V((g * 41u + 12u) & 63u, (g * 43u + 13u) & 63u), a7 = H2V((g * 47u + 14u) & 63u, (g * 53u + 15u) & 63u);\n"
+    "    F2 s;\n"
+    "    H2_UNROLL\n"
+    "    for (i = 0; i < iters; i++) {\n"
+    "        a0 = H2FMA(a0, m1, c1); a1 = H2FMA(a1, m1, c1); a2 = H2FMA(a2, m1, c1); a3 = H2FMA(a3, m1, c1);\n"
+    "        a4 = H2FMA(a4, m1, c1); a5 = H2FMA(a5, m1, c1); a6 = H2FMA(a6, m1, c1); a7 = H2FMA(a7, m1, c1);\n"
+    "        a0 = H2FMA(a0, m2, c2); a1 = H2FMA(a1, m2, c2); a2 = H2FMA(a2, m2, c2); a3 = H2FMA(a3, m2, c2);\n"
+    "        a4 = H2FMA(a4, m2, c2); a5 = H2FMA(a5, m2, c2); a6 = H2FMA(a6, m2, c2); a7 = H2FMA(a7, m2, c2);\n"
+    "    }\n"
+    "    s = ((H2F(a0) + H2F(a1)) + (H2F(a2) + H2F(a3))) + ((H2F(a4) + H2F(a5)) + (H2F(a6) + H2F(a7)));\n"
+    "    if (g < n) o[g] = s.x + s.y;\n"
+    "}\n";
+
+/* malloc'd FP16 multiply-add source text (fma_h2 alone) for a dialect: GKD_OPENCL, GKD_CUDA_HIP (hipRTC only) or GKD_PTX.
+   plain = 1: without the loop hint (GK_PLAIN) */
+static inline char *gk_source_h2(int dialect, int plain)
+{
+    const char *pre = dialect == GKD_OPENCL ? gk_pre_cl : dialect == GKD_PTX ? gk_pre_ptx : gk_pre_cuda;
+    const char *h2 = dialect == GKD_OPENCL ? gk_h2_cl : gk_h2_clang;
+    const char *pl = plain ? "#define GK_PLAIN 1\n" : "";
+    size_t n = strlen(pre) + strlen(h2) + strlen(pl) + sizeof gk_body_h2 + 32;
+    char *s = (char *)malloc(n);
+    if (s) snprintf(s, n, "%s%s%s#define GK_FP16 1\n%s", pl, pre, h2, gk_body_h2);
+    return s;
+}
+
 /* malloc'd source text for a dialect and a precision (GP_FP64 = double, anything else float). plain = 1: without the
    compiler hints (GK_PLAIN) */
 static inline char *gk_source(int dialect, int fp64, int plain)
