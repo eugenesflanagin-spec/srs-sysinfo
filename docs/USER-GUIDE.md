@@ -6548,7 +6548,7 @@ The window reads once a second while it is shown, and nothing while it is hidden
 controller's timings and clocks, the voltages, FCLK / UCLK / MCLK, and the read-only EC reader (loaded, read and unloaded again).
 On 2026-12-07 the owner's BIOS answers (PBO set to "Motherboard", temperature limit 89 C, base clock 102 MHz) and a Boost by
 core count run on the same Ryzen 7 7800X3D confirmed the power (PPT), current (TDC, EDC) and temperature (THM) limits and the
-values, the "THM / Tctl" reading and the clock basis, so they now show numbers and "Held back by" works. The SoC VDDP voltage
+values, the "THM / Tctl" reading (named "THM (the SMU's own reading)" since 4.0.1) and the clock basis, so they now show numbers and "Held back by" works. The SoC VDDP voltage
 is not confirmed (the BIOS says Auto) and keeps "(not checked on a real CPU yet)". All four checks have run on the same Ryzen 7
 7800X3D (2026-12-07); the Curve Optimizer values read from the CPU matched the BIOS settings.
 
@@ -6562,10 +6562,13 @@ details are in [9.27.8](#9278-the-cpu-agreement-and-limits).
 
 #### 9.27.1 Monitor
 
-- **The limits.** Package power (PPT), current (TDC, peak EDC) and temperature (THM, the CPU's Tctl), each as
+- **The limits.** Package power (PPT), current (TDC, peak EDC) and temperature (k10temp's Tctl against the THM limit), each as
   "55.5 W of 140 W (40 %)": what the CPU uses now, its limit and how much of the limit that is. On a Ryzen 7000 desktop
   (PM table 0x540104) these were confirmed against a real Ryzen 7 7800X3D; on a table SRS has not compared with a real CPU, a
-  limit reads **not read (waits for a check on a real CPU)** rather than a number that might be wrong.
+  limit reads **not read (waits for a check on a real CPU)** rather than a number that might be wrong. The temperature tile is
+  named "Temperature (k10temp Tctl, THM limit)": its Tctl comes from the kernel's k10temp driver. **Copy report** also lists
+  the PM table's own reading as "THM (the SMU's own reading)": the SMU's figure, read at a different moment (and about 1.5 °C
+  lower even at the same moment), so the two can differ by a few degrees (4.0.1: both were called "Tctl" before).
 - **Held back by.** The limit that is at 95 % or more of its value, in orange. "Not held back" in green appears only when
   all four limits were read and checked; if some were not, the line says how many were read and is never green.
 - **Voltage, clocks.** VCORE, the SoC voltage, FCLK / UCLK / MCLK and the base clock (eCLK). A number SRS has not yet
@@ -6575,8 +6578,11 @@ details are in [9.27.8](#9278-the-cpu-agreement-and-limits).
   is drawn from it. With no SMU table the cpufreq clock is drawn instead, and the chart says which.
 - **Machine checks.** "Machine checks since boot: 0 corrected, 0 uncorrected or deferred." Green only when the whole
   kernel log was read and holds none. Any corrected error turns it orange, any uncorrected, deferred or undecoded one red;
-  click the line to list the events, newest first. A kernel log this user cannot read says **not checked**; a log that has
-  wrapped says "since the oldest kept line"; lost lines are said, and none of these is ever shown as clean.
+  click the line to list the events, newest first. A kernel log this user cannot read says **not checked**. On some PCs the
+  kernel's log is small and wraps minutes after boot; then SRS reads the older lines of this boot from the systemd journal
+  (read only, as you) and the line says "Machine checks since boot (kernel log and journal): ..." (4.0.1). When the journal
+  cannot fill the gap (for example you are not in the systemd-journal or wheel group) it says "since the oldest kept line",
+  and the list says why. Lost lines are said, and none of these is ever shown as clean.
 - **Pause.** **Pause** stops all reading and keeps what is on screen; the status line says "Paused at hh:mm:ss", the numbers and
   the machine-check strip turn grey and the strip says "not watching". If the readings stop for 3 seconds or more, the
   page says "No new reading for N s" and greys the numbers the same way. Grey never means "all clear".
@@ -6590,8 +6596,11 @@ details are in [9.27.8](#9278-the-cpu-agreement-and-limits).
 One row per core, sortable by clicking a heading: **Effective clock**, **Requested clock**, **Voltage**, **Temperature**,
 **Power**, **C0 %**, **CO** (the Curve Optimizer value read from the CPU, read in the background at most once a minute and
 never while another SMU program such as ZenTune runs; **Refresh CO** reads it again), the **CPPC rank** (the preferred core,
-the one the scheduler tries first, has a star) and the **Threads** of the core. A "-" means *not mapped for this PM table*: per-core
-power and C0 have no checked place in it yet. The requested clock is the table's busy clock (checked on a Ryzen 7 7800X3D). A grey cell has not been checked on a real CPU yet.
+the one the scheduler tries first, has a star) and the **Threads** of the core. **Requested clock**, **Power** and **C0 %** are
+shown only when at least one core has a value for them (4.0.1): per-core power and C0 have no checked place in any PM table SRS
+knows yet, so they are left out, and the requested clock is left out when no core has one (for example when the PM table was not
+read). The line under the table says which were left out and why. The requested clock is the table's busy clock (checked on a
+Ryzen 7 7800X3D); a "-" in it means that core's value was not read in this reading. A grey cell has not been checked on a real CPU yet.
 
 #### 9.27.3 Checks
 
@@ -6600,13 +6609,15 @@ The result comes first in plain words: one headline ("No clock stretching on any
 timed chain only).", "The clock falls from 5,150 MHz with 1 busy core to 4,850 MHz with 8.") and one line per core or step with its
 numbers. A wrong result or machine-check errors are the headline instead, before anything else ("FAILED: core 5 logged 2 machine-check
 errors.", "FAILED: core 3 gave a wrong result."); a run where no core finished its step says "No result: no core finished its step."; when another program kept the CPU busy it adds "Another program used 35 % of the CPU during this check, so these numbers are
-lower than they should be. Run it again when the PC is idle." The table below holds every number (its rows grow with the window; a
+lower than they should be. Run it again when the PC is idle." The last line sums up the run's machine checks (4.0.1): "Machine
+checks: none during the run." when every reading was watched and none was logged, or "Machine checks: not watched for all of the
+run, so SRS cannot say there were none."; when some were logged the headline says so. The table below holds every number (its rows grow with the window; a
 long Details cell ends with "..." and shows in full as a tooltip), and **Copy result** / **Save result** give the whole report.
 SRS asks first: "This runs a CPU load for about N minutes. Save your work first." Closing the CPU Tuning window, or closing, hiding to the tray or quitting SRS's main window, during a check asks **Stop it** or
 **Keep running**, and SIGTERM, SIGHUP or SIGINT stop it as Stop does (the record says "stopped"). When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 - **Boost by core count**: 1, 2, 3 ... all cores loaded one after another (best core first), 15 s each; a row per step (average and lowest clock, VCORE, PPT, Tctl, what held it back, machine checks) and a plot of the clock against the busy cores.
-- **Clock stretch & frequency**: one core at a time, 10 s each; a verdict per core. Each core's requested clock (read from the PM table, confirmed on a Ryzen 7 7800X3D) is compared with two measures of the clock it delivered: the *timed chain* (the work the core actually did) and the PM table's *effective clock*. Both can read low for other reasons: the effective clock also counts the time the core slept, and the chain the time another program took the core. So the **smaller** of the two gaps decides, and a core is called stretching only when both measures show it. A gap under 1.5 % is "no stretching seen", 1.5 % is "possible stretching" (orange), 3 % or more is "stretching" (red, often a Curve Optimizer value too far negative; nothing is changed). With the effective clock alone (no chain result) the most it says is "possible stretching". The requested clock is worked out at a 100 MHz base clock and multiplied by the measured eCLK; the effective clock is measured and already real MHz (4.0 release fix: it was multiplied too, read about 2 % high at eCLK 102 and hid real stretching). An effective clock more than 1 % **above** the requested clock cannot be right (the two are on different bases): it is then not used, the row says so, and the timed chain alone says at most "possible stretching". The **Gap** column shows the deciding gap. Where a PM table has no confirmed requested clock the verdict is "not measured" (orange), never "no stretching seen". (Before the owner's check C-2 the larger gap decided; on a 7800X3D at CO -25 that called seven of eight cores "possible stretching" although the chain was within 1.1 % of the request on every core.)
+- **Clock stretch & frequency**: one core at a time, best-ranked core first (the CPPC order, so the table and the result list the cores in that order, for example 1, 5, 3, 4, 0, 2, 7, 6), 10 s each; a verdict per core. Each core's requested clock (read from the PM table, confirmed on a Ryzen 7 7800X3D) is compared with two measures of the clock it delivered: the *timed chain* (the work the core actually did) and the PM table's *effective clock*. Both can read low for other reasons: the effective clock also counts the time the core slept, and the chain the time another program took the core. So the **smaller** of the two gaps decides, and a core is called stretching only when both measures show it. A gap under 1.5 % is "no stretching seen", 1.5 % is "possible stretching" (orange), 3 % or more is "stretching" (red, often a Curve Optimizer value too far negative; nothing is changed). With the effective clock alone (no chain result) the most it says is "possible stretching". The requested clock is worked out at a 100 MHz base clock and multiplied by the measured eCLK; the effective clock is measured and already real MHz (4.0 release fix: it was multiplied too, read about 2 % high at eCLK 102 and hid real stretching). An effective clock more than 1 % **above** the requested clock cannot be right (the two are on different bases): it is then not used, the row says so, and the timed chain alone says at most "possible stretching". The **Gap** column shows the deciding gap. Where a PM table has no confirmed requested clock the verdict is "not measured" (orange), never "no stretching seen". (Before the owner's check C-2 the larger gap decided; on a 7800X3D at CO -25 that called seven of eight cores "possible stretching" although the chain was within 1.1 % of the request on every core.)
 - **V/F picture**: each core under light and heavy loads, 8 s a step; a row and a plot of the voltage the CPU used at each clock it reached. It is what the PM table reported, not the SMU's own curve, and says so while the clock's basis is unconfirmed. The **slope** (mV per 100 MHz) is fitted only on the readings where the core was awake the whole time (its effective clock at least 95 % of its own requested clock; a reading where the core also slept, such as an Idle-to-load burst, sits far left at the same voltage and would flatten the line). It is shown only when at least 5 such readings span at least 300 MHz (10th to 90th percentile); otherwise the row says "no slope: not enough spread in clock to fit a slope (the core sat at its boost ceiling ...)" or "too few readings with the core awake". On a desktop CPU whose loaded cores all run at their boost ceiling this is the usual answer: the check shows the highest clock and its voltage, not a curve.
 - **Efficiency**: one fixed workload on every core for 60 s: passes per joule, from the package power. Runs are kept; **Compare with** shows the change as a percentage against an earlier run. Efficiency needs the package-power (PPT) row. It was refused while that row was provisional; PPT was confirmed on a Ryzen 7 7800X3D on 2026-12-07, so Efficiency runs now (on a table whose PPT is not confirmed it still says so instead of starting).
 
@@ -7482,8 +7493,8 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   settings from the AOD table need `iomem=relaxed` on most kernels, which SRS never asks you to set, or
   QTuxTimings' `aod_voltages` module, loaded by you (SRS never loads it).
 - **CPU Tuning (4.0):** tested on one PC. A field that has not been compared with a real CPU carries "(not checked on a
-  real CPU yet)" (the SoC VDDP voltage does: the BIOS says Auto) or, where a PM table is not confirmed, reads "not read (waits for a check on a real CPU)". The PPT, TDC, EDC and THM limits and the clocks were confirmed on a Ryzen 7 7800X3D (2026-12-07). All four checks have run on that CPU (2026-12-07; Efficiency since PPT was confirmed). Per-core power and C0 read
-  "not mapped". A deferred machine-check error is counted with the uncorrected ones. Reading MSRs needs systemd 253 or newer and the
+  real CPU yet)" (the SoC VDDP voltage does: the BIOS says Auto) or, where a PM table is not confirmed, reads "not read (waits for a check on a real CPU)". The PPT, TDC, EDC and THM limits and the clocks were confirmed on a Ryzen 7 7800X3D (2026-12-07). All four checks have run on that CPU (2026-12-07; Efficiency since PPT was confirmed). Per-core power and C0 have no
+  checked place in the PM table, so the Per core table leaves them out (4.0.1; they read "not mapped" before). A deferred machine-check error is counted with the uncorrected ones. Reading MSRs needs systemd 253 or newer and the
   `msr` driver; the live EC needs the `ec_sys` module (loaded read only on request, and SRS offers to unload it when it quits).
   A driver loaded after SRS's GPU service started is seen only after `sudo systemctl restart srs-burnerd.service`. The RAPL energy
   registers are not offered (PLATYPUS) and the PM table is read at most once a second per user (across SRS's programs). Nothing in this chapter writes a
