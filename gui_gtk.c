@@ -5009,6 +5009,10 @@ static void build_bench(swin *w, GtkWidget *vb)
                        w->sub == BK_GPU ? "Not run - press Run (asks first; the GPU works at full load for about 15 seconds)" :
                        w->sub == BK_GPUCOMPARE ? "Not run - press Run (asks first; full GPU load, about 20 seconds per back end)" :
                        "Not run - press Run (asks first; the CPUs will be busy while it runs)");
+    /* 4.0 (fix round 5, M-7): a long status (the whole ROCm-on-RDNA4 refusal is about 1100 bytes) wraps instead of widening the window */
+    gtk_label_set_line_wrap(GTK_LABEL(w->bm_status), TRUE);
+    gtk_label_set_line_wrap_mode(GTK_LABEL(w->bm_status), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_max_width_chars(GTK_LABEL(w->bm_status), 90);
     if (w->sub == BK_STORAGE) {   /* the status goes on a second line: the first one is full */
         GtkWidget *r2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
         gtk_box_pack_start(GTK_BOX(vb), row, FALSE, FALSE, 0);
