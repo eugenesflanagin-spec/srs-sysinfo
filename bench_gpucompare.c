@@ -440,9 +440,9 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
         double mem;
         if (!col->shown) continue;
         if (col->skip) {   /* ROCm (HIP / OpenCL) on RDNA4, "skip ROCm on this card": never opened */
-            memcpy(col->aborted, "not used: ", 10);
-            memcpy(col->aborted + 10, col->rocm_note, sizeof col->aborted - 11);   /* both are plain text; the last byte stays 0 */
-            col->aborted[sizeof col->aborted - 1] = 0;
+            /* (fix round 5) a short line: the whole report line (with the card it names) is the column's "ROCm on RDNA4" row; a
+               copy cut at 189 bytes ended in the middle of the card's name */
+            snprintf(col->aborted, sizeof col->aborted, "not used: ROCm on RDNA4 was skipped by the user's choice (see the ROCm on RDNA4 line)");
             for (row = 0; row < GC_N; row++) col->state[row] = CS_SKIPPED;
             continue;
         }

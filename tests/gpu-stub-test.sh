@@ -426,8 +426,9 @@ run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-compare --backends hip --seconds 0.1 -
 if [ $RC = 2 ] && grep -q "nothing is left to run" <<<"$OUT" && [ "$(count hipinit)" = 0 ] && [ "$(count evcreate)" = 0 ] && [ "$(count gemm_r)" = 0 ]
 then ok "  ... --skip-rocm-rdna4: no HIP call at all (hipinit 0, no event, no launch); HIP alone chosen, so nothing is left to run, exit 2"; else bad "hip rdna4 compare skip: rc=$RC hipinit=$(count hipinit) $LOG $(head -3 <<<"$OUT")"; fi
 run_cli "${R4[@]}" -- gpu-compare --backends hip,cuda --seconds 0.1 --yes --skip-rocm-rdna4 </dev/null
-if [ $RC = 0 ] && [ "$(count hipinit)" = 0 ] && grep -q "ROCm on RDNA4.*not used, by the user's choice" <<<"$OUT" && grep -q "^FP32 matrix multiply, own kernel (GFLOPS) *not run *[0-9]" <<<"$OUT"
-then ok "  ... with CUDA beside it: CUDA runs, the HIP column says ROCm was not used by the user's choice, HIP never started"; else bad "hip rdna4 compare skip + cuda: rc=$RC hipinit=$(count hipinit) $(grep -iE 'rocm|not used|FP32 matrix' <<<"$OUT" | head -4)"; fi
+if [ $RC = 0 ] && [ "$(count hipinit)" = 0 ] && grep -q "ROCm on RDNA4.*not used, by the user's choice" <<<"$OUT" && grep -q "^FP32 matrix multiply, own kernel (GFLOPS) *not run *[0-9]" <<<"$OUT" \
+   && grep -q "not used: ROCm on RDNA4 was skipped by the user's choice (see the ROCm on RDNA4 line)" <<<"$OUT"
+then ok "  ... with CUDA beside it: CUDA runs, the HIP column says ROCm was not used by the user's choice (its ended-early line whole), HIP never started"; else bad "hip rdna4 compare skip + cuda: rc=$RC hipinit=$(count hipinit) $(grep -iE 'rocm|not used|FP32 matrix' <<<"$OUT" | head -4)"; fi
 run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes --allow-rocm-rdna4 </dev/null
 if [ $RC = 0 ] && grep -q "used by the user's choice" <<<"$OUT" && [ "$(count hipinit)" -ge 1 ] && [ "$(count gemm_r)" -gt 0 ]
 then ok "  ... --allow-rocm-rdna4: HIP runs, and the report says it was the user's choice"; else bad "hip rdna4 compare allow: rc=$RC $LOG $(head -3 <<<"$OUT")"; fi
@@ -539,7 +540,7 @@ run_cli -- gpu-burn --list --backend hip </dev/null
 echo "== (fix round 5, I-2) SRS_GPU_SOFTWARE_ONLY=1: GPU Burnin never starts HIP or CUDA (no software renderer exists for them), as GPU Compute"
 SO=(SRS_GPU_SOFTWARE_ONLY=1)
 run_cli "${ZENV[@]}" "${R4[@]}" "${SO[@]}" SRS_HIP_LIB="$STUB" SRS_HIP_RTC="$STUB" SRS_HIP_BLAS="$STUB" -- gpu-burn --list </dev/null
-if [ $RC = 0 ] && grep -q "^ROCm / HIP: left out - software renderers only" <<<"$OUT" && grep -q "^CUDA: left out - software renderers only" <<<"$OUT" && [ -n "$LOG" ] && [ "$(count hipinit)" = 0 ] && [ "$(zcount cuinit)" = 0 ]
+if [ $RC = 0 ] && grep -q "^ROCm / HIP: left out - software renderers only" <<<"$OUT" && grep -q "^CUDA: left out - software renderers only" <<<"$OUT" && [ -n "$LOG" ] && [ -n "$ZLOG" ] && [ "$(count hipinit)" = 0 ] && [ "$(zcount cuinit)" = 0 ]
 then ok "gpu-burn --list on an RDNA4 card: HIP and CUDA (ZLUDA) \"left out - software renderers only\"; hipinit 0, cuinit 0"; else bad "software-only --list: rc=$RC hipinit=$(count hipinit) cuinit=$(zcount cuinit) $OUT"; fi
 run_cli "${HIPONLY[@]}" "${R4[@]}" "${SO[@]}" -- gpu-burn --list --backend hip --allow-rocm-rdna4 </dev/null
 if [ $RC = 0 ] && grep -q "^ROCm / HIP: left out - software renderers only" <<<"$OUT" && [ -n "$LOG" ] && [ "$(count hipinit)" = 0 ]; then ok "  ... --list --backend hip --allow-rocm-rdna4: still left out, hipinit 0"; else bad "software-only --list allow: rc=$RC hipinit=$(count hipinit) $OUT"; fi
@@ -549,7 +550,7 @@ run_cli "${HIPONLY[@]}" "${R4[@]}" "${SO[@]}" -- gpu-burn --backend hip --second
 if [ $RC = 2 ] && grep -q "no software renderer exists for HIP / CUDA" <<<"$OUT" && [ -n "$LOG" ] && [ "$(count hipinit)" = 0 ] && ! grep -q "ROCm compute has hung the GPU" <<<"$OUT"
 then ok "  ... gpu-burn --backend hip --yes: not started, exit 2, no question needed; hipinit 0"; else bad "software-only burn hip: rc=$RC hipinit=$(count hipinit) $(head -3 <<<"$OUT")"; fi
 run_cli "${ZENV[@]}" "${R4[@]}" "${SO[@]}" -- gpu-burn --backend cuda --seconds 1 --yes </dev/null
-if [ $RC = 2 ] && grep -q "no software renderer exists for HIP / CUDA" <<<"$OUT" && [ "$(zcount cuinit)" = 0 ]; then ok "  ... gpu-burn --backend cuda (ZLUDA) --yes: not started, exit 2; cuinit 0"; else bad "software-only burn zluda: rc=$RC cuinit=$(zcount cuinit) $(head -3 <<<"$OUT")"; fi
+if [ $RC = 2 ] && grep -q "no software renderer exists for HIP / CUDA" <<<"$OUT" && [ -n "$ZLOG" ] && [ "$(zcount cuinit)" = 0 ]; then ok "  ... gpu-burn --backend cuda (ZLUDA) --yes: not started, exit 2; cuinit 0"; else bad "software-only burn zluda: rc=$RC cuinit=$(zcount cuinit) $(head -3 <<<"$OUT")"; fi
 run_cli "${HIPONLY[@]}" "${R4[@]}" "${SO[@]}" -- gpu-burn --backend auto --seconds 1 --yes --allow-rocm-rdna4 </dev/null
 if [ $RC = 2 ] && [ -n "$LOG" ] && [ "$(count hipinit)" = 0 ]; then ok "  ... gpu-burn --backend auto (no Vulkan here), even with --allow-rocm-rdna4: HIP not picked, hipinit 0, exit 2"; else bad "software-only auto: rc=$RC hipinit=$(count hipinit) $(head -3 <<<"$OUT")"; fi
 
