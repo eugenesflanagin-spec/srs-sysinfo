@@ -124,7 +124,7 @@ int srs_agreement_dialog_ex(GtkWindow *parent, const char *title, const char *he
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);   /* as tall as the text, up to the limit */
     gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(sw), GTK_SHADOW_NONE);
-    gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), sw, FALSE, TRUE, 0);   /* (it takes the window's spare height only when the text scrolls: below) */
     text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_container_add(GTK_CONTAINER(sw), text);   /* (GTK puts it in a viewport) */
     if (GTK_IS_VIEWPORT(gtk_bin_get_child(GTK_BIN(sw)))) gtk_viewport_set_shadow_type(GTK_VIEWPORT(gtk_bin_get_child(GTK_BIN(sw))), GTK_SHADOW_NONE);
@@ -199,7 +199,10 @@ int srs_agreement_dialog_ex(GtkWindow *parent, const char *title, const char *he
         gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), i);
         /* when the text does not fit: a scroll bar that is always seen, not one that shows only on hover. (Only then: a
            scroll bar that is not an overlay takes its width even when hidden, and the dialog would be wider than before) */
-        if (sh > i) gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(sw), FALSE);
+        if (sh > i) {
+            gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(sw), FALSE);
+            gtk_box_set_child_packing(GTK_BOX(box), sw, TRUE, TRUE, 0, GTK_PACK_START);   /* a taller window shows more of the text */
+        }
     }
     /* MNEMONIC-END */
     r = gtd_run(&dl, hold, cur);
