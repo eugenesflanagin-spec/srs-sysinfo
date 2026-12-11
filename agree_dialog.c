@@ -3,7 +3,7 @@
  *
  * (4.0.1, D1) The heading, the paragraphs and the extra widget are in a scrolled area that is never taller than the screen
  * allows: the work area of the monitor the parent window is on, less the dialog's fixed part (the tick box, the field, the
- * "Not yet" line, the buttons) and room for a title bar and a panel. The tick box, the field and the buttons stay below the
+ * "Not yet" line, the buttons) and room for a title bar and a panel or two. The tick box, the field and the buttons stay below the
  * scrolled area, so they are always on screen. When the text fits, the area is as tall as the text and no scroll bar shows
  * (the dialog looks as before). Page Up and Page Down scroll the text from anywhere in the dialog.
  *
@@ -19,7 +19,7 @@ void srs_agreement_dialog_log(FILE *f) { g_alog = f; }
 
 typedef struct { GtkWidget *d, *ok, *tick, *entry, *hint; const char *words, *title; } agr_t;
 
-#define AGR_FRAME_PX 100     /* room for the title bar and a panel (Wayland gives the whole monitor as the work area) */
+#define AGR_FRAME_PX 120     /* room for the title bar and a panel or two (Wayland gives the whole monitor as the work area) */
 #define AGR_TEXT_MIN_PX 150  /* the scrolled text is never smaller than this, even on a tiny screen */
 
 static GtkWidget *wlabel(const char *text, int wrap80)
@@ -46,12 +46,15 @@ static char *agr_notyet(const agr_t *u)
     return g_strdup_printf("Not yet: tick the box above and type %s exactly (capital letters), then press Enter or %s.", u->words, u->title);
 }
 
-/* Page Up / Page Down scroll the agreement's text wherever the focus is (the text itself takes no focus) */
+/* Page Up / Page Down (no Shift, Ctrl or Alt) scroll the agreement's text wherever the focus is. (The labels take no focus;
+   the scrolled area itself can take it in GTK3 - one more Tab stop, where the arrow keys scroll it. The focus starts on
+   Cancel, as before.) Page keys with a modifier are left to GTK */
 static gboolean agr_key(GtkWidget *w, GdkEventKey *e, gpointer d)
 {
     GtkAdjustment *a = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(d));
     double v = gtk_adjustment_get_value(a), p = gtk_adjustment_get_page_increment(a);
     (void)w;
+    if (e->state & gtk_accelerator_get_default_mod_mask()) return FALSE;
     if (e->keyval == GDK_KEY_Page_Up || e->keyval == GDK_KEY_KP_Page_Up) v -= p;
     else if (e->keyval == GDK_KEY_Page_Down || e->keyval == GDK_KEY_KP_Page_Down) v += p;
     else return FALSE;
@@ -124,6 +127,7 @@ int srs_agreement_dialog_ex(GtkWindow *parent, const char *title, const char *he
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);   /* as tall as the text, up to the limit */
     gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(sw), GTK_SHADOW_NONE);
+    atk_object_set_name(gtk_widget_get_accessible(sw), "Agreement text");   /* (a screen reader names the scrolled area) */
     gtk_box_pack_start(GTK_BOX(box), sw, FALSE, TRUE, 0);   /* (it takes the window's spare height only when the text scrolls: below) */
     text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_container_add(GTK_CONTAINER(sw), text);   /* (GTK puts it in a viewport) */
