@@ -55269,9 +55269,10 @@ Default: host on Rusticl, events elsewhere</td>
 <tr>
 <td><code>SRS_GPU_SOFTWARE_ONLY=1</code></td>
 <td>GPU Benchmarks: refuse every Vulkan device that is not a software
-renderer such as lavapipe; GPU Burnin and GPU Compute leave HIP and CUDA
-out ("left out - software renderers only (no software renderer exists
-for HIP / CUDA)") and never start them (for tests)</td>
+renderer such as lavapipe; GPU Burnin leaves HIP and CUDA out ("left out
+- software renderers only (no software renderer exists for HIP / CUDA)")
+and GPU Compute's columns say "left out: software renderers only";
+neither starts them (for tests)</td>
 </tr>
 <tr>
 <td><code>SRS_BURNERD_SOCKET</code></td>
