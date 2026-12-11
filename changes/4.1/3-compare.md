@@ -7,8 +7,8 @@ GPU Compute comparison (4.1): the matrix-unit and packed FP16 rows in the report
   on hipBLASLt); FP16 in and out, adding up in FP32, checked like every row. Vulkan says "not available: SRS has no matrix-unit
   kernel for Vulkan yet", OpenCL "not available: OpenCL has no access to the matrix units". On ROCm the library is loaded only
   after the ROCm-on-RDNA4 choice, like the rest of the column. And "FP16 multiply-add chain, packed pairs (peak)", between the
-  FP32 and FP64 chains, with a note under the table when it ran: on Radeon RX 7000 / 9000 AMD rates FP16 and FP32 vector maths
-  the same, so about the FP32 speed is normal; FP16 is faster only on the matrix units. The rows of 4.0 keep their names and
+  FP32 and FP64 chains, with a note under the table when it ran: on Radeon RX 7000 / 9000 packed FP16 at about the FP32 speed
+  is expected, not a fault (measured on a Radeon RX 9070 XT: 1.05x); FP16 is faster mainly through the matrix units. The rows of 4.0 keep their names and
   order.
 - **An "FP16 library" line under a ROCm / HIP or CUDA (ZLUDA) column** when the vendor library's own kernel files have no
   matrix-unit kernels for the card, for example "rocBLAS has no matrix-unit kernels for gfx1201 (only generic fallback kernels), so the FP16 vendor-library row
