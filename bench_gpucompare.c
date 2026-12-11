@@ -214,7 +214,7 @@ static int build_columns(cx *x, char *why, size_t wn)
                 k->info.zluda = b == GB_CUDA;
                 snprintf(k->info.label, sizeof k->info.label, "%s", b == GB_HIP ? gb_name[GB_HIP] : "CUDA (ZLUDA)");
                 snprintf(k->info.pci, sizeof k->info.pci, "%s", pci);
-                snprintf(k->info.device, sizeof k->info.device, "not used (ROCm on an RDNA4 card)");
+                snprintf(k->info.device, sizeof k->info.device, "not used (ROCm on RDNA4: skipped by the user's choice)");
                 snprintf(k->info.kind, sizeof k->info.kind, "GPU");
                 snprintf(k->info.runtime, sizeof k->info.runtime, "%s", what);
                 k->info.has_lib = 1;   /* (not "no vendor GEMM library": nothing was looked at) */

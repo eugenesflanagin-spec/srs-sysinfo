@@ -495,6 +495,9 @@ then ok "gpu-compare --backends hip --allow-rocm-rdna4 on the RDNA3 card: HIP ru
 run_cli "${HIPONLY[@]}" "${MIX[@]}" -- gpu-burn --backend hip --pci ffff:ff:1f.7 --seconds 1 --yes --allow-rocm-rdna4 </dev/null
 if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && [ "$(count gemm_b)" -gt 0 ] && grep -q "ROCm on RDNA4.*used by the user's choice.*asked because of the card at PCI 0000:03:00.0 (RDNA4)" <<<"$OUT"
 then ok "  ... gpu-burn --backend hip --pci (the RDNA3 card) --allow-rocm-rdna4: PASS, the report has the line, naming the RDNA4 card beside it (M-2)"; else bad "mixed hip burn allow: rc=$RC $(grep -iE 'rocm|PASS|FAIL' <<<"$OUT" | head -3)"; fi
+# (fix round 6, m-1) the history line holds a short, whole ROCm sentence, never the long report line cut at 150 bytes
+HL=$(grep -P '\tgpuburn\t' "$HOME/.cache/srs/bench-history.tsv" | tail -1)
+if grep -qP "; ROCm on RDNA4: used by the user's choice\t" <<<"$HL" && ! grep -q "asked because" <<<"$HL"; then ok "  ... the Benchmark History line ends with the whole sentence \"ROCm on RDNA4: used by the user's choice\""; else bad "history line (allow): $HL"; fi
 run_cli "${ZENV[@]}" "${MIX[@]}" -- gpu-burn --backend cuda --pci ffff:ff:1f.7 --seconds 1 --yes --allow-rocm-rdna4 </dev/null
 if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && [ "$(zcount cuinit)" -ge 1 ] && grep -q "ROCm on RDNA4.*used by the user's choice" <<<"$OUT"
 then ok "  ... the same with CUDA through ZLUDA: PASS, cuinit > 0, the report has the line"; else bad "mixed zluda burn allow: rc=$RC cuinit=$(zcount cuinit) $(grep -iE 'rocm|PASS|FAIL' <<<"$OUT" | head -3)"; fi

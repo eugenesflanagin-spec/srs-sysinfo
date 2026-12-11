@@ -634,8 +634,8 @@ static int rt_open(rt_api *r, gb_ctx **cp, const gb_info *d, char *why, size_t w
     /* 4.0: ROCm (HIP, or CUDA through ZLUDA) on an RDNA4 card: nothing - not a device, not an event - before the user chose */
     if (d->rocm_rdna4 && gb_rocm_choice() != GB_ROCM_ALLOW) {
         gb_rocm_pending_set(gb_rocm_choice() == GB_ROCM_ASK);
-        snprintf(why, wn, "%s", gb_rocm_choice() == GB_ROCM_AVOID ? "ROCm on an RDNA4 card was not used (your choice: skip ROCm on this card)"
-                                                                 : "ROCm on an RDNA4 card needs your choice first (it has hung the GPU on this PC before); nothing was opened");
+        snprintf(why, wn, "%s", gb_rocm_choice() == GB_ROCM_AVOID ? "ROCm on RDNA4 was not used (your choice: skip ROCm)"
+                                                                 : "ROCm on RDNA4 needs your choice first (it has hung the GPU on this PC before); nothing was opened");
         return -1;
     }
     if (!rt_bind(r->cuda)) { char mb[400]; snprintf(why, wn, "%s", r->lib ? "the runtime library is too old or damaged" : rt_missing(r->cuda, r->refused, mb, sizeof mb)); return -1; }

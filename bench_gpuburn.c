@@ -841,7 +841,7 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
 again:
     if (!gb_table[backend]->available(lw, sizeof lw)) FB_FAIL("%s: %s", gb_name[backend], lw);
     /* (fix round 5, I-2) the software-only mode: HIP and CUDA are refused before anything is started, with or without the choice */
-    if (gb_software_only(c.software_only) && (backend == GB_HIP || backend == GB_CUDA)) FB_FAIL("%s: not started - %s", gb_name[backend], GB_SOFTWARE_ONLY_NO_RT);
+    if (gb_software_only(c.software_only) && (backend == GB_HIP || backend == GB_CUDA)) FB_FAIL("%s: %s", gb_name[backend], GB_SOFTWARE_ONLY_NO_RT);
     if (gb_rocm_hip_backend(backend) && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_any_rdna4()) {   /* (F-1: any card) */
         if (gb_rocm_choice() == GB_ROCM_ASK) { gb_rocm_pending_set(1); if (why) snprintf(why, wn, "%s", gb_rocm_refusal()); gpu_release(); return -1; }
         snprintf(fbwhy, sizeof fbwhy, "%s", backend == GB_HIP ? "ROCm's HIP was not started" : "CUDA through ZLUDA (on ROCm's HIP) was not started");
@@ -1127,7 +1127,11 @@ again:
         }
         if (x->outside[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.200s", x->outside); }
         if (nostartmsg[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.150s", nostartmsg); }
-        if (rocmmsg[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.150s", rocmmsg); }
+        if (rocmmsg[0]) {   /* (fix round 6, m-1) a short fixed text: the long report line (it names the card) is in the saved report, never cut here */
+            size_t k = strlen(res);
+            snprintf(res + k, sizeof res - k, gb_rocm_choice() == GB_ROCM_ALLOW ? "; ROCm on RDNA4: used by the user's choice%s" : "; ROCm on RDNA4: not used, user's choice%s",
+                     vk_fallback ? " (ran on Vulkan)" : "");
+        }
         if (c.load == GPUBURN_LOAD_VRAM && x->s.dev[0].partial) {
             size_t k = strlen(res);
             snprintf(res + k, sizeof res - k, "; only %.0f MiB of the video memory tested (less than 1 GiB free)", x->s.dev[0].fill_mb);

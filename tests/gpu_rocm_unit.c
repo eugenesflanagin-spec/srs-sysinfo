@@ -362,10 +362,10 @@ static void test_any(void)
     CHECK(gb_rocm_any_rdna4(), "FAIL SAFE: a device that cannot be read counts");
     t = gb_rocm_warning();
     CHECK(strstr(t, "the PCI device 0000:07:00.0 (it cannot be read, so it counts as RDNA4)."), "the third where text: the PCI device that cannot be read");
-    puts("== the --list suffix follows the choice (cli.c reads gb_rocm_choice)");
-    gb_rocm_choice_set(GB_ROCM_ALLOW); CHECK(gb_rocm_choice() == GB_ROCM_ALLOW, "--allow-rocm-rdna4: ALLOW (\"allowed (your choice)\")");
-    gb_rocm_choice_set(GB_ROCM_AVOID); CHECK(gb_rocm_choice() == GB_ROCM_AVOID, "--skip-rocm-rdna4: AVOID (\"skipped (your choice)\")");
-    gb_rocm_choice_set(42); CHECK(gb_rocm_choice() == GB_ROCM_ASK, "anything else: ASK (\"asked before use\")");
+    puts("== gb_rocm_choice() reads back what was set (cli.c picks the --list suffix from it; the suffix text itself is checked by gpu-stub-test.sh)");
+    gb_rocm_choice_set(GB_ROCM_ALLOW); CHECK(gb_rocm_choice() == GB_ROCM_ALLOW, "set ALLOW reads back ALLOW");
+    gb_rocm_choice_set(GB_ROCM_AVOID); CHECK(gb_rocm_choice() == GB_ROCM_AVOID, "set AVOID reads back AVOID");
+    gb_rocm_choice_set(42); CHECK(gb_rocm_choice() == GB_ROCM_ASK, "anything else reads back ASK");
     unsetenv("SRS_TESTING"); unsetenv("SRS_TEST_SYSFS_ROOT");
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", a);
     if (system(cmd)) puts("  (could not remove the temp tree)");
