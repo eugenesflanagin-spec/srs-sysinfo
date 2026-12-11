@@ -20,6 +20,7 @@
 #endif
 #include "gpu_backend.h"
 #include "gpu_kernels.h"
+#include "gpu_fill.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -882,17 +883,6 @@ static double mget(const void *m, size_t i, size_t es)
     return (double)((const float *)m)[i];
 }
 
-static void fill_mat(void *m, size_t n, size_t es, int which)
-{
-    size_t i, k;
-    for (i = 0; i < n; i++)
-        for (k = 0; k < n; k++) {
-            int v = ((i * 5 + k * 3 + (size_t)which) % 7) < 3;
-            if (es == 8) ((double *)m)[i * n + k] = v;
-            else if (es == 2) ((uint16_t *)m)[i * n + k] = v ? 0x3C00 : 0;
-            else ((float *)m)[i * n + k] = (float)v;
-        }
-}
 
 /* one GEMM of the prepared matrices into dst */
 static int gemm_once(gb_ctx *c, void *dst)
@@ -965,7 +955,7 @@ static int rt_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
         if (variant == GV_FAST) { n = n / 64 * 64; if (n < 64) n = 64; }
         n = n / 16 * 16;
         if (n < 16) n = 16;
-        if (prec == GP_FP16 && n > 2048) n = 2048;
+        if (prec == GP_FP16 && n > GK_FILL_FP16_MAX) n = GK_FILL_FP16_MAX;   /* 4.1: was 2048 (gpu_fill.h: exact up to 8192) */
         bytes = n * n * es;
         c->n = n; c->es = es; c->bytes = bytes;
         if ((rc = dmalloc(c, &c->a, bytes)) || (rc = dmalloc(c, &c->b, bytes)) || (rc = dmalloc(c, &c->c, bytes)) ||
@@ -973,8 +963,8 @@ static int rt_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
         if (variant == GV_LIB && (e = r->BlasCreate(&c->blas))) { seterr(c, e, "starting the GEMM library"); rc = GBP_ERROR; break; }
         c->ha = malloc(bytes); c->hb = malloc(bytes); c->host = malloc(bytes);
         if (!c->ha || !c->hb || !c->host) { snprintf(c->err, sizeof c->err, "out of memory"); rc = GBP_ERROR; break; }
-        fill_mat(c->ha, n, es, 0);
-        fill_mat(c->hb, n, es, 1);
+        gk_fill(c->ha, n, es, 0);   /* 4.1: gpu_fill.h (pattern A up to 4096, B above: FP16 stays exact) */
+        gk_fill(c->hb, n, es, 1);
         if ((e = r->HtoD(c->a, c->ha, bytes)) || (e = r->HtoD(c->b, c->hb, bytes))) { seterr(c, e, "copying the matrices"); rc = GBP_ERROR; break; }
         if ((rc = gemm_once(c, c->ref)) || (rc = timed_begin(c))) break;
         {
