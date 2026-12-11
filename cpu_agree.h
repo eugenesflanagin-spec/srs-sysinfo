@@ -1,4 +1,4 @@
-/* cpu_agree.h - SRS's CPU Curve Optimizer agreement (3.3, 4.0 chain A, Task 6): ONE text, shown by "srs-burnerd --cpu-agreement"
+/* cpu_agree.h - SRS's CPU agreement (3.3, 4.0 chain A, Task 6): ONE text, shown by "srs-burnerd --cpu-agreement"
  * and "srs-burnerd --setup" and, from the later tasks, by the CO Search window. It mirrors burner_agree.h (the GPU agreement).
  *
  * APPROVED: the owner approved these words as version 1 on 2026-12-08 (plan 3.3, Task 16 Step 0, owner Q2 / F27). They are

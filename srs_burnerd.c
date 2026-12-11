@@ -23,7 +23,7 @@
  *                                   move a limit (voltage-floor in mV, sclk-ceiling in MHz, allow-lact-override=0|1, or
  *                                   NAME=default); loosening one past its default needs --i-accept-the-risk
  *   srs-burnerd --setup --accept-cpu-agreement=V
- *                                   (3.3) also, or alone: accept the CPU Curve Optimizer agreement (its own file,
+ *                                   (3.3) also, or alone: accept the CPU agreement (its own file,
  *                                   /etc/srs-burner/cpu.conf, which no 3.2 service reads); alone it switches nothing off
  *   srs-burnerd --cpu-agreement | --cpu-agreement-version
  *   srs-burnerd --agreement | --limits | --paths | --version | --help

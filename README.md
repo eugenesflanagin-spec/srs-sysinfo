@@ -579,7 +579,7 @@ card (the memory clock is put back as it was: a search never lowers it); then th
     pkexec /usr/lib/srs/srs-burnerd --setup                       lets you ask it (reading only) and switches it on
     pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1  accepts the GPU tuning agreement: unlocks changes
     pkexec /usr/lib/srs/srs-burnerd --remove                      switches it off again
-    pkexec /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=V   (4.0) accepts the CPU Curve Optimizer agreement (V from
+    pkexec /usr/lib/srs/srs-burnerd --setup --accept-cpu-agreement=V   (4.0) accepts the CPU agreement (V from
                                                                         `srs-burnerd --cpu-agreement-version`); it switches nothing off
                                                                         (version 2, the current text, also covers the CPU limits, boost and profiles;
                                                                         a version 1 acceptance no longer unlocks any CPU change)

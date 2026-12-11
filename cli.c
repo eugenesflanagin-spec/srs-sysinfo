@@ -954,7 +954,7 @@ static int co_agreed(void)
 static int co_need_agreement(void)
 {
     if (co_agreed()) return 0;
-    fprintf(stderr, "co-search: not started - you have not accepted the CPU Curve Optimizer agreement (once per user). Run\n"
+    fprintf(stderr, "co-search: not started - you have not accepted the CPU agreement (once per user). Run\n"
                     "  sysreport-search co-search agree\nin a terminal, where you type " CPU_AGREEMENT_WORDS ". --yes does not accept it.\n");
     return 2;
 }
@@ -971,7 +971,7 @@ static int cmd_co_search_agree(int argc, char **argv)
 {
     static const char usage[] =
         "usage: sysreport-search co-search agree [--show | --withdraw]\n"
-        "  (none)      show the CPU Curve Optimizer agreement and accept it: type " CPU_AGREEMENT_WORDS " (needs a terminal)\n"
+        "  (none)      show the CPU agreement and accept it: type " CPU_AGREEMENT_WORDS " (needs a terminal)\n"
         "  --show      only show it, and whether you have accepted it\n"
         "  --withdraw  take your acceptance back: SRS's window and command line start no CO search until you accept it again\n"
         "Accepting is stored for you (SRSDEF.ini \"CPU Tuning Agreement\"). SRS's service also needs the administrator's acceptance once:\n"
@@ -990,7 +990,7 @@ static int cmd_co_search_agree(int argc, char **argv)
     v = ctune_agreement_get(date, sizeof date);
     if (withdraw) {
         if (ctune_agreement_withdraw()) { fprintf(stderr, "co-search agree: SRSDEF.ini could not be written\n"); return 2; }
-        puts("Your acceptance of the CPU Curve Optimizer agreement is withdrawn: no CO search starts until you accept it again.");
+        puts("Your acceptance of the CPU agreement is withdrawn: no CO search starts until you accept it again.");
         return 0;
     }
     co_print_agreement();

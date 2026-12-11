@@ -1288,7 +1288,7 @@ the service stays on for the others (and the NVIDIA drop-in, if any, keeps the f
 .B \-\-accept\-cpu\-agreement=\fIV\fR
 (4.0; version 2 is the current text: it widens version 1 to manual Curve Optimizer values, the PBO limits, boost, the energy preference, the highest clock and profiles, and a version 1 acceptance in cpu.conf no longer unlocks any CPU change: accept the new text) With
 .BR \-\-setup :
-accept the CPU Curve Optimizer agreement (V = the version this build shows,
+accept the CPU agreement (V = the version this build shows,
 .B srs-burnerd \-\-cpu\-agreement\-version
 prints it; another number is refused). It is the administrator's acceptance for the CPU, kept in its own file
 .I /etc/srs-burner/cpu.conf
@@ -1414,7 +1414,7 @@ writes the limits file itself and keeps no password.
 Print the GPU tuning agreement.
 .TP
 .B \-\-cpu\-agreement
-(4.0) Print the CPU Curve Optimizer agreement and how to accept it.
+(4.0) Print the CPU agreement and how to accept it.
 .TP
 .B \-\-cpu\-agreement\-version
 (4.0) Print the CPU agreement's version number alone (the test scripts read it; no text names the number by hand).
