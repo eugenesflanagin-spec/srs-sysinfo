@@ -24,6 +24,7 @@ export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home
 mkdir -p "$HOME"
 export VK_DRIVER_FILES=$LVP VK_ICD_FILENAMES=$LVP VK_LOADER_LAYERS_DISABLE='~implicit~' DISABLE_MANGOHUD=1 LP_NUM_THREADS=2 SRS_GPU_SOFTWARE_ONLY=1
 unset OCL_ICD_FILENAMES OPENCL_VENDOR_PATH VK_ADD_DRIVER_FILES VK_ADD_LAYER_PATH VK_LAYER_PATH
+unset VK_LOADER_DRIVERS_DISABLE   # 4.1: a PC that hides lavapipe from its own programs (environment.d) must not hide it from this test
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -47,6 +48,7 @@ cat > "$TMP/harness.c" <<'C'
 #include "bench_gpuburn.h"
 #include "bench_gpucompare.h"
 #include "burner.h"
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -147,10 +149,11 @@ int main(int argc, char **argv)
         }
         return 0;
     }
-    if (!strcmp(m, "bench") || !strcmp(m, "benchstop")) {
+    if (!strcmp(m, "bench") || !strcmp(m, "benchstop") || !strcmp(m, "benchfp16s")) {
         gpu_cfg c;
         gpu_cfg_default(&c);
         c.software_only = 1; c.seconds = 0.1; c.mem_mib = 2;
+        if (!strcmp(m, "benchfp16s")) c.tests = 1u << GT_FP16S;   /* 4.1: the new test alone (--only fp16s) */
         if (!strcmp(m, "benchstop")) pthread_create(&t, NULL, stopper, (void *)(size_t)150000000);
         rc = bench_gpu(&c, &o, &cancel, why, sizeof why);
         if (!strcmp(m, "benchstop")) pthread_join(t, NULL);
@@ -169,6 +172,30 @@ int main(int argc, char **argv)
         { gpuburn_cfg d; gpuburn_cfg_default(&d); d.backend = GB_VULKAN; d.software_only = 1; d.seconds = 1; d.n_max = 64;
           if (!strcmp(m, "burnlimit")) { char *a = getenv("SRS_TEST_BURN_NOTHING"); (void)a; }
           rc = bench_gpuburn(&d, NULL, NULL, why, sizeof why); printf("AGAIN|%d|%s\n", rc, why); }
+        return 0;
+    }
+    if (!strcmp(m, "vkgemm")) {   /* 4.1: the Vulkan back end's matrix multiply as the comparison drives it (compare hook, ref_secs, sizes) */
+        static const struct { int prec; size_t n; } cs[] = { { GP_FP16, 128 }, { GP_FP32, 128 }, { GP_FP32, 1040 } };
+        gb_info l[4];
+        gb_ctx *ctx = NULL;
+        int n = gb_vulkan.list(l, 4, why, sizeof why), k;
+        if (n < 1 || gb_vulkan.open(&ctx, &l[0], 1, why, sizeof why)) { printf("VKOPEN|%s\n", why); return 1; }
+        printf("HOOKS|compare=%d|ref_secs=%d\n", gb_vulkan.compare != NULL, gb_vulkan.ref_secs != NULL);
+        gb_vulkan.compare(ctx);
+        for (k = 0; k < 3; k++) {
+            double work = 0, secs = 0;
+            unsigned maxreps = 0;
+            long wrong = -1;
+            rc = gb_vulkan.prep(ctx, GK_GEMM, cs[k].prec, GV_OWN, cs[k].n, &work, &maxreps);
+            if (rc) { printf("GEMM|%s|%zu|prep=%d|%s\n", cs[k].prec == GP_FP16 ? "fp16" : "fp32", cs[k].n, rc, gb_vulkan.error(ctx)); continue; }
+            rc = gb_vulkan.run(ctx, 2, &secs, &wrong);
+            printf("GEMM|%s|%zu|run=%d|wrong=%ld|n=%.0f|ref=%.6f|maxreps=%u\n", cs[k].prec == GP_FP16 ? "fp16" : "fp32", cs[k].n, rc, wrong,
+                   cbrt(work / 2), gb_vulkan.ref_secs(ctx), maxreps);
+            gb_vulkan.release(ctx);
+            printf("AFTER|ref=%.6f\n", gb_vulkan.ref_secs(ctx));
+        }
+        { double work = 0; unsigned maxreps = 0; rc = gb_vulkan.prep(ctx, GK_GEMM, GP_FP16, GV_MX, 128, &work, &maxreps); printf("MX|%d|%s\n", rc, gb_vulkan.error(ctx)); }
+        gb_vulkan.close(ctx);
         return 0;
     }
     if (!strcmp(m, "compare") || !strcmp(m, "comparestop")) {
@@ -259,11 +286,27 @@ for t in "FP32 multiply-add" "INT32 multiply-add" "Video memory read" "Video mem
     grep -q "$t" <<<"$out" && ! grep "$t" <<<"$out" | grep -q "WRONG\|failed" && ok "$t measured" || bad "$t: $(grep "$t" <<<"$out")"
 done
 grep -q "WRONG RESULT" <<<"$out" && bad "a result was wrong"
+# 4.1: FP16 twice - packed pairs (the old fp16, relabelled) and one value at a time (fp16s), right after it, measured or "not supported"
+if grep -q "FP16 multiply-add (packed pairs)" <<<"$out" && grep -q "FP16 multiply-add (one value at a time)" <<<"$out"; then
+    ok "both FP16 rows present (packed pairs, one value at a time)"
+    [ "$(grep -A1 "FP16 multiply-add (packed pairs)" <<<"$out" | tail -1 | grep -c "one value at a time")" = 1 ] && ok "one value at a time is shown right after packed pairs" || bad "FP16 row order"
+    grep "FP16 multiply-add" <<<"$out" | grep -q "failed\|WRONG" && bad "an FP16 row failed: $(grep "FP16 multiply-add" <<<"$out")"
+    if grep "FP16 multiply-add (packed pairs)" <<<"$out" | grep -q GFLOPS; then
+        grep -q "works on packed pairs (two FP16 values per instruction)" <<<"$out" && ok "packed-pairs note shown" || bad "no packed-pairs note"
+        grep -q "Radeon RX 7000 and 9000" <<<"$out" && bad "the RDNA3/4 same-rate note was shown for lavapipe" || ok "no RDNA3/4 note on lavapipe"
+    else echo "  note  lavapipe has no FP16 here: $(grep "FP16 multiply-add" <<<"$out" | head -1)"; fi
+    grep "FP16 multiply-add (one value at a time)" <<<"$out" | grep -q GFLOPS && { grep -q "without pairs (one FP16 value per instruction)" <<<"$out" && ok "one-value-at-a-time note shown" || bad "no fp16s note"; }
+else bad "FP16 rows: $(grep "FP16" <<<"$out")"; fi
+grep -q "GB/s" <<<"$(grep "FP16 multiply-add" <<<"$out")" && bad "an FP16 row in GB/s"
 grep -q "alike SRS builds" <<<"$out" && grep -q "Build" <<<"$out" && ok "result names the build and says to compare alike builds only" || bad "no build line / comparability note"
 grep -q "GPU timestamps\|host clock" <<<"$out" && ok "result says how it was timed" || bad "no timing line"
 grep -qiE "$(printf 'clea%s-room|ai%sa' n d)" <<<"$out" && bad "forbidden wording in the result"
 [ -s "$HOME/.cache/srs/bench-gpu.txt" ] && ok "result file written" || bad "no bench-gpu.txt"
 grep -q $'\tgpu\t' "$HOME/.cache/srs/bench-history.tsv" 2>/dev/null && ok "history line added" || bad "no history line"
+grep $'\tgpu\t' "$HOME/.cache/srs/bench-history.tsv" | tail -1 | grep -q "fp16 .*, fp16s .*, fp64 " && ok "history line: fp16 (packed), then fp16s, then fp64" || bad "history ids: $(grep $'\tgpu\t' "$HOME/.cache/srs/bench-history.tsv" | tail -1)"
+out=$("$H" benchfp16s 2>&1); show "$out"
+grep -q '^RC|0|' <<<"$out" && grep -q "FP16 multiply-add (one value at a time)" <<<"$out" && ! grep -q "FP32 multiply-add\|packed pairs)" <<<"$out" && ok "fp16s alone: only that row" || bad "benchfp16s: $(tail -5 <<<"$out")"
+grep -q "works on packed pairs (two FP16" <<<"$out" && bad "packed-pairs note without the packed row"
 grep -E "MYPC|$(hostname)" "$HOME/.cache/srs/bench-gpu.txt" >/dev/null 2>&1 && echo "  note  host name appears in the saved file (header line; -save redacts it by default)"
 out=$("$H" benchstop 2>&1)
 grep -q '^RC|1|' <<<"$out" && grep -q "Stopped before the end" <<<"$out" && ok "Stop: return 1, result says stopped" || bad "benchstop: $(tail -3 <<<"$out")"
@@ -283,6 +326,24 @@ t0=$(date +%s)
 out=$("$H" burnstop 2>&1)
 t1=$(date +%s)
 grep -q '^RC|1|' <<<"$out" && [ $((t1 - t0)) -le 8 ] && ok "Stop ended a 30 s run after ~1.2 s" || bad "burnstop: $(tail -3 <<<"$out") ($((t1 - t0)) s)"
+
+echo "== Vulkan back end: matrix multiply as the comparison drives it (4.1: gpu_fill.h patterns, ref_secs, piece cap)"
+out=$(SRS_TESTING=1 SRS_TEST_FILL_B=1 "$H" vkgemm 2>&1); show "$out"
+grep -q '^HOOKS|compare=1|ref_secs=1' <<<"$out" && ok "Vulkan has the compare and ref_secs hooks" || bad "hooks: $out"
+grep -qE '^GEMM\|fp16\|128\|run=0\|wrong=0\|n=128\|ref=0\.[0-9]*[1-9]' <<<"$out" && ok "FP16 128 x 128 with pattern B: exact, reference timed" || bad "fp16 gemm: $(grep 'GEMM|fp16' <<<"$out")"
+grep -qE '^GEMM\|fp32\|128\|run=0\|wrong=0\|n=128\|.*maxreps=4096' <<<"$out" && ok "FP32 128 x 128 with pattern B: exact, 4096 reps allowed" || bad "fp32 gemm: $(grep 'GEMM|fp32|128' <<<"$out")"
+l=$(grep '^GEMM|fp32|1040|' <<<"$out")
+if grep -qE 'run=0\|wrong=0\|n=1040\|' <<<"$l"; then
+    ref=$(sed 's/.*ref=\([0-9.]*\).*/\1/' <<<"$l"); mr=$(sed 's/.*maxreps=\([0-9]*\).*/\1/' <<<"$l")
+    awk -v r="$ref" -v m="$mr" 'BEGIN { exit !(m >= 1 && m <= 4096 && (m == 1 || m * r * 1.5 <= 0.5 + 1e-9)) }' && ok "1040 x 1040 (above 1024): exact, $mr reps x $ref s x 1.5 within half a second" || bad "piece cap: $l"
+else grep -q "prep=1|not run at 1040: one multiply took" <<<"$l" && ok "1040: one multiply slower than half a second on this CPU - not run, says why" || bad "fp32 1040: $l"; fi
+[ "$(grep -c '^AFTER|' <<<"$out")" -ge 2 ] && ! grep '^AFTER|' <<<"$out" | grep -vq 'ref=0.000000' && ok "ref_secs is 0 after release" || bad "ref after release: $(grep AFTER <<<"$out")"
+grep -q "^MX|1|SRS has no matrix-unit kernel for Vulkan yet" <<<"$out" && ok "matrix-unit variant: not available, says why" || bad "mx: $(grep '^MX' <<<"$out")"
+out=$(SRS_TESTING=1 SRS_TEST_VK_REF_S=1 "$H" vkgemm 2>&1)
+grep -q '^GEMM|fp32|1040|prep=1|not run at 1040: one multiply took 1.00 s here' <<<"$out" && ok "a multiply slower than half a second (test switch: 1 s): not run, says why" || bad "slow switch: $(grep 'GEMM|fp32|1040' <<<"$out")"
+grep -qE '^GEMM\|fp32\|128\|run=0\|wrong=0\|.*maxreps=4096' <<<"$out" && ok "the test switch leaves 1024 and smaller alone" || bad "slow switch at 128: $(grep 'GEMM|fp32|128' <<<"$out")"
+out=$(SRS_TESTING=1 SRS_TEST_VK_REF_S=0.01 "$H" vkgemm 2>&1)
+grep -qE '^GEMM\|fp32\|1040\|run=0\|wrong=0\|n=1040\|ref=0\.010000\|maxreps=33$' <<<"$out" && ok "a 10 ms multiply above 1024 (test switch): exact, at most 33 per piece (33 x 10 ms x 1.5 <= 0.5 s)" || bad "piece cap: $(grep 'GEMM|fp32|1040' <<<"$out")"
 
 echo "== GPU Compute: Vulkan column, tiny sizes"
 out=$("$H" compare 2>&1); show "$out"
@@ -309,6 +370,8 @@ if grep -q . <<<"$out" && ! grep -v llvmpipe <<<"$out" | grep -q '^[0-9]'; then
     [ $rc = 2 ] && grep -q "not started" <<<"$out" && grep -q -- "--yes" <<<"$out" && ok "gpu: no terminal and no --yes -> not started, exit 2" || bad "gpu no tty: $rc $out"
     out=$(nice "$BIN" gpu --yes --seconds 0.1 --mem-mib 2 --only fp32,read,latency 2>&1); rc=$?; show "$out"
     [ $rc = 0 ] && grep -q "FP32 multiply-add" <<<"$out" && ok "gpu --yes on lavapipe: exit 0, result printed" || bad "gpu --yes: $rc $(tail -3 <<<"$out")"
+    out=$(nice "$BIN" gpu --yes --seconds 0.1 --only fp16s 2>&1); rc=$?; show "$out"
+    [ $rc = 0 ] && grep -q "FP16 multiply-add (one value at a time)" <<<"$out" && ok "gpu --only fp16s: exit 0, that row" || bad "gpu --only fp16s: $rc $(tail -3 <<<"$out")"
 else
     bad "gpu --list shows a device that is not llvmpipe - the command-line runs are skipped: $out"
 fi

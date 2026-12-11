@@ -1,12 +1,16 @@
 /* gpuburn_vk.c - Vulkan back end of GPU Burnin and the GPU Compute comparison (see gpu_backend.h).
  * Own kernels only (the .comp files in shaders/gpu, SPIR-V in bench_gpu_spv.inc). Uses the shared Vulkan layer gpu_vk.c.
  * Errors are counted on the GPU: every GEMM result is compared with the first one by cmp.comp.
+ * 4.1: the matrices come from gpu_fill.h (pattern A up to 4096, B above), so the comparison's large rows (4096 / 8192, FP16 too) stay
+ * exact; in the comparison a large multiply is also checked against the free video memory and the time of one piece of GPU work.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "bench_gpucompare.h"
 #include "gpu_backend.h"
+#include "gpu_fill.h"
 #include "gpu_vk.h"
 #include "gpuburn_vram.h"
 
@@ -36,6 +40,8 @@ struct gb_ctx {
     uint32_t groups, seed, words;
     long prep_wrong, ticks;
     int verified;
+    int cmp;          /* 4.1: opened by the GPU Compute comparison (vk_compare): FP16 up to GK_FILL_FP16_MAX, the memory and piece checks */
+    double ref_s;     /* 4.1: wall seconds of the last GK_GEMM prep's reference multiply (0 = none / not known) */
     char err[240];
     /* GK_VRAM: the parts of the fill, each with its set (binding 0 = the part, 1 = the counter), the pattern it holds now */
     gvk_buf vp[VRAM_PARTS];
@@ -149,16 +155,6 @@ static int begin(gb_ctx *c)
     return GBP_OK;
 }
 
-static void fill_mat(void *m, size_t n, size_t es, int which)
-{
-    size_t i, k;
-    for (i = 0; i < n; i++)
-        for (k = 0; k < n; k++) {
-            int v = ((i * 5 + k * 3 + (size_t)which) % 7) < 3;
-            if (es == 8) ((double *)m)[i * n + k] = v; else ((float *)m)[i * n + k] = (float)v;
-        }
-}
-
 static double mget(const void *m, size_t idx, size_t es) { return es == 8 ? ((const double *)m)[idx] : (double)((const float *)m)[idx]; }
 
 static const uint32_t k_mul[16] = { 1, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53 };
@@ -171,7 +167,7 @@ static int prep_gemm(gb_ctx *c, int prec, int fast, size_t n, double *work, unsi
     gvk_buf *abc[3], *cr[3], *ab_ref[3];
     const uint32_t *spv;
     size_t sb;
-    double s;
+    double s, t0, ref_s;
     int rc, t;
     uint32_t pc[8];
     if (prec == GP_FP16 && !c->g.fp16) { snprintf(c->err, sizeof c->err, "this device has no FP16 shader arithmetic"); return GBP_UNSUPPORTED; }
@@ -182,9 +178,24 @@ static int prep_gemm(gb_ctx *c, int prec, int fast, size_t n, double *work, unsi
     c->fast = fast;
     n = n / 16 * 16;
     if (n < 16) n = 16;
-    if (prec == GP_FP16 && n > 2048) n = 2048;   /* whole numbers up to 2048 are exact in half precision */
+    /* whole numbers up to 2048 are exact in half precision: with gpu_fill.h's patterns every FP16 result stays below that up to
+       GK_FILL_FP16_MAX (4.1, the comparison's large rows). GPU Burnin keeps 4.0's cap of 2048, so its load is unchanged */
+    if (prec == GP_FP16 && n > (c->cmp ? (size_t)GK_FILL_FP16_MAX : 2048)) n = c->cmp ? (size_t)GK_FILL_FP16_MAX : 2048;
     bytes = n * n * es;
-    if (bytes > c->g.max_storage) return GBP_UNSUPPORTED;
+    if (bytes > c->g.max_storage) {
+        snprintf(c->err, sizeof c->err, "not run at %zu: one %zu x %zu matrix is %.0f MiB, more than this driver allows in one buffer (%.0f MiB)",
+                 n, n, n, (double)bytes / 1048576.0, (double)c->g.max_storage / 1048576.0);
+        return GBP_UNSUPPORTED;
+    }
+    if (c->cmp && n > 1024) {   /* 4.1, a large matrix in the comparison: four matrices in video memory (A, B, the result, the reference);
+                                   ask the driver what is free first (the 1024 rows run as in 4.0) */
+        double fr = 0, hp = 0, need = 4.0 * (double)bytes + 16.0 * 1048576.0;
+        if (gvk_vram_free(&c->g, &fr, &hp) && need > fr * 0.9) {
+            snprintf(c->err, sizeof c->err, "not run at %zu: it needs about %.2f GiB of free video memory and the driver reports %.2f GiB free",
+                     n, need / 1073741824.0, fr / 1073741824.0);
+            return GBP_UNSUPPORTED;
+        }
+    }
     c->n = n; c->es = es; c->bytes = bytes; c->words = (uint32_t)(bytes / 4);
     spv = fast ? (prec == GP_FP64 ? spv_gemm64b : spv_gemm32b) : prec == GP_FP64 ? spv_gemm64 : prec == GP_FP16 ? spv_gemm16 : spv_gemm32;
     sb = fast ? (prec == GP_FP64 ? sizeof spv_gemm64b : sizeof spv_gemm32b)
@@ -200,15 +211,21 @@ static int prep_gemm(gb_ctx *c, int prec, int fast, size_t n, double *work, unsi
     cr[0] = &c->c; cr[1] = &c->ref; cr[2] = &c->cnt;
     ab_ref[0] = &c->a; ab_ref[1] = &c->b; ab_ref[2] = &c->ref;
     if ((rc = new_set(c, &c->s1, abc, 3)) || (rc = new_set(c, &c->s2, cr, 3)) || (rc = new_set(c, &c->s3, ab_ref, 3))) return rc;
-    fill_mat(c->sa.map, n, es, 0);
-    fill_mat(c->sb.map, n, es, 1);
+    gk_fill(c->sa.map, n, es, 0);
+    gk_fill(c->sb.map, n, es, 1);
     pc[0] = (uint32_t)n;
+    /* 4.1: three submissions (upload, the reference multiply, its read-back) instead of one: each piece is shorter, and the
+       multiply alone is timed (gb_ops.ref_secs) */
     if ((rc = begin(c))) return rc;
     gvk_copy(&c->g, &c->sa, &c->a, bytes);
     gvk_copy(&c->g, &c->sb, &c->b, bytes);
-    gvk_barrier(&c->g);
+    if ((rc = shot(c, &s))) return rc;
+    if ((rc = begin(c))) return rc;
     gvk_dispatch2(&c->g, c->p1, c->s3, pc, sizeof pc, (uint32_t)(n / (fast ? 64 : 16)), (uint32_t)(n / (fast ? 64 : 16)));
-    gvk_barrier(&c->g);
+    t0 = gvk_now();
+    if ((rc = shot(c, &s))) return rc;
+    ref_s = gvk_now() - t0;
+    if ((rc = begin(c))) return rc;
     gvk_copy(&c->g, &c->ref, &c->rb, bytes);
     if ((rc = shot(c, &s))) return rc;
     /* the first result is the reference: check a spread of its entries against the host's own sums */
@@ -230,6 +247,19 @@ static int prep_gemm(gb_ctx *c, int prec, int fast, size_t n, double *work, unsi
     }
     *work = 2.0 * (double)n * (double)n * (double)n;
     *maxreps = 4096;
+    /* test switch (SRS_TESTING=1 on a software renderer only): SRS_TEST_VK_REF_S=S counts a multiply above 1024 as taking S seconds */
+    if (n > 1024 && c->g.info.dtype == GPU_CPU && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") &&
+        getenv("SRS_TEST_VK_REF_S") && atof(getenv("SRS_TEST_VK_REF_S")) > 0) ref_s = atof(getenv("SRS_TEST_VK_REF_S"));
+    c->ref_s = ref_s > 0 ? ref_s : 1e-9;
+    if (c->cmp && n > 1024) {   /* 4.1, a large matrix in the comparison: one run of maxreps multiplies (+ their compares, x 1.5) stays a
+                                   piece of at most GPUCMP_PIECE_MAX_S; a single multiply slower than that is not run (the watchdog stays 5 s) */
+        double per = ref_s * 1.5, m = per > 0 ? GPUCMP_PIECE_MAX_S / per : 4096;
+        if (per > GPUCMP_PIECE_MAX_S) {
+            snprintf(c->err, sizeof c->err, "not run at %zu: one multiply took %.2f s here; SRS keeps each piece of GPU work under half a second", n, ref_s);
+            return GBP_UNSUPPORTED;
+        }
+        *maxreps = m >= 4096 ? 4096 : (unsigned)m;
+    }
     return GBP_OK;
 }
 
@@ -426,7 +456,7 @@ static int vk_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
 {
     int rc;
     vk_release(c);
-    c->kind = kind; c->prec = prec; c->prep_wrong = 0; c->verified = 0; c->seed = 0; c->err[0] = 0;
+    c->kind = kind; c->prec = prec; c->prep_wrong = 0; c->verified = 0; c->seed = 0; c->err[0] = 0; c->ref_s = 0;
     *work = 0; *maxreps = 1;
     if (variant == GV_LIB) { snprintf(c->err, sizeof c->err, "Vulkan has no vendor library, only its own kernels"); return GBP_UNSUPPORTED; }
     if (variant == GV_FAST && kind != GK_GEMM) return GBP_UNSUPPORTED;
@@ -441,9 +471,14 @@ static int vk_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
     case GK_VRAM: rc = prep_vram(c, n, work, maxreps); break;
     default: rc = GBP_UNSUPPORTED;
     }
-    if (rc) { if (!c->g.abandoned) vk_release(c); else c->ready = 0; }
+    if (rc) { c->ref_s = 0; if (!c->g.abandoned) vk_release(c); else c->ready = 0; }
     return rc;
 }
+
+/* 4.1: opened by the GPU Compute comparison (gb_ops.compare) */
+static void vk_compare(gb_ctx *c) { c->cmp = 1; }
+/* 4.1: gb_ops.ref_secs - the reference multiply of the last successful GK_GEMM prep, submit to finished (host clock) */
+static double vk_ref_secs(gb_ctx *c) { return c && c->ready && c->kind == GK_GEMM ? c->ref_s : 0; }
 
 /* ---------------------------------------------------------------- run */
 static void cmp_dispatch(gb_ctx *c, vki_DescriptorSet s, uint32_t words)
@@ -619,7 +654,7 @@ static int vk_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
     return GBP_ERROR;
 }
 
-const gb_ops gb_vulkan = { GB_VULKAN, vk_available, vk_list, vk_open, vk_close, vk_prep, vk_run, vk_release, vk_error, NULL, NULL, NULL, NULL };
+const gb_ops gb_vulkan = { GB_VULKAN, vk_available, vk_list, vk_open, vk_close, vk_prep, vk_run, vk_release, vk_error, NULL, vk_compare, vk_ref_secs, NULL };
 
 #else
 static int na_av(char *h, size_t n) { if (h) snprintf(h, n, "Linux only"); return 0; }

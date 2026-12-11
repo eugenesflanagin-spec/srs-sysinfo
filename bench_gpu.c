@@ -12,6 +12,7 @@
 #include "bench.h"
 #include "bench_gpu.h"
 #include "burner.h"
+#include "gpu_backend.h"
 #include "gpu_vk.h"
 
 #include <stdio.h>
@@ -19,12 +20,15 @@
 #include <string.h>
 #include <time.h>
 
-const char *const gpu_test_id[GT_N] = { "fp32", "fp16", "fp64", "int32", "read", "write", "copy", "upload", "download", "latency" };
+const char *const gpu_test_id[GT_N] = { "fp32", "fp16", "fp64", "int32", "read", "write", "copy", "upload", "download", "latency", "fp16s" };
+/* 4.1: "fp16" has always been packed pairs (f16vec2); its id and shader are unchanged, only the row says so now */
 const char *const gpu_test_name[GT_N] = {
-    "FP32 multiply-add", "FP16 multiply-add", "FP64 multiply-add", "INT32 multiply-add",
+    "FP32 multiply-add", "FP16 multiply-add (packed pairs)", "FP64 multiply-add", "INT32 multiply-add",
     "Video memory read", "Video memory write", "Video memory copy",
-    "Upload (system to video memory)", "Download (video to system memory)", "Dispatch latency (round trip)"
+    "Upload (system to video memory)", "Download (video to system memory)", "Dispatch latency (round trip)",
+    "FP16 multiply-add (one value at a time)"
 };
+const int gpu_test_order[GT_N] = { GT_FP32, GT_FP16, GT_FP16S, GT_FP64, GT_INT32, GT_READ, GT_WRITE, GT_COPY, GT_UPLOAD, GT_DOWNLOAD, GT_LATENCY };
 
 void gpu_cfg_default(gpu_cfg *c)
 {
@@ -39,6 +43,10 @@ void gpu_cfg_default(gpu_cfg *c)
 
 static const char *volatile g_stage = "";
 const char *gpu_stage(void) { return g_stage; }
+
+/* the multiply-add tests (run by run_arith; GFLOPS / GIOPS) */
+static int is_arith(int t) { return t == GT_FP32 || t == GT_FP16 || t == GT_FP16S || t == GT_FP64 || t == GT_INT32; }
+static int is_fp16(int t) { return t == GT_FP16 || t == GT_FP16S; }
 
 enum { R_NOTRUN, R_OK, R_WRONG, R_UNSUPPORTED, R_STOPPED, R_FAILED };
 typedef struct { double v; int state; char note[256]; } gres;
@@ -155,7 +163,7 @@ static int fma_chk(gx *x, void *v, uint32_t reps)
             }
             if (((const uint32_t *)u->out->map)[g] != e) return 0;
         } else {
-            uint32_t sum = 0, nv = u->t == GT_FP16 ? 16 : 8, mask = u->t == GT_FP16 ? 63 : 255;
+            uint32_t sum = 0, nv = is_fp16(u->t) ? 16 : 8, mask = is_fp16(u->t) ? 63 : 255;   /* fp16s: the same 16 values as fp16 */
             for (k = 0; k < nv; k++) sum += (k ? g * k_mul[k] + k : g + u->seed) & mask;
             if (((const float *)u->out->map)[g] != (float)sum) return 0;
         }
@@ -165,15 +173,18 @@ static int fma_chk(gx *x, void *v, uint32_t reps)
 
 static void run_arith(gx *x, int t)
 {
-    static const struct { const uint32_t *spv; size_t n; double ops; } sh[4] = {
-        { spv_fma32, sizeof spv_fma32, 32 }, { spv_fma16, sizeof spv_fma16, 64 },
-        { spv_fma64, sizeof spv_fma64, 32 }, { spv_imad32, sizeof spv_imad32, 16 } };
+    /* by GT_*: shader and operations per invocation and loop step (fp16s: 32 scalar FMAs = 64, the same work as fp16's 16 pairs) */
+    static const struct { const uint32_t *spv; size_t n; double ops; } sh[GT_N] = {
+        [GT_FP32] = { spv_fma32, sizeof spv_fma32, 32 }, [GT_FP16] = { spv_fma16, sizeof spv_fma16, 64 },
+        [GT_FP64] = { spv_fma64, sizeof spv_fma64, 32 }, [GT_INT32] = { spv_imad32, sizeof spv_imad32, 16 },
+        [GT_FP16S] = { spv_fma16s, sizeof spv_fma16s, 64 } };
     gres *r = &x->r[t];
     fma_u u;
     gvk_buf out, *bp = &out;
     double rate = 0;
     int rc;
-    if (t == GT_FP16 && !x->g.fp16) { r->state = R_UNSUPPORTED; snprintf(r->note, sizeof r->note, "this device has no FP16 shader arithmetic"); return; }
+    if (!is_arith(t) || !sh[t].spv) { r->state = R_FAILED; snprintf(r->note, sizeof r->note, "not a multiply-add test"); return; }
+    if (is_fp16(t) && !x->g.fp16) { r->state = R_UNSUPPORTED; snprintf(r->note, sizeof r->note, "this device has no FP16 shader arithmetic"); return; }
     if (t == GT_FP64 && !x->g.fp64) { r->state = R_UNSUPPORTED; snprintf(r->note, sizeof r->note, "this device has no FP64 shader arithmetic"); return; }
     memset(&u, 0, sizeof u);
     u.t = t;
@@ -395,7 +406,7 @@ static void fmt_res(const gx *x, int t, char *b, size_t n, int *col)
     switch (r->state) {
     case R_OK:
         if (t == GT_LATENCY) snprintf(b, n, "%.1f µs", r->v);
-        else if (t >= GT_READ) snprintf(b, n, r->v >= 100 ? "%.0f GB/s" : "%.2f GB/s", r->v);
+        else if (!is_arith(t)) snprintf(b, n, r->v >= 100 ? "%.0f GB/s" : "%.2f GB/s", r->v);
         else snprintf(b, n, r->v >= 100 ? "%.0f %s" : "%.2f %s", r->v, t == GT_INT32 ? "GIOPS" : "GFLOPS");
         return;
     case R_WRONG: *col = C_RED; snprintf(b, n, "WRONG RESULT"); return;
@@ -408,16 +419,17 @@ static void fmt_res(const gx *x, int t, char *b, size_t n, int *col)
 
 static void gpu_render(srs_out *o, void *c)
 {
-    static const int tabs[] = { 300, 460 }, tabs2[] = { 210 };
+    static const int tabs[] = { 340, 500 }, tabs2[] = { 210 };   /* 4.1: 340 (was 300) for "FP16 multiply-add (one value at a time)" */
     gx *x = c;
     const gpu_dev *d = &x->g.info;
-    int t;
+    int t, k;
     so_siv_header(o, "GPU compute benchmark (Vulkan)");
     so_tabs(o, tabs, 2);
     so_row(o, 3, (const char *const[]){ "Test", "Result", "" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL });
-    for (t = 0; t < GT_N; t++) {
+    for (k = 0; k < GT_N; k++) {
         char v[48], note[160];
         int col;
+        t = gpu_test_order[k];
         if (x->r[t].state == R_NOTRUN) continue;
         fmt_res(x, t, v, sizeof v, &col);
         note[0] = 0;
@@ -445,6 +457,10 @@ static void gpu_render(srs_out *o, void *c)
     so_kv(o, "Build", C_GRAY, bench_build_tag());
     so_note(o, "1 GB = 1,000,000,000 bytes. GFLOPS = billions of floating-point operations per second (a fused multiply-add counts as 2); "
                "GIOPS the same for 32-bit integer operations. Copy counts the bytes read plus the bytes written.");
+    if (x->r[GT_FP16].state == R_OK)   /* 4.1: what "packed pairs" means, and on Radeon RX 7000 / 9000 why about 1x FP32 is normal */
+        so_note(o, gb_fp16_same_rate(gb_rocm_gc_major(gb_rocm_sysfs_root(), d->pci), d->name) ? GB_FP16_NOTE_SAME_RATE : GB_FP16_NOTE_PACKED);
+    if (x->r[GT_FP16S].state == R_OK)
+        so_note(o, GPU_FP16S_NOTE);
     if (x->shared_mem) so_note(o, "This device uses system memory: the memory and transfer rows measure system RAM, not separate video memory.");
     so_note(o, "Compare results only between alike SRS builds and the same GPU driver version: a driver update alone can change them.");
     so_board_footer(o);
@@ -455,7 +471,7 @@ int bench_gpu(const gpu_cfg *cfg, srs_out *o, volatile int *cancel, char *why, s
     gx *x;
     const char *who = NULL;
     unsigned want;
-    int t, rc;
+    int t, k, rc;
     time_t now = time(NULL);
     char params[600], res[700];
     size_t rl;
@@ -483,8 +499,9 @@ int bench_gpu(const gpu_cfg *cfg, srs_out *o, volatile int *cancel, char *why, s
         gpu_release();
         return -1;
     }
-    for (t = GT_FP32; t <= GT_INT32 && !x->failed; t++) {
-        if (!(want & (1u << t))) continue;
+    for (k = 0; k < GT_N && !x->failed; k++) {
+        t = gpu_test_order[k];
+        if (!is_arith(t) || !(want & (1u << t))) continue;
         if (stopped(x)) { x->r[t].state = R_STOPPED; continue; }
         g_stage = gpu_test_name[t];
         run_arith(x, t);
@@ -508,9 +525,10 @@ int bench_gpu(const gpu_cfg *cfg, srs_out *o, volatile int *cancel, char *why, s
     snprintf(params, sizeof params, "device=%s driver=%s vulkan=%s seconds=%.2f mem=%.0fMiB timing=%s", x->g.info.name,
              x->g.info.driver[0] ? x->g.info.driver : "-", x->g.info.api, x->c.seconds, x->mem_bytes / 1048576.0, x->g.timestamps ? "gpu" : "host");
     res[0] = 0;
-    for (t = 0; t < GT_N; t++) {
+    for (k = 0; k < GT_N; k++) {
         char v[48];
         int col;
+        t = gpu_test_order[k];
         if (x->r[t].state == R_NOTRUN) continue;
         fmt_res(x, t, v, sizeof v, &col);
         rl = strlen(res);
