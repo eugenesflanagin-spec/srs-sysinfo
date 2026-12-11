@@ -95,7 +95,7 @@ Work it also skips the 1\-thread pass (only the all\-threads column runs; the 1\
 "skipped").
 .PP
 \fBROCm (HIP and OpenCL) on an RDNA4 card (4.0).\fR On RDNA4 cards (Radeon RX 9000) ROCm compute has hung the GPU and
-caused a full GPU reset on this PC (the screen goes black for a moment and what is in video memory is lost), through ROCm's
+caused a full GPU reset on the author's PC (the screen goes black for a moment and what is in video memory is lost), through ROCm's
 OpenCL and through HIP. When the GPU Compute comparison, or Stress & Burnin with the HIP or OpenCL back end, would run ROCm on
 an RDNA4 card (gfx12xx; Stress & Burnin's Auto back end too, when Vulkan finds no GPU), it shows one warning for every ROCm path
 before HIP, CUDA through ZLUDA or a ROCm OpenCL context is started (HIP and ZLUDA are not even started: the card is read from

@@ -362,7 +362,7 @@ then ok "opencl ROCm, option refused: the hinted text is kept without it (third 
 echo "== opencl (AMD ROCm platform) on an RDNA4 card (4.0): asked about before anything is opened (a FAKE runtime: no GPU)"
 RDNA4=("$AMDP" STUB_CL_DEVICE=gfx1201 STUB_CL_PLATFORM_VERSION="OpenCL 2.1 AMD-APP (3686.0)")
 run_cli "${CLENV[@]}" "${RDNA4[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes </dev/null
-if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU and caused a full GPU reset on this PC" <<<"$OUT" && grep -q -e "--allow-rocm-rdna4" <<<"$OUT" && grep -q -e "--skip-rocm-rdna4" <<<"$OUT" && [ "$(count clctx)" = 0 ]
+if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU and caused a full GPU reset on the author's PC" <<<"$OUT" && grep -q -e "--allow-rocm-rdna4" <<<"$OUT" && grep -q -e "--skip-rocm-rdna4" <<<"$OUT" && [ "$(count clctx)" = 0 ]
 then ok "gpu-compare --yes, no flag, no terminal: refused with the question, exit 2"; else bad "rdna4 compare refusal: rc=$RC $(head -3 <<<"$OUT")"; fi
 [ "$(count clctx)" = 0 ] && ok "  ... no OpenCL context was created before the choice (stub log: clctx 0)" || bad "  ... a context was created before the choice"
 run_cli "${CLENV[@]}" "${RDNA4[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes --skip-rocm-opencl-rdna4 </dev/null
@@ -611,7 +611,7 @@ if [ -x "$GUIBIN" ]; then
         xn=$(head -n1 "$XD/fd" | tr -cd '0-9')
         DLG=$(env -u WAYLAND_DISPLAY SRS_TESTING=1 SRS_TEST_SYSFS_ROOT="$TMP/sys-mixed" GDK_BACKEND=x11 DISPLAY=:$xn timeout 30 "$GUIBIN" --test-rocm-dialog 2>&1)
         kill "$XVP" 2>/dev/null; wait "$XVP" 2>/dev/null
-        if grep -qx "title: ROCm (HIP and OpenCL) on this graphics card" <<<"$DLG" && grep -q "^text: On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on this PC" <<<"$DLG" \
+        if grep -qx "title: ROCm (HIP and OpenCL) on this graphics card" <<<"$DLG" && grep -q "^text: On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on the author's PC" <<<"$DLG" \
            && grep -q "so it would also start on the card at PCI 0000:03:00.0 (RDNA4)" <<<"$DLG" && grep -qx "button: _Skip ROCm on this card" <<<"$DLG" && grep -qx "button: _Carry on anyway" <<<"$DLG" && grep -q "neither ROCm's HIP nor ROCm's OpenCL (nor CUDA through ZLUDA, which runs on HIP) runs on it" <<<"$DLG"
         then ok "the window's question: \"ROCm (HIP and OpenCL) on this graphics card\", the concrete warning, Skip ROCm on this card / Carry on anyway"; else bad "the ROCm dialog: $DLG"; fi
     else echo "  skip  no Xvfb for the dialog check"; fi

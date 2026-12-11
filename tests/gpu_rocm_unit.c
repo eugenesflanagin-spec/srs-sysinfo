@@ -279,7 +279,7 @@ static void test_hip(void)
     CHECK(gb_rocm_flag("--allow-rocm-rdna4") == GB_ROCM_ALLOW && gb_rocm_flag("--allow-rocm-opencl-rdna4") == GB_ROCM_ALLOW
           && gb_rocm_flag("--skip-rocm-rdna4") == GB_ROCM_AVOID && gb_rocm_flag("--skip-rocm-opencl-rdna4") == GB_ROCM_AVOID && gb_rocm_flag("--yes") == -1,
           "the new flags and the earlier -opencl- names give the same choice");
-    CHECK(strstr(gb_rocm_warning(), "On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on this PC") &&
+    CHECK(strstr(gb_rocm_warning(), "On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on the author's PC") &&
           strstr(gb_rocm_warning(), "The Vulkan back end runs the same work safely on these cards."), "the warning says what happened and that Vulkan is safe");
     puts("== GPU Compute's gate with HIP");
     memset(&x, 0, sizeof x);

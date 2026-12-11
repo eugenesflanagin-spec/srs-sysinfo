@@ -212,7 +212,7 @@ const char *gb_rocm_warning(void)
     /* (fix round 3, F-1) ROCm starts on every AMD card in the PC: name the RDNA4 card it would reach, whichever card is tested.
        (fix round 5, M-4) "also" only when the PC has more than one AMD display controller: on a one-card PC that card is the tested one */
     scan_any(where, sizeof where, &cards);
-    snprintf(b, sizeof b, "On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on this PC (the screen "
+    snprintf(b, sizeof b, "On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on the author's PC (the screen "
              "goes black for a moment and what is in video memory is lost). The Vulkan back end runs the same work safely on these cards.%s%s%s "
              "Skip ROCm (HIP and OpenCL) for this run, or carry on with it?",
              !where[0] ? "" : cards > 1 ? " ROCm starts on every AMD card in the PC, so it would also start on " : " ROCm would start on ",
@@ -229,7 +229,7 @@ const char *gb_rocm_report_line(int choice)
     if (choice != GB_ROCM_ALLOW && choice != GB_ROCM_AVOID) return "";
     scan_any(where, sizeof where, NULL);
     if (choice == GB_ROCM_ALLOW)
-        snprintf(b, sizeof b, "ROCm (HIP and OpenCL) was used by the user's choice (it has hung the GPU on this PC before)%s%s",
+        snprintf(b, sizeof b, "ROCm (HIP and OpenCL) was used by the user's choice (it has hung the GPU on the author's PC before)%s%s",
                  where[0] ? "; asked because of " : "; asked because of an RDNA4 card", where);
     else
         snprintf(b, sizeof b, "ROCm (HIP and OpenCL) was not used, by the user's choice; Vulkan (and another OpenCL platform, where there is one) was used instead%s%s",

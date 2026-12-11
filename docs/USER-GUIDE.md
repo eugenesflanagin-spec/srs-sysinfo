@@ -3231,7 +3231,7 @@ hung the graphics card on the author's Radeon RX 9070 XT: first through ROCm's O
 then through ROCm's HIP (the "ROCm / HIP" column) in a run where the OpenCL column had been left out. The screen goes black for
 a moment, the card is fully reset and what is in video memory is lost. So whenever ROCm - HIP or ROCm's OpenCL - would run on an
 **RDNA4** card, SRS **warns you before it opens anything on it** and lets you make one choice for every ROCm path on that card:
-"On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on this PC (the screen goes black for
+"On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on the author's PC (the screen goes black for
 a moment and what is in video memory is lost). The Vulkan back end runs the same work safely on these cards." The window's
 dialog, "ROCm (HIP and OpenCL) on this graphics card", has two buttons. **Skip ROCm on this card** leaves both ROCm columns out
 ("not run"; HIP is not even started) and the run goes on with Vulkan, and with another OpenCL platform for the same card such as

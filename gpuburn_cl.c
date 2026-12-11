@@ -289,7 +289,7 @@ static int cl_open(gb_ctx **cp, const gb_info *d, int so, char *why, size_t wn)
     if (d->rocm_rdna4 && gb_rocm_choice() != GB_ROCM_ALLOW) {
         gb_rocm_pending_set(gb_rocm_choice() == GB_ROCM_ASK);
         snprintf(why, wn, "%s", gb_rocm_choice() == GB_ROCM_AVOID ? "ROCm OpenCL on RDNA4 was not used (your choice: skip ROCm)"
-                                                                  : "ROCm OpenCL on RDNA4 needs your choice first (it has hung the GPU on this PC before); nothing was opened");
+                                                                  : "ROCm OpenCL on RDNA4 needs your choice first (it has hung the GPU on the author's PC before); nothing was opened");
         return -1;
     }
     if (!cl_bind()) { snprintf(why, wn, "%s", gb_hint[GB_OPENCL]); return -1; }
