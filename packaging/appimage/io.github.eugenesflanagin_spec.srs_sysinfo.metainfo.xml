@@ -83,6 +83,23 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="4.0.0" date="2026-12-11">
+      <description>
+        <p>New: SRS can change the CPU, live and always undone. The CO Search (Benchmarks &amp; Stress, and
+        sysreport-search co-search) finds, core by core, how far each core's Curve Optimizer (CO) can go down and
+        still pass checked loads, and gives one value per core to type into the BIOS. The CPU Tuning window (and
+        sysreport-search cpu-tune) shows what the CPU is doing and what holds it back, and changes the PBO limits,
+        boost, a core's highest clock and each core's CO by hand, with saved profiles applied only on request.
+        Every change goes through SRS's service, is read back and is put back when the session ends; writes only on
+        a one-CCD desktop Ryzen 7000 (Zen 4 Raphael) with all 8 cores, after a CPU agreement.</p>
+        <p>Also new: a Memory Test with SRS's own 12 tests, five read-only items (CPU Monitor, Machine Checks, MSR
+        Viewer, UMC Registers, EC Registers (live)), and a warning before ROCm runs on an RDNA4 graphics card.</p>
+        <p>Tested on one PC: automated tests on made-up hardware, and on a Ryzen 7 7800X3D the CPU readings and
+        checks, the CO read and a first CO write, each CPU Tuning change once in its safe direction (start values
+        back at the end), and three Memory Test runs (PASS). Not tried there: the energy preference, raising a
+        limit, a full 8-core CO Search, and the returns after a crash, a stopped service or a kexec.</p>
+      </description>
+    </release>
     <release version="3.2.0" date="2026-12-05">
       <description>
         <p>New: the Core Cycler (Benchmarks &amp; Stress, and sysreport-search cycle) tests one CPU core at a time

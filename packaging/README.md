@@ -91,6 +91,13 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    `make guide`. hwdata had a newer tag: the AppImage's lists now come from v0.414 (commit bd71208, pci.ids
    2026.12.03, usb.ids 2026.11.25; sums computed here, 2026-12-05). After the v3.2.0 tag (2026-12-05) the Flatpak
    manifest names the v3.2.0 tarball and its sum, and the AUR files are at 3.2.0-1.
+
+   **For 4.0.0** (2026-12-11, in the 4.0.0 version commit; local only until the owner pushes) the same list applied, from
+   3.2.0: `srs.h`; a new CHANGELOG heading (`4.0.0 - 2026-12-11`, written from `changes/4.0/`); the three places in
+   `docs/CLI-REFERENCE.md` (the `gpu-tune status --json` example also names the service's protocol 1.9); the GPU Service row;
+   the guide's "Version" line; a 4.0.0 `<release>` in the metainfo; the `.TH` lines; the issue forms; the snap comment;
+   `make guide`. Still to do before the tag: step 4 (the hwdata check; the AppImage still pins v0.414). After the v4.0.0
+   tag the Flatpak manifest names the v4.0.0 tarball and its sum, and the AUR files go to 4.0.0-1.
 4. **Refresh the device lists** (the PCI, USB and PnP names; every final release ships the newest
    ones). The AppImage brings its own copies, pinned in `packaging/build-appimage.sh`; the
    distribution packages, the Flatpak (GNOME runtime) and the snap (Ubuntu's `hwdata`) use the
@@ -334,7 +341,7 @@ Four jobs at the end of the workflow handle them. They never hold back the relea
 about 1 GB, are installed for your user from Flathub the first time):
 
 ```sh
-VER=$(packaging/release-info.sh version)                                 # the version in srs.h (3.2.0)
+VER=$(packaging/release-info.sh version)                                 # the version in srs.h (4.0.0)
 git archive --format=tar.gz --prefix=srs-sysinfo-$VER/ -o /tmp/srs-sysinfo-$VER.tar.gz HEAD
 packaging/build-flatpak.sh /tmp/srs-sysinfo-$VER.tar.gz out/flatpak     # out/flatpak: new, empty, or from an earlier run
 flatpak install --user out/flatpak/srs-sysinfo-$VER-x86_64.flatpak      # the version is the tarball's
