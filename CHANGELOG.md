@@ -147,6 +147,8 @@ board or graphics card.
   benchmarks and the GPU tests know about each other, also across SRS windows and the command line. CPU changes wait
   between tests ("Change CPU settings between tests"); End, Back to BIOS values and every return are never refused.
 - `burn --help` ends with "For a thorough memory check use Memory Test."
+- Device name lists: hwdata v0.414 is still the newest release (checked on 2026-12-11), so the AppImage's pinned
+  copies are unchanged.
 
 ### Fixed
 
