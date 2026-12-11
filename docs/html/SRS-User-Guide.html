@@ -5508,7 +5508,13 @@ CUDA, OpenCL) but runs no work on a GPU;
 with an RDNA4 card (4.0) ROCm's HIP and CUDA through ZLUDA are not
 started for the list unless you add <code>--allow-rocm-rdna4</code>:
 they say "not started (ROCm on RDNA4: use --allow-rocm-rdna4 to list
-it)".</p>
+it)". ROCm's OpenCL devices are listed by name (nothing is opened); a
+listed device that the ROCm question covers - on such a PC every ROCm
+OpenCL device, and with <code>--allow-rocm-rdna4</code> every HIP and
+ZLUDA device, whichever card it is on - ends in "ROCm on RDNA4: asked
+before use" ("allowed (your choice)" with
+<code>--allow-rocm-rdna4</code>, "skipped (your choice)" with
+<code>--skip-rocm-rdna4</code>).</p>
 <p><strong>Reading the result.</strong> <strong>PASS</strong> = no wrong
 result in the whole run. <strong>FAIL</strong> = at least one wrong
 result: errors usually mean too much overclock or undervolt, too high a
@@ -5769,26 +5775,32 @@ then runs on the Vulkan back end instead (an OpenCL run first takes
 another OpenCL platform's entry for that card when there is one). If
 nothing else was ticked, nothing runs. <strong>Carry on anyway</strong>
 runs ROCm as before. Either way the saved report has a "ROCm on RDNA4"
-line saying which you chose. SRS tells the card from the kernel's
-graphics generation (read only:
+line saying which you chose and naming the RDNA4 card that caused the
+question ("... asked because of the card at PCI 0000:03:00.0 (RDNA4)").
+SRS tells the card from the kernel's graphics generation (read only:
 <code>/sys/bus/pci/devices/&lt;address&gt;/ip_discovery/die/0/GC/0/major</code>,
 12 = RDNA4): for HIP it reads that before HIP is started, so asking or
 skipping never starts ROCm's HIP; for OpenCL it asks the OpenCL drivers
-for their names and the card's PCI address. If the kernel does not say,
-the card's name decides (gfx12xx, RX 9070 / 9060), and <strong>a card
-SRS cannot classify is treated as RDNA4 and warned about</strong> (an
-AMD card, or one whose maker cannot be read) - a needless question is
-better than a missed one. Rusticl, Mesa Clover, other makers' drivers
-and cards the kernel says are older are not asked; CUDA through ZLUDA
-(which runs on ROCm's HIP: its start is a HIP start) on such a card is
-held back the same way - SRS knows the CUDA library is ZLUDA's from the
-file alone and tells the card from /sys before ZLUDA is started. ROCm -
-HIP, ZLUDA and ROCm's OpenCL alike - starts on every AMD card in the PC,
-not only the tested one, so SRS asks whenever <strong>any</strong> AMD
-card in the PC is RDNA4 (or cannot be told) - also when you test another
-card, such as an integrated GPU - and the question names that card
-("ROCm starts on every AMD card in the PC, so it would also start on the
-card at PCI 0000:03:00.0 (RDNA4)"). With <strong>Carry on
+for their names and the card's PCI address. So the choice comes before
+HIP or ZLUDA is started and before any ROCm OpenCL context; the OpenCL
+platform and device names (ROCm's too) are read before it, through the
+OpenCL loader's platform query. If the kernel does not say, the card's
+name decides (gfx12xx, RX 9070 / 9060), and <strong>a card SRS cannot
+classify is treated as RDNA4 and warned about</strong> (an AMD card, or
+one whose maker cannot be read) - a needless question is better than a
+missed one. Rusticl, Mesa Clover and other makers' drivers are not
+asked, and cards the kernel says are older are not asked unless an RDNA4
+card is also in the PC (see below); CUDA through ZLUDA (which runs on
+ROCm's HIP: its start is a HIP start) on such a card is held back the
+same way - SRS knows the CUDA library is ZLUDA's from the file alone and
+tells the card from /sys before ZLUDA is started. ROCm - HIP, ZLUDA and
+ROCm's OpenCL alike - starts on every AMD card in the PC, not only the
+tested one, so SRS asks whenever <strong>any</strong> AMD card in the PC
+is RDNA4 (or cannot be told) - also when you test another card, such as
+an integrated GPU - and the question names that card ("ROCm starts on
+every AMD card in the PC, so it would also start on the card at PCI
+0000:03:00.0 (RDNA4)"; on a PC with one AMD card, "ROCm would start on
+the card at PCI 0000:03:00.0 (RDNA4)"). With <strong>Carry on
 anyway</strong> ROCm starts on every AMD card in the PC. For OpenCL the
 window looks by starting a small helper program that lists the
 platforms; if it has not answered after 10 seconds (a stalled OpenCL
@@ -48993,12 +49005,13 @@ s)</td>
 <tr>
 <td><code>--allow-rocm-rdna4</code> /
 <code>--skip-rocm-rdna4</code></td>
-<td>(4.0) With <code>--backend hip</code> or <code>opencl</code> on an
-RDNA4 card: your answer to the ROCm (HIP and OpenCL) warning, passed to
-every step's <code>gpu-burn</code> (carry on / skip ROCm on that card:
-the step runs on the Vulkan back end, or on another OpenCL platform's
-entry for that card). The earlier names
-<code>--allow-rocm-opencl-rdna4</code> /
+<td>(4.0) With <code>--backend hip</code> or <code>opencl</code> when
+ROCm would reach an RDNA4 card (any AMD card in the PC that is RDNA4,
+whichever card is searched; older cards alone are not asked): your
+answer to the ROCm (HIP and OpenCL) warning, passed to every step's
+<code>gpu-burn</code> (carry on / skip ROCm on that card: the step runs
+on the Vulkan back end, or on another OpenCL platform's entry for that
+card). The earlier names <code>--allow-rocm-opencl-rdna4</code> /
 <code>--skip-rocm-opencl-rdna4</code> still work. Without one, the first
 step is refused by <code>gpu-burn</code> ("not started", with the
 warning) and the search stops there; nothing was opened on ROCm. The SRS
@@ -52691,7 +52704,16 @@ work. (4.0) On a PC with an RDNA4 card, ROCm's HIP and CUDA through
 ZLUDA are not started for the list unless
 <code>--allow-rocm-rdna4</code> is given; their lines say "not started
 (ROCm on RDNA4: use --allow-rocm-rdna4 to list it)" (Vulkan and OpenCL
-are listed as before)</td>
+are listed as before: OpenCL by name, nothing opened). A listed device
+that the ROCm question covers - on such a PC every ROCm OpenCL device,
+and with <code>--allow-rocm-rdna4</code> every HIP and ZLUDA device,
+whichever card it is on - ends in
+<code>  - ROCm on RDNA4: asked before use</code>
+(<code>allowed (your choice)</code> with
+<code>--allow-rocm-rdna4</code>, <code>skipped (your choice)</code> with
+<code>--skip-rocm-rdna4</code>). With
+<code>SRS_GPU_SOFTWARE_ONLY=1</code> HIP and CUDA say "left out -
+software renderers only" and are never started</td>
 </tr>
 <tr>
 <td><code>--pci ADDR</code></td>
@@ -52745,8 +52767,13 @@ card in the PC, so the question comes (for ROCm's OpenCL too, whatever
 card its device is on) whenever any AMD card in the PC is RDNA4 (or
 cannot be told), also when another card is tested, and it names that
 card ("... so it would also start on the card at PCI 0000:03:00.0
-(RDNA4)"); with this flag ROCm starts on every AMD card in the PC. The
-report says it was used by your choice.
+(RDNA4)"; with one AMD card in the PC "ROCm would start on the card at
+..."); older cards are not asked unless an RDNA4 card is also in the PC.
+The choice comes before hipInit, ZLUDA's <code>cuInit</code> and any
+ROCm OpenCL context; ROCm's OpenCL platform and device names are still
+listed before it (the OpenCL loader's query). With this flag ROCm starts
+on every AMD card in the PC. The report says it was used by your choice
+and names the RDNA4 card that caused the question.
 <code>--allow-rocm-opencl-rdna4</code> (the earlier name) still works
 and now covers HIP too</td>
 </tr>
@@ -52758,9 +52785,9 @@ card (for example Rusticl) is used when there is one, otherwise - and
 always with <code>--backend hip</code> - the run goes to the Vulkan back
 end for that card (HIP is never started); when Vulkan cannot take it
 either, <code>gpu-burn</code> does not start and says why. The report
-says ROCm was skipped and which back end ran.
-<code>--skip-rocm-opencl-rdna4</code> (the earlier name) still
-works</td>
+says ROCm was skipped, names the RDNA4 card that caused the question,
+and which back end ran. <code>--skip-rocm-opencl-rdna4</code> (the
+earlier name) still works</td>
 </tr>
 </tbody>
 </table>
@@ -53223,15 +53250,20 @@ address (default: the first discrete GPU)</td>
 full GPU reset on this PC (the screen goes black for a moment and what
 is in video memory is lost). The comparison tells the card first - for
 HIP from the kernel's graphics generation in /sys before HIP is started,
-for OpenCL from the platform and card names (nothing is opened); when
-ROCm would run on an RDNA4 card and neither this flag nor
+for OpenCL from the platform and card names (nothing is opened: the
+OpenCL loader's platform query lists them before the question, no
+context is made); ROCm starts on every AMD card, so this counts whenever
+any AMD card in the PC is RDNA4 (or cannot be told), whichever card is
+compared, and older cards are not asked unless an RDNA4 card is also in
+the PC; when ROCm would run and neither this flag nor
 <code>--skip-rocm-rdna4</code> is given, it asks on a terminal (after
 its start question: type <code>CARRY ON</code>, or <code>SKIP</code> /
 Enter to skip ROCm on that card), else it prints "On RDNA4 cards (Radeon
 RX 9000), ROCm compute has hung the GPU ..." with both flags and exits
 2, <code>not started</code> - also when <code>--yes</code> is given,
 because <code>--yes</code> answers the start question, not this one. The
-saved report says ROCm on RDNA4 was used by your choice.
+saved report says ROCm on RDNA4 was used by your choice and names the
+RDNA4 card that caused the question.
 <code>--allow-rocm-opencl-rdna4</code> (the earlier name) still works
 and now covers HIP too</td>
 </tr>
@@ -53239,11 +53271,12 @@ and now covers HIP too</td>
 <td><code>--skip-rocm-rdna4</code></td>
 <td>(4.0) Skip ROCm on that card: the ROCm / HIP column (HIP is not even
 started) and the ROCm OpenCL column are not run (their cells say "not
-run") and the report says so, and whether another OpenCL platform's
-column (such as Rusticl) is the OpenCL result or there is none for this
-GPU. Vulkan and the other back ends run as usual; with only ROCm columns
-chosen, nothing runs (exit 2). <code>--skip-rocm-opencl-rdna4</code>
-(the earlier name) still works</td>
+run") and the report says so, naming the RDNA4 card that caused the
+question, and whether another OpenCL platform's column (such as Rusticl)
+is the OpenCL result or there is none for this GPU. Vulkan and the other
+back ends run as usual; with only ROCm columns chosen, nothing runs
+(exit 2). <code>--skip-rocm-opencl-rdna4</code> (the earlier name) still
+works</td>
 </tr>
 </tbody>
 </table>
@@ -55236,7 +55269,9 @@ Default: host on Rusticl, events elsewhere</td>
 <tr>
 <td><code>SRS_GPU_SOFTWARE_ONLY=1</code></td>
 <td>GPU Benchmarks: refuse every Vulkan device that is not a software
-renderer such as lavapipe (for tests)</td>
+renderer such as lavapipe; GPU Burnin and GPU Compute leave HIP and CUDA
+out ("left out - software renderers only (no software renderer exists
+for HIP / CUDA)") and never start them (for tests)</td>
 </tr>
 <tr>
 <td><code>SRS_BURNERD_SOCKET</code></td>
@@ -55433,8 +55468,8 @@ settings is at your own risk" text (until the 4.0 release its title
 named only the Curve Optimizer). Version 1: what changes (the CPU's
 Curve Optimizer, core by core, through its SMU, until undone or the PC
 restarts), what can go wrong, the warranty, your responsibility, how it
-is undone and that it was tried on one PC. Version 2 (4.0), a draft
-until approved, widens it to manual Curve Optimizer values, the power /
+is undone and that it was tried on one PC. Version 2 (4.0), the current
+agreement, widens it to manual Curve Optimizer values, the power /
 current / temperature limits, boost, the energy preference, the highest
 clock and profiles; an acceptance of version 1 no longer unlocks any CPU
 change, you accept the new text. Like the GPU agreement it is accepted
