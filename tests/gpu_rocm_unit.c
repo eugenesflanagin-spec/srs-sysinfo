@@ -306,6 +306,71 @@ static void test_hip(void)
     if (system(cmd)) puts("  (could not remove the temp trees)");
 }
 
+/* (fix round 5, M-6) gb_rocm_platform, gb_rocm_any_rdna4, the question's three "where" texts with and without "also" (M-4), the report
+   line naming the card (M-2) and the --list suffix's source (gb_rocm_choice) */
+static void test_any(void)
+{
+    char a[] = "/tmp/srs-rocm-unit-XXXXXX", cmd[400];
+    const char *t;
+    puts("== ROCm's OpenCL platform by its names (no OpenCL call)");
+    CHECK(gb_rocm_platform("AMD Accelerated Parallel Processing", "Advanced Micro Devices, Inc.", "OpenCL 2.1 AMD-APP (3686.0)"), "\"AMD Accelerated Parallel Processing\": ROCm's");
+    CHECK(gb_rocm_platform("", "", "OpenCL 2.1 AMD-APP.dbg (3686.0)"), "a version with AMD-APP: ROCm's");
+    CHECK(gb_rocm_platform("rocm opencl", "", ""), "a platform named ROCm: ROCm's");
+    CHECK(!gb_rocm_platform("rusticl", "Mesa/X.org", "OpenCL 3.0 "), "Rusticl: not ROCm's");
+    CHECK(!gb_rocm_platform("Clover", "Mesa", "OpenCL 1.1 Mesa 25"), "Clover: not ROCm's");
+    CHECK(!gb_rocm_platform("Portable Computing Language", "The pocl project", "OpenCL 3.0 PoCL"), "PoCL: not ROCm's");
+    CHECK(!gb_rocm_platform("AMD Accelerated Parallel Processing", "Mesa", "OpenCL 3.0 AMD-APP"), "any \"Mesa\" vendor wins: not ROCm's");
+    CHECK(!gb_rocm_platform("NVIDIA CUDA", "NVIDIA Corporation", "OpenCL 3.0 CUDA") && !gb_rocm_platform(NULL, NULL, NULL), "NVIDIA, and NULL names: not ROCm's");
+    puts("== the whole PC (gb_rocm_any_rdna4) and the question's wording");
+    if (!mkdtemp(a)) { puts("  FAIL  mkdtemp"); fails++; return; }
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_SYSFS_ROOT", a, 1);
+    /* one RDNA3 card and an NVIDIA card: not asked */
+    mk(a, "0000:0a:00.0", "11\n"); mkattr(a, "0000:0a:00.0", "vendor", "0x1002\n"); mkattr(a, "0000:0a:00.0", "class", "0x030000\n");
+    mkattr(a, "0000:01:00.0", "vendor", "0x10de\n"); mkattr(a, "0000:01:00.0", "class", "0x030000\n");
+    mkattr(a, "0000:00:14.0", "vendor", "0x1022\n"); mkattr(a, "0000:00:14.0", "class", "0x0c0500\n");   /* not a display controller */
+    CHECK(!gb_rocm_any_rdna4(), "an RDNA3 card, an NVIDIA card and an AMD chipset device: no RDNA4 card");
+    t = gb_rocm_warning();
+    CHECK(!strstr(t, "would start on") && strstr(t, "Skip ROCm (HIP and OpenCL) for this run, or carry on with it?"), "no RDNA4 card: the question names no card");
+    /* one RDNA4 card only (the owner's PC): "would start on", no "also" */
+    snprintf(cmd, sizeof cmd, "rm -rf '%s/sys/bus/pci/devices/0000:0a:00.0'", a);
+    if (system(cmd)) abort();
+    mk(a, "0000:03:00.0", "12\n"); mkattr(a, "0000:03:00.0", "vendor", "0x1002\n"); mkattr(a, "0000:03:00.0", "class", "0x030000\n");
+    CHECK(gb_rocm_any_rdna4(), "one GC 12 card: RDNA4 in the PC");
+    t = gb_rocm_warning();
+    CHECK(strstr(t, " ROCm would start on the card at PCI 0000:03:00.0 (RDNA4).") && !strstr(t, "also"), "one AMD card (GC 12): \"ROCm would start on the card at PCI 0000:03:00.0 (RDNA4)\", no \"also\"");
+    t = gb_rocm_report_line(GB_ROCM_ALLOW);
+    CHECK(strstr(t, "was used by the user's choice") && strstr(t, "asked because of the card at PCI 0000:03:00.0 (RDNA4)"), "the Allow report line names the RDNA4 card");
+    t = gb_rocm_report_line(GB_ROCM_AVOID);
+    CHECK(strstr(t, "was not used, by the user's choice") && strstr(t, "asked because of the card at PCI 0000:03:00.0 (RDNA4)"), "the Skip report line names the RDNA4 card");
+    CHECK(!gb_rocm_report_line(GB_ROCM_ASK)[0], "no choice: no report line");
+    /* an RDNA3 card beside it (the mixed PC): "also" */
+    mk(a, "0000:0a:00.0", "11\n"); mkattr(a, "0000:0a:00.0", "vendor", "0x1002\n"); mkattr(a, "0000:0a:00.0", "class", "0x030000\n");
+    t = gb_rocm_warning();
+    CHECK(strstr(t, "ROCm starts on every AMD card in the PC, so it would also start on the card at PCI 0000:03:00.0 (RDNA4)."), "two AMD cards: \"... so it would also start on the card at PCI 0000:03:00.0 (RDNA4)\"");
+    /* an AMD card whose generation cannot be read (no GC file) */
+    snprintf(cmd, sizeof cmd, "rm -rf '%s/sys/bus/pci/devices/0000:03:00.0'", a);
+    if (system(cmd)) abort();
+    mkattr(a, "0000:05:00.0", "vendor", "0x1002\n"); mkattr(a, "0000:05:00.0", "class", "0x030000\n");
+    CHECK(gb_rocm_any_rdna4(), "FAIL SAFE: an AMD card without a GC major counts");
+    t = gb_rocm_warning();
+    CHECK(strstr(t, "would also start on the AMD card at PCI 0000:05:00.0 (its generation cannot be read, so it counts as RDNA4)."), "the second where text: the AMD card whose generation cannot be read");
+    CHECK(strstr(gb_rocm_report_line(GB_ROCM_AVOID), "asked because of the AMD card at PCI 0000:05:00.0 (its generation cannot be read"), "  ... and the report line names it");
+    /* a device that cannot be read at all */
+    snprintf(cmd, sizeof cmd, "rm -rf '%s/sys/bus/pci/devices/0000:05:00.0' && mkdir -p '%s/sys/bus/pci/devices/0000:07:00.0'", a, a);
+    if (system(cmd)) abort();
+    CHECK(gb_rocm_any_rdna4(), "FAIL SAFE: a device that cannot be read counts");
+    t = gb_rocm_warning();
+    CHECK(strstr(t, "the PCI device 0000:07:00.0 (it cannot be read, so it counts as RDNA4)."), "the third where text: the PCI device that cannot be read");
+    puts("== the --list suffix follows the choice (cli.c reads gb_rocm_choice)");
+    gb_rocm_choice_set(GB_ROCM_ALLOW); CHECK(gb_rocm_choice() == GB_ROCM_ALLOW, "--allow-rocm-rdna4: ALLOW (\"allowed (your choice)\")");
+    gb_rocm_choice_set(GB_ROCM_AVOID); CHECK(gb_rocm_choice() == GB_ROCM_AVOID, "--skip-rocm-rdna4: AVOID (\"skipped (your choice)\")");
+    gb_rocm_choice_set(42); CHECK(gb_rocm_choice() == GB_ROCM_ASK, "anything else: ASK (\"asked before use\")");
+    unsetenv("SRS_TESTING"); unsetenv("SRS_TEST_SYSFS_ROOT");
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", a);
+    if (system(cmd)) puts("  (could not remove the temp tree)");
+}
+
 int main(void)
 {
     test_match();
@@ -313,6 +378,7 @@ int main(void)
     test_open();
     test_gate();
     test_hip();
+    test_any();
     printf("%s\n", fails ? "FAILED" : "all ok");
     return fails ? 1 : 0;
 }

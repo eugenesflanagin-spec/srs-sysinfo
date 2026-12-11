@@ -139,10 +139,11 @@ int gb_software_only(int so);
 /* ---- 4.0: ROCm (HIP and OpenCL) on an RDNA4 card (owner, 2026-12-09; HIP since 2026-12-10) ----
    ROCm compute has hung the GPU on this kind of card (MES hang, MODE1 reset: the screen goes black for a moment, video memory is lost):
    first through ROCm's OpenCL platform, then through HIP while the OpenCL column had been skipped. SRS warns and lets the user choose,
-   one choice for every ROCm path on that card (HIP, ROCm's OpenCL, CUDA through ZLUDA); it never skips by itself and never opens a
-   context or queue on it before the choice. Listing OpenCL platforms and devices is fine; for HIP the card is first classified from
-   /sys (gb_rocm_card_rdna4, no HIP call), so asking or skipping needs no HIP runtime start. Every open() refuses a gb_info with
-   rocm_rdna4 unless the choice is ALLOW. */
+   one choice for every ROCm path (HIP, ROCm's OpenCL, CUDA through ZLUDA); it never skips by itself. One rule for all ROCm (fix rounds
+   3-5): ROCm starts on EVERY AMD card, so the question is asked whenever an RDNA4 card (or one that cannot be told) is anywhere in the
+   PC (gb_rocm_any_rdna4, /sys only), whichever card is tested. The choice comes before hipInit / ZLUDA's cuInit and before any ROCm
+   OpenCL context; ROCm's OpenCL platform and device names are still listed (the OpenCL loader's query, clGetPlatformIDs) before it,
+   by the owner's ruling of 2026-12-09. Every open() refuses a gb_info with rocm_rdna4 unless the choice is ALLOW. */
 enum { GB_ROCM_ASK = 0,    /* nobody chose yet: nothing is opened on that pair */
        GB_ROCM_ALLOW,      /* "Carry on anyway" / --allow-rocm-rdna4 (--allow-rocm-opencl-rdna4 still accepted) */
        GB_ROCM_AVOID };    /* "Skip ROCm on this card" / --skip-rocm-rdna4 (--skip-rocm-opencl-rdna4 still accepted) */
@@ -162,8 +163,8 @@ int  gb_rocm_platform(const char *plat_name, const char *plat_vendor, const char
 /* a HIP device (or ZLUDA's CUDA device, which runs on HIP): the same rule, ROCm by definition; pci = what the runtime said ("" = unknown) */
 int  gb_rocm_hip_rdna4(const char *pci, const char *dev_name);
 /* from /sys alone (no GPU runtime): 1 = the card at pci is RDNA4 (GC major 12), or an AMD card / a PCI address whose generation cannot
-   be read (fail safe); pci "" or NULL = any AMD display controller in the PC is (or the folder cannot be read). Decides whether HIP
-   would run on an RDNA4 card before HIP is started */
+   be read (fail safe); pci "" or NULL = any AMD display controller in the PC is (or the folder cannot be read). No gate uses it since
+   fix round 3 (they all use gb_rocm_any_rdna4); kept for the unit test of the per-card reading */
 int  gb_rocm_card_rdna4(const char *pci);
 /* (fix round 3, F-1) the whole PC, whatever card is tested: 1 = some AMD card is RDNA4 or cannot be told. hipInit and ZLUDA's cuInit
    start ROCm on EVERY AMD card, so HIP and ZLUDA's CUDA are gated on this, not on the tested card */

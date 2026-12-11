@@ -624,7 +624,7 @@ static int rocm_cli_ask(const char *cmd)
 {
     char ans[64];
     if (!gb_rocm_pending() || !isatty(0) || !isatty(2)) return 0;
-    fprintf(stderr, "%s: %s\n  Type CARRY ON to use ROCm anyway, or SKIP (or just press Enter) to skip ROCm (HIP and OpenCL) on this card: ", cmd, gb_rocm_warning());
+    fprintf(stderr, "%s: %s\n  Type CARRY ON to use ROCm anyway, or SKIP (or just press Enter) to skip ROCm (HIP and OpenCL) for this run: ", cmd, gb_rocm_warning());
     fflush(stderr);
     if (!fgets(ans, sizeof ans, stdin)) return 0;
     {
@@ -2603,7 +2603,9 @@ static int cmd_gpu_burn(int argc, char **argv)
             putchar('\n');
             for (k = 0; k < n; k++)
                 printf("  %d  %s  (%s, %s%s%s)%s\n", k, l[k].device, l[k].label, l[k].kind, l[k].runtime[0] ? ", " : "", l[k].runtime,
-                       l[k].rocm_rdna4 ? "  - ROCm on RDNA4: asked before use" : "");   /* (fix round 4: OpenCL names are listed, nothing opened) */
+                       !l[k].rocm_rdna4 ? "" : gb_rocm_choice() == GB_ROCM_ALLOW ? "  - ROCm on RDNA4: allowed (your choice)"
+                       : gb_rocm_choice() == GB_ROCM_AVOID ? "  - ROCm on RDNA4: skipped (your choice)" : "  - ROCm on RDNA4: asked before use");
+                /* (fix round 4: ROCm's OpenCL names are listed, no context; fix round 5, M-3: the suffix says what the run would do) */
         }
         return 0;
     }

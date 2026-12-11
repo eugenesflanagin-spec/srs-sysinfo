@@ -435,11 +435,13 @@ run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-compare --backends hip --seconds 0.1 -
 [ $RC = 0 ] && [ "$(count gemm_r)" -gt 0 ] && ok "  ... the earlier name --allow-rocm-opencl-rdna4 allows HIP too (one choice for every ROCm path)" || bad "hip rdna4 compare, old allow name: rc=$RC"
 run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-burn --backend hip --seconds 1 --yes </dev/null
 if [ $RC = 2 ] && grep -q "ROCm compute has hung the GPU" <<<"$OUT" && [ "$(count hipinit)" = 0 ]; then ok "gpu-burn --backend hip, no flag: refused, exit 2, HIP never started"; else bad "hip rdna4 burn refusal: rc=$RC hipinit=$(count hipinit) $(head -3 <<<"$OUT")"; fi
+if grep -q "ROCm would start on the card at PCI ffff:ff:1f.7 (RDNA4)\." <<<"$OUT" && ! grep -q "would also start" <<<"$OUT"; then ok "  ... (fix round 5, M-4) one AMD card in the PC: \"ROCm would start on the card at PCI ffff:ff:1f.7 (RDNA4)\", no \"also\""
+else bad "one-card wording: $(grep -o 'ROCm[^.]*start on[^.]*' <<<"$OUT" | head -2)"; fi
 run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-burn --backend hip --seconds 1 --yes --skip-rocm-rdna4 </dev/null
 if [ $RC = 2 ] && grep -q "ROCm's HIP was not started, and the Vulkan back end could not take over" <<<"$OUT" && [ "$(count hipinit)" = 0 ] && [ "$(count evcreate)" = 0 ]
 then ok "gpu-burn --backend hip --skip-rocm-rdna4: no HIP call, the Vulkan back end is tried instead (no Vulkan driver here, so it says so)"; else bad "hip rdna4 burn skip: rc=$RC hipinit=$(count hipinit) $(head -3 <<<"$OUT")"; fi
 run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-burn --backend hip --seconds 1 --yes --allow-rocm-rdna4 </dev/null
-if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && grep -q "used by the user's choice" <<<"$OUT" && [ "$(count gemm_b)" -gt 0 ]; then ok "gpu-burn --backend hip --allow-rocm-rdna4: runs, PASS, the report says it was the user's choice"; else bad "hip rdna4 burn allow: rc=$RC $(tail -3 <<<"$OUT")"; fi
+if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && grep -q "used by the user's choice.*asked because of the card at PCI ffff:ff:1f.7 (RDNA4)" <<<"$OUT" && [ "$(count gemm_b)" -gt 0 ]; then ok "gpu-burn --backend hip --allow-rocm-rdna4: runs, PASS, the report says it was the user's choice and names the card"; else bad "hip rdna4 burn allow: rc=$RC $(tail -3 <<<"$OUT")"; fi
 run_cli "${HIPONLY[@]}" -- gpu-burn --backend hip --seconds 1 --yes </dev/null
 [ $RC = 0 ] && ! grep -q "ROCm on RDNA4" <<<"$OUT" && ok "the same HIP device on an RDNA3 card (GC 11): no question, it runs" || bad "hip on rdna3 held back: rc=$RC $(head -3 <<<"$OUT")"
 run_cli "${HIPONLY[@]}" "${R4[@]}" -- gpu-burn --backend auto --seconds 1 --yes </dev/null
@@ -490,8 +492,8 @@ run_cli "${HIPONLY[@]}" "${MIX[@]}" -- gpu-compare --backends hip --seconds 0.1 
 if [ $RC = 0 ] && [ "$(count hipinit)" -ge 1 ] && [ "$(count gemm_r)" -gt 0 ] && grep -q "ROCm on RDNA4.*used by the user's choice" <<<"$OUT"
 then ok "gpu-compare --backends hip --allow-rocm-rdna4 on the RDNA3 card: HIP runs, the report has the \"used by the user's choice\" line"; else bad "mixed hip compare allow: rc=$RC hipinit=$(count hipinit) $(grep -i 'rocm' <<<"$OUT" | head -3)"; fi
 run_cli "${HIPONLY[@]}" "${MIX[@]}" -- gpu-burn --backend hip --pci ffff:ff:1f.7 --seconds 1 --yes --allow-rocm-rdna4 </dev/null
-if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && [ "$(count gemm_b)" -gt 0 ] && grep -q "ROCm on RDNA4.*used by the user's choice" <<<"$OUT"
-then ok "  ... gpu-burn --backend hip --pci (the RDNA3 card) --allow-rocm-rdna4: PASS, the report has the line"; else bad "mixed hip burn allow: rc=$RC $(grep -iE 'rocm|PASS|FAIL' <<<"$OUT" | head -3)"; fi
+if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && [ "$(count gemm_b)" -gt 0 ] && grep -q "ROCm on RDNA4.*used by the user's choice.*asked because of the card at PCI 0000:03:00.0 (RDNA4)" <<<"$OUT"
+then ok "  ... gpu-burn --backend hip --pci (the RDNA3 card) --allow-rocm-rdna4: PASS, the report has the line, naming the RDNA4 card beside it (M-2)"; else bad "mixed hip burn allow: rc=$RC $(grep -iE 'rocm|PASS|FAIL' <<<"$OUT" | head -3)"; fi
 run_cli "${ZENV[@]}" "${MIX[@]}" -- gpu-burn --backend cuda --pci ffff:ff:1f.7 --seconds 1 --yes --allow-rocm-rdna4 </dev/null
 if [ $RC = 0 ] && grep -q "PASS" <<<"$OUT" && [ "$(zcount cuinit)" -ge 1 ] && grep -q "ROCm on RDNA4.*used by the user's choice" <<<"$OUT"
 then ok "  ... the same with CUDA through ZLUDA: PASS, cuinit > 0, the report has the line"; else bad "mixed zluda burn allow: rc=$RC cuinit=$(zcount cuinit) $(grep -iE 'rocm|PASS|FAIL' <<<"$OUT" | head -3)"; fi
@@ -503,7 +505,9 @@ run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "${MIX[@]}" -- gpu-compare --backends open
 if [ $RC = 2 ] && grep -q "so it would also start on the card at PCI 0000:03:00.0 (RDNA4)" <<<"$OUT" && [ "$(count clctx)" = 0 ]
 then ok "gpu-compare --backends opencl (ROCm, RDNA3 device): asked, the RDNA4 card named, no context (clctx 0)"; else bad "mixed rocm-cl compare: rc=$RC clctx=$(count clctx) $(head -3 <<<"$OUT")"; fi
 run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "${MIX[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes --skip-rocm-rdna4 </dev/null
-[ "$(count clctx)" = 0 ] && ok "  ... --skip-rocm-rdna4: no context on any card (clctx 0, rc=$RC)" || bad "mixed rocm-cl skip: clctx=$(count clctx)"
+if [ $RC = 2 ] && grep -q "nothing is left to run: ROCm (HIP and OpenCL) was not used, by the user's choice" <<<"$OUT" && grep -q "asked because of the card at PCI 0000:03:00.0 (RDNA4)" <<<"$OUT" && [ "$(count clctx)" = 0 ]
+then ok "  ... --skip-rocm-rdna4: no context on any card (clctx 0); nothing else chosen, so exit 2 with the skip line, which (fix round 5, M-2) names the RDNA4 card"
+else bad "mixed rocm-cl skip: rc=$RC clctx=$(count clctx) $(head -3 <<<"$OUT")"; fi
 run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "${MIX[@]}" -- gpu-burn --backend opencl --seconds 1 --yes --skip-rocm-rdna4 </dev/null
 if [ $RC = 2 ] && grep -q "no other OpenCL platform has this GPU, and the Vulkan back end could not take over" <<<"$OUT" && [ "$(count clctx)" = 0 ]
 then ok "  ... gpu-burn --backend opencl --skip-rocm-rdna4: no context, the Vulkan back end tried instead"; else bad "mixed rocm-cl burn skip: rc=$RC clctx=$(count clctx) $(head -3 <<<"$OUT")"; fi
@@ -513,6 +517,12 @@ run_cli "${CLENV[@]}" STUB_CL_PLATFORM=rusticl "${MIX[@]}" -- gpu-compare --back
 if [ $RC = 0 ] && [ "$(count clctx)" -ge 1 ] && ! grep -q "ROCm on RDNA4" <<<"$OUT"; then ok "  ... Rusticl on the same PC: not asked, it runs (another OpenCL platform still runs)"; else bad "mixed rusticl: rc=$RC clctx=$(count clctx) $(head -3 <<<"$OUT")"; fi
 run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "${MIX[@]}" -- gpu-burn --list --backend opencl </dev/null
 if [ $RC = 0 ] && grep -q "ROCm on RDNA4: asked before use" <<<"$OUT" && [ "$(count clctx)" = 0 ]; then ok "  ... gpu-burn --list: ROCm's OpenCL device is listed by name (12-09 ruling) and marked \"asked before use\"; no context"; else bad "mixed rocm-cl list: rc=$RC $OUT"; fi
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "${MIX[@]}" -- gpu-burn --list --backend opencl --allow-rocm-rdna4 </dev/null
+if [ $RC = 0 ] && grep -q "ROCm on RDNA4: allowed (your choice)" <<<"$OUT" && ! grep -q "asked before use" <<<"$OUT" && [ "$(count clctx)" = 0 ]; then ok "  ... (fix round 5, M-3) with --allow-rocm-rdna4 the suffix says \"allowed (your choice)\""; else bad "list suffix allow: rc=$RC $OUT"; fi
+run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "${MIX[@]}" -- gpu-burn --list --backend opencl --skip-rocm-rdna4 </dev/null
+if [ $RC = 0 ] && grep -q "ROCm on RDNA4: skipped (your choice)" <<<"$OUT" && ! grep -q "asked before use" <<<"$OUT"; then ok "  ... with --skip-rocm-rdna4: \"skipped (your choice)\""; else bad "list suffix skip: rc=$RC $OUT"; fi
+run_cli "${HIPONLY[@]}" "${MIX[@]}" -- gpu-burn --list --backend hip --allow-rocm-rdna4 </dev/null
+if [ $RC = 0 ] && grep -q "SRS test stub GPU.*ROCm on RDNA4: allowed (your choice)" <<<"$OUT"; then ok "  ... (I-1) HIP on the RDNA3 card of the mixed PC, listed with --allow-rocm-rdna4: marked \"allowed (your choice)\""; else bad "list suffix hip mixed: rc=$RC $OUT"; fi
 run_cli "${CLENV[@]}" "$AMDP" "$AMDD" -- gpu-compare --backends opencl --seconds 0.1 --yes </dev/null
 [ $RC = 0 ] && ! grep -q "ROCm on RDNA4" <<<"$OUT" && ok "  ... ROCm's OpenCL on a PC with no RDNA4 card: not asked, as before" || bad "rocm-cl rdna3-only: rc=$RC $(head -3 <<<"$OUT")"
 

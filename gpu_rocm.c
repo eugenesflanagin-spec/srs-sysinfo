@@ -98,44 +98,53 @@ static int card_rdna4(const char *root, const char *pci)
     return !(v[0] && strcmp(v, "0x1002"));
 }
 
-/* the whole-PC scan: 1 = some AMD display controller is RDNA4 or cannot be told (fail safe); where (may be NULL) = which, in words */
-static int scan_any(char *where, size_t wn)
+/* the whole-PC scan: 1 = some AMD display controller is RDNA4 or cannot be told (fail safe); where (may be NULL) = which, in words (the
+   first one found); ncards (may be NULL) = how many AMD display controllers (and devices that cannot be read) the PC has. Without where
+   and ncards the scan stops at the first hit */
+static int scan_any(char *where, size_t wn, int *ncards)
 {
     const char *root = gb_rocm_sysfs_root();
     char path[400], cls[32], ven[32];
     DIR *d;
     struct dirent *e;
-    int hit = 0, seen = 0;
+    int hit = 0, seen = 0, cards = 0;
     if (where && wn) where[0] = 0;
+    if (ncards) *ncards = 0;
     snprintf(path, sizeof path, "%s/sys/bus/pci/devices", root);
     if (!(d = opendir(path))) return 1;   /* cannot look: fail safe */
-    while (!hit && (e = readdir(d))) {
+    while ((e = readdir(d))) {
+        int h;
+        if (hit && !where && !ncards) break;
         if (!pci_addr_ok(e->d_name)) continue;
         seen++;
         pci_attr(root, e->d_name, "class", cls, sizeof cls);
         pci_attr(root, e->d_name, "vendor", ven, sizeof ven);
         if (!cls[0] || !ven[0]) {   /* (fix round 2, R-3) a device that cannot be read: fail safe */
+            cards++;
+            if (!hit && where && wn) snprintf(where, wn, "the PCI device %s (it cannot be read, so it counts as RDNA4)", e->d_name);
             hit = 1;
-            if (where && wn) snprintf(where, wn, "the PCI device %s (it cannot be read, so it counts as RDNA4)", e->d_name);
-            break;
+            continue;
         }
         if (strncmp(cls, "0x03", 4) || strcmp(ven, "0x1002")) continue;   /* AMD display controllers only */
-        if ((hit = card_rdna4(root, e->d_name)) && where && wn) {
+        cards++;
+        if ((h = card_rdna4(root, e->d_name)) && !hit && where && wn) {
             if (gb_rocm_gc_major(root, e->d_name) == 12) snprintf(where, wn, "the card at PCI %s (RDNA4)", e->d_name);
             else snprintf(where, wn, "the AMD card at PCI %s (its generation cannot be read, so it counts as RDNA4)", e->d_name);
         }
+        hit |= h;
     }
     closedir(d);
+    if (ncards) *ncards = cards;
     return hit || !seen;   /* (R-3) a PCI folder with no device in it cannot be told either: fail safe */
 }
 
 int gb_rocm_card_rdna4(const char *pci)
 {
     if (pci && *pci) return card_rdna4(gb_rocm_sysfs_root(), pci);
-    return scan_any(NULL, 0);
+    return scan_any(NULL, 0, NULL);
 }
 
-int gb_rocm_any_rdna4(void) { return scan_any(NULL, 0); }
+int gb_rocm_any_rdna4(void) { return scan_any(NULL, 0, NULL); }
 
 int gb_rocm_hip_rdna4(const char *pci, const char *dev_name)
 {
@@ -199,26 +208,39 @@ const char *gb_rocm_warning(void)
 {
     static _Thread_local char b[900];
     char where[200];
-    /* (fix round 3, F-1) ROCm starts on every AMD card in the PC: name the RDNA4 card it would reach, whichever card is tested */
-    scan_any(where, sizeof where);
+    int cards = 0;
+    /* (fix round 3, F-1) ROCm starts on every AMD card in the PC: name the RDNA4 card it would reach, whichever card is tested.
+       (fix round 5, M-4) "also" only when the PC has more than one AMD display controller: on a one-card PC that card is the tested one */
+    scan_any(where, sizeof where, &cards);
     snprintf(b, sizeof b, "On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU and caused a full GPU reset on this PC (the screen "
              "goes black for a moment and what is in video memory is lost). The Vulkan back end runs the same work safely on these cards.%s%s%s "
-             "Skip ROCm (HIP and OpenCL) on this card, or carry on with it?",
-             where[0] ? " ROCm starts on every AMD card in the PC, so it would also start on " : "", where, where[0] ? "." : "");
+             "Skip ROCm (HIP and OpenCL) for this run, or carry on with it?",
+             !where[0] ? "" : cards > 1 ? " ROCm starts on every AMD card in the PC, so it would also start on " : " ROCm would start on ",
+             where, where[0] ? "." : "");
     return b;
 }
 
+/* (fix round 5, M-2) the line names the RDNA4 card that caused the question (on a mixed PC the tested card can be an older one); the
+   card clause comes last but one, so a reader that cuts the line keeps "used / not used, by the user's choice" */
 const char *gb_rocm_report_line(int choice)
 {
-    if (choice == GB_ROCM_ALLOW) return "ROCm (HIP and OpenCL) on an RDNA4 card was used by the user's choice (it has hung the GPU on this PC before)";
-    if (choice == GB_ROCM_AVOID) return "ROCm (HIP and OpenCL) on an RDNA4 card was not used, by the user's choice; Vulkan (and another OpenCL platform, where there is one) was used instead";
-    return "";
+    static _Thread_local char b[400];
+    char where[200];
+    if (choice != GB_ROCM_ALLOW && choice != GB_ROCM_AVOID) return "";
+    scan_any(where, sizeof where, NULL);
+    if (choice == GB_ROCM_ALLOW)
+        snprintf(b, sizeof b, "ROCm (HIP and OpenCL) was used by the user's choice (it has hung the GPU on this PC before)%s%s",
+                 where[0] ? "; asked because of " : "; asked because of an RDNA4 card", where);
+    else
+        snprintf(b, sizeof b, "ROCm (HIP and OpenCL) was not used, by the user's choice; Vulkan (and another OpenCL platform, where there is one) was used instead%s%s",
+                 where[0] ? "; asked because of " : "; asked because of an RDNA4 card", where);
+    return b;
 }
 
 const char *gb_rocm_refusal(void)
 {
     static _Thread_local char b[1400];
-    snprintf(b, sizeof b, "%s\nNot started. To carry on with ROCm pass %s; to skip ROCm (HIP and OpenCL) on this card pass %s (the Vulkan back end is used instead).",
+    snprintf(b, sizeof b, "%s\nNot started. To carry on with ROCm pass %s; to skip ROCm (HIP and OpenCL) pass %s (the Vulkan back end is used instead).",
              gb_rocm_warning(), gb_rocm_flag_allow(), gb_rocm_flag_skip());
     return b;
 }

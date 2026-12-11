@@ -44,7 +44,8 @@ typedef struct {
     char note[GC_N][160];
     char aborted[200];         /* the GPU failed during this column */
     int skip;                  /* 4.0: not opened: ROCm (HIP or OpenCL) on RDNA4 and the user chose to skip ROCm on that card */
-    char rocm_note[260];       /* 4.0: ROCm on RDNA4: the user's choice, as the report says it (gb_rocm_report_line); "" = not that pair */
+    char rocm_note[600];       /* 4.0: ROCm on RDNA4: the user's choice, as the report says it (gb_rocm_report_line, up to about 260 bytes with the card
+                                  it names, fix round 5) and what became of the column (about 80 more); "" = not that pair */
     char tune[480];            /* how the back end built its own kernels / made its transfers, when not the plain way (gb_ops.note) */
 } gpucmp_col;
 

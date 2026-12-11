@@ -596,7 +596,7 @@ typedef struct {
     char noverdict[300];              /* why a run whose own numbers passed gets no verdict ("" = none; 3.0 RTM final fixes:
                                          the set-up ate the run, F15, or c.verdict's lost kernel-log lines, F8) */
     char pcis[GPUBURN_MAXDEV * 17];   /* every device of the run (F16) */
-    char rocm[300];                   /* 4.0: ROCm (HIP and OpenCL) on RDNA4: the user's choice, as the report says it ("" = not that pair) */
+    char rocm[600];                   /* 4.0: ROCm (HIP and OpenCL) on RDNA4: the user's choice, as the report says it ("" = not that pair) */
     int rc;
 } bx;
 
@@ -806,7 +806,7 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
     run_t *run;
     bx *x;
     int backend, n, nw, i, rc = 0, abandoned = 0;
-    char nostartmsg[160] = "", rocmmsg[300] = "";
+    char nostartmsg[160] = "", rocmmsg[600] = "";   /* (fix round 5, M-2: the report line names the card, about 260 + 150 bytes) */
     int vk_fallback = 0;               /* 4.0: ROCm on RDNA4 skipped by the user's choice: the run went to the Vulkan back end */
     char fbwhy[100] = "";              /* ... and why ROCm's own back end could not run it */
     int pick[GPUBURN_MAXDEV];
@@ -833,8 +833,8 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
     if ((backend = pick_backend(c.backend, c.software_only, lw, sizeof lw)) < 0) { if (why) snprintf(why, wn, "%s", lw); gpu_release(); return -1; }
     /* 4.0 (owner): ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU (MES hang, MODE1 reset). Without the user's choice nothing is
        opened on it. "Skip ROCm on this card" swaps an OpenCL entry for another OpenCL platform's entry of the same GPU (found by its PCI
-       address) and runs everything else on the Vulkan back end (vk_fallback: the GPU is found there by its PCI address). HIP is told from
-       /sys before it is started (gb_rocm_card_rdna4), so asking or skipping never starts HIP */
+       address) and runs everything else on the Vulkan back end (vk_fallback: the GPU is found there by its PCI address). HIP and ZLUDA's CUDA
+       are gated from /sys before they are started (gb_rocm_any_rdna4: any RDNA4 card in the PC), so asking or skipping never starts them */
 #define FB_FAIL(...) do { if (why) { char fb_[300]; snprintf(fb_, sizeof fb_, __VA_ARGS__); \
         if (vk_fallback) snprintf(why, wn, "not started - %s; %s, and the Vulkan back end could not take over: %s", gb_rocm_report_line(GB_ROCM_AVOID), fbwhy, fb_); \
         else snprintf(why, wn, "%s", fb_); } gpu_release(); return -1; } while (0)
