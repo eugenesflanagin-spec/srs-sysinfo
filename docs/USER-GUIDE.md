@@ -6580,7 +6580,8 @@ details are in [9.27.8](#9278-the-cpu-agreement-and-limits).
   kernel log was read and holds none. Any corrected error turns it orange, any uncorrected, deferred or undecoded one red;
   click the line to list the events, newest first. A kernel log this user cannot read says **not checked**. On some PCs the
   kernel's log is small and wraps minutes after boot; then SRS reads the older lines of this boot from the systemd journal
-  (read only, as you) and the line says "Machine checks since boot (kernel log and journal): ..." (4.0.1). When the journal
+  (read only, as you, in the background: the other numbers do not wait, and until it is in the line says "since the oldest
+  kept line, for now (reading the journal...)") and the line says "Machine checks since boot (kernel log and journal): ..." (4.0.1). When the journal
   cannot fill the gap (for example you are not in the systemd-journal or wheel group) it says "since the oldest kept line",
   and the list says why. Lost lines are said, and none of these is ever shown as clean.
 - **Pause.** **Pause** stops all reading and keeps what is on screen; the status line says "Paused at hh:mm:ss", the numbers and

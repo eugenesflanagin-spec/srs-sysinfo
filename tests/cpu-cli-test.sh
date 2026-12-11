@@ -351,6 +351,7 @@ has "$out" "One core at a time, best-ranked core first (the CPPC order" "  ... (
 has "$out" "Machine checks: none during the run." "  ... (4.0.1, n5) and that there were no machine checks (an empty made-up log)"
 out=$(SRS_TEST_CPUSEE_EFF_LAX=1 cli cpu checks efficiency --yes </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && has "$out" "Efficiency (4.0)" "efficiency with no hook: PPT is confirmed at C-1, so it runs, exit 0 with a score" || { bad "efficiency without the hook: exit $rc"; echo "$out" | tail -12; }
+has "$out" "Machine checks: none during the run." "  ... (4.0.1, n5) the Efficiency result says \"Machine checks: none during the run.\""
 hasnt "$out" "confirmed at the owner's check (C-1)" "  ... and no C-1 refusal words"
 out=$(cli cpu checks vf --yes </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && has "$out" "V/F picture (4.0)" "vf: runs, exit 0" || { bad "vf: exit $rc"; echo "$out" | tail -12; }
