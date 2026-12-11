@@ -6708,8 +6708,11 @@ press <strong>Unlock GPU tuning</strong>. <strong>Cancel</strong> is the
 default button. Enter in the I ACCEPT field unlocks too, but only once
 the box is ticked and the words are right - otherwise it never cancels:
 it says what is missing ("Not yet: tick the box above and type I ACCEPT
-exactly (capital letters) ..."). Enter anywhere else cancels. On the
-command line: <code>sysreport-search burner agree</code>.</p>
+exactly (capital letters) ..."). Enter anywhere else cancels. On a
+screen too low for the whole text, the agreement's text scrolls (Page Up
+/ Page Down work too) and the tick box, the field and the buttons stay
+below it, always in view (4.0.1). On the command line:
+<code>sysreport-search burner agree</code>.</p>
 <p><img src="../images/burner-agreement.png"
 alt="The agreement (Cancel is the default; Unlock stays grey until the box is ticked and I ACCEPT is typed)" /></p>
 <p><strong>Programs that conflict with GPU tuning</strong> (new in
@@ -13086,7 +13089,12 @@ administrator accept the new text once. The administrator's acceptance
 lives in <code>/etc/srs-burner/cpu.conf</code>, a file of its own, so
 SRS 3.2.0 keeps trusting its older files. The command line shows and
 accepts it with <code>sysreport-search cpu-tune agree</code> (the same
-agreement as <code>co-search agree</code>).</p>
+agreement as <code>co-search agree</code>). The agreement's text is
+long: on a screen too low for all of it (a 1080-pixel screen or smaller)
+the text scrolls, with a scroll bar, the mouse wheel or Page Up / Page
+Down, and the tick box, the I ACCEPT field and the buttons stay below
+it, always in view (4.0.1; in 4.0.0 the window was taller than such a
+screen).</p>
 <p><strong>The bounds.</strong> Every value is checked by the service,
 never only by the window.</p>
 <ul>
