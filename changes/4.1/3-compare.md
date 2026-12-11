@@ -13,7 +13,7 @@ GPU Compute comparison (4.1): the matrix-unit and packed FP16 rows in the report
 - **An "FP16 library" line under a ROCm / HIP or CUDA (ZLUDA) column** when the vendor library's own kernel files have no
   matrix-unit kernels for the card, for example "rocBLAS has no matrix-unit kernels for gfx1201 (only generic fallback kernels), so the FP16 vendor-library row
   runs on the vector units, about as fast as FP32; hipBLASLt has them (see the matrix-unit row)". SRS only reads the files
-  (nothing is run, no library is loaded for it); when the files show matrix-unit kernels, or it cannot tell, nothing is said.
+  (nothing is run on the GPU, no GPU library is loaded for it); when the files show matrix-unit kernels, or it cannot tell, nothing is said.
 - **Large matrices (optional; off by default, so results stay comparable).** Window: a **Large matrices** drop-down next to
   Seconds per test (Off, 4096, 8192, Auto (by video memory); remembered). Command line: `gpu-compare --matrix-large
   off|4096|8192|auto`. Five rows run after the 1024 rows in each column - FP32 own kernel, FP32 vendor library, FP16 own kernel,

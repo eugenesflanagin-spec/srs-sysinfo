@@ -21,7 +21,7 @@ GPU Compute's ROCm / HIP, CUDA (also through ZLUDA) and OpenCL back ends (4.1): 
   before it, never for the device list. Without the library: "not available: hipBLASLt is not installed" (or cuBLASLt); when it
   offers nothing for the card: "not available: hipBLASLt has no algorithm for this FP16 matrix multiply on this card".
 - **"FP16 library" line under the ROCm / HIP and CUDA (ZLUDA) columns** when the FP16 vendor library has no matrix-unit kernels
-  for the card. SRS reads only the names of rocBLAS's kernel files and the kernel names listed in them - no GPU, no library
+  for the card. SRS reads only the names of rocBLAS's kernel files and the kernel names listed in them - no GPU, no GPU library
   loaded for it; the card's id (gfx1201 ...) is the one ROCm itself uses, from the kernel's KFD topology in /sys - and writes the
   line only when every FP16 file for the card is one of rocBLAS's generic "fallback" files and
   none of their kernels uses the matrix units. On the author's PC (rocBLAS 10.2 and hipBLASLt 10.2 as Arch packages them, RX 9070 XT): 91 FP16 kernels for

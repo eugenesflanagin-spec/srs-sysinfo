@@ -2955,10 +2955,14 @@ says whether Vulkan is installed. When live CPU settings are in effect (a CPU Tu
     checked (without running anything on the card): the packed test uses the packed instruction and
     this one really stays one value at a time.
 
-  On Radeon RX 7000 and 9000 cards packed FP16 comes out about as fast as FP32, and the page says
-  why: AMD rates FP16 and FP32 vector maths the same on these cards (they run FP32 two at a time
-  as well); FP16 is much faster only on the card's [matrix units](GLOSSARY.md), which this page does
-  not use (see the matrix-unit row of [GPU Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl)).
+  On Radeon RX 7000 and 9000 cards packed FP16 is expected to come out at about the FP32 speed, and
+  a note under the result says so: on the author's Radeon RX 9070 XT it measured 1.05x the FP32
+  speed. Working on pairs does not double FP16 there. On these cards FP16 is faster mainly through
+  the card's [matrix units](GLOSSARY.md), which this page does not use (see the matrix-unit row of
+  [GPU Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl); how much faster they are on
+  these cards is still to be measured by SRS). The note also shows on Radeon graphics with the same
+  graphics core built into a processor (for example the Radeon 780M); only the RX 9070 XT was
+  measured.
 - **INT32 multiply-add** - whole-number maths, in **GIOPS** (billions per second).
 - **Video memory read, write and copy** - how fast the GPU uses its own memory, in **GB/s**
   (1 GB = 1,000,000,000 bytes).
@@ -2977,7 +2981,7 @@ using the GPU. Upload / download well below what the slot should give can mean t
 slot with fewer lanes or its link has dropped to a slower speed. A **WRONG RESULT** means the GPU
 computed something wrong - usually too much overclock or undervolt, too much heat, or a faulty
 card; run [GPU Burnin](#918-gpu-burnin) to check. FP16 packed pairs at about the FP32 speed is
-normal on Radeon RX 7000 / 9000 (see above). In the [Benchmark History](#910-benchmark-history) `fp16` has always meant packed
+no fault on Radeon RX 7000 / 9000 (measured on a Radeon RX 9070 XT: 1.05x; see above). In the [Benchmark History](#910-benchmark-history) `fp16` has always meant packed
 pairs; the new test writes `fp16s` (4.1), which older lines never contain.
 
 **Safety:** Run **asks first**, naming the GPU and the time (about 15 seconds at the defaults),
@@ -3216,11 +3220,13 @@ an update (or a rollback) of that runtime.
   trip** (lower is better) work as in the [GPU Benchmark](#917-gpu-benchmark).
 - **FP16 multiply-add chain, packed pairs (peak)** (4.1): FP16 multiply-adds that work on **pairs**
   of FP16 numbers at once ([packed maths](GLOSSARY.md)), between the FP32 and FP64 chains. On
-  Radeon RX 7000 and 9000 cards AMD rates FP16 and FP32 vector maths the same, so about the FP32
-  speed is normal there; FP16 is much faster only on the card's matrix units (the matrix-unit row).
-  A note under the table says so whenever this row ran. On ROCm / HIP and OpenCL SRS compiles this
+  Radeon RX 7000 and 9000 cards about the FP32 speed is expected here (the GPU Benchmark measured
+  packed FP16 at 1.05x FP32 on the author's Radeon RX 9070 XT); FP16 is faster mainly through the
+  card's matrix units (the matrix-unit row; how much faster is still to be measured by SRS). A note
+  under the table says so whenever this row ran. On ROCm / HIP and OpenCL SRS compiles this
   small FP16 program on your PC; on CUDA it is built in (no compiler needed) for cards of compute
-  capability 5.3 and newer (ZLUDA reports 8.5). It is a program of its own, so a driver or compiler
+  capability 5.3 and newer (ZLUDA reports 8.5 unless its `ZLUDA_CC` setting says otherwise, as its
+  source code shows: ZLUDA v7-preview.23, `zluda_common/src/constants.rs`). It is a program of its own, so a driver or compiler
   without FP16 costs only this cell, which says why ("this OpenCL driver has no FP16 (cl_khr_fp16)",
   "hipRTC refused the FP16 kernel (...)", "FP16 arithmetic needs compute capability 5.3 or newer (this
   one: 5.0)"); the other rows run as before. The ROCm OpenCL upload and download stay plain read /

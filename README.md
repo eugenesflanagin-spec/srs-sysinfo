@@ -194,8 +194,8 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     HTTPS, download / upload with 1 and N streams) that asks separately and states its data use;
     libcurl optional; no addresses or network names in the results.
   - **GPU Benchmark** - through Vulkan: FP32 / FP16 / FP64 / INT32 multiply-add (GFLOPS / GIOPS; 4.1: FP16 as packed
-    pairs, as it always was, and one value at a time, with a note on why packed FP16 is about the FP32 speed on Radeon
-    RX 7000 / 9000),
+    pairs, as it always was, and one value at a time, with a note that packed FP16 at about the FP32 speed is expected on
+    Radeon RX 7000 / 9000 - measured 1.05x on an RX 9070 XT),
     video memory read / write / copy and upload / download (GB/s), dispatch latency (µs); every
     result checked; Vulkan loaded at run time (optional); about 15 s at full GPU load.
   - **GPU Burnin** (in Stress & Burnin) - repeated large matrix multiplications at full GPU load through Vulkan, ROCm /
@@ -922,7 +922,7 @@ window page has two entries with the same Alt+letter.
 | `srs-root.sh`, `srs-root@.service`, `tests/srs-root-args-test.sh` | the root helper and its boot unit; the test checks its argument and root checks, a dry run and the hand-over step as a normal user on throw-away folders (never as root, never a real collection) |
 | `gpu_kernels_ptx.inc`, `tools/gen-cuda-ptx.sh` | the CUDA kernels of `gpu_kernels.h` pre-compiled to PTX with clang (`make cuda-ptx`), loaded instead of compiling with NVRTC |
 | `gpu_fill.h` | (4.1) the input matrices of every matrix-multiply test: one pattern for all back ends and the fake runtime, FP16 exact up to 8192 x 8192 |
-| `gpu_libscan.c` | (4.1) the "FP16 library" line: reads rocBLAS's / hipBLASLt's kernel file names and listed kernels for the card (no GPU, no library loaded) |
+| `gpu_libscan.c` | (4.1) the "FP16 library" line: reads rocBLAS's / hipBLASLt's kernel file names and listed kernels for the card (no GPU used, no GPU library loaded; zlib is loaded to unpack the files) |
 | `tools/gpu-isa-check.sh` | (4.1, developers) compiles SRS's own HIP and OpenCL kernel text offline with ROCm's clang (no GPU, no runtime) and checks that the FP16 chain is packed; SKIP without ROCm's clang |
 | `tools/vk-isa-dump.c` | (4.1, developers, not built by default) shows the Vulkan driver's machine code of SRS's shaders without running them (pipelines only; refuses to start unless Mesa's drm-shim stands in for the card, or `--real-device` is given) |
 | `cuda_toolkit.c` | the optional NVIDIA CUDA toolkit: detection, explanation, install command per distribution, "don't ask again", checks before an install |
