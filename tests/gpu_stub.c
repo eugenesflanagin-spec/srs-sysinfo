@@ -44,6 +44,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define EXPORT __attribute__((visibility("default")))
 
@@ -374,10 +375,20 @@ EXPORT int cuEventCreate(void **e, unsigned f)
     return 0;
 }
 EXPORT int hipEventCreateWithFlags(void **e, unsigned f) { return cuEventCreate(e, f); }
-/* STUB_EV_BUSY=N: every event answers "not ready" (600) N times after it was recorded, as a GPU that is still working */
-static int g_ev_busy;
-static int ev_record(void) { const char *b = getenv("STUB_EV_BUSY"); n_evrec++; g_ev_busy = b && *b ? atoi(b) : 0; return 0; }
-static int ev_query(void) { n_evq++; if (g_ev_busy > 0) { g_ev_busy--; return 600; } return 0; }
+/* STUB_EV_BUSY=N: every event answers "not ready" (600) N times after it was recorded, as a GPU that is still working.
+   4.1: STUB_EV_SLEEP_MS=N: the first question after a record waits N real milliseconds (wall time, e.g. for gb_ops.ref_secs, which
+   times prep's reference multiply on the host clock; off by default, so no other test gets slower) */
+static int g_ev_busy, g_ev_sleep;
+static int ev_record(void) { const char *b = getenv("STUB_EV_BUSY"); n_evrec++; g_ev_busy = b && *b ? atoi(b) : 0; g_ev_sleep = 1; return 0; }
+static int ev_query(void)
+{
+    const char *sl = getenv("STUB_EV_SLEEP_MS");
+    n_evq++;
+    if (g_ev_sleep && sl && atoi(sl) > 0) { struct timespec d = { atoi(sl) / 1000, (long)(atoi(sl) % 1000) * 1000000L }; nanosleep(&d, NULL); }
+    g_ev_sleep = 0;
+    if (g_ev_busy > 0) { g_ev_busy--; return 600; }
+    return 0;
+}
 EXPORT int cuEventRecord(void *e, void *s) { (void)e; (void)s; return ev_record(); }
 EXPORT int hipEventRecord(void *e, void *s) { (void)e; (void)s; return ev_record(); }
 EXPORT int cuEventQuery(void *e) { (void)e; return ev_query(); }
