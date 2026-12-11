@@ -45,7 +45,7 @@ int gpucmp_row_base(int row);
 #define GPUCMP_NA_LARGE_SLOW_FMT "not run at %d: one multiply at %d already took %.2f s here, so %d would take about %.1f s; " \
                                  "SRS keeps each piece of GPU work under half a second"
 #define GPUCMP_NA_LARGE_VRAM_FMT "not run at %d: it needs about %.1f GiB of video memory, more than half of the %.1f GiB this card has"
-#define GPUCMP_NA_LARGE_VRAM_UNKNOWN "not run at %d: this card's video memory is not known, so SRS does not try 8192"
+#define GPUCMP_NA_LARGE_VRAM_UNKNOWN "not run at %d: this card's video memory is not known (then only 4096 is tried, and only when asked for)"
 #define GPUCMP_NA_LARGE_HOST_FMT "not run at %d: it needs about %.1f GiB of free system memory and %.1f GiB is free"
 #define GPUCMP_NA_LARGE_BASE "not run: this test did not succeed at 1024 x 1024"
 
@@ -77,7 +77,6 @@ typedef struct {
     char tune[480];            /* how the back end built its own kernels / made its transfers, when not the plain way (gb_ops.note) */
     double size[GC_N];         /* 4.1: the matrix side that really ran in a matrix-multiply cell, from its work (n = cube root of work / 2);
                                   0 = not a matrix row or not known */
-    char xfer[16];             /* 4.1: how its transfers were made (gb_ops.xfer: "plain", "copy", "mapped", "fastq"; "" = not said) */
 } gpucmp_col;
 
 typedef struct {
@@ -92,6 +91,10 @@ const char *gpucmp_stage(void);      /* "ROCm / HIP: FP32 matrix multiply, libra
    -2 a GPU failed during the run (table so far shown), -3 ROCm (HIP or OpenCL) would run on an RDNA4 card and the user has not
    chosen yet (gb_rocm_choice() is GB_ROCM_ASK; nothing was opened; why = the question, gb_rocm_refusal()) */
 int  bench_gpucompare(const gpucmp_cfg *c, gpucmp_result *r, srs_out *o, volatile int *cancel, char *why, size_t wn);
+/* 4.1: the "up to about N seconds" before a run: nb back ends, secs per test, large_n as gpucmp_cfg.large_n */
+double gpucmp_estimate_s(int nb, double secs, int large_n);
+/* 4.1: the --matrix-large word ("off", "4096", "8192", "auto") as gpucmp_cfg.large_n; -2 = not one of them */
+int  gpucmp_large_parse(const char *v);
 /* 3.1.1: 1 = an OpenCL column whose platform version names a ".dbg" build of the runtime (runtime: gb_info.runtime) */
 int  gpucmp_dbg_runtime(int backend, const char *runtime);
 

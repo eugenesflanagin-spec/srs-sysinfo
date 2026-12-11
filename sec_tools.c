@@ -160,7 +160,7 @@ static void s_gpucompare(srs_out *o)
     if (bench_show_last("gpucompare", o)) return;
     so_siv_header(o, "GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL");
     not_run(o, "Benchmarks & Stress > GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL, then Run (asks first)",
-            "srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]");
+            "srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--matrix-large off|4096|8192|auto] [--yes]");
 }
 
 static void s_crypto(srs_out *o)

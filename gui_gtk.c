@@ -97,6 +97,7 @@ static int g_sb_cpulimit = 90;   /* 2.4: the CPU stop limit is remembered too ("
 #define LIMIT_SAFE 100   /* stop limits up to this need no extra question */
 #define LIMIT_MAX 110    /* the most either limit can be set to (GPU hotspot / junction critical on most cards) */
 static int g_sb_gpu, g_sb_gpumin = 15, g_sb_sync = 1, g_sb_back, g_sb_prec, g_sb_limit = 100, g_sb_until, g_sb_gpuopts;
+static int g_gc_large;   /* 4.1: GPU Compute's "Large matrices" drop-down: 0 off, 1 = 4096, 2 = 8192, 3 = auto (SRSDEF "GPU Compare Large Matrices") */
 /* 2.7: the CPU load (BURN_WL_*) and the memory / sync / disk side loads, remembered too */
 static int g_sb_load, g_sb_mem, g_sb_memmb = 256, g_sb_syncw, g_sb_disk, g_sb_diskmb = 1024, g_sb_sideopts;
 static char g_sb_diskdir[512];
@@ -187,6 +188,7 @@ typedef struct swin {
     GtkWidget *gp_dev, *gp_mem;   /* GPU windows: device list (filled when opened), GPU benchmark buffer size */
     GtkWidget *gb_back, *gb_prec, *gb_limit, *gb_info;   /* GPU Burnin: back end, precision, temperature limit, what is installed */
     GtkWidget *gc_back[GB_N];                  /* GPU Compute comparison: back ends to compare */
+    GtkWidget *gc_large;                       /* 4.1: its "Large matrices" drop-down (g_gc_large) */
     int gp_filled;
     struct swin **avw;    /* the same for the "which GPU back ends are installed" check of the GPU windows */
     struct swin **jobw;   /* the running worker job's pointer to this window: cleared when the window closes, so a job
@@ -961,6 +963,11 @@ static void settings_load(void)
             if (g_sb_limit < 50 || g_sb_limit > LIMIT_MAX) g_sb_limit = 100;
             if (!g_hot_ok) { if (g_sb_cpulimit > LIMIT_SAFE) g_sb_cpulimit = LIMIT_SAFE; if (g_sb_limit > LIMIT_SAFE) g_sb_limit = LIMIT_SAFE; }
         }
+        {   /* 4.1 */
+            GError *eg = NULL;
+            int v = g_key_file_get_integer(kf, "SRSDEF", "GPU Compare Large Matrices", &eg);
+            if (!eg) g_gc_large = v >= 0 && v <= 3 ? v : 0; else g_error_free(eg);
+        }
         {
             GError *e3 = NULL;
             int u = g_key_file_get_integer(kf, "SRSDEF", "Update Interval", &e3);
@@ -1023,6 +1030,7 @@ static void settings_save(void)
     g_key_file_set_integer(kf, "SRSDEF", "Stress GPU Backend", g_sb_back);
     g_key_file_set_integer(kf, "SRSDEF", "Stress GPU Precision", g_sb_prec);
     g_key_file_set_integer(kf, "SRSDEF", "Stress GPU Limit", g_sb_limit);
+    g_key_file_set_integer(kf, "SRSDEF", "GPU Compare Large Matrices", g_gc_large);
     g_key_file_set_integer(kf, "SRSDEF", "Stress Until Stop", g_sb_until);
     g_key_file_set_integer(kf, "SRSDEF", "Stress GPU Options Open", g_sb_gpuopts);
     g_key_file_set_integer(kf, "SRSDEF", "Accepted Load Test Terms", g_terms);
@@ -3393,6 +3401,7 @@ typedef struct {
     int net_local, net_internet, ipv;     /* Network: loopback part, internet part (only after its own yes), IP version */
     int device;                           /* GPU windows: device index, -1 = default */
     double secs, limit, size_mb;
+    int large;                            /* 4.1: GPU Compute: gpucmp_cfg.large_n */
     long max;
     size_t digits;
     char *dir, why[1024];   /* (fix round 3, F-2: the whole ROCm refusal) */
@@ -3627,9 +3636,9 @@ static void cmp_read_small(const char *path, char *buf, size_t n)
 static int gpucmp_run_child_once(benchjob *j, const gpucmp_cfg *c, int rchoice, char *why, size_t wn, char *crashed_stage, size_t csn)
 {
     char *exe = self_exe_for_child(why, wn), *dir;
-    char stage[600], whyf[600], a_back[32], a_dev[32], a_sec[48], stagebuf[200] = "";
+    char stage[600], whyf[600], a_back[32], a_dev[32], a_sec[48], a_large[16], stagebuf[200] = "";
     const char *who = NULL;
-    char *argv[18];
+    char *argv[24];   /* 12 fixed + --software-only + 2 ROCm + 2 large + NULL = 18; room to spare */
     pid_t pid;
     int st = 0, sent = 0, rc, n = 0;
     if (why && wn) why[0] = 0;
@@ -3654,6 +3663,7 @@ static int gpucmp_run_child_once(benchjob *j, const gpucmp_cfg *c, int rchoice, 
     argv[n++] = (char *)"--why"; argv[n++] = whyf;
     if (c->software_only) argv[n++] = (char *)"--software-only";
     if (rchoice != GB_ROCM_ASK) { argv[n++] = (char *)"--rocm-opencl-rdna4"; argv[n++] = (char *)(rchoice == GB_ROCM_ALLOW ? "allow" : "skip"); }
+    if (c->large_n) { snprintf(a_large, sizeof a_large, "%d", c->large_n); argv[n++] = (char *)"--matrix-large"; argv[n++] = a_large; }   /* 4.1 */
     argv[n] = NULL;
     g_mutex_lock(&g_cmp_stage_mu);
     snprintf(g_cmp_stage, sizeof g_cmp_stage, "starting");
@@ -3920,6 +3930,7 @@ static int gpu_compare_child_main(int argc, char **argv)
         if (!strcmp(a, "--backends")) c.backends = (unsigned)strtoul(v, NULL, 10);
         else if (!strcmp(a, "--device")) c.device = atoi(v);
         else if (!strcmp(a, "--seconds")) c.seconds = g_ascii_strtod(v, NULL);   /* written with g_ascii_formatd: a point, whatever the locale */
+        else if (!strcmp(a, "--matrix-large")) c.large_n = atoi(v);   /* 4.1: 0, 4096, 8192 or -1 (auto) */
         else if (!strcmp(a, "--stage")) g_gcc_stagefile = v;
         else if (!strcmp(a, "--why")) whyfile = v;
         else if (!strcmp(a, "--rocm-opencl-rdna4")) gb_rocm_choice_set(!strcmp(v, "allow") ? GB_ROCM_ALLOW : !strcmp(v, "skip") ? GB_ROCM_AVOID : GB_ROCM_ASK);
@@ -3930,6 +3941,7 @@ static int gpu_compare_child_main(int argc, char **argv)
     if (getenv("SRS_TEST_BENCH_AUTO")) {   /* tests: what the child understood (a decimal-comma locale lost the fraction) */
         char sec[40];
         fprintf(stderr, "SRS-TEST: gpucompare child got seconds=%s\n", g_ascii_formatd(sec, sizeof sec, "%.3f", c.seconds));
+        fprintf(stderr, "SRS-TEST: gpucompare child got matrix-large=%d\n", c.large_n);
     }
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = gcc_sig;
@@ -4043,6 +4055,7 @@ static gpointer bench_worker(gpointer data)
         c.backends = j->groups;
         c.device = j->device;
         c.seconds = j->secs;
+        c.large_n = j->large;
         c.software_only = g_gpu_software_only;
         j->rc = gpucmp_run_child(j, &c, j->why, sizeof j->why);   /* 2.6.0: in a child process (see above) */
     }
@@ -4061,6 +4074,8 @@ static gboolean bench_autostop(gpointer d)
     if (g_ptr_array_find(g_wins, w, NULL)) { fprintf(stderr, "SRS-TEST: bench stop pressed\n"); on_bench_stop(NULL, w); }
     return G_SOURCE_REMOVE;
 }
+
+static void on_gc_large(GtkWidget *cb, gpointer d) { (void)d; g_gc_large = gtk_combo_box_get_active(GTK_COMBO_BOX(cb)); if (g_gc_large < 0) g_gc_large = 0; settings_save(); }   /* 4.1 */
 
 static void spin_min(GtkWidget *s) { double lo, hi; if (!s) return; gtk_spin_button_get_range(GTK_SPIN_BUTTON(s), &lo, &hi); gtk_spin_button_set_value(GTK_SPIN_BUTTON(s), lo); }
 
@@ -4365,6 +4380,8 @@ static void on_bench_run(GtkWidget *x, gpointer data)
         int ok, n, k, nb = 0, dev = gtk_combo_box_get_active(GTK_COMBO_BOX(w->gp_dev)) - 1;
         unsigned mask = 0;
         double secs;
+        int li = w->gc_large ? gtk_combo_box_get_active(GTK_COMBO_BOX(w->gc_large)) : 0;
+        int large = li == 1 ? 4096 : li == 2 ? 8192 : li == 3 ? GPUCMP_LARGE_AUTO : 0;   /* 4.1 */
         gtk_spin_button_update(GTK_SPIN_BUTTON(w->bm_secs));
         secs = gtk_spin_button_get_value(GTK_SPIN_BUTTON(w->bm_secs));
         for (k = 0; k < GB_N; k++) {
@@ -4393,11 +4410,12 @@ static void on_bench_run(GtkWidget *x, gpointer data)
         gtk_window_set_title(GTK_WINDOW(d), "GPU Compute Comparison");
         gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
             "It runs the same tests - matrix multiplication in FP32, FP16 and FP64 with SRS's own kernel and with the vendor's "
-            "library, multiply-add, memory copy, upload, download and the launch round trip - through %s on %s, "
-            "%.1f s of GPU time per test and back end: up to about %.0f seconds at full GPU load.\n\n"
+            "library (FP16 also on the card's matrix units), multiply-add, memory copy, upload, download and the launch round trip - through %s on %s, "
+            "%.1f s of GPU time per test and back end%s: up to about %.0f seconds at full GPU load.\n\n"
             "ROCm / HIP, CUDA and OpenCL start their own runtimes when it begins. An unstable GPU overclock or undervolt can "
             "crash the PC or the display driver under this load. SRS never changes clocks, voltages or fans. Stop ends the run at once.",
-            list, devname, secs, GC_N_BASE * nb * secs * 1.5 + 3);
+            list, devname, secs, large == 4096 ? ", plus the large matrix rows at 4096 x 4096" : large == 8192 ? ", plus the large matrix rows at 8192 x 8192" :
+            large ? ", plus large matrix rows at the size the video memory allows" : "", gpucmp_estimate_s(nb, secs, large));
         ok = bench_test_yes() || gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_YES;
         gtk_widget_destroy(d);
         if (!ok || w->running || g_bench_busy || burn_active()) return;
@@ -4405,6 +4423,7 @@ static void on_bench_run(GtkWidget *x, gpointer data)
         j->device = dev;
         j->groups = mask;
         j->secs = secs;
+        j->large = large;
     } else
     if (w->sub == BK_NET) {
         GtkWidget *d;
@@ -4969,6 +4988,19 @@ static void build_bench(swin *w, GtkWidget *vb)
         w->bm_secs = spin(0.1, 60, 0.1, 1);
         gtk_spin_button_set_digits(GTK_SPIN_BUTTON(w->bm_secs), 1);
         gtk_box_pack_start(GTK_BOX(row), w->bm_secs, FALSE, FALSE, 0);
+        {   /* 4.1: the optional large-matrix rows, remembered */
+            static const char *const items[] = { "Off", "4096", "8192", "Auto (by video memory)" };
+            gtk_box_pack_start(GTK_BOX(row), lbl("Large matrices"), FALSE, FALSE, 0);
+            w->gc_large = gtk_combo_box_text_new();
+            for (k = 0; k < 4; k++) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(w->gc_large), items[k]);
+            gtk_combo_box_set_active(GTK_COMBO_BOX(w->gc_large), g_gc_large);
+            gtk_widget_set_tooltip_text(w->gc_large, "Also run the FP32 and FP16 matrix multiply rows at 4096 x 4096 or 8192 x 8192, after the "
+                                                     "1024 rows (Off keeps results comparable with earlier ones). Auto: 8192 on a graphics card "
+                                                     "of its own with 8 GB or more, 4096 with 3 GB or more. A size runs only when the size before "
+                                                     "was quick enough and the memory is there; the report says why not.");
+            g_signal_connect(w->gc_large, "changed", G_CALLBACK(on_gc_large), NULL);
+            gtk_box_pack_start(GTK_BOX(row), w->gc_large, FALSE, FALSE, 0);
+        }
         gtk_box_pack_start(GTK_BOX(r2), lbl("The GPU is chosen by its Vulkan device; the other back ends use the same card. "
                                             "Back ends that are not installed are greyed (the tooltip says what to install)."), FALSE, FALSE, 0);
         w->wk_row = r2;
@@ -5008,7 +5040,7 @@ static void build_bench(swin *w, GtkWidget *vb)
                        w->sub == BK_OSLAT ? "Not run - press Run (asks first; one or two CPUs busy for about 6 seconds)" :
                        w->sub == BK_NET ? "Not run - press Run (asks first; the internet test asks separately)" :
                        w->sub == BK_GPU ? "Not run - press Run (asks first; the GPU works at full load for about 15 seconds)" :
-                       w->sub == BK_GPUCOMPARE ? "Not run - press Run (asks first; full GPU load, about 20 seconds per back end)" :
+                       w->sub == BK_GPUCOMPARE ? "Not run - press Run (asks first; full GPU load, about 25 seconds per back end, more with large matrices)" :
                        "Not run - press Run (asks first; the CPUs will be busy while it runs)");
     /* 4.0 (fix round 5, M-7): a long status (the whole ROCm-on-RDNA4 refusal is about 1100 bytes) wraps instead of widening the window */
     gtk_label_set_line_wrap(GTK_LABEL(w->bm_status), TRUE);

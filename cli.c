@@ -147,10 +147,12 @@ static const char *HELP =
     "        patterns and read back, every value compared (it stops at the first wrong value: FAIL), then\n"
     "        a bandwidth probe (the median of timed runs of copies); Vulkan only\n"
     "  gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]\n"
-    "              [--allow-rocm-rdna4 | --skip-rocm-rdna4]\n"
+    "              [--matrix-large off|4096|8192|auto] [--allow-rocm-rdna4 | --skip-rocm-rdna4]\n"
     "        GPU Compute comparison: the same tests (matrix multiply with the own kernel and the vendor\n"
-    "        library, multiply-add, copy, upload / download, launch time) through every installed back end\n"
-    "        on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes starts at once.\n"
+    "        library and its matrix units, multiply-add, copy, upload / download, launch time) through every\n"
+    "        installed back end on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes\n"
+    "        starts at once. --matrix-large 4096|8192|auto (4.1) adds the FP32 / FP16 matrix rows at that size\n"
+    "        after the 1024 ones (default off).\n"
     "        ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU: without one of the two flags the run is\n"
     "        refused (exit 2) as soon as ROCm would run on such a card, and nothing is opened on it (4.0;\n"
     "        the earlier names --allow-rocm-opencl-rdna4 / --skip-rocm-opencl-rdna4 still work)\n"
@@ -7866,13 +7868,18 @@ static int cmd_gpu_compare(int argc, char **argv)
 {
     static const char usage[] =
         "usage: sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]\n"
-        "                                    [--allow-rocm-rdna4 | --skip-rocm-rdna4]\n"
+        "                                    [--matrix-large off|4096|8192|auto] [--allow-rocm-rdna4 | --skip-rocm-rdna4]\n"
         "  --backends L  the back ends to compare (comma-separated; default: every installed one);\n"
         "                --backend B is the same for one\n"
         "  --seconds S   GPU time per test, 0.1..60 (default 1)\n"
         "  --device N    the Vulkan device that names the GPU (see gpu --list); the other back ends\n"
         "                use the same GPU, found by its PCI address (default: the first discrete GPU)\n"
         "  --yes         start without asking\n"
+        "  --matrix-large off|4096|8192|auto  (4.1) also run the FP32 / FP16 matrix multiply rows at 4096 x 4096 or\n"
+        "                8192 x 8192, after the 1024 rows (default off, so results stay comparable with earlier ones). auto:\n"
+        "                8192 on a graphics card of its own with 8 GB or more, 4096 with 3 GB or more, else none. A size is\n"
+        "                tried only when a multiply at the size before was quick enough (each piece of GPU work stays under\n"
+        "                half a second) and the memory is there; the report says why one was not run\n"
         "  --allow-rocm-rdna4  carry on with ROCm (HIP and OpenCL) on a PC with an RDNA4 card (4.0): it has hung the GPU on the\n"
         "                author's PC before (a full GPU reset: the screen goes black for a moment, video memory is lost). Without\n"
         "                this flag (or the next one) the run is refused with exit 2 as soon as ROCm would run on this PC, and\n"
@@ -7888,13 +7895,16 @@ static int cmd_gpu_compare(int argc, char **argv)
     so_text_init(&o, stdout);
     for (i = 2; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
-        int need = !strcmp(a, "--backends") || !strcmp(a, "--backend") || !strcmp(a, "--seconds") || !strcmp(a, "--device");
+        int need = !strcmp(a, "--backends") || !strcmp(a, "--backend") || !strcmp(a, "--seconds") || !strcmp(a, "--device") || !strcmp(a, "--matrix-large");
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); help_risk(); return 0; }
         if (need && !v) { fprintf(stderr, "gpu-compare: %s needs a value\n", a); return 2; }
         if (need) i++;
         if (!strcmp(a, "--seconds")) c.seconds = opt_num(v);
         else if (!strcmp(a, "--device")) { if (!gpu_parse_device("gpu-compare", v, &c.device)) return 2; }
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
+        else if (!strcmp(a, "--matrix-large")) {   /* 4.1 */
+            if ((c.large_n = gpucmp_large_parse(v)) == -2) { fprintf(stderr, "gpu-compare: --matrix-large is off, 4096, 8192 or auto\n"); return 2; }
+        }
         else if (gb_rocm_flag(a) >= 0) gb_rocm_choice_set(gb_rocm_flag(a));   /* 4.0: --allow- / --skip-rocm-rdna4 (and the pre-release -opencl- names) */
         else if (!strcmp(a, "--backends") || !strcmp(a, "--backend")) {
             char buf[256], *t, *sp;
@@ -7911,6 +7921,7 @@ static int cmd_gpu_compare(int argc, char **argv)
     if (c.seconds < 0.1 || c.seconds > 60) return usage_error("gpu-compare: --seconds must be 0.1..60");
     gpu_quiet_layers();
     if (getenv("SRS_GPU_SOFTWARE_ONLY") && !strcmp(getenv("SRS_GPU_SOFTWARE_ONLY"), "1")) c.software_only = 1;
+    if (getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") && getenv("SRS_TEST_GPUCMP_TINY")) c.tiny = 1;   /* 4.1 tests: tiny sizes (large = 128) */
     for (i = 0; i < GB_N; i++) {   /* dlopen only: which back ends are installed */
         if (c.backends && !(c.backends >> i & 1)) continue;
         if (!gb_table[i]->available(hint, sizeof hint)) continue;
@@ -7928,10 +7939,11 @@ static int cmd_gpu_compare(int argc, char **argv)
     }
     snprintf(what, sizeof what,
              "GPU Compute comparison: runs the same tests (matrix multiply FP32 / FP16 / FP64 with the own kernel and the\n"
-             "vendor library, multiply-add, memory copy, upload, download, launch time) through %s on %s,\n"
-             "about %.1f s of GPU time per test and back end - up to about %.0f s in all, at full GPU load.\n"
+             "vendor library, FP16 on the matrix units, multiply-add, memory copy, upload, download, launch time) through %s on %s,\n"
+             "about %.1f s of GPU time per test and back end%s - up to about %.0f s in all, at full GPU load.\n"
              "HIP, CUDA and OpenCL start their own runtimes. An unstable GPU overclock or undervolt can crash the PC under this load.",
-             list, dev, c.seconds, GC_N_BASE * nb * c.seconds * 1.5 + 3);
+             list, dev, c.seconds, c.large_n == 4096 ? ", plus the large rows at 4096 x 4096" : c.large_n == 8192 ? ", plus the large rows at 8192 x 8192" :
+             c.large_n ? ", plus large rows at the size the video memory allows" : "", gpucmp_estimate_s(nb, c.seconds, c.large_n));
     if (!yes && !ask_start("gpu-compare", what)) return 2;
     signal(SIGINT, on_int_gpu);
     g_gpu_cancel = 0;
