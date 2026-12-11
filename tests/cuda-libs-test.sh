@@ -48,6 +48,10 @@ mk_pci "$TMP/pci-amd" 0000:05:00.0 0x10de 0x0c0330          # an NVIDIA USB cont
 mk_pci "$TMP/pci-nv" 0000:01:00.0 0x10de 0x030000 nvidia
 mk_pci "$TMP/pci-vfio" 0000:03:00.0 0x1002 0x030000 amdgpu
 mk_pci "$TMP/pci-vfio" 0000:01:00.0 0x10de 0x030000 vfio-pci   # an NVIDIA card passed to a virtual machine (triage #38)
+# (4.0, release check N6) ZLUDA's device list is itself gated on ROCm on RDNA4 (gpuburn_rt.c rt_list_x): every run gets a made-up /sys
+# whose AMD card is RDNA3 (GC 11), so the real /sys of the PC running the test decides nothing; one check below passes a GC 12 tree
+mk_gc() { local d="$1/sys/bus/pci/devices/0000:03:00.0"; mkdir -p "$d/ip_discovery/die/0/GC/0"; echo 0x1002 >"$d/vendor"; echo 0x030000 >"$d/class"; echo "$2" >"$d/ip_discovery/die/0/GC/0/major"; }
+mk_gc "$TMP/sys-gc11" 11; mk_gc "$TMP/sys-gc12" 12
 
 STRACE=$(command -v strace || true)
 REAL='libcuda|libnvcuda|libnvrtc|libcublas|libnvidia|zluda'
@@ -57,7 +61,7 @@ h() {
     n=$((n + 1))
     local pre=()
     [ -n "$STRACE" ] && pre=("$STRACE" -f -qq -e trace=open,openat,openat2 -o "$TMP/st.$n")
-    OUT=$(env -i PATH="$PATH" HOME="$HOME" SRS_TESTING=1 SRS_TEST_CUDA_DIRS="$1" SRS_PCI_SYSFS="$2" STUB_LOG="$TMP/stub.$n" \
+    OUT=$(env -i PATH="$PATH" HOME="$HOME" SRS_TESTING=1 SRS_TEST_SYSFS_ROOT="${ROCM_SYS:-$TMP/sys-gc11}" SRS_TEST_CUDA_DIRS="$1" SRS_PCI_SYSFS="$2" STUB_LOG="$TMP/stub.$n" \
           LD_DEBUG=libs LD_DEBUG_OUTPUT="$TMP/ld.$n" ${EXTRA:-} "${pre[@]}" "$TMP/h" "$3" 2>&1)
     LOADED=$(sed -n 's/^LOADED|//p' <<<"$OUT" | sed "s|^$F/||" | LC_ALL=C sort | tr '\n' ' ')
     local real
@@ -91,6 +95,12 @@ grep -q '^LIST|[1-9][0-9]*|CUDA (ZLUDA)|.*translated to AMD by ZLUDA; own kernel
     && ok "  ... ZLUDA's libcuda, libnvrtc and libcublas loaded, by their full paths" || bad "  ... loaded: [$LOADED] init [$(inits)]"
 h "$F/zl" "$TMP/pci-amd" probe
 grep -q "^PROBE|1|1|1|$F/zl/libcuda.so.1$" <<<"$OUT" && ok "the CUDA toolkit check (when the user asks): ZLUDA, NVRTC found" || bad "probe: $OUT"
+# (release check N6) the list itself refuses ZLUDA's CUDA (on ROCm's HIP) with an RDNA4 card in the PC and no choice made: no cuInit,
+# the question marked pending - also for a caller that does not gate first (this harness calls gb_cuda.list directly)
+ROCM_SYS=$TMP/sys-gc12 h "$F/zl" "$TMP/pci-amd" list
+if grep -q '^LIST|-1|||not started (ROCm on RDNA4 needs your choice first); nothing was opened$' <<<"$OUT" && grep -qx 'PENDING|1' <<<"$OUT" \
+   && ! grep -q "^cuinit [1-9]" "$TMP/stub.$n" 2>/dev/null; then ok "  ... an RDNA4 card (GC 12) in the PC, no choice: the list refuses before cuInit, the question pending"
+else bad "  ... list on GC 12: $OUT / $(cat "$TMP/stub.$n" 2>/dev/null | tr '\n' ' ')"; fi
 
 echo "== ZLUDA's libcuda with NVIDIA's own libnvrtc and libcublas (the CUDA toolkit installed next to ZLUDA)"
 h "$F/zlcuda:$F/nv" "$TMP/pci-amd" list

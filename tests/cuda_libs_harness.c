@@ -49,6 +49,7 @@ int main(int argc, char **argv)
         gb_info l[4];
         int n = gb_cuda.list(l, 4, h, sizeof h);
         printf("LIST|%d|%s|%s|%s\n", n, n > 0 ? l[0].label : "", n > 0 ? l[0].runtime : "", h);
+        printf("PENDING|%d\n", gb_rocm_pending());   /* (release check N6) set by the list's own ROCm gate */
     } else if (!strcmp(m, "probe")) {
         gb_cuda_state st;
         gb_cuda_probe(&st, 1);

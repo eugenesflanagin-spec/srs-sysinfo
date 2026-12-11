@@ -533,6 +533,15 @@ static int rt_list_x(int cuda, gb_info *out, int max, char *why, size_t wn)
     char eb[160], vr[48], vd[48];
     /* (fix round 5, I-2) a second line behind every caller's gate: the test mode never starts HIP or CUDA, not even for a list */
     if (gb_software_only(0)) { snprintf(why, wn, "%s", GB_SOFTWARE_ONLY_NO_RT); return -1; }
+    /* (release check N6) the callers' own ROCm gate, once more here, so a future caller is safe by construction (as rt_open and
+       cl_open are): HIP, or CUDA through ZLUDA, with an RDNA4 card (or one that cannot be told) in the PC is not started for a list
+       before the user chose. /sys and dlopen only; ASK marks the question pending, as rt_open does */
+    if (gb_rocm_hip_backend(cuda ? GB_CUDA : GB_HIP) && gb_rocm_choice() != GB_ROCM_ALLOW && gb_rocm_any_rdna4()) {
+        gb_rocm_pending_set(gb_rocm_choice() == GB_ROCM_ASK);
+        snprintf(why, wn, "%s", gb_rocm_choice() == GB_ROCM_AVOID ? "ROCm on RDNA4 was not used (your choice: skip ROCm)"
+                                                                 : "not started (ROCm on RDNA4 needs your choice first); nothing was opened");
+        return -1;
+    }
     if (!rt_bind(cuda)) { char mb[400]; snprintf(why, wn, "%s", r->lib ? "the runtime library is too old or damaged" : rt_missing(cuda, r->refused, mb, sizeof mb)); return -1; }
     if ((e = r->Init(0))) { snprintf(why, wn, "%s could not start: %s", cuda ? "CUDA" : "HIP", err_text(r, e, eb, sizeof eb)); return -1; }
     if ((e = r->DeviceGetCount(&n))) { snprintf(why, wn, "%s", err_text(r, e, eb, sizeof eb)); return -1; }
