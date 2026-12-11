@@ -193,7 +193,9 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     PC), and an optional internet speed test against Cloudflare's public speed test (DNS, connect,
     HTTPS, download / upload with 1 and N streams) that asks separately and states its data use;
     libcurl optional; no addresses or network names in the results.
-  - **GPU Benchmark** - through Vulkan: FP32 / FP16 / FP64 / INT32 multiply-add (GFLOPS / GIOPS),
+  - **GPU Benchmark** - through Vulkan: FP32 / FP16 / FP64 / INT32 multiply-add (GFLOPS / GIOPS; 4.1: FP16 as packed
+    pairs, as it always was, and one value at a time, with a note on why packed FP16 is about the FP32 speed on Radeon
+    RX 7000 / 9000),
     video memory read / write / copy and upload / download (GB/s), dispatch latency (µs); every
     result checked; Vulkan loaded at run time (optional); about 15 s at full GPU load.
   - **GPU Burnin** (in Stress & Burnin) - repeated large matrix multiplications at full GPU load through Vulkan, ROCm /
@@ -223,7 +225,10 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     (Rusticl); Rusticl upload 25.9 -> 53.0 GB/s and download 5.25 -> 52.6 GB/s. The own-kernel FP32 matrix
     multiply on HIP and OpenCL (ROCm) stayed near 60%, and ZLUDA's multiply-add near 40%. Other GPUs not
     measured. GPU Burnin
-    is unchanged.
+    is unchanged. 4.1: an FP16 row through the library's matrix units (hipBLASLt / cuBLASLt), a packed FP16
+    multiply-add row, an "FP16 library" line when the vendor library's own files have no matrix-unit kernels for the
+    card, and optional large matrices (Large matrices / `--matrix-large 4096|8192|auto`, off by default) that climb one
+    doubling at a time and only while each piece of GPU work stays under half a second and the memory is there.
   - **SRS Burner (GPU Tuning)** (2.6 read-only, 3.0 tool tab; Benchmarks & Stress page; `sysreport-search burner
     status`) - what each graphics card is set to right now (voltage offset, core clock offset, highest memory clock,
     power limit), the driver's ranges, live readings, **LACT**'s state and saved values, the state and limits of
@@ -690,7 +695,7 @@ you see.
     srs-gui burner startup status | on NAME [--yes] | off | run   a checked profile applied after every login (off by default)
     srs-gui burner vrm [--json]          Power stages (VRM), detection only: a large warning first, every time (expert pages)
     srs-gui burner expert [status|on|off] | clock-limits [--json] | power-details [--json] [--pci ADDR]   the expert GPU pages, read only
-    srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
+    srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] [--matrix-large off|4096|8192|auto] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
     srs-gui cuda-toolkit [--check|--install|--ask-again|--never-ask]   the optional NVIDIA CUDA toolkit
     srs-gui update-lists [--list] [--yes]   newest pci.ids / usb.ids / pnp.ids into ~/.local/share/srs/lists
     srs-gui explain [--prev-boot|--since 24h|7d] [--all] [--json]   (3.1) the PC's warnings and errors, explained in plain words
@@ -911,7 +916,8 @@ window page has two entries with the same Alt+letter.
 | `tests/gpu-burn-json-test.sh`, `tests/kmsg_fixtures/` | `gpu-burn --json` / `--watch-kernel` on lavapipe, the fake GPU runtime and made-up kernel log lines (no GPU) |
 | `tests/gpu-tune-test.sh`, `tests/fake-srs-burnerd.py` | GPU Tuning against a made-up `/sys`, srs-burnerd's test build and a fake service for the odd answers (no GPU, no real service, nothing written), Xvfb GUI check; `make test-asan` runs its command-line part under AddressSanitizer + UBSan |
 | `tests/burner-try-test.sh` | `make test-burner-try`: Try a setting - `burner agree / apply / restore` on a pseudo-terminal and the SRS Burner tab with every dialog under Xvfb (private runtime folder and bus), against a stand-in service that records every request and srs-burnerd's test build on the made-up driver: nothing sent before Apply, Cancel the default everywhere, the typed numbers, the refusals in plain words |
-| `tests/gpucompare-child-test.sh` | the GPU Compute comparison's own process on lavapipe under Xvfb: a crash made on purpose, a normal run, Stop, a back end that crashes while starting, a decimal-comma language |
+| `tests/gpucompare-child-test.sh` | the GPU Compute comparison's own process on lavapipe under Xvfb: a crash made on purpose, a normal run, Stop, a back end that crashes while starting, a decimal-comma language, the Large matrices drop-down reaching the child (4.1) |
+| `tests/gpucompare-large-test.sh` | (4.1) the GPU Compute comparison's large-matrix rows on the fake GPU runtime: off / 4096 / 8192 / auto, the time and memory guards, the size in the titles and Sizes, the new history keys |
 | `cpu_clock.c` | the measured base clock (BCLK / eCLK) behind the CPU speed lines (2.6) |
 | `srs-root.sh`, `srs-root@.service`, `tests/srs-root-args-test.sh` | the root helper and its boot unit; the test checks its argument and root checks, a dry run and the hand-over step as a normal user on throw-away folders (never as root, never a real collection) |
 | `gpu_kernels_ptx.inc`, `tools/gen-cuda-ptx.sh` | the CUDA kernels of `gpu_kernels.h` pre-compiled to PTX with clang (`make cuda-ptx`), loaded instead of compiling with NVRTC |

@@ -63,9 +63,9 @@ sysreport-search os-latency [--samples N] [--tick-seconds S] [--only syscall,swi
 sysreport-search compute [--threads N] [--seconds S] [--tests sgemm,dgemm,...] [--code auto|c|sse2|avx2|avx512] [--single | --all-threads-only] [--yes]
 sysreport-search work [--threads N] [--seconds S] [--only compress,sort,hash,text,interp] [--libs zlib,zstd,lz4,xz] [--single | --all-threads-only] [--part-kib K] [--yes]
 sysreport-search net [--local] [--internet] [--seconds S] [--streams N] [--samples N] [--max-mb MB] [-4|-6] [--server URL] [--hosts HOST[:PORT],...] [--yes] [--yes-internet]
-sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp64,int32,read,write,copy,upload,download,latency] [--mem-mib M] [--list] [--yes]
+sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp16s,fp64,int32,read,write,copy,upload,download,latency] [--mem-mib M] [--list] [--yes]
 sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
-sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
+sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes] [--matrix-large off|4096|8192|auto] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
 sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]          (gpu-tune = burner)
 sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock] [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
 sysreport-search burner agree [--show | --withdraw]                               (3.0)
@@ -206,10 +206,11 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         --internet adds DNS, connect, HTTPS, download and upload tests against speed.cloudflare.com
         (up to ~1000 MB of data). Asks first; --yes answers the loopback question, the internet test
         asks separately and only --yes-internet skips that question
-  gpu [--device N] [--seconds S] [--only fp32,fp16,fp64,int32,read,write,copy,upload,download,latency]
+  gpu [--device N] [--seconds S] [--only fp32,fp16,fp16s,fp64,int32,read,write,copy,upload,download,latency]
       [--mem-mib M] [--list] [--yes]
-        GPU compute (Vulkan): FP32 / FP16 / FP64 / INT32 multiply-add (GFLOPS / GIOPS), video memory
-        read / write / copy and upload / download (GB/s), dispatch latency (us), every result checked;
+        GPU compute (Vulkan): FP32 / FP16 (packed pairs and one at a time) / FP64 / INT32 multiply-add
+        (GFLOPS / GIOPS), video memory read / write / copy and upload / download (GB/s), dispatch
+        latency (us), every result checked;
         ~15 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once
   gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]
            [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]
@@ -226,10 +227,12 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         patterns and read back, every value compared (it stops at the first wrong value: FAIL), then
         a bandwidth probe (the median of timed runs of copies); Vulkan only
   gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
-              [--allow-rocm-rdna4 | --skip-rocm-rdna4]
+              [--matrix-large off|4096|8192|auto] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
         GPU Compute comparison: the same tests (matrix multiply with the own kernel and the vendor
-        library, multiply-add, copy, upload / download, launch time) through every installed back end
-        on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes starts at once.
+        library and its matrix units, multiply-add, copy, upload / download, launch time) through every
+        installed back end on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes
+        starts at once. --matrix-large 4096|8192|auto (4.1) adds the FP32 / FP16 matrix rows at that size
+        after the 1024 ones (default off).
         ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU: without one of the two flags the run is
         refused (exit 2) as soon as ROCm would run on such a card, and nothing is opened on it (4.0;
         the earlier names --allow-rocm-opencl-rdna4 / --skip-rocm-opencl-rdna4 still work)
@@ -2746,7 +2749,7 @@ See [tools.md](SECTIONS/tools.md#network-benchmark).
 ### `gpu` - GPU Benchmark (Vulkan)
 
 ```
-sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp64,int32,read,write,copy,upload,download,latency]
+sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp16s,fp64,int32,read,write,copy,upload,download,latency]
                      [--mem-mib M] [--list] [--yes]
 ```
 
@@ -2762,7 +2765,7 @@ terminal and without `--yes` it does not start (exit code 2).
 |---|---|
 | `--device N` | The Vulkan device to test, numbered as `--list` shows them (default: the first discrete GPU, else the first device) |
 | `--seconds S` | GPU time per test, 0.1-60 (default 1) |
-| `--only LIST` | Run only these tests (comma-separated): fp32, fp16, fp64, int32, read, write, copy, upload, download, latency |
+| `--only LIST` | Run only these tests (comma-separated): fp32, fp16 (FP16 packed pairs), fp16s (FP16 one value at a time; 4.1), fp64, int32, read, write, copy, upload, download, latency |
 | `--mem-mib M` | Buffer size of the memory and transfer tests in MiB, 1-4096 (default: 256, less on small cards); a size above a quarter of the video memory or of the PC's memory is lowered to that, and the result says so |
 | `--list` | List the Vulkan devices (number, name, type, video memory, driver) and exit; nothing runs on a GPU (like `vulkaninfo`, this creates a Vulkan instance to name the devices) |
 | `--yes` | Start without asking |
@@ -2977,12 +2980,20 @@ See [tools.md](SECTIONS/tools.md#gpu-burnin).
 
 ```
 sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
+                             [--matrix-large off|4096|8192|auto] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
 ```
 
 Runs the same tests (matrix multiply FP32 / FP16 / FP64 with SRS's own kernel and with the vendor
-library - hipBLAS, cuBLAS, CLBlast -, FP32 / FP64 multiply-add chain, video memory copy, upload,
+library - hipBLAS, cuBLAS, CLBlast -, FP16 through the library's matrix-unit path - hipBLASLt, cuBLASLt -
+(4.1), FP32 / FP16 (packed pairs, 4.1) / FP64 multiply-add chain, video memory copy, upload,
 download, kernel launch round trip) through every chosen back end that is installed, on the same
 GPU, and prints one table: `*` = fastest in the row, (N%) = that column compared with Vulkan.
+The rows of 4.0 keep their names and order, so results compare with older ones; the two new rows are
+"FP16 matrix multiply, vendor library, matrix units" (Vulkan: "not available: SRS has no matrix-unit
+kernel for Vulkan yet"; OpenCL: "not available: OpenCL has no access to the matrix units") and "FP16
+multiply-add chain, packed pairs (peak)". Under a ROCm / HIP or CUDA (ZLUDA) column an **FP16 library**
+line says when the vendor library's own files have no matrix-unit kernels for the card (SRS only reads
+the files); the note on the 1024 size is shown only when no column has that line.
 CUDA that is really ZLUDA is labelled "CUDA (ZLUDA)" (3.0: on a PC without an NVIDIA graphics card only
 ZLUDA's `libcuda` / `libnvrtc` / `libcublas` are ever loaded, never NVIDIA's own; the same in `gpu-burn`, also
 for `--list` and the automatic back end choice); every OpenCL driver is its own column; a
@@ -3014,6 +3025,7 @@ no sleep in SRS's wait loop for the first 2 ms; run it on a quiet PC.
 | `--seconds S` | GPU time per test, 0.1-60 (default 1) |
 | `--device N` | The Vulkan device that fixes "the GPU" (numbers from `gpu --list`); the others use the card at the same PCI address (default: the first discrete GPU) |
 | `--yes` | Start without asking |
+| `--matrix-large W` | (4.1) `off` (default), `4096`, `8192` or `auto`: also run FP32 own kernel, FP32 vendor library, FP16 own kernel, FP16 vendor library and FP16 matrix units at that size, after the 1024 rows (FP64 stays at 1024); the rows are titled with the size that ran. `auto`: 8192 on a graphics card of its own with 8 GB or more, 4096 with 3 GB or more, else none (the Sizes line says what it chose and why). The size climbs one doubling at a time and the next is tried only when 8 x the time of one multiply at the size before x 1.5 stays under 0.5 s; a cell also needs 6 matrices + 256 MiB in half the video memory and twice its system memory free; unknown video memory: no 8192. A cell left out says "not available: not run at ..." and why. Anything else: exit 2 |
 | `--allow-rocm-rdna4` | (4.0) Carry on with ROCm (HIP and OpenCL) on an RDNA4 card (gfx12xx). On RDNA4 cards ROCm compute has hung the GPU and caused a full GPU reset on the author's PC (the screen goes black for a moment and what is in video memory is lost). The comparison tells the card first - for HIP from the kernel's graphics generation in /sys before HIP is started, for OpenCL from the platform and card names (nothing is opened: the OpenCL loader's platform query lists them before the question, no context is made); ROCm starts on every AMD card, so this counts whenever any AMD card in the PC is RDNA4 (or cannot be told), whichever card is compared, and older cards are not asked unless an RDNA4 card is also in the PC; when ROCm would run and neither this flag nor `--skip-rocm-rdna4` is given, it asks on a terminal (after its start question: type `CARRY ON`, or `SKIP` / Enter to skip ROCm on that card), else it prints "On RDNA4 cards (Radeon RX 9000), ROCm compute has hung the GPU ..." with both flags and exits 2, `not started` - also when `--yes` is given, because `--yes` answers the start question, not this one. The saved report says ROCm on RDNA4 was used by your choice and names the RDNA4 card that caused the question. `--allow-rocm-opencl-rdna4` (the earlier name) still works and now covers HIP too |
 | `--skip-rocm-rdna4` | (4.0) Skip ROCm on that card: the ROCm / HIP column (HIP is not even started) and the ROCm OpenCL column are not run (their cells say "not run") and the report says so, naming the RDNA4 card that caused the question, and whether another OpenCL platform's column (such as Rusticl) is the OpenCL result or there is none for this GPU. Vulkan and the other back ends run as usual; with only ROCm columns chosen, nothing runs (exit 2). `--skip-rocm-opencl-rdna4` (the earlier name) still works |
 
@@ -3023,7 +3035,12 @@ installed). Example:
 
 ```
 $ sysreport-search gpu-compare --backends vulkan,hip --seconds 0.5
+$ sysreport-search gpu-compare --backends vulkan --matrix-large auto
 ```
+
+History (4.1): the line in `bench-history.tsv` also has `fma16`, `gemm16lib` and `gemm16mx` per column, and with large
+matrices `large=N` (`large=auto:N` with auto) in the settings and `large N: gemm32 ..., gemm32lib ..., gemm16 ...,
+gemm16lib ..., gemm16mx ...` per column. Older lines have none of these keys.
 
 See [tools.md](SECTIONS/tools.md#gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl).
 

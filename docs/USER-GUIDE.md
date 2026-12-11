@@ -2945,7 +2945,20 @@ says whether Vulkan is installed. When live CPU settings are in effect (a CPU Tu
   precision) is used by AI and some effects, FP64 (double precision) by science programs. In
   **GFLOPS** - billions of operations per second. Most gaming cards do FP64 at only a small
   fraction of their FP32 speed; that is normal. A card or driver without FP16 or FP64 says "not
-  supported".
+  supported". FP16 is measured two ways (4.1):
+  - **FP16 multiply-add (packed pairs)** - two FP16 values per instruction
+    ([packed maths](GLOSSARY.md)), the way FP16 is meant to be used on most cards. This is the FP16
+    test SRS has always had (only the name is new in 4.1), so older results compare with it.
+  - **FP16 multiply-add (one value at a time)** (test word `fp16s`) - the same work with one FP16
+    value per instruction. Next to the packed row it shows what working on pairs gains on your card.
+    Before adding it, the machine code the Radeon Vulkan driver (RADV) makes for an RX 9070 XT was
+    checked (without running anything on the card): the packed test uses the packed instruction and
+    this one really stays one value at a time.
+
+  On Radeon RX 7000 and 9000 cards packed FP16 comes out about as fast as FP32, and the page says
+  why: AMD rates FP16 and FP32 vector maths the same on these cards (they can run FP32 two at a time
+  as well); FP16 is much faster only on the card's [matrix units](GLOSSARY.md), which this page does
+  not use (see the matrix-unit row of [GPU Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl)).
 - **INT32 multiply-add** - whole-number maths, in **GIOPS** (billions per second).
 - **Video memory read, write and copy** - how fast the GPU uses its own memory, in **GB/s**
   (1 GB = 1,000,000,000 bytes).
@@ -2963,7 +2976,10 @@ Much lower numbers than last time usually mean heat, a power-saving setting or a
 using the GPU. Upload / download well below what the slot should give can mean the card sits in a
 slot with fewer lanes or its link has dropped to a slower speed. A **WRONG RESULT** means the GPU
 computed something wrong - usually too much overclock or undervolt, too much heat, or a faulty
-card; run [GPU Burnin](#918-gpu-burnin) to check.
+card; run [GPU Burnin](#918-gpu-burnin) to check. FP16 packed pairs at about the FP32 speed is
+normal on Radeon RX 7000 / 9000 (see above); on a Radeon RX 6000 or older, packed FP16 is usually
+about twice FP32. In the [Benchmark History](#910-benchmark-history) `fp16` has always meant packed
+pairs; the new test writes `fp16s` (4.1), which older lines never contain.
 
 **Safety:** Run **asks first**, naming the GPU and the time (about 15 seconds at the defaults),
 and says that the GPU works at full load and that an unstable GPU overclock or undervolt can crash
@@ -3149,7 +3165,8 @@ GPU Comparison (Vulkan, HIP, CUDA, OpenCL)... in the classic view. Command line:
 `sysreport-search gpu-compare`.
 Controls: **GPU** (the card, picked by its Vulkan device; the other back ends find the same card
 by its PCI address), a tick box per back end (only installed ones can be ticked; the tooltip of a
-greyed one says what to install), **Seconds per test** (up to 60, default 1), **Run** (asks first),
+greyed one says what to install), **Seconds per test** (up to 60, default 1), **Large matrices**
+(4.1: Off, 4096, 8192 or Auto (by video memory); SRS remembers your choice - see "Large matrices" below), **Run** (asks first),
 **Run All** (2.5: ticks every installed back end, then runs), **Stop**.
 
 **If a GPU runtime crashes (2.6.0).** The comparison runs in a separate SRS process, so a crash inside a
@@ -3166,15 +3183,37 @@ an update (or a rollback) of that runtime.
 - **Vendor library** rows: the maker's tuned library - hipBLAS for ROCm, cuBLAS for CUDA, CLBlast
   for OpenCL. Vulkan has none, so it says "not available". These rows show what real programs
   that use the libraries can get. The matrices are 1024 x 1024: enough to compare the back ends,
-  but too small to keep a big card busy, so these rows - FP16 most of all, which can use the card's
-  matrix units - come out well below the card's rated peak; a note under the table says so whenever a column has a vendor library (3.1.1).
-  That is the small size, not a fault.
+  but small for a big card, so these rows can come out well below the card's rated peak. The
+  size is not the whole story, though (4.1): a library can only use the card's
+  [matrix units](GLOSSARY.md) if it ships matrix-unit kernels for that card. A note under the table says
+  which of the two applies (see the next two items).
+- **FP16 matrix multiply, vendor library, matrix units** (4.1): the same FP16 multiply through the
+  library made for the matrix units - **hipBLASLt** for ROCm / HIP, **cuBLASLt** for CUDA (with ZLUDA,
+  cuBLASLt runs on hipBLASLt). It takes FP16 numbers in and out and adds up in FP32, as programs that
+  use the matrix units do. Vulkan says "not available: SRS has no matrix-unit kernel for Vulkan yet",
+  OpenCL "not available: OpenCL has no access to the matrix units", and a column without the library
+  says it is not installed. Like every row it is checked against the reference result. On ROCm it
+  runs behind the same ROCm-on-RDNA4 question as the rest of the column (see below): the library is
+  only loaded after your choice.
+- **FP16 library** (4.1, a line under a ROCm / HIP or CUDA (ZLUDA) column): SRS reads the vendor
+  library's own kernel files (it only reads files; nothing is run) and, when the library has **no
+  matrix-unit kernels for your card**, says so - for example "rocBLAS has no matrix-unit kernels for
+  gfx1201, so the FP16 vendor-library row runs on the vector units, about as fast as FP32; hipBLASLt
+  has them (see the matrix-unit row)". ZLUDA's cuBLAS runs on rocBLAS, so the line shows under
+  CUDA (ZLUDA) too. When the files show matrix-unit kernels, or SRS cannot tell, nothing is said. The
+  "small size" note under the table is shown only when no column has this line.
 - **"this OpenCL runtime is built with extra checks"** (3.1.1): shown under an OpenCL column whose
   platform version contains ".dbg", such as Arch's ROCm OpenCL ("OpenCL 2.1 AMD-APP.dbg (3686.0)").
   ROCm adds ".dbg" when its runtime was built with its extra checks switched on, as Arch's normal
   package is. Builds without them may be a little faster; SRS has not measured how much.
 - **Multiply-add chain**, **video memory copy**, **upload / download** and **kernel launch round
   trip** (lower is better) work as in the [GPU Benchmark](#917-gpu-benchmark).
+- **FP16 multiply-add chain, packed pairs (peak)** (4.1): FP16 multiply-adds that work on **pairs**
+  of FP16 numbers at once ([packed maths](GLOSSARY.md)), between the FP32 and FP64 chains. On
+  Radeon RX 7000 and 9000 cards AMD rates FP16 and FP32 vector maths the same, so about the FP32
+  speed is normal there; FP16 is much faster only on the card's matrix units (the matrix-unit row).
+  A note under the table says so whenever this row ran. On older Radeon cards (RX 6000) packed FP16
+  is usually about twice the FP32 speed.
 - **how it ran** (a line under the table, new in 2.6): shown when a back end's kernels were built,
   or its copies made, in a special way so that the comparison is fair. A graphics card runs its
   threads in groups called *waves*. The Vulkan driver builds its programs for 64 threads per wave,
@@ -3226,6 +3265,42 @@ an update (or a rollback) of that runtime.
 Compare results only between alike SRS builds and the same driver and runtime versions; the page
 lists each column's version.
 
+**Large matrices (4.1).** Off by default, so a result stays comparable with every earlier one. With
+**4096** or **8192** (command line: `--matrix-large 4096`, `8192`, `auto`) five more rows run after the
+1024 rows in each column: FP32 own kernel, FP32 vendor library, FP16 own kernel (Vulkan), FP16 vendor
+library and FP16 matrix units, each titled with its size ("FP16 matrix multiply, vendor library, 8192 x
+8192"). FP64 stays at 1024 (gaming cards run it slowly). **Auto** picks 8192 when the card is a graphics
+card of its own with 8 GB of video memory or more, 4096 with 3 GB or more, and no large rows on an
+integrated GPU, a smaller card or when SRS cannot tell (only Vulkan says whether a card is one of its
+own); the **Sizes** line says what Auto chose and why. Before anything is sent to the card at a new
+size SRS checks two things, and a cell it leaves out says why ("not available: ..."):
+
+- **Time.** The size goes up one doubling at a time (1024, 2048, 4096, 8192), and the next size is tried
+  only when eight times the time of one multiply at the size before, plus half again, stays under half
+  a second - so no single piece of GPU work can take long enough to look like a hung GPU (the 5-second
+  watchdog is not changed) or freeze the desktop. Example: "not run at 8192: one multiply at 4096 already
+  took 0.21 s here, so 8192 would take about 1.7 s; SRS keeps each piece of GPU work under half a second".
+  The in-between sizes cost one multiply each and are not shown.
+- **Memory.** The cell runs only when about six matrices plus 256 MiB fit in half of the card's video
+  memory and twice the system memory it needs is free (at 8192: about 1 GiB of video memory for FP16,
+  1.75 GiB for FP32). When the card's video memory is not known, 8192 is not tried (4096 only when you
+  asked for it).
+
+The Vulkan column checks once more on its own before a large multiply: the four matrices must fit in the free
+video memory the driver reports, and its first multiply at that size is timed; a size that would not fit or
+would make one piece of GPU work longer than half a second is "not run at ..." with the reason, never an error.
+A back end may round the size or cap it (FP16 stays exact up to 8192 with SRS's test pattern); a line
+under the column then says the size it really ran at. The percentages compare cells of the same size
+only. A large row costs about its seconds plus its preparation (about 1 s at 4096, 3 s at 8192: the
+matrices are filled, uploaded and multiplied once for the reference), and the time in the start question
+counts it. The history line gets `large=` and the large results (see below).
+
+**History (4.1).** The comparison's line in the [Benchmark History](#910-benchmark-history) also records
+`fma16` (the packed FP16 chain), `gemm16lib` (FP16 vendor library) and `gemm16mx` (FP16 matrix units)
+per column, and with large matrices `large=8192` in the settings (`large=auto:8192` when Auto chose it)
+and "large 8192: gemm32 ..., gemm32lib ..., gemm16 ..., gemm16lib ..., gemm16mx ..." per column. Lines
+from older versions have none of these, so they are never mistaken for one another.
+
 **ROCm (HIP and OpenCL) on an RDNA4 card (4.0).** On RDNA4 cards (the Radeon RX 9000 series, "gfx12xx") ROCm compute has
 hung the graphics card on the author's Radeon RX 9070 XT: first through ROCm's OpenCL platform (the "OpenCL (ROCm)" column),
 then through ROCm's HIP (the "ROCm / HIP" column) in a run where the OpenCL column had been left out. The screen goes black for
@@ -3267,8 +3342,8 @@ next run asks again. SRS Burner's searches (`burner search ... --backend hip` or
 them to every step's `gpu-burn`; without one, the first step is refused and the search stops (the Burner window searches on
 Vulkan, so it never asks).
 
-**Safety:** Run asks first, naming the back ends, the GPU and the time (about 20 seconds per back
-end at the defaults) and that the GPU works at full load; an unstable GPU overclock or undervolt
+**Safety:** Run asks first, naming the back ends, the GPU and the time (about 25 seconds per back
+end at the defaults, more with large matrices) and that the GPU works at full load; an unstable GPU overclock or undervolt
 can crash the PC under that load. ROCm / HIP, CUDA and OpenCL start only after your Yes. The work
 is cut into short pieces, a GPU that fails ends its column cleanly, Stop ends the run at once, and
 this benchmark never changes clocks, voltages or fans. The result is saved to

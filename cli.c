@@ -127,10 +127,11 @@ static const char *HELP =
     "        --internet adds DNS, connect, HTTPS, download and upload tests against speed.cloudflare.com\n"
     "        (up to ~1000 MB of data). Asks first; --yes answers the loopback question, the internet test\n"
     "        asks separately and only --yes-internet skips that question\n"
-    "  gpu [--device N] [--seconds S] [--only fp32,fp16,fp64,int32,read,write,copy,upload,download,latency]\n"
+    "  gpu [--device N] [--seconds S] [--only fp32,fp16,fp16s,fp64,int32,read,write,copy,upload,download,latency]\n"
     "      [--mem-mib M] [--list] [--yes]\n"
-    "        GPU compute (Vulkan): FP32 / FP16 / FP64 / INT32 multiply-add (GFLOPS / GIOPS), video memory\n"
-    "        read / write / copy and upload / download (GB/s), dispatch latency (us), every result checked;\n"
+    "        GPU compute (Vulkan): FP32 / FP16 (packed pairs and one at a time) / FP64 / INT32 multiply-add\n"
+    "        (GFLOPS / GIOPS), video memory read / write / copy and upload / download (GB/s), dispatch\n"
+    "        latency (us), every result checked;\n"
     "        ~15 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once\n"
     "  gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]\n"
     "           [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]\n"
@@ -2155,7 +2156,7 @@ static int gpu_parse_device(const char *cmd, const char *v, int *dev)
 static int cmd_gpu(int argc, char **argv)
 {
     static const char usage[] =
-        "usage: sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp64,int32,read,write,copy,upload,download,latency]\n"
+        "usage: sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp16s,fp64,int32,read,write,copy,upload,download,latency]\n"
         "                            [--mem-mib M] [--list] [--yes]\n"
         "  --device N   the Vulkan device to test (number from --list; default: the first discrete GPU)\n"
         "  --seconds S  GPU time per test, 0.1..60 (default 1)\n"
@@ -2187,7 +2188,7 @@ static int cmd_gpu(int argc, char **argv)
             for (t = strtok_r(buf, ",", &sp); t; t = strtok_r(NULL, ",", &sp)) {
                 for (k = 0; k < GT_N && strcmp(t, gpu_test_id[k]); k++) ;
                 if (k == GT_N) {
-                    fprintf(stderr, "gpu: unknown --only value '%s' (valid: fp32, fp16, fp64, int32, read, write, copy, upload, download, latency)\n", t);
+                    fprintf(stderr, "gpu: unknown --only value '%s' (valid: fp32, fp16, fp16s, fp64, int32, read, write, copy, upload, download, latency)\n", t);
                     return 2;
                 }
                 c.tests |= 1u << k;

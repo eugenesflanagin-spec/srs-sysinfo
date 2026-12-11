@@ -921,7 +921,8 @@ speed. **Higher is better**, except for the latency row.
 | Row | What it measures | Unit |
 |---|---|---|
 | FP32 multiply-add | single-precision (32-bit) floating-point maths, the kind games and most GPU programs use | GFLOPS |
-| FP16 multiply-add | half precision (16-bit), used by AI and some game effects; "not supported" when the GPU or driver lacks it | GFLOPS |
+| FP16 multiply-add (packed pairs) | half precision (16-bit), used by AI and some game effects, two values per instruction - the FP16 test SRS has always had (4.1: only the name is new); "not supported" when the GPU or driver lacks it. A note under the result says that on Radeon RX 7000 / 9000 about the FP32 speed is normal (AMD rates FP16 and FP32 vector maths the same there; FP16 is faster only on the matrix units) | GFLOPS |
+| FP16 multiply-add (one value at a time) (4.1) | the same FP16 work, one value per instruction (`--only fp16s`): next to the packed row it shows what pairs gain | GFLOPS |
 | FP64 multiply-add | double precision (64-bit), used by science programs; most gaming GPUs do it at a small fraction of FP32 speed | GFLOPS |
 | INT32 multiply-add | 32-bit whole-number maths | GIOPS |
 | Video memory read / write / copy | how fast the GPU reads and writes its own memory (copy counts the bytes read plus the bytes written) | GB/s |
@@ -1384,7 +1385,9 @@ the launch round trip, above 100% = quicker).
 |---|---|---|
 | FP32 / FP16 / FP64 matrix multiply, own kernel | SRS's plain tiled matrix multiply, the same work on every back end | GFLOPS |
 | FP32 / FP16 / FP64 matrix multiply, vendor library | the maker's tuned library: hipBLAS (ROCm), cuBLAS (CUDA), CLBlast (OpenCL); Vulkan has none ("not available") | GFLOPS |
+| FP16 matrix multiply, vendor library, matrix units (4.1) | FP16 in and out, adding up in FP32, through the library made for the card's matrix units: hipBLASLt (ROCm), cuBLASLt (CUDA; with ZLUDA it runs on hipBLASLt). Vulkan: "SRS has no matrix-unit kernel for Vulkan yet"; OpenCL: "OpenCL has no access to the matrix units" | GFLOPS |
 | FP32 / FP64 multiply-add chain (peak) | long chains of multiply-adds: close to the card's peak | GFLOPS |
+| FP16 multiply-add chain, packed pairs (peak) (4.1) | the same with FP16 numbers worked on in pairs; on Radeon RX 7000 / 9000 about the FP32 speed (AMD rates FP16 and FP32 vector maths the same there) | GFLOPS |
 | Video memory copy | copying inside the card's memory | GB/s |
 | Upload / Download | system memory to the card and back | GB/s |
 | Kernel launch round trip | how long an empty piece of work takes to start and finish (lower is better) | µs |
@@ -1395,9 +1398,13 @@ ZLUDA translating CUDA calls to an AMD GPU - and one column per OpenCL driver, s
 marked CPU. A back end that is not installed shows "not installed" with a one-line hint. Below:
 each column's device and driver / runtime version, whether a vendor library was found, a **how it
 ran** line when a back end's kernels were built or its transfers made in a special way (see
-below), the sizes and the **Build** line. A note (3.1.1) says that the 1024 x 1024 matrices are too small
-to keep a big card busy, so the vendor library rows - FP16 most of all, which can use the card's matrix
-units - stay well below the card's rated peak: the size, not a fault. Under an OpenCL column whose platform version
+below), the sizes and the **Build** line. Under a ROCm / HIP or CUDA (ZLUDA) column an **FP16 library** line
+(4.1) says when the vendor library's own kernel files have no matrix-unit kernels for the card (SRS only reads
+the files): then the FP16 vendor-library row runs on the vector units, about as fast as FP32, whatever the size.
+When no column has that line, a note (3.1.1) says that the 1024 x 1024 matrices are too small to keep a big card
+busy, so the vendor library rows can stay well below the card's rated peak (4.1: it no longer says that this is
+the size alone; the large rows show more). When an FP16 multiply-add row ran, a note (4.1) says that it is packed
+pairs and, on Radeon RX 7000 / 9000, why it is about the FP32 speed. Under an OpenCL column whose platform version
 contains ".dbg" (Arch's ROCm OpenCL says "OpenCL 2.1 AMD-APP.dbg (3686.0)") a **note** line (3.1.1) says that this
 runtime is built with extra checks and that builds without them may be a little faster (not measured).
 
@@ -1439,6 +1446,18 @@ comparison only (GPU Burnin builds, times and queues exactly as in 2.5):
 | GPU | the Vulkan device that names the card (Default = the first discrete GPU); the other back ends use the card at the same PCI address |
 | Back ends | Vulkan, ROCm / HIP, CUDA, OpenCL (only installed ones can be ticked) |
 | Seconds per test | 0.1-60, default 1 |
+| Large matrices (4.1) | Off (default), 4096, 8192, Auto (by video memory); remembered. `--matrix-large off\|4096\|8192\|auto` |
+
+**Large matrices (4.1).** Off by default, so results stay comparable with older ones. With a size, five rows run
+after the 1024 rows in each column - FP32 own kernel, FP32 vendor library, FP16 own kernel, FP16 vendor library,
+FP16 matrix units - titled with the size that ran ("FP16 matrix multiply, vendor library, 8192 x 8192"); FP64 stays
+at 1024. Auto: 8192 on a graphics card of its own with 8 GB or more, 4096 with 3 GB or more, else none (only Vulkan
+says whether a card is one of its own; the **Sizes** line says what Auto chose and why). SRS climbs one doubling at a
+time (1024, 2048, 4096, 8192) and tries the next size only when 8 x the time of one multiply at the size before x 1.5
+stays under half a second, so no piece of GPU work gets near the 5-second watchdog (which is not changed); a cell also
+needs about 6 matrices + 256 MiB in half the video memory and twice its system memory free, and 8192 is not tried when
+the video memory is not known. A cell left out says "not available: not run at 8192: ..." with the reason. A back end
+that rounded or capped the size says so in a **size** line. History: `large=N` and `large N: ...` (see the User Guide).
 
 **Safety.** It asks first (the back ends, the GPU, the time, full GPU load, the overclock /
 undervolt warning). HIP, CUDA and OpenCL start their runtimes only after that Yes. Work is cut
