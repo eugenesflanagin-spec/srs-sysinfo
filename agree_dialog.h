@@ -3,7 +3,9 @@
  * agreements look and behave the same: a modal dialog with the agreement's heading and paragraphs, a tick box ("I have
  * read this and I accept the risk."), a field for the words (exact, capital letters), Cancel (the default) and the OK
  * button, which stays greyed until the tick is set and the words match. Enter in the field never cancels: it accepts when
- * the tick and words are right, else it says what is missing.
+ * the tick and words are right, else it says what is missing. (4.0.1) The heading and the paragraphs scroll when the screen
+ * is too low for them (the monitor the parent window is on); the tick box, the field and the buttons stay below them, always
+ * on screen. The CPU Tuning window uses it too (the CPU agreement).
  *
  * It only shows the dialog and says whether the user accepted: saving the acceptance, and anything that follows it, is the
  * caller's (the GPU's conflicting services switch-off, the CPU's administrator step).
