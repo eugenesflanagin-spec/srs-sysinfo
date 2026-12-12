@@ -4,7 +4,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
-## 4.0.1 - 2026-12-11
+## 4.0.1 - 2026-12-12
 
 Fixes the CPU agreement window, which was too tall for a 1080-pixel screen (the known limit of 4.0.0), and makes six screens
 in the CPU views say plainly what they show. The display notes come from testing 4.0.0 on a Ryzen 7 7800X3D. Nothing here

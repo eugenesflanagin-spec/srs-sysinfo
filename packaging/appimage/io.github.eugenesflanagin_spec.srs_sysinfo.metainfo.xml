@@ -83,7 +83,7 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="4.0.1" date="2026-12-11">
+    <release version="4.0.1" date="2026-12-12">
       <description>
         <p>Fixed: the CPU agreement window (and the GPU tuning agreement) was taller than a 1080-pixel screen and could
         not scroll, so its buttons could sit below the bottom edge. Its text now scrolls and the window never grows
