@@ -124,7 +124,7 @@ static void desc_text(int kind, char *b, size_t n)
                  cores, plural(cores), s, m, plural(m));
         break;
     case CPK_STRETCH:
-        snprintf(b, n, "Loads one core at a time, %d s each, and compares the clock it reaches with the clock it asked for: a gap is clock stretching, often a sign of too little voltage. Takes about %d minute%s.",
+        snprintf(b, n, "Loads one core at a time, best-ranked core first, %d s each, and compares the clock it reaches with the clock it asked for: a gap is clock stretching, often a sign of too little voltage. Takes about %d minute%s.",
                  s, m, plural(m));
         break;
     case CPK_VF:
@@ -722,6 +722,10 @@ static void plain_result(int kind, const cpk_status *st, char *out, size_t n)
        (stretch / boost / V/F / score) only when there is none */
     if (fail[0]) snprintf(out, n, "%s.%s%s", fail, lines[0] ? "\n" : "", lines);
     else snprintf(out, n, "%s%s%s", head, lines[0] ? "\n" : "", lines);
+    {   /* (owner note n5) the run's machine checks in one line: "none during the run" (or not watched); none when some were logged (the headline) */
+        const char *ml = cpk_mce_line(st);
+        if (ml[0]) addf(out, n, "\n%s", ml);
+    }
     {   /* another program's CPU use, in plain words */
         const char *w = strstr(st->warn, "another program is using ");
         double o;

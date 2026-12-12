@@ -146,12 +146,26 @@ static gboolean msg_apply(gpointer p)
     return G_SOURCE_REMOVE;
 }
 
+/* (fix round 1, I-2) the journal's part of a wrapped kernel log, read by a thread of its own so the sampler never waits for it:
+   the sampler applies the result when it is there. refs: the sampler and the reader; the last one frees it */
+typedef struct { long long before_us; mcm_jr *res; gint done, refs; } ctw_jjob;
+static void jjob_unref(ctw_jjob *j) { if (j && g_atomic_int_dec_and_test(&j->refs)) { mcm_journal_free(j->res); g_free(j); } }
+static gpointer jjob_main(gpointer p)
+{
+    ctw_jjob *j = p;
+    j->res = mcm_journal_read(j->before_us);
+    g_atomic_int_set(&j->done, 1);
+    jjob_unref(j);
+    return NULL;
+}
+
 static gpointer samp_main(gpointer p)
 {
     ctw_samp *sp = p;
     mcm *mc = NULL;
     mcm_counts k;
     int opened = 0;
+    ctw_jjob *jj = NULL;
     memset(&k, 0, sizeof k);
     for (;;) {
         ctw_msg *m;
@@ -174,8 +188,29 @@ static gpointer samp_main(gpointer p)
             for (j = 0; j < CT_MAX_SMT; j++) m->cpus[i][j] = j < cores[i].ncpu ? cores[i].cpu[j] : -1;
         }
         read_sys(sp->root, m, cores, nc);
-        if (!opened) { mc = mcm_open(cores, nc, &k); opened = 1; }   /* from the oldest kernel line: the counts since boot */
-        else if (mc) mcm_poll(mc, &k);
+        if (!opened) {   /* from the oldest kernel line: the counts since boot */
+            opened = 1;
+            mc = mcm_open(cores, nc, &k);
+            if (mcm_wants_journal(mc)) {   /* (n4) a wrapped log: the journal's older lines, read off this thread (I-2) */
+                GThread *th;
+                jj = g_new0(ctw_jjob, 1);
+                jj->before_us = mcm_first_us(mc);
+                jj->refs = 2;
+                if ((th = g_thread_try_new("srs-ctw-journal", jjob_main, jj, NULL))) g_thread_unref(th);
+                else {   /* (re-review N-1) no thread: the kernel log's counts stay, and the reason says what happened */
+                    jj->refs = 1;
+                    jj->res = mcm_journal_not_read("no worker thread could be started to read the systemd journal");
+                    g_atomic_int_set(&jj->done, 1);
+                }
+            }
+        } else if (mc) mcm_poll(mc, &k);
+        if (jj && g_atomic_int_get(&jj->done)) {   /* the journal's part is in: put it in front of the kernel log's lines */
+            mcm_journal_apply(mc, jj->res, &k);   /* (frees the result) */
+            jj->res = NULL;
+            jjob_unref(jj);
+            jj = NULL;
+        }
+        k.journal_pending = jj != NULL;
         m->have_k = 1;
         m->k = k;
         g_idle_add(msg_apply, m);
@@ -185,6 +220,7 @@ static gpointer samp_main(gpointer p)
         g_mutex_unlock(&sp->mu);
     }
     if (mc) mcm_close(mc);
+    jjob_unref(jj);   /* a reader still running frees it when it ends */
     if (testing()) fprintf(stderr, "SRS-TEST: cpu tuning sampler stopped\n");
     g_mutex_clear(&sp->mu);
     g_cond_clear(&sp->cv);

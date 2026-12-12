@@ -213,6 +213,11 @@ void   cpk_vf_words(const cpk_vf_core *c, char *out, size_t n);
 /* the result as text (malloc'd; NULL = out of memory) and Save: ~/.cache/srs/cpu-check-YYYYMMDD-HHMMSS.txt (path in
    path). 0 = saved, -1 = not (errno) */
 char *cpk_report_text(const cpk_status *st);
+/* (owner note n5) the run's machine checks in one line, for every check's result (the text above and the window's): "Machine checks: none
+   during the run." when every reading was watched and none was logged; "Machine checks: not watched for all of the run, so SRS cannot say
+   there were none." when part of the run was not watched and none was seen; "" when some were logged (the rows and the headline say so)
+   or there are no readings */
+const char *cpk_mce_line(const cpk_status *st);
 int   cpk_save(const cpk_status *st, char *path, size_t pn);
 
 /* review M-9: memory of one check's points. A point is ~11 KB, so one check keeps at most CPK_MAX_POINTS of them: past that, each step keeps

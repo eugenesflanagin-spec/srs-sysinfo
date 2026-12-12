@@ -12,7 +12,8 @@
 #     deferred" from an empty log, green only then
 #   - t_ctw_reasons: no driver: the cure sentence and no number; a restricted kernel log: "not checked", never green; test mode
 #     without SRS_RSMU_DIR: "test mode: the real CPU is never read" and no BLOCKED line in the fake log (fake-sysfs.so)
-#   - Per core: 2 rows; the CO column "needs the ryzen_smu driver"; the star on the best CPPC rank; "-" with "not mapped for this PM table"
+#   - Per core: 2 rows; the CO column "needs the ryzen_smu driver"; the star on the best CPPC rank; (4.0.1, owner note n2) Power and C0 %
+#     left out (no core has a value; the caption says so); the Requested clock column shown when one core has a value, left out when none has
 #   - no sampling while the window is hidden or paused; closing the window stops the sampler
 #   - Copy report and Guide; closing SRS: the ec_sys question only with the made-up marker (No runs nothing, Yes runs the stand-in
 #     fake-pkexec.sh with srs-root --ec-sys unload); without the marker no question
@@ -142,18 +143,20 @@ has "$TMP/o1" "tile SoC: 1.052 V (not checked on a real CPU yet)" "SoC voltage (
 has "$TMP/o1" "tile FCLK/UCLK/MCLK: 2000 / 1500 / 3000 MHz" "FCLK / UCLK / MCLK"
 has "$TMP/o1" "mce: Machine checks since boot: 0 corrected, 0 uncorrected or deferred" "the strip: 0 corrected, 0 uncorrected or deferred from an empty log"
 has "$TMP/o1" "mce-color: green" "  ... green, and only because the whole log was read"
+has "$TMP/o1" "mce-events-text: No machine-check reports in the kernel log lines that were read." "  ... (fix round 1, I-1) the text under the strip: no reports (not an empty \"Newest first:\")"
 n=$(sed -n 's/^chart: n=\([0-9]*\) .*/\1/p' "$TMP/o1"); [ -n "$n" ] && [ "$n" -ge 1 ] && ok "the chart holds $n reading(s)" || bad "the chart: $(grep '^chart' "$TMP/o1")"
 has "$TMP/o1" "chart: n=$n ppt=55.5 " "  ... the PPT (confirmed at C-1) is on the chart"
 s1=$(val "$TMP/o1" samples); [ -n "$s1" ] && [ "$s1" -ge 2 ] && ok "the window sampled $s1 times in 2.6 s (once a second)" || bad "samples: '$s1'"
 has "$TMP/o2" "current tab: 1" "the Per core tab"
 has "$TMP/o2" "rows: 2" "Per core: 2 rows on the 2 x 2 made-up topology"
-has "$TMP/o2" "columns: [Core] [Effective clock] [Requested clock] [Voltage] [Temperature] [Power] [C0 %] [CO] [CPPC rank] [Threads]" "Per core: the columns"
+has "$TMP/o2" "columns: [Core] [Effective clock] [Requested clock] [Voltage] [Temperature] [CO] [CPPC rank] [Threads]" "Per core: the columns (4.0.1, n2: Power and C0 % are left out, no core has a value for them)"
 grep -qE '^row [01]: Core 0 \| 4[34][0-9][0-9] MHz \| 4[34][0-9][0-9] MHz \| 1\.301 V \| 40\.5 ' "$TMP/o2" && ok "  ... core 0: the SMU effective clock (index 325: 4.325 GHz x this PC's eCLK ratio, about 4.4 GHz) and the requested clock (317, clk_req, 4.317 GHz x the ratio), voltage 1.301 V, temperature 40.5" || { bad "core 0's row"; grep '^row' "$TMP/o2"; }
 grep -E '^row [01]: Core 0 ' "$TMP/o2" | grep -q "needs the ryzen_smu driver" && ok "  ... the CO column: needs the ryzen_smu driver (the made-up root has none)" || { bad "the CO column"; grep '^row' "$TMP/o2"; }
 grep -E '^row [01]: Core 1 ' "$TMP/o2" | grep -qF "★ 236" && ok "  ... the star on the best CPPC rank (core 1, 236)" || { bad "the star"; grep '^row' "$TMP/o2"; }
 grep -E '^row [01]: Core 0 ' "$TMP/o2" | grep -qF "★" && bad "  ... core 0 is starred" || ok "  ... core 0 (rank 196) is not starred"
 grep -E '^row [01]: Core 0 ' "$TMP/o2" | grep -q "| 0,2$" && ok "  ... the threads of core 0: 0,2" || bad "the threads"
-has "$TMP/o2" "not mapped for this PM table" "Per core says what a \"-\" means: not mapped for this PM table (power and C0)"
+has "$TMP/o2" "caption: Per-core power and C0 are not shown: no core has a value for them (no PM table SRS knows has a checked place for them yet)." "Per core says which columns are left out and why (n2)"
+hasnt "$TMP/o2" "The requested clock is not shown" "  ... the requested clock is shown (both cores have one), so the caption does not say it is left out"
 has "$L" "script: quit" "the script closed the window and SRS"
 grep -q "SRS-TEST: cpu tuning sampler stopped" "$TMP/gui-open.out" && ok "closing the window stopped the sampler (the SRS-TEST line)" || bad "no 'sampler stopped' line"
 
@@ -193,6 +196,31 @@ t=$(val "$TMP/c2" "copied-held")
 case "$t" in "Held back by"*"Not held by a power, current or temperature limit"*) ok "Copy report: the same rule (I-4): $t";; *) bad "Copy report's Held back by line: '$t'";; esac
 grep -qE '^chart: n=[0-9]+ ppt=55\.5 ' "$TMP/c1" && ok "  ... with the confirmed PPT (55.5 W) on it" || bad "the chart's PPT: $(grep '^chart' "$TMP/c1")"
 
+echo "== (4.0.1, owner note n2) the Requested clock column: shown when one core has a value, left out when none has"
+for v in one none; do
+    rm -rf "$TMP/pm-$v"; cp -r "$TMP/pm" "$TMP/pm-$v"
+    python3 -I - "$TMP/pm-$v/pm_table" "$v" <<'PY'
+import struct, sys
+f = open(sys.argv[1], "r+b")
+f.seek(317 * 4); f.write(struct.pack("<f", 99.0))                          # core 0's requested clock: out of range (no value)
+if sys.argv[2] == "none": f.seek(318 * 4); f.write(struct.pack("<f", 99.0))  # ... and core 1's
+f.close()
+PY
+    gui "req$v" "$GUI" "wait 1800
+tab 1
+wait 700
+dump
+quit" SRS_RSMU_DIR=$TMP/pm-$v
+    sect "$TMP/gui-req$v.log" 1 >"$TMP/q-$v"
+done
+has "$TMP/q-one" "columns: [Core] [Effective clock] [Requested clock] [Voltage]" "one core with a requested clock: the Requested clock column is shown"
+grep -E '^row [01]: Core 0 ' "$TMP/q-one" | grep -qE '^row [01]: Core 0 \| [^|]+ \| -~ \| ' && ok "  ... core 0 (no value) shows \"-\" in it" || { bad "core 0's Requested cell"; grep '^row' "$TMP/q-one"; }
+grep -E '^row [01]: Core 1 ' "$TMP/q-one" | grep -qE '^row [01]: Core 1 \| [^|]+ \| [0-9]+ MHz \| ' && ok "  ... core 1 shows its requested clock" || { bad "core 1's Requested cell"; grep '^row' "$TMP/q-one"; }
+hasnt "$TMP/q-one" "The requested clock is not shown" "  ... and the caption does not say it is left out"
+hasnt "$TMP/q-none" "[Requested clock]" "no core with a requested clock: the column is left out"
+has "$TMP/q-none" "columns: [Core] [Effective clock] [Voltage] [Temperature] [CO] [CPPC rank] [Threads]" "  ... the columns shown"
+has "$TMP/q-none" "The requested clock is not shown: no core has a value for it in this reading." "  ... and the caption says so"
+
 echo "== t_ctw_reasons: no driver, a restricted kernel log, test mode without SRS_RSMU_DIR"
 gui nodrv "$GUI" "wait 1800
 dump
@@ -203,6 +231,8 @@ hasnt "$TMP/n1" "1.271" "  ... and no number"
 hasnt "$TMP/n1" " W of " "  ... no limit number either"
 t=$(val "$TMP/n1" "tile PPT"); [ "$t" = "not read" ] && ok "  ... the limit tile says 'not read'" || bad "PPT tile: '$t'"
 has "$TMP/n1" "held-back: not known" "  ... Held back by: not known"
+hasnt "$TMP/n1" "[Requested clock]" "  ... Per core: no PM table, so no Requested clock column (n2)"
+has "$TMP/n1" "The requested clock is not shown: no core has a value for it in this reading (the PM table was not read)." "  ... and the caption says why"
 gui eperm "$GUI" "wait 1800
 dump
 quit" SRS_TEST_CPUSEE_KMSG_EPERM=1
@@ -210,6 +240,90 @@ sect "$TMP/gui-eperm.log" 1 >"$TMP/e1"
 has "$TMP/e1" "mce: Machine checks: not checked - " "a restricted kernel log: not checked"
 hasnt "$TMP/e1" "0 corrected" "  ... never 0 corrected"
 has "$TMP/e1" "mce-color: orange" "  ... and not green"
+has "$TMP/e1" "mce-events-text: The kernel log was not read, so SRS cannot say whether there were machine-check errors." "  ... (I-1) the text under the strip says the log was not read"
+# 4.0.1 (owner note n4): a wrapped kernel log is completed from the systemd journal (a stand-in journalctl only, never the real one)
+printf '6,1234,5000000,-;nothing to see\n' >|"$TMP/kmsg-wrapped"
+printf '%s\n' '{"MESSAGE":"Linux version 0.0 (made up)","PRIORITY":"5","_SOURCE_MONOTONIC_TIMESTAMP":"0"}' \
+    '{"MESSAGE":"a later line","PRIORITY":"6","_SOURCE_MONOTONIC_TIMESTAMP":"9000000"}' >|"$TMP/journal.json"
+printf '#!/bin/sh\ncat "%s"\n' "$TMP/journal.json" >|"$TMP/journalctl-standin"; chmod 755 "$TMP/journalctl-standin"
+printf '#!/bin/sh\nexit 0\n' >|"$TMP/journalctl-none"; chmod 755 "$TMP/journalctl-none"
+gui jrnl "$GUI" "wait 1800
+dump
+quit" SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-standin
+sect "$TMP/gui-jrnl.log" 1 >"$TMP/j1"
+has "$TMP/j1" "mce: Machine checks since boot (kernel log and journal): 0 corrected, 0 uncorrected or deferred" "n4: a wrapped kernel log and a journal from the boot: since boot, and which source"
+has "$TMP/j1" "mce-color: green" "  ... green (the whole boot was read)"
+has "$TMP/j1" "mce-events-text: No machine-check reports in the kernel log lines that were read (and the systemd journal's older ones)." "  ... (I-1) the text under the strip names the journal's older lines"
+has "$TMP/j1" "tile PPT: 55.5 W of 140 W (40 %)" "  ... the tiles are read as well"
+gui jrnlno "$GUI" "wait 1800
+dump
+quit" SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-none
+sect "$TMP/gui-jrnlno.log" 1 >"$TMP/j2"
+has "$TMP/j2" "mce: Machine checks since the oldest kept line: 0 corrected" "n4: a journal this user cannot read: since the oldest kept line"
+has "$TMP/j2" "mce-color: orange" "  ... and not green"
+has "$TMP/j2" "mce-events-text: The kernel log has wrapped and the systemd journal gave no kernel lines of this boot" "  ... (I-1) the text under the strip says why the journal could not fill the gap"
+has "$TMP/j2" " / No machine-check reports in the kernel log lines that were read." "  ... and, after it, that there were none in the lines read"
+# events in a wrapped log the journal cannot fill: the reason AND the list (I-1: the list was lost)
+python3 -I - "$HERE/fixtures/mce-zen4-mixed.txt" >|"$TMP/kmsg-wrapped-ev" <<'PY'
+import sys
+seq = 1234
+for l in open(sys.argv[1]).read().splitlines():
+    if not l or l.startswith("#"): continue
+    print("6,%d,%d,-;%s" % (seq, 1000000 + seq * 1000, l)); seq += 1
+PY
+gui jrnlev "$GUI" "wait 1800
+dump
+quit" SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped-ev SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-none
+sect "$TMP/gui-jrnlev.log" 1 >"$TMP/j3"
+grep -qE "^mce-events-text: The kernel log has wrapped and the systemd journal gave no kernel lines of this boot.* / Newest first: / .* / Core [0-9]+: " "$TMP/j3" \
+    && ok "(I-1) a wrapped log with machine checks the journal cannot fill: the reason first, then the newest reports" || bad "the strip's text: $(grep '^mce-events-text' "$TMP/j3")"
+# events in a whole log: the list
+sed 's/^6,\([0-9]*\),/6,0,/' "$TMP/kmsg-wrapped-ev" >|"$TMP/kmsg-wrapped-ev-0"
+gui mcev "$GUI" "wait 1800
+dump
+quit" SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped-ev-0
+sect "$TMP/gui-mcev.log" 1 >"$TMP/j4"
+grep -qE "^mce-events-text: Newest first: / .* / Core [0-9]+: " "$TMP/j4" && ! grep -q "^mce-events-text: .*wrapped" "$TMP/j4" \
+    && ok "(I-1) machine checks in a log read from its start: the newest reports, no wrap line" || bad "the strip's text: $(grep '^mce-events-text' "$TMP/j4")"
+# (fix round 1, I-2) a slow journal never holds back the window: the first readings come at once, the strip says it is still reading
+printf '#!/bin/sh\nsleep 4\ncat "%s"\n' "$TMP/journal.json" >|"$TMP/journalctl-slow"; chmod 755 "$TMP/journalctl-slow"
+gui jrnlslow "$GUI" "wait 1500
+dump
+wait 4500
+dump
+quit" SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-slow
+sect "$TMP/gui-jrnlslow.log" 1 >"$TMP/j5"; sect "$TMP/gui-jrnlslow.log" 2 >"$TMP/j6"
+has "$TMP/j5" "tile PPT: 55.5 W of 140 W (40 %)" "(I-2) a journal that takes 4 s: the tiles are read at once"
+has "$TMP/j5" "mce: Machine checks since the oldest kept line, for now (reading the journal...)" "  ... the strip says the journal is still being read"
+has "$TMP/j5" "mce-events-text: The kernel log has wrapped; this boot's older lines are being read from the systemd journal." "  ... and so does the text under it"
+has "$TMP/j6" "mce: Machine checks since boot (kernel log and journal): 0 corrected" "  ... when the journal is in: since boot"
+# (I-2) the Machine Checks item in the main window reads the journal in a worker thread, never on the main loop; SRS_TEST_MCE_REPORT
+# writes the item's text once that reading is in, then SRS ends. strace (when there): the stand-in was started by another thread
+mcitem() {   # mcitem TAG WINDOW-ARG [strace]
+    local t=$TMP/strace-mc-$1
+    rm -f "$TMP/mc-$1"
+    if [ "${3:-}" = strace ]; then
+        env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-slow \
+            SRS_TEST_MCE_REPORT="$TMP/mc-$1" timeout 60 strace -f -qq -o "$t" -e trace=%process "$GUI" "$2" --gui-open=machine-checks >"$TMP/gui-mc-$1.out" 2>&1
+    else
+        env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-slow \
+            SRS_TEST_MCE_REPORT="$TMP/mc-$1" timeout 60 "$GUI" "$2" --gui-open=machine-checks >"$TMP/gui-mc-$1.out" 2>&1
+    fi
+    srs_glib_check "$TMP/gui-mc-$1.out" "machine-checks $1" || fail=1
+    grep -q "^---report " "$TMP/mc-$1" 2>/dev/null && grep -q "since boot (the kernel log has wrapped, so its earlier lines were read from the systemd journal)" "$TMP/mc-$1" \
+        && ! grep -q "being read from the systemd journal" "$TMP/mc-$1" \
+        && ok "(I-2) Machine Checks item ($1): drawn again with the journal's part when the worker's reading ended" || bad "machine-checks $1: $(head -c 400 "$TMP/mc-$1" 2>/dev/null)"
+    if [ "${3:-}" = strace ]; then
+        local main child forker
+        main=$(awk 'NR == 1 { print $1; exit }' "$t")
+        child=$(grep -F "execve(\"$TMP/journalctl-slow\"" "$t" | awk '{ print $1; exit }')
+        forker=
+        [ -n "$child" ] && forker=$(grep -E '(clone3?|v?fork)\(|resumed>' "$t" | grep -E "= $child( |\$)" | awk '{ print $1; exit }')
+        [ -n "$forker" ] && [ "$forker" != "$main" ] && ok "  ... journalctl (the stand-in) was started by thread $forker, not the main thread $main" || bad "  ... journalctl started by '$forker' (child '$child', main $main)"
+    fi
+}
+if command -v strace >/dev/null; then mcitem tab --gui-new strace; else mcitem tab --gui-new; echo "  skip  strace (not installed)"; fi
+mcitem panel --gui-classic
 if [ -n "$SHIM" ]; then
     : >|"$TMP/fake.log"
     gui testmode "$GUI" "wait 1800
@@ -289,42 +403,42 @@ echo "== Copy report goes through Options > Redact (I-2)"
 # own wording read as "not masked" although the redaction had masked the host name itself. clipboard-host-words counts the host name
 # as a whole word anywhere in the copied text (the redaction's own rule), so the test still covers more than the driver line.
 HOST=$(hostname 2>/dev/null)
-PROBE="zq-$HOST-zq"
-if [ -n "$HOST" ] && [ "${#PROBE}" -le 23 ]; then   # cpu_mon.h keeps 23 characters of the driver name
+HPROBE="zq-$HOST-zq"   # (not PROBE: that is the hook-probe build, argument 2)
+if [ -n "$HOST" ] && [ "${#HPROBE}" -le 23 ]; then   # cpu_mon.h keeps 23 characters of the driver name
     d0=$R/sys/devices/system/cpu/cpu0/cpufreq/scaling_driver
-    echo "$PROBE" >|"$d0"
+    echo "$HPROBE" >|"$d0"
     gui redon "$GUI" "wait 1800
 copy
 dump
-quit" SRS_TEST_CTW_PROBE="$PROBE"
+quit" SRS_TEST_CTW_PROBE="$HPROBE"
     has "$TMP/gui-redon.log" "clipboard-probe: 0" "Redact on (the default): the host name in the driver line is masked"
     has "$TMP/gui-redon.log" "clipboard-host-words: 0" "  ... and the copied text holds the host name nowhere as a word"
     printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\nRedact Reports=0\nRedact Reports Default=3\n[Tabs]\nLineup=Expert\n' >|"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
     gui redoff "$GUI" "wait 1800
 copy
 dump
-quit" SRS_TEST_CTW_PROBE="$PROBE"
+quit" SRS_TEST_CTW_PROBE="$HPROBE"
     has "$TMP/gui-redoff.log" "clipboard-probe: 1" "Redact off: the copied text is as it is (proof that the first run was masked by the option)"
     grep -qE "^clipboard-host-words: [1-9]" "$TMP/gui-redoff.log" && ok "  ... and the host name is in it as a word (so the count can see it)" || bad "Redact off: no host-name word counted: $(grep clipboard-host "$TMP/gui-redoff.log")"
     # fail closed (fix round 2): with NO copy hook (SRS_TEST_CTW_NO_HOOK=1) the window masks the text itself, even with Redact off in the settings
     gui redno "$GUI" "wait 1800
 copy
 dump
-quit" SRS_TEST_CTW_PROBE="$PROBE" SRS_TEST_CTW_NO_HOOK=1
+quit" SRS_TEST_CTW_PROBE="$HPROBE" SRS_TEST_CTW_NO_HOOK=1
     has "$TMP/gui-redno.log" "clipboard-probe: 0" "no copy hook (Redact off in the settings): the window still masks the copied text, never copies it as it is"
     has "$TMP/gui-redno.log" "clipboard-host-words: 0" "  ... the host name nowhere as a word"
     printf '[SRSDEF]\nTheme=Light\nAccepted Load Test Terms=1\n[Tabs]\nLineup=Expert\n' >|"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
     gui redopen "$GUI" "wait 1800
 copy
 dump
-quit" SRS_TEST_CTW_PROBE="$PROBE" SRS_TEST_CTW_NO_HOOK=1
+quit" SRS_TEST_CTW_PROBE="$HPROBE" SRS_TEST_CTW_NO_HOOK=1
     has "$TMP/gui-redopen.log" "clipboard-probe: 0" "opened first with --gui-open=cputune, no hook yet, Redact on: masked"
     has "$TMP/gui-redopen.log" "clipboard-host-words: 0" "  ... the host name nowhere as a word"
     # review M-7: redaction out of memory (test injection): nothing is copied and the window says "Copy failed"
     gui redoom "$GUI" "wait 1800
 copy
 dump
-quit" SRS_TEST_CTW_PROBE="$PROBE" SRS_TEST_REDACT_OOM=1
+quit" SRS_TEST_CTW_PROBE="$HPROBE" SRS_TEST_REDACT_OOM=1
     has "$TMP/gui-redoom.log" "copy-failed: 1" "redaction out of memory: the Copy was counted as failed"
     has "$TMP/gui-redoom.log" "copied: 0 bytes" "  ... nothing is recorded as copied"
     grep -q "^clipboard" "$TMP/gui-redoom.log" && bad "a clipboard text was read after the failed Copy" || ok "  ... and nothing went to the clipboard"
@@ -647,6 +761,7 @@ has "$TMP/b1" "checks kinds: Boost by core count | Clock stretch & frequency | V
 for k in 0 1 2 3; do
     grep -qE "^checks desc $k: .*about [0-9]+ minute" "$TMP/b1" && ok "  ... check $k has its line with how long it takes (about N minutes)" || bad "check $k's line: $(grep "^checks desc $k" "$TMP/b1")"
 done
+grep -qE "^checks desc 1: Loads one core at a time, best-ranked core first, " "$TMP/b1" && ok "  ... (4.0.1, owner note n6) Clock stretch's line says best-ranked core first" || bad "check 1's line: $(grep "^checks desc 1" "$TMP/b1")"
 has "$TMP/b1" "checks start: sensitive" "Start is available when nothing else runs"
 has "$TMP/b1" "checks stop: greyed" "Stop is greyed when nothing runs"
 grep -qF "SRS-TEST: question: This runs a CPU load for about 1 minute. Save your work first." "$TMP/gui-ckboost.out" && ok "Start asks first: \"This runs a CPU load for about 1 minute. Save your work first.\"" || bad "the ask-first words: $(grep 'SRS-TEST: question' "$TMP/gui-ckboost.out")"
@@ -658,6 +773,7 @@ n=$(grep -cE '^checks row [0-9]+: [12] \|' "$TMP/b3")
 has "$TMP/b3" "checks running: 0" "the check ended"
 grep -qE "^checks result: (The clock falls from [0-9]+ MHz with 1 busy core to [0-9]+ MHz with 2\.|[0-9]+ MHz with 1 busy core\.) / 1 busy core: average [0-9]+ MHz, lowest [0-9]+ MHz; held back by " "$TMP/b3" \
     && ok "(release, item 12) Boost's result in plain words first: the headline, then one line per step" || bad "Boost's plain result: $(grep '^checks result' "$TMP/b3")"
+grep -qE "^checks result: .* / Machine checks: none during the run\." "$TMP/b3" && ok "  ... (4.0.1, owner note n5) and \"Machine checks: none during the run.\" (an empty made-up log)" || bad "the machine-check line: $(grep '^checks result' "$TMP/b3")"
 grep -qE "^checks status: .*finished" "$TMP/b3" && ok "the status line says finished" || bad "status: $(grep '^checks status' "$TMP/b3")"
 grep -qE "^checks plot: boost [2-9][0-9]* points drawn" "$TMP/b3" && ok "the Boost plot (cairo) drew its points" || bad "plot: $(grep '^checks plot' "$TMP/b3")"
 grep -E '^checks row [0-9]+: ' "$TMP/b3" | grep -q "color=green" && bad "a Boost row is green" || ok "no Boost row is green (a clean-looking row is plain)"
@@ -994,6 +1110,7 @@ dump
 quit" $CK SRS_BASE_CLOCK_MHZ=104
 sect "$TMP/gui-ckvf104.log" 1 >"$TMP/v4"
 grep -qE "^checks result: [0-9]+ cores? observed; the highest clock was [0-9]+ MHz at [0-9.]+ V \(core [0-9]+\)\. / Core [0-9]+: highest " "$TMP/v4" && ! grep -q "unconfirmed" "$TMP/v4" && ok "V/F at eCLK 104: a firm result, no unconfirmed-basis words (the basis was decided at C-1)" || { bad "V/F at eCLK 104 result: $(grep '^checks result' "$TMP/v4")"; }
+grep -qE "^checks result: .* / Machine checks: none during the run\." "$TMP/v4" && ok "  ... (4.0.1, owner note n5) the V/F result says \"Machine checks: none during the run.\"" || bad "V/F's machine-check line: $(grep '^checks result' "$TMP/v4")"
 rm -f "$REC"
 gui ckeff "$GUI" "tab 2
 wait 400

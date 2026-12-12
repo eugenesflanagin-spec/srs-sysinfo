@@ -22,7 +22,7 @@
  * file and no run-time switch unlocks a field on a user's PC: the map is about the table version, not one PC. Test hook only:
  * SRS_TEST_CPUSEE_CONFIRMED=key[=index],... with SRS_TESTING=1 treats the named provisional rows as confirmed at that
  * candidate (the first one without "=index"), so the 4.0 views can be tested with values.
- * Not mapped (no row, every view shows "not mapped"): (index 11, CPMF_HOTSPOT, is the SMU Tctl, labelled THM / Tctl since C-1), SoC power / current,
+ * Not mapped (no row, every view shows "not mapped"): (index 11, CPMF_HOTSPOT, is the SMU Tctl, labelled "THM / Tctl" at C-1, "THM (the SMU's own reading)" since 4.0.1), SoC power / current,
  * VDDIO_MEM, per-core power / C0, tjmax, fmax, pbo_scalar.
  *
  * Every 4.0 consumer (Monitor, limiter, Per core, efficiency, cpu monitor --json, [cpu-monitor], chain D) reads fields

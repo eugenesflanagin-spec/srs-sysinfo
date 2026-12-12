@@ -54,7 +54,7 @@ static const cpm_field fields_540104[] = {
     { CPMF_PPT,       "ppt",       "Package power (PPT)", "W",   3,    0, 1000, 1,
       SRC "; " C1_PPT PROV "ZenSMU layouts.rs:194@e5ebbd4 (0x00C); Saku SensorIndexResolver.cs:233-236@41b994e; LHM 0x540004 RyzenSMU.cs:106@9e2d677; "
       "the other candidate, 7 (SMUDebugTool Utils/PowerLimitMap.cs:112-115@30e3c49), read 0", 0, -1 },
-    { CPMF_HOTSPOT,   "hotspot",   "THM / Tctl",          "C",  11,    1,  125, 1, SRC "; C-1 2026-12-07: 1.2-2.0 C below k10temp Tctl at the same moment (about 1.5 C low) - the SMU Tctl", 0, -1 },
+    { CPMF_HOTSPOT,   "hotspot",   "THM (the SMU's own reading)", "C",  11,    1,  125, 1, SRC "; C-1 2026-12-07: 1.2-2.0 C below k10temp Tctl at the same moment (about 1.5 C low) - the SMU Tctl", 0, -1 },
     { CPMF_FCLK,      "fclk",      "FCLK",                "MHz", 70, 400, 4000, 1, SRC, 0, -1 },
     { CPMF_UCLK,      "uclk",      "UCLK",                "MHz", 74, 400, 4000, 1, SRC, 0, -1 },
     { CPMF_MCLK,      "mclk",      "MCLK",                "MHz", 78, 400, 4500, 1, SRC, 0, -1 },

@@ -253,8 +253,9 @@ static const char *HELP =
     "        adds raw PM table floats, labelled raw, not interpreted. checks: CPU loads that watch what the CPU does under\n"
     "        them; asks first, --yes starts at once; another SRS load refuses it (exit 3); Ctrl+C stops it; the table is\n"
     "        saved to ~/.cache/srs/cpu-check-*.txt. mce: the kernel log's machine-check reports since boot, counted per core,\n"
-    "        bank and kind in plain words; a log this user cannot read, lost lines or a wrapped log are said, never shown as\n"
-    "        no errors; --follow keeps reading and prints each new report.\n"
+    "        bank and kind in plain words (a wrapped log: its older lines from the systemd journal); a log this user cannot\n"
+    "        read, lost lines or a wrapped log the journal cannot fill are said, never shown as no errors; --follow keeps\n"
+    "        reading and prints each new report.\n"
     "        Exit codes: 0 done, nothing found; 1 a check found something or mce saw errors; 2 usage; 3 not possible here,\n"
     "        refused by the load gate, or not read completely; 130 a check was interrupted\n"
     "  update-lists [--list] [--yes]\n"
@@ -5648,9 +5649,10 @@ static const char *const cpu_usage =
     "           benchmark asks \"Start anyway?\" (no terminal: exit 3, unless --yes). The table is printed and saved to\n"
     "           ~/.cache/srs/cpu-check-*.txt. Ctrl+C stops it.\n"
     "  mce      machine-check reports in the kernel log since boot (4.0): counted per core, per bank (unit) and per kind,\n"
-    "           each in plain words. A log this user cannot read, lost lines and a wrapped log are said, never shown as\n"
+    "           each in plain words. A wrapped kernel log is completed from the systemd journal (journalctl -k -b 0, 4.0.1).\n"
+    "           A log this user cannot read, lost lines and a wrapped log the journal cannot fill are said, never shown as\n"
     "           \"no errors\". --follow keeps reading and prints every new report as it arrives (Ctrl+C ends it)\n"
-    "  Read only (/dev/kmsg as this user). Exit status: 0 done, nothing found; 1 a check found something (stretching, a wrong\n"
+    "  Read only (/dev/kmsg and the journal as this user). Exit status: 0 done, nothing found; 1 a check found something (stretching, a wrong\n"
     "  result, a machine-check error) or mce saw errors; 2 usage; 3 not possible here, refused by the load gate, or not read\n"
     "  completely (never cleaner than the result); 130 a check was interrupted.";
 
@@ -5768,7 +5770,7 @@ static int cmd_cpu_mce(int argc, char **argv)
         else { fprintf(stderr, "cpu mce: unknown option '%s'\n%s\n", argv[i], cpu_usage); return 2; }
     }
     n = ct_cores(c, CT_MAX_CORES);
-    m = mcm_open(c, n > 0 ? n : 0, &k);
+    m = mcm_open_opts(c, n > 0 ? n : 0, &k, MCM_OPEN_JOURNAL);   /* (n4) a wrapped log: the journal's older lines too */
     memset(&o, 0, sizeof o);
     so_text_init(&o, stdout);
     mcm_render(&o, &k);
@@ -5933,7 +5935,7 @@ static int cmd_cpu_status(int argc, char **argv)
     }
     /* the machine-check log: readable or not (the counts are `cpu mce`'s) */
     mk = calloc(1, sizeof *mk);
-    mm = mk ? mcm_open(cores, ncore > 0 ? ncore : 0, mk) : NULL;
+    mm = mk ? mcm_open_opts(cores, ncore > 0 ? ncore : 0, mk, MCM_OPEN_JOURNAL) : NULL;
     if (mk) {
         mce_ok = mm != NULL && mk->checked;
         snprintf(mwhy, sizeof mwhy, "%s", mk->why);
@@ -5987,6 +5989,7 @@ static int cmd_cpu_status(int argc, char **argv)
         printf(",\"why\":"); cj_str(mce_ok ? "" : mwhy);
         printf(",\"errors_since_boot\":"); if (mce_ok) printf("%d", mce_errs); else fputs("null", stdout);
         printf(",\"lost\":%d,\"wrapped\":", mk ? mk->lost : 0); cj_bool(mk && mk->wrapped);
+        printf(",\"journal\":"); cj_bool(mk && mk->journal);   /* (n4) the kernel log had wrapped and the systemd journal filled the gap */
         puts("}}");
     } else {
         int nf = 0, nc = 0;
@@ -6034,7 +6037,7 @@ static int cmd_cpu_status(int argc, char **argv)
         puts("\nMachine checks (the kernel log)");
         if (mce_ok) {
             printf("  readable: %d machine-check report%s since boot%s (sysreport-search cpu mce shows them)\n", mce_errs, mce_errs == 1 ? "" : "s",
-                   mk && mk->wrapped ? " (since the oldest kernel line still kept)" : "");
+                   mk && mk->wrapped ? " (since the oldest kernel line still kept)" : mk && mk->journal ? " (the kernel log and the systemd journal)" : "");
             if (mk && mk->lost) puts("  Some kernel lines were lost: errors may have been missed.");
         } else printf("  not checked: %s\n", mwhy[0] ? mwhy : "the kernel log could not be read");
         if (ec_srs) printf("\n%s\n", CHR_EC_UNLOAD_LINE);
