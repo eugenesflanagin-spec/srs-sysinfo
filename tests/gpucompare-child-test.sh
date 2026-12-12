@@ -77,10 +77,10 @@ if gcc -O2 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o "$STUB" "$(dirname
     printf '[SRSDEF]\nTheme=Light\nAsk CUDA Toolkit=0\n[Tabs]\nLineup=Expert\nLayout=side\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
     run 0 SRS_TEST_GPUCMP_CRASH=cuda SRS_CUDA_LIB="$STUB" STUB_LOG=/dev/null
     printf '[SRSDEF]\nTheme=Light\n[Tabs]\nLineup=Expert\nLayout=side\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
-else cat "$TMP/stub.log"; bad "gpu_stub.c does not build cleanly"; line=; alive=1; fi
-grep -q "SRS-TEST: gpucompare retry without CUDA" "$TMP/log" && ok "retried without CUDA" || { bad "no retry without CUDA"; grep SRS-TEST "$TMP/log" | tail -4; }
-grep -qi "finished" <<<"$line" && grep -q "CUDA crashed while starting" <<<"$line" && ok "finished; status names the back end left out" || bad "status after retry: $line"
-[ $alive = 1 ] && ok "the SRS window survived" || bad "SRS itself died"
+    grep -q "SRS-TEST: gpucompare retry without CUDA" "$TMP/log" && ok "retried without CUDA" || { bad "no retry without CUDA"; grep SRS-TEST "$TMP/log" | tail -4; }
+    grep -qi "finished" <<<"$line" && grep -q "CUDA crashed while starting" <<<"$line" && ok "finished; status names the back end left out" || bad "status after retry: $line"
+    [ $alive = 1 ] && ok "the SRS window survived" || bad "SRS itself died"
+else cat "$TMP/stub.log"; bad "gpu_stub.c does not build cleanly (crash-retry case not run)"; fi
 
 echo "== 5. a language with a decimal comma: Seconds per test keeps its fraction on the way to the child"
 # 2.6.0 as first built wrote the number in the window's language ("0,500") and the child read it as 0
