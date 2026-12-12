@@ -64,6 +64,10 @@ typedef struct {
                                   for the card, or the scan could not tell (never a guess) */
 } gb_info;
 
+/* 4.1: the longest one piece of GPU work may take in the comparison's large rows (one tenth of the 5 s watchdog): the front end's
+   doubling rule (bench_gpucompare.c) and Vulkan's per-multiply check (gpuburn_vk.c) both use it */
+#define GPUCMP_PIECE_MAX_S 0.5
+
 typedef struct gb_ctx gb_ctx;
 
 typedef struct {
@@ -224,10 +228,13 @@ int gb_find_by_pci(const gb_info *l, int n, const char *pci);
    gb_fp16_same_rate() says so, else GB_FP16_NOTE_PACKED */
 #define GB_FP16_NOTE_PACKED "FP16 multiply-add here works on packed pairs (two FP16 values per instruction)."
 #define GB_FP16_NOTE_SAME_RATE "FP16 multiply-add here works on packed pairs (two FP16 values per instruction). On Radeon RX 7000 and 9000 cards " \
-                               "AMD rates FP16 and FP32 vector maths the same, so about 1x the FP32 speed is normal; FP16 is faster only on " \
-                               "the card's matrix units."
-/* 1 = an AMD card of the RDNA3 / RDNA4 generations (Radeon RX 7000 / 9000), whose FP16 vector rate equals its FP32 one: gc_major from
-   gb_rocm_gc_major() (11 or 12; -1 = unknown), else the device name ("Radeon RX 7..." / "Radeon RX 9...", "gfx11..." / "gfx12...") */
+                               "packed FP16 at about the FP32 speed is expected, not a fault (measured on a Radeon RX 9070 XT: 1.05x); on " \
+                               "these cards FP16 is faster mainly through the card's matrix units (GPU Compute's matrix-unit row)."
+/* 1 = an AMD GPU of the RDNA3 / RDNA4 generations, where packed FP16 at about the FP32 speed is expected: the Radeon RX 7000 / 9000
+   cards, and also the Radeon graphics built into processors with the same graphics core (GC 11.x / 12.x, e.g. the Radeon 780M /
+   890M). Measured only on a Radeon RX 9070 XT (GPU Benchmark, Vulkan: packed FP16 1.05x FP32); the wording in the note is SRS's own
+   measurement, not a maker's rating. gc_major from gb_rocm_gc_major() (11 or 12; -1 = unknown), else the device name
+   ("Radeon RX 7..." / "Radeon RX 9...", "gfx11..." / "gfx12...") */
 static inline int gb_fp16_same_rate(int gc_major, const char *dev_name)
 {
     const char *p;

@@ -24,9 +24,11 @@
 #if defined(__linux__) && UINTPTR_MAX > 0xffffffffu
 #include <dirent.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define SCAN_FILE_MAX ((size_t)64 << 20)        /* one index file read whole: far above the 6 MB of the largest real one */
 #define SCAN_INFLATE_MAX ((size_t)256 << 20)    /* one zlib index inflated: the largest real one is about 6 MB */
@@ -222,14 +224,17 @@ static int scan_names(const unsigned char *b, size_t n, nameset *ns)
     return 0;
 }
 
+/* opened non-blocking and checked before reading: a FIFO or device named like an index file never blocks the device list */
 static unsigned char *read_all(const char *path, size_t *len)
 {
-    FILE *f = fopen(path, "rbe");
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    FILE *f;
     struct stat st;
     unsigned char *b;
     *len = 0;
-    if (!f) return NULL;
-    if (fstat(fileno(f), &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || (size_t)st.st_size > SCAN_FILE_MAX) { fclose(f); return NULL; }
+    if (fd < 0) return NULL;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || (size_t)st.st_size > SCAN_FILE_MAX) { close(fd); return NULL; }
+    if (!(f = fdopen(fd, "rb"))) { close(fd); return NULL; }
     if (!(b = malloc((size_t)st.st_size))) { fclose(f); return NULL; }
     if (fread(b, 1, (size_t)st.st_size, f) != (size_t)st.st_size) { free(b); fclose(f); return NULL; }
     fclose(f);
@@ -260,6 +265,7 @@ static unsigned char *inflate_all(const unsigned char *in, size_t inl, size_t *o
 {
     uncompress_fn un = zlib_uncompress();
     size_t cap = inl * 64 < ((size_t)1 << 20) ? ((size_t)1 << 20) : inl * 64;
+    if (cap > SCAN_INFLATE_MAX) cap = SCAN_INFLATE_MAX;   /* the first try too: never more than the cap */
     *outl = 0;
     *err = 0;
     if (!un) { *err = 1; return NULL; }

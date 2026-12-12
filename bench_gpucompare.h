@@ -40,7 +40,6 @@ int gpucmp_row_base(int row);
 /* 4.1: the agreed texts of the new rows' cells and lines (the guide quotes them) */
 #define GPUCMP_LARGE_AUTO (-1)                         /* gpucmp_cfg.large_n: pick 8192 / 4096 / none from the cards' video memory */
 #define GPUCMP_LARGE_MAX 8192
-#define GPUCMP_PIECE_MAX_S 0.5                         /* the longest one piece of GPU work may take (one tenth of the 5 s watchdog) */
 #define GPUCMP_LIB_LABEL "  FP16 library"              /* the line under a column that carries gb_info.lib_note */
 #define GPUCMP_NA_LARGE_SLOW_FMT "not run at %d: one multiply at %d already took %.2f s here, so %d would take about %.1f s; " \
                                  "SRS keeps each piece of GPU work under half a second"
