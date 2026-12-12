@@ -29,7 +29,7 @@ ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
 
 echo "== build the harness and the fake libraries"
-if nice -n 15 gcc -std=c11 -Wall -Wextra -Wno-format-truncation -D_GNU_SOURCE -O1 -g -I"$SRC" -o "$TMP/h" "$SRC/tests/cuda_libs_harness.c" "$SRC/gpuburn_rt.c" "$SRC/gpu_rocm.c" -ldl -lpthread 2>"$TMP/b.log" && [ ! -s "$TMP/b.log" ] &&
+if nice -n 15 gcc -std=c11 -Wall -Wextra -Wno-format-truncation -D_GNU_SOURCE -O1 -g -I"$SRC" -o "$TMP/h" "$SRC/tests/cuda_libs_harness.c" "$SRC/gpuburn_rt.c" "$SRC/gpu_rocm.c" "$SRC/gpu_libscan.c" -ldl -lpthread -lm 2>"$TMP/b.log" && [ ! -s "$TMP/b.log" ] &&
    nice -n 15 gcc -O1 -Wall -Wextra -shared -fPIC -fvisibility=hidden -o "$TMP/libgpustub.so" "$SRC/tests/gpu_stub.c" -lm 2>>"$TMP/b.log" && [ ! -s "$TMP/b.log" ]; then ok "harness and stub built, no warnings"
 else cat "$TMP/b.log"; bad "does not build cleanly"; exit 1; fi
 grep -aqi zluda "$TMP/libgpustub.so" && { bad "the plain stub already carries a ZLUDA name"; exit 1; }
