@@ -5352,23 +5352,24 @@ FP16 test SRS has always had (only the name is new in 4.1), so older
 results compare with it.</li>
 <li><strong>FP16 multiply-add (one value at a time)</strong> (test word
 <code>fp16s</code>) - the same work with one FP16 value per instruction.
-Next to the packed row it shows what working on pairs gains on your
-card. Before adding it, the machine code the Radeon Vulkan driver (RADV)
-makes for an RX 9070 XT was checked (without running anything on the
-card): the packed test uses the packed instruction and this one really
-stays one value at a time.</li>
+Next to the packed row it shows what working on pairs gains on your card
+(on the tester's Radeon RX 9070 XT little: one value at a time came out
+at 0.95x packed). Before adding it, the machine code the Radeon Vulkan
+driver (RADV) makes for an RX 9070 XT was checked (without running
+anything on the card): the packed test uses the packed instruction and
+this one really stays one value at a time.</li>
 </ul>
 <p>On Radeon RX 7000 and 9000 cards packed FP16 is expected to come out
 at about the FP32 speed, and a note under the result says so: on the
-author's Radeon RX 9070 XT it measured 1.05x the FP32 speed. Working on
-pairs does not double FP16 there. On these cards FP16 is faster mainly
-through the card's <a href="#glossary">matrix units</a>, which this
-page does not use (see the matrix-unit row of <a
+author's Radeon RX 9070 XT it measured about 1.04x the FP32 speed.
+Working on pairs does not double FP16 there. On these cards FP16 is
+faster mainly through the card's <a href="#glossary">matrix units</a>,
+which this page does not use (see the matrix-unit row of <a
 href="#user-guide--919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl">GPU Compute</a>;
-how much faster they are on these cards is still to be measured by SRS).
-The note also shows on Radeon graphics with the same graphics core built
-into a processor (for example the Radeon 780M); only the RX 9070 XT was
-measured.</p></li>
+on the RX 9070 XT, with the tester's everyday GPU tuning, it measured
+about 148 TFLOPS at 4096 x 4096). The note also shows on Radeon graphics
+with the same graphics core built into a processor (for example the
+Radeon 780M); only the RX 9070 XT was measured.</p></li>
 <li><p><strong>INT32 multiply-add</strong> - whole-number maths, in
 <strong>GIOPS</strong> (billions per second).</p></li>
 <li><p><strong>Video memory read, write and copy</strong> - how fast the
@@ -5394,7 +5395,7 @@ RESULT</strong> means the GPU computed something wrong - usually too
 much overclock or undervolt, too much heat, or a faulty card; run <a
 href="#user-guide--918-gpu-burnin">GPU Burnin</a> to check. FP16 packed pairs at
 about the FP32 speed is no fault on Radeon RX 7000 / 9000 (measured on a
-Radeon RX 9070 XT: 1.05x; see above). In the <a
+Radeon RX 9070 XT: about 1.04x; see above). In the <a
 href="#user-guide--910-benchmark-history">Benchmark History</a> <code>fp16</code>
 has always meant packed pairs; the new test writes <code>fp16s</code>
 (4.1), which older lines never contain.</p>
@@ -5745,13 +5746,13 @@ href="#user-guide--917-gpu-benchmark">GPU Benchmark</a>.</li>
 FP16 multiply-adds that work on <strong>pairs</strong> of FP16 numbers
 at once (<a href="#glossary">packed maths</a>), between the FP32 and
 FP64 chains. On Radeon RX 7000 and 9000 cards about the FP32 speed is
-expected here (the GPU Benchmark measured packed FP16 at 1.05x FP32 on
-the author's Radeon RX 9070 XT); FP16 is faster mainly through the
-card's matrix units (the matrix-unit row; how much faster is still to be
-measured by SRS). A note under the table says so whenever this row ran.
-On ROCm / HIP and OpenCL SRS compiles this small FP16 program on your
-PC; on CUDA it is built in (no compiler needed) for cards of compute
-capability 5.3 and newer (ZLUDA reports 8.5 unless its
+expected here (the GPU Benchmark measured packed FP16 at about 1.04x
+FP32 on the author's Radeon RX 9070 XT); FP16 is faster mainly through
+the card's matrix units (the matrix-unit row: about 148 TFLOPS at 4096 x
+4096 on the RX 9070 XT). A note under the table says so whenever this
+row ran. On ROCm / HIP and OpenCL SRS compiles this small FP16 program
+on your PC; on CUDA it is built in (no compiler needed) for cards of
+compute capability 5.3 and newer (ZLUDA reports 8.5 unless its
 <code>ZLUDA_CC</code> setting says otherwise, as its source code shows:
 ZLUDA v7-preview.23, <code>zluda_common/src/constants.rs</code>). It is
 a program of its own, so a driver or compiler without FP16 costs only
@@ -5865,9 +5866,14 @@ times the time of one multiply at the size before, plus half again,
 stays under half a second - so no single piece of GPU work can take long
 enough to look like a hung GPU (the 5-second watchdog is not changed) or
 freeze the desktop. Example: "not run at 8192: one multiply at 4096
-already took 0.21 s here, so 8192 would take about 1.7 s; SRS keeps each
-piece of GPU work under half a second". The in-between sizes cost one
-multiply each and are not shown.</li>
+already took 0.05 s here, so 8192 would take about 0.40 s, 0.60 s with
+SRS's 1.5x safety margin; SRS keeps each piece of GPU work under half a
+second". The check uses the time with the margin, so a size whose plain
+estimate is a little under half a second (here 0.40 s) is still left
+out. On Vulkan the same check runs once more inside the back end, with
+the time of one multiply at the size itself ("not run at 8192: one
+multiply took 0.40 s here, 0.60 s with SRS's 1.5x safety margin; ...").
+The in-between sizes cost one multiply each and are not shown.</li>
 <li><strong>Memory.</strong> The cell runs only when about six matrices
 plus 256 MiB fit in half of the card's video memory and twice the system
 memory it needs is free (at 8192: about 1 GiB of video memory for FP16,
@@ -15133,6 +15139,25 @@ and GTT only (no "Requested / Evicted / DRM Total" lines yet);
 <code>--drm-info</code> has no planes; <code>--xdna</code> shows the
 kernel's files only; the text view is a plain redraw, one view for all
 cards.</li>
+<li><strong>GPU Compute and long GPU runs (4.1), seen on the test
+PC</strong> (a Radeon RX 9070 XT with the tester's everyday GPU tuning):
+<ul>
+<li>On <strong>OpenCL (Rusticl)</strong> the row "FP32 matrix multiply,
+own kernel" sometimes shows <strong>WRONG RESULT</strong> (4 of 9 runs
+since 2026-12-11, with 4.0.0 builds too), while every other back end
+runs the same kernel and was always right. The cause is not proven (a
+suspect: Mesa's Rusticl driver and the order between the multiply and
+SRS's check of its result). SRS shows it as an error, as it should.</li>
+<li>Two runs with <strong>60 s per test</strong> hung the graphics card
+(the driver reset it; the screen goes black for a moment): once in the
+<a href="#user-guide--917-gpu-benchmark">GPU Benchmark</a>'s download test, once in
+a ROCm column of <a
+href="#user-guide--919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl">GPU Compute</a>.
+The card was overclocked and undervolted, every run with 20 s per test
+was clean, and neither hang is tied to a change in 4.1. If a run hangs
+your card, use a shorter time per test and the card's stock
+settings.</li>
+</ul></li>
 </ul>
 <h2 id="user-guide--17-privacy-before-you-share-a-report">17. Privacy: before you
 share a report</h2>
@@ -42147,8 +42172,8 @@ most GPU programs use</td>
 values per instruction - the FP16 test SRS has always had (4.1: only the
 name is new); "not supported" when the GPU or driver lacks it. A note
 under the result says that on Radeon RX 7000 / 9000 about the FP32 speed
-is expected, not a fault (measured on a Radeon RX 9070 XT: 1.05x; FP16
-is faster mainly through the matrix units)</td>
+is expected, not a fault (measured on a Radeon RX 9070 XT: about 1.04x;
+FP16 is faster mainly through the matrix units)</td>
 <td>GFLOPS</td>
 </tr>
 <tr>
@@ -43491,7 +43516,7 @@ yet"; OpenCL: "OpenCL has no access to the matrix units"</td>
 <td>FP16 multiply-add chain, packed pairs (peak) (4.1)</td>
 <td>the same with FP16 numbers worked on in pairs; on Radeon RX 7000 /
 9000 about the FP32 speed is expected (measured in the GPU Benchmark on
-a Radeon RX 9070 XT: 1.05x)</td>
+a Radeon RX 9070 XT: about 1.04x)</td>
 <td>GFLOPS</td>
 </tr>
 <tr>
@@ -57842,9 +57867,10 @@ graphics card built only for multiplying small blocks of matrices,
 mostly at low precision (FP16 and below); AMD calls their instructions
 WMMA (Radeon RX 7000 / 9000), NVIDIA calls them tensor cores. For FP16
 matrix maths they are expected to be several times faster than the
-ordinary vector units (still to be measured by SRS), but only programs
-and libraries written for them use them. In SRS only the comparison's
-matrix-unit row (4.1) can. <em>See: <a
+ordinary vector units (SRS measured about 148 TFLOPS FP16 at 4096 x 4096
+on a Radeon RX 9070 XT, almost three times its FP32 multiply-add speed),
+but only programs and libraries written for them use them. In SRS only
+the comparison's matrix-unit row (4.1) can. <em>See: <a
 href="#sections-tools--gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl">tools</a>,
 <a
 href="#user-guide--919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl">User
@@ -58334,9 +58360,9 @@ href="#sections-network">network</a>.</em></li>
 <li><strong>Packed maths (FP16 pairs)</strong> - two FP16 numbers kept
 side by side in one 32-bit register and worked on by one instruction, so
 one instruction does two FP16 sums. On Radeon RX 7000 / 9000 that does
-not make FP16 twice as fast as FP32: SRS measured packed FP16 at 1.05x
-the FP32 speed on a Radeon RX 9070 XT (SRS's own reading of why: these
-cards also work on FP32 two at a time, in another way). SRS's FP16
+not make FP16 twice as fast as FP32: SRS measured packed FP16 at about
+1.04x the FP32 speed on a Radeon RX 9070 XT (SRS's own reading of why:
+these cards also work on FP32 two at a time, in another way). SRS's FP16
 multiply-add test has always been packed (the GPU Benchmark's "FP16
 multiply-add (packed pairs)"; 4.1 also shows "one value at a time").
 <em>See: <a href="#sections-tools">tools</a>, <a
