@@ -228,12 +228,12 @@ int gb_find_by_pci(const gb_info *l, int n, const char *pci);
    gb_fp16_same_rate() says so, else GB_FP16_NOTE_PACKED */
 #define GB_FP16_NOTE_PACKED "FP16 multiply-add here works on packed pairs (two FP16 values per instruction)."
 #define GB_FP16_NOTE_SAME_RATE "FP16 multiply-add here works on packed pairs (two FP16 values per instruction). On Radeon RX 7000 and 9000 cards " \
-                               "packed FP16 at about the FP32 speed is expected, not a fault (measured on a Radeon RX 9070 XT: 1.05x); on " \
+                               "packed FP16 at about the FP32 speed is expected, not a fault (measured on a Radeon RX 9070 XT: about 1.04x); on " \
                                "these cards FP16 is faster mainly through the card's matrix units (GPU Compute's matrix-unit row)."
 /* 1 = an AMD GPU of the RDNA3 / RDNA4 generations, where packed FP16 at about the FP32 speed is expected: the Radeon RX 7000 / 9000
    cards, and also the Radeon graphics built into processors with the same graphics core (GC 11.x / 12.x, e.g. the Radeon 780M /
-   890M). Measured only on a Radeon RX 9070 XT (GPU Benchmark, Vulkan: packed FP16 1.05x FP32); the wording in the note is SRS's own
-   measurement, not a maker's rating. gc_major from gb_rocm_gc_major() (11 or 12; -1 = unknown), else the device name
+   890M). Measured only on a Radeon RX 9070 XT (GPU Benchmark, Vulkan: packed FP16 about 1.04x FP32 in five 60 s runs, 1.037 to
+   1.048); the wording in the note is SRS's own measurement, not a maker's rating. gc_major from gb_rocm_gc_major() (11 or 12; -1 = unknown), else the device name
    ("Radeon RX 7..." / "Radeon RX 9...", "gfx11..." / "gfx12...") */
 static inline int gb_fp16_same_rate(int gc_major, const char *dev_name)
 {

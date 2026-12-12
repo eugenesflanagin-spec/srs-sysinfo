@@ -195,7 +195,7 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     libcurl optional; no addresses or network names in the results.
   - **GPU Benchmark** - through Vulkan: FP32 / FP16 / FP64 / INT32 multiply-add (GFLOPS / GIOPS; 4.1: FP16 as packed
     pairs, as it always was, and one value at a time, with a note that packed FP16 at about the FP32 speed is expected on
-    Radeon RX 7000 / 9000 - measured 1.05x on an RX 9070 XT),
+    Radeon RX 7000 / 9000 - measured about 1.04x on an RX 9070 XT),
     video memory read / write / copy and upload / download (GB/s), dispatch latency (µs); every
     result checked; Vulkan loaded at run time (optional); about 15 s at full GPU load.
   - **GPU Burnin** (in Stress & Burnin) - repeated large matrix multiplications at full GPU load through Vulkan, ROCm /
@@ -228,7 +228,8 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     is unchanged. 4.1: an FP16 row through the library's matrix units (hipBLASLt / cuBLASLt), a packed FP16
     multiply-add row, an "FP16 library" line when the vendor library's own files have no matrix-unit kernels for the
     card, and optional large matrices (Large matrices / `--matrix-large 4096|8192|auto`, off by default) that climb one
-    doubling at a time and only while each piece of GPU work stays under half a second and the memory is there.
+    doubling at a time and only while each piece of GPU work (with a 1.5x safety margin) stays under half a second and
+    the memory is there.
   - **SRS Burner (GPU Tuning)** (2.6 read-only, 3.0 tool tab; Benchmarks & Stress page; `sysreport-search burner
     status`) - what each graphics card is set to right now (voltage offset, core clock offset, highest memory clock,
     power limit), the driver's ranges, live readings, **LACT**'s state and saved values, the state and limits of

@@ -921,7 +921,7 @@ speed. **Higher is better**, except for the latency row.
 | Row | What it measures | Unit |
 |---|---|---|
 | FP32 multiply-add | single-precision (32-bit) floating-point maths, the kind games and most GPU programs use | GFLOPS |
-| FP16 multiply-add (packed pairs) | half precision (16-bit), used by AI and some game effects, two values per instruction - the FP16 test SRS has always had (4.1: only the name is new); "not supported" when the GPU or driver lacks it. A note under the result says that on Radeon RX 7000 / 9000 about the FP32 speed is expected, not a fault (measured on a Radeon RX 9070 XT: 1.05x; FP16 is faster mainly through the matrix units) | GFLOPS |
+| FP16 multiply-add (packed pairs) | half precision (16-bit), used by AI and some game effects, two values per instruction - the FP16 test SRS has always had (4.1: only the name is new); "not supported" when the GPU or driver lacks it. A note under the result says that on Radeon RX 7000 / 9000 about the FP32 speed is expected, not a fault (measured on a Radeon RX 9070 XT: about 1.04x; FP16 is faster mainly through the matrix units) | GFLOPS |
 | FP16 multiply-add (one value at a time) (4.1) | the same FP16 work, one value per instruction (`--only fp16s`): next to the packed row it shows what pairs gain | GFLOPS |
 | FP64 multiply-add | double precision (64-bit), used by science programs; most gaming GPUs do it at a small fraction of FP32 speed | GFLOPS |
 | INT32 multiply-add | 32-bit whole-number maths | GIOPS |
@@ -1387,7 +1387,7 @@ the launch round trip, above 100% = quicker).
 | FP32 / FP16 / FP64 matrix multiply, vendor library | the maker's tuned library: hipBLAS (ROCm), cuBLAS (CUDA), CLBlast (OpenCL); Vulkan has none ("not available") | GFLOPS |
 | FP16 matrix multiply, vendor library, matrix units (4.1) | FP16 in and out, adding up in FP32, through the library made for the card's matrix units: hipBLASLt (ROCm), cuBLASLt (CUDA; with ZLUDA it runs on hipBLASLt). Vulkan: "SRS has no matrix-unit kernel for Vulkan yet"; OpenCL: "OpenCL has no access to the matrix units" | GFLOPS |
 | FP32 / FP64 multiply-add chain (peak) | long chains of multiply-adds: close to the card's peak | GFLOPS |
-| FP16 multiply-add chain, packed pairs (peak) (4.1) | the same with FP16 numbers worked on in pairs; on Radeon RX 7000 / 9000 about the FP32 speed is expected (measured in the GPU Benchmark on a Radeon RX 9070 XT: 1.05x) | GFLOPS |
+| FP16 multiply-add chain, packed pairs (peak) (4.1) | the same with FP16 numbers worked on in pairs; on Radeon RX 7000 / 9000 about the FP32 speed is expected (measured in the GPU Benchmark on a Radeon RX 9070 XT: about 1.04x) | GFLOPS |
 | Video memory copy | copying inside the card's memory | GB/s |
 | Upload / Download | system memory to the card and back | GB/s |
 | Kernel launch round trip | how long an empty piece of work takes to start and finish (lower is better) | µs |

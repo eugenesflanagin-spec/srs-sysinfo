@@ -2950,17 +2950,18 @@ says whether Vulkan is installed. When live CPU settings are in effect (a CPU Tu
     ([packed maths](GLOSSARY.md)). This is the FP16
     test SRS has always had (only the name is new in 4.1), so older results compare with it.
   - **FP16 multiply-add (one value at a time)** (test word `fp16s`) - the same work with one FP16
-    value per instruction. Next to the packed row it shows what working on pairs gains on your card.
+    value per instruction. Next to the packed row it shows what working on pairs gains on your card
+    (on the tester's Radeon RX 9070 XT little: one value at a time came out at 0.95x packed).
     Before adding it, the machine code the Radeon Vulkan driver (RADV) makes for an RX 9070 XT was
     checked (without running anything on the card): the packed test uses the packed instruction and
     this one really stays one value at a time.
 
   On Radeon RX 7000 and 9000 cards packed FP16 is expected to come out at about the FP32 speed, and
-  a note under the result says so: on the author's Radeon RX 9070 XT it measured 1.05x the FP32
+  a note under the result says so: on the author's Radeon RX 9070 XT it measured about 1.04x the FP32
   speed. Working on pairs does not double FP16 there. On these cards FP16 is faster mainly through
   the card's [matrix units](GLOSSARY.md), which this page does not use (see the matrix-unit row of
-  [GPU Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl); how much faster they are on
-  these cards is still to be measured by SRS). The note also shows on Radeon graphics with the same
+  [GPU Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl); on the RX 9070 XT, with the
+  tester's everyday GPU tuning, it measured about 148 TFLOPS at 4096 x 4096). The note also shows on Radeon graphics with the same
   graphics core built into a processor (for example the Radeon 780M); only the RX 9070 XT was
   measured.
 - **INT32 multiply-add** - whole-number maths, in **GIOPS** (billions per second).
@@ -2981,7 +2982,7 @@ using the GPU. Upload / download well below what the slot should give can mean t
 slot with fewer lanes or its link has dropped to a slower speed. A **WRONG RESULT** means the GPU
 computed something wrong - usually too much overclock or undervolt, too much heat, or a faulty
 card; run [GPU Burnin](#918-gpu-burnin) to check. FP16 packed pairs at about the FP32 speed is
-no fault on Radeon RX 7000 / 9000 (measured on a Radeon RX 9070 XT: 1.05x; see above). In the [Benchmark History](#910-benchmark-history) `fp16` has always meant packed
+no fault on Radeon RX 7000 / 9000 (measured on a Radeon RX 9070 XT: about 1.04x; see above). In the [Benchmark History](#910-benchmark-history) `fp16` has always meant packed
 pairs; the new test writes `fp16s` (4.1), which older lines never contain.
 
 **Safety:** Run **asks first**, naming the GPU and the time (about 15 seconds at the defaults),
@@ -3221,8 +3222,8 @@ an update (or a rollback) of that runtime.
 - **FP16 multiply-add chain, packed pairs (peak)** (4.1): FP16 multiply-adds that work on **pairs**
   of FP16 numbers at once ([packed maths](GLOSSARY.md)), between the FP32 and FP64 chains. On
   Radeon RX 7000 and 9000 cards about the FP32 speed is expected here (the GPU Benchmark measured
-  packed FP16 at 1.05x FP32 on the author's Radeon RX 9070 XT); FP16 is faster mainly through the
-  card's matrix units (the matrix-unit row; how much faster is still to be measured by SRS). A note
+  packed FP16 at about 1.04x FP32 on the author's Radeon RX 9070 XT); FP16 is faster mainly through the
+  card's matrix units (the matrix-unit row: about 148 TFLOPS at 4096 x 4096 on the RX 9070 XT). A note
   under the table says so whenever this row ran. On ROCm / HIP and OpenCL SRS compiles this
   small FP16 program on your PC; on CUDA it is built in (no compiler needed) for cards of compute
   capability 5.3 and newer (ZLUDA reports 8.5 unless its `ZLUDA_CC` setting says otherwise, as its
@@ -7611,6 +7612,16 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   `gpu-top --smi` prints one sample (use `--tui` for a live view); `--process` lists VRAM and GTT
   only (no "Requested / Evicted / DRM Total" lines yet); `--drm-info` has no planes; `--xdna` shows
   the kernel's files only; the text view is a plain redraw, one view for all cards.
+- **GPU Compute and long GPU runs (4.1), seen on the test PC** (a Radeon RX 9070 XT with the tester's everyday GPU tuning):
+  - On **OpenCL (Rusticl)** the row "FP32 matrix multiply, own kernel" sometimes shows **WRONG RESULT** (4 of 9 runs since
+    2026-12-11, with 4.0.0 builds too), while every other back end runs the same kernel and was always right. The cause is
+    not proven (a suspect: Mesa's Rusticl driver and the order between the multiply and SRS's check of its result). SRS
+    shows it as an error, as it should.
+  - Two runs with **60 s per test** hung the graphics card (the driver reset it; the screen goes black for a moment): once in
+    the [GPU Benchmark](#917-gpu-benchmark)'s download test, once in a ROCm column of
+    [GPU Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl). The card was overclocked and undervolted, every run
+    with 20 s per test was clean, and neither hang is tied to a change in 4.1. If a run hangs your card, use a shorter time
+    per test and the card's stock settings.
 
 ## 17. Privacy: before you share a report
 
