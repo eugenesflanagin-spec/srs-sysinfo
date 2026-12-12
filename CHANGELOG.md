@@ -9,8 +9,9 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
 Fixes the CPU agreement window, which was too tall for a 1080-pixel screen (the known limit of 4.0.0), and makes six screens
 in the CPU views say plainly what they show. The display notes come from testing 4.0.0 on a Ryzen 7 7800X3D. Nothing here
 changes what SRS reads or writes on the CPU. Checked with SRS's automated tests on made-up hardware; the agreement window
-was also checked on a virtual screen at 768, 1080 and 1440 pixels tall. It has not yet been tried on a real 1080-pixel
-desktop, and no GPU benchmark, GPU load or CPU change was run for this version.
+was also checked on a virtual screen at 768, 1080 and 1440 pixels tall, and on a real 1080-pixel desktop, where its text
+scrolls and its buttons stay on the screen. The display fixes were checked on the real 7800X3D, and one GPU Compute
+comparison ran on the real RX 9070 XT without errors; no GPU load, Burner search or CPU write was run for this version.
 
 ### Fixed
 

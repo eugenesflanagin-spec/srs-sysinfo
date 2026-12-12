@@ -92,8 +92,9 @@
         (and explain only the clocks they show), and when the kernel log has wrapped the machine checks are completed
         from the systemd journal (since boot when the journal still reaches back to the start of the boot). Each CPU check now says "Machine checks: none during the run." when that is
         so, and Clock stretch says it runs the best-ranked core first.</p>
-        <p>Tested on one PC: automated tests on made-up hardware, and the agreement window on a virtual screen at
-        768, 1080 and 1440 pixels tall. Not yet tried on a real 1080-pixel desktop.</p>
+        <p>Tested on one PC: automated tests on made-up hardware, the agreement window on a virtual screen at
+        768, 1080 and 1440 pixels tall and on a real 1080-pixel desktop, and the display fixes on a real
+        Ryzen 7 7800X3D.</p>
       </description>
     </release>
     <release version="4.0.0" date="2026-12-11">
