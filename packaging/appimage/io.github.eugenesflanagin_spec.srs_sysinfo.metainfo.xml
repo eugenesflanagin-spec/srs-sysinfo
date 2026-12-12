@@ -89,8 +89,8 @@
         not scroll, so its buttons could sit below the bottom edge. Its text now scrolls and the window never grows
         taller than the screen; the tick box, the I ACCEPT field and the buttons stay in view. Also fixed: two
         different temperatures were both called Tctl, the CPU views no longer show per-core columns with no values
-        (and explain only the clocks they show), and machine checks are counted since boot, from the systemd journal
-        when the kernel log has wrapped. Each CPU check now says "Machine checks: none during the run." when that is
+        (and explain only the clocks they show), and when the kernel log has wrapped the machine checks are completed
+        from the systemd journal (since boot when the journal still reaches back to the start of the boot). Each CPU check now says "Machine checks: none during the run." when that is
         so, and Clock stretch says it runs the best-ranked core first.</p>
         <p>Tested on one PC: automated tests on made-up hardware, and the agreement window on a virtual screen at
         768, 1080 and 1440 pixels tall. Not yet tried on a real 1080-pixel desktop.</p>

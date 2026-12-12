@@ -220,7 +220,7 @@ monitor and machine\-check report as text). It only reads, except the live chang
 limits with their use, VCORE, SoC, FCLK / UCLK / MCLK, the base clock (eCLK), "Held back by", a chart of the last 600 readings
 (PPT in watts, the average effective clock of the active cores in MHz) and a machine\-check strip ("Machine checks since boot:
 0 corrected, 0 uncorrected or deferred"; orange or red for any, the events on a click, "not checked" when the kernel log cannot
-be read; a kernel log that has wrapped is completed from the systemd journal, "since boot (kernel log and journal)", 4.0.1). Per core: one sortable row per core (clocks, voltage, temperature, CO, CPPC rank with the preferred core
+be read; a kernel log that has wrapped is completed from the systemd journal, "since boot (kernel log and journal)" when the journal still reaches back to the start of the boot, 4.0.1). Per core: one sortable row per core (clocks, voltage, temperature, CO, CPPC rank with the preferred core
 starred, threads; the requested clock, per\-core power and C0 only when a core has a value for them, 4.0.1). Nothing is read while the window is hidden or closed, the SMU PM table at most once a second; a reading that
 was not made says why and is never shown as 0 or as clean. Limits (4.0, live changes): a session bar ("Live changes: none (BIOS values in use)", or
 "Live changes since 10:02: PPT 120 W, boost off" with \fBBack to BIOS values\fR, never greyed for the window's own changes; a yellow line when another

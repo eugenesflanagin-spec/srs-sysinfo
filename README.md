@@ -454,7 +454,7 @@ logs, the Explain an Error... entries, the searches' temperature limit above 100
   - **CPU Tuning** (4.0, Tools page > **CPU Tuning...** or the same button on the Processor page, or `srs-gui --gui-open=cputune`; `sysreport-search cpu ...`) - one
     window that shows what the CPU is doing and what holds it back: the tabs **Monitor** (power, current and temperature
     limits with their use, "Held back by", voltages, FCLK / UCLK / MCLK, the base clock, a chart of the last 600 readings and a
-    machine-check strip; a kernel log that has wrapped is completed from the systemd journal, 4.0.1), **Per core** (clock, requested clock,
+    machine-check strip; a kernel log that has wrapped is completed from the systemd journal, since boot when the journal still reaches that far back, 4.0.1), **Per core** (clock, requested clock,
     voltage, temperature, Curve Optimizer, CPPC rank; per-core power and C0 appear when a PM table has them), **Checks** (four timed CPU
     checks: boost by core count, clock stretch & frequency, V/F picture, efficiency; each asks first and is gated with SRS's
     other loads), **Limits**, **Curve Optimizer** and **Profiles**. Five new
