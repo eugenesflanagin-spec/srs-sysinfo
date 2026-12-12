@@ -28,6 +28,12 @@ install_pkgs() {
   else
     # the Tumbleweed image sets rpm.install.excludedocs, which would drop the guide (it is %doc)
     for x in /usr/etc/zypp/zypp.conf.d/excludedocs.conf /etc/zypp/zypp.conf.d/excludedocs.conf; do [ -f $x ] && { echo "note: removed $x (image excludes docs)"; rm -f $x; }; done
+    # (12-12: the image renamed it 50-excludedocs.conf) switch the setting off in whichever file holds it
+    for x in /etc/zypp/zypp.conf /usr/etc/zypp/zypp.conf /etc/zypp/zypp.conf.d/*.conf /usr/etc/zypp/zypp.conf.d/*.conf; do
+      [ -f "$x" ] && grep -qiE '^[[:space:]]*rpm\.install\.excludedocs[[:space:]]*=[[:space:]]*(yes|true|1)' "$x" \
+        && { echo "note: excludedocs switched off in $x"; sed -i -E 's/^[[:space:]]*rpm\.install\.excludedocs[[:space:]]*=.*/rpm.install.excludedocs = no/I' "$x"; }
+    done
+    mkdir -p /etc/zypp/zypp.conf.d && printf '[main]\nrpm.install.excludedocs = no\n' > /etc/zypp/zypp.conf.d/zz-srs-test-docs.conf
     zypper -n -q --no-gpg-checks install --allow-unsigned-rpm --no-recommends /pkgs/*.rpm >/tmp/install.log 2>&1 \
       || { tail -30 /tmp/install.log; fail "zypper install"; finish; }
     rpm -q $(for p in /pkgs/*.rpm; do rpm -qp --qf '%{NAME} ' "$p"; done)
