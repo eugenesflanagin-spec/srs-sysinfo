@@ -41,8 +41,10 @@ int gpucmp_row_base(int row);
 #define GPUCMP_LARGE_AUTO (-1)                         /* gpucmp_cfg.large_n: pick 8192 / 4096 / none from the cards' video memory */
 #define GPUCMP_LARGE_MAX 8192
 #define GPUCMP_LIB_LABEL "  FP16 library"              /* the line under a column that carries gb_info.lib_note */
-#define GPUCMP_NA_LARGE_SLOW_FMT "not run at %d: one multiply at %d already took %.2f s here, so %d would take about %.1f s; " \
-                                 "SRS keeps each piece of GPU work under half a second"
+/* the time guard's reason: the estimate at the size, then the same with the 1.5x margin the check uses (bench_gpucompare.c), so a
+   plain estimate a little under half a second does not read as a contradiction (4.1 fix round 2; the guide quotes it) */
+#define GPUCMP_NA_LARGE_SLOW_FMT "not run at %d: one multiply at %d already took %.2f s here, so %d would take about %.2f s, " \
+                                 "%.2f s with SRS's 1.5x safety margin; SRS keeps each piece of GPU work under half a second"
 #define GPUCMP_NA_LARGE_VRAM_FMT "not run at %d: it needs about %.1f GiB of video memory, more than half of the %.1f GiB this card has"
 #define GPUCMP_NA_LARGE_VRAM_UNKNOWN "not run at %d: this card's video memory is not known (then only 4096 is tried, and only when asked for)"
 #define GPUCMP_NA_LARGE_HOST_FMT "not run at %d: it needs about %.1f GiB of free system memory and %.1f GiB is free"
@@ -68,7 +70,7 @@ typedef struct {
     char hint[200];
     int state[GC_N];
     double v[GC_N];
-    char note[GC_N][160];
+    char note[GC_N][240];
     char aborted[200];         /* the GPU failed during this column */
     int skip;                  /* 4.0: not opened: ROCm (HIP or OpenCL) on RDNA4 and the user chose to skip ROCm on that card */
     char rocm_note[600];       /* 4.0: ROCm on RDNA4: the user's choice, as the report says it (gb_rocm_report_line, up to about 260 bytes with the card

@@ -3301,7 +3301,11 @@ size SRS checks two things, and a cell it leaves out says why ("not available: .
   only when eight times the time of one multiply at the size before, plus half again, stays under half
   a second - so no single piece of GPU work can take long enough to look like a hung GPU (the 5-second
   watchdog is not changed) or freeze the desktop. Example: "not run at 8192: one multiply at 4096 already
-  took 0.21 s here, so 8192 would take about 1.7 s; SRS keeps each piece of GPU work under half a second".
+  took 0.05 s here, so 8192 would take about 0.40 s, 0.60 s with SRS's 1.5x safety margin; SRS keeps
+  each piece of GPU work under half a second". The check uses the time with the margin, so a size
+  whose plain estimate is a little under half a second (here 0.40 s) is still left out. On Vulkan the
+  same check runs once more inside the back end, with the time of one multiply at the size itself
+  ("not run at 8192: one multiply took 0.40 s here, 0.60 s with SRS's 1.5x safety margin; ...").
   The in-between sizes cost one multiply each and are not shown.
 - **Memory.** The cell runs only when about six matrices plus 256 MiB fit in half of the card's video
   memory and twice the system memory it needs is free (at 8192: about 1 GiB of video memory for FP16,

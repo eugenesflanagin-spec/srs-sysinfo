@@ -255,7 +255,8 @@ static int prep_gemm(gb_ctx *c, int prec, int fast, size_t n, double *work, unsi
                                    piece of at most GPUCMP_PIECE_MAX_S; a single multiply slower than that is not run (the watchdog stays 5 s) */
         double per = ref_s * 1.5, m = per > 0 ? GPUCMP_PIECE_MAX_S / per : 4096;
         if (per > GPUCMP_PIECE_MAX_S) {
-            snprintf(c->err, sizeof c->err, "not run at %zu: one multiply took %.2f s here; SRS keeps each piece of GPU work under half a second", n, ref_s);
+            snprintf(c->err, sizeof c->err, "not run at %zu: one multiply took %.2f s here, %.2f s with SRS's 1.5x safety margin; SRS keeps each piece of GPU work "
+                     "under half a second", n, ref_s, per);
             return GBP_UNSUPPORTED;
         }
         *maxreps = m >= 4096 ? 4096 : (unsigned)m;

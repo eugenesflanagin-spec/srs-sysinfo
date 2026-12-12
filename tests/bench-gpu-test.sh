@@ -340,7 +340,7 @@ else grep -q "prep=1|not run at 1040: one multiply took" <<<"$l" && ok "1040: on
 [ "$(grep -c '^AFTER|' <<<"$out")" -ge 2 ] && ! grep '^AFTER|' <<<"$out" | grep -vq 'ref=0.000000' && ok "ref_secs is 0 after release" || bad "ref after release: $(grep AFTER <<<"$out")"
 grep -q "^MX|1|SRS has no matrix-unit kernel for Vulkan yet" <<<"$out" && ok "matrix-unit variant: not available, says why" || bad "mx: $(grep '^MX' <<<"$out")"
 out=$(SRS_TESTING=1 SRS_TEST_VK_REF_S=1 "$H" vkgemm 2>&1)
-grep -q '^GEMM|fp32|1040|prep=1|not run at 1040: one multiply took 1.00 s here' <<<"$out" && ok "a multiply slower than half a second (test switch: 1 s): not run, says why" || bad "slow switch: $(grep 'GEMM|fp32|1040' <<<"$out")"
+grep -q "^GEMM|fp32|1040|prep=1|not run at 1040: one multiply took 1.00 s here, 1.50 s with SRS's 1.5x safety margin; SRS keeps" <<<"$out" && ok "a multiply slower than half a second (test switch: 1 s): not run, says why" || bad "slow switch: $(grep 'GEMM|fp32|1040' <<<"$out")"
 grep -qE '^GEMM\|fp32\|128\|run=0\|wrong=0\|.*maxreps=4096' <<<"$out" && ok "the test switch leaves 1024 and smaller alone" || bad "slow switch at 128: $(grep 'GEMM|fp32|128' <<<"$out")"
 out=$(SRS_TESTING=1 SRS_TEST_VK_REF_S=0.01 "$H" vkgemm 2>&1)
 grep -qE '^GEMM\|fp32\|1040\|run=0\|wrong=0\|n=1040\|ref=0\.010000\|maxreps=33$' <<<"$out" && ok "a 10 ms multiply above 1024 (test switch): exact, at most 33 per piece (33 x 10 ms x 1.5 <= 0.5 s)" || bad "piece cap: $(grep 'GEMM|fp32|1040' <<<"$out")"

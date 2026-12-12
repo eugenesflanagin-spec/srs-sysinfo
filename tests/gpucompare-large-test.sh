@@ -84,14 +84,19 @@ cols=$(grep -E '^(FP|Video|Upload|Download|Kernel).*\((GFLOPS|GB/s|µs)\) ' <<<"
 echo "== the doubling guard: one multiply at the size before already too slow"
 run STUB_MS=100 -- --matrix-large 8192
 cell "FP32 matrix multiply, own kernel, 256 x 256" | grep -q "not available" && ok "the cell is left out at the first step" || bad "guard did not stop: $(cell 'own kernel, 256')"
-has "not run at 256: one multiply at 64 already took 0.10 s here, so 256 would take about 6.4 s; SRS keeps each piece of GPU work under half a second" \
-    && ok "the reason names both sizes and times" || bad "guard reason: $(grep 'not run at' <<<"$OUT" | head -2)"
+has "not run at 256: one multiply at 64 already took 0.10 s here, so 256 would take about 6.40 s, 9.60 s with SRS's 1.5x safety margin; SRS keeps each piece of GPU work under half a second" \
+    && ok "the reason names both sizes and times, and the time with the 1.5x margin the check uses (fix round 2)" || bad "guard reason: $(grep 'not run at' <<<"$OUT" | head -2)"
 [ $RC = 0 ] && ok "exit 0 (a guarded cell is not an error)" || bad "rc=$RC"
+# (fix round 2) the case seen on the real card: the plain estimate is under half a second (0.40 s), the check's estimate with the
+# 1.5x margin is over it (0.60 s): the reason must say both, so it does not read as a contradiction (4096 is 128 in tiny mode)
+run STUB_MS=50 -- --matrix-large 4096
+has "not run at 128: one multiply at 64 already took 0.05 s here, so 128 would take about 0.40 s, 0.60 s with SRS's 1.5x safety margin; SRS keeps each piece of GPU work under half a second" \
+    && ok "0.40 s plain, 0.60 s with the margin: left out, and the reason shows the time the check used" || bad "margin reason: $(grep 'not run at' <<<"$OUT" | head -2)"
 # the in-between size's time is the reference multiply of its prep (gb_ops.ref_secs; made up here as 0.36 s, so the test does not
 # depend on whether the back end has ref_secs or on the host's speed): 0.03 s at 64 lets 128 be tried, and 256 would then be
 # 2.9 s: the in-between prep ran, the second step stops
 run STUB_MS=30 SRS_TEST_GPUCMP_REF_S=0.36 -- --matrix-large 8192
-has "not run at 256: one multiply at 128 already took 0.36 s here, so 256 would take about 2.9 s" && ok "the climb ran its in-between step (128) and stopped at the second (256)" \
+has "not run at 256: one multiply at 128 already took 0.36 s here, so 256 would take about 2.88 s, 4.32 s with SRS's 1.5x safety margin" && ok "the climb ran its in-between step (128) and stopped at the second (256)" \
     || bad "second step: $(grep 'not run at\|256 x 256' <<<"$OUT" | head -3)"
 run STUB_MS=2 -- --matrix-large 8192
 grep -qE "^FP32 matrix multiply, own kernel, 256 x 256 \(GFLOPS\) +[0-9.]+" <<<"$OUT" && ! has "WRONG" && ok "quick enough: climbed through 128 to 256, every result right" || bad "climb through: $(cell 'own kernel, 256')"
