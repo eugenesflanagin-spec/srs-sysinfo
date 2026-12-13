@@ -154,12 +154,12 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool]
             [--accept-current-co] [--yes]  |  co-search agree [--show | --withdraw]  |  co-search status
             |  co-search --check-write CORE
-        CO Search (4.0): finds, core by core, how far each Curve Optimizer value can go down and still pass the checked
+        CO Search: finds, core by core, how far each Curve Optimizer value can go down and still pass the checked
         loads, through SRS's service (srs-burnerd); every value is put back when it ends. Needs the CPU agreement
         (co-search agree). Ctrl+C stops it; --resume continues after a crash or a Stop; exit 3 = a safety stop or start values not confirmed back
   memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB]
           [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--yes]  |  --list-profiles  |  --import FILE.cfg --print
-        Memory Test (4.0): tests the RAM with software test patterns; Ctrl+C stops it; --resume continues a run a crash cut short;
+        Memory Test: tests the RAM with software test patterns; Ctrl+C stops it; --resume continues a run a crash cut short;
         exit 0 green, 1 errors found, 3 less certain, 130 stopped, 2 not started
   bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]
         Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);
@@ -327,7 +327,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]
   cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]
   cpu mce [--follow]
-        CPU views (4.0). status: what can be read on this PC and why not (driver, PM table fields, the CO read, SRS's GPU
+        CPU views. status: what can be read on this PC and why not (driver, PM table fields, the CO read, SRS's GPU
         service and its CPU abilities, MSR CPUs, ec_sys, the machine-check log); reads no hardware. monitor: the CPU
         Monitor's sample every second (never faster: the PM table is read at most once a second) until Ctrl+C; --pm-index
         adds raw PM table floats, labelled raw, not interpreted. checks: CPU loads that watch what the CPU does under
@@ -2073,7 +2073,7 @@ sysreport-search cycle --resume                          # go on after the PC re
 
 ### `co-search` - find each core's Curve Optimizer
 
-New in 4.0. In the window this is the **CO Search (4.0)** tab ([User Guide 9.25](USER-GUIDE.md#925-co-search)). It finds,
+New in 4.0. In the window this is the **CO Search** tab ([User Guide 9.25](USER-GUIDE.md#925-co-search)). It finds,
 core by core, how far each core's Curve Optimizer (CO) can go down (undervolt) and still pass the checked loads, and
 prints one value per core to type into the BIOS. **It writes the CPU:** every value goes through SRS's GPU service
 (`srs-burnerd`), which reads each write back on every core and puts the start values back when the search ends; the

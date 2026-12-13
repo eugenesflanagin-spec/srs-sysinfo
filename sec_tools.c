@@ -514,7 +514,7 @@ static void s_co_search(srs_out *o)
     so_kv(o, "Run it", C_PURPLE, "Benchmarks & Stress > CO Search");
     so_kv(o, "Command line", C_PURPLE, "sysreport-search co-search [--cores ...] [--floor N] [--resume | --start-over]");
     so_kv(o, "Last search", C_PURPLE, "sysreport-search co-search status (the search record: ~/.local/state/srs/co-search-run.json)");
-    so_note(o, "CO Search (4.0) lowers each core's Curve Optimizer value step by step through SRS's GPU service and tests it under checked loads. "
+    so_note(o, "CO Search lowers each core's Curve Optimizer value step by step through SRS's GPU service and tests it under checked loads. "
                "It is never started by -save, and it asks first (the CPU agreement, its limits, any SMU program running).");
 }
 

@@ -2,7 +2,7 @@
  * pages share (cpw_gui.c) and the Limits page (cpw_limits_gui.c).
  *
  * The pages are packed into chain C's window (cpu_tuning_gui.h) through C's one build hook, ctw_install_pages(), which cpw_gui.c defines;
- * C's page code is not edited. ctw_ro_hide(CTW_TAB_LIMITS, 1) hides C's read-only limit and boost rows and its "(4.0)" line once D's
+ * C's page code is not edited. ctw_ro_hide(CTW_TAB_LIMITS, 1) hides C's read-only limit and boost rows and its "with CPU writes" line once D's
  * controls exist, so every value shows once.
  *
  * ONE live CPU session per window (cpu_tune.h, srs-burnerd's cpu_co_session_*): it begins at the first Apply (cpu-write.lock, the load

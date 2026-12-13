@@ -2126,7 +2126,7 @@ static void s_msr_view(srs_out *o)
     chr_status st;
     int n = 0, i, c, fam = -1;
     so_head(o, "MSR Viewer");
-    so_note(o, "Model-specific registers on every CPU, read just now by SRS's GPU service (4.0): only SRS's own list of named "
+    so_note(o, "Model-specific registers on every CPU, read just now by SRS's GPU service: only SRS's own list of named "
                "registers, never one that holds a kernel or physical address and never the RAPL energy counters. systemd opens the "
                "msr files read-only for the service, so it cannot write an MSR. Each read wakes its CPU for a moment, so they are "
                "read only when this page is made or refreshed.");

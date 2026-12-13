@@ -107,6 +107,9 @@ versions.
   docs (was about 15 s); the window's start question counts all 11 tests (it said 10).
 - Upload and download on ROCm OpenCL stay plain read / write: on a quiet PC they measured 98-99 % of Vulkan (2026-12-11), so
   the GPU-copy method Rusticl uses was not switched on for ROCm.
+- Check and tool names no longer carry a "(4.0)" version tag: the CPU Tuning window's title and its Tools-page button, the
+  CO Search and Memory Test reports and questions, the CPU checks' titles and status lines, the notes on the MSR, UMC and EC
+  pages, the help of `co-search`, `memtest`, `cpu` and `--allow-rocm-rdna4`, and SRS's GPU service's status line.
 - `gpu --only` and its help name the new test word `fp16s`. Docs: User Guide 9.17 and 9.19, the CLI reference, the
   `sysreport-search` man page, the glossary (packed maths, matrix units, fallback kernels, hipBLASLt / cuBLASLt) and the
   section reference.
@@ -116,6 +119,11 @@ versions.
 - **The OpenCL software line no longer shows a stray space.** Mesa's Rusticl gives its platform version with a space at the
   end, so GPU Compute's report read "OpenCL 3.1 ; driver ...". SRS now cuts spaces from both ends of every OpenCL platform
   and device name and version it reads (also in `gpu-burn --list`).
+- **Saved reports no longer blank out small zero-padded numbers.** Some USB chips report a placeholder "serial number" such
+  as `0000000000000001` or `000000001537`. A saved report hides every serial number wherever it appears, so such a value
+  turned the same digits into `XXXX…` in unrelated places, for example a register value in the MSR table. Serial numbers
+  that are all digits, at least half leading zeros, with at most 4 digits after them, now count as placeholders and are
+  left alone, like "Default string" already was. Real serial numbers are still hidden.
 
 ### Known limits
 
@@ -137,12 +145,13 @@ versions.
   result). SRS shows it as an error, as it should.
 - **GPU runs hung the graphics card on the test PC.** With 60 s per test, five runs since 2026-12-02 ended with the graphics
   driver resetting the card (the screen goes black for a moment and what is in video memory is lost): three GPU Benchmark
-  runs, in its memory tests (copy, read, download), and two GPU Compute runs, in a ROCm column. One more reset (2026-12-11)
-  came a minute and a half into a GPU Compute run with ROCm allowed, whose time per test was not recorded (the two runs just
-  before it used 30 s). Four of these six came with builds from before 4.1, so the hangs did not start with 4.1. The card was
-  overclocked and undervolted at the time; the three GPU Compute runs with 20 s per test that ran to the end on 2026-12-12
-  did not hang. If a run hangs your card, go back to the card's stock settings first; a shorter time per test hung less often
-  here, but it did not rule a hang out.
+  runs, in its memory tests (copy, read, download), and two GPU Compute runs, in a ROCm column. One more reset (2026-12-11,
+  after an earlier reset that day) came a minute and a half into a GPU Compute run with ROCm allowed, whose time per test was
+  not recorded (the two runs just before it used 30 s). Four of these six came with builds from before 4.1, so the hangs did
+  not start with 4.1. The card was overclocked and undervolted at the time; the three GPU Compute runs with 20 s per test
+  that ran to the end on 2026-12-12 did not hang. If a run hangs your card, go back to the card's stock settings first; a
+  shorter time per test hung less often here, but it did not rule a hang out. After the card has been reset once, restart the
+  PC before running more GPU tests; until then it hangs more easily.
 
 ### Credits
 

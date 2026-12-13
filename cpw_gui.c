@@ -1425,10 +1425,10 @@ void cpw_pages_install(void)
         gtk_box_reorder_child(GTK_BOX(box), bar, 0);   /* the session bar on top of the page */
         if (tabs[i] == CTW_TAB_LIMITS) {
             gtk_box_pack_start(GTK_BOX(box), cpw_limits_page(), FALSE, FALSE, 0);
-            ctw_ro_hide(CTW_TAB_LIMITS, 1);   /* D's controls are here: C's limit and boost rows and its "(4.0)" line go (M6, M9) */
+            ctw_ro_hide(CTW_TAB_LIMITS, 1);   /* D's controls are here: C's limit and boost rows and its "with CPU writes" line go (M6, M9) */
         }
         if (tabs[i] == CTW_TAB_CO) gtk_box_pack_start(GTK_BOX(box), cpw_co_page(), FALSE, FALSE, 0);   /* (Task 14) under C's read-only table and its Open CO Search */
-        if (tabs[i] == CTW_TAB_PROFILES) {   /* (Task 15) under C's "Values in effect now"; C's "Saved profiles arrive with CPU writes (4.0)." goes (M9) */
+        if (tabs[i] == CTW_TAB_PROFILES) {   /* (Task 15) under C's "Values in effect now"; C's "Saved profiles arrive with CPU writes." goes (M9) */
             gtk_box_pack_start(GTK_BOX(box), cpw_profiles_page(), TRUE, TRUE, 0);
             ctw_ro_hide(CTW_TAB_PROFILES, 1);
         }

@@ -1330,7 +1330,7 @@ static char *stretch_report_text(const cpk_status *st)
     FILE *f;
     int i, nr;
     if (!(f = open_memstream(&buf, &len))) return NULL;
-    fprintf(f, "%s (4.0)\n%s\n", kind_name(st->kind), st->status);
+    fprintf(f, "%s\n%s\n", kind_name(st->kind), st->status);
     if (st->warn[0]) fprintf(f, "Warning: %s\n", st->warn);
     nr = cpk_stretch_rows(st->pts, st->npts, r, CT_MAX_CORES);
     fputs("\nOne core at a time, best-ranked core first (the CPPC order: the highest rank first; equal or no rank by core number),\n"
@@ -1379,7 +1379,7 @@ static char *vf_report_text(const cpk_status *st)
     int i, nv;
     if (!v) return NULL;
     if (!(f = open_memstream(&buf, &len))) { free(v); return NULL; }
-    fprintf(f, "%s (4.0)\n%s\n", kind_name(st->kind), st->status);
+    fprintf(f, "%s\n%s\n", kind_name(st->kind), st->status);
     if (st->warn[0]) fprintf(f, "Warning: %s\n", st->warn);
     nv = cpk_vf(st->pts, st->npts, v, CT_MAX_CORES);
     fputs("\nThis is the OBSERVED voltage against clock: what the PM table reported (a core's effective clock and core voltage in one\n"
@@ -1406,7 +1406,7 @@ static char *eff_report_text(const cpk_status *st)
     cpk_eff_run *h;
     int nh;
     if (!(f = open_memstream(&buf, &len))) return NULL;
-    fprintf(f, "%s (4.0)\n%s\n", kind_name(st->kind), st->status);
+    fprintf(f, "%s\n%s\n", kind_name(st->kind), st->status);
     if (st->warn[0]) fprintf(f, "Warning: %s\n", st->warn);
     fputs("\nA fixed workload (all-core Integer, one thread per core). The score is its whole passes; the energy is the PM table's package\n"
           "power (PPT) over the run. A higher number of passes per joule is more work for the same energy.\n\n", f);
@@ -1442,7 +1442,7 @@ char *cpk_report_text(const cpk_status *st)
     if (st && st->kind == CPK_VF) return vf_report_text(st);
     if (st && st->kind == CPK_EFF) return eff_report_text(st);
     if (!st || !(f = open_memstream(&buf, &len))) return NULL;
-    fprintf(f, "%s (4.0)\n%s\n", kind_name(st->kind), st->status);
+    fprintf(f, "%s\n%s\n", kind_name(st->kind), st->status);
     if (st->warn[0]) fprintf(f, "Warning: %s\n", st->warn);
     nr = cpk_boost_rows(st->pts, st->npts, r, CT_MAX_CORES);
     fprintf(f, "\n%-10s  %-11s  %-10s  %-8s  %-8s  %-8s  %-12s  %s\n", "Busy cores", "Average MHz", "Lowest MHz", "VCORE",
@@ -1575,13 +1575,13 @@ static void *runner(void *arg)
         if (__atomic_load_n(&g.stop, __ATOMIC_SEQ_CST)) { pthread_mutex_lock(&g.mu); g.stopped = 1; pthread_mutex_unlock(&g.mu); break; }
         pthread_mutex_lock(&g.mu);
         g.step = k; g.load = g.st_load[k - 1]; g.step_t0 = t0s = now_s(); g.step_left = g.secs;
-        if (stretch) snprintf(g.status, sizeof g.status, "%s (4.0): core %d of %d (Core %d), one thread", kind_name(g.kind), k, g.nsteps, g.sel_core[k - 1]);
+        if (stretch) snprintf(g.status, sizeof g.status, "%s: core %d of %d (Core %d), one thread", kind_name(g.kind), k, g.nsteps, g.sel_core[k - 1]);
         else if (g.kind == CPK_VF)
-            snprintf(g.status, sizeof g.status, "%s (4.0): step %d of %d, %s on %s", kind_name(g.kind), k, g.nsteps, cl_name[g.load],
+            snprintf(g.status, sizeof g.status, "%s: step %d of %d, %s on %s", kind_name(g.kind), k, g.nsteps, cl_name[g.load],
                      g.st_hi[k - 1] - g.st_lo[k - 1] > 1 ? "every core" : "one thread of one core");
         else if (g.kind == CPK_EFF)
-            snprintf(g.status, sizeof g.status, "%s (4.0): the fixed workload (Integer) on %d core%s, one thread each", kind_name(g.kind), g.nsel, g.nsel > 1 ? "s" : "");
-        else snprintf(g.status, sizeof g.status, "%s (4.0): step %d of %d, %d busy core%s", kind_name(g.kind), k, g.nsteps, k, k > 1 ? "s" : "");
+            snprintf(g.status, sizeof g.status, "%s: the fixed workload (Integer) on %d core%s, one thread each", kind_name(g.kind), g.nsel, g.nsel > 1 ? "s" : "");
+        else snprintf(g.status, sizeof g.status, "%s: step %d of %d, %d busy core%s", kind_name(g.kind), k, g.nsteps, k, k > 1 ? "s" : "");
         pthread_mutex_unlock(&g.mu);
         last_step = k; last_t0 = t0s;
         memset(&rq, 0, sizeof rq);
@@ -1666,11 +1666,11 @@ static void *runner(void *arg)
     }
     pthread_mutex_lock(&g.mu);
     if (g.stopped && !g.end_why[0]) snprintf(g.end_why, sizeof g.end_why, "stopped");
-    if (g.stopped) snprintf(g.status, sizeof g.status, "%s (4.0) stopped: the rows so far are kept.", kind_name(g.kind));
+    if (g.stopped) snprintf(g.status, sizeof g.status, "%s stopped: the rows so far are kept.", kind_name(g.kind));
     else if (g.end_why[0]) snprintf(g.status, sizeof g.status, "%s", g.end_why);
     else {
         snprintf(g.end_why, sizeof g.end_why, "all %d %ss ran", g.nsteps, g.kind == CPK_STRETCH ? "core" : "step");
-        snprintf(g.status, sizeof g.status, "%s (4.0) finished: %d %s%s.", kind_name(g.kind), g.nsteps, g.kind == CPK_STRETCH ? "core" : "step",
+        snprintf(g.status, sizeof g.status, "%s finished: %d %s%s.", kind_name(g.kind), g.nsteps, g.kind == CPK_STRETCH ? "core" : "step",
                  g.nsteps > 1 ? "s" : "");
     }
     if (g.mce_total > 0) {
@@ -1900,7 +1900,7 @@ int cpk_start(const cpk_cfg *c, char *why, size_t n)
     g.mce_lost = 0; g.lost0 = mk.lost; g.pend_mce = 0; g.pend_boundary = 0;
     if (!g.mc) snprintf(g.mce_warn, sizeof g.mce_warn, "machine checks are not watched: %s", mk.why[0] ? mk.why : "the kernel log could not be read");
     set_warn_locked();
-    snprintf(g.status, sizeof g.status, "%s (4.0): starting", kind_name(g.kind));
+    snprintf(g.status, sizeof g.status, "%s: starting", kind_name(g.kind));
     g.t0 = now_s();
     g.running = 1;
     g.thread_live = 1;

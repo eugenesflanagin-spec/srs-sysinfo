@@ -3409,7 +3409,7 @@ static void s_umc_regs(srs_out *o)
     chr_status st;
     int ch, nch = 2, i, shown = 0;
     so_head(o, "UMC Registers");
-    so_note(o, "The AMD memory controller's (UMC) registers that have a public name, per memory channel (4.0). SRS's GPU service "
+    so_note(o, "The AMD memory controller's (UMC) registers that have a public name, per memory channel. SRS's GPU service "
                "reads them through the ryzen_smu driver's SMN interface: it only selects a register (a 4-byte request) and reads it "
                "back, each word twice; it never writes one. Only named registers are read (ZenStates-Core's DDR5 list and Linux's "
                "EDAC names), never the words between them. 0x50000 .. 0x50030 are the DIMMs' address map, not an error address.");
@@ -3467,7 +3467,7 @@ static void s_ec_live(srs_out *o)
     chr_ec e;
     chr_status st;
     so_head(o, "EC Registers (live)");
-    so_note(o, "The embedded controller's (EC) 256 registers as they are now (4.0): fans, temperatures, battery and keyboard state, "
+    so_note(o, "The embedded controller's (EC) 256 registers as they are now: fans, temperatures, battery and keyboard state, "
                "whatever the board maker put there. SRS's GPU service reads them through the kernel's ec_sys module, loaded read-only; "
                "SRS never writes the EC and never switches its register bank (register 0xFF): it shows whichever bank the EC is on. "
                "Refresh to read again: the registers that changed since the last reading are listed and marked with *.");

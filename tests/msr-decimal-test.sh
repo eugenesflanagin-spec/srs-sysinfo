@@ -80,6 +80,13 @@ cp "$TMP/out" "$TMP/red"
 page --no-redact
 body() { sed -n '/Model Specific Registers on/,$p' "$1" | sed 1d; }   # the item below its title line (which names the masked host)
 diff <(body "$TMP/red") <(body "$TMP/out") >/dev/null && [ -n "$(body "$TMP/red")" ] && ok "redacted and plain reports are the same below the title line: nothing in the item is masked" || bad "redaction changed the item: $(diff <(body "$TMP/red") <(body "$TMP/out") | head -4)"
+echo "== placeholder serials are not masked; a real identifier still is"
+SRS_TEST_REDACT_IDS=0000000000000001,000000001537 page
+grep -q 'PSTATE_STATUS  *0000000000000001 ' "$TMP/out" && ok "zero-padded placeholder serials (0000000000000001, 000000001537) are not masked" \
+    || bad "placeholder serial masked: $(grep PSTATE_STATUS "$TMP/out" | head -1)"
+SRS_TEST_REDACT_IDS=80000000400a4880 page
+! grep -q '80000000400a4880' "$TMP/out" && grep -q 'PSTATE_DEF_0  *XXXXXXXXXXXXXXXX' "$TMP/out" && ok "a real-looking identifier is still masked everywhere" \
+    || bad "identifier not masked: $(grep PSTATE_DEF_0 "$TMP/out" | head -1)"
 echo "== no cache: no table"
 rm -f "$R/msrs.txt"
 page --no-redact

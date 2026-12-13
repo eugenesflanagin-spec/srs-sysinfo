@@ -8761,7 +8761,7 @@ static GtkWidget *build_cat_page(int cat)
                 "an SMI table shows every card on one line each.",
                 "Ctrl+G or the button beside the search. Only reads; changes nothing on the card.", "The _Big Top...", "gputop",
                 "Open The Big Top window (GPU Top)"));
-            grid_add3(fb, launcher("CPU Tuning (4.0)", "Live CPU limits (power, current, temperature) and what holds the CPU back, a power and clock chart, "
+            grid_add3(fb, launcher("CPU Tuning", "Live CPU limits (power, current, temperature) and what holds the CPU back, a power and clock chart, "
                 "each core's clock, voltage, temperature and Curve Optimizer, and the machine-check count since boot. It can also change the "
                 "Curve Optimizer, the limits, boost and the highest clock for a while (put back at the end).",
                 "Opening it changes nothing; changes need the CPU agreement and your Apply. Needs the ryzen\x5fsmu driver for the SMU numbers.",

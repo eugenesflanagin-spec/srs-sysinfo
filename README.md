@@ -368,7 +368,7 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     checked there too: it read -25 while -25 was applied and -10 after the BIOS was set to -10 (raw words 0xFFFFFFE7 /
     0xFFFFFFF6). It shows the CO in effect, which can differ from the BIOS when a boot-time tool (ZenSMU, ZenTune,
     ryzenadj) changes it.
-  - **CO Search (4.0)** (Benchmarks & Stress tab after the Core Cycler; `sysreport-search co-search`) - finds, **core by
+  - **CO Search** (4.0, Benchmarks & Stress tab after the Core Cycler; `sysreport-search co-search`) - finds, **core by
     core, how far your Curve Optimizer can go down** and still pass the checked loads, and gives you one value per core to
     type into the BIOS. It writes the CO through SRS's GPU service (`srs-burnerd`), one core at a time and read back on
     every core, and puts every core back to its start value when it ends. Each core's own BIOS value is tested first; the
@@ -467,7 +467,7 @@ logs, the Explain an Error... entries, the searches' temperature limit above 100
     items sit behind it: CPU Monitor, Machine Checks, MSR Viewer, UMC Registers and EC Registers (live). The readings were confirmed on a real
     Ryzen 7 7800X3D (2026-12-07); a field not compared with a real CPU yet carries "(not checked on a
     real CPU yet)", and nothing is shown as 0 or as clean when it was not read. All four checks have run on that PC (2026-12-07).
-    **Live CPU settings (4.0)**: the Limits tab changes the PBO limits (PPT, TDC, EDC, and Tctl lower only), boost, the energy preference
+    **Live CPU settings**: the Limits tab changes the PBO limits (PPT, TDC, EDC, and Tctl lower only), boost, the energy preference
     (EPP) and the highest clock; the Curve Optimizer tab sets each core's CO by hand and has **Check this CO** (a clock-stretch check, then the
     Core Cycler's Standard set, on the values in use); the Profiles tab saves, compares and applies CPU profiles (only when you press Apply).
     The same through `sysreport-search cpu-tune`. Everything is **live**: the start values always come back (Back to BIOS values, closing the

@@ -48,7 +48,7 @@ void       ctw_install_pages(void) __attribute__((weak));
 /* the one place the window's text goes to the clipboard: gui_gtk.c gives it clip_redacted (Options > Redact, kept after SRS quits), as
    the Core Cycler's Copy report does. Without a hook the window copies the text as it is */
 void       ctw_set_copy_hook(int (*f)(const char *text));   /* f: 0 = copied, -1 = nothing copied (the window then says "Copy failed") */
-/* hide (1) or show (0) C's read-only rows and its "(4.0)" line on CTW_TAB_LIMITS / CTW_TAB_PROFILES; 0 = done, -1 = other tab. The choice is
+/* hide (1) or show (0) C's read-only rows and its "with CPU writes" line on CTW_TAB_LIMITS / CTW_TAB_PROFILES; 0 = done, -1 = other tab. The choice is
    remembered: a call made before the window exists (or after it closed) returns 0 and is applied when the tab is built; nothing clears it on close */
 int        ctw_ro_hide(int tab, int hide);
 /* the Limits, Curve Optimizer and Profiles tabs show the newest values (called after every sample and CO answer; GUI thread only) */

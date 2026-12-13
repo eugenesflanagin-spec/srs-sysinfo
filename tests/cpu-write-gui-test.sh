@@ -1094,7 +1094,7 @@ wseq() { grep -E 'set core-mask|	status 0x[0-9A-F]+ set (ppt|tdc|edc|tctl) |cpuf
     -e 's/.*cpufreq\/boost	([01]).*/boost \1/' -e 's/.*policy([0-9]+)\/energy_performance_preference	([a-z_]+).*/epp\1 \2/' | tr '\n' ',' | sed 's/,$//'; }
 noauto() { find "$HOME" \( -path '*autostart*' -o -name '*.service' -o -name '*.timer' \) -print 2>/dev/null | grep -c .; }
 prof_cases() {
-echo "== profiles-no-stale-line (M9) and no-startup: C's '(4.0)' line is gone, its 'Values in effect now' stays; the page says Nothing is applied at start-up"
+echo "== profiles-no-stale-line (M9) and no-startup: C's 'with CPU writes' line is gone, its 'Values in effect now' stays; the page says Nothing is applied at start-up"
 fresh; rm -rf "$PROFDIR"
 script pn <<'EOF'
 wait-view 30
@@ -1104,7 +1104,7 @@ quit
 EOF
 gui pn
 L=$TMP/gui-pn.log
-hasnt "$L" "ptab: Saved profiles arrive with CPU writes (4.0)." "(M9) C's 'Saved profiles arrive with CPU writes (4.0).' is not shown"
+hasnt "$L" "ptab: Saved profiles arrive with CPU writes." "(M9) C's 'Saved profiles arrive with CPU writes.' is not shown"
 has "$L" "ptab: Values in effect now" "  ... C's 'Values in effect now' list stays"
 has "$L" "Nothing is applied at start-up; for values every start, type them into the BIOS." "the page says: Nothing is applied at start-up"
 has "$L" "Profiles are applied only when you press Apply." "  ... and: Profiles are applied only when you press Apply"
@@ -1576,7 +1576,7 @@ has "$L" "back: hidden" "  ... and no Back button without a session"
 has "$L" "apply-limits: enabled" "Apply limits can be pressed"
 hasnt "$L" "vis: Package power limit (PPT)" "(M6) C's limit rows are hidden (each value once)"
 hasnt "$L" "vis: Boost (cpufreq)" "  ... and C's boost row"
-hasnt "$L" "vis: Fmax and the PBO scalar are shown with CPU writes (4.0)" "(M9) C's 'shown with CPU writes (4.0)' line is gone"
+hasnt "$L" "vis: Fmax and the PBO scalar are shown with CPU writes" "(M9) C's 'shown with CPU writes' line is gone"
 has "$L" "vis: Your BIOS keeps the permanent values." "  ... C's BIOS line stays"
 is "$(grep -c '^vis: Now$' "$L")" 1 "(M6) one Now column on the Limits tab"
 is "$(grep -c '^vis: Package power (PPT)$' "$L")" 1 "(M6) the PPT limit is one row"

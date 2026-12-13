@@ -111,6 +111,7 @@ gui() {
 sect() { awk -v n="$2" '/^> /{k++} k==n' "$1"; }
 has() { grep -qF -- "$2" "$1" && ok "$3" || { bad "$3 (no '$2')"; sed 's/^/        /' "$1" | head -50; }; }
 hasnt() { grep -qF -- "$2" "$1" && { bad "$3 ('$2' is there)"; sed 's/^/        /' "$1" | head -50; } || ok "$3"; }
+hasx() { grep -qxF -- "$2" "$1" && ok "$3" || { bad "$3 (no line '$2')"; sed 's/^/        /' "$1" | head -50; }; }   # a whole line
 val() { sed -n "s/^$2: //p" "$1" | head -1; }
 
 NOTREAD="not read (waits for a check on a real CPU)"
@@ -126,7 +127,7 @@ wait 600
 quit"
 L=$TMP/gui-open.log
 sect "$L" 1 >"$TMP/o1"; sect "$L" 2 >"$TMP/o2"
-has "$TMP/o1" "window: SRS - CPU Tuning (4.0)" "--gui-open=cputune opens the window"
+hasx "$TMP/o1" "window: SRS - CPU Tuning" "--gui-open=cputune opens the window"
 has "$TMP/o1" "tabs: Monitor | Per core | Checks | Limits | Curve Optimizer | Profiles" "the tabs, in order"
 has "$TMP/o1" "buttons: _Guide | _Copy report" "the bottom row: Guide and Copy report"
 w=$(sed -n 's/^window width: \([0-9]*\) (smallest \([0-9]*\), natural [0-9]*)$/\1 \2/p' "$TMP/o1" | tail -1)
@@ -176,8 +177,8 @@ L=$TMP/gui-proc.log
 sect "$L" 1 >"$TMP/pb1"; sect "$L" 2 >"$TMP/pb2"; sect "$L" 3 >"$TMP/pb3"
 has "$TMP/pb1" "window: (none)" "(the CPU Tuning window was closed first)"
 is_n=$(grep -c '^procbtn: clicked' "$L"); [ "$is_n" = 2 ] && ok "the Processor page shows a CPU Tuning... button (mapped, sensitive) and it was clicked twice" || { bad "procbtn: $(grep '^procbtn' "$L")"; }
-has "$TMP/pb2" "window: SRS - CPU Tuning (4.0)" "  ... the click opened the CPU Tuning window"
-has "$TMP/pb3" "window: SRS - CPU Tuning (4.0)" "  ... a second click with the window open keeps the one window (ctw_open brings it to the front)"
+hasx "$TMP/pb2" "window: SRS - CPU Tuning" "  ... the click opened the CPU Tuning window"
+hasx "$TMP/pb3" "window: SRS - CPU Tuning" "  ... a second click with the window open keeps the one window (ctw_open brings it to the front)"
 
 echo "== the numbers, the limiter line and Copy report (the test hook has nothing left to unlock, so none is set)"
 gui conf "$GUI" "wait 1800
@@ -480,10 +481,10 @@ done
 has "$TMP/r1" "ro limits boost: on | shown" "Limits: boost from sysfs (on)"
 has "$TMP/r1" "ro limits epp: balance_performance | shown" "Limits: EPP from sysfs"
 has "$TMP/r1" "ro limits max-clock: 5500 to 5700 MHz | shown" "Limits: scaling_max_freq from sysfs (the lowest to the highest CPU)"
-has "$TMP/r1" "ro limits fmax: Fmax and the PBO scalar are shown with CPU writes (4.0) | shown" "Limits: the Fmax / PBO scalar line"
+has "$TMP/r1" "ro limits fmax: Fmax and the PBO scalar are shown with CPU writes | shown" "Limits: the Fmax / PBO scalar line"
 has "$TMP/r1" "ro limits bios: Your BIOS keeps the permanent values. | shown" "Limits: 'Your BIOS keeps the permanent values.'"
 has "$TMP/r1" "ro profiles heading: Values in effect now | shown" "Profiles: 'Values in effect now'"
-has "$TMP/r1" "ro profiles saved: Saved profiles arrive with CPU writes (4.0). | shown" "Profiles: the one 'Saved profiles arrive ...' line"
+has "$TMP/r1" "ro profiles saved: Saved profiles arrive with CPU writes. | shown" "Profiles: the one 'Saved profiles arrive ...' line"
 for kv in "PPT|140 W" "TDC|108 A" "EDC|161 A" "THM|90 °C"; do
     has "$TMP/r1" "ro profiles ${kv%%|*}: ${kv#*|} | shown" "Profiles: the ${kv%%|*} limit in effect reads '${kv#*|}' by default (C-1)"
 done
@@ -701,7 +702,7 @@ dump
 quit"
 sect "$TMP/gui-nohook.log" 1 >"$TMP/k1"
 hasnt "$TMP/k1" "ctw-hook-probe" "the normal srs-gui has no hook and opens without an error"
-has "$TMP/k1" "window: SRS - CPU Tuning (4.0)" "  ... the window is there"
+hasx "$TMP/k1" "window: SRS - CPU Tuning" "  ... the window is there"
 
 echo "== closing SRS: the ec_sys question"
 mkdir -p "$R/sys/module/ec_sys" "$R/run"
@@ -777,7 +778,7 @@ grep -qE "^checks result: .* / Machine checks: none during the run\." "$TMP/b3" 
 grep -qE "^checks status: .*finished" "$TMP/b3" && ok "the status line says finished" || bad "status: $(grep '^checks status' "$TMP/b3")"
 grep -qE "^checks plot: boost [2-9][0-9]* points drawn" "$TMP/b3" && ok "the Boost plot (cairo) drew its points" || bad "plot: $(grep '^checks plot' "$TMP/b3")"
 grep -E '^checks row [0-9]+: ' "$TMP/b3" | grep -q "color=green" && bad "a Boost row is green" || ok "no Boost row is green (a clean-looking row is plain)"
-has "$TMP/b4" "checks copied: Boost by core count (4.0)" "Copy result: the report text is on the clipboard"
+hasx "$TMP/b4" "checks copied: Boost by core count" "Copy result: the report text is on the clipboard"
 ls "$XDG_CACHE_HOME/srs"/cpu-check-*.txt >/dev/null 2>&1 && ok "Save wrote ~/.cache/srs/cpu-check-*.txt" || bad "no saved file"
 grep -q '"boost"' "$REC" 2>/dev/null && ok "the run record has the result" || bad "the run record"
 
@@ -1025,7 +1026,7 @@ dump
 quit" SRS_TEST_CPUSEE_SECS=30
 sect "$TMP/gui-ckclose.log" 1 >"$TMP/k1c"; sect "$TMP/gui-ckclose.log" 2 >"$TMP/k2c"
 grep -qF "SRS-TEST: question: A CPU check is still running" "$TMP/gui-ckclose.out" && grep -q "Stop it" "$TMP/gui-ckclose.out" && ok "closing asks: Stop it or Keep running" || bad "close question: $(grep 'SRS-TEST: question' "$TMP/gui-ckclose.out")"
-has "$TMP/k1c" "window: SRS - CPU Tuning (4.0)" "Keep running: the window stays"
+hasx "$TMP/k1c" "window: SRS - CPU Tuning" "Keep running: the window stays"
 has "$TMP/k1c" "checks running: 1" "  ... and the check goes on"
 has "$TMP/k2c" "window: (none)" "Stop it: the window closes"
 grep -q '"stopped": true' "$REC" 2>/dev/null && ok "  ... and the check was stopped (the record says so)" || bad "record after Stop it: $(head -c 300 "$REC" 2>/dev/null)"
@@ -1045,7 +1046,7 @@ wait 300
 quit" SRS_TEST_CPUSEE_SECS=30 SRS_TEST_LEAVE_ANSWER=keep
 sect "$TMP/gui-ckmkeep.log" 1 >"$TMP/m1"
 grep -q "SRS-TEST: leave guard: A CPU check is still running -> keep" "$TMP/gui-ckmkeep.out" && ok "closing the main window asks (Keep running answered)" || bad "no leave guard line: $(grep 'leave guard' "$TMP/gui-ckmkeep.out")"
-has "$TMP/m1" "window: SRS - CPU Tuning (4.0)" "Keep running: the CPU Tuning window is still there"
+hasx "$TMP/m1" "window: SRS - CPU Tuning" "Keep running: the CPU Tuning window is still there"
 has "$TMP/m1" "checks running: 1" "  ... and the check goes on"
 rm -f "$REC"
 gui ckmstop "$GUI" "tab 2
@@ -1139,7 +1140,7 @@ gui ckidle "$GUI" "wait 900
 dump
 quit"
 sect "$TMP/gui-ckidle.log" 1 >"$TMP/i1"
-hasnt "$TMP/i1" "tab 2 label: Checks (4.0): timed CPU checks" "the placeholder note is gone from the Checks tab"
+hasnt "$TMP/i1" "tab 2 label: Checks: timed CPU checks" "the placeholder note is gone from the Checks tab"
 
 srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"

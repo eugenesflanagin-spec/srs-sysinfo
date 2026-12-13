@@ -1055,7 +1055,7 @@ static int serve(void)
           P.test ? " (TEST BUILD, made-up /sys at " : "", P.test ? P.root : "", P.test ? ")" : "");
     if (P.test) logf_("ready");
     sd_notify_("READY=1\nSTATUS=serving: 5 read, 8 write, 3 session, 3 start-up profile and 3 fan requests (AMD; NVIDIA untested), the CPU's CO read and "
-               "4 CPU CO session requests (4.0), limits from " BD_CONFDIR "/" BD_LIMITS_NAME);
+               "4 CPU CO session requests, limits from " BD_CONFDIR "/" BD_LIMITS_NAME);
     while (!stop_now) {
         struct pollfd pf = { lfd, POLLIN, 0 };
         struct timespec ts, *tp = NULL;

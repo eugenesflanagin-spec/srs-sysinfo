@@ -74,7 +74,7 @@ static void help(const char *risk)
          "       sysreport-search memtest --import FILE.cfg --print\n"
          "       sysreport-search memtest --discard-record [--yes]\n"
          "\n"
-         "Memory Test (4.0): tests the PC's RAM with software test patterns (the default profile is standard).\n"
+         "Memory Test: tests the PC's RAM with software test patterns (the default profile is standard).\n"
          "  --profile       a built-in profile, a .srsmt file, a TestMem5 .cfg file, or the name of a .srsmt file in\n"
          "                  ~/.config/srs/memtest/\n"
          "  --cycles N      cycles to run (0 = until Ctrl+C), --time-pct P the time scale in percent, --workers N threads (0 = one per CPU)\n"
@@ -253,7 +253,7 @@ static void four_boxes(mtest_profile *p, const mtest_opts *o, const mtest_size_o
     est = mtest_estimate_s(p, (double)sz->total_mib * 1048576.0, bw);   /* all the cycles (one cycle for "until Ctrl+C") */
     p->time_pct = saved;
     p->cycles = saved_cyc;
-    printf("Memory Test (4.0)\n");
+    printf("Memory Test\n");
     printf("  Processor   %s\n              %d worker%s\n", cpu[0] ? cpu : "CPU not read", sz->workers, sz->workers == 1 ? "" : "s");
     printf("  Memory      testing %ld MB: %d worker%s x %ld MB; %ld MB left to the desktop\n", sz->total_mib, sz->workers,
            sz->workers == 1 ? "" : "s", sz->per_mib, sz->headroom_mib);

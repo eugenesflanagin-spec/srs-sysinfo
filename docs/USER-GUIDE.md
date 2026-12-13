@@ -6138,7 +6138,7 @@ say why not and read only: other families, a Raphael with fewer than 8 cores in 
 which physical slot is which core is not verified), a two-CCD CPU, and laptop (Dragon Range) parts. A positive CO
 (above 0) is never written.
 
-Open: **Benchmarks & Stress -> CO Search (4.0)** (the tab right after the Core Cycler), or `srs-gui
+Open: **Benchmarks & Stress -> CO Search** (the tab right after the Core Cycler), or `srs-gui
 --gui-open=co-search`. **Guide** on the tab (and F1) opens its entry in the Section Reference
 ([tools.md](SECTIONS/tools.md#co-search)), which links back here. Command line: `sysreport-search co-search`
 ([below](#co-search-on-the-command-line), [CLI reference](CLI-REFERENCE.md#co-search---find-each-cores-curve-optimizer)).
@@ -6173,7 +6173,7 @@ and never starts a search.
 | **Copy report / Guide** | The table, status and verdict as text (private text masked, like every tab) / this section. |
 
 **Start** asks, in this order: the agreement (first time), the administrator step (first time), then **"Start the CO
-search (4.0)?"**: the loads and thread, the steps, the lowest CO, the time, the SMU programs found, another benchmark
+search?"**: the loads and thread, the steps, the lowest CO, the time, the SMU programs found, another benchmark
 running, and the "tested on one PC" and risk sentences. **Resume** asks the same way.
 
 #### How a search goes
@@ -7635,12 +7635,13 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
     of its result). SRS shows it as an error, as it should.
   - With **60 s per test**, five runs since 2026-12-02 hung the graphics card (the driver reset it; the screen goes black for
     a moment): three [GPU Benchmark](#917-gpu-benchmark) runs, in its memory tests (copy, read, download), and two [GPU
-    Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl) runs, in a ROCm column. One more reset (2026-12-11) came a
-    minute and a half into a GPU Compute run with ROCm allowed, whose time per test was not recorded (the two runs just
-    before it used 30 s). Four of these six came with builds from before 4.1, so the hangs did not start with 4.1. The card
-    was overclocked and undervolted; the three GPU Compute runs with 20 s per test that ran to the end on 2026-12-12 did not
-    hang. If a run hangs your card, go back to the card's stock settings first; a shorter time per test hung less often here,
-    but it did not rule a hang out.
+    Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl) runs, in a ROCm column. One more reset (2026-12-11, after an
+    earlier reset that day) came a minute and a half into a GPU Compute run with ROCm allowed, whose time per test was not
+    recorded (the two runs just before it used 30 s). Four of these six came with builds from before 4.1, so the hangs did
+    not start with 4.1. The card was overclocked and undervolted; the three GPU Compute runs with 20 s per test that ran to
+    the end on 2026-12-12 did not hang. If a run hangs your card, go back to the card's stock settings first; a shorter time
+    per test hung less often here, but it did not rule a hang out. After the card has been reset once, restart the PC before
+    running more GPU tests; until then it hangs more easily.
 
 ## 17. Privacy: before you share a report
 
@@ -7674,7 +7675,9 @@ the host name become `XXXX` (same length, so columns stay aligned); MAC addresse
 vendor half (`04:7c:16:XX:XX:XX`), which is useful for telling network chips apart. The report's
 first line ends with `(identifiers redacted)`, and its second line says what was removed and how to keep
 it (`--no-redact`, or untick the option). Published constants such as GPT partition-type GUIDs
-are not masked.
+are not masked, and neither are placeholder serial numbers that identify nothing: "Default string",
+"To be filled by O.E.M." and the like, and small zero-padded numbers such as `0000000000000001` that some
+USB chips report (all digits, at least half of them leading zeros, at most 4 digits after them).
 
 The **System CMOS** item (2.4) shows the CMOS RAM, which can hold the BIOS password check value: with
 Redact on (the default), its bytes (and every hexdump line in copied text) become `XX`. The ACPI evaluation log
