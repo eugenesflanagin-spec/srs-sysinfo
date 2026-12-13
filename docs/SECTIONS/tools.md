@@ -942,7 +942,7 @@ second.
 | Seconds per test | 0.1-60, default 1 |
 | Memory test size | 0 = auto (256 MiB, less on small cards), up to 4096 MiB; a size above a quarter of the video memory or of the PC's memory is lowered to that, and the result says so |
 
-**Safety.** It asks before it starts, naming the GPU, the time (about 15 seconds at the defaults)
+**Safety.** It asks before it starts, naming the GPU, the time (about 18 seconds at the defaults)
 and that the GPU works at full load; an unstable GPU overclock or undervolt can crash the PC or
 the display driver under that load. The work is cut into pieces of about 25 ms of GPU time, one at
 a time, each waited for with a 5 s watchdog, so the desktop stays usable. A lost or stuck GPU ends
@@ -1387,7 +1387,7 @@ the launch round trip, above 100% = quicker).
 | FP32 / FP16 / FP64 matrix multiply, vendor library | the maker's tuned library: hipBLAS (ROCm), cuBLAS (CUDA), CLBlast (OpenCL); Vulkan has none ("not available") | GFLOPS |
 | FP16 matrix multiply, vendor library, matrix units (4.1) | FP16 in and out, adding up in FP32, through the library made for the card's matrix units: hipBLASLt (ROCm), cuBLASLt (CUDA; with ZLUDA it runs on hipBLASLt). Vulkan: "SRS has no matrix-unit kernel for Vulkan yet"; OpenCL: "OpenCL has no access to the matrix units" | GFLOPS |
 | FP32 / FP64 multiply-add chain (peak) | long chains of multiply-adds: close to the card's peak | GFLOPS |
-| FP16 multiply-add chain, packed pairs (peak) (4.1) | the same with FP16 numbers worked on in pairs; on Radeon RX 7000 / 9000 about the FP32 speed is expected (measured in the GPU Benchmark on a Radeon RX 9070 XT: about 1.04x) | GFLOPS |
+| FP16 multiply-add chain, packed pairs (peak) (4.1) | the same with FP16 numbers worked on in pairs; on Radeon RX 7000 / 9000 not twice FP32, and how it compares with the column's own FP32 chain depends on the back end and its compiler (on a Radeon RX 9070 XT: 1.06x on Vulkan, 0.9x to 2.8x on the other back ends, whose FP32 chains are slower) | GFLOPS |
 | Video memory copy | copying inside the card's memory | GB/s |
 | Upload / Download | system memory to the card and back | GB/s |
 | Kernel launch round trip | how long an empty piece of work takes to start and finish (lower is better) | µs |
@@ -1400,11 +1400,14 @@ each column's device and driver / runtime version, whether a vendor library was 
 ran** line when a back end's kernels were built or its transfers made in a special way (see
 below), the sizes and the **Build** line. Under a ROCm / HIP or CUDA (ZLUDA) column an **FP16 library** line
 (4.1) says when the vendor library's own kernel files have no matrix-unit kernels for the card (SRS only reads
-the files): then the FP16 vendor-library row runs on the vector units, about as fast as FP32, whatever the size.
+the files): then the FP16 vendor-library row runs on the vector units only, far below the matrix units (on a Radeon RX
+9070 XT 0.8x the FP32 library row at 1024 and 8192, 1.6x at 4096).
 When no column has that line, a note (3.1.1) says that the 1024 x 1024 matrices are too small to keep a big card
 busy, so the vendor library rows can stay well below the card's rated peak (4.1: it no longer says that this is
-the size alone; the large rows show more). When an FP16 multiply-add row ran, a note (4.1) says that it is packed
-pairs and, on Radeon RX 7000 / 9000, why it is about the FP32 speed. Under an OpenCL column whose platform version
+the size alone; the large rows show more; with the large rows it says the libraries *can* come closer to the rated peak
+there: on a Radeon RX 9070 XT the FP16 library and matrix-unit rows were faster at 4096 than at 8192). When an FP16
+multiply-add row ran, a note (4.1) says that it is packed pairs and, on Radeon RX 7000 / 9000, that FP16 is not twice
+FP32 and that its ratio to the column's own FP32 chain depends on the back end. Under an OpenCL column whose platform version
 contains ".dbg" (Arch's ROCm OpenCL says "OpenCL 2.1 AMD-APP.dbg (3686.0)") a **note** line (3.1.1) says that this
 runtime is built with extra checks and that builds without them may be a little faster (not measured).
 

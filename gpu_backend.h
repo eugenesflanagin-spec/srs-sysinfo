@@ -105,9 +105,10 @@ typedef struct {
        check are not included). 0 = not known. The comparison's large-matrix pass reads it to decide whether the next doubling of the
        size may be tried (bench_gpucompare.c: 8 x t x 1.5 <= GPUCMP_PIECE_MAX_S) */
     double (*ref_secs)(gb_ctx *c);
-    /* 4.1, optional (may be NULL): how this back end made its GK_UPLOAD / GK_DOWNLOAD transfers in the comparison, one word for the history
-       line's "xfer=" key: "plain" (blocking read / write from malloc'd memory, 4.0's way), "copy" (a GPU copy from a system-memory buffer),
-       "mapped" (read / write through a mapped, pinned buffer), "fastq" (plain, on the queue without profiling). NULL or "" = not said */
+    /* 4.1, optional (may be NULL): how this back end made its GK_UPLOAD / GK_DOWNLOAD transfers in the comparison, one word: "plain"
+       (blocking read / write from malloc'd memory, 4.0's way) or "copy" (a GPU copy from a system-memory buffer); NULL or "" = not said.
+       NOT CALLED by anything at present: it was meant for a history-line key ("xfer=") that was dropped before 4.1 was released, so the
+       history line has no such key. HIP / CUDA (gpuburn_rt.c) and OpenCL (gpuburn_cl.c) still fill it; kept, unused, for a later use */
     const char *(*xfer)(gb_ctx *c);
 } gb_ops;
 
@@ -224,12 +225,22 @@ int gb_find_by_pci(const gb_info *l, int n, const char *pci);
 #define GB_FMA16_NA_CL_EXT "this OpenCL driver has no FP16 (cl_khr_fp16)"
 #define GB_FMA16_NA_REFUSED_FMT "%s refused the FP16 kernel"          /* "hipRTC", "NVRTC", "the OpenCL compiler", "the CUDA driver" */
 #define GB_FMA16_NA_CUDA_SM "FP16 arithmetic needs compute capability 5.3 or newer"
-/* the note under an FP16 multiply-add row (GPU Benchmark and the comparison; shown only when an FP16 row ran). GB_FP16_NOTE_SAME_RATE when
-   gb_fp16_same_rate() says so, else GB_FP16_NOTE_PACKED */
+/* the note under an FP16 multiply-add row (shown only when an FP16 row ran). GPU Benchmark: GB_FP16_NOTE_SAME_RATE when gb_fp16_same_rate()
+   says so, else GB_FP16_NOTE_PACKED. GPU Compute (4.1 fix round 3, review I-3): GB_FP16_NOTE_CMP_SAME_RATE when gb_fp16_same_rate() says
+   so for a column whose FP16 chain ran, else GB_FP16_NOTE_PACKED. The comparison has a note of its own because the GPU Benchmark's 1.04x
+   is Vulkan's: in GPU Compute the FP32 chain of the other back ends is slower than Vulkan's, so their FP16 chain comes out well above
+   their own FP32 row. Measured on a Radeon RX 9070 XT, three runs of 2026-12-12 (FP16 chain / the same column's FP32 chain): Vulkan
+   1.06-1.07x, ROCm / HIP 0.92-1.42x, CUDA (ZLUDA) 2.39-2.77x, OpenCL (ROCm) 1.32-1.41x, OpenCL (Rusticl) 1.49-1.53x */
 #define GB_FP16_NOTE_PACKED "FP16 multiply-add here works on packed pairs (two FP16 values per instruction)."
 #define GB_FP16_NOTE_SAME_RATE "FP16 multiply-add here works on packed pairs (two FP16 values per instruction). On Radeon RX 7000 and 9000 cards " \
                                "packed FP16 at about the FP32 speed is expected, not a fault (measured on a Radeon RX 9070 XT: about 1.04x); on " \
                                "these cards FP16 is faster mainly through the card's matrix units (GPU Compute's matrix-unit row)."
+#define GB_FP16_NOTE_CMP_SAME_RATE "FP16 multiply-add here works on packed pairs (two FP16 values per instruction). On Radeon RX 7000 and 9000 " \
+                                   "cards packed FP16 is not expected to be twice as fast as FP32. How the FP16 chain compares with a column's " \
+                                   "own FP32 chain depends on the back end and its compiler: a column whose FP32 chain is slower than Vulkan's " \
+                                   "can show its FP16 chain well above it, and that is no fault (measured on a Radeon RX 9070 XT: 1.06x on " \
+                                   "Vulkan, 0.9x to 2.8x on the other back ends). On these cards FP16 is faster mainly through the matrix " \
+                                   "units (the matrix-unit row)."
 /* 1 = an AMD GPU of the RDNA3 / RDNA4 generations, where packed FP16 at about the FP32 speed is expected: the Radeon RX 7000 / 9000
    cards, and also the Radeon graphics built into processors with the same graphics core (GC 11.x / 12.x, e.g. the Radeon 780M /
    890M). Measured only on a Radeon RX 9070 XT (GPU Benchmark, Vulkan: packed FP16 about 1.04x FP32 in five 60 s runs, 1.037 to

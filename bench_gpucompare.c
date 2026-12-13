@@ -589,13 +589,13 @@ static void cmp_render(srs_out *o, void *ctx)
     so_note(o, "* = fastest in the row. (%) = that column's speed compared with Vulkan (above 100% = faster than Vulkan; for the launch round trip, "
                "above 100% = quicker). Own kernel = SRS's plain kernel, the same work on every back end; vendor library = hipBLAS, cuBLAS or CLBlast; "
                "matrix units = hipBLASLt or cuBLASLt, which can use the card's matrix units. Every result is checked; a wrong one is shown as an error.");
-    if (fp16_ran) {   /* 4.1: why FP16 multiply-add is about as fast as FP32 on Radeon RX 7000 / 9000 cards */
+    if (fp16_ran) {   /* 4.1: what packed pairs means, and on Radeon RX 7000 / 9000 why FP16 is not twice FP32 and why it depends on the back end */
         int same = 0;
         for (c = 0; c < r->ncol; c++) {
             const gpucmp_col *k = &r->col[c];
             if (k->shown && k->state[GC_FMA16] == CS_OK && gb_fp16_same_rate(k->info.pci[0] ? gb_rocm_gc_major(gb_rocm_sysfs_root(), k->info.pci) : -1, k->info.device)) same = 1;
         }
-        so_note(o, same ? GB_FP16_NOTE_SAME_RATE : GB_FP16_NOTE_PACKED);
+        so_note(o, same ? GB_FP16_NOTE_CMP_SAME_RATE : GB_FP16_NOTE_PACKED);
     }
     /* 3.1.1 (owner, from a report of 2026-12-03): the FP16 vendor library rows at 1024 x 1024 were far below the card's matrix-unit peak.
        4.1: when the library's own files show it has no matrix-unit kernels for the card, the "FP16 library" line under the column says
@@ -603,7 +603,7 @@ static void cmp_render(srs_out *o, void *ctx)
     if (any_lib && !any_note) {
         char sz[500];
         if (x->large) snprintf(sz, sizeof sz, "The 1024 x 1024 rows are enough to compare the back ends but small for a big graphics card; the "
-                 "large-matrix rows show the same tests at %d x %d, where the vendor libraries usually come closer to the card's rated peak.", x->large, x->large);
+                 "large-matrix rows show the same tests at %d x %d, where the vendor libraries can come closer to the card's rated peak.", x->large, x->large);
         else snprintf(sz, sizeof sz, "Matrix multiply uses %.0f x %.0f matrices: enough to compare the back ends, but too small to keep a big "
                  "graphics card busy, so the vendor library rows can come out well below the card's rated peak. The large-matrix rows (Large "
                  "matrices / --matrix-large) run the same tests at 4096 or 8192.", x->gemm_n, x->gemm_n);

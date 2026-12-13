@@ -126,7 +126,7 @@ run SRS_TEST_GPUCMP_DISCRETE=1 SRS_TEST_GPUCMP_VRAM_MIB=2048 -- --matrix-large a
 has "Auto chose none: 2.0 GiB of video memory is less than 3 GiB" && ok "2 GiB: none" || bad "auto 2G: $(grep Sizes <<<"$OUT")"
 
 echo "== the FP16 library line (made up here; the real one comes from the library's files) replaces the size note"
-LN="rocBLAS has no matrix-unit kernels for gfx1201, so the FP16 vendor-library row runs on the vector units, about as fast as FP32"
+LN="rocBLAS has no matrix-unit kernels for gfx1201, so the FP16 vendor-library row runs on the vector units only, far below what matrix units can do"
 run SRS_TEST_GPUCMP_LIBNOTE="$LN" -- 
 tr '\n' ' ' <<<"$OUT" | tr -s ' ' | grep -qF "FP16 library $LN" && ok "the line is under the ROCm / HIP column" || bad "no FP16 library line: $(grep -i 'library' <<<"$OUT" | head -3)"
 ! has "Matrix multiply uses 64 x 64 matrices" && ok "  ... and the size note is left out" || bad "size note still shown with the library line"

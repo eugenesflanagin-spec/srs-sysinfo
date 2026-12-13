@@ -11,7 +11,8 @@
 #   tools/gpu-isa-check.sh [gfx1201]        exit 0 = all fine, 1 = a check failed, 2 = ROCm's clang not found (nothing checked)
 #
 # NO GPU: no runtime, no device node is opened; the compiler only writes assembly text (--cuda-device-only / -S, -nogpulib). Run it
-# like the other GPU tests anyway inside the sandbox that hides the GPU (the owner's rule for 4.1):  ~/Documents/srs-41/nogpu.sh tools/gpu-isa-check.sh
+# like the other GPU tests anyway, inside a sandbox that hides the GPU: a private mount namespace with /dev/kfd and /dev/dri hidden
+# (for example /dev/null bound over /dev/kfd and an empty tmpfs over /dev/dri), as was done for 4.1.
 # Needs: gcc, /opt/rocm/llvm/bin/clang (or ROCM_CLANG=...), the HIP headers of /opt/rocm (ROCM_PATH=...).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.

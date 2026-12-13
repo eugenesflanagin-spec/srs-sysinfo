@@ -211,7 +211,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         GPU compute (Vulkan): FP32 / FP16 (packed pairs and one at a time) / FP64 / INT32 multiply-add
         (GFLOPS / GIOPS), video memory read / write / copy and upload / download (GB/s), dispatch
         latency (us), every result checked;
-        ~15 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once
+        ~18 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once
   gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]
            [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]
            [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
@@ -3583,6 +3583,7 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | `SRS_TEST_ROCM_ANSWER` | Tests only, with `SRS_TESTING=1`: `allow` or `skip` answers the GUI's ROCm-on-RDNA4 question without a window (4.0) |
 | `SRS_TEST_CUDA_CONF` | Tests only (with `SRS_TESTING=1`): a made-up `ld.so.conf` that replaces `/etc/ld.so.conf` and the system folders in that lookup (`LD_LIBRARY_PATH` still comes first) (3.0) |
 | `SRS_HIP_RTC`, `SRS_CUDA_RTC`, `SRS_HIP_BLAS`, `SRS_CUDA_BLAS`, `SRS_CLBLAST_LIB` | Same, for the runtime compiler (hipRTC / NVRTC), the GEMM library (hipBLAS / cuBLAS) and CLBlast (for tests: `tests/gpu-stub-test.sh` runs against a fake runtime) |
+| `SRS_HIP_BLASLT`, `SRS_CUDA_BLASLT` | Same, for the matrix-unit library of the GPU Compute comparison's "FP16 matrix multiply, vendor library, matrix units" row (hipBLASLt / cuBLASLt; 4.1). A name that does not exist makes that row "not available: hipBLASLt is not installed" (or cuBLASLt) |
 | `SRS_CTK_DRY_RUN=1` | `cuda-toolkit --install` and the GUI's toolkit install show what they would run and run nothing (for tests) |
 | `SRS_CTK_TOOL_DIRS` | Only together with `SRS_CTK_DRY_RUN=1`: look for the package manager, `sudo` and `pkexec` in these folders (colon-separated) instead of `/usr/bin`, `/usr/sbin`, `/bin`, `/sbin` (for tests: fake tools that are never run). Ignored otherwise |
 | `SRS_OS_RELEASE`, `SRS_PCI_SYSFS`, `SRS_CTK_ROUTE`, `SRS_CTK_PACMAN_LOCK` | NVIDIA CUDA toolkit checks: read this file instead of `/etc/os-release`, this folder instead of `/sys/bus/pci/devices` (`SRS_PCI_SYSFS` only with `SRS_TESTING=1`, as everywhere in SRS), this route table instead of `/proc/net/route`, this lock file instead of pacman's `db.lck` (for tests: `tests/cuda-toolkit-test.sh`) |
