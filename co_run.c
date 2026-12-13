@@ -2196,7 +2196,7 @@ void cor_render(srs_out *o, const cor_status *st, const cor_cfg *c)
             snprintf(loads + strlen(loads), sizeof loads - strlen(loads), "%s%s", nl ? ", " : "", cl_name[l]);
             nl++;
         }
-    so_b(o, C_VALUE, "CO Search (4.0)");
+    so_b(o, C_VALUE, "CO Search");
     so_par(o);
     so_t(o, C_LABEL, "Loads  ");
     so_t(o, C_BLACK, loads[0] ? loads : "-");

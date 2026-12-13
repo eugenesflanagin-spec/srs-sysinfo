@@ -1038,7 +1038,7 @@ GtkWidget *ctwc_checks_page(void)
     C.last_npts = -1;
     C.last_status[0] = 0;
     gtk_container_set_border_width(GTK_CONTAINER(box), 12);
-    intro = dim_label("Checks (4.0): four timed CPU checks. Each runs a CPU load, so save your work first. One check at a time, and not beside another SRS load. Nothing here changes a setting.");
+    intro = dim_label("Checks: four timed CPU checks. Each runs a CPU load, so save your work first. One check at a time, and not beside another SRS load. Nothing here changes a setting.");
     gtk_style_context_add_class(gtk_widget_get_style_context(intro), "dim-label");
     gtk_box_pack_start(GTK_BOX(box), intro, FALSE, FALSE, 0);
     /* MNEMONIC-MENU: cpu-tuning-checks, cpu-tuning */

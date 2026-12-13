@@ -74,13 +74,13 @@ static const char *HELP =
     "  co-search [--cores 0,2,3] [--floor N] [--resume | --start-over] [--skip-late-wait] [--ignore-smu-tool]\n"
     "            [--accept-current-co] [--yes]  |  co-search agree [--show | --withdraw]  |  co-search status\n"
     "            |  co-search --check-write CORE\n"
-    "        CO Search (4.0): finds, core by core, how far each Curve Optimizer value can go down and still pass the checked\n"
+    "        CO Search: finds, core by core, how far each Curve Optimizer value can go down and still pass the checked\n"
     "        loads, through SRS's service (srs-burnerd); every value is put back when it ends. Needs the CPU agreement\n"
     "        (co-search agree). Ctrl+C stops it; --resume continues after a crash or a Stop; exit 3 = a safety stop or start values not confirmed back\n"
     "  memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N] [--time-pct P] [--workers N] [--memory-gb G | --per-worker-mb MB]\n"
     "          [--headroom-mb MB] [--stop-on-error] [--no-lock] [--resume] [--skip-late-wait] [--no-redact] [--yes]  |  --list-profiles\n"
     "          |  --import FILE.cfg --print  |  --discard-record [--yes]\n"
-    "        Memory Test (4.0): tests the RAM with software test patterns; Ctrl+C stops it; --resume continues a run a crash cut short;\n"
+    "        Memory Test: tests the RAM with software test patterns; Ctrl+C stops it; --resume continues a run a crash cut short;\n"
     "        exit 0 green, 1 errors found, 3 less certain, 130 stopped, 2 not started\n"
     "  bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]\n"
     "        Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);\n"
@@ -247,7 +247,7 @@ static const char *HELP =
     "  cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]\n"
     "  cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]\n"
     "  cpu mce [--follow]\n"
-    "        CPU views (4.0). status: what can be read on this PC and why not (driver, PM table fields, the CO read, SRS's GPU\n"
+    "        CPU views. status: what can be read on this PC and why not (driver, PM table fields, the CO read, SRS's GPU\n"
     "        service and its CPU abilities, MSR CPUs, ec_sys, the machine-check log); reads no hardware. monitor: the CPU\n"
     "        Monitor's sample every second (never faster: the PM table is read at most once a second) until Ctrl+C; --pm-index\n"
     "        adds raw PM table floats, labelled raw, not interpreted. checks: CPU loads that watch what the CPU does under\n"
@@ -1289,7 +1289,7 @@ static void co_print_start(const cor_cfg *c, const cs_read *co, int floor_eff, c
     }
     for (l = 0; l < CL_N; l++) if (c->loads & (1u << l)) snprintf(cl + strlen(cl), sizeof cl - strlen(cl), "%s%s", k++ ? ", " : "", cl_name[l]);
     co_hours(total, t, sizeof t);
-    printf("CO search (4.0): finds how far each core's Curve Optimizer can go down and still pass the checked loads.\n"
+    printf("CO search: finds how far each core's Curve Optimizer can go down and still pass the checked loads.\n"
            "Loads: %s - one thread per core, its sibling idle (fixed). The first pass goes down 2 at a time from the core's BIOS value to the floor\n"
            "(%d); near the first failure it tests 1 at a time; a value that fails is backed off 2 counts and tested again with the Standard set,\n"
            "never above the core's BIOS value (and never above 0). Then every found value is tested together.\n"
@@ -2501,9 +2501,9 @@ static int cmd_gpu_burn(int argc, char **argv)
         "                SRS Burner's VRAM search sets it to the memory's own critical temperature minus 5 C)\n"
         "  --list        list the devices of each installed back end and exit (starts each runtime;\n"
         "                runs no work on a GPU). On a PC with an RDNA4 card ROCm's HIP and CUDA through ZLUDA\n"
-        "                are not started for the list without --allow-rocm-rdna4 (4.0)\n"
+        "                are not started for the list without --allow-rocm-rdna4\n"
         "  --yes         start without asking\n"
-        "  --allow-rocm-rdna4  carry on with ROCm (HIP and OpenCL) on an RDNA4 card (4.0): it has hung the GPU on the\n"
+        "  --allow-rocm-rdna4  carry on with ROCm (HIP and OpenCL) on an RDNA4 card: it has hung the GPU on the\n"
         "                author's PC before (a full GPU reset: the screen goes black for a moment, video memory is lost), so\n"
         "                without this flag the run is refused (exit 2) and nothing is opened on it; --skip-rocm-rdna4 leaves\n"
         "                ROCm out on that card: another OpenCL platform's entry, or else the Vulkan back end, runs on it (the\n"
@@ -5635,7 +5635,7 @@ static const char *const cpu_usage =
     "       sysreport-search cpu monitor [--once | --count N] [--interval S] [--json | --csv] [--pm-index LIST]\n"
     "       sysreport-search cpu checks boost|stretch|vf|efficiency [--cores LIST] [--secs N] [--yes]\n"
     "       sysreport-search cpu mce [--follow]\n"
-    "  status   what can be read on this PC and why not (4.0): the ryzen_smu driver, the PM table version and which of its fields\n"
+    "  status   what can be read on this PC and why not: the ryzen_smu driver, the PM table version and which of its fields\n"
     "           are read, the Curve Optimizer read, SRS's GPU service and its four CPU abilities, the MSR CPUs it was handed,\n"
     "           ec_sys and the machine-check log. Reads nothing from the hardware itself (no PM table read, no MSR, no EC).\n"
     "  monitor  the CPU Monitor's sample (what holds the CPU back, per-core clocks, voltage, temperature), every second until\n"
@@ -5648,7 +5648,7 @@ static const char *const cpu_usage =
     "           --cores LIST only those cores (\"Core N\"). Another SRS load running refuses it (exit 3); another program's\n"
     "           benchmark asks \"Start anyway?\" (no terminal: exit 3, unless --yes). The table is printed and saved to\n"
     "           ~/.cache/srs/cpu-check-*.txt. Ctrl+C stops it.\n"
-    "  mce      machine-check reports in the kernel log since boot (4.0): counted per core, per bank (unit) and per kind,\n"
+    "  mce      machine-check reports in the kernel log since boot: counted per core, per bank (unit) and per kind,\n"
     "           each in plain words. A wrapped kernel log is completed from the systemd journal (journalctl -k -b 0, 4.0.1).\n"
     "           A log this user cannot read, lost lines and a wrapped log the journal cannot fill are said, never shown as\n"
     "           \"no errors\". --follow keeps reading and prints every new report as it arrives (Ctrl+C ends it)\n"
@@ -5995,7 +5995,7 @@ static int cmd_cpu_status(int argc, char **argv)
         int nf = 0, nc = 0;
         const cpm_field *f = drv && ver ? cpm_fields(ver, &nf) : NULL;
         const cpm_cfield *cf = drv && ver ? cpm_cfields(ver, &nc) : NULL;
-        puts("What SRS can read on this PC (4.0). Nothing is changed and nothing is sent anywhere.\n");
+        puts("What SRS can read on this PC. Nothing is changed and nothing is sent anywhere.\n");
         puts("ryzen_smu driver (the PM table and the Curve Optimizer)");
         if (!dir) printf("  not asked: %s\n", dirwhy);
         else if (!drv) printf("  not available: %s\n", hwhy);
@@ -7884,7 +7884,7 @@ static int cmd_gpu_compare(int argc, char **argv)
         "                8192 on a graphics card of its own with 8 GB or more, 4096 with 3 GB or more, else none. A size is\n"
         "                tried only when a multiply at the size before was quick enough (each piece of GPU work stays under\n"
         "                half a second) and the memory is there; the report says why one was not run\n"
-        "  --allow-rocm-rdna4  carry on with ROCm (HIP and OpenCL) on a PC with an RDNA4 card (4.0): it has hung the GPU on the\n"
+        "  --allow-rocm-rdna4  carry on with ROCm (HIP and OpenCL) on a PC with an RDNA4 card: it has hung the GPU on the\n"
         "                author's PC before (a full GPU reset: the screen goes black for a moment, video memory is lost). Without\n"
         "                this flag (or the next one) the run is refused with exit 2 as soon as ROCm would run on this PC, and\n"
         "                nothing is opened on it (HIP is not even started: the card is told from /sys)\n"

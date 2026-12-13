@@ -2260,7 +2260,7 @@ void s_memory_test(srs_out *o)
         so_tabs(o, tabs, 1);
         if (st.rec_kind == MT_REC_DAMAGED || st.rec_kind == MT_REC_FOREIGN) so_kv(o, "Status", C_ORANGE, st.status);
         else so_kv(o, "Status", C_ORANGE, "Not run yet");
-        so_kv(o, "Run it", C_PURPLE, "Benchmarks & Stress > Memory Test (4.0)");
+        so_kv(o, "Run it", C_PURPLE, "Benchmarks & Stress > Memory Test");
         so_kv(o, "Command line", C_PURPLE, "sysreport-search memtest [--profile quick|light|standard|heavy|extreme|FILE] [--cycles N]");
         so_note(o, "Benchmarks are never started by -save; this section shows the last result.");
         return;
@@ -2957,7 +2957,7 @@ void mtest_render(srs_out *o, const mtest_status *st)
     int cut = st->rec_kind == MT_REC_CRASH || st->rec_kind == MT_REC_ABORTED || st->rec_kind == MT_REC_UNSURE;
     long long per_test[MT_NTESTS] = { 0 }, cyc[MTEST_CYCLES_KEPT];
     so_tabs(o, tabs, 1);
-    so_b(o, C_VALUE, "Memory Test (4.0)");
+    so_b(o, C_VALUE, "Memory Test");
     so_par(o);
     so_par(o);
     /* the header */

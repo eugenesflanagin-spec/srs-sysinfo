@@ -107,6 +107,9 @@ versions.
   docs (was about 15 s); the window's start question counts all 11 tests (it said 10).
 - Upload and download on ROCm OpenCL stay plain read / write: on a quiet PC they measured 98-99 % of Vulkan (2026-12-11), so
   the GPU-copy method Rusticl uses was not switched on for ROCm.
+- Check and tool names no longer carry a "(4.0)" version tag: the CPU Tuning window's title and its Tools-page button, the
+  CO Search and Memory Test reports and questions, the CPU checks' titles and status lines, the notes on the MSR, UMC and EC
+  pages, the help of `co-search`, `memtest`, `cpu` and `--allow-rocm-rdna4`, and SRS's GPU service's status line.
 - `gpu --only` and its help name the new test word `fp16s`. Docs: User Guide 9.17 and 9.19, the CLI reference, the
   `sysreport-search` man page, the glossary (packed maths, matrix units, fallback kernels, hipBLASLt / cuBLASLt) and the
   section reference.

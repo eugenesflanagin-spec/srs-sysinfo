@@ -147,7 +147,7 @@ if lock_ok; then
     out=$(mt --profile "$TMP/mini.srsmt"); rc=$?
     [ $rc = 0 ] && ok "mini profile: exit 0 (no --yes needed in test mode)" || bad "clean-run rc $rc: $out"
     grep -q "^Step 1 of 2:" <<<"$out" && grep -q "^Step 2 of 2:" <<<"$out" && ok "one progress line per step" || bad "progress lines: $out"
-    grep -q "Memory Test (4.0)" <<<"$out" && grep -q "Processor" <<<"$out" && grep -q "Tests " <<<"$out" && ok "the boxes at Start" || bad "no boxes"
+    grep -qx "Memory Test" <<<"$out" && grep -q "Processor" <<<"$out" && grep -q "Tests " <<<"$out" && ok "the boxes at Start" || bad "no boxes"
     f=$(ls "$HOME"/.cache/srs/memtest-*.txt 2>/dev/null | head -1)
     [ -n "$f" ] && grep -q "Verdict" "$f" && grep -q "Report saved to $f" <<<"$out" && ok "the report file exists and is named" || bad "no report file"
 else

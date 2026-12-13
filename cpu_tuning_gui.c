@@ -530,7 +530,7 @@ static GtkWidget *tab_limits(void)
     R.maxclk = ro_row(R.sys_grid, 2, "Highest clock allowed (scaling_max_freq)");
     ro_hideable(R.sys_grid);
     gtk_box_pack_start(GTK_BOX(box), R.sys_grid, FALSE, FALSE, 0);
-    R.fmax = ro_label("Fmax and the PBO scalar are shown with CPU writes (4.0)", 1);
+    R.fmax = ro_label("Fmax and the PBO scalar are shown with CPU writes", 1);
     ro_hideable(R.fmax);
     gtk_box_pack_start(GTK_BOX(box), R.fmax, FALSE, FALSE, 0);
     R.bios = ro_label("Your BIOS keeps the permanent values.", 1);
@@ -580,7 +580,7 @@ static GtkWidget *tab_profiles(void)
     R.pr_boost = ro_row(R.pr_grid, 5, "Boost (cpufreq)");
     R.pr_epp = ro_row(R.pr_grid, 6, "Energy preference (EPP)");
     gtk_box_pack_start(GTK_BOX(box), R.pr_grid, FALSE, FALSE, 0);
-    R.pr_saved = ro_label("Saved profiles arrive with CPU writes (4.0).", 1);
+    R.pr_saved = ro_label("Saved profiles arrive with CPU writes.", 1);
     ro_hideable(R.pr_saved);
     gtk_box_pack_start(GTK_BOX(box), R.pr_saved, FALSE, FALSE, 0);
     ro_apply_hide(CTW_TAB_PROFILES);
@@ -677,7 +677,7 @@ void ctw_open(GtkWindow *parent)
     if (G.win) { gtk_window_present(GTK_WINDOW(G.win)); return; }
     if (testing() && getenv("SRS_TEST_CTW_NO_HOOK")) g_clip = NULL;   /* test: as if gui_gtk.c never installed the hook */
     G.win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(G.win), "SRS - CPU Tuning (4.0)");
+    gtk_window_set_title(GTK_WINDOW(G.win), "SRS - CPU Tuning");
     gtk_window_set_default_size(GTK_WINDOW(G.win), 1000, 720);
     if (parent) gtk_window_set_transient_for(GTK_WINDOW(G.win), parent);
     G.gen = ++g_gen_next;

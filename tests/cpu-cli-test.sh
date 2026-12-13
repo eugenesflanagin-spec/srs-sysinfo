@@ -34,6 +34,9 @@ ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
 has()   { grep -qF -- "$2" <<<"$1" && ok "$3" || { bad "$3"; printf '        wanted: %s\n        got:    %s\n' "$2" "$(head -c 600 <<<"$1")"; }; }
 hasnt() { grep -qF -- "$2" <<<"$1" && { bad "$3"; printf '        did not want: %s\n' "$2"; } || ok "$3"; }
+# hasx / hasntx TEXT LINE WHY: the same for a whole line (a check's title line; a terminal's \r is dropped first)
+hasx()   { tr -d '\r' <<<"$1" | grep -qxF -- "$2" && ok "$3" || { bad "$3"; printf '        wanted the line: %s\n        got:    %s\n' "$2" "$(head -c 600 <<<"$1")"; }; }
+hasntx() { tr -d '\r' <<<"$1" | grep -qxF -- "$2" && { bad "$3"; printf '        did not want the line: %s\n' "$2"; } || ok "$3"; }
 # js TEXT EXPR: a strict-JSON parse (NaN / Infinity refused) and a Python test over d (the expressions are this test's own text, never input)
 js() { python3 -I -c '
 import json, sys
@@ -331,7 +334,7 @@ want 2 "needs --yes when not run in a terminal" -- cpu checks efficiency
 echo "== checks boost --yes --secs 1: the table, saved"
 run cpu checks boost --yes --secs 1
 [ $rc = 0 ] && ok "boost on the 2 x 2 made-up CPU: exit 0" || bad "boost: exit $rc"
-has "$out" "Boost by core count (4.0)" "the table's title"
+hasx "$out" "Boost by core count" "the table's title"
 [ "$(grep -cE '^[12] +[0-9]' <<<"$out")" = 2 ] && ok "a 2-row table (1 and 2 busy cores)" || { bad "the boost rows"; echo "$out"; }
 sv=$(ls "$XDG_CACHE_HOME/srs"/cpu-check-*.txt 2>/dev/null | head -1)
 [ -n "$sv" ] && grep -q "Busy cores" "$sv" && has "$out" "$sv" "saved to ~/.cache/srs/cpu-check-*.txt, and the path is printed" || bad "the saved table"
@@ -345,20 +348,20 @@ out=$(SRS_TEST_CPUSEE_KMSG_EPERM=1 cli cpu checks boost --yes </dev/null 2>&1); 
 has "$out" "Machine checks: not watched for all of the run, so SRS cannot say there were none." "  ... (4.0.1, n5) the run's line says not watched"
 hasnt "$out" "none during the run" "  ... and never \"none\""
 out=$(cli cpu checks stretch --yes </dev/null 2>&1); rc=$?
-[ $rc != 2 ] && has "$out" "Clock stretch & frequency (4.0)" "stretch: the table is printed (clk_req = 317+i is mapped at C-1, so the request is read)" && hasnt "$out" "not available in 4.0" "  ... and it no longer says \"not available in 4.0\"" \
+[ $rc != 2 ] && hasx "$out" "Clock stretch & frequency" "stretch: the table is printed (clk_req = 317+i is mapped at C-1, so the request is read)" && hasnt "$out" "not available in 4.0" "  ... and it no longer says \"not available in 4.0\"" \
     || { bad "stretch: exit $rc"; echo "$out" | tail -12; }
 has "$out" "One core at a time, best-ranked core first (the CPPC order" "  ... (4.0.1, n6) it says the cores come best-ranked first"
 has "$out" "Machine checks: none during the run." "  ... (4.0.1, n5) and that there were no machine checks (an empty made-up log)"
 out=$(SRS_TEST_CPUSEE_EFF_LAX=1 cli cpu checks efficiency --yes </dev/null 2>&1); rc=$?
-[ $rc = 0 ] && has "$out" "Efficiency (4.0)" "efficiency with no hook: PPT is confirmed at C-1, so it runs, exit 0 with a score" || { bad "efficiency without the hook: exit $rc"; echo "$out" | tail -12; }
+[ $rc = 0 ] && hasx "$out" "Efficiency" "efficiency with no hook: PPT is confirmed at C-1, so it runs, exit 0 with a score" || { bad "efficiency without the hook: exit $rc"; echo "$out" | tail -12; }
 has "$out" "Machine checks: none during the run." "  ... (4.0.1, n5) the Efficiency result says \"Machine checks: none during the run.\""
 hasnt "$out" "confirmed at the owner's check (C-1)" "  ... and no C-1 refusal words"
 out=$(cli cpu checks vf --yes </dev/null 2>&1); rc=$?
-[ $rc = 0 ] && has "$out" "V/F picture (4.0)" "vf: runs, exit 0" || { bad "vf: exit $rc"; echo "$out" | tail -12; }
+[ $rc = 0 ] && hasx "$out" "V/F picture" "vf: runs, exit 0" || { bad "vf: exit $rc"; echo "$out" | tail -12; }
 has "$out" "Machine checks: none during the run." "  ... (4.0.1, owner note n5) the V/F result says \"Machine checks: none during the run.\""
 echo "== eCLK 104: the PM clock is 100 MHz based (C-1), so it is scaled and the result is firm (exit 0)"
 out=$(SRS_BASE_CLOCK_MHZ=104 cli cpu checks vf --yes </dev/null 2>&1); rc=$?
-[ $rc = 0 ] && has "$out" "V/F picture (4.0)" "vf at eCLK 104: exit 0, a table" || { bad "vf at eCLK 104: exit $rc (want 0)"; echo "$out" | tail -6; }
+[ $rc = 0 ] && hasx "$out" "V/F picture" "vf at eCLK 104: exit 0, a table" || { bad "vf at eCLK 104: exit $rc (want 0)"; echo "$out" | tail -6; }
 hasnt "$out" "unconfirmed" "  ... no \"unconfirmed\" basis words (the basis is decided)"
 out=$(SRS_BASE_CLOCK_MHZ=104 SRS_TEST_CPUSEE_EFF_LAX=1 cli cpu checks efficiency --yes </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && ok "efficiency at eCLK 104: exit 0" || { bad "efficiency at eCLK 104: exit $rc (want 0)"; echo "$out" | tail -6; }
@@ -381,7 +384,7 @@ release() { [ -n "$K" ] && { kill "$K" 2>/dev/null; wait "$K" 2>/dev/null; }; K=
 holdflock core-cycler.lock
 run cpu checks boost --yes
 [ $rc = 3 ] && has "$out" "Core Cycler" "core-cycler.lock held by another process: exit 3, names the Core Cycler" || { bad "core-cycler.lock: exit $rc"; echo "$out"; }
-hasnt "$out" "Boost by core count (4.0)" "  ... no table, nothing ran"
+hasntx "$out" "Boost by core count" "  ... no table, nothing ran"
 release
 holdflock cpu-check.lock
 run cpu checks boost --yes
@@ -394,7 +397,7 @@ run cpu checks boost
 [ $rc = 3 ] && has "$out" "another SRS benchmark (Crypto Benchmark" "bench.lock held, no terminal, no --yes: exit 3 with the Ask words (not 2: the gate is looked at first)" || { bad "bench.lock, no --yes: exit $rc"; echo "$out"; }
 hasnt "$out" "needs --yes" "  ... not the \"needs --yes\" words"
 run cpu checks boost --yes --secs 1
-[ $rc = 0 ] && has "$out" "Boost by core count (4.0)" "bench.lock held and --yes: it starts (asked = 1), exit 0" || { bad "bench.lock with --yes: exit $rc"; echo "$out" | head; }
+[ $rc = 0 ] && hasx "$out" "Boost by core count" "bench.lock held and --yes: it starts (asked = 1), exit 0" || { bad "bench.lock with --yes: exit $rc"; echo "$out" | head; }
 has "$out" "another SRS benchmark" "  ... and the other load is named first"
 release; rm -f "$SRS_TEST_BENCH_LOCK"
 
@@ -430,7 +433,7 @@ out=$(pty n "$PYENV" "$BIN" cpu checks boost 2>&1); rc=$?
 has "$out" "about" "  ... with its length (\"about N minutes\")"
 [ ! -e "$REC" ] && nosaved && ok "  ... and nothing ran" || bad "answering No ran a check"
 out=$(pty y "$PYENV" "$BIN" cpu checks boost --secs 1 2>&1); rc=$?
-[ $rc = 0 ] && has "$out" "Boost by core count (4.0)" "answering y: it runs, exit 0" || { bad "answering y: exit $rc"; echo "$out" | tail -8; }
+[ $rc = 0 ] && hasx "$out" "Boost by core count" "answering y: it runs, exit 0" || { bad "answering y: exit $rc"; echo "$out" | tail -8; }
 sleep 600 & K=$!
 echo "$K Crypto Benchmark" >|"$SRS_TEST_BENCH_LOCK"
 rm -f "$REC"

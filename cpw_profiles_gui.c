@@ -1,6 +1,6 @@
 /* cpw_profiles_gui.c - the CPU Tuning window's Profiles page, chain D's controls (SRS 4.0 "CPU writes", Task 15); see cpw_gui.h.
  *
- * Packed into chain C's Profiles tab under C's "Values in effect now" list (C's "Saved profiles arrive with CPU writes (4.0)." line is
+ * Packed into chain C's Profiles tab under C's "Values in effect now" list (C's "Saved profiles arrive with CPU writes." line is
  * hidden by ctw_ro_hide, M9). The saved CPU profiles (cpu_profile.h, ~/.config/srs/cpu-profiles/NAME.srscpu) in a list, and:
  *
  *   Save current... / Save BIOS values...   the values now, or the start values (the open session's; with no live change in effect, the

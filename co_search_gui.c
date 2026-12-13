@@ -746,7 +746,7 @@ static int start_dialog(int resume, const cor_cfg *c, const probe_t *p, int over
     if (tools) { labs[0] = lab_smu[0]; labs[1] = lab_smu[1]; }
     else { labs[0] = lab_go[0]; labs[1] = resume ? lab_go[2] : lab_go[1]; }
     d = dlg_new(resume ? "Resume the CO search" : "Start the CO search", &box, labs, resp, 2, 1);
-    dlg_text(box, resume ? "Resume the CO search (4.0)?" : "Start the CO search (4.0)?", 1);
+    dlg_text(box, resume ? "Resume the CO search?" : "Start the CO search?", 1);
     dlg_text(box, resume ? "It goes on with the search that was cut short: the cores it finished keep their values, and the step that was cut short is tested again."
                          : "It finds how far each core's Curve Optimizer (CO) can go down and still pass the checked loads, one core at a time.", 0);
     if (over)
