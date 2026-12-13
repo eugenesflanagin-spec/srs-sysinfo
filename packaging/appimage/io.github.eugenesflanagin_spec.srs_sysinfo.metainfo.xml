@@ -83,6 +83,24 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="4.1.0" date="2026-12-13">
+      <description>
+        <p>New: the GPU Benchmark's FP16 test is named for what it always measured, packed pairs, and a second FP16
+        test works on one value at a time. A note explains the FP16 result: on Radeon RX 7000 and 9000 cards packed
+        FP16 at about the FP32 speed is expected, not a fault (measured on a Radeon RX 9070 XT: about 1.04x). GPU
+        Compute adds an FP16 matrix multiply through the card's matrix units (hipBLASLt / cuBLASLt), a packed FP16
+        multiply-add row on every back end, a line that says when the FP16 vendor library has no matrix-unit kernels
+        for the card (read from the library's own files), and optional large matrices (4096, 8192 or Auto, off by
+        default) that grow only while each piece of GPU work stays under half a second. FP16 results stay exactly
+        checkable up to 8192 x 8192. Fixed: GPU Compute's OpenCL line no longer shows a stray space on Rusticl.</p>
+        <p>Tested on one PC: automated tests on a fake GPU runtime and Mesa's software Vulkan driver, and the GPU
+        Benchmark and GPU Compute on a real Radeon RX 9070 XT (overclocked and undervolted) with Vulkan, ROCm / HIP,
+        CUDA through ZLUDA and OpenCL. Known limits: on that card OpenCL (Rusticl) once showed a wrong result in its
+        own FP32 matrix multiply (cause not known), and long GPU runs hung the card several times, also with builds
+        from before 4.1. If that happens, go back to the card's stock settings first; a shorter time per test hung
+        less often there, but did not rule a hang out.</p>
+      </description>
+    </release>
     <release version="4.0.1" date="2026-12-12">
       <description>
         <p>Fixed: the CPU agreement window (and the GPU tuning agreement) was taller than a 1080-pixel screen and could

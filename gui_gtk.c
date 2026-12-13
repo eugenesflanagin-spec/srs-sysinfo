@@ -4427,12 +4427,12 @@ static void on_bench_run(GtkWidget *x, gpointer data)
         gtk_window_set_title(GTK_WINDOW(d), "GPU Benchmark");
         gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d),
             "It runs short compute kernels and memory copies on %s through Vulkan for about %.0f seconds "
-            "(10 tests, %.1f s of GPU time each, in pieces of about 25 ms so the desktop stays usable). "
+            "(%d tests, %.1f s of GPU time each, in pieces of about 25 ms so the desktop stays usable). "
             "The GPU works at full load while a test runs, so it gets warm and the fans may speed up.\n\n"
             "An unstable GPU overclock or undervolt can crash the PC or the display driver under this load. "
             "SRS never changes clocks, voltages or fans. Stop ends the run at once.\n\n"
             "For accurate results close games and other GPU programs, and do not run another benchmark at the same time.",
-            dv[k].name, 10 * secs * 1.5 + 2, secs);
+            dv[k].name, GT_N * secs * 1.5 + 2, GT_N, secs);   /* the window runs every test (GT_N; 11 since 4.1's fp16s) */
         ok = bench_test_yes() || gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_YES;
         gtk_widget_destroy(d);
         if (!ok || w->running || g_bench_busy || burn_active()) return;
@@ -5107,7 +5107,7 @@ static void build_bench(swin *w, GtkWidget *vb)
     w->bm_status = lbl(w->sub == BK_STORAGE ? "Not run - press Run" :
                        w->sub == BK_OSLAT ? "Not run - press Run (asks first; one or two CPUs busy for about 6 seconds)" :
                        w->sub == BK_NET ? "Not run - press Run (asks first; the internet test asks separately)" :
-                       w->sub == BK_GPU ? "Not run - press Run (asks first; the GPU works at full load for about 15 seconds)" :
+                       w->sub == BK_GPU ? "Not run - press Run (asks first; the GPU works at full load for about 18 seconds)" :
                        w->sub == BK_GPUCOMPARE ? "Not run - press Run (asks first; full GPU load, about 25 seconds per back end, more with large matrices)" :
                        "Not run - press Run (asks first; the CPUs will be busy while it runs)");
     /* 4.0 (fix round 5, M-7): a long status (the whole ROCm-on-RDNA4 refusal is about 1100 bytes) wraps instead of widening the window */
@@ -8728,7 +8728,7 @@ static GtkWidget *build_cat_page(int cat)
             grid_add3(fb, launcher("GPU Benchmark", "How fast the graphics card computes (FP32, FP16, FP64 and whole-number multiply-add), "
                 "how fast its video memory reads, writes and copies, how fast data moves to and from it, and how quickly it answers. "
                 "Uses Vulkan; every result is checked.",
-                "The GPU works at full load for about 15 seconds. Asks before it starts. Needs a Vulkan driver.",
+                "The GPU works at full load for about 18 seconds. Asks before it starts. Needs a Vulkan driver.",
                 "GPU Benc_hmark...", "gpubench", "Open the GPU Benchmark window. Nothing runs until you press Run and confirm."));
             grid_add3(fb, launcher("GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL", "Runs the same GPU work through every compute back end "
                 "you have installed, on the same graphics card, side by side: SRS's own kernel and the vendor's library (hipBLAS, cuBLAS, "

@@ -10,6 +10,9 @@ GPU Benchmark and the Vulkan back end (4.1): FP16 packed pairs and one value at 
   Radeon RX 7000 and 9000 cards packed FP16 at about the FP32 speed is expected, not a fault (measured on a Radeon RX 9070 XT: about
   1.04x); on these cards FP16 is faster mainly through the card's matrix units (GPU Compute's matrix-unit row)." On other cards
   only the first sentence. SRS tells the card family from the card's graphics-core version in /sys (read only), or from its name.
+- **The time it names is about 18 s at the defaults** (11 tests x 1 s x 1.5 + 2 s), in the command line's help, the window's
+  status line and launcher, and the docs; they said about 15 s, from before the 11th test. The window's start question now
+  counts all 11 tests (it said 10 and worked out 17 s).
 
 ### Added
 

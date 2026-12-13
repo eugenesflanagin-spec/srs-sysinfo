@@ -211,7 +211,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         GPU compute (Vulkan): FP32 / FP16 (packed pairs and one at a time) / FP64 / INT32 multiply-add
         (GFLOPS / GIOPS), video memory read / write / copy and upload / download (GB/s), dispatch
         latency (us), every result checked;
-        ~15 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once
+        ~18 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once
   gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]
            [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]
            [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
@@ -360,7 +360,7 @@ runs the network items or Ping.
 ### `--version`
 
 ```
-sysreport-search 4.0.1 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+sysreport-search 4.1.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
 Independent project, not affiliated with SIV or its author.
@@ -434,7 +434,7 @@ sysreport-search '-save=[all]=my-own-copy.txt' --no-redact   # everything, for y
 Output starts with a header and then each item:
 
 ```
-srs-gui - System Report Search V4.0.1 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
+srs-gui - System Report Search V4.1.0 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
 Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and machine IDs. To keep them: add --no-redact to the -save command, or untick Menu > Options > Redact identifiers in the window.
 
 [cpuid]  [hardware]
@@ -731,7 +731,7 @@ The JSON object (one line; shown wrapped here, with example values):
  "limits":{"voltage_floor_mv":-110,"voltage_floor_source":"default","suggest_floor_mv":-110,
            "sclk_ceiling_mhz":1000,"sclk_ceiling_source":"default","sclk_suggested_cap_mhz":500},
  "nvidia":null,
- "service":{"installed":true,"program":"/usr/lib/srs/srs-burnerd","state":"running","version":"4.0.1","build":"4.0.1",
+ "service":{"installed":true,"program":"/usr/lib/srs/srs-burnerd","state":"running","version":"4.1.0","build":"4.1.0",
             "mode":"read-only","protocol":"1.9","message":null,"code":null,"test_build":false,"serves_this_card":true,
             "missing_capabilities":[]},
  "lact":{"running":true,"active_profile":"123",
@@ -3583,6 +3583,7 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | `SRS_TEST_ROCM_ANSWER` | Tests only, with `SRS_TESTING=1`: `allow` or `skip` answers the GUI's ROCm-on-RDNA4 question without a window (4.0) |
 | `SRS_TEST_CUDA_CONF` | Tests only (with `SRS_TESTING=1`): a made-up `ld.so.conf` that replaces `/etc/ld.so.conf` and the system folders in that lookup (`LD_LIBRARY_PATH` still comes first) (3.0) |
 | `SRS_HIP_RTC`, `SRS_CUDA_RTC`, `SRS_HIP_BLAS`, `SRS_CUDA_BLAS`, `SRS_CLBLAST_LIB` | Same, for the runtime compiler (hipRTC / NVRTC), the GEMM library (hipBLAS / cuBLAS) and CLBlast (for tests: `tests/gpu-stub-test.sh` runs against a fake runtime) |
+| `SRS_HIP_BLASLT`, `SRS_CUDA_BLASLT` | Same, for the matrix-unit library of the GPU Compute comparison's "FP16 matrix multiply, vendor library, matrix units" row (hipBLASLt / cuBLASLt; 4.1). A name that does not exist makes that row "not available: hipBLASLt is not installed" (or cuBLASLt) |
 | `SRS_CTK_DRY_RUN=1` | `cuda-toolkit --install` and the GUI's toolkit install show what they would run and run nothing (for tests) |
 | `SRS_CTK_TOOL_DIRS` | Only together with `SRS_CTK_DRY_RUN=1`: look for the package manager, `sudo` and `pkexec` in these folders (colon-separated) instead of `/usr/bin`, `/usr/sbin`, `/bin`, `/sbin` (for tests: fake tools that are never run). Ignored otherwise |
 | `SRS_OS_RELEASE`, `SRS_PCI_SYSFS`, `SRS_CTK_ROUTE`, `SRS_CTK_PACMAN_LOCK` | NVIDIA CUDA toolkit checks: read this file instead of `/etc/os-release`, this folder instead of `/sys/bus/pci/devices` (`SRS_PCI_SYSFS` only with `SRS_TESTING=1`, as everywhere in SRS), this route table instead of `/proc/net/route`, this lock file instead of pacman's `db.lck` (for tests: `tests/cuda-toolkit-test.sh`) |

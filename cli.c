@@ -132,7 +132,7 @@ static const char *HELP =
     "        GPU compute (Vulkan): FP32 / FP16 (packed pairs and one at a time) / FP64 / INT32 multiply-add\n"
     "        (GFLOPS / GIOPS), video memory read / write / copy and upload / download (GB/s), dispatch\n"
     "        latency (us), every result checked;\n"
-    "        ~15 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once\n"
+    "        ~18 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once\n"
     "  gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]\n"
     "           [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]\n"
     "           [--json-live] [--watch-kernel] [--allow-rocm-rdna4 | --skip-rocm-rdna4]\n"

@@ -197,7 +197,7 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     pairs, as it always was, and one value at a time, with a note that packed FP16 at about the FP32 speed is expected on
     Radeon RX 7000 / 9000 - measured about 1.04x on an RX 9070 XT),
     video memory read / write / copy and upload / download (GB/s), dispatch latency (µs); every
-    result checked; Vulkan loaded at run time (optional); about 15 s at full GPU load.
+    result checked; Vulkan loaded at run time (optional); about 18 s at full GPU load.
   - **GPU Burnin** (in Stress & Burnin) - repeated large matrix multiplications at full GPU load through Vulkan, ROCm /
     HIP, CUDA (or ZLUDA) or OpenCL, compute errors counted (0 = PASS), live temperature / power /
     clock / fan; stops by itself at the temperature limit (default 100 °C) or on a driver error;
