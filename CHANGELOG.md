@@ -4,6 +4,148 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## 4.1.0 - 2026-12-13
+
+SRS 4.1 is about the GPU compute tests and one question: **why is FP16 not faster than FP32 on my Radeon?** SRS's FP16
+multiply-add test has always worked on **pairs** of FP16 numbers ("packed"); the GPU Benchmark now says so and adds the same
+test one value at a time. On Radeon RX 7000 and 9000 cards packed FP16 at about the FP32 speed is expected, not a fault (on
+the owner's Radeon RX 9070 XT the GPU Benchmark measured about 1.04x in five runs); on these cards FP16 is faster mainly through
+the card's **matrix units**, which GPU Compute now reaches through hipBLASLt / cuBLASLt. GPU Compute also says when the FP16
+vendor library has no matrix-unit kernels for the card (from the library's own files), and can run its matrix rows at 4096 or
+8192 (off by default). Nothing here changes a service, an agreement or a setting of the card or the CPU.
+
+What was tested, and where. Everything below was built and tested with SRS's automated tests on a fake GPU runtime and on
+Mesa's software Vulkan driver (lavapipe), with the real graphics card hidden from the tests: the new rows on every back end,
+the large-matrix rows with their time and memory checks, the library-file scan on made-up library folders, the FP16 bound of
+the test pattern up to 8192, and the window handing the Large matrices choice to its test process. The packed and one-value
+shaders were checked in the driver's machine code with a stand-in for the card. On the owner's PC (Ryzen 7 7800X3D, ASUS X870,
+Radeon RX 9070 XT with the owner's everyday overclock and undervolt, so not stock numbers) a 4.1 test build ran the GPU
+Benchmark and GPU Compute with all five back ends (Vulkan, ROCm / HIP, CUDA through ZLUDA 7-preview.23, OpenCL on ROCm and on
+Rusticl): every new row ran without a crash, the matrix units gave about 148 TFLOPS at 4096 x 4096, and 8192 x 8192 ran with the
+half-second check leaving out the cells that would have taken too long. **Not checked on real hardware:** a GPU Compute run
+with Large = Auto to its end, the last text fixes (the OpenCL software line without the stray space, the text of a large cell
+left out for time), any other graphics card (and any NVIDIA or Intel card), other ROCm, CUDA, ZLUDA and OpenCL versions.
+
+### Added
+
+- **GPU Benchmark: "FP16 multiply-add (one value at a time)"** (test word `fp16s`, shown right after the packed row): the same
+  FP16 work without pairs, one FP16 value per instruction, so you can see what pairs gain on your card. Checked beforehand in
+  the machine code that the Radeon Vulkan driver (RADV, Mesa 27.0-devel) makes for an RX 9070 XT (gfx1201), without the card:
+  the packed test uses the packed instruction (`v_pk_fma_f16`) and the new one really stays one value at a time
+  (`v_fma_f16`). `--only fp16s` runs it alone; the old test words keep their meaning. On the RX 9070 XT it measured 0.95x the
+  packed row: on that card the pairs gain little.
+- **GPU Compute: "FP16 matrix multiply, vendor library, matrix units"**: the FP16 multiply through the library made for the
+  card's matrix units - hipBLASLt on ROCm / HIP, cuBLASLt on CUDA (ZLUDA's cuBLASLt runs on hipBLASLt). FP16 in and out,
+  adding up in FP32, every result checked. The library is loaded only when this row runs - after the ROCm-on-RDNA4 question on
+  such a PC, never before it, never for the device list. Without the library: "not available: hipBLASLt is not installed" (or
+  cuBLASLt); when it offers nothing for the card: "not available: hipBLASLt has no algorithm for this FP16 matrix multiply on
+  this card". Vulkan says "not available: SRS has no matrix-unit kernel for Vulkan yet", OpenCL "not available: OpenCL has no
+  access to the matrix units".
+- **GPU Compute: "FP16 multiply-add chain, packed pairs (peak)"** on every back end, between the FP32 and FP64 chains (Vulkan
+  had the shader already). A small program of its own, so a driver or compiler without FP16 costs only this cell, which says
+  why ("this OpenCL driver has no FP16 (cl_khr_fp16)", "hipRTC refused the FP16 kernel (...)", "FP16 arithmetic needs compute
+  capability 5.3 or newer (this one: 5.0)"). On CUDA SRS's own FP16 code is built in (sm_53; NVIDIA's runtime compiler is never
+  used for it). A note under the table, its own and not the GPU Benchmark's, says that on Radeon RX 7000 / 9000 packed FP16 is
+  not expected to be twice FP32, and that how the FP16 chain compares with a column's own FP32 chain depends on the back end
+  and its compiler: a column whose FP32 chain is slower than Vulkan's can show its FP16 chain well above it, and that is no
+  fault (on the RX 9070 XT: 1.06x on Vulkan, 0.9x to 2.8x on the other back ends). Checked without a GPU: the HIP and OpenCL
+  code uses the packed instruction on gfx1201 and gfx1100, the built-in CUDA code the packed `fma.rn.f16x2`.
+- **An "FP16 library" line under a ROCm / HIP or CUDA (ZLUDA) column** when the FP16 vendor library has no matrix-unit kernels
+  for the card, for example "rocBLAS has no matrix-unit kernels for gfx1201 (only generic fallback kernels), so the FP16
+  vendor-library row runs on the vector units only, far below what matrix units can do; hipBLASLt has them (see the
+  matrix-unit row)". SRS reads only the names of rocBLAS's kernel files and the kernel names listed in them - no GPU, no GPU
+  library loaded for it; the card's id is the one ROCm itself uses, from the kernel's KFD topology in /sys - and writes the line
+  only when every FP16 file for the card is one of rocBLAS's generic "fallback" files and none of their kernels uses the matrix
+  units; otherwise nothing is said. On the owner's PC (rocBLAS 10.2 and hipBLASLt 10.2 as Arch packages them): 91 FP16 kernels
+  for gfx1201, none with matrix units; hipBLASLt has 4,363 matrix-unit FP16 kernels for gfx1201. The line claims no fixed
+  FP16 / FP32 ratio: on the RX 9070 XT that row measured 0.8x the FP32 library row at 1024 and 8192 and 1.6x at 4096.
+- **Large matrices in GPU Compute (optional; off by default, so results stay comparable).** Window: a **Large matrices**
+  drop-down next to Seconds per test (Off, 4096, 8192, Auto (by video memory); remembered as `GPU Compare Large Matrices` in
+  SRSDEF.ini). Command line: `gpu-compare --matrix-large off|4096|8192|auto`. Five rows run after the 1024 rows in each column -
+  FP32 own kernel, FP32 vendor library, FP16 own kernel, FP16 vendor library, FP16 matrix units - titled with the size that ran;
+  FP64 stays at 1024. Auto: 8192 on a graphics card of its own with 8 GB or more, 4096 with 3 GB or more, else none (the Sizes
+  line says what it chose and why). The size climbs one doubling at a time, and the next size is tried only when 8 x the time
+  of one multiply at the size before x 1.5 stays under half a second - so no piece of GPU work gets near the 5-second "GPU
+  hung" watchdog, which is not changed - and only when about 6 matrices + 256 MiB fit in half the video memory and twice the
+  system memory needed is free (8192 is not tried when the video memory is not known). The Vulkan column checks the free video
+  memory and times its first multiply at the size once more itself. A cell left out says "not available: not run at ..." with
+  the reason. The question before the run counts the large rows in its time. On the RX 9070 XT the FP16 vendor-library and
+  matrix-unit rows were faster at 4096 than at 8192 (matrix units about 148 against 103 TFLOPS), which Auto picks on that card,
+  so the note there says the libraries "can" come closer to the card's rated peak at the large size.
+- **History.** The comparison's line in `bench-history.tsv` also records `fma16`, `gemm16lib` and `gemm16mx` per column, and
+  with large matrices `large=N` (`large=auto:N`) in the settings and `large N: gemm32 ..., gemm32lib ..., gemm16 ...,
+  gemm16lib ..., gemm16mx ...` per column; the GPU Benchmark's line gains `fp16s`. Older lines have none of these keys.
+- For developers: `tools/gpu-isa-check.sh [gfx1201]` compiles SRS's own HIP and OpenCL kernel text offline with ROCm's clang
+  (no GPU, no runtime) and checks that the FP16 chain is packed; `make cuda-ptx` also writes the FP16 module (sm_53) and
+  refuses one that is not packed; `tools/vk-isa-dump.c` shows the Vulkan driver's machine code of SRS's shaders without
+  running them (it refuses to start unless Mesa's drm-shim stands in for the card, or `--real-device` is given; not built by
+  default).
+
+### Changed
+
+- **The GPU Benchmark's FP16 row is now called "FP16 multiply-add (packed pairs)"**: the same test as before (the shader, the
+  test word `fp16` and the history id are unchanged, so older results still compare). On a Radeon RX 7000 or 9000 card (and
+  Radeon graphics with the same graphics core built into a processor) a note under the result says that packed FP16 at about
+  the FP32 speed is expected, not a fault (measured on a Radeon RX 9070 XT: about 1.04x), and that FP16 is faster mainly
+  through the matrix units; on other cards only that the test works on packed pairs. SRS tells the card family from its
+  graphics-core version in /sys (read only), or from its name.
+- **FP16 matrices are no longer capped at 2048 x 2048** (Vulkan and the vendor libraries on ROCm / HIP, CUDA and OpenCL): up
+  to 8192 for the large rows. Every back end builds its test matrices from one shared pattern (the old one up to 4096, so a
+  1024 result is the same work as before; a sparser one above) that keeps every FP16 result exact. GPU Burnin (FP32 and FP64
+  only) runs the same work as before.
+- **The note on the 1024 x 1024 size no longer says "That is the small size, not a fault".** It now says that the size is too
+  small to keep a big card busy, so the vendor library rows can stay below the card's rated peak, and points at the large rows;
+  it is left out when a column has the "FP16 library" line (then the library, not the size, keeps the FP16 vendor-library row
+  far below the matrix units).
+- GPU Compute's report: the first column is as wide as the longest row title shown; a large cell's percentage of Vulkan is shown
+  only when both ran at the same size. The time in the question before a run counts the two new rows (about 25 s per back end
+  at the defaults, was 20).
+- The GPU Benchmark's time is given as about 18 s at the defaults (11 tests x 1 s x 1.5 + 2 s) in the help, the window and the
+  docs (was about 15 s); the window's start question counts all 11 tests (it said 10).
+- Upload and download on ROCm OpenCL stay plain read / write: on a quiet PC they measured 98-99 % of Vulkan (2026-12-11), so
+  the GPU-copy method Rusticl uses was not switched on for ROCm.
+- `gpu --only` and its help name the new test word `fp16s`. Docs: User Guide 9.17 and 9.19, the CLI reference, the
+  `sysreport-search` man page, the glossary (packed maths, matrix units, fallback kernels, hipBLASLt / cuBLASLt) and the
+  section reference.
+
+### Fixed
+
+- **The OpenCL software line no longer shows a stray space.** Mesa's Rusticl gives its platform version with a space at the
+  end, so GPU Compute's report read "OpenCL 3.1 ; driver ...". SRS now cuts spaces from both ends of every OpenCL platform
+  and device name and version it reads (also in `gpu-burn --list`).
+
+### Known limits
+
+- **One card.** Everything on real hardware ran on one Radeon RX 9070 XT with the owner's everyday overclock and undervolt.
+  The FP16 notes rest on that card; other Radeon RX 7000 / 9000 cards and Radeon graphics built into processors with the same
+  graphics core were not measured.
+- **hipBLASLt on an RDNA4 card is new ROCm work.** ROCm compute has hung the RX 9070 XT before; the matrix-unit row runs only
+  after **Carry on anyway** at the ROCm-on-RDNA4 question, like every other ROCm row.
+- **Vulkan has no matrix-unit row yet**, and OpenCL has no way to the matrix units.
+- **ZLUDA's support of cuBLASLt and of FP16 maths** is not known for every ZLUDA build. A missing library or function, or one
+  that says "not supported", makes that cell "not available". A crash inside ZLUDA in one of these rows ends the comparison
+  (ZLUDA 7-preview.23 did not crash); the window names the step, and only a crash while a back end starts is retried, in the
+  window, without that back end.
+- **OpenCL (Rusticl): "FP32 matrix multiply, own kernel" showed WRONG RESULT once**, in 1 of the 3 GPU Compute runs with the 4.1
+  test build (2026-12-12). In the 9 runs since 2026-12-01 with earlier builds in which the Rusticl column finished, that row was
+  always right, and every other back end runs the same kernel and was always right. The cause is not known: no change in 4.1 to
+  that multiply or its check was found, but one wrong result cannot tell a change in 4.1 from a driver fault (a suspect: Mesa's
+  Rusticl driver and the order between the multiply and SRS's check of its result). SRS shows it as an error, as it should.
+- **Long runs hung the graphics card on the test PC.** With 60 s per test, five runs since 2026-12-02 ended with the graphics
+  driver resetting the card (the screen goes black for a moment and what is in video memory is lost): three GPU Benchmark
+  runs, in its memory tests (copy, read, download), and two GPU Compute runs, in a ROCm column. Three of the five ran on builds
+  from before 4.1, so the hangs did not start with 4.1. The card was overclocked and undervolted at the time; the three GPU
+  Compute runs with 20 s per test on 2026-12-12 were clean. If a run hangs your card, use a shorter time per test and the
+  card's stock settings.
+
+### Credits
+
+- Facts only, no code copied: the hipBLASLt / cuBLASLt public APIs (the installed headers); rocBLAS's and hipBLASLt's kernel
+  file names as installed (read, not copied); ZLUDA's public source (v7-preview.23: the cuBLASLt type values and the compute
+  capability 8.5 it reports by default). Full list: CREDITS.md.
+
+The detailed notes of each part are in `changes/4.1/`.
+
 ## 4.0.1 - 2026-12-12
 
 Fixes the CPU agreement window, which was too tall for a 1080-pixel screen (the known limit of 4.0.0), and makes six screens
