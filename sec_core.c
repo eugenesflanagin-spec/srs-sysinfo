@@ -58,11 +58,11 @@ static void rx_add(const char *v)
     if (l < 5) return;
     for (i = 0; i < l; i++) { digits += isdigit((unsigned char)b[i]) != 0; if (b[i] != b[0]) same = 0; }
     if (same || (digits == l && l < 8)) return;
-    {   /* zero-padded small numbers ("0000000000000001", "000000001537") are placeholder serials that cheap USB chips report,
+    {   /* long zero-padded small numbers ("0000000000000001", "000000001537") are placeholder serials that cheap USB chips report,
            not identifiers; masking them would blank the same digits in register values, counters and dumps */
         size_t z = 0;
         while (z < l && b[z] == '0') z++;
-        if (digits == l && z * 2 >= l && l - z <= 4) return;
+        if (digits == l && l >= 12 && z * 2 >= l && l - z <= 4) return;   /* 12+: never a monitor's 8-digit EDID serial */
     }
     {   /* USB root hubs report their PCI address as "serial": that is a location, not an identifier */
         unsigned a, b2, c2, d;
@@ -318,7 +318,10 @@ static char *redact_dup(const char *s)
         size_t vl = strlen(g_rx[k]);
         char *p = c;
         while ((p = strstr(p, g_rx[k]))) {
-            if ((p == c || !an(p[-1])) && !an(p[vl])) { mask(p, vl); hit = 1; }
+            /* a "0x" / "0X" right in front is a hex prefix, not part of the value ("(numeric 0x1A2B3C4D)", the
+               monitor's EDID serial): it counts as a boundary too */
+            int hexpre = p - c >= 2 && (p[-1] == 'x' || p[-1] == 'X') && p[-2] == '0' && (p - c == 2 || !an(p[-3]));
+            if ((p == c || !an(p[-1]) || hexpre) && !an(p[vl])) { mask(p, vl); hit = 1; }
             p += vl;
         }
     }

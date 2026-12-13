@@ -108,7 +108,7 @@ versions.
 - Upload and download on ROCm OpenCL stay plain read / write: on a quiet PC they measured 98-99 % of Vulkan (2026-12-11), so
   the GPU-copy method Rusticl uses was not switched on for ROCm.
 - Check and tool names no longer carry a "(4.0)" version tag: the CPU Tuning window's title and its Tools-page button, the
-  CO Search and Memory Test reports and questions, the CPU checks' titles and status lines, the notes on the MSR, UMC and EC
+  CO Search and Memory Test reports, the CO Search question, the CPU checks' titles and status lines, the notes on the MSR, UMC and EC
   pages, the help of `co-search`, `memtest`, `cpu` and `--allow-rocm-rdna4`, and SRS's GPU service's status line.
 - `gpu --only` and its help name the new test word `fp16s`. Docs: User Guide 9.17 and 9.19, the CLI reference, the
   `sysreport-search` man page, the glossary (packed maths, matrix units, fallback kernels, hipBLASLt / cuBLASLt) and the
@@ -122,8 +122,12 @@ versions.
 - **Saved reports no longer blank out small zero-padded numbers.** Some USB chips report a placeholder "serial number" such
   as `0000000000000001` or `000000001537`. A saved report hides every serial number wherever it appears, so such a value
   turned the same digits into `XXXX…` in unrelated places, for example a register value in the MSR table. Serial numbers
-  that are all digits, at least half leading zeros, with at most 4 digits after them, now count as placeholders and are
-  left alone, like "Default string" already was. Real serial numbers are still hidden.
+  that are all digits, at least 12 long, at least half leading zeros, with at most 4 digits after them, now count as
+  placeholders and are left alone, like "Default string" already was. Real serial numbers are still hidden.
+- **A monitor's numeric serial number is now hidden in saved reports too.** The Monitors item shows each monitor's EDID
+  serial twice, as text and as a number (`(numeric 0x1A2B3C4D)`). The number was left in clear because the `0x` in front
+  of it made it look like part of a longer word; a `0x` prefix now counts as a boundary. This was so in earlier versions
+  too.
 
 ### Known limits
 
