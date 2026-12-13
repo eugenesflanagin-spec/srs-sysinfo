@@ -111,8 +111,8 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    release day and moves with it) the same list applied, from 4.0.1: `srs.h`; a new CHANGELOG heading (`4.1.0 -
    2026-12-13`, written from `changes/4.1/`); the three places in `docs/CLI-REFERENCE.md`; the GPU Service row; the
    guide's "Version" line; a 4.1.0 `<release>` in the metainfo; the `.TH` lines; the issue forms; the snap comment;
-   `packaging/release-notes/v4.1.0.md` (written during 4.1, its heading already said 4.1.0); `make guide`. Step 4 was done on 2026-12-12: hwdata v0.414 is
-   still the newest release, so the pin stayed. After the v4.1.0 tag the Flatpak manifest names the v4.1.0 tarball and
+   `packaging/release-notes/v4.1.0.md` (written during 4.1, its heading already said 4.1.0); `make guide`. Step 4 was
+   done on 2026-12-12: hwdata v0.414 is still the newest release, so the pin stayed. After the v4.1.0 tag the Flatpak manifest names the v4.1.0 tarball and
    its sum, and the AUR files go to 4.1.0-1.
 4. **Refresh the device lists** (the PCI, USB and PnP names; every final release ships the newest
    ones). The AppImage brings its own copies, pinned in `packaging/build-appimage.sh`; the

@@ -60,6 +60,10 @@ run --
 has "FP16 multiply-add chain, packed pairs (peak)" && has "FP16 matrix multiply, vendor library, matrix units (GFLOPS)" && ok "the two new rows are shown" || bad "new rows missing: $(head -20 <<<"$OUT")"
 ! has "large matrices" && ! has "128 x 128" && ok "no large row, no large size" || bad "a large row without --matrix-large: $(grep -i large <<<"$OUT" | head -3)"
 has "Matrix multiply uses 64 x 64 matrices" && has "--matrix-large) run the same tests at 4096 or 8192" && ok "the size note points at the large rows (no 'not a fault' claim)" || bad "size note: $(grep -i 'matrices:' <<<"$OUT")"
+# 4.1 fix round 3 (review I-3, re-review n-4): the made-up card is RDNA3 (GC 11), so GPU Compute shows its own FP16 note, not the GPU Benchmark's 1.04x
+F=$(tr '\n' ' ' <<<"$OUT" | tr -s ' ')
+grep -qF "packed FP16 is not expected to be twice as fast as FP32" <<<"$F" && grep -qF "depends on the back end and its compiler" <<<"$F" && ! grep -qF "about 1.04x" <<<"$F" \
+    && ok "GPU Compute's own FP16 note on a Radeon RX 7000 / 9000 class card (no 1.04x)" || bad "FP16 note: $(grep -i 'packed pairs (two' <<<"$OUT" | head -3)"
 ! has "That is the small size, not a fault" && ok "the old 'small size, not a fault' sentence is gone" || bad "old sentence still there"
 grep -q "fma16 [0-9]* gflops, gemm16lib [0-9]* gflops, gemm16mx [0-9]* gflops" <<<"$HIST" && ok "history: fma16, gemm16lib, gemm16mx" || bad "history keys: $HIST"
 ! grep -q "large" <<<"$HIST" && ok "history: no large= / large N (an old reader sees the same line)" || bad "history has large: $HIST"

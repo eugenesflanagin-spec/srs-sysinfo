@@ -96,8 +96,9 @@
         <p>Tested on one PC: automated tests on a fake GPU runtime and Mesa's software Vulkan driver, and the GPU
         Benchmark and GPU Compute on a real Radeon RX 9070 XT (overclocked and undervolted) with Vulkan, ROCm / HIP,
         CUDA through ZLUDA and OpenCL. Known limits: on that card OpenCL (Rusticl) once showed a wrong result in its
-        own FP32 matrix multiply (cause not known), and runs with 60 s per test hung the card several times, also
-        with builds from before 4.1; use a shorter time per test and the card's stock settings if that happens.</p>
+        own FP32 matrix multiply (cause not known), and long GPU runs hung the card several times, also with builds
+        from before 4.1. If that happens, go back to the card's stock settings first; a shorter time per test hung
+        less often there, but did not rule a hang out.</p>
       </description>
     </release>
     <release version="4.0.1" date="2026-12-12">

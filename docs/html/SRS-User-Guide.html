@@ -15163,8 +15163,9 @@ and GTT only (no "Requested / Evicted / DRM Total" lines yet);
 <code>--drm-info</code> has no planes; <code>--xdna</code> shows the
 kernel's files only; the text view is a plain redraw, one view for all
 cards.</li>
-<li><strong>GPU Compute and long GPU runs (4.1), seen on the test
-PC</strong> (a Radeon RX 9070 XT with the tester's everyday GPU tuning):
+<li><strong>GPU Compute and card resets in GPU runs (4.1), seen on the
+test PC</strong> (a Radeon RX 9070 XT with the tester's everyday GPU
+tuning):
 <ul>
 <li>On <strong>OpenCL (Rusticl)</strong> the row "FP32 matrix multiply,
 own kernel" showed <strong>WRONG RESULT</strong> once: in 1 of the 3
@@ -15181,11 +15182,15 @@ the graphics card (the driver reset it; the screen goes black for a
 moment): three <a href="#user-guide--917-gpu-benchmark">GPU Benchmark</a> runs, in
 its memory tests (copy, read, download), and two <a
 href="#user-guide--919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl">GPU Compute</a>
-runs, in a ROCm column. Three of the five ran on builds from before 4.1,
-so the hangs did not start with 4.1. The card was overclocked and
-undervolted; the three GPU Compute runs with 20 s per test that ran to
-the end on 2026-12-12 did not hang. If a run hangs your card, use a
-shorter time per test and the card's stock settings.</li>
+runs, in a ROCm column. One more reset (2026-12-11) came a minute and a
+half into a GPU Compute run with ROCm allowed, whose time per test was
+not recorded (the two runs just before it used 30 s). Four of these six
+came with builds from before 4.1, so the hangs did not start with 4.1.
+The card was overclocked and undervolted; the three GPU Compute runs
+with 20 s per test that ran to the end on 2026-12-12 did not hang. If a
+run hangs your card, go back to the card's stock settings first; a
+shorter time per test hung less often here, but it did not rule a hang
+out.</li>
 </ul></li>
 </ul>
 <h2 id="user-guide--17-privacy-before-you-share-a-report">17. Privacy: before you
@@ -58405,11 +58410,13 @@ href="#sections-network">network</a>.</em></li>
 side by side in one 32-bit register and worked on by one instruction, so
 one instruction does two FP16 sums. On Radeon RX 7000 / 9000 that does
 not make FP16 twice as fast as FP32: SRS measured packed FP16 at about
-1.04x the FP32 speed on a Radeon RX 9070 XT (SRS's own reading of why:
-these cards also work on FP32 two at a time, in another way). SRS's FP16
-multiply-add test has always been packed (the GPU Benchmark's "FP16
-multiply-add (packed pairs)"; 4.1 also shows "one value at a time").
-<em>See: <a href="#sections-tools">tools</a>, <a
+1.04x the FP32 speed on a Radeon RX 9070 XT in the GPU Benchmark
+(Vulkan); in GPU Compute the ratio to each column's own FP32 chain
+depends on the back end (SRS's own reading of why: these cards also work
+on FP32 two at a time, in another way). SRS's FP16 multiply-add test has
+always been packed (the GPU Benchmark's "FP16 multiply-add (packed
+pairs)"; 4.1 also shows "one value at a time"). <em>See: <a
+href="#sections-tools">tools</a>, <a
 href="#user-guide--917-gpu-benchmark">User Guide 9.17</a>.</em></li>
 <li><strong>Page</strong> - the unit the CPU and kernel use to manage
 memory, usually 4 KB on x86. <em>See: <a

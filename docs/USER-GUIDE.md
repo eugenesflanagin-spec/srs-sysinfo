@@ -7626,18 +7626,21 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   `gpu-top --smi` prints one sample (use `--tui` for a live view); `--process` lists VRAM and GTT
   only (no "Requested / Evicted / DRM Total" lines yet); `--drm-info` has no planes; `--xdna` shows
   the kernel's files only; the text view is a plain redraw, one view for all cards.
-- **GPU Compute and long GPU runs (4.1), seen on the test PC** (a Radeon RX 9070 XT with the tester's everyday GPU tuning):
-  - On **OpenCL (Rusticl)** the row "FP32 matrix multiply, own kernel" showed **WRONG RESULT** once: in 1 of the 3 runs with the 4.1 test build in which the Rusticl column finished (2026-12-12). In the 9 runs since 2026-12-01 with earlier builds in which the Rusticl column
-    finished, that row was always right, and every other back end runs the same kernel and was always right. The cause is
-    not known: no change in 4.1 that would explain it was found, but one wrong result cannot tell a change in 4.1
-    from a driver fault (a suspect: Mesa's Rusticl driver and the order between the multiply and SRS's check of its
-    result). SRS shows it as an error, as it should.
+- **GPU Compute and card resets in GPU runs (4.1), seen on the test PC** (a Radeon RX 9070 XT with the tester's everyday GPU tuning):
+  - On **OpenCL (Rusticl)** the row "FP32 matrix multiply, own kernel" showed **WRONG RESULT** once: in 1 of the 3 runs with
+    the 4.1 test build in which the Rusticl column finished (2026-12-12). In the 9 runs since 2026-12-01 with earlier builds
+    in which the Rusticl column finished, that row was always right, and every other back end runs the same kernel and was
+    always right. The cause is not known: no change in 4.1 that would explain it was found, but one wrong result cannot tell
+    a change in 4.1 from a driver fault (a suspect: Mesa's Rusticl driver and the order between the multiply and SRS's check
+    of its result). SRS shows it as an error, as it should.
   - With **60 s per test**, five runs since 2026-12-02 hung the graphics card (the driver reset it; the screen goes black for
-    a moment): three [GPU Benchmark](#917-gpu-benchmark) runs, in its memory tests (copy, read, download), and two
-    [GPU Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl) runs, in a ROCm column. Three of the five ran on builds
-    from before 4.1, so the hangs did not start with 4.1. The card was overclocked and undervolted; the three GPU Compute
-    runs with 20 s per test that ran to the end on 2026-12-12 did not hang. If a run hangs your card, use a shorter time per test and the card's
-    stock settings.
+    a moment): three [GPU Benchmark](#917-gpu-benchmark) runs, in its memory tests (copy, read, download), and two [GPU
+    Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl) runs, in a ROCm column. One more reset (2026-12-11) came a
+    minute and a half into a GPU Compute run with ROCm allowed, whose time per test was not recorded (the two runs just
+    before it used 30 s). Four of these six came with builds from before 4.1, so the hangs did not start with 4.1. The card
+    was overclocked and undervolted; the three GPU Compute runs with 20 s per test that ran to the end on 2026-12-12 did not
+    hang. If a run hangs your card, go back to the card's stock settings first; a shorter time per test hung less often here,
+    but it did not rule a hang out.
 
 ## 17. Privacy: before you share a report
 

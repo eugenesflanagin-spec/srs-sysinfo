@@ -24,7 +24,9 @@ Benchmark and GPU Compute with all five back ends (Vulkan, ROCm / HIP, CUDA thro
 Rusticl): every new row ran without a crash, the matrix units gave about 148 TFLOPS at 4096 x 4096, and 8192 x 8192 ran with the
 half-second check leaving out the cells that would have taken too long. **Not checked on real hardware:** a GPU Compute run
 with Large = Auto to its end, the last text fixes (the OpenCL software line without the stray space, the text of a large cell
-left out for time), any other graphics card (and any NVIDIA or Intel card), other ROCm, CUDA, ZLUDA and OpenCL versions.
+left out for time, GPU Compute's own FP16 note, the FP16 library line's new ending, the GPU Benchmark's start question with
+11 tests and about 18 s), any other graphics card (and any NVIDIA or Intel card), other ROCm, CUDA, ZLUDA and OpenCL
+versions.
 
 ### Added
 
@@ -32,8 +34,8 @@ left out for time), any other graphics card (and any NVIDIA or Intel card), othe
   FP16 work without pairs, one FP16 value per instruction, so you can see what pairs gain on your card. Checked beforehand in
   the machine code that the Radeon Vulkan driver (RADV, Mesa 27.0-devel) makes for an RX 9070 XT (gfx1201), without the card:
   the packed test uses the packed instruction (`v_pk_fma_f16`) and the new one really stays one value at a time
-  (`v_fma_f16`). `--only fp16s` runs it alone; the old test words keep their meaning. On the RX 9070 XT it measured 0.95x the
-  packed row: on that card the pairs gain little.
+  (`v_fma_f16`). A note under the result says what the row is. `--only fp16s` runs it alone; the old test words keep their
+  meaning. On the RX 9070 XT it measured 0.95x the packed row: on that card the pairs gain little.
 - **GPU Compute: "FP16 matrix multiply, vendor library, matrix units"**: the FP16 multiply through the library made for the
   card's matrix units - hipBLASLt on ROCm / HIP, cuBLASLt on CUDA (ZLUDA's cuBLASLt runs on hipBLASLt). FP16 in and out,
   adding up in FP32, every result checked. The library is loaded only when this row runs - after the ROCm-on-RDNA4 question on
@@ -69,7 +71,8 @@ left out for time), any other graphics card (and any NVIDIA or Intel card), othe
   hung" watchdog, which is not changed - and only when about 6 matrices + 256 MiB fit in half the video memory and twice the
   system memory needed is free (8192 is not tried when the video memory is not known). The Vulkan column checks the free video
   memory and times its first multiply at the size once more itself. A cell left out says "not available: not run at ..." with
-  the reason. The question before the run counts the large rows in its time. On the RX 9070 XT the FP16 vendor-library and
+  the reason. A back end that rounded or capped the size says so in a "size" line. The question before the run counts the
+  large rows in its time. On the RX 9070 XT the FP16 vendor-library and
   matrix-unit rows were faster at 4096 than at 8192 (matrix units about 148 against 103 TFLOPS), which Auto picks on that card,
   so the note there says the libraries "can" come closer to the card's rated peak at the large size.
 - **History.** The comparison's line in `bench-history.tsv` also records `fma16`, `gemm16lib` and `gemm16mx` per column, and
@@ -126,16 +129,20 @@ left out for time), any other graphics card (and any NVIDIA or Intel card), othe
   that says "not supported", makes that cell "not available". A crash inside ZLUDA in one of these rows ends the comparison
   (ZLUDA 7-preview.23 did not crash); the window names the step, and only a crash while a back end starts is retried, in the
   window, without that back end.
-- **OpenCL (Rusticl): "FP32 matrix multiply, own kernel" showed WRONG RESULT once**, in 1 of the 3 GPU Compute runs with the 4.1
-  test build in which the Rusticl column finished (2026-12-12). In the 9 runs since 2026-12-01 with earlier builds in which the Rusticl column finished, that row was
-  always right, and every other back end runs the same kernel and was always right. The cause is not known: no change in 4.1 that would explain it was found, but one wrong result cannot tell a change in 4.1 from a driver fault (a suspect: Mesa's
-  Rusticl driver and the order between the multiply and SRS's check of its result). SRS shows it as an error, as it should.
-- **Long runs hung the graphics card on the test PC.** With 60 s per test, five runs since 2026-12-02 ended with the graphics
+- **OpenCL (Rusticl): "FP32 matrix multiply, own kernel" showed WRONG RESULT once**, in 1 of the 3 GPU Compute runs with the
+  4.1 test build in which the Rusticl column finished (2026-12-12); in the 9 runs since 2026-12-01 with earlier builds in
+  which the Rusticl column finished, that row was always right, and every other back end runs the same kernel and was always
+  right. The cause is not known: no change in 4.1 that would explain it was found, but one wrong result cannot tell a change
+  in 4.1 from a driver fault (a suspect: Mesa's Rusticl driver and the order between the multiply and SRS's check of its
+  result). SRS shows it as an error, as it should.
+- **GPU runs hung the graphics card on the test PC.** With 60 s per test, five runs since 2026-12-02 ended with the graphics
   driver resetting the card (the screen goes black for a moment and what is in video memory is lost): three GPU Benchmark
-  runs, in its memory tests (copy, read, download), and two GPU Compute runs, in a ROCm column. Three of the five ran on builds
-  from before 4.1, so the hangs did not start with 4.1. The card was overclocked and undervolted at the time; the three GPU
-  Compute runs with 20 s per test that ran to the end on 2026-12-12 did not hang. If a run hangs your card, use a shorter time per test and the
-  card's stock settings.
+  runs, in its memory tests (copy, read, download), and two GPU Compute runs, in a ROCm column. One more reset (2026-12-11)
+  came a minute and a half into a GPU Compute run with ROCm allowed, whose time per test was not recorded (the two runs just
+  before it used 30 s). Four of these six came with builds from before 4.1, so the hangs did not start with 4.1. The card was
+  overclocked and undervolted at the time; the three GPU Compute runs with 20 s per test that ran to the end on 2026-12-12
+  did not hang. If a run hangs your card, go back to the card's stock settings first; a shorter time per test hung less often
+  here, but it did not rule a hang out.
 
 ### Credits
 
