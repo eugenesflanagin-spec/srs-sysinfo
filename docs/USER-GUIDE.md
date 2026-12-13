@@ -7635,12 +7635,13 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
     of its result). SRS shows it as an error, as it should.
   - With **60 s per test**, five runs since 2026-12-02 hung the graphics card (the driver reset it; the screen goes black for
     a moment): three [GPU Benchmark](#917-gpu-benchmark) runs, in its memory tests (copy, read, download), and two [GPU
-    Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl) runs, in a ROCm column. One more reset (2026-12-11) came a
-    minute and a half into a GPU Compute run with ROCm allowed, whose time per test was not recorded (the two runs just
-    before it used 30 s). Four of these six came with builds from before 4.1, so the hangs did not start with 4.1. The card
-    was overclocked and undervolted; the three GPU Compute runs with 20 s per test that ran to the end on 2026-12-12 did not
-    hang. If a run hangs your card, go back to the card's stock settings first; a shorter time per test hung less often here,
-    but it did not rule a hang out.
+    Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl) runs, in a ROCm column. One more reset (2026-12-11, after an
+    earlier reset that day) came a minute and a half into a GPU Compute run with ROCm allowed, whose time per test was not
+    recorded (the two runs just before it used 30 s). Four of these six came with builds from before 4.1, so the hangs did
+    not start with 4.1. The card was overclocked and undervolted; the three GPU Compute runs with 20 s per test that ran to
+    the end on 2026-12-12 did not hang. If a run hangs your card, go back to the card's stock settings first; a shorter time
+    per test hung less often here, but it did not rule a hang out. After the card has been reset once, restart the PC before
+    running more GPU tests; until then it hangs more easily.
 
 ## 17. Privacy: before you share a report
 

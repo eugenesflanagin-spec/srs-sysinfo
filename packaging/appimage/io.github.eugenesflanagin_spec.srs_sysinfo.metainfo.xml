@@ -98,7 +98,8 @@
         CUDA through ZLUDA and OpenCL. Known limits: on that card OpenCL (Rusticl) once showed a wrong result in its
         own FP32 matrix multiply (cause not known), and long GPU runs hung the card several times, also with builds
         from before 4.1. If that happens, go back to the card's stock settings first; a shorter time per test hung
-        less often there, but did not rule a hang out.</p>
+        less often there, but did not rule a hang out. After the card has been reset once, restart the PC before
+        running more GPU tests; until then it hangs more easily.</p>
       </description>
     </release>
     <release version="4.0.1" date="2026-12-12">
