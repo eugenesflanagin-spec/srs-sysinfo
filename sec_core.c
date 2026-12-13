@@ -58,6 +58,12 @@ static void rx_add(const char *v)
     if (l < 5) return;
     for (i = 0; i < l; i++) { digits += isdigit((unsigned char)b[i]) != 0; if (b[i] != b[0]) same = 0; }
     if (same || (digits == l && l < 8)) return;
+    {   /* zero-padded small numbers ("0000000000000001", "000000001537") are placeholder serials that cheap USB chips report,
+           not identifiers; masking them would blank the same digits in register values, counters and dumps */
+        size_t z = 0;
+        while (z < l && b[z] == '0') z++;
+        if (digits == l && z * 2 >= l && l - z <= 4) return;
+    }
     {   /* USB root hubs report their PCI address as "serial": that is a location, not an identifier */
         unsigned a, b2, c2, d;
         char e;
@@ -168,6 +174,14 @@ static void rx_build(void)
     int i;
     if (built) return;
     built = 1;
+    {   /* tests (SRS_TESTING=1 only): SRS_TEST_REDACT_IDS="a,b" adds identifiers, as if the PC had reported them */
+        const char *t = getenv("SRS_TESTING"), *ids = getenv("SRS_TEST_REDACT_IDS");
+        if (t && !strcmp(t, "1") && ids && *ids) {
+            char buf[1024], *sv = NULL, *tok;
+            snprintf(buf, sizeof buf, "%s", ids);
+            for (tok = strtok_r(buf, ",", &sv); tok; tok = strtok_r(NULL, ",", &sv)) rx_add(tok);
+        }
+    }
     for (i = 0; dmi[i]; i++) { snprintf(p, sizeof p, "/sys/class/dmi/id/%s", dmi[i]); rx_file(p); }
     rx_dmidecode();
     rx_glob("/sys/block", "device/serial");

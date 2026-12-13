@@ -7675,7 +7675,9 @@ the host name become `XXXX` (same length, so columns stay aligned); MAC addresse
 vendor half (`04:7c:16:XX:XX:XX`), which is useful for telling network chips apart. The report's
 first line ends with `(identifiers redacted)`, and its second line says what was removed and how to keep
 it (`--no-redact`, or untick the option). Published constants such as GPT partition-type GUIDs
-are not masked.
+are not masked, and neither are placeholder serial numbers that identify nothing: "Default string",
+"To be filled by O.E.M." and the like, and small zero-padded numbers such as `0000000000000001` that some
+USB chips report (all digits, at least half of them leading zeros, at most 4 digits after them).
 
 The **System CMOS** item (2.4) shows the CMOS RAM, which can hold the BIOS password check value: with
 Redact on (the default), its bytes (and every hexdump line in copied text) become `XX`. The ACPI evaluation log

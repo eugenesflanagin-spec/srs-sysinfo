@@ -119,6 +119,11 @@ versions.
 - **The OpenCL software line no longer shows a stray space.** Mesa's Rusticl gives its platform version with a space at the
   end, so GPU Compute's report read "OpenCL 3.1 ; driver ...". SRS now cuts spaces from both ends of every OpenCL platform
   and device name and version it reads (also in `gpu-burn --list`).
+- **Saved reports no longer blank out small zero-padded numbers.** Some USB chips report a placeholder "serial number" such
+  as `0000000000000001` or `000000001537`. A saved report hides every serial number wherever it appears, so such a value
+  turned the same digits into `XXXX…` in unrelated places, for example a register value in the MSR table. Serial numbers
+  that are all digits, at least half leading zeros, with at most 4 digits after them, now count as placeholders and are
+  left alone, like "Default string" already was. Real serial numbers are still hidden.
 
 ### Known limits
 
