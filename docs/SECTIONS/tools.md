@@ -2155,8 +2155,8 @@ TestMem5's**. Use at your own risk: the first Start asks you to agree to the loa
 memory setting that is not stable can freeze or restart the PC, so save your work first. The saved item shows the last
 run's report. It never starts a run. How to use it, step by step: [User Guide 9.26](../USER-GUIDE.md#926-memory-test).
 
-**What you see in a report.** Not run yet: `Status Not run yet`, where to run it (`Benchmarks & Stress > Memory Test
-(4.0)`) and the command line. After a run, the same text as the tab's **Copy report**, in these blocks:
+**What you see in a report.** Not run yet: `Status Not run yet`, where to run it (`Benchmarks & Stress > Memory Test`)
+and the command line. After a run, the same text as the tab's **Copy report**, in these blocks:
 - **Header:** the profile (name and where it came from), the memory tested and how much of it was locked, the CPU, the
   DIMMs and their timings as read at the start (and "timings changed since the run began" at a Resume), the kernel and
   SRS versions, and, after a cut-short run, the record's status.

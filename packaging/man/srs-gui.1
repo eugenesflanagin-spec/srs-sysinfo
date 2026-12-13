@@ -283,7 +283,7 @@ SRS keep the results so far (leaving the tab or closing the window asks first); 
 shutdown, a logout, Ctrl+C) stop a run the same way before SRS ends. It changes no CPU setting. In the classic view it is only the report item. Tested on made\-up cores,
 and with Quick runs on one real PC (see the User Guide, 9.24).
 .PP
-\fBCO Search (4.0)\fR (the Benchmarks & Stress tab after the Core Cycler, \fB\-\-gui\-open=co\-search\fR) finds, core by core, how far
+\fBCO Search\fR (new in 4.0; the Benchmarks & Stress tab after the Core Cycler, \fB\-\-gui\-open=co\-search\fR) finds, core by core, how far
 each core's Curve Optimizer (CO) can go down and still pass the checked loads, and shows one value per core to type into
 the BIOS. \fBIt writes the CPU\fR through SRS's GPU service \fBsrs\-burnerd\fR(8), one core at a time and read back on every
 core, and puts every core back to its start value when it ends (by itself after 20 s without a sign of life from the

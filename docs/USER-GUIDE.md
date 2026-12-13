@@ -6138,7 +6138,7 @@ say why not and read only: other families, a Raphael with fewer than 8 cores in 
 which physical slot is which core is not verified), a two-CCD CPU, and laptop (Dragon Range) parts. A positive CO
 (above 0) is never written.
 
-Open: **Benchmarks & Stress -> CO Search (4.0)** (the tab right after the Core Cycler), or `srs-gui
+Open: **Benchmarks & Stress -> CO Search** (the tab right after the Core Cycler), or `srs-gui
 --gui-open=co-search`. **Guide** on the tab (and F1) opens its entry in the Section Reference
 ([tools.md](SECTIONS/tools.md#co-search)), which links back here. Command line: `sysreport-search co-search`
 ([below](#co-search-on-the-command-line), [CLI reference](CLI-REFERENCE.md#co-search---find-each-cores-curve-optimizer)).
@@ -6173,7 +6173,7 @@ and never starts a search.
 | **Copy report / Guide** | The table, status and verdict as text (private text masked, like every tab) / this section. |
 
 **Start** asks, in this order: the agreement (first time), the administrator step (first time), then **"Start the CO
-search (4.0)?"**: the loads and thread, the steps, the lowest CO, the time, the SMU programs found, another benchmark
+search?"**: the loads and thread, the steps, the lowest CO, the time, the SMU programs found, another benchmark
 running, and the "tested on one PC" and risk sentences. **Resume** asks the same way.
 
 #### How a search goes
