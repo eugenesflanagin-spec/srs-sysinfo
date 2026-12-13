@@ -7,8 +7,8 @@ GPU Benchmark and the Vulkan back end (4.1): FP16 packed pairs and one value at 
   `fp16` and the history id are unchanged, so every older FP16 result is the same work and still compares.
 - **A note under the result explains the FP16 number.** On a Radeon RX 7000 or 9000 card (and Radeon graphics with the same
   graphics core built into a processor): "FP16 multiply-add here works on packed pairs (two FP16 values per instruction). On
-  Radeon RX 7000 and 9000 cards packed FP16 at about the FP32 speed is expected, not a fault (measured on a Radeon RX 9070 XT:
-  1.05x); on these cards FP16 is faster mainly through the card's matrix units (GPU Compute's matrix-unit row)." On other cards
+  Radeon RX 7000 and 9000 cards packed FP16 at about the FP32 speed is expected, not a fault (measured on a Radeon RX 9070 XT: about
+  1.04x); on these cards FP16 is faster mainly through the card's matrix units (GPU Compute's matrix-unit row)." On other cards
   only the first sentence. SRS tells the card family from the card's graphics-core version in /sys (read only), or from its name.
 
 ### Added

@@ -337,7 +337,7 @@ static void t_cpm_provisional_hidden(void)
     CHECK(f && !bad, "t_cpm_c1_unlocked: no provisional row is left on 0x540104");
     f = row(CPMF_CLDO_VDDP);
     CHECK(f && f->checked == 0 && f->prov == 0 && strstr(f->source, "C-1") == NULL, "t_cpm_c1_unlocked: VDDP is NOT unlocked (BIOS Auto, nothing to compare): checked 0");
-    CHECK(!strcmp(row(CPMF_HOTSPOT)->label, "THM / Tctl"), "t_cpm_c1_unlocked: index 11 is labelled THM / Tctl");
+    CHECK(!strcmp(row(CPMF_HOTSPOT)->label, "THM (the SMU's own reading)"), "t_cpm_c1_unlocked: index 11 is labelled THM (the SMU's own reading) (4.0.1, n1)");
     CHECK(cpm_field_state(0x540104, CPMF_PPT) == CPM_OK && cpm_field_state(0x540104, CPMF_EDC) == CPM_OK && cpm_field_state(0x540104, CPMF_THM_LIMIT) == CPM_OK,
           "t_cpm_c1_unlocked: cpm_field_state says CPM_OK before any table is read");
 }

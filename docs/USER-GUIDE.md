@@ -1,6 +1,6 @@
 # SRS System Information - User Guide
 
-Version 4.0.0. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`, and the GPU
+Version 4.0.1. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`, and the GPU
 service `/usr/lib/srs/srs-burnerd`.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later
@@ -2950,17 +2950,18 @@ says whether Vulkan is installed. When live CPU settings are in effect (a CPU Tu
     ([packed maths](GLOSSARY.md)). This is the FP16
     test SRS has always had (only the name is new in 4.1), so older results compare with it.
   - **FP16 multiply-add (one value at a time)** (test word `fp16s`) - the same work with one FP16
-    value per instruction. Next to the packed row it shows what working on pairs gains on your card.
+    value per instruction. Next to the packed row it shows what working on pairs gains on your card
+    (on the tester's Radeon RX 9070 XT little: one value at a time came out at 0.95x packed).
     Before adding it, the machine code the Radeon Vulkan driver (RADV) makes for an RX 9070 XT was
     checked (without running anything on the card): the packed test uses the packed instruction and
     this one really stays one value at a time.
 
   On Radeon RX 7000 and 9000 cards packed FP16 is expected to come out at about the FP32 speed, and
-  a note under the result says so: on the author's Radeon RX 9070 XT it measured 1.05x the FP32
+  a note under the result says so: on the author's Radeon RX 9070 XT it measured about 1.04x the FP32
   speed. Working on pairs does not double FP16 there. On these cards FP16 is faster mainly through
   the card's [matrix units](GLOSSARY.md), which this page does not use (see the matrix-unit row of
-  [GPU Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl); how much faster they are on
-  these cards is still to be measured by SRS). The note also shows on Radeon graphics with the same
+  [GPU Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl); on the RX 9070 XT, with the
+  tester's everyday GPU tuning, it measured about 148 TFLOPS at 4096 x 4096). The note also shows on Radeon graphics with the same
   graphics core built into a processor (for example the Radeon 780M); only the RX 9070 XT was
   measured.
 - **INT32 multiply-add** - whole-number maths, in **GIOPS** (billions per second).
@@ -2981,7 +2982,7 @@ using the GPU. Upload / download well below what the slot should give can mean t
 slot with fewer lanes or its link has dropped to a slower speed. A **WRONG RESULT** means the GPU
 computed something wrong - usually too much overclock or undervolt, too much heat, or a faulty
 card; run [GPU Burnin](#918-gpu-burnin) to check. FP16 packed pairs at about the FP32 speed is
-no fault on Radeon RX 7000 / 9000 (measured on a Radeon RX 9070 XT: 1.05x; see above). In the [Benchmark History](#910-benchmark-history) `fp16` has always meant packed
+no fault on Radeon RX 7000 / 9000 (measured on a Radeon RX 9070 XT: about 1.04x; see above). In the [Benchmark History](#910-benchmark-history) `fp16` has always meant packed
 pairs; the new test writes `fp16s` (4.1), which older lines never contain.
 
 **Safety:** Run **asks first**, naming the GPU and the time (about 15 seconds at the defaults),
@@ -3221,8 +3222,8 @@ an update (or a rollback) of that runtime.
 - **FP16 multiply-add chain, packed pairs (peak)** (4.1): FP16 multiply-adds that work on **pairs**
   of FP16 numbers at once ([packed maths](GLOSSARY.md)), between the FP32 and FP64 chains. On
   Radeon RX 7000 and 9000 cards about the FP32 speed is expected here (the GPU Benchmark measured
-  packed FP16 at 1.05x FP32 on the author's Radeon RX 9070 XT); FP16 is faster mainly through the
-  card's matrix units (the matrix-unit row; how much faster is still to be measured by SRS). A note
+  packed FP16 at about 1.04x FP32 on the author's Radeon RX 9070 XT); FP16 is faster mainly through the
+  card's matrix units (the matrix-unit row: about 148 TFLOPS at 4096 x 4096 on the RX 9070 XT). A note
   under the table says so whenever this row ran. On ROCm / HIP and OpenCL SRS compiles this
   small FP16 program on your PC; on CUDA it is built in (no compiler needed) for cards of compute
   capability 5.3 and newer (ZLUDA reports 8.5 unless its `ZLUDA_CC` setting says otherwise, as its
@@ -3301,7 +3302,11 @@ size SRS checks two things, and a cell it leaves out says why ("not available: .
   only when eight times the time of one multiply at the size before, plus half again, stays under half
   a second - so no single piece of GPU work can take long enough to look like a hung GPU (the 5-second
   watchdog is not changed) or freeze the desktop. Example: "not run at 8192: one multiply at 4096 already
-  took 0.21 s here, so 8192 would take about 1.7 s; SRS keeps each piece of GPU work under half a second".
+  took 0.05 s here, so 8192 would take about 0.40 s, 0.60 s with SRS's 1.5x safety margin; SRS keeps
+  each piece of GPU work under half a second". The check uses the time with the margin, so a size
+  whose plain estimate is a little under half a second (here 0.40 s) is still left out. On Vulkan the
+  same check runs once more inside the back end, with the time of one multiply at the size itself
+  ("not run at 8192: one multiply took 0.40 s here, 0.60 s with SRS's 1.5x safety margin; ...").
   The in-between sizes cost one multiply each and are not shown.
 - **Memory.** The cell runs only when about six matrices plus 256 MiB fit in half of the card's video
   memory and twice the system memory it needs is free (at 8192: about 1 GiB of video memory for FP16,
@@ -3787,8 +3792,9 @@ keeps them; SRS confirms only on your click.
    Tick *I have read this and I accept the risk* **and** type `I ACCEPT` exactly, in capital letters; only then can
    you press **Unlock GPU tuning**. **Cancel** is the default button. Enter in the I ACCEPT field unlocks too, but
    only once the box is ticked and the words are right - otherwise it never cancels: it says what is missing ("Not
-   yet: tick the box above and type I ACCEPT exactly (capital letters) ..."). Enter anywhere else cancels. On the
-   command line: `sysreport-search burner agree`.
+   yet: tick the box above and type I ACCEPT exactly (capital letters) ..."). Enter anywhere else cancels. On a
+   screen too low for the whole text, the agreement's text scrolls (Page Up / Page Down work too) and the tick box,
+   the field and the buttons stay below it, always in view (4.0.1). On the command line: `sysreport-search burner agree`.
 
    ![The agreement (Cancel is the default; Unlock stays grey until the box is ticked and I ACCEPT is typed)](images/burner-agreement.png)
 
@@ -6645,7 +6651,7 @@ The window reads once a second while it is shown, and nothing while it is hidden
 controller's timings and clocks, the voltages, FCLK / UCLK / MCLK, and the read-only EC reader (loaded, read and unloaded again).
 On 2026-12-07 the owner's BIOS answers (PBO set to "Motherboard", temperature limit 89 C, base clock 102 MHz) and a Boost by
 core count run on the same Ryzen 7 7800X3D confirmed the power (PPT), current (TDC, EDC) and temperature (THM) limits and the
-values, the "THM / Tctl" reading and the clock basis, so they now show numbers and "Held back by" works. The SoC VDDP voltage
+values, the "THM / Tctl" reading (named "THM (the SMU's own reading)" since 4.0.1) and the clock basis, so they now show numbers and "Held back by" works. The SoC VDDP voltage
 is not confirmed (the BIOS says Auto) and keeps "(not checked on a real CPU yet)". All four checks have run on the same Ryzen 7
 7800X3D (2026-12-07); the Curve Optimizer values read from the CPU matched the BIOS settings.
 
@@ -6659,10 +6665,13 @@ details are in [9.27.8](#9278-the-cpu-agreement-and-limits).
 
 #### 9.27.1 Monitor
 
-- **The limits.** Package power (PPT), current (TDC, peak EDC) and temperature (THM, the CPU's Tctl), each as
+- **The limits.** Package power (PPT), current (TDC, peak EDC) and temperature (k10temp's Tctl against the THM limit), each as
   "55.5 W of 140 W (40 %)": what the CPU uses now, its limit and how much of the limit that is. On a Ryzen 7000 desktop
   (PM table 0x540104) these were confirmed against a real Ryzen 7 7800X3D; on a table SRS has not compared with a real CPU, a
-  limit reads **not read (waits for a check on a real CPU)** rather than a number that might be wrong.
+  limit reads **not read (waits for a check on a real CPU)** rather than a number that might be wrong. The temperature tile is
+  named "Temperature (k10temp Tctl, THM limit)": its Tctl comes from the kernel's k10temp driver. **Copy report** also lists
+  the PM table's own reading as "THM (the SMU's own reading)": the SMU's figure, read at a different moment (and about 1.5 °C
+  lower even at the same moment), so the two can differ by a few degrees (4.0.1: both were called "Tctl" before).
 - **Held back by.** The limit that is at 95 % or more of its value, in orange. "Not held back" in green appears only when
   all four limits were read and checked; if some were not, the line says how many were read and is never green.
 - **Voltage, clocks.** VCORE, the SoC voltage, FCLK / UCLK / MCLK and the base clock (eCLK). A number SRS has not yet
@@ -6672,8 +6681,12 @@ details are in [9.27.8](#9278-the-cpu-agreement-and-limits).
   is drawn from it. With no SMU table the cpufreq clock is drawn instead, and the chart says which.
 - **Machine checks.** "Machine checks since boot: 0 corrected, 0 uncorrected or deferred." Green only when the whole
   kernel log was read and holds none. Any corrected error turns it orange, any uncorrected, deferred or undecoded one red;
-  click the line to list the events, newest first. A kernel log this user cannot read says **not checked**; a log that has
-  wrapped says "since the oldest kept line"; lost lines are said, and none of these is ever shown as clean.
+  click the line to list the events, newest first. A kernel log this user cannot read says **not checked**. On some PCs the
+  kernel's log is small and wraps minutes after boot; then SRS reads the older lines of this boot from the systemd journal
+  (read only, as you, in the background: the other numbers do not wait, and until it is in the line says "since the oldest
+  kept line, for now (reading the journal...)") and the line says "Machine checks since boot (kernel log and journal): ..." (4.0.1). When the journal
+  cannot fill the gap (for example you are not in the systemd-journal or wheel group) it says "since the oldest kept line",
+  and the list says why. Lost lines are said, and none of these is ever shown as clean.
 - **Pause.** **Pause** stops all reading and keeps what is on screen; the status line says "Paused at hh:mm:ss", the numbers and
   the machine-check strip turn grey and the strip says "not watching". If the readings stop for 3 seconds or more, the
   page says "No new reading for N s" and greys the numbers the same way. Grey never means "all clear".
@@ -6687,8 +6700,11 @@ details are in [9.27.8](#9278-the-cpu-agreement-and-limits).
 One row per core, sortable by clicking a heading: **Effective clock**, **Requested clock**, **Voltage**, **Temperature**,
 **Power**, **C0 %**, **CO** (the Curve Optimizer value read from the CPU, read in the background at most once a minute and
 never while another SMU program such as ZenTune runs; **Refresh CO** reads it again), the **CPPC rank** (the preferred core,
-the one the scheduler tries first, has a star) and the **Threads** of the core. A "-" means *not mapped for this PM table*: per-core
-power and C0 have no checked place in it yet. The requested clock is the table's busy clock (checked on a Ryzen 7 7800X3D). A grey cell has not been checked on a real CPU yet.
+the one the scheduler tries first, has a star) and the **Threads** of the core. **Requested clock**, **Power** and **C0 %** are
+shown only when at least one core has a value for them (4.0.1): per-core power and C0 have no checked place in any PM table SRS
+knows yet, so they are left out, and the requested clock is left out when no core has one (for example when the PM table was not
+read). The line under the table says which were left out and why. The requested clock is the table's busy clock (checked on a
+Ryzen 7 7800X3D); a "-" in it means that core's value was not read in this reading. A grey cell has not been checked on a real CPU yet.
 
 #### 9.27.3 Checks
 
@@ -6697,13 +6713,15 @@ The result comes first in plain words: one headline ("No clock stretching on any
 timed chain only).", "The clock falls from 5,150 MHz with 1 busy core to 4,850 MHz with 8.") and one line per core or step with its
 numbers. A wrong result or machine-check errors are the headline instead, before anything else ("FAILED: core 5 logged 2 machine-check
 errors.", "FAILED: core 3 gave a wrong result."); a run where no core finished its step says "No result: no core finished its step."; when another program kept the CPU busy it adds "Another program used 35 % of the CPU during this check, so these numbers are
-lower than they should be. Run it again when the PC is idle." The table below holds every number (its rows grow with the window; a
+lower than they should be. Run it again when the PC is idle." The last line sums up the run's machine checks (4.0.1): "Machine
+checks: none during the run." when every reading was watched and none was logged, or "Machine checks: not watched for all of the
+run, so SRS cannot say there were none."; when some were logged the headline says so. The table below holds every number (its rows grow with the window; a
 long Details cell ends with "..." and shows in full as a tooltip), and **Copy result** / **Save result** give the whole report.
 SRS asks first: "This runs a CPU load for about N minutes. Save your work first." Closing the CPU Tuning window, or closing, hiding to the tray or quitting SRS's main window, during a check asks **Stop it** or
 **Keep running**, and SIGTERM, SIGHUP or SIGINT stop it as Stop does (the record says "stopped"). When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 - **Boost by core count**: 1, 2, 3 ... all cores loaded one after another (best core first), 15 s each; a row per step (average and lowest clock, VCORE, PPT, Tctl, what held it back, machine checks) and a plot of the clock against the busy cores.
-- **Clock stretch & frequency**: one core at a time, 10 s each; a verdict per core. Each core's requested clock (read from the PM table, confirmed on a Ryzen 7 7800X3D) is compared with two measures of the clock it delivered: the *timed chain* (the work the core actually did) and the PM table's *effective clock*. Both can read low for other reasons: the effective clock also counts the time the core slept, and the chain the time another program took the core. So the **smaller** of the two gaps decides, and a core is called stretching only when both measures show it. A gap under 1.5 % is "no stretching seen", 1.5 % is "possible stretching" (orange), 3 % or more is "stretching" (red, often a Curve Optimizer value too far negative; nothing is changed). With the effective clock alone (no chain result) the most it says is "possible stretching". The requested clock is worked out at a 100 MHz base clock and multiplied by the measured eCLK; the effective clock is measured and already real MHz (4.0 release fix: it was multiplied too, read about 2 % high at eCLK 102 and hid real stretching). An effective clock more than 1 % **above** the requested clock cannot be right (the two are on different bases): it is then not used, the row says so, and the timed chain alone says at most "possible stretching". The **Gap** column shows the deciding gap. Where a PM table has no confirmed requested clock the verdict is "not measured" (orange), never "no stretching seen". (Before the owner's check C-2 the larger gap decided; on a 7800X3D at CO -25 that called seven of eight cores "possible stretching" although the chain was within 1.1 % of the request on every core.)
+- **Clock stretch & frequency**: one core at a time, best-ranked core first (the CPPC order, so the table and the result list the cores in that order, for example 1, 5, 3, 4, 0, 2, 7, 6), 10 s each; a verdict per core. Each core's requested clock (read from the PM table, confirmed on a Ryzen 7 7800X3D) is compared with two measures of the clock it delivered: the *timed chain* (the work the core actually did) and the PM table's *effective clock*. Both can read low for other reasons: the effective clock also counts the time the core slept, and the chain the time another program took the core. So the **smaller** of the two gaps decides, and a core is called stretching only when both measures show it. A gap under 1.5 % is "no stretching seen", 1.5 % is "possible stretching" (orange), 3 % or more is "stretching" (red, often a Curve Optimizer value too far negative; nothing is changed). With the effective clock alone (no chain result) the most it says is "possible stretching". The requested clock is worked out at a 100 MHz base clock and multiplied by the measured eCLK; the effective clock is measured and already real MHz (4.0 release fix: it was multiplied too, read about 2 % high at eCLK 102 and hid real stretching). An effective clock more than 1 % **above** the requested clock cannot be right (the two are on different bases): it is then not used, the row says so, and the timed chain alone says at most "possible stretching". The **Gap** column shows the deciding gap. Where a PM table has no confirmed requested clock the verdict is "not measured" (orange), never "no stretching seen". (Before the owner's check C-2 the larger gap decided; on a 7800X3D at CO -25 that called seven of eight cores "possible stretching" although the chain was within 1.1 % of the request on every core.)
 - **V/F picture**: each core under light and heavy loads, 8 s a step; a row and a plot of the voltage the CPU used at each clock it reached. It is what the PM table reported, not the SMU's own curve, and says so while the clock's basis is unconfirmed. The **slope** (mV per 100 MHz) is fitted only on the readings where the core was awake the whole time (its effective clock at least 95 % of its own requested clock; a reading where the core also slept, such as an Idle-to-load burst, sits far left at the same voltage and would flatten the line). It is shown only when at least 5 such readings span at least 300 MHz (10th to 90th percentile); otherwise the row says "no slope: not enough spread in clock to fit a slope (the core sat at its boost ceiling ...)" or "too few readings with the core awake". On a desktop CPU whose loaded cores all run at their boost ceiling this is the usual answer: the check shows the highest clock and its voltage, not a curve.
 - **Efficiency**: one fixed workload on every core for 60 s: passes per joule, from the package power. Runs are kept; **Compare with** shows the change as a percentage against an earlier run. Efficiency needs the package-power (PPT) row. It was refused while that row was provisional; PPT was confirmed on a Ryzen 7 7800X3D on 2026-12-07, so Efficiency runs now (on a table whose PPT is not confirmed it still says so instead of starting).
 
@@ -6930,7 +6948,7 @@ or on their page); the window has no item of its own. All of them only read. The
 | Item | What it shows | Where it reads from |
 |---|---|---|
 | **CPU Monitor** (`cpu-monitor`) | What holds the CPU back, the base clock, each core's clock, voltage, temperature and rank | The SMU's PM table (as you; through SRS's GPU service when your user cannot read it), cpufreq, k10temp |
-| **Machine Checks** (`machine-checks`) | Machine-check reports since boot, per core, bank and kind | The kernel log, as you |
+| **Machine Checks** (`machine-checks`) | Machine-check reports since boot, per core, bank and kind | The kernel log, as you (when it has wrapped, also the systemd journal's copy, 4.0.1) |
 | **MSR Viewer** (`msr-view`) | The CPU's named model-specific registers (MSRs), on every CPU, decoded | SRS's GPU service, on request only |
 | **UMC Registers** (`umc-regs`) | Every named memory-controller (UMC) register of each memory channel, raw, with its field names | SRS's GPU service |
 | **EC Registers (live)** (`ec-live`) | The embedded controller's 256 registers as a 16 x 16 grid, with the ones that changed since the last Refresh marked | SRS's GPU service, through the kernel's `ec_sys` module |
@@ -6999,7 +7017,9 @@ limits, boost and the highest clock, and applying a profile from the command lin
 window's Profiles tab only on made-up hardware (the details are under **Tested on one PC** below). **An acceptance of version 1 unlocks no change at all**, the
 CO Search included: you and the administrator accept the new text once. The administrator's acceptance lives in
 `/etc/srs-burner/cpu.conf`, a file of its own, so SRS 3.2.0 keeps trusting its older files. The command line shows and accepts it with
-`sysreport-search cpu-tune agree` (the same agreement as `co-search agree`).
+`sysreport-search cpu-tune agree` (the same agreement as `co-search agree`). The agreement's text is long: on a screen too low for all
+of it (often a 1080-pixel one, depending on the font) the text scrolls, with a scroll bar, the mouse wheel or Page Up / Page Down, and the
+tick box, the I ACCEPT field and the buttons stay below it, always in view (4.0.1; in 4.0.0 the window could be taller than the screen).
 
 **The bounds.** Every value is checked by the service, never only by the window.
 
@@ -7579,8 +7599,8 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   settings from the AOD table need `iomem=relaxed` on most kernels, which SRS never asks you to set, or
   QTuxTimings' `aod_voltages` module, loaded by you (SRS never loads it).
 - **CPU Tuning (4.0):** tested on one PC. A field that has not been compared with a real CPU carries "(not checked on a
-  real CPU yet)" (the SoC VDDP voltage does: the BIOS says Auto) or, where a PM table is not confirmed, reads "not read (waits for a check on a real CPU)". The PPT, TDC, EDC and THM limits and the clocks were confirmed on a Ryzen 7 7800X3D (2026-12-07). All four checks have run on that CPU (2026-12-07; Efficiency since PPT was confirmed). Per-core power and C0 read
-  "not mapped". A deferred machine-check error is counted with the uncorrected ones. Reading MSRs needs systemd 253 or newer and the
+  real CPU yet)" (the SoC VDDP voltage does: the BIOS says Auto) or, where a PM table is not confirmed, reads "not read (waits for a check on a real CPU)". The PPT, TDC, EDC and THM limits and the clocks were confirmed on a Ryzen 7 7800X3D (2026-12-07). All four checks have run on that CPU (2026-12-07; Efficiency since PPT was confirmed). Per-core power and C0 have no
+  checked place in the PM table, so the Per core table leaves them out (4.0.1; they read "not mapped" before). A deferred machine-check error is counted with the uncorrected ones. Reading MSRs needs systemd 253 or newer and the
   `msr` driver; the live EC needs the `ec_sys` module (loaded read only on request, and SRS offers to unload it when it quits).
   A driver loaded after SRS's GPU service started is seen only after `sudo systemctl restart srs-burnerd.service`. The RAPL energy
   registers are not offered (PLATYPUS) and the PM table is read at most once a second per user (across SRS's programs). Nothing in this chapter writes a
@@ -7592,6 +7612,16 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
   `gpu-top --smi` prints one sample (use `--tui` for a live view); `--process` lists VRAM and GTT
   only (no "Requested / Evicted / DRM Total" lines yet); `--drm-info` has no planes; `--xdna` shows
   the kernel's files only; the text view is a plain redraw, one view for all cards.
+- **GPU Compute and long GPU runs (4.1), seen on the test PC** (a Radeon RX 9070 XT with the tester's everyday GPU tuning):
+  - On **OpenCL (Rusticl)** the row "FP32 matrix multiply, own kernel" sometimes shows **WRONG RESULT** (4 of 9 runs since
+    2026-12-11, with 4.0.0 builds too), while every other back end runs the same kernel and was always right. The cause is
+    not proven (a suspect: Mesa's Rusticl driver and the order between the multiply and SRS's check of its result). SRS
+    shows it as an error, as it should.
+  - Two runs with **60 s per test** hung the graphics card (the driver reset it; the screen goes black for a moment): once in
+    the [GPU Benchmark](#917-gpu-benchmark)'s download test, once in a ROCm column of
+    [GPU Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl). The card was overclocked and undervolted, every run
+    with 20 s per test was clean, and neither hang is tied to a change in 4.1. If a run hangs your card, use a shorter time
+    per test and the card's stock settings.
 
 ## 17. Privacy: before you share a report
 

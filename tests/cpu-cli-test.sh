@@ -290,6 +290,30 @@ mkrec "$HERE/fixtures/mce-zen4-mixed.txt" 1234 >|"$TMP/kmsg-wrapped"
 : >"$TMP/kmsg-wrapped-empty"; printf '6,1234,1,-;nothing to see\n' >"$TMP/kmsg-wrapped-empty"
 out=$(SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped-empty cli cpu mce </dev/null 2>&1); rc=$?
 [ $rc = 3 ] && has "$out" "since the oldest kernel line still kept" "a wrapped log and no error seen: exit 3, not \"since boot\"" || bad "mce, wrapped: exit $rc: $out"
+# 4.0.1 (owner note n4): a wrapped log completed from the systemd journal - through a stand-in journalctl only (never the real one)
+# (the stand-ins' shell runs without fake-sysfs.so: bash itself opens /dev/tty at its start, which the fake logs as BLOCKED)
+printf '#!/usr/bin/env -S -u LD_PRELOAD /bin/sh\ncat "%s"\n' "$TMP/journal.json" >|"$TMP/journalctl-standin"; chmod 755 "$TMP/journalctl-standin"
+printf '#!/usr/bin/env -S -u LD_PRELOAD /bin/sh\nexit 0\n' >|"$TMP/journalctl-none"; chmod 755 "$TMP/journalctl-none"
+printf '6,1234,5000000,-;nothing to see\n' >|"$TMP/kmsg-wrapped-late"
+{ echo '{"MESSAGE":"Linux version 0.0 (made up)","PRIORITY":"5","_SOURCE_MONOTONIC_TIMESTAMP":"0"}'
+  echo '{"MESSAGE":"a later line","PRIORITY":"6","_SOURCE_MONOTONIC_TIMESTAMP":"9000000"}'; } >|"$TMP/journal.json"
+out=$(SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped-late SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-standin cli cpu mce </dev/null 2>&1); rc=$?
+[ $rc = 0 ] && has "$out" "since boot (the kernel log has wrapped, so its earlier lines were read from the systemd journal)" "n4: a wrapped log, the journal from the boot's first line: exit 0, since boot, and which source" || bad "mce, wrapped + journal: exit $rc: $out"
+has "$out" "no machine-check errors since boot (in the kernel log and the systemd journal)" "  ... the clean line names both sources"
+python3 -I - "$HERE/fixtures/mce-zen4-mixed.txt" >>"$TMP/journal.json" <<'PY2'
+import json, sys
+i = 0
+for l in open(sys.argv[1]).read().splitlines():
+    if not l or l.startswith("#"): continue
+    print(json.dumps({"MESSAGE": l, "PRIORITY": "4", "_SOURCE_MONOTONIC_TIMESTAMP": str(100000 + i * 1000)})); i += 1
+PY2
+out=$(SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped-late SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-standin cli cpu mce </dev/null 2>&1); rc=$?
+[ $rc = 1 ] && has "$out" "Corrected errors  5" "n4: machine checks only in the journal's older lines: counted (exit 1, the fixture's 5 corrected)" || { bad "mce, journal's older lines: exit $rc"; head -20 <<<"$out"; }
+out=$(SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped-late SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-none cli cpu mce </dev/null 2>&1); rc=$?
+[ $rc = 3 ] && has "$out" "since the oldest kernel line still kept" "n4: a journal this user cannot read: still exit 3, since the oldest kept line" || bad "mce, no journal: exit $rc: $out"
+has "$out" "systemd-journal" "  ... and it says why (the systemd-journal group)"
+out=$(SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-wrapped-late SRS_TEST_CPUSEE_JOURNALCTL=$TMP/journalctl-standin cli cpu status --json </dev/null 2>&1); rc=$?
+jsok "$out" 'd["machine_checks"]["journal"] is True and d["machine_checks"]["wrapped"] is False and d["machine_checks"]["errors_since_boot"] >= 5' "n4: cpu status --json: journal true, wrapped false, the journal's errors counted"
 cp "$TMP/kmsg-mixed" "$TMP/kmsg-follow"
 SRS_TEST_CPUSEE_KMSG=$TMP/kmsg-follow SRS_TEST_CPUSEE_QUIET_MS=200 timeout 12 env LD_PRELOAD=$SHIM FAKE_SYSFS_ROOT=$R FAKE_SYSFS_LOG=$LOG "$BIN" cpu mce --follow >"$TMP/follow.out" 2>&1 </dev/null & K=$!
 for i in $(seq 1 40); do grep -q "Following the kernel log" "$TMP/follow.out" 2>/dev/null && break; sleep 0.25; done
@@ -318,14 +342,20 @@ out=$(SRS_TEST_CYCLER_FAULT=int cli cpu checks boost --yes </dev/null 2>&1); rc=
 [ $rc = 1 ] && has "$out" "WRONG RESULT" "a wrong result: exit 1" || { bad "a wrong result: exit $rc"; echo "$out" | tail -8; }
 out=$(SRS_TEST_CPUSEE_KMSG_EPERM=1 cli cpu checks boost --yes </dev/null 2>&1); rc=$?
 [ $rc = 3 ] && has "$out" "not watched" "machine checks not watched (restricted log): exit 3, never clean" || { bad "unwatched machine checks: exit $rc"; echo "$out" | tail -8; }
+has "$out" "Machine checks: not watched for all of the run, so SRS cannot say there were none." "  ... (4.0.1, n5) the run's line says not watched"
+hasnt "$out" "none during the run" "  ... and never \"none\""
 out=$(cli cpu checks stretch --yes </dev/null 2>&1); rc=$?
 [ $rc != 2 ] && has "$out" "Clock stretch & frequency (4.0)" "stretch: the table is printed (clk_req = 317+i is mapped at C-1, so the request is read)" && hasnt "$out" "not available in 4.0" "  ... and it no longer says \"not available in 4.0\"" \
     || { bad "stretch: exit $rc"; echo "$out" | tail -12; }
+has "$out" "One core at a time, best-ranked core first (the CPPC order" "  ... (4.0.1, n6) it says the cores come best-ranked first"
+has "$out" "Machine checks: none during the run." "  ... (4.0.1, n5) and that there were no machine checks (an empty made-up log)"
 out=$(SRS_TEST_CPUSEE_EFF_LAX=1 cli cpu checks efficiency --yes </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && has "$out" "Efficiency (4.0)" "efficiency with no hook: PPT is confirmed at C-1, so it runs, exit 0 with a score" || { bad "efficiency without the hook: exit $rc"; echo "$out" | tail -12; }
+has "$out" "Machine checks: none during the run." "  ... (4.0.1, n5) the Efficiency result says \"Machine checks: none during the run.\""
 hasnt "$out" "confirmed at the owner's check (C-1)" "  ... and no C-1 refusal words"
 out=$(cli cpu checks vf --yes </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && has "$out" "V/F picture (4.0)" "vf: runs, exit 0" || { bad "vf: exit $rc"; echo "$out" | tail -12; }
+has "$out" "Machine checks: none during the run." "  ... (4.0.1, owner note n5) the V/F result says \"Machine checks: none during the run.\""
 echo "== eCLK 104: the PM clock is 100 MHz based (C-1), so it is scaled and the result is firm (exit 0)"
 out=$(SRS_BASE_CLOCK_MHZ=104 cli cpu checks vf --yes </dev/null 2>&1); rc=$?
 [ $rc = 0 ] && has "$out" "V/F picture (4.0)" "vf at eCLK 104: exit 0, a table" || { bad "vf at eCLK 104: exit $rc (want 0)"; echo "$out" | tail -6; }

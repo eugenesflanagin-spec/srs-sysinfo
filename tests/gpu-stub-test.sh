@@ -371,6 +371,14 @@ run_cli "${CLENV[@]}" "$AMDP" "$AMDD" "STUB_CL_PLATFORM_VERSION=OpenCL 2.1 AMD-A
 tr '\n' ' ' <<<"$OUT" | tr -s ' ' | grep -q "note this OpenCL runtime is built with extra checks (\".dbg\" in its version; Arch's normal ROCm OpenCL package, for one, is built this way); builds without them may be a little faster" \
     && grep -q "OpenCL 2.1 AMD-APP.dbg (3686.0)" <<<"$OUT" \
     && ok "opencl ROCm, platform version \"OpenCL 2.1 AMD-APP.dbg (3686.0)\": the one-line note on the .dbg build (3.1.1)" || bad "  .dbg note: rc=$RC $(grep -A1 'software' <<<"$OUT" | head -4)"
+# 4.1 (fix round 2): Mesa's Rusticl gives its platform version with a space at the end; names and versions are trimmed at both
+# ends, so the software line reads "OpenCL 3.1; driver ..." (it said "OpenCL 3.1 ; driver ...")
+run_cli "${CLENV[@]}" "STUB_CL_PLATFORM_VERSION=OpenCL 3.1 " "STUB_CL_DEVICE_VERSION= OpenCL 3.0 Mesa 27.0 " "STUB_CL_DEVICE= SRS test stub OpenCL GPU " -- gpu-compare --backends opencl --seconds 0.1 --yes
+if [ $RC = 0 ] && grep -q "OpenCL 3.1; driver OpenCL 3.0 Mesa 27.0;" <<<"$OUT" && ! grep -q "OpenCL 3.1 ;" <<<"$OUT" && ! grep -q "Mesa 27.0 ;" <<<"$OUT"
+then ok "opencl: platform and driver versions with spaces at the ends are trimmed (\"OpenCL 3.1; driver OpenCL 3.0 Mesa 27.0\")"
+else bad "  opencl trim: rc=$RC $(grep -E 'software|OpenCL 3' <<<"$OUT" | head -3)"; fi
+run_cli "${CLENV[@]}" "STUB_CL_PLATFORM_VERSION=OpenCL 3.1 " "STUB_CL_DEVICE= SRS test stub OpenCL GPU " -- gpu-burn --list --backend opencl </dev/null
+grep -q "^  0  SRS test stub OpenCL GPU  (OpenCL (SRS stub OpenCL), GPU, OpenCL 3.1; driver stub 1.0" <<<"$OUT" && ok "  ... gpu-burn --list: the device name is trimmed too" || bad "  opencl trim, list: rc=$RC $OUT"
 # 3.1.1 (release check N4): with no vendor GEMM library in any shown column there are no library rows, so no matrix size note
 run_cli "${CLENV[@]}" SRS_CLBLAST_LIB=/nonexistent/libclblast.so -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && grep -q "no vendor GEMM library" <<<"$OUT" && ! tr '\n' ' ' <<<"$OUT" | tr -s ' ' | grep -q "Matrix multiply uses .* matrices: enough to compare"

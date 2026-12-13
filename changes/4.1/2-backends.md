@@ -37,3 +37,9 @@ GPU Compute's ROCm / HIP, CUDA (also through ZLUDA) and OpenCL back ends (4.1): 
   same work as before; a sparser one above) that keeps every FP16 result exact. GPU Burnin does not use FP16 matrices here.
 - Upload and download on ROCm OpenCL stay plain read / write: on a quiet PC they measured 98-99 % of Vulkan (2026-12-11), so the
   GPU-copy method Rusticl uses was not switched on for ROCm.
+
+### Fixed
+
+- **The OpenCL software line no longer shows a stray space.** Mesa's Rusticl gives its platform version with a space at the
+  end, so GPU Compute's report read "OpenCL 3.1 ; driver ...". SRS now cuts spaces from both ends of every OpenCL platform
+  and device name and version it reads (also in `gpu-burn --list`).

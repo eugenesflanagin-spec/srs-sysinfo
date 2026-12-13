@@ -160,6 +160,15 @@ int gb_cl_bind_check(char *detail, size_t dn)
 }
 
 /* ---------------------------------------------------------------- listing */
+/* (4.1 fix round 2) an OpenCL name or version with spaces (and tabs, line ends) cut from both ends, in place: Mesa's Rusticl gives
+   its platform version with a space at the end, so the report said "OpenCL 3.1 ; driver ..." */
+static void cl_trim(char *s)
+{
+    size_t n = strlen(s), i = 0;
+    while (n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = 0;
+    while (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') i++;
+    if (i) memmove(s, s + i, n - i + 1);
+}
 static int has(const char *s, const char *w)
 {
     char a[200], b[64];
@@ -199,6 +208,7 @@ static int cl_list(gb_info *out, int max, char *why, size_t wn)
         a->GetPlatformInfo(plats[p], 0x0902, sizeof pname, pname, NULL);
         a->GetPlatformInfo(plats[p], 0x0901, sizeof pver, pver, NULL);
         a->GetPlatformInfo(plats[p], 0x0903, sizeof pvend, pvend, NULL);
+        cl_trim(pname); cl_trim(pver); cl_trim(pvend);
         if (a->GetDeviceIDs(plats[p], 0xFFFFFFFFull, 16, devs, &nd) || !nd) continue;
         for (d = 0; d < nd && n < max && g_nslots < CL_MAXDEV; d++) {
             gb_info *o = &out[n];
@@ -209,6 +219,7 @@ static int cl_list(gb_info *out, int max, char *why, size_t wn)
             memset(o, 0, sizeof *o);
             a->GetDeviceInfo(devs[d], 0x102B, sizeof dname, dname, NULL);
             a->GetDeviceInfo(devs[d], 0x102D, sizeof dver, dver, NULL);
+            cl_trim(dname); cl_trim(dver);
             a->GetDeviceInfo(devs[d], 0x1000, sizeof type, &type, NULL);
             a->GetDeviceInfo(devs[d], 0x101F, sizeof mem, &mem, NULL);
             a->GetDeviceInfo(devs[d], 0x1032, sizeof fp, &fp, NULL);
@@ -236,7 +247,7 @@ static int cl_list(gb_info *out, int max, char *why, size_t wn)
                 snprintf(o->pci, sizeof o->pci, "%04x:%02x:%02x.%x", pci[0] & 0xffff, pci[1] & 0xff, pci[2] & 0x1f, pci[3] & 7);
             else if (!a->GetDeviceInfo(devs[d], 0x4037, sizeof topo, topo, NULL) && *(unsigned *)topo == 1)   /* AMD topology */
                 snprintf(o->pci, sizeof o->pci, "0000:%02x:%02x.%x", topo[21], topo[22] & 0x1f, topo[23] & 7);
-            if (has(pname, "amd") || has(pname, "rocm")) a->GetDeviceInfo(devs[d], 0x4038, sizeof board - 1, board, NULL);   /* CL_DEVICE_BOARD_NAME_AMD */
+            if (has(pname, "amd") || has(pname, "rocm")) { a->GetDeviceInfo(devs[d], 0x4038, sizeof board - 1, board, NULL); cl_trim(board); }   /* CL_DEVICE_BOARD_NAME_AMD */
             /* 4.0: only names (and the kernel's read-only GC major for the card's PCI address) are read here - no context, queue or
                program on ROCm + RDNA4 before the user chose (see cl_open) */
             o->rocm_rdna4 = gb_rocm_rdna4_match(pname, pvend, pver, dname, board, gb_rocm_gc_major(gb_rocm_sysfs_root(), o->pci));

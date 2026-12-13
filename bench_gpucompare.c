@@ -137,7 +137,7 @@ static void set_cell(gpucmp_col *col, int row, int state, double v, const char *
 {
     col->state[row] = state;
     col->v[row] = v;
-    if (note) snprintf(col->note[row], sizeof col->note[row], "%.150s", note);
+    if (note) snprintf(col->note[row], sizeof col->note[row], "%.230s", note);
 }
 
 /* one test on one open GPU. Returns 0, or the GBP_* code that ends the column (GPU hung or lost) */
@@ -278,7 +278,7 @@ static int measure_large(cx *x, const gb_ops *ops, gb_ctx *ctx, gpucmp_col *col,
     int base = gpucmp_row_base(row), n = x->large, p = (int)x->gemm_n, vk = col->backend == GB_VULKAN;
     double es = d->prec == GP_FP16 && !vk ? 2 : 4;   /* (Vulkan keeps its FP16 inputs as float) */
     double t = x->rep_s[base], vram = col_vram(x, col), avail = host_avail(x), need, hneed;
-    char note[220];
+    char note[256];
     if (col->state[base] != CS_OK) {   /* nothing at 1024: nothing bigger (a "not available" keeps its reason) */
         if (col->state[base] == CS_NA) set_cell(col, row, CS_NA, 0, col->note[base]);
         else set_cell(col, row, CS_NA, 0, GPUCMP_NA_LARGE_BASE);
@@ -307,7 +307,7 @@ static int measure_large(cx *x, const gb_ops *ops, gb_ctx *ctx, gpucmp_col *col,
         unsigned maxreps = 1;
         if (est > GPUCMP_PIECE_MAX_S) {
             double g = (double)n / p;
-            snprintf(note, sizeof note, GPUCMP_NA_LARGE_SLOW_FMT, n, p, t, n, t * g * g * g);
+            snprintf(note, sizeof note, GPUCMP_NA_LARGE_SLOW_FMT, n, p, t, n, t * g * g * g, t * g * g * g * 1.5);
             set_cell(col, row, CS_NA, 0, note);
             return 0;
         }

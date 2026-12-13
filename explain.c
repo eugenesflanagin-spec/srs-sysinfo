@@ -797,7 +797,7 @@ static void tj_bytes(const char *v, char *out, size_t n)   /* MESSAGE as an arra
     int i, b;
     const char *e;
     for (i = 0; (e = tj_at(v, i)) && o + 1 < n; i++)
-        if (tj_num(e, &b) && b >= 0x20 && b < 0x7f) out[o++] = (char)b;   /* not UTF-8: plain ASCII kept */
+        if ((b = 0, tj_num(e, &b)) && b >= 0x20 && b < 0x7f) out[o++] = (char)b;   /* not UTF-8: plain ASCII kept */
         else if (b == '\n' || b == '\t') out[o++] = ' ';
     out[o] = 0;
 }

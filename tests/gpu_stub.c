@@ -609,7 +609,7 @@ EXPORT int clGetDeviceInfo(void *d, unsigned w, size_t n, void *v, size_t *r)
     (void)d;
     switch (w) {
     case 0x102B: { const char *dn = getenv("STUB_CL_DEVICE"); return put_str(dn && *dn ? dn : "SRS test stub OpenCL GPU", n, v, r); }   /* STUB_CL_DEVICE (4.0): the device name, e.g. gfx1201 */
-    case 0x102D: return put_str("stub 1.0", n, v, r);
+    case 0x102D: { const char *dv = getenv("STUB_CL_DEVICE_VERSION"); return put_str(dv && *dv ? dv : "stub 1.0", n, v, r); }   /* STUB_CL_DEVICE_VERSION (4.1): the driver version text */
     case 0x1000: return put_u64(4, n, v, r);   /* CL_DEVICE_TYPE_GPU */
     case 0x101F: return put_u64((uint64_t)512 << 20, n, v, r);
     case 0x1032: return put_u64(fp64 ? 0x3f : 0, n, v, r);   /* CL_DEVICE_DOUBLE_FP_CONFIG */
