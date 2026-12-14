@@ -1,0 +1,105 @@
+// gemm16mx.comp - SRS GPU Compute: FP16 matrix multiply C = A * B on the matrix units, through cooperative matrices
+// (GL_KHR_cooperative_matrix / VK_KHR_cooperative_matrix). SRS's own kernel for the row "FP16 matrix multiply, own kernel,
+// matrix units" (SRS 4.2).
+// n x n row-major FP16 matrices (float16_t; A and B are read 8 values at a time). FP16 inputs, FP32 sums in the cooperative-matrix
+// accumulators; each sum is turned into FP16 OUTSIDE the cooperative matrix (the accumulator is stored to shared memory as float and
+// each lane converts its share), so no FP16 accumulator type is needed. FP32 sums by choice: exact, the same as the vendor-library
+// row; a driver need not offer FP16 sums (RADV does: its list has 16 x 16 x 16 with FP16 sums too).
+// Shape (TM, TN, TK) and the workgroup size are specialization constants 0..3, so the host uses what the driver offers
+// (gpu_coopmat.h gk_cm_pick: TM, TN 8 or 16, TK 8, 16 or 32; 16 x 16 x 16 on RADV, 8 x 8 x 8 on lavapipe). The workgroup size is
+// 4 x the subgroup size, and the stage is built with full subgroups, so a workgroup is exactly 4 subgroups.
+// Block layout (the one gpu_coopmat.h gk_mx_layout_for assumes): one workgroup = 4 subgroups in 2 x 2 = a block of BM = 4*TM rows by
+// BN = 4*TN columns of C; subgroup s owns the 2 x 2 tiles at block rows (s / 2) * 2*TM, columns (s % 2) * 2*TN (four FP32
+// accumulators). Dispatch: n / BN workgroups along x, n / BM along y; n is a multiple of 64, so of BM, BN and the k depth KS.
+// The k loop stages KS = 32 values of k per pass in shared memory (the block's A rows, BM x KS, and B's KS x BN), copied with 16-byte
+// loads by every invocation, then runs KS / TK steps of four coopMatMulAdd per subgroup. The shared rows are padded by 8 values
+// (16 bytes: the alignment the cooperative-matrix loads need is kept) against bank conflicts. The shared arrays have fixed
+// maximum sizes (tiles at most 16 x 16, KS = 32): 5120 + 4608 + 4096 bytes.
+// The inputs hold only 0 and 1 (gpu_fill.h), so every sum is a whole number of at most 1758: exact in FP32 and in FP16. The host
+// checks the first result (samples, two whole rows and every position of a block); cmp.comp checks each later one against it.
+//
+// SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+#version 450
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_KHR_shader_subgroup_basic : require
+layout(local_size_x_id = 3) in;
+layout(constant_id = 0) const uint TM = 16;
+layout(constant_id = 1) const uint TN = 16;
+layout(constant_id = 2) const uint TK = 16;
+const uint BM = 4u * TM;             // the workgroup's block: BM rows x BN columns of C
+const uint BN = 4u * TN;
+const uint KS = 32u;                 // k values staged per pass (a multiple of every TK allowed)
+const uint SA = KS + 8u;             // row stride of sA (padded)
+const uint SB = BN + 8u;             // row stride of sB (padded)
+layout(push_constant) uniform PC { uint n, u1, u2, u3, u4, u5, u6, u7; } pc;
+layout(std430, binding = 0) readonly buffer A { uvec4 a8[]; };   // A: float16_t, 8 per uvec4
+layout(std430, binding = 1) readonly buffer B { uvec4 b8[]; };   // B: float16_t, 8 per uvec4
+layout(std430, binding = 2) writeonly buffer C { float16_t c[]; };
+shared float16_t sA[64 * (32 + 8)];  // BM x KS, stride SA
+shared float16_t sB[32 * (64 + 8)];  // KS x BN, stride SB
+shared float sC[4 * 16 * 16];        // one TM x TN FP32 tile per subgroup, for the FP16 conversion
+
+// 8 FP16 values (one uvec4) into shared memory at s
+#define PUT8(ARR, S, V) { f16vec2 h0 = unpackFloat2x16((V).x), h1 = unpackFloat2x16((V).y), h2 = unpackFloat2x16((V).z), h3 = unpackFloat2x16((V).w); \
+    ARR[(S) + 0u] = h0.x; ARR[(S) + 1u] = h0.y; ARR[(S) + 2u] = h1.x; ARR[(S) + 3u] = h1.y; \
+    ARR[(S) + 4u] = h2.x; ARR[(S) + 5u] = h2.y; ARR[(S) + 6u] = h3.x; ARR[(S) + 7u] = h3.y; }
+
+// one FP32 tile -> FP16 in C at (R0, C0): through this subgroup's part of sC, each lane converts its share
+#define STORE_TILE(ACC, R0, C0) { \
+    coopMatStore(ACC, sC, sbase, TN, gl_CooperativeMatrixLayoutRowMajor); \
+    subgroupMemoryBarrierShared(); \
+    subgroupBarrier(); \
+    for (uint e = gl_SubgroupInvocationID; e < TM * TN; e += gl_SubgroupSize) \
+        c[((R0) + e / TN) * n + (C0) + e % TN] = float16_t(sC[sbase + e]); \
+    subgroupBarrier(); }
+
+void main()
+{
+    // the block assumes exactly 4 subgroups (sC holds 4 tiles): otherwise write nothing - C keeps the host's fill of FP16 NaNs
+    // (0xFFFF, gpuburn_vk.c fills both outputs before the first multiply), so the host check reports a WRONG RESULT, instead of
+    // risking writes out of bounds (the same for the whole workgroup, so no barrier is split)
+    if (gl_NumSubgroups != 4u) return;
+    uint n = pc.n, n8 = pc.n / 8u;
+    uint bm0 = gl_WorkGroupID.y * BM, bn0 = gl_WorkGroupID.x * BN;     // the block's first row and column of C
+    uint s = gl_SubgroupID;
+    uint sr = (s / 2u) * 2u * TM, sc = (s % 2u) * 2u * TN;              // this subgroup's 2 x 2 tiles inside the block
+    uint lid = gl_LocalInvocationIndex, nl = gl_WorkGroupSize.x;
+    coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator> acc00 = coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator>(0.0);
+    coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator> acc01 = coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator>(0.0);
+    coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator> acc10 = coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator>(0.0);
+    coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator> acc11 = coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator>(0.0);
+    coopmat<float16_t, gl_ScopeSubgroup, TM, TK, gl_MatrixUseA> a0, a1;
+    coopmat<float16_t, gl_ScopeSubgroup, TK, TN, gl_MatrixUseB> b0, b1;
+    for (uint k0 = 0u; k0 < n; k0 += KS) {
+        // every invocation copies its share: A[bm0 .. bm0+BM)[k0 .. k0+KS) and B[k0 .. k0+KS)[bn0 .. bn0+BN), 8 values per load
+        for (uint i = lid; i < BM * (KS / 8u); i += nl) {
+            uint r = i / (KS / 8u), q = i % (KS / 8u);
+            uvec4 v = a8[(bm0 + r) * n8 + k0 / 8u + q];
+            PUT8(sA, r * SA + q * 8u, v)
+        }
+        for (uint i = lid; i < KS * (BN / 8u); i += nl) {
+            uint r = i / (BN / 8u), q = i % (BN / 8u);
+            uvec4 v = b8[(k0 + r) * n8 + bn0 / 8u + q];
+            PUT8(sB, r * SB + q * 8u, v)
+        }
+        barrier();
+        for (uint kk = 0u; kk < KS; kk += TK) {
+            coopMatLoad(a0, sA, sr * SA + kk, SA, gl_CooperativeMatrixLayoutRowMajor);
+            coopMatLoad(a1, sA, (sr + TM) * SA + kk, SA, gl_CooperativeMatrixLayoutRowMajor);
+            coopMatLoad(b0, sB, kk * SB + sc, SB, gl_CooperativeMatrixLayoutRowMajor);
+            coopMatLoad(b1, sB, kk * SB + sc + TN, SB, gl_CooperativeMatrixLayoutRowMajor);
+            acc00 = coopMatMulAdd(a0, b0, acc00);
+            acc01 = coopMatMulAdd(a0, b1, acc01);
+            acc10 = coopMatMulAdd(a1, b0, acc10);
+            acc11 = coopMatMulAdd(a1, b1, acc11);
+        }
+        barrier();
+    }
+    uint sbase = s * TM * TN;
+    STORE_TILE(acc00, bm0 + sr, bn0 + sc)
+    STORE_TILE(acc01, bm0 + sr, bn0 + sc + TN)
+    STORE_TILE(acc10, bm0 + sr + TM, bn0 + sc)
+    STORE_TILE(acc11, bm0 + sr + TM, bn0 + sc + TN)
+}

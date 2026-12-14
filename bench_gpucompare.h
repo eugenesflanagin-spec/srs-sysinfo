@@ -23,11 +23,12 @@
 /* the rows, in the order they run and are shown. 4.1: GC_GEMM16_MX and GC_FMA16 are new (no row was renamed or moved out of order,
    so old results read the same); the rows from GC_N_BASE on are the optional large-matrix rows (gpucmp_cfg.large_n), which run after
    the 1024 rows in the same column and are left out (CS_NOTRUN, not shown) when large_n is 0. Nothing stores these numbers: the
-   history line and the report use the names */
-enum { GC_GEMM32_OWN, GC_GEMM32_LIB, GC_GEMM16_OWN, GC_GEMM16_LIB, GC_GEMM16_MX, GC_GEMM64_OWN, GC_GEMM64_LIB,
+   history line and the report use the names.
+   4.2: GC_GEMM16_OWNMX / _L new, after the vendor-library matrix-unit rows; no other row moved out of order */
+enum { GC_GEMM32_OWN, GC_GEMM32_LIB, GC_GEMM16_OWN, GC_GEMM16_LIB, GC_GEMM16_MX, GC_GEMM16_OWNMX, GC_GEMM64_OWN, GC_GEMM64_LIB,
        GC_FMA32, GC_FMA16, GC_FMA64, GC_COPY, GC_UPLOAD, GC_DOWNLOAD, GC_LATENCY,
        GC_N_BASE,                                     /* rows that always run (the 1024 x 1024 set) */
-       GC_GEMM32_OWN_L = GC_N_BASE, GC_GEMM32_LIB_L, GC_GEMM16_OWN_L, GC_GEMM16_LIB_L, GC_GEMM16_MX_L,   /* 4.1: large matrices (no FP64) */
+       GC_GEMM32_OWN_L = GC_N_BASE, GC_GEMM32_LIB_L, GC_GEMM16_OWN_L, GC_GEMM16_LIB_L, GC_GEMM16_MX_L, GC_GEMM16_OWNMX_L,   /* 4.1: large matrices (no FP64) */
        GC_N };
 extern const char *const gpucmp_row_name[GC_N];     /* "FP32 matrix multiply, own kernel" ...; a large row: "..., large matrices" */
 extern const char *const gpucmp_row_unit[GC_N];     /* "GFLOPS", "GB/s", "µs" */

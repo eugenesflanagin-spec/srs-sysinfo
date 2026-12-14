@@ -5338,7 +5338,7 @@ static void build_bench(swin *w, GtkWidget *vb)
                        w->sub == BK_OSLAT ? "Not run - press Run (asks first; one or two CPUs busy for about 6 seconds)" :
                        w->sub == BK_NET ? "Not run - press Run (asks first; the internet test asks separately)" :
                        w->sub == BK_GPU ? "Not run - press Run (asks first; the GPU works at full load for about 18 seconds)" :
-                       w->sub == BK_GPUCOMPARE ? "Not run - press Run (asks first; full GPU load, about 25 seconds per back end, more with large matrices)" :
+                       w->sub == BK_GPUCOMPARE ? "Not run - press Run (asks first; full GPU load, about 26 seconds per back end, more with large matrices)" :
                        "Not run - press Run (asks first; the CPUs will be busy while it runs)");
     /* 4.0 (fix round 5, M-7): a long status (the whole ROCm-on-RDNA4 refusal is about 1100 bytes) wraps instead of widening the window */
     gtk_label_set_line_wrap(GTK_LABEL(w->bm_status), TRUE);
@@ -8970,7 +8970,7 @@ static GtkWidget *build_cat_page(int cat)
             grid_add3(fb, launcher("GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL", "Runs the same GPU work through every compute back end "
                 "you have installed, on the same graphics card, side by side: SRS's own kernel and the vendor's library (hipBLAS, cuBLAS, "
                 "CLBlast), the fastest marked and each as a percentage of Vulkan.",
-                "Full GPU load for about 25 seconds per back end (more with large matrices). Asks first. Back ends that are not installed say so.",
+                "Full GPU load for about 26 seconds per back end (more with large matrices). Asks first. Back ends that are not installed say so.",
                 "GPU Com_parison...", "gpucompare", "Open the GPU Compute comparison window. Nothing runs until you press Run and confirm."));
             grid_add3(fb, launcher("SRS Burner (GPU Tuning)", "What the graphics card is set to right now (voltage offset, clock offset, memory "
                 "clock, power limit) with an orange \"Modified from stock\" badge, and, once you accept the agreement, Try a setting.",

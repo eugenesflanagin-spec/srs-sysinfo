@@ -1515,7 +1515,8 @@ the launch round trip, above 100% = quicker).
 |---|---|---|
 | FP32 / FP16 / FP64 matrix multiply, own kernel | SRS's plain tiled matrix multiply, the same work on every back end | GFLOPS |
 | FP32 / FP16 / FP64 matrix multiply, vendor library | the maker's tuned library: hipBLAS (ROCm), cuBLAS (CUDA), CLBlast (OpenCL); Vulkan has none ("not available") | GFLOPS |
-| FP16 matrix multiply, vendor library, matrix units (4.1) | FP16 in and out, adding up in FP32, through the library made for the card's matrix units: hipBLASLt (ROCm), cuBLASLt (CUDA; with ZLUDA it runs on hipBLASLt). Vulkan: "SRS has no matrix-unit kernel for Vulkan yet"; OpenCL: "OpenCL has no access to the matrix units" | GFLOPS |
+| FP16 matrix multiply, vendor library, matrix units (4.1) | FP16 in and out, adding up in FP32, through the library made for the card's matrix units: hipBLASLt (ROCm), cuBLASLt (CUDA; with ZLUDA it runs on hipBLASLt). Vulkan: "Vulkan has no vendor library; its matrix-unit row is SRS's own kernel ("FP16 matrix multiply, own kernel, matrix units")"; OpenCL: "OpenCL has no access to the matrix units" | GFLOPS |
+| FP16 matrix multiply, own kernel, matrix units (4.2) | Vulkan only: SRS's own FP16 kernel on the matrix units through the driver's cooperative matrices (`VK_KHR_cooperative_matrix`); FP16 in and out, FP32 sums, tiles of the shape the driver offers (the **how it ran** line names it). The first result is checked against SRS's own sums (positions spread over the matrix, two whole rows and every position of one tile block), then every value of each timed result is compared with that first result; any difference is WRONG RESULT. Not available with the reason when the driver lacks what it needs (for example "this Vulkan driver has no VK_KHR_cooperative_matrix, Vulkan's way to the matrix units", "the driver offers no FP16 matrix-unit shape (FP16 inputs, FP32 sums, 8 or 16 wide)"). ROCm / HIP: "SRS's own matrix-unit kernel is for Vulkan; this back end reaches the matrix units through hipBLASLt (the vendor-library matrix-unit row)" (CUDA: cuBLASLt); OpenCL: "OpenCL has no access to the matrix units". On lavapipe (Vulkan on the CPU) the matrix units are emulated, so the number says nothing about a card; the **how it ran** line then ends "(a software renderer: the matrix units are emulated on the CPU)". SRS checked in RADV's machine code that this kernel runs on the matrix units (WMMA instructions) for a Radeon RX 9070 XT (gfx1201) only, offline; the real-card run is still pending. On other drivers and cards SRS cannot tell | GFLOPS |
 | FP32 / FP64 multiply-add chain (peak) | long chains of multiply-adds: close to the card's peak | GFLOPS |
 | FP16 multiply-add chain, packed pairs (peak) (4.1) | the same with FP16 numbers worked on in pairs; on Radeon RX 7000 / 9000 not twice FP32, and how it compares with the column's own FP32 chain depends on the back end and its compiler (on a Radeon RX 9070 XT: 1.06x on Vulkan, 0.9x to 2.8x on the other back ends, whose FP32 chains are slower) | GFLOPS |
 | Video memory copy | copying inside the card's memory | GB/s |
@@ -1581,9 +1582,9 @@ comparison only (GPU Burnin builds, times and queues exactly as in 2.5):
 | Seconds per test | 0.1-60, default 1 |
 | Large matrices (4.1) | Off (default), 4096, 8192, Auto (by video memory); remembered. `--matrix-large off\|4096\|8192\|auto` |
 
-**Large matrices (4.1).** Off by default, so results stay comparable with older ones. With a size, five rows run
+**Large matrices (4.1).** Off by default, so results stay comparable with older ones. With a size, six rows run
 after the 1024 rows in each column - FP32 own kernel, FP32 vendor library, FP16 own kernel, FP16 vendor library,
-FP16 matrix units - titled with the size that ran ("FP16 matrix multiply, vendor library, 8192 x 8192"); FP64 stays
+FP16 matrix units, and (4.2) FP16 matrix units, own kernel (Vulkan) - titled with the size that ran ("FP16 matrix multiply, vendor library, 8192 x 8192"); FP64 stays
 at 1024. Auto: 8192 on a graphics card of its own with 8 GB or more, 4096 with 3 GB or more, else none (only Vulkan
 says whether a card is one of its own; the **Sizes** line says what Auto chose and why). SRS climbs one doubling at a
 time (1024, 2048, 4096, 8192) and tries the next size only when 8 x the time of one multiply at the size before x 1.5

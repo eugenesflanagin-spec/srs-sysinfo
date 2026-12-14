@@ -1,0 +1,44 @@
+// coopmat_probe.comp - SRS 4.2 part B, toolchain gate: C = A * B on the matrix units (GL_KHR_cooperative_matrix).
+// n x n row-major FP16 matrices. One subgroup computes one TM x TN tile of C; a workgroup is four subgroups side by side.
+// Shape (TM, TN, TK) and the workgroup size are specialization constants (ids 0, 1, 2, 3), so the host picks what the
+// driver offers. The sums are FP32 (an FP32 accumulator); the conversion to FP16 happens OUTSIDE the cooperative matrix:
+// the accumulator is stored to shared memory as float and each lane converts its share, so no FP16 accumulator type is
+// needed. FP32 sums by choice (exact, the same as the vendor-library row); a driver need not offer FP16 sums.
+// The inputs hold only 0 and 1 (gpu_fill.h), so every result is an exact whole number.
+//
+// SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+#version 450
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_KHR_shader_subgroup_basic : require
+layout(local_size_x_id = 3) in;
+layout(constant_id = 0) const uint TM = 16;
+layout(constant_id = 1) const uint TN = 16;
+layout(constant_id = 2) const uint TK = 16;
+layout(push_constant) uniform PC { uint n; } pc;
+layout(std430, binding = 0) readonly buffer A { float16_t a[]; };
+layout(std430, binding = 1) readonly buffer B { float16_t b[]; };
+layout(std430, binding = 2) writeonly buffer C { float16_t c[]; };
+shared float sC[4 * 16 * 16];
+void main()
+{
+    uint n = pc.n;
+    uint tr = gl_WorkGroupID.y;                                          // tile row
+    uint tc = gl_WorkGroupID.x * gl_NumSubgroups + gl_SubgroupID;        // tile column
+    coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator> acc = coopmat<float, gl_ScopeSubgroup, TM, TN, gl_MatrixUseAccumulator>(0.0);
+    for (uint k = 0; k < n; k += TK) {
+        coopmat<float16_t, gl_ScopeSubgroup, TM, TK, gl_MatrixUseA> ma;
+        coopmat<float16_t, gl_ScopeSubgroup, TK, TN, gl_MatrixUseB> mb;
+        coopMatLoad(ma, a, tr * TM * n + k, n, gl_CooperativeMatrixLayoutRowMajor);
+        coopMatLoad(mb, b, k * n + tc * TN, n, gl_CooperativeMatrixLayoutRowMajor);
+        acc = coopMatMulAdd(ma, mb, acc);
+    }
+    coopMatStore(acc, sC, gl_SubgroupID * TM * TN, TN, gl_CooperativeMatrixLayoutRowMajor);
+    subgroupMemoryBarrierShared();
+    subgroupBarrier();
+    for (uint e = gl_SubgroupInvocationID; e < TM * TN; e += gl_SubgroupSize) {
+        uint r = e / TN, col = e % TN;
+        c[(tr * TM + r) * n + tc * TN + col] = float16_t(sC[gl_SubgroupID * TM * TN + e]);
+    }
+}

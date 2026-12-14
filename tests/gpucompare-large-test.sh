@@ -3,10 +3,10 @@
 # auto) and its other 4.1 report parts, on the FAKE GPU runtime of tests/gpu_stub.c (built with tests/gpu-stub-test.sh's recipe) in
 # the tests' tiny mode (SRS_TEST_GPUCMP_TINY: matrices 64, large rows 128 - 256 for 8192, so the climb has an in-between step -
 # and the host-computed stub stays quick):
-#   off adds no row and no "large=" to the history; a large size adds the five rows after the 1024 ones, titled with the size that
+#   off adds no row and no "large=" to the history; a large size adds the six rows (4.2: five, and the own-kernel matrix-unit row) after the 1024 ones, titled with the size that
 #   ran, and "Sizes" says it; the doubling guard (a slow multiply at the size before) and the memory guards (video memory, unknown video
 #   memory, free system memory) leave a cell out with the reason; Auto picks 8192 / 4096 / none from the card; the history keys fma16,
-#   gemm16lib, gemm16mx and "large N:"; the "FP16 library" line in place of the size note (a made-up line: SRS_TEST_GPUCMP_LIBNOTE);
+#   gemm16lib, gemm16mx, gemm16ownmx (4.2) and "large N:"; the own-kernel matrix-unit row (4.2, Vulkan only) says why HIP has none; the "FP16 library" line in place of the size note (a made-up line: SRS_TEST_GPUCMP_LIBNOTE);
 #   pattern B of gpu_fill.h at the large size (SRS_TEST_FILL_B=1: every result still right); a bad value is refused.
 # SAFETY as tests/gpu-stub-test.sh: HIP / CUDA = the stub, OpenCL and Vulkan = files that do not exist, every run traced with
 # LD_DEBUG=libs (FAIL if a real GPU runtime library loaded); a made-up /sys with an RDNA3 card, so the ROCm-on-RDNA4 question is not
@@ -52,6 +52,7 @@ run() {   # run ENV... -- ARGS...   sets OUT, RC, HIST (the last history line)
     [ -n "$other" ] && bad "a real GPU runtime library was loaded: $other"
 }
 has()  { grep -qF -- "$1" <<<"$OUT"; }
+OWNMX="FP16 matrix multiply, own kernel, matrix units"   # 4.2: SRS's own matrix-unit kernel - Vulkan only; HIP says why
 cell() { grep -F -- "$1" <<<"$OUT" | head -1; }   # the table line of a row
 
 echo "== off (the default): the 4.1 rows at the normal size, no large row, no large= in the history"
@@ -64,23 +65,31 @@ has "Matrix multiply uses 64 x 64 matrices" && has "--matrix-large) run the same
 F=$(tr '\n' ' ' <<<"$OUT" | tr -s ' ')
 grep -qF "packed FP16 is not expected to be twice as fast as FP32" <<<"$F" && grep -qF "depends on the back end and its compiler" <<<"$F" && ! grep -qF "about 1.04x" <<<"$F" \
     && ok "GPU Compute's own FP16 note on a Radeon RX 7000 / 9000 class card (no 1.04x)" || bad "FP16 note: $(grep -i 'packed pairs (two' <<<"$OUT" | head -3)"
+# 4.2 part B: the note's tail names both matrix-unit rows
+grep -qF "(the matrix-unit rows: SRS's own kernel on Vulkan, hipBLASLt / cuBLASLt on ROCm and CUDA)" <<<"$F" && ok "4.2: the FP16 note names the matrix-unit rows (own kernel on Vulkan, hipBLASLt / cuBLASLt)" || bad "FP16 note tail: $(grep -io 'faster mainly.*' <<<"$F" | head -2)"
 ! has "That is the small size, not a fault" && ok "the old 'small size, not a fault' sentence is gone" || bad "old sentence still there"
 grep -q "fma16 [0-9]* gflops, gemm16lib [0-9]* gflops, gemm16mx [0-9]* gflops" <<<"$HIST" && ok "history: fma16, gemm16lib, gemm16mx" || bad "history keys: $HIST"
 ! grep -q "large" <<<"$HIST" && ok "history: no large= / large N (an old reader sees the same line)" || bad "history has large: $HIST"
+cell "$OWNMX (GFLOPS)" | grep -q "not available" && ok "4.2: the own-kernel matrix-unit row is not available on HIP" || bad "ownmx cell: $(cell "$OWNMX (GFLOPS)")"
+grep -q "not available *$OWNMX: SRS's own matrix-unit kernel is for Vulkan; this back end reaches the matrix units through hipBLASLt (the vendor-library matrix-unit row)" <<<"$OUT" \
+    && ok "  ... with the reason: the hipBLASLt row is HIP's way to the matrix units" || bad "ownmx reason: $(grep -A1 "not available *$OWNMX" <<<"$OUT")"
+grep -q "gemm16mx [0-9]* gflops, gemm16ownmx 0 gflops" <<<"$HIST" && ok "history: gemm16ownmx 0 right after gemm16mx" || bad "history ownmx: $HIST"
 
-echo "== --matrix-large 4096 (tiny: 128): five more rows after the 1024 ones, with the size"
+echo "== --matrix-large 4096 (tiny: 128): six more rows after the 1024 ones, with the size"
 run -- --matrix-large 4096
 [ $RC = 0 ] && ok "exit 0" || bad "rc=$RC $(tail -3 <<<"$OUT")"
 for r in "FP32 matrix multiply, own kernel, 128 x 128" "FP32 matrix multiply, vendor library, 128 x 128" "FP16 matrix multiply, vendor library, 128 x 128"; do
     grep -qE "^$r \(GFLOPS\) +[0-9.]+" <<<"$OUT" && ok "row with a value: $r" || bad "row $r: $(cell "$r")"
 done
 cell "FP16 matrix multiply, vendor library, matrix units, 128 x 128" | grep -q "not available" && ok "matrix units at 128: not available, as at 64" || bad "MX large: $(cell 'matrix units, 128')"
+cell "$OWNMX, 128 x 128" | grep -q "not available" && ok "4.2: own-kernel matrix units at 128: not available, as at 64" || bad "ownmx large: $(cell "$OWNMX, 128")"
 l1=$(grep -n "^Kernel launch round trip" <<<"$OUT" | cut -d: -f1); l2=$(grep -n "^FP32 matrix multiply, own kernel, 128" <<<"$OUT" | cut -d: -f1)
 [ -n "$l1" ] && [ -n "$l2" ] && [ "$l2" -gt "$l1" ] && ok "the large rows come after the normal ones" || bad "row order: launch $l1, large $l2"
 has "Sizes" && grep -q "matrices 64 x 64; large matrices 128 x 128;" <<<"$OUT" && ok "Sizes names the large size" || bad "Sizes: $(grep Sizes <<<"$OUT")"
 has "large-matrix rows show the same tests at 128 x 128" && ok "the size note names the large rows" || bad "size note with large: $(grep -i 'large-matrix' <<<"$OUT")"
 grep -q "seconds=0.1 matrix=64 mem=1MiB large=128" <<<"$HIST" && ok "history settings: large=128" || bad "history settings: $HIST"
 grep -qE ", large 128: gemm32 [0-9]+ gflops, gemm32lib [0-9]+ gflops, gemm16 [0-9]+ gflops, gemm16lib [0-9]+ gflops, gemm16mx [0-9]+ gflops" <<<"$HIST" && ok "history: large 128 results" || bad "history large results: $HIST"
+grep -qE "large 128: .* gemm16mx [0-9]+ gflops, gemm16ownmx 0 gflops" <<<"$HIST" && ok "history: large 128 ... gemm16ownmx 0 after gemm16mx" || bad "history large ownmx: $HIST"
 # every row's first cell starts in the same place, after its whole title (the column is as wide as the longest title shown)
 cols=$(grep -E '^(FP|Video|Upload|Download|Kernel).*\((GFLOPS|GB/s|µs)\) ' <<<"$OUT" | grep -v '^FP.*:' | sed -E 's/^(.*\((GFLOPS|GB\/s|µs)\) +).*/\1/' | awk '{ print length($0) }' | sort -u)
 [ "$(wc -l <<<"$cols")" = 1 ] && [ -n "$cols" ] && ok "every value starts in one column ($cols characters in), after the longest title" || bad "values start at: $(tr '\n' ' ' <<<"$cols")"

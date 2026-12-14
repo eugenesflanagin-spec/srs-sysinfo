@@ -23,6 +23,7 @@ LVP=${LVP_ICD:-/usr/share/vulkan/icd.d/lvp_icd.x86_64.json}
 [ -r "$LVP" ] || { echo "  skip  no lavapipe ICD ($LVP) - install vulkan-swrast"; exit 0; }
 export VK_DRIVER_FILES=$LVP VK_ICD_FILENAMES=$LVP VK_LOADER_LAYERS_DISABLE='~implicit~' DISABLE_MANGOHUD=1 LP_NUM_THREADS=2
 unset OCL_ICD_FILENAMES OPENCL_VENDOR_PATH VK_ADD_DRIVER_FILES VK_ADD_LAYER_PATH VK_LAYER_PATH
+unset VK_LOADER_DRIVERS_DISABLE   # a PC that hides lavapipe from its own programs (environment.d) must not hide it from this test
 TMP=$(mktemp -d)
 cleanup() { [ -n "${G:-}" ] && kill "$G" 2>/dev/null; [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
@@ -61,6 +62,7 @@ grep -q "SRS-TEST: gpucompare child [0-9]" "$TMP/log" && ok "ran through the chi
 grep -q "child crashed" "$TMP/log" && bad "the child crashed: $(grep 'child crashed' "$TMP/log")" || ok "no crash"
 [ -n "$line" ] && ! grep -qi "crashed\|failed during" <<<"$line" && ok "status: ${line#*status=}" || bad "run did not finish cleanly: $line"
 [ -s "$HOME/.cache/srs/bench-gpucompare.txt" ] && ok "the child saved the result page" || bad "no bench-gpucompare.txt"
+grep -qE "^FP16 matrix multiply, own kernel, matrix units \(GFLOPS\) +[0-9.]+" "$HOME/.cache/srs/bench-gpucompare.txt" && ok "the child's saved page has the Vulkan matrix-unit row with a value" || bad "no value in the Vulkan matrix-unit row of the saved page"
 
 echo "== 3. Stop during a run"
 run 150

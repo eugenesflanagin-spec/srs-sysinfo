@@ -589,12 +589,15 @@ if [ $RC = 2 ] && [ -n "$LOG" ] && [ "$(count hipinit)" = 0 ]; then ok "  ... gp
 
 # ---- 4.1: the FP16 multiply-add chain (packed pairs, fma_h2), the matrix-unit row (hipBLASLt / cuBLASLt), the FP16 inputs above 4096
 FMA16="FP16 multiply-add chain, packed pairs (peak)"; MX="FP16 matrix multiply, vendor library, matrix units"
+OWNMX="FP16 matrix multiply, own kernel, matrix units"   # 4.2: SRS's own matrix-unit kernel, Vulkan only: the other back ends say why, before any runtime call
 echo "== 4.1 hip, gpu-compare: the FP16 chain is built by hipRTC as its own program, the matrix-unit row runs through hipBLASLt"
 run_cli "${HIPENV[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes
 if [ $RC = 0 ] && no_abort && grep -q "^$FMA16 (GFLOPS) *[0-9]" <<<"$OUT" && grep -q "^$MX (GFLOPS) *[0-9]" <<<"$OUT" && ! grep -q "WRONG\|failed" <<<"$OUT" \
    && [ "$(count fma_h2)" -gt 0 ] && [ "$(count rtc16)" = 1 ] && [ "$(count rtc16wave64)" = 1 ] && [ "$(count rtccompile)" = 2 ] && [ "$(ltcount ltcreate)" -ge 1 ] && [ "$(ltcount ltmatmul)" -gt 0 ]
 then ok "hip compare: \"$FMA16\" and \"$MX\" have speeds, results checked; the FP16 program is one more build (64 wide), the FP32 / FP64 builds unchanged (2)"
 else bad "hip 4.1 rows: rc=$RC rtc16=$(count rtc16) lt=$(ltcount ltcreate)/$(ltcount ltmatmul) $(grep -E 'FP16|failed|WRONG' <<<"$OUT" | head -5)"; fi
+grep -q "^$OWNMX (GFLOPS) .*not available" <<<"$OUT" && grep -q "not available *$OWNMX: SRS's own matrix-unit kernel is for Vulkan; this back end reaches the matrix units through hipBLASLt (the vendor-library matrix-unit row)" <<<"$OUT" \
+    && ok "4.2 hip: the own-kernel matrix-unit row is not available and points at hipBLASLt (the build and library counts above unchanged)" || bad "hip ownmx: $(grep -E "$OWNMX" <<<"$OUT")"
 run_cli "${HIPENV[@]}" SRS_GPU_WAVE=32 -- gpu-compare --backends hip --seconds 0.1 --yes
 [ $RC = 0 ] && [ "$(count rtc16)" = 1 ] && [ "$(count rtc16wave64)" = 0 ] && grep -q "^$FMA16 (GFLOPS) *[0-9]" <<<"$OUT" && ok "  ... SRS_GPU_WAVE=32: the FP16 program without the option too" || bad "hip FP16 wave32: rtc16=$(count rtc16) w64=$(count rtc16wave64)"
 run_cli "${HIPENV[@]}" STUB_RTC_FP16_FAIL=1 -- gpu-compare --backends hip --seconds 0.1 --yes
@@ -622,6 +625,8 @@ echo "== 4.1 cuda, gpu-compare: the FP16 chain from the built-in sm_53 PTX (neve
 run_cli SRS_HIP_LIB=/nonexistent/libamdhip64.so -- gpu-compare --backends cuda --seconds 0.1 --yes
 if [ $RC = 0 ] && grep -q "^$FMA16 (GFLOPS) *[0-9]" <<<"$OUT" && grep -q "^$MX (GFLOPS) *[0-9]" <<<"$OUT" && [ "$(count ptxload16)" = 1 ] && [ "$(count rtc16)" = 0 ] && [ "$(ltcount ltmatmul)" -gt 0 ] && ! grep -q "WRONG\|failed" <<<"$OUT"
 then ok "cuda: both new rows have speeds; the FP16 module is the built-in PTX (ptxload16 1, NVRTC 0)"; else bad "cuda 4.1 rows: ptx16=$(count ptxload16) rtc16=$(count rtc16) lt=$(ltcount ltmatmul) $(grep -E 'FP16|failed' <<<"$OUT" | head -4)"; fi
+grep -q "^$OWNMX (GFLOPS) .*not available" <<<"$OUT" && grep -q "not available *$OWNMX: SRS's own matrix-unit kernel is for Vulkan; this back end reaches the matrix units through cuBLASLt (the vendor-library matrix-unit row)" <<<"$OUT" \
+    && ok "4.2 cuda: the own-kernel matrix-unit row is not available and points at cuBLASLt" || bad "cuda ownmx: $(grep -E "$OWNMX" <<<"$OUT")"
 run_cli SRS_HIP_LIB=/nonexistent/libamdhip64.so STUB_CUDA_CC=5.0 -- gpu-compare --backends cuda --seconds 0.1 --yes
 if [ $RC = 0 ] && grep -q "not available *$FMA16: FP16 arithmetic needs compute capability 5.3 or newer (this one: 5.0)" <<<"$OUT" && [ "$(count ptxload16)" = 0 ] && ! grep -q "failed" <<<"$OUT"
 then ok "cuda, a compute capability 5.0 card: the FP16 chain is not available, the sm_53 module never loaded"; else bad "cuda cc 5.0: $(grep 'multiply-add chain, packed' <<<"$OUT") ptx16=$(count ptxload16)"; fi
@@ -635,6 +640,8 @@ echo "== 4.1 opencl: the FP16 chain needs cl_khr_fp16; OpenCL has no matrix-unit
 run_cli "${CLENV[@]}" -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && grep -q "^$FMA16 (GFLOPS) *[0-9]" <<<"$OUT" && [ "$(count clbuild16)" = 1 ] && [ "$(count clbuild32)" = 1 ] && [ "$(count fma_h2)" -gt 0 ] && grep -q "not available *$MX: OpenCL has no access to the matrix units" <<<"$OUT" && ! grep -q "WRONG\|failed" <<<"$OUT"
 then ok "opencl: the FP16 chain runs from its own program (clbuild16 1; the FP32 build count unchanged), the matrix-unit row says OpenCL has no access"; else bad "opencl 4.1: clbuild16=$(count clbuild16) $(grep -E 'FP16|failed' <<<"$OUT" | head -4)"; fi
+grep -q "^$OWNMX (GFLOPS) .*not available" <<<"$OUT" && [ "$(tr '\n' ' ' <<<"$OUT" | tr -s ' ' | grep -oF "OpenCL has no access to the matrix units" | wc -l)" = 1 ] \
+    && ok "4.2 opencl: the own-kernel matrix-unit row is not available too, and the shared reason is shown once" || bad "opencl ownmx: $(grep -E "$OWNMX|no access" <<<"$OUT")"
 run_cli "${CLENV[@]}" STUB_CL_NO_FP16=1 -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && grep -q "not available *$FMA16: this OpenCL driver has no FP16 (cl_khr_fp16)" <<<"$OUT" && [ "$(count clbuild16)" = 0 ] && ! grep -q "failed" <<<"$OUT"
 then ok "opencl, no cl_khr_fp16: not available with the reason, never built"; else bad "opencl no fp16: $(grep 'packed pairs' <<<"$OUT") clbuild16=$(count clbuild16)"; fi

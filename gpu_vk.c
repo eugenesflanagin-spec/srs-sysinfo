@@ -9,6 +9,7 @@
 #define _GNU_SOURCE
 #endif
 #include "gpu_vk.h"
+#include "gpu_backend.h"   /* 4.2: the GB_OWNMX_NA_* reasons */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,6 +84,13 @@
 
 #define VKX_DECL(r, n, a) static r (*fvk##n) a;
 VKX(VKX_DECL)
+
+/* 4.2: vkGetInstanceProcAddr, fetched with its own dlsym OUTSIDE the VKX table: it is optional (without it there are no cooperative
+   matrices, and gvk_load still succeeds). The loader does not export vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR; only
+   vkGetInstanceProcAddr finds it */
+typedef void (*gvk_voidfn)(void);
+static gvk_voidfn (*g_gipa)(vki_Instance, const char *);
+typedef vki_Result (*gvk_cm_props_fn)(vki_PhysicalDevice, uint32_t *, vki_CooperativeMatrixPropertiesKHR *);
 
 static void *g_lib;
 static int g_load_rc;   /* 0 not tried, 1 ok, -1 failed */
@@ -160,7 +168,10 @@ int gvk_load(char *why, size_t wn)
 #define VKX_LOAD(r, n, a) if (!(*(void **)&fvk##n = dlsym(g_lib, "vk" #n)) && !miss) miss = "vk" #n;
             VKX(VKX_LOAD)
             if (miss) snprintf(g_load_why, sizeof g_load_why, "the Vulkan loader is too old (no %s; Vulkan 1.1 is needed)", miss);
-            else g_load_rc = 1;
+            else {
+                g_load_rc = 1;
+                *(void **)&g_gipa = dlsym(g_lib, "vkGetInstanceProcAddr");   /* optional (4.2) */
+            }
         }
     }
     if (why && wn) snprintf(why, wn, "%s", g_load_rc > 0 ? "" : g_load_why);
@@ -380,28 +391,156 @@ int gpu_default_device(const gpu_dev *d, int n)
 }
 
 /* ---------------------------------------------------------------- device */
-int gvk_open(gvk_dev *g, int idx, int software_only, char *why, size_t wn) { return gvk_open_pci(g, idx, NULL, software_only, why, wn); }
+int gvk_open(gvk_dev *g, int idx, int software_only, char *why, size_t wn) { return gvk_open_ex(g, idx, NULL, software_only, 0, why, wn); }
+int gvk_open_pci(gvk_dev *g, int idx, const char *pci, int software_only, char *why, size_t wn) { return gvk_open_ex(g, idx, pci, software_only, 0, why, wn); }
+
+/* 4.2: the test switch SRS_TEST_VK_COOPMAT=noext|off|noshape|no16bit|create, honoured only with SRS_TESTING=1 and on a software
+   renderer: the matching check of cm_check pretends to fail (create: the first vkCreateDevice with cooperative matrices, gvk_open_ex).
+   "" = off */
+static const char *cm_switch(const gvk_dev *g)
+{
+    const char *t = getenv("SRS_TESTING"), *e = getenv("SRS_TEST_VK_COOPMAT");
+    if (!t || strcmp(t, "1") || !e || !*e || g->info.dtype != GPU_CPU) return "";
+    return e;
+}
+
+/* 4.2: may SRS's matrix-unit kernel run on g->phys? The checks in order; the first that fails writes its GB_OWNMX_NA_* text into
+   g->cm_why and returns -1 (nothing is set in g otherwise). 0 = all pass: g->cm, g->mx_* are set, *pin = 1 when the subgroup size
+   is pinned (then subgroupSizeControl must be switched on with computeFullSubgroups, ruling R1). Queries only, nothing is enabled */
+static int cm_check(gvk_dev *g, const vki_ExtensionProperties *ext, uint32_t ne, const vki_PhysicalDeviceProperties *pp, int *pin)
+{
+    const char *sw = cm_switch(g);
+    /* ruling R2: SRS's instance is Vulkan 1.1, so what the device may use is capped at 1.1 - the memory model and subgroup-size
+       control count only as extensions (a 1.2 / 1.3 device's core versions of them are out of reach) */
+    int has_mm = has_ext(ext, ne, "VK_KHR_vulkan_memory_model");
+    int has_sgc = has_ext(ext, ne, "VK_EXT_subgroup_size_control");
+    gvk_cm_props_fn shapes = NULL;
+    vki_PhysicalDeviceProperties2 p2;
+    vki_PhysicalDeviceSubgroupSizeControlProperties sgc;
+    vki_PhysicalDeviceCooperativeMatrixPropertiesKHR cmp;
+    vki_PhysicalDeviceFeatures2 f2;
+    vki_PhysicalDevice16BitStorageFeatures st16;
+    vki_PhysicalDeviceVulkanMemoryModelFeatures mm;
+    vki_PhysicalDeviceSubgroupSizeControlFeatures sf;
+    vki_PhysicalDeviceCooperativeMatrixFeaturesKHR cmf;
+    gk_cm_shape list[64];
+    gk_mx_layout lay;
+    int nl = 0, k;
+    uint32_t sg, sg_max, max_local, pinned;
+    /* 1: the extension (and the loader's way to its shape list) */
+    if (g_gipa) shapes = (gvk_cm_props_fn)g_gipa(g->inst, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR");
+    if (!has_ext(ext, ne, "VK_KHR_cooperative_matrix") || !shapes || !strcmp(sw, "noext")) {
+        snprintf(g->cm_why, sizeof g->cm_why, "%s", GB_OWNMX_NA_NO_EXT);
+        return -1;
+    }
+    /* what the device reports: each structure only where its extension is listed (16-bit storage: core in Vulkan 1.1) */
+    memset(&p2, 0, sizeof p2); memset(&sgc, 0, sizeof sgc); memset(&cmp, 0, sizeof cmp);
+    p2.sType = VKI_ST_PHYSICAL_DEVICE_PROPERTIES_2;
+    cmp.sType = VKI_ST_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
+    p2.pNext = &cmp;
+    if (has_sgc) { sgc.sType = VKI_ST_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES; sgc.pNext = p2.pNext; p2.pNext = &sgc; }
+    fvkGetPhysicalDeviceProperties2(g->phys, &p2);
+    memset(&f2, 0, sizeof f2); memset(&st16, 0, sizeof st16); memset(&mm, 0, sizeof mm); memset(&sf, 0, sizeof sf); memset(&cmf, 0, sizeof cmf);
+    f2.sType = VKI_ST_PHYSICAL_DEVICE_FEATURES_2;
+    cmf.sType = VKI_ST_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+    st16.sType = VKI_ST_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES;   /* core in Vulkan 1.1 */
+    st16.pNext = &cmf;
+    f2.pNext = &st16;
+    if (has_mm) { mm.sType = VKI_ST_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES; mm.pNext = f2.pNext; f2.pNext = &mm; }
+    if (has_sgc) { sf.sType = VKI_ST_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES; sf.pNext = f2.pNext; f2.pNext = &sf; }
+    fvkGetPhysicalDeviceFeatures2(g->phys, &f2);
+    /* 2: offered for compute shaders */
+    if (!cmf.cooperativeMatrix || !(cmp.cooperativeMatrixSupportedStages & 0x20) || !strcmp(sw, "off")) {
+        snprintf(g->cm_why, sizeof g->cm_why, "%s", GB_OWNMX_NA_OFF);
+        return -1;
+    }
+    /* 3: what the kernel needs with it */
+    {
+        const char *lack = NULL;
+        if (!g->info.fp16) lack = "FP16 shader arithmetic";
+        else if (!st16.storageBuffer16BitAccess || !strcmp(sw, "no16bit")) lack = "16-bit storage";
+        /* R5: device scope too - with the memory model on, the checker's atomics (cmp.comp, Device scope) need it
+           (VUID-RuntimeSpirv-vulkanMemoryModel-06265) */
+        else if (!has_mm || !mm.vulkanMemoryModel || !mm.vulkanMemoryModelDeviceScope) lack = "the Vulkan memory model";
+        else if (!has_sgc || !sf.computeFullSubgroups) lack = "full subgroups (subgroup size control)";
+        if (lack) { snprintf(g->cm_why, sizeof g->cm_why, GB_OWNMX_NA_NEEDS_FMT, lack); return -1; }
+    }
+    /* 4: a shape SRS can use */
+    if (!strcmp(sw, "noshape")) {   /* the test switch's made-up list: 8 x 8 x 8 with FP16 sums only */
+        list[0] = (gk_cm_shape){ 8, 8, 8, GK_CT_F16, GK_CT_F16, GK_CT_F16, GK_CT_F16, GK_CM_SCOPE_SUBGROUP, 0 };
+        nl = 1;
+    } else {
+        vki_CooperativeMatrixPropertiesKHR cp[64];
+        uint32_t cnt = 64, i;
+        vki_Result r;
+        memset(cp, 0, sizeof cp);
+        for (i = 0; i < 64; i++) cp[i].sType = VKI_ST_COOPERATIVE_MATRIX_PROPERTIES_KHR;
+        r = shapes(g->phys, &cnt, cp);
+        if (r < 0) cnt = 0;   /* (VKI_INCOMPLETE: the first 64 are enough) */
+        for (i = 0; i < cnt && i < 64; i++)
+            list[nl++] = (gk_cm_shape){ cp[i].MSize, cp[i].NSize, cp[i].KSize, cp[i].AType, cp[i].BType, cp[i].CType, cp[i].ResultType,
+                                        cp[i].scope, cp[i].saturatingAccumulation != 0 };
+    }
+    if ((k = gk_cm_pick(list, nl)) < 0) {
+        snprintf(g->cm_why, sizeof g->cm_why, "%s", GB_OWNMX_NA_NO_SHAPE);
+        return -1;
+    }
+    /* 5: the subgroup size (Task 1's rule: pinned to minSubgroupSize when the device can pin compute shaders) and the block layout */
+    pinned = has_sgc && sf.subgroupSizeControl && (sgc.requiredSubgroupSizeStages & 0x20) && sgc.minSubgroupSize ? sgc.minSubgroupSize : 0;
+    if (pinned) {
+        sg = sg_max = pinned;
+        /* ruling R4: with a required subgroup size the workgroup may hold at most maxComputeWorkgroupSubgroups subgroups
+           (VUID-VkPipelineShaderStageCreateInfo-pNext-02756); SRS's block is GK_MX_SUBGROUPS of them */
+        if (sgc.maxComputeWorkgroupSubgroups < GK_MX_SUBGROUPS) {
+            snprintf(g->cm_why, sizeof g->cm_why, "%s", GB_OWNMX_NA_LAYOUT);
+            return -1;
+        }
+    } else {
+        sg = (uint32_t)g->info.subgroup;
+        sg_max = g->info.sg_max > 0 ? (uint32_t)g->info.sg_max : sg;
+    }
+    /* the workgroup is one-dimensional (local_size_x_id = 3): its size must fit both the invocation limit and the x limit */
+    max_local = pp->limits.maxComputeWorkGroupInvocations;
+    if (pp->limits.maxComputeWorkGroupSize[0] < max_local) max_local = pp->limits.maxComputeWorkGroupSize[0];
+    if (gk_mx_layout_for(1024, &list[k], sg, sg_max, max_local, &lay)) {
+        snprintf(g->cm_why, sizeof g->cm_why, "%s", GB_OWNMX_NA_LAYOUT);
+        return -1;
+    }
+    g->cm = list[k];
+    g->mx_sg = sg;
+    g->mx_sg_max = sg_max;
+    g->mx_max_local = max_local;
+    g->mx_pin = pinned;
+    *pin = pinned != 0;
+    return 0;
+}
 
 /* pci (NULL or "" = any): the device must be the one at that PCI address - looked up again in THIS instance's list
    (3.0 Codex review run 3 F10: a device list taken earlier can be in another order now, after a hot-plug) */
-int gvk_open_pci(gvk_dev *g, int idx, const char *pci, int software_only, char *why, size_t wn)
+int gvk_open_ex(gvk_dev *g, int idx, const char *pci, int software_only, unsigned flags, char *why, size_t wn)
 {
     vki_PhysicalDevice pd[GPU_MAXDEV];
     vki_ExtensionProperties *ext;
     uint32_t n = GPU_MAXDEV, ne = 0, tsbits = 0;
-    int qfam = -1, api12;
-    const char *exts[2];
-    uint32_t nexts = 0;
+    int qfam = -1, api12, pin = 0;
+    const char *exts[8];
+    uint32_t nexts = 0, nexts41;
     float prio = 1.0f;
     vki_PhysicalDeviceProperties pp;
     vki_PhysicalDeviceFeatures2 f2;
     vki_PhysicalDeviceShaderFloat16Int8Features f16;
+    /* 4.2, GVK_OPEN_COOPMAT: switched on only when cm_check passes */
+    vki_PhysicalDevice16BitStorageFeatures st16;
+    vki_PhysicalDeviceVulkanMemoryModelFeatures mm;
+    vki_PhysicalDeviceSubgroupSizeControlFeatures sf;
+    vki_PhysicalDeviceCooperativeMatrixFeaturesKHR cmf;
     vki_Result r;
     const char *so = getenv("SRS_GPU_SOFTWARE_ONLY");
     char none[8];
     if (!why || !wn) { why = none; wn = sizeof none; }   /* why may be NULL */
     memset(g, 0, sizeof *g);
     g->watchdog_s = 5.0;
+    snprintf(g->cm_why, sizeof g->cm_why, "%s", GB_OWNMX_NA_NOT_ASKED);
     if (so && *so == '1') software_only = 1;
     if (make_instance(&g->inst, why, wn)) return -1;
     if (fvkEnumeratePhysicalDevices(g->inst, &n, pd) < 0 || !n) {
@@ -455,13 +594,55 @@ int gvk_open_pci(gvk_dev *g, int idx, const char *pci, int software_only, char *
         if (!api12) exts[nexts++] = "VK_KHR_shader_float16_int8";
     }
     if (g->info.fp64) f2.features.f[VKI_FEATURE_SHADER_FLOAT64] = 1;
+    nexts41 = nexts;   /* 4.1's extension list ends here (ruling R3: the retry without cooperative matrices uses exactly it) */
+    /* 4.2: cooperative matrices only when asked (GPU Compute) and only when every check passes; otherwise the device is created
+       exactly as in 4.1 */
+    if (flags & GVK_OPEN_COOPMAT) {
+        g->cm_why[0] = 0;
+        if (!cm_check(g, ext, ne, &pp, &pin)) {
+            static const char *const want[] = { "VK_KHR_cooperative_matrix", "VK_KHR_vulkan_memory_model", "VK_EXT_subgroup_size_control",
+                                                "VK_KHR_16bit_storage", "VK_KHR_shader_float16_int8" };
+            uint32_t w, j;
+            /* every one the device lists, whatever its API version (SRS's instance is Vulkan 1.1), never twice */
+            for (w = 0; w < sizeof want / sizeof want[0]; w++) {
+                if (!has_ext(ext, ne, want[w])) continue;
+                for (j = 0; j < nexts && strcmp(exts[j], want[w]); j++) ;
+                if (j == nexts && nexts < sizeof exts / sizeof exts[0]) exts[nexts++] = want[w];
+            }
+            /* exactly the features the kernel needs, the rest of each structure off (f16 is already in the chain: check 3 needs FP16) */
+            memset(&st16, 0, sizeof st16); memset(&mm, 0, sizeof mm); memset(&sf, 0, sizeof sf); memset(&cmf, 0, sizeof cmf);
+            cmf.sType = VKI_ST_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR; cmf.cooperativeMatrix = 1;
+            sf.sType = VKI_ST_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES; sf.pNext = &cmf;
+            sf.computeFullSubgroups = 1;
+            sf.subgroupSizeControl = pin ? 1 : 0;   /* ruling R1: a pinned size needs it (VUID-VkPipelineShaderStageCreateInfo-pNext-02755) */
+            mm.sType = VKI_ST_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES; mm.pNext = &sf; mm.vulkanMemoryModel = 1;
+            mm.vulkanMemoryModelDeviceScope = 1;    /* R5: Device-scope atomics in the other shaders (cmp.comp); check 3 made sure it is there */
+            st16.sType = VKI_ST_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES; st16.pNext = &mm; st16.storageBuffer16BitAccess = 1;
+            f16.pNext = &st16;
+            g->coopmat = 1;
+        }
+    }
     free(ext);
     g->fp16 = g->info.fp16;
     g->fp64 = g->info.fp64;
     {
         vki_DeviceQueueCreateInfo qi = { VKI_ST_DEVICE_QUEUE_CREATE_INFO, NULL, 0, g->qfam, 1, &prio };
         vki_DeviceCreateInfo di = { VKI_ST_DEVICE_CREATE_INFO, &f2, 0, 1, &qi, 0, NULL, nexts, exts, NULL };
-        if ((r = fvkCreateDevice(g->phys, &di, NULL, &g->dev))) {
+        /* test switch SRS_TEST_VK_COOPMAT=create: the first attempt with cooperative matrices counts as refused (not called) */
+        if (g->coopmat && !strcmp(cm_switch(g), "create")) r = VKI_ERROR_INITIALIZATION_FAILED;
+        else r = fvkCreateDevice(g->phys, &di, NULL, &g->dev);
+        if (r && g->coopmat) {
+            /* ruling R3: the driver refused the device with cooperative matrices - once more exactly as in 4.1, and say why */
+            g->dev = NULL;
+            g->coopmat = 0;
+            memset(&g->cm, 0, sizeof g->cm);
+            g->mx_sg = g->mx_sg_max = g->mx_max_local = g->mx_pin = 0;
+            snprintf(g->cm_why, sizeof g->cm_why, "%s", GB_OWNMX_NA_CREATE);
+            f16.pNext = NULL;
+            di.enabledExtensionCount = nexts41;
+            r = fvkCreateDevice(g->phys, &di, NULL, &g->dev);
+        }
+        if (r) {
             snprintf(why, wn, "could not open %s: %s (%d)", g->info.name, gvk_result_str(r), (int)r);
             g->dev = NULL;
             goto fail;
@@ -570,13 +751,33 @@ void gvk_buf_free(gvk_dev *g, gvk_buf *b)
     memset(b, 0, sizeof *b);
 }
 
-vki_Pipeline gvk_pipeline(gvk_dev *g, const uint32_t *spv, size_t bytes)
+vki_Pipeline gvk_pipeline(gvk_dev *g, const uint32_t *spv, size_t bytes) { return gvk_pipeline_spec(g, spv, bytes, NULL, 0, 0, 0); }
+
+vki_Pipeline gvk_pipeline_spec(gvk_dev *g, const uint32_t *spv, size_t bytes, const uint32_t *spec, uint32_t nspec, vki_Flags stage_flags,
+                               uint32_t required_sg)
 {
     vki_ShaderModuleCreateInfo sci = { VKI_ST_SHADER_MODULE_CREATE_INFO, NULL, 0, bytes, spv };
     vki_ComputePipelineCreateInfo cpi;
+    vki_SpecializationMapEntry me[GVK_SPEC_MAX];
+    vki_SpecializationInfo si;
+    vki_PipelineShaderStageRequiredSubgroupSizeCreateInfo rs = { VKI_ST_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO, NULL, required_sg };
     vki_ShaderModule sm = 0;
     vki_Pipeline p = 0;
     vki_Result r;
+    uint32_t i;
+    if (nspec > GVK_SPEC_MAX) {
+        snprintf(g->err, sizeof g->err, "too many specialization constants for a compute shader (%u, at most %d)", nspec, GVK_SPEC_MAX);
+        return 0;
+    }
+    if (nspec && !spec) {
+        snprintf(g->err, sizeof g->err, "no values for the specialization constants of a compute shader");
+        return 0;
+    }
+    for (i = 0; i < nspec; i++) { me[i].constantID = i; me[i].offset = 4 * i; me[i].size = 4; }
+    si.mapEntryCount = nspec;
+    si.pMapEntries = me;
+    si.dataSize = 4 * (size_t)nspec;
+    si.pData = spec;
     if ((r = fvkCreateShaderModule(g->dev, &sci, NULL, &sm))) {
         snprintf(g->err, sizeof g->err, "the driver refused a compute shader: %s (%d)", gvk_result_str(r), (int)r);
         return 0;
@@ -584,6 +785,9 @@ vki_Pipeline gvk_pipeline(gvk_dev *g, const uint32_t *spv, size_t bytes)
     memset(&cpi, 0, sizeof cpi);
     cpi.sType = VKI_ST_COMPUTE_PIPELINE_CREATE_INFO;
     cpi.stage.sType = VKI_ST_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    cpi.stage.pNext = required_sg ? &rs : NULL;
+    cpi.stage.flags = stage_flags;
+    cpi.stage.pSpecializationInfo = nspec ? &si : NULL;
     cpi.stage.stage = 0x20;
     cpi.stage.module = sm;
     cpi.stage.pName = "main";
@@ -765,6 +969,8 @@ SAME(vki_InstanceCreateInfo, VkInstanceCreateInfo); OFF(vki_InstanceCreateInfo, 
 SAME(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits);
 OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, maxStorageBufferRange);
 OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, maxComputeWorkGroupCount);
+OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, maxComputeWorkGroupInvocations);
+OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, maxComputeWorkGroupSize);
 OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, minMemoryMapAlignment);
 OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, timestampComputeAndGraphics);
 OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, timestampPeriod);
@@ -826,6 +1032,44 @@ _Static_assert(VKI_ST_QUERY_POOL_CREATE_INFO == (int)VK_STRUCTURE_TYPE_QUERY_POO
 _Static_assert(VKI_ST_COMMAND_POOL_CREATE_INFO == (int)VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO && VKI_ST_COMMAND_BUFFER_ALLOCATE_INFO == (int)VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, "sType");
 _Static_assert(VKI_ST_DESCRIPTOR_POOL_CREATE_INFO == (int)VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO && VKI_ST_DESCRIPTOR_SET_ALLOCATE_INFO == (int)VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, "sType");
 _Static_assert(VKI_ST_PIPELINE_SHADER_STAGE_CREATE_INFO == (int)VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO && VKI_ST_FENCE_CREATE_INFO == (int)VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, "sType");
+/* 4.2: cooperative matrices, spec constants, 16-bit storage, memory model, subgroup-size control */
+OFF(vki_PipelineShaderStageCreateInfo, VkPipelineShaderStageCreateInfo, flags);
+OFF(vki_PipelineShaderStageCreateInfo, VkPipelineShaderStageCreateInfo, pSpecializationInfo);
+SAME(vki_SpecializationMapEntry, VkSpecializationMapEntry); OFF(vki_SpecializationMapEntry, VkSpecializationMapEntry, offset);
+OFF(vki_SpecializationMapEntry, VkSpecializationMapEntry, size);
+SAME(vki_SpecializationInfo, VkSpecializationInfo); OFF(vki_SpecializationInfo, VkSpecializationInfo, pMapEntries);
+OFF(vki_SpecializationInfo, VkSpecializationInfo, dataSize); OFF(vki_SpecializationInfo, VkSpecializationInfo, pData);
+SAME(vki_CooperativeMatrixPropertiesKHR, VkCooperativeMatrixPropertiesKHR);
+OFF(vki_CooperativeMatrixPropertiesKHR, VkCooperativeMatrixPropertiesKHR, MSize); OFF(vki_CooperativeMatrixPropertiesKHR, VkCooperativeMatrixPropertiesKHR, KSize);
+OFF(vki_CooperativeMatrixPropertiesKHR, VkCooperativeMatrixPropertiesKHR, AType); OFF(vki_CooperativeMatrixPropertiesKHR, VkCooperativeMatrixPropertiesKHR, ResultType);
+OFF(vki_CooperativeMatrixPropertiesKHR, VkCooperativeMatrixPropertiesKHR, saturatingAccumulation);
+OFF(vki_CooperativeMatrixPropertiesKHR, VkCooperativeMatrixPropertiesKHR, scope);
+_Static_assert(sizeof(VkComponentTypeKHR) == sizeof(int32_t) && sizeof(VkScopeKHR) == sizeof(int32_t), "enum size");
+_Static_assert(VK_COMPONENT_TYPE_FLOAT16_KHR == GK_CT_F16 && VK_COMPONENT_TYPE_FLOAT32_KHR == GK_CT_F32 && VK_SCOPE_SUBGROUP_KHR == GK_CM_SCOPE_SUBGROUP, "gpu_coopmat.h numbers");
+SAME(vki_PhysicalDeviceCooperativeMatrixFeaturesKHR, VkPhysicalDeviceCooperativeMatrixFeaturesKHR);
+OFF(vki_PhysicalDeviceCooperativeMatrixFeaturesKHR, VkPhysicalDeviceCooperativeMatrixFeaturesKHR, cooperativeMatrix);
+OFF(vki_PhysicalDeviceCooperativeMatrixFeaturesKHR, VkPhysicalDeviceCooperativeMatrixFeaturesKHR, cooperativeMatrixRobustBufferAccess);
+SAME(vki_PhysicalDeviceCooperativeMatrixPropertiesKHR, VkPhysicalDeviceCooperativeMatrixPropertiesKHR);
+OFF(vki_PhysicalDeviceCooperativeMatrixPropertiesKHR, VkPhysicalDeviceCooperativeMatrixPropertiesKHR, cooperativeMatrixSupportedStages);
+SAME(vki_PhysicalDevice16BitStorageFeatures, VkPhysicalDevice16BitStorageFeatures);
+OFF(vki_PhysicalDevice16BitStorageFeatures, VkPhysicalDevice16BitStorageFeatures, storageBuffer16BitAccess);
+OFF(vki_PhysicalDevice16BitStorageFeatures, VkPhysicalDevice16BitStorageFeatures, storageInputOutput16);
+SAME(vki_PhysicalDeviceVulkanMemoryModelFeatures, VkPhysicalDeviceVulkanMemoryModelFeatures);
+OFF(vki_PhysicalDeviceVulkanMemoryModelFeatures, VkPhysicalDeviceVulkanMemoryModelFeatures, vulkanMemoryModel);
+OFF(vki_PhysicalDeviceVulkanMemoryModelFeatures, VkPhysicalDeviceVulkanMemoryModelFeatures, vulkanMemoryModelAvailabilityVisibilityChains);
+SAME(vki_PhysicalDeviceSubgroupSizeControlFeatures, VkPhysicalDeviceSubgroupSizeControlFeatures);
+OFF(vki_PhysicalDeviceSubgroupSizeControlFeatures, VkPhysicalDeviceSubgroupSizeControlFeatures, subgroupSizeControl);
+OFF(vki_PhysicalDeviceSubgroupSizeControlFeatures, VkPhysicalDeviceSubgroupSizeControlFeatures, computeFullSubgroups);
+SAME(vki_PipelineShaderStageRequiredSubgroupSizeCreateInfo, VkPipelineShaderStageRequiredSubgroupSizeCreateInfo);
+OFF(vki_PipelineShaderStageRequiredSubgroupSizeCreateInfo, VkPipelineShaderStageRequiredSubgroupSizeCreateInfo, requiredSubgroupSize);
+_Static_assert(VKI_ST_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR == (int)VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR, "sType");
+_Static_assert(VKI_ST_COOPERATIVE_MATRIX_PROPERTIES_KHR == (int)VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR, "sType");
+_Static_assert(VKI_ST_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR == (int)VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR, "sType");
+_Static_assert(VKI_ST_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES == (int)VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES, "sType");
+_Static_assert(VKI_ST_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES == (int)VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES, "sType");
+_Static_assert(VKI_ST_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES == (int)VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES, "sType");
+_Static_assert(VKI_ST_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO == (int)VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO, "sType");
+_Static_assert(GVK_STAGE_FULL_SUBGROUPS == (unsigned)VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT, "stage flag");
 #else
 #error "GVK_LAYOUT_CHECK needs <vulkan/vulkan_core.h> (vulkan-headers)"
 #endif

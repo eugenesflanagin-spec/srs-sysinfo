@@ -34,10 +34,13 @@ enum { GP_FP32, GP_FP16, GP_FP64, GP_INT32 };
    check of shaders/gpu/fma16.comp (16 values, mask 63). Vulkan: shaders/gpu/fma16.comp; HIP / CUDA / OpenCL: kernel fma_h2, a third
    program built only for this test (a compiler or driver without FP16 costs only this cell: GBP_UNSUPPORTED with a reason) */
 enum { GV_OWN, GV_LIB, GV_FAST,             /* own kernel / vendor library (hipBLAS, cuBLAS, CLBlast) / GPU Burnin's register-blocked kernel (HIP, OpenCL) */
-       GV_MX };                             /* 4.1: vendor library through its matrix-unit path - hipBLASLt (HIP), cuBLASLt (CUDA; under ZLUDA it
+       GV_MX,                               /* 4.1: vendor library through its matrix-unit path - hipBLASLt (HIP), cuBLASLt (CUDA; under ZLUDA it
                                                runs on hipBLASLt): GK_GEMM, GP_FP16 only, FP16 in and out, FP32 accumulate. Loaded in prep
                                                (after open, i.e. after the ROCm-on-RDNA4 choice), never in available() / list(). Vulkan and
                                                OpenCL answer GBP_UNSUPPORTED with GB_MX_NA_VULKAN / GB_MX_NA_OPENCL */
+       GV_OWN_MX };                         /* 4.2: SRS's own kernel on the matrix units: Vulkan through VK_KHR_cooperative_matrix
+                                               (shaders/gpu/gemm16mx.comp); GK_GEMM + GP_FP16 only; HIP / CUDA / OpenCL answer
+                                               GBP_UNSUPPORTED (see GB_OWNMX_NA_RT_FMT / GB_MX_NA_OPENCL) */
 
 /* what prep returns */
 enum { GBP_OK = 0, GBP_UNSUPPORTED = 1, GBP_ERROR = -1, GBP_HUNG = -2, GBP_LOST = -3 };
@@ -62,6 +65,8 @@ typedef struct {
                                   shown under the column as "FP16 library" (GB_LIBSCAN_NO_MX_FMT ...). Filled by list() (HIP, CUDA through ZLUDA):
                                   file reads only, no runtime call, no gate needed. "" = nothing to say: the library has matrix-unit kernels
                                   for the card, or the scan could not tell (never a guess) */
+    int want_mx;               /* 4.2: set by the GPU Compute comparison on the copy it opens; only Vulkan reads it (GVK_OPEN_COOPMAT). GPU Burnin
+                                  and GPU Benchmark never set it */
 } gb_info;
 
 /* 4.1: the longest one piece of GPU work may take in the comparison's large rows (one tenth of the 5 s watchdog): the front end's
@@ -217,10 +222,29 @@ const char *gb_rocm_refusal(void);
 int gb_find_by_pci(const gb_info *l, int n, const char *pci);
 
 /* ---- 4.1: texts every back end and both GPU pages share (so the window, the command line and the guide say the same) ---- */
-/* the reason in the GV_MX cell of a back end without a matrix-unit path */
-#define GB_MX_NA_VULKAN "SRS has no matrix-unit kernel for Vulkan yet"
+/* the reason in the GV_MX cell of a back end without a matrix-unit path. 4.2: Vulkan has one, but not through a vendor library (GV_OWN_MX) */
+#define GB_MX_NA_VULKAN   "Vulkan has no vendor library; its matrix-unit row is SRS's own kernel (\"FP16 matrix multiply, own kernel, matrix units\")"
 #define GB_MX_NA_OPENCL "OpenCL has no access to the matrix units"
 #define GB_MX_NA_LIB_FMT "%s is not installed"                       /* "hipBLASLt", "cuBLASLt" */
+/* 4.2: the reason in the GV_OWN_MX cell of HIP and CUDA (rt_prep, before any runtime call, build or library load) */
+#define GB_OWNMX_NA_RT_FMT "SRS's own matrix-unit kernel is for Vulkan; this back end reaches the matrix units through %s (the vendor-library matrix-unit row)"   /* "hipBLASLt", "cuBLASLt" */
+/* OpenCL answers GB_MX_NA_OPENCL ("OpenCL has no access to the matrix units") for both matrix-unit rows */
+/* 4.2: the reason in the Vulkan matrix-unit cell (GV_OWN_MX) when the device cannot run SRS's own matrix-unit kernel (gpu_vk.c, gvk_open_ex
+   with GVK_OPEN_COOPMAT: the first check that fails gives it). Exact copy: the guide quotes them */
+#define GB_OWNMX_NA_NO_EXT    "this Vulkan driver has no VK_KHR_cooperative_matrix, Vulkan's way to the matrix units"
+#define GB_OWNMX_NA_OFF       "this Vulkan driver lists VK_KHR_cooperative_matrix but does not offer it for compute shaders"
+#define GB_OWNMX_NA_NEEDS_FMT "this Vulkan driver lacks %s, which SRS's matrix-unit kernel needs"   /* "16-bit storage", "the Vulkan memory model", "full subgroups (subgroup size control)", "FP16 shader arithmetic" */
+#define GB_OWNMX_NA_NO_SHAPE  "the driver offers no FP16 matrix-unit shape (FP16 inputs, FP32 sums, 8 or 16 wide)"
+#define GB_OWNMX_NA_LAYOUT    "the driver's subgroup sizes do not fit SRS's matrix-unit kernel"
+#define GB_OWNMX_NA_NOT_ASKED "SRS's matrix-unit kernel runs only in GPU Compute"
+#define GB_OWNMX_NA_CREATE "the Vulkan driver refused to switch on its cooperative matrices (creating the device with them failed)"
+/* 4.2: the reason when GV_OWN_MX is asked for in another precision than FP16 */
+#define GB_OWNMX_FP16_ONLY "the matrix-unit rows are FP16 only"
+/* 4.2: Vulkan's note under its column (gb_ops.note) once a GV_OWN_MX prep succeeded on the context: the shape M x N x K, the workgroup
+   size and the subgroup size the kernel runs at (shaders/gpu/gemm16mx.comp) */
+#define GB_OWNMX_NOTE_FMT "FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of %u x %u x %u (FP16 in, FP32 sums), %u threads per workgroup in subgroups of %u"
+/* appended to GB_OWNMX_NOTE_FMT when the Vulkan device is a software renderer (lavapipe): its "matrix units" run on the CPU */
+#define GB_OWNMX_NOTE_SW " (a software renderer: the matrix units are emulated on the CPU)"
 /* the reason in a FP16 multiply-add cell that cannot run */
 #define GB_FMA16_NA_CL_EXT "this OpenCL driver has no FP16 (cl_khr_fp16)"
 #define GB_FMA16_NA_REFUSED_FMT "%s refused the FP16 kernel"          /* "hipRTC", "NVRTC", "the OpenCL compiler", "the CUDA driver" */
@@ -234,13 +258,13 @@ int gb_find_by_pci(const gb_info *l, int n, const char *pci);
 #define GB_FP16_NOTE_PACKED "FP16 multiply-add here works on packed pairs (two FP16 values per instruction)."
 #define GB_FP16_NOTE_SAME_RATE "FP16 multiply-add here works on packed pairs (two FP16 values per instruction). On Radeon RX 7000 and 9000 cards " \
                                "packed FP16 at about the FP32 speed is expected, not a fault (measured on a Radeon RX 9070 XT: about 1.04x); on " \
-                               "these cards FP16 is faster mainly through the card's matrix units (GPU Compute's matrix-unit row)."
+                               "these cards FP16 is faster mainly through the card's matrix units (GPU Compute's matrix-unit rows)."
 #define GB_FP16_NOTE_CMP_SAME_RATE "FP16 multiply-add here works on packed pairs (two FP16 values per instruction). On Radeon RX 7000 and 9000 " \
                                    "cards packed FP16 is not expected to be twice as fast as FP32. How the FP16 chain compares with a column's " \
                                    "own FP32 chain depends on the back end and its compiler: a column whose FP32 chain is slower than Vulkan's " \
                                    "can show its FP16 chain well above it, and that is no fault (measured on a Radeon RX 9070 XT: 1.06x on " \
                                    "Vulkan, 0.9x to 2.8x on the other back ends). On these cards FP16 is faster mainly through the matrix " \
-                                   "units (the matrix-unit row)."
+                                   "units (the matrix-unit rows: SRS's own kernel on Vulkan, hipBLASLt / cuBLASLt on ROCm and CUDA)."
 /* 1 = an AMD GPU of the RDNA3 / RDNA4 generations, where packed FP16 at about the FP32 speed is expected: the Radeon RX 7000 / 9000
    cards, and also the Radeon graphics built into processors with the same graphics core (GC 11.x / 12.x, e.g. the Radeon 780M /
    890M). Measured only on a Radeon RX 9070 XT (GPU Benchmark, Vulkan: packed FP16 about 1.04x FP32 in five 60 s runs, 1.037 to

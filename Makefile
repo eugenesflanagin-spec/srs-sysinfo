@@ -38,6 +38,7 @@ SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h thp_
              memtest_profile.h memtest_algo.h memtest_fault.h memtest_sys.h memtest_engine.h memtest.h memtest_builtin.inc \
              cpu_pm.h cpu_mon.h mce_monitor.h cpu_hwread.h cpu_checks.h cpu_pstate.h cpu_profile.h
 HDRS      += live_note.h   # 4.0 chain D, Task 16: the one live-settings note line of the other reports
+SECHDRS   += gpu_coopmat.h   # 4.2 part B: gpu_vk.h includes it (cooperative-matrix shape and block layout)
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -258,6 +259,7 @@ BENCHTESTS := tests/bench-test.sh tests/bench-os-test.sh tests/bench-compute-tes
               tests/mem-timings-test.sh tests/pm-cpu-test.sh tests/lists-test.sh tests/root-pages-test.sh tests/srs-root-args-test.sh \
               tests/gpu-top-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/autostart-test.sh tests/perf-tray-test.sh tests/perf-view-test.sh tests/ir-test.sh tests/all-threads-only-test.sh tests/bench-lock-test.sh tests/runenv-test.sh tests/core-cycler-cli-test.sh tests/memtest-gates-test.sh tests/thp-info-test.sh tests/slc-test.sh \
               tests/latency-pages-test.sh
+BENCHTESTS += tests/coopmat-probe-test.sh   # 4.2 part B: cooperative-matrix toolchain gate on lavapipe
 # no test may reach the real GPU service socket (GPU Tuning reads srs-burnerd's): every test gets a socket path that does
 # not exist; tests/gpu-tune-test.sh names its own service (srs-burnerd's test build, or a fake one)
 NO_BD_SOCKET := /nonexistent/srs-test-no-srs-burnerd.sock
@@ -356,12 +358,18 @@ $(DIST)/test/gpu-libscan-unit: tests/gpu_libscan_unit.c gpu_libscan.c gpu_libsca
 $(DIST)/test/gpu-fill-unit: tests/gpu_fill_unit.c gpu_fill.h
 	@mkdir -p $(DIST)/test
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/gpu_fill_unit.c -lm
+# 4.2 part B: the cooperative-matrix shape choice and block layout (gpu_coopmat.h)
+$(DIST)/test/gpu-coopmat-unit: tests/gpu_coopmat_unit.c gpu_coopmat.h
+	@mkdir -p $(DIST)/test
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/gpu_coopmat_unit.c -lm
 .PHONY: test-rocm
 test-rocm: $(DIST)/test/gpu-rocm-unit $(DIST)/test/gpu-libscan-unit $(DIST)/test/gpu-fill-unit
+test-rocm: $(DIST)/test/gpu-coopmat-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpu-rocm-unit
 	@mkdir -p $(DIST)/test/libscan-tmp
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpu-libscan-unit . $(DIST)/test/libscan-tmp
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpu-fill-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpu-coopmat-unit
 # 3.2 Core Cycler: CPU topology, machine-check parsing, the checked loads and whole engine runs on a made-up 2-core tree
 # (1 s per load, one CPU loaded at a time; tests/cycler_unit.c stands in for burn_active / gpu_busy, and - 4.0, the gate is
 # load_gate.c's - for bench_lock_other)

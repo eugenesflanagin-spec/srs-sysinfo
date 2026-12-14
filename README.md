@@ -234,6 +234,11 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     card, and optional large matrices (Large matrices / `--matrix-large 4096|8192|auto`, off by default) that climb one
     doubling at a time and only while each piece of GPU work (with a 1.5x safety margin) stays under half a second and
     the memory is there.
+    4.2: on Vulkan, SRS's own FP16 matrix multiply on the matrix units through the driver's cooperative matrices
+    (`VK_KHR_cooperative_matrix`), a row of its own: the first result is checked against SRS's own sums (spread-out
+    positions, two whole rows, every position of one tile block) and every timed result is compared with it, any
+    difference is WRONG RESULT; "not available" with the reason when the driver cannot run it. Its machine code was
+    checked for RADV on a Radeon RX 9070 XT only (offline, without the card).
   - **SRS Burner (GPU Tuning)** (2.6 read-only, 3.0 tool tab; Benchmarks & Stress page; `sysreport-search burner
     status`) - what each graphics card is set to right now (voltage offset, core clock offset, highest memory clock,
     power limit), the driver's ranges, live readings, **LACT**'s state and saved values, the state and limits of
@@ -907,7 +912,7 @@ window page has two entries with the same Alt+letter.
 | `bench_compute.c` | CPU Compute benchmark (SGEMM / DGEMM, multiply-add, FFT, N-body, Mandelbrot, ray tracer; SSE2 / AVX2 / AVX-512) |
 | `bench_net.c` | Network Benchmark (loopback sockets; internet test through libcurl loaded with dlopen) |
 | `bench_gpu.c` | GPU Benchmark (Vulkan compute: multiply-add, video memory, transfers, dispatch latency) |
-| `gpu_vk.c`, `bench_gpu_spv.inc`, `shaders/gpu/` | the Vulkan layer of the GPU Benchmarks (loader opened with dlopen, own copy of the few Vulkan types it needs); the GLSL compute shaders and their pre-compiled SPIR-V (`shaders/gpu/build.sh`, `make gpu-shaders`) |
+| `gpu_vk.c`, `bench_gpu_spv.inc`, `shaders/gpu/` | the Vulkan layer of the GPU Benchmarks (loader opened with dlopen, own copy of the few Vulkan types it needs); the GLSL compute shaders and their pre-compiled SPIR-V (`shaders/gpu/build.sh`, `make gpu-shaders`); 4.2: `shaders/gpu/gemm16mx.comp`, GPU Compute's FP16 matrix multiply on the matrix units through `VK_KHR_cooperative_matrix` |
 | `bench_gpuburn.c`, `gpu_backend.c`, `gpuburn_vk.c`, `gpuburn_rt.c`, `gpuburn_cl.c`, `gpu_kernels.h` | GPU Burnin and the compute back ends: Vulkan, ROCm / HIP and CUDA (`gpuburn_rt.c`), OpenCL, each loaded with dlopen; GPU sensors from hwmon |
 | `gpuburn_vram.h`, `tests/gpuburn_vram_unit.c` | GPU Burnin's VRAM pattern load (3.0): the pattern of a word, the seeds and how much video memory it fills (shared by the Vulkan back end and the test); `make test-vram` runs the load through a fake back end in the PC's memory (no Vulkan, no GPU): the stop at the first wrong value, the closing check, a run too short, the memory temperature stop, the probe's copies, the pattern and the fill sizes |
 | `tests/private-runtime.sh` | sourced by every test that starts an SRS program (3.0): a private runtime folder for each test, and a check that the real `/run/user/UID/srs` was not touched |
@@ -939,7 +944,9 @@ window page has two entries with the same Alt+letter.
 | `gpu_fill.h` | (4.1) the input matrices of every matrix-multiply test: one pattern for all back ends and the fake runtime, FP16 exact up to 8192 x 8192 |
 | `gpu_libscan.c` | (4.1) the "FP16 library" line: reads rocBLAS's / hipBLASLt's kernel file names and listed kernels for the card (no GPU used, no GPU library loaded; zlib is loaded to unpack the files) |
 | `tools/gpu-isa-check.sh` | (4.1, developers) compiles SRS's own HIP and OpenCL kernel text offline with ROCm's clang (no GPU, no runtime) and checks that the FP16 chain is packed; SKIP without ROCm's clang |
-| `tools/vk-isa-dump.c` | (4.1, developers, not built by default) shows the Vulkan driver's machine code of SRS's shaders without running them (pipelines only; refuses to start unless Mesa's drm-shim stands in for the card, or `--real-device` is given) |
+| `tools/vk-isa-dump.c` | (4.1, developers, not built by default) shows the Vulkan driver's machine code of SRS's shaders without running them (pipelines only; refuses to start unless Mesa's drm-shim stands in for the card, or `--real-device` is given); 4.2: `--coopmat` creates the device with cooperative matrices, lists the driver's shapes and counts the `v_wmma_*` instructions; `--spv FILE NAME` dumps another SPIR-V file and `--spec M,N,K,L` sets the tile shape and workgroup size; `--srs-gate` opens the device the way GPU Compute does (SRS's own checks, `gpu_vk.c`) and prints whether the matrix-unit row would run, then closes it (built with `gpu_vk.c`) |
+| `gpu_coopmat.h`, `tests/gpu_coopmat_unit.c` | (4.2) the Vulkan matrix-unit row's plain rules, with no Vulkan types: which of the driver's cooperative-matrix shapes SRS takes (FP16 in, FP32 sums), the block layout and the size that runs, the host check's positions, FP16 to double; the unit test (62 checks) is the only automated cover of the 16 x 16 x 16 path, which lavapipe cannot run |
+| `tests/coopmat-probe-test.sh`, `tests/coopmat_probe.c`, `tests/coopmat_probe.comp` | (4.2) the cooperative-matrix toolchain gate: builds a small cooperative-matrix shader and runs it on lavapipe only, checks every value, and with the Khronos validation layer installed checks the run has no validation errors; SKIP without lavapipe, glslangValidator or the Vulkan headers |
 | `cuda_toolkit.c` | the optional NVIDIA CUDA toolkit: detection, explanation, install command per distribution, "don't ask again", checks before an install |
 | `tests/gpu-stub-test.sh`, `tests/gpu_stub.c` | HIP / CUDA / OpenCL back ends against a fake runtime (no GPU), and the built-in PTX checked offline |
 | `tests/cuda-toolkit-test.sh` | the NVIDIA CUDA toolkit question and install with fake package managers (nothing installed), Xvfb GUI check |

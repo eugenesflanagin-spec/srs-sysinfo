@@ -30,6 +30,14 @@ ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
 show() { [ -n "${VERBOSE:-}" ] && printf '%s\n' "$1"; return 0; }
 
+echo "== cooperative-matrix shape choice and layout (unit)"
+if gcc -std=c11 -Wall -Wextra -D_DEFAULT_SOURCE -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$SRC" -o "$TMP/coopmat-unit" "$SRC/tests/gpu_coopmat_unit.c" -lm 2>"$TMP/cmu.log"; then
+    ok "gpu_coopmat_unit.c builds without warnings"
+    [ -s "$TMP/cmu.log" ] && { cat "$TMP/cmu.log"; bad "gpu_coopmat_unit.c compiler warnings"; }
+    if ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 "$TMP/coopmat-unit" >"$TMP/cmu.out" 2>&1; then ok "$(tail -1 "$TMP/cmu.out")"
+    else grep -v '^  ok' "$TMP/cmu.out"; bad "gpu_coopmat_unit failed"; fi
+else cat "$TMP/cmu.log"; bad "gpu_coopmat_unit.c does not build"; fi
+
 echo "== layout of the Vulkan types against the real header, 64-bit and 32-bit"
 for m in -m64 -m32; do
     if gcc $m -std=c11 -Wall -Wextra -D_DEFAULT_SOURCE -DGVK_LAYOUT_CHECK -fsyntax-only -I"$SRC" "$SRC/gpu_vk.c" 2>"$TMP/lay.log"; then ok "gpu_vk.c layout ($m)"
@@ -48,6 +56,7 @@ cat > "$TMP/harness.c" <<'C'
 #include "bench_gpuburn.h"
 #include "bench_gpucompare.h"
 #include "burner.h"
+#include "gpu_vk.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -174,35 +183,66 @@ int main(int argc, char **argv)
           rc = bench_gpuburn(&d, NULL, NULL, why, sizeof why); printf("AGAIN|%d|%s\n", rc, why); }
         return 0;
     }
-    if (!strcmp(m, "vkgemm")) {   /* 4.1: the Vulkan back end's matrix multiply as the comparison drives it (compare hook, ref_secs, sizes) */
-        static const struct { int prec; size_t n; } cs[] = { { GP_FP16, 128 }, { GP_FP32, 128 }, { GP_FP32, 1040 } };
+    if (!strcmp(m, "vkgemm")) {   /* 4.1: the Vulkan back end's matrix multiply as the comparison drives it (compare hook, ref_secs, sizes).
+                                     4.2: also SRS's own kernel on the matrix units (GV_OWN_MX, MXGEMM lines), so the device is opened the
+                                     way GPU Compute opens it (want_mx); NOTE = the back end's note under the column */
+        static const struct { int prec; size_t n; int variant; } cs[] = {
+            { GP_FP16, 128, GV_OWN }, { GP_FP32, 128, GV_OWN }, { GP_FP32, 1040, GV_OWN },
+            { GP_FP16, 64, GV_OWN_MX }, { GP_FP16, 128, GV_OWN_MX }, { GP_FP16, 100, GV_OWN_MX }, { GP_FP16, 1088, GV_OWN_MX }, { GP_FP32, 64, GV_OWN_MX } };
         gb_info l[4];
         gb_ctx *ctx = NULL;
         int n = gb_vulkan.list(l, 4, why, sizeof why), k;
-        if (n < 1 || gb_vulkan.open(&ctx, &l[0], 1, why, sizeof why)) { printf("VKOPEN|%s\n", why); return 1; }
+        if (n < 1) { printf("VKOPEN|%s\n", why); return 1; }
+        l[0].want_mx = 1;
+        if (gb_vulkan.open(&ctx, &l[0], 1, why, sizeof why)) { printf("VKOPEN|%s\n", why); return 1; }
         printf("HOOKS|compare=%d|ref_secs=%d\n", gb_vulkan.compare != NULL, gb_vulkan.ref_secs != NULL);
         gb_vulkan.compare(ctx);
-        for (k = 0; k < 3; k++) {
+        for (k = 0; k < (int)(sizeof cs / sizeof cs[0]); k++) {
             double work = 0, secs = 0;
             unsigned maxreps = 0;
             long wrong = -1;
-            rc = gb_vulkan.prep(ctx, GK_GEMM, cs[k].prec, GV_OWN, cs[k].n, &work, &maxreps);
-            if (rc) { printf("GEMM|%s|%zu|prep=%d|%s\n", cs[k].prec == GP_FP16 ? "fp16" : "fp32", cs[k].n, rc, gb_vulkan.error(ctx)); continue; }
+            const char *pre = cs[k].variant == GV_OWN_MX ? "MXGEMM" : "GEMM", *pn = cs[k].prec == GP_FP16 ? "fp16" : "fp32";
+            rc = gb_vulkan.prep(ctx, GK_GEMM, cs[k].prec, cs[k].variant, cs[k].n, &work, &maxreps);
+            if (rc) { printf("%s|%s|%zu|prep=%d|%s\n", pre, pn, cs[k].n, rc, gb_vulkan.error(ctx)); continue; }
             rc = gb_vulkan.run(ctx, 2, &secs, &wrong);
-            printf("GEMM|%s|%zu|run=%d|wrong=%ld|n=%.0f|ref=%.6f|maxreps=%u\n", cs[k].prec == GP_FP16 ? "fp16" : "fp32", cs[k].n, rc, wrong,
-                   cbrt(work / 2), gb_vulkan.ref_secs(ctx), maxreps);
+            printf("%s|%s|%zu|run=%d|wrong=%ld|n=%.0f|ref=%.6f|maxreps=%u\n", pre, pn, cs[k].n, rc, wrong, cbrt(work / 2), gb_vulkan.ref_secs(ctx), maxreps);
             gb_vulkan.release(ctx);
             printf("AFTER|ref=%.6f\n", gb_vulkan.ref_secs(ctx));
         }
         { double work = 0; unsigned maxreps = 0; rc = gb_vulkan.prep(ctx, GK_GEMM, GP_FP16, GV_MX, 128, &work, &maxreps); printf("MX|%d|%s\n", rc, gb_vulkan.error(ctx)); }
+        printf("NOTE|%s\n", gb_vulkan.note ? gb_vulkan.note(ctx) : "(no note hook)");
         gb_vulkan.close(ctx);
         return 0;
     }
-    if (!strcmp(m, "compare") || !strcmp(m, "comparestop")) {
+    if (!strcmp(m, "vkcoopmat")) {   /* 4.2: cooperative matrices only when GPU Compute asks (gb_info.want_mx); the layer's own view of it */
+        int want;
+        for (want = 0; want <= 1; want++) {
+            gb_info l[4];
+            gb_ctx *ctx = NULL;
+            double work = 0;
+            unsigned maxreps = 0;
+            int n = gb_vulkan.list(l, 4, why, sizeof why);
+            if (n < 1) { printf("VKLIST|%s\n", why); return 1; }
+            l[0].want_mx = want;
+            if (gb_vulkan.open(&ctx, &l[0], 1, why, sizeof why)) { printf("VKOPEN|%s\n", why); return 1; }
+            rc = gb_vulkan.prep(ctx, GK_GEMM, GP_FP16, GV_OWN_MX, 64, &work, &maxreps);
+            printf("CM|want=%d|prep=%d|%s\n", want, rc, gb_vulkan.error(ctx));
+            gb_vulkan.close(ctx);
+            if (want) {
+                gvk_dev g;
+                if (gvk_open_ex(&g, 0, NULL, 1, GVK_OPEN_COOPMAT, why, sizeof why)) { printf("GVKOPEN|%s\n", why); return 1; }
+                printf("GVK|coopmat=%d|%ux%ux%u|sg=%u|why=%s\n", g.coopmat, g.cm.m, g.cm.n, g.cm.k, g.mx_sg, g.cm_why);
+                gvk_close(&g);
+            }
+        }
+        return 0;
+    }
+    if (!strcmp(m, "compare") || !strcmp(m, "comparestop") || !strcmp(m, "comparelarge")) {
         gpucmp_cfg c;
         gpucmp_result *r = calloc(1, sizeof *r);
         gpucmp_cfg_default(&c);
         c.backends = 1u << GB_VULKAN; c.software_only = 1; c.tiny = 1; c.seconds = 0.1;
+        if (!strcmp(m, "comparelarge")) c.large_n = 4096;   /* 4.2: the large rows too (tiny: 128) */
         if (!strcmp(m, "comparestop")) pthread_create(&t, NULL, stopper, (void *)(size_t)200000000);
         rc = bench_gpucompare(&c, r, &o, &cancel, why, sizeof why);
         if (!strcmp(m, "comparestop")) pthread_join(t, NULL);
@@ -338,12 +378,48 @@ if grep -qE 'run=0\|wrong=0\|n=1040\|' <<<"$l"; then
     awk -v r="$ref" -v m="$mr" 'BEGIN { exit !(m >= 1 && m <= 4096 && (m == 1 || m * r * 1.5 <= 0.5 + 1e-9)) }' && ok "1040 x 1040 (above 1024): exact, $mr reps x $ref s x 1.5 within half a second" || bad "piece cap: $l"
 else grep -q "prep=1|not run at 1040: one multiply took" <<<"$l" && ok "1040: one multiply slower than half a second on this CPU - not run, says why" || bad "fp32 1040: $l"; fi
 [ "$(grep -c '^AFTER|' <<<"$out")" -ge 2 ] && ! grep '^AFTER|' <<<"$out" | grep -vq 'ref=0.000000' && ok "ref_secs is 0 after release" || bad "ref after release: $(grep AFTER <<<"$out")"
-grep -q "^MX|1|SRS has no matrix-unit kernel for Vulkan yet" <<<"$out" && ok "matrix-unit variant: not available, says why" || bad "mx: $(grep '^MX' <<<"$out")"
+grep -q '^MX|1|Vulkan has no vendor library; its matrix-unit row is SRS.s own kernel' <<<"$out" && ok "the vendor-library matrix-unit row on Vulkan points at the own-kernel row" || bad "mx text: $(grep '^MX|' <<<"$out")"
+grep -qE '^MXGEMM\|fp16\|128\|run=0\|wrong=0\|' <<<"$out" && ok "matrix units, pattern B (mod 17): exact" || bad "mx pattern B: $(grep 'MXGEMM|fp16|128' <<<"$out")"
 out=$(SRS_TESTING=1 SRS_TEST_VK_REF_S=1 "$H" vkgemm 2>&1)
 grep -q "^GEMM|fp32|1040|prep=1|not run at 1040: one multiply took 1.00 s here, 1.50 s with SRS's 1.5x safety margin; SRS keeps" <<<"$out" && ok "a multiply slower than half a second (test switch: 1 s): not run, says why" || bad "slow switch: $(grep 'GEMM|fp32|1040' <<<"$out")"
 grep -qE '^GEMM\|fp32\|128\|run=0\|wrong=0\|.*maxreps=4096' <<<"$out" && ok "the test switch leaves 1024 and smaller alone" || bad "slow switch at 128: $(grep 'GEMM|fp32|128' <<<"$out")"
+grep -q "^MXGEMM|fp16|1088|prep=1|not run at 1088: one multiply took 1.00 s here, 1.50 s with SRS's 1.5x safety margin" <<<"$out" && ok "the 1 s test switch stops 1088 on the matrix units too" || bad "mx slow switch: $(grep 'MXGEMM|fp16|1088' <<<"$out")"
 out=$(SRS_TESTING=1 SRS_TEST_VK_REF_S=0.01 "$H" vkgemm 2>&1)
 grep -qE '^GEMM\|fp32\|1040\|run=0\|wrong=0\|n=1040\|ref=0\.010000\|maxreps=33$' <<<"$out" && ok "a 10 ms multiply above 1024 (test switch): exact, at most 33 per piece (33 x 10 ms x 1.5 <= 0.5 s)" || bad "piece cap: $(grep 'GEMM|fp32|1040' <<<"$out")"
+
+echo "== Vulkan back end: SRS's own FP16 kernel on the matrix units (4.2: gemm16mx.comp through VK_KHR_cooperative_matrix, GV_OWN_MX)"
+out=$(SRS_TESTING=1 "$H" vkgemm 2>&1); show "$out"
+grep -qE '^MXGEMM\|fp16\|64\|run=0\|wrong=0\|n=64\|ref=0\.[0-9]*[1-9]' <<<"$out" && ok "matrix units, 64 x 64: exact, reference timed" || bad "mx 64: $(grep 'MXGEMM|fp16|64|' <<<"$out")"
+grep -qE '^MXGEMM\|fp16\|128\|run=0\|wrong=0\|n=128\|' <<<"$out" && ok "matrix units, 128 x 128 (4 x 4 workgroups of 32 x 32 at 8x8x8): exact" || bad "mx 128: $(grep 'MXGEMM|fp16|128|' <<<"$out")"
+grep -qE '^MXGEMM\|fp16\|100\|run=0\|wrong=0\|n=64\|' <<<"$out" && ok "100 asked: rounded down to 64 (a multiple of the block), reported through the work" || bad "mx 100: $(grep 'MXGEMM|fp16|100' <<<"$out")"
+l=$(grep '^MXGEMM|fp16|1088|' <<<"$out")   # above 1024: either within the piece cap, or not run with the reason
+if grep -qE 'run=0\|wrong=0\|n=1088\|' <<<"$l"; then ref=$(sed 's/.*ref=\([0-9.]*\).*/\1/' <<<"$l"); mr=$(sed 's/.*maxreps=\([0-9]*\).*/\1/' <<<"$l")
+  awk -v r="$ref" -v m="$mr" 'BEGIN { exit !(m >= 1 && m <= 4096 && (m == 1 || m * r * 1.5 <= 0.5 + 1e-9)) }' && ok "1088: exact, $mr reps within half a second (one multiply $ref s)" || bad "mx piece cap: $l"
+else grep -q "prep=1|not run at 1088: one multiply took" <<<"$l" && ok "1088: slower than half a second here - not run, says why" || bad "mx 1088: $l"; fi
+grep -q "^MXGEMM|fp32|64|prep=1|the matrix-unit rows are FP16 only" <<<"$out" && ok "FP32 on the matrix-unit variant: not available" || bad "mx fp32: $(grep 'MXGEMM|fp32' <<<"$out")"
+grep -q '^NOTE|FP16 matrix units: SRS.s own kernel through VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in subgroups of 8 (a software renderer: the matrix units are emulated on the CPU)$' <<<"$out" && ok "the note names the shape and the workgroup" || bad "note: $(grep NOTE <<<"$out")"
+out=$(SRS_TESTING=1 SRS_TEST_VK_MX_WRONG=1 "$H" vkgemm 2>&1); grep -qE '^MXGEMM\|fp16\|64\|run=0\|wrong=[1-9]' <<<"$out" && ok "a spoiled reference value is counted as wrong (never a speed)" || bad "mx wrong switch: $(grep 'MXGEMM|fp16|64' <<<"$out")"
+out=$(SRS_TESTING=1 SRS_TEST_VK_MX_WRONG=ref "$H" vkgemm 2>&1); grep -qE '^MXGEMM\|fp16\|64\|run=0\|wrong=[1-9]' <<<"$out" && ok "a spoiled first result (host copy, device reference right) is caught by the host check (never a speed)" || bad "mx wrong=ref switch: $(grep 'MXGEMM|fp16|64' <<<"$out")"
+out=$(SRS_TESTING=1 SRS_TEST_VK_COOPMAT=noshape "$H" vkgemm 2>&1); grep -q '^MXGEMM|fp16|64|prep=1|the driver offers no FP16 matrix-unit shape' <<<"$out" && ok "no shape: not available with the reason (nothing runs on the vector units)" || bad "mx noshape: $(grep 'MXGEMM|fp16|64' <<<"$out")"
+if ls /usr/share/vulkan/explicit_layer.d/*khronos_validation* >/dev/null 2>&1; then   # R5: the whole vkgemm mode (the device as GPU Compute opens it) under the Khronos layer
+  out=$(SRS_TESTING=1 VK_LOADER_LAYERS_ENABLE='*validation*' "$H" vkgemm 2>&1)
+  grep -q 'Validation Error' <<<"$out" && bad "validation layer: $(grep -m2 'Validation Error' -A2 <<<"$out")" || ok "no validation errors with cooperative matrices on (vkgemm: GEMM, matrix units, the checker's atomics)"
+  grep -qE '^MXGEMM\|fp16\|128\|run=0\|wrong=0\|n=128\|' <<<"$out" || bad "mx 128 under validation: $(grep 'MXGEMM|fp16|128' <<<"$out")"
+else echo "  skip  no Khronos validation layer"; fi
+
+echo "== Vulkan layer: cooperative matrices only when GPU Compute asks (4.2: want_mx, GVK_OPEN_COOPMAT, test switch)"
+out=$(SRS_TESTING=1 "$H" vkcoopmat 2>&1); show "$out"
+grep -q '^GVK|coopmat=1|8x8x8|sg=8|why=$' <<<"$out" && ok "lavapipe: cooperative matrices on, 8x8x8, subgroups of 8" || bad "gvk: $(grep GVK <<<"$out")"
+grep -q "^CM|want=0|prep=1|SRS's matrix-unit kernel runs only in GPU Compute" <<<"$out" && ok "without want_mx (GPU Burnin, GPU Benchmark) nothing new is enabled" || bad "want=0: $(grep 'CM|want=0' <<<"$out")"
+grep -q '^CM|want=1|prep=0|' <<<"$out" && ok "with want_mx (GPU Compute) the matrix-unit kernel is prepared" || bad "want=1: $(grep 'CM|want=1' <<<"$out")"
+for s in "noext:this Vulkan driver has no VK_KHR_cooperative_matrix" "off:does not offer it for compute shaders" "noshape:the driver offers no FP16 matrix-unit shape" "no16bit:lacks 16-bit storage" "create:the Vulkan driver refused to switch on its cooperative matrices"; do
+  out=$(SRS_TESTING=1 SRS_TEST_VK_COOPMAT=${s%%:*} "$H" vkcoopmat 2>&1)
+  grep -q "^GVK|coopmat=0|.*why=.*${s#*:}" <<<"$out" && ok "SRS_TEST_VK_COOPMAT=${s%%:*}: not enabled, says why" || bad "${s%%:*}: $(grep GVK <<<"$out")"
+  if [ "${s%%:*}" = create ]; then   # 4.2 ruling R3: the device was created again without them - the GPU Compute copy still opened
+    grep -q "^CM|want=1|prep=1|${s#*:}" <<<"$out" && ok "create refused: opened again without cooperative matrices, the matrix-unit cell says why" || bad "create: $(grep -E '^(CM|VKOPEN|GVKOPEN)' <<<"$out")"
+  fi
+done
+out=$(SRS_TEST_VK_COOPMAT=noext "$H" vkcoopmat 2>&1); grep -q '^GVK|coopmat=1|' <<<"$out" && ok "the switch needs SRS_TESTING=1" || bad "switch without SRS_TESTING: $(grep GVK <<<"$out")"
 
 echo "== GPU Compute: Vulkan column, tiny sizes"
 out=$("$H" compare 2>&1); show "$out"
@@ -353,6 +429,27 @@ grep -q "not available" <<<"$out" && ok "Vulkan has no library variant: shown as
 grep -q "WRONG RESULT" <<<"$out" && bad "a result was wrong"
 grep -q "\*" <<<"$out" && ok "fastest marked" || bad "no fastest marker"
 grep -q $'\tgpucompare\t' "$HOME/.cache/srs/bench-history.tsv" && ok "history line added" || bad "no gpucompare history"
+# 4.2: SRS's own FP16 kernel on the matrix units (VK_KHR_cooperative_matrix) is a row of its own, right after the vendor-library one
+grep -qE '^FP16 matrix multiply, own kernel, matrix units \(GFLOPS\) +[0-9.]+' <<<"$out" && ok "Vulkan: the own-kernel matrix-unit row has a value" || bad "ownmx row: $(grep 'own kernel, matrix units' <<<"$out")"
+l1=$(grep -n '^FP16 matrix multiply, vendor library, matrix units' <<<"$out" | cut -d: -f1); l2=$(grep -n '^FP16 matrix multiply, own kernel, matrix units' <<<"$out" | cut -d: -f1)
+[ -n "$l1" ] && [ "$l2" = $((l1 + 1)) ] && ok "it comes right after the vendor-library matrix-unit row" || bad "row order $l1 $l2"
+tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -qF "how it ran FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in subgroups of 8 (a software renderer: the matrix units are emulated on the CPU)" && ok "the Vulkan column's how-it-ran line names the shape and says lavapipe's matrix units are the CPU" || bad "how it ran"
+tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -qF "and on Vulkan SRS's own kernel through the driver's cooperative matrices (VK_KHR_cooperative_matrix)" && ok "legend names the Vulkan matrix-unit kernel" || bad "legend"
+grep -P '\tgpucompare\t' "$HOME/.cache/srs/bench-history.tsv" | tail -1 | grep -qE 'gemm16mx [0-9]+ gflops, gemm16ownmx [0-9]+ gflops' && ok "history: gemm16ownmx right after gemm16mx (lavapipe at 64 x 64 may round to 0)" || bad "history key"
+out=$(SRS_TESTING=1 SRS_TEST_VK_MX_WRONG=1 "$H" compare 2>&1); grep -q '^FP16 matrix multiply, own kernel, matrix units .*WRONG RESULT' <<<"$out" && grep -q '^RC|2|' <<<"$out" && ok "a wrong matrix-unit result: WRONG RESULT, return 2" || bad "wrong in table"
+grep -P '\tgpucompare\t' "$HOME/.cache/srs/bench-history.tsv" | tail -1 | grep -qP ' WRONG\t' && ok "  ... and the history line's result ends in WRONG" || bad "history WRONG: $(grep -P '\tgpucompare\t' "$HOME/.cache/srs/bench-history.tsv" | tail -1)"
+out=$(SRS_TESTING=1 SRS_TEST_VK_COOPMAT=noext "$H" compare 2>&1)
+tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -qF "not available FP16 matrix multiply, own kernel, matrix units: this Vulkan driver has no VK_KHR_cooperative_matrix, Vulkan's way to the matrix units" && ok "no extension: the reason under the Vulkan column" || bad "noext reason"
+
+echo "== GPU Compute: Vulkan column with large matrices (4.2: the own-kernel matrix-unit row at the large size; tiny: 128)"
+out=$(SRS_TESTING=1 SRS_TEST_GPUCMP_VRAM_MIB=16384 "$H" comparelarge 2>&1); show "$out"
+grep -q '^RC|0|' <<<"$out" && ok "return 0" || bad "comparelarge: $(tail -5 <<<"$out")"
+grep -qE '^FP16 matrix multiply, own kernel, matrix units, 128 x 128 \(GFLOPS\) +[0-9.]+' <<<"$out" && ok "the own-kernel matrix-unit row at 128 x 128 has a value" || bad "ownmx large: $(grep 'own kernel, matrix units' <<<"$out")"
+grep -P '\tgpucompare\t' "$HOME/.cache/srs/bench-history.tsv" | tail -1 | grep -qE ', large 128: .* gemm16mx [0-9]+ gflops, gemm16ownmx [0-9]+ gflops' && ok "history: large 128 ... gemm16mx, gemm16ownmx" || bad "history large key: $(grep -P '\tgpucompare\t' "$HOME/.cache/srs/bench-history.tsv" | tail -1)"
+out=$(SRS_TESTING=1 SRS_TEST_GPUCMP_VRAM_MIB=16384 SRS_TEST_VK_COOPMAT=noshape "$H" comparelarge 2>&1); show "$out"
+grep -q '^FP16 matrix multiply, own kernel, matrix units (GFLOPS) .*not available' <<<"$out" && grep -q '^FP16 matrix multiply, own kernel, matrix units, 128 x 128 (GFLOPS) .*not available' <<<"$out" \
+    && ok "no fitting shape: both own-kernel matrix-unit rows are not available" || bad "noshape rows: $(grep 'own kernel, matrix units' <<<"$out")"
+[ "$(tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -oF "offers no FP16 matrix-unit shape" | wc -l)" = 1 ] && ok "  ... and the reason is shown once" || bad "noshape reason count: $(tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -oF "offers no FP16 matrix-unit shape" | wc -l)"
 out=$("$H" comparestop 2>&1)
 grep -q '^RC|1|' <<<"$out" && ok "Stop: return 1" || bad "comparestop: $(tail -3 <<<"$out")"
 
@@ -395,6 +492,7 @@ else
 fi
 
 "$BIN" gpu-compare --help | grep -q "usage: sysreport-search gpu-compare" && ok "gpu-compare --help" || bad "gpu-compare --help"
+"$BIN" gpu-compare --help | tr '\n' ' ' | tr -s ' ' | grep -qF "on Vulkan SRS's own kernel" && ok "4.2: gpu-compare --help names SRS's own kernel on Vulkan for the matrix units" || bad "gpu-compare --help: no Vulkan own kernel"
 "$BIN" gpu-compare --bogus >/dev/null 2>&1; [ $? = 2 ] && ok "gpu-compare: unknown option -> exit 2" || bad "gpu-compare --bogus"
 "$BIN" gpu-compare --backends vulkan,metal >/dev/null 2>&1; [ $? = 2 ] && ok "gpu-compare: unknown back end -> exit 2" || bad "gpu-compare --backends metal"
 "$BIN" gpu-compare --seconds 61 >/dev/null 2>&1; [ $? = 2 ] && ok "gpu-compare: --seconds 61 -> exit 2" || bad "gpu-compare --seconds 61"

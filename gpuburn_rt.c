@@ -1140,6 +1140,9 @@ static int rt_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
     rt_release(c);
     c->kind = kind; c->prec = prec; c->variant = variant; c->prep_wrong = 0; c->verified = 0; c->seed = 0; c->err[0] = 0;
     *work = 0; *maxreps = 1;
+    /* 4.2: SRS's own matrix-unit kernel is Vulkan's (VK_KHR_cooperative_matrix); HIP and CUDA reach the matrix units through their
+       vendor library (GV_MX). Said first: nothing is built, loaded or asked of the runtime for this row */
+    if (variant == GV_OWN_MX) { snprintf(c->err, sizeof c->err, GB_OWNMX_NA_RT_FMT, r->cuda ? "cuBLASLt" : "hipBLASLt"); return GBP_UNSUPPORTED; }
     if (c->dead) { snprintf(c->err, sizeof c->err, "the GPU stopped answering earlier in this run"); return GBP_LOST; }
     c->ref_s = 0;
     c->ready = 1;
