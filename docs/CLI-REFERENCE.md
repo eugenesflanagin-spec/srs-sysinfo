@@ -2664,6 +2664,9 @@ today's size, not a fixed figure.
   keeps and the wear ("a real write load: tens of GB written once means a little SSD wear"); No is the
   default. No terminal and no `--yes`: not started (exit 2). Ctrl+C ends the run at once and saves no
   result.
+- **Progress:** while it runs, one line such as `SLC cache test: 42.0 GB written, 1850 MB/s now` goes to
+  stderr about every 10 s, so a long run does not look stuck. The report on stdout is unchanged;
+  `2>/dev/null` hides the progress lines. A run shorter than 10 s prints none.
 - **Exit code** 0 when it ran to its end (the drop, the most it may write, the free-space margin or the
   2-hour limit), 1 on an I/O error (the result so far is shown), 2 when it did not start.
 - **Result** in `~/.cache/srs/bench-storage-slc.txt` (the speed result is kept); history test

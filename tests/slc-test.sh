@@ -70,6 +70,9 @@ echo "== trace_knee: 20 s at 6000 MB/s, then 1500 MB/s"
 reset_cache
 out=$(env "${BIG[@]}" SRS_TEST_SLC_TRACE="$KNEE" "$BIN" storage --dir "$D" --slc --yes 2>"$TMP/err"); rc=$?
 [ "$rc" = 0 ] && ok "exit 0" || bad "exit $rc: $(head -3 "$TMP/err")"
+# the CLI's progress line (about every 10 s of real time) goes to stderr only; a trace run is fast, so usually none
+! grep -q 'SLC cache test:' <<<"$out" && ok "no progress line in the report (stdout)" || bad "a progress line reached stdout"
+! grep 'SLC cache test:' "$TMP/err" | grep -vqE '^SLC cache test: [0-9]+\.[0-9] GB written, [0-9]+ MB/s now$' && ok "progress lines on stderr (if any) are well-formed" || bad "progress line: $(grep 'SLC cache test:' "$TMP/err" | head -2)"
 grep -qE "^Today's cache size +about 120\.0 GB written before the speed dropped \(at 50 % full\)" <<<"$out" && ok "cache size 120.0 GB at 50 % full" || bad "no cache size line: $(grep "^Today" <<<"$out")"
 grep -qE '^Speed in the cache +6,000 MB/s' <<<"$out" && ok "speed in the cache" || bad "speed in the cache: $(grep '^Speed in' <<<"$out")"
 grep -qE '^Speed after it +1,500 MB/s' <<<"$out" && ok "speed after it" || bad "speed after it: $(grep '^Speed after' <<<"$out")"

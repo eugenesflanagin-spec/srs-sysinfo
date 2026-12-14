@@ -10,6 +10,11 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   system was, what was written, why it stopped, the drives under the folder when the file system spans two or more
   (models and kernel names only), the temperature (before and highest), a speed table and a note saying it is today's
   size, not a fixed figure. In the window it is the Storage Benchmark's **Test** choice (below).
+- **Progress on the command line:** while `storage --slc` runs, a helper thread prints the engine's stage text (for
+  example `SLC cache test: 42.0 GB written, 1850 MB/s now`) to stderr about every 10 s of real time, so a run of up to
+  2 hours does not look stuck. The stdout report is unchanged (the stage is cleared before it is printed);
+  `2>/dev/null` hides the lines; a run shorter than 10 s prints none. The test checks that no progress line reaches
+  stdout and that any on stderr are well-formed (no timing is asserted).
 - **Safety rules:** keeps max(10 % of the file system, 20 GB) free; writes at most the free space minus that, 512 GB
   and `--slc-max-gb` (4-512); free space read again every second (it writes only up to the margin and stops below it;
   a second in which it waited for the margin is no speed sample); the file is new, unlinked at once and gone at the

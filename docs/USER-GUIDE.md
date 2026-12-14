@@ -2828,11 +2828,12 @@ as is a drive with too little free space. Drive health (SMART) is on the **Stora
 per cell: the *SLC cache*), then slow down to the speed they can write straight to the flash. This
 test finds how much the drive writes at full speed before it slows down. In the window: **Test** ->
 **SLC cache size (one long write)**, then **Run** (it asks first). Command line:
-`sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]`. It writes one
-long new file in the folder, 1 MiB at a time with 8 requests in flight, records the speed every
-second, and stops by itself once the speed has stayed **below 60 % of the cache speed for 15 s** in a
-row (the cache speed is the best 5-second average so far; each second is judged on the average of
-the last 3 seconds). The data is random (a new seed every run, and each 4 KiB piece carries its own
+`sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]` (while it runs,
+the command line prints a progress line such as `SLC cache test: 42.0 GB written, 1850 MB/s now` to
+stderr about every 10 s; the report itself goes to stdout as usual). It writes one long new file in
+the folder, 1 MiB at a time with 8 requests in flight, records the speed every second, and stops by
+itself once the speed has stayed **below 60 % of the cache speed for 15 s** in a row (the cache speed
+is the best 5-second average so far; each second is judged on the average of the last 3 seconds). The data is random (a new seed every run, and each 4 KiB piece carries its own
 place in the file), so the drive cannot compress it.
 
 The safety rules, each checked by the run itself and not only by the question:

@@ -1825,6 +1825,60 @@ static int cmd_cachemem(int argc, char **argv)
 #include "load_gate.h"   /* lg_blocked: the load block below (Task 11) */
 static int cmd_memtest(int argc, char **argv) { return mtest_cli_main(argc, argv, g_risk, ask_start); }
 
+/* 4.2: storage --slc can run up to 2 hours with nothing on the screen. A helper thread prints the engine's own stage text
+   ("SLC cache test: 42.0 GB written, 1850 MB/s now") to stderr about every 10 s of real time. It only reads
+   storage_stage(); it never touches stdout or the report, and the engine clears the stage before the report is printed. */
+#include <errno.h>
+#include <pthread.h>
+#include <time.h>
+typedef struct { pthread_mutex_t mu; pthread_cond_t cv; int stop; } slc_progress;
+static void *slc_progress_main(void *p)
+{
+    slc_progress *g = p;
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    pthread_mutex_lock(&g->mu);
+    while (!g->stop) {
+        char s[128];
+        t.tv_sec += 10;
+        while (!g->stop && pthread_cond_timedwait(&g->cv, &g->mu, &t) != ETIMEDOUT) { }
+        if (g->stop) break;
+        snprintf(s, sizeof s, "%.127s", storage_stage());   /* a copy at once: the engine flips two buffers */
+        if (!strncmp(s, "SLC cache test:", 15)) fprintf(stderr, "%s\n", s);
+    }
+    pthread_mutex_unlock(&g->mu);
+    return NULL;
+}
+static int slc_run_with_progress(const slc_cfg *sc, srs_out *o, char *why, size_t wn)
+{
+    slc_progress g;
+    pthread_condattr_t ca;
+    pthread_t th;
+    int rc, on = 0;
+    memset(&g, 0, sizeof g);
+    if (!pthread_mutex_init(&g.mu, NULL)) {
+        if (!pthread_condattr_init(&ca)) {
+            if (!pthread_condattr_setclock(&ca, CLOCK_MONOTONIC) && !pthread_cond_init(&g.cv, &ca)) {
+                on = !pthread_create(&th, NULL, slc_progress_main, &g);
+                if (!on) pthread_cond_destroy(&g.cv);
+            }
+            pthread_condattr_destroy(&ca);
+        }
+        if (!on) pthread_mutex_destroy(&g.mu);
+    }
+    rc = bench_storage_slc(sc, o, NULL, why, wn);   /* no thread: the run goes on without progress lines */
+    if (on) {
+        pthread_mutex_lock(&g.mu);
+        g.stop = 1;
+        pthread_cond_signal(&g.cv);
+        pthread_mutex_unlock(&g.mu);
+        pthread_join(th, NULL);
+        pthread_cond_destroy(&g.cv);
+        pthread_mutex_destroy(&g.mu);
+    }
+    return rc;
+}
+
 /* storage --dir FOLDER ... - explicit runs only; asks first */
 static int cmd_storage(int argc, char **argv)
 {
@@ -1884,7 +1938,7 @@ static int cmd_storage(int argc, char **argv)
             fflush(stderr);
             if (!fgets(ans, sizeof ans, stdin) || (ans[0] != 'y' && ans[0] != 'Y')) { fprintf(stderr, "storage: not started\n"); return 2; }
         }
-        rc = bench_storage_slc(&sc, &o, NULL, why, sizeof why);
+        rc = slc_run_with_progress(&sc, &o, why, sizeof why);   /* a progress line on stderr about every 10 s */
         if (rc < 0 && why[0]) fprintf(stderr, "storage: %s%s\n", rc == -1 ? "not started - " : "", why);
         return rc == 0 ? 0 : rc == 1 ? 1 : rc == -1 ? 2 : 1;
     }
