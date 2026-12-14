@@ -4,6 +4,32 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## 4.2.0 - unreleased
+
+### Added (part C: Report a Problem)
+
+- **Report a Problem... (4.2 part C)** in the main window's Menu (between User Guide and About SRS), with a button on the
+  About tab and on the classic About panel. A short window comes first: it says that GitHub's report-form page opens (a
+  free GitHub account is needed to send a form) and that SRS sends nothing itself, and what the form asks for - the SRS
+  version and, if you can, a saved report (Menu -> Save Report with Options -> Redact on hides serial numbers, MAC addresses
+  and your PC's name; IP addresses and Wi-Fi names are not hidden). It shows the version line, with **Copy version** (the
+  window stays open), **Cancel** and **Open the report form**, which opens
+  `https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose` in the web browser the way the guide is opened
+  (`xdg-open` with the desktop's own environment, also from the AppImage). Nothing about the PC is ever added to the address.
+  The About tab's button has no Alt+letter (every letter of it is taken on the tab bar); the classic Menu has no free letter,
+  so the entry is not there (the classic About panel has the button).
+- **`sysreport-search --report-issue`** (also `srs-gui --report-issue`): prints the same address, the version line and the
+  command that saves a redacted report. It only prints; it opens and sends nothing.
+- **GitHub issue forms:** "Bug report" gets an optional **Saved SRS report (redacted)** box (shown as plain text; a report
+  too long for it goes into "What happened?" as a file), with how to make one in the window and on the command line. "My
+  hardware shows something wrong" keeps its one required report box under that name and now also says how in the window
+  (Menu -> Save All Items with Options -> Redact). A `config.yml` keeps blank issues for anything else.
+- `--version` and the new line share one helper (`srs_version_line`), so the version line Copy version gives is always
+  `--version`'s first line. Tests: `make test-report-problem` (`tests/report-issue-test.sh`: the command line and the issue
+  forms - valid YAML, the report box, version placeholders that follow `srs.h`; `tests/report-problem-gui-test.sh`: the
+  Menu entry, both buttons and the dialog under Xvfb on a private bus, the address written to a file with `SRS_TESTING=1`,
+  never opened - with `SRS_TESTING=1` and no such file SRS opens nothing at all).
+
 ## 4.1.0 - 2026-12-13
 
 SRS 4.1 is about the GPU compute tests and one question: **why is FP16 not faster than FP32 on my Radeon?** SRS's FP16

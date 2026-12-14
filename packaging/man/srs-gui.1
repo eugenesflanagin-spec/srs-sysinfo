@@ -9,7 +9,7 @@ srs-gui \- SRS system information viewer (GTK 3)
 \fB\-\-power\-recorder\fR
 .br
 .B srs-gui
-\fB\-\-help\fR | \fB\-\-version\fR
+\fB\-\-help\fR | \fB\-\-version\fR | \fB\-\-report\-issue\fR
 .SH DESCRIPTION
 .B srs-gui
 is the graphical front end of SRS, a Linux system information viewer inspired by
@@ -354,9 +354,12 @@ Internal: SRS starts its own helper processes with these (the GPU load and the G
 check on RDNA4 cards, which only lists the OpenCL names and opens nothing, and the run's answer to the ROCm (HIP and OpenCL)
 question for its own child). \-\-test\-rocm\-pre\-check and \-\-test\-rocm\-dialog work only in the tests (SRS_TESTING=1). Not meant to be typed by hand.
 .TP
-.BR \-\-help ", " \-\-version
-Print the command-line help or the version and exit (these are shared with
+.BR \-\-help ", " \-\-version ", " \-\-report\-issue
+Print the command-line help, the version, or (4.2) how to report a problem (the address of SRS's GitHub report forms,
+the version line and how to save a redacted report; nothing is opened or sent) and exit (these are shared with
 .BR sysreport-search (1)).
+The window's \fBMenu \(-> Report a Problem...\fR (also a button on the About tab and the classic About panel) shows the
+same in a short window first and then opens the report forms in the web browser; SRS sends nothing itself.
 .SH NVIDIA CUDA TOOLKIT
 The NVIDIA CUDA toolkit is NVIDIA's free set of developer tools for NVIDIA graphics cards; SRS can
 use one small part of it, the runtime compiler (NVRTC). Since 2.3 SRS's CUDA tests are built in

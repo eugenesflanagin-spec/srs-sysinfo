@@ -3,7 +3,7 @@
 sysreport-search \- search a native system report, render report items and look up PCI/USB IDs
 .SH SYNOPSIS
 .B sysreport-search
-[\fB\-h\fR] [\fB\-\-version\fR] {\fBid\fR,\fBfind\fR,\fBdevices\fR,\fB\-save\fR,\fB\-\-list\fR,\fBguide\fR,\fBburn\fR,\fBcycle\fR,\fBmemtest\fR,\fBbench\fR,\fBipi\fR,\fBlatency\fR,\fBpi\fR,\fBcrypto\fR,\fBprime\fR,\fBcachemem\fR,\fBstorage\fR,\fBos\-latency\fR,\fBcompute\fR,\fBwork\fR,\fBnet\fR,\fBgpu\fR,\fBgpu\-burn\fR,\fBgpu\-compare\fR,\fBgpu\-tune\fR,\fBcpu\-tune\fR,\fBburner\fR,\fBcuda\-toolkit\fR,\fBgpu\-top\fR,\fBbig\-top\fR,\fBir\fR,\fBupdate\-lists\fR,\fBexplain\fR,\fBcpu\fR} ...
+[\fB\-h\fR] [\fB\-\-version\fR] [\fB\-\-report\-issue\fR] {\fBid\fR,\fBfind\fR,\fBdevices\fR,\fB\-save\fR,\fB\-\-list\fR,\fBguide\fR,\fBburn\fR,\fBcycle\fR,\fBmemtest\fR,\fBbench\fR,\fBipi\fR,\fBlatency\fR,\fBpi\fR,\fBcrypto\fR,\fBprime\fR,\fBcachemem\fR,\fBstorage\fR,\fBos\-latency\fR,\fBcompute\fR,\fBwork\fR,\fBnet\fR,\fBgpu\fR,\fBgpu\-burn\fR,\fBgpu\-compare\fR,\fBgpu\-tune\fR,\fBcpu\-tune\fR,\fBburner\fR,\fBcuda\-toolkit\fR,\fBgpu\-top\fR,\fBbig\-top\fR,\fBir\fR,\fBupdate\-lists\fR,\fBexplain\fR,\fBcpu\fR} ...
 .SH DESCRIPTION
 SIV-style search for the native system report written by
 .BR srs-sysreport (1),
@@ -32,6 +32,13 @@ In a virtual machine or inside a Flatpak or Snap sandbox the report says so righ
 .TP
 \fB\-\-list\fR
 list every item: id, category, bucket, group, title.
+.TP
+\fB\-\-report\-issue\fR
+(4.2) how to report a problem: print the address of SRS's GitHub report forms
+(https://github.com/eugenesflanagin\-spec/srs\-sysinfo/issues/new/choose), the version line (the first line of
+\fB\-\-version\fR) and the command that saves a redacted report (\fBsysreport\-search \-save=srs\-report.txt\fR).
+Prints only: it opens no browser and sends nothing. The window's \fBMenu \(-> Report a Problem...\fR does the same.
+Exit 0; anything after it is a usage error (exit 2).
 .TP
 \fBguide\fR [\fIITEM\fR] [\fB\-\-print\fR]
 open the user guide at \fIITEM\fR's section (PDF viewer, else the HTML guide);
