@@ -836,6 +836,7 @@ typedef struct {
     slc_run r;
     slc_knee *k;                   /* ~115 KB: on the heap */
     double written_b, free_end, t_before, t_max, cache_gb, cache_mbs, after_mbs;
+    double secs;                   /* how long it wrote: real seconds (clock), or a test trace's virtual seconds (its lines) */
     int reason, err, direct, nocow;
     char when[32];
 } slcctx;
@@ -890,7 +891,11 @@ static void slc_render(srs_out *o, void *cv)
     }
     so_kvf(o, "File system full at start", C_VALUE, "%.0f %% (%.0f of %.0f GB used, %.0f GB free)", x->r.plan.used_pct,
            x->r.plan.used_b / 1e9, x->r.plan.fs_b / 1e9, x->r.plan.free_b / 1e9);
-    so_kvf(o, "Written", C_VALUE, "%.1f GB in %d s; SRS kept at least %.0f GB free", x->written_b / 1e9, k->n, x->r.plan.margin_b / 1e9);
+    {   /* whole seconds; a short real run that wrote something shows at least 1 s */
+        int ws = (int)ceil(x->secs - 1e-6);
+        if (ws < 1 && x->written_b > 0) ws = 1;
+        so_kvf(o, "Written", C_VALUE, "%.1f GB in %d s; SRS kept at least %.0f GB free", x->written_b / 1e9, ws, x->r.plan.margin_b / 1e9);
+    }
     slc_reason_text(x, why, sizeof why);
     so_kv(o, "Stopped because", x->reason == SR_STOP || x->reason == SR_ERR || x->reason == SR_LOW ? C_ORANGE : C_VALUE, why);
     if (x->err) so_kvf(o, "Error", C_RED, "%s", strerror(x->err));
@@ -975,6 +980,7 @@ static void slc_trace_loop(slcctx *x, volatile int *cancel)
         if (written + add >= wb) { add = wb - written; at_cap = 1; }   /* the final second is clipped at the write limit */
         kr = slc_knee_add(x->k, mbs, (written + add) / 1e9);
         if (kr == 2) { x->reason = SR_MAXS; break; }   /* sample not kept */
+        x->secs += 1;   /* one trace line = one virtual second */
         written += add;
         x->written_b = written;
         free_now = nf >= 2 ? fgb * 1e9 : x->r.plan.free_b - written;
@@ -1135,7 +1141,7 @@ static int slc_real_run(slcctx *x, volatile int *cancel, char *why, size_t wn)
     slc_writer *s;
     pthread_t th;
     uint64_t seed = 0;
-    double tl;
+    double tl, t0;
     uint64_t bl = 0;
     /* 1. the file: new (O_EXCL), direct I/O required, unlinked at once */
     for (tries = 0; tries < 20; tries++) {
@@ -1204,7 +1210,7 @@ static int slc_real_run(slcctx *x, volatile int *cancel, char *why, size_t wn)
         return -1;
     }
     /* 4. one sample per second: the free space (slc_space_step), the drop, the cap, Stop */
-    tl = now_s();
+    tl = t0 = now_s();
     for (;;) {
         struct timespec d = { 0, 50000000L };
         double t, dt, fnow = 0, lim = 0;
@@ -1246,6 +1252,7 @@ static int slc_real_run(slcctx *x, volatile int *cancel, char *why, size_t wn)
         if (sp == SLC_SP_LIMIT) { x->reason = SR_LIMIT; break; }   /* free space still >= the margin: it wrote the most it may */
         if (us) { x->reason = SR_STOP; break; }
     }
+    x->secs = now_s() - t0;   /* the clock time it wrote (seconds the writer waited included), not the number of speed samples */
     atomic_store(&s->stop, 1);
     if ((e = pthread_join(th, NULL))) {
         /* cannot happen with a joinable thread of our own; if it does, the writer may still use s and fd: keep both
