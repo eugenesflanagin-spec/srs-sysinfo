@@ -800,7 +800,9 @@ int slc_ask_text(const slc_cfg *c, char *title, size_t tn, char *body, size_t bn
              "it runs (minutes, or longer on a slow drive): %s are free now, and at least %s always stay free.\n\n"
              "The file has no name while it runs and is gone at the end, also if the test is stopped or SRS crashes. Your files "
              "are not touched.\n\n"
-             "It stops by itself about 15 s after the speed drops. Let the drive rest a few minutes afterwards.",
+             "It stops by itself about 15 s after the speed drops. Let the drive rest a few minutes afterwards. Until the next TRIM "
+             "(fstrim, often once a week, unless the file system trims as it goes) the drive still counts the test's space as used, "
+             "so a run soon after can find a smaller cache.",
              r->w.folder, slc_drive_name(&r->w), r->w.transport[0] ? r->w.transport : "unknown connection",
              r->w.fstype[0] ? r->w.fstype : "unknown", wb, fb, mb);
     l = strlen(body);
@@ -942,15 +944,17 @@ static void slc_render(srs_out *o, void *cv)
     }
     so_par(o);
     {
-        char note[1400];
+        char note[1800 + sizeof x->r.w.mount];
         snprintf(note, sizeof note,
                  "Most SSDs first write into a fast part of their flash used as SLC (one bit per cell), then slow down to the "
                  "speed they can write straight to the flash. The fast part (a dynamic SLC cache) shrinks as the drive fills, so "
                  "this is today's size at %.0f %% full, not a fixed figure of the drive. Let the drive rest a few minutes before "
-                 "other write tests: it moves the data out of the cache in the background. A drop can also come from heat (see "
-                 "the highest temperature). The table shows the speed every %d s. 1 GB = 1,000,000,000 bytes, 1 MB/s = "
-                 "1,000,000 bytes per second.%s",
-                 x->r.plan.used_pct, step,
+                 "other write tests: it moves the data out of the cache in the background. Until the next TRIM the drive also "
+                 "counts the deleted test file as used, so its cache can be smaller and a new run can find less: a file system "
+                 "mounted with discard trims as it goes; otherwise Linux usually trims once a week (fstrim.timer), or run "
+                 "sudo fstrim -v %s yourself (SRS never runs it). A drop can also come from heat (see the highest temperature). "
+                 "The table shows the speed every %d s. 1 GB = 1,000,000,000 bytes, 1 MB/s = 1,000,000 bytes per second.%s",
+                 x->r.plan.used_pct, x->r.w.mount[0] ? x->r.w.mount : "MOUNT-POINT", step,
                  found ? "" : x->reason == SR_LIMIT || x->reason == SR_MAXS || x->reason == SR_LOW ?
                  " No drop was found: today's cache is larger than what SRS may write here, or this drive writes at one speed at this fill level." :
                  " No drop was found before the test ended, so today's cache size is not known.");

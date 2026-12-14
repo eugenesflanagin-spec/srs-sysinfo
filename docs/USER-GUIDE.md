@@ -2868,6 +2868,10 @@ The safety rules, each checked by the run itself and not only by the question:
   writes and the free space it keeps. `--yes` starts at once.
 - It is a real write load: tens of GB written once mean a little SSD wear. Let the drive rest a few
   minutes afterwards; it moves the data out of its cache in the background.
+- Until the next **TRIM** the drive still counts the deleted test file as used, so its cache can be
+  smaller and a run soon after can find less. A file system mounted with `discard` trims as it goes;
+  otherwise Linux usually trims once a week (`fstrim.timer`), or run `sudo fstrim -v MOUNT-POINT`
+  yourself (the "mounted at" folder of the report). SRS never runs it.
 
 **The report.** **Today's cache size**: "about N GB written before the speed dropped (at X % full)", or
 "no drop found in N GB written" when the speed never dropped (then no size is shown). **Speed in the

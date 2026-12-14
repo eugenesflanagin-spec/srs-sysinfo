@@ -81,6 +81,7 @@ grep -qE '^Stopped because +the speed stayed below 60 % of the cache speed for 1
 grep -qE '^Written +144\.0 GB in 36 s' <<<"$out" && ok "written 144.0 GB in 36 s" || bad "written: $(grep '^Written' <<<"$out")"
 grep -qE '^Test file +test mode: made-up speeds, nothing was written' <<<"$out" && ok "test file line says test mode" || bad "test file: $(grep '^Test file' <<<"$out")"
 grep -q "today's size" <<<"$out" && grep -q "not a fixed figure" <<<"$out" && ok "the note says today's size, not a fixed figure" || bad "note lacks today's size / not a fixed figure"
+tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -qF "Until the next TRIM the drive also counts the deleted test file as used" && tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -qE "run sudo fstrim -v /[^ ]* yourself \(SRS never runs it\)" && ok "the note says a TRIM (fstrim) gives the cache back, with the mount point" || bad "note lacks the TRIM / fstrim sentence"
 h=$(hist)
 grep -qF 'cache 120.0 GB, 6000 -> 1500 MB/s' <<<"$h" && ok "history: $h" || bad "history result: '$h'"
 grep -q $'\tstorage-slc\t' "$C/bench-history.tsv" 2>/dev/null && grep $'\tstorage-slc\t' "$C/bench-history.tsv" | grep -q 'test-trace' && ok "history test storage-slc, settings say test-trace" || bad "no storage-slc history line with test-trace"
@@ -95,6 +96,7 @@ if command -v script >/dev/null 2>&1; then
     [ "$rc" = 2 ] && ok "answer n: exit 2" || bad "answer n: exit $rc"
     grep -qF "$DREAL" <<<"$out" && ok "names the folder" || bad "the question does not name $DREAL: $out"
     grep -qF 'at most 512 GB' <<<"$out" && grep -qF '200 GB' <<<"$out" && grep -qF 'a little SSD wear' <<<"$out" && ok "at most 512 GB, keeps 200 GB, a little SSD wear" || bad "question text: $out"
+    tr -d '\r' <<<"$out" | tr '\n' ' ' | tr -s ' ' | grep -qF 'Until the next TRIM (fstrim, often once a week, unless the file system trims as it goes)' && ok "the question says the cache can be smaller until the next TRIM" || bad "question lacks the TRIM sentence: $out"
     grep -q 'Start now? \[y/N\]' <<<"$out" && grep -q 'storage: not started' <<<"$out" && ok "Start now? [y/N]; not started" || bad "no prompt / not started: $out"
     [ ! -e "$RES" ] && [ "$(hist_n)" = 0 ] && ok "no result, no history" || bad "answer n left a result or history"
 else

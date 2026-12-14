@@ -766,6 +766,9 @@ root once more. A drive that is not NVMe: "not checked". The question before the
   so the result is **today's size**, not a fixed figure of the drive.
 - A drop while the temperature climbs to the drive's limit: heat, not the cache; let it cool and run again.
 - Let the drive rest a few minutes before other write tests: it empties its cache in the background.
+- A smaller cache on a second run soon after the first: until the next TRIM the drive still counts the
+  deleted test file as used. A file system mounted with `discard` trims as it goes; otherwise Linux
+  usually trims once a week (`fstrim.timer`), or run `sudo fstrim -v MOUNT-POINT` yourself (SRS never runs it).
 
 *Where Linux gets it.* Built in: `O_DIRECT` writes with Linux native AIO (8 x 1 MiB in flight),
 `statvfs` for the size and free space (read again every second), the btrfs flag through the
