@@ -3211,7 +3211,8 @@ an update (or a rollback) of that runtime.
   vendor-library row. The multiply is cut into tiles of the shape the driver offers, and the **how it
   ran** line under the Vulkan column names it, for example "FP16 matrix units: SRS's own kernel through
   VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in
-  subgroups of 8". The checks are exact: the first result against SRS's own sums (entries spread over
+  subgroups of 8 (a software renderer: the matrix units are emulated on the CPU)" on lavapipe (the part in
+  brackets is added on a software renderer only). The checks are exact: the first result against SRS's own sums (entries spread over
   the matrix, two whole rows and every position of one tile pattern), then every value of each timed
   result against that first one. A wrong one is WRONG RESULT, never a speed. When the Vulkan driver cannot run this kernel the cell says "not
   available" and the line under the column says why - one of: "this Vulkan driver has no
@@ -3229,7 +3230,7 @@ an update (or a rollback) of that runtime.
   once for both matrix-unit rows). Only GPU Compute switches the cooperative matrices on; GPU Benchmark
   and GPU Burnin run as before. On a software renderer (lavapipe, Mesa's Vulkan driver that runs on the
   CPU) the "matrix units" are emulated on the CPU, so that column's number says nothing about a
-  graphics card. **What SRS knows and does not know:** the Vulkan driver decides how it runs cooperative
+  graphics card; the how-it-ran line says so. **What SRS knows and does not know:** the Vulkan driver decides how it runs cooperative
   matrices. SRS checked the driver's own machine code for this kernel only for RADV (Mesa's Vulkan
   driver for AMD cards) on a Radeon RX 9070 XT (gfx1201): there it runs on the matrix units (WMMA
   instructions, tiles of 16 x 16 x 16). That check was made offline, by building the kernel with RADV

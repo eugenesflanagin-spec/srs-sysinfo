@@ -8,7 +8,9 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
   exact: the first result against SRS's own sums (entries spread over the matrix, two whole rows and every position of one
   tile pattern), then every value of each timed result against that first one. A wrong one is WRONG RESULT, never a speed. The tiles have the shape the driver offers, and the
   **how it ran** line under the Vulkan column names it, for example "FP16 matrix units: SRS's own kernel through
-  VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in subgroups of 8".
+  VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in subgroups of 8 (a
+  software renderer: the matrix units are emulated on the CPU)" on lavapipe; the part in brackets is added on a software
+  renderer only.
 - **When the Vulkan driver cannot run it,** the cell says "not available" and the line under the column says why, for
   example "this Vulkan driver has no VK_KHR_cooperative_matrix, Vulkan's way to the matrix units" or "the driver offers no
   FP16 matrix-unit shape (FP16 inputs, FP32 sums, 8 or 16 wide)". Then nothing runs in that cell: no plain kernel is ever
@@ -23,7 +25,7 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
 - **History:** the comparison's line in `bench-history.tsv` records `gemm16ownmx` per column, right after `gemm16mx`, and
   at the end of each column's `large N:` part. It is 0 where the row is not available.
 - **Honest limits.** On lavapipe (Mesa's Vulkan that runs on the CPU) the "matrix units" are emulated on the CPU, so that
-  number says nothing about a graphics card. SRS checked in RADV's own machine code that this kernel runs on the matrix units
+  number says nothing about a graphics card; the how-it-ran line says so. SRS checked in RADV's own machine code that this kernel runs on the matrix units
   (WMMA instructions) for a Radeon RX 9070 XT (gfx1201) only, offline, without using the card; the run on the real card
   is still pending. On other drivers and cards SRS cannot tell whether the driver uses the matrix units or ordinary vector
   instructions for it.

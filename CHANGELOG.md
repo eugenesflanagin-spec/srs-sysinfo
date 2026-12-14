@@ -33,7 +33,8 @@ workgroup in subgroups of 32".
   Vulkan it is SRS's own FP16 matrix multiply on the card's matrix units: FP16 numbers in and out, adding up in FP32, in
   tiles of the shape the driver offers (FP16 inputs, FP32 sums, 8 or 16 wide). The **how it ran** line under the Vulkan
   column names the shape, for example "FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 8 x
-  8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in subgroups of 8" (lavapipe). The checks are exact: the first
+  8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in subgroups of 8 (a software renderer: the matrix units are
+  emulated on the CPU)" (lavapipe; the part in brackets only on a software renderer). The checks are exact: the first
   result against SRS's own sums (entries spread over the matrix, two whole rows and every position of one tile pattern),
   then every value of each timed result against that first one. A wrong one is WRONG RESULT, never a speed.
 - **When the Vulkan driver cannot run it,** the cell says "not available" and the line under the column says why: "this
@@ -92,7 +93,7 @@ workgroup in subgroups of 32".
   really uses the matrix units or ordinary vector instructions for this kernel: the matrix-unit (WMMA) instructions were
   confirmed in RADV's machine code for gfx1201 only.
 - **On lavapipe** (Mesa's Vulkan driver that runs on the CPU) the "matrix units" are emulated on the CPU, so that number
-  says nothing about a graphics card.
+  says nothing about a graphics card; the how-it-ran line says so.
 - **BF16 and FP8 are not measured;** the matrix-unit rows are FP16 only.
 
 #### Credits

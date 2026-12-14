@@ -104,7 +104,8 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   SRS's own kernel ("FP16 matrix multiply, own kernel, matrix units")".
 - **Vulkan's note under its column** (`gb_vulkan.note`, was empty): once a matrix-unit prep succeeded, "FP16 matrix units:
   SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in
-  subgroups of 8" (lavapipe's numbers), kept until the device is closed.
+  subgroups of 8 (a software renderer: the matrix units are emulated on the CPU)" (lavapipe's numbers; the part in brackets,
+  `GB_OWNMX_NOTE_SW`, only on a software renderer), kept until the device is closed.
 - **Test switch** `SRS_TEST_VK_MX_WRONG=1` (only with `SRS_TESTING=1`, on a software renderer, for the matrix-unit kernel):
   after the reference is read back it writes two FP16 infinities into the reference on the device, so every later
   comparison counts a difference. A wrong value must come out as wrong, never as a speed. `SRS_TEST_VK_MX_WRONG=ref`
@@ -193,3 +194,7 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   sum, so it is a wrong result, as the comments in `gemm16mx.comp` and `gpu_coopmat.h` say; before, it held whatever the
   new buffer happened to contain. Tried once on a throw-away copy with the guard forced to stop every workgroup: the
   64 x 64 and 128 x 128 matrix-unit multiplies reported 1216 and 1344 wrong values, every position the host check reads.
+- **The how-it-ran line says when the matrix units are the CPU.** On a software renderer (lavapipe) Vulkan's note now ends
+  " (a software renderer: the matrix units are emulated on the CPU)" (`GB_OWNMX_NOTE_SW` in `gpu_backend.h`;
+  `GB_OWNMX_NOTE_FMT` is unchanged). `tests/bench-gpu-test.sh` checks the whole note (anchored at its end) and the whole
+  how-it-ran line of the comparison.

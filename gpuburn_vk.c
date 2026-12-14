@@ -44,7 +44,8 @@ struct gb_ctx {
     int cmp;          /* 4.1: opened by the GPU Compute comparison (vk_compare): FP16 up to GK_FILL_FP16_MAX, the memory and piece checks */
     double ref_s;     /* 4.1: wall seconds of the last GK_GEMM prep's reference multiply (0 = none / not known) */
     uint32_t gx, gy;  /* 4.2: the GK_GEMM grid (workgroups along x and y), set by prep_gemm for every variant */
-    char note[240];   /* 4.2: gb_ops.note - GB_OWNMX_NOTE_FMT once a GV_OWN_MX prep succeeded on this context, kept until close; else "" */
+    char note[240];   /* 4.2: gb_ops.note - GB_OWNMX_NOTE_FMT (+ GB_OWNMX_NOTE_SW on a software renderer) once a GV_OWN_MX prep succeeded on this
+                         context, kept until close; else "". At most about 225 characters (16 x 16 x 16, 1024 threads, subgroups of 128) */
     char err[240];
     /* GK_VRAM: the parts of the fill, each with its set (binding 0 = the part, 1 = the counter), the pattern it holds now */
     gvk_buf vp[VRAM_PARTS];
@@ -332,8 +333,11 @@ static int prep_gemm(gb_ctx *c, int prec, int variant, size_t n, double *work, u
         }
         *maxreps = m >= 4096 ? 4096 : (unsigned)m;
     }
-    if (mx && !c->note[0])   /* 4.2: the note under the column, from the first GV_OWN_MX prep that succeeded; kept until close */
+    if (mx && !c->note[0]) {   /* 4.2: the note under the column, from the first GV_OWN_MX prep that succeeded; kept until close */
         snprintf(c->note, sizeof c->note, GB_OWNMX_NOTE_FMT, c->g.cm.m, c->g.cm.n, c->g.cm.k, L.local, c->g.mx_sg);
+        if (c->g.info.dtype == GPU_CPU)   /* a software renderer: say that its "matrix units" are the CPU */
+            snprintf(c->note + strlen(c->note), sizeof c->note - strlen(c->note), "%s", GB_OWNMX_NOTE_SW);
+    }
     return GBP_OK;
 }
 
@@ -555,7 +559,7 @@ static int vk_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
 static void vk_compare(gb_ctx *c) { c->cmp = 1; }
 /* 4.1: gb_ops.ref_secs - the reference multiply of the last successful GK_GEMM prep, submit to finished (host clock) */
 static double vk_ref_secs(gb_ctx *c) { return c && c->ready && c->kind == GK_GEMM ? c->ref_s : 0; }
-/* 4.2: gb_ops.note - how the matrix-unit kernel ran (GB_OWNMX_NOTE_FMT) once a GV_OWN_MX prep succeeded on this context, else "" */
+/* 4.2: gb_ops.note - how the matrix-unit kernel ran (GB_OWNMX_NOTE_FMT, + GB_OWNMX_NOTE_SW on a software renderer) once a GV_OWN_MX prep succeeded on this context, else "" */
 static const char *vk_note(gb_ctx *c) { return c ? c->note : ""; }
 
 /* ---------------------------------------------------------------- run */
