@@ -182,6 +182,13 @@ or result files were used or looked at for them. Public sources are credited in 
   files for the scheduler, clock source and transparent huge pages, and the kernel documentation
   for sched_ext. Timing a context switch by passing a byte back and forth through
   a pipe is a long-standing, widely published method.
+- **SLC cache size test** (`slc.c`, the SLC part of `bench_storage.c`): own code, written from public interfaces: `open(2)`
+  with O_DIRECT, the btrfs NOCOW flag (`FS_NOCOW_FL`, as `chattr +C`), `statfs(2)`, the kernel's sysfs files, and the NVM
+  Express Base Specification's Identify Controller field HMPRE (read only through `nvme id-ctrl`, run by srs-root). The knee
+  rule (write one long file, watch the speed, call the first long drop the end of the cache) is the common method reviewers
+  describe, not any program's code.
+- **Huge-page reader** (`thp_info.c`): own code that reads `/sys/kernel/mm/transparent_hugepage`, `/proc/buddyinfo`,
+  `/proc/meminfo`, `/proc/vmstat` and `/proc/self/smaps` as documented in the kernel documentation and `proc(5)`.
 - **CPU Compute** (`bench_compute.c`): textbook algorithms (register-blocked matrix multiply,
   radix-2 Cooley-Tukey FFT, direct-sum N-body, Mandelbrot escape time, Whitted ray tracing) and the
   Intel Intrinsics Guide for the SSE2 / AVX2 / AVX-512 code; the results are checked against

@@ -736,7 +736,10 @@ judged on the last 3 seconds).
 - **Stop** (in the window; the command line has none, Ctrl+C there ends the run and saves no result)
   ends the run in a moment (the drive first finishes the writes already sent): the result so far is
   shown and saved ("Stopped because: you pressed Stop"), the history line is marked ` STOPPED` (then the
-  drive memory part), and the file's space comes back at once.
+  drive memory part), and the file's space comes back at once. The status says "Stopped - the result so far is
+  shown". Closing the Storage tab, switching tabs or quitting SRS while it runs first asks **Keep running**
+  (the default) or **Stop it**; Stop it stops the run the same way (when quitting, the result may not be
+  saved). Other endings: "Finished", "Finished with an error: <why>", "Not started: <why>".
 - Direct I/O (O_DIRECT) is required (no buffered fallback). On btrfs the file must take the NOCOW flag
   (`chattr +C`), or it is refused: compression or copy-on-write would fake the result. The data is
   random (a new seed each run), so nothing can be compressed.
@@ -841,7 +844,7 @@ which is Linux's default timer slack.
 and the kernel command line; CONFIG_HZ from `/boot/config-<release>` or the kernel headers' `.config`
 (not from `/proc/config.gz`); the clock source from `/sys/devices/system/clocksource`; THP from
 `/sys/kernel/mm/transparent_hugepage`. Stored in `~/.cache/srs/bench-os-latency.txt`; each run is
-added to the [Benchmark History](#benchmark-history). Only one benchmark runs at a time in SRS.
+added to the [Benchmark History](#benchmark-history); the line shows the 2 MiB row as `2M fault <median> (<got>/<tried> huge)`. Only one benchmark runs at a time in SRS.
 
 ---
 ## CPU Compute Benchmark  

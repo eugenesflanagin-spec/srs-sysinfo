@@ -2849,7 +2849,8 @@ The safety rules, each checked by the run itself and not only by the question:
 - **Stop** is in the window only (the command line has none). It ends the run in a moment (the drive
   first finishes the writes already sent): the result so far is shown and saved, "Stopped because"
   says "you pressed Stop", the history line is marked ` STOPPED` (then the drive memory part), and the
-  file's space comes back at once. Closing the Storage tab, switching tabs or quitting SRS while it runs
+  file's space comes back at once. The status line says "Stopped - the result so far is shown" (the other endings are
+  "Finished", "Finished with an error: <why>" and "Not started: <why>"). Closing the Storage tab, switching tabs or quitting SRS while it runs
   first asks: **Keep running** (the default) or **Stop it**. Stop it stops the run the same way as Stop;
   when you were quitting SRS, the space comes back but the result may not be saved.
 - **Direct I/O (O_DIRECT) is required**: a file system that refuses it is refused, with no buffered

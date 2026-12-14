@@ -173,16 +173,20 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
   - **Benchmark** - Dhrystone 2.1 (DMIPS) and Whetstone (MWIPS) in SIV's modes (all CPUs
     concurrently or one at a time, D+D/W+W and D+W/W+D per core, physical / logical threads).
   - **IPI Delay** - core-to-core latency matrix with a heat map. **Latency** - memory latency by
-    block size with a graph.
+    block size with a graph (4.2: every block on 4 KiB and on 2 MiB pages; a block that fits a cache but
+    is much slower on small pages is named "TLB-bound (page walks)").
   - **Cache & Memory** - Read / Write / Copy bandwidth and latency of the RAM and the L1, L2, L3
     caches, with the measured base clock and the Infinity Fabric clock (engine from the author's
     Linux System Audit 0.2.0, now part of SRS; x86-64).
   - **Storage** - sequential 1 MiB, 4K random (high queue depth) and 4K Q1T1 read / write speed,
     IOPS and response times of the drive under a folder you choose, on a temporary test file only
     (unlinked at once, O_DIRECT, Linux AIO); RAM / network folders refused, USB drives opt-in.
+    4.2: a second test, **SLC cache size** (one long write, always asked first): how many GB the drive writes at
+    full speed today before it slows down, and whether the drive has its own DRAM or borrows some of the PC's RAM.
   - **OS Latency** - how quickly the operating system answers: system calls, context switches,
     thread / program start, wake-ups, timer lateness (with the CPU scheduler in use), page faults
     and small-file operations, as median / 95% / 99% / worst; one or two CPUs, about 6 s.
+    4.2: the 2 MiB huge-page fault row explains itself (free memory, free 2 MiB blocks, what Linux counted).
   - **CPU Compute** - matrix multiply (SGEMM / DGEMM), peak multiply-add, FFT, N-body, Mandelbrot
     and a ray tracer in GFLOPS / Mpixels/s on 1 and all threads, with the best vector code the CPU
     has (SSE2, AVX2, AVX-512); every answer checked, a wrong one shown as WRONG.
@@ -946,6 +950,8 @@ window page has two entries with the same Alt+letter.
 | `bench_os.c` | OS Latency benchmark (system calls, context switches, wake-ups, timers, page faults, file metadata) |
 | `thp_info.c`, `thp_info.h`, `tests/thp_info_unit.c`, `tests/thp-info-test.sh` | (4.2) reads and explains huge pages for OS Latency and Memory Latency; only reads. The test (`make test-bench`, and `make test-asan` under AddressSanitizer + UBSan) checks the parsers, the sentences and the `SRS_TEST_THP_DIR` made-up-files hook |
 | `tests/slc_unit.c`, `tests/slc-test.sh` | (4.2) unit test of `slc.c` (`make test-bench`, and `make test-asan` under AddressSanitizer + UBSan): the safety plan (margin, 512 GB cap, refusals), the drop detector on made-up speed traces, the HMPRE / kernel-log parsers, the DRAM line and the btrfs member scan on a made-up folder tree, and the "Drive memory (DRAM)" line from a made-up root cache. Writes nothing to a drive unless `SRS_TEST_STORAGE_DIR` is set (then 64 MB, deleted again) |
+| `tests/latency-pages-test.sh` | (4.2) Memory Latency's 4 KiB and 2 MiB columns and the "TLB-bound (page walks)" label: tiny runs on made-up huge-page files (`SRS_TEST_THP_DIR`), the note texts, Stop, the history line (`make test-bench`) |
+| `tests/slc-gui-test.sh` | (4.2) `make test-slc-gui`: the Storage window's Test choice under Xvfb on made-up speed traces only: a finished run, Stop, the speed result kept, the refusal under tests with no hook, the autorun gate. Writes nothing to a drive |
 | `bench_pi.c`, `bench_crypto.c`, `bench_prime.c` | SRS Pi (big numbers, NTT, Chudnovsky / AGM), AES-128 / SHA-256, prime sieve |
 | `tests/bench-test.sh` | correctness tests for SRS Pi, Crypto and Prime Sieve (short runs) |
 | `tests/bench-compute-test.sh` | CPU Compute self-test on every code path, spoilt-result detection, Stop, CLI |
