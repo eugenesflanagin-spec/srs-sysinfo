@@ -672,6 +672,15 @@ mode, the timer tick (CONFIG_HZ), the clock source, the timer slack, transparent
 CPUs used and the file system of the test folder with its mount point (a mount inside your home
 folder is shown as "your home folder", so no user name lands in the result). Times are in ns, µs or ms.
 
+When transparent huge pages are on, four more lines follow the **Transparent huge pages** line and tell
+you what the memory looked like around the 2 MiB row (4.2): **Huge pages (2 MiB row)** (the
+`enabled` and `defrag` settings), **Free memory at the row's start** (MemFree and MemAvailable in
+MB; MemAvailable also counts file cache Linux can drop), **Free 2 MiB blocks then** (from
+`/proc/buddyinfo`) and **Huge-page faults in the row** (how much `thp_fault_alloc` and
+`thp_fault_fallback` in `/proc/vmstat` grew; it counts the whole PC). When few huge pages were
+had, one sentence says why in plain words. When the worst time is 2 ms or more, a **Hint** line
+explains it. SRS only reads these; it changes no setting.
+
 | Group (`--only` word) | Rows |
 |---|---|
 | System calls (`syscall`) | getpid() as a real system call; clock_gettime through the vDSO and as a system call; read() of 1 byte from /dev/zero; sched_yield() (each sample is a batch of 32, divided) |
@@ -707,6 +716,8 @@ which is Linux's default timer slack.
 - A slow fork: a large program; the row shows its RAM use.
 - 2 MiB faults much slower than usual: the kernel had to compact memory to find a huge page; the
   row says how many faults really got one.
+- Few huge pages and a small free 2 MiB count = fragmentation (free memory is in small pieces, or it
+  is file cache), not a problem with the PC. A big MemAvailable does not change that.
 
 **Where Linux gets it.** Built in: system calls, pipes, futexes and clocks timed with
 `clock_gettime`; the scheduler from `/sys/kernel/sched_ext` (sched_ext ops such as scx_lavd),

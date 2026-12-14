@@ -2806,6 +2806,26 @@ about 2 µs. Sleeps and the 1 ms tick run about 50 µs late, which is Linux's de
 Hundreds of µs or missed ticks point to deep power-saving states, heavy background work or a busy
 scheduler.
 
+**The 2 MiB huge-page row (4.2).** The row "Page fault, 2 MiB huge page" asks Linux for
+huge pages (blocks of 2 MiB instead of 4 KiB) and says in its detail how many it got. When
+transparent huge pages are on, four lines below the table explain the number, in plain words.
+**Huge pages (2 MiB row)** shows the two settings: `enabled` (who may get huge pages) and `defrag`
+(what Linux does when no free block is ready: `always` = every program waits while Linux makes
+one, `madvise` = only programs that asked wait, `defer+madvise` = those wait and others get
+small pages first, `defer` = nobody waits). **Free memory at the row's start** shows MemFree
+(memory nothing uses) and MemAvailable (which also counts file cache that Linux can drop); that is
+why MemAvailable is often far larger than the room for huge pages. **Free 2 MiB blocks then**
+counts the whole free blocks from `/proc/buddyinfo` (Linux keeps free memory in blocks of
+different sizes); a huge page needs one of them. **Huge-page faults in the row** shows how much
+`thp_fault_alloc` (huge page given) and `thp_fault_fallback` (small pages given instead) grew
+while the row ran; Linux counts these for the whole PC, so other programs can be in the numbers.
+When fewer than a quarter of the pages were huge, one sentence says the likely reason, for
+example "Few 2 MiB blocks were truly free". That is how memory is laid out at that moment, not a
+fault of the PC. When the worst time of the row is 2 ms or more, a **Hint** line says that
+Linux was making a block free before it handed it out, and which `defrag` setting causes the
+wait. SRS only reads these settings and changes none. The Benchmark History line shows the row as
+`2M fault <median> (<got>/<tried> huge)`.
+
 **Safety:** it only reads system settings - no root, and no scheduler, priority or timer change.
 The file test works in its own temporary folder in `~/.cache/srs`, which is removed at the end,
 after Stop, and (if SRS was killed) on the next run. The result is saved to

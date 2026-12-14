@@ -22,6 +22,7 @@
 #ifndef BENCH_OS_H
 #define BENCH_OS_H
 
+#include "thp_info.h"
 #include "sec.h"
 
 /* test groups (bits of os_cfg.run_mask) */
@@ -56,6 +57,8 @@ typedef struct os_result {
     int b_same_l3;        /* 1 when cpu_b shares the L3 cache with cpu_a */
     int b_smt;            /* 1 when cpu_b is cpu_a's SMT sibling (no other core allowed) */
     double seconds;       /* wall time of the run */
+    thp_ctx hp_before, hp_after;   /* 4.2: read at the start and the end of the 2 MiB row */
+    long hp_got, hp_faults;        /* huge pages had / faults timed in that row; hp_faults 0 = the row did not run */
 } os_result;
 
 /* called after every finished row (live table); may run on the benchmark's thread */

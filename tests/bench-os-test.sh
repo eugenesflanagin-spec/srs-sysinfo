@@ -60,6 +60,10 @@ int main(int argc, char **argv)
         c.samples = 1000000;
         pthread_create(&t, NULL, stopper, (void *)(size_t)40000000);
     }
+    if (argc > 1 && !strcmp(argv[1], "mem")) {   /* 4.2: the memory group only, for the 2 MiB row's context */
+        c.run_mask = 1u << OS_G_MEMORY;
+        c.samples = 200;
+    }
     so_text_init(&o, stdout);
     rc = bench_os(&c, &r, &o, &cancel);
     if (argc > 1 && strncmp(argv[1], "stop", 4) == 0) pthread_join(t, NULL);
@@ -122,6 +126,32 @@ mkdir -p "$HOME/.cache/srs/srs-os-999999-KEEPME" && : > "$HOME/.cache/srs/srs-os
 "$TMP/harness" stop >/dev/null
 [ ! -e "$HOME/.cache/srs/srs-os-999999-AbC123" ] && ok "stale test folder removed" || bad "stale test folder still there"
 [ -e "$HOME/.cache/srs/srs-os-999999-KEEPME/other.txt" ] && ok "a folder holding other files is left alone" || bad "removed a file that was not ours"
+
+echo "== the 2 MiB row's context (made-up /proc and /sys files)"
+HP=$TMP/thp; mkdir -p "$HP"
+printf 'always [madvise] never\n' > "$HP/enabled"
+printf 'always defer [defer+madvise] madvise never\n' > "$HP/defrag"
+printf 'MemTotal:       32000000 kB\nMemFree:         1200000 kB\nMemAvailable:   20000000 kB\n' > "$HP/meminfo"
+printf 'Node 0, zone   Normal 900 800 700 600 500 400 300 200 100 1 1\n' > "$HP/buddyinfo"
+printf 'thp_fault_alloc 5\nthp_fault_fallback 35\n' > "$HP/vmstat"
+printf 'thp_fault_alloc 6\nthp_fault_fallback 74\n' > "$HP/vmstat.after"
+SRS_TESTING=1 SRS_TEST_THP_DIR=$HP SRS_TEST_THP_GOT=0 "$TMP/harness" mem > "$TMP/hp.out" 2>&1
+grep -E '^Huge pages \(2 MiB row\) +enabled=madvise, defrag=defer\+madvise' "$TMP/hp.out" >/dev/null && ok "THP modes line" || bad "no 'Huge pages (2 MiB row)' modes line"
+grep -F 'MemFree 1,172 MB, MemAvailable 19,531 MB' "$TMP/hp.out" | grep -F '(MemAvailable also counts file cache Linux can drop)' >/dev/null && ok "MemFree / MemAvailable line" || bad "MemFree / MemAvailable line wrong"
+grep -E '^Free 2 MiB blocks then +3 \(6 MB\)' "$TMP/hp.out" >/dev/null && ok "free 2 MiB blocks line" || bad "free 2 MiB blocks line wrong"
+grep -F 'thp_fault_alloc +1, thp_fault_fallback +39' "$TMP/hp.out" | grep -F '(/proc/vmstat, the whole PC)' >/dev/null && ok "vmstat deltas" || bad "vmstat deltas wrong"
+grep -F 'Few 2 MiB blocks were truly free (6 MB; the rest is file cache). With defrag=defer+madvise, a program that asks for huge pages waits' "$TMP/hp.out" >/dev/null && ok "the explaining sentence" || bad "no 'few free blocks' sentence"
+n=$(sed -n '/^Huge pages (2 MiB row)/,/^CPUs used/p' "$TMP/hp.out" | grep -iw fault | grep -v thp_fault | wc -l)
+[ "$n" = 0 ] && ok "the context lines never call a low count a fault" || bad "a context line says 'fault'"
+grep -E '^Page fault, 2 MiB huge page.*0 of [0-9]+ got a huge page' "$TMP/hp.out" >/dev/null && ok "row detail: 0 of N got a huge page" || bad "row detail changed"
+grep -E 'os-latency' "$HOME/.cache/srs/bench-history.tsv" | tail -1 | grep -E '4K fault [^,]+, 2M fault [^,]+ \(0/[0-9]+ huge\)' >/dev/null && ok "history line: 2M fault ... (0/N huge)" || bad "history line has no '2M fault ... (0/' part"
+printf 'always madvise [never]\n' > "$HP/enabled"
+SRS_TESTING=1 SRS_TEST_THP_DIR=$HP SRS_TEST_THP_GOT=0 "$TMP/harness" mem > "$TMP/hp2.out" 2>&1
+grep -E '^Page fault, 2 MiB huge page +-' "$TMP/hp2.out" | grep -F 'transparent huge pages are switched off' >/dev/null && ok "THP off: row skipped with its reason" || bad "THP off: row not skipped"
+grep -q '^Huge pages (2 MiB row)' "$TMP/hp2.out" && bad "THP off: context lines shown" || ok "THP off: no context lines"
+EMPTY=$TMP/thp-empty; mkdir -p "$EMPTY"
+SRS_TESTING=1 SRS_TEST_THP_DIR=$EMPTY "$TMP/harness" mem > "$TMP/hp3.out" 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -E '^Page fault, 2 MiB huge page +-' "$TMP/hp3.out" >/dev/null && ! grep -q '^Huge pages (2 MiB row)' "$TMP/hp3.out" && ok "nothing readable: row skipped, no crash" || bad "nothing readable: rc=$rc"
 
 if [ -x "$BIN" ] && "$BIN" os-latency --help >/dev/null 2>&1; then
     echo "== CLI: $BIN os-latency"
