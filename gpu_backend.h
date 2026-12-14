@@ -245,6 +245,11 @@ int gb_find_by_pci(const gb_info *l, int n, const char *pci);
 #define GB_OWNMX_NOTE_FMT "FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of %u x %u x %u (FP16 in, FP32 sums), %u threads per workgroup in subgroups of %u"
 /* appended to GB_OWNMX_NOTE_FMT when the Vulkan device is a software renderer (lavapipe): its "matrix units" run on the CPU */
 #define GB_OWNMX_NOTE_SW " (a software renderer: the matrix units are emulated on the CPU)"
+/* appended to GB_OWNMX_NOTE_FMT on every other (hardware) device: what SRS knows about the driver's choice and what it does not
+   (the same words as the User Guide and the release notes) */
+#define GB_OWNMX_NOTE_HW " (the Vulkan driver decides how it runs them; SRS checked the machine code only of RADV for a Radeon RX " \
+                         "9070 XT, gfx1201, where it uses the matrix units. On other drivers and cards SRS cannot tell whether the " \
+                         "driver uses the matrix units or ordinary vector instructions)"
 /* the reason in a FP16 multiply-add cell that cannot run */
 #define GB_FMA16_NA_CL_EXT "this OpenCL driver has no FP16 (cl_khr_fp16)"
 #define GB_FMA16_NA_REFUSED_FMT "%s refused the FP16 kernel"          /* "hipRTC", "NVRTC", "the OpenCL compiler", "the CUDA driver" */

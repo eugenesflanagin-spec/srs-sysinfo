@@ -67,9 +67,12 @@ Compute kernel on a real card (a step for the owner; there the how-it-ran line i
   tiles of the shape the driver offers (FP16 inputs, FP32 sums, 8 or 16 wide). The **how it ran** line under the Vulkan
   column names the shape, for example "FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 8 x
   8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in subgroups of 8 (a software renderer: the matrix units are
-  emulated on the CPU)" (lavapipe; the part in brackets only on a software renderer). The checks are exact: the first
-  result against SRS's own sums (entries spread over the matrix, two whole rows and every position of one tile block),
-  then every value of each timed result against that first one. A wrong one is WRONG RESULT, never a speed.
+  emulated on the CPU)" (lavapipe). On a graphics card the part in brackets says instead that the Vulkan driver decides
+  how it runs them, that SRS checked RADV's machine code for a Radeon RX 9070 XT (gfx1201) only, and that on other
+  drivers and cards SRS cannot tell whether the driver uses the matrix units or ordinary vector instructions. The checks
+  are exact: the first result against SRS's own sums (entries spread over the matrix, two whole rows and every position
+  of one tile block), then every value of each timed result against that first one. A wrong one is WRONG RESULT, never a
+  speed.
 - **When the Vulkan driver cannot run it,** the cell says "not available" and the line under the column says why: "this
   Vulkan driver has no VK_KHR_cooperative_matrix, Vulkan's way to the matrix units", "... lists VK_KHR_cooperative_matrix
   but does not offer it for compute shaders", "... lacks 16-bit storage, which SRS's matrix-unit kernel needs" (or the
