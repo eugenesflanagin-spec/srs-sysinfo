@@ -55,7 +55,9 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   line. The folder is remembered as for the speed test.
 - **Stop** works for the SLC test in the window (the command line still has none): the run ends in a moment, the
   status says "Stopped - the result so far is shown", the report says "Stopped because: you pressed Stop", the history
-  line ends in ` STOPPED`, and the unnamed file's space comes back at once. Closing the window stops it the same way.
+  line is marked ` STOPPED` (then the `, DRAM ...` part), and the unnamed file's space comes back at once. Closing
+  the Storage tab or window stops it the same way; quitting SRS mid-run ends the write (the space comes back) but may
+  save no result.
   The other endings: "Finished", "Finished with an error: <why>" (the result so far is shown), "Not started: <why>".
 - The SLC result has its own file and history test (`bench-storage-slc.txt`, `storage-slc`); an SLC run never touches
   the speed test's result. Test: `make test-slc-gui` (tests/slc-gui-test.sh, under Xvfb, made-up speed traces only:

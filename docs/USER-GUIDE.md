@@ -2848,8 +2848,9 @@ The safety rules, each checked by the run itself and not only by the question:
   saves no result). Your files are never opened.
 - **Stop** is in the window only (the command line has none). It ends the run in a moment (the drive
   first finishes the writes already sent): the result so far is shown and saved, "Stopped because"
-  says "you pressed Stop", the history line ends in ` STOPPED`, and the file's space comes back at once.
-  Closing the window stops the run the same way.
+  says "you pressed Stop", the history line is marked ` STOPPED` (then the drive memory part), and the
+  file's space comes back at once. Closing the Storage tab or window stops the run the same way. Quitting
+  SRS while it runs ends the write at once: the space comes back, but the result may not be saved.
 - **Direct I/O (O_DIRECT) is required**: a file system that refuses it is refused, with no buffered
   fallback. On **btrfs** the file must take the **NOCOW** flag (the same as `chattr +C`) or the test is
   refused, because btrfs compression or copy-on-write would fake the result.

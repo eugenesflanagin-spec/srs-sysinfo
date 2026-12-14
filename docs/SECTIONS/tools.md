@@ -735,8 +735,8 @@ judged on the last 3 seconds).
   crash or a kill (Ctrl+C). Your files are never opened.
 - **Stop** (in the window; the command line has none, Ctrl+C there ends the run and saves no result)
   ends the run in a moment (the drive first finishes the writes already sent): the result so far is
-  shown and saved ("Stopped because: you pressed Stop"), the history line ends in ` STOPPED`, and the
-  file's space comes back at once.
+  shown and saved ("Stopped because: you pressed Stop"), the history line is marked ` STOPPED` (then the
+  drive memory part), and the file's space comes back at once.
 - Direct I/O (O_DIRECT) is required (no buffered fallback). On btrfs the file must take the NOCOW flag
   (`chattr +C`), or it is refused: compression or copy-on-write would fake the result. The data is
   random (a new seed each run), so nothing can be compressed.
