@@ -6,22 +6,36 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
 
 ## 4.2.0 - unreleased
 
-<!-- 4.2-A begin -->
-<!-- Merge note for the integrator: chain B adds its own marked block under this same heading. Keep ONE "## 4.2.0 - unreleased" heading and both blocks. -->
-### 4.2 A - three smaller tests (SLC cache, huge pages, TLB)
+SRS 4.2 adds three tests that explain a number instead of only measuring it - how big the drive's fast SLC write cache is
+today, why the 2 MiB huge-page row in OS Latency was slow or fast, and whether a block in Memory Latency is slow because of
+the memory or because of small pages - and a second matrix-unit row in GPU Compute, **"FP16 matrix multiply, own kernel,
+matrix units"**, with which the Vulkan column reaches the card's matrix units: Vulkan has no vendor library, so this row is
+SRS's own FP16 kernel through the driver's cooperative matrices (`VK_KHR_cooperative_matrix`, Vulkan's standard way to the
+matrix units), and 4.1's limit "Vulkan has no matrix-unit row yet" is lifted. A new **Report a Problem...** entry shows how
+to send a useful bug report, and the companion menu entries get icon names of their own. SRS only reads settings for these
+tests: nothing here changes a service, an agreement or a setting of the card, the CPU or the drive. The SLC test is the one
+real write load: it asks first.
 
-Three tests that explain a number instead of only measuring it: how big the drive's fast SLC write cache is today, why the
-2 MiB huge-page row in OS Latency was slow or fast, and whether a block in Memory Latency is slow because of the memory
-or because of small pages. SRS only reads settings here; none is changed. The SLC test is the one real write load: it asks first.
+What was tested, and where. Everything below was built and tested with SRS's automated tests, with the real graphics card
+hidden from the tests. The SLC cache size test was run on made-up speed traces that write nothing, and with one real write
+of at most 64 MB (only when a test hook asks for it: direct I/O and NOCOW worked on btrfs and no file was left). The
+huge-page and TLB rows were run on tiny runs and on made-up huge-page files. The new GPU Compute row ran on Mesa's software
+Vulkan driver (lavapipe) and on a fake GPU runtime. Lavapipe offers tiles of 8 x 8 x 8 with subgroups of 8: there the new
+row runs and passes its checks, also under the Khronos validation layer. The 16 x 16 x 16 path that a Radeon uses was
+checked offline only: Mesa's Radeon Vulkan driver (RADV) built the kernel for a Radeon RX 9070 XT (gfx1201) under Mesa's
+drm-shim, which stands in for the card, with no card used. RADV offers 16 x 16 x 16 FP16 -> FP32 among its 20 shapes; SRS
+pinned the subgroup size to 32 and RADV built the kernel at 32; its final machine code has eight `v_wmma_f32_16x16x16_f16`
+(matrix-unit) instructions, 120 vector registers, no spills and 14,336 bytes of shared memory. SRS's own device checks (the
+code that decides whether the row runs) also ran against RADV under the drm-shim: cooperative matrices on, 16 x 16 x 16,
+subgroups of 32, 128 threads per workgroup. The block layout and the check positions of that path are covered by a unit
+test. Report a Problem ran under Xvfb with the web address written to a file instead of opened, and the menu icons in an
+install into a test folder. **Not checked on real hardware:** the SLC test on a real drive to the drop (the owner's OK is
+still needed for that run), a DRAM-less drive's HMPRE through srs-root, a btrfs on two devices, a PC with transparent huge
+pages set to `always`, the TLB label on a non-AMD CPU and on a real block between the L2 and L3 sizes, and the new GPU
+Compute kernel on a real card (a step for the owner; there the how-it-ran line is expected to read "tiles of 16 x 16 x 16
+(FP16 in, FP32 sums), 128 threads per workgroup in subgroups of 32").
 
-What was tested, and where. Automated tests only. The SLC cache size test was run on made-up speed traces that write
-nothing, and with one real write of at most 64 MB (only when a test hook asks for it: direct I/O and NOCOW worked on btrfs
-and no file was left). The huge-page and TLB rows were run on tiny runs and on made-up huge-page files. **Not checked on real
-hardware:** the SLC test on a real drive to the drop (the owner's OK is still needed for that run), a DRAM-less drive's HMPRE
-through srs-root, a btrfs on two devices, a PC with transparent huge pages set to `always`, and the TLB label on a non-AMD CPU
-and on a real block about the size of a cache.
-
-#### Added
+### Added
 
 - **SLC cache size test** (`sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]`; in the
   window: Storage Benchmark, **Test** = **SLC cache size (one long write)**): one long new file written until the speed
@@ -32,8 +46,8 @@ and on a real block about the size of a cache.
   first, and refuses RAM, network, FUSE and read-only folders (USB only when allowed). **Stop** works in the window; the
   command line prints a progress line to stderr about every 10 s.
   Result file `bench-storage-slc.txt`, history test `storage-slc`.
-- **Drive memory (DRAM)** line in the SLC report and question: "has its own DRAM cache (HMPRE = 0)" or "DRAM-less: borrows
-  N MiB of the PC's RAM", from the read-only `nvme id-ctrl` that srs-root now saves next to `nvme smart-log`
+- **Drive memory (DRAM)** line in the SLC report and question: "doesn't use system memory as a cache (HMB); likely has its
+  own DRAM (HMPRE = 0)" or "DRAM-less: borrows N MiB of the PC's RAM", from the read-only `nvme id-ctrl` that srs-root now saves next to `nvme smart-log`
   (`nvme-idctrl-<disk>.txt`; SRS reads only the `hmpre` line and never shows the file). "unknown (needs root ...)" with an
   older cache, "not checked" for a drive that is not NVMe.
 - **OS Latency, 2 MiB huge-page row:** four context lines (**Huge pages (2 MiB row)**, **Free memory at the row's start**,
@@ -41,82 +55,13 @@ and on a real block about the size of a cache.
   were huge (a low count is never called a fault), a **Hint** when the worst time is 2 ms or more and `defrag` makes programs
   wait, and `2M fault <median> (<got>/<tried> huge)` in the Benchmark History line.
 - **Memory Latency:** a **2 MiB pages** column next to the 4 KiB one (the same walk on huge pages, one buffer at a time),
-  the **TLB-bound (page walks)** label in the Level column (fits a cache, at least 1.3 times and 1 ns slower on 4 KiB pages,
-  and at least 90 % of the 2 MiB pass really on huge pages; a block in RAM is never labelled), a note under the table, and
-  an orange 2 MiB line in the graph.
+  the **TLB-bound (page walks)** label in the Level column (larger than the L2 cache but fits a cache, at least 1.3 times and
+  1 ns slower on 4 KiB pages, and at least 90 % of the 2 MiB pass really on huge pages; a block that fits in L2 just shows
+  both columns, and a block in RAM is never labelled), a note under the table, and an orange 2 MiB line in the graph.
 - Glossary: SLC cache, NOCOW, Write amplification / SSD wear, DRAM-less SSD / HMB / HMPRE, Buddy allocator / buddyinfo,
   Compaction, MemAvailable vs MemFree, THP defrag, TLB, Page walk, TLB-bound (page walks).
 - Tests: `tests/thp-info-test.sh`, `tests/slc-test.sh`, `tests/latency-pages-test.sh`, `tests/slc-gui-test.sh`
   (`make test-slc-gui`); none of them writes to a drive unless `SRS_TEST_STORAGE_DIR` is set (then 64 MB, deleted again).
-
-#### Changed
-
-- **The Memory Latency 4 KiB column is now always on 4 KiB pages** (SRS asks Linux not to use huge pages for it). On a PC with
-  transparent huge pages set to `always`, larger blocks can read higher in this column than in 4.1 and earlier; the old figures
-  compare best with the new 2 MiB column. The column header "Latency" is now "4 KiB pages"; the question before the run says
-  the walk runs twice (about twice the time, about 6 seconds at the default 256 MB).
-- `srs-root` runs one more read-only command, `nvme id-ctrl /dev/<disk>`; a check keeps it to `nvme id-ctrl` and
-  `nvme smart-log`.
-<!-- 4.2-A end -->
-
-### Added (part C: Report a Problem)
-
-- **Report a Problem... (4.2 part C)** in the main window's Menu (between User Guide and About SRS), with a button on the
-  About tab and on the classic About panel. A short window comes first: it says that GitHub's report-form page opens (a
-  free GitHub account is needed to send a form) and that SRS sends nothing itself, and what the form asks for - the SRS
-  version and, if you can, a saved report (Menu -> Save Report..., with Menu -> Options -> Redact on, hides serial numbers, MAC addresses
-  and your PC's name; IP addresses and Wi-Fi names are not hidden). It shows the version line, with **Copy version** (the
-  window stays open), **Cancel** and **Open the report form**, which opens
-  `https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose` in the web browser the way the guide is opened
-  (`xdg-open` with the desktop's own environment, also from the AppImage). Nothing about the PC is ever added to the address.
-  The About tab's button has no Alt+letter (every letter of it is taken on the tab bar); the classic Menu has no free letter,
-  so the entry is not there (the classic About panel has the button).
-- **`sysreport-search --report-issue`** (also `srs-gui --report-issue`): prints the same address, the version line and the
-  command that saves a redacted report. It only prints; it opens and sends nothing.
-- **GitHub issue forms:** "Bug report" gets an optional **Saved SRS report (redacted)** box (shown as plain text; a report
-  too long for it goes into "What happened?" as a file), with how to make one in the window and on the command line. "My
-  hardware shows something wrong" keeps its one required report box under that name and now also says how in the window
-  (Menu -> Save All Items with Options -> Redact). A `config.yml` keeps blank issues for anything else.
-- `--version` and the new line share one helper (`srs_version_line`), so the version line Copy version gives is always
-  `--version`'s first line. Tests: `make test-report-problem` (`tests/report-issue-test.sh`: the command line and the issue
-  forms - valid YAML, the report box, version placeholders that follow `srs.h`; `tests/report-problem-gui-test.sh`: the
-  Menu entry, both buttons and the dialog under Xvfb on a private bus, the address written to a file with `SRS_TESTING=1`,
-  never opened - with `SRS_TESTING=1` and no such file SRS opens nothing at all).
-
-### Changed (part D: separate icon names for the menu entries)
-
-- **The menu entries SRS Benchmark, SRS Stress & Burnin and SRS Full System Report have icon names of their own
-  (4.2 part D):** `Icon=srs-benchmark`, `Icon=srs-burnin` and `Icon=srs-sysreport` (all three said `Icon=srs`), so an icon
-  theme can draw each one differently. SRS System Information keeps `Icon=srs`, SRS User Guide (PDF) `application-pdf`.
-  Without such a theme nothing looks different: the packages and `make install-system` / `make install` put
-  `srs-benchmark.png`, `srs-burnin.png` and `srs-sysreport.png` next to `srs.png` in `share/icons/hicolor/256x256/apps/`,
-  as links to `srs.png`. The Flatpak, snap and AppImage have only the main entry and stay as they were. New test
-  `tests/menu-icons-test.sh` (`make test-menu-icons`): every installed entry's icon is installed or theme-standard, and
-  `desktop-file-validate` passes. Details: `changes/4.2/D-1-icon-names.md`.
-
-### GPU Compute: Vulkan matrix-unit row (part B)
-
-GPU Compute gets a second matrix-unit row, **"FP16 matrix multiply, own kernel, matrix units"**, and with it the Vulkan
-column reaches the card's matrix units. Vulkan has no vendor library, so this row is SRS's own FP16 kernel through the
-driver's cooperative matrices (`VK_KHR_cooperative_matrix`, Vulkan's standard way to the matrix units). 4.1's limit
-"Vulkan has no matrix-unit row yet" is lifted. Nothing here changes a service, an agreement or a setting of the card or
-the CPU.
-
-What was tested, and where. Everything below was built and tested with SRS's automated tests on Mesa's software Vulkan
-driver (lavapipe) and on a fake GPU runtime, with the real graphics card hidden from the tests. Lavapipe offers tiles of
-8 x 8 x 8 with subgroups of 8: there the new row runs and passes its checks, also under the Khronos validation layer. The
-16 x 16 x 16 path that a Radeon uses was checked offline only: Mesa's Radeon Vulkan driver (RADV) built the kernel for a
-Radeon RX 9070 XT (gfx1201) under Mesa's drm-shim, which stands in for the card, with no card used. RADV offers 16 x 16 x
-16 FP16 -> FP32 among its 20 shapes; SRS pinned the subgroup size to 32 and RADV built the kernel at 32; its final machine
-code has eight `v_wmma_f32_16x16x16_f16` (matrix-unit) instructions, 120 vector registers, no spills and 14,336 bytes of
-shared memory. SRS's own device checks (the code that decides whether the row runs) also ran against RADV under the
-drm-shim: cooperative matrices on, 16 x 16 x 16, subgroups of 32, 128 threads per workgroup. The block layout and the
-check positions of that path are covered by a unit test. **Not run yet:** the kernel on a real card, a step for the
-owner. There the how-it-ran line is expected to read "tiles of 16 x 16 x 16 (FP16 in, FP32 sums), 128 threads per
-workgroup in subgroups of 32".
-
-#### Added
-
 - **GPU Compute: "FP16 matrix multiply, own kernel, matrix units"**, right after the vendor-library matrix-unit row. On
   Vulkan it is SRS's own FP16 matrix multiply on the card's matrix units: FP16 numbers in and out, adding up in FP32, in
   tiles of the shape the driver offers (FP16 inputs, FP32 sums, 8 or 16 wide). The **how it ran** line under the Vulkan
@@ -149,9 +94,36 @@ workgroup in subgroups of 32".
   counts the `v_wmma_*` instructions), `--spv FILE NAME`, `--spec M,N,K,L` and `--srs-gate` (opens the device the way
   GPU Compute does, with SRS's own checks from `gpu_vk.c`, prints the outcome and closes it); test switches
   `SRS_TEST_VK_COOPMAT` and `SRS_TEST_VK_MX_WRONG` (only with `SRS_TESTING=1` on a software renderer).
+- **Report a Problem...** in the main window's Menu (between User Guide and About SRS), with a button on the
+  About tab and on the classic About panel. A short window comes first: it says that GitHub's report-form page opens (a
+  free GitHub account is needed to send a form) and that SRS sends nothing itself, and what the form asks for - the SRS
+  version and, if you can, a saved report (Menu -> Save Report..., with Menu -> Options -> Redact on, hides serial numbers, MAC addresses
+  and your PC's name; IP addresses and Wi-Fi names are not hidden). It shows the version line, with **Copy version** (the
+  window stays open), **Cancel** and **Open the report form**, which opens
+  `https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose` in the web browser the way the guide is opened
+  (`xdg-open` with the desktop's own environment, also from the AppImage). Nothing about the PC is ever added to the address.
+  The About tab's button has no Alt+letter (every letter of it is taken on the tab bar); the classic Menu has no free letter,
+  so the entry is not there (the classic About panel has the button).
+- **`sysreport-search --report-issue`** (also `srs-gui --report-issue`): prints the same address, the version line and the
+  command that saves a redacted report. It only prints; it opens and sends nothing.
+- **GitHub issue forms:** "Bug report" gets an optional **Saved SRS report (redacted)** box (shown as plain text; a report
+  too long for it goes into "What happened?" as a file), with how to make one in the window and on the command line. "My
+  hardware shows something wrong" keeps its one required report box under that name and now also says how in the window
+  (Menu -> Save All Items with Options -> Redact). A `config.yml` keeps blank issues for anything else.
+- `--version` and the new line share one helper (`srs_version_line`), so the version line Copy version gives is always
+  `--version`'s first line. Tests: `make test-report-problem` (`tests/report-issue-test.sh`: the command line and the issue
+  forms - valid YAML, the report box, version placeholders that follow `srs.h`; `tests/report-problem-gui-test.sh`: the
+  Menu entry, both buttons and the dialog under Xvfb on a private bus, the address written to a file with `SRS_TESTING=1`,
+  never opened - with `SRS_TESTING=1` and no such file SRS opens nothing at all).
 
-#### Changed
+### Changed
 
+- **The Memory Latency 4 KiB column is now always on 4 KiB pages** (SRS asks Linux not to use huge pages for it). On a PC with
+  transparent huge pages set to `always`, larger blocks can read higher in this column than in 4.1 and earlier; the old figures
+  compare best with the new 2 MiB column. The column header "Latency" is now "4 KiB pages"; the question before the run says
+  the walk runs twice (about twice the time, about 6 seconds at the default 256 MB).
+- `srs-root` runs one more read-only command, `nvme id-ctrl /dev/<disk>`; a check keeps it to `nvme id-ctrl` and
+  `nvme smart-log`.
 - **The Vulkan cell of "FP16 matrix multiply, vendor library, matrix units"** now says "not available: Vulkan has no
   vendor library; its matrix-unit row is SRS's own kernel ("FP16 matrix multiply, own kernel, matrix units")" instead of
   "SRS has no matrix-unit kernel for Vulkan yet".
@@ -171,10 +143,19 @@ workgroup in subgroups of 32".
   model's device scope is needed and switched on (the result check's atomics use it); subgroup-size control is switched
   on when SRS pins the subgroup size, and then the device must allow at least 4 subgroups in a workgroup. If the driver
   refuses to create the device with cooperative matrices, SRS creates it once more without them.
-- Docs: User Guide 9.17 and 9.19, the CLI reference, the `sysreport-search` man page, the glossary (cooperative matrix;
-  matrix units), the section reference, README and CREDITS.
+- **The menu entries SRS Benchmark, SRS Stress & Burnin and SRS Full System Report have icon names of their own:**
+  `Icon=srs-benchmark`, `Icon=srs-burnin` and `Icon=srs-sysreport` (all three said `Icon=srs`), so an icon theme can draw
+  each one differently. SRS System Information keeps `Icon=srs`, SRS User Guide (PDF) `application-pdf`.
+  Without such a theme nothing looks different: the packages and `make install-system` / `make install` put
+  `srs-benchmark.png`, `srs-burnin.png` and `srs-sysreport.png` next to `srs.png` in `share/icons/hicolor/256x256/apps/`,
+  as links to `srs.png`. The Flatpak, snap and AppImage have only the main entry and stay as they were. New test
+  `tests/menu-icons-test.sh` (`make test-menu-icons`): every installed entry's icon is installed or theme-standard, and
+  `desktop-file-validate` passes. Details: `changes/4.2/D-1-icon-names.md`.
+- Docs: User Guide (the Storage Benchmark's SLC test, OS Latency, Memory Latency, 9.17 and 9.19, Report a Problem, the
+  menu-entry table), the CLI reference, the `sysreport-search` man page, the glossary (SLC cache, HMPRE, TLB, cooperative
+  matrix, matrix units and more), the section reference, README, INSTALL.txt and CREDITS.
 
-#### Known limits
+### Known limits
 
 - **The 16 x 16 x 16 path ran only offline (drm-shim) so far, real-card run pending (owner step).** Offline means RADV
   built the kernel for a Radeon RX 9070 XT and SRS read its machine code; the drm-shim has no card, so no multiply has
@@ -186,13 +167,17 @@ workgroup in subgroups of 32".
   says nothing about a graphics card; the how-it-ran line says so.
 - **BF16 and FP8 are not measured;** the matrix-unit rows are FP16 only.
 
-#### Credits
+### Credits
 
+- Facts only, no code copied: the NVM Express Base Specification (the HMPRE field of Identify Controller), nvme-cli
+  (`nvme id-ctrl`, run read only by `srs-root`), the btrfs documentation (NOCOW), the kernel documentation on transparent
+  huge pages and `proc(5)` (`/proc/buddyinfo`, `/proc/meminfo`, `/proc/vmstat`, `/proc/self/smaps`).
 - Facts only, no code copied: the Khronos `VK_KHR_cooperative_matrix`, `SPV_KHR_cooperative_matrix` and
   `GL_KHR_cooperative_matrix` specifications (the new `vki_` types and the shader's use of cooperative matrices); the
   Khronos validation layer and Mesa's drm-shim for testing only. Full list: CREDITS.md.
 
-The detailed notes of part B are in `changes/4.2/B-1-compare-row.md` and `changes/4.2/B-2-tests-and-tools.md`.
+The detailed notes are in `changes/4.2/` (A-1 to A-3: the three tests, B-1 and B-2: the GPU Compute row, C-1: Report
+a Problem, D-1: the menu icons).
 
 ## 4.1.0 - 2026-12-13
 
