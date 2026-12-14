@@ -137,6 +137,9 @@ $(DIST)/win/%.ids: $(HWDATA_DIR)/%.ids
 	@mkdir -p $(@D)
 	cp $< $@
 
+# 4.2 part D: the companion menu entries (srs-benchmark, srs-burnin, srs-sysreport .desktop) name icons of their own,
+# so an icon theme can draw each one differently; SRS installs each as a link to srs.png (the same picture without such a theme)
+COMPANION_ICONS := srs-benchmark srs-burnin srs-sysreport
 PREFIX ?= $(HOME)/.local
 install: cli-x86_64 gui win64 win32 data
 	install -Dm755 $(DIST)/linux-x86_64/sysreport-search $(PREFIX)/bin/sysreport-search
@@ -147,6 +150,7 @@ install: cli-x86_64 gui win64 win32 data
 	install -Dm644 $(DIST)/win/pci.ids $(PREFIX)/lib/srs/win/pci.ids
 	install -Dm644 $(DIST)/win/usb.ids $(PREFIX)/lib/srs/win/usb.ids
 	install -Dm644 srs.png $(PREFIX)/share/icons/hicolor/256x256/apps/srs.png
+	for n in $(COMPANION_ICONS); do ln -sf srs.png $(PREFIX)/share/icons/hicolor/256x256/apps/$$n.png; done
 	install -Dm644 data/power-zip-rates.tsv $(PREFIX)/share/srs-sysinfo/power-zip-rates.tsv
 	install -d $(PREFIX)/share/applications
 	sed 's|^Exec=srs-gui|Exec=$(PREFIX)/bin/srs-gui|' srs-gui.desktop > $(PREFIX)/share/applications/srs-gui.desktop
@@ -496,6 +500,7 @@ install-system: native
 	chmod 644 $(DESTDIR)$(SYSPREFIX)/lib/systemd/system/srs-burnerd.service
 	install -Dm755 sysreport.sh $(DESTDIR)$(SYSPREFIX)/bin/srs-sysreport
 	install -Dm644 srs.png $(DESTDIR)$(SYSPREFIX)/share/icons/hicolor/256x256/apps/srs.png
+	for n in $(COMPANION_ICONS); do ln -sf srs.png $(DESTDIR)$(SYSPREFIX)/share/icons/hicolor/256x256/apps/$$n.png; done
 	install -Dm644 data/power-zip-rates.tsv $(DESTDIR)$(SYSPREFIX)/share/srs-sysinfo/power-zip-rates.tsv
 	install -Dm644 srs-gui.desktop $(DESTDIR)$(SYSPREFIX)/share/applications/srs-gui.desktop
 	install -Dm644 srs-burnin.desktop $(DESTDIR)$(SYSPREFIX)/share/applications/srs-burnin.desktop
@@ -566,6 +571,13 @@ test-packaging: $(DIST)/test/srs-burnerd-test
 	tests/package-hooks-test.sh $(DIST)/test/srs-burnerd-test
 	tests/release-info-test.sh
 .PHONY: test-packaging
+
+# 4.2 part D: every menu entry's icon is there after the install - a hicolor icon SRS installs (the companion entries' own
+# names, links to srs.png) or a theme-standard name - and desktop-file-validate passes; the user install's icon lines too,
+# and the packages that drop the companion entries drop their icons. Installs only into a scratch folder
+test-menu-icons: native
+	tests/menu-icons-test.sh
+.PHONY: test-menu-icons
 
 # every menu and window page of the GUI: no two entries with the same Alt+letter
 check-mnemonics:

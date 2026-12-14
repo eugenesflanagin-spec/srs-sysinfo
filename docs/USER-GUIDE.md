@@ -244,7 +244,7 @@ Other targets:
 | Target | What it does |
 |---|---|
 | `make native` | Build for this machine, with your `CFLAGS` / `LDFLAGS` (the packaging path). |
-| `make install-system DESTDIR=... SYSPREFIX=/usr` | Install programs, menu entries, icon, docs, systemd unit. |
+| `make install-system DESTDIR=... SYSPREFIX=/usr` | Install programs, menu entries, icons, docs, systemd unit. |
 | `make install` | Per-user install under `~/.local` (also builds the cross targets below, so it needs the cross compilers). |
 | `make all` | Also i686 and aarch64 command-line builds and the Windows images `SRS64X.exe` / `SRS32X.exe` (needs mingw-w64 and cross gcc). |
 | `make clean` | Delete `dist/`. |
@@ -7418,7 +7418,9 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `/usr/share/hwdata/pci.ids`, `usb.ids`, `pnp.ids` | Device name lists (from the hwdata package, not part of SRS). |
 | `/usr/lib/systemd/system/srs-root@.service` | The boot-time collector unit. |
 | `/usr/share/doc/srs-sysinfo/` | README, CHANGELOG, EVIDENCE, CHECKLIST.tsv (the full item list), this guide as `SRS-User-Guide.pdf`, `html/SRS-User-Guide.html` and the Markdown sources (`USER-GUIDE.md`, `CLI-REFERENCE.md`, `GLOSSARY.md`, `SECTIONS/`, `images/`). |
+| `/usr/share/applications/srs-gui.desktop`, `srs-benchmark.desktop`, `srs-burnin.desktop`, `srs-sysreport.desktop` | The menu entries **SRS System Information**, **SRS Benchmark**, **SRS Stress & Burnin** and **SRS Full System Report**. Their icons are named `srs`, `srs-benchmark`, `srs-burnin` and `srs-sysreport` (4.2), so an icon theme can draw each one differently. |
 | `/usr/share/applications/srs-user-guide.desktop` | The **SRS User Guide (PDF)** menu entry. |
+| `/usr/share/icons/hicolor/256x256/apps/srs.png` | SRS's icon. `srs-benchmark.png`, `srs-burnin.png` and `srs-sysreport.png` next to it are links to it (4.2): the same picture, unless your icon theme has its own. |
 | `~/.local/share/srs/power.db`, `~/.config/srs/power.ini` | **Power & Cost** history and settings ([6.11](#611-power--cost)). |
 
 `SRSDEF.ini` keys (section `[SRSDEF]`). You normally change these through the menus; editing by

@@ -81,6 +81,9 @@ modules:
       - rm -r "${FLATPAK_DEST}/lib/systemd" "${FLATPAK_DEST}/lib/srs"
       - rm "${FLATPAK_DEST}/share/applications/srs-burnin.desktop" "${FLATPAK_DEST}/share/applications/srs-benchmark.desktop"
         "${FLATPAK_DEST}/share/applications/srs-sysreport.desktop" "${FLATPAK_DEST}/share/applications/srs-user-guide.desktop"
+      # and their icons (4.2 part D: links to srs.png, which rename-icon renames, so they would point nowhere; -f: the v3.2.0 tarball has none)
+      - rm -f "${FLATPAK_DEST}/share/icons/hicolor/256x256/apps/srs-burnin.png" "${FLATPAK_DEST}/share/icons/hicolor/256x256/apps/srs-benchmark.png"
+        "${FLATPAK_DEST}/share/icons/hicolor/256x256/apps/srs-sysreport.png"
     sources:
       # The v3.2.0 tag's source tarball and its sum (set 2026-12-05 after the release, from
       # curl -sL <url> | sha256sum, checked twice). For a later release: put in its tag and sum;

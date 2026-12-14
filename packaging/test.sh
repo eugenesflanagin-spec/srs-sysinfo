@@ -85,6 +85,14 @@ if command -v desktop-file-validate >/dev/null; then
     [ $rc -eq 0 ] && echo "OK desktop-file-validate $(basename $f)${out:+ ($out)}" || { fail "desktop-file-validate $f"; echo "$out"; }
   done
 else echo "(desktop-file-validate not available)"; fi
+# 4.2 part D: each menu entry's icon is installed (srs-benchmark, srs-burnin, srs-sysreport: links to srs.png) or is a
+# theme-standard name (the User Guide's application-pdf)
+for f in /usr/share/applications/srs-*.desktop; do
+  i=$(sed -n 's/^Icon=//p' "$f")
+  if [ "$i" = application-pdf ]; then echo "OK icon $i of $(basename $f) (theme-standard)"
+  elif [ -f "/usr/share/icons/hicolor/256x256/apps/$i.png" ]; then echo "OK icon $i of $(basename $f)"
+  else fail "icon '$i' of $f is not in /usr/share/icons/hicolor/256x256/apps"; fi
+done
 
 # RTM review L82: SRS's GPU service is in every package, is never switched on by installing, and removing the package
 # runs its hook (srs-burnerd --remove for a set-up service) without an error. Last, because it removes the package.

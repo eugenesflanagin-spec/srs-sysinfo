@@ -16,7 +16,7 @@ Files (laid out like /usr):
   usr/lib/systemd/system/srs-root@.service   optional "refresh root data at boot" unit
   usr/lib/srs/srs-burnerd    SRS's GPU service (see "GPU service" below)
   usr/lib/systemd/system/srs-burnerd.socket, srs-burnerd.service   its units (not switched on)
-  usr/share/...              menu entries, icon, docs and user guide, licence
+  usr/share/...              menu entries, icons, docs and user guide, licence
 
 Needed at run time
   - glibc @GLIBC@+, GTK 3 (libgtk-3-0 / gtk3), GLib, Pango, Cairo
