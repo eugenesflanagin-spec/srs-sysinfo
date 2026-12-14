@@ -91,8 +91,8 @@ static inline void gk_mx_check_pos(const gk_mx_layout *L, uint32_t i, uint32_t *
     *col = i % L->bn + L->bn * (uint32_t)bc;
 }
 
-/* IEEE binary16 bits -> double (whole numbers are exact). Infinity and NaN stay infinity and NaN, so a wrong or untouched (0xFFFF) output
-   never equals a host sum. */
+/* IEEE binary16 bits -> double (whole numbers are exact). Infinity and NaN stay infinity and NaN, so a wrong or untouched output never
+   equals a host sum (untouched = 0xFFFF, a NaN: gpuburn_vk.c fills both output buffers with it before the first multiply). */
 static inline double gk_half_to_d(uint16_t h)
 {
     int e = (h >> 10) & 31, s = h >> 15;

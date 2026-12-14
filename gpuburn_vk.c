@@ -263,6 +263,11 @@ static int prep_gemm(gb_ctx *c, int prec, int variant, size_t n, double *work, u
     if ((rc = begin(c))) return rc;
     gvk_copy(&c->g, &c->sa, &c->a, bytes);
     gvk_copy(&c->g, &c->sb, &c->b, bytes);
+    if (mx) {   /* 4.2: both outputs start as FP16 NaN pairs (0xFFFF 0xFFFF), in the upload, outside the timed reference: a place the
+                   kernel never writes (gemm16mx.comp's subgroup-count guard, a wrong grid) stays NaN, which never equals a host sum */
+        gvk_fill(&c->g, &c->ref, 0xFFFFFFFFu);
+        gvk_fill(&c->g, &c->c, 0xFFFFFFFFu);
+    }
     if ((rc = shot(c, &s))) return rc;
     if ((rc = begin(c))) return rc;
     gvk_dispatch2(&c->g, c->p1, c->s3, pc, sizeof pc, c->gx, c->gy);

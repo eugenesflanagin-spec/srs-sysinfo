@@ -187,3 +187,9 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   comments in `gemm16mx.comp`, `gpu_coopmat.h` and `tests/coopmat_probe.comp` now say that FP32 sums are a choice (exact,
   the same as the vendor-library row) and that a driver need not offer FP16 sums. `bench_gpu_spv.inc` is regenerated
   (unchanged: comments do not reach the SPIR-V).
+- **An output the kernel never writes shows as wrong.** With the matrix-unit kernel, both output buffers (the reference
+  and the result) are filled with FP16 NaNs (0xFFFF) in the upload submission, outside the timed reference. A place the
+  kernel never writes (the subgroup-count guard in `gemm16mx.comp`, a wrong grid) stays NaN, which never equals a host
+  sum, so it is a wrong result, as the comments in `gemm16mx.comp` and `gpu_coopmat.h` say; before, it held whatever the
+  new buffer happened to contain. Tried once on a throw-away copy with the guard forced to stop every workgroup: the
+  64 x 64 and 128 x 128 matrix-unit multiplies reported 1216 and 1344 wrong values, every position the host check reads.

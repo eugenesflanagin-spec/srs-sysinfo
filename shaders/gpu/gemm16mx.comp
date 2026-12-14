@@ -57,8 +57,9 @@ shared float sC[4 * 16 * 16];        // one TM x TN FP32 tile per subgroup, for 
 
 void main()
 {
-    // the block assumes exactly 4 subgroups (sC holds 4 tiles): otherwise write nothing - C stays unwritten and the host check
-    // reports a WRONG RESULT, instead of risking writes out of bounds (the same for the whole workgroup, so no barrier is split)
+    // the block assumes exactly 4 subgroups (sC holds 4 tiles): otherwise write nothing - C keeps the host's fill of FP16 NaNs
+    // (0xFFFF, gpuburn_vk.c fills both outputs before the first multiply), so the host check reports a WRONG RESULT, instead of
+    // risking writes out of bounds (the same for the whole workgroup, so no barrier is split)
     if (gl_NumSubgroups != 4u) return;
     uint n = pc.n, n8 = pc.n / 8u;
     uint bm0 = gl_WorkGroupID.y * BM, bn0 = gl_WorkGroupID.x * BN;     // the block's first row and column of C
