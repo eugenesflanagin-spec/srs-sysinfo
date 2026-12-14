@@ -35,7 +35,7 @@ workgroup in subgroups of 32".
   column names the shape, for example "FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 8 x
   8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in subgroups of 8 (a software renderer: the matrix units are
   emulated on the CPU)" (lavapipe; the part in brackets only on a software renderer). The checks are exact: the first
-  result against SRS's own sums (entries spread over the matrix, two whole rows and every position of one tile pattern),
+  result against SRS's own sums (entries spread over the matrix, two whole rows and every position of one tile block),
   then every value of each timed result against that first one. A wrong one is WRONG RESULT, never a speed.
 - **When the Vulkan driver cannot run it,** the cell says "not available" and the line under the column says why: "this
   Vulkan driver has no VK_KHR_cooperative_matrix, Vulkan's way to the matrix units", "... lists VK_KHR_cooperative_matrix

@@ -3211,10 +3211,16 @@ an update (or a rollback) of that runtime.
   vendor-library row. The multiply is cut into tiles of the shape the driver offers, and the **how it
   ran** line under the Vulkan column names it, for example "FP16 matrix units: SRS's own kernel through
   VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in
-  subgroups of 8 (a software renderer: the matrix units are emulated on the CPU)" on lavapipe (the part in
-  brackets is added on a software renderer only). The checks are exact: the first result against SRS's own sums (entries spread over
-  the matrix, two whole rows and every position of one tile pattern), then every value of each timed
-  result against that first one. A wrong one is WRONG RESULT, never a speed. When the Vulkan driver cannot run this kernel the cell says "not
+  subgroups of 8 (a software renderer: the matrix units are emulated on the CPU)" on lavapipe (the part
+  in brackets is added on a software renderer only). On a Radeon RX 9070 XT with RADV the line is
+  expected to read "FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 16 x
+  16 x 16 (FP16 in, FP32 sums), 128 threads per workgroup in subgroups of 32" - expected from the
+  offline check below, not yet seen on the card. The checks are exact: the first result against SRS's
+  own sums (entries spread over the matrix, two whole rows and every position of one tile block - the
+  piece of the result that one workgroup works out, 4 x 4 tiles: 64 x 64 values at 16 x 16 x 16, 32 x
+  32 on lavapipe; those positions are taken from blocks spread over the matrix), then every value of
+  each timed result against that first one. A wrong one is WRONG RESULT, never a speed. When the Vulkan
+  driver cannot run this kernel the cell says "not
   available" and the line under the column says why - one of: "this Vulkan driver has no
   VK_KHR_cooperative_matrix, Vulkan's way to the matrix units"; "this Vulkan driver lists
   VK_KHR_cooperative_matrix but does not offer it for compute shaders"; "this Vulkan driver lacks 16-bit

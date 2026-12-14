@@ -6,7 +6,7 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
   matrix-unit row. On Vulkan it is SRS's own FP16 matrix multiply on the card's matrix units, through the driver's
   cooperative matrices (`VK_KHR_cooperative_matrix`). FP16 numbers go in and out, and the sums are FP32. The checks are
   exact: the first result against SRS's own sums (entries spread over the matrix, two whole rows and every position of one
-  tile pattern), then every value of each timed result against that first one. A wrong one is WRONG RESULT, never a speed. The tiles have the shape the driver offers, and the
+  tile block), then every value of each timed result against that first one. A wrong one is WRONG RESULT, never a speed. The tiles have the shape the driver offers, and the
   **how it ran** line under the Vulkan column names it, for example "FP16 matrix units: SRS's own kernel through
   VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in subgroups of 8 (a
   software renderer: the matrix units are emulated on the CPU)" on lavapipe; the part in brackets is added on a software

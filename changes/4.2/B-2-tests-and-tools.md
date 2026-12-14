@@ -99,8 +99,8 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   half-second piece cap as the other large multiplies apply. FP32 is refused with "the matrix-unit rows are FP16 only",
   and a device without cooperative matrices answers with its reason: nothing ever runs on the vector units under the
   matrix-unit name. The host check of the first result covers, besides the 64 samples and two whole rows, every position
-  of a block once (`gk_mx_check_pos`), so a fault tied to one place in the 16 x 16 x 16 tile pattern shows as a wrong
-  result. The vendor-library matrix-unit cell on Vulkan now says "Vulkan has no vendor library; its matrix-unit row is
+  of a tile block once (`gk_mx_check_pos`; a tile block is the part of C one workgroup works out, 4 x 4 tiles: 64 x 64 at
+  16 x 16 x 16), so a fault tied to one place in the tile block shows as a wrong result. The vendor-library matrix-unit cell on Vulkan now says "Vulkan has no vendor library; its matrix-unit row is
   SRS's own kernel ("FP16 matrix multiply, own kernel, matrix units")".
 - **Vulkan's note under its column** (`gb_vulkan.note`, was empty): once a matrix-unit prep succeeded, "FP16 matrix units:
   SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in
