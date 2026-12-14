@@ -7771,7 +7771,7 @@ the About tab (Tools page) or on the classic About panel. A short window comes f
 | Form | Report | How |
 |---|---|---|
 | Bug report | Optional, the default items | **Menu -> Save Report...** (Ctrl+S), or `sysreport-search -save=srs-report.txt`. Paste it into "Saved SRS report (redacted)"; if it is too long for that box, drag the file into "What happened?". |
-| My hardware shows something wrong | Required, every item | **Menu -> Save All Items...**, or `sysreport-search '-save=[all]' --redact > srs-report.txt` (the quotes matter in zsh and fish). Drag the file into "Saved SRS report (redacted)". Run **Run as root** first for the values that need root. |
+| My hardware shows something wrong | Required, every item | **Menu -> Save All Items...**, or `sysreport-search '-save=[all]' --redact > srs-report.txt` (the quotes matter in zsh and fish). Drag the file into "Saved SRS report (redacted)". Use **Menu -> Run as root (srs-root)...** first for the values that need root. |
 | Suggest an explanation | Not needed | On Problems and errors, **Copy for a bug report** copies the line with identifiers removed ([6.17](#617-problems-and-errors-31)). |
 
 **From the command line:** `sysreport-search --report-issue` prints the same: the address, your version line and the

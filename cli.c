@@ -9278,9 +9278,9 @@ int srs_cli_main(int argc, char **argv)
                "And, if you can, a saved report. By default it hides\n"
                "serial numbers, MAC addresses and your PC's name:\n\n"
                "  sysreport-search -save=srs-report.txt\n\n"
-               "(for a wrong hardware value, every item: sysreport-search '-save=[all]=srs-report.txt').\n"
-               "In the window: Menu -> Save Report with Options -> Redact on (the default). IP addresses and\n"
-               "Wi-Fi names are not hidden: check the file before you post it.\n\n"
+               "For a wrong hardware value, every item: sysreport-search '-save=[all]' --redact > srs-report.txt\n"
+               "In the window: Menu -> Save Report..., with Menu -> Options -> Redact on (the default).\n"
+               "IP addresses and Wi-Fi names are not hidden: check the file before you post it.\n\n"
                "SRS sends nothing itself: only what you type or paste into the form leaves this PC.\n", v);
         return 0;
     }

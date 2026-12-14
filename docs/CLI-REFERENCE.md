@@ -126,6 +126,9 @@ usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save
 
 SIV-style search for the native system report (srs-sysreport).
 
+  --report-issue
+        how to report a problem: the GitHub issue-form address and what the form asks for
+        (prints only; SRS opens nothing and sends nothing)
   id VVVV[:DDDD[:SSSS:ssss]][:RR] [--bus pci|usb] [--mode tree|scan|info]
         hierarchical device-ID lookup, most specific key first
   find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|always|never]
@@ -377,7 +380,7 @@ The part in brackets describes how your copy was built.
 (4.2) How to report a problem: prints the address of SRS's GitHub report forms, your version line (the first line of
 `--version`) and the command that saves a redacted report - the same as **Menu -> Report a Problem...** in the window
 ([User Guide 18.1](USER-GUIDE.md#181-reporting-a-problem-42)). It only prints: it opens no browser and sends nothing.
-Exit code 0; anything after it is a usage error (exit 2).
+Exit code 0; any other argument after it is a usage error (exit 2).
 
 ```
 Report a problem with SRS: open this page in your web browser and choose a form (a bug, a wrong
@@ -394,9 +397,9 @@ serial numbers, MAC addresses and your PC's name:
 
   sysreport-search -save=srs-report.txt
 
-(for a wrong hardware value, every item: sysreport-search '-save=[all]=srs-report.txt').
-In the window: Menu -> Save Report with Options -> Redact on (the default). IP addresses and
-Wi-Fi names are not hidden: check the file before you post it.
+For a wrong hardware value, every item: sysreport-search '-save=[all]' --redact > srs-report.txt
+In the window: Menu -> Save Report..., with Menu -> Options -> Redact on (the default).
+IP addresses and Wi-Fi names are not hidden: check the file before you post it.
 
 SRS sends nothing itself: only what you type or paste into the form leaves this PC.
 ```

@@ -44,12 +44,15 @@ grep 'https\?://' "$TMP/out" | grep -q '[?#&]' && bad "the address carries param
 first=$("$CLI" --version | head -1)
 case $first in "sysreport-search $VER ("*) ok "--version's first line: sysreport-search $VER (...)";; *) bad "--version: $first";; esac
 grep -qxF "  $first" "$TMP/out" && ok "hint 1: the version line, exactly --version's first line" || bad "no version line"
-grep -q 'Menu -> Save Report' "$TMP/out" && grep -q 'Options -> Redact' "$TMP/out" && ok "hint 2: Menu -> Save Report with Options -> Redact" || bad "no Save Report / Redact hint"
+grep -q 'Menu -> Save Report\.\.\., with Menu -> Options -> Redact on' "$TMP/out" && ok "hint 2: Menu -> Save Report..., with Menu -> Options -> Redact on" || bad "no Save Report / Redact hint"
 grep -q "sysreport-search -save=srs-report.txt" "$TMP/out" && ok "hint 2: the command line that saves a redacted report" || bad "no -save command"
+grep -qF "sysreport-search '-save=[all]' --redact > srs-report.txt" "$TMP/out" && grep -qF "sysreport-search '-save=[all]' --redact > srs-report.txt" "$ROOT/.github/ISSUE_TEMPLATE/hardware_wrong.yml" \
+    && ok "the every-item command is the hardware form's own" || bad "the every-item command differs from hardware_wrong.yml's"
 grep -q 'serial numbers, MAC addresses and your PC.s name' "$TMP/out" && ok "says what Redact hides" || bad "no 'what it hides'"
 grep -q 'IP addresses' "$TMP/out" && ok "says what it does not hide (IP addresses, Wi-Fi names)" || bad "no 'not hidden'"
 grep -qi 'sends nothing' "$TMP/out" && ok "says SRS sends nothing itself" || bad "no 'sends nothing'"
-grep -qiF -- "$HOST" "$TMP/out" && bad "the output names this PC's host name" || ok "no host name in the output"
+if [ ${#HOST} -lt 4 ]; then ok "skip the host-name check (a name this short also matches ordinary words)"
+elif grep -qiwF -- "$HOST" "$TMP/out"; then bad "the output names this PC's host name"; else ok "no host name in the output"; fi
 [ -e "$TMP/started" ] && bad "a browser / xdg-open was started: $(cat "$TMP/started")" || ok "no browser or xdg-open started"
 "$CLI" --report-issue --open >/dev/null 2>"$TMP/err2"; rc=$?
 [ "$rc" = 2 ] && grep -q 'report-issue' "$TMP/err2" && ok "--report-issue with anything after it: usage error (exit 2)" || bad "extra argument: exit $rc"

@@ -6,7 +6,7 @@ Design: the owner's approved short design (2026-12-14, after SRS was posted on t
 - **Report a Problem... (4.2 part C)** in the main window's Menu (between User Guide and About SRS), with a button on the
   About tab and on the classic About panel. A short window comes first: it says that GitHub's report-form page opens (a
   free GitHub account is needed to send a form) and that SRS sends nothing itself, and what the form asks for - the SRS
-  version and, if you can, a saved report (Menu -> Save Report with Options -> Redact on hides serial numbers, MAC addresses
+  version and, if you can, a saved report (Menu -> Save Report..., with Menu -> Options -> Redact on, hides serial numbers, MAC addresses
   and your PC's name; IP addresses and Wi-Fi names are not hidden). It shows the version line, with **Copy version** (the
   window stays open), **Cancel** and **Open the report form**, which opens
   `https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose` in the web browser the way the guide is opened
@@ -35,7 +35,8 @@ Design: the owner's approved short design (2026-12-14, after SRS was posted on t
 - **config.yml has no contact link:** the README had no support section to link to. The README now has a short
   "Reporting a problem" section; a contact link to it can be added later if wanted.
 - **The version placeholders stay at 4.1.0** until the version bump at release prep; `tests/report-issue-test.sh` fails
-  if they do not follow `srs.h`, so the bump cannot forget them.
+  if they do not follow `srs.h` - but only when `make test-report-problem` is run, so run it after the bump (it is not
+  in the release workflow).
 - **The address opens through `srs_open_url` in guide.c** (the guide's own way: `xdg-open`, detached, with the desktop's
   environment restored inside the AppImage), not GLib's launcher, which would hand the AppImage's libraries to the browser.
 - **Placement:** the main window's Menu between User Guide and About SRS (Alt+P), the About tab's tab bar (no Alt+letter)

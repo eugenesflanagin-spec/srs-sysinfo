@@ -82,7 +82,7 @@ has $O 'SRS-TEST: report dialog: title=Report a Problem - SRS' && ok "the dialog
 has $O 'SRS-TEST: report dialog: text=Report a problem on GitHub' && ok "its heading" || bad "heading"
 grep -q '^SRS-TEST: report dialog: text=.*opens the page on GitHub where you choose a form.*SRS sends nothing itself' "$TMP/gui-$O.out" \
     && ok "it says what opens and that SRS sends nothing" || bad "what opens / sends nothing"
-has $O 'SRS-TEST: report dialog: text=The form asks for your SRS version and, if you can, a saved report: Menu -> Save Report with Options -> Redact on hides serial numbers, MAC addresses and your PC'"'"'s name. IP addresses and Wi-Fi names are not hidden: check the file before you post it.' \
+has $O 'SRS-TEST: report dialog: text=The form asks for your SRS version and, if you can, a saved report: Menu -> Save Report..., with Menu -> Options -> Redact on (the default), hides serial numbers, MAC addresses and your PC'"'"'s name. IP addresses and Wi-Fi names are not hidden: check the file before you post it.' \
     && ok "hint: the version and a saved report with Redact (the design's words)" || bad "hint: $(grep 'The form asks' "$TMP/gui-$O.out")"
 has $O "SRS-TEST: report dialog: text=Your SRS version: $VLINE" && ok "the version line: --version's first line" || bad "version line: $(grep 'Your SRS version' "$TMP/gui-$O.out")"
 grep -q '^SRS-TEST: report dialog: buttons=Copy _version|_Cancel|_Open the report form default=_Open the report form$' "$TMP/gui-$O.out" \
@@ -111,6 +111,14 @@ echo "== SRS_TESTING=1 without SRS_TEST_URI_LOG: SRS refuses to open anything"
 run refuse header open "" --gui-new --gui-open=windows
 grep -q '^SRS-TEST: not opening https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose (SRS_TESTING=1 without SRS_TEST_URI_LOG)$' "$TMP/gui-refuse.out" \
     && ok "refused, and said so" || bad "refuse: $(grep -i 'opening' "$TMP/gui-refuse.out" | head -2)"
+
+echo "== without SRS_TESTING=1 the test hooks do nothing (the window just runs; ended after 8 s)"
+env -u WAYLAND_DISPLAY -u GTK_THEME -u SRS_TESTING GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_REPORT_ENTRY=header SRS_TEST_REPORT_ANSWER=open SRS_TEST_URI_LOG="$TMP/uri-nohook" \
+    timeout 8 nice -n 19 "$GUI" --gui-new --gui-open=windows >"$TMP/gui-nohook.out" 2>&1 & GPID=$!
+wait "$GPID"; GRC=$?; GPID=
+[ "$GRC" = 124 ] && ok "the window ran until stopped (no hook ended it)" || bad "the window ended with $GRC"
+grep -q 'SRS-TEST: report' "$TMP/gui-nohook.out" && bad "a report hook ran: $(grep -m1 'SRS-TEST: report' "$TMP/gui-nohook.out")" || ok "no report hook ran"
+[ -e "$TMP/uri-nohook" ] && bad "an address was written: $(cat "$TMP/uri-nohook")" || ok "no address written"
 
 [ -e "$TMP/started" ] && bad "a browser / xdg-open stand-in was started: $(cat "$TMP/started")" || ok "no browser or xdg-open was ever started"
 srs_rt_check || fail=1
