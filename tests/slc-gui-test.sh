@@ -8,6 +8,9 @@
 #   gui_stop         a long trace, Stop after 400 ms: Stopped, "Stopped because you pressed Stop", the folder is empty
 #   gui_fail_closed  no test trace: the window refuses ("test mode: a full SLC run is not allowed here")
 #   gui_speed_kept   the speed test's result file is not touched by an SLC run
+#   gui_gate_*       the Storage page's autorun hook does nothing without SRS_TEST_STORAGE_MODE=slc or without
+#                    SRS_TESTING=1 (it would otherwise answer Yes to a real speed write). These runs point the window
+#                    at a folder in RAM (/dev/shm), which the speed test refuses, so even a broken gate writes nothing.
 #
 # SAFETY: every run uses SRS_TESTING=1 and a made-up file system (SRS_TEST_SLC_FS_GB / FREE_GB / USED_GB). With a trace
 # nothing is written to any drive; without one the test refuses before it creates a file. A throw-away HOME, XDG folders
@@ -24,7 +27,7 @@ unset SRS_TEST_SLC_TRACE SRS_TEST_SLC_MAX_MB SRS_TEST_SLC_FS_GB SRS_TEST_SLC_FRE
       SRS_TEST_SLC_TRACE_MS SRS_TEST_BENCH_AUTO SRS_TEST_STORAGE_DIR SRS_TEST_STORAGE_MODE
 TMP=$(mktemp -d)
 chmod 700 "$TMP"
-cleanup() { [ -n "${G:-}" ] && kill "$G" 2>/dev/null; [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null; rm -rf "$TMP"; }
+cleanup() { [ -n "${G:-}" ] && kill "$G" 2>/dev/null; [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null; rm -rf "$TMP"; [ -n "${SHM:-}" ] && rm -rf "$SHM"; }
 trap cleanup EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
 . "$(dirname "$0")/private-runtime.sh" "$TMP"   # SRS's bench.lock never in the real /run/user/UID/srs
@@ -97,6 +100,33 @@ echo "== gui_fail_closed: no test trace and no small-write hook"
 run failclosed storage,1,1,0
 grep -q 'status=Not started: test mode: a full SLC run is not allowed here' <<<"$LINE" && ok "refused: ${LINE#*status=}" || bad "gui_fail_closed line: $LINE"
 d_empty && ok "the test folder is empty" || bad "files left in the test folder: $(ls -A "$D")"
+
+# gate NAME [env -u options] VAR=VALUE...: the autorun hook must refuse (no Run pressed, no run, nothing written)
+gate() {
+    local name=$1 i
+    shift
+    printf '%s\n' "$SHM" >"$C/storage-folder.txt"
+    env -u WAYLAND_DISPLAY "$@" GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_TERMS_ANSWER=agree "${BIG[@]}" \
+        SRS_TEST_SLC_TRACE="$KNEE" SRS_TEST_BENCH_AUTO=storage,1,1,0 SRS_OPEN=storagebench "$GUI" >"$TMP/log.$name" 2>&1 & G=$!
+    for i in $(seq 1 30); do grep -qE "SRS-TEST: bench storage autorun refused|run pressed" "$TMP/log.$name" && break; sleep 0.5; done
+    sleep 1   # a run a broken gate started would show its end line by now (the speed test refuses /dev/shm at once)
+    kill $G 2>/dev/null; wait $G 2>/dev/null; G=
+    if grep -q "run pressed" "$TMP/log.$name"; then bad "$name: Run was pressed: the autorun gate is broken"
+    elif grep -q "SRS-TEST: bench storage autorun refused" "$TMP/log.$name"; then ok "$name: the autorun hook refused, Run not pressed"
+    else bad "$name: no autorun answer within 15 s"; fi
+    grep -qE "SRS-TEST: bench .* (done|not started)" "$TMP/log.$name" && bad "$name: a run ended: $(grep -E 'SRS-TEST: bench .* (done|not started)' "$TMP/log.$name")"
+    [ -z "$(find "$SHM" -mindepth 1 2>/dev/null)" ] && ok "$name: the RAM folder is empty" || bad "$name: files in $SHM: $(ls -A "$SHM")"
+}
+SHM=
+if [ -d /dev/shm ] && [ "$(stat -f -c %T /dev/shm 2>/dev/null)" = tmpfs ]; then SHM=$(mktemp -d /dev/shm/srs-slc-gui.XXXXXX); fi
+if [ -n "$SHM" ]; then
+    echo "== gui_gate_mode: SRS_TESTING=1 but no SRS_TEST_STORAGE_MODE"
+    gate gate_mode SRS_TESTING=1
+    echo "== gui_gate_testing: SRS_TEST_STORAGE_MODE=slc but SRS_TESTING not set"
+    gate gate_testing -u SRS_TESTING SRS_TEST_STORAGE_MODE=slc
+else
+    echo "  skip  gui_gate_*: no RAM folder (/dev/shm as tmpfs) to point the window at safely"
+fi
 
 srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "slc-gui-test: all passed" || echo "slc-gui-test: SOME FAILED"

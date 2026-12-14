@@ -4186,6 +4186,16 @@ static gboolean bench_autorun(gpointer d)
     int thr = 1, stopms = 0;
     if (!g_ptr_array_find(g_wins, w, NULL)) return G_SOURCE_REMOVE;
     if (sscanf(getenv("SRS_TEST_BENCH_AUTO"), "%63[^,],%lf,%d,%d", page, &secs, &thr, &stopms) < 1) return G_SOURCE_REMOVE;
+    if (w->sub == BK_STORAGE) {   /* 4.2: only the SLC test, and only in test mode (its hooks or its refusal;
+                                     never a real speed run). First, so outside it the hook touches nothing. */
+        const char *t = getenv("SRS_TESTING"), *m = getenv("SRS_TEST_STORAGE_MODE");
+        if (!w->st_mode || !t || strcmp(t, "1") || !m || strcmp(m, "slc")) {
+            fprintf(stderr, "SRS-TEST: bench storage autorun refused (needs SRS_TESTING=1 and SRS_TEST_STORAGE_MODE=slc)\n");
+            return G_SOURCE_REMOVE;
+        }
+        gtk_combo_box_set_active(GTK_COMBO_BOX(w->st_mode), 1);
+        if (gtk_combo_box_get_active(GTK_COMBO_BOX(w->st_mode)) != 1) return G_SOURCE_REMOVE;
+    }
     if (w->bm_secs) gtk_spin_button_set_value(GTK_SPIN_BUTTON(w->bm_secs), secs);
     if (w->bm_threads) gtk_spin_button_set_value(GTK_SPIN_BUTTON(w->bm_threads), thr);
     spin_min(w->bm_max);
@@ -4199,12 +4209,6 @@ static gboolean bench_autorun(gpointer d)
     if (w->bm_digits) gtk_combo_box_set_active(GTK_COMBO_BOX(w->bm_digits), 0);
     if (w->bm_limit) gtk_combo_box_set_active(GTK_COMBO_BOX(w->bm_limit), 0);
     if (w->bm_mode) gtk_combo_box_set_active(GTK_COMBO_BOX(w->bm_mode), BM_AS);   /* one CPU at a time, never all at once */
-    if (w->sub == BK_STORAGE) {   /* 4.2: only the SLC test, and only in test mode (its hooks or its refusal; never a real speed run) */
-        const char *t = getenv("SRS_TESTING"), *m = getenv("SRS_TEST_STORAGE_MODE");
-        if (!w->st_mode || !t || strcmp(t, "1") || !m || strcmp(m, "slc")) return G_SOURCE_REMOVE;
-        gtk_combo_box_set_active(GTK_COMBO_BOX(w->st_mode), 1);
-        if (gtk_combo_box_get_active(GTK_COMBO_BOX(w->st_mode)) != 1) return G_SOURCE_REMOVE;
-    }
     fprintf(stderr, "SRS-TEST: bench %s run pressed\n", page);
     on_bench_run(NULL, w);
     if (stopms > 0) g_timeout_add((guint)stopms, bench_autostop, w);
