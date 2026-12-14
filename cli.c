@@ -38,11 +38,14 @@ static double opt_num(const char *v)
 #endif
 
 static const char *USAGE =
-    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
+    "usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
 
 static const char *HELP =
     "SIV-style search for the native system report (srs-sysreport).\n"
     "\n"
+    "  --report-issue\n"
+    "        how to report a problem: the GitHub issue-form address and what the form asks for\n"
+    "        (prints only; SRS opens nothing and sends nothing)\n"
     "  id VVVV[:DDDD[:SSSS:ssss]][:RR] [--bus pci|usb] [--mode tree|scan|info]\n"
     "        hierarchical device-ID lookup, most specific key first\n"
     "  find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|always|never]\n"
@@ -9115,6 +9118,12 @@ static int cmd_explain(int argc, char **argv)
 
 #endif
 
+/* the first line of --version (also the window's Report a Problem dialog and its Copy version) */
+void srs_version_line(char *buf, size_t n)
+{
+    snprintf(buf, n, "sysreport-search %s (%s)", SRS_VERSION, plat_build_info());
+}
+
 int srs_cli_main(int argc, char **argv)
 {
     opts o;
@@ -9256,7 +9265,25 @@ int srs_cli_main(int argc, char **argv)
     }
 #endif
     if (!strcmp(cmd, "-h") || !strcmp(cmd, "--help")) { fputs(USAGE, stdout); fputs("\n", stdout); fputs(HELP, stdout); return 0; }
-    if (!strcmp(cmd, "--version")) { printf("sysreport-search %s (%s)\nInspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),\nbuilt to improve on it; free for the Linux and open-source community.\nIndependent project, not affiliated with SIV or its author.\nSRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).\nHome page: https://github.com/eugenesflanagin-spec/srs-sysinfo\n", SRS_VERSION, plat_build_info()); return 0; }
+    if (!strcmp(cmd, "--version")) { char v[400]; srs_version_line(v, sizeof v); printf("%s\nInspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),\nbuilt to improve on it; free for the Linux and open-source community.\nIndependent project, not affiliated with SIV or its author.\nSRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).\nHome page: https://github.com/eugenesflanagin-spec/srs-sysinfo\n", v); return 0; }
+    if (!strcmp(cmd, "--report-issue")) {   /* 4.2 C: where and how to report a problem; prints only, opens and sends nothing */
+        char v[400];
+        if (argc > 2) return usage_error("--report-issue takes no other arguments (it only prints; open the address yourself)");
+        srs_version_line(v, sizeof v);
+        printf("Report a problem with SRS: open this page in your web browser and choose a form (a bug, a wrong\n"
+               "hardware value, or an explanation for a log line). Sending it needs a free GitHub account.\n\n"
+               "  " SRS_ISSUES_URL "\n\n"
+               "The form asks for your SRS version. Paste this line:\n\n"
+               "  %s\n\n"
+               "And, if you can, a saved report. By default it hides\n"
+               "serial numbers, MAC addresses and your PC's name:\n\n"
+               "  sysreport-search -save=srs-report.txt\n\n"
+               "(for a wrong hardware value, every item: sysreport-search '-save=[all]=srs-report.txt').\n"
+               "In the window: Menu -> Save Report with Options -> Redact on (the default). IP addresses and\n"
+               "Wi-Fi names are not hidden: check the file before you post it.\n\n"
+               "SRS sends nothing itself: only what you type or paste into the form leaves this PC.\n", v);
+        return 0;
+    }
     if (strcmp(cmd, "id") && strcmp(cmd, "find") && strcmp(cmd, "devices")) {
         char m[200];
         snprintf(m, sizeof m, "argument cmd: invalid choice: '%s' (choose from 'id', 'find', 'devices')", cmd);

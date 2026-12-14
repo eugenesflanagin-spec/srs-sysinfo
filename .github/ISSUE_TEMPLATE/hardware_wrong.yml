@@ -72,7 +72,12 @@ body:
   - type: textarea
     id: report
     attributes:
-      label: Report from `sysreport-search '-save=[all]' --redact`
-      description: Drag `srs-report.txt` here (or paste it). Required, it is the most useful part.
+      label: Saved SRS report (redacted)
+      description: |
+        Drag `srs-report.txt` here (or paste it). Required, it is the most useful part. Make it with every item:
+        on the command line `sysreport-search '-save=[all]' --redact > srs-report.txt` (see above), or in the
+        window with **Menu -> Save All Items...** while **Menu -> Options -> Redact** is on (the default; it
+        hides serial numbers, MAC addresses and your PC's name). **Menu -> Save Report** saves fewer items:
+        fine if the wrong value is among them. (**Menu -> Report a Problem...** in SRS shows these steps too.)
     validations:
       required: true
