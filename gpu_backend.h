@@ -34,10 +34,13 @@ enum { GP_FP32, GP_FP16, GP_FP64, GP_INT32 };
    check of shaders/gpu/fma16.comp (16 values, mask 63). Vulkan: shaders/gpu/fma16.comp; HIP / CUDA / OpenCL: kernel fma_h2, a third
    program built only for this test (a compiler or driver without FP16 costs only this cell: GBP_UNSUPPORTED with a reason) */
 enum { GV_OWN, GV_LIB, GV_FAST,             /* own kernel / vendor library (hipBLAS, cuBLAS, CLBlast) / GPU Burnin's register-blocked kernel (HIP, OpenCL) */
-       GV_MX };                             /* 4.1: vendor library through its matrix-unit path - hipBLASLt (HIP), cuBLASLt (CUDA; under ZLUDA it
+       GV_MX,                               /* 4.1: vendor library through its matrix-unit path - hipBLASLt (HIP), cuBLASLt (CUDA; under ZLUDA it
                                                runs on hipBLASLt): GK_GEMM, GP_FP16 only, FP16 in and out, FP32 accumulate. Loaded in prep
                                                (after open, i.e. after the ROCm-on-RDNA4 choice), never in available() / list(). Vulkan and
                                                OpenCL answer GBP_UNSUPPORTED with GB_MX_NA_VULKAN / GB_MX_NA_OPENCL */
+       GV_OWN_MX };                         /* 4.2: SRS's own kernel on the matrix units: Vulkan through VK_KHR_cooperative_matrix
+                                               (shaders/gpu/gemm16mx.comp); GK_GEMM + GP_FP16 only; HIP / CUDA / OpenCL answer
+                                               GBP_UNSUPPORTED (see GB_OWNMX_NA_RT_FMT / GB_MX_NA_OPENCL) */
 
 /* what prep returns */
 enum { GBP_OK = 0, GBP_UNSUPPORTED = 1, GBP_ERROR = -1, GBP_HUNG = -2, GBP_LOST = -3 };
@@ -62,6 +65,8 @@ typedef struct {
                                   shown under the column as "FP16 library" (GB_LIBSCAN_NO_MX_FMT ...). Filled by list() (HIP, CUDA through ZLUDA):
                                   file reads only, no runtime call, no gate needed. "" = nothing to say: the library has matrix-unit kernels
                                   for the card, or the scan could not tell (never a guess) */
+    int want_mx;               /* 4.2: set by the GPU Compute comparison on the copy it opens; only Vulkan reads it (GVK_OPEN_COOPMAT). GPU Burnin
+                                  and GPU Benchmark never set it */
 } gb_info;
 
 /* 4.1: the longest one piece of GPU work may take in the comparison's large rows (one tenth of the 5 s watchdog): the front end's
@@ -221,6 +226,14 @@ int gb_find_by_pci(const gb_info *l, int n, const char *pci);
 #define GB_MX_NA_VULKAN "SRS has no matrix-unit kernel for Vulkan yet"
 #define GB_MX_NA_OPENCL "OpenCL has no access to the matrix units"
 #define GB_MX_NA_LIB_FMT "%s is not installed"                       /* "hipBLASLt", "cuBLASLt" */
+/* 4.2: the reason in the Vulkan matrix-unit cell (GV_OWN_MX) when the device cannot run SRS's own matrix-unit kernel (gpu_vk.c, gvk_open_ex
+   with GVK_OPEN_COOPMAT: the first check that fails gives it). Exact copy: the guide quotes them */
+#define GB_OWNMX_NA_NO_EXT    "this Vulkan driver has no VK_KHR_cooperative_matrix, Vulkan's way to the matrix units"
+#define GB_OWNMX_NA_OFF       "this Vulkan driver lists VK_KHR_cooperative_matrix but does not offer it for compute shaders"
+#define GB_OWNMX_NA_NEEDS_FMT "this Vulkan driver lacks %s, which SRS's matrix-unit kernel needs"   /* "16-bit storage", "the Vulkan memory model", "full subgroups (subgroup size control)", "FP16 shader arithmetic" */
+#define GB_OWNMX_NA_NO_SHAPE  "the driver offers no FP16 matrix-unit shape (FP16 inputs, FP32 sums, 8 or 16 wide)"
+#define GB_OWNMX_NA_LAYOUT    "the driver's subgroup sizes do not fit SRS's matrix-unit kernel"
+#define GB_OWNMX_NA_NOT_ASKED "SRS's matrix-unit kernel runs only in GPU Compute"
 /* the reason in a FP16 multiply-add cell that cannot run */
 #define GB_FMA16_NA_CL_EXT "this OpenCL driver has no FP16 (cl_khr_fp16)"
 #define GB_FMA16_NA_REFUSED_FMT "%s refused the FP16 kernel"          /* "hipRTC", "NVRTC", "the OpenCL compiler", "the CUDA driver" */

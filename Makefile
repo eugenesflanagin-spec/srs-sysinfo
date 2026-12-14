@@ -38,6 +38,7 @@ SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h benc
              memtest_profile.h memtest_algo.h memtest_fault.h memtest_sys.h memtest_engine.h memtest.h memtest_builtin.inc \
              cpu_pm.h cpu_mon.h mce_monitor.h cpu_hwread.h cpu_checks.h cpu_pstate.h cpu_profile.h
 HDRS      += live_note.h   # 4.0 chain D, Task 16: the one live-settings note line of the other reports
+SECHDRS   += gpu_coopmat.h   # 4.2 part B: gpu_vk.h includes it (cooperative-matrix shape and block layout)
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into

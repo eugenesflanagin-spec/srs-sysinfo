@@ -49,6 +49,32 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   `tests/bench-gpu-test.sh` and in `make test-rocm`, built with the address and undefined-behaviour checkers. This is the only
   automated cover of the 16 x 16 x 16 path, which lavapipe cannot run. `tests/coopmat_probe.c` now uses `gk_cm_pick`,
   `gk_mx_layout_for` (for the workgroup size) and `gk_half_to_d` instead of its own copies; its output is unchanged.
+- **Vulkan layer: cooperative matrices only when GPU Compute asks.** `gpu_vk.c` gets `gvk_open_ex`, which is the old
+  `gvk_open_pci` with a `flags` argument (`gvk_open_pci` now calls it with 0). Only with `GVK_OPEN_COOPMAT` does it look at
+  cooperative matrices, and it switches them on only when every check passes, in this order: the extension
+  `VK_KHR_cooperative_matrix` is listed; it is offered for compute shaders; the device has FP16 arithmetic, 16-bit storage,
+  the Vulkan memory model and full subgroups; the driver's shape list has a shape `gk_cm_pick` takes; and the block layout
+  fits the subgroup size SRS runs at (pinned to the smallest size when the driver can pin compute shaders, as the probe
+  does). The first check that fails is the reason (`GB_OWNMX_NA_*` in `gpu_backend.h`, kept in `gvk_dev.cm_why`), and the
+  device is then opened exactly as in 4.1. When all pass, the extensions are switched on whenever the device lists them
+  (whatever its Vulkan version), with exactly the features the kernel needs, including subgroup-size control when the
+  size is pinned. Without the flag nothing new is asked for or switched on: the reason is "SRS's matrix-unit kernel runs
+  only in GPU Compute". The Vulkan back end passes the flag only when `gb_info.want_mx` is set, which only the GPU Compute
+  comparison will do (Task 6); GPU Burnin and GPU Benchmark never set it. `vkGetInstanceProcAddr` is now looked up as
+  well, outside the table of required functions: without it there are no cooperative matrices (the reason is then the
+  "no VK_KHR_cooperative_matrix" one), and Vulkan still works for everything else.
+- **Spec-constant pipelines.** `gvk_pipeline_spec` builds a compute pipeline with specialization constants (ids 0, 1,
+  2 ... , 4 bytes each), stage flags (`GVK_STAGE_FULL_SUBGROUPS`) and, when asked, a required subgroup size.
+  `gvk_pipeline` is now `gvk_pipeline_spec` with none of them.
+- New Vulkan types in `gpu_vk.h` (cooperative-matrix features, properties and shapes, specialization map and info,
+  16-bit storage, memory model, subgroup-size-control features, required subgroup size), each checked against the real
+  Vulkan header in 64-bit and 32-bit builds, with their structure-type numbers and the full-subgroups flag.
+- `gpu_backend.h`: the new variant `GV_OWN_MX` (SRS's own kernel on the matrix units), `gb_info.want_mx` and the reason
+  texts `GB_OWNMX_NA_*`. Until the kernel exists (Task 5) the Vulkan back end answers a `GV_OWN_MX` request with "not
+  available" and the reason, never with the ordinary kernel.
+- **Test switch** `SRS_TEST_VK_COOPMAT=noext|off|noshape|no16bit`: honoured only with `SRS_TESTING=1` and on a software
+  renderer; it makes the matching check fail (`noshape` gives the shape choice a made-up list with FP16 sums only).
+- `Makefile`: `gpu_coopmat.h` is a prerequisite of the builds (`gpu_vk.h` includes it), on a line of its own.
 
 ### Tests
 
@@ -58,3 +84,8 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   counts as in 4.1, a missing or wrong `--spec` L stops before building, and the tool still refuses to start without the
   drm-shim.
 - `tests/gpu_coopmat_unit.c`: 59 checks, all ok (also run by `tests/bench-gpu-test.sh`, and by `make test-rocm`).
+- `tests/bench-gpu-test.sh`, new mode `vkcoopmat`, seven checks, all ok: on lavapipe the layer switches cooperative
+  matrices on with the 8 x 8 x 8 shape and subgroups of 8; opened without `want_mx`, the matrix-unit request says "SRS's
+  matrix-unit kernel runs only in GPU Compute"; each of the four test switches turns them off with its own reason; and
+  the switch does nothing without `SRS_TESTING=1`. The layout check (64-bit and 32-bit) covers the new types. The
+  existing burn, benchmark and comparison checks still pass (98 ok, 0 failed), and `make native` builds with no warnings.

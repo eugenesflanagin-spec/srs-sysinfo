@@ -12,6 +12,7 @@
 #define GPU_VK_H
 
 #include "bench_gpu.h"
+#include "gpu_coopmat.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -59,7 +60,15 @@ enum {
     VKI_ST_PHYSICAL_DEVICE_SHADER_CORE_PROPERTIES_AMD = 1000185000,
     VKI_ST_PHYSICAL_DEVICE_DRIVER_PROPERTIES = 1000196000,
     VKI_ST_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT = 1000212000,
-    VKI_ST_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES = 1000225000
+    VKI_ST_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES = 1000225000,
+    /* 4.2: cooperative matrices and what SRS's matrix-unit kernel needs with them */
+    VKI_ST_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES = 1000083000,
+    VKI_ST_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES = 1000211000,
+    VKI_ST_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO = 1000225001,
+    VKI_ST_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES = 1000225002,
+    VKI_ST_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR = 1000506000,
+    VKI_ST_COOPERATIVE_MATRIX_PROPERTIES_KHR = 1000506001,
+    VKI_ST_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR = 1000506002
 };
 
 typedef struct { uint32_t width, height, depth; } vki_Extent3D;
@@ -163,6 +172,23 @@ typedef struct { vki_Flags queueFlags; uint32_t queueCount, timestampValidBits; 
 typedef struct { vki_Bool32 f[VKI_FEATURE_COUNT]; } vki_PhysicalDeviceFeatures;
 typedef struct { int32_t sType; void *pNext; vki_PhysicalDeviceFeatures features; } vki_PhysicalDeviceFeatures2;
 typedef struct { int32_t sType; void *pNext; vki_Bool32 shaderFloat16, shaderInt8; } vki_PhysicalDeviceShaderFloat16Int8Features;
+/* 4.2: cooperative matrices (VK_KHR_cooperative_matrix) and the features SRS's matrix-unit kernel needs with them */
+typedef struct {
+    int32_t sType; void *pNext; vki_Bool32 storageBuffer16BitAccess, uniformAndStorageBuffer16BitAccess, storagePushConstant16;
+    vki_Bool32 storageInputOutput16;
+} vki_PhysicalDevice16BitStorageFeatures;
+typedef struct {
+    int32_t sType; void *pNext; vki_Bool32 vulkanMemoryModel, vulkanMemoryModelDeviceScope, vulkanMemoryModelAvailabilityVisibilityChains;
+} vki_PhysicalDeviceVulkanMemoryModelFeatures;
+typedef struct { int32_t sType; void *pNext; vki_Bool32 subgroupSizeControl, computeFullSubgroups; } vki_PhysicalDeviceSubgroupSizeControlFeatures;
+typedef struct { int32_t sType; void *pNext; vki_Bool32 cooperativeMatrix, cooperativeMatrixRobustBufferAccess; } vki_PhysicalDeviceCooperativeMatrixFeaturesKHR;
+typedef struct { int32_t sType; void *pNext; vki_Flags cooperativeMatrixSupportedStages; } vki_PhysicalDeviceCooperativeMatrixPropertiesKHR;
+typedef struct {
+    int32_t sType; void *pNext; uint32_t MSize, NSize, KSize;
+    int32_t AType, BType, CType, ResultType;   /* VkComponentTypeKHR (FLOAT16 = 0, FLOAT32 = 1) */
+    vki_Bool32 saturatingAccumulation;
+    int32_t scope;                             /* VkScopeKHR (SUBGROUP = 3) */
+} vki_CooperativeMatrixPropertiesKHR;
 typedef struct { char extensionName[256]; uint32_t specVersion; } vki_ExtensionProperties;
 typedef struct {
     int32_t sType; const void *pNext; vki_Flags flags; uint32_t queueFamilyIndex, queueCount; const float *pQueuePriorities;
@@ -194,6 +220,9 @@ typedef struct {
     int32_t sType; const void *pNext; vki_Flags flags; vki_Flags stage; vki_ShaderModule module; const char *pName;
     const void *pSpecializationInfo;
 } vki_PipelineShaderStageCreateInfo;
+typedef struct { uint32_t constantID, offset; size_t size; } vki_SpecializationMapEntry;
+typedef struct { uint32_t mapEntryCount; const vki_SpecializationMapEntry *pMapEntries; size_t dataSize; const void *pData; } vki_SpecializationInfo;
+typedef struct { int32_t sType; const void *pNext; uint32_t requiredSubgroupSize; } vki_PipelineShaderStageRequiredSubgroupSizeCreateInfo;
 typedef struct {
     int32_t sType; const void *pNext; vki_Flags flags; vki_PipelineShaderStageCreateInfo stage; vki_PipelineLayout layout;
     vki_Pipeline basePipelineHandle; int32_t basePipelineIndex;
@@ -264,6 +293,12 @@ typedef struct gvk_dev {
     int lost;             /* VK_ERROR_DEVICE_LOST seen */
     double watchdog_s;    /* longest wait for one submission (default 5 s) */
     char err[200];        /* last error, plain English */
+    /* 4.2: SRS's matrix-unit kernel (GV_OWN_MX), only when opened with GVK_OPEN_COOPMAT (GPU Compute) */
+    int coopmat;              /* 4.2: cooperative matrices enabled and a shape chosen (cm, mx_sg, mx_sg_max, mx_max_local below) */
+    gk_cm_shape cm;           /* the chosen shape */
+    uint32_t mx_sg, mx_sg_max, mx_max_local;   /* the subgroup size the kernel runs at, the size local must be a multiple of, maxComputeWorkGroupInvocations */
+    uint32_t mx_pin;          /* != 0: mx_sg is pinned (requiredSubgroupSize = minSubgroupSize, Task 1's rule); then mx_sg_max == mx_sg */
+    char cm_why[200];         /* coopmat == 0: why (a GB_OWNMX_NA_* text; GB_OWNMX_NA_NOT_ASKED when opened without GVK_OPEN_COOPMAT); "" when coopmat == 1 */
 } gvk_dev;
 
 #define GVK_BINDINGS 4      /* storage buffers 0..3 in every pipeline */
@@ -275,10 +310,24 @@ const char *gvk_result_str(vki_Result r);     /* "the GPU stopped answering (dev
    any device that is not a CPU (software) renderer. 0 ok, -1 why says why */
 int  gvk_open(gvk_dev *g, int idx, int software_only, char *why, size_t wn);
 int  gvk_open_pci(gvk_dev *g, int idx, const char *pci, int software_only, char *why, size_t wn);   /* the same, checked by PCI address */
+#define GVK_OPEN_COOPMAT 1u     /* 4.2: also enable VK_KHR_cooperative_matrix and what SRS's matrix-unit kernel needs, when the device has it */
+/* 4.2: gvk_open_pci with flags (gvk_open_pci = flags 0). With GVK_OPEN_COOPMAT the device is checked in this order and the first
+   missing item goes into g->cm_why (the device is then opened exactly as without the flag): the extension VK_KHR_cooperative_matrix;
+   its feature and compute-shader stage; FP16 arithmetic, 16-bit storage, the Vulkan memory model, full subgroups; a shape gk_cm_pick
+   takes; a block layout (gk_mx_layout_for at 1024) at the subgroup size SRS runs at. When all pass, the extensions and features are
+   switched on and g->coopmat = 1. Test switch (SRS_TESTING=1, software renderer only): SRS_TEST_VK_COOPMAT=noext|off|noshape|no16bit */
+int  gvk_open_ex(gvk_dev *g, int idx, const char *pci, int software_only, unsigned flags, char *why, size_t wn);
 void gvk_close(gvk_dev *g);
 int  gvk_buf_new(gvk_dev *g, gvk_buf *b, size_t bytes, int home);
 void gvk_buf_free(gvk_dev *g, gvk_buf *b);
 vki_Pipeline gvk_pipeline(gvk_dev *g, const uint32_t *spv, size_t bytes);   /* 0 on failure (g->err) */
+/* 4.2: with specialization constants (ids 0..nspec-1, 4 bytes each, at most GVK_SPEC_MAX), stage create flags and, when required_sg != 0,
+   the required subgroup size (VkPipelineShaderStageRequiredSubgroupSizeCreateInfo). gvk_pipeline(g, spv, bytes) ==
+   gvk_pipeline_spec(g, spv, bytes, NULL, 0, 0, 0) */
+vki_Pipeline gvk_pipeline_spec(gvk_dev *g, const uint32_t *spv, size_t bytes, const uint32_t *spec, uint32_t nspec, vki_Flags stage_flags,
+                               uint32_t required_sg);
+#define GVK_STAGE_FULL_SUBGROUPS 0x2u   /* VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT */
+#define GVK_SPEC_MAX 16
 void gvk_pipeline_free(gvk_dev *g, vki_Pipeline p);
 vki_DescriptorSet gvk_set(gvk_dev *g, gvk_buf *const *b, int n);            /* bindings 0..n-1; 0 on failure */
 /* recording one submission: begin (with a start timestamp), commands, then gvk_submit */

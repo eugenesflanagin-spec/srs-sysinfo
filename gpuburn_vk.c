@@ -80,7 +80,9 @@ static int vk_open(gb_ctx **cp, const gb_info *d, int software_only, char *why, 
 {
     gb_ctx *c = calloc(1, sizeof *c);
     if (!c) { snprintf(why, wn, "out of memory"); return -1; }
-    if (gvk_open_pci(&c->g, d->index, d->pci, software_only, why, wn)) { free(c); return -1; }   /* (F10: the listed device, by PCI) */
+    /* (F10: the listed device, by PCI.) 4.2: cooperative matrices only for the GPU Compute comparison's copy (want_mx); GPU Burnin and
+       GPU Benchmark get the device exactly as in 4.1 */
+    if (gvk_open_ex(&c->g, d->index, d->pci, software_only, d->want_mx ? GVK_OPEN_COOPMAT : 0, why, wn)) { free(c); return -1; }
     *cp = c;
     return 0;
 }
@@ -462,6 +464,10 @@ static int vk_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
     if (variant == GV_LIB) { snprintf(c->err, sizeof c->err, "Vulkan has no vendor library, only its own kernels"); return GBP_UNSUPPORTED; }
     if (variant == GV_FAST && kind != GK_GEMM) return GBP_UNSUPPORTED;
     if (variant == GV_MX) { snprintf(c->err, sizeof c->err, "%s", GB_MX_NA_VULKAN); return GBP_UNSUPPORTED; }   /* 4.1: no matrix-unit kernel (cooperative matrix: 4.2) */
+    if (variant == GV_OWN_MX) {   /* 4.2 placeholder (Task 5 builds the kernel): never the vector-unit kernel under the matrix-unit name */
+        snprintf(c->err, sizeof c->err, "%s", c->g.coopmat ? "SRS's matrix-unit kernel is not built yet" : c->g.cm_why);
+        return GBP_UNSUPPORTED;
+    }
     if (c->g.abandoned || c->g.lost) { snprintf(c->err, sizeof c->err, "%s", c->g.err); return GBP_LOST; }
     switch (kind) {
     case GK_GEMM: rc = prep_gemm(c, prec, variant == GV_FAST, n, work, maxreps); break;

@@ -56,6 +56,7 @@ cat > "$TMP/harness.c" <<'C'
 #include "bench_gpuburn.h"
 #include "bench_gpucompare.h"
 #include "burner.h"
+#include "gpu_vk.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -206,6 +207,29 @@ int main(int argc, char **argv)
         gb_vulkan.close(ctx);
         return 0;
     }
+    if (!strcmp(m, "vkcoopmat")) {   /* 4.2: cooperative matrices only when GPU Compute asks (gb_info.want_mx); the layer's own view of it */
+        int want;
+        for (want = 0; want <= 1; want++) {
+            gb_info l[4];
+            gb_ctx *ctx = NULL;
+            double work = 0;
+            unsigned maxreps = 0;
+            int n = gb_vulkan.list(l, 4, why, sizeof why);
+            if (n < 1) { printf("VKLIST|%s\n", why); return 1; }
+            l[0].want_mx = want;
+            if (gb_vulkan.open(&ctx, &l[0], 1, why, sizeof why)) { printf("VKOPEN|%s\n", why); return 1; }
+            rc = gb_vulkan.prep(ctx, GK_GEMM, GP_FP16, GV_OWN_MX, 64, &work, &maxreps);
+            printf("CM|want=%d|prep=%d|%s\n", want, rc, gb_vulkan.error(ctx));
+            gb_vulkan.close(ctx);
+            if (want) {
+                gvk_dev g;
+                if (gvk_open_ex(&g, 0, NULL, 1, GVK_OPEN_COOPMAT, why, sizeof why)) { printf("GVKOPEN|%s\n", why); return 1; }
+                printf("GVK|coopmat=%d|%ux%ux%u|sg=%u|why=%s\n", g.coopmat, g.cm.m, g.cm.n, g.cm.k, g.mx_sg, g.cm_why);
+                gvk_close(&g);
+            }
+        }
+        return 0;
+    }
     if (!strcmp(m, "compare") || !strcmp(m, "comparestop")) {
         gpucmp_cfg c;
         gpucmp_result *r = calloc(1, sizeof *r);
@@ -352,6 +376,16 @@ grep -q "^GEMM|fp32|1040|prep=1|not run at 1040: one multiply took 1.00 s here, 
 grep -qE '^GEMM\|fp32\|128\|run=0\|wrong=0\|.*maxreps=4096' <<<"$out" && ok "the test switch leaves 1024 and smaller alone" || bad "slow switch at 128: $(grep 'GEMM|fp32|128' <<<"$out")"
 out=$(SRS_TESTING=1 SRS_TEST_VK_REF_S=0.01 "$H" vkgemm 2>&1)
 grep -qE '^GEMM\|fp32\|1040\|run=0\|wrong=0\|n=1040\|ref=0\.010000\|maxreps=33$' <<<"$out" && ok "a 10 ms multiply above 1024 (test switch): exact, at most 33 per piece (33 x 10 ms x 1.5 <= 0.5 s)" || bad "piece cap: $(grep 'GEMM|fp32|1040' <<<"$out")"
+
+echo "== Vulkan layer: cooperative matrices only when GPU Compute asks (4.2: want_mx, GVK_OPEN_COOPMAT, test switch)"
+out=$(SRS_TESTING=1 "$H" vkcoopmat 2>&1); show "$out"
+grep -q '^GVK|coopmat=1|8x8x8|sg=8|why=$' <<<"$out" && ok "lavapipe: cooperative matrices on, 8x8x8, subgroups of 8" || bad "gvk: $(grep GVK <<<"$out")"
+grep -q "^CM|want=0|prep=1|SRS's matrix-unit kernel runs only in GPU Compute" <<<"$out" && ok "without want_mx (GPU Burnin, GPU Benchmark) nothing new is enabled" || bad "want=0: $(grep 'CM|want=0' <<<"$out")"
+for s in "noext:this Vulkan driver has no VK_KHR_cooperative_matrix" "off:does not offer it for compute shaders" "noshape:the driver offers no FP16 matrix-unit shape" "no16bit:lacks 16-bit storage"; do
+  out=$(SRS_TESTING=1 SRS_TEST_VK_COOPMAT=${s%%:*} "$H" vkcoopmat 2>&1)
+  grep -q "^GVK|coopmat=0|.*why=.*${s#*:}" <<<"$out" && ok "SRS_TEST_VK_COOPMAT=${s%%:*}: not enabled, says why" || bad "${s%%:*}: $(grep GVK <<<"$out")"
+done
+out=$(SRS_TEST_VK_COOPMAT=noext "$H" vkcoopmat 2>&1); grep -q '^GVK|coopmat=1|' <<<"$out" && ok "the switch needs SRS_TESTING=1" || bad "switch without SRS_TESTING: $(grep GVK <<<"$out")"
 
 echo "== GPU Compute: Vulkan column, tiny sizes"
 out=$("$H" compare 2>&1); show "$out"
