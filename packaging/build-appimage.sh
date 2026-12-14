@@ -93,6 +93,7 @@ rm -rf $A/usr/lib/systemd
 # build copies it to a root-owned place at set-up). The SRS Burner (GPU Tuning) tab then says the service is not on this system.
 rm -f $A/usr/lib/srs/srs-burnerd; rmdir $A/usr/lib/srs 2>/dev/null || true
 rm -f $A/usr/share/applications/srs-{burnin,benchmark,sysreport,user-guide}.desktop
+(cd $A/usr/share/icons/hicolor/256x256/apps && rm -f srs-burnin.png srs-benchmark.png srs-sysreport.png)   # their icons (4.2 part D)
 # ID databases (see IDS above)
 install -Dm644 -t $A/usr/share/hwdata /tools/pci.ids /tools/usb.ids /tools/pnp.ids
 # man pages (version and date stamped as in the packages)

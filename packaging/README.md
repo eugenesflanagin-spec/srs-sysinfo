@@ -13,7 +13,7 @@ Every package is built in a fresh Docker container of its distro, then
 installed with that distro's own package manager in a second fresh container
 and checked by `test.sh` (programs start, version is right, the built-in explanations of Problems and errors load and
 explain a sample line (3.1), user guide is
-installed, menu entries are valid, the GPU service `srs-burnerd` is installed but
+installed, menu entries are valid and their icons installed (4.2), the GPU service `srs-burnerd` is installed but
 not switched on, and removing the package runs its hook without an error). The AppImage is built in an Ubuntu 22.04
 container and started in fresh Debian 12 and Fedora 44 containers (see
 [The AppImage](#the-appimage) below).
@@ -277,7 +277,7 @@ of any program or library inside).
 How it is made:
 
 1. `make native` + `make install-system` into an AppDir, as for the packages.
-   The boot-time unit and the extra menu entries are left out; the man pages,
+   The boot-time unit and the extra menu entries (with their icon links, 4.2) are left out; the man pages,
    the user guide (PDF + HTML), the icon, `srs-gui.desktop` and the AppStream
    file `appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml` go in.
 2. `pci.ids`, `usb.ids` and `pnp.ids` from the hwdata project (pinned to hwdata v0.414 in

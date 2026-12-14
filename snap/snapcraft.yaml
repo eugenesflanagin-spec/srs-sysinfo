@@ -134,6 +134,10 @@ parts:
          "${CRAFT_PART_INSTALL}/usr/share/applications/srs-benchmark.desktop" \
          "${CRAFT_PART_INSTALL}/usr/share/applications/srs-sysreport.desktop" \
          "${CRAFT_PART_INSTALL}/usr/share/applications/srs-user-guide.desktop"
+      # and their icons (4.2 part D)
+      rm "${CRAFT_PART_INSTALL}/usr/share/icons/hicolor/256x256/apps/srs-burnin.png" \
+         "${CRAFT_PART_INSTALL}/usr/share/icons/hicolor/256x256/apps/srs-benchmark.png" \
+         "${CRAFT_PART_INSTALL}/usr/share/icons/hicolor/256x256/apps/srs-sysreport.png"
       # snapd wants the snap's own command name in Exec= and a path to the icon
       sed -i -e 's|^Exec=srs-gui|Exec=srs-sysinfo|' \
              -e 's|^Icon=srs$|Icon=${SNAP}/usr/share/icons/hicolor/256x256/apps/srs.png|' \

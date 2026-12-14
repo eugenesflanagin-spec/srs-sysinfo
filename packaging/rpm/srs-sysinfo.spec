@@ -261,6 +261,9 @@ fi
 %{_datadir}/applications/srs-sysreport.desktop
 %{_datadir}/applications/srs-user-guide.desktop
 %{_datadir}/icons/hicolor/256x256/apps/srs.png
+%{_datadir}/icons/hicolor/256x256/apps/srs-benchmark.png
+%{_datadir}/icons/hicolor/256x256/apps/srs-burnin.png
+%{_datadir}/icons/hicolor/256x256/apps/srs-sysreport.png
 %{_datadir}/srs-sysinfo/
 %{_mandir}/man1/srs-gui.1*
 %{_mandir}/man1/sysreport-search.1*

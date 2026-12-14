@@ -4,7 +4,7 @@ Name=SRS Benchmark
 GenericName=CPU Benchmark
 Comment=Dhrystone / Whetstone CPU benchmark, IPI delay and memory latency (SRS System Information)
 Exec=srs-gui --gui-open=bench,ipi,latency
-Icon=srs
+Icon=srs-benchmark
 Terminal=false
 Categories=System;Monitor;
 Keywords=benchmark;dhrystone;whetstone;latency;cpu;

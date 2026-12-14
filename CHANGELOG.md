@@ -4,6 +4,19 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## 4.2.0 - unreleased
+
+### Changed (part D: separate icon names for the menu entries)
+
+- **The menu entries SRS Benchmark, SRS Stress & Burnin and SRS Full System Report have icon names of their own
+  (4.2 part D):** `Icon=srs-benchmark`, `Icon=srs-burnin` and `Icon=srs-sysreport` (all three said `Icon=srs`), so an icon
+  theme can draw each one differently. SRS System Information keeps `Icon=srs`, SRS User Guide (PDF) `application-pdf`.
+  Without such a theme nothing looks different: the packages and `make install-system` / `make install` put
+  `srs-benchmark.png`, `srs-burnin.png` and `srs-sysreport.png` next to `srs.png` in `share/icons/hicolor/256x256/apps/`,
+  as links to `srs.png`. The Flatpak, snap and AppImage have only the main entry and stay as they were. New test
+  `tests/menu-icons-test.sh` (`make test-menu-icons`): every installed entry's icon is installed or theme-standard, and
+  `desktop-file-validate` passes. Details: `changes/4.2/D-1-icon-names.md`.
+
 ## 4.1.0 - 2026-12-13
 
 SRS 4.1 is about the GPU compute tests and one question: **why is FP16 not faster than FP32 on my Radeon?** SRS's FP16
