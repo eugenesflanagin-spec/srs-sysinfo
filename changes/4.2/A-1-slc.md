@@ -15,7 +15,8 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   a second in which it waited for the margin is no speed sample); the file is new, unlinked at once and gone at the
   end, also after Ctrl+C, a crash or the window's Stop (the command line has no Stop); direct I/O required (no buffered
   fallback); on btrfs a NOCOW flag that does not stick refuses the run; RAM, network, FUSE and read-only folders
-  refused, USB only when allowed, a warning for hard disks; always asks first (No is the default).
+  refused, USB only when allowed, a warning for hard disks and one for USB drives (both for a USB hard disk); always
+  asks first (No is the default).
 - **Under tests** (`SRS_TESTING` or `SRS_TEST_BENCH_AUTO` set) the test refuses (`test mode: a full SLC run is not allowed
   here`) unless a test hook is active: a made-up speed trace (`SRS_TEST_SLC_TRACE`, writes nothing) or a real write of
   at most 256 MiB (`SRS_TEST_SLC_MAX_MB`). The hooks work only with `SRS_TESTING=1`.

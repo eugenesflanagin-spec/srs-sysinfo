@@ -822,7 +822,8 @@ int slc_ask_text(const slc_cfg *c, char *title, size_t tn, char *body, size_t bn
     }
     if (r->w.rotational && l + 1 < bn)
         snprintf(body + l, bn - l, "\n\nThis is a hard disk: it has no SLC cache, so expect no drop; the test only fills space for a while.");
-    else if (r->w.usb && l + 1 < bn)
+    l = strlen(body);
+    if (r->w.usb && l + 1 < bn)   /* a USB hard disk gets both warnings */
         snprintf(body + l, bn - l, "\n\nThis is a USB drive: some USB enclosures drop off under heavy load. Make sure nothing important is open on it.");
     l = strlen(body);
     if (r->trace && l + 1 < bn) snprintf(body + l, bn - l, "\n\nTest mode: made-up speeds from a test trace; nothing is written.");

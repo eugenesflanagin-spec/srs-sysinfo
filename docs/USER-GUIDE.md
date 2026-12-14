@@ -2857,7 +2857,8 @@ The safety rules, each checked by the run itself and not only by the question:
   fallback. On **btrfs** the file must take the **NOCOW** flag (the same as `chattr +C`) or the test is
   refused, because btrfs compression or copy-on-write would fake the result.
 - The speed test's refusals apply too: folders in RAM, on the network, on FUSE or read only; USB drives
-  only with `--allow-usb`. A hard disk gets a warning (it has no SLC cache, so expect no drop).
+  only with `--allow-usb`. A hard disk gets a warning (it has no SLC cache, so expect no drop), a USB drive
+  a warning that some USB enclosures drop off under heavy load, and a USB hard disk both.
 - It **always asks first** (No is the default): the question names the folder, the drive, the most it
   writes and the free space it keeps. `--yes` starts at once.
 - It is a real write load: tens of GB written once mean a little SSD wear. Let the drive rest a few
