@@ -276,7 +276,7 @@ static const char *HELP =
     "        asks first, --yes starts at once\n"
 #endif
     "\n"
-    "srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|gputune-vrm|cudatoolkit|loadterms|sensors|idlookup|find|explain]\n"
+    "srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|gputune-vrm|cputune|cudatoolkit|loadterms|sensors|idlookup|find|explain]\n"
     "        open those panels / tools at start (also SRS_OPEN=...), --gui-tray start in the tray\n"
     "        --gui-classic start in the classic SIV-style main window, --gui-new in the new one\n"
     "        --gui-open=power-cost the Power & Cost page; --power-recorder record its history with no window\n"
@@ -9373,7 +9373,8 @@ int srs_cli_main(int argc, char **argv)
                "  sysreport-search -save=srs-report.txt\n\n"
                "For a wrong hardware value, every item: sysreport-search '-save=[all]' --redact > srs-report.txt\n"
                "In the window: Menu -> Save Report..., with Menu -> Options -> Redact on (the default).\n"
-               "IP addresses and Wi-Fi names are not hidden: check the file before you post it.\n\n"
+               "IP addresses, Wi-Fi names and folder paths (which can hold your user name) are not\n"
+               "hidden: check the file before you post it.\n\n"
                "SRS sends nothing itself: only what you type or paste into the form leaves this PC.\n", v);
         return 0;
     }

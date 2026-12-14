@@ -954,6 +954,8 @@ window page has two entries with the same Alt+letter.
 | `gpu_tune_gui_dlg.h`, `tests/gui_hooks_unit.c` | the one way the SRS Burner pages run a dialog (safe when the window goes while it is up) and the gate of their test scripts; the unit test checks that gate without a window |
 | `tests/package-hooks-test.sh` | the three packages' removal steps for SRS's GPU service (Arch install hook, Debian prerm / postrm, RPM `%preun`) on made-up folders (nothing installed or removed) |
 | `tests/release-info-test.sh` | the release workflow's first check (`packaging/release-info.sh`): release notes too long, a changelog heading that still says "unreleased" |
+| `tests/report-issue-test.sh` | `make test-report-problem` (4.2): `sysreport-search --report-issue` prints the issue-form chooser address (one address, nothing added to it), the version line and the saved-report hints, and starts no browser; the GitHub issue forms are valid YAML, keep the "Saved SRS report (redacted)" box and their version placeholders follow `srs.h` |
+| `tests/report-problem-gui-test.sh` | `make test-report-problem` (4.2): Menu -> Report a Problem..., the About tab's and the classic About panel's button and the dialog (Copy version, Cancel, Open the report form) under Xvfb on a private bus; the address is written to a file, never opened, and without `SRS_TESTING=1` the test hooks do nothing |
 | `tests/menu-icons-test.sh` | `make test-menu-icons` (4.2): every menu entry `make install-system` puts in a scratch folder names an installed hicolor icon or `application-pdf` and passes `desktop-file-validate`; the companion entries' own icon names; the user install's icon lines; the RPM file list and the Flatpak / snap / AppImage build steps that remove the companion icons |
 | `bench_work.c` | Everyday Work benchmark (compression via dlopen, sorting, checksums, text, interpreter) |
 | `bench_os.c` | OS Latency benchmark (system calls, context switches, wake-ups, timers, page faults, file metadata) |
@@ -995,8 +997,8 @@ short reminder of what helps most, and `sysreport-search --report-issue` prints 
 
 - your **SRS version** (the first line of `sysreport-search --version`; the dialog's **Copy version** button copies it);
 - if you can, a **saved report**: **Menu -> Save Report** with **Options -> Redact** on (the default), or
-  `sysreport-search -save=srs-report.txt`. Redact hides serial numbers, MAC addresses and your PC's name; IP addresses
-  and Wi-Fi names are not hidden, so check the file before you post it.
+  `sysreport-search -save=srs-report.txt`. Redact hides serial numbers, MAC addresses and your PC's name; IP addresses,
+  Wi-Fi names and folder paths (which can hold your user name) are not hidden, so check the file before you post it.
 
 SRS sends nothing itself: only what you type or paste into the form leaves your PC. Details:
 [User Guide 18.1](docs/USER-GUIDE.md#181-reporting-a-problem-42).

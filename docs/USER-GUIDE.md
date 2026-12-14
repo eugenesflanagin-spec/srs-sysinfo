@@ -7889,8 +7889,9 @@ Redact on (the default), its bytes (and every hexdump line in copied text) becom
 The **Power & Cost** history (`~/.local/share/srs/power.db`) is not part of any report; it says when
 the PC was in use, so think before sharing an export of it. Nothing on that page goes online.
 
-Not masked: **IP addresses** and **Wi-Fi network names**. Look for them (or use Find) before you
-post. Or save only the items you need: `sysreport-search '-save=[processors][sensors]=for-forum.txt'`.
+Not masked: **IP addresses**, **Wi-Fi network names** and **folder paths**, which can hold your user
+name (for example environment values and the Folder line of the Storage results; only the Problems and
+errors item masks the user name, in its log lines). Look for them (or use Find) before you post. Or save only the items you need: `sysreport-search '-save=[processors][sensors]=for-forum.txt'`.
 
 ## 18. Troubleshooting
 
@@ -7960,8 +7961,9 @@ the About tab (Tools page) or on the classic About panel. A short window comes f
 - It says what opens: the page on GitHub where you choose a form - **Bug report**, **My hardware shows something
   wrong**, or **Suggest an explanation** (for a line on Problems and errors). Sending a form needs a free GitHub account.
 - It says what the form asks for: your **SRS version**, and if you can, a **saved report**: **Menu -> Save Report**
-  with **Options -> Redact** on (the default) hides serial numbers, MAC addresses and your PC's name. IP addresses and
-  Wi-Fi names are not hidden, so check the file before you post it ([17](#17-privacy-before-you-share-a-report)).
+  with **Options -> Redact** on (the default) hides serial numbers, MAC addresses and your PC's name. IP addresses,
+  Wi-Fi names and folder paths (which can hold your user name) are not hidden, so check the file before you post it
+  ([17](#17-privacy-before-you-share-a-report)).
 - It shows your version line (`sysreport-search 4.2.0 (...)`, the first line of `sysreport-search --version`).
   **Copy version** puts it on the clipboard (the window stays open), ready for the form's "SRS version" box.
 - **Open the report form** opens <https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose> in your web

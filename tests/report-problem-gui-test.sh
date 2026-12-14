@@ -82,7 +82,7 @@ has $O 'SRS-TEST: report dialog: title=Report a Problem - SRS' && ok "the dialog
 has $O 'SRS-TEST: report dialog: text=Report a problem on GitHub' && ok "its heading" || bad "heading"
 grep -q '^SRS-TEST: report dialog: text=.*opens the page on GitHub where you choose a form.*SRS sends nothing itself' "$TMP/gui-$O.out" \
     && ok "it says what opens and that SRS sends nothing" || bad "what opens / sends nothing"
-has $O 'SRS-TEST: report dialog: text=The form asks for your SRS version and, if you can, a saved report: Menu -> Save Report..., with Menu -> Options -> Redact on (the default), hides serial numbers, MAC addresses and your PC'"'"'s name. IP addresses and Wi-Fi names are not hidden: check the file before you post it.' \
+has $O 'SRS-TEST: report dialog: text=The form asks for your SRS version and, if you can, a saved report: Menu -> Save Report..., with Menu -> Options -> Redact on (the default), hides serial numbers, MAC addresses and your PC'"'"'s name. IP addresses, Wi-Fi names and folder paths (which can hold your user name) are not hidden: check the file before you post it.' \
     && ok "hint: the version and a saved report with Redact (the design's words)" || bad "hint: $(grep 'The form asks' "$TMP/gui-$O.out")"
 has $O "SRS-TEST: report dialog: text=Your SRS version: $VLINE" && ok "the version line: --version's first line" || bad "version line: $(grep 'Your SRS version' "$TMP/gui-$O.out")"
 grep -q '^SRS-TEST: report dialog: buttons=Copy _version|_Cancel|_Open the report form default=_Open the report form$' "$TMP/gui-$O.out" \

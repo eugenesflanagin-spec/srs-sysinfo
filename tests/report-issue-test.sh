@@ -50,6 +50,7 @@ grep -qF "sysreport-search '-save=[all]' --redact > srs-report.txt" "$TMP/out" &
     && ok "the every-item command is the hardware form's own" || bad "the every-item command differs from hardware_wrong.yml's"
 grep -q 'serial numbers, MAC addresses and your PC.s name' "$TMP/out" && ok "says what Redact hides" || bad "no 'what it hides'"
 grep -q 'IP addresses' "$TMP/out" && ok "says what it does not hide (IP addresses, Wi-Fi names)" || bad "no 'not hidden'"
+tr '\n' ' ' <"$TMP/out" | grep -qF 'folder paths (which can hold your user name) are not hidden' && ok "says folder paths can hold the user name" || bad "no 'folder paths ... user name'"
 grep -qi 'sends nothing' "$TMP/out" && ok "says SRS sends nothing itself" || bad "no 'sends nothing'"
 if [ ${#HOST} -lt 4 ]; then ok "skip the host-name check (a name this short also matches ordinary words)"
 elif grep -qiwF -- "$HOST" "$TMP/out"; then bad "the output names this PC's host name"; else ok "no host name in the output"; fi

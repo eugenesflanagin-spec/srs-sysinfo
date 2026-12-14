@@ -18,8 +18,8 @@ body:
         (Keep the quotes: zsh and fish treat `[all]` as a file pattern without them.)
 
         `--redact` replaces serial numbers, UUIDs, machine/boot IDs and the host name with `XXXX`,
-        so the file is safe to post. (IP addresses and Wi-Fi names are **not** masked; check the
-        file and remove them if you want.) Then drag `srs-report.txt` into the box below.
+        so the file is safe to post. (IP addresses, Wi-Fi names and folder paths, which can hold your user
+        name, are **not** masked; check the file and remove them if you want.) Then drag `srs-report.txt` into the box below.
 
         For values that need root (SMBIOS details, DIMM SPD, SMART), run `pkexec srs-root` once
         first (one password prompt), or tick **Menu -> Options -> Refresh root data at boot**.

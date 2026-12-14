@@ -136,7 +136,8 @@ int srs_cli_main(int argc, char **argv);
 /* the two hints of the window's dialog (sysreport-search --report-issue says the same in its own lines, cli.c) */
 #define SRS_REPORT_HINT "The form asks for your SRS version and, if you can, a saved report: Menu -> Save Report..., with " \
                         "Menu -> Options -> Redact on (the default), hides serial numbers, MAC addresses and your PC's name. " \
-                        "IP addresses and Wi-Fi names are not hidden: check the file before you post it."
+                        "IP addresses, Wi-Fi names and folder paths (which can hold your user name) are not hidden: check the " \
+                        "file before you post it."
 void srs_version_line(char *buf, size_t n);   /* the first line of --version: "sysreport-search 4.2.0 (ELF x86-64, ...)" */
 
 #endif

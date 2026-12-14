@@ -7,7 +7,7 @@ Design: the owner's approved short design (2026-12-14, after SRS was posted on t
   About tab and on the classic About panel. A short window comes first: it says that GitHub's report-form page opens (a
   free GitHub account is needed to send a form) and that SRS sends nothing itself, and what the form asks for - the SRS
   version and, if you can, a saved report (Menu -> Save Report..., with Menu -> Options -> Redact on, hides serial numbers, MAC addresses
-  and your PC's name; IP addresses and Wi-Fi names are not hidden). It shows the version line, with **Copy version** (the
+  and your PC's name; IP addresses, Wi-Fi names and folder paths, which can hold your user name, are not hidden). It shows the version line, with **Copy version** (the
   window stays open), **Cancel** and **Open the report form**, which opens
   `https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose` in the web browser the way the guide is opened
   (`xdg-open` with the desktop's own environment, also from the AppImage). Nothing about the PC is ever added to the address.

@@ -405,7 +405,8 @@ serial numbers, MAC addresses and your PC's name:
 
 For a wrong hardware value, every item: sysreport-search '-save=[all]' --redact > srs-report.txt
 In the window: Menu -> Save Report..., with Menu -> Options -> Redact on (the default).
-IP addresses and Wi-Fi names are not hidden: check the file before you post it.
+IP addresses, Wi-Fi names and folder paths (which can hold your user name) are not
+hidden: check the file before you post it.
 
 SRS sends nothing itself: only what you type or paste into the form leaves this PC.
 ```
