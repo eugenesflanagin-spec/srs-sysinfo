@@ -16,7 +16,7 @@
  * pick any size up to sg_max, so local must be a multiple of sg_max or it is refused rather than guessed.
  *
  * The host check: it cannot afford the whole n^3 sum at 8192, so gk_mx_check_pos picks bm x bn sample positions that cover every
- * position of the tile pattern inside a block once, in blocks spread over the matrix (see there).
+ * position of a block once, in blocks spread over the matrix (see there).
  *
  * Static inline only; <stdint.h> and <stddef.h>. SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef GPU_COOPMAT_H
@@ -75,12 +75,17 @@ static inline int gk_mx_layout_for(size_t n_req, const gk_cm_shape *s, uint32_t 
 }
 
 /* the host check's sample positions for a matrix-unit result: i = 0 .. bm*bn-1 gives a (row, col) inside side x side whose
-   (row % bm, col % bn) is position i of the block, in a block that moves around the matrix with i
-   (row = i / bn + bm * ((i * 7) % (side / bm)), col = i % bn + bn * ((i * 13) % (side / bn))). So every position of a block is
-   checked once (4096 sums for a 64 x 64 block: cheap even at 8192), and a fault tied to one place in the tile pattern cannot pass */
+   (row % bm, col % bn) is position i of the block, in a block that moves around the matrix with i. With Sr = side / bm and
+   Sc = side / bn: row = i / bn + bm * ((7 i) % Sr), col = i % bn + bn * ((13 i + i / Sc) % Sc). So every position of a block is
+   checked once (4096 sums for a 64 x 64 block: cheap even at 8192), and a fault tied to one place in the block cannot pass.
+   The "+ i / Sc" keeps the block row and the block column independent (without it both repeat every Sc steps and only Sc
+   blocks are visited). Writing i = q Sc + r when Sr = Sc = S: the block row is 7 r mod S, the block column (13 r + q) mod S,
+   so when 7 does not divide S the samples fall in min(S x S, bm x bn) different blocks: all 256 at 1024 and 4096 (each sample
+   its own block) at 8192 for 16 x 16 x 16, all 16 at 128 for 8 x 8 x 8 (tests/gpu_coopmat_unit.c checks these). */
 static inline void gk_mx_check_pos(const gk_mx_layout *L, uint32_t i, uint32_t *row, uint32_t *col)
 {
-    uint64_t br = ((uint64_t)i * 7) % (L->side / L->bm), bc = ((uint64_t)i * 13) % (L->side / L->bn);
+    uint64_t sr = L->side / L->bm, sc = L->side / L->bn;
+    uint64_t br = ((uint64_t)i * 7) % sr, bc = ((uint64_t)i * 13 + i / sc) % sc;
     *row = i / L->bn + L->bm * (uint32_t)br;
     *col = i % L->bn + L->bn * (uint32_t)bc;
 }

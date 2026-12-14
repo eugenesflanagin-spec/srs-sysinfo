@@ -42,8 +42,8 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   Vulkan layer and the new row: `gk_cm_pick` chooses the shape (FP16 inputs, FP32 sums, subgroup scope, not saturating, tiles
   of 8 or 16, K of 8, 16 or 32; 16 x 16 x 16 first, otherwise the biggest), `gk_mx_layout_for` gives the block (2 x 2 subgroups
   with 2 x 2 tiles each, 64 x 64 at 16 x 16 x 16), the side that runs (rounded down to a multiple of 64, at least 64), the grid
-  and the workgroup size, `gk_mx_check_pos` lists the host check's sample positions (every position of a block once, blocks
-  spread over the matrix) and `gk_half_to_d` converts FP16 bits exactly. `tests/gpu_coopmat_unit.c` (59 checks) covers RADV's real
+  and the workgroup size, `gk_mx_check_pos` lists the host check's sample positions (every position of a block once, in many
+  different blocks spread over the matrix) and `gk_half_to_d` converts FP16 bits exactly. `tests/gpu_coopmat_unit.c` (62 checks) covers RADV's real
   shape list, lavapipe's, an NVIDIA-style list, six "no shape" cases, the layouts at 16 x 16 x 16 (subgroup 32 and 64), 8 x 8 x 8
   and 16 x 8 x 16, the size rounding, the refusals, the sample positions and the conversion. It runs first in
   `tests/bench-gpu-test.sh` and in `make test-rocm`, built with the address and undefined-behaviour checkers. This is the only
@@ -125,7 +125,7 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
 - `tools/vk-isa-dump.c`: builds without warnings; under the drm-shim the old dump (`fma16 fma16s fma32`) gives the same
   counts as in 4.1, a missing or wrong `--spec` L stops before building, and the tool still refuses to start without the
   drm-shim.
-- `tests/gpu_coopmat_unit.c`: 59 checks, all ok (also run by `tests/bench-gpu-test.sh`, and by `make test-rocm`).
+- `tests/gpu_coopmat_unit.c`: 62 checks, all ok (also run by `tests/bench-gpu-test.sh`, and by `make test-rocm`).
 - `tests/bench-gpu-test.sh`, new mode `vkcoopmat`, nine checks, all ok: on lavapipe the layer switches cooperative
   matrices on with the 8 x 8 x 8 shape and subgroups of 8; opened without `want_mx`, the matrix-unit request says "SRS's
   matrix-unit kernel runs only in GPU Compute"; each of the five test switches turns them off with its own reason (with
@@ -149,3 +149,12 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   without the layer); 112 ok, 0 failed. Small safety fixes: `gemm16mx.comp` writes nothing unless the workgroup has
   exactly 4 subgroups (a wrong result, never a write out of bounds), a matrix-unit request for anything but a matrix
   multiply says why, and `vk-isa-dump` refuses `gemm16mx` without `--coopmat`.
+
+### Final review of the whole branch
+
+- **The host check's sample blocks are independent now.** `gk_mx_check_pos` moved the block row by 7 i and the block
+  column by 13 i, both modulo side / 64, so the two repeated together and the 4096 samples visited only side / 64 blocks
+  (16 at 1024). The block column is now (13 i + i / S) modulo S (S = side / bn): at 16 x 16 x 16 the samples fall in all
+  256 blocks at 1024 and in 4096 different blocks at 8192 (each sample its own block), at 8 x 8 x 8 in all 16 blocks at
+  128. Each position of a block is still checked exactly once. This ruling replaces the formula written in the plan's
+  task brief. `tests/gpu_coopmat_unit.c` has three new cases that count the blocks (62 checks, all ok).

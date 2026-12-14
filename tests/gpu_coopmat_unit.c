@@ -143,6 +143,29 @@ static void checkpos_case(size_t n, uint32_t m, uint32_t nn, uint32_t k, uint32_
     free(seen);
 }
 
+/* M-1 (final review): the sample blocks are independent - the block row and the block column do not repeat together, so the
+   bm x bn samples fall in many blocks, not just side / bm of them. Expected (gpu_coopmat.h: with S = side / bm = side / bn and
+   7 not dividing S, min(S x S, bm x bn) blocks): 16 x 16 x 16 at 1024 = all 256 blocks, at 8192 = 4096 (each sample its own block);
+   8 x 8 x 8 at 128 = all 16 blocks. The old formula reached only S: 16, 128 and 4 */
+static void checkpos_blocks_case(size_t n, uint32_t m, uint32_t nn, uint32_t k, uint32_t sg, uint32_t want)
+{
+    uint32_t i, row, col, cnt, sr, sc, d = 0;
+    unsigned char *seen;
+    if (lay(n, m, nn, k, sg, sg, 1024)) { CHECK(0, "checkpos_blocks: no layout for %zu %ux%ux%u", n, m, nn, k); return; }
+    cnt = L.bm * L.bn;
+    sr = L.side / L.bm;
+    sc = L.side / L.bn;
+    seen = calloc((size_t)sr * sc, 1);
+    for (i = 0; i < cnt; i++) {
+        gk_mx_check_pos(&L, i, &row, &col);
+        if (row >= L.side || col >= L.side) continue;   /* (checkpos_cover counts these) */
+        if (!seen[(size_t)(row / L.bm) * sc + col / L.bn]) { seen[(size_t)(row / L.bm) * sc + col / L.bn] = 1; d++; }
+    }
+    CHECK(d == want && d > sr, "checkpos_blocks %ux%ux%u at %zu: %u different blocks of %u x %u, want %u (more than side / bm = %u)",
+          m, nn, k, n, d, sr, sc, want, sr);
+    free(seen);
+}
+
 static void half_cases(void)
 {
     puts("== half");
@@ -180,6 +203,9 @@ int main(void)
     checkpos_case(64, 8, 8, 8, 8);
     checkpos_case(128, 8, 8, 8, 8);
     checkpos_case(1024, 16, 8, 16, 32);
+    checkpos_blocks_case(1024, 16, 16, 16, 32, 256);
+    checkpos_blocks_case(8192, 16, 16, 16, 32, 4096);
+    checkpos_blocks_case(128, 8, 8, 8, 8, 16);
     half_cases();
     if (fails) { printf("gpu-coopmat-unit: %d of %d checks FAILED\n", fails, checks); return 1; }
     printf("gpu-coopmat-unit: all %d checks passed\n", checks);

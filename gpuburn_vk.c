@@ -293,8 +293,8 @@ static int prep_gemm(gb_ctx *c, int prec, int variant, size_t n, double *work, u
             for (q = 0; q < n; q++)
                 if (mget(c->rb.map, rows[rr] * n + q, es) != host_sum(c, rows[rr], q)) c->prep_wrong++;
     }
-    if (mx) {   /* 4.2: every position of a block once (gk_mx_check_pos: bm x bn sums, in blocks spread over the matrix), so a fault tied to
-                   one place in the tile pattern - which first runs on the real card - is a wrong result, not a speed */
+    if (mx) {   /* 4.2: every position of a block once (gk_mx_check_pos: bm x bn sums, in blocks spread over the matrix, the block row and
+                   column independent), so a fault tied to one place in the block - which first runs on the real card - is a wrong result, not a speed */
         uint32_t i, r, q;
         for (i = 0; i < L.bm * L.bn; i++) {
             gk_mx_check_pos(&L, i, &r, &q);

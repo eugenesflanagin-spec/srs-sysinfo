@@ -52,7 +52,7 @@ in, FP32 sums), 128 threads per workgroup in subgroups of 32".
   at the end of each column's `large N:` part; 0 where the row is not available.
 - For developers: `tests/coopmat-probe-test.sh` (the cooperative-matrix toolchain gate on lavapipe, also under the
   Khronos validation layer when it is installed; in `make test-bench`); `gpu_coopmat.h` (shape choice, block layout,
-  check positions, FP16 to double) and its unit test `tests/gpu_coopmat_unit.c` (59 checks, the only automated cover of
+  check positions, FP16 to double) and its unit test `tests/gpu_coopmat_unit.c` (62 checks, the only automated cover of
   the 16 x 16 x 16 path, also in `make test-rocm`); the shader `shaders/gpu/gemm16mx.comp`; `tools/vk-isa-dump` gains
   `--coopmat` (creates the device with cooperative matrices, lists the driver's shapes, pins the subgroup size like SRS,
   counts the `v_wmma_*` instructions), `--spv FILE NAME` and `--spec M,N,K,L`; test switches `SRS_TEST_VK_COOPMAT` and
