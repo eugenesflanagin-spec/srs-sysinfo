@@ -20,7 +20,7 @@ ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
 cd "$(dirname "$0")/.." || exit 2
 SAN=
-[ "${SANITIZE:-0}" = 1 ] && SAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+if [ "${SANITIZE:-0}" = 1 ] || [ -n "${ASAN_OPTIONS:-}" ] || [[ "${1:-}" == */asan/* ]]; then SAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined"; fi
 echo "== build"
 # shellcheck disable=SC2086
 if gcc -std=c11 -Wall -Wextra -Werror -O1 -D_DEFAULT_SOURCE -I. $SAN -o "$TMP/thp_unit" tests/thp_info_unit.c thp_info.c -lm 2>"$TMP/cc.err"; then

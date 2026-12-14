@@ -199,8 +199,8 @@ static int t_vma(void)
     a = (char *)(((unsigned long)m + two - 1) & ~(unsigned long)(two - 1));
     madvise(a, two, MADV_HUGEPAGE);
     for (i = 0; i < two; i += 4096) a[i] = 1;
-    /* the mapping may have been merged with its neighbour; -1 (not found) is then also fine */
-    CHECK("t_vma >= -1", thp_vma_huge_kb(m) >= -1);
+    /* madvise on [a, a + 2 MiB) splits a mapping that starts at a; its value is the host's, so only >= 0 is asserted */
+    CHECK("t_vma found", thp_vma_huge_kb(a) >= 0);
     munmap(m, len + two);
     return 0;
 }
