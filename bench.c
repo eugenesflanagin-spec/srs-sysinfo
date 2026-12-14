@@ -878,8 +878,9 @@ static void lat_fn(srs_out *o, void *c)
     so_par(o);
     lat_huge_notes(o, x, ok);
     if (tlb)
-        so_note(o, "TLB-bound (page walks): the block fits in the cache, but on 4 KiB pages the CPU must look up page addresses it "
-                   "cannot keep in its address cache (the TLB); on 2 MiB pages it can. The extra time is those look-ups, not a slow cache.");
+        so_note(o, "TLB-bound (page walks): the block fits in the cache, but on 4 KiB pages the CPU must look up many page addresses it "
+                   "cannot all keep in its address cache (the TLB), and the scattered small pages may not all fit in the cache at once; "
+                   "on 2 MiB pages both go away. The extra time comes from the small pages, not a slow cache.");
     {
         char a[32], b2[32], c3[32], line[256];
         fmt_bytes((double)csz[1], a, sizeof a); fmt_bytes((double)csz[2], b2, sizeof b2); fmt_bytes((double)csz[3], c3, sizeof c3);

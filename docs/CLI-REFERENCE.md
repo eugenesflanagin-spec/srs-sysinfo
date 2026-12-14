@@ -2533,11 +2533,14 @@ sysreport-search latency [--max MB] [--yes]
 4.2 the walk runs twice, on 4 KiB pages and then on 2 MiB pages, one buffer at a time: it uses that
 much memory at a time (rounded up to whole 2 MiB) and one CPU thread, for about 6 seconds at the
 default. **Asks first**; `--yes` starts at once. Prints a table - `Block`, `4 KiB pages` and
-`2 MiB pages` (nanoseconds per read; `not run` when transparent huge pages are switched off or a
-block was not measured) and `Level` (the cache level, with `, TLB-bound (page walks)` added when a
+`2 MiB pages` (nanoseconds per read; `not run` when transparent huge pages are switched off, when
+SRS could not read whether they are on, when it could not get the memory for that pass, or for a
+block a Stop left out) and `Level` (the cache level, with `, TLB-bound (page walks)` added when a
 block that fits a cache is at least 1.3 times and 1 ns slower on 4 KiB pages, and at least 90 % of
-the 2 MiB buffer was on huge pages) - then notes: how many 2 MiB blocks really were huge pages, why
-when few were, what TLB-bound means, and the cache sizes. SRS changes no huge-page setting. The 4 KiB
+the 2 MiB buffer was on huge pages) - then notes: how many 2 MiB blocks really were huge pages (or
+that `/proc/self/smaps` could not be read, and then no block is called TLB-bound), why when few
+were, what TLB-bound means (the small pages' cost: address look-ups, and scattered pages that do
+not all fit in the cache), and the cache sizes. SRS changes no huge-page setting. The 4 KiB
 column is always on 4 KiB pages since 4.2, so it can be higher than older results on a PC with
 transparent huge pages set to `always`. See [tools.md](SECTIONS/tools.md#memory-latency).
 

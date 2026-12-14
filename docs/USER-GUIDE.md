@@ -2622,16 +2622,21 @@ level) and a graph with two lines (blue 4 KiB pages, orange 2 MiB pages). When l
 **Why two page sizes (4.2).** Programs use memory addresses, and the CPU must turn each one into
 the place in RAM where the data is. Linux hands out memory in pages, normally 4 KiB each, and the
 CPU keeps the newest page addresses in a small address cache, the **TLB** (translation lookaside
-buffer). When a block spans more pages than the TLB holds, the CPU has to look addresses up in
-the page tables in memory first (a **page walk**), and each read waits for that. On 2 MiB pages one
-TLB entry covers 512 times as much memory, so far fewer look-ups are needed. The difference
-between the two columns is what those look-ups cost.
+buffer). The TLB has a small fast part and a bigger, slower one, together a few thousand pages.
+When a block spans more pages than the fast part holds, reads wait for the slower part; when a page
+is in neither, the CPU first looks its address up in the page tables in memory (a **page walk**).
+On 2 MiB pages one TLB entry covers 512 times as much memory, so far fewer look-ups are needed.
+Small pages have a second cost: the cache files data by its place in RAM, and 4 KiB pages lie
+scattered there, so some of them compete for the same spots in the cache and a block about the
+size of the cache may not all fit at once. A 2 MiB page is one unbroken piece, so this goes away
+too. The difference between the two columns is what the small pages cost.
 
 **TLB-bound (page walks).** When a block fits in a cache but reads at least 1.3 times as long on
 4 KiB pages as on 2 MiB pages (and at least 1 ns longer), the Level column says, for example,
 `L3, TLB-bound (page walks)`, and a note below the table explains it. The cache is not slow: the
-extra time is the address look-ups. Blocks in a large L2 or L3 show it most, because they span
-more pages than the TLB holds. SRS says this only when at least 90 % of the 2 MiB pass's
+extra time comes from the small pages (the address look-ups, and scattered pages that do not all
+fit in the cache at once). Blocks in a large L2 or L3 show it most: they span many pages, and near
+the cache's size the scattered pages crowd each other out. SRS says this only when at least 90 % of the 2 MiB pass's
 memory really was on 2 MiB pages.
 
 **When the 2 MiB column cannot help.** Linux gives out 2 MiB pages (*transparent huge pages*)

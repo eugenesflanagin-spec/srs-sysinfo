@@ -491,8 +491,8 @@ fast (inside each die) and two slow (between the dies).
 **In plain words.** It measures how long the CPU waits for one piece of data, using blocks of memory
 that get bigger and bigger. Small blocks fit in the fast caches. Big blocks have to come from RAM.
 The jumps in the result show where each cache ends. Since 4.2 every block is measured twice: on
-ordinary 4 KiB memory pages and on 2 MiB pages. The difference shows what the CPU's address
-look-ups cost (the TLB, see below).
+ordinary 4 KiB memory pages and on 2 MiB pages. The difference shows what small pages cost: the
+CPU's address look-ups (the TLB, see below) and scattered pages that do not all fit in the cache.
 
 **What you see.**
 
@@ -500,24 +500,30 @@ look-ups cost (the TLB, see below).
 |---|---|---|
 | Block | Size of the memory block tested: 4KB, 8KB, 16KB, ... doubling up to the largest size (default 256MB; 1-4096 MB in the GUI and on the command line). | Each size lands in a different cache level. |
 | 4 KiB pages | Average time for one load on ordinary 4 KiB memory pages, in nanoseconds. Best of 5 passes of 2 million loads. Since 4.2 always 4 KiB pages (SRS asks Linux not to use huge pages here). | Lower is faster. 4 KiB is the ordinary page size. |
-| 2 MiB pages | The same blocks on 2 MiB pages (transparent huge pages), measured after the 4 KiB pass. "not run" when transparent huge pages are switched off, or for blocks a Stop left out. | The gap to the 4 KiB column is the time spent on address look-ups. |
+| 2 MiB pages | The same blocks on 2 MiB pages (transparent huge pages), measured after the 4 KiB pass. "not run" when transparent huge pages are switched off, when SRS could not read whether they are on, when SRS could not get the memory for this pass, or for blocks a Stop left out. | The gap to the 4 KiB column is what the small pages cost. |
 | Level | L1, L2, L3 or DRAM - a rough label for where a block of that size usually lives. With ", TLB-bound (page walks)" added (for example "L3, TLB-bound (page walks)") when the block fits in that cache but is much slower on 4 KiB pages (rule below). | Helps you read the table. |
 
 Notes under the table, in this order:
 - **2 MiB pages: H of B 2 MiB blocks of the X buffer were huge pages** (AnonHugePages in
   `/proc/self/smaps`). Or "not run", with the reason: transparent huge pages switched off
-  (`enabled=never`; SRS changes no setting), the setting could not be read, or the run was stopped first.
+  (`enabled=never`; SRS changes no setting), the setting could not be read, SRS could not get the
+  memory for the 2 MiB pass, or the run was stopped first. When the pass ran but `/proc/self/smaps`
+  could not be read, the note says SRS could not tell how much was on huge pages, and no block is
+  called TLB-bound.
 - When fewer than 90 % were huge pages: the 2 MiB column ran partly or wholly on 4 KiB pages too, and no
   block is called TLB-bound. When fewer than a quarter were, the likely reason follows, in the same
   words as [OS Latency](#os-latency-benchmark) (for example "Few 2 MiB blocks were truly free").
 - When a block is TLB-bound: what that means - the block fits in the cache, but on 4 KiB pages the
-  CPU must look up page addresses it cannot keep in its address cache (the TLB); on 2 MiB pages it
-  can. The extra time is those look-ups, not a slow cache.
+  CPU must look up many page addresses it cannot all keep in its address cache (the TLB), and the
+  scattered small pages may not all fit in the cache at once; on 2 MiB pages both go away. The extra
+  time comes from the small pages, not a slow cache.
 - The cache sizes used for the Level column (below).
 
 **The TLB-bound rule.** A block is TLB-bound when it fits in L1, L2 or L3, at least 90 % of the 2 MiB
 pass's memory was on huge pages, the 4 KiB time is at least 1.3 times the 2 MiB time, and at least
-1.0 ns longer. A block in RAM (DRAM) is never labelled: there, page walks and RAM waits mix.
+1.0 ns longer. A block in RAM (DRAM) is never labelled: there, page walks and RAM waits mix. The
+label names the TLB because that is the usual cause; for a block about the size of the cache, part
+of the gap can also be scattered 4 KiB pages crowding each other in the cache.
 
 The last line names the cache sizes used for the Level column, read from
 `/sys/devices/system/cpu/cpu0/cache` (for example "L1d 32KB, L2 1MB, L3 96MB"): a block is labelled
@@ -555,7 +561,7 @@ the 2 MiB pages column; the 4 KiB pages column can be higher for the larger bloc
   L3. A block bigger than one CCD's L3 goes to DRAM, not to the other die's cache.
 - A Level cell says **TLB-bound (page walks)**: that block fits in a cache (usually L2 or L3), but
   on 4 KiB pages it is much slower than on 2 MiB pages. The cache is not slow; the time goes on
-  address look-ups. Programs on huge pages (some databases and virtual machines ask for them; with
+  the small pages (address look-ups, and scattered pages that do not all fit in the cache). Programs on huge pages (some databases and virtual machines ask for them; with
   transparent huge pages set to `always`, any program can get them) avoid most of it.
 - The note says few 2 MiB blocks were huge pages: free memory was in small pieces at that moment
   (see its reason). Not a fault. The 2 MiB column then shows little or no gain.
@@ -577,7 +583,9 @@ programs that jump around in memory, such as games and databases. Every read als
 address in RAM. The CPU keeps recent ones in the TLB (translation lookaside buffer): a small fast
 part and a bigger, slower one, together a few thousand pages - some MB of memory on 4 KiB pages,
 some GB on 2 MiB pages. Each step out of the fast part costs time, and a read whose page is in
-neither part first waits for a page walk (a look-up in the page tables in memory).
+neither part first waits for a page walk (a look-up in the page tables in memory). Small pages also
+lie scattered in RAM, and the cache files data by its place in RAM, so some 4 KiB pages compete for
+the same spots in the cache; a 2 MiB page is one unbroken piece.
 
 ---
 ## Cache & Memory Benchmark  
