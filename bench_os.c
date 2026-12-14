@@ -18,6 +18,7 @@
 #define _GNU_SOURCE
 #include "bench.h"
 #include "bench_os.h"
+#include "thp_info.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -733,29 +734,6 @@ static void t_timer(octx *x)
 /* ======================================================================
  * 6. memory: first-touch page faults, mmap / munmap
  * ====================================================================== */
-/* AnonHugePages (kB) of the mapping that starts at addr, from /proc/self/smaps; -1 = not found.
-   A mapping's header line starts with its hex address; its field lines ("AnonHugePages:") with a capital. */
-static long vma_huge_kb(void *addr)
-{
-    FILE *f = fopen("/proc/self/smaps", "r");
-    char l[512], want[32];
-    int in = 0;
-    long kb = -1;
-    size_t wl;
-    if (!f) return -1;
-    snprintf(want, sizeof want, "%lx-", (unsigned long)(uintptr_t)addr);
-    wl = strlen(want);
-    while (fgets(l, sizeof l, f)) {
-        int header = (l[0] >= '0' && l[0] <= '9') || (l[0] >= 'a' && l[0] <= 'f');
-        if (header) {
-            if (in) break;
-            in = !strncmp(l, want, wl);
-        } else if (in && !strncmp(l, "AnonHugePages:", 14)) { kb = atol(l + 14); break; }
-    }
-    fclose(f);
-    return kb;
-}
-
 static void t_memory(octx *x)
 {
     long n = scaled(x, 1, 50), i, got = 0;
@@ -801,7 +779,7 @@ static void t_memory(octx *x)
                 x->s[got++] = (double)(now_ns() - t0);
                 faults++;
             }
-            if ((kb = vma_huge_kb(p)) > 0) huge_kb += kb;
+            if ((kb = thp_vma_huge_kb(p)) > 0) huge_kb += kb;
             munmap(raw, len);
         }
         if (stopped(x)) { unpin(x); return; }

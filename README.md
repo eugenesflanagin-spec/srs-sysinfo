@@ -936,6 +936,7 @@ window page has two entries with the same Alt+letter.
 | `tests/release-info-test.sh` | the release workflow's first check (`packaging/release-info.sh`): release notes too long, a changelog heading that still says "unreleased" |
 | `bench_work.c` | Everyday Work benchmark (compression via dlopen, sorting, checksums, text, interpreter) |
 | `bench_os.c` | OS Latency benchmark (system calls, context switches, wake-ups, timers, page faults, file metadata) |
+| `thp_info.c`, `thp_info.h`, `tests/thp_info_unit.c`, `tests/thp-info-test.sh` | (4.2) reads and explains huge pages for OS Latency and Memory Latency; only reads. The test (`make test-bench`, and `make test-asan` under AddressSanitizer + UBSan) checks the parsers, the sentences and the `SRS_TEST_THP_DIR` made-up-files hook |
 | `bench_pi.c`, `bench_crypto.c`, `bench_prime.c` | SRS Pi (big numbers, NTT, Chudnovsky / AGM), AES-128 / SHA-256, prime sieve |
 | `tests/bench-test.sh` | correctness tests for SRS Pi, Crypto and Prime Sieve (short runs) |
 | `tests/bench-compute-test.sh` | CPU Compute self-test on every code path, spoilt-result detection, Stop, CLI |
