@@ -6,11 +6,12 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   (`tests/coopmat_probe.comp`) and a stand-alone program (`tests/coopmat_probe.c`) and runs the multiply on lavapipe
   only. The shader follows SRS's own rules: the Vulkan 1.1 target, the tile shape and workgroup size as specialization
   constants, the full-subgroups flag, a 2-D dispatch, FP32 sums turned into FP16 outside the cooperative matrix (no FP16
-  accumulator type is used anywhere, because RADV may not offer one), and the 0 / 1 input pattern of `gpu_fill.h`. Every
-  element of the result is checked against a host sum; a deliberately spoiled value must be caught. The test also checks
-  that lavapipe lists the 8 x 8 x 8 FP16 shape, runs at 64 x 64 and 128 x 128, and, when the Khronos validation layer is
-  installed, that the run has no validation errors. If a Mesa update ever drops the extension from lavapipe, this test
-  fails with a clear message instead of the later tests failing in confusing ways. Added to `BENCHTESTS`.
+  accumulator type is used anywhere: FP32 sums by choice, exact and the same as the vendor-library row, and a driver need
+  not offer FP16 sums), and the 0 / 1 input pattern of `gpu_fill.h`. Every element of the result is checked against a
+  host sum; a deliberately spoiled value must be caught. The test also checks that lavapipe lists the 8 x 8 x 8 FP16
+  shape, runs at 64 x 64 and 128 x 128, and, when the Khronos validation layer is installed, that the run has no
+  validation errors. If a Mesa update ever drops the extension from lavapipe, this test fails with a clear message
+  instead of the later tests failing in confusing ways. Added to `BENCHTESTS`.
 - The probe prints a `PIN|0 or 1|sg=N` line: whether the subgroup size was pinned (with the required-subgroup-size
   structure, which needs the subgroup-size-control feature switched on) and the size it ran at. The Vulkan layer uses the
   same rule.
@@ -88,8 +89,9 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   assumes. Each pass of the k loop copies 32 values of k into shared memory (the block's rows of A and the block's columns
   of B, 16 bytes per load, rows padded by 16 bytes), then runs 32 / K steps of four multiply-adds per subgroup. The sums are
   FP32; each finished tile goes through shared memory and every lane turns its share into FP16, so no FP16 accumulator is
-  needed (RADV offers none). The tile shape and the workgroup size are specialization constants 0..3; the shared arrays
-  have fixed maximum sizes (13,824 bytes). `shaders/gpu/build.sh` builds it as the 17th shader.
+  needed (FP32 sums by choice: exact, the same as the vendor-library row; a driver need not offer FP16 sums, though RADV
+  does: `16|16|16|0|0|0|0|3|0` in the list above). The tile shape and the workgroup size are specialization constants
+  0..3; the shared arrays have fixed maximum sizes (13,824 bytes). `shaders/gpu/build.sh` builds it as the 17th shader.
 - **Vulkan back end: `GV_OWN_MX`.** `gpuburn_vk.c` prepares SRS's own kernel for an FP16 matrix multiply: FP16 buffers,
   the shape and block layout from `gpu_coopmat.h`, the full-subgroups flag and the pinned subgroup size, and a 2-D grid
   from the layout (the other GEMM kernels now keep their grid in the same place). The side is rounded down to a multiple
@@ -158,3 +160,19 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   256 blocks at 1024 and in 4096 different blocks at 8192 (each sample its own block), at 8 x 8 x 8 in all 16 blocks at
   128. Each position of a block is still checked exactly once. This ruling replaces the formula written in the plan's
   task brief. `tests/gpu_coopmat_unit.c` has three new cases that count the blocks (62 checks, all ok).
+- **SRS's own checks ran against RADV, offline.** The RADV gates above used `vk-isa-dump`'s own device set-up, so the
+  code that decides whether the row runs (`gpu_vk.c` `cm_check` inside `gvk_open_ex(..., GVK_OPEN_COOPMAT, ...)`) had
+  never seen RADV. `tools/vk-isa-dump` has a new mode for that, `--srs-gate` (now built with `gpu_vk.c`): it opens the
+  device exactly as GPU Compute does, prints SRS's decision and closes it again; no pipeline, no GPU memory, nothing
+  recorded or submitted. It still refuses to start without the drm-shim. Under the drm-shim (`AMDGPU_GPU_ID=gfx1201`,
+  inside the no-GPU sandbox; the output is not part of the repository) it printed:
+  - `GVK|coopmat=1|16x16x16|sg=32|why=`
+  - `GVKDEV|AMD Radeon RX 9070 XT (RADV GFX1201)|pin=32|sg_max=32|max_local=1024|local=128`
+
+  That is cooperative matrices on, the 16 x 16 x 16 FP16 -> FP32 shape, the subgroup size pinned to 32 and 128 threads
+  per workgroup, the same numbers the kernel dump was built with. Under the Khronos validation layer (the loader's log
+  shows it inserted for the instance and the device) the same two lines, and no validation message at device creation.
+- **The workgroup limit counts the x size too.** The largest workgroup the layout may use is now the smaller of
+  `maxComputeWorkGroupInvocations` and `maxComputeWorkGroupSize[0]` (the kernel's workgroup is one-dimensional). On
+  RADV (the line above, `max_local=1024`) and on lavapipe (1024 and 1024) nothing changes. The layout check of
+  `gpu_vk.c` covers both fields.

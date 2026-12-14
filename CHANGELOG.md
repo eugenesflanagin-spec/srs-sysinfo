@@ -21,9 +21,11 @@ driver (lavapipe) and on a fake GPU runtime, with the real graphics card hidden 
 Radeon RX 9070 XT (gfx1201) under Mesa's drm-shim, which stands in for the card, with no card used. RADV offers 16 x 16 x
 16 FP16 -> FP32 among its 20 shapes; SRS pinned the subgroup size to 32 and RADV built the kernel at 32; its final machine
 code has eight `v_wmma_f32_16x16x16_f16` (matrix-unit) instructions, 120 vector registers, no spills and 14,336 bytes of
-shared memory. The block layout and the check positions of that path are covered by a unit test. **Not run yet:** the
-kernel on a real card, a step for the owner. There the how-it-ran line is expected to read "tiles of 16 x 16 x 16 (FP16
-in, FP32 sums), 128 threads per workgroup in subgroups of 32".
+shared memory. SRS's own device checks (the code that decides whether the row runs) also ran against RADV under the
+drm-shim: cooperative matrices on, 16 x 16 x 16, subgroups of 32, 128 threads per workgroup. The block layout and the
+check positions of that path are covered by a unit test. **Not run yet:** the kernel on a real card, a step for the
+owner. There the how-it-ran line is expected to read "tiles of 16 x 16 x 16 (FP16 in, FP32 sums), 128 threads per
+workgroup in subgroups of 32".
 
 #### Added
 
@@ -55,8 +57,9 @@ in, FP32 sums), 128 threads per workgroup in subgroups of 32".
   check positions, FP16 to double) and its unit test `tests/gpu_coopmat_unit.c` (62 checks, the only automated cover of
   the 16 x 16 x 16 path, also in `make test-rocm`); the shader `shaders/gpu/gemm16mx.comp`; `tools/vk-isa-dump` gains
   `--coopmat` (creates the device with cooperative matrices, lists the driver's shapes, pins the subgroup size like SRS,
-  counts the `v_wmma_*` instructions), `--spv FILE NAME` and `--spec M,N,K,L`; test switches `SRS_TEST_VK_COOPMAT` and
-  `SRS_TEST_VK_MX_WRONG` (only with `SRS_TESTING=1` on a software renderer).
+  counts the `v_wmma_*` instructions), `--spv FILE NAME`, `--spec M,N,K,L` and `--srs-gate` (opens the device the way
+  GPU Compute does, with SRS's own checks from `gpu_vk.c`, prints the outcome and closes it); test switches
+  `SRS_TEST_VK_COOPMAT` and `SRS_TEST_VK_MX_WRONG` (only with `SRS_TESTING=1` on a software renderer).
 
 #### Changed
 

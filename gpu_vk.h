@@ -296,7 +296,7 @@ typedef struct gvk_dev {
     /* 4.2: SRS's matrix-unit kernel (GV_OWN_MX), only when opened with GVK_OPEN_COOPMAT (GPU Compute) */
     int coopmat;              /* 4.2: cooperative matrices enabled and a shape chosen (cm, mx_sg, mx_sg_max, mx_max_local below) */
     gk_cm_shape cm;           /* the chosen shape */
-    uint32_t mx_sg, mx_sg_max, mx_max_local;   /* the subgroup size the kernel runs at, the size local must be a multiple of, maxComputeWorkGroupInvocations */
+    uint32_t mx_sg, mx_sg_max, mx_max_local;   /* the subgroup size the kernel runs at, the size local must be a multiple of, the smaller of maxComputeWorkGroupInvocations and maxComputeWorkGroupSize[0] */
     uint32_t mx_pin;          /* != 0: mx_sg is pinned (requiredSubgroupSize = minSubgroupSize, Task 1's rule); then mx_sg_max == mx_sg */
     char cm_why[200];         /* coopmat == 0: why (a GB_OWNMX_NA_* text; GB_OWNMX_NA_NOT_ASKED when opened without GVK_OPEN_COOPMAT); "" when coopmat == 1 */
 } gvk_dev;

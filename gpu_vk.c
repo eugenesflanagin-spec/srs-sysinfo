@@ -499,7 +499,9 @@ static int cm_check(gvk_dev *g, const vki_ExtensionProperties *ext, uint32_t ne,
         sg = (uint32_t)g->info.subgroup;
         sg_max = g->info.sg_max > 0 ? (uint32_t)g->info.sg_max : sg;
     }
+    /* the workgroup is one-dimensional (local_size_x_id = 3): its size must fit both the invocation limit and the x limit */
     max_local = pp->limits.maxComputeWorkGroupInvocations;
+    if (pp->limits.maxComputeWorkGroupSize[0] < max_local) max_local = pp->limits.maxComputeWorkGroupSize[0];
     if (gk_mx_layout_for(1024, &list[k], sg, sg_max, max_local, &lay)) {
         snprintf(g->cm_why, sizeof g->cm_why, "%s", GB_OWNMX_NA_LAYOUT);
         return -1;
@@ -967,6 +969,8 @@ SAME(vki_InstanceCreateInfo, VkInstanceCreateInfo); OFF(vki_InstanceCreateInfo, 
 SAME(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits);
 OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, maxStorageBufferRange);
 OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, maxComputeWorkGroupCount);
+OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, maxComputeWorkGroupInvocations);
+OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, maxComputeWorkGroupSize);
 OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, minMemoryMapAlignment);
 OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, timestampComputeAndGraphics);
 OFF(vki_PhysicalDeviceLimits, VkPhysicalDeviceLimits, timestampPeriod);

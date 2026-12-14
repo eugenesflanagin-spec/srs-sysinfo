@@ -2,9 +2,9 @@
  * Pipeline-only: it creates a Vulkan instance and device, builds the compute pipelines from bench_gpu_spv.inc (or from a
  * SPIR-V file) and reads the driver's own disassembly through VK_KHR_pipeline_executable_properties. It never asks for a
  * queue, never records or submits a command buffer and never allocates GPU memory, so no shader ever runs.
- * Not built by the Makefile (a developer tool; it needs the Vulkan headers):
+ * Not built by the Makefile (a developer tool; it needs the Vulkan headers; gpu_vk.c is SRS's own Vulkan layer, for --srs-gate):
  *
- *   cc -std=c11 -O1 -Wall -Wextra -I. -o vk-isa-dump tools/vk-isa-dump.c -ldl
+ *   cc -std=c11 -O1 -Wall -Wextra -I. -o vk-isa-dump tools/vk-isa-dump.c gpu_vk.c -ldl -pthread
  *
  * Safe way (no graphics card involved; how SRS 4.1 decided whether "FP16, one value at a time" is shown), with Mesa's
  * AMDGPU drm-shim (Mesa built with -Dtools=drm-shim; it fakes the amdgpu kernel driver, its command submission does nothing):
@@ -34,6 +34,13 @@
  *   examples (the 4.2 RADV gates):  ./vk-isa-dump --coopmat --spv probe.spv probe --spec 16,16,16,128
  *                                   ./vk-isa-dump --coopmat gemm16mx      (SRS's matrix-unit kernel, shape and L as SRS picks them)
  *   gemm16mx is refused without --coopmat (it needs the cooperative-matrix device set-up).
+ *   --srs-gate        (final review of 4.2 part B) instead of dumping anything, open the device exactly as SRS's GPU Compute
+ *                     does - gpu_vk.c gvk_open_ex(..., GVK_OPEN_COOPMAT, ...), so SRS's own checks (cm_check) decide - print
+ *                     GVK|coopmat=C|MxNxK|sg=S|why=REASON and GVKDEV|NAME|pin=P|sg_max=X|max_local=L|local=W (W = the workgroup
+ *                     size SRS's layout gives at 1024, 0 when coopmat=0), then close it. No pipeline, no memory, nothing
+ *                     recorded or submitted (gvk_open_ex does make SRS's empty command pool, descriptor pool and fence).
+ *                     Exit 0 when coopmat=1, 3 when SRS would show "not available". Takes no shaders and no other option
+ *                     except --real-device; the drm-shim rule below applies as always.
  *
  * Output: per shader the driver's executables (subgroup size, statistics, every internal representation it offers - RADV/ACO
  * gives its IR and the disassembly), then one summary line per shader counting the FMA instructions that matter
@@ -53,6 +60,7 @@
 
 #include "bench_gpu_spv.inc"
 #include "gpu_coopmat.h"
+#include "gpu_vk.h"   /* --srs-gate: SRS's own device opening (gvk_open_ex), linked from gpu_vk.c */
 
 #define SH(n) { #n, spv_##n, sizeof spv_##n }
 static const struct { const char *name; const uint32_t *spv; size_t bytes; } shaders[] = {
@@ -103,10 +111,25 @@ static uint32_t *read_spv(const char *file, size_t *bytes)
     return d;
 }
 
+/* --srs-gate: SRS's own decision, on whatever device the loader shows (under the drm-shim: RADV for the faked card) */
+static int srs_gate(void)
+{
+    gvk_dev g;
+    gk_mx_layout lay;
+    char why[256] = "";
+    uint32_t local = 0;
+    if (gvk_open_ex(&g, -1, NULL, 0, GVK_OPEN_COOPMAT, why, sizeof why)) { printf("GVKOPEN|%s\n", why); return 1; }
+    if (g.coopmat && !gk_mx_layout_for(1024, &g.cm, g.mx_sg, g.mx_sg_max, g.mx_max_local, &lay)) local = lay.local;
+    printf("GVK|coopmat=%d|%ux%ux%u|sg=%u|why=%s\n", g.coopmat, g.cm.m, g.cm.n, g.cm.k, g.mx_sg, g.cm_why);
+    printf("GVKDEV|%s|pin=%u|sg_max=%u|max_local=%u|local=%u\n", g.info.name, g.mx_pin, g.mx_sg_max, g.mx_max_local, local);
+    gvk_close(&g);
+    return g.coopmat ? 0 : 3;
+}
+
 int main(int argc, char **argv)
 {
     const char *pre = getenv("LD_PRELOAD");
-    int real = 0, coop = 0, havespec = 0, i, j, rc = 0;
+    int real = 0, coop = 0, havespec = 0, gate = 0, i, j, rc = 0;
     uint32_t spec[4] = { 0 };
     uint32_t pin = 0, sg = 0, sgprop = 0, sgmin = 0, sgmax = 0;
     void *lib;
@@ -117,6 +140,7 @@ int main(int argc, char **argv)
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--real-device")) { real = 1; continue; }
         if (!strcmp(argv[i], "--coopmat")) { coop = 1; continue; }
+        if (!strcmp(argv[i], "--srs-gate")) { gate = 1; continue; }
         if (!strcmp(argv[i], "--spec")) {
             char extra;
             if (i + 1 >= argc || sscanf(argv[i + 1], "%u,%u,%u,%u%c", &spec[0], &spec[1], &spec[2], &spec[3], &extra) != 4) {
@@ -145,8 +169,13 @@ int main(int argc, char **argv)
         job[njob].spv = shaders[j].spv;
         job[njob++].bytes = shaders[j].bytes;
     }
-    if (!njob) {
-        fprintf(stderr, "usage: vk-isa-dump [--real-device] [--coopmat] [--spec M,N,K,L] [--spv FILE NAME]... [SHADER...]  (e.g. fma16 fma16s fma32)\n");
+    if (gate && (njob || coop || havespec)) {
+        fprintf(stderr, "vk-isa-dump: --srs-gate takes no shaders and no other option except --real-device\n");
+        return 2;
+    }
+    if (!njob && !gate) {
+        fprintf(stderr, "usage: vk-isa-dump [--real-device] [--coopmat] [--spec M,N,K,L] [--spv FILE NAME]... [SHADER...]  (e.g. fma16 fma16s fma32)\n"
+                        "       vk-isa-dump [--real-device] --srs-gate   (SRS's own matrix-unit checks: open the device as GPU Compute does, then close it)\n");
         return 2;
     }
     for (j = 0; j < njob && !coop; j++)
@@ -158,6 +187,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "vk-isa-dump: refusing to start without Mesa's drm-shim in LD_PRELOAD (no real card); --real-device overrides\n");
         return 2;
     }
+    if (gate) return srs_gate();
     if (!(lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL)) || !(gipa = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr"))) {
         fprintf(stderr, "vk-isa-dump: no Vulkan loader: %s\n", dlerror());
         return 2;
