@@ -33,6 +33,7 @@
  *
  *   examples (the 4.2 RADV gates):  ./vk-isa-dump --coopmat --spv probe.spv probe --spec 16,16,16,128
  *                                   ./vk-isa-dump --coopmat gemm16mx      (SRS's matrix-unit kernel, shape and L as SRS picks them)
+ *   gemm16mx is refused without --coopmat (it needs the cooperative-matrix device set-up).
  *
  * Output: per shader the driver's executables (subgroup size, statistics, every internal representation it offers - RADV/ACO
  * gives its IR and the disassembly), then one summary line per shader counting the FMA instructions that matter
@@ -148,6 +149,11 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: vk-isa-dump [--real-device] [--coopmat] [--spec M,N,K,L] [--spv FILE NAME]... [SHADER...]  (e.g. fma16 fma16s fma32)\n");
         return 2;
     }
+    for (j = 0; j < njob && !coop; j++)
+        if (job[j].spv == spv_gemm16mx) {   /* cooperative matrices, full subgroups and the spec constants exist only with --coopmat */
+            fprintf(stderr, "vk-isa-dump: gemm16mx is SRS's matrix-unit kernel and needs --coopmat (the device set-up with cooperative matrices)\n");
+            return 2;
+        }
     if (!real && !(pre && strstr(pre, "drm_shim"))) {
         fprintf(stderr, "vk-isa-dump: refusing to start without Mesa's drm-shim in LD_PRELOAD (no real card); --real-device overrides\n");
         return 2;
@@ -268,7 +274,7 @@ int main(int argc, char **argv)
         memset(&f2.features, 0, sizeof f2.features);
         printf("PIN|%u|sg=%u\n", pin, sg);
         if (!havespec) {   /* 4.2 Task 5: what SRS itself builds - gk_cm_pick's shape, a workgroup of GK_MX_SUBGROUPS x the subgroup size */
-            if (pick < 0) { printf("NOSHAPE|the driver lists no shape gk_cm_pick takes (FP16 x FP16 -> FP32, subgroup scope)\n"); return 2; }
+            if (pick < 0) { printf("NOSHAPE|the driver lists no shape gk_cm_pick takes (FP16 x FP16 -> FP32, subgroup scope)\n"); free(gks); return 2; }
             spec[0] = gks[pick].m; spec[1] = gks[pick].n; spec[2] = gks[pick].k; spec[3] = GK_MX_SUBGROUPS * sg;
             havespec = 1;
             printf("SPEC|auto|%u,%u,%u,%u\n", spec[0], spec[1], spec[2], spec[3]);

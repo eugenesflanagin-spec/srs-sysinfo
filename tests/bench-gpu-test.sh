@@ -399,6 +399,11 @@ grep -q "^MXGEMM|fp32|64|prep=1|the matrix-unit rows are FP16 only" <<<"$out" &&
 grep -q '^NOTE|FP16 matrix units: SRS.s own kernel through VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in subgroups of 8$' <<<"$out" && ok "the note names the shape and the workgroup" || bad "note: $(grep NOTE <<<"$out")"
 out=$(SRS_TESTING=1 SRS_TEST_VK_MX_WRONG=1 "$H" vkgemm 2>&1); grep -qE '^MXGEMM\|fp16\|64\|run=0\|wrong=[1-9]' <<<"$out" && ok "a spoiled reference value is counted as wrong (never a speed)" || bad "mx wrong switch: $(grep 'MXGEMM|fp16|64' <<<"$out")"
 out=$(SRS_TESTING=1 SRS_TEST_VK_COOPMAT=noshape "$H" vkgemm 2>&1); grep -q '^MXGEMM|fp16|64|prep=1|the driver offers no FP16 matrix-unit shape' <<<"$out" && ok "no shape: not available with the reason (nothing runs on the vector units)" || bad "mx noshape: $(grep 'MXGEMM|fp16|64' <<<"$out")"
+if ls /usr/share/vulkan/explicit_layer.d/*khronos_validation* >/dev/null 2>&1; then   # R5: the whole vkgemm mode (the device as GPU Compute opens it) under the Khronos layer
+  out=$(SRS_TESTING=1 VK_LOADER_LAYERS_ENABLE='*validation*' "$H" vkgemm 2>&1)
+  grep -q 'Validation Error' <<<"$out" && bad "validation layer: $(grep -m2 'Validation Error' -A2 <<<"$out")" || ok "no validation errors with cooperative matrices on (vkgemm: GEMM, matrix units, the checker's atomics)"
+  grep -qE '^MXGEMM\|fp16\|128\|run=0\|wrong=0\|n=128\|' <<<"$out" || bad "mx 128 under validation: $(grep 'MXGEMM|fp16|128' <<<"$out")"
+else echo "  skip  no Khronos validation layer"; fi
 
 echo "== Vulkan layer: cooperative matrices only when GPU Compute asks (4.2: want_mx, GVK_OPEN_COOPMAT, test switch)"
 out=$(SRS_TESTING=1 "$H" vkcoopmat 2>&1); show "$out"

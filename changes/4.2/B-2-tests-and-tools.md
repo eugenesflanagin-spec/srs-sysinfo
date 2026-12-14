@@ -115,7 +115,8 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   - `SUMMARY gemm16mx: wmma=8`: eight `v_wmma_f32_16x16x16_f16` in the final assembly, all inside the k loop (two
     steps of k per pass, four multiply-adds each);
   - 120 VGPRs, 108 SGPRs, no spilled VGPRs or SGPRs, no scratch, 14,336 bytes of LDS (the shader declares 13,824, NIR's
-    `shared_size`; the driver rounds it up), 500 instructions.
+    `shared_size`; the driver rounds it up), 504 instructions (500 before the
+    subgroup-count guard below; the other numbers are unchanged).
 
 ### Tests
 
@@ -141,3 +142,10 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
 - Task 5, `tools/vk-isa-dump.c`: builds without warnings; under the drm-shim the old dump (`fma16 fma16s fma32`) gives
   the same counts as the tool before this change, `--coopmat gemm16mx --spec 16,16,16,64` stops with `executable=none`
   and exit 2 before building, and the tool still refuses to start without the drm-shim.
+- Task 5, after the review: with cooperative matrices on, the Vulkan layer now also needs and switches on the memory
+  model's device scope (the checker's atomics use it; without it the Khronos layer reported
+  VUID-RuntimeSpirv-vulkanMemoryModel-06265 at every multiply; a driver without it gets "lacks the Vulkan memory model").
+  `tests/bench-gpu-test.sh` runs `vkgemm` under the Khronos validation layer and fails on any "Validation Error" (skipped
+  without the layer); 112 ok, 0 failed. Small safety fixes: `gemm16mx.comp` writes nothing unless the workgroup has
+  exactly 4 subgroups (a wrong result, never a write out of bounds), a matrix-unit request for anything but a matrix
+  multiply says why, and `vk-isa-dump` refuses `gemm16mx` without `--coopmat`.

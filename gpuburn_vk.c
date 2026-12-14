@@ -43,7 +43,6 @@ struct gb_ctx {
     int verified;
     int cmp;          /* 4.1: opened by the GPU Compute comparison (vk_compare): FP16 up to GK_FILL_FP16_MAX, the memory and piece checks */
     double ref_s;     /* 4.1: wall seconds of the last GK_GEMM prep's reference multiply (0 = none / not known) */
-    int mx;           /* 4.2: the GK_GEMM prepared is SRS's matrix-unit kernel (GV_OWN_MX: gemm16mx, FP16 buffers) */
     uint32_t gx, gy;  /* 4.2: the GK_GEMM grid (workgroups along x and y), set by prep_gemm for every variant */
     char note[240];   /* 4.2: gb_ops.note - GB_OWNMX_NOTE_FMT once a GV_OWN_MX prep succeeded on this context, kept until close; else "" */
     char err[240];
@@ -217,7 +216,6 @@ static int prep_gemm(gb_ctx *c, int prec, int variant, size_t n, double *work, u
         if (prec == GP_FP16 && n > (c->cmp ? (size_t)GK_FILL_FP16_MAX : 2048)) n = c->cmp ? (size_t)GK_FILL_FP16_MAX : 2048;
     }
     c->fast = fast;
-    c->mx = mx;
     bytes = n * n * es;
     if (bytes > c->g.max_storage) {
         snprintf(c->err, sizeof c->err, "not run at %zu: one %zu x %zu matrix is %.0f MiB, more than this driver allows in one buffer (%.0f MiB)",
@@ -518,10 +516,11 @@ static int vk_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
 {
     int rc;
     vk_release(c);
-    c->kind = kind; c->prec = prec; c->prep_wrong = 0; c->verified = 0; c->seed = 0; c->err[0] = 0; c->ref_s = 0; c->mx = 0;
+    c->kind = kind; c->prec = prec; c->prep_wrong = 0; c->verified = 0; c->seed = 0; c->err[0] = 0; c->ref_s = 0;
     *work = 0; *maxreps = 1;
     if (variant == GV_LIB) { snprintf(c->err, sizeof c->err, "Vulkan has no vendor library, only its own kernels"); return GBP_UNSUPPORTED; }
-    if ((variant == GV_FAST || variant == GV_OWN_MX) && kind != GK_GEMM) return GBP_UNSUPPORTED;
+    if (variant == GV_FAST && kind != GK_GEMM) return GBP_UNSUPPORTED;
+    if (variant == GV_OWN_MX && kind != GK_GEMM) { snprintf(c->err, sizeof c->err, "SRS's matrix-unit kernel is a matrix multiply only"); return GBP_UNSUPPORTED; }
     /* 4.1: no vendor library, so no library matrix-unit path; 4.2: the matrix units are reached by SRS's own kernel (GV_OWN_MX) */
     if (variant == GV_MX) { snprintf(c->err, sizeof c->err, "%s", GB_MX_NA_VULKAN); return GBP_UNSUPPORTED; }
     if (c->g.abandoned || c->g.lost) { snprintf(c->err, sizeof c->err, "%s", c->g.err); return GBP_LOST; }

@@ -459,7 +459,9 @@ static int cm_check(gvk_dev *g, const vki_ExtensionProperties *ext, uint32_t ne,
         const char *lack = NULL;
         if (!g->info.fp16) lack = "FP16 shader arithmetic";
         else if (!st16.storageBuffer16BitAccess || !strcmp(sw, "no16bit")) lack = "16-bit storage";
-        else if (!has_mm || !mm.vulkanMemoryModel) lack = "the Vulkan memory model";
+        /* R5: device scope too - with the memory model on, the checker's atomics (cmp.comp, Device scope) need it
+           (VUID-RuntimeSpirv-vulkanMemoryModel-06265) */
+        else if (!has_mm || !mm.vulkanMemoryModel || !mm.vulkanMemoryModelDeviceScope) lack = "the Vulkan memory model";
         else if (!has_sgc || !sf.computeFullSubgroups) lack = "full subgroups (subgroup size control)";
         if (lack) { snprintf(g->cm_why, sizeof g->cm_why, GB_OWNMX_NA_NEEDS_FMT, lack); return -1; }
     }
@@ -612,6 +614,7 @@ int gvk_open_ex(gvk_dev *g, int idx, const char *pci, int software_only, unsigne
             sf.computeFullSubgroups = 1;
             sf.subgroupSizeControl = pin ? 1 : 0;   /* ruling R1: a pinned size needs it (VUID-VkPipelineShaderStageCreateInfo-pNext-02755) */
             mm.sType = VKI_ST_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES; mm.pNext = &sf; mm.vulkanMemoryModel = 1;
+            mm.vulkanMemoryModelDeviceScope = 1;    /* R5: Device-scope atomics in the other shaders (cmp.comp); check 3 made sure it is there */
             st16.sType = VKI_ST_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES; st16.pNext = &mm; st16.storageBuffer16BitAccess = 1;
             f16.pNext = &st16;
             g->coopmat = 1;
