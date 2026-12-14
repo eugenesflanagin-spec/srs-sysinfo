@@ -237,11 +237,12 @@ int main(int argc, char **argv)
         }
         return 0;
     }
-    if (!strcmp(m, "compare") || !strcmp(m, "comparestop")) {
+    if (!strcmp(m, "compare") || !strcmp(m, "comparestop") || !strcmp(m, "comparelarge")) {
         gpucmp_cfg c;
         gpucmp_result *r = calloc(1, sizeof *r);
         gpucmp_cfg_default(&c);
         c.backends = 1u << GB_VULKAN; c.software_only = 1; c.tiny = 1; c.seconds = 0.1;
+        if (!strcmp(m, "comparelarge")) c.large_n = 4096;   /* 4.2: the large rows too (tiny: 128) */
         if (!strcmp(m, "comparestop")) pthread_create(&t, NULL, stopper, (void *)(size_t)200000000);
         rc = bench_gpucompare(&c, r, &o, &cancel, why, sizeof why);
         if (!strcmp(m, "comparestop")) pthread_join(t, NULL);
@@ -427,6 +428,27 @@ grep -q "not available" <<<"$out" && ok "Vulkan has no library variant: shown as
 grep -q "WRONG RESULT" <<<"$out" && bad "a result was wrong"
 grep -q "\*" <<<"$out" && ok "fastest marked" || bad "no fastest marker"
 grep -q $'\tgpucompare\t' "$HOME/.cache/srs/bench-history.tsv" && ok "history line added" || bad "no gpucompare history"
+# 4.2: SRS's own FP16 kernel on the matrix units (VK_KHR_cooperative_matrix) is a row of its own, right after the vendor-library one
+grep -qE '^FP16 matrix multiply, own kernel, matrix units \(GFLOPS\) +[0-9.]+' <<<"$out" && ok "Vulkan: the own-kernel matrix-unit row has a value" || bad "ownmx row: $(grep 'own kernel, matrix units' <<<"$out")"
+l1=$(grep -n '^FP16 matrix multiply, vendor library, matrix units' <<<"$out" | cut -d: -f1); l2=$(grep -n '^FP16 matrix multiply, own kernel, matrix units' <<<"$out" | cut -d: -f1)
+[ -n "$l1" ] && [ "$l2" = $((l1 + 1)) ] && ok "it comes right after the vendor-library matrix-unit row" || bad "row order $l1 $l2"
+tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -qF "how it ran FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8" && ok "the Vulkan column's how-it-ran line names the shape" || bad "how it ran"
+tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -qF "and on Vulkan SRS's own kernel through the driver's cooperative matrices (VK_KHR_cooperative_matrix)" && ok "legend names the Vulkan matrix-unit kernel" || bad "legend"
+grep -P '\tgpucompare\t' "$HOME/.cache/srs/bench-history.tsv" | tail -1 | grep -qE 'gemm16mx [0-9]+ gflops, gemm16ownmx [0-9]+ gflops' && ok "history: gemm16ownmx right after gemm16mx (lavapipe at 64 x 64 may round to 0)" || bad "history key"
+out=$(SRS_TESTING=1 SRS_TEST_VK_MX_WRONG=1 "$H" compare 2>&1); grep -q '^FP16 matrix multiply, own kernel, matrix units .*WRONG RESULT' <<<"$out" && grep -q '^RC|2|' <<<"$out" && ok "a wrong matrix-unit result: WRONG RESULT, return 2" || bad "wrong in table"
+grep -P '\tgpucompare\t' "$HOME/.cache/srs/bench-history.tsv" | tail -1 | grep -qP ' WRONG\t' && ok "  ... and the history line's result ends in WRONG" || bad "history WRONG: $(grep -P '\tgpucompare\t' "$HOME/.cache/srs/bench-history.tsv" | tail -1)"
+out=$(SRS_TESTING=1 SRS_TEST_VK_COOPMAT=noext "$H" compare 2>&1)
+tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -qF "not available FP16 matrix multiply, own kernel, matrix units: this Vulkan driver has no VK_KHR_cooperative_matrix, Vulkan's way to the matrix units" && ok "no extension: the reason under the Vulkan column" || bad "noext reason"
+
+echo "== GPU Compute: Vulkan column with large matrices (4.2: the own-kernel matrix-unit row at the large size; tiny: 128)"
+out=$(SRS_TESTING=1 SRS_TEST_GPUCMP_VRAM_MIB=16384 "$H" comparelarge 2>&1); show "$out"
+grep -q '^RC|0|' <<<"$out" && ok "return 0" || bad "comparelarge: $(tail -5 <<<"$out")"
+grep -qE '^FP16 matrix multiply, own kernel, matrix units, 128 x 128 \(GFLOPS\) +[0-9.]+' <<<"$out" && ok "the own-kernel matrix-unit row at 128 x 128 has a value" || bad "ownmx large: $(grep 'own kernel, matrix units' <<<"$out")"
+grep -P '\tgpucompare\t' "$HOME/.cache/srs/bench-history.tsv" | tail -1 | grep -qE ', large 128: .* gemm16mx [0-9]+ gflops, gemm16ownmx [0-9]+ gflops' && ok "history: large 128 ... gemm16mx, gemm16ownmx" || bad "history large key: $(grep -P '\tgpucompare\t' "$HOME/.cache/srs/bench-history.tsv" | tail -1)"
+out=$(SRS_TESTING=1 SRS_TEST_GPUCMP_VRAM_MIB=16384 SRS_TEST_VK_COOPMAT=noshape "$H" comparelarge 2>&1); show "$out"
+grep -q '^FP16 matrix multiply, own kernel, matrix units (GFLOPS) .*not available' <<<"$out" && grep -q '^FP16 matrix multiply, own kernel, matrix units, 128 x 128 (GFLOPS) .*not available' <<<"$out" \
+    && ok "no fitting shape: both own-kernel matrix-unit rows are not available" || bad "noshape rows: $(grep 'own kernel, matrix units' <<<"$out")"
+[ "$(tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -oF "offers no FP16 matrix-unit shape" | wc -l)" = 1 ] && ok "  ... and the reason is shown once" || bad "noshape reason count: $(tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -oF "offers no FP16 matrix-unit shape" | wc -l)"
 out=$("$H" comparestop 2>&1)
 grep -q '^RC|1|' <<<"$out" && ok "Stop: return 1" || bad "comparestop: $(tail -3 <<<"$out")"
 

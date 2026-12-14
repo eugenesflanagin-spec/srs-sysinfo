@@ -3194,7 +3194,8 @@ an update (or a rollback) of that runtime.
 - **FP16 matrix multiply, vendor library, matrix units** (4.1): the same FP16 multiply through the
   library made for the matrix units - **hipBLASLt** for ROCm / HIP, **cuBLASLt** for CUDA (with ZLUDA,
   cuBLASLt runs on hipBLASLt). It takes FP16 numbers in and out and adds up in FP32, as programs that
-  use the matrix units do. Vulkan says "not available: SRS has no matrix-unit kernel for Vulkan yet",
+  use the matrix units do. Vulkan says "not available: Vulkan has no vendor library; its matrix-unit
+  row is SRS's own kernel ("FP16 matrix multiply, own kernel, matrix units")" (4.2: see the next item),
   OpenCL "not available: OpenCL has no access to the matrix units", and a column without the library
   says it is not installed ("not available: hipBLASLt is not installed"). When the library offers
   nothing for this multiply on your card the cell says "hipBLASLt has no algorithm for this FP16
@@ -3203,6 +3204,36 @@ an update (or a rollback) of that runtime.
   behind the same ROCm-on-RDNA4 question as the rest of the column (see below): the library is
   loaded only when this row runs, after your choice, never for the device list. Under ZLUDA the CUDA
   column's cuBLASLt runs on hipBLASLt, and its cuBLAS (the vendor library rows) on rocBLAS.
+- **FP16 matrix multiply, own kernel, matrix units** (4.2): the same FP16 multiply again, this time
+  with SRS's own program for the matrix units, on **Vulkan**. Vulkan has no vendor library, so SRS
+  reaches the matrix units itself, through the driver's cooperative matrices (`VK_KHR_cooperative_matrix`,
+  Vulkan's standard way to them). It takes FP16 numbers in and out and adds up in FP32, like the
+  vendor-library row. The multiply is cut into tiles of the shape the driver offers, and the **how it
+  ran** line under the Vulkan column names it, for example "FP16 matrix units: SRS's own kernel through
+  VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in
+  subgroups of 8". Every value of the result is checked exactly against the reference result; a wrong
+  one is WRONG RESULT, never a speed. When the Vulkan driver cannot run this kernel the cell says "not
+  available" and the line under the column says why - one of: "this Vulkan driver has no
+  VK_KHR_cooperative_matrix, Vulkan's way to the matrix units"; "this Vulkan driver lists
+  VK_KHR_cooperative_matrix but does not offer it for compute shaders"; "this Vulkan driver lacks 16-bit
+  storage, which SRS's matrix-unit kernel needs" (or "the Vulkan memory model", "full subgroups (subgroup
+  size control)", "FP16 shader arithmetic" in place of "16-bit storage"); "the driver offers no FP16
+  matrix-unit shape (FP16 inputs, FP32 sums, 8 or 16 wide)"; "the driver's subgroup sizes do not fit
+  SRS's matrix-unit kernel"; "the Vulkan driver refused to switch on its cooperative matrices (creating
+  the device with them failed)" (then the other Vulkan rows still run). Then nothing runs in this row:
+  SRS never puts a plain vector-unit kernel under the matrix-unit name. The other columns say why they have no such row,
+  and start nothing for it: ROCm / HIP "not available: SRS's own matrix-unit kernel is for Vulkan; this
+  back end reaches the matrix units through hipBLASLt (the vendor-library matrix-unit row)" (CUDA:
+  "... through cuBLASLt ..."), and OpenCL "not available: OpenCL has no access to the matrix units" (said
+  once for both matrix-unit rows). Only GPU Compute switches the cooperative matrices on; GPU Benchmark
+  and GPU Burnin run as before. On a software renderer (lavapipe, Mesa's Vulkan driver that runs on the
+  CPU) the "matrix units" are emulated on the CPU, so that column's number says nothing about a
+  graphics card. **What SRS knows and does not know:** the Vulkan driver decides how it runs cooperative
+  matrices. SRS checked the driver's own machine code for this kernel only for RADV (Mesa's Vulkan
+  driver for AMD cards) on a Radeon RX 9070 XT (gfx1201): there it runs on the matrix units (WMMA
+  instructions, tiles of 16 x 16 x 16). That check was made offline, by building the kernel with RADV
+  without using the card; the run on the real card is still pending. On other drivers and cards SRS
+  cannot tell whether the driver uses the matrix units or ordinary vector instructions for it.
 - **FP16 library** (4.1, a line under a ROCm / HIP or CUDA (ZLUDA) column): SRS reads the names of
   rocBLAS's kernel files and the kernel names listed in them (it only reads files; no GPU work, no
   library is loaded for it) and, when **every FP16 file for your card is one of rocBLAS's generic
@@ -3297,9 +3328,9 @@ Compare results only between alike SRS builds and the same driver and runtime ve
 lists each column's version.
 
 **Large matrices (4.1).** Off by default, so a result stays comparable with every earlier one. With
-**4096** or **8192** (command line: `--matrix-large 4096`, `8192`, `auto`) five more rows run after the
+**4096** or **8192** (command line: `--matrix-large 4096`, `8192`, `auto`) six more rows run after the
 1024 rows in each column: FP32 own kernel, FP32 vendor library, FP16 own kernel (Vulkan), FP16 vendor
-library and FP16 matrix units, each titled with its size ("FP16 matrix multiply, vendor library, 8192 x
+library, FP16 matrix units and (4.2) FP16 matrix units, own kernel (Vulkan), each titled with its size ("FP16 matrix multiply, vendor library, 8192 x
 8192"). FP64 stays at 1024 (gaming cards run it slowly). **Auto** picks 8192 when the card is a graphics
 card of its own with 8 GB of video memory or more, 4096 with 3 GB or more, and no large rows on an
 integrated GPU, a smaller card or when SRS cannot tell (only Vulkan says whether a card is one of its
@@ -3336,10 +3367,11 @@ although Auto picks 8192 on that card. So the note under the table says that at 
 libraries *can* come closer to the card's rated peak, not that they will.
 
 **History (4.1).** The comparison's line in the [Benchmark History](#910-benchmark-history) also records
-`fma16` (the packed FP16 chain), `gemm16lib` (FP16 vendor library) and `gemm16mx` (FP16 matrix units)
-per column, and with large matrices `large=8192` in the settings (`large=auto:8192` when Auto chose it)
-and "large 8192: gemm32 ..., gemm32lib ..., gemm16 ..., gemm16lib ..., gemm16mx ..." per column. Lines
-from older versions have none of these, so they are never mistaken for one another.
+`fma16` (the packed FP16 chain), `gemm16lib` (FP16 vendor library), `gemm16mx` (FP16 matrix units) and,
+since 4.2, `gemm16ownmx` (FP16 matrix units, SRS's own kernel; 0 where it is not available) per column,
+and with large matrices `large=8192` in the settings (`large=auto:8192` when Auto chose it) and "large
+8192: gemm32 ..., gemm32lib ..., gemm16 ..., gemm16lib ..., gemm16mx ..., gemm16ownmx ..." per column.
+Lines from older versions have none of these, so they are never mistaken for one another.
 
 **ROCm (HIP and OpenCL) on an RDNA4 card (4.0).** On RDNA4 cards (the Radeon RX 9000 series, "gfx12xx") ROCm compute has
 hung the graphics card on the author's Radeon RX 9070 XT: first through ROCm's OpenCL platform (the "OpenCL (ROCm)" column),
@@ -3382,7 +3414,7 @@ next run asks again. SRS Burner's searches (`burner search ... --backend hip` or
 them to every step's `gpu-burn`; without one, the first step is refused and the search stops (the Burner window searches on
 Vulkan, so it never asks).
 
-**Safety:** Run asks first, naming the back ends, the GPU and the time (about 25 seconds per back
+**Safety:** Run asks first, naming the back ends, the GPU and the time (about 26 seconds per back
 end at the defaults, more with large matrices) and that the GPU works at full load; an unstable GPU overclock or undervolt
 can crash the PC under that load. ROCm / HIP, CUDA and OpenCL start only after your Yes. The work
 is cut into short pieces, a GPU that fails ends its column cleanly, Stop ends the run at once, and

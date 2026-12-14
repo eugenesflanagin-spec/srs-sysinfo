@@ -25,24 +25,28 @@ const char *const gpucmp_row_name[GC_N] = {
     [GC_GEMM32_OWN] = "FP32 matrix multiply, own kernel", [GC_GEMM32_LIB] = "FP32 matrix multiply, vendor library",
     [GC_GEMM16_OWN] = "FP16 matrix multiply, own kernel", [GC_GEMM16_LIB] = "FP16 matrix multiply, vendor library",
     [GC_GEMM16_MX] = "FP16 matrix multiply, vendor library, matrix units",
+    [GC_GEMM16_OWNMX] = "FP16 matrix multiply, own kernel, matrix units",   /* 4.2: Vulkan only (VK_KHR_cooperative_matrix) */
     [GC_GEMM64_OWN] = "FP64 matrix multiply, own kernel", [GC_GEMM64_LIB] = "FP64 matrix multiply, vendor library",
     [GC_FMA32] = "FP32 multiply-add chain (peak)", [GC_FMA16] = "FP16 multiply-add chain, packed pairs (peak)", [GC_FMA64] = "FP64 multiply-add chain (peak)",
     [GC_COPY] = "Video memory copy", [GC_UPLOAD] = "Upload (system to video memory)", [GC_DOWNLOAD] = "Download (video to system memory)",
     [GC_LATENCY] = "Kernel launch round trip (lower is better)",
     [GC_GEMM32_OWN_L] = "FP32 matrix multiply, own kernel, large matrices", [GC_GEMM32_LIB_L] = "FP32 matrix multiply, vendor library, large matrices",
     [GC_GEMM16_OWN_L] = "FP16 matrix multiply, own kernel, large matrices", [GC_GEMM16_LIB_L] = "FP16 matrix multiply, vendor library, large matrices",
-    [GC_GEMM16_MX_L] = "FP16 matrix multiply, vendor library, matrix units, large matrices"
+    [GC_GEMM16_MX_L] = "FP16 matrix multiply, vendor library, matrix units, large matrices",
+    [GC_GEMM16_OWNMX_L] = "FP16 matrix multiply, own kernel, matrix units, large matrices"
 };
 const char *const gpucmp_row_unit[GC_N] = {
-    [GC_GEMM32_OWN] = "GFLOPS", [GC_GEMM32_LIB] = "GFLOPS", [GC_GEMM16_OWN] = "GFLOPS", [GC_GEMM16_LIB] = "GFLOPS", [GC_GEMM16_MX] = "GFLOPS",
+    [GC_GEMM32_OWN] = "GFLOPS", [GC_GEMM32_LIB] = "GFLOPS", [GC_GEMM16_OWN] = "GFLOPS", [GC_GEMM16_LIB] = "GFLOPS", [GC_GEMM16_MX] = "GFLOPS", [GC_GEMM16_OWNMX] = "GFLOPS",
     [GC_GEMM64_OWN] = "GFLOPS", [GC_GEMM64_LIB] = "GFLOPS", [GC_FMA32] = "GFLOPS", [GC_FMA16] = "GFLOPS", [GC_FMA64] = "GFLOPS",
     [GC_COPY] = "GB/s", [GC_UPLOAD] = "GB/s", [GC_DOWNLOAD] = "GB/s", [GC_LATENCY] = "µs",
-    [GC_GEMM32_OWN_L] = "GFLOPS", [GC_GEMM32_LIB_L] = "GFLOPS", [GC_GEMM16_OWN_L] = "GFLOPS", [GC_GEMM16_LIB_L] = "GFLOPS", [GC_GEMM16_MX_L] = "GFLOPS"
+    [GC_GEMM32_OWN_L] = "GFLOPS", [GC_GEMM32_LIB_L] = "GFLOPS", [GC_GEMM16_OWN_L] = "GFLOPS", [GC_GEMM16_LIB_L] = "GFLOPS", [GC_GEMM16_MX_L] = "GFLOPS",
+    [GC_GEMM16_OWNMX_L] = "GFLOPS"
 };
 
 static const int large_base[GC_N - GC_N_BASE] = {
     [GC_GEMM32_OWN_L - GC_N_BASE] = GC_GEMM32_OWN, [GC_GEMM32_LIB_L - GC_N_BASE] = GC_GEMM32_LIB, [GC_GEMM16_OWN_L - GC_N_BASE] = GC_GEMM16_OWN,
-    [GC_GEMM16_LIB_L - GC_N_BASE] = GC_GEMM16_LIB, [GC_GEMM16_MX_L - GC_N_BASE] = GC_GEMM16_MX
+    [GC_GEMM16_LIB_L - GC_N_BASE] = GC_GEMM16_LIB, [GC_GEMM16_MX_L - GC_N_BASE] = GC_GEMM16_MX,
+    [GC_GEMM16_OWNMX_L - GC_N_BASE] = GC_GEMM16_OWNMX
 };
 int gpucmp_row_base(int row) { return row >= GC_N_BASE && row < GC_N ? large_base[row - GC_N_BASE] : row; }
 
@@ -111,12 +115,14 @@ typedef struct { int kind, prec, variant; } rowdef;
 static const rowdef rows[GC_N] = {
     [GC_GEMM32_OWN] = { GK_GEMM, GP_FP32, GV_OWN }, [GC_GEMM32_LIB] = { GK_GEMM, GP_FP32, GV_LIB },
     [GC_GEMM16_OWN] = { GK_GEMM, GP_FP16, GV_OWN }, [GC_GEMM16_LIB] = { GK_GEMM, GP_FP16, GV_LIB }, [GC_GEMM16_MX] = { GK_GEMM, GP_FP16, GV_MX },
+    [GC_GEMM16_OWNMX] = { GK_GEMM, GP_FP16, GV_OWN_MX },
     [GC_GEMM64_OWN] = { GK_GEMM, GP_FP64, GV_OWN }, [GC_GEMM64_LIB] = { GK_GEMM, GP_FP64, GV_LIB },
     [GC_FMA32] = { GK_FMA, GP_FP32, GV_OWN }, [GC_FMA16] = { GK_FMA, GP_FP16, GV_OWN }, [GC_FMA64] = { GK_FMA, GP_FP64, GV_OWN },
     [GC_COPY] = { GK_COPY, GP_FP32, GV_OWN }, [GC_UPLOAD] = { GK_UPLOAD, GP_FP32, GV_OWN }, [GC_DOWNLOAD] = { GK_DOWNLOAD, GP_FP32, GV_OWN },
     [GC_LATENCY] = { GK_LATENCY, GP_FP32, GV_OWN },
     [GC_GEMM32_OWN_L] = { GK_GEMM, GP_FP32, GV_OWN }, [GC_GEMM32_LIB_L] = { GK_GEMM, GP_FP32, GV_LIB }, [GC_GEMM16_OWN_L] = { GK_GEMM, GP_FP16, GV_OWN },
-    [GC_GEMM16_LIB_L] = { GK_GEMM, GP_FP16, GV_LIB }, [GC_GEMM16_MX_L] = { GK_GEMM, GP_FP16, GV_MX }
+    [GC_GEMM16_LIB_L] = { GK_GEMM, GP_FP16, GV_LIB }, [GC_GEMM16_MX_L] = { GK_GEMM, GP_FP16, GV_MX },
+    [GC_GEMM16_OWNMX_L] = { GK_GEMM, GP_FP16, GV_OWN_MX }
 };
 
 typedef struct {
@@ -276,7 +282,8 @@ static int measure_large(cx *x, const gb_ops *ops, gb_ctx *ctx, gpucmp_col *col,
 {
     const rowdef *d = &rows[row];
     int base = gpucmp_row_base(row), n = x->large, p = (int)x->gemm_n, vk = col->backend == GB_VULKAN;
-    double es = d->prec == GP_FP16 && !vk ? 2 : 4;   /* (Vulkan keeps its FP16 inputs as float) */
+    double es = d->prec == GP_FP16 && (!vk || d->variant == GV_OWN_MX) ? 2 : 4;   /* (Vulkan keeps its FP16 inputs as float; 4.2: Vulkan's own
+                                                                                      matrix-unit kernel keeps real FP16 buffers) */
     double t = x->rep_s[base], vram = col_vram(x, col), avail = host_avail(x), need, hneed;
     char note[256];
     if (col->state[base] != CS_OK) {   /* nothing at 1024: nothing bigger (a "not available" keeps its reason) */
@@ -588,7 +595,8 @@ static void cmp_render(srs_out *o, void *ctx)
     so_kv(o, "Build", C_GRAY, bench_build_tag());
     so_note(o, "* = fastest in the row. (%) = that column's speed compared with Vulkan (above 100% = faster than Vulkan; for the launch round trip, "
                "above 100% = quicker). Own kernel = SRS's plain kernel, the same work on every back end; vendor library = hipBLAS, cuBLAS or CLBlast; "
-               "matrix units = hipBLASLt or cuBLASLt, which can use the card's matrix units. Every result is checked; a wrong one is shown as an error.");
+               "matrix units = hipBLASLt or cuBLASLt, which can use the card's matrix units, and on Vulkan SRS's own kernel through the driver's "
+               "cooperative matrices (VK_KHR_cooperative_matrix). Every result is checked; a wrong one is shown as an error.");
     if (fp16_ran) {   /* 4.1: what packed pairs means, and on Radeon RX 7000 / 9000 why FP16 is not twice FP32 and why it depends on the back end */
         int same = 0;
         for (c = 0; c < r->ncol; c++) {
@@ -681,6 +689,7 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
         }
         ops = gb_table[col->backend];
         set_stage_text("%s: opening", col->info.label);
+        col->info.want_mx = 1;   /* 4.2: this copy may switch on Vulkan's cooperative matrices (GPU Burnin and GPU Benchmark never set it) */
         if (ops->open(&ctx, &col->info, x->c.software_only, w, sizeof w)) {
             snprintf(col->aborted, sizeof col->aborted, "%.190s", w);
             for (row = 0; row < x->nrows; row++) col->state[row] = CS_FAILED;
@@ -726,7 +735,7 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
     bench_save_render("gpucompare", cmp_render, x, o);
     {
-        char params[4096], resl[8192];   /* 4.1: room for GPUCMP_MAXCOL columns with the large results (about 330 bytes each) */
+        char params[4096], resl[8192];   /* 4.1: room for GPUCMP_MAXCOL columns with the large results (about 330 bytes each; 4.2: about 380 with gemm16ownmx) */
         size_t pl, rl;
         snprintf(params, sizeof params, "seconds=%.1f matrix=%.0f mem=%.0fMiB", x->c.seconds, x->gemm_n, x->mem_bytes / 1048576.0);
         pl = strlen(params);   /* 4.1: only when large matrices were asked for (an old line has no large=, so it is never read as one) */
@@ -745,11 +754,12 @@ int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, vola
 #define HV(row) (k->state[row] == CS_OK ? k->v[row] : 0.0)
             /* 4.1: the FP16 story in the log too - new keys only, so an old line can never be compared with a new one by mistake */
             rl = strlen(resl);
-            snprintf(resl + rl, sizeof resl - rl, ", fma16 %.0f gflops, gemm16lib %.0f gflops, gemm16mx %.0f gflops", HV(GC_FMA16), HV(GC_GEMM16_LIB), HV(GC_GEMM16_MX));
+            snprintf(resl + rl, sizeof resl - rl, ", fma16 %.0f gflops, gemm16lib %.0f gflops, gemm16mx %.0f gflops, gemm16ownmx %.0f gflops",
+                     HV(GC_FMA16), HV(GC_GEMM16_LIB), HV(GC_GEMM16_MX), HV(GC_GEMM16_OWNMX));   /* 4.2: gemm16ownmx (0 where not available) */
             if (x->large) {
                 rl = strlen(resl);
-                snprintf(resl + rl, sizeof resl - rl, ", large %d: gemm32 %.0f gflops, gemm32lib %.0f gflops, gemm16 %.0f gflops, gemm16lib %.0f gflops, gemm16mx %.0f gflops",
-                         x->large, HV(GC_GEMM32_OWN_L), HV(GC_GEMM32_LIB_L), HV(GC_GEMM16_OWN_L), HV(GC_GEMM16_LIB_L), HV(GC_GEMM16_MX_L));
+                snprintf(resl + rl, sizeof resl - rl, ", large %d: gemm32 %.0f gflops, gemm32lib %.0f gflops, gemm16 %.0f gflops, gemm16lib %.0f gflops, gemm16mx %.0f gflops, gemm16ownmx %.0f gflops",
+                         x->large, HV(GC_GEMM32_OWN_L), HV(GC_GEMM32_LIB_L), HV(GC_GEMM16_OWN_L), HV(GC_GEMM16_LIB_L), HV(GC_GEMM16_MX_L), HV(GC_GEMM16_OWNMX_L));
             }
 #undef HV
         }

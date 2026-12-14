@@ -226,6 +226,9 @@ int gb_find_by_pci(const gb_info *l, int n, const char *pci);
 #define GB_MX_NA_VULKAN   "Vulkan has no vendor library; its matrix-unit row is SRS's own kernel (\"FP16 matrix multiply, own kernel, matrix units\")"
 #define GB_MX_NA_OPENCL "OpenCL has no access to the matrix units"
 #define GB_MX_NA_LIB_FMT "%s is not installed"                       /* "hipBLASLt", "cuBLASLt" */
+/* 4.2: the reason in the GV_OWN_MX cell of HIP and CUDA (rt_prep, before any runtime call, build or library load) */
+#define GB_OWNMX_NA_RT_FMT "SRS's own matrix-unit kernel is for Vulkan; this back end reaches the matrix units through %s (the vendor-library matrix-unit row)"   /* "hipBLASLt", "cuBLASLt" */
+/* OpenCL answers GB_MX_NA_OPENCL ("OpenCL has no access to the matrix units") for both matrix-unit rows */
 /* 4.2: the reason in the Vulkan matrix-unit cell (GV_OWN_MX) when the device cannot run SRS's own matrix-unit kernel (gpu_vk.c, gvk_open_ex
    with GVK_OPEN_COOPMAT: the first check that fails gives it). Exact copy: the guide quotes them */
 #define GB_OWNMX_NA_NO_EXT    "this Vulkan driver has no VK_KHR_cooperative_matrix, Vulkan's way to the matrix units"

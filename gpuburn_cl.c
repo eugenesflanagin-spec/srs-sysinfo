@@ -645,7 +645,7 @@ static int cl_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
     c->kind = kind; c->prec = prec; c->variant = variant; c->prep_wrong = 0; c->verified = 0; c->seed = 0; c->err[0] = 0;
     *work = 0; *maxreps = 1;
     if (c->dead) { snprintf(c->err, sizeof c->err, "the GPU stopped answering earlier in this run"); return GBP_LOST; }
-    if (variant == GV_MX) { snprintf(c->err, sizeof c->err, "%s", GB_MX_NA_OPENCL); return GBP_UNSUPPORTED; }   /* 4.1: never the own kernel under that name */
+    if (variant == GV_MX || variant == GV_OWN_MX) { snprintf(c->err, sizeof c->err, "%s", GB_MX_NA_OPENCL); return GBP_UNSUPPORTED; }   /* 4.1: never the own kernel under that name; 4.2: both matrix-unit rows, before any build */
     c->ref_s = 0;
     c->ready = 1;
     switch (kind) {
