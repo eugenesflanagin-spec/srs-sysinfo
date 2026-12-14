@@ -58,6 +58,7 @@ sysreport-search pi [--digits 128k|1m|..|32m|16ki|..|1mi|..|32mi|N] [--threads N
 sysreport-search crypto [--threads N] [--seconds S] [--all-threads-only] [--yes]
 sysreport-search prime [--limit 1e8|1e9|1e10|1e11|N] [--threads N] [--yes]
 sysreport-search storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--allow-usb] [--yes]
+sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]
 sysreport-search cachemem [--threads N] [--seconds S] [--isa avx512|avx2|sse2] [--mem-mib M] [--only mem,l1,l2,l3] [--tests read,write,copy,latency] [--mib] [--mem-write auto|clzero|stream] [--yes]
 sysreport-search os-latency [--samples N] [--tick-seconds S] [--only syscall,switch,spawn,wake,timer,memory,files] [--yes]
 sysreport-search compute [--threads N] [--seconds S] [--tests sgemm,dgemm,...] [--code auto|c|sse2|avx2|avx512] [--single | --all-threads-only] [--yes]
@@ -184,8 +185,11 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Cache & Memory Benchmark: Read / Write / Copy and Latency of the RAM and L1-L3 (all threads,
         ~20 s; asks first, --yes starts at once)
   storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--allow-usb] [--yes]
+  storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]
         read / write speed of the drive holding FOLDER, on a temporary test file (default 1024 MB,
         5 s per test); never touches existing files; asks first, --yes starts at once
+        --slc: SLC cache size - one long write until the speed drops (tens of GB; keeps max(10 %, 20 GB)
+        free; at most 512 GB, or N GB with --slc-max-gb 4..512)
   os-latency [--samples N] [--tick-seconds S] [--only syscall,switch,spawn,wake,timer,memory,files] [--yes]
         how quickly the OS answers: system calls, context switches, thread / process start, wake-ups,
         timer lateness (with the CPU scheduler in use), page faults, file create / stat / unlink
@@ -2630,6 +2634,45 @@ drives only with `--allow-usb`. **Asks first**; `--yes` starts at once. Exit cod
 1 when it was stopped or hit an I/O error, 2 when it did not start (the message says why). See
 [tools.md](SECTIONS/tools.md#storage-benchmark).
 
+**SLC cache size (4.2):**
+
+```
+sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]
+```
+
+Writes one long new file in FOLDER (direct I/O, 1 MiB requests, 8 in flight, random data that cannot
+be compressed, NOCOW on btrfs) and records the speed every second, until the speed has stayed below
+60 % of the cache speed for 15 s: the drive's SLC cache, the part it writes at full speed. The report
+gives **Today's cache size** (GB written before the drop, at the file system's fill level; or "no
+drop found in N GB written"), the speed in the cache and after it, how full the file system was, what
+was written, why it stopped, the drives under the folder when there are two or more (models and
+kernel names only), and a speed table. A dynamic SLC cache shrinks as the drive fills, so this is
+today's size, not a fixed figure.
+
+- **Limits:** it keeps max(10 % of the file system's size, 20 GB) free and writes at most the free
+  space minus that, at most 512 GB, and at most `--slc-max-gb N` (4-512) when given. Less than 4 GB
+  to write: not started (the message says how much free space it needs). Free space is read every
+  second: it writes only up to the margin and stops when free space falls below it.
+- **The file:** new, unlinked at once (no name while it runs; the space comes back at the end, also
+  after Ctrl+C, a crash or a kill). A file system that refuses direct I/O is refused (no buffered
+  fallback); on btrfs a NOCOW flag that does not stick is refused.
+- **Refusals** as for the speed test (RAM, network, FUSE, read-only; USB only with `--allow-usb`).
+  `--slc` with `--size`, `--seconds` or `--profile`, `--slc-max-gb` outside 4..512 or without `--slc`:
+  exit 2.
+- **Asks first** on a terminal, with the folder, the drive, the most it writes, the free space it
+  keeps and the wear ("a real write load: tens of GB written once means a little SSD wear"); No is the
+  default. No terminal and no `--yes`: not started (exit 2). Ctrl+C ends the run at once and saves no
+  result.
+- **Exit code** 0 when it ran to its end (the drop, the most it may write, the free-space margin or the
+  2-hour limit), 1 on an I/O error (the result so far is shown), 2 when it did not start.
+- **Result** in `~/.cache/srs/bench-storage-slc.txt` (the speed result is kept); history test
+  `storage-slc`, settings `drive=... fs=... full=N% max=NGB` (`devices=N` for more than one drive),
+  result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, plus ` STOPPED`, ` ERROR` or
+  ` LOW SPACE`. `-save` shows it in the `storage-bench` item after the speed result.
+- **Under tests** (`SRS_TESTING` or `SRS_TEST_BENCH_AUTO` set) it refuses with `test mode: a full SLC
+  run is not allowed here` unless a test hook is active (a made-up speed trace that writes nothing,
+  or a real write of at most 256 MiB).
+
 ### `os-latency` - how quickly the OS answers
 
 ```
@@ -3196,7 +3239,7 @@ copy and the system's (`/usr/share/hwdata`), by the list's own version.
 Exit code 0: at least one list was updated or checked; 1: not downloaded (answered no, no terminal,
 or every download failed); 2: a bad option. The window has the same on the Tools page (User Guide 9.21).
 
-Every `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `pi`, `crypto` and `prime` run is added to `~/.cache/srs/bench-history.tsv`.
+Every `cachemem`, `storage` (the SLC cache size test as `storage-slc`), `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `pi`, `crypto` and `prime` run is added to `~/.cache/srs/bench-history.tsv`.
 
 ---
 

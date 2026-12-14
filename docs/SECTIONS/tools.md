@@ -688,7 +688,7 @@ around 1 MB/s (100-200 IOPS) at 4K Q1T1.
   are shared (see the PCI pages for the link speed and width), or it is hot and throttling (watch
   the temperature line).
 - Write much lower on a longer test than a short one: the drive's fast SLC write cache filled up;
-  that is normal for consumer SSDs.
+  that is normal for consumer SSDs. The **SLC cache size** test below measures how much fits.
 - Small test files (256 MB) can fit in the drive's own cache and read very fast; use 1 GB or more
   for figures to compare.
 - "buffered I/O" in the Test file line: the file system refused direct I/O; the page cache was
@@ -699,6 +699,59 @@ for real queue depths, incompressible random data; the drive is found through
 `/proc/self/mountinfo` and `/sys/block` (device-mapper and RAID followed to the first member); the
 temperature from the drive's hwmon sensor. Drive health (SMART) is on the Storage page. Stored in
 `~/.cache/srs/bench-storage.txt`; each run is added to the [Benchmark History](#benchmark-history).
+
+**SLC cache size (4.2).** Most SSDs first write into a fast part of their flash used as SLC (one bit
+per cell: the *SLC cache*), then slow down to the speed they can write straight to the flash. This
+test writes one long new file until the speed drops and says how much the drive wrote at full speed.
+Command line: `sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]`.
+
+*What you see.* **Today's cache size** ("about N GB written before the speed dropped (at X % full)",
+or "no drop found in N GB written", then no size), **Speed in the cache**, **Speed after it** (writing
+straight to the flash), **File system full at start**, **Written** (GB, seconds, and the free space SRS
+kept), **Stopped because**, **Drives under this folder** (only when the file system spans two or more
+drives, such as a btrfs file system on two SSDs: their models and kernel names, never a serial
+number; the result may mix them), the drive, connection, folder, test file and temperature (before
+and highest), a **Written | Speed** table and a note. The drop is found when the speed stays **below
+60 % of the cache speed for 15 s** (cache speed = the best 5-second average so far; each second is
+judged on the last 3 seconds).
+
+| Setting | Choices |
+|---|---|
+| `--slc` | Run the SLC cache size test instead of the speed test (no `--size`, `--seconds` or `--profile`) |
+| `--slc-max-gb N` | The most it may write, 4-512 GB (default: only the automatic limits below) |
+| `--allow-usb` | Off by default |
+
+*Safety.*
+- A real write load: tens of GB written once mean a little SSD wear. It always asks first (No is the
+  default), naming the folder, the drive, the most it writes and the free space it keeps.
+- It keeps **max(10 % of the file system's size, 20 GB) free** and writes at most the free space minus
+  that, never more than **512 GB** (or `--slc-max-gb`). Less than 4 GB to write: not started.
+- Free space is read again every second; if another program fills the drive, it writes only up to the
+  margin and stops when free space falls below it.
+- One new file, unlinked at once: no name while it runs, its space comes back at the end, also after
+  Stop, a crash or a kill. Your files are never opened.
+- Direct I/O (O_DIRECT) is required (no buffered fallback). On btrfs the file must take the NOCOW flag
+  (`chattr +C`), or it is refused: compression or copy-on-write would fake the result. The data is
+  random (a new seed each run), so nothing can be compressed.
+- The speed test's refusals apply (RAM, network, FUSE, read-only folders; USB only when allowed); a hard
+  disk gets a warning.
+
+*Unusual values and what they suggest.*
+- "no drop found": today's cache is larger than what SRS may write there (free space, 512 GB, your
+  limit), or the drive writes at one speed at this fill level.
+- A smaller cache than last time: the drive is fuller. A dynamic SLC cache shrinks as the drive fills,
+  so the result is **today's size**, not a fixed figure of the drive.
+- A drop while the temperature climbs to the drive's limit: heat, not the cache; let it cool and run again.
+- Let the drive rest a few minutes before other write tests: it empties its cache in the background.
+
+*Where Linux gets it.* Built in: `O_DIRECT` writes with Linux native AIO (8 x 1 MiB in flight),
+`statvfs` for the size and free space (read again every second), the btrfs flag through the
+`FS_IOC_SETFLAGS` ioctl (`FS_NOCOW_FL`), the drives under a btrfs file system from
+`/sys/fs/btrfs/<id>/devices`, under device-mapper / RAID from `/sys/class/block/<dev>/slaves`. Stored in
+`~/.cache/srs/bench-storage-slc.txt`; each run is added to the Benchmark History as `storage-slc`
+(result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, ending in ` STOPPED`, ` ERROR` or
+` LOW SPACE` when the run ended that way). This item shows the last speed result and then the last SLC
+result.
 
 ---
 ## OS Latency Benchmark  

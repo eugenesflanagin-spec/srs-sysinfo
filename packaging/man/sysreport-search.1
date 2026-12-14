@@ -82,6 +82,9 @@ Cache & Memory Benchmark: Read / Write / Copy and Latency of the RAM and L1\-L3 
 \fBstorage\fR \fB\-\-dir\fR \fIFOLDER\fR [\fB\-\-size\fR \fIMB\fR] [\fB\-\-seconds\fR \fIS\fR] [\fB\-\-profile\fR \fBstandard\fR|\fBlight\fR] [\fB\-\-allow\-usb\fR] [\fB\-\-yes\fR]
 read / write speed of the drive holding \fIFOLDER\fR, on a temporary test file that is unlinked at once; existing files are never touched; asks first unless \fB\-\-yes\fR.
 .TP
+\fBstorage\fR \fB\-\-dir\fR \fIFOLDER\fR \fB\-\-slc\fR [\fB\-\-slc\-max\-gb\fR \fIN\fR] [\fB\-\-allow\-usb\fR] [\fB\-\-yes\fR]
+SLC cache size: one long write of a new, unlinked file (direct I/O, random data, NOCOW on btrfs) until the speed stays below 60% of the cache speed for 15 s; reports today's cache size, the speed in the cache and after it, and how full the file system was. A real write load of tens of GB (a little SSD wear): it keeps max(10% of the file system, 20 GB) free, writes at most 512 GB (or \fIN\fR GB, 4\-512), stops when free space falls below the margin, and asks first unless \fB\-\-yes\fR.
+.TP
 \fBos\-latency\fR [\fB\-\-samples\fR \fIN\fR] [\fB\-\-tick\-seconds\fR \fIS\fR] [\fB\-\-only\fR \fIgroups\fR] [\fB\-\-yes\fR]
 how quickly the OS answers: system calls, context switches, thread / process start, wake\-ups, timer lateness (with the CPU scheduler in use), page faults and small\-file create / stat / unlink, as median / 95% / 99% / worst (one or two CPUs, about 6 s; asks first unless \fB\-\-yes\fR). \fIgroups\fR: syscall, switch, spawn, wake, timer, memory, files.
 .TP

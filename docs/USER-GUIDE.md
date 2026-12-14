@@ -2188,6 +2188,9 @@ these tools. This is a plain-English summary, not legal advice; the licence text
   command carry the same notice. `--yes` starts without asking and counts as agreeing; `burn`, (3.2) `cycle`
   and (4.0) `memtest` start at once and print the notice (`memtest` asks only when it has a warning, a Resume
   included, or another benchmark holds the lock).
+- **The SLC cache size test (4.2, Storage)** is a real write of tens of GB to one drive: a little SSD
+  wear. It keeps max(10 %, 20 GB) of the file system free, writes at most 512 GB, always asks first and
+  leaves no file behind ([9.12](#912-storage)).
 
 **Tools as tabs (new main window, 2.3.1).** On the **Benchmarks & Stress** page every tool is a tab
 of its own - Stress & Burnin, SRS Burner (GPU Tuning), (3.2) Core Cycler, CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute,
@@ -2816,6 +2819,61 @@ by default), **Run** (asks first), **Stop**. When live CPU settings are in effec
 
 Folders in RAM (`/tmp` on many systems is RAM, not a drive), on the network or on FUSE are refused,
 as is a drive with too little free space. Drive health (SMART) is on the **Storage** page.
+
+**SLC cache size (4.2).** Most SSDs first write into a fast part of their flash used as SLC (one bit
+per cell: the *SLC cache*), then slow down to the speed they can write straight to the flash. This
+test finds how much the drive writes at full speed before it slows down. Command line:
+`sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]`. It writes one
+long new file in the folder, 1 MiB at a time with 8 requests in flight, records the speed every
+second, and stops by itself once the speed has stayed **below 60 % of the cache speed for 15 s** in a
+row (the cache speed is the best 5-second average so far; each second is judged on the average of
+the last 3 seconds). The data is random (a new seed every run, and each 4 KiB piece carries its own
+place in the file), so the drive cannot compress it.
+
+The safety rules, each checked by the run itself and not only by the question:
+- It keeps **max(10 % of the file system's size, 20 GB) free**. It writes at most the free space minus
+  that margin, never more than **512 GB**, and never more than `--slc-max-gb N` (4-512) when you give
+  it. With less than 4 GB to write it does not start and says how much free space it needs.
+- Free space is read again **every second**. If another program fills the drive at the same time, the
+  test writes only up to the margin, and it stops when free space falls below the margin.
+- The file is new and is unlinked at once: it has **no name while the test runs**, and its space comes
+  back at the end - also after Stop, a crash or a kill (Ctrl+C on the command line ends the run at once
+  and saves no result). Your files are never opened.
+- **Direct I/O (O_DIRECT) is required**: a file system that refuses it is refused, with no buffered
+  fallback. On **btrfs** the file must take the **NOCOW** flag (the same as `chattr +C`) or the test is
+  refused, because btrfs compression or copy-on-write would fake the result.
+- The speed test's refusals apply too: folders in RAM, on the network, on FUSE or read only; USB drives
+  only with `--allow-usb`. A hard disk gets a warning (it has no SLC cache, so expect no drop).
+- It **always asks first** (No is the default): the question names the folder, the drive, the most it
+  writes and the free space it keeps. `--yes` starts at once.
+- It is a real write load: tens of GB written once mean a little SSD wear. Let the drive rest a few
+  minutes afterwards; it moves the data out of its cache in the background.
+
+**The report.** **Today's cache size**: "about N GB written before the speed dropped (at X % full)", or
+"no drop found in N GB written" when the speed never dropped (then no size is shown). **Speed in the
+cache** and **Speed after it** (writing straight to the flash) in MB/s. **File system full at start**
+(percent, used, size and free GB). **Written** (GB and seconds, and the free space SRS kept).
+**Stopped because**: the speed stayed below 60 % of the cache speed for 15 s; the most SRS may write
+here; free space fell below the margin; you pressed Stop; an I/O error (with an **Error** line); or the
+longest run SRS records (2 hours). **Drives under this folder** appears when the file system spans two
+or more drives (for example a btrfs file system on two SSDs): it names their models and kernel names
+(never a serial number), because the file system spreads its writes over all of them and the result
+may mix them. Then the drive, connection, folder, the test file, the drive temperature (before and the
+highest), a **Written | Speed** table (every 5 s, or more for long runs, plus the second the speed
+dropped) and a note. A dynamic SLC cache **shrinks as the drive fills**, so the size is **today's size**
+at this fill level, not a fixed figure of the drive. A drop can also come from heat - compare the
+highest temperature. A run that ends early (Stop, free space, an I/O error) shows what was measured
+so far. Exit code: 0 when it ran to its end (the drop, the most it may write, the free-space margin
+or the 2-hour limit), 1 when it was stopped or hit an I/O error, 2 when it did not start (the message
+says why).
+
+The result is saved to `~/.cache/srs/bench-storage-slc.txt` (the speed test's result stays as it
+was), and the **Storage Benchmark** item shows the last speed result and then the last SLC result. The
+[Benchmark History](#910-benchmark-history) gets one line with the test `storage-slc`: settings
+`drive=... fs=... full=N% max=NGB` (plus `devices=N` for more than one drive) and the result
+`cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, ending in ` STOPPED`, ` ERROR` or ` LOW SPACE`
+when the run ended that way. SRS's automated tests use a made-up speed trace and write nothing; a full
+run on a real drive is never part of them.
 
 ### 9.13 OS Latency
 
@@ -7470,8 +7528,8 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `/run/srs-smn.lock` | (4.0) The lock `srs-root` and SRS's GPU service take, one at a time, before they read the memory controller; made at boot by the `srs-smn.conf` entry. Empty. |
 | `/run/srs-ec-sys.loaded` | (4.0) Written by `srs-root --ec-sys load`: which `ec_sys` module SRS loaded, so that only that one is ever offered for unloading. Removed by `--ec-sys unload`. |
 | `~/.cache/srs/bench-<mode>.txt` | The last result of each benchmark mode, IPI Delay and Latency. |
-| `~/.cache/srs/bench-pi.txt`, `bench-crypto.txt`, `bench-prime.txt`, `bench-cachemem.txt`, `bench-storage.txt`, `bench-os-latency.txt`, `bench-compute.txt`, `bench-work.txt`, `bench-net.txt`, `bench-gpu.txt`, `bench-gpuburn.txt`, `bench-gpucompare.txt` | The last result of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison. |
-| `~/.cache/srs/bench-history.tsv` | One line per run of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage, OS Latency, CPU Compute, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison, and one per test group of Everyday Work (time, test, settings, result, build). |
+| `~/.cache/srs/bench-pi.txt`, `bench-crypto.txt`, `bench-prime.txt`, `bench-cachemem.txt`, `bench-storage.txt`, (4.2) `bench-storage-slc.txt`, `bench-os-latency.txt`, `bench-compute.txt`, `bench-work.txt`, `bench-net.txt`, `bench-gpu.txt`, `bench-gpuburn.txt`, `bench-gpucompare.txt` | The last result of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage (speed, and the SLC cache size), OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison. |
+| `~/.cache/srs/bench-history.tsv` | One line per run of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage (test `storage`; the SLC cache size test is `storage-slc`), OS Latency, CPU Compute, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison, and one per test group of Everyday Work (time, test, settings, result, build). |
 | `~/sysreports/sysreport-*/` | Full system reports. |
 | `/usr/share/hwdata/pci.ids`, `usb.ids`, `pnp.ids` | Device name lists (from the hwdata package, not part of SRS). |
 | `/usr/lib/systemd/system/srs-root@.service` | The boot-time collector unit. |
