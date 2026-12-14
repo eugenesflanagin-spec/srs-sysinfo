@@ -104,10 +104,23 @@ static void s_cachemem(srs_out *o)
 
 static void s_storage(srs_out *o)
 {
-    if (bench_show_last("storage", o)) return;
+    /* the last speed result, then (4.2) the last SLC cache size result; the SLC file sits beside the others in
+       ~/.cache/srs (bench.c's cache folder) */
+    char p[1100];
+    const char *h = getenv("HOME");
+    int speed, slc;
+    snprintf(p, sizeof p, "%s/.cache/srs/bench-storage-slc.txt", h ? h : "/tmp");
+    slc = access(p, R_OK) == 0;
+    speed = bench_show_last("storage", o);
+    if (slc) {
+        if (speed) so_par(o);
+        if (bench_show_last("storage-slc", o)) return;
+    }
+    if (speed) return;
     so_siv_header(o, "Storage Benchmark");
     not_run(o, "Benchmarks & Stress > Storage, then choose a folder and Run",
-            "srs-gui storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--yes]");
+            "srs-gui storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--yes] | "
+            "srs-gui storage --dir FOLDER --slc [--yes]");
 }
 
 static void s_oslat(srs_out *o)

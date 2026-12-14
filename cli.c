@@ -91,7 +91,8 @@ static const char *HELP =
     "  ipi [--cpus N] [--rounds R] [--yes]\n"
     "        core-to-core (cache-line ping-pong) latency matrix; asks first, --yes starts at once\n"
     "  latency [--max MB] [--yes]\n"
-    "        memory latency by block size, up to MB (1..4096, default 256); asks first, --yes starts at once\n"
+    "        memory latency by block size on 4 KiB and on 2 MiB pages, up to MB (1..4096, default 256);\n"
+    "        asks first, --yes starts at once\n"
     "  pi [--digits 128k|1m|..|32m|16ki|..|1mi|..|32mi|N] [--threads N] [--method chudnovsky|agm] [--save-digits FILE]\n"
     "     [--yes]\n"
     "        SRS Pi: pi to N decimal places (default 1m, 1 thread), every digit checked;\n"
@@ -106,8 +107,11 @@ static const char *HELP =
     "        Cache & Memory Benchmark: Read / Write / Copy and Latency of the RAM and L1-L3 (all threads,\n"
     "        ~20 s; asks first, --yes starts at once)\n"
     "  storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--allow-usb] [--yes]\n"
+    "  storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]\n"
     "        read / write speed of the drive holding FOLDER, on a temporary test file (default 1024 MB,\n"
     "        5 s per test); never touches existing files; asks first, --yes starts at once\n"
+    "        --slc: SLC cache size - one long write until the speed drops (tens of GB; keeps max(10 %, 20 GB)\n"
+    "        free; at most 512 GB, or N GB with --slc-max-gb 4..512)\n"
     "  os-latency [--samples N] [--tick-seconds S] [--only syscall,switch,spawn,wake,timer,memory,files] [--yes]\n"
     "        how quickly the OS answers: system calls, context switches, thread / process start, wake-ups,\n"
     "        timer lateness (with the CPU scheduler in use), page faults, file create / stat / unlink\n"
@@ -1673,7 +1677,9 @@ static int cmd_bench(int argc, char **argv)
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
             puts(!strcmp(cmd, "bench") ? "usage: sysreport-search bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]" :
                  !strcmp(cmd, "ipi") ? "usage: sysreport-search ipi [--cpus N] [--rounds R] [--yes]" :
-                 "usage: sysreport-search latency [--max MB] [--yes]");
+                 "usage: sysreport-search latency [--max MB] [--yes]\n"
+                 "  times random memory reads by block size, on 4 KiB pages and then on 2 MiB pages;\n"
+                 "  --max MB = the largest block (1..4096, default 256)");
             help_risk();
             return 0;
         }
@@ -1822,6 +1828,60 @@ static int cmd_cachemem(int argc, char **argv)
 #include "load_gate.h"   /* lg_blocked: the load block below (Task 11) */
 static int cmd_memtest(int argc, char **argv) { return mtest_cli_main(argc, argv, g_risk, ask_start); }
 
+/* 4.2: storage --slc can run up to 2 hours with nothing on the screen. A helper thread prints the engine's own stage text
+   ("SLC cache test: 42.0 GB written, 1850 MB/s now") to stderr about every 10 s of real time. It only reads
+   storage_stage(); it never touches stdout or the report, and the engine clears the stage before the report is printed. */
+#include <errno.h>
+#include <pthread.h>
+#include <time.h>
+typedef struct { pthread_mutex_t mu; pthread_cond_t cv; int stop; } slc_progress;
+static void *slc_progress_main(void *p)
+{
+    slc_progress *g = p;
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    pthread_mutex_lock(&g->mu);
+    while (!g->stop) {
+        char s[128];
+        t.tv_sec += 10;
+        while (!g->stop && pthread_cond_timedwait(&g->cv, &g->mu, &t) != ETIMEDOUT) { }
+        if (g->stop) break;
+        snprintf(s, sizeof s, "%.127s", storage_stage());   /* a copy at once: the engine flips two buffers */
+        if (!strncmp(s, "SLC cache test:", 15)) fprintf(stderr, "%s\n", s);
+    }
+    pthread_mutex_unlock(&g->mu);
+    return NULL;
+}
+static int slc_run_with_progress(const slc_cfg *sc, srs_out *o, char *why, size_t wn)
+{
+    slc_progress g;
+    pthread_condattr_t ca;
+    pthread_t th;
+    int rc, on = 0;
+    memset(&g, 0, sizeof g);
+    if (!pthread_mutex_init(&g.mu, NULL)) {
+        if (!pthread_condattr_init(&ca)) {
+            if (!pthread_condattr_setclock(&ca, CLOCK_MONOTONIC) && !pthread_cond_init(&g.cv, &ca)) {
+                on = !pthread_create(&th, NULL, slc_progress_main, &g);
+                if (!on) pthread_cond_destroy(&g.cv);
+            }
+            pthread_condattr_destroy(&ca);
+        }
+        if (!on) pthread_mutex_destroy(&g.mu);
+    }
+    rc = bench_storage_slc(sc, o, NULL, why, wn);   /* no thread: the run goes on without progress lines */
+    if (on) {
+        pthread_mutex_lock(&g.mu);
+        g.stop = 1;
+        pthread_cond_signal(&g.cv);
+        pthread_mutex_unlock(&g.mu);
+        pthread_join(th, NULL);
+        pthread_cond_destroy(&g.cv);
+        pthread_mutex_destroy(&g.mu);
+    }
+    return rc;
+}
+
 /* storage --dir FOLDER ... - explicit runs only; asks first */
 static int cmd_storage(int argc, char **argv)
 {
@@ -1829,33 +1889,62 @@ static int cmd_storage(int argc, char **argv)
     storage_cfg c;
     storage_where w;
     char why[300];
-    int i, yes = 0, rc;
+    int i, yes = 0, rc, slc = 0, speed_opt = 0;
+    double slc_max = 0;
     memset(&c, 0, sizeof c);
     c.size_mb = 1024;
     c.secs = 5;
     so_text_init(&o, stdout);
     for (i = 2; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
-        int need = !strcmp(a, "--dir") || !strcmp(a, "--size") || !strcmp(a, "--seconds") || !strcmp(a, "--profile");
+        int need = !strcmp(a, "--dir") || !strcmp(a, "--size") || !strcmp(a, "--seconds") || !strcmp(a, "--profile") || !strcmp(a, "--slc-max-gb");
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
-            puts("usage: sysreport-search storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--allow-usb] [--yes]");
+            puts("usage: sysreport-search storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--allow-usb] [--yes]\n"
+                 "       sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]\n"
+                 "  --slc: SLC cache size - one long write until the speed drops (tens of GB; keeps max(10 %, 20 GB) free;\n"
+                 "         at most 512 GB, or N GB with --slc-max-gb 4..512)");
             help_risk();
             return 0;
         }
         if (need && !v) { fprintf(stderr, "storage: %s needs a value\n", a); return 2; }
         if (need) i++;
         if (!strcmp(a, "--dir")) c.dir = v;
-        else if (!strcmp(a, "--size")) c.size_mb = opt_num(v);
-        else if (!strcmp(a, "--seconds")) c.secs = opt_num(v);
+        else if (!strcmp(a, "--size")) { c.size_mb = opt_num(v); speed_opt = 1; }
+        else if (!strcmp(a, "--seconds")) { c.secs = opt_num(v); speed_opt = 1; }
         else if (!strcmp(a, "--profile")) {
+            speed_opt = 1;
             if (!strcmp(v, "light")) c.profile = 1;
             else if (!strcmp(v, "standard")) c.profile = 0;
             else return usage_error("storage: --profile is standard or light");
+        } else if (!strcmp(a, "--slc")) slc = 1;
+        else if (!strcmp(a, "--slc-max-gb")) {
+            slc_max = opt_num(v);
+            if (!(slc_max >= 4 && slc_max <= 512)) return usage_error("storage: --slc-max-gb must be 4..512 (GB)");
         } else if (!strcmp(a, "--allow-usb")) c.allow_usb = 1;
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
         else { fprintf(stderr, "storage: unknown option '%s'\n", a); return 2; }
     }
     if (!c.dir) return usage_error("storage: --dir FOLDER is required (a folder on the drive to test)");
+    if (slc_max > 0 && !slc) return usage_error("storage: --slc-max-gb needs --slc");
+    if (slc) {   /* 4.2: SLC cache size; its own checks (slc_ask_text / bench_storage_slc share them) */
+        slc_cfg sc;
+        if (speed_opt) return usage_error("storage: --slc does not take --size, --seconds or --profile");
+        memset(&sc, 0, sizeof sc);
+        sc.dir = c.dir;
+        sc.max_gb = slc_max;
+        sc.allow_usb = c.allow_usb;
+        if (!yes) {
+            char title[200], body[2400], ans[16];
+            if (!slc_ask_text(&sc, title, sizeof title, body, sizeof body)) { fprintf(stderr, "storage: not started - %s\n", body); return 2; }
+            if (!isatty(0)) { fprintf(stderr, "storage: not started - run it from a terminal to be asked, or pass --yes\n"); return 2; }
+            fprintf(stderr, "%s\n\n%s\n\nStart now? [y/N] ", title, body);
+            fflush(stderr);
+            if (!fgets(ans, sizeof ans, stdin) || (ans[0] != 'y' && ans[0] != 'Y')) { fprintf(stderr, "storage: not started\n"); return 2; }
+        }
+        rc = slc_run_with_progress(&sc, &o, why, sizeof why);   /* a progress line on stderr about every 10 s */
+        if (rc < 0 && why[0]) fprintf(stderr, "storage: %s%s\n", rc == -1 ? "not started - " : "", why);
+        return rc == 0 ? 0 : rc == 1 ? 1 : rc == -1 ? 2 : 1;
+    }
     if (c.size_mb < 16 || c.size_mb > 65536) return usage_error("storage: --size must be 16..65536 MB");
     if (c.secs < 0.5 || c.secs > 60) return usage_error("storage: --seconds must be 0.5..60");
     if (!storage_probe(c.dir, &w)) { fprintf(stderr, "storage: not started - %s\n", w.problem); return 2; }

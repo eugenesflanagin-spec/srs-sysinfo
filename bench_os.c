@@ -18,6 +18,7 @@
 #define _GNU_SOURCE
 #include "bench.h"
 #include "bench_os.h"
+#include "thp_info.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -319,7 +320,12 @@ static void sys_info(os_result *r)
     free(cmd);
     boot_config("CONFIG_HZ", r->hz, sizeof r->hz);
     rd_str("/sys/devices/system/clocksource/clocksource0/current_clocksource", r->clocksource, sizeof r->clocksource);
-    if (!rd_str("/sys/kernel/mm/transparent_hugepage/enabled", r->thp, sizeof r->thp)) snprintf(r->thp, sizeof r->thp, "not available");
+    if (!thp_enabled_text(r->thp, sizeof r->thp)) r->thp[0] = 0;
+    {   /* the old one-line reader trimmed the end; keep the value free of a trailing newline */
+        size_t l = strlen(r->thp);
+        while (l && (r->thp[l - 1] == '\n' || r->thp[l - 1] == '\r' || r->thp[l - 1] == ' ' || r->thp[l - 1] == '\t')) r->thp[--l] = 0;
+    }
+    if (!r->thp[0]) snprintf(r->thp, sizeof r->thp, "not available");
     r->timer_slack_ns = prctl(PR_GET_TIMERSLACK, 0, 0, 0, 0);
 }
 
@@ -733,29 +739,6 @@ static void t_timer(octx *x)
 /* ======================================================================
  * 6. memory: first-touch page faults, mmap / munmap
  * ====================================================================== */
-/* AnonHugePages (kB) of the mapping that starts at addr, from /proc/self/smaps; -1 = not found.
-   A mapping's header line starts with its hex address; its field lines ("AnonHugePages:") with a capital. */
-static long vma_huge_kb(void *addr)
-{
-    FILE *f = fopen("/proc/self/smaps", "r");
-    char l[512], want[32];
-    int in = 0;
-    long kb = -1;
-    size_t wl;
-    if (!f) return -1;
-    snprintf(want, sizeof want, "%lx-", (unsigned long)(uintptr_t)addr);
-    wl = strlen(want);
-    while (fgets(l, sizeof l, f)) {
-        int header = (l[0] >= '0' && l[0] <= '9') || (l[0] >= 'a' && l[0] <= 'f');
-        if (header) {
-            if (in) break;
-            in = !strncmp(l, want, wl);
-        } else if (in && !strncmp(l, "AnonHugePages:", 14)) { kb = atol(l + 14); break; }
-    }
-    fclose(f);
-    return kb;
-}
-
 static void t_memory(octx *x)
 {
     long n = scaled(x, 1, 50), i, got = 0;
@@ -787,6 +770,7 @@ static void t_memory(octx *x)
     } else {
         long nh = scaled(x, 40, 8), faults = 0, huge_kb = 0;
         got = 0;
+        thp_ctx_read(&x->r->hp_before, 0);
         while (got < nh && !stopped(x)) {
             size_t len = (size_t)HP_SIZE * (HP_PER_REGION + 1);
             unsigned char *raw = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), *p;
@@ -801,10 +785,15 @@ static void t_memory(octx *x)
                 x->s[got++] = (double)(now_ns() - t0);
                 faults++;
             }
-            if ((kb = vma_huge_kb(p)) > 0) huge_kb += kb;
+            if ((kb = thp_vma_huge_kb(p)) > 0) huge_kb += kb;
             munmap(raw, len);
         }
+        thp_ctx_read(&x->r->hp_after, 1);
         if (stopped(x)) { unpin(x); return; }
+        x->r->hp_faults = faults;
+        x->r->hp_got = huge_kb / 2048;
+        if (thp_test_num("SRS_TEST_THP_GOT") >= 0) x->r->hp_got = (long)thp_test_num("SRS_TEST_THP_GOT");
+        huge_kb = x->r->hp_got * 2048;
         snprintf(det, sizeof det, "first write; %ld of %ld got a huge page; /512 = per 4 KiB", huge_kb / 2048, faults);
         stat_row(x, OS_G_MEMORY, "fault2m", "Page fault, 2 MiB huge page", det, got);
     }
@@ -958,6 +947,48 @@ out_nodir:
  * ====================================================================== */
 typedef struct { const os_cfg *c; os_result *r; octx *x; char when[32]; } orctx;
 
+static const os_row *find_key(const octx *x, const char *k);
+
+/* "1,172" for 1,200,000 kB: MB with thousands separators; -1 = "not readable" */
+static void fmt_mb(char *out, size_t n, long kb)
+{
+    char d[24];
+    size_t l, i, j = 0;
+    if (kb < 0) { snprintf(out, n, "not readable"); return; }
+    snprintf(d, sizeof d, "%ld", (kb + 512) / 1024);
+    l = strlen(d);
+    for (i = 0; i < l && j + 2 < n; i++) {
+        if (i && (l - i) % 3 == 0) out[j++] = ',';
+        out[j++] = d[i];
+    }
+    out[j] = 0;
+}
+
+/* 4.2: what the memory looked like around the 2 MiB row, so a low huge-page count can be understood (read only) */
+static void hugepage_context(srs_out *o, const orctx *c)
+{
+    const os_result *r = c->r;
+    const thp_ctx *b = &r->hp_before, *a = &r->hp_after;
+    char f[24], av[24], s[480];
+    const os_row *w;
+    fmt_mb(f, sizeof f, b->memfree_kb);
+    fmt_mb(av, sizeof av, b->memavail_kb);
+    so_kvf(o, "Huge pages (2 MiB row)", C_VALUE, "enabled=%s, defrag=%s", b->enabled[0] ? b->enabled : "not readable",
+           b->defrag[0] ? b->defrag : "not readable");
+    if (b->memfree_kb < 0 || b->memavail_kb < 0) so_kv(o, "Free memory at the row's start", C_VALUE, "not readable (/proc/meminfo)");
+    else so_kvf(o, "Free memory at the row's start", C_VALUE, "MemFree %s MB, MemAvailable %s MB (MemAvailable also counts file cache Linux can drop)", f, av);
+    if (b->free2m < 0) so_kv(o, "Free 2 MiB blocks then", C_VALUE, "not readable (/proc/buddyinfo)");
+    else so_kvf(o, "Free 2 MiB blocks then", C_VALUE, "%ld (%ld MB)", b->free2m, b->free2m * 2);
+    if (b->fault_alloc < 0 || a->fault_alloc < 0 || b->fault_fallback < 0 || a->fault_fallback < 0)
+        so_kv(o, "Huge-page faults in the row", C_VALUE, "not readable (/proc/vmstat)");
+    else so_kvf(o, "Huge-page faults in the row", C_VALUE, "thp_fault_alloc +%ld, thp_fault_fallback +%ld (/proc/vmstat, the whole PC)",
+                a->fault_alloc - b->fault_alloc, a->fault_fallback - b->fault_fallback);
+    if (thp_few_sentence(b, r->hp_got, r->hp_faults, r->hp_faults < HP_PER_REGION ? r->hp_faults : HP_PER_REGION, s, sizeof s))
+        so_note(o, s);
+    if (c->x && (w = find_key(c->x, "fault2m")) && thp_stall_hint(b, w->worst, s, sizeof s))
+        so_kv(o, "Hint", C_ORANGE, strncmp(s, "Hint: ", 6) ? s : s + 6);
+}
+
 static void os_render(srs_out *o, void *cv)
 {
     static const int tabs[] = { 270, 345, 420, 495, 570, 645, 715 }, tabs2[] = { 210 };
@@ -1000,6 +1031,7 @@ static void os_render(srs_out *o, void *cv)
     os_fmt_ns(sl, sizeof sl, (double)r->timer_slack_ns);
     so_kvf(o, "Timer slack", C_VALUE, "%s (this thread; the kernel may wake a sleeper this much later to save power)", sl);
     so_kv(o, "Transparent huge pages", C_VALUE, r->thp);
+    if (r->hp_faults > 0) hugepage_context(o, c);
     if (r->cpu_b >= 0) so_kvf(o, "CPUs used", C_VALUE, "CPU %d (same CPU tests), CPU %d (two-core tests, %s)", r->cpu_a, r->cpu_b,
                               r->b_smt ? "only the other thread of the same core is allowed" :
                               r->b_same_l3 ? "shares the L3 cache" : "no shared L3 found");
@@ -1104,6 +1136,15 @@ int bench_os(const os_cfg *cfg, os_result *res, srs_out *o, volatile int *cancel
     hist_part(hist, sizeof hist, &x, "futex-diff", "futex wake", 0);
     hist_part(hist, sizeof hist, &x, "tick1ms", "1ms tick late", 1);
     hist_part(hist, sizeof hist, &x, "fault4k", "4K fault", 0);
+    if (r->hp_faults > 0) {
+        const os_row *w2 = find_key(&x, "fault2m");
+        if (w2) {
+            char v[24];
+            size_t l = strlen(hist);
+            os_fmt_ns(v, sizeof v, w2->med);
+            snprintf(hist + l, sizeof hist - l, "%s2M fault %s (%ld/%ld huge)", l ? ", " : "", v, r->hp_got, r->hp_faults);
+        }
+    }
     hist_part(hist, sizeof hist, &x, "create", "file create", 0);
     if (r->cancelled) { size_t l = strlen(hist); snprintf(hist + l, sizeof hist - l, " STOPPED"); }
     bench_history_add("os-latency", params, hist[0] ? hist : "nothing measured");

@@ -6,6 +6,59 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
 
 ## 4.2.0 - unreleased
 
+<!-- 4.2-A begin -->
+<!-- Merge note for the integrator: chain B adds its own marked block under this same heading. Keep ONE "## 4.2.0 - unreleased" heading and both blocks. -->
+### 4.2 A - three smaller tests (SLC cache, huge pages, TLB)
+
+Three tests that explain a number instead of only measuring it: how big the drive's fast SLC write cache is today, why the
+2 MiB huge-page row in OS Latency was slow or fast, and whether a block in Memory Latency is slow because of the memory
+or because of small pages. SRS only reads settings here; none is changed. The SLC test is the one real write load: it asks first.
+
+What was tested, and where. Automated tests only. The SLC cache size test was run on made-up speed traces that write
+nothing, and with one real write of at most 64 MB (only when a test hook asks for it: direct I/O and NOCOW worked on btrfs
+and no file was left). The huge-page and TLB rows were run on tiny runs and on made-up huge-page files. **Not checked on real
+hardware:** the SLC test on a real drive to the drop (the owner's OK is still needed for that run), a DRAM-less drive's HMPRE
+through srs-root, a btrfs on two devices, a PC with transparent huge pages set to `always`, and the TLB label on a non-AMD CPU
+and on a real block about the size of a cache.
+
+#### Added
+
+- **SLC cache size test** (`sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]`; in the
+  window: Storage Benchmark, **Test** = **SLC cache size (one long write)**): one long new file written until the speed
+  stays below 60 % of the cache speed for 15 s. The report shows **Today's cache size** (or "no drop found in N GB
+  written"), the speed in the cache and after it, how full the file system was, why it stopped and a speed table. It keeps
+  max(10 % of the file system, 20 GB) free, writes at most 512 GB (less than 4 GB to write: not started), uses direct I/O
+  (and NOCOW on btrfs, or it does not start), leaves no file behind (the file has no name while it runs), always asks
+  first, and refuses RAM, network, FUSE and read-only folders (USB only when allowed). **Stop** works in the window; the
+  command line prints a progress line to stderr about every 10 s.
+  Result file `bench-storage-slc.txt`, history test `storage-slc`.
+- **Drive memory (DRAM)** line in the SLC report and question: "has its own DRAM cache (HMPRE = 0)" or "DRAM-less: borrows
+  N MiB of the PC's RAM", from the read-only `nvme id-ctrl` that srs-root now saves next to `nvme smart-log`
+  (`nvme-idctrl-<disk>.txt`; SRS reads only the `hmpre` line and never shows the file). "unknown (needs root ...)" with an
+  older cache, "not checked" for a drive that is not NVMe.
+- **OS Latency, 2 MiB huge-page row:** four context lines (**Huge pages (2 MiB row)**, **Free memory at the row's start**,
+  **Free 2 MiB blocks then**, **Huge-page faults in the row**), one plain sentence when fewer than a quarter of the pages
+  were huge (a low count is never called a fault), a **Hint** when the worst time is 2 ms or more and `defrag` makes programs
+  wait, and `2M fault <median> (<got>/<tried> huge)` in the Benchmark History line.
+- **Memory Latency:** a **2 MiB pages** column next to the 4 KiB one (the same walk on huge pages, one buffer at a time),
+  the **TLB-bound (page walks)** label in the Level column (fits a cache, at least 1.3 times and 1 ns slower on 4 KiB pages,
+  and at least 90 % of the 2 MiB pass really on huge pages; a block in RAM is never labelled), a note under the table, and
+  an orange 2 MiB line in the graph.
+- Glossary: SLC cache, NOCOW, Write amplification / SSD wear, DRAM-less SSD / HMB / HMPRE, Buddy allocator / buddyinfo,
+  Compaction, MemAvailable vs MemFree, THP defrag, TLB, Page walk, TLB-bound (page walks).
+- Tests: `tests/thp-info-test.sh`, `tests/slc-test.sh`, `tests/latency-pages-test.sh`, `tests/slc-gui-test.sh`
+  (`make test-slc-gui`); none of them writes to a drive unless `SRS_TEST_STORAGE_DIR` is set (then 64 MB, deleted again).
+
+#### Changed
+
+- **The Memory Latency 4 KiB column is now always on 4 KiB pages** (SRS asks Linux not to use huge pages for it). On a PC with
+  transparent huge pages set to `always`, larger blocks can read higher in this column than in 4.1 and earlier; the old figures
+  compare best with the new 2 MiB column. The column header "Latency" is now "4 KiB pages"; the question before the run says
+  the walk runs twice (about twice the time, about 6 seconds at the default 256 MB).
+- `srs-root` runs one more read-only command, `nvme id-ctrl /dev/<disk>`; a check keeps it to `nvme id-ctrl` and
+  `nvme smart-log`.
+<!-- 4.2-A end -->
+
 ### Added (part C: Report a Problem)
 
 - **Report a Problem... (4.2 part C)** in the main window's Menu (between User Guide and About SRS), with a button on the

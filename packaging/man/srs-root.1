@@ -21,7 +21,9 @@ srs-root \- collect root-only hardware data for srs-gui
 Collects data that only root can read and hands it to the invoking user
 (PKEXEC_UID under pkexec, SUDO_UID under sudo) in
 .IR ~/.cache/srs/root/ :
-dmidecode, decode-dimms (DIMM SPD), smartctl and nvme SMART logs, MSR reads,
+dmidecode, decode-dimms (DIMM SPD), smartctl and nvme SMART logs, (4.2) nvme id-ctrl (the read-only Identify Controller command; SRS uses only its HMPRE value, saved as
+.IR nvme-idctrl-<dev>.txt ),
+MSR reads,
 full PCI configuration space and copies of the ACPI tables.
 Since 2.4 also, where they apply (4.0: the AMD energy counters (RAPL MSRs) are no longer read and an old \fIrapl.txt\fR is removed: a 2020 attack, PLATYPUS, read them to learn secrets):
 .I umc.txt

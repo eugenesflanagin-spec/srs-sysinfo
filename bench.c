@@ -4,6 +4,7 @@
 #include "bench.h"
 #include "burner.h"
 #include "live_note.h"   /* 4.0 chain D: srs_live_note() */
+#include "thp_info.h"    /* 4.2: the huge-page reader (Memory Latency's 2 MiB pass) */
 
 #include <math.h>
 #include <pthread.h>
@@ -12,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -569,10 +571,13 @@ int bench_ask_text(const bench_ask *a, char *title, size_t tn, char *body, size_
         return 0;
     }
     if (a->kind == BA_LAT) {
-        ask_time(0.5 + a->max_mb / 100, t, sizeof t);
+        double mem = ceil(a->max_mb / 2) * 2;   /* 4.2: the buffer is whole 2 MiB blocks, at least one */
+        if (mem < 2) mem = 2;
+        ask_time(2 * (0.5 + a->max_mb / 100), t, sizeof t);   /* the walk runs twice */
         snprintf(title, tn, "Start the Memory Latency test?");
-        snprintf(body, bn, "It times random memory reads over blocks from 4 KB up to %.0f MB: %s on one CPU thread (light load). "
-                 "It uses %.0f MB of memory while it runs.\n\nClose other programs for steadier numbers.", a->max_mb, t, a->max_mb);
+        snprintf(body, bn, "It times random memory reads twice, on ordinary 4 KiB memory pages and on 2 MiB pages, over blocks from "
+                 "4 KB up to %.0f MB: %s on one CPU thread (light load). It uses up to %.0f MB of memory at a time.\n\n"
+                 "Close other programs for steadier numbers.", a->max_mb, t, mem);
         return 0;
     }
     if (a->kind == BA_PI) {
@@ -727,13 +732,29 @@ int bench_ipi(int max_cpus, int rounds, srs_out *o)
 }
 
 /* ======================================================================
- * memory latency: dependent random pointer chase over growing block sizes
+ * memory latency: dependent random pointer chase over growing block sizes,
+ * 4.2: once on 4 KiB pages and once on 2 MiB pages (what the TLB costs)
  * ====================================================================== */
-/* data / unified cache size per level (index 1..3, bytes; 0 = none) from cpu0's sysfs cache info */
+#define LAT_HUGE (2L * 1024 * 1024)   /* one transparent huge page */
+
+/* a test hook's text: SRS_TESTING=1 and NAME set and not empty; else NULL */
+static const char *lat_hook(const char *name)
+{
+    const char *t = getenv("SRS_TESTING"), *v = getenv(name);
+    return t && !strcmp(t, "1") && v && *v ? v : NULL;
+}
+
+/* data / unified cache size per level (index 1..3, bytes; 0 = none) from cpu0's sysfs cache info.
+   Test hook: SRS_TEST_LAT_CSZ=l1,l2,l3 (bytes; SRS_TESTING=1 only) replaces them. */
 static void cache_sizes(long sz[4])
 {
     int i;
+    const char *h = lat_hook("SRS_TEST_LAT_CSZ");
     memset(sz, 0, sizeof(long) * 4);
+    if (h) {
+        if (sscanf(h, "%ld,%ld,%ld", &sz[1], &sz[2], &sz[3]) != 3) memset(sz, 0, sizeof(long) * 4);
+        return;
+    }
     for (i = 0; i < 16; i++) {
         char b[64], t[32];
         long lv, kb;
@@ -757,31 +778,111 @@ static const char *lat_level(long size, const long csz[4])
     return csz[1] ? "DRAM" : "?";
 }
 
+const char *bench_lat_level(long size, const long csz[4], double ns4k, double ns2m, int huge_ok, char *buf, size_t n)
+{
+    const char *lv = lat_level(size, csz);
+    /* only a block that fits a cache, and only when the 2 MiB pass ran on huge pages and measured this block */
+    if (huge_ok && lv[0] == 'L' && ns2m > 0 && ns4k >= LAT_TLB_RATIO * ns2m && ns4k - ns2m >= LAT_TLB_MIN_NS)
+        snprintf(buf, n, "%s, TLB-bound (page walks)", lv);
+    else
+        snprintf(buf, n, "%s", lv);
+    return buf;
+}
+
+enum { LH_RAN, LH_OFF, LH_UNREADABLE, LH_STOPPED, LH_NOMEM };   /* what became of the 2 MiB pass */
 static volatile size_t g_lat_sink;
-typedef struct { int n, stopped; long size[40]; double ns[40]; } lctx;
+typedef struct {
+    int n, stopped;            /* stopped: 0; 1 = in the 4 KiB pass; 2 = in (or just before) the 2 MiB pass */
+    long size[40];
+    double ns[40], ns2m[40];   /* ns per load on 4 KiB pages; on 2 MiB pages (< 0 = not measured) */
+    int huge;                  /* LH_*: the 2 MiB pass ran, or why not */
+    long huge_kb, buf_kb;      /* AnonHugePages of the 2 MiB pass's buffer (-1 = not readable); the buffer's size */
+    thp_ctx thp;               /* the huge-page settings and free 2 MiB blocks, read just before the 2 MiB pass */
+} lctx;
 static lctx g_lat;
 int bench_latency_last(const long **sizes, const double **ns) { *sizes = g_lat.size; *ns = g_lat.ns; return g_lat.n; }
+const double *bench_latency_last_2m(void) { return g_lat.ns2m; }
+
+/* at least 90 % of the 2 MiB pass's buffer was on huge pages */
+static int lat_huge_ok(const lctx *x)
+{
+    return x->huge == LH_RAN && x->huge_kb >= 0 && x->buf_kb > 0 && x->huge_kb * 10 >= x->buf_kb * 9;
+}
+
+/* the notes about the 2 MiB pass, under the table */
+static void lat_huge_notes(srs_out *o, const lctx *x, int ok)
+{
+    char line[900], b[32], few[400] = "";
+    long blocks = x->buf_kb / 2048, hb = x->huge_kb >= 0 ? x->huge_kb / 2048 : -1;
+    if (hb > blocks) hb = blocks;
+    fmt_bytes((double)x->buf_kb * 1024, b, sizeof b);
+    switch (x->huge) {
+    case LH_OFF:
+        so_note(o, "2 MiB pages: not run. Transparent huge pages are switched off (enabled=never), so SRS cannot get 2 MiB pages; "
+                   "SRS changes no setting.");
+        return;
+    case LH_UNREADABLE:
+        so_note(o, "2 MiB pages: not run. SRS could not read whether transparent huge pages are switched on "
+                   "(/sys/kernel/mm/transparent_hugepage/enabled).");
+        return;
+    case LH_STOPPED:
+        so_note(o, "2 MiB pages: not run. The test was stopped first.");
+        return;
+    case LH_NOMEM:
+        snprintf(line, sizeof line, "2 MiB pages: not run. SRS could not get the %s of memory for this pass.", b);
+        so_note(o, line);
+        return;
+    default:
+        break;
+    }
+    if (hb < 0) {
+        snprintf(line, sizeof line, "2 MiB pages: SRS could not read how much of the %s buffer was on huge pages (/proc/self/smaps), "
+                 "so the Level column makes no TLB claim.", b);
+        so_note(o, line);
+        return;
+    }
+    snprintf(line, sizeof line, "2 MiB pages: %ld of %ld 2 MiB blocks of the %s buffer were huge pages (AnonHugePages in /proc/self/smaps).",
+             hb, blocks, b);
+    so_note(o, line);
+    if (ok) return;
+    thp_few_sentence(&x->thp, hb, blocks, blocks, few, sizeof few);
+    snprintf(line, sizeof line, "%s%s%s",
+             hb == 0 ? "None were, so the 2 MiB column ran on 4 KiB pages too, and the Level column makes no TLB claim."
+                     : "That is under 90 %, so part of the 2 MiB column ran on 4 KiB pages too, and the Level column makes no TLB claim.",
+             few[0] ? " " : "", few);
+    so_note(o, line);
+}
+
 static void lat_fn(srs_out *o, void *c)
 {
-    static const int tabs[] = { 120, 240 };
+    static const int tabs[] = { 120, 240, 360 };
     lctx *x = c;
-    int i;
+    int i, tlb = 0, ok = lat_huge_ok(x);
     long csz[4];
     cache_sizes(csz);
     so_siv_header(o, "Memory Latency (random dependent loads, 64-byte lines)");
-    if (x->stopped) { so_err(o, "Stopped before the end - the larger blocks were not measured"); so_par(o); }
-    so_tabs(o, tabs, 2);
-    so_row(o, 3, (const char *const[]){ "Block", "Latency", "Level" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL });
+    if (x->stopped == 1) { so_err(o, "Stopped before the end - the larger blocks were not measured"); so_par(o); }
+    if (x->stopped == 2) { so_err(o, "Stopped before the end - the larger blocks were not measured on 2 MiB pages"); so_par(o); }
+    so_tabs(o, tabs, 3);
+    so_row(o, 4, (const char *const[]){ "Block", "4 KiB pages", "2 MiB pages", "Level" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL, C_LABEL });
     for (i = 0; i < x->n; i++) {
-        char sz[32], ns[32];
-        const char *lvl = lat_level(x->size[i], csz);
+        char sz[32], ns[32], ns2[32], lvl[64];
+        bench_lat_level(x->size[i], csz, x->ns[i], x->ns2m[i], ok, lvl, sizeof lvl);
+        if (strstr(lvl, "TLB-bound")) tlb = 1;
         fmt_bytes((double)x->size[i], sz, sizeof sz);
         snprintf(ns, sizeof ns, "%.2f ns", x->ns[i]);
-        so_row(o, 3, (const char *const[]){ sz, ns, lvl }, (const int[]){ C_VALUE, C_BLACK, C_TEAL });
+        if (x->ns2m[i] < 0) snprintf(ns2, sizeof ns2, "not run");
+        else snprintf(ns2, sizeof ns2, "%.2f ns", x->ns2m[i]);
+        so_row(o, 4, (const char *const[]){ sz, ns, ns2, lvl }, (const int[]){ C_VALUE, C_BLACK, C_BLACK, C_TEAL });
     }
     so_par(o);
+    lat_huge_notes(o, x, ok);
+    if (tlb)
+        so_note(o, "TLB-bound (page walks): the block fits in the cache, but on 4 KiB pages the CPU must look up many page addresses it "
+                   "cannot all keep in its address cache (the TLB), and the scattered small pages may not all fit in the cache at once; "
+                   "on 2 MiB pages both go away. The extra time comes from the small pages, not a slow cache.");
     {
-        char a[32], b2[32], c3[32], line[160];
+        char a[32], b2[32], c3[32], line[256];
         fmt_bytes((double)csz[1], a, sizeof a); fmt_bytes((double)csz[2], b2, sizeof b2); fmt_bytes((double)csz[3], c3, sizeof c3);
         snprintf(line, sizeof line, "Level = smallest cache the block fits in (L1d %s, L2 %s, L3 %s from /sys/devices/system/cpu/cpu0/cache); indicative.",
                  csz[1] ? a : "-", csz[2] ? b2 : "-", csz[3] ? c3 : "-");
@@ -789,46 +890,138 @@ static void lat_fn(srs_out *o, void *c)
     }
 }
 
+/* the walk's buffer: len bytes that start on a 2 MiB boundary, inside a mapping of len + 4 MiB (raw / rawlen, for munmap).
+   huge = 1 asks Linux for 2 MiB pages there (MADV_HUGEPAGE), huge = 0 forbids them (MADV_NOHUGEPAGE), before any page
+   is touched. The start is always above raw and the end at least 2 MiB below raw + rawlen, so a piece without the
+   flag stays on each side: the flagged range is a mapping of its own in /proc/self/smaps, found by its start
+   (thp_vma_huge_kb). NULL = no memory. */
+static size_t *lat_map(size_t len, int huge, void **raw, size_t *rawlen)
+{
+    char *p;
+    uintptr_t a;
+    *rawlen = len + 2 * (size_t)LAT_HUGE;
+    p = mmap(NULL, *rawlen, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) { *raw = NULL; return NULL; }
+    *raw = p;
+    a = ((uintptr_t)p + (uintptr_t)LAT_HUGE) & ~(uintptr_t)(LAT_HUGE - 1);
+#if defined(MADV_HUGEPAGE) && defined(MADV_NOHUGEPAGE)
+    madvise((void *)a, len, huge ? MADV_HUGEPAGE : MADV_NOHUGEPAGE);
+#else
+    (void)huge;
+#endif
+    return (size_t *)a;
+}
+
+/* one block size: a random cycle through every 64-byte line of the first sz bytes of buf, then the best of 5 runs of
+   2 million dependent loads. Returns ns per load; -1 = no memory for the shuffle. */
+static double lat_walk(size_t *buf, long sz)
+{
+    size_t lines = (size_t)sz / 64, i, idx = 0, stride = 64 / sizeof(size_t);
+    size_t *perm = malloc(lines * sizeof(size_t));
+    long hops = 2000000, h;
+    double best = -1;
+    int r;
+    if (!perm) return -1;
+    for (i = 0; i < lines; i++) perm[i] = i;
+    srand(12345);   /* the same cycle on both page sizes */
+    for (i = lines - 1; i > 0; i--) { size_t j = (size_t)rand() % (i + 1), t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
+    for (i = 0; i < lines; i++) buf[perm[i] * stride] = perm[(i + 1) % lines] * stride;
+    free(perm);
+    for (h = 0; h < 10000 || (size_t)h < lines; h++) idx = buf[idx];   /* warm: touch every line once */
+    /* Best of 5: an interrupt or clock dip only ever makes a pass slower,
+     * so the fastest pass is the closest to the true load-to-use latency. */
+    for (r = 0; r < 5; r++) {
+        double t0 = now_s(), ns;
+        for (h = 0; h < hops; h++) idx = buf[idx];
+        ns = (now_s() - t0) * 1e9 / (double)hops;
+        if (r == 0 || ns < best) best = ns;
+    }
+    g_lat_sink = idx;   /* keep the chase observable so it is not optimised away */
+    return best;
+}
+
+/* test hook SRS_TEST_LAT_FAKE: lines "bytes ns4k ns2m" stand for the measurements (nothing is walked); rows read */
+static int lat_fake(const char *path, lctx *c)
+{
+    FILE *f = fopen(path, "r");
+    char l[256];
+    if (!f) return 0;
+    while (c->n < 40 && fgets(l, sizeof l, f)) {
+        long sz;
+        double a, b;
+        if (sscanf(l, "%ld %lf %lf", &sz, &a, &b) != 3 || sz <= 0) continue;
+        c->size[c->n] = sz;
+        c->ns[c->n] = a;
+        c->ns2m[c->n] = b;
+        c->n++;
+    }
+    fclose(f);
+    return c->n;
+}
+
+/* the 2 MiB pass runs only when transparent huge pages are on: LH_RAN, or why not */
+static int lat_huge_state(const thp_ctx *t)
+{
+    return !t->enabled[0] ? LH_UNREADABLE : !strcmp(t->enabled, "never") ? LH_OFF : LH_RAN;
+}
+
 int bench_latency(long max_bytes, srs_out *o)
 {
     lctx c;
     long sz;
+    size_t len, rawlen = 0, k;
+    void *raw = NULL;
     size_t *buf;
+    int i;
+    double pct;
+    const char *fake = lat_hook("SRS_TEST_LAT_FAKE");
     if (max_bytes <= 0) max_bytes = 256L * 1024 * 1024;
-    buf = malloc((size_t)max_bytes);
-    if (!buf) return -1;
+    len = ((size_t)max_bytes + LAT_HUGE - 1) / LAT_HUGE * LAT_HUGE;   /* whole 2 MiB blocks, at least one */
     memset(&c, 0, sizeof c);
-    /* Spin ~200 ms first so the core is at full clock before the small blocks
-     * (which only take a few ms each) are timed. */
-    { double t = now_s(); while (now_s() - t < 0.2) g_lat_sink++; }
-    for (sz = 4096; sz <= max_bytes && c.n < 40 && !(c.stopped = bench_cancelled()); sz *= 2) {   /* Stop: at the next size */
-        size_t lines = (size_t)sz / 64, i, idx = 0, stride = 64 / sizeof(size_t);
-        size_t *perm = malloc(lines * sizeof(size_t));
-        long hops = 2000000, h;
-        double t0;
-        if (!perm) break;
-        for (i = 0; i < lines; i++) perm[i] = i;
-        srand(12345);
-        for (i = lines - 1; i > 0; i--) { size_t j = (size_t)rand() % (i + 1), t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
-        for (i = 0; i < lines; i++) buf[perm[i] * stride] = perm[(i + 1) % lines] * stride;
-        free(perm);
-        idx = 0;
-        for (h = 0; h < 10000 || (size_t)h < lines; h++) idx = buf[idx];   /* warm: touch every line once */
-        /* Best of 5: an interrupt or clock dip only ever makes a pass slower,
-         * so the fastest pass is the closest to the true load-to-use latency. */
-        c.ns[c.n] = 0;
-        for (int r = 0; r < 5; r++) {
-            double ns;
-            t0 = now_s();
-            for (h = 0; h < hops; h++) idx = buf[idx];
-            ns = (now_s() - t0) * 1e9 / (double)hops;
-            if (r == 0 || ns < c.ns[c.n]) c.ns[c.n] = ns;
+    for (i = 0; i < 40; i++) c.ns2m[i] = -1;
+    c.huge_kb = -1;
+    c.buf_kb = (long)(len / 1024);
+    if (fake) {   /* made-up numbers (tests): no memory is mapped or walked; a file without rows fails, it never walks */
+        if (lat_fake(fake, &c) <= 0) {
+            if (o) so_err(o, "Test hook SRS_TEST_LAT_FAKE: no \"bytes ns4k ns2m\" line could be read; nothing was measured");
+            return -1;
         }
-        c.size[c.n] = sz;
-        g_lat_sink = idx;   /* keep the chase observable so it is not optimised away */
-        c.n++;
+        thp_ctx_read(&c.thp, 0);
+        if ((c.huge = lat_huge_state(&c.thp)) != LH_RAN) for (i = 0; i < 40; i++) c.ns2m[i] = -1;
+    } else {
+        /* pass 1: 4 KiB pages only */
+        if (!(buf = lat_map(len, 0, &raw, &rawlen))) return -1;
+        /* Spin ~200 ms first so the core is at full clock before the small blocks
+         * (which only take a few ms each) are timed. */
+        { double t = now_s(); while (now_s() - t < 0.2) g_lat_sink++; }
+        for (sz = 4096; sz <= max_bytes && c.n < 40; sz *= 2) {
+            double ns;
+            if (bench_cancelled()) { c.stopped = 1; break; }   /* Stop: at the next size */
+            if ((ns = lat_walk(buf, sz)) < 0) break;
+            c.size[c.n] = sz;
+            c.ns[c.n++] = ns;
+        }
+        munmap(raw, rawlen);   /* one buffer at a time */
+        /* pass 2: the same sizes on 2 MiB pages, when Linux hands them out */
+        thp_ctx_read(&c.thp, 0);
+        c.huge = lat_huge_state(&c.thp);
+        if (c.huge == LH_RAN && (c.stopped || bench_cancelled())) {
+            c.huge = LH_STOPPED;
+            if (!c.stopped) c.stopped = 2;
+        }
+        if (c.huge == LH_RAN && !(buf = lat_map(len, 1, &raw, &rawlen))) c.huge = LH_NOMEM;
+        if (c.huge == LH_RAN) {
+            for (k = 0; k < len; k += LAT_HUGE) ((volatile char *)buf)[k] = 0;   /* every 2 MiB block gets its page now, also past the largest size */
+            for (i = 0; i < c.n; i++) {
+                if (bench_cancelled()) { c.stopped = 2; break; }   /* Stop: at the next size; the rest stays -1 */
+                c.ns2m[i] = lat_walk(buf, c.size[i]);
+            }
+            c.huge_kb = thp_vma_huge_kb(buf);
+            munmap(raw, rawlen);
+        }
     }
-    free(buf);
+    if (c.huge == LH_RAN && (pct = thp_test_num("SRS_TEST_LAT_HUGE_PCT")) >= 0)   /* test hook: the huge-page share */
+        c.huge_kb = (long)((double)c.buf_kb * pct / 100 + 0.5);
     bench_save_render("latency", lat_fn, &c, o);
     g_lat = c;
     return c.stopped ? 1 : 0;

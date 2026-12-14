@@ -59,7 +59,7 @@ out=$("$BIN" ipi --cpus 1 --yes 2>&1); rc=$?
 [ "$rc" = 2 ] && grep -q "at least two CPU threads" <<<"$out" && cmp -s "$TMP/ipi-before.txt" "$HOME/.cache/srs/bench-ipi-delay.txt" \
     && ok "ipi with one CPU: not started (exit 2), the last result is kept" || bad "ipi --cpus 1: exit $rc, result file changed or no reason"
 out=$("$BIN" latency --max 4 --yes); rc=$?
-[ "$rc" = 0 ] && grep -q " ns" <<<"$out" && [ -s "$HOME/.cache/srs/bench-latency.txt" ] && ok "latency up to 4 MB ran" || bad "latency --yes: exit $rc"
+[ "$rc" = 0 ] && grep -q " ns" <<<"$out" && grep -q "2 MiB pages" <<<"$out" && [ -s "$HOME/.cache/srs/bench-latency.txt" ] && ok "latency up to 4 MB ran" || bad "latency --yes: exit $rc"
 
 echo "== crypto self-test (FIPS 180-4 / FIPS 197 vectors, hardware vs plain C)"
 out=$("$BIN" crypto --threads 1 --seconds 0.1 --yes) && grep -q "test vectors pass" <<<"$out" && ok "$(grep Check <<<"$out" | sed 's/  */ /g')" || bad "crypto self-test"

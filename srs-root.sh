@@ -268,7 +268,9 @@ for d in /sys/block/*; do
     echo "skipped: USB-attached (set SRS_SMART_USB=1 to include)" > "smart-$n.txt"; continue
   fi
   command -v smartctl >/dev/null && smartctl -x "/dev/$n" > "smart-$n.txt" 2>&1
-  case $n in nvme*) command -v nvme >/dev/null && nvme smart-log "/dev/$n" > "nvme-$n.txt" 2>&1 ;; esac
+  case $n in nvme*) command -v nvme >/dev/null && nvme smart-log "/dev/$n" > "nvme-$n.txt" 2>&1
+    # 4.2: Identify Controller, read only (HMPRE: does the drive borrow the PC's RAM?). It holds the serial number: SRS reads only the hmpre line
+    command -v nvme >/dev/null && nvme id-ctrl "/dev/$n" > "nvme-idctrl-$n.txt" 2>&1 ;; esac
 done
 log smart
 rm -rf acpi-tables && mkdir acpi-tables && cp -r /sys/firmware/acpi/tables/. acpi-tables/ 2>/dev/null; log acpi-tables

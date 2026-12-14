@@ -173,16 +173,20 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
   - **Benchmark** - Dhrystone 2.1 (DMIPS) and Whetstone (MWIPS) in SIV's modes (all CPUs
     concurrently or one at a time, D+D/W+W and D+W/W+D per core, physical / logical threads).
   - **IPI Delay** - core-to-core latency matrix with a heat map. **Latency** - memory latency by
-    block size with a graph.
+    block size with a graph (4.2: every block on 4 KiB and on 2 MiB pages; a block that fits a cache but
+    is much slower on small pages is named "TLB-bound (page walks)").
   - **Cache & Memory** - Read / Write / Copy bandwidth and latency of the RAM and the L1, L2, L3
     caches, with the measured base clock and the Infinity Fabric clock (engine from the author's
     Linux System Audit 0.2.0, now part of SRS; x86-64).
   - **Storage** - sequential 1 MiB, 4K random (high queue depth) and 4K Q1T1 read / write speed,
     IOPS and response times of the drive under a folder you choose, on a temporary test file only
     (unlinked at once, O_DIRECT, Linux AIO); RAM / network folders refused, USB drives opt-in.
+    4.2: a second test, **SLC cache size** (one long write, always asked first): how many GB the drive writes at
+    full speed today before it slows down, and whether the drive has its own DRAM or borrows some of the PC's RAM.
   - **OS Latency** - how quickly the operating system answers: system calls, context switches,
     thread / program start, wake-ups, timer lateness (with the CPU scheduler in use), page faults
     and small-file operations, as median / 95% / 99% / worst; one or two CPUs, about 6 s.
+    4.2: the 2 MiB huge-page fault row explains itself (free memory, free 2 MiB blocks, what Linux counted).
   - **CPU Compute** - matrix multiply (SGEMM / DGEMM), peak multiply-add, FFT, N-body, Mandelbrot
     and a ray tracer in GFLOPS / Mpixels/s on 1 and all threads, with the best vector code the CPU
     has (SSE2, AVX2, AVX-512); every answer checked, a wrong one shown as WRONG.
@@ -554,6 +558,9 @@ Either use **Menu -> Run as root** (one `pkexec` prompt; the results are cached 
 `~/.cache/srs/root` and every panel shows them from then on), or run the CLI with `sudo`
 (`sudo sysreport-search -save`): as root it uses the invoking user's cache, or collects one
 first if none exists. SMART skips USB-attached disks unless `SRS_SMART_USB=1` is set.
+(4.2) For each NVMe drive it also runs the read-only `nvme id-ctrl` (needs `nvme-cli`) and saves `nvme-idctrl-<dev>.txt`:
+the SLC cache size test uses only its HMPRE value, to say whether the drive has its own DRAM or borrows some of
+the PC's RAM. The file holds the drive's serial number; SRS reads only the `hmpre` line and never shows the file.
 
 **Menu -> Options -> Refresh root data at boot** keeps that cache fresh without any prompt: it
 enables the packaged `srs-root@<you>.service` (one `pkexec` password prompt when you tick it),
@@ -781,6 +788,10 @@ writes only its run record (`~/.local/state/srs/memtest-run.json`, `memtest.lock
 (`~/.cache/srs/memtest-*.txt`, redacted unless `--no-redact`). It never starts by itself, warns instead of refusing
 (except for bad input, a second run, another SRS load running beside it and an unwritable record), and a memory setting
 that is not stable can freeze or restart the PC while it runs.
+The **SLC cache size test** (4.2, Storage, `storage --slc`) is a real write load: one long new file of tens of GB on
+the drive you choose, which means a little SSD wear. It keeps max(10 % of the file system, 20 GB) free (read again every
+second), writes at most 512 GB, needs direct I/O (and NOCOW on btrfs) or does not start, always asks first, and leaves no
+file behind: the file has no name while it runs and its space comes back at the end, also after Ctrl+C or a crash.
 
 ## Install
 
@@ -891,6 +902,7 @@ window page has two entries with the same Alt+letter.
 | `live_note.h`, `tests/live_note_unit.c`, `tests/live-note-search-test.sh` | (4.0) the "live CPU settings in effect" line that the reports of the other loads carry: sampled during the run by the Core Cycler, Stress & Burnin, the CPU checks and the Memory Test; taken when the report is saved by the benchmarks and GPU tests; read once by the SRS Burner search command, where it appears in the plain command-line output only |
 | `tests/fake_hw_d.c`, `tests/never-list-test.sh`, `tests/burnerd-cpu-write-test.sh`, `tests/cpu-write-test.sh`, `tests/cpu-tune-cli-test.sh`, `tests/cpu-write-gui-test.sh`, `tests/cpu_profile_unit.c`, `tests/cpw_limits_unit.c`, `tests/cpw_earlier_unit.c` | `make test-cpu-write`, `make cpu-tune-cli`, `make test-cpu-write-gui` (4.0): made-up SMU, PM table and cpufreq only; the made-up hardware logs any forbidden SMU message, MSR write-open or fan write, and the never-list test fails on one (its source check is the second line) |
 | `bench_storage.c` | Storage Benchmark (temporary unlinked test file, O_DIRECT, Linux AIO) |
+| `slc.c`, `slc.h` | (4.2) the SLC cache test's safety limits, drop detection and the DRAM / HMB readings; it writes nothing and reads only /sys/fs/btrfs (to list a file system's drives) |
 | `bench_cachemem.c` | Cache & Memory Benchmark (engine from Linux System Audit 0.2.0) |
 | `bench_compute.c` | CPU Compute benchmark (SGEMM / DGEMM, multiply-add, FFT, N-body, Mandelbrot, ray tracer; SSE2 / AVX2 / AVX-512) |
 | `bench_net.c` | Network Benchmark (loopback sockets; internet test through libcurl loaded with dlopen) |
@@ -938,6 +950,10 @@ window page has two entries with the same Alt+letter.
 | `tests/menu-icons-test.sh` | `make test-menu-icons` (4.2): every menu entry `make install-system` puts in a scratch folder names an installed hicolor icon or `application-pdf` and passes `desktop-file-validate`; the companion entries' own icon names; the user install's icon lines; the RPM file list and the Flatpak / snap / AppImage build steps that remove the companion icons |
 | `bench_work.c` | Everyday Work benchmark (compression via dlopen, sorting, checksums, text, interpreter) |
 | `bench_os.c` | OS Latency benchmark (system calls, context switches, wake-ups, timers, page faults, file metadata) |
+| `thp_info.c`, `thp_info.h`, `tests/thp_info_unit.c`, `tests/thp-info-test.sh` | (4.2) reads and explains huge pages for OS Latency and Memory Latency; only reads. The test (`make test-bench`, and `make test-asan` under AddressSanitizer + UBSan) checks the parsers, the sentences and the `SRS_TEST_THP_DIR` made-up-files hook |
+| `tests/slc_unit.c`, `tests/slc-test.sh` | (4.2) unit test of `slc.c` (`make test-bench`, and `make test-asan` under AddressSanitizer + UBSan): the safety plan (margin, 512 GB cap, refusals), the drop detector on made-up speed traces, the HMPRE / kernel-log parsers, the DRAM line and the btrfs member scan on a made-up folder tree, and the "Drive memory (DRAM)" line from a made-up root cache. Writes nothing to a drive unless `SRS_TEST_STORAGE_DIR` is set (then 64 MB, deleted again) |
+| `tests/latency-pages-test.sh` | (4.2) Memory Latency's 4 KiB and 2 MiB columns and the "TLB-bound (page walks)" label: tiny runs on made-up huge-page files (`SRS_TEST_THP_DIR`), the Level rule, the note texts, Stop before the run, the question (`make test-bench`) |
+| `tests/slc-gui-test.sh` | (4.2) `make test-slc-gui`: the Storage window's Test choice under Xvfb on made-up speed traces only: a finished run, Stop, the speed result kept, the refusal under tests with no hook, the autorun gate. Writes nothing to a drive |
 | `bench_pi.c`, `bench_crypto.c`, `bench_prime.c` | SRS Pi (big numbers, NTT, Chudnovsky / AGM), AES-128 / SHA-256, prime sieve |
 | `tests/bench-test.sh` | correctness tests for SRS Pi, Crypto and Prime Sieve (short runs) |
 | `tests/bench-compute-test.sh` | CPU Compute self-test on every code path, spoilt-result detection, Stop, CLI |

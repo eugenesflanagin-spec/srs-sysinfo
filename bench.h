@@ -25,7 +25,7 @@ double dhrystone_dmips(long runs, double *secs);
    renders it into o (o may be NULL). Returns 0 ok, -1 nothing to run (e.g. no E-cores). */
 int bench_run(bench_mode m, double secs_per_cpu, srs_out *o);
 int bench_ipi(int max_cpus, int rounds, srs_out *o);          /* core-to-core latency matrix */
-int bench_latency(long max_bytes, srs_out *o);                 /* memory latency by block size */
+int bench_latency(long max_bytes, srs_out *o);                 /* memory latency by block size, on 4 KiB then on 2 MiB pages */
 /* Stop for the engines above and Crypto, which take no cancel argument: while *cancel is set they stop at the next
    measurement boundary (CPU Benchmark: next CPU set, IPI: next pair, Latency: next block size, Crypto: next
    measurement). bench_run / bench_latency then return 1 (partial result, marked stopped), bench_ipi -2 (no result),
@@ -44,7 +44,14 @@ int bench_ecores(unsigned char *is_e, int ncpu);                 /* hybrid CPUs:
 int bench_show_last(const char *name, srs_out *o);             /* render cached result, 0 if found */
 /* last measured data for the GUI plots (valid after a run in this process) */
 const double *bench_ipi_last(int *n);                           /* n x n matrix, ns */
-int bench_latency_last(const long **sizes, const double **ns);  /* returns count */
+int bench_latency_last(const long **sizes, const double **ns);  /* returns count; ns = the 4 KiB-page column */
+const double *bench_latency_last_2m(void);   /* 2 MiB-page latency per size of bench_latency_last; < 0 = not measured */
+/* 4.2: a block that fits a cache is "TLB-bound" when it is this much slower on 4 KiB pages than on 2 MiB pages */
+#define LAT_TLB_RATIO 1.3
+#define LAT_TLB_MIN_NS 1.0
+/* the Level cell: "L1".."L3", "DRAM", or "<Lx>, TLB-bound (page walks)" when huge_ok and the block fits a cache and
+   ns4k >= 1.3 * ns2m and ns4k - ns2m >= 1.0 ns */
+const char *bench_lat_level(long size, const long csz[4], double ns4k, double ns2m, int huge_ok, char *buf, size_t n);
 
 
 /* ---- the question these benchmarks ask before they start (the GUI dialog and the CLI prompt share the text) ---- */
@@ -103,7 +110,10 @@ typedef struct {
     char folder[4096], mount[4096], source[4096], fstype[64], disk[64], model[128], transport[32], temp_path[4200];
     char problem[256];        /* why it cannot be tested ("" = can) */
     double free_bytes;
+    double size_bytes, used_bytes;   /* 4.2: statvfs f_blocks * f_frsize, (f_blocks - f_bfree) * f_frsize */
     int usb, rotational, removable, readonly, not_a_drive, in_ram;
+    int nmembers;                    /* 4.2: whole disks under the file system (btrfs devices, dm / md slaves); 1 = just disk */
+    char member[4][64];
 } storage_where;
 typedef struct { const char *dir; double size_mb, secs; int profile, allow_usb; } storage_cfg;   /* profile 0 Standard, 1 Light */
 int  storage_probe(const char *dir, storage_where *w);     /* 1 = can be tested; fills w either way */
@@ -111,6 +121,16 @@ double storage_temp_c(const storage_where *w);             /* drive temperature,
 const char *storage_stage(void);
 /* 0 ok, 1 stopped, -1 not started (why says why), -2 I/O error (result shown) */
 int  bench_storage(const storage_cfg *c, srs_out *o, volatile int *cancel, char *why, size_t wn);
+/* 4.2: SLC cache size - one long sequential write (O_DIRECT, an unnamed file, random data, NOCOW on btrfs) until the
+   speed drops (below 60 % of the cache speed for 15 s). Keeps max(10 % of the file system, 20 GB) free and writes at
+   most min(free - that margin, 512 GB, max_gb). Result file bench-storage-slc.txt, history test "storage-slc". */
+typedef struct { const char *dir; double max_gb; int allow_usb; } slc_cfg;   /* max_gb 0 = only the automatic limits */
+/* 0 finished (drop found, the most it may write reached, or free space reached the margin), 1 stopped (partial result
+   shown), -1 not started (why), -2 I/O error (result shown) */
+int  bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *why, size_t wn);
+/* the start question shared by the CLI and the window: 1 = ready (title / body filled; always a heavy run, default No),
+   0 = cannot start (body = the reason). Creates nothing. */
+int  slc_ask_text(const slc_cfg *c, char *title, size_t tn, char *body, size_t bn);
 
 /* 2.4.1: before a benchmark, take SRS out of kernel same-page merging (KSM) when a tool such as animaksm turned it on
    for every program: KSM folds identical buffers into one page and the results come out too fast. Linux only. */

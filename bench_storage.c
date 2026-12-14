@@ -15,6 +15,7 @@
 #define _GNU_SOURCE
 #include "bench.h"
 #include "burner.h"
+#include "slc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,9 +28,13 @@
 #include <glob.h>
 #include <limits.h>
 #include <linux/aio_abi.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <linux/fs.h>
+#include <sys/ioctl.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
@@ -103,6 +108,45 @@ static int disk_of(const char *dev, char *disk, size_t dn, int depth)
     return 1;
 }
 
+static void add_member(storage_where *w, const char *disk)
+{
+    int i;
+    if (!disk[0] || w->nmembers >= 4) return;
+    for (i = 0; i < w->nmembers; i++) if (!strcmp(w->member[i], disk)) return;
+    snprintf(w->member[w->nmembers++], sizeof w->member[0], "%s", disk);
+}
+
+/* 4.2: the whole disks under the file system: every btrfs device, every dm / md slave, else just w->disk (at most 4) */
+static void probe_members(storage_where *w)
+{
+    char real[PATH_MAX], dev[PATH_MAX + 8], d[64];
+    const char *b;
+    int i;
+    w->nmembers = 0;
+    if (w->source[0] == '/' && realpath(w->source, real) && !strncmp(real, "/dev/", 5)) {
+        b = strrchr(real, '/') + 1;
+        if (!strcmp(w->fstype, "btrfs")) {
+            char m[16][64];
+            int n = slc_btrfs_members("/sys/fs/btrfs", b, m, 16);
+            for (i = 0; i < n; i++) {
+                snprintf(dev, sizeof dev, "/dev/%s", m[i]);
+                if (disk_of(dev, d, sizeof d, 0)) add_member(w, d);
+            }
+        } else if (!strncmp(b, "dm-", 3) || !strncmp(b, "md", 2)) {
+            glob_t g;
+            char pat[PATH_MAX + 64];
+            snprintf(pat, sizeof pat, "/sys/class/block/%s/slaves/*", b);
+            if (glob(pat, 0, NULL, &g) == 0)
+                for (i = 0; i < (int)g.gl_pathc; i++) {
+                    snprintf(dev, sizeof dev, "/dev/%s", strrchr(g.gl_pathv[i], '/') + 1);
+                    if (disk_of(dev, d, sizeof d, 0)) add_member(w, d);
+                }
+            globfree(&g);
+        }
+    }
+    if (!w->nmembers) add_member(w, w->disk);
+}
+
 int storage_probe(const char *dir, storage_where *w)
 {
     char real[PATH_MAX], l[4096], best[PATH_MAX] = "";
@@ -133,6 +177,8 @@ int storage_probe(const char *dir, storage_where *w)
     snprintf(w->mount, sizeof w->mount, "%s", best);
     if (statvfs(real, &sv) == 0) {
         w->free_bytes = (double)sv.f_bavail * sv.f_frsize;
+        w->size_bytes = (double)sv.f_blocks * sv.f_frsize;
+        w->used_bytes = (double)(sv.f_blocks - sv.f_bfree) * sv.f_frsize;
         w->readonly = (sv.f_flag & ST_RDONLY) != 0;
     }
     {
@@ -169,6 +215,7 @@ int storage_probe(const char *dir, storage_where *w)
         if (g.gl_pathc) snprintf(w->temp_path, sizeof w->temp_path, "%s", g.gl_pathv[0]);
         globfree(&g);
     }
+    probe_members(w);
     if (w->not_a_drive && !strcmp(w->fstype, "fuseblk"))
         snprintf(w->problem, sizeof w->problem, "this folder is on a drive used through a FUSE driver (fuseblk, e.g. NTFS-3G or exFAT); "
                  "the result would measure the driver, not the drive");
@@ -491,6 +538,737 @@ int bench_storage(const storage_cfg *cfg, srs_out *o, volatile int *cancel, char
     return rc;
 }
 
+/* ======================================================================
+ * 4.2: SLC cache size - one long sequential write until the speed drops
+ * ======================================================================
+ * Safety (every rule is checked again by the run itself, not only by the question):
+ *  - under tests (SRS_TESTING or SRS_TEST_BENCH_AUTO set) it refuses unless a test hook is active (a made-up speed
+ *    trace that writes nothing, or a real write of at most 256 MiB);
+ *  - the file system keeps max(10 % of its size, 20 GB) free: the most it writes is free - that margin (and 512 GB, and
+ *    the user's own limit); free space is read again every second and the run stops when it falls below the margin;
+ *  - the file is new (O_EXCL), unlinked at once (no name while it runs; the space comes back at the end, also after
+ *    Stop, a crash or a kill), O_DIRECT (refused when the file system does not allow it: no buffered fallback) and
+ *    NOCOW on btrfs (refused when the flag does not stick: compression or copy-on-write would fake the result);
+ *  - the data is random (a pool seeded per run) with the file offset in every 4 KiB sector: nothing can be compressed
+ *    or de-duplicated. */
+enum { SR_DROP, SR_LIMIT, SR_LOW, SR_STOP, SR_ERR, SR_EOT, SR_MAXS };
+
+typedef struct {
+    storage_where w;
+    slc_plan plan;
+    int trace, trace_ms;           /* SRS_TEST_SLC_TRACE active; ms to sleep per virtual second */
+    char trace_path[PATH_MAX];
+    long max_mb;                   /* SRS_TEST_SLC_MAX_MB: a real write of at most this many MiB (0 = not set) */
+    char disk_hook[64];            /* SRS_TEST_SLC_DISK */
+} slc_run;
+
+static int slc_testing(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
+
+/* a whole, finite number >= 0 from a test variable; -1 = not set or not a number */
+static double env_num(const char *name)
+{
+    const char *v = getenv(name);
+    char *e;
+    double d;
+    if (!v || !*v) return -1;
+    d = strtod(v, &e);
+    return e != v && !*e && isfinite(d) && d >= 0 ? d : -1;
+}
+
+#define SLC_REFUSE(...) do { if (why && wn) snprintf(why, wn, __VA_ARGS__); return 0; } while (0)
+
+/* the one step the question and the run share, so they always agree: 1 = ready, 0 = refused (why) */
+static int slc_resolve(const slc_cfg *c, slc_run *r, char *why, size_t wn)
+{
+    const char *tr = NULL, *mx = NULL;
+    double fs, fr, us, user_max, min_b = SLC_MIN_B;
+    int ok;
+    memset(r, 0, sizeof *r);
+    if (why && wn) why[0] = 0;
+    /* 1. fail closed: under tests nothing real runs unless a test hook is active (a hook needs SRS_TESTING=1) */
+    if (slc_testing()) {
+        tr = getenv("SRS_TEST_SLC_TRACE");
+        mx = getenv("SRS_TEST_SLC_MAX_MB");
+        if (tr && !*tr) tr = NULL;
+        if (mx && !*mx) mx = NULL;
+    }
+    if ((getenv("SRS_TESTING") || getenv("SRS_TEST_BENCH_AUTO")) && !tr && !mx)
+        SLC_REFUSE("test mode: a full SLC run is not allowed here");
+    if (!c || !c->dir || !c->dir[0]) SLC_REFUSE("choose a folder on the drive to test");
+    if (c->max_gb != 0 && !(c->max_gb >= 4 && c->max_gb <= 512)) SLC_REFUSE("the most to write must be 4 to 512 GB");
+    /* 2. the hooks: a broken hook refuses, it never falls through to a real run */
+    if (tr) {
+        FILE *f = fopen(tr, "r");
+        if (!f) SLC_REFUSE("cannot read the test trace %s", tr);
+        fclose(f);
+        r->trace = 1;
+        snprintf(r->trace_path, sizeof r->trace_path, "%s", tr);
+        fs = env_num("SRS_TEST_SLC_FS_GB");
+        fr = env_num("SRS_TEST_SLC_FREE_GB");
+        us = env_num("SRS_TEST_SLC_USED_GB");
+        if (fs < 0 || fr < 0) SLC_REFUSE("a test trace needs SRS_TEST_SLC_FS_GB and SRS_TEST_SLC_FREE_GB (a made-up file system, in GB)");
+        if (us < 0) us = fs > fr ? fs - fr : 0;
+        {
+            double ms = env_num("SRS_TEST_SLC_TRACE_MS");
+            r->trace_ms = ms > 0 && ms <= 10000 ? (int)ms : 0;
+        }
+        {
+            const char *dk = getenv("SRS_TEST_SLC_DISK");
+            if (dk && *dk && strlen(dk) < sizeof r->disk_hook && strspn(dk, "abcdefghijklmnopqrstuvwxyz0123456789_-") == strlen(dk))
+                snprintf(r->disk_hook, sizeof r->disk_hook, "%s", dk);
+        }
+    } else if (mx) {
+        char *e;
+        long v = strtol(mx, &e, 10);
+        if (e == mx || *e || v < 1 || v > 256) SLC_REFUSE("SRS_TEST_SLC_MAX_MB must be a whole number from 1 to 256");
+        r->max_mb = v;
+        fs = fr = us = 0;
+    } else
+        fs = fr = us = 0;
+    /* 3. the probe (in trace mode only the names count: the folder has to exist, the drive check is not needed) */
+    ok = storage_probe(c->dir, &r->w);
+    if (r->trace) {
+        if (!r->w.folder[0]) SLC_REFUSE("%s", r->w.problem[0] ? r->w.problem : "the folder does not exist");
+        if (r->disk_hook[0]) {
+            snprintf(r->w.disk, sizeof r->w.disk, "%s", r->disk_hook);
+            r->w.model[0] = 0;
+            r->w.nmembers = 1;
+            snprintf(r->w.member[0], sizeof r->w.member[0], "%s", r->disk_hook);
+        }
+    } else if (!ok)
+        SLC_REFUSE("%s", r->w.problem[0] ? r->w.problem : "this folder cannot be tested");
+    /* 4. USB only when allowed. O_DIRECT is checked when the file is created (refused there, before any byte is
+       written, with no buffered fallback): only a real file can tell, and the question creates nothing. */
+    if (r->w.usb && !c->allow_usb) SLC_REFUSE("the folder is on a USB drive; allow USB drives to test it");
+    /* 5. the free space */
+    if (!r->trace) {
+        struct statvfs sv;
+        if (statvfs(r->w.folder, &sv)) SLC_REFUSE("cannot read the free space of this folder: %s", strerror(errno));
+        fs = (double)sv.f_blocks * sv.f_frsize;
+        fr = (double)sv.f_bavail * sv.f_frsize;
+        us = (double)(sv.f_blocks - sv.f_bfree) * sv.f_frsize;
+    } else {
+        fs *= 1e9; fr *= 1e9; us *= 1e9;
+    }
+    /* 6. the plan: margin, the most it may write */
+    user_max = c->max_gb > 0 ? c->max_gb * 1e9 : 0;
+    if (r->max_mb) { min_b = (double)r->max_mb * 1048576.0; user_max = min_b; }
+    if (!slc_plan_make(fs, fr, us, user_max, min_b, &r->plan, why, wn)) return 0;
+    r->plan.write_b = floor(r->plan.write_b / 1048576.0) * 1048576.0;   /* whole MiB: direct I/O needs aligned sizes */
+    if (!(r->plan.write_b >= 1048576.0)) SLC_REFUSE("not enough free space for this test");
+    return 1;
+}
+
+static void fmt_gb(char *b, size_t n, double bytes) { snprintf(b, n, bytes >= 10e9 ? "%.0f GB" : "%.1f GB", bytes / 1e9); }
+
+/* 6000 -> "6,000" */
+static void fmt_commas(char *b, size_t n, double v)
+{
+    char t[32];
+    long long x = llround(v > 0 ? v : 0);
+    int len, i, o = 0;
+    snprintf(t, sizeof t, "%lld", x);
+    len = (int)strlen(t);
+    for (i = 0; i < len && o + 2 < (int)n; i++) {
+        if (i && (len - i) % 3 == 0) b[o++] = ',';
+        b[o++] = t[i];
+    }
+    b[o] = 0;
+}
+
+static void disk_model(const char *disk, char *out, size_t n)
+{
+    char p[PATH_MAX];
+    snprintf(p, sizeof p, "/sys/block/%s/device/model", disk);
+    rd1(p, out, n);
+    if (!out[0]) { snprintf(p, sizeof p, "/sys/block/%s/device/name", disk); rd1(p, out, n); }
+}
+
+/* "<model> (nvme0n1), <model> (nvme1n1)": models and kernel names only, never a serial number */
+static void members_text(const storage_where *w, char *out, size_t n)
+{
+    int i;
+    size_t l = 0;
+    out[0] = 0;
+    for (i = 0; i < w->nmembers && l + 1 < n; i++) {
+        char m[128];
+        disk_model(w->member[i], m, sizeof m);
+        if (m[0]) snprintf(out + l, n - l, "%s%s (%s)", i ? ", " : "", m, w->member[i]);
+        else snprintf(out + l, n - l, "%s%s", i ? ", " : "", w->member[i]);
+        l = strlen(out);
+    }
+}
+
+static const char *slc_drive_name(const storage_where *w) { return w->model[0] ? w->model : w->disk[0] ? w->disk : "this drive"; }
+
+/* 4.2: DRAM or DRAM-less, from the srs-root cache only (no root needed here, nothing is run). For an NVMe drive: the HMPRE line
+   of nvme-idctrl-<disk>.txt or nvme-idctrl-<ctrl>.txt (ctrl = the disk without its "n<ns>" suffix), else the last
+   "allocated N MiB host memory buffer" line of dmesg.txt, else unknown. Those files hold the drive's serial number: only
+   the one number is read from them and nothing of them is ever printed or kept. */
+static int dram_read_file(const char *name, char **txt)
+{
+    const char *p = so_root_file(name);
+    char path[1200];
+    if (!p) return 0;
+    snprintf(path, sizeof path, "%s", p);   /* so_root_file has one static buffer */
+    return rd_all(path, txt) >= 0 && *txt;
+}
+
+static void dram_facts(const char *disk, int *nvme, long *hmpre, long *hmb_mib)
+{
+    char ctrl[64], name[96], *t = NULL;
+    const char *n;
+    *nvme = 0; *hmpre = -1; *hmb_mib = -1;
+    if (!disk || strncmp(disk, "nvme", 4)) return;
+    *nvme = 1;
+    snprintf(ctrl, sizeof ctrl, "%s", disk);
+    for (n = disk + 4; *n >= '0' && *n <= '9'; n++) ;
+    if (n > disk + 4 && *n == 'n' && (size_t)(n - disk) < sizeof ctrl) ctrl[n - disk] = 0;   /* nvme9n1 -> nvme9 */
+    snprintf(name, sizeof name, "nvme-idctrl-%s.txt", disk);
+    if (dram_read_file(name, &t)) { *hmpre = slc_parse_hmpre(t); free(t); t = NULL; }
+    if (*hmpre < 0 && strcmp(ctrl, disk)) {
+        snprintf(name, sizeof name, "nvme-idctrl-%s.txt", ctrl);
+        if (dram_read_file(name, &t)) { *hmpre = slc_parse_hmpre(t); free(t); t = NULL; }
+    }
+    if (*hmpre < 0 && dram_read_file("dmesg.txt", &t)) { *hmb_mib = slc_parse_hmb_log(t, ctrl); free(t); }
+}
+
+/* "Drive memory (DRAM)" value for one disk */
+static void storage_dram_line(const char *disk, char *out, size_t n)
+{
+    int nvme;
+    long hmpre, hmb;
+    dram_facts(disk, &nvme, &hmpre, &hmb);
+    slc_dram_line(nvme, hmpre, hmb, out, n);
+}
+
+/* the short form for the history: "DRAM yes", "DRAM no (HMB 64 MiB)", "DRAM unknown", "DRAM not checked" */
+static void storage_dram_short(const char *disk, char *out, size_t n)
+{
+    int nvme;
+    long hmpre, hmb;
+    dram_facts(disk, &nvme, &hmpre, &hmb);
+    if (!nvme) snprintf(out, n, "DRAM not checked");
+    else if (hmpre == 0) snprintf(out, n, "DRAM yes");
+    else if (hmpre > 0 || hmb > 0) {
+        char mib[32];
+        if (hmpre > 0) {
+            if (hmpre % 256 == 0) snprintf(mib, sizeof mib, "%ld MiB", hmpre / 256);
+            else snprintf(mib, sizeof mib, "%.1f MiB", hmpre / 256.0);
+        } else snprintf(mib, sizeof mib, "%ld MiB", hmb);
+        snprintf(out, n, "DRAM no (HMB %s)", mib);
+    } else snprintf(out, n, "DRAM unknown");
+}
+
+static void storage_dram_short_all(const storage_where *w, char *out, size_t n)
+{
+    int i;
+    size_t l = 0;
+    out[0] = 0;
+    if (w->nmembers <= 1) { storage_dram_short(w->nmembers ? w->member[0] : w->disk, out, n); return; }
+    for (i = 0; i < w->nmembers && l + 1 < n; i++) {
+        char s[96];
+        storage_dram_short(w->member[i], s, sizeof s);
+        snprintf(out + l, n - l, "%s%s: %s", i ? "; " : "", w->member[i], s);
+        l = strlen(out);
+    }
+}
+
+int slc_ask_text(const slc_cfg *c, char *title, size_t tn, char *body, size_t bn)
+{
+    slc_run *r = calloc(1, sizeof *r);
+    char why[512], wb[32], fb[32], mb[32];
+    size_t l;
+    if (title && tn) title[0] = 0;
+    if (body && bn) body[0] = 0;
+    if (!r) { if (body && bn) snprintf(body, bn, "out of memory"); return 0; }
+    if (!slc_resolve(c, r, why, sizeof why)) {
+        if (body && bn) snprintf(body, bn, "%s", why);
+        free(r);
+        return 0;
+    }
+    if (title && tn) snprintf(title, tn, "Start the SLC cache test on %s?", slc_drive_name(&r->w));
+    if (!body || !bn) { free(r); return 1; }
+    fmt_gb(wb, sizeof wb, r->plan.write_b);
+    fmt_gb(fb, sizeof fb, r->plan.free_b);
+    fmt_gb(mb, sizeof mb, r->plan.margin_b);
+    snprintf(body, bn,
+             "SRS writes one long new file in %s on %s (%s, file system %s) until the drive's write speed drops, to find how "
+             "much it writes at full speed (its SLC cache). It writes at most %s.\n\n"
+             "This is a real write load: tens of GB written once means a little SSD wear. It needs that much free space while "
+             "it runs (minutes, or longer on a slow drive): %s are free now, and at least %s always stay free.\n\n"
+             "The file has no name while it runs and is gone at the end, also if the test is stopped or SRS crashes. Your files "
+             "are not touched.\n\n"
+             "It stops by itself about 15 s after the speed drops. Let the drive rest a few minutes afterwards.",
+             r->w.folder, slc_drive_name(&r->w), r->w.transport[0] ? r->w.transport : "unknown connection",
+             r->w.fstype[0] ? r->w.fstype : "unknown", wb, fb, mb);
+    l = strlen(body);
+    if (r->w.nmembers > 1 && l + 1 < bn) {
+        char m[600];
+        members_text(&r->w, m, sizeof m);
+        snprintf(body + l, bn - l, "\n\nThis folder's file system spreads over %d drives: %s. The result may mix them.", r->w.nmembers, m);
+        l = strlen(body);
+    }
+    if (l + 1 < bn) {
+        int i, nm = r->w.nmembers > 0 ? r->w.nmembers : 1;
+        for (i = 0; i < nm && l + 1 < bn; i++) {
+            const char *dk = r->w.nmembers > 0 ? r->w.member[i] : r->w.disk;
+            char dl[300];
+            storage_dram_line(dk, dl, sizeof dl);
+            if (nm > 1) snprintf(body + l, bn - l, "%s%s: %s", i ? "\n" : "\n\nDrive memory:\n", dk, dl);
+            else snprintf(body + l, bn - l, "\n\nDrive memory: %s", dl);
+            l = strlen(body);
+        }
+    }
+    if (r->w.rotational && l + 1 < bn)
+        snprintf(body + l, bn - l, "\n\nThis is a hard disk: it has no SLC cache, so expect no drop; the test only fills space for a while.");
+    l = strlen(body);
+    if (r->w.usb && l + 1 < bn)   /* a USB hard disk gets both warnings */
+        snprintf(body + l, bn - l, "\n\nThis is a USB drive: some USB enclosures drop off under heavy load. Make sure nothing important is open on it.");
+    l = strlen(body);
+    if (r->trace && l + 1 < bn) snprintf(body + l, bn - l, "\n\nTest mode: made-up speeds from a test trace; nothing is written.");
+    free(r);
+    return 1;
+}
+
+typedef struct {
+    slc_run r;
+    slc_knee *k;                   /* ~115 KB: on the heap */
+    double written_b, free_end, t_before, t_max, cache_gb, cache_mbs, after_mbs;
+    int reason, err, direct, nocow;
+    char when[32];
+} slcctx;
+
+static char g_slc_stage[2][128];
+static int g_slc_si;
+static void slc_stage(double gb, double mbs)
+{
+    int i = g_slc_si ^= 1;   /* two buffers: the window reads the other one while this one is written */
+    snprintf(g_slc_stage[i], sizeof g_slc_stage[i], "SLC cache test: %.1f GB written, %.0f MB/s now", gb, mbs);
+    g_st_stage = g_slc_stage[i];
+}
+
+static void slc_reason_text(const slcctx *x, char *b, size_t n)
+{
+    switch (x->reason) {
+    case SR_DROP: snprintf(b, n, "the speed stayed below 60 %% of the cache speed for 15 s"); break;
+    /* the cap, or (another program filled the drive) all it could write while keeping the margin: what was written */
+    case SR_LIMIT: snprintf(b, n, "the most SRS may write here (%.1f GB)", x->written_b / 1e9); break;
+    case SR_LOW:   /* free < margin; shown so the two never look equal after rounding */
+        if (floor(x->free_end / 1e9) < round(x->r.plan.margin_b / 1e9))
+            snprintf(b, n, "free space fell to %.0f GB, below the %.0f GB this test keeps free", floor(x->free_end / 1e9), round(x->r.plan.margin_b / 1e9));
+        else
+            snprintf(b, n, "free space fell to %.1f GB, below the %.1f GB this test keeps free", floor(x->free_end / 1e8) / 10, ceil(x->r.plan.margin_b / 1e8) / 10);
+        break;
+    case SR_STOP: snprintf(b, n, "you pressed Stop"); break;
+    case SR_ERR: snprintf(b, n, "an I/O error (%s)", strerror(x->err ? x->err : EIO)); break;
+    case SR_EOT: snprintf(b, n, "end of the test trace"); break;
+    default: snprintf(b, n, "the longest run SRS records (2 hours)"); break;
+    }
+}
+
+static void slc_render(srs_out *o, void *cv)
+{
+    static const int tabs2[] = { 210 }, tabs3[] = { 110, 230 };
+    slcctx *x = cv;
+    const slc_knee *k = x->k;
+    char a[32], b[32], why[200];
+    int found = k->found, step, i;
+    so_siv_header(o, "SLC cache size (how much the drive writes at full speed before it slows down)");
+    so_tabs(o, tabs2, 1);
+    if (found) so_kvf(o, "Today's cache size", C_GREEN, "about %.1f GB written before the speed dropped (at %.0f %% full)", x->cache_gb, x->r.plan.used_pct);
+    else so_kvf(o, "Today's cache size", C_ORANGE, "no drop found in %.1f GB written", x->written_b / 1e9);
+    fmt_commas(a, sizeof a, x->cache_mbs);
+    if (found) {
+        fmt_commas(b, sizeof b, x->after_mbs);
+        so_kvf(o, "Speed in the cache", C_VALUE, "%s MB/s", a);
+        so_kvf(o, "Speed after it", C_VALUE, "%s MB/s (writing straight to the flash)", b);
+    } else {
+        so_kvf(o, "Speed in the cache", C_VALUE, "%s MB/s on average (no drop was found)", a);
+        so_kv(o, "Speed after it", C_VALUE, "not reached");
+    }
+    so_kvf(o, "File system full at start", C_VALUE, "%.0f %% (%.0f of %.0f GB used, %.0f GB free)", x->r.plan.used_pct,
+           x->r.plan.used_b / 1e9, x->r.plan.fs_b / 1e9, x->r.plan.free_b / 1e9);
+    so_kvf(o, "Written", C_VALUE, "%.1f GB in %d s; SRS kept at least %.0f GB free", x->written_b / 1e9, k->n, x->r.plan.margin_b / 1e9);
+    slc_reason_text(x, why, sizeof why);
+    so_kv(o, "Stopped because", x->reason == SR_STOP || x->reason == SR_ERR || x->reason == SR_LOW ? C_ORANGE : C_VALUE, why);
+    if (x->err) so_kvf(o, "Error", C_RED, "%s", strerror(x->err));
+    if (x->r.w.nmembers > 1) {
+        char m[600];
+        members_text(&x->r.w, m, sizeof m);
+        so_kvf(o, "Drives under this folder", C_ORANGE, "%d: %s. The file system spreads its writes over all of them, so the result may mix them",
+               x->r.w.nmembers, m);
+    }
+    so_kv(o, "Drive", C_VALUE, x->r.w.model[0] ? x->r.w.model : x->r.w.disk[0] ? x->r.w.disk : "unknown");
+    {
+        int nm = x->r.w.nmembers > 0 ? x->r.w.nmembers : 1;
+        for (i = 0; i < nm; i++) {
+            const char *dk = x->r.w.nmembers > 0 ? x->r.w.member[i] : x->r.w.disk;
+            char dl[300];
+            storage_dram_line(dk, dl, sizeof dl);
+            if (nm > 1) so_kvf(o, "Drive memory (DRAM)", C_VALUE, "%s: %s", dk, dl);
+            else so_kv(o, "Drive memory (DRAM)", C_VALUE, dl);
+        }
+    }
+    so_kvf(o, "Connection", C_VALUE, "%s%s", x->r.w.transport[0] ? x->r.w.transport : "unknown", x->r.w.removable ? ", removable" : "");
+    so_kvf(o, "Folder", C_VALUE, "%s (%s, mounted at %s)", x->r.w.folder, x->r.w.fstype[0] ? x->r.w.fstype : "unknown",
+           x->r.w.mount[0] ? x->r.w.mount : "unknown");
+    so_kv(o, "Test file", C_VALUE, x->r.trace ? "test mode: made-up speeds, nothing was written" :
+          "one new file with no name, direct I/O, random data that cannot be compressed, NOCOW on btrfs; gone at the end");
+    if (x->t_before > 0) so_kvf(o, "Drive temperature", C_VALUE, "%.0f °C before, highest %.0f °C", x->t_before, x->t_max);
+    so_kv(o, "Run", C_GRAY, x->when);
+    so_kv(o, "Build", C_GRAY, bench_build_tag());
+    step = (k->n + 59) / 60;
+    if (step < 5) step = 5;
+    if (k->n > 0) {
+        so_par(o);
+        so_tabs(o, tabs3, 2);
+        so_row(o, 3, (const char *const[]){ "Written", "Speed", "" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL });
+        for (i = 0; i < k->n; i++) {
+            int knee = found && i == k->knee;
+            if (!knee && (i + 1) % step && i != k->n - 1) continue;
+            snprintf(a, sizeof a, "%.1f GB", k->gb[i]);
+            fmt_commas(b, sizeof b, k->mbs[i]);
+            strcat(b, " MB/s");
+            so_row(o, 3, (const char *const[]){ a, b, knee ? "the speed dropped here" : "" },
+                   (const int[]){ C_VALUE, knee || (found && i > k->knee) ? C_ORANGE : C_GREEN, C_ORANGE });
+        }
+    }
+    so_par(o);
+    {
+        char note[1400];
+        snprintf(note, sizeof note,
+                 "Most SSDs first write into a fast part of their flash used as SLC (one bit per cell), then slow down to the "
+                 "speed they can write straight to the flash. The fast part (a dynamic SLC cache) shrinks as the drive fills, so "
+                 "this is today's size at %.0f %% full, not a fixed figure of the drive. Let the drive rest a few minutes before "
+                 "other write tests: it moves the data out of the cache in the background. A drop can also come from heat (see "
+                 "the highest temperature). The table shows the speed every %d s. 1 GB = 1,000,000,000 bytes, 1 MB/s = "
+                 "1,000,000 bytes per second.%s",
+                 x->r.plan.used_pct, step,
+                 found ? "" : x->reason == SR_LIMIT || x->reason == SR_MAXS || x->reason == SR_LOW ?
+                 " No drop was found: today's cache is larger than what SRS may write here, or this drive writes at one speed at this fill level." :
+                 " No drop was found before the test ended, so today's cache size is not known.");
+        so_note(o, note);
+    }
+    so_board_footer(o);
+}
+
+/* trace mode (tests): one line per virtual second, "MBps [free_GB]" or "ERR"; nothing is opened for writing */
+static void slc_trace_loop(slcctx *x, volatile int *cancel)
+{
+    FILE *f = fopen(x->r.trace_path, "r");
+    char l[160];
+    double written = 0, wb = x->r.plan.write_b;
+    if (!f) { x->err = EIO; x->reason = SR_ERR; return; }
+    for (;;) {
+        double mbs = 0, fgb = 0, add, free_now;
+        int nf, at_cap = 0, kr;
+        if (cancel && *cancel) { x->reason = SR_STOP; break; }
+        if (!fgets(l, sizeof l, f)) { x->reason = SR_EOT; break; }
+        l[strcspn(l, "\r\n")] = 0;
+        if (!l[0]) continue;
+        if (!strncmp(l, "ERR", 3)) { x->err = EIO; x->reason = SR_ERR; break; }
+        nf = sscanf(l, "%lf %lf", &mbs, &fgb);
+        if (nf < 1 || !(mbs >= 0) || !isfinite(mbs)) continue;
+        add = mbs * 1e6;
+        if (written + add >= wb) { add = wb - written; at_cap = 1; }   /* the final second is clipped at the write limit */
+        kr = slc_knee_add(x->k, mbs, (written + add) / 1e9);
+        if (kr == 2) { x->reason = SR_MAXS; break; }   /* sample not kept */
+        written += add;
+        x->written_b = written;
+        free_now = nf >= 2 ? fgb * 1e9 : x->r.plan.free_b - written;
+        slc_stage(written / 1e9, mbs);
+        if (kr == 1) { x->reason = SR_DROP; break; }
+        if (at_cap) { x->reason = SR_LIMIT; break; }
+        if (free_now < x->r.plan.margin_b) { x->free_end = free_now; x->reason = SR_LOW; break; }
+        for (int ms = 0; ms < x->r.trace_ms && !(cancel && *cancel); ms += 10) {
+            struct timespec d = { 0, 10000000L };
+            nanosleep(&d, NULL);
+        }
+    }
+    fclose(f);
+}
+
+/* the real write: see slc_real_run below */
+static int slc_real_run(slcctx *x, volatile int *cancel, char *why, size_t wn);
+
+int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *why, size_t wn)
+{
+    slcctx *x;
+    time_t now = time(NULL);
+    char params[300], res[400], gbw[32], dram[300];
+    int rc;
+    if (why && wn) why[0] = 0;
+    if (!(x = calloc(1, sizeof *x)) || !(x->k = malloc(sizeof *x->k))) {
+        if (x) free(x);
+        if (why && wn) snprintf(why, wn, "out of memory");
+        return -1;
+    }
+    slc_knee_init(x->k);
+    if (!slc_resolve(c, &x->r, why, wn)) { free(x->k); free(x); return -1; }
+    x->t_before = x->t_max = storage_temp_c(&x->r.w);
+    if (x->r.trace) slc_trace_loop(x, cancel);
+    else if (slc_real_run(x, cancel, why, wn) < 0) { g_st_stage = ""; free(x->k); free(x); return -1; }
+    g_st_stage = "";
+    slc_knee_result(x->k, &x->cache_gb, &x->cache_mbs, &x->after_mbs);
+    strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
+    bench_save_render("storage-slc", slc_render, x, o);
+    snprintf(params, sizeof params, "drive=%s fs=%s full=%.0f%% max=%.0fGB", x->r.w.model[0] ? x->r.w.model : x->r.w.disk[0] ? x->r.w.disk : "unknown", x->r.w.fstype[0] ? x->r.w.fstype : "unknown",
+             x->r.plan.used_pct, x->r.plan.write_b / 1e9);
+    if (x->r.w.nmembers > 1) snprintf(params + strlen(params), sizeof params - strlen(params), " devices=%d", x->r.w.nmembers);
+    if (x->r.trace) snprintf(params + strlen(params), sizeof params - strlen(params), " test-trace");
+    snprintf(gbw, sizeof gbw, "%.1f", x->written_b / 1e9);
+    if (x->k->found) snprintf(res, sizeof res, "cache %.1f GB, %.0f -> %.0f MB/s", x->cache_gb, x->cache_mbs, x->after_mbs);
+    else snprintf(res, sizeof res, "no drop in %s GB, %.0f MB/s", gbw, x->cache_mbs);
+    snprintf(res + strlen(res), sizeof res - strlen(res), "%s", x->reason == SR_STOP ? " STOPPED" : x->reason == SR_ERR ? " ERROR" :
+             x->reason == SR_LOW ? " LOW SPACE" : "");
+    storage_dram_short_all(&x->r.w, dram, sizeof dram);
+    snprintf(res + strlen(res), sizeof res - strlen(res), ", %s", dram);
+    bench_history_add("storage-slc", params, res);
+    rc = x->reason == SR_STOP ? 1 : x->reason == SR_ERR ? -2 : 0;
+    if (rc == -2 && why && wn) snprintf(why, wn, "I/O error: %s", strerror(x->err ? x->err : EIO));
+    free(x->k);
+    free(x);
+    return rc;
+}
+
+/* ---- the real write ---- */
+#define SLC_BS (1u << 20)          /* 1 MiB per request */
+#define SLC_SLOTS 8                /* requests in flight */
+#define SLC_POOL (64u << 20)       /* random data, generated once per run */
+
+typedef struct {
+    int fd;
+    aio_context_t ctx;
+    unsigned char *pool, *bufs;
+    uint64_t write_b;              /* the most it may write (plan, whole MiB) */
+    _Atomic uint64_t done;         /* bytes on the drive */
+    _Atomic uint64_t limit;        /* set every second by the main loop: min(write_b, done + free - margin) */
+    _Atomic uint64_t next;         /* the next offset to write (done + in flight) */
+    _Atomic int held_now;          /* nothing in flight, waiting on the limit */
+    _Atomic int held_seen;         /* waited on the limit at some point since the main loop last looked */
+    _Atomic int stop, finished, err;
+} slc_writer;
+
+/* sequential 1 MiB writes at increasing offsets up to min(write_b, limit), SLC_SLOTS in flight */
+static void *slc_writer_main(void *arg)
+{
+    slc_writer *s = arg;
+    struct iocb cb[SLC_SLOTS], *cbp[SLC_SLOTS];
+    struct io_event ev[SLC_SLOTS];
+    int busy[SLC_SLOTS] = { 0 }, inflight = 0, i, err = 0;
+    uint64_t next = 0, pool_off = 0;
+    memset(cb, 0, sizeof cb);
+    for (i = 0; i < SLC_SLOTS; i++) {
+        cb[i].aio_fildes = (uint32_t)s->fd;
+        cb[i].aio_lio_opcode = IOCB_CMD_PWRITE;
+        cb[i].aio_buf = (uint64_t)(uintptr_t)(s->bufs + (size_t)i * SLC_BS);
+        cb[i].aio_nbytes = SLC_BS;
+        cb[i].aio_data = (uint64_t)i;
+        cbp[i] = &cb[i];
+    }
+    for (;;) {
+        int stop = atomic_load(&s->stop);
+        uint64_t lim = atomic_load(&s->limit);
+        struct timespec to = { 0, 200000000L };
+        long n, k;
+        if (lim > s->write_b) lim = s->write_b;
+        for (i = 0; !stop && !err && i < SLC_SLOTS; i++) {
+            unsigned char *b = s->bufs + (size_t)i * SLC_BS;
+            uint64_t sec;
+            if (busy[i]) continue;
+            if (next + SLC_BS > lim) break;   /* the cap, or the free-space limit */
+            memcpy(b, s->pool + pool_off, SLC_BS);
+            pool_off = (pool_off + SLC_BS) % SLC_POOL;
+            for (sec = 0; sec < SLC_BS; sec += 4096) { uint64_t v = next + sec; memcpy(b + sec, &v, sizeof v); }   /* unique sectors */
+            cb[i].aio_offset = (int64_t)next;
+            if (io_submit_(s->ctx, 1, &cbp[i]) != 1) { err = errno ? errno : EIO; break; }
+            busy[i] = 1;
+            inflight++;
+            next += SLC_BS;
+            atomic_store(&s->next, next);
+            atomic_store(&s->held_now, 0);
+        }
+        if (!inflight) {
+            struct timespec d = { 0, 10000000L };
+            if (stop || err || next >= s->write_b) break;
+            atomic_store(&s->held_seen, 1);   /* held back by the free-space limit: the main loop decides (slc_space_step) */
+            atomic_store(&s->held_now, 1);
+            nanosleep(&d, NULL);
+            continue;
+        }
+        n = io_getevents_(s->ctx, 1, SLC_SLOTS, ev, &to);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            if (!err) err = errno;
+            break;   /* io_destroy (main) waits for what is still in flight */
+        }
+        for (k = 0; k < n; k++) {
+            int slot = (int)ev[k].data;
+            if (ev[k].res < 0) { if (!err) err = (int)-ev[k].res; }
+            else {
+                atomic_fetch_add(&s->done, (uint64_t)ev[k].res);
+                if ((uint64_t)ev[k].res != SLC_BS && !err) err = EIO;   /* a short write */
+            }
+            if (slot >= 0 && slot < SLC_SLOTS && busy[slot]) { busy[slot] = 0; inflight--; }
+        }
+    }
+    atomic_store(&s->err, err);
+    atomic_store(&s->finished, 1);
+    return NULL;
+}
+
+/* after open(O_CREAT|O_EXCL|O_DIRECT) failed with EINVAL, some kernels have already created the (empty) file: remove it
+   only when it is ours - a new, empty, regular file with one link, owned by this user */
+static void slc_remove_failed(const char *path)
+{
+    struct stat st;
+    if (!lstat(path, &st) && S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_size == 0 && st.st_nlink == 1) unlink(path);
+}
+
+/* 0 = ran (x filled), -1 = not started (why); nothing is written before every check has passed */
+static int slc_real_run(slcctx *x, volatile int *cancel, char *why, size_t wn)
+{
+    char path[PATH_MAX + 64];
+    int fd = -1, tries, e, writer_err;
+    slc_writer *s;
+    pthread_t th;
+    uint64_t seed = 0;
+    double tl;
+    uint64_t bl = 0;
+    /* 1. the file: new (O_EXCL), direct I/O required, unlinked at once */
+    for (tries = 0; tries < 20; tries++) {
+        snprintf(path, sizeof path, "%s/.srs-slc-test-%d-%d.tmp", x->r.w.folder, (int)getpid(), tries);
+        fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_DIRECT | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd >= 0 || errno != EEXIST) break;
+    }
+    if (fd < 0) {
+        e = errno;
+        if (e == EINVAL) {
+            slc_remove_failed(path);
+            if (why && wn) snprintf(why, wn, "this file system does not allow direct I/O (O_DIRECT), which this test needs");
+        } else if (why && wn) snprintf(why, wn, "cannot create the test file: %s", strerror(e));
+        return -1;
+    }
+    if (unlink(path)) {   /* a name that stays could outlive a crash: refuse */
+        e = errno;
+        close(fd);
+        unlink(path);
+        if (why && wn) snprintf(why, wn, "cannot remove the test file's name: %s", strerror(e));
+        return -1;
+    }
+    x->direct = 1;
+    /* 2. NOCOW on btrfs: copy-on-write and compression would fake the result; a flag that does not stick refuses */
+    if (!strcmp(x->r.w.fstype, "btrfs")) {
+        int fl = 0;
+        if (!ioctl(fd, FS_IOC_GETFLAGS, &fl)) {
+            fl |= FS_NOCOW_FL;
+            if (!ioctl(fd, FS_IOC_SETFLAGS, &fl)) {
+                fl = 0;
+                x->nocow = !ioctl(fd, FS_IOC_GETFLAGS, &fl) && (fl & FS_NOCOW_FL);
+            }
+        }
+        if (!x->nocow) {
+            close(fd);
+            if (why && wn) snprintf(why, wn, "could not mark the test file NOCOW (chattr +C)");
+            return -1;
+        }
+    }
+    if (slc_testing()) fprintf(stderr, "SRS-TEST: slc direct=%d nocow=%d fs=%s\n", x->direct, x->nocow, x->r.w.fstype);
+    /* 3. random data, seeded per run */
+    if (!(s = calloc(1, sizeof *s)) || !(s->pool = malloc(SLC_POOL)) || posix_memalign((void **)&s->bufs, 4096, (size_t)SLC_SLOTS * SLC_BS)) {
+        if (s) { free(s->pool); free(s); }
+        close(fd);
+        if (why && wn) snprintf(why, wn, "out of memory");
+        return -1;
+    }
+    if (getrandom(&seed, sizeof seed, 0) != (ssize_t)sizeof seed) seed = (uint64_t)time(NULL) ^ ((uint64_t)getpid() << 32);
+    if (!seed) seed = 0x9E3779B97F4A7C15ull;
+    for (size_t i = 0; i < SLC_POOL / 8; i++) ((uint64_t *)s->pool)[i] = xs64(&seed);
+    s->fd = fd;
+    s->write_b = (uint64_t)x->r.plan.write_b;
+    atomic_store(&s->limit, s->write_b);
+    if (io_setup_(SLC_SLOTS, &s->ctx)) {
+        e = errno;
+        close(fd);
+        free(s->pool); free(s->bufs); free(s);
+        if (why && wn) snprintf(why, wn, "cannot start Linux AIO: %s", strerror(e));
+        return -1;
+    }
+    if (pthread_create(&th, NULL, slc_writer_main, s)) {
+        io_destroy_(s->ctx);
+        close(fd);
+        free(s->pool); free(s->bufs); free(s);
+        if (why && wn) snprintf(why, wn, "cannot start the writer thread");
+        return -1;
+    }
+    /* 4. one sample per second: the free space (slc_space_step), the drop, the cap, Stop */
+    tl = now_s();
+    for (;;) {
+        struct timespec d = { 0, 50000000L };
+        double t, dt, fnow = 0, lim = 0;
+        uint64_t b;
+        int fin, us, sec, use = 1, sp = SLC_SP_GO;
+        nanosleep(&d, NULL);
+        t = now_s();
+        b = atomic_load(&s->done);
+        fin = atomic_load(&s->finished);
+        us = cancel && *cancel;
+        dt = t - tl;
+        sec = dt >= 1.0;
+        if (!sec && !fin && !us) continue;
+        if (sec) {
+            struct statvfs sv;
+            if (statvfs(x->r.w.folder, &sv)) { x->err = errno ? errno : EIO; x->reason = SR_ERR; break; }
+            fnow = (double)sv.f_bavail * sv.f_frsize;
+            /* raised as well as lowered every second; an idle writer's second is no speed sample */
+            sp = slc_space_step((double)b, (double)atomic_load(&s->next), atomic_load(&s->held_now), atomic_exchange(&s->held_seen, 0),
+                                fnow, x->r.plan.margin_b, (double)s->write_b, &lim, &use);
+            atomic_store(&s->limit, (uint64_t)lim);
+        } else
+            use = !atomic_exchange(&s->held_seen, 0);
+        if (sec || (b > bl && (dt >= 0.2 || x->k->n == 0))) {   /* a whole second, or the last part of one */
+            double mbs = dt > 0 ? (double)(b - bl) / 1e6 / dt : 0;
+            int kr = use ? slc_knee_add(x->k, mbs, (double)b / 1e9) : 0;
+            if (kr == 2) { x->reason = SR_MAXS; break; }
+            slc_stage((double)b / 1e9, mbs);
+            tl = t;
+            bl = b;
+            if (kr == 1) { x->reason = SR_DROP; break; }
+        }
+        if (sec) {
+            double tc = storage_temp_c(&x->r.w);
+            if (tc > x->t_max) x->t_max = tc;
+        }
+        if (fin) { x->reason = atomic_load(&s->err) ? SR_ERR : SR_LIMIT; break; }
+        if (sp == SLC_SP_LOW) { x->free_end = fnow; x->reason = SR_LOW; break; }
+        if (sp == SLC_SP_LIMIT) { x->reason = SR_LIMIT; break; }   /* free space still >= the margin: it wrote the most it may */
+        if (us) { x->reason = SR_STOP; break; }
+    }
+    atomic_store(&s->stop, 1);
+    if ((e = pthread_join(th, NULL))) {
+        /* cannot happen with a joinable thread of our own; if it does, the writer may still use s and fd: keep both
+           (the unlinked file's space comes back when the process ends) and report an error */
+        x->written_b = (double)atomic_load(&s->done);
+        x->err = e;
+        x->reason = SR_ERR;
+        return 0;
+    }
+    io_destroy_(s->ctx);
+    x->written_b = (double)atomic_load(&s->done);
+    writer_err = atomic_load(&s->err);
+    if (writer_err && !x->err) x->err = writer_err;
+    if (x->err && x->reason != SR_STOP) x->reason = SR_ERR;
+    if (fdatasync(fd)) {   /* the data did not all reach the drive: an I/O error result */
+        if (!x->err) x->err = errno ? errno : EIO;
+        x->reason = SR_ERR;
+    }
+    close(fd);   /* the unlinked file's space comes back here */
+    free(s->pool); free(s->bufs); free(s);
+    return 0;
+}
+
+
 #else   /* not Linux */
 const char *storage_stage(void) { return ""; }
 int storage_probe(const char *dir, storage_where *w) { (void)dir; memset(w, 0, sizeof *w); snprintf(w->problem, sizeof w->problem, "Linux only"); return 0; }
@@ -500,5 +1278,18 @@ int bench_storage(const storage_cfg *cfg, srs_out *o, volatile int *cancel, char
     (void)cfg; (void)o; (void)cancel;
     if (why) snprintf(why, wn, "Linux only");
     return -1;
+}
+int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *why, size_t wn)
+{
+    (void)c; (void)o; (void)cancel;
+    if (why && wn) snprintf(why, wn, "Linux only");
+    return -1;
+}
+int slc_ask_text(const slc_cfg *c, char *title, size_t tn, char *body, size_t bn)
+{
+    (void)c;
+    if (title && tn) title[0] = 0;
+    if (body && bn) snprintf(body, bn, "Linux only");
+    return 0;
 }
 #endif

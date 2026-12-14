@@ -490,25 +490,51 @@ fast (inside each die) and two slow (between the dies).
 
 **In plain words.** It measures how long the CPU waits for one piece of data, using blocks of memory
 that get bigger and bigger. Small blocks fit in the fast caches. Big blocks have to come from RAM.
-The jumps in the result show where each cache ends.
+The jumps in the result show where each cache ends. Since 4.2 every block is measured twice: on
+ordinary 4 KiB memory pages and on 2 MiB pages. The difference shows what small pages cost: the
+CPU's address look-ups (the TLB, see below) and scattered pages that do not all fit in the cache.
 
 **What you see.**
 
 | Column | Meaning | Why it matters |
 |---|---|---|
 | Block | Size of the memory block tested: 4KB, 8KB, 16KB, ... doubling up to the largest size (default 256MB; 1-4096 MB in the GUI and on the command line). | Each size lands in a different cache level. |
-| Latency | Average time for one load, in nanoseconds. Best of 5 passes of 2 million loads. | Lower is faster. |
-| Level | L1, L2, L3 or DRAM - a rough label for where a block of that size usually lives. | Helps you read the table. |
+| 4 KiB pages | Average time for one load on ordinary 4 KiB memory pages, in nanoseconds. Best of 5 passes of 2 million loads. Since 4.2 always 4 KiB pages (SRS asks Linux not to use huge pages here). | Lower is faster. 4 KiB is the ordinary page size. |
+| 2 MiB pages | The same blocks on 2 MiB pages (transparent huge pages), measured after the 4 KiB pass. "not run" when transparent huge pages are switched off, when SRS could not read whether they are on, when SRS could not get the memory for this pass, or for blocks a Stop left out. | The gap to the 4 KiB column is what the small pages cost. |
+| Level | L1, L2, L3 or DRAM - a rough label for where a block of that size usually lives. With ", TLB-bound (page walks)" added (for example "L3, TLB-bound (page walks)") when the block fits in that cache but is much slower on 4 KiB pages (rule below). | Helps you read the table. |
+
+Notes under the table, in this order:
+- **2 MiB pages: H of B 2 MiB blocks of the X buffer were huge pages** (AnonHugePages in
+  `/proc/self/smaps`). Or "not run", with the reason: transparent huge pages switched off
+  (`enabled=never`; SRS changes no setting), the setting could not be read, SRS could not get the
+  memory for the 2 MiB pass, or the run was stopped first. When the pass ran but `/proc/self/smaps`
+  could not be read, the note says SRS could not tell how much was on huge pages, and no block is
+  called TLB-bound.
+- When fewer than 90 % were huge pages: the 2 MiB column ran partly or wholly on 4 KiB pages too, and no
+  block is called TLB-bound. When fewer than a quarter were, the likely reason follows, in the same
+  words as [OS Latency](#os-latency-benchmark) (for example "Few 2 MiB blocks were truly free").
+- When a block is TLB-bound: what that means - the block fits in the cache, but on 4 KiB pages the
+  CPU must look up many page addresses it cannot all keep in its address cache (the TLB), and the
+  scattered small pages may not all fit in the cache at once; on 2 MiB pages both go away. The extra
+  time comes from the small pages, not a slow cache.
+- The cache sizes used for the Level column (below).
+
+**The TLB-bound rule.** A block is TLB-bound when it fits in L1, L2 or L3, at least 90 % of the 2 MiB
+pass's memory was on huge pages, the 4 KiB time is at least 1.3 times the 2 MiB time, and at least
+1.0 ns longer. A block in RAM (DRAM) is never labelled: there, page walks and RAM waits mix. The
+label names the TLB because that is the usual cause; for a block about the size of the cache, part
+of the gap can also be scattered 4 KiB pages crowding each other in the cache.
 
 The last line names the cache sizes used for the Level column, read from
 `/sys/devices/system/cpu/cpu0/cache` (for example "L1d 32KB, L2 1MB, L3 96MB"): a block is labelled
 with the smallest cache it fits in, and DRAM above the last level. Labels are indicative; the jumps
-in the Latency column are the real boundaries (compare [Cache Levels](processors.md#cache-levels), `cache`). If never run, the item
+in the latency columns are the real boundaries (compare [Cache Levels](processors.md#cache-levels), `cache`). If never run, the item
 shows `Status Not run yet` and `Command line srs-gui latency [--max MB]`.
 
 The GUI window (Menu -> Benchmarks & Stress -> Latency...) has a "Largest block (MB)" box, a Run button (it asks first: one
-CPU thread and that much memory, about 3 seconds at 256 MB; `sysreport-search latency` asks the
-same, `--yes` starts at once) and a line graph of latency against block size.
+CPU thread and that much memory at a time, rounded up to whole 2 MiB; about 6 seconds at 256 MB, because
+the walk runs twice; `sysreport-search latency` asks the same, `--yes` starts at once) and a line graph
+of latency against block size: blue for 4 KiB pages, orange for 2 MiB pages.
 
 **Healthy / typical values.** On the author's 7800X3D (L1 data 32K, L2 1024K, L3 96 MB "3D V-Cache"),
 run up to 64MB:
@@ -521,6 +547,10 @@ run up to 64MB:
 Small blocks can jump around a little (8KB was 3.74 ns in the same run). That is timing noise: the
 whole 4-32 KB range is still L1.
 
+These figures are from a run before 4.2, which had one column. When transparent huge pages are set
+to `always`, that one column could already use 2 MiB pages, so such older figures compare best with
+the 2 MiB pages column; the 4 KiB pages column can be higher for the larger blocks.
+
 **Unusual values and what they suggest.**
 - The L2 to L3 step happens at a smaller block than your L2 size: something else is using the cache,
   or the run was disturbed.
@@ -529,16 +559,33 @@ whole 4-32 KB range is still L1.
   UCLK at half the memory clock on AM5).
 - L3 latency much higher than expected on a multi-die CPU: on most Ryzen chips each CCD has its own
   L3. A block bigger than one CCD's L3 goes to DRAM, not to the other die's cache.
+- A Level cell says **TLB-bound (page walks)**: that block fits in a cache (usually L2 or L3), but
+  on 4 KiB pages it is much slower than on 2 MiB pages. The cache is not slow; the time goes on
+  the small pages (address look-ups, and scattered pages that do not all fit in the cache). Programs on huge pages (some databases and virtual machines ask for them; with
+  transparent huge pages set to `always`, any program can get them) avoid most of it.
+- The note says few 2 MiB blocks were huge pages: free memory was in small pieces at that moment
+  (see its reason). Not a fault. The 2 MiB column then shows little or no gain.
 
 **Where Linux gets it.** Built-in "pointer chase": a buffer is filled with links in random order, and
 each load needs the address from the load before. That defeats prefetching, so every step pays the
-full delay. Lines are 64 bytes. A 200 ms busy spin first brings the core to full clock. Stored in
-`~/.cache/srs/bench-latency.txt`.
+full delay. Lines are 64 bytes. A 200 ms busy spin first brings the core to full clock. Since 4.2 the
+walk runs twice, one buffer at a time, on whole 2 MiB blocks of memory: first with
+`madvise(MADV_NOHUGEPAGE)` (4 KiB pages only); after that buffer is freed, with
+`madvise(MADV_HUGEPAGE)`, and one byte of every 2 MiB block is written first so each gets its page.
+How much of it got 2 MiB pages comes from `AnonHugePages` in `/proc/self/smaps`; the settings and the
+free 2 MiB blocks come from `/sys/kernel/mm/transparent_hugepage/` and `/proc/buddyinfo`. SRS only
+reads these settings. Stored in `~/.cache/srs/bench-latency.txt`.
 
 **Background.** A cache level is a small, fast memory between the core and RAM. L1 is the smallest
 and fastest (tens of KB per core), L2 is bigger (about 1-2 MB per core), and L3 is shared by many
 cores (tens of MB). Data the CPU uses often stays close. Latency (waiting time) matters most for
-programs that jump around in memory, such as games and databases.
+programs that jump around in memory, such as games and databases. Every read also needs its page's
+address in RAM. The CPU keeps recent ones in the TLB (translation lookaside buffer): a small fast
+part and a bigger, slower one, together a few thousand pages - some MB of memory on 4 KiB pages,
+some GB on 2 MiB pages. Each step out of the fast part costs time, and a read whose page is in
+neither part first waits for a page walk (a look-up in the page tables in memory). Small pages also
+lie scattered in RAM, and the cache files data by its place in RAM, so some 4 KiB pages compete for
+the same spots in the cache; a 2 MiB page is one unbroken piece.
 
 ---
 ## Cache & Memory Benchmark  
@@ -614,6 +661,7 @@ Q = requests in flight per thread, T = threads; Q x T requests are in flight at 
 | Setting | Choices |
 |---|---|
 | Folder | Any folder you can write to on the drive you want to test (default: your home folder) |
+| Test (4.2) | **Read / write speed** (default) or **SLC cache size (one long write)** (below). With SLC cache size chosen, Test file, Seconds per test and Profile are greyed out (they belong to the speed test), and the page shows the last result of the chosen test |
 | Test file | 256 MB, 1 GB (default), 4 GB, 16 GB |
 | Seconds per test | 1-60 (default 5) |
 | Profile | Standard (4K random Q32T16 = 16 threads) or Light (Q8T4 = at most 4 threads) |
@@ -641,7 +689,7 @@ around 1 MB/s (100-200 IOPS) at 4K Q1T1.
   are shared (see the PCI pages for the link speed and width), or it is hot and throttling (watch
   the temperature line).
 - Write much lower on a longer test than a short one: the drive's fast SLC write cache filled up;
-  that is normal for consumer SSDs.
+  that is normal for consumer SSDs. The **SLC cache size** test below measures how much fits.
 - Small test files (256 MB) can fit in the drive's own cache and read very fast; use 1 GB or more
   for figures to compare.
 - "buffered I/O" in the Test file line: the file system refused direct I/O; the page cache was
@@ -652,6 +700,77 @@ for real queue depths, incompressible random data; the drive is found through
 `/proc/self/mountinfo` and `/sys/block` (device-mapper and RAID followed to the first member); the
 temperature from the drive's hwmon sensor. Drive health (SMART) is on the Storage page. Stored in
 `~/.cache/srs/bench-storage.txt`; each run is added to the [Benchmark History](#benchmark-history).
+
+**SLC cache size (4.2).** Most SSDs first write into a fast part of their flash used as SLC (one bit
+per cell: the *SLC cache*), then slow down to the speed they can write straight to the flash. This
+test writes one long new file until the speed drops and says how much the drive wrote at full speed.
+In the window: **Test** -> **SLC cache size (one long write)**, then **Run** (it asks first).
+Command line: `sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]`.
+
+*What you see.* **Today's cache size** ("about N GB written before the speed dropped (at X % full)",
+or "no drop found in N GB written", then no size), **Speed in the cache**, **Speed after it** (writing
+straight to the flash), **File system full at start**, **Written** (GB, seconds, and the free space SRS
+kept), **Stopped because**, **Drive memory (DRAM)** (below), **Drives under this folder** (only when the file system spans two or more
+drives, such as a btrfs file system on two SSDs: their models and kernel names, never a serial
+number; the result may mix them), the drive, connection, folder, test file and temperature (before
+and highest), a **Written | Speed** table and a note. The drop is found when the speed stays **below
+60 % of the cache speed for 15 s** (cache speed = the best 5-second average so far; each second is
+judged on the last 3 seconds).
+
+| Setting | Choices |
+|---|---|
+| `--slc` | Run the SLC cache size test instead of the speed test (no `--size`, `--seconds` or `--profile`) |
+| `--slc-max-gb N` | The most it may write, 4-512 GB (default: only the automatic limits below) |
+| `--allow-usb` | Off by default |
+
+*Safety.*
+- A real write load: tens of GB written once mean a little SSD wear. It always asks first (No is the
+  default), naming the folder, the drive, the most it writes and the free space it keeps.
+- It keeps **max(10 % of the file system's size, 20 GB) free** and writes at most the free space minus
+  that, never more than **512 GB** (or `--slc-max-gb`). Less than 4 GB to write: not started.
+- Free space is read again every second; if another program fills the drive, it writes only up to the
+  margin ("the most SRS may write here", with the GB written) and stops when free space falls below it
+  ("free space fell to ..."). A second in which SRS waited to keep the margin is no speed sample.
+- One new file, unlinked at once: no name while it runs, its space comes back at the end, also after a
+  crash or a kill (Ctrl+C). Your files are never opened.
+- **Stop** (in the window; the command line has none, Ctrl+C there ends the run and saves no result)
+  ends the run in a moment (the drive first finishes the writes already sent): the result so far is
+  shown and saved ("Stopped because: you pressed Stop"), the history line is marked ` STOPPED` (then the
+  drive memory part), and the file's space comes back at once. The status says "Stopped - the result so far is
+  shown". Closing the Storage tab, switching tabs or quitting SRS while it runs first asks **Keep running**
+  (the default) or **Stop it**; Stop it stops the run the same way (when quitting, the result may not be
+  saved). Other endings: "Finished", "Finished with an error: <why>", "Not started: <why>".
+- Direct I/O (O_DIRECT) is required (no buffered fallback). On btrfs the file must take the NOCOW flag
+  (`chattr +C`), or it is refused: compression or copy-on-write would fake the result. The data is
+  random (a new seed each run), so nothing can be compressed.
+- The speed test's refusals apply (RAM, network, FUSE, read-only folders; USB only when allowed); a hard
+  disk gets a warning.
+
+*Drive memory (DRAM).* An SSD works fastest when the map of where its data sits is in a RAM chip on the
+drive (its DRAM). A **DRAM-less** NVMe drive borrows a small part of the PC's RAM instead (the Host Memory
+Buffer, HMB; size = HMPRE x 4 KiB, so HMPRE 16384 = 64 MiB), and it is often slower once its cache is full.
+HMPRE = 0: "has its own DRAM cache". HMPRE above 0: "DRAM-less: borrows N MiB of the PC's RAM". SRS reads
+HMPRE only from the Run as root cache (`nvme-idctrl-<dev>.txt`, from the read-only `nvme id-ctrl`; it
+reads only the `hmpre` line, never the serial number in the file), else the kernel log's "allocated N MiB host
+memory buffer" line, else it says "unknown (needs root ...)": if the cache is from before 4.2, run Run as
+root once more. A drive that is not NVMe: "not checked". The question before the test shows the line too.
+
+*Unusual values and what they suggest.*
+- "no drop found": today's cache is larger than what SRS may write there (free space, 512 GB, your
+  limit), or the drive writes at one speed at this fill level.
+- A smaller cache than last time: the drive is fuller. A dynamic SLC cache shrinks as the drive fills,
+  so the result is **today's size**, not a fixed figure of the drive.
+- A drop while the temperature climbs to the drive's limit: heat, not the cache; let it cool and run again.
+- Let the drive rest a few minutes before other write tests: it empties its cache in the background.
+
+*Where Linux gets it.* Built in: `O_DIRECT` writes with Linux native AIO (8 x 1 MiB in flight),
+`statvfs` for the size and free space (read again every second), the btrfs flag through the
+`FS_IOC_SETFLAGS` ioctl (`FS_NOCOW_FL`), the drives under a btrfs file system from
+`/sys/fs/btrfs/<id>/devices`, under device-mapper / RAID from `/sys/class/block/<dev>/slaves`. Stored in
+`~/.cache/srs/bench-storage-slc.txt`; each run is added to the Benchmark History as `storage-slc`
+(result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, then ` ERROR`, ` LOW SPACE` or ` STOPPED` when
+the run ended that way, then `, DRAM yes`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`). This item shows the last speed result and then the last SLC
+result.
 
 ---
 ## OS Latency Benchmark  
@@ -671,6 +790,15 @@ scheduler that is running (for example scx_lavd under sched_ext, BORE or EEVDF),
 mode, the timer tick (CONFIG_HZ), the clock source, the timer slack, transparent huge pages, the
 CPUs used and the file system of the test folder with its mount point (a mount inside your home
 folder is shown as "your home folder", so no user name lands in the result). Times are in ns, µs or ms.
+
+When transparent huge pages are on, four more lines follow the **Transparent huge pages** line and tell
+you what the memory looked like around the 2 MiB row (4.2): **Huge pages (2 MiB row)** (the
+`enabled` and `defrag` settings), **Free memory at the row's start** (MemFree and MemAvailable in
+MB; MemAvailable also counts file cache Linux can drop), **Free 2 MiB blocks then** (from
+`/proc/buddyinfo`) and **Huge-page faults in the row** (how much `thp_fault_alloc` and
+`thp_fault_fallback` in `/proc/vmstat` grew; it counts the whole PC). When few huge pages were
+had, one sentence says why in plain words. When the worst time is 2 ms or more and `defrag` is `always`, `madvise` or `defer+madvise`, a **Hint** line
+explains it. SRS only reads these; it changes no setting.
 
 | Group (`--only` word) | Rows |
 |---|---|
@@ -707,6 +835,8 @@ which is Linux's default timer slack.
 - A slow fork: a large program; the row shows its RAM use.
 - 2 MiB faults much slower than usual: the kernel had to compact memory to find a huge page; the
   row says how many faults really got one.
+- Few huge pages and a small free 2 MiB count = fragmentation (free memory is in small pieces, or it
+  is file cache), not a problem with the PC. A big MemAvailable does not change that.
 
 **Where Linux gets it.** Built in: system calls, pipes, futexes and clocks timed with
 `clock_gettime`; the scheduler from `/sys/kernel/sched_ext` (sched_ext ops such as scx_lavd),
@@ -714,7 +844,7 @@ which is Linux's default timer slack.
 and the kernel command line; CONFIG_HZ from `/boot/config-<release>` or the kernel headers' `.config`
 (not from `/proc/config.gz`); the clock source from `/sys/devices/system/clocksource`; THP from
 `/sys/kernel/mm/transparent_hugepage`. Stored in `~/.cache/srs/bench-os-latency.txt`; each run is
-added to the [Benchmark History](#benchmark-history). Only one benchmark runs at a time in SRS.
+added to the [Benchmark History](#benchmark-history); the line shows the 2 MiB row as `2M fault <median> (<got>/<tried> huge)`. Only one benchmark runs at a time in SRS.
 
 ---
 ## CPU Compute Benchmark  

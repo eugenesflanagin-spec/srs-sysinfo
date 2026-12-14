@@ -403,7 +403,7 @@ reads those things once, as root, and saves them as text files in your own folde
 `~/.cache/srs/root/`. From then on every panel shows them, without root.
 
 `srs-root` is read-only. It runs: `dmidecode`, `decode-dimms`, `smartctl -x` and
-`nvme smart-log` for each disk, copies of `/sys/firmware/acpi/tables`, `lspci -vvvnnxxx`, copies
+`nvme smart-log` for each disk (4.2: also `nvme id-ctrl`, read only), copies of `/sys/firmware/acpi/tables`, `lspci -vvvnnxxx`, copies
 of `/proc/ioports` and `/proc/iomem`, `dmesg` (also `dmesg -r`, with each line's level, 3.1), `smbstatus` (if Samba is installed) and reads of a
 fixed list of AMD and architectural MSRs through `/dev/cpu/N/msr` (it loads the `msr` kernel module
 for that). The MSRs item shows them in hex and (3.1) again in a second table, **Values in decimal (and units)**: plain
@@ -487,6 +487,7 @@ With **Run as root** (read-only, files in `~/.cache/srs/root/`):
 | Whether the two debug files of a kernel patch for an exact clock floor / ceiling are there - their **names** only, the files are never read (3.0) | `dri-debugfs.txt` | SRS Burner's expert page *Exact clock floor / ceiling* |
 | *(SRS 2.4 to 3.2 only)* The RAPL energy counters, read twice one second apart. **Not read since 4.0** (the 2020 PLATYPUS attack: SRS offers no energy MSR; `srs-root` deletes an old `rapl.txt`). Live power: Power & Cost, Sensors > Power status | | |
 | The UEFI System Table pointers and the firmware-update table (ESRT) details | `efi-systab.txt`, `esrt.txt` | Firmware |
+| (4.2) The NVMe *Identify Controller* data of each NVMe drive, from the read-only `nvme id-ctrl` command (needs `nvme-cli`). SRS uses only one number from it, **HMPRE**: whether the drive borrows some of the PC's RAM. The file also holds the drive's serial number: SRS reads only the `hmpre` line and never shows the file | `nvme-idctrl-<dev>.txt` | Storage Benchmark: the SLC cache size test's **Drive memory (DRAM)** line |
 
 How the AMD memory controller is read: the `ryzen_smu` driver has a file (`smn`) where a program
 writes an address and then reads the value there. Writing the 4-byte address only selects what the
@@ -2190,6 +2191,9 @@ these tools. This is a plain-English summary, not legal advice; the licence text
   command carry the same notice. `--yes` starts without asking and counts as agreeing; `burn`, (3.2) `cycle`
   and (4.0) `memtest` start at once and print the notice (`memtest` asks only when it has a warning, a Resume
   included, or another benchmark holds the lock).
+- **The SLC cache size test (4.2, Storage)** is a real write of tens of GB to one drive: a little SSD
+  wear. It keeps max(10 %, 20 GB) of the file system free, writes at most 512 GB, always asks first and
+  leaves no file behind ([9.12](#912-storage)).
 
 **Tools as tabs (new main window, 2.3.1).** On the **Benchmarks & Stress** page every tool is a tab
 of its own - Stress & Burnin, SRS Burner (GPU Tuning), (3.2) Core Cycler, CPU Benchmarks, Cache & Memory, Storage, OS latency, CPU compute,
@@ -2610,13 +2614,51 @@ looks like), see [9.2.2 Reading the CPU IPI Delay table - a worked example](#922
 
 **In plain words:** measures how long one memory read takes, for blocks from tiny to large. Small
 blocks fit in L1 and answer in about 1 ns; as the block grows past each cache, the time steps up:
-L2, L3, then RAM. The steps in the graph show you your cache sizes.
+L2, L3, then RAM. The steps in the graph show you your cache sizes. Since 4.2 it measures every
+block twice: once on ordinary 4 KiB memory pages and once on 2 MiB pages.
 Open: the **Benchmarks & Stress** page -> **Latency...**, or Menu -> Benchmarks & Stress -> Latency... in the
 classic view.
 Controls: **Largest block (MB)** (1-4096, default 256), **Run** (asks first; one CPU thread and
-that much memory, about 3 seconds at the default), **Stop** (2.5: at the next block size; the sizes
-measured so far are shown). Command line: `sysreport-search latency` (asks
-first; `--yes` starts at once). Results: a table (block size, time in ns, level) and a curve. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
+that much memory at a time, rounded up to whole 2 MiB; about 6 seconds at the default, twice the
+time before 4.2 because the walk runs twice), **Stop** (2.5: at the next block size, in either
+pass; the sizes measured so far are shown, and a block not measured on 2 MiB pages says "not run"). Command line: `sysreport-search latency` (asks
+first; `--yes` starts at once). Results: a table (block size, time in ns on 4 KiB pages, time in ns on 2 MiB pages,
+level) and a graph with two lines (blue 4 KiB pages, orange 2 MiB pages). When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
+
+**Why two page sizes (4.2).** Programs use memory addresses, and the CPU must turn each one into
+the place in RAM where the data is. Linux hands out memory in pages, normally 4 KiB each, and the
+CPU keeps the newest page addresses in a small address cache, the **TLB** (translation lookaside
+buffer). The TLB has a small fast part and a bigger, slower one, together a few thousand pages.
+When a block spans more pages than the fast part holds, reads wait for the slower part; when a page
+is in neither, the CPU first looks its address up in the page tables in memory (a **page walk**).
+On 2 MiB pages one TLB entry covers 512 times as much memory, so far fewer look-ups are needed.
+Small pages have a second cost: the cache files data by its place in RAM, and 4 KiB pages lie
+scattered there, so some of them compete for the same spots in the cache and a block about the
+size of the cache may not all fit at once. A 2 MiB page is one unbroken piece, so this goes away
+too. The difference between the two columns is what the small pages cost.
+
+**TLB-bound (page walks).** When a block fits in a cache but reads at least 1.3 times as long on
+4 KiB pages as on 2 MiB pages (and at least 1 ns longer), the Level column says, for example,
+`L3, TLB-bound (page walks)`, and a note below the table explains it. The cache is not slow: the
+extra time comes from the small pages (the address look-ups, and scattered pages that do not all
+fit in the cache at once). Blocks in a large L2 or L3 show it most: they span many pages, and near
+the cache's size the scattered pages crowd each other out. SRS says this only when at least 90 % of the 2 MiB pass's
+memory really was on 2 MiB pages.
+
+**When the 2 MiB column cannot help.** Linux gives out 2 MiB pages (*transparent huge pages*)
+only when they are switched on and whole free 2 MiB blocks of memory are there. A note under the
+table says how many 2 MiB blocks of the test's memory were huge pages (from `/proc/self/smaps`).
+When transparent huge pages are switched off (`enabled=never`), the 2 MiB column says "not run".
+When fewer than 90 % were huge pages, a note says that the 2 MiB column ran partly or wholly on
+4 KiB pages too, and no block is called TLB-bound. When few were huge, it also gives the likely
+reason in the same words as OS Latency ([9.13](#913-os-latency)), for example "Few 2 MiB blocks were
+truly free". That is how memory is laid out at that moment, not a fault. SRS only reads these
+settings and changes none.
+
+**Numbers changed in 4.2.** The 4 KiB column is now always measured on 4 KiB pages. Before 4.2 the
+one column could already use 2 MiB pages when transparent huge pages were set to `always`, so on
+such a PC older results for large blocks are closer to the new 2 MiB column, and the new 4 KiB
+column can be higher than before.
 
 For the **bandwidth** of the RAM and the caches, see [9.11 Cache & Memory](#911-cache--memory).
 The newer benchmarks - SRS Pi, Crypto, Prime Sieve, the Benchmark History, Cache & Memory,
@@ -2776,10 +2818,96 @@ in the classic view. Command line: `sysreport-search storage --dir FOLDER`.
 Controls: **Folder** (the line below it names the drive, its connection, the file system and the
 free space - never the serial number), **Test file** (256 MB, 1 GB, 4 GB, 16 GB), **Seconds per
 test** (1-60, default 5), **Standard / Light** (Light uses at most 4 threads), **Allow USB drives** (off
-by default), **Run** (asks first), **Stop**. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
+by default), **Run** (asks first), **Stop**, and (4.2, at the start of the second row) **Test**: **Read /
+write speed** (the default) or **SLC cache size (one long write)** (below). With SLC cache size chosen,
+**Test file**, **Seconds per test** and **Standard / Light** grey out (they belong to the speed test),
+and the page shows the last result of the chosen test. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 Folders in RAM (`/tmp` on many systems is RAM, not a drive), on the network or on FUSE are refused,
 as is a drive with too little free space. Drive health (SMART) is on the **Storage** page.
+
+**SLC cache size (4.2).** Most SSDs first write into a fast part of their flash used as SLC (one bit
+per cell: the *SLC cache*), then slow down to the speed they can write straight to the flash. This
+test finds how much the drive writes at full speed before it slows down. In the window: **Test** ->
+**SLC cache size (one long write)**, then **Run** (it asks first). Command line:
+`sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]` (while it runs,
+the command line prints a progress line such as `SLC cache test: 42.0 GB written, 1850 MB/s now` to
+stderr about every 10 s; the report itself goes to stdout as usual). It writes one long new file in
+the folder, 1 MiB at a time with 8 requests in flight, records the speed every second, and stops by
+itself once the speed has stayed **below 60 % of the cache speed for 15 s** in a row (the cache speed
+is the best 5-second average so far; each second is judged on the average of the last 3 seconds). The data is random (a new seed every run, and each 4 KiB piece carries its own
+place in the file), so the drive cannot compress it.
+
+The safety rules, each checked by the run itself and not only by the question:
+- It keeps **max(10 % of the file system's size, 20 GB) free**. It writes at most the free space minus
+  that margin, never more than **512 GB**, and never more than `--slc-max-gb N` (4-512) when you give
+  it. With less than 4 GB to write it does not start and says how much free space it needs.
+- Free space is read again **every second**, and the most it may still write is worked out again from
+  it. If another program fills the drive at the same time, the test writes only up to the margin: it
+  ends with "the most SRS may write here" (and the GB it wrote) when it cannot write more without going
+  below the margin, and with "free space fell to ..." when free space is already below the margin.
+- The file is new and is unlinked at once: it has **no name while the test runs**, and its space comes
+  back at the end - also after a crash or a kill (Ctrl+C on the command line ends the run at once and
+  saves no result). Your files are never opened.
+- **Stop** is in the window only (the command line has none). It ends the run in a moment (the drive
+  first finishes the writes already sent): the result so far is shown and saved, "Stopped because"
+  says "you pressed Stop", the history line is marked ` STOPPED` (then the drive memory part), and the
+  file's space comes back at once. The status line says "Stopped - the result so far is shown" (the other endings are
+  "Finished", "Finished with an error: <why>" and "Not started: <why>"). Closing the Storage tab, switching tabs or quitting SRS while it runs
+  first asks: **Keep running** (the default) or **Stop it**. Stop it stops the run the same way as Stop;
+  when you were quitting SRS, the space comes back but the result may not be saved.
+- **Direct I/O (O_DIRECT) is required**: a file system that refuses it is refused, with no buffered
+  fallback. On **btrfs** the file must take the **NOCOW** flag (the same as `chattr +C`) or the test is
+  refused, because btrfs compression or copy-on-write would fake the result.
+- The speed test's refusals apply too: folders in RAM, on the network, on FUSE or read only; USB drives
+  only with `--allow-usb`. A hard disk gets a warning (it has no SLC cache, so expect no drop), a USB drive
+  a warning that some USB enclosures drop off under heavy load, and a USB hard disk both.
+- It **always asks first** (No is the default): the question names the folder, the drive, the most it
+  writes and the free space it keeps. `--yes` starts at once.
+- It is a real write load: tens of GB written once mean a little SSD wear. Let the drive rest a few
+  minutes afterwards; it moves the data out of its cache in the background.
+
+**The report.** **Today's cache size**: "about N GB written before the speed dropped (at X % full)", or
+"no drop found in N GB written" when the speed never dropped (then no size is shown). **Speed in the
+cache** and **Speed after it** (writing straight to the flash) in MB/s. **File system full at start**
+(percent, used, size and free GB). **Written** (GB and seconds, and the free space SRS kept).
+**Stopped because**: the speed stayed below 60 % of the cache speed for 15 s; the most SRS may write
+here (with the GB written); free space fell below the margin; you pressed Stop (in the window); an I/O
+error (with an **Error** line); or the longest run SRS records (2 hours). **Drives under this folder** appears when the file system spans two
+or more drives (for example a btrfs file system on two SSDs): it names their models and kernel names
+(never a serial number), because the file system spreads its writes over all of them and the result
+may mix them. Then the drive, **Drive memory (DRAM)**, connection, folder, the test file, the drive temperature (before and the
+highest), a **Written | Speed** table (every 5 s, or more for long runs, plus the second the speed
+dropped) and a note. A dynamic SLC cache **shrinks as the drive fills**, so the size is **today's size**
+at this fill level, not a fixed figure of the drive. A drop can also come from heat - compare the
+highest temperature. A run that ends early (free space, Stop, an I/O error) shows what was measured so far.
+A second in which SRS itself waited (to keep the free-space margin) is not counted as a speed sample.
+Exit code: 0 when it ran to its end (the drop, the most it may write, the free-space margin or the
+2-hour limit), 1 on an I/O error (the result so far is shown), 2 when it did not start (the message
+says why).
+
+**Drive memory (DRAM).** An SSD keeps a map of where its data sits, and it works fastest when that
+map is in a small RAM chip on the drive itself (its *DRAM*). A *DRAM-less* NVMe drive has no such chip
+and borrows a small part of the PC's RAM instead (the *Host Memory Buffer*, HMB). The NVMe drive says how
+much it wants in a number called **HMPRE**, in 4 KiB units: HMPRE 16384 means 64 MiB. **HMPRE = 0**: the
+line says "has its own DRAM cache". **HMPRE above 0**: "DRAM-less: borrows N MiB of the PC's RAM". DRAM-less
+drives are often slower once their cache is full, so the line helps to read the result; it is not a fault.
+SRS gets HMPRE only from the **Run as root** cache, file `nvme-idctrl-<dev>.txt` (the read-only
+`nvme id-ctrl` command; install `nvme-cli`), and reads only its `hmpre` line: the file also holds the drive's
+serial number, which SRS never shows or saves. With no such file the line falls back to the kernel log
+("the kernel gave it N MiB", from `dmesg.txt` in the same cache), and without that it says "unknown
+(needs root ...)": if your cache is from before 4.2, run **Run as root** once more. A drive that is not NVMe
+says "not checked (only NVMe drives report it)". When the file system spans two or more drives, there is one
+line per drive, starting with its kernel name. The question before the test shows the same line
+(**Drive memory:**). Nothing is run for it and nothing is written to the drive.
+
+The result is saved to `~/.cache/srs/bench-storage-slc.txt` (the speed test's result stays as it
+was), and the **Storage Benchmark** item shows the last speed result and then the last SLC result. The
+[Benchmark History](#910-benchmark-history) gets one line with the test `storage-slc`: settings
+`drive=... fs=... full=N% max=NGB` (plus `devices=N` for more than one drive) and the result
+`cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, then ` ERROR`, ` LOW SPACE` or ` STOPPED` when the run
+ended that way, then the drive's memory: `, DRAM yes`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`. SRS's automated tests use a made-up speed trace that writes nothing, plus - only when
+the tester asks for it - one real write of 64 MB; a full run on a real drive is never part of them.
 
 ### 9.13 OS Latency
 
@@ -2807,6 +2935,26 @@ two programs 1-2 µs, starting a thread about 10 µs, starting a program about 1
 about 2 µs. Sleeps and the 1 ms tick run about 50 µs late, which is Linux's default timer slack.
 Hundreds of µs or missed ticks point to deep power-saving states, heavy background work or a busy
 scheduler.
+
+**The 2 MiB huge-page row (4.2).** The row "Page fault, 2 MiB huge page" asks Linux for
+huge pages (blocks of 2 MiB instead of 4 KiB) and says in its detail how many it got. When
+transparent huge pages are on, four lines below the table explain the number, in plain words.
+**Huge pages (2 MiB row)** shows the two settings: `enabled` (who may get huge pages) and `defrag`
+(what Linux does when no free block is ready: `always` = every program waits while Linux makes
+one, `madvise` = only programs that asked wait, `defer+madvise` = those wait and others get
+small pages first, `defer` = nobody waits). **Free memory at the row's start** shows MemFree
+(memory nothing uses) and MemAvailable (which also counts file cache that Linux can drop); that is
+why MemAvailable is often far larger than the room for huge pages. **Free 2 MiB blocks then**
+counts the whole free blocks from `/proc/buddyinfo` (Linux keeps free memory in blocks of
+different sizes); a huge page needs one of them. **Huge-page faults in the row** shows how much
+`thp_fault_alloc` (huge page given) and `thp_fault_fallback` (small pages given instead) grew
+while the row ran; Linux counts these for the whole PC, so other programs can be in the numbers.
+When fewer than a quarter of the pages were huge, one sentence says the likely reason, for
+example "Few 2 MiB blocks were truly free". That is how memory is laid out at that moment, not a
+fault of the PC. When the worst time of the row is 2 ms or more and `defrag` is `always`, `madvise` or `defer+madvise`, a **Hint** line says that
+Linux was making a block free before it handed it out, and which `defrag` setting causes the
+wait. SRS only reads these settings and changes none. The Benchmark History line shows the row as
+`2M fault <median> (<got>/<tried> huge)`.
 
 **Safety:** it only reads system settings - no root, and no scheduler, priority or timer change.
 The file test works in its own temporary folder in `~/.cache/srs`, which is removed at the end,
@@ -7393,7 +7541,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.config/plasma-workspace/env/disabled/`, `~/.config/autostart-scripts/disabled/` | Plasma login scripts and autostart scripts turned off in Startup Apps (moved, never deleted). |
 | `~/.config/srs/lineups/*.srslineup` | Your own tab lineups ([6.7](#67-arranging-the-tabs-and-lineups)), the same format as Export lineup. |
 | `~/.cache/srs/empty-items.txt` | The items that had nothing to show on this PC at the last check (hidden from the tabs and lists). Made only by Options -> **Check now** or **Check daily** ([10](#10-options)); delete it to show those items again. |
-| `~/.cache/srs/root/` | Root-only data from `srs-root` (`dmidecode.txt`, `spd.txt`, `smart-*.txt`, `nvme-*.txt`, `acpi-tables/`, `pci-all.txt`, `ioports.txt`, `iomem.txt`, `dmesg.txt`, `dmesg-raw.txt` (3.1, with levels), `msrs.txt`, `collected.txt`; since 2.4 `umc.txt`, `intel-imc.txt`, `aod.bin` / `aod.txt`, `ebda.txt` / `ebda.bin`, `vbios-<pci>.bin`, `gpio.txt`, `efi-systab.txt`, `esrt.txt`, and since 3.0 `dri-debugfs.txt`, with the opt-ins `pmic-*.txt` and `ec.bin`, and the ACPI evaluation log `acpi-calls.txt`; see [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins)). |
+| `~/.cache/srs/root/` | Root-only data from `srs-root` (`dmidecode.txt`, `spd.txt`, `smart-*.txt`, `nvme-*.txt` (4.2: `nvme-idctrl-<dev>.txt`), `acpi-tables/`, `pci-all.txt`, `ioports.txt`, `iomem.txt`, `dmesg.txt`, `dmesg-raw.txt` (3.1, with levels), `msrs.txt`, `collected.txt`; since 2.4 `umc.txt`, `intel-imc.txt`, `aod.bin` / `aod.txt`, `ebda.txt` / `ebda.bin`, `vbios-<pci>.bin`, `gpio.txt`, `efi-systab.txt`, `esrt.txt`, and since 3.0 `dri-debugfs.txt`, with the opt-ins `pmic-*.txt` and `ec.bin`, and the ACPI evaluation log `acpi-calls.txt`; see [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins)). |
 | `~/.local/share/srs/lists/` | `pci.ids`, `usb.ids`, `pnp.ids` downloaded by Update hardware lists, and the previous copies as `.old` ([9.21](#921-update-hardware-lists)). SRS uses each only while it is newer than the system's. |
 | `~/.cache/srs/gpu-load.log` | Output of the last GPU Load command (Burnin / Stress). |
 | `~/.cache/srs/burnin-YYYYMMDD-HHMMSS.txt` | The summary of each finished Burnin / Stress run (one file per run). |
@@ -7414,8 +7562,8 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `/run/srs-smn.lock` | (4.0) The lock `srs-root` and SRS's GPU service take, one at a time, before they read the memory controller; made at boot by the `srs-smn.conf` entry. Empty. |
 | `/run/srs-ec-sys.loaded` | (4.0) Written by `srs-root --ec-sys load`: which `ec_sys` module SRS loaded, so that only that one is ever offered for unloading. Removed by `--ec-sys unload`. |
 | `~/.cache/srs/bench-<mode>.txt` | The last result of each benchmark mode, IPI Delay and Latency. |
-| `~/.cache/srs/bench-pi.txt`, `bench-crypto.txt`, `bench-prime.txt`, `bench-cachemem.txt`, `bench-storage.txt`, `bench-os-latency.txt`, `bench-compute.txt`, `bench-work.txt`, `bench-net.txt`, `bench-gpu.txt`, `bench-gpuburn.txt`, `bench-gpucompare.txt` | The last result of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison. |
-| `~/.cache/srs/bench-history.tsv` | One line per run of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage, OS Latency, CPU Compute, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison, and one per test group of Everyday Work (time, test, settings, result, build). |
+| `~/.cache/srs/bench-pi.txt`, `bench-crypto.txt`, `bench-prime.txt`, `bench-cachemem.txt`, `bench-storage.txt`, (4.2) `bench-storage-slc.txt`, `bench-os-latency.txt`, `bench-compute.txt`, `bench-work.txt`, `bench-net.txt`, `bench-gpu.txt`, `bench-gpuburn.txt`, `bench-gpucompare.txt` | The last result of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage (speed, and the SLC cache size), OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison. |
+| `~/.cache/srs/bench-history.tsv` | One line per run of SRS Pi, Crypto, Prime Sieve, Cache & Memory, Storage (test `storage`; the SLC cache size test is `storage-slc`), OS Latency, CPU Compute, Network, GPU Benchmark, GPU Burnin and GPU Compute comparison, and one per test group of Everyday Work (time, test, settings, result, build). |
 | `~/sysreports/sysreport-*/` | Full system reports. |
 | `/usr/share/hwdata/pci.ids`, `usb.ids`, `pnp.ids` | Device name lists (from the hwdata package, not part of SRS). |
 | `/usr/lib/systemd/system/srs-root@.service` | The boot-time collector unit. |
