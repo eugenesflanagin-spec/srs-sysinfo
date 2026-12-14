@@ -315,7 +315,9 @@ int  gvk_open_pci(gvk_dev *g, int idx, const char *pci, int software_only, char 
    missing item goes into g->cm_why (the device is then opened exactly as without the flag): the extension VK_KHR_cooperative_matrix;
    its feature and compute-shader stage; FP16 arithmetic, 16-bit storage, the Vulkan memory model, full subgroups; a shape gk_cm_pick
    takes; a block layout (gk_mx_layout_for at 1024) at the subgroup size SRS runs at. When all pass, the extensions and features are
-   switched on and g->coopmat = 1. Test switch (SRS_TESTING=1, software renderer only): SRS_TEST_VK_COOPMAT=noext|off|noshape|no16bit */
+   switched on and g->coopmat = 1; if the driver then refuses to create the device with them, it is created once more exactly as without
+   the flag (coopmat = 0, cm_why = GB_OWNMX_NA_CREATE). Memory model and subgroup-size control count only as extensions (the instance is
+   Vulkan 1.1). Test switch (SRS_TESTING=1, software renderer only): SRS_TEST_VK_COOPMAT=noext|off|noshape|no16bit|create */
 int  gvk_open_ex(gvk_dev *g, int idx, const char *pci, int software_only, unsigned flags, char *why, size_t wn);
 void gvk_close(gvk_dev *g);
 int  gvk_buf_new(gvk_dev *g, gvk_buf *b, size_t bytes, int home);

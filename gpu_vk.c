@@ -394,8 +394,9 @@ int gpu_default_device(const gpu_dev *d, int n)
 int gvk_open(gvk_dev *g, int idx, int software_only, char *why, size_t wn) { return gvk_open_ex(g, idx, NULL, software_only, 0, why, wn); }
 int gvk_open_pci(gvk_dev *g, int idx, const char *pci, int software_only, char *why, size_t wn) { return gvk_open_ex(g, idx, pci, software_only, 0, why, wn); }
 
-/* 4.2: the test switch SRS_TEST_VK_COOPMAT=noext|off|noshape|no16bit, honoured only with SRS_TESTING=1 and on a software renderer:
-   the matching check of cm_check pretends to fail. "" = off */
+/* 4.2: the test switch SRS_TEST_VK_COOPMAT=noext|off|noshape|no16bit|create, honoured only with SRS_TESTING=1 and on a software
+   renderer: the matching check of cm_check pretends to fail (create: the first vkCreateDevice with cooperative matrices, gvk_open_ex).
+   "" = off */
 static const char *cm_switch(const gvk_dev *g)
 {
     const char *t = getenv("SRS_TESTING"), *e = getenv("SRS_TEST_VK_COOPMAT");
@@ -409,9 +410,10 @@ static const char *cm_switch(const gvk_dev *g)
 static int cm_check(gvk_dev *g, const vki_ExtensionProperties *ext, uint32_t ne, const vki_PhysicalDeviceProperties *pp, int *pin)
 {
     const char *sw = cm_switch(g);
-    int api12 = pp->apiVersion >= ((1u << 22) | (2u << 12)), api13 = pp->apiVersion >= ((1u << 22) | (3u << 12));
-    int has_mm = api12 || has_ext(ext, ne, "VK_KHR_vulkan_memory_model");
-    int has_sgc = api13 || has_ext(ext, ne, "VK_EXT_subgroup_size_control");
+    /* ruling R2: SRS's instance is Vulkan 1.1, so what the device may use is capped at 1.1 - the memory model and subgroup-size
+       control count only as extensions (a 1.2 / 1.3 device's core versions of them are out of reach) */
+    int has_mm = has_ext(ext, ne, "VK_KHR_vulkan_memory_model");
+    int has_sgc = has_ext(ext, ne, "VK_EXT_subgroup_size_control");
     gvk_cm_props_fn shapes = NULL;
     vki_PhysicalDeviceProperties2 p2;
     vki_PhysicalDeviceSubgroupSizeControlProperties sgc;
@@ -431,7 +433,7 @@ static int cm_check(gvk_dev *g, const vki_ExtensionProperties *ext, uint32_t ne,
         snprintf(g->cm_why, sizeof g->cm_why, "%s", GB_OWNMX_NA_NO_EXT);
         return -1;
     }
-    /* what the device reports: each structure only where the extension is listed or the version has it */
+    /* what the device reports: each structure only where its extension is listed (16-bit storage: core in Vulkan 1.1) */
     memset(&p2, 0, sizeof p2); memset(&sgc, 0, sizeof sgc); memset(&cmp, 0, sizeof cmp);
     p2.sType = VKI_ST_PHYSICAL_DEVICE_PROPERTIES_2;
     cmp.sType = VKI_ST_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
@@ -483,8 +485,15 @@ static int cm_check(gvk_dev *g, const vki_ExtensionProperties *ext, uint32_t ne,
     }
     /* 5: the subgroup size (Task 1's rule: pinned to minSubgroupSize when the device can pin compute shaders) and the block layout */
     pinned = has_sgc && sf.subgroupSizeControl && (sgc.requiredSubgroupSizeStages & 0x20) && sgc.minSubgroupSize ? sgc.minSubgroupSize : 0;
-    if (pinned) sg = sg_max = pinned;
-    else {
+    if (pinned) {
+        sg = sg_max = pinned;
+        /* ruling R4: with a required subgroup size the workgroup may hold at most maxComputeWorkgroupSubgroups subgroups
+           (VUID-VkPipelineShaderStageCreateInfo-pNext-02756); SRS's block is GK_MX_SUBGROUPS of them */
+        if (sgc.maxComputeWorkgroupSubgroups < GK_MX_SUBGROUPS) {
+            snprintf(g->cm_why, sizeof g->cm_why, "%s", GB_OWNMX_NA_LAYOUT);
+            return -1;
+        }
+    } else {
         sg = (uint32_t)g->info.subgroup;
         sg_max = g->info.sg_max > 0 ? (uint32_t)g->info.sg_max : sg;
     }
@@ -511,7 +520,7 @@ int gvk_open_ex(gvk_dev *g, int idx, const char *pci, int software_only, unsigne
     uint32_t n = GPU_MAXDEV, ne = 0, tsbits = 0;
     int qfam = -1, api12, pin = 0;
     const char *exts[8];
-    uint32_t nexts = 0;
+    uint32_t nexts = 0, nexts41;
     float prio = 1.0f;
     vki_PhysicalDeviceProperties pp;
     vki_PhysicalDeviceFeatures2 f2;
@@ -581,6 +590,7 @@ int gvk_open_ex(gvk_dev *g, int idx, const char *pci, int software_only, unsigne
         if (!api12) exts[nexts++] = "VK_KHR_shader_float16_int8";
     }
     if (g->info.fp64) f2.features.f[VKI_FEATURE_SHADER_FLOAT64] = 1;
+    nexts41 = nexts;   /* 4.1's extension list ends here (ruling R3: the retry without cooperative matrices uses exactly it) */
     /* 4.2: cooperative matrices only when asked (GPU Compute) and only when every check passes; otherwise the device is created
        exactly as in 4.1 */
     if (flags & GVK_OPEN_COOPMAT) {
@@ -613,7 +623,21 @@ int gvk_open_ex(gvk_dev *g, int idx, const char *pci, int software_only, unsigne
     {
         vki_DeviceQueueCreateInfo qi = { VKI_ST_DEVICE_QUEUE_CREATE_INFO, NULL, 0, g->qfam, 1, &prio };
         vki_DeviceCreateInfo di = { VKI_ST_DEVICE_CREATE_INFO, &f2, 0, 1, &qi, 0, NULL, nexts, exts, NULL };
-        if ((r = fvkCreateDevice(g->phys, &di, NULL, &g->dev))) {
+        /* test switch SRS_TEST_VK_COOPMAT=create: the first attempt with cooperative matrices counts as refused (not called) */
+        if (g->coopmat && !strcmp(cm_switch(g), "create")) r = VKI_ERROR_INITIALIZATION_FAILED;
+        else r = fvkCreateDevice(g->phys, &di, NULL, &g->dev);
+        if (r && g->coopmat) {
+            /* ruling R3: the driver refused the device with cooperative matrices - once more exactly as in 4.1, and say why */
+            g->dev = NULL;
+            g->coopmat = 0;
+            memset(&g->cm, 0, sizeof g->cm);
+            g->mx_sg = g->mx_sg_max = g->mx_max_local = g->mx_pin = 0;
+            snprintf(g->cm_why, sizeof g->cm_why, "%s", GB_OWNMX_NA_CREATE);
+            f16.pNext = NULL;
+            di.enabledExtensionCount = nexts41;
+            r = fvkCreateDevice(g->phys, &di, NULL, &g->dev);
+        }
+        if (r) {
             snprintf(why, wn, "could not open %s: %s (%d)", g->info.name, gvk_result_str(r), (int)r);
             g->dev = NULL;
             goto fail;
@@ -736,8 +760,12 @@ vki_Pipeline gvk_pipeline_spec(gvk_dev *g, const uint32_t *spv, size_t bytes, co
     vki_Pipeline p = 0;
     vki_Result r;
     uint32_t i;
-    if (nspec > GVK_SPEC_MAX || (nspec && !spec)) {
+    if (nspec > GVK_SPEC_MAX) {
         snprintf(g->err, sizeof g->err, "too many specialization constants for a compute shader (%u, at most %d)", nspec, GVK_SPEC_MAX);
+        return 0;
+    }
+    if (nspec && !spec) {
+        snprintf(g->err, sizeof g->err, "no values for the specialization constants of a compute shader");
         return 0;
     }
     for (i = 0; i < nspec; i++) { me[i].constantID = i; me[i].offset = 4 * i; me[i].size = 4; }

@@ -72,9 +72,16 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
 - `gpu_backend.h`: the new variant `GV_OWN_MX` (SRS's own kernel on the matrix units), `gb_info.want_mx` and the reason
   texts `GB_OWNMX_NA_*`. Until the kernel exists (Task 5) the Vulkan back end answers a `GV_OWN_MX` request with "not
   available" and the reason, never with the ordinary kernel.
-- **Test switch** `SRS_TEST_VK_COOPMAT=noext|off|noshape|no16bit`: honoured only with `SRS_TESTING=1` and on a software
-  renderer; it makes the matching check fail (`noshape` gives the shape choice a made-up list with FP16 sums only).
+- **Test switch** `SRS_TEST_VK_COOPMAT=noext|off|noshape|no16bit|create`: honoured only with `SRS_TESTING=1` and on a software
+  renderer; it makes the matching check fail (`noshape` gives the shape choice a made-up list with FP16 sums only; `create`
+  makes the first device creation with cooperative matrices count as refused).
 - `Makefile`: `gpu_coopmat.h` is a prerequisite of the builds (`gpu_vk.h` includes it), on a line of its own.
+- Follow-up after the review: SRS's Vulkan instance is version 1.1, so the memory model and subgroup-size control now count
+  only when the device lists their extensions (a newer device's built-in versions are out of reach); with a pinned
+  subgroup size the device must also allow at least 4 subgroups in a workgroup, otherwise the "subgroup sizes do not fit"
+  reason; and if the driver refuses to create the device with cooperative matrices switched on, SRS creates it once
+  more exactly as in 4.1 and the matrix-unit cell says "the Vulkan driver refused to switch on its cooperative matrices
+  (creating the device with them failed)" (`GB_OWNMX_NA_CREATE`; test switch value `create`).
 
 ### Tests
 
@@ -84,8 +91,8 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   counts as in 4.1, a missing or wrong `--spec` L stops before building, and the tool still refuses to start without the
   drm-shim.
 - `tests/gpu_coopmat_unit.c`: 59 checks, all ok (also run by `tests/bench-gpu-test.sh`, and by `make test-rocm`).
-- `tests/bench-gpu-test.sh`, new mode `vkcoopmat`, seven checks, all ok: on lavapipe the layer switches cooperative
+- `tests/bench-gpu-test.sh`, new mode `vkcoopmat`, nine checks, all ok: on lavapipe the layer switches cooperative
   matrices on with the 8 x 8 x 8 shape and subgroups of 8; opened without `want_mx`, the matrix-unit request says "SRS's
-  matrix-unit kernel runs only in GPU Compute"; each of the four test switches turns them off with its own reason; and
-  the switch does nothing without `SRS_TESTING=1`. The layout check (64-bit and 32-bit) covers the new types. The
-  existing burn, benchmark and comparison checks still pass (98 ok, 0 failed), and `make native` builds with no warnings.
+  matrix-unit kernel runs only in GPU Compute"; each of the five test switches turns them off with its own reason (with
+  `create` the device still opens, without them); and the switch does nothing without `SRS_TESTING=1`. The layout check (64-bit and 32-bit) covers the new types. The
+  existing burn, benchmark and comparison checks still pass (100 ok, 0 failed), and `make native` builds with no warnings.

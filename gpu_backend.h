@@ -234,6 +234,7 @@ int gb_find_by_pci(const gb_info *l, int n, const char *pci);
 #define GB_OWNMX_NA_NO_SHAPE  "the driver offers no FP16 matrix-unit shape (FP16 inputs, FP32 sums, 8 or 16 wide)"
 #define GB_OWNMX_NA_LAYOUT    "the driver's subgroup sizes do not fit SRS's matrix-unit kernel"
 #define GB_OWNMX_NA_NOT_ASKED "SRS's matrix-unit kernel runs only in GPU Compute"
+#define GB_OWNMX_NA_CREATE "the Vulkan driver refused to switch on its cooperative matrices (creating the device with them failed)"
 /* the reason in a FP16 multiply-add cell that cannot run */
 #define GB_FMA16_NA_CL_EXT "this OpenCL driver has no FP16 (cl_khr_fp16)"
 #define GB_FMA16_NA_REFUSED_FMT "%s refused the FP16 kernel"          /* "hipRTC", "NVRTC", "the OpenCL compiler", "the CUDA driver" */

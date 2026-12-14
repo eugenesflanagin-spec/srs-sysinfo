@@ -381,9 +381,12 @@ echo "== Vulkan layer: cooperative matrices only when GPU Compute asks (4.2: wan
 out=$(SRS_TESTING=1 "$H" vkcoopmat 2>&1); show "$out"
 grep -q '^GVK|coopmat=1|8x8x8|sg=8|why=$' <<<"$out" && ok "lavapipe: cooperative matrices on, 8x8x8, subgroups of 8" || bad "gvk: $(grep GVK <<<"$out")"
 grep -q "^CM|want=0|prep=1|SRS's matrix-unit kernel runs only in GPU Compute" <<<"$out" && ok "without want_mx (GPU Burnin, GPU Benchmark) nothing new is enabled" || bad "want=0: $(grep 'CM|want=0' <<<"$out")"
-for s in "noext:this Vulkan driver has no VK_KHR_cooperative_matrix" "off:does not offer it for compute shaders" "noshape:the driver offers no FP16 matrix-unit shape" "no16bit:lacks 16-bit storage"; do
+for s in "noext:this Vulkan driver has no VK_KHR_cooperative_matrix" "off:does not offer it for compute shaders" "noshape:the driver offers no FP16 matrix-unit shape" "no16bit:lacks 16-bit storage" "create:the Vulkan driver refused to switch on its cooperative matrices"; do
   out=$(SRS_TESTING=1 SRS_TEST_VK_COOPMAT=${s%%:*} "$H" vkcoopmat 2>&1)
   grep -q "^GVK|coopmat=0|.*why=.*${s#*:}" <<<"$out" && ok "SRS_TEST_VK_COOPMAT=${s%%:*}: not enabled, says why" || bad "${s%%:*}: $(grep GVK <<<"$out")"
+  if [ "${s%%:*}" = create ]; then   # 4.2 ruling R3: the device was created again without them - the GPU Compute copy still opened
+    grep -q "^CM|want=1|prep=1|${s#*:}" <<<"$out" && ok "create refused: opened again without cooperative matrices, the matrix-unit cell says why" || bad "create: $(grep -E '^(CM|VKOPEN|GVKOPEN)' <<<"$out")"
+  fi
 done
 out=$(SRS_TEST_VK_COOPMAT=noext "$H" vkcoopmat 2>&1); grep -q '^GVK|coopmat=1|' <<<"$out" && ok "the switch needs SRS_TESTING=1" || bad "switch without SRS_TESTING: $(grep GVK <<<"$out")"
 
