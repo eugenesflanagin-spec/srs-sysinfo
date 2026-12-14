@@ -5262,6 +5262,13 @@ space it keeps. <code>--yes</code> starts at once.</li>
 <li>It is a real write load: tens of GB written once mean a little SSD
 wear. Let the drive rest a few minutes afterwards; it moves the data out
 of its cache in the background.</li>
+<li>Until the next <strong>TRIM</strong> the drive still counts the
+deleted test file as used, so its cache can be smaller and a run soon
+after can find less. A file system mounted with <code>discard</code>
+trims as it goes; otherwise Linux usually trims once a week
+(<code>fstrim.timer</code>), or run
+<code>sudo fstrim -v MOUNT-POINT</code> yourself (the "mounted at"
+folder of the report). SRS never runs it.</li>
 </ul>
 <p><strong>The report.</strong> <strong>Today's cache size</strong>:
 "about N GB written before the speed dropped (at X % full)", or "no drop
@@ -5329,7 +5336,7 @@ the test <code>storage-slc</code>: settings
 <code>cache N GB, A -&gt; B MB/s</code> or
 <code>no drop in N GB, A MB/s</code>, then <code> ERROR</code>,
 <code> LOW SPACE</code> or <code> STOPPED</code> when the run ended that
-way, then the drive's memory: <code>, DRAM yes</code>,
+way, then the drive's memory: <code>, DRAM likely</code>,
 <code>, DRAM no (HMB 64 MiB)</code>, <code>, DRAM unknown</code> or
 <code>, DRAM not checked</code>. SRS's automated tests use a made-up
 speed trace that writes nothing, plus - only when the tester asks for it
@@ -5982,16 +5989,21 @@ shape the driver offers, and the <strong>how it ran</strong> line under
 the Vulkan column names it, for example "FP16 matrix units: SRS's own
 kernel through VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in,
 FP32 sums), 32 threads per workgroup in subgroups of 8 (a software
-renderer: the matrix units are emulated on the CPU)" on lavapipe (the
-part in brackets is added on a software renderer only). On a Radeon RX
-9070 XT with RADV the line is expected to read "FP16 matrix units: SRS's
-own kernel through VK_KHR_cooperative_matrix, tiles of 16 x 16 x 16
-(FP16 in, FP32 sums), 128 threads per workgroup in subgroups of 32" -
-expected from the offline check below, not yet seen on the card. The
-checks are exact: the first result against SRS's own sums (entries
-spread over the matrix, two whole rows and every position of one tile
-block - the piece of the result that one workgroup works out, 4 x 4
-tiles: 64 x 64 values at 16 x 16 x 16, 32 x 32 on lavapipe; those
+renderer: the matrix units are emulated on the CPU)" on lavapipe. On a
+graphics card the part in brackets says instead what SRS knows and does
+not know: "(the Vulkan driver decides how it runs them; SRS checked the
+machine code only of RADV for a Radeon RX 9070 XT, gfx1201, where it
+uses the matrix units. On other drivers and cards SRS cannot tell
+whether the driver uses the matrix units or ordinary vector
+instructions)". On a Radeon RX 9070 XT with RADV the line is expected to
+start "FP16 matrix units: SRS's own kernel through
+VK_KHR_cooperative_matrix, tiles of 16 x 16 x 16 (FP16 in, FP32 sums),
+128 threads per workgroup in subgroups of 32", then that part in
+brackets - expected from the offline check below, not yet seen on the
+card. The checks are exact: the first result against SRS's own sums
+(entries spread over the matrix, two whole rows and every position of
+one tile block - the piece of the result that one workgroup works out, 4
+x 4 tiles: 64 x 64 values at 16 x 16 x 16, 32 x 32 on lavapipe; those
 positions are taken from blocks spread over the matrix), then every
 value of each timed result against that first one. A wrong one is WRONG
 RESULT, never a speed. When the Vulkan driver cannot run this kernel the
@@ -15590,8 +15602,11 @@ report.</p>
 (<code>~/.local/share/srs/power.db</code>) is not part of any report; it
 says when the PC was in use, so think before sharing an export of it.
 Nothing on that page goes online.</p>
-<p>Not masked: <strong>IP addresses</strong> and <strong>Wi-Fi network
-names</strong>. Look for them (or use Find) before you post. Or save
+<p>Not masked: <strong>IP addresses</strong>, <strong>Wi-Fi network
+names</strong> and <strong>folder paths</strong>, which can hold your
+user name (for example environment values and the Folder line of the
+Storage results; only the Problems and errors item masks the user name,
+in its log lines). Look for them (or use Find) before you post. Or save
 only the items you need:
 <code>sysreport-search '-save=[processors][sensors]=for-forum.txt'</code>.</p>
 <h2 id="user-guide--18-troubleshooting">18. Troubleshooting</h2>
@@ -15980,8 +15995,9 @@ account.</li>
 and if you can, a <strong>saved report</strong>: <strong>Menu -&gt; Save
 Report</strong> with <strong>Options -&gt; Redact</strong> on (the
 default) hides serial numbers, MAC addresses and your PC's name. IP
-addresses and Wi-Fi names are not hidden, so check the file before you
-post it (<a href="#user-guide--17-privacy-before-you-share-a-report">17</a>).</li>
+addresses, Wi-Fi names and folder paths (which can hold your user name)
+are not hidden, so check the file before you post it (<a
+href="#user-guide--17-privacy-before-you-share-a-report">17</a>).</li>
 <li>It shows your version line
 (<code>sysreport-search 4.2.0 (...)</code>, the first line of
 <code>sysreport-search --version</code>). <strong>Copy version</strong>
@@ -42265,6 +42281,12 @@ size</strong>, not a fixed figure of the drive.</li>
 the cache; let it cool and run again.</li>
 <li>Let the drive rest a few minutes before other write tests: it
 empties its cache in the background.</li>
+<li>A smaller cache on a second run soon after the first: until the next
+TRIM the drive still counts the deleted test file as used. A file system
+mounted with <code>discard</code> trims as it goes; otherwise Linux
+usually trims once a week (<code>fstrim.timer</code>), or run
+<code>sudo fstrim -v MOUNT-POINT</code> yourself (SRS never runs
+it).</li>
 </ul>
 <p><em>Where Linux gets it.</em> Built in: <code>O_DIRECT</code> writes
 with Linux native AIO (8 x 1 MiB in flight), <code>statvfs</code> for
@@ -42278,9 +42300,10 @@ the Benchmark History as <code>storage-slc</code> (result
 <code>cache N GB, A -&gt; B MB/s</code> or
 <code>no drop in N GB, A MB/s</code>, then <code> ERROR</code>,
 <code> LOW SPACE</code> or <code> STOPPED</code> when the run ended that
-way, then <code>, DRAM yes</code>, <code>, DRAM no (HMB 64 MiB)</code>,
-<code>, DRAM unknown</code> or <code>, DRAM not checked</code>). This
-item shows the last speed result and then the last SLC result.</p>
+way, then <code>, DRAM likely</code>,
+<code>, DRAM no (HMB 64 MiB)</code>, <code>, DRAM unknown</code> or
+<code>, DRAM not checked</code>). This item shows the last speed result
+and then the last SLC result.</p>
 <hr />
 <h2 id="sections-tools--os-latency-benchmark">OS Latency Benchmark</h2>
 <p><code>os-latency</code> - Linux data</p>
@@ -44232,10 +44255,14 @@ matrix units through hipBLASLt (the vendor-library matrix-unit row)"
 lavapipe (Vulkan on the CPU) the matrix units are emulated, so the
 number says nothing about a card; the <strong>how it ran</strong> line
 then ends "(a software renderer: the matrix units are emulated on the
-CPU)". SRS checked in RADV's machine code that this kernel runs on the
-matrix units (WMMA instructions) for a Radeon RX 9070 XT (gfx1201) only,
-offline; the real-card run is still pending. On other drivers and cards
-SRS cannot tell</td>
+CPU)"; on a graphics card it ends with what SRS knows: the Vulkan driver
+decides how it runs them, SRS checked RADV's machine code for a Radeon
+RX 9070 XT (gfx1201) only, and on other drivers and cards SRS cannot
+tell whether the driver uses the matrix units or ordinary vector
+instructions. SRS checked in RADV's machine code that this kernel runs
+on the matrix units (WMMA instructions) for a Radeon RX 9070 XT
+(gfx1201) only, offline; the real-card run is still pending. On other
+drivers and cards SRS cannot tell</td>
 <td>GFLOPS</td>
 </tr>
 <tr>
@@ -48457,7 +48484,8 @@ serial numbers, MAC addresses and your PC&#39;s name:
 
 For a wrong hardware value, every item: sysreport-search &#39;-save=[all]&#39; --redact &gt; srs-report.txt
 In the window: Menu -&gt; Save Report..., with Menu -&gt; Options -&gt; Redact on (the default).
-IP addresses and Wi-Fi names are not hidden: check the file before you post it.
+IP addresses, Wi-Fi names and folder paths (which can hold your user name) are not
+hidden: check the file before you post it.
 
 SRS sends nothing itself: only what you type or paste into the form leaves this PC.</code></pre>
 <h3 id="cli-reference----list"><code>--list</code></h3>
@@ -53494,7 +53522,7 @@ kept); history test <code>storage-slc</code>, settings
 for more than one drive), result <code>cache N GB, A -&gt; B MB/s</code>
 or <code>no drop in N GB, A MB/s</code>, plus <code> ERROR</code> or
 <code> LOW SPACE</code> when the run ended that way, then the drive's
-memory: <code>, DRAM yes</code>, <code>, DRAM no (HMB 64 MiB)</code>,
+memory: <code>, DRAM likely</code>, <code>, DRAM no (HMB 64 MiB)</code>,
 <code>, DRAM unknown</code> or <code>, DRAM not checked</code>.
 <code>-save</code> shows it in the <code>storage-bench</code> item after
 the speed result.</li>
@@ -60368,8 +60396,14 @@ href="#sections-tools">tools</a>, <a
 href="#sections-tools--memory-latency">tools: Memory
 Latency</a>.</em></li>
 <li><strong>TRIM</strong> - A command that tells an SSD which blocks no
-longer hold data, so it can erase them ahead of time. <em>See: <a
-href="#sections-storage">storage</a>.</em></li>
+longer hold data, so it can erase them ahead of time. Linux sends it at
+once on a file system mounted with <code>discard</code>, or in one go
+with <code>fstrim</code> (most distributions run
+<code>fstrim.timer</code> once a week). Until then the drive counts
+deleted data as used, so a dynamic SLC cache can be smaller (the SLC
+cache size test, 4.2). <em>See: <a
+href="#sections-storage">storage</a>, <a
+href="#user-guide--912-storage">User Guide 9.12</a>.</em></li>
 <li><strong>Trip point</strong> - a temperature where the system acts:
 passive = slow down, critical = shut down. <em>See: <a
 href="#sections-srs-items">srs-items</a>.</em></li>
