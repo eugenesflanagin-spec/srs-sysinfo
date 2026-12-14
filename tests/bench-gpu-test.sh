@@ -491,6 +491,7 @@ else
 fi
 
 "$BIN" gpu-compare --help | grep -q "usage: sysreport-search gpu-compare" && ok "gpu-compare --help" || bad "gpu-compare --help"
+"$BIN" gpu-compare --help | tr '\n' ' ' | tr -s ' ' | grep -qF "on Vulkan SRS's own kernel" && ok "4.2: gpu-compare --help names SRS's own kernel on Vulkan for the matrix units" || bad "gpu-compare --help: no Vulkan own kernel"
 "$BIN" gpu-compare --bogus >/dev/null 2>&1; [ $? = 2 ] && ok "gpu-compare: unknown option -> exit 2" || bad "gpu-compare --bogus"
 "$BIN" gpu-compare --backends vulkan,metal >/dev/null 2>&1; [ $? = 2 ] && ok "gpu-compare: unknown back end -> exit 2" || bad "gpu-compare --backends metal"
 "$BIN" gpu-compare --seconds 61 >/dev/null 2>&1; [ $? = 2 ] && ok "gpu-compare: --seconds 61 -> exit 2" || bad "gpu-compare --seconds 61"

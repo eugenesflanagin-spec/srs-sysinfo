@@ -150,10 +150,11 @@ static const char *HELP =
     "  gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]\n"
     "              [--matrix-large off|4096|8192|auto] [--allow-rocm-rdna4 | --skip-rocm-rdna4]\n"
     "        GPU Compute comparison: the same tests (matrix multiply with the own kernel and the vendor\n"
-    "        library and its matrix units, multiply-add, copy, upload / download, launch time) through every\n"
-    "        installed back end on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes\n"
-    "        starts at once. --matrix-large 4096|8192|auto (4.1) adds the FP32 / FP16 matrix rows at that size\n"
-    "        after the 1024 ones (default off).\n"
+    "        library, and FP16 on the matrix units (vendor library; on Vulkan SRS's own kernel), multiply-add,\n"
+    "        copy, upload / download, launch time) through every installed back end on the same GPU, side by\n"
+    "        side: fastest marked, % of Vulkan; asks first, --yes starts at once. --matrix-large\n"
+    "        4096|8192|auto (4.1) adds the FP32 / FP16 matrix rows at that size after the 1024 ones (default\n"
+    "        off).\n"
     "        ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU: without one of the two flags the run is\n"
     "        refused (exit 2) as soon as ROCm would run on such a card, and nothing is opened on it (4.0;\n"
     "        the earlier names --allow-rocm-opencl-rdna4 / --skip-rocm-opencl-rdna4 still work)\n"
@@ -7879,6 +7880,8 @@ static int cmd_gpu_compare(int argc, char **argv)
         "  --device N    the Vulkan device that names the GPU (see gpu --list); the other back ends\n"
         "                use the same GPU, found by its PCI address (default: the first discrete GPU)\n"
         "  --yes         start without asking\n"
+        "  (4.2) FP16 on the matrix units: two rows (vendor library: hipBLASLt / cuBLASLt; on Vulkan SRS's own kernel,\n"
+        "                through cooperative matrices); a back end without such a row says why\n"
         "  --matrix-large off|4096|8192|auto  (4.1) also run the FP32 / FP16 matrix multiply rows at 4096 x 4096 or\n"
         "                8192 x 8192, after the 1024 rows (default off, so results stay comparable with earlier ones). auto:\n"
         "                8192 on a graphics card of its own with 8 GB or more, 4096 with 3 GB or more, else none. A size is\n"
@@ -7943,7 +7946,8 @@ static int cmd_gpu_compare(int argc, char **argv)
     }
     snprintf(what, sizeof what,
              "GPU Compute comparison: runs the same tests (matrix multiply FP32 / FP16 / FP64 with the own kernel and the\n"
-             "vendor library, FP16 on the matrix units, multiply-add, memory copy, upload, download, launch time) through %s on %s,\n"
+             "vendor library, FP16 on the matrix units (vendor library; on Vulkan SRS's own kernel), multiply-add, memory copy, upload,\n"
+             "download, launch time) through %s on %s,\n"
              "about %.1f s of GPU time per test and back end%s - up to about %.0f s in all, at full GPU load.\n"
              "HIP, CUDA and OpenCL start their own runtimes. An unstable GPU overclock or undervolt can crash the PC under this load.",
              list, dev, c.seconds, c.large_n == 4096 ? ", plus the large rows at 4096 x 4096" : c.large_n == 8192 ? ", plus the large rows at 8192 x 8192" :

@@ -2959,9 +2959,9 @@ says whether Vulkan is installed. When live CPU settings are in effect (a CPU Tu
   On Radeon RX 7000 and 9000 cards packed FP16 is expected to come out at about the FP32 speed, and
   a note under the result says so: on the author's Radeon RX 9070 XT it measured about 1.04x the FP32
   speed. Working on pairs does not double FP16 there. On these cards FP16 is faster mainly through
-  the card's [matrix units](GLOSSARY.md), which this page does not use (see the matrix-unit row of
+  the card's [matrix units](GLOSSARY.md), which this page does not use (see the matrix-unit rows of
   [GPU Compute](#919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl); on the RX 9070 XT, with the
-  tester's everyday GPU tuning, it measured about 148 TFLOPS at 4096 x 4096). The note also shows on Radeon graphics with the same
+  tester's everyday GPU tuning, the vendor-library row measured about 148 TFLOPS at 4096 x 4096; on Vulkan the other row is SRS's own kernel). The note also shows on Radeon graphics with the same
   graphics core built into a processor (for example the Radeon 780M); only the RX 9070 XT was
   measured.
 - **INT32 multiply-add** - whole-number maths, in **GIOPS** (billions per second).
@@ -3262,7 +3262,8 @@ an update (or a rollback) of that runtime.
   OpenCL (Rusticl) and 2.4x to 2.8x on CUDA through ZLUDA. Those back ends run the FP32 chain more
   slowly than Vulkan, while their FP16 chains mostly came out close to Vulkan's, so a column whose FP32 chain is
   slow shows its FP16 chain well above it - that is no fault. FP16 is faster mainly through the
-  card's matrix units (the matrix-unit row: about 148 TFLOPS at 4096 x 4096 on the RX 9070 XT). A note
+  card's matrix units (the matrix-unit rows: SRS's own kernel on Vulkan, hipBLASLt / cuBLASLt on ROCm and CUDA; the
+  vendor-library row measured about 148 TFLOPS at 4096 x 4096 on the RX 9070 XT). A note
   under the table says so whenever this row ran (a note of its own: the GPU Benchmark's note speaks
   of about 1x FP32, which is right for Vulkan only). On ROCm / HIP and OpenCL SRS compiles this
   small FP16 program on your PC; on CUDA it is built in (no compiler needed) for cards of compute

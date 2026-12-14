@@ -256,13 +256,13 @@ int gb_find_by_pci(const gb_info *l, int n, const char *pci);
 #define GB_FP16_NOTE_PACKED "FP16 multiply-add here works on packed pairs (two FP16 values per instruction)."
 #define GB_FP16_NOTE_SAME_RATE "FP16 multiply-add here works on packed pairs (two FP16 values per instruction). On Radeon RX 7000 and 9000 cards " \
                                "packed FP16 at about the FP32 speed is expected, not a fault (measured on a Radeon RX 9070 XT: about 1.04x); on " \
-                               "these cards FP16 is faster mainly through the card's matrix units (GPU Compute's matrix-unit row)."
+                               "these cards FP16 is faster mainly through the card's matrix units (GPU Compute's matrix-unit rows)."
 #define GB_FP16_NOTE_CMP_SAME_RATE "FP16 multiply-add here works on packed pairs (two FP16 values per instruction). On Radeon RX 7000 and 9000 " \
                                    "cards packed FP16 is not expected to be twice as fast as FP32. How the FP16 chain compares with a column's " \
                                    "own FP32 chain depends on the back end and its compiler: a column whose FP32 chain is slower than Vulkan's " \
                                    "can show its FP16 chain well above it, and that is no fault (measured on a Radeon RX 9070 XT: 1.06x on " \
                                    "Vulkan, 0.9x to 2.8x on the other back ends). On these cards FP16 is faster mainly through the matrix " \
-                                   "units (the matrix-unit row)."
+                                   "units (the matrix-unit rows: SRS's own kernel on Vulkan, hipBLASLt / cuBLASLt on ROCm and CUDA)."
 /* 1 = an AMD GPU of the RDNA3 / RDNA4 generations, where packed FP16 at about the FP32 speed is expected: the Radeon RX 7000 / 9000
    cards, and also the Radeon graphics built into processors with the same graphics core (GC 11.x / 12.x, e.g. the Radeon 780M /
    890M). Measured only on a Radeon RX 9070 XT (GPU Benchmark, Vulkan: packed FP16 about 1.04x FP32 in five 60 s runs, 1.037 to

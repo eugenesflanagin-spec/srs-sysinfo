@@ -230,10 +230,11 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
               [--matrix-large off|4096|8192|auto] [--allow-rocm-rdna4 | --skip-rocm-rdna4]
         GPU Compute comparison: the same tests (matrix multiply with the own kernel and the vendor
-        library and its matrix units, multiply-add, copy, upload / download, launch time) through every
-        installed back end on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes
-        starts at once. --matrix-large 4096|8192|auto (4.1) adds the FP32 / FP16 matrix rows at that size
-        after the 1024 ones (default off).
+        library, and FP16 on the matrix units (vendor library; on Vulkan SRS's own kernel), multiply-add,
+        copy, upload / download, launch time) through every installed back end on the same GPU, side by
+        side: fastest marked, % of Vulkan; asks first, --yes starts at once. --matrix-large
+        4096|8192|auto (4.1) adds the FP32 / FP16 matrix rows at that size after the 1024 ones (default
+        off).
         ROCm (HIP and OpenCL) on an RDNA4 card has hung the GPU: without one of the two flags the run is
         refused (exit 2) as soon as ROCm would run on such a card, and nothing is opened on it (4.0;
         the earlier names --allow-rocm-opencl-rdna4 / --skip-rocm-opencl-rdna4 still work)
@@ -3007,11 +3008,17 @@ library - hipBLAS, cuBLAS, CLBlast -, FP16 through the library's matrix-unit pat
 download, kernel launch round trip) through every chosen back end that is installed, on the same
 GPU, and prints one table: `*` = fastest in the row, (N%) = that column compared with Vulkan.
 The rows of 4.0 keep their names and order, so results compare with older ones; the two new rows are
-"FP16 matrix multiply, vendor library, matrix units" (Vulkan: "not available: SRS has no matrix-unit
-kernel for Vulkan yet"; OpenCL: "not available: OpenCL has no access to the matrix units") and "FP16
+"FP16 matrix multiply, vendor library, matrix units" (Vulkan: "not available: Vulkan has no vendor
+library; its matrix-unit row is SRS's own kernel ..." since 4.2; OpenCL: "not available: OpenCL has no access to the matrix units") and "FP16
 multiply-add chain, packed pairs (peak)". Under a ROCm / HIP or CUDA (ZLUDA) column an **FP16 library**
 line says when the vendor library's own files have no matrix-unit kernels for the card (SRS only reads
 the files); the note on the 1024 size is shown only when no column has that line.
+4.2: a row "FP16 matrix multiply, own kernel, matrix units" (and the same row with large matrices) after the
+vendor-library matrix-unit row: on Vulkan SRS's own FP16 matrix multiply on the card's matrix units, through
+the driver's cooperative matrices (`VK_KHR_cooperative_matrix`), every result checked exactly; ROCm / HIP and
+CUDA say their way is hipBLASLt / cuBLASLt, OpenCL says it has no access; a Vulkan driver without a fitting
+shape says why and runs nothing. The history line gains `gemm16ownmx`. `--help` and the question before a run
+name the Vulkan row.
 CUDA that is really ZLUDA is labelled "CUDA (ZLUDA)" (3.0: on a PC without an NVIDIA graphics card only
 ZLUDA's `libcuda` / `libnvrtc` / `libcublas` are ever loaded, never NVIDIA's own; the same in `gpu-burn`, also
 for `--list` and the automatic back end choice); every OpenCL driver is its own column; a

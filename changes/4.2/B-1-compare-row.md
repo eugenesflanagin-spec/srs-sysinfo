@@ -35,6 +35,10 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
   no matrix-unit kernel for Vulkan yet".
 - **The note under the table** now ends its matrix-units part with "and on Vulkan SRS's own kernel through the driver's
   cooperative matrices (VK_KHR_cooperative_matrix)".
+- **The FP16 notes and the help texts** now speak of the matrix-unit rows (plural) and name the Vulkan one. GPU Compute's note
+  ends "... the matrix units (the matrix-unit rows: SRS's own kernel on Vulkan, hipBLASLt / cuBLASLt on ROCm and CUDA)", the
+  GPU Benchmark's note says "GPU Compute's matrix-unit rows", and `gpu-compare --help` and the question before a run say
+  "FP16 on the matrix units (vendor library; on Vulkan SRS's own kernel)".
 - **The time in the question before a run** counts the new row: about 26 seconds per back end at the defaults (was about
   25), more with large matrices.
 - Only GPU Compute switches Vulkan's cooperative matrices on. GPU Benchmark and GPU Burnin run as before.
@@ -51,3 +55,6 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
   the history has `gemm16ownmx 0` in both places; every value still starts in one column.
 - `tests/gpu-stub-test.sh`: HIP points at hipBLASLt, CUDA at cuBLASLt, OpenCL shares "OpenCL has no access to the matrix
   units" (shown once). The 4.1 build and library counts of these runs are unchanged, so the new row starts nothing on them.
+- `tests/bench-gpu-test.sh`, `tests/gpucompare-large-test.sh`, `tests/gpucompare-child-test.sh`: `gpu-compare --help` names SRS's
+  own kernel on Vulkan; the FP16 note names the matrix-unit rows; the child's saved page (lavapipe, 1024) has a value in the
+  Vulkan matrix-unit row.

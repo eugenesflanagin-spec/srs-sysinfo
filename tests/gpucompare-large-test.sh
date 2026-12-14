@@ -65,6 +65,8 @@ has "Matrix multiply uses 64 x 64 matrices" && has "--matrix-large) run the same
 F=$(tr '\n' ' ' <<<"$OUT" | tr -s ' ')
 grep -qF "packed FP16 is not expected to be twice as fast as FP32" <<<"$F" && grep -qF "depends on the back end and its compiler" <<<"$F" && ! grep -qF "about 1.04x" <<<"$F" \
     && ok "GPU Compute's own FP16 note on a Radeon RX 7000 / 9000 class card (no 1.04x)" || bad "FP16 note: $(grep -i 'packed pairs (two' <<<"$OUT" | head -3)"
+# 4.2 part B: the note's tail names both matrix-unit rows
+grep -qF "(the matrix-unit rows: SRS's own kernel on Vulkan, hipBLASLt / cuBLASLt on ROCm and CUDA)" <<<"$F" && ok "4.2: the FP16 note names the matrix-unit rows (own kernel on Vulkan, hipBLASLt / cuBLASLt)" || bad "FP16 note tail: $(grep -io 'faster mainly.*' <<<"$F" | head -2)"
 ! has "That is the small size, not a fault" && ok "the old 'small size, not a fault' sentence is gone" || bad "old sentence still there"
 grep -q "fma16 [0-9]* gflops, gemm16lib [0-9]* gflops, gemm16mx [0-9]* gflops" <<<"$HIST" && ok "history: fma16, gemm16lib, gemm16mx" || bad "history keys: $HIST"
 ! grep -q "large" <<<"$HIST" && ok "history: no large= / large N (an old reader sees the same line)" || bad "history has large: $HIST"
