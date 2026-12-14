@@ -12,8 +12,8 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   installed, that the run has no validation errors. If a Mesa update ever drops the extension from lavapipe, this test
   fails with a clear message instead of the later tests failing in confusing ways. Added to `BENCHTESTS`.
 - The probe prints a `PIN|0 or 1|sg=N` line: whether the subgroup size was pinned (with the required-subgroup-size
-  structure, which needs the subgroup-size-control feature switched on) and the size it ran at. The same rule goes into
-  the Vulkan layer later.
+  structure, which needs the subgroup-size-control feature switched on) and the size it ran at. The Vulkan layer uses the
+  same rule.
 - **Developer tool: `tools/vk-isa-dump` learns cooperative matrices.** New options: `--spv FILE NAME` dumps a SPIR-V
   file under a name, `--spec M,N,K,L` passes specialization constants 0..3 (tile shape and workgroup size), and
   `--coopmat` creates the device the way the probe does (cooperative matrix, memory model, 16-bit storage, FP16,
@@ -38,7 +38,7 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
     SRS's layout assumes;
   - `SUMMARY probe: wmma=1`: one `v_wmma_f32_16x16x16_f16` in the final assembly, inside the k loop, so each step of
     the multiply runs on the matrix units. 48 VGPRs, no spills, 4096 bytes of LDS.
-- **`gpu_coopmat.h` (shape choice and block layout) and its unit test.** Plain functions with no Vulkan types, used later by the
+- **`gpu_coopmat.h` (shape choice and block layout) and its unit test.** Plain functions with no Vulkan types, used by the
   Vulkan layer and the new row: `gk_cm_pick` chooses the shape (FP16 inputs, FP32 sums, subgroup scope, not saturating, tiles
   of 8 or 16, K of 8, 16 or 32; 16 x 16 x 16 first, otherwise the biggest), `gk_mx_layout_for` gives the block (2 x 2 subgroups
   with 2 x 2 tiles each, 64 x 64 at 16 x 16 x 16), the side that runs (rounded down to a multiple of 64, at least 64), the grid
@@ -60,7 +60,7 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   (whatever its Vulkan version), with exactly the features the kernel needs, including subgroup-size control when the
   size is pinned. Without the flag nothing new is asked for or switched on: the reason is "SRS's matrix-unit kernel runs
   only in GPU Compute". The Vulkan back end passes the flag only when `gb_info.want_mx` is set, which only the GPU Compute
-  comparison will do (Task 6); GPU Burnin and GPU Benchmark never set it. `vkGetInstanceProcAddr` is now looked up as
+  comparison does; GPU Burnin and GPU Benchmark never set it. `vkGetInstanceProcAddr` is now looked up as
   well, outside the table of required functions: without it there are no cooperative matrices (the reason is then the
   "no VK_KHR_cooperative_matrix" one), and Vulkan still works for everything else.
 - **Spec-constant pipelines.** `gvk_pipeline_spec` builds a compute pipeline with specialization constants (ids 0, 1,
@@ -70,8 +70,8 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   16-bit storage, memory model, subgroup-size-control features, required subgroup size), each checked against the real
   Vulkan header in 64-bit and 32-bit builds, with their structure-type numbers and the full-subgroups flag.
 - `gpu_backend.h`: the new variant `GV_OWN_MX` (SRS's own kernel on the matrix units), `gb_info.want_mx` and the reason
-  texts `GB_OWNMX_NA_*`. Until the kernel exists (Task 5) the Vulkan back end answers a `GV_OWN_MX` request with "not
-  available" and the reason, never with the ordinary kernel.
+  texts `GB_OWNMX_NA_*`. Whenever the device cannot run the kernel, the Vulkan back end answers a `GV_OWN_MX` request
+  with "not available" and the reason, never with the ordinary kernel.
 - **Test switch** `SRS_TEST_VK_COOPMAT=noext|off|noshape|no16bit|create`: honoured only with `SRS_TESTING=1` and on a software
   renderer; it makes the matching check fail (`noshape` gives the shape choice a made-up list with FP16 sums only; `create`
   makes the first device creation with cooperative matrices count as refused).
@@ -131,7 +131,7 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   matrix-unit kernel runs only in GPU Compute"; each of the five test switches turns them off with its own reason (with
   `create` the device still opens, without them); and the switch does nothing without `SRS_TESTING=1`. The layout check (64-bit and 32-bit) covers the new types. The
   existing burn, benchmark and comparison checks still pass (100 ok, 0 failed), and `make native` builds with no warnings.
-- Task 5: `tests/bench-gpu-test.sh`, mode `vkgemm` (now opened the way GPU Compute opens the device), ten new
+- The kernel: `tests/bench-gpu-test.sh`, mode `vkgemm` (now opened the way GPU Compute opens the device), ten new
   checks on lavapipe, all ok: the matrix-unit kernel is exact at 64 and 128 (both input patterns), 100 is run at 64,
   1088 runs within the half-second piece cap (or says why not), FP32 is refused, the note names the shape and the
   workgroup, the spoiled reference counts as wrong, the 1 s test switch stops 1088, and with no shape nothing runs; the
@@ -139,10 +139,10 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   prepared. In all 111 ok, 0 failed. Before the kernel, 11 of these 12 checks failed as they should ("not built yet",
   and the old Vulkan text); the no-shape check already passed, since that reason comes from the Vulkan layer. `tests/coopmat-probe-test.sh`
   all ok, `make native` builds with no warnings, `shaders/gpu/build.sh --check` says up to date.
-- Task 5, `tools/vk-isa-dump.c`: builds without warnings; under the drm-shim the old dump (`fma16 fma16s fma32`) gives
+- The kernel, `tools/vk-isa-dump.c`: builds without warnings; under the drm-shim the old dump (`fma16 fma16s fma32`) gives
   the same counts as the tool before this change, `--coopmat gemm16mx --spec 16,16,16,64` stops with `executable=none`
   and exit 2 before building, and the tool still refuses to start without the drm-shim.
-- Task 5, after the review: with cooperative matrices on, the Vulkan layer now also needs and switches on the memory
+- The kernel, after the review: with cooperative matrices on, the Vulkan layer now also needs and switches on the memory
   model's device scope (the checker's atomics use it; without it the Khronos layer reported
   VUID-RuntimeSpirv-vulkanMemoryModel-06265 at every multiply; a driver without it gets "lacks the Vulkan memory model").
   `tests/bench-gpu-test.sh` runs `vkgemm` under the Khronos validation layer and fails on any "Validation Error" (skipped

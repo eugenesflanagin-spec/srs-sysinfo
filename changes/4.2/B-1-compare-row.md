@@ -58,3 +58,34 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
 - `tests/bench-gpu-test.sh`, `tests/gpucompare-large-test.sh`, `tests/gpucompare-child-test.sh`: `gpu-compare --help` names SRS's
   own kernel on Vulkan; the FP16 note names the matrix-unit rows; the child's saved page (lavapipe, 1024) has a value in the
   Vulkan matrix-unit row.
+
+### Known limits
+
+- The 16 x 16 x 16 path ran only offline (drm-shim) so far, real-card run pending (owner step): RADV built the kernel for a
+  Radeon RX 9070 XT and its machine code was read (eight WMMA instructions, subgroups of 32, no spills), but no multiply
+  has yet run at that shape. Lavapipe runs only 8 x 8 x 8.
+- Other drivers (NVIDIA, Intel ANV) and their shapes are not tested; on them SRS cannot tell whether the driver really
+  uses the matrix units (WMMA was confirmed in RADV's machine code for gfx1201 only).
+- On lavapipe the "matrix units" are emulated on the CPU.
+- BF16 and FP8 are not measured; the matrix-unit rows are FP16 only.
+
+### Still to do: the real-card run (owner step)
+
+On the Radeon RX 9070 XT with RADV, on stock card settings first: `gpu-compare --backends vulkan --seconds 1 --yes`, then
+the same with `--matrix-large 4096` and `8192`. Expected, not yet seen: the how-it-ran line reads "FP16 matrix units:
+SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 16 x 16 x 16 (FP16 in, FP32 sums), 128 threads per
+workgroup in subgroups of 32"; no WRONG RESULT and no hang. The figures (the new row at 1024 / 4096 / 8192, against the
+hipBLASLt row if ROCm is allowed that day) and the date go here, into User Guide 9.19 and into the release notes.
+
+### Metainfo (for the version bump)
+
+Ready text for the 4.2.0 `<release>` entry of the metainfo file; it is written into the file at the version bump, together
+with the other parts' text, as 4.1 did. Update the last sentence after the real-card run.
+
+```xml
+<p>New in GPU Compute: an FP16 matrix multiply on the matrix units through Vulkan, SRS's own kernel through the
+driver's cooperative matrices (VK_KHR_cooperative_matrix), checked exactly. A driver that cannot run it shows "not
+available" with the reason, and nothing else runs under that name. Tested with automated tests on Mesa's software
+Vulkan driver; for a Radeon RX 9070 XT the kernel was built offline and uses the matrix units (WMMA), and the run on
+the real card is still to come. Other Vulkan drivers are not tested.</p>
+```

@@ -4,6 +4,102 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## 4.2.0 - unreleased
+
+### GPU Compute: Vulkan matrix-unit row (part B)
+
+GPU Compute gets a second matrix-unit row, **"FP16 matrix multiply, own kernel, matrix units"**, and with it the Vulkan
+column reaches the card's matrix units. Vulkan has no vendor library, so this row is SRS's own FP16 kernel through the
+driver's cooperative matrices (`VK_KHR_cooperative_matrix`, Vulkan's standard way to the matrix units). 4.1's limit
+"Vulkan has no matrix-unit row yet" is lifted. Nothing here changes a service, an agreement or a setting of the card or
+the CPU.
+
+What was tested, and where. Everything below was built and tested with SRS's automated tests on Mesa's software Vulkan
+driver (lavapipe) and on a fake GPU runtime, with the real graphics card hidden from the tests. Lavapipe offers tiles of
+8 x 8 x 8 with subgroups of 8: there the new row runs and is checked exactly, also under the Khronos validation layer. The
+16 x 16 x 16 path that a Radeon uses was checked offline only: Mesa's Radeon Vulkan driver (RADV) built the kernel for a
+Radeon RX 9070 XT (gfx1201) under Mesa's drm-shim, which stands in for the card, with no card used. RADV offers 16 x 16 x
+16 FP16 -> FP32 among its 20 shapes; SRS pinned the subgroup size to 32 and RADV built the kernel at 32; its final machine
+code has eight `v_wmma_f32_16x16x16_f16` (matrix-unit) instructions, 120 vector registers, no spills and 14,336 bytes of
+shared memory. The block layout and the check positions of that path are covered by a unit test. **Not run yet:** the
+kernel on a real card, a step for the owner. There the how-it-ran line is expected to read "tiles of 16 x 16 x 16 (FP16
+in, FP32 sums), 128 threads per workgroup in subgroups of 32".
+
+#### Added
+
+- **GPU Compute: "FP16 matrix multiply, own kernel, matrix units"**, right after the vendor-library matrix-unit row. On
+  Vulkan it is SRS's own FP16 matrix multiply on the card's matrix units: FP16 numbers in and out, adding up in FP32, in
+  tiles of the shape the driver offers (FP16 inputs, FP32 sums, 8 or 16 wide). The **how it ran** line under the Vulkan
+  column names the shape, for example "FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 8 x
+  8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in subgroups of 8" (lavapipe). The checks are exact: the first
+  result against SRS's own sums (entries spread over the matrix, two whole rows and every position of one tile pattern),
+  then every value of each timed result against that first one. A wrong one is WRONG RESULT, never a speed.
+- **When the Vulkan driver cannot run it,** the cell says "not available" and the line under the column says why: "this
+  Vulkan driver has no VK_KHR_cooperative_matrix, Vulkan's way to the matrix units", "... lists VK_KHR_cooperative_matrix
+  but does not offer it for compute shaders", "... lacks 16-bit storage, which SRS's matrix-unit kernel needs" (or the
+  Vulkan memory model, full subgroups (subgroup size control), FP16 shader arithmetic in its place), "the driver offers
+  no FP16 matrix-unit shape (FP16 inputs, FP32 sums, 8 or 16 wide)", "the driver's subgroup sizes do not fit SRS's
+  matrix-unit kernel" or "the Vulkan driver refused to switch on its cooperative matrices (creating the device with them
+  failed)". Then nothing runs in that cell: no plain vector-unit kernel is ever shown under the matrix-unit name.
+- **The other back ends say why they have no such row,** before they start, build or load anything for it: ROCm / HIP
+  "SRS's own matrix-unit kernel is for Vulkan; this back end reaches the matrix units through hipBLASLt (the
+  vendor-library matrix-unit row)", CUDA the same with cuBLASLt, OpenCL "OpenCL has no access to the matrix units" (shown
+  once for both matrix-unit rows).
+- **The same row with large matrices:** "FP16 matrix multiply, own kernel, matrix units, 4096 x 4096" (or 8192), after
+  the vendor-library matrix-unit large row. With a large size six rows now run instead of five, with the same time and
+  memory checks as the others. A size that is not a multiple of 64 is rounded down, and the size that ran is reported.
+- **History:** the comparison's line in `bench-history.tsv` records `gemm16ownmx` per column, right after `gemm16mx`, and
+  at the end of each column's `large N:` part; 0 where the row is not available.
+- For developers: `tests/coopmat-probe-test.sh` (the cooperative-matrix toolchain gate on lavapipe, also under the
+  Khronos validation layer when it is installed; in `make test-bench`); `gpu_coopmat.h` (shape choice, block layout,
+  check positions, FP16 to double) and its unit test `tests/gpu_coopmat_unit.c` (59 checks, the only automated cover of
+  the 16 x 16 x 16 path, also in `make test-rocm`); the shader `shaders/gpu/gemm16mx.comp`; `tools/vk-isa-dump` gains
+  `--coopmat` (creates the device with cooperative matrices, lists the driver's shapes, pins the subgroup size like SRS,
+  counts the `v_wmma_*` instructions), `--spv FILE NAME` and `--spec M,N,K,L`; test switches `SRS_TEST_VK_COOPMAT` and
+  `SRS_TEST_VK_MX_WRONG` (only with `SRS_TESTING=1` on a software renderer).
+
+#### Changed
+
+- **The Vulkan cell of "FP16 matrix multiply, vendor library, matrix units"** now says "not available: Vulkan has no
+  vendor library; its matrix-unit row is SRS's own kernel ("FP16 matrix multiply, own kernel, matrix units")" instead of
+  "SRS has no matrix-unit kernel for Vulkan yet".
+- **The note under the table** now ends its matrix-units part with "and on Vulkan SRS's own kernel through the driver's
+  cooperative matrices (VK_KHR_cooperative_matrix)".
+- **The FP16 notes and the help texts** speak of the matrix-unit rows (plural) and name the Vulkan one: GPU Compute's
+  note, the GPU Benchmark's note ("GPU Compute's matrix-unit rows"), `gpu-compare --help` and the question before a run
+  ("FP16 on the matrix units (vendor library; on Vulkan SRS's own kernel)").
+- **The time in the question before a run** counts the new row: about 26 seconds per back end at the defaults (was about
+  25), more with large matrices.
+- **Only GPU Compute switches Vulkan's cooperative matrices on.** GPU Benchmark and GPU Burnin create their Vulkan device
+  as before, without them. For GPU Compute SRS asks the driver for them only when every check passes, otherwise the
+  device opens exactly as in 4.1 and only the new cell says why. Because SRS's Vulkan instance is version 1.1, the
+  extensions `VK_KHR_vulkan_memory_model` and `VK_EXT_subgroup_size_control` must be listed by the device; the memory
+  model's device scope is needed and switched on (the result check's atomics use it); subgroup-size control is switched
+  on when SRS pins the subgroup size, and then the device must allow at least 4 subgroups in a workgroup. If the driver
+  refuses to create the device with cooperative matrices, SRS creates it once more without them.
+- Docs: User Guide 9.17 and 9.19, the CLI reference, the `sysreport-search` man page, the glossary (cooperative matrix;
+  matrix units), the section reference, README and CREDITS.
+
+#### Known limits
+
+- **The 16 x 16 x 16 path ran only offline (drm-shim) so far, real-card run pending (owner step).** Offline means RADV
+  built the kernel for a Radeon RX 9070 XT and SRS read its machine code; the drm-shim has no card, so no multiply has
+  yet run at that shape. Lavapipe can run only 8 x 8 x 8.
+- **Other drivers** (NVIDIA, Intel ANV) and their shapes are not tested, and on them SRS cannot tell whether the driver
+  really uses the matrix units or ordinary vector instructions for this kernel: the matrix-unit (WMMA) instructions were
+  confirmed in RADV's machine code for gfx1201 only.
+- **On lavapipe** (Mesa's Vulkan driver that runs on the CPU) the "matrix units" are emulated on the CPU, so that number
+  says nothing about a graphics card.
+- **BF16 and FP8 are not measured;** the matrix-unit rows are FP16 only.
+
+#### Credits
+
+- Facts only, no code copied: the Khronos `VK_KHR_cooperative_matrix`, `SPV_KHR_cooperative_matrix` and
+  `GL_KHR_cooperative_matrix` specifications (the new `vki_` types and the shader's use of cooperative matrices); the
+  Khronos validation layer and Mesa's drm-shim for testing only. Full list: CREDITS.md.
+
+The detailed notes of part B are in `changes/4.2/B-1-compare-row.md` and `changes/4.2/B-2-tests-and-tools.md`.
+
 ## 4.1.0 - 2026-12-13
 
 SRS 4.1 is about the GPU compute tests and one question: **why is FP16 not faster than FP32 on my Radeon?** SRS's FP16
