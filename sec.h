@@ -73,6 +73,10 @@ char *srs_redact_text(const char *s);                /* masked copy (malloc) whe
 const char *srs_guide_anchor(const char *id);
 int  srs_guide_count(void);
 int  srs_guide_open(const char *id, int dry_run, char *msg, size_t mn);
+/* 4.2 C: a web address in the desktop's web browser (xdg-open, detached, with the desktop's environment like the guide).
+   1 started, 0 not (msg says why and gives the address). SRS_TESTING=1: the address goes to the file SRS_TEST_URI_LOG
+   (one line) instead, and without that file nothing is opened at all */
+int  srs_open_url(const char *url, char *msg, size_t mn);
 
 /* device ID on a panel line -> "id-lookup:[usb:]VVVV:DDDD..." (item = panel's item id); 1 if found */
 int  srs_line_device_id(const char *item, const char *line, int usb_ctx, char *out, size_t sz);

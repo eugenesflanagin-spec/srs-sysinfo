@@ -99,12 +99,12 @@ has cancel 'SRS-TEST: report entry header: done' && ok "  ... the dialog closed"
 
 echo "== the About tab's button (main window)"
 run tab about-tab open "$TMP/uri-tab" --gui-new --gui-open=about
-grep -q '^SRS-TEST: report entry about-tab: label=Report a _Problem\.\.\.' "$TMP/gui-tab.out" && ok "the About tab: a \"Report a _Problem...\" button" || bad "about tab: $(grep 'entry about-tab' "$TMP/gui-tab.out" | head -2)"
+grep -qx 'SRS-TEST: report entry about-tab: label=Report a Problem\.\.\.' "$TMP/gui-tab.out" && ok "the About tab: a \"Report a Problem...\" button (no Alt+letter: every letter is taken on the tab bar)" || bad "about tab: $(grep 'entry about-tab' "$TMP/gui-tab.out" | head -2)"
 [ "$(cat "$TMP/uri-tab" 2>/dev/null)" = "$URL" ] && ok "  ... opens the same address" || bad "  ... opened: $(cat "$TMP/uri-tab" 2>/dev/null)"
 
 echo "== the classic About panel's button"
 run panel about-panel open "$TMP/uri-panel" --gui-classic --gui-open=about
-grep -q '^SRS-TEST: report entry about-panel: label=Report a _Problem\.\.\.' "$TMP/gui-panel.out" && ok "the classic About panel: a \"Report a _Problem...\" button" || bad "about panel: $(grep 'entry about-panel' "$TMP/gui-panel.out" | head -2)"
+grep -qx 'SRS-TEST: report entry about-panel: label=Report a _Problem\.\.\.' "$TMP/gui-panel.out" && ok "the classic About panel: a \"Report a _Problem...\" button" || bad "about panel: $(grep 'entry about-panel' "$TMP/gui-panel.out" | head -2)"
 [ "$(cat "$TMP/uri-panel" 2>/dev/null)" = "$URL" ] && ok "  ... opens the same address" || bad "  ... opened: $(cat "$TMP/uri-panel" 2>/dev/null)"
 
 echo "== SRS_TESTING=1 without SRS_TEST_URI_LOG: SRS refuses to open anything"
