@@ -183,7 +183,7 @@ void slc_dram_line(int nvme, long hmpre, long hmb_log_mib, char *out, size_t n)
         else snprintf(mib, sizeof mib, "%.1f MiB", hmpre / 256.0);
         snprintf(out, n, "DRAM-less: borrows %s of the PC's RAM as its map cache (Host Memory Buffer = HMPRE %ld x 4 KiB)", mib, hmpre);
     } else if (hmpre == 0) {
-        snprintf(out, n, "has its own DRAM cache (HMPRE = 0)");
+        snprintf(out, n, "doesn't use system memory as a cache (HMB); likely has its own DRAM (HMPRE = 0)");
     } else if (hmb_log_mib > 0) {
         snprintf(out, n, "DRAM-less: the kernel gave it %ld MiB of the PC's RAM (Host Memory Buffer; from the kernel log)", hmb_log_mib);
     } else {

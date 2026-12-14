@@ -781,8 +781,11 @@ static const char *lat_level(long size, const long csz[4])
 const char *bench_lat_level(long size, const long csz[4], double ns4k, double ns2m, int huge_ok, char *buf, size_t n)
 {
     const char *lv = lat_level(size, csz);
-    /* only a block that fits a cache, and only when the 2 MiB pass ran on huge pages and measured this block */
-    if (huge_ok && lv[0] == 'L' && ns2m > 0 && ns4k >= LAT_TLB_RATIO * ns2m && ns4k - ns2m >= LAT_TLB_MIN_NS)
+    /* only a block that fits a cache and is larger than the L2 cache (in a smaller block scattered 4 KiB pages crowding
+       each other in the cache can matter as much as the TLB: those rows just show both columns), and only when the
+       2 MiB pass ran on huge pages and measured this block */
+    if (huge_ok && lv[0] == 'L' && csz[2] > 0 && size > csz[2] && ns2m > 0 && ns4k >= LAT_TLB_RATIO * ns2m &&
+        ns4k - ns2m >= LAT_TLB_MIN_NS)
         snprintf(buf, n, "%s, TLB-bound (page walks)", lv);
     else
         snprintf(buf, n, "%s", lv);
@@ -878,9 +881,10 @@ static void lat_fn(srs_out *o, void *c)
     so_par(o);
     lat_huge_notes(o, x, ok);
     if (tlb)
-        so_note(o, "TLB-bound (page walks): the block fits in the cache, but on 4 KiB pages the CPU must look up many page addresses it "
-                   "cannot all keep in its address cache (the TLB), and the scattered small pages may not all fit in the cache at once; "
-                   "on 2 MiB pages both go away. The extra time comes from the small pages, not a slow cache.");
+        so_note(o, "TLB-bound (page walks): the block is larger than the L2 cache and fits in the cache, but on 4 KiB pages the CPU must "
+                   "look up many page addresses it cannot all keep in its address cache (the TLB), and the scattered small pages may not "
+                   "all fit in the cache at once; on 2 MiB pages both go away. The extra time comes from the small pages, not a slow cache. "
+                   "Blocks that fit in L2 get no label: they just show both columns.");
     {
         char a[32], b2[32], c3[32], line[256];
         fmt_bytes((double)csz[1], a, sizeof a); fmt_bytes((double)csz[2], b2, sizeof b2); fmt_bytes((double)csz[3], c3, sizeof c3);

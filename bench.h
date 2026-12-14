@@ -46,10 +46,11 @@ int bench_show_last(const char *name, srs_out *o);             /* render cached 
 const double *bench_ipi_last(int *n);                           /* n x n matrix, ns */
 int bench_latency_last(const long **sizes, const double **ns);  /* returns count; ns = the 4 KiB-page column */
 const double *bench_latency_last_2m(void);   /* 2 MiB-page latency per size of bench_latency_last; < 0 = not measured */
-/* 4.2: a block that fits a cache is "TLB-bound" when it is this much slower on 4 KiB pages than on 2 MiB pages */
+/* 4.2: a block larger than L2 that fits a cache is "TLB-bound" when it is this much slower on 4 KiB pages than on 2 MiB pages */
 #define LAT_TLB_RATIO 1.3
 #define LAT_TLB_MIN_NS 1.0
 /* the Level cell: "L1".."L3", "DRAM", or "<Lx>, TLB-bound (page walks)" when huge_ok and the block fits a cache and
+   is larger than the L2 cache (csz[2] known; owner's rule 2026-12-14: smaller blocks just show both columns) and
    ns4k >= 1.3 * ns2m and ns4k - ns2m >= 1.0 ns */
 const char *bench_lat_level(long size, const long csz[4], double ns4k, double ns2m, int huge_ok, char *buf, size_t n);
 

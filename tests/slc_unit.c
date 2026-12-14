@@ -180,7 +180,7 @@ static int t_dram(void)
     slc_dram_line(1, 16384, -1, o, sizeof o);
     CHECK("dram hmpre", strstr(o, "64 MiB") && strstr(o, "HMPRE 16384 x 4 KiB") && !strncmp(o, "DRAM-less: borrows 64 MiB", 25));
     slc_dram_line(1, 0, -1, o, sizeof o);
-    CHECK("dram own", strstr(o, "has its own DRAM cache") != NULL);
+    CHECK("dram own", strcmp(o, "doesn't use system memory as a cache (HMB); likely has its own DRAM (HMPRE = 0)") == 0);
     slc_dram_line(1, -1, 40, o, sizeof o);
     CHECK("dram log", strstr(o, "40 MiB") && strstr(o, "kernel log"));
     slc_dram_line(0, -1, -1, o, sizeof o);

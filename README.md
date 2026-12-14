@@ -173,8 +173,8 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
   - **Benchmark** - Dhrystone 2.1 (DMIPS) and Whetstone (MWIPS) in SIV's modes (all CPUs
     concurrently or one at a time, D+D/W+W and D+W/W+D per core, physical / logical threads).
   - **IPI Delay** - core-to-core latency matrix with a heat map. **Latency** - memory latency by
-    block size with a graph (4.2: every block on 4 KiB and on 2 MiB pages; a block that fits a cache but
-    is much slower on small pages is named "TLB-bound (page walks)").
+    block size with a graph (4.2: every block on 4 KiB and on 2 MiB pages; a block larger than the L2 cache
+    that still fits in L3 but is much slower on small pages is named "TLB-bound (page walks)").
   - **Cache & Memory** - Read / Write / Copy bandwidth and latency of the RAM and the L1, L2, L3
     caches, with the measured base clock and the Infinity Fabric clock (engine from the author's
     Linux System Audit 0.2.0, now part of SRS; x86-64).
@@ -182,7 +182,7 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     IOPS and response times of the drive under a folder you choose, on a temporary test file only
     (unlinked at once, O_DIRECT, Linux AIO); RAM / network folders refused, USB drives opt-in.
     4.2: a second test, **SLC cache size** (one long write, always asked first): how many GB the drive writes at
-    full speed today before it slows down, and whether the drive has its own DRAM or borrows some of the PC's RAM.
+    full speed today before it slows down, and whether the drive borrows some of the PC's RAM (DRAM-less) or likely has its own DRAM.
   - **OS Latency** - how quickly the operating system answers: system calls, context switches,
     thread / program start, wake-ups, timer lateness (with the CPU scheduler in use), page faults
     and small-file operations, as median / 95% / 99% / worst; one or two CPUs, about 6 s.
@@ -564,8 +564,8 @@ Either use **Menu -> Run as root** (one `pkexec` prompt; the results are cached 
 (`sudo sysreport-search -save`): as root it uses the invoking user's cache, or collects one
 first if none exists. SMART skips USB-attached disks unless `SRS_SMART_USB=1` is set.
 (4.2) For each NVMe drive it also runs the read-only `nvme id-ctrl` (needs `nvme-cli`) and saves `nvme-idctrl-<dev>.txt`:
-the SLC cache size test uses only its HMPRE value, to say whether the drive has its own DRAM or borrows some of
-the PC's RAM. The file holds the drive's serial number; SRS reads only the `hmpre` line and never shows the file.
+the SLC cache size test uses only its HMPRE value, to say whether the drive borrows some of the PC's RAM (DRAM-less)
+or likely has its own DRAM. The file holds the drive's serial number; SRS reads only the `hmpre` line and never shows the file.
 
 **Menu -> Options -> Refresh root data at boot** keeps that cache fresh without any prompt: it
 enables the packaged `srs-root@<you>.service` (one `pkexec` password prompt when you tick it),

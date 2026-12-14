@@ -1098,7 +1098,7 @@ it starts, the load test terms and one test at a time. It never runs the test by
 - **Last Latency run** - when the shown run was made (the file's date and time), then its table of
   **Block** size, the time in nanoseconds on **4 KiB pages** and on **2 MiB pages** (4.2; "not run"
   when that pass did not run) and the cache **Level** that block size fits in (with ", TLB-bound
-  (page walks)" when small pages made it much slower), and the notes under it: how many 2 MiB blocks
+  (page walks)" when small pages made a block larger than the L2 cache much slower), and the notes under it: how many 2 MiB blocks
   were huge pages, what TLB-bound means, and the cache sizes. A run from before 4.2 shows its one
   **Latency** column.
 - If no test has been run yet: **Memory latency** "Not measured yet - press Run above" (Classic View:

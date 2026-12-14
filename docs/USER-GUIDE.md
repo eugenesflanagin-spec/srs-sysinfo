@@ -2637,13 +2637,15 @@ scattered there, so some of them compete for the same spots in the cache and a b
 size of the cache may not all fit at once. A 2 MiB page is one unbroken piece, so this goes away
 too. The difference between the two columns is what the small pages cost.
 
-**TLB-bound (page walks).** When a block fits in a cache but reads at least 1.3 times as long on
-4 KiB pages as on 2 MiB pages (and at least 1 ns longer), the Level column says, for example,
-`L3, TLB-bound (page walks)`, and a note below the table explains it. The cache is not slow: the
-extra time comes from the small pages (the address look-ups, and scattered pages that do not all
-fit in the cache at once). Blocks in a large L2 or L3 show it most: they span many pages, and near
-the cache's size the scattered pages crowd each other out. SRS says this only when at least 90 % of the 2 MiB pass's
-memory really was on 2 MiB pages.
+**TLB-bound (page walks).** When a block larger than the L2 cache still fits in L3 but reads at
+least 1.3 times as long on 4 KiB pages as on 2 MiB pages (and at least 1 ns longer), the Level
+column says `L3, TLB-bound (page walks)`, and a note below the table explains it. The cache is not
+slow: the extra time comes from the small pages (the address look-ups, and scattered pages that do
+not all fit in the cache at once). Blocks in L3 show it most: they span many pages, and near the
+cache's size the scattered pages crowd each other out. Blocks that fit in L1 or L2 get no label,
+even when the two columns differ: in so small a block the scattered pages can matter as much as
+the TLB, so those rows just show both columns. SRS says this only when at least 90 % of the 2 MiB
+pass's memory really was on 2 MiB pages.
 
 **When the 2 MiB column cannot help.** Linux gives out 2 MiB pages (*transparent huge pages*)
 only when they are switched on and whole free 2 MiB blocks of memory are there. A note under the
@@ -2890,7 +2892,8 @@ says why).
 map is in a small RAM chip on the drive itself (its *DRAM*). A *DRAM-less* NVMe drive has no such chip
 and borrows a small part of the PC's RAM instead (the *Host Memory Buffer*, HMB). The NVMe drive says how
 much it wants in a number called **HMPRE**, in 4 KiB units: HMPRE 16384 means 64 MiB. **HMPRE = 0**: the
-line says "has its own DRAM cache". **HMPRE above 0**: "DRAM-less: borrows N MiB of the PC's RAM". DRAM-less
+line says "doesn't use system memory as a cache (HMB); likely has its own DRAM" (such a drive almost always
+has a DRAM chip, but it does not say so directly). **HMPRE above 0**: "DRAM-less: borrows N MiB of the PC's RAM". DRAM-less
 drives are often slower once their cache is full, so the line helps to read the result; it is not a fault.
 SRS gets HMPRE only from the **Run as root** cache, file `nvme-idctrl-<dev>.txt` (the read-only
 `nvme id-ctrl` command; install `nvme-cli`), and reads only its `hmpre` line: the file also holds the drive's

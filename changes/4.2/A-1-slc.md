@@ -39,8 +39,8 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
 
 ### Added (Drive memory: DRAM or DRAM-less)
 
-- **Drive memory (DRAM)** line in the SLC cache size test's report and in its question: for an NVMe drive, "has its own
-  DRAM cache (HMPRE = 0)" or "DRAM-less: borrows N MiB of the PC's RAM" (HMB size = HMPRE x 4 KiB). It is read only from
+- **Drive memory (DRAM)** line in the SLC cache size test's report and in its question: for an NVMe drive, "doesn't use
+  system memory as a cache (HMB); likely has its own DRAM (HMPRE = 0)" (owner's wording, 2026-12-14) or "DRAM-less: borrows N MiB of the PC's RAM" (HMB size = HMPRE x 4 KiB). It is read only from
   the srs-root cache: the HMPRE line of `nvme-idctrl-<disk>.txt` (or `nvme-idctrl-<controller>.txt`), else the kernel
   log's "allocated N MiB host memory buffer" line in `dmesg.txt`, else "unknown (needs root ...)" (a cache from before
   4.2: run Run as root once more). A drive that is not NVMe: "not checked". One line per drive when the file system

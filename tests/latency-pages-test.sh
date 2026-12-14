@@ -72,7 +72,7 @@ cat > "$TMP/harness.c" <<'C'
 #include <string.h>
 int main(int argc, char **argv)
 {
-    static const long csz[4] = { 0, 32768, 1048576, 100663296 }, none[4] = { 0, 0, 0, 0 };
+    static const long csz[4] = { 0, 32768, 1048576, 100663296 }, none[4] = { 0, 0, 0, 0 }, nol2[4] = { 0, 32768, 0, 100663296 };
     static const struct { long sz; double ns4k, ns2m; int huge_ok; } t[] = {
         { 2097152, 14.0, 9.0, 1 },    /* 0: ratio 1.56, 5 ns: TLB-bound */
         { 2097152, 10.0, 9.0, 1 },    /* 1: ratio 1.11: no */
@@ -80,7 +80,10 @@ int main(int argc, char **argv)
         { 2097152, 14.0, 9.0, 0 },    /* 3: no huge pages: no claim */
         { 268435456, 90, 60, 1 },     /* 4: does not fit a cache: DRAM */
         { 2097152, 14.0, -1, 1 },     /* 5: 2 MiB pass not measured (stopped): no claim */
-        { 32768, 4.0, 1.0, 1 },       /* 6: L1, ratio 4, 3 ns: TLB-bound */
+        { 32768, 4.0, 1.0, 1 },       /* 6: L1, ratio 4, 3 ns: fits L2 -> no label (owner's rule R7) */
+        { 1048576, 14.0, 9.0, 1 },    /* 7: exactly the L2 size, ratio 1.56, 5 ns: fits L2 -> no label */
+        { 1052672, 14.0, 9.0, 1 },    /* 8: one 4 KiB page above L2: L3, TLB-bound */
+        { 524288, 30.0, 3.0, 1 },     /* 9: L2, ratio 10: fits L2 -> no label */
     };
     static volatile int stop = 1;
     char b[64];
@@ -97,6 +100,7 @@ int main(int argc, char **argv)
     for (i = 0; i < sizeof t / sizeof t[0]; i++)
         printf("LVL|%zu|%s\n", i, bench_lat_level(t[i].sz, csz, t[i].ns4k, t[i].ns2m, t[i].huge_ok, b, sizeof b));
     printf("LVL|nocache|%s\n", bench_lat_level(2097152, none, 14.0, 9.0, 1, b, sizeof b));
+    printf("LVL|nol2|%s\n", bench_lat_level(2097152, nol2, 14.0, 9.0, 1, b, sizeof b));
     return 0;
 }
 C
@@ -114,7 +118,11 @@ want 2 "L3" "2 MiB block, 1.9 vs 1.0 ns (0.9 ns < 1.0)"
 want 3 "L3" "2 MiB block, 14.0 vs 9.0 ns, no huge pages"
 want 4 "DRAM" "256 MiB block, 90 vs 60 ns"
 want 5 "L3" "2 MiB block, 2 MiB pass not measured (-1)"
-want 6 "L1, TLB-bound (page walks)" "32 KiB block, 4.0 vs 1.0 ns"
+want 6 "L1" "32 KiB block, 4.0 vs 1.0 ns (fits L1: no label)"
+want 7 "L2" "1 MiB block = the L2 size, 14.0 vs 9.0 ns (fits L2: no label)"
+want 8 "L3, TLB-bound (page walks)" "1 MiB + 4 KiB block (just above L2), 14.0 vs 9.0 ns"
+want 9 "L2" "512 KiB block, 30.0 vs 3.0 ns (fits L2: no label)"
+want nol2 "L3" "2 MiB block, 14.0 vs 9.0 ns, L2 size unknown (no label)"
 want nocache "?" "no cache sizes known"
 grep -q 'slow L3' <<<"$u" && bad "a Level cell says 'slow L3'" || ok "no result says 'slow L3'"
 
@@ -151,7 +159,7 @@ grep -q 'TLB-bound' <<<"$out" && bad "no huge pages: a block is called TLB-bound
 all=$all$out
 
 echo "== CLI: made-up numbers (SRS_TEST_LAT_FAKE), --max 256 renders without walking"
-printf '1048576 3.2 3.1\n2097152 14.0 9.0\n268435456 90 60\n' > "$TMP/fake.txt"
+printf '1048576 14.0 9.0\n2097152 14.0 9.0\n268435456 90 60\n' > "$TMP/fake.txt"
 t0=$(date +%s.%N)
 out=$(SRS_TEST_THP_DIR=$ON SRS_TEST_LAT_FAKE=$TMP/fake.txt SRS_TEST_LAT_CSZ=32768,1048576,100663296 SRS_TEST_LAT_HUGE_PCT=100 \
       "$BIN" latency --max 256 --yes 2>&1); rc=$?
@@ -161,7 +169,8 @@ r=$(rows <<<"$out")
 [ "$rc" = 0 ] && [ "$(grep -c . <<<"$r")" = 3 ] && ok "exit 0, the 3 made-up rows in $(printf '%.2f' "$(echo "$t1 - $t0" | bc)") s" || bad "fake run: exit $rc, rows: $r"
 [ "$(rowcell 2MB 4 <<<"$r")" = "L3, TLB-bound (page walks)" ] && ok "2MB row: L3, TLB-bound (page walks)" || bad "2MB row Level: '$(rowcell 2MB 4 <<<"$r")'"
 [ "$(rowcell 2MB 2 <<<"$r")|$(rowcell 2MB 3 <<<"$r")" = "14.00 ns|9.00 ns" ] && ok "2MB row: 14.00 ns, 9.00 ns" || bad "2MB row times: $(grep '^2MB' <<<"$r")"
-[ "$(rowcell 1MB 4 <<<"$r")" = "L2" ] && ok "1MB row: L2 (3.2 vs 3.1 ns: no claim)" || bad "1MB row Level: '$(rowcell 1MB 4 <<<"$r")'"
+[ "$(rowcell 1MB 4 <<<"$r")" = "L2" ] && ok "1MB row: L2 (14.0 vs 9.0 ns, but it fits L2: no label)" || bad "1MB row Level: '$(rowcell 1MB 4 <<<"$r")'"
+grep -q 'Blocks that fit in L2 get no label' <<<"$out" && ok "the TLB note says L2-sized blocks get no label" || bad "the TLB note does not say L2-sized blocks get no label"
 [ "$(rowcell 256MB 4 <<<"$r")" = "DRAM" ] && ok "256MB row: DRAM" || bad "256MB row Level: '$(rowcell 256MB 4 <<<"$r")'"
 grep -qF '2 MiB pages: 128 of 128 2 MiB blocks of the 256MB buffer were huge pages' <<<"$out" && ok "note: 128 of 128 blocks" || bad "no '128 of 128' note"
 grep -q 'not a slow cache' <<<"$out" && ok "the TLB note: $(grep -o '^TLB-bound (page walks): [^,]*' <<<"$out")..." || bad "no TLB note ('not a slow cache')"

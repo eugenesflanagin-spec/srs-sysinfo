@@ -1,4 +1,4 @@
-Memory Latency (4.2): every block is timed on 4 KiB pages and on 2 MiB pages, and a block that fits a cache but is much slower on small pages is named "TLB-bound (page walks)".
+Memory Latency (4.2): every block is timed on 4 KiB pages and on 2 MiB pages, and a block larger than the L2 cache that still fits in L3 but is much slower on small pages is named "TLB-bound (page walks)".
 
 ### Added
 
@@ -7,8 +7,9 @@ Memory Latency (4.2): every block is timed on 4 KiB pages and on 2 MiB pages, an
   before (the buffer is rounded up to whole 2 MiB).
   "not run" when transparent huge pages are switched off (`enabled=never`), when the setting cannot be read, when SRS
   cannot get the memory for the pass, or for the blocks a Stop left out.
-- **The "TLB-bound (page walks)" label** in the Level column, for example `L3, TLB-bound (page walks)`: the block fits in a
-  cache, is at least 1.3 times and at least 1 ns slower on 4 KiB pages than on 2 MiB pages, and at least 90 % of the 2 MiB
+- **The "TLB-bound (page walks)" label** in the Level column, for example `L3, TLB-bound (page walks)`: the block is larger
+  than the L2 cache and fits in L3 (owner's rule, 2026-12-14: blocks that fit in L1 or L2 get no label and just show both
+  columns), is at least 1.3 times and at least 1 ns slower on 4 KiB pages than on 2 MiB pages, and at least 90 % of the 2 MiB
   pass's buffer really was on huge pages. A note under the table explains it: the extra time comes from the small pages
   (address look-ups the TLB cannot hold, and scattered pages that may not all fit in the cache at once), not a slow cache. A block in RAM is never labelled.
 - **A note on the 2 MiB pass:** "2 MiB pages: H of B 2 MiB blocks of the X buffer were huge pages (AnonHugePages in

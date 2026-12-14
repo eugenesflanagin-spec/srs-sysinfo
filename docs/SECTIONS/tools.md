@@ -501,7 +501,7 @@ CPU's address look-ups (the TLB, see below) and scattered pages that do not all 
 | Block | Size of the memory block tested: 4KB, 8KB, 16KB, ... doubling up to the largest size (default 256MB; 1-4096 MB in the GUI and on the command line). | Each size lands in a different cache level. |
 | 4 KiB pages | Average time for one load on ordinary 4 KiB memory pages, in nanoseconds. Best of 5 passes of 2 million loads. Since 4.2 always 4 KiB pages (SRS asks Linux not to use huge pages here). | Lower is faster. 4 KiB is the ordinary page size. |
 | 2 MiB pages | The same blocks on 2 MiB pages (transparent huge pages), measured after the 4 KiB pass. "not run" when transparent huge pages are switched off, when SRS could not read whether they are on, when SRS could not get the memory for this pass, or for blocks a Stop left out. | The gap to the 4 KiB column is what the small pages cost. |
-| Level | L1, L2, L3 or DRAM - a rough label for where a block of that size usually lives. With ", TLB-bound (page walks)" added (for example "L3, TLB-bound (page walks)") when the block fits in that cache but is much slower on 4 KiB pages (rule below). | Helps you read the table. |
+| Level | L1, L2, L3 or DRAM - a rough label for where a block of that size usually lives. With ", TLB-bound (page walks)" added ("L3, TLB-bound (page walks)") when the block is larger than the L2 cache, fits in L3 and is much slower on 4 KiB pages (rule below). | Helps you read the table. |
 
 Notes under the table, in this order:
 - **2 MiB pages: H of B 2 MiB blocks of the X buffer were huge pages** (AnonHugePages in
@@ -513,17 +513,20 @@ Notes under the table, in this order:
 - When fewer than 90 % were huge pages: the 2 MiB column ran partly or wholly on 4 KiB pages too, and no
   block is called TLB-bound. When fewer than a quarter were, the likely reason follows, in the same
   words as [OS Latency](#os-latency-benchmark) (for example "Few 2 MiB blocks were truly free").
-- When a block is TLB-bound: what that means - the block fits in the cache, but on 4 KiB pages the
+- When a block is TLB-bound: what that means - the block is larger than the L2 cache and fits in L3, but on 4 KiB pages the
   CPU must look up many page addresses it cannot all keep in its address cache (the TLB), and the
   scattered small pages may not all fit in the cache at once; on 2 MiB pages both go away. The extra
   time comes from the small pages, not a slow cache.
 - The cache sizes used for the Level column (below).
 
-**The TLB-bound rule.** A block is TLB-bound when it fits in L1, L2 or L3, at least 90 % of the 2 MiB
-pass's memory was on huge pages, the 4 KiB time is at least 1.3 times the 2 MiB time, and at least
-1.0 ns longer. A block in RAM (DRAM) is never labelled: there, page walks and RAM waits mix. The
-label names the TLB because that is the usual cause; for a block about the size of the cache, part
-of the gap can also be scattered 4 KiB pages crowding each other in the cache.
+**The TLB-bound rule.** A block is TLB-bound when it is larger than the L2 cache and fits in L3, at
+least 90 % of the 2 MiB pass's memory was on huge pages, the 4 KiB time is at least 1.3 times the
+2 MiB time, and at least 1.0 ns longer. Blocks that fit in L1 or L2 get no label, whatever the two
+columns say: in so small a block the scattered 4 KiB pages crowding each other in the cache can
+matter as much as the TLB, so those rows just show both columns. When SRS cannot read the L2 size,
+no block is labelled. A block in RAM (DRAM) is never labelled: there, page walks and RAM waits mix.
+The label names the TLB because that is the usual cause; for a block about the size of the cache,
+part of the gap can also be scattered 4 KiB pages crowding each other in the cache.
 
 The last line names the cache sizes used for the Level column, read from
 `/sys/devices/system/cpu/cpu0/cache` (for example "L1d 32KB, L2 1MB, L3 96MB"): a block is labelled
@@ -559,7 +562,7 @@ the 2 MiB pages column; the 4 KiB pages column can be higher for the larger bloc
   UCLK at half the memory clock on AM5).
 - L3 latency much higher than expected on a multi-die CPU: on most Ryzen chips each CCD has its own
   L3. A block bigger than one CCD's L3 goes to DRAM, not to the other die's cache.
-- A Level cell says **TLB-bound (page walks)**: that block fits in a cache (usually L2 or L3), but
+- A Level cell says **TLB-bound (page walks)**: that block is larger than the L2 cache and fits in L3, but
   on 4 KiB pages it is much slower than on 2 MiB pages. The cache is not slow; the time goes on
   the small pages (address look-ups, and scattered pages that do not all fit in the cache). Programs on huge pages (some databases and virtual machines ask for them; with
   transparent huge pages set to `always`, any program can get them) avoid most of it.
@@ -749,7 +752,8 @@ judged on the last 3 seconds).
 *Drive memory (DRAM).* An SSD works fastest when the map of where its data sits is in a RAM chip on the
 drive (its DRAM). A **DRAM-less** NVMe drive borrows a small part of the PC's RAM instead (the Host Memory
 Buffer, HMB; size = HMPRE x 4 KiB, so HMPRE 16384 = 64 MiB), and it is often slower once its cache is full.
-HMPRE = 0: "has its own DRAM cache". HMPRE above 0: "DRAM-less: borrows N MiB of the PC's RAM". SRS reads
+HMPRE = 0: "doesn't use system memory as a cache (HMB); likely has its own DRAM" (a drive that asks for no
+host memory almost always has a DRAM chip, but it does not say so directly). HMPRE above 0: "DRAM-less: borrows N MiB of the PC's RAM". SRS reads
 HMPRE only from the Run as root cache (`nvme-idctrl-<dev>.txt`, from the read-only `nvme id-ctrl`; it
 reads only the `hmpre` line, never the serial number in the file), else the kernel log's "allocated N MiB host
 memory buffer" line, else it says "unknown (needs root ...)": if the cache is from before 4.2, run Run as
