@@ -11,8 +11,9 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   (models and kernel names only), the temperature (before and highest), a speed table and a note saying it is today's
   size, not a fixed figure. The window's choice for it follows in a later 4.2 change.
 - **Safety rules:** keeps max(10 % of the file system, 20 GB) free; writes at most the free space minus that, 512 GB
-  and `--slc-max-gb` (4-512); free space read again every second (it writes only up to the margin and stops below it);
-  the file is new, unlinked at once and gone at the end, also after Stop or a crash; direct I/O required (no buffered
+  and `--slc-max-gb` (4-512); free space read again every second (it writes only up to the margin and stops below it;
+  a second in which it waited for the margin is no speed sample); the file is new, unlinked at once and gone at the
+  end, also after Ctrl+C or a crash (Stop comes with the window); direct I/O required (no buffered
   fallback); on btrfs a NOCOW flag that does not stick refuses the run; RAM, network, FUSE and read-only folders
   refused, USB only when allowed, a warning for hard disks; always asks first (No is the default).
 - **Under tests** (`SRS_TESTING` or `SRS_TEST_BENCH_AUTO` set) the test refuses (`test mode: a full SLC run is not allowed
@@ -20,8 +21,8 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   at most 256 MiB (`SRS_TEST_SLC_MAX_MB`). The hooks work only with `SRS_TESTING=1`.
 - **Result file** `~/.cache/srs/bench-storage-slc.txt` (the speed test's result is kept), shown in the Storage Benchmark
   item after the speed result. **Benchmark History** test `storage-slc`: settings `drive=... fs=... full=N% max=NGB`
-  (`devices=N`, `test-trace`), result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, ending in ` STOPPED`,
-  ` ERROR` or ` LOW SPACE`.
+  (`devices=N`, `test-trace`), result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, ending in ` ERROR` or
+  ` LOW SPACE` (` STOPPED` comes with the window's Stop).
 - Glossary: SLC cache (dynamic SLC), NOCOW (chattr +C), Write amplification / SSD wear.
 
 ### Changed

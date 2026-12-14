@@ -2834,11 +2834,13 @@ The safety rules, each checked by the run itself and not only by the question:
 - It keeps **max(10 % of the file system's size, 20 GB) free**. It writes at most the free space minus
   that margin, never more than **512 GB**, and never more than `--slc-max-gb N` (4-512) when you give
   it. With less than 4 GB to write it does not start and says how much free space it needs.
-- Free space is read again **every second**. If another program fills the drive at the same time, the
-  test writes only up to the margin, and it stops when free space falls below the margin.
+- Free space is read again **every second**, and the most it may still write is worked out again from
+  it. If another program fills the drive at the same time, the test writes only up to the margin: it
+  ends with "the most SRS may write here" (and the GB it wrote) when it cannot write more without going
+  below the margin, and with "free space fell to ..." when free space is already below the margin.
 - The file is new and is unlinked at once: it has **no name while the test runs**, and its space comes
-  back at the end - also after Stop, a crash or a kill (Ctrl+C on the command line ends the run at once
-  and saves no result). Your files are never opened.
+  back at the end - also after a crash or a kill (Ctrl+C on the command line ends the run at once and
+  saves no result). Your files are never opened.
 - **Direct I/O (O_DIRECT) is required**: a file system that refuses it is refused, with no buffered
   fallback. On **btrfs** the file must take the **NOCOW** flag (the same as `chattr +C`) or the test is
   refused, because btrfs compression or copy-on-write would fake the result.
@@ -2854,26 +2856,27 @@ The safety rules, each checked by the run itself and not only by the question:
 cache** and **Speed after it** (writing straight to the flash) in MB/s. **File system full at start**
 (percent, used, size and free GB). **Written** (GB and seconds, and the free space SRS kept).
 **Stopped because**: the speed stayed below 60 % of the cache speed for 15 s; the most SRS may write
-here; free space fell below the margin; you pressed Stop; an I/O error (with an **Error** line); or the
-longest run SRS records (2 hours). **Drives under this folder** appears when the file system spans two
+here (with the GB written); free space fell below the margin; an I/O error (with an **Error** line); or
+the longest run SRS records (2 hours). **Drives under this folder** appears when the file system spans two
 or more drives (for example a btrfs file system on two SSDs): it names their models and kernel names
 (never a serial number), because the file system spreads its writes over all of them and the result
 may mix them. Then the drive, connection, folder, the test file, the drive temperature (before and the
 highest), a **Written | Speed** table (every 5 s, or more for long runs, plus the second the speed
 dropped) and a note. A dynamic SLC cache **shrinks as the drive fills**, so the size is **today's size**
 at this fill level, not a fixed figure of the drive. A drop can also come from heat - compare the
-highest temperature. A run that ends early (Stop, free space, an I/O error) shows what was measured
-so far. Exit code: 0 when it ran to its end (the drop, the most it may write, the free-space margin
-or the 2-hour limit), 1 when it was stopped or hit an I/O error, 2 when it did not start (the message
+highest temperature. A run that ends early (free space, an I/O error) shows what was measured so far.
+A second in which SRS itself waited (to keep the free-space margin) is not counted as a speed sample.
+Exit code: 0 when it ran to its end (the drop, the most it may write, the free-space margin or the
+2-hour limit), 1 on an I/O error (the result so far is shown), 2 when it did not start (the message
 says why).
 
 The result is saved to `~/.cache/srs/bench-storage-slc.txt` (the speed test's result stays as it
 was), and the **Storage Benchmark** item shows the last speed result and then the last SLC result. The
 [Benchmark History](#910-benchmark-history) gets one line with the test `storage-slc`: settings
 `drive=... fs=... full=N% max=NGB` (plus `devices=N` for more than one drive) and the result
-`cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, ending in ` STOPPED`, ` ERROR` or ` LOW SPACE`
-when the run ended that way. SRS's automated tests use a made-up speed trace and write nothing; a full
-run on a real drive is never part of them.
+`cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, ending in ` ERROR` or ` LOW SPACE` when the run
+ended that way. SRS's automated tests use a made-up speed trace that writes nothing, plus - only when
+the tester asks for it - one real write of 64 MB; a full run on a real drive is never part of them.
 
 ### 9.13 OS Latency
 

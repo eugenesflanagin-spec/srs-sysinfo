@@ -2652,7 +2652,8 @@ today's size, not a fixed figure.
 - **Limits:** it keeps max(10 % of the file system's size, 20 GB) free and writes at most the free
   space minus that, at most 512 GB, and at most `--slc-max-gb N` (4-512) when given. Less than 4 GB
   to write: not started (the message says how much free space it needs). Free space is read every
-  second: it writes only up to the margin and stops when free space falls below it.
+  second: it writes only up to the margin (then "the most SRS may write here", with the GB written)
+  and stops when free space falls below it ("free space fell to ...", ` LOW SPACE` in the history).
 - **The file:** new, unlinked at once (no name while it runs; the space comes back at the end, also
   after Ctrl+C, a crash or a kill). A file system that refuses direct I/O is refused (no buffered
   fallback); on btrfs a NOCOW flag that does not stick is refused.
@@ -2667,8 +2668,7 @@ today's size, not a fixed figure.
   2-hour limit), 1 on an I/O error (the result so far is shown), 2 when it did not start.
 - **Result** in `~/.cache/srs/bench-storage-slc.txt` (the speed result is kept); history test
   `storage-slc`, settings `drive=... fs=... full=N% max=NGB` (`devices=N` for more than one drive),
-  result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, plus ` STOPPED`, ` ERROR` or
-  ` LOW SPACE`. `-save` shows it in the `storage-bench` item after the speed result.
+  result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, plus ` ERROR` or ` LOW SPACE`. `-save` shows it in the `storage-bench` item after the speed result.
 - **Under tests** (`SRS_TESTING` or `SRS_TEST_BENCH_AUTO` set) it refuses with `test mode: a full SLC
   run is not allowed here` unless a test hook is active (a made-up speed trace that writes nothing,
   or a real write of at most 256 MiB).

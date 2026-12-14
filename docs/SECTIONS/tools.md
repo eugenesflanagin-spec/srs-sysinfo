@@ -727,9 +727,10 @@ judged on the last 3 seconds).
 - It keeps **max(10 % of the file system's size, 20 GB) free** and writes at most the free space minus
   that, never more than **512 GB** (or `--slc-max-gb`). Less than 4 GB to write: not started.
 - Free space is read again every second; if another program fills the drive, it writes only up to the
-  margin and stops when free space falls below it.
-- One new file, unlinked at once: no name while it runs, its space comes back at the end, also after
-  Stop, a crash or a kill. Your files are never opened.
+  margin ("the most SRS may write here", with the GB written) and stops when free space falls below it
+  ("free space fell to ..."). A second in which SRS waited to keep the margin is no speed sample.
+- One new file, unlinked at once: no name while it runs, its space comes back at the end, also after a
+  crash or a kill (Ctrl+C). Your files are never opened.
 - Direct I/O (O_DIRECT) is required (no buffered fallback). On btrfs the file must take the NOCOW flag
   (`chattr +C`), or it is refused: compression or copy-on-write would fake the result. The data is
   random (a new seed each run), so nothing can be compressed.
@@ -749,8 +750,8 @@ judged on the last 3 seconds).
 `FS_IOC_SETFLAGS` ioctl (`FS_NOCOW_FL`), the drives under a btrfs file system from
 `/sys/fs/btrfs/<id>/devices`, under device-mapper / RAID from `/sys/class/block/<dev>/slaves`. Stored in
 `~/.cache/srs/bench-storage-slc.txt`; each run is added to the Benchmark History as `storage-slc`
-(result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, ending in ` STOPPED`, ` ERROR` or
-` LOW SPACE` when the run ended that way). This item shows the last speed result and then the last SLC
+(result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, ending in ` ERROR` or ` LOW SPACE` when
+the run ended that way). This item shows the last speed result and then the last SLC
 result.
 
 ---
