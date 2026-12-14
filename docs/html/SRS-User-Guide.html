@@ -43605,14 +43605,17 @@ matrix units")"; OpenCL: "OpenCL has no access to the matrix units"</td>
 <td>Vulkan only: SRS's own FP16 kernel on the matrix units through the
 driver's cooperative matrices (<code>VK_KHR_cooperative_matrix</code>);
 FP16 in and out, FP32 sums, tiles of the shape the driver offers (the
-<strong>how it ran</strong> line names it), checked exactly. Not
-available with the reason when the driver lacks what it needs (for
-example "this Vulkan driver has no VK_KHR_cooperative_matrix, Vulkan's
-way to the matrix units", "the driver offers no FP16 matrix-unit shape
-(FP16 inputs, FP32 sums, 8 or 16 wide)"). ROCm / HIP: "SRS's own
-matrix-unit kernel is for Vulkan; this back end reaches the matrix units
-through hipBLASLt (the vendor-library matrix-unit row)" (CUDA:
-cuBLASLt); OpenCL: "OpenCL has no access to the matrix units". On
+<strong>how it ran</strong> line names it). The first result is checked
+against SRS's own sums (positions spread over the matrix, two whole rows
+and every position of one tile block), then every value of each timed
+result is compared with that first result; any difference is WRONG
+RESULT. Not available with the reason when the driver lacks what it
+needs (for example "this Vulkan driver has no VK_KHR_cooperative_matrix,
+Vulkan's way to the matrix units", "the driver offers no FP16
+matrix-unit shape (FP16 inputs, FP32 sums, 8 or 16 wide)"). ROCm / HIP:
+"SRS's own matrix-unit kernel is for Vulkan; this back end reaches the
+matrix units through hipBLASLt (the vendor-library matrix-unit row)"
+(CUDA: cuBLASLt); OpenCL: "OpenCL has no access to the matrix units". On
 lavapipe (Vulkan on the CPU) the matrix units are emulated, so the
 number says nothing about a card. SRS checked in RADV's machine code
 that this kernel runs on the matrix units (WMMA instructions) for a
@@ -53682,18 +53685,21 @@ column has that line. 4.2: a row "FP16 matrix multiply, own kernel,
 matrix units" (and the same row with large matrices) after the
 vendor-library matrix-unit row: on Vulkan SRS's own FP16 matrix multiply
 on the card's matrix units, through the driver's cooperative matrices
-(<code>VK_KHR_cooperative_matrix</code>), every result checked exactly;
-ROCm / HIP and CUDA say their way is hipBLASLt / cuBLASLt, OpenCL says
-it has no access; a Vulkan driver without a fitting shape says why and
-runs nothing. The history line gains <code>gemm16ownmx</code>.
-<code>--help</code> and the question before a run name the Vulkan row.
-CUDA that is really ZLUDA is labelled "CUDA (ZLUDA)" (3.0: on a PC
-without an NVIDIA graphics card only ZLUDA's <code>libcuda</code> /
-<code>libnvrtc</code> / <code>libcublas</code> are ever loaded, never
-NVIDIA's own; the same in <code>gpu-burn</code>, also for
-<code>--list</code> and the automatic back end choice); every OpenCL
-driver is its own column; a back end that is not installed shows "not
-installed" and a hint. It <strong>asks first</strong>;
+(<code>VK_KHR_cooperative_matrix</code>); the first result is checked
+against SRS's own sums (positions spread over the matrix, two whole
+rows, every position of one tile block), then every value of each timed
+result is compared with that first result, and any difference is WRONG
+RESULT; ROCm / HIP and CUDA say their way is hipBLASLt / cuBLASLt,
+OpenCL says it has no access; a Vulkan driver without a fitting shape
+says why and runs nothing. The history line gains
+<code>gemm16ownmx</code>. <code>--help</code> and the question before a
+run name the Vulkan row. CUDA that is really ZLUDA is labelled "CUDA
+(ZLUDA)" (3.0: on a PC without an NVIDIA graphics card only ZLUDA's
+<code>libcuda</code> / <code>libnvrtc</code> / <code>libcublas</code>
+are ever loaded, never NVIDIA's own; the same in <code>gpu-burn</code>,
+also for <code>--list</code> and the automatic back end choice); every
+OpenCL driver is its own column; a back end that is not installed shows
+"not installed" and a hint. It <strong>asks first</strong>;
 <code>--yes</code> (<code>-y</code>) starts at once; without a terminal
 and without <code>--yes</code> it does not start (exit code 2). HIP,
 CUDA and OpenCL start their runtimes only after that. Ctrl+C stops it.

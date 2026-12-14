@@ -16,7 +16,7 @@ the CPU.
 
 What was tested, and where. Everything below was built and tested with SRS's automated tests on Mesa's software Vulkan
 driver (lavapipe) and on a fake GPU runtime, with the real graphics card hidden from the tests. Lavapipe offers tiles of
-8 x 8 x 8 with subgroups of 8: there the new row runs and is checked exactly, also under the Khronos validation layer. The
+8 x 8 x 8 with subgroups of 8: there the new row runs and passes its checks, also under the Khronos validation layer. The
 16 x 16 x 16 path that a Radeon uses was checked offline only: Mesa's Radeon Vulkan driver (RADV) built the kernel for a
 Radeon RX 9070 XT (gfx1201) under Mesa's drm-shim, which stands in for the card, with no card used. RADV offers 16 x 16 x
 16 FP16 -> FP32 among its 20 shapes; SRS pinned the subgroup size to 32 and RADV built the kernel at 32; its final machine

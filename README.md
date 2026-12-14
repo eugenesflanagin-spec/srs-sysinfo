@@ -231,8 +231,10 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     doubling at a time and only while each piece of GPU work (with a 1.5x safety margin) stays under half a second and
     the memory is there.
     4.2: on Vulkan, SRS's own FP16 matrix multiply on the matrix units through the driver's cooperative matrices
-    (`VK_KHR_cooperative_matrix`), a row of its own, checked exactly; "not available" with the reason when the driver
-    cannot run it. Its machine code was checked for RADV on a Radeon RX 9070 XT only (offline, without the card).
+    (`VK_KHR_cooperative_matrix`), a row of its own: the first result is checked against SRS's own sums (spread-out
+    positions, two whole rows, every position of one tile block) and every timed result is compared with it, any
+    difference is WRONG RESULT; "not available" with the reason when the driver cannot run it. Its machine code was
+    checked for RADV on a Radeon RX 9070 XT only (offline, without the card).
   - **SRS Burner (GPU Tuning)** (2.6 read-only, 3.0 tool tab; Benchmarks & Stress page; `sysreport-search burner
     status`) - what each graphics card is set to right now (voltage offset, core clock offset, highest memory clock,
     power limit), the driver's ranges, live readings, **LACT**'s state and saved values, the state and limits of

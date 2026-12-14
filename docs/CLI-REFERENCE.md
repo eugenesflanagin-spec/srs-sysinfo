@@ -3015,8 +3015,9 @@ line says when the vendor library's own files have no matrix-unit kernels for th
 the files); the note on the 1024 size is shown only when no column has that line.
 4.2: a row "FP16 matrix multiply, own kernel, matrix units" (and the same row with large matrices) after the
 vendor-library matrix-unit row: on Vulkan SRS's own FP16 matrix multiply on the card's matrix units, through
-the driver's cooperative matrices (`VK_KHR_cooperative_matrix`), every result checked exactly; ROCm / HIP and
-CUDA say their way is hipBLASLt / cuBLASLt, OpenCL says it has no access; a Vulkan driver without a fitting
+the driver's cooperative matrices (`VK_KHR_cooperative_matrix`); the first result is checked against SRS's own
+sums (positions spread over the matrix, two whole rows, every position of one tile block), then every value of each
+timed result is compared with that first result, and any difference is WRONG RESULT; ROCm / HIP and CUDA say their way is hipBLASLt / cuBLASLt, OpenCL says it has no access; a Vulkan driver without a fitting
 shape says why and runs nothing. The history line gains `gemm16ownmx`. `--help` and the question before a run
 name the Vulkan row.
 CUDA that is really ZLUDA is labelled "CUDA (ZLUDA)" (3.0: on a PC without an NVIDIA graphics card only

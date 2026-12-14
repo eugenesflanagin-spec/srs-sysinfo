@@ -84,8 +84,9 @@ with the other parts' text, as 4.1 did. Update the last sentence after the real-
 
 ```xml
 <p>New in GPU Compute: an FP16 matrix multiply on the matrix units through Vulkan, SRS's own kernel through the
-driver's cooperative matrices (VK_KHR_cooperative_matrix), checked exactly. A driver that cannot run it shows "not
-available" with the reason, and nothing else runs under that name. Tested with automated tests on Mesa's software
-Vulkan driver; for a Radeon RX 9070 XT the kernel was built offline and uses the matrix units (WMMA), and the run on
-the real card is still to come. Other Vulkan drivers are not tested.</p>
+driver's cooperative matrices (VK_KHR_cooperative_matrix). The first result is checked against SRS's own sums at
+spread-out positions, two whole rows and every position of one tile block; every timed result must match it. A driver
+that cannot run it shows "not available" with the reason. Tested on Mesa's software Vulkan driver; for a Radeon RX
+9070 XT the kernel was built offline and uses the matrix units (WMMA); the run on the real card is still to come.
+Other Vulkan drivers are not tested.</p>
 ```
