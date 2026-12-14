@@ -893,8 +893,8 @@ static void slc_render(srs_out *o, void *cv)
     }
     so_kvf(o, "File system full at start", C_VALUE, "%.0f %% (%.0f of %.0f GB used, %.0f GB free)", x->r.plan.used_pct,
            x->r.plan.used_b / 1e9, x->r.plan.fs_b / 1e9, x->r.plan.free_b / 1e9);
-    {   /* whole seconds; a short real run that wrote something shows at least 1 s */
-        int ws = (int)ceil(x->secs - 1e-6);
+    {   /* whole seconds, rounded to the nearest; a short real run that wrote something shows at least 1 s */
+        int ws = (int)lround(x->secs);
         if (ws < 1 && x->written_b > 0) ws = 1;
         so_kvf(o, "Written", C_VALUE, "%.1f GB in %d s; SRS kept at least %.0f GB free", x->written_b / 1e9, ws, x->r.plan.margin_b / 1e9);
     }

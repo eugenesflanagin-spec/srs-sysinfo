@@ -7890,8 +7890,8 @@ The **Power & Cost** history (`~/.local/share/srs/power.db`) is not part of any 
 the PC was in use, so think before sharing an export of it. Nothing on that page goes online.
 
 Not masked: **IP addresses**, **Wi-Fi network names** and **folder paths**, which can hold your user
-name (for example environment values and the Folder line of the Storage results; only the Problems and
-errors item masks the user name, in its log lines). Look for them (or use Find) before you post. Or save only the items you need: `sysreport-search '-save=[processors][sensors]=for-forum.txt'`.
+name (for example in environment values and the Folder line of the Storage results). Look for them (or
+use Find) before you post. Or save only the items you need: `sysreport-search '-save=[processors][sensors]=for-forum.txt'`.
 
 ## 18. Troubleshooting
 

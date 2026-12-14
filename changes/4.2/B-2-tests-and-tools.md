@@ -104,8 +104,9 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   SRS's own kernel ("FP16 matrix multiply, own kernel, matrix units")".
 - **Vulkan's note under its column** (`gb_vulkan.note`, was empty): once a matrix-unit prep succeeded, "FP16 matrix units:
   SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in
-  subgroups of 8 (a software renderer: the matrix units are emulated on the CPU)" (lavapipe's numbers; the part in brackets,
-  `GB_OWNMX_NOTE_SW`, only on a software renderer), kept until the device is closed.
+  subgroups of 8 (a software renderer: the matrix units are emulated on the CPU)" (lavapipe's numbers; the part in brackets
+  is `GB_OWNMX_NOTE_SW` on a software renderer and `GB_OWNMX_NOTE_HW` on a graphics card: the driver decides, SRS cannot
+  tell on drivers other than RADV for gfx1201), kept until the device is closed.
 - **Test switch** `SRS_TEST_VK_MX_WRONG=1` (only with `SRS_TESTING=1`, on a software renderer, for the matrix-unit kernel):
   after the reference is read back it writes two FP16 infinities into the reference on the device, so every later
   comparison counts a difference. A wrong value must come out as wrong, never as a speed. `SRS_TEST_VK_MX_WRONG=ref`

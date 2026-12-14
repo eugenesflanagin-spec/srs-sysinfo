@@ -9,8 +9,10 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
   tile block), then every value of each timed result against that first one. A wrong one is WRONG RESULT, never a speed. The tiles have the shape the driver offers, and the
   **how it ran** line under the Vulkan column names it, for example "FP16 matrix units: SRS's own kernel through
   VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in subgroups of 8 (a
-  software renderer: the matrix units are emulated on the CPU)" on lavapipe; the part in brackets is added on a software
-  renderer only.
+  software renderer: the matrix units are emulated on the CPU)" on lavapipe. On a graphics card the part in brackets says
+  instead that the Vulkan driver decides how it runs them, that SRS checked RADV's machine code for a Radeon RX 9070 XT
+  (gfx1201) only, and that on other drivers and cards SRS cannot tell whether the driver uses the matrix units or
+  ordinary vector instructions (Fable review M-2).
 - **When the Vulkan driver cannot run it,** the cell says "not available" and the line under the column says why, for
   example "this Vulkan driver has no VK_KHR_cooperative_matrix, Vulkan's way to the matrix units" or "the driver offers no
   FP16 matrix-unit shape (FP16 inputs, FP32 sums, 8 or 16 wide)". Then nothing runs in that cell: no plain kernel is ever
