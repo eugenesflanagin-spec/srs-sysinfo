@@ -33,7 +33,7 @@ community. (SRS is an independent project, not affiliated with SIV or its author
 <section class="doc" id="user-guide">
 <h1 id="user-guide--srs-system-information---user-guide">SRS System Information -
 User Guide</h1>
-<p>Version 4.1.0. Package <code>srs-sysinfo</code>. Programs:
+<p>Version 4.2.0. Package <code>srs-sysinfo</code>. Programs:
 <code>srs-gui</code>, <code>sysreport-search</code>,
 <code>srs-root</code>, <code>srs-sysreport</code>, and the GPU service
 <code>/usr/lib/srs/srs-burnerd</code>.</p>
@@ -412,7 +412,7 @@ sudo make install-system DESTDIR= SYSPREFIX=/usr   # what the Arch package does<
 </tr>
 <tr>
 <td><code>make install-system DESTDIR=... SYSPREFIX=/usr</code></td>
-<td>Install programs, menu entries, icon, docs, systemd unit.</td>
+<td>Install programs, menu entries, icons, docs, systemd unit.</td>
 </tr>
 <tr>
 <td><code>make install</code></td>
@@ -736,7 +736,8 @@ things once, as root, and saves them as text files in your own folder
 without root.</p>
 <p><code>srs-root</code> is read-only. It runs: <code>dmidecode</code>,
 <code>decode-dimms</code>, <code>smartctl -x</code> and
-<code>nvme smart-log</code> for each disk, copies of
+<code>nvme smart-log</code> for each disk (4.2: also
+<code>nvme id-ctrl</code>, read only), copies of
 <code>/sys/firmware/acpi/tables</code>, <code>lspci -vvvnnxxx</code>,
 copies of <code>/proc/ioports</code> and <code>/proc/iomem</code>,
 <code>dmesg</code> (also <code>dmesg -r</code>, with each line's level,
@@ -901,6 +902,17 @@ status</td>
 details</td>
 <td><code>efi-systab.txt</code>, <code>esrt.txt</code></td>
 <td>Firmware</td>
+</tr>
+<tr>
+<td>(4.2) The NVMe <em>Identify Controller</em> data of each NVMe drive,
+from the read-only <code>nvme id-ctrl</code> command (needs
+<code>nvme-cli</code>). SRS uses only one number from it,
+<strong>HMPRE</strong>: whether the drive borrows some of the PC's RAM.
+The file also holds the drive's serial number: SRS reads only the
+<code>hmpre</code> line and never shows the file</td>
+<td><code>nvme-idctrl-&lt;dev&gt;.txt</code></td>
+<td>Storage Benchmark: the SLC cache size test's <strong>Drive memory
+(DRAM)</strong> line</td>
 </tr>
 </tbody>
 </table>
@@ -1451,6 +1463,12 @@ tool (<a href="#user-guide--8-the-menu">8</a>). Items open as classic panels.</t
 <tr>
 <td><strong>User Guide</strong> (F1) / <strong>About SRS</strong></td>
 <td>This guide; version, build and data files.</td>
+</tr>
+<tr>
+<td><strong>Report a Problem...</strong> (4.2, between the two)</td>
+<td>A short reminder of what helps, then GitHub's report forms in your
+web browser; SRS sends nothing (<a
+href="#user-guide--181-reporting-a-problem-42">18.1</a>).</td>
 </tr>
 <tr>
 <td><strong>Quit</strong> (Ctrl+Q)</td>
@@ -3677,12 +3695,15 @@ its home page (<a
 href="https://github.com/eugenesflanagin-spec/srs-sysinfo">https://github.com/eugenesflanagin-spec/srs-sysinfo</a>),
 and last the statement of origin, credit and disclaimer. In the main
 window: <strong>Menu -&gt; About SRS</strong>, or the first tab of the
-<strong>Tools</strong> page. The licence in plain words: SRS is free
-software; you may use, study, change and share it under the GNU General
-Public License version 3 or any later version (GPL-3.0-or-later), and it
-comes without any warranty. That is the licence from SRS 3.0 on; SRS 2.7
-and earlier releases were GPL-2.0-or-later. Three files of SRS's GPU
-service <code>srs-burnerd</code> (<code>srs_burnerd.c</code>,
+<strong>Tools</strong> page. The About tab and the classic About panel
+have a <strong>Report a Problem...</strong> button (4.2, <a
+href="#user-guide--181-reporting-a-problem-42">18.1</a>). The licence in plain
+words: SRS is free software; you may use, study, change and share it
+under the GNU General Public License version 3 or any later version
+(GPL-3.0-or-later), and it comes without any warranty. That is the
+licence from SRS 3.0 on; SRS 2.7 and earlier releases were
+GPL-2.0-or-later. Three files of SRS's GPU service
+<code>srs-burnerd</code> (<code>srs_burnerd.c</code>,
 <code>burnerd_req.c</code>, <code>burnerd_api.c</code>) are
 <strong>GPL-3.0-only</strong> - GPL version 3 only, not "or any later
 version" - because they are ported from PenguinBurner's daemon, whose
@@ -4070,6 +4091,10 @@ without asking and counts as agreeing; <code>burn</code>, (3.2)
 <code>cycle</code> and (4.0) <code>memtest</code> start at once and
 print the notice (<code>memtest</code> asks only when it has a warning,
 a Resume included, or another benchmark holds the lock).</li>
+<li><strong>The SLC cache size test (4.2, Storage)</strong> is a real
+write of tens of GB to one drive: a little SSD wear. It keeps max(10 %,
+20 GB) of the file system free, writes at most 512 GB, always asks first
+and leaves no file behind (<a href="#user-guide--912-storage">9.12</a>).</li>
 </ul>
 <p><strong>Tools as tabs (new main window, 2.3.1).</strong> On the
 <strong>Benchmarks &amp; Stress</strong> page every tool is a tab of its
@@ -4843,17 +4868,70 @@ saying so.</p>
 takes, for blocks from tiny to large. Small blocks fit in L1 and answer
 in about 1 ns; as the block grows past each cache, the time steps up:
 L2, L3, then RAM. The steps in the graph show you your cache sizes.
-Open: the <strong>Benchmarks &amp; Stress</strong> page -&gt;
-<strong>Latency...</strong>, or Menu -&gt; Benchmarks &amp; Stress -&gt;
-Latency... in the classic view. Controls: <strong>Largest block
-(MB)</strong> (1-4096, default 256), <strong>Run</strong> (asks first;
-one CPU thread and that much memory, about 3 seconds at the default),
-<strong>Stop</strong> (2.5: at the next block size; the sizes measured
-so far are shown). Command line: <code>sysreport-search latency</code>
-(asks first; <code>--yes</code> starts at once). Results: a table (block
-size, time in ns, level) and a curve. When live CPU settings are in
-effect (a CPU Tuning session holds changed CO values, PBO limits, boost,
-EPP or highest clocks), this report ends with a line saying so.</p>
+Since 4.2 it measures every block twice: once on ordinary 4 KiB memory
+pages and once on 2 MiB pages. Open: the <strong>Benchmarks &amp;
+Stress</strong> page -&gt; <strong>Latency...</strong>, or Menu -&gt;
+Benchmarks &amp; Stress -&gt; Latency... in the classic view. Controls:
+<strong>Largest block (MB)</strong> (1-4096, default 256),
+<strong>Run</strong> (asks first; one CPU thread and that much memory at
+a time, rounded up to whole 2 MiB; about 6 seconds at the default, twice
+the time before 4.2 because the walk runs twice), <strong>Stop</strong>
+(2.5: at the next block size, in either pass; the sizes measured so far
+are shown, and a block not measured on 2 MiB pages says "not run").
+Command line: <code>sysreport-search latency</code> (asks first;
+<code>--yes</code> starts at once). Results: a table (block size, time
+in ns on 4 KiB pages, time in ns on 2 MiB pages, level) and a graph with
+two lines (blue 4 KiB pages, orange 2 MiB pages). When live CPU settings
+are in effect (a CPU Tuning session holds changed CO values, PBO limits,
+boost, EPP or highest clocks), this report ends with a line saying
+so.</p>
+<p><strong>Why two page sizes (4.2).</strong> Programs use memory
+addresses, and the CPU must turn each one into the place in RAM where
+the data is. Linux hands out memory in pages, normally 4 KiB each, and
+the CPU keeps the newest page addresses in a small address cache, the
+<strong>TLB</strong> (translation lookaside buffer). The TLB has a small
+fast part and a bigger, slower one, together a few thousand pages. When
+a block spans more pages than the fast part holds, reads wait for the
+slower part; when a page is in neither, the CPU first looks its address
+up in the page tables in memory (a <strong>page walk</strong>). On 2 MiB
+pages one TLB entry covers 512 times as much memory, so far fewer
+look-ups are needed. Small pages have a second cost: the cache files
+data by its place in RAM, and 4 KiB pages lie scattered there, so some
+of them compete for the same spots in the cache and a block about the
+size of the cache may not all fit at once. A 2 MiB page is one unbroken
+piece, so this goes away too. The difference between the two columns is
+what the small pages cost.</p>
+<p><strong>TLB-bound (page walks).</strong> When a block larger than the
+L2 cache still fits in L3 but reads at least 1.3 times as long on 4 KiB
+pages as on 2 MiB pages (and at least 1 ns longer), the Level column
+says <code>L3, TLB-bound (page walks)</code>, and a note below the table
+explains it. The cache is not slow: the extra time comes from the small
+pages (the address look-ups, and scattered pages that do not all fit in
+the cache at once). Blocks in L3 show it most: they span many pages, and
+near the cache's size the scattered pages crowd each other out. Blocks
+that fit in L1 or L2 get no label, even when the two columns differ: in
+so small a block the scattered pages can matter as much as the TLB, so
+those rows just show both columns. SRS says this only when at least 90 %
+of the 2 MiB pass's memory really was on 2 MiB pages.</p>
+<p><strong>When the 2 MiB column cannot help.</strong> Linux gives out 2
+MiB pages (<em>transparent huge pages</em>) only when they are switched
+on and whole free 2 MiB blocks of memory are there. A note under the
+table says how many 2 MiB blocks of the test's memory were huge pages
+(from <code>/proc/self/smaps</code>). When transparent huge pages are
+switched off (<code>enabled=never</code>), the 2 MiB column says "not
+run". When fewer than 90 % were huge pages, a note says that the 2 MiB
+column ran partly or wholly on 4 KiB pages too, and no block is called
+TLB-bound. When few were huge, it also gives the likely reason in the
+same words as OS Latency (<a href="#user-guide--913-os-latency">9.13</a>), for
+example "Few 2 MiB blocks were truly free". That is how memory is laid
+out at that moment, not a fault. SRS only reads these settings and
+changes none.</p>
+<p><strong>Numbers changed in 4.2.</strong> The 4 KiB column is now
+always measured on 4 KiB pages. Before 4.2 the one column could already
+use 2 MiB pages when transparent huge pages were set to
+<code>always</code>, so on such a PC older results for large blocks are
+closer to the new 2 MiB column, and the new 4 KiB column can be higher
+than before.</p>
 <p>For the <strong>bandwidth</strong> of the RAM and the caches, see <a
 href="#user-guide--911-cache--memory">9.11 Cache &amp; Memory</a>. The newer
 benchmarks - SRS Pi, Crypto, Prime Sieve, the Benchmark History, Cache
@@ -5106,13 +5184,157 @@ number), <strong>Test file</strong> (256 MB, 1 GB, 4 GB, 16 GB),
 <strong>Seconds per test</strong> (1-60, default 5), <strong>Standard /
 Light</strong> (Light uses at most 4 threads), <strong>Allow USB
 drives</strong> (off by default), <strong>Run</strong> (asks first),
-<strong>Stop</strong>. When live CPU settings are in effect (a CPU
-Tuning session holds changed CO values, PBO limits, boost, EPP or
-highest clocks), this report ends with a line saying so.</p>
+<strong>Stop</strong>, and (4.2, at the start of the second row)
+<strong>Test</strong>: <strong>Read / write speed</strong> (the default)
+or <strong>SLC cache size (one long write)</strong> (below). With SLC
+cache size chosen, <strong>Test file</strong>, <strong>Seconds per
+test</strong> and <strong>Standard / Light</strong> grey out (they
+belong to the speed test), and the page shows the last result of the
+chosen test. When live CPU settings are in effect (a CPU Tuning session
+holds changed CO values, PBO limits, boost, EPP or highest clocks), this
+report ends with a line saying so.</p>
 <p>Folders in RAM (<code>/tmp</code> on many systems is RAM, not a
 drive), on the network or on FUSE are refused, as is a drive with too
 little free space. Drive health (SMART) is on the
 <strong>Storage</strong> page.</p>
+<p><strong>SLC cache size (4.2).</strong> Most SSDs first write into a
+fast part of their flash used as SLC (one bit per cell: the <em>SLC
+cache</em>), then slow down to the speed they can write straight to the
+flash. This test finds how much the drive writes at full speed before it
+slows down. In the window: <strong>Test</strong> -&gt; <strong>SLC cache
+size (one long write)</strong>, then <strong>Run</strong> (it asks
+first). Command line:
+<code>sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]</code>
+(while it runs, the command line prints a progress line such as
+<code>SLC cache test: 42.0 GB written, 1850 MB/s now</code> to stderr
+about every 10 s; the report itself goes to stdout as usual). It writes
+one long new file in the folder, 1 MiB at a time with 8 requests in
+flight, records the speed every second, and stops by itself once the
+speed has stayed <strong>below 60 % of the cache speed for 15 s</strong>
+in a row (the cache speed is the best 5-second average so far; each
+second is judged on the average of the last 3 seconds). The data is
+random (a new seed every run, and each 4 KiB piece carries its own place
+in the file), so the drive cannot compress it.</p>
+<p>The safety rules, each checked by the run itself and not only by the
+question:</p>
+<ul>
+<li>It keeps <strong>max(10 % of the file system's size, 20 GB)
+free</strong>. It writes at most the free space minus that margin, never
+more than <strong>512 GB</strong>, and never more than
+<code>--slc-max-gb N</code> (4-512) when you give it. With less than 4
+GB to write it does not start and says how much free space it
+needs.</li>
+<li>Free space is read again <strong>every second</strong>, and the most
+it may still write is worked out again from it. If another program fills
+the drive at the same time, the test writes only up to the margin: it
+ends with "the most SRS may write here" (and the GB it wrote) when it
+cannot write more without going below the margin, and with "free space
+fell to ..." when free space is already below the margin.</li>
+<li>The file is new and is unlinked at once: it has <strong>no name
+while the test runs</strong>, and its space comes back at the end - also
+after a crash or a kill (Ctrl+C on the command line ends the run at once
+and saves no result). Your files are never opened.</li>
+<li><strong>Stop</strong> is in the window only (the command line has
+none). It ends the run in a moment (the drive first finishes the writes
+already sent): the result so far is shown and saved, "Stopped because"
+says "you pressed Stop", the history line is marked
+<code> STOPPED</code> (then the drive memory part), and the file's space
+comes back at once. The status line says "Stopped - the result so far is
+shown" (the other endings are "Finished", "Finished with an error:
+<why>" and "Not started: <why>"). Closing the Storage tab, switching
+tabs or quitting SRS while it runs first asks: <strong>Keep
+running</strong> (the default) or <strong>Stop it</strong>. Stop it
+stops the run the same way as Stop; when you were quitting SRS, the
+space comes back but the result may not be saved.</li>
+<li><strong>Direct I/O (O_DIRECT) is required</strong>: a file system
+that refuses it is refused, with no buffered fallback. On
+<strong>btrfs</strong> the file must take the <strong>NOCOW</strong>
+flag (the same as <code>chattr +C</code>) or the test is refused,
+because btrfs compression or copy-on-write would fake the result.</li>
+<li>The speed test's refusals apply too: folders in RAM, on the network,
+on FUSE or read only; USB drives only with <code>--allow-usb</code>. A
+hard disk gets a warning (it has no SLC cache, so expect no drop), a USB
+drive a warning that some USB enclosures drop off under heavy load, and
+a USB hard disk both.</li>
+<li>It <strong>always asks first</strong> (No is the default): the
+question names the folder, the drive, the most it writes and the free
+space it keeps. <code>--yes</code> starts at once.</li>
+<li>It is a real write load: tens of GB written once mean a little SSD
+wear. Let the drive rest a few minutes afterwards; it moves the data out
+of its cache in the background.</li>
+</ul>
+<p><strong>The report.</strong> <strong>Today's cache size</strong>:
+"about N GB written before the speed dropped (at X % full)", or "no drop
+found in N GB written" when the speed never dropped (then no size is
+shown). <strong>Speed in the cache</strong> and <strong>Speed after
+it</strong> (writing straight to the flash) in MB/s. <strong>File system
+full at start</strong> (percent, used, size and free GB).
+<strong>Written</strong> (GB and seconds, and the free space SRS kept).
+<strong>Stopped because</strong>: the speed stayed below 60 % of the
+cache speed for 15 s; the most SRS may write here (with the GB written);
+free space fell below the margin; you pressed Stop (in the window); an
+I/O error (with an <strong>Error</strong> line); or the longest run SRS
+records (2 hours). <strong>Drives under this folder</strong> appears
+when the file system spans two or more drives (for example a btrfs file
+system on two SSDs): it names their models and kernel names (never a
+serial number), because the file system spreads its writes over all of
+them and the result may mix them. Then the drive, <strong>Drive memory
+(DRAM)</strong>, connection, folder, the test file, the drive
+temperature (before and the highest), a <strong>Written | Speed</strong>
+table (every 5 s, or more for long runs, plus the second the speed
+dropped) and a note. A dynamic SLC cache <strong>shrinks as the drive
+fills</strong>, so the size is <strong>today's size</strong> at this
+fill level, not a fixed figure of the drive. A drop can also come from
+heat - compare the highest temperature. A run that ends early (free
+space, Stop, an I/O error) shows what was measured so far. A second in
+which SRS itself waited (to keep the free-space margin) is not counted
+as a speed sample. Exit code: 0 when it ran to its end (the drop, the
+most it may write, the free-space margin or the 2-hour limit), 1 on an
+I/O error (the result so far is shown), 2 when it did not start (the
+message says why).</p>
+<p><strong>Drive memory (DRAM).</strong> An SSD keeps a map of where its
+data sits, and it works fastest when that map is in a small RAM chip on
+the drive itself (its <em>DRAM</em>). A <em>DRAM-less</em> NVMe drive
+has no such chip and borrows a small part of the PC's RAM instead (the
+<em>Host Memory Buffer</em>, HMB). The NVMe drive says how much it wants
+in a number called <strong>HMPRE</strong>, in 4 KiB units: HMPRE 16384
+means 64 MiB. <strong>HMPRE = 0</strong>: the line says "doesn't use
+system memory as a cache (HMB); likely has its own DRAM" (such a drive
+almost always has a DRAM chip, but it does not say so directly).
+<strong>HMPRE above 0</strong>: "DRAM-less: borrows N MiB of the PC's
+RAM". DRAM-less drives are often slower once their cache is full, so the
+line helps to read the result; it is not a fault. SRS gets HMPRE only
+from the <strong>Run as root</strong> cache, file
+<code>nvme-idctrl-&lt;dev&gt;.txt</code> (the read-only
+<code>nvme id-ctrl</code> command; install <code>nvme-cli</code>), and
+reads only its <code>hmpre</code> line: the file also holds the drive's
+serial number, which SRS never shows or saves. With no such file the
+line falls back to the kernel log ("the kernel gave it N MiB", from
+<code>dmesg.txt</code> in the same cache), and without that it says
+"unknown (needs root ...)": if your cache is from before 4.2, run
+<strong>Run as root</strong> once more. A drive that is not NVMe says
+"not checked (only NVMe drives report it)". When the file system spans
+two or more drives, there is one line per drive, starting with its
+kernel name. The question before the test shows the same line
+(<strong>Drive memory:</strong>). Nothing is run for it and nothing is
+written to the drive.</p>
+<p>The result is saved to
+<code>~/.cache/srs/bench-storage-slc.txt</code> (the speed test's result
+stays as it was), and the <strong>Storage Benchmark</strong> item shows
+the last speed result and then the last SLC result. The <a
+href="#user-guide--910-benchmark-history">Benchmark History</a> gets one line with
+the test <code>storage-slc</code>: settings
+<code>drive=... fs=... full=N% max=NGB</code> (plus
+<code>devices=N</code> for more than one drive) and the result
+<code>cache N GB, A -&gt; B MB/s</code> or
+<code>no drop in N GB, A MB/s</code>, then <code> ERROR</code>,
+<code> LOW SPACE</code> or <code> STOPPED</code> when the run ended that
+way, then the drive's memory: <code>, DRAM yes</code>,
+<code>, DRAM no (HMB 64 MiB)</code>, <code>, DRAM unknown</code> or
+<code>, DRAM not checked</code>. SRS's automated tests use a made-up
+speed trace that writes nothing, plus - only when the tester asks for it
+- one real write of 64 MB; a full run on a real drive is never part of
+them.</p>
 <h3 id="user-guide--913-os-latency">9.13 OS Latency</h3>
 <p><strong>In plain words:</strong> how quickly the operating system
 answers a program: how long a basic request to the kernel takes (a
@@ -5151,6 +5373,36 @@ not in the result). Typical values on a current desktop: a system call
 the 1 ms tick run about 50 µs late, which is Linux's default timer
 slack. Hundreds of µs or missed ticks point to deep power-saving states,
 heavy background work or a busy scheduler.</p>
+<p><strong>The 2 MiB huge-page row (4.2).</strong> The row "Page fault,
+2 MiB huge page" asks Linux for huge pages (blocks of 2 MiB instead of 4
+KiB) and says in its detail how many it got. When transparent huge pages
+are on, four lines below the table explain the number, in plain words.
+<strong>Huge pages (2 MiB row)</strong> shows the two settings:
+<code>enabled</code> (who may get huge pages) and <code>defrag</code>
+(what Linux does when no free block is ready: <code>always</code> =
+every program waits while Linux makes one, <code>madvise</code> = only
+programs that asked wait, <code>defer+madvise</code> = those wait and
+others get small pages first, <code>defer</code> = nobody waits).
+<strong>Free memory at the row's start</strong> shows MemFree (memory
+nothing uses) and MemAvailable (which also counts file cache that Linux
+can drop); that is why MemAvailable is often far larger than the room
+for huge pages. <strong>Free 2 MiB blocks then</strong> counts the whole
+free blocks from <code>/proc/buddyinfo</code> (Linux keeps free memory
+in blocks of different sizes); a huge page needs one of them.
+<strong>Huge-page faults in the row</strong> shows how much
+<code>thp_fault_alloc</code> (huge page given) and
+<code>thp_fault_fallback</code> (small pages given instead) grew while
+the row ran; Linux counts these for the whole PC, so other programs can
+be in the numbers. When fewer than a quarter of the pages were huge, one
+sentence says the likely reason, for example "Few 2 MiB blocks were
+truly free". That is how memory is laid out at that moment, not a fault
+of the PC. When the worst time of the row is 2 ms or more and
+<code>defrag</code> is <code>always</code>, <code>madvise</code> or
+<code>defer+madvise</code>, a <strong>Hint</strong> line says that Linux
+was making a block free before it handed it out, and which
+<code>defrag</code> setting causes the wait. SRS only reads these
+settings and changes none. The Benchmark History line shows the row as
+<code>2M fault &lt;median&gt; (&lt;got&gt;/&lt;tried&gt; huge)</code>.</p>
 <p><strong>Safety:</strong> it only reads system settings - no root, and
 no scheduler, priority or timer change. The file test works in its own
 temporary folder in <code>~/.cache/srs</code>, which is removed at the
@@ -14429,13 +14681,14 @@ href="#user-guide--10-options">10</a>); delete it to show those items again.</td
 <td><code>~/.cache/srs/root/</code></td>
 <td>Root-only data from <code>srs-root</code>
 (<code>dmidecode.txt</code>, <code>spd.txt</code>,
-<code>smart-*.txt</code>, <code>nvme-*.txt</code>,
-<code>acpi-tables/</code>, <code>pci-all.txt</code>,
-<code>ioports.txt</code>, <code>iomem.txt</code>,
-<code>dmesg.txt</code>, <code>dmesg-raw.txt</code> (3.1, with levels),
-<code>msrs.txt</code>, <code>collected.txt</code>; since 2.4
-<code>umc.txt</code>, <code>intel-imc.txt</code>, <code>aod.bin</code> /
-<code>aod.txt</code>, <code>ebda.txt</code> / <code>ebda.bin</code>,
+<code>smart-*.txt</code>, <code>nvme-*.txt</code> (4.2:
+<code>nvme-idctrl-&lt;dev&gt;.txt</code>), <code>acpi-tables/</code>,
+<code>pci-all.txt</code>, <code>ioports.txt</code>,
+<code>iomem.txt</code>, <code>dmesg.txt</code>,
+<code>dmesg-raw.txt</code> (3.1, with levels), <code>msrs.txt</code>,
+<code>collected.txt</code>; since 2.4 <code>umc.txt</code>,
+<code>intel-imc.txt</code>, <code>aod.bin</code> / <code>aod.txt</code>,
+<code>ebda.txt</code> / <code>ebda.bin</code>,
 <code>vbios-&lt;pci&gt;.bin</code>, <code>gpio.txt</code>,
 <code>efi-systab.txt</code>, <code>esrt.txt</code>, and since 3.0
 <code>dri-debugfs.txt</code>, with the opt-ins <code>pmic-*.txt</code>
@@ -14589,21 +14842,23 @@ offered for unloading. Removed by <code>--ec-sys unload</code>.</td>
 <tr>
 <td><code>~/.cache/srs/bench-pi.txt</code>,
 <code>bench-crypto.txt</code>, <code>bench-prime.txt</code>,
-<code>bench-cachemem.txt</code>, <code>bench-storage.txt</code>,
-<code>bench-os-latency.txt</code>, <code>bench-compute.txt</code>,
-<code>bench-work.txt</code>, <code>bench-net.txt</code>,
-<code>bench-gpu.txt</code>, <code>bench-gpuburn.txt</code>,
-<code>bench-gpucompare.txt</code></td>
+<code>bench-cachemem.txt</code>, <code>bench-storage.txt</code>, (4.2)
+<code>bench-storage-slc.txt</code>, <code>bench-os-latency.txt</code>,
+<code>bench-compute.txt</code>, <code>bench-work.txt</code>,
+<code>bench-net.txt</code>, <code>bench-gpu.txt</code>,
+<code>bench-gpuburn.txt</code>, <code>bench-gpucompare.txt</code></td>
 <td>The last result of SRS Pi, Crypto, Prime Sieve, Cache &amp; Memory,
-Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark,
-GPU Burnin and GPU Compute comparison.</td>
+Storage (speed, and the SLC cache size), OS Latency, CPU Compute,
+Everyday Work, Network, GPU Benchmark, GPU Burnin and GPU Compute
+comparison.</td>
 </tr>
 <tr>
 <td><code>~/.cache/srs/bench-history.tsv</code></td>
 <td>One line per run of SRS Pi, Crypto, Prime Sieve, Cache &amp; Memory,
-Storage, OS Latency, CPU Compute, Network, GPU Benchmark, GPU Burnin and
-GPU Compute comparison, and one per test group of Everyday Work (time,
-test, settings, result, build).</td>
+Storage (test <code>storage</code>; the SLC cache size test is
+<code>storage-slc</code>), OS Latency, CPU Compute, Network, GPU
+Benchmark, GPU Burnin and GPU Compute comparison, and one per test group
+of Everyday Work (time, test, settings, result, build).</td>
 </tr>
 <tr>
 <td><code>~/sysreports/sysreport-*/</code></td>
@@ -14628,8 +14883,26 @@ this guide as <code>SRS-User-Guide.pdf</code>,
 <code>images/</code>).</td>
 </tr>
 <tr>
+<td><code>/usr/share/applications/srs-gui.desktop</code>,
+<code>srs-benchmark.desktop</code>, <code>srs-burnin.desktop</code>,
+<code>srs-sysreport.desktop</code></td>
+<td>The menu entries <strong>SRS System Information</strong>,
+<strong>SRS Benchmark</strong>, <strong>SRS Stress &amp; Burnin</strong>
+and <strong>SRS Full System Report</strong>. Their icons are named
+<code>srs</code>, <code>srs-benchmark</code>, <code>srs-burnin</code>
+and <code>srs-sysreport</code> (4.2), so an icon theme can draw each one
+differently.</td>
+</tr>
+<tr>
 <td><code>/usr/share/applications/srs-user-guide.desktop</code></td>
 <td>The <strong>SRS User Guide (PDF)</strong> menu entry.</td>
+</tr>
+<tr>
+<td><code>/usr/share/icons/hicolor/256x256/apps/srs.png</code></td>
+<td>SRS's icon. <code>srs-benchmark.png</code>,
+<code>srs-burnin.png</code> and <code>srs-sysreport.png</code> next to
+it are links to it (4.2): the same picture, unless your icon theme has
+its own.</td>
 </tr>
 <tr>
 <td><code>~/.local/share/srs/power.db</code>,
@@ -15681,8 +15954,93 @@ are built in.</td>
 <td>That driver (often Mesa's Rusticl) has no double precision. Normal;
 another OpenCL driver (for example ROCm's) may have it.</td>
 </tr>
+<tr>
+<td>Something here did not help</td>
+<td>Please report it: <a
+href="#user-guide--181-reporting-a-problem-42">18.1</a>.</td>
+</tr>
 </tbody>
 </table>
+<h3 id="user-guide--181-reporting-a-problem-42">18.1 Reporting a problem (4.2)</h3>
+<p><strong>In plain words:</strong> if SRS crashes, does something the
+guide does not describe, or shows a wrong value for your hardware,
+please tell the author on GitHub. SRS shows you the way; it never sends
+anything by itself.</p>
+<p><strong>How:</strong> <strong>Menu -&gt; Report a Problem...</strong>
+(between User Guide and About SRS), or the <strong>Report a
+Problem...</strong> button on the About tab (Tools page) or on the
+classic About panel. A short window comes first:</p>
+<ul>
+<li>It says what opens: the page on GitHub where you choose a form -
+<strong>Bug report</strong>, <strong>My hardware shows something
+wrong</strong>, or <strong>Suggest an explanation</strong> (for a line
+on Problems and errors). Sending a form needs a free GitHub
+account.</li>
+<li>It says what the form asks for: your <strong>SRS version</strong>,
+and if you can, a <strong>saved report</strong>: <strong>Menu -&gt; Save
+Report</strong> with <strong>Options -&gt; Redact</strong> on (the
+default) hides serial numbers, MAC addresses and your PC's name. IP
+addresses and Wi-Fi names are not hidden, so check the file before you
+post it (<a href="#user-guide--17-privacy-before-you-share-a-report">17</a>).</li>
+<li>It shows your version line
+(<code>sysreport-search 4.2.0 (...)</code>, the first line of
+<code>sysreport-search --version</code>). <strong>Copy version</strong>
+puts it on the clipboard (the window stays open), ready for the form's
+"SRS version" box.</li>
+<li><strong>Open the report form</strong> opens <a
+href="https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose">https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose</a>
+in your web browser. <strong>Cancel</strong> opens nothing.</li>
+</ul>
+<p><strong>Which report to add:</strong></p>
+<table>
+<thead>
+<tr>
+<th>Form</th>
+<th>Report</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Bug report</td>
+<td>Optional, the default items</td>
+<td><strong>Menu -&gt; Save Report...</strong> (Ctrl+S), or
+<code>sysreport-search -save=srs-report.txt</code>. Paste it into "Saved
+SRS report (redacted)"; if it is too long for that box, drag the file
+into "What happened?".</td>
+</tr>
+<tr>
+<td>My hardware shows something wrong</td>
+<td>Required, every item</td>
+<td><strong>Menu -&gt; Save All Items...</strong>, or
+<code>sysreport-search '-save=[all]' --redact &gt; srs-report.txt</code>
+(the quotes matter in zsh and fish). Drag the file into "Saved SRS
+report (redacted)". Use <strong>Menu -&gt; Run as root
+(srs-root)...</strong> first for the values that need root.</td>
+</tr>
+<tr>
+<td>Suggest an explanation</td>
+<td>Not needed</td>
+<td>On Problems and errors, <strong>Copy for a bug report</strong>
+copies the line with identifiers removed (<a
+href="#user-guide--617-problems-and-errors-31">6.17</a>).</td>
+</tr>
+</tbody>
+</table>
+<p><strong>From the command line:</strong>
+<code>sysreport-search --report-issue</code> prints the same: the
+address, your version line and the command that saves a redacted report.
+It only prints; it opens and sends nothing.</p>
+<p><strong>What SRS never does:</strong> it sends no report, adds
+nothing about your PC to the address, and has no telemetry. Only what
+you type or paste into the form leaves your PC, when you press the
+form's own Submit button.</p>
+<p><strong>Options:</strong> none. If the browser does not open (no
+<code>xdg-open</code> on the PC), SRS says so and shows the address to
+copy.</p>
+<p><strong>Words used:</strong> <em>issue</em> - GitHub's name for a
+report; <em>redact</em> - hide identifiers by replacing them with
+<code>XXXX</code>.</p>
 <h2 id="user-guide--19-uninstall">19. Uninstall</h2>
 <ul>
 <li><strong>Arch:</strong> <code>sudo pacman -R srs-sysinfo</code></li>
@@ -20949,8 +21307,13 @@ It never runs the test by itself.</p>
 memory access - every CPU sees the same latency)".</li>
 <li><strong>Last Latency run</strong> - when the shown run was made (the
 file's date and time), then its table of <strong>Block</strong> size,
-<strong>Latency</strong> in nanoseconds and the cache
-<strong>Level</strong> that block size fits in.</li>
+the time in nanoseconds on <strong>4 KiB pages</strong> and on <strong>2
+MiB pages</strong> (4.2; "not run" when that pass did not run) and the
+cache <strong>Level</strong> that block size fits in (with ", TLB-bound
+(page walks)" when small pages made a block larger than the L2 cache
+much slower), and the notes under it: how many 2 MiB blocks were huge
+pages, what TLB-bound means, and the cache sizes. A run from before 4.2
+shows its one <strong>Latency</strong> column.</li>
 <li>If no test has been run yet: <strong>Memory latency</strong> "Not
 measured yet - press Run above" (Classic View: Benchmarks &amp; Stress
 &gt; Memory Latency).</li>
@@ -41426,7 +41789,11 @@ href="#sections-tools--cpu-ipi-delay">CPU IPI Delay</a>.</p>
 <p><strong>In plain words.</strong> It measures how long the CPU waits
 for one piece of data, using blocks of memory that get bigger and
 bigger. Small blocks fit in the fast caches. Big blocks have to come
-from RAM. The jumps in the result show where each cache ends.</p>
+from RAM. The jumps in the result show where each cache ends. Since 4.2
+every block is measured twice: on ordinary 4 KiB memory pages and on 2
+MiB pages. The difference shows what small pages cost: the CPU's address
+look-ups (the TLB, see below) and scattered pages that do not all fit in
+the cache.</p>
 <p><strong>What you see.</strong></p>
 <table>
 <thead>
@@ -41445,32 +41812,80 @@ line).</td>
 <td>Each size lands in a different cache level.</td>
 </tr>
 <tr>
-<td>Latency</td>
-<td>Average time for one load, in nanoseconds. Best of 5 passes of 2
-million loads.</td>
-<td>Lower is faster.</td>
+<td>4 KiB pages</td>
+<td>Average time for one load on ordinary 4 KiB memory pages, in
+nanoseconds. Best of 5 passes of 2 million loads. Since 4.2 always 4 KiB
+pages (SRS asks Linux not to use huge pages here).</td>
+<td>Lower is faster. 4 KiB is the ordinary page size.</td>
+</tr>
+<tr>
+<td>2 MiB pages</td>
+<td>The same blocks on 2 MiB pages (transparent huge pages), measured
+after the 4 KiB pass. "not run" when transparent huge pages are switched
+off, when SRS could not read whether they are on, when SRS could not get
+the memory for this pass, or for blocks a Stop left out.</td>
+<td>The gap to the 4 KiB column is what the small pages cost.</td>
 </tr>
 <tr>
 <td>Level</td>
 <td>L1, L2, L3 or DRAM - a rough label for where a block of that size
-usually lives.</td>
+usually lives. With ", TLB-bound (page walks)" added ("L3, TLB-bound
+(page walks)") when the block is larger than the L2 cache, fits in L3
+and is much slower on 4 KiB pages (rule below).</td>
 <td>Helps you read the table.</td>
 </tr>
 </tbody>
 </table>
+<p>Notes under the table, in this order:</p>
+<ul>
+<li><strong>2 MiB pages: H of B 2 MiB blocks of the X buffer were huge
+pages</strong> (AnonHugePages in <code>/proc/self/smaps</code>). Or "not
+run", with the reason: transparent huge pages switched off
+(<code>enabled=never</code>; SRS changes no setting), the setting could
+not be read, SRS could not get the memory for the 2 MiB pass, or the run
+was stopped first. When the pass ran but <code>/proc/self/smaps</code>
+could not be read, the note says SRS could not tell how much was on huge
+pages, and no block is called TLB-bound.</li>
+<li>When fewer than 90 % were huge pages: the 2 MiB column ran partly or
+wholly on 4 KiB pages too, and no block is called TLB-bound. When fewer
+than a quarter were, the likely reason follows, in the same words as <a
+href="#sections-tools--os-latency-benchmark">OS Latency</a> (for example "Few 2 MiB
+blocks were truly free").</li>
+<li>When a block is TLB-bound: what that means - the block is larger
+than the L2 cache and fits in L3, but on 4 KiB pages the CPU must look
+up many page addresses it cannot all keep in its address cache (the
+TLB), and the scattered small pages may not all fit in the cache at
+once; on 2 MiB pages both go away. The extra time comes from the small
+pages, not a slow cache.</li>
+<li>The cache sizes used for the Level column (below).</li>
+</ul>
+<p><strong>The TLB-bound rule.</strong> A block is TLB-bound when it is
+larger than the L2 cache and fits in L3, at least 90 % of the 2 MiB
+pass's memory was on huge pages, the 4 KiB time is at least 1.3 times
+the 2 MiB time, and at least 1.0 ns longer. Blocks that fit in L1 or L2
+get no label, whatever the two columns say: in so small a block the
+scattered 4 KiB pages crowding each other in the cache can matter as
+much as the TLB, so those rows just show both columns. When SRS cannot
+read the L2 size, no block is labelled. A block in RAM (DRAM) is never
+labelled: there, page walks and RAM waits mix. The label names the TLB
+because that is the usual cause; for a block about the size of the
+cache, part of the gap can also be scattered 4 KiB pages crowding each
+other in the cache.</p>
 <p>The last line names the cache sizes used for the Level column, read
 from <code>/sys/devices/system/cpu/cpu0/cache</code> (for example "L1d
 32KB, L2 1MB, L3 96MB"): a block is labelled with the smallest cache it
 fits in, and DRAM above the last level. Labels are indicative; the jumps
-in the Latency column are the real boundaries (compare <a
+in the latency columns are the real boundaries (compare <a
 href="#sections-processors--cache-levels">Cache Levels</a>, <code>cache</code>).
 If never run, the item shows <code>Status Not run yet</code> and
 <code>Command line srs-gui latency [--max MB]</code>.</p>
 <p>The GUI window (Menu -&gt; Benchmarks &amp; Stress -&gt; Latency...)
 has a "Largest block (MB)" box, a Run button (it asks first: one CPU
-thread and that much memory, about 3 seconds at 256 MB;
+thread and that much memory at a time, rounded up to whole 2 MiB; about
+6 seconds at 256 MB, because the walk runs twice;
 <code>sysreport-search latency</code> asks the same, <code>--yes</code>
-starts at once) and a line graph of latency against block size.</p>
+starts at once) and a line graph of latency against block size: blue for
+4 KiB pages, orange for 2 MiB pages.</p>
 <p><strong>Healthy / typical values.</strong> On the author's 7800X3D
 (L1 data 32K, L2 1024K, L3 96 MB "3D V-Cache"), run up to 64MB:</p>
 <ul>
@@ -41484,6 +41899,11 @@ DDR5 system that is around 60-90 ns.</li>
 </ul>
 <p>Small blocks can jump around a little (8KB was 3.74 ns in the same
 run). That is timing noise: the whole 4-32 KB range is still L1.</p>
+<p>These figures are from a run before 4.2, which had one column. When
+transparent huge pages are set to <code>always</code>, that one column
+could already use 2 MiB pages, so such older figures compare best with
+the 2 MiB pages column; the 4 KiB pages column can be higher for the
+larger blocks.</p>
 <p><strong>Unusual values and what they suggest.</strong></p>
 <ul>
 <li>The L2 to L3 step happens at a smaller block than your L2 size:
@@ -41495,19 +41915,45 @@ memory clock on AM5).</li>
 <li>L3 latency much higher than expected on a multi-die CPU: on most
 Ryzen chips each CCD has its own L3. A block bigger than one CCD's L3
 goes to DRAM, not to the other die's cache.</li>
+<li>A Level cell says <strong>TLB-bound (page walks)</strong>: that
+block is larger than the L2 cache and fits in L3, but on 4 KiB pages it
+is much slower than on 2 MiB pages. The cache is not slow; the time goes
+on the small pages (address look-ups, and scattered pages that do not
+all fit in the cache). Programs on huge pages (some databases and
+virtual machines ask for them; with transparent huge pages set to
+<code>always</code>, any program can get them) avoid most of it.</li>
+<li>The note says few 2 MiB blocks were huge pages: free memory was in
+small pieces at that moment (see its reason). Not a fault. The 2 MiB
+column then shows little or no gain.</li>
 </ul>
 <p><strong>Where Linux gets it.</strong> Built-in "pointer chase": a
 buffer is filled with links in random order, and each load needs the
 address from the load before. That defeats prefetching, so every step
 pays the full delay. Lines are 64 bytes. A 200 ms busy spin first brings
-the core to full clock. Stored in
+the core to full clock. Since 4.2 the walk runs twice, one buffer at a
+time, on whole 2 MiB blocks of memory: first with
+<code>madvise(MADV_NOHUGEPAGE)</code> (4 KiB pages only); after that
+buffer is freed, with <code>madvise(MADV_HUGEPAGE)</code>, and one byte
+of every 2 MiB block is written first so each gets its page. How much of
+it got 2 MiB pages comes from <code>AnonHugePages</code> in
+<code>/proc/self/smaps</code>; the settings and the free 2 MiB blocks
+come from <code>/sys/kernel/mm/transparent_hugepage/</code> and
+<code>/proc/buddyinfo</code>. SRS only reads these settings. Stored in
 <code>~/.cache/srs/bench-latency.txt</code>.</p>
 <p><strong>Background.</strong> A cache level is a small, fast memory
 between the core and RAM. L1 is the smallest and fastest (tens of KB per
 core), L2 is bigger (about 1-2 MB per core), and L3 is shared by many
 cores (tens of MB). Data the CPU uses often stays close. Latency
 (waiting time) matters most for programs that jump around in memory,
-such as games and databases.</p>
+such as games and databases. Every read also needs its page's address in
+RAM. The CPU keeps recent ones in the TLB (translation lookaside
+buffer): a small fast part and a bigger, slower one, together a few
+thousand pages - some MB of memory on 4 KiB pages, some GB on 2 MiB
+pages. Each step out of the fast part costs time, and a read whose page
+is in neither part first waits for a page walk (a look-up in the page
+tables in memory). Small pages also lie scattered in RAM, and the cache
+files data by its place in RAM, so some 4 KiB pages compete for the same
+spots in the cache; a 2 MiB page is one unbroken piece.</p>
 <hr />
 <h2 id="sections-tools--cache--memory-benchmark">Cache &amp; Memory Benchmark</h2>
 <p><code>cache-memory</code> - Linux data</p>
@@ -41636,6 +42082,13 @@ T = threads; Q x T requests are in flight at once.</p>
 your home folder)</td>
 </tr>
 <tr>
+<td>Test (4.2)</td>
+<td><strong>Read / write speed</strong> (default) or <strong>SLC cache
+size (one long write)</strong> (below). With SLC cache size chosen, Test
+file, Seconds per test and Profile are greyed out (they belong to the
+speed test), and the page shows the last result of the chosen test</td>
+</tr>
+<tr>
 <td>Test file</td>
 <td>256 MB, 1 GB (default), 4 GB, 16 GB</td>
 </tr>
@@ -41684,7 +42137,8 @@ slower M.2 slot or PCIe lanes are shared (see the PCI pages for the link
 speed and width), or it is hot and throttling (watch the temperature
 line).</li>
 <li>Write much lower on a longer test than a short one: the drive's fast
-SLC write cache filled up; that is normal for consumer SSDs.</li>
+SLC write cache filled up; that is normal for consumer SSDs. The
+<strong>SLC cache size</strong> test below measures how much fits.</li>
 <li>Small test files (256 MB) can fit in the drive's own cache and read
 very fast; use 1 GB or more for figures to compare.</li>
 <li>"buffered I/O" in the Test file line: the file system refused direct
@@ -41699,6 +42153,134 @@ queue depths, incompressible random data; the drive is found through
 from the drive's hwmon sensor. Drive health (SMART) is on the Storage
 page. Stored in <code>~/.cache/srs/bench-storage.txt</code>; each run is
 added to the <a href="#sections-tools--benchmark-history">Benchmark History</a>.</p>
+<p><strong>SLC cache size (4.2).</strong> Most SSDs first write into a
+fast part of their flash used as SLC (one bit per cell: the <em>SLC
+cache</em>), then slow down to the speed they can write straight to the
+flash. This test writes one long new file until the speed drops and says
+how much the drive wrote at full speed. In the window:
+<strong>Test</strong> -&gt; <strong>SLC cache size (one long
+write)</strong>, then <strong>Run</strong> (it asks first). Command
+line:
+<code>sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]</code>.</p>
+<p><em>What you see.</em> <strong>Today's cache size</strong> ("about N
+GB written before the speed dropped (at X % full)", or "no drop found in
+N GB written", then no size), <strong>Speed in the cache</strong>,
+<strong>Speed after it</strong> (writing straight to the flash),
+<strong>File system full at start</strong>, <strong>Written</strong>
+(GB, seconds, and the free space SRS kept), <strong>Stopped
+because</strong>, <strong>Drive memory (DRAM)</strong> (below),
+<strong>Drives under this folder</strong> (only when the file system
+spans two or more drives, such as a btrfs file system on two SSDs: their
+models and kernel names, never a serial number; the result may mix
+them), the drive, connection, folder, test file and temperature (before
+and highest), a <strong>Written | Speed</strong> table and a note. The
+drop is found when the speed stays <strong>below 60 % of the cache speed
+for 15 s</strong> (cache speed = the best 5-second average so far; each
+second is judged on the last 3 seconds).</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Choices</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--slc</code></td>
+<td>Run the SLC cache size test instead of the speed test (no
+<code>--size</code>, <code>--seconds</code> or
+<code>--profile</code>)</td>
+</tr>
+<tr>
+<td><code>--slc-max-gb N</code></td>
+<td>The most it may write, 4-512 GB (default: only the automatic limits
+below)</td>
+</tr>
+<tr>
+<td><code>--allow-usb</code></td>
+<td>Off by default</td>
+</tr>
+</tbody>
+</table>
+<p><em>Safety.</em></p>
+<ul>
+<li>A real write load: tens of GB written once mean a little SSD wear.
+It always asks first (No is the default), naming the folder, the drive,
+the most it writes and the free space it keeps.</li>
+<li>It keeps <strong>max(10 % of the file system's size, 20 GB)
+free</strong> and writes at most the free space minus that, never more
+than <strong>512 GB</strong> (or <code>--slc-max-gb</code>). Less than 4
+GB to write: not started.</li>
+<li>Free space is read again every second; if another program fills the
+drive, it writes only up to the margin ("the most SRS may write here",
+with the GB written) and stops when free space falls below it ("free
+space fell to ..."). A second in which SRS waited to keep the margin is
+no speed sample.</li>
+<li>One new file, unlinked at once: no name while it runs, its space
+comes back at the end, also after a crash or a kill (Ctrl+C). Your files
+are never opened.</li>
+<li><strong>Stop</strong> (in the window; the command line has none,
+Ctrl+C there ends the run and saves no result) ends the run in a moment
+(the drive first finishes the writes already sent): the result so far is
+shown and saved ("Stopped because: you pressed Stop"), the history line
+is marked <code> STOPPED</code> (then the drive memory part), and the
+file's space comes back at once. The status says "Stopped - the result
+so far is shown". Closing the Storage tab, switching tabs or quitting
+SRS while it runs first asks <strong>Keep running</strong> (the default)
+or <strong>Stop it</strong>; Stop it stops the run the same way (when
+quitting, the result may not be saved). Other endings: "Finished",
+"Finished with an error: <why>", "Not started: <why>".</li>
+<li>Direct I/O (O_DIRECT) is required (no buffered fallback). On btrfs
+the file must take the NOCOW flag (<code>chattr +C</code>), or it is
+refused: compression or copy-on-write would fake the result. The data is
+random (a new seed each run), so nothing can be compressed.</li>
+<li>The speed test's refusals apply (RAM, network, FUSE, read-only
+folders; USB only when allowed); a hard disk gets a warning.</li>
+</ul>
+<p><em>Drive memory (DRAM).</em> An SSD works fastest when the map of
+where its data sits is in a RAM chip on the drive (its DRAM). A
+<strong>DRAM-less</strong> NVMe drive borrows a small part of the PC's
+RAM instead (the Host Memory Buffer, HMB; size = HMPRE x 4 KiB, so HMPRE
+16384 = 64 MiB), and it is often slower once its cache is full. HMPRE =
+0: "doesn't use system memory as a cache (HMB); likely has its own DRAM"
+(a drive that asks for no host memory almost always has a DRAM chip, but
+it does not say so directly). HMPRE above 0: "DRAM-less: borrows N MiB
+of the PC's RAM". SRS reads HMPRE only from the Run as root cache
+(<code>nvme-idctrl-&lt;dev&gt;.txt</code>, from the read-only
+<code>nvme id-ctrl</code>; it reads only the <code>hmpre</code> line,
+never the serial number in the file), else the kernel log's "allocated N
+MiB host memory buffer" line, else it says "unknown (needs root ...)":
+if the cache is from before 4.2, run Run as root once more. A drive that
+is not NVMe: "not checked". The question before the test shows the line
+too.</p>
+<p><em>Unusual values and what they suggest.</em></p>
+<ul>
+<li>"no drop found": today's cache is larger than what SRS may write
+there (free space, 512 GB, your limit), or the drive writes at one speed
+at this fill level.</li>
+<li>A smaller cache than last time: the drive is fuller. A dynamic SLC
+cache shrinks as the drive fills, so the result is <strong>today's
+size</strong>, not a fixed figure of the drive.</li>
+<li>A drop while the temperature climbs to the drive's limit: heat, not
+the cache; let it cool and run again.</li>
+<li>Let the drive rest a few minutes before other write tests: it
+empties its cache in the background.</li>
+</ul>
+<p><em>Where Linux gets it.</em> Built in: <code>O_DIRECT</code> writes
+with Linux native AIO (8 x 1 MiB in flight), <code>statvfs</code> for
+the size and free space (read again every second), the btrfs flag
+through the <code>FS_IOC_SETFLAGS</code> ioctl
+(<code>FS_NOCOW_FL</code>), the drives under a btrfs file system from
+<code>/sys/fs/btrfs/&lt;id&gt;/devices</code>, under device-mapper /
+RAID from <code>/sys/class/block/&lt;dev&gt;/slaves</code>. Stored in
+<code>~/.cache/srs/bench-storage-slc.txt</code>; each run is added to
+the Benchmark History as <code>storage-slc</code> (result
+<code>cache N GB, A -&gt; B MB/s</code> or
+<code>no drop in N GB, A MB/s</code>, then <code> ERROR</code>,
+<code> LOW SPACE</code> or <code> STOPPED</code> when the run ended that
+way, then <code>, DRAM yes</code>, <code>, DRAM no (HMB 64 MiB)</code>,
+<code>, DRAM unknown</code> or <code>, DRAM not checked</code>). This
+item shows the last speed result and then the last SLC result.</p>
 <hr />
 <h2 id="sections-tools--os-latency-benchmark">OS Latency Benchmark</h2>
 <p><code>os-latency</code> - Linux data</p>
@@ -41722,6 +42304,21 @@ clock source, the timer slack, transparent huge pages, the CPUs used and
 the file system of the test folder with its mount point (a mount inside
 your home folder is shown as "your home folder", so no user name lands
 in the result). Times are in ns, µs or ms.</p>
+<p>When transparent huge pages are on, four more lines follow the
+<strong>Transparent huge pages</strong> line and tell you what the
+memory looked like around the 2 MiB row (4.2): <strong>Huge pages (2 MiB
+row)</strong> (the <code>enabled</code> and <code>defrag</code>
+settings), <strong>Free memory at the row's start</strong> (MemFree and
+MemAvailable in MB; MemAvailable also counts file cache Linux can drop),
+<strong>Free 2 MiB blocks then</strong> (from
+<code>/proc/buddyinfo</code>) and <strong>Huge-page faults in the
+row</strong> (how much <code>thp_fault_alloc</code> and
+<code>thp_fault_fallback</code> in <code>/proc/vmstat</code> grew; it
+counts the whole PC). When few huge pages were had, one sentence says
+why in plain words. When the worst time is 2 ms or more and
+<code>defrag</code> is <code>always</code>, <code>madvise</code> or
+<code>defer+madvise</code>, a <strong>Hint</strong> line explains it.
+SRS only reads these; it changes no setting.</p>
 <table>
 <thead>
 <tr>
@@ -41815,6 +42412,9 @@ power-saving tools raise it).</li>
 <li>2 MiB faults much slower than usual: the kernel had to compact
 memory to find a huge page; the row says how many faults really got
 one.</li>
+<li>Few huge pages and a small free 2 MiB count = fragmentation (free
+memory is in small pieces, or it is file cache), not a problem with the
+PC. A big MemAvailable does not change that.</li>
 </ul>
 <p><strong>Where Linux gets it.</strong> Built in: system calls, pipes,
 futexes and clocks timed with <code>clock_gettime</code>; the scheduler
@@ -41827,8 +42427,10 @@ or the kernel headers' <code>.config</code> (not from
 <code>/sys/devices/system/clocksource</code>; THP from
 <code>/sys/kernel/mm/transparent_hugepage</code>. Stored in
 <code>~/.cache/srs/bench-os-latency.txt</code>; each run is added to the
-<a href="#sections-tools--benchmark-history">Benchmark History</a>. Only one benchmark
-runs at a time in SRS.</p>
+<a href="#sections-tools--benchmark-history">Benchmark History</a>; the line shows the 2
+MiB row as
+<code>2M fault &lt;median&gt; (&lt;got&gt;/&lt;tried&gt; huge)</code>.
+Only one benchmark runs at a time in SRS.</p>
 <hr />
 <h2 id="sections-tools--cpu-compute-benchmark">CPU Compute Benchmark</h2>
 <p><code>cpu-compute</code> - Linux data</p>
@@ -42773,7 +43375,7 @@ same line is in the GPU Information item and on the Try a setting page
 <td><strong>GPU Service</strong></td>
 <td>SRS's GPU service (<code>srs-burnerd</code>): <em>not installed</em>
 / <em>installed, not set up (or not running)</em> / <em>srs-burnerd
-4.1.0 running (changes allowed, inside its limits)</em> / <em>...
+4.2.0 running (changes allowed, inside its limits)</em> / <em>...
 (changes locked: the agreement is not accepted)</em> / <em>... (changes
 locked: its limits file cannot be used)</em> / <em>running, but it does
 not serve this user</em> / <em>running, but not set up for any user</em>
@@ -47500,6 +48102,7 @@ href="#user-guide--616-in-a-virtual-machine-or-a-sandbox">User Guide
 <h2 id="cli-reference--quick-list">Quick list</h2>
 <pre><code>sysreport-search -h | --help
 sysreport-search --version
+sysreport-search --report-issue
 sysreport-search --list
 sysreport-search -save[=FILE] [--no-redact | --redact]
 sysreport-search &#39;-save=[item][item]...[=FILE]&#39; [--no-redact | --redact]
@@ -47520,6 +48123,7 @@ sysreport-search pi [--digits 128k|1m|..|32m|16ki|..|1mi|..|32mi|N] [--threads N
 sysreport-search crypto [--threads N] [--seconds S] [--all-threads-only] [--yes]
 sysreport-search prime [--limit 1e8|1e9|1e10|1e11|N] [--threads N] [--yes]
 sysreport-search storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--allow-usb] [--yes]
+sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]
 sysreport-search cachemem [--threads N] [--seconds S] [--isa avx512|avx2|sse2] [--mem-mib M] [--only mem,l1,l2,l3] [--tests read,write,copy,latency] [--mib] [--mem-write auto|clzero|stream] [--yes]
 sysreport-search os-latency [--samples N] [--tick-seconds S] [--only syscall,switch,spawn,wake,timer,memory,files] [--yes]
 sysreport-search compute [--threads N] [--seconds S] [--tests sgemm,dgemm,...] [--code auto|c|sse2|avx2|avx512] [--single | --all-threads-only] [--yes]
@@ -47578,10 +48182,13 @@ read-only)</h2>
 <p>Prints the usage text: every command, <code>-save</code>,
 <code>--list</code>, <code>guide</code>, the load commands and the
 <code>srs-gui</code> start options. Exit code 0.</p>
-<pre><code>usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
+<pre><code>usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
+  --report-issue
+        how to report a problem: the GitHub issue-form address and what the form asks for
+        (prints only; SRS opens nothing and sends nothing)
   id VVVV[:DDDD[:SSSS:ssss]][:RR] [--bus pci|usb] [--mode tree|scan|info]
         hierarchical device-ID lookup, most specific key first
   find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|always|never]
@@ -47625,7 +48232,8 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   ipi [--cpus N] [--rounds R] [--yes]
         core-to-core (cache-line ping-pong) latency matrix; asks first, --yes starts at once
   latency [--max MB] [--yes]
-        memory latency by block size, up to MB (1..4096, default 256); asks first, --yes starts at once
+        memory latency by block size on 4 KiB and on 2 MiB pages, up to MB (1..4096, default 256);
+        asks first, --yes starts at once
   pi [--digits 128k|1m|..|32m|16ki|..|1mi|..|32mi|N] [--threads N] [--method chudnovsky|agm] [--save-digits FILE]
      [--yes]
         SRS Pi: pi to N decimal places (default 1m, 1 thread), every digit checked;
@@ -47640,8 +48248,11 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Cache &amp; Memory Benchmark: Read / Write / Copy and Latency of the RAM and L1-L3 (all threads,
         ~20 s; asks first, --yes starts at once)
   storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--allow-usb] [--yes]
+  storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]
         read / write speed of the drive holding FOLDER, on a temporary test file (default 1024 MB,
         5 s per test); never touches existing files; asks first, --yes starts at once
+        --slc: SLC cache size - one long write until the speed drops (tens of GB; keeps max(10 %, 20 GB)
+        free; at most 512 GB, or N GB with --slc-max-gb 4..512)
   os-latency [--samples N] [--tick-seconds S] [--only syscall,switch,spawn,wake,timer,memory,files] [--yes]
         how quickly the OS answers: system calls, context switches, thread / process start, wake-ups,
         timer lateness (with the CPU scheduler in use), page faults, file create / stat / unlink
@@ -47815,13 +48426,40 @@ window runs it in a child process to find the items that have nothing to
 show on this PC, only on Options &gt; Check now or Check daily; it never
 runs the network items or Ping.</p>
 <h3 id="cli-reference----version"><code>--version</code></h3>
-<pre><code>sysreport-search 4.1.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+<pre><code>sysreport-search 4.2.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
 Independent project, not affiliated with SIV or its author.
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
 Home page: https://github.com/eugenesflanagin-spec/srs-sysinfo</code></pre>
 <p>The part in brackets describes how your copy was built.</p>
+<h3 id="cli-reference----report-issue"><code>--report-issue</code></h3>
+<p>(4.2) How to report a problem: prints the address of SRS's GitHub
+report forms, your version line (the first line of
+<code>--version</code>) and the command that saves a redacted report -
+the same as <strong>Menu -&gt; Report a Problem...</strong> in the
+window (<a href="#user-guide--181-reporting-a-problem-42">User Guide
+18.1</a>). It only prints: it opens no browser and sends nothing. Exit
+code 0; any other argument after it is a usage error (exit 2).</p>
+<pre><code>Report a problem with SRS: open this page in your web browser and choose a form (a bug, a wrong
+hardware value, or an explanation for a log line). Sending it needs a free GitHub account.
+
+  https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose
+
+The form asks for your SRS version. Paste this line:
+
+  sysreport-search 4.2.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+
+And, if you can, a saved report. By default it hides
+serial numbers, MAC addresses and your PC&#39;s name:
+
+  sysreport-search -save=srs-report.txt
+
+For a wrong hardware value, every item: sysreport-search &#39;-save=[all]&#39; --redact &gt; srs-report.txt
+In the window: Menu -&gt; Save Report..., with Menu -&gt; Options -&gt; Redact on (the default).
+IP addresses and Wi-Fi names are not hidden: check the file before you post it.
+
+SRS sends nothing itself: only what you type or paste into the form leaves this PC.</code></pre>
 <h3 id="cli-reference----list"><code>--list</code></h3>
 <p>Lists every item SRS knows (569 lines), one per line:</p>
 <pre><code>about                tuning    linux         siv      About SRS
@@ -47940,7 +48578,7 @@ sysreport-search &#39;-save=[all]=full-report.txt&#39;
 sysreport-search &#39;-save=[all]=for-forum.txt&#39;               # identifiers masked (the default)
 sysreport-search &#39;-save=[all]=my-own-copy.txt&#39; --no-redact   # everything, for yourself</code></pre>
 <p>Output starts with a header and then each item:</p>
-<pre><code>srs-gui - System Report Search V4.1.0 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
+<pre><code>srs-gui - System Report Search V4.2.0 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
 Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and machine IDs. To keep them: add --no-redact to the -save command, or untick Menu &gt; Options &gt; Redact identifiers in the window.
 
 [cpuid]  [hardware]
@@ -48440,28 +49078,28 @@ sleeping card is</td>
 <code>--pci</code> names no card.</p>
 <p>The JSON object (one line; shown wrapped here, with example
 values):</p>
-<div class="sourceCode" id="cli-reference--cb16"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb16-1"><a href="#cli-reference--cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;gpu&quot;</span><span class="fu">:{</span><span class="dt">&quot;name&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;driver&quot;</span><span class="fu">:</span><span class="st">&quot;amdgpu&quot;</span><span class="fu">,</span><span class="dt">&quot;card&quot;</span><span class="fu">:</span><span class="st">&quot;card0&quot;</span><span class="fu">,</span><span class="dt">&quot;vendor&quot;</span><span class="fu">:</span><span class="st">&quot;amd&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-2"><a href="#cli-reference--cb16-2" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;asleep&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;overdrive&quot;</span><span class="fu">:</span><span class="st">&quot;offsets&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;srs-burnerd-amd&quot;</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-3"><a href="#cli-reference--cb16-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;now&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;sclk_max_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-4"><a href="#cli-reference--cb16-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;live&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">27</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">31</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">33</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">63</span><span class="fu">,</span><span class="dt">&quot;vddgfx_mv&quot;</span><span class="fu">:</span><span class="dv">700</span><span class="fu">,</span><span class="dt">&quot;fan_rpm&quot;</span><span class="fu">:</span><span class="dv">589</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-5"><a href="#cli-reference--cb16-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;ranges&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-200</span><span class="ot">,</span><span class="dv">0</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-500</span><span class="ot">,</span><span class="dv">1000</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;mclk_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">97</span><span class="ot">,</span><span class="dv">1500</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-6"><a href="#cli-reference--cb16-6" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">212</span><span class="ot">,</span><span class="dv">374</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;power_cap_default_w&quot;</span><span class="fu">:</span><span class="dv">304</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-7"><a href="#cli-reference--cb16-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-8"><a href="#cli-reference--cb16-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-9"><a href="#cli-reference--cb16-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;nvidia&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.1.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.1.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-11"><a href="#cli-reference--cb16-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.9&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-12"><a href="#cli-reference--cb16-12" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-13"><a href="#cli-reference--cb16-13" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-14"><a href="#cli-reference--cb16-14" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;active_values&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-15"><a href="#cli-reference--cb16-15" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;matches_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;config_sha256&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">,</span><span class="dt">&quot;changed_since_srs_change&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;backup&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-16"><a href="#cli-reference--cb16-16" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;how_it_was&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;session&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;last_return&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-17"><a href="#cli-reference--cb16-17" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reset_watch&quot;</span><span class="fu">:{</span><span class="dt">&quot;listening&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;source&quot;</span><span class="fu">:</span><span class="st">&quot;the kernel&#39;s device events for graphics cards (uevent WEDGED, netlink)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-18"><a href="#cli-reference--cb16-18" aria-hidden="true" tabindex="-1"></a>                <span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;events_seen&quot;</span><span class="fu">:</span><span class="dv">12</span><span class="fu">,</span><span class="dt">&quot;resets&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;events_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;writes_wait_s&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-19"><a href="#cli-reference--cb16-19" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;can_write&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="st">&quot;SRS&#39;s GPU service has changes locked: changes are locked: the GPU tuning agreement has not been accepted ...&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-20"><a href="#cli-reference--cb16-20" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;modified_from_stock&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;badge&quot;</span><span class="fu">:</span><span class="st">&quot;voltage -110 mV, clock +300 MHz, power 374 W (factory 304 W) (set by LACT)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-21"><a href="#cli-reference--cb16-21" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;agreement_accepted&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cli-reference--cb17"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb17-1"><a href="#cli-reference--cb17-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;gpu&quot;</span><span class="fu">:{</span><span class="dt">&quot;name&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;driver&quot;</span><span class="fu">:</span><span class="st">&quot;amdgpu&quot;</span><span class="fu">,</span><span class="dt">&quot;card&quot;</span><span class="fu">:</span><span class="st">&quot;card0&quot;</span><span class="fu">,</span><span class="dt">&quot;vendor&quot;</span><span class="fu">:</span><span class="st">&quot;amd&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb17-2"><a href="#cli-reference--cb17-2" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;asleep&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;overdrive&quot;</span><span class="fu">:</span><span class="st">&quot;offsets&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;srs-burnerd-amd&quot;</span><span class="fu">},</span></span>
+<span id="cli-reference--cb17-3"><a href="#cli-reference--cb17-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;now&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;sclk_max_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
+<span id="cli-reference--cb17-4"><a href="#cli-reference--cb17-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;live&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">27</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">31</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">33</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">63</span><span class="fu">,</span><span class="dt">&quot;vddgfx_mv&quot;</span><span class="fu">:</span><span class="dv">700</span><span class="fu">,</span><span class="dt">&quot;fan_rpm&quot;</span><span class="fu">:</span><span class="dv">589</span><span class="fu">},</span></span>
+<span id="cli-reference--cb17-5"><a href="#cli-reference--cb17-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;ranges&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-200</span><span class="ot">,</span><span class="dv">0</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-500</span><span class="ot">,</span><span class="dv">1000</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;mclk_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">97</span><span class="ot">,</span><span class="dv">1500</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb17-6"><a href="#cli-reference--cb17-6" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">212</span><span class="ot">,</span><span class="dv">374</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;power_cap_default_w&quot;</span><span class="fu">:</span><span class="dv">304</span><span class="fu">},</span></span>
+<span id="cli-reference--cb17-7"><a href="#cli-reference--cb17-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
+<span id="cli-reference--cb17-8"><a href="#cli-reference--cb17-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
+<span id="cli-reference--cb17-9"><a href="#cli-reference--cb17-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;nvidia&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
+<span id="cli-reference--cb17-10"><a href="#cli-reference--cb17-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;4.2.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb17-11"><a href="#cli-reference--cb17-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.9&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
+<span id="cli-reference--cb17-12"><a href="#cli-reference--cb17-12" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
+<span id="cli-reference--cb17-13"><a href="#cli-reference--cb17-13" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb17-14"><a href="#cli-reference--cb17-14" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;active_values&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
+<span id="cli-reference--cb17-15"><a href="#cli-reference--cb17-15" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;matches_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;config_sha256&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">,</span><span class="dt">&quot;changed_since_srs_change&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;backup&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">},</span></span>
+<span id="cli-reference--cb17-16"><a href="#cli-reference--cb17-16" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;how_it_was&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;session&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;last_return&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
+<span id="cli-reference--cb17-17"><a href="#cli-reference--cb17-17" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reset_watch&quot;</span><span class="fu">:{</span><span class="dt">&quot;listening&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;source&quot;</span><span class="fu">:</span><span class="st">&quot;the kernel&#39;s device events for graphics cards (uevent WEDGED, netlink)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb17-18"><a href="#cli-reference--cb17-18" aria-hidden="true" tabindex="-1"></a>                <span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;events_seen&quot;</span><span class="fu">:</span><span class="dv">12</span><span class="fu">,</span><span class="dt">&quot;resets&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;events_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;writes_wait_s&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">},</span></span>
+<span id="cli-reference--cb17-19"><a href="#cli-reference--cb17-19" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;can_write&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="st">&quot;SRS&#39;s GPU service has changes locked: changes are locked: the GPU tuning agreement has not been accepted ...&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb17-20"><a href="#cli-reference--cb17-20" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;modified_from_stock&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;badge&quot;</span><span class="fu">:</span><span class="st">&quot;voltage -110 mV, clock +300 MHz, power 374 W (factory 304 W) (set by LACT)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb17-21"><a href="#cli-reference--cb17-21" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;agreement_accepted&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -52667,10 +53305,27 @@ measure: it says so, exits with 2 and keeps the last saved result. See
 memory latency by block size</h3>
 <pre><code>sysreport-search latency [--max MB] [--yes]</code></pre>
 <p><code>--max MB</code> is the largest block, 1 to 4096 MB (default
-256; the window allows the same range). It uses that much memory and one
-CPU thread, for about 3 seconds at the default. <strong>Asks
-first</strong>; <code>--yes</code> starts at once. Prints block size,
-nanoseconds per read and the cache level. See <a
+256; the window allows the same range). Since 4.2 the walk runs twice,
+on 4 KiB pages and then on 2 MiB pages, one buffer at a time: it uses
+that much memory at a time (rounded up to whole 2 MiB) and one CPU
+thread, for about 6 seconds at the default. <strong>Asks first</strong>;
+<code>--yes</code> starts at once. Prints a table - <code>Block</code>,
+<code>4 KiB pages</code> and <code>2 MiB pages</code> (nanoseconds per
+read; <code>not run</code> when transparent huge pages are switched off,
+when SRS could not read whether they are on, when it could not get the
+memory for that pass, or for a block a Stop left out) and
+<code>Level</code> (the cache level, with
+<code>, TLB-bound (page walks)</code> added when a block larger than the
+L2 cache that still fits in L3 is at least 1.3 times and 1 ns slower on
+4 KiB pages, and at least 90 % of the 2 MiB buffer was on huge pages;
+smaller blocks get no label) - then notes: how many 2 MiB blocks really
+were huge pages (or that <code>/proc/self/smaps</code> could not be
+read, and then no block is called TLB-bound), why when few were, what
+TLB-bound means (the small pages' cost: address look-ups, and scattered
+pages that do not all fit in the cache), and the cache sizes. SRS
+changes no huge-page setting. The 4 KiB column is always on 4 KiB pages
+since 4.2, so it can be higher than older results on a PC with
+transparent huge pages set to <code>always</code>. See <a
 href="#sections-tools--memory-latency">tools.md</a>.</p>
 <h3
 id="cli-reference--pi---srs-pi-pi-to-many-digits-every-digit-checked"><code>pi</code> -
@@ -52788,6 +53443,67 @@ first</strong>; <code>--yes</code> starts at once. Exit code 0 when it
 ran, 1 when it was stopped or hit an I/O error, 2 when it did not start
 (the message says why). See <a
 href="#sections-tools--storage-benchmark">tools.md</a>.</p>
+<p><strong>SLC cache size (4.2):</strong></p>
+<pre><code>sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]</code></pre>
+<p>Writes one long new file in FOLDER (direct I/O, 1 MiB requests, 8 in
+flight, random data that cannot be compressed, NOCOW on btrfs) and
+records the speed every second, until the speed has stayed below 60 % of
+the cache speed for 15 s: the drive's SLC cache, the part it writes at
+full speed. The report gives <strong>Today's cache size</strong> (GB
+written before the drop, at the file system's fill level; or "no drop
+found in N GB written"), the speed in the cache and after it, how full
+the file system was, what was written, why it stopped, the drives under
+the folder when there are two or more (models and kernel names only),
+and a speed table. A dynamic SLC cache shrinks as the drive fills, so
+this is today's size, not a fixed figure.</p>
+<ul>
+<li><strong>Limits:</strong> it keeps max(10 % of the file system's
+size, 20 GB) free and writes at most the free space minus that, at most
+512 GB, and at most <code>--slc-max-gb N</code> (4-512) when given. Less
+than 4 GB to write: not started (the message says how much free space it
+needs). Free space is read every second: it writes only up to the margin
+(then "the most SRS may write here", with the GB written) and stops when
+free space falls below it ("free space fell to ...",
+<code> LOW SPACE</code> in the history).</li>
+<li><strong>The file:</strong> new, unlinked at once (no name while it
+runs; the space comes back at the end, also after Ctrl+C, a crash or a
+kill). A file system that refuses direct I/O is refused (no buffered
+fallback); on btrfs a NOCOW flag that does not stick is refused.</li>
+<li><strong>Refusals</strong> as for the speed test (RAM, network, FUSE,
+read-only; USB only with <code>--allow-usb</code>). <code>--slc</code>
+with <code>--size</code>, <code>--seconds</code> or
+<code>--profile</code>, <code>--slc-max-gb</code> outside 4..512 or
+without <code>--slc</code>: exit 2.</li>
+<li><strong>Asks first</strong> on a terminal, with the folder, the
+drive, the most it writes, the free space it keeps and the wear ("a real
+write load: tens of GB written once means a little SSD wear"); No is the
+default. No terminal and no <code>--yes</code>: not started (exit 2).
+Ctrl+C ends the run at once and saves no result.</li>
+<li><strong>Progress:</strong> while it runs, one line such as
+<code>SLC cache test: 42.0 GB written, 1850 MB/s now</code> goes to
+stderr about every 10 s, so a long run does not look stuck. The report
+on stdout is unchanged; <code>2&gt;/dev/null</code> hides the progress
+lines. A run shorter than 10 s prints none.</li>
+<li><strong>Exit code</strong> 0 when it ran to its end (the drop, the
+most it may write, the free-space margin or the 2-hour limit), 1 on an
+I/O error (the result so far is shown), 2 when it did not start.</li>
+<li><strong>Result</strong> in
+<code>~/.cache/srs/bench-storage-slc.txt</code> (the speed result is
+kept); history test <code>storage-slc</code>, settings
+<code>drive=... fs=... full=N% max=NGB</code> (<code>devices=N</code>
+for more than one drive), result <code>cache N GB, A -&gt; B MB/s</code>
+or <code>no drop in N GB, A MB/s</code>, plus <code> ERROR</code> or
+<code> LOW SPACE</code> when the run ended that way, then the drive's
+memory: <code>, DRAM yes</code>, <code>, DRAM no (HMB 64 MiB)</code>,
+<code>, DRAM unknown</code> or <code>, DRAM not checked</code>.
+<code>-save</code> shows it in the <code>storage-bench</code> item after
+the speed result.</li>
+<li><strong>Under tests</strong> (<code>SRS_TESTING</code> or
+<code>SRS_TEST_BENCH_AUTO</code> set) it refuses with
+<code>test mode: a full SLC run is not allowed here</code> unless a test
+hook is active (a made-up speed trace that writes nothing, or a real
+write of at most 256 MiB).</li>
+</ul>
 <h3 id="cli-reference--os-latency---how-quickly-the-os-answers"><code>os-latency</code>
 - how quickly the OS answers</h3>
 <pre><code>sysreport-search os-latency [--samples N] [--tick-seconds S]
@@ -53459,19 +54175,19 @@ anything else gives 14. A process killed by a signal it cannot catch has
 no exit code of its own: treat that as a crash of the test.</p>
 <p>The result object (one line; shown wrapped here, with example values
 from an older version, SRS 2.6.0):</p>
-<div class="sourceCode" id="cli-reference--cb69"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb69-1"><a href="#cli-reference--cb69-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
-<span id="cli-reference--cb69-2"><a href="#cli-reference--cb69-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb69-3"><a href="#cli-reference--cb69-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb69-4"><a href="#cli-reference--cb69-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
-<span id="cli-reference--cb69-5"><a href="#cli-reference--cb69-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
-<span id="cli-reference--cb69-6"><a href="#cli-reference--cb69-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
-<span id="cli-reference--cb69-7"><a href="#cli-reference--cb69-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
-<span id="cli-reference--cb69-8"><a href="#cli-reference--cb69-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb69-9"><a href="#cli-reference--cb69-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb69-10"><a href="#cli-reference--cb69-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
-<span id="cli-reference--cb69-11"><a href="#cli-reference--cb69-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb69-12"><a href="#cli-reference--cb69-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_records_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cli-reference--cb71"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb71-1"><a href="#cli-reference--cb71-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
+<span id="cli-reference--cb71-2"><a href="#cli-reference--cb71-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb71-3"><a href="#cli-reference--cb71-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb71-4"><a href="#cli-reference--cb71-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
+<span id="cli-reference--cb71-5"><a href="#cli-reference--cb71-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
+<span id="cli-reference--cb71-6"><a href="#cli-reference--cb71-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
+<span id="cli-reference--cb71-7"><a href="#cli-reference--cb71-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
+<span id="cli-reference--cb71-8"><a href="#cli-reference--cb71-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb71-9"><a href="#cli-reference--cb71-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb71-10"><a href="#cli-reference--cb71-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
+<span id="cli-reference--cb71-11"><a href="#cli-reference--cb71-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb71-12"><a href="#cli-reference--cb71-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_records_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -54078,12 +54794,12 @@ uses the newer of your copy and the system's
 downloaded (answered no, no terminal, or every download failed); 2: a
 bad option. The window has the same on the Tools page (User Guide
 9.21).</p>
-<p>Every <code>cachemem</code>, <code>storage</code>,
-<code>os-latency</code>, <code>compute</code>, <code>work</code>,
-<code>net</code>, <code>gpu</code>, <code>gpu-burn</code>,
-<code>gpu-compare</code>, <code>pi</code>, <code>crypto</code> and
-<code>prime</code> run is added to
-<code>~/.cache/srs/bench-history.tsv</code>.</p>
+<p>Every <code>cachemem</code>, <code>storage</code> (the SLC cache size
+test as <code>storage-slc</code>), <code>os-latency</code>,
+<code>compute</code>, <code>work</code>, <code>net</code>,
+<code>gpu</code>, <code>gpu-burn</code>, <code>gpu-compare</code>,
+<code>pi</code>, <code>crypto</code> and <code>prime</code> run is added
+to <code>~/.cache/srs/bench-history.tsv</code>.</p>
 <hr />
 <h2 id="cli-reference--srs-gui-window-options"><code>srs-gui</code> window options</h2>
 <table>
@@ -56360,6 +57076,14 @@ support. <em>See: <a href="#sections-storage">storage</a>.</em></li>
 heat flow: 1 W is about 3.412 BTU/h. All the power a PC uses ends up as
 heat in the room. <em>See: <a href="#user-guide--611-power--cost">User
 Guide 6.11</a>.</em></li>
+<li><strong>Buddy allocator / buddyinfo (order-9 block)</strong> - how
+Linux keeps its free memory: in blocks of 1, 2, 4, 8 ... pages
+("orders"). <code>/proc/buddyinfo</code> counts the free blocks of each
+order; an order-9 block is 512 pages = 2 MiB, the size of one huge page.
+OS Latency adds up the free blocks of order 9 and above to say how many
+2 MiB blocks were truly free. <em>See: <a
+href="#user-guide--913-os-latency">User Guide 9.13</a>, <a
+href="#sections-tools--os-latency-benchmark">tools</a>.</em></li>
 <li><strong>Built-in driver</strong> - a driver compiled into the kernel
 file itself. It is always present and never appears in
 <code>/proc/modules</code>. <em>See: <a
@@ -56609,6 +57333,13 @@ href="#sections-buses-1">buses-1</a>.</em></li>
 <li><strong>Commit charge</strong> - the total memory programs have
 reserved; it can exceed RAM when swap exists. <em>See: <a
 href="#sections-machine">machine</a>.</em></li>
+<li><strong>Compaction</strong> - Linux moving small pieces of memory
+around to join them into free 2 MiB blocks. It costs time, so a program
+that needs a huge page may wait while it runs; that wait is what a long
+worst time in the 2 MiB row can be. SRS only reads how it is set; it
+changes nothing. <em>See: <a href="#user-guide--913-os-latency">User
+Guide 9.13</a>, <a
+href="#sections-tools--os-latency-benchmark">tools</a>.</em></li>
 <li><strong>Compression ratio</strong> - how much smaller data became:
 2.5 means the packed data is 2.5 times smaller than the original.
 <em>See: <a href="#sections-tools">tools</a>.</em></li>
@@ -56897,6 +57628,18 @@ href="#sections-graphics">graphics</a>.</em></li>
 <li><strong>DRAM</strong> - Dynamic RAM, the main system memory. It is
 much slower to reach than the caches. <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
+<li><strong>DRAM-less SSD / HMB (Host Memory Buffer) / HMPRE</strong> -
+an SSD keeps a map of where its data sits, best in a small RAM chip
+(DRAM) on the drive. A DRAM-less NVMe drive has no such chip and borrows
+a small part of the PC's RAM instead: the Host Memory Buffer (HMB).
+HMPRE is the number in the drive's Identify Controller data that says
+how much it wants, in 4 KiB units (HMB size = HMPRE x 4 KiB; HMPRE 0 =
+the drive uses no PC memory as a cache, so it likely has its own DRAM).
+DRAM-less drives are often slower once their cache is full. The SLC
+cache size test (4.2) shows it as <strong>Drive memory (DRAM)</strong>,
+read from the Run as root cache. <em>See: <a
+href="#user-guide--912-storage">User Guide 9.12</a>, <a
+href="#sections-tools--storage-benchmark">tools</a>.</em></li>
 <li><strong>drivetemp</strong> - A Linux kernel module that reports SATA
 drive temperatures through hwmon without root. <em>See: <a
 href="#sections-storage">storage</a>.</em></li>
@@ -58095,6 +58838,14 @@ href="#sections-storage">storage</a>.</em></li>
 <li><strong>mDNS (multicast DNS)</strong> - lets devices announce names
 and services on the LAN without a DNS server. <em>See: <a
 href="#sections-network">network</a>.</em></li>
+<li><strong>MemAvailable vs MemFree</strong> - two numbers from
+<code>/proc/meminfo</code>. MemFree is memory nothing uses at all.
+MemAvailable also counts file cache and similar memory that Linux can
+drop when a program asks, so it is usually far larger. A program that
+wants huge pages needs whole free 2 MiB blocks, which MemAvailable does
+not promise. <em>See: <a href="#user-guide--913-os-latency">User Guide
+9.13</a>, <a
+href="#sections-tools--os-latency-benchmark">tools</a>.</em></li>
 <li><strong>Memory clock (graphics card)</strong> - the speed of the
 graphics card's own memory (MCLK). SRS Burner changes its highest value
 (OD_MCLK "1:") inside the driver's range; SRS cannot read the factory
@@ -58310,6 +59061,14 @@ suggestion</em> after Stop or the temperature limit. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
+<li><strong>NOCOW (chattr +C)</strong> - a btrfs flag on a file
+(<code>FS_NOCOW_FL</code>, set by <code>chattr +C</code>): the file is
+written in place, without copy-on-write, checksums or compression. The
+SLC cache size test (4.2) sets it on its test file and refuses to run
+when it does not stick, because compression or copy-on-write would fake
+the speed. <em>See: <a href="#user-guide--912-storage">User Guide
+9.12</a>, <a
+href="#sections-tools--storage-benchmark">tools</a>.</em></li>
 <li><strong>Normalised value</strong> - A SMART attribute's score on the
 maker's scale (often starting at 100 or 200), which goes down as things
 get worse. <em>See: <a href="#sections-storage">storage</a>.</em></li>
@@ -58458,6 +59217,13 @@ hybrid CPU. <em>See: <a href="#sections-tools">tools</a>.</em></li>
 touches a page of memory the kernel has not set up yet: the kernel stops
 the program for a moment and supplies the page. <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
+<li><strong>Page walk</strong> - the CPU looking up where a memory page
+is in RAM in the page tables (a list Linux keeps in memory), because the
+page's address was not in its address cache, the TLB. The read waits for
+that look-up. On 2 MiB pages far fewer look-ups are needed than on 4 KiB
+pages. <em>See: <a href="#sections-tools--memory-latency">tools: Memory
+Latency</a>, <a href="#user-guide--94-latency">User Guide
+9.4</a>.</em></li>
 <li><strong>Partial fill (VRAM pattern)</strong> - a run of GPU Burnin's
 <em>VRAM pattern</em> load on a graphics card that had only 512 MiB to 1
 GiB of video memory to fill: it runs, and the result says plainly that
@@ -59109,6 +59875,15 @@ href="#sections-linux-os">linux-os</a>.</em></li>
 <li><strong>SLAT</strong> - Second Level Address Translation (Intel EPT,
 AMD RVI/NPT); hardware help that makes virtual machine memory fast.
 <em>See: <a href="#sections-processors">processors</a>.</em></li>
+<li><strong>SLC cache (dynamic SLC)</strong> - a part of an SSD's flash
+that the drive uses as SLC (one bit per cell instead of three or four),
+so it can take writes at full speed; once it is full, the drive writes
+straight to the slower TLC or QLC flash. Most consumer SSDs size it
+dynamically from their free flash, so it shrinks as the drive fills: the
+SLC cache size test (4.2) gives <strong>today's size</strong>, not a
+fixed figure of the drive. <em>See: <a
+href="#user-guide--912-storage">User Guide 9.12</a>, <a
+href="#sections-tools--storage-benchmark">tools</a>.</em></li>
 <li><strong>Slicing-by-8</strong> - a way of computing CRC checksums 8
 bytes at a time with lookup tables. <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
@@ -59507,6 +60282,17 @@ href="#sections-sensors">sensors</a>.</em></li>
 2 MB pages automatically so the CPU spends less time on address lookups.
 <em>See: <a href="#sections-linux-os">linux-os</a>, <a
 href="#sections-srs-items">srs-items</a>.</em></li>
+<li><strong>THP defrag</strong> - the setting
+(<code>/sys/kernel/mm/transparent_hugepage/defrag</code>) that says what
+Linux does when a program asks for a huge page and no free 2 MiB block
+is ready: <code>always</code> = every program waits while Linux makes
+one (compaction), <code>madvise</code> = only programs that asked for
+huge pages wait, <code>defer+madvise</code> = those programs wait and
+others get small pages at first, <code>defer</code> = nobody waits, the
+huge page comes later, <code>never</code> = no waiting, small pages. SRS
+only reads it. <em>See: <a href="#user-guide--913-os-latency">User
+Guide 9.13</a>, <a
+href="#sections-tools--os-latency-benchmark">tools</a>.</em></li>
 <li><strong>Thread state</strong> - a one-letter code: R running, S
 sleeping, D waiting on hardware, T stopped, Z zombie. <em>See: <a
 href="#sections-srs-items">srs-items</a>.</em></li>
@@ -59544,9 +60330,29 @@ href="#sections-tools">tools</a>.</em></li>
 it throttles itself. SRS reads no fused Tjmax on a Ryzen 7000, so a Tctl
 limit can only be lowered from its start value (4.0). <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
+<li><strong>TLB (translation lookaside buffer)</strong> - the CPU's
+small address cache: it remembers where the most recently used memory
+pages are in RAM, so a read does not first need a page walk. It has a
+small fast part and a bigger, slower one, together a few thousand pages:
+some MB of memory on 4 KiB pages, some GB on 2 MiB pages. <em>See: <a
+href="#sections-tools--memory-latency">tools: Memory Latency</a>, <a
+href="#user-guide--94-latency">User Guide 9.4</a>.</em></li>
 <li><strong>TLB shootdown</strong> - an interrupt one CPU sends others
 to make them forget cached address translations after memory mappings
 change. <em>See: <a href="#sections-buses-2">buses-2</a>.</em></li>
+<li><strong>TLB-bound (page walks)</strong> - Memory Latency's label
+(4.2) for a block larger than the L2 cache that still fits in L3 but
+reads at least 1.3 times as long, and at least 1 ns longer, on 4 KiB
+pages as on 2 MiB pages, when at least 90 % of the 2 MiB test's memory
+really was on huge pages. The extra time comes from the small pages, not
+a slow cache: the CPU must look up many page addresses it cannot all
+keep in the TLB (a page walk when an address is in neither part of it),
+and the scattered 4 KiB pages may not all fit in the cache at once. On 2
+MiB pages both go away. Blocks that fit in L2 get no label (there the
+scattered pages can matter as much as the TLB): they just show both
+columns. <em>See: <a href="#sections-tools--memory-latency">tools:
+Memory Latency</a>, <a href="#user-guide--94-latency">User Guide
+9.4</a>.</em></li>
 <li><strong>TLS handshake</strong> - setting up the encrypted connection
 that https uses, before any data flows. <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
@@ -59556,8 +60362,11 @@ href="#sections-machine">machine</a>.</em></li>
 <li><strong>Transparent huge pages (THP)</strong> - Linux handing out
 memory in 2 MiB pages instead of 4 KiB ones when it can, so the CPU
 needs fewer page-table look-ups. The Memory Test asks for them for the
-memory it tests. <em>See: <a
-href="#sections-tools">tools</a>.</em></li>
+memory it tests; Memory Latency (4.2) measures every block on 4 KiB
+pages and on 2 MiB pages. <em>See: <a
+href="#sections-tools">tools</a>, <a
+href="#sections-tools--memory-latency">tools: Memory
+Latency</a>.</em></li>
 <li><strong>TRIM</strong> - A command that tells an SSD which blocks no
 longer hold data, so it can erase them ahead of time. <em>See: <a
 href="#sections-storage">storage</a>.</em></li>
@@ -59899,6 +60708,14 @@ href="#sections-buses-2">buses-2</a>.</em></li>
 highest value and starting again from zero, like an odometer; SRS
 unwraps the CPU energy counter. <em>See: <a
 href="#user-guide--611-power--cost">User Guide 6.11</a>.</em></li>
+<li><strong>Write amplification / SSD wear</strong> - flash cells take
+only a limited number of writes. A drive often writes more to its flash
+than a program sent (write amplification: moving data out of the SLC
+cache, tidying up), and every GB written uses up a little of its life.
+Writing tens of GB once, as the SLC cache size test (4.2) does, is a
+small part of a typical drive's rated total. <em>See: <a
+href="#user-guide--912-storage">User Guide 9.12</a>, <a
+href="#sections-tools--storage-benchmark">tools</a>.</em></li>
 <li><strong>Write order</strong> - the fixed order in which SRS's GPU
 service writes a change: memory clock, core clock offset, voltage
 offset, commit (<code>c</code>), power limit last, because a commit can
