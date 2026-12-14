@@ -773,7 +773,7 @@ root once more. A drive that is not NVMe: "not checked". The question before the
 `/sys/fs/btrfs/<id>/devices`, under device-mapper / RAID from `/sys/class/block/<dev>/slaves`. Stored in
 `~/.cache/srs/bench-storage-slc.txt`; each run is added to the Benchmark History as `storage-slc`
 (result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, then ` ERROR`, ` LOW SPACE` or ` STOPPED` when
-the run ended that way, then `, DRAM yes`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`). This item shows the last speed result and then the last SLC
+the run ended that way, then `, DRAM likely`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`). This item shows the last speed result and then the last SLC
 result.
 
 ---

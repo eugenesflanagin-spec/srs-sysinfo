@@ -251,7 +251,7 @@ reset_cache; mkdir -p "$RC"
 printf 'sn        : S1234567890\nhmpre     : 0\n' >"$RC/nvme-idctrl-nvme9n1.txt"
 out=$(dram_run nvme9n1)
 grep -qF "doesn't use system memory as a cache (HMB); likely has its own DRAM (HMPRE = 0)" <<<"$out" && ok "hmpre 0: no HMB, likely its own DRAM" || bad "hmpre 0: $(grep -i 'drive memory' <<<"$out")"
-grep -qF 'DRAM yes' <<<"$(hist)" && ! grep -qF 'DRAM no' <<<"$(hist)" && ok "history: DRAM yes" || bad "history: '$(hist)'"
+grep -qF 'DRAM likely' <<<"$(hist)" && ! grep -qF 'DRAM no' <<<"$(hist)" && ok "history: DRAM likely" || bad "history: '$(hist)'"
 reset_cache; mkdir -p "$RC"
 printf 'sn        : S1234567890\nhmpre     : 32768\n' >"$RC/nvme-idctrl-nvme9.txt"   # the controller's name works too
 out=$(dram_run nvme9n1)

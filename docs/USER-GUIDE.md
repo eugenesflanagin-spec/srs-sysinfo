@@ -2909,7 +2909,7 @@ was), and the **Storage Benchmark** item shows the last speed result and then th
 [Benchmark History](#910-benchmark-history) gets one line with the test `storage-slc`: settings
 `drive=... fs=... full=N% max=NGB` (plus `devices=N` for more than one drive) and the result
 `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, then ` ERROR`, ` LOW SPACE` or ` STOPPED` when the run
-ended that way, then the drive's memory: `, DRAM yes`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`. SRS's automated tests use a made-up speed trace that writes nothing, plus - only when
+ended that way, then the drive's memory: `, DRAM likely`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`. SRS's automated tests use a made-up speed trace that writes nothing, plus - only when
 the tester asks for it - one real write of 64 MB; a full run on a real drive is never part of them.
 
 ### 9.13 OS Latency

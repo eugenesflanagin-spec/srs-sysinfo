@@ -742,14 +742,15 @@ static void storage_dram_line(const char *disk, char *out, size_t n)
     slc_dram_line(nvme, hmpre, hmb, out, n);
 }
 
-/* the short form for the history: "DRAM yes", "DRAM no (HMB 64 MiB)", "DRAM unknown", "DRAM not checked" */
+/* the short form for the history: "DRAM likely" (HMPRE = 0: no HMB asked for), "DRAM no (HMB 64 MiB)", "DRAM unknown",
+   "DRAM not checked" */
 static void storage_dram_short(const char *disk, char *out, size_t n)
 {
     int nvme;
     long hmpre, hmb;
     dram_facts(disk, &nvme, &hmpre, &hmb);
     if (!nvme) snprintf(out, n, "DRAM not checked");
-    else if (hmpre == 0) snprintf(out, n, "DRAM yes");
+    else if (hmpre == 0) snprintf(out, n, "DRAM likely");
     else if (hmpre > 0 || hmb > 0) {
         char mib[32];
         if (hmpre > 0) {

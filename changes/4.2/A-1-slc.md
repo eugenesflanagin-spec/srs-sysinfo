@@ -44,7 +44,7 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   the srs-root cache: the HMPRE line of `nvme-idctrl-<disk>.txt` (or `nvme-idctrl-<controller>.txt`), else the kernel
   log's "allocated N MiB host memory buffer" line in `dmesg.txt`, else "unknown (needs root ...)" (a cache from before
   4.2: run Run as root once more). A drive that is not NVMe: "not checked". One line per drive when the file system
-  spans two or more. The history result ends with `, DRAM yes`, `, DRAM no (HMB N MiB)`, `, DRAM unknown` or
+  spans two or more. The history result ends with `, DRAM likely`, `, DRAM no (HMB N MiB)`, `, DRAM unknown` or
   `, DRAM not checked` (after ` ERROR` / ` LOW SPACE` / ` STOPPED`).
 - **srs-root** runs one more read-only command, `nvme id-ctrl /dev/<disk>`, next to `nvme smart-log`, and saves
   `nvme-idctrl-<disk>.txt`. The file holds the drive's serial number: SRS reads only the `hmpre` line and never shows or
