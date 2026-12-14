@@ -34,7 +34,7 @@ Design: the owner's approved short design (2026-12-14, after SRS was posted on t
   `render: text` as designed and says to attach a long report to "What happened?".
 - **config.yml has no contact link:** the README had no support section to link to. The README now has a short
   "Reporting a problem" section; a contact link to it can be added later if wanted.
-- **The version placeholders stay at 4.1.0** until the version bump at release prep; `tests/report-issue-test.sh` fails
+- **The version placeholders stayed at 4.1.0** until the version bump at release prep (now 4.2.0); `tests/report-issue-test.sh` fails
   if they do not follow `srs.h` - but only when `make test-report-problem` is run, so run it after the bump (it is not
   in the release workflow).
 - **The address opens through `srs_open_url` in guide.c** (the guide's own way: `xdg-open`, detached, with the desktop's

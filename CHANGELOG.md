@@ -4,7 +4,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
-## 4.2.0 - unreleased
+## 4.2.0 - 2026-12-14
 
 SRS 4.2 adds three tests that explain a number instead of only measuring it - how big the drive's fast SLC write cache is
 today, why the 2 MiB huge-page row in OS Latency was slow or fast, and whether a block in Memory Latency is slow because of
