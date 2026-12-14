@@ -80,8 +80,8 @@ done
 
 echo "--- make install PREFIX=<scratch>: its icon lines (the rest of it cross-builds for Windows)"
 U=$TMP/user
-lines=$(make -s -n -C "$TOP" install PREFIX="$U" 2>/dev/null | grep 'share/icons/hicolor')
-if [ -z "$lines" ]; then bad "make -n install shows no icon lines"
+lines=$(make -s -n -C "$TOP" install PREFIX="$U" 2>"$TMP/n.log" | grep 'share/icons/hicolor')
+if [ -z "$lines" ]; then cat "$TMP/n.log"; bad "make -n install shows no icon lines"
 elif (cd "$TOP" && printf '%s\n' "$lines" | bash -e) >"$TMP/user.log" 2>&1; then
   for c in srs $COMPANIONS; do check_icon "$U/share" "$c"; done
 else cat "$TMP/user.log"; bad "the user install's icon lines failed"; fi
@@ -94,7 +94,7 @@ done
 for p in packaging/flatpak/io.github.eugenesflanagin_spec.srs_sysinfo.yml snap/snapcraft.yaml packaging/build-appimage.sh; do
   for c in $COMPANIONS; do
     grep -q "$c\.desktop" "$TOP/$p" || grep -q 'srs-{burnin,benchmark,sysreport' "$TOP/$p" || continue   # keeps the entry: keeps the icon
-    grep -q "$c\.png" "$TOP/$p" && ok "$p drops $c.png with $c.desktop" || bad "$p drops $c.desktop but not $c.png"
+    grep -v '^ *#' "$TOP/$p" | grep -q "$c\.png" && ok "$p removes $c.png with $c.desktop" || bad "$p removes $c.desktop but not $c.png"
   done
 done
 

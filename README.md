@@ -934,6 +934,7 @@ window page has two entries with the same Alt+letter.
 | `gpu_tune_gui_dlg.h`, `tests/gui_hooks_unit.c` | the one way the SRS Burner pages run a dialog (safe when the window goes while it is up) and the gate of their test scripts; the unit test checks that gate without a window |
 | `tests/package-hooks-test.sh` | the three packages' removal steps for SRS's GPU service (Arch install hook, Debian prerm / postrm, RPM `%preun`) on made-up folders (nothing installed or removed) |
 | `tests/release-info-test.sh` | the release workflow's first check (`packaging/release-info.sh`): release notes too long, a changelog heading that still says "unreleased" |
+| `tests/menu-icons-test.sh` | `make test-menu-icons` (4.2): every menu entry `make install-system` puts in a scratch folder names an installed hicolor icon or `application-pdf` and passes `desktop-file-validate`; the companion entries' own icon names; the user install's icon lines; the RPM file list and the Flatpak / snap / AppImage build steps that remove the companion icons |
 | `bench_work.c` | Everyday Work benchmark (compression via dlopen, sorting, checksums, text, interpreter) |
 | `bench_os.c` | OS Latency benchmark (system calls, context switches, wake-ups, timers, page faults, file metadata) |
 | `bench_pi.c`, `bench_crypto.c`, `bench_prime.c` | SRS Pi (big numbers, NTT, Chudnovsky / AGM), AES-128 / SHA-256, prime sieve |

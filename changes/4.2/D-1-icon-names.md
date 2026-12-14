@@ -26,7 +26,8 @@ SRS icons and noted that the companion entries all share one icon).
   or an icon SRS installed in hicolor (a link must be a relative link to a file in the same folder), no two entries
   sharing a name other than `srs`, and `desktop-file-validate`. It also runs the icon lines of the user install
   (`make install`) with `PREFIX=<scratch folder>`, and checks that the RPM's file list names every installed icon and that
-  the Flatpak, snap and AppImage builds drop each companion icon with its entry. It never installs into `/usr` or the home
+  the Flatpak manifest, the snap recipe and the AppImage build script name each companion icon where they remove its
+  entry (a text check: those builds run only in their containers). It never installs into `/usr` or the home
   folder.
 - **The container package test (`packaging/test.sh`)** also checks that each installed menu entry's icon is in
   `/usr/share/icons/hicolor/256x256/apps` (or is `application-pdf`).
