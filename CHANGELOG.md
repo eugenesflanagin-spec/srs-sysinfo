@@ -27,10 +27,10 @@ and on a real block about the size of a cache.
   window: Storage Benchmark, **Test** = **SLC cache size (one long write)**): one long new file written until the speed
   stays below 60 % of the cache speed for 15 s. The report shows **Today's cache size** (or "no drop found in N GB
   written"), the speed in the cache and after it, how full the file system was, why it stopped and a speed table. It keeps
-  max(10 % of the file system, 20 GB) free, writes at most 512 GB, uses direct I/O (and NOCOW on btrfs, or it does not
-  start), leaves no file behind (the file has no name while it runs), always asks first, and refuses RAM, network, FUSE and
-  read-only folders (USB only when allowed). **Stop** works in the window. Result file `bench-storage-slc.txt`, history
-  test `storage-slc`.
+  max(10 % of the file system, 20 GB) free, writes at most 512 GB (less than 4 GB to write: not started), uses direct I/O
+  (and NOCOW on btrfs, or it does not start), leaves no file behind (the file has no name while it runs), always asks
+  first, and refuses RAM, network, FUSE and read-only folders (USB only when allowed). **Stop** works in the window.
+  Result file `bench-storage-slc.txt`, history test `storage-slc`.
 - **Drive memory (DRAM)** line in the SLC report and question: "has its own DRAM cache (HMPRE = 0)" or "DRAM-less: borrows
   N MiB of the PC's RAM", from the read-only `nvme id-ctrl` that srs-root now saves next to `nvme smart-log`
   (`nvme-idctrl-<disk>.txt`; SRS reads only the `hmpre` line and never shows the file). "unknown (needs root ...)" with an
@@ -54,7 +54,6 @@ and on a real block about the size of a cache.
   transparent huge pages set to `always`, larger blocks can read higher in this column than in 4.1 and earlier; the old figures
   compare best with the new 2 MiB column. The column header "Latency" is now "4 KiB pages"; the question before the run says
   the walk runs twice (about twice the time, about 6 seconds at the default 256 MB).
-- The SLC plan refuses a size or free space it could not read, and the HMPRE value is read as a plain decimal number.
 - `srs-root` runs one more read-only command, `nvme id-ctrl /dev/<disk>`; a check keeps it to `nvme id-ctrl` and
   `nvme smart-log`.
 <!-- 4.2-A end -->
