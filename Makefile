@@ -865,3 +865,12 @@ $(DIST)/test/cpw-earlier-unit: tests/cpw_earlier_unit.c $(CORUNLIB) co_run.h cpu
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpw_earlier_unit.c $(CORUNLIB) -lm -ldl -pthread
 .PHONY: test-cpu-write-gui
+
+# ==== 4.2 chain C: Report a Problem. tests/report-issue-test.sh: sysreport-search --report-issue (the issue-form chooser
+# address and the two hints; no browser) and the GitHub issue forms (valid YAML, the "Saved SRS report (redacted)" box, the
+# version placeholders follow srs.h); tests/report-problem-gui-test.sh: the Menu entry, the About tab's and the classic About
+# panel's button and the dialog under Xvfb on a private bus - the address is written to a file, never opened (SRS_TESTING=1)
+test-report-problem: native
+	tests/report-issue-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/report-problem-gui-test.sh $(NATIVE)/srs-gui $(NATIVE)/sysreport-search
+.PHONY: test-report-problem

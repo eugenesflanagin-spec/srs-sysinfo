@@ -38,6 +38,7 @@ So `srs-gui -save` and `sysreport-search -save` do the same thing.
 ```
 sysreport-search -h | --help
 sysreport-search --version
+sysreport-search --report-issue
 sysreport-search --list
 sysreport-search -save[=FILE] [--no-redact | --redact]
 sysreport-search '-save=[item][item]...[=FILE]' [--no-redact | --redact]
@@ -121,10 +122,13 @@ Prints the usage text: every command, `-save`, `--list`, `guide`, the load comma
 `srs-gui` start options. Exit code 0.
 
 ```
-usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
+usage: sysreport-search [-h] [--version] [--report-issue] {id,find,devices,-save,--list,burn,cycle,co-search,memtest,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cpu,cpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
+  --report-issue
+        how to report a problem: the GitHub issue-form address and what the form asks for
+        (prints only; SRS opens nothing and sends nothing)
   id VVVV[:DDDD[:SSSS:ssss]][:RR] [--bus pci|usb] [--mode tree|scan|info]
         hierarchical device-ID lookup, most specific key first
   find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|always|never]
@@ -370,6 +374,35 @@ Home page: https://github.com/eugenesflanagin-spec/srs-sysinfo
 ```
 
 The part in brackets describes how your copy was built.
+
+### `--report-issue`
+
+(4.2) How to report a problem: prints the address of SRS's GitHub report forms, your version line (the first line of
+`--version`) and the command that saves a redacted report - the same as **Menu -> Report a Problem...** in the window
+([User Guide 18.1](USER-GUIDE.md#181-reporting-a-problem-42)). It only prints: it opens no browser and sends nothing.
+Exit code 0; any other argument after it is a usage error (exit 2).
+
+```
+Report a problem with SRS: open this page in your web browser and choose a form (a bug, a wrong
+hardware value, or an explanation for a log line). Sending it needs a free GitHub account.
+
+  https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose
+
+The form asks for your SRS version. Paste this line:
+
+  sysreport-search 4.2.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+
+And, if you can, a saved report. By default it hides
+serial numbers, MAC addresses and your PC's name:
+
+  sysreport-search -save=srs-report.txt
+
+For a wrong hardware value, every item: sysreport-search '-save=[all]' --redact > srs-report.txt
+In the window: Menu -> Save Report..., with Menu -> Options -> Redact on (the default).
+IP addresses and Wi-Fi names are not hidden: check the file before you post it.
+
+SRS sends nothing itself: only what you type or paste into the form leaves this PC.
+```
 
 ### `--list`
 

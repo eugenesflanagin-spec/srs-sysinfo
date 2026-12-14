@@ -198,3 +198,45 @@ int srs_guide_open(const char *id, int dry_run, char *msg, size_t mn)
     waitpid(pid, &st, 0);
     return 1;
 }
+
+/* 4.2 C: Report a Problem... opens the GitHub issue-form chooser the way the guide is opened: xdg-open, detached, with
+   the desktop's own environment (inside the AppImage too). Tests never open anything (SRS_TESTING=1, see sec.h) */
+int srs_open_url(const char *url, char *msg, size_t mn)
+{
+    const char *t = getenv("SRS_TESTING");
+    char *av[3];
+    pid_t pid;
+    int st;
+    *msg = 0;
+    if (t && !strcmp(t, "1")) {
+        const char *log = getenv("SRS_TEST_URI_LOG");
+        FILE *f;
+        if (!log || !*log) {
+            fprintf(stderr, "SRS-TEST: not opening %s (SRS_TESTING=1 without SRS_TEST_URI_LOG)\n", url);
+            snprintf(msg, mn, "Not opened (a test run). The address: %s", url);
+            return 0;
+        }
+        if (!(f = fopen(log, "a"))) { snprintf(msg, mn, "Not opened (a test run; %s cannot be written). The address: %s", log, url); return 0; }
+        fprintf(f, "%s\n", url);
+        fclose(f);
+        return 1;
+    }
+    if (!in_path("xdg-open")) {
+        snprintf(msg, mn, "SRS could not start your web browser (the program xdg-open, from the xdg-utils package, was not found). "
+                          "Open this address yourself: %s", url);
+        return 0;
+    }
+    av[0] = (char *)"xdg-open";
+    av[1] = (char *)url;
+    av[2] = NULL;
+    pid = fork();
+    if (pid < 0) { snprintf(msg, mn, "SRS could not start xdg-open. Open this address yourself: %s", url); return 0; }
+    if (pid == 0) {
+        setsid();
+        host_env();
+        if (fork() == 0) { execvp(av[0], av); _exit(127); }
+        _exit(0);
+    }
+    waitpid(pid, &st, 0);
+    return 1;
+}

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# .github/ISSUE_TEMPLATE/config.yml - the "New issue" chooser (SRS 4.2): the three forms, and a blank issue for anything else.
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+blank_issues_enabled: true

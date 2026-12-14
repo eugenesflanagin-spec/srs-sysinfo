@@ -1176,6 +1176,127 @@ static void on_terms_menu(GtkMenuItem *mi, gpointer d) { (void)mi; (void)d; term
 static gboolean terms_open_idle(gpointer d) { (void)d; on_terms_menu(NULL, NULL); return G_SOURCE_REMOVE; }
 
 /* ======================================================================
+ * 4.2 C: Report a Problem... (Menu, the About tab, the classic About panel): a short dialog with the two hints, then the
+ * GitHub issue-form chooser in the web browser. Nothing is sent and nothing is added to the address (srs.h)
+ * ====================================================================== */
+enum { RP_COPY = 1, RP_OPEN = 2 };
+static const char *g_rp_answers;   /* tests (SRS_TESTING=1): SRS_TEST_REPORT_ANSWER, what is left of it */
+static GtkWidget *rp_label(const char *text)
+{
+    GtkWidget *l = gtk_label_new(text);
+    gtk_label_set_xalign(GTK_LABEL(l), 0);
+    gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(l), 70);
+    return l;
+}
+/* tests: the dialog's texts and buttons on standard error */
+static void rp_dump_labels(GtkWidget *w)
+{
+    if (GTK_IS_LABEL(w)) { fprintf(stderr, "SRS-TEST: report dialog: text=%s\n", gtk_label_get_text(GTK_LABEL(w))); return; }
+    if (GTK_IS_BUTTON(w)) return;
+    if (GTK_IS_CONTAINER(w)) {
+        GList *k = gtk_container_get_children(GTK_CONTAINER(w)), *l;
+        for (l = k; l; l = l->next) rp_dump_labels(l->data);
+        g_list_free(k);
+    }
+}
+static gboolean rp_test_answer(gpointer d)
+{
+    GtkDialog *dlg = d;
+    GtkWidget *area = gtk_dialog_get_action_area(dlg);
+    GList *k = gtk_container_get_children(GTK_CONTAINER(area)), *l;
+    GString *b = g_string_new(NULL);
+    const char *def = "-";
+    char a[16];
+    size_t n = strcspn(g_rp_answers, ",");
+    snprintf(a, sizeof a, "%.*s", (int)n, g_rp_answers);
+    g_rp_answers += n + (g_rp_answers[n] == ',');
+    fprintf(stderr, "SRS-TEST: report dialog: title=%s\n", gtk_window_get_title(GTK_WINDOW(dlg)));
+    rp_dump_labels(gtk_dialog_get_content_area(dlg));
+    for (l = k; l; l = l->next)
+        if (GTK_IS_BUTTON(l->data)) {
+            g_string_append_printf(b, "%s%s", b->len ? "|" : "", gtk_button_get_label(l->data));
+            if (gtk_widget_has_default(l->data)) def = gtk_button_get_label(l->data);
+        }
+    fprintf(stderr, "SRS-TEST: report dialog: buttons=%s default=%s\n", b->str, def);
+    g_string_free(b, TRUE);
+    g_list_free(k);
+    gtk_dialog_response(dlg, !strcmp(a, "copy") ? RP_COPY : !strcmp(a, "open") ? RP_OPEN : GTK_RESPONSE_CANCEL);
+    return G_SOURCE_REMOVE;
+}
+static void report_problem(GtkWindow *parent)
+{
+    char ver[400], line[480], msg[1200];
+    GtkWidget *d, *box, *h, *st;
+    const char *tm = getenv("SRS_TESTING");
+    int testing = tm && !strcmp(tm, "1"), r;
+    if (testing && getenv("SRS_TEST_REPORT_ANSWER")) g_rp_answers = getenv("SRS_TEST_REPORT_ANSWER");
+    srs_version_line(ver, sizeof ver);
+    d = gtk_dialog_new();
+    gtk_window_set_title(GTK_WINDOW(d), "Report a Problem - SRS");
+    if (parent) gtk_window_set_transient_for(GTK_WINDOW(d), parent);
+    gtk_window_set_modal(GTK_WINDOW(d), TRUE);
+    box = gtk_dialog_get_content_area(GTK_DIALOG(d));
+    gtk_container_set_border_width(GTK_CONTAINER(box), 12);
+    gtk_box_set_spacing(GTK_BOX(box), 8);
+    h = gtk_label_new(NULL);
+    gtk_label_set_markup(GTK_LABEL(h), "<b>Report a problem on GitHub</b>");
+    gtk_label_set_xalign(GTK_LABEL(h), 0);
+    gtk_box_pack_start(GTK_BOX(box), h, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), rp_label("This opens the page on GitHub where you choose a form: a bug, a wrong hardware value, or an "
+                                              "explanation for a log line. Sending it needs a free GitHub account. SRS sends nothing itself: "
+                                              "only what you type or paste into the form leaves this PC."), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), rp_label(SRS_REPORT_HINT), FALSE, FALSE, 0);
+    snprintf(line, sizeof line, "Your SRS version: %s", ver);
+    h = rp_label(line);
+    gtk_label_set_selectable(GTK_LABEL(h), TRUE);
+    gtk_box_pack_start(GTK_BOX(box), h, FALSE, FALSE, 0);
+    st = rp_label("");
+    gtk_style_context_add_class(gtk_widget_get_style_context(st), "dim-label");
+    gtk_box_pack_start(GTK_BOX(box), st, FALSE, FALSE, 0);
+    /* MNEMONIC-MENU: report-problem-dialog */
+    gtk_widget_set_tooltip_text(gtk_dialog_add_button(GTK_DIALOG(d), "Copy _version", RP_COPY),
+                                "Put the version line on the clipboard, to paste into the form's \"SRS version\" box");
+    gtk_dialog_add_button(GTK_DIALOG(d), "_Cancel", GTK_RESPONSE_CANCEL);
+    gtk_widget_set_tooltip_text(gtk_dialog_add_button(GTK_DIALOG(d), "_Open the report form", RP_OPEN),
+                                "Open " SRS_ISSUES_URL " in your web browser");
+    /* MNEMONIC-END */
+    gtk_dialog_set_default_response(GTK_DIALOG(d), RP_OPEN);
+    gtk_widget_show_all(d);
+    for (;;) {
+        if (testing && g_rp_answers) g_timeout_add(300, rp_test_answer, d);   /* tests: answered without a click */
+        r = gtk_dialog_run(GTK_DIALOG(d));
+        if (r != RP_COPY) break;
+        {   /* Copy version: the dialog stays open */
+            GtkClipboard *cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+            gtk_clipboard_set_text(cb, ver, -1);
+            gtk_clipboard_store(cb);
+            gtk_label_set_text(GTK_LABEL(st), "Copied: the version line is on the clipboard.");
+            if (testing) {
+                char *c = gtk_clipboard_wait_for_text(cb);
+                fprintf(stderr, "SRS-TEST: report dialog: answer copy -> clipboard=%s\n", c ? c : "(empty)");
+                g_free(c);
+            }
+        }
+    }
+    gtk_widget_destroy(d);
+    if (r != RP_OPEN || srs_open_url(SRS_ISSUES_URL, msg, sizeof msg)) return;
+    if (testing) { fprintf(stderr, "SRS-TEST: report: not opened: %s\n", msg); return; }
+    {
+        GtkWidget *m = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_OK, "%s", "The report form could not be opened");
+        gtk_window_set_title(GTK_WINDOW(m), "Report a Problem - SRS");
+        gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(m), "%s", msg);
+        {   /* the address can be selected and copied */
+            GList *k = gtk_container_get_children(GTK_CONTAINER(gtk_message_dialog_get_message_area(GTK_MESSAGE_DIALOG(m)))), *l;
+            for (l = k; l; l = l->next) if (GTK_IS_LABEL(l->data)) gtk_label_set_selectable(l->data, TRUE);
+            g_list_free(k);
+        }
+        gtk_dialog_run(GTK_DIALOG(m));
+        gtk_widget_destroy(m);
+    }
+}
+
+/* ======================================================================
  * SIV button rows (transcribed from SIV64X's panels; "Windows" -> "Linux")
  * ====================================================================== */
 typedef struct { const char *label, *target; } btn;
@@ -1214,6 +1335,9 @@ static const btn row_pci[] = { B("_OK", "!close"), B("_Copy", "!copy"), B("_Linu
     B("ALL De_v", "all-dev"), B(NULL, NULL) };
 static const btn row_help[] = { B("_OK", "!close"), B("_Copy", "!copy"), B("_Linux", "windows"), B("_DNS Names", "dns-names"),
     B("_Lookup", "lookup"), B("_USB Dev", "usb-dev"), B("A_bout", "about"), B("_Help", "help"), B(NULL, NULL) };
+static const btn row_about[] = { B("_OK", "!close"), B("_Copy", "!copy"), B("_Linux", "windows"), B("_DNS Names", "dns-names"),
+    B("_Lookup", "lookup"), B("_USB Dev", "usb-dev"), B("A_bout", "about"), B("_Help", "help"),
+    B("Report a _Problem...", "!report"), B(NULL, NULL) };   /* 4.2 C: Help's row and Report a Problem */
 static const btn row_lookup[] = { B("_OK", "!close"), B("_Copy", "!copy"), B("_Linux", "windows"), B("_DNS Names", "dns-names"),
     B("_Signature", "signing"), B("SRS _DLLs", "siv-dll"), B("_Lookup", "lookup"), B("_ID Lookup", "!idlookup"),
     B("A_bout", "about"), B("_Help", "help"), B(NULL, NULL) };
@@ -1236,7 +1360,7 @@ static const btn *row_for(const char *id, int is_main)
     static const char *const l_ad[] = { "adapters", "counters", "interface", "arp-table", "routing", "tcp-ip4-ports", "tcp-ip6-ports",
                                         "wi-fi", "bluetooth", "dns-names", "ping", NULL };
     static const char *const l_pci[] = { "pci-bus", "pci-dev", "pnp-dev", "properties", "uaa-dev", "drives", "all-dev", NULL };
-    static const char *const l_help[] = { "help", "about", NULL };
+    static const char *const l_help[] = { "help", NULL };
     static const char *const l_look[] = { "lookup", "siv-dll", "signing", NULL };
     char base[64];
     snprintf(base, sizeof base, "%.*s", (int)strcspn(id, ":"), id);
@@ -1250,6 +1374,7 @@ static const btn *row_for(const char *id, int is_main)
     if (is(base, l_ad)) return row_adapters;
     if (is(base, l_pci)) return row_pci;
     if (is(base, l_help)) return row_help;
+    if (!strcmp(base, "about")) return row_about;
     if (is(base, l_look)) return row_lookup;
     return row_default;
 }
@@ -5304,6 +5429,7 @@ static void do_target(swin *w, const char *t)
     if (!strcmp(t, "!close")) gtk_widget_destroy(w->win);
     else if (!strcmp(t, "!copy")) { if (pr_waiting(w)) w->copy_wait = 1; else copy_all(w); }   /* 3.1: a panel of Problems and errors still reading */
     else if (!strcmp(t, "!guide")) open_guide(w);
+    else if (!strcmp(t, "!report")) report_problem(GTK_WINDOW(w->win));   /* 4.2 C: the About tab / panel */
     else if (!strcmp(t, "!refresh")) { if (w->kind == W_SECTION) render(w); if (w->tool) gtune_tool_refresh(w->tool); }
     else if (!strcmp(t, "!menu")) popup_menu(w->win);
     else if (!strcmp(t, "!main")) { if (g_main) gtk_window_present(GTK_WINDOW(g_main->win)); }
@@ -8072,6 +8198,9 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
     tb_add(tb, tool_btn(t, "help-browser-symbolic", "_Guide", "!guide", "Open the user guide at this item: what each value means (F1)"));
     tb_add(tb, tool_btn(t, "view-dual-symbolic", "Open in _window", "!pop",
                        "Open this item as a classic SRS panel with its SIV-style button row"));
+    if (!strcmp(id, "about"))   /* 4.2 C (no Alt+letter: every letter of it is taken on these pages, like Reset view) */
+        tb_add(tb, tool_btn(t, "web-browser-symbolic", "Report a Problem...", "!report",
+                           "How to report a problem: opens SRS's GitHub page where you choose a form (asks first; sends nothing)"));
     /* MNEMONIC-END */
     gtk_box_pack_start(GTK_BOX(page), bar, FALSE, FALSE, 0);
     {
@@ -8958,6 +9087,7 @@ static void on_hmenu(GtkMenuItem *mi, gpointer d)
     else if (!strcmp(t, "quit")) { if (g_main && srs_quit_ok()) gtk_widget_destroy(g_main->win); }
     else if (!strcmp(t, "about")) open_item("about");
     else if (!strcmp(t, "guide")) open_guide(tab);
+    else if (!strcmp(t, "report")) report_problem(g_main ? GTK_WINDOW(g_main->win) : NULL);   /* 4.2 C */
     else on_launch(NULL, (gpointer)t);
 }
 
@@ -9001,6 +9131,7 @@ static GtkWidget *header_menu_new(void)
     gtk_menu_item_set_submenu(GTK_MENU_ITEM(it), sub);
     gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
     hmenu_add(m, "User _Guide", "guide", GDK_KEY_F1, 0);
+    hmenu_add(m, "Report a _Problem...", "report", 0, 0);   /* 4.2 C */
     hmenu_add(m, "A_bout SRS", "about", 0, 0);
     gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
     hmenu_add(m, "_Quit", "quit", GDK_KEY_q, GDK_CONTROL_MASK);
@@ -9453,6 +9584,74 @@ static gboolean explain_menu_test(gpointer d)
     g_object_unref(menu);
     return G_SOURCE_REMOVE;
 }
+/* tests (SRS_TESTING=1, SRS_TEST_REPORT_ENTRY=header|about-tab|about-panel): press Report a Problem in the window's Menu
+   (built by its own builder; gtk_menu_item_activate runs the entry's own handler), on the About tab or on the classic
+   About panel (gtk_button_clicked); the dialog answers itself (SRS_TEST_REPORT_ANSWER), then SRS ends */
+static GtkWidget *rp_find_btn(GtkWidget *w)
+{
+    GtkWidget *r = NULL;
+    if (GTK_IS_BUTTON(w) && g_object_get_data(G_OBJECT(w), "target") && !strcmp(g_object_get_data(G_OBJECT(w), "target"), "!report")) return w;
+    if (GTK_IS_CONTAINER(w)) {
+        GList *k = gtk_container_get_children(GTK_CONTAINER(w)), *l;
+        for (l = k; l && !r; l = l->next) r = rp_find_btn(l->data);
+        g_list_free(k);
+    }
+    return r;
+}
+static const char *rp_btn_label(GtkWidget *b)
+{
+    GtkWidget *c = gtk_bin_get_child(GTK_BIN(b));
+    if (gtk_button_get_label(GTK_BUTTON(b))) return gtk_button_get_label(GTK_BUTTON(b));
+    if (c && GTK_IS_CONTAINER(c)) {   /* a tab-bar button: an icon and a label */
+        GList *k = gtk_container_get_children(GTK_CONTAINER(c)), *l;
+        const char *s = NULL;
+        for (l = k; l && !s; l = l->next) if (GTK_IS_LABEL(l->data)) s = gtk_label_get_label(l->data);
+        g_list_free(k);
+        return s ? s : "-";
+    }
+    return c && GTK_IS_LABEL(c) ? gtk_label_get_label(GTK_LABEL(c)) : "-";
+}
+static gboolean report_entry_test(gpointer d)
+{
+    const char *e = getenv("SRS_TEST_REPORT_ENTRY");
+    (void)d;
+    if (!strcmp(e, "header")) {
+        GtkWidget *menu = header_menu_new(), *found = NULL;
+        const char *before = "-", *after = "-";
+        GList *k, *l;
+        AtkObject *ao;
+        g_object_ref_sink(menu);
+        k = gtk_container_get_children(GTK_CONTAINER(menu));
+        for (l = k; l; l = l->next) {
+            const char *lab = GTK_IS_MENU_ITEM(l->data) && !GTK_IS_SEPARATOR_MENU_ITEM(l->data) ? gtk_menu_item_get_label(l->data) : NULL;
+            if (!lab) continue;
+            if (found && !strcmp(before, "-")) before = lab;
+            if (!found && strstr(lab, "Report a")) found = l->data;
+            else if (!found) after = lab;
+        }
+        g_list_free(k);
+        if (!found) { fprintf(stderr, "SRS-TEST: report entry header: no Report a Problem entry\n"); exit(4); }
+        ao = gtk_widget_get_accessible(found);
+        fprintf(stderr, "SRS-TEST: report entry header: label=%s underline=%d accessible=%s\n", gtk_menu_item_get_label(GTK_MENU_ITEM(found)),
+                gtk_menu_item_get_use_underline(GTK_MENU_ITEM(found)), ao && atk_object_get_name(ao) ? atk_object_get_name(ao) : "(none)");
+        fprintf(stderr, "SRS-TEST: report entry header: after=%s before=%s\n", after, before);
+        gtk_menu_item_activate(GTK_MENU_ITEM(found));
+        gtk_widget_destroy(menu);
+        g_object_unref(menu);
+    } else if (!strcmp(e, "about-tab") || !strcmp(e, "about-panel")) {
+        GList *tl = gtk_window_list_toplevels(), *l;
+        GtkWidget *b = NULL;
+        for (l = tl; l && !b; l = l->next)
+            if (!strcmp(e, "about-tab") ? g_home && l->data == g_home->w->win : !g_home || l->data != g_home->w->win) b = rp_find_btn(l->data);
+        g_list_free(tl);
+        if (!b) { fprintf(stderr, "SRS-TEST: report entry %s: no Report a Problem button\n", e); exit(4); }
+        fprintf(stderr, "SRS-TEST: report entry %s: label=%s\n", e, rp_btn_label(b));
+        gtk_button_clicked(GTK_BUTTON(b));
+    } else { fprintf(stderr, "SRS-TEST: report entry: unknown entry %s\n", e); exit(4); }
+    fprintf(stderr, "SRS-TEST: report entry %s: done\n", e);
+    exit(0);
+    return G_SOURCE_REMOVE;
+}
 static gboolean align_dump(gpointer d)
 {
     FILE *f = fopen(getenv("SRS_TEST_ALIGN_DUMP"), "w");
@@ -9660,6 +9859,8 @@ int main(int argc, char **argv)
     if (getenv("SRS_TEST_TAB_DUMP")) g_timeout_add(2500, tab_dump, NULL);       /* tests: the tab opened with --gui-open */
     if (getenv("SRS_TEST_EXPLAIN_MENU") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1"))
         g_timeout_add(1500, explain_menu_test, NULL);                            /* tests: the menus' Explain an Error... */
+    if (getenv("SRS_TEST_REPORT_ENTRY") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1"))
+        g_timeout_add(1500, report_entry_test, NULL);                            /* tests: Report a Problem... (4.2 C) */
     autop = getenv("SRS_OPEN");   /* comma-separated items or tool names to open at start */
     {
         int i;

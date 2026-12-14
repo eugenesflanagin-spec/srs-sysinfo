@@ -130,4 +130,13 @@ const char *plat_build_info(void);
 /* ---------- CLI (shared by native CLI and the GUI images' console mode) ---------- */
 int srs_cli_main(int argc, char **argv);
 
+/* ---------- 4.2 C: Report a Problem ---------- */
+/* the GitHub issue-form chooser: always this address as it is, never with report text or anything about the PC added */
+#define SRS_ISSUES_URL "https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose"
+/* the two hints of the window's dialog (sysreport-search --report-issue says the same in its own lines, cli.c) */
+#define SRS_REPORT_HINT "The form asks for your SRS version and, if you can, a saved report: Menu -> Save Report..., with " \
+                        "Menu -> Options -> Redact on (the default), hides serial numbers, MAC addresses and your PC's name. " \
+                        "IP addresses and Wi-Fi names are not hidden: check the file before you post it."
+void srs_version_line(char *buf, size_t n);   /* the first line of --version: "sysreport-search 4.2.0 (ELF x86-64, ...)" */
+
 #endif

@@ -727,6 +727,7 @@ To search a full text report on disk, use **Find in System Report** (**Ctrl+Shif
 | **Classic View** | Opens the classic main window ([6.6](#66-classic-view-the-siv-style-windows)). |
 | **Classic Menu** | The full menu of the classic view: every item by group and every tool ([8](#8-the-menu)). Items open as classic panels. |
 | **User Guide** (F1) / **About SRS** | This guide; version, build and data files. |
+| **Report a Problem...** (4.2, between the two) | A short reminder of what helps, then GitHub's report forms in your web browser; SRS sends nothing ([18.1](#181-reporting-a-problem-42)). |
 | **Quit** (Ctrl+Q) | Exit SRS. |
 
 ### 6.6 Classic view (the SIV-style windows)
@@ -1925,6 +1926,7 @@ Device ID Lookup. (USB IDs open on the PCI bus; switch the lookup to USB by hand
 ("Created by Eugene Flanagin"), its licence ("Licensed under" GPL-3.0-or-later) and its home page
 (<https://github.com/eugenesflanagin-spec/srs-sysinfo>), and last the statement of origin, credit
 and disclaimer. In the main window: **Menu -> About SRS**, or the first tab of the **Tools** page.
+The About tab and the classic About panel have a **Report a Problem...** button (4.2, [18.1](#181-reporting-a-problem-42)).
 The licence in plain words: SRS is free software; you may use, study, change and share it under the GNU
 General Public License version 3 or any later version (GPL-3.0-or-later), and it comes without any
 warranty. That is the licence from SRS 3.0 on; SRS 2.7 and earlier releases were GPL-2.0-or-later.
@@ -7746,6 +7748,43 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
 | SRS asks about the NVIDIA CUDA toolkit | Only once, before the first CUDA run, when it is not installed, and only on a PC with an NVIDIA graphics card. **Not now** or **Don't ask again** is fine for most people; the CUDA tests are built in. |
 | The CUDA toolkit install says the package database is locked | Another install or update is running. Let it finish, then use **Install...** again. |
 | OpenCL FP64 rows say "this OpenCL driver has no FP64" | That driver (often Mesa's Rusticl) has no double precision. Normal; another OpenCL driver (for example ROCm's) may have it. |
+| Something here did not help | Please report it: [18.1](#181-reporting-a-problem-42). |
+
+### 18.1 Reporting a problem (4.2)
+
+**In plain words:** if SRS crashes, does something the guide does not describe, or shows a wrong value for your
+hardware, please tell the author on GitHub. SRS shows you the way; it never sends anything by itself.
+
+**How:** **Menu -> Report a Problem...** (between User Guide and About SRS), or the **Report a Problem...** button on
+the About tab (Tools page) or on the classic About panel. A short window comes first:
+
+- It says what opens: the page on GitHub where you choose a form - **Bug report**, **My hardware shows something
+  wrong**, or **Suggest an explanation** (for a line on Problems and errors). Sending a form needs a free GitHub account.
+- It says what the form asks for: your **SRS version**, and if you can, a **saved report**: **Menu -> Save Report**
+  with **Options -> Redact** on (the default) hides serial numbers, MAC addresses and your PC's name. IP addresses and
+  Wi-Fi names are not hidden, so check the file before you post it ([17](#17-privacy-before-you-share-a-report)).
+- It shows your version line (`sysreport-search 4.2.0 (...)`, the first line of `sysreport-search --version`).
+  **Copy version** puts it on the clipboard (the window stays open), ready for the form's "SRS version" box.
+- **Open the report form** opens <https://github.com/eugenesflanagin-spec/srs-sysinfo/issues/new/choose> in your web
+  browser. **Cancel** opens nothing.
+
+**Which report to add:**
+
+| Form | Report | How |
+|---|---|---|
+| Bug report | Optional, the default items | **Menu -> Save Report...** (Ctrl+S), or `sysreport-search -save=srs-report.txt`. Paste it into "Saved SRS report (redacted)"; if it is too long for that box, drag the file into "What happened?". |
+| My hardware shows something wrong | Required, every item | **Menu -> Save All Items...**, or `sysreport-search '-save=[all]' --redact > srs-report.txt` (the quotes matter in zsh and fish). Drag the file into "Saved SRS report (redacted)". Use **Menu -> Run as root (srs-root)...** first for the values that need root. |
+| Suggest an explanation | Not needed | On Problems and errors, **Copy for a bug report** copies the line with identifiers removed ([6.17](#617-problems-and-errors-31)). |
+
+**From the command line:** `sysreport-search --report-issue` prints the same: the address, your version line and the
+command that saves a redacted report. It only prints; it opens and sends nothing.
+
+**What SRS never does:** it sends no report, adds nothing about your PC to the address, and has no telemetry. Only
+what you type or paste into the form leaves your PC, when you press the form's own Submit button.
+
+**Options:** none. If the browser does not open (no `xdg-open` on the PC), SRS says so and shows the address to copy.
+
+**Words used:** *issue* - GitHub's name for a report; *redact* - hide identifiers by replacing them with `XXXX`.
 
 ## 19. Uninstall
 

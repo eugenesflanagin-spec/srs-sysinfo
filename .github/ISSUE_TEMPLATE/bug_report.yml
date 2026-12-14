@@ -46,6 +46,18 @@ body:
         Start `srs-gui` from a terminal and paste anything it prints. For a crash, the last lines
         of `journalctl --user -b | grep -i srs` can help too.
       render: text
+  - type: textarea
+    id: saved-report
+    attributes:
+      label: Saved SRS report (redacted)
+      description: |
+        Optional, but it helps most: SRS's own report of your PC, with identifiers hidden.
+        In the window: **Menu -> Save Report**, with **Menu -> Options -> Redact** on (the default) - it hides
+        serial numbers, MAC addresses and your PC's name. On the command line:
+        `sysreport-search -save=srs-report.txt` (redacted by default). IP addresses and Wi-Fi names are **not**
+        hidden: check the file first. Paste it here; if it is too long for this box, drag the file into
+        "What happened?" above instead. (**Menu -> Report a Problem...** in SRS shows these steps too.)
+      render: text
   - type: checkboxes
     id: checks
     attributes:
