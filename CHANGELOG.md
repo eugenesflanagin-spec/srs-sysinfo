@@ -74,6 +74,8 @@ workgroup in subgroups of 32".
   ("FP16 on the matrix units (vendor library; on Vulkan SRS's own kernel)").
 - **The time in the question before a run** counts the new row: about 26 seconds per back end at the defaults (was about
   25), more with large matrices.
+- **The "FP16 library" line** under a ROCm / HIP or CUDA (ZLUDA) column now ends "hipBLASLt has them (see the
+  vendor-library matrix-unit row)" (was "(see the matrix-unit row)"), since there are two matrix-unit rows now.
 - **Only GPU Compute switches Vulkan's cooperative matrices on.** GPU Benchmark and GPU Burnin create their Vulkan device
   as before, without them. For GPU Compute SRS asks the driver for them only when every check passes, otherwise the
   device opens exactly as in 4.1 and only the new cell says why. Because SRS's Vulkan instance is version 1.1, the

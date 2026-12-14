@@ -47,9 +47,9 @@ void gb_libscan_note(const char *blas, const char *blas_dir, const char *lt_dir,
 /* the agreed texts (bench_gpucompare.c shows the line as "FP16 library"; the guide quotes them). 4.1 fix round 3 (review I-4): no fixed
    FP16 / FP32 ratio is claimed - on a Radeon RX 9070 XT (rocBLAS fallback kernels, gfx1201) the FP16 vendor-library row measured 0.8x
    FP32 at 1024, 1.6x at 4096 and 0.8x at 8192, every time far below the matrix-unit row (25.6 against 147.7 thousand GFLOPS at 4096).
-   With "rocBLAS (under ZLUDA's cuBLAS)" and GB_LIBSCAN_LT_HAS the line is about 250 characters (gb_info.lib_note holds 320) */
+   With "rocBLAS (under ZLUDA's cuBLAS)" and GB_LIBSCAN_LT_HAS the line is 260 characters (gb_info.lib_note holds 320) */
 #define GB_LIBSCAN_NO_MX_FMT "%s has no matrix-unit kernels for %s (only generic fallback kernels), so the FP16 vendor-library row runs on " \
                              "the vector units only, far below what matrix units can do"
-#define GB_LIBSCAN_LT_HAS "; hipBLASLt has them (see the matrix-unit row)"
+#define GB_LIBSCAN_LT_HAS "; hipBLASLt has them (see the vendor-library matrix-unit row)"   /* 4.2: "vendor-library", as there are two matrix-unit rows */
 
 #endif

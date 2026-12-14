@@ -43,6 +43,9 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
   "FP16 on the matrix units (vendor library; on Vulkan SRS's own kernel)".
 - **The time in the question before a run** counts the new row: about 26 seconds per back end at the defaults (was about
   25), more with large matrices.
+- **The "FP16 library" line** under a ROCm / HIP or CUDA (ZLUDA) column now ends "hipBLASLt has them (see the
+  vendor-library matrix-unit row)" (was "(see the matrix-unit row)"): there are two matrix-unit rows now, and hipBLASLt is
+  the vendor-library one.
 - Only GPU Compute switches Vulkan's cooperative matrices on. GPU Benchmark and GPU Burnin run as before.
 
 ### Tests

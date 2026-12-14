@@ -3241,9 +3241,9 @@ an update (or a rollback) of that runtime.
   library is loaded for it) and, when **every FP16 file for your card is one of rocBLAS's generic
   "fallback" files and none of their kernels uses the matrix units**, says so - for example "rocBLAS has no matrix-unit kernels for
   gfx1201 (only generic fallback kernels), so the FP16 vendor-library row runs on the vector units only, far below what matrix
-  units can do; hipBLASLt has them (see the matrix-unit row)". ZLUDA's cuBLAS runs on rocBLAS, so the line shows under
+  units can do; hipBLASLt has them (see the vendor-library matrix-unit row)". ZLUDA's cuBLAS runs on rocBLAS, so the line shows under
   CUDA (ZLUDA) too. How that row compares with FP32 depends on the size: on the author's Radeon RX 9070 XT it measured 0.8x
-  the FP32 library row at 1024 and at 8192, and 1.6x at 4096 - every time far below the matrix-unit row (at 4096 about
+  the FP32 library row at 1024 and at 8192, and 1.6x at 4096 - every time far below the vendor-library matrix-unit row (at 4096 about
   25.6 against 147.7 thousand GFLOPS). When the files show matrix-unit kernels, when they are tuned files without matrix
   units (a card that has none), or when SRS cannot read them, nothing is said. The line says only what
   the files show, never why. The "small size" note under the table is shown only when no column has
