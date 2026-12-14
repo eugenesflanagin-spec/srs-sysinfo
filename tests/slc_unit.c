@@ -36,6 +36,10 @@ static int t_plan(void)
     CHECK("plan_refused_frac", slc_plan_make(993.7e9, 102.9e9, 890.8e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
     CHECK("plan_refused_frac sums", strstr(why, "at least 100 GB free") && strstr(why, "needs 4 GB to write, so it needs 104 GB free")
           && strstr(why, "there are 102 GB free"));
+    /* a margin one 4 KiB block above 100 GB and exactly 104 GB free: refused, and the two numbers still differ */
+    CHECK("plan_refused_hair", slc_plan_make(1000000004096.0, 104e9, 896e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
+    CHECK("plan_refused_hair not 104 free", strstr(why, "there are 104 GB free") == NULL || strstr(why, "so it needs 104 GB free") == NULL);
+    CHECK("plan_refused_hair 105", strstr(why, "so it needs 105 GB free; there are 104 GB free") != NULL);
     CHECK("plan_user_cap", slc_plan_make(2000e9, 1000e9, 1000e9, 50e9, SLC_MIN_B, &p, why, sizeof why) == 1 && NEAR(p.write_b, 50e9));
     CHECK("plan_full_disk", slc_plan_make(100e9, 5e9, 95e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0 && why[0]);
     CHECK("plan_user_below_min", slc_plan_make(2000e9, 1000e9, 1000e9, 1e9, SLC_MIN_B, &p, why, sizeof why) == 0);
