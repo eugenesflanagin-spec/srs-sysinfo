@@ -2641,7 +2641,7 @@ too. The difference between the two columns is what the small pages cost.
 least 1.3 times as long on 4 KiB pages as on 2 MiB pages (and at least 1 ns longer), the Level
 column says `L3, TLB-bound (page walks)`, and a note below the table explains it. The cache is not
 slow: the extra time comes from the small pages (the address look-ups, and scattered pages that do
-not all fit in the cache at once). Blocks in L3 show it most: they span many pages, and near the
+not all fit in the cache at once). Blocks in a large L3 show it: they span many pages, and near the
 cache's size the scattered pages crowd each other out. Blocks that fit in L1 or L2 get no label,
 even when the two columns differ: in so small a block the scattered pages can matter as much as
 the TLB, so those rows just show both columns. SRS says this only when at least 90 % of the 2 MiB

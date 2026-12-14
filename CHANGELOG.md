@@ -47,8 +47,8 @@ Compute kernel on a real card (a step for the owner; there the how-it-ran line i
   command line prints a progress line to stderr about every 10 s.
   Result file `bench-storage-slc.txt`, history test `storage-slc`.
 - **Drive memory (DRAM)** line in the SLC report and question: "doesn't use system memory as a cache (HMB); likely has its
-  own DRAM (HMPRE = 0)" or "DRAM-less: borrows N MiB of the PC's RAM", from the read-only `nvme id-ctrl` that srs-root now saves next to `nvme smart-log`
-  (`nvme-idctrl-<disk>.txt`; SRS reads only the `hmpre` line and never shows the file). "unknown (needs root ...)" with an
+  own DRAM (HMPRE = 0)" or "DRAM-less: borrows N MiB of the PC's RAM", from the read-only `nvme id-ctrl` that srs-root
+  now saves next to `nvme smart-log` (`nvme-idctrl-<disk>.txt`; SRS reads only the `hmpre` line and never shows the file). "unknown (needs root ...)" with an
   older cache, "not checked" for a drive that is not NVMe.
 - **OS Latency, 2 MiB huge-page row:** four context lines (**Huge pages (2 MiB row)**, **Free memory at the row's start**,
   **Free 2 MiB blocks then**, **Huge-page faults in the row**), one plain sentence when fewer than a quarter of the pages

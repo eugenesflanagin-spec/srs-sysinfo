@@ -525,8 +525,8 @@ least 90 % of the 2 MiB pass's memory was on huge pages, the 4 KiB time is at le
 columns say: in so small a block the scattered 4 KiB pages crowding each other in the cache can
 matter as much as the TLB, so those rows just show both columns. When SRS cannot read the L2 size,
 no block is labelled. A block in RAM (DRAM) is never labelled: there, page walks and RAM waits mix.
-The label names the TLB because that is the usual cause; for a block about the size of the cache,
-part of the gap can also be scattered 4 KiB pages crowding each other in the cache.
+The label names the TLB because that is the usual cause; for a block about the size of L3, part of
+the gap can also be scattered 4 KiB pages crowding each other in the cache.
 
 The last line names the cache sizes used for the Level column, read from
 `/sys/devices/system/cpu/cpu0/cache` (for example "L1d 32KB, L2 1MB, L3 96MB"): a block is labelled

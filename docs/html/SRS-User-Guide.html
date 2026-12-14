@@ -4907,12 +4907,12 @@ pages as on 2 MiB pages (and at least 1 ns longer), the Level column
 says <code>L3, TLB-bound (page walks)</code>, and a note below the table
 explains it. The cache is not slow: the extra time comes from the small
 pages (the address look-ups, and scattered pages that do not all fit in
-the cache at once). Blocks in L3 show it most: they span many pages, and
-near the cache's size the scattered pages crowd each other out. Blocks
-that fit in L1 or L2 get no label, even when the two columns differ: in
-so small a block the scattered pages can matter as much as the TLB, so
-those rows just show both columns. SRS says this only when at least 90 %
-of the 2 MiB pass's memory really was on 2 MiB pages.</p>
+the cache at once). Blocks in a large L3 show it: they span many pages,
+and near the cache's size the scattered pages crowd each other out.
+Blocks that fit in L1 or L2 get no label, even when the two columns
+differ: in so small a block the scattered pages can matter as much as
+the TLB, so those rows just show both columns. SRS says this only when
+at least 90 % of the 2 MiB pass's memory really was on 2 MiB pages.</p>
 <p><strong>When the 2 MiB column cannot help.</strong> Linux gives out 2
 MiB pages (<em>transparent huge pages</em>) only when they are switched
 on and whole free 2 MiB blocks of memory are there. A note under the
@@ -41868,9 +41868,9 @@ scattered 4 KiB pages crowding each other in the cache can matter as
 much as the TLB, so those rows just show both columns. When SRS cannot
 read the L2 size, no block is labelled. A block in RAM (DRAM) is never
 labelled: there, page walks and RAM waits mix. The label names the TLB
-because that is the usual cause; for a block about the size of the
-cache, part of the gap can also be scattered 4 KiB pages crowding each
-other in the cache.</p>
+because that is the usual cause; for a block about the size of L3, part
+of the gap can also be scattered 4 KiB pages crowding each other in the
+cache.</p>
 <p>The last line names the cache sizes used for the Level column, read
 from <code>/sys/devices/system/cpu/cpu0/cache</code> (for example "L1d
 32KB, L2 1MB, L3 96MB"): a block is labelled with the smallest cache it
