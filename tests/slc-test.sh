@@ -126,7 +126,7 @@ reset_cache
 out=$(env "${BIG[@]}" SRS_TEST_SLC_TRACE="$LOW" "$BIN" storage --dir "$D" --slc --yes 2>"$TMP/err"); rc=$?
 [ "$rc" = 0 ] && ok "exit 0" || bad "exit $rc: $(head -3 "$TMP/err")"
 grep -qE '^Stopped because +free space fell to 199 GB, below the 200 GB this test keeps free' <<<"$out" && ok "stopped because: free space" || bad "stopped because: $(grep '^Stopped' <<<"$out")"
-[[ "$(hist)" == *" LOW SPACE" ]] && ok "history ends LOW SPACE" || bad "history: '$(hist)'"
+[[ "$(hist)" == *" LOW SPACE, DRAM "* ]] && ok "history has LOW SPACE, then the DRAM part" || bad "history: '$(hist)'"
 
 echo "== trace_err: an I/O error in the middle"
 reset_cache
@@ -135,7 +135,7 @@ out=$(env "${BIG[@]}" SRS_TEST_SLC_TRACE="$ERRT" "$BIN" storage --dir "$D" --slc
 grep -qE '^Error +' <<<"$out" && ok "report has Error: $(grep '^Error' <<<"$out" | sed 's/  */ /g')" || bad "no Error line"
 grep -qE '^Stopped because +an I/O error \(' <<<"$out" && ok "stopped because: an I/O error" || bad "stopped because: $(grep '^Stopped' <<<"$out")"
 grep -qE '^Written +30\.0 GB in 5 s' <<<"$out" && ok "what was measured so far is shown" || bad "written: $(grep '^Written' <<<"$out")"
-[[ "$(hist)" == *" ERROR" ]] && ok "history ends ERROR" || bad "history: '$(hist)'"
+[[ "$(hist)" == *" ERROR, DRAM "* ]] && ok "history has ERROR, then the DRAM part" || bad "history: '$(hist)'"
 
 echo "== trace_stop: Stop in the middle (test program with the real engine)"
 cat > "$TMP/harness.c" <<'CEOF'
@@ -177,7 +177,7 @@ if [ -x "$TMP/harness" ]; then
     grep -qE '^Stopped because +you pressed Stop' <<<"$out" && ok "stopped because: you pressed Stop" || bad "stopped because: $(grep '^Stopped' <<<"$out")"
     s=$(sed -nE 's/^Written +[0-9.]+ GB in ([0-9]+) s.*/\1/p' <<<"$out")
     [ -n "$s" ] && [ "$s" -ge 1 ] && [ "$s" -lt 200 ] && ok "written in $s s (fewer than 200)" || bad "written line: $(grep '^Written' <<<"$out")"
-    [[ "$(hist)" == *" STOPPED" ]] && ok "history ends STOPPED" || bad "history: '$(hist)'"
+    [[ "$(hist)" == *" STOPPED, DRAM "* ]] && ok "history has STOPPED, then the DRAM part" || bad "history: '$(hist)'"
     d_empty && ok "test folder still empty" || bad "test folder not empty: $(ls -A "$D")"
 else
     head -20 "$TMP/build.log"; bad "the test program does not build"
@@ -233,6 +233,51 @@ grep -qF 'SLC cache size (how much the drive writes' <<<"$out" && ok "storage-be
 reset_cache
 out=$("$BIN" "-save=[storage-bench]=STDOUT" 2>/dev/null)
 grep -qF -- '--slc' <<<"$out" && ok "nothing run yet: the hint names storage --slc" || bad "not-run hint lacks --slc: $(tail -4 <<<"$out")"
+
+echo "== dram: Drive memory (DRAM) from a made-up srs-root cache (trace mode, SRS_TEST_SLC_DISK)"
+RC=$C/root
+dram_run() { env "${BIG[@]}" SRS_TEST_SLC_TRACE="$KNEE" SRS_TEST_SLC_DISK="$1" "$BIN" storage --dir "$D" --slc --yes 2>"$TMP/err"; }
+reset_cache; mkdir -p "$RC"
+printf 'sn        : S1234567890\nhmpre     : 16384\n' >"$RC/nvme-idctrl-nvme9n1.txt"
+out=$(dram_run nvme9n1); rc=$?
+[ "$rc" = 0 ] && ok "hmpre 16384: exit 0" || bad "hmpre 16384: exit $rc: $(head -3 "$TMP/err")"
+grep -qE "^Drive memory \(DRAM\) +DRAM-less: borrows 64 MiB of the PC's RAM" <<<"$out" && ok "DRAM-less, 64 MiB" || bad "no DRAM-less line: $(grep -i 'drive memory' <<<"$out")"
+! grep -qF S1234567890 <<<"$out" && ! grep -qF S1234567890 "$RES" && ! grep -qF S1234567890 "$C/bench-history.tsv" && ok "the serial number is in no output, result file or history" || bad "the serial number leaked"
+grep -qF 'DRAM no (HMB 64 MiB)' <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
+reset_cache; mkdir -p "$RC"
+printf 'sn        : S1234567890\nhmpre     : 0\n' >"$RC/nvme-idctrl-nvme9n1.txt"
+out=$(dram_run nvme9n1)
+grep -qF 'has its own DRAM cache (HMPRE = 0)' <<<"$out" && ok "hmpre 0: its own DRAM" || bad "hmpre 0: $(grep -i 'drive memory' <<<"$out")"
+grep -qF 'DRAM yes' <<<"$(hist)" && ! grep -qF 'DRAM no' <<<"$(hist)" && ok "history: DRAM yes" || bad "history: '$(hist)'"
+reset_cache; mkdir -p "$RC"
+printf 'sn        : S1234567890\nhmpre     : 32768\n' >"$RC/nvme-idctrl-nvme9.txt"   # the controller's name works too
+out=$(dram_run nvme9n1)
+grep -qE 'borrows 128 MiB' <<<"$out" && ok "file named after the controller (nvme9) is found" || bad "nvme-idctrl-nvme9.txt: $(grep -i 'drive memory' <<<"$out")"
+reset_cache; mkdir -p "$RC"
+printf '[    1.0] nvme nvme9: allocated 40 MiB host memory buffer (10 segments).\n' >"$RC/dmesg.txt"
+out=$(dram_run nvme9n1)
+grep -qF 'kernel gave it 40 MiB' <<<"$out" && ok "no idctrl file: the kernel log's 40 MiB" || bad "kernel log: $(grep -i 'drive memory' <<<"$out")"
+grep -qF 'DRAM no (HMB 40 MiB)' <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
+reset_cache
+out=$(dram_run nvme9n1)
+grep -qF 'unknown (needs root' <<<"$out" && ok "no cache at all: unknown (needs root ...)" || bad "no cache: $(grep -i 'drive memory' <<<"$out")"
+grep -qF 'DRAM unknown' <<<"$(hist)" && ok "history: DRAM unknown" || bad "history: '$(hist)'"
+reset_cache; mkdir -p "$RC"
+printf 'sn        : S1234567890\nhmpre     : 16384\n' >"$RC/nvme-idctrl-nvme9n1.txt"
+out=$(dram_run sda)
+grep -qF 'not checked (only NVMe drives report it)' <<<"$out" && ok "sda: not checked (only NVMe drives report it)" || bad "sda: $(grep -i 'drive memory' <<<"$out")"
+d_empty && ok "test folder still empty" || bad "test folder not empty: $(ls -A "$D")"
+# the question names it too (needs a terminal: ask_text, answer n)
+if command -v script >/dev/null 2>&1; then
+    printf 'sn        : S1234567890\nhmpre     : 16384\n' >"$RC/nvme-idctrl-nvme9n1.txt"
+    out=$(printf 'n\n' | env "${BIG[@]}" SRS_TEST_SLC_TRACE="$KNEE" SRS_TEST_SLC_DISK=nvme9n1 script -qec "'$BIN' storage --dir '$D' --slc" /dev/null 2>&1)
+    tr -d '\r' <<<"$out" | grep -qE "Drive memory: DRAM-less: borrows 64 MiB" && ok "the question says: Drive memory: DRAM-less ..." || bad "question lacks the DRAM line: $out"
+    grep -qF S1234567890 <<<"$out" && bad "the question shows the serial number"
+fi
+# srs-root.sh: the only nvme sub-commands are the two read-only ones
+subs=$(grep -v '^[[:space:]]*#' "$SRC/srs-root.sh" | grep -oE 'nvme [a-z-]+' | sort -u | tr '\n' ',')
+[ "$subs" = 'nvme id-ctrl,nvme smart-log,' ] && ok "srs-root.sh runs only nvme id-ctrl and nvme smart-log" || bad "srs-root.sh nvme commands: $subs"
+! grep -v '^[[:space:]]*#' "$SRC/srs-root.sh" | grep -qE 'admin-passthru|set-feature|nvme (format|write|sanitize)' && ok "srs-root.sh has no admin-passthru / set-feature / format / write / sanitize" || bad "srs-root.sh has a writing nvme command"
 
 echo "== opt-in: a real write of 64 MB (only with SRS_TEST_STORAGE_DIR)"
 if [ -n "${SRS_TEST_STORAGE_DIR:-}" ]; then

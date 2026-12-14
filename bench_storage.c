@@ -701,6 +701,79 @@ static void members_text(const storage_where *w, char *out, size_t n)
 
 static const char *slc_drive_name(const storage_where *w) { return w->model[0] ? w->model : w->disk[0] ? w->disk : "this drive"; }
 
+/* 4.2: DRAM or DRAM-less, from the srs-root cache only (no root needed here, nothing is run). For an NVMe drive: the HMPRE line
+   of nvme-idctrl-<disk>.txt or nvme-idctrl-<ctrl>.txt (ctrl = the disk without its "n<ns>" suffix), else the last
+   "allocated N MiB host memory buffer" line of dmesg.txt, else unknown. Those files hold the drive's serial number: only
+   the one number is read from them and nothing of them is ever printed or kept. */
+static int dram_read_file(const char *name, char **txt)
+{
+    const char *p = so_root_file(name);
+    char path[1200];
+    if (!p) return 0;
+    snprintf(path, sizeof path, "%s", p);   /* so_root_file has one static buffer */
+    return rd_all(path, txt) >= 0 && *txt;
+}
+
+static void dram_facts(const char *disk, int *nvme, long *hmpre, long *hmb_mib)
+{
+    char ctrl[64], name[96], *t = NULL;
+    const char *n;
+    *nvme = 0; *hmpre = -1; *hmb_mib = -1;
+    if (!disk || strncmp(disk, "nvme", 4)) return;
+    *nvme = 1;
+    snprintf(ctrl, sizeof ctrl, "%s", disk);
+    for (n = disk + 4; *n >= '0' && *n <= '9'; n++) ;
+    if (n > disk + 4 && *n == 'n' && (size_t)(n - disk) < sizeof ctrl) ctrl[n - disk] = 0;   /* nvme9n1 -> nvme9 */
+    snprintf(name, sizeof name, "nvme-idctrl-%s.txt", disk);
+    if (dram_read_file(name, &t)) { *hmpre = slc_parse_hmpre(t); free(t); t = NULL; }
+    if (*hmpre < 0 && strcmp(ctrl, disk)) {
+        snprintf(name, sizeof name, "nvme-idctrl-%s.txt", ctrl);
+        if (dram_read_file(name, &t)) { *hmpre = slc_parse_hmpre(t); free(t); t = NULL; }
+    }
+    if (*hmpre < 0 && dram_read_file("dmesg.txt", &t)) { *hmb_mib = slc_parse_hmb_log(t, ctrl); free(t); }
+}
+
+/* "Drive memory (DRAM)" value for one disk */
+static void storage_dram_line(const char *disk, char *out, size_t n)
+{
+    int nvme;
+    long hmpre, hmb;
+    dram_facts(disk, &nvme, &hmpre, &hmb);
+    slc_dram_line(nvme, hmpre, hmb, out, n);
+}
+
+/* the short form for the history: "DRAM yes", "DRAM no (HMB 64 MiB)", "DRAM unknown", "DRAM not checked" */
+static void storage_dram_short(const char *disk, char *out, size_t n)
+{
+    int nvme;
+    long hmpre, hmb;
+    dram_facts(disk, &nvme, &hmpre, &hmb);
+    if (!nvme) snprintf(out, n, "DRAM not checked");
+    else if (hmpre == 0) snprintf(out, n, "DRAM yes");
+    else if (hmpre > 0 || hmb > 0) {
+        char mib[32];
+        if (hmpre > 0) {
+            if (hmpre % 256 == 0) snprintf(mib, sizeof mib, "%ld MiB", hmpre / 256);
+            else snprintf(mib, sizeof mib, "%.1f MiB", hmpre / 256.0);
+        } else snprintf(mib, sizeof mib, "%ld MiB", hmb);
+        snprintf(out, n, "DRAM no (HMB %s)", mib);
+    } else snprintf(out, n, "DRAM unknown");
+}
+
+static void storage_dram_short_all(const storage_where *w, char *out, size_t n)
+{
+    int i;
+    size_t l = 0;
+    out[0] = 0;
+    if (w->nmembers <= 1) { storage_dram_short(w->nmembers ? w->member[0] : w->disk, out, n); return; }
+    for (i = 0; i < w->nmembers && l + 1 < n; i++) {
+        char s[96];
+        storage_dram_short(w->member[i], s, sizeof s);
+        snprintf(out + l, n - l, "%s%s: %s", i ? "; " : "", w->member[i], s);
+        l = strlen(out);
+    }
+}
+
 int slc_ask_text(const slc_cfg *c, char *title, size_t tn, char *body, size_t bn)
 {
     slc_run *r = calloc(1, sizeof *r);
@@ -735,6 +808,17 @@ int slc_ask_text(const slc_cfg *c, char *title, size_t tn, char *body, size_t bn
         members_text(&r->w, m, sizeof m);
         snprintf(body + l, bn - l, "\n\nThis folder's file system spreads over %d drives: %s. The result may mix them.", r->w.nmembers, m);
         l = strlen(body);
+    }
+    if (l + 1 < bn) {
+        int i, nm = r->w.nmembers > 0 ? r->w.nmembers : 1;
+        for (i = 0; i < nm && l + 1 < bn; i++) {
+            const char *dk = r->w.nmembers > 0 ? r->w.member[i] : r->w.disk;
+            char dl[300];
+            storage_dram_line(dk, dl, sizeof dl);
+            if (nm > 1) snprintf(body + l, bn - l, "%s%s: %s", i ? "\n" : "\n\nDrive memory:\n", dk, dl);
+            else snprintf(body + l, bn - l, "\n\nDrive memory: %s", dl);
+            l = strlen(body);
+        }
     }
     if (r->w.rotational && l + 1 < bn)
         snprintf(body + l, bn - l, "\n\nThis is a hard disk: it has no SLC cache, so expect no drop; the test only fills space for a while.");
@@ -815,6 +899,16 @@ static void slc_render(srs_out *o, void *cv)
                x->r.w.nmembers, m);
     }
     so_kv(o, "Drive", C_VALUE, x->r.w.model[0] ? x->r.w.model : x->r.w.disk[0] ? x->r.w.disk : "unknown");
+    {
+        int nm = x->r.w.nmembers > 0 ? x->r.w.nmembers : 1;
+        for (i = 0; i < nm; i++) {
+            const char *dk = x->r.w.nmembers > 0 ? x->r.w.member[i] : x->r.w.disk;
+            char dl[300];
+            storage_dram_line(dk, dl, sizeof dl);
+            if (nm > 1) so_kvf(o, "Drive memory (DRAM)", C_VALUE, "%s: %s", dk, dl);
+            else so_kv(o, "Drive memory (DRAM)", C_VALUE, dl);
+        }
+    }
     so_kvf(o, "Connection", C_VALUE, "%s%s", x->r.w.transport[0] ? x->r.w.transport : "unknown", x->r.w.removable ? ", removable" : "");
     so_kvf(o, "Folder", C_VALUE, "%s (%s, mounted at %s)", x->r.w.folder, x->r.w.fstype[0] ? x->r.w.fstype : "unknown",
            x->r.w.mount[0] ? x->r.w.mount : "unknown");
@@ -901,7 +995,7 @@ int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *
 {
     slcctx *x;
     time_t now = time(NULL);
-    char params[300], res[200], gbw[32];
+    char params[300], res[400], gbw[32], dram[300];
     int rc;
     if (why && wn) why[0] = 0;
     if (!(x = calloc(1, sizeof *x)) || !(x->k = malloc(sizeof *x->k))) {
@@ -927,6 +1021,8 @@ int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *
     else snprintf(res, sizeof res, "no drop in %s GB, %.0f MB/s", gbw, x->cache_mbs);
     snprintf(res + strlen(res), sizeof res - strlen(res), "%s", x->reason == SR_STOP ? " STOPPED" : x->reason == SR_ERR ? " ERROR" :
              x->reason == SR_LOW ? " LOW SPACE" : "");
+    storage_dram_short_all(&x->r.w, dram, sizeof dram);
+    snprintf(res + strlen(res), sizeof res - strlen(res), ", %s", dram);
     bench_history_add("storage-slc", params, res);
     rc = x->reason == SR_STOP ? 1 : x->reason == SR_ERR ? -2 : 0;
     if (rc == -2 && why && wn) snprintf(why, wn, "I/O error: %s", strerror(x->err ? x->err : EIO));

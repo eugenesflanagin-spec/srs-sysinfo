@@ -29,3 +29,18 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
 
 - The SLC plan refuses a size or free space it could not read (NaN, negative, zero) and a NaN limit; the HMPRE value
   from `nvme id-ctrl` is read as a plain decimal number (a leading zero is not octal, anything after it refuses).
+
+### Added (Drive memory: DRAM or DRAM-less)
+
+- **Drive memory (DRAM)** line in the SLC cache size test's report and in its question: for an NVMe drive, "has its own
+  DRAM cache (HMPRE = 0)" or "DRAM-less: borrows N MiB of the PC's RAM" (HMB size = HMPRE x 4 KiB). It is read only from
+  the srs-root cache: the HMPRE line of `nvme-idctrl-<disk>.txt` (or `nvme-idctrl-<controller>.txt`), else the kernel
+  log's "allocated N MiB host memory buffer" line in `dmesg.txt`, else "unknown (needs root ...)" (a cache from before
+  4.2: run Run as root once more). A drive that is not NVMe: "not checked". One line per drive when the file system
+  spans two or more. The history result ends with `, DRAM yes`, `, DRAM no (HMB N MiB)`, `, DRAM unknown` or
+  `, DRAM not checked` (after ` ERROR` / ` LOW SPACE` / ` STOPPED`).
+- **srs-root** runs one more read-only command, `nvme id-ctrl /dev/<disk>`, next to `nvme smart-log`, and saves
+  `nvme-idctrl-<disk>.txt`. The file holds the drive's serial number: SRS reads only the `hmpre` line and never shows or
+  saves the file's text. Tests: the report, the question and the history on a made-up cache, no serial number in any
+  output, and a check that srs-root.sh runs only `nvme id-ctrl` and `nvme smart-log`.
+- Glossary: DRAM-less SSD / HMB / HMPRE.

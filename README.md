@@ -554,6 +554,9 @@ Either use **Menu -> Run as root** (one `pkexec` prompt; the results are cached 
 `~/.cache/srs/root` and every panel shows them from then on), or run the CLI with `sudo`
 (`sudo sysreport-search -save`): as root it uses the invoking user's cache, or collects one
 first if none exists. SMART skips USB-attached disks unless `SRS_SMART_USB=1` is set.
+(4.2) For each NVMe drive it also runs the read-only `nvme id-ctrl` (needs `nvme-cli`) and saves `nvme-idctrl-<dev>.txt`:
+the SLC cache size test uses only its HMPRE value, to say whether the drive has its own DRAM or borrows some of
+the PC's RAM. The file holds the drive's serial number; SRS reads only the `hmpre` line and never shows the file.
 
 **Menu -> Options -> Refresh root data at boot** keeps that cache fresh without any prompt: it
 enables the packaged `srs-root@<you>.service` (one `pkexec` password prompt when you tick it),
@@ -942,7 +945,7 @@ window page has two entries with the same Alt+letter.
 | `bench_work.c` | Everyday Work benchmark (compression via dlopen, sorting, checksums, text, interpreter) |
 | `bench_os.c` | OS Latency benchmark (system calls, context switches, wake-ups, timers, page faults, file metadata) |
 | `thp_info.c`, `thp_info.h`, `tests/thp_info_unit.c`, `tests/thp-info-test.sh` | (4.2) reads and explains huge pages for OS Latency and Memory Latency; only reads. The test (`make test-bench`, and `make test-asan` under AddressSanitizer + UBSan) checks the parsers, the sentences and the `SRS_TEST_THP_DIR` made-up-files hook |
-| `tests/slc_unit.c`, `tests/slc-test.sh` | (4.2) unit test of `slc.c` (`make test-bench`, and `make test-asan` under AddressSanitizer + UBSan): the safety plan (margin, 512 GB cap, refusals), the drop detector on made-up speed traces, the HMPRE / kernel-log parsers, the DRAM line and the btrfs member scan on a made-up folder tree. Writes nothing to a drive |
+| `tests/slc_unit.c`, `tests/slc-test.sh` | (4.2) unit test of `slc.c` (`make test-bench`, and `make test-asan` under AddressSanitizer + UBSan): the safety plan (margin, 512 GB cap, refusals), the drop detector on made-up speed traces, the HMPRE / kernel-log parsers, the DRAM line and the btrfs member scan on a made-up folder tree, and the "Drive memory (DRAM)" line from a made-up root cache. Writes nothing to a drive unless `SRS_TEST_STORAGE_DIR` is set (then 64 MB, deleted again) |
 | `bench_pi.c`, `bench_crypto.c`, `bench_prime.c` | SRS Pi (big numbers, NTT, Chudnovsky / AGM), AES-128 / SHA-256, prime sieve |
 | `tests/bench-test.sh` | correctness tests for SRS Pi, Crypto and Prime Sieve (short runs) |
 | `tests/bench-compute-test.sh` | CPU Compute self-test on every code path, spoilt-result detection, Stop, CLI |

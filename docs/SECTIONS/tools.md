@@ -708,7 +708,7 @@ Command line: `sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--a
 *What you see.* **Today's cache size** ("about N GB written before the speed dropped (at X % full)",
 or "no drop found in N GB written", then no size), **Speed in the cache**, **Speed after it** (writing
 straight to the flash), **File system full at start**, **Written** (GB, seconds, and the free space SRS
-kept), **Stopped because**, **Drives under this folder** (only when the file system spans two or more
+kept), **Stopped because**, **Drive memory (DRAM)** (below), **Drives under this folder** (only when the file system spans two or more
 drives, such as a btrfs file system on two SSDs: their models and kernel names, never a serial
 number; the result may mix them), the drive, connection, folder, test file and temperature (before
 and highest), a **Written | Speed** table and a note. The drop is found when the speed stays **below
@@ -737,6 +737,15 @@ judged on the last 3 seconds).
 - The speed test's refusals apply (RAM, network, FUSE, read-only folders; USB only when allowed); a hard
   disk gets a warning.
 
+*Drive memory (DRAM).* An SSD works fastest when the map of where its data sits is in a RAM chip on the
+drive (its DRAM). A **DRAM-less** NVMe drive borrows a small part of the PC's RAM instead (the Host Memory
+Buffer, HMB; size = HMPRE x 4 KiB, so HMPRE 16384 = 64 MiB), and it is often slower once its cache is full.
+HMPRE = 0: "has its own DRAM cache". HMPRE above 0: "DRAM-less: borrows N MiB of the PC's RAM". SRS reads
+HMPRE only from the Run as root cache (`nvme-idctrl-<dev>.txt`, from the read-only `nvme id-ctrl`; it
+reads only the `hmpre` line, never the serial number in the file), else the kernel log's "allocated N MiB host
+memory buffer" line, else it says "unknown (needs root ...)": if the cache is from before 4.2, run Run as
+root once more. A drive that is not NVMe: "not checked". The question before the test shows the line too.
+
 *Unusual values and what they suggest.*
 - "no drop found": today's cache is larger than what SRS may write there (free space, 512 GB, your
   limit), or the drive writes at one speed at this fill level.
@@ -750,8 +759,8 @@ judged on the last 3 seconds).
 `FS_IOC_SETFLAGS` ioctl (`FS_NOCOW_FL`), the drives under a btrfs file system from
 `/sys/fs/btrfs/<id>/devices`, under device-mapper / RAID from `/sys/class/block/<dev>/slaves`. Stored in
 `~/.cache/srs/bench-storage-slc.txt`; each run is added to the Benchmark History as `storage-slc`
-(result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, ending in ` ERROR` or ` LOW SPACE` when
-the run ended that way). This item shows the last speed result and then the last SLC
+(result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, then ` ERROR` or ` LOW SPACE` when
+the run ended that way, then `, DRAM yes`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`). This item shows the last speed result and then the last SLC
 result.
 
 ---

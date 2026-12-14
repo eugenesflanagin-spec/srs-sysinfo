@@ -403,7 +403,7 @@ reads those things once, as root, and saves them as text files in your own folde
 `~/.cache/srs/root/`. From then on every panel shows them, without root.
 
 `srs-root` is read-only. It runs: `dmidecode`, `decode-dimms`, `smartctl -x` and
-`nvme smart-log` for each disk, copies of `/sys/firmware/acpi/tables`, `lspci -vvvnnxxx`, copies
+`nvme smart-log` for each disk (4.2: also `nvme id-ctrl`, read only), copies of `/sys/firmware/acpi/tables`, `lspci -vvvnnxxx`, copies
 of `/proc/ioports` and `/proc/iomem`, `dmesg` (also `dmesg -r`, with each line's level, 3.1), `smbstatus` (if Samba is installed) and reads of a
 fixed list of AMD and architectural MSRs through `/dev/cpu/N/msr` (it loads the `msr` kernel module
 for that). The MSRs item shows them in hex and (3.1) again in a second table, **Values in decimal (and units)**: plain
@@ -487,6 +487,7 @@ With **Run as root** (read-only, files in `~/.cache/srs/root/`):
 | Whether the two debug files of a kernel patch for an exact clock floor / ceiling are there - their **names** only, the files are never read (3.0) | `dri-debugfs.txt` | SRS Burner's expert page *Exact clock floor / ceiling* |
 | *(SRS 2.4 to 3.2 only)* The RAPL energy counters, read twice one second apart. **Not read since 4.0** (the 2020 PLATYPUS attack: SRS offers no energy MSR; `srs-root` deletes an old `rapl.txt`). Live power: Power & Cost, Sensors > Power status | | |
 | The UEFI System Table pointers and the firmware-update table (ESRT) details | `efi-systab.txt`, `esrt.txt` | Firmware |
+| (4.2) The NVMe *Identify Controller* data of each NVMe drive, from the read-only `nvme id-ctrl` command (needs `nvme-cli`). SRS uses only one number from it, **HMPRE**: whether the drive borrows some of the PC's RAM. The file also holds the drive's serial number: SRS reads only the `hmpre` line and never shows the file | `nvme-idctrl-<dev>.txt` | Storage Benchmark: the SLC cache size test's **Drive memory (DRAM)** line |
 
 How the AMD memory controller is read: the `ryzen_smu` driver has a file (`smn`) where a program
 writes an address and then reads the value there. Writing the 4-byte address only selects what the
@@ -2860,7 +2861,7 @@ here (with the GB written); free space fell below the margin; an I/O error (with
 the longest run SRS records (2 hours). **Drives under this folder** appears when the file system spans two
 or more drives (for example a btrfs file system on two SSDs): it names their models and kernel names
 (never a serial number), because the file system spreads its writes over all of them and the result
-may mix them. Then the drive, connection, folder, the test file, the drive temperature (before and the
+may mix them. Then the drive, **Drive memory (DRAM)**, connection, folder, the test file, the drive temperature (before and the
 highest), a **Written | Speed** table (every 5 s, or more for long runs, plus the second the speed
 dropped) and a note. A dynamic SLC cache **shrinks as the drive fills**, so the size is **today's size**
 at this fill level, not a fixed figure of the drive. A drop can also come from heat - compare the
@@ -2870,12 +2871,27 @@ Exit code: 0 when it ran to its end (the drop, the most it may write, the free-s
 2-hour limit), 1 on an I/O error (the result so far is shown), 2 when it did not start (the message
 says why).
 
+**Drive memory (DRAM).** An SSD keeps a map of where its data sits, and it works fastest when that
+map is in a small RAM chip on the drive itself (its *DRAM*). A *DRAM-less* NVMe drive has no such chip
+and borrows a small part of the PC's RAM instead (the *Host Memory Buffer*, HMB). The NVMe drive says how
+much it wants in a number called **HMPRE**, in 4 KiB units: HMPRE 16384 means 64 MiB. **HMPRE = 0**: the
+line says "has its own DRAM cache". **HMPRE above 0**: "DRAM-less: borrows N MiB of the PC's RAM". DRAM-less
+drives are often slower once their cache is full, so the line helps to read the result; it is not a fault.
+SRS gets HMPRE only from the **Run as root** cache, file `nvme-idctrl-<dev>.txt` (the read-only
+`nvme id-ctrl` command; install `nvme-cli`), and reads only its `hmpre` line: the file also holds the drive's
+serial number, which SRS never shows or saves. With no such file the line falls back to the kernel log
+("the kernel gave it N MiB", from `dmesg.txt` in the same cache), and without that it says "unknown
+(needs root ...)": if your cache is from before 4.2, run **Run as root** once more. A drive that is not NVMe
+says "not checked (only NVMe drives report it)". When the file system spans two or more drives, there is one
+line per drive, starting with its kernel name. The question before the test shows the same line
+(**Drive memory:**). Nothing is run for it and nothing is written to the drive.
+
 The result is saved to `~/.cache/srs/bench-storage-slc.txt` (the speed test's result stays as it
 was), and the **Storage Benchmark** item shows the last speed result and then the last SLC result. The
 [Benchmark History](#910-benchmark-history) gets one line with the test `storage-slc`: settings
 `drive=... fs=... full=N% max=NGB` (plus `devices=N` for more than one drive) and the result
-`cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, ending in ` ERROR` or ` LOW SPACE` when the run
-ended that way. SRS's automated tests use a made-up speed trace that writes nothing, plus - only when
+`cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, then ` ERROR` or ` LOW SPACE` when the run
+ended that way, then the drive's memory: `, DRAM yes`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`. SRS's automated tests use a made-up speed trace that writes nothing, plus - only when
 the tester asks for it - one real write of 64 MB; a full run on a real drive is never part of them.
 
 ### 9.13 OS Latency
@@ -7510,7 +7526,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.config/plasma-workspace/env/disabled/`, `~/.config/autostart-scripts/disabled/` | Plasma login scripts and autostart scripts turned off in Startup Apps (moved, never deleted). |
 | `~/.config/srs/lineups/*.srslineup` | Your own tab lineups ([6.7](#67-arranging-the-tabs-and-lineups)), the same format as Export lineup. |
 | `~/.cache/srs/empty-items.txt` | The items that had nothing to show on this PC at the last check (hidden from the tabs and lists). Made only by Options -> **Check now** or **Check daily** ([10](#10-options)); delete it to show those items again. |
-| `~/.cache/srs/root/` | Root-only data from `srs-root` (`dmidecode.txt`, `spd.txt`, `smart-*.txt`, `nvme-*.txt`, `acpi-tables/`, `pci-all.txt`, `ioports.txt`, `iomem.txt`, `dmesg.txt`, `dmesg-raw.txt` (3.1, with levels), `msrs.txt`, `collected.txt`; since 2.4 `umc.txt`, `intel-imc.txt`, `aod.bin` / `aod.txt`, `ebda.txt` / `ebda.bin`, `vbios-<pci>.bin`, `gpio.txt`, `efi-systab.txt`, `esrt.txt`, and since 3.0 `dri-debugfs.txt`, with the opt-ins `pmic-*.txt` and `ec.bin`, and the ACPI evaluation log `acpi-calls.txt`; see [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins)). |
+| `~/.cache/srs/root/` | Root-only data from `srs-root` (`dmidecode.txt`, `spd.txt`, `smart-*.txt`, `nvme-*.txt` (4.2: `nvme-idctrl-<dev>.txt`), `acpi-tables/`, `pci-all.txt`, `ioports.txt`, `iomem.txt`, `dmesg.txt`, `dmesg-raw.txt` (3.1, with levels), `msrs.txt`, `collected.txt`; since 2.4 `umc.txt`, `intel-imc.txt`, `aod.bin` / `aod.txt`, `ebda.txt` / `ebda.bin`, `vbios-<pci>.bin`, `gpio.txt`, `efi-systab.txt`, `esrt.txt`, and since 3.0 `dri-debugfs.txt`, with the opt-ins `pmic-*.txt` and `ec.bin`, and the ACPI evaluation log `acpi-calls.txt`; see [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins)). |
 | `~/.local/share/srs/lists/` | `pci.ids`, `usb.ids`, `pnp.ids` downloaded by Update hardware lists, and the previous copies as `.old` ([9.21](#921-update-hardware-lists)). SRS uses each only while it is newer than the system's. |
 | `~/.cache/srs/gpu-load.log` | Output of the last GPU Load command (Burnin / Stress). |
 | `~/.cache/srs/burnin-YYYYMMDD-HHMMSS.txt` | The summary of each finished Burnin / Stress run (one file per run). |
