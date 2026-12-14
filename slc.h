@@ -31,6 +31,18 @@ int  slc_knee_add(slc_knee *k, double mbs, double gb_total);   /* 0 go on, 1 the
    not found: cache_gb = -1, cache_mbs = mean of all, after_mbs = -1 */
 void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, double *after_mbs);
 
+/* the real run's free-space rule, once per second (fix round 1). done_b = bytes on the drive, next_b = the writer's next
+   offset (done + in flight), held_now = the writer has nothing in flight and waits on its limit, held_seen = it waited at
+   some point in this second, free_b = free space now. *limit = the writer's new limit, min(write_b, done + free - margin),
+   raised as well as lowered and never below done. *use_sample = 0 when held_seen: an idle writer's second says nothing
+   about the drive's speed and must never reach the drop detector. Returns SLC_SP_GO, SLC_SP_LIMIT (held and it cannot
+   write another SLC_IO_B while free space is still >= the margin: it wrote the most it may), SLC_SP_LOW (free < margin,
+   or not a number). */
+#define SLC_IO_B 1048576.0         /* one write request (1 MiB) */
+enum { SLC_SP_GO, SLC_SP_LIMIT, SLC_SP_LOW };
+int slc_space_step(double done_b, double next_b, int held_now, int held_seen, double free_b, double margin_b, double write_b,
+                   double *limit, int *use_sample);
+
 long slc_parse_hmpre(const char *idctrl_text);                     /* "hmpre     : 16384" -> 16384; -1 = no such line */
 long slc_parse_hmb_log(const char *dmesg_text, const char *ctrl);  /* "nvme nvme1: allocated 40 MiB host memory buffer" -> 40 (last match); -1 */
 /* the "Drive memory (DRAM)" value; nvme = 1 for an NVMe drive */

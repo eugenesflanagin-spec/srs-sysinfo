@@ -722,9 +722,10 @@ int slc_ask_text(const slc_cfg *c, char *title, size_t tn, char *body, size_t bn
     snprintf(body, bn,
              "SRS writes one long new file in %s on %s (%s, file system %s) until the drive's write speed drops, to find how "
              "much it writes at full speed (its SLC cache). It writes at most %s.\n\n"
-             "This is a real write load: tens of GB written once means a little SSD wear. It needs that much free space for a "
-             "few minutes: %s are free now, and at least %s always stay free.\n\n"
-             "The file has no name while it runs and is gone at the end, also after Stop or a crash. Your files are not touched.\n\n"
+             "This is a real write load: tens of GB written once means a little SSD wear. It needs that much free space while "
+             "it runs (minutes, or longer on a slow drive): %s are free now, and at least %s always stay free.\n\n"
+             "The file has no name while it runs and is gone at the end, also if the test is stopped or SRS crashes. Your files "
+             "are not touched.\n\n"
              "It stops by itself about 15 s after the speed drops. Let the drive rest a few minutes afterwards.",
              r->w.folder, slc_drive_name(&r->w), r->w.transport[0] ? r->w.transport : "unknown connection",
              r->w.fstype[0] ? r->w.fstype : "unknown", wb, fb, mb);
@@ -766,8 +767,14 @@ static void slc_reason_text(const slcctx *x, char *b, size_t n)
 {
     switch (x->reason) {
     case SR_DROP: snprintf(b, n, "the speed stayed below 60 %% of the cache speed for 15 s"); break;
-    case SR_LIMIT: snprintf(b, n, "the most SRS may write here (%.1f GB)", x->r.plan.write_b / 1e9); break;
-    case SR_LOW: snprintf(b, n, "free space fell to %.0f GB, below the %.0f GB this test keeps free", x->free_end / 1e9, x->r.plan.margin_b / 1e9); break;
+    /* the cap, or (another program filled the drive) all it could write while keeping the margin: what was written */
+    case SR_LIMIT: snprintf(b, n, "the most SRS may write here (%.1f GB)", x->written_b / 1e9); break;
+    case SR_LOW:   /* free < margin; shown so the two never look equal after rounding */
+        if (floor(x->free_end / 1e9) < round(x->r.plan.margin_b / 1e9))
+            snprintf(b, n, "free space fell to %.0f GB, below the %.0f GB this test keeps free", floor(x->free_end / 1e9), round(x->r.plan.margin_b / 1e9));
+        else
+            snprintf(b, n, "free space fell to %.1f GB, below the %.1f GB this test keeps free", floor(x->free_end / 1e8) / 10, ceil(x->r.plan.margin_b / 1e8) / 10);
+        break;
     case SR_STOP: snprintf(b, n, "you pressed Stop"); break;
     case SR_ERR: snprintf(b, n, "an I/O error (%s)", strerror(x->err ? x->err : EIO)); break;
     case SR_EOT: snprintf(b, n, "end of the test trace"); break;
@@ -939,7 +946,10 @@ typedef struct {
     unsigned char *pool, *bufs;
     uint64_t write_b;              /* the most it may write (plan, whole MiB) */
     _Atomic uint64_t done;         /* bytes on the drive */
-    _Atomic uint64_t limit;        /* lowered by the main loop when free space shrinks (another program writing) */
+    _Atomic uint64_t limit;        /* set every second by the main loop: min(write_b, done + free - margin) */
+    _Atomic uint64_t next;         /* the next offset to write (done + in flight) */
+    _Atomic int held_now;          /* nothing in flight, waiting on the limit */
+    _Atomic int held_seen;         /* waited on the limit at some point since the main loop last looked */
     _Atomic int stop, finished, err;
 } slc_writer;
 
@@ -979,11 +989,15 @@ static void *slc_writer_main(void *arg)
             busy[i] = 1;
             inflight++;
             next += SLC_BS;
+            atomic_store(&s->next, next);
+            atomic_store(&s->held_now, 0);
         }
         if (!inflight) {
             struct timespec d = { 0, 10000000L };
             if (stop || err || next >= s->write_b) break;
-            nanosleep(&d, NULL);   /* held back by the free-space limit: the main loop decides */
+            atomic_store(&s->held_seen, 1);   /* held back by the free-space limit: the main loop decides (slc_space_step) */
+            atomic_store(&s->held_now, 1);
+            nanosleep(&d, NULL);
             continue;
         }
         n = io_getevents_(s->ctx, 1, SLC_SLOTS, ev, &to);
@@ -1091,13 +1105,13 @@ static int slc_real_run(slcctx *x, volatile int *cancel, char *why, size_t wn)
         if (why && wn) snprintf(why, wn, "cannot start the writer thread");
         return -1;
     }
-    /* 4. one sample per second: the drop, the cap, the free space, Stop */
+    /* 4. one sample per second: the free space (slc_space_step), the drop, the cap, Stop */
     tl = now_s();
     for (;;) {
         struct timespec d = { 0, 50000000L };
-        double t, dt;
+        double t, dt, fnow = 0, lim = 0;
         uint64_t b;
-        int fin, us, sec;
+        int fin, us, sec, use = 1, sp = SLC_SP_GO;
         nanosleep(&d, NULL);
         t = now_s();
         b = atomic_load(&s->done);
@@ -1106,9 +1120,19 @@ static int slc_real_run(slcctx *x, volatile int *cancel, char *why, size_t wn)
         dt = t - tl;
         sec = dt >= 1.0;
         if (!sec && !fin && !us) continue;
-        if (sec || (b > bl && (dt >= 0.2 || x->k->n == 0))) {
+        if (sec) {
+            struct statvfs sv;
+            if (statvfs(x->r.w.folder, &sv)) { x->err = errno ? errno : EIO; x->reason = SR_ERR; break; }
+            fnow = (double)sv.f_bavail * sv.f_frsize;
+            /* raised as well as lowered every second; an idle writer's second is no speed sample */
+            sp = slc_space_step((double)b, (double)atomic_load(&s->next), atomic_load(&s->held_now), atomic_exchange(&s->held_seen, 0),
+                                fnow, x->r.plan.margin_b, (double)s->write_b, &lim, &use);
+            atomic_store(&s->limit, (uint64_t)lim);
+        } else
+            use = !atomic_exchange(&s->held_seen, 0);
+        if (sec || (b > bl && (dt >= 0.2 || x->k->n == 0))) {   /* a whole second, or the last part of one */
             double mbs = dt > 0 ? (double)(b - bl) / 1e6 / dt : 0;
-            int kr = slc_knee_add(x->k, mbs, (double)b / 1e9);
+            int kr = use ? slc_knee_add(x->k, mbs, (double)b / 1e9) : 0;
             if (kr == 2) { x->reason = SR_MAXS; break; }
             slc_stage((double)b / 1e9, mbs);
             tl = t;
@@ -1120,34 +1144,28 @@ static int slc_real_run(slcctx *x, volatile int *cancel, char *why, size_t wn)
             if (tc > x->t_max) x->t_max = tc;
         }
         if (fin) { x->reason = atomic_load(&s->err) ? SR_ERR : SR_LIMIT; break; }
-        if (sec) {
-            struct statvfs sv;
-            double fnow, lim;
-            if (statvfs(x->r.w.folder, &sv)) { x->err = errno ? errno : EIO; x->reason = SR_ERR; break; }
-            fnow = (double)sv.f_bavail * sv.f_frsize;
-            if (fnow < x->r.plan.margin_b) { x->free_end = fnow; x->reason = SR_LOW; break; }
-            /* another program may be writing too: this test never takes free space below the margin. Writes in
-               flight already count in the free space, so the writer may go on up to b + (free now - margin). */
-            lim = (double)b + (fnow - x->r.plan.margin_b);
-            if (lim < (double)s->write_b) {
-                atomic_store(&s->limit, lim > (double)b ? (uint64_t)lim : b);
-                if ((double)b + SLC_BS > lim) {   /* it cannot write another MiB: within 1 GiB of the cap that is the cap */
-                    x->free_end = fnow;
-                    x->reason = (double)s->write_b - (double)b <= 1073741824.0 ? SR_LIMIT : SR_LOW;
-                    break;
-                }
-            }
-        }
+        if (sp == SLC_SP_LOW) { x->free_end = fnow; x->reason = SR_LOW; break; }
+        if (sp == SLC_SP_LIMIT) { x->reason = SR_LIMIT; break; }   /* free space still >= the margin: it wrote the most it may */
         if (us) { x->reason = SR_STOP; break; }
     }
     atomic_store(&s->stop, 1);
-    pthread_join(th, NULL);
+    if ((e = pthread_join(th, NULL))) {
+        /* cannot happen with a joinable thread of our own; if it does, the writer may still use s and fd: keep both
+           (the unlinked file's space comes back when the process ends) and report an error */
+        x->written_b = (double)atomic_load(&s->done);
+        x->err = e;
+        x->reason = SR_ERR;
+        return 0;
+    }
     io_destroy_(s->ctx);
     x->written_b = (double)atomic_load(&s->done);
     writer_err = atomic_load(&s->err);
     if (writer_err && !x->err) x->err = writer_err;
     if (x->err && x->reason != SR_STOP) x->reason = SR_ERR;
-    fdatasync(fd);
+    if (fdatasync(fd)) {   /* the data did not all reach the drive: an I/O error result */
+        if (!x->err) x->err = errno ? errno : EIO;
+        x->reason = SR_ERR;
+    }
     close(fd);   /* the unlinked file's space comes back here */
     free(s->pool); free(s->bufs); free(s);
     return 0;

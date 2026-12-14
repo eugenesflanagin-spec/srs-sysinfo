@@ -101,6 +101,44 @@ static int t_knee(void)
     return 0;
 }
 
+/* the per-second free-space rule (fix round 1) */
+static int t_space(void)
+{
+    const double M = 1048576.0, W = 500e9, MG = 200e9;
+    double lim; int use;
+    /* lowered while another program fills the drive, then raised again when it frees the space */
+    CHECK("space_lowered", slc_space_step(100e9, 100e9 + 8 * M, 0, 0, 350e9, MG, W, &lim, &use) == SLC_SP_GO && NEAR(lim, 250e9) && use == 1);
+    CHECK("space_recovered", slc_space_step(120e9, 120e9 + 8 * M, 0, 0, 700e9, MG, W, &lim, &use) == SLC_SP_GO && NEAR(lim, W));
+    /* held at the margin: free space still >= the margin, it cannot write another MiB -> the most it may write, not LOW */
+    CHECK("space_held_margin", slc_space_step(250e9, 250e9, 1, 1, MG + 0.5 * M, MG, W, &lim, &use) == SLC_SP_LIMIT && use == 0 && NEAR(lim, 250e9 + 0.5 * M));
+    /* held near the cap (a plan limited by free space, at its natural end) */
+    CHECK("space_held_cap", slc_space_step(W - 4 * M, W - 4 * M, 1, 1, MG + 0.5 * M, MG, W, &lim, &use) == SLC_SP_LIMIT && use == 0);
+    CHECK("space_held_room_left", slc_space_step(W - 4 * M, W - 4 * M, 1, 1, MG + 10 * M, MG, W, &lim, &use) == SLC_SP_GO && NEAR(lim, W));
+    /* held earlier in this second but writing again now: go on, but the second is not a speed sample */
+    CHECK("space_seen_not_now", slc_space_step(300e9, 300e9 + 8 * M, 0, 1, 600e9, MG, W, &lim, &use) == SLC_SP_GO && use == 0);
+    /* LOW only below the margin; a value that is not a number fails closed */
+    CHECK("space_low", slc_space_step(300e9, 300e9, 0, 0, MG - 1e9, MG, W, &lim, &use) == SLC_SP_LOW && NEAR(lim, 300e9));
+    CHECK("space_at_margin_not_low", slc_space_step(300e9, 300e9 + 8 * M, 0, 0, MG, MG, W, &lim, &use) == SLC_SP_GO && NEAR(lim, 300e9));
+    CHECK("space_nan", slc_space_step(300e9, 300e9, 0, 0, NAN, MG, W, &lim, &use) == SLC_SP_LOW);
+    CHECK("space_never_below_done", slc_space_step(300e9, 300e9, 0, 0, MG + 1e9, MG, 100e9, &lim, &use) == SLC_SP_GO && NEAR(lim, 300e9));
+    /* an idle writer never feeds 0 MB/s into the drop detector: 20 s at 6000 MB/s, then 30 held seconds */
+    {
+        static slc_knee k;
+        int fed_drop = 0;
+        slc_knee_init(&k);
+        for (int i = 0; i < 20; i++) slc_knee_add(&k, 6000, (i + 1) * 6.0);
+        for (int i = 0; i < 30; i++) {
+            slc_space_step(120e9, 120e9, 1, 1, MG + 400e9, MG, W, &lim, &use);
+            if (use && slc_knee_add(&k, 0, 120) == 1) fed_drop = 1;
+        }
+        CHECK("space_idle_no_false_drop", !fed_drop && !k.found && k.n == 20);
+        /* the same 30 seconds fed as 0 MB/s would have been a false drop: the rule above is what prevents it */
+        for (int i = 0; i < 30; i++) if (slc_knee_add(&k, 0, 120) == 1) fed_drop = 1;
+        CHECK("space_idle_would_drop", fed_drop);
+    }
+    return 0;
+}
+
 static int t_parsers(void)
 {
     CHECK("hmpre", slc_parse_hmpre("vid       : 0x1cc1\nhmpre     : 16384\nhmmin     : 8192\n") == 16384);
@@ -173,7 +211,7 @@ static int t_btrfs(void)
 
 int main(void)
 {
-    if (t_plan() || t_knee() || t_parsers() || t_dram() || t_btrfs()) return 1;
+    if (t_plan() || t_knee() || t_space() || t_parsers() || t_dram() || t_btrfs()) return 1;
     printf("slc_unit: all checks passed\n");
     return 0;
 }

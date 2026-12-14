@@ -206,14 +206,17 @@ fi
 echo "== args"
 "$BIN" storage --dir "$D" --slc --size 64 --yes >/dev/null 2>"$TMP/err"; rc=$?
 [ "$rc" = 2 ] && grep -qF -- '--slc does not take --size, --seconds or --profile' "$TMP/err" && ok "--slc with --size refused" || bad "--slc --size: exit $rc: $(cat "$TMP/err")"
-"$BIN" storage --dir "$D" --slc --seconds 2 --yes >/dev/null 2>&1; [ $? = 2 ] && ok "--slc with --seconds refused" || bad "--slc --seconds accepted"
-"$BIN" storage --dir "$D" --slc --profile light --yes >/dev/null 2>&1; [ $? = 2 ] && ok "--slc with --profile refused" || bad "--slc --profile accepted"
+# each refusal is checked by its own message: exit 2 alone could also be the fail-closed refusal
+"$BIN" storage --dir "$D" --slc --seconds 2 --yes >/dev/null 2>"$TMP/err"; rc=$?
+[ "$rc" = 2 ] && grep -qF -- '--slc does not take --size, --seconds or --profile' "$TMP/err" && ok "--slc with --seconds refused" || bad "--slc --seconds: exit $rc: $(tail -1 "$TMP/err")"
+"$BIN" storage --dir "$D" --slc --profile light --yes >/dev/null 2>"$TMP/err"; rc=$?
+[ "$rc" = 2 ] && grep -qF -- '--slc does not take --size, --seconds or --profile' "$TMP/err" && ok "--slc with --profile refused" || bad "--slc --profile: exit $rc: $(tail -1 "$TMP/err")"
 for v in 3 513 nan abc; do
-    env "${BIG[@]}" SRS_TEST_SLC_TRACE="$KNEE" "$BIN" storage --dir "$D" --slc --slc-max-gb "$v" --yes >/dev/null 2>&1; rc=$?
-    [ "$rc" = 2 ] && ok "--slc-max-gb $v refused (range 4..512)" || bad "--slc-max-gb $v: exit $rc"
+    env "${BIG[@]}" SRS_TEST_SLC_TRACE="$KNEE" "$BIN" storage --dir "$D" --slc --slc-max-gb "$v" --yes >/dev/null 2>"$TMP/err"; rc=$?
+    [ "$rc" = 2 ] && grep -qF -- '--slc-max-gb must be 4..512' "$TMP/err" && ok "--slc-max-gb $v refused (range 4..512)" || bad "--slc-max-gb $v: exit $rc: $(tail -1 "$TMP/err")"
 done
 "$BIN" storage --dir "$D" --slc-max-gb 10 --yes >/dev/null 2>"$TMP/err"; rc=$?
-[ "$rc" = 2 ] && ok "--slc-max-gb without --slc refused" || bad "--slc-max-gb without --slc: exit $rc"
+[ "$rc" = 2 ] && grep -qF -- '--slc-max-gb needs --slc' "$TMP/err" && ok "--slc-max-gb without --slc refused" || bad "--slc-max-gb without --slc: exit $rc: $(tail -1 "$TMP/err")"
 "$BIN" storage --help 2>&1 | grep -qF -- '--slc' && ok "storage --help mentions --slc" || bad "storage --help lacks --slc"
 reset_cache
 out=$(env "${BIG[@]}" SRS_TEST_SLC_TRACE="$KNEE" "$BIN" storage --dir "$D" --slc </dev/null 2>&1); rc=$?

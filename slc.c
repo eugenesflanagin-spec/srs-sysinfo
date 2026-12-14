@@ -107,6 +107,20 @@ void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, dou
     if (after_mbs) *after_mbs = a;
 }
 
+int slc_space_step(double done_b, double next_b, int held_now, int held_seen, double free_b, double margin_b, double write_b,
+                   double *limit, int *use_sample)
+{
+    double lim;
+    if (use_sample) *use_sample = !held_seen;
+    if (!(free_b >= margin_b)) { if (limit) *limit = done_b; return SLC_SP_LOW; }   /* NaN refuses too */
+    lim = done_b + (free_b - margin_b);   /* writes in flight already count in free_b */
+    if (lim > write_b) lim = write_b;
+    if (lim < done_b) lim = done_b;
+    if (limit) *limit = lim;
+    if (held_now && next_b + SLC_IO_B > lim) return SLC_SP_LIMIT;
+    return SLC_SP_GO;
+}
+
 long slc_parse_hmpre(const char *t)
 {
     if (!t) return -1;
