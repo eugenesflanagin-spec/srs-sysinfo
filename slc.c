@@ -40,10 +40,13 @@ int slc_plan_make(double fs_b, double free_b, double used_b, double user_max_b, 
             if (user_max_b > 0 && user_max_b < min_b && free_b - q->margin_b >= min_b)
                 snprintf(why, wn, "the limit you set (%.0f GB) is below the %.0f GB this test needs to write",
                          user_max_b / 1e9, min_b / 1e9);
-            else
+            else {   /* free rounded down, the need rounded up: the two never look equal when refused (the 1e-6 keeps
+                        a whole number that floating point made a hair larger, such as 300.00000000000006, from going up) */
+                double m = ceil(q->margin_b / 1e9 - 1e-6), n = ceil(min_b / 1e9 - 1e-6);
                 snprintf(why, wn, "not enough free space: this test keeps at least %.0f GB free on this file system and needs "
                          "%.0f GB to write, so it needs %.0f GB free; there are %.0f GB free",
-                         q->margin_b / 1e9, min_b / 1e9, (q->margin_b + min_b) / 1e9, free_b / 1e9);
+                         m, n, m + n, floor(free_b / 1e9));
+            }
         }
         q->write_b = 0;
         return 0;

@@ -27,6 +27,15 @@ static int t_plan(void)
     CHECK("plan_refused", slc_plan_make(100e9, 22e9, 78e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
     CHECK("plan_refused 24 GB", strstr(why, "24 GB") != NULL);
     CHECK("plan_refused 22 GB free", strstr(why, "22 GB free") != NULL);
+    /* 103.7 GB free, 1,000 GB file system (margin 100 GB, needs 104 GB): free rounds down, the need up, never equal */
+    CHECK("plan_refused_round", slc_plan_make(1000e9, 103.7e9, 896.3e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
+    CHECK("plan_refused_round needs 104", strstr(why, "so it needs 104 GB free") != NULL);
+    CHECK("plan_refused_round 103 free", strstr(why, "there are 103 GB free") != NULL);
+    CHECK("plan_refused_round not 104 free", strstr(why, "there are 104 GB free") == NULL);
+    /* a margin with a fraction (99.37 GB here would print 99): rounded up, so keep + write = need still adds up */
+    CHECK("plan_refused_frac", slc_plan_make(993.7e9, 102.9e9, 890.8e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
+    CHECK("plan_refused_frac sums", strstr(why, "at least 100 GB free") && strstr(why, "needs 4 GB to write, so it needs 104 GB free")
+          && strstr(why, "there are 102 GB free"));
     CHECK("plan_user_cap", slc_plan_make(2000e9, 1000e9, 1000e9, 50e9, SLC_MIN_B, &p, why, sizeof why) == 1 && NEAR(p.write_b, 50e9));
     CHECK("plan_full_disk", slc_plan_make(100e9, 5e9, 95e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0 && why[0]);
     CHECK("plan_user_below_min", slc_plan_make(2000e9, 1000e9, 1000e9, 1e9, SLC_MIN_B, &p, why, sizeof why) == 0);
