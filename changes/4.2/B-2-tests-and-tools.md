@@ -107,7 +107,10 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   subgroups of 8" (lavapipe's numbers), kept until the device is closed.
 - **Test switch** `SRS_TEST_VK_MX_WRONG=1` (only with `SRS_TESTING=1`, on a software renderer, for the matrix-unit kernel):
   after the reference is read back it writes two FP16 infinities into the reference on the device, so every later
-  comparison counts a difference. A wrong value must come out as wrong, never as a speed.
+  comparison counts a difference. A wrong value must come out as wrong, never as a speed. `SRS_TEST_VK_MX_WRONG=ref`
+  (same conditions) spoils the first result itself instead: one FP16 infinity goes into the host's copy of the reference
+  before the host check (at the last position of the block check; the reference on the device stays right), so the host
+  check alone must catch it.
 - **`tools/vk-isa-dump`**: `gemm16mx` is a built-in shader now, and with `--coopmat` and no `--spec` the tool picks what
   SRS itself would (the shape `gk_cm_pick` takes and a workgroup of 4 x the subgroup size) and prints it as
   `SPEC|auto|M,N,K,L`. A `--spec` with the wrong L still stops before building anything.
@@ -176,3 +179,7 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   `maxComputeWorkGroupInvocations` and `maxComputeWorkGroupSize[0]` (the kernel's workgroup is one-dimensional). On
   RADV (the line above, `max_local=1024`) and on lavapipe (1024 and 1024) nothing changes. The layout check of
   `gpu_vk.c` covers both fields.
+- **A spoiled first result is caught by the host check itself.** The test switch `SRS_TEST_VK_MX_WRONG=ref` (see above)
+  spoils one value of the host's copy of the reference, at the last position of the block check, while the reference on
+  the device stays right; `tests/bench-gpu-test.sh` checks that `vkgemm` then reports the 64 x 64 matrix-unit multiply
+  with a wrong count above 0.

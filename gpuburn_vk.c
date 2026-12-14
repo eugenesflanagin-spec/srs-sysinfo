@@ -281,6 +281,15 @@ static int prep_gemm(gb_ctx *c, int prec, int variant, size_t n, double *work, u
         gvk_fill_at(&c->g, &c->ref, 0, 4, 0x7C007C00u);
         if ((rc = shot(c, &s))) return rc;
     }
+    /* 4.2 test switch, same gating: SRS_TEST_VK_MX_WRONG=ref puts one FP16 +infinity into the host's copy of the reference (the read-back,
+       before the host check below; the reference on the device stays right), at the last position of the block check, so the host
+       check itself must count it - a wrong first result must come out as wrong, never as a speed */
+    if (mx && c->g.info.dtype == GPU_CPU && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") &&
+        getenv("SRS_TEST_VK_MX_WRONG") && !strcmp(getenv("SRS_TEST_VK_MX_WRONG"), "ref")) {
+        uint32_t r, q;
+        gk_mx_check_pos(&L, L.bm * L.bn - 1, &r, &q);
+        ((uint16_t *)c->rb.map)[(size_t)r * n + q] = 0x7C00u;
+    }
     /* the first result is the reference: check a spread of its entries against the host's own sums */
     for (t = 0; t < tests; t++) {
         size_t r = (size_t)t * 2654435761u % n, q = (size_t)t * 40503u % n;
