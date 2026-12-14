@@ -65,7 +65,7 @@ Dhrystone / Whetstone in a SIV benchmark mode (0.1..60 s per measurement); asks 
 core-to-core (cache-line ping-pong) latency matrix (two CPUs busy at a time); asks first unless \fB\-\-yes\fR. With one CPU there is no pair: it exits with 2 and keeps the last result.
 .TP
 \fBlatency\fR [\fB\-\-max\fR \fIMB\fR] [\fB\-\-yes\fR]
-memory latency by block size, up to \fIMB\fR (1..4096, default 256; one CPU); asks first unless \fB\-\-yes\fR.
+memory latency by block size on 4 KiB and on 2 MiB pages, up to \fIMB\fR (1..4096, default 256; one CPU; the walk runs twice); asks first unless \fB\-\-yes\fR.
 .TP
 \fBpi\fR [\fB\-\-digits\fR \fIN\fR] [\fB\-\-threads\fR \fIN\fR] [\fB\-\-method\fR \fBchudnovsky\fR|\fBagm\fR] [\fB\-\-save\-digits\fR \fIFILE\fR] [\fB\-\-yes\fR]
 SRS Pi: pi to \fIN\fR decimal places (128k..32m, or SuperPi sizes 16ki..32mi; default 1m, 1 thread); every digit is checked. Asks first, with the time, the threads and the memory it needs (up to about 1.6 GB for 32mi), unless \fB\-\-yes\fR.

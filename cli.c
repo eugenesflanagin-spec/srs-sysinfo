@@ -88,7 +88,8 @@ static const char *HELP =
     "  ipi [--cpus N] [--rounds R] [--yes]\n"
     "        core-to-core (cache-line ping-pong) latency matrix; asks first, --yes starts at once\n"
     "  latency [--max MB] [--yes]\n"
-    "        memory latency by block size, up to MB (1..4096, default 256); asks first, --yes starts at once\n"
+    "        memory latency by block size on 4 KiB and on 2 MiB pages, up to MB (1..4096, default 256);\n"
+    "        asks first, --yes starts at once\n"
     "  pi [--digits 128k|1m|..|32m|16ki|..|1mi|..|32mi|N] [--threads N] [--method chudnovsky|agm] [--save-digits FILE]\n"
     "     [--yes]\n"
     "        SRS Pi: pi to N decimal places (default 1m, 1 thread), every digit checked;\n"
@@ -1670,7 +1671,9 @@ static int cmd_bench(int argc, char **argv)
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
             puts(!strcmp(cmd, "bench") ? "usage: sysreport-search bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]" :
                  !strcmp(cmd, "ipi") ? "usage: sysreport-search ipi [--cpus N] [--rounds R] [--yes]" :
-                 "usage: sysreport-search latency [--max MB] [--yes]");
+                 "usage: sysreport-search latency [--max MB] [--yes]\n"
+                 "  times random memory reads by block size, on 4 KiB pages and then on 2 MiB pages;\n"
+                 "  --max MB = the largest block (1..4096, default 256)");
             help_risk();
             return 0;
         }

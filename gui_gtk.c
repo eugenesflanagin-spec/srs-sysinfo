@@ -2615,16 +2615,29 @@ static gboolean draw_plot(GtkWidget *wid, cairo_t *cr, gpointer data)
         }
     } else if (w->sub == BK_LAT) {
         const long *sz;
-        const double *ns;
-        int n = bench_latency_last(&sz, &ns);
+        const double *ns, *n2 = bench_latency_last_2m();   /* 4.2: the 2 MiB-page column; < 0 = not measured */
+        int n = bench_latency_last(&sz, &ns), pen = 0;
         double mx = 1;
-        for (i = 0; i < n; i++) if (ns[i] > mx) mx = ns[i];
+        for (i = 0; i < n; i++) { if (ns[i] > mx) mx = ns[i]; if (n2[i] > mx) mx = n2[i]; }   /* one scale for both lines */
         PLOT_RGB(0, .2, .8);
         for (i = 0; i < n; i++) {
             double x = n > 1 ? i * (W - 20.0) / (n - 1) + 10 : 10, y = H - 10 - ns[i] / mx * (H - 20);
             if (i == 0) cairo_move_to(cr, x, y); else cairo_line_to(cr, x, y);
         }
         cairo_stroke(cr);
+        PLOT_RGB(1, .53, 0);   /* orange: 2 MiB pages, sizes not measured left out */
+        for (i = 0; i < n; i++) {
+            double x = n > 1 ? i * (W - 20.0) / (n - 1) + 10 : 10, y = H - 10 - n2[i] / mx * (H - 20);
+            if (n2[i] < 0) { pen = 0; continue; }
+            if (!pen) cairo_move_to(cr, x, y); else cairo_line_to(cr, x, y);
+            pen = 1;
+        }
+        cairo_stroke(cr);
+        if (n > 0) {
+            if (g_dark) cairo_set_source_rgb(cr, .75, .75, .75); else cairo_set_source_rgb(cr, .3, .3, .3);
+            cairo_move_to(cr, 6, 14);
+            cairo_show_text(cr, "blue 4 KiB pages   orange 2 MiB pages");
+        }
     }
 #undef PLOT_RGB
     return FALSE;

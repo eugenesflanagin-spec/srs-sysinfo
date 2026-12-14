@@ -490,25 +490,45 @@ fast (inside each die) and two slow (between the dies).
 
 **In plain words.** It measures how long the CPU waits for one piece of data, using blocks of memory
 that get bigger and bigger. Small blocks fit in the fast caches. Big blocks have to come from RAM.
-The jumps in the result show where each cache ends.
+The jumps in the result show where each cache ends. Since 4.2 every block is measured twice: on
+ordinary 4 KiB memory pages and on 2 MiB pages. The difference shows what the CPU's address
+look-ups cost (the TLB, see below).
 
 **What you see.**
 
 | Column | Meaning | Why it matters |
 |---|---|---|
 | Block | Size of the memory block tested: 4KB, 8KB, 16KB, ... doubling up to the largest size (default 256MB; 1-4096 MB in the GUI and on the command line). | Each size lands in a different cache level. |
-| Latency | Average time for one load, in nanoseconds. Best of 5 passes of 2 million loads. | Lower is faster. |
-| Level | L1, L2, L3 or DRAM - a rough label for where a block of that size usually lives. | Helps you read the table. |
+| 4 KiB pages | Average time for one load on ordinary 4 KiB memory pages, in nanoseconds. Best of 5 passes of 2 million loads. Since 4.2 always 4 KiB pages (SRS asks Linux not to use huge pages here). | Lower is faster. 4 KiB is the ordinary page size. |
+| 2 MiB pages | The same blocks on 2 MiB pages (transparent huge pages), measured after the 4 KiB pass. "not run" when transparent huge pages are switched off, or for blocks a Stop left out. | The gap to the 4 KiB column is the time spent on address look-ups. |
+| Level | L1, L2, L3 or DRAM - a rough label for where a block of that size usually lives. With ", TLB-bound (page walks)" added (for example "L3, TLB-bound (page walks)") when the block fits in that cache but is much slower on 4 KiB pages (rule below). | Helps you read the table. |
+
+Notes under the table, in this order:
+- **2 MiB pages: H of B 2 MiB blocks of the X buffer were huge pages** (AnonHugePages in
+  `/proc/self/smaps`). Or "not run", with the reason: transparent huge pages switched off
+  (`enabled=never`; SRS changes no setting), the setting could not be read, or the run was stopped first.
+- When fewer than 90 % were huge pages: the 2 MiB column ran partly or wholly on 4 KiB pages too, and no
+  block is called TLB-bound. When fewer than a quarter were, the likely reason follows, in the same
+  words as [OS Latency](#os-latency-benchmark) (for example "Few 2 MiB blocks were truly free").
+- When a block is TLB-bound: what that means - the block fits in the cache, but on 4 KiB pages the
+  CPU must look up page addresses it cannot keep in its address cache (the TLB); on 2 MiB pages it
+  can. The extra time is those look-ups, not a slow cache.
+- The cache sizes used for the Level column (below).
+
+**The TLB-bound rule.** A block is TLB-bound when it fits in L1, L2 or L3, at least 90 % of the 2 MiB
+pass's memory was on huge pages, the 4 KiB time is at least 1.3 times the 2 MiB time, and at least
+1.0 ns longer. A block in RAM (DRAM) is never labelled: there, page walks and RAM waits mix.
 
 The last line names the cache sizes used for the Level column, read from
 `/sys/devices/system/cpu/cpu0/cache` (for example "L1d 32KB, L2 1MB, L3 96MB"): a block is labelled
 with the smallest cache it fits in, and DRAM above the last level. Labels are indicative; the jumps
-in the Latency column are the real boundaries (compare [Cache Levels](processors.md#cache-levels), `cache`). If never run, the item
+in the latency columns are the real boundaries (compare [Cache Levels](processors.md#cache-levels), `cache`). If never run, the item
 shows `Status Not run yet` and `Command line srs-gui latency [--max MB]`.
 
 The GUI window (Menu -> Benchmarks & Stress -> Latency...) has a "Largest block (MB)" box, a Run button (it asks first: one
-CPU thread and that much memory, about 3 seconds at 256 MB; `sysreport-search latency` asks the
-same, `--yes` starts at once) and a line graph of latency against block size.
+CPU thread and that much memory at a time, rounded up to whole 2 MiB; about 6 seconds at 256 MB, because
+the walk runs twice; `sysreport-search latency` asks the same, `--yes` starts at once) and a line graph
+of latency against block size: blue for 4 KiB pages, orange for 2 MiB pages.
 
 **Healthy / typical values.** On the author's 7800X3D (L1 data 32K, L2 1024K, L3 96 MB "3D V-Cache"),
 run up to 64MB:
@@ -521,6 +541,10 @@ run up to 64MB:
 Small blocks can jump around a little (8KB was 3.74 ns in the same run). That is timing noise: the
 whole 4-32 KB range is still L1.
 
+These figures are from a run before 4.2, which had one column. When transparent huge pages are set
+to `always`, that one column could already use 2 MiB pages, so such older figures compare best with
+the 2 MiB pages column; the 4 KiB pages column can be higher for the larger blocks.
+
 **Unusual values and what they suggest.**
 - The L2 to L3 step happens at a smaller block than your L2 size: something else is using the cache,
   or the run was disturbed.
@@ -529,16 +553,31 @@ whole 4-32 KB range is still L1.
   UCLK at half the memory clock on AM5).
 - L3 latency much higher than expected on a multi-die CPU: on most Ryzen chips each CCD has its own
   L3. A block bigger than one CCD's L3 goes to DRAM, not to the other die's cache.
+- A Level cell says **TLB-bound (page walks)**: that block fits in a cache (usually L2 or L3), but
+  on 4 KiB pages it is much slower than on 2 MiB pages. The cache is not slow; the time goes on
+  address look-ups. Programs on huge pages (some databases and virtual machines ask for them; with
+  transparent huge pages set to `always`, any program can get them) avoid most of it.
+- The note says few 2 MiB blocks were huge pages: free memory was in small pieces at that moment
+  (see its reason). Not a fault. The 2 MiB column then shows little or no gain.
 
 **Where Linux gets it.** Built-in "pointer chase": a buffer is filled with links in random order, and
 each load needs the address from the load before. That defeats prefetching, so every step pays the
-full delay. Lines are 64 bytes. A 200 ms busy spin first brings the core to full clock. Stored in
-`~/.cache/srs/bench-latency.txt`.
+full delay. Lines are 64 bytes. A 200 ms busy spin first brings the core to full clock. Since 4.2 the
+walk runs twice, one buffer at a time, on whole 2 MiB blocks of memory: first with
+`madvise(MADV_NOHUGEPAGE)` (4 KiB pages only); after that buffer is freed, with
+`madvise(MADV_HUGEPAGE)`, and one byte of every 2 MiB block is written first so each gets its page.
+How much of it got 2 MiB pages comes from `AnonHugePages` in `/proc/self/smaps`; the settings and the
+free 2 MiB blocks come from `/sys/kernel/mm/transparent_hugepage/` and `/proc/buddyinfo`. SRS only
+reads these settings. Stored in `~/.cache/srs/bench-latency.txt`.
 
 **Background.** A cache level is a small, fast memory between the core and RAM. L1 is the smallest
 and fastest (tens of KB per core), L2 is bigger (about 1-2 MB per core), and L3 is shared by many
 cores (tens of MB). Data the CPU uses often stays close. Latency (waiting time) matters most for
-programs that jump around in memory, such as games and databases.
+programs that jump around in memory, such as games and databases. Every read also needs its page's
+address in RAM. The CPU keeps recent ones in the TLB (translation lookaside buffer): a small fast
+part and a bigger, slower one, together a few thousand pages - some MB of memory on 4 KiB pages,
+some GB on 2 MiB pages. Each step out of the fast part costs time, and a read whose page is in
+neither part first waits for a page walk (a look-up in the page tables in memory).
 
 ---
 ## Cache & Memory Benchmark  

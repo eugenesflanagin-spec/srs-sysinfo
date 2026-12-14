@@ -2608,13 +2608,46 @@ looks like), see [9.2.2 Reading the CPU IPI Delay table - a worked example](#922
 
 **In plain words:** measures how long one memory read takes, for blocks from tiny to large. Small
 blocks fit in L1 and answer in about 1 ns; as the block grows past each cache, the time steps up:
-L2, L3, then RAM. The steps in the graph show you your cache sizes.
+L2, L3, then RAM. The steps in the graph show you your cache sizes. Since 4.2 it measures every
+block twice: once on ordinary 4 KiB memory pages and once on 2 MiB pages.
 Open: the **Benchmarks & Stress** page -> **Latency...**, or Menu -> Benchmarks & Stress -> Latency... in the
 classic view.
 Controls: **Largest block (MB)** (1-4096, default 256), **Run** (asks first; one CPU thread and
-that much memory, about 3 seconds at the default), **Stop** (2.5: at the next block size; the sizes
-measured so far are shown). Command line: `sysreport-search latency` (asks
-first; `--yes` starts at once). Results: a table (block size, time in ns, level) and a curve. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
+that much memory at a time, rounded up to whole 2 MiB; about 6 seconds at the default, twice the
+time before 4.2 because the walk runs twice), **Stop** (2.5: at the next block size, in either
+pass; the sizes measured so far are shown, and a block not measured on 2 MiB pages says "not run"). Command line: `sysreport-search latency` (asks
+first; `--yes` starts at once). Results: a table (block size, time in ns on 4 KiB pages, time in ns on 2 MiB pages,
+level) and a graph with two lines (blue 4 KiB pages, orange 2 MiB pages). When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
+
+**Why two page sizes (4.2).** Programs use memory addresses, and the CPU must turn each one into
+the place in RAM where the data is. Linux hands out memory in pages, normally 4 KiB each, and the
+CPU keeps the newest page addresses in a small address cache, the **TLB** (translation lookaside
+buffer). When a block spans more pages than the TLB holds, the CPU has to look addresses up in
+the page tables in memory first (a **page walk**), and each read waits for that. On 2 MiB pages one
+TLB entry covers 512 times as much memory, so far fewer look-ups are needed. The difference
+between the two columns is what those look-ups cost.
+
+**TLB-bound (page walks).** When a block fits in a cache but reads at least 1.3 times as long on
+4 KiB pages as on 2 MiB pages (and at least 1 ns longer), the Level column says, for example,
+`L3, TLB-bound (page walks)`, and a note below the table explains it. The cache is not slow: the
+extra time is the address look-ups. Blocks in a large L2 or L3 show it most, because they span
+more pages than the TLB holds. SRS says this only when at least 90 % of the 2 MiB pass's
+memory really was on 2 MiB pages.
+
+**When the 2 MiB column cannot help.** Linux gives out 2 MiB pages (*transparent huge pages*)
+only when they are switched on and whole free 2 MiB blocks of memory are there. A note under the
+table says how many 2 MiB blocks of the test's memory were huge pages (from `/proc/self/smaps`).
+When transparent huge pages are switched off (`enabled=never`), the 2 MiB column says "not run".
+When fewer than 90 % were huge pages, a note says that the 2 MiB column ran partly or wholly on
+4 KiB pages too, and no block is called TLB-bound. When few were huge, it also gives the likely
+reason in the same words as OS Latency ([9.13](#913-os-latency)), for example "Few 2 MiB blocks were
+truly free". That is how memory is laid out at that moment, not a fault. SRS only reads these
+settings and changes none.
+
+**Numbers changed in 4.2.** The 4 KiB column is now always measured on 4 KiB pages. Before 4.2 the
+one column could already use 2 MiB pages when transparent huge pages were set to `always`, so on
+such a PC older results for large blocks are closer to the new 2 MiB column, and the new 4 KiB
+column can be higher than before.
 
 For the **bandwidth** of the RAM and the caches, see [9.11 Cache & Memory](#911-cache--memory).
 The newer benchmarks - SRS Pi, Crypto, Prime Sieve, the Benchmark History, Cache & Memory,

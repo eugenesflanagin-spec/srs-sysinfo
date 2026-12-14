@@ -25,7 +25,7 @@ double dhrystone_dmips(long runs, double *secs);
    renders it into o (o may be NULL). Returns 0 ok, -1 nothing to run (e.g. no E-cores). */
 int bench_run(bench_mode m, double secs_per_cpu, srs_out *o);
 int bench_ipi(int max_cpus, int rounds, srs_out *o);          /* core-to-core latency matrix */
-int bench_latency(long max_bytes, srs_out *o);                 /* memory latency by block size */
+int bench_latency(long max_bytes, srs_out *o);                 /* memory latency by block size, on 4 KiB then on 2 MiB pages */
 /* Stop for the engines above and Crypto, which take no cancel argument: while *cancel is set they stop at the next
    measurement boundary (CPU Benchmark: next CPU set, IPI: next pair, Latency: next block size, Crypto: next
    measurement). bench_run / bench_latency then return 1 (partial result, marked stopped), bench_ipi -2 (no result),
@@ -44,7 +44,14 @@ int bench_ecores(unsigned char *is_e, int ncpu);                 /* hybrid CPUs:
 int bench_show_last(const char *name, srs_out *o);             /* render cached result, 0 if found */
 /* last measured data for the GUI plots (valid after a run in this process) */
 const double *bench_ipi_last(int *n);                           /* n x n matrix, ns */
-int bench_latency_last(const long **sizes, const double **ns);  /* returns count */
+int bench_latency_last(const long **sizes, const double **ns);  /* returns count; ns = the 4 KiB-page column */
+const double *bench_latency_last_2m(void);   /* 2 MiB-page latency per size of bench_latency_last; < 0 = not measured */
+/* 4.2: a block that fits a cache is "TLB-bound" when it is this much slower on 4 KiB pages than on 2 MiB pages */
+#define LAT_TLB_RATIO 1.3
+#define LAT_TLB_MIN_NS 1.0
+/* the Level cell: "L1".."L3", "DRAM", or "<Lx>, TLB-bound (page walks)" when huge_ok and the block fits a cache and
+   ns4k >= 1.3 * ns2m and ns4k - ns2m >= 1.0 ns */
+const char *bench_lat_level(long size, const long csz[4], double ns4k, double ns2m, int huge_ok, char *buf, size_t n);
 
 
 /* ---- the question these benchmarks ask before they start (the GUI dialog and the CLI prompt share the text) ---- */

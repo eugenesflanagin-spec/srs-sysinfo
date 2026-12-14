@@ -168,7 +168,8 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   ipi [--cpus N] [--rounds R] [--yes]
         core-to-core (cache-line ping-pong) latency matrix; asks first, --yes starts at once
   latency [--max MB] [--yes]
-        memory latency by block size, up to MB (1..4096, default 256); asks first, --yes starts at once
+        memory latency by block size on 4 KiB and on 2 MiB pages, up to MB (1..4096, default 256);
+        asks first, --yes starts at once
   pi [--digits 128k|1m|..|32m|16ki|..|1mi|..|32mi|N] [--threads N] [--method chudnovsky|agm] [--save-digits FILE]
      [--yes]
         SRS Pi: pi to N decimal places (default 1m, 1 thread), every digit checked;
@@ -2528,10 +2529,17 @@ the last saved result. See [tools.md](SECTIONS/tools.md#cpu-ipi-delay).
 sysreport-search latency [--max MB] [--yes]
 ```
 
-`--max MB` is the largest block, 1 to 4096 MB (default 256; the window allows the same range). It uses
-that much memory and one CPU thread, for about 3 seconds at the default. **Asks first**; `--yes`
-starts at once. Prints block size, nanoseconds per read and the cache level. See
-[tools.md](SECTIONS/tools.md#memory-latency).
+`--max MB` is the largest block, 1 to 4096 MB (default 256; the window allows the same range). Since
+4.2 the walk runs twice, on 4 KiB pages and then on 2 MiB pages, one buffer at a time: it uses that
+much memory at a time (rounded up to whole 2 MiB) and one CPU thread, for about 6 seconds at the
+default. **Asks first**; `--yes` starts at once. Prints a table - `Block`, `4 KiB pages` and
+`2 MiB pages` (nanoseconds per read; `not run` when transparent huge pages are switched off or a
+block was not measured) and `Level` (the cache level, with `, TLB-bound (page walks)` added when a
+block that fits a cache is at least 1.3 times and 1 ns slower on 4 KiB pages, and at least 90 % of
+the 2 MiB buffer was on huge pages) - then notes: how many 2 MiB blocks really were huge pages, why
+when few were, what TLB-bound means, and the cache sizes. SRS changes no huge-page setting. The 4 KiB
+column is always on 4 KiB pages since 4.2, so it can be higher than older results on a PC with
+transparent huge pages set to `always`. See [tools.md](SECTIONS/tools.md#memory-latency).
 
 ### `pi` - SRS Pi: pi to many digits, every digit checked
 
