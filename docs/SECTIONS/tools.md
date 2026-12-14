@@ -678,7 +678,7 @@ you what the memory looked like around the 2 MiB row (4.2): **Huge pages (2 MiB 
 MB; MemAvailable also counts file cache Linux can drop), **Free 2 MiB blocks then** (from
 `/proc/buddyinfo`) and **Huge-page faults in the row** (how much `thp_fault_alloc` and
 `thp_fault_fallback` in `/proc/vmstat` grew; it counts the whole PC). When few huge pages were
-had, one sentence says why in plain words. When the worst time is 2 ms or more, a **Hint** line
+had, one sentence says why in plain words. When the worst time is 2 ms or more and `defrag` is `always`, `madvise` or `defer+madvise`, a **Hint** line
 explains it. SRS only reads these; it changes no setting.
 
 | Group (`--only` word) | Rows |

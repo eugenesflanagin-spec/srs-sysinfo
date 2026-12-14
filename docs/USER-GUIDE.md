@@ -2821,7 +2821,7 @@ different sizes); a huge page needs one of them. **Huge-page faults in the row**
 while the row ran; Linux counts these for the whole PC, so other programs can be in the numbers.
 When fewer than a quarter of the pages were huge, one sentence says the likely reason, for
 example "Few 2 MiB blocks were truly free". That is how memory is laid out at that moment, not a
-fault of the PC. When the worst time of the row is 2 ms or more, a **Hint** line says that
+fault of the PC. When the worst time of the row is 2 ms or more and `defrag` is `always`, `madvise` or `defer+madvise`, a **Hint** line says that
 Linux was making a block free before it handed it out, and which `defrag` setting causes the
 wait. SRS only reads these settings and changes none. The Benchmark History line shows the row as
 `2M fault <median> (<got>/<tried> huge)`.

@@ -136,6 +136,8 @@ printf 'Node 0, zone   Normal 900 800 700 600 500 400 300 200 100 1 1\n' > "$HP/
 printf 'thp_fault_alloc 5\nthp_fault_fallback 35\n' > "$HP/vmstat"
 printf 'thp_fault_alloc 6\nthp_fault_fallback 74\n' > "$HP/vmstat.after"
 SRS_TESTING=1 SRS_TEST_THP_DIR=$HP SRS_TEST_THP_GOT=0 "$TMP/harness" mem > "$TMP/hp.out" 2>&1
+thpl=$(grep -A1 '^Transparent huge pages' "$TMP/hp.out")
+[ "$(head -1 <<<"$thpl" | sed -E 's/^Transparent huge pages +//')" = "always [madvise] never" ] && [ -n "$(sed -n 2p <<<"$thpl" | tr -d '[:space:]')" ] && ok "THP line: no trailing newline, next line not blank" || bad "THP line has a stray newline: $thpl"
 grep -E '^Huge pages \(2 MiB row\) +enabled=madvise, defrag=defer\+madvise' "$TMP/hp.out" >/dev/null && ok "THP modes line" || bad "no 'Huge pages (2 MiB row)' modes line"
 grep -F 'MemFree 1,172 MB, MemAvailable 19,531 MB' "$TMP/hp.out" | grep -F '(MemAvailable also counts file cache Linux can drop)' >/dev/null && ok "MemFree / MemAvailable line" || bad "MemFree / MemAvailable line wrong"
 grep -E '^Free 2 MiB blocks then +3 \(6 MB\)' "$TMP/hp.out" >/dev/null && ok "free 2 MiB blocks line" || bad "free 2 MiB blocks line wrong"

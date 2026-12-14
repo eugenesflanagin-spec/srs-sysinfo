@@ -320,7 +320,12 @@ static void sys_info(os_result *r)
     free(cmd);
     boot_config("CONFIG_HZ", r->hz, sizeof r->hz);
     rd_str("/sys/devices/system/clocksource/clocksource0/current_clocksource", r->clocksource, sizeof r->clocksource);
-    if (!thp_enabled_text(r->thp, sizeof r->thp)) snprintf(r->thp, sizeof r->thp, "not available");
+    if (!thp_enabled_text(r->thp, sizeof r->thp)) r->thp[0] = 0;
+    {   /* the old one-line reader trimmed the end; keep the value free of a trailing newline */
+        size_t l = strlen(r->thp);
+        while (l && (r->thp[l - 1] == '\n' || r->thp[l - 1] == '\r' || r->thp[l - 1] == ' ' || r->thp[l - 1] == '\t')) r->thp[--l] = 0;
+    }
+    if (!r->thp[0]) snprintf(r->thp, sizeof r->thp, "not available");
     r->timer_slack_ns = prctl(PR_GET_TIMERSLACK, 0, 0, 0, 0);
 }
 
