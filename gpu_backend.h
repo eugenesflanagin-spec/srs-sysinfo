@@ -222,8 +222,8 @@ const char *gb_rocm_refusal(void);
 int gb_find_by_pci(const gb_info *l, int n, const char *pci);
 
 /* ---- 4.1: texts every back end and both GPU pages share (so the window, the command line and the guide say the same) ---- */
-/* the reason in the GV_MX cell of a back end without a matrix-unit path */
-#define GB_MX_NA_VULKAN "SRS has no matrix-unit kernel for Vulkan yet"
+/* the reason in the GV_MX cell of a back end without a matrix-unit path. 4.2: Vulkan has one, but not through a vendor library (GV_OWN_MX) */
+#define GB_MX_NA_VULKAN   "Vulkan has no vendor library; its matrix-unit row is SRS's own kernel (\"FP16 matrix multiply, own kernel, matrix units\")"
 #define GB_MX_NA_OPENCL "OpenCL has no access to the matrix units"
 #define GB_MX_NA_LIB_FMT "%s is not installed"                       /* "hipBLASLt", "cuBLASLt" */
 /* 4.2: the reason in the Vulkan matrix-unit cell (GV_OWN_MX) when the device cannot run SRS's own matrix-unit kernel (gpu_vk.c, gvk_open_ex
@@ -235,6 +235,11 @@ int gb_find_by_pci(const gb_info *l, int n, const char *pci);
 #define GB_OWNMX_NA_LAYOUT    "the driver's subgroup sizes do not fit SRS's matrix-unit kernel"
 #define GB_OWNMX_NA_NOT_ASKED "SRS's matrix-unit kernel runs only in GPU Compute"
 #define GB_OWNMX_NA_CREATE "the Vulkan driver refused to switch on its cooperative matrices (creating the device with them failed)"
+/* 4.2: the reason when GV_OWN_MX is asked for in another precision than FP16 */
+#define GB_OWNMX_FP16_ONLY "the matrix-unit rows are FP16 only"
+/* 4.2: Vulkan's note under its column (gb_ops.note) once a GV_OWN_MX prep succeeded on the context: the shape M x N x K, the workgroup
+   size and the subgroup size the kernel runs at (shaders/gpu/gemm16mx.comp) */
+#define GB_OWNMX_NOTE_FMT "FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of %u x %u x %u (FP16 in, FP32 sums), %u threads per workgroup in subgroups of %u"
 /* the reason in a FP16 multiply-add cell that cannot run */
 #define GB_FMA16_NA_CL_EXT "this OpenCL driver has no FP16 (cl_khr_fp16)"
 #define GB_FMA16_NA_REFUSED_FMT "%s refused the FP16 kernel"          /* "hipRTC", "NVRTC", "the OpenCL compiler", "the CUDA driver" */

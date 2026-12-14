@@ -23,13 +23,16 @@
  *                     model, 16-bit storage, FP16 and subgroup-size control, each extension only when the device lists it),
  *                     print the device's cooperative-matrix shapes as SHAPE|M|N|K|A|B|C|R|scope|sat lines, build every
  *                     pipeline with the full-subgroups flag (0x2) and pin the subgroup size to minSubgroupSize when the
- *                     device allows that for compute (PIN|1|sg=S), else use its subgroupSize (PIN|0|sg=S). --spec is then
- *                     required and its L must be 4 x that size: otherwise the tool prints the SUBGROUP line with
- *                     executable=none and stops (exit 2) without building anything, so a first run shows which L to use.
+ *                     device allows that for compute (PIN|1|sg=S), else use its subgroupSize (PIN|0|sg=S). Without
+ *                     --spec it uses what SRS itself would (Task 5): the shape gpu_coopmat.h gk_cm_pick takes from the
+ *                     driver's list and a workgroup of 4 x that subgroup size, printed as SPEC|auto|M,N,K,L (no shape it
+ *                     takes: NOSHAPE line, exit 2). A --spec given must have L = 4 x that size: otherwise the tool prints
+ *                     the SUBGROUP line with executable=none and stops (exit 2) without building anything.
  *                     After each build: SUBGROUP|property=P|min=A|max=B|pinned=S|executable=E (E = the size the driver
  *                     built that executable with).
  *
- *   example (the 4.2 RADV gate):  ./vk-isa-dump --coopmat --spv probe.spv probe --spec 16,16,16,128
+ *   examples (the 4.2 RADV gates):  ./vk-isa-dump --coopmat --spv probe.spv probe --spec 16,16,16,128
+ *                                   ./vk-isa-dump --coopmat gemm16mx      (SRS's matrix-unit kernel, shape and L as SRS picks them)
  *
  * Output: per shader the driver's executables (subgroup size, statistics, every internal representation it offers - RADV/ACO
  * gives its IR and the disassembly), then one summary line per shader counting the FMA instructions that matter
@@ -48,10 +51,12 @@
 #include <string.h>
 
 #include "bench_gpu_spv.inc"
+#include "gpu_coopmat.h"
 
 #define SH(n) { #n, spv_##n, sizeof spv_##n }
 static const struct { const char *name; const uint32_t *spv; size_t bytes; } shaders[] = {
     SH(fma32), SH(fma16), SH(fma16s), SH(fma64), SH(imad32), SH(gemm32), SH(gemm16), SH(gemm64), SH(gemm32b), SH(gemm64b),
+    SH(gemm16mx),   /* 4.2: SRS's matrix-unit kernel (needs --coopmat) */
 };
 #define NSH ((int)(sizeof shaders / sizeof shaders[0]))
 
@@ -215,6 +220,8 @@ int main(int argc, char **argv)
         float prio = 1;
         VkDeviceQueueCreateInfo qci = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, qf, 1, &prio };
         VkDeviceCreateInfo dci;
+        gk_cm_shape *gks;
+        int pick;
         if (!fvkGetPhysicalDeviceCooperativeMatrixPropertiesKHR) { printf("NOCOOPMAT|the loader has no vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR\n"); return 2; }
         if (fvkEnumerateDeviceExtensionProperties(pd[0], NULL, &nx, NULL) < 0 || !(xp = calloc(nx + 1, sizeof *xp)) ||
             fvkEnumerateDeviceExtensionProperties(pd[0], NULL, &nx, xp) < 0) { fprintf(stderr, "vk-isa-dump: cannot list device extensions\n"); return 1; }
@@ -230,9 +237,15 @@ int main(int argc, char **argv)
         for (w = 0; w < nshape; w++) shp[w].sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
         if (fvkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(pd[0], &nshape, shp) != VK_SUCCESS) { fprintf(stderr, "vk-isa-dump: cannot read cooperative-matrix shapes\n"); return 1; }
         printf("SHAPES|%u\n", nshape);
-        for (w = 0; w < nshape; w++)
+        if (!(gks = calloc(nshape + 1, sizeof *gks))) return 1;
+        for (w = 0; w < nshape; w++) {
             printf("SHAPE|%u|%u|%u|%d|%d|%d|%d|%d|%d\n", shp[w].MSize, shp[w].NSize, shp[w].KSize, (int)shp[w].AType, (int)shp[w].BType,
                    (int)shp[w].CType, (int)shp[w].ResultType, (int)shp[w].scope, (int)shp[w].saturatingAccumulation);
+            /* the same numbers SRS's Vulkan layer gives gk_cm_pick (VkComponentTypeKHR FLOAT16 = 0, FLOAT32 = 1; VkScopeKHR SUBGROUP = 3) */
+            gks[w] = (gk_cm_shape){ shp[w].MSize, shp[w].NSize, shp[w].KSize, (int)shp[w].AType, (int)shp[w].BType, (int)shp[w].CType,
+                                    (int)shp[w].ResultType, (int)shp[w].scope, shp[w].saturatingAccumulation != 0 };
+        }
+        pick = gk_cm_pick(gks, (int)nshape);
         free(shp);
         fvkGetPhysicalDeviceProperties2(pd[0], &p2);
         fvkGetPhysicalDeviceFeatures2(pd[0], &f2);
@@ -254,10 +267,17 @@ int main(int argc, char **argv)
         sgprop = sgp.subgroupSize; sgmin = ssp.minSubgroupSize; sgmax = ssp.maxSubgroupSize;
         memset(&f2.features, 0, sizeof f2.features);
         printf("PIN|%u|sg=%u\n", pin, sg);
-        if (!havespec || spec[3] != 4 * sg) {
+        if (!havespec) {   /* 4.2 Task 5: what SRS itself builds - gk_cm_pick's shape, a workgroup of GK_MX_SUBGROUPS x the subgroup size */
+            if (pick < 0) { printf("NOSHAPE|the driver lists no shape gk_cm_pick takes (FP16 x FP16 -> FP32, subgroup scope)\n"); return 2; }
+            spec[0] = gks[pick].m; spec[1] = gks[pick].n; spec[2] = gks[pick].k; spec[3] = GK_MX_SUBGROUPS * sg;
+            havespec = 1;
+            printf("SPEC|auto|%u,%u,%u,%u\n", spec[0], spec[1], spec[2], spec[3]);
+        }
+        free(gks);
+        if (spec[3] != 4 * sg) {
             printf("SUBGROUP|property=%u|min=%u|max=%u|pinned=%u|executable=none\n", sgprop, sgmin, sgmax, sg);
-            fprintf(stderr, "vk-isa-dump: --coopmat needs --spec M,N,K,L with L = 4 x the pinned subgroup size = %u%s; nothing was built\n",
-                    4 * sg, havespec ? " (L given differs)" : " (no --spec given)");
+            fprintf(stderr, "vk-isa-dump: with --coopmat, --spec's L must be 4 x the pinned subgroup size = %u (L given: %u); nothing was built\n",
+                    4 * sg, spec[3]);
             return 2;
         }
         dci = (VkDeviceCreateInfo){ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f2, 0, 1, &qci, 0, NULL, ne, ext, NULL };

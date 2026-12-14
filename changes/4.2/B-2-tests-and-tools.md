@@ -82,6 +82,40 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   reason; and if the driver refuses to create the device with cooperative matrices switched on, SRS creates it once
   more exactly as in 4.1 and the matrix-unit cell says "the Vulkan driver refused to switch on its cooperative matrices
   (creating the device with them failed)" (`GB_OWNMX_NA_CREATE`; test switch value `create`).
+- **The kernel: `shaders/gpu/gemm16mx.comp`, FP16 matrix multiply on the matrix units** through `VK_KHR_cooperative_matrix`.
+  One workgroup is 4 subgroups in 2 x 2, and each subgroup computes 2 x 2 tiles of C, so a workgroup owns a block of 4 x M
+  rows by 4 x N columns (64 x 64 at 16 x 16 x 16, 32 x 32 at lavapipe's 8 x 8 x 8): exactly the layout `gk_mx_layout_for`
+  assumes. Each pass of the k loop copies 32 values of k into shared memory (the block's rows of A and the block's columns
+  of B, 16 bytes per load, rows padded by 16 bytes), then runs 32 / K steps of four multiply-adds per subgroup. The sums are
+  FP32; each finished tile goes through shared memory and every lane turns its share into FP16, so no FP16 accumulator is
+  needed (RADV offers none). The tile shape and the workgroup size are specialization constants 0..3; the shared arrays
+  have fixed maximum sizes (13,824 bytes). `shaders/gpu/build.sh` builds it as the 17th shader.
+- **Vulkan back end: `GV_OWN_MX`.** `gpuburn_vk.c` prepares SRS's own kernel for an FP16 matrix multiply: FP16 buffers,
+  the shape and block layout from `gpu_coopmat.h`, the full-subgroups flag and the pinned subgroup size, and a 2-D grid
+  from the layout (the other GEMM kernels now keep their grid in the same place). The side is rounded down to a multiple
+  of 64 and the work that ran is reported (asked 100, ran 64); above 1024 the same free-video-memory check and
+  half-second piece cap as the other large multiplies apply. FP32 is refused with "the matrix-unit rows are FP16 only",
+  and a device without cooperative matrices answers with its reason: nothing ever runs on the vector units under the
+  matrix-unit name. The host check of the first result covers, besides the 64 samples and two whole rows, every position
+  of a block once (`gk_mx_check_pos`), so a fault tied to one place in the 16 x 16 x 16 tile pattern shows as a wrong
+  result. The vendor-library matrix-unit cell on Vulkan now says "Vulkan has no vendor library; its matrix-unit row is
+  SRS's own kernel ("FP16 matrix multiply, own kernel, matrix units")".
+- **Vulkan's note under its column** (`gb_vulkan.note`, was empty): once a matrix-unit prep succeeded, "FP16 matrix units:
+  SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in
+  subgroups of 8" (lavapipe's numbers), kept until the device is closed.
+- **Test switch** `SRS_TEST_VK_MX_WRONG=1` (only with `SRS_TESTING=1`, on a software renderer, for the matrix-unit kernel):
+  after the reference is read back it writes two FP16 infinities into the reference on the device, so every later
+  comparison counts a difference. A wrong value must come out as wrong, never as a speed.
+- **`tools/vk-isa-dump`**: `gemm16mx` is a built-in shader now, and with `--coopmat` and no `--spec` the tool picks what
+  SRS itself would (the shape `gk_cm_pick` takes and a workgroup of 4 x the subgroup size) and prints it as
+  `SPEC|auto|M,N,K,L`. A `--spec` with the wrong L still stops before building anything.
+- **RADV gate for the real kernel, checked without the card** (the same drm-shim set-up as above; a control run of the
+  probe first gave the same `wmma=1` as before). `./vk-isa-dump --coopmat gemm16mx` built it at `SPEC|auto|16,16,16,128`:
+  - `SUBGROUP|property=64|min=32|max=64|pinned=32|executable=32`: built at the pinned subgroup size;
+  - `SUMMARY gemm16mx: wmma=8`: eight `v_wmma_f32_16x16x16_f16` in the final assembly, all inside the k loop (two
+    steps of k per pass, four multiply-adds each);
+  - 120 VGPRs, 108 SGPRs, no spilled VGPRs or SGPRs, no scratch, 14,336 bytes of LDS (the driver's rounding of the
+    13,824 the shader declares), 500 instructions.
 
 ### Tests
 
@@ -96,3 +130,10 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   matrix-unit kernel runs only in GPU Compute"; each of the five test switches turns them off with its own reason (with
   `create` the device still opens, without them); and the switch does nothing without `SRS_TESTING=1`. The layout check (64-bit and 32-bit) covers the new types. The
   existing burn, benchmark and comparison checks still pass (100 ok, 0 failed), and `make native` builds with no warnings.
+- Task 5: `tests/bench-gpu-test.sh`, mode `vkgemm` (now opened the way GPU Compute opens the device), ten new
+  checks on lavapipe, all ok: the matrix-unit kernel is exact at 64 and 128 (both input patterns), 100 is run at 64,
+  1088 runs within the half-second piece cap (or says why not), FP32 is refused, the note names the shape and the
+  workgroup, the spoiled reference counts as wrong, the 1 s test switch stops 1088, and with no shape nothing runs; the
+  vendor-library matrix-unit check has the new text; mode `vkcoopmat` has one new check, that with `want_mx` the kernel is
+  prepared. In all 111 ok, 0 failed (before the kernel these 11 failed, as they should: "not built yet"). `tests/coopmat-probe-test.sh`
+  all ok, `make native` builds with no warnings, `shaders/gpu/build.sh --check` says up to date.

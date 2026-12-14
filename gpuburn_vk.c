@@ -3,6 +3,8 @@
  * Errors are counted on the GPU: every GEMM result is compared with the first one by cmp.comp.
  * 4.1: the matrices come from gpu_fill.h (pattern A up to 4096, B above), so the comparison's large rows (4096 / 8192, FP16 too) stay
  * exact; in the comparison a large multiply is also checked against the free video memory and the time of one piece of GPU work.
+ * 4.2: GV_OWN_MX, SRS's own FP16 kernel on the matrix units (shaders/gpu/gemm16mx.comp, VK_KHR_cooperative_matrix): FP16 buffers, the
+ * shape and block layout of gpu_coopmat.h, a 2-D dispatch from the layout; only on a device opened for GPU Compute (want_mx).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
@@ -41,6 +43,9 @@ struct gb_ctx {
     int verified;
     int cmp;          /* 4.1: opened by the GPU Compute comparison (vk_compare): FP16 up to GK_FILL_FP16_MAX, the memory and piece checks */
     double ref_s;     /* 4.1: wall seconds of the last GK_GEMM prep's reference multiply (0 = none / not known) */
+    int mx;           /* 4.2: the GK_GEMM prepared is SRS's matrix-unit kernel (GV_OWN_MX: gemm16mx, FP16 buffers) */
+    uint32_t gx, gy;  /* 4.2: the GK_GEMM grid (workgroups along x and y), set by prep_gemm for every variant */
+    char note[240];   /* 4.2: gb_ops.note - GB_OWNMX_NOTE_FMT once a GV_OWN_MX prep succeeded on this context, kept until close; else "" */
     char err[240];
     /* GK_VRAM: the parts of the fill, each with its set (binding 0 = the part, 1 = the counter), the pattern it holds now */
     gvk_buf vp[VRAM_PARTS];
@@ -156,41 +161,71 @@ static int begin(gb_ctx *c)
     return GBP_OK;
 }
 
-static double mget(const void *m, size_t idx, size_t es) { return es == 8 ? ((const double *)m)[idx] : (double)((const float *)m)[idx]; }
+static double mget(const void *m, size_t idx, size_t es)
+{
+    if (es == 2) return gk_half_to_d(((const uint16_t *)m)[idx]);   /* 4.2: FP16 bits (gemm16mx) */
+    return es == 8 ? ((const double *)m)[idx] : (double)((const float *)m)[idx];
+}
+
+/* one entry of A * B, summed on the host (the matrices in the upload buffers) */
+static double host_sum(const gb_ctx *c, size_t r, size_t q)
+{
+    size_t k, n = c->n, es = c->es;
+    double e = 0;
+    for (k = 0; k < n; k++) e += mget(c->sa.map, r * n + k, es) * mget(c->sb.map, k * n + q, es);
+    return e;
+}
 
 static const uint32_t k_mul[16] = { 1, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53 };
 
 /* ---------------------------------------------------------------- prep */
-static int prep_gemm(gb_ctx *c, int prec, int fast, size_t n, double *work, unsigned *maxreps)
+/* variant: GV_OWN (gemm32 / gemm16 / gemm64), GV_FAST (GPU Burnin's register-blocked gemm32b / gemm64b) or, 4.2, GV_OWN_MX (gemm16mx on the
+   matrix units: FP16 only, on a device opened with cooperative matrices; the side is rounded down to a multiple of 64 by gk_mx_layout_for) */
+static int prep_gemm(gb_ctx *c, int prec, int variant, size_t n, double *work, unsigned *maxreps)
 {
     static const int tests = 64;
-    size_t es = prec == GP_FP64 ? 8 : 4, bytes;
+    int fast = variant == GV_FAST, mx = variant == GV_OWN_MX;
+    size_t es = mx ? 2 : prec == GP_FP64 ? 8 : 4, bytes;
     gvk_buf *abc[3], *cr[3], *ab_ref[3];
     const uint32_t *spv;
     size_t sb;
     double s, t0, ref_s;
     int rc, t;
     uint32_t pc[8];
-    if (prec == GP_FP16 && !c->g.fp16) { snprintf(c->err, sizeof c->err, "this device has no FP16 shader arithmetic"); return GBP_UNSUPPORTED; }
-    if (prec == GP_FP64 && !c->g.fp64) { snprintf(c->err, sizeof c->err, "this device has no FP64 shader arithmetic"); return GBP_UNSUPPORTED; }
-    if (prec == GP_INT32) return GBP_UNSUPPORTED;
-    if (fast && prec != GP_FP32 && prec != GP_FP64) { snprintf(c->err, sizeof c->err, "the register-blocked kernel is for FP32 and FP64 only"); return GBP_UNSUPPORTED; }
-    if (fast) { n = n / 64 * 64; if (n < 64) n = 64; }
+    gk_mx_layout L;
+    memset(&L, 0, sizeof L);
+    if (mx) {   /* 4.2: never the vector-unit kernel under the matrix-unit name - not available, with the reason */
+        if (prec != GP_FP16) { snprintf(c->err, sizeof c->err, "%s", GB_OWNMX_FP16_ONLY); return GBP_UNSUPPORTED; }
+        if (!c->g.coopmat) { snprintf(c->err, sizeof c->err, "%s", c->g.cm_why); return GBP_UNSUPPORTED; }
+        if (n > (size_t)GK_FILL_FP16_MAX) n = GK_FILL_FP16_MAX;   /* exact in FP16 up to there (gpu_fill.h) */
+        if (gk_mx_layout_for(n, &c->g.cm, c->g.mx_sg, c->g.mx_sg_max, c->g.mx_max_local, &L)) {
+            snprintf(c->err, sizeof c->err, "%s", GB_OWNMX_NA_LAYOUT);
+            return GBP_UNSUPPORTED;
+        }
+        n = L.side;
+    } else {
+        if (prec == GP_FP16 && !c->g.fp16) { snprintf(c->err, sizeof c->err, "this device has no FP16 shader arithmetic"); return GBP_UNSUPPORTED; }
+        if (prec == GP_FP64 && !c->g.fp64) { snprintf(c->err, sizeof c->err, "this device has no FP64 shader arithmetic"); return GBP_UNSUPPORTED; }
+        if (prec == GP_INT32) return GBP_UNSUPPORTED;
+        if (fast && prec != GP_FP32 && prec != GP_FP64) { snprintf(c->err, sizeof c->err, "the register-blocked kernel is for FP32 and FP64 only"); return GBP_UNSUPPORTED; }
+        if (fast) { n = n / 64 * 64; if (n < 64) n = 64; }
+        n = n / 16 * 16;
+        if (n < 16) n = 16;
+        /* whole numbers up to 2048 are exact in half precision: with gpu_fill.h's patterns every FP16 result stays below that up to
+           GK_FILL_FP16_MAX (4.1, the comparison's large rows). Every other caller keeps 4.0's cap of 2048 (GPU Burnin itself runs FP32 / FP64
+           only, bench_gpuburn.c) */
+        if (prec == GP_FP16 && n > (c->cmp ? (size_t)GK_FILL_FP16_MAX : 2048)) n = c->cmp ? (size_t)GK_FILL_FP16_MAX : 2048;
+    }
     c->fast = fast;
-    n = n / 16 * 16;
-    if (n < 16) n = 16;
-    /* whole numbers up to 2048 are exact in half precision: with gpu_fill.h's patterns every FP16 result stays below that up to
-       GK_FILL_FP16_MAX (4.1, the comparison's large rows). Every other caller keeps 4.0's cap of 2048 (GPU Burnin itself runs FP32 / FP64
-       only, bench_gpuburn.c) */
-    if (prec == GP_FP16 && n > (c->cmp ? (size_t)GK_FILL_FP16_MAX : 2048)) n = c->cmp ? (size_t)GK_FILL_FP16_MAX : 2048;
+    c->mx = mx;
     bytes = n * n * es;
     if (bytes > c->g.max_storage) {
         snprintf(c->err, sizeof c->err, "not run at %zu: one %zu x %zu matrix is %.0f MiB, more than this driver allows in one buffer (%.0f MiB)",
                  n, n, n, (double)bytes / 1048576.0, (double)c->g.max_storage / 1048576.0);
         return GBP_UNSUPPORTED;
     }
-    if (c->cmp && n > 1024) {   /* 4.1, a large matrix in the comparison: four matrices in video memory (A, B, the result, the reference);
-                                   ask the driver what is free first (the 1024 rows run as in 4.0) */
+    if ((c->cmp || mx) && n > 1024) {   /* 4.1, a large matrix in the comparison: four matrices in video memory (A, B, the result, the
+                                           reference); ask the driver what is free first (the 1024 rows run as in 4.0). 4.2: GV_OWN_MX too */
         double fr = 0, hp = 0, need = 4.0 * (double)bytes + 16.0 * 1048576.0;
         if (gvk_vram_free(&c->g, &fr, &hp) && need > fr * 0.9) {
             snprintf(c->err, sizeof c->err, "not run at %zu: it needs about %.2f GiB of free video memory and the driver reports %.2f GiB free",
@@ -199,16 +234,25 @@ static int prep_gemm(gb_ctx *c, int prec, int fast, size_t n, double *work, unsi
         }
     }
     c->n = n; c->es = es; c->bytes = bytes; c->words = (uint32_t)(bytes / 4);
-    spv = fast ? (prec == GP_FP64 ? spv_gemm64b : spv_gemm32b) : prec == GP_FP64 ? spv_gemm64 : prec == GP_FP16 ? spv_gemm16 : spv_gemm32;
-    sb = fast ? (prec == GP_FP64 ? sizeof spv_gemm64b : sizeof spv_gemm32b)
+    spv = mx ? spv_gemm16mx : fast ? (prec == GP_FP64 ? spv_gemm64b : spv_gemm32b) : prec == GP_FP64 ? spv_gemm64 : prec == GP_FP16 ? spv_gemm16 : spv_gemm32;
+    sb = mx ? sizeof spv_gemm16mx : fast ? (prec == GP_FP64 ? sizeof spv_gemm64b : sizeof spv_gemm32b)
               : prec == GP_FP64 ? sizeof spv_gemm64 : prec == GP_FP16 ? sizeof spv_gemm16 : sizeof spv_gemm32;
+    /* the grid: gemm16mx one workgroup per bm x bn block (x along the columns, y along the rows), the others one per 16 x 16 / 64 x 64 tile */
+    c->gx = mx ? L.gx : (uint32_t)(n / (fast ? 64 : 16));
+    c->gy = mx ? L.gy : (uint32_t)(n / (fast ? 64 : 16));
     c->ready = 1;
     if ((rc = new_buf(c, &c->sa, bytes, GVK_UPLOAD)) || (rc = new_buf(c, &c->sb, bytes, GVK_UPLOAD)) ||
         (rc = new_buf(c, &c->a, bytes, GVK_DEVICE)) || (rc = new_buf(c, &c->b, bytes, GVK_DEVICE)) ||
         (rc = new_buf(c, &c->c, bytes, GVK_DEVICE)) || (rc = new_buf(c, &c->ref, bytes, GVK_DEVICE)) ||
         (rc = new_buf(c, &c->cnt, 64, GVK_DEVICE)) || (rc = new_buf(c, &c->cntrb, 64, GVK_READBACK)) ||
-        (rc = new_buf(c, &c->rb, bytes, GVK_READBACK)) ||
-        (rc = new_pipe(c, &c->p1, spv, sb)) || (rc = new_pipe(c, &c->p2, spv_cmp, sizeof spv_cmp))) return rc;
+        (rc = new_buf(c, &c->rb, bytes, GVK_READBACK)) || (rc = new_pipe(c, &c->p2, spv_cmp, sizeof spv_cmp))) return rc;
+    if (mx) {   /* 4.2: the shape and the workgroup size as specialization constants 0..3, full subgroups, the subgroup size pinned when it can be */
+        const uint32_t spec[4] = { c->g.cm.m, c->g.cm.n, c->g.cm.k, L.local };
+        if (!(c->p1 = gvk_pipeline_spec(&c->g, spv, sb, spec, 4, GVK_STAGE_FULL_SUBGROUPS, c->g.mx_pin))) {
+            snprintf(c->err, sizeof c->err, "%s", c->g.err);
+            return GBP_ERROR;
+        }
+    } else if ((rc = new_pipe(c, &c->p1, spv, sb))) return rc;
     abc[0] = &c->a; abc[1] = &c->b; abc[2] = &c->c;
     cr[0] = &c->c; cr[1] = &c->ref; cr[2] = &c->cnt;
     ab_ref[0] = &c->a; ab_ref[1] = &c->b; ab_ref[2] = &c->ref;
@@ -223,29 +267,41 @@ static int prep_gemm(gb_ctx *c, int prec, int fast, size_t n, double *work, unsi
     gvk_copy(&c->g, &c->sb, &c->b, bytes);
     if ((rc = shot(c, &s))) return rc;
     if ((rc = begin(c))) return rc;
-    gvk_dispatch2(&c->g, c->p1, c->s3, pc, sizeof pc, (uint32_t)(n / (fast ? 64 : 16)), (uint32_t)(n / (fast ? 64 : 16)));
+    gvk_dispatch2(&c->g, c->p1, c->s3, pc, sizeof pc, c->gx, c->gy);
     t0 = gvk_now();
     if ((rc = shot(c, &s))) return rc;
     ref_s = gvk_now() - t0;
     if ((rc = begin(c))) return rc;
     gvk_copy(&c->g, &c->ref, &c->rb, bytes);
     if ((rc = shot(c, &s))) return rc;
+    /* 4.2 test switch (SRS_TESTING=1 on a software renderer only, GV_OWN_MX only): SRS_TEST_VK_MX_WRONG=1 puts two FP16 +infinity values,
+       which no real result can be, into the reference on the device (its own submission, after the read-back: the host check below is
+       unaffected), so every compare of a run counts a difference - a wrong value must come out as wrong, never as a speed */
+    if (mx && c->g.info.dtype == GPU_CPU && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") &&
+        getenv("SRS_TEST_VK_MX_WRONG") && !strcmp(getenv("SRS_TEST_VK_MX_WRONG"), "1")) {
+        if ((rc = begin(c))) return rc;
+        gvk_fill_at(&c->g, &c->ref, 0, 4, 0x7C007C00u);
+        if ((rc = shot(c, &s))) return rc;
+    }
     /* the first result is the reference: check a spread of its entries against the host's own sums */
     for (t = 0; t < tests; t++) {
-        size_t r = (size_t)t * 2654435761u % n, q = (size_t)t * 40503u % n, k;
-        double e = 0;
-        for (k = 0; k < n; k++) e += mget(c->sa.map, r * n + k, es) * mget(c->sb.map, k * n + q, es);
-        if (mget(c->rb.map, r * n + q, es) != e) c->prep_wrong++;
+        size_t r = (size_t)t * 2654435761u % n, q = (size_t)t * 40503u % n;
+        if (mget(c->rb.map, r * n + q, es) != host_sum(c, r, q)) c->prep_wrong++;
     }
     {   /* 2.4: two whole rows as well (the samples alone can miss a kernel that writes to the wrong column) */
-        size_t rows[2] = { 0, n / 2 + 3 < n ? n / 2 + 3 : n - 1 }, q, k;
+        size_t rows[2] = { 0, n / 2 + 3 < n ? n / 2 + 3 : n - 1 }, q;
         int rr;
         for (rr = 0; rr < 2; rr++)
-            for (q = 0; q < n; q++) {
-                double e = 0;
-                for (k = 0; k < n; k++) e += mget(c->sa.map, rows[rr] * n + k, es) * mget(c->sb.map, k * n + q, es);
-                if (mget(c->rb.map, rows[rr] * n + q, es) != e) c->prep_wrong++;
-            }
+            for (q = 0; q < n; q++)
+                if (mget(c->rb.map, rows[rr] * n + q, es) != host_sum(c, rows[rr], q)) c->prep_wrong++;
+    }
+    if (mx) {   /* 4.2: every position of a block once (gk_mx_check_pos: bm x bn sums, in blocks spread over the matrix), so a fault tied to
+                   one place in the tile pattern - which first runs on the real card - is a wrong result, not a speed */
+        uint32_t i, r, q;
+        for (i = 0; i < L.bm * L.bn; i++) {
+            gk_mx_check_pos(&L, i, &r, &q);
+            if (mget(c->rb.map, (size_t)r * n + q, es) != host_sum(c, r, q)) c->prep_wrong++;
+        }
     }
     *work = 2.0 * (double)n * (double)n * (double)n;
     *maxreps = 4096;
@@ -253,8 +309,9 @@ static int prep_gemm(gb_ctx *c, int prec, int fast, size_t n, double *work, unsi
     if (n > 1024 && c->g.info.dtype == GPU_CPU && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") &&
         getenv("SRS_TEST_VK_REF_S") && atof(getenv("SRS_TEST_VK_REF_S")) > 0) ref_s = atof(getenv("SRS_TEST_VK_REF_S"));
     c->ref_s = ref_s > 0 ? ref_s : 1e-9;
-    if (c->cmp && n > 1024) {   /* 4.1, a large matrix in the comparison: one run of maxreps multiplies (+ their compares, x 1.5) stays a
-                                   piece of at most GPUCMP_PIECE_MAX_S; a single multiply slower than that is not run (the watchdog stays 5 s) */
+    if ((c->cmp || mx) && n > 1024) {   /* 4.1, a large matrix in the comparison: one run of maxreps multiplies (+ their compares, x 1.5)
+                                           stays a piece of at most GPUCMP_PIECE_MAX_S; a single multiply slower than that is not run (the
+                                           watchdog stays 5 s) */
         double per = ref_s * 1.5, m = per > 0 ? GPUCMP_PIECE_MAX_S / per : 4096;
         if (per > GPUCMP_PIECE_MAX_S) {
             snprintf(c->err, sizeof c->err, "not run at %zu: one multiply took %.2f s here, %.2f s with SRS's 1.5x safety margin; SRS keeps each piece of GPU work "
@@ -263,6 +320,8 @@ static int prep_gemm(gb_ctx *c, int prec, int fast, size_t n, double *work, unsi
         }
         *maxreps = m >= 4096 ? 4096 : (unsigned)m;
     }
+    if (mx && !c->note[0])   /* 4.2: the note under the column, from the first GV_OWN_MX prep that succeeded; kept until close */
+        snprintf(c->note, sizeof c->note, GB_OWNMX_NOTE_FMT, c->g.cm.m, c->g.cm.n, c->g.cm.k, L.local, c->g.mx_sg);
     return GBP_OK;
 }
 
@@ -459,18 +518,15 @@ static int vk_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
 {
     int rc;
     vk_release(c);
-    c->kind = kind; c->prec = prec; c->prep_wrong = 0; c->verified = 0; c->seed = 0; c->err[0] = 0; c->ref_s = 0;
+    c->kind = kind; c->prec = prec; c->prep_wrong = 0; c->verified = 0; c->seed = 0; c->err[0] = 0; c->ref_s = 0; c->mx = 0;
     *work = 0; *maxreps = 1;
     if (variant == GV_LIB) { snprintf(c->err, sizeof c->err, "Vulkan has no vendor library, only its own kernels"); return GBP_UNSUPPORTED; }
-    if (variant == GV_FAST && kind != GK_GEMM) return GBP_UNSUPPORTED;
-    if (variant == GV_MX) { snprintf(c->err, sizeof c->err, "%s", GB_MX_NA_VULKAN); return GBP_UNSUPPORTED; }   /* 4.1: no matrix-unit kernel (cooperative matrix: 4.2) */
-    if (variant == GV_OWN_MX) {   /* 4.2 placeholder (Task 5 builds the kernel): never the vector-unit kernel under the matrix-unit name */
-        snprintf(c->err, sizeof c->err, "%s", c->g.coopmat ? "SRS's matrix-unit kernel is not built yet" : c->g.cm_why);
-        return GBP_UNSUPPORTED;
-    }
+    if ((variant == GV_FAST || variant == GV_OWN_MX) && kind != GK_GEMM) return GBP_UNSUPPORTED;
+    /* 4.1: no vendor library, so no library matrix-unit path; 4.2: the matrix units are reached by SRS's own kernel (GV_OWN_MX) */
+    if (variant == GV_MX) { snprintf(c->err, sizeof c->err, "%s", GB_MX_NA_VULKAN); return GBP_UNSUPPORTED; }
     if (c->g.abandoned || c->g.lost) { snprintf(c->err, sizeof c->err, "%s", c->g.err); return GBP_LOST; }
     switch (kind) {
-    case GK_GEMM: rc = prep_gemm(c, prec, variant == GV_FAST, n, work, maxreps); break;
+    case GK_GEMM: rc = prep_gemm(c, prec, variant, n, work, maxreps); break;   /* GV_OWN, GV_FAST or (4.2) GV_OWN_MX */
     case GK_FMA: rc = prep_fma(c, prec, n, work, maxreps); break;
     case GK_COPY: case GK_PROBE: rc = prep_copy(c, n, work, maxreps); break;
     case GK_UPLOAD: case GK_DOWNLOAD: rc = prep_xfer(c, kind, n, work, maxreps); break;
@@ -486,6 +542,8 @@ static int vk_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
 static void vk_compare(gb_ctx *c) { c->cmp = 1; }
 /* 4.1: gb_ops.ref_secs - the reference multiply of the last successful GK_GEMM prep, submit to finished (host clock) */
 static double vk_ref_secs(gb_ctx *c) { return c && c->ready && c->kind == GK_GEMM ? c->ref_s : 0; }
+/* 4.2: gb_ops.note - how the matrix-unit kernel ran (GB_OWNMX_NOTE_FMT) once a GV_OWN_MX prep succeeded on this context, else "" */
+static const char *vk_note(gb_ctx *c) { return c ? c->note : ""; }
 
 /* ---------------------------------------------------------------- run */
 static void cmp_dispatch(gb_ctx *c, vki_DescriptorSet s, uint32_t words)
@@ -523,7 +581,7 @@ static int vk_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
         gvk_fill(&c->g, &c->cnt, 0);
         gvk_barrier(&c->g);
         for (i = 0; i < reps; i++) {
-            gvk_dispatch2(&c->g, c->p1, c->s1, pc, sizeof pc, (uint32_t)(c->n / (c->fast ? 64 : 16)), (uint32_t)(c->n / (c->fast ? 64 : 16)));
+            gvk_dispatch2(&c->g, c->p1, c->s1, pc, sizeof pc, c->gx, c->gy);
             gvk_barrier(&c->g);
             cmp_dispatch(c, c->s2, c->words);
             gvk_barrier(&c->g);
@@ -661,7 +719,7 @@ static int vk_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
     return GBP_ERROR;
 }
 
-const gb_ops gb_vulkan = { GB_VULKAN, vk_available, vk_list, vk_open, vk_close, vk_prep, vk_run, vk_release, vk_error, NULL, vk_compare, vk_ref_secs, NULL };
+const gb_ops gb_vulkan = { GB_VULKAN, vk_available, vk_list, vk_open, vk_close, vk_prep, vk_run, vk_release, vk_error, vk_note, vk_compare, vk_ref_secs, NULL };
 
 #else
 static int na_av(char *h, size_t n) { if (h) snprintf(h, n, "Linux only"); return 0; }
