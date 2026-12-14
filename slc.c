@@ -8,6 +8,7 @@
 #endif
 #include "slc.h"
 #include <ctype.h>
+#include <math.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +21,12 @@ int slc_plan_make(double fs_b, double free_b, double used_b, double user_max_b, 
     memset(q, 0, sizeof *q);
     if (why && wn) why[0] = 0;
     q->fs_b = fs_b; q->free_b = free_b; q->used_b = used_b;
+    /* fail closed: a size SRS could not read (NaN, infinite, negative, zero) or a NaN limit never lets the test run */
+    if (!(fs_b > 0 && fs_b < 1e18) || !(free_b >= 0 && free_b < 1e18) || !(used_b >= 0 && used_b < 1e18) || isnan(user_max_b)) {
+        if (why && wn) snprintf(why, wn, "the size or free space of this file system could not be read");
+        q->write_b = 0;
+        return 0;
+    }
     q->margin_b = fs_b * SLC_MARGIN_FRAC;
     if (q->margin_b < SLC_MARGIN_MIN_B) q->margin_b = SLC_MARGIN_MIN_B;
     q->used_pct = fs_b > 0 ? used_b * 100.0 / fs_b : 0;
@@ -28,7 +35,7 @@ int slc_plan_make(double fs_b, double free_b, double used_b, double user_max_b, 
     if (user_max_b > 0 && w > user_max_b) w = user_max_b;
     if (w < 0) w = 0;
     q->write_b = w;
-    if (w <= 0 || w < min_b) {
+    if (!(w > 0 && w >= min_b)) {   /* written this way so a NaN refuses */
         if (why && wn) {
             if (user_max_b > 0 && user_max_b < min_b && free_b - q->margin_b >= min_b)
                 snprintf(why, wn, "the limit you set (%.0f GB) is below the %.0f GB this test needs to write",
@@ -111,8 +118,9 @@ long slc_parse_hmpre(const char *t)
             const char *c = strchr(q, ':');
             if (c && (!e || c < e)) {
                 char *end;
-                long v = strtol(c + 1, &end, 0);
-                if (end != c + 1 && v >= 0) return v;
+                long v = strtol(c + 1, &end, 10);   /* nvme-cli prints it in decimal; base 10 so a leading 0 is not octal */
+                while (*end == ' ' || *end == '\t' || *end == '\r') end++;
+                if (end != c + 1 && v >= 0 && (*end == '\n' || !*end)) return v;   /* "0x10" or "16384abc": not a number */
             }
         }
         if (!e) break;

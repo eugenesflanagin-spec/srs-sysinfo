@@ -31,6 +31,16 @@ static int t_plan(void)
     CHECK("plan_full_disk", slc_plan_make(100e9, 5e9, 95e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0 && why[0]);
     CHECK("plan_user_below_min", slc_plan_make(2000e9, 1000e9, 1000e9, 1e9, SLC_MIN_B, &p, why, sizeof why) == 0);
     CHECK("plan_min_lifted", slc_plan_make(100e9, 22e9, 78e9, 0, 0.5e9, &p, why, sizeof why) == 1 && NEAR(p.write_b, 2e9));
+    /* fail closed: a size that could not be read (NaN, negative, zero) never lets the test run */
+    CHECK("plan_nan_free", slc_plan_make(2000e9, NAN, 1000e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0 && p.write_b == 0 && why[0]);
+    CHECK("plan_nan_fs", slc_plan_make(NAN, 1000e9, 1000e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0 && p.write_b == 0);
+    CHECK("plan_neg_free", slc_plan_make(2000e9, -5e9, 1000e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
+    CHECK("plan_neg_fs", slc_plan_make(-2000e9, 1000e9, 1000e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
+    CHECK("plan_zero_fs", slc_plan_make(0, 1000e9, 0, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
+    CHECK("plan_nan_used", slc_plan_make(2000e9, 1000e9, NAN, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
+    CHECK("plan_nan_min", slc_plan_make(2000e9, 1000e9, 1000e9, 0, NAN, &p, why, sizeof why) == 0 && p.write_b == 0);
+    CHECK("plan_nan_user_max", slc_plan_make(2000e9, 1000e9, 1000e9, NAN, SLC_MIN_B, &p, why, sizeof why) == 0 && p.write_b == 0);
+    CHECK("plan_inf_fs", slc_plan_make(INFINITY, 1000e9, 1000e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
     return 0;
 }
 
@@ -96,6 +106,11 @@ static int t_parsers(void)
     CHECK("hmpre", slc_parse_hmpre("vid       : 0x1cc1\nhmpre     : 16384\nhmmin     : 8192\n") == 16384);
     CHECK("hmpre none", slc_parse_hmpre("vid : 0x1cc1\nhmmin : 8192\n") == -1);
     CHECK("hmpre zero", slc_parse_hmpre("hmpre : 0\n") == 0);
+    CHECK("hmpre leading zero is decimal", slc_parse_hmpre("hmpre : 010\n") == 10);
+    CHECK("hmpre hex text refused", slc_parse_hmpre("hmpre : 0x10\n") == -1);
+    CHECK("hmpre trailing junk refused", slc_parse_hmpre("hmpre : 16384abc\n") == -1);
+    CHECK("hmpre CRLF", slc_parse_hmpre("hmpre : 16384\r\n") == 16384);
+    CHECK("hmpre at end without newline", slc_parse_hmpre("hmpre : 8") == 8);
     const char *log =
         "[    1.0] nvme nvme1: allocated 40 MiB host memory buffer (10 segments).\n"
         "[    1.1] nvme nvme0: pci function 0000:01:00.0\n"
