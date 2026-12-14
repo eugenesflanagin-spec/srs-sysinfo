@@ -3,9 +3,10 @@
  * can never run: lavapipe offers 8 x 8 x 8 only, RADV 16 x 16 x 16 (first used at the owner step).
  *
  * The shape: SRS multiplies FP16 inputs and keeps the sums in FP32 (A = B = FLOAT16, C = Result = FLOAT32, subgroup scope, not
- * saturating). Only FP32 sums are asked for, and they are converted to FP16 OUTSIDE the cooperative matrix when stored, because
- * a driver (RADV) may offer no FP16 accumulator type at all. The tile sizes M, N must be 8 or 16, K 8, 16 or 32, which the one shader
- * (shaders/gpu/gemm16mx.comp) takes as specialization constants. A 16 x 16 x 16 shape is preferred; otherwise the biggest tile.
+ * saturating). Only FP32 sums are asked for, by choice: they are exact and the same as the vendor-library row's, and a driver need
+ * not offer FP16 sums (RADV does offer them; lavapipe too). They are converted to FP16 OUTSIDE the cooperative matrix when stored.
+ * The tile sizes M, N must be 8 or 16, K 8, 16 or 32, which the one shader (shaders/gpu/gemm16mx.comp) takes as specialization
+ * constants. A 16 x 16 x 16 shape is preferred; otherwise the biggest tile.
  *
  * The block: one workgroup is GK_MX_SUBGROUPS = 4 subgroups in a 2 x 2 arrangement, and each subgroup computes 2 x 2 tiles of C.
  * So a workgroup's block of C is (2 x 2 x m) rows by (2 x 2 x n) columns: bm = 4m, bn = 4n (64 x 64 at 16 x 16 x 16, 32 x 32 at

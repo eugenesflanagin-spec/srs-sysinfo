@@ -3,7 +3,8 @@
 // Shape (TM, TN, TK) and the workgroup size are specialization constants (ids 0, 1, 2, 3), so the host picks what the
 // driver offers. The sums are FP32 (an FP32 accumulator); the conversion to FP16 happens OUTSIDE the cooperative matrix:
 // the accumulator is stored to shared memory as float and each lane converts its share, so no FP16 accumulator type is
-// needed (RADV may not offer one). The inputs hold only 0 and 1 (gpu_fill.h), so every result is an exact whole number.
+// needed. FP32 sums by choice (exact, the same as the vendor-library row); a driver need not offer FP16 sums.
+// The inputs hold only 0 and 1 (gpu_fill.h), so every result is an exact whole number.
 //
 // SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 #version 450

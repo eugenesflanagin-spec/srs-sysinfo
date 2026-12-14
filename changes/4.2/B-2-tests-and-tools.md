@@ -183,3 +183,7 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   spoils one value of the host's copy of the reference, at the last position of the block check, while the reference on
   the device stays right; `tests/bench-gpu-test.sh` checks that `vkgemm` then reports the 64 x 64 matrix-unit multiply
   with a wrong count above 0.
+- **The comments on FP16 sums are right now.** RADV does offer FP16 sums (`16|16|16|0|0|0|0|3|0` in its list); the
+  comments in `gemm16mx.comp`, `gpu_coopmat.h` and `tests/coopmat_probe.comp` now say that FP32 sums are a choice (exact,
+  the same as the vendor-library row) and that a driver need not offer FP16 sums. `bench_gpu_spv.inc` is regenerated
+  (unchanged: comments do not reach the SPIR-V).

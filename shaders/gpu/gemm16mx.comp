@@ -3,7 +3,8 @@
 // matrix units" (SRS 4.2).
 // n x n row-major FP16 matrices (float16_t; A and B are read 8 values at a time). FP16 inputs, FP32 sums in the cooperative-matrix
 // accumulators; each sum is turned into FP16 OUTSIDE the cooperative matrix (the accumulator is stored to shared memory as float and
-// each lane converts its share), so no FP16 accumulator type is needed (RADV offers none).
+// each lane converts its share), so no FP16 accumulator type is needed. FP32 sums by choice: exact, the same as the vendor-library
+// row; a driver need not offer FP16 sums (RADV does: its list has 16 x 16 x 16 with FP16 sums too).
 // Shape (TM, TN, TK) and the workgroup size are specialization constants 0..3, so the host uses what the driver offers
 // (gpu_coopmat.h gk_cm_pick: TM, TN 8 or 16, TK 8, 16 or 32; 16 x 16 x 16 on RADV, 8 x 8 x 8 on lavapipe). The workgroup size is
 // 4 x the subgroup size, and the stage is built with full subgroups, so a workgroup is exactly 4 subgroups.
