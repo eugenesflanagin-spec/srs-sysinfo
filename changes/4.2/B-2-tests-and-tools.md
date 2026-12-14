@@ -114,8 +114,8 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   - `SUBGROUP|property=64|min=32|max=64|pinned=32|executable=32`: built at the pinned subgroup size;
   - `SUMMARY gemm16mx: wmma=8`: eight `v_wmma_f32_16x16x16_f16` in the final assembly, all inside the k loop (two
     steps of k per pass, four multiply-adds each);
-  - 120 VGPRs, 108 SGPRs, no spilled VGPRs or SGPRs, no scratch, 14,336 bytes of LDS (the driver's rounding of the
-    13,824 the shader declares), 500 instructions.
+  - 120 VGPRs, 108 SGPRs, no spilled VGPRs or SGPRs, no scratch, 14,336 bytes of LDS (the shader declares 13,824, NIR's
+    `shared_size`; the driver rounds it up), 500 instructions.
 
 ### Tests
 
@@ -135,5 +135,9 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
   1088 runs within the half-second piece cap (or says why not), FP32 is refused, the note names the shape and the
   workgroup, the spoiled reference counts as wrong, the 1 s test switch stops 1088, and with no shape nothing runs; the
   vendor-library matrix-unit check has the new text; mode `vkcoopmat` has one new check, that with `want_mx` the kernel is
-  prepared. In all 111 ok, 0 failed (before the kernel these 11 failed, as they should: "not built yet"). `tests/coopmat-probe-test.sh`
+  prepared. In all 111 ok, 0 failed. Before the kernel, 11 of these 12 checks failed as they should ("not built yet",
+  and the old Vulkan text); the no-shape check already passed, since that reason comes from the Vulkan layer. `tests/coopmat-probe-test.sh`
   all ok, `make native` builds with no warnings, `shaders/gpu/build.sh --check` says up to date.
+- Task 5, `tools/vk-isa-dump.c`: builds without warnings; under the drm-shim the old dump (`fma16 fma16s fma32`) gives
+  the same counts as the tool before this change, `--coopmat gemm16mx --spec 16,16,16,64` stops with `executable=none`
+  and exit 2 before building, and the tool still refuses to start without the drm-shim.
