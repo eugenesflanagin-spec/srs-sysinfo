@@ -1,0 +1,199 @@
+/* slc.c - the SLC cache test's pure logic (SRS 4.2 A): the safety plan, the online knee / drop detector, the HMPRE and
+   HMB-log parsers, the "Drive memory (DRAM)" text and the btrfs member scan. Nothing here writes to a drive; the only
+   I/O is the member scan's directory read.
+
+   SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
+#include "slc.h"
+#include <ctype.h>
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int slc_plan_make(double fs_b, double free_b, double used_b, double user_max_b, double min_b, slc_plan *p, char *why, size_t wn)
+{
+    slc_plan l;
+    slc_plan *q = p ? p : &l;
+    memset(q, 0, sizeof *q);
+    if (why && wn) why[0] = 0;
+    q->fs_b = fs_b; q->free_b = free_b; q->used_b = used_b;
+    q->margin_b = fs_b * SLC_MARGIN_FRAC;
+    if (q->margin_b < SLC_MARGIN_MIN_B) q->margin_b = SLC_MARGIN_MIN_B;
+    q->used_pct = fs_b > 0 ? used_b * 100.0 / fs_b : 0;
+    double w = free_b - q->margin_b;
+    if (w > SLC_CAP_B) w = SLC_CAP_B;
+    if (user_max_b > 0 && w > user_max_b) w = user_max_b;
+    if (w < 0) w = 0;
+    q->write_b = w;
+    if (w <= 0 || w < min_b) {
+        if (why && wn) {
+            if (user_max_b > 0 && user_max_b < min_b && free_b - q->margin_b >= min_b)
+                snprintf(why, wn, "the limit you set (%.0f GB) is below the %.0f GB this test needs to write",
+                         user_max_b / 1e9, min_b / 1e9);
+            else
+                snprintf(why, wn, "not enough free space: this test keeps at least %.0f GB free on this file system and needs "
+                         "%.0f GB to write, so it needs %.0f GB free; there are %.0f GB free",
+                         q->margin_b / 1e9, min_b / 1e9, (q->margin_b + min_b) / 1e9, free_b / 1e9);
+        }
+        q->write_b = 0;
+        return 0;
+    }
+    return 1;
+}
+
+void slc_knee_init(slc_knee *k) { memset(k, 0, sizeof *k); }
+
+int slc_knee_add(slc_knee *k, double mbs, double gb_total)
+{
+    if (k->n >= SLC_MAXS) return 2;
+    int i = k->n++;
+    k->mbs[i] = mbs; k->gb[i] = gb_total;
+    if (i + 1 >= SLC_REF_WIN) {
+        double s = 0;
+        for (int j = i - SLC_REF_WIN + 1; j <= i; j++) s += k->mbs[j];
+        s /= SLC_REF_WIN;
+        if (s > k->ref) k->ref = s;
+    }
+    if (k->found) return 0;
+    if (i + 1 < SLC_REF_WIN) { k->below = 0; return 0; }
+    int from = i - SLC_SMOOTH + 1;
+    if (from < 0) from = 0;
+    double s = 0;
+    for (int j = from; j <= i; j++) s += k->mbs[j];
+    s /= (i - from + 1);
+    if (s < SLC_DROP_FRAC * k->ref) k->below++; else k->below = 0;
+    if (k->below >= SLC_DROP_SECS) {
+        int r = i - (SLC_DROP_SECS - 1), lo = r - (SLC_SMOOTH - 1);
+        if (lo < 0) lo = 0;
+        int knee = r;
+        for (int j = lo; j <= r; j++)
+            if (k->mbs[j] < SLC_DROP_FRAC * k->ref) { knee = j; break; }
+        k->found = 1; k->knee = knee;
+        return 1;
+    }
+    return 0;
+}
+
+static double mean_range(const double *a, int from, int to)
+{
+    if (to <= from) return -1;
+    double s = 0;
+    for (int i = from; i < to; i++) s += a[i];
+    return s / (to - from);
+}
+
+void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, double *after_mbs)
+{
+    double g, c, a;
+    if (k->found) {
+        g = k->knee > 0 ? k->gb[k->knee - 1] : 0;
+        c = k->knee > 0 ? mean_range(k->mbs, 0, k->knee) : 0;
+        a = mean_range(k->mbs, k->knee, k->n);
+    } else {
+        g = -1; c = k->n > 0 ? mean_range(k->mbs, 0, k->n) : 0; a = -1;
+    }
+    if (cache_gb) *cache_gb = g;
+    if (cache_mbs) *cache_mbs = c;
+    if (after_mbs) *after_mbs = a;
+}
+
+long slc_parse_hmpre(const char *t)
+{
+    if (!t) return -1;
+    for (const char *p = t; *p; ) {
+        const char *e = strchr(p, '\n');
+        const char *q = p;
+        while (*q == ' ' || *q == '\t') q++;
+        if (!strncmp(q, "hmpre", 5) && (q[5] == ' ' || q[5] == '\t' || q[5] == ':')) {
+            const char *c = strchr(q, ':');
+            if (c && (!e || c < e)) {
+                char *end;
+                long v = strtol(c + 1, &end, 0);
+                if (end != c + 1 && v >= 0) return v;
+            }
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    return -1;
+}
+
+long slc_parse_hmb_log(const char *t, const char *ctrl)
+{
+    long found = -1;
+    if (!t || !ctrl || !*ctrl) return -1;
+    size_t cl = strlen(ctrl);
+    for (const char *p = t; *p; ) {
+        const char *e = strchr(p, '\n');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        char line[512];
+        if (len >= sizeof line) len = sizeof line - 1;
+        memcpy(line, p, len); line[len] = 0;
+        for (char *h = line; (h = strstr(h, ctrl)); h++) {
+            if (h > line && isalnum((unsigned char)h[-1])) continue;
+            if (strncmp(h + cl, ": allocated ", 12)) continue;
+            long v; char unit[8];
+            if (sscanf(h + cl + 12, "%ld %7s", &v, unit) == 2 && !strcmp(unit, "MiB") && strstr(h, "host memory buffer") && v > 0)
+                found = v;
+            break;
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    return found;
+}
+
+void slc_dram_line(int nvme, long hmpre, long hmb_log_mib, char *out, size_t n)
+{
+    if (!out || !n) return;
+    if (!nvme) { snprintf(out, n, "not checked (only NVMe drives report it)"); return; }
+    if (hmpre > 0) {
+        char mib[32];
+        if (hmpre % 256 == 0) snprintf(mib, sizeof mib, "%ld MiB", hmpre / 256);
+        else snprintf(mib, sizeof mib, "%.1f MiB", hmpre / 256.0);
+        snprintf(out, n, "DRAM-less: borrows %s of the PC's RAM as its map cache (Host Memory Buffer = HMPRE %ld x 4 KiB)", mib, hmpre);
+    } else if (hmpre == 0) {
+        snprintf(out, n, "has its own DRAM cache (HMPRE = 0)");
+    } else if (hmb_log_mib > 0) {
+        snprintf(out, n, "DRAM-less: the kernel gave it %ld MiB of the PC's RAM (Host Memory Buffer; from the kernel log)", hmb_log_mib);
+    } else {
+        snprintf(out, n, "unknown (needs root: Menu > Run as root, or pkexec srs-root)");
+    }
+}
+
+static int cmp_names(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
+
+int slc_btrfs_members(const char *sysfs, const char *devname, char (*out)[64], int max)
+{
+    if (!sysfs || !devname || !*devname || !out || max <= 0) return 0;
+    DIR *d = opendir(sysfs);
+    if (!d) return 0;
+    int count = 0;
+    struct dirent *e;
+    while (count == 0 && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char path[1024];
+        if (snprintf(path, sizeof path, "%s/%s/devices", sysfs, e->d_name) >= (int)sizeof path) continue;
+        DIR *dd = opendir(path);
+        if (!dd) continue;
+        char names[64][64];
+        int nn = 0, has = 0;
+        struct dirent *f;
+        while ((f = readdir(dd))) {
+            if (f->d_name[0] == '.' || strlen(f->d_name) >= 64 || nn >= 64) continue;
+            strcpy(names[nn++], f->d_name);
+            if (!strcmp(f->d_name, devname)) has = 1;
+        }
+        closedir(dd);
+        if (has) {
+            qsort(names, nn, 64, cmp_names);
+            count = nn < max ? nn : max;
+            for (int i = 0; i < count; i++) strcpy(out[i], names[i]);
+        }
+    }
+    closedir(d);
+    return count;
+}

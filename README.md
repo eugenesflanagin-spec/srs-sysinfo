@@ -890,6 +890,7 @@ window page has two entries with the same Alt+letter.
 | `live_note.h`, `tests/live_note_unit.c`, `tests/live-note-search-test.sh` | (4.0) the "live CPU settings in effect" line that the reports of the other loads carry: sampled during the run by the Core Cycler, Stress & Burnin, the CPU checks and the Memory Test; taken when the report is saved by the benchmarks and GPU tests; read once by the SRS Burner search command, where it appears in the plain command-line output only |
 | `tests/fake_hw_d.c`, `tests/never-list-test.sh`, `tests/burnerd-cpu-write-test.sh`, `tests/cpu-write-test.sh`, `tests/cpu-tune-cli-test.sh`, `tests/cpu-write-gui-test.sh`, `tests/cpu_profile_unit.c`, `tests/cpw_limits_unit.c`, `tests/cpw_earlier_unit.c` | `make test-cpu-write`, `make cpu-tune-cli`, `make test-cpu-write-gui` (4.0): made-up SMU, PM table and cpufreq only; the made-up hardware logs any forbidden SMU message, MSR write-open or fan write, and the never-list test fails on one (its source check is the second line) |
 | `bench_storage.c` | Storage Benchmark (temporary unlinked test file, O_DIRECT, Linux AIO) |
+| `slc.c`, `slc.h` | (4.2) the SLC cache test's safety limits, drop detection and the DRAM / HMB readings; no I/O |
 | `bench_cachemem.c` | Cache & Memory Benchmark (engine from Linux System Audit 0.2.0) |
 | `bench_compute.c` | CPU Compute benchmark (SGEMM / DGEMM, multiply-add, FFT, N-body, Mandelbrot, ray tracer; SSE2 / AVX2 / AVX-512) |
 | `bench_net.c` | Network Benchmark (loopback sockets; internet test through libcurl loaded with dlopen) |
@@ -937,6 +938,7 @@ window page has two entries with the same Alt+letter.
 | `bench_work.c` | Everyday Work benchmark (compression via dlopen, sorting, checksums, text, interpreter) |
 | `bench_os.c` | OS Latency benchmark (system calls, context switches, wake-ups, timers, page faults, file metadata) |
 | `thp_info.c`, `thp_info.h`, `tests/thp_info_unit.c`, `tests/thp-info-test.sh` | (4.2) reads and explains huge pages for OS Latency and Memory Latency; only reads. The test (`make test-bench`, and `make test-asan` under AddressSanitizer + UBSan) checks the parsers, the sentences and the `SRS_TEST_THP_DIR` made-up-files hook |
+| `tests/slc_unit.c`, `tests/slc-test.sh` | (4.2) unit test of `slc.c` (`make test-bench`, and `make test-asan` under AddressSanitizer + UBSan): the safety plan (margin, 512 GB cap, refusals), the drop detector on made-up speed traces, the HMPRE / kernel-log parsers, the DRAM line and the btrfs member scan on a made-up folder tree. Writes nothing to a drive |
 | `bench_pi.c`, `bench_crypto.c`, `bench_prime.c` | SRS Pi (big numbers, NTT, Chudnovsky / AGM), AES-128 / SHA-256, prime sieve |
 | `tests/bench-test.sh` | correctness tests for SRS Pi, Crypto and Prime Sieve (short runs) |
 | `tests/bench-compute-test.sh` | CPU Compute self-test on every code path, spoilt-result detection, Stop, CLI |
