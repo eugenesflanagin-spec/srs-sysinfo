@@ -3211,8 +3211,9 @@ an update (or a rollback) of that runtime.
   vendor-library row. The multiply is cut into tiles of the shape the driver offers, and the **how it
   ran** line under the Vulkan column names it, for example "FP16 matrix units: SRS's own kernel through
   VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in
-  subgroups of 8". Every value of the result is checked exactly against the reference result; a wrong
-  one is WRONG RESULT, never a speed. When the Vulkan driver cannot run this kernel the cell says "not
+  subgroups of 8". The checks are exact: the first result against SRS's own sums (entries spread over
+  the matrix, two whole rows and every position of one tile pattern), then every value of each timed
+  result against that first one. A wrong one is WRONG RESULT, never a speed. When the Vulkan driver cannot run this kernel the cell says "not
   available" and the line under the column says why - one of: "this Vulkan driver has no
   VK_KHR_cooperative_matrix, Vulkan's way to the matrix units"; "this Vulkan driver lists
   VK_KHR_cooperative_matrix but does not offer it for compute shaders"; "this Vulkan driver lacks 16-bit

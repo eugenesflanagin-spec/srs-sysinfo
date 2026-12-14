@@ -4,8 +4,9 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
 
 - **A new row in GPU Compute: "FP16 matrix multiply, own kernel, matrix units".** It comes right after the vendor-library
   matrix-unit row. On Vulkan it is SRS's own FP16 matrix multiply on the card's matrix units, through the driver's
-  cooperative matrices (`VK_KHR_cooperative_matrix`). FP16 numbers go in and out, the sums are FP32, and every value of the
-  result is checked exactly; a wrong one is WRONG RESULT, never a speed. The tiles have the shape the driver offers, and the
+  cooperative matrices (`VK_KHR_cooperative_matrix`). FP16 numbers go in and out, and the sums are FP32. The checks are
+  exact: the first result against SRS's own sums (entries spread over the matrix, two whole rows and every position of one
+  tile pattern), then every value of each timed result against that first one. A wrong one is WRONG RESULT, never a speed. The tiles have the shape the driver offers, and the
   **how it ran** line under the Vulkan column names it, for example "FP16 matrix units: SRS's own kernel through
   VK_KHR_cooperative_matrix, tiles of 8 x 8 x 8 (FP16 in, FP32 sums), 32 threads per workgroup in subgroups of 8".
 - **When the Vulkan driver cannot run it,** the cell says "not available" and the line under the column says why, for
