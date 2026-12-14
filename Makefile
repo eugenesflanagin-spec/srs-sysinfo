@@ -854,3 +854,8 @@ $(DIST)/test/cpw-earlier-unit: tests/cpw_earlier_unit.c $(CORUNLIB) co_run.h cpu
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/cpw_earlier_unit.c $(CORUNLIB) -lm -ldl -pthread
 .PHONY: test-cpu-write-gui
+
+# ==== 4.2 A: the Storage window's Test choice (SLC cache size): made-up speed traces under Xvfb, nothing is written
+test-slc-gui: native
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/slc-gui-test.sh $(NATIVE)/srs-gui
+.PHONY: test-slc-gui

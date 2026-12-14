@@ -661,6 +661,7 @@ Q = requests in flight per thread, T = threads; Q x T requests are in flight at 
 | Setting | Choices |
 |---|---|
 | Folder | Any folder you can write to on the drive you want to test (default: your home folder) |
+| Test (4.2) | **Read / write speed** (default) or **SLC cache size (one long write)** (below). With SLC cache size chosen, Test file, Seconds per test and Profile are greyed out (they belong to the speed test), and the page shows the last result of the chosen test |
 | Test file | 256 MB, 1 GB (default), 4 GB, 16 GB |
 | Seconds per test | 1-60 (default 5) |
 | Profile | Standard (4K random Q32T16 = 16 threads) or Light (Q8T4 = at most 4 threads) |
@@ -703,6 +704,7 @@ temperature from the drive's hwmon sensor. Drive health (SMART) is on the Storag
 **SLC cache size (4.2).** Most SSDs first write into a fast part of their flash used as SLC (one bit
 per cell: the *SLC cache*), then slow down to the speed they can write straight to the flash. This
 test writes one long new file until the speed drops and says how much the drive wrote at full speed.
+In the window: **Test** -> **SLC cache size (one long write)**, then **Run** (it asks first).
 Command line: `sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]`.
 
 *What you see.* **Today's cache size** ("about N GB written before the speed dropped (at X % full)",
@@ -731,6 +733,10 @@ judged on the last 3 seconds).
   ("free space fell to ..."). A second in which SRS waited to keep the margin is no speed sample.
 - One new file, unlinked at once: no name while it runs, its space comes back at the end, also after a
   crash or a kill (Ctrl+C). Your files are never opened.
+- **Stop** (in the window; the command line has none, Ctrl+C there ends the run and saves no result)
+  ends the run in a moment (the drive first finishes the writes already sent): the result so far is
+  shown and saved ("Stopped because: you pressed Stop"), the history line ends in ` STOPPED`, and the
+  file's space comes back at once.
 - Direct I/O (O_DIRECT) is required (no buffered fallback). On btrfs the file must take the NOCOW flag
   (`chattr +C`), or it is refused: compression or copy-on-write would fake the result. The data is
   random (a new seed each run), so nothing can be compressed.
@@ -759,7 +765,7 @@ root once more. A drive that is not NVMe: "not checked". The question before the
 `FS_IOC_SETFLAGS` ioctl (`FS_NOCOW_FL`), the drives under a btrfs file system from
 `/sys/fs/btrfs/<id>/devices`, under device-mapper / RAID from `/sys/class/block/<dev>/slaves`. Stored in
 `~/.cache/srs/bench-storage-slc.txt`; each run is added to the Benchmark History as `storage-slc`
-(result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, then ` ERROR` or ` LOW SPACE` when
+(result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, then ` ERROR`, ` LOW SPACE` or ` STOPPED` when
 the run ended that way, then `, DRAM yes`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`). This item shows the last speed result and then the last SLC
 result.
 

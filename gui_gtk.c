@@ -181,6 +181,7 @@ typedef struct swin {
     GtkWidget *bm_mode, *bm_secs, *bm_run, *bm_cpus, *bm_rounds, *bm_max, *bm_status;
     GtkWidget *bm_digits, *bm_algo, *bm_threads, *bm_limit, *bm_stop, *bm_superpi;
     GtkWidget *st_dir, *st_size, *st_profile, *st_usb, *st_info;
+    GtkWidget *st_mode, *st_size_l, *st_secs_l;   /* 4.2: Test (0 read / write speed, 1 SLC cache size) and the labels it greys out */
     GtkWidget *cp_isa, *cp_single;
     GtkWidget *bm_runall;  /* Run All (Everyday Work, GPU Compute comparison): every test / back end ticked, then Run */
     GtkWidget *allcores;   /* All Cores (Ma_x) toggle (benchmark threads / Stress CPU threads): this run only, the page's own values come back */
@@ -3483,6 +3484,7 @@ typedef struct {
     int device;                           /* GPU windows: device index, -1 = default */
     double secs, limit, size_mb;
     int large;                            /* 4.1: GPU Compute: gpucmp_cfg.large_n */
+    int slc;                              /* 4.2: Storage: the SLC cache size test instead of the speed test */
     long max;
     size_t digits;
     char *dir, why[1024];   /* (fix round 3, F-2: the whole ROCm refusal) */
@@ -3509,6 +3511,11 @@ static const char *bk_result(int sub, int mode)
     case BK_GPUCOMPARE: return "gpucompare";
     default: return mode < 0 ? "benchmark" : bench_mode_id((bench_mode)mode);
     }
+}
+/* 4.2: the Storage window's result file follows its Test choice (only for BK_STORAGE: st_mode is NULL elsewhere) */
+static const char *st_result(const swin *w)
+{
+    return w->st_mode && gtk_combo_box_get_active(GTK_COMBO_BOX(w->st_mode)) == 1 ? "storage-slc" : "storage";
 }
 static const char *bk_title(int sub)
 {
@@ -3622,11 +3629,12 @@ static gboolean bench_done(gpointer data)
         w->jobw = NULL;
         srs_out o;
         gctx g;
-        const char *name = bk_result(j->sub, j->mode);
+        const char *name = j->slc ? "storage-slc" : bk_result(j->sub, j->mode);
         w->running = 0;
         w->cancelp = NULL;
         if (w->timer) { g_source_remove(w->timer); w->timer = 0; }
         gtk_widget_set_sensitive(w->bm_run, TRUE);
+        if (w->st_mode) gtk_widget_set_sensitive(w->st_mode, TRUE);
         if (w->bm_runall) gtk_widget_set_sensitive(w->bm_runall, TRUE);
         if (w->bm_stop) gtk_widget_set_sensitive(w->bm_stop, FALSE);
         if (w->commit_id) { g_source_remove(w->commit_id); w->commit_id = 0; }   /* a live refresh still waiting */
@@ -3636,6 +3644,11 @@ static gboolean bench_done(gpointer data)
                                           j->rc == 2 ? "Finished - a result was WRONG (see the table)" :
                                           j->rc == -1 ? "Not started: " : "The GPU failed during the run: ", j->rc < 0 ? j->why : "");
             if (j->rc >= 0 && j->why[0]) { size_t l = strlen(b); snprintf(b + l, sizeof b - l, " - note: %s", j->why); }   /* 2.6.0: a back end left out */
+            gtk_label_set_text(GTK_LABEL(w->bm_status), b);
+        } else if (j->slc) {   /* 4.2: the SLC cache size test */
+            char b[1200];
+            snprintf(b, sizeof b, "%s%s", j->rc == 0 ? "Finished" : j->rc == 1 ? "Stopped - the result so far is shown" :
+                                          j->rc == -1 ? "Not started: " : "Finished with an error: ", j->rc < 0 ? j->why : "");
             gtk_label_set_text(GTK_LABEL(w->bm_status), b);
         } else if (j->sub == BK_STORAGE || j->sub == BK_NET) {
             char b[1200];
@@ -4077,6 +4090,11 @@ static gpointer bench_worker(gpointer data)
         c.seconds = j->secs;
         j->rc = bench_cachemem(&c, NULL, &j->cancel);
         if (j->rc == 1) { j->rc = 0; j->stopped = 1; }   /* stopped: the partial result is shown, marked as stopped */
+    } else if (j->sub == BK_STORAGE && j->slc) {   /* 4.2: one long write until the speed drops (asked first) */
+        slc_cfg c;
+        memset(&c, 0, sizeof c);
+        c.dir = j->dir; c.allow_usb = j->allow_usb;
+        j->rc = bench_storage_slc(&c, NULL, &j->cancel, j->why, sizeof j->why);
     } else if (j->sub == BK_STORAGE) {
         storage_cfg c;
         memset(&c, 0, sizeof c);
@@ -4181,6 +4199,12 @@ static gboolean bench_autorun(gpointer d)
     if (w->bm_digits) gtk_combo_box_set_active(GTK_COMBO_BOX(w->bm_digits), 0);
     if (w->bm_limit) gtk_combo_box_set_active(GTK_COMBO_BOX(w->bm_limit), 0);
     if (w->bm_mode) gtk_combo_box_set_active(GTK_COMBO_BOX(w->bm_mode), BM_AS);   /* one CPU at a time, never all at once */
+    if (w->sub == BK_STORAGE) {   /* 4.2: only the SLC test, and only in test mode (its hooks or its refusal; never a real speed run) */
+        const char *t = getenv("SRS_TESTING"), *m = getenv("SRS_TEST_STORAGE_MODE");
+        if (!w->st_mode || !t || strcmp(t, "1") || !m || strcmp(m, "slc")) return G_SOURCE_REMOVE;
+        gtk_combo_box_set_active(GTK_COMBO_BOX(w->st_mode), 1);
+        if (gtk_combo_box_get_active(GTK_COMBO_BOX(w->st_mode)) != 1) return G_SOURCE_REMOVE;
+    }
     fprintf(stderr, "SRS-TEST: bench %s run pressed\n", page);
     on_bench_run(NULL, w);
     if (stopms > 0) g_timeout_add((guint)stopms, bench_autostop, w);
@@ -4224,6 +4248,16 @@ static void ctk_maybe_ask(GtkWindow *parent, int force);   /* the NVIDIA CUDA to
 static void on_bench_run(GtkWidget *x, gpointer data);
 /* tests: SRS_TEST_BENCH_AUTO set = the start questions of the benchmark pages answer Yes (never the internet test's) */
 static int bench_test_yes(void) { return getenv("SRS_TEST_BENCH_AUTO") != NULL; }
+
+/* Storage: remember the folder of the last run for next time (both tests) */
+static void storage_remember_dir(const char *dir)
+{
+    char *f = g_build_filename(g_get_home_dir(), ".cache", "srs", "storage-folder.txt", NULL), *d2 = g_path_get_dirname(f);
+    g_mkdir_with_parents(d2, 0755);
+    g_file_set_contents(f, dir, -1, NULL);
+    g_free(d2);
+    g_free(f);
+}
 
 /* Run All: tick every test (Everyday Work: groups and libraries; GPU comparison: every installed back end), then Run */
 static void on_bench_runall(GtkWidget *x, gpointer data)
@@ -4567,6 +4601,36 @@ static void on_bench_run(GtkWidget *x, gpointer data)
         j->secs = c.secs;
         j->ipv = c.ipv;
     } else
+    if (w->sub == BK_STORAGE && w->st_mode && gtk_combo_box_get_active(GTK_COMBO_BOX(w->st_mode)) == 1) {
+        /* 4.2: SLC cache size. No speed-test pre-check: slc_ask_text decides (the same step as the run, so they agree) */
+        slc_cfg sc;
+        GtkWidget *d;
+        char title[300], body[4096];
+        char *dir = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(w->st_dir));
+        int ok, usb = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w->st_usb));
+        memset(&sc, 0, sizeof sc);
+        sc.dir = dir;
+        sc.allow_usb = usb;
+        if (!slc_ask_text(&sc, title, sizeof title, body, sizeof body)) {
+            char b[4200];
+            snprintf(b, sizeof b, "Not started: %s", body);
+            gtk_label_set_text(GTK_LABEL(w->bm_status), b);
+            if (getenv("SRS_TEST_BENCH_AUTO")) fprintf(stderr, "SRS-TEST: bench storage-slc not started status=%s\n", b);
+            g_free(dir);
+            return;
+        }
+        d = gtk_message_dialog_new(GTK_WINDOW(w->win), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_YES_NO, "%s", title);
+        gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "%s", body);
+        gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_NO);
+        ok = bench_test_yes() || gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_YES;
+        gtk_widget_destroy(d);
+        if (!ok || w->running || g_bench_busy || burn_active()) { g_free(dir); return; }
+        storage_remember_dir(dir);
+        j = g_new0(benchjob, 1);
+        j->dir = dir;
+        j->slc = 1;
+        j->allow_usb = usb;
+    } else
     if (w->sub == BK_STORAGE) {
         static const double sizes[] = { 256, 1024, 4096, 16384 };
         storage_where where;
@@ -4596,13 +4660,7 @@ static void on_bench_run(GtkWidget *x, gpointer data)
         ok = bench_test_yes() || gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_YES;
         gtk_widget_destroy(d);
         if (!ok || w->running || g_bench_busy || burn_active()) { g_free(dir); return; }
-        {   /* remember the folder for next time */
-            char *f = g_build_filename(g_get_home_dir(), ".cache", "srs", "storage-folder.txt", NULL), *d2 = g_path_get_dirname(f);
-            g_mkdir_with_parents(d2, 0755);
-            g_file_set_contents(f, dir, -1, NULL);
-            g_free(d2);
-            g_free(f);
-        }
+        storage_remember_dir(dir);
         j = g_new0(benchjob, 1);
         j->dir = dir;
         j->size_mb = mb;
@@ -4678,6 +4736,7 @@ static void on_bench_run(GtkWidget *x, gpointer data)
     gtk_widget_set_sensitive(w->bm_run, FALSE);
     if (w->bm_runall) gtk_widget_set_sensitive(w->bm_runall, FALSE);
     if (w->bm_stop && w->cancelp) gtk_widget_set_sensitive(w->bm_stop, TRUE);
+    if (w->st_mode) gtk_widget_set_sensitive(w->st_mode, FALSE);   /* 4.2: the shown result stays the running test's */
     gtk_label_set_text(GTK_LABEL(w->bm_status), "Running...");
     if (w->sub >= BK_PI && !w->timer) w->timer = g_timeout_add(500, bench_tick, w);
     g_bench_busy = 1;
@@ -4695,9 +4754,29 @@ static void on_bench_run(GtkWidget *x, gpointer data)
         w->cancelp = NULL;
         if (w->timer) { g_source_remove(w->timer); w->timer = 0; }
         gtk_widget_set_sensitive(w->bm_run, TRUE);
+        if (w->st_mode) gtk_widget_set_sensitive(w->st_mode, TRUE);
         g_free(j->dir);
         g_free(j);
     }
+}
+
+/* 4.2: Storage Test choice: SLC cache size has no test file size, seconds per test or random-test profile (one long
+   write); show the last result of the chosen test */
+static void on_storage_mode(GtkWidget *x, gpointer data)
+{
+    swin *w = data;
+    int speed = !w->st_mode || gtk_combo_box_get_active(GTK_COMBO_BOX(w->st_mode)) != 1;
+    srs_out o;
+    gctx g;
+    (void)x;
+    if (w->st_size) gtk_widget_set_sensitive(w->st_size, speed);
+    if (w->st_size_l) gtk_widget_set_sensitive(w->st_size_l, speed);
+    if (w->bm_secs) gtk_widget_set_sensitive(w->bm_secs, speed);
+    if (w->st_secs_l) gtk_widget_set_sensitive(w->st_secs_l, speed);
+    if (w->st_profile) gtk_widget_set_sensitive(w->st_profile, speed);
+    if (w->running || !w->buf) return;   /* a running test keeps its own page */
+    out_begin(w, &o, &g, NULL);
+    if (!bench_show_last(st_result(w), &o)) so_note(&o, "Not run yet. Press Run.");
 }
 
 /* Storage: show which drive the chosen folder is on (never the serial number) */
@@ -4926,12 +5005,14 @@ static void build_bench(swin *w, GtkWidget *vb)
         gtk_widget_set_tooltip_text(w->st_dir, "The test file goes into this folder, so the drive that holds it is tested. Existing files are never touched.");
         g_signal_connect(w->st_dir, "selection-changed", G_CALLBACK(on_storage_dir), w);
         gtk_box_pack_start(GTK_BOX(row), w->st_dir, FALSE, FALSE, 0);
-        gtk_box_pack_start(GTK_BOX(row), lbl("Test file"), FALSE, FALSE, 0);
+        w->st_size_l = lbl("Test file");
+        gtk_box_pack_start(GTK_BOX(row), w->st_size_l, FALSE, FALSE, 0);
         w->st_size = gtk_combo_box_text_new();
         for (m = 0; m < 4; m++) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(w->st_size), sz[m]);
         gtk_combo_box_set_active(GTK_COMBO_BOX(w->st_size), 1);
         gtk_box_pack_start(GTK_BOX(row), w->st_size, FALSE, FALSE, 0);
-        gtk_box_pack_start(GTK_BOX(row), lbl("Seconds per test"), FALSE, FALSE, 0);
+        w->st_secs_l = lbl("Seconds per test");
+        gtk_box_pack_start(GTK_BOX(row), w->st_secs_l, FALSE, FALSE, 0);
         w->bm_secs = spin(1, 60, 1, 5);
         gtk_box_pack_start(GTK_BOX(row), w->bm_secs, FALSE, FALSE, 0);
         w->st_profile = gtk_combo_box_text_new();
@@ -4943,6 +5024,13 @@ static void build_bench(swin *w, GtkWidget *vb)
         w->st_usb = gtk_check_button_new_with_mnemonic("Allow _USB drives");
         gtk_widget_set_tooltip_text(w->st_usb, "Off by default: some USB enclosures drop off under heavy load.");
         gtk_box_pack_start(GTK_BOX(row), w->st_usb, FALSE, FALSE, 0);
+        w->st_mode = gtk_combo_box_text_new();   /* 4.2: packed at the start of the second row (the first one is full) */
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(w->st_mode), "Read / write speed");
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(w->st_mode), "SLC cache size (one long write)");
+        gtk_combo_box_set_active(GTK_COMBO_BOX(w->st_mode), 0);
+        gtk_widget_set_tooltip_text(w->st_mode, "SLC cache size writes one long file (tens of GB) until the drive's write speed drops, "
+                                                "to find how big its fast cache is today. Asks first.");
+        g_signal_connect(w->st_mode, "changed", G_CALLBACK(on_storage_mode), w);
     } else if (w->sub == BK_OSLAT) {
         gtk_box_pack_start(GTK_BOX(row), lbl("Samples"), FALSE, FALSE, 0);
         w->bm_max = spin(1000, 200000, 1000, 20000);
@@ -5128,18 +5216,21 @@ static void build_bench(swin *w, GtkWidget *vb)
     gtk_label_set_line_wrap_mode(GTK_LABEL(w->bm_status), PANGO_WRAP_WORD_CHAR);
     gtk_label_set_max_width_chars(GTK_LABEL(w->bm_status), 90);
     if (w->sub == BK_STORAGE) {   /* the status goes on a second line: the first one is full */
-        GtkWidget *r2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        GtkWidget *r2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12), *tb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
         gtk_box_pack_start(GTK_BOX(vb), row, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(tb), lbl("Test"), FALSE, FALSE, 0);   /* 4.2: no mnemonic (the first row has the letters) */
+        gtk_box_pack_start(GTK_BOX(tb), w->st_mode, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(r2), tb, FALSE, FALSE, 0);
         w->st_info = lbl("");
         gtk_box_pack_start(GTK_BOX(r2), w->st_info, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(r2), w->bm_status, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(vb), r2, FALSE, FALSE, 0);
         on_storage_dir(NULL, w);
-        return;
+    } else {
+        gtk_box_pack_start(GTK_BOX(row), w->bm_status, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(vb), row, FALSE, FALSE, 0);
+        if (w->wk_row) gtk_box_pack_start(GTK_BOX(vb), w->wk_row, FALSE, FALSE, 0);
     }
-    gtk_box_pack_start(GTK_BOX(row), w->bm_status, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(vb), row, FALSE, FALSE, 0);
-    if (w->wk_row) gtk_box_pack_start(GTK_BOX(vb), w->wk_row, FALSE, FALSE, 0);
     if (getenv("SRS_TEST_BENCH_AUTO")) {   /* tests: "page,seconds,threads,stop-after-ms" runs that page once, tiny */
         char page[64] = "";
         if (sscanf(getenv("SRS_TEST_BENCH_AUTO"), "%63[^,]", page) == 1 && !strcmp(page, bk_result(w->sub, -1)))
@@ -5274,7 +5365,7 @@ static void open_tool(wkind k, int sub)
     else {
         srs_out o;
         gctx g;
-        const char *name = bk_result(sub, -1);
+        const char *name = sub == BK_STORAGE ? st_result(w) : bk_result(sub, -1);
         out_begin(w, &o, &g, NULL);
         if (sub == BK_BENCH) srs_section_render(srs_section_find("benchmark"), &o);
         else if (!bench_show_last(name, &o)) so_note(&o, "Not run yet. Press Run.");
@@ -7910,7 +8001,7 @@ static swin *tool_tab_new(int cat, const toolitem *ti, int select, int pos)
         gctx g;
         out_begin(t, &o, &g, NULL);
         if (t->sub == BK_BENCH || !strcmp(t->id, "numa-speeds")) srs_section_render(srs_section_find(t->sub == BK_BENCH ? "benchmark" : t->id), &o);
-        else if (!bench_show_last(bk_result(t->sub, -1), &o)) so_note(&o, "Not run yet. Press Run.");
+        else if (!bench_show_last(t->sub == BK_STORAGE ? st_result(t) : bk_result(t->sub, -1), &o)) so_note(&o, "Not run yet. Press Run.");
     }
     if (select) gtk_notebook_set_current_page(nb, i);
     return t;

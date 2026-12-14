@@ -9,11 +9,11 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   system's fill level; or "no drop found in N GB written"), the speed in the cache and after it, how full the file
   system was, what was written, why it stopped, the drives under the folder when the file system spans two or more
   (models and kernel names only), the temperature (before and highest), a speed table and a note saying it is today's
-  size, not a fixed figure. The window's choice for it follows in a later 4.2 change.
+  size, not a fixed figure. In the window it is the Storage Benchmark's **Test** choice (below).
 - **Safety rules:** keeps max(10 % of the file system, 20 GB) free; writes at most the free space minus that, 512 GB
   and `--slc-max-gb` (4-512); free space read again every second (it writes only up to the margin and stops below it;
   a second in which it waited for the margin is no speed sample); the file is new, unlinked at once and gone at the
-  end, also after Ctrl+C or a crash (Stop comes with the window); direct I/O required (no buffered
+  end, also after Ctrl+C, a crash or the window's Stop (the command line has no Stop); direct I/O required (no buffered
   fallback); on btrfs a NOCOW flag that does not stick refuses the run; RAM, network, FUSE and read-only folders
   refused, USB only when allowed, a warning for hard disks; always asks first (No is the default).
 - **Under tests** (`SRS_TESTING` or `SRS_TEST_BENCH_AUTO` set) the test refuses (`test mode: a full SLC run is not allowed
@@ -21,8 +21,9 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   at most 256 MiB (`SRS_TEST_SLC_MAX_MB`). The hooks work only with `SRS_TESTING=1`.
 - **Result file** `~/.cache/srs/bench-storage-slc.txt` (the speed test's result is kept), shown in the Storage Benchmark
   item after the speed result. **Benchmark History** test `storage-slc`: settings `drive=... fs=... full=N% max=NGB`
-  (`devices=N`, `test-trace`), result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, ending in ` ERROR` or
-  ` LOW SPACE` (` STOPPED` comes with the window's Stop).
+  (`devices=N`, `test-trace`), result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, then ` ERROR`,
+  ` LOW SPACE` or ` STOPPED` when the run ended that way (` STOPPED` only from the window's Stop), followed by the
+  drive memory part (`, DRAM ...`, below).
 - Glossary: SLC cache (dynamic SLC), NOCOW (chattr +C), Write amplification / SSD wear.
 
 ### Changed
@@ -44,3 +45,18 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   saves the file's text. Tests: the report, the question and the history on a made-up cache, no serial number in any
   output, and a check that srs-root.sh runs only `nvme id-ctrl` and `nvme smart-log`.
 - Glossary: DRAM-less SSD / HMB / HMPRE.
+
+### Added (the Storage window's Test choice)
+
+- **Test** on the Storage Benchmark page (at the start of the second row): **Read / write speed** (the default) or
+  **SLC cache size (one long write)**. With SLC cache size chosen, Test file, Seconds per test and Standard / Light grey
+  out, and the page shows the last result of the chosen test. Run asks first with the same question as the command line
+  (a warning, No is the default); a folder or drive that cannot be tested gives "Not started: <reason>" in the status
+  line. The folder is remembered as for the speed test.
+- **Stop** works for the SLC test in the window (the command line still has none): the run ends in a moment, the
+  status says "Stopped - the result so far is shown", the report says "Stopped because: you pressed Stop", the history
+  line ends in ` STOPPED`, and the unnamed file's space comes back at once. Closing the window stops it the same way.
+  The other endings: "Finished", "Finished with an error: <why>" (the result so far is shown), "Not started: <why>".
+- The SLC result has its own file and history test (`bench-storage-slc.txt`, `storage-slc`); an SLC run never touches
+  the speed test's result. Test: `make test-slc-gui` (tests/slc-gui-test.sh, under Xvfb, made-up speed traces only:
+  a finished run, Stop, the speed result kept, and the refusal under tests without a test hook).

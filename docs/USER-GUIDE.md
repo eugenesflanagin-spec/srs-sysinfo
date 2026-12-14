@@ -2816,14 +2816,18 @@ in the classic view. Command line: `sysreport-search storage --dir FOLDER`.
 Controls: **Folder** (the line below it names the drive, its connection, the file system and the
 free space - never the serial number), **Test file** (256 MB, 1 GB, 4 GB, 16 GB), **Seconds per
 test** (1-60, default 5), **Standard / Light** (Light uses at most 4 threads), **Allow USB drives** (off
-by default), **Run** (asks first), **Stop**. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
+by default), **Run** (asks first), **Stop**, and (4.2, at the start of the second row) **Test**: **Read /
+write speed** (the default) or **SLC cache size (one long write)** (below). With SLC cache size chosen,
+**Test file**, **Seconds per test** and **Standard / Light** grey out (they belong to the speed test),
+and the page shows the last result of the chosen test. When live CPU settings are in effect (a CPU Tuning session holds changed CO values, PBO limits, boost, EPP or highest clocks), this report ends with a line saying so.
 
 Folders in RAM (`/tmp` on many systems is RAM, not a drive), on the network or on FUSE are refused,
 as is a drive with too little free space. Drive health (SMART) is on the **Storage** page.
 
 **SLC cache size (4.2).** Most SSDs first write into a fast part of their flash used as SLC (one bit
 per cell: the *SLC cache*), then slow down to the speed they can write straight to the flash. This
-test finds how much the drive writes at full speed before it slows down. Command line:
+test finds how much the drive writes at full speed before it slows down. In the window: **Test** ->
+**SLC cache size (one long write)**, then **Run** (it asks first). Command line:
 `sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]`. It writes one
 long new file in the folder, 1 MiB at a time with 8 requests in flight, records the speed every
 second, and stops by itself once the speed has stayed **below 60 % of the cache speed for 15 s** in a
@@ -2842,6 +2846,10 @@ The safety rules, each checked by the run itself and not only by the question:
 - The file is new and is unlinked at once: it has **no name while the test runs**, and its space comes
   back at the end - also after a crash or a kill (Ctrl+C on the command line ends the run at once and
   saves no result). Your files are never opened.
+- **Stop** is in the window only (the command line has none). It ends the run in a moment (the drive
+  first finishes the writes already sent): the result so far is shown and saved, "Stopped because"
+  says "you pressed Stop", the history line ends in ` STOPPED`, and the file's space comes back at once.
+  Closing the window stops the run the same way.
 - **Direct I/O (O_DIRECT) is required**: a file system that refuses it is refused, with no buffered
   fallback. On **btrfs** the file must take the **NOCOW** flag (the same as `chattr +C`) or the test is
   refused, because btrfs compression or copy-on-write would fake the result.
@@ -2857,15 +2865,15 @@ The safety rules, each checked by the run itself and not only by the question:
 cache** and **Speed after it** (writing straight to the flash) in MB/s. **File system full at start**
 (percent, used, size and free GB). **Written** (GB and seconds, and the free space SRS kept).
 **Stopped because**: the speed stayed below 60 % of the cache speed for 15 s; the most SRS may write
-here (with the GB written); free space fell below the margin; an I/O error (with an **Error** line); or
-the longest run SRS records (2 hours). **Drives under this folder** appears when the file system spans two
+here (with the GB written); free space fell below the margin; you pressed Stop (in the window); an I/O
+error (with an **Error** line); or the longest run SRS records (2 hours). **Drives under this folder** appears when the file system spans two
 or more drives (for example a btrfs file system on two SSDs): it names their models and kernel names
 (never a serial number), because the file system spreads its writes over all of them and the result
 may mix them. Then the drive, **Drive memory (DRAM)**, connection, folder, the test file, the drive temperature (before and the
 highest), a **Written | Speed** table (every 5 s, or more for long runs, plus the second the speed
 dropped) and a note. A dynamic SLC cache **shrinks as the drive fills**, so the size is **today's size**
 at this fill level, not a fixed figure of the drive. A drop can also come from heat - compare the
-highest temperature. A run that ends early (free space, an I/O error) shows what was measured so far.
+highest temperature. A run that ends early (free space, Stop, an I/O error) shows what was measured so far.
 A second in which SRS itself waited (to keep the free-space margin) is not counted as a speed sample.
 Exit code: 0 when it ran to its end (the drop, the most it may write, the free-space margin or the
 2-hour limit), 1 on an I/O error (the result so far is shown), 2 when it did not start (the message
@@ -2890,7 +2898,7 @@ The result is saved to `~/.cache/srs/bench-storage-slc.txt` (the speed test's re
 was), and the **Storage Benchmark** item shows the last speed result and then the last SLC result. The
 [Benchmark History](#910-benchmark-history) gets one line with the test `storage-slc`: settings
 `drive=... fs=... full=N% max=NGB` (plus `devices=N` for more than one drive) and the result
-`cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, then ` ERROR` or ` LOW SPACE` when the run
+`cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, then ` ERROR`, ` LOW SPACE` or ` STOPPED` when the run
 ended that way, then the drive's memory: `, DRAM yes`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`. SRS's automated tests use a made-up speed trace that writes nothing, plus - only when
 the tester asks for it - one real write of 64 MB; a full run on a real drive is never part of them.
 
