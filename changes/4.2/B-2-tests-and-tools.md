@@ -14,8 +14,35 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
 - The probe prints a `PIN|0 or 1|sg=N` line: whether the subgroup size was pinned (with the required-subgroup-size
   structure, which needs the subgroup-size-control feature switched on) and the size it ran at. The same rule goes into
   the Vulkan layer later.
+- **Developer tool: `tools/vk-isa-dump` learns cooperative matrices.** New options: `--spv FILE NAME` dumps a SPIR-V
+  file under a name, `--spec M,N,K,L` passes specialization constants 0..3 (tile shape and workgroup size), and
+  `--coopmat` creates the device the way the probe does (cooperative matrix, memory model, 16-bit storage, FP16,
+  subgroup-size control with both of its switches on), prints the driver's shape list as `SHAPE|...` lines, builds
+  with the full-subgroups flag and pins the subgroup size by the probe's rule. It prints
+  `SUBGROUP|property=..|min=..|max=..|pinned=..|executable=..` for every build; `--spec`'s L must be 4 x the pinned
+  size, otherwise it prints that line with `executable=none` and builds nothing. The summary line always ends with
+  `wmma=N`, the number of `v_wmma_*` instructions in the final assembly (a `wmma in ...` line shows any other place the
+  word appears). It still never runs a shader and still refuses to start without the drm-shim unless `--real-device`.
+- **RADV gate, checked without the card** (Mesa's AMDGPU noop drm-shim, `AMDGPU_GPU_ID=gfx1201`, inside the no-GPU
+  sandbox; the dump is not part of the repository). The probe shader was built at 16 x 16 x 16 with a workgroup of 128:
+  - device: AMD Radeon RX 9070 XT (RADV GFX1201), Vulkan 1.4.370;
+  - RADV offers 20 shapes, all 16 x 16 x 16 at subgroup scope (`SHAPE|M|N|K|A|B|C|R|scope|sat`):
+    `16|16|16|1000491002|1000491002|1|1|3|0`, `16|16|16|1000491002|1000491003|1|1|3|0`,
+    `16|16|16|1000491003|1000491002|1|1|3|0`, `16|16|16|1000491003|1000491003|1|1|3|0`, `16|16|16|7|7|9|9|3|0`,
+    `16|16|16|7|7|5|5|3|0`, `16|16|16|7|7|5|5|3|1`, `16|16|16|7|3|9|9|3|0`, `16|16|16|7|3|5|5|3|0`,
+    `16|16|16|7|3|5|5|3|1`, `16|16|16|3|7|9|9|3|0`, `16|16|16|3|7|5|5|3|0`, `16|16|16|3|7|5|5|3|1`,
+    `16|16|16|3|3|9|9|3|0`, `16|16|16|3|3|5|5|3|0`, `16|16|16|3|3|5|5|3|1`, `16|16|16|0|0|0|0|3|0`,
+    `16|16|16|1000141000|1000141000|1000141000|1000141000|3|0`, **`16|16|16|0|0|1|1|3|0`** (FP16 x FP16 -> FP32, the
+    one SRS uses) and `16|16|16|1000141000|1000141000|1|1|3|0`;
+  - `SUBGROUP|property=64|min=32|max=64|pinned=32|executable=32`: the driver built the probe at the subgroup size
+    SRS's layout assumes;
+  - `SUMMARY probe: wmma=1`: one `v_wmma_f32_16x16x16_f16` in the final assembly, inside the k loop, so each step of
+    the multiply runs on the matrix units. 48 VGPRs, no spills, 4096 bytes of LDS.
 
 ### Tests
 
 - `tests/coopmat-probe-test.sh`: ten checks on lavapipe, all ok; skipped (exit 0) when lavapipe, glslangValidator or the
   Vulkan headers are missing.
+- `tools/vk-isa-dump.c`: builds without warnings; under the drm-shim the old dump (`fma16 fma16s fma32`) gives the same
+  counts as in 4.1, a missing or wrong `--spec` L stops before building, and the tool still refuses to start without the
+  drm-shim.
