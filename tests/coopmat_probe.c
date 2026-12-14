@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gpu_coopmat.h"
 #include "gpu_fill.h"
 
 static PFN_vkGetInstanceProcAddr gipa;
@@ -27,16 +28,6 @@ static VkDevice dev;
 #define IFN(n) PFN_##n f##n = (PFN_##n)gipa(inst, #n)
 #define DFN(n) PFN_##n f##n = (PFN_##n)fvkGetDeviceProcAddr(dev, #n)
 #define CK(x) do { VkResult r_ = (x); if (r_ < 0) { fprintf(stderr, "coopmat_probe: %s failed (%d)\n", #x, (int)r_); exit(2); } } while (0)
-
-static double half_to_double(uint16_t h)
-{
-    int e = (h >> 10) & 31, s = h >> 15;
-    double m = h & 1023, v;
-    if (e == 0) v = m * (1.0 / 16777216.0);
-    else if (e == 31) v = m ? 1e300 : 1e301;
-    else v = (1.0 + m / 1024.0) * (e >= 15 ? (double)(1u << (e - 15)) : 1.0 / (double)(1u << (15 - e)));
-    return s ? -v : v;
-}
 
 static uint32_t find_mem(const VkPhysicalDeviceMemoryProperties *mp, uint32_t bits)
 {
@@ -58,6 +49,8 @@ int main(int argc, char **argv)
     uint32_t npd = 8, qf, i, nshape = 0, M = 0, N = 0, K = 0;
     VkPhysicalDeviceProperties prop;
     VkCooperativeMatrixPropertiesKHR shp[64];
+    gk_cm_shape pshape = { 0 };
+    gk_mx_layout lay;
     if (!spvfile || n < 16) { fprintf(stderr, "usage: coopmat_probe SPIRV-FILE N [--spoil]\n"); return 2; }
     if (!(lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL)) || !(gipa = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr"))) {
         fprintf(stderr, "coopmat_probe: no Vulkan loader: %s\n", dlerror());
@@ -85,10 +78,11 @@ int main(int argc, char **argv)
     fvkGetPhysicalDeviceProperties(pd[0], &prop);
     if (!strstr(prop.deviceName, "llvmpipe")) { printf("REFUSED|%s\n", prop.deviceName); return 4; }
 
-    /* the shapes the device offers; pick 16x16x16 (A = B = F16, C = R = F32, subgroup scope, not saturating), else 8x8x8 */
+    /* the shapes the device offers; gk_cm_pick (gpu_coopmat.h) chooses: 16x16x16 FP16 x FP16 -> FP32 at subgroup scope, else the largest allowed shape */
     {
-        uint32_t cnt = 64, pick = 0;
-        int best = 0;
+        uint32_t cnt = 64;
+        int pick;
+        gk_cm_shape gl[64];
         for (i = 0; i < 64; i++) { memset(&shp[i], 0, sizeof shp[i]); shp[i].sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR; }
         CK(fvkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(pd[0], &cnt, shp));
         nshape = cnt;
@@ -97,14 +91,13 @@ int main(int argc, char **argv)
             const VkCooperativeMatrixPropertiesKHR *s = &shp[i];
             printf("SHAPE|%u|%u|%u|%d|%d|%d|%d|%d|%d\n", s->MSize, s->NSize, s->KSize, (int)s->AType, (int)s->BType, (int)s->CType,
                    (int)s->ResultType, (int)s->scope, (int)s->saturatingAccumulation);
-            if (s->AType == VK_COMPONENT_TYPE_FLOAT16_KHR && s->BType == VK_COMPONENT_TYPE_FLOAT16_KHR && s->CType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
-                s->ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR && s->scope == VK_SCOPE_SUBGROUP_KHR && !s->saturatingAccumulation) {
-                int rank = s->MSize == 16 && s->NSize == 16 && s->KSize == 16 ? 2 : s->MSize == 8 && s->NSize == 8 && s->KSize == 8 ? 1 : 0;
-                if (rank > best) { best = rank; pick = i; }
-            }
+            gl[i] = (gk_cm_shape){ s->MSize, s->NSize, s->KSize, (int)s->AType, (int)s->BType, (int)s->CType, (int)s->ResultType, (int)s->scope,
+                                   (int)s->saturatingAccumulation };
         }
-        if (!best) { printf("NOSHAPE|no 16x16x16 or 8x8x8 FP16 x FP16 -> FP32 shape at subgroup scope\n"); return 2; }
-        M = shp[pick].MSize; N = shp[pick].NSize; K = shp[pick].KSize;
+        pick = gk_cm_pick(gl, (int)nshape);
+        if (pick < 0) { printf("NOSHAPE|no FP16 x FP16 -> FP32 shape at subgroup scope that SRS can use\n"); return 2; }
+        pshape = gl[pick];
+        M = pshape.m; N = pshape.n; K = pshape.k;
         printf("PICK|%u|%u|%u\n", M, N, K);
     }
 
@@ -149,6 +142,12 @@ int main(int argc, char **argv)
         sg = pin ? ssp.minSubgroupSize : sgp.subgroupSize;
         memset(&f2.features, 0, sizeof f2.features);
         printf("PIN|%u|sg=%u\n", pin, sg);
+        /* gk_mx_layout_for gives the local size (4 x the subgroup size) and refuses a size the device cannot run; the probe's own
+           dispatch keeps one subgroup per tile (not the 2 x 2 tiles per subgroup of the real layout), so only .local is used here */
+        if (gk_mx_layout_for(n, &pshape, sg, pin ? sg : sgp.subgroupSize, prop.limits.maxComputeWorkGroupInvocations, &lay)) {
+            printf("NOSHAPE|no workgroup layout for %ux%ux%u at subgroup size %u\n", pshape.m, pshape.n, pshape.k, sg);
+            return 2;
+        }
         CK(fvkEnumerateDeviceExtensionProperties(pd[0], NULL, &nx, NULL));
         xp = calloc(nx + 1, sizeof *xp);
         CK(fvkEnumerateDeviceExtensionProperties(pd[0], NULL, &nx, xp));
@@ -220,7 +219,7 @@ int main(int argc, char **argv)
         CK(fvkCreateShaderModule(dev, &smi, NULL, &sm));
 
         /* spec constants: 0 = TM, 1 = TN, 2 = TK, 3 = local size x (four subgroups); full subgroups flag (0x2); the size pinned when pin = 1 */
-        uint32_t sd[4] = { M, N, K, 4 * sg };
+        uint32_t sd[4] = { M, N, K, lay.local };
         VkSpecializationMapEntry se[4] = { { 0, 0, 4 }, { 1, 4, 4 }, { 2, 8, 4 }, { 3, 12, 4 } };
         VkSpecializationInfo si = { 4, se, sizeof sd, sd };
         VkPipelineShaderStageRequiredSubgroupSizeCreateInfo rs = { (VkStructureType)1000225001, NULL, sg };
@@ -268,9 +267,9 @@ int main(int argc, char **argv)
             for (y = 0; y < n; y++)
                 for (x = 0; x < n; x++) {
                     double s = 0;
-                    for (k = 0; k < n; k++) s += half_to_double(A[y * n + k]) * half_to_double(B[k * n + x]);
+                    for (k = 0; k < n; k++) s += gk_half_to_d(A[y * n + k]) * gk_half_to_d(B[k * n + x]);
                     if (spoil && y == n / 2 && x == n / 3) s += 1.0;
-                    if (half_to_double(C[y * n + x]) != s) wrong++;
+                    if (gk_half_to_d(C[y * n + x]) != s) wrong++;
                 }
         }
         printf("RESULT|%zu|wrong=%zu\n", n, wrong);

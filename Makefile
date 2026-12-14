@@ -352,12 +352,18 @@ $(DIST)/test/gpu-libscan-unit: tests/gpu_libscan_unit.c gpu_libscan.c gpu_libsca
 $(DIST)/test/gpu-fill-unit: tests/gpu_fill_unit.c gpu_fill.h
 	@mkdir -p $(DIST)/test
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/gpu_fill_unit.c -lm
+# 4.2 part B: the cooperative-matrix shape choice and block layout (gpu_coopmat.h)
+$(DIST)/test/gpu-coopmat-unit: tests/gpu_coopmat_unit.c gpu_coopmat.h
+	@mkdir -p $(DIST)/test
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/gpu_coopmat_unit.c -lm
 .PHONY: test-rocm
 test-rocm: $(DIST)/test/gpu-rocm-unit $(DIST)/test/gpu-libscan-unit $(DIST)/test/gpu-fill-unit
+test-rocm: $(DIST)/test/gpu-coopmat-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpu-rocm-unit
 	@mkdir -p $(DIST)/test/libscan-tmp
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpu-libscan-unit . $(DIST)/test/libscan-tmp
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpu-fill-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpu-coopmat-unit
 # 3.2 Core Cycler: CPU topology, machine-check parsing, the checked loads and whole engine runs on a made-up 2-core tree
 # (1 s per load, one CPU loaded at a time; tests/cycler_unit.c stands in for burn_active / gpu_busy, and - 4.0, the gate is
 # load_gate.c's - for bench_lock_other)

@@ -30,6 +30,14 @@ ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
 show() { [ -n "${VERBOSE:-}" ] && printf '%s\n' "$1"; return 0; }
 
+echo "== cooperative-matrix shape choice and layout (unit)"
+if gcc -std=c11 -Wall -Wextra -D_DEFAULT_SOURCE -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$SRC" -o "$TMP/coopmat-unit" "$SRC/tests/gpu_coopmat_unit.c" -lm 2>"$TMP/cmu.log"; then
+    ok "gpu_coopmat_unit.c builds without warnings"
+    [ -s "$TMP/cmu.log" ] && { cat "$TMP/cmu.log"; bad "gpu_coopmat_unit.c compiler warnings"; }
+    if ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 "$TMP/coopmat-unit" >"$TMP/cmu.out" 2>&1; then ok "$(tail -1 "$TMP/cmu.out")"
+    else grep -v '^  ok' "$TMP/cmu.out"; bad "gpu_coopmat_unit failed"; fi
+else cat "$TMP/cmu.log"; bad "gpu_coopmat_unit.c does not build"; fi
+
 echo "== layout of the Vulkan types against the real header, 64-bit and 32-bit"
 for m in -m64 -m32; do
     if gcc $m -std=c11 -Wall -Wextra -D_DEFAULT_SOURCE -DGVK_LAYOUT_CHECK -fsyntax-only -I"$SRC" "$SRC/gpu_vk.c" 2>"$TMP/lay.log"; then ok "gpu_vk.c layout ($m)"

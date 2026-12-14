@@ -38,6 +38,17 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
     SRS's layout assumes;
   - `SUMMARY probe: wmma=1`: one `v_wmma_f32_16x16x16_f16` in the final assembly, inside the k loop, so each step of
     the multiply runs on the matrix units. 48 VGPRs, no spills, 4096 bytes of LDS.
+- **`gpu_coopmat.h` (shape choice and block layout) and its unit test.** Plain functions with no Vulkan types, used later by the
+  Vulkan layer and the new row: `gk_cm_pick` chooses the shape (FP16 inputs, FP32 sums, subgroup scope, not saturating, tiles
+  of 8 or 16, K of 8, 16 or 32; 16 x 16 x 16 first, otherwise the biggest), `gk_mx_layout_for` gives the block (2 x 2 subgroups
+  with 2 x 2 tiles each, 64 x 64 at 16 x 16 x 16), the side that runs (rounded down to a multiple of 64, at least 64), the grid
+  and the workgroup size, `gk_mx_check_pos` lists the host check's sample positions (every position of a block once, blocks
+  spread over the matrix) and `gk_half_to_d` converts FP16 bits exactly. `tests/gpu_coopmat_unit.c` (59 checks) covers RADV's real
+  shape list, lavapipe's, an NVIDIA-style list, six "no shape" cases, the layouts at 16 x 16 x 16 (subgroup 32 and 64), 8 x 8 x 8
+  and 16 x 8 x 16, the size rounding, the refusals, the sample positions and the conversion. It runs first in
+  `tests/bench-gpu-test.sh` and in `make test-rocm`, built with the address and undefined-behaviour checkers. This is the only
+  automated cover of the 16 x 16 x 16 path, which lavapipe cannot run. `tests/coopmat_probe.c` now uses `gk_cm_pick`,
+  `gk_mx_layout_for` (for the workgroup size) and `gk_half_to_d` instead of its own copies; its output is unchanged.
 
 ### Tests
 
@@ -46,3 +57,4 @@ GPU Compute, Vulkan matrix-unit row (part B): tests, shader and developer tools.
 - `tools/vk-isa-dump.c`: builds without warnings; under the drm-shim the old dump (`fma16 fma16s fma32`) gives the same
   counts as in 4.1, a missing or wrong `--spec` L stops before building, and the tool still refuses to start without the
   drm-shim.
+- `tests/gpu_coopmat_unit.c`: 59 checks, all ok (also run by `tests/bench-gpu-test.sh`, and by `make test-rocm`).
