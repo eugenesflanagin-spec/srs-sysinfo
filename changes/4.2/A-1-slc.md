@@ -74,3 +74,18 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   the speed test's result. Test: `make test-slc-gui` (tests/slc-gui-test.sh, under Xvfb, made-up speed traces only:
   a finished run, Stop, the speed result kept, the refusal under tests without a test hook, and that the Storage page's
   test autorun does nothing without both `SRS_TESTING=1` and `SRS_TEST_STORAGE_MODE=slc`).
+
+### The real-drive runs (owner, 2026-12-14 and 2026-12-15)
+
+Three NVMe drives of the owner's PC, all btrfs, 80 to 86 % full, each run with the owner's OK; no file was left behind.
+
+| Drive | Fill | Build | Result |
+|---|---|---|---|
+| ADATA XPG GAMMIX S70 Blade 2 TB (own DRAM) | 84 % | 0.1 | drop found: about 15.8 GB at 2,256 MB/s, then 635 MB/s; stopped after 15 s below the line |
+| same, two minutes later | 84 % | 0.2 (final margin) | drop found: about 27.8 GB at 1,544 MB/s, then 671 MB/s; a 5 s dip at 22.7 GB rightly not taken for the drop |
+| PNY CS2340 500 GB | 80 % | 0.1 | DRAM-less, HMB 40 MiB (HMPRE 10240 x 4 KiB, through srs-root); no drop in 45.4 GB, about 3.2 GB/s |
+| Samsung 980 PRO 1 TB (own DRAM) | 86 % | 0.1 | no drop in 36.8 GB, 2.1 to 2.3 GB/s |
+
+The 0.1 runs still had the 10 % margin, which ended the PNY and Samsung runs early (owner F1 set 5 %, 20 to 50 GB). The
+second ADATA run came while the drive was still moving the first run's data out of its cache, hence the larger and
+uneven result: the cache is dynamic. Not seen on a real drive: a drop only at the end of a run and "Speed at the end".

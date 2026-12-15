@@ -4,7 +4,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
-## 4.2.0 - 2026-12-14
+## 4.2.0 - 2026-12-15
 
 SRS 4.2 adds three tests that explain a number instead of only measuring it - how big the drive's fast SLC write cache is
 today, why the 2 MiB huge-page row in OS Latency was slow or fast, and whether a block in Memory Latency is slow because of
@@ -37,8 +37,11 @@ Vulkan rows from 4.1 gave their usual figures in the first run. The new row gave
 of all back ends there (hipBLASLt 51.7 / 50.7, cuBLASLt through ZLUDA 60.0 / 59.0), 78.8 at 4096 (hipBLASLt 137.8, so
 about 57 %) and 61.7 at 8192 (hipBLASLt 99.1, about 62 %); that is 8.7x, 11.4x and 12.2x SRS's own FP16 kernel on the
 vector units at the same sizes. Report a Problem ran under Xvfb with the web address written to a file instead of opened,
-and the menu icons in an install into a test folder. **Not checked on real hardware:** the SLC test on a real drive to the
-drop (the owner's OK is still needed for that run), a DRAM-less drive's HMPRE through srs-root, a btrfs on two devices, a
+and the menu icons in an install into a test folder. The SLC test ran on three real NVMe drives (btrfs, 80 to 86 % full):
+on a 2 TB drive with its own DRAM it found today's cache (about 15.8 GB, then about 635 MB/s; about 27.8 GB in a run two
+minutes later, while the drive was still emptying its cache), a 500 GB drive was shown as DRAM-less (40 MiB of the PC's
+RAM borrowed), and two drives showed no drop within the write limit. **Not checked on real hardware:** the SLC test's
+drop seen only at the end of a run and its "Speed at the end" line (made-up traces only), a btrfs on two devices, a
 PC with transparent huge pages set to `always`, the TLB label on a non-AMD CPU and on a real block between the L2 and L3
 sizes, and the new GPU Compute row on any card other than that RX 9070 XT.
 

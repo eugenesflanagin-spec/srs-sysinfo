@@ -83,7 +83,7 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="4.2.0" date="2026-12-14">
+    <release version="4.2.0" date="2026-12-15">
       <description>
         <p>New: three tests that explain a number. An SLC cache size test in the Storage Benchmark writes one long file
         (it always asks first, keeps 5 % of the file system free, 20 to 50 GB, and leaves no file behind) and says how many
@@ -99,9 +99,10 @@
         and one 64 MB real write, the new GPU Compute row on Mesa's software Vulkan driver, and its Radeon path checked
         offline in the driver's machine code. The new row then ran on a real Radeon RX 9070 XT (default settings except
         a raised power limit), with every result right: about 60 TFLOPS at 1024 x 1024, the fastest of all back ends
-        there, and about 79 TFLOPS at 4096 x 4096, where the vendor library hipBLASLt reached about 138. Known limits:
-        the SLC test was not yet run to the drop on a real drive, and the new GPU Compute row ran on one graphics card
-        only; other drives, CPUs and graphics cards may show bugs - please report them.</p>
+        there, and about 79 TFLOPS at 4096 x 4096, where the vendor library hipBLASLt reached about 138. The SLC test then ran on three real NVMe drives: on a 2 TB drive 84 % full it found today's cache
+        (about 16 to 28 GB, depending on how long the drive had rested) and the speed after it (about 650 MB/s), and it
+        showed a DRAM-less drive borrowing 40 MiB of the PC's RAM. Known limits: the new GPU Compute row ran on one
+        graphics card only, and the SLC test on three drives of one PC; other drives, CPUs and graphics cards may show bugs - please report them.</p>
       </description>
     </release>
     <release version="4.1.0" date="2026-12-13">

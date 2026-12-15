@@ -115,9 +115,9 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    done on 2026-12-12: hwdata v0.414 is still the newest release, so the pin stayed. After the v4.1.0 tag the Flatpak manifest names the v4.1.0 tarball and
    its sum, and the AUR files go to 4.1.0-1.
 
-   **For 4.2.0** (2026-12-14, in the 4.2.0 version commit; local only until the owner pushes; the date is the planned
-   release day and moves with it) the same list applied, from 4.1.0: `srs.h`; the CHANGELOG heading (`4.2.0 -
-   2026-12-14`, the section written from `changes/4.2/` while parts A-D were merged); the three places in
+   **For 4.2.0** (2026-12-14, in the 4.2.0 version commit; the date is the release day and moved with it to
+   2026-12-15) the same list applied, from 4.1.0: `srs.h`; the CHANGELOG heading (`4.2.0 -
+   2026-12-15`, the section written from `changes/4.2/` while parts A-D were merged); the three places in
    `docs/CLI-REFERENCE.md`; the GPU Service row; the guide's "Version" line; a 4.2.0 `<release>` in the metainfo; the
    `.TH` lines; the issue forms (`make test-report-problem` checks that they follow `srs.h`); the snap comment;
    `packaging/release-notes/v4.2.0.md` (its title set); `make guide`. Step 4 was done on 2026-12-14: hwdata v0.414 is
