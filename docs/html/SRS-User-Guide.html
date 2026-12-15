@@ -6021,34 +6021,33 @@ not know: "(the Vulkan driver decides how it runs them; SRS checked the
 machine code only of RADV for a Radeon RX 9070 XT, gfx1201, where it
 uses the matrix units. On other drivers and cards SRS cannot tell
 whether the driver uses the matrix units or ordinary vector
-instructions)". On a Radeon RX 9070 XT with RADV the line is expected to
-start "FP16 matrix units: SRS's own kernel through
-VK_KHR_cooperative_matrix, tiles of 16 x 16 x 16 (FP16 in, FP32 sums),
-128 threads per workgroup in subgroups of 32", then that part in
-brackets - expected from the offline check below, not yet seen on the
-card. The checks are exact: the first result against SRS's own sums
-(entries spread over the matrix, two whole rows and every position of
-one tile block - the piece of the result that one workgroup works out, 4
-x 4 tiles: 64 x 64 values at 16 x 16 x 16, 32 x 32 on lavapipe; those
-positions are taken from blocks spread over the matrix), then every
-value of each timed result against that first one. A wrong one is WRONG
-RESULT, never a speed. When the Vulkan driver cannot run this kernel the
-cell says "not available" and the line under the column says why - one
-of: "this Vulkan driver has no VK_KHR_cooperative_matrix, Vulkan's way
-to the matrix units"; "this Vulkan driver lists
-VK_KHR_cooperative_matrix but does not offer it for compute shaders";
-"this Vulkan driver lacks 16-bit storage, which SRS's matrix-unit kernel
-needs" (or "the Vulkan memory model", "full subgroups (subgroup size
-control)", "FP16 shader arithmetic" in place of "16-bit storage"); "the
-driver offers no FP16 matrix-unit shape (FP16 inputs, FP32 sums, 8 or 16
-wide)"; "the driver's subgroup sizes do not fit SRS's matrix-unit
-kernel"; "the Vulkan driver refused to switch on its cooperative
-matrices (creating the device with them failed)" (then the other Vulkan
-rows still run). Then nothing runs in this row: SRS never puts a plain
-vector-unit kernel under the matrix-unit name. The other columns say why
-they have no such row, and start nothing for it: ROCm / HIP "not
-available: SRS's own matrix-unit kernel is for Vulkan; this back end
-reaches the matrix units through hipBLASLt (the vendor-library
+instructions)". On a Radeon RX 9070 XT with RADV the line starts "FP16
+matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles
+of 16 x 16 x 16 (FP16 in, FP32 sums), 128 threads per workgroup in
+subgroups of 32", then that part in brackets (seen on the author's card;
+see "Tested on a real card" below). The checks are exact: the first
+result against SRS's own sums (entries spread over the matrix, two whole
+rows and every position of one tile block - the piece of the result that
+one workgroup works out, 4 x 4 tiles: 64 x 64 values at 16 x 16 x 16, 32
+x 32 on lavapipe; those positions are taken from blocks spread over the
+matrix), then every value of each timed result against that first one. A
+wrong one is WRONG RESULT, never a speed. When the Vulkan driver cannot
+run this kernel the cell says "not available" and the line under the
+column says why - one of: "this Vulkan driver has no
+VK_KHR_cooperative_matrix, Vulkan's way to the matrix units"; "this
+Vulkan driver lists VK_KHR_cooperative_matrix but does not offer it for
+compute shaders"; "this Vulkan driver lacks 16-bit storage, which SRS's
+matrix-unit kernel needs" (or "the Vulkan memory model", "full subgroups
+(subgroup size control)", "FP16 shader arithmetic" in place of "16-bit
+storage"); "the driver offers no FP16 matrix-unit shape (FP16 inputs,
+FP32 sums, 8 or 16 wide)"; "the driver's subgroup sizes do not fit SRS's
+matrix-unit kernel"; "the Vulkan driver refused to switch on its
+cooperative matrices (creating the device with them failed)" (then the
+other Vulkan rows still run). Then nothing runs in this row: SRS never
+puts a plain vector-unit kernel under the matrix-unit name. The other
+columns say why they have no such row, and start nothing for it: ROCm /
+HIP "not available: SRS's own matrix-unit kernel is for Vulkan; this
+back end reaches the matrix units through hipBLASLt (the vendor-library
 matrix-unit row)" (CUDA: "... through cuBLASLt ..."), and OpenCL "not
 available: OpenCL has no access to the matrix units" (said once for both
 matrix-unit rows). Only GPU Compute switches the cooperative matrices
@@ -6061,9 +6060,10 @@ cooperative matrices. SRS checked the driver's own machine code for this
 kernel only for RADV (Mesa's Vulkan driver for AMD cards) on a Radeon RX
 9070 XT (gfx1201): there it runs on the matrix units (WMMA instructions,
 tiles of 16 x 16 x 16). That check was made offline, by building the
-kernel with RADV without using the card; the run on the real card is
-still pending. On other drivers and cards SRS cannot tell whether the
-driver uses the matrix units or ordinary vector instructions for
+kernel with RADV without using the card; on the author's card the row
+then ran with those tiles and every result was right (see "Tested on a
+real card" below). On other drivers and cards SRS cannot tell whether
+the driver uses the matrix units or ordinary vector instructions for
 it.</li>
 <li><strong>FP16 library</strong> (4.1, a line under a ROCm / HIP or
 CUDA (ZLUDA) column): SRS reads the names of rocBLAS's kernel files and
@@ -6261,6 +6261,56 @@ FP16 vendor-library and matrix-unit rows gave their highest figures at
 although Auto picks 8192 on that card. So the note under the table says
 that at the large size the vendor libraries <em>can</em> come closer to
 the card's rated peak, not that they will.</p>
+<p><strong>Tested on a real card (4.2).</strong> The new Vulkan
+matrix-unit row ran on one card: the author's Radeon RX 9070 XT with
+RADV, the card at its default settings except a raised power limit (374
+W), so these are not stock numbers (the 4.1 figures above were measured
+with an overclock and undervolt). GPU Compute ran twice with all five
+back ends (ROCm allowed), 20 seconds per test, once with Large matrices
+on Auto (8192) and once with 4096. The how-it-ran line read "FP16 matrix
+units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 16 x
+16 x 16 (FP16 in, FP32 sums), 128 threads per workgroup in subgroups of
+32" and then the part in brackets; there was no WRONG RESULT, no hang
+and no GPU reset. The FP16 matrix multiply on the matrix units, in
+TFLOPS (thousand GFLOPS):</p>
+<table>
+<thead>
+<tr>
+<th>Size</th>
+<th>SRS's own kernel (Vulkan)</th>
+<th>hipBLASLt (ROCm / HIP)</th>
+<th>cuBLASLt (CUDA through ZLUDA)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1024 x 1024 (first run / second run)</td>
+<td>60.5 / 60.5</td>
+<td>51.7 / 50.7</td>
+<td>60.0 / 59.0</td>
+</tr>
+<tr>
+<td>4096 x 4096</td>
+<td>78.8</td>
+<td>137.8</td>
+<td>136.8</td>
+</tr>
+<tr>
+<td>8192 x 8192</td>
+<td>61.7</td>
+<td>99.1</td>
+<td>99.0</td>
+</tr>
+</tbody>
+</table>
+<p>In plain words: at 1024 SRS's own kernel was the fastest of all back
+ends in both runs (only just ahead of cuBLASLt); at the large sizes the
+vendor libraries, tuned by the card's maker, were well ahead - SRS's
+kernel reached about 57 % of hipBLASLt at 4096 and 62 % at 8192. Against
+SRS's own FP16 kernel on the ordinary vector units (the row "FP16 matrix
+multiply, own kernel" on Vulkan) the matrix units were about 8.7x faster
+at 1024, 11.4x at 4096 and 12.2x at 8192. Other cards and drivers will
+give other figures.</p>
 <p><strong>History (4.1).</strong> The comparison's line in the <a
 href="#user-guide--910-benchmark-history">Benchmark History</a> also records
 <code>fma16</code> (the packed FP16 chain), <code>gemm16lib</code> (FP16
@@ -44306,8 +44356,12 @@ RX 9070 XT (gfx1201) only, and on other drivers and cards SRS cannot
 tell whether the driver uses the matrix units or ordinary vector
 instructions. SRS checked in RADV's machine code that this kernel runs
 on the matrix units (WMMA instructions) for a Radeon RX 9070 XT
-(gfx1201) only, offline; the real-card run is still pending. On other
-drivers and cards SRS cannot tell</td>
+(gfx1201) only, offline; on the author's RX 9070 XT (default settings
+except a raised power limit) it then ran with 16 x 16 x 16 tiles and
+every result right, at about 60.5 TFLOPS at 1024 x 1024 (the fastest
+back end there), 78.8 at 4096 and 61.7 at 8192 (hipBLASLt in the same
+runs: 51.7, 137.8 and 99.1). On other drivers and cards SRS cannot
+tell</td>
 <td>GFLOPS</td>
 </tr>
 <tr>
