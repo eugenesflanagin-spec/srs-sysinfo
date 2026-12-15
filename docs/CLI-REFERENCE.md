@@ -192,7 +192,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]
         read / write speed of the drive holding FOLDER, on a temporary test file (default 1024 MB,
         5 s per test); never touches existing files; asks first, --yes starts at once
-        --slc: SLC cache size - one long write until the speed drops (tens of GB; keeps max(10 %, 20 GB)
+        --slc: SLC cache size - one long write until the speed drops (tens of GB; keeps 5 % (20-50 GB)
         free; at most 512 GB, or N GB with --slc-max-gb 4..512)
   os-latency [--samples N] [--tick-seconds S] [--only syscall,switch,spawn,wake,timer,memory,files] [--yes]
         how quickly the OS answers: system calls, context switches, thread / process start, wake-ups,
@@ -2684,7 +2684,7 @@ was written, why it stopped, the drives under the folder when there are two or m
 kernel names only), and a speed table. A dynamic SLC cache shrinks as the drive fills, so this is
 today's size, not a fixed figure.
 
-- **Limits:** it keeps max(10 % of the file system's size, 20 GB) free and writes at most the free
+- **Limits:** it keeps 5 % of the file system's size free (at least 20 GB, at most 50 GB) and writes at most the free
   space minus that, at most 512 GB, and at most `--slc-max-gb N` (4-512) when given. Less than 4 GB
   to write: not started (the message says how much free space it needs). Free space is read every
   second: it writes only up to the margin (then "the most SRS may write here", with the GB written)

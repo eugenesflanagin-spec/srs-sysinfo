@@ -6,8 +6,9 @@
 #define SLC_H
 #include <stddef.h>
 
-#define SLC_MARGIN_FRAC 0.10      /* keep max(10 % of the file system, 20 GB) free at all times */
-#define SLC_MARGIN_MIN_B 20e9
+#define SLC_MARGIN_FRAC 0.05      /* keep 5 % of the file system free at all times, */
+#define SLC_MARGIN_MIN_B 20e9     /* but at least 20 GB */
+#define SLC_MARGIN_MAX_B 50e9     /* and at most 50 GB (owner, 2026-12-14: was max(10 %, 20 GB)) */
 #define SLC_CAP_B 512e9           /* never write more than 512 GB */
 #define SLC_MIN_B 4e9             /* less than 4 GB to write: not started (test hook SRS_TEST_SLC_MAX_MB lifts it) */
 #define SLC_DROP_FRAC 0.60        /* the drop: below 60 % of the cache speed ... */

@@ -123,7 +123,7 @@ const char *storage_stage(void);
 /* 0 ok, 1 stopped, -1 not started (why says why), -2 I/O error (result shown) */
 int  bench_storage(const storage_cfg *c, srs_out *o, volatile int *cancel, char *why, size_t wn);
 /* 4.2: SLC cache size - one long sequential write (O_DIRECT, an unnamed file, random data, NOCOW on btrfs) until the
-   speed drops (below 60 % of the cache speed for 15 s). Keeps max(10 % of the file system, 20 GB) free and writes at
+   speed drops (below 60 % of the cache speed for 15 s). Keeps 5 % of the file system (20-50 GB) free and writes at
    most min(free - that margin, 512 GB, max_gb). Result file bench-storage-slc.txt, history test "storage-slc". */
 typedef struct { const char *dir; double max_gb; int allow_usb; } slc_cfg;   /* max_gb 0 = only the automatic limits */
 /* 0 finished (drop found, the most it may write reached, or free space reached the margin), 1 stopped (partial result

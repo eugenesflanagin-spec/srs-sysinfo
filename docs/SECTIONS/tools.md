@@ -729,8 +729,9 @@ judged on the last 3 seconds).
 *Safety.*
 - A real write load: tens of GB written once mean a little SSD wear. It always asks first (No is the
   default), naming the folder, the drive, the most it writes and the free space it keeps.
-- It keeps **max(10 % of the file system's size, 20 GB) free** and writes at most the free space minus
-  that, never more than **512 GB** (or `--slc-max-gb`). Less than 4 GB to write: not started.
+- It keeps **5 % of the file system's size free, at least 20 GB and at most 50 GB**, and writes at
+  most the free space minus that, never more than **512 GB** (or `--slc-max-gb`). Less than 4 GB to
+  write: not started.
 - Free space is read again every second; if another program fills the drive, it writes only up to the
   margin ("the most SRS may write here", with the GB written) and stops when free space falls below it
   ("free space fell to ..."). A second in which SRS waited to keep the margin is no speed sample.

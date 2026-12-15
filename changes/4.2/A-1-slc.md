@@ -15,7 +15,7 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   2 hours does not look stuck. The stdout report is unchanged (the stage is cleared before it is printed);
   `2>/dev/null` hides the lines; a run shorter than 10 s prints none. The test checks that no progress line reaches
   stdout and that any on stderr are well-formed (no timing is asserted).
-- **Safety rules:** keeps max(10 % of the file system, 20 GB) free; writes at most the free space minus that, 512 GB
+- **Safety rules:** keeps 5 % of the file system free, at least 20 GB and at most 50 GB (owner, 2026-12-14; was max(10 %, 20 GB)); writes at most the free space minus that, 512 GB
   and `--slc-max-gb` (4-512); free space read again every second (it writes only up to the margin and stops below it;
   a second in which it waited for the margin is no speed sample); the file is new, unlinked at once and gone at the
   end, also after Ctrl+C, a crash or the window's Stop (the command line has no Stop); direct I/O required (no buffered

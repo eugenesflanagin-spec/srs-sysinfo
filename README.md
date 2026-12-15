@@ -794,8 +794,8 @@ writes only its run record (`~/.local/state/srs/memtest-run.json`, `memtest.lock
 (except for bad input, a second run, another SRS load running beside it and an unwritable record), and a memory setting
 that is not stable can freeze or restart the PC while it runs.
 The **SLC cache size test** (4.2, Storage, `storage --slc`) is a real write load: one long new file of tens of GB on
-the drive you choose, which means a little SSD wear. It keeps max(10 % of the file system, 20 GB) free (read again every
-second), writes at most 512 GB, needs direct I/O (and NOCOW on btrfs) or does not start, always asks first, and leaves no
+the drive you choose, which means a little SSD wear. It keeps 5 % of the file system free (at least 20 GB, at
+most 50 GB; read again every second), writes at most 512 GB, needs direct I/O (and NOCOW on btrfs) or does not start, always asks first, and leaves no
 file behind: the file has no name while it runs and its space comes back at the end, also after Ctrl+C or a crash.
 
 ## Install

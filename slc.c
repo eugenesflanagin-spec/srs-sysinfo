@@ -29,6 +29,7 @@ int slc_plan_make(double fs_b, double free_b, double used_b, double user_max_b, 
     }
     q->margin_b = fs_b * SLC_MARGIN_FRAC;
     if (q->margin_b < SLC_MARGIN_MIN_B) q->margin_b = SLC_MARGIN_MIN_B;
+    if (q->margin_b > SLC_MARGIN_MAX_B) q->margin_b = SLC_MARGIN_MAX_B;
     q->used_pct = fs_b > 0 ? used_b * 100.0 / fs_b : 0;
     double w = free_b - q->margin_b;
     if (w > SLC_CAP_B) w = SLC_CAP_B;

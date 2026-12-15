@@ -41,10 +41,10 @@ Compute kernel on a real card (a step for the owner; there the how-it-ran line i
   window: Storage Benchmark, **Test** = **SLC cache size (one long write)**): one long new file written until the speed
   stays below 60 % of the cache speed for 15 s. The report shows **Today's cache size** (or "no drop found in N GB
   written"), the speed in the cache and after it, how full the file system was, why it stopped and a speed table. It keeps
-  max(10 % of the file system, 20 GB) free, writes at most 512 GB (less than 4 GB to write: not started), uses direct I/O
-  (and NOCOW on btrfs, or it does not start), leaves no file behind (the file has no name while it runs), always asks
-  first, and refuses RAM, network, FUSE and read-only folders (USB only when allowed). **Stop** works in the window; the
-  command line prints a progress line to stderr about every 10 s.
+  5 % of the file system free (at least 20 GB, at most 50 GB), writes at most 512 GB (less than 4 GB to write: not
+  started), uses direct I/O (and NOCOW on btrfs, or it does not start), leaves no file behind (the file has no name
+  while it runs), always asks first, and refuses RAM, network, FUSE and read-only folders (USB only when allowed).
+  **Stop** works in the window; the command line prints a progress line to stderr about every 10 s.
   Result file `bench-storage-slc.txt`, history test `storage-slc`.
 - **Drive memory (DRAM)** line in the SLC report and question: "doesn't use system memory as a cache (HMB); likely has its
   own DRAM (HMPRE = 0)" or "DRAM-less: borrows N MiB of the PC's RAM", from the read-only `nvme id-ctrl` that srs-root

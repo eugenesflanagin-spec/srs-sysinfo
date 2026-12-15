@@ -2192,7 +2192,7 @@ these tools. This is a plain-English summary, not legal advice; the licence text
   and (4.0) `memtest` start at once and print the notice (`memtest` asks only when it has a warning, a Resume
   included, or another benchmark holds the lock).
 - **The SLC cache size test (4.2, Storage)** is a real write of tens of GB to one drive: a little SSD
-  wear. It keeps max(10 %, 20 GB) of the file system free, writes at most 512 GB, always asks first and
+  wear. It keeps 5 % of the file system free (20-50 GB), writes at most 512 GB, always asks first and
   leaves no file behind ([9.12](#912-storage)).
 
 **Tools as tabs (new main window, 2.3.1).** On the **Benchmarks & Stress** page every tool is a tab
@@ -2841,9 +2841,9 @@ is the best 5-second average so far; each second is judged on the average of the
 place in the file), so the drive cannot compress it.
 
 The safety rules, each checked by the run itself and not only by the question:
-- It keeps **max(10 % of the file system's size, 20 GB) free**. It writes at most the free space minus
-  that margin, never more than **512 GB**, and never more than `--slc-max-gb N` (4-512) when you give
-  it. With less than 4 GB to write it does not start and says how much free space it needs.
+- It keeps **5 % of the file system's size free, at least 20 GB and at most 50 GB**. It writes at
+  most the free space minus that margin, never more than **512 GB**, and never more than
+  `--slc-max-gb N` (4-512) when you give it. With less than 4 GB to write it does not start and says how much free space it needs.
 - Free space is read again **every second**, and the most it may still write is worked out again from
   it. If another program fills the drive at the same time, the test writes only up to the margin: it
   ends with "the most SRS may write here" (and the GB it wrote) when it cannot write more without going

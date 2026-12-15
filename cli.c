@@ -110,7 +110,7 @@ static const char *HELP =
     "  storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]\n"
     "        read / write speed of the drive holding FOLDER, on a temporary test file (default 1024 MB,\n"
     "        5 s per test); never touches existing files; asks first, --yes starts at once\n"
-    "        --slc: SLC cache size - one long write until the speed drops (tens of GB; keeps max(10 %, 20 GB)\n"
+    "        --slc: SLC cache size - one long write until the speed drops (tens of GB; keeps 5 % (20-50 GB)\n"
     "        free; at most 512 GB, or N GB with --slc-max-gb 4..512)\n"
     "  os-latency [--samples N] [--tick-seconds S] [--only syscall,switch,spawn,wake,timer,memory,files] [--yes]\n"
     "        how quickly the OS answers: system calls, context switches, thread / process start, wake-ups,\n"
@@ -1902,7 +1902,7 @@ static int cmd_storage(int argc, char **argv)
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) {
             puts("usage: sysreport-search storage --dir FOLDER [--size MB] [--seconds S] [--profile standard|light] [--allow-usb] [--yes]\n"
                  "       sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]\n"
-                 "  --slc: SLC cache size - one long write until the speed drops (tens of GB; keeps max(10 %, 20 GB) free;\n"
+                 "  --slc: SLC cache size - one long write until the speed drops (tens of GB; keeps 5 % (20-50 GB) free;\n"
                  "         at most 512 GB, or N GB with --slc-max-gb 4..512)");
             help_risk();
             return 0;

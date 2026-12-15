@@ -18,28 +18,40 @@ static int t_plan(void)
 {
     slc_plan p; char why[400];
     CHECK("plan_big ok", slc_plan_make(2000e9, 1000e9, 1000e9, 0, SLC_MIN_B, &p, why, sizeof why) == 1);
-    CHECK("plan_big margin", NEAR(p.margin_b, 200e9));
+    CHECK("plan_big margin", NEAR(p.margin_b, 50e9));   /* 5 % = 100 GB, at most 50 GB */
     CHECK("plan_big write", NEAR(p.write_b, 512e9));
     CHECK("plan_big pct", NEAR(p.used_pct, 50));
+    /* the margin: 5 % of the file system, at least 20 GB, at most 50 GB (2 TB -> 50, 1 TB -> 50, 500 GB -> 25, 200 GB -> 20) */
+    CHECK("margin 1 TB", slc_plan_make(1000e9, 500e9, 500e9, 0, SLC_MIN_B, &p, why, sizeof why) == 1 && NEAR(p.margin_b, 50e9));
+    CHECK("margin 500 GB", slc_plan_make(500e9, 100e9, 400e9, 0, SLC_MIN_B, &p, why, sizeof why) == 1 && NEAR(p.margin_b, 25e9)
+          && NEAR(p.write_b, 75e9));
+    CHECK("margin 200 GB", slc_plan_make(200e9, 100e9, 100e9, 0, SLC_MIN_B, &p, why, sizeof why) == 1 && NEAR(p.margin_b, 20e9));
+    CHECK("margin 4 TB", slc_plan_make(4000e9, 1000e9, 3000e9, 0, SLC_MIN_B, &p, why, sizeof why) == 1 && NEAR(p.margin_b, 50e9));
+    /* the owner's ADATA run (2 TB, 233 GB free): was 201 GB kept, now 50 GB, so up to 183 GB may be written */
+    CHECK("margin adata", slc_plan_make(2010e9, 233e9, 1777e9, 0, SLC_MIN_B, &p, why, sizeof why) == 1 && NEAR(p.margin_b, 50e9)
+          && NEAR(p.write_b, 183e9));
     CHECK("plan_small_ok", slc_plan_make(100e9, 30e9, 70e9, 0, SLC_MIN_B, &p, why, sizeof why) == 1);
     CHECK("plan_small margin", NEAR(p.margin_b, 20e9));
     CHECK("plan_small write", NEAR(p.write_b, 10e9));
     CHECK("plan_refused", slc_plan_make(100e9, 22e9, 78e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
     CHECK("plan_refused 24 GB", strstr(why, "24 GB") != NULL);
     CHECK("plan_refused 22 GB free", strstr(why, "22 GB free") != NULL);
-    /* 103.7 GB free, 1,000 GB file system (margin 100 GB, needs 104 GB): free rounds down, the need up, never equal */
-    CHECK("plan_refused_round", slc_plan_make(1000e9, 103.7e9, 896.3e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
-    CHECK("plan_refused_round needs 104", strstr(why, "so it needs 104 GB free") != NULL);
-    CHECK("plan_refused_round 103 free", strstr(why, "there are 103 GB free") != NULL);
-    CHECK("plan_refused_round not 104 free", strstr(why, "there are 104 GB free") == NULL);
-    /* a margin with a fraction (99.37 GB here would print 99): rounded up, so keep + write = need still adds up */
-    CHECK("plan_refused_frac", slc_plan_make(993.7e9, 102.9e9, 890.8e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
-    CHECK("plan_refused_frac sums", strstr(why, "at least 100 GB free") && strstr(why, "needs 4 GB to write, so it needs 104 GB free")
-          && strstr(why, "there are 102 GB free"));
-    /* a margin one 4 KiB block above 100 GB and exactly 104 GB free: refused, and the two numbers still differ */
-    CHECK("plan_refused_hair", slc_plan_make(1000000004096.0, 104e9, 896e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
-    CHECK("plan_refused_hair not 104 free", strstr(why, "there are 104 GB free") == NULL || strstr(why, "so it needs 104 GB free") == NULL);
-    CHECK("plan_refused_hair 105", strstr(why, "so it needs 105 GB free; there are 104 GB free") != NULL);
+    /* 53.7 GB free, 1,000 GB file system (margin 50 GB, needs 54 GB): free rounds down, the need up, never equal */
+    CHECK("plan_refused_round", slc_plan_make(1000e9, 53.7e9, 946.3e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
+    CHECK("plan_refused_round needs 54", strstr(why, "so it needs 54 GB free") != NULL);
+    CHECK("plan_refused_round 53 free", strstr(why, "there are 53 GB free") != NULL);
+    CHECK("plan_refused_round not 54 free", strstr(why, "there are 54 GB free") == NULL);
+    /* a margin with a fraction (5 % of 993.7 GB = 49.685 GB would print 50 but 49 + ... could not add up): rounded up, so
+       keep + write = need still adds up */
+    CHECK("plan_refused_frac", slc_plan_make(993.7e9, 52.9e9, 940.8e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
+    CHECK("plan_refused_frac sums", strstr(why, "at least 50 GB free") && strstr(why, "needs 4 GB to write, so it needs 54 GB free")
+          && strstr(why, "there are 52 GB free"));
+    /* a margin one 4 KiB block above 40 GB (5 % of 800,000,081,920 bytes) and exactly 44 GB free: refused, and the two
+       numbers still differ */
+    CHECK("plan_refused_hair", slc_plan_make(800000081920.0, 44e9, 756e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0);
+    CHECK("plan_refused_hair margin", p.margin_b > 40e9 && p.margin_b < 40e9 + 8192);
+    CHECK("plan_refused_hair not 44 free", strstr(why, "there are 44 GB free") == NULL || strstr(why, "so it needs 44 GB free") == NULL);
+    CHECK("plan_refused_hair 45", strstr(why, "so it needs 45 GB free; there are 44 GB free") != NULL);
     CHECK("plan_user_cap", slc_plan_make(2000e9, 1000e9, 1000e9, 50e9, SLC_MIN_B, &p, why, sizeof why) == 1 && NEAR(p.write_b, 50e9));
     CHECK("plan_full_disk", slc_plan_make(100e9, 5e9, 95e9, 0, SLC_MIN_B, &p, why, sizeof why) == 0 && why[0]);
     CHECK("plan_user_below_min", slc_plan_make(2000e9, 1000e9, 1000e9, 1e9, SLC_MIN_B, &p, why, sizeof why) == 0);

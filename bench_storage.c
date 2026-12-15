@@ -544,7 +544,7 @@ int bench_storage(const storage_cfg *cfg, srs_out *o, volatile int *cancel, char
  * Safety (every rule is checked again by the run itself, not only by the question):
  *  - under tests (SRS_TESTING or SRS_TEST_BENCH_AUTO set) it refuses unless a test hook is active (a made-up speed
  *    trace that writes nothing, or a real write of at most 256 MiB);
- *  - the file system keeps max(10 % of its size, 20 GB) free: the most it writes is free - that margin (and 512 GB, and
+ *  - the file system keeps 5 % of its size free (at least 20 GB, at most 50 GB): the most it writes is free - that margin (and 512 GB, and
  *    the user's own limit); free space is read again every second and the run stops when it falls below the margin;
  *  - the file is new (O_EXCL), unlinked at once (no name while it runs; the space comes back at the end, also after
  *    Stop, a crash or a kill), O_DIRECT (refused when the file system does not allow it: no buffered fallback) and

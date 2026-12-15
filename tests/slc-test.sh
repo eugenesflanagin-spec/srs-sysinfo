@@ -61,7 +61,7 @@ DREAL=$(readlink -f "$D")
 # made-up speed traces (MB/s per virtual second, optional free GB); kept in $TMP, never in the test folder
 KNEE=$TMP/knee.trace;   printf '6000\n%.0s' $(seq 20) >"$KNEE"; printf '1500\n%.0s' $(seq 40) >>"$KNEE"
 NONE=$TMP/none.trace;   printf '2000\n%.0s' $(seq 100) >"$NONE"
-LOW=$TMP/low.trace;     printf '6000 1000\n%.0s' $(seq 10) >"$LOW"; printf '6000 199\n' >>"$LOW"
+LOW=$TMP/low.trace;     printf '6000 1000\n%.0s' $(seq 10) >"$LOW"; printf '6000 49\n' >>"$LOW"
 ERRT=$TMP/err.trace;    printf '6000\n%.0s' $(seq 5) >"$ERRT"; printf 'ERR\n' >>"$ERRT"
 LONG=$TMP/long.trace;   printf '6000\n%.0s' $(seq 200) >"$LONG"
 BIG=(SRS_TEST_SLC_FS_GB=2000 SRS_TEST_SLC_FREE_GB=1000 SRS_TEST_SLC_USED_GB=1000)
@@ -95,7 +95,7 @@ if command -v script >/dev/null 2>&1; then
     out=$(printf 'n\n' | env "${BIG[@]}" SRS_TEST_SLC_TRACE="$KNEE" script -qec "'$BIN' storage --dir '$D' --slc" /dev/null 2>&1); rc=$?
     [ "$rc" = 2 ] && ok "answer n: exit 2" || bad "answer n: exit $rc"
     grep -qF "$DREAL" <<<"$out" && ok "names the folder" || bad "the question does not name $DREAL: $out"
-    grep -qF 'at most 512 GB' <<<"$out" && grep -qF '200 GB' <<<"$out" && grep -qF 'a little SSD wear' <<<"$out" && ok "at most 512 GB, keeps 200 GB, a little SSD wear" || bad "question text: $out"
+    grep -qF 'at most 512 GB' <<<"$out" && grep -qF 'at least 50 GB always stay free' <<<"$out" && grep -qF 'a little SSD wear' <<<"$out" && ok "at most 512 GB, keeps 50 GB, a little SSD wear" || bad "question text: $out"
     tr -d '\r' <<<"$out" | tr '\n' ' ' | tr -s ' ' | grep -qF 'Until the next TRIM (fstrim, often once a week, unless the file system trims as it goes)' && ok "the question says the cache can be smaller until the next TRIM" || bad "question lacks the TRIM sentence: $out"
     grep -q 'Start now? \[y/N\]' <<<"$out" && grep -q 'storage: not started' <<<"$out" && ok "Start now? [y/N]; not started" || bad "no prompt / not started: $out"
     [ ! -e "$RES" ] && [ "$(hist_n)" = 0 ] && ok "no result, no history" || bad "answer n left a result or history"
@@ -130,7 +130,7 @@ echo "== trace_lowspace: free space falls below the margin"
 reset_cache
 out=$(env "${BIG[@]}" SRS_TEST_SLC_TRACE="$LOW" "$BIN" storage --dir "$D" --slc --yes 2>"$TMP/err"); rc=$?
 [ "$rc" = 0 ] && ok "exit 0" || bad "exit $rc: $(head -3 "$TMP/err")"
-grep -qE '^Stopped because +free space fell to 199 GB, below the 200 GB this test keeps free' <<<"$out" && ok "stopped because: free space" || bad "stopped because: $(grep '^Stopped' <<<"$out")"
+grep -qE '^Stopped because +free space fell to 49 GB, below the 50 GB this test keeps free' <<<"$out" && ok "stopped because: free space" || bad "stopped because: $(grep '^Stopped' <<<"$out")"
 [[ "$(hist)" == *" LOW SPACE, DRAM "* ]] && ok "history has LOW SPACE, then the DRAM part" || bad "history: '$(hist)'"
 
 echo "== trace_err: an I/O error in the middle"
