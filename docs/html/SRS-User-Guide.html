@@ -4092,8 +4092,8 @@ without asking and counts as agreeing; <code>burn</code>, (3.2)
 print the notice (<code>memtest</code> asks only when it has a warning,
 a Resume included, or another benchmark holds the lock).</li>
 <li><strong>The SLC cache size test (4.2, Storage)</strong> is a real
-write of tens of GB to one drive: a little SSD wear. It keeps max(10 %,
-20 GB) of the file system free, writes at most 512 GB, always asks first
+write of tens of GB to one drive: a little SSD wear. It keeps 5 % of the
+file system free (20-50 GB), writes at most 512 GB, always asks first
 and leaves no file behind (<a href="#user-guide--912-storage">9.12</a>).</li>
 </ul>
 <p><strong>Tools as tabs (new main window, 2.3.1).</strong> On the
@@ -5212,15 +5212,19 @@ one long new file in the folder, 1 MiB at a time with 8 requests in
 flight, records the speed every second, and stops by itself once the
 speed has stayed <strong>below 60 % of the cache speed for 15 s</strong>
 in a row (the cache speed is the best 5-second average so far; each
-second is judged on the average of the last 3 seconds). The data is
-random (a new seed every run, and each 4 KiB piece carries its own place
-in the file), so the drive cannot compress it.</p>
+second is judged on the average of the last 3 seconds). If the run ends
+first (the most it may write, Stop, the free-space margin) while the
+speed has already stayed below that line for at least 5 s, the drop is
+still reported from where it began, marked <strong>Less
+certain</strong>. The data is random (a new seed every run, and each 4
+KiB piece carries its own place in the file), so the drive cannot
+compress it.</p>
 <p>The safety rules, each checked by the run itself and not only by the
 question:</p>
 <ul>
-<li>It keeps <strong>max(10 % of the file system's size, 20 GB)
-free</strong>. It writes at most the free space minus that margin, never
-more than <strong>512 GB</strong>, and never more than
+<li>It keeps <strong>5 % of the file system's size free, at least 20 GB
+and at most 50 GB</strong>. It writes at most the free space minus that
+margin, never more than <strong>512 GB</strong>, and never more than
 <code>--slc-max-gb N</code> (4-512) when you give it. With less than 4
 GB to write it does not start and says how much free space it
 needs.</li>
@@ -5274,8 +5278,19 @@ folder of the report). SRS never runs it.</li>
 "about N GB written before the speed dropped (at X % full)", or "no drop
 found in N GB written" when the speed never dropped (then no size is
 shown). <strong>Speed in the cache</strong> and <strong>Speed after
-it</strong> (writing straight to the flash) in MB/s. <strong>File system
-full at start</strong> (percent, used, size and free GB).
+it</strong> (writing straight to the flash) in MB/s. <strong>Less
+certain</strong> appears only for a drop seen at the end of a run: "the
+slowdown was seen for only N s because the test reached the most SRS may
+write here, so this size is less certain (a drop counts as sure after 15
+s)" - the size is where the slowdown began, but a run with more room to
+write would confirm it. With <strong>no drop</strong>, <strong>Speed in
+the cache</strong> is the best 5-second average (the cache speed the
+drop is measured against) and <strong>Speed at the end</strong> gives
+the last 5 s, so a slowdown that began too late to count still shows:
+below 60 % of the cache speed it turns orange and says "slower than in
+the cache, but not for long enough to count as the drop". A run shorter
+than 5 s shows its average instead and no Speed at the end. <strong>File
+system full at start</strong> (percent, used, size and free GB).
 <strong>Written</strong> (GB and seconds, and the free space SRS kept).
 <strong>Stopped because</strong>: the speed stayed below 60 % of the
 cache speed for 15 s; the most SRS may write here (with the GB written);
@@ -5288,17 +5303,23 @@ serial number), because the file system spreads its writes over all of
 them and the result may mix them. Then the drive, <strong>Drive memory
 (DRAM)</strong>, connection, folder, the test file, the drive
 temperature (before and the highest), a <strong>Written | Speed</strong>
-table (every 5 s, or more for long runs, plus the second the speed
-dropped) and a note. A dynamic SLC cache <strong>shrinks as the drive
-fills</strong>, so the size is <strong>today's size</strong> at this
-fill level, not a fixed figure of the drive. A drop can also come from
-heat - compare the highest temperature. A run that ends early (free
-space, Stop, an I/O error) shows what was measured so far. A second in
-which SRS itself waited (to keep the free-space margin) is not counted
-as a speed sample. Exit code: 0 when it ran to its end (the drop, the
-most it may write, the free-space margin or the 2-hour limit), 1 on an
-I/O error (the result so far is shown), 2 when it did not start (the
-message says why).</p>
+table and a note. Each row of the table is the <strong>average speed
+since the row before it</strong>: a row every 5 s (more for long runs),
+one ending just before the drop and one for the second the speed
+dropped; the run's last part, when it is shorter than 2 s, is added to
+the row before it rather than shown as a speed of its own. The last
+fraction of a second is timed to the drive's last completed write;
+closing the file (and the final flush) is never counted as writing time.
+A dynamic SLC cache <strong>shrinks as the drive fills</strong>, so the
+size is <strong>today's size</strong> at this fill level, not a fixed
+figure of the drive. A drop can also come from heat - compare the
+highest temperature. A run that ends early (free space, Stop, an I/O
+error) shows what was measured so far. A second in which SRS itself
+waited (to keep the free-space margin) is not counted as a speed sample.
+Exit code: 0 when it ran to its end (the drop, the most it may write,
+the free-space margin or the 2-hour limit), 1 on an I/O error (the
+result so far is shown), 2 when it did not start (the message says
+why).</p>
 <p><strong>Drive memory (DRAM).</strong> An SSD keeps a map of where its
 data sits, and it works fastest when that map is in a small RAM chip on
 the drive itself (its <em>DRAM</em>). A <em>DRAM-less</em> NVMe drive
@@ -5333,15 +5354,16 @@ href="#user-guide--910-benchmark-history">Benchmark History</a> gets one line wi
 the test <code>storage-slc</code>: settings
 <code>drive=... fs=... full=N% max=NGB</code> (plus
 <code>devices=N</code> for more than one drive) and the result
-<code>cache N GB, A -&gt; B MB/s</code> or
-<code>no drop in N GB, A MB/s</code>, then <code> ERROR</code>,
-<code> LOW SPACE</code> or <code> STOPPED</code> when the run ended that
-way, then the drive's memory: <code>, DRAM likely</code>,
-<code>, DRAM no (HMB 64 MiB)</code>, <code>, DRAM unknown</code> or
-<code>, DRAM not checked</code>. SRS's automated tests use a made-up
-speed trace that writes nothing, plus - only when the tester asks for it
-- one real write of 64 MB; a full run on a real drive is never part of
-them.</p>
+<code>cache N GB, A -&gt; B MB/s</code> (with
+<code>, slowdown seen only N s</code> for a drop seen only at the end)
+or <code>no drop in N GB, best A MB/s, end B MB/s</code>, then
+<code> ERROR</code>, <code> LOW SPACE</code> or <code> STOPPED</code>
+when the run ended that way, then the drive's memory:
+<code>, DRAM likely</code>, <code>, DRAM no (HMB 64 MiB)</code>,
+<code>, DRAM unknown</code> or <code>, DRAM not checked</code>. SRS's
+automated tests use a made-up speed trace that writes nothing, plus -
+only when the tester asks for it - one real write of 64 MB; a full run
+on a real drive is never part of them.</p>
 <h3 id="user-guide--913-os-latency">9.13 OS Latency</h3>
 <p><strong>In plain words:</strong> how quickly the operating system
 answers a program: how long a basic request to the kernel takes (a
@@ -42181,17 +42203,28 @@ line:
 GB written before the speed dropped (at X % full)", or "no drop found in
 N GB written", then no size), <strong>Speed in the cache</strong>,
 <strong>Speed after it</strong> (writing straight to the flash),
-<strong>File system full at start</strong>, <strong>Written</strong>
-(GB, seconds, and the free space SRS kept), <strong>Stopped
-because</strong>, <strong>Drive memory (DRAM)</strong> (below),
-<strong>Drives under this folder</strong> (only when the file system
-spans two or more drives, such as a btrfs file system on two SSDs: their
-models and kernel names, never a serial number; the result may mix
-them), the drive, connection, folder, test file and temperature (before
-and highest), a <strong>Written | Speed</strong> table and a note. The
-drop is found when the speed stays <strong>below 60 % of the cache speed
-for 15 s</strong> (cache speed = the best 5-second average so far; each
-second is judged on the last 3 seconds).</p>
+<strong>Less certain</strong> (only for a drop seen at the end of a run,
+below); with no drop, <strong>Speed in the cache</strong> is the best
+5-second average and <strong>Speed at the end</strong> the last 5 s
+(orange, "slower than in the cache, but not for long enough to count as
+the drop", below 60 % of it), <strong>File system full at
+start</strong>, <strong>Written</strong> (GB, seconds, and the free
+space SRS kept), <strong>Stopped because</strong>, <strong>Drive memory
+(DRAM)</strong> (below), <strong>Drives under this folder</strong> (only
+when the file system spans two or more drives, such as a btrfs file
+system on two SSDs: their models and kernel names, never a serial
+number; the result may mix them), the drive, connection, folder, test
+file and temperature (before and highest), a <strong>Written |
+Speed</strong> table (each row = the average speed since the row before:
+every 5 s or more, just before the drop and the second of the drop; a
+last part shorter than 2 s joins the row before) and a note. The drop is
+found when the speed stays <strong>below 60 % of the cache speed for 15
+s</strong> (cache speed = the best 5-second average so far; each second
+is judged on the last 3 seconds). When the run ends first (the most SRS
+may write, Stop, the free-space margin) after the speed has already
+stayed below that line for at least 5 s, the drop is reported from where
+it began, with "Less certain: the slowdown was seen for only N s because
+the test ...".</p>
 <table>
 <thead>
 <tr>
@@ -42222,10 +42255,10 @@ below)</td>
 <li>A real write load: tens of GB written once mean a little SSD wear.
 It always asks first (No is the default), naming the folder, the drive,
 the most it writes and the free space it keeps.</li>
-<li>It keeps <strong>max(10 % of the file system's size, 20 GB)
-free</strong> and writes at most the free space minus that, never more
-than <strong>512 GB</strong> (or <code>--slc-max-gb</code>). Less than 4
-GB to write: not started.</li>
+<li>It keeps <strong>5 % of the file system's size free, at least 20 GB
+and at most 50 GB</strong>, and writes at most the free space minus
+that, never more than <strong>512 GB</strong> (or
+<code>--slc-max-gb</code>). Less than 4 GB to write: not started.</li>
 <li>Free space is read again every second; if another program fills the
 drive, it writes only up to the margin ("the most SRS may write here",
 with the GB written) and stops when free space falls below it ("free
@@ -42272,7 +42305,13 @@ too.</p>
 <ul>
 <li>"no drop found": today's cache is larger than what SRS may write
 there (free space, 512 GB, your limit), or the drive writes at one speed
-at this fill level.</li>
+at this fill level. A <strong>Speed at the end</strong> well below the
+speed in the cache: the slowdown began less than 5 s before the end;
+more room to write shows it.</li>
+<li>"Less certain": the run reached its end (usually the most SRS may
+write here) a few seconds into the slowdown. The size is where the
+slowdown began; a run with more free space (or a higher
+<code>--slc-max-gb</code>) confirms it.</li>
 <li>A smaller cache than last time: the drive is fuller. A dynamic SLC
 cache shrinks as the drive fills, so the result is <strong>today's
 size</strong>, not a fixed figure of the drive.</li>
@@ -42296,10 +42335,11 @@ through the <code>FS_IOC_SETFLAGS</code> ioctl
 RAID from <code>/sys/class/block/&lt;dev&gt;/slaves</code>. Stored in
 <code>~/.cache/srs/bench-storage-slc.txt</code>; each run is added to
 the Benchmark History as <code>storage-slc</code> (result
-<code>cache N GB, A -&gt; B MB/s</code> or
-<code>no drop in N GB, A MB/s</code>, then <code> ERROR</code>,
-<code> LOW SPACE</code> or <code> STOPPED</code> when the run ended that
-way, then <code>, DRAM likely</code>,
+<code>cache N GB, A -&gt; B MB/s</code> (with
+<code>, slowdown seen only N s</code> for a drop seen only at the end)
+or <code>no drop in N GB, best A MB/s, end B MB/s</code>, then
+<code> ERROR</code>, <code> LOW SPACE</code> or <code> STOPPED</code>
+when the run ended that way, then <code>, DRAM likely</code>,
 <code>, DRAM no (HMB 64 MiB)</code>, <code>, DRAM unknown</code> or
 <code>, DRAM not checked</code>). This item shows the last speed result
 and then the last SLC result.</p>
@@ -48277,7 +48317,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]
         read / write speed of the drive holding FOLDER, on a temporary test file (default 1024 MB,
         5 s per test); never touches existing files; asks first, --yes starts at once
-        --slc: SLC cache size - one long write until the speed drops (tens of GB; keeps max(10 %, 20 GB)
+        --slc: SLC cache size - one long write until the speed drops (tens of GB; keeps 5 % (20-50 GB)
         free; at most 512 GB, or N GB with --slc-max-gb 4..512)
   os-latency [--samples N] [--tick-seconds S] [--only syscall,switch,spawn,wake,timer,memory,files] [--yes]
         how quickly the OS answers: system calls, context switches, thread / process start, wake-ups,
@@ -53476,22 +53516,23 @@ href="#sections-tools--storage-benchmark">tools.md</a>.</p>
 flight, random data that cannot be compressed, NOCOW on btrfs) and
 records the speed every second, until the speed has stayed below 60 % of
 the cache speed for 15 s: the drive's SLC cache, the part it writes at
-full speed. The report gives <strong>Today's cache size</strong> (GB
-written before the drop, at the file system's fill level; or "no drop
-found in N GB written"), the speed in the cache and after it, how full
-the file system was, what was written, why it stopped, the drives under
-the folder when there are two or more (models and kernel names only),
-and a speed table. A dynamic SLC cache shrinks as the drive fills, so
-this is today's size, not a fixed figure.</p>
+full speed (a slowdown of 5 s or more when the run ends first is
+reported too, marked less certain). The report gives <strong>Today's
+cache size</strong> (GB written before the drop, at the file system's
+fill level; or "no drop found in N GB written"), the speed in the cache
+and after it, how full the file system was, what was written, why it
+stopped, the drives under the folder when there are two or more (models
+and kernel names only), and a speed table. A dynamic SLC cache shrinks
+as the drive fills, so this is today's size, not a fixed figure.</p>
 <ul>
-<li><strong>Limits:</strong> it keeps max(10 % of the file system's
-size, 20 GB) free and writes at most the free space minus that, at most
-512 GB, and at most <code>--slc-max-gb N</code> (4-512) when given. Less
-than 4 GB to write: not started (the message says how much free space it
-needs). Free space is read every second: it writes only up to the margin
-(then "the most SRS may write here", with the GB written) and stops when
-free space falls below it ("free space fell to ...",
-<code> LOW SPACE</code> in the history).</li>
+<li><strong>Limits:</strong> it keeps 5 % of the file system's size free
+(at least 20 GB, at most 50 GB) and writes at most the free space minus
+that, at most 512 GB, and at most <code>--slc-max-gb N</code> (4-512)
+when given. Less than 4 GB to write: not started (the message says how
+much free space it needs). Free space is read every second: it writes
+only up to the margin (then "the most SRS may write here", with the GB
+written) and stops when free space falls below it ("free space fell to
+...", <code> LOW SPACE</code> in the history).</li>
 <li><strong>The file:</strong> new, unlinked at once (no name while it
 runs; the space comes back at the end, also after Ctrl+C, a crash or a
 kill). A file system that refuses direct I/O is refused (no buffered
@@ -53519,12 +53560,13 @@ I/O error (the result so far is shown), 2 when it did not start.</li>
 kept); history test <code>storage-slc</code>, settings
 <code>drive=... fs=... full=N% max=NGB</code> (<code>devices=N</code>
 for more than one drive), result <code>cache N GB, A -&gt; B MB/s</code>
-or <code>no drop in N GB, A MB/s</code>, plus <code> ERROR</code> or
-<code> LOW SPACE</code> when the run ended that way, then the drive's
-memory: <code>, DRAM likely</code>, <code>, DRAM no (HMB 64 MiB)</code>,
-<code>, DRAM unknown</code> or <code>, DRAM not checked</code>.
-<code>-save</code> shows it in the <code>storage-bench</code> item after
-the speed result.</li>
+(with <code>, slowdown seen only N s</code> for a drop seen only at the
+end) or <code>no drop in N GB, best A MB/s, end B MB/s</code>, plus
+<code> ERROR</code> or <code> LOW SPACE</code> when the run ended that
+way, then the drive's memory: <code>, DRAM likely</code>,
+<code>, DRAM no (HMB 64 MiB)</code>, <code>, DRAM unknown</code> or
+<code>, DRAM not checked</code>. <code>-save</code> shows it in the
+<code>storage-bench</code> item after the speed result.</li>
 <li><strong>Under tests</strong> (<code>SRS_TESTING</code> or
 <code>SRS_TEST_BENCH_AUTO</code> set) it refuses with
 <code>test mode: a full SLC run is not allowed here</code> unless a test
