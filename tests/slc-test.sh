@@ -63,6 +63,7 @@ KNEE=$TMP/knee.trace;   printf '6000\n%.0s' $(seq 20) >"$KNEE"; printf '1500\n%.
 NONE=$TMP/none.trace;   printf '2000\n%.0s' $(seq 100) >"$NONE"
 LOW=$TMP/low.trace;     printf '6000 1000\n%.0s' $(seq 10) >"$LOW"; printf '6000 49\n' >>"$LOW"
 ERRT=$TMP/err.trace;    printf '6000\n%.0s' $(seq 5) >"$ERRT"; printf 'ERR\n' >>"$ERRT"
+TAIL=$TMP/tail.trace;   printf '1000\n%.0s' $(seq 5) >"$TAIL"; printf '9000\n' >>"$TAIL"   # the write limit cuts the last line to 0.56 s
 LONG=$TMP/long.trace;   printf '6000\n%.0s' $(seq 200) >"$LONG"
 BIG=(SRS_TEST_SLC_FS_GB=2000 SRS_TEST_SLC_FREE_GB=1000 SRS_TEST_SLC_USED_GB=1000)
 
@@ -113,6 +114,16 @@ grep -qE "^Today's cache size +about" <<<"$out" && bad "a cache size was printed
 grep -qE '^Written +10\.0 GB in 5 s' <<<"$out" && ok "written 10.0 GB in 5 s" || bad "written: $(grep '^Written' <<<"$out")"
 grep -qF 'No drop was found' <<<"$out" && ok "the note explains no drop" || bad "the note does not explain no drop"
 grep -qF 'no drop in 10.0 GB, 2000 MB/s' <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
+
+echo "== trace_tail: the last, partial second is folded into the table's row before it (F4)"
+reset_cache
+out=$(env SRS_TEST_SLC_FS_GB=100 SRS_TEST_SLC_FREE_GB=30 SRS_TEST_SLC_USED_GB=70 SRS_TEST_SLC_TRACE="$TAIL" "$BIN" storage --dir "$D" --slc --yes 2>"$TMP/err"); rc=$?
+[ "$rc" = 0 ] && ok "exit 0" || bad "exit $rc: $(head -3 "$TMP/err")"
+rows=$(grep -E '^[0-9]+\.[0-9] GB +[0-9,]+ MB/s' <<<"$out")
+[ "$(wc -l <<<"$rows")" = 1 ] && grep -qE '^10\.0 GB +1,800 MB/s' <<<"$rows" && ok "one row: 10.0 GB at 1,800 MB/s (5 s at 1,000 + 0.56 s at 9,000)" || bad "table rows: $rows"
+! grep -qF '9,000 MB/s' <<<"$out" && ok "the 0.56 s tail is no row of its own" || bad "a 9,000 MB/s row was shown"
+grep -qE '^Written +10\.0 GB in 6 s' <<<"$out" && ok "written 10.0 GB in 6 s (5.56 s)" || bad "written: $(grep '^Written' <<<"$out")"
+tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -qF 'Each row of the table is the average speed since the row before it' && ok "the note says what a row is" || bad "note lacks the row sentence"
 
 echo "== trace_refused: too little free space"
 reset_cache

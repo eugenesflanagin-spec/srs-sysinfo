@@ -16,6 +16,8 @@
 #define SLC_REF_WIN 5             /* cache speed reference = best 5-second average so far */
 #define SLC_SMOOTH 3              /* "below" is judged on the trailing 3-second average */
 #define SLC_MAXS 7200             /* samples kept (2 h at 1 per second) */
+#define SLC_PART_MIN 0.2          /* the run's last, partial interval: shorter than this, it is merged into the sample before */
+#define SLC_ROW_MIN_S 2.0         /* the speed table: a last row shorter than 2 s is folded into the row before it */
 
 typedef struct { double fs_b, free_b, used_b, margin_b, write_b, used_pct; } slc_plan;
 /* 1 = may run, 0 = refused (why: plain reason with the numbers). user_max_b 0 = no own limit; min_b = SLC_MIN_B normally */
@@ -25,12 +27,25 @@ typedef struct {
     int n, found, knee, below;      /* knee = index of the first sample of the drop */
     double ref;                     /* best SLC_REF_WIN-sample average so far, MB/s */
     double mbs[SLC_MAXS], gb[SLC_MAXS];   /* per second: speed MB/s, total GB written at the END of that second */
+    double len[SLC_MAXS];           /* how long each sample is, s: 1, except the run's last, partial interval */
 } slc_knee;
 void slc_knee_init(slc_knee *k);
 int  slc_knee_add(slc_knee *k, double mbs, double gb_total);   /* 0 go on, 1 the drop is found now (stop), 2 SLC_MAXS reached (stop; sample not kept) */
+/* the run's last interval, when the run ended between two whole seconds: secs long (0 < secs <= 1), mbs measured over
+   it, gb_total at its end. SLC_PART_MIN s or longer (or no sample yet): kept as a sample of that length (the detector sees
+   it like any other); shorter: merged into the sample before it (speed = both together, time-weighted), so a few
+   milliseconds never become a speed of their own. Returns like slc_knee_add. */
+int  slc_knee_add_part(slc_knee *k, double mbs, double gb_total, double secs);
+/* the time-weighted mean speed of samples [from, to); -1 when empty */
+double slc_knee_mean(const slc_knee *k, int from, int to);
 /* found: cache_gb = gb[knee-1] (0 when knee == 0), cache_mbs = mean(mbs[0..knee)), after_mbs = mean(mbs[knee..n));
-   not found: cache_gb = -1, cache_mbs = mean of all, after_mbs = -1 */
+   not found: cache_gb = -1, cache_mbs = mean of all, after_mbs = -1 (all means time-weighted) */
 void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, double *after_mbs);
+/* the speed table: row r covers samples (end[r-1], end[r]] and shows gb[end[r]] and mbs[r] = their time-weighted mean.
+   A row ends every `step` samples, before the knee and at the knee (one row for the first slow second, when found), and
+   at the last sample; a last row shorter than SLC_ROW_MIN_S s is folded into the row before it unless that would mix the
+   two sides of the knee. Returns the number of rows (at most max). */
+int  slc_rows(const slc_knee *k, int step, int *end, double *mbs, int max);
 
 /* the real run's free-space rule, once per second (fix round 1). done_b = bytes on the drive, next_b = the writer's next
    offset (done + in flight), held_now = the writer has nothing in flight and waits on its limit, held_seen = it waited at

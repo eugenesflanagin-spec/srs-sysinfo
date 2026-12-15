@@ -63,7 +63,7 @@ int slc_knee_add(slc_knee *k, double mbs, double gb_total)
 {
     if (k->n >= SLC_MAXS) return 2;
     int i = k->n++;
-    k->mbs[i] = mbs; k->gb[i] = gb_total;
+    k->mbs[i] = mbs; k->gb[i] = gb_total; k->len[i] = 1;
     if (i + 1 >= SLC_REF_WIN) {
         double s = 0;
         for (int j = i - SLC_REF_WIN + 1; j <= i; j++) s += k->mbs[j];
@@ -90,12 +90,55 @@ int slc_knee_add(slc_knee *k, double mbs, double gb_total)
     return 0;
 }
 
-static double mean_range(const double *a, int from, int to)
+int slc_knee_add_part(slc_knee *k, double mbs, double gb_total, double secs)
 {
+    if (!(secs > 0)) return 0;
+    if (secs > 1) secs = 1;
+    if (secs >= SLC_PART_MIN || k->n == 0) {
+        int r = slc_knee_add(k, mbs, gb_total);
+        if (r != 2) k->len[k->n - 1] = secs;
+        return r;
+    }
+    int i = k->n - 1;   /* merged: the last sample now also covers these secs */
+    double l = k->len[i] + secs;
+    k->mbs[i] = (k->mbs[i] * k->len[i] + mbs * secs) / l;
+    k->len[i] = l;
+    k->gb[i] = gb_total;
+    return 0;
+}
+
+double slc_knee_mean(const slc_knee *k, int from, int to)
+{
+    if (from < 0) from = 0;
+    if (to > k->n) to = k->n;
     if (to <= from) return -1;
-    double s = 0;
-    for (int i = from; i < to; i++) s += a[i];
-    return s / (to - from);
+    double s = 0, t = 0;
+    for (int i = from; i < to; i++) { s += k->mbs[i] * k->len[i]; t += k->len[i]; }
+    return t > 0 ? s / t : -1;
+}
+
+int slc_rows(const slc_knee *k, int step, int *end, double *mbs, int max)
+{
+    int nr = 0, start = 0;
+    if (step < 1) step = 1;
+    for (int i = 0; i < k->n && nr < max; i++) {
+        int cut = (i + 1) % step == 0 || i == k->n - 1 || (k->found && (i == k->knee - 1 || i == k->knee));
+        if (!cut) continue;
+        end[nr] = i; mbs[nr] = slc_knee_mean(k, start, i + 1);
+        nr++; start = i + 1;
+    }
+    if (nr >= 2) {   /* a short last row: folded into the one before, never across the knee */
+        int a = end[nr - 2] + 1, b = end[nr - 1];
+        double t = 0;
+        for (int i = a; i <= b; i++) t += k->len[i];
+        int knee_side = k->found && (end[nr - 2] == k->knee - 1 || end[nr - 2] == k->knee || (a <= k->knee && k->knee <= b));
+        if (t < SLC_ROW_MIN_S && !knee_side) {
+            int s0 = nr >= 3 ? end[nr - 3] + 1 : 0;
+            end[nr - 2] = b; mbs[nr - 2] = slc_knee_mean(k, s0, b + 1);
+            nr--;
+        }
+    }
+    return nr;
 }
 
 void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, double *after_mbs)
@@ -103,10 +146,10 @@ void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, dou
     double g, c, a;
     if (k->found) {
         g = k->knee > 0 ? k->gb[k->knee - 1] : 0;
-        c = k->knee > 0 ? mean_range(k->mbs, 0, k->knee) : 0;
-        a = mean_range(k->mbs, k->knee, k->n);
+        c = k->knee > 0 ? slc_knee_mean(k, 0, k->knee) : 0;
+        a = slc_knee_mean(k, k->knee, k->n);
     } else {
-        g = -1; c = k->n > 0 ? mean_range(k->mbs, 0, k->n) : 0; a = -1;
+        g = -1; c = k->n > 0 ? slc_knee_mean(k, 0, k->n) : 0; a = -1;
     }
     if (cache_gb) *cache_gb = g;
     if (cache_mbs) *cache_mbs = c;

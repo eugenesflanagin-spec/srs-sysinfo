@@ -932,14 +932,18 @@ static void slc_render(srs_out *o, void *cv)
         so_par(o);
         so_tabs(o, tabs3, 2);
         so_row(o, 3, (const char *const[]){ "Written", "Speed", "" }, (const int[]){ C_LABEL, C_LABEL, C_LABEL });
-        for (i = 0; i < k->n; i++) {
-            int knee = found && i == k->knee;
-            if (!knee && (i + 1) % step && i != k->n - 1) continue;
-            snprintf(a, sizeof a, "%.1f GB", k->gb[i]);
-            fmt_commas(b, sizeof b, k->mbs[i]);
-            strcat(b, " MB/s");
-            so_row(o, 3, (const char *const[]){ a, b, knee ? "the speed dropped here" : "" },
-                   (const int[]){ C_VALUE, knee || (found && i > k->knee) ? C_ORANGE : C_GREEN, C_ORANGE });
+        {   /* each row: the average speed since the row before (slc_rows: a short last row is folded into the one before) */
+            int rend[SLC_MAXS / 5 + 8];
+            double rmbs[SLC_MAXS / 5 + 8];
+            int nr = slc_rows(k, step, rend, rmbs, (int)(sizeof rend / sizeof rend[0]));
+            for (i = 0; i < nr; i++) {
+                int e = rend[i], knee = found && e == k->knee;
+                snprintf(a, sizeof a, "%.1f GB", k->gb[e]);
+                fmt_commas(b, sizeof b, rmbs[i]);
+                strcat(b, " MB/s");
+                so_row(o, 3, (const char *const[]){ a, b, knee ? "the speed dropped here" : "" },
+                       (const int[]){ C_VALUE, found && e >= k->knee ? C_ORANGE : C_GREEN, C_ORANGE });
+            }
         }
     }
     so_par(o);
@@ -953,7 +957,8 @@ static void slc_render(srs_out *o, void *cv)
                  "counts the deleted test file as used, so its cache can be smaller and a new run can find less: a file system "
                  "mounted with discard trims as it goes; otherwise Linux usually trims once a week (fstrim.timer), or run "
                  "sudo fstrim -v %s yourself (SRS never runs it). A drop can also come from heat (see the highest temperature). "
-                 "The table shows the speed every %d s. 1 GB = 1,000,000,000 bytes, 1 MB/s = 1,000,000 bytes per second.%s",
+                 "Each row of the table is the average speed since the row before it (every %d s, and where the speed dropped; "
+                 "a last part shorter than 2 s is added to the row before). 1 GB = 1,000,000,000 bytes, 1 MB/s = 1,000,000 bytes per second.%s",
                  x->r.plan.used_pct, x->r.w.mount[0] ? x->r.w.mount : "MOUNT-POINT", step,
                  found ? "" : x->reason == SR_LIMIT || x->reason == SR_MAXS || x->reason == SR_LOW ?
                  " No drop was found: today's cache is larger than what SRS may write here, or this drive writes at one speed at this fill level." :
@@ -982,9 +987,16 @@ static void slc_trace_loop(slcctx *x, volatile int *cancel)
         if (nf < 1 || !(mbs >= 0) || !isfinite(mbs)) continue;
         add = mbs * 1e6;
         if (written + add >= wb) { add = wb - written; at_cap = 1; }   /* the final second is clipped at the write limit */
-        kr = slc_knee_add(x->k, mbs, (written + add) / 1e9);
-        if (kr == 2) { x->reason = SR_MAXS; break; }   /* sample not kept */
-        x->secs += 1;   /* one trace line = one virtual second */
+        if (at_cap && add < mbs * 1e6) {   /* a part of a second, like a real run's last interval */
+            double part = add / (mbs * 1e6);
+            kr = slc_knee_add_part(x->k, mbs, (written + add) / 1e9, part);
+            if (kr == 2) { x->reason = SR_MAXS; break; }
+            x->secs += part;
+        } else {
+            kr = slc_knee_add(x->k, mbs, (written + add) / 1e9);
+            if (kr == 2) { x->reason = SR_MAXS; break; }   /* sample not kept */
+            x->secs += 1;   /* one trace line = one virtual second */
+        }
         written += add;
         x->written_b = written;
         free_now = nf >= 2 ? fgb * 1e9 : x->r.plan.free_b - written;
@@ -1059,6 +1071,7 @@ typedef struct {
     _Atomic int held_now;          /* nothing in flight, waiting on the limit */
     _Atomic int held_seen;         /* waited on the limit at some point since the main loop last looked */
     _Atomic int stop, finished, err;
+    _Atomic uint64_t t_last_us;    /* when the last write completed (now_s() in microseconds): times the run's last interval */
 } slc_writer;
 
 /* sequential 1 MiB writes at increasing offsets up to min(write_b, limit), SLC_SLOTS in flight */
@@ -1123,6 +1136,7 @@ static void *slc_writer_main(void *arg)
             }
             if (slot >= 0 && slot < SLC_SLOTS && busy[slot]) { busy[slot] = 0; inflight--; }
         }
+        if (n > 0) atomic_store(&s->t_last_us, (uint64_t)(now_s() * 1e6));
     }
     atomic_store(&s->err, err);
     atomic_store(&s->finished, 1);
@@ -1238,11 +1252,26 @@ static int slc_real_run(slcctx *x, volatile int *cancel, char *why, size_t wn)
             atomic_store(&s->limit, (uint64_t)lim);
         } else
             use = !atomic_exchange(&s->held_seen, 0);
-        if (sec || (b > bl && (dt >= 0.2 || x->k->n == 0))) {   /* a whole second, or the last part of one */
+        if (fin) {   /* the writer is done: time its last interval to its last completed write, not to this loop's poll */
+            double tw = (double)atomic_load(&s->t_last_us) / 1e6;
+            if (tw > tl && tw < t) dt = tw - tl;
+        }
+        if (sec) {   /* a whole second */
             double mbs = dt > 0 ? (double)(b - bl) / 1e6 / dt : 0;
             int kr = use ? slc_knee_add(x->k, mbs, (double)b / 1e9) : 0;
             if (kr == 2) { x->reason = SR_MAXS; break; }
             slc_stage((double)b / 1e9, mbs);
+            tl = t;
+            bl = b;
+            if (kr == 1) { x->reason = SR_DROP; break; }
+        } else if (b > bl) {
+            /* the run ended between two whole seconds (the writer finished, or Stop): the last, partial interval, timed as
+               above (the moments until this loop noticed, up to 50 ms, never count as writing time; fdatasync and close
+               come after this loop and are in no sample). Shorter than SLC_PART_MIN s: merged into the sample before it */
+            double pd = dt > 1 ? 1 : dt, mbs = dt > 0 ? (double)(b - bl) / 1e6 / dt : 0;
+            int kr;
+            kr = use && pd > 0 ? slc_knee_add_part(x->k, mbs, (double)b / 1e9, pd) : 0;
+            if (kr == 2) { x->reason = SR_MAXS; break; }
             tl = t;
             bl = b;
             if (kr == 1) { x->reason = SR_DROP; break; }

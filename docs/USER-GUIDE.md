@@ -2883,8 +2883,11 @@ error (with an **Error** line); or the longest run SRS records (2 hours). **Driv
 or more drives (for example a btrfs file system on two SSDs): it names their models and kernel names
 (never a serial number), because the file system spreads its writes over all of them and the result
 may mix them. Then the drive, **Drive memory (DRAM)**, connection, folder, the test file, the drive temperature (before and the
-highest), a **Written | Speed** table (every 5 s, or more for long runs, plus the second the speed
-dropped) and a note. A dynamic SLC cache **shrinks as the drive fills**, so the size is **today's size**
+highest), a **Written | Speed** table and a note. Each row of the table is the **average speed since
+the row before it**: a row every 5 s (more for long runs), one ending just before the drop and one for
+the second the speed dropped; the run's last part, when it is shorter than 2 s, is added to the row
+before it rather than shown as a speed of its own. The last fraction of a second is timed to the
+drive's last completed write; closing the file (and the final flush) is never counted as writing time. A dynamic SLC cache **shrinks as the drive fills**, so the size is **today's size**
 at this fill level, not a fixed figure of the drive. A drop can also come from heat - compare the
 highest temperature. A run that ends early (free space, Stop, an I/O error) shows what was measured so far.
 A second in which SRS itself waited (to keep the free-space margin) is not counted as a speed sample.

@@ -126,6 +126,69 @@ static int t_knee(void)
     return 0;
 }
 
+/* the run's last, partial interval and the speed table (F4, owner 2026-12-14) */
+static int t_tail_rows(void)
+{
+    static slc_knee k;
+    int end[64]; double rm[64]; int nr;
+    /* kept: a 0.5 s tail at 1000 MB/s after 4 s at 2000 is its own sample of 0.5 s; the means are time-weighted */
+    slc_knee_init(&k);
+    for (int i = 0; i < 4; i++) slc_knee_add(&k, 2000, (i + 1) * 2.0);
+    CHECK("part kept rc", slc_knee_add_part(&k, 1000, 8.5, 0.5) == 0);
+    CHECK("part kept", k.n == 5 && NEAR(k.len[4], 0.5) && NEAR(k.mbs[4], 1000) && NEAR(k.gb[4], 8.5));
+    CHECK("part mean weighted", NEAR(slc_knee_mean(&k, 0, 5), (8000 + 500) / 4.5));
+    /* merged: a 0.1 s tail joins the sample before it (1 s at 2000 + 0.1 s at 500 -> 1.1 s at 1863.6...) */
+    slc_knee_init(&k);
+    for (int i = 0; i < 4; i++) slc_knee_add(&k, 2000, (i + 1) * 2.0);
+    CHECK("part merged rc", slc_knee_add_part(&k, 500, 8.05, 0.1) == 0);
+    CHECK("part merged", k.n == 4 && NEAR(k.len[3], 1.1) && NEAR(k.mbs[3], 2050 / 1.1) && NEAR(k.gb[3], 8.05));
+    /* the first sample is always kept, however short (the 64 MB real run is all tail) */
+    slc_knee_init(&k);
+    CHECK("part first", slc_knee_add_part(&k, 1500, 0.064, 0.04) == 0 && k.n == 1 && NEAR(k.len[0], 0.04) && NEAR(slc_knee_mean(&k, 0, 1), 1500));
+    CHECK("part zero secs ignored", slc_knee_add_part(&k, 1500, 0.07, 0) == 0 && k.n == 1);
+    /* the owner's PNY run: 15 s around 3,000 MB/s, then a 0.76 s tail at 264 MB/s. The table's last row (0.76 s) is folded
+       into the row before: no "264 MB/s" row, and that row is the average of its 5.76 s */
+    slc_knee_init(&k);
+    { double gb = 0;
+      for (int i = 0; i < 15; i++) { double v = i < 5 ? 3252 : i < 10 ? 3099 : 2732; gb += v / 1000; slc_knee_add(&k, v, gb); }
+      CHECK("pny tail", slc_knee_add_part(&k, 264, gb + 0.2, 0.76) == 0 && k.n == 16); }
+    nr = slc_rows(&k, 5, end, rm, 64);
+    CHECK("pny rows", nr == 3 && end[0] == 4 && end[1] == 9 && end[2] == 15);
+    CHECK("pny rows speeds", NEAR(rm[0], 3252) && NEAR(rm[1], 3099) && NEAR(rm[2], (2732 * 5 + 264 * 0.76) / 5.76));
+    for (int i = 0; i < nr; i++) CHECK("pny no 264 row", rm[i] > 2000);
+    /* a last row of 2 s or more stays its own row */
+    slc_knee_init(&k);
+    for (int i = 0; i < 12; i++) slc_knee_add(&k, 1000 + i, i + 1.0);
+    nr = slc_rows(&k, 5, end, rm, 64);
+    CHECK("rows 12", nr == 3 && end[2] == 11 && NEAR(rm[2], 1010.5) && NEAR(rm[0], 1002));
+    /* 11 samples: the last row (1 s) is folded into the one before (6 s, samples 5..10) */
+    slc_knee_init(&k);
+    for (int i = 0; i < 11; i++) slc_knee_add(&k, 1000 + i, i + 1.0);
+    nr = slc_rows(&k, 5, end, rm, 64);
+    CHECK("rows 11 folded", nr == 2 && end[1] == 10 && NEAR(rm[1], 1007.5));
+    /* with a drop: rows end before the knee and at the knee; the knee row is never folded, nor anything into it */
+    { seg s[] = {{20, 6000}, {40, 1500}};
+      feed(&k, s, 2); }
+    CHECK("rows knee found", k.found && k.knee == 20 && k.n == 60);
+    nr = slc_rows(&k, 5, end, rm, 64);
+    { int has19 = 0, has20 = 0;
+      for (int i = 0; i < nr; i++) { if (end[i] == 19) has19 = 1; if (end[i] == 20) { has20 = 1; CHECK("rows knee single", end[i - 1] == 19 && NEAR(rm[i], 1500)); } }
+      CHECK("rows knee cuts", has19 && has20 && end[nr - 1] == 59); }
+    /* the knee is the last sample: that row stays (a short row, but it is the drop) */
+    slc_knee_init(&k);
+    for (int i = 0; i < 6; i++) slc_knee_add(&k, 1000, i + 1.0);
+    k.found = 1; k.knee = 5;
+    nr = slc_rows(&k, 5, end, rm, 64);
+    CHECK("rows knee last", nr == 2 && end[0] == 4 && end[1] == 5);
+    /* one sample after the knee row: not folded into the knee row */
+    slc_knee_init(&k);
+    for (int i = 0; i < 8; i++) slc_knee_add(&k, 1000, i + 1.0);
+    k.found = 1; k.knee = 6;
+    nr = slc_rows(&k, 5, end, rm, 64);
+    CHECK("rows after knee", nr == 4 && end[1] == 5 && end[2] == 6 && end[3] == 7);
+    return 0;
+}
+
 /* the per-second free-space rule (fix round 1) */
 static int t_space(void)
 {
@@ -236,7 +299,7 @@ static int t_btrfs(void)
 
 int main(void)
 {
-    if (t_plan() || t_knee() || t_space() || t_parsers() || t_dram() || t_btrfs()) return 1;
+    if (t_plan() || t_knee() || t_tail_rows() || t_space() || t_parsers() || t_dram() || t_btrfs()) return 1;
     printf("slc_unit: all checks passed\n");
     return 0;
 }

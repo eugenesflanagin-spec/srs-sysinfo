@@ -716,8 +716,9 @@ straight to the flash), **File system full at start**, **Written** (GB, seconds,
 kept), **Stopped because**, **Drive memory (DRAM)** (below), **Drives under this folder** (only when the file system spans two or more
 drives, such as a btrfs file system on two SSDs: their models and kernel names, never a serial
 number; the result may mix them), the drive, connection, folder, test file and temperature (before
-and highest), a **Written | Speed** table and a note. The drop is found when the speed stays **below
-60 % of the cache speed for 15 s** (cache speed = the best 5-second average so far; each second is
+and highest), a **Written | Speed** table (each row = the average speed since the row before: every
+5 s or more, just before the drop and the second of the drop; a last part shorter than 2 s joins the row
+before) and a note. The drop is found when the speed stays **below 60 % of the cache speed for 15 s** (cache speed = the best 5-second average so far; each second is
 judged on the last 3 seconds).
 
 | Setting | Choices |

@@ -8,7 +8,8 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   60 % of the cache speed for 15 s. The report shows **Today's cache size** (GB written before the drop, at the file
   system's fill level; or "no drop found in N GB written"), the speed in the cache and after it, how full the file
   system was, what was written, why it stopped, the drives under the folder when the file system spans two or more
-  (models and kernel names only), the temperature (before and highest), a speed table and a note saying it is today's
+  (models and kernel names only), the temperature (before and highest), a speed table (each row the average since the
+  row before; a last part shorter than 2 s joins the row before, owner F4 2026-12-14) and a note saying it is today's
   size, not a fixed figure. In the window it is the Storage Benchmark's **Test** choice (below).
 - **Progress on the command line:** while `storage --slc` runs, a helper thread prints the engine's stage text (for
   example `SLC cache test: 42.0 GB written, 1850 MB/s now`) to stderr about every 10 s of real time, so a run of up to
