@@ -39,7 +39,8 @@ Compute kernel on a real card (a step for the owner; there the how-it-ran line i
 
 - **SLC cache size test** (`sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]`; in the
   window: Storage Benchmark, **Test** = **SLC cache size (one long write)**): one long new file written until the speed
-  stays below 60 % of the cache speed for 15 s. The report shows **Today's cache size** (or "no drop found in N GB
+  stays below 60 % of the cache speed for 15 s (when the run ends first after 5 s or more below that line, the drop is
+  still reported, marked **Less certain**). The report shows **Today's cache size** (or "no drop found in N GB
   written"), the speed in the cache and after it, how full the file system was, why it stopped and a speed table. It keeps
   5 % of the file system free (at least 20 GB, at most 50 GB), writes at most 512 GB (less than 4 GB to write: not
   started), uses direct I/O (and NOCOW on btrfs, or it does not start), leaves no file behind (the file has no name

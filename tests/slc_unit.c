@@ -126,6 +126,56 @@ static int t_knee(void)
     return 0;
 }
 
+/* a drop at the end of a run (F2, owner 2026-12-14) */
+static int t_end(void)
+{
+    static slc_knee k;
+    double cg, cm, am;
+    /* a replay shaped like the owner's ADATA run (2 TB, 86 % full): 12.9 GB at 5 s, 22.3 at 10, 25.6 at 15, 28.9 at 20,
+       31.4 at 24 s, where the write limit ended it. The drop starts at second 9; only 14 judged seconds are below, so the
+       15-s rule never fires during the run */
+    { seg s[] = {{5, 2580}, {3, 2340}, {1, 1300}, {1, 1050}, {10, 660}, {4, 630}};
+      CHECK("adata no mid-run drop", feed(&k, s, 6) == 0 && !k.found && k.n == 24);
+      CHECK("adata totals", fabs(k.gb[4] - 12.9) < 0.05 && fabs(k.gb[9] - 22.27) < 0.05 && fabs(k.gb[14] - 25.57) < 0.05
+            && fabs(k.gb[19] - 28.87) < 0.05 && fabs(k.gb[23] - 31.39) < 0.05);
+      CHECK("adata below 14", k.below == 14);
+      CHECK("adata finish", slc_knee_finish(&k) == 1 && k.found && k.end);
+      slc_knee_result(&k, &cg, &cm, &am);
+      CHECK("adata knee second 9", k.knee == 8);
+      CHECK("adata cache 13-20 GB", cg >= 13 && cg <= 20 && fabs(cg - 19.92) < 0.01);
+      CHECK("adata cache ~2.5 GB/s", cm > 2000 && cm < 3000 && NEAR(cm, (5 * 2580 + 3 * 2340) / 8.0));
+      CHECK("adata after ~0.7 GB/s", am > 600 && am < 800 && NEAR(am, (1300 + 1050 + 10 * 660 + 4 * 630) / 16.0));
+      CHECK("adata seen 16 s", NEAR(slc_knee_secs_from(&k, k.knee), 16));
+      CHECK("adata finish twice", slc_knee_finish(&k) == 1 && k.knee == 8); }
+    /* fewer than 5 judged seconds below at the end: still "no drop found" */
+    { seg s[] = {{20, 2000}, {6, 1000}};   /* smoothing: the 6 slow seconds are judged below only from the 3rd -> 4 */
+      feed(&k, s, 2);
+      CHECK("end 4 below", k.below == 4);
+      CHECK("end 4 not found", slc_knee_finish(&k) == 0 && !k.found && !k.end);
+      slc_knee_result(&k, &cg, &cm, &am);
+      CHECK("end 4 result", NEAR(cg, -1) && NEAR(am, -1)); }
+    { seg s[] = {{20, 2000}, {7, 1000}};   /* one more slow second: 5 judged below -> the drop at the end */
+      feed(&k, s, 2);
+      CHECK("end 5 below", k.below == 5);
+      CHECK("end 5 found", slc_knee_finish(&k) == 1 && k.found && k.end && k.knee == 20);
+      CHECK("end 5 seen 7 s", NEAR(slc_knee_secs_from(&k, k.knee), 7));
+      slc_knee_result(&k, &cg, &cm, &am);
+      CHECK("end 5 result", NEAR(cg, 40) && NEAR(cm, 2000) && NEAR(am, 1000)); }
+    /* a drop found mid-run is not "at the end" */
+    { seg s[] = {{20, 6000}, {20, 1500}};
+      feed(&k, s, 2);
+      CHECK("mid-run not end", k.found && slc_knee_finish(&k) == 1 && !k.end && k.knee == 20); }
+    /* a slowdown that recovered before the end is no drop */
+    { seg s[] = {{20, 2000}, {8, 1000}, {3, 2000}};
+      feed(&k, s, 3);
+      CHECK("recovered", slc_knee_finish(&k) == 0 && !k.found); }
+    /* too short a run for a reference: nothing */
+    { seg s[] = {{3, 2000}};
+      feed(&k, s, 1);
+      CHECK("short run", slc_knee_finish(&k) == 0); }
+    return 0;
+}
+
 /* the run's last, partial interval and the speed table (F4, owner 2026-12-14) */
 static int t_tail_rows(void)
 {
@@ -299,7 +349,7 @@ static int t_btrfs(void)
 
 int main(void)
 {
-    if (t_plan() || t_knee() || t_tail_rows() || t_space() || t_parsers() || t_dram() || t_btrfs()) return 1;
+    if (t_plan() || t_knee() || t_end() || t_tail_rows() || t_space() || t_parsers() || t_dram() || t_btrfs()) return 1;
     printf("slc_unit: all checks passed\n");
     return 0;
 }

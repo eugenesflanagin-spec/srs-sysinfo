@@ -5,7 +5,9 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
 - **SLC cache size test** (`sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--yes]`): one
   long new file, 1 MiB direct-I/O writes with 8 in flight, random data (a new seed each run, the file offset in every
   4 KiB piece) and NOCOW on btrfs, with the speed recorded every second. It stops once the speed has stayed below
-  60 % of the cache speed for 15 s. The report shows **Today's cache size** (GB written before the drop, at the file
+  60 % of the cache speed for 15 s; when the run ends first (the write limit, Stop, the margin) after 5 s or more below
+  that line, the drop is still reported from where it began with a **Less certain** line ("seen for only N s", owner F2
+  2026-12-14; an I/O error's end is not used). The report shows **Today's cache size** (GB written before the drop, at the file
   system's fill level; or "no drop found in N GB written"), the speed in the cache and after it, how full the file
   system was, what was written, why it stopped, the drives under the folder when the file system spans two or more
   (models and kernel names only), the temperature (before and highest), a speed table (each row the average since the
@@ -28,7 +30,7 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   at most 256 MiB (`SRS_TEST_SLC_MAX_MB`). The hooks work only with `SRS_TESTING=1`.
 - **Result file** `~/.cache/srs/bench-storage-slc.txt` (the speed test's result is kept), shown in the Storage Benchmark
   item after the speed result. **Benchmark History** test `storage-slc`: settings `drive=... fs=... full=N% max=NGB`
-  (`devices=N`, `test-trace`), result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, then ` ERROR`,
+  (`devices=N`, `test-trace`), result `cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, A MB/s`, then ` ERROR`,
   ` LOW SPACE` or ` STOPPED` when the run ended that way (` STOPPED` only from the window's Stop), followed by the
   drive memory part (`, DRAM ...`, below).
 - Glossary: SLC cache (dynamic SLC), NOCOW (chattr +C), Write amplification / SSD wear.

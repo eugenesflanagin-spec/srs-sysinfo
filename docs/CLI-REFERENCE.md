@@ -2677,7 +2677,8 @@ sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--allow-usb] [--ye
 
 Writes one long new file in FOLDER (direct I/O, 1 MiB requests, 8 in flight, random data that cannot
 be compressed, NOCOW on btrfs) and records the speed every second, until the speed has stayed below
-60 % of the cache speed for 15 s: the drive's SLC cache, the part it writes at full speed. The report
+60 % of the cache speed for 15 s: the drive's SLC cache, the part it writes at full speed (a slowdown
+of 5 s or more when the run ends first is reported too, marked less certain). The report
 gives **Today's cache size** (GB written before the drop, at the file system's fill level; or "no
 drop found in N GB written"), the speed in the cache and after it, how full the file system was, what
 was written, why it stopped, the drives under the folder when there are two or more (models and
@@ -2706,7 +2707,7 @@ today's size, not a fixed figure.
   2-hour limit), 1 on an I/O error (the result so far is shown), 2 when it did not start.
 - **Result** in `~/.cache/srs/bench-storage-slc.txt` (the speed result is kept); history test
   `storage-slc`, settings `drive=... fs=... full=N% max=NGB` (`devices=N` for more than one drive),
-  result `cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, plus ` ERROR` or ` LOW SPACE` when the run ended that way, then the drive's memory: `, DRAM likely`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`. `-save` shows it in the `storage-bench` item after the speed result.
+  result `cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, A MB/s`, plus ` ERROR` or ` LOW SPACE` when the run ended that way, then the drive's memory: `, DRAM likely`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`. `-save` shows it in the `storage-bench` item after the speed result.
 - **Under tests** (`SRS_TESTING` or `SRS_TEST_BENCH_AUTO` set) it refuses with `test mode: a full SLC
   run is not allowed here` unless a test hook is active (a made-up speed trace that writes nothing,
   or a real write of at most 256 MiB).

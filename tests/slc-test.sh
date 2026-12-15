@@ -64,6 +64,9 @@ NONE=$TMP/none.trace;   printf '2000\n%.0s' $(seq 100) >"$NONE"
 LOW=$TMP/low.trace;     printf '6000 1000\n%.0s' $(seq 10) >"$LOW"; printf '6000 49\n' >>"$LOW"
 ERRT=$TMP/err.trace;    printf '6000\n%.0s' $(seq 5) >"$ERRT"; printf 'ERR\n' >>"$ERRT"
 TAIL=$TMP/tail.trace;   printf '1000\n%.0s' $(seq 5) >"$TAIL"; printf '9000\n' >>"$TAIL"   # the write limit cuts the last line to 0.56 s
+# shaped like the owner's ADATA run: 12.9 GB at 5 s, 22.3 at 10, 25.6, 28.9, the write limit (31.4 GB) at 24 s
+ADATA=$TMP/adata.trace; { printf '2580\n%.0s' $(seq 5); printf '2340\n%.0s' $(seq 3); printf '1300\n1050\n'; printf '660\n%.0s' $(seq 10); printf '630\n%.0s' $(seq 10); } >"$ADATA"
+SHORT=$TMP/short.trace; printf '2000\n%.0s' $(seq 20) >"$SHORT"; printf '1000\n%.0s' $(seq 6) >>"$SHORT"   # only 4 judged seconds below at the end
 LONG=$TMP/long.trace;   printf '6000\n%.0s' $(seq 200) >"$LONG"
 BIG=(SRS_TEST_SLC_FS_GB=2000 SRS_TEST_SLC_FREE_GB=1000 SRS_TEST_SLC_USED_GB=1000)
 
@@ -124,6 +127,23 @@ rows=$(grep -E '^[0-9]+\.[0-9] GB +[0-9,]+ MB/s' <<<"$out")
 ! grep -qF '9,000 MB/s' <<<"$out" && ok "the 0.56 s tail is no row of its own" || bad "a 9,000 MB/s row was shown"
 grep -qE '^Written +10\.0 GB in 6 s' <<<"$out" && ok "written 10.0 GB in 6 s (5.56 s)" || bad "written: $(grep '^Written' <<<"$out")"
 tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -qF 'Each row of the table is the average speed since the row before it' && ok "the note says what a row is" || bad "note lacks the row sentence"
+
+echo "== trace_enddrop: the drop started but the write limit came first (F2, the owner's ADATA run)"
+reset_cache
+out=$(env SRS_TEST_SLC_FS_GB=1000 SRS_TEST_SLC_FREE_GB=81.4 SRS_TEST_SLC_TRACE="$ADATA" "$BIN" storage --dir "$D" --slc --yes 2>"$TMP/err"); rc=$?
+[ "$rc" = 0 ] && ok "exit 0" || bad "exit $rc: $(head -3 "$TMP/err")"
+grep -qE "^Today's cache size +about 19\.9 GB written before the speed dropped \(at 92 % full\)" <<<"$out" && ok "cache size 19.9 GB" || bad "cache size: $(grep "^Today" <<<"$out")"
+grep -qE '^Speed in the cache +2,490 MB/s$' <<<"$out" && grep -qE '^Speed after it +717 MB/s' <<<"$out" && ok "2,490 MB/s in the cache, 717 MB/s after" || bad "speeds: $(grep '^Speed' <<<"$out")"
+tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -qF 'Less certain the slowdown was seen for only 16 s because the test reached the most SRS may write here, so this size is less certain' && ok "less certain: seen for only 16 s" || bad "no less-certain line: $(grep -A1 '^Less certain' <<<"$out")"
+grep -qE '^Stopped because +the most SRS may write here \(31\.4 GB\)' <<<"$out" && ok "stopped because: the most SRS may write (not the 15-s text)" || bad "stopped because: $(grep '^Stopped' <<<"$out")"
+grep -qF 'cache 19.9 GB, 2490 -> 717 MB/s, slowdown seen only 16 s, DRAM' <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
+grep -qE '^21\.2 GB +1,300 MB/s +the speed dropped here' <<<"$out" && ok "table: the speed dropped here at 21.2 GB" || bad "table: $(grep 'dropped here' <<<"$out")"
+
+echo "== trace_endshort: fewer than 5 s below at the end is no drop (F2)"
+reset_cache
+out=$(env "${BIG[@]}" SRS_TEST_SLC_TRACE="$SHORT" "$BIN" storage --dir "$D" --slc --yes 2>"$TMP/err"); rc=$?
+grep -qE "^Today's cache size +no drop found in 46\.0 GB written" <<<"$out" && ! grep -q '^Less certain' <<<"$out" && ok "no drop found, no less-certain line" || bad "endshort: $(grep -E '^(Today|Less)' <<<"$out")"
+grep -qE '^Stopped because +end of the test trace' <<<"$out" && ok "stopped because: end of the test trace" || bad "stopped because: $(grep '^Stopped' <<<"$out")"
 
 echo "== trace_refused: too little free space"
 reset_cache

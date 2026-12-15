@@ -2837,7 +2837,9 @@ the command line prints a progress line such as `SLC cache test: 42.0 GB written
 stderr about every 10 s; the report itself goes to stdout as usual). It writes one long new file in
 the folder, 1 MiB at a time with 8 requests in flight, records the speed every second, and stops by
 itself once the speed has stayed **below 60 % of the cache speed for 15 s** in a row (the cache speed
-is the best 5-second average so far; each second is judged on the average of the last 3 seconds). The data is random (a new seed every run, and each 4 KiB piece carries its own
+is the best 5-second average so far; each second is judged on the average of the last 3 seconds). If the run
+ends first (the most it may write, Stop, the free-space margin) while the speed has already stayed below
+that line for at least 5 s, the drop is still reported from where it began, marked **Less certain**. The data is random (a new seed every run, and each 4 KiB piece carries its own
 place in the file), so the drive cannot compress it.
 
 The safety rules, each checked by the run itself and not only by the question:
@@ -2875,7 +2877,10 @@ The safety rules, each checked by the run itself and not only by the question:
 
 **The report.** **Today's cache size**: "about N GB written before the speed dropped (at X % full)", or
 "no drop found in N GB written" when the speed never dropped (then no size is shown). **Speed in the
-cache** and **Speed after it** (writing straight to the flash) in MB/s. **File system full at start**
+cache** and **Speed after it** (writing straight to the flash) in MB/s. **Less certain** appears only for
+a drop seen at the end of a run: "the slowdown was seen for only N s because the test reached the most
+SRS may write here, so this size is less certain (a drop counts as sure after 15 s)" - the size is where
+the slowdown began, but a run with more room to write would confirm it. **File system full at start**
 (percent, used, size and free GB). **Written** (GB and seconds, and the free space SRS kept).
 **Stopped because**: the speed stayed below 60 % of the cache speed for 15 s; the most SRS may write
 here (with the GB written); free space fell below the margin; you pressed Stop (in the window); an I/O
@@ -2915,7 +2920,7 @@ The result is saved to `~/.cache/srs/bench-storage-slc.txt` (the speed test's re
 was), and the **Storage Benchmark** item shows the last speed result and then the last SLC result. The
 [Benchmark History](#910-benchmark-history) gets one line with the test `storage-slc`: settings
 `drive=... fs=... full=N% max=NGB` (plus `devices=N` for more than one drive) and the result
-`cache N GB, A -> B MB/s` or `no drop in N GB, A MB/s`, then ` ERROR`, ` LOW SPACE` or ` STOPPED` when the run
+`cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, A MB/s`, then ` ERROR`, ` LOW SPACE` or ` STOPPED` when the run
 ended that way, then the drive's memory: `, DRAM likely`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`. SRS's automated tests use a made-up speed trace that writes nothing, plus - only when
 the tester asks for it - one real write of 64 MB; a full run on a real drive is never part of them.
 

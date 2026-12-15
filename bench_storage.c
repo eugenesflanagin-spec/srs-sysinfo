@@ -871,6 +871,13 @@ static void slc_reason_text(const slcctx *x, char *b, size_t n)
     }
 }
 
+/* how long the slowdown at the end of a run lasted (slc_knee_finish), whole seconds, at least 1 */
+static int slc_end_secs(const slc_knee *k)
+{
+    int s = (int)lround(slc_knee_secs_from(k, k->knee));
+    return s < 1 ? 1 : s;
+}
+
 static void slc_render(srs_out *o, void *cv)
 {
     static const int tabs2[] = { 210 }, tabs3[] = { 110, 230 };
@@ -887,6 +894,13 @@ static void slc_render(srs_out *o, void *cv)
         fmt_commas(b, sizeof b, x->after_mbs);
         so_kvf(o, "Speed in the cache", C_VALUE, "%s MB/s", a);
         so_kvf(o, "Speed after it", C_VALUE, "%s MB/s (writing straight to the flash)", b);
+        if (k->end) {   /* found by slc_knee_finish: the run ended before the 15 s that make a drop sure */
+            const char *how = x->reason == SR_LIMIT ? "reached the most SRS may write here" : x->reason == SR_LOW ? "ran low on free space" :
+                              x->reason == SR_STOP ? "was stopped" : x->reason == SR_EOT ? "reached the end of the test trace" :
+                              "reached its 2-hour limit";
+            so_kvf(o, "Less certain", C_ORANGE, "the slowdown was seen for only %d s because the test %s, so this size is less "
+                   "certain (a drop counts as sure after %d s)", slc_end_secs(k), how, SLC_DROP_SECS);
+        }
     } else {
         so_kvf(o, "Speed in the cache", C_VALUE, "%s MB/s on average (no drop was found)", a);
         so_kv(o, "Speed after it", C_VALUE, "not reached");
@@ -1033,6 +1047,9 @@ int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *
     if (x->r.trace) slc_trace_loop(x, cancel);
     else if (slc_real_run(x, cancel, why, wn) < 0) { g_st_stage = ""; free(x->k); free(x); return -1; }
     g_st_stage = "";
+    /* the run ended first (the write limit, Stop, the margin, ...): a slowdown of 5 s or more at its end still counts,
+       marked less certain; an I/O error's last seconds say nothing about the cache */
+    if (x->reason != SR_DROP && x->reason != SR_ERR) slc_knee_finish(x->k);
     slc_knee_result(x->k, &x->cache_gb, &x->cache_mbs, &x->after_mbs);
     strftime(x->when, sizeof x->when, "%Y-%m-%d %H:%M:%S", localtime(&now));
     bench_save_render("storage-slc", slc_render, x, o);
@@ -1043,6 +1060,7 @@ int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *
     snprintf(gbw, sizeof gbw, "%.1f", x->written_b / 1e9);
     if (x->k->found) snprintf(res, sizeof res, "cache %.1f GB, %.0f -> %.0f MB/s", x->cache_gb, x->cache_mbs, x->after_mbs);
     else snprintf(res, sizeof res, "no drop in %s GB, %.0f MB/s", gbw, x->cache_mbs);
+    if (x->k->end) snprintf(res + strlen(res), sizeof res - strlen(res), ", slowdown seen only %d s", slc_end_secs(x->k));
     snprintf(res + strlen(res), sizeof res - strlen(res), "%s", x->reason == SR_STOP ? " STOPPED" : x->reason == SR_ERR ? " ERROR" :
              x->reason == SR_LOW ? " LOW SPACE" : "");
     storage_dram_short_all(&x->r.w, dram, sizeof dram);

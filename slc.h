@@ -13,6 +13,7 @@
 #define SLC_MIN_B 4e9             /* less than 4 GB to write: not started (test hook SRS_TEST_SLC_MAX_MB lifts it) */
 #define SLC_DROP_FRAC 0.60        /* the drop: below 60 % of the cache speed ... */
 #define SLC_DROP_SECS 15          /* ... for 15 s in a row */
+#define SLC_END_SECS 5            /* the run ended first: a slowdown of at least 5 s at its end still counts (less certain) */
 #define SLC_REF_WIN 5             /* cache speed reference = best 5-second average so far */
 #define SLC_SMOOTH 3              /* "below" is judged on the trailing 3-second average */
 #define SLC_MAXS 7200             /* samples kept (2 h at 1 per second) */
@@ -25,6 +26,7 @@ int slc_plan_make(double fs_b, double free_b, double used_b, double user_max_b, 
 
 typedef struct {
     int n, found, knee, below;      /* knee = index of the first sample of the drop */
+    int end;                        /* found by slc_knee_finish: the run ended after only SLC_END_SECS..SLC_DROP_SECS-1 s below */
     double ref;                     /* best SLC_REF_WIN-sample average so far, MB/s */
     double mbs[SLC_MAXS], gb[SLC_MAXS];   /* per second: speed MB/s, total GB written at the END of that second */
     double len[SLC_MAXS];           /* how long each sample is, s: 1, except the run's last, partial interval */
@@ -36,6 +38,12 @@ int  slc_knee_add(slc_knee *k, double mbs, double gb_total);   /* 0 go on, 1 the
    it like any other); shorter: merged into the sample before it (speed = both together, time-weighted), so a few
    milliseconds never become a speed of their own. Returns like slc_knee_add. */
 int  slc_knee_add_part(slc_knee *k, double mbs, double gb_total, double secs);
+/* the run ended without a drop (the write limit, Stop, the free-space margin, ...): when the speed has already been below
+   SLC_DROP_FRAC of the cache speed for at least SLC_END_SECS judged seconds in a row at the end (the same smoothing
+   rule), the drop is taken from there: found = end = 1 and the knee found the same way as mid-run. Returns found. */
+int  slc_knee_finish(slc_knee *k);
+/* how long the samples from index i to the end last, s (the slowdown's length after the knee) */
+double slc_knee_secs_from(const slc_knee *k, int i);
 /* the time-weighted mean speed of samples [from, to); -1 when empty */
 double slc_knee_mean(const slc_knee *k, int from, int to);
 /* found: cache_gb = gb[knee-1] (0 when knee == 0), cache_mbs = mean(mbs[0..knee)), after_mbs = mean(mbs[knee..n));

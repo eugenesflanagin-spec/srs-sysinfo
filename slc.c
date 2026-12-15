@@ -59,6 +59,18 @@ int slc_plan_make(double fs_b, double free_b, double used_b, double user_max_b, 
 
 void slc_knee_init(slc_knee *k) { memset(k, 0, sizeof *k); }
 
+/* the drop: the first of the k->below seconds judged below (the last sample is the newest of them), then back up to
+   SLC_SMOOTH-1 seconds to the first single second that was already below (the smoothing lags behind it) */
+static void set_knee(slc_knee *k)
+{
+    int r = k->n - k->below, lo = r - (SLC_SMOOTH - 1);
+    if (lo < 0) lo = 0;
+    int knee = r;
+    for (int j = lo; j <= r; j++)
+        if (k->mbs[j] < SLC_DROP_FRAC * k->ref) { knee = j; break; }
+    k->found = 1; k->knee = knee;
+}
+
 int slc_knee_add(slc_knee *k, double mbs, double gb_total)
 {
     if (k->n >= SLC_MAXS) return 2;
@@ -78,16 +90,24 @@ int slc_knee_add(slc_knee *k, double mbs, double gb_total)
     for (int j = from; j <= i; j++) s += k->mbs[j];
     s /= (i - from + 1);
     if (s < SLC_DROP_FRAC * k->ref) k->below++; else k->below = 0;
-    if (k->below >= SLC_DROP_SECS) {
-        int r = i - (SLC_DROP_SECS - 1), lo = r - (SLC_SMOOTH - 1);
-        if (lo < 0) lo = 0;
-        int knee = r;
-        for (int j = lo; j <= r; j++)
-            if (k->mbs[j] < SLC_DROP_FRAC * k->ref) { knee = j; break; }
-        k->found = 1; k->knee = knee;
-        return 1;
-    }
+    if (k->below >= SLC_DROP_SECS) { set_knee(k); return 1; }
     return 0;
+}
+
+int slc_knee_finish(slc_knee *k)
+{
+    if (k->found) return 1;
+    if (k->n < SLC_REF_WIN || k->below < SLC_END_SECS) return 0;
+    set_knee(k);
+    k->end = 1;
+    return 1;
+}
+
+double slc_knee_secs_from(const slc_knee *k, int i)
+{
+    double t = 0;
+    for (int j = i < 0 ? 0 : i; j < k->n; j++) t += k->len[j];
+    return t;
 }
 
 int slc_knee_add_part(slc_knee *k, double mbs, double gb_total, double secs)
