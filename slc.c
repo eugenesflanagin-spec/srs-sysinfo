@@ -173,7 +173,7 @@ double slc_knee_end_mbs(const slc_knee *k)
     return slc_knee_mean(k, from, k->n);
 }
 
-int slc_knee_has_best(const slc_knee *k) { return k->nj >= SLC_REF_WIN && k->ref > 0; }
+int slc_knee_has_best(const slc_knee *k) { return k->nj >= SLC_REF_WIN; }
 
 void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, double *after_mbs)
 {
