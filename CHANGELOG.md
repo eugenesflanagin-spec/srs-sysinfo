@@ -33,7 +33,7 @@ settings except a raised power limit of 374 W, so not stock numbers), a 4.2 test
 back ends (ROCm allowed), 20 s per test, once with Large matrices on Auto (8192) and once with 4096. The how-it-ran line
 read as planned, "FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 16 x 16 x 16 (FP16 in,
 FP32 sums), 128 threads per workgroup in subgroups of 32"; there was no WRONG RESULT, no hang and no GPU reset, and the
-Vulkan rows from 4.1 gave their usual figures. The new row gave about 60.5 TFLOPS at 1024 x 1024 in both runs, the fastest
+Vulkan rows from 4.1 gave their usual figures in the first run. The new row gave about 60.5 TFLOPS at 1024 x 1024 in both runs, the fastest
 of all back ends there (hipBLASLt 51.7 / 50.7, cuBLASLt through ZLUDA 60.0 / 59.0), 78.8 at 4096 (hipBLASLt 137.8, so
 about 57 %) and 61.7 at 8192 (hipBLASLt 99.1, about 62 %); that is 8.7x, 11.4x and 12.2x SRS's own FP16 kernel on the
 vector units at the same sizes. Report a Problem ran under Xvfb with the web address written to a file instead of opened,

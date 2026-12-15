@@ -85,7 +85,7 @@ are not stock numbers. A 4.2 test build ran GPU Compute twice with all five back
 once with Large matrices on Auto (it chose 8192), once with 4096. The how-it-ran line read as planned: "FP16 matrix
 units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 16 x 16 x 16 (FP16 in, FP32 sums), 128 threads per
 workgroup in subgroups of 32", then the part in brackets. No WRONG RESULT, no hang and no GPU reset in either run; the
-Vulkan rows from 4.1 gave their usual figures.
+Vulkan rows from 4.1 gave their usual figures in the first run.
 
 | FP16 matrix units, TFLOPS | SRS's own kernel (Vulkan) | hipBLASLt (ROCm / HIP) | cuBLASLt (CUDA through ZLUDA) |
 |---|---|---|---|

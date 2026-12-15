@@ -1,6 +1,6 @@
 /* gpu_coopmat.h - 4.2 part B: the cooperative-matrix ("matrix units") shape choice and block layout of the Vulkan GPU Compute row,
  * as pure functions with no Vulkan types, so the numbers can be unit-tested (tests/gpu_coopmat_unit.c) for shapes the automated tests
- * can never run: lavapipe offers 8 x 8 x 8 only, RADV 16 x 16 x 16 (first used at the owner step).
+ * can never run: lavapipe offers 8 x 8 x 8 only, RADV 16 x 16 x 16 (run on a real card in the owner's tests of 2026-12-14).
  *
  * The shape: SRS multiplies FP16 inputs and keeps the sums in FP32 (A = B = FLOAT16, C = Result = FLOAT32, subgroup scope, not
  * saturating). Only FP32 sums are asked for, by choice: they are exact and the same as the vendor-library row's, and a driver need
