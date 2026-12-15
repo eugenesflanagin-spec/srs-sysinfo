@@ -22,18 +22,25 @@ of at most 64 MB (only when a test hook asks for it: direct I/O and NOCOW worked
 huge-page and TLB rows were run on tiny runs and on made-up huge-page files. The new GPU Compute row ran on Mesa's software
 Vulkan driver (lavapipe) and on a fake GPU runtime. Lavapipe offers tiles of 8 x 8 x 8 with subgroups of 8: there the new
 row runs and passes its checks, also under the Khronos validation layer. The 16 x 16 x 16 path that a Radeon uses was
-checked offline only: Mesa's Radeon Vulkan driver (RADV) built the kernel for a Radeon RX 9070 XT (gfx1201) under Mesa's
+first checked offline: Mesa's Radeon Vulkan driver (RADV) built the kernel for a Radeon RX 9070 XT (gfx1201) under Mesa's
 drm-shim, which stands in for the card, with no card used. RADV offers 16 x 16 x 16 FP16 -> FP32 among its 20 shapes; SRS
 pinned the subgroup size to 32 and RADV built the kernel at 32; its final machine code has eight `v_wmma_f32_16x16x16_f16`
 (matrix-unit) instructions, 120 vector registers, no spills and 14,336 bytes of shared memory. SRS's own device checks (the
 code that decides whether the row runs) also ran against RADV under the drm-shim: cooperative matrices on, 16 x 16 x 16,
 subgroups of 32, 128 threads per workgroup. The block layout and the check positions of that path are covered by a unit
-test. Report a Problem ran under Xvfb with the web address written to a file instead of opened, and the menu icons in an
-install into a test folder. **Not checked on real hardware:** the SLC test on a real drive to the drop (the owner's OK is
-still needed for that run), a DRAM-less drive's HMPRE through srs-root, a btrfs on two devices, a PC with transparent huge
-pages set to `always`, the TLB label on a non-AMD CPU and on a real block between the L2 and L3 sizes, and the new GPU
-Compute kernel on a real card (a step for the owner; there the how-it-ran line is expected to read "tiles of 16 x 16 x 16
-(FP16 in, FP32 sums), 128 threads per workgroup in subgroups of 32").
+test. Then, on the owner's PC (Ryzen 7 7800X3D, ASUS X870, Radeon RX 9070 XT with RADV, the card at its default
+settings except a raised power limit of 374 W, so not stock numbers), a 4.2 test build ran GPU Compute twice with all five
+back ends (ROCm allowed), 20 s per test, once with Large matrices on Auto (8192) and once with 4096. The how-it-ran line
+read as planned, "FP16 matrix units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 16 x 16 x 16 (FP16 in,
+FP32 sums), 128 threads per workgroup in subgroups of 32"; there was no WRONG RESULT, no hang and no GPU reset, and the
+Vulkan rows from 4.1 gave their usual figures. The new row gave about 60.5 TFLOPS at 1024 x 1024 in both runs, the fastest
+of all back ends there (hipBLASLt 51.7 / 50.7, cuBLASLt through ZLUDA 60.0 / 59.0), 78.8 at 4096 (hipBLASLt 137.8, so
+about 57 %) and 61.7 at 8192 (hipBLASLt 99.1, about 62 %); that is 8.7x, 11.4x and 12.2x SRS's own FP16 kernel on the
+vector units at the same sizes. Report a Problem ran under Xvfb with the web address written to a file instead of opened,
+and the menu icons in an install into a test folder. **Not checked on real hardware:** the SLC test on a real drive to the
+drop (the owner's OK is still needed for that run), a DRAM-less drive's HMPRE through srs-root, a btrfs on two devices, a
+PC with transparent huge pages set to `always`, the TLB label on a non-AMD CPU and on a real block between the L2 and L3
+sizes, and the new GPU Compute row on any card other than that RX 9070 XT.
 
 ### Added
 
@@ -162,9 +169,10 @@ Compute kernel on a real card (a step for the owner; there the how-it-ran line i
 
 ### Known limits
 
-- **The 16 x 16 x 16 path ran only offline (drm-shim) so far, real-card run pending (owner step).** Offline means RADV
-  built the kernel for a Radeon RX 9070 XT and SRS read its machine code; the drm-shim has no card, so no multiply has
-  yet run at that shape. Lavapipe can run only 8 x 8 x 8.
+- **The 16 x 16 x 16 path ran on one card only** (the owner's Radeon RX 9070 XT with RADV, two runs): the fastest at
+  1024 x 1024 there, but at 4096 and 8192 the vendor libraries were well ahead (hipBLASLt 137.8 and 99.1 TFLOPS against
+  78.8 and 61.7). That it uses the matrix units (WMMA) was read in RADV's machine code, built offline under the drm-shim;
+  the run on the card shows the speed and that every result was right. Lavapipe can run only 8 x 8 x 8.
 - **Other drivers** (NVIDIA, Intel ANV) and their shapes are not tested, and on them SRS cannot tell whether the driver
   really uses the matrix units or ordinary vector instructions for this kernel: the matrix-unit (WMMA) instructions were
   confirmed in RADV's machine code for gfx1201 only.

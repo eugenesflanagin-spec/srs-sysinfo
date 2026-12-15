@@ -238,7 +238,9 @@ ID Lookup, IR Blaster, Problems and errors and a few more), so `sysreport-search
     (`VK_KHR_cooperative_matrix`), a row of its own: the first result is checked against SRS's own sums (spread-out
     positions, two whole rows, every position of one tile block) and every timed result is compared with it, any
     difference is WRONG RESULT; "not available" with the reason when the driver cannot run it. Its machine code was
-    checked for RADV on a Radeon RX 9070 XT only (offline, without the card).
+    checked for RADV on a Radeon RX 9070 XT only (offline, without the card). On my RX 9070 XT (default settings
+    except a raised power limit) it then ran with every result right: about 60.5 TFLOPS at 1024 x 1024, the fastest
+    of the back ends there, and 78.8 at 4096 x 4096, where hipBLASLt reached 137.8.
   - **SRS Burner (GPU Tuning)** (2.6 read-only, 3.0 tool tab; Benchmarks & Stress page; `sysreport-search burner
     status`) - what each graphics card is set to right now (voltage offset, core clock offset, highest memory clock,
     power limit), the driver's ranges, live readings, **LACT**'s state and saved values, the state and limits of

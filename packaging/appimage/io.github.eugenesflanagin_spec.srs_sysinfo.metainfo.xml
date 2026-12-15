@@ -97,9 +97,11 @@
         own.</p>
         <p>Tested on one PC with automated tests, the real graphics card hidden: the SLC test on made-up speed traces
         and one 64 MB real write, the new GPU Compute row on Mesa's software Vulkan driver, and its Radeon path checked
-        offline in the driver's machine code. Known limits: the SLC test was not yet run to the drop on a real drive,
-        and the new GPU Compute row has not yet run on a real card; other drives, CPUs and graphics cards may show
-        bugs - please report them.</p>
+        offline in the driver's machine code. The new row then ran on a real Radeon RX 9070 XT (default settings except
+        a raised power limit), with every result right: about 60 TFLOPS at 1024 x 1024, the fastest of all back ends
+        there, and about 79 TFLOPS at 4096 x 4096, where the vendor library hipBLASLt reached about 138. Known limits:
+        the SLC test was not yet run to the drop on a real drive, and the new GPU Compute row ran on one graphics card
+        only; other drives, CPUs and graphics cards may show bugs - please report them.</p>
       </description>
     </release>
     <release version="4.1.0" date="2026-12-13">

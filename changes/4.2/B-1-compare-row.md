@@ -28,8 +28,8 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
   at the end of each column's `large N:` part. It is 0 where the row is not available.
 - **Honest limits.** On lavapipe (Mesa's Vulkan that runs on the CPU) the "matrix units" are emulated on the CPU, so that
   number says nothing about a graphics card; the how-it-ran line says so. SRS checked in RADV's own machine code that this kernel runs on the matrix units
-  (WMMA instructions) for a Radeon RX 9070 XT (gfx1201) only, offline, without using the card; the run on the real card
-  is still pending. On other drivers and cards SRS cannot tell whether the driver uses the matrix units or ordinary vector
+  (WMMA instructions) for a Radeon RX 9070 XT (gfx1201) only, offline, without using the card; on the owner's card the
+  row then ran with those tiles and every result right (see "The real-card run" below). On other drivers and cards SRS cannot tell whether the driver uses the matrix units or ordinary vector
   instructions for it.
 
 ### Changed
@@ -68,32 +68,47 @@ GPU Compute, Vulkan matrix-unit row (part B): what you see in the window and in 
 
 ### Known limits
 
-- The 16 x 16 x 16 path ran only offline (drm-shim) so far, real-card run pending (owner step): RADV built the kernel for a
-  Radeon RX 9070 XT and its machine code was read (eight WMMA instructions, subgroups of 32, no spills), but no multiply
-  has yet run at that shape. Lavapipe runs only 8 x 8 x 8.
+- The 16 x 16 x 16 path ran on one card only (the owner's Radeon RX 9070 XT with RADV, two runs): the fastest at 1024 x
+  1024 there, but at 4096 and 8192 the vendor libraries were well ahead (hipBLASLt 137.8 and 99.1 TFLOPS against 78.8
+  and 61.7). That it uses the matrix units was read in RADV's machine code, built offline (eight WMMA instructions,
+  subgroups of 32, no spills); the run on the card shows the speed and that every result was right. Lavapipe runs only
+  8 x 8 x 8.
 - Other drivers (NVIDIA, Intel ANV) and their shapes are not tested; on them SRS cannot tell whether the driver really
   uses the matrix units (WMMA was confirmed in RADV's machine code for gfx1201 only).
 - On lavapipe the "matrix units" are emulated on the CPU.
 - BF16 and FP8 are not measured; the matrix-unit rows are FP16 only.
 
-### Still to do: the real-card run (owner step)
+### The real-card run (owner, 2026-12-14)
 
-On the Radeon RX 9070 XT with RADV, on stock card settings first: `gpu-compare --backends vulkan --seconds 1 --yes`, then
-the same with `--matrix-large 4096` and `8192`. Expected, not yet seen: the how-it-ran line reads "FP16 matrix units:
-SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 16 x 16 x 16 (FP16 in, FP32 sums), 128 threads per
-workgroup in subgroups of 32"; no WRONG RESULT and no hang. The figures (the new row at 1024 / 4096 / 8192, against the
-hipBLASLt row if ROCm is allowed that day) and the date go here, into User Guide 9.19 and into the release notes.
+The owner's Radeon RX 9070 XT with RADV, the card at its default settings except a raised power limit (374 W), so these
+are not stock numbers. A 4.2 test build ran GPU Compute twice with all five back ends (ROCm allowed), 20 s per test:
+once with Large matrices on Auto (it chose 8192), once with 4096. The how-it-ran line read as planned: "FP16 matrix
+units: SRS's own kernel through VK_KHR_cooperative_matrix, tiles of 16 x 16 x 16 (FP16 in, FP32 sums), 128 threads per
+workgroup in subgroups of 32", then the part in brackets. No WRONG RESULT, no hang and no GPU reset in either run; the
+Vulkan rows from 4.1 gave their usual figures.
+
+| FP16 matrix units, TFLOPS | SRS's own kernel (Vulkan) | hipBLASLt (ROCm / HIP) | cuBLASLt (CUDA through ZLUDA) |
+|---|---|---|---|
+| 1024 x 1024 (first run / second run) | 60.5 / 60.5 | 51.7 / 50.7 | 60.0 / 59.0 |
+| 4096 x 4096 | 78.8 | 137.8 | 136.8 |
+| 8192 x 8192 | 61.7 | 99.1 | 99.0 |
+
+At 1024 SRS's own kernel was the fastest of all back ends in both runs (only just ahead of cuBLASLt); at 4096 it reached
+about 57 % of hipBLASLt, at 8192 about 62 %. SRS's own FP16 kernel on the vector units (Vulkan) gave 6.9 TFLOPS at 1024
+and at 4096 and 5.1 at 8192, so the matrix units were about 8.7x, 11.4x and 12.2x faster. The figures are in User Guide
+9.19 ("Tested on a real card (4.2)"), the release notes and the CHANGELOG.
 
 ### Metainfo (for the version bump)
 
 Ready text for the 4.2.0 `<release>` entry of the metainfo file; it is written into the file at the version bump, together
-with the other parts' text, as 4.1 did. Update the last sentence after the real-card run.
+with the other parts' text, as 4.1 did. The last sentence was updated after the real-card run.
 
 ```xml
 <p>New in GPU Compute: an FP16 matrix multiply on the matrix units through Vulkan, SRS's own kernel through the
 driver's cooperative matrices (VK_KHR_cooperative_matrix). The first result is checked against SRS's own sums at
 spread-out positions, two whole rows and every position of one tile block; every timed result must match it. A driver
 that cannot run it shows "not available" with the reason. Tested on Mesa's software Vulkan driver; for a Radeon RX
-9070 XT the kernel was built offline and uses the matrix units (WMMA); the run on the real card is still to come.
+9070 XT the kernel was built offline and uses the matrix units (WMMA), and on a real RX 9070 XT (default settings except
+a raised power limit) it ran with every result right, at about 60 TFLOPS at 1024 x 1024 and 79 at 4096 x 4096.
 Other Vulkan drivers are not tested.</p>
 ```
