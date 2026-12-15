@@ -5290,10 +5290,12 @@ best 5-second average (the cache speed the drop is measured against) and
 <strong>Speed at the end</strong> gives the last 5 s, so a slowdown that
 began too late to count still shows: below 60 % of the cache speed it
 turns orange and says "slower than in the cache, but not for long enough
-to count as the drop". A run shorter than 5 s shows its average instead
-and no Speed at the end. <strong>File system full at start</strong>
-(percent, used, size and free GB). <strong>Written</strong> (GB and
-seconds, and the free space SRS kept). <strong>Stopped because</strong>:
+to count as the drop" (after an I/O error it only turns orange: those
+last seconds are left out on purpose, so no reason is given). A run of
+fewer than 5 whole seconds shows its average instead and no Speed at the
+end. <strong>File system full at start</strong> (percent, used, size and
+free GB). <strong>Written</strong> (GB and seconds, and the free space
+SRS kept, in whole GB rounded down). <strong>Stopped because</strong>:
 the speed stayed below 60 % of the cache speed for 15 s; the most SRS
 may write here (with the GB written); free space fell below the margin;
 you pressed Stop (in the window); an I/O error (with an
@@ -5359,8 +5361,8 @@ the test <code>storage-slc</code>: settings
 <code>devices=N</code> for more than one drive) and the result
 <code>cache N GB, A -&gt; B MB/s</code> (with
 <code>, slowdown seen only N s</code> for a drop seen only at the end)
-or <code>no drop in N GB, best A MB/s, end B MB/s</code> (a run shorter
-than 5 s: <code>no drop in N GB, A MB/s</code>), then
+or <code>no drop in N GB, best A MB/s, end B MB/s</code> (a run of fewer
+than 5 whole seconds: <code>no drop in N GB, A MB/s</code>), then
 <code> ERROR</code>, <code> LOW SPACE</code> or <code> STOPPED</code>
 when the run ended that way, then the drive's memory:
 <code>, DRAM likely</code>, <code>, DRAM no (HMB 64 MiB)</code>,
@@ -42261,25 +42263,26 @@ N GB written", then no size), <strong>Speed in the cache</strong>,
 below); with no drop, <strong>Speed in the cache</strong> is the best
 5-second average and <strong>Speed at the end</strong> the last 5 s
 (orange, "slower than in the cache, but not for long enough to count as
-the drop", below 60 % of it), <strong>File system full at
-start</strong>, <strong>Written</strong> (GB, seconds, and the free
-space SRS kept), <strong>Stopped because</strong>, <strong>Drive memory
-(DRAM)</strong> (below), <strong>Drives under this folder</strong> (only
-when the file system spans two or more drives, such as a btrfs file
-system on two SSDs: their models and kernel names, never a serial
-number; the result may mix them), the drive, connection, folder, test
-file and temperature (before and highest), a <strong>Written |
-Speed</strong> table (each row = the average speed since the row before:
-every 5 s or more, just before the drop and the second of the drop; a
-last part shorter than 2 s joins the row before, never across the drop)
-and a note. The drop is found when the speed stays <strong>below 60 % of
-the cache speed for 15 s</strong> (cache speed = the best 5-second
-average so far; each second is judged on the last 3 seconds). When the
-run ends first (the most SRS may write, Stop, the free-space margin)
-after the speed has already stayed below that line for at least 5 s
-(judged the same way), the drop is reported from where it began, with
-"Less certain: the slowdown was seen for only N s because the test ..."
-(N = the seconds judged below, 5 to 14).</p>
+the drop", below 60 % of it; after an I/O error only orange),
+<strong>File system full at start</strong>, <strong>Written</strong>
+(GB, seconds, and the free space SRS kept, rounded down),
+<strong>Stopped because</strong>, <strong>Drive memory (DRAM)</strong>
+(below), <strong>Drives under this folder</strong> (only when the file
+system spans two or more drives, such as a btrfs file system on two
+SSDs: their models and kernel names, never a serial number; the result
+may mix them), the drive, connection, folder, test file and temperature
+(before and highest), a <strong>Written | Speed</strong> table (each row
+= the average speed since the row before: every 5 s or more, just before
+the drop and the second of the drop; a last part shorter than 2 s joins
+the row before, never across the drop) and a note. The drop is found
+when the speed stays <strong>below 60 % of the cache speed for 15
+s</strong> (cache speed = the best 5-second average so far; each second
+is judged on the last 3 seconds). When the run ends first (the most SRS
+may write, Stop, the free-space margin) after the speed has already
+stayed below that line for at least 5 s (judged the same way), the drop
+is reported from where it began, with "Less certain: the slowdown was
+seen for only N s because the test ..." (N = the seconds judged below, 5
+to 14).</p>
 <table>
 <thead>
 <tr>
@@ -42392,10 +42395,10 @@ RAID from <code>/sys/class/block/&lt;dev&gt;/slaves</code>. Stored in
 the Benchmark History as <code>storage-slc</code> (result
 <code>cache N GB, A -&gt; B MB/s</code> (with
 <code>, slowdown seen only N s</code> for a drop seen only at the end)
-or <code>no drop in N GB, best A MB/s, end B MB/s</code> (shorter than 5
-s: <code>no drop in N GB, A MB/s</code>), then <code> ERROR</code>,
-<code> LOW SPACE</code> or <code> STOPPED</code> when the run ended that
-way, then <code>, DRAM likely</code>,
+or <code>no drop in N GB, best A MB/s, end B MB/s</code> (fewer than 5
+whole seconds: <code>no drop in N GB, A MB/s</code>), then
+<code> ERROR</code>, <code> LOW SPACE</code> or <code> STOPPED</code>
+when the run ended that way, then <code>, DRAM likely</code>,
 <code>, DRAM no (HMB 64 MiB)</code>, <code>, DRAM unknown</code> or
 <code>, DRAM not checked</code>). This item shows the last speed result
 and then the last SLC result.</p>
@@ -53621,8 +53624,8 @@ kept); history test <code>storage-slc</code>, settings
 <code>drive=... fs=... full=N% max=NGB</code> (<code>devices=N</code>
 for more than one drive), result <code>cache N GB, A -&gt; B MB/s</code>
 (with <code>, slowdown seen only N s</code> for a drop seen only at the
-end) or <code>no drop in N GB, best A MB/s, end B MB/s</code> (shorter
-than 5 s: <code>no drop in N GB, A MB/s</code>), plus
+end) or <code>no drop in N GB, best A MB/s, end B MB/s</code> (fewer
+than 5 whole seconds: <code>no drop in N GB, A MB/s</code>), plus
 <code> ERROR</code> or <code> LOW SPACE</code> when the run ended that
 way, then the drive's memory: <code>, DRAM likely</code>,
 <code>, DRAM no (HMB 64 MiB)</code>, <code>, DRAM unknown</code> or
