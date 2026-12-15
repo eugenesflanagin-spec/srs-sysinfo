@@ -166,6 +166,20 @@ static int t_end(void)
       CHECK("end 5 seen 7 s", NEAR(slc_knee_secs_from(&k, k.knee), 7));
       slc_knee_result(&k, &cg, &cm, &am);
       CHECK("end 5 result", NEAR(cg, 40) && NEAR(cm, 2000) && NEAR(am, 1000)); }
+    /* a kept partial tail after the judged seconds does not move a drop found at the end (re-check I-1: the knee was one
+       second late, 51.4 GB at 2,446 MB/s): 20 s at 2,500, then 7 s at 1,375 -> knee 20, 50.0 GB, 2,500 -> 1,375 MB/s, the
+       same with or without a 0.5 s tail at 1,375 */
+    for (int tail = 0; tail < 2; tail++) {
+        seg s[] = {{20, 2500}, {7, 1375}};
+        feed(&k, s, 2);
+        if (tail) CHECK("i1 tail kept, not judged", slc_knee_add_part(&k, 1375, k.gb[k.n - 1] + 0.6875, 0.5) == 0
+                        && k.n == 28 && k.nj == 27 && k.below == 5);
+        CHECK(tail ? "i1 tail found at the end" : "i1 found at the end", slc_knee_finish(&k) == 1 && k.found && k.end);
+        CHECK(tail ? "i1 tail knee 20" : "i1 knee 20", k.knee == 20);
+        slc_knee_result(&k, &cg, &cm, &am);
+        CHECK(tail ? "i1 tail 50.0 GB at 2,500 MB/s" : "i1 50.0 GB at 2,500 MB/s", NEAR(cg, 50) && NEAR(cm, 2500));
+        CHECK(tail ? "i1 tail after 1,375 MB/s" : "i1 after 1,375 MB/s", NEAR(am, 1375));
+    }
     /* no drop (F3): the speed in the cache is the best 5 s, the speed at the end the last 5 s */
     { seg s[] = {{3, 1000}, {10, 3000}, {8, 2500}, {4, 1000}};
       feed(&k, s, 4);
@@ -176,7 +190,16 @@ static int t_end(void)
     { seg s[] = {{3, 1200}};   /* shorter than 5 s: both are the mean of the run */
       feed(&k, s, 1);
       slc_knee_result(&k, &cg, &cm, &am);
-      CHECK("f3 short", NEAR(cm, 1200) && NEAR(slc_knee_end_mbs(&k), 1200)); }
+      CHECK("f3 short", NEAR(cm, 1200) && NEAR(slc_knee_end_mbs(&k), 1200) && !slc_knee_has_best(&k)); }
+    /* 4 whole seconds + a kept 0.6 s tail: 5 samples but no best 5 seconds (re-check M-2), so the mean of the run */
+    { seg s[] = {{1, 400}, {3, 1000}};
+      feed(&k, s, 2);
+      CHECK("m2 tail kept", slc_knee_add_part(&k, 1000, k.gb[3] + 0.6, 0.6) == 0 && k.n == 5 && k.nj == 4);
+      slc_knee_result(&k, &cg, &cm, &am);
+      CHECK("m2 no best 5 s", !slc_knee_has_best(&k) && NEAR(cm, (400 + 3 * 1000 + 0.6 * 1000) / 4.6)); }
+    { seg s[] = {{1, 400}, {4, 1000}};   /* 5 whole seconds: the best 5 s exist */
+      feed(&k, s, 2);
+      CHECK("m2 5 whole s", slc_knee_has_best(&k) && NEAR(k.ref, (400 + 4 * 1000) / 5.0)); }
     slc_knee_init(&k);
     CHECK("f3 empty", NEAR(slc_knee_end_mbs(&k), -1));
     /* a drop found mid-run is not "at the end" */

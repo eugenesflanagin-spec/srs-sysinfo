@@ -68,6 +68,10 @@ TAIL=$TMP/tail.trace;   printf '1000\n%.0s' $(seq 5) >"$TAIL"; printf '9000\n' >
 ADATA=$TMP/adata.trace; { printf '2580\n%.0s' $(seq 5); printf '2340\n%.0s' $(seq 3); printf '1300\n1050\n'; printf '660\n%.0s' $(seq 10); printf '630\n%.0s' $(seq 10); } >"$ADATA"
 SHORT=$TMP/short.trace; printf '2000\n%.0s' $(seq 20) >"$SHORT"; printf '1000\n%.0s' $(seq 6) >>"$SHORT"   # only 4 judged seconds below at the end
 LONG=$TMP/long.trace;   printf '6000\n%.0s' $(seq 200) >"$LONG"
+ENDW=$TMP/endw.trace;   printf '2500\n%.0s' $(seq 20) >"$ENDW"; printf '1375\n%.0s' $(seq 7) >>"$ENDW"   # a drop at the end, whole seconds only
+ENDT=$TMP/endt.trace;   cat "$ENDW" >"$ENDT"; printf '1375\n' >>"$ENDT"   # the same; the write limit cuts the 28th line to 0.5 s
+ERRSLOW=$TMP/errslow.trace; printf '2500\n%.0s' $(seq 20) >"$ERRSLOW"; printf '700\n%.0s' $(seq 8) >>"$ERRSLOW"; printf 'ERR\n' >>"$ERRSLOW"
+LOWF=$TMP/lowf.trace;   printf '6000 100\n%.0s' $(seq 3) >"$LOWF"; printf '6000 25.3\n' >>"$LOWF"
 BIG=(SRS_TEST_SLC_FS_GB=2000 SRS_TEST_SLC_FREE_GB=1000 SRS_TEST_SLC_USED_GB=1000)
 
 echo "== trace_knee: 20 s at 6000 MB/s, then 1500 MB/s"
@@ -116,8 +120,11 @@ grep -qE '^Stopped because +the most SRS may write here \(10\.0 GB\)' <<<"$out" 
 grep -qE "^Today's cache size +about" <<<"$out" && bad "a cache size was printed without a drop" || ok "no cache size printed"
 grep -qE '^Written +10\.0 GB in 5 s' <<<"$out" && ok "written 10.0 GB in 5 s" || bad "written: $(grep '^Written' <<<"$out")"
 grep -qF 'No drop was found' <<<"$out" && ok "the note explains no drop" || bad "the note does not explain no drop"
-grep -qF 'no drop in 10.0 GB, best 2000 MB/s, end 2000 MB/s' <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
-grep -qE '^Speed in the cache +2,000 MB/s \(the best 5 seconds; no drop was found\)' <<<"$out" && ok "speed in the cache: the best 5 seconds" || bad "speed in the cache: $(grep '^Speed in' <<<"$out")"
+# the write limit is whole MiB (9.99999 GB), so the 5th second is a 0.99998 s part: never judged, so no best 5 seconds
+# exist and the run's average is shown, named as such (re-check M-2: it was labelled "the best 5 seconds")
+grep -qF 'no drop in 10.0 GB, 2000 MB/s, DRAM' <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
+grep -qE '^Speed in the cache +2,000 MB/s \(the average of the whole run, which had fewer than 5 whole seconds; no drop was found\)' <<<"$out" \
+    && ok "speed in the cache: the average of the run (4 whole seconds + a part)" || bad "speed in the cache: $(grep '^Speed in' <<<"$out")"
 ! grep -q '^Speed at the end' <<<"$out" && ok "a 5-s run has no separate speed at the end" || bad "speed at the end shown for a 5-s run"
 
 echo "== trace_tail: the last, partial second is folded into the table's row before it (F4)"
@@ -152,6 +159,39 @@ grep -qE '^Speed in the cache +2,000 MB/s \(the best 5 seconds; no drop was foun
 grep -qE '^Speed at the end +1,000 MB/s \(the last 5 s\): slower than in the cache, but not for long enough to count as the drop' <<<"$out" && ok "speed at the end 1,000 MB/s, slower (F3)" || bad "speed at the end: $(grep '^Speed at' <<<"$out")"
 grep -qF 'no drop in 46.0 GB, best 2000 MB/s, end 1000 MB/s' <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
 tr '\n' ' ' <<<"$out" | tr -s ' ' | grep -qF 'the speed fell at the end, but not for long enough to count' && ! grep -qF 'writes at one speed' <<<"$out" && ok "the note does not say 'one speed' after a slow end" || bad "note after a slow end: $(grep -o 'No drop was found[^.]*' <<<"$out")"
+
+echo "== trace_endtail: a kept partial last second does not move a drop found at the end (re-check I-1)"
+for t in ENDW ENDT; do
+    reset_cache
+    out=$(env SRS_TEST_SLC_FS_GB=1000 SRS_TEST_SLC_FREE_GB=110.3125 SRS_TEST_SLC_TRACE="${!t}" "$BIN" storage --dir "$D" --slc --yes 2>"$TMP/err"); rc=$?
+    [ "$rc" = 0 ] && ok "$t: exit 0" || bad "$t: exit $rc: $(head -3 "$TMP/err")"
+    grep -qE "^Today's cache size +about 50\.0 GB written before the speed dropped" <<<"$out" && grep -qE '^Speed in the cache +2,500 MB/s$' <<<"$out" \
+        && ok "$t: about 50.0 GB at 2,500 MB/s" || bad "$t: $(grep -E "^(Today|Speed in)" <<<"$out")"
+    grep -q '^Less certain' <<<"$out" && ok "$t: less certain" || bad "$t: no less-certain line"
+done
+grep -qE '^Stopped because +the most SRS may write here \(60\.3 GB\)' <<<"$out" && ok "ENDT: stopped at the write limit (60.3 GB)" || bad "ENDT stopped because: $(grep '^Stopped' <<<"$out")"
+
+echo "== trace_errslow: an I/O error after a slow end gives no 'not for long enough' reason (re-check M-3)"
+reset_cache
+out=$(env "${BIG[@]}" SRS_TEST_SLC_TRACE="$ERRSLOW" "$BIN" storage --dir "$D" --slc --yes 2>"$TMP/err"); rc=$?
+[ "$rc" = 1 ] && ok "exit 1" || bad "exit $rc"
+grep -qE '^Speed at the end +700 MB/s \(the last 5 s\)$' <<<"$out" && ok "speed at the end 700 MB/s, no reason after it" || bad "speed at the end: $(grep '^Speed at' <<<"$out")"
+! grep -q '^Less certain' <<<"$out" && ok "no less-certain line after an I/O error" || bad "a less-certain line after an I/O error"
+t=$(tr '\n' ' ' <<<"$out" | tr -s ' ')
+grep -qF 'No drop was found before the test ended, so today' <<<"$t" && ! grep -qF 'not for long enough' <<<"$t" && ! grep -qF 'a longer run would likely' <<<"$t" \
+    && ok "the note gives the plain sentence" || bad "note after an I/O error: $(grep -o 'No drop was found[^.]*' <<<"$t")"
+
+echo "== trace_margin_frac: a 512 GB file system keeps 25.6 GB: 'at least 25 GB', never 26 (re-check M-4)"
+reset_cache
+out=$(env SRS_TEST_SLC_FS_GB=512 SRS_TEST_SLC_FREE_GB=100 SRS_TEST_SLC_USED_GB=412 SRS_TEST_SLC_TRACE="$NONE" "$BIN" storage --dir "$D" --slc --yes 2>"$TMP/err"); rc=$?
+grep -qE '^Written +74\.4 GB in [0-9]+ s; SRS kept at least 25 GB free' <<<"$out" && ok "written: SRS kept at least 25 GB free" || bad "written: $(grep '^Written' <<<"$out")"
+reset_cache
+out=$(env SRS_TEST_SLC_FS_GB=512 SRS_TEST_SLC_FREE_GB=100 SRS_TEST_SLC_USED_GB=412 SRS_TEST_SLC_TRACE="$LOWF" "$BIN" storage --dir "$D" --slc --yes 2>"$TMP/err"); rc=$?
+grep -qE '^Stopped because +free space fell to 25\.3 GB, below the 25\.6 GB this test keeps free' <<<"$out" && ok "low space: 25.3 GB, below the 25.6 GB" || bad "low space: $(grep '^Stopped' <<<"$out")"
+if command -v script >/dev/null 2>&1; then
+    out=$(printf 'n\n' | env SRS_TEST_SLC_FS_GB=512 SRS_TEST_SLC_FREE_GB=100 SRS_TEST_SLC_USED_GB=412 SRS_TEST_SLC_TRACE="$NONE" script -qec "'$BIN' storage --dir '$D' --slc" /dev/null 2>&1)
+    grep -qF 'at least 25 GB always stay free' <<<"$out" && ok "the question: at least 25 GB always stay free" || bad "question: $(tr -d '\r' <<<"$out" | grep -o 'at least [^.]*')"
+fi
 
 echo "== trace_refused: too little free space"
 reset_cache

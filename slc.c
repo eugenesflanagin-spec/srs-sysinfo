@@ -59,11 +59,12 @@ int slc_plan_make(double fs_b, double free_b, double used_b, double user_max_b, 
 
 void slc_knee_init(slc_knee *k) { memset(k, 0, sizeof *k); }
 
-/* the drop: the first of the k->below seconds judged below (the last sample is the newest of them), then back up to
-   SLC_SMOOTH-1 seconds to the first single second that was already below (the smoothing lags behind it) */
+/* the drop: the first of the k->below seconds judged below (the newest JUDGED sample, nj - 1, is the last of them: a kept
+   partial last interval after it is never judged), then back up to SLC_SMOOTH-1 seconds to the first single second that
+   was already below (the smoothing lags behind it) */
 static void set_knee(slc_knee *k)
 {
-    int r = k->n - k->below, lo = r - (SLC_SMOOTH - 1);
+    int r = k->nj - k->below, lo = r - (SLC_SMOOTH - 1);
     if (lo < 0) lo = 0;
     int knee = r;
     for (int j = lo; j <= r; j++)
@@ -75,6 +76,7 @@ int slc_knee_add(slc_knee *k, double mbs, double gb_total)
 {
     if (k->n >= SLC_MAXS) return 2;
     int i = k->n++;
+    k->nj = k->n;   /* a whole second: judged */
     k->mbs[i] = mbs; k->gb[i] = gb_total; k->len[i] = 1;
     if (i + 1 >= SLC_REF_WIN) {
         double s = 0;
@@ -171,6 +173,8 @@ double slc_knee_end_mbs(const slc_knee *k)
     return slc_knee_mean(k, from, k->n);
 }
 
+int slc_knee_has_best(const slc_knee *k) { return k->nj >= SLC_REF_WIN && k->ref > 0; }
+
 void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, double *after_mbs)
 {
     double g, c, a;
@@ -180,7 +184,7 @@ void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, dou
         a = slc_knee_mean(k, k->knee, k->n);
     } else {
         g = -1; a = -1;
-        c = k->n >= SLC_REF_WIN && k->ref > 0 ? k->ref : k->n > 0 ? slc_knee_mean(k, 0, k->n) : 0;
+        c = slc_knee_has_best(k) ? k->ref : k->n > 0 ? slc_knee_mean(k, 0, k->n) : 0;
     }
     if (cache_gb) *cache_gb = g;
     if (cache_mbs) *cache_mbs = c;

@@ -26,6 +26,8 @@ int slc_plan_make(double fs_b, double free_b, double used_b, double user_max_b, 
 
 typedef struct {
     int n, found, knee, below;      /* knee = index of the first sample of the drop */
+    int nj;                         /* how many of the n samples were judged (whole seconds): a kept partial last interval
+                                       (slc_knee_add_part) raises n but not nj, so the k->below judged seconds end at nj - 1 */
     int end;                        /* found by slc_knee_finish: the run ended after only SLC_END_SECS..SLC_DROP_SECS-1 s below */
     double ref;                     /* best SLC_REF_WIN-sample average so far, MB/s */
     double mbs[SLC_MAXS], gb[SLC_MAXS];   /* per second: speed MB/s, total GB written at the END of that second */
@@ -50,8 +52,11 @@ double slc_knee_secs_from(const slc_knee *k, int i);
 double slc_knee_mean(const slc_knee *k, int from, int to);
 /* found: cache_gb = gb[knee-1] (0 when knee == 0), cache_mbs = mean(mbs[0..knee)), after_mbs = mean(mbs[knee..n));
    not found: cache_gb = -1, cache_mbs = the reference (the best SLC_REF_WIN-second average; the mean of all when the run
-   had fewer samples), after_mbs = -1 (all means time-weighted) */
+   had fewer judged (whole) seconds, see slc_knee_has_best), after_mbs = -1 (all means time-weighted) */
 void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, double *after_mbs);
+/* 1 when a best SLC_REF_WIN-second average exists (at least that many judged seconds): only then is the speed in the
+   cache "the best 5 seconds"; otherwise slc_knee_result gives the mean of the whole run */
+int  slc_knee_has_best(const slc_knee *k);
 /* the speed at the end: the time-weighted mean of the last SLC_REF_WIN seconds (whole samples back to at least that much
    time; all of them in a shorter run); -1 none */
 double slc_knee_end_mbs(const slc_knee *k);

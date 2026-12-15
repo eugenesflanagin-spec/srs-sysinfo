@@ -32,7 +32,7 @@ Storage (4.2): an SLC cache size test - one long write until the drive's speed d
   at most 256 MiB (`SRS_TEST_SLC_MAX_MB`). The hooks work only with `SRS_TESTING=1`.
 - **Result file** `~/.cache/srs/bench-storage-slc.txt` (the speed test's result is kept), shown in the Storage Benchmark
   item after the speed result. **Benchmark History** test `storage-slc`: settings `drive=... fs=... full=N% max=NGB`
-  (`devices=N`, `test-trace`), result `cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, best A MB/s, end B MB/s` (shorter than 5 s: `no drop in N GB, A MB/s`), then ` ERROR`,
+  (`devices=N`, `test-trace`), result `cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, best A MB/s, end B MB/s` (fewer than 5 whole seconds: `no drop in N GB, A MB/s`), then ` ERROR`,
   ` LOW SPACE` or ` STOPPED` when the run ended that way (` STOPPED` only from the window's Stop), followed by the
   drive memory part (`, DRAM ...`, below).
 - Glossary: SLC cache (dynamic SLC), NOCOW (chattr +C), Write amplification / SSD wear.
