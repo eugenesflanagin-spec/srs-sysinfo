@@ -147,6 +147,11 @@ static int t_end(void)
       CHECK("adata after ~0.7 GB/s", am > 600 && am < 800 && NEAR(am, (1300 + 1050 + 10 * 660 + 4 * 630) / 16.0));
       CHECK("adata seen 16 s", NEAR(slc_knee_secs_from(&k, k.knee), 16));
       CHECK("adata finish twice", slc_knee_finish(&k) == 1 && k.knee == 8); }
+    /* a partial last interval is never judged: 4 judged seconds + a 0.25 s tail stay "no drop found" (review 2) */
+    { seg s[] = {{20, 2000}, {6, 1000}};
+      feed(&k, s, 2);
+      CHECK("tail not judged rc", slc_knee_add_part(&k, 1000, 46.25, 0.25) == 0 && k.n == 27 && k.below == 4);
+      CHECK("tail not judged", slc_knee_finish(&k) == 0 && !k.found); }
     /* fewer than 5 judged seconds below at the end: still "no drop found" */
     { seg s[] = {{20, 2000}, {6, 1000}};   /* smoothing: the 6 slow seconds are judged below only from the 3rd -> 4 */
       feed(&k, s, 2);
@@ -209,6 +214,13 @@ static int t_tail_rows(void)
     slc_knee_init(&k);
     CHECK("part first", slc_knee_add_part(&k, 1500, 0.064, 0.04) == 0 && k.n == 1 && NEAR(k.len[0], 0.04) && NEAR(slc_knee_mean(&k, 0, 1), 1500));
     CHECK("part zero secs ignored", slc_knee_add_part(&k, 1500, 0.07, 0) == 0 && k.n == 1);
+    /* a fast partial tail moves neither the reference ("the best 5 seconds") nor the count below (review 2: 2,600 before) */
+    slc_knee_init(&k);
+    for (int i = 0; i < 5; i++) slc_knee_add(&k, 1000, i + 1.0);
+    CHECK("part not in ref", slc_knee_add_part(&k, 9000, 10.0, 0.5555) == 0 && NEAR(k.ref, 1000));
+    { double cg, cm, am; slc_knee_result(&k, &cg, &cm, &am); CHECK("part best 5 s", NEAR(cm, 1000)); }
+    /* the speed at the end covers at least 5 s of time: 0.5555 + 4 x 1 s is not enough, so all 5.5555 s */
+    CHECK("end 5 s of time", NEAR(slc_knee_end_mbs(&k), (5000 + 9000 * 0.5555) / 5.5555));
     /* the owner's PNY run: 15 s around 3,000 MB/s, then a 0.76 s tail at 264 MB/s. The table's last row (0.76 s) is folded
        into the row before: no "264 MB/s" row, and that row is the average of its 5.76 s */
     slc_knee_init(&k);

@@ -2707,7 +2707,7 @@ today's size, not a fixed figure.
   2-hour limit), 1 on an I/O error (the result so far is shown), 2 when it did not start.
 - **Result** in `~/.cache/srs/bench-storage-slc.txt` (the speed result is kept); history test
   `storage-slc`, settings `drive=... fs=... full=N% max=NGB` (`devices=N` for more than one drive),
-  result `cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, best A MB/s, end B MB/s`, plus ` ERROR` or ` LOW SPACE` when the run ended that way, then the drive's memory: `, DRAM likely`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`. `-save` shows it in the `storage-bench` item after the speed result.
+  result `cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, best A MB/s, end B MB/s` (shorter than 5 s: `no drop in N GB, A MB/s`), plus ` ERROR` or ` LOW SPACE` when the run ended that way, then the drive's memory: `, DRAM likely`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`. `-save` shows it in the `storage-bench` item after the speed result.
 - **Under tests** (`SRS_TESTING` or `SRS_TEST_BENCH_AUTO` set) it refuses with `test mode: a full SLC
   run is not allowed here` unless a test hook is active (a made-up speed trace that writes nothing,
   or a real write of at most 256 MiB).

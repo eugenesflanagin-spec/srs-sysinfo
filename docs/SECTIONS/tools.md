@@ -720,10 +720,11 @@ drives, such as a btrfs file system on two SSDs: their models and kernel names, 
 number; the result may mix them), the drive, connection, folder, test file and temperature (before
 and highest), a **Written | Speed** table (each row = the average speed since the row before: every
 5 s or more, just before the drop and the second of the drop; a last part shorter than 2 s joins the row
-before) and a note. The drop is found when the speed stays **below 60 % of the cache speed for 15 s** (cache speed = the best 5-second average so far; each second is
+before, never across the drop) and a note. The drop is found when the speed stays **below 60 % of the cache speed for 15 s** (cache speed = the best 5-second average so far; each second is
 judged on the last 3 seconds). When the run ends first (the most SRS may write, Stop, the free-space
-margin) after the speed has already stayed below that line for at least 5 s, the drop is reported from
-where it began, with "Less certain: the slowdown was seen for only N s because the test ...".
+margin) after the speed has already stayed below that line for at least 5 s (judged the same way), the drop is
+reported from where it began, with "Less certain: the slowdown was seen for only N s because the test ..."
+(N = the seconds judged below, 5 to 14).
 
 | Setting | Choices |
 |---|---|
@@ -768,7 +769,8 @@ root once more. A drive that is not NVMe: "not checked". The question before the
 *Unusual values and what they suggest.*
 - "no drop found": today's cache is larger than what SRS may write there (free space, 512 GB, your
   limit), or the drive writes at one speed at this fill level. A **Speed at the end** well below the
-  speed in the cache: the slowdown began less than 5 s before the end; more room to write shows it.
+  speed in the cache: the slowdown at the end was too short to count (under 5 s judged below the line); more room to
+  write shows it.
 - "Less certain": the run reached its end (usually the most SRS may write here) a few seconds into the
   slowdown. The size is where the slowdown began; a run with more free space (or a higher
   `--slc-max-gb`) confirms it.
@@ -785,7 +787,7 @@ root once more. A drive that is not NVMe: "not checked". The question before the
 `FS_IOC_SETFLAGS` ioctl (`FS_NOCOW_FL`), the drives under a btrfs file system from
 `/sys/fs/btrfs/<id>/devices`, under device-mapper / RAID from `/sys/class/block/<dev>/slaves`. Stored in
 `~/.cache/srs/bench-storage-slc.txt`; each run is added to the Benchmark History as `storage-slc`
-(result `cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, best A MB/s, end B MB/s`, then ` ERROR`, ` LOW SPACE` or ` STOPPED` when
+(result `cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, best A MB/s, end B MB/s` (shorter than 5 s: `no drop in N GB, A MB/s`), then ` ERROR`, ` LOW SPACE` or ` STOPPED` when
 the run ended that way, then `, DRAM likely`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`). This item shows the last speed result and then the last SLC
 result.
 

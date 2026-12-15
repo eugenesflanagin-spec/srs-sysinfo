@@ -36,13 +36,15 @@ int  slc_knee_add(slc_knee *k, double mbs, double gb_total);   /* 0 go on, 1 the
 /* the run's last interval, when the run ended between two whole seconds: secs long (0 < secs <= 1), mbs measured over
    it, gb_total at its end. SLC_PART_MIN s or longer (or no sample yet): kept as a sample of that length (the detector sees
    it like any other); shorter: merged into the sample before it (speed = both together, time-weighted), so a few
-   milliseconds never become a speed of their own. Returns like slc_knee_add. */
+   milliseconds never become a speed of their own. A kept part is never judged: it changes neither the reference nor the
+   count of seconds below (slc_knee_add's drop rule), so it can neither make nor confirm a drop. Returns 0, or 2 (full). */
 int  slc_knee_add_part(slc_knee *k, double mbs, double gb_total, double secs);
 /* the run ended without a drop (the write limit, Stop, the free-space margin, ...): when the speed has already been below
    SLC_DROP_FRAC of the cache speed for at least SLC_END_SECS judged seconds in a row at the end (the same smoothing
    rule), the drop is taken from there: found = end = 1 and the knee found the same way as mid-run. Returns found. */
 int  slc_knee_finish(slc_knee *k);
-/* how long the samples from index i to the end last, s (the slowdown's length after the knee) */
+/* how long the samples from index i to the end last, s. (The report's "seen for only N s" is k->below instead: the
+   judged seconds, the same count as the 5-s and 15-s rules.) */
 double slc_knee_secs_from(const slc_knee *k, int i);
 /* the time-weighted mean speed of samples [from, to); -1 when empty */
 double slc_knee_mean(const slc_knee *k, int from, int to);
@@ -50,7 +52,8 @@ double slc_knee_mean(const slc_knee *k, int from, int to);
    not found: cache_gb = -1, cache_mbs = the reference (the best SLC_REF_WIN-second average; the mean of all when the run
    had fewer samples), after_mbs = -1 (all means time-weighted) */
 void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, double *after_mbs);
-/* the speed at the end: the time-weighted mean of the last SLC_REF_WIN samples (all of them in a shorter run); -1 none */
+/* the speed at the end: the time-weighted mean of the last SLC_REF_WIN seconds (whole samples back to at least that much
+   time; all of them in a shorter run); -1 none */
 double slc_knee_end_mbs(const slc_knee *k);
 /* the speed table: row r covers samples (end[r-1], end[r]] and shows gb[end[r]] and mbs[r] = their time-weighted mean.
    A row ends every `step` samples, before the knee and at the knee (one row for the first slow second, when found), and

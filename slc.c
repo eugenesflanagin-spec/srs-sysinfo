@@ -114,10 +114,12 @@ int slc_knee_add_part(slc_knee *k, double mbs, double gb_total, double secs)
 {
     if (!(secs > 0)) return 0;
     if (secs > 1) secs = 1;
-    if (secs >= SLC_PART_MIN || k->n == 0) {
-        int r = slc_knee_add(k, mbs, gb_total);
-        if (r != 2) k->len[k->n - 1] = secs;
-        return r;
+    if (secs >= SLC_PART_MIN || k->n == 0) {   /* kept, but never judged: it moves neither the reference nor the count of
+                                                  seconds below, so a fraction of a second can neither make nor confirm a drop */
+        if (k->n >= SLC_MAXS) return 2;
+        int i = k->n++;
+        k->mbs[i] = mbs; k->gb[i] = gb_total; k->len[i] = secs;
+        return 0;
     }
     int i = k->n - 1;   /* merged: the last sample now also covers these secs */
     double l = k->len[i] + secs;
@@ -163,7 +165,10 @@ int slc_rows(const slc_knee *k, int step, int *end, double *mbs, int max)
 
 double slc_knee_end_mbs(const slc_knee *k)
 {
-    return slc_knee_mean(k, k->n - SLC_REF_WIN, k->n);
+    int from = k->n;
+    double t = 0;
+    while (from > 0 && t < SLC_REF_WIN - 1e-9) t += k->len[--from];   /* whole samples back to at least 5 s (all in a shorter run) */
+    return slc_knee_mean(k, from, k->n);
 }
 
 void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, double *after_mbs)

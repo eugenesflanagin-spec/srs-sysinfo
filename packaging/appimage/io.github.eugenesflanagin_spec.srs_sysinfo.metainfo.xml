@@ -86,7 +86,7 @@
     <release version="4.2.0" date="2026-12-14">
       <description>
         <p>New: three tests that explain a number. An SLC cache size test in the Storage Benchmark writes one long file
-        (it always asks first, keeps at least 10 % of the file system free and leaves no file behind) and says how many
+        (it always asks first, keeps 5 % of the file system free, 20 to 50 GB, and leaves no file behind) and says how many
         GB the SSD writes at full speed today, and whether an NVMe drive borrows some of the PC's RAM (DRAM-less) or
         likely has its own DRAM. The OS Latency 2 MiB huge-page row explains its result (huge-page settings, free 2 MiB
         blocks, what Linux counted), and Memory Latency measures every block on 4 KiB and on 2 MiB pages and labels a

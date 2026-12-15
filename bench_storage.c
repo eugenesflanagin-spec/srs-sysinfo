@@ -871,12 +871,9 @@ static void slc_reason_text(const slcctx *x, char *b, size_t n)
     }
 }
 
-/* how long the slowdown at the end of a run lasted (slc_knee_finish), whole seconds, at least 1 */
-static int slc_end_secs(const slc_knee *k)
-{
-    int s = (int)lround(slc_knee_secs_from(k, k->knee));
-    return s < 1 ? 1 : s;
-}
+/* how long the slowdown at the end of a run was seen (slc_knee_finish): the judged seconds below - the same count as the
+   5-s and 15-s rules (each second judged on the last 3), so it is always 5 to 14 */
+static int slc_end_secs(const slc_knee *k) { return k->below; }
 
 static void slc_render(srs_out *o, void *cv)
 {
@@ -899,7 +896,7 @@ static void slc_render(srs_out *o, void *cv)
                               x->reason == SR_STOP ? "was stopped" : x->reason == SR_EOT ? "reached the end of the test trace" :
                               "reached its 2-hour limit";
             so_kvf(o, "Less certain", C_ORANGE, "the slowdown was seen for only %d s because the test %s, so this size is less "
-                   "certain (a drop counts as sure after %d s)", slc_end_secs(k), how, SLC_DROP_SECS);
+                   "certain (a drop counts as sure after %d s below 60 %% of the cache speed)", slc_end_secs(k), how, SLC_DROP_SECS);
         }
     } else {   /* no drop: the reference speed (the best 5 s), and the speed at the end, so a slowdown still shows */
         if (k->n >= SLC_REF_WIN) so_kvf(o, "Speed in the cache", C_VALUE, "%s MB/s (the best %d seconds; no drop was found)", a, SLC_REF_WIN);
@@ -970,6 +967,7 @@ static void slc_render(srs_out *o, void *cv)
     }
     so_par(o);
     {
+        int slow_end = !found && k->n > SLC_REF_WIN && slc_knee_end_mbs(k) < SLC_DROP_FRAC * x->cache_mbs;
         char note[1800 + sizeof x->r.w.mount];
         snprintf(note, sizeof note,
                  "Most SSDs first write into a fast part of their flash used as SLC (one bit per cell), then slow down to the "
@@ -980,9 +978,12 @@ static void slc_render(srs_out *o, void *cv)
                  "mounted with discard trims as it goes; otherwise Linux usually trims once a week (fstrim.timer), or run "
                  "sudo fstrim -v %s yourself (SRS never runs it). A drop can also come from heat (see the highest temperature). "
                  "Each row of the table is the average speed since the row before it (every %d s, and where the speed dropped; "
-                 "a last part shorter than 2 s is added to the row before). 1 GB = 1,000,000,000 bytes, 1 MB/s = 1,000,000 bytes per second.%s",
+                 "a last part shorter than 2 s is added to the row before, never across the drop). 1 GB = 1,000,000,000 bytes, 1 MB/s = 1,000,000 bytes per second.%s",
                  x->r.plan.used_pct, x->r.w.mount[0] ? x->r.w.mount : "MOUNT-POINT", step,
-                 found ? "" : x->reason == SR_LIMIT || x->reason == SR_MAXS || x->reason == SR_LOW ?
+                 found ? "" : slow_end ?
+                 " No drop was found: the speed fell at the end, but not for long enough to count; a longer run would likely "
+                 "find the drop there." :
+                 x->reason == SR_LIMIT || x->reason == SR_MAXS || x->reason == SR_LOW ?
                  " No drop was found: today's cache is larger than what SRS may write here, or this drive writes at one speed at this fill level." :
                  " No drop was found before the test ended, so today's cache size is not known.");
         so_note(o, note);
@@ -1067,8 +1068,8 @@ int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *
     if (x->r.trace) snprintf(params + strlen(params), sizeof params - strlen(params), " test-trace");
     snprintf(gbw, sizeof gbw, "%.1f", x->written_b / 1e9);
     if (x->k->found) snprintf(res, sizeof res, "cache %.1f GB, %.0f -> %.0f MB/s", x->cache_gb, x->cache_mbs, x->after_mbs);
-    else snprintf(res, sizeof res, "no drop in %s GB, best %.0f MB/s, end %.0f MB/s", gbw, x->cache_mbs,
-                  x->k->n > 0 ? slc_knee_end_mbs(x->k) : 0);
+    else if (x->k->n >= SLC_REF_WIN) snprintf(res, sizeof res, "no drop in %s GB, best %.0f MB/s, end %.0f MB/s", gbw, x->cache_mbs, slc_knee_end_mbs(x->k));
+    else snprintf(res, sizeof res, "no drop in %s GB, %.0f MB/s", gbw, x->cache_mbs);   /* shorter than 5 s: its average */
     if (x->k->end) snprintf(res + strlen(res), sizeof res - strlen(res), ", slowdown seen only %d s", slc_end_secs(x->k));
     snprintf(res + strlen(res), sizeof res - strlen(res), "%s", x->reason == SR_STOP ? " STOPPED" : x->reason == SR_ERR ? " ERROR" :
              x->reason == SR_LOW ? " LOW SPACE" : "");
@@ -1263,8 +1264,8 @@ static int slc_real_run(slcctx *x, volatile int *cancel, char *why, size_t wn)
         int fin, us, sec, use = 1, sp = SLC_SP_GO;
         nanosleep(&d, NULL);
         t = now_s();
+        fin = atomic_load(&s->finished);   /* first: a writer that finishes between the two loads still has all its bytes in b */
         b = atomic_load(&s->done);
-        fin = atomic_load(&s->finished);
         us = cancel && *cancel;
         dt = t - tl;
         sec = dt >= 1.0;
