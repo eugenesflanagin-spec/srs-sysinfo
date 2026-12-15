@@ -712,7 +712,9 @@ Command line: `sysreport-search storage --dir FOLDER --slc [--slc-max-gb N] [--a
 
 *What you see.* **Today's cache size** ("about N GB written before the speed dropped (at X % full)",
 or "no drop found in N GB written", then no size), **Speed in the cache**, **Speed after it** (writing
-straight to the flash), **Less certain** (only for a drop seen at the end of a run, below), **File system full at start**, **Written** (GB, seconds, and the free space SRS
+straight to the flash), **Less certain** (only for a drop seen at the end of a run, below); with no drop, **Speed in the
+cache** is the best 5-second average and **Speed at the end** the last 5 s (orange, "slower than in the
+cache, but not for long enough to count as the drop", below 60 % of it), **File system full at start**, **Written** (GB, seconds, and the free space SRS
 kept), **Stopped because**, **Drive memory (DRAM)** (below), **Drives under this folder** (only when the file system spans two or more
 drives, such as a btrfs file system on two SSDs: their models and kernel names, never a serial
 number; the result may mix them), the drive, connection, folder, test file and temperature (before
@@ -765,7 +767,8 @@ root once more. A drive that is not NVMe: "not checked". The question before the
 
 *Unusual values and what they suggest.*
 - "no drop found": today's cache is larger than what SRS may write there (free space, 512 GB, your
-  limit), or the drive writes at one speed at this fill level.
+  limit), or the drive writes at one speed at this fill level. A **Speed at the end** well below the
+  speed in the cache: the slowdown began less than 5 s before the end; more room to write shows it.
 - "Less certain": the run reached its end (usually the most SRS may write here) a few seconds into the
   slowdown. The size is where the slowdown began; a run with more free space (or a higher
   `--slc-max-gb`) confirms it.
@@ -782,7 +785,7 @@ root once more. A drive that is not NVMe: "not checked". The question before the
 `FS_IOC_SETFLAGS` ioctl (`FS_NOCOW_FL`), the drives under a btrfs file system from
 `/sys/fs/btrfs/<id>/devices`, under device-mapper / RAID from `/sys/class/block/<dev>/slaves`. Stored in
 `~/.cache/srs/bench-storage-slc.txt`; each run is added to the Benchmark History as `storage-slc`
-(result `cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, A MB/s`, then ` ERROR`, ` LOW SPACE` or ` STOPPED` when
+(result `cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, best A MB/s, end B MB/s`, then ` ERROR`, ` LOW SPACE` or ` STOPPED` when
 the run ended that way, then `, DRAM likely`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`). This item shows the last speed result and then the last SLC
 result.
 

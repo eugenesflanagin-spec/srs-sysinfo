@@ -2880,7 +2880,11 @@ The safety rules, each checked by the run itself and not only by the question:
 cache** and **Speed after it** (writing straight to the flash) in MB/s. **Less certain** appears only for
 a drop seen at the end of a run: "the slowdown was seen for only N s because the test reached the most
 SRS may write here, so this size is less certain (a drop counts as sure after 15 s)" - the size is where
-the slowdown began, but a run with more room to write would confirm it. **File system full at start**
+the slowdown began, but a run with more room to write would confirm it. With **no drop**, **Speed in
+the cache** is the best 5-second average (the cache speed the drop is measured against) and **Speed at
+the end** gives the last 5 s, so a slowdown that began too late to count still shows: below 60 % of the
+cache speed it turns orange and says "slower than in the cache, but not for long enough to count as the
+drop". A run shorter than 5 s shows its average instead and no Speed at the end. **File system full at start**
 (percent, used, size and free GB). **Written** (GB and seconds, and the free space SRS kept).
 **Stopped because**: the speed stayed below 60 % of the cache speed for 15 s; the most SRS may write
 here (with the GB written); free space fell below the margin; you pressed Stop (in the window); an I/O
@@ -2920,7 +2924,7 @@ The result is saved to `~/.cache/srs/bench-storage-slc.txt` (the speed test's re
 was), and the **Storage Benchmark** item shows the last speed result and then the last SLC result. The
 [Benchmark History](#910-benchmark-history) gets one line with the test `storage-slc`: settings
 `drive=... fs=... full=N% max=NGB` (plus `devices=N` for more than one drive) and the result
-`cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, A MB/s`, then ` ERROR`, ` LOW SPACE` or ` STOPPED` when the run
+`cache N GB, A -> B MB/s` (with `, slowdown seen only N s` for a drop seen only at the end) or `no drop in N GB, best A MB/s, end B MB/s`, then ` ERROR`, ` LOW SPACE` or ` STOPPED` when the run
 ended that way, then the drive's memory: `, DRAM likely`, `, DRAM no (HMB 64 MiB)`, `, DRAM unknown` or `, DRAM not checked`. SRS's automated tests use a made-up speed trace that writes nothing, plus - only when
 the tester asks for it - one real write of 64 MB; a full run on a real drive is never part of them.
 

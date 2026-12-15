@@ -47,8 +47,11 @@ double slc_knee_secs_from(const slc_knee *k, int i);
 /* the time-weighted mean speed of samples [from, to); -1 when empty */
 double slc_knee_mean(const slc_knee *k, int from, int to);
 /* found: cache_gb = gb[knee-1] (0 when knee == 0), cache_mbs = mean(mbs[0..knee)), after_mbs = mean(mbs[knee..n));
-   not found: cache_gb = -1, cache_mbs = mean of all, after_mbs = -1 (all means time-weighted) */
+   not found: cache_gb = -1, cache_mbs = the reference (the best SLC_REF_WIN-second average; the mean of all when the run
+   had fewer samples), after_mbs = -1 (all means time-weighted) */
 void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, double *after_mbs);
+/* the speed at the end: the time-weighted mean of the last SLC_REF_WIN samples (all of them in a shorter run); -1 none */
+double slc_knee_end_mbs(const slc_knee *k);
 /* the speed table: row r covers samples (end[r-1], end[r]] and shows gb[end[r]] and mbs[r] = their time-weighted mean.
    A row ends every `step` samples, before the knee and at the knee (one row for the first slow second, when found), and
    at the last sample; a last row shorter than SLC_ROW_MIN_S s is folded into the row before it unless that would mix the

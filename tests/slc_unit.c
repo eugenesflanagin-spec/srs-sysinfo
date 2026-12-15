@@ -161,6 +161,19 @@ static int t_end(void)
       CHECK("end 5 seen 7 s", NEAR(slc_knee_secs_from(&k, k.knee), 7));
       slc_knee_result(&k, &cg, &cm, &am);
       CHECK("end 5 result", NEAR(cg, 40) && NEAR(cm, 2000) && NEAR(am, 1000)); }
+    /* no drop (F3): the speed in the cache is the best 5 s, the speed at the end the last 5 s */
+    { seg s[] = {{3, 1000}, {10, 3000}, {8, 2500}, {4, 1000}};
+      feed(&k, s, 4);
+      CHECK("f3 no drop", slc_knee_finish(&k) == 0 && !k.found);
+      slc_knee_result(&k, &cg, &cm, &am);
+      CHECK("f3 best 5 s", NEAR(cm, 3000) && NEAR(cg, -1) && NEAR(am, -1));
+      CHECK("f3 end 5 s", NEAR(slc_knee_end_mbs(&k), (2500 + 4 * 1000) / 5.0)); }
+    { seg s[] = {{3, 1200}};   /* shorter than 5 s: both are the mean of the run */
+      feed(&k, s, 1);
+      slc_knee_result(&k, &cg, &cm, &am);
+      CHECK("f3 short", NEAR(cm, 1200) && NEAR(slc_knee_end_mbs(&k), 1200)); }
+    slc_knee_init(&k);
+    CHECK("f3 empty", NEAR(slc_knee_end_mbs(&k), -1));
     /* a drop found mid-run is not "at the end" */
     { seg s[] = {{20, 6000}, {20, 1500}};
       feed(&k, s, 2);

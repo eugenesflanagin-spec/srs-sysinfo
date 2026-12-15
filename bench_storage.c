@@ -901,8 +901,16 @@ static void slc_render(srs_out *o, void *cv)
             so_kvf(o, "Less certain", C_ORANGE, "the slowdown was seen for only %d s because the test %s, so this size is less "
                    "certain (a drop counts as sure after %d s)", slc_end_secs(k), how, SLC_DROP_SECS);
         }
-    } else {
-        so_kvf(o, "Speed in the cache", C_VALUE, "%s MB/s on average (no drop was found)", a);
+    } else {   /* no drop: the reference speed (the best 5 s), and the speed at the end, so a slowdown still shows */
+        if (k->n >= SLC_REF_WIN) so_kvf(o, "Speed in the cache", C_VALUE, "%s MB/s (the best %d seconds; no drop was found)", a, SLC_REF_WIN);
+        else so_kvf(o, "Speed in the cache", C_VALUE, "%s MB/s (the average of the whole run, shorter than %d s; no drop was found)", a, SLC_REF_WIN);
+        if (k->n > SLC_REF_WIN) {
+            double e = slc_knee_end_mbs(k);
+            int slow = e < SLC_DROP_FRAC * x->cache_mbs;
+            fmt_commas(b, sizeof b, e);
+            so_kvf(o, "Speed at the end", slow ? C_ORANGE : C_VALUE, "%s MB/s (the last %d s)%s", b, SLC_REF_WIN,
+                   slow ? ": slower than in the cache, but not for long enough to count as the drop" : "");
+        }
         so_kv(o, "Speed after it", C_VALUE, "not reached");
     }
     so_kvf(o, "File system full at start", C_VALUE, "%.0f %% (%.0f of %.0f GB used, %.0f GB free)", x->r.plan.used_pct,
@@ -1059,7 +1067,8 @@ int bench_storage_slc(const slc_cfg *c, srs_out *o, volatile int *cancel, char *
     if (x->r.trace) snprintf(params + strlen(params), sizeof params - strlen(params), " test-trace");
     snprintf(gbw, sizeof gbw, "%.1f", x->written_b / 1e9);
     if (x->k->found) snprintf(res, sizeof res, "cache %.1f GB, %.0f -> %.0f MB/s", x->cache_gb, x->cache_mbs, x->after_mbs);
-    else snprintf(res, sizeof res, "no drop in %s GB, %.0f MB/s", gbw, x->cache_mbs);
+    else snprintf(res, sizeof res, "no drop in %s GB, best %.0f MB/s, end %.0f MB/s", gbw, x->cache_mbs,
+                  x->k->n > 0 ? slc_knee_end_mbs(x->k) : 0);
     if (x->k->end) snprintf(res + strlen(res), sizeof res - strlen(res), ", slowdown seen only %d s", slc_end_secs(x->k));
     snprintf(res + strlen(res), sizeof res - strlen(res), "%s", x->reason == SR_STOP ? " STOPPED" : x->reason == SR_ERR ? " ERROR" :
              x->reason == SR_LOW ? " LOW SPACE" : "");

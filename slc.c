@@ -161,6 +161,11 @@ int slc_rows(const slc_knee *k, int step, int *end, double *mbs, int max)
     return nr;
 }
 
+double slc_knee_end_mbs(const slc_knee *k)
+{
+    return slc_knee_mean(k, k->n - SLC_REF_WIN, k->n);
+}
+
 void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, double *after_mbs)
 {
     double g, c, a;
@@ -169,7 +174,8 @@ void slc_knee_result(const slc_knee *k, double *cache_gb, double *cache_mbs, dou
         c = k->knee > 0 ? slc_knee_mean(k, 0, k->knee) : 0;
         a = slc_knee_mean(k, k->knee, k->n);
     } else {
-        g = -1; c = k->n > 0 ? slc_knee_mean(k, 0, k->n) : 0; a = -1;
+        g = -1; a = -1;
+        c = k->n >= SLC_REF_WIN && k->ref > 0 ? k->ref : k->n > 0 ? slc_knee_mean(k, 0, k->n) : 0;
     }
     if (cache_gb) *cache_gb = g;
     if (cache_mbs) *cache_mbs = c;

@@ -116,7 +116,9 @@ grep -qE '^Stopped because +the most SRS may write here \(10\.0 GB\)' <<<"$out" 
 grep -qE "^Today's cache size +about" <<<"$out" && bad "a cache size was printed without a drop" || ok "no cache size printed"
 grep -qE '^Written +10\.0 GB in 5 s' <<<"$out" && ok "written 10.0 GB in 5 s" || bad "written: $(grep '^Written' <<<"$out")"
 grep -qF 'No drop was found' <<<"$out" && ok "the note explains no drop" || bad "the note does not explain no drop"
-grep -qF 'no drop in 10.0 GB, 2000 MB/s' <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
+grep -qF 'no drop in 10.0 GB, best 2000 MB/s, end 2000 MB/s' <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
+grep -qE '^Speed in the cache +2,000 MB/s \(the best 5 seconds; no drop was found\)' <<<"$out" && ok "speed in the cache: the best 5 seconds" || bad "speed in the cache: $(grep '^Speed in' <<<"$out")"
+! grep -q '^Speed at the end' <<<"$out" && ok "a 5-s run has no separate speed at the end" || bad "speed at the end shown for a 5-s run"
 
 echo "== trace_tail: the last, partial second is folded into the table's row before it (F4)"
 reset_cache
@@ -144,6 +146,9 @@ reset_cache
 out=$(env "${BIG[@]}" SRS_TEST_SLC_TRACE="$SHORT" "$BIN" storage --dir "$D" --slc --yes 2>"$TMP/err"); rc=$?
 grep -qE "^Today's cache size +no drop found in 46\.0 GB written" <<<"$out" && ! grep -q '^Less certain' <<<"$out" && ok "no drop found, no less-certain line" || bad "endshort: $(grep -E '^(Today|Less)' <<<"$out")"
 grep -qE '^Stopped because +end of the test trace' <<<"$out" && ok "stopped because: end of the test trace" || bad "stopped because: $(grep '^Stopped' <<<"$out")"
+grep -qE '^Speed in the cache +2,000 MB/s \(the best 5 seconds; no drop was found\)' <<<"$out" && ok "speed in the cache 2,000 MB/s (the best 5 seconds)" || bad "speed in the cache: $(grep '^Speed in' <<<"$out")"
+grep -qE '^Speed at the end +1,000 MB/s \(the last 5 s\): slower than in the cache, but not for long enough to count as the drop' <<<"$out" && ok "speed at the end 1,000 MB/s, slower (F3)" || bad "speed at the end: $(grep '^Speed at' <<<"$out")"
+grep -qF 'no drop in 46.0 GB, best 2000 MB/s, end 1000 MB/s' <<<"$(hist)" && ok "history: $(hist)" || bad "history: '$(hist)'"
 
 echo "== trace_refused: too little free space"
 reset_cache
