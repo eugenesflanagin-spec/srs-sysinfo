@@ -15669,7 +15669,11 @@ masked, and neither are placeholder serial numbers that identify
 nothing: "Default string", "To be filled by O.E.M." and the like, and
 small zero-padded numbers such as <code>0000000000000001</code> that
 some USB chips report (all digits, at least 12 of them, at least half
-leading zeros, at most 4 digits after them).</p>
+leading zeros, at most 4 digits after them). A monitor's numeric serial
+is not masked when it is a filler that many monitors carry instead of a
+real one: <code>0x00000001</code>, or the same byte four times such as
+<code>0x01010101</code> (4.2.1). Any other numeric serial is masked,
+small ones such as <code>0x00001234</code> too.</p>
 <p>The <strong>System CMOS</strong> item (2.4) shows the CMOS RAM, which
 can hold the BIOS password check value: with Redact on (the default),
 its bytes (and every hexdump line in copied text) become
@@ -20091,7 +20095,7 @@ plain words. It only reads the kernel log; it never changes anything.
 <ul>
 <li><strong>Counted</strong> - "since boot". On some PCs the kernel's
 log is small and wraps soon after boot (its oldest line is no longer the
-first line of the boot: 15 minutes after boot on the owner's PC). Then
+first line of the boot: 15 minutes after boot on the author's PC). Then
 SRS reads this boot's kernel lines from the <strong>systemd
 journal</strong> (<code>journalctl -k -b 0</code>, as you, read only)
 and counts the journal's lines that are older than the kernel log's
