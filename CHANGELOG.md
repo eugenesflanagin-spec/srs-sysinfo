@@ -433,7 +433,7 @@ changes are written only on a Zen 4 desktop Ryzen 7000 (Raphael) with one CCD an
 
 What was tested, and where. Everything below was built and tested with SRS's automated tests on made-up hardware (a
 made-up SMU, PM table, ryzen_smu driver, cpufreq tree, MSRs, EC, kernel logs and memory areas, and the service's test
-build). On the owner's PC (Ryzen 7 7800X3D, ASUS X870 board, RX 9070 XT) these were also checked for real: the CPU
+build). On the author's PC (Ryzen 7 7800X3D, ASUS X870 board, RX 9070 XT) these were also checked for real: the CPU
 readings (MSRs, the memory controller's timings, voltages, clocks, the EC reader, the PBO limits and the clock basis) and
 all four CPU checks; the CO read; a first CO write (one core one step toward 0 and back) and a short CO Search on one core;
 the CPU Tuning changes, read back - a core's CO one step toward 0 and back, several cores' CO set by hand, PPT, TDC, EDC and
@@ -570,10 +570,10 @@ board or graphics card.
 
 ### Fixed
 
-Found while 4.0 was built, reviewed and tried on the owner's PC; every one is in a feature new in 4.0, so none
+Found while 4.0 was built, reviewed and tried on the author's PC; every one is in a feature new in 4.0, so none
 was ever in a released version.
 
-- **PPT, TDC and EDC under the BIOS "Motherboard" setting** (found on the owner's PC): the SMU stores those 1000 W / 1000 A
+- **PPT, TDC and EDC under the BIOS "Motherboard" setting** (found on the author's PC): the SMU stores those 1000 W / 1000 A
   limits as 1000.00006, which SRS took as out of range ("PPT not read", no limits part in a CPU session). A limit now
   accepts up to 0.01 above its top.
 - **The SMU's effective clock read about 2 % high at a base clock of 102 MHz** (4 % at 104): only the requested clock needs
@@ -582,7 +582,7 @@ was ever in a released version.
 - **A lowering of TDC or EDC from a "Motherboard" 1000 A was refused** above the default maximum of 500 A; a value up to
   the session's start value is now always allowed.
 - **ROCm's HIP on an RDNA4 card was not covered** by the first version of the ROCm warning (skipping ROCm's OpenCL still
-  ran the HIP column, which hung the GPU on the owner's PC); the choice now covers every ROCm path on the card.
+  ran the HIP column, which hung the GPU on the author's PC); the choice now covers every ROCm path on the card.
 - The CPU checks, from the owner's real runs: the clock stretch verdict takes the smaller of its two measures (seven of
   eight healthy cores were called "possible stretching"), the V/F slope is fitted only on readings with the core awake,
   and SRS's own processes and short spikes no longer raise the "another program is using the CPU" warning.
